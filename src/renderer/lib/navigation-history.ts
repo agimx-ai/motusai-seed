@@ -10,7 +10,7 @@ export type AppPage = (
 
 type History = { pages: AppPage[]; index: number };
 
-export const initialHistory: History = { pages: [{ view: 'overview' }], index: 0 };
+export const initialHistory: History = { pages: [{ view: 'workbench' }], index: 0 };
 
 type HistoryAction =
   | { type: 'open'; page: AppPage }
@@ -69,7 +69,7 @@ export function navigationHistory(history: History, action: HistoryAction): Hist
     case 'remove': {
       if (!pages.some(action.matches)) return history;
       const before = pages.slice(0, index).filter((page) => !action.matches(page));
-      const active = action.matches(current) ? { view: 'overview' as const, query: current.query } : current;
+      const active = action.matches(current) ? { view: 'workbench' as const, query: current.query } : current;
       return { pages: [...before, active, ...pages.slice(index + 1).filter((page) => !action.matches(page))], index: before.length };
     }
     case 'reset':

@@ -5,6 +5,20 @@ export { Events, type EventRef } from './events.js';
 export type { SeedUserProfile, SeedUserService } from './user-profile.js';
 export type { CloudResourceRequest, CloudResourceChange, CloudResourceSubscription, CloudResourceService } from './cloud-resources.js';
 export type { AudioService, AudioStreamChunk, AudioStreamDelivery, AudioStreamFormat, AudioStreamSubscription } from './audio.js';
+export {
+  createAgentClient,
+  type SeedAgentModel,
+  type SeedAgentQuestionMode,
+  type SeedAgentRunEvent,
+  type SeedAgentRunState,
+  type SeedAgentService,
+  type SeedAgentSessionControl,
+  type SeedAgentSessionMessage,
+  type SeedAgentSessionState,
+  type SeedAgentSkill,
+  type SeedAgentSubmitInput,
+  type SeedAgentToolPolicy,
+} from './agent.js';
 export type { PluginSidebar, PluginSidebarHandle, PluginSidebarItem } from './sidebar.js';
 export type {
   PluginBreadcrumb,

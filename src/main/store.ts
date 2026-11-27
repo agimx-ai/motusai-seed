@@ -21,6 +21,7 @@ import type { CloudSessionCredential } from './cloud-auth';
 import type { PluginUpdateCheckpoint } from './plugin-updates';
 import { ObservationStore, observationDatabaseFileName } from './observation-store';
 import type { PluginDataSnapshot } from '@motus-ai/seed-sdk';
+import { BUILTIN_AGENT_STORAGE_ID } from '../shared/agent-runtime';
 
 type StoredConfig = {
   encryptedCloudSession?: string;
@@ -587,6 +588,14 @@ export class SeedStore {
     const value = this.pluginConfigurations()[key];
     return structuredClone(value);
   }
+  pluginConfigurationEntries(pluginId: string): Array<{ settingId: string; value: StoredPluginConfiguration }> {
+    const prefix = `${pluginId}:`;
+    const entries: Array<{ settingId: string; value: StoredPluginConfiguration }> = [];
+    for (const [key, value] of Object.entries(this.pluginConfigurations())) {
+      if (key.startsWith(prefix)) entries.push({ settingId: key.slice(prefix.length), value: structuredClone(value) });
+    }
+    return entries;
+  }
   async setPluginConfiguration(key: string, configuration: StoredPluginConfiguration) {
     await this.setPluginConfigurations({ [key]: configuration });
   }
@@ -616,6 +625,11 @@ export class SeedStore {
   }
   pluginSecret(pluginId: string, key: string) {
     return this.pluginSecrets()[pluginId]?.[key];
+  }
+  pluginSecretEntries(pluginId: string): Array<{ key: string; value: string }> {
+    const record = this.pluginSecrets()[pluginId];
+    if (!record) return [];
+    return Object.entries(record).map(([key, value]) => ({ key, value }));
   }
   async setPluginSecret(pluginId: string, key: string, value: string) {
     await this.mutatePluginStorage<Record<string, string>>(
@@ -694,7 +708,17 @@ export class SeedStore {
         throw new Error('插件安全存储格式无效，已停止清理。');
       for (const key of Object.keys(value)) ids.add(configurations ? key.split(':')[0]! : key);
     }
+    ids.delete(BUILTIN_AGENT_STORAGE_ID);
     return [...ids];
+  }
+  async legacyAgentHarnessMigratedAt(): Promise<string | undefined> {
+    const row = await this.getDatabase()<SettingRow>('app_settings')
+      .where({ key: 'legacy_agent_harness_migrated_v1' })
+      .first('value');
+    return row?.value;
+  }
+  async markLegacyAgentHarnessMigrated(timestamp: string): Promise<void> {
+    await this.setSetting('legacy_agent_harness_migrated_v1', timestamp);
   }
   async installedPluginState(): Promise<unknown | undefined> {
     const row = await this.getDatabase()<SettingRow>('app_settings').where({ key: 'installed_plugin_state' }).first();
@@ -840,6 +864,27 @@ export class SeedStore {
         .where({ auth_id: authorizationId, plugin_id: pluginId })
         .first(),
     );
+  }
+  async copyLocalClientScopes(fromPluginId: string, toPluginId: string): Promise<number> {
+    const now = new Date().toISOString();
+    return await this.getDatabase().transaction(async (transaction) => {
+      const existing = await transaction<LocalClientScopeRow>('local_client_authorization_scopes')
+        .where({ plugin_id: fromPluginId })
+        .select('auth_id');
+      let copied = 0;
+      for (const { auth_id: authId } of existing) {
+        const already = await transaction<LocalClientScopeRow>('local_client_authorization_scopes')
+          .where({ auth_id: authId, plugin_id: toPluginId })
+          .first();
+        if (already) continue;
+        await transaction<LocalClientScopeRow>('local_client_authorization_scopes')
+          .insert({ auth_id: authId, plugin_id: toPluginId, created_at: now })
+          .onConflict(['auth_id', 'plugin_id'])
+          .ignore();
+        copied += 1;
+      }
+      return copied;
+    });
   }
   async removePluginLocalClientAuthorizations(pluginId: string) {
     await this.getDatabase().transaction(async (transaction) => {

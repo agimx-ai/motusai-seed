@@ -16,6 +16,6 @@
     "types": ["node"],
     "sourceMap": true
   },
-  "include": ["src/main", "src/preload", "src/connector", "src/shared"],
+  "include": ["src/main", "src/preload", "src/connector", "src/shared", "src/agent-runtime", "src/workbench-runtime"],
   "exclude": ["src/renderer", "**/*.test.ts"]
 }

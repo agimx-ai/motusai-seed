@@ -1,12 +1,13 @@
-import { ChevronLeft, ChevronRight, Pencil, Plus, icons } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Cloud, History, Pencil, Plus, Trash2, icons } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import { Fragment, type ReactNode, type Ref } from 'react';
+import { Fragment, useSyncExternalStore, type ReactNode, type Ref } from 'react';
 import type { SeedCatalogPlugin, SeedInstalledPlugin } from '../../shared/contracts';
 import { resolveSeedLocalizedText } from '../../shared/plugin-manifest';
 import { ActionButton, Tooltip } from '@motus-ai/seed-sdk/react';
 import { useSeedI18n } from '../i18n';
 import type { View } from '../lib/display';
 import type { PluginHeaderNavigation } from '../features/plugins/plugin-navigation';
+import { workbenchSidebar } from '../features/workbench/workbench-sidebar-store';
 import { HeaderActionButton, HeaderRefreshButton } from '../components/HeaderActionButton';
 
 type AppHeaderProps = {
@@ -42,6 +43,11 @@ export function AppHeader({
 }: AppHeaderProps) {
   const { t } = useTranslation();
   const { locale } = useSeedI18n();
+  const workbenchState = useSyncExternalStore(workbenchSidebar.subscribe, workbenchSidebar.snapshot);
+  const activeWorkbenchApp =
+    view === 'workbench' && !workbenchState.creatingNew
+      ? workbenchState.apps.find((app) => app.id === workbenchState.activeAppId)
+      : undefined;
   const navigation = pluginNavigation?.pluginId === selectedPlugin?.id ? pluginNavigation : undefined;
   const article = view === 'experience-tips' ? experienceArticle : undefined;
   const hasBreadcrumbRoot = view === 'plugins';
@@ -54,7 +60,11 @@ export function AppHeader({
   const title =
     view === 'plugin-view'
       ? pageTitle ?? ''
-      : view === 'plugins' || view === 'plugin-settings'
+      : view === 'workbench'
+        ? activeWorkbenchApp?.name ?? ''
+      : view === 'agent-settings'
+        ? t('nav.agent')
+        : view === 'plugins' || view === 'plugin-settings'
       ? t('nav.plugins')
       : view === 'activity'
         ? t('nav.activity')
@@ -83,8 +93,56 @@ export function AppHeader({
       {profileButton}
     </div>
   );
+  const workbenchActions = (
+    <div className="flex shrink-0 items-center gap-0.5 [-webkit-app-region:no-drag]">
+      <Tooltip content="企业云端分享与团队协作">
+        <HeaderActionButton
+          aria-label="企业云端分享与团队协作"
+          onClick={(event) => {
+            const rect = event.currentTarget.getBoundingClientRect();
+            workbenchSidebar.dispatchAction({
+              type: 'cloud',
+              anchor: {
+                top: rect.top,
+                left: rect.left,
+                right: rect.right,
+                bottom: rect.bottom,
+                width: rect.width,
+                height: rect.height,
+              },
+            });
+          }}
+        >
+          <Cloud size={18} strokeWidth={1.8} aria-hidden="true" />
+        </HeaderActionButton>
+      </Tooltip>
+      {activeWorkbenchApp && (
+        <>
+          <Tooltip content={t('workbench.history')}>
+            <HeaderActionButton
+              aria-label={t('workbench.history')}
+              onClick={() => workbenchSidebar.dispatchAction({ type: 'history' })}
+            >
+              <History size={18} strokeWidth={1.8} aria-hidden="true" />
+            </HeaderActionButton>
+          </Tooltip>
+          <Tooltip content={t('workbench.deleteApp')}>
+            <HeaderActionButton
+              aria-label={t('workbench.deleteApp')}
+              className="hover:text-danger"
+              onClick={() => workbenchSidebar.dispatchAction({ type: 'delete' })}
+            >
+              <Trash2 size={17} strokeWidth={1.8} aria-hidden="true" />
+            </HeaderActionButton>
+          </Tooltip>
+        </>
+      )}
+    </div>
+  );
   const actions =
-    view === 'plugins' && !selectedPlugin
+    view === 'workbench'
+      ? workbenchActions
+      : view === 'plugins' && !selectedPlugin
       ? refreshButton
       : view === 'activity'
         ? activityActions
@@ -98,9 +156,7 @@ export function AppHeader({
     <header
       className={`seed-app-header flex min-w-0 items-center${view === 'plugin-view' ? isMac ? ' seed-app-header--plugin-mac' : ' border-b border-border' : ''}${isWindows && view !== 'plugin-view' ? '' : ' justify-between'}${isMac ? ' seed-app-header--mac' : ''}${isMac && sidebarCollapsed ? ' seed-app-header--sidebar-collapsed' : ''}${!isMac ? ' seed-app-header--window-navigation' : ''}${!isMac && sidebarCollapsed ? ' seed-app-header--window-navigation-collapsed' : ''}`}
     >
-      {view === 'overview' ? (
-        <span />
-      ) : article ? (
+      {article ? (
         <button
           className="-mx-2 inline-flex h-9 shrink-0 items-center gap-1 rounded-lg px-2 text-[16px] font-medium text-foreground hover:bg-muted"
           type="button"

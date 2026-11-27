@@ -1,0 +1,1136 @@
+import { randomUUID } from 'node:crypto';
+import fs from 'node:fs';
+import { cp, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { dirname, join, posix, relative, resolve, sep } from 'node:path';
+import {
+  bootstrapWorkbench,
+  generateWorkbenchAppFiles,
+  inspectSeedAppArchive,
+  packWorkbenchApp,
+  readWorkbenchManifest,
+  verifyWorkbenchApp,
+  writeWorkbenchManifest,
+  type CompiledWorkbenchArtifacts,
+} from '@motus-ai/workbench-cli';
+import {
+  WORKBENCH_APP_ID_REGEX,
+  type DataCatalog,
+  type DatasetQueryResult,
+  type WorkbenchCloudBinding,
+  type WorkbenchManifest,
+} from '@motus-ai/workbench-sdk/contracts';
+import type {
+  WorkbenchAppInspection,
+  WorkbenchPublishedBundle,
+  WorkbenchRuntimeCommand,
+  WorkbenchRuntimeErrorReport,
+  WorkbenchRuntimeEvent,
+  WorkbenchRuntimeOperation,
+  WorkbenchRuntimeStartConfig,
+  WorkbenchSnapshot,
+  WorkbenchVerifyPublishResponse,
+} from '../shared/workbench.js';
+import { DatasetCachePolicyEnforcer } from './cache-policy.mjs';
+import {
+  commitWorkbenchApp,
+  diffWorkbenchApp,
+  listWorkbenchCommits,
+  revertWorkbenchAppCode,
+} from './git-engine.mjs';
+import { WorkbenchSqliteManager } from './sqlite-engine.mjs';
+
+type ParentPort = {
+  on(event: 'message', listener: (event: { data: unknown }) => void): void;
+  postMessage(message: WorkbenchRuntimeEvent): void;
+};
+
+const parentPort = (process as NodeJS.Process & { parentPort?: ParentPort }).parentPort;
+if (!parentPort) throw new Error('Workbench Runtime requires an Electron utility process.');
+
+const emit = (event: WorkbenchRuntimeEvent) => parentPort.postMessage(event);
+const pendingHost = new Map<string, { resolve(value: unknown): void; reject(error: Error): void }>();
+
+function invokeHost(service: string, args: Record<string, unknown>): Promise<unknown> {
+  const requestId = randomUUID();
+  return new Promise<unknown>((resolvePromise, rejectPromise) => {
+    pendingHost.set(requestId, { resolve: resolvePromise, reject: rejectPromise });
+    emit({ type: 'host.invoke', requestId, service, arguments: args });
+  });
+}
+
+function reportDiagnostic(event: string, error: unknown) {
+  emit({
+    type: 'diagnostic',
+    event,
+    message: error instanceof Error ? error.message : String(error),
+    ...(error instanceof Error ? { error_name: error.name, error_stack: error.stack } : {}),
+  });
+}
+
+process.on('uncaughtExceptionMonitor', (error) => reportDiagnostic('workbench_runtime.uncaught_exception', error));
+process.on('unhandledRejection', (reason) => {
+  reportDiagnostic('workbench_runtime.unhandled_rejection', reason);
+  setImmediate(() => process.exit(1));
+});
+
+let startConfig: WorkbenchRuntimeStartConfig | null = null;
+let sqliteManager: WorkbenchSqliteManager | null = null;
+const cacheEnforcer = new DatasetCachePolicyEnforcer();
+let currentCatalog: DataCatalog | null = null;
+const publishedBundles = new Map<string, WorkbenchPublishedBundle>();
+const lastRuntimeErrors = new Map<string, WorkbenchRuntimeErrorReport>();
+
+function assertAppId(appId: string): string {
+  if (!WORKBENCH_APP_ID_REGEX.test(appId)) {
+    throw Object.assign(new Error(`Invalid workbench appId: ${appId}`), { code: 'invalid_app_id' });
+  }
+  return appId;
+}
+
+function assertSafeRelativeFile(filePath: string): string {
+  const normalized = posix.normalize(filePath.replace(/\\/g, '/'));
+  if (
+    !normalized ||
+    normalized.startsWith('/') ||
+    normalized.startsWith('..') ||
+    normalized.includes('/../') ||
+    normalized.startsWith('_runtime/') ||
+    /\.sqlite(?:-wal|-shm)?$/i.test(normalized)
+  ) {
+    throw Object.assign(new Error(`Forbidden staging file path: ${filePath}`), { code: 'forbidden_file_path' });
+  }
+  return normalized;
+}
+
+async function readTextFiles(dir: string, base = dir): Promise<Record<string, string>> {
+  const entries = await readdir(dir, { withFileTypes: true }).catch(() => []);
+  const out: Record<string, string> = {};
+  for (const entry of entries) {
+    if (entry.name.startsWith('.') || entry.name === 'node_modules' || entry.name === 'dist') continue;
+    if (/\.sqlite(?:-wal|-shm)?$/i.test(entry.name)) continue;
+    const full = join(dir, entry.name);
+    if (entry.isDirectory()) {
+      Object.assign(out, await readTextFiles(full, base));
+    } else if (entry.isFile()) {
+      out[relative(base, full).replace(/\\/g, '/')] = await readFile(full, 'utf8');
+    }
+  }
+  return out;
+}
+
+async function compileAndCachePublished(appId: string): Promise<WorkbenchPublishedBundle | null> {
+  if (!startConfig) return null;
+  const appDir = join(startConfig.rootDir, 'apps', appId);
+  if (!fs.existsSync(join(appDir, 'App.tsx'))) return null;
+  const verified = await verifyWorkbenchApp({
+    workbenchRoot: startConfig.rootDir,
+    appId,
+    sourceDir: appDir,
+    catalog: currentCatalog,
+    runTypecheck: false,
+    tscBinaryPath: startConfig.tscBinaryPath,
+    allowLocalSqlite: true,
+  });
+  if (!verified.result.ok || !verified.artifacts) return null;
+  const bundle: WorkbenchPublishedBundle = {
+    appId,
+    bundleHash: verified.artifacts.bundleHash,
+    bundleJs: verified.artifacts.bundleJs,
+    appCss: verified.artifacts.appCss,
+    updatedAt: new Date().toISOString(),
+  };
+  publishedBundles.set(appId, bundle);
+  return bundle;
+}
+
+async function ensureStaging(appId: string): Promise<string> {
+  const rootDir = startConfig!.rootDir;
+  const stagingDir = join(rootDir, '.staging', appId);
+  const appDir = join(rootDir, 'apps', appId);
+  if (!fs.existsSync(stagingDir)) {
+    await mkdir(stagingDir, { recursive: true });
+    if (fs.existsSync(appDir)) {
+      const files = await readTextFiles(appDir);
+      for (const [rel, content] of Object.entries(files)) {
+        const dest = join(stagingDir, rel);
+        await mkdir(dirname(dest), { recursive: true });
+        await writeFile(dest, content, 'utf8');
+      }
+    }
+  }
+  return stagingDir;
+}
+
+async function buildSnapshot(): Promise<WorkbenchSnapshot> {
+  const rootDir = startConfig!.rootDir;
+  const manifest = await readWorkbenchManifest(rootDir);
+  return {
+    ready: true,
+    rootDir,
+    manifest,
+    catalog: currentCatalog,
+    bundles: Object.fromEntries(
+      [...publishedBundles.entries()].map(([id, b]) => [id, { bundleHash: b.bundleHash, updatedAt: b.updatedAt }]),
+    ),
+    lastRuntimeErrors: Object.fromEntries(lastRuntimeErrors.entries()),
+  };
+}
+
+async function startRuntime(config: WorkbenchRuntimeStartConfig): Promise<void> {
+  startConfig = config;
+  sqliteManager = new WorkbenchSqliteManager(config.rootDir);
+  await bootstrapWorkbench({ rootDir: config.rootDir });
+  const manifest = await readWorkbenchManifest(config.rootDir);
+  for (const entry of manifest.apps) {
+    await compileAndCachePublished(entry.id).catch(() => undefined);
+  }
+  emit({ type: 'ready' });
+}
+
+async function publishArtifacts(
+  appId: string,
+  sourceDir: string,
+  artifacts: CompiledWorkbenchArtifacts,
+  options: { commitMessage?: string; sessionId?: string; userIntent?: string; allowDestructiveSchema?: boolean },
+): Promise<WorkbenchVerifyPublishResponse> {
+  const rootDir = startConfig!.rootDir;
+  const db = sqliteManager!;
+  const schemaChanges = await db.diffSchema(appId, artifacts.schema);
+  const requiresDestructiveApproval = schemaChanges.some((c) => c.destructive);
+  if (requiresDestructiveApproval && !options.allowDestructiveSchema) {
+    return {
+      verify: {
+        ok: false,
+        appId,
+        durationMs: 0,
+        bundleHash: artifacts.bundleHash,
+        bundleSize: Buffer.byteLength(artifacts.bundleJs),
+        cssSize: Buffer.byteLength(artifacts.appCss),
+        schemaChanges,
+        requiresDestructiveApproval: true,
+        issues: [
+          {
+            stage: 'schema',
+            severity: 'error',
+            file: 'schema.ts',
+            message: 'Destructive schema change detected (drop table/column or alter type). Explicit confirmation required.',
+          },
+        ],
+      },
+      published: false,
+    };
+  }
+
+  let backupPath: string | undefined;
+  const hasSchemaChange = schemaChanges.length > 0;
+  if (hasSchemaChange && fs.existsSync(db.dbPath(appId))) {
+    const logs = await listWorkbenchCommits({ rootDir, appId, limit: 1 });
+    const preSha = logs[0]?.oid || `pre-${Date.now()}`;
+    backupPath = await db.backup(appId, preSha);
+  }
+
+  // Atomically sync source files into apps/<appId> without touching data.sqlite
+  const appDir = join(rootDir, 'apps', appId);
+  await mkdir(appDir, { recursive: true });
+  const nextFiles = await readTextFiles(sourceDir);
+  const existingFiles = await readTextFiles(appDir);
+  for (const oldRel of Object.keys(existingFiles)) {
+    if (!(oldRel in nextFiles)) {
+      await rm(join(appDir, oldRel), { force: true });
+    }
+  }
+  for (const [rel, content] of Object.entries(nextFiles)) {
+    const dest = join(appDir, rel);
+    await mkdir(dirname(dest), { recursive: true });
+    await writeFile(dest, content, 'utf8');
+  }
+
+  if (hasSchemaChange) {
+    await db.applySchema(appId, artifacts.schema, { allowDestructive: options.allowDestructiveSchema });
+  }
+
+  const manifest: WorkbenchManifest = await readWorkbenchManifest(rootDir);
+  const existingEntry = manifest.apps.find((item) => item.id === appId);
+  const nextEntry = {
+    id: artifacts.meta.id,
+    name: artifacts.meta.name,
+    description: artifacts.meta.description,
+    icon: artifacts.meta.icon,
+    pinned: existingEntry?.pinned ?? false,
+    order: existingEntry?.order ?? manifest.apps.length,
+    updatedAt: new Date().toISOString(),
+    ...(existingEntry?.cloud ? { cloud: existingEntry.cloud } : {}),
+  };
+  manifest.apps = existingEntry
+    ? manifest.apps.map((item) => (item.id === appId ? nextEntry : item))
+    : [...manifest.apps, nextEntry];
+  manifest.activeAppId = appId;
+  await writeWorkbenchManifest(rootDir, manifest);
+
+  const commitOid = await commitWorkbenchApp({
+    rootDir,
+    appId,
+    message: options.commitMessage || `feat(${appId}): update workbench app`,
+    sessionId: options.sessionId,
+    userIntent: options.userIntent,
+  });
+
+  if (hasSchemaChange) {
+    backupPath = await db.backup(appId, commitOid);
+  }
+
+  // Clean staging after successful publish
+  const stagingDir = join(rootDir, '.staging', appId);
+  if (resolve(sourceDir) === resolve(stagingDir)) {
+    await rm(stagingDir, { recursive: true, force: true });
+  }
+
+  const bundle: WorkbenchPublishedBundle = {
+    appId,
+    bundleHash: artifacts.bundleHash,
+    bundleJs: artifacts.bundleJs,
+    appCss: artifacts.appCss,
+    updatedAt: new Date().toISOString(),
+  };
+  publishedBundles.set(appId, bundle);
+  lastRuntimeErrors.delete(appId);
+  emit({ type: 'bundle.published', bundle });
+
+  return {
+    verify: {
+      ok: true,
+      appId,
+      durationMs: 0,
+      bundleHash: artifacts.bundleHash,
+      bundleSize: Buffer.byteLength(artifacts.bundleJs),
+      cssSize: Buffer.byteLength(artifacts.appCss),
+      schemaChanges,
+      requiresDestructiveApproval: false,
+      issues: [],
+    },
+    published: true,
+    commitOid,
+    bundleHash: artifacts.bundleHash,
+    ...(backupPath ? { backupPath } : {}),
+  };
+}
+
+async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<unknown> {
+  if (!startConfig || !sqliteManager) throw new Error('Workbench Runtime is not started.');
+  const rootDir = startConfig.rootDir;
+
+  switch (operation.type) {
+    case 'health':
+      return { ok: true, rootDir };
+    case 'snapshot':
+      return await buildSnapshot();
+    case 'bootstrap': {
+      if (operation.catalog !== undefined) {
+        currentCatalog = operation.catalog;
+        cacheEnforcer.clearAll();
+      }
+      await bootstrapWorkbench({
+        rootDir,
+        seedCapabilitiesDts: operation.seedCapabilitiesDts,
+        catalog: currentCatalog,
+      });
+      return await buildSnapshot();
+    }
+    case 'app.create': {
+      const generated = generateWorkbenchAppFiles({
+        id: operation.id,
+        name: operation.name,
+        description: operation.description,
+        icon: operation.icon,
+        template: operation.template,
+        datasets: operation.datasets,
+        capabilities: operation.capabilities,
+        catalog: currentCatalog,
+      });
+      const stagingDir = join(rootDir, '.staging', generated.meta.id);
+      await rm(stagingDir, { recursive: true, force: true });
+      await mkdir(stagingDir, { recursive: true });
+      for (const [rel, content] of Object.entries(generated.files)) {
+        const dest = join(stagingDir, rel);
+        await mkdir(dirname(dest), { recursive: true });
+        await writeFile(dest, content, 'utf8');
+      }
+      const verified = await verifyWorkbenchApp({
+        workbenchRoot: rootDir,
+        appId: generated.meta.id,
+        sourceDir: stagingDir,
+        catalog: currentCatalog,
+        runTypecheck: false,
+        tscBinaryPath: startConfig.tscBinaryPath,
+      });
+      if (!verified.result.ok || !verified.artifacts) {
+        throw new Error(`Template verification failed: ${verified.result.issues.map((i) => i.message).join('; ')}`);
+      }
+      const published = await publishArtifacts(generated.meta.id, stagingDir, verified.artifacts, {
+        commitMessage: `feat(${generated.meta.id}): scaffold ${generated.meta.template} app`,
+      });
+      return {
+        meta: generated.meta,
+        commitOid: published.commitOid,
+        bundleHash: published.bundleHash,
+        snapshot: await buildSnapshot(),
+      };
+    }
+    case 'app.delete': {
+      const appId = assertAppId(operation.appId);
+      sqliteManager.close(appId);
+      publishedBundles.delete(appId);
+      lastRuntimeErrors.delete(appId);
+      await rm(join(rootDir, 'apps', appId), { recursive: true, force: true });
+      await rm(join(rootDir, '.staging', appId), { recursive: true, force: true });
+      const manifest = await readWorkbenchManifest(rootDir);
+      manifest.apps = manifest.apps.filter((item) => item.id !== appId);
+      if (manifest.activeAppId === appId) manifest.activeAppId = manifest.apps[0]?.id;
+      await writeWorkbenchManifest(rootDir, manifest);
+      await commitWorkbenchApp({ rootDir, appId, message: `chore(${appId}): remove workbench app` });
+      return await buildSnapshot();
+    }
+    case 'app.select': {
+      const appId = assertAppId(operation.appId);
+      const manifest = await readWorkbenchManifest(rootDir);
+      if (!manifest.apps.some((item) => item.id === appId)) {
+        throw Object.assign(new Error(`Workbench app not found: ${appId}`), { code: 'workbench_app_not_found' });
+      }
+      manifest.activeAppId = appId;
+      await writeWorkbenchManifest(rootDir, manifest);
+      if (!publishedBundles.has(appId)) {
+        await compileAndCachePublished(appId);
+      }
+      return await buildSnapshot();
+    }
+    case 'app.inspect': {
+      const manifest = await readWorkbenchManifest(rootDir);
+      const appId = operation.appId ? assertAppId(operation.appId) : manifest.activeAppId;
+      const catalogMd = operation.includeCatalog
+        ? await readFile(join(rootDir, '_runtime', 'data-catalog.md'), 'utf8').catch(() => '')
+        : undefined;
+      const uiCatalogMd = operation.includeUiCatalog
+        ? await readFile(join(rootDir, '_runtime', 'ui-catalog.md'), 'utf8').catch(() => '')
+        : undefined;
+      if (!appId) {
+        return { manifest, app: null, ...(catalogMd !== undefined ? { dataCatalogMd: catalogMd } : {}), ...(uiCatalogMd !== undefined ? { uiCatalogMd } : {}) };
+      }
+      const appDir = join(rootDir, 'apps', appId);
+      const stagingDir = join(rootDir, '.staging', appId);
+      const files = await readTextFiles(appDir);
+      const stagingFiles = fs.existsSync(stagingDir) ? await readTextFiles(stagingDir) : {};
+      let meta = null;
+      if (files['meta.json']) {
+        try {
+          meta = JSON.parse(files['meta.json']);
+        } catch {
+          meta = null;
+        }
+      }
+      const dbInfo = fs.existsSync(sqliteManager.dbPath(appId))
+        ? await sqliteManager.inspectDdlAndSamples(appId)
+        : { ddl: [], samples: {} };
+      const commits = await listWorkbenchCommits({ rootDir, appId, limit: 8 });
+      const app: WorkbenchAppInspection = {
+        appId,
+        meta,
+        files,
+        stagingFiles,
+        ddl: dbInfo.ddl,
+        samples: dbInfo.samples,
+        commits,
+        ...(lastRuntimeErrors.get(appId) ? { lastRuntimeError: lastRuntimeErrors.get(appId) } : {}),
+      };
+      return {
+        manifest,
+        app,
+        ...(catalogMd !== undefined ? { dataCatalogMd: catalogMd } : {}),
+        ...(uiCatalogMd !== undefined ? { uiCatalogMd } : {}),
+      };
+    }
+    case 'staging.write': {
+      const appId = assertAppId(operation.appId);
+      const stagingDir = await ensureStaging(appId);
+      const written: string[] = [];
+      for (const [rawPath, content] of Object.entries(operation.files)) {
+        const rel = assertSafeRelativeFile(rawPath);
+        const dest = resolve(stagingDir, rel);
+        if (!dest.startsWith(resolve(stagingDir) + sep)) {
+          throw Object.assign(new Error(`Path escapes staging directory: ${rawPath}`), { code: 'forbidden_file_path' });
+        }
+        await mkdir(dirname(dest), { recursive: true });
+        await writeFile(dest, content, 'utf8');
+        written.push(rel);
+      }
+      return { appId, written };
+    }
+    case 'app.verify': {
+      const appId = assertAppId(operation.appId);
+      const stagingDir = join(rootDir, '.staging', appId);
+      const targetDir =
+        operation.target === 'published' || !fs.existsSync(stagingDir) ? join(rootDir, 'apps', appId) : stagingDir;
+      const verified = await verifyWorkbenchApp({
+        workbenchRoot: rootDir,
+        appId,
+        sourceDir: targetDir,
+        catalog: currentCatalog,
+        runTypecheck: operation.runTypecheck ?? true,
+        tscBinaryPath: startConfig.tscBinaryPath,
+        allowLocalSqlite: targetDir === join(rootDir, 'apps', appId),
+      });
+      if (verified.artifacts) {
+        const schemaChanges = await sqliteManager.diffSchema(appId, verified.artifacts.schema);
+        verified.result.schemaChanges = schemaChanges;
+        verified.result.requiresDestructiveApproval = schemaChanges.some((c) => c.destructive);
+      }
+      return verified.result;
+    }
+    case 'app.publish': {
+      const appId = assertAppId(operation.appId);
+      const stagingDir = join(rootDir, '.staging', appId);
+      const sourceDir = fs.existsSync(stagingDir) ? stagingDir : join(rootDir, 'apps', appId);
+      const verified = await verifyWorkbenchApp({
+        workbenchRoot: rootDir,
+        appId,
+        sourceDir,
+        catalog: currentCatalog,
+        runTypecheck: true,
+        tscBinaryPath: startConfig.tscBinaryPath,
+        allowLocalSqlite: sourceDir === join(rootDir, 'apps', appId),
+      });
+      if (!verified.result.ok || !verified.artifacts) {
+        return { verify: verified.result, published: false } satisfies WorkbenchVerifyPublishResponse;
+      }
+      return await publishArtifacts(appId, sourceDir, verified.artifacts, {
+        commitMessage: operation.commitMessage,
+        sessionId: operation.sessionId,
+        userIntent: operation.userIntent,
+        allowDestructiveSchema: operation.allowDestructiveSchema,
+      });
+    }
+    case 'app.bundle': {
+      const appId = assertAppId(operation.appId);
+      const existing = publishedBundles.get(appId);
+      if (existing) return existing;
+      const compiled = await compileAndCachePublished(appId);
+      if (!compiled) {
+        throw Object.assign(new Error(`Compiled bundle unavailable for app: ${appId}`), {
+          code: 'workbench_bundle_unavailable',
+        });
+      }
+      return compiled;
+    }
+    case 'app.runtime_error': {
+      const appId = assertAppId(operation.appId);
+      const report: WorkbenchRuntimeErrorReport = {
+        appId,
+        message: operation.message.slice(0, 2000),
+        ...(operation.stack ? { stack: operation.stack.slice(0, 4000) } : {}),
+        timestamp: new Date().toISOString(),
+      };
+      lastRuntimeErrors.set(appId, report);
+      return report;
+    }
+    case 'git.log':
+      return { commits: await listWorkbenchCommits({ rootDir, appId: operation.appId, limit: operation.limit }) };
+    case 'git.diff':
+      return await diffWorkbenchApp({ rootDir, appId: assertAppId(operation.appId), oid: operation.oid });
+    case 'git.revert': {
+      const appId = assertAppId(operation.appId);
+      const reverted = await revertWorkbenchAppCode({ rootDir, appId, targetOid: operation.oid });
+      let dataRestored = false;
+      if (operation.restoreData) {
+        const backupFile = join(rootDir, '.data-backups', appId, `${operation.oid}.sqlite`);
+        if (fs.existsSync(backupFile)) {
+          await sqliteManager.restore(appId, backupFile);
+          dataRestored = true;
+        }
+      }
+      const bundle = await compileAndCachePublished(appId);
+      if (bundle) emit({ type: 'bundle.published', bundle });
+      lastRuntimeErrors.delete(appId);
+      return { ...reverted, dataRestored, bundleHash: bundle?.bundleHash };
+    }
+    case 'db.query':
+      return await sqliteManager.queryTable(assertAppId(operation.appId), operation.table, {
+        where: operation.where,
+        orderBy: operation.orderBy,
+        desc: operation.desc,
+        limit: operation.limit,
+      });
+    case 'db.insert':
+      return await sqliteManager.insertRow(assertAppId(operation.appId), operation.table, operation.row);
+    case 'db.update':
+      return await sqliteManager.updateRow(assertAppId(operation.appId), operation.table, operation.id, operation.patch);
+    case 'db.delete':
+      return await sqliteManager.deleteRow(assertAppId(operation.appId), operation.table, operation.id);
+    case 'kv.get':
+      return await sqliteManager.kvGet(assertAppId(operation.appId), operation.key);
+    case 'kv.set':
+      return await sqliteManager.kvSet(assertAppId(operation.appId), operation.key, operation.value);
+    case 'dataset.query': {
+      const dataset = currentCatalog?.datasets.find((d) => d.dataset_id === operation.datasetId);
+      const policy = dataset?.cache_policy ?? { kind: 'no_store' as const };
+      const queryKey = JSON.stringify(operation.query ?? {});
+      const cached = cacheEnforcer.get(operation.datasetId, queryKey, policy);
+      if (cached) return cached;
+      const live = (await invokeHost('seed.workbench.dataset.query', {
+        app_id: assertAppId(operation.appId),
+        dataset_id: operation.datasetId,
+        query: operation.query ?? {},
+      })) as DatasetQueryResult;
+      cacheEnforcer.set(operation.datasetId, queryKey, policy, live);
+      return live;
+    }
+    case 'cloud.available':
+      return await invokeHost('seed.workbench.cloud.available', {});
+    case 'cloud.list':
+      return await invokeHost('seed.workbench.cloud', { method: 'list_workbenches', arguments: {} });
+    case 'cloud.publish': {
+      const appId = assertAppId(operation.appId);
+      const manifest = await readWorkbenchManifest(rootDir);
+      const entry = manifest.apps.find((item) => item.id === appId);
+      if (!entry) throw Object.assign(new Error(`Workbench app not found: ${appId}`), { code: 'app_not_found' });
+      if (entry.cloud && entry.cloud.role !== 'owner') {
+        throw Object.assign(
+          new Error('当前打开的是他人分享的预览工作台，请先 Fork 为自己的二开版本后再发布更新。'),
+          { code: 'workbench_read_only' },
+        );
+      }
+
+      const appDir = join(rootDir, 'apps', appId);
+      const files = await readTextFiles(appDir);
+      const compiledBundle = publishedBundles.get(appId) ?? (await compileAndCachePublished(appId));
+      const webBundle = compiledBundle
+        ? {
+            bundle_js: compiledBundle.bundleJs,
+            app_css: compiledBundle.appCss,
+            bundle_hash: compiledBundle.bundleHash,
+          }
+        : undefined;
+      let referencedDatasets: string[] = [];
+      if (files['meta.json']) {
+        try {
+          const parsed = JSON.parse(files['meta.json']) as { datasets?: unknown };
+          if (Array.isArray(parsed.datasets)) {
+            referencedDatasets = parsed.datasets.filter((item): item is string => typeof item === 'string');
+          }
+        } catch {
+          // Ignore malformed meta
+        }
+      }
+
+      if (!entry.cloud) {
+        const created = (await invokeHost('seed.workbench.cloud', {
+          method: 'create_workbench',
+          arguments: {
+            title: entry.name,
+            slug: appId,
+            description: entry.description,
+            icon: entry.icon,
+            files,
+            ...(webBundle ? { web_bundle: webBundle } : {}),
+            commit_message: operation.commitMessage || `发布工作台「${entry.name}」`,
+            referenced_datasets: referencedDatasets,
+          },
+        })) as {
+          web_url?: string;
+          workbench: {
+            id: string;
+            data_space_id: string;
+            head_seq: number;
+            is_fork: boolean;
+            upstream_workbench_id?: string | null;
+            upstream_title?: string | null;
+            upstream_alive?: boolean;
+          };
+        };
+        const cloudBinding: WorkbenchCloudBinding = {
+          workbenchId: created.workbench.id,
+          dataSpaceId: created.workbench.data_space_id,
+          role: 'owner',
+          permission: 'owner',
+          dataAccess: 'read_write',
+          headSeq: created.workbench.head_seq,
+          isFork: Boolean(created.workbench.is_fork),
+          upstreamWorkbenchId: created.workbench.upstream_workbench_id ?? null,
+          upstreamTitle: created.workbench.upstream_title ?? null,
+          upstreamAlive: created.workbench.upstream_alive,
+          ...(created.web_url ? { webUrl: created.web_url } : {}),
+        };
+        manifest.apps = manifest.apps.map((item) =>
+          item.id === appId ? { ...item, cloud: cloudBinding, updatedAt: new Date().toISOString() } : item,
+        );
+        await writeWorkbenchManifest(rootDir, manifest);
+        return { mode: 'created', cloud: cloudBinding, workbench: created.workbench };
+      }
+
+      const pushed = (await invokeHost('seed.workbench.cloud', {
+        method: 'create_commit',
+        arguments: {
+          workbenchId: entry.cloud.workbenchId,
+          message: operation.commitMessage || `同步本地版本到云端`,
+          files,
+          ...(webBundle ? { web_bundle: webBundle } : {}),
+          ...(operation.adoptedUpstreamCommitId
+            ? { adopted_upstream_commit_id: operation.adoptedUpstreamCommitId }
+            : {}),
+          referenced_datasets: referencedDatasets,
+        },
+      })) as { commit: { id: string; seq: number; message: string }; notified_forks: number; web_url?: string };
+
+      const updatedBinding: WorkbenchCloudBinding = {
+        ...entry.cloud,
+        headSeq: pushed.commit.seq,
+        ...(pushed.web_url ? { webUrl: pushed.web_url } : {}),
+      };
+      manifest.apps = manifest.apps.map((item) =>
+        item.id === appId ? { ...item, cloud: updatedBinding, updatedAt: new Date().toISOString() } : item,
+      );
+      await writeWorkbenchManifest(rootDir, manifest);
+      return { mode: 'committed', cloud: updatedBinding, ...pushed };
+    }
+    case 'cloud.shares': {
+      const appId = assertAppId(operation.appId);
+      const manifest = await readWorkbenchManifest(rootDir);
+      const entry = manifest.apps.find((item) => item.id === appId);
+      if (!entry?.cloud) return { shares: [] };
+      return await invokeHost('seed.workbench.cloud', {
+        method: 'list_shares',
+        arguments: { workbenchId: entry.cloud.workbenchId },
+      });
+    }
+    case 'cloud.share': {
+      const appId = assertAppId(operation.appId);
+      const manifest = await readWorkbenchManifest(rootDir);
+      const entry = manifest.apps.find((item) => item.id === appId);
+      if (!entry?.cloud) {
+        throw Object.assign(new Error('请先将工作台发布到企业云端，再配置分享权限。'), {
+          code: 'not_published_to_cloud',
+        });
+      }
+      return await invokeHost('seed.workbench.cloud', {
+        method: 'upsert_share',
+        arguments: {
+          workbenchId: entry.cloud.workbenchId,
+          target_type: operation.targetType,
+          target_value: operation.targetValue,
+          permission: operation.permission,
+          data_access: operation.dataAccess,
+        },
+      });
+    }
+    case 'cloud.revoke_share': {
+      const appId = assertAppId(operation.appId);
+      const manifest = await readWorkbenchManifest(rootDir);
+      const entry = manifest.apps.find((item) => item.id === appId);
+      if (!entry?.cloud) {
+        throw Object.assign(new Error('该工作台尚未绑定云端记录。'), { code: 'not_published_to_cloud' });
+      }
+      return await invokeHost('seed.workbench.cloud', {
+        method: 'delete_share',
+        arguments: { workbenchId: entry.cloud.workbenchId, shareId: operation.shareId },
+      });
+    }
+    case 'cloud.directory':
+      return await invokeHost('seed.workbench.cloud', { method: 'get_org_directory', arguments: {} });
+    case 'cloud.sync_shares': {
+      const appId = assertAppId(operation.appId);
+      const manifest = await readWorkbenchManifest(rootDir);
+      const entry = manifest.apps.find((item) => item.id === appId);
+      if (!entry?.cloud) {
+        throw Object.assign(new Error('请先将工作台发布到企业云端，再配置分享权限。'), {
+          code: 'not_published_to_cloud',
+        });
+      }
+      return await invokeHost('seed.workbench.cloud', {
+        method: 'sync_shares',
+        arguments: {
+          workbenchId: entry.cloud.workbenchId,
+          targets: operation.targets.map((t) => ({
+            target_type: t.targetType,
+            target_value: t.targetValue,
+          })),
+          permission: operation.permission,
+          data_access: operation.dataAccess,
+        },
+      });
+    }
+    case 'cloud.web_share': {
+      const appId = assertAppId(operation.appId);
+      const manifest = await readWorkbenchManifest(rootDir);
+      const entry = manifest.apps.find((item) => item.id === appId);
+      if (!entry?.cloud) {
+        throw Object.assign(new Error('请先将工作台发布到企业云端，再配置网页分享。'), {
+          code: 'not_published_to_cloud',
+        });
+      }
+      const updated = (await invokeHost('seed.workbench.cloud', {
+        method: 'update_web_share',
+        arguments: {
+          workbenchId: entry.cloud.workbenchId,
+          ...(operation.webShareMode ? { web_share_mode: operation.webShareMode } : {}),
+          ...(operation.webDataAccess ? { web_data_access: operation.webDataAccess } : {}),
+        },
+      })) as { web_url?: string; workbench?: Record<string, unknown> };
+      if (updated?.web_url && entry.cloud.webUrl !== updated.web_url) {
+        manifest.apps = manifest.apps.map((item) =>
+          item.id === appId && item.cloud
+            ? { ...item, cloud: { ...item.cloud, webUrl: updated.web_url } }
+            : item,
+        );
+        await writeWorkbenchManifest(rootDir, manifest);
+      }
+      return updated;
+    }
+    case 'cloud.open_shared':
+    case 'cloud.fork': {
+      const detail = (
+        operation.type === 'cloud.fork'
+          ? await invokeHost('seed.workbench.cloud', {
+              method: 'fork_workbench',
+              arguments: {
+                workbenchId: operation.workbenchId,
+                ...(operation.title ? { title: operation.title } : {}),
+                ...(operation.dataMode ? { data_mode: operation.dataMode } : {}),
+              },
+            })
+          : await invokeHost('seed.workbench.cloud', {
+              method: 'get_workbench',
+              arguments: { workbenchId: operation.workbenchId },
+            })
+      ) as {
+        web_url?: string;
+        workbench: {
+          id: string;
+          slug: string;
+          title: string;
+          description: string;
+          icon: string | null;
+          data_space_id: string;
+          head_seq: number;
+          is_fork: boolean;
+          upstream_workbench_id?: string | null;
+          upstream_title?: string | null;
+          upstream_alive?: boolean;
+          access?: {
+            role: 'owner' | 'shared';
+            permission: 'owner' | 'view_only' | 'allow_fork';
+            data_access: 'read' | 'read_write';
+          };
+        };
+        head_commit: { files: Record<string, string>; seq: number } | null;
+      };
+
+      const remoteFiles = detail.head_commit?.files ?? {};
+      if (!Object.keys(remoteFiles).length) {
+        throw Object.assign(new Error('目标云端工作台暂无可运行的代码快照。'), { code: 'empty_cloud_snapshot' });
+      }
+
+      const manifest = await readWorkbenchManifest(rootDir);
+      const existingByCloud = manifest.apps.find((item) => item.cloud?.workbenchId === detail.workbench.id);
+      const rawSlug = detail.workbench.slug.toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '');
+      const candidateBase = rawSlug && /^[a-z]/.test(rawSlug) ? rawSlug.slice(0, 34) : `cloud-${detail.workbench.id.slice(0, 8)}`;
+      let localAppId = existingByCloud?.id ?? candidateBase;
+      if (!existingByCloud && (!WORKBENCH_APP_ID_REGEX.test(localAppId) || manifest.apps.some((a) => a.id === localAppId))) {
+        localAppId = `wb-${detail.workbench.id.slice(0, 8)}-${Date.now().toString(36).slice(-4)}`;
+      }
+      assertAppId(localAppId);
+
+      const stagingDir = join(rootDir, '.staging', localAppId);
+      await rm(stagingDir, { recursive: true, force: true });
+      await mkdir(stagingDir, { recursive: true });
+      for (const [rel, content] of Object.entries(remoteFiles)) {
+        const safeRel = assertSafeRelativeFile(rel);
+        let finalContent = content;
+        if (safeRel === 'meta.json') {
+          try {
+            const parsed = JSON.parse(content) as Record<string, unknown>;
+            parsed.id = localAppId;
+            parsed.name = detail.workbench.title;
+            if (detail.workbench.description) parsed.description = detail.workbench.description;
+            finalContent = JSON.stringify(parsed, null, 2);
+          } catch {
+            // Keep original content if not valid JSON
+          }
+        }
+        const dest = join(stagingDir, safeRel);
+        await mkdir(dirname(dest), { recursive: true });
+        await writeFile(dest, finalContent, 'utf8');
+      }
+
+      const verified = await verifyWorkbenchApp({
+        workbenchRoot: rootDir,
+        appId: localAppId,
+        sourceDir: stagingDir,
+        catalog: currentCatalog,
+        runTypecheck: false,
+        tscBinaryPath: startConfig.tscBinaryPath,
+      });
+      if (!verified.result.ok || !verified.artifacts) {
+        await rm(stagingDir, { recursive: true, force: true });
+        throw Object.assign(
+          new Error(`云端工作台校验未通过：${verified.result.issues.map((i) => i.message).join('; ')}`),
+          { code: 'cloud_workbench_verify_failed' },
+        );
+      }
+
+      await publishArtifacts(localAppId, stagingDir, verified.artifacts, {
+        commitMessage:
+          operation.type === 'cloud.fork'
+            ? `fork(${localAppId}): 从「${detail.workbench.upstream_title || detail.workbench.title}」派生`
+            : `sync(${localAppId}): 拉取云端分享预览 #${detail.workbench.head_seq}`,
+      });
+
+      const updatedManifest = await readWorkbenchManifest(rootDir);
+      const binding: WorkbenchCloudBinding = {
+        workbenchId: detail.workbench.id,
+        dataSpaceId: detail.workbench.data_space_id,
+        role: operation.type === 'cloud.fork' ? 'owner' : (detail.workbench.access?.role ?? 'shared'),
+        permission:
+          operation.type === 'cloud.fork'
+            ? 'owner'
+            : (detail.workbench.access?.permission ?? 'view_only'),
+        dataAccess:
+          operation.type === 'cloud.fork'
+            ? 'read_write'
+            : (detail.workbench.access?.data_access ?? 'read_write'),
+        headSeq: detail.workbench.head_seq,
+        isFork: Boolean(detail.workbench.is_fork),
+        upstreamWorkbenchId: detail.workbench.upstream_workbench_id ?? null,
+        upstreamTitle: detail.workbench.upstream_title ?? null,
+        upstreamAlive: detail.workbench.upstream_alive,
+        ...(detail.web_url ? { webUrl: detail.web_url } : {}),
+      };
+      updatedManifest.apps = updatedManifest.apps.map((item) =>
+        item.id === localAppId ? { ...item, cloud: binding } : item,
+      );
+      updatedManifest.activeAppId = localAppId;
+      await writeWorkbenchManifest(rootDir, updatedManifest);
+      return { appId: localAppId, cloud: binding, workbench: detail.workbench };
+    }
+    case 'cloud.sync_status': {
+      const appId = assertAppId(operation.appId);
+      const manifest = await readWorkbenchManifest(rootDir);
+      const entry = manifest.apps.find((item) => item.id === appId);
+      if (!entry?.cloud) {
+        return {
+          is_fork: false,
+          upstream_alive: false,
+          upstream_workbench_id: null,
+          upstream_title: null,
+          ahead_count: 0,
+          behind_count: 0,
+          last_synced_upstream_commit_id: null,
+          upstream_head_commit_id: null,
+          pending_commits: [],
+        };
+      }
+      return await invokeHost('seed.workbench.cloud', {
+        method: 'get_sync_status',
+        arguments: { workbenchId: entry.cloud.workbenchId },
+      });
+    }
+    case 'cloud.upstream_diff': {
+      const appId = assertAppId(operation.appId);
+      const manifest = await readWorkbenchManifest(rootDir);
+      const entry = manifest.apps.find((item) => item.id === appId);
+      if (!entry?.cloud) {
+        throw Object.assign(new Error('当前工作台尚未绑定云端上游。'), { code: 'not_published_to_cloud' });
+      }
+      return await invokeHost('seed.workbench.cloud', {
+        method: 'get_upstream_diff',
+        arguments: { workbenchId: entry.cloud.workbenchId },
+      });
+    }
+    case 'cloud.dismiss_sync': {
+      const appId = assertAppId(operation.appId);
+      const manifest = await readWorkbenchManifest(rootDir);
+      const entry = manifest.apps.find((item) => item.id === appId);
+      if (!entry?.cloud) {
+        throw Object.assign(new Error('当前工作台尚未绑定云端上游。'), { code: 'not_published_to_cloud' });
+      }
+      return await invokeHost('seed.workbench.cloud', {
+        method: 'dismiss_sync',
+        arguments: {
+          workbenchId: entry.cloud.workbenchId,
+          ...(operation.upstreamCommitId ? { upstream_commit_id: operation.upstreamCommitId } : {}),
+        },
+      });
+    }
+    case 'cloud.data.list': {
+      const appId = assertAppId(operation.appId);
+      const manifest = await readWorkbenchManifest(rootDir);
+      const entry = manifest.apps.find((item) => item.id === appId);
+      if (!entry?.cloud?.dataSpaceId) {
+        throw Object.assign(
+          new Error('当前工作台尚未发布到企业云端，请先点击右上角「云端分享」发布以启用实时协作数据空间。'),
+          { code: 'data_space_not_bound' },
+        );
+      }
+      return await invokeHost('seed.workbench.cloud', {
+        method: 'list_data_space_records',
+        arguments: {
+          spaceId: entry.cloud.dataSpaceId,
+          collection: operation.collection,
+          ...(operation.sinceRevision !== undefined ? { since_revision: operation.sinceRevision } : {}),
+          ...(operation.limit !== undefined ? { limit: operation.limit } : {}),
+        },
+      });
+    }
+    case 'cloud.data.upsert': {
+      const appId = assertAppId(operation.appId);
+      const manifest = await readWorkbenchManifest(rootDir);
+      const entry = manifest.apps.find((item) => item.id === appId);
+      if (!entry?.cloud?.dataSpaceId) {
+        throw Object.assign(
+          new Error('当前工作台尚未发布到企业云端，请先点击右上角「云端分享」发布以启用实时协作数据空间。'),
+          { code: 'data_space_not_bound' },
+        );
+      }
+      return await invokeHost('seed.workbench.cloud', {
+        method: 'upsert_data_space_record',
+        arguments: {
+          spaceId: entry.cloud.dataSpaceId,
+          collection: operation.collection,
+          recordKey: operation.recordKey,
+          data: operation.data,
+          ...(operation.expectedVersion !== undefined ? { expected_version: operation.expectedVersion } : {}),
+        },
+      });
+    }
+    case 'cloud.data.delete': {
+      const appId = assertAppId(operation.appId);
+      const manifest = await readWorkbenchManifest(rootDir);
+      const entry = manifest.apps.find((item) => item.id === appId);
+      if (!entry?.cloud?.dataSpaceId) {
+        throw Object.assign(
+          new Error('当前工作台尚未发布到企业云端，无法删除云端协作记录。'),
+          { code: 'data_space_not_bound' },
+        );
+      }
+      return await invokeHost('seed.workbench.cloud', {
+        method: 'delete_data_space_record',
+        arguments: {
+          spaceId: entry.cloud.dataSpaceId,
+          collection: operation.collection,
+          recordKey: operation.recordKey,
+        },
+      });
+    }
+    case 'seedapp.inspect': {
+      const extractDir = join(rootDir, '.staging', `_inspect_${randomUUID()}`);
+      try {
+        return await inspectSeedAppArchive({
+          archivePath: operation.archivePath,
+          extractDir,
+          workbenchRoot: rootDir,
+          catalog: currentCatalog,
+        });
+      } finally {
+        await rm(extractDir, { recursive: true, force: true });
+      }
+    }
+    case 'seedapp.import': {
+      const extractDir = join(rootDir, '.staging', `_import_${randomUUID()}`);
+      try {
+        const inspected = await inspectSeedAppArchive({
+          archivePath: operation.archivePath,
+          extractDir,
+          workbenchRoot: rootDir,
+          catalog: currentCatalog,
+        });
+        if (!inspected.ok || !inspected.meta) {
+          throw Object.assign(
+            new Error(`Import verification failed: ${inspected.issues.map((i) => i.message).join('; ')}`),
+            { code: 'seedapp_import_rejected' },
+          );
+        }
+        const approvedDatasets = new Set(operation.approvedDatasets);
+        const approvedCaps = new Set(operation.approvedCapabilities);
+        const unapprovedDs = inspected.requestedDatasets.filter((id) => !approvedDatasets.has(id));
+        const unapprovedCaps = inspected.requestedCapabilities.filter((id) => !approvedCaps.has(id));
+        if (unapprovedDs.length || unapprovedCaps.length) {
+          throw Object.assign(new Error('All requested datasets and capabilities must be explicitly approved before import.'), {
+            code: 'seedapp_approval_required',
+          });
+        }
+        const stagingDir = join(rootDir, '.staging', inspected.meta.id);
+        await rm(stagingDir, { recursive: true, force: true });
+        await cp(extractDir, stagingDir, { recursive: true });
+        const verified = await verifyWorkbenchApp({
+          workbenchRoot: rootDir,
+          appId: inspected.meta.id,
+          sourceDir: stagingDir,
+          catalog: currentCatalog,
+          runTypecheck: true,
+          tscBinaryPath: startConfig.tscBinaryPath,
+        });
+        if (!verified.result.ok || !verified.artifacts) {
+          throw new Error(`Imported app failed verification: ${verified.result.issues.map((i) => i.message).join('; ')}`);
+        }
+        return await publishArtifacts(inspected.meta.id, stagingDir, verified.artifacts, {
+          commitMessage: `feat(${inspected.meta.id}): import external .seedapp archive`,
+        });
+      } finally {
+        await rm(extractDir, { recursive: true, force: true });
+      }
+    }
+    case 'seedapp.pack': {
+      const appId = assertAppId(operation.appId);
+      return await packWorkbenchApp({
+        sourceDir: join(rootDir, 'apps', appId),
+        outputFile: operation.outputFile,
+      });
+    }
+  }
+}
+
+async function handleCommand(command: WorkbenchRuntimeCommand) {
+  if (command.type === 'host.result') {
+    const pending = pendingHost.get(command.requestId);
+    if (!pending) return;
+    pendingHost.delete(command.requestId);
+    if (command.ok) pending.resolve(command.result);
+    else {
+      pending.reject(
+        Object.assign(new Error(command.error || 'Host service failed.'), {
+          code: command.errorCode || 'host_service_failed',
+        }),
+      );
+    }
+    return;
+  }
+  if (command.type === 'start') {
+    await startRuntime(command.config);
+    return;
+  }
+  if (command.type === 'call') {
+    try {
+      const result = await executeOperation(command.operation);
+      emit({ type: 'result', requestId: command.requestId, ok: true, result });
+    } catch (error) {
+      emit({
+        type: 'result',
+        requestId: command.requestId,
+        ok: false,
+        error: error instanceof Error ? error.message : String(error),
+        errorCode:
+          error && typeof error === 'object' && 'code' in error && typeof error.code === 'string'
+            ? error.code
+            : 'workbench_runtime_error',
+      });
+    }
+    return;
+  }
+  if (command.type === 'stop') {
+    sqliteManager?.closeAll();
+    process.exit(0);
+  }
+}
+
+parentPort.on('message', (event) => {
+  void handleCommand(event.data as WorkbenchRuntimeCommand).catch((error) => {
+    reportDiagnostic('workbench_runtime.command_failed', error);
+  });
+});

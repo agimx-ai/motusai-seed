@@ -2,11 +2,17 @@ import { fetchMcpClients } from './mcp-clients';
 import type { McpClientEntry } from '../shared/mcp-clients';
 import { join } from 'node:path';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
-import { app, BrowserWindow, clipboard, nativeTheme, net, powerSaveBlocker, shell, session } from 'electron';
+import { app, BrowserWindow, clipboard, dialog, nativeTheme, net, powerSaveBlocker, shell, session } from 'electron';
 import { z } from 'zod';
 import { buildConfig } from '../shared/build-config.generated';
-import type {
-  AppUpdateState,
+import {
+  BUILTIN_AGENT_STORAGE_ID,
+  LEGACY_AGENT_HARNESS_PLUGIN_ID,
+  type BuiltinAgentOperation,
+} from '../shared/agent-runtime';
+import {
+  pluginConfigurationKey,
+  type AppUpdateState,
   AuditQueryInput,
   LocalClientAuthorization,
   MascotState,
@@ -57,6 +63,11 @@ import {
 import { pluginAuditRecordSchema, seedCatalogResponseSchema, serverUrlSchema } from '../shared/validation';
 import { resolveSeedLocalizedText } from '../shared/plugin-manifest';
 import { ConnectorManager } from './connector-manager';
+import { AgentRuntimeManager } from './agent-runtime-manager';
+import { WorkbenchRuntimeManager } from './workbench-runtime-manager';
+import type { WorkbenchPublishedBundle, WorkbenchRuntimeOperation } from '../shared/workbench';
+import { filterRetiredCatalogPlugins, filterRetiredRuntimePlugins } from './builtin-retired-plugins';
+import { migrateLegacyAgentHarness } from './legacy-agent-harness-migration';
 import {
   createCloudAuthorization,
   cloudSessionWasRejected,
@@ -131,6 +142,7 @@ export class SeedRuntime {
   private readonly pluginConfigurationWrites = new Map<string, Promise<unknown>>();
   readonly store: SeedStore;
   readonly connector: ConnectorManager;
+  readonly agentRuntime: AgentRuntimeManager;
   private readonly seedCloudUrl = serverUrlSchema.parse(buildConfig.seedCloudUrl);
   private readonly obsidianPlugin = new ObsidianPluginInstaller(
     this.seedCloudUrl, (url, options) => net.fetch(url, options), registeredObsidianVaultPaths,
@@ -194,6 +206,7 @@ export class SeedRuntime {
   private readonly audioService: AudioService;
   private readonly sidecarProcessService: SidecarProcessService;
   private readonly sandboxHost: SeedPluginSandboxSupervisor;
+  private readonly workbenchRuntime: WorkbenchRuntimeManager;
   private readonly nativeHost: NativePluginManager;
   private readonly pluginViewHosts = new Map<string, SeedPluginViewHost>();
   private readonly pluginViewPreparations = new Map<BrowserWindow, Map<string, AbortController>>();
@@ -451,6 +464,11 @@ export class SeedRuntime {
         await this.invokePluginBroker(String(argumentsValue.package_id || ''), 'seed.user-profile', argumentsValue),
     ],
     [
+      'seed.agent',
+      async (argumentsValue) =>
+        await this.invokePluginBroker(String(argumentsValue.package_id || ''), 'seed.agent', argumentsValue),
+    ],
+    [
       'seed.plugin-capabilities',
       async (argumentsValue) =>
         await this.invokePluginBroker(
@@ -583,10 +601,14 @@ export class SeedRuntime {
       async (argumentsValue) => {
         const packageId = String(argumentsValue.package_id || '');
         const pluginVersion = String(argumentsValue.plugin_version || '');
+        const isBuiltinHostConsumer =
+          packageId === BUILTIN_AGENT_STORAGE_ID ||
+          packageId === 'builtin.workbench' ||
+          packageId.startsWith('workbench:');
         const plugin = this.runtimePlugins.find(
           (candidate) => candidate.package_id === packageId && candidate.version === pluginVersion,
         );
-        if (!plugin) throw new Error('插件审计事件来源无效。');
+        if (!plugin && !isBuiltinHostConsumer) throw new Error('插件审计事件来源无效。');
         const entry = pluginAuditRecordSchema.parse(argumentsValue.entry);
         const locale = resolveSeedLocale(this.store.languagePreference());
         const trace =
@@ -774,7 +796,7 @@ export class SeedRuntime {
       appVersion: app.getVersion(),
       automaticEnabled: () => this.store.autoUpdatePlugins(),
       account: () => (this.authStatus.status === 'signed_in' && !this.stopping ? this.user?.id : undefined),
-      installed: () => this.installedPlugins,
+      installed: () => filterRetiredCatalogPlugins(this.installedPlugins),
       canUpdate: (plugin) => this.pluginIsAuthorized(plugin.id),
       refreshCatalog: () => this.refreshPluginCatalog(),
       read: (account) => this.store.pluginUpdateCheckpoint(account),
@@ -890,6 +912,45 @@ export class SeedRuntime {
           event: `process.${stream}`,
           message: chunk,
         }),
+    );
+    this.agentRuntime = new AgentRuntimeManager(
+      buildConfig.appName,
+      (service, args) => this.invokeBuiltinAgentHostService(service, args),
+      (_ownerId, _run) => {
+        // Run state notifications will be bridged to subscribed plugins/views in Step 5.
+      },
+      (event, error) => {
+        this.diagnostics.record({
+          level: 'error',
+          source: 'main',
+          event,
+          ...errorDetails(error),
+        });
+      },
+      (stream, chunk) =>
+        this.diagnostics.record({
+          level: stream === 'stderr' ? 'warn' : 'info',
+          source: 'main',
+          event: `agent_runtime.process.${stream}`,
+          message: chunk,
+        }),
+    );
+    this.workbenchRuntime = new WorkbenchRuntimeManager(
+      app.getPath('userData'),
+      () => resolveSeedLocale(this.store.languagePreference()),
+      (service, args) => this.invokeWorkbenchHostService(service, args),
+      (bundle) => {
+        this.emit({
+          type: 'workbench.bundle_published',
+          bundle: {
+            appId: bundle.appId,
+            bundleHash: bundle.bundleHash,
+            appCss: bundle.appCss,
+            updatedAt: bundle.updatedAt,
+          },
+        });
+      },
+      this.diagnostics,
     );
     this.nativeHost = new NativePluginManager(
       buildConfig.appName,
@@ -1011,6 +1072,26 @@ export class SeedRuntime {
 
   async initialize() {
     await this.store.load();
+    try {
+      const migration = await migrateLegacyAgentHarness({
+        userDataPath: app.getPath('userData'),
+        store: this.store,
+      });
+      if (migration.migrated) {
+        await this.store.auditSystem(
+          'agent.legacy_migrated',
+          'allowed',
+          `已自动迁移旧大脑数据（配置 ${migration.copiedConfigs} 项、凭据 ${migration.copiedSecrets} 项、文件 ${migration.copiedFiles} 个、客户端授权 ${migration.migratedClientScopes} 条）。`,
+        );
+      }
+    } catch (error) {
+      this.diagnostics.record({
+        level: 'error',
+        source: 'main',
+        event: 'agent.legacy_migration.failed',
+        ...errorDetails(error),
+      });
+    }
     await this.companionDiscoveries.loadCache();
     this.developmentStatus = new PluginDevelopmentStatusWriter(
       join(app.getPath('userData'), 'plugins/development'),
@@ -1034,6 +1115,20 @@ export class SeedRuntime {
       await this.store.clearCloudSession();
     }
     this.connector.start();
+    void this.agentRuntime
+      .start({
+        dataPath: join(app.getPath('userData'), 'agent-runtime'),
+        locale: resolveSeedLocale(this.store.languagePreference()),
+        appVersion: app.getVersion(),
+      })
+      .catch((error) => {
+        this.diagnostics.record({
+          level: 'error',
+          source: 'main',
+          event: 'agent_runtime.startup.failed',
+          ...errorDetails(error),
+        });
+      });
     this.entitlementTimer = setInterval(() => {
       if (!this.user) return;
       void this.refreshInstalledEntitlements().catch(() => {
@@ -1324,7 +1419,7 @@ export class SeedRuntime {
       announcements: this.user ? this.announcements.snapshot() : [],
       companionDiscoveries: this.companionDiscoveries.snapshot(),
       mcpClients: this.mcpClients,
-      plugins: this.installedPlugins
+      plugins: filterRetiredCatalogPlugins(this.installedPlugins)
         .filter((plugin) => this.pluginIsAuthorized(plugin.id))
         .map((plugin) => {
           const runtime = this.runtimePlugins.find((candidate) => candidate.package_id === plugin.id);
@@ -1690,7 +1785,9 @@ export class SeedRuntime {
 
   async setLanguagePreference(preference: SeedLanguagePreference) {
     await this.store.setLanguagePreference(preference);
-    this.sandboxHost.setLocale(resolveSeedLocale(preference));
+    const locale = resolveSeedLocale(preference);
+    this.sandboxHost.setLocale(locale);
+    this.agentRuntime.configureLocale(locale);
     this.languagePreferenceChanged(preference);
     this.updatePluginViewAppearance();
     this.configureWorker();
@@ -2256,8 +2353,9 @@ export class SeedRuntime {
         })),
       })),
     );
-    for (const plugin of items) this.verifiedCatalogPlugins.set(plugin.id, plugin);
-    return { items, ...(parsed.next_cursor ? { nextCursor: parsed.next_cursor } : {}) };
+    const visibleItems = filterRetiredCatalogPlugins(items);
+    for (const plugin of visibleItems) this.verifiedCatalogPlugins.set(plugin.id, plugin);
+    return { items: visibleItems, ...(parsed.next_cursor ? { nextCursor: parsed.next_cursor } : {}) };
   }
 
   async refreshPluginCatalog(options: { refreshEntitlements?: boolean } = {}) {
@@ -2605,12 +2703,12 @@ export class SeedRuntime {
       const { configuration_revision: _configurationRevision, ...source } = plugin;
       return JSON.stringify(source);
     };
-    const next = [
+    const next = filterRetiredRuntimePlugins([
       ...downloadedRuntime.filter(
         (plugin) => !developmentIds.has(plugin.package_id) && this.pluginIsAuthorized(plugin.package_id),
       ),
       ...development.map((entry) => entry.runtime),
-    ].map(
+    ]).map(
       (candidate) =>
         this.runtimePlugins.find((previous) => sourceIdentity(previous) === sourceIdentity(candidate)) ?? candidate,
     );
@@ -2853,6 +2951,17 @@ export class SeedRuntime {
   ): Promise<unknown> {
     assertActive?.();
     if (service === 'seed.cloud.resources') return this.cloudResources.invoke(packageId, argumentsValue, assertActive);
+    if (service === 'seed.agent') {
+      const plugin = this.runtimePlugins.find(
+        (candidate) => candidate.package_id === packageId && candidate.api_version === 2 && candidate.has_service,
+      );
+      if (!plugin || !this.pluginIsAuthorized(packageId) || !plugin.permissions.includes('agent.sessions')) {
+        throw Object.assign(new Error('插件未声明 agent.sessions 权限，无法调用内置 Agent。'), {
+          code: 'broker_permission_denied',
+        });
+      }
+      return await this.invokePluginAgentService(packageId, argumentsValue);
+    }
     if (service === 'seed.user-profile') {
       const plugin = this.runtimePlugins.find(
         (candidate) => candidate.package_id === packageId && candidate.api_version === 2 && candidate.has_service,
@@ -3279,6 +3388,530 @@ export class SeedRuntime {
     });
   }
 
+  async callBuiltinAgent<T = unknown>(operation: BuiltinAgentOperation, signal?: AbortSignal): Promise<T> {
+    return await this.agentRuntime.call<T>(operation, signal);
+  }
+
+  private async invokePluginAgentService(packageId: string, args: Record<string, unknown>): Promise<unknown> {
+    const operation = z.string().min(1).parse(args.operation);
+    switch (operation) {
+      case 'models.list':
+        return await this.agentRuntime.call({ type: 'models.list' });
+      case 'skills.list':
+        return await this.agentRuntime.call({ type: 'skills.list' });
+      case 'sessions.open': {
+        const input = z
+          .object({
+            context_id: z.string().min(1).max(256),
+            reset: z.boolean().optional(),
+            visibility: z.string().max(64).optional(),
+            skill_paths: z.array(z.string().min(1).max(1024)).max(16).optional(),
+            cwd: z.string().min(1).max(1024).optional(),
+          })
+          .parse(args);
+        return await this.agentRuntime.call({
+          type: 'sessions.open',
+          owner_id: packageId,
+          profile: 'plugin-channel',
+          ...input,
+        });
+      }
+      case 'sessions.get': {
+        const input = z
+          .object({ context_id: z.string().min(1).max(256), session_id: z.string().min(1).max(256).optional() })
+          .parse(args);
+        return await this.agentRuntime.call({ type: 'sessions.get', owner_id: packageId, ...input });
+      }
+      case 'sessions.reset': {
+        const input = z
+          .object({ context_id: z.string().min(1).max(256), cwd: z.string().min(1).max(1024).optional() })
+          .parse(args);
+        return await this.agentRuntime.call({ type: 'sessions.reset', owner_id: packageId, ...input });
+      }
+      case 'sessions.read_resource': {
+        const input = z
+          .object({
+            context_id: z.string().min(1).max(256),
+            session_id: z.string().min(1).max(256),
+            uri: z.string().min(1).max(2048),
+          })
+          .parse(args);
+        return await this.agentRuntime.call({ type: 'sessions.read_resource', owner_id: packageId, ...input });
+      }
+      case 'contexts.delete': {
+        const input = z.object({ context_id: z.string().min(1).max(256) }).parse(args);
+        return await this.agentRuntime.call({ type: 'contexts.delete', owner_id: packageId, ...input });
+      }
+      case 'events.append': {
+        const input = z
+          .object({
+            context_id: z.string().min(1).max(256),
+            session_id: z.string().min(1).max(256),
+            event_id: z.string().min(1).max(256).optional(),
+            role: z.enum(['user', 'assistant', 'system']).optional(),
+            text: z.string().max(200_000),
+          })
+          .parse(args);
+        return await this.agentRuntime.call({ type: 'events.append', owner_id: packageId, ...input });
+      }
+      case 'messages.submit': {
+        const input = z
+          .object({
+            context_id: z.string().min(1).max(256),
+            session_id: z.string().min(1).max(256),
+            text: z.string().max(200_000),
+            model: z.string().min(1).max(200).optional(),
+            thinking: z.string().min(1).max(64).optional(),
+            skill_ids: z.array(z.string().min(1).max(64)).max(16).optional(),
+            attachments: z.array(z.unknown()).max(32).optional(),
+            event_id: z.string().min(1).max(256).optional(),
+            tool_policy: z.enum(['default', 'all', 'read_only', 'attachments_only', 'none']).optional(),
+            mode: z.enum(['chat', 'task']).optional(),
+            question_mode: z.enum(['interactive', 'conversation']).optional(),
+            session_control: z.enum(['manual', 'agent']).optional(),
+            cwd: z.string().min(1).max(1024).optional(),
+          })
+          .refine((value) => value.text.trim().length > 0 || (value.attachments?.length ?? 0) > 0, {
+            message: 'Either text or attachments must be provided.',
+          })
+          .parse(args);
+        return await this.agentRuntime.call({
+          type: 'messages.submit',
+          owner_id: packageId,
+          profile: 'plugin-channel',
+          ...input,
+        });
+      }
+      case 'runs.get': {
+        const input = z.object({ run_id: z.string().min(1).max(256) }).parse(args);
+        return await this.agentRuntime.call({ type: 'runs.get', owner_id: packageId, ...input });
+      }
+      case 'runs.wait': {
+        const input = z
+          .object({
+            run_id: z.string().min(1).max(256),
+            timeout_ms: z.number().int().min(50).max(600_000).optional(),
+          })
+          .parse(args);
+        return await this.agentRuntime.call({ type: 'runs.wait', owner_id: packageId, ...input });
+      }
+      case 'runs.events': {
+        const input = z
+          .object({
+            run_id: z.string().min(1).max(256),
+            after: z.number().int().min(0).optional(),
+            wait_ms: z.number().int().min(0).max(30_000).optional(),
+          })
+          .parse(args);
+        return await this.agentRuntime.call({ type: 'runs.events', owner_id: packageId, ...input });
+      }
+      case 'runs.cancel': {
+        const input = z.object({ run_id: z.string().min(1).max(256) }).parse(args);
+        return await this.agentRuntime.call({ type: 'runs.cancel', owner_id: packageId, ...input });
+      }
+      default:
+        throw Object.assign(new Error(`Unsupported seed.agent operation: ${operation}`), {
+          code: 'invalid_agent_operation',
+        });
+    }
+  }
+
+  private async invokeBuiltinAgentHostService(service: string, argumentsValue: Record<string, unknown>): Promise<unknown> {
+    if (service === 'seed.workbench.invoke') {
+      const operation = z.object({ type: z.string().min(1).max(64) }).passthrough().parse(argumentsValue.operation);
+      return await this.workbenchRuntime.call(operation as WorkbenchRuntimeOperation);
+    }
+    if (service === 'seed.agent.tools.list') {
+      const locale = resolveSeedLocale(this.store.languagePreference());
+      const descriptors: Array<{
+        provider_plugin_id: string;
+        capability_id: string;
+        method: string;
+        tool_name: string;
+        description: string;
+        risk: 'read' | 'write' | 'control';
+        input_schema?: Record<string, unknown>;
+        annotations?: Record<string, unknown>;
+      }> = [];
+      for (const plugin of this.runtimePlugins) {
+        if (!this.pluginIsAuthorized(plugin.package_id)) continue;
+        for (const capability of this.pluginCapabilityCatalog.capabilities(plugin)) {
+          if (capability.exposure === 'local') continue;
+          for (const method of capability.methods) {
+            if (method.annotations?.['agent.tool'] !== true) continue;
+            const alias = method.annotations?.['agent.tool_name'];
+            descriptors.push({
+              provider_plugin_id: plugin.package_id,
+              capability_id: capability.id,
+              method: method.name,
+              tool_name: typeof alias === 'string' && alias.trim() ? alias.trim() : `${capability.id}.${method.name}`,
+              description: resolveSeedLocalizedText(method.description, locale, `${capability.id}.${method.name}`),
+              risk: method.risk,
+              ...(method.inputSchema ? { input_schema: method.inputSchema } : {}),
+              ...(method.annotations ? { annotations: method.annotations } : {}),
+            });
+          }
+        }
+      }
+      return descriptors;
+    }
+    if (service === 'seed.agent.tools.invoke') {
+      const input = z
+        .object({
+          provider_plugin_id: z.string().min(1),
+          capability: z.string().min(1),
+          method: z.string().min(1),
+          arguments: z.record(z.string(), z.unknown()).default({}),
+          request_id: z.string().min(1).optional(),
+        })
+        .parse(argumentsValue);
+      const plugin = this.runtimePlugins.find(
+        (candidate) => candidate.package_id === input.provider_plugin_id && this.pluginIsAuthorized(candidate.package_id),
+      );
+      const declared = plugin
+        ? this.pluginCapabilityCatalog
+            .capabilities(plugin)
+            .find((capability) => capability.id === input.capability && capability.exposure !== 'local')
+            ?.methods.find((method) => method.name === input.method && method.annotations?.['agent.tool'] === true)
+        : undefined;
+      if (!declared) {
+        throw Object.assign(new Error(`Tool ${input.capability}.${input.method} is unavailable or not opted in.`), {
+          code: 'agent_tool_unavailable',
+        });
+      }
+      return await this.connector.invokePluginCapability(
+        BUILTIN_AGENT_STORAGE_ID,
+        {
+          provider_plugin_id: input.provider_plugin_id,
+          capability: input.capability,
+          method: input.method,
+          arguments: input.arguments,
+          request_id: input.request_id || randomUUID(),
+        },
+        [BUILTIN_AGENT_STORAGE_ID],
+      );
+    }
+    if (service === 'seed.agent.storage.get') {
+      const settingId = z.string().min(1).max(128).parse(argumentsValue.setting_id);
+      return this.store.pluginConfiguration(pluginConfigurationKey(BUILTIN_AGENT_STORAGE_ID, settingId));
+    }
+    if (service === 'seed.agent.storage.set') {
+      const settingId = z.string().min(1).max(128).parse(argumentsValue.setting_id);
+      await this.store.setPluginConfiguration(
+        pluginConfigurationKey(BUILTIN_AGENT_STORAGE_ID, settingId),
+        argumentsValue.value,
+      );
+      return null;
+    }
+    if (service === 'seed.network.resolve-proxy') {
+      const url = z.string().url().parse(argumentsValue.url);
+      const proxy = await session.defaultSession.resolveProxy(url);
+      return { proxy };
+    }
+    if (service === 'seed.cloud.models') {
+      if (!this.user) return [];
+      return await this.creditBilling.models({
+        plugin_id: LEGACY_AGENT_HARNESS_PLUGIN_ID,
+        capability_id: 'hosted_models',
+        method: 'complete',
+      });
+    }
+    if (service === 'seed.cloud.relay.stream.next') {
+      const streamId = z.string().uuid().parse(argumentsValue.stream_id);
+      const result = await this.creditBilling.nextRelayStream(LEGACY_AGENT_HARNESS_PLUGIN_ID, streamId);
+      if (result.done) {
+        const billingPluginId = this.billedRelayStreams.get(streamId);
+        this.billedRelayStreams.delete(streamId);
+        if (billingPluginId && result.billing) this.recordRelayCharge(billingPluginId, result.billing.charged_amount);
+      }
+      return result;
+    }
+    if (service === 'seed.cloud.relay.stream.close') {
+      const streamId = z.string().uuid().parse(argumentsValue.stream_id);
+      this.billedRelayStreams.delete(streamId);
+      return await this.creditBilling.closeRelayStream(LEGACY_AGENT_HARNESS_PLUGIN_ID, streamId);
+    }
+    if (service === 'seed.cloud.relay.stream.start') {
+      const input = z
+        .object({
+          model_id: z.string().trim().min(1).max(200).optional(),
+          payload: z.record(z.string(), z.unknown()),
+        })
+        .parse(argumentsValue);
+      const body = JSON.stringify(input.payload);
+      const billingPluginVersion =
+        this.installedPlugins.find((plugin) => plugin.id === LEGACY_AGENT_HARNESS_PLUGIN_ID)?.version ||
+        this.remotePluginCatalog.find((plugin) => plugin.id === LEGACY_AGENT_HARNESS_PLUGIN_ID)?.latestVersion ||
+        app.getVersion();
+      const preparation = await this.creditBilling.prepare({
+        invocation_id: randomUUID(),
+        plugin_id: LEGACY_AGENT_HARNESS_PLUGIN_ID,
+        plugin_version: billingPluginVersion,
+        capability_id: 'hosted_models',
+        method: 'complete',
+        ...(input.model_id ? { model_id: input.model_id } : {}),
+        arguments_sha256: createHash('sha256').update(body).digest('hex'),
+      });
+      if (!preparation.billable) {
+        throw Object.assign(new Error('此云转发能力尚未配置积分价格。'), { code: 'credit_price_unavailable' });
+      }
+      try {
+        const result = await this.creditBilling.startRelayStream({
+          call_id: preparation.call_id,
+          plugin_id: LEGACY_AGENT_HARNESS_PLUGIN_ID,
+          capability_id: 'hosted_models',
+          method: 'complete',
+          payload: input.payload,
+        });
+        const streamId = z.string().uuid().parse((result as { stream_id?: unknown }).stream_id);
+        this.billedRelayStreams.set(streamId, LEGACY_AGENT_HARNESS_PLUGIN_ID);
+        return result;
+      } catch (error) {
+        await this.creditBilling.cancel(preparation.call_id).catch(() => undefined);
+        throw error;
+      }
+    }
+    throw Object.assign(new Error(`Unsupported built-in agent host service: ${service}`), {
+      code: 'unsupported_host_service',
+    });
+  }
+
+  private findEnterpriseConnectorPlugin(capabilityId = 'enterprise_data'): SeedPluginRuntimeDefinition | undefined {
+    return this.runtimePlugins.find(
+      (plugin) =>
+        this.pluginIsAuthorized(plugin.package_id) &&
+        this.pluginCapabilityCatalog
+          .capabilities(plugin)
+          .some((cap) => cap.id === capabilityId || cap.id === 'business_cloud'),
+    );
+  }
+
+  private async invokeWorkbenchHostService(service: string, args: Record<string, unknown>): Promise<unknown> {
+    if (service === 'seed.workbench.dataset.query') {
+      const plugin = this.findEnterpriseConnectorPlugin('enterprise_data');
+      if (!plugin) {
+        throw Object.assign(
+          new Error('未安装或未启用企业业务云连接器插件（enterprise_data），无法查询企业数据集。'),
+          { code: 'enterprise_connector_unavailable' },
+        );
+      }
+      const cap = this.pluginCapabilityCatalog
+        .capabilities(plugin)
+        .find((item) => item.id === 'enterprise_data' || item.id === 'business_cloud');
+      if (!cap) {
+        throw Object.assign(new Error('企业业务云连接器插件未声明数据查询能力。'), {
+          code: 'enterprise_connector_unavailable',
+        });
+      }
+      return await this.connector.invokePluginCapability(
+        'builtin.workbench',
+        {
+          provider_plugin_id: plugin.package_id,
+          capability: cap.id,
+          method: 'query_dataset',
+          arguments: args,
+          request_id: randomUUID(),
+        },
+        ['builtin.workbench'],
+      );
+    }
+
+    if (service === 'seed.workbench.cloud.available') {
+      const plugin = this.findEnterpriseConnectorPlugin('workbench_cloud');
+      const hasCap = Boolean(
+        plugin &&
+          this.pluginCapabilityCatalog
+            .capabilities(plugin)
+            .some((item) => item.id === 'workbench_cloud'),
+      );
+      return { available: hasCap };
+    }
+
+    if (service === 'seed.workbench.cloud') {
+      const plugin = this.findEnterpriseConnectorPlugin('workbench_cloud');
+      const cap = plugin
+        ? this.pluginCapabilityCatalog
+            .capabilities(plugin)
+            .find((item) => item.id === 'workbench_cloud')
+        : undefined;
+      if (!plugin || !cap) {
+        throw Object.assign(
+          new Error('未安装或未启用支持云端工作台（workbench_cloud）的企业连接器插件。'),
+          { code: 'workbench_cloud_unavailable' },
+        );
+      }
+      const method = typeof args.method === 'string' ? args.method : '';
+      const methodArgs =
+        args.arguments && typeof args.arguments === 'object'
+          ? (args.arguments as Record<string, unknown>)
+          : {};
+      if (!method) {
+        throw Object.assign(new Error('Missing workbench_cloud method name.'), { code: 'invalid_request' });
+      }
+      return await this.connector.invokePluginCapability(
+        'builtin.workbench',
+        {
+          provider_plugin_id: plugin.package_id,
+          capability: cap.id,
+          method,
+          arguments: methodArgs,
+          request_id: randomUUID(),
+        },
+        ['builtin.workbench'],
+      );
+    }
+
+    throw Object.assign(new Error(`Unsupported workbench host service: ${service}`), {
+      code: 'unsupported_workbench_host_service',
+    });
+  }
+
+  async getWorkbenchBundle(appId: string): Promise<WorkbenchPublishedBundle | null> {
+    try {
+      return await this.workbenchRuntime.getBundle(appId);
+    } catch {
+      return null;
+    }
+  }
+
+  async workbenchCall<T = unknown>(operation: WorkbenchRuntimeOperation): Promise<T> {
+    return await this.workbenchRuntime.call<T>(operation);
+  }
+
+  async workbenchPickSeedAppFile(): Promise<string | null> {
+    const win = this.window();
+    const options: Electron.OpenDialogOptions = {
+      title: '选择 .seedapp 应用包',
+      properties: ['openFile'],
+      filters: [{ name: 'Seed Workbench App', extensions: ['seedapp', 'zip'] }],
+    };
+    const result = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options);
+    if (result.canceled || !result.filePaths.length) return null;
+    return result.filePaths[0]!;
+  }
+
+  private workbenchBuildContextId(appId?: string): string {
+    return appId?.trim() ? `workbench:${appId.trim()}` : 'workbench:global';
+  }
+
+  async workbenchBuildSession(input: { appId?: string; reset?: boolean }) {
+    const contextId = this.workbenchBuildContextId(input.appId);
+    const opened = (await this.agentRuntime.call({
+      type: 'sessions.open',
+      owner_id: 'builtin.workbench',
+      profile: 'workbench-build',
+      context_id: contextId,
+      cwd: this.workbenchRuntime.rootDir(),
+      ...(input.reset ? { reset: true } : {}),
+    })) as { context_id: string; session_id: string };
+    return (await this.agentRuntime.call({
+      type: 'sessions.get',
+      owner_id: 'builtin.workbench',
+      context_id: opened.context_id,
+      session_id: opened.session_id,
+    })) as {
+      context_id: string;
+      session_id: string;
+      messages: import('../shared/agent-runtime').BuiltinAgentSessionMessage[];
+      run?: import('../shared/agent-runtime').BuiltinAgentRunState;
+    };
+  }
+
+  async workbenchBuildSubmit(input: { appId?: string; text: string; model?: string; thinking?: string }) {
+    const contextId = this.workbenchBuildContextId(input.appId);
+    const opened = (await this.agentRuntime.call({
+      type: 'sessions.open',
+      owner_id: 'builtin.workbench',
+      profile: 'workbench-build',
+      context_id: contextId,
+      cwd: this.workbenchRuntime.rootDir(),
+    })) as { context_id: string; session_id: string };
+    return (await this.agentRuntime.call({
+      type: 'messages.submit',
+      owner_id: 'builtin.workbench',
+      profile: 'workbench-build',
+      context_id: opened.context_id,
+      session_id: opened.session_id,
+      text: input.text,
+      ...(input.model ? { model: input.model } : {}),
+      ...(input.thinking ? { thinking: input.thinking } : {}),
+      cwd: this.workbenchRuntime.rootDir(),
+    })) as {
+      run_id: string;
+      session_id: string;
+      status: import('../shared/agent-runtime').BuiltinAgentRunState['status'];
+    };
+  }
+
+  async workbenchBuildPoll(input: { runId: string; after?: number; waitMs?: number }) {
+    return (await this.agentRuntime.call({
+      type: 'runs.events',
+      owner_id: 'builtin.workbench',
+      run_id: input.runId,
+      ...(input.after !== undefined ? { after: input.after } : {}),
+      ...(input.waitMs !== undefined ? { wait_ms: input.waitMs } : {}),
+    })) as {
+      run: import('../shared/agent-runtime').BuiltinAgentRunState;
+      events: import('../shared/agent-runtime').BuiltinAgentRunEvent[];
+      next_cursor: number;
+    };
+  }
+
+  async workbenchBuildCancel(runId: string) {
+    return (await this.agentRuntime.call({
+      type: 'runs.cancel',
+      owner_id: 'builtin.workbench',
+      run_id: runId,
+    })) as import('../shared/agent-runtime').BuiltinAgentRunState;
+  }
+
+  async workbenchRunAI(input: {
+    prompt: string;
+    systemPrompt?: string;
+    jsonSchema: Record<string, unknown>;
+    model?: string;
+  }) {
+    return (await this.agentRuntime.call({
+      type: 'workbench.generate_object',
+      owner_id: 'builtin.workbench',
+      prompt: input.prompt,
+      ...(input.systemPrompt ? { system_prompt: input.systemPrompt } : {}),
+      json_schema: input.jsonSchema,
+      ...(input.model ? { model: input.model } : {}),
+    })) as { object: unknown; raw_text: string };
+  }
+
+  async workbenchInvokeCapability(input: {
+    appId: string;
+    capability: string;
+    method: string;
+    args?: Record<string, unknown>;
+  }) {
+    const plugin = this.runtimePlugins.find(
+      (candidate) =>
+        this.pluginIsAuthorized(candidate.package_id) &&
+        this.pluginCapabilityCatalog
+          .capabilities(candidate)
+          .some((cap) => cap.id === input.capability && cap.exposure !== 'local'),
+    );
+    if (!plugin) {
+      throw Object.assign(new Error(`未找到已授权且提供能力 ${input.capability} 的插件。`), {
+        code: 'workbench_capability_unavailable',
+      });
+    }
+    return await this.connector.invokePluginCapability(
+      `workbench:${input.appId}`,
+      {
+        provider_plugin_id: plugin.package_id,
+        capability: input.capability,
+        method: input.method,
+        arguments: input.args ?? {},
+        request_id: randomUUID(),
+      },
+      [`workbench:${input.appId}`],
+    );
+  }
+
   async stop() {
     this.stopping = true;
     this.cloudResources.reset();
@@ -3321,6 +3954,8 @@ export class SeedRuntime {
     if (this.powerSaveBlockerId !== null && powerSaveBlocker.isStarted(this.powerSaveBlockerId))
       powerSaveBlocker.stop(this.powerSaveBlockerId);
     this.powerSaveBlockerId = null;
+    await this.workbenchRuntime.stop();
+    await this.agentRuntime.stop();
     await this.nativeHost.stopAll();
     await this.creditBilling.closeAllRelayStreams();
     this.billedRelayStreams.clear();

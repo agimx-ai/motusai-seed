@@ -120,6 +120,125 @@ export function registerIpc(runtime: SeedRuntime) {
     runtime.cancelPluginInstall(pluginIdSchema.parse(pluginId)),
   );
   handle(ipcChannels.uninstallPlugin, (_event, pluginId) => runtime.uninstallPlugin(pluginIdSchema.parse(pluginId)));
+  handle(ipcChannels.agentSettingsSnapshot, () => runtime.callBuiltinAgent({ type: 'settings.snapshot' }));
+  handle(ipcChannels.agentSelectDefaultModel, (_event, profileId) =>
+    runtime.callBuiltinAgent({ type: 'models.select_default', profile_id: z.string().min(1).max(128).parse(profileId) }),
+  );
+  handle(ipcChannels.agentSaveCustomModels, (_event, input) => {
+    const parsed = z
+      .object({
+        profiles: z
+          .array(
+            z
+              .object({
+                id: z.string().min(1).max(128).optional(),
+                provider: z.enum([
+                  'openai',
+                  'anthropic',
+                  'google',
+                  'openrouter',
+                  'openai-completions',
+                  'dashscope',
+                  'deepseek',
+                  'xiaomi',
+                ]),
+                model: z.string().trim().min(1).max(200),
+                base_url: z.string().max(1024).optional(),
+                api_key: z.string().max(2048).optional(),
+              })
+              .strict(),
+          )
+          .max(64),
+        default_profile_id: z.string().max(128).optional(),
+      })
+      .strict()
+      .parse(input);
+    return runtime.callBuiltinAgent({ type: 'models.save_custom', ...parsed });
+  });
+  handle(ipcChannels.agentSetMemoryMode, (_event, mode) =>
+    runtime.callBuiltinAgent({ type: 'memory.set_mode', mode: z.enum(['manual', 'read_only', 'off']).parse(mode) }),
+  );
+  handle(ipcChannels.agentRemoveMemory, (_event, id, expectedRevision) =>
+    runtime.callBuiltinAgent({
+      type: 'memory.remove',
+      id: z.string().uuid().parse(id),
+      expected_revision: z.number().int().min(0).parse(expectedRevision),
+    }),
+  );
+  handle(ipcChannels.agentClearMemory, (_event, expectedRevision) =>
+    runtime.callBuiltinAgent({
+      type: 'memory.clear',
+      expected_revision: z.number().int().min(0).parse(expectedRevision),
+    }),
+  );
+  handle(ipcChannels.agentRemoveSkill, (_event, id) =>
+    runtime.callBuiltinAgent({ type: 'skills.remove', id: z.string().regex(/^[a-z][a-z0-9-]{1,63}$/).parse(id) }),
+  );
+  handle(ipcChannels.workbenchCall, (_event, operation) => {
+    const parsed = z.object({ type: z.string().min(1).max(64) }).passthrough().parse(operation);
+    return runtime.workbenchCall(parsed as import('../shared/workbench').WorkbenchRuntimeOperation);
+  });
+  handle(ipcChannels.workbenchPickSeedAppFile, () => runtime.workbenchPickSeedAppFile());
+  handle(ipcChannels.workbenchBuildSession, (_event, input) => {
+    const parsed = z
+      .object({
+        appId: z.string().min(1).max(64).optional(),
+        reset: z.boolean().optional(),
+      })
+      .strict()
+      .parse(input ?? {});
+    return runtime.workbenchBuildSession(parsed);
+  });
+  handle(ipcChannels.workbenchBuildSubmit, (_event, input) => {
+    const parsed = z
+      .object({
+        appId: z.string().min(1).max(64).optional(),
+        text: z.string().trim().min(1).max(50_000),
+        model: z.string().min(1).max(200).optional(),
+        thinking: z.string().min(1).max(64).optional(),
+      })
+      .strict()
+      .parse(input);
+    return runtime.workbenchBuildSubmit(parsed);
+  });
+  handle(ipcChannels.workbenchBuildPoll, (_event, input) => {
+    const parsed = z
+      .object({
+        runId: z.string().min(1).max(256),
+        after: z.number().int().min(0).optional(),
+        waitMs: z.number().int().min(0).max(30_000).optional(),
+      })
+      .strict()
+      .parse(input);
+    return runtime.workbenchBuildPoll(parsed);
+  });
+  handle(ipcChannels.workbenchBuildCancel, (_event, runId) =>
+    runtime.workbenchBuildCancel(z.string().min(1).max(256).parse(runId)),
+  );
+  handle(ipcChannels.workbenchRunAI, (_event, input) => {
+    const parsed = z
+      .object({
+        prompt: z.string().trim().min(1).max(100_000),
+        systemPrompt: z.string().max(50_000).optional(),
+        jsonSchema: z.record(z.string(), z.unknown()),
+        model: z.string().min(1).max(200).optional(),
+      })
+      .strict()
+      .parse(input);
+    return runtime.workbenchRunAI(parsed);
+  });
+  handle(ipcChannels.workbenchInvokeCapability, (_event, input) => {
+    const parsed = z
+      .object({
+        appId: z.string().min(1).max(64),
+        capability: z.string().min(1).max(128),
+        method: z.string().min(1).max(128),
+        args: z.record(z.string(), z.unknown()).optional(),
+      })
+      .strict()
+      .parse(input);
+    return runtime.workbenchInvokeCapability(parsed);
+  });
   handle(ipcChannels.listOrphanedPluginData, () => runtime.listOrphanedPluginData());
   handle(ipcChannels.resetOrphanedPluginData, (_event, ids) =>
     runtime.resetOrphanedPluginData(z.array(pluginIdSchema).max(500).parse(ids)),

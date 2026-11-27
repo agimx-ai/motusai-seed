@@ -23,9 +23,10 @@ import { ExperienceTipsPage } from './pages/ExperienceTipsPage';
 import { experienceTipsLocalScope } from '../shared/experience-tips';
 import { ActivityActions, ActivityPage } from './pages/ActivityPage';
 import { LoginPage } from './pages/LoginPage';
-import { OverviewPage } from './pages/OverviewPage';
+import { WorkbenchPage } from './pages/WorkbenchPage';
 import { PluginsPage } from './pages/PluginsPage';
 import { SettingsPage } from './pages/SettingsPage';
+import { AgentSettingsPage } from './pages/AgentSettingsPage';
 import { PluginSettingsPage } from './pages/PluginSettingsPage';
 import { UsagePage } from './pages/UsagePage';
 import { countAvailablePluginUpdates } from '../shared/plugin-updates';
@@ -401,9 +402,9 @@ export default function App() {
             }
           />
           <main
-            className={`h-full min-h-0 min-w-0 overflow-auto px-8 max-[980px]:px-6 ${view === 'overview' ? 'pt-4' : 'pt-0'}`}
+            className={`h-full min-h-0 min-w-0 ${view === 'workbench' ? 'overflow-hidden px-5 pt-0' : 'overflow-auto px-8 pt-0 max-[980px]:px-6'}`}
           >
-            {view === 'overview' && <OverviewPage snapshot={snapshot} />}
+            {view === 'workbench' && <WorkbenchPage resolvedTheme={resolvedTheme} />}
             {view === 'plugin-view' && pluginRoute && routePluginEnabled && (
               <PluginViewSurface pluginId={pluginRoute.pluginId} target={pluginRoute} onNavigationChange={setPluginNavigation} />
             )}
@@ -473,6 +474,7 @@ export default function App() {
                 onArticleNavigate={navigateToTip}
               />
             )}
+            {view === 'agent-settings' && <AgentSettingsPage />}
             {view === 'plugin-settings' && (
               <PluginSettingsPage
                 catalog={snapshot.catalogPlugins}

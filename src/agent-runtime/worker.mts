@@ -1,0 +1,370 @@
+import { randomUUID } from 'node:crypto';
+import { mkdir } from 'node:fs/promises';
+import { join } from 'node:path';
+import { VERSION as PI_CODING_AGENT_VERSION, type ModelRuntime } from '@earendil-works/pi-coding-agent';
+import {
+  BUILTIN_AGENT_STORAGE_ID,
+  type BuiltinAgentMemoryMode,
+  type BuiltinAgentOperation,
+  type BuiltinAgentRuntimeCommand,
+  type BuiltinAgentRuntimeEvent,
+  type BuiltinAgentRuntimeStartConfig,
+  type BuiltinAgentSettingsSnapshot,
+} from '../shared/agent-runtime.js';
+import { BuiltinMemoryStore } from './memory-store.mjs';
+import {
+  createBuiltinModelRuntime,
+  listAvailableModels,
+  type SeedCloudModel,
+} from './model-runtime.mjs';
+import {
+  hostedProfileId,
+  normalizeBrainConfig,
+  preferredDefaultProfileId,
+  syncHostedModels,
+  type BrainConfig,
+} from './model-settings.mjs';
+import { BuiltinAgentSessionEngine } from './session-engine.mjs';
+import type { DynamicAgentToolDescriptor } from './seed-tools.mjs';
+import { BuiltinSkillRegistry } from './skill-registry.mjs';
+
+type ParentPort = {
+  on(event: 'message', listener: (event: { data: unknown }) => void): void;
+  postMessage(message: BuiltinAgentRuntimeEvent): void;
+};
+
+const parentPort = (process as NodeJS.Process & { parentPort?: ParentPort }).parentPort;
+if (!parentPort) throw new Error('Built-in Agent Runtime requires an Electron utility process.');
+
+const emit = (event: BuiltinAgentRuntimeEvent) => parentPort.postMessage(event);
+const pendingHost = new Map<string, { resolve(value: unknown): void; reject(error: Error): void }>();
+const activeCalls = new Map<string, AbortController>();
+
+function invokeHost(service: string, args: Record<string, unknown>): Promise<unknown> {
+  const requestId = randomUUID();
+  return new Promise<unknown>((resolve, reject) => {
+    pendingHost.set(requestId, { resolve, reject });
+    emit({ type: 'host.invoke', requestId, service, arguments: args });
+  });
+}
+
+function reportDiagnostic(event: string, error: unknown) {
+  emit({
+    type: 'diagnostic',
+    event,
+    message: error instanceof Error ? error.message : String(error),
+    ...(error instanceof Error ? { error_name: error.name, error_stack: error.stack } : {}),
+  });
+}
+
+process.on('uncaughtExceptionMonitor', (error) => reportDiagnostic('agent_runtime.uncaught_exception', error));
+process.on('unhandledRejection', (reason) => {
+  reportDiagnostic('agent_runtime.unhandled_rejection', reason);
+  setImmediate(() => process.exit(1));
+});
+
+let startConfig: BuiltinAgentRuntimeStartConfig | null = null;
+let brainConfig: BrainConfig = normalizeBrainConfig({});
+let preferredDefaultId = '';
+let hostedModels: SeedCloudModel[] = [];
+let modelRuntime: ModelRuntime | null = null;
+let memoryStore: BuiltinMemoryStore | null = null;
+let skillRegistry: BuiltinSkillRegistry | null = null;
+let sessionEngine: BuiltinAgentSessionEngine | null = null;
+
+async function readStoredSetting(settingId: string): Promise<unknown> {
+  return await invokeHost('seed.agent.storage.get', {
+    storage_id: BUILTIN_AGENT_STORAGE_ID,
+    setting_id: settingId,
+  });
+}
+
+async function writeStoredSetting(settingId: string, value: unknown): Promise<void> {
+  await invokeHost('seed.agent.storage.set', {
+    storage_id: BUILTIN_AGENT_STORAGE_ID,
+    setting_id: settingId,
+    value,
+  });
+}
+
+async function fetchHostedModels(): Promise<SeedCloudModel[]> {
+  try {
+    const value = await invokeHost('seed.cloud.models', {
+      capability_id: 'hosted_models',
+      method: 'complete',
+    });
+    hostedModels = Array.isArray(value) ? (value as SeedCloudModel[]) : [];
+  } catch {
+    // Keep cached hosted models when offline or signed out.
+  }
+  return hostedModels;
+}
+
+async function rebuildModelRuntime(): Promise<ModelRuntime> {
+  if (!startConfig) throw new Error('Built-in Agent Runtime is not started.');
+  const models = await fetchHostedModels();
+  syncHostedModels(brainConfig, models, preferredDefaultId);
+  modelRuntime = await createBuiltinModelRuntime({
+    config: brainConfig,
+    dataPath: startConfig.dataPath,
+    cloudModels: models,
+    cloudRelay: (request) => {
+      const { operation, ...args } = request;
+      if (typeof operation !== 'string' || !['stream.start', 'stream.next', 'stream.close'].includes(operation)) {
+        throw new Error('Unsupported Cloud model stream operation.');
+      }
+      return invokeHost(`seed.cloud.relay.${operation}`, {
+        capability_id: 'hosted_models',
+        method: 'complete',
+        ...args,
+      });
+    },
+  });
+  return modelRuntime;
+}
+
+async function ensureModelRuntime(): Promise<ModelRuntime> {
+  if (modelRuntime) return modelRuntime;
+  return await rebuildModelRuntime();
+}
+
+function normalizeMemoryMode(value: unknown): BuiltinAgentMemoryMode {
+  const mode =
+    value && typeof value === 'object' && 'values' in value
+      ? (value as { values?: { mode?: unknown } }).values?.mode
+      : (value as { mode?: unknown } | null)?.mode;
+  return mode === 'read_only' || mode === 'off' ? mode : 'manual';
+}
+
+async function startRuntime(config: BuiltinAgentRuntimeStartConfig): Promise<void> {
+  startConfig = config;
+  await mkdir(config.dataPath, { recursive: true });
+  const [customModels, hostedSelection, memorySetting, cloudModels] = await Promise.all([
+    readStoredSetting('custom-conversation-models').catch(() => undefined),
+    readStoredSetting('hosted-conversation-model').catch(() => undefined),
+    readStoredSetting('global-memory').catch(() => undefined),
+    fetchHostedModels(),
+  ]);
+  preferredDefaultId = preferredDefaultProfileId(customModels, hostedSelection);
+  brainConfig = normalizeBrainConfig(customModels, cloudModels, hostedSelection);
+
+  memoryStore = new BuiltinMemoryStore(join(config.dataPath, 'memory', 'state.json'));
+  await memoryStore.initialize(normalizeMemoryMode(memorySetting));
+
+  skillRegistry = new BuiltinSkillRegistry(config.dataPath);
+  await skillRegistry.initialize();
+
+  await rebuildModelRuntime();
+
+  sessionEngine = new BuiltinAgentSessionEngine(
+    config.dataPath,
+    () => brainConfig,
+    ensureModelRuntime,
+    memoryStore,
+    skillRegistry,
+    (ownerId, run) => emit({ type: 'run.changed', owner_id: ownerId, run }),
+    async () => {
+      const value = await invokeHost('seed.agent.tools.list', {});
+      return Array.isArray(value) ? (value as DynamicAgentToolDescriptor[]) : [];
+    },
+    async (input) => {
+      input.signal?.throwIfAborted();
+      return await invokeHost('seed.agent.tools.invoke', {
+        provider_plugin_id: input.provider_plugin_id,
+        capability: input.capability,
+        method: input.method,
+        arguments: input.arguments,
+        request_id: randomUUID(),
+      });
+    },
+    async (operation, signal) => {
+      signal?.throwIfAborted();
+      return await invokeHost('seed.workbench.invoke', { operation });
+    },
+  );
+  await sessionEngine.initialize();
+  emit({ type: 'ready', piVersion: PI_CODING_AGENT_VERSION });
+}
+
+async function executeOperation(operation: BuiltinAgentOperation, signal: AbortSignal): Promise<unknown> {
+  if (!startConfig || !memoryStore || !skillRegistry || !sessionEngine) {
+    throw new Error('Built-in Agent Runtime is not ready.');
+  }
+  switch (operation.type) {
+    case 'health':
+      return { ok: true, pi_version: PI_CODING_AGENT_VERSION };
+    case 'models.list': {
+      const runtime = await rebuildModelRuntime();
+      return { models: listAvailableModels(brainConfig, runtime, hostedModels) };
+    }
+    case 'settings.snapshot': {
+      const runtime = await rebuildModelRuntime();
+      const customProfiles = brainConfig.model_profiles
+        .filter((profile) => profile.provider !== 'seed')
+        .map((profile) => ({
+          id: profile.id,
+          provider: profile.provider as Exclude<typeof profile.provider, 'seed'>,
+          model: profile.model,
+          base_url: profile.base_url,
+          has_api_key: Boolean(profile.api_key),
+        }));
+      const snapshot: BuiltinAgentSettingsSnapshot = {
+        models: listAvailableModels(brainConfig, runtime, hostedModels),
+        custom_profiles: customProfiles,
+        default_model_profile_id: brainConfig.default_model_profile_id,
+        memory: memoryStore.view(),
+        skills: await skillRegistry.summaries(),
+      };
+      return snapshot;
+    }
+    case 'models.save_custom': {
+      const existingById = new Map(
+        brainConfig.model_profiles.filter((item) => item.provider !== 'seed').map((item) => [item.id, item]),
+      );
+      const nextProfiles = operation.profiles.map((entry, index) => {
+        const id = entry.id?.trim() || `model-${index + 1}`;
+        const existing = existingById.get(id);
+        return {
+          id,
+          provider: entry.provider,
+          model: entry.model.trim(),
+          base_url: (entry.base_url ?? '').trim(),
+          api_key: entry.api_key !== undefined ? entry.api_key.trim() : existing?.api_key || '',
+        };
+      });
+      const defaultProfileId = operation.default_profile_id?.trim() || preferredDefaultId;
+      await writeStoredSetting('custom-conversation-models', {
+        profiles: nextProfiles,
+        default_profile_id: defaultProfileId,
+      });
+      preferredDefaultId = defaultProfileId;
+      brainConfig = normalizeBrainConfig(
+        { profiles: nextProfiles, default_profile_id: defaultProfileId },
+        hostedModels,
+      );
+      const runtime = await rebuildModelRuntime();
+      return { models: listAvailableModels(brainConfig, runtime, hostedModels) };
+    }
+    case 'models.select_default': {
+      const target = brainConfig.model_profiles.find((item) => item.id === operation.profile_id);
+      if (!target) throw new Error(`Model profile not found: ${operation.profile_id}`);
+      preferredDefaultId = target.id;
+      if (target.provider === 'seed') {
+        await writeStoredSetting('hosted-conversation-model', {
+          default_profile_id: target.id,
+          profiles: [{ id: hostedProfileId(target.model), model: target.model }],
+        });
+      } else {
+        const customProfiles = brainConfig.model_profiles.filter((item) => item.provider !== 'seed');
+        await writeStoredSetting('custom-conversation-models', {
+          profiles: customProfiles,
+          default_profile_id: target.id,
+        });
+        await writeStoredSetting('hosted-conversation-model', { default_profile_id: '', profiles: [] });
+      }
+      syncHostedModels(brainConfig, hostedModels, preferredDefaultId);
+      return { default_model_profile_id: brainConfig.default_model_profile_id };
+    }
+    case 'skills.list':
+      return { skills: await skillRegistry.summaries() };
+    case 'skills.remove':
+      await skillRegistry.remove(operation.id);
+      return { skills: await skillRegistry.summaries() };
+    case 'memory.view':
+      return memoryStore.view();
+    case 'memory.set_mode':
+      memoryStore.setMode(operation.mode);
+      await writeStoredSetting('global-memory', { values: { mode: operation.mode } });
+      return memoryStore.view();
+    case 'memory.remove':
+      return await memoryStore.remove(operation.id, operation.expected_revision);
+    case 'memory.clear':
+      return await memoryStore.clear(operation.expected_revision);
+    case 'sessions.open':
+      return await sessionEngine.openSession(operation);
+    case 'sessions.get':
+      return await sessionEngine.getSession(operation);
+    case 'sessions.reset':
+      return await sessionEngine.resetSession(operation);
+    case 'sessions.read_resource':
+      return await sessionEngine.readSessionResource(operation);
+    case 'contexts.delete':
+      return await sessionEngine.deleteContext(operation);
+    case 'events.append':
+      return await sessionEngine.appendEvent(operation);
+    case 'messages.submit':
+      return await sessionEngine.submitMessage(operation);
+    case 'runs.get':
+      return sessionEngine.getRun(operation.owner_id, operation.run_id);
+    case 'runs.wait':
+      return await sessionEngine.waitForRun(operation.owner_id, operation.run_id, operation.timeout_ms, signal);
+    case 'runs.events':
+      return await sessionEngine.readRunEvents(operation);
+    case 'runs.cancel':
+      return sessionEngine.cancelRun(operation.owner_id, operation.run_id);
+    case 'workbench.generate_object':
+      return await sessionEngine.generateWorkbenchObject({ ...operation, signal });
+  }
+}
+
+async function handleCommand(command: BuiltinAgentRuntimeCommand) {
+  if (command.type === 'host.result') {
+    const pending = pendingHost.get(command.requestId);
+    if (!pending) return;
+    pendingHost.delete(command.requestId);
+    if (command.ok) pending.resolve(command.result);
+    else {
+      pending.reject(
+        Object.assign(new Error(command.error || 'Host service failed.'), {
+          code: command.errorCode || 'host_service_failed',
+        }),
+      );
+    }
+    return;
+  }
+  if (command.type === 'start') {
+    await startRuntime(command.config);
+    return;
+  }
+  if (command.type === 'configure') {
+    if (startConfig) startConfig = { ...startConfig, locale: command.locale };
+    return;
+  }
+  if (command.type === 'cancel') {
+    activeCalls.get(command.requestId)?.abort(new Error('Agent runtime call cancelled.'));
+    return;
+  }
+  if (command.type === 'call') {
+    const controller = new AbortController();
+    activeCalls.set(command.requestId, controller);
+    try {
+      const result = await executeOperation(command.operation, controller.signal);
+      emit({ type: 'result', requestId: command.requestId, ok: true, result });
+    } catch (error) {
+      emit({
+        type: 'result',
+        requestId: command.requestId,
+        ok: false,
+        error: error instanceof Error ? error.message : String(error),
+        errorCode:
+          error && typeof error === 'object' && 'code' in error && typeof error.code === 'string'
+            ? error.code
+            : 'agent_runtime_error',
+      });
+    } finally {
+      activeCalls.delete(command.requestId);
+    }
+    return;
+  }
+  if (command.type === 'stop') {
+    for (const controller of activeCalls.values()) controller.abort(new Error('Agent runtime stopping.'));
+    await sessionEngine?.shutdown().catch(() => undefined);
+    process.exit(0);
+  }
+}
+
+parentPort.on('message', (event) => {
+  void handleCommand(event.data as BuiltinAgentRuntimeCommand).catch((error) => {
+    reportDiagnostic('agent_runtime.command_failed', error);
+  });
+});

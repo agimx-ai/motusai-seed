@@ -36,6 +36,7 @@ import type { DiagnosticTraceContext, HostDiagnosticEvent } from '../shared/diag
 import { isCreditAmount } from '../shared/credit-amount';
 import { BillingReceipt } from './billing-receipt';
 import { pluginErrorBilling, pluginErrorCode } from '../shared/plugin-error';
+import { BUILTIN_AGENT_STORAGE_ID } from '../shared/agent-runtime';
 import type { SeedBilledCapabilityResult } from '@motus-ai/seed-sdk';
 
 type MethodValidators = { input?: ValidateFunction; output?: ValidateFunction };
@@ -1290,9 +1291,87 @@ export class SeedPluginHost {
   }
 
   invokeConsumedByPackage(packageId: string, invocation: SeedPluginCapabilityInvocation, _chain: string[], scopeId?: string) {
-    const plugin =
-      this.plugins.find((candidate) => candidate.package_id === packageId) ??
-      this.runtime.configuration()?.plugins.find((candidate) => candidate.package_id === packageId);
+    const isBuiltinWorkbench = packageId === 'builtin.workbench' || packageId.startsWith('workbench:');
+    const plugin: SeedPluginRuntimeDefinition | undefined =
+      packageId === BUILTIN_AGENT_STORAGE_ID
+        ? {
+            api_version: 2,
+            has_service: true,
+            resources: [],
+            sdk_manifest: {
+              id: BUILTIN_AGENT_STORAGE_ID,
+              name: 'MotusAI Built-in Agent',
+              version: '1.0.0',
+              minAppVersion: '0.0.0',
+              description: 'Built-in Agent Runtime',
+              author: 'MotusAI',
+            },
+            package_id: BUILTIN_AGENT_STORAGE_ID,
+            version: '1.0.0',
+            publisher_type: 'official',
+            runtime_kind: 'native-host',
+            root_path: '',
+            entry_path: '',
+            sidecars: [],
+            permissions: [],
+            consumes: [{ match: { method_annotation: 'agent.tool', equals: true } }],
+            capabilities: [],
+          }
+        : isBuiltinWorkbench
+          ? {
+              api_version: 2,
+              has_service: true,
+              resources: [],
+              sdk_manifest: {
+                id: packageId,
+                name: 'MotusAI Built-in Workbench',
+                version: '1.0.0',
+                minAppVersion: '0.0.0',
+                description: 'Built-in Workbench Runtime',
+                author: 'MotusAI',
+              },
+              package_id: packageId,
+              version: '1.0.0',
+              publisher_type: 'official',
+              runtime_kind: 'native-host',
+              root_path: '',
+              entry_path: '',
+              sidecars: [],
+              permissions: [],
+              consumes: [
+                { capability: 'enterprise_data', methods: ['get_catalog', 'query_dataset'] },
+                { capability: 'business_cloud', methods: ['get_catalog', 'query_dataset'] },
+                {
+                  capability: 'workbench_cloud',
+                  methods: [
+                    'list_workbenches',
+                    'create_workbench',
+                    'get_workbench',
+                    'delete_workbench',
+                    'create_commit',
+                    'list_shares',
+                    'upsert_share',
+                    'delete_share',
+                    'get_org_directory',
+                    'sync_shares',
+                    'update_web_share',
+                    'fork_workbench',
+                    'get_sync_status',
+                    'get_upstream_diff',
+                    'dismiss_sync',
+                    'list_data_space_records',
+                    'upsert_data_space_record',
+                    'delete_data_space_record',
+                    'list_notifications',
+                    'mark_notification_read',
+                  ],
+                },
+                { match: { method_annotation: 'agent.tool', equals: true } },
+              ],
+              capabilities: [],
+            }
+          : (this.plugins.find((candidate) => candidate.package_id === packageId) ??
+            this.runtime.configuration()?.plugins.find((candidate) => candidate.package_id === packageId));
     if (!plugin) throw new Error(`插件 ${packageId} 当前不可用。`);
     // The central host owns lineage validity; a serialized chain alone cannot
     // keep a completed request alive or merge independent concurrent requests.

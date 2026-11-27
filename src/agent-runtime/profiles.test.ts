@@ -1,0 +1,32 @@
+import { describe, expect, it } from 'vitest';
+import { getProfilePolicy, listBuiltinAgentProfiles, resolveEffectiveToolPolicy } from './profiles.mjs';
+
+describe('builtin agent profiles', () => {
+  it('enforces strict isolation on workbench profiles', () => {
+    const build = getProfilePolicy('workbench-build');
+    const run = getProfilePolicy('workbench-run');
+
+    expect(build.allowPluginTools).toBe(false);
+    expect(build.allowMemoryWrite).toBe(false);
+    expect(build.allowMemoryRead).toBe(true);
+    expect(resolveEffectiveToolPolicy('workbench-build', 'default')).toBe('none');
+
+    expect(run.allowPluginTools).toBe(false);
+    expect(run.allowMemoryRead).toBe(false);
+    expect(run.allowMemoryWrite).toBe(false);
+    expect(run.allowInteractiveQuestions).toBe(false);
+    expect(resolveEffectiveToolPolicy('workbench-run', 'default')).toBe('none');
+  });
+
+  it('allows requested tool policies on general and plugin-channel profiles', () => {
+    expect(resolveEffectiveToolPolicy('general')).toBe('default');
+    expect(resolveEffectiveToolPolicy('general', 'read_only')).toBe('read_only');
+    expect(resolveEffectiveToolPolicy('plugin-channel', 'attachments_only')).toBe('attachments_only');
+    expect(listBuiltinAgentProfiles().map((item) => item.id)).toEqual([
+      'general',
+      'plugin-channel',
+      'workbench-build',
+      'workbench-run',
+    ]);
+  });
+});

@@ -1,0 +1,196 @@
+import type {
+  DataCatalog,
+  DatasetQuery,
+  DatasetQueryResult,
+  SeedAppImportInspection,
+  WorkbenchAppMeta,
+  WorkbenchGitCommit,
+  WorkbenchManifest,
+  WorkbenchTemplateId,
+  WorkbenchVerifyResult,
+} from '@motus-ai/workbench-sdk/contracts' with { 'resolution-mode': 'import' };
+import type { DiagnosticTraceContext } from './diagnostic-trace';
+
+export type WorkbenchPublishedBundle = {
+  appId: string;
+  bundleHash: string;
+  bundleJs: string;
+  appCss: string;
+  updatedAt: string;
+};
+
+export type WorkbenchRuntimeErrorReport = {
+  appId: string;
+  message: string;
+  stack?: string;
+  timestamp: string;
+};
+
+export type WorkbenchSnapshot = {
+  ready: boolean;
+  rootDir: string;
+  manifest: WorkbenchManifest;
+  catalog: DataCatalog | null;
+  bundles: Record<string, { bundleHash: string; updatedAt: string }>;
+  lastRuntimeErrors: Record<string, WorkbenchRuntimeErrorReport>;
+};
+
+export type WorkbenchAppInspection = {
+  appId: string;
+  meta: WorkbenchAppMeta | null;
+  files: Record<string, string>;
+  stagingFiles: Record<string, string>;
+  ddl: string[];
+  samples: Record<string, Array<Record<string, unknown>>>;
+  commits: WorkbenchGitCommit[];
+  lastRuntimeError?: WorkbenchRuntimeErrorReport;
+};
+
+export type WorkbenchRuntimeStartConfig = {
+  rootDir: string;
+  locale: string;
+  appVersion: string;
+  tscBinaryPath?: string;
+};
+
+export type WorkbenchRuntimeOperation =
+  | { type: 'health' }
+  | { type: 'snapshot' }
+  | { type: 'bootstrap'; seedCapabilitiesDts?: string; catalog?: DataCatalog | null }
+  | {
+      type: 'app.create';
+      id: string;
+      name: string;
+      description?: string;
+      icon?: string;
+      template?: WorkbenchTemplateId;
+      datasets?: string[];
+      capabilities?: string[];
+    }
+  | { type: 'app.delete'; appId: string }
+  | { type: 'app.select'; appId: string }
+  | { type: 'app.inspect'; appId?: string; includeCatalog?: boolean; includeUiCatalog?: boolean }
+  | { type: 'staging.write'; appId: string; files: Record<string, string> }
+  | { type: 'app.verify'; appId: string; target?: 'staging' | 'published'; runTypecheck?: boolean }
+  | {
+      type: 'app.publish';
+      appId: string;
+      commitMessage?: string;
+      sessionId?: string;
+      userIntent?: string;
+      allowDestructiveSchema?: boolean;
+    }
+  | { type: 'app.bundle'; appId: string }
+  | { type: 'app.runtime_error'; appId: string; message: string; stack?: string }
+  | { type: 'git.log'; appId?: string; limit?: number }
+  | { type: 'git.diff'; appId: string; oid?: string }
+  | { type: 'git.revert'; appId: string; oid: string; restoreData?: boolean }
+  | { type: 'db.query'; appId: string; table: string; where?: Record<string, unknown>; orderBy?: string; desc?: boolean; limit?: number }
+  | { type: 'db.insert'; appId: string; table: string; row: Record<string, unknown> }
+  | { type: 'db.update'; appId: string; table: string; id: string | number; patch: Record<string, unknown> }
+  | { type: 'db.delete'; appId: string; table: string; id: string | number }
+  | { type: 'kv.get'; appId: string; key: string }
+  | { type: 'kv.set'; appId: string; key: string; value: unknown }
+  | { type: 'dataset.query'; appId: string; datasetId: string; query?: Partial<DatasetQuery> }
+  | { type: 'cloud.available' }
+  | { type: 'cloud.list' }
+  | {
+      type: 'cloud.publish';
+      appId: string;
+      commitMessage?: string;
+      adoptedUpstreamCommitId?: string;
+    }
+  | { type: 'cloud.shares'; appId: string }
+  | {
+      type: 'cloud.share';
+      appId: string;
+      targetType: 'user' | 'department' | 'org' | 'public';
+      targetValue: string;
+      permission: 'view_only' | 'allow_fork';
+      dataAccess: 'read' | 'read_write';
+    }
+  | { type: 'cloud.revoke_share'; appId: string; shareId: string }
+  | { type: 'cloud.directory' }
+  | {
+      type: 'cloud.sync_shares';
+      appId: string;
+      targets: Array<{ targetType: 'org' | 'department' | 'user'; targetValue: string }>;
+      permission: 'view_only' | 'allow_fork';
+      dataAccess: 'read' | 'read_write';
+    }
+  | {
+      type: 'cloud.web_share';
+      appId: string;
+      webShareMode?: 'off' | 'org' | 'public';
+      webDataAccess?: 'read' | 'read_write';
+    }
+  | { type: 'cloud.open_shared'; workbenchId: string }
+  | { type: 'cloud.fork'; workbenchId: string; title?: string; dataMode?: 'shared' | 'isolated' }
+  | { type: 'cloud.sync_status'; appId: string }
+  | { type: 'cloud.upstream_diff'; appId: string }
+  | { type: 'cloud.dismiss_sync'; appId: string; upstreamCommitId?: string }
+  | { type: 'cloud.data.list'; appId: string; collection: string; sinceRevision?: number; limit?: number }
+  | {
+      type: 'cloud.data.upsert';
+      appId: string;
+      collection: string;
+      recordKey: string;
+      data: Record<string, unknown>;
+      expectedVersion?: number;
+    }
+  | { type: 'cloud.data.delete'; appId: string; collection: string; recordKey: string }
+  | { type: 'seedapp.inspect'; archivePath: string }
+  | { type: 'seedapp.import'; archivePath: string; approvedDatasets: string[]; approvedCapabilities: string[] }
+  | { type: 'seedapp.pack'; appId: string; outputFile: string };
+
+export type WorkbenchRuntimeCommand =
+  | { type: 'start'; config: WorkbenchRuntimeStartConfig }
+  | { type: 'call'; requestId: string; operation: WorkbenchRuntimeOperation; trace?: DiagnosticTraceContext }
+  | {
+      type: 'host.result';
+      requestId: string;
+      ok: boolean;
+      result?: unknown;
+      error?: string;
+      errorCode?: string;
+    }
+  | { type: 'stop' };
+
+export type WorkbenchRuntimeEvent =
+  | { type: 'ready' }
+  | {
+      type: 'result';
+      requestId: string;
+      ok: boolean;
+      result?: unknown;
+      error?: string;
+      errorCode?: string;
+    }
+  | {
+      type: 'host.invoke';
+      requestId: string;
+      service: string;
+      arguments: Record<string, unknown>;
+    }
+  | {
+      type: 'bundle.published';
+      bundle: WorkbenchPublishedBundle;
+    }
+  | {
+      type: 'diagnostic';
+      event: string;
+      message: string;
+      error_name?: string;
+      error_stack?: string;
+    };
+
+export type WorkbenchVerifyPublishResponse = {
+  verify: WorkbenchVerifyResult;
+  published: boolean;
+  commitOid?: string;
+  bundleHash?: string;
+  backupPath?: string;
+};
+
+export type WorkbenchDatasetResult = DatasetQueryResult;
+export type WorkbenchSeedAppInspection = SeedAppImportInspection;

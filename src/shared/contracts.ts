@@ -4,6 +4,14 @@ import type { SeedBillingReceipt, SeedNavigationTarget } from '@motus-ai/seed-sd
 import type { SeedConsumedCapability, SeedPluginLabel } from './plugin-manifest';
 import type { SeedLocalizedText } from './plugin-manifest';
 import type { DiagnosticTraceContext } from './diagnostic-trace';
+import type {
+  BuiltinAgentCustomProviderId,
+  BuiltinAgentMemoryMode,
+  BuiltinAgentMemoryView,
+  BuiltinAgentModelSummary,
+  BuiltinAgentSettingsSnapshot,
+  BuiltinAgentSkillSummary,
+} from './agent-runtime';
 
 export type AuthStatus = 'signed_out' | 'authorizing' | 'signed_in' | 'error';
 export type SeedAppNavigationTarget = SeedNavigationTarget | { destination: 'experience-tips'; tipId: string };
@@ -362,7 +370,11 @@ export type SeedEvent =
   | { type: 'experience.review.changed' }
   | { type: 'logs.upload.progress'; progress: TerminalLogUploadProgress | null }
   | { type: 'plugin.install.progress'; pluginId: string; progress: PluginInstallProgress }
-  | { type: 'plugin.install.progress'; pluginId: string; operationId: string; progress: null };
+  | { type: 'plugin.install.progress'; pluginId: string; operationId: string; progress: null }
+  | {
+      type: 'workbench.bundle_published';
+      bundle: { appId: string; bundleHash: string; appCss: string; updatedAt: string };
+    };
 
 export type PluginDataResetResult = {
   reset: string[];
@@ -424,6 +436,58 @@ export type SeedApi = {
   updateAllPlugins(): Promise<void>;
   cancelPluginInstall(pluginId: string): Promise<boolean>;
   uninstallPlugin(pluginId: string): Promise<boolean>;
+  agentSettingsSnapshot(): Promise<BuiltinAgentSettingsSnapshot>;
+  agentSelectDefaultModel(profileId: string): Promise<{ default_model_profile_id: string }>;
+  agentSaveCustomModels(input: {
+    profiles: Array<{
+      id?: string;
+      provider: BuiltinAgentCustomProviderId;
+      model: string;
+      base_url?: string;
+      api_key?: string;
+    }>;
+    default_profile_id?: string;
+  }): Promise<{ models: BuiltinAgentModelSummary[] }>;
+  agentSetMemoryMode(mode: BuiltinAgentMemoryMode): Promise<BuiltinAgentMemoryView>;
+  agentRemoveMemory(id: string, expectedRevision: number): Promise<BuiltinAgentMemoryView>;
+  agentClearMemory(expectedRevision: number): Promise<BuiltinAgentMemoryView>;
+  agentRemoveSkill(id: string): Promise<{ skills: BuiltinAgentSkillSummary[] }>;
+  workbenchCall<T = unknown>(operation: import('./workbench').WorkbenchRuntimeOperation): Promise<T>;
+  workbenchPickSeedAppFile(): Promise<string | null>;
+  workbenchBuildSession(input: { appId?: string; reset?: boolean }): Promise<{
+    context_id: string;
+    session_id: string;
+    messages: import('./agent-runtime').BuiltinAgentSessionMessage[];
+    run?: import('./agent-runtime').BuiltinAgentRunState;
+  }>;
+  workbenchBuildSubmit(input: {
+    appId?: string;
+    text: string;
+    model?: string;
+    thinking?: string;
+  }): Promise<{ run_id: string; session_id: string; status: import('./agent-runtime').BuiltinAgentRunState['status'] }>;
+  workbenchBuildPoll(input: {
+    runId: string;
+    after?: number;
+    waitMs?: number;
+  }): Promise<{
+    run: import('./agent-runtime').BuiltinAgentRunState;
+    events: import('./agent-runtime').BuiltinAgentRunEvent[];
+    next_cursor: number;
+  }>;
+  workbenchBuildCancel(runId: string): Promise<import('./agent-runtime').BuiltinAgentRunState>;
+  workbenchRunAI(input: {
+    prompt: string;
+    systemPrompt?: string;
+    jsonSchema: Record<string, unknown>;
+    model?: string;
+  }): Promise<{ object: unknown; raw_text: string }>;
+  workbenchInvokeCapability(input: {
+    appId: string;
+    capability: string;
+    method: string;
+    args?: Record<string, unknown>;
+  }): Promise<unknown>;
   subscribe(listener: (event: SeedEvent) => void): () => void;
 };
 
@@ -489,6 +553,21 @@ export const ipcChannels = {
   updateAllPlugins: 'seed:plugins:update-all',
   cancelPluginInstall: 'seed:plugins:cancel-install',
   uninstallPlugin: 'seed:plugins:uninstall',
+  agentSettingsSnapshot: 'seed:agent:settings-snapshot',
+  agentSelectDefaultModel: 'seed:agent:select-default-model',
+  agentSaveCustomModels: 'seed:agent:save-custom-models',
+  agentSetMemoryMode: 'seed:agent:set-memory-mode',
+  agentRemoveMemory: 'seed:agent:remove-memory',
+  agentClearMemory: 'seed:agent:clear-memory',
+  agentRemoveSkill: 'seed:agent:remove-skill',
+  workbenchCall: 'seed:workbench:call',
+  workbenchPickSeedAppFile: 'seed:workbench:pick-seedapp-file',
+  workbenchBuildSession: 'seed:workbench:build-session',
+  workbenchBuildSubmit: 'seed:workbench:build-submit',
+  workbenchBuildPoll: 'seed:workbench:build-poll',
+  workbenchBuildCancel: 'seed:workbench:build-cancel',
+  workbenchRunAI: 'seed:workbench:run-ai',
+  workbenchInvokeCapability: 'seed:workbench:invoke-capability',
   windowMinimize: 'seed:window:minimize',
   windowCopyText: 'seed:window:copy-text',
   windowToggleMaximize: 'seed:window:toggle-maximize',

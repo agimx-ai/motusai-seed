@@ -1,0 +1,348 @@
+import { describe, expect, it, vi } from 'vitest';
+import type { UIMessageChunk } from 'ai';
+import type { BuiltinAgentSessionMessage } from '../../../shared/agent-runtime';
+import { formatElapsedDuration } from './ai-elements/ChainOfThought';
+import {
+  encodePromptWithCanvasSelection,
+  parsePromptCanvasSelection,
+} from './workbench-canvas-context';
+import {
+  ElectronWorkbenchChatTransport,
+  sessionMessagesToUIMessages,
+  type WorkbenchAgentActivityEvent,
+  type WorkbenchChatTransportApi,
+  type WorkbenchUIMessage,
+} from './workbench-chat-transport';
+
+async function readAllChunks(stream: ReadableStream<UIMessageChunk>): Promise<UIMessageChunk[]> {
+  const reader = stream.getReader();
+  const chunks: UIMessageChunk[] = [];
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    chunks.push(value);
+  }
+  return chunks;
+}
+
+describe('ElectronWorkbenchChatTransport', () => {
+  it('streams reasoning, tool execution, and text deltas as canonical AI SDK UIMessageChunks', async () => {
+    let pollStep = 0;
+    const api: WorkbenchChatTransportApi = {
+      workbenchBuildSubmit: vi.fn(async () => ({
+        run_id: 'run-1',
+        session_id: 'sess-1',
+        status: 'running' as const,
+      })),
+      workbenchBuildPoll: vi.fn(async () => {
+        pollStep += 1;
+        if (pollStep === 1) {
+          return {
+            run: {
+              run_id: 'run-1',
+              context_id: 'workbench:demo',
+              session_id: 'sess-1',
+              owner_id: 'builtin.workbench',
+              profile: 'workbench-build' as const,
+              status: 'running' as const,
+              started_at: '2026-11-26T00:00:00Z',
+            },
+            events: [
+              {
+                cursor: 1,
+                run_id: 'run-1',
+                session_id: 'sess-1',
+                type: 'assistant.reasoning' as const,
+                created_at: '2026-11-26T00:00:01Z',
+                payload: { delta: 'Planning login layout' },
+              },
+              {
+                cursor: 2,
+                run_id: 'run-1',
+                session_id: 'sess-1',
+                type: 'tool.started' as const,
+                created_at: '2026-11-26T00:00:02Z',
+                payload: { tool_call_id: 'tc-1', tool_name: 'workbench_verify', input: { appId: 'demo' } },
+              },
+              {
+                cursor: 3,
+                run_id: 'run-1',
+                session_id: 'sess-1',
+                type: 'tool.completed' as const,
+                created_at: '2026-11-26T00:00:03Z',
+                payload: { tool_call_id: 'tc-1', tool_name: 'workbench_verify', is_error: false, output: { ok: true, durationMs: 42 } },
+              },
+            ],
+            next_cursor: 3,
+          };
+        }
+        return {
+          run: {
+            run_id: 'run-1',
+            context_id: 'workbench:demo',
+            session_id: 'sess-1',
+            owner_id: 'builtin.workbench',
+            profile: 'workbench-build' as const,
+            status: 'completed' as const,
+            started_at: '2026-11-26T00:00:00Z',
+            completed_at: '2026-11-26T00:00:04Z',
+          },
+          events: [
+            {
+              cursor: 4,
+              run_id: 'run-1',
+              session_id: 'sess-1',
+              type: 'assistant.delta' as const,
+              created_at: '2026-11-26T00:00:04Z',
+              payload: { delta: '已完成**登录页面**发布。' },
+            },
+          ],
+          next_cursor: 4,
+        };
+      }),
+      workbenchBuildCancel: vi.fn(async () => ({
+        run_id: 'run-1',
+        context_id: 'workbench:demo',
+        session_id: 'sess-1',
+        owner_id: 'builtin.workbench',
+        profile: 'workbench-build' as const,
+        status: 'cancelled' as const,
+        started_at: '2026-11-26T00:00:00Z',
+      })),
+      workbenchBuildSession: vi.fn(async () => ({
+        context_id: 'workbench:demo',
+        session_id: 'sess-1',
+        messages: [],
+      })),
+    };
+
+    const onRunFinished = vi.fn();
+    const activities: WorkbenchAgentActivityEvent[] = [];
+    const transport = new ElectronWorkbenchChatTransport({
+      getAppId: () => 'demo',
+      getModel: () => 'openai/gpt-5',
+      onRunFinished,
+      onAgentActivity: (evt) => activities.push(evt),
+      api,
+    });
+
+    const userMsg: WorkbenchUIMessage = {
+      id: 'u-1',
+      role: 'user',
+      parts: [{ type: 'text', text: '做一个登录页面' }],
+    };
+
+    const stream = await transport.sendMessages({
+      trigger: 'submit-message',
+      chatId: 'workbench:demo',
+      messageId: undefined,
+      messages: [userMsg],
+      abortSignal: undefined,
+    });
+
+    const chunks = await readAllChunks(stream);
+    expect(api.workbenchBuildSubmit).toHaveBeenCalledWith({
+      appId: 'demo',
+      text: '做一个登录页面',
+      model: 'openai/gpt-5',
+    });
+    expect(chunks.map((c) => c.type)).toEqual([
+      'start',
+      'start-step',
+      'message-metadata',
+      'reasoning-start',
+      'reasoning-delta',
+      'reasoning-end',
+      'tool-input-available',
+      'tool-output-available',
+      'text-start',
+      'text-delta',
+      'text-end',
+      'finish-step',
+      'finish',
+    ]);
+    const finishChunk = chunks.at(-1);
+    expect(finishChunk).toMatchObject({
+      type: 'finish',
+      messageMetadata: {
+        startedAt: Date.parse('2026-11-26T00:00:00Z'),
+        durationMs: 4000,
+      },
+    });
+    expect(onRunFinished).toHaveBeenCalledTimes(1);
+    expect(activities.map((a) => a.phase)).toEqual(['thinking', 'thinking', 'verify', 'done']);
+  });
+
+  it('converts persisted Pi session messages with tool calls and tool results into structured UIMessages', () => {
+    const history: BuiltinAgentSessionMessage[] = [
+      { id: 'm1', role: 'user', text: '做一个登录页面', created_at: '2026-11-26T00:00:00Z' },
+      {
+        id: 'm2',
+        role: 'assistant',
+        text: '',
+        reasoning: '需要创建双栏卡片',
+        tool_calls: [{ id: 'tc-1', name: 'workbench_verify', input: { appId: 'test' } }],
+        created_at: '2026-11-26T00:00:01Z',
+      },
+      {
+        id: 'm3',
+        role: 'tool',
+        tool_name: 'workbench_verify',
+        tool_call_id: 'tc-1',
+        tool_is_error: false,
+        text: '{"ok":true,"durationMs":88}',
+        created_at: '2026-11-26T00:00:02Z',
+      },
+      {
+        id: 'm4',
+        role: 'assistant',
+        text: '已完成发布。',
+        created_at: '2026-11-26T00:00:03Z',
+      },
+    ];
+
+    const uiMessages = sessionMessagesToUIMessages(history);
+    expect(uiMessages).toHaveLength(2);
+    expect(uiMessages[0]).toMatchObject({ role: 'user', parts: [{ type: 'text', text: '做一个登录页面' }] });
+    expect(uiMessages[1]?.role).toBe('assistant');
+    expect(uiMessages[1]?.parts).toEqual([
+      { type: 'reasoning', text: '需要创建双栏卡片', state: 'done' },
+      {
+        type: 'dynamic-tool',
+        toolName: 'workbench_verify',
+        toolCallId: 'tc-1',
+        state: 'output-available',
+        input: { appId: 'test' },
+        output: { ok: true, durationMs: 88 },
+      },
+      { type: 'text', text: '已完成发布。' },
+    ]);
+    expect(uiMessages[1]?.metadata).toEqual({
+      startedAt: Date.parse('2026-11-26T00:00:00Z'),
+      durationMs: 3000,
+    });
+  });
+
+  it('formats elapsed durations cleanly for seconds and minutes', () => {
+    expect(formatElapsedDuration(400)).toBe('1s');
+    expect(formatElapsedDuration(21_000)).toBe('21s');
+    expect(formatElapsedDuration(120_000)).toBe('2m');
+    expect(formatElapsedDuration(72_000)).toBe('1m 12s');
+  });
+
+  it('encodes and decodes canvas selection context cleanly without polluting user prompt text', () => {
+    const encoded = encodePromptWithCanvasSelection('把这个按钮改成渐变蓝色', {
+      mode: 'element',
+      label: '立即登录',
+      selector: 'form > button:nth-of-type(1)',
+      tagName: 'button',
+      textSnippet: '立即登录',
+      className: 'rounded-lg bg-accent',
+      rect: { x: 100, y: 200, width: 140, height: 40, viewportWidth: 800, viewportHeight: 600 },
+      htmlSnippet: '<button class="rounded-lg bg-accent">立即登录</button>',
+      nearbyHeading: '欢迎登录',
+    });
+
+    expect(encoded).toContain('[画布选区上下文]');
+    expect(encoded).toContain('欢迎登录');
+    const parsed = parsePromptCanvasSelection(encoded);
+    expect(parsed).toEqual({
+      text: '把这个按钮改成渐变蓝色',
+      selectionLabel: '立即登录',
+      selectionMode: 'element',
+      selectionTagName: 'button',
+    });
+
+    expect(parsePromptCanvasSelection('普通指令')).toEqual({ text: '普通指令' });
+  });
+
+  it('keeps backend run alive when UI stream aborts on app switch, reconnects on return, and cancels only on explicit stop', async () => {
+    const runningState = {
+      run_id: 'run-bg-1',
+      context_id: 'workbench:demo',
+      session_id: 'sess-1',
+      owner_id: 'builtin.workbench',
+      profile: 'workbench-build' as const,
+      status: 'running' as const,
+      started_at: '2026-11-26T00:00:00Z',
+    };
+    let pollCalls = 0;
+    const releaseRef: { fn?: () => void } = {};
+    const api: WorkbenchChatTransportApi = {
+      workbenchBuildSubmit: vi.fn(async () => ({
+        run_id: 'run-bg-1',
+        session_id: 'sess-1',
+        status: 'running' as const,
+      })),
+      workbenchBuildPoll: vi.fn(async () => {
+        pollCalls += 1;
+        if (pollCalls === 1) {
+          await new Promise<void>((resolve) => {
+            releaseRef.fn = resolve;
+          });
+          return { run: runningState, events: [], next_cursor: 0 };
+        }
+        return {
+          run: { ...runningState, status: 'completed' as const, completed_at: '2026-11-26T00:00:05Z' },
+          events: [
+            {
+              cursor: 1,
+              run_id: 'run-bg-1',
+              session_id: 'sess-1',
+              type: 'assistant.delta' as const,
+              created_at: '2026-11-26T00:00:05Z',
+              payload: { delta: '后台构建已完成' },
+            },
+          ],
+          next_cursor: 1,
+        };
+      }),
+      workbenchBuildCancel: vi.fn(async () => ({ ...runningState, status: 'cancelled' as const })),
+      workbenchBuildSession: vi.fn(async () => ({
+        context_id: 'workbench:demo',
+        session_id: 'sess-1',
+        messages: [],
+        run: runningState,
+      })),
+    };
+
+    const statusEvents: Array<[string, boolean]> = [];
+    const transport = new ElectronWorkbenchChatTransport({
+      getAppId: () => 'demo',
+      onRunStatusChange: (id, running) => statusEvents.push([id, running]),
+      api,
+    });
+
+    // 1. Start stream then abort it (simulates switching to another workbench app)
+    const ac = new AbortController();
+    const stream = await transport.sendMessages({
+      trigger: 'submit-message',
+      chatId: 'workbench:demo',
+      messageId: undefined,
+      messages: [{ id: 'u1', role: 'user', parts: [{ type: 'text', text: '构建看板' }] }],
+      abortSignal: ac.signal,
+    });
+    const reader = stream.getReader();
+    await reader.read(); // 'start'
+    ac.abort();
+    releaseRef.fn?.();
+    while (!(await reader.read()).done) {
+      // Drain already-queued chunks before stream close
+    }
+
+    // Backend MUST NOT be cancelled on navigation/app-switch abort!
+    expect(api.workbenchBuildCancel).not.toHaveBeenCalled();
+    expect(statusEvents).toEqual([['demo', true]]);
+
+    // 2. Switching back reconnects to the still-running background task and streams completion
+    const resumed = await transport.reconnectToStream();
+    expect(resumed).not.toBeNull();
+    const resumedChunks = await readAllChunks(resumed!);
+    expect(resumedChunks.some((c) => c.type === 'text-delta' && c.delta === '后台构建已完成')).toBe(true);
+    expect(statusEvents.at(-1)).toEqual(['demo', false]);
+
+    // 3. Explicit Stop cancels the backend run
+    await transport.cancelActiveRun('demo');
+    expect(api.workbenchBuildCancel).toHaveBeenCalledWith('run-bg-1');
+  });
+});

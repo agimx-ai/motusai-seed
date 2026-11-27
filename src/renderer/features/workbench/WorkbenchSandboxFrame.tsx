@@ -1,0 +1,331 @@
+import { useEffect, useRef, useState } from 'react';
+import { toast } from '@motus-ai/seed-sdk';
+import type { WorkbenchBridgeRequest } from '@motus-ai/workbench-sdk/contracts';
+import type { WorkbenchPublishedBundle } from '../../../shared/workbench';
+import type { WorkbenchCanvasAiActivity, WorkbenchCanvasSelection } from './workbench-canvas-context';
+
+const SANDBOX_ORIGIN = 'seed-workbench://sandbox';
+const SANDBOX_URL = `${SANDBOX_ORIGIN}/index.html`;
+
+const SYNCED_CSS_TOKENS = [
+  '--background',
+  '--foreground',
+  '--card',
+  '--muted',
+  '--muted-foreground',
+  '--border',
+  '--accent',
+  '--accent-foreground',
+  '--danger',
+] as const;
+
+function readComputedTokens(): Record<string, string> {
+  const style = window.getComputedStyle(document.documentElement);
+  const tokens: Record<string, string> = {};
+  for (const name of SYNCED_CSS_TOKENS) {
+    const value = style.getPropertyValue(name).trim();
+    if (value) tokens[name] = value;
+  }
+  return tokens;
+}
+
+type WorkbenchSandboxFrameProps = {
+  appId: string;
+  bundle: WorkbenchPublishedBundle | null;
+  resolvedTheme: 'light' | 'dark';
+  selectMode?: boolean;
+  canvasSelection?: WorkbenchCanvasSelection | null;
+  aiActivity?: WorkbenchCanvasAiActivity | null;
+  onElementSelected?: (selection: WorkbenchCanvasSelection) => void;
+  onSelectModeChange?: (enabled: boolean) => void;
+  onSelectionCleared?: () => void;
+  onRuntimeError: (error: { appId: string; message: string; stack?: string }) => void;
+  onRequestAutoFix: (appId: string) => void;
+  onRequestRollback: (appId: string) => void;
+};
+
+export function WorkbenchSandboxFrame({
+  appId,
+  bundle,
+  resolvedTheme,
+  selectMode = false,
+  canvasSelection = null,
+  aiActivity = null,
+  onElementSelected,
+  onSelectModeChange,
+  onSelectionCleared,
+  onRuntimeError,
+  onRequestAutoFix,
+  onRequestRollback,
+}: WorkbenchSandboxFrameProps) {
+  const iframeRef = useRef<HTMLIFrameElement>(null);
+  const [sandboxReady, setSandboxReady] = useState(false);
+  const latestAppId = useRef(appId);
+  latestAppId.current = appId;
+  const callbacksRef = useRef({
+    onRuntimeError,
+    onRequestAutoFix,
+    onRequestRollback,
+    onElementSelected,
+    onSelectModeChange,
+    onSelectionCleared,
+  });
+  callbacksRef.current = {
+    onRuntimeError,
+    onRequestAutoFix,
+    onRequestRollback,
+    onElementSelected,
+    onSelectModeChange,
+    onSelectionCleared,
+  };
+
+  const postToSandbox = (payload: Record<string, unknown>) => {
+    const target = iframeRef.current?.contentWindow;
+    if (!target) return;
+    target.postMessage(payload, SANDBOX_ORIGIN);
+  };
+
+  useEffect(() => {
+    const handleMessage = (event: MessageEvent) => {
+      const win = iframeRef.current?.contentWindow;
+      if (!win || event.source !== win) return;
+      if (event.origin !== SANDBOX_ORIGIN && event.origin !== 'null') return;
+      const data = event.data as Record<string, unknown> | null;
+      if (!data || typeof data !== 'object') return;
+      const channel = data.channel;
+
+      if (channel === 'seed-workbench:ready') {
+        setSandboxReady(true);
+        return;
+      }
+
+      if (channel === 'seed-workbench:runtime-error') {
+        const reportedAppId = typeof data.appId === 'string' && data.appId ? data.appId : latestAppId.current;
+        const message = typeof data.message === 'string' ? data.message : 'Unknown sandbox runtime error';
+        const stack = typeof data.stack === 'string' && data.stack ? data.stack : undefined;
+        void window.motusSeed
+          .workbenchCall({ type: 'app.runtime_error', appId: reportedAppId, message, ...(stack ? { stack } : {}) })
+          .catch(() => undefined);
+        callbacksRef.current.onRuntimeError({ appId: reportedAppId, message, ...(stack ? { stack } : {}) });
+        return;
+      }
+
+      if (channel === 'seed-workbench:action') {
+        const actionAppId = typeof data.appId === 'string' && data.appId ? data.appId : latestAppId.current;
+        if (data.action === 'auto-fix') callbacksRef.current.onRequestAutoFix(actionAppId);
+        else if (data.action === 'rollback') callbacksRef.current.onRequestRollback(actionAppId);
+        return;
+      }
+
+      if (channel === 'seed-workbench:element-selected') {
+        const selection = data.selection as WorkbenchCanvasSelection | undefined;
+        if (selection && typeof selection === 'object') {
+          callbacksRef.current.onElementSelected?.(selection);
+        }
+        return;
+      }
+
+      if (channel === 'seed-workbench:select-mode-changed') {
+        callbacksRef.current.onSelectModeChange?.(Boolean(data.enabled));
+        return;
+      }
+
+      if (channel === 'seed-workbench:selection-cleared') {
+        callbacksRef.current.onSelectionCleared?.();
+        return;
+      }
+
+      if (channel === 'seed-workbench:rpc-request') {
+        const requestId = typeof data.requestId === 'string' ? data.requestId : '';
+        const req = data.request as WorkbenchBridgeRequest | undefined;
+        if (!requestId || !req || typeof req !== 'object') return;
+        const currentAppId = latestAppId.current;
+
+        void (async () => {
+          try {
+            let result: unknown;
+            switch (req.type) {
+              case 'db.query':
+                result = await window.motusSeed.workbenchCall({
+                  type: 'db.query',
+                  appId: currentAppId,
+                  table: req.table,
+                  ...(req.where ? { where: req.where } : {}),
+                  ...(req.orderBy ? { orderBy: req.orderBy } : {}),
+                  ...(req.desc !== undefined ? { desc: req.desc } : {}),
+                  ...(req.limit !== undefined ? { limit: req.limit } : {}),
+                });
+                break;
+              case 'db.insert':
+                result = await window.motusSeed.workbenchCall({
+                  type: 'db.insert',
+                  appId: currentAppId,
+                  table: req.table,
+                  row: req.row,
+                });
+                break;
+              case 'db.update':
+                result = await window.motusSeed.workbenchCall({
+                  type: 'db.update',
+                  appId: currentAppId,
+                  table: req.table,
+                  id: req.id,
+                  patch: req.patch,
+                });
+                break;
+              case 'db.delete':
+                result = await window.motusSeed.workbenchCall({
+                  type: 'db.delete',
+                  appId: currentAppId,
+                  table: req.table,
+                  id: req.id,
+                });
+                break;
+              case 'kv.get':
+                result = await window.motusSeed.workbenchCall({
+                  type: 'kv.get',
+                  appId: currentAppId,
+                  key: req.key,
+                });
+                break;
+              case 'kv.set':
+                result = await window.motusSeed.workbenchCall({
+                  type: 'kv.set',
+                  appId: currentAppId,
+                  key: req.key,
+                  value: req.value,
+                });
+                break;
+              case 'dataset.query':
+                result = await window.motusSeed.workbenchCall({
+                  type: 'dataset.query',
+                  appId: currentAppId,
+                  datasetId: req.datasetId,
+                  ...(req.query ? { query: req.query } : {}),
+                });
+                break;
+              case 'cloud.data.list':
+                result = await window.motusSeed.workbenchCall({
+                  type: 'cloud.data.list',
+                  appId: currentAppId,
+                  collection: req.collection,
+                  ...(req.sinceRevision !== undefined ? { sinceRevision: req.sinceRevision } : {}),
+                  ...(req.limit !== undefined ? { limit: req.limit } : {}),
+                });
+                break;
+              case 'cloud.data.upsert':
+                result = await window.motusSeed.workbenchCall({
+                  type: 'cloud.data.upsert',
+                  appId: currentAppId,
+                  collection: req.collection,
+                  recordKey: req.recordKey,
+                  data: req.data,
+                  ...(req.expectedVersion !== undefined ? { expectedVersion: req.expectedVersion } : {}),
+                });
+                break;
+              case 'cloud.data.delete':
+                result = await window.motusSeed.workbenchCall({
+                  type: 'cloud.data.delete',
+                  appId: currentAppId,
+                  collection: req.collection,
+                  recordKey: req.recordKey,
+                });
+                break;
+              case 'seed.invoke':
+                result = await window.motusSeed.workbenchInvokeCapability({
+                  appId: currentAppId,
+                  capability: req.capability,
+                  method: req.method,
+                  ...(req.args ? { args: req.args } : {}),
+                });
+                break;
+              case 'ai.generateObject':
+                result = await window.motusSeed.workbenchRunAI({
+                  prompt: req.prompt,
+                  ...(req.systemPrompt ? { systemPrompt: req.systemPrompt } : {}),
+                  jsonSchema: req.jsonSchema,
+                  ...(req.model ? { model: req.model } : {}),
+                });
+                break;
+              case 'ui.toast':
+                if (req.tone === 'success') toast.success(req.message);
+                else if (req.tone === 'error') toast.error(req.message);
+                else if (req.tone === 'warning') toast.warning(req.message);
+                else toast.info(req.message);
+                result = { ok: true };
+                break;
+              default:
+                throw new Error(`Unsupported workbench bridge request: ${(req as { type?: string }).type ?? 'unknown'}`);
+            }
+            win.postMessage({ channel: 'seed-workbench:rpc-response', requestId, ok: true, result }, SANDBOX_ORIGIN);
+          } catch (error) {
+            win.postMessage(
+              {
+                channel: 'seed-workbench:rpc-response',
+                requestId,
+                ok: false,
+                error: error instanceof Error ? error.message : String(error),
+              },
+              SANDBOX_ORIGIN,
+            );
+          }
+        })();
+      }
+    };
+
+    window.addEventListener('message', handleMessage);
+    return () => window.removeEventListener('message', handleMessage);
+  }, []);
+
+  useEffect(() => {
+    if (!sandboxReady) return;
+    postToSandbox({
+      channel: 'seed-workbench:theme',
+      theme: resolvedTheme,
+      tokens: readComputedTokens(),
+    });
+  }, [sandboxReady, resolvedTheme]);
+
+  useEffect(() => {
+    if (!sandboxReady || !bundle || bundle.appId !== appId) return;
+    postToSandbox({
+      channel: 'seed-workbench:load',
+      appId: bundle.appId,
+      bundleHash: bundle.bundleHash,
+      appCss: bundle.appCss,
+    });
+  }, [sandboxReady, appId, bundle]);
+
+  useEffect(() => {
+    if (!sandboxReady) return;
+    postToSandbox({
+      channel: 'seed-workbench:select-mode',
+      enabled: selectMode,
+    });
+  }, [sandboxReady, selectMode]);
+
+  useEffect(() => {
+    if (!sandboxReady) return;
+    if (!canvasSelection) {
+      postToSandbox({ channel: 'seed-workbench:clear-selection' });
+    }
+  }, [sandboxReady, canvasSelection]);
+
+  useEffect(() => {
+    if (!sandboxReady) return;
+    postToSandbox({
+      channel: 'seed-workbench:ai-activity',
+      activity: aiActivity ?? { active: false, phase: 'idle', label: '' },
+    });
+  }, [sandboxReady, aiActivity]);
+
+  return (
+    <iframe
+      ref={iframeRef}
+      title={`Seed Workbench: ${appId}`}
+      src={SANDBOX_URL}
+      sandbox="allow-scripts allow-forms allow-downloads allow-same-origin"
+      className="h-full min-h-0 w-full flex-1 border-0 bg-background"
+    />
+  );
+}

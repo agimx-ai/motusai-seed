@@ -1,0 +1,535 @@
+import type { ChatTransport, DynamicToolUIPart, UIMessage, UIMessageChunk } from 'ai';
+import type { BuiltinAgentRunEvent, BuiltinAgentSessionMessage } from '../../../shared/agent-runtime';
+import type { WorkbenchCanvasAiPhase } from './workbench-canvas-context';
+
+export type WorkbenchMessageMetadata = {
+  startedAt?: number;
+  durationMs?: number;
+};
+
+export type WorkbenchUIMessage = UIMessage<WorkbenchMessageMetadata>;
+
+export type WorkbenchAgentActivityEvent = {
+  appId: string;
+  phase: WorkbenchCanvasAiPhase;
+  toolName?: string;
+  files?: string[];
+  hintText?: string;
+};
+
+export type WorkbenchChatTransportApi = Pick<
+  typeof window.motusSeed,
+  'workbenchBuildSubmit' | 'workbenchBuildPoll' | 'workbenchBuildCancel' | 'workbenchBuildSession'
+>;
+
+export type ElectronWorkbenchChatTransportOptions = {
+  getAppId: () => string;
+  getModel?: () => string | undefined;
+  onRunStatusChange?: (appId: string, running: boolean) => void;
+  onRunFinished?: (appId: string) => void;
+  onAgentActivity?: (event: WorkbenchAgentActivityEvent) => void;
+  api?: WorkbenchChatTransportApi;
+};
+
+function parseTimestamp(value?: string): number | undefined {
+  if (!value) return undefined;
+  const ms = Date.parse(value);
+  return Number.isFinite(ms) ? ms : undefined;
+}
+
+function extractTextFromUIMessage(message: UIMessage): string {
+  return message.parts
+    .map((part) => (part.type === 'text' ? part.text : ''))
+    .join('')
+    .trim();
+}
+
+function tryParseJson(value: string): unknown {
+  const trimmed = value.trim();
+  if (!trimmed) return '';
+  if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+    try {
+      return JSON.parse(trimmed);
+    } catch {
+      return value;
+    }
+  }
+  return value;
+}
+
+/**
+ * Converts persisted Seed built-in agent session messages into canonical Vercel AI SDK UIMessages,
+ * merging assistant tool calls and subsequent toolResult entries into collapsible dynamic-tool parts.
+ */
+export function sessionMessagesToUIMessages(messages: BuiltinAgentSessionMessage[]): WorkbenchUIMessage[] {
+  const result: WorkbenchUIMessage[] = [];
+  const toolPartByCallId = new Map<string, { message: WorkbenchUIMessage; index: number; part: DynamicToolUIPart }>();
+  let currentAssistant: WorkbenchUIMessage | null = null;
+  let lastUserTimestamp: number | undefined;
+  let currentStartMs: number | undefined;
+  let currentEndMs: number | undefined;
+
+  const finalizeAssistantMetadata = () => {
+    if (!currentAssistant) return;
+    if (currentStartMs !== undefined && currentEndMs !== undefined && currentEndMs >= currentStartMs) {
+      currentAssistant.metadata = {
+        startedAt: currentStartMs,
+        durationMs: Math.max(1000, currentEndMs - currentStartMs),
+      };
+    }
+  };
+
+  const trackAssistantTimestamp = (createdAt?: string) => {
+    const ts = parseTimestamp(createdAt);
+    if (ts === undefined) return;
+    if (currentStartMs === undefined) currentStartMs = ts;
+    if (currentEndMs === undefined || ts > currentEndMs) currentEndMs = ts;
+  };
+
+  const ensureAssistant = (id: string, createdAt?: string): WorkbenchUIMessage => {
+    if (!currentAssistant) {
+      currentAssistant = { id, role: 'assistant', parts: [] };
+      currentStartMs = lastUserTimestamp ?? parseTimestamp(createdAt);
+      currentEndMs = parseTimestamp(createdAt);
+      result.push(currentAssistant);
+    }
+    trackAssistantTimestamp(createdAt);
+    return currentAssistant;
+  };
+
+  for (const msg of messages) {
+    if (msg.role === 'user') {
+      finalizeAssistantMetadata();
+      currentAssistant = null;
+      currentStartMs = undefined;
+      currentEndMs = undefined;
+      lastUserTimestamp = parseTimestamp(msg.created_at);
+      const text = msg.text.trim();
+      if (!text) continue;
+      result.push({
+        id: msg.id,
+        role: 'user',
+        parts: [{ type: 'text', text }],
+      });
+      continue;
+    }
+
+    if (msg.role === 'assistant') {
+      const target = ensureAssistant(msg.id, msg.created_at);
+      if (msg.reasoning?.trim()) {
+        target.parts.push({ type: 'reasoning', text: msg.reasoning.trim(), state: 'done' });
+      }
+      if (msg.tool_calls?.length) {
+        for (const call of msg.tool_calls) {
+          const part: DynamicToolUIPart = {
+            type: 'dynamic-tool',
+            toolName: call.name,
+            toolCallId: call.id,
+            state: 'input-available',
+            input: call.input ?? {},
+          };
+          const index = target.parts.push(part) - 1;
+          toolPartByCallId.set(call.id, { message: target, index, part });
+        }
+      }
+      if (msg.text.trim()) {
+        target.parts.push({ type: 'text', text: msg.text });
+      }
+      if (msg.error?.trim()) {
+        target.parts.push({
+          type: 'text',
+          text: `> **Error**: ${msg.error.trim()}`,
+        });
+      }
+      continue;
+    }
+
+    if (msg.role === 'tool') {
+      const parsedOutput = tryParseJson(msg.text);
+      const tracked = msg.tool_call_id ? toolPartByCallId.get(msg.tool_call_id) : undefined;
+      if (tracked) {
+        trackAssistantTimestamp(msg.created_at);
+        const updated: DynamicToolUIPart = msg.tool_is_error
+          ? {
+              type: 'dynamic-tool',
+              toolName: tracked.part.toolName,
+              toolCallId: tracked.part.toolCallId,
+              state: 'output-error',
+              input: tracked.part.input,
+              errorText: typeof parsedOutput === 'string' ? parsedOutput : JSON.stringify(parsedOutput),
+            }
+          : {
+              type: 'dynamic-tool',
+              toolName: tracked.part.toolName,
+              toolCallId: tracked.part.toolCallId,
+              state: 'output-available',
+              input: tracked.part.input,
+              output: parsedOutput,
+            };
+        tracked.message.parts[tracked.index] = updated;
+        toolPartByCallId.set(tracked.part.toolCallId, { ...tracked, part: updated });
+      } else {
+        const target = ensureAssistant(`assistant-tool-${msg.id}`, msg.created_at);
+        const toolCallId = msg.tool_call_id || `call-${msg.id}`;
+        const part: DynamicToolUIPart = msg.tool_is_error
+          ? {
+              type: 'dynamic-tool',
+              toolName: msg.tool_name || 'workbench_tool',
+              toolCallId,
+              state: 'output-error',
+              input: {},
+              errorText: typeof parsedOutput === 'string' ? parsedOutput : JSON.stringify(parsedOutput),
+            }
+          : {
+              type: 'dynamic-tool',
+              toolName: msg.tool_name || 'workbench_tool',
+              toolCallId,
+              state: 'output-available',
+              input: {},
+              output: parsedOutput,
+            };
+        target.parts.push(part);
+      }
+    }
+  }
+
+  finalizeAssistantMetadata();
+  return result.filter((m) => m.parts.length > 0);
+}
+
+/**
+ * Custom Vercel AI SDK ChatTransport bridging `useChat` directly to Electron IPC
+ * (`workbenchBuildSubmit` / `workbenchBuildPoll` / `workbenchBuildCancel` / `workbenchBuildSession`)
+ * with background-run persistence across app switches and seamless `reconnectToStream()` support.
+ */
+export class ElectronWorkbenchChatTransport implements ChatTransport<WorkbenchUIMessage> {
+  readonly resumeStreamIsReplay = true;
+  private readonly getAppId: () => string;
+  private readonly getModel?: () => string | undefined;
+  private readonly onRunStatusChange?: (appId: string, running: boolean) => void;
+  private readonly onRunFinished?: (appId: string) => void;
+  private readonly onAgentActivity?: (event: WorkbenchAgentActivityEvent) => void;
+  private readonly api: WorkbenchChatTransportApi;
+  private readonly activeRunIds = new Map<string, string>();
+
+  constructor(options: ElectronWorkbenchChatTransportOptions) {
+    this.getAppId = options.getAppId;
+    this.getModel = options.getModel;
+    this.onRunStatusChange = options.onRunStatusChange;
+    this.onRunFinished = options.onRunFinished;
+    this.onAgentActivity = options.onAgentActivity;
+    this.api = options.api ?? window.motusSeed;
+  }
+
+  /**
+   * Explicitly cancels the backend run for an app (only invoked when the user clicks Stop).
+   * Switching apps or navigating away only detaches the UI stream without cancelling backend work.
+   */
+  async cancelActiveRun(appId: string): Promise<void> {
+    let runId = this.activeRunIds.get(appId);
+    if (!runId) {
+      const session = await this.api.workbenchBuildSession({ ...(appId ? { appId } : {}) }).catch(() => null);
+      if (session?.run?.status === 'running') runId = session.run.run_id;
+    }
+    if (!runId) return;
+    this.activeRunIds.delete(appId);
+    await this.api.workbenchBuildCancel(runId).catch(() => undefined);
+    this.onRunStatusChange?.(appId, false);
+    this.onAgentActivity?.({ appId, phase: 'idle' });
+  }
+
+  async sendMessages(options: {
+    trigger: 'submit-message' | 'regenerate-message';
+    chatId: string;
+    messageId: string | undefined;
+    messages: WorkbenchUIMessage[];
+    abortSignal: AbortSignal | undefined;
+    headers?: Record<string, string> | Headers;
+    body?: object;
+    metadata?: unknown;
+  }): Promise<ReadableStream<UIMessageChunk>> {
+    const lastUser = [...options.messages].reverse().find((m) => m.role === 'user');
+    const text = lastUser ? extractTextFromUIMessage(lastUser) : '';
+    if (!text) {
+      return new ReadableStream<UIMessageChunk>({
+        start(controller) {
+          controller.enqueue({ type: 'error', errorText: '请输入构建指令后再发送。' });
+          controller.close();
+        },
+      });
+    }
+
+    const appId = this.getAppId();
+    const model = this.getModel?.();
+    const submitted = await this.api.workbenchBuildSubmit({
+      ...(appId ? { appId } : {}),
+      text,
+      ...(model ? { model } : {}),
+    });
+    this.activeRunIds.set(appId, submitted.run_id);
+    this.onRunStatusChange?.(appId, true);
+
+    return this.streamRun(submitted.run_id, appId, options.abortSignal, undefined, text);
+  }
+
+  async reconnectToStream(): Promise<ReadableStream<UIMessageChunk> | null> {
+    const appId = this.getAppId();
+    try {
+      const session = await this.api.workbenchBuildSession({ ...(appId ? { appId } : {}) });
+      if (session.run?.status === 'running') {
+        this.activeRunIds.set(appId, session.run.run_id);
+        this.onRunStatusChange?.(appId, true);
+        return this.streamRun(session.run.run_id, appId, undefined, parseTimestamp(session.run.started_at));
+      }
+      this.activeRunIds.delete(appId);
+      this.onRunStatusChange?.(appId, false);
+      return null;
+    } catch {
+      return null;
+    }
+  }
+
+  private streamRun(
+    runId: string,
+    appId: string,
+    abortSignal?: AbortSignal,
+    initialStartedAt?: number,
+    hintText?: string,
+  ): ReadableStream<UIMessageChunk> {
+    const api = this.api;
+    const activeRunIds = this.activeRunIds;
+    const onRunStatusChange = this.onRunStatusChange;
+    const onRunFinished = this.onRunFinished;
+    const onAgentActivity = this.onAgentActivity;
+
+    return new ReadableStream<UIMessageChunk>({
+      async start(controller) {
+        let cursor = 0;
+        let partCounter = 0;
+        let activeTextId: string | null = null;
+        let activeReasoningId: string | null = null;
+        let stepOpen = false;
+        let closed = false;
+        let completedOnServer = false;
+        let startedAt = initialStartedAt ?? Date.now();
+        let syncedServerStart = initialStartedAt !== undefined;
+
+        const safeEnqueue = (chunk: UIMessageChunk) => {
+          if (!closed) controller.enqueue(chunk);
+        };
+
+        const closeText = () => {
+          if (activeTextId) {
+            safeEnqueue({ type: 'text-end', id: activeTextId });
+            activeTextId = null;
+          }
+        };
+
+        const closeReasoning = () => {
+          if (activeReasoningId) {
+            safeEnqueue({ type: 'reasoning-end', id: activeReasoningId });
+            activeReasoningId = null;
+          }
+        };
+
+        // Detaching UI stream (app switch / unmount) MUST NOT cancel the backend Pi run.
+        const onAbort = () => {
+          if (!closed) {
+            closed = true;
+            try {
+              controller.close();
+            } catch {
+              // Ignore already-closed stream.
+            }
+          }
+        };
+        abortSignal?.addEventListener('abort', onAbort, { once: true });
+
+        try {
+          safeEnqueue({
+            type: 'start',
+            messageId: `wb-run-${runId}`,
+            messageMetadata: { startedAt } satisfies WorkbenchMessageMetadata,
+          });
+          safeEnqueue({ type: 'start-step' });
+          stepOpen = true;
+          onAgentActivity?.({ appId, phase: 'thinking', ...(hintText ? { hintText } : {}) });
+
+          while (!abortSignal?.aborted && !closed) {
+            const polled = await api.workbenchBuildPoll({ runId, after: cursor, waitMs: 5_000 });
+            if (abortSignal?.aborted || closed) break;
+            cursor = polled.next_cursor;
+
+            if (!syncedServerStart) {
+              const serverStart = parseTimestamp(polled.run.started_at);
+              if (serverStart !== undefined) {
+                startedAt = serverStart;
+                syncedServerStart = true;
+                safeEnqueue({
+                  type: 'message-metadata',
+                  messageMetadata: { startedAt } satisfies WorkbenchMessageMetadata,
+                });
+              }
+            }
+
+            for (const evt of polled.events as BuiltinAgentRunEvent[]) {
+              switch (evt.type) {
+                case 'assistant.reasoning': {
+                  const delta = typeof evt.payload.delta === 'string' ? evt.payload.delta : '';
+                  if (!delta) break;
+                  closeText();
+                  if (!activeReasoningId) {
+                    activeReasoningId = `reasoning-${++partCounter}`;
+                    safeEnqueue({ type: 'reasoning-start', id: activeReasoningId });
+                    onAgentActivity?.({ appId, phase: 'thinking', ...(hintText ? { hintText } : {}) });
+                  }
+                  safeEnqueue({ type: 'reasoning-delta', id: activeReasoningId, delta });
+                  break;
+                }
+                case 'assistant.delta': {
+                  const delta = typeof evt.payload.delta === 'string' ? evt.payload.delta : '';
+                  if (!delta) break;
+                  closeReasoning();
+                  if (!activeTextId) {
+                    activeTextId = `text-${++partCounter}`;
+                    safeEnqueue({ type: 'text-start', id: activeTextId });
+                  }
+                  safeEnqueue({ type: 'text-delta', id: activeTextId, delta });
+                  break;
+                }
+                case 'tool.started': {
+                  closeReasoning();
+                  closeText();
+                  const toolCallId = String(evt.payload.tool_call_id || `tool-${++partCounter}`);
+                  const toolName = String(evt.payload.tool_name || 'workbench_tool');
+                  const inputObj =
+                    evt.payload.input && typeof evt.payload.input === 'object'
+                      ? (evt.payload.input as Record<string, unknown>)
+                      : null;
+                  const files =
+                    inputObj?.files && typeof inputObj.files === 'object'
+                      ? Object.keys(inputObj.files as Record<string, unknown>)
+                      : undefined;
+                  const phase: WorkbenchCanvasAiPhase =
+                    toolName === 'workbench_write_staging' || toolName === 'workbench_create_app'
+                      ? 'edit'
+                      : toolName === 'workbench_verify'
+                        ? 'verify'
+                        : toolName === 'workbench_publish' || toolName === 'workbench_git_revert'
+                          ? 'publish'
+                          : 'inspect';
+                  onAgentActivity?.({
+                    appId,
+                    phase,
+                    toolName,
+                    ...(files?.length ? { files } : {}),
+                    ...(hintText ? { hintText } : {}),
+                  });
+                  safeEnqueue({
+                    type: 'tool-input-available',
+                    toolCallId,
+                    toolName,
+                    input: evt.payload.input ?? {},
+                    dynamic: true,
+                  });
+                  break;
+                }
+                case 'tool.completed': {
+                  const toolCallId = String(evt.payload.tool_call_id || '');
+                  const isError = Boolean(evt.payload.is_error);
+                  const output = evt.payload.output;
+                  if (toolCallId) {
+                    if (isError) {
+                      safeEnqueue({
+                        type: 'tool-output-error',
+                        toolCallId,
+                        errorText:
+                          typeof output === 'string' && output ? output : JSON.stringify(output ?? 'Tool execution failed'),
+                        dynamic: true,
+                      });
+                    } else {
+                      safeEnqueue({
+                        type: 'tool-output-available',
+                        toolCallId,
+                        output: output ?? { ok: true },
+                        dynamic: true,
+                      });
+                    }
+                  }
+                  break;
+                }
+                case 'run.failed': {
+                  closeReasoning();
+                  closeText();
+                  const errText =
+                    typeof evt.payload.error === 'string' && evt.payload.error
+                      ? evt.payload.error
+                      : 'AI 构建运行失败。';
+                  safeEnqueue({ type: 'error', errorText: errText });
+                  break;
+                }
+                default:
+                  break;
+              }
+            }
+
+            if (polled.run.status !== 'running') {
+              completedOnServer = true;
+              closeReasoning();
+              closeText();
+              if (polled.run.status === 'failed' && polled.run.error && !polled.events.some((e) => e.type === 'run.failed')) {
+                safeEnqueue({ type: 'error', errorText: polled.run.error });
+              }
+              if (stepOpen) {
+                safeEnqueue({ type: 'finish-step' });
+                stepOpen = false;
+              }
+              const runStartMs = parseTimestamp(polled.run.started_at) ?? startedAt;
+              const runEndMs = parseTimestamp(polled.run.completed_at) ?? Date.now();
+              const durationMs = Math.max(1000, runEndMs - runStartMs);
+              safeEnqueue({
+                type: 'finish',
+                finishReason: polled.run.status === 'cancelled' ? 'stop' : polled.run.status === 'failed' ? 'error' : 'stop',
+                messageMetadata: {
+                  startedAt: runStartMs,
+                  durationMs,
+                } satisfies WorkbenchMessageMetadata,
+              });
+              onAgentActivity?.({
+                appId,
+                phase: polled.run.status === 'completed' ? 'done' : 'idle',
+                ...(hintText ? { hintText } : {}),
+              });
+              break;
+            }
+          }
+        } catch (error) {
+          if (!abortSignal?.aborted && !closed) {
+            completedOnServer = true;
+            closeReasoning();
+            closeText();
+            safeEnqueue({
+              type: 'error',
+              errorText: error instanceof Error ? error.message : String(error),
+            });
+          }
+        } finally {
+          abortSignal?.removeEventListener('abort', onAbort);
+          if (completedOnServer) {
+            if (activeRunIds.get(appId) === runId) activeRunIds.delete(appId);
+            onRunStatusChange?.(appId, false);
+            onRunFinished?.(appId);
+          }
+          if (!closed) {
+            closed = true;
+            try {
+              controller.close();
+            } catch {
+              // Ignore already-closed stream.
+            }
+          }
+        }
+      },
+    });
+  }
+}

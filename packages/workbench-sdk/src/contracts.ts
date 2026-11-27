@@ -1,0 +1,288 @@
+import { z } from 'zod';
+
+export const WORKBENCH_API_VERSION = 1 as const;
+
+export const WORKBENCH_TEMPLATE_IDS = ['data-dashboard', 'crud-table', 'split-workspace', 'blank'] as const;
+export type WorkbenchTemplateId = (typeof WORKBENCH_TEMPLATE_IDS)[number];
+
+export const WORKBENCH_APP_ID_REGEX = /^[a-z][a-z0-9-]{1,47}$/;
+
+export const CachePolicyKindSchema = z.enum(['no_store', 'ttl', 'allow_local']);
+export type CachePolicyKind = z.infer<typeof CachePolicyKindSchema>;
+
+export const CachePolicySchema = z
+  .object({
+    kind: CachePolicyKindSchema,
+    ttl_seconds: z.number().int().min(10).max(30 * 86_400).optional(),
+  })
+  .superRefine((value, ctx) => {
+    if (value.kind === 'ttl' && !value.ttl_seconds) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['ttl_seconds'],
+        message: 'ttl_seconds is required when cache_policy.kind is "ttl".',
+      });
+    }
+  });
+export type CachePolicy = z.infer<typeof CachePolicySchema>;
+
+export const DatasetFieldTypeSchema = z.enum(['string', 'number', 'boolean', 'date', 'datetime', 'enum', 'json']);
+export type DatasetFieldType = z.infer<typeof DatasetFieldTypeSchema>;
+
+export const DatasetFieldSchema = z.object({
+  name: z.string().regex(/^[a-zA-Z_][a-zA-Z0-9_]{0,63}$/),
+  label: z.string().min(1).max(120),
+  type: DatasetFieldTypeSchema,
+  description: z.string().max(400).optional(),
+  enum_values: z.array(z.string().max(120)).max(64).optional(),
+  filterable: z.boolean().default(true),
+  sortable: z.boolean().default(false),
+  nullable: z.boolean().default(false),
+  masked: z.boolean().default(false),
+});
+export type DatasetField = z.infer<typeof DatasetFieldSchema>;
+
+export const DatasetOperationSchema = z.enum(['read', 'aggregate']);
+export type DatasetOperation = z.infer<typeof DatasetOperationSchema>;
+
+export const DatasetDescriptorSchema = z.object({
+  dataset_id: z.string().regex(/^[a-z][a-z0-9_.-]{1,95}$/),
+  display_name: z.string().min(1).max(120),
+  description: z.string().max(600).default(''),
+  primary_key: z.string().min(1).max(64).optional(),
+  source_kind: z.enum(['sql_db', 'rest_api', 'wecom_smartsheet', 'excel_import', 'materialized']).optional(),
+  fields: z.array(DatasetFieldSchema).min(1).max(200),
+  operations: z.array(DatasetOperationSchema).min(1),
+  cache_policy: CachePolicySchema,
+  max_page_size: z.number().int().min(1).max(500).default(100),
+});
+export type DatasetDescriptor = z.infer<typeof DatasetDescriptorSchema>;
+
+export const DataCatalogSchema = z.object({
+  schema_version: z.literal(1),
+  factory_id: z.string().min(1).max(120).optional(),
+  factory_name: z.string().min(1).max(160).optional(),
+  user_id: z.string().min(1).max(128).optional(),
+  generated_at: z.string().min(1),
+  datasets: z.array(DatasetDescriptorSchema).max(200),
+});
+export type DataCatalog = z.infer<typeof DataCatalogSchema>;
+
+export const DatasetFilterOpSchema = z.enum(['eq', 'neq', 'gt', 'gte', 'lt', 'lte', 'in', 'contains', 'between']);
+export type DatasetFilterOp = z.infer<typeof DatasetFilterOpSchema>;
+
+export const DatasetFilterSchema = z.object({
+  field: z.string().min(1).max(64),
+  op: DatasetFilterOpSchema,
+  value: z.unknown(),
+});
+export type DatasetFilter = z.infer<typeof DatasetFilterSchema>;
+
+export const DatasetAggregateMetricSchema = z.object({
+  as: z.string().regex(/^[a-zA-Z_][a-zA-Z0-9_]{0,63}$/),
+  fn: z.enum(['count', 'sum', 'avg', 'min', 'max']),
+  field: z.string().min(1).max(64).optional(),
+});
+
+export const DatasetQuerySchema = z.object({
+  filters: z.array(DatasetFilterSchema).max(32).optional(),
+  select: z.array(z.string().min(1).max(64)).max(100).optional(),
+  group_by: z.array(z.string().min(1).max(64)).max(8).optional(),
+  metrics: z.array(DatasetAggregateMetricSchema).max(16).optional(),
+  sort: z
+    .array(
+      z.object({
+        field: z.string().min(1).max(64),
+        direction: z.enum(['asc', 'desc']).default('asc'),
+      }),
+    )
+    .max(6)
+    .optional(),
+  page: z.number().int().min(1).max(10_000).default(1),
+  page_size: z.number().int().min(1).max(500).default(50),
+});
+export type DatasetQuery = z.infer<typeof DatasetQuerySchema>;
+
+export const DatasetQueryResultSchema = z.object({
+  dataset_id: z.string().min(1),
+  rows: z.array(z.record(z.string(), z.unknown())),
+  total: z.number().int().min(0),
+  page: z.number().int().min(1),
+  page_size: z.number().int().min(1),
+  cache_policy: CachePolicySchema,
+  fetched_at: z.string().min(1),
+  source: z.enum(['live', 'ttl_cache', 'local_sync', 'mock']).default('live'),
+});
+export type DatasetQueryResult = z.infer<typeof DatasetQueryResultSchema>;
+
+export const WorkbenchCloudBindingSchema = z.object({
+  workbenchId: z.string().min(1),
+  dataSpaceId: z.string().min(1),
+  role: z.enum(['owner', 'shared']),
+  permission: z.enum(['owner', 'view_only', 'allow_fork']),
+  dataAccess: z.enum(['read', 'read_write']),
+  headSeq: z.number().int().min(0).default(1),
+  isFork: z.boolean().default(false),
+  upstreamWorkbenchId: z.string().nullable().optional(),
+  upstreamTitle: z.string().nullable().optional(),
+  upstreamAlive: z.boolean().optional(),
+  webUrl: z.string().optional(),
+});
+export type WorkbenchCloudBinding = z.infer<typeof WorkbenchCloudBindingSchema>;
+
+export type CloudDataRecord<TData = Record<string, unknown>> = {
+  id: string;
+  collection: string;
+  record_key: string;
+  data: TData;
+  version: number;
+  space_revision: number;
+  deleted_at?: string | null;
+  updated_by?: string | null;
+  updated_by_name?: string;
+  created_at?: string;
+  updated_at?: string;
+};
+
+export type CloudDataListResult<TData = Record<string, unknown>> = {
+  space_id: string;
+  revision: number;
+  data_access: 'read' | 'read_write';
+  records: Array<CloudDataRecord<TData>>;
+};
+
+export const WorkbenchAppMetaSchema = z.object({
+  id: z.string().regex(WORKBENCH_APP_ID_REGEX, 'App id must be lowercase kebab-case (2-48 chars).'),
+  name: z.string().trim().min(1).max(80),
+  description: z.string().trim().max(400).default(''),
+  icon: z.string().trim().min(1).max(48).default('layout-grid'),
+  template: z.enum(WORKBENCH_TEMPLATE_IDS).default('blank'),
+  workbenchApiVersion: z.literal(WORKBENCH_API_VERSION).default(WORKBENCH_API_VERSION),
+  minSeedVersion: z.string().regex(/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/).default('0.4.0'),
+  datasets: z.array(z.string().regex(/^[a-z][a-z0-9_.-]{1,95}$/)).max(32).default([]),
+  capabilities: z.array(z.string().min(1).max(128)).max(32).default([]),
+  refreshSeconds: z.number().int().min(0).max(86_400).optional(),
+});
+export type WorkbenchAppMeta = z.infer<typeof WorkbenchAppMetaSchema>;
+
+export const WorkbenchManifestAppEntrySchema = z.object({
+  id: z.string().regex(WORKBENCH_APP_ID_REGEX),
+  name: z.string().trim().min(1).max(80),
+  description: z.string().trim().max(400).default(''),
+  icon: z.string().trim().min(1).max(48).default('layout-grid'),
+  pinned: z.boolean().default(false),
+  order: z.number().int().min(0).default(0),
+  updatedAt: z.string().min(1),
+  cloud: WorkbenchCloudBindingSchema.optional(),
+});
+export type WorkbenchManifestAppEntry = z.infer<typeof WorkbenchManifestAppEntrySchema>;
+
+export const WorkbenchManifestSchema = z.object({
+  schemaVersion: z.literal(1),
+  workbenchApiVersion: z.literal(WORKBENCH_API_VERSION),
+  activeAppId: z.string().optional(),
+  apps: z.array(WorkbenchManifestAppEntrySchema).max(64),
+});
+export type WorkbenchManifest = z.infer<typeof WorkbenchManifestSchema>;
+
+export const SqliteColumnTypeSchema = z.enum(['text', 'integer', 'real', 'boolean', 'json']);
+export type SqliteColumnType = z.infer<typeof SqliteColumnTypeSchema>;
+
+export const SqliteColumnSpecSchema = z.object({
+  name: z.string().regex(/^[a-zA-Z_][a-zA-Z0-9_]{0,63}$/),
+  type: SqliteColumnTypeSchema,
+  primaryKey: z.boolean().optional(),
+  nullable: z.boolean().optional(),
+  defaultValue: z.union([z.string(), z.number(), z.boolean(), z.null()]).optional(),
+});
+export type SqliteColumnSpec = z.infer<typeof SqliteColumnSpecSchema>;
+
+export const SqliteTableSpecSchema = z.object({
+  name: z.string().regex(/^[a-zA-Z_][a-zA-Z0-9_]{0,63}$/),
+  columns: z.array(SqliteColumnSpecSchema).min(1).max(64),
+  indexes: z.array(z.array(z.string().min(1).max(64)).min(1).max(8)).max(16).optional(),
+});
+export type SqliteTableSpec = z.infer<typeof SqliteTableSpecSchema>;
+
+export const WorkbenchSchemaDefinitionSchema = z.object({
+  tables: z.array(SqliteTableSpecSchema).max(32),
+});
+export type WorkbenchSchemaDefinition = z.infer<typeof WorkbenchSchemaDefinitionSchema>;
+
+export type WorkbenchSchemaChange =
+  | { kind: 'create_table'; table: string; destructive: false }
+  | { kind: 'add_column'; table: string; column: string; destructive: false }
+  | { kind: 'drop_table'; table: string; destructive: true }
+  | { kind: 'drop_column'; table: string; column: string; destructive: true }
+  | { kind: 'alter_column'; table: string; column: string; from: string; to: string; destructive: true };
+
+export type WorkbenchVerifyIssue = {
+  stage: 'meta' | 'security' | 'cache_policy' | 'typecheck' | 'bundle' | 'css' | 'schema';
+  severity: 'error' | 'warning';
+  file?: string;
+  line?: number;
+  column?: number;
+  message: string;
+};
+
+export type WorkbenchVerifyResult = {
+  ok: boolean;
+  appId: string;
+  durationMs: number;
+  bundleHash?: string;
+  bundleSize?: number;
+  cssSize?: number;
+  schemaChanges: WorkbenchSchemaChange[];
+  requiresDestructiveApproval: boolean;
+  issues: WorkbenchVerifyIssue[];
+};
+
+export type WorkbenchGitCommit = {
+  oid: string;
+  message: string;
+  timestamp: number;
+  author: string;
+  hasSchemaBackup?: boolean;
+};
+
+export type SeedAppImportInspection = {
+  ok: boolean;
+  meta?: WorkbenchAppMeta;
+  files: string[];
+  rejectedFiles: string[];
+  requestedDatasets: string[];
+  requestedCapabilities: string[];
+  issues: WorkbenchVerifyIssue[];
+};
+
+export const WORKBENCH_ALLOWED_IMPORTS = [
+  'react',
+  'react/jsx-runtime',
+  'react-dom',
+  'react-dom/client',
+  'lucide-react',
+  'zod',
+  '@workbench/sdk',
+  '@workbench/ui',
+] as const;
+
+export type WorkbenchBridgeRequest =
+  | { type: 'db.query'; table: string; where?: Record<string, unknown>; orderBy?: string; desc?: boolean; limit?: number }
+  | { type: 'db.insert'; table: string; row: Record<string, unknown> }
+  | { type: 'db.update'; table: string; id: string | number; patch: Record<string, unknown> }
+  | { type: 'db.delete'; table: string; id: string | number }
+  | { type: 'kv.get'; key: string }
+  | { type: 'kv.set'; key: string; value: unknown }
+  | { type: 'dataset.query'; datasetId: string; query?: Partial<DatasetQuery> }
+  | { type: 'cloud.data.list'; collection: string; sinceRevision?: number; limit?: number }
+  | {
+      type: 'cloud.data.upsert';
+      collection: string;
+      recordKey: string;
+      data: Record<string, unknown>;
+      expectedVersion?: number;
+    }
+  | { type: 'cloud.data.delete'; collection: string; recordKey: string }
+  | { type: 'seed.invoke'; capability: string; method: string; args?: Record<string, unknown> }
+  | { type: 'ai.generateObject'; prompt: string; systemPrompt?: string; jsonSchema: Record<string, unknown>; model?: string }
+  | { type: 'ui.toast'; tone: 'info' | 'success' | 'warning' | 'error'; message: string };

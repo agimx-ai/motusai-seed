@@ -39,7 +39,7 @@ describe('product and isolated service host content security policy', () => {
       expect(policy['connect-src']).toEqual(role === 'product' ? ['seed-plugin:'] : ["'none'"]);
       expect(policy['script-src']).not.toContain("'unsafe-inline'");
       expect(policy['script-src']).not.toContain("'unsafe-eval'");
-      expect(policy['frame-src']).toEqual(["'none'"]);
+      expect(policy['frame-src']).toEqual(role === 'product' ? ['seed-workbench:'] : ["'none'"]);
       expect(policy['object-src']).toEqual(["'none'"]);
     },
   );

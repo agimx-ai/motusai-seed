@@ -1,0 +1,310 @@
+import type { DiagnosticTraceContext, HostDiagnosticEvent } from './diagnostic-trace';
+
+export const BUILTIN_AGENT_STORAGE_ID = 'builtin.agent';
+export const LEGACY_AGENT_HARNESS_PLUGIN_ID = 'com.motusai.seed.agent-harness';
+
+export type BuiltinAgentProfileId = 'general' | 'plugin-channel' | 'workbench-build' | 'workbench-run';
+
+export type BuiltinAgentToolPolicy = 'default' | 'all' | 'read_only' | 'attachments_only' | 'none';
+export type BuiltinAgentQuestionMode = 'interactive' | 'conversation';
+export type BuiltinAgentSessionControl = 'manual' | 'agent';
+export type BuiltinAgentMemoryMode = 'manual' | 'read_only' | 'off';
+
+export type BuiltinAgentProfilePolicy = {
+  id: BuiltinAgentProfileId;
+  allowPluginTools: boolean;
+  allowMemoryWrite: boolean;
+  allowMemoryRead: boolean;
+  allowSessionControl: boolean;
+  allowInteractiveQuestions: boolean;
+  defaultToolPolicy: BuiltinAgentToolPolicy;
+  systemPromptPrefix: string;
+};
+
+export type BuiltinAgentCustomProviderId =
+  | 'openai'
+  | 'anthropic'
+  | 'google'
+  | 'openrouter'
+  | 'openai-completions'
+  | 'dashscope'
+  | 'deepseek'
+  | 'xiaomi';
+
+export type BuiltinAgentProviderId = BuiltinAgentCustomProviderId | 'seed';
+
+export type BuiltinAgentModelProfile = {
+  id: string;
+  provider: BuiltinAgentProviderId;
+  api_key: string;
+  base_url: string;
+  model: string;
+};
+
+export type BuiltinAgentModelSummary = {
+  id: string;
+  name: string;
+  provider: string;
+  is_default: boolean;
+  thinking_levels: string[];
+  icon_data_url?: string;
+  icon_dark_data_url?: string;
+};
+
+export type BuiltinAgentSkillSummary = {
+  id: string;
+  name: string;
+  description: string;
+};
+
+export type BuiltinAgentMemoryEntry = {
+  id: string;
+  revision: number;
+  content: string;
+  category: 'preference' | 'fact' | 'convention';
+  locked: boolean;
+  created_at: string;
+  updated_at: string;
+  source: { kind: 'conversation' | 'management'; session_id?: string; run_id?: string };
+};
+
+export type BuiltinAgentMemoryView = {
+  mode: BuiltinAgentMemoryMode;
+  revision: number;
+  entries: BuiltinAgentMemoryEntry[];
+};
+
+export type BuiltinAgentSessionMessage = {
+  id: string;
+  role: 'user' | 'assistant' | 'system' | 'tool';
+  text: string;
+  created_at: string;
+  run_id?: string;
+  phase?: 'final';
+  stop_reason?: string;
+  error?: string;
+  reasoning?: string;
+  tool_name?: string;
+  tool_call_id?: string;
+  tool_is_error?: boolean;
+  tool_calls?: Array<{ id: string; name: string; input?: unknown }>;
+};
+
+export type BuiltinAgentRunStatus = 'running' | 'completed' | 'failed' | 'cancelled';
+
+export type BuiltinAgentRunState = {
+  run_id: string;
+  context_id: string;
+  session_id: string;
+  owner_id: string;
+  profile: BuiltinAgentProfileId;
+  status: BuiltinAgentRunStatus;
+  started_at: string;
+  completed_at?: string;
+  error?: string;
+  event_id?: string;
+};
+
+export type BuiltinAgentRunEvent = {
+  cursor: number;
+  run_id: string;
+  session_id: string;
+  type:
+    | 'run.started'
+    | 'assistant.started'
+    | 'assistant.reasoning'
+    | 'assistant.delta'
+    | 'assistant.message'
+    | 'tool.started'
+    | 'tool.completed'
+    | 'run.completed'
+    | 'run.failed'
+    | 'run.cancelled';
+  created_at: string;
+  payload: Record<string, unknown>;
+};
+
+export type BuiltinAgentSettingsSnapshot = {
+  models: BuiltinAgentModelSummary[];
+  custom_profiles: Array<{
+    id: string;
+    provider: BuiltinAgentCustomProviderId;
+    model: string;
+    base_url: string;
+    has_api_key: boolean;
+  }>;
+  default_model_profile_id: string;
+  memory: BuiltinAgentMemoryView;
+  skills: BuiltinAgentSkillSummary[];
+};
+
+export type BuiltinAgentOperation =
+  | { type: 'health' }
+  | { type: 'models.list' }
+  | { type: 'settings.snapshot' }
+  | {
+      type: 'models.save_custom';
+      profiles: Array<{
+        id?: string;
+        provider: BuiltinAgentCustomProviderId;
+        model: string;
+        base_url?: string;
+        api_key?: string;
+      }>;
+      default_profile_id?: string;
+    }
+  | { type: 'models.select_default'; profile_id: string }
+  | { type: 'skills.list' }
+  | { type: 'skills.remove'; id: string }
+  | { type: 'memory.view' }
+  | { type: 'memory.set_mode'; mode: BuiltinAgentMemoryMode }
+  | { type: 'memory.remove'; id: string; expected_revision: number }
+  | { type: 'memory.clear'; expected_revision: number }
+  | {
+      type: 'sessions.open';
+      owner_id: string;
+      profile: BuiltinAgentProfileId;
+      context_id: string;
+      reset?: boolean;
+      visibility?: string;
+      skill_paths?: string[];
+      cwd?: string;
+    }
+  | {
+      type: 'sessions.get';
+      owner_id: string;
+      context_id: string;
+      session_id?: string;
+    }
+  | {
+      type: 'sessions.reset';
+      owner_id: string;
+      context_id: string;
+      cwd?: string;
+    }
+  | {
+      type: 'sessions.read_resource';
+      owner_id: string;
+      context_id: string;
+      session_id: string;
+      uri: string;
+    }
+  | {
+      type: 'contexts.delete';
+      owner_id: string;
+      context_id: string;
+    }
+  | {
+      type: 'events.append';
+      owner_id: string;
+      context_id: string;
+      session_id: string;
+      event_id?: string;
+      role?: 'user' | 'assistant' | 'system';
+      text: string;
+    }
+  | {
+      type: 'messages.submit';
+      owner_id: string;
+      profile: BuiltinAgentProfileId;
+      context_id: string;
+      session_id: string;
+      text: string;
+      model?: string;
+      thinking?: string;
+      skill_ids?: string[];
+      attachments?: unknown[];
+      event_id?: string;
+      tool_policy?: BuiltinAgentToolPolicy;
+      mode?: 'chat' | 'task';
+      question_mode?: BuiltinAgentQuestionMode;
+      session_control?: BuiltinAgentSessionControl;
+      append_system_prompt?: string;
+      cwd?: string;
+    }
+  | {
+      type: 'runs.get';
+      owner_id: string;
+      run_id: string;
+    }
+  | {
+      type: 'runs.wait';
+      owner_id: string;
+      run_id: string;
+      timeout_ms?: number;
+    }
+  | {
+      type: 'runs.events';
+      owner_id: string;
+      run_id: string;
+      after?: number;
+      wait_ms?: number;
+    }
+  | {
+      type: 'runs.cancel';
+      owner_id: string;
+      run_id: string;
+    }
+  | {
+      type: 'workbench.generate_object';
+      owner_id: string;
+      prompt: string;
+      system_prompt?: string;
+      json_schema: Record<string, unknown>;
+      model?: string;
+    };
+
+export type BuiltinAgentRuntimeStartConfig = {
+  dataPath: string;
+  locale: string;
+  appVersion: string;
+};
+
+export type BuiltinAgentRuntimeCommand =
+  | { type: 'start'; config: BuiltinAgentRuntimeStartConfig }
+  | { type: 'configure'; locale: string }
+  | { type: 'call'; requestId: string; operation: BuiltinAgentOperation; trace?: DiagnosticTraceContext }
+  | { type: 'cancel'; requestId: string }
+  | {
+      type: 'host.result';
+      requestId: string;
+      ok: boolean;
+      result?: unknown;
+      error?: string;
+      errorCode?: string;
+    }
+  | { type: 'stop' };
+
+export type BuiltinAgentRuntimeEvent =
+  | { type: 'ready'; piVersion: string }
+  | {
+      type: 'result';
+      requestId: string;
+      ok: boolean;
+      result?: unknown;
+      error?: string;
+      errorCode?: string;
+    }
+  | {
+      type: 'host.invoke';
+      requestId: string;
+      service: string;
+      arguments: Record<string, unknown>;
+      trace?: DiagnosticTraceContext;
+    }
+  | {
+      type: 'run.changed';
+      owner_id: string;
+      run: BuiltinAgentRunState;
+    }
+  | {
+      type: 'diagnostic';
+      event: string;
+      message: string;
+      error_name?: string;
+      error_stack?: string;
+    }
+  | {
+      type: 'host.diagnostic';
+      entry: HostDiagnosticEvent;
+    };

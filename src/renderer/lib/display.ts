@@ -1,9 +1,15 @@
-export type View = 'overview' | 'plugins' | 'activity' | 'experience-tips' | 'settings' | 'usage' | 'plugin-settings' | 'plugin-view';
+export type View = 'workbench' | 'plugins' | 'experience-tips' | 'settings' | 'usage' | 'activity' | 'plugin-settings' | 'agent-settings' | 'plugin-view';
 
-export type SettingsView = Extract<View, 'settings' | 'usage' | 'plugin-settings'>;
+export type SettingsView = Extract<View, 'settings' | 'usage' | 'activity' | 'plugin-settings' | 'agent-settings'>;
 
 export function isSettingsView(view: View): view is SettingsView {
-  return view === 'settings' || view === 'usage' || view === 'plugin-settings';
+  return (
+    view === 'settings' ||
+    view === 'usage' ||
+    view === 'activity' ||
+    view === 'plugin-settings' ||
+    view === 'agent-settings'
+  );
 }
 
 export { cx } from '@motus-ai/seed-sdk/react';

@@ -28,6 +28,7 @@ import { createSystemNotificationClient, type SystemNotificationService } from '
 import { createUserProfileClient, type SeedUserService } from './user-profile.js';
 import { createCloudResourceClient, type CloudResourceService } from './cloud-resources.js';
 import { createAudioClient, type AudioService } from './audio.js';
+import { createAgentClient, type SeedAgentService } from './agent.js';
 
 export type PluginManifest = {
   id: string;
@@ -108,6 +109,7 @@ export type ServiceApp = PluginServices & {
   events: PluginEventService;
   notifications: SystemNotificationService;
   audio: AudioService;
+  agent: SeedAgentService;
 };
 
 export class Plugin extends Component {
@@ -224,6 +226,7 @@ export class PluginService extends Component {
         this.signal,
         (error) => { void app.diagnostics.error('plugin.audio.subscription.failed', error).catch(() => undefined); },
       ),
+      agent: createAgentClient((service, args) => app.invokeHost(service, args), this.signal),
     };
     this.dataAccess = new PluginDataAccess(app.data);
     this.i18n = createPluginI18n(manifest.translations, app.locale ?? manifest.translations?.defaultLocale);

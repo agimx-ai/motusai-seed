@@ -1,0 +1,865 @@
+import { randomUUID } from 'node:crypto';
+import { lstat, mkdir, readFile, realpath, rename, writeFile } from 'node:fs/promises';
+import { basename, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import type { ThinkingLevel } from '@earendil-works/pi-agent-core';
+import { contentText, type Api, type Model } from '@earendil-works/pi-ai';
+import {
+  createAgentSession,
+  DefaultResourceLoader,
+  SessionManager,
+  SettingsManager,
+  type AgentSessionEvent,
+  type ModelRuntime,
+  type ToolDefinition,
+} from '@earendil-works/pi-coding-agent';
+import type {
+  BuiltinAgentProfileId,
+  BuiltinAgentRunEvent,
+  BuiltinAgentRunState,
+  BuiltinAgentSessionMessage,
+  BuiltinAgentToolPolicy,
+} from '../shared/agent-runtime.js';
+import type { BuiltinMemoryStore } from './memory-store.mjs';
+import { resolveBuiltinModel } from './model-runtime.mjs';
+import { isModelProfileConfigured, resolveDefaultProfile, type BrainConfig } from './model-settings.mjs';
+import { getProfilePolicy, resolveEffectiveToolPolicy } from './profiles.mjs';
+import {
+  buildSeedAgentTools,
+  type DynamicAgentToolDescriptor,
+  type DynamicAgentToolInvoker,
+} from './seed-tools.mjs';
+import {
+  buildWorkbenchBuildTools,
+  formatWorkbenchLiveContext,
+  type WorkbenchHostInvoker,
+} from './workbench-tools.mjs';
+import type { BuiltinSkillRegistry } from './skill-registry.mjs';
+
+type ContextRecord = {
+  context_id: string;
+  owner_id: string;
+  profile: BuiltinAgentProfileId;
+  active_session_id: string;
+  cwd: string;
+  session_files: Record<string, string>;
+  skill_paths?: string[];
+  appended_event_ids?: string[];
+  updated_at: string;
+};
+
+type PersistedState = {
+  schema_version: 1;
+  contexts: ContextRecord[];
+  runs: BuiltinAgentRunState[];
+};
+
+type RunRuntimeSlot = {
+  state: BuiltinAgentRunState;
+  events: BuiltinAgentRunEvent[];
+  waiters: Set<() => void>;
+  abortController: AbortController;
+};
+
+function sanitizeSegment(value: string): string {
+  return value.replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 96) || 'default';
+}
+
+function guessMimeType(filePath: string): string {
+  const ext = extname(filePath).toLowerCase();
+  if (ext === '.png') return 'image/png';
+  if (ext === '.jpg' || ext === '.jpeg') return 'image/jpeg';
+  if (ext === '.webp') return 'image/webp';
+  if (ext === '.gif') return 'image/gif';
+  if (ext === '.svg') return 'image/svg+xml';
+  if (ext === '.pdf') return 'application/pdf';
+  if (ext === '.json') return 'application/json';
+  if (ext === '.md') return 'text/markdown; charset=utf-8';
+  if (ext === '.txt' || ext === '.csv' || ext === '.log') return 'text/plain; charset=utf-8';
+  return 'application/octet-stream';
+}
+
+function extractMessageText(message: unknown): string {
+  if (!message || typeof message !== 'object') return '';
+  const record = message as { content?: unknown };
+  if (typeof record.content === 'string') return record.content;
+  if (Array.isArray(record.content)) {
+    return record.content
+      .map((part) => {
+        if (!part || typeof part !== 'object') return '';
+        const item = part as { type?: unknown; text?: unknown };
+        return item.type === 'text' && typeof item.text === 'string' ? item.text : '';
+      })
+      .join('');
+  }
+  return '';
+}
+
+function extractReasoningText(message: unknown): string {
+  if (!message || typeof message !== 'object') return '';
+  const record = message as { content?: unknown };
+  if (!Array.isArray(record.content)) return '';
+  return record.content
+    .map((part) => {
+      if (!part || typeof part !== 'object') return '';
+      const item = part as { type?: unknown; thinking?: unknown; text?: unknown };
+      if (item.type === 'thinking' && typeof item.thinking === 'string') return item.thinking;
+      if (item.type === 'reasoning' && typeof item.text === 'string') return item.text;
+      return '';
+    })
+    .filter(Boolean)
+    .join('\n');
+}
+
+function extractToolCalls(message: unknown): Array<{ id: string; name: string; input?: unknown }> {
+  if (!message || typeof message !== 'object') return [];
+  const record = message as { content?: unknown };
+  if (!Array.isArray(record.content)) return [];
+  const calls: Array<{ id: string; name: string; input?: unknown }> = [];
+  for (const part of record.content) {
+    if (!part || typeof part !== 'object') continue;
+    const item = part as { type?: unknown; id?: unknown; name?: unknown; arguments?: unknown; input?: unknown };
+    if (item.type === 'toolCall' && typeof item.name === 'string') {
+      calls.push({
+        id: typeof item.id === 'string' && item.id ? item.id : `call-${calls.length + 1}`,
+        name: item.name,
+        input: item.arguments ?? item.input,
+      });
+    }
+  }
+  return calls;
+}
+
+function extractSessionMessages(
+  sessionManager: SessionManager,
+  latestRunId?: string,
+): BuiltinAgentSessionMessage[] {
+  const entries = sessionManager.getEntries();
+  const messages: BuiltinAgentSessionMessage[] = [];
+  for (const entry of entries) {
+    if (entry.type !== 'message') continue;
+    const msg = entry.message as {
+      role?: unknown;
+      stopReason?: unknown;
+      errorMessage?: unknown;
+      toolName?: unknown;
+      toolCallId?: unknown;
+      isError?: unknown;
+    };
+    if (msg.role === 'toolResult') {
+      messages.push({
+        id: entry.id,
+        role: 'tool',
+        text: extractMessageText(msg),
+        created_at: entry.timestamp,
+        ...(typeof msg.toolName === 'string' ? { tool_name: msg.toolName } : {}),
+        ...(typeof msg.toolCallId === 'string' ? { tool_call_id: msg.toolCallId } : {}),
+        ...(typeof msg.isError === 'boolean' ? { tool_is_error: msg.isError } : {}),
+      });
+      continue;
+    }
+    if (msg.role !== 'user' && msg.role !== 'assistant' && msg.role !== 'system') continue;
+    const reasoning = msg.role === 'assistant' ? extractReasoningText(msg) : '';
+    const toolCalls = msg.role === 'assistant' ? extractToolCalls(msg) : [];
+    messages.push({
+      id: entry.id,
+      role: msg.role,
+      text: extractMessageText(msg),
+      created_at: entry.timestamp,
+      ...(msg.role === 'assistant'
+        ? {
+            phase: 'final' as const,
+            ...(latestRunId ? { run_id: latestRunId } : {}),
+            ...(typeof msg.stopReason === 'string' ? { stop_reason: msg.stopReason } : {}),
+            ...(typeof msg.errorMessage === 'string' ? { error: msg.errorMessage } : {}),
+            ...(reasoning ? { reasoning } : {}),
+            ...(toolCalls.length ? { tool_calls: toolCalls } : {}),
+          }
+        : {}),
+    });
+  }
+  return messages;
+}
+
+export class BuiltinAgentSessionEngine {
+  private readonly statePath: string;
+  private readonly sessionsRoot: string;
+  private readonly contexts = new Map<string, ContextRecord>();
+  private readonly runs = new Map<string, RunRuntimeSlot>();
+  private readonly eventIds = new Map<string, string>();
+  private persistQueue: Promise<void> = Promise.resolve();
+
+  constructor(
+    private readonly dataPath: string,
+    private readonly getConfig: () => BrainConfig,
+    private readonly getModelRuntime: () => Promise<ModelRuntime>,
+    private readonly memoryStore: BuiltinMemoryStore,
+    private readonly skillRegistry: BuiltinSkillRegistry,
+    private readonly onRunChanged: (ownerId: string, run: BuiltinAgentRunState) => void,
+    private readonly listDynamicTools: () => Promise<DynamicAgentToolDescriptor[]> = async () => [],
+    private readonly invokeDynamicTool?: DynamicAgentToolInvoker,
+    private readonly invokeWorkbench?: WorkbenchHostInvoker,
+  ) {
+    this.statePath = join(dataPath, 'builtin-sessions-state.json');
+    this.sessionsRoot = join(dataPath, 'sessions');
+  }
+
+  async initialize(): Promise<void> {
+    await mkdir(this.sessionsRoot, { recursive: true });
+    try {
+      const raw = await readFile(this.statePath, 'utf8');
+      const parsed = JSON.parse(raw) as Partial<PersistedState>;
+      for (const context of parsed.contexts || []) {
+        if (!context?.context_id || !context.owner_id) continue;
+        this.contexts.set(this.contextKey(context.owner_id, context.context_id), context);
+      }
+      for (const run of parsed.runs || []) {
+        if (!run?.run_id || !run.owner_id) continue;
+        const normalized: BuiltinAgentRunState =
+          run.status === 'running'
+            ? {
+                ...run,
+                status: 'failed',
+                completed_at: new Date().toISOString(),
+                error: 'Seed built-in agent restarted before the run completed.',
+              }
+            : run;
+        this.runs.set(run.run_id, {
+          state: normalized,
+          events: [],
+          waiters: new Set(),
+          abortController: new AbortController(),
+        });
+      }
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    }
+  }
+
+  private contextKey(ownerId: string, contextId: string): string {
+    return `${ownerId}\0${contextId}`;
+  }
+
+  private persist(): Promise<void> {
+    const work = async () => {
+      const payload: PersistedState = {
+        schema_version: 1,
+        contexts: [...this.contexts.values()],
+        runs: [...this.runs.values()].slice(-200).map((slot) => slot.state),
+      };
+      await mkdir(this.dataPath, { recursive: true });
+      const tmp = `${this.statePath}.${randomUUID()}.tmp`;
+      await writeFile(tmp, `${JSON.stringify(payload, null, 2)}\n`, 'utf8');
+      await rename(tmp, this.statePath);
+    };
+    const next = this.persistQueue.then(work, work);
+    this.persistQueue = next.then(
+      () => undefined,
+      () => undefined,
+    );
+    return next;
+  }
+
+  private requireContext(ownerId: string, contextId: string): ContextRecord {
+    const record = this.contexts.get(this.contextKey(ownerId, contextId));
+    if (!record) {
+      throw Object.assign(new Error(`Agent context not found: ${contextId}`), { code: 'agent_context_not_found' });
+    }
+    return record;
+  }
+
+  private async openSessionManager(record: ContextRecord, sessionId: string): Promise<SessionManager> {
+    const sessionDir = join(this.sessionsRoot, sanitizeSegment(record.owner_id), sanitizeSegment(record.context_id));
+    await mkdir(sessionDir, { recursive: true });
+    const existingFile = record.session_files[sessionId];
+    if (existingFile) {
+      try {
+        return SessionManager.open(existingFile, sessionDir);
+      } catch {
+        // Recreate cleanly if session file was removed externally.
+      }
+    }
+    const manager = SessionManager.create(record.cwd, sessionDir);
+    const sessionFile = manager.getSessionFile();
+    if (sessionFile) {
+      record.session_files[sessionId] = sessionFile;
+      await this.persist();
+    }
+    return manager;
+  }
+
+  async openSession(input: {
+    owner_id: string;
+    profile: BuiltinAgentProfileId;
+    context_id: string;
+    reset?: boolean;
+    skill_paths?: string[];
+    cwd?: string;
+  }): Promise<{ context_id: string; session_id: string; profile: BuiltinAgentProfileId }> {
+    const key = this.contextKey(input.owner_id, input.context_id);
+    const existing = this.contexts.get(key);
+    if (existing) {
+      if (input.reset) {
+        const nextSessionId = randomUUID();
+        existing.active_session_id = nextSessionId;
+        if (input.cwd) existing.cwd = input.cwd;
+        existing.skill_paths = input.skill_paths?.length ? [...input.skill_paths] : undefined;
+        existing.updated_at = new Date().toISOString();
+        await this.openSessionManager(existing, nextSessionId);
+        await this.persist();
+        return { context_id: existing.context_id, session_id: nextSessionId, profile: existing.profile };
+      }
+      let dirty = false;
+      if (input.cwd && input.cwd !== existing.cwd) {
+        existing.cwd = input.cwd;
+        dirty = true;
+      }
+      if (input.skill_paths !== undefined) {
+        existing.skill_paths = input.skill_paths.length ? [...input.skill_paths] : undefined;
+        dirty = true;
+      }
+      if (dirty) {
+        existing.updated_at = new Date().toISOString();
+        await this.persist();
+      }
+      return {
+        context_id: existing.context_id,
+        session_id: existing.active_session_id,
+        profile: existing.profile,
+      };
+    }
+    const sessionId = randomUUID();
+    const record: ContextRecord = {
+      context_id: input.context_id,
+      owner_id: input.owner_id,
+      profile: input.profile,
+      active_session_id: sessionId,
+      cwd: input.cwd || this.dataPath,
+      session_files: {},
+      ...(input.skill_paths?.length ? { skill_paths: [...input.skill_paths] } : {}),
+      appended_event_ids: [],
+      updated_at: new Date().toISOString(),
+    };
+    this.contexts.set(key, record);
+    await this.openSessionManager(record, sessionId);
+    await this.persist();
+    return { context_id: record.context_id, session_id: sessionId, profile: record.profile };
+  }
+
+  async getSession(input: {
+    owner_id: string;
+    context_id: string;
+    session_id?: string;
+  }): Promise<{
+    context_id: string;
+    session_id: string;
+    messages: BuiltinAgentSessionMessage[];
+    run?: BuiltinAgentRunState;
+  }> {
+    const record = this.requireContext(input.owner_id, input.context_id);
+    const sessionId = input.session_id || record.active_session_id;
+    const manager = await this.openSessionManager(record, sessionId);
+    const activeRun = [...this.runs.values()]
+      .filter((slot) => slot.state.owner_id === input.owner_id && slot.state.session_id === sessionId)
+      .at(-1)?.state;
+    return {
+      context_id: record.context_id,
+      session_id: sessionId,
+      messages: extractSessionMessages(manager, activeRun?.run_id),
+      ...(activeRun ? { run: activeRun } : {}),
+    };
+  }
+
+  async resetSession(input: {
+    owner_id: string;
+    context_id: string;
+    cwd?: string;
+  }): Promise<{ context_id: string; session_id: string }> {
+    const record = this.requireContext(input.owner_id, input.context_id);
+    const sessionId = randomUUID();
+    record.active_session_id = sessionId;
+    if (input.cwd) record.cwd = input.cwd;
+    record.updated_at = new Date().toISOString();
+    await this.openSessionManager(record, sessionId);
+    await this.persist();
+    return { context_id: record.context_id, session_id: sessionId };
+  }
+
+  async readSessionResource(input: {
+    owner_id: string;
+    context_id: string;
+    session_id: string;
+    uri: string;
+  }): Promise<{ data: string; mime_type: string; size: number; name: string }> {
+    const record = this.requireContext(input.owner_id, input.context_id);
+    const rawUri = input.uri.trim();
+    if (!rawUri || rawUri.includes('\0')) {
+      throw Object.assign(new Error('Invalid session resource URI.'), { code: 'invalid_resource_uri' });
+    }
+    const rootPath = await realpath(record.cwd);
+    const candidate = isAbsolute(rawUri) ? resolve(rawUri) : resolve(rootPath, rawUri);
+    const targetPath = await realpath(candidate);
+    const rel = relative(rootPath, targetPath);
+    if (rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)) {
+      throw Object.assign(new Error('Resource path is outside the session workspace.'), { code: 'resource_forbidden' });
+    }
+    const info = await lstat(targetPath);
+    if (!info.isFile() || info.size > 16 * 1024 * 1024) {
+      throw Object.assign(new Error('Session resource is unavailable or exceeds 16 MiB.'), {
+        code: 'resource_unavailable',
+      });
+    }
+    const buffer = await readFile(targetPath);
+    return {
+      data: buffer.toString('base64'),
+      mime_type: guessMimeType(targetPath),
+      size: buffer.byteLength,
+      name: basename(targetPath),
+    };
+  }
+
+  async deleteContext(input: { owner_id: string; context_id: string }): Promise<{ deleted: boolean }> {
+    const key = this.contextKey(input.owner_id, input.context_id);
+    const existed = this.contexts.delete(key);
+    if (existed) await this.persist();
+    return { deleted: existed };
+  }
+
+  async appendEvent(input: {
+    owner_id: string;
+    context_id: string;
+    session_id: string;
+    event_id?: string;
+    role?: 'user' | 'assistant' | 'system';
+    text: string;
+  }): Promise<{ appended: true }> {
+    const record = this.requireContext(input.owner_id, input.context_id);
+    if (input.event_id) {
+      record.appended_event_ids = record.appended_event_ids ?? [];
+      if (record.appended_event_ids.includes(input.event_id)) return { appended: true };
+      record.appended_event_ids.push(input.event_id);
+      if (record.appended_event_ids.length > 256) record.appended_event_ids.shift();
+      await this.persist();
+    }
+    const manager = await this.openSessionManager(record, input.session_id);
+    const role = input.role === 'assistant' ? 'assistant' : 'user';
+    manager.appendMessage({
+      role,
+      content: [{ type: 'text', text: input.text }],
+      timestamp: Date.now(),
+    } as Parameters<SessionManager['appendMessage']>[0]);
+    return { appended: true };
+  }
+
+  private pushRunEvent(
+    slot: RunRuntimeSlot,
+    type: BuiltinAgentRunEvent['type'],
+    payload: Record<string, unknown>,
+  ) {
+    const event: BuiltinAgentRunEvent = {
+      cursor: slot.events.length + 1,
+      run_id: slot.state.run_id,
+      session_id: slot.state.session_id,
+      type,
+      created_at: new Date().toISOString(),
+      payload,
+    };
+    slot.events.push(event);
+    for (const wake of slot.waiters) wake();
+    slot.waiters.clear();
+  }
+
+  private resolveModelSelection(
+    modelRuntime: ModelRuntime,
+    requestedModelId?: string,
+  ): { model: Model<Api>; profileId: string } {
+    const config = this.getConfig();
+    const profile = requestedModelId
+      ? config.model_profiles.find((item) => item.id === requestedModelId || item.model === requestedModelId)
+      : resolveDefaultProfile(config);
+    if (!profile || !isModelProfileConfigured(profile)) {
+      throw Object.assign(new Error('No configured AI model is available. Configure a model in Seed Settings.'), {
+        code: 'model_not_configured',
+      });
+    }
+    const model = resolveBuiltinModel(modelRuntime, profile);
+    if (!model) {
+      throw Object.assign(new Error(`Unable to resolve model "${profile.model}" for provider "${profile.provider}".`), {
+        code: 'model_capabilities_unavailable',
+      });
+    }
+    return { model, profileId: profile.id };
+  }
+
+  async submitMessage(input: {
+    owner_id: string;
+    profile: BuiltinAgentProfileId;
+    context_id: string;
+    session_id: string;
+    text: string;
+    model?: string;
+    thinking?: string;
+    skill_ids?: string[];
+    attachments?: unknown[];
+    event_id?: string;
+    tool_policy?: BuiltinAgentToolPolicy;
+    append_system_prompt?: string;
+    cwd?: string;
+  }): Promise<{ run_id: string; session_id: string; status: BuiltinAgentRunState['status'] }> {
+    const record = this.requireContext(input.owner_id, input.context_id);
+    if (input.event_id) {
+      const idempotencyKey = `${input.owner_id}\0${input.context_id}\0${input.event_id}`;
+      const existingRunId = this.eventIds.get(idempotencyKey);
+      const existingSlot = existingRunId ? this.runs.get(existingRunId) : undefined;
+      if (existingSlot) {
+        return {
+          run_id: existingSlot.state.run_id,
+          session_id: existingSlot.state.session_id,
+          status: existingSlot.state.status,
+        };
+      }
+    }
+
+    const modelRuntime = await this.getModelRuntime();
+    const { model } = this.resolveModelSelection(modelRuntime, input.model);
+    const selectedSkills = [
+      ...(await this.skillRegistry.selectByIds(input.skill_ids ?? [])),
+      ...(await this.skillRegistry.loadFromPaths(record.skill_paths ?? [])),
+    ];
+    const policy = getProfilePolicy(input.profile);
+    const effectiveToolPolicy = resolveEffectiveToolPolicy(input.profile, input.tool_policy);
+
+    let customTools: ToolDefinition[] = [];
+    let workbenchContextBlock = '';
+    if (input.profile === 'workbench-build' && this.invokeWorkbench) {
+      customTools = buildWorkbenchBuildTools(this.invokeWorkbench);
+      try {
+        const inspection = (await this.invokeWorkbench({
+          type: 'app.inspect',
+          includeCatalog: true,
+          includeUiCatalog: true,
+        })) as Parameters<typeof formatWorkbenchLiveContext>[0];
+        workbenchContextBlock = formatWorkbenchLiveContext(inspection);
+      } catch {
+        // Proceed with tools even if workbench has not been initialized yet.
+      }
+    } else if (effectiveToolPolicy !== 'none' && this.invokeDynamicTool) {
+      const descriptors = await this.listDynamicTools();
+      customTools = buildSeedAgentTools(descriptors, effectiveToolPolicy, this.invokeDynamicTool);
+    }
+
+    const runId = randomUUID();
+    const state: BuiltinAgentRunState = {
+      run_id: runId,
+      context_id: record.context_id,
+      session_id: input.session_id,
+      owner_id: input.owner_id,
+      profile: input.profile,
+      status: 'running',
+      started_at: new Date().toISOString(),
+      ...(input.event_id ? { event_id: input.event_id } : {}),
+    };
+    const slot: RunRuntimeSlot = {
+      state,
+      events: [],
+      waiters: new Set(),
+      abortController: new AbortController(),
+    };
+    this.runs.set(runId, slot);
+    if (input.event_id) {
+      this.eventIds.set(`${input.owner_id}\0${input.context_id}\0${input.event_id}`, runId);
+    }
+    this.pushRunEvent(slot, 'run.started', { profile: input.profile, tool_count: customTools.length });
+    this.onRunChanged(input.owner_id, { ...state });
+    void this.persist();
+
+    const cwd = input.cwd || record.cwd;
+    const appendPrompts: string[] = [policy.systemPromptPrefix];
+    if (policy.allowMemoryRead && effectiveToolPolicy !== 'none') {
+      const memoryBlock = this.memoryStore.formatForSystemPrompt();
+      if (memoryBlock) appendPrompts.push(memoryBlock);
+    }
+    if (selectedSkills.length) {
+      appendPrompts.push(selectedSkills.map((skill) => `## Skill: ${skill.name}\n${skill.content}`).join('\n\n'));
+    }
+    if (workbenchContextBlock) {
+      appendPrompts.push(workbenchContextBlock);
+    }
+    if (input.append_system_prompt?.trim()) {
+      appendPrompts.push(input.append_system_prompt.trim());
+    }
+
+    void this.executeRun(record, slot, {
+      modelRuntime,
+      model,
+      cwd,
+      text: input.text,
+      thinkingLevel: input.thinking as ThinkingLevel | undefined,
+      appendSystemPrompt: appendPrompts,
+      customTools,
+    });
+
+    return { run_id: runId, session_id: input.session_id, status: 'running' };
+  }
+
+  private async executeRun(
+    record: ContextRecord,
+    slot: RunRuntimeSlot,
+    params: {
+      modelRuntime: ModelRuntime;
+      model: Model<Api>;
+      cwd: string;
+      text: string;
+      thinkingLevel?: ThinkingLevel;
+      appendSystemPrompt: string[];
+      customTools: ToolDefinition[];
+    },
+  ): Promise<void> {
+    let unsubscribe: (() => void) | undefined;
+    try {
+      const sessionManager = await this.openSessionManager(record, slot.state.session_id);
+      const settingsManager = SettingsManager.inMemory();
+      const resourceLoader = new DefaultResourceLoader({
+        cwd: params.cwd,
+        agentDir: join(this.dataPath, 'pi-agent'),
+        settingsManager,
+        noExtensions: true,
+        noSkills: true,
+        noPromptTemplates: true,
+        noThemes: true,
+        noContextFiles: true,
+        appendSystemPrompt: params.appendSystemPrompt,
+      });
+      await resourceLoader.reload();
+
+      const { session } = await createAgentSession({
+        cwd: params.cwd,
+        agentDir: join(this.dataPath, 'pi-agent'),
+        modelRuntime: params.modelRuntime,
+        model: params.model,
+        ...(params.thinkingLevel ? { thinkingLevel: params.thinkingLevel } : {}),
+        noTools: params.customTools.length ? 'builtin' : 'all',
+        ...(params.customTools.length ? { customTools: params.customTools } : {}),
+        resourceLoader,
+        sessionManager,
+        settingsManager,
+      });
+
+      const onAbort = () => {
+        void session.abort().catch(() => undefined);
+      };
+      slot.abortController.signal.addEventListener('abort', onAbort, { once: true });
+
+      unsubscribe = session.subscribe((event: AgentSessionEvent) => {
+        if (event.type === 'message_start' && event.message.role === 'assistant') {
+          this.pushRunEvent(slot, 'assistant.started', {});
+        } else if (event.type === 'message_update' && event.assistantMessageEvent.type === 'text_delta') {
+          this.pushRunEvent(slot, 'assistant.delta', { delta: event.assistantMessageEvent.delta });
+        } else if (event.type === 'message_update' && event.assistantMessageEvent.type === 'thinking_delta') {
+          this.pushRunEvent(slot, 'assistant.reasoning', { delta: event.assistantMessageEvent.delta });
+        } else if (event.type === 'message_end' && event.message.role === 'assistant') {
+          this.pushRunEvent(slot, 'assistant.message', { text: extractMessageText(event.message) });
+        } else if (event.type === 'tool_execution_start') {
+          this.pushRunEvent(slot, 'tool.started', {
+            tool_call_id: event.toolCallId,
+            tool_name: event.toolName,
+            input: (event as { args?: unknown }).args ?? {},
+          });
+        } else if (event.type === 'tool_execution_end') {
+          const rawResult = (event as { result?: unknown }).result;
+          const outputText = extractMessageText(rawResult);
+          let parsedOutput: unknown = outputText;
+          if (outputText) {
+            try {
+              parsedOutput = JSON.parse(outputText);
+            } catch {
+              parsedOutput = outputText;
+            }
+          } else if (rawResult && typeof rawResult === 'object' && 'details' in rawResult) {
+            parsedOutput = (rawResult as { details?: unknown }).details;
+          }
+          this.pushRunEvent(slot, 'tool.completed', {
+            tool_call_id: event.toolCallId,
+            tool_name: event.toolName,
+            is_error: event.isError,
+            output: parsedOutput,
+          });
+        }
+      });
+
+      await session.prompt(params.text);
+      slot.abortController.signal.removeEventListener('abort', onAbort);
+
+      if (slot.abortController.signal.aborted) {
+        slot.state = { ...slot.state, status: 'cancelled', completed_at: new Date().toISOString() };
+        this.pushRunEvent(slot, 'run.cancelled', {});
+      } else {
+        const lastAssistant = extractSessionMessages(sessionManager, slot.state.run_id)
+          .filter((msg) => msg.role === 'assistant')
+          .at(-1);
+        if (lastAssistant?.stop_reason === 'error' || lastAssistant?.error) {
+          const errText = lastAssistant.error || 'Model request failed.';
+          slot.state = { ...slot.state, status: 'failed', completed_at: new Date().toISOString(), error: errText };
+          this.pushRunEvent(slot, 'run.failed', { error: errText });
+        } else {
+          slot.state = { ...slot.state, status: 'completed', completed_at: new Date().toISOString() };
+          this.pushRunEvent(slot, 'run.completed', {});
+        }
+      }
+      session.dispose();
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (slot.abortController.signal.aborted) {
+        slot.state = { ...slot.state, status: 'cancelled', completed_at: new Date().toISOString() };
+        this.pushRunEvent(slot, 'run.cancelled', {});
+      } else {
+        slot.state = { ...slot.state, status: 'failed', completed_at: new Date().toISOString(), error: message };
+        this.pushRunEvent(slot, 'run.failed', { error: message });
+      }
+    } finally {
+      unsubscribe?.();
+      this.onRunChanged(slot.state.owner_id, { ...slot.state });
+      for (const wake of slot.waiters) wake();
+      slot.waiters.clear();
+      void this.persist();
+    }
+  }
+
+  getRun(ownerId: string, runId: string): BuiltinAgentRunState {
+    const slot = this.runs.get(runId);
+    if (!slot || slot.state.owner_id !== ownerId) {
+      throw Object.assign(new Error(`Agent run not found: ${runId}`), { code: 'agent_run_not_found' });
+    }
+    return { ...slot.state };
+  }
+
+  async waitForRun(
+    ownerId: string,
+    runId: string,
+    timeoutMs = 180_000,
+    signal?: AbortSignal,
+  ): Promise<BuiltinAgentRunState> {
+    signal?.throwIfAborted();
+    const slot = this.runs.get(runId);
+    if (!slot || slot.state.owner_id !== ownerId) {
+      throw Object.assign(new Error(`Agent run not found: ${runId}`), { code: 'agent_run_not_found' });
+    }
+    if (slot.state.status !== 'running') return { ...slot.state };
+
+    const boundedTimeout = Math.min(10 * 60_000, Math.max(50, timeoutMs));
+    const deadline = Date.now() + boundedTimeout;
+    while (slot.state.status === 'running') {
+      signal?.throwIfAborted();
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) {
+        throw Object.assign(new Error(`Timed out waiting for Agent run: ${runId}`), { code: 'agent_run_wait_timeout' });
+      }
+      await new Promise<void>((resolve, reject) => {
+        const onAbort = () => {
+          cleanup();
+          reject(signal?.reason || new Error('Wait aborted.'));
+        };
+        const wake = () => {
+          cleanup();
+          resolve();
+        };
+        const timer = setTimeout(() => {
+          cleanup();
+          resolve();
+        }, Math.min(remaining, 15_000));
+        const cleanup = () => {
+          clearTimeout(timer);
+          slot.waiters.delete(wake);
+          signal?.removeEventListener('abort', onAbort);
+        };
+        slot.waiters.add(wake);
+        signal?.addEventListener('abort', onAbort, { once: true });
+      });
+    }
+    return { ...slot.state };
+  }
+
+  async readRunEvents(input: {
+    owner_id: string;
+    run_id: string;
+    after?: number;
+    wait_ms?: number;
+  }): Promise<{ run: BuiltinAgentRunState; events: BuiltinAgentRunEvent[]; next_cursor: number }> {
+    const slot = this.runs.get(input.run_id);
+    if (!slot || slot.state.owner_id !== input.owner_id) {
+      throw Object.assign(new Error(`Agent run not found: ${input.run_id}`), { code: 'agent_run_not_found' });
+    }
+    const after = Math.max(0, input.after ?? 0);
+    let events = slot.events.filter((event) => event.cursor > after);
+    if (!events.length && slot.state.status === 'running' && (input.wait_ms ?? 0) > 0) {
+      const waitMs = Math.min(30_000, Math.max(50, input.wait_ms!));
+      await new Promise<void>((resolve) => {
+        const timer = setTimeout(() => {
+          slot.waiters.delete(wake);
+          resolve();
+        }, waitMs);
+        const wake = () => {
+          clearTimeout(timer);
+          resolve();
+        };
+        slot.waiters.add(wake);
+      });
+      events = slot.events.filter((event) => event.cursor > after);
+    }
+    const nextCursor = events.at(-1)?.cursor ?? after;
+    return { run: { ...slot.state }, events, next_cursor: nextCursor };
+  }
+
+  cancelRun(ownerId: string, runId: string): BuiltinAgentRunState {
+    const slot = this.runs.get(runId);
+    if (!slot || slot.state.owner_id !== ownerId) {
+      throw Object.assign(new Error(`Agent run not found: ${runId}`), { code: 'agent_run_not_found' });
+    }
+    if (slot.state.status === 'running') {
+      slot.abortController.abort(new Error('Agent run cancelled.'));
+    }
+    return { ...slot.state };
+  }
+
+  /**
+   * Restricted workbench-run structured inference: zero tools, zero memory write,
+   * strict JSON output enforcement for personal workbench micro-apps.
+   */
+  async generateWorkbenchObject(input: {
+    prompt: string;
+    system_prompt?: string;
+    json_schema: Record<string, unknown>;
+    model?: string;
+    signal?: AbortSignal;
+  }): Promise<{ object: unknown; raw_text: string }> {
+    const modelRuntime = await this.getModelRuntime();
+    const { model } = this.resolveModelSelection(modelRuntime, input.model);
+    const policy = getProfilePolicy('workbench-run');
+    const systemPrompt = [
+      policy.systemPromptPrefix,
+      input.system_prompt?.trim() || '',
+      `Respond ONLY with valid JSON matching this JSON Schema:\n${JSON.stringify(input.json_schema)}`,
+    ]
+      .filter(Boolean)
+      .join('\n\n');
+
+    const response = await modelRuntime.completeSimple(
+      model,
+      {
+        systemPrompt,
+        messages: [{ role: 'user', content: input.prompt, timestamp: Date.now() }],
+      },
+      { signal: input.signal },
+    );
+    const rawText = contentText(response.content).trim();
+    const cleaned = rawText.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
+    const parsed = JSON.parse(cleaned) as unknown;
+    return { object: parsed, raw_text: rawText };
+  }
+
+  async shutdown(): Promise<void> {
+    for (const slot of this.runs.values()) {
+      if (slot.state.status === 'running') slot.abortController.abort(new Error('Agent runtime stopping.'));
+    }
+    await this.persistQueue.catch(() => undefined);
+  }
+}

@@ -6,14 +6,42 @@ import { createPluginResources } from '@motus-ai/seed-sdk';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { seedI18nResources } from '../i18n/resources';
 import { pluginSidebar } from '../features/plugins/plugin-sidebar';
+import { workbenchSidebar } from '../features/workbench/workbench-sidebar-store';
 import { SidebarNavigation } from './SidebarNavigation';
 
 const dispose: Array<() => void> = [];
 afterEach(() => {
   cleanup();
   dispose.splice(0).forEach((release) => release());
+  workbenchSidebar.resetForTest();
 });
 function fixture() {
+  workbenchSidebar.resetForTest({
+    loaded: true,
+    activeAppId: 'quality-board',
+    creatingNew: false,
+    runningAppIds: [],
+    apps: [
+      {
+        id: 'quality-board',
+        name: 'Quality Board',
+        description: '',
+        icon: 'layout-grid',
+        pinned: false,
+        order: 0,
+        updatedAt: '2026-11-26T06:00:00Z',
+      },
+      {
+        id: 'login-demo',
+        name: 'Login Prototype',
+        description: '',
+        icon: 'layout-grid',
+        pinned: false,
+        order: 1,
+        updatedAt: '2026-11-26T05:00:00Z',
+      },
+    ],
+  });
   const resources = createPluginResources('seed-plugin://docs/main.js', ['light.svg', 'dark.svg']);
   const owner = pluginSidebar.attach('com.example.docs', resources.url);
   dispose.push(owner.dispose);
@@ -30,6 +58,7 @@ function fixture() {
     badge: 2,
   });
   other.api.register({ id: 'monitor', title: 'Monitor', view: 'dashboard' });
+  other.api.register({ id: 'quick-chat', title: 'Start group chat', parent: { host: 'quick-actions' }, onSelect: vi.fn() });
   const i18n = i18next.createInstance();
   void i18n.init({ lng: 'en-US', defaultNS: 'app', resources: seedI18nResources, initAsync: false });
   const open = vi.fn();
@@ -42,7 +71,7 @@ function fixture() {
   );
   return { ...result, handle, open, navigate, action };
 }
-describe('host-rendered plugin navigation', () => {
+describe('host-rendered plugin and workbench navigation', () => {
   it('executes an action without navigating away from the current page', () => {
     const { action, open, navigate } = fixture();
     fireEvent.click(screen.getByRole('button', { name: 'New document' }));
@@ -68,13 +97,27 @@ describe('host-rendered plugin navigation', () => {
     expect(button.querySelectorAll('img')).toHaveLength(1);
     expect(button.querySelector('img')?.className).not.toContain('seed-themed-icon-light');
   });
-  it('renders separate extension positions and routes through owner-scoped metadata', () => {
+  it('renders New Workbench button, Plugins, Tips, and interactive Workspace apps list', () => {
     const { open, navigate } = fixture();
-    expect(screen.getByRole('button', { name: 'Inbox, 2' }).getAttribute('aria-current')).toBe('page');
+    const wbAction = vi.fn();
+    dispose.push(workbenchSidebar.onAction(wbAction));
+
+    expect(screen.getByRole('button', { name: 'New Workbench' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Plugins' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Tips' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Companion' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Activity log' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Start group chat' })).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Quality Board' }));
+    expect(navigate).toHaveBeenCalledWith('workbench');
+    expect(wbAction).toHaveBeenCalledWith({ type: 'select', appId: 'quality-board' });
+
+    fireEvent.click(screen.getByRole('button', { name: 'New Workbench' }));
+    expect(wbAction).toHaveBeenCalledWith({ type: 'create' });
+
     fireEvent.click(screen.getByRole('button', { name: 'Monitor' }));
     expect(open).toHaveBeenCalledWith(expect.objectContaining({ pluginId: 'com.example.status', view: 'dashboard' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Activity log' }));
-    expect(navigate).toHaveBeenCalledWith('activity');
     expect(screen.getByRole('navigation').querySelectorAll('iframe')).toHaveLength(0);
   });
   it('keeps expand controls separate from page actions and updates badges without remounting', () => {

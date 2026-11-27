@@ -1,5 +1,6 @@
 import { pluginHostContentSecurityPolicy } from './plugin-host-policy'
 import { registerPluginViewProtocol } from './plugin-view-host'
+import { registerWorkbenchSandboxProtocol } from './workbench-sandbox-host'
 import { join, resolve } from 'node:path'
 import { release } from 'node:os'
 import { seedDeepLinkScheme } from '@motus-ai/seed-sdk'
@@ -21,10 +22,16 @@ if (process.platform === 'darwin') {
 }
 if (process.platform === 'win32') app.setAppUserModelId(buildConfig.appId)
 crashReporter.start({ uploadToServer: false, productName: buildConfig.appName })
-protocol.registerSchemesAsPrivileged([{
-  scheme: 'seed-plugin',
-  privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true },
-}])
+protocol.registerSchemesAsPrivileged([
+  {
+    scheme: 'seed-plugin',
+    privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true },
+  },
+  {
+    scheme: 'seed-workbench',
+    privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true },
+  },
+])
 const acquiredLock = app.requestSingleInstanceLock()
 if (!acquiredLock) app.quit()
 
@@ -152,7 +159,14 @@ function createWindow() {
     })
   }
   window.webContents.setWindowOpenHandler(({ url }) => {
-    if (url.startsWith('https://')) void shell.openExternal(url)
+    try {
+      const parsed = new URL(url)
+      if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+        void shell.openExternal(parsed.toString())
+      }
+    } catch {
+      // ignore invalid external URL
+    }
     return { action: 'deny' }
   })
   window.webContents.on('render-process-gone', (_event, details) => {
@@ -257,7 +271,15 @@ app.on('second-instance', (_event, commandLine) => {
 
 app.whenReady().then(async () => {
   registerPluginViewProtocol(session.defaultSession)
+  registerWorkbenchSandboxProtocol(session.defaultSession, async (appId) => {
+    if (!runtime) return null
+    return await runtime.getWorkbenchBundle(appId)
+  })
   session.defaultSession.webRequest.onHeadersReceived((details, callback) => {
+    if (details.url.startsWith('seed-workbench://')) {
+      callback({ responseHeaders: details.responseHeaders })
+      return
+    }
     callback({
       responseHeaders: {
         ...details.responseHeaders,
