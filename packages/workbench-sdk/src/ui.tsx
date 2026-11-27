@@ -519,7 +519,7 @@ export function SplitPane({
 }) {
   return (
     <div
-      className={cn('grid gap-4 lg:grid-cols-[var(--split-w)_minmax(0,1fr)]', className)}
+      className={cn('grid gap-4 md:grid-cols-[var(--split-w)_minmax(0,1fr)]', className)}
       style={{ ['--split-w' as string]: `${sidebarWidth}px` }}
     >
       <div className="min-w-0">{sidebar}</div>
@@ -583,7 +583,7 @@ export function StatGrid({
       ? 'grid-cols-1 sm:grid-cols-2'
       : columns === 3
         ? 'grid-cols-1 sm:grid-cols-3'
-        : 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-4';
+        : 'grid-cols-2 sm:grid-cols-4';
   return <div className={cn('grid gap-3', grid, className)}>{children}</div>;
 }
 

@@ -25,7 +25,10 @@ export const WORKBENCH_AGENTS_MD = `# MotusAI Seed 个人工作台微应用开�
 3. **仅使用白名单依赖**：只能 \`import\` \`react\`、\`react-dom\`、\`lucide-react\`、\`zod\`、\`@workbench/sdk\`、\`@workbench/ui\`；严禁引用 \`node:*\`、本地文件系统或未声明的第三方包。
 4. **外部数据源永久只读 + 协作数据分流**：厂内业务数据集（\`useDatasetQuery\`）**永久只读**，严禁假设可以修改或删除外部业务表。个人私有状态存入本地 SQLite（\`schema.ts\` + \`useTableQuery\`/\`useTableMutation\`）；需要团队实时共享/多人协同编辑的备注、进度或标注记录，使用 \`useCloudCollection(collection)\` 写入 Edge 独立协作数据空间。
 5. **严格遵守 \`cache_policy\`**：凡在 \`_runtime/data-catalog.md\` 标记为 \`no_store\` 的数据集，只能通过 \`useDatasetQuery\` 实时内存查询展示，**严禁**写入 \`data.sqlite\` 或在 \`sync.ts\` 中引用。
-6. **强主题一致、Studio Admin + shadcn/ui 规范**：只使用 \`@workbench/ui\` 提供的 shadcn/ui 原语与 Studio Admin 复合组件，以及 OKLCH 语义令牌（\`bg-background\` / \`bg-card\` / \`bg-primary\` / \`text-primary-foreground\` / \`bg-secondary\` / \`bg-muted\` / \`text-foreground\` / \`text-muted-foreground\` / \`border-border\` / \`text-destructive\`）。禁止手写裸 \`<table>\`、原生 \`<select>\` 或硬编码浅/深色值；状态标签统一使用 \`StatusBadge\` 或克制 \`Badge variant="outline"\`。
+6. **旗舰级视觉规格与 Studio Admin 规范**：
+   - **满宽呼吸感布局**：顶层始终使用 \`<WorkbenchPage>\` 占满画布宽度（严禁自己再套 \`max-w-3xl\` / \`max-w-4xl\` 窄居中容器）；沙箱默认桌面宽度约 \`740–960px\`，4 列指标必须使用 \`<StatGrid columns={4}>\` 或 \`grid-cols-2 sm:grid-cols-4\`（用 \`sm:\` 而非 \`md:\` / \`lg:\`），确保桌面端始终一行 4 列紧凑平铺，不折成占满首屏的 2×2 大方块。
+   - **高规格视觉焦点与层次**：数据看板/总览类应用在顶部 \`PageHeader\` 之下应设计高质感的**视觉锚点摘要条**（如克制的蓝紫渐变摘要横幅 + 右侧毛玻璃目标完成度/进度胶囊，避免只放干巴巴的一行欢迎语），紧接紧凑 4 列核心指标卡，首屏下半区直接露出**带交互切换（如本周/本月、状态筛选）的趋势图表或可视化进度视图**，让首屏信息密度和高级感一步到位。
+   - **强主题一致**：只使用 \`@workbench/ui\` 提供的 shadcn/ui 原语与 Studio Admin 复合组件，以及 OKLCH 语义令牌（\`bg-background\` / \`bg-card\` / \`bg-primary\` / \`text-primary-foreground\` / \`bg-secondary\` / \`bg-muted\` / \`text-foreground\` / \`text-muted-foreground\` / \`border-border\` / \`text-destructive\`），同时保证亮色与深色模式都具备高对比度和层次感。禁止手写裸 \`<table>\` 或原生 \`<select>\`；状态标签统一使用 \`StatusBadge\` 或克制 \`Badge variant="outline"\`。
 7. **校验闭环**：每次修改后必须通过 \`workbench_verify\` 才能 \`workbench_publish\`；遇到编译、类型或合规错误先读精确报错行号自动修复。
 `;
 

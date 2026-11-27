@@ -781,10 +781,12 @@ const SANDBOX_INDEX_HTML = `<!doctype html>
     }
 
     const SECTION_STEM_CN = [
+      [/overview|banner|hero/, '核心概览'],
       [/metric|kpi|stat|summary/, '核心指标'],
       [/portfolio|project|progress/, '项目进度'],
       [/milestone|timeline|roadmap/, '关键里程碑'],
       [/deliver|release|ship/, '交付进度'],
+      [/activity|feed|recent|log|event/, '近期动态'],
       [/task|todo|ledger|table|list/, '任务台账'],
       [/risk|alert|issue|bug/, '风险预警'],
       [/chart|trend|analytic/, '趋势分析'],
@@ -818,7 +820,7 @@ const SANDBOX_INDEX_HTML = `<!doctype html>
       if (explicitTitle.trim().length >= 2 && explicitTitle.trim().length <= 16) {
         return \`AI · \${explicitTitle.trim()}\`;
       }
-      const heading = el.querySelector('h1, h2, h3, legend, caption');
+      const heading = el.querySelector('h1, h2, h3, [data-slot="card-title"], legend, caption');
       const headingText = (heading?.innerText || '').trim().split(/\\n/)[0]?.trim() || '';
       if (headingText.length >= 2 && headingText.length <= 16) {
         return \`AI · \${headingText}\`;
@@ -1097,7 +1099,17 @@ const SANDBOX_INDEX_HTML = `<!doctype html>
       if (seqChanged) aiLastSeq = aiActivity.seq;
 
       if (aiActivity.phase === 'done') {
+        if (!userScrolledManually && lastAutoScrolledEl) {
+          try {
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+          } catch {
+            // Ignore scroll errors
+          }
+        }
         renderAllAiCursors(aiActivity, true, false);
+        window.setTimeout(() => {
+          if (aiActivity.phase === 'done') renderAllAiCursors(aiActivity, false, false);
+        }, 420);
         aiDoneTimer = window.setTimeout(() => {
           hideAiOverlay();
           lastChangedSectionEls = [];
@@ -1166,16 +1178,24 @@ const SANDBOX_INDEX_HTML = `<!doctype html>
         window.requestAnimationFrame(() => {
           refreshSelectedOverlay();
           if (normalizedSource === 'staging') {
+            const isFirstStructuredMount = prevSnapshots.size === 0;
             const changed = detectAndAnimateChangedSections(prevSnapshots);
             if (changed.length > 0) {
-              // Put newest/lowest changed real section first so multi-stage growth focuses on the newly added block
               const realChanged = changed.filter((el) => !(el.innerText || '').includes('正在构建'));
-              const ordered = realChanged.length > 0 ? [...realChanged].reverse() : [...changed].reverse();
+              const pool = realChanged.length > 0 ? realChanged : changed;
+              // On Stage 1 initial paint keep the top executive view framed; on Stage 2+ follow newest lower section
+              const ordered = isFirstStructuredMount ? pool : [...pool].reverse();
               lastChangedSectionEls = ordered;
-              const primaryChanged = ordered[0];
-              if (primaryChanged) {
-                lastAutoScrolledEl = null;
-                maybeAutoScrollToElement(primaryChanged);
+              if (isFirstStructuredMount) {
+                if (!userScrolledManually) {
+                  try { window.scrollTo({ top: 0, behavior: 'instant' }); } catch {}
+                }
+              } else {
+                const primaryChanged = ordered[0];
+                if (primaryChanged) {
+                  lastAutoScrolledEl = null;
+                  maybeAutoScrollToElement(primaryChanged);
+                }
               }
             }
           }

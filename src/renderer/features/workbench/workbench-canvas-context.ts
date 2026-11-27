@@ -61,10 +61,12 @@ export type WorkbenchCanvasAiActivity = {
 };
 
 const BILINGUAL_COMPONENT_HINTS: ReadonlyArray<[RegExp, string, string]> = [
+  [/overview|banner|hero/i, 'AI · 核心概览', '概览 总览 目标 完成度'],
   [/metric|kpi|stat|summary/i, 'AI · 核心指标', '核心指标 关键指标 进行中 指标'],
   [/portfolio|project|progress/i, 'AI · 项目进度', '项目进度 研发项目 项目组合 进度'],
   [/milestone|timeline|roadmap/i, 'AI · 关键里程碑', '里程碑 节点 计划'],
   [/deliver|release|ship/i, 'AI · 交付进度', '交付 发布 风险'],
+  [/activity|feed|recent|log|event/i, 'AI · 近期动态', '近期工作 近期动态 动态 活动 记录'],
   [/task|todo|ledger|table|list/i, 'AI · 任务台账', '任务 台账 待办 跟进'],
   [/risk|alert|issue/i, 'AI · 风险预警', '风险 异常 预警'],
   [/chart|trend|analytic/i, 'AI · 趋势分析', '趋势 图表 统计'],
