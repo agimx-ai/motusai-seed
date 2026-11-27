@@ -27,7 +27,7 @@ app.whenReady().then(async () => {
     await cp(resolve('packages/seed-sdk/tests/fixtures/generic'), pluginRoot, { recursive: true });
     await writeFile(join(pluginRoot, 'src/main.ts'), `
       import {Plugin, PluginSettingTab, Modal, createTour} from '@motus-ai/seed-sdk';
-      import {ActionButton} from '@motus-ai/seed-sdk/react';
+      import {Button} from '@motus-ai/seed-sdk/react';
       import {createRoot} from 'react-dom/client';
       import {createElement} from 'react';
       class Settings extends PluginSettingTab {
@@ -37,7 +37,7 @@ app.whenReady().then(async () => {
           reference.style.cssText='position:absolute;left:-10000px';
           this.containerEl.append(reference);
           const react = createRoot(reference);
-          react.render(createElement(ActionButton,{tone:'primary','data-tour-reference':true},'Reference'));
+          react.render(createElement(Button,{variant:'default',size:'sm','data-tour-reference':true},'Reference'));
           this.register(()=>react.unmount());
           let modal;
           const closeModal = async () => { await modal?.close(); modal = undefined; };

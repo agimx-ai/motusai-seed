@@ -691,6 +691,8 @@
       "selectModeBanner": "Click an element or drag to select a canvas region · Esc to exit",
       "placeholderSelected": "Describe how to change “{{label}}”…",
       "cursorThinking": "AI · Planning changes…",
+      "cursorCreating": "AI · Designing page architecture…",
+      "livePreviewBadge": "Live Preview · Draft",
       "cursorInspect": "AI · Inspecting canvas…",
       "cursorInspectTarget": "AI · Inspecting “{{target}}”…",
       "cursorEdit": "AI · Editing canvas design…",
@@ -698,7 +700,10 @@
       "cursorEditFile": "AI · Editing {{file}}…",
       "cursorVerify": "AI · Verifying build…",
       "cursorPublish": "AI · Hot-reloading canvas…",
-      "cursorDone": "AI · Updated ✓"
+      "cursorDone": "AI · Updated ✓",
+      "thinkingToggle": "Thinking",
+      "viewSteps": "View steps",
+      "pillPlaceholder": "Ask or edit this workbench…"
     },
     "hero": {
       "title": "Build your workbench",

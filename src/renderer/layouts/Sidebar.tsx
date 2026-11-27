@@ -196,7 +196,7 @@ export function Sidebar({
                         {t('nav.lowCreditsTitle', { count: personalBalance.toLocaleString() })}
                       </span>
                       <button
-                        className="-mr-1 -mt-1 grid h-6 w-6 shrink-0 place-items-center rounded-lg text-muted-foreground transition hover:bg-[var(--sidebar-item-active)] hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                        className="-mr-1 -mt-1 grid h-6 w-6 shrink-0 place-items-center rounded-lg text-muted-foreground transition hover:bg-[var(--sidebar-item-active)] hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                         type="button"
                         aria-label={t('nav.dismissLowCredits')}
                         onClick={() => setDismissedLowCredits({ userId, balance: personalBalance })}
@@ -216,13 +216,13 @@ export function Sidebar({
                       aria-valuenow={Math.max(0, personalBalance)}
                     >
                       <div
-                        className="h-full rounded-full bg-accent"
+                        className="h-full rounded-full bg-primary"
                         style={{ width: `${(Math.max(0, personalBalance) / 20) * 100}%` }}
                       />
                     </div>
                     <div className="mt-2">
                       <button
-                        className="w-full rounded-full bg-accent px-3 py-1 text-[11px] font-medium text-accent-foreground transition-colors hover:bg-accent-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                        className="w-full rounded-full bg-primary px-3 py-1 text-[11px] font-medium text-primary-foreground transition-colors hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                         type="button"
                         onClick={onOpenPersonalWallet}
                       >

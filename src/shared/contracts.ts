@@ -374,6 +374,10 @@ export type SeedEvent =
   | {
       type: 'workbench.bundle_published';
       bundle: { appId: string; bundleHash: string; appCss: string; updatedAt: string };
+    }
+  | {
+      type: 'workbench.bundle_preview';
+      bundle: { appId: string; bundleHash: string; appCss: string; updatedAt: string };
     };
 
 export type PluginDataResetResult = {

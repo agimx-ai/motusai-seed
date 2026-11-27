@@ -32,6 +32,16 @@
       "import": "./dist/react/index.js",
       "require": "./dist/react/index.js"
     },
+    "./primitives": {
+      "types": "./dist/react/primitives/index.d.ts",
+      "import": "./dist/react/primitives/index.js",
+      "require": "./dist/react/primitives/index.js"
+    },
+    "./patterns": {
+      "types": "./dist/react/patterns/index.d.ts",
+      "import": "./dist/react/patterns/index.js",
+      "require": "./dist/react/patterns/index.js"
+    },
     "./tools": {
       "node": {
         "types": "./dist/tools/index.d.mts",
@@ -54,22 +64,22 @@
     "prepack": "npm run build"
   },
   "devDependencies": {
-    "streamdown": "^2.6.0",
-    "react-i18next": "^17.0.12",
-    "typescript": "7.0.2",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
+    "highlight.js": "11.11.1",
+    "lucide-react": "^0.468.0",
     "react": "19.2.8",
     "react-dom": "19.2.8",
-    "lucide-react": "^0.468.0",
-    "highlight.js": "11.11.1"
+    "react-i18next": "^17.0.12",
+    "streamdown": "^2.6.0",
+    "typescript": "7.0.2"
   },
   "peerDependencies": {
-    "streamdown": "^2.6.0",
-    "react-i18next": "^17.0.12",
+    "lucide-react": "^0.468.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
-    "lucide-react": "^0.468.0"
+    "react-i18next": "^17.0.12",
+    "streamdown": "^2.6.0"
   },
   "peerDependenciesMeta": {
     "streamdown": {
@@ -93,20 +103,33 @@
     "registry": "https://registry.npmjs.org/"
   },
   "dependencies": {
-    "@types/node": "^24.0.0",
-    "i18next": "^26.4.0",
-    "sonner": "^2.0.8",
+    "@bytemd/plugin-frontmatter": "1.22.0",
+    "@bytemd/plugin-gfm": "1.22.0",
+    "@bytemd/plugin-highlight-ssr": "1.22.0",
+    "@bytemd/react": "1.22.0",
+    "@radix-ui/react-dialog": "^1.3.1",
+    "@radix-ui/react-label": "^2.1.17",
+    "@radix-ui/react-popover": "^1.3.1",
+    "@radix-ui/react-select": "^2.4.1",
+    "@radix-ui/react-separator": "^1.2.0",
+    "@radix-ui/react-slot": "^1.5.0",
+    "@radix-ui/react-switch": "^1.4.1",
+    "@radix-ui/react-tabs": "^1.2.1",
+    "@radix-ui/react-tooltip": "^1.4.1",
     "@tailwindcss/node": "4.3.3",
     "@tailwindcss/oxide": "4.3.3",
-    "tailwindcss": "4.3.3",
+    "@tanstack/react-table": "^8.21.3",
+    "@types/node": "^24.0.0",
     "archiver": "^8.0.0",
-    "esbuild": "^0.28.2",
-    "driver.js": "1.10.2",
-    "@bytemd/react": "1.22.0",
-    "@bytemd/plugin-gfm": "1.22.0",
-    "@bytemd/plugin-frontmatter": "1.22.0",
-    "@bytemd/plugin-highlight-ssr": "1.22.0",
     "bytemd": "1.22.0",
+    "class-variance-authority": "^0.7.1",
+    "clsx": "^2.1.1",
+    "driver.js": "1.10.2",
+    "esbuild": "^0.28.2",
+    "i18next": "^26.4.0",
+    "sonner": "^2.0.8",
+    "tailwind-merge": "^3.7.1",
+    "tailwindcss": "4.3.3",
     "yet-another-react-lightbox": "3.33.1"
   },
   "bin": {

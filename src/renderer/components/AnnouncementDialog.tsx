@@ -2,7 +2,7 @@ import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { ChevronLeft, ChevronRight, X } from 'lucide-react';
-import { ActionButton, IconButton, MarkdownContent } from '@motus-ai/seed-sdk/react';
+import { Button, MarkdownContent } from '@motus-ai/seed-sdk/react';
 import type { SeedAnnouncement } from '../../shared/announcements';
 import type { SeedLocale } from '../../shared/contracts';
 import { AnnouncementVideo, announcementMediaControlClass } from './AnnouncementVideo';
@@ -275,32 +275,32 @@ function AnnouncementDeck({ announcements, locale }: { announcements: SeedAnnoun
               className={`flex flex-wrap items-center gap-2 ${textMode ? 'mt-6 justify-center' : imageAbove ? 'mt-8 justify-center' : '-ml-[13px] mt-[42px]'}`}
             >
               {announcement.action && (
-                <ActionButton
+                <Button
                   type="button"
-                  tone="primary"
                   disabled={busy}
                   className={
                     textMode
                       ? undefined
-                      : 'h-9! border-transparent! bg-[#202022]! px-3! text-[15px]! text-white! hover:bg-[#353537]! disabled:opacity-50!'
+                      : 'h-9 border-transparent bg-[#202022] px-3 text-[15px] text-white hover:bg-[#353537] disabled:opacity-50'
                   }
                   onClick={() => void finish(true)}
                 >
                   {announcement.button_label[locale]}
-                </ActionButton>
+                </Button>
               )}
-              <ActionButton
+              <Button
                 type="button"
+                variant="outline"
                 disabled={busy}
                 className={
                   textMode
                     ? undefined
-                    : 'h-9! border-transparent! bg-[#ecebe6]! px-3! text-[15px]! text-[#262629]! hover:bg-[#e2e1dc]! disabled:opacity-50!'
+                    : 'h-9 border-transparent bg-[#ecebe6] px-3 text-[15px] text-[#262629] hover:bg-[#e2e1dc] disabled:opacity-50'
                 }
                 onClick={() => void finish(false)}
               >
                 {announcement.dismiss_label[locale]}
-              </ActionButton>
+              </Button>
             </div>
             {imageFailed && (
               <button
@@ -320,9 +320,9 @@ function AnnouncementDeck({ announcements, locale }: { announcements: SeedAnnoun
         )}
         {videoMode && imageFailed && (
           <div className="absolute inset-0 grid place-items-center">
-            <ActionButton onClick={() => setImageAttempt((value) => value + 1)}>
+            <Button variant="outline" onClick={() => setImageAttempt((value) => value + 1)}>
               {t('announcements.retryVideo')}
-            </ActionButton>
+            </Button>
           </div>
         )}
         {videoMode && error.id === announcement.id && error.message && (
@@ -336,14 +336,16 @@ function AnnouncementDeck({ announcements, locale }: { announcements: SeedAnnoun
             aria-label={t('announcements.navigation')}
             className={`flex shrink-0 items-center justify-end gap-2 px-[27px] pb-[27px] ${videoMode ? 'absolute inset-x-0 bottom-0 z-10' : ''}`}
           >
-            <IconButton
-              icon={<ChevronLeft size={18} />}
-              label={t('announcements.previous')}
-              showTooltip={false}
+            <Button
+              variant="ghost"
+              size="icon"
+              aria-label={t('announcements.previous')}
               className={navigationButtonClass}
               disabled={busy || index === 0}
               onClick={() => navigate(-1)}
-            />
+            >
+              <ChevronLeft size={18} />
+            </Button>
             <span
               role="status"
               aria-label={t('announcements.position', { current: index + 1, total: announcements.length })}
@@ -351,14 +353,16 @@ function AnnouncementDeck({ announcements, locale }: { announcements: SeedAnnoun
             >
               {index + 1} / {announcements.length}
             </span>
-            <IconButton
-              icon={<ChevronRight size={18} />}
-              label={t('announcements.next')}
-              showTooltip={false}
+            <Button
+              variant="ghost"
+              size="icon"
+              aria-label={t('announcements.next')}
               className={navigationButtonClass}
               disabled={busy || index === announcements.length - 1}
               onClick={() => navigate(1)}
-            />
+            >
+              <ChevronRight size={18} />
+            </Button>
           </footer>
         )}
       </div>

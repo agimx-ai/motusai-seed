@@ -190,7 +190,7 @@ export function ChainOfThought({
         onClick={() => setOpen((prev) => !prev)}
         className="group inline-flex max-w-full items-center gap-1.5 rounded-md px-0.5 py-0.5 text-left text-[12px] text-muted-foreground transition-colors hover:text-foreground"
       >
-        {isStreaming && <Loader2 size={12} className="shrink-0 animate-spin text-accent" />}
+        {isStreaming && <Loader2 size={12} className="shrink-0 animate-spin text-primary" />}
         <span className="truncate">{headerLabel}</span>
         {open ? (
           <ChevronDown size={12} className="shrink-0 opacity-70 group-hover:opacity-100" />
@@ -211,7 +211,7 @@ export function ChainOfThought({
                     onClick={() => setExpandedStepId(detailOpen ? null : step.id)}
                     className="flex w-full items-center gap-1.5 py-0.5 text-left text-muted-foreground transition-colors hover:text-foreground"
                   >
-                    <Brain size={12} className={step.streaming ? 'shrink-0 animate-pulse text-accent' : 'shrink-0 opacity-75'} />
+                    <Brain size={12} className={step.streaming ? 'shrink-0 animate-pulse text-primary' : 'shrink-0 opacity-75'} />
                     <span className="truncate">
                       {step.streaming ? t('workbench.builder.reasoningStreaming') : t('workbench.builder.reasoningDone')}
                     </span>
@@ -239,7 +239,7 @@ export function ChainOfThought({
                 >
                   <span className="shrink-0">
                     {running ? (
-                      <Loader2 size={12} className="animate-spin text-accent" />
+                      <Loader2 size={12} className="animate-spin text-primary" />
                     ) : failed ? (
                       <AlertCircle size={12} className="text-amber-500" />
                     ) : (

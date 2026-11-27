@@ -13,7 +13,7 @@ function ReferencedLink({ href = '', children, title }: ComponentProps<'a'>) {
   return (
     <>
       {(href ? render?.({ href, children, ...(title ? { title } : {}) }) : undefined) ?? (
-        <span title={href} className="text-accent underline underline-offset-2">
+        <span title={href} className="text-primary underline underline-offset-2">
           {children}
         </span>
       )}

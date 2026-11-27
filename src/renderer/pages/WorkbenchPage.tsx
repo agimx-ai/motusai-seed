@@ -9,9 +9,11 @@ import {
   Sparkles,
   X,
 } from 'lucide-react';
+import { AnimatePresence, LayoutGroup, motion } from 'motion/react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from '@motus-ai/seed-sdk';
+import { Button } from '@motus-ai/seed-sdk/react';
 import type {
   SeedAppImportInspection,
   WorkbenchGitCommit,
@@ -22,13 +24,18 @@ import type {
   WorkbenchRuntimeErrorReport,
   WorkbenchSnapshot,
 } from '../../shared/workbench';
-import { WorkbenchAssistantPanel } from '../features/workbench/WorkbenchAssistantPanel';
+import {
+  WorkbenchAssistantPanel,
+  type WorkbenchPendingPrompt,
+} from '../features/workbench/WorkbenchAssistantPanel';
 import { WorkbenchCloudModal } from '../features/workbench/WorkbenchCloudModal';
+import { WorkbenchGeneratingCanvas } from '../features/workbench/WorkbenchGeneratingCanvas';
 import { WorkbenchNewHero } from '../features/workbench/WorkbenchNewHero';
 import { WorkbenchSandboxFrame } from '../features/workbench/WorkbenchSandboxFrame';
-import type {
-  WorkbenchCanvasAiActivity,
-  WorkbenchCanvasSelection,
+import {
+  buildAdaptiveAiCursors,
+  type WorkbenchCanvasAiActivity,
+  type WorkbenchCanvasSelection,
 } from '../features/workbench/workbench-canvas-context';
 import type { WorkbenchAgentActivityEvent } from '../features/workbench/workbench-chat-transport';
 import { workbenchSidebar, type WorkbenchPopoverAnchor } from '../features/workbench/workbench-sidebar-store';
@@ -55,9 +62,14 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
   const [activeBundle, setActiveBundle] = useState<WorkbenchPublishedBundle | null>(null);
   const [runtimeError, setRuntimeError] = useState<WorkbenchRuntimeErrorReport | null>(null);
 
-  // Full-canvas New Workbench hero mode
+  // Full-canvas New Workbench hero mode & initial Stitch wireframe build transition
   const [creatingNew, setCreatingNew] = useState(() => workbenchSidebar.snapshot().creatingNew);
   const [scaffolding, setScaffolding] = useState(false);
+  const [initialBuild, setInitialBuild] = useState<{
+    appId: string;
+    template: WorkbenchTemplateId;
+    prompt: string;
+  } | null>(null);
 
   const [importDraft, setImportDraft] = useState<{
     archivePath: string;
@@ -86,11 +98,13 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
 
   // Floating AI Builder overlay & Stitch-style canvas visual selection + live AI cursor
   const [builderOpen, setBuilderOpen] = useState(false);
-  const [pendingPrompt, setPendingPrompt] = useState<{ id: string; text: string; model?: string } | null>(null);
+  const [pendingPrompt, setPendingPrompt] = useState<WorkbenchPendingPrompt | null>(null);
   const [selectMode, setSelectMode] = useState(false);
   const [canvasSelection, setCanvasSelection] = useState<WorkbenchCanvasSelection | null>(null);
   const [aiActivity, setAiActivity] = useState<WorkbenchCanvasAiActivity | null>(null);
+  const [livePreviewMountedAppId, setLivePreviewMountedAppId] = useState<string | null>(null);
   const activeRunTargetRef = useRef<WorkbenchCanvasSelection | null>(null);
+  const scaffoldingAppIdRef = useRef<string | null>(null);
   const activitySeqRef = useRef(0);
 
   const activeAppId = snapshot?.manifest.activeAppId || snapshot?.manifest.apps[0]?.id || '';
@@ -111,16 +125,22 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
     }
   }, []);
 
-  const loadBundleForApp = useCallback(async (appId: string) => {
+  const loadBundleForApp = useCallback(async (appId: string, source: 'published' | 'staging' = 'published') => {
     if (!appId) {
       setActiveBundle(null);
       return;
     }
     try {
-      const bundle = await window.motusSeed.workbenchCall<WorkbenchPublishedBundle>({ type: 'app.bundle', appId });
-      setActiveBundle(bundle);
+      const bundle = await window.motusSeed.workbenchCall<WorkbenchPublishedBundle>({
+        type: 'app.bundle',
+        appId,
+        source,
+      });
+      setActiveBundle({ ...bundle, source });
     } catch (error) {
-      toast.error(userFacingErrorMessage(error));
+      if (source !== 'staging') {
+        toast.error(userFacingErrorMessage(error));
+      }
     }
   }, []);
 
@@ -136,28 +156,41 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
       }
       return;
     }
-    setRuntimeError(snapshot?.lastRuntimeErrors[activeAppId] ?? null);
+    setRuntimeError(snapshot?.lastRuntimeErrors?.[activeAppId] ?? null);
     void loadBundleForApp(activeAppId);
   }, [activeAppId, creatingNew, loadBundleForApp]);
 
-  // Listen to atomic HMR publish events from Main process
+  // Listen to atomic HMR publish & non-destructive staged live-preview HMR events from Main process
   useEffect(() => {
     if (!window.motusSeed) return;
     return window.motusSeed.subscribe((event) => {
-      if (event.type !== 'workbench.bundle_published') return;
-      void refreshSnapshot();
-      if (event.bundle.appId === activeAppId) {
-        void loadBundleForApp(event.bundle.appId);
-        setRuntimeError(null);
+      if (event.type === 'workbench.bundle_published') {
+        void refreshSnapshot();
+        if (event.bundle.appId === activeAppId || event.bundle.appId === initialBuild?.appId) {
+          // Ignore the blank template scaffold publish triggered by app.create so full-canvas shimmer stays active until Stage 1 real UI mounts
+          if (scaffoldingAppIdRef.current !== event.bundle.appId) {
+            setLivePreviewMountedAppId(null);
+            setInitialBuild((prev) => (prev && prev.appId === event.bundle.appId ? null : prev));
+          }
+          void loadBundleForApp(event.bundle.appId, 'published');
+          setRuntimeError(null);
+        }
+        return;
+      }
+      if (event.type === 'workbench.bundle_preview') {
+        if (event.bundle.appId === activeAppId || event.bundle.appId === initialBuild?.appId) {
+          void loadBundleForApp(event.bundle.appId, 'staging');
+        }
       }
     });
-  }, [activeAppId, loadBundleForApp, refreshSnapshot]);
+  }, [activeAppId, initialBuild?.appId, loadBundleForApp, refreshSnapshot]);
 
   // Clear canvas selection / cursor state when switching apps
   useEffect(() => {
     setSelectMode(false);
     setCanvasSelection(null);
     setAiActivity(null);
+    setLivePreviewMountedAppId(null);
     activeRunTargetRef.current = null;
     setSyncStatus(null);
     setPendingAdoptedUpstreamCommitId(null);
@@ -205,6 +238,7 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
   const handleSelectApp = useCallback(
     async (appId: string) => {
       setCreatingNew(false);
+      setInitialBuild(null);
       workbenchSidebar.setCreatingNew(false);
       try {
         await window.motusSeed.workbenchCall({ type: 'app.select', appId });
@@ -267,6 +301,8 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
   useEffect(() => {
     return workbenchSidebar.onAction((action) => {
       if (action.type === 'create') {
+        setInitialBuild(null);
+        setBuilderOpen(false);
         setCreatingNew(true);
         workbenchSidebar.setCreatingNew(true);
       } else if (action.type === 'import') {
@@ -291,10 +327,27 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
   }) => {
     if (scaffolding) return;
     setScaffolding(true);
+    const suffix = `${Date.now().toString(36).slice(-5)}${Math.random().toString(36).slice(2, 4)}`;
+    const appId = `app-${suffix}`;
+    const name = deriveInitialAppName(input.prompt);
+
+    // Immediately morph Hero composer into bottom-center floating pill with pure ambient shimmer
+    scaffoldingAppIdRef.current = appId;
+    setInitialBuild({ appId, template: input.template, prompt: input.prompt });
+    setLivePreviewMountedAppId(null);
+    setCreatingNew(false);
+    workbenchSidebar.setCreatingNew(false);
+    setBuilderOpen(false);
+    setRuntimeError(null);
+    activitySeqRef.current += 1;
+    setAiActivity({
+      active: true,
+      phase: 'thinking',
+      label: t('workbench.canvas.cursorCreating'),
+      seq: activitySeqRef.current,
+    });
+
     try {
-      const suffix = `${Date.now().toString(36).slice(-5)}${Math.random().toString(36).slice(2, 4)}`;
-      const appId = `app-${suffix}`;
-      const name = deriveInitialAppName(input.prompt);
       await window.motusSeed.workbenchCall({
         type: 'app.create',
         id: appId,
@@ -302,19 +355,24 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
         description: '',
         template: input.template,
       });
-      setCreatingNew(false);
-      workbenchSidebar.setCreatingNew(false);
-      setBuilderOpen(true);
       await refreshSnapshot();
       await loadBundleForApp(appId);
+      scaffoldingAppIdRef.current = null;
       setPendingPrompt({
         id: `hero-${Date.now()}`,
         text: input.prompt,
         ...(input.model ? { model: input.model } : {}),
+        autoOpen: false,
       });
     } catch (error) {
+      scaffoldingAppIdRef.current = null;
+      setInitialBuild(null);
+      setAiActivity(null);
+      setCreatingNew(true);
+      workbenchSidebar.setCreatingNew(true);
       toast.error(userFacingErrorMessage(error));
     } finally {
+      scaffoldingAppIdRef.current = null;
       setScaffolding(false);
     }
   };
@@ -369,6 +427,7 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
     setPendingPrompt({
       id: `autofix-${Date.now()}`,
       text: `当前微应用（${targetAppId}）在沙箱运行时报错：${detail}。请先调用 workbench_inspect 查看源码和完整错误堆栈，修复问题后通过 workbench_verify 和 workbench_publish 重新发布。`,
+      autoOpen: true,
     });
   };
 
@@ -413,6 +472,7 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
       setBuilderOpen(true);
       setPendingPrompt({
         id: `adopt-upstream-${Date.now()}`,
+        autoOpen: true,
         text: [
           `上游工作台「${diff.sync_status.upstream_title || '原工作台'}」新增了 ${diff.sync_status.behind_count} 条提交。请不要粗暴覆盖我的本地代码，而是先调用 workbench_inspect 读取我当前微应用（${activeApp.id}）的现有实现，结合下方上游变更做语义化融合采纳：`,
           '',
@@ -449,16 +509,17 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
   };
 
   const handleAssistantRunFinished = useCallback(() => {
-    void refreshSnapshot().then((next) => {
-      const targetId = next?.manifest.activeAppId || activeAppId;
-      if (targetId) void loadBundleForApp(targetId);
+    void refreshSnapshot().then(async (next) => {
+      const targetId = next?.manifest.activeAppId || initialBuild?.appId || activeAppId;
+      setLivePreviewMountedAppId(null);
+      if (targetId) await loadBundleForApp(targetId, 'published');
+      setInitialBuild((prev) => (prev && prev.appId === targetId ? null : prev));
     });
-  }, [activeAppId, loadBundleForApp, refreshSnapshot]);
+  }, [activeAppId, initialBuild?.appId, loadBundleForApp, refreshSnapshot]);
 
   const handleElementSelected = useCallback((selection: WorkbenchCanvasSelection) => {
     setSelectMode(false);
     setCanvasSelection(selection);
-    setBuilderOpen(true);
   }, []);
 
   const handleSubmitWithSelection = useCallback((selection: WorkbenchCanvasSelection | null) => {
@@ -469,22 +530,25 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
 
   const handleAgentActivity = useCallback(
     (event: WorkbenchAgentActivityEvent) => {
-      if (event.appId !== activeAppId) return;
+      const currentTargetId = activeAppId || initialBuild?.appId || '';
+      if (event.appId !== currentTargetId && event.appId !== initialBuild?.appId) return;
       if (event.phase === 'idle') {
         activeRunTargetRef.current = null;
         setAiActivity({ active: false, phase: 'idle', label: '' });
         return;
       }
 
+      const isCreating = Boolean(initialBuild && initialBuild.appId === event.appId);
       const target = activeRunTargetRef.current;
       const targetName = target?.label;
-      let label = t('workbench.canvas.cursorThinking');
+
+      let label = isCreating ? t('workbench.canvas.cursorCreating') : t('workbench.canvas.cursorThinking');
       if (event.phase === 'inspect') {
         label = targetName
           ? t('workbench.canvas.cursorInspectTarget', { target: targetName })
           : t('workbench.canvas.cursorInspect');
       } else if (event.phase === 'edit') {
-        const fileHint = event.files?.[0];
+        const fileHint = event.activeFile || event.files?.[0];
         label = targetName
           ? t('workbench.canvas.cursorEditTarget', { target: targetName })
           : fileHint
@@ -498,6 +562,14 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
         label = t('workbench.canvas.cursorDone');
       }
 
+      const cursors = buildAdaptiveAiCursors({
+        phase: event.phase,
+        primaryLabel: label,
+        selection: target,
+        files: event.files,
+        hintText: event.hintText,
+      });
+
       activitySeqRef.current += 1;
       setAiActivity({
         active: event.phase !== 'done',
@@ -506,14 +578,19 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
         ...(target?.selector ? { targetSelector: target.selector } : {}),
         ...(target?.rect ? { targetRect: target.rect } : {}),
         ...(event.hintText ? { hintText: event.hintText } : {}),
+        cursors,
         seq: activitySeqRef.current,
       });
+
+      if (event.previewReady && event.appId === currentTargetId) {
+        void loadBundleForApp(event.appId, 'staging');
+      }
 
       if (event.phase === 'done') {
         activeRunTargetRef.current = null;
       }
     },
-    [activeAppId, t],
+    [activeAppId, initialBuild, loadBundleForApp, t],
   );
 
   if (loading) {
@@ -544,136 +621,175 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
   }
 
   const apps = snapshot?.manifest.apps ?? [];
-  const showHero = creatingNew || apps.length === 0;
+  const effectiveAppId = activeAppId || initialBuild?.appId || '';
+  const showHero = !initialBuild && (creatingNew || apps.length === 0);
+  const showGeneratingCanvas = Boolean(
+    initialBuild &&
+      initialBuild.appId === effectiveAppId &&
+      livePreviewMountedAppId !== initialBuild.appId,
+  );
+  const isLiveStagingPreview = activeBundle?.source === 'staging' && activeBundle.appId === effectiveAppId;
 
   return (
-    <div className="relative flex h-full min-h-0 flex-col pb-2">
-      {showHero ? (
-        <WorkbenchNewHero
-          busy={scaffolding}
-          onSubmitPrompt={(input) => void handleStartFromHero(input)}
-          onImportSeedApp={() => void handlePickAndInspectSeedApp()}
-        />
-      ) : (
-        <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-border bg-card">
-          {activeApp?.cloud?.role === 'shared' && (
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-muted/40 px-3.5 py-2 text-xs">
-              <div className="flex min-w-0 items-center gap-2 text-foreground">
-                <GitFork size={14} className="shrink-0 text-muted-foreground" />
-                <span className="truncate">
-                  当前为团队分享的实时预览工作台（{activeApp.cloud.permission === 'allow_fork' ? '支持 Fork 二开' : '仅预览'} · 协作数据实时同步）
-                </span>
+    <LayoutGroup id="workbench-composer">
+      <div className="relative flex h-full min-h-0 flex-col pb-2">
+        {showHero ? (
+          <WorkbenchNewHero
+            busy={scaffolding}
+            onSubmitPrompt={(input) => void handleStartFromHero(input)}
+            onImportSeedApp={() => void handlePickAndInspectSeedApp()}
+          />
+        ) : (
+          <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-border bg-card">
+            {activeApp?.cloud?.role === 'shared' && (
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-muted/40 px-3.5 py-2 text-xs">
+                <div className="flex min-w-0 items-center gap-2 text-foreground">
+                  <GitFork size={14} className="shrink-0 text-muted-foreground" />
+                  <span className="truncate">
+                    当前为团队分享的实时预览工作台（{activeApp.cloud.permission === 'allow_fork' ? '支持 Fork 二开' : '仅预览'} · 协作数据实时同步）
+                  </span>
+                </div>
+                {activeApp.cloud.permission === 'allow_fork' && (
+                  <Button size="xs" onClick={() => setCloudOpen(true)}>
+                    Fork 为我的二开版本
+                  </Button>
+                )}
               </div>
-              {activeApp.cloud.permission === 'allow_fork' && (
+            )}
+
+            {activeApp?.cloud?.isFork && syncStatus && syncStatus.behind_count > 0 && (
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-muted/60 px-3.5 py-2 text-xs">
+                <div className="flex min-w-0 items-center gap-2 text-foreground">
+                  <GitFork size={14} className="shrink-0 text-primary" />
+                  <span className="truncate">
+                    上游「{syncStatus.upstream_title || '原工作台'}」有 <strong>{syncStatus.behind_count}</strong> 次新提交
+                    {syncStatus.ahead_count > 0 ? `（你的版本领先 ${syncStatus.ahead_count} 次提交）` : ''}
+                    ，可由 AI 助手审阅差异并选择性采纳。
+                  </span>
+                </div>
+                <div className="flex shrink-0 items-center gap-1.5">
+                  <Button
+                    size="xs"
+                    disabled={adoptingUpstream}
+                    onClick={() => void handleAdoptUpstreamWithAgent()}
+                  >
+                    {adoptingUpstream ? <Loader2 size={12} className="animate-spin" /> : <Sparkles size={12} />}
+                    <span>用 AI 助手审阅并采纳</span>
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="xs"
+                    onClick={() => void handleDismissUpstreamSync()}
+                  >
+                    忽略
+                  </Button>
+                </div>
+              </div>
+            )}
+
+            {runtimeError && activeApp && runtimeError.appId === activeApp.id && (
+              <div className="flex items-center justify-between gap-2 border-b border-danger/30 bg-danger/10 px-3 py-2 text-xs">
+                <div className="flex min-w-0 items-center gap-2 text-danger">
+                  <AlertTriangle size={14} className="shrink-0" />
+                  <span className="truncate font-medium">
+                    {t('workbench.builder.runtimeErrorPrefix')}: {runtimeError.message}
+                  </span>
+                </div>
                 <button
                   type="button"
-                  onClick={() => setCloudOpen(true)}
-                  className="shrink-0 rounded-md bg-accent px-2.5 py-1 text-xs font-medium text-accent-foreground hover:opacity-90"
+                  onClick={() => handleRequestAutoFix(activeApp.id)}
+                  className="shrink-0 rounded-md bg-danger px-2.5 py-1 text-xs font-medium text-white hover:opacity-90"
                 >
-                  Fork 为我的二开版本
+                  {t('workbench.builder.autoFix')}
                 </button>
+              </div>
+            )}
+
+            {selectMode && (
+              <div className="pointer-events-none absolute top-3 left-1/2 z-30 -translate-x-1/2">
+                <div className="pointer-events-auto inline-flex items-center gap-2 rounded-full border border-[#007aff]/35 bg-card/95 px-3.5 py-1.5 text-xs font-medium text-foreground shadow-[0_10px_28px_-8px_rgba(0,0,0,0.22)] backdrop-blur-md dark:border-[#0a84ff]/40">
+                  <Crosshair size={13} className="text-[#007aff] dark:text-[#0a84ff]" />
+                  <span>{t('workbench.canvas.selectModeBanner')}</span>
+                  <button
+                    type="button"
+                    onClick={() => setSelectMode(false)}
+                    className="ml-1 rounded-full p-0.5 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                    aria-label={t('workbench.importModal.cancel')}
+                  >
+                    <X size={12} />
+                  </button>
+                </div>
+              </div>
+            )}
+
+            <div className="relative flex min-h-0 flex-1 flex-col">
+              <AnimatePresence>
+                {isLiveStagingPreview && !showGeneratingCanvas && (
+                  <motion.div
+                    initial={{ opacity: 0, y: -6, scale: 0.96 }}
+                    animate={{ opacity: 1, y: 0, scale: 1 }}
+                    exit={{ opacity: 0, y: -6, scale: 0.96 }}
+                    transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+                    className="pointer-events-none absolute top-3 right-3 z-25"
+                  >
+                    <div className="inline-flex items-center gap-1.5 rounded-full border border-[#007aff]/30 bg-card/90 px-2.5 py-1 text-[11px] font-medium text-[#007aff] shadow-xs backdrop-blur-md dark:border-[#0a84ff]/35 dark:text-[#0a84ff]">
+                      <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[#007aff] dark:bg-[#0a84ff]" />
+                      <span>{t('workbench.canvas.livePreviewBadge')}</span>
+                    </div>
+                  </motion.div>
+                )}
+              </AnimatePresence>
+
+              {activeAppId && (
+                <WorkbenchSandboxFrame
+                  appId={activeAppId}
+                  bundle={activeBundle}
+                  resolvedTheme={resolvedTheme}
+                  selectMode={selectMode}
+                  canvasSelection={canvasSelection}
+                  aiActivity={showGeneratingCanvas ? null : aiActivity}
+                  onElementSelected={handleElementSelected}
+                  onSelectModeChange={setSelectMode}
+                  onSelectionCleared={() => setCanvasSelection(null)}
+                  onBundleMounted={({ appId: mountedId, source }) => {
+                    if (source === 'staging' && mountedId === effectiveAppId) {
+                      setLivePreviewMountedAppId(mountedId);
+                    }
+                  }}
+                  onRuntimeError={(err) => setRuntimeError({ ...err, timestamp: new Date().toISOString() })}
+                  onRequestAutoFix={handleRequestAutoFix}
+                  onRequestRollback={(targetAppId) => void openHistoryDrawer(targetAppId)}
+                />
               )}
+
+              <AnimatePresence>
+                {showGeneratingCanvas && initialBuild && (
+                  <div className="absolute inset-0 z-20 flex flex-col">
+                    <WorkbenchGeneratingCanvas aiActivity={aiActivity} />
+                  </div>
+                )}
+              </AnimatePresence>
             </div>
-          )}
 
-          {activeApp?.cloud?.isFork && syncStatus && syncStatus.behind_count > 0 && (
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-accent/25 bg-accent/10 px-3.5 py-2 text-xs">
-              <div className="flex min-w-0 items-center gap-2 text-foreground">
-                <GitFork size={14} className="shrink-0 text-accent" />
-                <span className="truncate">
-                  上游「{syncStatus.upstream_title || '原工作台'}」有 <strong>{syncStatus.behind_count}</strong> 次新提交
-                  {syncStatus.ahead_count > 0 ? `（你的版本领先 ${syncStatus.ahead_count} 次提交）` : ''}
-                  ，可由 AI 助手审阅差异并选择性采纳。
-                </span>
-              </div>
-              <div className="flex shrink-0 items-center gap-1.5">
-                <button
-                  type="button"
-                  disabled={adoptingUpstream}
-                  onClick={() => void handleAdoptUpstreamWithAgent()}
-                  className="inline-flex items-center gap-1 rounded-md bg-accent px-2.5 py-1 text-xs font-medium text-accent-foreground hover:opacity-90 disabled:opacity-50"
-                >
-                  {adoptingUpstream ? <Loader2 size={12} className="animate-spin" /> : <Sparkles size={12} />}
-                  <span>用 AI 助手审阅并采纳</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void handleDismissUpstreamSync()}
-                  className="rounded-md border border-border bg-card px-2 py-1 text-xs text-muted-foreground hover:bg-muted hover:text-foreground"
-                >
-                  忽略
-                </button>
-              </div>
-            </div>
-          )}
-
-          {runtimeError && activeApp && runtimeError.appId === activeApp.id && (
-            <div className="flex items-center justify-between gap-2 border-b border-danger/30 bg-danger/10 px-3 py-2 text-xs">
-              <div className="flex min-w-0 items-center gap-2 text-danger">
-                <AlertTriangle size={14} className="shrink-0" />
-                <span className="truncate font-medium">
-                  {t('workbench.builder.runtimeErrorPrefix')}: {runtimeError.message}
-                </span>
-              </div>
-              <button
-                type="button"
-                onClick={() => handleRequestAutoFix(activeApp.id)}
-                className="shrink-0 rounded-md bg-danger px-2.5 py-1 text-xs font-medium text-white hover:opacity-90"
-              >
-                {t('workbench.builder.autoFix')}
-              </button>
-            </div>
-          )}
-
-          {selectMode && (
-            <div className="pointer-events-none absolute top-3 left-1/2 z-30 -translate-x-1/2">
-              <div className="pointer-events-auto inline-flex items-center gap-2 rounded-full border border-accent/35 bg-card/95 px-3.5 py-1.5 text-xs font-medium text-foreground shadow-[0_10px_28px_-8px_rgba(0,0,0,0.22)] backdrop-blur-md">
-                <Crosshair size={13} className="text-accent" />
-                <span>{t('workbench.canvas.selectModeBanner')}</span>
-                <button
-                  type="button"
-                  onClick={() => setSelectMode(false)}
-                  className="ml-1 rounded-full p-0.5 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-                  aria-label={t('workbench.importModal.cancel')}
-                >
-                  <X size={12} />
-                </button>
-              </div>
-            </div>
-          )}
-
-          <WorkbenchSandboxFrame
-            appId={activeAppId}
-            bundle={activeBundle}
-            resolvedTheme={resolvedTheme}
-            selectMode={selectMode}
-            canvasSelection={canvasSelection}
-            aiActivity={aiActivity}
-            onElementSelected={handleElementSelected}
-            onSelectModeChange={setSelectMode}
-            onSelectionCleared={() => setCanvasSelection(null)}
-            onRuntimeError={(err) => setRuntimeError({ ...err, timestamp: new Date().toISOString() })}
-            onRequestAutoFix={handleRequestAutoFix}
-            onRequestRollback={(targetAppId) => void openHistoryDrawer(targetAppId)}
-          />
-
-          <WorkbenchAssistantPanel
-            appId={activeAppId}
-            appName={activeApp?.name}
-            open={builderOpen}
-            onOpenChange={setBuilderOpen}
-            selectMode={selectMode}
-            onToggleSelectMode={() => setSelectMode((prev) => !prev)}
-            canvasSelection={canvasSelection}
-            onClearSelection={() => setCanvasSelection(null)}
-            onSubmitWithSelection={handleSubmitWithSelection}
-            onAgentActivity={handleAgentActivity}
-            pendingPrompt={pendingPrompt}
-            onPendingPromptConsumed={() => setPendingPrompt(null)}
-            onRunFinished={handleAssistantRunFinished}
-          />
-        </div>
-      )}
+            <WorkbenchAssistantPanel
+              appId={effectiveAppId}
+              appName={activeApp?.name}
+              open={builderOpen}
+              onOpenChange={setBuilderOpen}
+              selectMode={selectMode}
+              onToggleSelectMode={showGeneratingCanvas ? undefined : () => setSelectMode((prev) => !prev)}
+              canvasSelection={canvasSelection}
+              onClearSelection={() => setCanvasSelection(null)}
+              onSubmitWithSelection={handleSubmitWithSelection}
+              onAgentActivity={handleAgentActivity}
+              aiActivity={aiActivity}
+              pendingPrompt={pendingPrompt}
+              onPendingPromptConsumed={() => setPendingPrompt(null)}
+              onRunFinished={handleAssistantRunFinished}
+              scaffolding={scaffolding}
+            />
+          </div>
+        )}
 
       <WorkbenchCloudModal
         open={cloudOpen}
@@ -702,7 +818,7 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
           <div className="max-h-[85vh] w-full max-w-lg overflow-y-auto rounded-2xl border border-border bg-card p-5 shadow-xl">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
-                <ShieldCheck size={16} className="text-accent" />
+                <ShieldCheck size={16} className="text-primary" />
                 <h3 className="m-0 text-sm font-semibold text-foreground">{t('workbench.importModal.title')}</h3>
               </div>
               <button
@@ -788,21 +904,16 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
             </div>
 
             <div className="mt-5 flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setImportDraft(null)}
-                className="rounded-lg border border-border px-3 py-1.5 text-xs text-foreground hover:bg-muted"
-              >
+              <Button variant="outline" size="sm" onClick={() => setImportDraft(null)}>
                 {t('workbench.importModal.cancel')}
-              </button>
-              <button
-                type="button"
+              </Button>
+              <Button
+                size="sm"
                 disabled={!importDraft.inspection.ok || importing}
                 onClick={() => void handleConfirmImport()}
-                className="rounded-lg bg-accent px-3 py-1.5 text-xs font-medium text-accent-foreground hover:opacity-90 disabled:opacity-50"
               >
                 {importing ? t('workbench.importModal.importing') : t('workbench.importModal.confirm')}
-              </button>
+              </Button>
             </div>
           </div>
         </div>
@@ -894,5 +1005,6 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
         </div>
       )}
     </div>
+    </LayoutGroup>
   );
 }

@@ -23,7 +23,7 @@ describe('Settings version row', () => {
 
   it('keeps only the update action, without a duplicate release notes entry', () => {
     const html = render()
-    expect(html.match(/seed-action-button/g)).toHaveLength(1)
+    expect(html.match(/data-slot="button"/g)).toHaveLength(1)
     expect(html).toContain('检查更新')
     expect(html).not.toContain('更新内容')
   })
@@ -38,7 +38,7 @@ describe('Settings version row', () => {
     ['error', '下载新版本'],
   ])('preserves the normal update action when %s', (status, label) => {
     const html = render(status)
-    expect(html.match(/seed-action-button/g)).toHaveLength(1)
+    expect(html.match(/data-slot="button"/g)).toHaveLength(1)
     expect(html).toContain(label)
     expect(html).not.toContain('更新内容')
   })

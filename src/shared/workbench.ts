@@ -11,12 +11,15 @@ import type {
 } from '@motus-ai/workbench-sdk/contracts' with { 'resolution-mode': 'import' };
 import type { DiagnosticTraceContext } from './diagnostic-trace';
 
+export type WorkbenchBundleSource = 'published' | 'staging';
+
 export type WorkbenchPublishedBundle = {
   appId: string;
   bundleHash: string;
   bundleJs: string;
   appCss: string;
   updatedAt: string;
+  source?: WorkbenchBundleSource;
 };
 
 export type WorkbenchRuntimeErrorReport = {
@@ -80,7 +83,7 @@ export type WorkbenchRuntimeOperation =
       userIntent?: string;
       allowDestructiveSchema?: boolean;
     }
-  | { type: 'app.bundle'; appId: string }
+  | { type: 'app.bundle'; appId: string; source?: WorkbenchBundleSource }
   | { type: 'app.runtime_error'; appId: string; message: string; stack?: string }
   | { type: 'git.log'; appId?: string; limit?: number }
   | { type: 'git.diff'; appId: string; oid?: string }
@@ -174,6 +177,10 @@ export type WorkbenchRuntimeEvent =
     }
   | {
       type: 'bundle.published';
+      bundle: WorkbenchPublishedBundle;
+    }
+  | {
+      type: 'bundle.staging_preview';
       bundle: WorkbenchPublishedBundle;
     }
   | {

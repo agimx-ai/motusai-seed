@@ -42,6 +42,8 @@ export default defineConfig(({ command }) => ({
   resolve: {
     alias: [
       { find: '@motus-ai/seed-sdk/styles.css', replacement: resolve(projectRoot, 'packages/seed-sdk/dist/styles.css') },
+      { find: '@motus-ai/seed-sdk/primitives', replacement: resolve(projectRoot, 'packages/seed-sdk/src/react/primitives/index.ts') },
+      { find: '@motus-ai/seed-sdk/patterns', replacement: resolve(projectRoot, 'packages/seed-sdk/src/react/patterns/index.ts') },
       { find: '@motus-ai/seed-sdk/react', replacement: resolve(projectRoot, 'packages/seed-sdk/src/react/index.ts') },
       { find: /^@motus-ai\/seed-sdk$/, replacement: resolve(projectRoot, 'packages/seed-sdk/src/browser.ts') },
       { find: '@renderer', replacement: resolve(projectRoot, 'src/renderer') },

@@ -1,9 +1,26 @@
 import { ArrowUp, ChevronDown, LayoutGrid, Loader2, Plus, Sparkles, Upload } from 'lucide-react';
+import { motion } from 'motion/react';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
+import {
+  Button,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+  useReducedMotion,
+} from '@motus-ai/seed-sdk/react';
 import { WORKBENCH_TEMPLATE_IDS, type WorkbenchTemplateId } from '@motus-ai/workbench-sdk/contracts';
 import type { BuiltinAgentModelSummary } from '../../../shared/agent-runtime';
 import { AppLogo } from '../../components/AppBrand';
+
+export const WORKBENCH_COMPOSER_SPRING = {
+  type: 'spring' as const,
+  stiffness: 320,
+  damping: 32,
+  mass: 0.85,
+};
 
 type WorkbenchNewHeroProps = {
   busy: boolean;
@@ -13,6 +30,7 @@ type WorkbenchNewHeroProps = {
 
 export function WorkbenchNewHero({ busy, onSubmitPrompt, onImportSeedApp }: WorkbenchNewHeroProps) {
   const { t } = useTranslation();
+  const reducedMotion = useReducedMotion();
   const [prompt, setPrompt] = useState('');
   const [template, setTemplate] = useState<WorkbenchTemplateId>('blank');
   const [models, setModels] = useState<BuiltinAgentModelSummary[]>([]);
@@ -81,22 +99,32 @@ export function WorkbenchNewHero({ busy, onSubmitPrompt, onImportSeedApp }: Work
   return (
     <div className="flex h-full min-h-0 flex-1 flex-col items-center justify-center px-6 pb-12">
       {/* Brand Title Row */}
-      <div className="mb-7 flex items-center gap-2.5">
-        <div className="grid h-8 w-8 place-items-center text-foreground [&_svg]:h-7 [&_svg]:w-7">
-          <AppLogo />
+      <motion.div
+        initial={reducedMotion ? false : { opacity: 0, y: 8 }}
+        animate={{ opacity: 1, y: 0 }}
+        exit={reducedMotion ? undefined : { opacity: 0, y: -12 }}
+        transition={{ duration: reducedMotion ? 0 : 0.22 }}
+        className="mb-7 flex items-center gap-2.5"
+      >
+        <div className="flex h-8 w-7 shrink-0 items-center justify-center overflow-visible text-foreground">
+          <div className="origin-center scale-[0.52]">
+            <AppLogo />
+          </div>
         </div>
         <h2 className="m-0 text-[24px] font-semibold tracking-tight text-foreground">
           {t('workbench.hero.title')}
         </h2>
-        <span className="rounded-full bg-accent/12 px-2 py-0.5 text-[11px] font-medium text-accent">
+        <span className="rounded-full border border-border bg-secondary px-2 py-0.5 text-[11px] font-medium text-secondary-foreground">
           {t('workbench.hero.badge')}
         </span>
-      </div>
+      </motion.div>
 
-      {/* Centered Composer Card */}
-      <form
+      {/* Centered Composer Card (morphs smoothly to bottom floating pill via shared layoutId) */}
+      <motion.form
+        layoutId={reducedMotion ? undefined : 'workbench-composer-shell'}
+        transition={WORKBENCH_COMPOSER_SPRING}
         onSubmit={handleFormSubmit}
-        className="w-full max-w-[680px] rounded-[22px] border border-border bg-card shadow-[0_6px_28px_-12px_rgba(0,0,0,0.12)] transition-colors focus-within:border-accent/60"
+        className="w-full max-w-[680px] rounded-[22px] border border-border bg-card shadow-[0_6px_28px_-12px_rgba(0,0,0,0.12)] transition-colors focus-within:border-ring"
       >
         <textarea
           ref={textareaRef}
@@ -154,7 +182,7 @@ export function WorkbenchNewHero({ busy, onSubmitPrompt, onImportSeedApp }: Work
                     }}
                     className={`flex w-full flex-col items-start rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors ${
                       template === tpl
-                        ? 'bg-accent/10 font-medium text-foreground'
+                        ? 'bg-accent font-medium text-accent-foreground'
                         : 'text-muted-foreground hover:bg-muted hover:text-foreground'
                     }`}
                   >
@@ -183,48 +211,62 @@ export function WorkbenchNewHero({ busy, onSubmitPrompt, onImportSeedApp }: Work
           {/* Right Controls: Model Picker + Circular Send Button */}
           <div className="flex items-center gap-2">
             {models.length > 0 && (
-              <select
-                value={selectedModel}
-                onChange={(e) => setSelectedModel(e.target.value)}
+              <Select
+                value={selectedModel || '__default__'}
+                onValueChange={(val) => setSelectedModel(val === '__default__' ? '' : val)}
                 disabled={busy}
-                aria-label={t('workbench.builder.defaultModel')}
-                className="h-8 max-w-[180px] truncate rounded-full bg-transparent px-2.5 text-xs text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground focus:outline-none"
               >
-                <option value="">{t('workbench.builder.defaultModel')}</option>
-                {models.map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.name || m.id}
-                  </option>
-                ))}
-              </select>
+                <SelectTrigger
+                  size="sm"
+                  aria-label={t('workbench.builder.defaultModel')}
+                  className="h-8 w-auto max-w-[190px] rounded-full border-transparent bg-transparent px-2.5 text-xs text-muted-foreground shadow-none hover:bg-muted/60 hover:text-foreground"
+                >
+                  <SelectValue placeholder={t('workbench.builder.defaultModel')} />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="__default__">{t('workbench.builder.defaultModel')}</SelectItem>
+                  {models.map((m) => (
+                    <SelectItem key={m.id} value={m.id}>
+                      {m.name || m.id}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
             )}
-            <button
+            <Button
               type="submit"
+              size="icon"
               disabled={busy || !prompt.trim()}
               aria-label={t('workbench.builder.send')}
-              className="grid h-8 w-8 place-items-center rounded-full bg-accent text-accent-foreground transition-opacity hover:opacity-90 disabled:opacity-35"
+              className="rounded-full"
             >
               {busy ? <Loader2 size={15} className="animate-spin" /> : <ArrowUp size={16} strokeWidth={2.2} />}
-            </button>
+            </Button>
           </div>
         </div>
-      </form>
+      </motion.form>
 
       {/* Quick Start Prompt Pills */}
-      <div className="mt-4 flex max-w-[680px] flex-wrap items-center justify-center gap-2">
+      <motion.div
+        initial={reducedMotion ? false : { opacity: 0, y: 6 }}
+        animate={{ opacity: 1, y: 0 }}
+        exit={reducedMotion ? undefined : { opacity: 0, y: 8 }}
+        transition={{ duration: reducedMotion ? 0 : 0.2 }}
+        className="mt-4 flex max-w-[680px] flex-wrap items-center justify-center gap-2"
+      >
         {quickExamples.map((item) => (
           <button
             key={item.label}
             type="button"
             disabled={busy}
             onClick={() => submitText(item.prompt, item.template)}
-            className="inline-flex items-center gap-1.5 rounded-full border border-border/80 bg-card/80 px-3 py-1.5 text-xs text-muted-foreground transition-colors hover:border-accent/50 hover:bg-muted/50 hover:text-foreground disabled:opacity-50"
+            className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-border/80 bg-card/80 px-3 py-1.5 text-xs text-muted-foreground transition-colors hover:border-foreground/30 hover:bg-muted/50 hover:text-foreground disabled:opacity-50"
           >
-            <Sparkles size={12} className="text-accent" />
+            <Sparkles size={12} className="text-foreground/70" />
             <span>{item.label}</span>
           </button>
         ))}
-      </div>
+      </motion.div>
     </div>
   );
 }

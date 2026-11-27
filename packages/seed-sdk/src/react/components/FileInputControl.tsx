@@ -1,8 +1,7 @@
 import { FileText, X } from 'lucide-react';
 import { useEffect, useRef, useState, type MutableRefObject } from 'react';
-import { ActionButton } from './ActionButton';
-import { IconButton } from './IconButton';
-import { Tooltip } from './Tooltip';
+import { Button } from '../primitives/button';
+import { Tooltip } from '../primitives/tooltip';
 
 type FileInputControlProps = {
   value: string | string[];
@@ -143,9 +142,9 @@ export function FileInputControl(props: FileInputControlProps) {
         <div
           className={`flex min-h-10 items-center gap-2 rounded-[var(--radius-control)] ${dragging ? 'bg-info-soft' : ''}`}
         >
-          <ActionButton disabled={disabled} onClick={() => input.current?.click()}>
+          <Button variant="outline" size="sm" disabled={disabled} onClick={() => input.current?.click()}>
             {chooseLabel}
-          </ActionButton>
+          </Button>
           <span className="min-w-0 truncate text-[12px] text-muted-foreground">{dropLabel}</span>
         </div>
       ) : (
@@ -163,23 +162,25 @@ export function FileInputControl(props: FileInputControlProps) {
                   </span>
                 </Tooltip>
               </span>
-              <IconButton
-                icon={<X size={14} />}
-                label={`${clearLabel}: ${path.split(/[\\/]/).at(-1) || path}`}
-                tone="danger-hover"
+              <Button
+                variant="ghost"
+                size="icon-xs"
+                aria-label={`${clearLabel}: ${path.split(/[\\/]/).at(-1) || path}`}
+                className="text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
                 disabled={disabled}
-                showTooltip={false}
                 onClick={() => {
                   setError('');
                   onChange(multiple ? paths.filter((item) => item !== path) : '');
                 }}
-              />
+              >
+                <X size={14} />
+              </Button>
             </div>
           ))}
           {!chooseRef && (
-            <ActionButton disabled={disabled} onClick={() => input.current?.click()}>
+            <Button variant="outline" size="sm" disabled={disabled} onClick={() => input.current?.click()}>
               {chooseLabel}
-            </ActionButton>
+            </Button>
           )}
         </div>
       )}

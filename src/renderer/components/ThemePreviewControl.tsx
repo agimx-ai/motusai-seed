@@ -1,6 +1,5 @@
 import { useId } from 'react';
 import { useTranslation } from 'react-i18next';
-import { SegmentedControl } from '@motus-ai/seed-sdk/react';
 import appLogoDarkUrl from '../../../resources/app/app-dark.svg?url';
 import appLogoLightUrl from '../../../resources/app/app-light.svg?url';
 import type { ResolvedTheme, ThemePreference } from '../hooks/use-theme';
@@ -43,19 +42,11 @@ export function ThemePreviewControl({
 }) {
   const { t } = useTranslation();
   const descriptionId = useId();
-  const options = [
-    { value: 'system' as const, label: t('settings.themeSystem') },
-    { value: 'light' as const, label: t('settings.themeLight') },
-    { value: 'dark' as const, label: t('settings.themeDark') },
-  ].map((option) => ({
-    ...option,
-    icon: (
-      <span className={`seed-theme-preview seed-theme-preview--${option.value}`}>
-        {option.value !== 'dark' && <ThemeWindow theme="light" />}
-        {option.value !== 'light' && <ThemeWindow theme="dark" />}
-      </span>
-    ),
-  }));
+  const options: Array<{ value: ThemePreference; label: string }> = [
+    { value: 'system', label: t('settings.themeSystem') },
+    { value: 'light', label: t('settings.themeLight') },
+    { value: 'dark', label: t('settings.themeDark') },
+  ];
 
   return (
     <div>
@@ -64,14 +55,41 @@ export function ThemePreviewControl({
           theme: resolvedTheme === 'dark' ? t('settings.themeDark') : t('settings.themeLight'),
         })}
       </span>
-      <SegmentedControl
-        className="seed-theme-previews"
-        label={t('settings.theme')}
+      <div
+        role="radiogroup"
+        aria-label={t('settings.theme')}
         aria-describedby={descriptionId}
-        value={value}
-        options={options}
-        onValueChange={onValueChange}
-      />
+        className="seed-theme-previews"
+      >
+        {options.map((option, index) => {
+          const checked = value === option.value;
+          return (
+            <button
+              key={option.value}
+              type="button"
+              role="radio"
+              aria-checked={checked}
+              tabIndex={checked ? 0 : -1}
+              onClick={() => onValueChange(option.value)}
+              onKeyDown={(event) => {
+                if (event.key === 'ArrowRight' || event.key === 'ArrowDown') {
+                  event.preventDefault();
+                  onValueChange(options[(index + 1) % options.length]!.value);
+                } else if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') {
+                  event.preventDefault();
+                  onValueChange(options[(index - 1 + options.length) % options.length]!.value);
+                }
+              }}
+            >
+              <span className={`seed-theme-preview seed-theme-preview--${option.value}`}>
+                {option.value !== 'dark' && <ThemeWindow theme="light" />}
+                {option.value !== 'light' && <ThemeWindow theme="dark" />}
+              </span>
+              <span>{option.label}</span>
+            </button>
+          );
+        })}
+      </div>
     </div>
   );
 }

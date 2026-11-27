@@ -61,18 +61,22 @@ import {
   Badge,
   Button,
   Card,
+  CardContent,
   DataTable,
-  Drawer,
+  Dialog,
   FilterBar,
   FormField,
   Input,
   MetricCard,
   PageHeader,
+  SearchInput,
   Section,
   SimpleBarChart,
   StatGrid,
+  StatusBadge,
   Textarea,
   WorkbenchPage,
+  type ColumnDef,
 } from '@workbench/ui';
 
 type NoteRow = {
@@ -83,20 +87,22 @@ type NoteRow = {
   updated_at: string;
 };
 
+type DisplayRow = Record<string, unknown>;
+
 export default function App() {
   const [keyword, setKeyword] = useState('');
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [draftNote, setDraftNote] = useState('');
   ${
     primaryDataset
-      ? `const dataset = useDatasetQuery<Record<string, unknown>>(${JSON.stringify(primaryDataset)}, { page: 1, page_size: 50 });`
-      : `const dataset = { rows: [] as Array<Record<string, unknown>>, total: 0, loading: false, error: null as string | null, refetch: async () => undefined };`
+      ? `const dataset = useDatasetQuery<DisplayRow>(${JSON.stringify(primaryDataset)}, { page: 1, page_size: 50 });`
+      : `const dataset = { rows: [] as DisplayRow[], total: 0, loading: false, error: null as string | null, refetch: async () => undefined };`
   }
   const notes = useTableQuery<NoteRow>('notes', { orderBy: 'updated_at', desc: true, limit: 100 });
   const noteMutation = useTableMutation<NoteRow>('notes');
 
   const rows = useMemo(() => {
-    const source = dataset.rows.length
+    const source: DisplayRow[] = dataset.rows.length
       ? dataset.rows
       : notes.rows.map((item) => ({
           id: item.external_key || item.id,
@@ -110,6 +116,26 @@ export default function App() {
   }, [dataset.rows, notes.rows, keyword]);
 
   const openCount = notes.rows.filter((item) => item.status === 'open').length;
+
+  const columns: ColumnDef<DisplayRow>[] = [
+    { accessorKey: 'id', header: '编号' },
+    {
+      id: 'title',
+      header: '内容',
+      cell: ({ row }) => String(row.original.title ?? row.original.name ?? row.original.note ?? '—'),
+    },
+    {
+      id: 'status',
+      header: '状态',
+      cell: ({ row }) => (
+        <StatusBadge
+          status={row.original.status === 'open' ? 'warning' : 'ok'}
+          label={String(row.original.status ?? '正常')}
+        />
+      ),
+    },
+    { accessorKey: 'updated_at', header: '更新时间' },
+  ];
 
   const saveNote = async () => {
     const text = draftNote.trim();
@@ -132,13 +158,13 @@ export default function App() {
       <PageHeader
         title={${JSON.stringify(meta.name)}}
         description={${JSON.stringify(meta.description || '实时业务指标与个人跟进看板')}}
-        badge={<Badge tone="accent">${primaryDataset ? `数据集: ${primaryDataset}` : '本地模式'}</Badge>}
+        badge={<Badge variant="outline">${primaryDataset ? `数据集: ${primaryDataset}` : '本地模式'}</Badge>}
         actions={
           <>
-            <Button onClick={() => void Promise.all([dataset.refetch(), notes.refetch()])}>
+            <Button variant="outline" size="sm" onClick={() => void Promise.all([dataset.refetch(), notes.refetch()])}>
               <RefreshCw size={14} /> 刷新
             </Button>
-            <Button variant="primary" onClick={() => setSelectedKey('new')}>
+            <Button size="sm" onClick={() => setSelectedKey('new')}>
               <Plus size={14} /> 添加备注
             </Button>
           </>
@@ -146,70 +172,82 @@ export default function App() {
       />
 
       <FilterBar>
-        <div className="min-w-[220px] flex-1">
-          <Input
-            placeholder="按关键词筛选记录..."
-            value={keyword}
-            onChange={(event) => setKeyword(event.target.value)}
-          />
-        </div>
-        <Badge>{rows.length} 条记录</Badge>
+        <SearchInput
+          value={keyword}
+          onChange={setKeyword}
+          placeholder="按关键词筛选记录..."
+          className="min-w-[220px] flex-1"
+        />
+        <Badge variant="outline" className="rounded-full text-muted-foreground">
+          {rows.length} 条记录
+        </Badge>
       </FilterBar>
 
       <StatGrid columns={3}>
-        <MetricCard label="当前展示记录" value={rows.length} hint="随筛选条件实时更新" />
-        <MetricCard label="个人待跟进" value={openCount} tone={openCount > 0 ? 'warning' : 'positive'} />
+        <MetricCard label="当前展示记录" value={rows.length} footerSubtitle="随筛选条件实时更新" />
+        <MetricCard
+          label="个人待跟进"
+          value={openCount}
+          badge={<StatusBadge status={openCount > 0 ? 'warning' : 'ok'} label={openCount > 0 ? '待处理' : '已清零'} />}
+        />
         <MetricCard label="历史备注总数" value={notes.rows.length} />
       </StatGrid>
 
       <Section title="状态分布">
         <Card>
-          <SimpleBarChart
-            data={[
-              { label: '当前记录', value: rows.length, tone: 'accent' },
-              { label: '待跟进备注', value: openCount, tone: 'warning' },
-              { label: '已归档备注', value: Math.max(0, notes.rows.length - openCount), tone: 'success' },
-            ]}
-          />
+          <CardContent>
+            <SimpleBarChart
+              data={[
+                { label: '当前记录', value: rows.length, tone: 'primary' },
+                { label: '待跟进备注', value: openCount, tone: 'warning' },
+                { label: '已归档备注', value: Math.max(0, notes.rows.length - openCount), tone: 'success' },
+              ]}
+            />
+          </CardContent>
         </Card>
       </Section>
 
-      <Section title="明细数据" description="点击任意行打开右侧抽屉，添加仅属于自己的本地跟进备注">
+      <Section title="明细数据" description="点击任意行记录仅属于自己的本地跟进备注">
         <DataTable
-          rows={rows}
+          sortable
+          data={rows}
+          columns={columns}
           onRowClick={(row) => setSelectedKey(String(row.id ?? row.external_key ?? 'record'))}
-          columns={[
-            { key: 'id', header: '编号' },
-            { key: 'title', header: '内容', render: (row) => String(row.title ?? row.name ?? row.note ?? '—') },
-            {
-              key: 'status',
-              header: '状态',
-              render: (row) => <Badge tone={row.status === 'open' ? 'warning' : 'neutral'}>{String(row.status ?? '正常')}</Badge>,
-            },
-            { key: 'updated_at', header: '更新时间' },
-          ]}
         />
       </Section>
 
-      <Drawer open={selectedKey !== null} title="个人跟进备注" onClose={() => setSelectedKey(null)}>
-        <FormField label="关联标识">
-          <Input value={selectedKey ?? ''} onChange={(event) => setSelectedKey(event.target.value)} />
-        </FormField>
-        <FormField label="备注内容" hint="仅保存在本机 data.sqlite，不会覆盖工厂主数据">
-          <Textarea
-            rows={4}
-            placeholder="记录异常原因、处理进展或下次复核要点..."
-            value={draftNote}
-            onChange={(event) => setDraftNote(event.target.value)}
-          />
-        </FormField>
-        <div className="flex justify-end gap-2">
-          <Button onClick={() => setSelectedKey(null)}>取消</Button>
-          <Button variant="primary" disabled={noteMutation.busy || !draftNote.trim()} onClick={() => void saveNote()}>
-            保存备注
-          </Button>
+      <Dialog
+        open={selectedKey !== null}
+        title="个人跟进备注"
+        description="仅保存在本机 data.sqlite，不会覆盖工厂主数据"
+        onOpenChange={(open) => {
+          if (!open) setSelectedKey(null);
+        }}
+        footer={
+          <>
+            <Button variant="outline" size="sm" onClick={() => setSelectedKey(null)}>
+              取消
+            </Button>
+            <Button size="sm" disabled={noteMutation.busy || !draftNote.trim()} onClick={() => void saveNote()}>
+              保存备注
+            </Button>
+          </>
+        }
+      >
+        <div className="space-y-3">
+          <FormField label="关联标识">
+            <Input value={selectedKey ?? ''} onChange={(event) => setSelectedKey(event.target.value)} />
+          </FormField>
+          <FormField label="备注内容">
+            <Textarea
+              rows={4}
+              placeholder="记录异常原因、处理进展或下次复核要点..."
+              value={draftNote}
+              onChange={(event) => setDraftNote(event.target.value)}
+            />
+          </FormField>
         </div>
-      </Drawer>
+      </Dialog>
     </WorkbenchPage>
   );
 }
@@ -248,9 +286,16 @@ import {
   FormField,
   Input,
   PageHeader,
+  SearchInput,
   Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+  StatusBadge,
   Textarea,
   WorkbenchPage,
+  type ColumnDef,
 } from '@workbench/ui';
 
 type RecordRow = {
@@ -304,77 +349,96 @@ export default function App() {
     toast.info('已删除记录');
   };
 
+  const columns: ColumnDef<RecordRow>[] = [
+    { accessorKey: 'title', header: '标题' },
+    { accessorKey: 'category', header: '分类' },
+    {
+      accessorKey: 'status',
+      header: '状态',
+      cell: ({ row }) => (
+        <StatusBadge
+          status={row.original.status === '已完成' ? 'ok' : row.original.status === '待确认' ? 'warning' : 'pending'}
+          label={row.original.status}
+        />
+      ),
+    },
+    { accessorKey: 'remark', header: '备注' },
+    {
+      id: 'actions',
+      header: '操作',
+      enableSorting: false,
+      meta: { headClassName: 'text-right', cellClassName: 'text-right' },
+      cell: ({ row }) => (
+        <Button variant="ghost" size="icon-sm" onClick={() => void removeRecord(row.original.id)}>
+          <Trash2 size={13} />
+        </Button>
+      ),
+    },
+  ];
+
   return (
     <WorkbenchPage>
       <PageHeader
         title={${JSON.stringify(meta.name)}}
         description={${JSON.stringify(meta.description || '本地结构化台账与快速录入')}}
         actions={
-          <Button variant="primary" onClick={() => setDialogOpen(true)}>
+          <Button size="sm" onClick={() => setDialogOpen(true)}>
             <Plus size={14} /> 新建记录
           </Button>
         }
       />
       <FilterBar>
-        <div className="min-w-[220px] flex-1">
-          <Input placeholder="搜索标题、分类或备注..." value={search} onChange={(e) => setSearch(e.target.value)} />
-        </div>
-        <Badge>{filtered.length} 条</Badge>
+        <SearchInput
+          placeholder="搜索标题、分类或备注..."
+          value={search}
+          onChange={setSearch}
+          className="min-w-[220px] flex-1"
+        />
+        <Badge variant="outline" className="rounded-full text-muted-foreground">
+          {filtered.length} 条
+        </Badge>
       </FilterBar>
-      <DataTable
-        rows={filtered}
-        columns={[
-          { key: 'title', header: '标题' },
-          { key: 'category', header: '分类' },
-          {
-            key: 'status',
-            header: '状态',
-            render: (row) => <Badge tone={row.status === '已完成' ? 'success' : 'accent'}>{row.status}</Badge>,
-          },
-          { key: 'remark', header: '备注' },
-          {
-            key: 'actions',
-            header: '操作',
-            align: 'right',
-            render: (row) => (
-              <Button variant="ghost" size="sm" onClick={() => void removeRecord(row.id)}>
-                <Trash2 size={13} />
-              </Button>
-            ),
-          },
-        ]}
-      />
+      <DataTable sortable data={filtered} columns={columns} />
       <Dialog
         open={dialogOpen}
         title="新建台账记录"
-        onClose={() => setDialogOpen(false)}
+        onOpenChange={setDialogOpen}
         footer={
           <>
-            <Button onClick={() => setDialogOpen(false)}>取消</Button>
-            <Button variant="primary" disabled={mutation.busy || !title.trim()} onClick={() => void createRecord()}>
+            <Button variant="outline" size="sm" onClick={() => setDialogOpen(false)}>
+              取消
+            </Button>
+            <Button size="sm" disabled={mutation.busy || !title.trim()} onClick={() => void createRecord()}>
               保存
             </Button>
           </>
         }
       >
-        <FormField label="标题">
-          <Input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="输入记录标题" />
-        </FormField>
-        <div className="grid grid-cols-2 gap-3">
-          <FormField label="分类">
-            <Input value={category} onChange={(e) => setCategory(e.target.value)} />
+        <div className="space-y-3">
+          <FormField label="标题">
+            <Input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="输入记录标题" />
           </FormField>
-          <FormField label="状态">
-            <Select value={status} onChange={(e) => setStatus(e.target.value)}>
-              <option value="进行中">进行中</option>
-              <option value="待确认">待确认</option>
-              <option value="已完成">已完成</option>
-            </Select>
+          <div className="grid grid-cols-2 gap-3">
+            <FormField label="分类">
+              <Input value={category} onChange={(e) => setCategory(e.target.value)} />
+            </FormField>
+            <FormField label="状态">
+              <Select value={status} onValueChange={setStatus}>
+                <SelectTrigger>
+                  <SelectValue placeholder="选择状态" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="进行中">进行中</SelectItem>
+                  <SelectItem value="待确认">待确认</SelectItem>
+                  <SelectItem value="已完成">已完成</SelectItem>
+                </SelectContent>
+              </Select>
+            </FormField>
+          </div>
+          <FormField label="备注">
+            <Textarea rows={3} value={remark} onChange={(e) => setRemark(e.target.value)} />
           </FormField>
         </div>
-        <FormField label="备注">
-          <Textarea rows={3} value={remark} onChange={(e) => setRemark(e.target.value)} />
-        </FormField>
       </Dialog>
     </WorkbenchPage>
   );
@@ -404,14 +468,16 @@ function splitWorkspaceTemplate(meta: WorkbenchAppMeta): Record<string, string> 
 import { Plus } from 'lucide-react';
 import { useTableMutation, useTableQuery, toast } from '@workbench/sdk';
 import {
-  Badge,
   Button,
-  Card,
   EmptyState,
   FormField,
   Input,
   PageHeader,
-  SplitPane,
+  SplitExplorer,
+  SplitExplorerItem,
+  SplitExplorerMain,
+  SplitExplorerSidebar,
+  StatusBadge,
   Textarea,
   WorkbenchPage,
 } from '@workbench/ui';
@@ -450,9 +516,9 @@ export default function App() {
         title={${JSON.stringify(meta.name)}}
         description={${JSON.stringify(meta.description || '双栏事项跟进与复盘工作区')}}
       />
-      <SplitPane
-        sidebar={
-          <Card className="space-y-3">
+      <SplitExplorer>
+        <SplitExplorerSidebar
+          header={
             <div className="flex gap-2">
               <Input
                 placeholder="新增事项..."
@@ -462,59 +528,61 @@ export default function App() {
                   if (e.key === 'Enter') void addItem();
                 }}
               />
-              <Button variant="primary" onClick={() => void addItem()}>
+              <Button size="icon" onClick={() => void addItem()}>
                 <Plus size={14} />
               </Button>
             </div>
-            <div className="space-y-1">
-              {query.rows.map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => {
-                    setSelectedId(item.id);
-                    setSummaryDraft(item.summary ?? '');
-                  }}
-                  className={\`flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left text-[13px] transition \${
-                    selected?.id === item.id ? 'bg-muted font-medium text-foreground' : 'text-muted-foreground hover:bg-muted/60'
-                  }\`}
-                >
-                  <span className="truncate">{item.title}</span>
-                  <Badge tone={item.status === 'done' ? 'success' : 'neutral'}>{item.status}</Badge>
-                </button>
-              ))}
-              {!query.rows.length && <p className="m-0 py-4 text-center text-[12px] text-muted-foreground">暂无事项</p>}
-            </div>
-          </Card>
-        }
-        main={
-          <Card>
-            {selected ? (
-              <div className="space-y-4">
-                <div className="flex items-center justify-between gap-2">
-                  <h2 className="m-0 text-[16px] font-semibold text-foreground">{selected.title}</h2>
-                  <Badge tone={selected.status === 'done' ? 'success' : 'accent'}>{selected.status}</Badge>
-                </div>
-                <FormField label="跟进记录">
-                  <Textarea
-                    rows={8}
-                    value={summaryDraft || selected.summary || ''}
-                    onChange={(e) => setSummaryDraft(e.target.value)}
-                    placeholder="填写背景、关键数据与后续动作..."
-                  />
-                </FormField>
-                <div className="flex justify-end gap-2">
-                  <Button variant="primary" disabled={mutation.busy} onClick={() => void saveSummary()}>
-                    保存更改
-                  </Button>
-                </div>
+          }
+        >
+          {query.rows.map((item) => (
+            <SplitExplorerItem
+              key={item.id}
+              active={selected?.id === item.id}
+              onClick={() => {
+                setSelectedId(item.id);
+                setSummaryDraft(item.summary ?? '');
+              }}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="truncate text-xs font-medium text-foreground">{item.title}</span>
+                <StatusBadge status={item.status === 'done' ? 'ok' : 'pending'} label={item.status} />
               </div>
-            ) : (
-              <EmptyState title="选择一个事项" description="从左侧列表选择或新建事项开始跟进。" />
-            )}
-          </Card>
-        }
-      />
+            </SplitExplorerItem>
+          ))}
+          {!query.rows.length && (
+            <p className="m-0 py-8 text-center text-xs text-muted-foreground">暂无事项</p>
+          )}
+        </SplitExplorerSidebar>
+        <SplitExplorerMain
+          toolbar={
+            selected ? (
+              <>
+                <div className="flex items-center gap-2">
+                  <span className="text-sm font-semibold text-foreground">{selected.title}</span>
+                  <StatusBadge status={selected.status === 'done' ? 'ok' : 'pending'} label={selected.status} />
+                </div>
+                <Button size="sm" disabled={mutation.busy} onClick={() => void saveSummary()}>
+                  保存更改
+                </Button>
+              </>
+            ) : undefined
+          }
+          bodyClassName="p-5"
+        >
+          {selected ? (
+            <FormField label="跟进记录">
+              <Textarea
+                rows={10}
+                value={summaryDraft || selected.summary || ''}
+                onChange={(e) => setSummaryDraft(e.target.value)}
+                placeholder="填写背景、关键数据与后续动作..."
+              />
+            </FormField>
+          ) : (
+            <EmptyState title="选择一个事项" description="从左侧列表选择或新建事项开始跟进。" />
+          )}
+        </SplitExplorerMain>
+      </SplitExplorer>
     </WorkbenchPage>
   );
 }
@@ -527,7 +595,7 @@ function blankTemplate(meta: WorkbenchAppMeta): Record<string, string> {
   tables: [],
 } as const;
 `;
-  const appTsx = `import { Card, PageHeader, WorkbenchPage } from '@workbench/ui';
+  const appTsx = `import { Card, CardContent, PageHeader, WorkbenchPage } from '@workbench/ui';
 
 export default function App() {
   return (
@@ -537,9 +605,11 @@ export default function App() {
         description={${JSON.stringify(meta.description || '空白个人微应用骨架')}}
       />
       <Card>
-        <p className="m-0 text-[13px] text-muted-foreground">
-          在右侧对话中描述你的业务场景与数据需求，内置 Agent 将在此微应用上增量构建界面与交互。
-        </p>
+        <CardContent>
+          <p className="m-0 text-xs text-muted-foreground">
+            在右侧对话中描述你的业务场景与数据需求，内置 Agent 将在此微应用上增量构建界面与交互。
+          </p>
+        </CardContent>
       </Card>
     </WorkbenchPage>
   );

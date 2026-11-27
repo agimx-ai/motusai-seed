@@ -1,9 +1,18 @@
 import { ArrowLeft, ArrowRight } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import { IconButton } from '@motus-ai/seed-sdk/react';
+import { Button, Tooltip } from '@motus-ai/seed-sdk/react';
 import { SidebarToggleButton } from './SidebarToggleButton';
 
-export function WindowNavigation({ canGoBack, canGoForward, onBack, onForward, showSidebarToggle, collapsed, onToggle, className }: {
+export function WindowNavigation({
+  canGoBack,
+  canGoForward,
+  onBack,
+  onForward,
+  showSidebarToggle,
+  collapsed,
+  onToggle,
+  className,
+}: {
   canGoBack: boolean;
   canGoForward: boolean;
   onBack: () => void;
@@ -14,13 +23,32 @@ export function WindowNavigation({ canGoBack, canGoForward, onBack, onForward, s
   className: string;
 }) {
   const { t } = useTranslation();
-  const buttonClass = 'rounded-[8px] enabled:hover:bg-muted';
   return (
     <div className={`flex items-center gap-1 [-webkit-app-region:no-drag] ${className}`}>
-      <IconButton icon={<ArrowLeft size={16} strokeWidth={1.7} />} label={t('nav.goBack')}
-        disabled={!canGoBack} onClick={onBack} className={buttonClass} />
-      <IconButton icon={<ArrowRight size={16} strokeWidth={1.7} />} label={t('nav.goForward')}
-        disabled={!canGoForward} onClick={onForward} className={buttonClass} />
+      <Tooltip content={t('nav.goBack')}>
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          aria-label={t('nav.goBack')}
+          disabled={!canGoBack}
+          onClick={onBack}
+          className="text-muted-foreground hover:text-foreground"
+        >
+          <ArrowLeft size={16} strokeWidth={1.7} />
+        </Button>
+      </Tooltip>
+      <Tooltip content={t('nav.goForward')}>
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          aria-label={t('nav.goForward')}
+          disabled={!canGoForward}
+          onClick={onForward}
+          className="text-muted-foreground hover:text-foreground"
+        >
+          <ArrowRight size={16} strokeWidth={1.7} />
+        </Button>
+      </Tooltip>
       {showSidebarToggle && <SidebarToggleButton collapsed={collapsed} onToggle={onToggle} />}
     </div>
   );

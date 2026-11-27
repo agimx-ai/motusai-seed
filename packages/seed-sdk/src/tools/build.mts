@@ -25,6 +25,8 @@ export type BuildPluginOptions = {
 const sdkPackages = [
   '@motus-ai/seed-sdk',
   '@motus-ai/seed-sdk/react',
+  '@motus-ai/seed-sdk/primitives',
+  '@motus-ai/seed-sdk/patterns',
   'react',
   'react/jsx-runtime',
   'react/jsx-dev-runtime',

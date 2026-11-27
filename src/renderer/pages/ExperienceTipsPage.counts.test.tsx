@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { SeedEvent } from '../../shared/contracts';
 import type { ExperienceTipRead, ExperienceTipSummary } from '../../shared/experience-tips';
@@ -112,12 +113,12 @@ it('shows unread activity, clears each tab independently, and keeps checkpoints 
   expect(showPluginUpdates).toHaveBeenCalledOnce();
   expect(showExperienceTips).toHaveBeenCalledOnce();
   rerender(<Fixture userId="author" showPage />);
-  expect(screen.getByRole('radio', { name: 'Browse tips 2' }).querySelector('.bg-info.text-white')?.textContent).toBe('2');
-  expect(screen.getByRole('radio', { name: 'My submissions 1' }).querySelector('.bg-info.text-white')?.textContent).toBe('1');
+  expect(screen.getByRole('tab', { name: 'Browse tips 2' }).querySelector('.bg-info.text-white')?.textContent).toBe('2');
+  expect(screen.getByRole('tab', { name: 'My submissions 1' }).querySelector('.bg-info.text-white')?.textContent).toBe('1');
   expect(await screen.findByRole('button', { name: '1 notification' })).toBeTruthy();
-  expect(screen.getByRole('radio', { name: 'Browse tips' })).toBeTruthy();
-  fireEvent.click(screen.getByRole('radio', { name: 'My submissions 1' }));
-  expect(await screen.findByRole('radio', { name: 'My submissions' })).toBeTruthy();
+  expect(screen.getByRole('tab', { name: 'Browse tips' })).toBeTruthy();
+  await userEvent.setup().click(screen.getByRole('tab', { name: 'My submissions 1' }));
+  expect(await screen.findByRole('tab', { name: 'My submissions' })).toBeTruthy();
   expect(screen.getByRole('button', { name: 'Notifications' })).toBeTruthy();
   for (const [title, date, label] of [
     ['Stopped tip', unlistedAt, 'Stopped displaying'],

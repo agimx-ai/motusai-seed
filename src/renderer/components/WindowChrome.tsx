@@ -23,7 +23,7 @@ export function WindowChrome() {
   return (
     <div className={`seed-window-chrome${maximized ? ' is-maximized' : ''}`} aria-label={t('window.titleBar')}>
       <div className="seed-window-controls">
-        <Tooltip content={t('window.minimize')} placement="bottom">
+        <Tooltip content={t('window.minimize')} side="bottom">
           <button
             className="seed-window-control seed-window-control--minimize"
             type="button"
@@ -33,7 +33,7 @@ export function WindowChrome() {
             <span aria-hidden="true" />
           </button>
         </Tooltip>
-        <Tooltip content={t(maximized ? 'window.restore' : 'window.maximize')} placement="bottom">
+        <Tooltip content={t(maximized ? 'window.restore' : 'window.maximize')} side="bottom">
           <button
             className="seed-window-control seed-window-control--maximize"
             type="button"
@@ -43,7 +43,7 @@ export function WindowChrome() {
             <span className={maximized ? 'is-restore' : ''} aria-hidden="true" />
           </button>
         </Tooltip>
-        <Tooltip content={t('window.close')} placement="bottom">
+        <Tooltip content={t('window.close')} side="bottom">
           <button
             className="seed-window-control seed-window-control--close"
             type="button"

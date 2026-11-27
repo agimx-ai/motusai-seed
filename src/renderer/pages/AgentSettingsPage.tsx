@@ -1,12 +1,18 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Plus, RefreshCw, Trash2 } from 'lucide-react';
+import { Loader2, Plus, RefreshCw, Trash2 } from 'lucide-react';
 import { toast } from '@motus-ai/seed-sdk';
 import {
-  ActionButton,
-  SegmentedControl,
-  SelectControl,
-  type SelectControlOption,
+  Button,
+  Input,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+  Tabs,
+  TabsList,
+  TabsTrigger,
 } from '@motus-ai/seed-sdk/react';
 import type {
   BuiltinAgentCustomProviderId,
@@ -16,7 +22,7 @@ import type {
 import { SettingsRow } from '../components/SettingsControls';
 import { userFacingErrorMessage } from '../lib/errors';
 
-const CUSTOM_PROVIDER_OPTIONS: Array<SelectControlOption<BuiltinAgentCustomProviderId>> = [
+const CUSTOM_PROVIDER_OPTIONS: Array<{ value: BuiltinAgentCustomProviderId; label: string }> = [
   { value: 'openai', label: 'OpenAI' },
   { value: 'anthropic', label: 'Anthropic' },
   { value: 'google', label: 'Google Gemini' },
@@ -204,15 +210,16 @@ export function AgentSettingsPage() {
       <section className="mx-auto w-full max-w-[730px] pt-7">
         <div className="flex items-center justify-between gap-4 rounded-[16px] border border-border bg-card p-5">
           <div className="text-[13px] text-destructive">{error}</div>
-          <ActionButton icon={<RefreshCw size={14} />} onClick={() => void load()}>
+          <Button variant="outline" size="sm" onClick={() => void load()}>
+            <RefreshCw size={14} />
             {t('agentSettings.retry')}
-          </ActionButton>
+          </Button>
         </div>
       </section>
     );
   }
 
-  const modelOptions: Array<SelectControlOption<string>> = (snapshot?.models ?? []).map((item) => ({
+  const modelOptions = (snapshot?.models ?? []).map((item) => ({
     value: item.id,
     label: `${item.name} (${item.provider})`,
   }));
@@ -222,13 +229,15 @@ export function AgentSettingsPage() {
       <section className="mb-10">
         <div className="mb-4 flex items-center justify-between">
           <h2 className="text-[14px] font-medium">{t('agentSettings.modelsTitle')}</h2>
-          <ActionButton
-            icon={<Plus size={14} />}
+          <Button
+            variant="outline"
+            size="sm"
             onClick={() => setAddingCustom((open) => !open)}
             disabled={Boolean(busyAction)}
           >
+            <Plus size={14} />
             {t('agentSettings.addCustomModel')}
-          </ActionButton>
+          </Button>
         </div>
         <div className="rounded-[16px] border border-border bg-card px-4">
           <SettingsRow
@@ -236,13 +245,22 @@ export function AgentSettingsPage() {
             description={t('agentSettings.defaultModelDesc')}
             action={
               modelOptions.length ? (
-                <SelectControl
-                  label={t('agentSettings.defaultModel')}
+                <Select
                   value={snapshot?.default_model_profile_id || modelOptions[0]!.value}
-                  options={modelOptions}
                   disabled={busyAction === 'default-model'}
                   onValueChange={(value) => void handleSelectDefault(value)}
-                />
+                >
+                  <SelectTrigger className="h-8 w-[220px] text-[13px]" aria-label={t('agentSettings.defaultModel')}>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {modelOptions.map((option) => (
+                      <SelectItem key={option.value} value={option.value}>
+                        {option.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
               ) : (
                 <span className="text-[12px] text-muted-foreground">{t('agentSettings.noModels')}</span>
               )
@@ -251,45 +269,55 @@ export function AgentSettingsPage() {
           {addingCustom && (
             <div className="grid gap-3 border-b border-border py-4">
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <SelectControl
-                  label={t('agentSettings.provider')}
+                <Select
                   value={draftProvider}
-                  options={CUSTOM_PROVIDER_OPTIONS}
-                  onValueChange={setDraftProvider}
-                />
-                <input
-                  className="h-9 rounded-[8px] border border-border bg-background px-3 text-[13px] text-foreground outline-none focus:border-primary"
+                  onValueChange={(value) => setDraftProvider(value as BuiltinAgentCustomProviderId)}
+                >
+                  <SelectTrigger className="h-9 text-[13px]" aria-label={t('agentSettings.provider')}>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {CUSTOM_PROVIDER_OPTIONS.map((option) => (
+                      <SelectItem key={option.value} value={option.value}>
+                        {option.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <Input
+                  className="h-9 text-[13px]"
                   placeholder={t('agentSettings.modelPlaceholder')}
                   value={draftModel}
                   onChange={(event) => setDraftModel(event.target.value)}
                 />
               </div>
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <input
+                <Input
                   type="password"
-                  className="h-9 rounded-[8px] border border-border bg-background px-3 text-[13px] text-foreground outline-none focus:border-primary"
+                  className="h-9 text-[13px]"
                   placeholder={t('agentSettings.apiKeyPlaceholder')}
                   value={draftApiKey}
                   onChange={(event) => setDraftApiKey(event.target.value)}
                 />
-                <input
-                  className="h-9 rounded-[8px] border border-border bg-background px-3 text-[13px] text-foreground outline-none focus:border-primary"
+                <Input
+                  className="h-9 text-[13px]"
                   placeholder={t('agentSettings.baseUrlPlaceholder')}
                   value={draftBaseUrl}
                   onChange={(event) => setDraftBaseUrl(event.target.value)}
                 />
               </div>
               <div className="flex justify-end gap-2">
-                <ActionButton tone="ghost" onClick={() => setAddingCustom(false)}>
+                <Button variant="ghost" size="sm" onClick={() => setAddingCustom(false)}>
                   {t('common.cancel')}
-                </ActionButton>
-                <ActionButton
-                  tone="primary"
-                  busy={busyAction === 'save-custom'}
+                </Button>
+                <Button
+                  size="sm"
+                  disabled={busyAction === 'save-custom'}
                   onClick={() => void handleAddCustomModel()}
                 >
+                  {busyAction === 'save-custom' && <Loader2 className="size-3.5 animate-spin" />}
                   {t('common.save')}
-                </ActionButton>
+                </Button>
               </div>
             </div>
           )}
@@ -299,14 +327,19 @@ export function AgentSettingsPage() {
               title={`${profile.model} (${profile.provider})`}
               description={profile.base_url || t('agentSettings.customModelConfigured')}
               action={
-                <ActionButton
-                  tone="ghost"
-                  icon={<Trash2 size={14} />}
-                  busy={busyAction === `remove-model-${profile.id}`}
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  disabled={busyAction === `remove-model-${profile.id}`}
                   onClick={() => void handleRemoveCustomModel(profile.id)}
                 >
+                  {busyAction === `remove-model-${profile.id}` ? (
+                    <Loader2 size={14} className="animate-spin" />
+                  ) : (
+                    <Trash2 size={14} />
+                  )}
                   {t('agentSettings.remove')}
-                </ActionButton>
+                </Button>
               }
             />
           ))}
@@ -317,13 +350,15 @@ export function AgentSettingsPage() {
         <div className="mb-4 flex items-center justify-between">
           <h2 className="text-[14px] font-medium">{t('agentSettings.memoryTitle')}</h2>
           {Boolean(snapshot?.memory.entries.length) && (
-            <ActionButton
-              tone="ghost"
-              busy={busyAction === 'clear-memory'}
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={busyAction === 'clear-memory'}
               onClick={() => void handleClearMemory()}
             >
+              {busyAction === 'clear-memory' && <Loader2 className="size-3.5 animate-spin" />}
               {t('agentSettings.clearMemory')}
-            </ActionButton>
+            </Button>
           )}
         </div>
         <div className="rounded-[16px] border border-border bg-card px-4">
@@ -331,16 +366,16 @@ export function AgentSettingsPage() {
             title={t('agentSettings.memoryMode')}
             description={t('agentSettings.memoryModeDesc')}
             action={
-              <SegmentedControl
-                label={t('agentSettings.memoryMode')}
+              <Tabs
                 value={snapshot?.memory.mode ?? 'manual'}
-                options={[
-                  { value: 'manual', label: t('agentSettings.memoryManual') },
-                  { value: 'read_only', label: t('agentSettings.memoryReadOnly') },
-                  { value: 'off', label: t('agentSettings.memoryOff') },
-                ]}
-                onValueChange={(mode) => void handleMemoryModeChange(mode)}
-              />
+                onValueChange={(mode) => void handleMemoryModeChange(mode as BuiltinAgentMemoryMode)}
+              >
+                <TabsList aria-label={t('agentSettings.memoryMode')}>
+                  <TabsTrigger value="manual">{t('agentSettings.memoryManual')}</TabsTrigger>
+                  <TabsTrigger value="read_only">{t('agentSettings.memoryReadOnly')}</TabsTrigger>
+                  <TabsTrigger value="off">{t('agentSettings.memoryOff')}</TabsTrigger>
+                </TabsList>
+              </Tabs>
             }
           />
           {(snapshot?.memory.entries ?? []).map((entry) => (
@@ -349,14 +384,19 @@ export function AgentSettingsPage() {
               title={entry.content}
               description={entry.category}
               action={
-                <ActionButton
-                  tone="ghost"
-                  icon={<Trash2 size={14} />}
-                  busy={busyAction === `remove-memory-${entry.id}`}
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  disabled={busyAction === `remove-memory-${entry.id}`}
                   onClick={() => void handleRemoveMemory(entry.id)}
                 >
+                  {busyAction === `remove-memory-${entry.id}` ? (
+                    <Loader2 size={14} className="animate-spin" />
+                  ) : (
+                    <Trash2 size={14} />
+                  )}
                   {t('agentSettings.remove')}
-                </ActionButton>
+                </Button>
               }
             />
           ))}
@@ -375,14 +415,19 @@ export function AgentSettingsPage() {
                 title={skill.name}
                 description={skill.description || skill.id}
                 action={
-                  <ActionButton
-                    tone="ghost"
-                    icon={<Trash2 size={14} />}
-                    busy={busyAction === `remove-skill-${skill.id}`}
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    disabled={busyAction === `remove-skill-${skill.id}`}
                     onClick={() => void handleRemoveSkill(skill.id)}
                   >
+                    {busyAction === `remove-skill-${skill.id}` ? (
+                      <Loader2 size={14} className="animate-spin" />
+                    ) : (
+                      <Trash2 size={14} />
+                    )}
                     {t('agentSettings.remove')}
-                  </ActionButton>
+                  </Button>
                 }
               />
             ))

@@ -1,36 +1,44 @@
-import type { ReactNode } from 'react'
-import { renderToStaticMarkup } from 'react-dom/server'
-import { describe, expect, it, vi } from 'vitest'
-import { ConfirmDialog } from './ConfirmDialog'
+// @vitest-environment jsdom
+import type { ReactNode } from 'react';
+import { cleanup, render, screen } from '@testing-library/react';
+import { afterEach, describe, expect, it } from 'vitest';
+import { ConfirmDialog } from './ConfirmDialog';
 
-vi.mock('react-dom', () => ({ createPortal: (children: ReactNode) => children }))
+afterEach(cleanup);
 
 describe('ConfirmDialog presentation', () => {
-  function render(icon?: ReactNode) {
-    vi.stubGlobal('document', { body: {} })
-    try {
-      return renderToStaticMarkup(<ConfirmDialog open title="Title" icon={icon} confirmLabel="OK" cancelLabel="Cancel" onConfirm={() => {}} onCancel={() => {}}>Body</ConfirmDialog>)
-    } finally {
-      vi.unstubAllGlobals()
-    }
+  function mount(icon?: ReactNode) {
+    render(
+      <ConfirmDialog
+        open
+        title="Title"
+        icon={icon}
+        confirmLabel="OK"
+        cancelLabel="Cancel"
+        onConfirm={() => {}}
+        onCancel={() => {}}
+      >
+        Body
+      </ConfirmDialog>,
+    );
   }
 
   it('keeps the default icon when no icon is specified', () => {
-    expect(render()).toContain('lucide-shield-check')
-  })
+    mount();
+    expect(document.querySelector('.lucide-shield-check')).toBeTruthy();
+  });
 
   it('renders a supplied icon instead of the default', () => {
-    const html = render(<span>Custom icon</span>)
-    expect(html).toContain('Custom icon')
-    expect(html).not.toContain('lucide-shield-check')
-  })
+    mount(<span>Custom icon</span>);
+    expect(screen.getByText('Custom icon')).toBeTruthy();
+    expect(document.querySelector('.lucide-shield-check')).toBeNull();
+  });
 
   it('preserves the standard confirmation layout and actions', () => {
-    const html = render()
-    expect(html).toContain('role="alertdialog"')
-    expect(html).toContain('max-w-[390px]')
-    expect(html).toContain('px-3.5 py-3')
-    expect(html).toContain('>Cancel</button>')
-    expect(html).toContain('>OK</button>')
-  })
-})
+    mount();
+    const dialog = screen.getByRole('alertdialog');
+    expect(dialog.className).toContain('max-w-[400px]');
+    expect(screen.getByRole('button', { name: 'Cancel' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'OK' })).toBeTruthy();
+  });
+});

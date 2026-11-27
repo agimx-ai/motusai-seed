@@ -1,10 +1,10 @@
-import { Trash2 } from 'lucide-react';
+import { Loader2, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from '@motus-ai/seed-sdk';
 import type { SeedCatalogPlugin } from '../../../shared/contracts';
 import { resolveSeedLocalizedText } from '../../../shared/plugin-manifest';
-import { ActionButton } from '@motus-ai/seed-sdk/react';
+import { Button } from '@motus-ai/seed-sdk/react';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { SettingsRow } from '../../components/SettingsControls';
 import { useSeedI18n } from '../../i18n';
@@ -51,9 +51,10 @@ export function PluginDataResetSetting({
         title={t('settings.cleanPluginData')}
         description={t('settings.cleanPluginDataDescription')}
         action={
-          <ActionButton disabled={disabled || resetting} busy={scanning} onClick={() => void scan()}>
-            {t('settings.cleanPluginDataAction')}
-          </ActionButton>
+          <Button variant="outline" size="sm" disabled={disabled || resetting || scanning} onClick={() => void scan()}>
+            {scanning && <Loader2 size={13} className="animate-spin" />}
+            <span>{t('settings.cleanPluginDataAction')}</span>
+          </Button>
         }
       />
       <ConfirmDialog

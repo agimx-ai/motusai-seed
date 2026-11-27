@@ -2,7 +2,7 @@ import { TriangleAlert } from 'lucide-react';
 import type { PluginInstallProgress, SeedCatalogPlugin, SeedInstalledPlugin } from '../../../shared/contracts';
 import { resolveSeedLocalizedText } from '../../../shared/plugin-manifest';
 import { useTranslation } from 'react-i18next';
-import { ActionButton, Tooltip } from '@motus-ai/seed-sdk/react';
+import { Button, Tooltip } from '@motus-ai/seed-sdk/react';
 import { CatalogPluginIcon, InstalledPluginIcon } from '../../components/PluginIcon';
 import { ResourceCard } from '../../components/ResourceCard';
 import verifiedIconUrl from '../../assets/verified.svg';
@@ -116,9 +116,10 @@ export function PluginCard({
       description={resolveSeedLocalizedText(plugin.description, locale)}
       trailing={
         incompatible ? (
-          <ActionButton tone="muted" icon={<TriangleAlert size={13} />} disabled>
+          <Button variant="secondary" size="xs" disabled>
+            <TriangleAlert size={13} />
             {t('plugins.incompatible')}
-          </ActionButton>
+          </Button>
         ) : (
           <PluginActionButton action="details" onStart={onOpen} />
         )
@@ -178,9 +179,10 @@ export function CatalogPluginCard({
       description={resolveSeedLocalizedText(plugin.description, locale)}
       trailing={
         !installProgress && !installing && !current && !installable ? (
-          <ActionButton tone="muted" icon={<TriangleAlert size={13} />} disabled>
+          <Button variant="secondary" size="xs" disabled>
+            <TriangleAlert size={13} />
             {t('plugins.incompatible')}
-          </ActionButton>
+          </Button>
         ) : (
           <PluginActionButton
             action={current ? 'details' : updateAvailable ? 'update' : 'install'}

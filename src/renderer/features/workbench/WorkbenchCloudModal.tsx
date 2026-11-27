@@ -1,6 +1,5 @@
 import {
   Check,
-  ChevronDown,
   ChevronLeft,
   ChevronRight,
   CircleHelp,
@@ -20,7 +19,16 @@ import {
 } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { toast } from '@motus-ai/seed-sdk';
-import { Tooltip } from '@motus-ai/seed-sdk/react';
+import {
+  Button,
+  Input,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+  Tooltip,
+} from '@motus-ai/seed-sdk/react';
 import type { WorkbenchManifestAppEntry } from '@motus-ai/workbench-sdk/contracts';
 import { userFacingErrorMessage } from '../../lib/errors';
 import { WorkbenchScopePicker, type OrgDirectory } from './WorkbenchScopePicker';
@@ -585,7 +593,7 @@ export function WorkbenchCloudModal({
               >
                 <span>团队分享</span>
                 {sharedWithMe.length > 0 && (
-                  <span className="rounded-full bg-accent/15 px-1.5 text-[10px] font-medium text-accent">
+                  <span className="rounded-full bg-secondary px-1.5 text-[10px] font-medium text-secondary-foreground">
                     {sharedWithMe.length}
                   </span>
                 )}
@@ -663,8 +671,8 @@ export function WorkbenchCloudModal({
                     协作数据实时同步。如需按自己习惯修改页面，可 Fork 为独立版本，原工作台删除也不影响你。
                   </p>
                   {activeApp.cloud?.permission === 'allow_fork' && (
-                    <button
-                      type="button"
+                    <Button
+                      size="sm"
                       disabled={busyWorkbenchId === activeApp.cloud.workbenchId}
                       onClick={() =>
                         void handleFork({
@@ -686,11 +694,11 @@ export function WorkbenchCloudModal({
                           updated_at: activeApp.updatedAt,
                         })
                       }
-                      className="mt-3 flex w-full items-center justify-center gap-1.5 rounded-lg bg-accent py-1.5 text-xs font-medium text-accent-foreground hover:opacity-90 disabled:opacity-50"
+                      className="mt-3 w-full"
                     >
                       <GitFork size={13} />
                       <span>Fork 为我的二开版本</span>
-                    </button>
+                    </Button>
                   )}
                 </div>
               </div>
@@ -704,23 +712,23 @@ export function WorkbenchCloudModal({
                 <p className="mt-1.5 text-[11px] leading-relaxed text-muted-foreground">
                   发布到企业内网云端后，即可分享给同事预览或 Fork 二开，并启用多人实时协作数据空间。
                 </p>
-                <button
-                  type="button"
+                <Button
+                  size="sm"
                   disabled={publishing}
                   onClick={() => void handlePublishOrPush()}
-                  className="mt-3 flex w-full items-center justify-center gap-1.5 rounded-lg bg-accent py-2 text-xs font-medium text-accent-foreground hover:opacity-90 disabled:opacity-50"
+                  className="mt-3 w-full"
                 >
                   {publishing ? <Loader2 size={13} className="animate-spin" /> : <CloudUpload size={13} />}
                   <span>发布到企业云端</span>
-                </button>
+                </Button>
               </div>
             ) : (
               /* Published State — Modeled Directly on Figure 2 */
               <>
                 {/* Card 1: Publish Status + Re-publish strip */}
                 <div className="rounded-[12px] border border-border/60 bg-card p-2.5">
-                  <div className="flex items-center justify-between gap-2 rounded-[8px] bg-accent/10 px-2.5 py-2 text-[12px]">
-                    <span className="truncate text-accent">
+                  <div className="flex items-center justify-between gap-2 rounded-[8px] bg-muted/80 px-2.5 py-2 text-[12px]">
+                    <span className="truncate text-foreground/80">
                       {pendingAdoptedUpstreamCommitId ? '已采纳上游更新待同步' : '本地修改可同步到云端'}
                     </span>
                     <button
@@ -730,7 +738,7 @@ export function WorkbenchCloudModal({
                         if (showCommitInput) void handlePublishOrPush();
                         else setShowCommitInput(true);
                       }}
-                      className="shrink-0 font-medium text-accent hover:underline disabled:opacity-50"
+                      className="shrink-0 font-medium text-primary hover:underline disabled:opacity-50"
                     >
                       {publishing ? '发布中...' : '再次发布'}
                     </button>
@@ -738,7 +746,7 @@ export function WorkbenchCloudModal({
 
                   {showCommitInput && (
                     <div className="mt-2 flex gap-1.5 px-0.5">
-                      <input
+                      <Input
                         type="text"
                         autoFocus
                         value={commitMessage}
@@ -747,16 +755,16 @@ export function WorkbenchCloudModal({
                           if (e.key === 'Enter') void handlePublishOrPush();
                         }}
                         placeholder="更新说明（回车直接发布）"
-                        className="min-w-0 flex-1 rounded-md border border-border bg-background px-2 py-1 text-[11px] text-foreground outline-none focus:border-accent"
+                        className="h-7 min-w-0 flex-1 text-[11px]"
                       />
-                      <button
-                        type="button"
+                      <Button
+                        size="xs"
                         disabled={publishing}
                         onClick={() => void handlePublishOrPush()}
-                        className="shrink-0 rounded-md bg-accent px-2.5 py-1 text-[11px] font-medium text-accent-foreground hover:opacity-90"
+                        className="shrink-0"
                       >
                         发布
-                      </button>
+                      </Button>
                     </div>
                   )}
 
@@ -785,28 +793,32 @@ export function WorkbenchCloudModal({
                         <Lock size={14} className="text-muted-foreground" />
                         <span>谁可查看</span>
                       </div>
-                      <div className="relative flex items-center">
-                        <select
-                          disabled={savingShare}
-                          value={scopeMode}
-                          onChange={(e) => {
-                            const next = e.target.value as ScopeMode;
-                            if (next === 'custom') {
-                              setScopeMode('custom');
-                              void openScopePicker();
-                              return;
-                            }
-                            setScopeMode(next);
-                            void applyShareChange({ scope: next, preset: sharePreset });
-                          }}
-                          className="cursor-pointer appearance-none bg-transparent pr-4 text-right text-[12px] text-muted-foreground outline-none hover:text-foreground"
+                      <Select
+                        disabled={savingShare}
+                        value={scopeMode}
+                        onValueChange={(val) => {
+                          const next = val as ScopeMode;
+                          if (next === 'custom') {
+                            setScopeMode('custom');
+                            void openScopePicker();
+                            return;
+                          }
+                          setScopeMode(next);
+                          void applyShareChange({ scope: next, preset: sharePreset });
+                        }}
+                      >
+                        <SelectTrigger
+                          size="sm"
+                          className="h-7 w-auto gap-1 border-transparent bg-transparent px-1.5 text-xs text-muted-foreground shadow-none hover:bg-accent hover:text-foreground dark:bg-transparent"
                         >
-                          <option value="private">仅自己</option>
-                          <option value="org">企业内</option>
-                          <option value="custom">指定范围</option>
-                        </select>
-                        <ChevronDown size={13} className="pointer-events-none absolute right-0 text-muted-foreground" />
-                      </div>
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent align="end">
+                          <SelectItem value="private">仅自己</SelectItem>
+                          <SelectItem value="org">企业内</SelectItem>
+                          <SelectItem value="custom">指定范围</SelectItem>
+                        </SelectContent>
+                      </Select>
                     </div>
 
                     {scopeMode === 'custom' && (
@@ -828,7 +840,7 @@ export function WorkbenchCloudModal({
                                   .join('、')}
                           </span>
                         </span>
-                        <span className="inline-flex shrink-0 items-center gap-0.5 text-accent">
+                        <span className="inline-flex shrink-0 items-center gap-0.5 font-medium text-primary">
                           <span>调整</span>
                           <ChevronRight size={12} />
                         </span>
@@ -869,23 +881,27 @@ export function WorkbenchCloudModal({
                           </Tooltip>
                         </span>
                       </div>
-                      <div className="relative flex items-center">
-                        <select
-                          disabled={savingShare}
-                          value={sharePreset}
-                          onChange={(e) => {
-                            const nextPreset = e.target.value as SharePreset;
-                            setSharePreset(nextPreset);
-                            void applyShareChange({ scope: scopeMode, preset: nextPreset });
-                          }}
-                          className="cursor-pointer appearance-none bg-transparent pr-4 text-right text-[12px] text-muted-foreground outline-none hover:text-foreground"
+                      <Select
+                        disabled={savingShare}
+                        value={sharePreset}
+                        onValueChange={(val) => {
+                          const nextPreset = val as SharePreset;
+                          setSharePreset(nextPreset);
+                          void applyShareChange({ scope: scopeMode, preset: nextPreset });
+                        }}
+                      >
+                        <SelectTrigger
+                          size="sm"
+                          className="h-7 w-auto gap-1 border-transparent bg-transparent px-1.5 text-xs text-muted-foreground shadow-none hover:bg-accent hover:text-foreground dark:bg-transparent"
                         >
-                          <option value="preview_only">仅预览（只读）</option>
-                          <option value="collaborate">可协作使用</option>
-                          <option value="collaborate_fork">可协作且允许 Fork</option>
-                        </select>
-                        <ChevronDown size={13} className="pointer-events-none absolute right-0 text-muted-foreground" />
-                      </div>
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent align="end">
+                          <SelectItem value="preview_only">仅预览（只读）</SelectItem>
+                          <SelectItem value="collaborate">可协作使用</SelectItem>
+                          <SelectItem value="collaborate_fork">可协作且允许 Fork</SelectItem>
+                        </SelectContent>
+                      </Select>
                     </div>
                   )}
 
@@ -915,7 +931,7 @@ export function WorkbenchCloudModal({
                         <button
                           type="button"
                           onClick={() => void handleCopyClientLink(true)}
-                          className="font-medium text-accent hover:underline"
+                          className="font-medium text-primary hover:underline"
                         >
                           复制口令
                         </button>
@@ -942,7 +958,7 @@ export function WorkbenchCloudModal({
                           <button
                             type="button"
                             onClick={() => void handleRevokeShare(s.id)}
-                            className="hover:text-danger"
+                            className="hover:text-destructive"
                             aria-label="移除该授权"
                           >
                             <Trash2 size={10} />
@@ -972,23 +988,27 @@ export function WorkbenchCloudModal({
                       <Globe size={14} className="text-muted-foreground" />
                       <span>网页访问</span>
                     </div>
-                    <div className="relative flex items-center">
-                      <select
-                        disabled={savingWebShare}
-                        value={webShareMode}
-                        onChange={(e) => {
-                          const nextMode = e.target.value as WebShareMode;
-                          setWebShareMode(nextMode);
-                          void applyWebShareChange({ mode: nextMode, dataAccess: webDataAccess });
-                        }}
-                        className="cursor-pointer appearance-none bg-transparent pr-4 text-right text-[12px] text-muted-foreground outline-none hover:text-foreground"
+                    <Select
+                      disabled={savingWebShare}
+                      value={webShareMode}
+                      onValueChange={(val) => {
+                        const nextMode = val as WebShareMode;
+                        setWebShareMode(nextMode);
+                        void applyWebShareChange({ mode: nextMode, dataAccess: webDataAccess });
+                      }}
+                    >
+                      <SelectTrigger
+                        size="sm"
+                        className="h-7 w-auto gap-1 border-transparent bg-transparent px-1.5 text-xs text-muted-foreground shadow-none hover:bg-accent hover:text-foreground dark:bg-transparent"
                       >
-                        <option value="off">关闭</option>
-                        <option value="org">企业内（需登录）</option>
-                        <option value="public">公开（免登录）</option>
-                      </select>
-                      <ChevronDown size={13} className="pointer-events-none absolute right-0 text-muted-foreground" />
-                    </div>
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent align="end">
+                        <SelectItem value="off">关闭</SelectItem>
+                        <SelectItem value="org">企业内（需登录）</SelectItem>
+                        <SelectItem value="public">公开（免登录）</SelectItem>
+                      </SelectContent>
+                    </Select>
                   </div>
 
                   {/* Row 2 & 3: Enabled Web Share permissions & real http(s) URL */}
@@ -1027,22 +1047,26 @@ export function WorkbenchCloudModal({
                             </Tooltip>
                           </span>
                         </div>
-                        <div className="relative flex items-center">
-                          <select
-                            disabled={savingWebShare}
-                            value={webDataAccess}
-                            onChange={(e) => {
-                              const nextAccess = e.target.value as WebDataAccess;
-                              setWebDataAccess(nextAccess);
-                              void applyWebShareChange({ mode: webShareMode, dataAccess: nextAccess });
-                            }}
-                            className="cursor-pointer appearance-none bg-transparent pr-4 text-right text-[12px] text-muted-foreground outline-none hover:text-foreground"
+                        <Select
+                          disabled={savingWebShare}
+                          value={webDataAccess}
+                          onValueChange={(val) => {
+                            const nextAccess = val as WebDataAccess;
+                            setWebDataAccess(nextAccess);
+                            void applyWebShareChange({ mode: webShareMode, dataAccess: nextAccess });
+                          }}
+                        >
+                          <SelectTrigger
+                            size="sm"
+                            className="h-7 w-auto gap-1 border-transparent bg-transparent px-1.5 text-xs text-muted-foreground shadow-none hover:bg-accent hover:text-foreground dark:bg-transparent"
                           >
-                            <option value="read">仅预览（只读）</option>
-                            <option value="read_write">可协作使用</option>
-                          </select>
-                          <ChevronDown size={13} className="pointer-events-none absolute right-0 text-muted-foreground" />
-                        </div>
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent align="end">
+                            <SelectItem value="read">仅预览（只读）</SelectItem>
+                            <SelectItem value="read_write">可协作使用</SelectItem>
+                          </SelectContent>
+                        </Select>
                       </div>
 
                       {(() => {
@@ -1056,7 +1080,7 @@ export function WorkbenchCloudModal({
                                   href={webUrl}
                                   target="_blank"
                                   rel="noreferrer"
-                                  className="inline-flex items-center gap-0.5 font-medium text-accent hover:underline"
+                                  className="inline-flex items-center gap-0.5 font-medium text-primary hover:underline"
                                 >
                                   <span>查看</span>
                                   <ChevronRight size={12} />
@@ -1065,7 +1089,7 @@ export function WorkbenchCloudModal({
                                 <button
                                   type="button"
                                   onClick={() => void loadCloudState()}
-                                  className="text-accent hover:underline"
+                                  className="font-medium text-primary hover:underline"
                                 >
                                   刷新链接
                                 </button>
@@ -1104,45 +1128,50 @@ export function WorkbenchCloudModal({
               <div className="rounded-[12px] border border-border/60 bg-card p-3">
                 <div className="text-[11px] font-medium text-foreground">粘贴链接打开</div>
                 <div className="mt-1.5 flex gap-1.5">
-                  <input
+                  <Input
                     type="text"
                     value={pasteTarget}
                     onChange={(e) => setPasteTarget(e.target.value)}
                     placeholder="粘贴网页链接 https://.../w/... 或工作台 ID"
-                    className="min-w-0 flex-1 rounded-md border border-border bg-background px-2 py-1 text-[11px] text-foreground outline-none focus:border-accent"
+                    className="h-7 min-w-0 flex-1 text-[11px]"
                   />
-                  <button
-                    type="button"
+                  <Button
+                    variant="outline"
+                    size="xs"
                     disabled={openingByLink || !pasteTarget.trim()}
                     onClick={() => void handleOpenByLink('preview')}
-                    className="shrink-0 rounded-md border border-border bg-card px-2 py-1 text-[11px] font-medium text-foreground hover:bg-muted disabled:opacity-50"
+                    className="shrink-0"
                   >
                     预览
-                  </button>
-                  <button
-                    type="button"
+                  </Button>
+                  <Button
+                    size="xs"
                     disabled={openingByLink || !pasteTarget.trim()}
                     onClick={() => void handleOpenByLink('fork')}
-                    className="shrink-0 rounded-md bg-accent px-2 py-1 text-[11px] font-medium text-accent-foreground hover:opacity-90 disabled:opacity-50"
+                    className="shrink-0"
                   >
                     Fork
-                  </button>
+                  </Button>
                 </div>
               </div>
 
               <div className="flex items-center justify-between rounded-[12px] border border-border/60 bg-card px-3 py-2 text-[11px]">
                 <span className="text-muted-foreground">Fork 数据模式</span>
-                <div className="relative flex items-center">
-                  <select
-                    value={forkDataMode}
-                    onChange={(e) => setForkDataMode(e.target.value as 'shared' | 'isolated')}
-                    className="cursor-pointer appearance-none bg-transparent pr-4 text-right text-[11px] text-foreground outline-none"
+                <Select
+                  value={forkDataMode}
+                  onValueChange={(val) => setForkDataMode(val as 'shared' | 'isolated')}
+                >
+                  <SelectTrigger
+                    size="sm"
+                    className="h-7 w-auto gap-1 border-transparent bg-transparent px-1.5 text-[11px] text-foreground shadow-none hover:bg-accent dark:bg-transparent"
                   >
-                    <option value="shared">共享实时协作数据</option>
-                    <option value="isolated">克隆独立数据副本</option>
-                  </select>
-                  <ChevronDown size={12} className="pointer-events-none absolute right-0 text-muted-foreground" />
-                </div>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent align="end">
+                    <SelectItem value="shared">共享实时协作数据</SelectItem>
+                    <SelectItem value="isolated">克隆独立数据副本</SelectItem>
+                  </SelectContent>
+                </Select>
               </div>
 
               <div className="divide-y divide-border/60 rounded-[12px] border border-border/60 bg-card">
@@ -1161,23 +1190,22 @@ export function WorkbenchCloudModal({
                         </div>
                       </div>
                       <div className="flex shrink-0 items-center gap-1">
-                        <button
-                          type="button"
+                        <Button
+                          variant="outline"
+                          size="xs"
                           disabled={busyWorkbenchId === wb.id}
                           onClick={() => void handleOpenShared(wb)}
-                          className="rounded-md border border-border px-2 py-1 text-[11px] text-foreground hover:bg-muted disabled:opacity-50"
                         >
                           预览
-                        </button>
+                        </Button>
                         {wb.access?.permission === 'allow_fork' && (
-                          <button
-                            type="button"
+                          <Button
+                            size="xs"
                             disabled={busyWorkbenchId === wb.id}
                             onClick={() => void handleFork(wb)}
-                            className="rounded-md bg-accent px-2 py-1 text-[11px] font-medium text-accent-foreground hover:opacity-90 disabled:opacity-50"
                           >
                             Fork
-                          </button>
+                          </Button>
                         )}
                       </div>
                     </div>

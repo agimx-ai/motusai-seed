@@ -271,9 +271,9 @@ app.on('second-instance', (_event, commandLine) => {
 
 app.whenReady().then(async () => {
   registerPluginViewProtocol(session.defaultSession)
-  registerWorkbenchSandboxProtocol(session.defaultSession, async (appId) => {
+  registerWorkbenchSandboxProtocol(session.defaultSession, async (appId, source) => {
     if (!runtime) return null
-    return await runtime.getWorkbenchBundle(appId)
+    return await runtime.getWorkbenchBundle(appId, source)
   })
   session.defaultSession.webRequest.onHeadersReceived((details, callback) => {
     if (details.url.startsWith('seed-workbench://')) {

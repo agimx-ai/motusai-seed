@@ -3,6 +3,7 @@ import type { UIMessageChunk } from 'ai';
 import type { BuiltinAgentSessionMessage } from '../../../shared/agent-runtime';
 import { formatElapsedDuration } from './ai-elements/ChainOfThought';
 import {
+  buildAdaptiveAiCursors,
   encodePromptWithCanvasSelection,
   parsePromptCanvasSelection,
 } from './workbench-canvas-context';
@@ -344,5 +345,130 @@ describe('ElectronWorkbenchChatTransport', () => {
     // 3. Explicit Stop cancels the backend run
     await transport.cancelActiveRun('demo');
     expect(api.workbenchBuildCancel).toHaveBeenCalledWith('run-bg-1');
+  });
+
+  it('tracks real streamed files from workbench_write_staging tool.delta and propagates previewReady', async () => {
+    const baseRun = {
+      run_id: 'run-stage-1',
+      context_id: 'workbench:sales',
+      session_id: 'sess-stage',
+      owner_id: 'builtin.workbench',
+      profile: 'workbench-build' as const,
+      status: 'completed' as const,
+      started_at: '2026-11-27T08:00:00Z',
+      completed_at: '2026-11-27T08:00:08Z',
+    };
+    const api: WorkbenchChatTransportApi = {
+      workbenchBuildSubmit: vi.fn(async () => ({
+        run_id: 'run-stage-1',
+        session_id: 'sess-stage',
+        status: 'running' as const,
+      })),
+      workbenchBuildPoll: vi.fn(async () => ({
+        run: baseRun,
+        next_cursor: 3,
+        events: [
+          {
+            cursor: 1,
+            run_id: 'run-stage-1',
+            session_id: 'sess-stage',
+            type: 'tool.delta' as const,
+            created_at: '2026-11-27T08:00:02Z',
+            payload: {
+              tool_call_id: 'tc-write',
+              tool_name: 'workbench_write_staging',
+              delta: '{"appId":"sales","files":{"App.tsx":"export default function App(){}"',
+            },
+          },
+          {
+            cursor: 2,
+            run_id: 'run-stage-1',
+            session_id: 'sess-stage',
+            type: 'tool.delta' as const,
+            created_at: '2026-11-27T08:00:04Z',
+            payload: {
+              tool_call_id: 'tc-write',
+              tool_name: 'workbench_write_staging',
+              delta: ',"components/MetricsSection.tsx":"export function MetricsSection(){}"}}',
+            },
+          },
+          {
+            cursor: 3,
+            run_id: 'run-stage-1',
+            session_id: 'sess-stage',
+            type: 'tool.completed' as const,
+            created_at: '2026-11-27T08:00:06Z',
+            payload: {
+              tool_call_id: 'tc-write',
+              tool_name: 'workbench_write_staging',
+              is_error: false,
+              output: { written: ['App.tsx', 'components/MetricsSection.tsx'], previewReady: true, previewBundleHash: 'abc123' },
+            },
+          },
+        ],
+      })),
+      workbenchBuildCancel: vi.fn(async () => baseRun),
+      workbenchBuildSession: vi.fn(async () => ({
+        context_id: 'workbench:sales',
+        session_id: 'sess-stage',
+        messages: [],
+      })),
+    };
+
+    const activities: WorkbenchAgentActivityEvent[] = [];
+    const transport = new ElectronWorkbenchChatTransport({
+      getAppId: () => 'sales',
+      onAgentActivity: (evt) => activities.push(evt),
+      api,
+    });
+
+    const stream = await transport.sendMessages({
+      trigger: 'submit-message',
+      chatId: 'workbench:sales',
+      messageId: undefined,
+      messages: [{ id: 'u1', role: 'user', parts: [{ type: 'text', text: '做个销售看板' }] }],
+      abortSignal: undefined,
+    });
+    await readAllChunks(stream);
+
+    expect(activities).toContainEqual(
+      expect.objectContaining({ phase: 'edit', activeFile: 'App.tsx', files: ['App.tsx'] }),
+    );
+    expect(activities).toContainEqual(
+      expect.objectContaining({
+        phase: 'edit',
+        activeFile: 'components/MetricsSection.tsx',
+        files: ['App.tsx', 'components/MetricsSection.tsx'],
+      }),
+    );
+    expect(activities).toContainEqual(
+      expect.objectContaining({
+        phase: 'edit',
+        previewReady: true,
+        previewBundleHash: 'abc123',
+      }),
+    );
+  });
+
+  it('derives 1 cursor for single-file edits and up to 3 color-coded adaptive cursors for multi-file edits', () => {
+    const single = buildAdaptiveAiCursors({
+      phase: 'edit',
+      primaryLabel: 'AI · 正在编辑 App.tsx…',
+      files: ['App.tsx'],
+    });
+    expect(single).toHaveLength(1);
+    expect(single[0]?.color).toBe('#007aff');
+
+    const multi = buildAdaptiveAiCursors({
+      phase: 'edit',
+      primaryLabel: 'AI · 正在编辑…',
+      files: ['schema.ts', 'components/MetricsSection.tsx', 'components/TableSection.tsx', 'components/Extra.tsx'],
+    });
+    expect(multi).toHaveLength(3);
+    expect(multi.map((c) => c.color)).toEqual(['#007aff', '#8b5cf6', '#0ea5e9']);
+    expect(multi[0]?.label).toBe('AI · 数据模型');
+    expect(multi[0]?.hintText).toBeUndefined();
+    expect(multi[1]?.label).toBe('AI · 核心指标');
+    expect(multi[2]?.label).toBe('AI · 任务台账');
   });
 });

@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { app, utilityProcess, type UtilityProcess } from 'electron';
 import type {
+  WorkbenchBundleSource,
   WorkbenchPublishedBundle,
   WorkbenchRuntimeCommand,
   WorkbenchRuntimeEvent,
@@ -22,6 +23,7 @@ export class WorkbenchRuntimeManager {
   private readyPromise: Promise<void> | null = null;
   private readonly pending = new Map<string, PendingCall>();
   private readonly bundles = new Map<string, WorkbenchPublishedBundle>();
+  private readonly stagingBundles = new Map<string, WorkbenchPublishedBundle>();
   private stopping = false;
   private restartCount = 0;
 
@@ -31,6 +33,7 @@ export class WorkbenchRuntimeManager {
     private readonly invokeHostService: (service: string, args: Record<string, unknown>) => Promise<unknown>,
     private readonly onBundlePublished: (bundle: WorkbenchPublishedBundle) => void,
     private readonly diagnostics?: ObservationStore,
+    private readonly onBundlePreview?: (bundle: WorkbenchPublishedBundle) => void,
   ) {}
 
   rootDir(): string {
@@ -94,7 +97,13 @@ export class WorkbenchRuntimeManager {
         }
         if (message.type === 'bundle.published') {
           this.bundles.set(message.bundle.appId, message.bundle);
+          this.stagingBundles.delete(message.bundle.appId);
           this.onBundlePublished(message.bundle);
+          return;
+        }
+        if (message.type === 'bundle.staging_preview') {
+          this.stagingBundles.set(message.bundle.appId, message.bundle);
+          this.onBundlePreview?.(message.bundle);
           return;
         }
         if (message.type === 'host.invoke') {
@@ -195,10 +204,17 @@ export class WorkbenchRuntimeManager {
     });
   }
 
-  async getBundle(appId: string): Promise<WorkbenchPublishedBundle> {
+  async getBundle(appId: string, source: WorkbenchBundleSource = 'published'): Promise<WorkbenchPublishedBundle> {
+    if (source === 'staging') {
+      const cachedPreview = this.stagingBundles.get(appId);
+      if (cachedPreview) return cachedPreview;
+      const preview = await this.call<WorkbenchPublishedBundle>({ type: 'app.bundle', appId, source: 'staging' });
+      this.stagingBundles.set(appId, preview);
+      return preview;
+    }
     const cached = this.bundles.get(appId);
     if (cached) return cached;
-    const bundle = await this.call<WorkbenchPublishedBundle>({ type: 'app.bundle', appId });
+    const bundle = await this.call<WorkbenchPublishedBundle>({ type: 'app.bundle', appId, source: 'published' });
     this.bundles.set(appId, bundle);
     return bundle;
   }

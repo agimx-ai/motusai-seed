@@ -1,5 +1,7 @@
 import { SelectControl, type SelectControlOption } from './SelectControl';
 
+export type ModelSelectOption = SelectControlOption<string> & { thinkingLevels?: readonly string[] };
+
 export type ModelSelectPresentation = {
   placeholder: string;
   unavailable: string;

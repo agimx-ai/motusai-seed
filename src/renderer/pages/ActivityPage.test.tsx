@@ -1,9 +1,15 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { afterEach, expect, it, vi } from 'vitest';
+import userEvent from '@testing-library/user-event';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { AuditEntry } from '../../shared/contracts';
 import { SeedI18nProvider } from '../i18n';
 import { ActivityPage } from './ActivityPage';
+
+beforeEach(() => {
+  if (!HTMLElement.prototype.hasPointerCapture) HTMLElement.prototype.hasPointerCapture = () => false;
+  if (!HTMLElement.prototype.scrollIntoView) HTMLElement.prototype.scrollIntoView = () => {};
+});
 
 vi.mock('../components/InfiniteScrollTrigger', () => ({
   InfiniteScrollTrigger: ({
@@ -48,11 +54,12 @@ it('combines type and status filters without filtering by operation impact', asy
       <ActivityPage appName="Seed" entries={entries} />
     </SeedI18nProvider>,
   );
-  expect(screen.queryByRole('button', { name: '操作影响' })).toBeNull();
-  fireEvent.click(screen.getByRole('button', { name: '类型' }));
+  const user = userEvent.setup();
+  expect(screen.queryByRole('combobox', { name: '操作影响' })).toBeNull();
+  await user.click(screen.getByRole('combobox', { name: '类型' }));
   expect(screen.queryByRole('option', { name: '全部影响' })).toBeNull();
-  fireEvent.click(screen.getByRole('option', { name: '能力调用' }));
-  fireEvent.click(screen.getByRole('radio', { name: '异常' }));
+  await user.click(screen.getByRole('option', { name: '能力调用' }));
+  await user.click(screen.getByRole('tab', { name: '异常' }));
   await waitFor(() =>
     expect(queryAudit).toHaveBeenLastCalledWith({
       category: 'capabilities',
@@ -120,7 +127,7 @@ it('shows full day totals across pages and ignores a page returned after changin
   expect(queryAudit).toHaveBeenNthCalledWith(2, expect.objectContaining({ cursor: 'page2' }));
   fireEvent.click(screen.getByRole('button', { name: '加载下一页' }));
   expect(queryAudit).toHaveBeenCalledTimes(3);
-  fireEvent.click(screen.getByRole('radio', { name: '异常' }));
+  await userEvent.setup().click(screen.getByRole('tab', { name: '异常' }));
   await screen.findByText('异常记录');
   await act(async () =>
     resolveOldPage({

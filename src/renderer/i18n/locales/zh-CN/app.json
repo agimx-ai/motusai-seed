@@ -691,6 +691,8 @@
       "selectModeBanner": "单击选中元素，或按住拖拽框选画布区域 · Esc 退出",
       "placeholderSelected": "告诉 AI 如何修改「{{label}}」…",
       "cursorThinking": "AI · 正在规划修改…",
+      "cursorCreating": "AI · 正在构思页面架构…",
+      "livePreviewBadge": "实时预览 · 尚未发布",
       "cursorInspect": "AI · 正在检查画布结构…",
       "cursorInspectTarget": "AI · 正在检查「{{target}}」…",
       "cursorEdit": "AI · 正在修改画布设计…",
@@ -698,7 +700,10 @@
       "cursorEditFile": "AI · 正在编辑 {{file}}…",
       "cursorVerify": "AI · 校验与编译中…",
       "cursorPublish": "AI · 正在热更新画布…",
-      "cursorDone": "AI · 已完成更新 ✓"
+      "cursorDone": "AI · 已完成更新 ✓",
+      "thinkingToggle": "思考",
+      "viewSteps": "查看过程",
+      "pillPlaceholder": "询问或修改当前工作台…"
     },
     "hero": {
       "title": "探索未至之境",

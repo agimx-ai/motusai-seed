@@ -28,7 +28,7 @@ export function Reasoning({
         onClick={() => setOpen((prev) => !prev)}
         className="flex w-full items-center gap-1.5 px-2.5 py-1.5 text-left text-[11px] font-medium text-muted-foreground transition-colors hover:text-foreground"
       >
-        <Brain size={12} className={isStreaming ? 'animate-pulse text-accent' : 'shrink-0'} />
+        <Brain size={12} className={isStreaming ? 'animate-pulse text-primary' : 'shrink-0'} />
         <span className="flex-1 truncate">
           {isStreaming ? t('workbench.builder.reasoningStreaming') : t('workbench.builder.reasoningDone')}
         </span>

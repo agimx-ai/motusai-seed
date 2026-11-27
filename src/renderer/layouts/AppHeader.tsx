@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { Fragment, useSyncExternalStore, type ReactNode, type Ref } from 'react';
 import type { SeedCatalogPlugin, SeedInstalledPlugin } from '../../shared/contracts';
 import { resolveSeedLocalizedText } from '../../shared/plugin-manifest';
-import { ActionButton, Tooltip } from '@motus-ai/seed-sdk/react';
+import { Button, Tooltip } from '@motus-ai/seed-sdk/react';
 import { useSeedI18n } from '../i18n';
 import type { View } from '../lib/display';
 import type { PluginHeaderNavigation } from '../features/plugins/plugin-navigation';
@@ -76,9 +76,10 @@ export function AppHeader({
             ? t('nav.general')
             : '';
   const profileButton = (
-    <ActionButton icon={<Pencil />} onClick={onEditProfile} tone="ghost" type="button">
-      {t('profile.editButton')}
-    </ActionButton>
+    <Button variant="ghost" size="sm" onClick={onEditProfile} type="button">
+      <Pencil size={13} />
+      <span>{t('profile.editButton')}</span>
+    </Button>
   );
   const refreshButton = (
     <Tooltip content={t('plugins.refresh')}>
@@ -87,9 +88,10 @@ export function AppHeader({
   );
   const profileActions = (
     <div className="flex items-center gap-2 [-webkit-app-region:no-drag]">
-      <ActionButton icon={<Plus />} tone="ghost" onClick={onAddCredits} type="button">
-        {t('nav.addCredits')}
-      </ActionButton>
+      <Button variant="ghost" size="sm" onClick={onAddCredits} type="button">
+        <Plus size={14} />
+        <span>{t('nav.addCredits')}</span>
+      </Button>
       {profileButton}
     </div>
   );

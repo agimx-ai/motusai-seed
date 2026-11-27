@@ -124,7 +124,7 @@ export function SidebarQuickActions({ collapsed }: { collapsed: boolean }) {
         aria-expanded={shown}
         aria-controls={shown ? menuId : undefined}
         className={cx(
-          'grid h-6 w-6 place-items-center rounded-lg text-muted-foreground transition-colors hover:bg-[var(--sidebar-item-active)] hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent',
+          'grid h-6 w-6 place-items-center rounded-lg text-muted-foreground transition-colors hover:bg-[var(--sidebar-item-active)] hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
           shown && 'bg-[var(--sidebar-item-active)] text-foreground',
         )}
         onClick={(event) => {

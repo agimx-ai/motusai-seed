@@ -10,13 +10,17 @@ import type {
 } from '../../shared/contracts';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { InfiniteScrollTrigger } from '../components/InfiniteScrollTrigger';
-import { PageEmptyState } from '../components/PageEmptyState';
-import { SearchInput } from '../components/SearchInput';
 import {
-  SegmentedControl,
-  SelectControl,
-  type SegmentedControlOption,
-  type SelectControlOption,
+  EmptyState,
+  SearchInput,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+  Tabs,
+  TabsList,
+  TabsTrigger,
 } from '@motus-ai/seed-sdk/react';
 import { ActivityList } from '../features/activity/ActivityList';
 import {
@@ -62,7 +66,7 @@ export function ActivityActions({
   const triggerRef = useRef<HTMLButtonElement>(null);
   const menuId = useId();
   const isWindows = window.motusWindow.platform === 'win32';
-  const uploadRangeOptions: Array<SelectControlOption<'1' | '3' | '7'>> = ([1, 3, 7] as const).map((days) => ({
+  const uploadRangeOptions: Array<{ value: '1' | '3' | '7'; label: string }> = ([1, 3, 7] as const).map((days) => ({
     value: String(days) as '1' | '3' | '7',
     label: t('activity.uploadRangeDays', { count: days }),
   }));
@@ -180,14 +184,22 @@ export function ActivityActions({
         <div className="grid gap-3">
           <div className="flex items-center justify-between gap-4">
             <span className="text-muted-foreground">{t('activity.uploadRange')}</span>
-            <SelectControl
-              className="[&>button]:h-8 [&>button]:!min-w-0"
+            <Select
               disabled={uploading}
-              label={t('activity.uploadRange')}
-              onValueChange={(days) => setUploadRange({ days: Number(days) as 1 | 3 | 7 })}
-              options={uploadRangeOptions}
               value={String(uploadRange.days) as '1' | '3' | '7'}
-            />
+              onValueChange={(days) => setUploadRange({ days: Number(days) as 1 | 3 | 7 })}
+            >
+              <SelectTrigger className="h-8 w-[140px] text-xs" aria-label={t('activity.uploadRange')}>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {uploadRangeOptions.map((option) => (
+                  <SelectItem key={option.value} value={option.value}>
+                    {option.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
           </div>
           {uploading && (
             <div aria-live="polite" className="grid gap-1.5">
@@ -202,7 +214,7 @@ export function ActivityActions({
               </div>
               <div className="h-1.5 overflow-hidden rounded-full bg-border/70">
                 <div
-                  className="h-full rounded-full bg-accent transition-[width] duration-300 ease-out"
+                  className="h-full rounded-full bg-primary transition-[width] duration-300 ease-out"
                   style={{ width: `${uploadProgress?.percent ?? 0}%` }}
                 />
               </div>
@@ -240,10 +252,10 @@ export function ActivityPage({ entries, appName }: { entries: AuditEntry[]; appN
   const loadingPage = useRef<number | undefined>(undefined);
   const [dayCounts, setDayCounts] = useState<Record<string, number>>();
   const [refreshing, setRefreshing] = useState(true);
-  const statusOptions: Array<SegmentedControlOption<AuditStatusFilter>> = (['all', 'attention'] as const).map(
+  const statusOptions: Array<{ value: AuditStatusFilter; label: string }> = (['all', 'attention'] as const).map(
     (value) => ({ value, label: t(`activity.filter.${value}`) }),
   );
-  const categoryOptions: Array<SelectControlOption<AuditCategory>> = (
+  const categoryOptions: Array<{ value: AuditCategory; label: string }> = (
     ['all', 'capabilities', 'permissions', 'plugins', 'system'] as const
   ).map((value) => ({ value, label: t(`activity.category.${value}`) }));
   const hasActiveFilters = Boolean(query.trim()) || status !== 'all' || category !== 'all';
@@ -326,14 +338,22 @@ export function ActivityPage({ entries, appName }: { entries: AuditEntry[]; appN
               className="min-w-[280px] flex-1 gap-2"
               leading={
                 <div className="flex shrink-0 items-center border-r border-input pr-1">
-                  <ListFilter aria-hidden="true" size={16} />
-                  <SelectControl
-                    className="max-w-[150px] [&>button]:h-7 [&>button]:min-w-0 [&>button]:gap-1.5 [&>button]:rounded-full [&>button]:border-0 [&>button]:bg-transparent [&>button]:px-2 [&>button]:leading-none [&>button]:text-muted-foreground"
-                    label={t('activity.category.label')}
-                    onValueChange={setCategory}
-                    options={categoryOptions}
-                    value={category}
-                  />
+                  <ListFilter aria-hidden="true" size={15} className="text-muted-foreground" />
+                  <Select value={category} onValueChange={(value) => setCategory(value as AuditCategory)}>
+                    <SelectTrigger
+                      aria-label={t('activity.category.label')}
+                      className="h-7 max-w-[150px] gap-1.5 border-0 bg-transparent px-2 text-xs text-muted-foreground shadow-none focus-visible:ring-0"
+                    >
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {categoryOptions.map((option) => (
+                        <SelectItem key={option.value} value={option.value}>
+                          {option.label}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
                 </div>
               }
               clearLabel={t('common.clearSearch')}
@@ -342,19 +362,25 @@ export function ActivityPage({ entries, appName }: { entries: AuditEntry[]; appN
               placeholder={t('activity.searchPlaceholder')}
               value={query}
             />
-            <SegmentedControl
-              className="h-[34px] [&]:rounded-full [&>button]:h-7 [&>button]:rounded-full"
-              label={t('activity.status.label')}
-              onValueChange={setStatus}
-              options={statusOptions}
-              value={status}
-            />
+            <Tabs value={status} onValueChange={(value) => setStatus(value as AuditStatusFilter)}>
+              <TabsList aria-label={t('activity.status.label')}>
+                {statusOptions.map((option) => (
+                  <TabsTrigger key={option.value} value={option.value}>
+                    {option.label}
+                  </TabsTrigger>
+                ))}
+              </TabsList>
+            </Tabs>
           </div>
         </>
       )}
 
       {!entries.length && total === 0 && !hasActiveFilters ? (
-        <PageEmptyState title={t('activity.empty')} description={t('activity.emptyDescription', { appName })} />
+        <EmptyState
+          className="flex-1 border-0 bg-transparent"
+          title={t('activity.empty')}
+          description={t('activity.emptyDescription', { appName })}
+        />
       ) : !results.length ? (
         <div className="grid min-h-[220px] flex-1 place-items-center px-6 py-10 text-center">
           <div>

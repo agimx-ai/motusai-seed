@@ -130,7 +130,7 @@ export function Tool({ part }: { part: DynamicToolUIPart }) {
   const title = pres.labelKey ? t(pres.labelKey) : part.toolName;
 
   const statusTone = isRunning
-    ? 'text-accent'
+    ? 'text-primary'
     : failed || isHardError
       ? 'text-amber-600 dark:text-amber-400'
       : 'text-emerald-600 dark:text-emerald-400';

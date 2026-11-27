@@ -33,7 +33,7 @@ export function MessageContent({
   if (from === 'user') {
     return (
       <div
-        className={`max-w-[86%] whitespace-pre-wrap break-words rounded-2xl rounded-br-sm bg-accent/12 px-3.5 py-2 text-[13px] leading-relaxed text-foreground ${className}`}
+        className={`max-w-[86%] whitespace-pre-wrap break-words rounded-2xl rounded-br-sm bg-primary/10 px-3.5 py-2 text-[13px] leading-relaxed text-foreground ${className}`}
       >
         {children}
       </div>

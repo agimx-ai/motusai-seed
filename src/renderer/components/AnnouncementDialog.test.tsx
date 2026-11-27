@@ -73,12 +73,12 @@ describe('fixed announcement template', () => {
     expect(document.querySelector('dialog')?.dataset.template).toBe(template);
     const action = screen.getByRole('button', { name: '了解更多' });
     const dismiss = screen.getByRole('button', { name: '知道了' });
-    expect(action.className).toContain('seed-action-button');
-    expect(action.className).toContain('bg-[#202022]!');
-    expect(action.className).toContain('text-white!');
-    expect(dismiss.className).toContain('seed-action-button');
-    expect(dismiss.className).toContain('bg-[#ecebe6]!');
-    expect(dismiss.className).toContain('text-[#262629]!');
+    expect(action.dataset.slot).toBe('button');
+    expect(action.className).toContain('bg-[#202022]');
+    expect(action.className).toContain('text-white');
+    expect(dismiss.dataset.slot).toBe('button');
+    expect(dismiss.className).toContain('bg-[#ecebe6]');
+    expect(dismiss.className).toContain('text-[#262629]');
     const brand = screen.getByText('MotusAI Seed');
     expect(brand.closest('header')).not.toBeNull();
     fireEvent.click(screen.getByRole('button', { name: '知道了' }));

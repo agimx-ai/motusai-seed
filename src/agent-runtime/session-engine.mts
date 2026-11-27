@@ -649,6 +649,28 @@ export class BuiltinAgentSessionEngine {
       };
       slot.abortController.signal.addEventListener('abort', onAbort, { once: true });
 
+      const toolDeltaBuffers = new Map<
+        number,
+        { id: string; name: string; buffer: string; lastFlush: number }
+      >();
+      const flushToolDelta = (contentIndex?: number) => {
+        const targets = contentIndex !== undefined
+          ? (toolDeltaBuffers.has(contentIndex) ? [[contentIndex, toolDeltaBuffers.get(contentIndex)!] as const] : [])
+          : [...toolDeltaBuffers.entries()];
+        for (const [idx, entry] of targets) {
+          if (entry.buffer) {
+            this.pushRunEvent(slot, 'tool.delta', {
+              tool_call_id: entry.id,
+              tool_name: entry.name,
+              delta: entry.buffer,
+            });
+            entry.buffer = '';
+            entry.lastFlush = Date.now();
+          }
+          if (contentIndex === undefined) toolDeltaBuffers.delete(idx);
+        }
+      };
+
       unsubscribe = session.subscribe((event: AgentSessionEvent) => {
         if (event.type === 'message_start' && event.message.role === 'assistant') {
           this.pushRunEvent(slot, 'assistant.started', {});
@@ -656,9 +678,34 @@ export class BuiltinAgentSessionEngine {
           this.pushRunEvent(slot, 'assistant.delta', { delta: event.assistantMessageEvent.delta });
         } else if (event.type === 'message_update' && event.assistantMessageEvent.type === 'thinking_delta') {
           this.pushRunEvent(slot, 'assistant.reasoning', { delta: event.assistantMessageEvent.delta });
+        } else if (event.type === 'message_update' && event.assistantMessageEvent.type === 'toolcall_delta') {
+          const idx = event.assistantMessageEvent.contentIndex;
+          const block = event.assistantMessageEvent.partial?.content?.[idx] as
+            | { type?: string; id?: string; name?: string }
+            | undefined;
+          const toolName = typeof block?.name === 'string' ? block.name : '';
+          const toolCallId = typeof block?.id === 'string' ? block.id : `tc-${idx}`;
+          const delta = event.assistantMessageEvent.delta || '';
+          if (toolName && delta) {
+            let entry = toolDeltaBuffers.get(idx);
+            if (!entry) {
+              entry = { id: toolCallId, name: toolName, buffer: '', lastFlush: 0 };
+              toolDeltaBuffers.set(idx, entry);
+            }
+            entry.buffer += delta;
+            const now = Date.now();
+            if (entry.buffer.length >= 220 || now - entry.lastFlush >= 180) {
+              flushToolDelta(idx);
+            }
+          }
+        } else if (event.type === 'message_update' && event.assistantMessageEvent.type === 'toolcall_end') {
+          flushToolDelta(event.assistantMessageEvent.contentIndex);
+          toolDeltaBuffers.delete(event.assistantMessageEvent.contentIndex);
         } else if (event.type === 'message_end' && event.message.role === 'assistant') {
+          flushToolDelta();
           this.pushRunEvent(slot, 'assistant.message', { text: extractMessageText(event.message) });
         } else if (event.type === 'tool_execution_start') {
+          flushToolDelta();
           this.pushRunEvent(slot, 'tool.started', {
             tool_call_id: event.toolCallId,
             tool_name: event.toolName,

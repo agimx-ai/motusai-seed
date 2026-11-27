@@ -20,6 +20,24 @@ export type WorkbenchCanvasSelection = {
   childSummary?: string[];
 };
 
+export type WorkbenchAiCursorTarget = {
+  id: string;
+  label: string;
+  color: string;
+  darkColor?: string;
+  file?: string;
+  targetSelector?: string;
+  targetRect?: WorkbenchCanvasRect;
+  hintText?: string;
+  done?: boolean;
+};
+
+export const WORKBENCH_AI_CURSOR_PALETTE: ReadonlyArray<{ color: string; darkColor: string }> = [
+  { color: '#007aff', darkColor: '#0a84ff' },
+  { color: '#8b5cf6', darkColor: '#a78bfa' },
+  { color: '#0ea5e9', darkColor: '#38bdf8' },
+];
+
 export type WorkbenchCanvasAiPhase =
   | 'idle'
   | 'thinking'
@@ -36,9 +54,104 @@ export type WorkbenchCanvasAiActivity = {
   targetSelector?: string;
   targetRect?: WorkbenchCanvasRect;
   hintText?: string;
+  /** Adaptive 1-3 concurrent AI cursors bound strictly to real DOM targets (1 for single edit, 2-3 for multi-file edits) */
+  cursors?: WorkbenchAiCursorTarget[];
   /** Monotonic token bumped on each distinct tool/phase transition to trigger cursor ripple */
   seq?: number;
 };
+
+const BILINGUAL_COMPONENT_HINTS: ReadonlyArray<[RegExp, string, string]> = [
+  [/metric|kpi|stat|summary/i, 'AI · 核心指标', '核心指标 关键指标 进行中 指标'],
+  [/portfolio|project|progress/i, 'AI · 项目进度', '项目进度 研发项目 项目组合 进度'],
+  [/milestone|timeline|roadmap/i, 'AI · 关键里程碑', '里程碑 节点 计划'],
+  [/deliver|release|ship/i, 'AI · 交付进度', '交付 发布 风险'],
+  [/task|todo|ledger|table|list/i, 'AI · 任务台账', '任务 台账 待办 跟进'],
+  [/risk|alert|issue/i, 'AI · 风险预警', '风险 异常 预警'],
+  [/chart|trend|analytic/i, 'AI · 趋势分析', '趋势 图表 统计'],
+  [/filter|toolbar|search/i, 'AI · 筛选工具栏', '筛选 搜索'],
+];
+
+export function formatFileCursorLabel(filePath: string): { label: string; hintText: string; isNonVisual?: boolean } {
+  const normalized = filePath.replace(/\\/g, '/').trim();
+  const base = normalized.split('/').pop() || normalized;
+  const stem = base.replace(/\.(?:tsx?|jsx?|json|css)$/i, '');
+  if (base === 'schema.ts') return { label: 'AI · 数据模型', hintText: '', isNonVisual: true };
+  if (base === 'meta.json') return { label: 'AI · 页面配置', hintText: '', isNonVisual: true };
+  if (base === 'App.tsx') return { label: 'AI · 主页面布局', hintText: 'header main' };
+  const words = stem
+    .replace(/([a-z])([A-Z])/g, '$1 $2')
+    .replace(/[-_]+/g, ' ')
+    .trim();
+  for (const [pattern, cnLabel, cnHints] of BILINGUAL_COMPONENT_HINTS) {
+    if (pattern.test(stem)) {
+      return {
+        label: cnLabel,
+        hintText: `${words} ${cnHints}`.trim(),
+      };
+    }
+  }
+  return {
+    label: `AI · ${stem}`,
+    hintText: words || stem,
+  };
+}
+
+export function buildAdaptiveAiCursors(params: {
+  phase: WorkbenchCanvasAiPhase;
+  primaryLabel: string;
+  selection?: WorkbenchCanvasSelection | null;
+  files?: string[];
+  hintText?: string;
+}): WorkbenchAiCursorTarget[] {
+  const { phase, primaryLabel, selection, files = [], hintText } = params;
+  const isDone = phase === 'done';
+
+  // Only include files that map to real visual UI components (or explicit files being edited)
+  const distinctFiles = Array.from(new Set(files.filter((f) => f && f !== 'meta.json'))).slice(0, 3);
+
+  // Multi-file edit: spawn up to 3 color-coded cursors; each resolves strictly against real DOM targets
+  if (distinctFiles.length >= 2 && (phase === 'edit' || phase === 'verify' || phase === 'publish')) {
+    return distinctFiles.map((file, idx) => {
+      const palette = WORKBENCH_AI_CURSOR_PALETTE[idx % WORKBENCH_AI_CURSOR_PALETTE.length]!;
+      const formatted = formatFileCursorLabel(file);
+      return {
+        id: `file-${file}`,
+        label: formatted.label,
+        color: palette.color,
+        darkColor: palette.darkColor,
+        file,
+        ...(idx === 0 && selection?.selector ? { targetSelector: selection.selector } : {}),
+        ...(idx === 0 && selection?.rect ? { targetRect: selection.rect } : {}),
+        ...(formatted.hintText ? { hintText: formatted.hintText } : {}),
+        done: isDone,
+      };
+    });
+  }
+
+  // Single-target edit: 1 primary cursor (#007aff)
+  const primaryPalette = WORKBENCH_AI_CURSOR_PALETTE[0]!;
+  const singleFile = distinctFiles[0];
+  const singleFormatted = singleFile ? formatFileCursorLabel(singleFile) : null;
+  // Never fall back to prompt hintText when editing non-visual files like schema.ts
+  const resolvedHint = singleFormatted?.isNonVisual
+    ? ''
+    : [singleFormatted?.hintText, hintText].filter(Boolean).join(' ');
+  const resolvedLabel =
+    !selection && singleFormatted && !isDone && phase === 'edit' ? singleFormatted.label : primaryLabel;
+  return [
+    {
+      id: 'primary',
+      label: resolvedLabel,
+      color: primaryPalette.color,
+      darkColor: primaryPalette.darkColor,
+      ...(singleFile ? { file: singleFile } : {}),
+      ...(selection?.selector ? { targetSelector: selection.selector } : {}),
+      ...(selection?.rect ? { targetRect: selection.rect } : {}),
+      ...(resolvedHint ? { hintText: resolvedHint } : {}),
+      done: isDone,
+    },
+  ];
+}
 
 const SELECTION_START_TAG = '[画布选区上下文]';
 const SELECTION_END_TAG = '[/画布选区上下文]';

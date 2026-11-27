@@ -21,7 +21,7 @@ export function Suggestions({
           type="button"
           disabled={disabled}
           onClick={() => onSelect(item)}
-          className="rounded-xl border border-border/80 bg-background px-2.5 py-2 text-left text-[11.5px] leading-snug text-muted-foreground transition-colors hover:border-accent/50 hover:bg-muted/40 hover:text-foreground disabled:opacity-50"
+          className="rounded-xl border border-border/80 bg-background px-2.5 py-2 text-left text-[11.5px] leading-snug text-muted-foreground transition-colors hover:border-primary/50 hover:bg-muted/40 hover:text-foreground disabled:opacity-50"
         >
           {item}
         </button>
@@ -121,7 +121,7 @@ export function PromptInput({
     >
       {canvasSelection && (
         <div className="mb-1.5 flex items-center gap-1.5 px-1">
-          <span className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-accent/30 bg-accent/10 px-2.5 py-0.5 text-[11px] font-medium text-accent">
+          <span className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-primary/30 bg-primary/10 px-2.5 py-0.5 text-[11px] font-medium text-primary">
             <Crosshair size={11} className="shrink-0" />
             <span className="truncate">{canvasSelection.label}</span>
             {canvasSelection.mode === 'element' && canvasSelection.tagName && (
@@ -131,7 +131,7 @@ export function PromptInput({
               <button
                 type="button"
                 onClick={onClearSelection}
-                className="ml-0.5 rounded-full p-0.5 transition-colors hover:bg-accent/20"
+                className="ml-0.5 rounded-full p-0.5 transition-colors hover:bg-primary/20"
                 aria-label="Clear selection"
               >
                 <X size={10} />
@@ -152,7 +152,7 @@ export function PromptInput({
             aria-pressed={selectMode}
             className={`mb-0.5 grid h-7 w-7 shrink-0 place-items-center rounded-full transition-colors disabled:opacity-40 ${
               selectMode
-                ? 'bg-accent/15 text-accent ring-1 ring-accent/40'
+                ? 'bg-[#007aff]/15 text-[#007aff] ring-1 ring-[#007aff]/40 dark:bg-[#0a84ff]/20 dark:text-[#0a84ff] dark:ring-[#0a84ff]/40'
                 : 'text-muted-foreground hover:bg-muted hover:text-foreground'
             }`}
           >
@@ -190,7 +190,7 @@ export function PromptInput({
               >
                 <SlidersHorizontal size={14} />
                 {selectedModel && (
-                  <span className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-accent" />
+                  <span className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-primary" />
                 )}
               </button>
 
@@ -204,12 +204,12 @@ export function PromptInput({
                     }}
                     className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors ${
                       !selectedModel
-                        ? 'bg-accent/10 font-medium text-foreground'
+                        ? 'bg-primary/10 font-medium text-foreground'
                         : 'text-muted-foreground hover:bg-muted hover:text-foreground'
                     }`}
                   >
                     <span className="truncate">{defaultModelLabel || 'Default'}</span>
-                    {!selectedModel && <Check size={12} className="shrink-0 text-accent" />}
+                    {!selectedModel && <Check size={12} className="shrink-0 text-primary" />}
                   </button>
                   {models.map((m) => {
                     const active = selectedModel === m.id;
@@ -223,12 +223,12 @@ export function PromptInput({
                         }}
                         className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors ${
                           active
-                            ? 'bg-accent/10 font-medium text-foreground'
+                            ? 'bg-primary/10 font-medium text-foreground'
                             : 'text-muted-foreground hover:bg-muted hover:text-foreground'
                         }`}
                       >
                         <span className="truncate">{m.name || m.id}</span>
-                        {active && <Check size={12} className="shrink-0 text-accent" />}
+                        {active && <Check size={12} className="shrink-0 text-primary" />}
                       </button>
                     );
                   })}
@@ -255,7 +255,7 @@ export function PromptInput({
               aria-label={sendLabel}
               className={`grid h-7 w-7 shrink-0 place-items-center rounded-full transition-colors ${
                 canSend
-                  ? 'bg-accent text-accent-foreground hover:opacity-90'
+                  ? 'bg-primary text-primary-foreground hover:opacity-90'
                   : 'cursor-not-allowed bg-muted text-muted-foreground/55'
               }`}
             >

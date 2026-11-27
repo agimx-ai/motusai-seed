@@ -1,7 +1,7 @@
 import type { SeedCatalogPlugin } from '../../shared/contracts';
 import { useTranslation } from 'react-i18next';
+import { Switch } from '@motus-ai/seed-sdk/react';
 import { SettingsRow } from '../components/SettingsControls';
-import { ToggleSwitch } from '../components/ToggleSwitch';
 import { PluginDataResetSetting } from '../features/plugins/PluginDataResetSetting';
 
 export function PluginSettingsPage({
@@ -31,11 +31,11 @@ export function PluginSettingsPage({
           title={t('settings.autoUpdatePlugins')}
           description={t('settings.autoUpdatePluginsDescription')}
           action={
-            <ToggleSwitch
+            <Switch
               checked={autoUpdatePlugins}
-              label={t('settings.autoUpdatePlugins')}
+              aria-label={t('settings.autoUpdatePlugins')}
               disabled={busy}
-              onClick={onAutoUpdatePluginsChange}
+              onCheckedChange={onAutoUpdatePluginsChange}
             />
           }
         />
@@ -43,11 +43,11 @@ export function PluginSettingsPage({
           title={t('settings.pluginDevelopment')}
           description={t('settings.pluginDevelopmentDescription')}
           action={
-            <ToggleSwitch
+            <Switch
               checked={pluginDevelopmentEnabled}
-              label={t('settings.pluginDevelopment')}
+              aria-label={t('settings.pluginDevelopment')}
               disabled={busy}
-              onClick={onPluginDevelopmentChange}
+              onCheckedChange={onPluginDevelopmentChange}
             />
           }
         />

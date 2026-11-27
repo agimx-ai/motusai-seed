@@ -52,7 +52,7 @@ function restartElectron() {
 }
 
 const compiledMainWatcher = watch(compiledMainRoot, { recursive: true }, (_event, filename) => {
-  if (filename?.endsWith('.js') || filename?.endsWith('.json')) restartElectron()
+  if (filename?.endsWith('.js') || filename?.endsWith('.mjs') || filename?.endsWith('.json')) restartElectron()
 })
 
 function stop() {

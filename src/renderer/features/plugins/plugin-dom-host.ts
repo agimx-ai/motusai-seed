@@ -1,4 +1,6 @@
 import * as sdk from '@motus-ai/seed-sdk';
+import * as sdkPatterns from '@motus-ai/seed-sdk/patterns';
+import * as sdkPrimitives from '@motus-ai/seed-sdk/primitives';
 import * as sdkReact from '@motus-ai/seed-sdk/react';
 import * as react from 'react';
 import * as jsx from 'react/jsx-runtime';
@@ -16,6 +18,8 @@ const sessions = new Map<string, PluginDomHost>();
 const modules = {
   '@motus-ai/seed-sdk': sdk,
   '@motus-ai/seed-sdk/react': sdkReact,
+  '@motus-ai/seed-sdk/primitives': sdkPrimitives,
+  '@motus-ai/seed-sdk/patterns': sdkPatterns,
   react,
   'react/jsx-runtime': jsx,
   'react/jsx-dev-runtime': jsxDev,

@@ -1,5 +1,5 @@
 import { createRequire } from 'node:module';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import * as esbuild from 'esbuild';
 import { compile as compileTailwind } from '@tailwindcss/node';
@@ -17,9 +17,14 @@ const outDir = join(root, 'dist', 'workbench-sandbox');
  */
 function browserImportMapExternalsPlugin(specifiers) {
   const set = new Set(specifiers);
+  const cjsDefaultSpecifiers = new Set(['react', 'react/jsx-runtime', 'react-dom', 'react-dom/client']);
   return {
     name: 'browser-importmap-externals',
     setup(build) {
+      build.onResolve({ filter: /^@motus-ai\/seed-sdk\/(primitives|patterns)$/ }, (args) => {
+        const sub = args.path.endsWith('/primitives') ? 'primitives' : 'patterns';
+        return { path: join(root, 'packages', 'seed-sdk', 'src', 'react', sub, 'index.ts') };
+      });
       build.onResolve({ filter: /.*/ }, (args) => {
         if (args.namespace === 'importmap-shim') {
           return { path: args.path, external: true };
@@ -33,7 +38,9 @@ function browserImportMapExternalsPlugin(specifiers) {
         return null;
       });
       build.onLoad({ filter: /.*/, namespace: 'importmap-shim' }, (args) => ({
-        contents: `export * from ${JSON.stringify(args.path)};\nexport { default } from ${JSON.stringify(args.path)};\n`,
+        contents: cjsDefaultSpecifiers.has(args.path)
+          ? `export * from ${JSON.stringify(args.path)};\nexport { default } from ${JSON.stringify(args.path)};\n`
+          : `import * as __ns from ${JSON.stringify(args.path)};\nexport * from ${JSON.stringify(args.path)};\nexport default __ns;\n`,
         loader: 'js',
       }));
     },
@@ -79,37 +86,75 @@ const SHARED_ENTRIES = [
     name: 'workbench-ui.js',
     entry: '@motus-ai/workbench-sdk/ui',
     mode: 'esm-star',
-    exactExternal: ['react', 'react/jsx-runtime', 'react-dom', 'react-dom/client'],
+    exactExternal: ['react', 'react/jsx-runtime', 'react-dom', 'react-dom/client', 'lucide-react'],
   },
 ];
 
 const BASE_CSS = `:root {
   color-scheme: light;
-  --background: #ffffff;
-  --foreground: #171717;
-  --card: #ffffff;
-  --muted: #f3f4f6;
-  --muted-foreground: #6b7280;
-  --border: #e5e7eb;
-  --accent: #2563eb;
-  --accent-foreground: #ffffff;
-  --danger: #dc2626;
+  --radius: 0.625rem;
+  --background: oklch(1 0 0);
+  --foreground: oklch(0.145 0 0);
+  --card: oklch(1 0 0);
+  --card-foreground: oklch(0.145 0 0);
+  --popover: oklch(1 0 0);
+  --popover-foreground: oklch(0.145 0 0);
+  --primary: oklch(0.205 0 0);
+  --primary-foreground: oklch(0.985 0 0);
+  --secondary: oklch(0.97 0 0);
+  --secondary-foreground: oklch(0.205 0 0);
+  --muted: oklch(0.97 0 0);
+  --muted-foreground: oklch(0.556 0 0);
+  --accent: oklch(0.97 0 0);
+  --accent-foreground: oklch(0.205 0 0);
+  --destructive: oklch(0.577 0.245 27.325);
+  --destructive-foreground: oklch(0.985 0 0);
+  --danger: var(--destructive);
+  --border: oklch(0.922 0 0);
+  --input: oklch(0.922 0 0);
+  --ring: oklch(0.708 0 0);
 }
-:root.dark {
+:root.dark,
+:root[data-theme='dark'] {
   color-scheme: dark;
-  --background: #141414;
-  --foreground: #f3f4f6;
-  --card: #1c1c1e;
-  --muted: #262629;
-  --muted-foreground: #9ca3af;
-  --border: #2e2e32;
-  --accent: #3b82f6;
-  --accent-foreground: #ffffff;
-  --danger: #f87171;
+  --background: oklch(0.145 0 0);
+  --foreground: oklch(0.985 0 0);
+  --card: oklch(0.185 0 0);
+  --card-foreground: oklch(0.985 0 0);
+  --popover: oklch(0.185 0 0);
+  --popover-foreground: oklch(0.985 0 0);
+  --primary: oklch(0.922 0 0);
+  --primary-foreground: oklch(0.205 0 0);
+  --secondary: oklch(0.269 0 0);
+  --secondary-foreground: oklch(0.985 0 0);
+  --muted: oklch(0.245 0 0);
+  --muted-foreground: oklch(0.708 0 0);
+  --accent: oklch(0.269 0 0);
+  --accent-foreground: oklch(0.985 0 0);
+  --destructive: oklch(0.704 0.191 22.216);
+  --destructive-foreground: oklch(0.985 0 0);
+  --danger: var(--destructive);
+  --border: oklch(1 0 0 / 11%);
+  --input: oklch(1 0 0 / 15%);
+  --ring: oklch(0.556 0 0);
 }
-*, *::before, *::after { box-sizing: border-box; }
+*, *::before, *::after { box-sizing: border-box; border-color: var(--border); }
 html, body, #root { margin: 0; padding: 0; min-height: 100%; background: var(--background); color: var(--foreground); font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Microsoft YaHei", sans-serif; -webkit-font-smoothing: antialiased; }
 `;
+
+async function readAllTsSources(dir) {
+  const entries = await readdir(dir, { withFileTypes: true });
+  const parts = [];
+  for (const entry of entries) {
+    const full = join(dir, entry.name);
+    if (entry.isDirectory()) {
+      parts.push(...(await readAllTsSources(full)));
+    } else if (entry.name.endsWith('.ts') || entry.name.endsWith('.tsx')) {
+      parts.push(await readFile(full, 'utf8'));
+    }
+  }
+  return parts;
+}
 
 async function main() {
   await mkdir(outDir, { recursive: true });
@@ -138,19 +183,41 @@ async function main() {
       });
     }),
   );
-  const uiSource = await readFile(join(root, 'packages', 'workbench-sdk', 'src', 'ui.tsx'), 'utf8');
+
+  const uiSources = [
+    await readFile(join(root, 'packages', 'workbench-sdk', 'src', 'ui.tsx'), 'utf8'),
+    ...(await readAllTsSources(join(root, 'packages', 'seed-sdk', 'src', 'react', 'primitives'))),
+    ...(await readAllTsSources(join(root, 'packages', 'seed-sdk', 'src', 'react', 'patterns'))),
+  ].join('\n');
+
   const tw = await compileTailwind(
     `@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *, [data-theme="dark"], [data-theme="dark"] *));
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
   --color-muted: var(--muted);
   --color-muted-foreground: var(--muted-foreground);
-  --color-border: var(--border);
   --color-accent: var(--accent);
   --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
   --color-danger: var(--danger);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
 }`,
     {
       base: root,
@@ -158,11 +225,11 @@ async function main() {
     },
   );
   const candidates = new Set();
-  const tokenRegex = /[a-zA-Z0-9_:\-[\]/.%#!()]+/g;
+  const tokenRegex = /[a-zA-Z0-9_:\-[\]/.%#!()=&*>+~^$|]+/g;
   let match;
-  while ((match = tokenRegex.exec(uiSource)) !== null) {
+  while ((match = tokenRegex.exec(uiSources)) !== null) {
     const token = match[0];
-    if (token.length >= 2 && token.length <= 120) candidates.add(token);
+    if (token.length >= 2 && token.length <= 140) candidates.add(token);
   }
   const uiTailwindCss = tw.build([...candidates]);
   await writeFile(join(outDir, 'base.css'), `${uiTailwindCss}\n${BASE_CSS}`, 'utf8');

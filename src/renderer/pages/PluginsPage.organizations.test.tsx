@@ -1,12 +1,15 @@
 // @vitest-environment jsdom
 import { createRef } from 'react';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { SeedCatalogPlugin } from '../../shared/contracts';
 import { SeedI18nProvider } from '../i18n';
 import { PluginsPage } from './PluginsPage';
 
 beforeEach(() => {
+  if (!HTMLElement.prototype.hasPointerCapture) HTMLElement.prototype.hasPointerCapture = () => false;
+  if (!HTMLElement.prototype.scrollIntoView) HTMLElement.prototype.scrollIntoView = () => {};
   vi.stubGlobal('motusSeed', {
     snapshot: async () => ({ locale: 'zh-CN', languagePreference: 'zh-CN' }),
     subscribe: () => () => {},
@@ -148,15 +151,16 @@ it('preserves selection during refresh and falls back to all only when the selec
   expectPlugins(['Public', 'IQ', 'EP']);
 });
 
-it('combines tag, keyword and organization filters and can return to all tags', () => {
+it('combines tag, keyword and organization filters and can return to all tags', async () => {
+  const user = userEvent.setup();
   const items = [
     { ...plugin('Public'), labels: ['productivity'] as SeedCatalogPlugin['labels'] },
     { ...plugin('IQ', w), labels: ['productivity'] as SeedCatalogPlugin['labels'] },
     { ...plugin('EP', a), labels: ['utilities'] as SeedCatalogPlugin['labels'] },
   ];
   const view = render(page(items));
-  fireEvent.click(screen.getByRole('button', { name: '按插件标签筛选' }));
-  fireEvent.click(screen.getByRole('option', { name: '生产力' }));
+  await user.click(screen.getByRole('combobox', { name: '按插件标签筛选' }));
+  await user.click(screen.getByRole('option', { name: '生产力' }));
   expectPlugins(['Public', 'IQ']);
   fireEvent.click(screen.getByRole('button', { name: w.name }));
   expectPlugins(['IQ']);
@@ -164,26 +168,27 @@ it('combines tag, keyword and organization filters and can return to all tags', 
   expectPlugins([]);
   view.rerender(page(items));
   fireEvent.click(screen.getByRole('button', { name: '全部' }));
-  fireEvent.click(screen.getByRole('button', { name: '按插件标签筛选' }));
-  fireEvent.click(screen.getByRole('option', { name: '全部标签' }));
+  await user.click(screen.getByRole('combobox', { name: '按插件标签筛选' }));
+  await user.click(screen.getByRole('option', { name: '全部标签' }));
   expectPlugins(['Public', 'IQ', 'EP']);
 });
 
-it('derives and deduplicates tags from the directory and updates them after refresh', () => {
+it('derives and deduplicates tags from the directory and updates them after refresh', async () => {
+  const user = userEvent.setup();
   const items = [{ ...plugin('Public'), labels: ['productivity', 'productivity'] as SeedCatalogPlugin['labels'] }];
   const view = render(page(items));
-  fireEvent.click(screen.getByRole('button', { name: '按插件标签筛选' }));
+  await user.click(screen.getByRole('combobox', { name: '按插件标签筛选' }));
   expect(screen.getAllByRole('option').map((option) => option.textContent)).toEqual(['全部标签', '生产力']);
-  fireEvent.click(screen.getByRole('option', { name: '生产力' }));
+  await user.click(screen.getByRole('option', { name: '生产力' }));
   view.rerender(page(items, 'missing', false, undefined, ['productivity', 'utilities']));
-  fireEvent.click(screen.getByRole('button', { name: '按插件标签筛选' }));
+  await user.click(screen.getByRole('combobox', { name: '按插件标签筛选' }));
   expect(screen.getByRole('option', { name: '实用工具' })).toBeTruthy();
-  fireEvent.click(screen.getByRole('option', { name: '生产力' }));
+  await user.click(screen.getByRole('option', { name: '生产力' }));
   view.rerender(page([], '', true, undefined, []));
-  expect(screen.getByRole('button', { name: '按插件标签筛选' }).textContent).toContain('生产力');
+  expect(screen.getByRole('combobox', { name: '按插件标签筛选' }).textContent).toContain('生产力');
   view.rerender(page([], '', false, undefined, ['utilities']));
-  expect(screen.getByRole('button', { name: '按插件标签筛选' }).textContent).toContain('全部标签');
-  fireEvent.click(screen.getByRole('button', { name: '按插件标签筛选' }));
+  expect(screen.getByRole('combobox', { name: '按插件标签筛选' }).textContent).toContain('全部标签');
+  await user.click(screen.getByRole('combobox', { name: '按插件标签筛选' }));
   expect(screen.queryByRole('option', { name: '生产力' })).toBeNull();
   expect(screen.getByRole('option', { name: '实用工具' })).toBeTruthy();
 });

@@ -15,6 +15,9 @@ export type WorkbenchAgentActivityEvent = {
   toolName?: string;
   files?: string[];
   hintText?: string;
+  activeFile?: string;
+  previewReady?: boolean;
+  previewBundleHash?: string;
 };
 
 export type WorkbenchChatTransportApi = Pick<
@@ -313,6 +316,8 @@ export class ElectronWorkbenchChatTransport implements ChatTransport<WorkbenchUI
         let completedOnServer = false;
         let startedAt = initialStartedAt ?? Date.now();
         let syncedServerStart = initialStartedAt !== undefined;
+        const streamingToolArgs = new Map<string, string>();
+        let lastEmittedFilesKey = '';
 
         const safeEnqueue = (chunk: UIMessageChunk) => {
           if (!closed) controller.enqueue(chunk);
@@ -397,6 +402,34 @@ export class ElectronWorkbenchChatTransport implements ChatTransport<WorkbenchUI
                   safeEnqueue({ type: 'text-delta', id: activeTextId, delta });
                   break;
                 }
+                case 'tool.delta': {
+                  const toolCallId = String(evt.payload.tool_call_id || '');
+                  const toolName = String(evt.payload.tool_name || '');
+                  const delta = typeof evt.payload.delta === 'string' ? evt.payload.delta : '';
+                  if (!toolCallId || !delta) break;
+                  const accumulated = (streamingToolArgs.get(toolCallId) ?? '') + delta;
+                  streamingToolArgs.set(toolCallId, accumulated);
+
+                  if (toolName === 'workbench_write_staging') {
+                    // Extract real file keys being streamed into workbench_write_staging
+                    const fileMatches = [...accumulated.matchAll(/"([A-Za-z0-9_./-]+\.(?:tsx?|json|css))"\s*:\s*"/g)];
+                    const streamedFiles = Array.from(new Set(fileMatches.map((m) => m[1]!).filter(Boolean)));
+                    const latestFile = streamedFiles.at(-1);
+                    const nextFilesKey = streamedFiles.join(',');
+                    if (streamedFiles.length > 0 && nextFilesKey !== lastEmittedFilesKey) {
+                      lastEmittedFilesKey = nextFilesKey;
+                      onAgentActivity?.({
+                        appId,
+                        phase: 'edit',
+                        toolName,
+                        files: streamedFiles,
+                        activeFile: latestFile,
+                        ...(hintText ? { hintText } : {}),
+                      });
+                    }
+                  }
+                  break;
+                }
                 case 'tool.started': {
                   closeReasoning();
                   closeText();
@@ -422,7 +455,7 @@ export class ElectronWorkbenchChatTransport implements ChatTransport<WorkbenchUI
                     appId,
                     phase,
                     toolName,
-                    ...(files?.length ? { files } : {}),
+                    ...(files?.length ? { files, activeFile: files[0] } : {}),
                     ...(hintText ? { hintText } : {}),
                   });
                   safeEnqueue({
@@ -436,8 +469,31 @@ export class ElectronWorkbenchChatTransport implements ChatTransport<WorkbenchUI
                 }
                 case 'tool.completed': {
                   const toolCallId = String(evt.payload.tool_call_id || '');
+                  const toolName = String(evt.payload.tool_name || '');
                   const isError = Boolean(evt.payload.is_error);
                   const output = evt.payload.output;
+                  if (toolCallId) streamingToolArgs.delete(toolCallId);
+                  if (!isError && toolName === 'workbench_write_staging') {
+                    const outObj = output && typeof output === 'object' ? (output as Record<string, unknown>) : null;
+                    const writtenFiles = Array.isArray(outObj?.written)
+                      ? outObj.written.filter((f): f is string => typeof f === 'string')
+                      : undefined;
+                    const previewReady = Boolean(outObj?.previewReady);
+                    const previewBundleHash =
+                      typeof outObj?.previewBundleHash === 'string' ? outObj.previewBundleHash : undefined;
+                    lastEmittedFilesKey = '';
+                    if (previewReady || writtenFiles?.length) {
+                      onAgentActivity?.({
+                        appId,
+                        phase: 'edit',
+                        toolName,
+                        ...(writtenFiles?.length ? { files: writtenFiles, activeFile: writtenFiles.at(-1) } : {}),
+                        previewReady,
+                        ...(previewBundleHash ? { previewBundleHash } : {}),
+                        ...(hintText ? { hintText } : {}),
+                      });
+                    }
+                  }
                   if (toolCallId) {
                     if (isError) {
                       safeEnqueue({

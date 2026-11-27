@@ -116,6 +116,7 @@ export type BuiltinAgentRunEvent = {
     | 'assistant.delta'
     | 'assistant.message'
     | 'tool.started'
+    | 'tool.delta'
     | 'tool.completed'
     | 'run.completed'
     | 'run.failed'

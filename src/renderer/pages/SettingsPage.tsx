@@ -1,13 +1,19 @@
+import { Loader2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import type { SeedSnapshot } from '../../shared/contracts';
 import {
-  ActionButton,
-  SegmentedControl,
-  SelectControl,
-  type SelectControlOption,
+  Button,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+  Switch,
+  Tabs,
+  TabsList,
+  TabsTrigger,
 } from '@motus-ai/seed-sdk/react';
 import { SettingsRow } from '../components/SettingsControls';
-import { ToggleSwitch } from '../components/ToggleSwitch';
 import { ThemePreviewControl } from '../components/ThemePreviewControl';
 import type { ReducedMotionPreference } from '../hooks/use-reduced-motion';
 import type { ResolvedTheme, ThemePreference } from '../hooks/use-theme';
@@ -53,7 +59,7 @@ export function SettingsPage({
 }: SettingsPageProps) {
   const { t } = useTranslation();
   const { languagePreference, setLanguagePreference } = useSeedI18n();
-  const languageOptions: Array<SelectControlOption<SeedLanguagePreference>> = [
+  const languageOptions: Array<{ value: SeedLanguagePreference; label: string }> = [
     { value: 'system', label: t('settings.languageSystem') },
     { value: 'zh-CN', label: t('settings.languageZhCN') },
     { value: 'en-US', label: t('settings.languageEnUS') },
@@ -78,23 +84,28 @@ export function SettingsPage({
                   : t('settings.updateAutomatic');
   const updateButton =
     update.status === 'available' || (update.status === 'error' && update.availableVersion) ? (
-      <ActionButton tone="primary" onClick={onDownloadUpdate}>
+      <Button size="sm" onClick={onDownloadUpdate}>
         {t(snapshot.platform === 'darwin' ? 'settings.downloadNewVersion' : 'settings.downloadUpdate')}
-      </ActionButton>
+      </Button>
     ) : update.status === 'downloading' ? (
-      <ActionButton busy>{t('settings.downloadingUpdate', { percent: updatePercent })}</ActionButton>
+      <Button variant="outline" size="sm" disabled>
+        <Loader2 className="size-3.5 animate-spin" />
+        {t('settings.downloadingUpdate', { percent: updatePercent })}
+      </Button>
     ) : update.status === 'downloaded' ? (
-      <ActionButton tone="primary" onClick={onInstallUpdate}>
+      <Button size="sm" onClick={onInstallUpdate}>
         {t('settings.restartToUpdate')}
-      </ActionButton>
+      </Button>
     ) : (
-      <ActionButton
-        busy={update.status === 'checking'}
-        disabled={update.status === 'disabled'}
+      <Button
+        variant="outline"
+        size="sm"
+        disabled={update.status === 'disabled' || update.status === 'checking'}
         onClick={onCheckForUpdates}
       >
+        {update.status === 'checking' && <Loader2 className="size-3.5 animate-spin" />}
         {update.status === 'checking' ? t('settings.checkingUpdate') : t('settings.checkForUpdates')}
-      </ActionButton>
+      </Button>
     );
 
   return (
@@ -109,27 +120,36 @@ export function SettingsPage({
           <SettingsRow
             title={t('settings.reducedMotion')}
             action={
-              <SegmentedControl
-                label={t('settings.reducedMotion')}
+              <Tabs
                 value={reducedMotionPreference}
-                options={[
-                  { value: 'system', label: t('settings.themeSystem') },
-                  { value: 'on', label: t('settings.reducedMotionOn') },
-                  { value: 'off', label: t('settings.reducedMotionOff') },
-                ]}
-                onValueChange={onReducedMotionChange}
-              />
+                onValueChange={(value) => onReducedMotionChange(value as ReducedMotionPreference)}
+              >
+                <TabsList aria-label={t('settings.reducedMotion')}>
+                  <TabsTrigger value="system">{t('settings.themeSystem')}</TabsTrigger>
+                  <TabsTrigger value="on">{t('settings.reducedMotionOn')}</TabsTrigger>
+                  <TabsTrigger value="off">{t('settings.reducedMotionOff')}</TabsTrigger>
+                </TabsList>
+              </Tabs>
             }
           />
           <SettingsRow
             title={t('settings.language')}
             action={
-              <SelectControl
-                label={t('settings.language')}
+              <Select
                 value={languagePreference}
-                options={languageOptions}
-                onValueChange={setLanguagePreference}
-              />
+                onValueChange={(value) => setLanguagePreference(value as SeedLanguagePreference)}
+              >
+                <SelectTrigger className="h-8 w-[160px] text-[13px]" aria-label={t('settings.language')}>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {languageOptions.map((option) => (
+                    <SelectItem key={option.value} value={option.value}>
+                      {option.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
             }
           />
         </div>
@@ -141,10 +161,10 @@ export function SettingsPage({
             title={t('settings.launchAtLogin')}
             description={t('settings.launchAtLoginDescription')}
             action={
-              <ToggleSwitch
+              <Switch
                 checked={snapshot.launchAtLogin}
-                onClick={onLaunchAtLoginChange}
-                label={t('settings.launchAtLogin')}
+                onCheckedChange={onLaunchAtLoginChange}
+                aria-label={t('settings.launchAtLogin')}
               />
             }
           />
@@ -152,10 +172,10 @@ export function SettingsPage({
             title={t('settings.preventSleep')}
             description={t('settings.preventSleepDescription')}
             action={
-              <ToggleSwitch
+              <Switch
                 checked={snapshot.preventSystemSleep}
-                onClick={onPreventSystemSleepChange}
-                label={t('settings.preventSleep')}
+                onCheckedChange={onPreventSystemSleepChange}
+                aria-label={t('settings.preventSleep')}
               />
             }
           />
@@ -163,11 +183,11 @@ export function SettingsPage({
             title={t('settings.systemNotifications')}
             description={t('settings.systemNotificationsDescription')}
             action={
-              <ToggleSwitch
+              <Switch
                 checked={snapshot.systemNotificationsEnabled}
-                label={t('settings.systemNotifications')}
+                aria-label={t('settings.systemNotifications')}
                 disabled={notificationsBusy}
-                onClick={onSystemNotificationsChange}
+                onCheckedChange={onSystemNotificationsChange}
               />
             }
           />

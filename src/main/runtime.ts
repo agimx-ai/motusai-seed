@@ -951,6 +951,17 @@ export class SeedRuntime {
         });
       },
       this.diagnostics,
+      (bundle) => {
+        this.emit({
+          type: 'workbench.bundle_preview',
+          bundle: {
+            appId: bundle.appId,
+            bundleHash: bundle.bundleHash,
+            appCss: bundle.appCss,
+            updatedAt: bundle.updatedAt,
+          },
+        });
+      },
     );
     this.nativeHost = new NativePluginManager(
       buildConfig.appName,
@@ -3766,9 +3777,12 @@ export class SeedRuntime {
     });
   }
 
-  async getWorkbenchBundle(appId: string): Promise<WorkbenchPublishedBundle | null> {
+  async getWorkbenchBundle(
+    appId: string,
+    source: 'published' | 'staging' = 'published',
+  ): Promise<WorkbenchPublishedBundle | null> {
     try {
-      return await this.workbenchRuntime.getBundle(appId);
+      return await this.workbenchRuntime.getBundle(appId, source);
     } catch {
       return null;
     }

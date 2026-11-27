@@ -1,7 +1,7 @@
 import { createPortal } from 'react-dom';
 import { useEffect, useRef, type ReactNode } from 'react';
 import { X } from 'lucide-react';
-import { IconButton } from './IconButton';
+import { Button } from '../primitives/button';
 import './Collection.css';
 import { usePluginStyleScope } from '../style-scope';
 
@@ -119,7 +119,9 @@ export function PreviewDialog({
             <h2>{title}</h2>
             {description && <p>{description}</p>}
           </div>
-          <IconButton label={closeLabel} icon={<X size={17} />} onClick={onClose} />
+          <Button variant="ghost" size="icon-sm" aria-label={closeLabel} onClick={onClose}>
+            <X size={17} />
+          </Button>
         </header>
         <div className="seed-preview-content">{children}</div>
         {actions && <footer>{actions}</footer>}

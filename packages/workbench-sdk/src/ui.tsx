@@ -1,14 +1,249 @@
-import type { ButtonHTMLAttributes, InputHTMLAttributes, ReactNode, SelectHTMLAttributes, TextareaHTMLAttributes } from 'react';
+import { Children, isValidElement, type ButtonHTMLAttributes, type ComponentProps, type ReactNode, type SelectHTMLAttributes } from 'react';
+import {
+  Badge as PrimitiveBadge,
+  Button as PrimitiveButton,
+  Card as PrimitiveCard,
+  CardAction,
+  CardContent,
+  CardDescription,
+  CardFooter,
+  CardHeader,
+  CardTitle,
+  Dialog as PrimitiveDialog,
+  DialogClose,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogRoot,
+  DialogTitle,
+  DialogTrigger,
+  Input,
+  Label,
+  Popover,
+  PopoverAnchor,
+  PopoverClose,
+  PopoverContent,
+  PopoverTrigger,
+  Select as PrimitiveSelect,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectLabel,
+  SelectSeparator,
+  SelectTrigger,
+  SelectValue,
+  Separator,
+  Skeleton,
+  Switch,
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+  Tabs as PrimitiveTabs,
+  TabsContent,
+  TabsList,
+  TabsTrigger,
+  Textarea,
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipRoot,
+  TooltipTrigger,
+  badgeVariants,
+  buttonVariants,
+  cn,
+  type BadgeVariant,
+  type ButtonProps as PrimitiveButtonProps,
+  type SwitchProps,
+} from '@motus-ai/seed-sdk/primitives';
+import {
+  DataTable as StudioDataTable,
+  EditorWorkspace,
+  EmptyState,
+  FilterChipGroup,
+  FormSection,
+  HealthBar,
+  MetricCard as StudioMetricCard,
+  PageHeader as StudioPageHeader,
+  SearchInput,
+  SplitExplorer,
+  SplitExplorerItem,
+  SplitExplorerMain,
+  SplitExplorerSidebar,
+  StatusBadge,
+  type ColumnDef,
+  type FilterChipOption,
+  type HealthBarData,
+  type SemanticStatus,
+} from '@motus-ai/seed-sdk/patterns';
 
-function cx(...classes: Array<string | false | null | undefined>): string {
-  return classes.filter(Boolean).join(' ');
+// =============================================================================
+// Authoritative shadcn/ui New York v4 Primitives & Studio Admin Composite Layer
+// =============================================================================
+
+export {
+  badgeVariants,
+  buttonVariants,
+  CardAction,
+  CardContent,
+  CardDescription,
+  CardFooter,
+  CardHeader,
+  CardTitle,
+  cn,
+  DialogClose,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogRoot,
+  DialogTitle,
+  DialogTrigger,
+  Input,
+  Label,
+  Popover,
+  PopoverAnchor,
+  PopoverClose,
+  PopoverContent,
+  PopoverTrigger,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectLabel,
+  SelectSeparator,
+  SelectTrigger,
+  SelectValue,
+  Separator,
+  Skeleton,
+  Switch,
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+  TabsContent,
+  TabsList,
+  TabsTrigger,
+  Textarea,
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipRoot,
+  TooltipTrigger,
+  EditorWorkspace,
+  EmptyState,
+  FilterChipGroup,
+  FormSection,
+  HealthBar,
+  SearchInput,
+  SplitExplorer,
+  SplitExplorerItem,
+  SplitExplorerMain,
+  SplitExplorerSidebar,
+  StatusBadge,
+  type BadgeVariant,
+  type ColumnDef,
+  type FilterChipOption,
+  type HealthBarData,
+  type SemanticStatus,
+  type SwitchProps,
+};
+
+// =============================================================================
+// Studio-Styled Components with Seamless Support for Existing Saved Micro-Apps
+// =============================================================================
+
+export type ButtonProps = Omit<PrimitiveButtonProps, 'variant' | 'size'> & {
+  variant?: PrimitiveButtonProps['variant'] | 'primary' | 'danger';
+  size?: PrimitiveButtonProps['size'] | 'md';
+};
+
+export function Button({ variant = 'default', size = 'default', ...props }: ButtonProps) {
+  const mappedVariant: PrimitiveButtonProps['variant'] =
+    variant === 'primary' ? 'default' : variant === 'danger' ? 'destructive' : variant;
+  const mappedSize: PrimitiveButtonProps['size'] = size === 'md' ? 'default' : size;
+  return <PrimitiveButton variant={mappedVariant} size={mappedSize} {...props} />;
 }
 
-export function WorkbenchPage({ children, className }: { children: ReactNode; className?: string }) {
+export function Badge({
+  tone,
+  variant,
+  className,
+  ...props
+}: ComponentProps<typeof PrimitiveBadge> & {
+  tone?: 'neutral' | 'accent' | 'primary' | 'success' | 'warning' | 'danger' | 'destructive' | 'info';
+}) {
+  if (tone && !variant) {
+    const toneClass =
+      tone === 'accent' || tone === 'primary'
+        ? 'border-primary/20 bg-primary/10 text-primary'
+        : tone === 'success'
+          ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+          : tone === 'warning'
+            ? 'border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300'
+            : tone === 'danger' || tone === 'destructive'
+              ? 'border-destructive/30 bg-destructive/10 text-destructive'
+              : tone === 'info'
+                ? 'border-blue-500/30 bg-blue-500/10 text-blue-700 dark:text-blue-300'
+                : 'border-border bg-secondary text-secondary-foreground';
+    return <PrimitiveBadge variant="outline" className={cn(toneClass, className)} {...props} />;
+  }
+  return <PrimitiveBadge variant={variant} className={className} {...props} />;
+}
+
+export function StatusDot({
+  tone = 'neutral',
+  className,
+}: {
+  tone?: 'neutral' | 'success' | 'warning' | 'danger' | 'destructive' | 'info';
+  className?: string;
+}) {
+  const color =
+    tone === 'success'
+      ? 'bg-emerald-500'
+      : tone === 'warning'
+        ? 'bg-amber-500'
+        : tone === 'danger' || tone === 'destructive'
+          ? 'bg-destructive'
+          : tone === 'info'
+            ? 'bg-blue-500'
+            : 'bg-muted-foreground';
+  return <span className={cn('inline-block size-2 rounded-full', color, className)} aria-hidden="true" />;
+}
+
+const CARD_SLOTS = new Set<unknown>([CardHeader, CardContent, CardFooter]);
+
+export function Card({
+  padded,
+  className,
+  children,
+  ...props
+}: ComponentProps<typeof PrimitiveCard> & { padded?: boolean }) {
+  const hasStructuredSlots = Children.toArray(children).some(
+    (child) => isValidElement(child) && CARD_SLOTS.has(child.type),
+  );
+  if (padded === false) {
+    return (
+      <PrimitiveCard className={cn('gap-0 py-0', className)} {...props}>
+        {children}
+      </PrimitiveCard>
+    );
+  }
+  if (padded === true || !hasStructuredSlots) {
+    return (
+      <PrimitiveCard className={cn('gap-3 p-4', className)} {...props}>
+        {children}
+      </PrimitiveCard>
+    );
+  }
   return (
-    <div className={cx('mx-auto flex w-full max-w-[1280px] flex-col gap-5 px-6 py-5 text-foreground', className)}>
+    <PrimitiveCard className={className} {...props}>
       {children}
-    </div>
+    </PrimitiveCard>
   );
 }
 
@@ -17,23 +252,291 @@ export function PageHeader({
   description,
   actions,
   badge,
+  className,
 }: {
-  title: string;
-  description?: string;
+  title: ReactNode;
+  description?: ReactNode;
   actions?: ReactNode;
   badge?: ReactNode;
+  className?: string;
 }) {
   return (
-    <header className="flex flex-wrap items-start justify-between gap-4 border-b border-border pb-4">
-      <div className="min-w-0 space-y-1">
-        <div className="flex flex-wrap items-center gap-2">
-          <h1 className="m-0 text-[20px] font-semibold tracking-tight text-foreground">{title}</h1>
-          {badge}
-        </div>
-        {description && <p className="m-0 text-[13px] text-muted-foreground">{description}</p>}
-      </div>
-      {actions && <div className="flex shrink-0 flex-wrap items-center gap-2">{actions}</div>}
-    </header>
+    <StudioPageHeader
+      title={
+        badge ? (
+          <span className="inline-flex flex-wrap items-center gap-2">
+            <span>{title}</span>
+            {badge}
+          </span>
+        ) : (
+          title
+        )
+      }
+      description={description}
+      actions={actions}
+      className={className}
+    />
+  );
+}
+
+export function MetricCard({
+  label,
+  value,
+  badge,
+  footerTitle,
+  footerSubtitle,
+  description,
+  hint,
+  delta,
+  tone = 'neutral',
+  className,
+}: {
+  label: string;
+  value: ReactNode;
+  badge?: ReactNode;
+  footerTitle?: ReactNode;
+  footerSubtitle?: ReactNode;
+  description?: ReactNode;
+  hint?: ReactNode;
+  delta?: ReactNode;
+  tone?: 'neutral' | 'positive' | 'warning' | 'danger';
+  className?: string;
+}) {
+  const deltaClass =
+    tone === 'positive'
+      ? 'text-emerald-600 dark:text-emerald-400'
+      : tone === 'warning'
+        ? 'text-amber-600 dark:text-amber-400'
+        : tone === 'danger'
+          ? 'text-destructive'
+          : 'text-muted-foreground';
+  const resolvedBadge =
+    badge ?? (delta ? <span className={cn('text-xs font-medium', deltaClass)}>{delta}</span> : undefined);
+  return (
+    <StudioMetricCard
+      label={label}
+      value={value}
+      badge={resolvedBadge}
+      footerTitle={footerTitle}
+      footerSubtitle={footerSubtitle ?? description ?? hint}
+      className={className}
+    />
+  );
+}
+
+type LegacyDialogProps = {
+  open: boolean;
+  title: ReactNode;
+  description?: ReactNode;
+  onClose: () => void;
+  footer?: ReactNode;
+  children?: ReactNode;
+  className?: string;
+};
+
+export function Dialog(props: ComponentProps<typeof PrimitiveDialog> | LegacyDialogProps) {
+  if ('title' in props || 'onClose' in props) {
+    const { open, title, description, onClose, footer, children, className } = props as LegacyDialogProps;
+    return (
+      <DialogRoot
+        open={open}
+        onOpenChange={(next) => {
+          if (!next) onClose();
+        }}
+      >
+        <DialogContent className={cn('max-w-lg', className)}>
+          <DialogHeader>
+            <DialogTitle>{title}</DialogTitle>
+            {description && <DialogDescription>{description}</DialogDescription>}
+          </DialogHeader>
+          <div className="space-y-3">{children}</div>
+          {footer && <DialogFooter>{footer}</DialogFooter>}
+        </DialogContent>
+      </DialogRoot>
+    );
+  }
+  return <PrimitiveDialog {...props} />;
+}
+
+export function Drawer({
+  open,
+  title,
+  description,
+  onClose,
+  onOpenChange,
+  footer,
+  children,
+  className,
+}: {
+  open: boolean;
+  title?: ReactNode;
+  description?: ReactNode;
+  onClose?: () => void;
+  onOpenChange?: (open: boolean) => void;
+  footer?: ReactNode;
+  children?: ReactNode;
+  className?: string;
+}) {
+  return (
+    <DialogRoot
+      open={open}
+      onOpenChange={(next) => {
+        onOpenChange?.(next);
+        if (!next) onClose?.();
+      }}
+    >
+      <DialogContent
+        className={cn(
+          'top-0 right-0 bottom-0 left-auto flex h-full w-full max-w-md translate-x-0 translate-y-0 flex-col gap-0 rounded-none border-y-0 border-r-0 border-l p-0 shadow-2xl',
+          className,
+        )}
+      >
+        {(title || description) && (
+          <DialogHeader className="border-b px-5 py-4 pr-11">
+            {title && <DialogTitle>{title}</DialogTitle>}
+            {description && <DialogDescription>{description}</DialogDescription>}
+          </DialogHeader>
+        )}
+        <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4">{children}</div>
+        {footer && <DialogFooter className="border-t px-5 py-3">{footer}</DialogFooter>}
+      </DialogContent>
+    </DialogRoot>
+  );
+}
+
+type NativeSelectProps = SelectHTMLAttributes<HTMLSelectElement>;
+
+export function Select(props: ComponentProps<typeof PrimitiveSelect> | NativeSelectProps) {
+  const hasNativeOptions = Children.toArray(props.children).some(
+    (child) => isValidElement(child) && (child.type === 'option' || child.type === 'optgroup'),
+  );
+  if ('onChange' in props || hasNativeOptions) {
+    const { className, children, ...rest } = props as NativeSelectProps;
+    return (
+      <select
+        {...rest}
+        className={cn(
+          'flex h-9 items-center rounded-md border border-input bg-transparent px-3 py-1 text-sm text-foreground shadow-xs transition-[color,box-shadow] outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-input/30',
+          className,
+        )}
+      >
+        {children}
+      </select>
+    );
+  }
+  return <PrimitiveSelect {...(props as ComponentProps<typeof PrimitiveSelect>)} />;
+}
+
+type LegacyTabsProps = {
+  items: Array<{ id: string; label: ReactNode; badge?: ReactNode }>;
+  value: string;
+  onChange: (id: string) => void;
+  className?: string;
+};
+
+export function Tabs(props: ComponentProps<typeof PrimitiveTabs> | LegacyTabsProps) {
+  if ('items' in props && Array.isArray(props.items)) {
+    const { items, value, onChange, className } = props;
+    return (
+      <PrimitiveTabs value={value} onValueChange={onChange} className={className}>
+        <TabsList>
+          {items.map((item) => (
+            <TabsTrigger key={item.id} value={item.id} className="gap-1.5">
+              <span>{item.label}</span>
+              {item.badge !== undefined && (
+                <span className="text-[11px] tabular-nums text-muted-foreground">{item.badge}</span>
+              )}
+            </TabsTrigger>
+          ))}
+        </TabsList>
+      </PrimitiveTabs>
+    );
+  }
+  return <PrimitiveTabs {...(props as ComponentProps<typeof PrimitiveTabs>)} />;
+}
+
+export type DataTableColumn<TRow> = {
+  key: string;
+  header: ReactNode;
+  align?: 'left' | 'right';
+  render?: (row: TRow) => ReactNode;
+};
+
+type LegacyDataTableProps<TRow> = {
+  columns: Array<DataTableColumn<TRow>>;
+  rows: TRow[];
+  rowKey?: (row: TRow, index: number) => string;
+  onRowClick?: (row: TRow) => void;
+  empty?: ReactNode;
+  className?: string;
+};
+
+type ModernDataTableProps<TRow> = ComponentProps<typeof StudioDataTable<TRow>>;
+
+export function DataTable<TRow extends Record<string, unknown>>(
+  props: ModernDataTableProps<TRow> | LegacyDataTableProps<TRow>,
+) {
+  if ('rows' in props && Array.isArray(props.rows)) {
+    const { columns, rows, rowKey, onRowClick, empty, className } = props;
+    if (rows.length === 0 && empty && typeof empty !== 'string') {
+      return <div className={className}>{empty}</div>;
+    }
+    const tanstackColumns: ColumnDef<TRow, unknown>[] = columns.map((col) => ({
+      id: col.key,
+      accessorFn: (row) => row[col.key],
+      header: () => (
+        <span className={col.align === 'right' ? 'block text-right' : undefined}>{col.header}</span>
+      ),
+      cell: ({ row }) => {
+        const content = col.render ? col.render(row.original) : (row.original[col.key] as ReactNode);
+        return col.align === 'right' ? <div className="text-right">{content}</div> : content;
+      },
+    }));
+    const table = (
+      <StudioDataTable
+        columns={tanstackColumns}
+        data={rows}
+        getRowId={rowKey}
+        onRowClick={onRowClick}
+        emptyText={typeof empty === 'string' ? empty : undefined}
+      />
+    );
+    return className ? <div className={className}>{table}</div> : table;
+  }
+  return <StudioDataTable {...(props as ModernDataTableProps<TRow>)} />;
+}
+
+export function SplitPane({
+  sidebar,
+  main,
+  sidebarWidth = 280,
+  className,
+}: {
+  sidebar: ReactNode;
+  main: ReactNode;
+  sidebarWidth?: number;
+  className?: string;
+}) {
+  return (
+    <div
+      className={cn('grid gap-4 lg:grid-cols-[var(--split-w)_minmax(0,1fr)]', className)}
+      style={{ ['--split-w' as string]: `${sidebarWidth}px` }}
+    >
+      <div className="min-w-0">{sidebar}</div>
+      <div className="min-w-0">{main}</div>
+    </div>
+  );
+}
+
+// =============================================================================
+// Workbench Layout & Lightweight Analytical Helpers (built on Studio tokens)
+// =============================================================================
+
+export function WorkbenchPage({ children, className }: { children: ReactNode; className?: string }) {
+  return (
+    <div className={cn('mx-auto flex w-full max-w-[1280px] flex-col gap-5 px-6 py-5 text-foreground', className)}>
+      {children}
+    </div>
   );
 }
 
@@ -44,19 +547,19 @@ export function Section({
   children,
   className,
 }: {
-  title?: string;
-  description?: string;
+  title?: ReactNode;
+  description?: ReactNode;
   actions?: ReactNode;
   children: ReactNode;
   className?: string;
 }) {
   return (
-    <section className={cx('space-y-3', className)}>
+    <section className={cn('space-y-3', className)}>
       {(title || description || actions) && (
         <div className="flex flex-wrap items-end justify-between gap-2">
           <div>
-            {title && <h2 className="m-0 text-[15px] font-medium text-foreground">{title}</h2>}
-            {description && <p className="m-0 mt-0.5 text-[12px] text-muted-foreground">{description}</p>}
+            {title && <h2 className="m-0 text-sm font-semibold tracking-tight text-foreground">{title}</h2>}
+            {description && <p className="m-0 mt-0.5 text-xs text-muted-foreground">{description}</p>}
           </div>
           {actions && <div className="flex items-center gap-2">{actions}</div>}
         </div>
@@ -66,175 +569,29 @@ export function Section({
   );
 }
 
-export function Card({
+export function StatGrid({
   children,
+  columns = 4,
   className,
-  padded = true,
 }: {
   children: ReactNode;
+  columns?: 2 | 3 | 4;
   className?: string;
-  padded?: boolean;
 }) {
-  return (
-    <div className={cx('rounded-xl border border-border bg-card text-foreground', padded && 'p-4', className)}>
-      {children}
-    </div>
-  );
-}
-
-export function StatGrid({ children, columns = 4 }: { children: ReactNode; columns?: 2 | 3 | 4 }) {
   const grid =
     columns === 2
       ? 'grid-cols-1 sm:grid-cols-2'
       : columns === 3
         ? 'grid-cols-1 sm:grid-cols-3'
         : 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-4';
-  return <div className={cx('grid gap-3', grid)}>{children}</div>;
+  return <div className={cn('grid gap-3', grid, className)}>{children}</div>;
 }
 
-export function MetricCard({
-  label,
-  value,
-  delta,
-  tone = 'neutral',
-  hint,
-}: {
-  label: string;
-  value: string | number;
-  delta?: string;
-  tone?: 'neutral' | 'positive' | 'warning' | 'danger';
-  hint?: string;
-}) {
-  const deltaClass =
-    tone === 'positive'
-      ? 'text-emerald-600 dark:text-emerald-400'
-      : tone === 'warning'
-        ? 'text-amber-600 dark:text-amber-400'
-        : tone === 'danger'
-          ? 'text-danger'
-          : 'text-muted-foreground';
+export function FilterBar({ children, className }: { children: ReactNode; className?: string }) {
   return (
-    <Card className="space-y-1.5">
-      <div className="text-[12px] font-medium text-muted-foreground">{label}</div>
-      <div className="flex items-baseline justify-between gap-2">
-        <div className="text-[24px] font-semibold tabular-nums tracking-tight text-foreground">{value}</div>
-        {delta && <span className={cx('text-[12px] font-medium', deltaClass)}>{delta}</span>}
-      </div>
-      {hint && <div className="text-[11px] text-muted-foreground">{hint}</div>}
-    </Card>
-  );
-}
-
-export function Badge({
-  children,
-  tone = 'neutral',
-  className,
-}: {
-  children: ReactNode;
-  tone?: 'neutral' | 'accent' | 'success' | 'warning' | 'danger';
-  className?: string;
-}) {
-  const styles =
-    tone === 'accent'
-      ? 'bg-accent/15 text-accent border-accent/30'
-      : tone === 'success'
-        ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30'
-        : tone === 'warning'
-          ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/30'
-          : tone === 'danger'
-            ? 'bg-danger/15 text-danger border-danger/30'
-            : 'bg-muted text-muted-foreground border-border';
-  return (
-    <span
-      className={cx(
-        'inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium leading-4',
-        styles,
-        className,
-      )}
-    >
+    <div className={cn('flex flex-wrap items-center justify-between gap-2.5', className)}>
       {children}
-    </span>
-  );
-}
-
-export function StatusDot({ tone = 'neutral' }: { tone?: 'neutral' | 'success' | 'warning' | 'danger' }) {
-  const color =
-    tone === 'success'
-      ? 'bg-emerald-500'
-      : tone === 'warning'
-        ? 'bg-amber-500'
-        : tone === 'danger'
-          ? 'bg-danger'
-          : 'bg-muted-foreground';
-  return <span className={cx('inline-block h-2 w-2 rounded-full', color)} aria-hidden="true" />;
-}
-
-export function Button({
-  variant = 'secondary',
-  size = 'md',
-  className,
-  ...props
-}: ButtonHTMLAttributes<HTMLButtonElement> & {
-  variant?: 'primary' | 'secondary' | 'ghost' | 'danger';
-  size?: 'sm' | 'md';
-}) {
-  const variants = {
-    primary: 'bg-accent text-accent-foreground border-transparent hover:opacity-90',
-    secondary: 'bg-card text-foreground border-border hover:bg-muted',
-    ghost: 'bg-transparent text-muted-foreground border-transparent hover:bg-muted hover:text-foreground',
-    danger: 'bg-danger/10 text-danger border-danger/30 hover:bg-danger/20',
-  };
-  const sizes = {
-    sm: 'h-7 px-2.5 text-[12px] rounded-lg',
-    md: 'h-8 px-3 text-[13px] rounded-lg',
-  };
-  return (
-    <button
-      type="button"
-      {...props}
-      className={cx(
-        'inline-flex items-center justify-center gap-1.5 border font-medium transition disabled:cursor-not-allowed disabled:opacity-50',
-        variants[variant],
-        sizes[size],
-        className,
-      )}
-    />
-  );
-}
-
-export function Input({ className, ...props }: InputHTMLAttributes<HTMLInputElement>) {
-  return (
-    <input
-      {...props}
-      className={cx(
-        'h-8 w-full rounded-lg border border-border bg-background px-2.5 text-[13px] text-foreground placeholder:text-muted-foreground focus:border-accent focus:outline-none',
-        className,
-      )}
-    />
-  );
-}
-
-export function Textarea({ className, ...props }: TextareaHTMLAttributes<HTMLTextAreaElement>) {
-  return (
-    <textarea
-      {...props}
-      className={cx(
-        'w-full rounded-lg border border-border bg-background px-2.5 py-2 text-[13px] text-foreground placeholder:text-muted-foreground focus:border-accent focus:outline-none',
-        className,
-      )}
-    />
-  );
-}
-
-export function Select({ className, ...props }: SelectHTMLAttributes<HTMLSelectElement>) {
-  return (
-    <select
-      {...props}
-      className={cx(
-        'h-8 rounded-lg border border-border bg-background px-2.5 text-[13px] text-foreground focus:border-accent focus:outline-none',
-        className,
-      )}
-    />
+    </div>
   );
 }
 
@@ -243,149 +600,23 @@ export function FormField({
   hint,
   error,
   children,
+  className,
 }: {
-  label: string;
-  hint?: string;
-  error?: string;
+  label: ReactNode;
+  hint?: ReactNode;
+  error?: ReactNode;
   children: ReactNode;
+  className?: string;
 }) {
   return (
-    <label className="grid gap-1 text-[12px]">
-      <span className="font-medium text-foreground">{label}</span>
+    <div className={cn('flex flex-col gap-1.5', className)}>
+      <Label>{label}</Label>
       {children}
       {error ? (
-        <span className="text-[11px] text-danger">{error}</span>
+        <span className="text-[11px] text-destructive">{error}</span>
       ) : hint ? (
         <span className="text-[11px] text-muted-foreground">{hint}</span>
       ) : null}
-    </label>
-  );
-}
-
-export function FilterBar({ children, className }: { children: ReactNode; className?: string }) {
-  return (
-    <div className={cx('flex flex-wrap items-center gap-2 rounded-xl border border-border bg-card p-3', className)}>
-      {children}
-    </div>
-  );
-}
-
-export function Tabs({
-  items,
-  value,
-  onChange,
-}: {
-  items: Array<{ id: string; label: string; badge?: string | number }>;
-  value: string;
-  onChange: (id: string) => void;
-}) {
-  return (
-    <div className="inline-flex flex-wrap items-center gap-1 rounded-xl border border-border bg-muted/40 p-1" role="tablist">
-      {items.map((item) => {
-        const active = item.id === value;
-        return (
-          <button
-            key={item.id}
-            type="button"
-            role="tab"
-            aria-selected={active}
-            onClick={() => onChange(item.id)}
-            className={cx(
-              'inline-flex h-7 items-center gap-1.5 rounded-lg px-3 text-[12px] font-medium transition',
-              active ? 'bg-card text-foreground shadow-xs' : 'text-muted-foreground hover:text-foreground',
-            )}
-          >
-            <span>{item.label}</span>
-            {item.badge !== undefined && <span className="text-[11px] opacity-75">{item.badge}</span>}
-          </button>
-        );
-      })}
-    </div>
-  );
-}
-
-export type DataTableColumn<TRow> = {
-  key: string;
-  header: string;
-  align?: 'left' | 'right';
-  render?: (row: TRow) => ReactNode;
-};
-
-export function DataTable<TRow extends Record<string, unknown>>({
-  columns,
-  rows,
-  rowKey,
-  onRowClick,
-  empty,
-}: {
-  columns: Array<DataTableColumn<TRow>>;
-  rows: TRow[];
-  rowKey?: (row: TRow, index: number) => string;
-  onRowClick?: (row: TRow) => void;
-  empty?: ReactNode;
-}) {
-  if (!rows.length) {
-    return (
-      <Card>
-        {empty ?? <EmptyState title="暂无数据" description="当前筛选条件下没有可展示的记录。" />}
-      </Card>
-    );
-  }
-  return (
-    <div className="overflow-x-auto rounded-xl border border-border bg-card">
-      <table className="w-full border-collapse text-left text-[13px]">
-        <thead>
-          <tr className="border-b border-border bg-muted/40 text-[12px] text-muted-foreground">
-            {columns.map((column) => (
-              <th
-                key={column.key}
-                className={cx('px-3.5 py-2.5 font-medium', column.align === 'right' && 'text-right')}
-              >
-                {column.header}
-              </th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((row, index) => (
-            <tr
-              key={rowKey ? rowKey(row, index) : String(row.id ?? index)}
-              onClick={onRowClick ? () => onRowClick(row) : undefined}
-              className={cx(
-                'border-b border-border last:border-b-0',
-                onRowClick && 'cursor-pointer hover:bg-muted/40',
-              )}
-            >
-              {columns.map((column) => (
-                <td
-                  key={column.key}
-                  className={cx('px-3.5 py-2.5 align-middle text-foreground', column.align === 'right' && 'text-right tabular-nums')}
-                >
-                  {column.render ? column.render(row) : String(row[column.key] ?? '—')}
-                </td>
-              ))}
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
-  );
-}
-
-export function EmptyState({
-  title,
-  description,
-  action,
-}: {
-  title: string;
-  description?: string;
-  action?: ReactNode;
-}) {
-  return (
-    <div className="flex flex-col items-center justify-center gap-2 py-10 text-center">
-      <div className="text-[14px] font-medium text-foreground">{title}</div>
-      {description && <p className="m-0 max-w-md text-[12px] text-muted-foreground">{description}</p>}
-      {action && <div className="mt-2">{action}</div>}
     </div>
   );
 }
@@ -394,124 +625,42 @@ export function Alert({
   tone = 'info',
   title,
   children,
+  className,
 }: {
-  tone?: 'info' | 'warning' | 'danger' | 'success';
-  title?: string;
+  tone?: 'info' | 'warning' | 'destructive' | 'danger' | 'success';
+  title?: ReactNode;
   children: ReactNode;
+  className?: string;
 }) {
   const styles =
-    tone === 'danger'
-      ? 'border-danger/30 bg-danger/10 text-danger'
+    tone === 'destructive' || tone === 'danger'
+      ? 'border-destructive/30 bg-destructive/10 text-destructive'
       : tone === 'warning'
-        ? 'border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300'
+        ? 'border-amber-500/30 bg-amber-500/10 text-amber-800 dark:text-amber-300'
         : tone === 'success'
-          ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
-          : 'border-border bg-muted/50 text-foreground';
+          ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-800 dark:text-emerald-300'
+          : 'border-border bg-muted/40 text-foreground';
   return (
-    <div role="status" className={cx('rounded-xl border px-3.5 py-2.5 text-[12px] leading-5', styles)}>
-      {title && <div className="font-medium">{title}</div>}
+    <div role="alert" className={cn('rounded-lg border px-3.5 py-2.5 text-xs', styles, className)}>
+      {title && <div className="mb-0.5 font-semibold">{title}</div>}
       <div>{children}</div>
     </div>
   );
 }
 
-export function Skeleton({ className }: { className?: string }) {
-  return <div className={cx('animate-pulse rounded-lg bg-muted', className ?? 'h-5 w-full')} />;
-}
-
-export function Dialog({
-  open,
-  title,
-  onClose,
-  children,
-  footer,
+export function KeyValueList({
+  items,
+  className,
 }: {
-  open: boolean;
-  title: string;
-  onClose: () => void;
-  children: ReactNode;
-  footer?: ReactNode;
-}) {
-  if (!open) return null;
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4" onClick={onClose}>
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-label={title}
-        className="w-full max-w-lg rounded-2xl border border-border bg-card p-5 shadow-xl"
-        onClick={(event) => event.stopPropagation()}
-      >
-        <div className="mb-3 flex items-center justify-between gap-2">
-          <h3 className="m-0 text-[15px] font-semibold text-foreground">{title}</h3>
-          <Button variant="ghost" size="sm" onClick={onClose} aria-label="Close">
-            ×
-          </Button>
-        </div>
-        <div className="space-y-3">{children}</div>
-        {footer && <div className="mt-4 flex justify-end gap-2">{footer}</div>}
-      </div>
-    </div>
-  );
-}
-
-export function Drawer({
-  open,
-  title,
-  onClose,
-  children,
-}: {
-  open: boolean;
-  title: string;
-  onClose: () => void;
-  children: ReactNode;
-}) {
-  if (!open) return null;
-  return (
-    <div className="fixed inset-0 z-50 flex justify-end bg-black/35" onClick={onClose}>
-      <aside
-        role="dialog"
-        aria-modal="true"
-        aria-label={title}
-        className="flex h-full w-full max-w-md flex-col border-l border-border bg-card p-5 shadow-2xl"
-        onClick={(event) => event.stopPropagation()}
-      >
-        <div className="mb-4 flex items-center justify-between border-b border-border pb-3">
-          <h3 className="m-0 text-[15px] font-semibold text-foreground">{title}</h3>
-          <Button variant="ghost" size="sm" onClick={onClose} aria-label="Close">
-            ×
-          </Button>
-        </div>
-        <div className="min-h-0 flex-1 overflow-auto space-y-4">{children}</div>
-      </aside>
-    </div>
-  );
-}
-
-export function SplitPane({
-  sidebar,
-  main,
-  sidebarWidth = 280,
-}: {
-  sidebar: ReactNode;
-  main: ReactNode;
-  sidebarWidth?: number;
+  items: Array<{ label: ReactNode; value: ReactNode }>;
+  className?: string;
 }) {
   return (
-    <div className="grid gap-4 lg:grid-cols-[var(--split-w)_minmax(0,1fr)]" style={{ ['--split-w' as string]: `${sidebarWidth}px` }}>
-      <div className="min-w-0">{sidebar}</div>
-      <div className="min-w-0">{main}</div>
-    </div>
-  );
-}
-
-export function KeyValueList({ items }: { items: Array<{ label: string; value: ReactNode }> }) {
-  return (
-    <dl className="m-0 divide-y divide-border text-[13px]">
-      {items.map((item) => (
-        <div key={item.label} className="flex items-start justify-between gap-3 py-2">
-          <dt className="shrink-0 text-muted-foreground">{item.label}</dt>
-          <dd className="m-0 text-right font-medium text-foreground">{item.value}</dd>
+    <dl className={cn('m-0 grid grid-cols-1 gap-2 sm:grid-cols-2', className)}>
+      {items.map((item, idx) => (
+        <div key={idx} className="rounded-lg border bg-muted/20 px-3 py-2">
+          <dt className="text-[11px] text-muted-foreground">{item.label}</dt>
+          <dd className="m-0 mt-0.5 text-xs font-medium text-foreground">{item.value}</dd>
         </div>
       ))}
     </dl>
@@ -521,34 +670,40 @@ export function KeyValueList({ items }: { items: Array<{ label: string; value: R
 export function SimpleBarChart({
   data,
   unit = '',
+  className,
 }: {
-  data: Array<{ label: string; value: number; tone?: 'accent' | 'warning' | 'danger' | 'success' }>;
+  data: Array<{
+    label: string;
+    value: number;
+    tone?: 'primary' | 'accent' | 'warning' | 'destructive' | 'danger' | 'success';
+  }>;
   unit?: string;
+  className?: string;
 }) {
   const max = Math.max(1, ...data.map((item) => item.value));
   return (
-    <div className="space-y-2.5">
+    <div className={cn('space-y-2.5', className)}>
       {data.map((item) => {
         const pct = Math.max(2, Math.round((item.value / max) * 100));
-        const barColor =
-          item.tone === 'danger'
-            ? 'bg-danger'
-            : item.tone === 'warning'
-              ? 'bg-amber-500'
+        const fill =
+          item.tone === 'warning'
+            ? 'bg-amber-500'
+            : item.tone === 'destructive' || item.tone === 'danger'
+              ? 'bg-destructive'
               : item.tone === 'success'
                 ? 'bg-emerald-500'
-                : 'bg-accent';
+                : 'bg-primary';
         return (
           <div key={item.label} className="space-y-1">
-            <div className="flex items-center justify-between text-[12px]">
-              <span className="truncate text-foreground">{item.label}</span>
-              <span className="tabular-nums text-muted-foreground">
+            <div className="flex items-center justify-between text-xs">
+              <span className="text-foreground">{item.label}</span>
+              <span className="font-medium tabular-nums text-muted-foreground">
                 {item.value}
                 {unit}
               </span>
             </div>
             <div className="h-2 w-full overflow-hidden rounded-full bg-muted">
-              <div className={cx('h-full rounded-full transition-all', barColor)} style={{ width: `${pct}%` }} />
+              <div className={cn('h-full rounded-full transition-all', fill)} style={{ width: `${pct}%` }} />
             </div>
           </div>
         );
@@ -556,3 +711,5 @@ export function SimpleBarChart({
     </div>
   );
 }
+
+export type { ButtonHTMLAttributes };

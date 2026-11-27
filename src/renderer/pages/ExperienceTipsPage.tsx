@@ -1,6 +1,15 @@
 import { prefersReducedMotion, toast } from '@motus-ai/seed-sdk';
-import { ActionButton, SegmentedControl, StatusBadge } from '@motus-ai/seed-sdk/react';
-import { ChevronRight, Clock, Eye, Forward, MoreHorizontal, Pencil, Pin, ThumbsUp, Trash2, Undo2 } from 'lucide-react';
+import {
+  Button,
+  EmptyState,
+  SearchInput,
+  Skeleton,
+  StatusBadge,
+  Tabs,
+  TabsList,
+  TabsTrigger,
+} from '@motus-ai/seed-sdk/react';
+import { ChevronRight, Clock, Eye, Forward, Loader2, MoreHorizontal, Pencil, Pin, ThumbsUp, Trash2, Undo2 } from 'lucide-react';
 import { useCallback, useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
@@ -10,9 +19,6 @@ import { ExperienceMarkdown } from './ExperienceMarkdown';
 import { ExperienceRecentReaders } from './ExperienceRecentReaders';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { HeaderActionButton, HeaderRefreshButton } from '../components/HeaderActionButton';
-import { LoadingSkeleton } from '../components/LoadingSkeleton';
-import { PageEmptyState } from '../components/PageEmptyState';
-import { SearchInput } from '../components/SearchInput';
 import { UserAvatar } from '../components/UserAvatar';
 import { useSeedI18n } from '../i18n';
 import { formatPublicationDate } from '../lib/display';
@@ -106,43 +112,43 @@ function TipMetadata({ item, ranked }: { item: ExperienceTipSummary; ranked: boo
 function TipListSkeleton({ label, mine, ranked }: { label: string; mine: boolean; ranked: boolean }) {
   const List = ranked ? 'ol' : 'ul';
   return (
-    <LoadingSkeleton label={label}>
-      <List className="experience-list">
+    <div role="status" aria-label={label}>
+      <List className="experience-list" aria-hidden="true">
         {Array.from({ length: 4 }, (_, index) => (
           <li key={index}>
             {mine ? (
               <div className="experience-row">
                 <div className="experience-row-main">
-                  <strong><span className="inline-block h-3.5 w-44 max-w-full rounded bg-border align-middle" /></strong>
-                  <small><span className="inline-block h-2.5 w-24 max-w-full rounded bg-border/70 align-middle" /></small>
+                  <strong><Skeleton className="inline-block h-3.5 w-44 max-w-full align-middle" /></strong>
+                  <small><Skeleton className="inline-block h-2.5 w-24 max-w-full align-middle" /></small>
                 </div>
                 <div className="flex shrink-0 items-center gap-1">
-                  <StatusBadge className="w-16">&nbsp;</StatusBadge>
+                  <Skeleton className="h-5 w-16 rounded-full" />
                   <span className="grid size-7 place-items-center">
-                    <span className="size-3.5 rounded bg-border/70" />
+                    <Skeleton className="size-3.5" />
                   </span>
                 </div>
               </div>
             ) : (
               <div className="experience-row experience-article-row">
-                {ranked && <span className="experience-rank"><span className="mx-auto block h-4 w-3 rounded bg-border/70" /></span>}
+                {ranked && <span className="experience-rank"><Skeleton className="mx-auto block h-4 w-3" /></span>}
                 <div className="experience-row-main experience-article-row-main">
-                  <span className={`h-3.5 max-w-full self-center rounded bg-border ${index % 2 ? 'w-32' : 'w-44'}`} />
-                  <span className="h-3 w-4/5 self-center rounded bg-border/70" />
+                  <Skeleton className={`h-3.5 max-w-full self-center ${index % 2 ? 'w-32' : 'w-44'}`} />
+                  <Skeleton className="h-3 w-4/5 self-center" />
                   <span className="experience-meta">
-                    <span className="h-2.5 w-12 rounded bg-border/70" />
-                    <span className="h-2.5 w-7 rounded bg-border/70" />
-                    <span className="h-2.5 w-7 rounded bg-border/70" />
-                    <span className="h-2.5 w-16 rounded bg-border/70" />
+                    <Skeleton className="h-2.5 w-12" />
+                    <Skeleton className="h-2.5 w-7" />
+                    <Skeleton className="h-2.5 w-7" />
+                    <Skeleton className="h-2.5 w-16" />
                   </span>
                 </div>
-                <span className="experience-cover aspect-[3/2] rounded-md bg-border/70" />
+                <Skeleton className="experience-cover aspect-[3/2] rounded-md" />
               </div>
             )}
           </li>
         ))}
       </List>
-    </LoadingSkeleton>
+    </div>
   );
 }
 
@@ -172,17 +178,17 @@ function SubmissionDate({ item, locale }: { item: ExperienceTipSummary; locale: 
 
 function SubmissionStatus({ item }: { item: ExperienceTipSummary }) {
   const { t } = useTranslation();
-  if (item.unlisted) return <StatusBadge>{t('experienceTips.unlisted.status')}</StatusBadge>;
+  if (item.unlisted) return <StatusBadge status="neutral">{t('experienceTips.unlisted.status')}</StatusBadge>;
   if (item.state === 'pending') {
     const state = item.ai_review_status === 'running' ? 'reviewing'
       : item.ai_review_status === 'failed' || item.ai_review_status === 'needs_review' ? 'awaitingManualReview'
       : 'pending';
-    return <StatusBadge tone="info">{t(`experienceTips.state.${state}`)}</StatusBadge>;
+    return <StatusBadge status={state === 'reviewing' ? 'pending' : 'info'}>{t(`experienceTips.state.${state}`)}</StatusBadge>;
   }
 
   const state = item.state === 'published' && item.removal_action === null ? 'superseded' : item.state;
-  const tone = state === 'returned' ? 'warning' : state === 'published' ? 'success' : 'neutral';
-  return <StatusBadge tone={tone}>{t(`experienceTips.state.${state}`)}</StatusBadge>;
+  const status = state === 'returned' ? 'warning' : state === 'published' ? 'success' : 'neutral';
+  return <StatusBadge status={status}>{t(`experienceTips.state.${state}`)}</StatusBadge>;
 }
 
 function SubmissionReviewNotes({ notes, latest }: { notes?: readonly string[]; latest: boolean }) {
@@ -368,8 +374,21 @@ function ArticlePage({ id, title, dark, onEngagementChange }: {
     }
   }
 
-  const retryButton = <ActionButton type="button" disabled={liking} onClick={() => setRetry((value) => value + 1)}>{t('experienceTips.retry')}</ActionButton>;
-  if (error && !article) return <PageEmptyState role="alert" title={t('experienceTips.articleLoadFailed')} action={retryButton} />;
+  const retryButton = (
+    <Button variant="outline" size="sm" type="button" disabled={liking} onClick={() => setRetry((value) => value + 1)}>
+      {t('experienceTips.retry')}
+    </Button>
+  );
+  if (error && !article) {
+    return (
+      <EmptyState
+        role="alert"
+        className="flex-1 border-0 bg-transparent"
+        title={t('experienceTips.articleLoadFailed')}
+        action={retryButton}
+      />
+    );
+  }
 
   return (
     <>
@@ -436,33 +455,35 @@ function ArticlePage({ id, title, dark, onEngagementChange }: {
           <ExperienceMarkdown article={article} dark={dark} onReadingMinutes={setReadingMinutes} onImageError={() => setImageFailed(true)} />
         </article>
       ) : (
-        <LoadingSkeleton label={t('experienceTips.loading')} contentClassName="experience-article">
-          <div className="experience-article-header">
-            <div className="experience-article-title">
-              <span className={`rounded bg-border text-transparent [box-decoration-break:clone]${title ? '' : ' inline-block w-3/5'}`}>
-                {title || '\u00a0'}
-              </span>
+        <div role="status" aria-label={t('experienceTips.loading')}>
+          <div className="experience-article" aria-hidden="true">
+            <div className="experience-article-header">
+              <div className="experience-article-title">
+                <Skeleton className={`text-transparent [box-decoration-break:clone]${title ? '' : ' inline-block w-3/5'}`}>
+                  {title || '\u00a0'}
+                </Skeleton>
+              </div>
+              <div className="experience-meta experience-article-byline min-h-6">
+                <Skeleton className="h-3 w-16" />
+                <Skeleton className="h-3 w-24" />
+                <Skeleton className="h-3 w-8" />
+                <Skeleton className="h-3 w-8" />
+                <Skeleton className="h-3 w-20" />
+              </div>
             </div>
-            <div className="experience-meta experience-article-byline min-h-6">
-              <span className="h-3 w-16 rounded bg-border/70" />
-              <span className="h-3 w-24 rounded bg-border/70" />
-              <span className="h-3 w-8 rounded bg-border/70" />
-              <span className="h-3 w-8 rounded bg-border/70" />
-              <span className="h-3 w-20 rounded bg-border/70" />
+            <div className="experience-article-body space-y-6">
+              <div className="space-y-3">
+                <Skeleton className="block h-3.5 w-full" />
+                <Skeleton className="block h-3.5 w-11/12" />
+                <Skeleton className="block h-3.5 w-3/5" />
+              </div>
+              <div className="space-y-3">
+                <Skeleton className="block h-3.5 w-full" />
+                <Skeleton className="block h-3.5 w-4/5" />
+              </div>
             </div>
           </div>
-          <div className="experience-article-body space-y-6">
-            <div className="space-y-3">
-              <span className="block h-3.5 w-full rounded bg-border/70" />
-              <span className="block h-3.5 w-11/12 rounded bg-border/70" />
-              <span className="block h-3.5 w-3/5 rounded bg-border/70" />
-            </div>
-            <div className="space-y-3">
-              <span className="block h-3.5 w-full rounded bg-border/70" />
-              <span className="block h-3.5 w-4/5 rounded bg-border/70" />
-            </div>
-          </div>
-        </LoadingSkeleton>
+        </div>
       )}
       {error && <p className="experience-message" role="alert">{t('experienceTips.articleLoadFailed')}</p>}
       {imageFailed && <p className="experience-message" role="status">{t('experienceTips.imageFailed')}</p>}
@@ -686,28 +707,29 @@ export function ExperienceTipsPage({ actionsContainer, onArticleChange, articleI
               placeholder={searchLabel}
               value={searchInput}
             />
-            <SegmentedControl
-              className="h-[34px] [&]:rounded-full [&>button]:h-7 [&>button]:rounded-full"
-              label={t('nav.experience-tips')}
-              value={kind}
-              options={[
-                { value: 'articles', label: t('experienceTips.articles'), trailing: tabCount(counts?.articles) },
-                { value: 'my-submissions', label: t('experienceTips.submissions'), trailing: tabCount(counts?.my_submissions) },
-              ]}
-              onValueChange={selectList}
-            />
+            <Tabs value={kind} onValueChange={(value) => selectList(value as ExperienceTipActivityTab)}>
+              <TabsList aria-label={t('nav.experience-tips')}>
+                <TabsTrigger value="articles" className="gap-1.5">
+                  <span>{t('experienceTips.articles')}</span>
+                  {' '}
+                  {tabCount(counts?.articles)}
+                </TabsTrigger>
+                <TabsTrigger value="my-submissions" className="gap-1.5">
+                  <span>{t('experienceTips.submissions')}</span>
+                  {' '}
+                  {tabCount(counts?.my_submissions)}
+                </TabsTrigger>
+              </TabsList>
+            </Tabs>
           </div>
           {!mine && (
             <div className="flex pb-3">
-              <SegmentedControl
-                label={t('experienceTips.sort.label')}
-                value={sort}
-                options={[
-                  { value: 'latest', label: t('experienceTips.sort.latest') },
-                  { value: 'popular', label: t('experienceTips.sort.popular') },
-                ]}
-                onValueChange={selectSort}
-              />
+              <Tabs value={sort} onValueChange={(value) => selectSort(value as ExperienceTipSort)}>
+                <TabsList aria-label={t('experienceTips.sort.label')}>
+                  <TabsTrigger value="latest">{t('experienceTips.sort.latest')}</TabsTrigger>
+                  <TabsTrigger value="popular">{t('experienceTips.sort.popular')}</TabsTrigger>
+                </TabsList>
+              </Tabs>
             </div>
           )}
         </div>
@@ -752,8 +774,8 @@ export function ExperienceTipsPage({ actionsContainer, onArticleChange, articleI
                   <div className="experience-row-main experience-article-row-main">
                     <div className="flex min-w-0 items-center gap-2">
                       {!ranked && item.pinned && (
-                        <StatusBadge tone="info" className="h-5! gap-1 px-1.5!">
-                          <Pin size={11} aria-hidden="true" />
+                        <StatusBadge status="info" className="h-5 gap-1 px-1.5 text-[10px]">
+                          <Pin size={10} aria-hidden="true" />
                           {t('experienceTips.pinned')}
                         </StatusBadge>
                       )}
@@ -773,14 +795,18 @@ export function ExperienceTipsPage({ actionsContainer, onArticleChange, articleI
           <p className="experience-message text-center" role="alert">{listErrorTitle}</p>
         )}
         {showListState && (error
-          ? <PageEmptyState role="alert" title={listErrorTitle} description={t('experienceTips.refreshToRetry')} />
-          : <PageEmptyState
+          ? <EmptyState role="alert" className="flex-1 border-0 bg-transparent" title={listErrorTitle} description={t('experienceTips.refreshToRetry')} />
+          : <EmptyState
+              className="flex-1 border-0 bg-transparent"
               title={t(query ? 'experienceTips.noSearchResults' : mine ? 'experienceTips.noSubmissions' : 'experienceTips.noArticles')}
               description={t(query ? 'experienceTips.noSearchResultsDescription' : mine ? 'experienceTips.noSubmissionsDescription' : 'experienceTips.noArticlesDescription')}
             />
         )}
         {cursor && <div className="experience-controls">
-          <ActionButton type="button" busy={loading} onClick={() => void load(cursor)}>{t('experienceTips.more')}</ActionButton>
+          <Button variant="outline" size="sm" type="button" disabled={loading} onClick={() => void load(cursor)}>
+            {loading && <Loader2 className="size-3.5 animate-spin" />}
+            {t('experienceTips.more')}
+          </Button>
         </div>}
       </div>
       {removal && (

@@ -4,10 +4,18 @@ import type { PluginInstallProgress, SeedCatalogPlugin, SeedInstalledPlugin } fr
 import { resolveSeedLocalizedText, type SeedLocalizedText } from '../../shared/plugin-manifest';
 import { useTranslation } from 'react-i18next';
 import { ConfirmDialog } from '../components/ConfirmDialog';
-import { SearchInput } from '../components/SearchInput';
 import { InfiniteScrollTrigger } from '../components/InfiniteScrollTrigger';
-import { PageEmptyState } from '../components/PageEmptyState';
-import { MarkdownContent, SelectControl, Tooltip } from '@motus-ai/seed-sdk/react';
+import {
+  EmptyState,
+  MarkdownContent,
+  SearchInput,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+  Tooltip,
+} from '@motus-ai/seed-sdk/react';
 import { resourceCardGridClass } from '../components/ResourceCard';
 import {
   CatalogPluginCard,
@@ -370,20 +378,23 @@ export function PluginsPage({
             className="gap-2"
             leading={
               <div className="flex shrink-0 items-center border-r border-input pr-1">
-                <ListFilter aria-hidden="true" size={16} />
-                <SelectControl
-                  label={t('plugins.labelFilter')}
-                  value={labelFilter}
-                  onValueChange={setLabelFilter}
-                  options={[
-                    { value: 'all', label: t('plugins.allLabels') },
-                    ...availableLabels.map((value) => ({
-                      value,
-                      label: t(`plugins.labels.${value}`, { defaultValue: value }),
-                    })),
-                  ]}
-                  className="max-w-[150px] [&>button]:h-7 [&>button]:min-w-0 [&>button]:gap-1.5 [&>button]:rounded-full [&>button]:border-0 [&>button]:bg-transparent [&>button]:px-2 [&>button]:leading-none [&>button]:text-muted-foreground"
-                />
+                <ListFilter aria-hidden="true" size={15} className="text-muted-foreground" />
+                <Select value={labelFilter} onValueChange={setLabelFilter}>
+                  <SelectTrigger
+                    aria-label={t('plugins.labelFilter')}
+                    className="h-7 max-w-[150px] gap-1.5 border-0 bg-transparent px-2 text-xs text-muted-foreground shadow-none focus-visible:ring-0"
+                  >
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="all">{t('plugins.allLabels')}</SelectItem>
+                    {availableLabels.map((value) => (
+                      <SelectItem key={value} value={value}>
+                        {t(`plugins.labels.${value}`, { defaultValue: value })}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
               </div>
             }
             ref={searchRef}
@@ -500,7 +511,8 @@ export function PluginsPage({
                 <p className="mb-0 mt-2 max-w-full break-words text-[12px]">{catalogError}</p>
               </div>
             ) : (
-              <PageEmptyState
+              <EmptyState
+                className="flex-1 border-0 bg-transparent"
                 title={t(hasCatalogFilters ? 'plugins.noMatches' : 'plugins.noAvailable')}
                 description={t(hasCatalogFilters ? 'plugins.searchHint' : 'plugins.noAvailableDescription')}
               />

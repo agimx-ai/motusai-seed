@@ -63,11 +63,12 @@ export function buildWorkbenchBuildTools(invoke: WorkbenchHostInvoker): ToolDefi
       name: 'workbench_write_staging',
       label: 'Write Workbench Staging Files',
       description:
-        'Write incremental source edits (App.tsx, schema.ts, meta.json, etc.) into the isolated .staging/<appId>/ directory. Cannot modify _runtime/ or SQLite files.',
+        'Write incremental source edits (App.tsx, schema.ts, meta.json, components/*.tsx) into .staging/<appId>/. Automatically compiles and hot-reloads a live sandbox preview on every valid call (zero Git commits). For new apps, ALWAYS call this in 2-3 incremental stages (Stage 1: App.tsx shell + first real component + lightweight <section data-section="..."> stubs for remaining components/*.tsx; Stage 2+: replace stubs with full implementations) so the live UI grows piece by piece.',
       parameters: Type.Object({
         appId: Type.String(),
         files: Type.Record(Type.String(), Type.String(), {
-          description: 'Map of relative file path (e.g. "App.tsx") to full file contents.',
+          description:
+            'Map of relative file path (e.g. "App.tsx", "schema.ts", "components/MetricsSection.tsx") to full file contents.',
         }),
       }),
       execute: async (_id, params, signal) =>

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { FileInputControl, selectLocalFiles, StatusLine } from '@motus-ai/seed-sdk/react';
+import { FileInputControl, selectLocalFiles, StatusBadge } from '@motus-ai/seed-sdk/react';
 
 afterEach(cleanup);
 const options = {
@@ -69,14 +69,9 @@ describe('SDK file field and passive status presentation', () => {
     unmount();
     expect(chooseRef.current).toBeNull();
   });
-  it('renders caller-selected status tone and optional actions, without interpreting business states', () => {
-    render(
-      <StatusLine tone="success" actions={<button>Copy</button>}>
-        Done
-      </StatusLine>,
-    );
-    expect(screen.getByRole('status').querySelector('[aria-hidden]')?.className).toContain('seed-success');
-    expect(screen.getByRole('status').textContent).toContain('Done');
-    expect(screen.getAllByRole('button')).toHaveLength(1);
+  it('renders Studio Admin StatusBadge outline capsule with semantic icon', () => {
+    render(<StatusBadge status="success">Done</StatusBadge>);
+    expect(screen.getByText('Done')).toBeTruthy();
+    expect(screen.queryByRole('button')).toBeNull();
   });
 });

@@ -1,18 +1,32 @@
 import { RotateCw } from 'lucide-react';
-import { forwardRef, type ButtonHTMLAttributes } from 'react';
-import { cx } from '../lib/display';
+import { forwardRef, type ComponentProps } from 'react';
+import { Button, cn } from '@motus-ai/seed-sdk/react';
 
-export const HeaderActionButton = forwardRef<HTMLButtonElement, ButtonHTMLAttributes<HTMLButtonElement> & { compact?: boolean }>(
-  function HeaderActionButton({ className, type = 'button', compact = false, ...props }, ref) {
-    const isWindows = window.motusWindow.platform === 'win32';
-    return <button ref={ref} type={type} className={cx(
-      'grid place-items-center rounded-lg text-muted-foreground transition hover:bg-muted hover:text-foreground [-webkit-app-region:no-drag]',
-      compact ? 'h-7 w-7' : isWindows ? 'h-8 w-8' : 'h-9 w-9', className,
-    )} {...props} />;
-  },
-);
+export const HeaderActionButton = forwardRef<
+  HTMLButtonElement,
+  ComponentProps<typeof Button> & { compact?: boolean }
+>(function HeaderActionButton({ className, compact = false, variant = 'ghost', ...props }, ref) {
+  const isWindows = window.motusWindow.platform === 'win32';
+  return (
+    <Button
+      ref={ref}
+      variant={variant}
+      size="icon"
+      className={cn(
+        'text-muted-foreground hover:text-foreground [-webkit-app-region:no-drag]',
+        compact ? 'size-7' : isWindows ? 'size-8' : 'size-9',
+        className,
+      )}
+      {...props}
+    />
+  );
+});
 
-export function HeaderRefreshButton({ label, refreshing, onClick }: {
+export function HeaderRefreshButton({
+  label,
+  refreshing,
+  onClick,
+}: {
   label: string;
   refreshing: boolean;
   onClick: () => void;

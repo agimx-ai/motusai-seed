@@ -134,7 +134,7 @@ export function SidebarNavigation({
         >
           <button
             type="button"
-            className="flex h-8 min-w-0 flex-1 items-center gap-2.5 rounded-[10px] px-3 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent"
+            className="flex h-8 min-w-0 flex-1 items-center gap-2.5 rounded-[10px] px-3 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
             style={depth ? { paddingInlineStart: 12 + depth * 12 } : undefined}
             onClick={open ?? (() => toggle(key))}
             aria-current={active ? 'page' : undefined}
@@ -155,7 +155,7 @@ export function SidebarNavigation({
           {open && children.length > 0 && (
             <button
               type="button"
-              className="mr-1 grid h-7 w-6 shrink-0 place-items-center rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent"
+              className="mr-1 grid h-7 w-6 shrink-0 place-items-center rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
               aria-label={t(expanded ? 'nav.collapseSection' : 'nav.expandSection', { name: title })}
               aria-expanded={expanded}
               onClick={() => toggle(key)}
@@ -241,9 +241,9 @@ export function SidebarNavigation({
           onClick={handleNewWorkbench}
           aria-current={view === 'workbench' && workbenchState.creatingNew ? 'page' : undefined}
           className={cx(
-            'flex h-9 w-full items-center justify-center gap-2 rounded-[11px] border px-3 text-[13.5px] font-medium text-foreground transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent',
+            'flex h-9 w-full items-center justify-center gap-2 rounded-[11px] border px-3 text-[13.5px] font-medium text-foreground transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
             view === 'workbench' && workbenchState.creatingNew
-              ? 'border-accent/50 bg-[var(--sidebar-item-active)]'
+              ? 'border-primary/50 bg-[var(--sidebar-item-active)]'
               : 'border-border bg-[var(--sidebar-item-active)]/60 hover:bg-[var(--sidebar-item-active)]',
           )}
         >
@@ -275,7 +275,7 @@ export function SidebarNavigation({
                 });
               }}
               className={cx(
-                'grid h-6 w-6 place-items-center rounded-md transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent',
+                'grid h-6 w-6 place-items-center rounded-md transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
                 searchOpen
                   ? 'bg-[var(--sidebar-item-active)] text-foreground'
                   : 'text-muted-foreground hover:bg-[var(--sidebar-item-active)] hover:text-foreground',
@@ -290,7 +290,7 @@ export function SidebarNavigation({
               aria-label={t('nav.sortWorkbenchApps')}
               onClick={() => setSortMode((prev) => (prev === 'recent' ? 'name' : 'recent'))}
               className={cx(
-                'grid h-6 w-6 place-items-center rounded-md transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent',
+                'grid h-6 w-6 place-items-center rounded-md transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
                 sortMode === 'name'
                   ? 'bg-[var(--sidebar-item-active)] text-foreground'
                   : 'text-muted-foreground hover:bg-[var(--sidebar-item-active)] hover:text-foreground',
@@ -304,7 +304,7 @@ export function SidebarNavigation({
               type="button"
               aria-label={t('nav.importWorkbenchApp')}
               onClick={handleImportWorkbench}
-              className="grid h-6 w-6 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-[var(--sidebar-item-active)] hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+              className="grid h-6 w-6 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-[var(--sidebar-item-active)] hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
               <FolderPlus size={14} strokeWidth={1.8} aria-hidden="true" />
             </button>
@@ -357,14 +357,14 @@ export function SidebarNavigation({
                   onClick={() => handleSelectWorkbenchApp(app.id)}
                   aria-current={active ? 'page' : undefined}
                   className={cx(
-                    'flex h-8 w-full min-w-0 items-center gap-2.5 rounded-[10px] px-3 text-left text-[13.5px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent',
+                    'flex h-8 w-full min-w-0 items-center gap-2.5 rounded-[10px] px-3 text-left text-[13.5px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring',
                     active
                       ? 'bg-[var(--sidebar-item-active)] font-medium text-foreground'
                       : 'text-muted-foreground hover:bg-[var(--sidebar-item-active)] hover:text-foreground',
                   )}
                 >
                   {running ? (
-                    <Loader2 size={15} strokeWidth={2} aria-hidden="true" className="shrink-0 animate-spin text-accent" />
+                    <Loader2 size={15} strokeWidth={2} aria-hidden="true" className="shrink-0 animate-spin text-primary" />
                   ) : app.icon && app.icon !== 'layout-grid' ? (
                     <SidebarEntryIcon name={app.icon} />
                   ) : (

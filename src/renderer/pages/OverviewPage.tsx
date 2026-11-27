@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react'
-import { Check, Copy, RotateCcw, Monitor } from 'lucide-react'
+import { Check, Copy, Loader2, RotateCcw, Monitor } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import { ActionButton } from '@motus-ai/seed-sdk/react'
+import { Button } from '@motus-ai/seed-sdk/react'
 import type { SeedSnapshot } from '../../shared/contracts'
 import { CompanionDiscoveries } from '../components/CompanionDiscoveries'
 import { companionPresentation } from '../lib/companion'
@@ -94,13 +94,19 @@ export function OverviewPage({ snapshot }: { snapshot: SeedSnapshot }) {
       <div className="relative grid w-full grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2 rounded-full border border-[color-mix(in_srgb,var(--border)_75%,var(--input))] bg-card p-1.5">
         <span className="seed-mcp-border-beam" aria-hidden="true" />
         <p className="col-start-2 m-0 min-w-0 text-center text-[length:var(--text-input-font-size)] text-foreground">{t('overview.mcp.instruction')}</p>
-        <ActionButton type="button" tone="primary" onClick={() => void copySetup()} busy={copying}
-          className="seed-mcp-copy-button col-start-3 justify-self-end rounded-full text-[length:var(--text-input-font-size)]" icon={<CopyIcon aria-hidden="true" />}>
+        <Button
+          type="button"
+          size="sm"
+          disabled={copying}
+          onClick={() => void copySetup()}
+          className="seed-mcp-copy-button col-start-3 justify-self-end rounded-full text-[length:var(--text-input-font-size)]"
+        >
+          {copying ? <Loader2 size={14} className="animate-spin" aria-hidden="true" /> : <CopyIcon size={14} aria-hidden="true" />}
           <span aria-live="polite" aria-atomic="true">
             {copyState === 'failed' && <span className="sr-only">{t('overview.mcp.copyFailed')} </span>}
             {t(`overview.mcp.${copyState === 'idle' ? 'copy' : copyState === 'failed' ? 'retry' : 'copied'}`)}
           </span>
-        </ActionButton>
+        </Button>
       </div>
       <ul aria-label={t('overview.mcp.clients')} className="m-0 flex list-none flex-wrap justify-center gap-4 p-0">
         {clients.map((client, index) => <li key={client.id} title={client.name} className="seed-mcp-client"

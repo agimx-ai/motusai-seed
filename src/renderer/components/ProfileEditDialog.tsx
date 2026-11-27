@@ -1,11 +1,10 @@
-import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
-import { createPortal } from 'react-dom';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from '@motus-ai/seed-sdk';
-import { Pencil } from 'lucide-react';
+import { Loader2, Pencil } from 'lucide-react';
 import type { TerminalUserProfile } from '../../shared/contracts';
 import { userFacingErrorMessage } from '../lib/errors';
-import { ActionButton } from '@motus-ai/seed-sdk/react';
+import { Button, DialogContent, DialogRoot, DialogTitle, Input, Label } from '@motus-ai/seed-sdk/react';
 import { UserAvatar } from './UserAvatar';
 
 const profileErrorToastId = 'profile-edit-error';
@@ -17,10 +16,9 @@ type Props = {
 
 export function ProfileEditDialog({ user, onClose }: Props) {
   const { t } = useTranslation();
-  const titleId = useId();
-  const panelRef = useRef<HTMLDivElement>(null);
+  const displayNameRef = useRef<HTMLInputElement>(null);
+  const usernameRef = useRef<HTMLInputElement>(null);
   const avatarInputRef = useRef<HTMLInputElement>(null);
-  const busyRef = useRef(false);
   const [displayName, setDisplayName] = useState(user.displayName);
   const [username, setUsername] = useState(user.username || '');
   const [busy, setBusy] = useState(false);
@@ -28,41 +26,12 @@ export function ProfileEditDialog({ user, onClose }: Props) {
   const [pendingAvatarDataUrl, setPendingAvatarDataUrl] = useState<string>();
   const unchanged =
     displayName.trim() === user.displayName && username.trim() === user.username && !pendingAvatarDataUrl;
-  busyRef.current = busy;
 
   useEffect(() => {
-    const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    const frame = requestAnimationFrame(() =>
-      panelRef.current?.querySelector<HTMLInputElement>('#profile-display-name')?.focus(),
-    );
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !busyRef.current) {
-        event.preventDefault();
-        onClose();
-      }
-      if (event.key !== 'Tab') return;
-      const controls = [
-        ...(panelRef.current?.querySelectorAll<HTMLElement>(
-          'input:not([type="file"]):not(:disabled), button:not(:disabled)',
-        ) || []),
-      ];
-      if (!controls.length) return;
-      if (event.shiftKey && document.activeElement === controls[0]) {
-        event.preventDefault();
-        controls.at(-1)?.focus();
-      } else if (!event.shiftKey && document.activeElement === controls.at(-1)) {
-        event.preventDefault();
-        controls[0]?.focus();
-      }
-    };
-    document.addEventListener('keydown', onKeyDown);
     return () => {
-      cancelAnimationFrame(frame);
-      document.removeEventListener('keydown', onKeyDown);
       toast.dismiss(profileErrorToastId);
-      previousFocus?.focus();
     };
-  }, [onClose]);
+  }, []);
 
   async function chooseAvatar(file: File | undefined) {
     if (!file) return;
@@ -102,11 +71,11 @@ export function ProfileEditDialog({ user, onClose }: Props) {
     const name = displayName.trim();
     const handle = username.trim();
     if (!name || name.length > 120) {
-      panelRef.current?.querySelector<HTMLInputElement>('#profile-display-name')?.focus();
+      displayNameRef.current?.focus();
       return toast.error(t('profile.displayNameInvalid'), { id: profileErrorToastId });
     }
     if (!/^[A-Za-z0-9][A-Za-z0-9_.-]{2,79}$/.test(handle)) {
-      panelRef.current?.querySelector<HTMLInputElement>('#profile-username')?.focus();
+      usernameRef.current?.focus();
       return toast.error(t('profile.usernameInvalid'), { id: profileErrorToastId });
     }
     setBusy(true);
@@ -126,23 +95,23 @@ export function ProfileEditDialog({ user, onClose }: Props) {
     }
   }
 
-  return createPortal(
-    <div
-      className="fixed inset-0 z-[100] grid place-items-center bg-black/30 px-6 backdrop-blur-[2px]"
-      onPointerDown={(event) => {
-        if (event.target === event.currentTarget && !busy) onClose();
+  return (
+    <DialogRoot
+      open
+      onOpenChange={(next) => {
+        if (!next && !busy) onClose();
       }}
     >
-      <div
-        ref={panelRef}
-        className="w-full max-w-[460px] rounded-[18px] border border-border bg-card p-6 text-foreground shadow-[0_18px_55px_rgba(0,0,0,.18)]"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={titleId}
+      <DialogContent
+        className="max-w-[440px] p-6"
+        onEscapeKeyDown={(event) => {
+          if (busy) event.preventDefault();
+        }}
+        onPointerDownOutside={(event) => {
+          if (busy) event.preventDefault();
+        }}
       >
-        <h2 id={titleId} className="m-0 text-[18px] font-medium">
-          {t('profile.edit')}
-        </h2>
+        <DialogTitle className="text-base">{t('profile.edit')}</DialogTitle>
         <input
           ref={avatarInputRef}
           className="hidden"
@@ -156,7 +125,7 @@ export function ProfileEditDialog({ user, onClose }: Props) {
           }}
         />
         <button
-          className="group relative mx-auto mt-6 block size-20 overflow-hidden rounded-full bg-muted p-0 text-[24px] text-foreground"
+          className="group relative mx-auto mt-5 block size-20 cursor-pointer overflow-hidden rounded-full bg-muted p-0 text-2xl text-foreground"
           type="button"
           disabled={busy || processingAvatar}
           aria-label={t('profile.changeAvatar')}
@@ -174,49 +143,56 @@ export function ProfileEditDialog({ user, onClose }: Props) {
             <Pencil size={20} />
           </span>
         </button>
-        <form className="mt-6" onSubmit={(event) => void save(event)}>
-          <label className="block text-[13px] font-medium" htmlFor="profile-display-name">
-            {t('profile.displayName')}
-          </label>
-          <input
-            id="profile-display-name"
-            className="seed-text-input mt-2 w-full"
-            value={displayName}
-            maxLength={120}
-            disabled={busy}
-            onChange={(event) => {
-              toast.dismiss(profileErrorToastId);
-              setDisplayName(event.target.value);
-            }}
-          />
-          <label className="mt-5 block text-[13px] font-medium" htmlFor="profile-username">
-            {t('profile.username')}
-          </label>
-          <div className="seed-text-input mt-2 w-full">
-            <span aria-hidden="true">@</span>
-            <input
-              id="profile-username"
-              value={username}
-              maxLength={80}
+        <form className="mt-5 space-y-4" onSubmit={(event) => void save(event)}>
+          <div className="space-y-1.5">
+            <Label htmlFor="profile-display-name">{t('profile.displayName')}</Label>
+            <Input
+              ref={displayNameRef}
+              id="profile-display-name"
+              value={displayName}
+              maxLength={120}
               disabled={busy}
               onChange={(event) => {
                 toast.dismiss(profileErrorToastId);
-                setUsername(event.target.value);
+                setDisplayName(event.target.value);
               }}
             />
           </div>
-          <p className="mb-0 mt-2 text-[11px] text-muted-foreground">{t('profile.usernameHint')}</p>
-          <div className="mt-6 flex justify-end gap-2">
-            <ActionButton type="button" disabled={busy} onClick={onClose}>
+          <div className="space-y-1.5">
+            <Label htmlFor="profile-username">{t('profile.username')}</Label>
+            <div className="relative">
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-sm text-muted-foreground"
+              >
+                @
+              </span>
+              <Input
+                ref={usernameRef}
+                id="profile-username"
+                className="pl-7"
+                value={username}
+                maxLength={80}
+                disabled={busy}
+                onChange={(event) => {
+                  toast.dismiss(profileErrorToastId);
+                  setUsername(event.target.value);
+                }}
+              />
+            </div>
+            <p className="m-0 text-[11px] text-muted-foreground">{t('profile.usernameHint')}</p>
+          </div>
+          <div className="flex justify-end gap-2 pt-2">
+            <Button variant="outline" size="sm" type="button" disabled={busy} onClick={onClose}>
               {t('common.cancel')}
-            </ActionButton>
-            <ActionButton type="submit" tone="primary" busy={busy || processingAvatar} disabled={unchanged}>
-              {t('profile.save')}
-            </ActionButton>
+            </Button>
+            <Button size="sm" type="submit" disabled={unchanged || busy || processingAvatar}>
+              {(busy || processingAvatar) && <Loader2 size={13} className="animate-spin" />}
+              <span>{t('profile.save')}</span>
+            </Button>
           </div>
         </form>
-      </div>
-    </div>,
-    document.body,
+      </DialogContent>
+    </DialogRoot>
   );
 }

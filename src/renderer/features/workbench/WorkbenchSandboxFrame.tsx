@@ -11,12 +11,24 @@ const SYNCED_CSS_TOKENS = [
   '--background',
   '--foreground',
   '--card',
+  '--card-foreground',
+  '--popover',
+  '--popover-foreground',
+  '--primary',
+  '--primary-foreground',
+  '--secondary',
+  '--secondary-foreground',
   '--muted',
   '--muted-foreground',
-  '--border',
   '--accent',
   '--accent-foreground',
+  '--destructive',
+  '--destructive-foreground',
   '--danger',
+  '--border',
+  '--input',
+  '--ring',
+  '--radius',
 ] as const;
 
 function readComputedTokens(): Record<string, string> {
@@ -39,6 +51,7 @@ type WorkbenchSandboxFrameProps = {
   onElementSelected?: (selection: WorkbenchCanvasSelection) => void;
   onSelectModeChange?: (enabled: boolean) => void;
   onSelectionCleared?: () => void;
+  onBundleMounted?: (info: { appId: string; bundleHash: string; source: 'published' | 'staging' }) => void;
   onRuntimeError: (error: { appId: string; message: string; stack?: string }) => void;
   onRequestAutoFix: (appId: string) => void;
   onRequestRollback: (appId: string) => void;
@@ -54,6 +67,7 @@ export function WorkbenchSandboxFrame({
   onElementSelected,
   onSelectModeChange,
   onSelectionCleared,
+  onBundleMounted,
   onRuntimeError,
   onRequestAutoFix,
   onRequestRollback,
@@ -69,6 +83,7 @@ export function WorkbenchSandboxFrame({
     onElementSelected,
     onSelectModeChange,
     onSelectionCleared,
+    onBundleMounted,
   });
   callbacksRef.current = {
     onRuntimeError,
@@ -77,6 +92,7 @@ export function WorkbenchSandboxFrame({
     onElementSelected,
     onSelectModeChange,
     onSelectionCleared,
+    onBundleMounted,
   };
 
   const postToSandbox = (payload: Record<string, unknown>) => {
@@ -99,7 +115,19 @@ export function WorkbenchSandboxFrame({
         return;
       }
 
+      if (channel === 'seed-workbench:mounted') {
+        const mountedAppId = typeof data.appId === 'string' && data.appId ? data.appId : latestAppId.current;
+        const mountedHash = typeof data.bundleHash === 'string' ? data.bundleHash : '';
+        const source = data.source === 'staging' ? 'staging' : 'published';
+        callbacksRef.current.onBundleMounted?.({ appId: mountedAppId, bundleHash: mountedHash, source });
+        return;
+      }
+
       if (channel === 'seed-workbench:runtime-error') {
+        if (data.source === 'staging') {
+          // Transient staging preview errors must never pollute persisted lastRuntimeErrors or interrupt live builds.
+          return;
+        }
         const reportedAppId = typeof data.appId === 'string' && data.appId ? data.appId : latestAppId.current;
         const message = typeof data.message === 'string' ? data.message : 'Unknown sandbox runtime error';
         const stack = typeof data.stack === 'string' && data.stack ? data.stack : undefined;
@@ -293,6 +321,7 @@ export function WorkbenchSandboxFrame({
       appId: bundle.appId,
       bundleHash: bundle.bundleHash,
       appCss: bundle.appCss,
+      source: bundle.source ?? 'published',
     });
   }, [sandboxReady, appId, bundle]);
 

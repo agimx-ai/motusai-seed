@@ -7,7 +7,7 @@ export function actionButtonClassName(tone: ActionButtonTone): string {
       : tone === 'danger'
         ? 'border-danger/20 text-danger hover:bg-danger-soft disabled:hover:bg-transparent'
         : tone === 'primary'
-          ? 'border-transparent bg-accent text-accent-foreground hover:bg-accent-hover disabled:opacity-50'
+          ? 'border-transparent bg-primary text-primary-foreground hover:bg-primary/90 disabled:opacity-50'
           : tone === 'muted'
             ? 'border-border bg-muted/65 text-muted-foreground hover:bg-muted disabled:text-muted-foreground disabled:opacity-100'
             : tone === 'info'

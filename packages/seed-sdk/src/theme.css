@@ -1,4 +1,4 @@
-@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *, .dark, .dark *));
 
 @theme inline {
   --font-sans: var(--app-font-sans);
@@ -8,20 +8,27 @@
   --color-foreground: var(--foreground);
   --color-card: var(--card);
   --color-card-foreground: var(--card-foreground);
-  --color-muted: var(--muted);
-  --color-muted-foreground: var(--muted-foreground);
-  --color-border: var(--border);
-  --color-plugin-icon-border: var(--seed-plugin-icon-border);
-  --color-input: var(--input);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
   --color-primary: var(--primary);
   --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
   --color-sidebar: var(--sidebar);
   --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-plugin-icon-border: var(--seed-plugin-icon-border);
 
-  --color-accent: var(--seed-accent);
   --color-accent-strong: var(--seed-accent-strong);
   --color-accent-hover: var(--seed-accent-hover);
-  --color-accent-foreground: var(--seed-accent-foreground);
   --color-accent-soft: var(--seed-accent-soft);
   --color-accent-halo: var(--seed-accent-halo);
   --color-accent-glow: var(--seed-accent-glow);
@@ -31,12 +38,17 @@
   --color-info-soft: var(--seed-info-soft);
   --color-info-hover: var(--seed-info-hover);
   --color-info-border: var(--seed-info-border);
-  --color-danger: var(--seed-danger);
+  --color-danger: var(--destructive);
   --color-danger-soft: var(--seed-danger-soft);
   --color-success: var(--seed-success);
+  --color-success-soft: var(--seed-success-soft);
   --color-control: var(--seed-control);
   --color-control-soft: var(--seed-control-soft);
-  --color-success-soft: var(--seed-success-soft);
   --color-app-glow: var(--seed-app-glow);
   --color-highlight: var(--surface-highlight);
+
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
 }

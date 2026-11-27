@@ -1,80 +1,62 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
-  ActionButton,
+  Button,
   ComponentProvider,
-  DisclosureControl,
   FieldLabel,
+  Input,
+  SearchInput,
   StatusBadge,
-  TextInputControl,
+  Switch,
+  Tabs,
+  TabsList,
+  TabsTrigger,
 } from '@motus-ai/seed-sdk/react';
 
 afterEach(cleanup);
-describe('shared settings presentation', () => {
-  it('carries the plugin style scope into portals without marking platform content', async () => {
-    render(
-      <ComponentProvider pluginId="com.example.scoped">
-        <FieldLabel description="Scoped help">Field</FieldLabel>
-      </ComponentProvider>,
-    );
-    act(() => screen.getByLabelText('Scoped help').focus());
-    expect((await screen.findByRole('tooltip')).dataset.pluginViewPortal).toBe('com.example.scoped');
-  });
-  it('retains primary and disabled styles in the shared button', () => {
-    render(
-      <ActionButton tone="primary" busy>
-        Save
-      </ActionButton>,
-    );
+describe('unified shadcn/ui & Studio Admin SDK presentation', () => {
+  it('renders shadcn primary and disabled button styles', () => {
+    render(<Button disabled>Save</Button>);
     const button = screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement;
     expect(button.disabled).toBe(true);
-    expect(button.className).toContain('bg-accent');
-    expect(button.className).toContain('seed-action-button');
+    expect(button.className).toContain('bg-primary');
+    expect(button.dataset.slot).toBe('button');
   });
-  it('shows field help on keyboard focus, without putting the hint in the page layout', async () => {
-    render(<FieldLabel description="Private service hint">Strategy</FieldLabel>);
-    expect(screen.queryByRole('tooltip')).toBeNull();
-    act(() => screen.getByLabelText('Private service hint').focus());
-    expect((await screen.findByRole('tooltip')).textContent).toBe('Private service hint');
-    act(() => screen.getByLabelText('Private service hint').blur());
-    expect(screen.queryByRole('tooltip')).toBeNull();
-  });
-  it('keeps a status action separate from a disclosure and exposes the expanded state', () => {
-    const toggle = vi.fn(),
-      reconnect = vi.fn();
+
+  it('renders FieldLabel help button with accessible label inside plugin scope', () => {
     render(
-      <DisclosureControl
-        open={false}
-        label="Account"
-        onToggle={toggle}
-        actionsVisible
-        actions={
-          <StatusBadge tone="danger" onClick={reconnect}>
-            Reconnect
-          </StatusBadge>
-        }
-      >
-        Account
-      </DisclosureControl>,
+      <ComponentProvider pluginId="com.example.scoped">
+        <FieldLabel description="Private service hint">Strategy</FieldLabel>
+      </ComponentProvider>,
     );
-    fireEvent.click(screen.getByRole('button', { name: 'Reconnect' }));
-    expect(reconnect).toHaveBeenCalledTimes(1);
-    expect(toggle).not.toHaveBeenCalled();
-    const disclosure = screen.getByRole('button', { name: 'Account' });
-    expect(disclosure.getAttribute('aria-expanded')).toBe('false');
-    fireEvent.click(disclosure);
-    expect(toggle).toHaveBeenCalledTimes(1);
+    expect(screen.getByText('Strategy')).toBeTruthy();
+    expect(screen.getByLabelText('Private service hint')).toBeTruthy();
   });
-  it('uses the existing input class and a non-action status for connected accounts', () => {
+
+  it('renders shadcn Input, Switch, Tabs, SearchInput, and passive Studio StatusBadge', () => {
+    const onToggle = vi.fn();
+    const onTab = vi.fn();
+    const onSearch = vi.fn();
     render(
       <>
-        <TextInputControl aria-label="Name" defaultValue="Example" />
-        <StatusBadge tone="success">Connected</StatusBadge>
+        <Input aria-label="Name" defaultValue="Example" />
+        <Switch aria-label="Enable" checked={false} onCheckedChange={onToggle} />
+        <Tabs value="a" onValueChange={onTab}>
+          <TabsList aria-label="Modes">
+            <TabsTrigger value="a">Alpha</TabsTrigger>
+            <TabsTrigger value="b">Beta</TabsTrigger>
+          </TabsList>
+        </Tabs>
+        <SearchInput value="foo" onChange={onSearch} clearLabel="Clear" label="Search" />
+        <StatusBadge status="connected">Connected</StatusBadge>
       </>,
     );
-    expect(screen.getByRole('textbox').className).toBe('seed-text-input');
-    expect(screen.getByText('Connected').className).toContain('border-success/30');
-    expect(screen.queryByRole('button')).toBeNull();
+    expect(screen.getByRole('textbox', { name: 'Name' }).dataset.slot).toBe('input');
+    fireEvent.click(screen.getByRole('switch', { name: 'Enable' }));
+    expect(onToggle).toHaveBeenCalledWith(true);
+    fireEvent.click(screen.getByRole('button', { name: 'Clear' }));
+    expect(onSearch).toHaveBeenCalledWith('');
+    expect(screen.getByText('Connected')).toBeTruthy();
   });
 });

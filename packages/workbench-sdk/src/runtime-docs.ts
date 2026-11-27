@@ -14,20 +14,27 @@ export const WORKBENCH_AGENTS_MD = `# MotusAI Seed 个人工作台微应用开�
 
 ## 目录约定
 - \`_runtime/\`：平台托管契约（**严格只读**），包含 SDK 类型、UI 组件清单、已授权 Seed 插件能力与本厂业务 Data Catalog。
-- \`apps/<appId>/\`：单个微应用目录，固定包含 \`meta.json\`、\`schema.ts\`、\`App.tsx\`（以及仅在 \`cache_policy != no_store\` 时允许的 \`sync.ts\`）。
+- \`apps/<appId>/\`：单个微应用目录，包含 \`meta.json\`、\`schema.ts\`、\`App.tsx\`，以及推荐按模块拆分的 \`components/*.tsx\` 子组件（例如 \`components/MetricsSection.tsx\`、\`components/ProgressSection.tsx\`、\`components/TaskTableSection.tsx\`；仅在 \`cache_policy != no_store\` 时允许 \`sync.ts\`）。
 
 ## 强制铁律
 1. **永远从脚手架起步**：新建微应用必须先调用 \`workbench_create_app\`，再写入 \`.staging/<appId>/\` 做增量修改。
-2. **仅使用白名单依赖**：只能 \`import\` \`react\`、\`react-dom\`、\`lucide-react\`、\`zod\`、\`@workbench/sdk\`、\`@workbench/ui\`；严禁引用 \`node:*\`、本地文件系统或未声明的第三方包。
-3. **外部数据源永久只读 + 协作数据分流**：厂内业务数据集（\`useDatasetQuery\`）**永久只读**，严禁假设可以修改或删除外部业务表。个人私有状态存入本地 SQLite（\`schema.ts\` + \`useTableQuery\`/\`useTableMutation\`）；需要团队实时共享/多人协同编辑的备注、进度或标注记录，使用 \`useCloudCollection(collection)\` 写入 Edge 独立协作数据空间。
-4. **严格遵守 \`cache_policy\`**：凡在 \`_runtime/data-catalog.md\` 标记为 \`no_store\` 的数据集，只能通过 \`useDatasetQuery\` 实时内存查询展示，**严禁**写入 \`data.sqlite\` 或在 \`sync.ts\` 中引用。
-5. **强主题一致、语言直出**：只使用 \`@workbench/ui\` 组件和底座语义色（\`bg-background\` / \`bg-card\` / \`text-foreground\` / \`text-muted-foreground\` / \`border-border\` / \`bg-accent\` / \`text-danger\`），禁止硬编码孤立浅/深色值。
-6. **校验闭环**：每次修改后必须通过 \`workbench_verify\` 才能 \`workbench_publish\`；遇到编译、类型或合规错误先读精确报错行号自动修复。
+2. **分阶段模块化渐进构建（强制）**：每次调用 \`workbench_write_staging\` 都会自动触发实时沙箱预览 HMR（不污染 Git）。从空白骨架新建应用时，如果上下文已包含空白骨架信息可直接跳过多余的 \`workbench_inspect\`，**禁止**把整页一次性塞进单个大 \`App.tsx\`，必须分 2～3 次调用 \`workbench_write_staging\`：
+   - **第 1 阶段（快速出首屏）**：写入 \`meta.json\`、\`schema.ts\`、轻量 \`App.tsx\`（真实 \`PageHeader\` + 引入 \`components/*.tsx\`）、第 1 个真实业务模块（如 \`components/MetricsSection.tsx\`，桌面端优先紧凑单行 \`grid-cols-2 lg:grid-cols-4\`，用 \`<section data-section="metrics" data-section-title="核心指标">\` 包裹），以及其余 \`components/*.tsx\` 的简洁占位（每个同样带 \`data-section\` 与 \`data-section-title\` 中文标题），让真实界面在几秒内立刻渲染出来；
+   - **第 2～3 阶段（逐块热更新）**：分次用真实交互组件替换剩余 \`components/*.tsx\`（保留相同的 \`data-section\` 与 \`data-section-title\`，每次 1～2 个模块），让画布自动聚焦并逐块原地丝滑生长；
+   - **修改已有应用**：仅修改受影响的 \`components/*.tsx\` 或文件，不重写无关模块。
+3. **仅使用白名单依赖**：只能 \`import\` \`react\`、\`react-dom\`、\`lucide-react\`、\`zod\`、\`@workbench/sdk\`、\`@workbench/ui\`；严禁引用 \`node:*\`、本地文件系统或未声明的第三方包。
+4. **外部数据源永久只读 + 协作数据分流**：厂内业务数据集（\`useDatasetQuery\`）**永久只读**，严禁假设可以修改或删除外部业务表。个人私有状态存入本地 SQLite（\`schema.ts\` + \`useTableQuery\`/\`useTableMutation\`）；需要团队实时共享/多人协同编辑的备注、进度或标注记录，使用 \`useCloudCollection(collection)\` 写入 Edge 独立协作数据空间。
+5. **严格遵守 \`cache_policy\`**：凡在 \`_runtime/data-catalog.md\` 标记为 \`no_store\` 的数据集，只能通过 \`useDatasetQuery\` 实时内存查询展示，**严禁**写入 \`data.sqlite\` 或在 \`sync.ts\` 中引用。
+6. **强主题一致、Studio Admin + shadcn/ui 规范**：只使用 \`@workbench/ui\` 提供的 shadcn/ui 原语与 Studio Admin 复合组件，以及 OKLCH 语义令牌（\`bg-background\` / \`bg-card\` / \`bg-primary\` / \`text-primary-foreground\` / \`bg-secondary\` / \`bg-muted\` / \`text-foreground\` / \`text-muted-foreground\` / \`border-border\` / \`text-destructive\`）。禁止手写裸 \`<table>\`、原生 \`<select>\` 或硬编码浅/深色值；状态标签统一使用 \`StatusBadge\` 或克制 \`Badge variant="outline"\`。
+7. **校验闭环**：每次修改后必须通过 \`workbench_verify\` 才能 \`workbench_publish\`；遇到编译、类型或合规错误先读精确报错行号自动修复。
 `;
 
 export const WORKBENCH_REACT_DTS = `// Built-in ambient declarations for Workbench React 19 / JSX / lucide-react / zod typechecking.
 declare namespace JSX {
   type Element = any;
+  interface IntrinsicAttributes {
+    key?: string | number | null;
+  }
   interface IntrinsicElements {
     [elemName: string]: any;
   }
@@ -249,42 +256,130 @@ export const WORKBENCH_SDK_DTS = `declare module '@workbench/sdk' {
 `;
 
 export const WORKBENCH_UI_DTS = `declare module '@workbench/ui' {
-  import type { ButtonHTMLAttributes, InputHTMLAttributes, ReactNode, SelectHTMLAttributes, TextareaHTMLAttributes } from 'react';
-  export function WorkbenchPage(props: { children: ReactNode; className?: string }): ReactNode;
-  export function PageHeader(props: { title: string; description?: string; actions?: ReactNode; badge?: ReactNode }): ReactNode;
-  export function Section(props: { title?: string; description?: string; actions?: ReactNode; children: ReactNode; className?: string }): ReactNode;
-  export function Card(props: { children: ReactNode; className?: string; padded?: boolean }): ReactNode;
-  export function StatGrid(props: { children: ReactNode; columns?: 2 | 3 | 4 }): ReactNode;
-  export function MetricCard(props: { label: string; value: string | number; delta?: string; tone?: 'neutral' | 'positive' | 'warning' | 'danger'; hint?: string }): ReactNode;
-  export function Badge(props: { children: ReactNode; tone?: 'neutral' | 'accent' | 'success' | 'warning' | 'danger'; className?: string }): ReactNode;
-  export function StatusDot(props: { tone?: 'neutral' | 'success' | 'warning' | 'danger' }): ReactNode;
-  export function Button(props: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: 'primary' | 'secondary' | 'ghost' | 'danger'; size?: 'sm' | 'md' }): ReactNode;
+  import type { ButtonHTMLAttributes, HTMLAttributes, InputHTMLAttributes, ReactNode, TextareaHTMLAttributes } from 'react';
+  export function cn(...inputs: unknown[]): string;
+
+  // shadcn/ui New York v4 Primitives
+  export type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & {
+    variant?: 'default' | 'destructive' | 'outline' | 'secondary' | 'ghost' | 'link';
+    size?: 'default' | 'sm' | 'xs' | 'lg' | 'icon' | 'icon-sm';
+    asChild?: boolean;
+  };
+  export function Button(props: ButtonProps): ReactNode;
+  export type BadgeVariant = 'default' | 'secondary' | 'outline' | 'success' | 'warning' | 'destructive';
+  export function Badge(props: HTMLAttributes<HTMLSpanElement> & { variant?: BadgeVariant }): ReactNode;
   export function Input(props: InputHTMLAttributes<HTMLInputElement>): ReactNode;
   export function Textarea(props: TextareaHTMLAttributes<HTMLTextAreaElement>): ReactNode;
-  export function Select(props: SelectHTMLAttributes<HTMLSelectElement>): ReactNode;
-  export function FormField(props: { label: string; hint?: string; error?: string; children: ReactNode }): ReactNode;
+  export function Label(props: HTMLAttributes<HTMLLabelElement> & { htmlFor?: string }): ReactNode;
+  export function Card(props: HTMLAttributes<HTMLDivElement>): ReactNode;
+  export function CardHeader(props: HTMLAttributes<HTMLDivElement>): ReactNode;
+  export function CardTitle(props: HTMLAttributes<HTMLDivElement>): ReactNode;
+  export function CardDescription(props: HTMLAttributes<HTMLDivElement>): ReactNode;
+  export function CardAction(props: HTMLAttributes<HTMLDivElement>): ReactNode;
+  export function CardContent(props: HTMLAttributes<HTMLDivElement>): ReactNode;
+  export function CardFooter(props: HTMLAttributes<HTMLDivElement>): ReactNode;
+  export function Separator(props: { orientation?: 'horizontal' | 'vertical'; className?: string }): ReactNode;
+  export function Skeleton(props: HTMLAttributes<HTMLDivElement>): ReactNode;
+  export function Switch(props: { checked?: boolean; defaultChecked?: boolean; onCheckedChange?: (checked: boolean) => void; disabled?: boolean; ariaLabel?: string; className?: string }): ReactNode;
+
+  // Radix Select (never use raw <select>, and never pass empty string to SelectItem value)
+  export function Select(props: { value?: string; defaultValue?: string; onValueChange?: (value: string) => void; disabled?: boolean; children: ReactNode }): ReactNode;
+  export function SelectGroup(props: { children: ReactNode }): ReactNode;
+  export function SelectValue(props: { placeholder?: string }): ReactNode;
+  export function SelectTrigger(props: { size?: 'default' | 'sm'; className?: string; children: ReactNode }): ReactNode;
+  export function SelectContent(props: { className?: string; children: ReactNode }): ReactNode;
+  export function SelectLabel(props: { className?: string; children: ReactNode }): ReactNode;
+  export function SelectItem(props: { value: string; disabled?: boolean; className?: string; children: ReactNode }): ReactNode;
+  export function SelectSeparator(props: { className?: string }): ReactNode;
+
+  // Radix Tabs
+  export function Tabs(props: { value?: string; defaultValue?: string; onValueChange?: (value: string) => void; className?: string; children: ReactNode }): ReactNode;
+  export function TabsList(props: { className?: string; children: ReactNode }): ReactNode;
+  export function TabsTrigger(props: { value: string; disabled?: boolean; className?: string; children: ReactNode }): ReactNode;
+  export function TabsContent(props: { value: string; className?: string; children: ReactNode }): ReactNode;
+
+  // Radix Dialog
+  export function Dialog(props: { open: boolean; onOpenChange?: (open: boolean) => void; onClose?: () => void; title?: ReactNode; description?: ReactNode; widthClass?: string; footer?: ReactNode; hideClose?: boolean; children: ReactNode }): ReactNode;
+  export function DialogRoot(props: { open?: boolean; onOpenChange?: (open: boolean) => void; children: ReactNode }): ReactNode;
+  export function DialogTrigger(props: { asChild?: boolean; children: ReactNode }): ReactNode;
+  export function DialogContent(props: { className?: string; hideClose?: boolean; children: ReactNode }): ReactNode;
+  export function DialogHeader(props: HTMLAttributes<HTMLDivElement>): ReactNode;
+  export function DialogFooter(props: HTMLAttributes<HTMLDivElement>): ReactNode;
+  export function DialogTitle(props: HTMLAttributes<HTMLHeadingElement>): ReactNode;
+  export function DialogDescription(props: HTMLAttributes<HTMLParagraphElement>): ReactNode;
+  export function DialogClose(props: { asChild?: boolean; children: ReactNode }): ReactNode;
+
+  // Radix Popover & Tooltip
+  export function Popover(props: { open?: boolean; onOpenChange?: (open: boolean) => void; children: ReactNode }): ReactNode;
+  export function PopoverTrigger(props: { asChild?: boolean; children: ReactNode }): ReactNode;
+  export function PopoverContent(props: { align?: 'start' | 'center' | 'end'; sideOffset?: number; className?: string; children: ReactNode }): ReactNode;
+  export function Tooltip(props: { content: ReactNode; children: ReactNode; delayMs?: number; side?: 'top' | 'right' | 'bottom' | 'left'; className?: string }): ReactNode;
+
+  // Table Primitives
+  export function Table(props: HTMLAttributes<HTMLTableElement> & { containerClassName?: string; bordered?: boolean }): ReactNode;
+  export function TableHeader(props: HTMLAttributes<HTMLTableSectionElement> & { sticky?: boolean }): ReactNode;
+  export function TableBody(props: HTMLAttributes<HTMLTableSectionElement>): ReactNode;
+  export function TableRow(props: HTMLAttributes<HTMLTableRowElement>): ReactNode;
+  export function TableHead(props: HTMLAttributes<HTMLTableCellElement>): ReactNode;
+  export function TableCell(props: HTMLAttributes<HTMLTableCellElement>): ReactNode;
+
+  // Studio Admin Composite Layer
+  export type ColumnDef<TData, TValue = unknown> = {
+    id?: string;
+    accessorKey?: keyof TData & string | string;
+    accessorFn?: (row: TData, index: number) => TValue;
+    header?: ReactNode | ((ctx: any) => ReactNode);
+    cell?: (ctx: { row: { original: TData; index: number }; getValue: () => TValue }) => ReactNode;
+    enableSorting?: boolean;
+    meta?: { headClassName?: string; cellClassName?: string };
+  };
+  export function DataTable<TData>(props: {
+    columns: ColumnDef<TData, any>[];
+    data: TData[];
+    emptyText?: string;
+    stickyHeader?: boolean;
+    bordered?: boolean;
+    sortable?: boolean;
+    containerClassName?: string;
+    onRowClick?: (row: TData) => void;
+    getRowId?: (row: TData, index: number) => string;
+  }): ReactNode;
+  export function PageHeader(props: { title: ReactNode; description?: ReactNode; actions?: ReactNode; badge?: ReactNode; className?: string }): ReactNode;
+  export function MetricCard(props: { label: string; value: ReactNode; badge?: ReactNode; footerTitle?: ReactNode; footerSubtitle?: ReactNode; className?: string }): ReactNode;
+  export type SemanticStatus = 'connected' | 'failed' | 'untested' | 'readonly' | 'ok' | 'denied' | 'error' | 'active' | 'disabled' | 'published' | 'available' | 'planned' | 'pending' | 'success' | 'warning' | 'danger' | 'neutral';
+  export function StatusBadge(props: { status?: SemanticStatus; label?: ReactNode; children?: ReactNode; title?: string; className?: string }): ReactNode;
+  export function SearchInput(props: { value: string; onChange: (value: string) => void; placeholder?: string; className?: string; inputClassName?: string }): ReactNode;
+  export type FilterChipOption<T extends string = string> = { value: T; label: ReactNode; title?: string; mono?: boolean };
+  export function FilterChipGroup<T extends string = string>(props: { options: Array<FilterChipOption<T>>; value: T | T[]; onChange: (next: any) => void; mode?: 'single' | 'multiple'; tone?: 'primary' | 'danger'; size?: 'xs' | 'sm'; className?: string }): ReactNode;
+  export type HealthBarData = { score: number | null; sample_count: number; ok_count: number; latest_ok: boolean | null; latest_latency_ms: number | null; avg_latency_ms: number | null; last_checked_at: string | null; last_error: string | null };
+  export function HealthBar(props: { health?: HealthBarData | null; segments?: number; className?: string }): ReactNode;
+  export function EmptyState(props: { icon?: ReactNode; title: ReactNode; description?: ReactNode; action?: ReactNode; className?: string }): ReactNode;
+  export function SplitExplorer(props: { sidebarWidth?: '296px' | '340px'; className?: string; children: ReactNode }): ReactNode;
+  export function SplitExplorerSidebar(props: { header?: ReactNode; className?: string; children: ReactNode }): ReactNode;
+  export function SplitExplorerItem(props: { active: boolean; onClick: () => void; className?: string; children: ReactNode }): ReactNode;
+  export function SplitExplorerMain(props: { toolbar?: ReactNode; className?: string; bodyClassName?: string; children: ReactNode }): ReactNode;
+  export function EditorWorkspace(props: { left: ReactNode; actions?: ReactNode; className?: string; bodyClassName?: string; children: ReactNode }): ReactNode;
+  export function FormSection(props: { title: ReactNode; description?: ReactNode; actions?: ReactNode; className?: string; children: ReactNode }): ReactNode;
+
+  // Workbench Layout & Analytical Helpers
+  export function WorkbenchPage(props: { children: ReactNode; className?: string }): ReactNode;
+  export function Section(props: { title?: ReactNode; description?: ReactNode; actions?: ReactNode; children: ReactNode; className?: string }): ReactNode;
+  export function StatGrid(props: { children: ReactNode; columns?: 2 | 3 | 4; className?: string }): ReactNode;
   export function FilterBar(props: { children: ReactNode; className?: string }): ReactNode;
-  export function Tabs(props: { items: Array<{ id: string; label: string; badge?: string | number }>; value: string; onChange: (id: string) => void }): ReactNode;
-  export type DataTableColumn<TRow> = { key: string; header: string; align?: 'left' | 'right'; render?: (row: TRow) => ReactNode };
-  export function DataTable<TRow extends Record<string, unknown>>(props: { columns: Array<DataTableColumn<TRow>>; rows: TRow[]; rowKey?: (row: TRow, index: number) => string; onRowClick?: (row: TRow) => void; empty?: ReactNode }): ReactNode;
-  export function EmptyState(props: { title: string; description?: string; action?: ReactNode }): ReactNode;
-  export function Alert(props: { tone?: 'info' | 'warning' | 'danger' | 'success'; title?: string; children: ReactNode }): ReactNode;
-  export function Skeleton(props: { className?: string }): ReactNode;
-  export function Dialog(props: { open: boolean; title: string; onClose: () => void; children: ReactNode; footer?: ReactNode }): ReactNode;
-  export function Drawer(props: { open: boolean; title: string; onClose: () => void; children: ReactNode }): ReactNode;
-  export function SplitPane(props: { sidebar: ReactNode; main: ReactNode; sidebarWidth?: number }): ReactNode;
-  export function KeyValueList(props: { items: Array<{ label: string; value: ReactNode }> }): ReactNode;
-  export function SimpleBarChart(props: { data: Array<{ label: string; value: number; tone?: 'accent' | 'warning' | 'danger' | 'success' }>; unit?: string }): ReactNode;
+  export function FormField(props: { label: ReactNode; hint?: ReactNode; error?: ReactNode; children: ReactNode; className?: string }): ReactNode;
+  export function Alert(props: { tone?: 'info' | 'warning' | 'destructive' | 'success'; title?: ReactNode; children: ReactNode; className?: string }): ReactNode;
+  export function KeyValueList(props: { items: Array<{ label: ReactNode; value: ReactNode }>; className?: string }): ReactNode;
+  export function SimpleBarChart(props: { data: Array<{ label: string; value: number; tone?: 'primary' | 'warning' | 'destructive' | 'success' }>; unit?: string; className?: string }): ReactNode;
 }
 `;
 
-export const WORKBENCH_UI_CATALOG_MD = `# @workbench/ui 组件目录
+export const WORKBENCH_UI_CATALOG_MD = `# @workbench/ui 组件目录（Studio Admin + shadcn/ui New York v4）
 
-所有组件已绑定 Seed 亮/暗主题令牌，请优先组合以下原语构建页面：
+所有组件已绑定 Studio Admin OKLCH 亮/暗主题令牌，严禁手写裸 \`<table>\` 或原生 \`<select>\`：
 
-- **页面结构**：\`WorkbenchPage\` → \`PageHeader\` → \`FilterBar\` → \`StatGrid\`(\`MetricCard\`) → \`Section\`(\`Card\` / \`DataTable\` / \`SimpleBarChart\` / \`SplitPane\`)
-- **交互与表单**：\`Button\`（\`primary\`/\`secondary\`/\`ghost\`/\`danger\`）、\`Input\`、\`Textarea\`、\`Select\`、\`FormField\`、\`Tabs\`、\`Dialog\`、\`Drawer\`
-- **状态与信息**：\`Badge\`、\`StatusDot\`、\`Alert\`、\`EmptyState\`、\`Skeleton\`、\`KeyValueList\`
+- **shadcn/ui 原语**：\`Button\`（\`default\`/\`outline\`/\`secondary\`/\`ghost\`/\`destructive\`/\`link\`）、\`Badge\`、\`Input\`、\`Textarea\`、\`Label\`、\`Select\` / \`SelectTrigger\` / \`SelectValue\` / \`SelectContent\` / \`SelectItem\`、\`Switch\`、\`Tabs\` / \`TabsList\` / \`TabsTrigger\` / \`TabsContent\`、\`Card\` / \`CardHeader\` / \`CardTitle\` / \`CardDescription\` / \`CardContent\` / \`CardFooter\`、\`Dialog\`、\`Popover\`、\`Tooltip\`、\`Separator\`、\`Skeleton\`
+- **Studio Admin 复合组件**：\`PageHeader\`、\`MetricCard\`、\`DataTable\`（支持 \`sortable\` / \`stickyHeader\` / \`ColumnDef\`）、\`StatusBadge\`（白底描边克制胶囊）、\`SearchInput\`、\`FilterChipGroup\`、\`HealthBar\`、\`EmptyState\`、\`SplitExplorer\`（双栏 Master-Detail）、\`EditorWorkspace\` + \`FormSection\`
+- **工作台布局与分析**：\`WorkbenchPage\`、\`Section\`、\`StatGrid\`、\`FilterBar\`、\`FormField\`、\`Alert\`、\`KeyValueList\`、\`SimpleBarChart\`
 `;
 
 export function formatDataCatalogMarkdown(catalog: DataCatalog | null): string {

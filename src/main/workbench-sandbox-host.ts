@@ -27,6 +27,18 @@ const SANDBOX_INDEX_HTML = `<!doctype html>
   <link rel="stylesheet" href="seed-workbench://sandbox/runtime/base.css" />
   <style id="workbench-app-css"></style>
   <style id="seed-workbench-overlay-css">
+    :root {
+      --wb-select: #007aff;
+      --wb-select-fg: #ffffff;
+    }
+    :root.dark,
+    :root[data-theme='dark'] {
+      --wb-select: #0a84ff;
+      --wb-select-fg: #ffffff;
+    }
+    #root {
+      padding-bottom: 84px;
+    }
     #seed-workbench-overlay {
       position: fixed;
       inset: 0;
@@ -55,13 +67,13 @@ const SANDBOX_INDEX_HTML = `<!doctype html>
         opacity 140ms ease;
     }
     #wb-hover-box {
-      border: 1.5px solid var(--accent, #2563eb);
-      background: color-mix(in srgb, var(--accent, #2563eb) 8%, transparent);
+      border: 1.5px solid var(--wb-select, #007aff);
+      background: color-mix(in srgb, var(--wb-select, #007aff) 8%, transparent);
     }
     #wb-selected-box {
-      border: 2px solid var(--accent, #2563eb);
-      background: color-mix(in srgb, var(--accent, #2563eb) 7%, transparent);
-      box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent, #2563eb) 16%, transparent);
+      border: 2px solid var(--wb-select, #007aff);
+      background: color-mix(in srgb, var(--wb-select, #007aff) 7%, transparent);
+      box-shadow: 0 0 0 3px color-mix(in srgb, var(--wb-select, #007aff) 18%, transparent);
     }
     .wb-corner-dot {
       position: absolute;
@@ -69,7 +81,7 @@ const SANDBOX_INDEX_HTML = `<!doctype html>
       height: 7px;
       border-radius: 999px;
       background: #ffffff;
-      border: 1.5px solid var(--accent, #2563eb);
+      border: 1.5px solid var(--wb-select, #007aff);
       box-shadow: 0 1px 3px rgba(0, 0, 0, 0.18);
     }
     .wb-corner-dot.tl { top: -4px; left: -4px; }
@@ -78,8 +90,8 @@ const SANDBOX_INDEX_HTML = `<!doctype html>
     .wb-corner-dot.br { bottom: -4px; right: -4px; }
 
     #wb-marquee-box {
-      border: 1.5px dashed var(--accent, #2563eb);
-      background: color-mix(in srgb, var(--accent, #2563eb) 11%, transparent);
+      border: 1.5px dashed var(--wb-select, #007aff);
+      background: color-mix(in srgb, var(--wb-select, #007aff) 11%, transparent);
       transition: none;
     }
     .wb-ov-tag {
@@ -92,24 +104,24 @@ const SANDBOX_INDEX_HTML = `<!doctype html>
       max-width: 240px;
       padding: 2px 8px;
       border-radius: 6px;
-      background: var(--accent, #2563eb);
-      color: var(--accent-foreground, #ffffff);
+      background: var(--wb-select, #007aff);
+      color: var(--wb-select-fg, #ffffff);
       font-size: 11px;
       font-weight: 500;
       line-height: 1.35;
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
-      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.16);
+      box-shadow: 0 4px 12px rgba(0, 122, 255, 0.28);
     }
     .wb-ov-tag.inside-top {
       top: 6px;
       left: 6px;
     }
-    #wb-ai-spotlight {
-      border: 1.5px solid color-mix(in srgb, var(--accent, #2563eb) 80%, transparent);
-      background: color-mix(in srgb, var(--accent, #2563eb) 6%, transparent);
-      box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent, #2563eb) 12%, transparent);
+    .wb-ai-spotlight {
+      border: 1.5px solid color-mix(in srgb, var(--wb-cursor-color, var(--wb-select, #007aff)) 85%, transparent);
+      background: color-mix(in srgb, var(--wb-cursor-color, var(--wb-select, #007aff)) 7%, transparent);
+      box-shadow: 0 0 0 4px color-mix(in srgb, var(--wb-cursor-color, var(--wb-select, #007aff)) 15%, transparent);
       overflow: hidden;
       transition:
         transform 520ms cubic-bezier(0.22, 1, 0.36, 1),
@@ -119,25 +131,25 @@ const SANDBOX_INDEX_HTML = `<!doctype html>
         border-color 240ms ease,
         box-shadow 240ms ease;
     }
-    #wb-ai-spotlight::after {
+    .wb-ai-spotlight::after {
       content: "";
       position: absolute;
       inset: 0;
       background: linear-gradient(
         110deg,
         transparent 25%,
-        color-mix(in srgb, var(--accent, #2563eb) 18%, transparent) 50%,
+        color-mix(in srgb, var(--wb-cursor-color, var(--wb-select, #007aff)) 20%, transparent) 50%,
         transparent 75%
       );
       transform: translateX(-100%);
       animation: wb-shimmer 1.7s ease-in-out infinite;
     }
-    #wb-ai-spotlight.wb-done {
+    .wb-ai-spotlight.wb-done {
       border-color: #10b981;
       background: rgba(16, 185, 129, 0.08);
       box-shadow: 0 0 0 5px rgba(16, 185, 129, 0.18);
     }
-    #wb-ai-spotlight.wb-done::after {
+    .wb-ai-spotlight.wb-done::after {
       animation: none;
       opacity: 0;
     }
@@ -145,7 +157,7 @@ const SANDBOX_INDEX_HTML = `<!doctype html>
       0% { transform: translateX(-100%); }
       100% { transform: translateX(100%); }
     }
-    #wb-ai-cursor {
+    .wb-ai-cursor {
       position: fixed;
       top: 0;
       left: 0;
@@ -156,18 +168,18 @@ const SANDBOX_INDEX_HTML = `<!doctype html>
         transform 640ms cubic-bezier(0.22, 1, 0.36, 1),
         opacity 220ms ease;
     }
-    #wb-ai-cursor-inner {
+    .wb-ai-cursor-inner {
       position: relative;
       display: inline-flex;
       align-items: flex-start;
     }
-    #wb-ai-cursor svg {
+    .wb-ai-cursor svg {
       width: 22px;
       height: 22px;
       filter: drop-shadow(0 3px 6px rgba(0, 0, 0, 0.24));
       transform: translate(-2px, -2px);
     }
-    #wb-ai-badge {
+    .wb-ai-badge {
       margin-left: 4px;
       margin-top: 14px;
       display: inline-flex;
@@ -176,8 +188,8 @@ const SANDBOX_INDEX_HTML = `<!doctype html>
       max-width: 240px;
       padding: 4px 10px;
       border-radius: 999px;
-      background: var(--accent, #2563eb);
-      color: var(--accent-foreground, #ffffff);
+      background: var(--wb-cursor-color, var(--wb-select, #007aff));
+      color: var(--wb-select-fg, #ffffff);
       font-size: 11.5px;
       font-weight: 500;
       line-height: 1.2;
@@ -187,7 +199,7 @@ const SANDBOX_INDEX_HTML = `<!doctype html>
       box-shadow: 0 8px 22px -4px rgba(0, 0, 0, 0.26);
       transition: background-color 220ms ease;
     }
-    #wb-ai-badge.wb-done {
+    .wb-ai-badge.wb-done {
       background: #10b981;
       color: #ffffff;
     }
@@ -199,14 +211,14 @@ const SANDBOX_INDEX_HTML = `<!doctype html>
       flex-shrink: 0;
       animation: wb-pulse 1.2s ease-in-out infinite;
     }
-    #wb-ai-badge.wb-done .wb-ai-dot {
+    .wb-ai-badge.wb-done .wb-ai-dot {
       animation: none;
     }
     @keyframes wb-pulse {
       0%, 100% { opacity: 0.35; transform: scale(0.85); }
       50% { opacity: 1; transform: scale(1.15); }
     }
-    #wb-ai-ripple {
+    .wb-ai-ripple {
       position: fixed;
       top: 0;
       left: 0;
@@ -215,26 +227,48 @@ const SANDBOX_INDEX_HTML = `<!doctype html>
       margin-left: -13px;
       margin-top: -13px;
       border-radius: 999px;
-      border: 2px solid var(--accent, #2563eb);
+      border: 2px solid var(--wb-cursor-color, var(--wb-select, #007aff));
       opacity: 0;
       pointer-events: none;
     }
-    #wb-ai-ripple.wb-ring {
+    .wb-ai-ripple.wb-ring {
       animation: wb-ripple-ring 560ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
     }
     @keyframes wb-ripple-ring {
       0% { opacity: 0.78; transform: translate(var(--rx), var(--ry)) scale(0.35); }
       100% { opacity: 0; transform: translate(var(--rx), var(--ry)) scale(1.85); }
     }
+    @keyframes wb-section-grow {
+      0% {
+        opacity: 0.25;
+        transform: translateY(10px);
+        box-shadow: 0 0 0 2px color-mix(in srgb, var(--wb-select, #007aff) 38%, transparent);
+      }
+      60% {
+        opacity: 1;
+        transform: translateY(0);
+        box-shadow: 0 0 0 3px color-mix(in srgb, var(--wb-select, #007aff) 18%, transparent);
+      }
+      100% {
+        opacity: 1;
+        transform: translateY(0);
+        box-shadow: 0 0 0 0 transparent;
+      }
+    }
+    .wb-section-enter {
+      border-radius: 12px;
+      animation: wb-section-grow 520ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+    }
     @media (prefers-reduced-motion: reduce) {
       .wb-ov-box,
-      #wb-ai-spotlight,
-      #wb-ai-cursor {
+      .wb-ai-spotlight,
+      .wb-ai-cursor {
         transition-duration: 1ms !important;
       }
-      #wb-ai-spotlight::after,
+      .wb-ai-spotlight::after,
       .wb-ai-dot,
-      #wb-ai-ripple.wb-ring {
+      .wb-ai-ripple.wb-ring,
+      .wb-section-enter {
         animation: none !important;
       }
     }
@@ -257,7 +291,7 @@ const SANDBOX_INDEX_HTML = `<!doctype html>
 <body>
   <div id="root"></div>
   <div id="seed-workbench-overlay" aria-hidden="true">
-    <div id="wb-ai-spotlight" class="wb-ov-box"></div>
+    <div id="wb-ai-spotlights"></div>
     <div id="wb-hover-box" class="wb-ov-box"><span id="wb-hover-tag" class="wb-ov-tag"></span></div>
     <div id="wb-selected-box" class="wb-ov-box">
       <span id="wb-selected-tag" class="wb-ov-tag"></span>
@@ -267,18 +301,7 @@ const SANDBOX_INDEX_HTML = `<!doctype html>
       <span class="wb-corner-dot br"></span>
     </div>
     <div id="wb-marquee-box" class="wb-ov-box"></div>
-    <div id="wb-ai-ripple"></div>
-    <div id="wb-ai-cursor">
-      <div id="wb-ai-cursor-inner">
-        <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
-          <path d="M4.5 3.5L19.5 11.2L12.6 13.4L9.8 20.2L4.5 3.5Z" fill="var(--accent, #2563eb)" stroke="#ffffff" stroke-width="1.8" stroke-linejoin="round"/>
-        </svg>
-        <div id="wb-ai-badge">
-          <span class="wb-ai-dot"></span>
-          <span id="wb-ai-badge-text">AI</span>
-        </div>
-      </div>
-    </div>
+    <div id="wb-ai-cursors"></div>
   </div>
   <script type="module">
     import React from 'react';
@@ -292,10 +315,16 @@ const SANDBOX_INDEX_HTML = `<!doctype html>
       static getDerivedStateFromError(error) {
         return { error };
       }
+      componentDidUpdate(prevProps) {
+        if (this.state.error && (prevProps.bundleHash !== this.props.bundleHash || prevProps.appId !== this.props.appId)) {
+          this.setState({ error: null });
+        }
+      }
       componentDidCatch(error) {
         window.parent.postMessage({
           channel: 'seed-workbench:runtime-error',
           appId: this.props.appId,
+          source: this.props.source || 'published',
           message: error?.message || String(error),
           stack: error?.stack || '',
         }, '*');
@@ -311,7 +340,7 @@ const SANDBOX_INDEX_HTML = `<!doctype html>
               React.createElement('button', {
                 type: 'button',
                 onClick: () => window.parent.postMessage({ channel: 'seed-workbench:action', action: 'auto-fix', appId: this.props.appId }, '*'),
-                style: { padding: '6px 12px', borderRadius: '8px', border: 'none', background: 'var(--accent)', color: 'var(--accent-foreground)', cursor: 'pointer', fontSize: '12px' }
+                style: { padding: '6px 12px', borderRadius: '8px', border: 'none', background: 'var(--primary)', color: 'var(--primary-foreground)', cursor: 'pointer', fontSize: '12px' }
               }, '让 Agent 自动修复'),
               React.createElement('button', {
                 type: 'button',
@@ -328,9 +357,10 @@ const SANDBOX_INDEX_HTML = `<!doctype html>
     const rootEl = document.getElementById('root');
     const root = createRoot(rootEl);
     let activeAppId = '';
+    let activeBundleSource = 'published';
 
     // =========================================================================
-    // Visual Canvas Inspector (Element Pick + Drag Region) & Live AI Cursor
+    // Visual Canvas Inspector (Element Pick + Drag Region) & Adaptive Multi-Cursor AI
     // =========================================================================
     const overlayEl = document.getElementById('seed-workbench-overlay');
     const hoverBox = document.getElementById('wb-hover-box');
@@ -338,11 +368,44 @@ const SANDBOX_INDEX_HTML = `<!doctype html>
     const selectedBox = document.getElementById('wb-selected-box');
     const selectedTag = document.getElementById('wb-selected-tag');
     const marqueeBox = document.getElementById('wb-marquee-box');
-    const aiSpotlight = document.getElementById('wb-ai-spotlight');
-    const aiCursor = document.getElementById('wb-ai-cursor');
-    const aiBadge = document.getElementById('wb-ai-badge');
-    const aiBadgeText = document.getElementById('wb-ai-badge-text');
-    const aiRipple = document.getElementById('wb-ai-ripple');
+    const aiSpotlightsHost = document.getElementById('wb-ai-spotlights');
+    const aiCursorsHost = document.getElementById('wb-ai-cursors');
+
+    const AI_CURSOR_COLORS = ['#007aff', '#8b5cf6', '#0ea5e9'];
+    const AI_CURSOR_DARK_COLORS = ['#0a84ff', '#a78bfa', '#38bdf8'];
+    const MAX_AI_CURSORS = 3;
+
+    // Pre-create a lightweight 3-slot cursor + spotlight + ripple pool for zero DOM thrash
+    const aiSlots = Array.from({ length: MAX_AI_CURSORS }, (_, idx) => {
+      const spotlight = document.createElement('div');
+      spotlight.className = 'wb-ov-box wb-ai-spotlight';
+      aiSpotlightsHost?.appendChild(spotlight);
+
+      const ripple = document.createElement('div');
+      ripple.className = 'wb-ai-ripple';
+      aiCursorsHost?.appendChild(ripple);
+
+      const cursor = document.createElement('div');
+      cursor.className = 'wb-ai-cursor';
+      cursor.setAttribute('data-wb-cursor-slot', String(idx));
+      cursor.innerHTML =
+        '<div class="wb-ai-cursor-inner">' +
+        '<svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">' +
+        '<path d="M4.5 3.5L19.5 11.2L12.6 13.4L9.8 20.2L4.5 3.5Z" fill="var(--wb-cursor-color, #007aff)" stroke="#ffffff" stroke-width="1.8" stroke-linejoin="round"/>' +
+        '</svg>' +
+        '<div class="wb-ai-badge"><span class="wb-ai-dot"></span><span class="wb-ai-badge-text">AI</span></div>' +
+        '</div>';
+      aiCursorsHost?.appendChild(cursor);
+
+      return {
+        spotlight,
+        ripple,
+        cursor,
+        badge: cursor.querySelector('.wb-ai-badge'),
+        badgeText: cursor.querySelector('.wb-ai-badge-text'),
+        path: cursor.querySelector('path'),
+      };
+    });
 
     let selectMode = false;
     let hoveredElement = null;
@@ -352,10 +415,25 @@ const SANDBOX_INDEX_HTML = `<!doctype html>
     let suppressClickUntil = 0;
 
     let aiActivity = { active: false, phase: 'idle', label: '' };
-    let aiWanderTimer = null;
     let aiDoneTimer = null;
-    let aiLandmarkIndex = 0;
     let aiLastSeq = -1;
+    let userScrolledManually = false;
+    let lastAutoScrolledEl = null;
+    let lastChangedSectionEls = [];
+    const sectionFingerprints = new Map();
+
+    // Respect user scroll intent: the moment the user scrolls manually, stop auto-following
+    window.addEventListener('wheel', () => {
+      if (aiActivity.active) userScrolledManually = true;
+    }, { passive: true });
+    window.addEventListener('touchmove', () => {
+      if (aiActivity.active) userScrolledManually = true;
+    }, { passive: true });
+    window.addEventListener('keydown', (e) => {
+      if (aiActivity.active && ['ArrowDown', 'ArrowUp', 'PageDown', 'PageUp', 'Space', 'Home', 'End'].includes(e.key)) {
+        userScrolledManually = true;
+      }
+    });
 
     function clampRect(rect) {
       const vw = Math.max(1, window.innerWidth);
@@ -674,52 +752,165 @@ const SANDBOX_INDEX_HTML = `<!doctype html>
     // =========================================================================
     // Live AI Ghost Cursor & Spotlight Choreography
     // =========================================================================
-    function collectCanvasLandmarks() {
+    function collectCanvasLandmarks(includeOffscreen = false) {
       if (!rootEl) return [];
       const vw = Math.max(1, window.innerWidth);
       const vh = Math.max(1, window.innerHeight);
       const maxArea = vw * vh * 0.72;
-      const nodes = Array.from(
+      const sectionNodes = Array.from(rootEl.querySelectorAll('[data-section]'));
+      const otherNodes = Array.from(
         rootEl.querySelectorAll('header, section, article, form, table, button, h1, h2, h3, [class*="card"], [class*="rounded-xl"], [class*="rounded-2xl"]')
       );
+      const seen = new Set();
+      const nodes = [...sectionNodes, ...otherNodes].filter((el) => {
+        if (seen.has(el)) return false;
+        seen.add(el);
+        return true;
+      });
       const picked = [];
       for (const el of nodes) {
         if (!isInspectableElement(el)) continue;
         const r = el.getBoundingClientRect();
         if (r.width < 36 || r.height < 22) continue;
         if (r.width * r.height > maxArea) continue;
-        if (r.bottom < 0 || r.top > vh) continue;
+        if (!includeOffscreen && (r.bottom < 0 || r.top > vh)) continue;
         picked.push(el);
-        if (picked.length >= 16) break;
+        if (picked.length >= 48) break;
       }
       return picked;
     }
 
-    function matchElementByHintText(hintText) {
+    const SECTION_STEM_CN = [
+      [/metric|kpi|stat|summary/, '核心指标'],
+      [/portfolio|project|progress/, '项目进度'],
+      [/milestone|timeline|roadmap/, '关键里程碑'],
+      [/deliver|release|ship/, '交付进度'],
+      [/task|todo|ledger|table|list/, '任务台账'],
+      [/risk|alert|issue|bug/, '风险预警'],
+      [/chart|trend|analytic/, '趋势分析'],
+      [/filter|toolbar|search/, '筛选工具栏'],
+      [/form|editor|create/, '表单区'],
+      [/detail|preview/, '详情区'],
+    ];
+
+    function translateSectionName(raw) {
+      const lower = String(raw || '').toLowerCase();
+      for (const [pattern, cn] of SECTION_STEM_CN) {
+        if (pattern.test(lower)) return cn;
+      }
+      return '';
+    }
+
+    function extractReadableSectionLabel(el, fallbackLabel) {
+      if (!el) return fallbackLabel || 'AI';
+      // Preserve explicit user-target or done labels (e.g. "AI · 已完成更新 ✓", "AI · 正在修改「按钮」…")
+      if (fallbackLabel && (fallbackLabel.includes('✓') || fallbackLabel.includes('「'))) {
+        return fallbackLabel;
+      }
+      const isCodeyFallback =
+        !fallbackLabel ||
+        /AI\s*·\s*[A-Za-z][A-Za-z0-9_./-]+/.test(fallbackLabel) ||
+        fallbackLabel.includes('.tsx') ||
+        fallbackLabel.includes('.ts');
+      if (!isCodeyFallback) return fallbackLabel;
+
+      const explicitTitle = el.getAttribute('data-section-title') || el.getAttribute('aria-label') || '';
+      if (explicitTitle.trim().length >= 2 && explicitTitle.trim().length <= 16) {
+        return \`AI · \${explicitTitle.trim()}\`;
+      }
+      const heading = el.querySelector('h1, h2, h3, legend, caption');
+      const headingText = (heading?.innerText || '').trim().split(/\\n/)[0]?.trim() || '';
+      if (headingText.length >= 2 && headingText.length <= 16) {
+        return \`AI · \${headingText}\`;
+      }
+      // Extract real Chinese section name from Stage 1 stub text like "正在构建「项目进度」…"
+      const stubMatch = (el.innerText || '').match(/「([^」]{2,14})」/);
+      if (stubMatch?.[1]) {
+        return \`AI · 正在构建「\${stubMatch[1]}」\`;
+      }
+      const mapped = translateSectionName(el.getAttribute('data-section') || fallbackLabel);
+      if (mapped) return \`AI · \${mapped}\`;
+      return fallbackLabel || 'AI';
+    }
+
+    function maybeAutoScrollToElement(el) {
+      if (!el || userScrolledManually || selectMode) return false;
+      if (lastAutoScrolledEl === el) return false;
+      const r = el.getBoundingClientRect();
+      const vh = Math.max(1, window.innerHeight);
+      // Scroll smoothly ONLY if the real target element is clipped/below the fold or above viewport
+      const isOutOfView = r.top > vh - 150 || r.bottom < 72 || (r.bottom > vh - 86 && r.top > 110);
+      if (isOutOfView) {
+        lastAutoScrolledEl = el;
+        try {
+          el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          return true;
+        } catch {
+          return false;
+        }
+      }
+      return false;
+    }
+
+    function snapshotSections() {
+      const map = new Map();
+      if (!rootEl) return map;
+      const nodes = Array.from(rootEl.querySelectorAll('[data-section]'));
+      nodes.forEach((el, idx) => {
+        const key = el.getAttribute('data-section') || \`idx-\${idx}\`;
+        map.set(key, (el.innerText || '').trim().replace(/\\s+/g, ' ').slice(0, 180));
+      });
+      return map;
+    }
+
+    function detectAndAnimateChangedSections(prevMap) {
+      const changed = [];
+      if (!rootEl) return changed;
+      const nodes = Array.from(rootEl.querySelectorAll('[data-section]'));
+      nodes.forEach((el, idx) => {
+        const key = el.getAttribute('data-section') || \`idx-\${idx}\`;
+        const nextText = (el.innerText || '').trim().replace(/\\s+/g, ' ').slice(0, 180);
+        const prevText = prevMap.get(key);
+        if (prevText === undefined || prevText !== nextText) {
+          changed.push(el);
+          el.classList.remove('wb-section-enter');
+          void el.offsetWidth;
+          el.classList.add('wb-section-enter');
+          window.setTimeout(() => el.classList.remove('wb-section-enter'), 600);
+        }
+      });
+      return changed;
+    }
+
+    function matchElementByHintText(hintText, excludedElements) {
       if (!hintText || !rootEl) return null;
       const raw = String(hintText).toLowerCase();
       // Extract meaningful 2+ char CJK sequences or 3+ char Latin words
       const tokens = [];
       const matches = raw.match(/[\\u4e00-\\u9fff]{2,8}|[a-z0-9_-]{3,20}/g) || [];
       for (const m of matches) {
-        if (['帮我', '把这', '改成', '修改', '一下', '这个', '当前', '页面', '工作台', '应用', '请把', '调整'].includes(m)) continue;
+        if (['帮我', '把这', '改成', '修改', '一下', '这个', '当前', '页面', '工作台', '应用', '请把', '调整', 'section', 'component'].includes(m)) continue;
         tokens.push(m);
       }
       if (!tokens.length) return null;
 
       let bestEl = null;
       let bestScore = 0;
-      const landmarks = collectCanvasLandmarks();
+      // Search including offscreen [data-section] elements so auto-scroll can smoothly follow below-the-fold HMR updates!
+      const landmarks = collectCanvasLandmarks(true);
       for (const el of landmarks) {
-        const hay = ((el.innerText || '') + ' ' + (el.getAttribute('aria-label') || '') + ' ' + (el.getAttribute('placeholder') || '')).toLowerCase();
+        if (excludedElements && excludedElements.has(el)) continue;
+        const dataSec = (el.getAttribute('data-section') || '').toLowerCase();
+        const hay = ((el.innerText || '') + ' ' + (el.getAttribute('aria-label') || '') + ' ' + (el.getAttribute('placeholder') || '') + ' ' + dataSec + ' ' + (el.tagName || '')).toLowerCase();
         if (!hay.trim()) continue;
         let score = 0;
         for (const tok of tokens) {
-          if (hay.includes(tok)) {
+          if (dataSec && (dataSec === tok || dataSec.includes(tok) || tok.includes(dataSec))) {
+            score += tok.length * 3;
+          } else if (hay.includes(tok)) {
             score += tok.length;
           }
         }
-        // Prefer more specific elements when scores tie
         if (score > bestScore) {
           bestScore = score;
           bestEl = el;
@@ -728,77 +919,154 @@ const SANDBOX_INDEX_HTML = `<!doctype html>
       return bestScore >= 2 ? bestEl : null;
     }
 
-    function triggerCursorRipple(x, y) {
-      if (!aiRipple) return;
-      aiRipple.style.setProperty('--rx', \`\${Math.round(x)}px\`);
-      aiRipple.style.setProperty('--ry', \`\${Math.round(y)}px\`);
-      aiRipple.classList.remove('wb-ring');
-      void aiRipple.offsetWidth;
-      aiRipple.classList.add('wb-ring');
+    function triggerSlotRipple(slot, x, y, accentColor) {
+      if (!slot?.ripple) return;
+      slot.ripple.style.setProperty('--wb-cursor-color', accentColor);
+      slot.ripple.style.setProperty('--rx', \`\${Math.round(x)}px\`);
+      slot.ripple.style.setProperty('--ry', \`\${Math.round(y)}px\`);
+      slot.ripple.classList.remove('wb-ring');
+      void slot.ripple.offsetWidth;
+      slot.ripple.classList.add('wb-ring');
     }
 
-    function moveAiCursorToRect(rect, label, isDone, withRipple) {
-      if (!aiCursor || !aiBadge || !aiBadgeText) return;
+    function positionAiSlot(slot, rect, label, accentColor, isDone, withRipple, slotIndex) {
+      if (!slot || !rect || rect.width <= 4 || rect.height <= 4) {
+        hideAiSlot(slot);
+        return;
+      }
       const vw = Math.max(1, window.innerWidth);
       const vh = Math.max(1, window.innerHeight);
 
-      if (rect && rect.width > 4 && rect.height > 4) {
-        positionBox(aiSpotlight, null, rect);
-        aiSpotlight?.classList.toggle('wb-done', Boolean(isDone));
-      } else {
-        hideBox(aiSpotlight);
-      }
+      slot.spotlight.style.setProperty('--wb-cursor-color', accentColor);
+      slot.cursor.style.setProperty('--wb-cursor-color', accentColor);
+      if (slot.path) slot.path.setAttribute('fill', isDone ? '#10b981' : accentColor);
 
-      // Place pointer gracefully on the target region while keeping the badge inside viewport
-      const rawX = rect ? rect.x + Math.min(rect.width * 0.68, rect.width - 14) : vw * 0.42;
-      const rawY = rect ? rect.y + Math.min(rect.height * 0.52, rect.height - 10) : vh * 0.36;
+      positionBox(slot.spotlight, null, rect);
+      slot.spotlight.classList.toggle('wb-done', Boolean(isDone));
+
+      const xBias = slotIndex === 0 ? 0.68 : slotIndex === 1 ? 0.36 : 0.56;
+      const rawX = rect.x + Math.min(rect.width * xBias, rect.width - 14);
+      const rawY = rect.y + Math.min(rect.height * 0.52, rect.height - 10);
       const x = Math.max(24, Math.min(vw - 190, rawX));
       const y = Math.max(24, Math.min(vh - 64, rawY));
 
-      aiCursor.style.transform = \`translate3d(\${Math.round(x)}px, \${Math.round(y)}px, 0)\`;
-      aiCursor.style.opacity = '1';
-      aiBadge.classList.toggle('wb-done', Boolean(isDone));
-      aiBadgeText.textContent = label || 'AI';
-      if (withRipple) triggerCursorRipple(x, y);
+      slot.cursor.style.transform = \`translate3d(\${Math.round(x)}px, \${Math.round(y)}px, 0)\`;
+      slot.cursor.style.opacity = '1';
+      slot.badge?.classList.toggle('wb-done', Boolean(isDone));
+      if (slot.badgeText) slot.badgeText.textContent = label || 'AI';
+      if (withRipple) triggerSlotRipple(slot, x, y, isDone ? '#10b981' : accentColor);
     }
 
-    function resolveAiTargetRect(activity, stepOffset = 0) {
-      // 1. User-selected element selector takes top priority
-      const selector = activity.targetSelector || (selectedState?.mode === 'element' ? selectedState.selector : '');
+    function hideAiSlot(slot) {
+      if (!slot) return;
+      slot.cursor.style.opacity = '0';
+      hideBox(slot.spotlight);
+      slot.spotlight.classList.remove('wb-done');
+      slot.badge?.classList.remove('wb-done');
+    }
+
+    function normalizeAiCursors(activity) {
+      const isDark = document.documentElement.classList.contains('dark');
+      const isDone = activity.phase === 'done';
+      if (Array.isArray(activity.cursors) && activity.cursors.length > 0) {
+        return activity.cursors.slice(0, MAX_AI_CURSORS).map((c, idx) => ({
+          id: c.id || \`cursor-\${idx}\`,
+          label: isDone ? (c.done === false ? c.label : (activity.label || '已完成更新 ✓')) : (c.label || activity.label || 'AI'),
+          color: (isDark ? c.darkColor : c.color) || (isDark ? AI_CURSOR_DARK_COLORS[idx] : AI_CURSOR_COLORS[idx]),
+          targetSelector: c.targetSelector || (idx === 0 ? activity.targetSelector : undefined),
+          targetRect: c.targetRect || (idx === 0 ? activity.targetRect : undefined),
+          hintText: c.hintText || (idx === 0 ? activity.hintText : undefined),
+          done: Boolean(isDone || c.done),
+        }));
+      }
+      return [{
+        id: 'primary',
+        label: isDone ? (activity.label || '已完成更新 ✓') : (activity.label || 'AI'),
+        color: isDark ? AI_CURSOR_DARK_COLORS[0] : AI_CURSOR_COLORS[0],
+        targetSelector: activity.targetSelector,
+        targetRect: activity.targetRect,
+        hintText: activity.hintText,
+        done: isDone,
+      }];
+    }
+
+    function resolveCursorTarget(cursorSpec, slotIndex, usedElements) {
+      // 1. Explicit or user-selected element selector (100% real DOM target)
+      const selector = cursorSpec.targetSelector || (slotIndex === 0 && selectedState?.mode === 'element' ? selectedState.selector : '');
       if (selector && rootEl) {
         try {
           const el = rootEl.querySelector(selector);
-          if (el && isInspectableElement(el)) return clampRect(el.getBoundingClientRect());
+          if (el && isInspectableElement(el) && !usedElements.has(el)) {
+            usedElements.add(el);
+            return { el, rect: clampRect(el.getBoundingClientRect()) };
+          }
         } catch {
           // Ignore invalid selector
         }
       }
-      // 2. User-selected region rect
-      if (activity.targetRect && activity.targetRect.width > 4) {
-        return clampRect(activity.targetRect);
+      // 2. Explicit or user-selected region rect (100% real selection box)
+      if (cursorSpec.targetRect && cursorSpec.targetRect.width > 4) {
+        return { el: null, rect: clampRect(cursorSpec.targetRect) };
       }
-      if (selectedState?.rect && selectedState.rect.width > 4) {
-        return clampRect(selectedState.rect);
+      if (slotIndex === 0 && selectedState?.rect && selectedState.rect.width > 4) {
+        return { el: null, rect: clampRect(selectedState.rect) };
       }
-      // 3. Semantic hint matching from prompt / code
-      const hinted = matchElementByHintText(activity.hintText);
+      // 3. Real DOM match by [data-section] / file / element text (including offscreen sections for auto-scroll)
+      const hinted = matchElementByHintText(cursorSpec.hintText, usedElements);
       if (hinted) {
-        return clampRect(hinted.getBoundingClientRect());
+        usedElements.add(hinted);
+        return { el: hinted, rect: clampRect(hinted.getBoundingClientRect()) };
       }
-      // 4. Glide across real visible landmarks on the canvas
-      const landmarks = collectCanvasLandmarks();
-      if (landmarks.length > 0) {
-        const idx = (aiLandmarkIndex + stepOffset) % landmarks.length;
-        return clampRect(landmarks[idx].getBoundingClientRect());
+      // 4. Real newly-changed [data-section] element detected directly from the latest staging HMR diff
+      const changedCandidate = lastChangedSectionEls.find(
+        (el) => el && el.isConnected && isInspectableElement(el) && !usedElements.has(el),
+      );
+      if (changedCandidate) {
+        usedElements.add(changedCandidate);
+        return { el: changedCandidate, rect: clampRect(changedCandidate.getBoundingClientRect()) };
       }
       return null;
     }
 
-    function clearAiTimers() {
-      if (aiWanderTimer) {
-        window.clearInterval(aiWanderTimer);
-        aiWanderTimer = null;
+    function renderAllAiCursors(activity, withRipple, allowAutoScroll = false) {
+      const specs = normalizeAiCursors(activity);
+      const usedElements = new Set();
+      let scrolledThisPass = false;
+      for (let i = 0; i < aiSlots.length; i++) {
+        const slot = aiSlots[i];
+        const spec = specs[i];
+        if (!spec) {
+          hideAiSlot(slot);
+          continue;
+        }
+        const resolved = resolveCursorTarget(spec, i, usedElements);
+        if (!resolved) {
+          hideAiSlot(slot);
+          continue;
+        }
+        if (allowAutoScroll && !scrolledThisPass && resolved.el) {
+          if (maybeAutoScrollToElement(resolved.el)) {
+            scrolledThisPass = true;
+            window.setTimeout(() => {
+              if (aiActivity.active || aiActivity.phase === 'done') {
+                renderAllAiCursors(aiActivity, false, false);
+              }
+            }, 380);
+          }
+        }
+        const freshRect = resolved.el ? clampRect(resolved.el.getBoundingClientRect()) : resolved.rect;
+        // Skip painting a spotlight/cursor if the element is completely outside the viewport after scroll check
+        const rawBounds = resolved.el?.getBoundingClientRect();
+        if (rawBounds && (rawBounds.bottom < 8 || rawBounds.top > window.innerHeight - 8)) {
+          hideAiSlot(slot);
+          continue;
+        }
+        const readableLabel = extractReadableSectionLabel(resolved.el, spec.label);
+        positionAiSlot(slot, freshRect, readableLabel, spec.color, spec.done, withRipple, i);
       }
+    }
+
+    function clearAiTimers() {
       if (aiDoneTimer) {
         window.clearTimeout(aiDoneTimer);
         aiDoneTimer = null;
@@ -807,15 +1075,18 @@ const SANDBOX_INDEX_HTML = `<!doctype html>
 
     function hideAiOverlay() {
       clearAiTimers();
-      if (aiCursor) aiCursor.style.opacity = '0';
-      hideBox(aiSpotlight);
-      aiSpotlight?.classList.remove('wb-done');
-      aiBadge?.classList.remove('wb-done');
+      for (const slot of aiSlots) hideAiSlot(slot);
     }
 
     function applyAiActivity(next) {
+      const prevPhase = aiActivity?.phase;
       aiActivity = next || { active: false, phase: 'idle', label: '' };
       clearAiTimers();
+
+      if (aiActivity.phase === 'thinking' && prevPhase !== 'thinking') {
+        userScrolledManually = false;
+        lastAutoScrolledEl = null;
+      }
 
       if (!aiActivity.active && aiActivity.phase !== 'done') {
         hideAiOverlay();
@@ -826,41 +1097,28 @@ const SANDBOX_INDEX_HTML = `<!doctype html>
       if (seqChanged) aiLastSeq = aiActivity.seq;
 
       if (aiActivity.phase === 'done') {
-        const rect = resolveAiTargetRect(aiActivity, 0);
-        moveAiCursorToRect(rect, aiActivity.label || '已完成更新 ✓', true, true);
+        renderAllAiCursors(aiActivity, true, false);
         aiDoneTimer = window.setTimeout(() => {
           hideAiOverlay();
-        }, 2100);
+          lastChangedSectionEls = [];
+        }, 1900);
         return;
       }
 
-      const rect = resolveAiTargetRect(aiActivity, 0);
-      moveAiCursorToRect(rect, aiActivity.label, false, seqChanged);
-
-      // Gentle autonomous exploration across real canvas blocks when no fixed selection is locked
-      const hasPinnedTarget = Boolean(aiActivity.targetSelector || aiActivity.targetRect || selectedState);
-      if (!hasPinnedTarget && (aiActivity.phase === 'inspect' || aiActivity.phase === 'thinking' || aiActivity.phase === 'edit')) {
-        aiWanderTimer = window.setInterval(() => {
-          aiLandmarkIndex += 1;
-          const nextRect = resolveAiTargetRect(aiActivity, 0);
-          moveAiCursorToRect(nextRect, aiActivity.label, false, aiActivity.phase === 'edit');
-        }, 1650);
-      }
+      renderAllAiCursors(aiActivity, seqChanged, seqChanged);
     }
 
     window.addEventListener('scroll', () => {
       refreshSelectedOverlay();
       if (aiActivity.active) {
-        const rect = resolveAiTargetRect(aiActivity, 0);
-        if (rect) moveAiCursorToRect(rect, aiActivity.label, aiActivity.phase === 'done', false);
+        renderAllAiCursors(aiActivity, false);
       }
     }, true);
 
     window.addEventListener('resize', () => {
       refreshSelectedOverlay();
       if (aiActivity.active) {
-        const rect = resolveAiTargetRect(aiActivity, 0);
-        if (rect) moveAiCursorToRect(rect, aiActivity.label, aiActivity.phase === 'done', false);
+        renderAllAiCursors(aiActivity, false);
       }
     });
 
@@ -875,47 +1133,77 @@ const SANDBOX_INDEX_HTML = `<!doctype html>
       }
     }
 
-    async function mountBundle(appId, bundleHash, cssText) {
+    async function mountBundle(appId, bundleHash, cssText, source = 'published') {
+      const normalizedSource = source === 'staging' ? 'staging' : 'published';
       const switchedApp = activeAppId && activeAppId !== appId;
+      const prevSnapshots = switchedApp ? new Map() : snapshotSections();
       activeAppId = appId;
+      activeBundleSource = normalizedSource;
       if (switchedApp) {
         selectedState = null;
         hideBox(selectedBox);
         setSelectMode(false);
         hideAiOverlay();
+        userScrolledManually = false;
+        lastAutoScrolledEl = null;
+        lastChangedSectionEls = [];
+        sectionFingerprints.clear();
       }
-      const styleEl = document.getElementById('workbench-app-css');
-      if (styleEl && typeof cssText === 'string') styleEl.textContent = cssText;
       try {
-        const mod = await import(\`seed-workbench://sandbox/apps/\${encodeURIComponent(appId)}/bundle.js?v=\${encodeURIComponent(bundleHash)}\`);
+        const mod = await import(\`seed-workbench://sandbox/apps/\${encodeURIComponent(appId)}/bundle.js?v=\${encodeURIComponent(bundleHash)}&source=\${normalizedSource}\`);
         const AppComponent = mod.default;
         if (typeof AppComponent !== 'function') throw new Error('App.tsx must export a default React component.');
+        const styleEl = document.getElementById('workbench-app-css');
+        if (styleEl && typeof cssText === 'string') styleEl.textContent = cssText;
+        // Stable key per appId preserves scroll & unaffected DOM across live staging HMR updates
         root.render(
-          React.createElement(WorkbenchErrorBoundary, { key: \`\${appId}:\${bundleHash}\`, appId },
+          React.createElement(WorkbenchErrorBoundary, { key: appId, appId, bundleHash, source: normalizedSource },
             React.createElement(AppComponent)
           )
         );
-        window.parent.postMessage({ channel: 'seed-workbench:mounted', appId, bundleHash }, '*');
-        // Re-lock selected overlay / updated flash on the freshly mounted DOM
+        window.parent.postMessage({ channel: 'seed-workbench:mounted', appId, bundleHash, source: normalizedSource }, '*');
+        // Detect real changed/newly-grown [data-section] blocks, animate them gently, and auto-follow viewport
         window.requestAnimationFrame(() => {
           refreshSelectedOverlay();
+          if (normalizedSource === 'staging') {
+            const changed = detectAndAnimateChangedSections(prevSnapshots);
+            if (changed.length > 0) {
+              // Put newest/lowest changed real section first so multi-stage growth focuses on the newly added block
+              const realChanged = changed.filter((el) => !(el.innerText || '').includes('正在构建'));
+              const ordered = realChanged.length > 0 ? [...realChanged].reverse() : [...changed].reverse();
+              lastChangedSectionEls = ordered;
+              const primaryChanged = ordered[0];
+              if (primaryChanged) {
+                lastAutoScrolledEl = null;
+                maybeAutoScrollToElement(primaryChanged);
+              }
+            }
+          }
           if (aiActivity.active || aiActivity.phase === 'done') {
-            const rect = resolveAiTargetRect(aiActivity, 0);
-            moveAiCursorToRect(rect, aiActivity.label, aiActivity.phase === 'done', true);
+            renderAllAiCursors(aiActivity, true, false);
+            // Re-sync cursor position once smooth scroll settles
+            window.setTimeout(() => {
+              if (aiActivity.active || aiActivity.phase === 'done') {
+                renderAllAiCursors(aiActivity, false, false);
+              }
+            }, 380);
           }
         });
       } catch (error) {
         window.parent.postMessage({
           channel: 'seed-workbench:runtime-error',
           appId,
+          source: normalizedSource,
           message: error?.message || String(error),
           stack: error?.stack || '',
         }, '*');
-        root.render(
-          React.createElement('div', { style: { padding: '24px', color: 'var(--danger)', fontSize: '13px' } },
-            '加载微应用失败：' + (error?.message || String(error))
-          )
-        );
+        if (normalizedSource !== 'staging') {
+          root.render(
+            React.createElement('div', { style: { padding: '24px', color: 'var(--danger)', fontSize: '13px' } },
+              '加载微应用失败：' + (error?.message || String(error))
+            )
+          );
+        }
       }
     }
 
@@ -924,6 +1212,7 @@ const SANDBOX_INDEX_HTML = `<!doctype html>
       window.parent.postMessage({
         channel: 'seed-workbench:runtime-error',
         appId: activeAppId,
+        source: activeBundleSource,
         message: event.message || 'Uncaught sandbox error',
         stack: event.error?.stack || '',
       }, '*');
@@ -935,7 +1224,7 @@ const SANDBOX_INDEX_HTML = `<!doctype html>
       if (data.channel === 'seed-workbench:theme') {
         applyTheme(data.theme, data.tokens);
       } else if (data.channel === 'seed-workbench:load') {
-        void mountBundle(data.appId, data.bundleHash, data.appCss);
+        void mountBundle(data.appId, data.bundleHash, data.appCss, data.source);
       } else if (data.channel === 'seed-workbench:select-mode') {
         setSelectMode(Boolean(data.enabled));
       } else if (data.channel === 'seed-workbench:clear-selection') {
@@ -958,7 +1247,7 @@ function sandboxRuntimeDir(): string {
 
 export function registerWorkbenchSandboxProtocol(
   targetSession: Session,
-  getBundle: (appId: string) => Promise<WorkbenchPublishedBundle | null>,
+  getBundle: (appId: string, source: 'published' | 'staging') => Promise<WorkbenchPublishedBundle | null>,
 ): void {
   targetSession.protocol.handle('seed-workbench', async (request) => {
     let parsed: URL;
@@ -1000,7 +1289,8 @@ export function registerWorkbenchSandboxProtocol(
     const appMatch = /^\/apps\/([a-z][a-z0-9-]{1,47})\/(bundle\.js|app\.css)$/.exec(parsed.pathname);
     if (appMatch) {
       const [, appId, asset] = appMatch;
-      const bundle = await getBundle(appId!).catch(() => null);
+      const source = parsed.searchParams.get('source') === 'staging' ? 'staging' : 'published';
+      const bundle = await getBundle(appId!, source).catch(() => null);
       if (!bundle) return new Response('App bundle not found', { status: 404 });
       return new Response(asset === 'bundle.js' ? bundle.bundleJs : bundle.appCss, {
         status: 200,

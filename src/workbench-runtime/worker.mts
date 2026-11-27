@@ -78,6 +78,7 @@ let sqliteManager: WorkbenchSqliteManager | null = null;
 const cacheEnforcer = new DatasetCachePolicyEnforcer();
 let currentCatalog: DataCatalog | null = null;
 const publishedBundles = new Map<string, WorkbenchPublishedBundle>();
+const stagingPreviewBundles = new Map<string, WorkbenchPublishedBundle>();
 const lastRuntimeErrors = new Map<string, WorkbenchRuntimeErrorReport>();
 
 function assertAppId(appId: string): string {
@@ -138,9 +139,49 @@ async function compileAndCachePublished(appId: string): Promise<WorkbenchPublish
     bundleJs: verified.artifacts.bundleJs,
     appCss: verified.artifacts.appCss,
     updatedAt: new Date().toISOString(),
+    source: 'published',
   };
   publishedBundles.set(appId, bundle);
   return bundle;
+}
+
+async function compileAndCacheStagingPreview(
+  appId: string,
+): Promise<{ bundle: WorkbenchPublishedBundle | null; issues: string[] }> {
+  if (!startConfig) return { bundle: null, issues: [] };
+  const stagingDir = join(startConfig.rootDir, '.staging', appId);
+  if (!fs.existsSync(join(stagingDir, 'App.tsx'))) return { bundle: null, issues: [] };
+  try {
+    const verified = await verifyWorkbenchApp({
+      workbenchRoot: startConfig.rootDir,
+      appId,
+      sourceDir: stagingDir,
+      catalog: currentCatalog,
+      runTypecheck: false,
+      tscBinaryPath: startConfig.tscBinaryPath,
+      allowLocalSqlite: false,
+    });
+    if (!verified.result.ok || !verified.artifacts) {
+      return {
+        bundle: null,
+        issues: verified.result.issues
+          .slice(0, 3)
+          .map((i) => `${i.file ? `${i.file}: ` : ''}${i.message}`),
+      };
+    }
+    const bundle: WorkbenchPublishedBundle = {
+      appId,
+      bundleHash: verified.artifacts.bundleHash,
+      bundleJs: verified.artifacts.bundleJs,
+      appCss: verified.artifacts.appCss,
+      updatedAt: new Date().toISOString(),
+      source: 'staging',
+    };
+    stagingPreviewBundles.set(appId, bundle);
+    return { bundle, issues: [] };
+  } catch (error) {
+    return { bundle: null, issues: [error instanceof Error ? error.message : String(error)] };
+  }
 }
 
 async function ensureStaging(appId: string): Promise<string> {
@@ -291,8 +332,10 @@ async function publishArtifacts(
     bundleJs: artifacts.bundleJs,
     appCss: artifacts.appCss,
     updatedAt: new Date().toISOString(),
+    source: 'published',
   };
   publishedBundles.set(appId, bundle);
+  stagingPreviewBundles.delete(appId);
   lastRuntimeErrors.delete(appId);
   emit({ type: 'bundle.published', bundle });
 
@@ -380,6 +423,7 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
       const appId = assertAppId(operation.appId);
       sqliteManager.close(appId);
       publishedBundles.delete(appId);
+      stagingPreviewBundles.delete(appId);
       lastRuntimeErrors.delete(appId);
       await rm(join(rootDir, 'apps', appId), { recursive: true, force: true });
       await rm(join(rootDir, '.staging', appId), { recursive: true, force: true });
@@ -462,7 +506,18 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
         await writeFile(dest, content, 'utf8');
         written.push(rel);
       }
-      return { appId, written };
+      // Fast non-destructive staging preview compile (esbuild + Tailwind, <80ms, zero Git/SQLite writes)
+      const { bundle: preview, issues: previewIssues } = await compileAndCacheStagingPreview(appId);
+      if (preview) {
+        emit({ type: 'bundle.staging_preview', bundle: preview });
+      }
+      return {
+        appId,
+        written,
+        previewReady: Boolean(preview),
+        ...(preview ? { previewBundleHash: preview.bundleHash } : {}),
+        ...(previewIssues.length ? { previewIssues } : {}),
+      };
     }
     case 'app.verify': {
       const appId = assertAppId(operation.appId);
@@ -510,6 +565,15 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
     }
     case 'app.bundle': {
       const appId = assertAppId(operation.appId);
+      if (operation.source === 'staging') {
+        const existingPreview = stagingPreviewBundles.get(appId);
+        if (existingPreview) return existingPreview;
+        const { bundle: compiledPreview } = await compileAndCacheStagingPreview(appId);
+        if (compiledPreview) return compiledPreview;
+        throw Object.assign(new Error(`Staging preview bundle unavailable for app: ${appId}`), {
+          code: 'workbench_bundle_unavailable',
+        });
+      }
       const existing = publishedBundles.get(appId);
       if (existing) return existing;
       const compiled = await compileAndCachePublished(appId);

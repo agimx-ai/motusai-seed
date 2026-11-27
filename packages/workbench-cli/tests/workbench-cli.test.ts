@@ -197,4 +197,45 @@ describe('workbench-cli shared core', () => {
     expect(hostile.ok).toBe(true);
     expect(hostile.rejectedFiles).toEqual(['data.sqlite', 'node_modules/evil/index.js']);
   });
+
+  it('compiles modular multi-file staging apps (App.tsx + components/*.tsx) in fast preview mode', async () => {
+    const root = await makeTempDir('seed-wb-modular-');
+    await bootstrapWorkbench({ rootDir: root, catalog: sampleCatalog });
+    const appId = 'modular-board';
+    const stagingDir = join(root, '.staging', appId);
+    await mkdir(join(stagingDir, 'components'), { recursive: true });
+    await writeFile(
+      join(stagingDir, 'meta.json'),
+      JSON.stringify({ id: appId, name: '模块化看板', description: 'Multi-file HMR test', icon: 'layout-grid', datasets: [], capabilities: [] }),
+      'utf8',
+    );
+    await writeFile(join(stagingDir, 'schema.ts'), 'export default { tables: [] };\n', 'utf8');
+    await writeFile(
+      join(stagingDir, 'components', 'MetricsSection.tsx'),
+      `import React from 'react';\nexport function MetricsSection() { return <section data-section="metrics" className="grid grid-cols-3 gap-4"><div className="rounded-xl p-4">良率 99.4%</div></section>; }\n`,
+      'utf8',
+    );
+    await writeFile(
+      join(stagingDir, 'components', 'TaskTable.tsx'),
+      `import React from 'react';\nexport function TaskTable() { return <section data-section="table" className="rounded-xl border p-4"><table><tbody><tr><td>工单 #1024</td></tr></tbody></table></section>; }\n`,
+      'utf8',
+    );
+    await writeFile(
+      join(stagingDir, 'App.tsx'),
+      `import React from 'react';\nimport { MetricsSection } from './components/MetricsSection';\nimport { TaskTable } from './components/TaskTable';\nexport default function App() { return <div className="space-y-4 p-6"><header><h1>模块化看板</h1></header><MetricsSection /><TaskTable /></div>; }\n`,
+      'utf8',
+    );
+
+    const verified = await verifyWorkbenchApp({
+      workbenchRoot: root,
+      appId,
+      sourceDir: stagingDir,
+      catalog: sampleCatalog,
+      runTypecheck: false,
+    });
+    expect(verified.result.ok).toBe(true);
+    expect(verified.artifacts?.bundleJs).toContain('MetricsSection');
+    expect(verified.artifacts?.bundleJs).toContain('TaskTable');
+    expect(verified.artifacts?.bundleHash).toBeTruthy();
+  });
 });

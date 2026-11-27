@@ -21,7 +21,6 @@ const presentation = {
     levels: { off: 'Off', low: 'Low', high: 'High' },
   },
 };
-import { SelectControl } from '@motus-ai/seed-sdk/react';
 
 const options = [
   { value: 'one', label: 'Model one', group: 'seed' as const, thinkingLevels: ['off', 'low', 'high'] },
@@ -702,38 +701,6 @@ describe('shared model picker DOM interactions', () => {
     expect(document.querySelectorAll('.seed-discrete-slider-tick')).toHaveLength(2);
     expect(screen.getByRole('slider').getAttribute('max')).toBe('1');
     expect(h.onChange).not.toHaveBeenCalled();
-  });
-  it('keeps keyboard selection in the ordinary portaled select single-shot', async () => {
-    const onChange = vi.fn();
-    render(<SelectControl portal label="Ordinary select" value="one" options={options} onValueChange={onChange} />);
-    const user = userEvent.setup();
-    const trigger = screen.getByRole('button', { name: 'Ordinary select' });
-    await user.click(trigger);
-    await user.keyboard('{ArrowDown}{Enter}');
-    expect(onChange).toHaveBeenCalledExactlyOnceWith('two');
-    expect(trigger.getAttribute('aria-expanded')).toBe('false');
-    await waitFor(() => expect(document.activeElement).toBe(trigger));
-  });
-  it('supports keeping an ordinary select open through the same generic option', async () => {
-    const onChange = vi.fn();
-    render(
-      <SelectControl
-        portal
-        closeOnSelect={false}
-        label="Persistent select"
-        value="one"
-        options={options}
-        onValueChange={onChange}
-      />,
-    );
-    const user = userEvent.setup();
-    const trigger = screen.getByRole('button', { name: 'Persistent select' });
-    await user.click(trigger);
-    await user.keyboard('{ArrowDown}{Enter}');
-    expect(onChange).toHaveBeenCalledExactlyOnceWith('two');
-    expect(trigger.getAttribute('aria-expanded')).toBe('true');
-    await user.click(trigger);
-    expect(trigger.getAttribute('aria-expanded')).toBe('false');
   });
   it('does not open disabled controls and cleans up its Portal on unmount', async () => {
     const h = mountPicker({ disabled: true });

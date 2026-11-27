@@ -112,7 +112,7 @@ async function compileWorkbenchCss(sourceFiles: Array<{ path: string; content: s
       },
     );
     const candidates = new Set<string>();
-    const tokenRegex = /[a-zA-Z0-9_:\-[\]/.%#!()]+/g;
+    const tokenRegex = /[a-zA-Z0-9_:\-[\]/.%#!()=&*>+~^$|]+/g;
     for (const file of sourceFiles) {
       let match: RegExpExecArray | null;
       tokenRegex.lastIndex = 0;
