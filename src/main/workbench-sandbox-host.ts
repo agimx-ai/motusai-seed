@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { app, type Session } from 'electron';
 import type { WorkbenchPublishedBundle } from '../shared/workbench';
+import { WORKBENCH_DRAW_ENGINE_CSS, WORKBENCH_DRAW_ENGINE_SCRIPT } from './workbench-draw-engine.js';
 
 const ALLOWED_RUNTIME_FILES = new Set([
   'react.js',
@@ -272,6 +273,7 @@ const SANDBOX_INDEX_HTML = `<!doctype html>
         animation: none !important;
       }
     }
+    ${WORKBENCH_DRAW_ENGINE_CSS}
   </style>
   <script type="importmap">
   {
@@ -290,6 +292,10 @@ const SANDBOX_INDEX_HTML = `<!doctype html>
 </head>
 <body>
   <div id="root"></div>
+  <div id="wb-draw-stage" aria-hidden="true">
+    <svg id="wb-draw-svg" xmlns="http://www.w3.org/2000/svg"></svg>
+    <div id="wb-draw-pens"></div>
+  </div>
   <div id="seed-workbench-overlay" aria-hidden="true">
     <div id="wb-ai-spotlights"></div>
     <div id="wb-hover-box" class="wb-ov-box"><span id="wb-hover-tag" class="wb-ov-tag"></span></div>
@@ -305,6 +311,7 @@ const SANDBOX_INDEX_HTML = `<!doctype html>
   </div>
   <script type="module">
     import React from 'react';
+    import { flushSync } from 'react-dom';
     import { createRoot } from 'react-dom/client';
 
     class WorkbenchErrorBoundary extends React.Component {
@@ -370,6 +377,43 @@ const SANDBOX_INDEX_HTML = `<!doctype html>
     const marqueeBox = document.getElementById('wb-marquee-box');
     const aiSpotlightsHost = document.getElementById('wb-ai-spotlights');
     const aiCursorsHost = document.getElementById('wb-ai-cursors');
+    const drawStageEl = document.getElementById('wb-draw-stage');
+    const drawSvgEl = document.getElementById('wb-draw-svg');
+    const drawPensEl = document.getElementById('wb-draw-pens');
+
+    ${WORKBENCH_DRAW_ENGINE_SCRIPT}
+
+    function hideStaticAiSlots() {
+      for (const slot of aiSlots) hideAiSlot(slot);
+    }
+
+    const drawEngine = createWorkbenchDrawEngine({
+      rootEl,
+      stageEl: drawStageEl,
+      svgEl: drawSvgEl,
+      pensHostEl: drawPensEl,
+      onBeforeStart: () => {
+        hideStaticAiSlots();
+      },
+      onAllDone: () => {
+        if (aiActivity?.phase === 'done') {
+          if (!userScrolledManually && lastAutoScrolledEl) {
+            try { window.scrollTo({ top: 0, behavior: 'smooth' }); } catch {}
+          }
+          renderAllAiCursors(aiActivity, true, false);
+          window.setTimeout(() => {
+            if (aiActivity?.phase === 'done') renderAllAiCursors(aiActivity, false, false);
+          }, 420);
+          clearAiTimers();
+          aiDoneTimer = window.setTimeout(() => {
+            hideAiOverlay();
+            lastChangedSectionEls = [];
+          }, 1700);
+        } else if (aiActivity?.active) {
+          renderAllAiCursors(aiActivity, false, false);
+        }
+      },
+    });
 
     const AI_CURSOR_COLORS = ['#007aff', '#8b5cf6', '#0ea5e9'];
     const AI_CURSOR_DARK_COLORS = ['#0a84ff', '#a78bfa', '#38bdf8'];
@@ -854,10 +898,21 @@ const SANDBOX_INDEX_HTML = `<!doctype html>
       return false;
     }
 
+    function collectTrackableBlocks() {
+      if (!rootEl) return [];
+      const explicit = Array.from(rootEl.querySelectorAll('[data-section]'));
+      if (explicit.length > 0) return explicit;
+      const topChild = rootEl.firstElementChild;
+      if (topChild && topChild.children && topChild.children.length > 1) {
+        return Array.from(topChild.children);
+      }
+      return Array.from(rootEl.children);
+    }
+
     function snapshotSections() {
       const map = new Map();
       if (!rootEl) return map;
-      const nodes = Array.from(rootEl.querySelectorAll('[data-section]'));
+      const nodes = collectTrackableBlocks();
       nodes.forEach((el, idx) => {
         const key = el.getAttribute('data-section') || \`idx-\${idx}\`;
         map.set(key, (el.innerText || '').trim().replace(/\\s+/g, ' ').slice(0, 180));
@@ -865,20 +920,16 @@ const SANDBOX_INDEX_HTML = `<!doctype html>
       return map;
     }
 
-    function detectAndAnimateChangedSections(prevMap) {
+    function detectChangedSections(prevMap) {
       const changed = [];
       if (!rootEl) return changed;
-      const nodes = Array.from(rootEl.querySelectorAll('[data-section]'));
+      const nodes = collectTrackableBlocks();
       nodes.forEach((el, idx) => {
         const key = el.getAttribute('data-section') || \`idx-\${idx}\`;
         const nextText = (el.innerText || '').trim().replace(/\\s+/g, ' ').slice(0, 180);
         const prevText = prevMap.get(key);
         if (prevText === undefined || prevText !== nextText) {
           changed.push(el);
-          el.classList.remove('wb-section-enter');
-          void el.offsetWidth;
-          el.classList.add('wb-section-enter');
-          window.setTimeout(() => el.classList.remove('wb-section-enter'), 600);
         }
       });
       return changed;
@@ -1031,6 +1082,10 @@ const SANDBOX_INDEX_HTML = `<!doctype html>
     }
 
     function renderAllAiCursors(activity, withRipple, allowAutoScroll = false) {
+      if (drawEngine.isActive()) {
+        hideStaticAiSlots();
+        return;
+      }
       const specs = normalizeAiCursors(activity);
       const usedElements = new Set();
       let scrolledThisPass = false;
@@ -1077,6 +1132,7 @@ const SANDBOX_INDEX_HTML = `<!doctype html>
 
     function hideAiOverlay() {
       clearAiTimers();
+      drawEngine.finishAll();
       for (const slot of aiSlots) hideAiSlot(slot);
     }
 
@@ -1099,6 +1155,10 @@ const SANDBOX_INDEX_HTML = `<!doctype html>
       if (seqChanged) aiLastSeq = aiActivity.seq;
 
       if (aiActivity.phase === 'done') {
+        // Let any in-flight real-DOM pen drawing wave finish gracefully; onAllDone will show the emerald completion badge.
+        if (drawEngine.isActive()) {
+          return;
+        }
         if (!userScrolledManually && lastAutoScrolledEl) {
           try {
             window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -1167,43 +1227,58 @@ const SANDBOX_INDEX_HTML = `<!doctype html>
         if (typeof AppComponent !== 'function') throw new Error('App.tsx must export a default React component.');
         const styleEl = document.getElementById('workbench-app-css');
         if (styleEl && typeof cssText === 'string') styleEl.textContent = cssText;
-        // Stable key per appId preserves scroll & unaffected DOM across live staging HMR updates
-        root.render(
-          React.createElement(WorkbenchErrorBoundary, { key: appId, appId, bundleHash, source: normalizedSource },
-            React.createElement(AppComponent)
-          )
+        drawEngine.finishAll();
+        // Flush synchronously when available so changed sections can be measured & masked before first composite paint
+        const renderTree = React.createElement(WorkbenchErrorBoundary, { key: appId, appId, bundleHash, source: normalizedSource },
+          React.createElement(AppComponent)
         );
+        try {
+          if (typeof flushSync === 'function') {
+            flushSync(() => { root.render(renderTree); });
+          } else {
+            root.render(renderTree);
+          }
+        } catch {
+          root.render(renderTree);
+        }
         window.parent.postMessage({ channel: 'seed-workbench:mounted', appId, bundleHash, source: normalizedSource }, '*');
-        // Detect real changed/newly-grown [data-section] blocks, animate them gently, and auto-follow viewport
-        window.requestAnimationFrame(() => {
-          refreshSelectedOverlay();
-          if (normalizedSource === 'staging') {
-            const isFirstStructuredMount = prevSnapshots.size === 0;
-            const changed = detectAndAnimateChangedSections(prevSnapshots);
-            if (changed.length > 0) {
-              const realChanged = changed.filter((el) => !(el.innerText || '').includes('正在构建'));
-              const pool = realChanged.length > 0 ? realChanged : changed;
-              // On Stage 1 initial paint keep the top executive view framed; on Stage 2+ follow newest lower section
-              const ordered = isFirstStructuredMount ? pool : [...pool].reverse();
-              lastChangedSectionEls = ordered;
-              if (isFirstStructuredMount) {
-                if (!userScrolledManually) {
-                  try { window.scrollTo({ top: 0, behavior: 'instant' }); } catch {}
-                }
-              } else {
-                const primaryChanged = ordered[0];
-                if (primaryChanged) {
-                  lastAutoScrolledEl = null;
-                  maybeAutoScrollToElement(primaryChanged);
-                }
+
+        let startedRealDrawing = false;
+        if (normalizedSource === 'staging') {
+          const prevTexts = Array.from(prevSnapshots.values());
+          const isFirstStructuredMount =
+            prevSnapshots.size === 0 ||
+            prevTexts.every((t) => !t || t.includes('空白画布') || t.includes('开始描述') || t.includes('正在构建'));
+          const changed = detectChangedSections(prevSnapshots);
+          if (changed.length > 0) {
+            const realChanged = changed.filter((el) => !(el.innerText || '').includes('正在构建'));
+            const stubChanged = changed.filter((el) => (el.innerText || '').includes('正在构建'));
+            const pool = realChanged.length > 0 ? realChanged : changed;
+            // Always draw in natural top-to-bottom reading order; keep cursor focus pool ordered for latest lower section
+            lastChangedSectionEls = isFirstStructuredMount ? pool : [...pool].reverse();
+            if (isFirstStructuredMount) {
+              if (!userScrolledManually) {
+                try { window.scrollTo({ top: 0, behavior: 'instant' }); } catch {}
+              }
+            } else {
+              const primaryChanged = pool[pool.length - 1];
+              if (primaryChanged) {
+                lastAutoScrolledEl = null;
+                maybeAutoScrollToElement(primaryChanged);
               }
             }
+            if (realChanged.length > 0) {
+              startedRealDrawing = drawEngine.animateSections(pool, undefined, stubChanged);
+            }
           }
-          if (aiActivity.active || aiActivity.phase === 'done') {
+        }
+
+        window.requestAnimationFrame(() => {
+          refreshSelectedOverlay();
+          if (!startedRealDrawing && (aiActivity.active || aiActivity.phase === 'done')) {
             renderAllAiCursors(aiActivity, true, false);
-            // Re-sync cursor position once smooth scroll settles
             window.setTimeout(() => {
-              if (aiActivity.active || aiActivity.phase === 'done') {
+              if (!drawEngine.isActive() && (aiActivity.active || aiActivity.phase === 'done')) {
                 renderAllAiCursors(aiActivity, false, false);
               }
             }, 380);

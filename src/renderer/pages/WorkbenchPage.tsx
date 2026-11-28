@@ -9,7 +9,7 @@ import {
   Sparkles,
   X,
 } from 'lucide-react';
-import { AnimatePresence, LayoutGroup, motion } from 'motion/react';
+import { AnimatePresence, LayoutGroup } from 'motion/react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from '@motus-ai/seed-sdk';
@@ -628,7 +628,6 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
       initialBuild.appId === effectiveAppId &&
       livePreviewMountedAppId !== initialBuild.appId,
   );
-  const isLiveStagingPreview = activeBundle?.source === 'staging' && activeBundle.appId === effectiveAppId;
 
   return (
     <LayoutGroup id="workbench-composer">
@@ -723,23 +722,6 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
             )}
 
             <div className="relative flex min-h-0 flex-1 flex-col">
-              <AnimatePresence>
-                {isLiveStagingPreview && !showGeneratingCanvas && (
-                  <motion.div
-                    initial={{ opacity: 0, y: -6, scale: 0.96 }}
-                    animate={{ opacity: 1, y: 0, scale: 1 }}
-                    exit={{ opacity: 0, y: -6, scale: 0.96 }}
-                    transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
-                    className="pointer-events-none absolute top-3 right-3 z-25"
-                  >
-                    <div className="inline-flex items-center gap-1.5 rounded-full border border-[#007aff]/30 bg-card/90 px-2.5 py-1 text-[11px] font-medium text-[#007aff] shadow-xs backdrop-blur-md dark:border-[#0a84ff]/35 dark:text-[#0a84ff]">
-                      <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[#007aff] dark:bg-[#0a84ff]" />
-                      <span>{t('workbench.canvas.livePreviewBadge')}</span>
-                    </div>
-                  </motion.div>
-                )}
-              </AnimatePresence>
-
               {activeAppId && (
                 <WorkbenchSandboxFrame
                   appId={activeAppId}
