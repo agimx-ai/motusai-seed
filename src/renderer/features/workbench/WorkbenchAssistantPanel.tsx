@@ -3,8 +3,6 @@ import {
   AlertTriangle,
   ArrowUp,
   Bot,
-  Brain,
-  ChevronDown,
   Crosshair,
   Database,
   FileArchive,
@@ -13,8 +11,9 @@ import {
   Image as ImageIcon,
   Loader2,
   MessageCircle,
+  Mic,
   Minus,
-  Paperclip,
+  PanelRightClose,
   Plus,
   RotateCcw,
   Sparkles,
@@ -40,6 +39,7 @@ import {
   SelectItem,
   SelectTrigger,
   SelectValue,
+  Tooltip,
   useReducedMotion,
 } from '@motus-ai/seed-sdk/react';
 import type { BuiltinAgentModelSummary, WorkbenchAssistantProfile } from '../../../shared/agent-runtime';
@@ -82,7 +82,6 @@ import {
   Suggestions,
   type ChainOfThoughtStep,
 } from './ai-elements';
-import { WORKBENCH_COMPOSER_SPRING } from './WorkbenchNewHero';
 import {
   encodePromptWithCanvasSelection,
   parsePromptCanvasSelection,
@@ -95,6 +94,12 @@ import {
   type WorkbenchAgentActivityEvent,
   type WorkbenchUIMessage,
 } from './workbench-chat-transport';
+import { WorkbenchVoiceBeam } from './WorkbenchVoiceBeam';
+import {
+  appendVoiceTranscript,
+  formatVoiceDuration,
+  useWorkbenchVoice,
+} from './use-workbench-voice';
 import { workbenchSidebar } from './workbench-sidebar-store';
 
 export type WorkbenchPendingPrompt = {
@@ -111,10 +116,9 @@ type WorkbenchAssistantPanelProps = {
   appId: string;
   appName?: string;
   profile?: WorkbenchAssistantProfile;
+  resolvedTheme?: 'light' | 'dark';
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  selectMode?: boolean;
-  onToggleSelectMode?: () => void;
   canvasSelection?: WorkbenchCanvasSelection | null;
   onClearSelection?: () => void;
   onSubmitWithSelection?: (selection: WorkbenchCanvasSelection | null) => void;
@@ -123,18 +127,19 @@ type WorkbenchAssistantPanelProps = {
   pendingPrompt?: WorkbenchPendingPrompt | null;
   onPendingPromptConsumed?: (id: string) => void;
   onRunFinished?: (profile: WorkbenchAssistantProfile) => void;
+  voiceShortcutLabel?: string;
+  voiceTriggerSeq?: number;
   /** True while the initial app is being scaffolded/created before `appId` is ready to run chat. */
   scaffolding?: boolean;
 };
 
 export function WorkbenchAssistantPanel({
   appId,
-  appName,
+  appName: _appName,
   profile = 'workbench-build',
+  resolvedTheme = 'light',
   open,
   onOpenChange,
-  selectMode = false,
-  onToggleSelectMode,
   canvasSelection = null,
   onClearSelection,
   onSubmitWithSelection,
@@ -143,6 +148,8 @@ export function WorkbenchAssistantPanel({
   pendingPrompt,
   onPendingPromptConsumed,
   onRunFinished,
+  voiceShortcutLabel,
+  voiceTriggerSeq = 0,
   scaffolding = false,
 }: WorkbenchAssistantPanelProps) {
   const isCopilot = profile === 'workbench-copilot';
@@ -152,7 +159,6 @@ export function WorkbenchAssistantPanel({
   const [models, setModels] = useState<BuiltinAgentModelSummary[]>([]);
   const [selectedModel, setSelectedModel] = useState('');
   const [resetting, setResetting] = useState(false);
-  const [plusMenuOpen, setPlusMenuOpen] = useState(false);
   const [attachments, setAttachments] = useState<WorkbenchAttachmentDraft[]>([]);
   const [selectedDatasets, setSelectedDatasets] = useState<WorkbenchDatasetCatalogItem[]>([]);
   const [mentionOpen, setMentionOpen] = useState(false);
@@ -163,7 +169,6 @@ export function WorkbenchAssistantPanel({
   const [dragActive, setDragActive] = useState(false);
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
-  const plusMenuRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const appIdRef = useRef(appId);
   appIdRef.current = appId;
@@ -199,6 +204,22 @@ export function WorkbenchAssistantPanel({
     });
 
   const busy = scaffolding || status === 'submitted' || status === 'streaming';
+  const voice = useWorkbenchVoice({
+    onTranscript: (text) => {
+      setInput((prev) => appendVoiceTranscript(prev, text));
+      requestAnimationFrame(() => {
+        const el = textareaRef.current;
+        if (el) {
+          el.focus();
+          const len = el.value.length;
+          el.setSelectionRange(len, len);
+        }
+      });
+    },
+  });
+  const isVoiceListening = voice.state === 'starting' || voice.state === 'listening';
+  const isVoiceTranscribing = voice.state === 'transcribing';
+  const isVoiceMode = isVoiceListening || isVoiceTranscribing;
   const activeModel = resolveActiveAgentModel(models, selectedModel);
   const supportsVision = modelSupportsImageInput(activeModel);
   const hasImageAttachments = attachments.some((item) => item.attachment.kind === 'image');
@@ -304,23 +325,6 @@ export function WorkbenchAssistantPanel({
     }
   }, [canvasSelection]);
 
-  // Close + menu on outside click / Escape
-  useEffect(() => {
-    if (!plusMenuOpen) return;
-    const onPointerDown = (event: PointerEvent) => {
-      if (!plusMenuRef.current?.contains(event.target as Node)) setPlusMenuOpen(false);
-    };
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setPlusMenuOpen(false);
-    };
-    document.addEventListener('pointerdown', onPointerDown);
-    document.addEventListener('keydown', onKeyDown);
-    return () => {
-      document.removeEventListener('pointerdown', onPointerDown);
-      document.removeEventListener('keydown', onKeyDown);
-    };
-  }, [plusMenuOpen]);
-
   const loadSessionHistory = useCallback(
     async (targetAppId: string, targetProfile: WorkbenchAssistantProfile, reset = false) => {
       if (!targetAppId) return;
@@ -346,10 +350,36 @@ export function WorkbenchAssistantPanel({
   );
 
   useEffect(() => {
-    setPlusMenuOpen(false);
     setMentionOpen(false);
+    void voice.cancel();
     void loadSessionHistory(appId, profile);
   }, [appId, loadSessionHistory, profile]);
+
+  const lastVoiceTriggerRef = useRef(voiceTriggerSeq);
+  useEffect(() => {
+    if (voiceTriggerSeq === lastVoiceTriggerRef.current) return;
+    lastVoiceTriggerRef.current = voiceTriggerSeq;
+    if (busy || !appId) return;
+    if (!open) {
+      onOpenChange(true);
+      void voice.start();
+      return;
+    }
+    voice.toggle();
+  }, [appId, busy, onOpenChange, open, voice, voiceTriggerSeq]);
+
+  useEffect(() => {
+    if (!isVoiceListening) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        void voice.cancel();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [isVoiceListening, voice]);
 
   useEffect(() => {
     void window.motusSeed
@@ -434,7 +464,6 @@ export function WorkbenchAssistantPanel({
   const handleReset = async () => {
     if (busy || resetting || !appId) return;
     setResetting(true);
-    setPlusMenuOpen(false);
     clearError();
     try {
       await loadSessionHistory(appId, profile, true);
@@ -521,6 +550,8 @@ export function WorkbenchAssistantPanel({
     : canvasSelection
       ? t('workbench.canvas.placeholderSelected', { label: canvasSelection.label })
       : t('workbench.canvas.pillPlaceholder');
+
+  const attachFilesLabel = supportsVision ? t('workbench.hero.attachFiles') : t('workbench.hero.attachTextFiles');
 
   const hiddenFileInput = (
     <input
@@ -847,89 +878,6 @@ export function WorkbenchAssistantPanel({
     </>
   );
 
-  const plusMenuPopover = plusMenuOpen ? (
-    <div className="absolute bottom-11 left-0 z-40 w-56 rounded-xl border border-border bg-card/98 p-1.5 shadow-xl backdrop-blur-xl">
-      <button
-        type="button"
-        onClick={() => {
-          setPlusMenuOpen(false);
-          fileInputRef.current?.click();
-        }}
-        disabled={busy}
-        className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs text-foreground transition-colors hover:bg-muted disabled:opacity-40"
-      >
-        <Paperclip size={13} />
-        <span>{supportsVision ? t('workbench.hero.attachFiles') : t('workbench.hero.attachTextFiles')}</span>
-      </button>
-      <button
-        type="button"
-        onClick={() => {
-          setPlusMenuOpen(false);
-          setMentionMatch(null);
-          setMentionActiveIndex(0);
-          setMentionOpen(true);
-          if (!datasetCatalog && !datasetLoading) void loadDatasetCatalog(false);
-          textareaRef.current?.focus();
-        }}
-        disabled={busy}
-        className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs text-foreground transition-colors hover:bg-muted disabled:opacity-40"
-      >
-        <Database size={13} />
-        <span>{t('workbench.mention.pickDataset')}</span>
-      </button>
-      <div className="my-1 border-t border-border" />
-      {models.length > 0 && (
-        <div className="px-2 py-1.5">
-          <div className="mb-1 text-[10.5px] font-medium text-muted-foreground">{t('workbench.builder.defaultModel')}</div>
-          <Select
-            value={selectedModel || '__default__'}
-            onValueChange={(val) => {
-              setSelectedModel(val === '__default__' ? '' : val);
-              setPlusMenuOpen(false);
-            }}
-            disabled={busy}
-          >
-            <SelectTrigger size="sm" className="h-8 w-full text-xs">
-              <SelectValue placeholder={t('workbench.builder.defaultModel')}>
-                {selectedModel ? activeModel?.name || activeModel?.id : t('workbench.builder.defaultModel')}
-              </SelectValue>
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="__default__">{t('workbench.builder.defaultModel')}</SelectItem>
-              {models.map((m) => (
-                <SelectItem key={m.id} value={m.id}>
-                  <span className="flex w-full items-center justify-between gap-2">
-                    <span className="truncate">{m.name || m.id}</span>
-                    {modelSupportsImageInput(m) ? (
-                      <span className="inline-flex shrink-0 items-center gap-0.5 rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
-                        <ImageIcon size={10} />
-                        {t('workbench.hero.visionModelTag')}
-                      </span>
-                    ) : (
-                      <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
-                        {t('workbench.hero.textOnlyModelTag')}
-                      </span>
-                    )}
-                  </span>
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </div>
-      )}
-      {models.length > 0 && <div className="my-1 border-t border-border" />}
-      <button
-        type="button"
-        onClick={() => void handleReset()}
-        disabled={busy || resetting}
-        className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs text-foreground transition-colors hover:bg-muted disabled:opacity-40"
-      >
-        <RotateCcw size={13} />
-        <span>{t('workbench.builder.reset')}</span>
-      </button>
-    </div>
-  ) : null;
-
   const composerTextarea = (
     <textarea
       ref={textareaRef}
@@ -981,28 +929,30 @@ export function WorkbenchAssistantPanel({
       className={
         isCopilot
           ? 'max-h-24 min-w-0 flex-1 resize-none bg-transparent py-1.5 text-[13px] leading-5 text-foreground placeholder:text-muted-foreground focus:outline-none disabled:opacity-50'
-          : 'max-h-28 min-w-0 flex-1 resize-none bg-transparent py-1.5 text-[13.5px] leading-5 text-foreground placeholder:text-muted-foreground focus:outline-none disabled:opacity-50'
+          : 'max-h-28 w-full resize-none bg-transparent py-1 text-[13px] leading-5 text-foreground placeholder:text-muted-foreground focus:outline-none disabled:opacity-50'
       }
     />
   );
 
   const mentionPopoverEl = (
-    <WorkbenchMentionPopover
-      open={mentionOpen}
-      query={mentionMatch?.query ?? ''}
-      catalog={datasetCatalog}
-      loading={datasetLoading}
-      selectedDatasetIds={selectedDatasetIds}
-      activeIndex={mentionActiveIndex}
-      onActiveIndexChange={setMentionActiveIndex}
-      onSelect={handleSelectDataset}
-      onRefresh={() => void loadDatasetCatalog(true)}
-      onClose={() => {
-        setMentionOpen(false);
-        setMentionMatch(null);
-      }}
-      placement="top"
-    />
+    <div className="text-foreground">
+      <WorkbenchMentionPopover
+        open={mentionOpen}
+        query={mentionMatch?.query ?? ''}
+        catalog={datasetCatalog}
+        loading={datasetLoading}
+        selectedDatasetIds={selectedDatasetIds}
+        activeIndex={mentionActiveIndex}
+        onActiveIndexChange={setMentionActiveIndex}
+        onSelect={handleSelectDataset}
+        onRefresh={() => void loadDatasetCatalog(true)}
+        onClose={() => {
+          setMentionOpen(false);
+          setMentionMatch(null);
+        }}
+        placement="top"
+      />
+    </div>
   );
 
   // Use Mode (`workbench-copilot`): Bottom-Right Circular Launcher (Closed) <-> Integrated Corner Card (Open)
@@ -1032,11 +982,8 @@ export function WorkbenchAssistantPanel({
               {/* Integrated Corner Header */}
               <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border/65 px-3.5 py-2.5">
                 <div className="flex min-w-0 items-center gap-2">
-                  <MessageCircle size={14} className="shrink-0 text-muted-foreground" />
+                  <MessageCircle size={14} className="shrink-0 text-emerald-600 dark:text-emerald-400" />
                   <span className="truncate text-[13px] font-medium text-foreground">
-                    {appName || '工作台业务助手'}
-                  </span>
-                  <span className="shrink-0 rounded-full bg-emerald-500/10 px-2 py-0.5 text-[10px] font-medium text-emerald-700 dark:text-emerald-300">
                     业务助手
                   </span>
                   {busy && (
@@ -1061,66 +1008,132 @@ export function WorkbenchAssistantPanel({
               {conversationBody}
 
               {/* Integrated Footer Composer */}
-              <form
-                onSubmit={handleFormSubmit}
-                onPaste={handlePaste}
-                onDragOver={handleDragOver}
-                onDragLeave={handleDragLeave}
-                onDrop={handleDrop}
-                className={`relative shrink-0 border-t border-border/65 bg-background/35 px-2.5 py-2 transition-colors ${
-                  dragActive ? 'bg-[#007aff]/[0.05]' : ''
-                }`}
-              >
-                {hiddenFileInput}
-                {(attachments.length > 0 || selectedDatasets.length > 0 || imageBlockedByModel) && (
-                  <div className="mb-1.5 flex flex-wrap items-center gap-1">{attachmentChipsContent}</div>
-                )}
-
-                <div className="flex items-center gap-1.5">
-                  <div className="relative flex shrink-0 items-center" ref={plusMenuRef}>
-                    <button
-                      type="button"
-                      onClick={() => setPlusMenuOpen((prev) => !prev)}
-                      disabled={busy}
-                      aria-label={t('workbench.hero.moreOptions')}
-                      aria-expanded={plusMenuOpen}
-                      className="grid h-8 w-8 cursor-pointer place-items-center rounded-full text-foreground/75 transition-colors hover:bg-muted hover:text-foreground disabled:opacity-40"
-                    >
-                      <Plus size={16} strokeWidth={2} />
-                    </button>
-                    {plusMenuPopover}
-                  </div>
-
-                  {composerTextarea}
-
-                  {busy ? (
-                    <button
-                      type="submit"
-                      title={t('workbench.builder.stop')}
-                      aria-label={t('workbench.builder.stop')}
-                      className="grid h-8 w-8 shrink-0 cursor-pointer place-items-center rounded-full bg-foreground text-background shadow-xs transition-opacity hover:opacity-90"
-                    >
-                      <Square size={11} fill="currentColor" strokeWidth={0} />
-                    </button>
-                  ) : (
-                    <button
-                      type="submit"
-                      disabled={(!hasText && attachments.length === 0 && selectedDatasets.length === 0) || !appId || imageBlockedByModel}
-                      title={t('workbench.builder.send')}
-                      aria-label={t('workbench.builder.send')}
-                      className={`grid h-8 w-8 shrink-0 place-items-center rounded-full transition-all ${
-                        (hasText || attachments.length > 0 || selectedDatasets.length > 0) && appId && !imageBlockedByModel
-                          ? 'cursor-pointer bg-foreground text-background shadow-xs hover:opacity-90'
-                          : 'bg-muted text-muted-foreground/60'
-                      }`}
-                    >
-                      <ArrowUp size={15} strokeWidth={2.3} />
-                    </button>
-                  )}
-                </div>
-
+              <div className="relative shrink-0 border-t border-border/65 bg-background/35">
                 {mentionPopoverEl}
-              </form>
+                <WorkbenchVoiceBeam
+                  active={isVoiceListening}
+                  processing={isVoiceTranscribing}
+                  levelRef={voice.levelRef}
+                  theme={resolvedTheme}
+                  reducedMotion={reducedMotion}
+                  type="default"
+                >
+                  <form
+                    onSubmit={handleFormSubmit}
+                    onPaste={handlePaste}
+                    onDragOver={handleDragOver}
+                    onDragLeave={handleDragLeave}
+                    onDrop={handleDrop}
+                    className={`relative px-2.5 py-2 transition-colors ${
+                      dragActive ? 'bg-[#007aff]/[0.05]' : ''
+                    }`}
+                  >
+                    {hiddenFileInput}
+                    {(attachments.length > 0 || selectedDatasets.length > 0 || imageBlockedByModel) && (
+                      <div className="mb-1.5 flex flex-wrap items-center gap-1">{attachmentChipsContent}</div>
+                    )}
+
+                    <div className="flex items-center gap-1.5">
+                      <div className="flex shrink-0 items-center">
+                        <Tooltip content={attachFilesLabel}>
+                          <button
+                            type="button"
+                            onClick={() => fileInputRef.current?.click()}
+                            disabled={busy}
+                            aria-label={attachFilesLabel}
+                            className="grid h-8 w-8 cursor-pointer place-items-center rounded-full text-foreground/75 transition-colors hover:bg-muted hover:text-foreground disabled:opacity-40"
+                          >
+                            <Plus size={16} strokeWidth={2} />
+                          </button>
+                        </Tooltip>
+                      </div>
+
+                      {isVoiceMode ? (
+                        <>
+                          <div className="flex min-w-0 flex-1 items-center justify-between gap-2 py-1.5 leading-5">
+                            <span className="truncate text-[13px] text-muted-foreground">
+                              {isVoiceTranscribing
+                                ? '正在识别语音…'
+                                : voice.state === 'starting'
+                                  ? '正在打开麦克风…'
+                                  : 'Listening...'}
+                            </span>
+                            <span className="shrink-0 font-mono text-[11px] tabular-nums text-muted-foreground/80">
+                              {formatVoiceDuration(voice.durationSec)}
+                            </span>
+                          </div>
+
+                          <button
+                            type="button"
+                            disabled={isVoiceTranscribing || voice.state === 'starting'}
+                            onClick={() => void voice.stop()}
+                            title={voiceShortcutLabel ? `完成语音输入 (${voiceShortcutLabel})` : '完成语音输入'}
+                            aria-label="完成语音输入"
+                            className="grid h-8 w-8 shrink-0 cursor-pointer place-items-center rounded-full bg-foreground text-background shadow-xs transition-opacity hover:opacity-90 disabled:opacity-50"
+                          >
+                            {isVoiceTranscribing || voice.state === 'starting' ? (
+                              <Loader2 size={14} className="animate-spin" />
+                            ) : (
+                              <Mic size={15} />
+                            )}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void voice.cancel()}
+                            title="取消语音输入 (Esc)"
+                            aria-label="取消语音输入"
+                            className="grid h-8 w-8 shrink-0 cursor-pointer place-items-center rounded-full bg-muted text-foreground/80 transition-colors hover:bg-muted/80 hover:text-foreground"
+                          >
+                            <X size={14} />
+                          </button>
+                        </>
+                      ) : (
+                        <>
+                          {composerTextarea}
+
+                          {!busy && (
+                            <button
+                              type="button"
+                              disabled={!appId}
+                              onClick={() => void voice.start()}
+                              title={voiceShortcutLabel ? `语音输入 (${voiceShortcutLabel})` : '语音输入'}
+                              aria-label="语音输入"
+                              className="grid h-8 w-8 shrink-0 cursor-pointer place-items-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-40"
+                            >
+                              <Mic size={15} />
+                            </button>
+                          )}
+
+                          {busy ? (
+                            <button
+                              type="submit"
+                              title={t('workbench.builder.stop')}
+                              aria-label={t('workbench.builder.stop')}
+                              className="grid h-8 w-8 shrink-0 cursor-pointer place-items-center rounded-full bg-foreground text-background shadow-xs transition-opacity hover:opacity-90"
+                            >
+                              <Square size={11} fill="currentColor" strokeWidth={0} />
+                            </button>
+                          ) : (
+                            <button
+                              type="submit"
+                              disabled={(!hasText && attachments.length === 0 && selectedDatasets.length === 0) || !appId || imageBlockedByModel}
+                              title={t('workbench.builder.send')}
+                              aria-label={t('workbench.builder.send')}
+                              className={`grid h-8 w-8 shrink-0 place-items-center rounded-full transition-all ${
+                                (hasText || attachments.length > 0 || selectedDatasets.length > 0) && appId && !imageBlockedByModel
+                                  ? 'cursor-pointer bg-foreground text-background shadow-xs hover:opacity-90'
+                                  : 'bg-muted text-muted-foreground/60'
+                              }`}
+                            >
+                              <ArrowUp size={15} strokeWidth={2.3} />
+                            </button>
+                          )}
+                        </>
+                      )}
+                    </div>
+                  </form>
+                </WorkbenchVoiceBeam>
+              </div>
             </motion.aside>
           ) : (
             <motion.button
@@ -1149,188 +1162,186 @@ export function WorkbenchAssistantPanel({
     );
   }
 
+  // Edit Mode (`workbench-build`): Docked Right Studio Builder Panel
   return (
-    <div className="pointer-events-none absolute inset-x-0 bottom-4 z-30 flex flex-col items-center px-4">
-      {/* Upward Frosted-Glass Conversation & Thinking Popover */}
-      <AnimatePresence>
-        {open && (
-          <motion.aside
-            key="workbench-glass-popover"
-            aria-label={t('workbench.builder.title')}
-            initial={reducedMotion ? false : { opacity: 0, y: 14, scale: 0.98 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={reducedMotion ? undefined : { opacity: 0, y: 10, scale: 0.98 }}
-            transition={{ duration: reducedMotion ? 0 : 0.2, ease: [0.22, 1, 0.36, 1] }}
-            className="pointer-events-auto mb-2.5 flex max-h-[min(430px,calc(100vh-215px))] w-full max-w-[620px] flex-col overflow-hidden rounded-2xl border border-border/80 bg-card/88 shadow-[0_24px_60px_-16px_rgba(0,0,0,0.24)] backdrop-blur-xl dark:bg-card/85"
-          >
-            {/* Compact Frosted Header */}
-            <div className="flex items-center justify-between gap-2 border-b border-border/60 px-4 py-2.5">
-              <div className="flex min-w-0 items-center gap-2">
-                <Bot size={14} className="shrink-0 text-[#007aff] dark:text-[#0a84ff]" />
-                <span className="truncate text-[13px] font-medium text-foreground">
-                  {appName || t('workbench.builder.title')}
-                </span>
-                <span className="shrink-0 rounded-full bg-[#007aff]/10 px-2 py-0.5 text-[10px] font-medium text-[#007aff] dark:text-[#0a84ff]">
-                  构建助手
-                </span>
-                {busy && <Loader2 size={12} className="shrink-0 animate-spin text-[#007aff] dark:text-[#0a84ff]" />}
-              </div>
-              <div className="flex shrink-0 items-center gap-1">
-                {headerModelAndReset}
-                <button
-                  type="button"
-                  onClick={() => onOpenChange(false)}
-                  title={t('workbench.hideAiBuilder')}
-                  aria-label={t('workbench.hideAiBuilder')}
-                  className="grid h-7 w-7 place-items-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-                >
-                  <ChevronDown size={15} />
-                </button>
-              </div>
-            </div>
-
-            {conversationBody}
-          </motion.aside>
-        )}
-      </AnimatePresence>
-
-      {/* Lightweight Live Step Strip OR Selected Canvas Element Chip (directly above the floating pill) */}
-      <AnimatePresence>
-        {!open && busy && liveStepLabel && (
-          <motion.button
-            key="workbench-live-step-strip"
+    <aside
+      aria-label={t('workbench.builder.title')}
+      className="flex h-full min-h-0 w-full flex-col overflow-hidden rounded-xl border border-border bg-card shadow-xs"
+    >
+      {/* Compact Studio Header */}
+      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border/75 px-3.5 py-2.5">
+        <div className="flex min-w-0 items-center gap-2">
+          <Bot size={14} className="shrink-0 text-[#007aff] dark:text-[#0a84ff]" />
+          <span className="truncate text-[13px] font-medium text-foreground">
+            构建助手
+          </span>
+          {busy && <Loader2 size={12} className="shrink-0 animate-spin text-[#007aff] dark:text-[#0a84ff]" />}
+        </div>
+        <div className="flex shrink-0 items-center gap-0.5">
+          {headerModelAndReset}
+          <button
             type="button"
-            onClick={() => onOpenChange(true)}
-            initial={reducedMotion ? false : { opacity: 0, y: 6 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={reducedMotion ? undefined : { opacity: 0, y: 4 }}
-            transition={{ duration: reducedMotion ? 0 : 0.18 }}
-            className="pointer-events-auto mb-2 inline-flex max-w-[min(560px,calc(100%-1rem))] items-center gap-2 rounded-full border border-[#007aff]/25 bg-card/90 px-3.5 py-1 text-[11.5px] font-medium text-foreground shadow-[0_8px_24px_-8px_rgba(0,122,255,0.22)] backdrop-blur-md transition-colors hover:border-[#007aff]/50 dark:border-[#0a84ff]/30"
+            onClick={() => onOpenChange(false)}
+            title={t('workbench.hideAiBuilder')}
+            aria-label={t('workbench.hideAiBuilder')}
+            className="grid h-7 w-7 cursor-pointer place-items-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
           >
+            <PanelRightClose size={15} />
+          </button>
+        </div>
+      </div>
+
+      {/* Persistent Scrollable Conversation & Thinking Stream */}
+      {conversationBody}
+
+      {/* Docked Bottom Composer Card with VoiceBeam */}
+      <div className="shrink-0 border-t border-border/65 bg-muted/20 p-3">
+        {busy && liveStepLabel && (
+          <div className="mb-2 flex items-center gap-2 rounded-lg border border-[#007aff]/20 bg-[#007aff]/[0.06] px-2.5 py-1.5 text-[11.5px] font-medium text-foreground dark:border-[#0a84ff]/25 dark:bg-[#0a84ff]/10">
             <span className="h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-[#007aff] dark:bg-[#0a84ff]" />
             <span className="truncate">{liveStepLabel}</span>
-            <span className="shrink-0 text-[10.5px] text-muted-foreground">{t('workbench.canvas.viewSteps')}</span>
-          </motion.button>
+          </div>
         )}
-      </AnimatePresence>
 
-      <AnimatePresence>
-        {(canvasSelection || attachments.length > 0 || selectedDatasets.length > 0) && (
-          <motion.div
-            key="workbench-selection-chip"
-            initial={reducedMotion ? false : { opacity: 0, y: 4 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={reducedMotion ? undefined : { opacity: 0, y: 4 }}
-            transition={{ duration: reducedMotion ? 0 : 0.15 }}
-            className="pointer-events-auto mb-2 flex w-full max-w-[620px] flex-wrap items-center justify-center gap-1.5"
-          >
-            {attachmentChipsContent}
-          </motion.div>
+        {(canvasSelection || attachments.length > 0 || selectedDatasets.length > 0 || imageBlockedByModel) && (
+          <div className="mb-2 flex flex-wrap items-center gap-1.5">{attachmentChipsContent}</div>
         )}
-      </AnimatePresence>
 
-      {/* Bottom-Center ChatGPT-Style Floating Pill Composer (shares layoutId with Hero Card) */}
-      <motion.form
-        layoutId={reducedMotion ? undefined : 'workbench-composer-shell'}
-        transition={WORKBENCH_COMPOSER_SPRING}
-        onSubmit={handleFormSubmit}
-        onPaste={handlePaste}
-        onDragOver={handleDragOver}
-        onDragLeave={handleDragLeave}
-        onDrop={handleDrop}
-        className={`pointer-events-auto relative flex w-full max-w-[620px] items-center gap-1.5 rounded-[28px] border bg-card/95 py-1.5 pr-2 pl-2.5 shadow-[0_12px_36px_-10px_rgba(0,0,0,0.18)] backdrop-blur-xl transition-colors dark:bg-card/92 ${
-          dragActive ? 'border-[#007aff]/60 bg-[#007aff]/[0.04] dark:border-[#0a84ff]/60' : 'border-border/90'
-        }`}
-      >
-        {hiddenFileInput}
-        {/* Left: + menu & #007aff element picker */}
-        <div className="relative flex shrink-0 items-center gap-0.5" ref={plusMenuRef}>
-          <button
-            type="button"
-            onClick={() => setPlusMenuOpen((prev) => !prev)}
-            disabled={busy}
-            aria-label={t('workbench.hero.moreOptions')}
-            aria-expanded={plusMenuOpen}
-            className="grid h-8 w-8 place-items-center rounded-full text-foreground/80 transition-colors hover:bg-muted hover:text-foreground disabled:opacity-40"
+        <div
+          className={`relative rounded-2xl border bg-background shadow-xs transition-colors ${
+            dragActive
+              ? 'border-[#007aff]/60 bg-[#007aff]/[0.04] dark:border-[#0a84ff]/60'
+              : 'border-border/90 focus-within:border-[#007aff]/50 focus-within:ring-2 focus-within:ring-[#007aff]/12'
+          }`}
+        >
+          {mentionPopoverEl}
+
+          <WorkbenchVoiceBeam
+            active={isVoiceListening}
+            processing={isVoiceTranscribing}
+            levelRef={voice.levelRef}
+            theme={resolvedTheme}
+            reducedMotion={reducedMotion}
+            roundedClassName="rounded-2xl"
+            type="default"
           >
-            <Plus size={17} strokeWidth={2} />
-          </button>
-
-          {onToggleSelectMode && (
-            <button
-              type="button"
-              onClick={onToggleSelectMode}
-              disabled={busy}
-              title={t('workbench.canvas.selectElement')}
-              aria-label={t('workbench.canvas.selectElement')}
-              aria-pressed={selectMode}
-              className={`grid h-8 w-8 place-items-center rounded-full transition-colors disabled:opacity-40 ${
-                selectMode
-                  ? 'bg-[#007aff] text-white shadow-xs dark:bg-[#0a84ff]'
-                  : 'text-muted-foreground hover:bg-muted hover:text-foreground'
-              }`}
+            <form
+              onSubmit={handleFormSubmit}
+              onPaste={handlePaste}
+              onDragOver={handleDragOver}
+              onDragLeave={handleDragLeave}
+              onDrop={handleDrop}
+              className="flex flex-col gap-2 px-3 pt-2.5 pb-2"
             >
-              <Crosshair size={15} />
-            </button>
-          )}
+              {hiddenFileInput}
 
-          {plusMenuPopover}
+              {isVoiceMode ? (
+                <div className="flex min-h-[28px] items-center justify-between gap-2 py-1">
+                  <span className="truncate text-[13px] text-muted-foreground">
+                    {isVoiceTranscribing
+                      ? '正在识别语音…'
+                      : voice.state === 'starting'
+                        ? '正在打开麦克风…'
+                        : 'Listening...'}
+                  </span>
+                  <span className="shrink-0 font-mono text-[11.5px] tabular-nums text-muted-foreground/80">
+                    {formatVoiceDuration(voice.durationSec)}
+                  </span>
+                </div>
+              ) : (
+                composerTextarea
+              )}
+
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex shrink-0 items-center gap-0.5">
+                  <Tooltip content={attachFilesLabel}>
+                    <button
+                      type="button"
+                      onClick={() => fileInputRef.current?.click()}
+                      disabled={busy}
+                      aria-label={attachFilesLabel}
+                      className="grid h-7 w-7 cursor-pointer place-items-center rounded-full text-foreground/75 transition-colors hover:bg-muted hover:text-foreground disabled:opacity-40"
+                    >
+                      <Plus size={16} strokeWidth={2} />
+                    </button>
+                  </Tooltip>
+                </div>
+
+                <div className="flex shrink-0 items-center gap-1">
+                  {isVoiceMode ? (
+                    <>
+                      <button
+                        type="button"
+                        disabled={isVoiceTranscribing || voice.state === 'starting'}
+                        onClick={() => void voice.stop()}
+                        title={voiceShortcutLabel ? `完成语音输入 (${voiceShortcutLabel})` : '完成语音输入'}
+                        aria-label="完成语音输入"
+                        className="grid h-8 w-8 cursor-pointer place-items-center rounded-full bg-[#007aff] text-white shadow-xs transition-opacity hover:opacity-90 disabled:opacity-55 dark:bg-[#0a84ff]"
+                      >
+                        {isVoiceTranscribing || voice.state === 'starting' ? (
+                          <Loader2 size={14} className="animate-spin" />
+                        ) : (
+                          <Mic size={15} />
+                        )}
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => void voice.cancel()}
+                        title="取消语音输入 (Esc)"
+                        aria-label="取消语音输入"
+                        className="grid h-8 w-8 cursor-pointer place-items-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                      >
+                        <X size={14} />
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      {!busy && (
+                        <button
+                          type="button"
+                          disabled={!appId}
+                          onClick={() => void voice.start()}
+                          title={voiceShortcutLabel ? `语音输入 (${voiceShortcutLabel})` : '语音输入'}
+                          aria-label="语音输入"
+                          className="grid h-8 w-8 cursor-pointer place-items-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-40"
+                        >
+                          <Mic size={15} />
+                        </button>
+                      )}
+
+                      {busy ? (
+                        <button
+                          type="submit"
+                          title={t('workbench.builder.stop')}
+                          aria-label={t('workbench.builder.stop')}
+                          className="grid h-8 w-8 cursor-pointer place-items-center rounded-full bg-[#007aff] text-white shadow-xs transition-opacity hover:opacity-90 dark:bg-[#0a84ff]"
+                        >
+                          <Square size={11} fill="currentColor" strokeWidth={0} />
+                        </button>
+                      ) : (
+                        <button
+                          type="submit"
+                          disabled={(!hasText && attachments.length === 0 && selectedDatasets.length === 0) || !appId || imageBlockedByModel}
+                          title={t('workbench.builder.send')}
+                          aria-label={t('workbench.builder.send')}
+                          className={`grid h-8 w-8 place-items-center rounded-full transition-all ${
+                            (hasText || attachments.length > 0 || selectedDatasets.length > 0) && appId && !imageBlockedByModel
+                              ? 'cursor-pointer bg-[#007aff] text-white shadow-xs hover:opacity-90 dark:bg-[#0a84ff]'
+                              : 'bg-muted text-muted-foreground/60'
+                          }`}
+                        >
+                          <ArrowUp size={15} strokeWidth={2.3} />
+                        </button>
+                      )}
+                    </>
+                  )}
+                </div>
+              </div>
+            </form>
+          </WorkbenchVoiceBeam>
         </div>
-
-        {/* Center: Clean Single-Line Auto-Growing Input */}
-        {composerTextarea}
-
-        {/* Right: Thinking/Conversation Toggle + Circular Action Button */}
-        <div className="flex shrink-0 items-center gap-1">
-          <button
-            type="button"
-            onClick={() => onOpenChange(!open)}
-            aria-expanded={open}
-            aria-label={t('workbench.aiBuilder')}
-            className={`inline-flex h-8 items-center gap-1.5 rounded-full px-2.5 text-xs font-medium transition-colors ${
-              open
-                ? 'bg-secondary text-foreground'
-                : busy
-                  ? 'bg-[#007aff]/10 text-[#007aff] hover:bg-[#007aff]/15 dark:bg-[#0a84ff]/15 dark:text-[#0a84ff]'
-                  : 'text-muted-foreground hover:bg-muted hover:text-foreground'
-            }`}
-          >
-            {busy ? (
-              <Loader2 size={13} className="animate-spin text-[#007aff] dark:text-[#0a84ff]" />
-            ) : (
-              <Brain size={14} />
-            )}
-            <span>{t('workbench.canvas.thinkingToggle')}</span>
-          </button>
-
-          {busy ? (
-            <button
-              type="submit"
-              title={t('workbench.builder.stop')}
-              aria-label={t('workbench.builder.stop')}
-              className="grid h-9 w-9 place-items-center rounded-full bg-[#007aff] text-white shadow-xs transition-opacity hover:opacity-90 dark:bg-[#0a84ff]"
-            >
-              <Square size={12} fill="currentColor" strokeWidth={0} />
-            </button>
-          ) : (
-            <button
-              type="submit"
-              disabled={(!hasText && attachments.length === 0 && selectedDatasets.length === 0) || !appId || imageBlockedByModel}
-              title={t('workbench.builder.send')}
-              aria-label={t('workbench.builder.send')}
-              className={`grid h-9 w-9 place-items-center rounded-full transition-all ${
-                (hasText || attachments.length > 0 || selectedDatasets.length > 0) && appId && !imageBlockedByModel
-                  ? 'bg-[#007aff] text-white shadow-xs hover:opacity-90 dark:bg-[#0a84ff]'
-                  : 'bg-muted text-muted-foreground/60'
-              }`}
-            >
-              <ArrowUp size={16} strokeWidth={2.3} />
-            </button>
-          )}
-        </div>
-
-        {mentionPopoverEl}
-      </motion.form>
-    </div>
+      </div>
+    </aside>
   );
 }

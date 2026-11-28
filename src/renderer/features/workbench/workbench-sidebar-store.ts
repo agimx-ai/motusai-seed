@@ -21,6 +21,8 @@ export type WorkbenchSidebarAction =
   | { type: 'exit-edit' }
   | { type: 'cloud'; anchor?: WorkbenchPopoverAnchor }
   | { type: 'history' }
+  | { type: 'rename' }
+  | { type: 'toggle-pin' }
   | { type: 'delete' };
 
 export type WorkbenchSidebarState = {

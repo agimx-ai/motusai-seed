@@ -546,7 +546,36 @@
     "downloadUpdate": "Download update",
     "downloadNewVersion": "Download new version",
     "downloadingUpdate": "Downloading {{percent}}%",
-    "restartToUpdate": "Restart to update"
+    "restartToUpdate": "Restart to update",
+    "shortcuts": "Keyboard shortcuts",
+    "shortcutsDescription": "View and customize keyboard shortcuts for Workbench and voice input",
+    "shortcutsSearchPlaceholder": "Search shortcuts",
+    "shortcutsResetAll": "Reset defaults",
+    "shortcutsUnassigned": "Unassigned",
+    "shortcutsRecording": "Press shortcut…",
+    "shortcutsEdit": "Edit {{name}} shortcut",
+    "shortcutsClear": "Clear {{name}} shortcut",
+    "shortcutsNoMatches": "No matching shortcuts",
+    "shortcutsConflict": "Conflicts with \"{{other}}\". Choose another combination.",
+    "shortcutsRequireModifier": "Include {{modifiers}} or a function key",
+    "shortcutActions": {
+      "voiceInput": {
+        "title": "Workbench voice input",
+        "description": "Start or stop voice dictation into the composer in both Edit and Use modes"
+      },
+      "toggleEditMode": {
+        "title": "Toggle Edit / Use mode",
+        "description": "Switch between Workbench edit mode and use mode"
+      },
+      "toggleElementPicker": {
+        "title": "Toggle canvas element picker",
+        "description": "Start or stop selecting an element or region in Edit mode"
+      },
+      "toggleAssistant": {
+        "title": "Toggle Workbench assistant",
+        "description": "Expand or collapse the active Workbench assistant panel"
+      }
+    }
   },
   "usage": {
     "totalCredits": "Credits used",

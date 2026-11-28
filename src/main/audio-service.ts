@@ -47,6 +47,20 @@ function codedError(message: string, code: string) {
   return error;
 }
 
+function computePcm16Level(pcm: ArrayBuffer): number {
+  const sampleCount = Math.floor(pcm.byteLength / 2);
+  if (sampleCount <= 0) return 0;
+  const view = new DataView(pcm);
+  let sumSquares = 0;
+  for (let i = 0; i < sampleCount; i += 1) {
+    const sample = view.getInt16(i * 2, true) / 32_768;
+    sumSquares += sample * sample;
+  }
+  const rms = Math.sqrt(sumSquares / sampleCount);
+  if (rms < 0.002) return 0;
+  return Math.min(1, Math.pow(rms * 5, 0.72));
+}
+
 /** Captures audio only. All sources share the same durable PCM segment pipeline. */
 export class AudioService {
   private window: BrowserWindow | null = null;
@@ -87,6 +101,8 @@ export class AudioService {
   private recordingSaveTask: Promise<void> = Promise.resolve();
   private live: AudioStream | null = null;
   private readonly audioStreams = new Map<string, AudioStream>();
+  private levelListener: ((info: { sessionId: string; packageId: string; level: number }) => void) | null = null;
+  private lastLevelEmittedAt = 0;
 
   constructor(
     private readonly stateChanged: (status: AudioStatus) => void = () => undefined,
@@ -100,6 +116,10 @@ export class AudioService {
     ipcMain.on('seed-audio:chunk', this.handleChunk);
     powerMonitor.on('suspend', this.handleSuspend);
     powerMonitor.on('resume', this.handleResume);
+  }
+
+  setLevelListener(listener: ((info: { sessionId: string; packageId: string; level: number }) => void) | null) {
+    this.levelListener = listener;
   }
 
   private trustedSender(event: Electron.IpcMainEvent) {
@@ -132,6 +152,17 @@ export class AudioService {
   private handleChunk = (event: Electron.IpcMainEvent, sessionId: string, pcm: ArrayBuffer, format?: AudioStreamFormat) => {
     this.trustedSender(event);
     if (sessionId !== (this.inputSessionId || this.sessionId) || !pcm?.byteLength) return;
+    if (!this.live && this.state === 'recording' && this.levelListener && this.sessionId) {
+      const now = Date.now();
+      if (now - this.lastLevelEmittedAt >= 33) {
+        this.lastLevelEmittedAt = now;
+        this.levelListener({
+          sessionId: this.sessionId,
+          packageId: this.ownerPackageId,
+          level: computePcm16Level(pcm),
+        });
+      }
+    }
     this.acceptPcm('microphone', Buffer.from(pcm), format);
   };
 
@@ -351,6 +382,7 @@ export class AudioService {
     this.pcmBytes = 0;
     this.segmentOffsetBytes = 0;
     this.pcmBaseOffsetBytes = 0;
+    this.lastLevelEmittedAt = 0;
     this.setState('idle');
   }
 

@@ -546,7 +546,36 @@
     "downloadUpdate": "下载更新",
     "downloadNewVersion": "下载新版本",
     "downloadingUpdate": "下载中 {{percent}}%",
-    "restartToUpdate": "重启更新"
+    "restartToUpdate": "重启更新",
+    "shortcuts": "键盘快捷键",
+    "shortcutsDescription": "查看并更改工作台与语音输入的键盘快捷键",
+    "shortcutsSearchPlaceholder": "搜索快捷键",
+    "shortcutsResetAll": "恢复默认",
+    "shortcutsUnassigned": "未分配",
+    "shortcutsRecording": "请按下快捷键…",
+    "shortcutsEdit": "修改 {{name}} 快捷键",
+    "shortcutsClear": "清除 {{name}} 快捷键",
+    "shortcutsNoMatches": "没有匹配的快捷键",
+    "shortcutsConflict": "与「{{other}}」快捷键冲突，请更换其他组合键",
+    "shortcutsRequireModifier": "请至少搭配 {{modifiers}} 或功能键",
+    "shortcutActions": {
+      "voiceInput": {
+        "title": "工作台语音输入",
+        "description": "开始或结束语音识别并填入输入框（编辑态与使用态均可用）"
+      },
+      "toggleEditMode": {
+        "title": "切换编辑 / 使用态",
+        "description": "在工作台构建编辑与日常使用之间切换"
+      },
+      "toggleElementPicker": {
+        "title": "点选或框选画布元素",
+        "description": "在工作台编辑态下开启或关闭画布区域选取"
+      },
+      "toggleAssistant": {
+        "title": "展开 / 收起工作台助手",
+        "description": "打开或收起当前工作台的 AI 助手面板"
+      }
+    }
   },
   "usage": {
     "totalCredits": "累计消耗积分",

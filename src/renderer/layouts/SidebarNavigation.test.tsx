@@ -132,4 +132,46 @@ describe('host-rendered plugin and workbench navigation', () => {
     act(() => handle.dispose());
     expect(screen.queryByRole('button', { name: 'Inbox, 4' })).toBeNull();
   });
+
+  it('sorts pinned workbench apps first and shows a pin indicator', () => {
+    workbenchSidebar.resetForTest({
+      loaded: true,
+      activeAppId: 'older-pinned',
+      creatingNew: false,
+      runningAppIds: [],
+      apps: [
+        {
+          id: 'newer-unpinned',
+          name: 'Newer App',
+          description: '',
+          icon: 'layout-grid',
+          pinned: false,
+          order: 0,
+          updatedAt: '2026-11-28T09:00:00Z',
+        },
+        {
+          id: 'older-pinned',
+          name: 'Pinned App',
+          description: '',
+          icon: 'layout-grid',
+          pinned: true,
+          order: 1,
+          updatedAt: '2026-11-27T09:00:00Z',
+        },
+      ],
+    });
+    const i18n = i18next.createInstance();
+    void i18n.init({ lng: 'zh-CN', defaultNS: 'app', resources: seedI18nResources, initAsync: false });
+    render(
+      <I18nextProvider i18n={i18n}>
+        <SidebarNavigation view="workbench" onNavigate={vi.fn()} onOpenPlugin={vi.fn()} />
+      </I18nextProvider>,
+    );
+
+    const list = screen.getByRole('list', { name: '工作台' });
+    const buttons = Array.from(list.querySelectorAll('button'));
+    expect(buttons[0]?.textContent).toContain('Pinned App');
+    expect(buttons[1]?.textContent).toContain('Newer App');
+    expect(screen.getByLabelText('已置顶')).toBeTruthy();
+  });
 });

@@ -500,6 +500,61 @@ const SANDBOX_INDEX_HTML = `<!doctype html>
     let lastAutoScrolledEl = null;
     let lastChangedSectionEls = [];
     const sectionFingerprints = new Map();
+    let hostShortcuts = [];
+    let hostPlatform = '';
+
+    function resolveIframePlatform() {
+      if (hostPlatform === 'darwin' || hostPlatform === 'win32' || hostPlatform === 'linux') {
+        return hostPlatform;
+      }
+      const ua = (navigator.platform || '') + ' ' + (navigator.userAgent || '');
+      if (/Mac|iPhone|iPad|iPod/i.test(ua)) return 'darwin';
+      if (/Win/i.test(ua)) return 'win32';
+      return 'linux';
+    }
+
+    function normalizeIframeShortcutEvent(event) {
+      const MODIFIER_KEYS = new Set([
+        'Shift', 'ShiftLeft', 'ShiftRight',
+        'Control', 'ControlLeft', 'ControlRight',
+        'Alt', 'AltLeft', 'AltRight',
+        'Meta', 'MetaLeft', 'MetaRight',
+        'OS', 'CapsLock', 'NumLock', 'ScrollLock',
+      ]);
+      const PUNCT = {
+        Comma: ',', Period: '.', Slash: '/', Backslash: '\\\\',
+        Semicolon: ';', Quote: "'", BracketLeft: '[', BracketRight: ']',
+        Minus: '-', Equal: '=', Backquote: '\`',
+        Enter: 'Enter', Backspace: 'Backspace', Delete: 'Delete', Tab: 'Tab',
+        ArrowUp: 'Up', ArrowDown: 'Down', ArrowLeft: 'Left', ArrowRight: 'Right',
+      };
+      const code = event.code || '';
+      if (MODIFIER_KEYS.has(event.key) || MODIFIER_KEYS.has(code)) return null;
+      let base = '';
+      if (code === 'Space' || event.key === ' ' || event.key === 'Spacebar') base = 'Space';
+      else if (/^Key[A-Z]$/.test(code)) base = code.slice(3);
+      else if (/^Digit[0-9]$/.test(code)) base = code.slice(5);
+      else if (/^Numpad[0-9]$/.test(code)) base = code.slice(6);
+      else if (/^F([1-9]|1[0-2])$/.test(code)) base = code;
+      else if (PUNCT[code]) base = PUNCT[code];
+      else if (event.key && event.key.length === 1) base = event.key.toUpperCase();
+      if (!base) return null;
+      const isMac = resolveIframePlatform() === 'darwin';
+      const mod = isMac ? Boolean(event.metaKey) : Boolean(event.ctrlKey);
+      const ctrl = isMac ? Boolean(event.ctrlKey) : false;
+      const alt = Boolean(event.altKey);
+      const superMod = isMac ? false : Boolean(event.metaKey);
+      const shift = Boolean(event.shiftKey);
+      if (!mod && !ctrl && !alt && !superMod && !/^F([1-9]|1[0-2])$/.test(base)) return null;
+      const parts = [];
+      if (mod) parts.push('Mod');
+      if (ctrl) parts.push('Ctrl');
+      if (alt) parts.push('Alt');
+      if (superMod) parts.push('Super');
+      if (shift) parts.push('Shift');
+      parts.push(base);
+      return parts.join('+');
+    }
 
     // Respect user scroll intent: the moment the user scrolls manually, stop auto-following
     window.addEventListener('wheel', () => {
@@ -820,10 +875,29 @@ const SANDBOX_INDEX_HTML = `<!doctype html>
         if (selectMode) {
           setSelectMode(false);
           window.parent.postMessage({ channel: 'seed-workbench:select-mode-changed', enabled: false }, '*');
+          return;
         } else if (selectedState) {
           selectedState = null;
           hideBox(selectedBox);
           window.parent.postMessage({ channel: 'seed-workbench:selection-cleared' }, '*');
+          return;
+        }
+      }
+      if (!event.repeat && hostShortcuts.length > 0) {
+        const normalized = normalizeIframeShortcutEvent(event);
+        if (normalized && hostShortcuts.includes(normalized)) {
+          event.preventDefault();
+          event.stopPropagation();
+          window.parent.postMessage({
+            channel: 'seed-workbench:shortcut',
+            key: event.key,
+            code: event.code,
+            metaKey: event.metaKey,
+            ctrlKey: event.ctrlKey,
+            altKey: event.altKey,
+            shiftKey: event.shiftKey,
+            repeat: event.repeat,
+          }, '*');
         }
       }
     });
@@ -1410,6 +1484,11 @@ const SANDBOX_INDEX_HTML = `<!doctype html>
         hideBox(selectedBox);
       } else if (data.channel === 'seed-workbench:ai-activity') {
         applyAiActivity(data.activity);
+      } else if (data.channel === 'seed-workbench:shortcuts') {
+        if (typeof data.platform === 'string') hostPlatform = data.platform;
+        hostShortcuts = Array.isArray(data.shortcuts)
+          ? data.shortcuts.filter((item) => typeof item === 'string')
+          : [];
       }
     });
 

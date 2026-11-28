@@ -442,7 +442,8 @@ export type SeedEvent =
       appId: string;
       scope: 'db' | 'kv' | 'cloud' | 'all';
       target?: string;
-    };
+    }
+  | { type: 'workbench.voice_level'; sessionId: string; level: number };
 
 export type PluginDataResetResult = {
   reset: string[];
@@ -577,6 +578,9 @@ export type SeedApi = {
     method: string;
     args?: Record<string, unknown>;
   }): Promise<unknown>;
+  workbenchVoiceStart(): Promise<{ sessionId: string }>;
+  workbenchVoiceStop(sessionId: string): Promise<{ text: string; durationMs: number }>;
+  workbenchVoiceCancel(sessionId?: string): Promise<{ ok: true }>;
   subscribe(listener: (event: SeedEvent) => void): () => void;
 };
 
@@ -662,6 +666,9 @@ export const ipcChannels = {
   workbenchCopilotActionResult: 'seed:workbench:copilot-action-result',
   workbenchRunAI: 'seed:workbench:run-ai',
   workbenchInvokeCapability: 'seed:workbench:invoke-capability',
+  workbenchVoiceStart: 'seed:workbench:voice-start',
+  workbenchVoiceStop: 'seed:workbench:voice-stop',
+  workbenchVoiceCancel: 'seed:workbench:voice-cancel',
   windowMinimize: 'seed:window:minimize',
   windowCopyText: 'seed:window:copy-text',
   windowToggleMaximize: 'seed:window:toggle-maximize',

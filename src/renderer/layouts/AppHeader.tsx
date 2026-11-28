@@ -1,9 +1,9 @@
-import { Check, ChevronLeft, ChevronRight, Cloud, History, Pencil, Plus, Trash2, icons } from 'lucide-react';
+import { Check, ChevronLeft, ChevronRight, Cloud, History, MoreHorizontal, Pencil, Pin, PinOff, Plus, Trash2, icons } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Fragment, useSyncExternalStore, type ReactNode, type Ref } from 'react';
 import type { SeedCatalogPlugin, SeedInstalledPlugin } from '../../shared/contracts';
 import { resolveSeedLocalizedText } from '../../shared/plugin-manifest';
-import { Button, Tooltip } from '@motus-ai/seed-sdk/react';
+import { Button, DropdownMenu, Tooltip } from '@motus-ai/seed-sdk/react';
 import { useSeedI18n } from '../i18n';
 import type { View } from '../lib/display';
 import type { PluginHeaderNavigation } from '../features/plugins/plugin-navigation';
@@ -95,8 +95,50 @@ export function AppHeader({
       {profileButton}
     </div>
   );
+  const isWorkbenchPublished = Boolean(activeWorkbenchApp?.cloud);
   const workbenchActions = (
     <div className="flex shrink-0 items-center gap-1 [-webkit-app-region:no-drag]">
+      <Tooltip
+        content={
+          isWorkbenchPublished
+            ? '已发布到企业云端 · 点击管理分享与更新'
+            : '发布到企业云端与团队协作'
+        }
+      >
+        <Button
+          type="button"
+          variant={isWorkbenchPublished ? 'secondary' : 'ghost'}
+          size="xs"
+          aria-label={isWorkbenchPublished ? '已发布' : '发布'}
+          className={
+            isWorkbenchPublished
+              ? 'h-7 gap-1 px-2.5 text-xs font-medium'
+              : 'h-7 gap-1 px-2 text-xs text-muted-foreground hover:text-foreground'
+          }
+          onClick={(event) => {
+            const rect = event.currentTarget.getBoundingClientRect();
+            workbenchSidebar.dispatchAction({
+              type: 'cloud',
+              anchor: {
+                top: rect.top,
+                left: rect.left,
+                right: rect.right,
+                bottom: rect.bottom,
+                width: rect.width,
+                height: rect.height,
+              },
+            });
+          }}
+        >
+          <Cloud
+            size={13}
+            strokeWidth={isWorkbenchPublished ? 1.9 : 1.8}
+            className={isWorkbenchPublished ? 'text-emerald-600 dark:text-emerald-400' : undefined}
+            aria-hidden="true"
+          />
+          <span>{isWorkbenchPublished ? '已发布' : '发布'}</span>
+        </Button>
+      </Tooltip>
       {activeWorkbenchApp && (
         workbenchState.editMode ? (
           <Button
@@ -122,27 +164,6 @@ export function AppHeader({
           </Button>
         )
       )}
-      <Tooltip content="企业云端分享与团队协作">
-        <HeaderActionButton
-          aria-label="企业云端分享与团队协作"
-          onClick={(event) => {
-            const rect = event.currentTarget.getBoundingClientRect();
-            workbenchSidebar.dispatchAction({
-              type: 'cloud',
-              anchor: {
-                top: rect.top,
-                left: rect.left,
-                right: rect.right,
-                bottom: rect.bottom,
-                width: rect.width,
-                height: rect.height,
-              },
-            });
-          }}
-        >
-          <Cloud size={18} strokeWidth={1.8} aria-hidden="true" />
-        </HeaderActionButton>
-      </Tooltip>
       {activeWorkbenchApp && workbenchState.editMode && (
         <>
           <Tooltip content={t('workbench.history')}>
@@ -153,15 +174,42 @@ export function AppHeader({
               <History size={18} strokeWidth={1.8} aria-hidden="true" />
             </HeaderActionButton>
           </Tooltip>
-          <Tooltip content={t('workbench.deleteApp')}>
-            <HeaderActionButton
-              aria-label={t('workbench.deleteApp')}
-              className="hover:text-danger"
-              onClick={() => workbenchSidebar.dispatchAction({ type: 'delete' })}
-            >
-              <Trash2 size={17} strokeWidth={1.8} aria-hidden="true" />
-            </HeaderActionButton>
-          </Tooltip>
+          <DropdownMenu
+            align="end"
+            trigger={
+              <HeaderActionButton
+                aria-label="更多操作"
+                aria-haspopup="menu"
+                title="更多操作"
+              >
+                <MoreHorizontal size={18} strokeWidth={1.8} aria-hidden="true" />
+              </HeaderActionButton>
+            }
+            items={[
+              {
+                key: 'rename',
+                label: '重命名工作台名称',
+                icon: <Pencil size={14} strokeWidth={1.8} aria-hidden="true" />,
+                onSelect: () => workbenchSidebar.dispatchAction({ type: 'rename' }),
+              },
+              {
+                key: 'toggle-pin',
+                label: activeWorkbenchApp.pinned ? '取消置顶' : '置顶',
+                icon: activeWorkbenchApp.pinned
+                  ? <PinOff size={14} strokeWidth={1.8} aria-hidden="true" />
+                  : <Pin size={14} strokeWidth={1.8} aria-hidden="true" />,
+                onSelect: () => workbenchSidebar.dispatchAction({ type: 'toggle-pin' }),
+              },
+              {
+                key: 'delete',
+                label: '删除',
+                icon: <Trash2 size={14} strokeWidth={1.8} aria-hidden="true" />,
+                destructive: true,
+                separatorBefore: true,
+                onSelect: () => workbenchSidebar.dispatchAction({ type: 'delete' }),
+              },
+            ]}
+          />
         </>
       )}
     </div>

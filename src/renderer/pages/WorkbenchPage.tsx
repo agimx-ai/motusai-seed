@@ -1,6 +1,5 @@
 import {
   AlertTriangle,
-  Crosshair,
   GitFork,
   History,
   Loader2,
@@ -13,7 +12,7 @@ import { AnimatePresence, LayoutGroup } from 'motion/react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from '@motus-ai/seed-sdk';
-import { Button } from '@motus-ai/seed-sdk/react';
+import { Button, Input } from '@motus-ai/seed-sdk/react';
 import type {
   SeedAppImportInspection,
   WorkbenchGitCommit,
@@ -31,6 +30,10 @@ import {
 import { WorkbenchCloudModal } from '../features/workbench/WorkbenchCloudModal';
 import { WorkbenchGeneratingCanvas } from '../features/workbench/WorkbenchGeneratingCanvas';
 import { WorkbenchNewHero } from '../features/workbench/WorkbenchNewHero';
+import {
+  WorkbenchPreviewStage,
+  type WorkbenchPreviewDevice,
+} from '../features/workbench/WorkbenchPreviewStage';
 import { WorkbenchSandboxFrame } from '../features/workbench/WorkbenchSandboxFrame';
 import {
   buildAdaptiveAiCursors,
@@ -39,11 +42,32 @@ import {
 } from '../features/workbench/workbench-canvas-context';
 import type { WorkbenchAgentActivityEvent } from '../features/workbench/workbench-chat-transport';
 import { workbenchSidebar, type WorkbenchPopoverAnchor } from '../features/workbench/workbench-sidebar-store';
+import {
+  formatShortcutLabel,
+  isShortcutRecordingActive,
+  matchesShortcut,
+  useKeyboardShortcuts,
+  type KeyboardEventLike,
+} from '../hooks/use-keyboard-shortcuts';
 import { userFacingErrorMessage } from '../lib/errors';
 
 type WorkbenchPageProps = {
   resolvedTheme: 'light' | 'dark';
 };
+
+const BUILDER_PANEL_STORAGE_KEY = 'seed.workbench.builderPanelWidth.v1';
+const BUILDER_PANEL_DEFAULT_WIDTH = 360;
+const BUILDER_PANEL_MIN_WIDTH = 300;
+const BUILDER_PANEL_MAX_WIDTH = 560;
+const STAGE_MIN_WIDTH = 360;
+
+function clampBuilderPanelWidth(width: number, splitContainerWidth?: number): number {
+  const safeMax =
+    splitContainerWidth && splitContainerWidth > 0
+      ? Math.min(BUILDER_PANEL_MAX_WIDTH, Math.max(BUILDER_PANEL_MIN_WIDTH, Math.floor(splitContainerWidth - STAGE_MIN_WIDTH)))
+      : BUILDER_PANEL_MAX_WIDTH;
+  return Math.max(BUILDER_PANEL_MIN_WIDTH, Math.min(safeMax, Math.round(width)));
+}
 
 function deriveInitialAppName(prompt: string): string {
   const cleaned = prompt
@@ -76,6 +100,8 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
     inspection: SeedAppImportInspection;
   } | null>(null);
   const [importing, setImporting] = useState(false);
+  const [renameDraft, setRenameDraft] = useState<{ appId: string; name: string } | null>(null);
+  const [renaming, setRenaming] = useState(false);
 
   const [historyOpen, setHistoryOpen] = useState(false);
   const [cloudOpen, setCloudOpen] = useState(false);
@@ -96,9 +122,23 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
   const [restoreDataMap, setRestoreDataMap] = useState<Record<string, boolean>>({});
   const [revertingOid, setRevertingOid] = useState<string | null>(null);
 
-  // Floating AI Builder overlay & Stitch-style canvas visual selection + live AI cursor
-  const [builderOpen, setBuilderOpen] = useState(false);
+  // Floating Copilot overlay (Use Mode), Docked Builder panel & Device Stage (Edit Mode)
+  const [copilotOpen, setCopilotOpen] = useState(false);
+  const [builderPanelOpen, setBuilderPanelOpen] = useState(true);
+  const [builderPanelWidth, setBuilderPanelWidth] = useState(() => {
+    try {
+      const saved = Number(window.localStorage.getItem(BUILDER_PANEL_STORAGE_KEY) ?? BUILDER_PANEL_DEFAULT_WIDTH);
+      return Number.isFinite(saved) ? clampBuilderPanelWidth(saved) : BUILDER_PANEL_DEFAULT_WIDTH;
+    } catch {
+      return BUILDER_PANEL_DEFAULT_WIDTH;
+    }
+  });
+  const [resizingBuilderPanel, setResizingBuilderPanel] = useState(false);
+  const splitContainerRef = useRef<HTMLDivElement>(null);
+  const [previewDevice, setPreviewDevice] = useState<WorkbenchPreviewDevice>('desktop');
   const [pendingPrompt, setPendingPrompt] = useState<WorkbenchPendingPrompt | null>(null);
+  const [voiceTriggerSeq, setVoiceTriggerSeq] = useState(0);
+  const { bindings: shortcutBindings } = useKeyboardShortcuts();
   const [selectMode, setSelectMode] = useState(false);
   const [canvasSelection, setCanvasSelection] = useState<WorkbenchCanvasSelection | null>(null);
   const [aiActivity, setAiActivity] = useState<WorkbenchCanvasAiActivity | null>(null);
@@ -107,6 +147,44 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
   const scaffoldingAppIdRef = useRef<string | null>(null);
   const scaffoldBundleHashRef = useRef<{ appId: string; hash: string } | null>(null);
   const activitySeqRef = useRef(0);
+
+  useEffect(() => {
+    if (resizingBuilderPanel) return;
+    try {
+      window.localStorage.setItem(BUILDER_PANEL_STORAGE_KEY, String(builderPanelWidth));
+    } catch {
+      // Ignore storage failures in restricted contexts.
+    }
+  }, [builderPanelWidth, resizingBuilderPanel]);
+
+  const startBuilderPanelResize = useCallback(
+    (startEvent: React.PointerEvent<HTMLDivElement>) => {
+      if (startEvent.button !== 0) return;
+      startEvent.preventDefault();
+      const startX = startEvent.clientX;
+      const containerWidth = splitContainerRef.current?.clientWidth;
+      const startWidth = clampBuilderPanelWidth(builderPanelWidth, containerWidth);
+      setResizingBuilderPanel(true);
+
+      const handleMove = (event: PointerEvent) => {
+        const currentContainerWidth = splitContainerRef.current?.clientWidth ?? containerWidth;
+        const deltaX = startX - event.clientX;
+        setBuilderPanelWidth(clampBuilderPanelWidth(startWidth + deltaX, currentContainerWidth));
+      };
+
+      const finish = () => {
+        setResizingBuilderPanel(false);
+        window.removeEventListener('pointermove', handleMove);
+        window.removeEventListener('pointerup', finish);
+        window.removeEventListener('pointercancel', finish);
+      };
+
+      window.addEventListener('pointermove', handleMove);
+      window.addEventListener('pointerup', finish);
+      window.addEventListener('pointercancel', finish);
+    },
+    [builderPanelWidth],
+  );
 
   const activeAppId = snapshot?.manifest.activeAppId || snapshot?.manifest.apps[0]?.id || '';
   const activeApp = snapshot?.manifest.apps.find((app) => app.id === activeAppId);
@@ -240,19 +318,20 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
     void refreshSyncStatus();
   }, [refreshSyncStatus]);
 
-  // Escape closes select mode / modals / drawers / floating builder
+  // Escape closes select mode / modals / drawers / floating copilot
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return;
       if (selectMode) setSelectMode(false);
+      else if (renameDraft) setRenameDraft(null);
       else if (cloudOpen) setCloudOpen(false);
       else if (importDraft) setImportDraft(null);
       else if (historyOpen) setHistoryOpen(false);
-      else if (builderOpen) setBuilderOpen(false);
+      else if (!editMode && !initialBuild && copilotOpen) setCopilotOpen(false);
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [builderOpen, cloudOpen, historyOpen, importDraft, selectMode]);
+  }, [cloudOpen, copilotOpen, editMode, historyOpen, importDraft, initialBuild, renameDraft, selectMode]);
 
   const handleSelectApp = useCallback(
     async (appId: string) => {
@@ -261,8 +340,9 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
       setEditMode(false);
       setSelectMode(false);
       setCanvasSelection(null);
-      setBuilderOpen(false);
+      setCopilotOpen(false);
       setHistoryOpen(false);
+      setRenameDraft(null);
       workbenchSidebar.setCreatingNew(false);
       workbenchSidebar.setEditMode(false);
       try {
@@ -310,6 +390,46 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
     [activeAppId],
   );
 
+  const handleTogglePinApp = useCallback(async () => {
+    if (!activeApp) return;
+    const nextPinned = !activeApp.pinned;
+    try {
+      await window.motusSeed.workbenchCall({ type: 'app.update', appId: activeApp.id, pinned: nextPinned });
+      await refreshSnapshot();
+      toast.success(nextPinned ? '已置顶工作台' : '已取消置顶');
+    } catch (error) {
+      toast.error(userFacingErrorMessage(error));
+    }
+  }, [activeApp, refreshSnapshot]);
+
+  const handleConfirmRename = async () => {
+    if (!renameDraft || renaming) return;
+    const trimmed = renameDraft.name.trim();
+    if (!trimmed) {
+      toast.error('工作台名称不能为空');
+      return;
+    }
+    if (trimmed.length > 80) {
+      toast.error('工作台名称不能超过 80 个字符');
+      return;
+    }
+    if (activeApp && activeApp.id === renameDraft.appId && trimmed === activeApp.name) {
+      setRenameDraft(null);
+      return;
+    }
+    setRenaming(true);
+    try {
+      await window.motusSeed.workbenchCall({ type: 'app.update', appId: renameDraft.appId, name: trimmed });
+      await refreshSnapshot();
+      toast.success('已重命名工作台');
+      setRenameDraft(null);
+    } catch (error) {
+      toast.error(userFacingErrorMessage(error));
+    } finally {
+      setRenaming(false);
+    }
+  };
+
   const handleDeleteApp = useCallback(async () => {
     if (!activeApp) return;
     if (!window.confirm(t('workbench.deleteConfirm', { name: activeApp.name }))) return;
@@ -322,40 +442,126 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
     }
   }, [activeApp, refreshSnapshot, t]);
 
+  const enterEditMode = useCallback(() => {
+    setEditMode(true);
+    setBuilderPanelOpen(true);
+    workbenchSidebar.setEditMode(true);
+  }, []);
+
+  const exitEditMode = useCallback(() => {
+    setEditMode(false);
+    setSelectMode(false);
+    setCanvasSelection(null);
+    setHistoryOpen(false);
+    setRenameDraft(null);
+    setCopilotOpen(false);
+    workbenchSidebar.setEditMode(false);
+  }, []);
+
   // Respond to left sidebar & AppHeader actions
   useEffect(() => {
     return workbenchSidebar.onAction((action) => {
       if (action.type === 'create') {
         setInitialBuild(null);
-        setBuilderOpen(false);
+        setCopilotOpen(false);
         setCreatingNew(true);
-        setEditMode(true);
+        enterEditMode();
         workbenchSidebar.setCreatingNew(true);
-        workbenchSidebar.setEditMode(true);
       } else if (action.type === 'import') {
         void handlePickAndInspectSeedApp();
       } else if (action.type === 'select') {
         void handleSelectApp(action.appId);
       } else if (action.type === 'enter-edit') {
-        setEditMode(true);
-        workbenchSidebar.setEditMode(true);
+        enterEditMode();
       } else if (action.type === 'exit-edit') {
-        setEditMode(false);
-        setSelectMode(false);
-        setCanvasSelection(null);
-        setHistoryOpen(false);
-        setBuilderOpen(false);
-        workbenchSidebar.setEditMode(false);
+        exitEditMode();
       } else if (action.type === 'cloud') {
         if (action.anchor) setCloudAnchor(action.anchor);
         setCloudOpen((prev) => !prev);
       } else if (action.type === 'history') {
         void openHistoryDrawer();
+      } else if (action.type === 'rename') {
+        if (activeApp) {
+          setRenameDraft({ appId: activeApp.id, name: activeApp.name });
+        }
+      } else if (action.type === 'toggle-pin') {
+        void handleTogglePinApp();
       } else if (action.type === 'delete') {
         void handleDeleteApp();
       }
     });
-  }, [handleDeleteApp, handlePickAndInspectSeedApp, handleSelectApp, openHistoryDrawer]);
+  }, [activeApp, enterEditMode, exitEditMode, handleDeleteApp, handlePickAndInspectSeedApp, handleSelectApp, handleTogglePinApp, openHistoryDrawer]);
+
+  // Global in-app shortcuts (including events forwarded from sandboxed workbench iframe)
+  useEffect(() => {
+    if (loading || (!snapshot?.manifest.apps.length && !initialBuild) || creatingNew) return;
+    const isGeneratingCanvas = Boolean(
+      initialBuild &&
+        initialBuild.appId === (activeAppId || initialBuild.appId) &&
+        livePreviewMountedAppId !== initialBuild.appId,
+    );
+    const handleShortcutEvent = (eventLike: KeyboardEventLike, prevent?: () => void) => {
+      if (isShortcutRecordingActive() || eventLike.repeat) return;
+      if (matchesShortcut(eventLike, shortcutBindings.voiceInput)) {
+        prevent?.();
+        setVoiceTriggerSeq((prev) => prev + 1);
+        return;
+      }
+      if (matchesShortcut(eventLike, shortcutBindings.toggleEditMode)) {
+        if (!initialBuild && activeApp) {
+          prevent?.();
+          if (editMode) exitEditMode();
+          else enterEditMode();
+        }
+        return;
+      }
+      if (matchesShortcut(eventLike, shortcutBindings.toggleAssistant)) {
+        prevent?.();
+        if (editMode || Boolean(initialBuild)) {
+          setBuilderPanelOpen((prev) => !prev);
+        } else {
+          setCopilotOpen((prev) => !prev);
+        }
+        return;
+      }
+      if (matchesShortcut(eventLike, shortcutBindings.toggleElementPicker)) {
+        if ((editMode || Boolean(initialBuild)) && !isGeneratingCanvas) {
+          prevent?.();
+          setSelectMode((prev) => !prev);
+        }
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      handleShortcutEvent(event, () => {
+        event.preventDefault();
+        event.stopPropagation();
+      });
+    };
+    const onIframeShortcut = (event: Event) => {
+      const detail = (event as CustomEvent<KeyboardEventLike>).detail;
+      if (detail && typeof detail.key === 'string') {
+        handleShortcutEvent(detail);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    window.addEventListener('seed:workbench-shortcut-keydown', onIframeShortcut);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown, true);
+      window.removeEventListener('seed:workbench-shortcut-keydown', onIframeShortcut);
+    };
+  }, [
+    activeApp,
+    activeAppId,
+    creatingNew,
+    editMode,
+    enterEditMode,
+    exitEditMode,
+    initialBuild,
+    livePreviewMountedAppId,
+    loading,
+    shortcutBindings,
+    snapshot?.manifest.apps.length,
+  ]);
 
   const handleStartFromHero = async (input: {
     prompt: string;
@@ -369,13 +575,13 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
     const appId = `app-${suffix}`;
     const name = deriveInitialAppName(input.prompt);
 
-    // Immediately morph Hero composer into bottom-center floating pill with pure ambient shimmer
+    // Immediately morph Hero composer into docked right Studio Builder + scaled stage preview
     scaffoldingAppIdRef.current = appId;
     setInitialBuild({ appId, prompt: input.prompt });
     setLivePreviewMountedAppId(null);
     setCreatingNew(false);
     workbenchSidebar.setCreatingNew(false);
-    setBuilderOpen(false);
+    setBuilderPanelOpen(true);
     setRuntimeError(null);
     activitySeqRef.current += 1;
     setAiActivity({
@@ -473,7 +679,7 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
     const detail = runtimeError?.appId === targetAppId ? runtimeError.message : '请检查最近一次运行错误';
     setEditMode(true);
     workbenchSidebar.setEditMode(true);
-    setBuilderOpen(true);
+    setBuilderPanelOpen(true);
     setPendingPrompt({
       id: `autofix-${Date.now()}`,
       text: `当前微应用（${targetAppId}）在沙箱运行时报错：${detail}。请先调用 workbench_inspect 查看源码和完整错误堆栈，修复问题后通过 workbench_verify 和 workbench_publish 重新发布。`,
@@ -521,7 +727,7 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
       setPendingAdoptedUpstreamCommitId(diff.sync_status.upstream_head_commit_id);
       setEditMode(true);
       workbenchSidebar.setEditMode(true);
-      setBuilderOpen(true);
+      setBuilderPanelOpen(true);
       setPendingPrompt({
         id: `adopt-upstream-${Date.now()}`,
         autoOpen: true,
@@ -688,141 +894,216 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
       livePreviewMountedAppId !== initialBuild.appId,
   );
 
+  const sharedBanners = (
+    <>
+      {activeApp?.cloud?.role === 'shared' && (
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-muted/40 px-3.5 py-2 text-xs">
+          <div className="flex min-w-0 items-center gap-2 text-foreground">
+            <GitFork size={14} className="shrink-0 text-muted-foreground" />
+            <span className="truncate">
+              当前为团队分享的实时预览工作台（{activeApp.cloud.permission === 'allow_fork' ? '支持 Fork 二开' : '仅预览'} · 协作数据实时同步）
+            </span>
+          </div>
+          {activeApp.cloud.permission === 'allow_fork' && (
+            <Button size="xs" onClick={() => setCloudOpen(true)}>
+              Fork 为我的二开版本
+            </Button>
+          )}
+        </div>
+      )}
+
+      {activeApp?.cloud?.isFork && syncStatus && syncStatus.behind_count > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-muted/60 px-3.5 py-2 text-xs">
+          <div className="flex min-w-0 items-center gap-2 text-foreground">
+            <GitFork size={14} className="shrink-0 text-primary" />
+            <span className="truncate">
+              上游「{syncStatus.upstream_title || '原工作台'}」有 <strong>{syncStatus.behind_count}</strong> 次新提交
+              {syncStatus.ahead_count > 0 ? `（你的版本领先 ${syncStatus.ahead_count} 次提交）` : ''}
+              ，可由 AI 助手审阅差异并选择性采纳。
+            </span>
+          </div>
+          <div className="flex shrink-0 items-center gap-1.5">
+            <Button
+              size="xs"
+              disabled={adoptingUpstream}
+              onClick={() => void handleAdoptUpstreamWithAgent()}
+            >
+              {adoptingUpstream ? <Loader2 size={12} className="animate-spin" /> : <Sparkles size={12} />}
+              <span>用 AI 助手审阅并采纳</span>
+            </Button>
+            <Button
+              variant="outline"
+              size="xs"
+              onClick={() => void handleDismissUpstreamSync()}
+            >
+              忽略
+            </Button>
+          </div>
+        </div>
+      )}
+
+      {runtimeError && activeApp && runtimeError.appId === activeApp.id && (
+        <div className="flex items-center justify-between gap-2 border-b border-danger/30 bg-danger/10 px-3 py-2 text-xs">
+          <div className="flex min-w-0 items-center gap-2 text-danger">
+            <AlertTriangle size={14} className="shrink-0" />
+            <span className="truncate font-medium">
+              {t('workbench.builder.runtimeErrorPrefix')}: {runtimeError.message}
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => handleRequestAutoFix(activeApp.id)}
+            className="shrink-0 rounded-md bg-danger px-2.5 py-1 text-xs font-medium text-white hover:opacity-90"
+          >
+            {t('workbench.builder.autoFix')}
+          </button>
+        </div>
+      )}
+    </>
+  );
+
+  const sandboxViewportContent = (
+    <div className="relative flex min-h-0 flex-1 flex-col">
+      {activeAppId && (
+        <WorkbenchSandboxFrame
+          appId={activeAppId}
+          bundle={activeBundle}
+          resolvedTheme={resolvedTheme}
+          selectMode={selectMode}
+          canvasSelection={canvasSelection}
+          aiActivity={showGeneratingCanvas ? null : aiActivity}
+          onElementSelected={handleElementSelected}
+          onSelectModeChange={setSelectMode}
+          onSelectionCleared={() => setCanvasSelection(null)}
+          onBundleMounted={({ appId: mountedId, source }) => {
+            if (source === 'staging' && mountedId === effectiveAppId) {
+              setLivePreviewMountedAppId(mountedId);
+            }
+          }}
+          onRuntimeError={(err) => setRuntimeError({ ...err, timestamp: new Date().toISOString() })}
+          onRequestAutoFix={handleRequestAutoFix}
+          onRequestRollback={(targetAppId) => void openHistoryDrawer(targetAppId)}
+        />
+      )}
+
+      <AnimatePresence>
+        {showGeneratingCanvas && initialBuild && (
+          <div className="absolute inset-0 z-20 flex flex-col">
+            <WorkbenchGeneratingCanvas aiActivity={aiActivity} />
+          </div>
+        )}
+      </AnimatePresence>
+    </div>
+  );
+
+  const voiceShortcutLabel = formatShortcutLabel(shortcutBindings.voiceInput);
+  const showBuildRightPanel = assistantProfile === 'workbench-build' && (builderPanelOpen || Boolean(pendingPrompt));
+  const splitContainerWidth = splitContainerRef.current?.clientWidth;
+  const maxBuilderPanelWidth =
+    splitContainerWidth && splitContainerWidth > 0
+      ? Math.min(BUILDER_PANEL_MAX_WIDTH, Math.max(BUILDER_PANEL_MIN_WIDTH, Math.floor(splitContainerWidth - STAGE_MIN_WIDTH)))
+      : BUILDER_PANEL_MAX_WIDTH;
+  const effectiveBuilderPanelWidth = clampBuilderPanelWidth(builderPanelWidth, splitContainerWidth);
+
   return (
     <LayoutGroup id="workbench-composer">
       <div className="relative flex h-full min-h-0 flex-col pb-2">
+        {resizingBuilderPanel && (
+          <div className="fixed inset-0 z-50 cursor-col-resize select-none" aria-hidden="true" />
+        )}
         {showHero ? (
           <WorkbenchNewHero
             busy={scaffolding}
             onSubmitPrompt={(input) => void handleStartFromHero(input)}
           />
-        ) : (
-          <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-border bg-card">
-            {activeApp?.cloud?.role === 'shared' && (
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-muted/40 px-3.5 py-2 text-xs">
-                <div className="flex min-w-0 items-center gap-2 text-foreground">
-                  <GitFork size={14} className="shrink-0 text-muted-foreground" />
-                  <span className="truncate">
-                    当前为团队分享的实时预览工作台（{activeApp.cloud.permission === 'allow_fork' ? '支持 Fork 二开' : '仅预览'} · 协作数据实时同步）
-                  </span>
-                </div>
-                {activeApp.cloud.permission === 'allow_fork' && (
-                  <Button size="xs" onClick={() => setCloudOpen(true)}>
-                    Fork 为我的二开版本
-                  </Button>
-                )}
-              </div>
-            )}
+        ) : assistantProfile === 'workbench-build' ? (
+          <div ref={splitContainerRef} className="flex min-h-0 flex-1">
+            <WorkbenchPreviewStage
+              device={previewDevice}
+              onDeviceChange={setPreviewDevice}
+              selectMode={selectMode}
+              onToggleSelectMode={!showGeneratingCanvas ? () => setSelectMode((prev) => !prev) : undefined}
+              builderOpen={showBuildRightPanel}
+              onOpenBuilder={() => setBuilderPanelOpen(true)}
+              banners={sharedBanners}
+            >
+              {sandboxViewportContent}
+            </WorkbenchPreviewStage>
 
-            {activeApp?.cloud?.isFork && syncStatus && syncStatus.behind_count > 0 && (
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-muted/60 px-3.5 py-2 text-xs">
-                <div className="flex min-w-0 items-center gap-2 text-foreground">
-                  <GitFork size={14} className="shrink-0 text-primary" />
-                  <span className="truncate">
-                    上游「{syncStatus.upstream_title || '原工作台'}」有 <strong>{syncStatus.behind_count}</strong> 次新提交
-                    {syncStatus.ahead_count > 0 ? `（你的版本领先 ${syncStatus.ahead_count} 次提交）` : ''}
-                    ，可由 AI 助手审阅差异并选择性采纳。
-                  </span>
-                </div>
-                <div className="flex shrink-0 items-center gap-1.5">
-                  <Button
-                    size="xs"
-                    disabled={adoptingUpstream}
-                    onClick={() => void handleAdoptUpstreamWithAgent()}
-                  >
-                    {adoptingUpstream ? <Loader2 size={12} className="animate-spin" /> : <Sparkles size={12} />}
-                    <span>用 AI 助手审阅并采纳</span>
-                  </Button>
-                  <Button
-                    variant="outline"
-                    size="xs"
-                    onClick={() => void handleDismissUpstreamSync()}
-                  >
-                    忽略
-                  </Button>
-                </div>
-              </div>
-            )}
-
-            {runtimeError && activeApp && runtimeError.appId === activeApp.id && (
-              <div className="flex items-center justify-between gap-2 border-b border-danger/30 bg-danger/10 px-3 py-2 text-xs">
-                <div className="flex min-w-0 items-center gap-2 text-danger">
-                  <AlertTriangle size={14} className="shrink-0" />
-                  <span className="truncate font-medium">
-                    {t('workbench.builder.runtimeErrorPrefix')}: {runtimeError.message}
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => handleRequestAutoFix(activeApp.id)}
-                  className="shrink-0 rounded-md bg-danger px-2.5 py-1 text-xs font-medium text-white hover:opacity-90"
-                >
-                  {t('workbench.builder.autoFix')}
-                </button>
-              </div>
-            )}
-
-            {selectMode && (
-              <div className="pointer-events-none absolute top-3 left-1/2 z-30 -translate-x-1/2">
-                <div className="pointer-events-auto inline-flex items-center gap-2 rounded-full border border-[#007aff]/35 bg-card/95 px-3.5 py-1.5 text-xs font-medium text-foreground shadow-[0_10px_28px_-8px_rgba(0,0,0,0.22)] backdrop-blur-md dark:border-[#0a84ff]/40">
-                  <Crosshair size={13} className="text-[#007aff] dark:text-[#0a84ff]" />
-                  <span>{t('workbench.canvas.selectModeBanner')}</span>
-                  <button
-                    type="button"
-                    onClick={() => setSelectMode(false)}
-                    className="ml-1 rounded-full p-0.5 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-                    aria-label={t('workbench.importModal.cancel')}
-                  >
-                    <X size={12} />
-                  </button>
-                </div>
-              </div>
-            )}
-
-            <div className="relative flex min-h-0 flex-1 flex-col">
-              {activeAppId && (
-                <WorkbenchSandboxFrame
-                  appId={activeAppId}
-                  bundle={activeBundle}
-                  resolvedTheme={resolvedTheme}
-                  selectMode={selectMode}
-                  canvasSelection={canvasSelection}
-                  aiActivity={showGeneratingCanvas ? null : aiActivity}
-                  onElementSelected={handleElementSelected}
-                  onSelectModeChange={setSelectMode}
-                  onSelectionCleared={() => setCanvasSelection(null)}
-                  onBundleMounted={({ appId: mountedId, source }) => {
-                    if (source === 'staging' && mountedId === effectiveAppId) {
-                      setLivePreviewMountedAppId(mountedId);
+            {showBuildRightPanel && (
+              <>
+                <div
+                  role="separator"
+                  aria-orientation="vertical"
+                  aria-label="调整构建助手面板宽度"
+                  aria-valuemin={BUILDER_PANEL_MIN_WIDTH}
+                  aria-valuemax={maxBuilderPanelWidth}
+                  aria-valuenow={effectiveBuilderPanelWidth}
+                  tabIndex={0}
+                  onPointerDown={startBuilderPanelResize}
+                  onDoubleClick={() => setBuilderPanelWidth(BUILDER_PANEL_DEFAULT_WIDTH)}
+                  onKeyDown={(event) => {
+                    if (event.key === 'ArrowLeft') {
+                      event.preventDefault();
+                      setBuilderPanelWidth((prev) => clampBuilderPanelWidth(prev + 16, splitContainerRef.current?.clientWidth));
+                    } else if (event.key === 'ArrowRight') {
+                      event.preventDefault();
+                      setBuilderPanelWidth((prev) => clampBuilderPanelWidth(prev - 16, splitContainerRef.current?.clientWidth));
+                    } else if (event.key === 'Home') {
+                      event.preventDefault();
+                      setBuilderPanelWidth(BUILDER_PANEL_DEFAULT_WIDTH);
                     }
                   }}
-                  onRuntimeError={(err) => setRuntimeError({ ...err, timestamp: new Date().toISOString() })}
-                  onRequestAutoFix={handleRequestAutoFix}
-                  onRequestRollback={(targetAppId) => void openHistoryDrawer(targetAppId)}
-                />
-              )}
-
-              <AnimatePresence>
-                {showGeneratingCanvas && initialBuild && (
-                  <div className="absolute inset-0 z-20 flex flex-col">
-                    <WorkbenchGeneratingCanvas aiActivity={aiActivity} />
-                  </div>
-                )}
-              </AnimatePresence>
-            </div>
+                  title="拖动调整面板宽度（双击恢复默认）"
+                  className="group flex w-3 shrink-0 cursor-col-resize select-none items-center justify-center focus:outline-none"
+                >
+                  <span
+                    className={`h-10 w-1 rounded-full transition-colors ${
+                      resizingBuilderPanel
+                        ? 'bg-[#007aff] dark:bg-[#0a84ff]'
+                        : 'bg-border/75 group-hover:bg-foreground/35 group-focus-visible:bg-[#007aff]'
+                    }`}
+                  />
+                </div>
+                <div
+                  className="flex h-full min-h-0 shrink-0 flex-col"
+                  style={{ width: `${effectiveBuilderPanelWidth}px` }}
+                >
+                  <WorkbenchAssistantPanel
+                    appId={effectiveAppId}
+                    appName={activeApp?.name}
+                    profile="workbench-build"
+                    resolvedTheme={resolvedTheme}
+                    open={builderPanelOpen}
+                    onOpenChange={setBuilderPanelOpen}
+                    canvasSelection={canvasSelection}
+                    onClearSelection={() => setCanvasSelection(null)}
+                    onSubmitWithSelection={handleSubmitWithSelection}
+                    onAgentActivity={handleAgentActivity}
+                    aiActivity={aiActivity}
+                    pendingPrompt={pendingPrompt}
+                    onPendingPromptConsumed={() => setPendingPrompt(null)}
+                    onRunFinished={handleAssistantRunFinished}
+                    voiceShortcutLabel={voiceShortcutLabel}
+                    voiceTriggerSeq={voiceTriggerSeq}
+                    scaffolding={scaffolding}
+                  />
+                </div>
+              </>
+            )}
+          </div>
+        ) : (
+          <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-border bg-card">
+            {sharedBanners}
+            {sandboxViewportContent}
 
             <WorkbenchAssistantPanel
               appId={effectiveAppId}
               appName={activeApp?.name}
-              profile={assistantProfile}
-              open={builderOpen}
-              onOpenChange={setBuilderOpen}
-              selectMode={selectMode}
-              onToggleSelectMode={
-                assistantProfile === 'workbench-build' && !showGeneratingCanvas
-                  ? () => setSelectMode((prev) => !prev)
-                  : undefined
-              }
+              profile="workbench-copilot"
+              resolvedTheme={resolvedTheme}
+              open={copilotOpen}
+              onOpenChange={setCopilotOpen}
               canvasSelection={canvasSelection}
               onClearSelection={() => setCanvasSelection(null)}
               onSubmitWithSelection={handleSubmitWithSelection}
@@ -831,6 +1112,8 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
               pendingPrompt={pendingPrompt}
               onPendingPromptConsumed={() => setPendingPrompt(null)}
               onRunFinished={handleAssistantRunFinished}
+              voiceShortcutLabel={voiceShortcutLabel}
+              voiceTriggerSeq={voiceTriggerSeq}
               scaffolding={scaffolding}
             />
           </div>
@@ -852,6 +1135,72 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
           await refreshSyncStatus();
         }}
       />
+
+      {/* Rename Workbench App Modal */}
+      {renameDraft && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="重命名工作台名称"
+          onClick={() => {
+            if (!renaming) setRenameDraft(null);
+          }}
+        >
+          <form
+            className="w-full max-w-sm rounded-2xl border border-border bg-card p-5 shadow-xl"
+            onClick={(event) => event.stopPropagation()}
+            onSubmit={(event) => {
+              event.preventDefault();
+              void handleConfirmRename();
+            }}
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="m-0 text-sm font-semibold text-foreground">重命名工作台名称</h3>
+              <button
+                type="button"
+                disabled={renaming}
+                onClick={() => setRenameDraft(null)}
+                aria-label="关闭"
+                className="rounded-md p-1 text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"
+              >
+                <X size={15} />
+              </button>
+            </div>
+            <div className="mt-3">
+              <Input
+                type="text"
+                autoFocus
+                maxLength={80}
+                disabled={renaming}
+                value={renameDraft.name}
+                onChange={(event) =>
+                  setRenameDraft((prev) => (prev ? { ...prev, name: event.target.value } : null))
+                }
+                placeholder="输入工作台名称"
+              />
+            </div>
+            <div className="mt-4 flex justify-end gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={renaming}
+                onClick={() => setRenameDraft(null)}
+              >
+                取消
+              </Button>
+              <Button
+                type="submit"
+                size="sm"
+                disabled={renaming || !renameDraft.name.trim()}
+              >
+                {renaming ? '保存中...' : '保存'}
+              </Button>
+            </div>
+          </form>
+        </div>
+      )}
 
       {/* Zero-Trust .seedapp Import Review Modal */}
       {importDraft && (

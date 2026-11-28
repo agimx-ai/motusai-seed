@@ -8,6 +8,7 @@ import {
   FolderPlus,
   LayoutGrid,
   Loader2,
+  Pin,
   Search,
   SlidersHorizontal,
   X,
@@ -104,9 +105,15 @@ export function SidebarNavigation({
         )
       : [...workbenchState.apps];
     if (sortMode === 'name') {
-      list.sort((a, b) => a.name.localeCompare(b.name, i18n.language));
+      list.sort((a, b) => {
+        if (Boolean(a.pinned) !== Boolean(b.pinned)) return a.pinned ? -1 : 1;
+        return a.name.localeCompare(b.name, i18n.language);
+      });
     } else {
-      list.sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''));
+      list.sort((a, b) => {
+        if (Boolean(a.pinned) !== Boolean(b.pinned)) return a.pinned ? -1 : 1;
+        return (b.updatedAt || '').localeCompare(a.updatedAt || '');
+      });
     }
     return list;
   }, [i18n.language, searchQuery, sortMode, workbenchState.apps]);
@@ -371,6 +378,14 @@ export function SidebarNavigation({
                     <LayoutGrid size={15} strokeWidth={1.8} aria-hidden="true" className="shrink-0 opacity-80" />
                   )}
                   <SidebarNavigationLabel title={app.name} />
+                  {app.pinned && (
+                    <Pin
+                      size={12}
+                      strokeWidth={1.8}
+                      aria-label="已置顶"
+                      className="shrink-0 text-muted-foreground/70"
+                    />
+                  )}
                 </button>
               </li>
             );

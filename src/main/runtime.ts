@@ -118,6 +118,11 @@ import type { PluginDevelopmentStatus } from '@motus-ai/seed-sdk';
 import { PluginDataCleaner } from './plugin-data-cleaner';
 import { pluginErrorBilling, pluginErrorParams } from '../shared/plugin-error';
 import { hostAudioOperation, type DiagnosticTraceContext } from '../shared/diagnostic-trace';
+import {
+  HOSTED_TRANSCRIPTION_PLUGIN_ID,
+  WORKBENCH_VOICE_OWNER_ID,
+  transcribeWorkbenchVoicePcm,
+} from './workbench-voice';
 
 const entitlementResponseSchema = z
   .object({
@@ -249,6 +254,8 @@ export class SeedRuntime {
   private readonly billedRelayStreams = new Map<string, string>();
   private readonly capabilityCalls = new Map<string, AbortController>();
   private readonly sandboxCalls = new Map<string, AbortController>();
+  private activeWorkbenchVoiceSessionId: string | null = null;
+  private activeWorkbenchVoiceAbort: AbortController | null = null;
   private readonly workbenchCopilotState = new Map<
     string,
     {
@@ -865,6 +872,11 @@ export class SeedRuntime {
       undefined,
       join(app.getPath('userData'), 'recordings'),
     );
+    this.audioService.setLevelListener(({ sessionId, packageId, level }) => {
+      if (packageId === WORKBENCH_VOICE_OWNER_ID) {
+        this.emit({ type: 'workbench.voice_level', sessionId, level });
+      }
+    });
     this.sandboxHost = new SeedPluginSandboxSupervisor(
       (packageId, service, argumentsValue, assertActive) =>
         this.invokePluginBroker(packageId, service, argumentsValue, assertActive),
@@ -4616,8 +4628,110 @@ export class SeedRuntime {
     );
   }
 
+  async workbenchVoiceStart(): Promise<{ sessionId: string }> {
+    if (!this.user) {
+      throw new Error('请先登录 MotusAI 账号以使用语音输入。');
+    }
+    const status = (await this.audioService.invoke(
+      { operation: 'capture.start', source: 'microphone' },
+      WORKBENCH_VOICE_OWNER_ID,
+    )) as { session_id?: string };
+    const sessionId = typeof status.session_id === 'string' ? status.session_id : '';
+    if (!sessionId) {
+      throw new Error('未能初始化语音采集会话。');
+    }
+    this.activeWorkbenchVoiceSessionId = sessionId;
+    return { sessionId };
+  }
+
+  async workbenchVoiceStop(sessionId: string): Promise<{ text: string; durationMs: number }> {
+    if (!this.user) {
+      await this.workbenchVoiceCancel(sessionId).catch(() => undefined);
+      throw new Error('请先登录 MotusAI 账号以使用语音输入。');
+    }
+    let stopped: { audio_session_id?: string; duration_ms?: number };
+    try {
+      stopped = (await this.audioService.invoke(
+        { operation: 'capture.stop' },
+        WORKBENCH_VOICE_OWNER_ID,
+      )) as { audio_session_id?: string; duration_ms?: number };
+    } catch (error) {
+      this.activeWorkbenchVoiceSessionId = null;
+      await this.audioService
+        .invoke({ operation: 'capture.discard', session_id: sessionId }, WORKBENCH_VOICE_OWNER_ID)
+        .catch(() => undefined);
+      throw error;
+    }
+
+    this.activeWorkbenchVoiceSessionId = null;
+    const durationMs = Number(stopped.duration_ms || 0);
+    if (!stopped.audio_session_id) {
+      await this.audioService
+        .invoke({ operation: 'capture.discard', session_id: sessionId }, WORKBENCH_VOICE_OWNER_ID)
+        .catch(() => undefined);
+      return { text: '', durationMs };
+    }
+
+    const audio = this.audioService.consume(stopped.audio_session_id, WORKBENCH_VOICE_OWNER_ID);
+    await this.audioService
+      .invoke({ operation: 'capture.discard', session_id: sessionId }, WORKBENCH_VOICE_OWNER_ID)
+      .catch(() => undefined);
+
+    let pluginVersion =
+      this.installedPlugins.find((plugin) => plugin.id === HOSTED_TRANSCRIPTION_PLUGIN_ID)?.version ||
+      this.remotePluginCatalog.find((plugin) => plugin.id === HOSTED_TRANSCRIPTION_PLUGIN_ID)?.latestVersion ||
+      '';
+    if (!pluginVersion) {
+      await this.refreshPluginCatalog({ refreshEntitlements: false }).catch(() => undefined);
+      pluginVersion =
+        this.installedPlugins.find((plugin) => plugin.id === HOSTED_TRANSCRIPTION_PLUGIN_ID)?.version ||
+        this.remotePluginCatalog.find((plugin) => plugin.id === HOSTED_TRANSCRIPTION_PLUGIN_ID)?.latestVersion ||
+        '';
+    }
+    if (!pluginVersion) {
+      throw new Error('语音转写服务暂不可用，请确认网络连接并登录后重试。');
+    }
+
+    const controller = new AbortController();
+    this.activeWorkbenchVoiceAbort?.abort();
+    this.activeWorkbenchVoiceAbort = controller;
+    try {
+      const text = await transcribeWorkbenchVoicePcm({
+        pcm: audio.pcm,
+        sampleRate: audio.sampleRate,
+        channels: audio.channels,
+        locale: resolveSeedLocale(this.store.languagePreference()),
+        pluginVersion,
+        creditBilling: this.creditBilling,
+        signal: controller.signal,
+        onCharge: (pluginId, amount) => this.recordRelayCharge(pluginId, amount),
+      });
+      return { text, durationMs: audio.durationMs || durationMs };
+    } finally {
+      if (this.activeWorkbenchVoiceAbort === controller) {
+        this.activeWorkbenchVoiceAbort = null;
+      }
+    }
+  }
+
+  async workbenchVoiceCancel(sessionId?: string): Promise<{ ok: true }> {
+    this.activeWorkbenchVoiceAbort?.abort();
+    this.activeWorkbenchVoiceAbort = null;
+    if (this.activeWorkbenchVoiceSessionId && (!sessionId || this.activeWorkbenchVoiceSessionId === sessionId)) {
+      const targetSessionId = this.activeWorkbenchVoiceSessionId;
+      this.activeWorkbenchVoiceSessionId = null;
+      await this.audioService.invoke({ operation: 'capture.cancel' }, WORKBENCH_VOICE_OWNER_ID).catch(() => undefined);
+      await this.audioService
+        .invoke({ operation: 'capture.discard', session_id: targetSessionId }, WORKBENCH_VOICE_OWNER_ID)
+        .catch(() => undefined);
+    }
+    return { ok: true };
+  }
+
   async stop() {
     this.stopping = true;
+    this.activeWorkbenchVoiceAbort?.abort();
+    this.activeWorkbenchVoiceAbort = null;
     this.cloudResources.reset();
     for (const requests of this.pluginViewPreparations.values())
       for (const controller of requests.values()) controller.abort();

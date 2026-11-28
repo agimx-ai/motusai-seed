@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { toast } from '@motus-ai/seed-sdk';
 import type { WorkbenchBridgeRequest } from '@motus-ai/workbench-sdk/contracts';
 import type { WorkbenchPublishedBundle } from '../../../shared/workbench';
+import { useKeyboardShortcuts } from '../../hooks/use-keyboard-shortcuts';
 import type { WorkbenchCanvasAiActivity, WorkbenchCanvasSelection } from './workbench-canvas-context';
 
 const SANDBOX_ORIGIN = 'seed-workbench://sandbox';
@@ -72,6 +73,7 @@ export function WorkbenchSandboxFrame({
   onRequestAutoFix,
   onRequestRollback,
 }: WorkbenchSandboxFrameProps) {
+  const { bindings: shortcutBindings } = useKeyboardShortcuts();
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const [sandboxReady, setSandboxReady] = useState(false);
   const lastLoadedBundleKeyRef = useRef<string>('');
@@ -189,6 +191,11 @@ export function WorkbenchSandboxFrame({
 
       if (channel === 'seed-workbench:selection-cleared') {
         callbacksRef.current.onSelectionCleared?.();
+        return;
+      }
+
+      if (channel === 'seed-workbench:shortcut') {
+        window.dispatchEvent(new CustomEvent('seed:workbench-shortcut-keydown', { detail: data }));
         return;
       }
 
@@ -429,6 +436,16 @@ export function WorkbenchSandboxFrame({
       activity: aiActivity ?? { active: false, phase: 'idle', label: '' },
     });
   }, [sandboxReady, aiActivity]);
+
+  useEffect(() => {
+    if (!sandboxReady) return;
+    const shortcuts = Object.values(shortcutBindings).filter((item): item is string => typeof item === 'string');
+    postToSandbox({
+      channel: 'seed-workbench:shortcuts',
+      platform: window.motusWindow?.platform,
+      shortcuts,
+    });
+  }, [sandboxReady, shortcutBindings]);
 
   return (
     <iframe

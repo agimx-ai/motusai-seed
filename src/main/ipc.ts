@@ -370,6 +370,13 @@ export function registerIpc(runtime: SeedRuntime) {
       .parse(input);
     return runtime.workbenchInvokeCapability(parsed);
   });
+  handle(ipcChannels.workbenchVoiceStart, () => runtime.workbenchVoiceStart());
+  handle(ipcChannels.workbenchVoiceStop, (_event, sessionId) =>
+    runtime.workbenchVoiceStop(z.string().min(1).max(128).parse(sessionId)),
+  );
+  handle(ipcChannels.workbenchVoiceCancel, (_event, sessionId) =>
+    runtime.workbenchVoiceCancel(z.string().min(1).max(128).optional().parse(sessionId)),
+  );
   handle(ipcChannels.listOrphanedPluginData, () => runtime.listOrphanedPluginData());
   handle(ipcChannels.resetOrphanedPluginData, (_event, ids) =>
     runtime.resetOrphanedPluginData(z.array(pluginIdSchema).max(500).parse(ids)),

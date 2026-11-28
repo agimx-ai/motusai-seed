@@ -434,6 +434,43 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
       await commitWorkbenchApp({ rootDir, appId, message: `chore(${appId}): remove workbench app` });
       return await buildSnapshot();
     }
+    case 'app.update': {
+      const appId = assertAppId(operation.appId);
+      const manifest = await readWorkbenchManifest(rootDir);
+      const entry = manifest.apps.find((item) => item.id === appId);
+      if (!entry) {
+        throw Object.assign(new Error(`Workbench app not found: ${appId}`), { code: 'workbench_app_not_found' });
+      }
+      let renamed = false;
+      if (operation.name !== undefined) {
+        const trimmedName = operation.name.trim();
+        if (trimmedName.length < 1 || trimmedName.length > 80) {
+          throw new Error('Workbench app name must be between 1 and 80 characters.');
+        }
+        if (entry.name !== trimmedName) {
+          entry.name = trimmedName;
+          renamed = true;
+        }
+        for (const baseDir of [join(rootDir, 'apps', appId), join(rootDir, '.staging', appId)]) {
+          const metaPath = join(baseDir, 'meta.json');
+          if (!fs.existsSync(metaPath)) continue;
+          const metaRaw = await readFile(metaPath, 'utf8');
+          const meta = JSON.parse(metaRaw) as Record<string, unknown>;
+          if (meta.name !== trimmedName) {
+            meta.name = trimmedName;
+            await writeFile(metaPath, `${JSON.stringify(meta, null, 2)}\n`, 'utf8');
+          }
+        }
+      }
+      if (operation.pinned !== undefined) {
+        entry.pinned = Boolean(operation.pinned);
+      }
+      await writeWorkbenchManifest(rootDir, manifest);
+      if (renamed) {
+        await commitWorkbenchApp({ rootDir, appId, message: `chore(${appId}): rename workbench app` });
+      }
+      return await buildSnapshot();
+    }
     case 'app.select': {
       const appId = assertAppId(operation.appId);
       const manifest = await readWorkbenchManifest(rootDir);

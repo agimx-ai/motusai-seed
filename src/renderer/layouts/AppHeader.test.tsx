@@ -5,8 +5,12 @@ import { SeedI18nProvider } from '../i18n';
 import { AppHeader } from './AppHeader';
 import type { PluginHeaderNavigation } from '../features/plugins/plugin-navigation';
 import type { SeedInstalledPlugin } from '../../shared/contracts';
+import { workbenchSidebar } from '../features/workbench/workbench-sidebar-store';
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  workbenchSidebar.resetForTest();
+});
 
 async function fixture(navigation?: PluginHeaderNavigation, locale = 'zh-CN', platform = 'darwin') {
   window.motusWindow = { platform } as any;
@@ -89,5 +93,206 @@ describe('product header breadcrumbs', () => {
     await fixture({ pluginId: 'com.example.other', busy: false, navigate: vi.fn(), path: [{ id: 'stale', label: 'Stale' }] });
     expect(screen.queryByText('Stale')).toBeNull();
     expect(screen.getByText('个人助理').getAttribute('aria-current')).toBe('page');
+  });
+});
+
+describe('workbench header actions', () => {
+  it('places publish button before edit/exit-edit for unpublished apps', async () => {
+    window.motusWindow = { platform: 'darwin' } as any;
+    window.motusSeed = { snapshot: async () => ({ locale: 'zh-CN', languagePreference: 'zh-CN' }), subscribe: () => () => {} } as any;
+    workbenchSidebar.resetForTest({
+      loaded: true,
+      activeAppId: 'app-1',
+      editMode: false,
+      apps: [
+        {
+          id: 'app-1',
+          name: '渠道填报工作台',
+          description: '',
+          icon: 'layout-grid',
+          pinned: false,
+          order: 0,
+          updatedAt: '2026-11-28T00:00:00Z',
+        },
+      ],
+    });
+
+    render(
+      <SeedI18nProvider>
+        <AppHeader
+          sidebarCollapsed={false}
+          view="workbench"
+          refreshing={false}
+          onBackToPlugins={vi.fn()}
+          onRefreshPlugins={vi.fn()}
+          onEditProfile={vi.fn()}
+          onAddCredits={vi.fn()}
+        />
+      </SeedI18nProvider>,
+    );
+
+    const publishBtn = await screen.findByRole('button', { name: '发布' });
+    const editBtn = screen.getByRole('button', { name: '编辑' });
+    expect(publishBtn.compareDocumentPosition(editBtn) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    fireEvent.click(editBtn);
+    const exitEditBtn = await screen.findByRole('button', { name: '退出编辑' });
+    expect(publishBtn.compareDocumentPosition(exitEditBtn) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it('renders published status before exit-edit and dispatches cloud action with anchor', async () => {
+    window.motusWindow = { platform: 'darwin' } as any;
+    window.motusSeed = { snapshot: async () => ({ locale: 'zh-CN', languagePreference: 'zh-CN' }), subscribe: () => () => {} } as any;
+    workbenchSidebar.resetForTest({
+      loaded: true,
+      activeAppId: 'app-1',
+      editMode: true,
+      apps: [
+        {
+          id: 'app-1',
+          name: '渠道填报工作台',
+          description: '',
+          icon: 'layout-grid',
+          pinned: false,
+          order: 0,
+          updatedAt: '2026-11-28T00:00:00Z',
+          cloud: {
+            workbenchId: 'wb-1',
+            dataSpaceId: 'ds-1',
+            role: 'owner',
+            permission: 'owner',
+            dataAccess: 'read_write',
+            headSeq: 3,
+            isFork: false,
+          },
+        },
+      ],
+    });
+
+    const onAction = vi.fn();
+    const dispose = workbenchSidebar.onAction(onAction);
+
+    render(
+      <SeedI18nProvider>
+        <AppHeader
+          sidebarCollapsed={false}
+          view="workbench"
+          refreshing={false}
+          onBackToPlugins={vi.fn()}
+          onRefreshPlugins={vi.fn()}
+          onEditProfile={vi.fn()}
+          onAddCredits={vi.fn()}
+        />
+      </SeedI18nProvider>,
+    );
+
+    const publishedBtn = await screen.findByRole('button', { name: '已发布' });
+    const exitEditBtn = screen.getByRole('button', { name: '退出编辑' });
+    expect(publishedBtn.compareDocumentPosition(exitEditBtn) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    fireEvent.click(publishedBtn);
+    expect(onAction).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: 'cloud',
+        anchor: expect.objectContaining({
+          top: expect.any(Number),
+          left: expect.any(Number),
+        }),
+      }),
+    );
+    dispose();
+  });
+
+  it('replaces direct delete button in edit mode with a more menu containing rename, pin, and delete', async () => {
+    window.motusWindow = { platform: 'darwin' } as any;
+    window.motusSeed = { snapshot: async () => ({ locale: 'zh-CN', languagePreference: 'zh-CN' }), subscribe: () => () => {} } as any;
+    workbenchSidebar.resetForTest({
+      loaded: true,
+      activeAppId: 'app-1',
+      editMode: true,
+      apps: [
+        {
+          id: 'app-1',
+          name: '渠道填报工作台',
+          description: '',
+          icon: 'layout-grid',
+          pinned: false,
+          order: 0,
+          updatedAt: '2026-11-28T00:00:00Z',
+        },
+      ],
+    });
+
+    const onAction = vi.fn();
+    const dispose = workbenchSidebar.onAction(onAction);
+
+    const { rerender } = render(
+      <SeedI18nProvider>
+        <AppHeader
+          sidebarCollapsed={false}
+          view="workbench"
+          refreshing={false}
+          onBackToPlugins={vi.fn()}
+          onRefreshPlugins={vi.fn()}
+          onEditProfile={vi.fn()}
+          onAddCredits={vi.fn()}
+        />
+      </SeedI18nProvider>,
+    );
+
+    const moreBtn = await screen.findByRole('button', { name: '更多操作' });
+    expect(screen.queryByRole('button', { name: '删除工作台微应用' })).toBeNull();
+
+    fireEvent.click(moreBtn);
+    const renameItem = await screen.findByRole('menuitem', { name: '重命名工作台名称' });
+    const pinItem = screen.getByRole('menuitem', { name: '置顶' });
+    const deleteItem = screen.getByRole('menuitem', { name: '删除' });
+    expect(renameItem).toBeTruthy();
+    expect(pinItem).toBeTruthy();
+    expect(deleteItem).toBeTruthy();
+
+    fireEvent.click(renameItem);
+    expect(onAction).toHaveBeenLastCalledWith({ type: 'rename' });
+
+    fireEvent.click(moreBtn);
+    fireEvent.click(await screen.findByRole('menuitem', { name: '置顶' }));
+    expect(onAction).toHaveBeenLastCalledWith({ type: 'toggle-pin' });
+
+    workbenchSidebar.resetForTest({
+      loaded: true,
+      activeAppId: 'app-1',
+      editMode: true,
+      apps: [
+        {
+          id: 'app-1',
+          name: '渠道填报工作台',
+          description: '',
+          icon: 'layout-grid',
+          pinned: true,
+          order: 0,
+          updatedAt: '2026-11-28T00:00:00Z',
+        },
+      ],
+    });
+    rerender(
+      <SeedI18nProvider>
+        <AppHeader
+          sidebarCollapsed={false}
+          view="workbench"
+          refreshing={false}
+          onBackToPlugins={vi.fn()}
+          onRefreshPlugins={vi.fn()}
+          onEditProfile={vi.fn()}
+          onAddCredits={vi.fn()}
+        />
+      </SeedI18nProvider>,
+    );
+
+    fireEvent.click(await screen.findByRole('button', { name: '更多操作' }));
+    expect(await screen.findByRole('menuitem', { name: '取消置顶' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('menuitem', { name: '删除' }));
+    expect(onAction).toHaveBeenLastCalledWith({ type: 'delete' });
+
+    dispose();
   });
 });

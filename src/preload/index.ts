@@ -79,6 +79,9 @@ const ipcChannels = {
   workbenchCopilotActionResult: 'seed:workbench:copilot-action-result',
   workbenchRunAI: 'seed:workbench:run-ai',
   workbenchInvokeCapability: 'seed:workbench:invoke-capability',
+  workbenchVoiceStart: 'seed:workbench:voice-start',
+  workbenchVoiceStop: 'seed:workbench:voice-stop',
+  workbenchVoiceCancel: 'seed:workbench:voice-cancel',
   windowMinimize: 'seed:window:minimize',
   windowToggleMaximize: 'seed:window:toggle-maximize',
   windowCopyText: 'seed:window:copy-text',
@@ -170,6 +173,9 @@ const api: SeedApi = {
   workbenchCopilotActionResult: (input) => ipcRenderer.invoke(ipcChannels.workbenchCopilotActionResult, input),
   workbenchRunAI: (input) => ipcRenderer.invoke(ipcChannels.workbenchRunAI, input),
   workbenchInvokeCapability: (input) => ipcRenderer.invoke(ipcChannels.workbenchInvokeCapability, input),
+  workbenchVoiceStart: () => ipcRenderer.invoke(ipcChannels.workbenchVoiceStart),
+  workbenchVoiceStop: (sessionId) => ipcRenderer.invoke(ipcChannels.workbenchVoiceStop, sessionId),
+  workbenchVoiceCancel: (sessionId) => ipcRenderer.invoke(ipcChannels.workbenchVoiceCancel, sessionId),
   subscribe(listener: (event: SeedEvent) => void) {
     const handler = (_event: Electron.IpcRendererEvent, payload: SeedEvent) => listener(payload);
     ipcRenderer.on(ipcChannels.event, handler);

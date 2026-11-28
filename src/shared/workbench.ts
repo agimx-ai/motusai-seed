@@ -71,6 +71,7 @@ export type WorkbenchRuntimeOperation =
       capabilities?: string[];
     }
   | { type: 'app.delete'; appId: string }
+  | { type: 'app.update'; appId: string; name?: string; pinned?: boolean }
   | { type: 'app.select'; appId: string }
   | { type: 'app.inspect'; appId?: string; includeCatalog?: boolean; includeUiCatalog?: boolean }
   | { type: 'staging.write'; appId: string; files: Record<string, string> }
