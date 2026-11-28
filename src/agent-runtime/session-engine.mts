@@ -625,15 +625,26 @@ export class BuiltinAgentSessionEngine {
     let workbenchContextBlock = '';
     if (input.profile === 'workbench-build' && this.invokeWorkbench) {
       customTools = buildWorkbenchBuildTools(this.invokeWorkbench, { supportsImageInput });
+      const targetAppId =
+        record.context_id.startsWith('workbench:') && record.context_id !== 'workbench:global'
+          ? record.context_id.slice('workbench:'.length).trim()
+          : '';
       try {
         const inspection = (await this.invokeWorkbench({
           type: 'app.inspect',
+          ...(targetAppId ? { appId: targetAppId } : {}),
           includeCatalog: true,
           includeUiCatalog: true,
         })) as Parameters<typeof formatWorkbenchLiveContext>[0];
-        workbenchContextBlock = formatWorkbenchLiveContext(inspection);
+        const formatted = formatWorkbenchLiveContext(inspection);
+        workbenchContextBlock = targetAppId
+          ? `Active Target App ID (build directly into this appId with workbench_write_staging; DO NOT call workbench_create_app): ${targetAppId}\n\n${formatted}`
+          : formatted;
       } catch {
         // Proceed with tools even if workbench has not been initialized yet.
+        if (targetAppId) {
+          workbenchContextBlock = `Active Target App ID (build directly into this appId with workbench_write_staging; DO NOT call workbench_create_app): ${targetAppId}`;
+        }
       }
     } else if (effectiveToolPolicy !== 'none' && this.invokeDynamicTool) {
       const descriptors = await this.listDynamicTools();

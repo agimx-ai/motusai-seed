@@ -19,6 +19,40 @@ const ALLOWED_RUNTIME_FILES = new Set([
 const SANDBOX_CSP =
   "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'none'; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'";
 
+/**
+ * Normalize section mount-state text by collapsing whitespace and masking volatile
+ * numbers/dates/amounts so unchanged sections with async data updates do not re-trigger drawing.
+ */
+export function normalizeSectionSignatureText(raw: string): string {
+  return String(raw || '')
+    .trim()
+    .replace(/\s+/g, ' ')
+    .replace(/\d[\d,.:/%-]*/g, '#')
+    .slice(0, 220);
+}
+
+/**
+ * Compare current synchronous mount-state section signatures against the previous mount
+ * signatures and return only newly added or structurally changed section keys.
+ */
+export function diffSectionFingerprints(
+  prevMap: ReadonlyMap<string, string>,
+  nextEntries: ReadonlyArray<{ key: string; signature: string }>,
+): string[] {
+  const changed: string[] = [];
+  for (const entry of nextEntries) {
+    const prevSig = prevMap.get(entry.key);
+    if (prevSig === undefined || prevSig !== entry.signature) {
+      changed.push(entry.key);
+    }
+  }
+  return changed;
+}
+
+export function getWorkbenchSandboxIndexHtml(): string {
+  return SANDBOX_INDEX_HTML;
+}
+
 const SANDBOX_INDEX_HTML = `<!doctype html>
 <html lang="zh-CN">
 <head>
@@ -364,6 +398,7 @@ const SANDBOX_INDEX_HTML = `<!doctype html>
     const rootEl = document.getElementById('root');
     const root = createRoot(rootEl);
     let activeAppId = '';
+    let activeBundleHash = '';
     let activeBundleSource = 'published';
 
     // =========================================================================
@@ -909,29 +944,58 @@ const SANDBOX_INDEX_HTML = `<!doctype html>
       return Array.from(rootEl.children);
     }
 
-    function snapshotSections() {
-      const map = new Map();
-      if (!rootEl) return map;
-      const nodes = collectTrackableBlocks();
-      nodes.forEach((el, idx) => {
-        const key = el.getAttribute('data-section') || \`idx-\${idx}\`;
-        map.set(key, (el.innerText || '').trim().replace(/\\s+/g, ' ').slice(0, 180));
-      });
-      return map;
+    function normalizeSectionSignatureText(raw) {
+      return String(raw || '')
+        .trim()
+        .replace(/\\s+/g, ' ')
+        .replace(/\\d[\\d,.:/%-]*/g, '#')
+        .slice(0, 220);
     }
 
-    function detectChangedSections(prevMap) {
-      const changed = [];
-      if (!rootEl) return changed;
+    function computeSectionMountSignature(el) {
+      if (!el) return '';
+      const rawText = (el.innerText || el.textContent || '').trim();
+      if (rawText.includes('正在构建')) {
+        return 'stub:' + normalizeSectionSignatureText(rawText).slice(0, 120);
+      }
+      const explicitTitle = (el.getAttribute('data-section-title') || '').trim();
+      const headings = Array.from(el.querySelectorAll('h1, h2, h3, [data-slot="card-title"], legend, caption'))
+        .slice(0, 6)
+        .map((node) => normalizeSectionSignatureText(node.innerText || node.textContent || ''))
+        .filter(Boolean)
+        .join('|');
+      const controlCounts =
+        'b' + el.querySelectorAll('button').length +
+        ':i' + el.querySelectorAll('input,select,textarea').length +
+        ':t' + el.querySelectorAll('table').length +
+        ':s' + el.querySelectorAll('svg').length;
+      const directShape = Array.from(el.children || [])
+        .slice(0, 8)
+        .map((c) => c.tagName + ':' + (c.children ? c.children.length : 0))
+        .join(',');
+      const normText = normalizeSectionSignatureText(rawText);
+      return ['real', explicitTitle, headings, controlCounts, directShape, normText].join('::');
+    }
+
+    function collectSectionMountEntries() {
+      const entries = [];
+      if (!rootEl) return entries;
       const nodes = collectTrackableBlocks();
       nodes.forEach((el, idx) => {
         const key = el.getAttribute('data-section') || \`idx-\${idx}\`;
-        const nextText = (el.innerText || '').trim().replace(/\\s+/g, ' ').slice(0, 180);
-        const prevText = prevMap.get(key);
-        if (prevText === undefined || prevText !== nextText) {
-          changed.push(el);
-        }
+        entries.push({ key, el, signature: computeSectionMountSignature(el) });
       });
+      return entries;
+    }
+
+    function detectChangedSectionEntries(prevMap, nextEntries) {
+      const changed = [];
+      for (const entry of nextEntries) {
+        const prevSig = prevMap.get(entry.key);
+        if (prevSig === undefined || prevSig !== entry.signature) {
+          changed.push(entry.el);
+        }
+      }
       return changed;
     }
 
@@ -1207,11 +1271,23 @@ const SANDBOX_INDEX_HTML = `<!doctype html>
 
     async function mountBundle(appId, bundleHash, cssText, source = 'published') {
       const normalizedSource = source === 'staging' ? 'staging' : 'published';
-      const switchedApp = activeAppId && activeAppId !== appId;
-      const prevSnapshots = switchedApp ? new Map() : snapshotSections();
+      const switchedApp = Boolean(activeAppId && activeAppId !== appId);
+      if (!switchedApp && activeAppId === appId && activeBundleHash === bundleHash) {
+        if (activeBundleSource === normalizedSource) {
+          return;
+        }
+        if (activeBundleSource === 'staging' && normalizedSource === 'published') {
+          activeBundleSource = 'published';
+          const styleEl = document.getElementById('workbench-app-css');
+          if (styleEl && typeof cssText === 'string') styleEl.textContent = cssText;
+          window.parent.postMessage({ channel: 'seed-workbench:mounted', appId, bundleHash, source: 'published' }, '*');
+          return;
+        }
+      }
       activeAppId = appId;
       activeBundleSource = normalizedSource;
       if (switchedApp) {
+        activeBundleHash = '';
         selectedState = null;
         hideBox(selectedBox);
         setSelectMode(false);
@@ -1241,15 +1317,17 @@ const SANDBOX_INDEX_HTML = `<!doctype html>
         } catch {
           root.render(renderTree);
         }
+        activeBundleHash = bundleHash;
         window.parent.postMessage({ channel: 'seed-workbench:mounted', appId, bundleHash, source: normalizedSource }, '*');
 
+        const nextEntries = collectSectionMountEntries();
         let startedRealDrawing = false;
         if (normalizedSource === 'staging') {
-          const prevTexts = Array.from(prevSnapshots.values());
+          const prevSigs = Array.from(sectionFingerprints.values());
           const isFirstStructuredMount =
-            prevSnapshots.size === 0 ||
-            prevTexts.every((t) => !t || t.includes('空白画布') || t.includes('开始描述') || t.includes('正在构建'));
-          const changed = detectChangedSections(prevSnapshots);
+            sectionFingerprints.size === 0 ||
+            prevSigs.every((sig) => !sig || sig.startsWith('stub:') || sig.includes('空白画布') || sig.includes('空白个人微应用骨架') || sig.includes('开始描述'));
+          const changed = detectChangedSectionEntries(sectionFingerprints, nextEntries);
           if (changed.length > 0) {
             const realChanged = changed.filter((el) => !(el.innerText || '').includes('正在构建'));
             const stubChanged = changed.filter((el) => (el.innerText || '').includes('正在构建'));
@@ -1272,6 +1350,10 @@ const SANDBOX_INDEX_HTML = `<!doctype html>
             }
           }
         }
+        sectionFingerprints.clear();
+        for (const entry of nextEntries) {
+          sectionFingerprints.set(entry.key, entry.signature);
+        }
 
         window.requestAnimationFrame(() => {
           refreshSelectedOverlay();
@@ -1285,6 +1367,7 @@ const SANDBOX_INDEX_HTML = `<!doctype html>
           }
         });
       } catch (error) {
+        activeBundleHash = '';
         window.parent.postMessage({
           channel: 'seed-workbench:runtime-error',
           appId,

@@ -324,38 +324,21 @@ export function MetricCard({
   );
 }
 
-type LegacyDialogProps = {
-  open: boolean;
-  title: ReactNode;
-  description?: ReactNode;
-  onClose: () => void;
-  footer?: ReactNode;
+export type DialogProps = Omit<ComponentProps<typeof PrimitiveDialog>, 'children'> & {
   children?: ReactNode;
   className?: string;
 };
 
-export function Dialog(props: ComponentProps<typeof PrimitiveDialog> | LegacyDialogProps) {
-  if ('title' in props || 'onClose' in props) {
-    const { open, title, description, onClose, footer, children, className } = props as LegacyDialogProps;
-    return (
-      <DialogRoot
-        open={open}
-        onOpenChange={(next) => {
-          if (!next) onClose();
-        }}
-      >
-        <DialogContent className={cn('max-w-lg', className)}>
-          <DialogHeader>
-            <DialogTitle>{title}</DialogTitle>
-            {description && <DialogDescription>{description}</DialogDescription>}
-          </DialogHeader>
-          <div className="space-y-3">{children}</div>
-          {footer && <DialogFooter>{footer}</DialogFooter>}
-        </DialogContent>
-      </DialogRoot>
-    );
-  }
-  return <PrimitiveDialog {...props} />;
+/**
+ * Unified dialog wrapper delegating to `@motus-ai/seed-sdk` `PrimitiveDialog`
+ * so legacy `className` callers keep full header/body/footer padding and borders.
+ */
+export function Dialog({ className, widthClass, children, ...rest }: DialogProps) {
+  return (
+    <PrimitiveDialog {...rest} widthClass={cn(widthClass ?? 'max-w-lg', className)}>
+      {children}
+    </PrimitiveDialog>
+  );
 }
 
 export function Drawer({

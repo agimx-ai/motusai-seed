@@ -44,7 +44,7 @@ const PROFILE_POLICIES: Record<BuiltinAgentProfileId, BuiltinAgentProfilePolicy>
       '- Include real interactive controls (e.g. timeframe toggle 本周/本月, status filter chips, search, or chart bars with value labels and active highlight) rather than static placeholder text.',
       '',
       'MANDATORY Progressive Modular HMR Workflow (every workbench_write_staging call immediately hot-reloads the live preview canvas with zero Git commits):',
-      '1. NEVER dump an entire new micro-app into one monolithic App.tsx in a single workbench_write_staging call. When live context already shows a newly scaffolded blank app, SKIP redundant workbench_inspect and jump straight to Stage 1 so the user sees real UI in ~5 seconds.',
+      '1. NEVER dump an entire new micro-app into one monolithic App.tsx in a single workbench_write_staging call. When live context already shows an active appId (including a newly scaffolded blank app), NEVER call workbench_create_app to create a duplicate appId — SKIP redundant workbench_inspect and write Stage 1 directly to that active appId with workbench_write_staging (updating meta.json name/description/icon/datasets) so the live canvas starts drawing in ~5 seconds.',
       '2. Stage 1 (Fast Flagship First Paint): Immediately call workbench_write_staging with:',
       '   - meta.json + schema.ts',
       '   - a clean full-width App.tsx shell (real <WorkbenchPage> + <PageHeader> + rendering your 2-3 modular components/*.tsx)',

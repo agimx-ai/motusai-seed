@@ -104,6 +104,7 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
   const [livePreviewMountedAppId, setLivePreviewMountedAppId] = useState<string | null>(null);
   const activeRunTargetRef = useRef<WorkbenchCanvasSelection | null>(null);
   const scaffoldingAppIdRef = useRef<string | null>(null);
+  const scaffoldBundleHashRef = useRef<{ appId: string; hash: string } | null>(null);
   const activitySeqRef = useRef(0);
 
   const activeAppId = snapshot?.manifest.activeAppId || snapshot?.manifest.apps[0]?.id || '';
@@ -124,24 +125,37 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
     }
   }, []);
 
-  const loadBundleForApp = useCallback(async (appId: string, source: 'published' | 'staging' = 'published') => {
-    if (!appId) {
-      setActiveBundle(null);
-      return;
-    }
-    try {
-      const bundle = await window.motusSeed.workbenchCall<WorkbenchPublishedBundle>({
-        type: 'app.bundle',
-        appId,
-        source,
-      });
-      setActiveBundle({ ...bundle, source });
-    } catch (error) {
-      if (source !== 'staging') {
-        toast.error(userFacingErrorMessage(error));
+  const loadBundleForApp = useCallback(
+    async (appId: string, source: 'published' | 'staging' = 'published'): Promise<WorkbenchPublishedBundle | null> => {
+      if (!appId) {
+        setActiveBundle(null);
+        return null;
       }
-    }
-  }, []);
+      try {
+        const bundle = await window.motusSeed.workbenchCall<WorkbenchPublishedBundle>({
+          type: 'app.bundle',
+          appId,
+          source,
+        });
+        const resolved = { ...bundle, source };
+        setActiveBundle((prev) =>
+          prev &&
+          prev.appId === resolved.appId &&
+          prev.bundleHash === resolved.bundleHash &&
+          prev.source === resolved.source
+            ? prev
+            : resolved,
+        );
+        return resolved;
+      } catch (error) {
+        if (source !== 'staging') {
+          toast.error(userFacingErrorMessage(error));
+        }
+        return null;
+      }
+    },
+    [],
+  );
 
   useEffect(() => {
     void refreshSnapshot();
@@ -166,8 +180,13 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
       if (event.type === 'workbench.bundle_published') {
         void refreshSnapshot();
         if (event.bundle.appId === activeAppId || event.bundle.appId === initialBuild?.appId) {
-          // Ignore the blank template scaffold publish triggered by app.create so full-canvas shimmer stays active until Stage 1 real UI mounts
-          if (scaffoldingAppIdRef.current !== event.bundle.appId) {
+          // Ignore the blank template scaffold publish triggered by app.create (even if its async event arrives after loadBundleForApp) so full-canvas shimmer stays active until Stage 1 real UI mounts
+          const isInitialScaffoldPublish =
+            scaffoldingAppIdRef.current === event.bundle.appId ||
+            (scaffoldBundleHashRef.current?.appId === event.bundle.appId &&
+              scaffoldBundleHashRef.current?.hash === event.bundle.bundleHash);
+          if (!isInitialScaffoldPublish) {
+            scaffoldBundleHashRef.current = null;
             setLivePreviewMountedAppId(null);
             setInitialBuild((prev) => (prev && prev.appId === event.bundle.appId ? null : prev));
           }
@@ -360,7 +379,10 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
         ...(mentionedDatasets.length > 0 ? { datasets: mentionedDatasets } : {}),
       });
       await refreshSnapshot();
-      await loadBundleForApp(appId);
+      const initialBundle = await loadBundleForApp(appId);
+      if (initialBundle?.bundleHash) {
+        scaffoldBundleHashRef.current = { appId, hash: initialBundle.bundleHash };
+      }
       scaffoldingAppIdRef.current = null;
       setPendingPrompt({
         id: `hero-${Date.now()}`,
@@ -372,6 +394,7 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
       });
     } catch (error) {
       scaffoldingAppIdRef.current = null;
+      scaffoldBundleHashRef.current = null;
       setInitialBuild(null);
       setAiActivity(null);
       setCreatingNew(true);

@@ -74,6 +74,7 @@ export function WorkbenchSandboxFrame({
 }: WorkbenchSandboxFrameProps) {
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const [sandboxReady, setSandboxReady] = useState(false);
+  const lastLoadedBundleKeyRef = useRef<string>('');
   const latestAppId = useRef(appId);
   latestAppId.current = appId;
   const callbacksRef = useRef({
@@ -315,7 +316,14 @@ export function WorkbenchSandboxFrame({
   }, [sandboxReady, resolvedTheme]);
 
   useEffect(() => {
-    if (!sandboxReady || !bundle || bundle.appId !== appId) return;
+    if (!sandboxReady) {
+      lastLoadedBundleKeyRef.current = '';
+      return;
+    }
+    if (!bundle || bundle.appId !== appId) return;
+    const bundleKey = `${bundle.appId}:${bundle.source ?? 'published'}:${bundle.bundleHash}`;
+    if (lastLoadedBundleKeyRef.current === bundleKey) return;
+    lastLoadedBundleKeyRef.current = bundleKey;
     postToSandbox({
       channel: 'seed-workbench:load',
       appId: bundle.appId,

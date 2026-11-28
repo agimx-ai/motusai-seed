@@ -31,7 +31,7 @@ export function buildWorkbenchBuildTools(
       name: 'workbench_create_app',
       label: 'Create Workbench App',
       description:
-        'Scaffold a new workbench micro-app from one of the 4 verified templates (data-dashboard, crud-table, split-workspace, blank). Always start new apps with this tool.',
+        'Scaffold a new workbench micro-app from one of the 4 verified templates (data-dashboard, crud-table, split-workspace, blank). ONLY call this when no active appId exists in context or the user explicitly asks to create an additional separate micro-app; when an active appId (even a newly scaffolded blank app) is already provided in context, NEVER call this tool — build directly into that active appId using workbench_write_staging (including updated meta.json).',
       parameters: Type.Object({
         id: Type.String({ description: 'Lowercase kebab-case app id, e.g. workshop-quality-daily.' }),
         name: Type.String({ description: 'Human-readable display name for the app.' }),

@@ -1,0 +1,73 @@
+import { describe, expect, it, vi } from 'vitest';
+
+vi.mock('electron', () => ({
+  app: {
+    isPackaged: false,
+    getAppPath: () => '',
+  },
+}));
+
+import {
+  diffSectionFingerprints,
+  getWorkbenchSandboxIndexHtml,
+  normalizeSectionSignatureText,
+} from './workbench-sandbox-host.js';
+
+describe('workbench-sandbox-host incremental mount diff', () => {
+  it('normalizes whitespace and masks volatile numbers, dates, and currency amounts', () => {
+    const a = normalizeSectionSignatureText('  本期概览   417 项 · ¥312,800 · 2026/11/28 15:30:00 · 77.4%  ');
+    const b = normalizeSectionSignatureText('本期概览 0 项 · ¥0 · 2026/01/01 00:00:00 · 0.0%');
+    expect(a).toBe(b);
+    expect(a).toBe('本期概览 # 项 · ¥# · # # · #');
+  });
+
+  it('redraws only newly completed sections across multi-stage HMR without re-drawing earlier sections', () => {
+    const stage1 = [
+      { key: 'overview', signature: 'real::核心概览::本期概览|总申报量::b0:i0:t0:s2::SECTION:2,DIV:4::# 项' },
+      { key: 'filters', signature: 'stub:正在构建「筛选工具栏」…' },
+      { key: 'details', signature: 'stub:正在构建「需求填报明细」…' },
+    ];
+    const map1 = new Map<string, string>();
+    expect(diffSectionFingerprints(map1, stage1)).toEqual(['overview', 'filters', 'details']);
+    for (const entry of stage1) map1.set(entry.key, entry.signature);
+
+    // Stage 2: overview async data loaded in DOM before unmount, then Stage 2 mounts with real filters
+    // Synchronous mount signature of overview remains identical, so only filters should be drawn.
+    const stage2 = [
+      { key: 'overview', signature: 'real::核心概览::本期概览|总申报量::b0:i0:t0:s2::SECTION:2,DIV:4::# 项' },
+      { key: 'filters', signature: 'real::筛选条件::筛选条件::b2:i5:t0:s1::DIV:2,FORM:7::需求月份 渠道 查询 重置' },
+      { key: 'details', signature: 'stub:正在构建「需求填报明细」…' },
+    ];
+    expect(diffSectionFingerprints(map1, stage2)).toEqual(['filters']);
+    const map2 = new Map(stage2.map((entry) => [entry.key, entry.signature]));
+
+    // Stage 3: details transitions from stub to full table; overview & filters stay untouched.
+    const stage3 = [
+      stage2[0]!,
+      stage2[1]!,
+      { key: 'details', signature: 'real::需求填报明细::需求填报明细::b6:i2:t1:s4::DIV:3,TABLE:2::渠道 TC 申报量 单价' },
+    ];
+    expect(diffSectionFingerprints(map2, stage3)).toEqual(['details']);
+    const map3 = new Map(stage3.map((entry) => [entry.key, entry.signature]));
+
+    // Stage 4: closed dialog/popover edit leaves top-level section mount signatures identical.
+    expect(diffSectionFingerprints(map3, stage3)).toEqual([]);
+
+    // Stage 5: explicit edit to overview heading/controls triggers redraw ONLY on overview.
+    const stage5 = [
+      { key: 'overview', signature: 'real::核心概览::本期概览|总申报量|异常预警::b1:i0:t0:s3::SECTION:2,DIV:5::# 项' },
+      stage3[1]!,
+      stage3[2]!,
+    ];
+    expect(diffSectionFingerprints(map3, stage5)).toEqual(['overview']);
+  });
+
+  it('includes bundleHash dedupe and staging-to-published seamless promotion in sandbox HTML', () => {
+    const html = getWorkbenchSandboxIndexHtml();
+    expect(html).toContain("let activeBundleHash = '';");
+    expect(html).toContain("if (activeBundleSource === 'staging' && normalizedSource === 'published')");
+    expect(html).toContain('function computeSectionMountSignature(el)');
+    expect(html).toContain('function detectChangedSectionEntries(prevMap, nextEntries)');
+    expect(html).not.toContain('function snapshotSections()');
+  });
+});
