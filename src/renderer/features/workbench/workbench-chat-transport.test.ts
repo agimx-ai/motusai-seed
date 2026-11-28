@@ -257,6 +257,73 @@ describe('ElectronWorkbenchChatTransport', () => {
     expect(parsePromptCanvasSelection('普通指令')).toEqual({ text: '普通指令' });
   });
 
+  it('forwards image/text attachments and selected visual style directive via workbenchBuildSubmit', async () => {
+    const api: WorkbenchChatTransportApi = {
+      workbenchBuildSubmit: vi.fn(async () => ({
+        run_id: 'run-att',
+        session_id: 'sess-att',
+        status: 'running' as const,
+      })),
+      workbenchBuildPoll: vi.fn(async () => ({
+        run: {
+          run_id: 'run-att',
+          context_id: 'workbench:demo',
+          session_id: 'sess-att',
+          owner_id: 'builtin.workbench',
+          profile: 'workbench-build' as const,
+          status: 'completed' as const,
+          started_at: '2026-11-28T00:00:00Z',
+          completed_at: '2026-11-28T00:00:01Z',
+        },
+        events: [],
+        next_cursor: 0,
+      })),
+      workbenchBuildCancel: vi.fn(async () => ({
+        run_id: 'run-att',
+        context_id: 'workbench:demo',
+        session_id: 'sess-att',
+        owner_id: 'builtin.workbench',
+        profile: 'workbench-build' as const,
+        status: 'cancelled' as const,
+        started_at: '2026-11-28T00:00:00Z',
+      })),
+      workbenchBuildSession: vi.fn(async () => ({
+        context_id: 'workbench:demo',
+        session_id: 'sess-att',
+        messages: [],
+      })),
+    };
+
+    const transport = new ElectronWorkbenchChatTransport({
+      getAppId: () => 'demo',
+      api,
+    });
+
+    const attachments = [
+      { kind: 'image' as const, name: 'ref.png', mimeType: 'image/png' as const, data: 'AAAA', size: 4 },
+      { kind: 'text' as const, name: 'data.csv', mimeType: 'text/csv', content: 'a,b\n1,2', size: 7 },
+    ];
+    const stream = await transport.sendMessages({
+      trigger: 'submit-message',
+      chatId: 'workbench:demo',
+      messageId: undefined,
+      messages: [{ id: 'u-att', role: 'user', parts: [{ type: 'text', text: '按参考图搭一个看板' }] }],
+      abortSignal: undefined,
+      body: {
+        attachments,
+        stylePrompt: '[Selected Site Visual Style: Glass Aura]',
+      },
+    });
+    await readAllChunks(stream);
+
+    expect(api.workbenchBuildSubmit).toHaveBeenCalledWith({
+      appId: 'demo',
+      text: '按参考图搭一个看板',
+      attachments,
+      stylePrompt: '[Selected Site Visual Style: Glass Aura]',
+    });
+  });
+
   it('keeps backend run alive when UI stream aborts on app switch, reconnects on return, and cancels only on explicit stop', async () => {
     const runningState = {
       run_id: 'run-bg-1',
@@ -470,5 +537,23 @@ describe('ElectronWorkbenchChatTransport', () => {
     expect(multi[0]?.hintText).toBeUndefined();
     expect(multi[1]?.label).toBe('AI · 核心指标');
     expect(multi[2]?.label).toBe('AI · 任务台账');
+  });
+
+  it('converts persisted user image attachments into AI SDK file parts on session reload', () => {
+    const history: BuiltinAgentSessionMessage[] = [
+      {
+        id: 'u-img-1',
+        role: 'user',
+        text: '请按参考图重构页面',
+        created_at: '2026-11-28T00:00:00Z',
+        images: [{ mime_type: 'image/png', data: 'aGVsbG8=' }],
+      },
+    ];
+    const uiMessages = sessionMessagesToUIMessages(history);
+    expect(uiMessages).toHaveLength(1);
+    expect(uiMessages[0]?.parts).toEqual([
+      { type: 'file', mediaType: 'image/png', url: 'data:image/png;base64,aGVsbG8=' },
+      { type: 'text', text: '请按参考图重构页面' },
+    ]);
   });
 });

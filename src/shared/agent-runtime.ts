@@ -47,6 +47,7 @@ export type BuiltinAgentModelSummary = {
   provider: string;
   is_default: boolean;
   thinking_levels: string[];
+  input_modalities?: Array<'text' | 'image'>;
   icon_data_url?: string;
   icon_dark_data_url?: string;
 };
@@ -79,6 +80,7 @@ export type BuiltinAgentSessionMessage = {
   role: 'user' | 'assistant' | 'system' | 'tool';
   text: string;
   created_at: string;
+  images?: Array<{ mime_type: string; data: string }>;
   run_id?: string;
   phase?: 'final';
   stop_reason?: string;
@@ -89,6 +91,22 @@ export type BuiltinAgentSessionMessage = {
   tool_is_error?: boolean;
   tool_calls?: Array<{ id: string; name: string; input?: unknown }>;
 };
+
+export type WorkbenchBuildAttachment =
+  | {
+      kind: 'image';
+      name: string;
+      mimeType: 'image/png' | 'image/jpeg' | 'image/webp' | 'image/gif';
+      data: string;
+      size: number;
+    }
+  | {
+      kind: 'text';
+      name: string;
+      mimeType: string;
+      content: string;
+      size: number;
+    };
 
 export type BuiltinAgentRunStatus = 'running' | 'completed' | 'failed' | 'cancelled';
 
@@ -214,7 +232,7 @@ export type BuiltinAgentOperation =
       model?: string;
       thinking?: string;
       skill_ids?: string[];
-      attachments?: unknown[];
+      attachments?: WorkbenchBuildAttachment[] | unknown[];
       event_id?: string;
       tool_policy?: BuiltinAgentToolPolicy;
       mode?: 'chat' | 'task';

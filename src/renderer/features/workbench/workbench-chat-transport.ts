@@ -1,5 +1,6 @@
 import type { ChatTransport, DynamicToolUIPart, UIMessage, UIMessageChunk } from 'ai';
 import type { BuiltinAgentRunEvent, BuiltinAgentSessionMessage } from '../../../shared/agent-runtime';
+import type { WorkbenchBuildAttachment } from '../../../shared/contracts';
 import type { WorkbenchCanvasAiPhase } from './workbench-canvas-context';
 
 export type WorkbenchMessageMetadata = {
@@ -108,11 +109,16 @@ export function sessionMessagesToUIMessages(messages: BuiltinAgentSessionMessage
       currentEndMs = undefined;
       lastUserTimestamp = parseTimestamp(msg.created_at);
       const text = msg.text.trim();
-      if (!text) continue;
+      const imageParts = (msg.images ?? []).map((img) => ({
+        type: 'file' as const,
+        mediaType: img.mime_type,
+        url: `data:${img.mime_type};base64,${img.data}`,
+      }));
+      if (!text && imageParts.length === 0) continue;
       result.push({
         id: msg.id,
         role: 'user',
-        parts: [{ type: 'text', text }],
+        parts: [...imageParts, ...(text ? [{ type: 'text' as const, text }] : [])],
       });
       continue;
     }
@@ -264,10 +270,20 @@ export class ElectronWorkbenchChatTransport implements ChatTransport<WorkbenchUI
 
     const appId = this.getAppId();
     const model = this.getModel?.();
+    const bodyRecord = options.body && typeof options.body === 'object' ? (options.body as Record<string, unknown>) : undefined;
+    const attachments = Array.isArray(bodyRecord?.attachments)
+      ? (bodyRecord.attachments as WorkbenchBuildAttachment[])
+      : undefined;
+    const stylePrompt =
+      typeof bodyRecord?.stylePrompt === 'string' && bodyRecord.stylePrompt.trim()
+        ? bodyRecord.stylePrompt.trim()
+        : undefined;
     const submitted = await this.api.workbenchBuildSubmit({
       ...(appId ? { appId } : {}),
       text,
       ...(model ? { model } : {}),
+      ...(attachments?.length ? { attachments } : {}),
+      ...(stylePrompt ? { stylePrompt } : {}),
     });
     this.activeRunIds.set(appId, submitted.run_id);
     this.onRunStatusChange?.(appId, true);

@@ -254,17 +254,23 @@ function createOpenAICompatibleProvider(profile: BuiltinAgentModelProfile): Prov
   const providerId = customProfileProviderId(profile);
   const api = openAICompletionsApi();
   const baseUrl = profile.base_url || 'https://api.openai.com/v1';
+  const staticMatch = builtinStaticProvider(profile.provider)
+    ?.getModels()
+    .find((item) => item.id === profile.model);
+  const input: ('text' | 'image')[] = staticMatch?.input?.length
+    ? [...staticMatch.input]
+    : ['text', 'image'];
   const model: Model<'openai-completions'> = {
     id: profile.model,
-    name: profile.model,
+    name: staticMatch?.name || profile.model,
     api: 'openai-completions',
     provider: providerId,
     baseUrl,
-    reasoning: false,
-    input: ['text', 'image'],
+    reasoning: staticMatch?.reasoning ?? false,
+    input,
     cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-    contextWindow: 128_000,
-    maxTokens: 16_384,
+    contextWindow: staticMatch?.contextWindow || 128_000,
+    maxTokens: staticMatch?.maxTokens || 16_384,
   };
   return createProvider({
     id: providerId,
@@ -368,12 +374,21 @@ export function listAvailableModels(
       : cloudMeta?.reasoning?.supported_efforts?.length
         ? cloudMeta.reasoning.supported_efforts
         : ['off'];
+    const rawInput: readonly ('text' | 'image')[] = resolved?.input?.length
+      ? resolved.input
+      : cloudMeta?.architecture?.input_modalities?.includes('image')
+        ? ['text', 'image']
+        : ['text'];
+    const inputModalities: Array<'text' | 'image'> = rawInput.includes('image')
+      ? ['text', 'image']
+      : ['text'];
     models.push({
       id: profile.id,
       name: cloudMeta?.display_name || resolved?.name || profile.model,
       provider: profile.provider,
       is_default: profile.id === config.default_model_profile_id,
       thinking_levels: thinkingLevels,
+      input_modalities: inputModalities,
       ...(cloudMeta?.icon_data_url ? { icon_data_url: cloudMeta.icon_data_url } : {}),
       ...(cloudMeta?.icon_dark_data_url ? { icon_dark_data_url: cloudMeta.icon_dark_data_url } : {}),
     });

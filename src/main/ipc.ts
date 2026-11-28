@@ -190,12 +190,34 @@ export function registerIpc(runtime: SeedRuntime) {
     return runtime.workbenchBuildSession(parsed);
   });
   handle(ipcChannels.workbenchBuildSubmit, (_event, input) => {
+    const attachmentSchema = z.discriminatedUnion('kind', [
+      z
+        .object({
+          kind: z.literal('image'),
+          name: z.string().min(1).max(200),
+          mimeType: z.enum(['image/png', 'image/jpeg', 'image/webp', 'image/gif']),
+          data: z.string().min(1).max(6_000_000),
+          size: z.number().int().min(0).max(20_000_000),
+        })
+        .strict(),
+      z
+        .object({
+          kind: z.literal('text'),
+          name: z.string().min(1).max(200),
+          mimeType: z.string().min(1).max(120),
+          content: z.string().min(1).max(24_000),
+          size: z.number().int().min(0).max(20_000_000),
+        })
+        .strict(),
+    ]);
     const parsed = z
       .object({
         appId: z.string().min(1).max(64).optional(),
         text: z.string().trim().min(1).max(50_000),
         model: z.string().min(1).max(200).optional(),
         thinking: z.string().min(1).max(64).optional(),
+        attachments: z.array(attachmentSchema).max(4).optional(),
+        stylePrompt: z.string().max(4_000).optional(),
       })
       .strict()
       .parse(input);

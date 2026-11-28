@@ -17,8 +17,8 @@ import { Button } from '@motus-ai/seed-sdk/react';
 import type {
   SeedAppImportInspection,
   WorkbenchGitCommit,
-  WorkbenchTemplateId,
 } from '@motus-ai/workbench-sdk/contracts';
+import type { WorkbenchBuildAttachment } from '../../shared/contracts';
 import type {
   WorkbenchPublishedBundle,
   WorkbenchRuntimeErrorReport,
@@ -67,7 +67,6 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
   const [scaffolding, setScaffolding] = useState(false);
   const [initialBuild, setInitialBuild] = useState<{
     appId: string;
-    template: WorkbenchTemplateId;
     prompt: string;
   } | null>(null);
 
@@ -322,7 +321,8 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
 
   const handleStartFromHero = async (input: {
     prompt: string;
-    template: WorkbenchTemplateId;
+    stylePrompt?: string;
+    attachments?: WorkbenchBuildAttachment[];
     model?: string;
   }) => {
     if (scaffolding) return;
@@ -333,7 +333,7 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
 
     // Immediately morph Hero composer into bottom-center floating pill with pure ambient shimmer
     scaffoldingAppIdRef.current = appId;
-    setInitialBuild({ appId, template: input.template, prompt: input.prompt });
+    setInitialBuild({ appId, prompt: input.prompt });
     setLivePreviewMountedAppId(null);
     setCreatingNew(false);
     workbenchSidebar.setCreatingNew(false);
@@ -353,7 +353,7 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
         id: appId,
         name,
         description: '',
-        template: input.template,
+        template: 'blank',
       });
       await refreshSnapshot();
       await loadBundleForApp(appId);
@@ -361,6 +361,8 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
       setPendingPrompt({
         id: `hero-${Date.now()}`,
         text: input.prompt,
+        ...(input.attachments?.length ? { attachments: input.attachments } : {}),
+        ...(input.stylePrompt?.trim() ? { stylePrompt: input.stylePrompt.trim() } : {}),
         ...(input.model ? { model: input.model } : {}),
         autoOpen: false,
       });
@@ -636,7 +638,6 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
           <WorkbenchNewHero
             busy={scaffolding}
             onSubmitPrompt={(input) => void handleStartFromHero(input)}
-            onImportSeedApp={() => void handlePickAndInspectSeedApp()}
           />
         ) : (
           <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-border bg-card">

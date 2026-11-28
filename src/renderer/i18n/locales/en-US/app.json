@@ -709,14 +709,26 @@
       "title": "Build your workbench",
       "badge": "Preview",
       "placeholder": "Describe the micro-app you want to build, e.g. daily quality dashboard, personal CRM ledger, interactive prototype…",
-      "moreOptions": "Choose template or import .seedapp",
-      "examples": {
-        "dashboardLabel": "Data Dashboard",
-        "dashboardPrompt": "Build a clean daily metrics dashboard with top KPI cards, status distribution bar chart, filter bar, and local SQLite notes.",
-        "crudLabel": "CRUD Ledger",
-        "crudPrompt": "Build a local SQLite task ledger with creation form, status updates, deletion, and keyword search.",
-        "splitLabel": "Split Workspace",
-        "splitPrompt": "Build a master-detail split workspace for structured notes and tickets persisted in local SQLite."
+      "moreOptions": "More options",
+      "attachFiles": "Attach reference images or files",
+      "attachTextFiles": "Attach text or data files (current model is text-only)",
+      "dropFiles": "Drop files to attach as reference",
+      "styleLabel": "Visual style",
+      "textOnlyModelTag": "Text",
+      "visionModelTag": "Vision",
+      "imageUnsupportedWarning": "Current model “{{model}}” does not support image input. Switch to a vision model or remove images.",
+      "removeImages": "Remove images",
+      "styles": {
+        "minimalStudio": "Minimal Studio",
+        "minimalStudioDesc": "Apple / Linear clarity with generous whitespace and subtle blue accents",
+        "glassAura": "Glass Aura",
+        "glassAuraDesc": "Luminous gradient spotlight with translucent frosted metric capsules",
+        "warmEditorial": "Warm Editorial",
+        "warmEditorialDesc": "Paper-warm surfaces, crisp hairlines, and editorial type hierarchy",
+        "dataCommand": "Data Command",
+        "dataCommandDesc": "High-signal telemetry panels, trend deltas, and vivid charts",
+        "swissGrid": "Swiss Grid",
+        "swissGridDesc": "1px disciplined architectural grid, crisp radii, and bold markers"
       }
     }
   },

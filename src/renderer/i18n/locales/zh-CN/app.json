@@ -709,14 +709,26 @@
       "title": "探索未至之境",
       "badge": "预览版",
       "placeholder": "描述你想要构建的微应用，例如：车间质量日报看板、个人客户跟进台账、交互式登录原型…",
-      "moreOptions": "选择模板或导入 .seedapp",
-      "examples": {
-        "dashboardLabel": "数据看板",
-        "dashboardPrompt": "帮我构建一个美观的每日工作与质量指标数据看板，包含顶部 KPI 指标卡、状态分布条形图、筛选栏与本地 SQLite 备注列表。",
-        "crudLabel": "台账管理",
-        "crudPrompt": "帮我构建一个支持新增、编辑、状态切换和关键词搜索的本地 SQLite 任务跟进台账。",
-        "splitLabel": "分栏工作区",
-        "splitPrompt": "帮我构建一个左侧列表、右侧详情编辑的分栏工作区，适合处理工单和结构化笔记，数据保存在本地 SQLite。"
+      "moreOptions": "更多选项",
+      "attachFiles": "上传参考图或文件",
+      "attachTextFiles": "上传参考文件（当前模型仅支持文本）",
+      "dropFiles": "松开鼠标添加到参考附件",
+      "styleLabel": "站点视觉风格",
+      "textOnlyModelTag": "仅文本",
+      "visionModelTag": "视觉",
+      "imageUnsupportedWarning": "当前模型「{{model}}」不支持图片多模态输入，请切换支持视觉的模型或移除图片。",
+      "removeImages": "移除图片",
+      "styles": {
+        "minimalStudio": "极简工坊",
+        "minimalStudioDesc": "Apple / Linear 式纯净留白、柔和灰阶与克制蓝点缀",
+        "glassAura": "流光玻璃",
+        "glassAuraDesc": "主视觉渐变横幅 + 半透明磨砂质感指标胶囊",
+        "warmEditorial": "暖调编辑风",
+        "warmEditorialDesc": "微暖纸感底色、细线分隔与高对比刊物级排版",
+        "dataCommand": "数据指挥舱",
+        "dataCommandDesc": "高密度遥测面板、清晰涨跌指标与多维数据图表",
+        "swissGrid": "瑞士网格",
+        "swissGridDesc": "清晰 1px 秩序栅格、利落方正圆角与鲜明功能标记"
       }
     }
   },

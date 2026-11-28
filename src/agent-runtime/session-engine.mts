@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { lstat, mkdir, readFile, realpath, rename, writeFile } from 'node:fs/promises';
 import { basename, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type { ThinkingLevel } from '@earendil-works/pi-agent-core';
-import { contentText, type Api, type Model } from '@earendil-works/pi-ai';
+import { contentText, type Api, type ImageContent, type Model } from '@earendil-works/pi-ai';
 import {
   createAgentSession,
   DefaultResourceLoader,
@@ -18,6 +18,7 @@ import type {
   BuiltinAgentRunState,
   BuiltinAgentSessionMessage,
   BuiltinAgentToolPolicy,
+  WorkbenchBuildAttachment,
 } from '../shared/agent-runtime.js';
 import type { BuiltinMemoryStore } from './memory-store.mjs';
 import { resolveBuiltinModel } from './model-runtime.mjs';
@@ -94,6 +95,27 @@ function extractMessageText(message: unknown): string {
   return '';
 }
 
+function extractMessageImages(message: unknown): Array<{ mime_type: string; data: string }> {
+  if (!message || typeof message !== 'object') return [];
+  const record = message as { content?: unknown };
+  if (!Array.isArray(record.content)) return [];
+  const images: Array<{ mime_type: string; data: string }> = [];
+  for (const part of record.content) {
+    if (!part || typeof part !== 'object') continue;
+    const item = part as { type?: unknown; data?: unknown; mimeType?: unknown };
+    if (
+      item.type === 'image' &&
+      typeof item.data === 'string' &&
+      item.data &&
+      typeof item.mimeType === 'string' &&
+      item.mimeType
+    ) {
+      images.push({ mime_type: item.mimeType, data: item.data });
+    }
+  }
+  return images;
+}
+
 function extractReasoningText(message: unknown): string {
   if (!message || typeof message !== 'object') return '';
   const record = message as { content?: unknown };
@@ -158,6 +180,7 @@ function extractSessionMessages(
       continue;
     }
     if (msg.role !== 'user' && msg.role !== 'assistant' && msg.role !== 'system') continue;
+    const images = msg.role === 'user' ? extractMessageImages(msg) : [];
     const reasoning = msg.role === 'assistant' ? extractReasoningText(msg) : '';
     const toolCalls = msg.role === 'assistant' ? extractToolCalls(msg) : [];
     messages.push({
@@ -165,6 +188,7 @@ function extractSessionMessages(
       role: msg.role,
       text: extractMessageText(msg),
       created_at: entry.timestamp,
+      ...(images.length ? { images } : {}),
       ...(msg.role === 'assistant'
         ? {
             phase: 'final' as const,
@@ -499,7 +523,7 @@ export class BuiltinAgentSessionEngine {
     model?: string;
     thinking?: string;
     skill_ids?: string[];
-    attachments?: unknown[];
+    attachments?: WorkbenchBuildAttachment[] | unknown[];
     event_id?: string;
     tool_policy?: BuiltinAgentToolPolicy;
     append_system_prompt?: string;
@@ -521,6 +545,39 @@ export class BuiltinAgentSessionEngine {
 
     const modelRuntime = await this.getModelRuntime();
     const { model } = this.resolveModelSelection(modelRuntime, input.model);
+
+    const rawAttachments = Array.isArray(input.attachments) ? input.attachments : [];
+    const promptImages: ImageContent[] = [];
+    const textAttachmentBlocks: string[] = [];
+    const imageNames: string[] = [];
+    for (const rawItem of rawAttachments) {
+      if (!rawItem || typeof rawItem !== 'object') continue;
+      const item = rawItem as Partial<WorkbenchBuildAttachment>;
+      if (
+        item.kind === 'image' &&
+        typeof item.data === 'string' &&
+        item.data &&
+        typeof item.mimeType === 'string' &&
+        item.mimeType
+      ) {
+        promptImages.push({ type: 'image', data: item.data, mimeType: item.mimeType });
+        if (typeof item.name === 'string' && item.name) imageNames.push(item.name);
+      } else if (item.kind === 'text' && typeof item.content === 'string' && item.content) {
+        textAttachmentBlocks.push(
+          `<attached_file name="${typeof item.name === 'string' && item.name ? item.name : 'file'}">\n${item.content}\n</attached_file>`,
+        );
+      }
+    }
+    const supportsImageInput = Array.isArray(model.input) && model.input.includes('image');
+    if (promptImages.length > 0 && !supportsImageInput) {
+      throw Object.assign(
+        new Error(
+          `当前所选模型「${model.name || model.id}」不支持图片多模态输入，请切换支持视觉的模型，或移除图片附件后重试。`,
+        ),
+        { code: 'model_image_input_unsupported' },
+      );
+    }
+
     const selectedSkills = [
       ...(await this.skillRegistry.selectByIds(input.skill_ids ?? [])),
       ...(await this.skillRegistry.loadFromPaths(record.skill_paths ?? [])),
@@ -588,11 +645,23 @@ export class BuiltinAgentSessionEngine {
       appendPrompts.push(input.append_system_prompt.trim());
     }
 
+    const attachmentSections: string[] = [];
+    if (imageNames.length) {
+      attachmentSections.push(`[Attached reference images: ${imageNames.join(', ')}]`);
+    }
+    if (textAttachmentBlocks.length) {
+      attachmentSections.push(`[Attached reference files]\n${textAttachmentBlocks.join('\n\n')}`);
+    }
+    const effectiveText = attachmentSections.length
+      ? `${input.text}\n\n${attachmentSections.join('\n\n')}`
+      : input.text;
+
     void this.executeRun(record, slot, {
       modelRuntime,
       model,
       cwd,
-      text: input.text,
+      text: effectiveText,
+      images: promptImages.length ? promptImages : undefined,
       thinkingLevel: input.thinking as ThinkingLevel | undefined,
       appendSystemPrompt: appendPrompts,
       customTools,
@@ -609,6 +678,7 @@ export class BuiltinAgentSessionEngine {
       model: Model<Api>;
       cwd: string;
       text: string;
+      images?: ImageContent[];
       thinkingLevel?: ThinkingLevel;
       appendSystemPrompt: string[];
       customTools: ToolDefinition[];
@@ -733,7 +803,7 @@ export class BuiltinAgentSessionEngine {
         }
       });
 
-      await session.prompt(params.text);
+      await session.prompt(params.text, params.images?.length ? { images: params.images } : undefined);
       slot.abortController.signal.removeEventListener('abort', onAbort);
 
       if (slot.abortController.signal.aborted) {

@@ -3831,7 +3831,14 @@ export class SeedRuntime {
     };
   }
 
-  async workbenchBuildSubmit(input: { appId?: string; text: string; model?: string; thinking?: string }) {
+  async workbenchBuildSubmit(input: {
+    appId?: string;
+    text: string;
+    model?: string;
+    thinking?: string;
+    attachments?: import('../shared/contracts').WorkbenchBuildAttachment[];
+    stylePrompt?: string;
+  }) {
     const contextId = this.workbenchBuildContextId(input.appId);
     const opened = (await this.agentRuntime.call({
       type: 'sessions.open',
@@ -3849,6 +3856,8 @@ export class SeedRuntime {
       text: input.text,
       ...(input.model ? { model: input.model } : {}),
       ...(input.thinking ? { thinking: input.thinking } : {}),
+      ...(input.attachments?.length ? { attachments: input.attachments } : {}),
+      ...(input.stylePrompt?.trim() ? { append_system_prompt: input.stylePrompt.trim() } : {}),
       cwd: this.workbenchRuntime.rootDir(),
     })) as {
       run_id: string;

@@ -11,7 +11,10 @@ import type {
   BuiltinAgentModelSummary,
   BuiltinAgentSettingsSnapshot,
   BuiltinAgentSkillSummary,
+  WorkbenchBuildAttachment,
 } from './agent-runtime';
+
+export type { WorkbenchBuildAttachment };
 
 export type AuthStatus = 'signed_out' | 'authorizing' | 'signed_in' | 'error';
 export type SeedAppNavigationTarget = SeedNavigationTarget | { destination: 'experience-tips'; tipId: string };
@@ -469,6 +472,8 @@ export type SeedApi = {
     text: string;
     model?: string;
     thinking?: string;
+    attachments?: WorkbenchBuildAttachment[];
+    stylePrompt?: string;
   }): Promise<{ run_id: string; session_id: string; status: import('./agent-runtime').BuiltinAgentRunState['status'] }>;
   workbenchBuildPoll(input: {
     runId: string;

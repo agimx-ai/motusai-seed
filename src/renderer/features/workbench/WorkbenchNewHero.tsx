@@ -1,7 +1,15 @@
-import { ArrowUp, ChevronDown, LayoutGrid, Loader2, Plus, Sparkles, Upload } from 'lucide-react';
+import { AlertTriangle, ArrowUp, FileText, Image as ImageIcon, Loader2, Plus, X } from 'lucide-react';
 import { motion } from 'motion/react';
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import {
+  useEffect,
+  useRef,
+  useState,
+  type ClipboardEvent,
+  type DragEvent,
+  type FormEvent,
+} from 'react';
 import { useTranslation } from 'react-i18next';
+import { toast } from '@motus-ai/seed-sdk';
 import {
   Button,
   Select,
@@ -9,11 +17,27 @@ import {
   SelectItem,
   SelectTrigger,
   SelectValue,
+  Tooltip,
   useReducedMotion,
 } from '@motus-ai/seed-sdk/react';
-import { WORKBENCH_TEMPLATE_IDS, type WorkbenchTemplateId } from '@motus-ai/workbench-sdk/contracts';
 import type { BuiltinAgentModelSummary } from '../../../shared/agent-runtime';
+import type { WorkbenchBuildAttachment } from '../../../shared/contracts';
 import { AppLogo } from '../../components/AppBrand';
+import {
+  MAX_WORKBENCH_ATTACHMENTS,
+  WORKBENCH_ATTACHMENT_ACCEPT,
+  WORKBENCH_TEXT_ATTACHMENT_ACCEPT,
+  modelSupportsImageInput,
+  readWorkbenchAttachmentsFromFiles,
+  resolveActiveAgentModel,
+  type WorkbenchAttachmentDraft,
+} from './workbench-attachments';
+import {
+  DEFAULT_WORKBENCH_STYLE_ID,
+  WORKBENCH_STYLE_PRESETS,
+  getWorkbenchStylePreset,
+  type WorkbenchStylePresetId,
+} from './workbench-style-presets';
 
 export const WORKBENCH_COMPOSER_SPRING = {
   type: 'spring' as const,
@@ -24,20 +48,32 @@ export const WORKBENCH_COMPOSER_SPRING = {
 
 type WorkbenchNewHeroProps = {
   busy: boolean;
-  onSubmitPrompt: (input: { prompt: string; template: WorkbenchTemplateId; model?: string }) => void;
-  onImportSeedApp: () => void;
+  onSubmitPrompt: (input: {
+    prompt: string;
+    styleId: WorkbenchStylePresetId;
+    stylePrompt: string;
+    attachments?: WorkbenchBuildAttachment[];
+    model?: string;
+  }) => void;
 };
 
-export function WorkbenchNewHero({ busy, onSubmitPrompt, onImportSeedApp }: WorkbenchNewHeroProps) {
+export function WorkbenchNewHero({ busy, onSubmitPrompt }: WorkbenchNewHeroProps) {
   const { t } = useTranslation();
   const reducedMotion = useReducedMotion();
   const [prompt, setPrompt] = useState('');
-  const [template, setTemplate] = useState<WorkbenchTemplateId>('blank');
+  const [styleId, setStyleId] = useState<WorkbenchStylePresetId>(DEFAULT_WORKBENCH_STYLE_ID);
   const [models, setModels] = useState<BuiltinAgentModelSummary[]>([]);
   const [selectedModel, setSelectedModel] = useState('');
-  const [menuOpen, setMenuOpen] = useState(false);
+  const [attachments, setAttachments] = useState<WorkbenchAttachmentDraft[]>([]);
+  const [dragActive, setDragActive] = useState(false);
+
   const textareaRef = useRef<HTMLTextAreaElement>(null);
-  const menuRef = useRef<HTMLDivElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const activeModel = resolveActiveAgentModel(models, selectedModel);
+  const supportsVision = modelSupportsImageInput(activeModel);
+  const hasImageAttachments = attachments.some((item) => item.attachment.kind === 'image');
+  const imageBlockedByModel = hasImageAttachments && !supportsVision;
 
   useEffect(() => {
     textareaRef.current?.focus();
@@ -47,28 +83,66 @@ export function WorkbenchNewHero({ busy, onSubmitPrompt, onImportSeedApp }: Work
       .catch(() => undefined);
   }, []);
 
-  useEffect(() => {
-    if (!menuOpen) return;
-    const onPointerDown = (event: PointerEvent) => {
-      if (!menuRef.current?.contains(event.target as Node)) setMenuOpen(false);
-    };
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setMenuOpen(false);
-    };
-    document.addEventListener('pointerdown', onPointerDown);
-    document.addEventListener('keydown', onKeyDown);
-    return () => {
-      document.removeEventListener('pointerdown', onPointerDown);
-      document.removeEventListener('keydown', onKeyDown);
-    };
-  }, [menuOpen]);
+  const appendFiles = async (fileList: FileList | File[]) => {
+    const { items, warnings } = await readWorkbenchAttachmentsFromFiles(fileList, attachments.length, {
+      allowImages: supportsVision,
+      modelName: activeModel?.name || activeModel?.id,
+    });
+    for (const msg of warnings) toast.warning(msg);
+    if (items.length > 0) {
+      setAttachments((prev) => [...prev, ...items].slice(0, MAX_WORKBENCH_ATTACHMENTS));
+    }
+  };
 
-  const submitText = (text: string, overrideTemplate?: WorkbenchTemplateId) => {
+  const handlePaste = (event: ClipboardEvent<HTMLFormElement>) => {
+    const files = event.clipboardData?.files;
+    if (files && files.length > 0) {
+      event.preventDefault();
+      void appendFiles(files);
+    }
+  };
+
+  const handleDragOver = (event: DragEvent<HTMLFormElement>) => {
+    if (busy) return;
+    if (event.dataTransfer?.types?.includes('Files')) {
+      event.preventDefault();
+      setDragActive(true);
+    }
+  };
+
+  const handleDragLeave = (event: DragEvent<HTMLFormElement>) => {
+    if (!event.currentTarget.contains(event.relatedTarget as Node)) {
+      setDragActive(false);
+    }
+  };
+
+  const handleDrop = (event: DragEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setDragActive(false);
+    if (busy) return;
+    if (event.dataTransfer?.files?.length) {
+      void appendFiles(event.dataTransfer.files);
+    }
+  };
+
+  const submitText = (text: string) => {
     const trimmed = text.trim();
-    if (!trimmed || busy) return;
+    if ((!trimmed && attachments.length === 0) || busy) return;
+    if (imageBlockedByModel) {
+      toast.warning(
+        t('workbench.hero.imageUnsupportedWarning', {
+          model: activeModel?.name || activeModel?.id || t('workbench.builder.defaultModel'),
+        }),
+      );
+      return;
+    }
+    const preset = getWorkbenchStylePreset(styleId);
+    const effectivePrompt = trimmed || '请参考我上传的附件来构建这个工作台应用。';
     onSubmitPrompt({
-      prompt: trimmed,
-      template: overrideTemplate ?? template,
+      prompt: effectivePrompt,
+      styleId,
+      stylePrompt: preset.systemDirective,
+      ...(attachments.length > 0 ? { attachments: attachments.map((item) => item.attachment) } : {}),
       ...(selectedModel ? { model: selectedModel } : {}),
     });
   };
@@ -77,24 +151,6 @@ export function WorkbenchNewHero({ busy, onSubmitPrompt, onImportSeedApp }: Work
     event.preventDefault();
     submitText(prompt);
   };
-
-  const quickExamples: Array<{ label: string; prompt: string; template: WorkbenchTemplateId }> = [
-    {
-      label: t('workbench.hero.examples.dashboardLabel'),
-      prompt: t('workbench.hero.examples.dashboardPrompt'),
-      template: 'data-dashboard',
-    },
-    {
-      label: t('workbench.hero.examples.crudLabel'),
-      prompt: t('workbench.hero.examples.crudPrompt'),
-      template: 'crud-table',
-    },
-    {
-      label: t('workbench.hero.examples.splitLabel'),
-      prompt: t('workbench.hero.examples.splitPrompt'),
-      template: 'split-workspace',
-    },
-  ];
 
   return (
     <div className="flex h-full min-h-0 flex-1 flex-col items-center justify-center px-6 pb-12">
@@ -124,8 +180,79 @@ export function WorkbenchNewHero({ busy, onSubmitPrompt, onImportSeedApp }: Work
         layoutId={reducedMotion ? undefined : 'workbench-composer-shell'}
         transition={WORKBENCH_COMPOSER_SPRING}
         onSubmit={handleFormSubmit}
-        className="w-full max-w-[680px] rounded-[22px] border border-border bg-card shadow-[0_6px_28px_-12px_rgba(0,0,0,0.12)] transition-colors"
+        onPaste={handlePaste}
+        onDragOver={handleDragOver}
+        onDragLeave={handleDragLeave}
+        onDrop={handleDrop}
+        className={`relative w-full max-w-[680px] rounded-[22px] border bg-card shadow-[0_6px_28px_-12px_rgba(0,0,0,0.12)] transition-colors ${
+          dragActive ? 'border-[#007aff]/60 bg-[#007aff]/[0.03] dark:border-[#0a84ff]/60' : 'border-border'
+        }`}
       >
+        <input
+          ref={fileInputRef}
+          type="file"
+          multiple
+          accept={supportsVision ? WORKBENCH_ATTACHMENT_ACCEPT : WORKBENCH_TEXT_ATTACHMENT_ACCEPT}
+          onChange={(event) => {
+            if (event.target.files?.length) void appendFiles(event.target.files);
+            event.target.value = '';
+          }}
+          className="hidden"
+          aria-hidden="true"
+        />
+
+        {attachments.length > 0 && (
+          <div className="flex flex-wrap items-center gap-2 px-4 pt-3.5 pb-0.5">
+            {attachments.map((item) => (
+              <div
+                key={item.id}
+                className="group relative inline-flex max-w-[200px] items-center gap-2 rounded-xl border border-border bg-muted/45 py-1 pr-2 pl-1.5 text-xs text-foreground"
+              >
+                {item.attachment.kind === 'image' && item.previewUrl ? (
+                  <img
+                    src={item.previewUrl}
+                    alt={item.attachment.name}
+                    className="h-7 w-7 shrink-0 rounded-lg border border-border/60 object-cover"
+                  />
+                ) : (
+                  <span className="grid h-7 w-7 shrink-0 place-items-center rounded-lg bg-background text-muted-foreground">
+                    <FileText size={14} />
+                  </span>
+                )}
+                <span className="min-w-0 truncate text-[11.5px] font-medium">{item.attachment.name}</span>
+                <button
+                  type="button"
+                  onClick={() => setAttachments((prev) => prev.filter((a) => a.id !== item.id))}
+                  aria-label={`移除 ${item.attachment.name}`}
+                  className="grid h-4 w-4 shrink-0 place-items-center rounded-full text-muted-foreground transition-colors hover:bg-background hover:text-foreground"
+                >
+                  <X size={11} />
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {imageBlockedByModel && (
+          <div className="mx-4 mt-2.5 flex items-center justify-between gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-1.5 text-[11.5px] text-amber-700 dark:text-amber-300">
+            <div className="flex min-w-0 items-center gap-1.5">
+              <AlertTriangle size={13} className="shrink-0" />
+              <span className="truncate">
+                {t('workbench.hero.imageUnsupportedWarning', {
+                  model: activeModel?.name || activeModel?.id || t('workbench.builder.defaultModel'),
+                })}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setAttachments((prev) => prev.filter((item) => item.attachment.kind !== 'image'))}
+              className="shrink-0 rounded-md px-1.5 py-0.5 text-[11px] font-medium underline-offset-2 hover:underline"
+            >
+              {t('workbench.hero.removeImages')}
+            </button>
+          </div>
+        )}
+
         <textarea
           ref={textareaRef}
           value={prompt}
@@ -136,76 +263,26 @@ export function WorkbenchNewHero({ busy, onSubmitPrompt, onImportSeedApp }: Work
               submitText(prompt);
             }
           }}
-          placeholder={t('workbench.hero.placeholder')}
+          placeholder={dragActive ? t('workbench.hero.dropFiles') : t('workbench.hero.placeholder')}
           rows={3}
           disabled={busy}
           className="block w-full resize-none bg-transparent px-5 pt-4 pb-2 text-[14px] leading-relaxed text-foreground placeholder:text-muted-foreground focus:outline-none disabled:opacity-60"
         />
 
         <div className="flex items-center justify-between gap-3 px-3.5 pb-3 pt-1">
-          {/* Left Controls: + menu & template mode selector */}
-          <div className="relative flex items-center gap-2" ref={menuRef}>
-            <button
-              type="button"
-              onClick={() => setMenuOpen((open) => !open)}
-              disabled={busy}
-              aria-label={t('workbench.hero.moreOptions')}
-              aria-expanded={menuOpen}
-              className="grid h-8 w-8 place-items-center rounded-full border border-border bg-muted/50 text-foreground transition-colors hover:bg-muted disabled:opacity-50"
-            >
-              <Plus size={15} strokeWidth={2} />
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setMenuOpen((open) => !open)}
-              disabled={busy}
-              className="inline-flex h-8 items-center gap-1.5 rounded-full px-2.5 text-xs text-muted-foreground transition-colors hover:bg-muted/70 hover:text-foreground disabled:opacity-50"
-            >
-              <LayoutGrid size={13} />
-              <span>{t(`workbench.templates.${template}`)}</span>
-              <ChevronDown size={12} />
-            </button>
-
-            {menuOpen && (
-              <div className="absolute bottom-10 left-0 z-30 w-60 rounded-xl border border-border bg-card p-1.5 shadow-xl">
-                <div className="px-2.5 py-1 text-[10.5px] font-medium uppercase tracking-wider text-muted-foreground">
-                  {t('workbench.createModal.templateLabel')}
-                </div>
-                {WORKBENCH_TEMPLATE_IDS.map((tpl) => (
-                  <button
-                    key={tpl}
-                    type="button"
-                    onClick={() => {
-                      setTemplate(tpl);
-                      setMenuOpen(false);
-                    }}
-                    className={`flex w-full flex-col items-start rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors ${
-                      template === tpl
-                        ? 'bg-accent font-medium text-accent-foreground'
-                        : 'text-muted-foreground hover:bg-muted hover:text-foreground'
-                    }`}
-                  >
-                    <span>{t(`workbench.templates.${tpl}`)}</span>
-                    <span className="line-clamp-1 text-[10.5px] opacity-75">
-                      {t(`workbench.templates.${tpl}Desc`)}
-                    </span>
-                  </button>
-                ))}
-                <div className="my-1 border-t border-border" />
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMenuOpen(false);
-                    onImportSeedApp();
-                  }}
-                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs text-foreground transition-colors hover:bg-muted"
-                >
-                  <Upload size={13} />
-                  <span>{t('workbench.importSeedApp')}</span>
-                </button>
-              </div>
-            )}
+          {/* Left Controls: + direct file upload button */}
+          <div className="flex items-center gap-2">
+            <Tooltip content={supportsVision ? t('workbench.hero.attachFiles') : t('workbench.hero.attachTextFiles')}>
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                disabled={busy}
+                aria-label={supportsVision ? t('workbench.hero.attachFiles') : t('workbench.hero.attachTextFiles')}
+                className="grid h-8 w-8 place-items-center rounded-full border border-border bg-muted/50 text-foreground transition-colors hover:bg-muted disabled:opacity-50"
+              >
+                <Plus size={15} strokeWidth={2} />
+              </button>
+            </Tooltip>
           </div>
 
           {/* Right Controls: Model Picker + Circular Send Button */}
@@ -221,13 +298,27 @@ export function WorkbenchNewHero({ busy, onSubmitPrompt, onImportSeedApp }: Work
                   aria-label={t('workbench.builder.defaultModel')}
                   className="h-8 w-auto max-w-[190px] rounded-full border-transparent bg-transparent px-2.5 text-xs text-muted-foreground shadow-none hover:bg-muted/60 hover:text-foreground"
                 >
-                  <SelectValue placeholder={t('workbench.builder.defaultModel')} />
+                  <SelectValue placeholder={t('workbench.builder.defaultModel')}>
+                    {selectedModel ? activeModel?.name || activeModel?.id : t('workbench.builder.defaultModel')}
+                  </SelectValue>
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="__default__">{t('workbench.builder.defaultModel')}</SelectItem>
                   {models.map((m) => (
                     <SelectItem key={m.id} value={m.id}>
-                      {m.name || m.id}
+                      <span className="flex w-full items-center justify-between gap-2">
+                        <span className="truncate">{m.name || m.id}</span>
+                        {modelSupportsImageInput(m) ? (
+                          <span className="inline-flex shrink-0 items-center gap-0.5 rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                            <ImageIcon size={10} />
+                            {t('workbench.hero.visionModelTag')}
+                          </span>
+                        ) : (
+                          <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                            {t('workbench.hero.textOnlyModelTag')}
+                          </span>
+                        )}
+                      </span>
                     </SelectItem>
                   ))}
                 </SelectContent>
@@ -236,7 +327,7 @@ export function WorkbenchNewHero({ busy, onSubmitPrompt, onImportSeedApp }: Work
             <Button
               type="submit"
               size="icon"
-              disabled={busy || !prompt.trim()}
+              disabled={busy || (!prompt.trim() && attachments.length === 0) || imageBlockedByModel}
               aria-label={t('workbench.builder.send')}
               className="rounded-full"
             >
@@ -246,26 +337,46 @@ export function WorkbenchNewHero({ busy, onSubmitPrompt, onImportSeedApp }: Work
         </div>
       </motion.form>
 
-      {/* Quick Start Prompt Pills */}
+      {/* Site Visual Style Presets Row (replaces redundant business quick prompts) */}
       <motion.div
         initial={reducedMotion ? false : { opacity: 0, y: 6 }}
         animate={{ opacity: 1, y: 0 }}
         exit={reducedMotion ? undefined : { opacity: 0, y: 8 }}
         transition={{ duration: reducedMotion ? 0 : 0.2 }}
+        role="radiogroup"
+        aria-label={t('workbench.hero.styleLabel')}
         className="mt-4 flex max-w-[680px] flex-wrap items-center justify-center gap-2"
       >
-        {quickExamples.map((item) => (
-          <button
-            key={item.label}
-            type="button"
-            disabled={busy}
-            onClick={() => submitText(item.prompt, item.template)}
-            className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-border/80 bg-card/80 px-3 py-1.5 text-xs text-muted-foreground transition-colors hover:border-foreground/30 hover:bg-muted/50 hover:text-foreground disabled:opacity-50"
-          >
-            <Sparkles size={12} className="text-foreground/70" />
-            <span>{item.label}</span>
-          </button>
-        ))}
+        {WORKBENCH_STYLE_PRESETS.map((preset) => {
+          const active = preset.id === styleId;
+          return (
+            <Tooltip key={preset.id} content={t(preset.descKey)}>
+              <button
+                type="button"
+                role="radio"
+                aria-checked={active}
+                disabled={busy}
+                onClick={() => setStyleId(preset.id)}
+                className={`inline-flex cursor-pointer items-center gap-2 rounded-full border px-3 py-1.5 text-xs transition-all disabled:opacity-50 ${
+                  active
+                    ? 'border-foreground/30 bg-card font-medium text-foreground shadow-xs'
+                    : 'border-border/75 bg-card/65 text-muted-foreground hover:border-border hover:bg-card hover:text-foreground'
+                }`}
+              >
+                <span className="inline-flex items-center -space-x-1" aria-hidden="true">
+                  {preset.swatches.map((hex, idx) => (
+                    <span
+                      key={idx}
+                      className="inline-block h-2.5 w-2.5 rounded-full ring-1 ring-black/10 dark:ring-white/15"
+                      style={{ backgroundColor: hex }}
+                    />
+                  ))}
+                </span>
+                <span>{t(preset.labelKey)}</span>
+              </button>
+            </Tooltip>
+          );
+        })}
       </motion.div>
     </div>
   );

@@ -6,7 +6,10 @@ import {
   Brain,
   ChevronDown,
   Crosshair,
+  FileText,
+  Image as ImageIcon,
   Loader2,
+  Paperclip,
   Plus,
   RotateCcw,
   Sparkles,
@@ -14,7 +17,16 @@ import {
   X,
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ClipboardEvent,
+  type DragEvent,
+  type FormEvent,
+} from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from '@motus-ai/seed-sdk';
 import {
@@ -26,7 +38,19 @@ import {
   useReducedMotion,
 } from '@motus-ai/seed-sdk/react';
 import type { BuiltinAgentModelSummary } from '../../../shared/agent-runtime';
+import type { WorkbenchBuildAttachment } from '../../../shared/contracts';
 import { userFacingErrorMessage } from '../../lib/errors';
+import {
+  MAX_WORKBENCH_ATTACHMENTS,
+  WORKBENCH_ATTACHMENT_ACCEPT,
+  WORKBENCH_TEXT_ATTACHMENT_ACCEPT,
+  attachmentsToFileUIParts,
+  modelSupportsImageInput,
+  parsePromptAttachmentsDisplay,
+  readWorkbenchAttachmentsFromFiles,
+  resolveActiveAgentModel,
+  type WorkbenchAttachmentDraft,
+} from './workbench-attachments';
 import {
   ChainOfThought,
   Conversation,
@@ -58,6 +82,8 @@ export type WorkbenchPendingPrompt = {
   id: string;
   text: string;
   model?: string;
+  attachments?: WorkbenchBuildAttachment[];
+  stylePrompt?: string;
   /** Open the glassmorphic conversation popover automatically (defaults to false for Hero creation so canvas stays unobstructed). */
   autoOpen?: boolean;
 };
@@ -105,9 +131,12 @@ export function WorkbenchAssistantPanel({
   const [selectedModel, setSelectedModel] = useState('');
   const [resetting, setResetting] = useState(false);
   const [plusMenuOpen, setPlusMenuOpen] = useState(false);
+  const [attachments, setAttachments] = useState<WorkbenchAttachmentDraft[]>([]);
+  const [dragActive, setDragActive] = useState(false);
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const plusMenuRef = useRef<HTMLDivElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const appIdRef = useRef(appId);
   appIdRef.current = appId;
   const modelRef = useRef(selectedModel);
@@ -139,6 +168,10 @@ export function WorkbenchAssistantPanel({
     });
 
   const busy = scaffolding || status === 'submitted' || status === 'streaming';
+  const activeModel = resolveActiveAgentModel(models, selectedModel);
+  const supportsVision = modelSupportsImageInput(activeModel);
+  const hasImageAttachments = attachments.some((item) => item.attachment.kind === 'image');
+  const imageBlockedByModel = hasImageAttachments && !supportsVision;
 
   // Auto-grow single-line pill textarea up to 112px
   useEffect(() => {
@@ -222,8 +255,62 @@ export function WorkbenchAssistantPanel({
     }
     onPendingPromptConsumed?.(pendingPrompt.id);
     clearError();
-    void sendMessage({ text: pendingPrompt.text });
+    const hasExtras = Boolean(pendingPrompt.attachments?.length || pendingPrompt.stylePrompt?.trim());
+    const fileParts = attachmentsToFileUIParts(pendingPrompt.attachments);
+    void sendMessage(
+      { text: pendingPrompt.text, ...(fileParts.length ? { files: fileParts } : {}) },
+      hasExtras
+        ? {
+            body: {
+              ...(pendingPrompt.attachments?.length ? { attachments: pendingPrompt.attachments } : {}),
+              ...(pendingPrompt.stylePrompt?.trim() ? { stylePrompt: pendingPrompt.stylePrompt.trim() } : {}),
+            },
+          }
+        : undefined,
+    );
   }, [appId, clearError, onOpenChange, onPendingPromptConsumed, pendingPrompt, scaffolding, sendMessage, status]);
+
+  const appendFiles = async (fileList: FileList | File[]) => {
+    const { items, warnings } = await readWorkbenchAttachmentsFromFiles(fileList, attachments.length, {
+      allowImages: supportsVision,
+      modelName: activeModel?.name || activeModel?.id,
+    });
+    for (const msg of warnings) toast.warning(msg);
+    if (items.length > 0) {
+      setAttachments((prev) => [...prev, ...items].slice(0, MAX_WORKBENCH_ATTACHMENTS));
+    }
+  };
+
+  const handlePaste = (event: ClipboardEvent<HTMLFormElement>) => {
+    const files = event.clipboardData?.files;
+    if (files && files.length > 0) {
+      event.preventDefault();
+      void appendFiles(files);
+    }
+  };
+
+  const handleDragOver = (event: DragEvent<HTMLFormElement>) => {
+    if (busy) return;
+    if (event.dataTransfer?.types?.includes('Files')) {
+      event.preventDefault();
+      setDragActive(true);
+    }
+  };
+
+  const handleDragLeave = (event: DragEvent<HTMLFormElement>) => {
+    if (!event.currentTarget.contains(event.relatedTarget as Node)) {
+      setDragActive(false);
+    }
+  };
+
+  const handleDrop = (event: DragEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setDragActive(false);
+    if (busy) return;
+    if (event.dataTransfer?.files?.length) {
+      void appendFiles(event.dataTransfer.files);
+    }
+  };
 
   const handleReset = async () => {
     if (busy || resetting || !appId) return;
@@ -239,12 +326,27 @@ export function WorkbenchAssistantPanel({
 
   const handleSubmitText = (text: string) => {
     const trimmed = text.trim();
-    if (!trimmed || busy || !appId) return;
-    const encoded = encodePromptWithCanvasSelection(trimmed, canvasSelection);
+    if ((!trimmed && attachments.length === 0) || busy || !appId) return;
+    if (imageBlockedByModel) {
+      toast.warning(
+        t('workbench.hero.imageUnsupportedWarning', {
+          model: activeModel?.name || activeModel?.id || t('workbench.builder.defaultModel'),
+        }),
+      );
+      return;
+    }
+    const rawPrompt = trimmed || '请参考我上传的附件来调整当前工作台。';
+    const encoded = encodePromptWithCanvasSelection(rawPrompt, canvasSelection);
+    const outgoingAttachments = attachments.map((item) => item.attachment);
+    const fileParts = attachmentsToFileUIParts(outgoingAttachments);
     onSubmitWithSelection?.(canvasSelection ?? null);
     setInput('');
+    setAttachments([]);
     clearError();
-    void sendMessage({ text: encoded });
+    void sendMessage(
+      { text: encoded, ...(fileParts.length ? { files: fileParts } : {}) },
+      outgoingAttachments.length > 0 ? { body: { attachments: outgoingAttachments } } : undefined,
+    );
   };
 
   const handleFormSubmit = (event: FormEvent) => {
@@ -314,13 +416,27 @@ export function WorkbenchAssistantPanel({
                       aria-label={t('workbench.builder.defaultModel')}
                       className="h-7 w-auto max-w-[160px] rounded-full border-transparent bg-transparent px-2 text-[11px] text-muted-foreground shadow-none hover:bg-muted/70 hover:text-foreground"
                     >
-                      <SelectValue placeholder={t('workbench.builder.defaultModel')} />
+                      <SelectValue placeholder={t('workbench.builder.defaultModel')}>
+                        {selectedModel ? activeModel?.name || activeModel?.id : t('workbench.builder.defaultModel')}
+                      </SelectValue>
                     </SelectTrigger>
                     <SelectContent>
                       <SelectItem value="__default__">{t('workbench.builder.defaultModel')}</SelectItem>
                       {models.map((m) => (
                         <SelectItem key={m.id} value={m.id}>
-                          {m.name || m.id}
+                          <span className="flex w-full items-center justify-between gap-2">
+                            <span className="truncate">{m.name || m.id}</span>
+                            {modelSupportsImageInput(m) ? (
+                              <span className="inline-flex shrink-0 items-center gap-0.5 rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                                <ImageIcon size={10} />
+                                {t('workbench.hero.visionModelTag')}
+                              </span>
+                            ) : (
+                              <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                                {t('workbench.hero.textOnlyModelTag')}
+                              </span>
+                            )}
+                          </span>
                         </SelectItem>
                       ))}
                     </SelectContent>
@@ -369,8 +485,12 @@ export function WorkbenchAssistantPanel({
                         .map((p) => (p.type === 'text' ? p.text : ''))
                         .join('')
                         .trim();
-                      if (!rawText) return null;
+                      const imageParts = message.parts.filter(
+                        (p) => p.type === 'file' && typeof p.mediaType === 'string' && p.mediaType.startsWith('image/') && p.url,
+                      );
+                      if (!rawText && imageParts.length === 0) return null;
                       const parsed = parsePromptCanvasSelection(rawText);
+                      const cleanedAttachments = parsePromptAttachmentsDisplay(parsed.text);
                       return (
                         <Message key={message.id} from="user">
                           {parsed.selectionLabel && (
@@ -379,7 +499,36 @@ export function WorkbenchAssistantPanel({
                               <span className="truncate">{parsed.selectionLabel}</span>
                             </span>
                           )}
-                          <MessageContent from="user">{parsed.text}</MessageContent>
+                          {imageParts.length > 0 && (
+                            <div className="flex max-w-[86%] flex-wrap justify-end gap-1.5">
+                              {imageParts.map((part, idx) =>
+                                part.type === 'file' ? (
+                                  <img
+                                    key={`${message.id}-img-${idx}`}
+                                    src={part.url}
+                                    alt={part.filename || 'reference'}
+                                    className="h-14 w-14 rounded-lg border border-border/70 object-cover shadow-xs"
+                                  />
+                                ) : null,
+                              )}
+                            </div>
+                          )}
+                          {cleanedAttachments.attachedFileNames.length > 0 && imageParts.length === 0 && (
+                            <div className="flex max-w-[86%] flex-wrap justify-end gap-1">
+                              {cleanedAttachments.attachedFileNames.map((name, idx) => (
+                                <span
+                                  key={`${message.id}-att-${idx}`}
+                                  className="inline-flex items-center gap-1 rounded-full border border-border bg-muted/70 px-2 py-0.5 text-[10.5px] text-muted-foreground"
+                                >
+                                  <FileText size={10} className="shrink-0" />
+                                  <span className="max-w-[140px] truncate">{name}</span>
+                                </span>
+                              ))}
+                            </div>
+                          )}
+                          {cleanedAttachments.text && (
+                            <MessageContent from="user">{cleanedAttachments.text}</MessageContent>
+                          )}
                         </Message>
                       );
                     }
@@ -496,26 +645,74 @@ export function WorkbenchAssistantPanel({
       </AnimatePresence>
 
       <AnimatePresence>
-        {canvasSelection && (
+        {(canvasSelection || attachments.length > 0) && (
           <motion.div
             key="workbench-selection-chip"
             initial={reducedMotion ? false : { opacity: 0, y: 4 }}
             animate={{ opacity: 1, y: 0 }}
             exit={reducedMotion ? undefined : { opacity: 0, y: 4 }}
             transition={{ duration: reducedMotion ? 0 : 0.15 }}
-            className="pointer-events-auto mb-2 inline-flex max-w-[min(560px,calc(100%-1rem))] items-center gap-1.5 rounded-full border border-[#007aff]/30 bg-card/95 px-3 py-1 text-[11.5px] font-medium text-[#007aff] shadow-sm backdrop-blur-md dark:border-[#0a84ff]/35 dark:text-[#0a84ff]"
+            className="pointer-events-auto mb-2 flex w-full max-w-[620px] flex-wrap items-center justify-center gap-1.5"
           >
-            <Crosshair size={12} className="shrink-0" />
-            <span className="truncate">{canvasSelection.label}</span>
-            {onClearSelection && (
-              <button
-                type="button"
-                onClick={onClearSelection}
-                className="ml-0.5 rounded-full p-0.5 text-[#007aff]/80 transition-colors hover:bg-[#007aff]/15 hover:text-[#007aff] dark:text-[#0a84ff]"
-                aria-label="Clear selection"
+            {canvasSelection && (
+              <div className="inline-flex max-w-[min(560px,calc(100%-1rem))] items-center gap-1.5 rounded-full border border-[#007aff]/30 bg-card/95 px-3 py-1 text-[11.5px] font-medium text-[#007aff] shadow-sm backdrop-blur-md dark:border-[#0a84ff]/35 dark:text-[#0a84ff]">
+                <Crosshair size={12} className="shrink-0" />
+                <span className="truncate">{canvasSelection.label}</span>
+                {onClearSelection && (
+                  <button
+                    type="button"
+                    onClick={onClearSelection}
+                    className="ml-0.5 rounded-full p-0.5 text-[#007aff]/80 transition-colors hover:bg-[#007aff]/15 hover:text-[#007aff] dark:text-[#0a84ff]"
+                    aria-label="Clear selection"
+                  >
+                    <X size={11} />
+                  </button>
+                )}
+              </div>
+            )}
+            {attachments.map((item) => (
+              <div
+                key={item.id}
+                className="inline-flex max-w-[190px] items-center gap-1.5 rounded-full border border-border bg-card/95 py-0.5 pr-1.5 pl-1 text-[11px] font-medium text-foreground shadow-sm backdrop-blur-md"
               >
-                <X size={11} />
-              </button>
+                {item.attachment.kind === 'image' && item.previewUrl ? (
+                  <img
+                    src={item.previewUrl}
+                    alt={item.attachment.name}
+                    className="h-5 w-5 shrink-0 rounded-full border border-border/60 object-cover"
+                  />
+                ) : (
+                  <span className="grid h-5 w-5 shrink-0 place-items-center rounded-full bg-muted text-muted-foreground">
+                    <FileText size={11} />
+                  </span>
+                )}
+                <span className="min-w-0 truncate">{item.attachment.name}</span>
+                <button
+                  type="button"
+                  onClick={() => setAttachments((prev) => prev.filter((a) => a.id !== item.id))}
+                  aria-label={`移除 ${item.attachment.name}`}
+                  className="grid h-4 w-4 shrink-0 place-items-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                >
+                  <X size={10} />
+                </button>
+              </div>
+            ))}
+            {imageBlockedByModel && (
+              <div className="inline-flex max-w-[min(560px,calc(100%-1rem))] items-center gap-1.5 rounded-full border border-amber-500/35 bg-card/95 px-3 py-1 text-[11px] font-medium text-amber-700 shadow-sm backdrop-blur-md dark:text-amber-300">
+                <AlertTriangle size={12} className="shrink-0" />
+                <span className="truncate">
+                  {t('workbench.hero.imageUnsupportedWarning', {
+                    model: activeModel?.name || activeModel?.id || t('workbench.builder.defaultModel'),
+                  })}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setAttachments((prev) => prev.filter((item) => item.attachment.kind !== 'image'))}
+                  className="shrink-0 underline underline-offset-2"
+                >
+                  {t('workbench.hero.removeImages')}
+                </button>
+              </div>
             )}
           </motion.div>
         )}
@@ -526,8 +723,26 @@ export function WorkbenchAssistantPanel({
         layoutId={reducedMotion ? undefined : 'workbench-composer-shell'}
         transition={WORKBENCH_COMPOSER_SPRING}
         onSubmit={handleFormSubmit}
-        className="pointer-events-auto relative flex w-full max-w-[620px] items-center gap-1.5 rounded-[28px] border border-border/90 bg-card/95 py-1.5 pr-2 pl-2.5 shadow-[0_12px_36px_-10px_rgba(0,0,0,0.18)] backdrop-blur-xl transition-colors dark:bg-card/92"
+        onPaste={handlePaste}
+        onDragOver={handleDragOver}
+        onDragLeave={handleDragLeave}
+        onDrop={handleDrop}
+        className={`pointer-events-auto relative flex w-full max-w-[620px] items-center gap-1.5 rounded-[28px] border bg-card/95 py-1.5 pr-2 pl-2.5 shadow-[0_12px_36px_-10px_rgba(0,0,0,0.18)] backdrop-blur-xl transition-colors dark:bg-card/92 ${
+          dragActive ? 'border-[#007aff]/60 bg-[#007aff]/[0.04] dark:border-[#0a84ff]/60' : 'border-border/90'
+        }`}
       >
+        <input
+          ref={fileInputRef}
+          type="file"
+          multiple
+          accept={supportsVision ? WORKBENCH_ATTACHMENT_ACCEPT : WORKBENCH_TEXT_ATTACHMENT_ACCEPT}
+          onChange={(event) => {
+            if (event.target.files?.length) void appendFiles(event.target.files);
+            event.target.value = '';
+          }}
+          className="hidden"
+          aria-hidden="true"
+        />
         {/* Left: + menu & #007aff element picker */}
         <div className="relative flex shrink-0 items-center gap-0.5" ref={plusMenuRef}>
           <button
@@ -561,6 +776,19 @@ export function WorkbenchAssistantPanel({
 
           {plusMenuOpen && (
             <div className="absolute bottom-11 left-0 z-40 w-56 rounded-xl border border-border bg-card/98 p-1.5 shadow-xl backdrop-blur-xl">
+              <button
+                type="button"
+                onClick={() => {
+                  setPlusMenuOpen(false);
+                  fileInputRef.current?.click();
+                }}
+                disabled={busy}
+                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs text-foreground transition-colors hover:bg-muted disabled:opacity-40"
+              >
+                <Paperclip size={13} />
+                <span>{supportsVision ? t('workbench.hero.attachFiles') : t('workbench.hero.attachTextFiles')}</span>
+              </button>
+              <div className="my-1 border-t border-border" />
               {models.length > 0 && (
                 <div className="px-2 py-1.5">
                   <div className="mb-1 text-[10.5px] font-medium text-muted-foreground">
@@ -575,13 +803,27 @@ export function WorkbenchAssistantPanel({
                     disabled={busy}
                   >
                     <SelectTrigger size="sm" className="h-8 w-full text-xs">
-                      <SelectValue placeholder={t('workbench.builder.defaultModel')} />
+                      <SelectValue placeholder={t('workbench.builder.defaultModel')}>
+                        {selectedModel ? activeModel?.name || activeModel?.id : t('workbench.builder.defaultModel')}
+                      </SelectValue>
                     </SelectTrigger>
                     <SelectContent>
                       <SelectItem value="__default__">{t('workbench.builder.defaultModel')}</SelectItem>
                       {models.map((m) => (
                         <SelectItem key={m.id} value={m.id}>
-                          {m.name || m.id}
+                          <span className="flex w-full items-center justify-between gap-2">
+                            <span className="truncate">{m.name || m.id}</span>
+                            {modelSupportsImageInput(m) ? (
+                              <span className="inline-flex shrink-0 items-center gap-0.5 rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                                <ImageIcon size={10} />
+                                {t('workbench.hero.visionModelTag')}
+                              </span>
+                            ) : (
+                              <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                                {t('workbench.hero.textOnlyModelTag')}
+                              </span>
+                            )}
+                          </span>
                         </SelectItem>
                       ))}
                     </SelectContent>
@@ -654,11 +896,11 @@ export function WorkbenchAssistantPanel({
           ) : (
             <button
               type="submit"
-              disabled={!hasText || !appId}
+              disabled={(!hasText && attachments.length === 0) || !appId || imageBlockedByModel}
               title={t('workbench.builder.send')}
               aria-label={t('workbench.builder.send')}
               className={`grid h-9 w-9 place-items-center rounded-full transition-all ${
-                hasText && appId
+                (hasText || attachments.length > 0) && appId && !imageBlockedByModel
                   ? 'bg-[#007aff] text-white shadow-xs hover:opacity-90 dark:bg-[#0a84ff]'
                   : 'bg-muted text-muted-foreground/60'
               }`}
