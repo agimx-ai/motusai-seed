@@ -9,9 +9,9 @@ function formatToolJson(value: unknown): string {
 }
 
 /**
- * Builds the 10 dedicated build-time tools attached ONLY to the `workbench-build` profile.
+ * Builds the 11 dedicated build-time tools attached ONLY to the `workbench-build` profile.
  * Agents never get arbitrary shell/filesystem access; all mutations go through Staging -> Verify -> Publish,
- * and staged uploaded files (.zip/.xlsx/.docx/.pdf/large source) are inspected read-only via attachmentId.
+ * staged uploaded files are inspected read-only via attachmentId, and enterprise datasets support bounded 5-row previews.
  */
 export function buildWorkbenchBuildTools(
   invoke: WorkbenchHostInvoker,
@@ -213,6 +213,36 @@ export function buildWorkbenchBuildTools(
           details: result,
         };
       },
+    }),
+    defineTool({
+      name: 'workbench_preview_dataset',
+      label: 'Preview Enterprise Dataset',
+      description:
+        'Fetch a bounded read-only sample (up to 5 real rows) from an authorized enterprise dataset to inspect actual value formats, enums, date strings, and numeric units before writing useDatasetQuery UI code.',
+      parameters: Type.Object({
+        datasetId: Type.String({ description: 'Dataset ID from [Referenced live enterprise datasets] or _runtime/data-catalog.md.' }),
+        limit: Type.Optional(Type.Number({ description: 'Sample rows to inspect (1-5, default 5).' })),
+        select: Type.Optional(Type.Array(Type.String(), { description: 'Optional subset of field names to project.' })),
+        filters: Type.Optional(
+          Type.Array(
+            Type.Object({
+              field: Type.String(),
+              op: Type.String(),
+              value: Type.Any(),
+            }),
+          ),
+        ),
+        sort: Type.Optional(
+          Type.Array(
+            Type.Object({
+              field: Type.String(),
+              direction: Type.Optional(Type.Union([Type.Literal('asc'), Type.Literal('desc')])),
+            }),
+          ),
+        ),
+      }),
+      execute: async (_id, params, signal) =>
+        callTool({ type: 'dataset.preview', ...params }, signal),
     }),
   ];
 }

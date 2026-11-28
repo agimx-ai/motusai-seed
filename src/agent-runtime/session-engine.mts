@@ -550,6 +550,7 @@ export class BuiltinAgentSessionEngine {
     const promptImages: ImageContent[] = [];
     const textAttachmentBlocks: string[] = [];
     const stagedAttachmentLines: string[] = [];
+    const datasetMentionBlocks: string[] = [];
     const imageNames: string[] = [];
     for (const rawItem of rawAttachments) {
       if (!rawItem || typeof rawItem !== 'object') continue;
@@ -574,6 +575,32 @@ export class BuiltinAgentSessionEngine {
         const safeSummary = typeof item.summary === 'string' ? item.summary : '';
         stagedAttachmentLines.push(
           `- attachment_id="${item.attachmentId}" name="${safeName}" format="${safeFormat}" size=${safeSize}: ${safeSummary}`,
+        );
+      } else if (item.kind === 'dataset' && typeof item.datasetId === 'string' && item.datasetId) {
+        const safeName = (typeof item.displayName === 'string' && item.displayName ? item.displayName : item.datasetId).replace(/"/g, "'");
+        const cacheLabel = item.cachePolicy?.kind
+          ? item.cachePolicy.kind === 'ttl' && item.cachePolicy.ttl_seconds
+            ? `ttl(${item.cachePolicy.ttl_seconds}s)`
+            : item.cachePolicy.kind
+          : 'no_store';
+        const fieldSummary = Array.isArray(item.fields) && item.fields.length
+          ? item.fields
+              .slice(0, 24)
+              .map((f) => {
+                const flags = [f.filterable ? 'filter' : '', f.sortable ? 'sort' : '', f.masked ? 'masked' : '']
+                  .filter(Boolean)
+                  .join(',');
+                const enums = f.enum_values?.length ? ` enum=[${f.enum_values.slice(0, 6).join('|')}]` : '';
+                return `${f.name} (${f.label}: ${f.type}${flags ? ` [${flags}]` : ''}${enums})`;
+              })
+              .join('; ')
+          : '';
+        datasetMentionBlocks.push(
+          [
+            `- dataset_id="${item.datasetId}" name="${safeName}" source="${item.sourceKind || 'enterprise'}" cache_policy="${cacheLabel}" operations=[${(item.operations ?? ['read']).join(',')}]`,
+            ...(item.description ? [`  description: ${item.description}`] : []),
+            ...(fieldSummary ? [`  fields: ${fieldSummary}`] : []),
+          ].join('\n'),
         );
       }
     }
@@ -664,6 +691,11 @@ export class BuiltinAgentSessionEngine {
     if (stagedAttachmentLines.length) {
       attachmentSections.push(
         `[Attached workspace files — call workbench_list_attachment / workbench_read_attachment on demand]\n${stagedAttachmentLines.join('\n')}`,
+      );
+    }
+    if (datasetMentionBlocks.length) {
+      attachmentSections.push(
+        `[Referenced live enterprise datasets — bind via useDatasetQuery, declare in meta.json datasets, and inspect samples with workbench_preview_dataset]\n${datasetMentionBlocks.join('\n')}`,
       );
     }
     const effectiveText = attachmentSections.length

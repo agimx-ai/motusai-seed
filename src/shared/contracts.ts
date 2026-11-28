@@ -30,6 +30,39 @@ export type WorkbenchStageAttachmentInput =
 
 export type WorkbenchStagedAttachment = Extract<WorkbenchBuildAttachment, { kind: 'staged_file' }>;
 
+export type WorkbenchDatasetCatalogItem = {
+  datasetId: string;
+  displayName: string;
+  description: string;
+  sourceKind?: 'sql_db' | 'rest_api' | 'wecom_smartsheet' | 'excel_import' | 'materialized';
+  cachePolicy: { kind: 'no_store' | 'ttl' | 'allow_local'; ttl_seconds?: number };
+  operations: Array<'read' | 'aggregate'>;
+  fields: Array<{
+    name: string;
+    label: string;
+    type: string;
+    description?: string;
+    filterable?: boolean;
+    sortable?: boolean;
+    nullable?: boolean;
+    masked?: boolean;
+    enum_values?: string[];
+  }>;
+  maxPageSize?: number;
+  providerPluginId: string;
+  providerName?: string;
+  factoryName?: string;
+};
+
+export type WorkbenchDatasetCatalogResult = {
+  status: 'ready' | 'no_provider' | 'disconnected' | 'error';
+  datasets: WorkbenchDatasetCatalogItem[];
+  fetchedAt?: string;
+  factoryName?: string;
+  error?: string;
+  errorCode?: string;
+};
+
 export type AuthStatus = 'signed_out' | 'authorizing' | 'signed_in' | 'error';
 export type SeedAppNavigationTarget = SeedNavigationTarget | { destination: 'experience-tips'; tipId: string };
 export type MascotState = 'idle' | 'running' | 'working' | 'waiting' | 'review' | 'failed';
@@ -484,6 +517,7 @@ export type SeedApi = {
     run?: import('./agent-runtime').BuiltinAgentRunState;
   }>;
   workbenchStageAttachment(input: WorkbenchStageAttachmentInput): Promise<WorkbenchStagedAttachment>;
+  workbenchListDatasets(options?: { refresh?: boolean }): Promise<WorkbenchDatasetCatalogResult>;
   workbenchBuildSubmit(input: {
     appId?: string;
     text: string;
@@ -590,6 +624,7 @@ export const ipcChannels = {
   workbenchCall: 'seed:workbench:call',
   workbenchPickSeedAppFile: 'seed:workbench:pick-seedapp-file',
   workbenchStageAttachment: 'seed:workbench:stage-attachment',
+  workbenchListDatasets: 'seed:workbench:list-datasets',
   workbenchBuildSession: 'seed:workbench:build-session',
   workbenchBuildSubmit: 'seed:workbench:build-submit',
   workbenchBuildPoll: 'seed:workbench:build-poll',

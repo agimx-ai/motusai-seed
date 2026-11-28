@@ -94,6 +94,16 @@ export type BuiltinAgentSessionMessage = {
 
 export type WorkbenchStagedAttachmentFormat = 'zip' | 'xlsx' | 'docx' | 'pdf' | 'text' | 'binary';
 
+export type WorkbenchDatasetAttachmentField = {
+  name: string;
+  label: string;
+  type: string;
+  filterable?: boolean;
+  sortable?: boolean;
+  masked?: boolean;
+  enum_values?: string[];
+};
+
 export type WorkbenchBuildAttachment =
   | {
       kind: 'image';
@@ -117,6 +127,16 @@ export type WorkbenchBuildAttachment =
       size: number;
       format: WorkbenchStagedAttachmentFormat;
       summary: string;
+    }
+  | {
+      kind: 'dataset';
+      datasetId: string;
+      displayName: string;
+      description?: string;
+      sourceKind?: 'sql_db' | 'rest_api' | 'wecom_smartsheet' | 'excel_import' | 'materialized';
+      cachePolicy?: { kind: 'no_store' | 'ttl' | 'allow_local'; ttl_seconds?: number };
+      operations?: Array<'read' | 'aggregate'>;
+      fields?: WorkbenchDatasetAttachmentField[];
     };
 
 export type BuiltinAgentRunStatus = 'running' | 'completed' | 'failed' | 'cancelled';

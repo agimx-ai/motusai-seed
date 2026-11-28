@@ -60,7 +60,7 @@ export function parsePromptAttachmentsDisplay(rawText: string): {
   });
 
   cleaned = cleaned.replace(
-    /\n*\[Attached reference files\]\n([\s\S]*?)(?=\n*\[Attached workspace files|$)/,
+    /\n*\[Attached reference files\]\n([\s\S]*?)(?=\n*\[(?:Attached workspace files|Referenced live enterprise datasets)|$)/,
     (_, block: string) => {
       const nameRe = /<attached_file name="([^"]*)">/g;
       let match: RegExpExecArray | null;
@@ -72,7 +72,19 @@ export function parsePromptAttachmentsDisplay(rawText: string): {
   );
 
   cleaned = cleaned.replace(
-    /\n*\[Attached workspace files[^\]]*\]\n([\s\S]*)$/,
+    /\n*\[Attached workspace files[^\]]*\]\n([\s\S]*?)(?=\n*\[Referenced live enterprise datasets|$)/,
+    (_, block: string) => {
+      const nameRe = /name="([^"]*)"/g;
+      let match: RegExpExecArray | null;
+      while ((match = nameRe.exec(block)) !== null) {
+        if (match[1]) attachedFileNames.push(match[1]);
+      }
+      return '';
+    },
+  );
+
+  cleaned = cleaned.replace(
+    /\n*\[Referenced live enterprise datasets[^\]]*\]\n([\s\S]*)$/,
     (_, block: string) => {
       const nameRe = /name="([^"]*)"/g;
       let match: RegExpExecArray | null;
@@ -91,7 +103,7 @@ export function parsePromptAttachmentsDisplay(rawText: string): {
 
 export type WorkbenchAttachmentDraft = {
   id: string;
-  attachment: WorkbenchBuildAttachment;
+  attachment: Exclude<WorkbenchBuildAttachment, { kind: 'dataset' }>;
   previewUrl?: string;
 };
 
@@ -154,7 +166,9 @@ const TEXT_EXTENSIONS = new Set([
   '.log',
 ]);
 
-async function stageFileViaMain(file: File): Promise<WorkbenchBuildAttachment> {
+async function stageFileViaMain(
+  file: File,
+): Promise<Extract<WorkbenchBuildAttachment, { kind: 'staged_file' }>> {
   const stageApi = typeof window !== 'undefined' ? window.motusSeed?.workbenchStageAttachment : undefined;
   if (!stageApi) {
     throw new Error('当前环境不支持暂存二进制或大文件附件。');

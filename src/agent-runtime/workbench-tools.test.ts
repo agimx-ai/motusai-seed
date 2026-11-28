@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { buildWorkbenchBuildTools, formatWorkbenchLiveContext } from './workbench-tools.mjs';
 
 describe('workbench-build agent tools', () => {
-  it('registers all 10 dedicated workbench tools and forwards structured host operations', async () => {
+  it('registers all 11 dedicated workbench tools and forwards structured host operations', async () => {
     const invoke = vi.fn(async (operation: Record<string, unknown>) => ({ ok: true, echoed: operation.type }));
     const tools = buildWorkbenchBuildTools(invoke);
     expect(tools.map((tool) => tool.name)).toEqual([
@@ -16,7 +16,21 @@ describe('workbench-build agent tools', () => {
       'workbench_git_revert',
       'workbench_list_attachment',
       'workbench_read_attachment',
+      'workbench_preview_dataset',
     ]);
+
+    const previewTool = tools.find((tool) => tool.name === 'workbench_preview_dataset')!;
+    await previewTool.execute(
+      'call-preview',
+      { datasetId: 'mes.work_orders', limit: 3 },
+      undefined,
+      undefined,
+      {} as never,
+    );
+    expect(invoke).toHaveBeenCalledWith(
+      { type: 'dataset.preview', datasetId: 'mes.work_orders', limit: 3 },
+      undefined,
+    );
 
     const createTool = tools.find((tool) => tool.name === 'workbench_create_app')!;
     const createResult = await createTool.execute(

@@ -203,6 +203,10 @@ export function registerIpc(runtime: SeedRuntime) {
       .parse(input);
     return runtime.workbenchStageAttachment(parsed);
   });
+  handle(ipcChannels.workbenchListDatasets, (_event, input) => {
+    const parsed = z.object({ refresh: z.boolean().optional() }).strict().optional().parse(input);
+    return runtime.workbenchListDatasets(parsed);
+  });
   handle(ipcChannels.workbenchBuildSession, (_event, input) => {
     const parsed = z
       .object({
@@ -244,6 +248,41 @@ export function registerIpc(runtime: SeedRuntime) {
           summary: z.string().min(1).max(2_000),
         })
         .strict(),
+      z
+        .object({
+          kind: z.literal('dataset'),
+          datasetId: z.string().regex(/^[a-zA-Z0-9._-]{1,128}$/),
+          displayName: z.string().min(1).max(200),
+          description: z.string().max(1_000).optional(),
+          sourceKind: z
+            .enum(['sql_db', 'rest_api', 'wecom_smartsheet', 'excel_import', 'materialized'])
+            .optional(),
+          cachePolicy: z
+            .object({
+              kind: z.enum(['no_store', 'ttl', 'allow_local']),
+              ttl_seconds: z.number().int().min(1).max(30 * 86_400).optional(),
+            })
+            .strict()
+            .optional(),
+          operations: z.array(z.enum(['read', 'aggregate'])).max(4).optional(),
+          fields: z
+            .array(
+              z
+                .object({
+                  name: z.string().min(1).max(128),
+                  label: z.string().min(1).max(200),
+                  type: z.string().min(1).max(64),
+                  filterable: z.boolean().optional(),
+                  sortable: z.boolean().optional(),
+                  masked: z.boolean().optional(),
+                  enum_values: z.array(z.string().max(120)).max(64).optional(),
+                })
+                .strict(),
+            )
+            .max(200)
+            .optional(),
+        })
+        .strict(),
     ]);
     const parsed = z
       .object({
@@ -251,7 +290,7 @@ export function registerIpc(runtime: SeedRuntime) {
         text: z.string().trim().min(1).max(50_000),
         model: z.string().min(1).max(200).optional(),
         thinking: z.string().min(1).max(64).optional(),
-        attachments: z.array(attachmentSchema).max(4).optional(),
+        attachments: z.array(attachmentSchema).max(12).optional(),
         stylePrompt: z.string().max(4_000).optional(),
       })
       .strict()

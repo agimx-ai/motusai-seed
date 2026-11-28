@@ -1,6 +1,7 @@
 import {
   AlertTriangle,
   ArrowUp,
+  Database,
   FileArchive,
   FileSpreadsheet,
   FileText,
@@ -11,7 +12,9 @@ import {
 } from 'lucide-react';
 import { motion } from 'motion/react';
 import {
+  useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type ClipboardEvent,
@@ -31,7 +34,11 @@ import {
   useReducedMotion,
 } from '@motus-ai/seed-sdk/react';
 import type { BuiltinAgentModelSummary } from '../../../shared/agent-runtime';
-import type { WorkbenchBuildAttachment } from '../../../shared/contracts';
+import type {
+  WorkbenchBuildAttachment,
+  WorkbenchDatasetCatalogItem,
+  WorkbenchDatasetCatalogResult,
+} from '../../../shared/contracts';
 import { AppLogo } from '../../components/AppBrand';
 import {
   MAX_WORKBENCH_ATTACHMENTS,
@@ -42,6 +49,16 @@ import {
   resolveActiveAgentModel,
   type WorkbenchAttachmentDraft,
 } from './workbench-attachments';
+import {
+  MAX_WORKBENCH_DATASET_MENTIONS,
+  applyMentionSelection,
+  datasetItemToAttachment,
+  detectActiveMention,
+  filterDatasetsByQuery,
+  formatDatasetTooltip,
+  type ActiveMentionMatch,
+} from './workbench-mentions';
+import { WorkbenchMentionPopover } from './WorkbenchMentionPopover';
 import {
   DEFAULT_WORKBENCH_STYLE_ID,
   WORKBENCH_STYLE_PRESETS,
@@ -75,6 +92,12 @@ export function WorkbenchNewHero({ busy, onSubmitPrompt }: WorkbenchNewHeroProps
   const [models, setModels] = useState<BuiltinAgentModelSummary[]>([]);
   const [selectedModel, setSelectedModel] = useState('');
   const [attachments, setAttachments] = useState<WorkbenchAttachmentDraft[]>([]);
+  const [selectedDatasets, setSelectedDatasets] = useState<WorkbenchDatasetCatalogItem[]>([]);
+  const [mentionOpen, setMentionOpen] = useState(false);
+  const [mentionMatch, setMentionMatch] = useState<ActiveMentionMatch | null>(null);
+  const [mentionActiveIndex, setMentionActiveIndex] = useState(0);
+  const [datasetCatalog, setDatasetCatalog] = useState<WorkbenchDatasetCatalogResult | null>(null);
+  const [datasetLoading, setDatasetLoading] = useState(false);
   const [dragActive, setDragActive] = useState(false);
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -84,6 +107,91 @@ export function WorkbenchNewHero({ busy, onSubmitPrompt }: WorkbenchNewHeroProps
   const supportsVision = modelSupportsImageInput(activeModel);
   const hasImageAttachments = attachments.some((item) => item.attachment.kind === 'image');
   const imageBlockedByModel = hasImageAttachments && !supportsVision;
+  const selectedDatasetIds = useMemo(
+    () => new Set(selectedDatasets.map((d) => d.datasetId)),
+    [selectedDatasets],
+  );
+  const filteredDatasets = useMemo(
+    () => filterDatasetsByQuery(datasetCatalog?.datasets ?? [], mentionMatch?.query ?? ''),
+    [datasetCatalog?.datasets, mentionMatch?.query],
+  );
+
+  const loadDatasetCatalog = useCallback(async (refresh = false) => {
+    const api = window.motusSeed?.workbenchListDatasets;
+    if (!api) return;
+    setDatasetLoading(true);
+    try {
+      const result = await api({ refresh });
+      setDatasetCatalog(result);
+    } catch (err) {
+      setDatasetCatalog({
+        status: 'error',
+        datasets: [],
+        error: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setDatasetLoading(false);
+    }
+  }, []);
+
+  const syncMentionFromText = useCallback(
+    (nextValue: string, caretIndex: number) => {
+      const match = detectActiveMention(nextValue, caretIndex);
+      if (match) {
+        setMentionMatch(match);
+        setMentionActiveIndex(0);
+        setMentionOpen(true);
+        if (!datasetCatalog && !datasetLoading) {
+          void loadDatasetCatalog(false);
+        }
+      } else {
+        setMentionMatch((prev) => {
+          if (prev) setMentionOpen(false);
+          return null;
+        });
+      }
+    },
+    [datasetCatalog, datasetLoading, loadDatasetCatalog],
+  );
+
+  const handleSelectDataset = useCallback(
+    (item: WorkbenchDatasetCatalogItem) => {
+      const fromTyping = mentionMatch !== null;
+      if (fromTyping) {
+        const applied = applyMentionSelection(prompt, mentionMatch);
+        setPrompt(applied.nextText);
+        setMentionMatch(null);
+        setMentionOpen(false);
+        setSelectedDatasets((prev) => {
+          if (prev.some((d) => d.datasetId === item.datasetId)) return prev;
+          if (prev.length >= MAX_WORKBENCH_DATASET_MENTIONS) {
+            toast.warning(t('workbench.mention.maxSelectedWarning', { max: MAX_WORKBENCH_DATASET_MENTIONS }));
+            return prev;
+          }
+          return [...prev, item];
+        });
+        requestAnimationFrame(() => {
+          const el = textareaRef.current;
+          if (el) {
+            el.focus();
+            el.setSelectionRange(applied.nextCaret, applied.nextCaret);
+          }
+        });
+      } else {
+        setSelectedDatasets((prev) => {
+          if (prev.some((d) => d.datasetId === item.datasetId)) {
+            return prev.filter((d) => d.datasetId !== item.datasetId);
+          }
+          if (prev.length >= MAX_WORKBENCH_DATASET_MENTIONS) {
+            toast.warning(t('workbench.mention.maxSelectedWarning', { max: MAX_WORKBENCH_DATASET_MENTIONS }));
+            return prev;
+          }
+          return [...prev, item];
+        });
+      }
+    },
+    [mentionMatch, prompt, t],
+  );
 
   useEffect(() => {
     textareaRef.current?.focus();
@@ -137,7 +245,7 @@ export function WorkbenchNewHero({ busy, onSubmitPrompt }: WorkbenchNewHeroProps
 
   const submitText = (text: string) => {
     const trimmed = text.trim();
-    if ((!trimmed && attachments.length === 0) || busy) return;
+    if ((!trimmed && attachments.length === 0 && selectedDatasets.length === 0) || busy) return;
     if (imageBlockedByModel) {
       toast.warning(
         t('workbench.hero.imageUnsupportedWarning', {
@@ -147,12 +255,22 @@ export function WorkbenchNewHero({ busy, onSubmitPrompt }: WorkbenchNewHeroProps
       return;
     }
     const preset = getWorkbenchStylePreset(styleId);
-    const effectivePrompt = trimmed || '请参考我上传的附件来构建这个工作台应用。';
+    const effectivePrompt =
+      trimmed ||
+      (selectedDatasets.length > 0
+        ? '请基于我引用的真实企业数据集构建这个工作台应用。'
+        : '请参考我上传的附件来构建这个工作台应用。');
+    const outgoingAttachments: WorkbenchBuildAttachment[] = [
+      ...attachments.map((item) => item.attachment),
+      ...selectedDatasets.map(datasetItemToAttachment),
+    ];
+    setMentionOpen(false);
+    setMentionMatch(null);
     onSubmitPrompt({
       prompt: effectivePrompt,
       styleId,
       stylePrompt: preset.systemDirective,
-      ...(attachments.length > 0 ? { attachments: attachments.map((item) => item.attachment) } : {}),
+      ...(outgoingAttachments.length > 0 ? { attachments: outgoingAttachments } : {}),
       ...(selectedModel ? { model: selectedModel } : {}),
     });
   };
@@ -211,8 +329,28 @@ export function WorkbenchNewHero({ busy, onSubmitPrompt }: WorkbenchNewHeroProps
           aria-hidden="true"
         />
 
-        {attachments.length > 0 && (
+        {(attachments.length > 0 || selectedDatasets.length > 0) && (
           <div className="flex flex-wrap items-center gap-2 px-4 pt-3.5 pb-0.5">
+            {selectedDatasets.map((ds) => (
+              <div
+                key={ds.datasetId}
+                title={formatDatasetTooltip(ds)}
+                className="inline-flex max-w-[240px] items-center gap-1.5 rounded-xl border border-[#007aff]/25 bg-[#007aff]/[0.07] py-1 pr-2 pl-2 text-xs text-foreground dark:border-[#0a84ff]/30 dark:bg-[#0a84ff]/12"
+              >
+                <Database size={13} className="shrink-0 text-[#007aff] dark:text-[#0a84ff]" />
+                <span className="min-w-0 truncate text-[11.5px] font-medium text-[#0066d6] dark:text-[#66b0ff]">
+                  {ds.displayName}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setSelectedDatasets((prev) => prev.filter((item) => item.datasetId !== ds.datasetId))}
+                  aria-label={`移除 ${ds.displayName}`}
+                  className="grid h-4 w-4 shrink-0 place-items-center rounded-full text-muted-foreground transition-colors hover:bg-background hover:text-foreground"
+                >
+                  <X size={11} />
+                </button>
+              </div>
+            ))}
             {attachments.map((item) => {
               const format = item.attachment.kind === 'staged_file' ? item.attachment.format : null;
               const chipTitle =
@@ -278,8 +416,42 @@ export function WorkbenchNewHero({ busy, onSubmitPrompt }: WorkbenchNewHeroProps
         <textarea
           ref={textareaRef}
           value={prompt}
-          onChange={(event) => setPrompt(event.target.value)}
+          onChange={(event) => {
+            const val = event.target.value;
+            setPrompt(val);
+            syncMentionFromText(val, event.target.selectionStart ?? val.length);
+          }}
+          onClick={(event) => {
+            const el = event.currentTarget;
+            syncMentionFromText(el.value, el.selectionStart ?? el.value.length);
+          }}
           onKeyDown={(event) => {
+            if (mentionOpen) {
+              if (event.key === 'Escape') {
+                event.preventDefault();
+                setMentionOpen(false);
+                setMentionMatch(null);
+                return;
+              }
+              if (event.key === 'ArrowDown' && filteredDatasets.length > 0) {
+                event.preventDefault();
+                setMentionActiveIndex((prev) => (prev + 1) % filteredDatasets.length);
+                return;
+              }
+              if (event.key === 'ArrowUp' && filteredDatasets.length > 0) {
+                event.preventDefault();
+                setMentionActiveIndex((prev) => (prev - 1 + filteredDatasets.length) % filteredDatasets.length);
+                return;
+              }
+              if ((event.key === 'Enter' || event.key === 'Tab') && !event.shiftKey && !event.nativeEvent.isComposing) {
+                const candidate = filteredDatasets[mentionActiveIndex];
+                if (candidate) {
+                  event.preventDefault();
+                  handleSelectDataset(candidate);
+                  return;
+                }
+              }
+            }
             if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
               event.preventDefault();
               submitText(prompt);
@@ -349,7 +521,7 @@ export function WorkbenchNewHero({ busy, onSubmitPrompt }: WorkbenchNewHeroProps
             <Button
               type="submit"
               size="icon"
-              disabled={busy || (!prompt.trim() && attachments.length === 0) || imageBlockedByModel}
+              disabled={busy || (!prompt.trim() && attachments.length === 0 && selectedDatasets.length === 0) || imageBlockedByModel}
               aria-label={t('workbench.builder.send')}
               className="rounded-full"
             >
@@ -357,6 +529,23 @@ export function WorkbenchNewHero({ busy, onSubmitPrompt }: WorkbenchNewHeroProps
             </Button>
           </div>
         </div>
+
+        <WorkbenchMentionPopover
+          open={mentionOpen}
+          query={mentionMatch?.query ?? ''}
+          catalog={datasetCatalog}
+          loading={datasetLoading}
+          selectedDatasetIds={selectedDatasetIds}
+          activeIndex={mentionActiveIndex}
+          onActiveIndexChange={setMentionActiveIndex}
+          onSelect={handleSelectDataset}
+          onRefresh={() => void loadDatasetCatalog(true)}
+          onClose={() => {
+            setMentionOpen(false);
+            setMentionMatch(null);
+          }}
+          placement="bottom"
+        />
       </motion.form>
 
       {/* Site Visual Style Presets Row (replaces redundant business quick prompts) */}

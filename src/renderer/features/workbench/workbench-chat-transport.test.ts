@@ -571,4 +571,18 @@ describe('ElectronWorkbenchChatTransport', () => {
     expect(parsed.text).toBe('帮我做一个订单看板');
     expect(parsed.attachedFileNames).toEqual(['orders.xlsx', 'project.zip']);
   });
+
+  it('strips referenced live enterprise datasets block from user display prompt and extracts dataset names', () => {
+    const parsed = parsePromptAttachmentsDisplay(
+      [
+        '做一个工单看板',
+        '',
+        '[Referenced live enterprise datasets — bind via useDatasetQuery, declare in meta.json datasets, and inspect samples with workbench_preview_dataset]',
+        '- dataset_id="mes.work_orders" name="生产工单台账" source="sql_db" cache_policy="no_store" operations=[read,aggregate]',
+        '  fields: order_no (工单号: string [filter])',
+      ].join('\n'),
+    );
+    expect(parsed.text).toBe('做一个工单看板');
+    expect(parsed.attachedFileNames).toEqual(['生产工单台账']);
+  });
 });

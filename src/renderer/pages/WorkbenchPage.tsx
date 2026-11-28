@@ -348,12 +348,16 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
     });
 
     try {
+      const mentionedDatasets = (input.attachments ?? [])
+        .filter((item): item is Extract<WorkbenchBuildAttachment, { kind: 'dataset' }> => item.kind === 'dataset')
+        .map((item) => item.datasetId);
       await window.motusSeed.workbenchCall({
         type: 'app.create',
         id: appId,
         name,
         description: '',
         template: 'blank',
+        ...(mentionedDatasets.length > 0 ? { datasets: mentionedDatasets } : {}),
       });
       await refreshSnapshot();
       await loadBundleForApp(appId);

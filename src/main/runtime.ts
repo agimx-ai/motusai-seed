@@ -212,6 +212,10 @@ export class SeedRuntime {
   private readonly sandboxHost: SeedPluginSandboxSupervisor;
   private readonly workbenchRuntime: WorkbenchRuntimeManager;
   private readonly workbenchAttachments: WorkbenchAttachmentStore;
+  private workbenchDatasetCatalogCache: {
+    expiresAt: number;
+    result: import('../shared/contracts').WorkbenchDatasetCatalogResult;
+  } | null = null;
   private readonly nativeHost: NativePluginManager;
   private readonly pluginViewHosts = new Map<string, SeedPluginViewHost>();
   private readonly pluginViewPreparations = new Map<BrowserWindow, Map<string, AbortController>>();
@@ -2723,6 +2727,7 @@ export class SeedRuntime {
   }
 
   private reloadPlugins(activate = true): Promise<void> {
+    this.workbenchDatasetCatalogCache = null;
     const work = this.pluginReloadWork
       .catch(() => undefined)
       .then(async () => {
@@ -3627,6 +3632,65 @@ export class SeedRuntime {
           .parse(operation);
         return await this.workbenchAttachments.read(readInput);
       }
+      if (operation.type === 'dataset.preview') {
+        const previewInput = z
+          .object({
+            type: z.literal('dataset.preview'),
+            datasetId: z.string().regex(/^[a-zA-Z0-9._-]{1,128}$/),
+            limit: z.number().int().min(1).max(20).optional(),
+            select: z.array(z.string().min(1).max(64)).max(100).optional(),
+            filters: z
+              .array(
+                z.object({
+                  field: z.string().min(1).max(64),
+                  op: z.string().min(1).max(32),
+                  value: z.unknown(),
+                }),
+              )
+              .max(32)
+              .optional(),
+            sort: z
+              .array(
+                z.object({
+                  field: z.string().min(1).max(64),
+                  direction: z.enum(['asc', 'desc']).optional(),
+                }),
+              )
+              .max(6)
+              .optional(),
+          })
+          .parse(operation);
+        const safeLimit = Math.min(5, Math.max(1, previewInput.limit ?? 5));
+        const rawResult = (await this.invokeWorkbenchHostService('seed.workbench.dataset.query', {
+          app_id: 'builtin.preview',
+          dataset_id: previewInput.datasetId,
+          query: {
+            ...(previewInput.select?.length ? { select: previewInput.select } : {}),
+            ...(previewInput.filters?.length ? { filters: previewInput.filters } : {}),
+            ...(previewInput.sort?.length ? { sort: previewInput.sort } : {}),
+            page: 1,
+            page_size: safeLimit,
+          },
+        })) as {
+          dataset_id?: string;
+          rows?: unknown[];
+          total?: number;
+          cache_policy?: unknown;
+          source?: unknown;
+          fetched_at?: string;
+        };
+        const rows = Array.isArray(rawResult?.rows) ? rawResult.rows.slice(0, 5) : [];
+        return {
+          dataset_id: rawResult?.dataset_id || previewInput.datasetId,
+          total: typeof rawResult?.total === 'number' ? rawResult.total : rows.length,
+          returned_rows: rows.length,
+          page_size: safeLimit,
+          ...(rawResult?.cache_policy ? { cache_policy: rawResult.cache_policy } : {}),
+          ...(rawResult?.source ? { source: rawResult.source } : {}),
+          ...(rawResult?.fetched_at ? { fetched_at: rawResult.fetched_at } : {}),
+          rows,
+        };
+      }
       return await this.workbenchRuntime.call(operation as WorkbenchRuntimeOperation);
     }
     if (service === 'seed.agent.tools.list') {
@@ -3784,19 +3848,273 @@ export class SeedRuntime {
     });
   }
 
-  private findEnterpriseConnectorPlugin(capabilityId = 'enterprise_data'): SeedPluginRuntimeDefinition | undefined {
-    return this.runtimePlugins.find(
+  private findEnterpriseConnectorPlugins(capabilityId = 'enterprise_data'): SeedPluginRuntimeDefinition[] {
+    return this.runtimePlugins.filter(
       (plugin) =>
         this.pluginIsAuthorized(plugin.package_id) &&
         this.pluginCapabilityCatalog
           .capabilities(plugin)
-          .some((cap) => cap.id === capabilityId || cap.id === 'business_cloud'),
+          .some((cap) => cap.id === capabilityId || (capabilityId === 'enterprise_data' && cap.id === 'business_cloud')),
     );
+  }
+
+  private findEnterpriseConnectorPlugin(
+    capabilityId = 'enterprise_data',
+    datasetId?: string,
+  ): SeedPluginRuntimeDefinition | undefined {
+    if (datasetId && capabilityId === 'enterprise_data') {
+      const matchedProviderId = this.workbenchDatasetCatalogCache?.result.datasets.find(
+        (d) => d.datasetId === datasetId,
+      )?.providerPluginId;
+      if (matchedProviderId) {
+        const matched = this.runtimePlugins.find(
+          (plugin) =>
+            plugin.package_id === matchedProviderId &&
+            this.pluginIsAuthorized(plugin.package_id) &&
+            this.pluginCapabilityCatalog
+              .capabilities(plugin)
+              .some((cap) => cap.id === 'enterprise_data' || cap.id === 'business_cloud'),
+        );
+        if (matched) return matched;
+      }
+    }
+    return this.findEnterpriseConnectorPlugins(capabilityId)[0];
+  }
+
+  async workbenchListDatasets(options?: {
+    refresh?: boolean;
+  }): Promise<import('../shared/contracts').WorkbenchDatasetCatalogResult> {
+    if (!options?.refresh && this.workbenchDatasetCatalogCache && this.workbenchDatasetCatalogCache.expiresAt > Date.now()) {
+      return this.workbenchDatasetCatalogCache.result;
+    }
+
+    const locale = resolveSeedLocale(this.store.languagePreference());
+    const providers = this.findEnterpriseConnectorPlugins('enterprise_data');
+    if (providers.length === 0) {
+      return { status: 'no_provider', datasets: [] };
+    }
+
+    const datasets: import('../shared/contracts').WorkbenchDatasetCatalogItem[] = [];
+    const seenDatasetIds = new Set<string>();
+    const rawCatalogDatasets: NonNullable<import('../shared/workbench').WorkbenchSnapshot['catalog']>['datasets'] = [];
+    let factoryId: string | undefined;
+    let factoryName: string | undefined;
+    let latestGeneratedAt: string | undefined;
+    let succeededCount = 0;
+    let firstError: { message: string; code?: string } | null = null;
+
+    for (const plugin of providers) {
+      const cap = this.pluginCapabilityCatalog
+        .capabilities(plugin)
+        .find((item) => item.id === 'enterprise_data' || item.id === 'business_cloud');
+      if (!cap) continue;
+      const providerName = resolveSeedLocalizedText(plugin.name, locale) || plugin.package_id;
+
+      try {
+        const catalogRaw = (await this.connector.invokePluginCapability(
+          'builtin.workbench',
+          {
+            provider_plugin_id: plugin.package_id,
+            capability: cap.id,
+            method: 'get_catalog',
+            arguments: {},
+            request_id: randomUUID(),
+          },
+          ['builtin.workbench'],
+        )) as Record<string, unknown> | null;
+        succeededCount += 1;
+        if (!catalogRaw || typeof catalogRaw !== 'object') continue;
+        if (!factoryId && typeof catalogRaw.factory_id === 'string' && catalogRaw.factory_id.trim()) {
+          factoryId = catalogRaw.factory_id.trim();
+        }
+        if (!factoryName && typeof catalogRaw.factory_name === 'string' && catalogRaw.factory_name.trim()) {
+          factoryName = catalogRaw.factory_name.trim();
+        }
+        if (!latestGeneratedAt && typeof catalogRaw.generated_at === 'string' && catalogRaw.generated_at.trim()) {
+          latestGeneratedAt = catalogRaw.generated_at.trim();
+        }
+        const list = Array.isArray(catalogRaw.datasets) ? catalogRaw.datasets : [];
+        const pluginFactoryName =
+          typeof catalogRaw.factory_name === 'string' && catalogRaw.factory_name.trim()
+            ? catalogRaw.factory_name.trim()
+            : undefined;
+        for (const rawItem of list) {
+          if (!rawItem || typeof rawItem !== 'object') continue;
+          const ds = rawItem as Record<string, unknown>;
+          const datasetId = typeof ds.dataset_id === 'string' ? ds.dataset_id.trim() : '';
+          if (!datasetId || seenDatasetIds.has(datasetId)) continue;
+          seenDatasetIds.add(datasetId);
+
+          const rawCache =
+            ds.cache_policy && typeof ds.cache_policy === 'object'
+              ? (ds.cache_policy as Record<string, unknown>)
+              : {};
+          const cacheKind =
+            rawCache.kind === 'ttl' || rawCache.kind === 'allow_local' || rawCache.kind === 'no_store'
+              ? rawCache.kind
+              : 'no_store';
+          const ttlSeconds =
+            cacheKind === 'ttl' && typeof rawCache.ttl_seconds === 'number' && rawCache.ttl_seconds > 0
+              ? rawCache.ttl_seconds
+              : undefined;
+          const cachePolicy: { kind: 'no_store' | 'ttl' | 'allow_local'; ttl_seconds?: number } =
+            cacheKind === 'ttl' && ttlSeconds
+              ? { kind: 'ttl', ttl_seconds: ttlSeconds }
+              : { kind: cacheKind === 'allow_local' ? 'allow_local' : 'no_store' };
+
+          const sourceKind =
+            ds.source_kind === 'sql_db' ||
+            ds.source_kind === 'rest_api' ||
+            ds.source_kind === 'wecom_smartsheet' ||
+            ds.source_kind === 'excel_import' ||
+            ds.source_kind === 'materialized'
+              ? ds.source_kind
+              : undefined;
+
+          const operations: Array<'read' | 'aggregate'> = Array.isArray(ds.operations)
+            ? ds.operations.filter((op): op is 'read' | 'aggregate' => op === 'read' || op === 'aggregate')
+            : ['read'];
+          if (operations.length === 0) operations.push('read');
+
+          const fields = Array.isArray(ds.fields)
+            ? ds.fields
+                .filter((f): f is Record<string, unknown> => Boolean(f && typeof f === 'object'))
+                .map((f) => ({
+                  name: typeof f.name === 'string' ? f.name : '',
+                  label: typeof f.label === 'string' && f.label ? f.label : String(f.name || ''),
+                  type: typeof f.type === 'string' && f.type ? f.type : 'string',
+                  ...(typeof f.description === 'string' && f.description ? { description: f.description } : {}),
+                  ...(typeof f.filterable === 'boolean' ? { filterable: f.filterable } : {}),
+                  ...(typeof f.sortable === 'boolean' ? { sortable: f.sortable } : {}),
+                  ...(typeof f.nullable === 'boolean' ? { nullable: f.nullable } : {}),
+                  ...(typeof f.masked === 'boolean' ? { masked: f.masked } : {}),
+                  ...(Array.isArray(f.enum_values)
+                    ? { enum_values: f.enum_values.filter((v): v is string => typeof v === 'string') }
+                    : {}),
+                }))
+                .filter((f) => Boolean(f.name))
+            : [];
+
+          const displayName =
+            typeof ds.display_name === 'string' && ds.display_name.trim() ? ds.display_name.trim() : datasetId;
+          const description = typeof ds.description === 'string' ? ds.description.trim() : '';
+          const maxPageSize = typeof ds.max_page_size === 'number' && ds.max_page_size > 0 ? ds.max_page_size : undefined;
+
+          datasets.push({
+            datasetId,
+            displayName,
+            description,
+            ...(sourceKind ? { sourceKind } : {}),
+            cachePolicy,
+            operations,
+            fields,
+            ...(maxPageSize ? { maxPageSize } : {}),
+            providerPluginId: plugin.package_id,
+            providerName,
+            ...(pluginFactoryName ? { factoryName: pluginFactoryName } : {}),
+          });
+
+          if (fields.length > 0) {
+            rawCatalogDatasets.push({
+              dataset_id: datasetId,
+              display_name: displayName,
+              description,
+              ...(typeof ds.primary_key === 'string' && ds.primary_key ? { primary_key: ds.primary_key } : {}),
+              ...(sourceKind ? { source_kind: sourceKind } : {}),
+              fields: fields.map((f) => ({
+                name: f.name,
+                label: f.label,
+                type:
+                  f.type === 'string' ||
+                  f.type === 'number' ||
+                  f.type === 'boolean' ||
+                  f.type === 'date' ||
+                  f.type === 'datetime' ||
+                  f.type === 'enum' ||
+                  f.type === 'json'
+                    ? f.type
+                    : 'string',
+                ...(f.description ? { description: f.description } : {}),
+                ...(f.enum_values ? { enum_values: f.enum_values } : {}),
+                filterable: f.filterable ?? true,
+                sortable: f.sortable ?? false,
+                nullable: f.nullable ?? false,
+                masked: f.masked ?? false,
+              })),
+              operations,
+              cache_policy: cachePolicy,
+              max_page_size: maxPageSize ?? 100,
+            });
+          }
+        }
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        const code = typeof (err as { code?: unknown })?.code === 'string' ? (err as { code: string }).code : undefined;
+        if (!firstError) firstError = { message, ...(code ? { code } : {}) };
+        this.diagnostics.record({
+          level: 'warn',
+          source: 'main',
+          event: 'workbench.datasets.catalog_provider_failed',
+          message,
+          plugin_id: plugin.package_id,
+          ...(code ? { error_code: code } : {}),
+        });
+      }
+    }
+
+    if (succeededCount === 0 && firstError) {
+      const code = firstError.code ?? '';
+      const disconnected =
+        code === 'not_connected' ||
+        code === 'unauthorized' ||
+        /未登录|未连接|登录状态已过期|Sign in|Not connected/i.test(firstError.message);
+      return {
+        status: disconnected ? 'disconnected' : 'error',
+        datasets: [],
+        error: firstError.message,
+        ...(firstError.code ? { errorCode: firstError.code } : {}),
+      };
+    }
+
+    const fetchedAt = latestGeneratedAt || new Date().toISOString();
+    if (rawCatalogDatasets.length > 0) {
+      void this.workbenchRuntime
+        .call({
+          type: 'bootstrap',
+          catalog: {
+            schema_version: 1,
+            ...(factoryId ? { factory_id: factoryId } : {}),
+            ...(factoryName ? { factory_name: factoryName } : {}),
+            generated_at: fetchedAt,
+            datasets: rawCatalogDatasets,
+          },
+        })
+        .catch(() => undefined);
+    }
+
+    const result: import('../shared/contracts').WorkbenchDatasetCatalogResult = {
+      status: 'ready',
+      datasets,
+      fetchedAt,
+      ...(factoryName ? { factoryName } : {}),
+    };
+    this.workbenchDatasetCatalogCache = {
+      expiresAt: Date.now() + 60_000,
+      result,
+    };
+    return result;
   }
 
   private async invokeWorkbenchHostService(service: string, args: Record<string, unknown>): Promise<unknown> {
     if (service === 'seed.workbench.dataset.query') {
-      const plugin = this.findEnterpriseConnectorPlugin('enterprise_data');
+      const resolvedDatasetId =
+        (typeof args.datasetId === 'string' && args.datasetId.trim()) ||
+        (typeof args.dataset_id === 'string' && args.dataset_id.trim()) ||
+        '';
+      if (!resolvedDatasetId) {
+        throw Object.assign(new Error('缺少有效的数据集 ID（datasetId）。'), { code: 'invalid_arguments' });
+      }
+      const plugin = this.findEnterpriseConnectorPlugin('enterprise_data', resolvedDatasetId);
       if (!plugin) {
         throw Object.assign(
           new Error('未安装或未启用企业业务云连接器插件（enterprise_data），无法查询企业数据集。'),
@@ -3811,17 +4129,95 @@ export class SeedRuntime {
           code: 'enterprise_connector_unavailable',
         });
       }
-      return await this.connector.invokePluginCapability(
+
+      const rawQuery = args.query && typeof args.query === 'object' ? (args.query as Record<string, unknown>) : {};
+      const page =
+        typeof rawQuery.page === 'number' && Number.isFinite(rawQuery.page) && rawQuery.page >= 1
+          ? Math.floor(rawQuery.page)
+          : 1;
+      const rawLimit =
+        typeof rawQuery.limit === 'number' && Number.isFinite(rawQuery.limit)
+          ? rawQuery.limit
+          : typeof rawQuery.page_size === 'number' && Number.isFinite(rawQuery.page_size)
+            ? rawQuery.page_size
+            : 50;
+      const pageSize = Math.min(500, Math.max(1, Math.floor(rawLimit)));
+      const cursor =
+        typeof rawQuery.cursor === 'string' && rawQuery.cursor
+          ? rawQuery.cursor
+          : page > 1
+            ? Buffer.from(JSON.stringify({ offset: (page - 1) * pageSize }), 'utf8').toString('base64url')
+            : undefined;
+      const normalizedSort = Array.isArray(rawQuery.sort)
+        ? rawQuery.sort
+            .filter((s): s is Record<string, unknown> => Boolean(s && typeof s === 'object'))
+            .map((s) => ({
+              field: String(s.field ?? ''),
+              dir: s.dir === 'desc' || s.direction === 'desc' ? 'desc' : 'asc',
+            }))
+            .filter((s) => Boolean(s.field))
+        : [];
+      const normalizedAggregations = Array.isArray(rawQuery.aggregations)
+        ? rawQuery.aggregations
+        : Array.isArray(rawQuery.metrics)
+          ? rawQuery.metrics
+          : undefined;
+
+      const normalizedQuery: Record<string, unknown> = {
+        ...(Array.isArray(rawQuery.filters) ? { filters: rawQuery.filters } : {}),
+        ...(normalizedSort.length > 0 ? { sort: normalizedSort } : {}),
+        limit: pageSize,
+        ...(cursor ? { cursor } : {}),
+        include_total: rawQuery.include_total !== false,
+        ...(rawQuery.bypass_cache ? { bypass_cache: true } : {}),
+        ...(Array.isArray(rawQuery.group_by) && rawQuery.group_by.length > 0 ? { group_by: rawQuery.group_by } : {}),
+        ...(Array.isArray(normalizedAggregations) && normalizedAggregations.length > 0
+          ? { aggregations: normalizedAggregations }
+          : {}),
+      };
+
+      const rawResponse = (await this.connector.invokePluginCapability(
         'builtin.workbench',
         {
           provider_plugin_id: plugin.package_id,
           capability: cap.id,
           method: 'query_dataset',
-          arguments: args,
+          arguments: {
+            datasetId: resolvedDatasetId,
+            query: normalizedQuery,
+          },
           request_id: randomUUID(),
         },
         ['builtin.workbench'],
-      );
+      )) as Record<string, unknown> | null;
+
+      const rows = Array.isArray(rawResponse?.rows)
+        ? (rawResponse!.rows as Array<Record<string, unknown>>)
+        : [];
+      const total =
+        typeof rawResponse?.total === 'number' && Number.isFinite(rawResponse.total)
+          ? rawResponse.total
+          : rows.length;
+      const cachePolicy =
+        rawResponse?.cache_policy && typeof rawResponse.cache_policy === 'object'
+          ? rawResponse.cache_policy
+          : { kind: 'no_store' };
+      return {
+        ...rawResponse,
+        dataset_id: typeof rawResponse?.dataset_id === 'string' ? rawResponse.dataset_id : resolvedDatasetId,
+        rows,
+        total,
+        page,
+        page_size: pageSize,
+        cache_policy: cachePolicy,
+        fetched_at: typeof rawResponse?.fetched_at === 'string' ? rawResponse.fetched_at : new Date().toISOString(),
+        source:
+          typeof rawResponse?.source === 'string'
+            ? rawResponse.source
+            : rawResponse?.cache_hit === true
+              ? 'ttl_cache'
+              : 'live',
+      };
     }
 
     if (service === 'seed.workbench.cloud.available') {

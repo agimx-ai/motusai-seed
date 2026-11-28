@@ -4,6 +4,7 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
+  Database,
   FileCode2,
   FileText,
   FolderSearch,
@@ -59,6 +60,8 @@ function toolMeta(toolName: string): { labelKey: string; icon: ReactNode } {
       return { labelKey: 'workbench.tools.listAttachment', icon: <FolderSearch size={12} /> };
     case 'workbench_read_attachment':
       return { labelKey: 'workbench.tools.readAttachment', icon: <FileText size={12} /> };
+    case 'workbench_preview_dataset':
+      return { labelKey: 'workbench.tools.previewDataset', icon: <Database size={12} /> };
     default:
       return { labelKey: '', icon: <Wrench size={12} /> };
   }
@@ -115,6 +118,11 @@ function summarizeTool(part: DynamicToolUIPart): { summary: string; failed: bool
       (typeof out?.name === 'string' && out.name) ||
       '';
     return { summary: target, failed: false, running: false };
+  }
+  if (part.toolName === 'workbench_preview_dataset') {
+    const id = (typeof out?.dataset_id === 'string' && out.dataset_id) || (typeof inp?.datasetId === 'string' && inp.datasetId) || '';
+    const count = typeof out?.returned_rows === 'number' ? `${out.returned_rows} 条样本` : '';
+    return { summary: id && count ? `${id} · ${count}` : id, failed: false, running: false };
   }
   return { summary: '', failed: false, running: false };
 }

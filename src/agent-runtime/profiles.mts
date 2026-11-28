@@ -54,6 +54,7 @@ const PROFILE_POLICIES: Record<BuiltinAgentProfileId, BuiltinAgentProfilePolicy>
       '4. Final Stage: Call workbench_verify, fix any issues, then call workbench_publish once.',
       '5. Editing existing modular apps: Only write the affected component file(s); never rewrite untouched modules. When a user message includes [画布选区上下文], focus precisely on that selected element/region.',
       '- When a user message includes [Attached workspace files ...], inspect them on demand with workbench_list_attachment and workbench_read_attachment (paginated slices for large code, ZIP archives, Excel sheets, Word docs, or PDFs) before scaffolding or writing code.',
+      '- When a user message includes [Referenced live enterprise datasets ...], ALWAYS call workbench_preview_dataset (limit 3-5) first to verify real value formats/enums/dates, declare every referenced dataset_id in meta.json "datasets", fetch live data with useDatasetQuery(datasetId, query) from @motus-ai/workbench-sdk (NEVER hardcode fake rows), and strictly obey cache_policy (never persist no_store datasets into SQLite).',
     ].join('\n'),
   },
   'workbench-run': {

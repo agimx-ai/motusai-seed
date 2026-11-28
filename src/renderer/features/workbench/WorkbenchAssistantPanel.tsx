@@ -6,6 +6,7 @@ import {
   Brain,
   ChevronDown,
   Crosshair,
+  Database,
   FileArchive,
   FileSpreadsheet,
   FileText,
@@ -40,7 +41,11 @@ import {
   useReducedMotion,
 } from '@motus-ai/seed-sdk/react';
 import type { BuiltinAgentModelSummary } from '../../../shared/agent-runtime';
-import type { WorkbenchBuildAttachment } from '../../../shared/contracts';
+import type {
+  WorkbenchBuildAttachment,
+  WorkbenchDatasetCatalogItem,
+  WorkbenchDatasetCatalogResult,
+} from '../../../shared/contracts';
 import { userFacingErrorMessage } from '../../lib/errors';
 import {
   MAX_WORKBENCH_ATTACHMENTS,
@@ -53,6 +58,16 @@ import {
   resolveActiveAgentModel,
   type WorkbenchAttachmentDraft,
 } from './workbench-attachments';
+import {
+  MAX_WORKBENCH_DATASET_MENTIONS,
+  applyMentionSelection,
+  datasetItemToAttachment,
+  detectActiveMention,
+  filterDatasetsByQuery,
+  formatDatasetTooltip,
+  type ActiveMentionMatch,
+} from './workbench-mentions';
+import { WorkbenchMentionPopover } from './WorkbenchMentionPopover';
 import {
   ChainOfThought,
   Conversation,
@@ -134,6 +149,12 @@ export function WorkbenchAssistantPanel({
   const [resetting, setResetting] = useState(false);
   const [plusMenuOpen, setPlusMenuOpen] = useState(false);
   const [attachments, setAttachments] = useState<WorkbenchAttachmentDraft[]>([]);
+  const [selectedDatasets, setSelectedDatasets] = useState<WorkbenchDatasetCatalogItem[]>([]);
+  const [mentionOpen, setMentionOpen] = useState(false);
+  const [mentionMatch, setMentionMatch] = useState<ActiveMentionMatch | null>(null);
+  const [mentionActiveIndex, setMentionActiveIndex] = useState(0);
+  const [datasetCatalog, setDatasetCatalog] = useState<WorkbenchDatasetCatalogResult | null>(null);
+  const [datasetLoading, setDatasetLoading] = useState(false);
   const [dragActive, setDragActive] = useState(false);
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -174,6 +195,91 @@ export function WorkbenchAssistantPanel({
   const supportsVision = modelSupportsImageInput(activeModel);
   const hasImageAttachments = attachments.some((item) => item.attachment.kind === 'image');
   const imageBlockedByModel = hasImageAttachments && !supportsVision;
+  const selectedDatasetIds = useMemo(
+    () => new Set(selectedDatasets.map((d) => d.datasetId)),
+    [selectedDatasets],
+  );
+  const filteredDatasets = useMemo(
+    () => filterDatasetsByQuery(datasetCatalog?.datasets ?? [], mentionMatch?.query ?? ''),
+    [datasetCatalog?.datasets, mentionMatch?.query],
+  );
+
+  const loadDatasetCatalog = useCallback(async (refresh = false) => {
+    const api = window.motusSeed?.workbenchListDatasets;
+    if (!api) return;
+    setDatasetLoading(true);
+    try {
+      const result = await api({ refresh });
+      setDatasetCatalog(result);
+    } catch (err) {
+      setDatasetCatalog({
+        status: 'error',
+        datasets: [],
+        error: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setDatasetLoading(false);
+    }
+  }, []);
+
+  const syncMentionFromText = useCallback(
+    (nextValue: string, caretIndex: number) => {
+      const match = detectActiveMention(nextValue, caretIndex);
+      if (match) {
+        setMentionMatch(match);
+        setMentionActiveIndex(0);
+        setMentionOpen(true);
+        if (!datasetCatalog && !datasetLoading) {
+          void loadDatasetCatalog(false);
+        }
+      } else {
+        setMentionMatch((prev) => {
+          if (prev) setMentionOpen(false);
+          return null;
+        });
+      }
+    },
+    [datasetCatalog, datasetLoading, loadDatasetCatalog],
+  );
+
+  const handleSelectDataset = useCallback(
+    (item: WorkbenchDatasetCatalogItem) => {
+      const fromTyping = mentionMatch !== null;
+      if (fromTyping) {
+        const applied = applyMentionSelection(input, mentionMatch);
+        setInput(applied.nextText);
+        setMentionMatch(null);
+        setMentionOpen(false);
+        setSelectedDatasets((prev) => {
+          if (prev.some((d) => d.datasetId === item.datasetId)) return prev;
+          if (prev.length >= MAX_WORKBENCH_DATASET_MENTIONS) {
+            toast.warning(t('workbench.mention.maxSelectedWarning', { max: MAX_WORKBENCH_DATASET_MENTIONS }));
+            return prev;
+          }
+          return [...prev, item];
+        });
+        requestAnimationFrame(() => {
+          const el = textareaRef.current;
+          if (el) {
+            el.focus();
+            el.setSelectionRange(applied.nextCaret, applied.nextCaret);
+          }
+        });
+      } else {
+        setSelectedDatasets((prev) => {
+          if (prev.some((d) => d.datasetId === item.datasetId)) {
+            return prev.filter((d) => d.datasetId !== item.datasetId);
+          }
+          if (prev.length >= MAX_WORKBENCH_DATASET_MENTIONS) {
+            toast.warning(t('workbench.mention.maxSelectedWarning', { max: MAX_WORKBENCH_DATASET_MENTIONS }));
+            return prev;
+          }
+          return [...prev, item];
+        });
+      }
+    },
+    [input, mentionMatch, t],
+  );
 
   // Auto-grow single-line pill textarea up to 112px
   useEffect(() => {
@@ -328,7 +434,7 @@ export function WorkbenchAssistantPanel({
 
   const handleSubmitText = (text: string) => {
     const trimmed = text.trim();
-    if ((!trimmed && attachments.length === 0) || busy || !appId) return;
+    if ((!trimmed && attachments.length === 0 && selectedDatasets.length === 0) || busy || !appId) return;
     if (imageBlockedByModel) {
       toast.warning(
         t('workbench.hero.imageUnsupportedWarning', {
@@ -337,13 +443,23 @@ export function WorkbenchAssistantPanel({
       );
       return;
     }
-    const rawPrompt = trimmed || '请参考我上传的附件来调整当前工作台。';
+    const rawPrompt =
+      trimmed ||
+      (selectedDatasets.length > 0
+        ? '请结合我引用的真实企业数据集来更新当前工作台。'
+        : '请参考我上传的附件来调整当前工作台。');
     const encoded = encodePromptWithCanvasSelection(rawPrompt, canvasSelection);
-    const outgoingAttachments = attachments.map((item) => item.attachment);
+    const outgoingAttachments: WorkbenchBuildAttachment[] = [
+      ...attachments.map((item) => item.attachment),
+      ...selectedDatasets.map(datasetItemToAttachment),
+    ];
     const fileParts = attachmentsToFileUIParts(outgoingAttachments);
     onSubmitWithSelection?.(canvasSelection ?? null);
     setInput('');
     setAttachments([]);
+    setSelectedDatasets([]);
+    setMentionOpen(false);
+    setMentionMatch(null);
     clearError();
     void sendMessage(
       { text: encoded, ...(fileParts.length ? { files: fileParts } : {}) },
@@ -647,7 +763,7 @@ export function WorkbenchAssistantPanel({
       </AnimatePresence>
 
       <AnimatePresence>
-        {(canvasSelection || attachments.length > 0) && (
+        {(canvasSelection || attachments.length > 0 || selectedDatasets.length > 0) && (
           <motion.div
             key="workbench-selection-chip"
             initial={reducedMotion ? false : { opacity: 0, y: 4 }}
@@ -672,6 +788,24 @@ export function WorkbenchAssistantPanel({
                 )}
               </div>
             )}
+            {selectedDatasets.map((ds) => (
+              <div
+                key={ds.datasetId}
+                title={formatDatasetTooltip(ds)}
+                className="inline-flex max-w-[210px] items-center gap-1.5 rounded-full border border-[#007aff]/30 bg-card/95 py-0.5 pr-1.5 pl-2 text-[11px] font-medium text-[#0066d6] shadow-sm backdrop-blur-md dark:border-[#0a84ff]/35 dark:text-[#66b0ff]"
+              >
+                <Database size={11} className="shrink-0 text-[#007aff] dark:text-[#0a84ff]" />
+                <span className="min-w-0 truncate">{ds.displayName}</span>
+                <button
+                  type="button"
+                  onClick={() => setSelectedDatasets((prev) => prev.filter((item) => item.datasetId !== ds.datasetId))}
+                  aria-label={`移除 ${ds.displayName}`}
+                  className="grid h-4 w-4 shrink-0 place-items-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                >
+                  <X size={10} />
+                </button>
+              </div>
+            ))}
             {attachments.map((item) => {
               const format = item.attachment.kind === 'staged_file' ? item.attachment.format : null;
               const chipTitle =
@@ -802,6 +936,22 @@ export function WorkbenchAssistantPanel({
                 <Paperclip size={13} />
                 <span>{supportsVision ? t('workbench.hero.attachFiles') : t('workbench.hero.attachTextFiles')}</span>
               </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setPlusMenuOpen(false);
+                  setMentionMatch(null);
+                  setMentionActiveIndex(0);
+                  setMentionOpen(true);
+                  if (!datasetCatalog && !datasetLoading) void loadDatasetCatalog(false);
+                  textareaRef.current?.focus();
+                }}
+                disabled={busy}
+                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs text-foreground transition-colors hover:bg-muted disabled:opacity-40"
+              >
+                <Database size={13} />
+                <span>{t('workbench.mention.pickDataset')}</span>
+              </button>
               <div className="my-1 border-t border-border" />
               {models.length > 0 && (
                 <div className="px-2 py-1.5">
@@ -864,8 +1014,42 @@ export function WorkbenchAssistantPanel({
           rows={1}
           value={input}
           disabled={scaffolding}
-          onChange={(event) => setInput(event.target.value)}
+          onChange={(event) => {
+            const val = event.target.value;
+            setInput(val);
+            syncMentionFromText(val, event.target.selectionStart ?? val.length);
+          }}
+          onClick={(event) => {
+            const el = event.currentTarget;
+            syncMentionFromText(el.value, el.selectionStart ?? el.value.length);
+          }}
           onKeyDown={(event) => {
+            if (mentionOpen) {
+              if (event.key === 'Escape') {
+                event.preventDefault();
+                setMentionOpen(false);
+                setMentionMatch(null);
+                return;
+              }
+              if (event.key === 'ArrowDown' && filteredDatasets.length > 0) {
+                event.preventDefault();
+                setMentionActiveIndex((prev) => (prev + 1) % filteredDatasets.length);
+                return;
+              }
+              if (event.key === 'ArrowUp' && filteredDatasets.length > 0) {
+                event.preventDefault();
+                setMentionActiveIndex((prev) => (prev - 1 + filteredDatasets.length) % filteredDatasets.length);
+                return;
+              }
+              if ((event.key === 'Enter' || event.key === 'Tab') && !event.shiftKey && !event.nativeEvent.isComposing) {
+                const candidate = filteredDatasets[mentionActiveIndex];
+                if (candidate) {
+                  event.preventDefault();
+                  handleSelectDataset(candidate);
+                  return;
+                }
+              }
+            }
             if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
               event.preventDefault();
               if (!busy) handleSubmitText(input);
@@ -910,7 +1094,7 @@ export function WorkbenchAssistantPanel({
           ) : (
             <button
               type="submit"
-              disabled={(!hasText && attachments.length === 0) || !appId || imageBlockedByModel}
+              disabled={(!hasText && attachments.length === 0 && selectedDatasets.length === 0) || !appId || imageBlockedByModel}
               title={t('workbench.builder.send')}
               aria-label={t('workbench.builder.send')}
               className={`grid h-9 w-9 place-items-center rounded-full transition-all ${
@@ -923,6 +1107,23 @@ export function WorkbenchAssistantPanel({
             </button>
           )}
         </div>
+
+        <WorkbenchMentionPopover
+          open={mentionOpen}
+          query={mentionMatch?.query ?? ''}
+          catalog={datasetCatalog}
+          loading={datasetLoading}
+          selectedDatasetIds={selectedDatasetIds}
+          activeIndex={mentionActiveIndex}
+          onActiveIndexChange={setMentionActiveIndex}
+          onSelect={handleSelectDataset}
+          onRefresh={() => void loadDatasetCatalog(true)}
+          onClose={() => {
+            setMentionOpen(false);
+            setMentionMatch(null);
+          }}
+          placement="top"
+        />
       </motion.form>
     </div>
   );
