@@ -28,7 +28,7 @@ export const WORKBENCH_AGENTS_MD = `# MotusAI Seed 个人工作台微应用开�
 6. **旗舰级视觉规格与 Studio Admin 规范**：
    - **满宽呼吸感布局**：顶层始终使用 \`<WorkbenchPage>\` 占满画布宽度（严禁自己再套 \`max-w-3xl\` / \`max-w-4xl\` 窄居中容器）；沙箱默认桌面宽度约 \`740–960px\`，4 列指标必须使用 \`<StatGrid columns={4}>\` 或 \`grid-cols-2 sm:grid-cols-4\`（用 \`sm:\` 而非 \`md:\` / \`lg:\`），确保桌面端始终一行 4 列紧凑平铺，不折成占满首屏的 2×2 大方块。
    - **高规格视觉焦点与层次**：数据看板/总览类应用在顶部 \`PageHeader\` 之下应设计高质感的**视觉锚点摘要条**（如克制的蓝紫渐变摘要横幅 + 右侧毛玻璃目标完成度/进度胶囊，避免只放干巴巴的一行欢迎语），紧接紧凑 4 列核心指标卡，首屏下半区直接露出**带交互切换（如本周/本月、状态筛选）的趋势图表或可视化进度视图**，让首屏信息密度和高级感一步到位。
-   - **强主题一致**：只使用 \`@workbench/ui\` 提供的 shadcn/ui 原语与 Studio Admin 复合组件，以及 OKLCH 语义令牌（\`bg-background\` / \`bg-card\` / \`bg-primary\` / \`text-primary-foreground\` / \`bg-secondary\` / \`bg-muted\` / \`text-foreground\` / \`text-muted-foreground\` / \`border-border\` / \`text-destructive\`），同时保证亮色与深色模式都具备高对比度和层次感。禁止手写裸 \`<table>\` 或原生 \`<select>\`；状态标签统一使用 \`StatusBadge\` 或克制 \`Badge variant="outline"\`。
+   - **强主题一致**：只使用 \`@workbench/ui\` 提供的 shadcn/ui 原语与 Studio Admin 复合组件，以及 OKLCH 语义令牌（\`bg-background\` / \`bg-card\` / \`bg-primary\` / \`text-primary-foreground\` / \`bg-secondary\` / \`bg-muted\` / \`text-foreground\` / \`text-muted-foreground\` / \`border-border\` / \`text-destructive\`），同时保证亮色与深色模式都具备高对比度和层次感。禁止手写裸 \`<table>\`、原生 \`<select>\`、裸 \`<input type="checkbox">\`、原生 \`<input type="date">\`/\`<input type="month">\` 或手搓 \`<div>\` 柱状图——优先使用 \`Checkbox\`、\`Combobox\`、\`DatePicker\`/\`MonthPicker\`、\`DropdownMenu\`、\`AlertDialog\`、\`Pagination\` 与 \`BarChart\`/\`LineChart\`/\`PieChart\`，并用 Tailwind 自由组合领域布局；状态标签统一使用 \`StatusBadge\` 或克制 \`Badge variant="outline"\`。
 7. **校验闭环**：每次修改后必须通过 \`workbench_verify\` 才能 \`workbench_publish\`；遇到编译、类型或合规错误先读精确报错行号自动修复。
 `;
 
@@ -284,6 +284,119 @@ export const WORKBENCH_UI_DTS = `declare module '@workbench/ui' {
   export function Separator(props: { orientation?: 'horizontal' | 'vertical'; className?: string }): ReactNode;
   export function Skeleton(props: HTMLAttributes<HTMLDivElement>): ReactNode;
   export function Switch(props: { checked?: boolean; defaultChecked?: boolean; onCheckedChange?: (checked: boolean) => void; disabled?: boolean; ariaLabel?: string; className?: string }): ReactNode;
+  export type CheckboxProps = {
+    checked?: boolean | 'indeterminate';
+    defaultChecked?: boolean;
+    onCheckedChange?: (checked: boolean) => void;
+    disabled?: boolean;
+    label?: ReactNode;
+    description?: ReactNode;
+    id?: string;
+    ariaLabel?: string;
+    'aria-label'?: string;
+    className?: string;
+  };
+  export function Checkbox(props: CheckboxProps): ReactNode;
+
+  // Searchable Combobox (single & multiple)
+  export type ComboboxOption = {
+    value: string;
+    label: string;
+    description?: string;
+    keywords?: string[];
+    disabled?: boolean;
+    group?: string;
+  };
+  export type ComboboxProps = {
+    options: ComboboxOption[];
+    multiple?: boolean;
+    value?: string | string[];
+    defaultValue?: string | string[];
+    onValueChange?: (value: any) => void;
+    placeholder?: string;
+    searchPlaceholder?: string;
+    emptyText?: string;
+    clearable?: boolean;
+    disabled?: boolean;
+    maxDisplayTags?: number;
+    size?: 'default' | 'sm';
+    className?: string;
+    contentClassName?: string;
+  };
+  export function Combobox(props: ComboboxProps): ReactNode;
+
+  // Date & Month Pickers
+  export type DatePickerProps = {
+    value?: string;
+    onValueChange?: (value: string) => void;
+    placeholder?: string;
+    min?: string;
+    max?: string;
+    clearable?: boolean;
+    disabled?: boolean;
+    size?: 'default' | 'sm';
+    className?: string;
+  };
+  export function DatePicker(props: DatePickerProps): ReactNode;
+  export type MonthPickerProps = {
+    value?: string;
+    onValueChange?: (value: string) => void;
+    valueFormat?: 'YYYY-MM' | 'YYYYMM';
+    placeholder?: string;
+    min?: string;
+    max?: string;
+    clearable?: boolean;
+    disabled?: boolean;
+    size?: 'default' | 'sm';
+    className?: string;
+  };
+  export function MonthPicker(props: MonthPickerProps): ReactNode;
+
+  // DropdownMenu (declarative items or composable subcomponents)
+  export type DropdownMenuItemOption = {
+    key?: string;
+    label: ReactNode;
+    icon?: ReactNode;
+    shortcut?: string;
+    destructive?: boolean;
+    disabled?: boolean;
+    separatorBefore?: boolean;
+    onSelect?: () => void;
+  };
+  export type DropdownMenuProps = {
+    trigger?: ReactNode;
+    items?: DropdownMenuItemOption[];
+    align?: 'start' | 'center' | 'end';
+    side?: 'top' | 'right' | 'bottom' | 'left';
+    open?: boolean;
+    onOpenChange?: (open: boolean) => void;
+    className?: string;
+    children?: ReactNode;
+  };
+  export function DropdownMenu(props: DropdownMenuProps): ReactNode;
+  export function DropdownMenuRoot(props: { open?: boolean; defaultOpen?: boolean; onOpenChange?: (open: boolean) => void; children: ReactNode }): ReactNode;
+  export function DropdownMenuTrigger(props: { asChild?: boolean; children: ReactNode }): ReactNode;
+  export function DropdownMenuContent(props: { align?: 'start' | 'center' | 'end'; side?: 'top' | 'right' | 'bottom' | 'left'; sideOffset?: number; className?: string; children: ReactNode }): ReactNode;
+  export function DropdownMenuItem(props: { icon?: ReactNode; shortcut?: string; destructive?: boolean; disabled?: boolean; keepOpen?: boolean; onSelect?: () => void; className?: string; children: ReactNode }): ReactNode;
+  export function DropdownMenuLabel(props: HTMLAttributes<HTMLDivElement>): ReactNode;
+  export function DropdownMenuSeparator(props: HTMLAttributes<HTMLDivElement>): ReactNode;
+
+  // AlertDialog
+  export type AlertDialogProps = {
+    open: boolean;
+    onOpenChange?: (open: boolean) => void;
+    onClose?: () => void;
+    title: ReactNode;
+    description?: ReactNode;
+    confirmText?: string;
+    cancelText?: string;
+    variant?: 'default' | 'destructive';
+    loading?: boolean;
+    onConfirm?: () => void | Promise<void>;
+    children?: ReactNode;
+    className?: string;
+  };
+  export function AlertDialog(props: AlertDialogProps): ReactNode;
 
   // Radix Select (never use raw <select>, and never pass empty string to SelectItem value)
   export function Select(props: { value?: string; defaultValue?: string; onValueChange?: (value: string) => void; disabled?: boolean; children: ReactNode }): ReactNode;
@@ -327,6 +440,30 @@ export const WORKBENCH_UI_DTS = `declare module '@workbench/ui' {
   export function TableCell(props: HTMLAttributes<HTMLTableCellElement>): ReactNode;
 
   // Studio Admin Composite Layer
+  export type PaginationProps = {
+    page: number;
+    pageSize: number;
+    total: number;
+    onPageChange: (page: number) => void;
+    onPageSizeChange?: (pageSize: number) => void;
+    pageSizeOptions?: number[];
+    showQuickJumper?: boolean;
+    summary?: ReactNode;
+    disabled?: boolean;
+    className?: string;
+  };
+  export function Pagination(props: PaginationProps): ReactNode;
+  export type DataTablePaginationConfig = {
+    mode?: 'client' | 'server';
+    page?: number;
+    pageSize?: number;
+    total?: number;
+    pageSizeOptions?: number[];
+    showQuickJumper?: boolean;
+    summary?: ReactNode;
+    onPageChange?: (page: number) => void;
+    onPageSizeChange?: (pageSize: number) => void;
+  };
   export type ColumnDef<TData, TValue = unknown> = {
     id?: string;
     accessorKey?: keyof TData & string | string;
@@ -343,6 +480,7 @@ export const WORKBENCH_UI_DTS = `declare module '@workbench/ui' {
     stickyHeader?: boolean;
     bordered?: boolean;
     sortable?: boolean;
+    pagination?: boolean | DataTablePaginationConfig;
     containerClassName?: string;
     onRowClick?: (row: TData) => void;
     getRowId?: (row: TData, index: number) => string;
@@ -373,16 +511,65 @@ export const WORKBENCH_UI_DTS = `declare module '@workbench/ui' {
   export function Alert(props: { tone?: 'info' | 'warning' | 'destructive' | 'success'; title?: ReactNode; children: ReactNode; className?: string }): ReactNode;
   export function KeyValueList(props: { items: Array<{ label: ReactNode; value: ReactNode }>; className?: string }): ReactNode;
   export function SimpleBarChart(props: { data: Array<{ label: string; value: number; tone?: 'primary' | 'warning' | 'destructive' | 'success' }>; unit?: string; className?: string }): ReactNode;
+
+  // Responsive SVG Charts (BarChart, LineChart / Area, PieChart / Donut)
+  export type ChartSeries = { key: string; label: string; color?: string };
+  export type BarChartProps<TDatum extends Record<string, unknown> = Record<string, unknown>> = {
+    data: TDatum[];
+    xKey: string;
+    series: ChartSeries[];
+    stacked?: boolean;
+    height?: number;
+    unit?: string;
+    valueFormatter?: (value: number) => string;
+    showLegend?: boolean;
+    showValues?: boolean;
+    emptyText?: string;
+    onSelectDatum?: (datum: TDatum, seriesKey: string, index: number) => void;
+    className?: string;
+  };
+  export function BarChart<TDatum extends Record<string, unknown> = Record<string, unknown>>(props: BarChartProps<TDatum>): ReactNode;
+  export type LineChartProps<TDatum extends Record<string, unknown> = Record<string, unknown>> = {
+    data: TDatum[];
+    xKey: string;
+    series: ChartSeries[];
+    area?: boolean;
+    smooth?: boolean;
+    showDots?: boolean;
+    height?: number;
+    unit?: string;
+    valueFormatter?: (value: number) => string;
+    showLegend?: boolean;
+    emptyText?: string;
+    onSelectDatum?: (datum: TDatum, seriesKey: string, index: number) => void;
+    className?: string;
+  };
+  export function LineChart<TDatum extends Record<string, unknown> = Record<string, unknown>>(props: LineChartProps<TDatum>): ReactNode;
+  export type PieChartDatum = { label: string; value: number; color?: string };
+  export type PieChartProps = {
+    data: PieChartDatum[];
+    donut?: boolean;
+    centerLabel?: ReactNode;
+    centerValue?: ReactNode;
+    height?: number;
+    unit?: string;
+    valueFormatter?: (value: number) => string;
+    showLegend?: boolean;
+    emptyText?: string;
+    onSelectSlice?: (slice: { label: string; value: number; ratio: number }, index: number) => void;
+    className?: string;
+  };
+  export function PieChart(props: PieChartProps): ReactNode;
 }
 `;
 
 export const WORKBENCH_UI_CATALOG_MD = `# @workbench/ui 组件目录（Studio Admin + shadcn/ui New York v4）
 
-所有组件已绑定 Studio Admin OKLCH 亮/暗主题令牌，严禁手写裸 \`<table>\` 或原生 \`<select>\`：
+所有组件已绑定 Studio Admin OKLCH 亮/暗主题令牌，严禁手写裸 \`<table>\`、原生 \`<select>\`、原生 \`<input type="checkbox">\` / \`date\` / \`month\`：
 
-- **shadcn/ui 原语**：\`Button\`（\`default\`/\`outline\`/\`secondary\`/\`ghost\`/\`destructive\`/\`link\`）、\`Badge\`、\`Input\`、\`Textarea\`、\`Label\`、\`Select\` / \`SelectTrigger\` / \`SelectValue\` / \`SelectContent\` / \`SelectItem\`、\`Switch\`、\`Tabs\` / \`TabsList\` / \`TabsTrigger\` / \`TabsContent\`、\`Card\` / \`CardHeader\` / \`CardTitle\` / \`CardDescription\` / \`CardContent\` / \`CardFooter\`、\`Dialog\`、\`Popover\`、\`Tooltip\`、\`Separator\`、\`Skeleton\`
-- **Studio Admin 复合组件**：\`PageHeader\`、\`MetricCard\`、\`DataTable\`（支持 \`sortable\` / \`stickyHeader\` / \`ColumnDef\`）、\`StatusBadge\`（白底描边克制胶囊）、\`SearchInput\`、\`FilterChipGroup\`、\`HealthBar\`、\`EmptyState\`、\`SplitExplorer\`（双栏 Master-Detail）、\`EditorWorkspace\` + \`FormSection\`
-- **工作台布局与分析**：\`WorkbenchPage\`、\`Section\`、\`StatGrid\`、\`FilterBar\`、\`FormField\`、\`Alert\`、\`KeyValueList\`、\`SimpleBarChart\`
+- **shadcn/ui 原语**：\`Button\`（\`default\`/\`outline\`/\`secondary\`/\`ghost\`/\`destructive\`/\`link\`）、\`Badge\`、\`Input\`、\`Textarea\`、\`Label\`、\`Checkbox\`（支持 \`indeterminate\` 与 \`label\`）、\`Combobox\`（可搜索单选 / \`multiple\` 多选）、\`DatePicker\`（\`YYYY-MM-DD\`）、\`MonthPicker\`（支持 \`valueFormat="YYYYMM"\` 与 \`YYYY-MM\`）、\`Select\` / \`SelectTrigger\` / \`SelectValue\` / \`SelectContent\` / \`SelectItem\`、\`DropdownMenu\`（支持声明式 \`items\` 与 \`destructive\`）、\`Switch\`、\`Tabs\` / \`TabsList\` / \`TabsTrigger\` / \`TabsContent\`、\`Card\` / \`CardHeader\` / \`CardTitle\` / \`CardDescription\` / \`CardContent\` / \`CardFooter\`、\`Dialog\`、\`AlertDialog\`（二次确认 / \`variant="destructive"\`）、\`Popover\`、\`Tooltip\`、\`Separator\`、\`Skeleton\`
+- **Studio Admin 复合组件**：\`PageHeader\`、\`MetricCard\`、\`DataTable\`（支持 \`sortable\` / \`stickyHeader\` / \`pagination\` / \`ColumnDef\`）、\`Pagination\`（统一紧凑分页条，支持每页条数切换、省略号页码、跳页及 \`summary\` 汇总槽位）、\`StatusBadge\`（白底描边克制胶囊）、\`SearchInput\`、\`FilterChipGroup\`、\`HealthBar\`、\`EmptyState\`、\`SplitExplorer\`（双栏 Master-Detail）、\`EditorWorkspace\` + \`FormSection\`
+- **工作台图表与布局**：\`BarChart\`（多系列分组 / \`stacked\` 堆叠柱状图）、\`LineChart\`（多系列折线 / \`area\` 渐变面积图）、\`PieChart\`（环形 \`donut\` / 饼图与图例）、\`SimpleBarChart\`、\`WorkbenchPage\`、\`Section\`、\`StatGrid\`、\`FilterBar\`、\`FormField\`、\`Alert\`、\`KeyValueList\`
 `;
 
 export function formatDataCatalogMarkdown(catalog: DataCatalog | null): string {

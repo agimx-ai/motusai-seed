@@ -1,5 +1,6 @@
 import { Children, isValidElement, type ButtonHTMLAttributes, type ComponentProps, type ReactNode, type SelectHTMLAttributes } from 'react';
 import {
+  AlertDialog,
   Badge as PrimitiveBadge,
   Button as PrimitiveButton,
   Card as PrimitiveCard,
@@ -9,6 +10,9 @@ import {
   CardFooter,
   CardHeader,
   CardTitle,
+  Checkbox,
+  Combobox,
+  DatePicker,
   Dialog as PrimitiveDialog,
   DialogClose,
   DialogContent,
@@ -18,8 +22,17 @@ import {
   DialogRoot,
   DialogTitle,
   DialogTrigger,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuRoot,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
   Input,
   Label,
+  MonthPicker,
+  Pagination,
   Popover,
   PopoverAnchor,
   PopoverClose,
@@ -55,28 +68,48 @@ import {
   badgeVariants,
   buttonVariants,
   cn,
+  type AlertDialogProps,
   type BadgeVariant,
   type ButtonProps as PrimitiveButtonProps,
+  type CheckboxProps,
+  type ComboboxMultipleProps,
+  type ComboboxOption,
+  type ComboboxProps,
+  type ComboboxSingleProps,
+  type DatePickerProps,
+  type DropdownMenuItemOption,
+  type DropdownMenuProps,
+  type MonthPickerProps,
+  type PaginationProps,
   type SwitchProps,
 } from '@motus-ai/seed-sdk/primitives';
 import {
+  BarChart,
   DataTable as StudioDataTable,
   EditorWorkspace,
   EmptyState,
   FilterChipGroup,
   FormSection,
   HealthBar,
+  LineChart,
   MetricCard as StudioMetricCard,
   PageHeader as StudioPageHeader,
+  PieChart,
   SearchInput,
   SplitExplorer,
   SplitExplorerItem,
   SplitExplorerMain,
   SplitExplorerSidebar,
   StatusBadge,
+  type BarChartProps,
+  type ChartSeries,
   type ColumnDef,
+  type DataTablePaginationConfig,
   type FilterChipOption,
   type HealthBarData,
+  type LineChartProps,
+  type PieChartDatum,
+  type PieChartProps,
   type SemanticStatus,
 } from '@motus-ai/seed-sdk/patterns';
 
@@ -85,6 +118,8 @@ import {
 // =============================================================================
 
 export {
+  AlertDialog,
+  BarChart,
   badgeVariants,
   buttonVariants,
   CardAction,
@@ -93,7 +128,10 @@ export {
   CardFooter,
   CardHeader,
   CardTitle,
+  Checkbox,
   cn,
+  Combobox,
+  DatePicker,
   DialogClose,
   DialogContent,
   DialogDescription,
@@ -102,8 +140,19 @@ export {
   DialogRoot,
   DialogTitle,
   DialogTrigger,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuRoot,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
   Input,
   Label,
+  LineChart,
+  MonthPicker,
+  Pagination,
+  PieChart,
   Popover,
   PopoverAnchor,
   PopoverClose,
@@ -145,10 +194,27 @@ export {
   SplitExplorerMain,
   SplitExplorerSidebar,
   StatusBadge,
+  type AlertDialogProps,
   type BadgeVariant,
+  type BarChartProps,
+  type ChartSeries,
+  type CheckboxProps,
   type ColumnDef,
+  type ComboboxMultipleProps,
+  type ComboboxOption,
+  type ComboboxProps,
+  type ComboboxSingleProps,
+  type DataTablePaginationConfig,
+  type DatePickerProps,
+  type DropdownMenuItemOption,
+  type DropdownMenuProps,
   type FilterChipOption,
   type HealthBarData,
+  type LineChartProps,
+  type MonthPickerProps,
+  type PaginationProps,
+  type PieChartDatum,
+  type PieChartProps,
   type SemanticStatus,
   type SwitchProps,
 };
@@ -451,6 +517,7 @@ type LegacyDataTableProps<TRow> = {
   rowKey?: (row: TRow, index: number) => string;
   onRowClick?: (row: TRow) => void;
   empty?: ReactNode;
+  pagination?: boolean | DataTablePaginationConfig;
   className?: string;
 };
 
@@ -460,7 +527,7 @@ export function DataTable<TRow extends Record<string, unknown>>(
   props: ModernDataTableProps<TRow> | LegacyDataTableProps<TRow>,
 ) {
   if ('rows' in props && Array.isArray(props.rows)) {
-    const { columns, rows, rowKey, onRowClick, empty, className } = props;
+    const { columns, rows, rowKey, onRowClick, empty, pagination, className } = props;
     if (rows.length === 0 && empty && typeof empty !== 'string') {
       return <div className={className}>{empty}</div>;
     }
@@ -479,6 +546,7 @@ export function DataTable<TRow extends Record<string, unknown>>(
       <StudioDataTable
         columns={tanstackColumns}
         data={rows}
+        pagination={pagination}
         getRowId={rowKey}
         onRowClick={onRowClick}
         emptyText={typeof empty === 'string' ? empty : undefined}
