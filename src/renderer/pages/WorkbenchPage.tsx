@@ -1007,7 +1007,12 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
 
   return (
     <LayoutGroup id="workbench-composer">
-      <div className="relative flex h-full min-h-0 flex-col pb-2">
+      <div
+        data-workbench-layout={
+          showHero ? undefined : assistantProfile === 'workbench-build' ? 'framed' : 'edge-to-edge'
+        }
+        className="relative flex h-full min-h-0 flex-col"
+      >
         {resizingBuilderPanel && (
           <div className="fixed inset-0 z-50 cursor-col-resize select-none" aria-hidden="true" />
         )}
@@ -1017,7 +1022,7 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
             onSubmitPrompt={(input) => void handleStartFromHero(input)}
           />
         ) : assistantProfile === 'workbench-build' ? (
-          <div ref={splitContainerRef} className="flex min-h-0 flex-1">
+          <div ref={splitContainerRef} className="flex min-h-0 flex-1 px-4">
             <WorkbenchPreviewStage
               device={previewDevice}
               onDeviceChange={setPreviewDevice}
@@ -1093,7 +1098,7 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
             )}
           </div>
         ) : (
-          <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-border bg-card">
+          <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-background">
             {sharedBanners}
             {sandboxViewportContent}
 

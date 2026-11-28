@@ -1169,7 +1169,7 @@ export function WorkbenchAssistantPanel({
       className="flex h-full min-h-0 w-full flex-col overflow-hidden rounded-xl border border-border bg-card shadow-xs"
     >
       {/* Compact Studio Header */}
-      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border/75 px-3.5 py-2.5">
+      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border/75 py-2 pr-2 pl-3.5">
         <div className="flex min-w-0 items-center gap-2">
           <Bot size={14} className="shrink-0 text-[#007aff] dark:text-[#0a84ff]" />
           <span className="truncate text-[13px] font-medium text-foreground">

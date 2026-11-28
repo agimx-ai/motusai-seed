@@ -1,15 +1,32 @@
 import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@motus-ai/seed-sdk/react';
+import {
   Crosshair,
   Monitor,
   PanelRightOpen,
+  RotateCw,
   Smartphone,
   Tablet,
   X,
 } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
+import {
+  DEVICE_BEZEL_METRICS,
+  WorkbenchDeviceBezel,
+  type WorkbenchPreviewOrientation,
+} from './WorkbenchDeviceBezel';
 
 export type WorkbenchPreviewDevice = 'desktop' | 'tablet' | 'mobile';
+export type WorkbenchPreviewZoom = 'auto' | number;
+export type { WorkbenchPreviewOrientation };
+
+export const PREVIEW_ZOOM_PRESETS = [50, 75, 100, 125, 150] as const;
 
 export type StageViewportMetrics = {
   logicalWidth: number;
@@ -17,49 +34,94 @@ export type StageViewportMetrics = {
   scale: number;
   visualWidth: number;
   visualHeight: number;
+  bezelInset: number;
+  outerLogicalWidth: number;
+  outerLogicalHeight: number;
+  outerVisualWidth: number;
+  outerVisualHeight: number;
 };
 
 const DESKTOP_LOGICAL_MIN_WIDTH = 1120;
-const TABLET_LOGICAL_WIDTH = 768;
-const MOBILE_LOGICAL_WIDTH = 390;
-const MOBILE_LOGICAL_HEIGHT = 844;
+const TABLET_PORTRAIT_WIDTH = 768;
+const TABLET_PORTRAIT_HEIGHT = 1024;
+const MOBILE_PORTRAIT_WIDTH = 390;
+const MOBILE_PORTRAIT_HEIGHT = 844;
+const BEZEL_BUTTON_BLEED_MARGIN = 6;
 
 /**
  * Computes Chromium-native zoom metrics so narrowing the editor stage keeps crisp Retina
- * text/borders without bitmap downscaling blur or unexpected mobile reflow.
+ * text/borders without bitmap downscaling blur, and fits Space Black device bezels cleanly.
  */
 export function computeStageViewportMetrics(
   device: WorkbenchPreviewDevice,
   stageWidth: number,
   stageHeight: number,
+  zoom: WorkbenchPreviewZoom = 'auto',
+  orientation: WorkbenchPreviewOrientation = 'portrait',
 ): StageViewportMetrics {
   const safeW = Math.max(240, Math.floor(stageWidth));
   const safeH = Math.max(240, Math.floor(stageHeight));
+  const manualScale =
+    typeof zoom === 'number' && Number.isFinite(zoom)
+      ? Math.max(0.25, Math.min(2, zoom))
+      : null;
 
   if (device === 'desktop') {
     const logicalWidth = Math.max(DESKTOP_LOGICAL_MIN_WIDTH, safeW);
-    const scale = safeW < logicalWidth ? safeW / logicalWidth : 1;
+    const scale = manualScale ?? (safeW < logicalWidth ? safeW / logicalWidth : 1);
     const logicalHeight = Math.max(320, Math.round(safeH / scale));
     const visualWidth = Math.floor(logicalWidth * scale);
     const visualHeight = Math.floor(logicalHeight * scale);
-    return { logicalWidth, logicalHeight, scale, visualWidth, visualHeight };
+    return {
+      logicalWidth,
+      logicalHeight,
+      scale,
+      visualWidth,
+      visualHeight,
+      bezelInset: 0,
+      outerLogicalWidth: logicalWidth,
+      outerLogicalHeight: logicalHeight,
+      outerVisualWidth: visualWidth,
+      outerVisualHeight: visualHeight,
+    };
   }
 
-  if (device === 'tablet') {
-    const logicalWidth = TABLET_LOGICAL_WIDTH;
-    const scale = Math.min(1, safeW / logicalWidth);
-    const logicalHeight = Math.max(320, Math.round(safeH / scale));
-    const visualWidth = Math.floor(logicalWidth * scale);
-    const visualHeight = Math.floor(logicalHeight * scale);
-    return { logicalWidth, logicalHeight, scale, visualWidth, visualHeight };
-  }
+  const bezelInset = DEVICE_BEZEL_METRICS[device].bezelInset;
+  const baseWidth = device === 'tablet' ? TABLET_PORTRAIT_WIDTH : MOBILE_PORTRAIT_WIDTH;
+  const baseHeight = device === 'tablet' ? TABLET_PORTRAIT_HEIGHT : MOBILE_PORTRAIT_HEIGHT;
+  const logicalWidth = orientation === 'landscape' ? baseHeight : baseWidth;
+  const logicalHeight = orientation === 'landscape' ? baseWidth : baseHeight;
+  const outerLogicalWidth = logicalWidth + bezelInset * 2;
+  const outerLogicalHeight = logicalHeight + bezelInset * 2;
 
-  const logicalWidth = MOBILE_LOGICAL_WIDTH;
-  const logicalHeight = MOBILE_LOGICAL_HEIGHT;
-  const scale = Math.min(1, safeW / logicalWidth, safeH / logicalHeight);
+  const autoFitScale = Math.min(
+    1,
+    Math.max(
+      0.1,
+      Math.min(
+        (safeW - BEZEL_BUTTON_BLEED_MARGIN) / outerLogicalWidth,
+        (safeH - BEZEL_BUTTON_BLEED_MARGIN) / outerLogicalHeight,
+      ),
+    ),
+  );
+  const scale = manualScale ?? autoFitScale;
   const visualWidth = Math.floor(logicalWidth * scale);
   const visualHeight = Math.floor(logicalHeight * scale);
-  return { logicalWidth, logicalHeight, scale, visualWidth, visualHeight };
+  const outerVisualWidth = Math.floor(outerLogicalWidth * scale);
+  const outerVisualHeight = Math.floor(outerLogicalHeight * scale);
+
+  return {
+    logicalWidth,
+    logicalHeight,
+    scale,
+    visualWidth,
+    visualHeight,
+    bezelInset,
+    outerLogicalWidth,
+    outerLogicalHeight,
+    outerVisualWidth,
+    outerVisualHeight,
+  };
 }
 
 type WorkbenchPreviewStageProps = {
@@ -95,6 +157,8 @@ export function WorkbenchPreviewStage({
 }: WorkbenchPreviewStageProps) {
   const { t } = useTranslation();
   const stageBodyRef = useRef<HTMLDivElement>(null);
+  const [zoom, setZoom] = useState<WorkbenchPreviewZoom>('auto');
+  const [orientation, setOrientation] = useState<WorkbenchPreviewOrientation>('portrait');
   const [stageSize, setStageSize] = useState<{ width: number; height: number }>({
     width: 1280,
     height: 720,
@@ -117,24 +181,24 @@ export function WorkbenchPreviewStage({
     const observer = new ResizeObserver(measure);
     observer.observe(el);
     return () => observer.disconnect();
-  }, []);
+  }, [device, zoom, orientation]);
 
-  const metrics = computeStageViewportMetrics(device, stageSize.width, stageSize.height);
+  const metrics = computeStageViewportMetrics(device, stageSize.width, stageSize.height, zoom, orientation);
   const zoomPercent = Math.round(metrics.scale * 100);
-  const sizeBadge =
-    device === 'mobile'
-      ? `${metrics.logicalWidth}×${metrics.logicalHeight} · ${zoomPercent}%`
-      : `${metrics.logicalWidth}px · ${zoomPercent}%`;
+  const zoomSelectValue = zoom === 'auto' ? 'auto' : String(zoomPercent);
+  const isManualZoom = zoom !== 'auto';
+  const isHardwareBezel = device !== 'desktop';
+  const isFramedViewport = isHardwareBezel || isManualZoom;
 
   return (
-    <div className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-xl border border-border bg-card">
+    <div className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-xl border border-border bg-card shadow-xs">
       {/* Slim Studio Stage Toolbar */}
-      <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-border/75 bg-card/90 px-3">
+      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border/75 bg-card/90 p-2">
         <div className="flex min-w-0 items-center gap-2">
           <div
             role="group"
             aria-label="预览设备"
-            className="inline-flex items-center rounded-lg border border-border/75 bg-muted/55 p-0.5"
+            className="inline-flex h-7 items-center rounded-lg border border-border/75 bg-muted/55 p-0.5"
           >
             {DEVICE_OPTIONS.map(({ id, label, Icon }) => {
               const active = device === id;
@@ -142,10 +206,14 @@ export function WorkbenchPreviewStage({
                 <button
                   key={id}
                   type="button"
-                  onClick={() => onDeviceChange(id)}
+                  onClick={() => {
+                    setZoom('auto');
+                    setOrientation('portrait');
+                    onDeviceChange(id);
+                  }}
                   aria-pressed={active}
                   title={label}
-                  className={`inline-flex h-6.5 cursor-pointer items-center gap-1 rounded-md px-2 text-[11.5px] font-medium transition-colors ${
+                  className={`inline-flex h-full cursor-pointer items-center gap-1 rounded-[6px] px-2 text-[11.5px] font-medium transition-colors ${
                     active
                       ? 'bg-background text-foreground shadow-2xs'
                       : 'text-muted-foreground hover:text-foreground'
@@ -157,9 +225,52 @@ export function WorkbenchPreviewStage({
               );
             })}
           </div>
-          <span className="hidden rounded-md bg-muted/65 px-2 py-0.5 font-mono text-[11px] tabular-nums text-muted-foreground md:inline-block">
-            {sizeBadge}
-          </span>
+          <Select
+            value={zoomSelectValue}
+            onValueChange={(nextValue) => {
+              if (nextValue === 'auto') {
+                setZoom('auto');
+                return;
+              }
+              const parsed = Number(nextValue);
+              if (Number.isFinite(parsed) && parsed > 0) {
+                setZoom(parsed / 100);
+              }
+            }}
+          >
+            <SelectTrigger
+              size="sm"
+              aria-label="预览缩放比例"
+              className="h-7 w-auto gap-1 rounded-lg border border-border/75 bg-muted/45 px-2 font-mono text-[11.5px] tabular-nums text-muted-foreground shadow-none hover:bg-muted hover:text-foreground"
+            >
+              <SelectValue>{zoomPercent}%</SelectValue>
+            </SelectTrigger>
+            <SelectContent align="start">
+              <SelectItem value="auto">自适应</SelectItem>
+              {PREVIEW_ZOOM_PRESETS.map((pct) => (
+                <SelectItem key={pct} value={String(pct)}>
+                  {pct}%
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+
+          {isHardwareBezel && (
+            <button
+              type="button"
+              onClick={() => setOrientation((prev) => (prev === 'portrait' ? 'landscape' : 'portrait'))}
+              aria-label="切换横竖屏"
+              aria-pressed={orientation === 'landscape'}
+              title={orientation === 'portrait' ? '切换为横屏' : '切换为竖屏'}
+              className={`grid h-7 w-7 shrink-0 cursor-pointer place-items-center rounded-lg border transition-colors ${
+                orientation === 'landscape'
+                  ? 'border-[#007aff]/35 bg-[#007aff]/10 text-[#007aff] dark:border-[#0a84ff]/40 dark:text-[#60a5fa]'
+                  : 'border-border/75 bg-muted/45 text-muted-foreground hover:bg-muted hover:text-foreground'
+              }`}
+            >
+              <RotateCw size={13} />
+            </button>
+          )}
         </div>
 
         <div className="flex shrink-0 items-center gap-1.5">
@@ -212,38 +323,87 @@ export function WorkbenchPreviewStage({
 
       {banners}
 
-      {/* Studio Backdrop & Scaled Device Viewport Frame */}
+      {/* Studio Backdrop & Edge-to-Edge Desktop or Framed Hardware Bezel Viewport */}
       <div
         ref={stageBodyRef}
-        className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-muted/45 p-3 dark:bg-muted/20"
-        style={{
-          backgroundImage:
-            'radial-gradient(circle, color-mix(in oklab, var(--border) 55%, transparent) 1px, transparent 1px)',
-          backgroundSize: '18px 18px',
-        }}
+        className={
+          isFramedViewport
+            ? `relative flex min-h-0 flex-1 bg-muted/45 p-3 dark:bg-muted/20 ${
+                isManualZoom ? 'overflow-auto' : 'items-center justify-center overflow-hidden'
+              }`
+            : 'relative flex min-h-0 flex-1 overflow-hidden bg-background p-0'
+        }
+        style={
+          isFramedViewport
+            ? {
+                backgroundImage:
+                  'radial-gradient(circle, color-mix(in oklab, var(--border) 55%, transparent) 1px, transparent 1px)',
+                backgroundSize: '18px 18px',
+              }
+            : undefined
+        }
       >
-        <div
-          data-workbench-stage-frame={device}
-          className={`relative shrink-0 overflow-hidden border border-border/85 bg-background shadow-[0_14px_40px_-14px_rgba(15,23,42,0.22)] dark:shadow-[0_18px_48px_-14px_rgba(0,0,0,0.55)] ${
-            device === 'mobile' ? 'rounded-[28px]' : 'rounded-xl'
-          }`}
-          style={{
-            width: `${metrics.visualWidth}px`,
-            height: `${metrics.visualHeight}px`,
-          }}
-        >
+        {isHardwareBezel ? (
           <div
-            data-workbench-stage-viewport={device}
-            className="flex flex-col"
+            data-workbench-stage-frame={device}
+            className={`${isManualZoom ? 'm-auto ' : ''}relative shrink-0 overflow-visible`}
             style={{
-              width: `${metrics.logicalWidth}px`,
-              height: `${metrics.logicalHeight}px`,
-              zoom: metrics.scale,
+              width: `${metrics.outerVisualWidth}px`,
+              height: `${metrics.outerVisualHeight}px`,
             }}
           >
-            {children}
+            <div
+              style={{
+                width: `${metrics.outerLogicalWidth}px`,
+                height: `${metrics.outerLogicalHeight}px`,
+                zoom: metrics.scale,
+              }}
+            >
+              <WorkbenchDeviceBezel
+                device={device}
+                orientation={orientation}
+                screenWidth={metrics.logicalWidth}
+                screenHeight={metrics.logicalHeight}
+              >
+                <div
+                  data-workbench-stage-viewport={device}
+                  className="flex h-full w-full flex-col"
+                >
+                  {children}
+                </div>
+              </WorkbenchDeviceBezel>
+            </div>
           </div>
-        </div>
+        ) : (
+          <div
+            data-workbench-stage-frame={device}
+            className={
+              isFramedViewport
+                ? 'relative m-auto shrink-0 overflow-hidden rounded-xl border border-border/85 bg-background shadow-[0_14px_40px_-14px_rgba(15,23,42,0.22)] dark:shadow-[0_18px_48px_-14px_rgba(0,0,0,0.55)]'
+                : 'relative h-full w-full shrink-0 overflow-hidden bg-background'
+            }
+            style={
+              isFramedViewport
+                ? {
+                    width: `${metrics.visualWidth}px`,
+                    height: `${metrics.visualHeight}px`,
+                  }
+                : undefined
+            }
+          >
+            <div
+              data-workbench-stage-viewport={device}
+              className="flex flex-col"
+              style={{
+                width: `${metrics.logicalWidth}px`,
+                height: `${metrics.logicalHeight}px`,
+                zoom: metrics.scale,
+              }}
+            >
+              {children}
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );

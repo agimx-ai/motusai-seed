@@ -402,7 +402,7 @@ export default function App() {
             }
           />
           <main
-            className={`h-full min-h-0 min-w-0 ${view === 'workbench' ? 'overflow-hidden px-5 pt-0' : 'overflow-auto px-8 pt-0 max-[980px]:px-6'}`}
+            className={`h-full min-h-0 min-w-0 ${view === 'workbench' ? 'overflow-hidden p-0' : 'overflow-auto px-8 pt-0 max-[980px]:px-6'}`}
           >
             {view === 'workbench' && <WorkbenchPage resolvedTheme={resolvedTheme} />}
             {view === 'plugin-view' && pluginRoute && routePluginEnabled && (
