@@ -27,6 +27,7 @@ type SettingsPageProps = {
   resolvedTheme: ResolvedTheme;
   onThemeChange: (preference: ThemePreference) => void;
   onPreventSystemSleepChange: () => void;
+  onBuiltinTerminalChange: () => void;
   onLaunchAtLoginChange: () => void;
   notificationsBusy?: boolean;
   onSystemNotificationsChange: () => void;
@@ -50,6 +51,7 @@ export function SettingsPage({
   resolvedTheme,
   onThemeChange,
   onPreventSystemSleepChange,
+  onBuiltinTerminalChange,
   onLaunchAtLoginChange,
   notificationsBusy = false,
   onSystemNotificationsChange,
@@ -176,6 +178,17 @@ export function SettingsPage({
                 checked={snapshot.preventSystemSleep}
                 onCheckedChange={onPreventSystemSleepChange}
                 aria-label={t('settings.preventSleep')}
+              />
+            }
+          />
+          <SettingsRow
+            title={t('settings.builtinTerminal')}
+            description={t('settings.builtinTerminalDescription')}
+            action={
+              <Switch
+                checked={snapshot.builtinTerminalEnabled}
+                onCheckedChange={onBuiltinTerminalChange}
+                aria-label={t('settings.builtinTerminal')}
               />
             }
           />

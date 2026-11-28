@@ -90,6 +90,7 @@ describe('Plugin settings placement', () => {
       architecture: 'arm64',
       launchAtLogin: false,
       preventSystemSleep: false,
+      builtinTerminalEnabled: true,
       update: { status: 'disabled' },
     } as SeedSnapshot;
     const html = renderToStaticMarkup(
@@ -102,6 +103,7 @@ describe('Plugin settings placement', () => {
           resolvedTheme="dark"
           onThemeChange={() => {}}
           onPreventSystemSleepChange={() => {}}
+          onBuiltinTerminalChange={() => {}}
           onLaunchAtLoginChange={() => {}}
           onSystemNotificationsChange={() => {}}
           onCheckForUpdates={() => {}}

@@ -500,6 +500,8 @@
     "systemNotificationsDescription": "Receive system notifications, subject to your system notification settings.",
     "preventSleep": "Prevent system sleep while running",
     "preventSleepDescription": "Keep your computer awake while $t(common.appName) runs tasks",
+    "builtinTerminal": "Enable built-in terminal",
+    "builtinTerminalDescription": "Allow the Agent and local tools to run shell commands in the workspace (control commands still require approval)",
     "theme": "Interface theme",
     "visualStyle": "Visual style",
     "themeMode": "Mode",

@@ -85,6 +85,9 @@ export function registerIpc(runtime: SeedRuntime) {
   handle(ipcChannels.preventSystemSleep, (_event, enabled) =>
     runtime.setPreventSystemSleep(z.boolean().parse(enabled)),
   );
+  handle(ipcChannels.builtinTerminalEnabled, (_event, enabled) =>
+    runtime.setBuiltinTerminalEnabled(z.boolean().parse(enabled)),
+  );
   handle(ipcChannels.autoUpdatePlugins, (_event, enabled) => runtime.setAutoUpdatePlugins(z.boolean().parse(enabled)));
   handle(ipcChannels.pluginDevelopmentEnabled, (_event, enabled) =>
     runtime.setPluginDevelopmentEnabled(z.boolean().parse(enabled)),

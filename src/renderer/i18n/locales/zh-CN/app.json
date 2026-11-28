@@ -500,6 +500,8 @@
     "systemNotificationsDescription": "通过系统通知提醒你，是否显示取决于系统通知设置。",
     "preventSleep": "运行时防止系统休眠",
     "preventSleepDescription": "在 $t(common.appName) 运行任务时，让电脑保持唤醒状态",
+    "builtinTerminal": "启用内置终端",
+    "builtinTerminalDescription": "允许 Agent 与本地工具在工作目录中执行终端命令（控制类命令仍需手动确认审批）",
     "theme": "界面主题",
     "visualStyle": "视觉风格",
     "themeMode": "模式",

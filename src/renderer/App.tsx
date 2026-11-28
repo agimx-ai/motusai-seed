@@ -526,6 +526,13 @@ export default function App() {
                     t('notifications.settingUpdated'),
                   )
                 }
+                onBuiltinTerminalChange={() =>
+                  void run(
+                    'builtin-terminal',
+                    (api) => api.setBuiltinTerminalEnabled(!snapshot.builtinTerminalEnabled),
+                    t('notifications.settingUpdated'),
+                  )
+                }
                 onLaunchAtLoginChange={() =>
                   void run(
                     'login-item',

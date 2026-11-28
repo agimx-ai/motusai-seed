@@ -62,11 +62,13 @@ import {
 } from '../shared/experience-tips';
 import { pluginAuditRecordSchema, seedCatalogResponseSchema, serverUrlSchema } from '../shared/validation';
 import { resolveSeedLocalizedText } from '../shared/plugin-manifest';
+import { isBuiltinCapabilityPlugin } from '../shared/builtin-capabilities';
 import { ConnectorManager } from './connector-manager';
 import { AgentRuntimeManager } from './agent-runtime-manager';
 import { WorkbenchRuntimeManager } from './workbench-runtime-manager';
 import type { WorkbenchPublishedBundle, WorkbenchRuntimeOperation } from '../shared/workbench';
 import { filterRetiredCatalogPlugins, filterRetiredRuntimePlugins } from './builtin-retired-plugins';
+import { BuiltinCapabilityRegistry } from './builtin-capabilities';
 import { migrateLegacyAgentHarness } from './legacy-agent-harness-migration';
 import {
   createCloudAuthorization,
@@ -202,6 +204,7 @@ export class SeedRuntime {
   private readonly pluginUpdates: PluginUpdates;
   private readonly systemNotifications: SystemNotifications;
   private readonly fileBroker: FileBroker;
+  private readonly builtinCapabilities: BuiltinCapabilityRegistry;
   private readonly screenCaptureService = new ScreenCaptureService();
   private readonly audioService: AudioService;
   private readonly sidecarProcessService: SidecarProcessService;
@@ -812,6 +815,10 @@ export class SeedRuntime {
       }),
       (path) => shell.trashItem(path),
     );
+    this.builtinCapabilities = new BuiltinCapabilityRegistry({
+      fileBroker: this.fileBroker,
+      dataRoot: join(app.getPath('userData'), 'builtin-capabilities'),
+    });
     this.sidecarProcessService = new SidecarProcessService(
       () => this.runtimePlugins,
       this.fileBroker,
@@ -1019,18 +1026,45 @@ export class SeedRuntime {
         Extract<import('../shared/contracts').WorkerCommand, { type: 'configure' }> | undefined;
       if (!configuration || configuration.pluginDataRoot !== join(app.getPath('userData'), 'plugin-data'))
         throw new Error('原生插件运行配置无效。');
+      if (this.builtinCapabilities.isBuiltin(plugin.package_id)) {
+        const snapshot = await this.builtinCapabilities.start(plugin.package_id);
+        if (configured) {
+          this.pluginCapabilityCatalog.publish(configured, snapshot.capabilityDefinitions ?? []);
+        }
+        return snapshot;
+      }
       const snapshot = await this.nativeHost.start(plugin, { ...configuration, plugins: this.runtimePlugins });
       if (plugin.api_version === 2 && configured)
         this.pluginCapabilityCatalog.publish(configured, snapshot.capabilityDefinitions ?? []);
       return snapshot;
     });
     this.hostServices.set('seed.native.stop', async (args) => {
-      await this.nativeHost.stop(String(args.package_id || ''));
+      const packageId = String(args.package_id || '');
+      if (this.builtinCapabilities.isBuiltin(packageId)) {
+        this.builtinCapabilities.stop(packageId);
+        return null;
+      }
+      await this.nativeHost.stop(packageId);
       return null;
     });
     this.hostServices.set('seed.native.invoke', async (args) => {
       const invocation = args.invocation as import('@motus-ai/seed-sdk').SeedInvocation;
       const packageId = String(args.package_id || '');
+      if (this.builtinCapabilities.isBuiltin(packageId)) {
+        const active = this.runtimePlugins.find((candidate) => candidate.package_id === packageId);
+        if (!active) throw new Error(`内置能力提供方当前不可用：${packageId}`);
+        return await this.builtinCapabilities.invoke(
+          packageId,
+          String(args.capability || ''),
+          String(args.method || ''),
+          invocation,
+          () => {
+            if (this.stopping || !this.runtimePlugins.includes(active)) {
+              throw new Error(`内置能力提供方已停用：${packageId}`);
+            }
+          },
+        );
+      }
       return await this.nativeHost.call(
         packageId,
         {
@@ -1047,7 +1081,13 @@ export class SeedRuntime {
       );
     });
     this.hostServices.set('seed.native.cancel', async (args) => {
-      this.nativeHost.cancel(String(args.package_id || ''), String(args.request_id || ''));
+      const packageId = String(args.package_id || '');
+      const requestId = String(args.request_id || '');
+      if (this.builtinCapabilities.isBuiltin(packageId)) {
+        this.builtinCapabilities.cancel(packageId, requestId);
+        return null;
+      }
+      this.nativeHost.cancel(packageId, requestId);
       return null;
     });
     this.hostServices.set(
@@ -1447,6 +1487,7 @@ export class SeedRuntime {
       audit: this.store.audit(),
       launchAtLogin: loginSettings.openAtLogin,
       preventSystemSleep: this.store.preventSystemSleep(),
+      builtinTerminalEnabled: this.store.builtinTerminalEnabled(),
       autoUpdatePlugins: this.store.autoUpdatePlugins(),
       pluginDevelopmentEnabled: this.store.pluginDevelopmentEnabled(),
       systemNotificationsEnabled: this.store.systemNotificationsEnabled(),
@@ -1704,6 +1745,18 @@ export class SeedRuntime {
     );
     await this.publishSnapshot();
     return this.store.preventSystemSleep();
+  }
+
+  async setBuiltinTerminalEnabled(enabled: boolean) {
+    await this.store.setBuiltinTerminalEnabled(enabled);
+    await this.reloadPlugins();
+    await this.store.auditSystem(
+      'settings.builtin_terminal',
+      'allowed',
+      enabled ? '已开启内置终端能力。' : '已关闭内置终端能力。',
+    );
+    await this.publishSnapshot();
+    return this.store.builtinTerminalEnabled();
   }
 
   private async publishDevelopmentStatus() {
@@ -2070,6 +2123,7 @@ export class SeedRuntime {
   }
 
   private pluginIsAuthorized(pluginId: string): boolean {
+    if (isBuiltinCapabilityPlugin(pluginId)) return true;
     return (
       this.installedPlugins.some((plugin) => plugin.id === pluginId && plugin.source === 'development') ||
       (Date.now() < this.entitlementExpiresAt && this.authorizedInstalledPluginIds.has(pluginId))
@@ -2714,12 +2768,19 @@ export class SeedRuntime {
       const { configuration_revision: _configurationRevision, ...source } = plugin;
       return JSON.stringify(source);
     };
-    const next = filterRetiredRuntimePlugins([
-      ...downloadedRuntime.filter(
-        (plugin) => !developmentIds.has(plugin.package_id) && this.pluginIsAuthorized(plugin.package_id),
-      ),
-      ...development.map((entry) => entry.runtime),
-    ]).map(
+    const builtinDefs = this.builtinCapabilities.runtimeDefinitions({
+      appVersion: app.getVersion(),
+      terminalEnabled: this.store.builtinTerminalEnabled(),
+    });
+    const next = [
+      ...builtinDefs,
+      ...filterRetiredRuntimePlugins([
+        ...downloadedRuntime.filter(
+          (plugin) => !developmentIds.has(plugin.package_id) && this.pluginIsAuthorized(plugin.package_id),
+        ),
+        ...development.map((entry) => entry.runtime),
+      ]),
+    ].map(
       (candidate) =>
         this.runtimePlugins.find((previous) => sourceIdentity(previous) === sourceIdentity(candidate)) ?? candidate,
     );
@@ -2741,8 +2802,17 @@ export class SeedRuntime {
       await this.creditBilling.closePluginRelayStreams(previous.package_id);
       for (const [streamId, id] of this.billedRelayStreams)
         if (id === previous.package_id) this.billedRelayStreams.delete(streamId);
-      if (previous.runtime_kind === 'native-host') await this.nativeHost.stop(previous.package_id);
+      if (this.builtinCapabilities.isBuiltin(previous.package_id)) {
+        this.builtinCapabilities.stop(previous.package_id);
+      } else if (previous.runtime_kind === 'native-host') {
+        await this.nativeHost.stop(previous.package_id);
+      }
       this.pluginCapabilityCatalog.remove(previous.package_id);
+    }
+    for (const def of next) {
+      if (this.builtinCapabilities.isBuiltin(def.package_id)) {
+        this.pluginCapabilityCatalog.publish(def, this.builtinCapabilities.capabilityDefinitions(def.package_id));
+      }
     }
     this.runtimePlugins = next;
     await this.sandboxHost.configure(this.runtimePlugins, resolveSeedLocale(this.store.languagePreference()));
@@ -3979,6 +4049,7 @@ export class SeedRuntime {
     this.powerSaveBlockerId = null;
     await this.workbenchRuntime.stop();
     await this.agentRuntime.stop();
+    this.builtinCapabilities.stopAll();
     await this.nativeHost.stopAll();
     await this.creditBilling.closeAllRelayStreams();
     this.billedRelayStreams.clear();

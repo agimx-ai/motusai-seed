@@ -235,6 +235,7 @@ export type SeedSnapshot = {
   audit: AuditEntry[];
   launchAtLogin: boolean;
   preventSystemSleep: boolean;
+  builtinTerminalEnabled: boolean;
   autoUpdatePlugins: boolean;
   pluginDevelopmentEnabled: boolean;
   systemNotificationsEnabled: boolean;
@@ -423,6 +424,7 @@ export type SeedApi = {
   updateProfile(input: UpdateProfileInput): Promise<TerminalUserProfile>;
   setLaunchAtLogin(enabled: boolean): Promise<boolean>;
   setPreventSystemSleep(enabled: boolean): Promise<boolean>;
+  setBuiltinTerminalEnabled(enabled: boolean): Promise<boolean>;
   setAutoUpdatePlugins(enabled: boolean): Promise<boolean>;
   setPluginDevelopmentEnabled(enabled: boolean): Promise<boolean>;
   setSystemNotificationsEnabled(enabled: boolean): Promise<boolean>;
@@ -542,6 +544,7 @@ export const ipcChannels = {
   updateProfile: 'seed:account:update-profile',
   launchAtLogin: 'seed:settings:launch-at-login',
   preventSystemSleep: 'seed:settings:prevent-system-sleep',
+  builtinTerminalEnabled: 'seed:settings:builtin-terminal',
   autoUpdatePlugins: 'seed:settings:auto-update-plugins',
   pluginDevelopmentEnabled: 'seed:settings:plugin-development-enabled',
   systemNotificationsEnabled: 'seed:settings:system-notifications',

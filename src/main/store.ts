@@ -22,6 +22,7 @@ import type { PluginUpdateCheckpoint } from './plugin-updates';
 import { ObservationStore, observationDatabaseFileName } from './observation-store';
 import type { PluginDataSnapshot } from '@motus-ai/seed-sdk';
 import { BUILTIN_AGENT_STORAGE_ID } from '../shared/agent-runtime';
+import { BUILTIN_FILES_PLUGIN_ID, BUILTIN_TERMINAL_PLUGIN_ID } from '../shared/builtin-capabilities';
 
 type StoredConfig = {
   encryptedCloudSession?: string;
@@ -29,6 +30,7 @@ type StoredConfig = {
   encryptedPluginSecrets?: string;
   encryptedPluginData?: string;
   preventSystemSleep: boolean;
+  builtinTerminalEnabled: boolean;
   autoUpdatePlugins: boolean;
   pluginDevelopmentEnabled: boolean;
   systemNotificationsEnabled: boolean;
@@ -90,6 +92,7 @@ type AuditRow = {
 
 const defaults = (): StoredConfig => ({
   preventSystemSleep: false,
+  builtinTerminalEnabled: true,
   autoUpdatePlugins: true,
   pluginDevelopmentEnabled: false,
   systemNotificationsEnabled: true,
@@ -390,6 +393,7 @@ export class SeedStore {
       encryptedPluginSecrets: settings.get('encrypted_plugin_secrets'),
       encryptedPluginData: settings.get('encrypted_plugin_data'),
       preventSystemSleep: settings.get('prevent_system_sleep') === 'true',
+      builtinTerminalEnabled: settings.get('builtin_terminal_enabled') !== 'false',
       autoUpdatePlugins: settings.get('auto_update_plugins') !== 'false',
       pluginDevelopmentEnabled: settings.get('plugin_development_enabled') === 'true',
       systemNotificationsEnabled: settings.get('system_notifications_enabled') !== 'false',
@@ -473,6 +477,13 @@ export class SeedStore {
   }
   preventSystemSleep() {
     return this.value.preventSystemSleep;
+  }
+  builtinTerminalEnabled() {
+    return this.value.builtinTerminalEnabled;
+  }
+  async setBuiltinTerminalEnabled(enabled: boolean) {
+    await this.setSetting('builtin_terminal_enabled', JSON.stringify(enabled));
+    this.value.builtinTerminalEnabled = enabled;
   }
   pluginDevelopmentEnabled() {
     return this.value.pluginDevelopmentEnabled;
@@ -709,6 +720,8 @@ export class SeedStore {
       for (const key of Object.keys(value)) ids.add(configurations ? key.split(':')[0]! : key);
     }
     ids.delete(BUILTIN_AGENT_STORAGE_ID);
+    ids.delete(BUILTIN_FILES_PLUGIN_ID);
+    ids.delete(BUILTIN_TERMINAL_PLUGIN_ID);
     return [...ids];
   }
   async legacyAgentHarnessMigratedAt(): Promise<string | undefined> {
