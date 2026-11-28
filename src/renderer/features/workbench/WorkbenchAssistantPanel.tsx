@@ -33,6 +33,7 @@ import {
   type ClipboardEvent,
   type DragEvent,
   type FormEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
 } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from '@motus-ai/seed-sdk';
@@ -51,6 +52,11 @@ import type {
   WorkbenchDatasetCatalogItem,
   WorkbenchDatasetCatalogResult,
 } from '../../../shared/contracts';
+import { PromptComposer } from '../../components/PromptComposer';
+import {
+  DEFAULT_AGENT_MODEL_PICKER_ID,
+  buildAgentPickerModels,
+} from '../../components/agent-model-picker';
 import { userFacingErrorMessage } from '../../lib/errors';
 import {
   MAX_WORKBENCH_ATTACHMENTS,
@@ -233,6 +239,16 @@ export function WorkbenchAssistantPanel({
   const isVoiceMode = isVoiceListening || isVoiceTranscribing;
   const activeModel = resolveActiveAgentModel(models, selectedModel);
   const supportsVision = modelSupportsImageInput(activeModel);
+  const builderPickerModels = useMemo(
+    () =>
+      buildAgentPickerModels(models, {
+        resolvedTheme,
+        defaultModelLabel: t('workbench.builder.defaultModel'),
+        visionTagLabel: t('workbench.hero.visionModelTag'),
+        textOnlyTagLabel: t('workbench.hero.textOnlyModelTag'),
+      }),
+    [models, resolvedTheme, t],
+  );
   const hasImageAttachments = attachments.some((item) => item.attachment.kind === 'image');
   const imageBlockedByModel = hasImageAttachments && !supportsVision;
   const selectedDatasetIds = useMemo(
@@ -924,6 +940,39 @@ export function WorkbenchAssistantPanel({
     </>
   );
 
+  const handleComposerKeyDown = (event: ReactKeyboardEvent<HTMLTextAreaElement>) => {
+    if (mentionOpen) {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        setMentionOpen(false);
+        setMentionMatch(null);
+        return;
+      }
+      if (event.key === 'ArrowDown' && filteredDatasets.length > 0) {
+        event.preventDefault();
+        setMentionActiveIndex((prev) => (prev + 1) % filteredDatasets.length);
+        return;
+      }
+      if (event.key === 'ArrowUp' && filteredDatasets.length > 0) {
+        event.preventDefault();
+        setMentionActiveIndex((prev) => (prev - 1 + filteredDatasets.length) % filteredDatasets.length);
+        return;
+      }
+      if ((event.key === 'Enter' || event.key === 'Tab') && !event.shiftKey && !event.nativeEvent.isComposing) {
+        const candidate = filteredDatasets[mentionActiveIndex];
+        if (candidate) {
+          event.preventDefault();
+          handleSelectDataset(candidate);
+          return;
+        }
+      }
+    }
+    if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
+      event.preventDefault();
+      if (!busy) handleSubmitText(input);
+    }
+  };
+
   const composerTextarea = (
     <textarea
       ref={textareaRef}
@@ -939,38 +988,7 @@ export function WorkbenchAssistantPanel({
         const el = event.currentTarget;
         syncMentionFromText(el.value, el.selectionStart ?? el.value.length);
       }}
-      onKeyDown={(event) => {
-        if (mentionOpen) {
-          if (event.key === 'Escape') {
-            event.preventDefault();
-            setMentionOpen(false);
-            setMentionMatch(null);
-            return;
-          }
-          if (event.key === 'ArrowDown' && filteredDatasets.length > 0) {
-            event.preventDefault();
-            setMentionActiveIndex((prev) => (prev + 1) % filteredDatasets.length);
-            return;
-          }
-          if (event.key === 'ArrowUp' && filteredDatasets.length > 0) {
-            event.preventDefault();
-            setMentionActiveIndex((prev) => (prev - 1 + filteredDatasets.length) % filteredDatasets.length);
-            return;
-          }
-          if ((event.key === 'Enter' || event.key === 'Tab') && !event.shiftKey && !event.nativeEvent.isComposing) {
-            const candidate = filteredDatasets[mentionActiveIndex];
-            if (candidate) {
-              event.preventDefault();
-              handleSelectDataset(candidate);
-              return;
-            }
-          }
-        }
-        if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
-          event.preventDefault();
-          if (!busy) handleSubmitText(input);
-        }
-      }}
+      onKeyDown={handleComposerKeyDown}
       placeholder={placeholder}
       className={
         isCopilot
@@ -1224,7 +1242,16 @@ export function WorkbenchAssistantPanel({
           {busy && <Loader2 size={12} className="shrink-0 animate-spin text-[#007aff] dark:text-[#0a84ff]" />}
         </div>
         <div className="flex shrink-0 items-center gap-0.5">
-          {headerModelAndReset}
+          <button
+            type="button"
+            onClick={() => void handleReset()}
+            disabled={busy || resetting}
+            title={t('workbench.builder.reset')}
+            aria-label={t('workbench.builder.reset')}
+            className="grid h-7 w-7 place-items-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-40"
+          >
+            <RotateCcw size={13} />
+          </button>
           <button
             type="button"
             onClick={() => onOpenChange(false)}
@@ -1253,250 +1280,223 @@ export function WorkbenchAssistantPanel({
           <div className="mb-2 flex flex-wrap items-center gap-1.5">{attachmentChipsContent}</div>
         )}
 
-        <div
-          className={`relative rounded-2xl border bg-background shadow-xs transition-colors ${
-            dragActive
-              ? 'border-[#007aff]/60 bg-[#007aff]/[0.04] dark:border-[#0a84ff]/60'
-              : 'border-border/90 focus-within:border-[#007aff]/50 focus-within:ring-2 focus-within:ring-[#007aff]/12'
-          }`}
-        >
-          {mentionPopoverEl}
-
-          {!isCopilot && canvasSelections.length > 0 && annotationsPreviewOpen && (
-            <div
-              role="region"
-              aria-label="选区注释预览"
-              onMouseEnter={openAnnotationsPreview}
-              onMouseLeave={scheduleCloseAnnotationsPreview}
-              className="absolute bottom-full left-0 z-40 mb-2 w-full max-w-[360px] overflow-hidden rounded-xl border border-border bg-popover/98 text-popover-foreground shadow-xl backdrop-blur-xl"
-            >
-              <div className="max-h-[260px] divide-y divide-border/75 overflow-y-auto">
-                {canvasSelections.map((sel, idx) => {
-                  const key = sel.id || `${sel.selector}-${idx}`;
-                  const index = idx + 1;
-                  const commentText = sel.comment?.trim();
-                  return (
-                    <div key={key} className="px-3 py-2.5 transition-colors hover:bg-muted/45">
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="flex min-w-0 items-center gap-1.5">
-                          <span className="grid h-4 w-4 shrink-0 place-items-center rounded bg-[#2b92ff]/15 text-[10px] font-semibold text-[#007aff] tabular-nums dark:text-[#60a5fa]">
-                            {index}
-                          </span>
-                          <span className="shrink-0 rounded border border-border/80 bg-muted/60 px-1.5 py-0.5 font-mono text-[10px] leading-none text-muted-foreground">
-                            {sel.tagName || (sel.mode === 'region' ? 'region' : 'el')}
-                          </span>
-                          <span className="truncate text-[12px] font-medium text-foreground">{sel.label}</span>
-                        </div>
-                        <div className="flex shrink-0 items-center gap-0.5">
-                          {onFocusSelection && sel.id && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setAnnotationsPreviewOpen(false);
-                                onFocusSelection(sel.id!);
-                              }}
-                              title="跳转并编辑注释"
-                              aria-label={`编辑注释 ${index}`}
-                              className="grid h-6 w-6 cursor-pointer place-items-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-                            >
-                              <Pencil size={12.5} />
-                            </button>
-                          )}
-                          {(onRemoveSelection || onClearSelections) && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                if (sel.id && onRemoveSelection) onRemoveSelection(sel.id);
-                                else onClearSelections?.();
-                              }}
-                              title="删除注释"
-                              aria-label={`删除注释 ${index}`}
-                              className="grid h-6 w-6 cursor-pointer place-items-center rounded-md text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive"
-                            >
-                              <Trash2 size={12.5} />
-                            </button>
-                          )}
-                        </div>
-                      </div>
-                      <p
-                        className={`mt-1.5 whitespace-pre-wrap break-words text-[12px] leading-snug ${
-                          commentText ? 'text-foreground' : 'italic text-muted-foreground/70'
-                        }`}
-                      >
-                        {commentText || '未添加评论'}
-                      </p>
-                    </div>
-                  );
-                })}
+        <PromptComposer
+          compact
+          value={input}
+          onChange={(val, caretIndex) => {
+            setInput(val);
+            syncMentionFromText(val, caretIndex);
+          }}
+          onTextareaClick={(caretIndex) => syncMentionFromText(input, caretIndex)}
+          onKeyDown={handleComposerKeyDown}
+          textareaRef={textareaRef}
+          placeholder={placeholder}
+          rows={1}
+          disabled={scaffolding}
+          bodyOverride={
+            isVoiceMode ? (
+              <div className="flex min-h-[28px] items-center justify-between gap-2 px-2.5 pt-1.5 pb-2.5">
+                <span className="truncate text-[13px] text-black/55 dark:text-white/55">
+                  {isVoiceTranscribing
+                    ? '正在识别语音…'
+                    : voice.state === 'starting'
+                      ? '正在打开麦克风…'
+                      : 'Listening...'}
+                </span>
+                <span className="shrink-0 font-mono text-[11.5px] tabular-nums text-black/45 dark:text-white/45">
+                  {formatVoiceDuration(voice.durationSec)}
+                </span>
               </div>
-            </div>
-          )}
-
-          <WorkbenchVoiceBeam
-            active={isVoiceListening}
-            processing={isVoiceTranscribing}
-            levelRef={voice.levelRef}
-            theme={resolvedTheme}
-            reducedMotion={reducedMotion}
-            roundedClassName="rounded-2xl"
-            type="default"
-          >
-            <form
-              onSubmit={handleFormSubmit}
-              onPaste={handlePaste}
-              onDragOver={handleDragOver}
-              onDragLeave={handleDragLeave}
-              onDrop={handleDrop}
-              className="flex flex-col gap-2 px-3 pt-2.5 pb-2"
-            >
-              {hiddenFileInput}
-
-              {!isCopilot && canvasSelections.length > 0 && (
-                <div className="flex items-center">
-                  <div
-                    onMouseEnter={openAnnotationsPreview}
-                    onMouseLeave={scheduleCloseAnnotationsPreview}
-                    className="group/ann inline-flex items-center gap-1.5 rounded-full border border-border bg-muted/55 py-1 pr-1.5 pl-2.5 text-[12px] font-medium text-foreground transition-colors hover:border-border/90 hover:bg-muted"
-                  >
-                    <button
-                      type="button"
-                      onClick={() => setAnnotationsPreviewOpen((prev) => !prev)}
-                      className="flex cursor-pointer items-center gap-1.5 text-left focus:outline-none"
-                    >
-                      <MessageSquareText size={13} className="shrink-0 text-muted-foreground" />
-                      <span className="tabular-nums">{canvasSelections.length} 条注释</span>
-                    </button>
-                    {onClearSelections && (
-                      <button
-                        type="button"
-                        onClick={(event) => {
-                          event.stopPropagation();
-                          setAnnotationsPreviewOpen(false);
-                          onClearSelections();
-                        }}
-                        title="清空全部注释"
-                        aria-label="清空注释"
-                        className="grid h-4 w-4 cursor-pointer place-items-center rounded-full bg-foreground/80 text-background transition-opacity hover:opacity-90"
-                      >
-                        <X size={10} strokeWidth={2.5} />
-                      </button>
-                    )}
-                  </div>
-                </div>
-              )}
-
-              {isVoiceMode ? (
-                <div className="flex min-h-[28px] items-center justify-between gap-2 py-1">
-                  <span className="truncate text-[13px] text-muted-foreground">
-                    {isVoiceTranscribing
-                      ? '正在识别语音…'
-                      : voice.state === 'starting'
-                        ? '正在打开麦克风…'
-                        : 'Listening...'}
-                  </span>
-                  <span className="shrink-0 font-mono text-[11.5px] tabular-nums text-muted-foreground/80">
-                    {formatVoiceDuration(voice.durationSec)}
-                  </span>
-                </div>
-              ) : (
-                composerTextarea
-              )}
-
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex shrink-0 items-center gap-0.5">
-                  <Tooltip content={attachFilesLabel}>
-                    <button
-                      type="button"
-                      onClick={() => fileInputRef.current?.click()}
-                      disabled={busy}
-                      aria-label={attachFilesLabel}
-                      className="grid h-7 w-7 cursor-pointer place-items-center rounded-full text-foreground/75 transition-colors hover:bg-muted hover:text-foreground disabled:opacity-40"
-                    >
-                      <Plus size={16} strokeWidth={2} />
-                    </button>
-                  </Tooltip>
-                </div>
-
-                <div className="flex shrink-0 items-center gap-1">
-                  {isVoiceMode ? (
-                    <>
-                      <button
-                        type="button"
-                        disabled={isVoiceTranscribing || voice.state === 'starting'}
-                        onClick={() => void voice.stop()}
-                        title={voiceShortcutLabel ? `完成语音输入 (${voiceShortcutLabel})` : '完成语音输入'}
-                        aria-label="完成语音输入"
-                        className="grid h-8 w-8 cursor-pointer place-items-center rounded-full bg-[#007aff] text-white shadow-xs transition-opacity hover:opacity-90 disabled:opacity-55 dark:bg-[#0a84ff]"
-                      >
-                        {isVoiceTranscribing || voice.state === 'starting' ? (
-                          <Loader2 size={14} className="animate-spin" />
-                        ) : (
-                          <Mic size={15} />
-                        )}
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => void voice.cancel()}
-                        title="取消语音输入 (Esc)"
-                        aria-label="取消语音输入"
-                        className="grid h-8 w-8 cursor-pointer place-items-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-                      >
-                        <X size={14} />
-                      </button>
-                    </>
+            ) : undefined
+          }
+          onSubmit={handleFormSubmit}
+          onPaste={handlePaste}
+          onDragOver={handleDragOver}
+          onDragLeave={handleDragLeave}
+          onDrop={handleDrop}
+          dragActive={dragActive}
+          onAttachClick={() => fileInputRef.current?.click()}
+          attachLabel={attachFilesLabel}
+          attachDisabled={busy}
+          models={models.length > 0 ? builderPickerModels : undefined}
+          modelValue={selectedModel || DEFAULT_AGENT_MODEL_PICKER_ID}
+          onModelChange={(val) => setSelectedModel(val === DEFAULT_AGENT_MODEL_PICKER_ID ? '' : val)}
+          modelDisabled={busy || isVoiceMode || scaffolding}
+          modelPickerSize="sm"
+          modelAriaLabelPrefix={t('workbench.builder.defaultModel')}
+          rightActions={
+            isVoiceMode ? (
+              <>
+                <button
+                  type="button"
+                  disabled={isVoiceTranscribing || voice.state === 'starting'}
+                  onClick={() => void voice.stop()}
+                  title={voiceShortcutLabel ? `完成语音输入 (${voiceShortcutLabel})` : '完成语音输入'}
+                  aria-label="完成语音输入"
+                  className="grid size-8 cursor-pointer place-items-center rounded-full bg-black text-white transition-opacity hover:opacity-85 disabled:opacity-50 dark:bg-white dark:text-black"
+                >
+                  {isVoiceTranscribing || voice.state === 'starting' ? (
+                    <Loader2 size={14} className="animate-spin" />
                   ) : (
-                    <>
-                      {!busy && (
-                        <button
-                          type="button"
-                          disabled={!appId}
-                          onClick={() => void voice.start()}
-                          title={voiceShortcutLabel ? `语音输入 (${voiceShortcutLabel})` : '语音输入'}
-                          aria-label="语音输入"
-                          className="grid h-8 w-8 cursor-pointer place-items-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-40"
-                        >
-                          <Mic size={15} />
-                        </button>
-                      )}
-
-                      {busy ? (
-                        <button
-                          type="submit"
-                          title={t('workbench.builder.stop')}
-                          aria-label={t('workbench.builder.stop')}
-                          className="grid h-8 w-8 cursor-pointer place-items-center rounded-full bg-[#007aff] text-white shadow-xs transition-opacity hover:opacity-90 dark:bg-[#0a84ff]"
-                        >
-                          <Square size={11} fill="currentColor" strokeWidth={0} />
-                        </button>
-                      ) : (
-                        <button
-                          type="submit"
-                          disabled={
-                            (!hasText && attachments.length === 0 && selectedDatasets.length === 0 && !hasCommentedSelections) ||
-                            !appId ||
-                            imageBlockedByModel
-                          }
-                          title={t('workbench.builder.send')}
-                          aria-label={t('workbench.builder.send')}
-                          className={`grid h-8 w-8 place-items-center rounded-full transition-all ${
-                            (hasText || attachments.length > 0 || selectedDatasets.length > 0 || hasCommentedSelections) &&
-                            appId &&
-                            !imageBlockedByModel
-                              ? 'cursor-pointer bg-[#007aff] text-white shadow-xs hover:opacity-90 dark:bg-[#0a84ff]'
-                              : 'bg-muted text-muted-foreground/60'
-                          }`}
-                        >
-                          <ArrowUp size={15} strokeWidth={2.3} />
-                        </button>
-                      )}
-                    </>
+                    <Mic size={15} />
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void voice.cancel()}
+                  title="取消语音输入 (Esc)"
+                  aria-label="取消语音输入"
+                  className="grid size-8 cursor-pointer place-items-center rounded-full text-black/45 transition-colors hover:bg-black/[0.05] hover:text-black/75 dark:text-white/45 dark:hover:bg-white/[0.07] dark:hover:text-white/80"
+                >
+                  <X size={14} />
+                </button>
+              </>
+            ) : !busy ? (
+              <button
+                type="button"
+                disabled={!appId}
+                onClick={() => void voice.start()}
+                title={voiceShortcutLabel ? `语音输入 (${voiceShortcutLabel})` : '语音输入'}
+                aria-label="语音输入"
+                className="grid size-8 cursor-pointer place-items-center rounded-full text-black/45 transition-colors hover:bg-black/[0.05] hover:text-black/75 disabled:opacity-40 dark:text-white/45 dark:hover:bg-white/[0.07] dark:hover:text-white/80"
+              >
+                <Mic size={15} />
+              </button>
+            ) : null
+          }
+          hideSubmitButton={isVoiceMode}
+          streaming={busy}
+          submitDisabled={
+            (!hasText && attachments.length === 0 && selectedDatasets.length === 0 && !hasCommentedSelections) ||
+            !appId ||
+            imageBlockedByModel
+          }
+          submitLabel={t('workbench.builder.send')}
+          stopLabel={t('workbench.builder.stop')}
+          hiddenInputs={hiddenFileInput}
+          headerSlot={
+            canvasSelections.length > 0 ? (
+              <div className="flex items-center px-2 pt-1.5">
+                <div
+                  onMouseEnter={openAnnotationsPreview}
+                  onMouseLeave={scheduleCloseAnnotationsPreview}
+                  className="group/ann inline-flex items-center gap-1.5 rounded-full border border-border bg-muted/55 py-1 pr-1.5 pl-2.5 text-[12px] font-medium text-foreground transition-colors hover:border-border/90 hover:bg-muted"
+                >
+                  <button
+                    type="button"
+                    onClick={() => setAnnotationsPreviewOpen((prev) => !prev)}
+                    className="flex cursor-pointer items-center gap-1.5 text-left focus:outline-none"
+                  >
+                    <MessageSquareText size={13} className="shrink-0 text-muted-foreground" />
+                    <span className="tabular-nums">{canvasSelections.length} 条注释</span>
+                  </button>
+                  {onClearSelections && (
+                    <button
+                      type="button"
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        setAnnotationsPreviewOpen(false);
+                        onClearSelections();
+                      }}
+                      title="清空全部注释"
+                      aria-label="清空注释"
+                      className="grid h-4 w-4 cursor-pointer place-items-center rounded-full bg-foreground/80 text-background transition-opacity hover:opacity-90"
+                    >
+                      <X size={10} strokeWidth={2.5} />
+                    </button>
                   )}
                 </div>
               </div>
-            </form>
-          </WorkbenchVoiceBeam>
-        </div>
+            ) : undefined
+          }
+          overlaySlot={
+            <>
+              {mentionPopoverEl}
+              {canvasSelections.length > 0 && annotationsPreviewOpen && (
+                <div
+                  role="region"
+                  aria-label="选区注释预览"
+                  onMouseEnter={openAnnotationsPreview}
+                  onMouseLeave={scheduleCloseAnnotationsPreview}
+                  className="absolute bottom-full left-0 z-40 mb-2 w-full max-w-[360px] overflow-hidden rounded-xl border border-border bg-popover/98 text-popover-foreground shadow-xl backdrop-blur-xl"
+                >
+                  <div className="max-h-[260px] divide-y divide-border/75 overflow-y-auto">
+                    {canvasSelections.map((sel, idx) => {
+                      const key = sel.id || `${sel.selector}-${idx}`;
+                      const index = idx + 1;
+                      const commentText = sel.comment?.trim();
+                      return (
+                        <div key={key} className="px-3 py-2.5 transition-colors hover:bg-muted/45">
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex min-w-0 items-center gap-1.5">
+                              <span className="grid h-4 w-4 shrink-0 place-items-center rounded bg-[#2b92ff]/15 text-[10px] font-semibold text-[#007aff] tabular-nums dark:text-[#60a5fa]">
+                                {index}
+                              </span>
+                              <span className="shrink-0 rounded border border-border/80 bg-muted/60 px-1.5 py-0.5 font-mono text-[10px] leading-none text-muted-foreground">
+                                {sel.tagName || (sel.mode === 'region' ? 'region' : 'el')}
+                              </span>
+                              <span className="truncate text-[12px] font-medium text-foreground">{sel.label}</span>
+                            </div>
+                            <div className="flex shrink-0 items-center gap-0.5">
+                              {onFocusSelection && sel.id && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setAnnotationsPreviewOpen(false);
+                                    onFocusSelection(sel.id!);
+                                  }}
+                                  title="跳转并编辑注释"
+                                  aria-label={`编辑注释 ${index}`}
+                                  className="grid h-6 w-6 cursor-pointer place-items-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                                >
+                                  <Pencil size={12.5} />
+                                </button>
+                              )}
+                              {(onRemoveSelection || onClearSelections) && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    if (sel.id && onRemoveSelection) onRemoveSelection(sel.id);
+                                    else onClearSelections?.();
+                                  }}
+                                  title="删除注释"
+                                  aria-label={`删除注释 ${index}`}
+                                  className="grid h-6 w-6 cursor-pointer place-items-center rounded-md text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive"
+                                >
+                                  <Trash2 size={12.5} />
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                          <p
+                            className={`mt-1.5 whitespace-pre-wrap break-words text-[12px] leading-snug ${
+                              commentText ? 'text-foreground' : 'italic text-muted-foreground/70'
+                            }`}
+                          >
+                            {commentText || '未添加评论'}
+                          </p>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </>
+          }
+          wrapSurface={(node) => (
+            <WorkbenchVoiceBeam
+              active={isVoiceListening}
+              processing={isVoiceTranscribing}
+              levelRef={voice.levelRef}
+              theme={resolvedTheme}
+              reducedMotion={reducedMotion}
+              roundedClassName="rounded-[22px]"
+              type="default"
+            >
+              {node}
+            </WorkbenchVoiceBeam>
+          )}
+        />
       </div>
     </aside>
   );

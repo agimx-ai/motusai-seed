@@ -1109,6 +1109,7 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
         {showHero ? (
           <WorkbenchNewHero
             busy={scaffolding}
+            resolvedTheme={resolvedTheme}
             onSubmitPrompt={(input) => void handleStartFromHero(input)}
           />
         ) : assistantProfile === 'workbench-build' ? (

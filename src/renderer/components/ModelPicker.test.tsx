@@ -1,0 +1,89 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { ModelPicker, type PickerModel } from './ModelPicker';
+
+const SAMPLE_MODELS: PickerModel[] = [
+  {
+    id: '__default__',
+    name: '默认模型',
+    description: '跟随全局默认 · Claude Sonnet 4',
+  },
+  {
+    id: 'claude-sonnet-4',
+    name: 'Claude Sonnet 4',
+    provider: 'Anthropic',
+    description: '支持视觉理解 · 支持深度思考',
+  },
+  {
+    id: 'deepseek-r1',
+    name: 'DeepSeek R1',
+    provider: 'DeepSeek',
+    description: '纯文本对话 · 支持深度思考',
+  },
+];
+
+describe('ModelPicker global component', () => {
+  afterEach(() => {
+    cleanup();
+  });
+
+  it('opens a portal listbox in document.body, filters by search, and emits onChange', () => {
+    const onChange = vi.fn();
+    render(
+      <ModelPicker
+        models={SAMPLE_MODELS}
+        value="__default__"
+        onChange={onChange}
+        ariaLabelPrefix="默认模型"
+      />,
+    );
+
+    const trigger = screen.getByRole('button', { name: '默认模型: 默认模型' });
+    expect(trigger).toBeTruthy();
+
+    fireEvent.click(trigger);
+
+    const listbox = screen.getByRole('listbox', { name: '默认模型' });
+    expect(document.body.contains(listbox)).toBe(true);
+    expect(screen.getByRole('option', { name: /Claude Sonnet 4/ })).toBeTruthy();
+    expect(screen.getByRole('option', { name: /DeepSeek R1/ })).toBeTruthy();
+
+    const searchInput = screen.getByPlaceholderText('搜索模型…');
+    fireEvent.change(searchInput, { target: { value: 'deepseek' } });
+    expect(screen.queryByRole('option', { name: /Claude Sonnet 4/ })).toBeNull();
+    const deepseekOption = screen.getByRole('option', { name: /DeepSeek R1/ });
+
+    fireEvent.click(deepseekOption);
+    expect(onChange).toHaveBeenCalledWith('deepseek-r1');
+    expect(screen.queryByRole('listbox')).toBeNull();
+  });
+
+  it('supports keyboard ArrowDown, Enter, and Escape navigation', () => {
+    const onChange = vi.fn();
+    render(<ModelPicker models={SAMPLE_MODELS} defaultValue="__default__" onChange={onChange} />);
+
+    const trigger = screen.getByRole('button', { name: /模型: 默认模型/ });
+    fireEvent.keyDown(trigger, { key: 'ArrowDown' });
+
+    const searchInput = screen.getByPlaceholderText('搜索模型…');
+    fireEvent.keyDown(searchInput, { key: 'ArrowDown' });
+    fireEvent.keyDown(searchInput, { key: 'Enter' });
+
+    expect(onChange).toHaveBeenCalledWith('claude-sonnet-4');
+    expect(screen.queryByRole('listbox')).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: /模型: Claude Sonnet 4/ }));
+    const reopenedInput = screen.getByPlaceholderText('搜索模型…');
+    fireEvent.keyDown(reopenedInput, { key: 'Escape' });
+    expect(screen.queryByRole('listbox')).toBeNull();
+  });
+
+  it('prevents opening when disabled', () => {
+    render(<ModelPicker models={SAMPLE_MODELS} value="__default__" disabled />);
+    const trigger = screen.getByRole('button', { name: /模型: 默认模型/ }) as HTMLButtonElement;
+    expect(trigger.disabled).toBe(true);
+    fireEvent.click(trigger);
+    expect(screen.queryByRole('listbox')).toBeNull();
+  });
+});

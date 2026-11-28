@@ -1,13 +1,9 @@
 import {
   AlertTriangle,
-  ArrowUp,
   Database,
   FileArchive,
   FileSpreadsheet,
   FileText,
-  Image as ImageIcon,
-  Loader2,
-  Plus,
   X,
 } from 'lucide-react';
 import { motion } from 'motion/react';
@@ -23,16 +19,7 @@ import {
 } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from '@motus-ai/seed-sdk';
-import {
-  Button,
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-  Tooltip,
-  useReducedMotion,
-} from '@motus-ai/seed-sdk/react';
+import { Tooltip, useReducedMotion } from '@motus-ai/seed-sdk/react';
 import type { BuiltinAgentModelSummary } from '../../../shared/agent-runtime';
 import type {
   WorkbenchBuildAttachment,
@@ -40,6 +27,11 @@ import type {
   WorkbenchDatasetCatalogResult,
 } from '../../../shared/contracts';
 import { AppLogo } from '../../components/AppBrand';
+import { PromptComposer } from '../../components/PromptComposer';
+import {
+  DEFAULT_AGENT_MODEL_PICKER_ID,
+  buildAgentPickerModels,
+} from '../../components/agent-model-picker';
 import {
   MAX_WORKBENCH_ATTACHMENTS,
   WORKBENCH_ATTACHMENT_ACCEPT,
@@ -75,6 +67,7 @@ export const WORKBENCH_COMPOSER_SPRING = {
 
 type WorkbenchNewHeroProps = {
   busy: boolean;
+  resolvedTheme?: 'light' | 'dark';
   onSubmitPrompt: (input: {
     prompt: string;
     styleId: WorkbenchStylePresetId;
@@ -84,7 +77,7 @@ type WorkbenchNewHeroProps = {
   }) => void;
 };
 
-export function WorkbenchNewHero({ busy, onSubmitPrompt }: WorkbenchNewHeroProps) {
+export function WorkbenchNewHero({ busy, resolvedTheme = 'light', onSubmitPrompt }: WorkbenchNewHeroProps) {
   const { t } = useTranslation();
   const reducedMotion = useReducedMotion();
   const [prompt, setPrompt] = useState('');
@@ -105,6 +98,16 @@ export function WorkbenchNewHero({ busy, onSubmitPrompt }: WorkbenchNewHeroProps
 
   const activeModel = resolveActiveAgentModel(models, selectedModel);
   const supportsVision = modelSupportsImageInput(activeModel);
+  const pickerModels = useMemo(
+    () =>
+      buildAgentPickerModels(models, {
+        resolvedTheme,
+        defaultModelLabel: t('workbench.builder.defaultModel'),
+        visionTagLabel: t('workbench.hero.visionModelTag'),
+        textOnlyTagLabel: t('workbench.hero.textOnlyModelTag'),
+      }),
+    [models, resolvedTheme, t],
+  );
   const hasImageAttachments = attachments.some((item) => item.attachment.kind === 'image');
   const imageBlockedByModel = hasImageAttachments && !supportsVision;
   const selectedDatasetIds = useMemo(
@@ -304,127 +307,18 @@ export function WorkbenchNewHero({ busy, onSubmitPrompt }: WorkbenchNewHeroProps
       </motion.div>
 
       {/* Centered Composer Card (morphs smoothly to bottom floating pill via shared layoutId) */}
-      <motion.form
+      <motion.div
         layoutId={reducedMotion ? undefined : 'workbench-composer-shell'}
         transition={WORKBENCH_COMPOSER_SPRING}
-        onSubmit={handleFormSubmit}
-        onPaste={handlePaste}
-        onDragOver={handleDragOver}
-        onDragLeave={handleDragLeave}
-        onDrop={handleDrop}
-        className={`relative w-full max-w-[680px] rounded-[22px] border bg-card shadow-[0_6px_28px_-12px_rgba(0,0,0,0.12)] transition-colors ${
-          dragActive ? 'border-[#007aff]/60 bg-[#007aff]/[0.03] dark:border-[#0a84ff]/60' : 'border-border'
-        }`}
+        className="relative w-full max-w-[560px]"
       >
-        <input
-          ref={fileInputRef}
-          type="file"
-          multiple
-          accept={supportsVision ? WORKBENCH_ATTACHMENT_ACCEPT : WORKBENCH_TEXT_ATTACHMENT_ACCEPT}
-          onChange={(event) => {
-            if (event.target.files?.length) void appendFiles(event.target.files);
-            event.target.value = '';
-          }}
-          className="hidden"
-          aria-hidden="true"
-        />
-
-        {(attachments.length > 0 || selectedDatasets.length > 0) && (
-          <div className="flex flex-wrap items-center gap-2 px-4 pt-3.5 pb-0.5">
-            {selectedDatasets.map((ds) => (
-              <div
-                key={ds.datasetId}
-                title={formatDatasetTooltip(ds)}
-                className="inline-flex max-w-[240px] items-center gap-1.5 rounded-xl border border-[#007aff]/25 bg-[#007aff]/[0.07] py-1 pr-2 pl-2 text-xs text-foreground dark:border-[#0a84ff]/30 dark:bg-[#0a84ff]/12"
-              >
-                <Database size={13} className="shrink-0 text-[#007aff] dark:text-[#0a84ff]" />
-                <span className="min-w-0 truncate text-[11.5px] font-medium text-[#0066d6] dark:text-[#66b0ff]">
-                  {ds.displayName}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setSelectedDatasets((prev) => prev.filter((item) => item.datasetId !== ds.datasetId))}
-                  aria-label={`移除 ${ds.displayName}`}
-                  className="grid h-4 w-4 shrink-0 place-items-center rounded-full text-muted-foreground transition-colors hover:bg-background hover:text-foreground"
-                >
-                  <X size={11} />
-                </button>
-              </div>
-            ))}
-            {attachments.map((item) => {
-              const format = item.attachment.kind === 'staged_file' ? item.attachment.format : null;
-              const chipTitle =
-                item.attachment.kind === 'staged_file' ? item.attachment.summary : item.attachment.name;
-              return (
-                <div
-                  key={item.id}
-                  title={chipTitle}
-                  className="group relative inline-flex max-w-[200px] items-center gap-2 rounded-xl border border-border bg-muted/45 py-1 pr-2 pl-1.5 text-xs text-foreground"
-                >
-                  {item.attachment.kind === 'image' && item.previewUrl ? (
-                    <img
-                      src={item.previewUrl}
-                      alt={item.attachment.name}
-                      className="h-7 w-7 shrink-0 rounded-lg border border-border/60 object-cover"
-                    />
-                  ) : (
-                    <span className="grid h-7 w-7 shrink-0 place-items-center rounded-lg bg-background text-muted-foreground">
-                      {format === 'zip' ? (
-                        <FileArchive size={14} />
-                      ) : format === 'xlsx' ? (
-                        <FileSpreadsheet size={14} />
-                      ) : (
-                        <FileText size={14} />
-                      )}
-                    </span>
-                  )}
-                  <span className="min-w-0 truncate text-[11.5px] font-medium">{item.attachment.name}</span>
-                  <button
-                    type="button"
-                    onClick={() => setAttachments((prev) => prev.filter((a) => a.id !== item.id))}
-                    aria-label={`移除 ${item.attachment.name}`}
-                    className="grid h-4 w-4 shrink-0 place-items-center rounded-full text-muted-foreground transition-colors hover:bg-background hover:text-foreground"
-                  >
-                    <X size={11} />
-                  </button>
-                </div>
-              );
-            })}
-          </div>
-        )}
-
-        {imageBlockedByModel && (
-          <div className="mx-4 mt-2.5 flex items-center justify-between gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-1.5 text-[11.5px] text-amber-700 dark:text-amber-300">
-            <div className="flex min-w-0 items-center gap-1.5">
-              <AlertTriangle size={13} className="shrink-0" />
-              <span className="truncate">
-                {t('workbench.hero.imageUnsupportedWarning', {
-                  model: activeModel?.name || activeModel?.id || t('workbench.builder.defaultModel'),
-                })}
-              </span>
-            </div>
-            <button
-              type="button"
-              onClick={() => setAttachments((prev) => prev.filter((item) => item.attachment.kind !== 'image'))}
-              className="shrink-0 rounded-md px-1.5 py-0.5 text-[11px] font-medium underline-offset-2 hover:underline"
-            >
-              {t('workbench.hero.removeImages')}
-            </button>
-          </div>
-        )}
-
-        <textarea
-          ref={textareaRef}
+        <PromptComposer
           value={prompt}
-          onChange={(event) => {
-            const val = event.target.value;
+          onChange={(val, caretIndex) => {
             setPrompt(val);
-            syncMentionFromText(val, event.target.selectionStart ?? val.length);
+            syncMentionFromText(val, caretIndex);
           }}
-          onClick={(event) => {
-            const el = event.currentTarget;
-            syncMentionFromText(el.value, el.selectionStart ?? el.value.length);
-          }}
+          onTextareaClick={(caretIndex) => syncMentionFromText(prompt, caretIndex)}
           onKeyDown={(event) => {
             if (mentionOpen) {
               if (event.key === 'Escape') {
@@ -457,96 +351,157 @@ export function WorkbenchNewHero({ busy, onSubmitPrompt }: WorkbenchNewHeroProps
               submitText(prompt);
             }
           }}
+          textareaRef={textareaRef}
           placeholder={dragActive ? t('workbench.hero.dropFiles') : t('workbench.hero.placeholder')}
-          rows={3}
+          rows={2}
           disabled={busy}
-          className="block w-full resize-none bg-transparent px-5 pt-4 pb-2 text-[14px] leading-relaxed text-foreground placeholder:text-muted-foreground focus:outline-none disabled:opacity-60"
-        />
+          onSubmit={handleFormSubmit}
+          onPaste={handlePaste}
+          onDragOver={handleDragOver}
+          onDragLeave={handleDragLeave}
+          onDrop={handleDrop}
+          dragActive={dragActive}
+          onAttachClick={() => fileInputRef.current?.click()}
+          attachLabel={supportsVision ? t('workbench.hero.attachFiles') : t('workbench.hero.attachTextFiles')}
+          attachDisabled={busy}
+          models={models.length > 0 ? pickerModels : undefined}
+          modelValue={selectedModel || DEFAULT_AGENT_MODEL_PICKER_ID}
+          onModelChange={(val) => setSelectedModel(val === DEFAULT_AGENT_MODEL_PICKER_ID ? '' : val)}
+          modelDisabled={busy}
+          modelPickerSize="md"
+          modelAriaLabelPrefix={t('workbench.builder.defaultModel')}
+          submitLoading={busy}
+          submitDisabled={
+            busy ||
+            (!prompt.trim() && attachments.length === 0 && selectedDatasets.length === 0) ||
+            imageBlockedByModel
+          }
+          submitLabel={t('workbench.builder.send')}
+          hiddenInputs={
+            <input
+              ref={fileInputRef}
+              type="file"
+              multiple
+              accept={supportsVision ? WORKBENCH_ATTACHMENT_ACCEPT : WORKBENCH_TEXT_ATTACHMENT_ACCEPT}
+              onChange={(event) => {
+                if (event.target.files?.length) void appendFiles(event.target.files);
+                event.target.value = '';
+              }}
+              className="hidden"
+              aria-hidden="true"
+            />
+          }
+          headerSlot={
+            attachments.length > 0 || selectedDatasets.length > 0 || imageBlockedByModel ? (
+              <div className="flex flex-col gap-2 px-2.5 pt-2 pb-1">
+                {(attachments.length > 0 || selectedDatasets.length > 0) && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    {selectedDatasets.map((ds) => (
+                      <div
+                        key={ds.datasetId}
+                        title={formatDatasetTooltip(ds)}
+                        className="inline-flex max-w-[240px] items-center gap-1.5 rounded-xl border border-[#007aff]/25 bg-[#007aff]/[0.07] py-1 pr-2 pl-2 text-xs text-foreground dark:border-[#0a84ff]/30 dark:bg-[#0a84ff]/12"
+                      >
+                        <Database size={13} className="shrink-0 text-[#007aff] dark:text-[#0a84ff]" />
+                        <span className="min-w-0 truncate text-[11.5px] font-medium text-[#0066d6] dark:text-[#66b0ff]">
+                          {ds.displayName}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setSelectedDatasets((prev) => prev.filter((item) => item.datasetId !== ds.datasetId))
+                          }
+                          aria-label={`移除 ${ds.displayName}`}
+                          className="grid h-4 w-4 shrink-0 place-items-center rounded-full text-muted-foreground transition-colors hover:bg-background hover:text-foreground"
+                        >
+                          <X size={11} />
+                        </button>
+                      </div>
+                    ))}
+                    {attachments.map((item) => {
+                      const format = item.attachment.kind === 'staged_file' ? item.attachment.format : null;
+                      const chipTitle =
+                        item.attachment.kind === 'staged_file' ? item.attachment.summary : item.attachment.name;
+                      return (
+                        <div
+                          key={item.id}
+                          title={chipTitle}
+                          className="group relative inline-flex max-w-[200px] items-center gap-2 rounded-xl border border-border bg-muted/45 py-1 pr-2 pl-1.5 text-xs text-foreground"
+                        >
+                          {item.attachment.kind === 'image' && item.previewUrl ? (
+                            <img
+                              src={item.previewUrl}
+                              alt={item.attachment.name}
+                              className="h-7 w-7 shrink-0 rounded-lg border border-border/60 object-cover"
+                            />
+                          ) : (
+                            <span className="grid h-7 w-7 shrink-0 place-items-center rounded-lg bg-background text-muted-foreground">
+                              {format === 'zip' ? (
+                                <FileArchive size={14} />
+                              ) : format === 'xlsx' ? (
+                                <FileSpreadsheet size={14} />
+                              ) : (
+                                <FileText size={14} />
+                              )}
+                            </span>
+                          )}
+                          <span className="min-w-0 truncate text-[11.5px] font-medium">{item.attachment.name}</span>
+                          <button
+                            type="button"
+                            onClick={() => setAttachments((prev) => prev.filter((a) => a.id !== item.id))}
+                            aria-label={`移除 ${item.attachment.name}`}
+                            className="grid h-4 w-4 shrink-0 place-items-center rounded-full text-muted-foreground transition-colors hover:bg-background hover:text-foreground"
+                          >
+                            <X size={11} />
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
 
-        <div className="flex items-center justify-between gap-3 px-3.5 pb-3 pt-1">
-          {/* Left Controls: + direct file upload button */}
-          <div className="flex items-center gap-2">
-            <Tooltip content={supportsVision ? t('workbench.hero.attachFiles') : t('workbench.hero.attachTextFiles')}>
-              <button
-                type="button"
-                onClick={() => fileInputRef.current?.click()}
-                disabled={busy}
-                aria-label={supportsVision ? t('workbench.hero.attachFiles') : t('workbench.hero.attachTextFiles')}
-                className="grid h-8 w-8 place-items-center rounded-full border border-border bg-muted/50 text-foreground transition-colors hover:bg-muted disabled:opacity-50"
-              >
-                <Plus size={15} strokeWidth={2} />
-              </button>
-            </Tooltip>
-          </div>
-
-          {/* Right Controls: Model Picker + Circular Send Button */}
-          <div className="flex items-center gap-2">
-            {models.length > 0 && (
-              <Select
-                value={selectedModel || '__default__'}
-                onValueChange={(val) => setSelectedModel(val === '__default__' ? '' : val)}
-                disabled={busy}
-              >
-                <SelectTrigger
-                  size="sm"
-                  aria-label={t('workbench.builder.defaultModel')}
-                  className="h-8 w-auto max-w-[190px] rounded-full border-transparent bg-transparent px-2.5 text-xs text-muted-foreground shadow-none hover:bg-muted/60 hover:text-foreground"
-                >
-                  <SelectValue placeholder={t('workbench.builder.defaultModel')}>
-                    {selectedModel ? activeModel?.name || activeModel?.id : t('workbench.builder.defaultModel')}
-                  </SelectValue>
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="__default__">{t('workbench.builder.defaultModel')}</SelectItem>
-                  {models.map((m) => (
-                    <SelectItem key={m.id} value={m.id}>
-                      <span className="flex w-full items-center justify-between gap-2">
-                        <span className="truncate">{m.name || m.id}</span>
-                        {modelSupportsImageInput(m) ? (
-                          <span className="inline-flex shrink-0 items-center gap-0.5 rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
-                            <ImageIcon size={10} />
-                            {t('workbench.hero.visionModelTag')}
-                          </span>
-                        ) : (
-                          <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
-                            {t('workbench.hero.textOnlyModelTag')}
-                          </span>
-                        )}
+                {imageBlockedByModel && (
+                  <div className="flex items-center justify-between gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-1.5 text-[11.5px] text-amber-700 dark:text-amber-300">
+                    <div className="flex min-w-0 items-center gap-1.5">
+                      <AlertTriangle size={13} className="shrink-0" />
+                      <span className="truncate">
+                        {t('workbench.hero.imageUnsupportedWarning', {
+                          model: activeModel?.name || activeModel?.id || t('workbench.builder.defaultModel'),
+                        })}
                       </span>
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            )}
-            <Button
-              type="submit"
-              size="icon"
-              disabled={busy || (!prompt.trim() && attachments.length === 0 && selectedDatasets.length === 0) || imageBlockedByModel}
-              aria-label={t('workbench.builder.send')}
-              className="rounded-full"
-            >
-              {busy ? <Loader2 size={15} className="animate-spin" /> : <ArrowUp size={16} strokeWidth={2.2} />}
-            </Button>
-          </div>
-        </div>
-
-        <WorkbenchMentionPopover
-          open={mentionOpen}
-          query={mentionMatch?.query ?? ''}
-          catalog={datasetCatalog}
-          loading={datasetLoading}
-          selectedDatasetIds={selectedDatasetIds}
-          activeIndex={mentionActiveIndex}
-          onActiveIndexChange={setMentionActiveIndex}
-          onSelect={handleSelectDataset}
-          onRefresh={() => void loadDatasetCatalog(true)}
-          onClose={() => {
-            setMentionOpen(false);
-            setMentionMatch(null);
-          }}
-          placement="bottom"
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setAttachments((prev) => prev.filter((item) => item.attachment.kind !== 'image'))}
+                      className="shrink-0 rounded-md px-1.5 py-0.5 text-[11px] font-medium underline-offset-2 hover:underline"
+                    >
+                      {t('workbench.hero.removeImages')}
+                    </button>
+                  </div>
+                )}
+              </div>
+            ) : undefined
+          }
+          overlaySlot={
+            <WorkbenchMentionPopover
+              open={mentionOpen}
+              query={mentionMatch?.query ?? ''}
+              catalog={datasetCatalog}
+              loading={datasetLoading}
+              selectedDatasetIds={selectedDatasetIds}
+              activeIndex={mentionActiveIndex}
+              onActiveIndexChange={setMentionActiveIndex}
+              onSelect={handleSelectDataset}
+              onRefresh={() => void loadDatasetCatalog(true)}
+              onClose={() => {
+                setMentionOpen(false);
+                setMentionMatch(null);
+              }}
+              placement="bottom"
+            />
+          }
         />
-      </motion.form>
+      </motion.div>
 
       {/* Site Visual Style Presets Row (replaces redundant business quick prompts) */}
       <motion.div
@@ -556,7 +511,7 @@ export function WorkbenchNewHero({ busy, onSubmitPrompt }: WorkbenchNewHeroProps
         transition={{ duration: reducedMotion ? 0 : 0.2 }}
         role="radiogroup"
         aria-label={t('workbench.hero.styleLabel')}
-        className="mt-4 flex max-w-[680px] flex-wrap items-center justify-center gap-2"
+        className="mt-4 flex max-w-[560px] flex-wrap items-center justify-center gap-2"
       >
         {WORKBENCH_STYLE_PRESETS.map((preset) => {
           const active = preset.id === styleId;

@@ -1,0 +1,772 @@
+import { Check, ChevronsUpDown, Search } from 'lucide-react';
+import {
+  AnimatePresence,
+  animate,
+  motion,
+  useReducedMotion,
+  type AnimationPlaybackControls,
+  type Transition,
+  type Variants,
+} from 'motion/react';
+import React, { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { cn } from '@motus-ai/seed-sdk/react';
+
+export type PickerModel = {
+  id: string;
+  name: string;
+  provider?: string;
+  icon?: React.ReactNode;
+  badge?: React.ReactNode;
+  description?: string;
+  speed?: number;
+  intelligence?: number;
+};
+
+type Phase = 'closed' | 'open' | 'closing';
+type Point = { x: number; y: number };
+
+const PANEL_WIDTH = 288;
+const PANEL_RADIUS = 16;
+const LIST_MAX_HEIGHT = 320;
+const EDGE = 8;
+const METER_STEPS = 5;
+const ROLL_STAGGER = 0.014;
+
+const OPEN: Transition = { type: 'spring', duration: 0.42, bounce: 0.14 };
+const CLOSE: Transition = { type: 'spring', duration: 0.36, bounce: 0.06 };
+const SLIDE: Transition = { type: 'spring', duration: 0.3, bounce: 0.12 };
+// fast and bounceless so the highlight stays under the pointer instead of trailing it
+const TRACK: Transition = { type: 'spring', duration: 0.18, bounce: 0 };
+const ROLL: Transition = { type: 'spring', duration: 0.42, bounce: 0.1 };
+const INSTANT: Transition = { duration: 0 };
+
+const swapVariants: Variants = {
+  enter: { opacity: 0, scale: 0.5, filter: 'blur(4px)' },
+  center: { opacity: 1, scale: 1, filter: 'blur(0px)' },
+  exit: { opacity: 0, scale: 0.5, filter: 'blur(4px)' },
+};
+
+function escapeAttrSelector(value: string): string {
+  if (typeof CSS !== 'undefined' && typeof CSS.escape === 'function') {
+    return CSS.escape(value);
+  }
+  return value.replace(/["\\]/g, '\\$&');
+}
+
+function RollingText({ text, roll }: { text: string; roll: boolean }) {
+  // letters keep their identity by occurrence, so the ones two names share slide into place instead of rolling
+  const seen: Record<string, number> = {};
+  const letters = [...text].map((char) => {
+    seen[char] = (seen[char] ?? 0) + 1;
+    return { char, key: `${char}${seen[char]}` };
+  });
+
+  return (
+    <span aria-hidden="true" className="relative inline-flex whitespace-pre">
+      <AnimatePresence mode="popLayout" initial={false}>
+        {letters.map(({ char, key }, i) => (
+          <motion.span
+            key={key}
+            layout={roll ? 'position' : false}
+            initial={roll ? { opacity: 0, y: '0.7em', filter: 'blur(3px)' } : false}
+            animate={{ opacity: 1, y: 0, filter: 'blur(0px)' }}
+            exit={{
+              opacity: 0,
+              y: '-0.7em',
+              filter: 'blur(3px)',
+              transition: roll ? { duration: 0.12 } : INSTANT,
+            }}
+            transition={roll ? { ...ROLL, delay: i * ROLL_STAGGER } : INSTANT}
+          >
+            {char}
+          </motion.span>
+        ))}
+      </AnimatePresence>
+    </span>
+  );
+}
+
+function Meter({ label, value }: { label: string; value: number }) {
+  return (
+    <span className="flex items-center gap-2">
+      <span>{label}</span>
+      <span className="flex items-center gap-[3px]" role="img" aria-label={`${value} of ${METER_STEPS}`}>
+        {Array.from({ length: METER_STEPS }, (_, i) => (
+          <span
+            key={i}
+            className={cn(
+              'h-2.5 w-[3px] rounded-full bg-current transition-opacity duration-300',
+              i < value ? 'opacity-80' : 'opacity-15',
+            )}
+            style={{ transitionDelay: `${i * 30}ms` }}
+          />
+        ))}
+      </span>
+    </span>
+  );
+}
+
+export type ModelPickerProps = Omit<React.ComponentProps<'div'>, 'onChange' | 'defaultValue' | 'children'> & {
+  models: PickerModel[];
+  value?: string;
+  defaultValue?: string;
+  onChange?: (id: string) => void;
+  searchable?: boolean;
+  disabled?: boolean;
+  size?: 'sm' | 'md';
+  triggerClassName?: string;
+  searchPlaceholder?: string;
+  emptyText?: string;
+  speedLabel?: string;
+  intelligenceLabel?: string;
+  ariaLabelPrefix?: string;
+};
+
+/**
+ * Spring-morphed pill-to-panel model selector rendered via document.body portal so it floats
+ * cleanly over clipped composer shells while folding seamlessly back onto the selected option.
+ */
+export function ModelPicker({
+  models,
+  value,
+  defaultValue,
+  onChange,
+  searchable = true,
+  disabled = false,
+  size = 'md',
+  triggerClassName,
+  searchPlaceholder = '搜索模型…',
+  emptyText = '未找到匹配的模型',
+  speedLabel = '速度',
+  intelligenceLabel = '智能',
+  ariaLabelPrefix = '模型',
+  className,
+  ...props
+}: ModelPickerProps) {
+  const reduced = !!useReducedMotion();
+  const id = useId();
+  const listId = `${id}-list`;
+  const [inner, setInner] = useState(defaultValue ?? models[0]?.id);
+  const selectedId = value ?? inner;
+  const selected = models.find((model) => model.id === selectedId) ?? models[0];
+
+  const [phase, setPhase] = useState<Phase>('closed');
+  const [foldTo, setFoldTo] = useState<string | undefined>(undefined);
+  const [picked, setPicked] = useState<string | undefined>(undefined);
+  const [query, setQuery] = useState('');
+  const [active, setActive] = useState(0);
+
+  const rootRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const triggerIconRef = useRef<HTMLSpanElement>(null);
+  const surfaceRef = useRef<HTMLDivElement>(null);
+  const clipFrameRef = useRef<HTMLDivElement>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const highlightRef = useRef<HTMLDivElement>(null);
+  const highlightPlacedRef = useRef(false);
+  const placeRef = useRef<Point>({ x: 0, y: 0 });
+  const heightRef = useRef(0);
+  const runningRef = useRef<AnimationPlaybackControls[]>([]);
+
+  const open = phase === 'open';
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return q ? models.filter((model) => `${model.name} ${model.provider ?? ''}`.toLowerCase().includes(q)) : models;
+  }, [models, query]);
+  const detailed = models.some((model) => model.description || model.speed || model.intelligence);
+  const current = filtered[active];
+
+  const show = () => {
+    if (disabled || phase !== 'closed') {
+      return;
+    }
+    setQuery('');
+    const idx = selected ? models.indexOf(selected) : -1;
+    setActive(Math.max(0, idx));
+    setPhase('open');
+  };
+
+  // a mouse pick hands focus back without the keyboard ring, a keyboard one keeps it
+  const close = (to: string | undefined, refocus: 'keyboard' | 'pointer' | false) => {
+    if (phase !== 'open') {
+      return;
+    }
+    const triggerWidth = triggerRef.current?.getBoundingClientRect().width ?? 0;
+    const skipMotion = reduced || triggerWidth === 0;
+    setFoldTo(to);
+    setPhase(skipMotion ? 'closed' : 'closing');
+    if (refocus) {
+      triggerRef.current?.focus({ preventScroll: true, focusVisible: refocus === 'keyboard' } as FocusOptions);
+    }
+  };
+
+  const choose = (model: PickerModel, via: 'keyboard' | 'pointer') => {
+    if (value === undefined) {
+      setInner(model.id);
+    }
+    if (model.id !== selectedId) {
+      onChange?.(model.id);
+    }
+    setPicked(model.id);
+    close(model.id, via);
+  };
+
+  // a native overflow:hidden rounded viewport (clipFrameRef) expands around the chosen row and folds smoothly back onto the pill
+  useLayoutEffect(() => {
+    const trigger = triggerRef.current;
+    const pillIcon = triggerIconRef.current;
+    const surface = surfaceRef.current;
+    const clipFrame = clipFrameRef.current;
+    const content = contentRef.current;
+    const list = listRef.current;
+    if (phase === 'closed' || !trigger || !pillIcon || !surface || !clipFrame || !content || !list) {
+      return;
+    }
+
+    const triggerRect = trigger.getBoundingClientRect();
+    const pillIconRect = pillIcon.getBoundingClientRect();
+    const pillWidth = triggerRect.width || trigger.offsetWidth;
+    const pillHeight = triggerRect.height || trigger.offsetHeight;
+    const height = content.offsetHeight;
+    const skipMotion = reduced || triggerRect.width === 0;
+
+    const alignTo = (row: Element | null | undefined): Point | null => {
+      const icon = row?.querySelector('[data-slot="model-picker-icon"]');
+      if (!row || !icon) {
+        return null;
+      }
+      const box = content.getBoundingClientRect();
+      const rowRect = row.getBoundingClientRect();
+      return {
+        x: pillIconRect.left - (icon.getBoundingClientRect().left - box.left),
+        y: triggerRect.top + pillHeight / 2 - (rowRect.top + rowRect.height / 2 - box.top),
+      };
+    };
+
+    // Snapshot live geometry & computed styles BEFORE stopping active animations, because WAAPI
+    // `control.stop()` reverts un-committed keyframes back to CSS defaults (`top: 0, left: 0, opacity: 0`).
+    const surfaceRect = surface.getBoundingClientRect();
+    const surfaceStyle = window.getComputedStyle(surface);
+    const frameRect = clipFrame.getBoundingClientRect();
+    const contentRect = content.getBoundingClientRect();
+    const contentStyle = window.getComputedStyle(content);
+
+    const startLeft = frameRect.width > 0 ? frameRect.left : placeRef.current.x;
+    const startTop = frameRect.height > 0 ? frameRect.top : placeRef.current.y;
+    const startWidth = frameRect.width > 0 ? frameRect.width : PANEL_WIDTH;
+    const startHeight = frameRect.height > 0 ? frameRect.height : heightRef.current || height;
+    const rawSurfaceRadius = Number.parseFloat(surfaceStyle.borderRadius);
+    const startRadius = Number.isFinite(rawSurfaceRadius) ? rawSurfaceRadius : PANEL_RADIUS;
+    const rawSurfaceOpacity = Number.parseFloat(surfaceStyle.opacity);
+    const startSurfaceOpacity = Number.isFinite(rawSurfaceOpacity) && rawSurfaceOpacity > 0 ? rawSurfaceOpacity : 1;
+    const startContentOffsetX = frameRect.width > 0 ? contentRect.left - frameRect.left : 0;
+    const startContentOffsetY = frameRect.height > 0 ? contentRect.top - frameRect.top : 0;
+    const rawContentOpacity = Number.parseFloat(contentStyle.opacity);
+    const startContentOpacity = Number.isFinite(rawContentOpacity) && rawContentOpacity > 0 ? rawContentOpacity : 1;
+
+    let closingAligned: Point | null = null;
+    if (phase === 'closing' && foldTo) {
+      const closingRow = list.querySelector(`[data-id="${escapeAttrSelector(foldTo)}"]`);
+      const rowRect = closingRow?.getBoundingClientRect();
+      const listRect = list.getBoundingClientRect();
+      // a row scrolled out of the list is hidden by its overflow, so folding onto it would end on an empty window
+      const visible = rowRect && rowRect.top >= listRect.top - 1 && rowRect.bottom <= listRect.bottom + 1;
+      closingAligned = visible ? alignTo(closingRow) : null;
+    }
+
+    runningRef.current.forEach((control) => control.stop());
+    runningRef.current = [];
+
+    if (phase === 'open') {
+      const row = list.querySelector<HTMLElement>('[aria-selected="true"]');
+      if (row && list.scrollHeight > list.clientHeight) {
+        list.scrollTop = row.offsetTop - list.clientHeight / 2 + row.offsetHeight / 2;
+      }
+      const aligned = alignTo(row) ?? { x: triggerRect.left, y: triggerRect.top };
+      const place = {
+        x: Math.max(EDGE, Math.min(aligned.x, window.innerWidth - EDGE - PANEL_WIDTH)),
+        y: Math.max(EDGE, Math.min(aligned.y, window.innerHeight - EDGE - height)),
+      };
+      placeRef.current = place;
+      heightRef.current = height;
+      const openOffsetX = place.x - triggerRect.left;
+      const openOffsetY = place.y - triggerRect.top;
+      ;(searchable ? inputRef.current : list)?.focus({ preventScroll: true });
+
+      if (skipMotion) {
+        Object.assign(surface.style, {
+          left: `${place.x}px`,
+          top: `${place.y}px`,
+          width: `${PANEL_WIDTH}px`,
+          height: `${height}px`,
+          borderRadius: `${PANEL_RADIUS}px`,
+          opacity: '1',
+        });
+        Object.assign(clipFrame.style, {
+          left: `${place.x}px`,
+          top: `${place.y}px`,
+          width: `${PANEL_WIDTH}px`,
+          height: `${height}px`,
+          borderRadius: `${PANEL_RADIUS}px`,
+        });
+        content.style.transform = 'translateX(0px) translateY(0px)';
+        content.style.opacity = '1';
+        return;
+      }
+
+      Object.assign(surface.style, {
+        left: `${triggerRect.left}px`,
+        top: `${triggerRect.top}px`,
+        width: `${pillWidth}px`,
+        height: `${pillHeight}px`,
+        borderRadius: `${pillHeight / 2}px`,
+        opacity: '0',
+      });
+      Object.assign(clipFrame.style, {
+        left: `${triggerRect.left}px`,
+        top: `${triggerRect.top}px`,
+        width: `${pillWidth}px`,
+        height: `${pillHeight}px`,
+        borderRadius: `${pillHeight / 2}px`,
+      });
+      content.style.transform = `translateX(${openOffsetX}px) translateY(${openOffsetY}px)`;
+      content.style.opacity = '1';
+
+      const frameKeyframes = {
+        left: [triggerRect.left, place.x],
+        top: [triggerRect.top, place.y],
+        width: [pillWidth, PANEL_WIDTH],
+        height: [pillHeight, height],
+        borderRadius: [pillHeight / 2, PANEL_RADIUS],
+      };
+
+      const openControls = [
+        animate(surface, frameKeyframes, OPEN),
+        animate(surface, { opacity: [0, 1] }, { duration: 0.12 }),
+        animate(clipFrame, frameKeyframes, OPEN),
+        animate(content, { x: [openOffsetX, 0], y: [openOffsetY, 0] }, OPEN),
+      ];
+      runningRef.current = openControls;
+      Promise.all(openControls.map((control) => control.finished)).then(() => {
+        if (runningRef.current === openControls) {
+          const restedHeight = heightRef.current || height;
+          const restedBox = {
+            left: `${place.x}px`,
+            top: `${place.y}px`,
+            width: `${PANEL_WIDTH}px`,
+            height: `${restedHeight}px`,
+            borderRadius: `${PANEL_RADIUS}px`,
+          };
+          Object.assign(surface.style, { ...restedBox, opacity: '1' });
+          Object.assign(clipFrame.style, restedBox);
+          content.style.transform = 'translateX(0px) translateY(0px)';
+          content.style.opacity = '1';
+        }
+      });
+      return;
+    }
+
+    if (skipMotion) {
+      setPhase('closed');
+      return;
+    }
+
+    // closing: anchor captured styles immediately before shrinking the native overflow:hidden clip frame back onto the pill
+    const to = closingAligned ?? { x: startLeft, y: startTop };
+    const endOffsetX = to.x - triggerRect.left;
+    const endOffsetY = to.y - triggerRect.top;
+
+    const startFrameBox = {
+      left: `${startLeft}px`,
+      top: `${startTop}px`,
+      width: `${startWidth}px`,
+      height: `${startHeight}px`,
+      borderRadius: `${startRadius}px`,
+    };
+    Object.assign(surface.style, {
+      ...startFrameBox,
+      opacity: String(surfaceRect.width > 0 ? startSurfaceOpacity : 1),
+    });
+    Object.assign(clipFrame.style, startFrameBox);
+    content.style.transform = `translateX(${startContentOffsetX}px) translateY(${startContentOffsetY}px)`;
+    content.style.opacity = String(startContentOpacity);
+
+    const closeFrameKeyframes = {
+      left: [startLeft, triggerRect.left],
+      top: [startTop, triggerRect.top],
+      width: [startWidth, pillWidth],
+      height: [startHeight, pillHeight],
+      borderRadius: [startRadius, pillHeight / 2],
+    };
+
+    runningRef.current = [
+      animate(surface, closeFrameKeyframes, CLOSE),
+      animate(surface, { opacity: [startSurfaceOpacity, 0] }, { duration: 0.2, delay: 0.1 }),
+      animate(clipFrame, closeFrameKeyframes, CLOSE),
+      animate(content, { x: [startContentOffsetX, endOffsetX], y: [startContentOffsetY, endOffsetY] }, CLOSE),
+      animate(content, { opacity: [startContentOpacity, closingAligned ? 1 : 0] }, { duration: 0.12 }),
+    ];
+    const finish = runningRef.current;
+    Promise.all(finish.map((control) => control.finished)).then(() => {
+      if (runningRef.current === finish) {
+        setPhase('closed');
+      }
+    });
+  }, [phase, foldTo, reduced, searchable]);
+
+  useEffect(() => () => runningRef.current.forEach((control) => control.stop()), []);
+
+  // filtering changes the panel height, so both surface and clipFrame follow it
+  useEffect(() => {
+    const content = contentRef.current;
+    const surface = surfaceRef.current;
+    const clipFrame = clipFrameRef.current;
+    if (!open || !content || !surface || !clipFrame || typeof ResizeObserver === 'undefined') {
+      return;
+    }
+    const observer = new ResizeObserver(() => {
+      const height = content.offsetHeight;
+      if (height !== heightRef.current) {
+        heightRef.current = height;
+        if (reduced || (triggerRef.current?.getBoundingClientRect().width ?? 0) === 0) {
+          surface.style.height = `${height}px`;
+          clipFrame.style.height = `${height}px`;
+        } else {
+          const surfaceControl = animate(surface, { height }, SLIDE);
+          const frameControl = animate(clipFrame, { height }, SLIDE);
+          Promise.all([surfaceControl.finished, frameControl.finished]).then(() => {
+            if (phase === 'open') {
+              surface.style.height = `${height}px`;
+              clipFrame.style.height = `${height}px`;
+            }
+          });
+        }
+      }
+    });
+    observer.observe(content);
+    return () => observer.disconnect();
+  }, [open, phase, reduced]);
+
+  useEffect(() => {
+    if (!open) {
+      return;
+    }
+    const outside = (event: PointerEvent) => {
+      const target = event.target as Node | null;
+      if (target && !rootRef.current?.contains(target) && !contentRef.current?.contains(target)) {
+        close(selectedId, false);
+      }
+    };
+    const resize = () => close(selectedId, false);
+    document.addEventListener('pointerdown', outside);
+    window.addEventListener('resize', resize);
+    return () => {
+      document.removeEventListener('pointerdown', outside);
+      window.removeEventListener('resize', resize);
+    };
+  });
+
+  // positioned from layout offsets, not screen rects, so zoom or scale above the picker cannot throw it off
+  useLayoutEffect(() => {
+    const highlight = highlightRef.current;
+    const row = listRef.current?.querySelector<HTMLElement>(`[data-index="${active}"]`);
+    if (!highlight) {
+      highlightPlacedRef.current = false;
+      return;
+    }
+    const skipMotion = reduced || (highlight.offsetWidth === 0 && highlight.offsetHeight === 0);
+    if (!row || phase === 'closing') {
+      if (skipMotion) {
+        highlight.style.opacity = '0';
+      } else {
+        animate(highlight, { opacity: 0 }, { duration: 0.15 });
+      }
+      return;
+    }
+    if (skipMotion) {
+      highlight.style.transform = `translateY(${row.offsetTop}px)`;
+      highlight.style.height = `${row.offsetHeight}px`;
+      highlight.style.opacity = '1';
+      highlightPlacedRef.current = true;
+      return;
+    }
+    const target = { y: row.offsetTop, height: row.offsetHeight, opacity: 1 };
+    animate(highlight, target, highlightPlacedRef.current ? TRACK : INSTANT);
+    highlightPlacedRef.current = true;
+  }, [active, filtered, phase, reduced]);
+
+  useEffect(() => {
+    const list = listRef.current;
+    const row = list?.querySelector<HTMLElement>(`[data-index="${active}"]`);
+    if (!open || !list || !row) {
+      return;
+    }
+    if (row.offsetTop < list.scrollTop) {
+      list.scrollTop = row.offsetTop - 6;
+    } else if (row.offsetTop + row.offsetHeight > list.scrollTop + list.clientHeight) {
+      list.scrollTop = row.offsetTop + row.offsetHeight - list.clientHeight + 6;
+    }
+  }, [active, open]);
+
+  const onPanelKey = (event: React.KeyboardEvent) => {
+    const count = filtered.length;
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault();
+      if (count) {
+        setActive((n) => (n + (event.key === 'ArrowDown' ? 1 : -1) + count) % count);
+      }
+    } else if (event.key === 'Home' || event.key === 'End') {
+      event.preventDefault();
+      setActive(event.key === 'Home' ? 0 : Math.max(0, count - 1));
+    } else if (event.key === 'Enter') {
+      event.preventDefault();
+      if (current) {
+        choose(current, 'keyboard');
+      }
+    } else if (event.key === 'Escape') {
+      event.preventDefault();
+      close(selectedId, 'keyboard');
+    } else if (event.key === 'Tab') {
+      close(selectedId, false);
+    }
+  };
+
+  const onTriggerKey = (event: React.KeyboardEvent) => {
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault();
+      show();
+    }
+  };
+
+  let index = -1;
+  const groups: { provider?: string; items: { model: PickerModel; index: number }[] }[] = [];
+  for (const model of filtered) {
+    index += 1;
+    const last = groups[groups.length - 1];
+    if (last && last.provider === model.provider) {
+      last.items.push({ model, index });
+    } else {
+      groups.push({ provider: model.provider, items: [{ model, index }] });
+    }
+  }
+
+  if (!selected) {
+    return null;
+  }
+
+  // a pick already flies the row into place, so only outside changes to value roll the name
+  const roll = !reduced && selected.id !== picked;
+
+  const portalContent =
+    phase !== 'closed' && typeof document !== 'undefined'
+      ? createPortal(
+          <>
+            <div
+              ref={surfaceRef}
+              aria-hidden="true"
+              className="pointer-events-none fixed top-0 left-0 z-[70] border border-black/[0.08] bg-white opacity-0 shadow-[0_12px_40px_-12px_rgba(0,0,0,0.25)] dark:border-white/[0.08] dark:bg-[#1c1c1c] dark:shadow-[0_12px_40px_-12px_rgba(0,0,0,0.7)]"
+            />
+            <div
+              ref={clipFrameRef}
+              data-slot="model-picker-frame"
+              className={cn(
+                'fixed top-0 left-0 z-[70] isolate overflow-hidden',
+                phase === 'closing' && 'pointer-events-none',
+              )}
+            >
+              <div
+                ref={contentRef}
+                data-slot="model-picker-panel"
+                onKeyDown={onPanelKey}
+                className="absolute top-0 left-0 flex flex-col text-black/90 dark:text-white/90"
+                style={{ width: PANEL_WIDTH }}
+              >
+              {searchable && (
+                <div className="flex h-10 items-center gap-2 border-b border-black/[0.06] px-3.5 text-black/40 dark:border-white/[0.06] dark:text-white/40">
+                  <Search className="size-3.5 shrink-0" />
+                  <input
+                    ref={inputRef}
+                    value={query}
+                    onChange={(event) => {
+                      setQuery(event.target.value);
+                      setActive(0);
+                    }}
+                    placeholder={searchPlaceholder}
+                    role="combobox"
+                    aria-expanded={open}
+                    aria-controls={listId}
+                    aria-activedescendant={current ? `${id}-option-${active}` : undefined}
+                    aria-label={searchPlaceholder}
+                    className="h-full min-w-0 flex-1 bg-transparent text-[13px] text-black outline-none placeholder:text-black/35 dark:text-white dark:placeholder:text-white/35"
+                  />
+                </div>
+              )}
+
+              <div
+                ref={listRef}
+                id={listId}
+                role="listbox"
+                tabIndex={searchable ? undefined : -1}
+                aria-label={ariaLabelPrefix}
+                aria-activedescendant={!searchable && current ? `${id}-option-${active}` : undefined}
+                className={cn(
+                  'relative p-1.5 outline-none [scrollbar-width:none]',
+                  phase === 'closing' ? 'overflow-hidden' : 'overflow-y-auto',
+                )}
+                style={{ maxHeight: LIST_MAX_HEIGHT }}
+              >
+                <div
+                  ref={highlightRef}
+                  aria-hidden="true"
+                  className="pointer-events-none absolute top-0 right-1.5 left-1.5 rounded-[10px] bg-black/[0.05] opacity-0 dark:bg-white/[0.07]"
+                />
+                {groups.map((group, g) => (
+                  <div key={`${group.provider ?? ''}-${g}`} role="group" aria-label={group.provider}>
+                    {group.provider && (
+                      <div className="px-2.5 pt-2 pb-1 text-[11px] font-medium text-black/35 dark:text-white/35">
+                        {group.provider}
+                      </div>
+                    )}
+                    {group.items.map(({ model, index: i }) => {
+                      const isSelected = model.id === selected.id;
+                      return (
+                        <div
+                          key={model.id}
+                          id={`${id}-option-${i}`}
+                          role="option"
+                          aria-selected={isSelected}
+                          data-id={model.id}
+                          data-index={i}
+                          onPointerMove={() => setActive(i)}
+                          onMouseDown={(event) => event.preventDefault()}
+                          onClick={() => choose(model, 'pointer')}
+                          className={cn(
+                            'relative flex h-9 cursor-pointer items-center gap-2 rounded-[10px] px-2.5 text-[13px] font-medium transition-colors',
+                            i === active || model.id === foldTo
+                              ? 'text-black/90 dark:text-white/90'
+                              : 'text-black/65 dark:text-white/65',
+                          )}
+                        >
+                          <span
+                            data-slot="model-picker-icon"
+                            className="relative grid size-4 shrink-0 place-items-center"
+                          >
+                            {model.icon}
+                          </span>
+                          <span className="relative min-w-0 flex-1 truncate">{model.name}</span>
+                          {model.badge && (
+                            <span
+                              className={cn(
+                                'relative shrink-0 transition-opacity duration-150',
+                                phase === 'closing' && 'opacity-0',
+                              )}
+                            >
+                              {model.badge}
+                            </span>
+                          )}
+                          {isSelected && (
+                            <Check
+                              className={cn(
+                                'relative size-3.5 shrink-0 opacity-60 transition-opacity duration-150',
+                                phase === 'closing' && 'opacity-0',
+                              )}
+                            />
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                ))}
+                {!filtered.length && (
+                  <div className="px-2.5 py-6 text-center text-[13px] text-black/40 dark:text-white/40">{emptyText}</div>
+                )}
+              </div>
+
+              {detailed && current && (
+                <div className="flex flex-col gap-1.5 border-t border-black/[0.06] px-3.5 py-3 text-[12px] text-black/45 dark:border-white/[0.06] dark:text-white/45">
+                  <span className="relative grid">
+                    <AnimatePresence mode="popLayout" initial={false}>
+                      <motion.span
+                        key={current.id}
+                        initial={{ opacity: 0, y: 4, filter: 'blur(3px)' }}
+                        animate={{ opacity: 1, y: 0, filter: 'blur(0px)' }}
+                        exit={{ opacity: 0, y: -4, filter: 'blur(3px)' }}
+                        transition={reduced ? INSTANT : SLIDE}
+                        className="col-start-1 row-start-1 truncate text-black/70 dark:text-white/70"
+                      >
+                        {current.description ?? current.name}
+                      </motion.span>
+                    </AnimatePresence>
+                  </span>
+                  {(current.speed !== undefined || current.intelligence !== undefined) && (
+                    <span className="flex items-center gap-5">
+                      {current.speed !== undefined && <Meter label={speedLabel} value={current.speed} />}
+                      {current.intelligence !== undefined && (
+                        <Meter label={intelligenceLabel} value={current.intelligence} />
+                      )}
+                    </span>
+                  )}
+                </div>
+              )}
+              </div>
+            </div>
+          </>,
+          document.body,
+        )
+      : null;
+
+  return (
+    <div ref={rootRef} data-slot="model-picker" className={cn('relative inline-flex max-w-full', className)} {...props}>
+      <button
+        ref={triggerRef}
+        type="button"
+        disabled={disabled}
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        aria-controls={open ? listId : undefined}
+        aria-label={`${ariaLabelPrefix}: ${selected.name}`}
+        onClick={() => (open ? close(selectedId, 'pointer') : show())}
+        onKeyDown={onTriggerKey}
+        className={cn(
+          'flex max-w-full cursor-pointer items-center rounded-full font-medium text-black/90 outline-none transition-colors hover:bg-black/[0.05] focus-visible:ring-2 focus-visible:ring-black/15 disabled:pointer-events-none disabled:opacity-50 dark:text-white/90 dark:hover:bg-white/[0.07] dark:focus-visible:ring-white/25',
+          size === 'sm' ? 'h-8 max-w-[180px] gap-2 pr-2 pl-2 text-[13px]' : 'h-8 max-w-[230px] gap-2 pr-2 pl-2.5 text-[13px]',
+          phase !== 'closed' && 'opacity-0',
+          triggerClassName,
+        )}
+      >
+        <span ref={triggerIconRef} className="grid size-4 shrink-0 place-items-center">
+          <AnimatePresence mode="popLayout" initial={false}>
+            <motion.span
+              key={selected.id}
+              variants={swapVariants}
+              initial="enter"
+              animate="center"
+              exit="exit"
+              transition={roll ? ROLL : INSTANT}
+              className="col-start-1 row-start-1 grid size-4 place-items-center"
+            >
+              {selected.icon}
+            </motion.span>
+          </AnimatePresence>
+        </span>
+        <span className="min-w-0 overflow-hidden text-ellipsis whitespace-nowrap">
+          <RollingText text={selected.name} roll={roll} />
+        </span>
+        <motion.span
+          className="grid shrink-0 place-items-center"
+          animate={{ opacity: phase === 'closed' ? 0.45 : 0 }}
+          transition={reduced || phase !== 'closed' ? INSTANT : { duration: 0.25 }}
+        >
+          <ChevronsUpDown className="size-3.5" />
+        </motion.span>
+      </button>
+
+      {portalContent}
+    </div>
+  );
+}
+
+export default ModelPicker;

@@ -256,4 +256,62 @@ describe('WorkbenchAssistantPanel dual-mode layout', () => {
     fireEvent.click(sendBtn);
     expect(onSubmitWithSelections).toHaveBeenCalledWith(selections);
   });
+
+  it('uses global ModelPicker in build composer while preserving copilot header Select', async () => {
+    Object.defineProperty(window, 'motusSeed', {
+      configurable: true,
+      value: {
+        workbenchBuildSession: vi.fn(async () => ({
+          context_id: 'workbench-build:app-32n3d5a',
+          session_id: 'sess-1',
+          messages: [],
+        })),
+        agentSettingsSnapshot: vi.fn(async () => ({
+          models: [
+            {
+              id: 'claude-sonnet-4',
+              name: 'Claude Sonnet 4',
+              provider: 'anthropic',
+              is_default: true,
+              thinking_levels: ['off', 'medium'],
+              input_modalities: ['text', 'image'],
+            },
+            {
+              id: 'deepseek-chat',
+              name: 'DeepSeek Chat',
+              provider: 'deepseek',
+              is_default: false,
+              thinking_levels: ['off'],
+              input_modalities: ['text'],
+            },
+          ],
+          custom_profiles: [],
+          default_model_profile_id: 'claude-sonnet-4',
+          memory: { mode: 'manual', revision: 0, entries: [] },
+          skills: [],
+        })),
+        subscribe: vi.fn(() => () => {}),
+        workbenchVoiceStart: vi.fn(async () => ({ sessionId: 'voice-sess-1' })),
+        workbenchVoiceStop: vi.fn(async () => ({ text: '', durationMs: 0 })),
+        workbenchVoiceCancel: vi.fn(async () => ({ ok: true as const })),
+      },
+    });
+
+    const { container } = renderPanel({ profile: 'workbench-build', open: true });
+    await waitFor(() => {
+      expect(container.querySelector('[data-slot="model-picker"]')).toBeTruthy();
+    });
+    expect(screen.getByRole('button', { name: '默认模型: 默认模型' })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: '默认模型: 默认模型' }));
+    fireEvent.click(screen.getByRole('option', { name: /DeepSeek Chat/ }));
+    expect(screen.getByRole('button', { name: '默认模型: DeepSeek Chat' })).toBeTruthy();
+
+    cleanup();
+    const copilotRender = renderPanel({ profile: 'workbench-copilot', open: true });
+    await waitFor(() => {
+      expect(screen.getByRole('combobox', { name: '默认模型' })).toBeTruthy();
+    });
+    expect(copilotRender.container.querySelector('[data-slot="model-picker"]')).toBeNull();
+  });
 });
