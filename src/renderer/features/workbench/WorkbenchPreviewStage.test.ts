@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { DEVICE_BEZEL_METRICS, buildContinuousRectPath } from './WorkbenchDeviceBezel';
 import { computeStageViewportMetrics } from './WorkbenchPreviewStage';
 
 describe('WorkbenchPreviewStage viewport scaling', () => {
@@ -31,38 +32,38 @@ describe('WorkbenchPreviewStage viewport scaling', () => {
     const portrait = computeStageViewportMetrics('tablet', 1000, 1200);
     expect(portrait.logicalWidth).toBe(768);
     expect(portrait.logicalHeight).toBe(1024);
-    expect(portrait.bezelInset).toBe(28);
-    expect(portrait.outerLogicalWidth).toBe(824);
-    expect(portrait.outerLogicalHeight).toBe(1080);
+    expect(portrait.bezelInset).toBe(33);
+    expect(portrait.outerLogicalWidth).toBe(834);
+    expect(portrait.outerLogicalHeight).toBe(1090);
     expect(portrait.scale).toBe(1);
-    expect(portrait.outerVisualWidth).toBe(824);
+    expect(portrait.outerVisualWidth).toBe(834);
 
     const landscape = computeStageViewportMetrics('tablet', 900, 900, 'auto', 'landscape');
     expect(landscape.logicalWidth).toBe(1024);
     expect(landscape.logicalHeight).toBe(768);
-    expect(landscape.outerLogicalWidth).toBe(1080);
-    expect(landscape.outerLogicalHeight).toBe(824);
-    expect(landscape.scale).toBeCloseTo((900 - 6) / 1080, 4);
-    expect(landscape.outerVisualWidth).toBe(Math.floor(1080 * landscape.scale));
+    expect(landscape.outerLogicalWidth).toBe(1090);
+    expect(landscape.outerLogicalHeight).toBe(834);
+    expect(landscape.scale).toBeCloseTo((900 - 6) / 1090, 4);
+    expect(landscape.outerVisualWidth).toBe(Math.floor(1090 * landscape.scale));
   });
 
   it('fits mobile 390x844 plus Space Black bezel in portrait and landscape', () => {
     const portrait = computeStageViewportMetrics('mobile', 900, 700);
     expect(portrait.logicalWidth).toBe(390);
     expect(portrait.logicalHeight).toBe(844);
-    expect(portrait.bezelInset).toBe(15);
-    expect(portrait.outerLogicalWidth).toBe(420);
-    expect(portrait.outerLogicalHeight).toBe(874);
-    expect(portrait.scale).toBeCloseTo((700 - 6) / 874, 4);
-    expect(portrait.outerVisualHeight).toBe(694);
+    expect(portrait.bezelInset).toBe(14);
+    expect(portrait.outerLogicalWidth).toBe(418);
+    expect(portrait.outerLogicalHeight).toBe(872);
+    expect(portrait.scale).toBeCloseTo((700 - 6) / 872, 4);
+    expect(portrait.outerVisualHeight).toBe(Math.floor(872 * portrait.scale));
 
     const landscape = computeStageViewportMetrics('mobile', 720, 600, 'auto', 'landscape');
     expect(landscape.logicalWidth).toBe(844);
     expect(landscape.logicalHeight).toBe(390);
-    expect(landscape.outerLogicalWidth).toBe(874);
-    expect(landscape.outerLogicalHeight).toBe(420);
-    expect(landscape.scale).toBeCloseTo((720 - 6) / 874, 4);
-    expect(landscape.outerVisualWidth).toBe(714);
+    expect(landscape.outerLogicalWidth).toBe(872);
+    expect(landscape.outerLogicalHeight).toBe(418);
+    expect(landscape.scale).toBeCloseTo((720 - 6) / 872, 4);
+    expect(landscape.outerVisualWidth).toBe(Math.floor(872 * landscape.scale));
   });
 
   it('supports manual zoom presets as well as auto scaling', () => {
@@ -79,7 +80,19 @@ describe('WorkbenchPreviewStage viewport scaling', () => {
     expect(zoomedMobile.scale).toBe(1.25);
     expect(zoomedMobile.visualWidth).toBe(487);
     expect(zoomedMobile.visualHeight).toBe(1055);
-    expect(zoomedMobile.outerVisualWidth).toBe(525);
-    expect(zoomedMobile.outerVisualHeight).toBe(1092);
+    expect(zoomedMobile.outerVisualWidth).toBe(Math.floor(418 * 1.25));
+    expect(zoomedMobile.outerVisualHeight).toBe(Math.floor(872 * 1.25));
+  });
+
+  it('uses concentric continuous squircle bezel geometry matching official ratios', () => {
+    expect(DEVICE_BEZEL_METRICS.tablet.outerRadius - DEVICE_BEZEL_METRICS.tablet.bezelInset).toBe(
+      DEVICE_BEZEL_METRICS.tablet.screenRadius,
+    );
+    expect(DEVICE_BEZEL_METRICS.mobile.outerRadius - DEVICE_BEZEL_METRICS.mobile.bezelInset).toBe(
+      DEVICE_BEZEL_METRICS.mobile.screenRadius,
+    );
+
+    const squircle = buildContinuousRectPath(0, 0, 418, 872, DEVICE_BEZEL_METRICS.mobile.outerRadius);
+    expect(squircle).toMatch(/^M [\d.]+ [\d.]+ .* C .* Z$/);
   });
 });
