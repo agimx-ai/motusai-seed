@@ -3,7 +3,12 @@ import { toast } from '@motus-ai/seed-sdk';
 import type { WorkbenchBridgeRequest } from '@motus-ai/workbench-sdk/contracts';
 import type { WorkbenchPublishedBundle } from '../../../shared/workbench';
 import { useKeyboardShortcuts } from '../../hooks/use-keyboard-shortcuts';
-import type { WorkbenchCanvasAiActivity, WorkbenchCanvasSelection } from './workbench-canvas-context';
+import { WorkbenchCanvasCommentOverlay } from './WorkbenchCanvasCommentOverlay';
+import type {
+  WorkbenchCanvasAiActivity,
+  WorkbenchCanvasRect,
+  WorkbenchCanvasSelection,
+} from './workbench-canvas-context';
 
 const SANDBOX_ORIGIN = 'seed-workbench://sandbox';
 const SANDBOX_URL = `${SANDBOX_ORIGIN}/index.html`;
@@ -47,11 +52,19 @@ type WorkbenchSandboxFrameProps = {
   bundle: WorkbenchPublishedBundle | null;
   resolvedTheme: 'light' | 'dark';
   selectMode?: boolean;
-  canvasSelection?: WorkbenchCanvasSelection | null;
+  canvasSelections?: readonly WorkbenchCanvasSelection[];
+  activeSelectionId?: string | null;
+  focusRequest?: { id: string; seq: number } | null;
+  previewScale?: number;
+  voiceShortcutLabel?: string;
   aiActivity?: WorkbenchCanvasAiActivity | null;
   onElementSelected?: (selection: WorkbenchCanvasSelection) => void;
   onSelectModeChange?: (enabled: boolean) => void;
   onSelectionCleared?: () => void;
+  onActiveSelectionChange?: (id: string | null) => void;
+  onUpdateSelectionComment?: (id: string, comment: string) => void;
+  onRemoveSelection?: (id: string) => void;
+  onSelectionsRectsChange?: (updates: Array<{ id: string; rect: WorkbenchCanvasRect; visible: boolean }>) => void;
   onBundleMounted?: (info: { appId: string; bundleHash: string; source: 'published' | 'staging' }) => void;
   onRuntimeError: (error: { appId: string; message: string; stack?: string }) => void;
   onRequestAutoFix: (appId: string) => void;
@@ -63,11 +76,19 @@ export function WorkbenchSandboxFrame({
   bundle,
   resolvedTheme,
   selectMode = false,
-  canvasSelection = null,
+  canvasSelections = [],
+  activeSelectionId = null,
+  focusRequest = null,
+  previewScale = 1,
+  voiceShortcutLabel,
   aiActivity = null,
   onElementSelected,
   onSelectModeChange,
   onSelectionCleared,
+  onActiveSelectionChange,
+  onUpdateSelectionComment,
+  onRemoveSelection,
+  onSelectionsRectsChange,
   onBundleMounted,
   onRuntimeError,
   onRequestAutoFix,
@@ -86,6 +107,7 @@ export function WorkbenchSandboxFrame({
     onElementSelected,
     onSelectModeChange,
     onSelectionCleared,
+    onSelectionsRectsChange,
     onBundleMounted,
   });
   callbacksRef.current = {
@@ -95,6 +117,7 @@ export function WorkbenchSandboxFrame({
     onElementSelected,
     onSelectModeChange,
     onSelectionCleared,
+    onSelectionsRectsChange,
     onBundleMounted,
   };
 
@@ -191,6 +214,16 @@ export function WorkbenchSandboxFrame({
 
       if (channel === 'seed-workbench:selection-cleared') {
         callbacksRef.current.onSelectionCleared?.();
+        return;
+      }
+
+      if (channel === 'seed-workbench:selections-rects') {
+        const rects = Array.isArray(data.rects)
+          ? (data.rects as Array<{ id: string; rect: WorkbenchCanvasRect; visible: boolean }>)
+          : [];
+        if (rects.length > 0) {
+          callbacksRef.current.onSelectionsRectsChange?.(rects);
+        }
         return;
       }
 
@@ -424,10 +457,26 @@ export function WorkbenchSandboxFrame({
 
   useEffect(() => {
     if (!sandboxReady) return;
-    if (!canvasSelection) {
-      postToSandbox({ channel: 'seed-workbench:clear-selection' });
-    }
-  }, [sandboxReady, canvasSelection]);
+    postToSandbox({
+      channel: 'seed-workbench:sync-selections',
+      selections: canvasSelections.map((item) => ({
+        id: item.id,
+        mode: item.mode,
+        selector: item.selector,
+        label: item.label,
+        rect: item.rect,
+      })),
+      activeId: activeSelectionId,
+    });
+  }, [sandboxReady, canvasSelections, activeSelectionId]);
+
+  useEffect(() => {
+    if (!sandboxReady || !focusRequest?.id) return;
+    postToSandbox({
+      channel: 'seed-workbench:focus-selection',
+      id: focusRequest.id,
+    });
+  }, [sandboxReady, focusRequest]);
 
   useEffect(() => {
     if (!sandboxReady) return;
@@ -448,12 +497,26 @@ export function WorkbenchSandboxFrame({
   }, [sandboxReady, shortcutBindings]);
 
   return (
-    <iframe
-      ref={iframeRef}
-      title={`Seed Workbench: ${appId}`}
-      src={SANDBOX_URL}
-      sandbox="allow-scripts allow-forms allow-downloads allow-same-origin"
-      className="h-full min-h-0 w-full flex-1 border-0 bg-background"
-    />
+    <div className="relative flex min-h-0 flex-1 flex-col">
+      <iframe
+        ref={iframeRef}
+        title={`Seed Workbench: ${appId}`}
+        src={SANDBOX_URL}
+        sandbox="allow-scripts allow-forms allow-downloads allow-same-origin"
+        className="h-full min-h-0 w-full flex-1 border-0 bg-background"
+      />
+      {onActiveSelectionChange && onUpdateSelectionComment && onRemoveSelection && (
+        <WorkbenchCanvasCommentOverlay
+          selections={canvasSelections}
+          activeSelectionId={activeSelectionId}
+          resolvedTheme={resolvedTheme}
+          previewScale={previewScale}
+          voiceShortcutLabel={voiceShortcutLabel}
+          onActiveSelectionChange={onActiveSelectionChange}
+          onUpdateComment={onUpdateSelectionComment}
+          onRemoveSelection={onRemoveSelection}
+        />
+      )}
+    </div>
   );
 }

@@ -4,6 +4,7 @@ import i18next from 'i18next';
 import { I18nextProvider } from 'react-i18next';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { seedI18nResources } from '../../i18n/resources';
+import type { WorkbenchCanvasSelection } from './workbench-canvas-context';
 import { WorkbenchAssistantPanel } from './WorkbenchAssistantPanel';
 
 function setupMockBridge() {
@@ -181,5 +182,78 @@ describe('WorkbenchAssistantPanel dual-mode layout', () => {
     expect(screen.queryByText('引用企业数据集 (@)')).toBeNull();
 
     clickSpy.mockRestore();
+  });
+
+  it('aggregates multiple selections into an annotation pill with hover preview, focus/edit, remove, and direct send', () => {
+    const i18n = i18next.createInstance();
+    void i18n.init({ lng: 'zh-CN', defaultNS: 'app', resources: seedI18nResources, initAsync: false });
+    const onSubmitWithSelections = vi.fn();
+    const onFocusSelection = vi.fn();
+    const onRemoveSelection = vi.fn();
+    const onClearSelections = vi.fn();
+    const selections: WorkbenchCanvasSelection[] = [
+      {
+        id: 'sel-1',
+        mode: 'element',
+        label: '筛选条件',
+        selector: 'section.filters',
+        tagName: 'section',
+        textSnippet: '筛选条件',
+        className: '',
+        rect: { x: 20, y: 80, width: 400, height: 100, viewportWidth: 1200, viewportHeight: 800 },
+        htmlSnippet: '',
+        comment: '默认收起高级筛选',
+      },
+      {
+        id: 'sel-2',
+        mode: 'region',
+        label: '明细表格',
+        selector: '',
+        tagName: 'region',
+        textSnippet: '',
+        className: '',
+        rect: { x: 20, y: 220, width: 800, height: 300, viewportWidth: 1200, viewportHeight: 800 },
+        htmlSnippet: '',
+        comment: '表头吸顶',
+      },
+    ];
+
+    render(
+      <I18nextProvider i18n={i18n}>
+        <WorkbenchAssistantPanel
+          appId="app-32n3d5a"
+          profile="workbench-build"
+          resolvedTheme="dark"
+          open
+          onOpenChange={vi.fn()}
+          canvasSelections={selections}
+          onFocusSelection={onFocusSelection}
+          onRemoveSelection={onRemoveSelection}
+          onClearSelections={onClearSelections}
+          onSubmitWithSelections={onSubmitWithSelections}
+        />
+      </I18nextProvider>,
+    );
+
+    const pillButton = screen.getByRole('button', { name: '2 条注释' });
+    expect(pillButton).toBeTruthy();
+
+    fireEvent.mouseEnter(pillButton);
+    expect(screen.getByText('筛选条件')).toBeTruthy();
+    expect(screen.getByText('明细表格')).toBeTruthy();
+    expect(screen.getByText('默认收起高级筛选')).toBeTruthy();
+    expect(screen.getByText('表头吸顶')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: '编辑注释 1' }));
+    expect(onFocusSelection).toHaveBeenCalledWith('sel-1');
+
+    fireEvent.mouseEnter(pillButton);
+    fireEvent.click(screen.getByRole('button', { name: '删除注释 2' }));
+    expect(onRemoveSelection).toHaveBeenCalledWith('sel-2');
+
+    const sendBtn = screen.getByRole('button', { name: '发送' }) as HTMLButtonElement;
+    expect(sendBtn.disabled).toBe(false);
+    fireEvent.click(sendBtn);
+    expect(onSubmitWithSelections).toHaveBeenCalledWith(selections);
   });
 });

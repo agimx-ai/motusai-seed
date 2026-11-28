@@ -11,13 +11,16 @@ import {
   Image as ImageIcon,
   Loader2,
   MessageCircle,
+  MessageSquareText,
   Mic,
   Minus,
   PanelRightClose,
+  Pencil,
   Plus,
   RotateCcw,
   Sparkles,
   Square,
+  Trash2,
   X,
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
@@ -83,7 +86,7 @@ import {
   type ChainOfThoughtStep,
 } from './ai-elements';
 import {
-  encodePromptWithCanvasSelection,
+  encodePromptWithCanvasSelections,
   parsePromptCanvasSelection,
   type WorkbenchCanvasAiActivity,
   type WorkbenchCanvasSelection,
@@ -119,9 +122,12 @@ type WorkbenchAssistantPanelProps = {
   resolvedTheme?: 'light' | 'dark';
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  canvasSelection?: WorkbenchCanvasSelection | null;
-  onClearSelection?: () => void;
-  onSubmitWithSelection?: (selection: WorkbenchCanvasSelection | null) => void;
+  canvasSelections?: readonly WorkbenchCanvasSelection[];
+  activeSelectionId?: string | null;
+  onFocusSelection?: (id: string) => void;
+  onRemoveSelection?: (id: string) => void;
+  onClearSelections?: () => void;
+  onSubmitWithSelections?: (selections: WorkbenchCanvasSelection[]) => void;
   onAgentActivity?: (event: WorkbenchAgentActivityEvent) => void;
   aiActivity?: WorkbenchCanvasAiActivity | null;
   pendingPrompt?: WorkbenchPendingPrompt | null;
@@ -140,9 +146,12 @@ export function WorkbenchAssistantPanel({
   resolvedTheme = 'light',
   open,
   onOpenChange,
-  canvasSelection = null,
-  onClearSelection,
-  onSubmitWithSelection,
+  canvasSelections = [],
+  activeSelectionId = null,
+  onFocusSelection,
+  onRemoveSelection,
+  onClearSelections,
+  onSubmitWithSelections,
   onAgentActivity,
   aiActivity = null,
   pendingPrompt,
@@ -161,6 +170,8 @@ export function WorkbenchAssistantPanel({
   const [resetting, setResetting] = useState(false);
   const [attachments, setAttachments] = useState<WorkbenchAttachmentDraft[]>([]);
   const [selectedDatasets, setSelectedDatasets] = useState<WorkbenchDatasetCatalogItem[]>([]);
+  const [annotationsPreviewOpen, setAnnotationsPreviewOpen] = useState(false);
+  const annotationsCloseTimerRef = useRef<number | null>(null);
   const [mentionOpen, setMentionOpen] = useState(false);
   const [mentionMatch, setMentionMatch] = useState<ActiveMentionMatch | null>(null);
   const [mentionActiveIndex, setMentionActiveIndex] = useState(0);
@@ -318,12 +329,12 @@ export function WorkbenchAssistantPanel({
     el.style.height = `${Math.min(el.scrollHeight, 112)}px`;
   }, [input]);
 
-  // Focus pill input when a canvas element gets selected
+  // Keep main textarea focus untouched while user is typing in an active inline comment capsule.
   useEffect(() => {
-    if (canvasSelection) {
+    if (canvasSelections.length > 0 && !activeSelectionId) {
       textareaRef.current?.focus();
     }
-  }, [canvasSelection]);
+  }, [activeSelectionId, canvasSelections.length]);
 
   const loadSessionHistory = useCallback(
     async (targetAppId: string, targetProfile: WorkbenchAssistantProfile, reset = false) => {
@@ -472,9 +483,45 @@ export function WorkbenchAssistantPanel({
     }
   };
 
+  useEffect(() => {
+    if (canvasSelections.length === 0) {
+      setAnnotationsPreviewOpen(false);
+    }
+  }, [canvasSelections.length]);
+
+  useEffect(() => {
+    return () => {
+      if (annotationsCloseTimerRef.current !== null) {
+        window.clearTimeout(annotationsCloseTimerRef.current);
+      }
+    };
+  }, []);
+
+  const openAnnotationsPreview = () => {
+    if (annotationsCloseTimerRef.current !== null) {
+      window.clearTimeout(annotationsCloseTimerRef.current);
+      annotationsCloseTimerRef.current = null;
+    }
+    setAnnotationsPreviewOpen(true);
+  };
+
+  const scheduleCloseAnnotationsPreview = () => {
+    if (annotationsCloseTimerRef.current !== null) {
+      window.clearTimeout(annotationsCloseTimerRef.current);
+    }
+    annotationsCloseTimerRef.current = window.setTimeout(() => {
+      annotationsCloseTimerRef.current = null;
+      setAnnotationsPreviewOpen(false);
+    }, 140);
+  };
+
+  const hasCommentedSelections = !isCopilot && canvasSelections.some((item) => Boolean(item.comment?.trim()));
+
   const handleSubmitText = (text: string) => {
     const trimmed = text.trim();
-    if ((!trimmed && attachments.length === 0 && selectedDatasets.length === 0) || busy || !appId) return;
+    if ((!trimmed && attachments.length === 0 && selectedDatasets.length === 0 && !hasCommentedSelections) || busy || !appId) {
+      return;
+    }
     if (imageBlockedByModel) {
       toast.warning(
         t('workbench.hero.imageUnsupportedWarning', {
@@ -489,16 +536,18 @@ export function WorkbenchAssistantPanel({
         ? isCopilot
           ? '请结合我引用的企业数据集分析关键指标并回答。'
           : '请结合我引用的真实企业数据集来更新当前工作台。'
-        : isCopilot
-          ? '请读取我上传的文件内容，并在当前工作台中按需协助查数或填报。'
-          : '请参考我上传的附件来调整当前工作台。');
-    const encoded = isCopilot ? rawPrompt : encodePromptWithCanvasSelection(rawPrompt, canvasSelection);
+        : attachments.length > 0
+          ? isCopilot
+            ? '请读取我上传的文件内容，并在当前工作台中按需协助查数或填报。'
+            : '请参考我上传的附件来调整当前工作台。'
+          : '');
+    const encoded = isCopilot ? rawPrompt : encodePromptWithCanvasSelections(rawPrompt, canvasSelections);
     const outgoingAttachments: WorkbenchBuildAttachment[] = [
       ...attachments.map((item) => item.attachment),
       ...selectedDatasets.map(datasetItemToAttachment),
     ];
     const fileParts = attachmentsToFileUIParts(outgoingAttachments);
-    if (!isCopilot) onSubmitWithSelection?.(canvasSelection ?? null);
+    if (!isCopilot) onSubmitWithSelections?.([...canvasSelections]);
     setInput('');
     setAttachments([]);
     setSelectedDatasets([]);
@@ -547,9 +596,11 @@ export function WorkbenchAssistantPanel({
   const hasText = input.trim().length > 0;
   const placeholder = isCopilot
     ? '提问查数，或拖入 Excel / 文档让我代填…'
-    : canvasSelection
-      ? t('workbench.canvas.placeholderSelected', { label: canvasSelection.label })
-      : t('workbench.canvas.pillPlaceholder');
+    : canvasSelections.length === 1
+      ? t('workbench.canvas.placeholderSelected', { label: canvasSelections[0]!.label })
+      : canvasSelections.length > 1
+        ? `已选中 ${canvasSelections.length} 处区域，补充整体要求或直接发送评论…`
+        : t('workbench.canvas.pillPlaceholder');
 
   const attachFilesLabel = supportsVision ? t('workbench.hero.attachFiles') : t('workbench.hero.attachTextFiles');
 
@@ -655,11 +706,22 @@ export function WorkbenchAssistantPanel({
                       const cleanedAttachments = parsePromptAttachmentsDisplay(parsed.text);
                       return (
                         <Message key={message.id} from="user">
-                          {parsed.selectionLabel && (
-                            <span className="inline-flex max-w-[85%] items-center gap-1 rounded-full border border-[#007aff]/25 bg-[#007aff]/10 px-2 py-0.5 text-[10.5px] font-medium text-[#007aff] dark:text-[#0a84ff]">
-                              <Crosshair size={10} className="shrink-0" />
-                              <span className="truncate">{parsed.selectionLabel}</span>
-                            </span>
+                          {parsed.selectionItems && parsed.selectionItems.length > 0 && (
+                            <div className="flex max-w-[90%] flex-wrap justify-end gap-1">
+                              {parsed.selectionItems.map((item) => (
+                                <span
+                                  key={`${message.id}-sel-${item.index}`}
+                                  title={item.comment ? `${item.label}：${item.comment}` : item.label}
+                                  className="inline-flex max-w-full items-center gap-1 rounded-full border border-[#007aff]/25 bg-[#007aff]/10 px-2 py-0.5 text-[10.5px] font-medium text-[#007aff] dark:text-[#0a84ff]"
+                                >
+                                  <Crosshair size={10} className="shrink-0" />
+                                  <span className="truncate">
+                                    #{item.index} {item.label}
+                                    {item.comment ? `：${item.comment}` : ''}
+                                  </span>
+                                </span>
+                              ))}
+                            </div>
                           )}
                           {imageParts.length > 0 && (
                             <div className="flex max-w-[86%] flex-wrap justify-end gap-1.5">
@@ -786,22 +848,6 @@ export function WorkbenchAssistantPanel({
 
   const attachmentChipsContent = (
     <>
-      {!isCopilot && canvasSelection && (
-        <div className="inline-flex max-w-[min(560px,calc(100%-1rem))] items-center gap-1.5 rounded-full border border-[#007aff]/30 bg-card/95 px-3 py-1 text-[11.5px] font-medium text-[#007aff] shadow-sm backdrop-blur-md dark:border-[#0a84ff]/35 dark:text-[#0a84ff]">
-          <Crosshair size={12} className="shrink-0" />
-          <span className="truncate">{canvasSelection.label}</span>
-          {onClearSelection && (
-            <button
-              type="button"
-              onClick={onClearSelection}
-              className="ml-0.5 rounded-full p-0.5 text-[#007aff]/80 transition-colors hover:bg-[#007aff]/15 hover:text-[#007aff] dark:text-[#0a84ff]"
-              aria-label="Clear selection"
-            >
-              <X size={11} />
-            </button>
-          )}
-        </div>
-      )}
       {selectedDatasets.map((ds) => (
         <div
           key={ds.datasetId}
@@ -1203,7 +1249,7 @@ export function WorkbenchAssistantPanel({
           </div>
         )}
 
-        {(canvasSelection || attachments.length > 0 || selectedDatasets.length > 0 || imageBlockedByModel) && (
+        {(attachments.length > 0 || selectedDatasets.length > 0 || imageBlockedByModel) && (
           <div className="mb-2 flex flex-wrap items-center gap-1.5">{attachmentChipsContent}</div>
         )}
 
@@ -1215,6 +1261,76 @@ export function WorkbenchAssistantPanel({
           }`}
         >
           {mentionPopoverEl}
+
+          {!isCopilot && canvasSelections.length > 0 && annotationsPreviewOpen && (
+            <div
+              role="region"
+              aria-label="选区注释预览"
+              onMouseEnter={openAnnotationsPreview}
+              onMouseLeave={scheduleCloseAnnotationsPreview}
+              className="absolute bottom-full left-0 z-40 mb-2 w-full max-w-[360px] overflow-hidden rounded-xl border border-border bg-popover/98 text-popover-foreground shadow-xl backdrop-blur-xl"
+            >
+              <div className="max-h-[260px] divide-y divide-border/75 overflow-y-auto">
+                {canvasSelections.map((sel, idx) => {
+                  const key = sel.id || `${sel.selector}-${idx}`;
+                  const index = idx + 1;
+                  const commentText = sel.comment?.trim();
+                  return (
+                    <div key={key} className="px-3 py-2.5 transition-colors hover:bg-muted/45">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex min-w-0 items-center gap-1.5">
+                          <span className="grid h-4 w-4 shrink-0 place-items-center rounded bg-[#2b92ff]/15 text-[10px] font-semibold text-[#007aff] tabular-nums dark:text-[#60a5fa]">
+                            {index}
+                          </span>
+                          <span className="shrink-0 rounded border border-border/80 bg-muted/60 px-1.5 py-0.5 font-mono text-[10px] leading-none text-muted-foreground">
+                            {sel.tagName || (sel.mode === 'region' ? 'region' : 'el')}
+                          </span>
+                          <span className="truncate text-[12px] font-medium text-foreground">{sel.label}</span>
+                        </div>
+                        <div className="flex shrink-0 items-center gap-0.5">
+                          {onFocusSelection && sel.id && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setAnnotationsPreviewOpen(false);
+                                onFocusSelection(sel.id!);
+                              }}
+                              title="跳转并编辑注释"
+                              aria-label={`编辑注释 ${index}`}
+                              className="grid h-6 w-6 cursor-pointer place-items-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                            >
+                              <Pencil size={12.5} />
+                            </button>
+                          )}
+                          {(onRemoveSelection || onClearSelections) && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (sel.id && onRemoveSelection) onRemoveSelection(sel.id);
+                                else onClearSelections?.();
+                              }}
+                              title="删除注释"
+                              aria-label={`删除注释 ${index}`}
+                              className="grid h-6 w-6 cursor-pointer place-items-center rounded-md text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive"
+                            >
+                              <Trash2 size={12.5} />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                      <p
+                        className={`mt-1.5 whitespace-pre-wrap break-words text-[12px] leading-snug ${
+                          commentText ? 'text-foreground' : 'italic text-muted-foreground/70'
+                        }`}
+                      >
+                        {commentText || '未添加评论'}
+                      </p>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
 
           <WorkbenchVoiceBeam
             active={isVoiceListening}
@@ -1234,6 +1350,40 @@ export function WorkbenchAssistantPanel({
               className="flex flex-col gap-2 px-3 pt-2.5 pb-2"
             >
               {hiddenFileInput}
+
+              {!isCopilot && canvasSelections.length > 0 && (
+                <div className="flex items-center">
+                  <div
+                    onMouseEnter={openAnnotationsPreview}
+                    onMouseLeave={scheduleCloseAnnotationsPreview}
+                    className="group/ann inline-flex items-center gap-1.5 rounded-full border border-border bg-muted/55 py-1 pr-1.5 pl-2.5 text-[12px] font-medium text-foreground transition-colors hover:border-border/90 hover:bg-muted"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => setAnnotationsPreviewOpen((prev) => !prev)}
+                      className="flex cursor-pointer items-center gap-1.5 text-left focus:outline-none"
+                    >
+                      <MessageSquareText size={13} className="shrink-0 text-muted-foreground" />
+                      <span className="tabular-nums">{canvasSelections.length} 条注释</span>
+                    </button>
+                    {onClearSelections && (
+                      <button
+                        type="button"
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          setAnnotationsPreviewOpen(false);
+                          onClearSelections();
+                        }}
+                        title="清空全部注释"
+                        aria-label="清空注释"
+                        className="grid h-4 w-4 cursor-pointer place-items-center rounded-full bg-foreground/80 text-background transition-opacity hover:opacity-90"
+                      >
+                        <X size={10} strokeWidth={2.5} />
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
 
               {isVoiceMode ? (
                 <div className="flex min-h-[28px] items-center justify-between gap-2 py-1">
@@ -1322,11 +1472,17 @@ export function WorkbenchAssistantPanel({
                       ) : (
                         <button
                           type="submit"
-                          disabled={(!hasText && attachments.length === 0 && selectedDatasets.length === 0) || !appId || imageBlockedByModel}
+                          disabled={
+                            (!hasText && attachments.length === 0 && selectedDatasets.length === 0 && !hasCommentedSelections) ||
+                            !appId ||
+                            imageBlockedByModel
+                          }
                           title={t('workbench.builder.send')}
                           aria-label={t('workbench.builder.send')}
                           className={`grid h-8 w-8 place-items-center rounded-full transition-all ${
-                            (hasText || attachments.length > 0 || selectedDatasets.length > 0) && appId && !imageBlockedByModel
+                            (hasText || attachments.length > 0 || selectedDatasets.length > 0 || hasCommentedSelections) &&
+                            appId &&
+                            !imageBlockedByModel
                               ? 'cursor-pointer bg-[#007aff] text-white shadow-xs hover:opacity-90 dark:bg-[#0a84ff]'
                               : 'bg-muted text-muted-foreground/60'
                           }`}

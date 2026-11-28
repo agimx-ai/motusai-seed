@@ -54,9 +54,10 @@
     --overlay-border: rgba(30, 50, 58, 0.1);
     --overlay-shadow: 0 8px 22px rgba(28, 44, 52, 0.09), 0 1px 4px rgba(28, 44, 52, 0.04);
     --color-focus-ring: transparent;
-    --color-scrollbar-idle: #eeeeee;
-    --color-scrollbar: #d4d4d4;
-    --color-scrollbar-hover: #b8b8b8;
+    --color-scrollbar-idle: rgba(15, 23, 42, 0.18);
+    --color-scrollbar: rgba(15, 23, 42, 0.26);
+    --color-scrollbar-hover: rgba(15, 23, 42, 0.42);
+    --color-scrollbar-active: rgba(15, 23, 42, 0.56);
 
     --seed-accent: #202020;
     --seed-accent-strong: #181818;
@@ -152,9 +153,10 @@
     --overlay-border: rgba(255, 255, 255, 0.1);
     --overlay-shadow: 0 10px 26px rgba(0, 0, 0, 0.22), 0 1px 5px rgba(0, 0, 0, 0.12);
     --color-focus-ring: transparent;
-    --color-scrollbar-idle: #252525;
-    --color-scrollbar: #3a3a3a;
-    --color-scrollbar-hover: #515151;
+    --color-scrollbar-idle: rgba(255, 255, 255, 0.22);
+    --color-scrollbar: rgba(255, 255, 255, 0.28);
+    --color-scrollbar-hover: rgba(255, 255, 255, 0.42);
+    --color-scrollbar-active: rgba(255, 255, 255, 0.56);
 
     --seed-accent: #eeeeee;
     --seed-accent-strong: #f4f4f4;
@@ -221,11 +223,6 @@
     border-color: var(--border);
   }
 
-  html {
-    scrollbar-color: var(--color-scrollbar) transparent;
-    scrollbar-width: thin;
-  }
-
   html,
   body,
   #root {
@@ -290,8 +287,14 @@
   }
 
   *::-webkit-scrollbar {
-    width: 6px;
-    height: 6px;
+    width: 12px;
+    height: 12px;
+  }
+
+  *::-webkit-scrollbar-button {
+    display: none;
+    width: 0;
+    height: 0;
   }
 
   *::-webkit-scrollbar-track,
@@ -300,20 +303,25 @@
   }
 
   *::-webkit-scrollbar-thumb {
-    min-height: 32px;
-    border: 2px solid transparent;
+    min-width: 36px;
+    min-height: 36px;
+    border: 3px solid transparent;
     border-radius: 999px;
-    background: var(--color-scrollbar-idle);
+    background-color: var(--color-scrollbar-idle);
     background-clip: content-box;
   }
 
   *:hover::-webkit-scrollbar-thumb {
-    background: var(--color-scrollbar);
-    background-clip: content-box;
+    background-color: var(--color-scrollbar);
   }
 
   *::-webkit-scrollbar-thumb:hover {
-    background: var(--color-scrollbar-hover);
-    background-clip: content-box;
+    border-width: 1.5px;
+    background-color: var(--color-scrollbar-hover);
+  }
+
+  *::-webkit-scrollbar-thumb:active {
+    border-width: 1.5px;
+    background-color: var(--color-scrollbar-active);
   }
 }

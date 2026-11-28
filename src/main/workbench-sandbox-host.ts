@@ -65,11 +65,51 @@ const SANDBOX_INDEX_HTML = `<!doctype html>
     :root {
       --wb-select: #007aff;
       --wb-select-fg: #ffffff;
+      --wb-scrollbar-idle: rgba(15, 23, 42, 0.18);
+      --wb-scrollbar: rgba(15, 23, 42, 0.26);
+      --wb-scrollbar-hover: rgba(15, 23, 42, 0.42);
+      --wb-scrollbar-active: rgba(15, 23, 42, 0.56);
     }
     :root.dark,
     :root[data-theme='dark'] {
       --wb-select: #0a84ff;
       --wb-select-fg: #ffffff;
+      --wb-scrollbar-idle: rgba(255, 255, 255, 0.22);
+      --wb-scrollbar: rgba(255, 255, 255, 0.28);
+      --wb-scrollbar-hover: rgba(255, 255, 255, 0.42);
+      --wb-scrollbar-active: rgba(255, 255, 255, 0.56);
+    }
+    *::-webkit-scrollbar {
+      width: 12px;
+      height: 12px;
+    }
+    *::-webkit-scrollbar-button {
+      display: none;
+      width: 0;
+      height: 0;
+    }
+    *::-webkit-scrollbar-track,
+    *::-webkit-scrollbar-corner {
+      background: transparent;
+    }
+    *::-webkit-scrollbar-thumb {
+      min-width: 36px;
+      min-height: 36px;
+      border: 3px solid transparent;
+      border-radius: 999px;
+      background-color: var(--wb-scrollbar-idle);
+      background-clip: content-box;
+    }
+    *:hover::-webkit-scrollbar-thumb {
+      background-color: var(--wb-scrollbar);
+    }
+    *::-webkit-scrollbar-thumb:hover {
+      border-width: 1.5px;
+      background-color: var(--wb-scrollbar-hover);
+    }
+    *::-webkit-scrollbar-thumb:active {
+      border-width: 1.5px;
+      background-color: var(--wb-scrollbar-active);
     }
     #root {
       padding-bottom: 84px;
@@ -105,10 +145,14 @@ const SANDBOX_INDEX_HTML = `<!doctype html>
       border: 1.5px solid var(--wb-select, #007aff);
       background: color-mix(in srgb, var(--wb-select, #007aff) 8%, transparent);
     }
-    #wb-selected-box {
+    .wb-selected-item {
       border: 2px solid var(--wb-select, #007aff);
-      background: color-mix(in srgb, var(--wb-select, #007aff) 7%, transparent);
-      box-shadow: 0 0 0 3px color-mix(in srgb, var(--wb-select, #007aff) 18%, transparent);
+      background: color-mix(in srgb, var(--wb-select, #007aff) 6%, transparent);
+      box-shadow: 0 0 0 2px color-mix(in srgb, var(--wb-select, #007aff) 14%, transparent);
+    }
+    .wb-selected-item.wb-selected-active {
+      background: color-mix(in srgb, var(--wb-select, #007aff) 10%, transparent);
+      box-shadow: 0 0 0 4px color-mix(in srgb, var(--wb-select, #007aff) 24%, transparent);
     }
     .wb-corner-dot {
       position: absolute;
@@ -333,13 +377,7 @@ const SANDBOX_INDEX_HTML = `<!doctype html>
   <div id="seed-workbench-overlay" aria-hidden="true">
     <div id="wb-ai-spotlights"></div>
     <div id="wb-hover-box" class="wb-ov-box"><span id="wb-hover-tag" class="wb-ov-tag"></span></div>
-    <div id="wb-selected-box" class="wb-ov-box">
-      <span id="wb-selected-tag" class="wb-ov-tag"></span>
-      <span class="wb-corner-dot tl"></span>
-      <span class="wb-corner-dot tr"></span>
-      <span class="wb-corner-dot bl"></span>
-      <span class="wb-corner-dot br"></span>
-    </div>
+    <div id="wb-selected-boxes"></div>
     <div id="wb-marquee-box" class="wb-ov-box"></div>
     <div id="wb-ai-cursors"></div>
   </div>
@@ -407,8 +445,7 @@ const SANDBOX_INDEX_HTML = `<!doctype html>
     const overlayEl = document.getElementById('seed-workbench-overlay');
     const hoverBox = document.getElementById('wb-hover-box');
     const hoverTag = document.getElementById('wb-hover-tag');
-    const selectedBox = document.getElementById('wb-selected-box');
-    const selectedTag = document.getElementById('wb-selected-tag');
+    const selectedBoxesHost = document.getElementById('wb-selected-boxes');
     const marqueeBox = document.getElementById('wb-marquee-box');
     const aiSpotlightsHost = document.getElementById('wb-ai-spotlights');
     const aiCursorsHost = document.getElementById('wb-ai-cursors');
@@ -488,10 +525,13 @@ const SANDBOX_INDEX_HTML = `<!doctype html>
 
     let selectMode = false;
     let hoveredElement = null;
-    let selectedState = null; // { mode: 'element' | 'region', selector, rect, label }
+    let selectedStates = []; // [{ id, mode, selector, rect, baseRect, scrollOrigin, label, anchor }]
+    let activeSelectionId = null;
+    const selectedBoxMap = new Map();
     let dragOrigin = null;
     let isDraggingMarquee = false;
     let suppressClickUntil = 0;
+    let selectionSyncRaf = 0;
 
     let aiActivity = { active: false, phase: 'idle', label: '' };
     let aiDoneTimer = null;
@@ -749,28 +789,97 @@ const SANDBOX_INDEX_HTML = `<!doctype html>
       };
     }
 
-    function refreshSelectedOverlay() {
-      if (!selectedState) {
-        hideBox(selectedBox);
-        return;
+    function ensureSelectedBoxEl(id) {
+      let box = selectedBoxMap.get(id);
+      if (!box && selectedBoxesHost) {
+        box = document.createElement('div');
+        box.className = 'wb-ov-box wb-selected-item';
+        selectedBoxesHost.appendChild(box);
+        selectedBoxMap.set(id, box);
       }
-      if (selectedState.mode === 'element' && selectedState.selector) {
+      return box;
+    }
+
+    function computeStateLiveRect(state) {
+      const vw = Math.max(1, window.innerWidth);
+      const vh = Math.max(1, window.innerHeight);
+      if (state.mode === 'element' && state.selector) {
         try {
-          const el = rootEl?.querySelector(selectedState.selector);
+          const el = rootEl?.querySelector(state.selector);
           if (el && isInspectableElement(el)) {
-            const rect = clampRect(el.getBoundingClientRect());
-            selectedState.rect = rect;
-            positionBox(selectedBox, selectedTag, rect, \`◎ \${selectedState.label}\`);
-            return;
+            const raw = el.getBoundingClientRect();
+            const visible = raw.width >= 2 && raw.height >= 2 && raw.bottom > 4 && raw.top < vh - 4 && raw.right > 4 && raw.left < vw - 4;
+            const rect = clampRect(raw);
+            state.rect = rect;
+            return { rect, visible };
           }
         } catch {
-          // Fall back to stored rect
+          // Fall back to scroll-adjusted rect
         }
       }
-      if (selectedState.rect) {
-        positionBox(selectedBox, selectedTag, selectedState.rect, \`▢ \${selectedState.label}\`);
+      if (state.baseRect && state.scrollOrigin) {
+        const dx = state.scrollOrigin.x - window.scrollX;
+        const dy = state.scrollOrigin.y - window.scrollY;
+        const shiftedLeft = state.baseRect.x + dx;
+        const shiftedTop = state.baseRect.y + dy;
+        const visible =
+          shiftedTop + state.baseRect.height > 4 &&
+          shiftedTop < vh - 4 &&
+          shiftedLeft + state.baseRect.width > 4 &&
+          shiftedLeft < vw - 4;
+        const rect = clampRect({
+          left: shiftedLeft,
+          top: shiftedTop,
+          width: state.baseRect.width,
+          height: state.baseRect.height,
+        });
+        state.rect = rect;
+        return { rect, visible };
+      }
+      return { rect: state.rect, visible: Boolean(state.rect) };
+    }
+
+    function refreshSelectedOverlay(notifyHost = false) {
+      const activeIds = new Set();
+      const updatedRects = [];
+      for (const state of selectedStates) {
+        if (!state || !state.id) continue;
+        activeIds.add(state.id);
+        const box = ensureSelectedBoxEl(state.id);
+        const { rect, visible } = computeStateLiveRect(state);
+        if (box) {
+          box.classList.toggle('wb-selected-active', state.id === activeSelectionId);
+          if (visible && rect) {
+            positionBox(box, null, rect);
+          } else {
+            hideBox(box);
+          }
+        }
+        if (notifyHost && rect) {
+          updatedRects.push({ id: state.id, rect, visible });
+        }
+      }
+      for (const [id, box] of selectedBoxMap.entries()) {
+        if (!activeIds.has(id)) {
+          box.remove();
+          selectedBoxMap.delete(id);
+        }
+      }
+      if (notifyHost && updatedRects.length > 0) {
+        window.parent.postMessage({ channel: 'seed-workbench:selections-rects', rects: updatedRects }, '*');
       }
     }
+
+    function scheduleSelectedOverlaySync() {
+      if (selectedStates.length === 0 || selectionSyncRaf) return;
+      selectionSyncRaf = window.requestAnimationFrame(() => {
+        selectionSyncRaf = 0;
+        refreshSelectedOverlay(true);
+      });
+    }
+
+    window.addEventListener('scroll', scheduleSelectedOverlaySync, true);
+    window.addEventListener('resize', scheduleSelectedOverlaySync);
 
     function setSelectMode(enabled) {
       selectMode = Boolean(enabled);
@@ -845,20 +954,19 @@ const SANDBOX_INDEX_HTML = `<!doctype html>
       let selection = null;
       if (dragged && Math.abs(event.clientX - origin.x) >= 16 && Math.abs(event.clientY - origin.y) >= 16) {
         selection = buildRegionSelection(origin.x, origin.y, event.clientX, event.clientY);
+        selection.anchor = {
+          x: Math.round(selection.rect.x + Math.min(selection.rect.width - 12, Math.max(16, selection.rect.width * 0.25))),
+          y: Math.round(selection.rect.y + Math.min(selection.rect.height - 12, Math.max(16, selection.rect.height * 0.35))),
+        };
       } else {
         const el = pickElementAt(event.clientX, event.clientY) || hoveredElement;
-        if (el) selection = buildElementSelection(el);
+        if (el) {
+          selection = buildElementSelection(el);
+          selection.anchor = { x: Math.round(event.clientX), y: Math.round(event.clientY) };
+        }
       }
 
       if (selection) {
-        selectedState = {
-          mode: selection.mode,
-          selector: selection.selector,
-          rect: selection.rect,
-          label: selection.label,
-        };
-        refreshSelectedOverlay();
-        setSelectMode(false);
         window.parent.postMessage({ channel: 'seed-workbench:element-selected', selection }, '*');
       }
     }, true);
@@ -876,9 +984,7 @@ const SANDBOX_INDEX_HTML = `<!doctype html>
           setSelectMode(false);
           window.parent.postMessage({ channel: 'seed-workbench:select-mode-changed', enabled: false }, '*');
           return;
-        } else if (selectedState) {
-          selectedState = null;
-          hideBox(selectedBox);
+        } else if (selectedStates.length > 0) {
           window.parent.postMessage({ channel: 'seed-workbench:selection-cleared' }, '*');
           return;
         }
@@ -1182,8 +1288,9 @@ const SANDBOX_INDEX_HTML = `<!doctype html>
     }
 
     function resolveCursorTarget(cursorSpec, slotIndex, usedElements) {
+      const primarySelection = selectedStates[0] || null;
       // 1. Explicit or user-selected element selector (100% real DOM target)
-      const selector = cursorSpec.targetSelector || (slotIndex === 0 && selectedState?.mode === 'element' ? selectedState.selector : '');
+      const selector = cursorSpec.targetSelector || (slotIndex === 0 && primarySelection?.mode === 'element' ? primarySelection.selector : '');
       if (selector && rootEl) {
         try {
           const el = rootEl.querySelector(selector);
@@ -1199,8 +1306,8 @@ const SANDBOX_INDEX_HTML = `<!doctype html>
       if (cursorSpec.targetRect && cursorSpec.targetRect.width > 4) {
         return { el: null, rect: clampRect(cursorSpec.targetRect) };
       }
-      if (slotIndex === 0 && selectedState?.rect && selectedState.rect.width > 4) {
-        return { el: null, rect: clampRect(selectedState.rect) };
+      if (slotIndex === 0 && primarySelection?.rect && primarySelection.rect.width > 4) {
+        return { el: null, rect: clampRect(primarySelection.rect) };
       }
       // 3. Real DOM match by [data-section] / file / element text (including offscreen sections for auto-scroll)
       const hinted = matchElementByHintText(cursorSpec.hintText, usedElements);
@@ -1362,8 +1469,9 @@ const SANDBOX_INDEX_HTML = `<!doctype html>
       activeBundleSource = normalizedSource;
       if (switchedApp) {
         activeBundleHash = '';
-        selectedState = null;
-        hideBox(selectedBox);
+        selectedStates = [];
+        activeSelectionId = null;
+        refreshSelectedOverlay(false);
         setSelectMode(false);
         hideAiOverlay();
         userScrolledManually = false;
@@ -1479,9 +1587,58 @@ const SANDBOX_INDEX_HTML = `<!doctype html>
         void mountBundle(data.appId, data.bundleHash, data.appCss, data.source);
       } else if (data.channel === 'seed-workbench:select-mode') {
         setSelectMode(Boolean(data.enabled));
+      } else if (data.channel === 'seed-workbench:sync-selections') {
+        const prevMap = new Map(selectedStates.map((s) => [s.id, s]));
+        const nextList = Array.isArray(data.selections) ? data.selections : [];
+        selectedStates = nextList
+          .filter((item) => item && typeof item.id === 'string')
+          .map((item) => {
+            const existing = prevMap.get(item.id);
+            return {
+              id: item.id,
+              mode: item.mode === 'region' ? 'region' : 'element',
+              selector: typeof item.selector === 'string' ? item.selector : '',
+              label: typeof item.label === 'string' ? item.label : '',
+              rect: item.rect,
+              baseRect: existing?.baseRect ?? item.rect,
+              scrollOrigin: existing?.scrollOrigin ?? { x: window.scrollX, y: window.scrollY },
+            };
+          });
+        activeSelectionId = typeof data.activeId === 'string' ? data.activeId : null;
+        refreshSelectedOverlay(false);
+      } else if (data.channel === 'seed-workbench:focus-selection') {
+        const targetId = typeof data.id === 'string' ? data.id : '';
+        const target = selectedStates.find((item) => item.id === targetId);
+        if (target) {
+          activeSelectionId = target.id;
+          let scrolled = false;
+          if (target.mode === 'element' && target.selector) {
+            try {
+              const el = rootEl?.querySelector(target.selector);
+              if (el) {
+                el.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'nearest' });
+                scrolled = true;
+              }
+            } catch {
+              // Ignore selector parse issues and fall back to rect scrolling
+            }
+          }
+          if (!scrolled && target.baseRect && target.scrollOrigin) {
+            const targetTop = Math.max(0, target.scrollOrigin.y + target.baseRect.y - Math.round(window.innerHeight * 0.35));
+            try {
+              window.scrollTo({ top: targetTop, behavior: 'smooth' });
+            } catch {
+              window.scrollTo(0, targetTop);
+            }
+          }
+          refreshSelectedOverlay(true);
+          window.setTimeout(() => refreshSelectedOverlay(true), 180);
+          window.setTimeout(() => refreshSelectedOverlay(true), 420);
+        }
       } else if (data.channel === 'seed-workbench:clear-selection') {
-        selectedState = null;
-        hideBox(selectedBox);
+        selectedStates = [];
+        activeSelectionId = null;
+        refreshSelectedOverlay(false);
       } else if (data.channel === 'seed-workbench:ai-activity') {
         applyAiActivity(data.activity);
       } else if (data.channel === 'seed-workbench:shortcuts') {

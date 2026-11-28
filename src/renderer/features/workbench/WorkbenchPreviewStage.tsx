@@ -128,7 +128,9 @@ type WorkbenchPreviewStageProps = {
   device: WorkbenchPreviewDevice;
   onDeviceChange: (device: WorkbenchPreviewDevice) => void;
   selectMode?: boolean;
+  selectionCount?: number;
   onToggleSelectMode?: () => void;
+  onScaleChange?: (scale: number) => void;
   builderOpen: boolean;
   onOpenBuilder: () => void;
   banners?: ReactNode;
@@ -149,7 +151,9 @@ export function WorkbenchPreviewStage({
   device,
   onDeviceChange,
   selectMode = false,
+  selectionCount = 0,
   onToggleSelectMode,
+  onScaleChange,
   builderOpen,
   onOpenBuilder,
   banners,
@@ -184,6 +188,10 @@ export function WorkbenchPreviewStage({
   }, [device, zoom, orientation]);
 
   const metrics = computeStageViewportMetrics(device, stageSize.width, stageSize.height, zoom, orientation);
+
+  useEffect(() => {
+    onScaleChange?.(metrics.scale);
+  }, [metrics.scale, onScaleChange]);
   const zoomPercent = Math.round(metrics.scale * 100);
   const zoomSelectValue = zoom === 'auto' ? 'auto' : String(zoomPercent);
   const isManualZoom = zoom !== 'auto';
@@ -305,6 +313,11 @@ export function WorkbenchPreviewStage({
             >
               <Crosshair size={13} />
               <span className="hidden lg:inline">圈选区域</span>
+              {selectionCount > 0 && (
+                <span className="rounded-full bg-current/15 px-1.5 text-[10px] font-semibold tabular-nums">
+                  {selectionCount}
+                </span>
+              )}
             </button>
           )}
 

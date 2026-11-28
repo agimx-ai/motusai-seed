@@ -7,7 +7,13 @@ export type WorkbenchCanvasRect = {
   viewportHeight: number;
 };
 
+export type WorkbenchCanvasAnchor = {
+  x: number;
+  y: number;
+};
+
 export type WorkbenchCanvasSelection = {
+  id?: string;
   mode: 'element' | 'region';
   label: string;
   selector: string;
@@ -18,6 +24,9 @@ export type WorkbenchCanvasSelection = {
   htmlSnippet: string;
   nearbyHeading?: string;
   childSummary?: string[];
+  comment?: string;
+  anchor?: WorkbenchCanvasAnchor;
+  visible?: boolean;
 };
 
 export type WorkbenchAiCursorTarget = {
@@ -158,22 +167,15 @@ export function buildAdaptiveAiCursors(params: {
 const SELECTION_START_TAG = '[画布选区上下文]';
 const SELECTION_END_TAG = '[/画布选区上下文]';
 
-/**
- * Encodes a user prompt together with a visual canvas selection into a deterministic structured
- * prefix so the built-in workbench agent receives exact DOM/layout context while the chat UI
- * can decode and render it as a clean pill badge rather than raw JSON.
- */
-export function encodePromptWithCanvasSelection(
-  prompt: string,
-  selection: WorkbenchCanvasSelection | null | undefined,
-): string {
-  const cleanPrompt = prompt.trim();
-  if (!selection) return cleanPrompt;
-  const compactPayload = {
+function serializeSelectionItem(selection: WorkbenchCanvasSelection, index?: number) {
+  const cleanComment = selection.comment?.trim();
+  return {
+    ...(typeof index === 'number' ? { index } : {}),
     mode: selection.mode,
     label: selection.label,
     tagName: selection.tagName,
     selector: selection.selector,
+    ...(cleanComment ? { comment: cleanComment } : {}),
     ...(selection.nearbyHeading ? { nearbyHeading: selection.nearbyHeading } : {}),
     ...(selection.textSnippet ? { text: selection.textSnippet } : {}),
     ...(selection.className ? { className: selection.className } : {}),
@@ -188,19 +190,56 @@ export function encodePromptWithCanvasSelection(
     ...(selection.childSummary?.length ? { elementsInRegion: selection.childSummary } : {}),
     ...(selection.htmlSnippet ? { htmlSnippet: selection.htmlSnippet } : {}),
   };
-  return `${SELECTION_START_TAG}\n${JSON.stringify(compactPayload)}\n${SELECTION_END_TAG}\n\n${cleanPrompt}`;
 }
+
+/**
+ * Encodes a user prompt together with one or multiple visual canvas selections (and optional
+ * inline comments) into a deterministic structured header for the workbench agent while allowing
+ * the chat UI to render numbered selection/comment pills instead of raw JSON.
+ */
+export function encodePromptWithCanvasSelections(
+  prompt: string,
+  selections: readonly WorkbenchCanvasSelection[] | null | undefined,
+): string {
+  const cleanPrompt = prompt.trim();
+  if (!selections || selections.length === 0) return cleanPrompt;
+  if (selections.length === 1 && !selections[0]!.comment?.trim()) {
+    const payload = serializeSelectionItem(selections[0]!);
+    return `${SELECTION_START_TAG}\n${JSON.stringify(payload)}\n${SELECTION_END_TAG}${cleanPrompt ? `\n\n${cleanPrompt}` : ''}`;
+  }
+  const items = selections.map((selection, idx) => serializeSelectionItem(selection, idx + 1));
+  return `${SELECTION_START_TAG}\n${JSON.stringify({ items })}\n${SELECTION_END_TAG}${cleanPrompt ? `\n\n${cleanPrompt}` : ''}`;
+}
+
+/**
+ * Backward-compatible single-selection wrapper delegating to encodePromptWithCanvasSelections.
+ */
+export function encodePromptWithCanvasSelection(
+  prompt: string,
+  selection: WorkbenchCanvasSelection | null | undefined,
+): string {
+  return encodePromptWithCanvasSelections(prompt, selection ? [selection] : []);
+}
+
+export type ParsedCanvasSelectionItem = {
+  index: number;
+  label: string;
+  comment?: string;
+  mode: 'element' | 'region';
+  tagName?: string;
+};
 
 export type ParsedCanvasPrompt = {
   text: string;
   selectionLabel?: string;
   selectionMode?: 'element' | 'region';
   selectionTagName?: string;
+  selectionItems?: ParsedCanvasSelectionItem[];
 };
 
 /**
- * Extracts any encoded canvas selection header from a persisted or live user message so chat
- * bubbles display a crisp badge chip + clean user prose.
+ * Extracts any encoded single or multi-selection canvas context header from a persisted or live
+ * user message so chat bubbles display numbered badge chips + clean user prose.
  */
 export function parsePromptCanvasSelection(rawText: string): ParsedCanvasPrompt {
   if (!rawText.includes(SELECTION_START_TAG)) {
@@ -217,14 +256,65 @@ export function parsePromptCanvasSelection(rawText: string): ParsedCanvasPrompt 
   try {
     const parsed = JSON.parse(jsonSlice) as {
       label?: unknown;
+      comment?: unknown;
       mode?: unknown;
       tagName?: unknown;
+      items?: Array<{
+        index?: unknown;
+        label?: unknown;
+        comment?: unknown;
+        mode?: unknown;
+        tagName?: unknown;
+      }>;
     };
+
+    if (Array.isArray(parsed.items)) {
+      const items: ParsedCanvasSelectionItem[] = parsed.items
+        .map((item, idx) => {
+          const label = typeof item?.label === 'string' && item.label.trim() ? item.label.trim() : '';
+          if (!label) return null;
+          const comment = typeof item.comment === 'string' && item.comment.trim() ? item.comment.trim() : undefined;
+          return {
+            index: typeof item.index === 'number' && Number.isFinite(item.index) ? item.index : idx + 1,
+            label,
+            ...(comment ? { comment } : {}),
+            mode: item.mode === 'region' ? 'region' : 'element',
+            ...(typeof item.tagName === 'string' ? { tagName: item.tagName } : {}),
+          } satisfies ParsedCanvasSelectionItem;
+        })
+        .filter((item): item is ParsedCanvasSelectionItem => item !== null);
+
+      return {
+        text: remaining,
+        selectionItems: items,
+        selectionLabel: items[0]?.label,
+        selectionMode: items[0]?.mode,
+        selectionTagName: items[0]?.tagName,
+      };
+    }
+
+    const label = typeof parsed.label === 'string' && parsed.label.trim() ? parsed.label.trim() : undefined;
+    const comment = typeof parsed.comment === 'string' && parsed.comment.trim() ? parsed.comment.trim() : undefined;
+    const mode: 'element' | 'region' = parsed.mode === 'region' ? 'region' : 'element';
+    const tagName = typeof parsed.tagName === 'string' ? parsed.tagName : undefined;
     return {
-      text: remaining || rawText,
-      selectionLabel: typeof parsed.label === 'string' && parsed.label.trim() ? parsed.label.trim() : undefined,
-      selectionMode: parsed.mode === 'region' ? 'region' : 'element',
-      selectionTagName: typeof parsed.tagName === 'string' ? parsed.tagName : undefined,
+      text: remaining,
+      selectionLabel: label,
+      selectionMode: mode,
+      selectionTagName: tagName,
+      ...(label
+        ? {
+            selectionItems: [
+              {
+                index: 1,
+                label,
+                ...(comment ? { comment } : {}),
+                mode,
+                ...(tagName ? { tagName } : {}),
+              },
+            ],
+          }
+        : {}),
     };
   } catch {
     return { text: remaining || rawText };

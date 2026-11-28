@@ -38,6 +38,7 @@ import { WorkbenchSandboxFrame } from '../features/workbench/WorkbenchSandboxFra
 import {
   buildAdaptiveAiCursors,
   type WorkbenchCanvasAiActivity,
+  type WorkbenchCanvasRect,
   type WorkbenchCanvasSelection,
 } from '../features/workbench/workbench-canvas-context';
 import type { WorkbenchAgentActivityEvent } from '../features/workbench/workbench-chat-transport';
@@ -136,14 +137,19 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
   const [resizingBuilderPanel, setResizingBuilderPanel] = useState(false);
   const splitContainerRef = useRef<HTMLDivElement>(null);
   const [previewDevice, setPreviewDevice] = useState<WorkbenchPreviewDevice>('desktop');
+  const [stageScale, setStageScale] = useState(1);
   const [pendingPrompt, setPendingPrompt] = useState<WorkbenchPendingPrompt | null>(null);
   const [voiceTriggerSeq, setVoiceTriggerSeq] = useState(0);
   const { bindings: shortcutBindings } = useKeyboardShortcuts();
   const [selectMode, setSelectMode] = useState(false);
-  const [canvasSelection, setCanvasSelection] = useState<WorkbenchCanvasSelection | null>(null);
+  const [canvasSelections, setCanvasSelections] = useState<WorkbenchCanvasSelection[]>([]);
+  const [activeSelectionId, setActiveSelectionId] = useState<string | null>(null);
+  const [focusSelectionReq, setFocusSelectionReq] = useState<{ id: string; seq: number } | null>(null);
   const [aiActivity, setAiActivity] = useState<WorkbenchCanvasAiActivity | null>(null);
   const [livePreviewMountedAppId, setLivePreviewMountedAppId] = useState<string | null>(null);
   const activeRunTargetRef = useRef<WorkbenchCanvasSelection | null>(null);
+  const selectionSeqRef = useRef(0);
+  const focusSeqRef = useRef(0);
   const scaffoldingAppIdRef = useRef<string | null>(null);
   const scaffoldBundleHashRef = useRef<{ appId: string; hash: string } | null>(null);
   const activitySeqRef = useRef(0);
@@ -285,7 +291,8 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
   // Clear canvas selection / cursor state when switching apps
   useEffect(() => {
     setSelectMode(false);
-    setCanvasSelection(null);
+    setCanvasSelections([]);
+    setActiveSelectionId(null);
     setAiActivity(null);
     setLivePreviewMountedAppId(null);
     activeRunTargetRef.current = null;
@@ -318,11 +325,12 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
     void refreshSyncStatus();
   }, [refreshSyncStatus]);
 
-  // Escape closes select mode / modals / drawers / floating copilot
+  // Escape closes active comment capsule / select mode / modals / drawers / floating copilot
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return;
-      if (selectMode) setSelectMode(false);
+      if (activeSelectionId) setActiveSelectionId(null);
+      else if (selectMode) setSelectMode(false);
       else if (renameDraft) setRenameDraft(null);
       else if (cloudOpen) setCloudOpen(false);
       else if (importDraft) setImportDraft(null);
@@ -331,7 +339,7 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [cloudOpen, copilotOpen, editMode, historyOpen, importDraft, initialBuild, renameDraft, selectMode]);
+  }, [activeSelectionId, cloudOpen, copilotOpen, editMode, historyOpen, importDraft, initialBuild, renameDraft, selectMode]);
 
   const handleSelectApp = useCallback(
     async (appId: string) => {
@@ -339,7 +347,8 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
       setInitialBuild(null);
       setEditMode(false);
       setSelectMode(false);
-      setCanvasSelection(null);
+      setCanvasSelections([]);
+      setActiveSelectionId(null);
       setCopilotOpen(false);
       setHistoryOpen(false);
       setRenameDraft(null);
@@ -451,7 +460,8 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
   const exitEditMode = useCallback(() => {
     setEditMode(false);
     setSelectMode(false);
-    setCanvasSelection(null);
+    setCanvasSelections([]);
+    setActiveSelectionId(null);
     setHistoryOpen(false);
     setRenameDraft(null);
     setCopilotOpen(false);
@@ -782,14 +792,85 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
   );
 
   const handleElementSelected = useCallback((selection: WorkbenchCanvasSelection) => {
-    setSelectMode(false);
-    setCanvasSelection(selection);
+    setCanvasSelections((prev) => {
+      if (selection.selector) {
+        const existing = prev.find(
+          (item) => item.mode === selection.mode && item.selector === selection.selector,
+        );
+        if (existing?.id) {
+          setActiveSelectionId(existing.id);
+          return prev.map((item) =>
+            item.id === existing.id
+              ? {
+                  ...item,
+                  rect: selection.rect,
+                  ...(selection.anchor ? { anchor: selection.anchor } : {}),
+                  visible: true,
+                }
+              : item,
+          );
+        }
+      }
+      const nextId = `sel-${++selectionSeqRef.current}-${Date.now().toString(36)}`;
+      setActiveSelectionId(nextId);
+      return [...prev, { ...selection, id: nextId, visible: true }];
+    });
   }, []);
 
-  const handleSubmitWithSelection = useCallback((selection: WorkbenchCanvasSelection | null) => {
-    activeRunTargetRef.current = selection;
+  const handleUpdateSelectionComment = useCallback((id: string, comment: string) => {
+    setCanvasSelections((prev) => prev.map((item) => (item.id === id ? { ...item, comment } : item)));
+  }, []);
+
+  const handleRemoveSelection = useCallback((id: string) => {
+    setCanvasSelections((prev) => prev.filter((item) => item.id !== id));
+    setActiveSelectionId((prev) => (prev === id ? null : prev));
+  }, []);
+
+  const handleClearSelections = useCallback(() => {
+    setCanvasSelections([]);
+    setActiveSelectionId(null);
+  }, []);
+
+  const handleFocusSelection = useCallback((id: string) => {
+    setActiveSelectionId(id);
+    setFocusSelectionReq({ id, seq: ++focusSeqRef.current });
+  }, []);
+
+  const handleSelectionsRectsChange = useCallback(
+    (updates: Array<{ id: string; rect: WorkbenchCanvasRect; visible: boolean }>) => {
+      if (updates.length === 0) return;
+      const updateMap = new Map(updates.map((u) => [u.id, u]));
+      setCanvasSelections((prev) =>
+        prev.map((item) => {
+          if (!item.id) return item;
+          const next = updateMap.get(item.id);
+          if (!next) return item;
+          const dx = next.rect.x - item.rect.x;
+          const dy = next.rect.y - item.rect.y;
+          return {
+            ...item,
+            rect: next.rect,
+            visible: next.visible,
+            ...(item.anchor
+              ? {
+                  anchor: {
+                    x: item.anchor.x + dx,
+                    y: item.anchor.y + dy,
+                  },
+                }
+              : {}),
+          };
+        }),
+      );
+    },
+    [],
+  );
+
+  const handleSubmitWithSelections = useCallback((selections: readonly WorkbenchCanvasSelection[]) => {
+    activeRunTargetRef.current = selections[0] ?? null;
     setSelectMode(false);
-    setCanvasSelection(null);
+    setCanvasSelections([]);
+    setActiveSelectionId(null);
   }, []);
 
   const handleAgentActivity = useCallback(
@@ -962,6 +1043,8 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
     </>
   );
 
+  const voiceShortcutLabel = formatShortcutLabel(shortcutBindings.voiceInput);
+
   const sandboxViewportContent = (
     <div className="relative flex min-h-0 flex-1 flex-col">
       {activeAppId && (
@@ -970,11 +1053,19 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
           bundle={activeBundle}
           resolvedTheme={resolvedTheme}
           selectMode={selectMode}
-          canvasSelection={canvasSelection}
+          canvasSelections={canvasSelections}
+          activeSelectionId={activeSelectionId}
+          focusRequest={focusSelectionReq}
+          previewScale={stageScale}
+          voiceShortcutLabel={voiceShortcutLabel}
           aiActivity={showGeneratingCanvas ? null : aiActivity}
           onElementSelected={handleElementSelected}
           onSelectModeChange={setSelectMode}
-          onSelectionCleared={() => setCanvasSelection(null)}
+          onSelectionCleared={handleClearSelections}
+          onActiveSelectionChange={setActiveSelectionId}
+          onUpdateSelectionComment={handleUpdateSelectionComment}
+          onRemoveSelection={handleRemoveSelection}
+          onSelectionsRectsChange={handleSelectionsRectsChange}
           onBundleMounted={({ appId: mountedId, source }) => {
             if (source === 'staging' && mountedId === effectiveAppId) {
               setLivePreviewMountedAppId(mountedId);
@@ -996,7 +1087,6 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
     </div>
   );
 
-  const voiceShortcutLabel = formatShortcutLabel(shortcutBindings.voiceInput);
   const showBuildRightPanel = assistantProfile === 'workbench-build' && (builderPanelOpen || Boolean(pendingPrompt));
   const splitContainerWidth = splitContainerRef.current?.clientWidth;
   const maxBuilderPanelWidth =
@@ -1027,7 +1117,9 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
               device={previewDevice}
               onDeviceChange={setPreviewDevice}
               selectMode={selectMode}
+              selectionCount={canvasSelections.length}
               onToggleSelectMode={!showGeneratingCanvas ? () => setSelectMode((prev) => !prev) : undefined}
+              onScaleChange={setStageScale}
               builderOpen={showBuildRightPanel}
               onOpenBuilder={() => setBuilderPanelOpen(true)}
               banners={sharedBanners}
@@ -1081,9 +1173,12 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
                     resolvedTheme={resolvedTheme}
                     open={builderPanelOpen}
                     onOpenChange={setBuilderPanelOpen}
-                    canvasSelection={canvasSelection}
-                    onClearSelection={() => setCanvasSelection(null)}
-                    onSubmitWithSelection={handleSubmitWithSelection}
+                    canvasSelections={canvasSelections}
+                    activeSelectionId={activeSelectionId}
+                    onFocusSelection={handleFocusSelection}
+                    onRemoveSelection={handleRemoveSelection}
+                    onClearSelections={handleClearSelections}
+                    onSubmitWithSelections={handleSubmitWithSelections}
                     onAgentActivity={handleAgentActivity}
                     aiActivity={aiActivity}
                     pendingPrompt={pendingPrompt}
@@ -1109,9 +1204,6 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
               resolvedTheme={resolvedTheme}
               open={copilotOpen}
               onOpenChange={setCopilotOpen}
-              canvasSelection={canvasSelection}
-              onClearSelection={() => setCanvasSelection(null)}
-              onSubmitWithSelection={handleSubmitWithSelection}
               onAgentActivity={handleAgentActivity}
               aiActivity={aiActivity}
               pendingPrompt={pendingPrompt}
