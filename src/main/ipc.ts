@@ -182,6 +182,27 @@ export function registerIpc(runtime: SeedRuntime) {
     return runtime.workbenchCall(parsed as import('../shared/workbench').WorkbenchRuntimeOperation);
   });
   handle(ipcChannels.workbenchPickSeedAppFile, () => runtime.workbenchPickSeedAppFile());
+  handle(ipcChannels.workbenchStageAttachment, (_event, input) => {
+    const parsed = z
+      .union([
+        z
+          .object({
+            filePath: z.string().min(1).max(4096),
+            name: z.string().min(1).max(200).optional(),
+            mimeType: z.string().min(1).max(120).optional(),
+          })
+          .strict(),
+        z
+          .object({
+            name: z.string().min(1).max(200),
+            mimeType: z.string().min(1).max(120).optional(),
+            dataBase64: z.string().min(1).max(36_000_000),
+          })
+          .strict(),
+      ])
+      .parse(input);
+    return runtime.workbenchStageAttachment(parsed);
+  });
   handle(ipcChannels.workbenchBuildSession, (_event, input) => {
     const parsed = z
       .object({
@@ -210,6 +231,17 @@ export function registerIpc(runtime: SeedRuntime) {
           mimeType: z.string().min(1).max(120),
           content: z.string().min(1).max(24_000),
           size: z.number().int().min(0).max(20_000_000),
+        })
+        .strict(),
+      z
+        .object({
+          kind: z.literal('staged_file'),
+          attachmentId: z.string().regex(/^[a-zA-Z0-9_-]{8,80}$/),
+          name: z.string().min(1).max(200),
+          mimeType: z.string().min(1).max(120),
+          size: z.number().int().min(0).max(26_214_400),
+          format: z.enum(['zip', 'xlsx', 'docx', 'pdf', 'text', 'binary']),
+          summary: z.string().min(1).max(2_000),
         })
         .strict(),
     ]);

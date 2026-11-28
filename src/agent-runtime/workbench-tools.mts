@@ -9,10 +9,15 @@ function formatToolJson(value: unknown): string {
 }
 
 /**
- * Builds the 8 dedicated build-time tools attached ONLY to the `workbench-build` profile.
- * Agents never get arbitrary shell/filesystem access; all mutations go through Staging -> Verify -> Publish.
+ * Builds the 10 dedicated build-time tools attached ONLY to the `workbench-build` profile.
+ * Agents never get arbitrary shell/filesystem access; all mutations go through Staging -> Verify -> Publish,
+ * and staged uploaded files (.zip/.xlsx/.docx/.pdf/large source) are inspected read-only via attachmentId.
  */
-export function buildWorkbenchBuildTools(invoke: WorkbenchHostInvoker): ToolDefinition[] {
+export function buildWorkbenchBuildTools(
+  invoke: WorkbenchHostInvoker,
+  options?: { supportsImageInput?: boolean },
+): ToolDefinition[] {
+  const supportsImageInput = options?.supportsImageInput ?? true;
   const callTool = async (operation: Record<string, unknown>, signal?: AbortSignal) => {
     const result = await invoke(operation, signal);
     return {
@@ -132,6 +137,82 @@ export function buildWorkbenchBuildTools(invoke: WorkbenchHostInvoker): ToolDefi
       }),
       execute: async (_id, params, signal) =>
         callTool({ type: 'git.revert', ...params }, signal),
+    }),
+    defineTool({
+      name: 'workbench_list_attachment',
+      label: 'List Staged Attachment',
+      description:
+        'Inspect the index of a user-uploaded staged attachment (files inside a .zip archive, sheet names & column headers of an .xlsx workbook, or line/page summary of .docx/.pdf/large text files). Always use this before reading a .zip or .xlsx.',
+      parameters: Type.Object({
+        attachmentId: Type.String({ description: 'The attachment_id listed in [Attached workspace files ...].' }),
+        path: Type.Optional(Type.String({ description: 'Optional relative folder prefix inside a .zip archive.' })),
+        limit: Type.Optional(Type.Number({ description: 'Maximum entries to list for .zip archives (default 100, max 200).' })),
+      }),
+      execute: async (_id, params, signal) =>
+        callTool({ type: 'attachment.list', ...params }, signal),
+    }),
+    defineTool({
+      name: 'workbench_read_attachment',
+      label: 'Read Staged Attachment',
+      description:
+        'Read bounded slices from a staged attachment: paginated text/code lines (for large text/.docx/.pdf or a file inside .zip), paginated rows from an .xlsx sheet, or an image inside a .zip archive (returned as native multimodal image when supported).',
+      parameters: Type.Object({
+        attachmentId: Type.String({ description: 'The attachment_id listed in [Attached workspace files ...].' }),
+        path: Type.Optional(Type.String({ description: 'Relative file path inside a .zip archive (required for .zip).' })),
+        sheet: Type.Optional(Type.String({ description: 'Worksheet name inside an .xlsx workbook (defaults to the first sheet).' })),
+        offset: Type.Optional(Type.Number({ description: '0-based start line (text/.docx/.pdf/zip) or 0-based start data row (.xlsx).' })),
+        limit: Type.Optional(Type.Number({ description: 'Max lines (default 200, max 400) or max .xlsx rows (default 50, max 100).' })),
+      }),
+      execute: async (_id, params, signal) => {
+        const result = await invoke({ type: 'attachment.read', ...params }, signal);
+        if (result && typeof result === 'object' && (result as { kind?: unknown }).kind === 'image') {
+          const img = result as {
+            attachmentId?: unknown;
+            path?: unknown;
+            mimeType?: unknown;
+            data?: unknown;
+            size?: unknown;
+          };
+          if (typeof img.data === 'string' && img.data && typeof img.mimeType === 'string' && img.mimeType) {
+            const summary = {
+              kind: 'image',
+              attachmentId: img.attachmentId,
+              path: img.path,
+              mimeType: img.mimeType,
+              size: img.size,
+            };
+            if (supportsImageInput) {
+              return {
+                content: [
+                  { type: 'text' as const, text: formatToolJson(summary) },
+                  { type: 'image' as const, data: img.data, mimeType: img.mimeType },
+                ],
+                details: summary,
+              };
+            }
+            return {
+              content: [
+                {
+                  type: 'text' as const,
+                  text: formatToolJson({
+                    kind: 'image_unsupported',
+                    attachmentId: img.attachmentId,
+                    path: img.path,
+                    mimeType: img.mimeType,
+                    size: img.size,
+                    message: 'The currently selected model does not support multimodal image input.',
+                  }),
+                },
+              ],
+              details: summary,
+            };
+          }
+        }
+        return {
+          content: [{ type: 'text' as const, text: formatToolJson(result) }],
+          details: result,
+        };
+      },
     }),
   ];
 }

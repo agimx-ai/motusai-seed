@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { buildWorkbenchBuildTools, formatWorkbenchLiveContext } from './workbench-tools.mjs';
 
 describe('workbench-build agent tools', () => {
-  it('registers all 8 dedicated workbench tools and forwards structured host operations', async () => {
+  it('registers all 10 dedicated workbench tools and forwards structured host operations', async () => {
     const invoke = vi.fn(async (operation: Record<string, unknown>) => ({ ok: true, echoed: operation.type }));
     const tools = buildWorkbenchBuildTools(invoke);
     expect(tools.map((tool) => tool.name)).toEqual([
@@ -14,6 +14,8 @@ describe('workbench-build agent tools', () => {
       'workbench_git_log',
       'workbench_git_diff',
       'workbench_git_revert',
+      'workbench_list_attachment',
+      'workbench_read_attachment',
     ]);
 
     const createTool = tools.find((tool) => tool.name === 'workbench_create_app')!;
@@ -67,5 +69,44 @@ describe('workbench-build agent tools', () => {
     expect(markdown).toContain('Cannot read properties of undefined');
     expect(markdown).toContain('mes.work_orders');
     expect(markdown).toContain('WorkbenchPage');
+  });
+
+  it('returns native image content for staged ZIP image reads only when model supports image input', async () => {
+    const invoke = vi.fn(async () => ({
+      kind: 'image',
+      attachmentId: 'att_zip123456',
+      path: 'assets/mockup.png',
+      mimeType: 'image/png',
+      data: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+      size: 68,
+    }));
+
+    const visionTools = buildWorkbenchBuildTools(invoke, { supportsImageInput: true });
+    const visionRead = visionTools.find((tool) => tool.name === 'workbench_read_attachment')!;
+    const visionRes = await visionRead.execute(
+      'call-img-1',
+      { attachmentId: 'att_zip123456', path: 'assets/mockup.png' },
+      undefined,
+      undefined,
+      {} as never,
+    );
+    expect(visionRes.content).toHaveLength(2);
+    expect(visionRes.content[1]).toEqual({
+      type: 'image',
+      data: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+      mimeType: 'image/png',
+    });
+
+    const textTools = buildWorkbenchBuildTools(invoke, { supportsImageInput: false });
+    const textRead = textTools.find((tool) => tool.name === 'workbench_read_attachment')!;
+    const textRes = await textRead.execute(
+      'call-img-2',
+      { attachmentId: 'att_zip123456', path: 'assets/mockup.png' },
+      undefined,
+      undefined,
+      {} as never,
+    );
+    expect(textRes.content).toHaveLength(1);
+    expect((textRes.content[0] as { text: string }).text).toContain('image_unsupported');
   });
 });

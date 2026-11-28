@@ -6,6 +6,8 @@ import {
   Brain,
   ChevronDown,
   Crosshair,
+  FileArchive,
+  FileSpreadsheet,
   FileText,
   Image as ImageIcon,
   Loader2,
@@ -670,33 +672,45 @@ export function WorkbenchAssistantPanel({
                 )}
               </div>
             )}
-            {attachments.map((item) => (
-              <div
-                key={item.id}
-                className="inline-flex max-w-[190px] items-center gap-1.5 rounded-full border border-border bg-card/95 py-0.5 pr-1.5 pl-1 text-[11px] font-medium text-foreground shadow-sm backdrop-blur-md"
-              >
-                {item.attachment.kind === 'image' && item.previewUrl ? (
-                  <img
-                    src={item.previewUrl}
-                    alt={item.attachment.name}
-                    className="h-5 w-5 shrink-0 rounded-full border border-border/60 object-cover"
-                  />
-                ) : (
-                  <span className="grid h-5 w-5 shrink-0 place-items-center rounded-full bg-muted text-muted-foreground">
-                    <FileText size={11} />
-                  </span>
-                )}
-                <span className="min-w-0 truncate">{item.attachment.name}</span>
-                <button
-                  type="button"
-                  onClick={() => setAttachments((prev) => prev.filter((a) => a.id !== item.id))}
-                  aria-label={`移除 ${item.attachment.name}`}
-                  className="grid h-4 w-4 shrink-0 place-items-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+            {attachments.map((item) => {
+              const format = item.attachment.kind === 'staged_file' ? item.attachment.format : null;
+              const chipTitle =
+                item.attachment.kind === 'staged_file' ? item.attachment.summary : item.attachment.name;
+              return (
+                <div
+                  key={item.id}
+                  title={chipTitle}
+                  className="inline-flex max-w-[190px] items-center gap-1.5 rounded-full border border-border bg-card/95 py-0.5 pr-1.5 pl-1 text-[11px] font-medium text-foreground shadow-sm backdrop-blur-md"
                 >
-                  <X size={10} />
-                </button>
-              </div>
-            ))}
+                  {item.attachment.kind === 'image' && item.previewUrl ? (
+                    <img
+                      src={item.previewUrl}
+                      alt={item.attachment.name}
+                      className="h-5 w-5 shrink-0 rounded-full border border-border/60 object-cover"
+                    />
+                  ) : (
+                    <span className="grid h-5 w-5 shrink-0 place-items-center rounded-full bg-muted text-muted-foreground">
+                      {format === 'zip' ? (
+                        <FileArchive size={11} />
+                      ) : format === 'xlsx' ? (
+                        <FileSpreadsheet size={11} />
+                      ) : (
+                        <FileText size={11} />
+                      )}
+                    </span>
+                  )}
+                  <span className="min-w-0 truncate">{item.attachment.name}</span>
+                  <button
+                    type="button"
+                    onClick={() => setAttachments((prev) => prev.filter((a) => a.id !== item.id))}
+                    aria-label={`移除 ${item.attachment.name}`}
+                    className="grid h-4 w-4 shrink-0 place-items-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                  >
+                    <X size={10} />
+                  </button>
+                </div>
+              );
+            })}
             {imageBlockedByModel && (
               <div className="inline-flex max-w-[min(560px,calc(100%-1rem))] items-center gap-1.5 rounded-full border border-amber-500/35 bg-card/95 px-3 py-1 text-[11px] font-medium text-amber-700 shadow-sm backdrop-blur-md dark:text-amber-300">
                 <AlertTriangle size={12} className="shrink-0" />

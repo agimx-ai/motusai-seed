@@ -4,6 +4,8 @@ import {
   ChevronDown,
   ChevronRight,
   FileCode2,
+  FileText,
+  FolderSearch,
   GitBranch,
   History,
   Loader2,
@@ -40,6 +42,10 @@ function getToolPresentation(toolName: string): ToolPresentation {
       return { labelKey: 'workbench.tools.gitDiff', icon: <GitBranch size={12} /> };
     case 'workbench_git_revert':
       return { labelKey: 'workbench.tools.gitRevert', icon: <History size={12} /> };
+    case 'workbench_list_attachment':
+      return { labelKey: 'workbench.tools.listAttachment', icon: <FolderSearch size={12} /> };
+    case 'workbench_read_attachment':
+      return { labelKey: 'workbench.tools.readAttachment', icon: <FileText size={12} /> };
     default:
       return { labelKey: '', icon: <Wrench size={12} /> };
   }
@@ -94,6 +100,15 @@ function summarizeToolOutcome(
     const meta = out?.meta && typeof out.meta === 'object' ? (out.meta as Record<string, unknown>) : null;
     const name = typeof meta?.name === 'string' ? meta.name : '';
     return { summary: name, failed: false };
+  }
+
+  if (toolName === 'workbench_list_attachment' || toolName === 'workbench_read_attachment') {
+    const target =
+      (typeof inp?.path === 'string' && inp.path) ||
+      (typeof inp?.sheet === 'string' && inp.sheet) ||
+      (typeof out?.name === 'string' && out.name) ||
+      '';
+    return { summary: target, failed: false };
   }
 
   return { summary: '', failed: false };

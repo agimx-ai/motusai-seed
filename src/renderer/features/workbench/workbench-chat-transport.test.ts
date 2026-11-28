@@ -14,6 +14,7 @@ import {
   type WorkbenchChatTransportApi,
   type WorkbenchUIMessage,
 } from './workbench-chat-transport';
+import { parsePromptAttachmentsDisplay } from './workbench-attachments';
 
 async function readAllChunks(stream: ReadableStream<UIMessageChunk>): Promise<UIMessageChunk[]> {
   const reader = stream.getReader();
@@ -555,5 +556,19 @@ describe('ElectronWorkbenchChatTransport', () => {
       { type: 'file', mediaType: 'image/png', url: 'data:image/png;base64,aGVsbG8=' },
       { type: 'text', text: '请按参考图重构页面' },
     ]);
+  });
+
+  it('strips staged workspace attachment manifest from user display prompt and extracts filenames', () => {
+    const parsed = parsePromptAttachmentsDisplay(
+      [
+        '帮我做一个订单看板',
+        '',
+        '[Attached workspace files — call workbench_list_attachment / workbench_read_attachment on demand]',
+        '- attachment_id="att_12345678" name="orders.xlsx" format="xlsx" size=2048: Excel workbook with 1 sheet(s)',
+        '- attachment_id="att_98765432" name="project.zip" format="zip" size=4096: ZIP archive with 5 readable files',
+      ].join('\n'),
+    );
+    expect(parsed.text).toBe('帮我做一个订单看板');
+    expect(parsed.attachedFileNames).toEqual(['orders.xlsx', 'project.zip']);
   });
 });

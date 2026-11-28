@@ -66,6 +66,7 @@ import { isBuiltinCapabilityPlugin } from '../shared/builtin-capabilities';
 import { ConnectorManager } from './connector-manager';
 import { AgentRuntimeManager } from './agent-runtime-manager';
 import { WorkbenchRuntimeManager } from './workbench-runtime-manager';
+import { WorkbenchAttachmentStore } from './workbench-attachments';
 import type { WorkbenchPublishedBundle, WorkbenchRuntimeOperation } from '../shared/workbench';
 import { filterRetiredCatalogPlugins, filterRetiredRuntimePlugins } from './builtin-retired-plugins';
 import { BuiltinCapabilityRegistry } from './builtin-capabilities';
@@ -210,6 +211,7 @@ export class SeedRuntime {
   private readonly sidecarProcessService: SidecarProcessService;
   private readonly sandboxHost: SeedPluginSandboxSupervisor;
   private readonly workbenchRuntime: WorkbenchRuntimeManager;
+  private readonly workbenchAttachments: WorkbenchAttachmentStore;
   private readonly nativeHost: NativePluginManager;
   private readonly pluginViewHosts = new Map<string, SeedPluginViewHost>();
   private readonly pluginViewPreparations = new Map<BrowserWindow, Map<string, AbortController>>();
@@ -942,6 +944,7 @@ export class SeedRuntime {
           message: chunk,
         }),
     );
+    this.workbenchAttachments = new WorkbenchAttachmentStore(join(app.getPath('userData'), 'workbench-attachments'));
     this.workbenchRuntime = new WorkbenchRuntimeManager(
       app.getPath('userData'),
       () => resolveSeedLocale(this.store.languagePreference()),
@@ -3600,6 +3603,30 @@ export class SeedRuntime {
   private async invokeBuiltinAgentHostService(service: string, argumentsValue: Record<string, unknown>): Promise<unknown> {
     if (service === 'seed.workbench.invoke') {
       const operation = z.object({ type: z.string().min(1).max(64) }).passthrough().parse(argumentsValue.operation);
+      if (operation.type === 'attachment.list') {
+        const listInput = z
+          .object({
+            type: z.literal('attachment.list'),
+            attachmentId: z.string().regex(/^[a-zA-Z0-9_-]{8,80}$/),
+            path: z.string().max(1024).optional(),
+            limit: z.number().int().min(1).max(200).optional(),
+          })
+          .parse(operation);
+        return await this.workbenchAttachments.list(listInput);
+      }
+      if (operation.type === 'attachment.read') {
+        const readInput = z
+          .object({
+            type: z.literal('attachment.read'),
+            attachmentId: z.string().regex(/^[a-zA-Z0-9_-]{8,80}$/),
+            path: z.string().max(1024).optional(),
+            sheet: z.string().max(256).optional(),
+            offset: z.number().int().min(0).max(1_000_000).optional(),
+            limit: z.number().int().min(1).max(400).optional(),
+          })
+          .parse(operation);
+        return await this.workbenchAttachments.read(readInput);
+      }
       return await this.workbenchRuntime.call(operation as WorkbenchRuntimeOperation);
     }
     if (service === 'seed.agent.tools.list') {
@@ -3876,6 +3903,12 @@ export class SeedRuntime {
 
   private workbenchBuildContextId(appId?: string): string {
     return appId?.trim() ? `workbench:${appId.trim()}` : 'workbench:global';
+  }
+
+  async workbenchStageAttachment(
+    input: import('../shared/contracts').WorkbenchStageAttachmentInput,
+  ): Promise<import('../shared/contracts').WorkbenchStagedAttachment> {
+    return await this.workbenchAttachments.stage(input);
   }
 
   async workbenchBuildSession(input: { appId?: string; reset?: boolean }) {

@@ -684,7 +684,9 @@
       "publish": "Publish & hot-reload",
       "gitLog": "Read Git history",
       "gitDiff": "Diff against commit",
-      "gitRevert": "Lossless code rollback"
+      "gitRevert": "Lossless code rollback",
+      "listAttachment": "Inspect attachment index",
+      "readAttachment": "Read attachment slice"
     },
     "deleteApp": "Delete app",
     "deleteConfirm": "Delete micro-app “{{name}}”? Its local source and SQLite data will be removed.",

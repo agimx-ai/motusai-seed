@@ -92,6 +92,8 @@ export type BuiltinAgentSessionMessage = {
   tool_calls?: Array<{ id: string; name: string; input?: unknown }>;
 };
 
+export type WorkbenchStagedAttachmentFormat = 'zip' | 'xlsx' | 'docx' | 'pdf' | 'text' | 'binary';
+
 export type WorkbenchBuildAttachment =
   | {
       kind: 'image';
@@ -106,6 +108,15 @@ export type WorkbenchBuildAttachment =
       mimeType: string;
       content: string;
       size: number;
+    }
+  | {
+      kind: 'staged_file';
+      attachmentId: string;
+      name: string;
+      mimeType: string;
+      size: number;
+      format: WorkbenchStagedAttachmentFormat;
+      summary: string;
     };
 
 export type BuiltinAgentRunStatus = 'running' | 'completed' | 'failed' | 'cancelled';

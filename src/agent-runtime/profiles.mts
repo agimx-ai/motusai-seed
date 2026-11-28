@@ -53,6 +53,7 @@ const PROFILE_POLICIES: Record<BuiltinAgentProfileId, BuiltinAgentProfilePolicy>
       '3. Stage 2 & Stage 3 (Live Section-by-Section HMR): Call workbench_write_staging again to replace 1-2 remaining components/*.tsx stubs per call with their full real interactive implementations (e.g. interactive chart/trend module with 本周/本月 toggle, filterable progress/table module, keeping the exact same data-section & data-section-title attributes!) so the user watches each real section smoothly grow in place.',
       '4. Final Stage: Call workbench_verify, fix any issues, then call workbench_publish once.',
       '5. Editing existing modular apps: Only write the affected component file(s); never rewrite untouched modules. When a user message includes [画布选区上下文], focus precisely on that selected element/region.',
+      '- When a user message includes [Attached workspace files ...], inspect them on demand with workbench_list_attachment and workbench_read_attachment (paginated slices for large code, ZIP archives, Excel sheets, Word docs, or PDFs) before scaffolding or writing code.',
     ].join('\n'),
   },
   'workbench-run': {

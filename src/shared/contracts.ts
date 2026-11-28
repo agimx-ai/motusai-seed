@@ -16,6 +16,20 @@ import type {
 
 export type { WorkbenchBuildAttachment };
 
+export type WorkbenchStageAttachmentInput =
+  | {
+      filePath: string;
+      name?: string;
+      mimeType?: string;
+    }
+  | {
+      name: string;
+      mimeType?: string;
+      dataBase64: string;
+    };
+
+export type WorkbenchStagedAttachment = Extract<WorkbenchBuildAttachment, { kind: 'staged_file' }>;
+
 export type AuthStatus = 'signed_out' | 'authorizing' | 'signed_in' | 'error';
 export type SeedAppNavigationTarget = SeedNavigationTarget | { destination: 'experience-tips'; tipId: string };
 export type MascotState = 'idle' | 'running' | 'working' | 'waiting' | 'review' | 'failed';
@@ -469,6 +483,7 @@ export type SeedApi = {
     messages: import('./agent-runtime').BuiltinAgentSessionMessage[];
     run?: import('./agent-runtime').BuiltinAgentRunState;
   }>;
+  workbenchStageAttachment(input: WorkbenchStageAttachmentInput): Promise<WorkbenchStagedAttachment>;
   workbenchBuildSubmit(input: {
     appId?: string;
     text: string;
@@ -574,6 +589,7 @@ export const ipcChannels = {
   agentRemoveSkill: 'seed:agent:remove-skill',
   workbenchCall: 'seed:workbench:call',
   workbenchPickSeedAppFile: 'seed:workbench:pick-seedapp-file',
+  workbenchStageAttachment: 'seed:workbench:stage-attachment',
   workbenchBuildSession: 'seed:workbench:build-session',
   workbenchBuildSubmit: 'seed:workbench:build-submit',
   workbenchBuildPoll: 'seed:workbench:build-poll',

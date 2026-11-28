@@ -684,7 +684,9 @@
       "publish": "原子发布并热重载",
       "gitLog": "读取 Git 历史",
       "gitDiff": "查看版本差异",
-      "gitRevert": "无损回滚代码"
+      "gitRevert": "无损回滚代码",
+      "listAttachment": "查看附件目录",
+      "readAttachment": "读取附件内容"
     },
     "deleteApp": "删除应用",
     "deleteConfirm": "确定删除微应用「{{name}}」？本地源码与 SQLite 数据将被移除。",

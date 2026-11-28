@@ -1,4 +1,14 @@
-import { AlertTriangle, ArrowUp, FileText, Image as ImageIcon, Loader2, Plus, X } from 'lucide-react';
+import {
+  AlertTriangle,
+  ArrowUp,
+  FileArchive,
+  FileSpreadsheet,
+  FileText,
+  Image as ImageIcon,
+  Loader2,
+  Plus,
+  X,
+} from 'lucide-react';
 import { motion } from 'motion/react';
 import {
   useEffect,
@@ -203,33 +213,45 @@ export function WorkbenchNewHero({ busy, onSubmitPrompt }: WorkbenchNewHeroProps
 
         {attachments.length > 0 && (
           <div className="flex flex-wrap items-center gap-2 px-4 pt-3.5 pb-0.5">
-            {attachments.map((item) => (
-              <div
-                key={item.id}
-                className="group relative inline-flex max-w-[200px] items-center gap-2 rounded-xl border border-border bg-muted/45 py-1 pr-2 pl-1.5 text-xs text-foreground"
-              >
-                {item.attachment.kind === 'image' && item.previewUrl ? (
-                  <img
-                    src={item.previewUrl}
-                    alt={item.attachment.name}
-                    className="h-7 w-7 shrink-0 rounded-lg border border-border/60 object-cover"
-                  />
-                ) : (
-                  <span className="grid h-7 w-7 shrink-0 place-items-center rounded-lg bg-background text-muted-foreground">
-                    <FileText size={14} />
-                  </span>
-                )}
-                <span className="min-w-0 truncate text-[11.5px] font-medium">{item.attachment.name}</span>
-                <button
-                  type="button"
-                  onClick={() => setAttachments((prev) => prev.filter((a) => a.id !== item.id))}
-                  aria-label={`移除 ${item.attachment.name}`}
-                  className="grid h-4 w-4 shrink-0 place-items-center rounded-full text-muted-foreground transition-colors hover:bg-background hover:text-foreground"
+            {attachments.map((item) => {
+              const format = item.attachment.kind === 'staged_file' ? item.attachment.format : null;
+              const chipTitle =
+                item.attachment.kind === 'staged_file' ? item.attachment.summary : item.attachment.name;
+              return (
+                <div
+                  key={item.id}
+                  title={chipTitle}
+                  className="group relative inline-flex max-w-[200px] items-center gap-2 rounded-xl border border-border bg-muted/45 py-1 pr-2 pl-1.5 text-xs text-foreground"
                 >
-                  <X size={11} />
-                </button>
-              </div>
-            ))}
+                  {item.attachment.kind === 'image' && item.previewUrl ? (
+                    <img
+                      src={item.previewUrl}
+                      alt={item.attachment.name}
+                      className="h-7 w-7 shrink-0 rounded-lg border border-border/60 object-cover"
+                    />
+                  ) : (
+                    <span className="grid h-7 w-7 shrink-0 place-items-center rounded-lg bg-background text-muted-foreground">
+                      {format === 'zip' ? (
+                        <FileArchive size={14} />
+                      ) : format === 'xlsx' ? (
+                        <FileSpreadsheet size={14} />
+                      ) : (
+                        <FileText size={14} />
+                      )}
+                    </span>
+                  )}
+                  <span className="min-w-0 truncate text-[11.5px] font-medium">{item.attachment.name}</span>
+                  <button
+                    type="button"
+                    onClick={() => setAttachments((prev) => prev.filter((a) => a.id !== item.id))}
+                    aria-label={`移除 ${item.attachment.name}`}
+                    className="grid h-4 w-4 shrink-0 place-items-center rounded-full text-muted-foreground transition-colors hover:bg-background hover:text-foreground"
+                  >
+                    <X size={11} />
+                  </button>
+                </div>
+              );
+            })}
           </div>
         )}
 

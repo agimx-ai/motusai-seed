@@ -549,6 +549,7 @@ export class BuiltinAgentSessionEngine {
     const rawAttachments = Array.isArray(input.attachments) ? input.attachments : [];
     const promptImages: ImageContent[] = [];
     const textAttachmentBlocks: string[] = [];
+    const stagedAttachmentLines: string[] = [];
     const imageNames: string[] = [];
     for (const rawItem of rawAttachments) {
       if (!rawItem || typeof rawItem !== 'object') continue;
@@ -565,6 +566,14 @@ export class BuiltinAgentSessionEngine {
       } else if (item.kind === 'text' && typeof item.content === 'string' && item.content) {
         textAttachmentBlocks.push(
           `<attached_file name="${typeof item.name === 'string' && item.name ? item.name : 'file'}">\n${item.content}\n</attached_file>`,
+        );
+      } else if (item.kind === 'staged_file' && typeof item.attachmentId === 'string' && item.attachmentId) {
+        const safeName = (typeof item.name === 'string' && item.name ? item.name : 'file').replace(/"/g, "'");
+        const safeFormat = typeof item.format === 'string' ? item.format : 'binary';
+        const safeSize = typeof item.size === 'number' ? item.size : 0;
+        const safeSummary = typeof item.summary === 'string' ? item.summary : '';
+        stagedAttachmentLines.push(
+          `- attachment_id="${item.attachmentId}" name="${safeName}" format="${safeFormat}" size=${safeSize}: ${safeSummary}`,
         );
       }
     }
@@ -588,7 +597,7 @@ export class BuiltinAgentSessionEngine {
     let customTools: ToolDefinition[] = [];
     let workbenchContextBlock = '';
     if (input.profile === 'workbench-build' && this.invokeWorkbench) {
-      customTools = buildWorkbenchBuildTools(this.invokeWorkbench);
+      customTools = buildWorkbenchBuildTools(this.invokeWorkbench, { supportsImageInput });
       try {
         const inspection = (await this.invokeWorkbench({
           type: 'app.inspect',
@@ -651,6 +660,11 @@ export class BuiltinAgentSessionEngine {
     }
     if (textAttachmentBlocks.length) {
       attachmentSections.push(`[Attached reference files]\n${textAttachmentBlocks.join('\n\n')}`);
+    }
+    if (stagedAttachmentLines.length) {
+      attachmentSections.push(
+        `[Attached workspace files — call workbench_list_attachment / workbench_read_attachment on demand]\n${stagedAttachmentLines.join('\n')}`,
+      );
     }
     const effectiveText = attachmentSections.length
       ? `${input.text}\n\n${attachmentSections.join('\n\n')}`
