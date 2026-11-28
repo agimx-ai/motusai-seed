@@ -82,7 +82,7 @@ export function ConfirmDialog({
           </div>
         </div>
         {children && (
-          <div className="mt-4 rounded-lg border bg-muted/40 px-3.5 py-3 text-xs leading-5">{children}</div>
+          <div className="mt-4 rounded-lg border border-border bg-muted/40 px-3.5 py-3 text-xs leading-5">{children}</div>
         )}
         <div className="mt-5 flex justify-end gap-2">
           {busy && onBusyAction ? (

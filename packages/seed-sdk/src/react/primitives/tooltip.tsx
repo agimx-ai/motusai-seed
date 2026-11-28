@@ -20,7 +20,7 @@ export function TooltipContent({
         data-plugin-view-portal={scope}
         sideOffset={sideOffset}
         className={cn(
-          'z-50 max-w-xs rounded-lg border bg-popover px-3 py-2 text-xs text-popover-foreground shadow-md',
+          'z-50 max-w-xs rounded-lg border border-border bg-popover px-3 py-2 text-xs text-popover-foreground shadow-md',
           className,
         )}
         {...props}

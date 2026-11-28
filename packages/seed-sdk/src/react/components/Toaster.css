@@ -118,7 +118,6 @@
 }
 
 .seed-toast[data-styled='true'] button:is(.seed-toast-action, .seed-toast-cancel, .seed-toast-close):focus-visible {
-  outline: 2px solid currentColor;
-  outline-offset: 2px;
+  outline: none;
   box-shadow: none;
 }

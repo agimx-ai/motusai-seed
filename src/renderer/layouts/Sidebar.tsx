@@ -196,7 +196,7 @@ export function Sidebar({
                         {t('nav.lowCreditsTitle', { count: personalBalance.toLocaleString() })}
                       </span>
                       <button
-                        className="-mr-1 -mt-1 grid h-6 w-6 shrink-0 place-items-center rounded-lg text-muted-foreground transition hover:bg-[var(--sidebar-item-active)] hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                        className="-mr-1 -mt-1 grid h-6 w-6 shrink-0 place-items-center rounded-lg text-muted-foreground transition hover:bg-[var(--sidebar-item-active)] hover:text-foreground focus-visible:outline-none"
                         type="button"
                         aria-label={t('nav.dismissLowCredits')}
                         onClick={() => setDismissedLowCredits({ userId, balance: personalBalance })}
@@ -222,7 +222,7 @@ export function Sidebar({
                     </div>
                     <div className="mt-2">
                       <button
-                        className="w-full rounded-full bg-primary px-3 py-1 text-[11px] font-medium text-primary-foreground transition-colors hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                        className="w-full rounded-full bg-primary px-3 py-1 text-[11px] font-medium text-primary-foreground transition-colors hover:bg-primary/90 focus-visible:outline-none"
                         type="button"
                         onClick={onOpenPersonalWallet}
                       >
@@ -352,7 +352,7 @@ function UpdateControl({
     return (
       <Tooltip content={title}>
         <button
-          className="h-[22px] rounded-full bg-[#3095ec] px-2.5 text-[10px] font-medium text-white shadow-[0_1px_2px_rgba(25,118,210,.18)] transition hover:bg-[#2588df] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3095ec]/40"
+          className="h-[22px] rounded-full bg-[#3095ec] px-2.5 text-[10px] font-medium text-white shadow-[0_1px_2px_rgba(25,118,210,.18)] transition hover:bg-[#2588df] focus-visible:outline-none"
           type="button"
           onClick={onDownload}
           aria-label={title}
@@ -382,7 +382,7 @@ function UpdateControl({
     return (
       <Tooltip content={title}>
         <button
-          className="h-[22px] rounded-full bg-[#3095ec] px-2.5 text-[10px] font-medium text-white shadow-[0_1px_2px_rgba(25,118,210,.18)] transition hover:bg-[#2588df] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3095ec]/40"
+          className="h-[22px] rounded-full bg-[#3095ec] px-2.5 text-[10px] font-medium text-white shadow-[0_1px_2px_rgba(25,118,210,.18)] transition hover:bg-[#2588df] focus-visible:outline-none"
           type="button"
           onClick={onInstall}
           aria-label={title}

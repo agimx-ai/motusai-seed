@@ -139,10 +139,6 @@
     align-items: center;
   }
 
-  .seed-text-input:focus-within {
-    border-color: var(--color-focus-ring);
-  }
-
   .seed-text-input::placeholder,
   .seed-text-input > input::placeholder {
     color: var(--muted-foreground);
@@ -380,8 +376,7 @@
   .seed-discrete-slider-range.is-keyboard-focus:focus-visible
     ~ .seed-discrete-slider-motion
     .seed-discrete-slider-thumb {
-    outline: 2px solid var(--ring);
-    outline-offset: 2px;
+    outline: none;
   }
 
   .seed-discrete-slider-thumb {

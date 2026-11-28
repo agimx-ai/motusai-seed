@@ -874,7 +874,7 @@ export function WorkbenchCloudModal({
                             <span
                               tabIndex={0}
                               aria-label="Seed 协作权限说明"
-                              className="grid h-4 w-4 shrink-0 cursor-help place-items-center rounded-full text-muted-foreground transition-colors hover:text-foreground focus-visible:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                              className="grid h-4 w-4 shrink-0 cursor-help place-items-center rounded-full text-muted-foreground transition-colors hover:text-foreground focus-visible:text-foreground focus-visible:outline-none"
                             >
                               <CircleHelp size={12} strokeWidth={1.8} aria-hidden="true" />
                             </span>
@@ -1040,7 +1040,7 @@ export function WorkbenchCloudModal({
                               <span
                                 tabIndex={0}
                                 aria-label="网页权限说明"
-                                className="grid h-4 w-4 shrink-0 cursor-help place-items-center rounded-full text-muted-foreground transition-colors hover:text-foreground focus-visible:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                                className="grid h-4 w-4 shrink-0 cursor-help place-items-center rounded-full text-muted-foreground transition-colors hover:text-foreground focus-visible:text-foreground focus-visible:outline-none"
                               >
                                 <CircleHelp size={12} strokeWidth={1.8} aria-hidden="true" />
                               </span>

@@ -4,7 +4,7 @@ import { Play, RotateCcw } from 'lucide-react';
 import { useReducedMotion } from '../hooks/use-reduced-motion';
 
 export const announcementMediaControlClass =
-  'inline-grid size-10 shrink-0 place-items-center rounded-full border-0 bg-card/65 p-0 text-muted-foreground transition-colors hover:bg-card hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-4 disabled:opacity-50';
+  'inline-grid size-10 shrink-0 place-items-center rounded-full border-0 bg-card/65 p-0 text-muted-foreground transition-colors hover:bg-card hover:text-foreground focus-visible:outline-none disabled:opacity-50';
 
 /** Original audio, click-to-play, and one playback that holds its final frame. */
 export function AnnouncementVideo({
@@ -85,7 +85,7 @@ export function AnnouncementVideo({
       <button
         type="button"
         aria-label={label}
-        className="absolute inset-0 z-0 grid cursor-pointer place-items-center rounded-[inherit] border-0 bg-transparent p-0 focus-visible:outline-2 focus-visible:outline-offset-[-4px] focus-visible:outline-foreground/35"
+        className="absolute inset-0 z-0 grid cursor-pointer place-items-center rounded-[inherit] border-0 bg-transparent p-0 focus-visible:outline-none"
         onClick={() => {
           if (failed) {
             setFailed(false);

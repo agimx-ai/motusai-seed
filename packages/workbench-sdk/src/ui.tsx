@@ -392,13 +392,13 @@ export function Drawer({
         )}
       >
         {(title || description) && (
-          <DialogHeader className="border-b px-5 py-4 pr-11">
+          <DialogHeader className="border-b border-border px-5 py-4 pr-11">
             {title && <DialogTitle>{title}</DialogTitle>}
             {description && <DialogDescription>{description}</DialogDescription>}
           </DialogHeader>
         )}
         <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4">{children}</div>
-        {footer && <DialogFooter className="border-t px-5 py-3">{footer}</DialogFooter>}
+        {footer && <DialogFooter className="border-t border-border px-5 py-3">{footer}</DialogFooter>}
       </DialogContent>
     </DialogRoot>
   );
@@ -416,7 +416,7 @@ export function Select(props: ComponentProps<typeof PrimitiveSelect> | NativeSel
       <select
         {...rest}
         className={cn(
-          'flex h-9 items-center rounded-md border border-input bg-transparent px-3 py-1 text-sm text-foreground shadow-xs transition-[color,box-shadow] outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-input/30',
+          'flex h-9 items-center rounded-md border border-input bg-transparent px-3 py-1 text-sm text-foreground shadow-xs transition-[color,box-shadow] outline-none disabled:cursor-not-allowed disabled:opacity-50 dark:bg-input/30',
           className,
         )}
       >
@@ -658,7 +658,7 @@ export function KeyValueList({
   return (
     <dl className={cn('m-0 grid grid-cols-1 gap-2 sm:grid-cols-2', className)}>
       {items.map((item, idx) => (
-        <div key={idx} className="rounded-lg border bg-muted/20 px-3 py-2">
+        <div key={idx} className="rounded-lg border border-border bg-muted/20 px-3 py-2">
           <dt className="text-[11px] text-muted-foreground">{item.label}</dt>
           <dd className="m-0 mt-0.5 text-xs font-medium text-foreground">{item.value}</dd>
         </div>

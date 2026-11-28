@@ -57,8 +57,7 @@
     text-shadow: none;
   }
   .seed-tour .seed-action-button:focus-visible {
-    outline: 2px solid var(--color-focus-ring);
-    outline-offset: 2px;
+    outline: none;
   }
   .seed-tour .driver-popover-arrow {
     border-color: var(--card);

@@ -53,7 +53,7 @@
     --seed-plugin-icon-border: rgba(0, 0, 0, 0.14);
     --overlay-border: rgba(30, 50, 58, 0.1);
     --overlay-shadow: 0 8px 22px rgba(28, 44, 52, 0.09), 0 1px 4px rgba(28, 44, 52, 0.04);
-    --color-focus-ring: rgba(36, 36, 36, 0.3);
+    --color-focus-ring: transparent;
     --color-scrollbar-idle: #eeeeee;
     --color-scrollbar: #d4d4d4;
     --color-scrollbar-hover: #b8b8b8;
@@ -103,7 +103,7 @@
     --destructive-foreground: oklch(0.985 0 0);
     --border: oklch(0.922 0 0);
     --input: oklch(0.922 0 0);
-    --ring: oklch(0.708 0 0);
+    --ring: transparent;
     --sidebar: oklch(0.985 0 0);
     --sidebar-foreground: oklch(0.145 0 0);
 
@@ -151,7 +151,7 @@
     --seed-plugin-icon-border: rgba(255, 255, 255, 0.22);
     --overlay-border: rgba(255, 255, 255, 0.1);
     --overlay-shadow: 0 10px 26px rgba(0, 0, 0, 0.22), 0 1px 5px rgba(0, 0, 0, 0.12);
-    --color-focus-ring: rgba(255, 255, 255, 0.32);
+    --color-focus-ring: transparent;
     --color-scrollbar-idle: #252525;
     --color-scrollbar: #3a3a3a;
     --color-scrollbar-hover: #515151;
@@ -201,7 +201,7 @@
     --destructive-foreground: oklch(0.985 0 0);
     --border: oklch(1 0 0 / 11%);
     --input: oklch(1 0 0 / 15%);
-    --ring: oklch(0.556 0 0);
+    --ring: transparent;
     --sidebar: oklch(0.175 0 0);
     --sidebar-foreground: oklch(0.985 0 0);
   }
@@ -218,6 +218,7 @@
   *::before,
   *::after {
     box-sizing: border-box;
+    border-color: var(--border);
   }
 
   html {
@@ -280,8 +281,7 @@
   input:focus-visible,
   select:focus-visible,
   textarea:focus-visible {
-    outline: 2px solid var(--color-focus-ring);
-    outline-offset: 2px;
+    outline: none;
   }
 
   ::selection {

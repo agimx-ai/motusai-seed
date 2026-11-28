@@ -59,7 +59,7 @@ export function FilterChipGroup<T extends string = string>({
             aria-pressed={active}
             onClick={() => handleToggle(opt.value)}
             className={cn(
-              'cursor-pointer rounded-md border transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/40',
+              'cursor-pointer rounded-md border transition-colors outline-none',
               size === 'xs' ? 'px-2 py-0.5 text-[11px]' : 'px-2.5 py-1 text-xs',
               opt.mono && 'font-mono',
               active

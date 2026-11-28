@@ -44,7 +44,7 @@ describe('ModelSelectControl', () => {
     expect(formHtml).toContain('px-[var(--text-input-padding-x)]');
     expect(formHtml).toContain('text-[var(--text-input-font-size)]');
     expect(formHtml).toContain('rounded-[var(--radius-control)]');
-    expect(formHtml).toContain('focus-visible:border-foreground/35');
+    expect(formHtml).toContain('outline-none');
     expect(defaultHtml).toContain('Test model');
     expect(defaultHtml).toContain('· High');
   });

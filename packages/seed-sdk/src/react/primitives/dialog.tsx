@@ -59,7 +59,7 @@ export function DialogContent({
         data-slot="dialog-content"
         data-plugin-view-portal={scope}
         className={cn(
-          'fixed top-1/2 left-1/2 z-50 flex max-h-[88vh] w-[calc(100%-2rem)] max-w-lg -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-xl border bg-background text-foreground shadow-2xl outline-none',
+          'fixed top-1/2 left-1/2 z-50 flex max-h-[88vh] w-[calc(100%-2rem)] max-w-lg -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-xl border border-border bg-background text-foreground shadow-2xl outline-none',
           className,
         )}
         {...rest}
@@ -111,14 +111,14 @@ export function Dialog({
     <RadixDialog.Root open={open} onOpenChange={handleOpenChange}>
       <DialogContent className={widthClass} hideClose={hideClose}>
         {title !== undefined && (
-          <div className="border-b px-5 py-4 pr-12">
+          <div className="border-b border-border px-5 py-4 pr-12">
             <DialogTitle>{title}</DialogTitle>
             {description && <DialogDescription className="mt-1">{description}</DialogDescription>}
           </div>
         )}
         <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">{children}</div>
         {footer && (
-          <div className="flex items-center justify-end gap-2 border-t bg-muted/20 px-5 py-3">{footer}</div>
+          <div className="flex items-center justify-end gap-2 border-t border-border bg-muted/20 px-5 py-3">{footer}</div>
         )}
       </DialogContent>
     </RadixDialog.Root>

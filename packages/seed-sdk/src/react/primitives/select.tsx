@@ -19,7 +19,7 @@ export function SelectTrigger({
       data-slot="select-trigger"
       className={cn(
         'flex w-full cursor-pointer items-center justify-between gap-2 rounded-md border border-input bg-background px-3 text-left shadow-xs transition-colors outline-none',
-        'focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/30 disabled:cursor-not-allowed disabled:opacity-50',
+        'disabled:cursor-not-allowed disabled:opacity-50',
         'data-[placeholder]:text-muted-foreground dark:bg-input/25',
         size === 'sm' ? 'h-8 text-xs' : 'h-9 text-sm',
         className,
@@ -49,7 +49,7 @@ export function SelectContent({
         position={position}
         sideOffset={4}
         className={cn(
-          'z-50 max-h-72 min-w-[8rem] overflow-hidden rounded-lg border bg-popover text-popover-foreground shadow-lg',
+          'z-50 max-h-72 min-w-[8rem] overflow-hidden rounded-lg border border-border bg-popover text-popover-foreground shadow-lg',
           position === 'popper' && 'w-[var(--radix-select-trigger-width)]',
           className,
         )}

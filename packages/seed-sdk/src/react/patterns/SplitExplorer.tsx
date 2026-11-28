@@ -13,7 +13,7 @@ export function SplitExplorer({
   return (
     <div
       className={cn(
-        'grid overflow-hidden rounded-xl border bg-card shadow-xs lg:h-[calc(100vh-6.75rem)] lg:min-h-[560px]',
+        'grid overflow-hidden rounded-xl border border-border bg-card shadow-xs lg:h-[calc(100vh-6.75rem)] lg:min-h-[560px]',
         sidebarWidth === '340px' ? 'lg:grid-cols-[340px_1fr]' : 'lg:grid-cols-[296px_1fr]',
         className,
       )}
@@ -33,8 +33,8 @@ export function SplitExplorerSidebar({
   className?: string;
 }) {
   return (
-    <aside className={cn('flex min-h-0 flex-col border-b bg-muted/15 lg:border-r lg:border-b-0', className)}>
-      {header && <div className="space-y-2 border-b bg-card/80 p-3">{header}</div>}
+    <aside className={cn('flex min-h-0 flex-col border-b border-border bg-muted/15 lg:border-r lg:border-b-0', className)}>
+      {header && <div className="space-y-2 border-b border-border bg-card/80 p-3">{header}</div>}
       <div className="max-h-72 flex-1 divide-y divide-border/50 overflow-y-auto lg:max-h-none">{children}</div>
     </aside>
   );
@@ -82,7 +82,7 @@ export function SplitExplorerMain({
   return (
     <section className={cn('flex min-h-0 min-w-0 flex-col bg-background', className)}>
       {toolbar && (
-        <div className="flex flex-wrap items-center justify-between gap-2.5 border-b bg-card/40 px-4 py-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-border bg-card/40 px-4 py-2.5">
           {toolbar}
         </div>
       )}

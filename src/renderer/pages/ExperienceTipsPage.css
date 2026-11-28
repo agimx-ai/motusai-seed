@@ -63,8 +63,7 @@ button.experience-row:hover {
 }
 
 button.experience-row:focus-visible {
-  outline: 2px solid var(--color-border-focus, var(--foreground));
-  outline-offset: -2px;
+  outline: none;
 }
 
 .experience-rank {
@@ -233,8 +232,7 @@ button.experience-row:focus-visible {
 }
 
 .experience-article-action:focus-visible {
-  outline: 2px solid var(--color-border-focus, var(--foreground));
-  outline-offset: 2px;
+  outline: none;
 }
 
 .experience-like-icon {

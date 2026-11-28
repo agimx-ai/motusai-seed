@@ -243,7 +243,7 @@ function ActivityRow({
                 ? '收起活动'
                 : '展开活动'
           }
-          className="grid h-9 w-7 place-items-center rounded-md text-muted-foreground outline-none focus-visible:ring-1 focus-visible:ring-[var(--color-focus-ring)]"
+          className="grid h-9 w-7 place-items-center rounded-md text-muted-foreground outline-none"
           onClick={onToggle}
           type="button"
         >
@@ -258,7 +258,7 @@ function ActivityRow({
         </button>
         <button
           aria-expanded={expanded}
-          className="grid min-h-9 min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 rounded-[9px] pr-2 text-left text-foreground outline-none transition-colors hover:text-accent-strong focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-[var(--color-focus-ring)]"
+          className="grid min-h-9 min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 rounded-[9px] pr-2 text-left text-foreground outline-none transition-colors hover:text-accent-strong"
           onClick={onToggle}
           type="button"
         >

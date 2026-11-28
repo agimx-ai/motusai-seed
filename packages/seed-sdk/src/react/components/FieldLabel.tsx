@@ -20,7 +20,7 @@ export function FieldLabel({
         <Tooltip content={description}>
           {helpUrl ? (
             <a
-              className="grid h-4 w-4 shrink-0 place-items-center rounded-full text-muted-foreground transition-colors hover:text-foreground focus-visible:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+              className="grid h-4 w-4 shrink-0 place-items-center rounded-full text-muted-foreground transition-colors hover:text-foreground focus-visible:text-foreground focus-visible:outline-none"
               href={helpUrl}
               target="_blank"
               rel="noreferrer"
@@ -30,7 +30,7 @@ export function FieldLabel({
             </a>
           ) : (
             <span
-              className="grid h-4 w-4 shrink-0 place-items-center rounded-full text-muted-foreground transition-colors hover:text-foreground focus-visible:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+              className="grid h-4 w-4 shrink-0 place-items-center rounded-full text-muted-foreground transition-colors hover:text-foreground focus-visible:text-foreground focus-visible:outline-none"
               tabIndex={0}
               aria-label={description}
             >

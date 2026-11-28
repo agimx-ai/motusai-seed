@@ -124,7 +124,7 @@ export function WorkbenchNewHero({ busy, onSubmitPrompt, onImportSeedApp }: Work
         layoutId={reducedMotion ? undefined : 'workbench-composer-shell'}
         transition={WORKBENCH_COMPOSER_SPRING}
         onSubmit={handleFormSubmit}
-        className="w-full max-w-[680px] rounded-[22px] border border-border bg-card shadow-[0_6px_28px_-12px_rgba(0,0,0,0.12)] transition-colors focus-within:border-ring"
+        className="w-full max-w-[680px] rounded-[22px] border border-border bg-card shadow-[0_6px_28px_-12px_rgba(0,0,0,0.12)] transition-colors"
       >
         <textarea
           ref={textareaRef}

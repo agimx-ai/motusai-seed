@@ -236,7 +236,7 @@ function AnnouncementDeck({ announcements, locale }: { announcements: SeedAnnoun
             className={
               videoMode || textMode
                 ? `pointer-events-auto cursor-pointer ${announcementMediaControlClass}`
-                : 'flex size-10 shrink-0 cursor-pointer items-center justify-center rounded-full bg-white/65 text-[#4d514a] hover:bg-white focus-visible:outline-2 focus-visible:outline-offset-4 disabled:opacity-50'
+                : 'flex size-10 shrink-0 cursor-pointer items-center justify-center rounded-full bg-white/65 text-[#4d514a] hover:bg-white focus-visible:outline-none disabled:opacity-50'
             }
           >
             <X size={18} />

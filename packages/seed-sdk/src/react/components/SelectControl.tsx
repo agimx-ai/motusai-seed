@@ -461,7 +461,7 @@ export function SelectControl<Value extends string>({
           'inline-flex items-center rounded-[var(--radius-control)] border font-normal text-foreground outline-none transition-colors disabled:cursor-default disabled:opacity-50',
           variant === 'model' ? 'justify-start gap-2' : 'justify-between gap-3',
           variant === 'model' && size === 'form'
-            ? 'h-[var(--text-input-height)] w-full border-input bg-card px-[var(--text-input-padding-x)] text-[var(--text-input-font-size)] hover:bg-muted focus-visible:border-foreground/35'
+            ? 'h-[var(--text-input-height)] w-full border-input bg-card px-[var(--text-input-padding-x)] text-[var(--text-input-font-size)] hover:bg-muted'
             : variant === 'form'
               ? 'h-[var(--text-input-height)] w-full border-input bg-card px-[var(--text-input-padding-x)] text-[var(--text-input-font-size)] hover:bg-muted'
               : variant === 'model'

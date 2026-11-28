@@ -144,7 +144,7 @@ export function AsyncCombobox({
 
   return (
     <div ref={rootRef} className="relative min-w-0">
-      <div className="relative flex h-9 min-w-0 items-center rounded-[10px] border border-input bg-card transition-colors focus-within:border-foreground/35">
+      <div className="relative flex h-9 min-w-0 items-center rounded-[10px] border border-input bg-card transition-colors">
         <input
           ref={inputRef}
           className={cx(

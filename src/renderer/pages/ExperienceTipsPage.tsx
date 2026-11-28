@@ -205,7 +205,7 @@ function SubmissionReviewNotes({ notes, latest }: { notes?: readonly string[]; l
 
   return latest ? feedback : (
     <details className="group">
-      <summary className="inline-flex w-fit cursor-pointer list-none items-center gap-1 rounded-sm text-xs text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden">
+      <summary className="inline-flex w-fit cursor-pointer list-none items-center gap-1 rounded-sm text-xs text-muted-foreground hover:text-foreground focus-visible:outline-none [&::-webkit-details-marker]:hidden">
         <ChevronRight size={13} className="shrink-0 group-open:rotate-90" aria-hidden="true" />
         {t('experienceTips.reviewNotes')}
       </summary>

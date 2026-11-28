@@ -526,7 +526,7 @@ export function WorkbenchAssistantPanel({
         layoutId={reducedMotion ? undefined : 'workbench-composer-shell'}
         transition={WORKBENCH_COMPOSER_SPRING}
         onSubmit={handleFormSubmit}
-        className="pointer-events-auto relative flex w-full max-w-[620px] items-center gap-1.5 rounded-[28px] border border-border/90 bg-card/95 py-1.5 pr-2 pl-2.5 shadow-[0_12px_36px_-10px_rgba(0,0,0,0.18)] backdrop-blur-xl transition-colors focus-within:border-ring dark:bg-card/92"
+        className="pointer-events-auto relative flex w-full max-w-[620px] items-center gap-1.5 rounded-[28px] border border-border/90 bg-card/95 py-1.5 pr-2 pl-2.5 shadow-[0_12px_36px_-10px_rgba(0,0,0,0.18)] backdrop-blur-xl transition-colors dark:bg-card/92"
       >
         {/* Left: + menu & #007aff element picker */}
         <div className="relative flex shrink-0 items-center gap-0.5" ref={plusMenuRef}>

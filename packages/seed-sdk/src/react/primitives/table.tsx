@@ -8,7 +8,7 @@ export function Table({
   ...rest
 }: ComponentProps<'table'> & { containerClassName?: string; bordered?: boolean }) {
   return (
-    <div className={cn('relative w-full overflow-auto', bordered && 'rounded-lg border', containerClassName)}>
+    <div className={cn('relative w-full overflow-auto', bordered && 'rounded-lg border border-border', containerClassName)}>
       <table data-slot="table" className={cn('w-full caption-bottom text-xs', className)} {...rest} />
     </div>
   );
@@ -23,7 +23,7 @@ export function TableHeader({
     <thead
       data-slot="table-header"
       className={cn(
-        'border-b bg-muted/50',
+        'border-b border-border bg-muted/50',
         sticky && 'sticky top-0 z-10 bg-muted/80 backdrop-blur-xs',
         className,
       )}

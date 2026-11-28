@@ -20,12 +20,12 @@ export function EmptyState({
     <div
       role={role}
       className={cn(
-        'flex flex-col items-center justify-center rounded-xl border border-dashed bg-muted/20 px-6 py-12 text-center',
+        'flex flex-col items-center justify-center rounded-xl border border-dashed border-border bg-muted/20 px-6 py-12 text-center',
         className,
       )}
     >
       {icon && (
-        <div className="mb-3 grid size-10 place-items-center rounded-lg border bg-background text-muted-foreground">
+        <div className="mb-3 grid size-10 place-items-center rounded-lg border border-border bg-background text-muted-foreground">
           {icon}
         </div>
       )}

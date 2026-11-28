@@ -3,7 +3,7 @@ export type ActionButtonTone = 'neutral' | 'primary' | 'muted' | 'info' | 'dange
 export function actionButtonClassName(tone: ActionButtonTone): string {
   const toneClass =
     tone === 'ghost'
-      ? 'bg-transparent text-foreground hover:bg-muted focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-foreground/35 disabled:text-muted-foreground disabled:hover:bg-transparent'
+      ? 'bg-transparent text-foreground hover:bg-muted focus-visible:outline-none disabled:text-muted-foreground disabled:hover:bg-transparent'
       : tone === 'danger'
         ? 'border-danger/20 text-danger hover:bg-danger-soft disabled:hover:bg-transparent'
         : tone === 'primary'

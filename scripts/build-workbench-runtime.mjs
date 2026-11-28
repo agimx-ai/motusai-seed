@@ -112,7 +112,8 @@ const BASE_CSS = `:root {
   --danger: var(--destructive);
   --border: oklch(0.922 0 0);
   --input: oklch(0.922 0 0);
-  --ring: oklch(0.708 0 0);
+  --ring: transparent;
+  --color-focus-ring: transparent;
 }
 :root.dark,
 :root[data-theme='dark'] {
@@ -136,7 +137,8 @@ const BASE_CSS = `:root {
   --danger: var(--destructive);
   --border: oklch(1 0 0 / 11%);
   --input: oklch(1 0 0 / 15%);
-  --ring: oklch(0.556 0 0);
+  --ring: transparent;
+  --color-focus-ring: transparent;
 }
 *, *::before, *::after { box-sizing: border-box; border-color: var(--border); }
 html, body, #root { margin: 0; padding: 0; min-height: 100%; background: var(--background); color: var(--foreground); font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Microsoft YaHei", sans-serif; -webkit-font-smoothing: antialiased; }
