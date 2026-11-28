@@ -121,6 +121,34 @@ export function WorkbenchSandboxFrame({
         const mountedHash = typeof data.bundleHash === 'string' ? data.bundleHash : '';
         const source = data.source === 'staging' ? 'staging' : 'published';
         callbacksRef.current.onBundleMounted?.({ appId: mountedAppId, bundleHash: mountedHash, source });
+        win.postMessage({ channel: 'seed-workbench:copilot-sync-request' }, SANDBOX_ORIGIN);
+        return;
+      }
+
+      if (channel === 'seed-workbench:copilot-sync') {
+        const targetAppId = latestAppId.current;
+        if (!targetAppId || typeof window.motusSeed?.workbenchCopilotSync !== 'function') return;
+        const actions = Array.isArray(data.actions)
+          ? (data.actions as Array<{ name: string; description: string; parameters?: Record<string, unknown> }>)
+          : [];
+        const context =
+          data.context && typeof data.context === 'object' && !Array.isArray(data.context)
+            ? (data.context as Record<string, unknown>)
+            : {};
+        void window.motusSeed.workbenchCopilotSync({ appId: targetAppId, actions, context }).catch(() => undefined);
+        return;
+      }
+
+      if (channel === 'seed-workbench:copilot-action-result' && typeof data.requestId === 'string') {
+        if (typeof window.motusSeed?.workbenchCopilotActionResult !== 'function') return;
+        void window.motusSeed
+          .workbenchCopilotActionResult({
+            requestId: data.requestId,
+            ok: Boolean(data.ok),
+            ...(data.result !== undefined ? { result: data.result } : {}),
+            ...(typeof data.error === 'string' ? { error: data.error } : {}),
+          })
+          .catch(() => undefined);
         return;
       }
 
@@ -304,6 +332,52 @@ export function WorkbenchSandboxFrame({
 
     window.addEventListener('message', handleMessage);
     return () => window.removeEventListener('message', handleMessage);
+  }, []);
+
+  useEffect(() => {
+    if (!appId) return;
+    return () => {
+      if (typeof window.motusSeed?.workbenchCopilotSync === 'function') {
+        void window.motusSeed.workbenchCopilotSync({ appId, actions: [], context: {} }).catch(() => undefined);
+      }
+    };
+  }, [appId]);
+
+  useEffect(() => {
+    if (typeof window.motusSeed?.subscribe !== 'function') return;
+    return window.motusSeed.subscribe((event) => {
+      if (event.type === 'workbench.copilot_action_request') {
+        if (event.appId !== latestAppId.current) return;
+        const win = iframeRef.current?.contentWindow;
+        if (!win) {
+          void window.motusSeed
+            .workbenchCopilotActionResult({
+              requestId: event.requestId,
+              ok: false,
+              error: '工作台沙箱尚未就绪，无法执行动作。',
+            })
+            .catch(() => undefined);
+          return;
+        }
+        win.postMessage(
+          {
+            channel: 'seed-workbench:copilot-action-invoke',
+            requestId: event.requestId,
+            name: event.action,
+            args: event.args,
+          },
+          SANDBOX_ORIGIN,
+        );
+        return;
+      }
+      if (event.type === 'workbench.data_invalidated' && event.appId === latestAppId.current) {
+        postToSandbox({
+          channel: 'seed-workbench:data-invalidated',
+          scope: event.scope,
+          ...(event.target ? { target: event.target } : {}),
+        });
+      }
+    });
   }, []);
 
   useEffect(() => {

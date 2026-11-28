@@ -1,5 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
-import { buildWorkbenchBuildTools, formatWorkbenchLiveContext } from './workbench-tools.mjs';
+import {
+  buildWorkbenchBuildTools,
+  buildWorkbenchCopilotTools,
+  formatWorkbenchCopilotContext,
+  formatWorkbenchLiveContext,
+} from './workbench-tools.mjs';
 
 describe('workbench-build agent tools', () => {
   it('registers all 11 dedicated workbench tools and forwards structured host operations', async () => {
@@ -122,5 +127,99 @@ describe('workbench-build agent tools', () => {
     );
     expect(textRes.content).toHaveLength(1);
     expect((textRes.content[0] as { text: string }).text).toContain('image_unsupported');
+  });
+});
+
+describe('workbench-copilot agent tools', () => {
+  it('exposes operational and query tools with zero code-mutation or publish tools', async () => {
+    const invoke = vi.fn(async (operation: Record<string, unknown>) => ({ ok: true, echoed: operation.type }));
+    const tools = buildWorkbenchCopilotTools(invoke, { appId: 'app-32n3d5a' });
+    const names = tools.map((t) => t.name);
+
+    expect(names).toEqual([
+      'workbench_list_actions',
+      'workbench_invoke_action',
+      'workbench_query_dataset',
+      'workbench_query_local_table',
+      'workbench_mutate_local_table',
+      'workbench_read_kv',
+      'workbench_write_kv',
+      'workbench_list_attachment',
+      'workbench_read_attachment',
+    ]);
+    expect(names).not.toContain('workbench_write_staging');
+    expect(names).not.toContain('workbench_publish');
+    expect(names).not.toContain('workbench_create_app');
+    expect(names).not.toContain('workbench_git_revert');
+
+    const invokeAction = tools.find((t) => t.name === 'workbench_invoke_action')!;
+    await invokeAction.execute(
+      'call-act-1',
+      { action: 'batch_fill_demand', args: { items: [{ code: 'A1XH0347', qty: 120 }] } },
+      undefined,
+      undefined,
+      {} as never,
+    );
+    expect(invoke).toHaveBeenCalledWith(
+      {
+        type: 'copilot.action.invoke',
+        appId: 'app-32n3d5a',
+        action: 'batch_fill_demand',
+        args: { items: [{ code: 'A1XH0347', qty: 120 }] },
+      },
+      undefined,
+    );
+
+    const queryDataset = tools.find((t) => t.name === 'workbench_query_dataset')!;
+    await queryDataset.execute(
+      'call-ds-1',
+      {
+        datasetId: 'oms_channel_report_detail',
+        group_by: ['channel_code'],
+        metrics: [{ as: 'total_qty', fn: 'sum', field: 'link_plan_qty' }],
+      },
+      undefined,
+      undefined,
+      {} as never,
+    );
+    expect(invoke).toHaveBeenLastCalledWith(
+      {
+        type: 'dataset.query',
+        appId: 'app-32n3d5a',
+        datasetId: 'oms_channel_report_detail',
+        query: {
+          group_by: ['channel_code'],
+          metrics: [{ as: 'total_qty', fn: 'sum', field: 'link_plan_qty' }],
+        },
+      },
+      undefined,
+    );
+  });
+
+  it('formats copilot runtime context with bound datasets, registered UI actions, and live context', () => {
+    const markdown = formatWorkbenchCopilotContext({
+      appId: 'app-32n3d5a',
+      manifest: { apps: [{ id: 'app-32n3d5a', name: '渠道填报工作台' }] },
+      app: {
+        appId: 'app-32n3d5a',
+        files: {
+          'meta.json': JSON.stringify({
+            description: '月度渠道填报',
+            datasets: ['oms_channel_report_detail'],
+          }),
+        },
+        ddl: [],
+      },
+      copilotState: {
+        actions: [{ name: 'batch_fill_demand', description: '按编码批量填入草稿需求量' }],
+        context: { filters: { month: '202611' } },
+      },
+      dataCatalogMd: '## oms_channel_report_detail',
+    });
+
+    expect(markdown).toContain('渠道填报工作台 (app-32n3d5a)');
+    expect(markdown).toContain('oms_channel_report_detail');
+    expect(markdown).toContain('`batch_fill_demand`');
+    expect(markdown).toContain('"month": "202611"');
   });
 });

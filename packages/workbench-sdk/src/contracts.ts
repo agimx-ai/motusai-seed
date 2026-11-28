@@ -286,3 +286,19 @@ export type WorkbenchBridgeRequest =
   | { type: 'seed.invoke'; capability: string; method: string; args?: Record<string, unknown> }
   | { type: 'ai.generateObject'; prompt: string; systemPrompt?: string; jsonSchema: Record<string, unknown>; model?: string }
   | { type: 'ui.toast'; tone: 'info' | 'success' | 'warning' | 'error'; message: string };
+
+export type WorkbenchCopilotActionDescriptor = {
+  name: string;
+  description: string;
+  parameters?: Record<string, unknown>;
+};
+
+export type WorkbenchCopilotStateSnapshot = {
+  actions: WorkbenchCopilotActionDescriptor[];
+  context: Record<string, unknown>;
+};
+
+export type WorkbenchDataInvalidationEvent = {
+  scope: 'db' | 'kv' | 'cloud' | 'all';
+  target?: string;
+};

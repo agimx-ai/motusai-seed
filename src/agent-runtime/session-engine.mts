@@ -31,6 +31,8 @@ import {
 } from './seed-tools.mjs';
 import {
   buildWorkbenchBuildTools,
+  buildWorkbenchCopilotTools,
+  formatWorkbenchCopilotContext,
   formatWorkbenchLiveContext,
   type WorkbenchHostInvoker,
 } from './workbench-tools.mjs';
@@ -621,14 +623,21 @@ export class BuiltinAgentSessionEngine {
     const policy = getProfilePolicy(input.profile);
     const effectiveToolPolicy = resolveEffectiveToolPolicy(input.profile, input.tool_policy);
 
+    const extractWorkbenchAppId = (contextId: string): string => {
+      for (const prefix of ['workbench-build:', 'workbench-copilot:', 'workbench:']) {
+        if (contextId.startsWith(prefix)) {
+          const rest = contextId.slice(prefix.length).trim();
+          return rest && rest !== 'global' ? rest : '';
+        }
+      }
+      return '';
+    };
+
     let customTools: ToolDefinition[] = [];
     let workbenchContextBlock = '';
     if (input.profile === 'workbench-build' && this.invokeWorkbench) {
       customTools = buildWorkbenchBuildTools(this.invokeWorkbench, { supportsImageInput });
-      const targetAppId =
-        record.context_id.startsWith('workbench:') && record.context_id !== 'workbench:global'
-          ? record.context_id.slice('workbench:'.length).trim()
-          : '';
+      const targetAppId = extractWorkbenchAppId(record.context_id);
       try {
         const inspection = (await this.invokeWorkbench({
           type: 'app.inspect',
@@ -644,6 +653,41 @@ export class BuiltinAgentSessionEngine {
         // Proceed with tools even if workbench has not been initialized yet.
         if (targetAppId) {
           workbenchContextBlock = `Active Target App ID (build directly into this appId with workbench_write_staging; DO NOT call workbench_create_app): ${targetAppId}`;
+        }
+      }
+    } else if (input.profile === 'workbench-copilot' && this.invokeWorkbench) {
+      const targetAppId = extractWorkbenchAppId(record.context_id);
+      customTools = buildWorkbenchCopilotTools(this.invokeWorkbench, {
+        supportsImageInput,
+        ...(targetAppId ? { appId: targetAppId } : {}),
+      });
+      try {
+        const [inspection, copilotState] = await Promise.all([
+          this.invokeWorkbench({
+            type: 'app.inspect',
+            ...(targetAppId ? { appId: targetAppId } : {}),
+            includeCatalog: true,
+            includeUiCatalog: false,
+          }) as Promise<{
+            manifest?: { activeAppId?: string; apps?: Array<{ id: string; name: string }> };
+            app?: { appId: string; files?: Record<string, string>; ddl?: string[] } | null;
+            dataCatalogMd?: string;
+          }>,
+          targetAppId
+            ? (this.invokeWorkbench({ type: 'copilot.state.get', appId: targetAppId }).catch(() => null) as Promise<{
+                actions?: Array<{ name: string; description: string; parameters?: Record<string, unknown> }>;
+                context?: Record<string, unknown>;
+              } | null>)
+            : Promise.resolve(null),
+        ]);
+        workbenchContextBlock = formatWorkbenchCopilotContext({
+          ...(targetAppId ? { appId: targetAppId } : {}),
+          ...inspection,
+          copilotState,
+        });
+      } catch {
+        if (targetAppId) {
+          workbenchContextBlock = `Active Target App ID: ${targetAppId}`;
         }
       }
     } else if (effectiveToolPolicy !== 'none' && this.invokeDynamicTool) {

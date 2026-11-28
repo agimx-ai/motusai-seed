@@ -429,6 +429,19 @@ export type SeedEvent =
   | {
       type: 'workbench.bundle_preview';
       bundle: { appId: string; bundleHash: string; appCss: string; updatedAt: string };
+    }
+  | {
+      type: 'workbench.copilot_action_request';
+      requestId: string;
+      appId: string;
+      action: string;
+      args: Record<string, unknown>;
+    }
+  | {
+      type: 'workbench.data_invalidated';
+      appId: string;
+      scope: 'db' | 'kv' | 'cloud' | 'all';
+      target?: string;
     };
 
 export type PluginDataResetResult = {
@@ -510,7 +523,11 @@ export type SeedApi = {
   agentRemoveSkill(id: string): Promise<{ skills: BuiltinAgentSkillSummary[] }>;
   workbenchCall<T = unknown>(operation: import('./workbench').WorkbenchRuntimeOperation): Promise<T>;
   workbenchPickSeedAppFile(): Promise<string | null>;
-  workbenchBuildSession(input: { appId?: string; reset?: boolean }): Promise<{
+  workbenchBuildSession(input?: {
+    appId?: string;
+    profile?: import('./agent-runtime').WorkbenchAssistantProfile;
+    reset?: boolean;
+  }): Promise<{
     context_id: string;
     session_id: string;
     messages: import('./agent-runtime').BuiltinAgentSessionMessage[];
@@ -520,6 +537,7 @@ export type SeedApi = {
   workbenchListDatasets(options?: { refresh?: boolean }): Promise<WorkbenchDatasetCatalogResult>;
   workbenchBuildSubmit(input: {
     appId?: string;
+    profile?: import('./agent-runtime').WorkbenchAssistantProfile;
     text: string;
     model?: string;
     thinking?: string;
@@ -536,6 +554,17 @@ export type SeedApi = {
     next_cursor: number;
   }>;
   workbenchBuildCancel(runId: string): Promise<import('./agent-runtime').BuiltinAgentRunState>;
+  workbenchCopilotSync(input: {
+    appId: string;
+    actions: Array<{ name: string; description: string; parameters?: Record<string, unknown> }>;
+    context: Record<string, unknown>;
+  }): Promise<{ ok: true }>;
+  workbenchCopilotActionResult(input: {
+    requestId: string;
+    ok: boolean;
+    result?: unknown;
+    error?: string;
+  }): Promise<{ ok: true }>;
   workbenchRunAI(input: {
     prompt: string;
     systemPrompt?: string;
@@ -629,6 +658,8 @@ export const ipcChannels = {
   workbenchBuildSubmit: 'seed:workbench:build-submit',
   workbenchBuildPoll: 'seed:workbench:build-poll',
   workbenchBuildCancel: 'seed:workbench:build-cancel',
+  workbenchCopilotSync: 'seed:workbench:copilot-sync',
+  workbenchCopilotActionResult: 'seed:workbench:copilot-action-result',
   workbenchRunAI: 'seed:workbench:run-ai',
   workbenchInvokeCapability: 'seed:workbench:invoke-capability',
   windowMinimize: 'seed:window:minimize',

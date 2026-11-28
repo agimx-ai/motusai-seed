@@ -12,6 +12,7 @@ import {
   FileText,
   Image as ImageIcon,
   Loader2,
+  Minus,
   Paperclip,
   Plus,
   RotateCcw,
@@ -40,7 +41,7 @@ import {
   SelectValue,
   useReducedMotion,
 } from '@motus-ai/seed-sdk/react';
-import type { BuiltinAgentModelSummary } from '../../../shared/agent-runtime';
+import type { BuiltinAgentModelSummary, WorkbenchAssistantProfile } from '../../../shared/agent-runtime';
 import type {
   WorkbenchBuildAttachment,
   WorkbenchDatasetCatalogItem,
@@ -108,6 +109,7 @@ export type WorkbenchPendingPrompt = {
 type WorkbenchAssistantPanelProps = {
   appId: string;
   appName?: string;
+  profile?: WorkbenchAssistantProfile;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   selectMode?: boolean;
@@ -119,7 +121,7 @@ type WorkbenchAssistantPanelProps = {
   aiActivity?: WorkbenchCanvasAiActivity | null;
   pendingPrompt?: WorkbenchPendingPrompt | null;
   onPendingPromptConsumed?: (id: string) => void;
-  onRunFinished?: () => void;
+  onRunFinished?: (profile: WorkbenchAssistantProfile) => void;
   /** True while the initial app is being scaffolded/created before `appId` is ready to run chat. */
   scaffolding?: boolean;
 };
@@ -127,6 +129,7 @@ type WorkbenchAssistantPanelProps = {
 export function WorkbenchAssistantPanel({
   appId,
   appName,
+  profile = 'workbench-build',
   open,
   onOpenChange,
   selectMode = false,
@@ -141,12 +144,14 @@ export function WorkbenchAssistantPanel({
   onRunFinished,
   scaffolding = false,
 }: WorkbenchAssistantPanelProps) {
+  const isCopilot = profile === 'workbench-copilot';
   const { t } = useTranslation();
   const reducedMotion = useReducedMotion();
   const [input, setInput] = useState('');
   const [models, setModels] = useState<BuiltinAgentModelSummary[]>([]);
   const [selectedModel, setSelectedModel] = useState('');
   const [resetting, setResetting] = useState(false);
+  const [collapsed, setCollapsed] = useState(false);
   const [plusMenuOpen, setPlusMenuOpen] = useState(false);
   const [attachments, setAttachments] = useState<WorkbenchAttachmentDraft[]>([]);
   const [selectedDatasets, setSelectedDatasets] = useState<WorkbenchDatasetCatalogItem[]>([]);
@@ -162,6 +167,8 @@ export function WorkbenchAssistantPanel({
   const fileInputRef = useRef<HTMLInputElement>(null);
   const appIdRef = useRef(appId);
   appIdRef.current = appId;
+  const profileRef = useRef<WorkbenchAssistantProfile>(profile);
+  profileRef.current = profile;
   const modelRef = useRef(selectedModel);
   modelRef.current = selectedModel;
   const onRunFinishedRef = useRef(onRunFinished);
@@ -173,9 +180,10 @@ export function WorkbenchAssistantPanel({
     () =>
       new ElectronWorkbenchChatTransport({
         getAppId: () => appIdRef.current,
+        getProfile: () => profileRef.current,
         getModel: () => modelRef.current || undefined,
         onRunStatusChange: (targetAppId, running) => workbenchSidebar.setAppRunning(targetAppId, running),
-        onRunFinished: () => onRunFinishedRef.current?.(),
+        onRunFinished: (_finishedAppId, finishedProfile) => onRunFinishedRef.current?.(finishedProfile),
         onAgentActivity: (event) => onAgentActivityRef.current?.(event),
       }),
     [],
@@ -183,7 +191,7 @@ export function WorkbenchAssistantPanel({
 
   const { messages, setMessages, sendMessage, resumeStream, status, stop, error, clearError } =
     useChat<WorkbenchUIMessage>({
-      id: `workbench:${appId || 'global'}`,
+      id: `${profile}:${appId || 'global'}`,
       transport,
       onError: (err) => {
         toast.error(userFacingErrorMessage(err));
@@ -314,14 +322,15 @@ export function WorkbenchAssistantPanel({
   }, [plusMenuOpen]);
 
   const loadSessionHistory = useCallback(
-    async (targetAppId: string, reset = false) => {
+    async (targetAppId: string, targetProfile: WorkbenchAssistantProfile, reset = false) => {
       if (!targetAppId) return;
       try {
         const session = await window.motusSeed.workbenchBuildSession({
           appId: targetAppId,
+          ...(targetProfile !== 'workbench-build' ? { profile: targetProfile } : {}),
           ...(reset ? { reset: true } : {}),
         });
-        if (appIdRef.current !== targetAppId) return;
+        if (appIdRef.current !== targetAppId || profileRef.current !== targetProfile) return;
         setMessages(sessionMessagesToUIMessages(session.messages));
         if (!reset && session.run?.status === 'running') {
           workbenchSidebar.setAppRunning(targetAppId, true);
@@ -337,8 +346,11 @@ export function WorkbenchAssistantPanel({
   );
 
   useEffect(() => {
-    void loadSessionHistory(appId);
-  }, [appId, loadSessionHistory]);
+    setPlusMenuOpen(false);
+    setMentionOpen(false);
+    if (profile === 'workbench-build') setCollapsed(false);
+    void loadSessionHistory(appId, profile);
+  }, [appId, loadSessionHistory, profile]);
 
   useEffect(() => {
     void window.motusSeed
@@ -426,7 +438,7 @@ export function WorkbenchAssistantPanel({
     setPlusMenuOpen(false);
     clearError();
     try {
-      await loadSessionHistory(appId, true);
+      await loadSessionHistory(appId, profile, true);
     } finally {
       setResetting(false);
     }
@@ -446,15 +458,19 @@ export function WorkbenchAssistantPanel({
     const rawPrompt =
       trimmed ||
       (selectedDatasets.length > 0
-        ? '请结合我引用的真实企业数据集来更新当前工作台。'
-        : '请参考我上传的附件来调整当前工作台。');
-    const encoded = encodePromptWithCanvasSelection(rawPrompt, canvasSelection);
+        ? isCopilot
+          ? '请结合我引用的企业数据集分析关键指标并回答。'
+          : '请结合我引用的真实企业数据集来更新当前工作台。'
+        : isCopilot
+          ? '请读取我上传的文件内容，并在当前工作台中按需协助查数或填报。'
+          : '请参考我上传的附件来调整当前工作台。');
+    const encoded = isCopilot ? rawPrompt : encodePromptWithCanvasSelection(rawPrompt, canvasSelection);
     const outgoingAttachments: WorkbenchBuildAttachment[] = [
       ...attachments.map((item) => item.attachment),
       ...selectedDatasets.map(datasetItemToAttachment),
     ];
     const fileParts = attachmentsToFileUIParts(outgoingAttachments);
-    onSubmitWithSelection?.(canvasSelection ?? null);
+    if (!isCopilot) onSubmitWithSelection?.(canvasSelection ?? null);
     setInput('');
     setAttachments([]);
     setSelectedDatasets([]);
@@ -470,18 +486,24 @@ export function WorkbenchAssistantPanel({
   const handleFormSubmit = (event: FormEvent) => {
     event.preventDefault();
     if (busy) {
-      if (appId) void transport.cancelActiveRun(appId);
+      if (appId) void transport.cancelActiveRun(appId, profile);
       void stop();
       return;
     }
     handleSubmitText(input);
   };
 
-  const suggestions = [
-    t('workbench.builder.suggestions.dashboard'),
-    t('workbench.builder.suggestions.filter'),
-    t('workbench.builder.suggestions.form'),
-  ];
+  const suggestions = isCopilot
+    ? [
+        '汇总当前工作台核心指标与关键明细',
+        '排查当前数据中的异常波动或偏差 ≥30% 项',
+        '帮我核对并总结目前未保存的草稿变更',
+      ]
+    : [
+        t('workbench.builder.suggestions.dashboard'),
+        t('workbench.builder.suggestions.filter'),
+        t('workbench.builder.suggestions.form'),
+      ];
 
   const stickKey = `${messages.length}:${messages.at(-1)?.parts.length ?? 0}:${
     messages
@@ -492,12 +514,33 @@ export function WorkbenchAssistantPanel({
 
   const liveStepLabel =
     aiActivity?.label?.trim() ||
-    (busy ? t('workbench.canvas.cursorThinking') : '');
+    (busy ? (isCopilot ? '业务助手正在处理…' : t('workbench.canvas.cursorThinking')) : '');
 
   const hasText = input.trim().length > 0;
-  const placeholder = canvasSelection
-    ? t('workbench.canvas.placeholderSelected', { label: canvasSelection.label })
-    : t('workbench.canvas.pillPlaceholder');
+  const placeholder = isCopilot
+    ? '向当前工作台提问查数，或拖入 Excel / 文档让我代填…'
+    : canvasSelection
+      ? t('workbench.canvas.placeholderSelected', { label: canvasSelection.label })
+      : t('workbench.canvas.pillPlaceholder');
+
+  if (isCopilot && collapsed && !open) {
+    return (
+      <div className="pointer-events-none absolute right-5 bottom-4 z-30 flex items-center">
+        <button
+          type="button"
+          onClick={() => setCollapsed(false)}
+          className="pointer-events-auto inline-flex h-9 items-center gap-2 rounded-full border border-border/90 bg-card/95 px-3.5 text-xs font-medium text-foreground shadow-[0_10px_28px_-8px_rgba(0,0,0,0.22)] backdrop-blur-xl transition-colors hover:bg-muted dark:bg-card/90"
+        >
+          {busy ? (
+            <Loader2 size={13} className="animate-spin text-emerald-600 dark:text-emerald-400" />
+          ) : (
+            <Bot size={14} className="text-emerald-600 dark:text-emerald-400" />
+          )}
+          <span>{busy ? '业务助手处理中' : '工作台业务助手'}</span>
+        </button>
+      </div>
+    );
+  }
 
   return (
     <div className="pointer-events-none absolute inset-x-0 bottom-4 z-30 flex flex-col items-center px-4">
@@ -506,7 +549,7 @@ export function WorkbenchAssistantPanel({
         {open && (
           <motion.aside
             key="workbench-glass-popover"
-            aria-label={t('workbench.builder.title')}
+            aria-label={isCopilot ? '工作台业务助手' : t('workbench.builder.title')}
             initial={reducedMotion ? false : { opacity: 0, y: 14, scale: 0.98 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={reducedMotion ? undefined : { opacity: 0, y: 10, scale: 0.98 }}
@@ -516,11 +559,32 @@ export function WorkbenchAssistantPanel({
             {/* Compact Frosted Header */}
             <div className="flex items-center justify-between gap-2 border-b border-border/60 px-4 py-2.5">
               <div className="flex min-w-0 items-center gap-2">
-                <Bot size={14} className="shrink-0 text-[#007aff] dark:text-[#0a84ff]" />
+                <Bot
+                  size={14}
+                  className={isCopilot ? 'shrink-0 text-emerald-600 dark:text-emerald-400' : 'shrink-0 text-[#007aff] dark:text-[#0a84ff]'}
+                />
                 <span className="truncate text-[13px] font-medium text-foreground">
-                  {appName || t('workbench.builder.title')}
+                  {appName || (isCopilot ? '工作台业务助手' : t('workbench.builder.title'))}
                 </span>
-                {busy && <Loader2 size={12} className="shrink-0 animate-spin text-[#007aff] dark:text-[#0a84ff]" />}
+                <span
+                  className={
+                    isCopilot
+                      ? 'shrink-0 rounded-full bg-emerald-500/10 px-2 py-0.5 text-[10px] font-medium text-emerald-700 dark:text-emerald-300'
+                      : 'shrink-0 rounded-full bg-[#007aff]/10 px-2 py-0.5 text-[10px] font-medium text-[#007aff] dark:text-[#0a84ff]'
+                  }
+                >
+                  {isCopilot ? '业务助手' : '构建助手'}
+                </span>
+                {busy && (
+                  <Loader2
+                    size={12}
+                    className={
+                      isCopilot
+                        ? 'shrink-0 animate-spin text-emerald-600 dark:text-emerald-400'
+                        : 'shrink-0 animate-spin text-[#007aff] dark:text-[#0a84ff]'
+                    }
+                  />
+                )}
               </div>
               <div className="flex shrink-0 items-center gap-1">
                 {models.length > 0 && (
@@ -587,8 +651,12 @@ export function WorkbenchAssistantPanel({
                 {messages.length === 0 ? (
                   <ConversationEmptyState
                     icon={<Sparkles size={16} />}
-                    title={t('workbench.builder.emptyTitle')}
-                    description={t('workbench.builder.emptyHint')}
+                    title={isCopilot ? '工作台业务助手已就绪' : t('workbench.builder.emptyTitle')}
+                    description={
+                      isCopilot
+                        ? '可直接提问查数、聚合统计，或拖入 Excel/CSV/文档让我代为筛选或填入草稿。'
+                        : t('workbench.builder.emptyHint')
+                    }
                   >
                     <Suggestions items={suggestions} onSelect={handleSubmitText} disabled={busy} />
                   </ConversationEmptyState>
@@ -904,7 +972,7 @@ export function WorkbenchAssistantPanel({
             <Plus size={17} strokeWidth={2} />
           </button>
 
-          {onToggleSelectMode && (
+          {!isCopilot && onToggleSelectMode && (
             <button
               type="button"
               onClick={onToggleSelectMode}
@@ -1065,7 +1133,7 @@ export function WorkbenchAssistantPanel({
             type="button"
             onClick={() => onOpenChange(!open)}
             aria-expanded={open}
-            aria-label={t('workbench.aiBuilder')}
+            aria-label={isCopilot ? '工作台业务助手' : t('workbench.aiBuilder')}
             className={`inline-flex h-8 items-center gap-1.5 rounded-full px-2.5 text-xs font-medium transition-colors ${
               open
                 ? 'bg-secondary text-foreground'
@@ -1081,6 +1149,18 @@ export function WorkbenchAssistantPanel({
             )}
             <span>{t('workbench.canvas.thinkingToggle')}</span>
           </button>
+
+          {isCopilot && !open && (
+            <button
+              type="button"
+              onClick={() => setCollapsed(true)}
+              title="收起助手"
+              aria-label="收起助手"
+              className="grid h-8 w-8 place-items-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+            >
+              <Minus size={14} />
+            </button>
+          )}
 
           {busy ? (
             <button

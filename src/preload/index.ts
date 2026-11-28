@@ -75,6 +75,8 @@ const ipcChannels = {
   workbenchBuildSubmit: 'seed:workbench:build-submit',
   workbenchBuildPoll: 'seed:workbench:build-poll',
   workbenchBuildCancel: 'seed:workbench:build-cancel',
+  workbenchCopilotSync: 'seed:workbench:copilot-sync',
+  workbenchCopilotActionResult: 'seed:workbench:copilot-action-result',
   workbenchRunAI: 'seed:workbench:run-ai',
   workbenchInvokeCapability: 'seed:workbench:invoke-capability',
   windowMinimize: 'seed:window:minimize',
@@ -164,6 +166,8 @@ const api: SeedApi = {
   workbenchBuildSubmit: (input) => ipcRenderer.invoke(ipcChannels.workbenchBuildSubmit, input),
   workbenchBuildPoll: (input) => ipcRenderer.invoke(ipcChannels.workbenchBuildPoll, input),
   workbenchBuildCancel: (runId) => ipcRenderer.invoke(ipcChannels.workbenchBuildCancel, runId),
+  workbenchCopilotSync: (input) => ipcRenderer.invoke(ipcChannels.workbenchCopilotSync, input),
+  workbenchCopilotActionResult: (input) => ipcRenderer.invoke(ipcChannels.workbenchCopilotActionResult, input),
   workbenchRunAI: (input) => ipcRenderer.invoke(ipcChannels.workbenchRunAI, input),
   workbenchInvokeCapability: (input) => ipcRenderer.invoke(ipcChannels.workbenchInvokeCapability, input),
   subscribe(listener: (event: SeedEvent) => void) {

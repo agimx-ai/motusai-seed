@@ -3,7 +3,14 @@ import type { DiagnosticTraceContext, HostDiagnosticEvent } from './diagnostic-t
 export const BUILTIN_AGENT_STORAGE_ID = 'builtin.agent';
 export const LEGACY_AGENT_HARNESS_PLUGIN_ID = 'com.motusai.seed.agent-harness';
 
-export type BuiltinAgentProfileId = 'general' | 'plugin-channel' | 'workbench-build' | 'workbench-run';
+export type BuiltinAgentProfileId =
+  | 'general'
+  | 'plugin-channel'
+  | 'workbench-build'
+  | 'workbench-copilot'
+  | 'workbench-run';
+
+export type WorkbenchAssistantProfile = 'workbench-build' | 'workbench-copilot';
 
 export type BuiltinAgentToolPolicy = 'default' | 'all' | 'read_only' | 'attachments_only' | 'none';
 export type BuiltinAgentQuestionMode = 'interactive' | 'conversation';

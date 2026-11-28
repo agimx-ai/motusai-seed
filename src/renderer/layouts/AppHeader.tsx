@@ -1,4 +1,4 @@
-import { ChevronLeft, ChevronRight, Cloud, History, Pencil, Plus, Trash2, icons } from 'lucide-react';
+import { Check, ChevronLeft, ChevronRight, Cloud, History, Pencil, Plus, Trash2, icons } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Fragment, useSyncExternalStore, type ReactNode, type Ref } from 'react';
 import type { SeedCatalogPlugin, SeedInstalledPlugin } from '../../shared/contracts';
@@ -96,7 +96,32 @@ export function AppHeader({
     </div>
   );
   const workbenchActions = (
-    <div className="flex shrink-0 items-center gap-0.5 [-webkit-app-region:no-drag]">
+    <div className="flex shrink-0 items-center gap-1 [-webkit-app-region:no-drag]">
+      {activeWorkbenchApp && (
+        workbenchState.editMode ? (
+          <Button
+            type="button"
+            variant="secondary"
+            size="xs"
+            className="h-7 gap-1 px-2.5 text-xs font-medium"
+            onClick={() => workbenchSidebar.dispatchAction({ type: 'exit-edit' })}
+          >
+            <Check size={13} strokeWidth={2} aria-hidden="true" />
+            <span>退出编辑</span>
+          </Button>
+        ) : (
+          <Button
+            type="button"
+            variant="ghost"
+            size="xs"
+            className="h-7 gap-1 px-2 text-xs text-muted-foreground hover:text-foreground"
+            onClick={() => workbenchSidebar.dispatchAction({ type: 'enter-edit' })}
+          >
+            <Pencil size={13} strokeWidth={1.8} aria-hidden="true" />
+            <span>编辑</span>
+          </Button>
+        )
+      )}
       <Tooltip content="企业云端分享与团队协作">
         <HeaderActionButton
           aria-label="企业云端分享与团队协作"
@@ -118,7 +143,7 @@ export function AppHeader({
           <Cloud size={18} strokeWidth={1.8} aria-hidden="true" />
         </HeaderActionButton>
       </Tooltip>
-      {activeWorkbenchApp && (
+      {activeWorkbenchApp && workbenchState.editMode && (
         <>
           <Tooltip content={t('workbench.history')}>
             <HeaderActionButton

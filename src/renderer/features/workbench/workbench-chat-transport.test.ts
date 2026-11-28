@@ -585,4 +585,92 @@ describe('ElectronWorkbenchChatTransport', () => {
     expect(parsed.text).toBe('做一个工单看板');
     expect(parsed.attachedFileNames).toEqual(['生产工单台账']);
   });
+
+  it('forwards workbench-copilot profile cleanly and suppresses canvas build draw overlays', async () => {
+    const api: WorkbenchChatTransportApi = {
+      workbenchBuildSubmit: vi.fn(async () => ({
+        run_id: 'run-cop-1',
+        session_id: 'sess-cop-1',
+        status: 'running' as const,
+      })),
+      workbenchBuildPoll: vi.fn(async () => ({
+        run: {
+          run_id: 'run-cop-1',
+          context_id: 'workbench-copilot:app-32n3d5a',
+          session_id: 'sess-cop-1',
+          owner_id: 'builtin.workbench',
+          profile: 'workbench-copilot' as const,
+          status: 'completed' as const,
+          started_at: '2026-11-28T00:00:00Z',
+          completed_at: '2026-11-28T00:00:01Z',
+        },
+        events: [
+          {
+            cursor: 1,
+            run_id: 'run-cop-1',
+            session_id: 'sess-cop-1',
+            type: 'tool.started' as const,
+            created_at: '2026-11-28T00:00:00Z',
+            payload: { tool_call_id: 'tc-cop-1', tool_name: 'workbench_invoke_action', input: { action: 'batch_fill_demand' } },
+          },
+          {
+            cursor: 2,
+            run_id: 'run-cop-1',
+            session_id: 'sess-cop-1',
+            type: 'assistant.delta' as const,
+            created_at: '2026-11-28T00:00:01Z',
+            payload: { delta: '已按 Excel 填入 3 条草稿。' },
+          },
+        ],
+        next_cursor: 2,
+      })),
+      workbenchBuildCancel: vi.fn(async () => ({
+        run_id: 'run-cop-1',
+        context_id: 'workbench-copilot:app-32n3d5a',
+        session_id: 'sess-cop-1',
+        owner_id: 'builtin.workbench',
+        profile: 'workbench-copilot' as const,
+        status: 'cancelled' as const,
+        started_at: '2026-11-28T00:00:00Z',
+      })),
+      workbenchBuildSession: vi.fn(async () => ({
+        context_id: 'workbench-copilot:app-32n3d5a',
+        session_id: 'sess-cop-1',
+        messages: [],
+      })),
+    };
+
+    const onAgentActivity = vi.fn();
+    const onRunFinished = vi.fn();
+    const transport = new ElectronWorkbenchChatTransport({
+      getAppId: () => 'app-32n3d5a',
+      getProfile: () => 'workbench-copilot',
+      onAgentActivity,
+      onRunFinished,
+      api,
+    });
+
+    const userMsg: WorkbenchUIMessage = {
+      id: 'u-cop-1',
+      role: 'user',
+      parts: [{ type: 'text', text: '帮我按附件填入草稿' }],
+    };
+
+    const stream = await transport.sendMessages({
+      trigger: 'submit-message',
+      chatId: 'workbench-copilot:app-32n3d5a',
+      messageId: undefined,
+      messages: [userMsg],
+      abortSignal: undefined,
+    });
+    await readAllChunks(stream);
+
+    expect(api.workbenchBuildSubmit).toHaveBeenCalledWith({
+      appId: 'app-32n3d5a',
+      profile: 'workbench-copilot',
+      text: '帮我按附件填入草稿',
+    });
+    expect(onAgentActivity).not.toHaveBeenCalled();
+    expect(onRunFinished).toHaveBeenCalledWith('app-32n3d5a', 'workbench-copilot');
+  });
 });

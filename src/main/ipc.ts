@@ -211,6 +211,7 @@ export function registerIpc(runtime: SeedRuntime) {
     const parsed = z
       .object({
         appId: z.string().min(1).max(64).optional(),
+        profile: z.enum(['workbench-build', 'workbench-copilot']).optional(),
         reset: z.boolean().optional(),
       })
       .strict()
@@ -287,6 +288,7 @@ export function registerIpc(runtime: SeedRuntime) {
     const parsed = z
       .object({
         appId: z.string().min(1).max(64).optional(),
+        profile: z.enum(['workbench-build', 'workbench-copilot']).optional(),
         text: z.string().trim().min(1).max(50_000),
         model: z.string().min(1).max(200).optional(),
         thinking: z.string().min(1).max(64).optional(),
@@ -311,6 +313,39 @@ export function registerIpc(runtime: SeedRuntime) {
   handle(ipcChannels.workbenchBuildCancel, (_event, runId) =>
     runtime.workbenchBuildCancel(z.string().min(1).max(256).parse(runId)),
   );
+  handle(ipcChannels.workbenchCopilotSync, (_event, input) => {
+    const parsed = z
+      .object({
+        appId: z.string().min(1).max(64),
+        actions: z
+          .array(
+            z
+              .object({
+                name: z.string().min(1).max(128),
+                description: z.string().max(1_000),
+                parameters: z.record(z.string(), z.unknown()).optional(),
+              })
+              .strict(),
+          )
+          .max(64),
+        context: z.record(z.string(), z.unknown()),
+      })
+      .strict()
+      .parse(input);
+    return runtime.workbenchCopilotSync(parsed);
+  });
+  handle(ipcChannels.workbenchCopilotActionResult, (_event, input) => {
+    const parsed = z
+      .object({
+        requestId: z.string().min(1).max(256),
+        ok: z.boolean(),
+        result: z.unknown().optional(),
+        error: z.string().max(4_000).optional(),
+      })
+      .strict()
+      .parse(input);
+    return runtime.workbenchCopilotActionResult(parsed);
+  });
   handle(ipcChannels.workbenchRunAI, (_event, input) => {
     const parsed = z
       .object({

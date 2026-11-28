@@ -295,3 +295,315 @@ export function formatWorkbenchLiveContext(inspection: {
   }
   return parts.join('\n\n');
 }
+
+/**
+ * Builds operational + analytical tools attached ONLY to the `workbench-copilot` profile.
+ * Strictly excludes any source code mutation, build, publish, or git rollback tools.
+ */
+export function buildWorkbenchCopilotTools(
+  invoke: WorkbenchHostInvoker,
+  options?: { supportsImageInput?: boolean; appId?: string },
+): ToolDefinition[] {
+  const supportsImageInput = options?.supportsImageInput ?? true;
+  const boundAppId = options?.appId?.trim() || '';
+  const resolveAppId = (explicit?: string) => (explicit?.trim() || boundAppId);
+  const callTool = async (operation: Record<string, unknown>, signal?: AbortSignal) => {
+    const result = await invoke(operation, signal);
+    return {
+      content: [{ type: 'text' as const, text: formatToolJson(result) }],
+      details: result,
+    };
+  };
+
+  return [
+    defineTool({
+      name: 'workbench_list_actions',
+      label: 'List Workbench Actions & Live Context',
+      description:
+        'Read the active workbench micro-app registered UI actions (`useWorkbenchAction`) and current live screen context (`useWorkbenchContext`, such as active filters or draft counters). Call this before invoking actions.',
+      parameters: Type.Object({
+        appId: Type.Optional(Type.String()),
+      }),
+      execute: async (_id, params, signal) =>
+        callTool({ type: 'copilot.state.get', appId: resolveAppId(params.appId) }, signal),
+    }),
+    defineTool({
+      name: 'workbench_invoke_action',
+      label: 'Invoke Workbench UI Action',
+      description:
+        'Execute a semantic business action registered by the open workbench micro-app (such as setting filters, batch filling demand drafts from an uploaded spreadsheet, copying last month data, or saving drafts) so UI state updates identically to human interaction.',
+      parameters: Type.Object({
+        appId: Type.Optional(Type.String()),
+        action: Type.String({ description: 'Registered action name from workbench_list_actions.' }),
+        args: Type.Optional(Type.Record(Type.String(), Type.Any())),
+      }),
+      execute: async (_id, params, signal) =>
+        callTool(
+          {
+            type: 'copilot.action.invoke',
+            appId: resolveAppId(params.appId),
+            action: params.action,
+            ...(params.args ? { args: params.args } : {}),
+          },
+          signal,
+        ),
+    }),
+    defineTool({
+      name: 'workbench_query_dataset',
+      label: 'Query Enterprise Dataset',
+      description:
+        'Run read-only structured queries and aggregations (`filters`, `group_by`, `metrics`, `sort`, `page`, `page_size`) against authorized enterprise datasets to answer analytical questions or inspect metrics.',
+      parameters: Type.Object({
+        appId: Type.Optional(Type.String()),
+        datasetId: Type.String({ description: 'Dataset ID from Authorized Data Catalog or @[dataset] mention.' }),
+        select: Type.Optional(Type.Array(Type.String())),
+        filters: Type.Optional(
+          Type.Array(
+            Type.Object({
+              field: Type.String(),
+              op: Type.String(),
+              value: Type.Any(),
+            }),
+          ),
+        ),
+        group_by: Type.Optional(Type.Array(Type.String())),
+        metrics: Type.Optional(
+          Type.Array(
+            Type.Object({
+              as: Type.String(),
+              fn: Type.Union([
+                Type.Literal('count'),
+                Type.Literal('sum'),
+                Type.Literal('avg'),
+                Type.Literal('min'),
+                Type.Literal('max'),
+              ]),
+              field: Type.Optional(Type.String()),
+            }),
+          ),
+        ),
+        sort: Type.Optional(
+          Type.Array(
+            Type.Object({
+              field: Type.String(),
+              direction: Type.Optional(Type.Union([Type.Literal('asc'), Type.Literal('desc')])),
+            }),
+          ),
+        ),
+        page: Type.Optional(Type.Number()),
+        page_size: Type.Optional(Type.Number({ description: 'Rows per page (1-200, default 50).' })),
+      }),
+      execute: async (_id, params, signal) => {
+        const { appId, datasetId, ...query } = params;
+        return callTool(
+          {
+            type: 'dataset.query',
+            appId: resolveAppId(appId) || 'builtin.copilot',
+            datasetId,
+            query,
+          },
+          signal,
+        );
+      },
+    }),
+    defineTool({
+      name: 'workbench_query_local_table',
+      label: 'Query Local SQLite Table',
+      description: 'Read rows from a local SQLite table defined by the current micro-app schema.',
+      parameters: Type.Object({
+        appId: Type.Optional(Type.String()),
+        table: Type.String(),
+        where: Type.Optional(Type.Record(Type.String(), Type.Any())),
+        orderBy: Type.Optional(Type.String()),
+        desc: Type.Optional(Type.Boolean()),
+        limit: Type.Optional(Type.Number()),
+      }),
+      execute: async (_id, params, signal) =>
+        callTool({ type: 'db.query', ...params, appId: resolveAppId(params.appId) }, signal),
+    }),
+    defineTool({
+      name: 'workbench_mutate_local_table',
+      label: 'Mutate Local SQLite Table',
+      description:
+        'Insert, update, or delete a row in the current micro-app local SQLite table (only use when the app does not expose a higher-level UI action via workbench_list_actions). Never store no_store enterprise datasets here.',
+      parameters: Type.Object({
+        appId: Type.Optional(Type.String()),
+        op: Type.Union([Type.Literal('insert'), Type.Literal('update'), Type.Literal('delete')]),
+        table: Type.String(),
+        row: Type.Optional(Type.Record(Type.String(), Type.Any())),
+        id: Type.Optional(Type.Union([Type.String(), Type.Number()])),
+        patch: Type.Optional(Type.Record(Type.String(), Type.Any())),
+      }),
+      execute: async (_id, params, signal) => {
+        const appId = resolveAppId(params.appId);
+        if (params.op === 'insert') {
+          return callTool({ type: 'db.insert', appId, table: params.table, row: params.row ?? {} }, signal);
+        }
+        if (params.op === 'update') {
+          return callTool(
+            { type: 'db.update', appId, table: params.table, id: params.id ?? '', patch: params.patch ?? {} },
+            signal,
+          );
+        }
+        return callTool({ type: 'db.delete', appId, table: params.table, id: params.id ?? '' }, signal);
+      },
+    }),
+    defineTool({
+      name: 'workbench_read_kv',
+      label: 'Read App KV State',
+      description: 'Read persisted KV state (such as saved drafts or user settings) for the current micro-app.',
+      parameters: Type.Object({
+        appId: Type.Optional(Type.String()),
+        key: Type.String(),
+      }),
+      execute: async (_id, params, signal) =>
+        callTool({ type: 'kv.get', appId: resolveAppId(params.appId), key: params.key }, signal),
+    }),
+    defineTool({
+      name: 'workbench_write_kv',
+      label: 'Write App KV State',
+      description:
+        'Write persisted KV state for the current micro-app (fallback only when no higher-level UI action is available). Automatically notifies the open app UI to refresh.',
+      parameters: Type.Object({
+        appId: Type.Optional(Type.String()),
+        key: Type.String(),
+        value: Type.Any(),
+      }),
+      execute: async (_id, params, signal) =>
+        callTool({ type: 'kv.set', appId: resolveAppId(params.appId), key: params.key, value: params.value }, signal),
+    }),
+    defineTool({
+      name: 'workbench_list_attachment',
+      label: 'List Staged Attachment',
+      description:
+        'Inspect the index of a user-uploaded staged attachment (.xlsx sheets/columns, .zip files, or .docx/.pdf summary). Always call this before reading a .xlsx or .zip.',
+      parameters: Type.Object({
+        attachmentId: Type.String(),
+        path: Type.Optional(Type.String()),
+        limit: Type.Optional(Type.Number()),
+      }),
+      execute: async (_id, params, signal) => callTool({ type: 'attachment.list', ...params }, signal),
+    }),
+    defineTool({
+      name: 'workbench_read_attachment',
+      label: 'Read Staged Attachment',
+      description:
+        'Read paginated rows from an .xlsx worksheet, paginated text lines from .csv/.txt/.docx/.pdf/zip, or an image inside a .zip archive.',
+      parameters: Type.Object({
+        attachmentId: Type.String(),
+        path: Type.Optional(Type.String()),
+        sheet: Type.Optional(Type.String()),
+        offset: Type.Optional(Type.Number()),
+        limit: Type.Optional(Type.Number()),
+      }),
+      execute: async (_id, params, signal) => {
+        const result = await invoke({ type: 'attachment.read', ...params }, signal);
+        if (result && typeof result === 'object' && (result as { kind?: unknown }).kind === 'image') {
+          const img = result as {
+            attachmentId?: unknown;
+            path?: unknown;
+            mimeType?: unknown;
+            data?: unknown;
+            size?: unknown;
+          };
+          if (typeof img.data === 'string' && img.data && typeof img.mimeType === 'string' && img.mimeType) {
+            const summary = {
+              kind: 'image',
+              attachmentId: img.attachmentId,
+              path: img.path,
+              mimeType: img.mimeType,
+              size: img.size,
+            };
+            if (supportsImageInput) {
+              return {
+                content: [
+                  { type: 'text' as const, text: formatToolJson(summary) },
+                  { type: 'image' as const, data: img.data, mimeType: img.mimeType },
+                ],
+                details: summary,
+              };
+            }
+            return {
+              content: [
+                {
+                  type: 'text' as const,
+                  text: formatToolJson({
+                    kind: 'image_unsupported',
+                    attachmentId: img.attachmentId,
+                    path: img.path,
+                    mimeType: img.mimeType,
+                    size: img.size,
+                    message: 'The currently selected model does not support multimodal image input.',
+                  }),
+                },
+              ],
+              details: summary,
+            };
+          }
+        }
+        return {
+          content: [{ type: 'text' as const, text: formatToolJson(result) }],
+          details: result,
+        };
+      },
+    }),
+  ];
+}
+
+export function formatWorkbenchCopilotContext(input: {
+  appId?: string;
+  manifest?: { activeAppId?: string; apps?: Array<{ id: string; name: string }> };
+  app?: {
+    appId: string;
+    files?: Record<string, string>;
+    ddl?: string[];
+  } | null;
+  copilotState?: {
+    actions?: Array<{ name: string; description: string; parameters?: Record<string, unknown> }>;
+    context?: Record<string, unknown>;
+  } | null;
+  dataCatalogMd?: string;
+}): string {
+  const parts: string[] = ['## Workbench Copilot Runtime Context'];
+  const appId = input.appId || input.app?.appId || input.manifest?.activeAppId || '';
+  const appEntry = input.manifest?.apps?.find((a) => a.id === appId);
+  if (appId) {
+    parts.push(`- Active App: ${appEntry ? `${appEntry.name} (${appId})` : appId}`);
+  }
+  const metaJson = input.app?.files?.['meta.json'];
+  if (metaJson) {
+    try {
+      const parsed = JSON.parse(metaJson) as { description?: string; datasets?: string[] };
+      if (parsed.description) parts.push(`- App Purpose: ${parsed.description}`);
+      if (Array.isArray(parsed.datasets) && parsed.datasets.length) {
+        parts.push(`- Bound Datasets: ${parsed.datasets.join(', ')}`);
+      }
+    } catch {
+      // Ignore malformed meta.json.
+    }
+  }
+  if (input.copilotState?.actions?.length) {
+    parts.push(
+      `### Registered UI Actions\n${input.copilotState.actions
+        .map(
+          (a) =>
+            `- \`${a.name}\`: ${a.description}${a.parameters ? ` | params: ${JSON.stringify(a.parameters)}` : ''}`,
+        )
+        .join('\n')}`,
+    );
+  } else {
+    parts.push('### Registered UI Actions\n- (None registered; inspect DDL/KV or query datasets directly.)');
+  }
+  if (input.copilotState?.context && Object.keys(input.copilotState.context).length > 0) {
+    parts.push(
+      `### Live UI Context\n\`\`\`json\n${JSON.stringify(input.copilotState.context, null, 2).slice(0, 3000)}\n\`\`\``,
+    );
+  }
+  if (input.app?.ddl?.length) {
+    parts.push(`### Local SQLite DDL\n\`\`\`sql\n${input.app.ddl.join('\n')}\n\`\`\``);
+  }
+  if (input.dataCatalogMd) {
+    parts.push(`### Authorized Data Catalog\n${input.dataCatalogMd.slice(0, 5000)}`);
+  }
+  return parts.join('\n\n');
+}

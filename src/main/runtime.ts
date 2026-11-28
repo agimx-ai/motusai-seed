@@ -249,6 +249,18 @@ export class SeedRuntime {
   private readonly billedRelayStreams = new Map<string, string>();
   private readonly capabilityCalls = new Map<string, AbortController>();
   private readonly sandboxCalls = new Map<string, AbortController>();
+  private readonly workbenchCopilotState = new Map<
+    string,
+    {
+      actions: Array<{ name: string; description: string; parameters?: Record<string, unknown> }>;
+      context: Record<string, unknown>;
+      updatedAt: string;
+    }
+  >();
+  private readonly pendingCopilotActions = new Map<
+    string,
+    { resolve: (value: unknown) => void; reject: (error: Error) => void; timer: NodeJS.Timeout }
+  >();
   private readonly sandboxTasks = new Map<string, { requestId: string; taskId: string; operation: string }>();
   private readonly pluginBrowserAuthorization = new PluginBrowserAuthorization(buildConfig.appId, async (url) => {
     await shell.openExternal(url);
@@ -3691,7 +3703,136 @@ export class SeedRuntime {
           rows,
         };
       }
-      return await this.workbenchRuntime.call(operation as WorkbenchRuntimeOperation);
+      if (operation.type === 'copilot.state.get') {
+        const stateInput = z
+          .object({
+            type: z.literal('copilot.state.get'),
+            appId: z.string().min(1).max(64),
+          })
+          .parse(operation);
+        const state = this.workbenchCopilotState.get(stateInput.appId);
+        return (
+          state ?? {
+            actions: [],
+            context: {},
+            updatedAt: null,
+          }
+        );
+      }
+      if (operation.type === 'copilot.action.invoke') {
+        const invokeInput = z
+          .object({
+            type: z.literal('copilot.action.invoke'),
+            appId: z.string().min(1).max(64),
+            action: z.string().min(1).max(128),
+            args: z.record(z.string(), z.unknown()).optional(),
+          })
+          .parse(operation);
+        const requestId = randomUUID();
+        const result = await new Promise<unknown>((resolve, reject) => {
+          const timer = setTimeout(() => {
+            if (this.pendingCopilotActions.delete(requestId)) {
+              reject(new Error(`执行工作台动作「${invokeInput.action}」超时，请确认工作台页面已打开并已加载完成。`));
+            }
+          }, 25_000);
+          this.pendingCopilotActions.set(requestId, { resolve, reject, timer });
+          this.emit({
+            type: 'workbench.copilot_action_request',
+            requestId,
+            appId: invokeInput.appId,
+            action: invokeInput.action,
+            args: invokeInput.args ?? {},
+          });
+        });
+        return result;
+      }
+      if (operation.type === 'dataset.query') {
+        const queryInput = z
+          .object({
+            type: z.literal('dataset.query'),
+            appId: z.string().min(1).max(64).optional(),
+            datasetId: z.string().regex(/^[a-zA-Z0-9._-]{1,128}$/),
+            query: z
+              .object({
+                select: z.array(z.string().min(1).max(64)).max(100).optional(),
+                filters: z
+                  .array(
+                    z.object({
+                      field: z.string().min(1).max(64),
+                      op: z.string().min(1).max(32),
+                      value: z.unknown(),
+                    }),
+                  )
+                  .max(32)
+                  .optional(),
+                group_by: z.array(z.string().min(1).max(64)).max(16).optional(),
+                metrics: z
+                  .array(
+                    z.object({
+                      as: z.string().min(1).max(64),
+                      fn: z.enum(['count', 'sum', 'avg', 'min', 'max']),
+                      field: z.string().min(1).max(64).optional(),
+                    }),
+                  )
+                  .max(24)
+                  .optional(),
+                sort: z
+                  .array(
+                    z.object({
+                      field: z.string().min(1).max(64),
+                      direction: z.enum(['asc', 'desc']).optional(),
+                    }),
+                  )
+                  .max(6)
+                  .optional(),
+                page: z.number().int().min(1).max(10_000).optional(),
+                page_size: z.number().int().min(1).max(200).optional(),
+              })
+              .optional(),
+          })
+          .parse(operation);
+        const safePageSize = Math.min(200, Math.max(1, queryInput.query?.page_size ?? 50));
+        return await this.invokeWorkbenchHostService('seed.workbench.dataset.query', {
+          app_id: queryInput.appId || 'builtin.copilot',
+          dataset_id: queryInput.datasetId,
+          query: {
+            ...queryInput.query,
+            page: queryInput.query?.page ?? 1,
+            page_size: safePageSize,
+          },
+        });
+      }
+      const result = await this.workbenchRuntime.call(operation as WorkbenchRuntimeOperation);
+      const rawAppId = operation['appId'];
+      const opAppId = typeof rawAppId === 'string' ? rawAppId.trim() : '';
+      if (opAppId) {
+        if (operation.type === 'db.insert' || operation.type === 'db.update' || operation.type === 'db.delete') {
+          const table = operation['table'];
+          this.emit({
+            type: 'workbench.data_invalidated',
+            appId: opAppId,
+            scope: 'db',
+            ...(typeof table === 'string' && table ? { target: table } : {}),
+          });
+        } else if (operation.type === 'kv.set') {
+          const key = operation['key'];
+          this.emit({
+            type: 'workbench.data_invalidated',
+            appId: opAppId,
+            scope: 'kv',
+            ...(typeof key === 'string' && key ? { target: key } : {}),
+          });
+        } else if (operation.type === 'cloud.data.upsert' || operation.type === 'cloud.data.delete') {
+          const collection = operation['collection'];
+          this.emit({
+            type: 'workbench.data_invalidated',
+            appId: opAppId,
+            scope: 'cloud',
+            ...(typeof collection === 'string' && collection ? { target: collection } : {}),
+          });
+        }
+      }
+      return result;
     }
     if (service === 'seed.agent.tools.list') {
       const locale = resolveSeedLocale(this.store.languagePreference());
@@ -4297,8 +4438,42 @@ export class SeedRuntime {
     return result.filePaths[0]!;
   }
 
-  private workbenchBuildContextId(appId?: string): string {
-    return appId?.trim() ? `workbench:${appId.trim()}` : 'workbench:global';
+  private workbenchAssistantContextId(
+    appId?: string,
+    profile: import('../shared/agent-runtime').WorkbenchAssistantProfile = 'workbench-build',
+  ): string {
+    return appId?.trim() ? `${profile}:${appId.trim()}` : `${profile}:global`;
+  }
+
+  workbenchCopilotSync(input: {
+    appId: string;
+    actions: Array<{ name: string; description: string; parameters?: Record<string, unknown> }>;
+    context: Record<string, unknown>;
+  }): { ok: true } {
+    this.workbenchCopilotState.set(input.appId, {
+      actions: input.actions,
+      context: input.context,
+      updatedAt: new Date().toISOString(),
+    });
+    return { ok: true };
+  }
+
+  workbenchCopilotActionResult(input: {
+    requestId: string;
+    ok: boolean;
+    result?: unknown;
+    error?: string;
+  }): { ok: true } {
+    const waiter = this.pendingCopilotActions.get(input.requestId);
+    if (!waiter) return { ok: true };
+    this.pendingCopilotActions.delete(input.requestId);
+    clearTimeout(waiter.timer);
+    if (input.ok) {
+      waiter.resolve(input.result ?? { ok: true });
+    } else {
+      waiter.reject(new Error(input.error || '工作台动作执行失败。'));
+    }
+    return { ok: true };
   }
 
   async workbenchStageAttachment(
@@ -4307,12 +4482,17 @@ export class SeedRuntime {
     return await this.workbenchAttachments.stage(input);
   }
 
-  async workbenchBuildSession(input: { appId?: string; reset?: boolean }) {
-    const contextId = this.workbenchBuildContextId(input.appId);
+  async workbenchBuildSession(input: {
+    appId?: string;
+    profile?: import('../shared/agent-runtime').WorkbenchAssistantProfile;
+    reset?: boolean;
+  }) {
+    const profile = input.profile ?? 'workbench-build';
+    const contextId = this.workbenchAssistantContextId(input.appId, profile);
     const opened = (await this.agentRuntime.call({
       type: 'sessions.open',
       owner_id: 'builtin.workbench',
-      profile: 'workbench-build',
+      profile,
       context_id: contextId,
       cwd: this.workbenchRuntime.rootDir(),
       ...(input.reset ? { reset: true } : {}),
@@ -4332,24 +4512,26 @@ export class SeedRuntime {
 
   async workbenchBuildSubmit(input: {
     appId?: string;
+    profile?: import('../shared/agent-runtime').WorkbenchAssistantProfile;
     text: string;
     model?: string;
     thinking?: string;
     attachments?: import('../shared/contracts').WorkbenchBuildAttachment[];
     stylePrompt?: string;
   }) {
-    const contextId = this.workbenchBuildContextId(input.appId);
+    const profile = input.profile ?? 'workbench-build';
+    const contextId = this.workbenchAssistantContextId(input.appId, profile);
     const opened = (await this.agentRuntime.call({
       type: 'sessions.open',
       owner_id: 'builtin.workbench',
-      profile: 'workbench-build',
+      profile,
       context_id: contextId,
       cwd: this.workbenchRuntime.rootDir(),
     })) as { context_id: string; session_id: string };
     return (await this.agentRuntime.call({
       type: 'messages.submit',
       owner_id: 'builtin.workbench',
-      profile: 'workbench-build',
+      profile,
       context_id: opened.context_id,
       session_id: opened.session_id,
       text: input.text,

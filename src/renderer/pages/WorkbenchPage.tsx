@@ -64,6 +64,7 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
 
   // Full-canvas New Workbench hero mode & initial Stitch wireframe build transition
   const [creatingNew, setCreatingNew] = useState(() => workbenchSidebar.snapshot().creatingNew);
+  const [editMode, setEditMode] = useState(() => workbenchSidebar.snapshot().editMode);
   const [scaffolding, setScaffolding] = useState(false);
   const [initialBuild, setInitialBuild] = useState<{
     appId: string;
@@ -257,7 +258,13 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
     async (appId: string) => {
       setCreatingNew(false);
       setInitialBuild(null);
+      setEditMode(false);
+      setSelectMode(false);
+      setCanvasSelection(null);
+      setBuilderOpen(false);
+      setHistoryOpen(false);
       workbenchSidebar.setCreatingNew(false);
+      workbenchSidebar.setEditMode(false);
       try {
         await window.motusSeed.workbenchCall({ type: 'app.select', appId });
         await refreshSnapshot();
@@ -322,11 +329,23 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
         setInitialBuild(null);
         setBuilderOpen(false);
         setCreatingNew(true);
+        setEditMode(true);
         workbenchSidebar.setCreatingNew(true);
+        workbenchSidebar.setEditMode(true);
       } else if (action.type === 'import') {
         void handlePickAndInspectSeedApp();
       } else if (action.type === 'select') {
         void handleSelectApp(action.appId);
+      } else if (action.type === 'enter-edit') {
+        setEditMode(true);
+        workbenchSidebar.setEditMode(true);
+      } else if (action.type === 'exit-edit') {
+        setEditMode(false);
+        setSelectMode(false);
+        setCanvasSelection(null);
+        setHistoryOpen(false);
+        setBuilderOpen(false);
+        workbenchSidebar.setEditMode(false);
       } else if (action.type === 'cloud') {
         if (action.anchor) setCloudAnchor(action.anchor);
         setCloudOpen((prev) => !prev);
@@ -452,6 +471,8 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
 
   const handleRequestAutoFix = (targetAppId: string) => {
     const detail = runtimeError?.appId === targetAppId ? runtimeError.message : '请检查最近一次运行错误';
+    setEditMode(true);
+    workbenchSidebar.setEditMode(true);
     setBuilderOpen(true);
     setPendingPrompt({
       id: `autofix-${Date.now()}`,
@@ -498,6 +519,8 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
         .join('\n\n');
 
       setPendingAdoptedUpstreamCommitId(diff.sync_status.upstream_head_commit_id);
+      setEditMode(true);
+      workbenchSidebar.setEditMode(true);
       setBuilderOpen(true);
       setPendingPrompt({
         id: `adopt-upstream-${Date.now()}`,
@@ -537,14 +560,20 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
     }
   };
 
-  const handleAssistantRunFinished = useCallback(() => {
-    void refreshSnapshot().then(async (next) => {
-      const targetId = next?.manifest.activeAppId || initialBuild?.appId || activeAppId;
-      setLivePreviewMountedAppId(null);
-      if (targetId) await loadBundleForApp(targetId, 'published');
-      setInitialBuild((prev) => (prev && prev.appId === targetId ? null : prev));
-    });
-  }, [activeAppId, initialBuild?.appId, loadBundleForApp, refreshSnapshot]);
+  const handleAssistantRunFinished = useCallback(
+    (finishedProfile?: 'workbench-build' | 'workbench-copilot') => {
+      if (finishedProfile === 'workbench-copilot') {
+        return;
+      }
+      void refreshSnapshot().then(async (next) => {
+        const targetId = next?.manifest.activeAppId || initialBuild?.appId || activeAppId;
+        setLivePreviewMountedAppId(null);
+        if (targetId) await loadBundleForApp(targetId, 'published');
+        setInitialBuild((prev) => (prev && prev.appId === targetId ? null : prev));
+      });
+    },
+    [activeAppId, initialBuild?.appId, loadBundleForApp, refreshSnapshot],
+  );
 
   const handleElementSelected = useCallback((selection: WorkbenchCanvasSelection) => {
     setSelectMode(false);
@@ -651,6 +680,7 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
 
   const apps = snapshot?.manifest.apps ?? [];
   const effectiveAppId = activeAppId || initialBuild?.appId || '';
+  const assistantProfile = editMode || Boolean(initialBuild) ? 'workbench-build' : 'workbench-copilot';
   const showHero = !initialBuild && (creatingNew || apps.length === 0);
   const showGeneratingCanvas = Boolean(
     initialBuild &&
@@ -784,10 +814,15 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
             <WorkbenchAssistantPanel
               appId={effectiveAppId}
               appName={activeApp?.name}
+              profile={assistantProfile}
               open={builderOpen}
               onOpenChange={setBuilderOpen}
               selectMode={selectMode}
-              onToggleSelectMode={showGeneratingCanvas ? undefined : () => setSelectMode((prev) => !prev)}
+              onToggleSelectMode={
+                assistantProfile === 'workbench-build' && !showGeneratingCanvas
+                  ? () => setSelectMode((prev) => !prev)
+                  : undefined
+              }
               canvasSelection={canvasSelection}
               onClearSelection={() => setCanvasSelection(null)}
               onSubmitWithSelection={handleSubmitWithSelection}

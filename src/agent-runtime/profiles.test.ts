@@ -4,12 +4,19 @@ import { getProfilePolicy, listBuiltinAgentProfiles, resolveEffectiveToolPolicy 
 describe('builtin agent profiles', () => {
   it('enforces strict isolation on workbench profiles', () => {
     const build = getProfilePolicy('workbench-build');
+    const copilot = getProfilePolicy('workbench-copilot');
     const run = getProfilePolicy('workbench-run');
 
     expect(build.allowPluginTools).toBe(false);
     expect(build.allowMemoryWrite).toBe(false);
     expect(build.allowMemoryRead).toBe(true);
     expect(resolveEffectiveToolPolicy('workbench-build', 'default')).toBe('none');
+
+    expect(copilot.allowPluginTools).toBe(false);
+    expect(copilot.allowMemoryWrite).toBe(false);
+    expect(copilot.allowMemoryRead).toBe(true);
+    expect(copilot.allowInteractiveQuestions).toBe(true);
+    expect(resolveEffectiveToolPolicy('workbench-copilot', 'default')).toBe('none');
 
     expect(run.allowPluginTools).toBe(false);
     expect(run.allowMemoryRead).toBe(false);
@@ -26,6 +33,7 @@ describe('builtin agent profiles', () => {
       'general',
       'plugin-channel',
       'workbench-build',
+      'workbench-copilot',
       'workbench-run',
     ]);
   });

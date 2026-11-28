@@ -17,6 +17,8 @@ export type WorkbenchSidebarAction =
   | { type: 'create' }
   | { type: 'import' }
   | { type: 'select'; appId: string }
+  | { type: 'enter-edit' }
+  | { type: 'exit-edit' }
   | { type: 'cloud'; anchor?: WorkbenchPopoverAnchor }
   | { type: 'history' }
   | { type: 'delete' };
@@ -25,6 +27,7 @@ export type WorkbenchSidebarState = {
   apps: readonly WorkbenchManifestAppEntry[];
   activeAppId: string;
   creatingNew: boolean;
+  editMode: boolean;
   runningAppIds: readonly string[];
   loaded: boolean;
 };
@@ -33,6 +36,7 @@ const EMPTY_STATE: WorkbenchSidebarState = {
   apps: [],
   activeAppId: '',
   creatingNew: false,
+  editMode: false,
   runningAppIds: [],
   loaded: false,
 };
@@ -97,6 +101,12 @@ export const workbenchSidebar = {
     emit();
   },
 
+  setEditMode(editMode: boolean): void {
+    if (state.editMode === editMode) return;
+    state = { ...state, editMode };
+    emit();
+  },
+
   setAppRunning(appId: string, running: boolean): void {
     if (!appId) return;
     const exists = state.runningAppIds.includes(appId);
@@ -131,10 +141,16 @@ export const workbenchSidebar = {
 
   dispatchAction(action: WorkbenchSidebarAction): void {
     if (action.type === 'create') {
-      state = { ...state, creatingNew: true };
+      state = { ...state, creatingNew: true, editMode: true };
       emit();
     } else if (action.type === 'select') {
-      state = { ...state, creatingNew: false, activeAppId: action.appId };
+      state = { ...state, creatingNew: false, activeAppId: action.appId, editMode: false };
+      emit();
+    } else if (action.type === 'enter-edit') {
+      state = { ...state, editMode: true };
+      emit();
+    } else if (action.type === 'exit-edit') {
+      state = { ...state, editMode: false };
       emit();
     }
     if (actionListeners.size === 0) {
@@ -157,8 +173,8 @@ export const workbenchSidebar = {
   },
 
   /** Reset store for deterministic unit tests. */
-  resetForTest(next: WorkbenchSidebarState = EMPTY_STATE): void {
-    state = next;
+  resetForTest(next?: Partial<WorkbenchSidebarState>): void {
+    state = { ...EMPTY_STATE, ...next };
     pendingAction = null;
     emit();
   },

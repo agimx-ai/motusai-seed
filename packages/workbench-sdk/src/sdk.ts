@@ -5,6 +5,8 @@ import type {
   DatasetQuery,
   DatasetQueryResult,
   WorkbenchBridgeRequest,
+  WorkbenchCopilotActionDescriptor,
+  WorkbenchDataInvalidationEvent,
 } from './contracts.js';
 
 export type WorkbenchBridgeTransport = (request: WorkbenchBridgeRequest) => Promise<unknown>;
@@ -15,38 +17,132 @@ export function setWorkbenchBridgeTransport(transport: WorkbenchBridgeTransport 
   activeTransport = transport;
 }
 
-function defaultWindowBridgeTransport(): WorkbenchBridgeTransport {
-  const pending = new Map<string, { resolve(value: unknown): void; reject(error: Error): void }>();
-  let installed = false;
-  let seq = 0;
+type RegisteredCopilotAction = {
+  descriptor: WorkbenchCopilotActionDescriptor;
+  handlerRef: { current: (args: Record<string, unknown>) => unknown | Promise<unknown> };
+};
 
-  const ensureListener = () => {
-    if (installed || typeof window === 'undefined') return;
-    installed = true;
-    window.addEventListener('message', (event: MessageEvent) => {
-      const data = event.data as
-        | { channel?: string; requestId?: string; ok?: boolean; result?: unknown; error?: string }
-        | undefined;
-      if (!data || data.channel !== 'seed-workbench:rpc-response' || typeof data.requestId !== 'string') return;
-      const waiter = pending.get(data.requestId);
+const registeredActions = new Map<string, RegisteredCopilotAction>();
+const registeredContexts = new Map<string, unknown>();
+const dataInvalidationListeners = new Set<(event: WorkbenchDataInvalidationEvent) => void>();
+let copilotSyncTimer: ReturnType<typeof setTimeout> | null = null;
+let messageBridgeInstalled = false;
+
+function postToHost(payload: Record<string, unknown>): void {
+  if (typeof window === 'undefined' || !window.parent || window.parent === window) return;
+  window.parent.postMessage(payload, '*');
+}
+
+function emitCopilotSyncNow(): void {
+  postToHost({
+    channel: 'seed-workbench:copilot-sync',
+    actions: Array.from(registeredActions.values()).map((entry) => entry.descriptor),
+    context: Object.fromEntries(registeredContexts.entries()),
+  });
+}
+
+function scheduleCopilotSync(): void {
+  if (typeof window === 'undefined' || !window.parent || window.parent === window) return;
+  if (copilotSyncTimer !== null) clearTimeout(copilotSyncTimer);
+  copilotSyncTimer = setTimeout(() => {
+    copilotSyncTimer = null;
+    emitCopilotSyncNow();
+  }, 80);
+}
+
+const pendingBridgeRequests = new Map<string, { resolve(value: unknown): void; reject(error: Error): void }>();
+
+function ensureSandboxMessageListener(): void {
+  if (messageBridgeInstalled || typeof window === 'undefined') return;
+  messageBridgeInstalled = true;
+  window.addEventListener('message', (event: MessageEvent) => {
+    const data = event.data as Record<string, unknown> | undefined;
+    if (!data || typeof data !== 'object') return;
+    const channel = data.channel;
+
+    if (channel === 'seed-workbench:rpc-response' && typeof data.requestId === 'string') {
+      const waiter = pendingBridgeRequests.get(data.requestId);
       if (!waiter) return;
-      pending.delete(data.requestId);
+      pendingBridgeRequests.delete(data.requestId);
       if (data.ok) waiter.resolve(data.result);
-      else waiter.reject(new Error(data.error || 'Workbench bridge request failed.'));
-    });
-  };
+      else waiter.reject(new Error(typeof data.error === 'string' ? data.error : 'Workbench bridge request failed.'));
+      return;
+    }
+
+    if (channel === 'seed-workbench:copilot-sync-request') {
+      emitCopilotSyncNow();
+      return;
+    }
+
+    if (channel === 'seed-workbench:data-invalidated') {
+      const scope =
+        data.scope === 'db' || data.scope === 'kv' || data.scope === 'cloud' || data.scope === 'all'
+          ? data.scope
+          : 'all';
+      const target = typeof data.target === 'string' && data.target ? data.target : undefined;
+      for (const listener of dataInvalidationListeners) {
+        try {
+          listener({ scope, ...(target ? { target } : {}) });
+        } catch {
+          // Ignore individual listener failures.
+        }
+      }
+      return;
+    }
+
+    if (channel === 'seed-workbench:copilot-action-invoke' && typeof data.requestId === 'string') {
+      const requestId = data.requestId;
+      const name = typeof data.name === 'string' ? data.name : '';
+      const args =
+        data.args && typeof data.args === 'object' && !Array.isArray(data.args)
+          ? (data.args as Record<string, unknown>)
+          : {};
+      const registered = registeredActions.get(name);
+      if (!registered) {
+        postToHost({
+          channel: 'seed-workbench:copilot-action-result',
+          requestId,
+          ok: false,
+          error: `当前微应用未注册业务动作：${name || '(empty)'}`,
+        });
+        return;
+      }
+      Promise.resolve()
+        .then(() => registered.handlerRef.current(args))
+        .then((result) => {
+          postToHost({
+            channel: 'seed-workbench:copilot-action-result',
+            requestId,
+            ok: true,
+            result: result ?? { ok: true },
+          });
+        })
+        .catch((cause) => {
+          postToHost({
+            channel: 'seed-workbench:copilot-action-result',
+            requestId,
+            ok: false,
+            error: cause instanceof Error ? cause.message : String(cause),
+          });
+        });
+    }
+  });
+}
+
+function defaultWindowBridgeTransport(): WorkbenchBridgeTransport {
+  let seq = 0;
 
   return (request: WorkbenchBridgeRequest) => {
     if (typeof window === 'undefined' || !window.parent || window.parent === window) {
       return Promise.reject(new Error('Workbench sandbox bridge is unavailable outside the sandbox iframe.'));
     }
-    ensureListener();
+    ensureSandboxMessageListener();
     const requestId = `wb-${Date.now()}-${++seq}`;
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
-        if (pending.delete(requestId)) reject(new Error(`Workbench bridge timeout: ${request.type}`));
+        if (pendingBridgeRequests.delete(requestId)) reject(new Error(`Workbench bridge timeout: ${request.type}`));
       }, 60_000);
-      pending.set(requestId, {
+      pendingBridgeRequests.set(requestId, {
         resolve: (value) => {
           clearTimeout(timer);
           resolve(value);
@@ -121,6 +217,19 @@ export function useTableQuery<TRow extends Record<string, unknown> = Record<stri
   useEffect(() => {
     void refetch();
   }, [refetch]);
+
+  useEffect(() => {
+    if (options.enabled === false) return;
+    const listener = (evt: WorkbenchDataInvalidationEvent) => {
+      if (evt.scope === 'all' || (evt.scope === 'db' && (!evt.target || evt.target === table))) {
+        void refetch();
+      }
+    };
+    dataInvalidationListeners.add(listener);
+    return () => {
+      dataInvalidationListeners.delete(listener);
+    };
+  }, [options.enabled, refetch, table]);
 
   return { rows, loading, error, refetch };
 }
@@ -255,6 +364,19 @@ export function useCloudCollection<TData extends Record<string, unknown> = Recor
   }, [refetch]);
 
   useEffect(() => {
+    if (options.enabled === false || !collection) return;
+    const listener = (evt: WorkbenchDataInvalidationEvent) => {
+      if (evt.scope === 'all' || (evt.scope === 'cloud' && (!evt.target || evt.target === collection))) {
+        void refetch();
+      }
+    };
+    dataInvalidationListeners.add(listener);
+    return () => {
+      dataInvalidationListeners.delete(listener);
+    };
+  }, [collection, options.enabled, refetch]);
+
+  useEffect(() => {
     const intervalSec = options.refreshSeconds ?? 5;
     if (intervalSec < 2 || options.enabled === false) return;
     const timer = setInterval(() => void refetch(), intervalSec * 1000);
@@ -351,7 +473,7 @@ export function useKvState<T>(key: string, initialValue: T): [T, (next: T) => vo
   const [value, setValue] = useState<T>(initialValue);
   const [loaded, setLoaded] = useState(false);
 
-  useEffect(() => {
+  const loadLatest = useCallback(() => {
     let active = true;
     void invokeWorkbenchBridge<{ found: boolean; value: T }>({ type: 'kv.get', key })
       .then((result) => {
@@ -367,6 +489,24 @@ export function useKvState<T>(key: string, initialValue: T): [T, (next: T) => vo
     };
   }, [key]);
 
+  useEffect(() => loadLatest(), [loadLatest]);
+
+  useEffect(() => {
+    const listener = (evt: WorkbenchDataInvalidationEvent) => {
+      if (evt.scope === 'all' || (evt.scope === 'kv' && (!evt.target || evt.target === key))) {
+        void invokeWorkbenchBridge<{ found: boolean; value: T }>({ type: 'kv.get', key })
+          .then((result) => {
+            if (result?.found) setValue(result.value);
+          })
+          .catch(() => undefined);
+      }
+    };
+    dataInvalidationListeners.add(listener);
+    return () => {
+      dataInvalidationListeners.delete(listener);
+    };
+  }, [key]);
+
   const update = useCallback(
     (next: T) => {
       setValue(next);
@@ -376,4 +516,78 @@ export function useKvState<T>(key: string, initialValue: T): [T, (next: T) => vo
   );
 
   return [value, update, loaded];
+}
+
+/**
+ * Exposes lightweight read-only screen state from the micro-app to the runtime Business Copilot.
+ */
+export function useWorkbenchContext(key: string, value: unknown): void {
+  const serialized = (() => {
+    try {
+      return JSON.stringify(value) ?? 'undefined';
+    } catch {
+      return String(value);
+    }
+  })();
+  const latestValueRef = useRef(value);
+  latestValueRef.current = value;
+
+  useEffect(() => {
+    if (!key) return;
+    ensureSandboxMessageListener();
+    registeredContexts.set(key, latestValueRef.current);
+    scheduleCopilotSync();
+    return () => {
+      registeredContexts.delete(key);
+      scheduleCopilotSync();
+    };
+  }, [key, serialized]);
+}
+
+export type WorkbenchActionSpec<
+  TArgs extends Record<string, unknown> = Record<string, unknown>,
+  TResult = unknown,
+> = {
+  name: string;
+  description: string;
+  parameters?: Record<string, unknown>;
+  handler: (args: TArgs) => TResult | Promise<TResult>;
+};
+
+/**
+ * Registers an in-app operational action so the runtime Business Copilot executes the exact same UI logic as humans.
+ */
+export function useWorkbenchAction<
+  TArgs extends Record<string, unknown> = Record<string, unknown>,
+  TResult = unknown,
+>(spec: WorkbenchActionSpec<TArgs, TResult>): void {
+  const handlerRef = useRef<(args: Record<string, unknown>) => unknown | Promise<unknown>>(
+    spec.handler as (args: Record<string, unknown>) => unknown | Promise<unknown>,
+  );
+  handlerRef.current = spec.handler as (args: Record<string, unknown>) => unknown | Promise<unknown>;
+  const paramsKey = (() => {
+    try {
+      return spec.parameters ? JSON.stringify(spec.parameters) : '';
+    } catch {
+      return '';
+    }
+  })();
+
+  useEffect(() => {
+    if (!spec.name) return;
+    ensureSandboxMessageListener();
+    registeredActions.set(spec.name, {
+      descriptor: {
+        name: spec.name,
+        description: spec.description,
+        ...(spec.parameters ? { parameters: spec.parameters } : {}),
+      },
+      handlerRef,
+    });
+    scheduleCopilotSync();
+    return () => {
+      registeredActions.delete(spec.name);
+      scheduleCopilotSync();
+    };
+  }, [spec.name, spec.description, paramsKey]);
 }

@@ -1,5 +1,5 @@
 import type { ChatTransport, DynamicToolUIPart, UIMessage, UIMessageChunk } from 'ai';
-import type { BuiltinAgentRunEvent, BuiltinAgentSessionMessage } from '../../../shared/agent-runtime';
+import type { BuiltinAgentRunEvent, BuiltinAgentSessionMessage, WorkbenchAssistantProfile } from '../../../shared/agent-runtime';
 import type { WorkbenchBuildAttachment } from '../../../shared/contracts';
 import type { WorkbenchCanvasAiPhase } from './workbench-canvas-context';
 
@@ -28,9 +28,10 @@ export type WorkbenchChatTransportApi = Pick<
 
 export type ElectronWorkbenchChatTransportOptions = {
   getAppId: () => string;
+  getProfile?: () => WorkbenchAssistantProfile;
   getModel?: () => string | undefined;
   onRunStatusChange?: (appId: string, running: boolean) => void;
-  onRunFinished?: (appId: string) => void;
+  onRunFinished?: (appId: string, profile: WorkbenchAssistantProfile) => void;
   onAgentActivity?: (event: WorkbenchAgentActivityEvent) => void;
   api?: WorkbenchChatTransportApi;
 };
@@ -214,15 +215,17 @@ export function sessionMessagesToUIMessages(messages: BuiltinAgentSessionMessage
 export class ElectronWorkbenchChatTransport implements ChatTransport<WorkbenchUIMessage> {
   readonly resumeStreamIsReplay = true;
   private readonly getAppId: () => string;
+  private readonly getProfile: () => WorkbenchAssistantProfile;
   private readonly getModel?: () => string | undefined;
   private readonly onRunStatusChange?: (appId: string, running: boolean) => void;
-  private readonly onRunFinished?: (appId: string) => void;
+  private readonly onRunFinished?: (appId: string, profile: WorkbenchAssistantProfile) => void;
   private readonly onAgentActivity?: (event: WorkbenchAgentActivityEvent) => void;
   private readonly api: WorkbenchChatTransportApi;
   private readonly activeRunIds = new Map<string, string>();
 
   constructor(options: ElectronWorkbenchChatTransportOptions) {
     this.getAppId = options.getAppId;
+    this.getProfile = options.getProfile ?? (() => 'workbench-build');
     this.getModel = options.getModel;
     this.onRunStatusChange = options.onRunStatusChange;
     this.onRunFinished = options.onRunFinished;
@@ -230,21 +233,31 @@ export class ElectronWorkbenchChatTransport implements ChatTransport<WorkbenchUI
     this.api = options.api ?? window.motusSeed;
   }
 
+  private runMapKey(profile: WorkbenchAssistantProfile, appId: string): string {
+    return `${profile}:${appId}`;
+  }
+
   /**
    * Explicitly cancels the backend run for an app (only invoked when the user clicks Stop).
    * Switching apps or navigating away only detaches the UI stream without cancelling backend work.
    */
-  async cancelActiveRun(appId: string): Promise<void> {
-    let runId = this.activeRunIds.get(appId);
+  async cancelActiveRun(appId: string, explicitProfile?: WorkbenchAssistantProfile): Promise<void> {
+    const profile = explicitProfile ?? this.getProfile();
+    const mapKey = this.runMapKey(profile, appId);
+    let runId = this.activeRunIds.get(mapKey);
     if (!runId) {
-      const session = await this.api.workbenchBuildSession({ ...(appId ? { appId } : {}) }).catch(() => null);
+      const session = await this.api
+        .workbenchBuildSession({ ...(appId ? { appId } : {}), ...(profile !== 'workbench-build' ? { profile } : {}) })
+        .catch(() => null);
       if (session?.run?.status === 'running') runId = session.run.run_id;
     }
     if (!runId) return;
-    this.activeRunIds.delete(appId);
+    this.activeRunIds.delete(mapKey);
     await this.api.workbenchBuildCancel(runId).catch(() => undefined);
     this.onRunStatusChange?.(appId, false);
-    this.onAgentActivity?.({ appId, phase: 'idle' });
+    if (profile === 'workbench-build') {
+      this.onAgentActivity?.({ appId, phase: 'idle' });
+    }
   }
 
   async sendMessages(options: {
@@ -262,13 +275,14 @@ export class ElectronWorkbenchChatTransport implements ChatTransport<WorkbenchUI
     if (!text) {
       return new ReadableStream<UIMessageChunk>({
         start(controller) {
-          controller.enqueue({ type: 'error', errorText: '请输入构建指令后再发送。' });
+          controller.enqueue({ type: 'error', errorText: '请输入指令后再发送。' });
           controller.close();
         },
       });
     }
 
     const appId = this.getAppId();
+    const profile = this.getProfile();
     const model = this.getModel?.();
     const bodyRecord = options.body && typeof options.body === 'object' ? (options.body as Record<string, unknown>) : undefined;
     const attachments = Array.isArray(bodyRecord?.attachments)
@@ -280,27 +294,32 @@ export class ElectronWorkbenchChatTransport implements ChatTransport<WorkbenchUI
         : undefined;
     const submitted = await this.api.workbenchBuildSubmit({
       ...(appId ? { appId } : {}),
+      ...(profile !== 'workbench-build' ? { profile } : {}),
       text,
       ...(model ? { model } : {}),
       ...(attachments?.length ? { attachments } : {}),
       ...(stylePrompt ? { stylePrompt } : {}),
     });
-    this.activeRunIds.set(appId, submitted.run_id);
+    this.activeRunIds.set(this.runMapKey(profile, appId), submitted.run_id);
     this.onRunStatusChange?.(appId, true);
 
-    return this.streamRun(submitted.run_id, appId, options.abortSignal, undefined, text);
+    return this.streamRun(submitted.run_id, appId, profile, options.abortSignal, undefined, text);
   }
 
   async reconnectToStream(): Promise<ReadableStream<UIMessageChunk> | null> {
     const appId = this.getAppId();
+    const profile = this.getProfile();
     try {
-      const session = await this.api.workbenchBuildSession({ ...(appId ? { appId } : {}) });
+      const session = await this.api.workbenchBuildSession({
+        ...(appId ? { appId } : {}),
+        ...(profile !== 'workbench-build' ? { profile } : {}),
+      });
       if (session.run?.status === 'running') {
-        this.activeRunIds.set(appId, session.run.run_id);
+        this.activeRunIds.set(this.runMapKey(profile, appId), session.run.run_id);
         this.onRunStatusChange?.(appId, true);
-        return this.streamRun(session.run.run_id, appId, undefined, parseTimestamp(session.run.started_at));
+        return this.streamRun(session.run.run_id, appId, profile, undefined, parseTimestamp(session.run.started_at));
       }
-      this.activeRunIds.delete(appId);
+      this.activeRunIds.delete(this.runMapKey(profile, appId));
       this.onRunStatusChange?.(appId, false);
       return null;
     } catch {
@@ -311,15 +330,18 @@ export class ElectronWorkbenchChatTransport implements ChatTransport<WorkbenchUI
   private streamRun(
     runId: string,
     appId: string,
+    profile: WorkbenchAssistantProfile,
     abortSignal?: AbortSignal,
     initialStartedAt?: number,
     hintText?: string,
   ): ReadableStream<UIMessageChunk> {
     const api = this.api;
     const activeRunIds = this.activeRunIds;
+    const mapKey = this.runMapKey(profile, appId);
+    const isBuildProfile = profile === 'workbench-build';
     const onRunStatusChange = this.onRunStatusChange;
     const onRunFinished = this.onRunFinished;
-    const onAgentActivity = this.onAgentActivity;
+    const onAgentActivity = isBuildProfile ? this.onAgentActivity : undefined;
 
     return new ReadableStream<UIMessageChunk>({
       async start(controller) {
@@ -588,9 +610,9 @@ export class ElectronWorkbenchChatTransport implements ChatTransport<WorkbenchUI
         } finally {
           abortSignal?.removeEventListener('abort', onAbort);
           if (completedOnServer) {
-            if (activeRunIds.get(appId) === runId) activeRunIds.delete(appId);
+            if (activeRunIds.get(mapKey) === runId) activeRunIds.delete(mapKey);
             onRunStatusChange?.(appId, false);
-            onRunFinished?.(appId);
+            onRunFinished?.(appId, profile);
           }
           if (!closed) {
             closed = true;

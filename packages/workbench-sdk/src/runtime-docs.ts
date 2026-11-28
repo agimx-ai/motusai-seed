@@ -29,7 +29,8 @@ export const WORKBENCH_AGENTS_MD = `# MotusAI Seed 个人工作台微应用开�
    - **满宽呼吸感布局**：顶层始终使用 \`<WorkbenchPage>\` 占满画布宽度（严禁自己再套 \`max-w-3xl\` / \`max-w-4xl\` 窄居中容器）；沙箱默认桌面宽度约 \`740–960px\`，4 列指标必须使用 \`<StatGrid columns={4}>\` 或 \`grid-cols-2 sm:grid-cols-4\`（用 \`sm:\` 而非 \`md:\` / \`lg:\`），确保桌面端始终一行 4 列紧凑平铺，不折成占满首屏的 2×2 大方块。
    - **按场景与风格预设自适应**：严格遵循用户选定的视觉风格预设，禁止给每个工作台硬塞装饰性的深蓝紫渐变大横幅或口号文案；仅在用户选择了 \`流光玻璃 (Glass Aura)\` 或明确要求汇报/展示型总览看板时才使用聚焦摘要横幅。填报、台账、审批、库存明细等高频操作型工作台应直接从紧凑 4 列核心指标卡、筛选栏与业务数据主区起手，把首屏空间还给业务数据；纯汇报看板可在首屏下半区配合 \`BarChart\` / \`LineChart\` / \`PieChart\` 与交互切换控件。
    - **强主题一致**：只使用 \`@workbench/ui\` 提供的 shadcn/ui 原语与 Studio Admin 复合组件，以及 OKLCH 语义令牌（\`bg-background\` / \`bg-card\` / \`bg-primary\` / \`text-primary-foreground\` / \`bg-secondary\` / \`bg-muted\` / \`text-foreground\` / \`text-muted-foreground\` / \`border-border\` / \`text-destructive\`），同时保证亮色与深色模式都具备高对比度和层次感。禁止手写裸 \`<table>\`、原生 \`<select>\`、裸 \`<input type="checkbox">\`、原生 \`<input type="date">\`/\`<input type="month">\` 或手搓 \`<div>\` 柱状图——优先使用 \`Checkbox\`、\`Combobox\`、\`DatePicker\`/\`MonthPicker\`、\`DropdownMenu\`、\`AlertDialog\`、\`Pagination\` 与 \`BarChart\`/\`LineChart\`/\`PieChart\`，并用 Tailwind 自由组合领域布局；状态标签统一使用 \`StatusBadge\` 或克制 \`Badge variant="outline"\`。
-7. **校验闭环**：每次修改后必须通过 \`workbench_verify\` 才能 \`workbench_publish\`；遇到编译、类型或合规错误先读精确报错行号自动修复。
+7. **为使用态业务助手暴露语义化动作与上下文**：凡是包含筛选、表单录入、批量填报、状态切换或保存草稿的微应用，请从 \`@workbench/sdk\` 引入 \`useWorkbenchAction\` 与 \`useWorkbenchContext\`，把当前关键筛选/汇总上下文和核心操作暴露给运行态助手，让人机共享同一套校验与页面刷新逻辑。
+8. **校验闭环**：每次修改后必须通过 \`workbench_verify\` 才能 \`workbench_publish\`；遇到编译、类型或合规错误先读精确报错行号自动修复。
 `;
 
 export const WORKBENCH_REACT_DTS = `// Built-in ambient declarations for Workbench React 19 / JSX / lucide-react / zod typechecking.
@@ -249,6 +250,16 @@ export const WORKBENCH_SDK_DTS = `declare module '@workbench/sdk' {
     busy: boolean;
   };
   export function useKvState<T>(key: string, initialValue: T): [T, (next: T) => void, boolean];
+  export function useWorkbenchContext(key: string, value: unknown): void;
+  export function useWorkbenchAction<
+    TArgs extends Record<string, unknown> = Record<string, unknown>,
+    TResult = unknown,
+  >(spec: {
+    name: string;
+    description: string;
+    parameters?: Record<string, unknown>;
+    handler: (args: TArgs) => TResult | Promise<TResult>;
+  }): void;
   export const toast: {
     info: (message: string) => void;
     success: (message: string) => void;
