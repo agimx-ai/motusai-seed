@@ -25,6 +25,8 @@ export type PromptComposerProps = {
   onKeyDown?: (event: KeyboardEvent<HTMLTextAreaElement>) => void;
   textareaRef?: RefObject<HTMLTextAreaElement | null>;
   placeholder?: string;
+  ghostSuggestion?: string;
+  ghostHintLabel?: string;
   rows?: number;
   disabled?: boolean;
   textareaClassName?: string;
@@ -78,6 +80,8 @@ export function PromptComposer({
   onKeyDown,
   textareaRef,
   placeholder,
+  ghostSuggestion,
+  ghostHintLabel = 'Tab',
   rows = 2,
   disabled = false,
   textareaClassName,
@@ -187,6 +191,9 @@ export function PromptComposer({
     return () => window.removeEventListener('keydown', handleWindowKeyDown, true);
   }, [isVoiceListening, voice]);
 
+  const trimmedGhost = ghostSuggestion?.trim() ?? '';
+  const showGhostSuggestion = Boolean(trimmedGhost && !value && !disabled && !isVoiceMode);
+
   const formContent = (
     <form
       onSubmit={onSubmit}
@@ -226,26 +233,48 @@ export function PromptComposer({
       ) : bodyOverride ? (
         bodyOverride
       ) : (
-        <textarea
-          ref={resolvedTextareaRef}
-          rows={rows}
-          value={value}
-          disabled={disabled}
-          onChange={(event) => onChange(event.target.value, event.target.selectionStart ?? event.target.value.length)}
-          onClick={(event) => {
-            const el = event.currentTarget;
-            onTextareaClick?.(el.selectionStart ?? el.value.length);
-          }}
-          onKeyDown={onKeyDown}
-          placeholder={placeholder}
-          className={cn(
-            'block w-full resize-none bg-transparent text-black/90 placeholder:text-black/35 focus:outline-none disabled:opacity-50 dark:text-white/90 dark:placeholder:text-white/35',
-            compact
-              ? 'max-h-28 px-2.5 pt-1.5 pb-2.5 text-[13.5px] leading-5'
-              : 'px-2.5 pt-2 pb-4 text-[15px] leading-relaxed',
-            textareaClassName,
+        <div className="grid w-full [&>*]:col-start-1 [&>*]:row-start-1">
+          <textarea
+            ref={resolvedTextareaRef}
+            rows={rows}
+            value={value}
+            disabled={disabled}
+            onChange={(event) => onChange(event.target.value, event.target.selectionStart ?? event.target.value.length)}
+            onClick={(event) => {
+              const el = event.currentTarget;
+              onTextareaClick?.(el.selectionStart ?? el.value.length);
+            }}
+            onKeyDown={onKeyDown}
+            placeholder={showGhostSuggestion ? '' : placeholder}
+            className={cn(
+              'block w-full resize-none bg-transparent text-black/90 placeholder:text-black/35 focus:outline-none disabled:opacity-50 dark:text-white/90 dark:placeholder:text-white/35',
+              compact
+                ? 'max-h-28 px-2.5 pt-1.5 pb-2.5 text-[13.5px] leading-5'
+                : 'px-2.5 pt-2 pb-4 text-[15px] leading-relaxed',
+              textareaClassName,
+            )}
+          />
+          {showGhostSuggestion && (
+            <div
+              data-slot="prompt-composer-ghost"
+              aria-hidden="true"
+              className={cn(
+                'pointer-events-none select-none overflow-hidden text-black/38 dark:text-white/38',
+                compact
+                  ? 'max-h-28 px-2.5 pt-1.5 pb-2.5 text-[13.5px] leading-5'
+                  : 'px-2.5 pt-2 pb-4 text-[15px] leading-relaxed',
+                textareaClassName,
+              )}
+            >
+              <span className="line-clamp-2 break-words">
+                <span>{trimmedGhost}</span>
+                <kbd className="ml-1.5 inline-flex align-baseline rounded-[5px] border border-black/[0.12] bg-black/[0.04] px-1.5 py-[1px] font-sans text-[10px] font-medium leading-[14px] text-black/48 dark:border-white/[0.14] dark:bg-white/[0.07] dark:text-white/50">
+                  {ghostHintLabel}
+                </kbd>
+              </span>
+            </div>
           )}
-        />
+        </div>
       )}
 
       <div className="flex items-center gap-1">

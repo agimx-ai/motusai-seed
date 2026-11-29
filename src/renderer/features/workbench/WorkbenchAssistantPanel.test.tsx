@@ -5,6 +5,7 @@ import { I18nextProvider } from 'react-i18next';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { seedI18nResources } from '../../i18n/resources';
 import type { WorkbenchCanvasSelection } from './workbench-canvas-context';
+import { clearAppNextStepSuggestions } from './workbench-next-suggestion';
 import { WorkbenchAssistantPanel } from './WorkbenchAssistantPanel';
 
 function setupMockBridge() {
@@ -60,6 +61,7 @@ function renderPanel(props: {
 
 describe('WorkbenchAssistantPanel dual-mode layout', () => {
   beforeEach(() => {
+    clearAppNextStepSuggestions('app-32n3d5a');
     setupMockBridge();
   });
 
@@ -546,5 +548,187 @@ describe('WorkbenchAssistantPanel dual-mode layout', () => {
       expect(screen.getAllByText('等待你确认：确定工作台用途')).toHaveLength(1);
     });
     expect(screen.queryByText(/正在规划修改/)).toBeNull();
+  });
+
+  it('renders light and dark themed assistant icons without empty welcome cards across build and copilot modes', () => {
+    const buildRender = renderPanel({ profile: 'workbench-build', open: true });
+    const buildLightImgs = buildRender.container.querySelectorAll('.seed-themed-icon-light');
+    const buildDarkImgs = buildRender.container.querySelectorAll('.seed-themed-icon-dark');
+    expect(buildLightImgs.length).toBe(1);
+    expect(buildDarkImgs.length).toBe(1);
+    expect(screen.queryByText('告诉 AI 你想构建什么')).toBeNull();
+    expect(screen.queryByText(/加一个关键词搜索框/)).toBeNull();
+    buildRender.unmount();
+
+    const launcherRender = renderPanel({ profile: 'workbench-copilot', open: false });
+    expect(launcherRender.container.querySelectorAll('.seed-themed-icon-light').length).toBe(1);
+    expect(launcherRender.container.querySelectorAll('.seed-themed-icon-dark').length).toBe(1);
+    launcherRender.unmount();
+
+    const cardRender = renderPanel({ profile: 'workbench-copilot', open: true });
+    expect(cardRender.container.querySelectorAll('.seed-themed-icon-light').length).toBe(1);
+    expect(cardRender.container.querySelectorAll('.seed-themed-icon-dark').length).toBe(1);
+    expect(screen.queryByText('工作台业务助手已就绪')).toBeNull();
+    expect(screen.queryByText(/汇总当前工作台核心指标/)).toBeNull();
+  });
+
+  it('generates contextual follow-up suggestion in build mode, accepts on Tab without submitting, and dismisses on Escape', async () => {
+    clearAppNextStepSuggestions('app-suggest-build');
+    const workbenchBuildSubmit = vi.fn(async () => ({ run_id: 'run-next' }));
+    const workbenchRunAI = vi
+      .fn()
+      .mockResolvedValueOnce({
+        object: { suggestion: '给表格增加按状态筛选和导出 CSV' },
+        raw_text: '{"suggestion":"给表格增加按状态筛选和导出 CSV"}',
+      })
+      .mockResolvedValueOnce({
+        object: { suggestion: '补充顶部本月累计金额统计卡' },
+        raw_text: '{"suggestion":"补充顶部本月累计金额统计卡"}',
+      });
+
+    Object.defineProperty(window, 'motusSeed', {
+      configurable: true,
+      value: {
+        workbenchBuildSession: vi.fn(async () => ({
+          context_id: 'workbench-build:app-suggest-build',
+          session_id: 'sess-s1',
+          messages: [
+            { id: 'u1', role: 'user', text: '帮我加一个订单明细表格', created_at: '2026-11-29T10:00:00Z' },
+            { id: 'a1', role: 'assistant', text: '已完成订单明细表格与分页展示。', created_at: '2026-11-29T10:00:05Z' },
+          ],
+        })),
+        workbenchBuildSubmit,
+        workbenchRunAI,
+        agentSettingsSnapshot: vi.fn(async () => ({
+          models: [],
+          custom_profiles: [],
+          default_model_profile_id: '',
+          memory: { mode: 'manual', revision: 0, entries: [] },
+          skills: [],
+        })),
+        subscribe: vi.fn(() => () => {}),
+        workbenchVoiceStart: vi.fn(async () => ({ sessionId: 'voice-sess-1' })),
+        workbenchVoiceStop: vi.fn(async () => ({ text: '', durationMs: 0 })),
+        workbenchVoiceCancel: vi.fn(async () => ({ ok: true as const })),
+      },
+    });
+
+    const i18n = i18next.createInstance();
+    void i18n.init({ lng: 'zh-CN', defaultNS: 'app', resources: seedI18nResources, initAsync: false });
+    const first = render(
+      <I18nextProvider i18n={i18n}>
+        <WorkbenchAssistantPanel
+          appId="app-suggest-build"
+          appName="订单工作台"
+          profile="workbench-build"
+          resolvedTheme="light"
+          open
+          onOpenChange={vi.fn()}
+        />
+      </I18nextProvider>,
+    );
+
+    await waitFor(() => expect(workbenchRunAI).toHaveBeenCalledTimes(1));
+    expect(workbenchRunAI.mock.calls[0]?.[0]?.prompt).toContain('帮我加一个订单明细表格');
+    expect(workbenchRunAI.mock.calls[0]?.[0]?.prompt).toContain('已完成订单明细表格与分页展示。');
+
+    const ghost = await waitFor(() => {
+      const el = first.container.querySelector('[data-slot="prompt-composer-ghost"]');
+      expect(el).toBeTruthy();
+      return el!;
+    });
+    expect(ghost.textContent).toContain('给表格增加按状态筛选和导出 CSV');
+    expect(ghost.textContent).toContain('Tab');
+
+    const textbox = screen.getByRole('textbox') as HTMLTextAreaElement;
+    fireEvent.keyDown(textbox, { key: 'Tab' });
+    expect(textbox.value).toBe('给表格增加按状态筛选和导出 CSV');
+    expect(first.container.querySelector('[data-slot="prompt-composer-ghost"]')).toBeNull();
+    expect(workbenchBuildSubmit).not.toHaveBeenCalled();
+    first.unmount();
+
+    clearAppNextStepSuggestions('app-suggest-build');
+    const second = render(
+      <I18nextProvider i18n={i18n}>
+        <WorkbenchAssistantPanel
+          appId="app-suggest-build"
+          appName="订单工作台"
+          profile="workbench-build"
+          resolvedTheme="light"
+          open
+          onOpenChange={vi.fn()}
+        />
+      </I18nextProvider>,
+    );
+
+    await waitFor(() => {
+      expect(second.container.querySelector('[data-slot="prompt-composer-ghost"]')).toBeTruthy();
+    });
+    const secondBox = screen.getByRole('textbox') as HTMLTextAreaElement;
+    fireEvent.keyDown(secondBox, { key: 'Escape' });
+    expect(secondBox.value).toBe('');
+    expect(second.container.querySelector('[data-slot="prompt-composer-ghost"]')).toBeNull();
+  });
+
+  it('displays ghost suggestion and accepts via Tab in copilot mode', async () => {
+    clearAppNextStepSuggestions('app-suggest-copilot');
+    const workbenchRunAI = vi.fn(async () => ({
+      object: { suggestion: '列出偏差超过 30% 的 SKU 明细' },
+      raw_text: '{"suggestion":"列出偏差超过 30% 的 SKU 明细"}',
+    }));
+
+    Object.defineProperty(window, 'motusSeed', {
+      configurable: true,
+      value: {
+        workbenchBuildSession: vi.fn(async () => ({
+          context_id: 'workbench-copilot:app-suggest-copilot',
+          session_id: 'sess-c1',
+          messages: [
+            { id: 'u1', role: 'user', text: '统计本周各渠道销量汇总', created_at: '2026-11-29T10:00:00Z' },
+            { id: 'a1', role: 'assistant', text: '本周线上渠道同比增长 18%，线下下降 5%。', created_at: '2026-11-29T10:00:05Z' },
+          ],
+        })),
+        workbenchRunAI,
+        agentSettingsSnapshot: vi.fn(async () => ({
+          models: [],
+          custom_profiles: [],
+          default_model_profile_id: '',
+          memory: { mode: 'manual', revision: 0, entries: [] },
+          skills: [],
+        })),
+        subscribe: vi.fn(() => () => {}),
+        workbenchVoiceStart: vi.fn(async () => ({ sessionId: 'voice-sess-1' })),
+        workbenchVoiceStop: vi.fn(async () => ({ text: '', durationMs: 0 })),
+        workbenchVoiceCancel: vi.fn(async () => ({ ok: true as const })),
+      },
+    });
+
+    const i18n = i18next.createInstance();
+    void i18n.init({ lng: 'zh-CN', defaultNS: 'app', resources: seedI18nResources, initAsync: false });
+    const rendered = render(
+      <I18nextProvider i18n={i18n}>
+        <WorkbenchAssistantPanel
+          appId="app-suggest-copilot"
+          appName="渠道分析工作台"
+          profile="workbench-copilot"
+          resolvedTheme="dark"
+          open
+          onOpenChange={vi.fn()}
+        />
+      </I18nextProvider>,
+    );
+
+    const ghost = await waitFor(() => {
+      const el = rendered.container.querySelector('[data-slot="copilot-composer-ghost"]');
+      expect(el).toBeTruthy();
+      return el!;
+    });
+    expect(ghost.textContent).toContain('列出偏差超过 30% 的 SKU 明细');
+    expect(ghost.textContent).toContain('Tab');
+
+    const textbox = screen.getByRole('textbox') as HTMLTextAreaElement;
+    fireEvent.keyDown(textbox, { key: 'Tab' });
+    expect(textbox.value).toBe('列出偏差超过 30% 的 SKU 明细');
+    expect(rendered.container.querySelector('[data-slot="copilot-composer-ghost"]')).toBeNull();
   });
 });

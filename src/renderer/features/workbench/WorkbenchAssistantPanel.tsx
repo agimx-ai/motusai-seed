@@ -3,7 +3,6 @@ import type { DynamicToolUIPart } from 'ai';
 import {
   AlertTriangle,
   ArrowUp,
-  Bot,
   Crosshair,
   Database,
   FileArchive,
@@ -11,7 +10,6 @@ import {
   FileText,
   Image as ImageIcon,
   Loader2,
-  MessageCircle,
   MessageSquareText,
   Mic,
   Minus,
@@ -19,7 +17,6 @@ import {
   Pencil,
   Plus,
   RotateCcw,
-  Sparkles,
   Square,
   Trash2,
   X,
@@ -44,9 +41,12 @@ import {
   SelectItem,
   SelectTrigger,
   SelectValue,
+  ThemedIcon,
   Tooltip,
   useReducedMotion,
 } from '@motus-ai/seed-sdk/react';
+import workbenchAssistantDarkIcon from '../../assets/workbench-assistant-dark.png';
+import workbenchAssistantLightIcon from '../../assets/workbench-assistant-light.png';
 import type {
   BuiltinAgentModelSummary,
   BuiltinAgentPendingQuestion,
@@ -90,14 +90,21 @@ import {
   ChainOfThought,
   Conversation,
   ConversationContent,
-  ConversationEmptyState,
   ConversationScrollButton,
   Message,
   MessageContent,
   MessageResponse,
-  Suggestions,
   type ChainOfThoughtStep,
 } from './ai-elements';
+import {
+  buildNextStepCacheKey,
+  buildNextStepSuggestionRequest,
+  clearAppNextStepSuggestions,
+  extractLastConversationPair,
+  getCachedNextStepSuggestion,
+  sanitizeNextStepSuggestion,
+  setCachedNextStepSuggestion,
+} from './workbench-next-suggestion';
 import {
   encodePromptWithCanvasSelections,
   parsePromptCanvasSelection,
@@ -152,9 +159,20 @@ type WorkbenchAssistantPanelProps = {
   scaffolding?: boolean;
 };
 
+/** Renders the theme-aware Seed workbench assistant icon. */
+function WorkbenchAssistantIcon({ className }: { className?: string }) {
+  return (
+    <ThemedIcon
+      iconDataUrl={workbenchAssistantLightIcon}
+      iconDarkDataUrl={workbenchAssistantDarkIcon}
+      className={className}
+    />
+  );
+}
+
 export function WorkbenchAssistantPanel({
   appId,
-  appName: _appName,
+  appName,
   profile = 'workbench-build',
   resolvedTheme = 'light',
   open,
@@ -193,15 +211,20 @@ export function WorkbenchAssistantPanel({
   const [dragActive, setDragActive] = useState(false);
   const [pendingQuestion, setPendingQuestion] = useState<BuiltinAgentPendingQuestion | null>(null);
   const [answeringQuestion, setAnsweringQuestion] = useState(false);
+  const [nextStepSuggestion, setNextStepSuggestion] = useState('');
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const appIdRef = useRef(appId);
   appIdRef.current = appId;
+  const appNameRef = useRef(appName);
+  appNameRef.current = appName;
   const profileRef = useRef<WorkbenchAssistantProfile>(profile);
   profileRef.current = profile;
   const modelRef = useRef(selectedModel);
   modelRef.current = selectedModel;
+  const suggestionReqSeqRef = useRef(0);
+  const lastTurnKeyRef = useRef('');
   const onRunFinishedRef = useRef(onRunFinished);
   onRunFinishedRef.current = onRunFinished;
   const onAgentActivityRef = useRef(onAgentActivity);
@@ -529,6 +552,9 @@ export function WorkbenchAssistantPanel({
     if (busy || resetting || !appId) return;
     setResetting(true);
     setPendingQuestion(null);
+    suggestionReqSeqRef.current += 1;
+    setNextStepSuggestion('');
+    clearAppNextStepSuggestions(appId, profile);
     clearError();
     try {
       await loadSessionHistory(appId, profile, true);
@@ -637,6 +663,8 @@ export function WorkbenchAssistantPanel({
     ];
     const fileParts = attachmentsToFileUIParts(outgoingAttachments);
     if (!isCopilot) onSubmitWithSelections?.([...canvasSelections]);
+    suggestionReqSeqRef.current += 1;
+    setNextStepSuggestion('');
     setInput('');
     setAttachments([]);
     setSelectedDatasets([]);
@@ -660,17 +688,84 @@ export function WorkbenchAssistantPanel({
     handleSubmitText(input);
   };
 
-  const suggestions = isCopilot
-    ? [
-        '汇总当前工作台核心指标与关键明细',
-        '排查当前数据中的异常波动或偏差 ≥30% 项',
-        '帮我核对并总结目前未保存的草稿变更',
-      ]
-    : [
-        t('workbench.builder.suggestions.dashboard'),
-        t('workbench.builder.suggestions.filter'),
-        t('workbench.builder.suggestions.form'),
-      ];
+  const lastConversationPair = useMemo(() => extractLastConversationPair(messages), [messages]);
+  const lastTurnKey = lastConversationPair?.turnKey ?? '';
+  lastTurnKeyRef.current = lastTurnKey;
+
+  useEffect(() => {
+    const reqSeq = ++suggestionReqSeqRef.current;
+    if (!open || !appId || busy || scaffolding || Boolean(pendingQuestion) || !lastConversationPair) {
+      setNextStepSuggestion('');
+      return;
+    }
+    const cacheKey = buildNextStepCacheKey(appId, profile, lastConversationPair.turnKey);
+    const cached = getCachedNextStepSuggestion(cacheKey);
+    if (cached !== undefined) {
+      setNextStepSuggestion(cached ?? '');
+      return;
+    }
+    const runAI = window.motusSeed?.workbenchRunAI;
+    if (typeof runAI !== 'function') {
+      setNextStepSuggestion('');
+      return;
+    }
+
+    setNextStepSuggestion('');
+    const targetAppId = appId;
+    const targetProfile = profile;
+    const pair = lastConversationPair;
+    const timer = window.setTimeout(() => {
+      void runAI(
+        buildNextStepSuggestionRequest({
+          profile: targetProfile,
+          appName: appNameRef.current,
+          pair,
+          model: modelRef.current || undefined,
+        }),
+      )
+        .then((res) => {
+          const raw =
+            res?.object && typeof res.object === 'object' && 'suggestion' in res.object
+              ? (res.object as { suggestion?: unknown }).suggestion
+              : '';
+          const cleaned = sanitizeNextStepSuggestion(raw);
+          setCachedNextStepSuggestion(cacheKey, cleaned || null);
+          if (
+            suggestionReqSeqRef.current === reqSeq &&
+            appIdRef.current === targetAppId &&
+            profileRef.current === targetProfile &&
+            lastTurnKeyRef.current === pair.turnKey
+          ) {
+            setNextStepSuggestion(cleaned);
+          }
+        })
+        .catch(() => {
+          if (
+            suggestionReqSeqRef.current === reqSeq &&
+            appIdRef.current === targetAppId &&
+            profileRef.current === targetProfile &&
+            lastTurnKeyRef.current === pair.turnKey
+          ) {
+            setNextStepSuggestion('');
+          }
+        });
+    }, 350);
+
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [appId, busy, lastConversationPair, open, pendingQuestion, profile, scaffolding]);
+
+  const activeGhostSuggestion =
+    nextStepSuggestion &&
+    !input &&
+    !busy &&
+    !pendingQuestion &&
+    !mentionOpen &&
+    !isVoiceMode &&
+    canvasSelections.length === 0
+      ? nextStepSuggestion
+      : '';
 
   const stickKey = `${messages.length}:${messages.at(-1)?.parts.length ?? 0}:${
     messages
@@ -766,20 +861,7 @@ export function WorkbenchAssistantPanel({
 
             <Conversation stickKey={stickKey}>
               <ConversationContent>
-                {messages.length === 0 ? (
-                  <ConversationEmptyState
-                    icon={<Sparkles size={16} />}
-                    title={isCopilot ? '工作台业务助手已就绪' : t('workbench.builder.emptyTitle')}
-                    description={
-                      isCopilot
-                        ? '可直接提问查数、聚合统计，或拖入 Excel/CSV/文档让我代为筛选或填入草稿。'
-                        : t('workbench.builder.emptyHint')
-                    }
-                  >
-                    <Suggestions items={suggestions} onSelect={handleSubmitText} disabled={busy} />
-                  </ConversationEmptyState>
-                ) : (
-                  messages.map((message, messageIndex) => {
+                {messages.map((message, messageIndex) => {
                     const isLast = messageIndex === messages.length - 1;
                     const isStreamingThisMessage = busy && isLast && message.role === 'assistant';
                     const role = message.role === 'user' ? 'user' : 'assistant';
@@ -925,8 +1007,7 @@ export function WorkbenchAssistantPanel({
                         </MessageContent>
                       </Message>
                     );
-                  })
-                )}
+                  })}
 
                 {status === 'submitted' && (
                   <div className="inline-flex items-center gap-1.5 self-start rounded-full border border-border bg-muted/50 px-2.5 py-1 text-[11px] text-muted-foreground">
@@ -1051,6 +1132,41 @@ export function WorkbenchAssistantPanel({
         }
       }
     }
+    if (
+      event.key === 'Tab' &&
+      !event.shiftKey &&
+      !event.altKey &&
+      !event.ctrlKey &&
+      !event.metaKey &&
+      !event.nativeEvent.isComposing &&
+      !busy &&
+      !input &&
+      activeGhostSuggestion
+    ) {
+      event.preventDefault();
+      const accepted = activeGhostSuggestion;
+      if (appId && lastTurnKey) {
+        setCachedNextStepSuggestion(buildNextStepCacheKey(appId, profile, lastTurnKey), null);
+      }
+      setNextStepSuggestion('');
+      setInput(accepted);
+      requestAnimationFrame(() => {
+        const el = textareaRef.current;
+        if (el) {
+          el.focus();
+          el.setSelectionRange(accepted.length, accepted.length);
+        }
+      });
+      return;
+    }
+    if (event.key === 'Escape' && !mentionOpen && !input && activeGhostSuggestion) {
+      event.preventDefault();
+      if (appId && lastTurnKey) {
+        setCachedNextStepSuggestion(buildNextStepCacheKey(appId, profile, lastTurnKey), null);
+      }
+      setNextStepSuggestion('');
+      return;
+    }
     if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
       event.preventDefault();
       if (!busy) handleSubmitText(input);
@@ -1073,10 +1189,10 @@ export function WorkbenchAssistantPanel({
         syncMentionFromText(el.value, el.selectionStart ?? el.value.length);
       }}
       onKeyDown={handleComposerKeyDown}
-      placeholder={placeholder}
+      placeholder={activeGhostSuggestion ? '' : placeholder}
       className={
         isCopilot
-          ? 'max-h-24 min-w-0 flex-1 resize-none bg-transparent py-1.5 text-[13px] leading-5 text-foreground placeholder:text-muted-foreground focus:outline-none disabled:opacity-50'
+          ? 'max-h-24 w-full min-w-0 resize-none bg-transparent py-1.5 text-[13px] leading-5 text-foreground placeholder:text-muted-foreground focus:outline-none disabled:opacity-50'
           : 'max-h-28 w-full resize-none bg-transparent py-1 text-[13px] leading-5 text-foreground placeholder:text-muted-foreground focus:outline-none disabled:opacity-50'
       }
     />
@@ -1130,7 +1246,7 @@ export function WorkbenchAssistantPanel({
               {/* Integrated Corner Header */}
               <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border/65 px-3.5 py-2.5">
                 <div className="flex min-w-0 items-center gap-2">
-                  <MessageCircle size={14} className="shrink-0 text-emerald-600 dark:text-emerald-400" />
+                  <WorkbenchAssistantIcon className="h-[15px] w-[15px] shrink-0" />
                   <span className="truncate text-[13px] font-medium text-foreground">
                     业务助手
                   </span>
@@ -1249,7 +1365,23 @@ export function WorkbenchAssistantPanel({
                         </>
                       ) : (
                         <>
-                          {composerTextarea}
+                          <div className="relative flex min-w-0 flex-1 items-center">
+                            {composerTextarea}
+                            {activeGhostSuggestion && !scaffolding && (
+                              <div
+                                data-slot="copilot-composer-ghost"
+                                aria-hidden="true"
+                                className="pointer-events-none absolute inset-0 flex items-center gap-1.5 overflow-hidden py-1.5 select-none"
+                              >
+                                <span className="min-w-0 truncate text-[13px] leading-5 text-foreground/40">
+                                  {activeGhostSuggestion}
+                                </span>
+                                <kbd className="shrink-0 rounded-[5px] border border-black/[0.12] bg-black/[0.04] px-1.5 py-[1px] font-sans text-[10px] font-medium leading-[14px] text-foreground/50 dark:border-white/[0.14] dark:bg-white/[0.07]">
+                                  Tab
+                                </kbd>
+                              </div>
+                            )}
+                          </div>
 
                           {!busy && (
                             <button
@@ -1308,7 +1440,11 @@ export function WorkbenchAssistantPanel({
               transition={{ duration: reducedMotion ? 0 : 0.15 }}
               className="pointer-events-auto relative grid h-10 w-10 cursor-pointer place-items-center rounded-full border border-border/85 bg-card/95 text-foreground shadow-[0_10px_28px_-6px_rgba(0,0,0,0.28)] backdrop-blur-xl transition-transform hover:scale-[1.04] hover:bg-muted/80 dark:bg-card/92"
             >
-              {busy ? <Loader2 size={16} className="animate-spin text-foreground" /> : <MessageCircle size={17} strokeWidth={1.8} />}
+              {busy ? (
+                <Loader2 size={16} className="animate-spin text-foreground" />
+              ) : (
+                <WorkbenchAssistantIcon className="h-[19px] w-[19px]" />
+              )}
               {busy && (
                 <span
                   aria-hidden="true"
@@ -1331,7 +1467,7 @@ export function WorkbenchAssistantPanel({
       {/* Compact Studio Header (44px aligned with Preview Stage toolbar) */}
       <div className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-black/[0.06] pr-2 pl-3.5 dark:border-white/[0.08]">
         <div className="flex min-w-0 items-center gap-2">
-          <Bot size={14} className="shrink-0 text-[#007aff] dark:text-[#0a84ff]" />
+          <WorkbenchAssistantIcon className="h-[15px] w-[15px] shrink-0" />
           <span className="truncate text-[13px] font-medium text-foreground">
             构建助手
           </span>
@@ -1364,7 +1500,7 @@ export function WorkbenchAssistantPanel({
       {conversationBody}
 
       {/* Docked Bottom Composer Card with VoiceBeam */}
-      <div className="shrink-0 border-t border-black/[0.05] bg-transparent p-2.5 dark:border-white/[0.06]">
+      <div className="shrink-0 p-2.5">
         {pendingQuestion && (
           <div className="mb-2.5">
             <WorkbenchQuestionCard
@@ -1397,6 +1533,7 @@ export function WorkbenchAssistantPanel({
           onKeyDown={handleComposerKeyDown}
           textareaRef={textareaRef}
           placeholder={placeholder}
+          ghostSuggestion={activeGhostSuggestion || undefined}
           rows={1}
           disabled={scaffolding}
           resolvedTheme={resolvedTheme}

@@ -149,5 +149,36 @@ describe('PromptComposer global component', () => {
     fireEvent.click(stopBtn);
     expect(onSubmit).toHaveBeenCalledTimes(1);
   });
-});
 
+  it('renders ghost suggestion and Tab hint when input is empty and hides it once typed', () => {
+    const onChange = vi.fn();
+    const { container, rerender } = render(
+      <PromptComposer
+        value=""
+        onChange={onChange}
+        onSubmit={(event) => event.preventDefault()}
+        compact
+        placeholder="默认占位"
+        ghostSuggestion="帮我添加按状态筛选按钮"
+      />,
+    );
+
+    const ghost = container.querySelector('[data-slot="prompt-composer-ghost"]');
+    expect(ghost).toBeTruthy();
+    expect(ghost?.textContent).toContain('帮我添加按状态筛选按钮');
+    expect(ghost?.textContent).toContain('Tab');
+    expect((screen.getByRole('textbox') as HTMLTextAreaElement).placeholder).toBe('');
+
+    rerender(
+      <PromptComposer
+        value="已输入内容"
+        onChange={onChange}
+        onSubmit={(event) => event.preventDefault()}
+        compact
+        placeholder="默认占位"
+        ghostSuggestion="帮我添加按状态筛选按钮"
+      />,
+    );
+    expect(container.querySelector('[data-slot="prompt-composer-ghost"]')).toBeNull();
+  });
+});
