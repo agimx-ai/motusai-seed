@@ -100,6 +100,45 @@ export function AppHeader({
   const isWorkbenchClarifying = Boolean(
     activeWorkbenchApp && workbenchState.clarifyingAppIds.includes(activeWorkbenchApp.id),
   );
+  const workbenchMoreMenu = activeWorkbenchApp ? (
+    <DropdownMenu
+      align="end"
+      trigger={
+        <HeaderActionButton
+          compact
+          aria-label="更多操作"
+          aria-haspopup="menu"
+          title="更多操作"
+        >
+          <MoreHorizontal size={15} strokeWidth={1.8} aria-hidden="true" />
+        </HeaderActionButton>
+      }
+      items={[
+        {
+          key: 'rename',
+          label: '重命名工作台名称',
+          icon: <Pencil size={14} strokeWidth={1.8} aria-hidden="true" />,
+          onSelect: () => workbenchSidebar.dispatchAction({ type: 'rename' }),
+        },
+        {
+          key: 'toggle-pin',
+          label: activeWorkbenchApp.pinned ? '取消置顶' : '置顶',
+          icon: activeWorkbenchApp.pinned
+            ? <PinOff size={14} strokeWidth={1.8} aria-hidden="true" />
+            : <Pin size={14} strokeWidth={1.8} aria-hidden="true" />,
+          onSelect: () => workbenchSidebar.dispatchAction({ type: 'toggle-pin' }),
+        },
+        {
+          key: 'delete',
+          label: '删除',
+          icon: <Trash2 size={14} strokeWidth={1.8} aria-hidden="true" />,
+          destructive: true,
+          separatorBefore: true,
+          onSelect: () => workbenchSidebar.dispatchAction({ type: 'delete' }),
+        },
+      ]}
+    />
+  ) : null;
   const workbenchActions = (
     <div className="flex shrink-0 items-center gap-1.5 [-webkit-app-region:no-drag]">
       {activeWorkbenchApp && (
@@ -197,43 +236,7 @@ export function AppHeader({
               <History size={15} strokeWidth={1.8} aria-hidden="true" />
             </HeaderActionButton>
           </Tooltip>
-          <DropdownMenu
-            align="end"
-            trigger={
-              <HeaderActionButton
-                compact
-                aria-label="更多操作"
-                aria-haspopup="menu"
-                title="更多操作"
-              >
-                <MoreHorizontal size={15} strokeWidth={1.8} aria-hidden="true" />
-              </HeaderActionButton>
-            }
-            items={[
-              {
-                key: 'rename',
-                label: '重命名工作台名称',
-                icon: <Pencil size={14} strokeWidth={1.8} aria-hidden="true" />,
-                onSelect: () => workbenchSidebar.dispatchAction({ type: 'rename' }),
-              },
-              {
-                key: 'toggle-pin',
-                label: activeWorkbenchApp.pinned ? '取消置顶' : '置顶',
-                icon: activeWorkbenchApp.pinned
-                  ? <PinOff size={14} strokeWidth={1.8} aria-hidden="true" />
-                  : <Pin size={14} strokeWidth={1.8} aria-hidden="true" />,
-                onSelect: () => workbenchSidebar.dispatchAction({ type: 'toggle-pin' }),
-              },
-              {
-                key: 'delete',
-                label: '删除',
-                icon: <Trash2 size={14} strokeWidth={1.8} aria-hidden="true" />,
-                destructive: true,
-                separatorBefore: true,
-                onSelect: () => workbenchSidebar.dispatchAction({ type: 'delete' }),
-              },
-            ]}
-          />
+          {workbenchMoreMenu}
           <SidebarToggleButton
             side="right"
             collapsed={!workbenchState.builderPanelOpen}
@@ -247,7 +250,7 @@ export function AppHeader({
   const actions =
     view === 'workbench'
       ? isWorkbenchClarifying
-        ? null
+        ? <div className="flex shrink-0 items-center gap-1.5 [-webkit-app-region:no-drag]">{workbenchMoreMenu}</div>
         : workbenchActions
       : view === 'plugins' && !selectedPlugin
       ? refreshButton

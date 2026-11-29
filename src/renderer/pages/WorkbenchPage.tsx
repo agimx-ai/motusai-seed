@@ -476,15 +476,23 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
   const handleDeleteApp = useCallback(async () => {
     if (!activeApp) return;
     if (!window.confirm(t('workbench.deleteConfirm', { name: activeApp.name }))) return;
+    const wasInitialBuild = initialBuild?.appId === activeApp.id;
     try {
       await window.motusSeed.workbenchCall({ type: 'app.delete', appId: activeApp.id });
       workbenchSidebar.setAppClarifying(activeApp.id, false);
+      setInitialBuild((prev) => (prev?.appId === activeApp.id ? null : prev));
+      if (wasInitialBuild) {
+        setEditMode(false);
+        workbenchSidebar.setEditMode(false);
+        setCreatingNew(true);
+        workbenchSidebar.setCreatingNew(true);
+      }
       await refreshSnapshot();
       toast.success(`已删除微应用「${activeApp.name}」`);
     } catch (error) {
       toast.error(userFacingErrorMessage(error));
     }
-  }, [activeApp, refreshSnapshot, t]);
+  }, [activeApp, initialBuild?.appId, refreshSnapshot, t]);
 
   const enterEditMode = useCallback(() => {
     setEditMode(true);

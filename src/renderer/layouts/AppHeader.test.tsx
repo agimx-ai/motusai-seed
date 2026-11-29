@@ -381,6 +381,9 @@ describe('workbench header actions', () => {
       ],
     });
 
+    const onAction = vi.fn();
+    const dispose = workbenchSidebar.onAction(onAction);
+
     render(
       <SeedI18nProvider>
         <AppHeader
@@ -399,8 +402,13 @@ describe('workbench header actions', () => {
     expect(screen.queryByRole('button', { name: '退出编辑' })).toBeNull();
     expect(screen.queryByRole('button', { name: '发布' })).toBeNull();
     expect(screen.queryByRole('button', { name: '历史版本' })).toBeNull();
-    expect(screen.queryByRole('button', { name: '更多操作' })).toBeNull();
     expect(screen.queryByRole('button', { name: '收起构建助手' })).toBeNull();
+
+    const moreBtn = screen.getByRole('button', { name: '更多操作' });
+    fireEvent.click(moreBtn);
+    fireEvent.click(await screen.findByRole('menuitem', { name: '删除' }));
+    expect(onAction).toHaveBeenLastCalledWith({ type: 'delete' });
+    dispose();
   });
 });
 
