@@ -1068,7 +1068,7 @@ export function WorkbenchCloudModal({
                     size="xs"
                     value={pasteTarget}
                     onChange={(e) => setPasteTarget(e.target.value)}
-                    placeholder="粘贴网页链接 https://.../w/... 或工作台 ID"
+                    placeholder="链接或工作台 ID"
                     className="min-w-0 flex-1"
                   />
                   <Button
