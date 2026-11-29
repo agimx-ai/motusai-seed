@@ -67,6 +67,7 @@
     "better-sqlite3": "^13.0.3",
     "electron-updater": "^6.8.9",
     "esbuild": "^0.28.2",
+    "glassy-liquid": "^0.1.0",
     "i18next": "^26.4.0",
     "ignore": "^7.0.5",
     "isomorphic-git": "^1.44.19",

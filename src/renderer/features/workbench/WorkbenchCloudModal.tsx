@@ -15,7 +15,6 @@ import {
   ShieldCheck,
   Trash2,
   Users,
-  X,
 } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { toast } from '@motus-ai/seed-sdk';
@@ -30,6 +29,7 @@ import {
   Tooltip,
 } from '@motus-ai/seed-sdk/react';
 import type { WorkbenchManifestAppEntry } from '@motus-ai/workbench-sdk/contracts';
+import { LiquidGlassPopover, LiquidGlassSection } from '../../components/LiquidGlass';
 import { userFacingErrorMessage } from '../../lib/errors';
 import { WorkbenchScopePicker, type OrgDirectory } from './WorkbenchScopePicker';
 import type { WorkbenchPopoverAnchor } from './workbench-sidebar-store';
@@ -255,8 +255,6 @@ export function WorkbenchCloudModal({
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [open, pickerOpen, onClose]);
-
-  if (!open) return null;
 
   const buildClientShareLink = (workbenchId: string): string => `motusai-seed://workbench/${workbenchId}`;
 
@@ -516,15 +514,7 @@ export function WorkbenchCloudModal({
     }
   };
 
-  // Compute anchored popover coordinates right below the top-right Cloud button (Figure 3 style)
-  const vw = typeof window !== 'undefined' ? window.innerWidth : 1200;
-  const activeWidth = pickerOpen ? Math.min(PICKER_POPOVER_WIDTH, vw - 24) : POPOVER_WIDTH;
-  const topPx = anchor ? Math.round(anchor.bottom + 10) : 54;
-  const desiredLeft = anchor ? Math.round(anchor.left + anchor.width / 2 - activeWidth + 32) : vw - activeWidth - 16;
-  const leftPx = Math.max(12, Math.min(vw - activeWidth - 12, desiredLeft));
-  const caretLeftPx = anchor
-    ? Math.max(20, Math.min(activeWidth - 24, Math.round(anchor.left + anchor.width / 2 - leftPx)))
-    : activeWidth - 40;
+  const activeWidth = pickerOpen ? PICKER_POPOVER_WIDTH : Math.max(POPOVER_WIDTH, 348);
 
   const isOwner = !activeApp?.cloud || activeApp.cloud.role === 'owner';
   const customDepartments = shares
@@ -535,200 +525,176 @@ export function WorkbenchCloudModal({
     .map((s) => s.target_value);
 
   return (
-    <>
-      {/* Transparent click-outside layer (no heavy dark backdrop) */}
-      <div className="fixed inset-0 z-40" onClick={onClose} aria-hidden="true" />
-
-      <div
-        role="dialog"
-        aria-label={pickerOpen ? '选择可查看范围' : '发布与分享'}
-        style={{ top: topPx, left: leftPx, width: activeWidth }}
-        className="fixed z-50 rounded-[14px] border border-border bg-muted/95 text-foreground shadow-[var(--overlay-shadow)] backdrop-blur-xl transition-[width,left] duration-150 dark:bg-card/98"
-      >
-        {/* Top caret arrow anchored to Cloud icon (matches Seed native popover menu) */}
-        <span
-          aria-hidden="true"
-          style={{ left: caretLeftPx - 6 }}
-          className="pointer-events-none absolute -top-[6px] h-3 w-3 rotate-45 rounded-[2px] border-t border-l border-border bg-muted/95 dark:bg-card/98"
+    <LiquidGlassPopover
+      open={open}
+      anchor={anchor}
+      width={activeWidth}
+      onClose={onClose}
+      ariaLabel={pickerOpen ? '选择可查看范围' : '发布与分享'}
+      headerLeft={
+        pickerOpen ? (
+          <button
+            type="button"
+            onClick={() => setPickerOpen(false)}
+            className="inline-flex cursor-pointer items-center gap-1 rounded-md px-1 py-0.5 text-[13px] font-semibold text-foreground transition-colors hover:bg-black/[0.05] dark:hover:bg-white/[0.08]"
+          >
+            <ChevronLeft size={15} />
+            <span>选择可查看范围</span>
+          </button>
+        ) : (
+          <div className="flex items-center gap-3 text-[13px]">
+            <button
+              type="button"
+              onClick={() => setTab('publish')}
+              className={`cursor-pointer font-semibold transition-colors ${
+                tab === 'publish' ? 'text-foreground' : 'font-normal text-muted-foreground hover:text-foreground'
+              }`}
+            >
+              发布
+            </button>
+            <button
+              type="button"
+              onClick={() => setTab('shared')}
+              className={`inline-flex cursor-pointer items-center gap-1 transition-colors ${
+                tab === 'shared' ? 'font-semibold text-foreground' : 'text-muted-foreground hover:text-foreground'
+              }`}
+            >
+              <span>团队分享</span>
+              {sharedWithMe.length > 0 && (
+                <span className="rounded-full bg-black/[0.06] px-1.5 text-[10px] font-medium text-foreground dark:bg-white/[0.12]">
+                  {sharedWithMe.length}
+                </span>
+              )}
+            </button>
+          </div>
+        )
+      }
+      headerRight={
+        pickerOpen ? undefined : (
+          <button
+            type="button"
+            disabled={loading}
+            onClick={() => void loadCloudState()}
+            className="rounded-md p-1 text-muted-foreground transition-colors hover:bg-black/[0.05] hover:text-foreground disabled:opacity-50 dark:hover:bg-white/[0.08]"
+            aria-label="刷新"
+          >
+            <RefreshCw size={13} className={loading ? 'animate-spin' : ''} />
+          </button>
+        )
+      }
+      bodyClassName="p-0"
+    >
+      {/* Secondary Panel: Enterprise Department & Member Picker */}
+      {pickerOpen ? (
+        <WorkbenchScopePicker
+          directory={directory}
+          loading={loadingDirectory}
+          initialDepartments={customDepartments}
+          initialUserIds={customUserIds}
+          saving={savingShare}
+          onCancel={() => {
+            setPickerOpen(false);
+            if (customDepartments.length === 0 && customUserIds.length === 0) {
+              setScopeMode(shares.some((s) => s.target_type === 'org') ? 'org' : 'private');
+            }
+          }}
+          onConfirm={(sel) => void applyCustomSelection(sel)}
         />
-
-        {/* Compact Header (Primary vs Secondary Scope Picker) */}
-        {pickerOpen ? (
-          <div className="relative flex items-center justify-between border-b border-border/70 px-3 py-2.5">
-            <button
-              type="button"
-              onClick={() => setPickerOpen(false)}
-              className="inline-flex items-center gap-1 rounded-md px-1 py-0.5 text-[13px] font-semibold text-foreground transition-colors hover:bg-background/80"
-            >
-              <ChevronLeft size={15} />
-              <span>选择可查看范围</span>
-            </button>
-            <button
-              type="button"
-              onClick={onClose}
-              className="rounded-md p-1 text-muted-foreground hover:bg-background/80 hover:text-foreground"
-              aria-label="关闭"
-            >
-              <X size={14} />
-            </button>
-          </div>
-        ) : (
-          <div className="relative flex items-center justify-between border-b border-border/70 px-4 py-2.5">
-            <div className="flex items-center gap-3 text-[13px]">
-              <button
-                type="button"
-                onClick={() => setTab('publish')}
-                className={`font-semibold transition-colors ${
-                  tab === 'publish' ? 'text-foreground' : 'font-normal text-muted-foreground hover:text-foreground'
-                }`}
-              >
-                发布
-              </button>
-              <button
-                type="button"
-                onClick={() => setTab('shared')}
-                className={`inline-flex items-center gap-1 transition-colors ${
-                  tab === 'shared' ? 'font-semibold text-foreground' : 'text-muted-foreground hover:text-foreground'
-                }`}
-              >
-                <span>团队分享</span>
-                {sharedWithMe.length > 0 && (
-                  <span className="rounded-full bg-secondary px-1.5 text-[10px] font-medium text-secondary-foreground">
-                    {sharedWithMe.length}
-                  </span>
-                )}
-              </button>
-            </div>
-            <div className="flex items-center gap-0.5">
-              <button
-                type="button"
-                onClick={() => void loadCloudState()}
-                className="rounded-md p-1 text-muted-foreground hover:bg-background/80 hover:text-foreground"
-                aria-label="刷新"
-              >
-                <RefreshCw size={13} className={loading ? 'animate-spin' : ''} />
-              </button>
-              <button
-                type="button"
-                onClick={onClose}
-                className="rounded-md p-1 text-muted-foreground hover:bg-background/80 hover:text-foreground"
-                aria-label="关闭"
-              >
-                <X size={14} />
-              </button>
-            </div>
-          </div>
-        )}
-
-        {/* Secondary Panel: Enterprise Department & Member Picker */}
-        {pickerOpen ? (
-          <WorkbenchScopePicker
-            directory={directory}
-            loading={loadingDirectory}
-            initialDepartments={customDepartments}
-            initialUserIds={customUserIds}
-            saving={savingShare}
-            onCancel={() => {
-              setPickerOpen(false);
-              if (customDepartments.length === 0 && customUserIds.length === 0) {
-                setScopeMode(shares.some((s) => s.target_type === 'org') ? 'org' : 'private');
-              }
-            }}
-            onConfirm={(sel) => void applyCustomSelection(sel)}
-          />
-        ) : (
+      ) : (
         /* Scrollable Compact Grouped Cards */
-        <div className="max-h-[74vh] space-y-2.5 overflow-y-auto p-3 text-xs">
+        <div className="max-h-[74vh] space-y-2.5 overflow-y-auto p-3.5 text-xs">
           {!cloudAvailable ? (
-            <div className="rounded-[12px] border border-border/60 bg-card p-4 text-center">
+            <div className="px-2 py-3 text-center">
               <Cloud size={20} className="mx-auto text-muted-foreground" />
-              <div className="mt-1.5 font-medium text-foreground">未启用企业云端插件</div>
-              <p className="mt-1 text-[11px] leading-relaxed text-muted-foreground">
+              <div className="mt-1.5 text-[13px] font-semibold text-foreground">未启用企业云端插件</div>
+              <p className="mt-1 text-[12px] leading-relaxed text-muted-foreground">
                 请先在「插件」中启用并登录 MotusAI Seed Edge。
               </p>
             </div>
           ) : !cloudConnected ? (
-            <div className="rounded-[12px] border border-border/60 bg-card p-4 text-center">
+            <div className="px-2 py-3 text-center">
               <Cloud size={20} className="mx-auto text-muted-foreground" />
-              <div className="mt-1.5 font-medium text-foreground">尚未登录 Seed Edge</div>
-              <p className="mt-1 text-[11px] leading-relaxed text-muted-foreground">
+              <div className="mt-1.5 text-[13px] font-semibold text-foreground">尚未登录 Seed Edge</div>
+              <p className="mt-1 text-[12px] leading-relaxed text-muted-foreground">
                 请前往左侧「插件 → MotusAI Seed Edge」点击「登录并连接」完成授权。
               </p>
             </div>
           ) : tab === 'publish' ? (
             !activeApp ? (
-              <div className="rounded-[12px] border border-border/60 bg-card p-4 text-center text-muted-foreground">
+              <div className="px-2 py-4 text-center text-[12px] text-muted-foreground">
                 请先打开一个工作台微应用
               </div>
             ) : !isOwner ? (
-              <div className="space-y-2.5">
-                <div className="rounded-[12px] border border-border/60 bg-card p-3.5">
-                  <div className="flex items-center gap-2 font-medium text-foreground">
-                    <Eye size={14} className="text-muted-foreground" />
-                    <span>实时预览他人分享的工作台</span>
+              <div className="space-y-3 px-0.5 py-0.5">
+                <div className="flex items-start gap-2.5">
+                  <Eye size={16} className="mt-0.5 shrink-0 text-muted-foreground" />
+                  <div className="min-w-0">
+                    <div className="text-[13.5px] font-semibold text-foreground">实时预览他人分享的工作台</div>
+                    <p className="mt-1 text-[12px] leading-relaxed text-muted-foreground">
+                      协作数据实时同步。如需按自己习惯修改页面，可 Fork 为独立版本，原工作台删除也不影响你。
+                    </p>
                   </div>
-                  <p className="mt-1.5 text-[11px] leading-relaxed text-muted-foreground">
-                    协作数据实时同步。如需按自己习惯修改页面，可 Fork 为独立版本，原工作台删除也不影响你。
-                  </p>
-                  {activeApp.cloud?.permission === 'allow_fork' && (
-                    <Button
-                      size="sm"
-                      disabled={busyWorkbenchId === activeApp.cloud.workbenchId}
-                      onClick={() =>
-                        void handleFork({
-                          id: activeApp.cloud!.workbenchId,
-                          slug: activeApp.id,
-                          title: activeApp.name,
-                          description: activeApp.description,
-                          owner_username: '',
-                          owner_display_name: '',
-                          data_space_id: activeApp.cloud!.dataSpaceId,
-                          head_seq: activeApp.cloud!.headSeq,
-                          is_fork: false,
-                          upstream_title: null,
-                          ahead_count: 0,
-                          behind_count: 0,
-                          fork_count: 0,
-                          share_count: 0,
-                          data_record_count: 0,
-                          updated_at: activeApp.updatedAt,
-                        })
-                      }
-                      className="mt-3 w-full"
-                    >
-                      <GitFork size={13} />
-                      <span>Fork 为我的二开版本</span>
-                    </Button>
-                  )}
                 </div>
+                {activeApp.cloud?.permission === 'allow_fork' && (
+                  <Button
+                    size="default"
+                    disabled={busyWorkbenchId === activeApp.cloud.workbenchId}
+                    onClick={() =>
+                      void handleFork({
+                        id: activeApp.cloud!.workbenchId,
+                        slug: activeApp.id,
+                        title: activeApp.name,
+                        description: activeApp.description,
+                        owner_username: '',
+                        owner_display_name: '',
+                        data_space_id: activeApp.cloud!.dataSpaceId,
+                        head_seq: activeApp.cloud!.headSeq,
+                        is_fork: false,
+                        upstream_title: null,
+                        ahead_count: 0,
+                        behind_count: 0,
+                        fork_count: 0,
+                        share_count: 0,
+                        data_record_count: 0,
+                        updated_at: activeApp.updatedAt,
+                      })
+                    }
+                    className="w-full"
+                  >
+                    <GitFork size={13} />
+                    <span>Fork 为我的二开版本</span>
+                  </Button>
+                )}
               </div>
             ) : !activeApp.cloud ? (
-              /* Unpublished State — Ultra Clean 1-Click Publish */
-              <div className="rounded-[12px] border border-border/60 bg-card p-3.5">
-                <div className="flex items-center gap-2">
-                  <Globe size={15} className="text-muted-foreground" />
-                  <span className="font-medium text-foreground">{activeApp.name}</span>
+              /* Unpublished State — Direct Floating Layout on Liquid Glass */
+              <div className="space-y-3 px-0.5 py-0.5">
+                <div className="flex items-start gap-2.5">
+                  <Globe size={16} className="mt-0.5 shrink-0 text-muted-foreground" />
+                  <div className="min-w-0">
+                    <div className="text-[13.5px] font-semibold text-foreground">{activeApp.name}</div>
+                    <p className="mt-1 text-[11.5px] leading-relaxed text-muted-foreground">
+                      发布到企业内网云端后，即可分享给同事预览或 Fork 二开，并启用多人实时协作数据空间。
+                    </p>
+                  </div>
                 </div>
-                <p className="mt-1.5 text-[11px] leading-relaxed text-muted-foreground">
-                  发布到企业内网云端后，即可分享给同事预览或 Fork 二开，并启用多人实时协作数据空间。
-                </p>
                 <Button
-                  size="sm"
+                  size="default"
                   disabled={publishing}
                   onClick={() => void handlePublishOrPush()}
-                  className="mt-3 w-full"
+                  className="w-full"
                 >
-                  {publishing ? <Loader2 size={13} className="animate-spin" /> : <CloudUpload size={13} />}
+                  {publishing ? <Loader2 size={14} className="animate-spin" /> : <CloudUpload size={14} />}
                   <span>发布到企业云端</span>
                 </Button>
               </div>
             ) : (
-              /* Published State — Modeled Directly on Figure 2 */
+              /* Published State — Clean Translucent Frosted Sections */
               <>
                 {/* Card 1: Publish Status + Re-publish strip */}
-                <div className="rounded-[12px] border border-border/60 bg-card p-2.5">
-                  <div className="flex items-center justify-between gap-2 rounded-[8px] bg-muted/80 px-2.5 py-2 text-[12px]">
-                    <span className="truncate text-foreground/80">
+                <LiquidGlassSection padded={false} className="p-2.5">
+                  <div className="flex items-center justify-between gap-2 rounded-[9px] bg-black/[0.04] px-2.5 py-2 text-[12px] dark:bg-white/[0.06]">
+                    <span className="truncate text-foreground/85">
                       {pendingAdoptedUpstreamCommitId ? '已采纳上游更新待同步' : '本地修改可同步到云端'}
                     </span>
                     <button
@@ -748,6 +714,7 @@ export function WorkbenchCloudModal({
                     <div className="mt-2 flex gap-1.5 px-0.5">
                       <Input
                         type="text"
+                        size="xs"
                         autoFocus
                         value={commitMessage}
                         onChange={(e) => setCommitMessage(e.target.value)}
@@ -755,7 +722,7 @@ export function WorkbenchCloudModal({
                           if (e.key === 'Enter') void handlePublishOrPush();
                         }}
                         placeholder="更新说明（回车直接发布）"
-                        className="h-7 min-w-0 flex-1 text-[11px]"
+                        className="min-w-0 flex-1"
                       />
                       <Button
                         size="xs"
@@ -777,7 +744,7 @@ export function WorkbenchCloudModal({
                       #{activeApp.cloud.headSeq}
                     </span>
                   </div>
-                </div>
+                </LiquidGlassSection>
 
                 {/* Section 1: 企业云端分享（Seed 客户端内使用） */}
                 <div className="flex items-center justify-between px-1 pt-0.5 text-[11px] text-muted-foreground">
@@ -785,7 +752,7 @@ export function WorkbenchCloudModal({
                   <span>客户端内协作 / Fork</span>
                 </div>
 
-                <div className="divide-y divide-border/60 rounded-[12px] border border-border/60 bg-card">
+                <LiquidGlassSection divided padded={false}>
                   {/* Row 1: 谁可查看 (仅自己 / 企业内 / 指定范围 -> 二级选人面板) */}
                   <div className="px-3 py-2.5">
                     <div className="flex items-center justify-between gap-2">
@@ -908,14 +875,14 @@ export function WorkbenchCloudModal({
                   {/* Row 3: Client Share Link (only when shared in Seed) */}
                   {scopeMode !== 'private' && (
                     <div className="px-3 py-2">
-                      <div className="flex items-center gap-1.5 rounded-[8px] border border-border bg-background px-2 py-1.5">
+                      <div className="flex items-center gap-1.5 rounded-[10px] bg-black/[0.04] px-2.5 py-1.5 dark:bg-white/[0.07]">
                         <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-muted-foreground">
                           {buildClientShareLink(activeApp.cloud.workbenchId)}
                         </span>
                         <button
                           type="button"
                           onClick={() => void handleCopyClientLink(false)}
-                          className="shrink-0 rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+                          className="shrink-0 rounded p-0.5 text-muted-foreground hover:bg-black/[0.05] hover:text-foreground dark:hover:bg-white/[0.08]"
                           title="复制 Seed 客户端链接"
                           aria-label="复制 Seed 客户端链接"
                         >
@@ -938,7 +905,7 @@ export function WorkbenchCloudModal({
                       </div>
                     </div>
                   )}
-                </div>
+                </LiquidGlassSection>
 
                 {/* Active fine-grained share chips (department / user with human-readable names) */}
                 {shares.some((s) => s.target_type !== 'org') && (
@@ -948,7 +915,7 @@ export function WorkbenchCloudModal({
                       .map((s) => (
                         <span
                           key={s.id}
-                          className="inline-flex items-center gap-1 rounded-full border border-border bg-card px-2 py-0.5 text-[11px] text-muted-foreground"
+                          className="inline-flex items-center gap-1 rounded-full bg-black/[0.05] px-2 py-0.5 text-[11px] text-muted-foreground dark:bg-white/[0.1]"
                         >
                           <span>
                             {s.target_type === 'department'
@@ -981,7 +948,7 @@ export function WorkbenchCloudModal({
                   <span>浏览器直接访问</span>
                 </div>
 
-                <div className="divide-y divide-border/60 rounded-[12px] border border-border/60 bg-card">
+                <LiquidGlassSection divided padded={false}>
                   {/* Row 1: 网页访问开关 */}
                   <div className="flex items-center justify-between gap-2 px-3 py-2.5">
                     <div className="flex items-center gap-2 text-[12px] text-foreground">
@@ -1095,7 +1062,7 @@ export function WorkbenchCloudModal({
                                 </button>
                               )}
                             </div>
-                            <div className="mt-1.5 flex items-center gap-1.5 rounded-[8px] border border-border bg-background px-2 py-1.5">
+                            <div className="mt-1.5 flex items-center gap-1.5 rounded-[10px] bg-black/[0.04] px-2.5 py-1.5 dark:bg-white/[0.07]">
                               <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-muted-foreground">
                                 {webUrl || '正在获取 http(s) 网页地址...'}
                               </span>
@@ -1103,7 +1070,7 @@ export function WorkbenchCloudModal({
                                 type="button"
                                 disabled={!webUrl}
                                 onClick={() => void handleCopyWebLink()}
-                                className="shrink-0 rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-40"
+                                className="shrink-0 rounded p-0.5 text-muted-foreground hover:bg-black/[0.05] hover:text-foreground disabled:opacity-40 dark:hover:bg-white/[0.08]"
                                 title="复制网页链接"
                                 aria-label="复制网页链接"
                               >
@@ -1119,21 +1086,22 @@ export function WorkbenchCloudModal({
                       })()}
                     </>
                   )}
-                </div>
+                </LiquidGlassSection>
               </>
             )
           ) : (
             /* Tab 2: 团队分享给我 */
             <>
-              <div className="rounded-[12px] border border-border/60 bg-card p-3">
+              <LiquidGlassSection padded={false} className="p-3">
                 <div className="text-[11px] font-medium text-foreground">粘贴链接打开</div>
                 <div className="mt-1.5 flex gap-1.5">
                   <Input
                     type="text"
+                    size="xs"
                     value={pasteTarget}
                     onChange={(e) => setPasteTarget(e.target.value)}
                     placeholder="粘贴网页链接 https://.../w/... 或工作台 ID"
-                    className="h-7 min-w-0 flex-1 text-[11px]"
+                    className="min-w-0 flex-1"
                   />
                   <Button
                     variant="outline"
@@ -1153,9 +1121,9 @@ export function WorkbenchCloudModal({
                     Fork
                   </Button>
                 </div>
-              </div>
+              </LiquidGlassSection>
 
-              <div className="flex items-center justify-between rounded-[12px] border border-border/60 bg-card px-3 py-2 text-[11px]">
+              <LiquidGlassSection padded={false} className="flex items-center justify-between px-3 py-2 text-[11px]">
                 <span className="text-muted-foreground">Fork 数据模式</span>
                 <Select
                   value={forkDataMode}
@@ -1172,9 +1140,9 @@ export function WorkbenchCloudModal({
                     <SelectItem value="isolated">克隆独立数据副本</SelectItem>
                   </SelectContent>
                 </Select>
-              </div>
+              </LiquidGlassSection>
 
-              <div className="divide-y divide-border/60 rounded-[12px] border border-border/60 bg-card">
+              <LiquidGlassSection divided padded={false}>
                 {sharedWithMe.length === 0 ? (
                   <div className="p-4 text-center text-[11px] text-muted-foreground">
                     暂无同事分享给你的工作台
@@ -1211,12 +1179,11 @@ export function WorkbenchCloudModal({
                     </div>
                   ))
                 )}
-              </div>
+              </LiquidGlassSection>
             </>
           )}
         </div>
-        )}
-      </div>
-    </>
+      )}
+    </LiquidGlassPopover>
   );
 }

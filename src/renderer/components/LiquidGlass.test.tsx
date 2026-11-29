@@ -1,0 +1,233 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  buildGlassPopoverPath,
+  CARET_HEIGHT,
+  CARET_WIDTH,
+  clampPopoverCaretX,
+  LiquidGlassButton,
+  LiquidGlassPopover,
+  LiquidGlassSection,
+  LiquidGlassSegment,
+  LiquidGlassSegmented,
+  LiquidGlassSurface,
+} from './LiquidGlass';
+
+if (typeof globalThis.ResizeObserver === 'undefined') {
+  globalThis.ResizeObserver = class ResizeObserver {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  };
+}
+
+afterEach(() => {
+  cleanup();
+  document.documentElement.classList.remove('dark');
+  document.documentElement.removeAttribute('data-theme');
+});
+
+describe('LiquidGlass single-path geometry helpers', () => {
+  it('clamps caret X strictly onto the top straight edge without hitting corner arcs', () => {
+    const width = 360;
+    const radius = 22;
+    const minExpected = radius + CARET_WIDTH / 2 + 6;
+    const maxExpected = width - radius - CARET_WIDTH / 2 - 6;
+
+    expect(clampPopoverCaretX(-40, width, radius)).toBe(minExpected);
+    expect(clampPopoverCaretX(10, width, radius)).toBe(minExpected);
+    expect(clampPopoverCaretX(width + 50, width, radius)).toBe(maxExpected);
+    expect(clampPopoverCaretX(200, width, radius)).toBe(200);
+  });
+
+  it('builds a single continuous SVG path with C1 caret when caretX is set and pure rect when null', () => {
+    const withCaret = buildGlassPopoverPath(360, 220, 22, 300);
+    expect(withCaret.startsWith(`M 22 ${CARET_HEIGHT}`)).toBe(true);
+    expect(withCaret).toContain('C ');
+    expect(withCaret.endsWith('Z')).toBe(true);
+
+    const withoutCaret = buildGlassPopoverPath(360, 220, 22, null);
+    expect(withoutCaret.startsWith('M 22 0')).toBe(true);
+    expect(withoutCaret).not.toContain('C ');
+    expect(withoutCaret.endsWith('Z')).toBe(true);
+  });
+});
+
+describe('LiquidGlass client component suite', () => {
+  it('renders LiquidGlassSurface, LiquidGlassSection, LiquidGlassButton, and LiquidGlassSegmented cleanly', () => {
+    const onClick = vi.fn();
+    const { container } = render(
+      <LiquidGlassSurface variant="panel" className="p-4">
+        <LiquidGlassSegmented value="publish" size="sm" aria-label="Mode Switcher">
+          <LiquidGlassSegment value="publish">Publish</LiquidGlassSegment>
+          <LiquidGlassSegment value="shared">Shared</LiquidGlassSegment>
+        </LiquidGlassSegmented>
+        <LiquidGlassSection divided>
+          <div>Row A</div>
+          <div>Row B</div>
+        </LiquidGlassSection>
+        <LiquidGlassButton size="sm" fullWidth onClick={onClick}>
+          Confirm
+        </LiquidGlassButton>
+        <LiquidGlassButton size="xs" shape="circle" aria-label="Refresh">
+          R
+        </LiquidGlassButton>
+      </LiquidGlassSurface>,
+    );
+
+    expect(screen.getByText('Row A')).toBeTruthy();
+    expect(screen.getByText('Row B')).toBeTruthy();
+    expect(container.querySelector('[data-slot="liquid-glass-section"]')).toBeTruthy();
+
+    const segmented = container.querySelector('glass-segmented') as HTMLElement;
+    expect(segmented).toBeTruthy();
+    expect(container.querySelectorAll('glass-segment')).toHaveLength(2);
+
+    const glassButtons = container.querySelectorAll('glass-button');
+    expect(glassButtons).toHaveLength(2);
+    const fullWidthBtn = glassButtons[0] as HTMLElement;
+    expect(fullWidthBtn.style.width).toBe('100%');
+    expect(glassButtons[1].getAttribute('shape')).toBe('circle');
+
+    fireEvent.click(fullWidthBtn);
+    expect(onClick).toHaveBeenCalledTimes(1);
+  });
+
+  it('passes crisp corner-preserving contour shadow in light and dark modes', () => {
+    const { container, rerender } = render(
+      <LiquidGlassSurface variant="panel">
+        <div>Light Surface</div>
+      </LiquidGlassSurface>,
+    );
+
+    const surface = container.querySelector('glass-surface') as HTMLElement;
+    expect(surface).toBeTruthy();
+    expect(surface.getAttribute('shadow')).toContain('rgba(15, 23, 42, 0.11)');
+    expect(surface.getAttribute('blur')).toBeNull();
+
+    document.documentElement.classList.add('dark');
+    rerender(
+      <LiquidGlassSurface variant="panel" appearance="dark">
+        <div>Dark Surface</div>
+      </LiquidGlassSurface>,
+    );
+    expect(surface.getAttribute('shadow')).toContain('rgba(255, 255, 255, 0.18)');
+  });
+
+  it('returns null when LiquidGlassPopover is closed', () => {
+    const { container } = render(
+      <LiquidGlassPopover open={false} onClose={vi.fn()} title="Hidden Panel">
+        <div>Secret</div>
+      </LiquidGlassPopover>,
+    );
+    expect(container.firstChild).toBeNull();
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('renders unified single-path Liquid Glass shell and handles backdrop click + Escape', () => {
+    const onClose = vi.fn();
+    const { container } = render(
+      <LiquidGlassPopover
+        open
+        anchor={{ top: 10, left: 1000, right: 1080, bottom: 42, width: 80, height: 32 }}
+        title="Cloud Panel"
+        onClose={onClose}
+      >
+        <div>Body Content</div>
+      </LiquidGlassPopover>,
+    );
+
+    const dialog = screen.getByRole('dialog', { name: 'Cloud Panel' });
+    expect(dialog).toBeTruthy();
+    expect(screen.getByText('Cloud Panel')).toBeTruthy();
+    expect(screen.getByText('Body Content')).toBeTruthy();
+
+    expect(container.querySelector('[data-slot="liquid-glass-caret"]')).toBeNull();
+    const shell = container.querySelector('[data-slot="liquid-glass-popover-shell"]') as SVGElement;
+    expect(shell).toBeTruthy();
+    const shellPaths = shell.querySelectorAll('path');
+    expect(shellPaths.length).toBeGreaterThanOrEqual(3);
+    expect(shellPaths[0].getAttribute('d')).toContain('C ');
+    const glassBackdrop = container.querySelector('[data-slot="liquid-glass-backdrop"]') as HTMLElement;
+    expect(glassBackdrop).toBeTruthy();
+    expect(glassBackdrop.style.clipPath).toContain('path(');
+    expect(glassBackdrop.style.clipPath).not.toContain('url(');
+    expect(glassBackdrop.style.backdropFilter).toContain('blur(24px)');
+    expect(glassBackdrop.style.width).toBe(`${shell.getAttribute('width')}px`);
+    expect(glassBackdrop.style.height).toBe(`${shell.getAttribute('height')}px`);
+    expect(dialog.style.transformOrigin).toMatch(/^\d+px 0px$/);
+
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(onClose).toHaveBeenCalledTimes(1);
+
+    const backdrop = container.querySelector('[aria-hidden="true"]') as HTMLElement;
+    fireEvent.click(backdrop);
+    expect(onClose).toHaveBeenCalledTimes(2);
+  });
+
+  it('clamps popover width and left position safely on narrow viewports and supports showCaret=false', () => {
+    const origWidth = window.innerWidth;
+    Object.defineProperty(window, 'innerWidth', { value: 360, configurable: true });
+    try {
+      const { container } = render(
+        <LiquidGlassPopover
+          open
+          showCaret={false}
+          width={380}
+          anchor={{ top: 10, left: 320, right: 350, bottom: 42, width: 30, height: 32 }}
+          ariaLabel="Clamped Panel"
+          onClose={vi.fn()}
+        >
+          <div>Narrow Content</div>
+        </LiquidGlassPopover>,
+      );
+
+      const dialog = screen.getByRole('dialog', { name: 'Clamped Panel' });
+      const activeWidth = parseFloat(dialog.style.width);
+      const leftPx = parseFloat(dialog.style.left);
+      expect(activeWidth).toBeLessThanOrEqual(336);
+      expect(leftPx).toBeGreaterThanOrEqual(12);
+      expect(leftPx + activeWidth).toBeLessThanOrEqual(360 - 12);
+      expect(dialog.style.top).toBe('50px');
+
+      const shell = container.querySelector('[data-slot="liquid-glass-popover-shell"]') as SVGElement;
+      expect(shell.querySelector('path')?.getAttribute('d')).not.toContain('C ');
+    } finally {
+      Object.defineProperty(window, 'innerWidth', { value: origWidth, configurable: true });
+    }
+  });
+
+  it('docks popover to the right edge of the window by default and supports align="anchor"', () => {
+    const origWidth = window.innerWidth;
+    Object.defineProperty(window, 'innerWidth', { value: 1200, configurable: true });
+    try {
+      const anchor = { top: 10, left: 600, right: 680, bottom: 42, width: 80, height: 32 };
+      const { rerender } = render(
+        <LiquidGlassPopover open width={360} anchor={anchor} ariaLabel="Right Docked" onClose={vi.fn()}>
+          <div>Right Content</div>
+        </LiquidGlassPopover>,
+      );
+
+      const dialog = screen.getByRole('dialog', { name: 'Right Docked' });
+      expect(dialog.style.left).toBe('824px');
+      expect(dialog.style.top).toBe('44px');
+
+      rerender(
+        <LiquidGlassPopover
+          open
+          width={360}
+          anchor={anchor}
+          align="anchor"
+          ariaLabel="Anchor Docked"
+          onClose={vi.fn()}
+        >
+          <div>Anchor Content</div>
+        </LiquidGlassPopover>,
+      );
+      expect(screen.getByRole('dialog', { name: 'Anchor Docked' }).style.left).toBe('320px');
+    } finally {
+      Object.defineProperty(window, 'innerWidth', { value: origWidth, configurable: true });
+    }
+  });
+});
