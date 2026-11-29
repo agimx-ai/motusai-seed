@@ -259,38 +259,45 @@ export function SidebarNavigation({
     workbenchSidebar.dispatchAction({ type: 'select', appId });
   };
 
+  const newWorkbenchActive = view === 'workbench' && workbenchState.creatingNew;
+
   return (
     <nav
-      className="-mx-2 flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain px-0.5 pb-2 [&_svg.lucide-message-circle]:scale-95"
+      className="-mx-2 flex min-h-0 flex-1 flex-col overflow-hidden px-0.5 [&_svg.lucide-message-circle]:scale-95"
       aria-label={t('nav.mainNavigation')}
     >
-      {/* Top Primary Action: New Workbench (matches Inset Sidebar crisp elevated card button) */}
-      <div className="mb-3 px-1">
-        <button
-          type="button"
-          onClick={handleNewWorkbench}
-          aria-current={view === 'workbench' && workbenchState.creatingNew ? 'page' : undefined}
-          className={cx(
-            'flex h-9 w-full items-center justify-center gap-2 rounded-[11px] border px-3 text-[13.5px] font-medium text-foreground transition-colors focus-visible:outline-none',
-            view === 'workbench' && workbenchState.creatingNew
-              ? 'border-black/[0.14] bg-white shadow-[0_1px_2px_rgba(10,10,12,0.06)] dark:border-white/[0.18] dark:bg-white/[0.1]'
-              : 'border-black/[0.08] bg-white shadow-[0_1px_2px_rgba(10,10,12,0.04)] hover:bg-white/90 dark:border-white/[0.1] dark:bg-white/[0.06] dark:hover:bg-white/[0.1]',
-          )}
-        >
-          <CirclePlus size={16} strokeWidth={1.8} aria-hidden="true" className="shrink-0" />
-          <span className="truncate">{t('nav.newWorkbench')}</span>
-        </button>
-      </div>
-
-      {/* Primary Built-in Nav: Plugins & Tips */}
-      <ul className="m-0 grid gap-px p-0">
+      {/* Primary Built-in Nav: New Workbench, Plugins & Tips */}
+      <ul className="m-0 grid shrink-0 gap-0.5 p-0">
+        <li className="min-w-0 list-none">
+          <button
+            type="button"
+            onClick={handleNewWorkbench}
+            aria-current={newWorkbenchActive ? 'page' : undefined}
+            className={cx(
+              'group/new flex h-8 w-full min-w-0 items-center gap-2.5 rounded-[10px] px-3 text-left text-[13.5px] transition-colors focus-visible:outline-none',
+              newWorkbenchActive
+                ? 'bg-[var(--sidebar-item-active)] font-medium text-foreground'
+                : 'text-foreground/82 hover:bg-[var(--sidebar-item-active)] hover:text-foreground dark:text-foreground/85',
+            )}
+          >
+            <span
+              className={cx(
+                'inline-flex shrink-0 items-center transition-colors',
+                newWorkbenchActive ? 'text-foreground' : 'text-foreground/55 group-hover/new:text-foreground/80',
+              )}
+            >
+              <CirclePlus size={16} strokeWidth={1.8} aria-hidden="true" className="shrink-0" />
+            </span>
+            <span className="truncate">{t('nav.newWorkbench')}</span>
+          </button>
+        </li>
         {builtin('plugins', <Blocks size={16} strokeWidth={1.8} aria-hidden="true" />)}
         {builtin('experience-tips', <BookOpen size={16} strokeWidth={1.8} aria-hidden="true" />)}
         {topLevelPluginEntries.map((entry) => pluginNode(entry, 0))}
       </ul>
 
       {/* Workbench Apps Section Header (matches Fig. 2: Workspace + Search / Sort / Import icons) */}
-      <div className="mt-5 mb-1.5 flex items-center justify-between px-3">
+      <div className="mt-5 mb-1.5 flex shrink-0 items-center justify-between px-3">
         <span className="truncate text-[12px] font-medium text-muted-foreground">{t('nav.workbench')}</span>
         <div className="flex shrink-0 items-center gap-0.5">
           <Tooltip content={t('nav.searchWorkbenchApps')}>
@@ -344,7 +351,7 @@ export function SidebarNavigation({
 
       {/* Inline Search Input */}
       {searchOpen && (
-        <div className="mb-2 px-1">
+        <div className="mb-2 shrink-0 px-1">
           <div className="flex items-center gap-1.5 rounded-lg border border-border bg-background/80 px-2 py-1">
             <Search size={12} className="shrink-0 text-muted-foreground" aria-hidden="true" />
             <input
@@ -374,60 +381,65 @@ export function SidebarNavigation({
         </div>
       )}
 
-      {/* Workbench Micro-Apps List */}
-      {filteredApps.length > 0 ? (
-        <ul className="m-0 grid gap-0.5 p-0" aria-label={t('nav.workbench')}>
-          {filteredApps.map((app) => {
-            const active = view === 'workbench' && !workbenchState.creatingNew && workbenchState.activeAppId === app.id;
-            const running = workbenchState.runningAppIds.includes(app.id);
-            return (
-              <li key={app.id} className="min-w-0 list-none">
-                <button
-                  type="button"
-                  onClick={() => handleSelectWorkbenchApp(app.id)}
-                  aria-current={active ? 'page' : undefined}
-                  className={cx(
-                    'group/app flex h-8 w-full min-w-0 items-center gap-2.5 rounded-[10px] px-3 text-left text-[13.5px] transition-colors focus-visible:outline-none',
-                    active
-                      ? 'bg-[var(--sidebar-item-active)] font-medium text-foreground'
-                      : 'text-foreground/82 hover:bg-[var(--sidebar-item-active)] hover:text-foreground dark:text-foreground/85',
-                  )}
-                >
-                  {running ? (
-                    <Loader2 size={15} strokeWidth={2} aria-hidden="true" className="shrink-0 animate-spin text-primary" />
-                  ) : (
-                    <span
-                      className={cx(
-                        'inline-flex shrink-0 items-center transition-colors',
-                        active ? 'text-foreground' : 'text-foreground/55 group-hover/app:text-foreground/80',
-                      )}
-                    >
-                      {app.icon && app.icon !== 'layout-grid' ? (
-                        <SidebarEntryIcon name={app.icon} size={15} />
-                      ) : (
-                        <LayoutGrid size={15} strokeWidth={1.8} aria-hidden="true" className="shrink-0" />
-                      )}
-                    </span>
-                  )}
-                  <SidebarNavigationLabel title={app.name} />
-                  {app.pinned && (
-                    <Pin
-                      size={12}
-                      strokeWidth={1.8}
-                      aria-label="已置顶"
-                      className="shrink-0 text-muted-foreground/70"
-                    />
-                  )}
-                </button>
-              </li>
-            );
-          })}
-        </ul>
-      ) : (
-        <div className="px-3 py-2 text-[12px] leading-relaxed text-muted-foreground/80">
-          {searchQuery.trim() ? t('nav.noMatchingWorkbenchApps') : t('nav.emptyWorkbenchApps')}
-        </div>
-      )}
+      {/* Workbench Micro-Apps List (independently scrollable below fixed nav & header) */}
+      <div
+        data-slot="workbench-apps-scroll"
+        className="min-h-0 flex-1 overflow-y-auto overscroll-contain pb-2"
+      >
+        {filteredApps.length > 0 ? (
+          <ul className="m-0 grid gap-0.5 p-0" aria-label={t('nav.workbench')}>
+            {filteredApps.map((app) => {
+              const active = view === 'workbench' && !workbenchState.creatingNew && workbenchState.activeAppId === app.id;
+              const running = workbenchState.runningAppIds.includes(app.id);
+              return (
+                <li key={app.id} className="min-w-0 list-none">
+                  <button
+                    type="button"
+                    onClick={() => handleSelectWorkbenchApp(app.id)}
+                    aria-current={active ? 'page' : undefined}
+                    className={cx(
+                      'group/app flex h-8 w-full min-w-0 items-center gap-2.5 rounded-[10px] px-3 text-left text-[13.5px] transition-colors focus-visible:outline-none',
+                      active
+                        ? 'bg-[var(--sidebar-item-active)] font-medium text-foreground'
+                        : 'text-foreground/82 hover:bg-[var(--sidebar-item-active)] hover:text-foreground dark:text-foreground/85',
+                    )}
+                  >
+                    {running ? (
+                      <Loader2 size={15} strokeWidth={2} aria-hidden="true" className="shrink-0 animate-spin text-primary" />
+                    ) : (
+                      <span
+                        className={cx(
+                          'inline-flex shrink-0 items-center transition-colors',
+                          active ? 'text-foreground' : 'text-foreground/55 group-hover/app:text-foreground/80',
+                        )}
+                      >
+                        {app.icon && app.icon !== 'layout-grid' ? (
+                          <SidebarEntryIcon name={app.icon} size={15} />
+                        ) : (
+                          <LayoutGrid size={15} strokeWidth={1.8} aria-hidden="true" className="shrink-0" />
+                        )}
+                      </span>
+                    )}
+                    <SidebarNavigationLabel title={app.name} />
+                    {app.pinned && (
+                      <Pin
+                        size={12}
+                        strokeWidth={1.8}
+                        aria-label="已置顶"
+                        className="shrink-0 text-muted-foreground/70"
+                      />
+                    )}
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        ) : (
+          <div className="px-3 py-2 text-[12px] leading-relaxed text-muted-foreground/80">
+            {searchQuery.trim() ? t('nav.noMatchingWorkbenchApps') : t('nav.emptyWorkbenchApps')}
+          </div>
+        )}
+      </div>
     </nav>
   );
 }

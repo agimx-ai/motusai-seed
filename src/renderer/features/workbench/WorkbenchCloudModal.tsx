@@ -88,6 +88,13 @@ type WorkbenchCloudModalProps = {
 
 type SharePreset = 'preview_only' | 'collaborate' | 'collaborate_fork';
 
+const SHARE_PRESET_LABELS: Record<SharePreset, string> = {
+  preview_only: '仅预览',
+  collaborate: '可协作',
+  collaborate_fork: '协作 + Fork',
+};
+const SHARE_SELECT_CONTENT_CLASS = 'w-max min-w-[var(--radix-select-trigger-width)] whitespace-nowrap';
+
 function toSharePreset(permission: 'view_only' | 'allow_fork', dataAccess: 'read' | 'read_write'): SharePreset {
   if (permission === 'allow_fork') return 'collaborate_fork';
   return dataAccess === 'read_write' ? 'collaborate' : 'preview_only';
@@ -100,9 +107,9 @@ function fromSharePreset(preset: SharePreset): { permission: 'view_only' | 'allo
 }
 
 function formatSharePresetLabel(permission?: string, dataAccess?: string): string {
-  if (permission === 'allow_fork') return '可协作且允许 Fork';
-  if (dataAccess === 'read_write') return '可协作使用';
-  return '仅预览（只读）';
+  if (permission === 'allow_fork') return SHARE_PRESET_LABELS.collaborate_fork;
+  if (dataAccess === 'read_write') return SHARE_PRESET_LABELS.collaborate;
+  return SHARE_PRESET_LABELS.preview_only;
 }
 
 const POPOVER_WIDTH = 344;
@@ -823,13 +830,13 @@ export function WorkbenchCloudModal({
                             content={
                               <div className="space-y-1 text-left text-[11px] leading-relaxed">
                                 <div>
-                                  <strong>仅预览（只读）</strong>：仅实时查看页面与数据，不可编辑、不可 Fork
+                                  <strong>{SHARE_PRESET_LABELS.preview_only}</strong>：仅实时查看页面与数据，不可编辑、不可 Fork
                                 </div>
                                 <div>
-                                  <strong>可协作使用</strong>：使用原版页面，可多人实时读写协作记录
+                                  <strong>{SHARE_PRESET_LABELS.collaborate}</strong>：使用原版页面，可多人实时读写协作记录
                                 </div>
                                 <div>
-                                  <strong>可协作且允许 Fork</strong>：可实时读写协作，也可 Fork 二开（上游更新自动提醒）
+                                  <strong>{SHARE_PRESET_LABELS.collaborate_fork}</strong>：可实时读写协作，也可 Fork 二开（上游更新自动提醒）
                                 </div>
                               </div>
                             }
@@ -859,10 +866,10 @@ export function WorkbenchCloudModal({
                         >
                           <SelectValue />
                         </SelectTrigger>
-                        <SelectContent align="end">
-                          <SelectItem value="preview_only">仅预览（只读）</SelectItem>
-                          <SelectItem value="collaborate">可协作使用</SelectItem>
-                          <SelectItem value="collaborate_fork">可协作且允许 Fork</SelectItem>
+                        <SelectContent align="end" className={SHARE_SELECT_CONTENT_CLASS}>
+                          <SelectItem value="preview_only">{SHARE_PRESET_LABELS.preview_only}</SelectItem>
+                          <SelectItem value="collaborate">{SHARE_PRESET_LABELS.collaborate}</SelectItem>
+                          <SelectItem value="collaborate_fork">{SHARE_PRESET_LABELS.collaborate_fork}</SelectItem>
                         </SelectContent>
                       </Select>
                     </div>
@@ -953,10 +960,10 @@ export function WorkbenchCloudModal({
                       >
                         <SelectValue />
                       </SelectTrigger>
-                      <SelectContent align="end">
+                      <SelectContent align="end" className={SHARE_SELECT_CONTENT_CLASS}>
                         <SelectItem value="off">关闭</SelectItem>
-                        <SelectItem value="org">企业内（需登录）</SelectItem>
-                        <SelectItem value="public">公开（免登录）</SelectItem>
+                        <SelectItem value="org">企业内登录</SelectItem>
+                        <SelectItem value="public">公开免登录</SelectItem>
                       </SelectContent>
                     </Select>
                   </div>
@@ -974,10 +981,10 @@ export function WorkbenchCloudModal({
                               content={
                                 <div className="space-y-1 text-left text-[11px] leading-relaxed">
                                   <div>
-                                    <strong>仅预览（只读）</strong>：浏览器实时查看页面与数据，不可编辑
+                                    <strong>{SHARE_PRESET_LABELS.preview_only}</strong>：浏览器实时查看页面与数据，不可编辑
                                   </div>
                                   <div>
-                                    <strong>可协作使用</strong>：浏览器直接使用，多人实时读写协作记录
+                                    <strong>{SHARE_PRESET_LABELS.collaborate}</strong>：浏览器直接使用，多人实时读写协作记录
                                   </div>
                                   <div className="text-amber-600 dark:text-amber-400">
                                     {webShareMode === 'public'
@@ -1012,9 +1019,9 @@ export function WorkbenchCloudModal({
                           >
                             <SelectValue />
                           </SelectTrigger>
-                          <SelectContent align="end">
-                            <SelectItem value="read">仅预览（只读）</SelectItem>
-                            <SelectItem value="read_write">可协作使用</SelectItem>
+                          <SelectContent align="end" className={SHARE_SELECT_CONTENT_CLASS}>
+                            <SelectItem value="read">{SHARE_PRESET_LABELS.preview_only}</SelectItem>
+                            <SelectItem value="read_write">{SHARE_PRESET_LABELS.collaborate}</SelectItem>
                           </SelectContent>
                         </Select>
                       </div>

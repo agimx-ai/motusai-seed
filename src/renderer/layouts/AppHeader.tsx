@@ -116,7 +116,7 @@ export function AppHeader({
       items={[
         {
           key: 'rename',
-          label: '重命名工作台名称',
+          label: '重命名',
           icon: <Pencil size={14} strokeWidth={1.8} aria-hidden="true" />,
           onSelect: () => workbenchSidebar.dispatchAction({ type: 'rename' }),
         },

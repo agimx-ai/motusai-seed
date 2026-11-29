@@ -262,7 +262,7 @@ describe('workbench header actions', () => {
     expect(screen.queryByRole('button', { name: '删除工作台微应用' })).toBeNull();
 
     fireEvent.click(moreBtn);
-    const renameItem = await screen.findByRole('menuitem', { name: '重命名工作台名称' });
+    const renameItem = await screen.findByRole('menuitem', { name: '重命名' });
     const pinItem = screen.getByRole('menuitem', { name: '置顶' });
     const deleteItem = screen.getByRole('menuitem', { name: '删除' });
     expect(renameItem).toBeTruthy();
