@@ -771,7 +771,7 @@
     "hero": {
       "title": "有什么新点子吗？",
       "badge": "预览版",
-      "placeholder": "描述你想要构建的微应用，例如：车间质量日报看板、个人客户跟进台账、交互式登录原型…",
+      "placeholder": "说说你想做什么，剩下的交给我…",
       "moreOptions": "更多选项",
       "attachFiles": "上传参考图或文件",
       "attachTextFiles": "上传参考文件（当前模型仅支持文本）",

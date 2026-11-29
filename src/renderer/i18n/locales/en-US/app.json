@@ -771,7 +771,7 @@
     "hero": {
       "title": "Got a new idea in mind?",
       "badge": "Preview",
-      "placeholder": "Describe the micro-app you want to build, e.g. daily quality dashboard, personal CRM ledger, interactive prototype…",
+      "placeholder": "Tell me what you’d like to build…",
       "moreOptions": "More options",
       "attachFiles": "Attach reference images or files",
       "attachTextFiles": "Attach text or data files (current model is text-only)",
