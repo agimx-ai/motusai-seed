@@ -769,7 +769,7 @@
       "pillPlaceholder": "Ask or edit this workbench…"
     },
     "hero": {
-      "title": "Build your workbench",
+      "title": "Got a new idea in mind?",
       "badge": "Preview",
       "placeholder": "Describe the micro-app you want to build, e.g. daily quality dashboard, personal CRM ledger, interactive prototype…",
       "moreOptions": "More options",
