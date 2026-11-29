@@ -278,16 +278,13 @@ export function WorkbenchCloudModal({
     return uuidMatch?.[0] ?? trimmed;
   };
 
-  const handleCopyClientLink = async (fullInvite = false) => {
+  const handleCopyClientLink = async () => {
     if (!activeApp?.cloud?.workbenchId) return;
     const link = buildClientShareLink(activeApp.cloud.workbenchId);
-    const text = fullInvite
-      ? `【MotusAI Seed 工作台】${activeApp.name}\n打开 Seed → 工作台右上角云朵图标 →「团队分享」即可查看，或粘贴链接直达：\n${link}`
-      : link;
     try {
-      await navigator.clipboard.writeText(text);
+      await navigator.clipboard.writeText(link);
       setCopiedTarget('client');
-      toast.success(fullInvite ? '已复制客户端邀请口令' : '已复制 Seed 客户端链接');
+      toast.success('已复制 Seed 客户端链接');
       setTimeout(() => setCopiedTarget(null), 1800);
     } catch {
       toast.error('写入剪贴板失败');
@@ -747,9 +744,8 @@ export function WorkbenchCloudModal({
                 </LiquidGlassSection>
 
                 {/* Section 1: 企业云端分享（Seed 客户端内使用） */}
-                <div className="flex items-center justify-between px-1 pt-0.5 text-[11px] text-muted-foreground">
-                  <span>Seed 团队分享</span>
-                  <span>客户端内协作 / Fork</span>
+                <div className="px-1 pt-0.5 text-[11px] text-muted-foreground">
+                  Seed 团队分享
                 </div>
 
                 <LiquidGlassSection divided padded={false}>
@@ -881,7 +877,7 @@ export function WorkbenchCloudModal({
                         </span>
                         <button
                           type="button"
-                          onClick={() => void handleCopyClientLink(false)}
+                          onClick={() => void handleCopyClientLink()}
                           className="shrink-0 rounded p-0.5 text-muted-foreground hover:bg-black/[0.05] hover:text-foreground dark:hover:bg-white/[0.08]"
                           title="复制 Seed 客户端链接"
                           aria-label="复制 Seed 客户端链接"
@@ -891,16 +887,6 @@ export function WorkbenchCloudModal({
                           ) : (
                             <Copy size={13} />
                           )}
-                        </button>
-                      </div>
-                      <div className="mt-1.5 flex items-center justify-between text-[11px] text-muted-foreground">
-                        <span>同事可在 Seed「团队分享」直接打开</span>
-                        <button
-                          type="button"
-                          onClick={() => void handleCopyClientLink(true)}
-                          className="font-medium text-primary hover:underline"
-                        >
-                          复制口令
                         </button>
                       </div>
                     </div>
@@ -936,16 +922,13 @@ export function WorkbenchCloudModal({
                 )}
 
                 {/* Section 2: 网页分享（任意浏览器直接访问，独立开关） */}
-                <div className="flex items-center justify-between px-1 pt-0.5 text-[11px] text-muted-foreground">
-                  <span className="inline-flex items-center gap-1.5">
-                    <span>网页分享</span>
-                    {webShareMode === 'public' && (
-                      <span className="rounded-full bg-amber-500/15 px-1.5 py-0.2 text-[10px] font-medium text-amber-600 dark:text-amber-400">
-                        公开免登录
-                      </span>
-                    )}
-                  </span>
-                  <span>浏览器直接访问</span>
+                <div className="flex items-center gap-1.5 px-1 pt-0.5 text-[11px] text-muted-foreground">
+                  <span>网页分享</span>
+                  {webShareMode === 'public' && (
+                    <span className="rounded-full bg-amber-500/15 px-1.5 py-0.2 text-[10px] font-medium text-amber-600 dark:text-amber-400">
+                      公开免登录
+                    </span>
+                  )}
                 </div>
 
                 <LiquidGlassSection divided padded={false}>
@@ -1040,29 +1023,7 @@ export function WorkbenchCloudModal({
                         const webUrl = buildWebUrl(activeApp.cloud.workbenchId);
                         return (
                           <div className="px-3 py-2.5">
-                            <div className="flex items-center justify-between text-[11px]">
-                              <span className="text-muted-foreground">网页链接</span>
-                              {webUrl ? (
-                                <a
-                                  href={webUrl}
-                                  target="_blank"
-                                  rel="noreferrer"
-                                  className="inline-flex items-center gap-0.5 font-medium text-primary hover:underline"
-                                >
-                                  <span>查看</span>
-                                  <ChevronRight size={12} />
-                                </a>
-                              ) : (
-                                <button
-                                  type="button"
-                                  onClick={() => void loadCloudState()}
-                                  className="font-medium text-primary hover:underline"
-                                >
-                                  刷新链接
-                                </button>
-                              )}
-                            </div>
-                            <div className="mt-1.5 flex items-center gap-1.5 rounded-[10px] bg-black/[0.04] px-2.5 py-1.5 dark:bg-white/[0.07]">
+                            <div className="flex items-center gap-1.5 rounded-[10px] bg-black/[0.04] px-2.5 py-1.5 dark:bg-white/[0.07]">
                               <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-muted-foreground">
                                 {webUrl || '正在获取 http(s) 网页地址...'}
                               </span>
