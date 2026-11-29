@@ -384,6 +384,71 @@
       transition: none;
     }
   }
+
+  .seed-tooltip-content {
+    --seed-tooltip-x: 0px;
+    --seed-tooltip-y: 0px;
+    --muted-foreground: rgba(255, 255, 255, 0.72);
+    --color-muted-foreground: rgba(255, 255, 255, 0.72);
+    background: #18181b;
+    color: #fafafa;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    box-shadow:
+      0 4px 12px rgba(0, 0, 0, 0.16),
+      0 1px 2px rgba(0, 0, 0, 0.08);
+    transform-origin: var(--radix-tooltip-content-transform-origin);
+    animation: seedTooltipEnter 120ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+
+  .seed-tooltip-content[data-side='top'] {
+    --seed-tooltip-y: 2px;
+  }
+
+  .seed-tooltip-content[data-side='bottom'] {
+    --seed-tooltip-y: -2px;
+  }
+
+  .seed-tooltip-content[data-side='left'] {
+    --seed-tooltip-x: 2px;
+  }
+
+  .seed-tooltip-content[data-side='right'] {
+    --seed-tooltip-x: -2px;
+  }
+
+  :root[data-theme='dark'] .seed-tooltip-content,
+  .dark .seed-tooltip-content {
+    --muted-foreground: rgba(255, 255, 255, 0.68);
+    --color-muted-foreground: rgba(255, 255, 255, 0.68);
+    background: #27272a;
+    color: #fafafa;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    box-shadow:
+      0 6px 18px rgba(0, 0, 0, 0.45),
+      0 1px 2px rgba(0, 0, 0, 0.25);
+  }
+
+  .seed-tooltip-content {
+    @variant seed-sdk-reduced-motion {
+      animation: none;
+    }
+  }
+}
+
+.seed-tooltip-content:has(> div) {
+  padding: 7px 10px;
+  font-weight: 400;
+}
+
+@keyframes seedTooltipEnter {
+  from {
+    opacity: 0;
+    transform: translate3d(var(--seed-tooltip-x), var(--seed-tooltip-y), 0) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
 }
 
 @keyframes seedModelMenuEnter {

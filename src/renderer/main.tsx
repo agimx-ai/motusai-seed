@@ -1,5 +1,6 @@
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
+import { TooltipProvider } from '@motus-ai/seed-sdk/react'
 import { buildConfig } from '../shared/build-config.generated'
 import App from './App'
 import { initializeReducedMotion } from './hooks/use-reduced-motion'
@@ -25,6 +26,10 @@ initializeReducedMotion()
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <SeedI18nProvider><App /></SeedI18nProvider>
+    <SeedI18nProvider>
+      <TooltipProvider>
+        <App />
+      </TooltipProvider>
+    </SeedI18nProvider>
   </StrictMode>,
 )

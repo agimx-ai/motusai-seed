@@ -6,6 +6,7 @@ type SidebarToggleButtonProps = {
   collapsed: boolean;
   onToggle: () => void;
   side?: 'left' | 'right';
+  tooltipSide?: 'top' | 'bottom' | 'left' | 'right';
   label?: string;
   className?: string;
 };
@@ -14,6 +15,7 @@ export function SidebarToggleButton({
   collapsed,
   onToggle,
   side = 'left',
+  tooltipSide = 'bottom',
   label: explicitLabel,
   className,
 }: SidebarToggleButtonProps) {
@@ -21,7 +23,7 @@ export function SidebarToggleButton({
   const label = explicitLabel ?? t(collapsed ? 'nav.expandSidebar' : 'nav.collapseSidebar');
 
   return (
-    <Tooltip content={label}>
+    <Tooltip content={label} side={tooltipSide}>
       <button
         className={cx(
           'grid h-7 w-7 shrink-0 place-items-center rounded-[8px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:bg-muted focus-visible:text-foreground focus-visible:outline-none',

@@ -22,18 +22,22 @@ export const HeaderActionButton = forwardRef<
   );
 });
 
-export function HeaderRefreshButton({
-  label,
-  refreshing,
-  onClick,
-}: {
-  label: string;
-  refreshing: boolean;
-  onClick: () => void;
-}) {
+export const HeaderRefreshButton = forwardRef<
+  HTMLButtonElement,
+  Omit<ComponentProps<typeof HeaderActionButton>, 'children'> & {
+    label: string;
+    refreshing: boolean;
+  }
+>(function HeaderRefreshButton({ label, refreshing, onClick, ...props }, ref) {
   return (
-    <HeaderActionButton aria-label={label} disabled={refreshing} onClick={onClick}>
+    <HeaderActionButton
+      ref={ref}
+      aria-label={label}
+      disabled={refreshing}
+      onClick={onClick}
+      {...props}
+    >
       <RotateCw size={18} className={refreshing ? 'seed-full-motion:animate-spin' : undefined} aria-hidden="true" />
     </HeaderActionButton>
   );
-}
+});

@@ -25,7 +25,7 @@ export function WindowNavigation({
   const { t } = useTranslation();
   return (
     <div className={`flex items-center gap-1 [-webkit-app-region:no-drag] ${className}`}>
-      <Tooltip content={t('nav.goBack')}>
+      <Tooltip content={t('nav.goBack')} side="bottom">
         <Button
           variant="ghost"
           size="icon-sm"
@@ -37,7 +37,7 @@ export function WindowNavigation({
           <ArrowLeft size={16} strokeWidth={1.7} />
         </Button>
       </Tooltip>
-      <Tooltip content={t('nav.goForward')}>
+      <Tooltip content={t('nav.goForward')} side="bottom">
         <Button
           variant="ghost"
           size="icon-sm"

@@ -83,7 +83,7 @@ export function AppHeader({
     </Button>
   );
   const refreshButton = (
-    <Tooltip content={t('plugins.refresh')}>
+    <Tooltip content={t('plugins.refresh')} side="bottom">
       <HeaderRefreshButton label={t('plugins.refresh')} refreshing={refreshing} onClick={onRefreshPlugins} />
     </Tooltip>
   );
@@ -125,6 +125,7 @@ export function AppHeader({
         )
       )}
       <Tooltip
+        side="bottom"
         content={
           isWorkbenchPublished
             ? '已发布到企业云端 · 点击管理分享与更新'
@@ -171,7 +172,7 @@ export function AppHeader({
             aria-hidden="true"
             className="mx-0.5 h-3.5 w-px bg-black/[0.08] dark:bg-white/[0.12]"
           />
-          <Tooltip content={t('workbench.history')}>
+          <Tooltip content={t('workbench.history')} side="bottom">
             <HeaderActionButton
               compact
               aria-label={t('workbench.history')}
