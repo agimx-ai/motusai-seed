@@ -247,7 +247,6 @@ export function WorkbenchCanvasCommentOverlay({
                               handleSaveAndClose();
                             }
                           }}
-                          placeholder={`添加评论（${item.label}）...`}
                           aria-label={`为「${item.label}」添加评论`}
                           className="my-auto max-h-32 min-w-0 flex-1 resize-none bg-transparent py-[5px] text-[13px] leading-[21px] text-foreground placeholder:text-muted-foreground/75 focus:outline-none dark:text-white dark:placeholder:text-white/45"
                         />

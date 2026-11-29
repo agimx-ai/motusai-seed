@@ -87,7 +87,7 @@ describe('WorkbenchAssistantPanel dual-mode layout', () => {
     renderPanel({ profile: 'workbench-copilot', open: true, onOpenChange });
 
     expect(screen.getByRole('complementary', { name: '工作台业务助手' })).toBeTruthy();
-    expect(screen.getByPlaceholderText('提问查数，或拖入 Excel / 文档让我代填…')).toBeTruthy();
+    expect(screen.getByPlaceholderText('有什么需要帮忙的？')).toBeTruthy();
     expect(screen.queryByRole('button', { name: '打开工作台业务助手' })).toBeNull();
 
     const minimizeBtn = screen.getByRole('button', { name: '收起' });

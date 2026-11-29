@@ -780,11 +780,11 @@ export function WorkbenchAssistantPanel({
 
   const hasText = input.trim().length > 0;
   const placeholder = isCopilot
-    ? '提问查数，或拖入 Excel / 文档让我代填…'
+    ? t('workbench.canvas.copilotPlaceholder')
     : canvasSelections.length === 1
       ? t('workbench.canvas.placeholderSelected', { label: canvasSelections[0]!.label })
       : canvasSelections.length > 1
-        ? `已选中 ${canvasSelections.length} 处区域，补充整体要求或直接发送评论…`
+        ? t('workbench.canvas.placeholderMultiSelected', { count: canvasSelections.length })
         : t('workbench.canvas.pillPlaceholder');
 
   const attachFilesLabel = supportsVision ? t('workbench.hero.attachFiles') : t('workbench.hero.attachTextFiles');
