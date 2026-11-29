@@ -44,7 +44,7 @@ export {
   type DropdownMenuItemOption,
   type DropdownMenuProps,
 } from './dropdown-menu';
-export { Input } from './input';
+export { Input, type InputProps } from './input';
 export { Label } from './label';
 export { Pagination, buildPaginationItems, type PaginationProps } from './pagination';
 export { Popover, PopoverAnchor, PopoverClose, PopoverContent, PopoverTrigger } from './popover';

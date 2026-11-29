@@ -13,15 +13,21 @@ export function SelectTrigger({
   size = 'default',
   children,
   ...rest
-}: ComponentProps<typeof RadixSelect.Trigger> & { size?: 'default' | 'sm' }) {
+}: ComponentProps<typeof RadixSelect.Trigger> & { size?: 'default' | 'sm' | 'xs' }) {
+  const sizeClass =
+    size === 'xs'
+      ? 'h-7 px-2 text-xs leading-4'
+      : size === 'sm'
+        ? 'h-8 px-2.5 text-xs leading-4'
+        : 'h-9 px-3 text-[13px] leading-5';
   return (
     <RadixSelect.Trigger
       data-slot="select-trigger"
       className={cn(
-        'flex w-full cursor-pointer items-center justify-between gap-2 rounded-md border border-input bg-background px-3 text-left shadow-xs transition-colors outline-none',
+        'flex w-full cursor-pointer items-center justify-between gap-2 rounded-md border border-input bg-background text-left text-foreground shadow-xs transition-[color,background-color,border-color,box-shadow] outline-none',
         'disabled:cursor-not-allowed disabled:opacity-50',
         'data-[placeholder]:text-muted-foreground dark:bg-input/25',
-        size === 'sm' ? 'h-8 text-xs' : 'h-9 text-sm',
+        sizeClass,
         className,
       )}
       {...rest}
@@ -76,7 +82,7 @@ export function SelectItem({ className, children, ...rest }: ComponentProps<type
     <RadixSelect.Item
       data-slot="select-item"
       className={cn(
-        'relative flex w-full cursor-pointer items-center rounded-md py-1.5 pr-8 pl-2.5 text-xs outline-none select-none',
+        'relative flex min-h-8 w-full cursor-pointer items-center rounded-md py-1.5 pr-8 pl-2.5 text-[13px] leading-5 outline-none select-none',
         'focus:bg-accent focus:text-accent-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-50',
         className,
       )}

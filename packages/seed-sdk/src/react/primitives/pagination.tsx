@@ -116,7 +116,7 @@ export function Pagination({
               }}
               disabled={disabled}
             >
-              <SelectTrigger size="sm" aria-label="每页条数" className="h-7 w-[96px] text-xs tabular-nums">
+              <SelectTrigger size="xs" aria-label="每页条数" className="w-[96px] tabular-nums">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -133,7 +133,7 @@ export function Pagination({
         <nav aria-label="分页导航" className="flex items-center gap-1">
           <Button
             variant="outline"
-            size="icon-sm"
+            size="icon-xs"
             disabled={disabled || safePage <= 1}
             onClick={() => onPageChange(safePage - 1)}
             aria-label="上一页"
@@ -170,7 +170,7 @@ export function Pagination({
 
           <Button
             variant="outline"
-            size="icon-sm"
+            size="icon-xs"
             disabled={disabled || safePage >= totalPages}
             onClick={() => onPageChange(safePage + 1)}
             aria-label="下一页"
@@ -190,6 +190,7 @@ export function Pagination({
             <span>跳至</span>
             <Input
               type="text"
+              size="xs"
               inputMode="numeric"
               value={jumpInput}
               disabled={disabled}
@@ -197,7 +198,7 @@ export function Pagination({
               placeholder={String(safePage)}
               onChange={(event) => setJumpInput(event.target.value.replace(/[^\d]/g, ''))}
               onBlur={commitJump}
-              className="h-7 w-12 px-1.5 text-center text-xs tabular-nums"
+              className="w-12 px-1.5 text-center tabular-nums"
             />
             <span>页</span>
           </form>

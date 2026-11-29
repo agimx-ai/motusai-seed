@@ -85,6 +85,7 @@ export {
   type DatePickerProps,
   type DropdownMenuItemOption,
   type DropdownMenuProps,
+  type InputProps,
   type MonthPickerProps,
   type PaginationProps,
   type SwitchProps,

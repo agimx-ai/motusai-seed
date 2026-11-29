@@ -189,7 +189,7 @@ export function WorkbenchScopePicker({
       {/* Left Pane: Search + Collapsible Org/Department/Member Tree */}
       <div className="flex min-h-0 flex-col border-r border-border/70 bg-muted/30">
         <div className="p-2.5 pb-2">
-          <SearchInput value={query} onChange={setQuery} placeholder="搜索成员或部门" />
+          <SearchInput value={query} onChange={setQuery} size="sm" placeholder="搜索成员或部门" />
         </div>
 
         <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-2.5">

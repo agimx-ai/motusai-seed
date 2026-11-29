@@ -127,7 +127,7 @@ export function DropdownMenuItem({
         }
       }}
       className={cn(
-        'flex w-full cursor-pointer items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs transition-colors outline-none select-none',
+        'flex min-h-8 w-full cursor-pointer items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-[13px] leading-5 transition-colors outline-none select-none',
         'disabled:pointer-events-none disabled:opacity-50',
         destructive
           ? 'text-destructive hover:bg-destructive/10 focus-visible:bg-destructive/10'

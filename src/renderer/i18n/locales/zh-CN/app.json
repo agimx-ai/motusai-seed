@@ -677,7 +677,10 @@
       "restoreDataLabel": "同时恢复该版本前的数据快照",
       "rollback": "回滚此版本",
       "rollingBack": "正在回滚…",
-      "rolledBack": "已回滚至所选版本（本地 SQLite 数据已保留）"
+      "rolledBack": "已回滚至所选版本（本地 SQLite 数据已保留）",
+      "refresh": "刷新",
+      "close": "关闭",
+      "currentBadge": "当前"
     },
     "builder": {
       "title": "AI 构建助手",

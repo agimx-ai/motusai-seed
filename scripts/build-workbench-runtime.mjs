@@ -92,6 +92,7 @@ const SHARED_ENTRIES = [
 
 const BASE_CSS = `:root {
   color-scheme: light;
+  --app-font-sans: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'SF Pro Display', 'PingFang SC', 'Segoe UI', sans-serif;
   --radius: 0.625rem;
   --background: oklch(1 0 0);
   --foreground: oklch(0.145 0 0);
@@ -141,7 +142,8 @@ const BASE_CSS = `:root {
   --color-focus-ring: transparent;
 }
 *, *::before, *::after { box-sizing: border-box; border-color: var(--border); }
-html, body, #root { margin: 0; padding: 0; min-height: 100%; background: var(--background); color: var(--foreground); font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Microsoft YaHei", sans-serif; -webkit-font-smoothing: antialiased; }
+html, body, #root { margin: 0; padding: 0; min-height: 100%; background: var(--background); color: var(--foreground); font-family: var(--app-font-sans); font-size: 14px; font-weight: 400; line-height: 1.5; -webkit-font-smoothing: antialiased; }
+button, input, select, textarea { font: inherit; }
 `;
 
 async function readAllTsSources(dir) {

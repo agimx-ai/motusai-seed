@@ -28,7 +28,7 @@ export const WORKBENCH_AGENTS_MD = `# MotusAI Seed 个人工作台微应用开�
 6. **旗舰级视觉规格与 Studio Admin 规范**：
    - **满宽呼吸感布局**：顶层始终使用 \`<WorkbenchPage>\` 占满画布宽度（严禁自己再套 \`max-w-3xl\` / \`max-w-4xl\` 窄居中容器）；沙箱默认桌面宽度约 \`740–960px\`，4 列指标必须使用 \`<StatGrid columns={4}>\` 或 \`grid-cols-2 sm:grid-cols-4\`（用 \`sm:\` 而非 \`md:\` / \`lg:\`），确保桌面端始终一行 4 列紧凑平铺，不折成占满首屏的 2×2 大方块。
    - **按场景与风格预设自适应**：严格遵循用户选定的视觉风格预设，禁止给每个工作台硬塞装饰性的深蓝紫渐变大横幅或口号文案；仅在用户选择了 \`流光玻璃 (Glass Aura)\` 或明确要求汇报/展示型总览看板时才使用聚焦摘要横幅。填报、台账、审批、库存明细等高频操作型工作台应直接从紧凑 4 列核心指标卡、筛选栏与业务数据主区起手，把首屏空间还给业务数据；纯汇报看板可在首屏下半区配合 \`BarChart\` / \`LineChart\` / \`PieChart\` 与交互切换控件。
-   - **强主题一致**：只使用 \`@workbench/ui\` 提供的 shadcn/ui 原语与 Studio Admin 复合组件，以及 OKLCH 语义令牌（\`bg-background\` / \`bg-card\` / \`bg-primary\` / \`text-primary-foreground\` / \`bg-secondary\` / \`bg-muted\` / \`text-foreground\` / \`text-muted-foreground\` / \`border-border\` / \`text-destructive\`），同时保证亮色与深色模式都具备高对比度和层次感。禁止手写裸 \`<table>\`、原生 \`<select>\`、裸 \`<input type="checkbox">\`、原生 \`<input type="date">\`/\`<input type="month">\` 或手搓 \`<div>\` 柱状图——优先使用 \`Checkbox\`、\`Combobox\`、\`DatePicker\`/\`MonthPicker\`、\`DropdownMenu\`、\`AlertDialog\`、\`Pagination\` 与 \`BarChart\`/\`LineChart\`/\`PieChart\`，并用 Tailwind 自由组合领域布局；状态标签统一使用 \`StatusBadge\` 或克制 \`Badge variant="outline"\`。
+   - **强主题一致**：只使用 \`@workbench/ui\` 提供的 shadcn/ui 原语与 Studio Admin 复合组件，以及 OKLCH 语义令牌（\`bg-background\` / \`bg-card\` / \`bg-primary\` / \`text-primary-foreground\` / \`bg-secondary\` / \`bg-muted\` / \`text-foreground\` / \`text-muted-foreground\` / \`border-border\` / \`text-destructive\`），同时保证亮色与深色模式都具备高对比度和层次感。禁止手写裸 \`<table>\`、原生 \`<select>\`、裸 \`<input type="checkbox">\`、原生 \`<input type="date">\`/\`<input type="month">\` 或手搓 \`<div>\` 柱状图——优先使用 \`Checkbox\`、\`Combobox\`、\`DatePicker\`/\`MonthPicker\`、\`DropdownMenu\`、\`AlertDialog\`、\`Pagination\` 与 \`BarChart\`/\`LineChart\`/\`PieChart\`，并用 Tailwind 自由组合领域布局；状态标签统一使用 \`StatusBadge\` 或克制 \`Badge variant="outline"\`。全部交互控件遵循统一三档尺寸体系（\`default\` 为 \`h-9\` 36px / 13px，\`sm\` 为 \`h-8\` 32px / 12px，\`xs\` 为 \`h-7\` 28px / 12px），同一行或工具栏内的并排按钮、输入框、下拉选择器须保持相同 \`size\`，避免临时覆写不一致的 \`h-*\` 或 \`text-*\`。
 7. **为使用态业务助手暴露语义化动作与上下文**：凡是包含筛选、表单录入、批量填报、状态切换或保存草稿的微应用，请从 \`@workbench/sdk\` 引入 \`useWorkbenchAction\` 与 \`useWorkbenchContext\`，把当前关键筛选/汇总上下文和核心操作暴露给运行态助手，让人机共享同一套校验与页面刷新逻辑。
 8. **校验闭环**：每次修改后必须通过 \`workbench_verify\` 才能 \`workbench_publish\`；遇到编译、类型或合规错误先读精确报错行号自动修复。
 `;
@@ -282,7 +282,11 @@ export const WORKBENCH_UI_DTS = `declare module '@workbench/ui' {
   export function Button(props: ButtonProps): ReactNode;
   export type BadgeVariant = 'default' | 'secondary' | 'outline' | 'success' | 'warning' | 'destructive';
   export function Badge(props: HTMLAttributes<HTMLSpanElement> & { variant?: BadgeVariant }): ReactNode;
-  export function Input(props: InputHTMLAttributes<HTMLInputElement>): ReactNode;
+  export type InputProps = Omit<InputHTMLAttributes<HTMLInputElement>, 'size'> & {
+    size?: 'default' | 'sm' | 'xs';
+    htmlSize?: number;
+  };
+  export function Input(props: InputProps): ReactNode;
   export function Textarea(props: TextareaHTMLAttributes<HTMLTextAreaElement>): ReactNode;
   export function Label(props: HTMLAttributes<HTMLLabelElement> & { htmlFor?: string }): ReactNode;
   export function Card(props: HTMLAttributes<HTMLDivElement>): ReactNode;
@@ -330,7 +334,7 @@ export const WORKBENCH_UI_DTS = `declare module '@workbench/ui' {
     clearable?: boolean;
     disabled?: boolean;
     maxDisplayTags?: number;
-    size?: 'default' | 'sm';
+    size?: 'default' | 'sm' | 'xs';
     className?: string;
     contentClassName?: string;
   };
@@ -345,7 +349,7 @@ export const WORKBENCH_UI_DTS = `declare module '@workbench/ui' {
     max?: string;
     clearable?: boolean;
     disabled?: boolean;
-    size?: 'default' | 'sm';
+    size?: 'default' | 'sm' | 'xs';
     className?: string;
   };
   export function DatePicker(props: DatePickerProps): ReactNode;
@@ -358,7 +362,7 @@ export const WORKBENCH_UI_DTS = `declare module '@workbench/ui' {
     max?: string;
     clearable?: boolean;
     disabled?: boolean;
-    size?: 'default' | 'sm';
+    size?: 'default' | 'sm' | 'xs';
     className?: string;
   };
   export function MonthPicker(props: MonthPickerProps): ReactNode;
@@ -413,7 +417,7 @@ export const WORKBENCH_UI_DTS = `declare module '@workbench/ui' {
   export function Select(props: { value?: string; defaultValue?: string; onValueChange?: (value: string) => void; disabled?: boolean; children: ReactNode }): ReactNode;
   export function SelectGroup(props: { children: ReactNode }): ReactNode;
   export function SelectValue(props: { placeholder?: string }): ReactNode;
-  export function SelectTrigger(props: { size?: 'default' | 'sm'; className?: string; children: ReactNode }): ReactNode;
+  export function SelectTrigger(props: { size?: 'default' | 'sm' | 'xs'; className?: string; children: ReactNode }): ReactNode;
   export function SelectContent(props: { className?: string; children: ReactNode }): ReactNode;
   export function SelectLabel(props: { className?: string; children: ReactNode }): ReactNode;
   export function SelectItem(props: { value: string; disabled?: boolean; className?: string; children: ReactNode }): ReactNode;
@@ -421,8 +425,8 @@ export const WORKBENCH_UI_DTS = `declare module '@workbench/ui' {
 
   // Radix Tabs
   export function Tabs(props: { value?: string; defaultValue?: string; onValueChange?: (value: string) => void; className?: string; children: ReactNode }): ReactNode;
-  export function TabsList(props: { className?: string; children: ReactNode }): ReactNode;
-  export function TabsTrigger(props: { value: string; disabled?: boolean; className?: string; children: ReactNode }): ReactNode;
+  export function TabsList(props: { size?: 'default' | 'sm'; className?: string; children: ReactNode }): ReactNode;
+  export function TabsTrigger(props: { value: string; size?: 'default' | 'sm'; disabled?: boolean; className?: string; children: ReactNode }): ReactNode;
   export function TabsContent(props: { value: string; className?: string; children: ReactNode }): ReactNode;
 
   // Radix Dialog
@@ -500,9 +504,9 @@ export const WORKBENCH_UI_DTS = `declare module '@workbench/ui' {
   export function MetricCard(props: { label: string; value: ReactNode; badge?: ReactNode; footerTitle?: ReactNode; footerSubtitle?: ReactNode; className?: string }): ReactNode;
   export type SemanticStatus = 'connected' | 'failed' | 'untested' | 'readonly' | 'ok' | 'denied' | 'error' | 'active' | 'disabled' | 'published' | 'available' | 'planned' | 'pending' | 'success' | 'warning' | 'danger' | 'neutral';
   export function StatusBadge(props: { status?: SemanticStatus; label?: ReactNode; children?: ReactNode; title?: string; className?: string }): ReactNode;
-  export function SearchInput(props: { value: string; onChange: (value: string) => void; placeholder?: string; className?: string; inputClassName?: string }): ReactNode;
+  export function SearchInput(props: { value: string; onChange: (value: string) => void; placeholder?: string; size?: 'default' | 'sm' | 'xs'; className?: string; inputClassName?: string }): ReactNode;
   export type FilterChipOption<T extends string = string> = { value: T; label: ReactNode; title?: string; mono?: boolean };
-  export function FilterChipGroup<T extends string = string>(props: { options: Array<FilterChipOption<T>>; value: T | T[]; onChange: (next: any) => void; mode?: 'single' | 'multiple'; tone?: 'primary' | 'danger'; size?: 'xs' | 'sm'; className?: string }): ReactNode;
+  export function FilterChipGroup<T extends string = string>(props: { options: Array<FilterChipOption<T>>; value: T | T[]; onChange: (next: any) => void; mode?: 'single' | 'multiple'; tone?: 'primary' | 'danger'; size?: 'default' | 'sm' | 'xs'; className?: string }): ReactNode;
   export type HealthBarData = { score: number | null; sample_count: number; ok_count: number; latest_ok: boolean | null; latest_latency_ms: number | null; avg_latency_ms: number | null; last_checked_at: string | null; last_error: string | null };
   export function HealthBar(props: { health?: HealthBarData | null; segments?: number; className?: string }): ReactNode;
   export function EmptyState(props: { icon?: ReactNode; title: ReactNode; description?: ReactNode; action?: ReactNode; className?: string }): ReactNode;

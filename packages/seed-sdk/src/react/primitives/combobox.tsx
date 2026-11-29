@@ -20,7 +20,7 @@ type ComboboxCommonProps = {
   clearable?: boolean;
   disabled?: boolean;
   maxDisplayTags?: number;
-  size?: 'default' | 'sm';
+  size?: 'default' | 'sm' | 'xs';
   className?: string;
   contentClassName?: string;
 };
@@ -201,6 +201,13 @@ export function Combobox(props: ComboboxProps) {
   const visibleTags = selectedOptions.slice(0, maxDisplayTags);
   const overflowCount = Math.max(0, selectedOptions.length - visibleTags.length);
 
+  const triggerSizeClass =
+    size === 'xs'
+      ? 'min-h-7 px-2 py-0.5 text-xs leading-4'
+      : size === 'sm'
+        ? 'min-h-8 px-2.5 py-1 text-xs leading-4'
+        : 'min-h-9 px-3 py-1.5 text-[13px] leading-5';
+
   return (
     <Popover open={open} onOpenChange={handleOpenChange}>
       <PopoverTrigger asChild>
@@ -211,10 +218,10 @@ export function Combobox(props: ComboboxProps) {
           aria-expanded={open}
           disabled={disabled}
           className={cn(
-            'flex w-full cursor-pointer items-center justify-between gap-2 rounded-md border border-input bg-background px-2.5 text-left shadow-xs transition-colors outline-none',
+            'flex w-full cursor-pointer items-center justify-between gap-2 rounded-md border border-input bg-background text-left text-foreground shadow-xs transition-[color,background-color,border-color,box-shadow] outline-none',
             'focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50',
             'disabled:cursor-not-allowed disabled:opacity-50 dark:bg-input/25',
-            size === 'sm' ? 'min-h-8 py-1 text-xs' : 'min-h-9 py-1.5 text-sm',
+            triggerSizeClass,
             className,
           )}
         >
@@ -285,7 +292,7 @@ export function Combobox(props: ComboboxProps) {
             }}
             onKeyDown={handleSearchKeyDown}
             placeholder={searchPlaceholder}
-            className="w-full min-w-0 bg-transparent text-xs text-foreground outline-none placeholder:text-muted-foreground"
+            className="w-full min-w-0 bg-transparent text-[13px] leading-5 text-foreground outline-none placeholder:text-muted-foreground"
           />
           {query && (
             <button
@@ -327,7 +334,7 @@ export function Combobox(props: ComboboxProps) {
                       onMouseEnter={() => setActiveIndex(flatIndex)}
                       onClick={() => handleSelectOption(option)}
                       className={cn(
-                        'flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs transition-colors outline-none select-none',
+                        'flex min-h-8 w-full cursor-pointer items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-[13px] leading-5 transition-colors outline-none select-none',
                         'disabled:pointer-events-none disabled:opacity-50',
                         isHighlighted ? 'bg-accent text-accent-foreground' : 'text-popover-foreground hover:bg-accent/60',
                       )}

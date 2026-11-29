@@ -677,7 +677,10 @@
       "restoreDataLabel": "Also restore pre-migration data snapshot",
       "rollback": "Rollback",
       "rollingBack": "Rolling back…",
-      "rolledBack": "Rolled back safely (local SQLite data preserved)"
+      "rolledBack": "Rolled back safely (local SQLite data preserved)",
+      "refresh": "Refresh",
+      "close": "Close",
+      "currentBadge": "Current"
     },
     "builder": {
       "title": "AI Builder",

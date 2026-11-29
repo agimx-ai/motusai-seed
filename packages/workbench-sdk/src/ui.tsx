@@ -79,6 +79,7 @@ import {
   type DatePickerProps,
   type DropdownMenuItemOption,
   type DropdownMenuProps,
+  type InputProps,
   type MonthPickerProps,
   type PaginationProps,
   type SwitchProps,
@@ -210,6 +211,7 @@ export {
   type DropdownMenuProps,
   type FilterChipOption,
   type HealthBarData,
+  type InputProps,
   type LineChartProps,
   type MonthPickerProps,
   type PaginationProps,
@@ -301,7 +303,7 @@ export function Card({
   }
   if (padded === true || !hasStructuredSlots) {
     return (
-      <PrimitiveCard className={cn('gap-3 p-4', className)} {...props}>
+      <PrimitiveCard className={cn('gap-4 p-5', className)} {...props}>
         {children}
       </PrimitiveCard>
     );
@@ -465,7 +467,7 @@ export function Select(props: ComponentProps<typeof PrimitiveSelect> | NativeSel
       <select
         {...rest}
         className={cn(
-          'flex h-9 items-center rounded-md border border-input bg-transparent px-3 py-1 text-sm text-foreground shadow-xs transition-[color,box-shadow] outline-none disabled:cursor-not-allowed disabled:opacity-50 dark:bg-input/30',
+          'flex h-9 items-center rounded-md border border-input bg-background px-3 py-1.5 text-[13px] leading-5 text-foreground shadow-xs transition-[color,background-color,border-color,box-shadow] outline-none disabled:cursor-not-allowed disabled:opacity-50 dark:bg-input/25',
           className,
         )}
       >

@@ -169,7 +169,20 @@ export function AppHeader({
           <Tooltip content={t('workbench.history')}>
             <HeaderActionButton
               aria-label={t('workbench.history')}
-              onClick={() => workbenchSidebar.dispatchAction({ type: 'history' })}
+              onClick={(event) => {
+                const rect = event.currentTarget.getBoundingClientRect();
+                workbenchSidebar.dispatchAction({
+                  type: 'history',
+                  anchor: {
+                    top: rect.top,
+                    left: rect.left,
+                    right: rect.right,
+                    bottom: rect.bottom,
+                    width: rect.width,
+                    height: rect.height,
+                  },
+                });
+              }}
             >
               <History size={18} strokeWidth={1.8} aria-hidden="true" />
             </HeaderActionButton>

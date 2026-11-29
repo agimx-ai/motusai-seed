@@ -1,9 +1,7 @@
 import {
   AlertTriangle,
   GitFork,
-  History,
   Loader2,
-  RotateCcw,
   ShieldCheck,
   Sparkles,
   X,
@@ -28,6 +26,7 @@ import {
   type WorkbenchPendingPrompt,
 } from '../features/workbench/WorkbenchAssistantPanel';
 import { WorkbenchCloudModal } from '../features/workbench/WorkbenchCloudModal';
+import { WorkbenchHistoryPopover } from '../features/workbench/WorkbenchHistoryPopover';
 import { WorkbenchGeneratingCanvas } from '../features/workbench/WorkbenchGeneratingCanvas';
 import { WorkbenchNewHero } from '../features/workbench/WorkbenchNewHero';
 import {
@@ -105,6 +104,10 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
   const [renaming, setRenaming] = useState(false);
 
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [historyAnchor, setHistoryAnchor] = useState<WorkbenchPopoverAnchor | null>(null);
+  const [historyAppId, setHistoryAppId] = useState<string>('');
+  const historyOpenRef = useRef(historyOpen);
+  historyOpenRef.current = historyOpen;
   const [cloudOpen, setCloudOpen] = useState(false);
   const [cloudAnchor, setCloudAnchor] = useState<WorkbenchPopoverAnchor | null>(null);
   const [syncStatus, setSyncStatus] = useState<{
@@ -378,25 +381,33 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
     }
   }, []);
 
-  const openHistoryDrawer = useCallback(
-    async (targetAppId = activeAppId) => {
+  const loadHistoryCommits = useCallback(async (targetAppId: string) => {
+    if (!targetAppId) return;
+    setLoadingHistory(true);
+    try {
+      const result = await window.motusSeed.workbenchCall<WorkbenchGitCommit[] | { commits: WorkbenchGitCommit[] }>({
+        type: 'git.log',
+        appId: targetAppId,
+        limit: 30,
+      });
+      setCommits(Array.isArray(result) ? result : (result?.commits ?? []));
+    } catch (error) {
+      toast.error(userFacingErrorMessage(error));
+    } finally {
+      setLoadingHistory(false);
+    }
+  }, []);
+
+  const openHistoryPopover = useCallback(
+    async (targetAppId = activeAppId, anchor?: WorkbenchPopoverAnchor | null) => {
       if (!targetAppId) return;
+      setCloudOpen(false);
+      setHistoryAppId(targetAppId);
+      setHistoryAnchor(anchor ?? null);
       setHistoryOpen(true);
-      setLoadingHistory(true);
-      try {
-        const result = await window.motusSeed.workbenchCall<WorkbenchGitCommit[] | { commits: WorkbenchGitCommit[] }>({
-          type: 'git.log',
-          appId: targetAppId,
-          limit: 30,
-        });
-        setCommits(Array.isArray(result) ? result : (result?.commits ?? []));
-      } catch (error) {
-        toast.error(userFacingErrorMessage(error));
-      } finally {
-        setLoadingHistory(false);
-      }
+      await loadHistoryCommits(targetAppId);
     },
-    [activeAppId],
+    [activeAppId, loadHistoryCommits],
   );
 
   const handleTogglePinApp = useCallback(async () => {
@@ -487,9 +498,14 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
         exitEditMode();
       } else if (action.type === 'cloud') {
         if (action.anchor) setCloudAnchor(action.anchor);
+        setHistoryOpen(false);
         setCloudOpen((prev) => !prev);
       } else if (action.type === 'history') {
-        void openHistoryDrawer();
+        if (historyOpenRef.current) {
+          setHistoryOpen(false);
+        } else {
+          void openHistoryPopover(activeAppId, action.anchor);
+        }
       } else if (action.type === 'rename') {
         if (activeApp) {
           setRenameDraft({ appId: activeApp.id, name: activeApp.name });
@@ -500,7 +516,7 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
         void handleDeleteApp();
       }
     });
-  }, [activeApp, enterEditMode, exitEditMode, handleDeleteApp, handlePickAndInspectSeedApp, handleSelectApp, handleTogglePinApp, openHistoryDrawer]);
+  }, [activeApp, activeAppId, enterEditMode, exitEditMode, handleDeleteApp, handlePickAndInspectSeedApp, handleSelectApp, handleTogglePinApp, openHistoryPopover]);
 
   // Global in-app shortcuts (including events forwarded from sandboxed workbench iframe)
   useEffect(() => {
@@ -667,19 +683,20 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
   };
 
   const handleRollback = async (oid: string) => {
-    if (!activeAppId) return;
+    const targetId = historyAppId || activeAppId;
+    if (!targetId) return;
     setRevertingOid(oid);
     try {
       await window.motusSeed.workbenchCall({
         type: 'git.revert',
-        appId: activeAppId,
+        appId: targetId,
         oid,
         restoreData: Boolean(restoreDataMap[oid]),
       });
       toast.success(t('workbench.historyDrawer.rolledBack'));
       setHistoryOpen(false);
       await refreshSnapshot();
-      await loadBundleForApp(activeAppId);
+      await loadBundleForApp(targetId);
     } catch (error) {
       toast.error(userFacingErrorMessage(error));
     } finally {
@@ -1075,7 +1092,7 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
           }}
           onRuntimeError={(err) => setRuntimeError({ ...err, timestamp: new Date().toISOString() })}
           onRequestAutoFix={handleRequestAutoFix}
-          onRequestRollback={(targetAppId) => void openHistoryDrawer(targetAppId)}
+          onRequestRollback={(targetAppId) => void openHistoryPopover(targetAppId)}
         />
       )}
 
@@ -1415,91 +1432,20 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
         </div>
       )}
 
-      {/* Git History & Lossless Rollback Drawer */}
-      {historyOpen && (
-        <div
-          className="fixed inset-0 z-50 flex justify-end bg-black/40"
-          role="dialog"
-          aria-modal="true"
-        >
-          <div className="flex h-full w-full max-w-md flex-col border-l border-border bg-card shadow-2xl">
-            <div className="flex items-center justify-between border-b border-border px-4 py-3">
-              <div className="flex items-center gap-2 text-sm font-semibold text-foreground">
-                <History size={15} />
-                <span>{t('workbench.historyDrawer.title')}</span>
-              </div>
-              <button
-                type="button"
-                onClick={() => setHistoryOpen(false)}
-                className="rounded-md p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
-              >
-                <X size={15} />
-              </button>
-            </div>
-            <div className="flex-1 overflow-y-auto p-4">
-              {loadingHistory ? (
-                <div className="flex items-center gap-2 text-xs text-muted-foreground">
-                  <Loader2 size={14} className="animate-spin" />
-                  <span>{t('workbench.loading')}</span>
-                </div>
-              ) : commits.length === 0 ? (
-                <p className="text-xs text-muted-foreground">{t('workbench.historyDrawer.empty')}</p>
-              ) : (
-                <div className="grid gap-2.5">
-                  {commits.map((commit) => (
-                    <div
-                      key={commit.oid}
-                      className="rounded-xl border border-border bg-background p-3 text-xs"
-                    >
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="min-w-0">
-                          <div className="font-medium text-foreground">{commit.message.split('\n')[0]}</div>
-                          <div className="mt-1 flex items-center gap-2 text-[11px] text-muted-foreground">
-                            <span className="font-mono">{commit.oid.slice(0, 7)}</span>
-                            <span>{new Date(commit.timestamp * 1000).toLocaleString()}</span>
-                          </div>
-                        </div>
-                        {commit.hasSchemaBackup && (
-                          <span className="shrink-0 rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-medium text-amber-600 dark:text-amber-400">
-                            {t('workbench.historyDrawer.schemaBackupBadge')}
-                          </span>
-                        )}
-                      </div>
-                      {commit.hasSchemaBackup && (
-                        <label className="mt-2 flex items-center gap-1.5 text-[11px] text-muted-foreground">
-                          <input
-                            type="checkbox"
-                            checked={Boolean(restoreDataMap[commit.oid])}
-                            onChange={(e) =>
-                              setRestoreDataMap((prev) => ({ ...prev, [commit.oid]: e.target.checked }))
-                            }
-                          />
-                          <span>{t('workbench.historyDrawer.restoreDataLabel')}</span>
-                        </label>
-                      )}
-                      <div className="mt-2.5 flex justify-end">
-                        <button
-                          type="button"
-                          disabled={revertingOid === commit.oid}
-                          onClick={() => void handleRollback(commit.oid)}
-                          className="inline-flex items-center gap-1 rounded-lg border border-border px-2.5 py-1 text-[11px] font-medium text-foreground hover:bg-muted disabled:opacity-50"
-                        >
-                          <RotateCcw size={11} />
-                          <span>
-                            {revertingOid === commit.oid
-                              ? t('workbench.historyDrawer.rollingBack')
-                              : t('workbench.historyDrawer.rollback')}
-                          </span>
-                        </button>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
-      )}
+      <WorkbenchHistoryPopover
+        open={historyOpen}
+        anchor={historyAnchor}
+        loading={loadingHistory}
+        commits={commits}
+        restoreDataMap={restoreDataMap}
+        revertingOid={revertingOid}
+        onClose={() => setHistoryOpen(false)}
+        onRefresh={() => void loadHistoryCommits(historyAppId || activeAppId)}
+        onToggleRestoreData={(oid, checked) =>
+          setRestoreDataMap((prev) => ({ ...prev, [oid]: checked }))
+        }
+        onRollback={(oid) => void handleRollback(oid)}
+      />
     </div>
     </LayoutGroup>
   );

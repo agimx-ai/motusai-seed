@@ -20,7 +20,7 @@ export type WorkbenchSidebarAction =
   | { type: 'enter-edit' }
   | { type: 'exit-edit' }
   | { type: 'cloud'; anchor?: WorkbenchPopoverAnchor }
-  | { type: 'history' }
+  | { type: 'history'; anchor?: WorkbenchPopoverAnchor }
   | { type: 'rename' }
   | { type: 'toggle-pin' }
   | { type: 'delete' };

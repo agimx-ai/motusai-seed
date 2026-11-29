@@ -8,6 +8,7 @@ export type SearchInputProps = {
   onChange?: (value: string) => void;
   onValueChange?: (value: string) => void;
   placeholder?: string;
+  size?: 'default' | 'sm' | 'xs';
   className?: string;
   inputClassName?: string;
   ariaLabel?: string;
@@ -25,6 +26,7 @@ export const SearchInput = forwardRef<HTMLInputElement, SearchInputProps>(functi
     onChange,
     onValueChange,
     placeholder = '搜索…',
+    size = 'default',
     className,
     inputClassName,
     ariaLabel,
@@ -42,16 +44,29 @@ export const SearchInput = forwardRef<HTMLInputElement, SearchInputProps>(functi
     onValueChange?.(next);
   };
 
+  const iconSize = size === 'xs' ? 12 : size === 'sm' ? 13 : 14;
+  const leadingContainerSize =
+    size === 'xs'
+      ? 'h-7 gap-1.5 px-2'
+      : size === 'sm'
+        ? 'h-8 gap-1.5 px-2.5'
+        : 'h-9 gap-2 px-3';
+  const leadingInputSize = size === 'default' ? 'text-[13px] leading-5' : 'text-xs leading-4';
+  const standaloneIconPos = size === 'xs' ? 'left-2' : size === 'sm' ? 'left-2.5' : 'left-3';
+  const standaloneInputPad = size === 'xs' ? 'pl-7 pr-6' : size === 'sm' ? 'pl-8 pr-7' : 'pl-9 pr-8';
+  const standaloneClearPos = size === 'xs' || size === 'sm' ? 'right-1.5' : 'right-2';
+
   if (leading) {
     return (
       <div
         className={cn(
-          'flex h-9 w-full items-center gap-2 rounded-md border border-input bg-transparent px-2.5 text-sm shadow-xs transition-[color,box-shadow] dark:bg-input/30',
+          'flex w-full items-center rounded-md border border-input bg-background text-foreground shadow-xs transition-[color,background-color,border-color,box-shadow] dark:bg-input/25',
+          leadingContainerSize,
           className,
         )}
       >
         {leading}
-        <Search size={14} className="shrink-0 text-muted-foreground" aria-hidden="true" />
+        <Search size={iconSize} className="shrink-0 text-muted-foreground" aria-hidden="true" />
         <input
           ref={ref}
           type="search"
@@ -63,7 +78,8 @@ export const SearchInput = forwardRef<HTMLInputElement, SearchInputProps>(functi
           onCompositionEnd={onCompositionEnd}
           placeholder={placeholder}
           className={cn(
-            'h-full min-w-0 flex-1 bg-transparent text-xs text-foreground outline-none placeholder:text-muted-foreground [&::-webkit-search-cancel-button]:hidden',
+            'h-full min-w-0 flex-1 bg-transparent text-foreground outline-none placeholder:text-muted-foreground [&::-webkit-search-cancel-button]:hidden',
+            leadingInputSize,
             inputClassName,
           )}
         />
@@ -84,13 +100,17 @@ export const SearchInput = forwardRef<HTMLInputElement, SearchInputProps>(functi
   return (
     <div className={cn('relative', className)}>
       <Search
-        size={13}
-        className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-muted-foreground"
+        size={iconSize}
+        className={cn(
+          'pointer-events-none absolute top-1/2 -translate-y-1/2 text-muted-foreground',
+          standaloneIconPos,
+        )}
         aria-hidden="true"
       />
       <Input
         ref={ref}
         type="search"
+        size={size}
         value={value}
         maxLength={maxLength}
         aria-label={ariaLabel ?? label ?? placeholder}
@@ -99,7 +119,8 @@ export const SearchInput = forwardRef<HTMLInputElement, SearchInputProps>(functi
         onCompositionEnd={onCompositionEnd}
         placeholder={placeholder}
         className={cn(
-          'h-8 pr-7 pl-8 text-xs [&::-webkit-search-cancel-button]:hidden',
+          standaloneInputPad,
+          '[&::-webkit-search-cancel-button]:hidden',
           inputClassName,
         )}
       />
@@ -108,7 +129,10 @@ export const SearchInput = forwardRef<HTMLInputElement, SearchInputProps>(functi
           type="button"
           onClick={() => emit('')}
           aria-label={clearLabel}
-          className="absolute top-1/2 right-2 -translate-y-1/2 cursor-pointer rounded p-0.5 text-muted-foreground hover:text-foreground"
+          className={cn(
+            'absolute top-1/2 -translate-y-1/2 cursor-pointer rounded p-0.5 text-muted-foreground hover:text-foreground',
+            standaloneClearPos,
+          )}
         >
           <X size={12} />
         </button>

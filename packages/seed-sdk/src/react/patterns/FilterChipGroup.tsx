@@ -14,7 +14,7 @@ export function FilterChipGroup<T extends string = string>({
   onChange,
   mode = 'single',
   tone = 'primary',
-  size = 'sm',
+  size = 'default',
   className,
 }:
   | {
@@ -23,7 +23,7 @@ export function FilterChipGroup<T extends string = string>({
       onChange: (next: T) => void;
       mode?: 'single';
       tone?: 'primary' | 'danger';
-      size?: 'xs' | 'sm';
+      size?: 'default' | 'sm' | 'xs';
       className?: string;
     }
   | {
@@ -32,7 +32,7 @@ export function FilterChipGroup<T extends string = string>({
       onChange: (next: T[]) => void;
       mode: 'multiple';
       tone?: 'primary' | 'danger';
-      size?: 'xs' | 'sm';
+      size?: 'default' | 'sm' | 'xs';
       className?: string;
     }) {
   const isSelected = (opt: T) => (mode === 'multiple' ? (value as T[]).includes(opt) : value === opt);
@@ -47,6 +47,13 @@ export function FilterChipGroup<T extends string = string>({
     }
   };
 
+  const sizeClass =
+    size === 'xs'
+      ? 'h-7 px-2 text-xs leading-4 gap-1'
+      : size === 'sm'
+        ? 'h-8 px-2.5 text-xs leading-4 gap-1.5'
+        : 'h-9 px-3 text-[13px] leading-5 gap-1.5';
+
   return (
     <div className={cn('flex flex-wrap items-center gap-1.5', className)}>
       {options.map((opt) => {
@@ -59,8 +66,8 @@ export function FilterChipGroup<T extends string = string>({
             aria-pressed={active}
             onClick={() => handleToggle(opt.value)}
             className={cn(
-              'cursor-pointer rounded-md border transition-colors outline-none',
-              size === 'xs' ? 'px-2 py-0.5 text-[11px]' : 'px-2.5 py-1 text-xs',
+              'inline-flex cursor-pointer items-center justify-center rounded-md border font-medium transition-colors outline-none',
+              sizeClass,
               opt.mono && 'font-mono',
               active
                 ? tone === 'danger'

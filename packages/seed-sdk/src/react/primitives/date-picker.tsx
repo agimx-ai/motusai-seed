@@ -117,7 +117,7 @@ export type DatePickerProps = {
   max?: string;
   clearable?: boolean;
   disabled?: boolean;
-  size?: 'default' | 'sm';
+  size?: 'default' | 'sm' | 'xs';
   className?: string;
 };
 
@@ -173,6 +173,13 @@ export function DatePicker({
     setOpen(false);
   };
 
+  const triggerSizeClass =
+    size === 'xs'
+      ? 'h-7 px-2 text-xs leading-4'
+      : size === 'sm'
+        ? 'h-8 px-2.5 text-xs leading-4'
+        : 'h-9 px-3 text-[13px] leading-5';
+
   return (
     <Popover open={open} onOpenChange={handleOpenChange}>
       <PopoverTrigger asChild>
@@ -181,10 +188,10 @@ export function DatePicker({
           data-slot="date-picker-trigger"
           disabled={disabled}
           className={cn(
-            'flex w-full cursor-pointer items-center justify-between gap-2 rounded-md border border-input bg-background px-2.5 text-left shadow-xs transition-colors outline-none',
+            'flex w-full cursor-pointer items-center justify-between gap-2 rounded-md border border-input bg-background text-left text-foreground shadow-xs transition-[color,background-color,border-color,box-shadow] outline-none',
             'focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50',
             'disabled:cursor-not-allowed disabled:opacity-50 dark:bg-input/25',
-            size === 'sm' ? 'h-8 text-xs' : 'h-9 text-sm',
+            triggerSizeClass,
             className,
           )}
         >
@@ -313,7 +320,7 @@ export type MonthPickerProps = {
   max?: string;
   clearable?: boolean;
   disabled?: boolean;
-  size?: 'default' | 'sm';
+  size?: 'default' | 'sm' | 'xs';
   className?: string;
 };
 
@@ -373,6 +380,12 @@ export function MonthPicker({
   };
 
   const displayLabel = parsed ? `${parsed.year}年${pad2(parsed.month)}月` : '';
+  const triggerSizeClass =
+    size === 'xs'
+      ? 'h-7 px-2 text-xs leading-4'
+      : size === 'sm'
+        ? 'h-8 px-2.5 text-xs leading-4'
+        : 'h-9 px-3 text-[13px] leading-5';
 
   return (
     <Popover open={open} onOpenChange={handleOpenChange}>
@@ -382,10 +395,10 @@ export function MonthPicker({
           data-slot="month-picker-trigger"
           disabled={disabled}
           className={cn(
-            'flex w-full cursor-pointer items-center justify-between gap-2 rounded-md border border-input bg-background px-2.5 text-left shadow-xs transition-colors outline-none',
+            'flex w-full cursor-pointer items-center justify-between gap-2 rounded-md border border-input bg-background text-left text-foreground shadow-xs transition-[color,background-color,border-color,box-shadow] outline-none',
             'focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50',
             'disabled:cursor-not-allowed disabled:opacity-50 dark:bg-input/25',
-            size === 'sm' ? 'h-8 text-xs' : 'h-9 text-sm',
+            triggerSizeClass,
             className,
           )}
         >
