@@ -8,7 +8,7 @@ import type { PluginSidebarEntry } from '../features/plugins/plugin-sidebar';
 import { UserAvatar } from '../components/UserAvatar';
 import { SidebarToggleButton } from '../components/SidebarToggleButton';
 import { CreditUsageButton } from '../components/CreditUsageButton';
-import { Tooltip } from '@motus-ai/seed-sdk/react';
+import { Tooltip, useReducedMotion } from '@motus-ai/seed-sdk/react';
 import { cx, isSettingsView, type View } from '../lib/display';
 import { SettingsNavigation } from './SettingsNavigation';
 import { SidebarNotificationBell } from './SidebarNotificationBell';
@@ -18,6 +18,7 @@ const accountMenuSurfaceClass =
 
 type SidebarProps = {
   collapsed: boolean;
+  resizing?: boolean;
   width: number;
   view: View;
   selectedNavigationKey?: string;
@@ -37,6 +38,7 @@ type SidebarProps = {
 
 export function Sidebar({
   collapsed,
+  resizing = false,
   width,
   view,
   selectedNavigationKey,
@@ -54,6 +56,7 @@ export function Sidebar({
   onToggle,
 }: SidebarProps) {
   const { t } = useTranslation();
+  const reducedMotion = useReducedMotion();
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
   const [personalWallet, setPersonalWallet] = useState<{
     userId: string;
@@ -152,11 +155,28 @@ export function Sidebar({
   return (
     <aside
       id="seed-left-sidebar"
-      className="seed-sidebar relative z-20 min-h-0 min-w-0 overflow-hidden text-sidebar-foreground"
+      data-slot="seed-left-sidebar"
+      data-state={collapsed ? 'closed' : 'open'}
+      className={cx(
+        'seed-sidebar relative z-20 min-h-0 min-w-0 overflow-hidden text-sidebar-foreground',
+        collapsed && 'pointer-events-none',
+      )}
       aria-hidden={collapsed}
       inert={collapsed}
     >
-      <div className="flex h-full min-h-0 shrink-0 flex-col pl-3 pr-2.5 pb-1.5" style={{ width }}>
+      <div
+        data-slot="seed-left-sidebar-inner"
+        className="flex h-full min-h-0 shrink-0 flex-col pl-3 pr-2.5 pb-1.5"
+        style={{
+          width,
+          opacity: collapsed ? 0 : 1,
+          transform: collapsed ? 'translate3d(-20px, 0, 0)' : 'translate3d(0, 0, 0)',
+          transition:
+            resizing || reducedMotion
+              ? 'none'
+              : 'transform 240ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms ease-out',
+        }}
+      >
         <div className="mb-2.5 flex min-h-6 items-center gap-1 px-1.5">
           <div className="min-w-0 flex-1 truncate font-display text-[13.5px] font-semibold leading-6 tracking-[-.01em] text-foreground/85">
             {appName}

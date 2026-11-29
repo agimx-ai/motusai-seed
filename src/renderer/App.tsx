@@ -11,7 +11,7 @@ import { AppLogo } from './components/AppBrand';
 import { ShimmerIcon } from './components/Shimmer';
 import { WindowNavigation } from './components/WindowNavigation';
 import { clampSidebarWidth, defaultSidebarWidth, SidebarResizeHandle } from './components/SidebarResizeHandle';
-import { Toaster } from '@motus-ai/seed-sdk/react';
+import { Toaster, useReducedMotion } from '@motus-ai/seed-sdk/react';
 import { WindowChrome } from './components/WindowChrome';
 import { useSeed } from './hooks/use-seed';
 import { useExperienceTipCounts } from './hooks/use-experience-tip-counts';
@@ -55,6 +55,7 @@ export default function App() {
   const presentationThemePreference = !snapshot?.user ? 'system' : themePreference;
   const { resolvedTheme } = useTheme(presentationThemePreference);
   const { reducedMotionPreference, setReducedMotionPreference } = useReducedMotionPreference();
+  const reducedMotion = useReducedMotion();
   const [history, dispatchHistory] = useReducer(navigationHistory, initialHistory);
   const page = history.pages[history.index]!;
   const { view, query: pluginQuery = '' } = page;
@@ -349,13 +350,20 @@ export default function App() {
   return (
     <>
       <div
-        className={`seed-app-shell relative grid h-full text-foreground ${resizingSidebar ? 'select-none' : 'transition-[grid-template-columns] duration-200 ease-out seed-reduced-motion:transition-none'}`}
-        style={{ gridTemplateColumns: sidebarCollapsed ? '0 minmax(0,1fr)' : `${sidebarWidth}px minmax(0,1fr)` }}
+        className={`seed-app-shell relative grid h-full text-foreground ${resizingSidebar ? 'select-none' : ''}`}
+        style={{
+          gridTemplateColumns: sidebarCollapsed ? '0px minmax(0,1fr)' : `${sidebarWidth}px minmax(0,1fr)`,
+          transition:
+            resizingSidebar || reducedMotion
+              ? 'none'
+              : 'grid-template-columns 240ms cubic-bezier(0.22, 1, 0.36, 1)',
+        }}
       >
         <WindowChrome />
         {windowNavigation}
         <Sidebar
           collapsed={sidebarCollapsed}
+          resizing={resizingSidebar}
           width={sidebarWidth}
           view={view}
           selectedNavigationKey={pluginRoute?.key}
@@ -375,6 +383,12 @@ export default function App() {
         {!sidebarCollapsed && <SidebarResizeHandle width={sidebarWidth} onResize={setSidebarWidth} onDragChange={setResizingSidebar} />}
         <section
           className={`seed-page-frame col-start-2 grid min-h-0 min-w-0 grid-rows-[44px_minmax(0,1fr)] pr-2 pb-2 ${sidebarCollapsed ? 'pl-2' : 'pl-0'}`}
+          style={{
+            transition:
+              resizingSidebar || reducedMotion
+                ? 'none'
+                : 'padding-left 240ms cubic-bezier(0.22, 1, 0.36, 1)',
+          }}
         >
           <AppHeader
             sidebarCollapsed={sidebarCollapsed}

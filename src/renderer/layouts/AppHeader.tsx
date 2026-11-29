@@ -244,7 +244,7 @@ export function AppHeader({
 
   return (
     <header
-      className={`seed-app-header flex min-w-0 items-center [-webkit-app-region:drag]${isWindows && view !== 'plugin-view' ? '' : ' justify-between'}${isMac ? ' seed-app-header--mac' : ''}${isMac && sidebarCollapsed ? ' seed-app-header--sidebar-collapsed' : ''}${!isMac ? ' seed-app-header--window-navigation' : ''}${!isMac && sidebarCollapsed ? ' seed-app-header--window-navigation-collapsed' : ''}`}
+      className={`seed-app-header flex min-w-0 items-center${isWindows && view !== 'plugin-view' ? '' : ' justify-between'}${isMac ? ' seed-app-header--mac' : ''}${isMac && sidebarCollapsed ? ' seed-app-header--sidebar-collapsed' : ''}${!isMac ? ' seed-app-header--window-navigation' : ''}${!isMac && sidebarCollapsed ? ' seed-app-header--window-navigation-collapsed' : ''}`}
     >
       {article ? (
         <button

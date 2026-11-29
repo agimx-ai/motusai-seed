@@ -10,7 +10,7 @@ import { AnimatePresence, LayoutGroup } from 'motion/react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from '@motus-ai/seed-sdk';
-import { Button, Input } from '@motus-ai/seed-sdk/react';
+import { Button, Input, useReducedMotion } from '@motus-ai/seed-sdk/react';
 import type {
   SeedAppImportInspection,
   WorkbenchGitCommit,
@@ -80,6 +80,7 @@ function deriveInitialAppName(prompt: string): string {
 
 export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
   const { t } = useTranslation();
+  const reducedMotion = useReducedMotion();
   const [snapshot, setSnapshot] = useState<WorkbenchSnapshot | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -1113,6 +1114,8 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
       ? Math.min(BUILDER_PANEL_MAX_WIDTH, Math.max(BUILDER_PANEL_MIN_WIDTH, Math.floor(splitContainerWidth - STAGE_MIN_WIDTH)))
       : BUILDER_PANEL_MAX_WIDTH;
   const effectiveBuilderPanelWidth = clampBuilderPanelWidth(builderPanelWidth, splitContainerWidth);
+  const BUILDER_PANEL_SEPARATOR_WIDTH = 8;
+  const builderDrawerTotalWidth = effectiveBuilderPanelWidth + BUILDER_PANEL_SEPARATOR_WIDTH;
 
   return (
     <LayoutGroup id="workbench-composer">
@@ -1149,8 +1152,37 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
               {sandboxViewportContent}
             </WorkbenchPreviewStage>
 
-            {showBuildRightPanel && (
-              <>
+            <div
+              data-slot="workbench-builder-drawer"
+              data-state={showBuildRightPanel ? 'open' : 'closed'}
+              aria-hidden={!showBuildRightPanel}
+              inert={!showBuildRightPanel ? true : undefined}
+              className={
+                showBuildRightPanel
+                  ? 'flex h-full min-h-0 shrink-0 overflow-hidden'
+                  : 'pointer-events-none flex h-full min-h-0 shrink-0 overflow-hidden'
+              }
+              style={{
+                width: showBuildRightPanel ? `${builderDrawerTotalWidth}px` : '0px',
+                transition:
+                  resizingBuilderPanel || reducedMotion
+                    ? 'none'
+                    : 'width 240ms cubic-bezier(0.22, 1, 0.36, 1)',
+              }}
+            >
+              <div
+                data-slot="workbench-builder-drawer-inner"
+                className="flex h-full min-h-0 shrink-0"
+                style={{
+                  width: `${builderDrawerTotalWidth}px`,
+                  opacity: showBuildRightPanel ? 1 : 0,
+                  transform: showBuildRightPanel ? 'translate3d(0, 0, 0)' : 'translate3d(20px, 0, 0)',
+                  transition:
+                    resizingBuilderPanel || reducedMotion
+                      ? 'none'
+                      : 'transform 240ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms ease-out',
+                }}
+              >
                 <div
                   role="separator"
                   aria-orientation="vertical"
@@ -1193,7 +1225,7 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
                     appName={activeApp?.name}
                     profile="workbench-build"
                     resolvedTheme={resolvedTheme}
-                    open={builderPanelOpen}
+                    open={showBuildRightPanel}
                     onOpenChange={setBuilderPanelOpen}
                     canvasSelections={canvasSelections}
                     activeSelectionId={activeSelectionId}
@@ -1211,8 +1243,8 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
                     scaffolding={scaffolding}
                   />
                 </div>
-              </>
-            )}
+              </div>
+            </div>
           </div>
         ) : (
           <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-background">

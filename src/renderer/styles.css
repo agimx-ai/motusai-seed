@@ -474,7 +474,7 @@
   height: 44px;
   padding-inline: 4px;
   transition:
-    padding-left 200ms ease-out;
+    padding-left 240ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .seed-inset-canvas:has(> main > [data-plugin-view-surface] .seed-plugin-body > [data-plugin-view-layout='edge-to-edge']),
