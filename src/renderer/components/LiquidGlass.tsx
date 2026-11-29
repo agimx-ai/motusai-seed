@@ -316,14 +316,14 @@ export function LiquidGlassPopover({
   const effectiveAnchor = open ? anchor : (anchor ?? lastAnchorRef.current);
 
   const [bodyHeight, setBodyHeight] = useState<number>(200);
-  const [viewportWidth, setViewportWidth] = useState<number>(() =>
+  const [, setViewportWidth] = useState<number>(() =>
     typeof window !== 'undefined' ? window.innerWidth : 1200,
   );
+  const viewportWidth = typeof window !== 'undefined' ? window.innerWidth : 1200;
 
   useEffect(() => {
     if (!open || typeof window === 'undefined') return;
     const handleResize = () => setViewportWidth(window.innerWidth);
-    handleResize();
     window.addEventListener('resize', handleResize);
     return () => window.removeEventListener('resize', handleResize);
   }, [open]);

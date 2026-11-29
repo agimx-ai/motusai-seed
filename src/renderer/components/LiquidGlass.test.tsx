@@ -230,4 +230,38 @@ describe('LiquidGlass client component suite', () => {
       Object.defineProperty(window, 'innerWidth', { value: origWidth, configurable: true });
     }
   });
+
+  it('positions immediately at fullscreen coordinates when window expands while closed', () => {
+    const origWidth = window.innerWidth;
+    Object.defineProperty(window, 'innerWidth', { value: 960, configurable: true });
+    try {
+      const { rerender } = render(
+        <LiquidGlassPopover open={false} width={360} anchor={null} ariaLabel="Fullscreen Popover" onClose={vi.fn()}>
+          <div>Popover Body</div>
+        </LiquidGlassPopover>,
+      );
+
+      // Simulate window entering fullscreen while popover was closed (without firing resize on closed listener).
+      Object.defineProperty(window, 'innerWidth', { value: 1800, configurable: true });
+      const fullscreenAnchor = { top: 8, left: 1700, right: 1756, bottom: 36, width: 56, height: 28 };
+      rerender(
+        <LiquidGlassPopover
+          open
+          width={360}
+          anchor={fullscreenAnchor}
+          ariaLabel="Fullscreen Popover"
+          onClose={vi.fn()}
+        >
+          <div>Popover Body</div>
+        </LiquidGlassPopover>,
+      );
+
+      const dialog = screen.getByRole('dialog', { name: 'Fullscreen Popover' });
+      // Expected left = 1800 - 360 - 16 = 1424px; button center = 1728px -> caretX = 1728 - 1424 = 304px.
+      expect(dialog.style.left).toBe('1424px');
+      expect(dialog.style.transformOrigin).toBe('304px 0px');
+    } finally {
+      Object.defineProperty(window, 'innerWidth', { value: origWidth, configurable: true });
+    }
+  });
 });
