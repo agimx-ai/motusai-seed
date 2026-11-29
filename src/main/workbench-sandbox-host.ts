@@ -104,11 +104,9 @@ const SANDBOX_INDEX_HTML = `<!doctype html>
       background-color: var(--wb-scrollbar);
     }
     *::-webkit-scrollbar-thumb:hover {
-      border-width: 1.5px;
       background-color: var(--wb-scrollbar-hover);
     }
     *::-webkit-scrollbar-thumb:active {
-      border-width: 1.5px;
       background-color: var(--wb-scrollbar-active);
     }
     #root {

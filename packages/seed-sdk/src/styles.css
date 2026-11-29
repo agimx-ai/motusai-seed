@@ -316,12 +316,10 @@
   }
 
   *::-webkit-scrollbar-thumb:hover {
-    border-width: 1.5px;
     background-color: var(--color-scrollbar-hover);
   }
 
   *::-webkit-scrollbar-thumb:active {
-    border-width: 1.5px;
     background-color: var(--color-scrollbar-active);
   }
 }
