@@ -376,8 +376,10 @@ describe('WorkbenchAssistantPanel dual-mode layout', () => {
       },
     });
 
-    renderPanel({ profile: 'workbench-build', open: true });
+    const buildRender = renderPanel({ profile: 'workbench-build', open: true });
     expect(await screen.findByRole('region', { name: '确认数据口径' })).toBeTruthy();
+    expect(screen.queryByPlaceholderText('说说哪里想调整…')).toBeNull();
+    expect(buildRender.container.querySelector('[data-slot="question-stepper"]')).toBeNull();
 
     fireEvent.click(screen.getByRole('button', { name: '本月（推荐）' }));
     fireEvent.change(screen.getByLabelText('请选择统计周期 自定义补充'), {
@@ -403,6 +405,7 @@ describe('WorkbenchAssistantPanel dual-mode layout', () => {
     cleanup();
     renderPanel({ profile: 'workbench-copilot', open: true });
     expect(await screen.findByRole('region', { name: '确认数据口径' })).toBeTruthy();
+    expect(screen.queryByPlaceholderText('有什么需要帮忙的？')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: '跳过' }));
 
     await waitFor(() =>
@@ -415,7 +418,7 @@ describe('WorkbenchAssistantPanel dual-mode layout', () => {
     );
   });
 
-  it('deduplicates replayed ask_user pills and hides planning banner while pendingQuestion is active', async () => {
+  it('hides redundant pending ask_user pill and planning banner while pendingQuestion card is active', async () => {
     const pendingQuestion = {
       question_id: 'q-dup-1',
       run_id: 'run-dup-1',
@@ -542,7 +545,7 @@ describe('WorkbenchAssistantPanel dual-mode layout', () => {
     renderPanel({ profile: 'workbench-build', open: true });
     expect(await screen.findByRole('region', { name: '确定工作台用途' })).toBeTruthy();
     await waitFor(() => {
-      expect(screen.getAllByText('等待你确认：确定工作台用途')).toHaveLength(1);
+      expect(screen.queryByText(/等待你确认/)).toBeNull();
     });
     expect(screen.queryByText(/正在规划修改/)).toBeNull();
   });
@@ -790,5 +793,172 @@ describe('WorkbenchAssistantPanel dual-mode layout', () => {
     expect(aside.getAttribute('data-presentation')).toBe('docked');
     expect(screen.getByRole('button', { name: '新建对话' })).toBeTruthy();
     expect((screen.getByRole('textbox') as HTMLTextAreaElement).value).toBe('加上周同比柱状图');
+  });
+
+  it('steps through multi-question ask card with x/n counter, auto-advances single-select, preserves answers, and supports Stop', async () => {
+    const pendingQuestion = {
+      question_id: 'q-multi-step',
+      run_id: 'run-step-1',
+      title: '确认看板方向',
+      questions: [
+        {
+          id: 'topic',
+          question: '这个看板主要展示什么内容？',
+          multi_select: false,
+          options: [{ label: '个人任务进度' }, { label: '项目进展' }],
+        },
+        {
+          id: 'source',
+          question: '数据从哪里来？',
+          multi_select: false,
+          options: [{ label: '本地手动维护' }, { label: '导入 Excel 文件' }],
+        },
+      ],
+    };
+
+    let runEnded = false;
+    const workbenchBuildAnswerQuestion = vi.fn(async () => {
+      runEnded = true;
+      return { ok: true as const };
+    });
+    const workbenchBuildCancel = vi.fn(async () => {
+      runEnded = true;
+      return { ok: true as const };
+    });
+
+    Object.defineProperty(window, 'motusSeed', {
+      configurable: true,
+      value: {
+        workbenchBuildSession: vi.fn(async () => ({
+          sessionKey: 's-step',
+          messages: [],
+          run: {
+            run_id: 'run-step-1',
+            context_id: 'workbench-build:app-step',
+            session_id: 's-step',
+            owner_id: 'builtin.workbench',
+            profile: 'workbench-build',
+            status: 'running',
+            started_at: '2026-11-29T00:00:00Z',
+            pending_question: pendingQuestion,
+          },
+        })),
+        workbenchBuildPoll: vi.fn(async () => {
+          if (!runEnded) {
+            await new Promise((r) => setTimeout(r, 40));
+          }
+          return {
+            run: {
+              run_id: 'run-step-1',
+              context_id: 'workbench-build:app-step',
+              session_id: 's-step',
+              owner_id: 'builtin.workbench',
+              profile: 'workbench-build',
+              status: runEnded ? 'completed' : 'running',
+              started_at: '2026-11-29T00:00:00Z',
+              ...(runEnded ? { completed_at: '2026-11-29T00:00:01Z' } : { pending_question: pendingQuestion }),
+            },
+            events: [],
+            next_cursor: 0,
+          };
+        }),
+        workbenchBuildAnswerQuestion,
+        workbenchBuildCancel,
+        agentSettingsSnapshot: vi.fn(async () => ({
+          models: [],
+          custom_profiles: [],
+          default_model_profile_id: '',
+          memory: { mode: 'manual', revision: 0, entries: [] },
+          skills: [],
+        })),
+        subscribe: vi.fn(() => () => {}),
+        workbenchVoiceStart: vi.fn(async () => ({ sessionId: 'v-step' })),
+        workbenchVoiceStop: vi.fn(async () => ({ text: '', durationMs: 0 })),
+        workbenchVoiceCancel: vi.fn(async () => ({ ok: true as const })),
+      },
+    });
+
+    const i18n = i18next.createInstance();
+    void i18n.init({ lng: 'zh-CN', defaultNS: 'app', resources: seedI18nResources, initAsync: false });
+
+    const rendered = render(
+      <I18nextProvider i18n={i18n}>
+        <WorkbenchAssistantPanel
+          appId="app-step"
+          appName="做个看板"
+          profile="workbench-build"
+          presentation="centered"
+          resolvedTheme="light"
+          open
+          onOpenChange={vi.fn()}
+        />
+      </I18nextProvider>,
+    );
+
+    const card = await screen.findByRole('region', { name: '确认看板方向' });
+    expect(card).toBeTruthy();
+    expect(screen.queryByPlaceholderText('说说哪里想调整…')).toBeNull();
+    expect(rendered.container.querySelector('[data-slot="question-step-counter"]')?.textContent).toBe('1 / 2');
+    expect(screen.getByText('1. 这个看板主要展示什么内容？')).toBeTruthy();
+    expect(screen.queryByText('2. 数据从哪里来？')).toBeNull();
+
+    // Selecting Q1 option auto-advances to Q2
+    fireEvent.click(screen.getByRole('button', { name: '个人任务进度' }));
+    await waitFor(() => {
+      expect(rendered.container.querySelector('[data-slot="question-step-counter"]')?.textContent).toBe('2 / 2');
+    });
+    expect(await screen.findByText('2. 数据从哪里来？')).toBeTruthy();
+
+    // Back button returns to 1 / 2 with Q1 selection preserved
+    fireEvent.click(screen.getByRole('button', { name: '上一题' }));
+    await waitFor(() => {
+      expect(rendered.container.querySelector('[data-slot="question-step-counter"]')?.textContent).toBe('1 / 2');
+    });
+    const q1BtnAgain = await screen.findByRole('button', { name: '个人任务进度' });
+    expect(q1BtnAgain.getAttribute('aria-pressed')).toBe('true');
+
+    // Advance forward to Q2 via bottom "下一题" button
+    fireEvent.click(screen.getAllByRole('button', { name: '下一题' }).at(-1)!);
+    await waitFor(() => {
+      expect(rendered.container.querySelector('[data-slot="question-step-counter"]')?.textContent).toBe('2 / 2');
+    });
+
+    // Selecting Q2 option (last question) does NOT auto-submit
+    fireEvent.click(await screen.findByRole('button', { name: '本地手动维护' }));
+    expect(workbenchBuildAnswerQuestion).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: '确认并继续' }));
+    await waitFor(() =>
+      expect(workbenchBuildAnswerQuestion).toHaveBeenCalledWith({
+        runId: 'run-step-1',
+        questionId: 'q-multi-step',
+        answers: [
+          { question_id: 'topic', question: '这个看板主要展示什么内容？', selected: ['个人任务进度'] },
+          { question_id: 'source', question: '数据从哪里来？', selected: ['本地手动维护'] },
+        ],
+      }),
+    );
+    expect(await screen.findByPlaceholderText('说说哪里想调整…')).toBeTruthy();
+
+    // Stop button inside the Ask card cancels the active run and restores composer
+    cleanup();
+    runEnded = false;
+    render(
+      <I18nextProvider i18n={i18n}>
+        <WorkbenchAssistantPanel
+          appId="app-step"
+          appName="做个看板"
+          profile="workbench-build"
+          presentation="centered"
+          resolvedTheme="light"
+          open
+          onOpenChange={vi.fn()}
+        />
+      </I18nextProvider>,
+    );
+    expect(await screen.findByRole('region', { name: '确认看板方向' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '停止' }));
+    await waitFor(() => expect(workbenchBuildCancel).toHaveBeenCalledWith('run-step-1'));
+    expect(await screen.findByPlaceholderText('说说哪里想调整…')).toBeTruthy();
   });
 });
