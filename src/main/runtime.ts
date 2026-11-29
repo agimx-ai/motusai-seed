@@ -4050,6 +4050,8 @@ export class SeedRuntime {
     const datasets: import('../shared/contracts').WorkbenchDatasetCatalogItem[] = [];
     const seenDatasetIds = new Set<string>();
     const rawCatalogDatasets: NonNullable<import('../shared/workbench').WorkbenchSnapshot['catalog']>['datasets'] = [];
+    const rawRelations: import('../shared/contracts').WorkbenchDatasetRelation[] = [];
+    const seenRelationKeys = new Set<string>();
     let factoryId: string | undefined;
     let factoryName: string | undefined;
     let latestGeneratedAt: string | undefined;
@@ -4200,6 +4202,36 @@ export class SeedRuntime {
             });
           }
         }
+
+        const relList = Array.isArray(catalogRaw.relations) ? catalogRaw.relations : [];
+        for (const rawRel of relList) {
+          if (!rawRel || typeof rawRel !== 'object') continue;
+          const rel = rawRel as Record<string, unknown>;
+          const fromDatasetId = typeof rel.from_dataset_id === 'string' ? rel.from_dataset_id.trim() : '';
+          const fromField = typeof rel.from_field === 'string' ? rel.from_field.trim() : '';
+          const toDatasetId = typeof rel.to_dataset_id === 'string' ? rel.to_dataset_id.trim() : '';
+          const toField = typeof rel.to_field === 'string' ? rel.to_field.trim() : '';
+          if (!fromDatasetId || !fromField || !toDatasetId || !toField) continue;
+          const relKey = `${fromDatasetId}.${fromField}->${toDatasetId}.${toField}`;
+          if (seenRelationKeys.has(relKey)) continue;
+          seenRelationKeys.add(relKey);
+          const cardinality: import('../shared/contracts').WorkbenchDatasetRelation['cardinality'] =
+            rel.cardinality === 'one_to_many' || rel.cardinality === 'one_to_one'
+              ? rel.cardinality
+              : 'many_to_one';
+          rawRelations.push({
+            ...(typeof rel.id === 'string' && rel.id.trim() ? { id: rel.id.trim() } : {}),
+            from_dataset_id: fromDatasetId,
+            from_field: fromField,
+            to_dataset_id: toDatasetId,
+            to_field: toField,
+            cardinality,
+            label: typeof rel.label === 'string' ? rel.label.trim() : '',
+            ...(typeof rel.description === 'string' && rel.description.trim()
+              ? { description: rel.description.trim() }
+              : {}),
+          });
+        }
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
         const code = typeof (err as { code?: unknown })?.code === 'string' ? (err as { code: string }).code : undefined;
@@ -4229,6 +4261,20 @@ export class SeedRuntime {
       };
     }
 
+    const authorizedRelations = rawRelations.filter(
+      (rel) => seenDatasetIds.has(rel.from_dataset_id) && seenDatasetIds.has(rel.to_dataset_id),
+    );
+    if (authorizedRelations.length > 0) {
+      for (const item of datasets) {
+        const matched = authorizedRelations.filter(
+          (rel) => rel.from_dataset_id === item.datasetId || rel.to_dataset_id === item.datasetId,
+        );
+        if (matched.length > 0) {
+          item.relations = matched;
+        }
+      }
+    }
+
     const fetchedAt = latestGeneratedAt || new Date().toISOString();
     if (rawCatalogDatasets.length > 0) {
       void this.workbenchRuntime
@@ -4240,6 +4286,7 @@ export class SeedRuntime {
             ...(factoryName ? { factory_name: factoryName } : {}),
             generated_at: fetchedAt,
             datasets: rawCatalogDatasets,
+            ...(authorizedRelations.length > 0 ? { relations: authorizedRelations } : {}),
           },
         })
         .catch(() => undefined);
@@ -4248,6 +4295,7 @@ export class SeedRuntime {
     const result: import('../shared/contracts').WorkbenchDatasetCatalogResult = {
       status: 'ready',
       datasets,
+      ...(authorizedRelations.length > 0 ? { relations: authorizedRelations } : {}),
       fetchedAt,
       ...(factoryName ? { factoryName } : {}),
     };

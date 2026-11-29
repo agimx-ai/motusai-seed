@@ -621,5 +621,26 @@ export function formatDataCatalogMarkdown(catalog: DataCatalog | null): string {
       .join('\n');
   });
 
-  return `${header}\n${sections.join('\n\n')}\n`;
+  const relations = catalog.relations ?? [];
+  if (relations.length === 0) {
+    return `${header}\n${sections.join('\n\n')}\n`;
+  }
+
+  const cardinalityText = (cardinality: string) =>
+    cardinality === 'one_to_many' ? '1:N' : cardinality === 'one_to_one' ? '1:1' : 'N:1';
+
+  const relationLines = relations.map((rel) => {
+    const meta = [cardinalityText(rel.cardinality), rel.label?.trim()].filter(Boolean).join(' · ');
+    const note = rel.description?.trim() ? ` — ${rel.description.trim()}` : '';
+    return `- \`${rel.from_dataset_id}.${rel.from_field}\` -> \`${rel.to_dataset_id}.${rel.to_field}\`${meta ? `（${meta}）` : ''}${note}`;
+  });
+
+  const relationSection = [
+    '## 数据集关联关系（Entity Relations）',
+    '> 多表联动时请严格按下列关联键分别查询并按主键/关联字段使用 `in` 筛选或内存 Map 拼装；遇到 `1:N` / `N:1` 主从明细关系时，汇总主表金额/数量严禁按明细行重复累加。',
+    '',
+    ...relationLines,
+  ].join('\n');
+
+  return `${header}\n${sections.join('\n\n')}\n\n${relationSection}\n`;
 }

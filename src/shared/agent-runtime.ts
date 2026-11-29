@@ -144,6 +144,15 @@ export type WorkbenchBuildAttachment =
       cachePolicy?: { kind: 'no_store' | 'ttl' | 'allow_local'; ttl_seconds?: number };
       operations?: Array<'read' | 'aggregate'>;
       fields?: WorkbenchDatasetAttachmentField[];
+      relations?: Array<{
+        from_dataset_id: string;
+        from_field: string;
+        to_dataset_id: string;
+        to_field: string;
+        cardinality: 'many_to_one' | 'one_to_many' | 'one_to_one';
+        label: string;
+        description?: string;
+      }>;
     };
 
 export type BuiltinAgentRunStatus = 'running' | 'completed' | 'failed' | 'cancelled';

@@ -68,6 +68,8 @@ export const WORKBENCH_COMPOSER_SPRING = {
 type WorkbenchNewHeroProps = {
   busy: boolean;
   resolvedTheme?: 'light' | 'dark';
+  voiceShortcutLabel?: string;
+  voiceTriggerSeq?: number;
   onSubmitPrompt: (input: {
     prompt: string;
     styleId: WorkbenchStylePresetId;
@@ -77,7 +79,13 @@ type WorkbenchNewHeroProps = {
   }) => void;
 };
 
-export function WorkbenchNewHero({ busy, resolvedTheme = 'light', onSubmitPrompt }: WorkbenchNewHeroProps) {
+export function WorkbenchNewHero({
+  busy,
+  resolvedTheme = 'light',
+  voiceShortcutLabel,
+  voiceTriggerSeq = 0,
+  onSubmitPrompt,
+}: WorkbenchNewHeroProps) {
   const { t } = useTranslation();
   const reducedMotion = useReducedMotion();
   const [prompt, setPrompt] = useState('');
@@ -355,6 +363,10 @@ export function WorkbenchNewHero({ busy, resolvedTheme = 'light', onSubmitPrompt
           placeholder={dragActive ? t('workbench.hero.dropFiles') : t('workbench.hero.placeholder')}
           rows={2}
           disabled={busy}
+          resolvedTheme={resolvedTheme}
+          voiceDisabled={busy}
+          voiceShortcutLabel={voiceShortcutLabel}
+          voiceTriggerSeq={voiceTriggerSeq}
           onSubmit={handleFormSubmit}
           onPaste={handlePaste}
           onDragOver={handleDragOver}

@@ -97,6 +97,19 @@ export function datasetItemToAttachment(
       ...(f.masked !== undefined ? { masked: f.masked } : {}),
       ...(f.enum_values?.length ? { enum_values: f.enum_values } : {}),
     })),
+    ...(item.relations?.length
+      ? {
+          relations: item.relations.slice(0, 40).map((r) => ({
+            from_dataset_id: r.from_dataset_id,
+            from_field: r.from_field,
+            to_dataset_id: r.to_dataset_id,
+            to_field: r.to_field,
+            cardinality: r.cardinality,
+            label: r.label,
+            ...(r.description ? { description: r.description } : {}),
+          })),
+        }
+      : {}),
   };
 }
 
@@ -105,10 +118,17 @@ export function formatDatasetTooltip(item: WorkbenchDatasetCatalogItem): string 
     .slice(0, 5)
     .map((f) => `${f.label || f.name}(${f.name})`)
     .join('、');
+  const relationSummary = item.relations?.length
+    ? `关联: ${item.relations
+        .slice(0, 3)
+        .map((r) => `${r.from_dataset_id}.${r.from_field} -> ${r.to_dataset_id}.${r.to_field}`)
+        .join('；')}${item.relations.length > 3 ? ` 等 ${item.relations.length} 条` : ''}`
+    : '';
   return [
     `${item.displayName} (${item.datasetId})`,
     item.description || '',
     sampleFields ? `字段: ${sampleFields}${item.fields.length > 5 ? ` 等 ${item.fields.length} 个` : ''}` : '',
+    relationSummary,
   ]
     .filter(Boolean)
     .join('\n');

@@ -1,0 +1,110 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import i18next from 'i18next';
+import type { ComponentProps } from 'react';
+import { I18nextProvider } from 'react-i18next';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { seedI18nResources } from '../../i18n/resources';
+import { WorkbenchNewHero } from './WorkbenchNewHero';
+
+function setupHeroBridge() {
+  const workbenchVoiceStart = vi.fn(async () => ({ sessionId: 'hero-voice-1' }));
+  const workbenchVoiceStop = vi.fn(async () => ({ text: '创建一个季度预算看板', durationMs: 2100 }));
+  const workbenchVoiceCancel = vi.fn(async () => ({ ok: true as const }));
+  Object.defineProperty(window, 'motusSeed', {
+    configurable: true,
+    value: {
+      agentSettingsSnapshot: vi.fn(async () => ({
+        models: [],
+        custom_profiles: [],
+        default_model_profile_id: '',
+        memory: { mode: 'manual', revision: 0, entries: [] },
+        skills: [],
+      })),
+      subscribe: vi.fn(() => () => {}),
+      workbenchVoiceStart,
+      workbenchVoiceStop,
+      workbenchVoiceCancel,
+    },
+  });
+  return { workbenchVoiceStart, workbenchVoiceStop, workbenchVoiceCancel };
+}
+
+function renderHero(props: {
+  busy?: boolean;
+  voiceShortcutLabel?: string;
+  voiceTriggerSeq?: number;
+  onSubmitPrompt?: ComponentProps<typeof WorkbenchNewHero>['onSubmitPrompt'];
+}) {
+  const i18n = i18next.createInstance();
+  void i18n.init({ lng: 'zh-CN', defaultNS: 'app', resources: seedI18nResources, initAsync: false });
+  return {
+    i18n,
+    ...render(
+      <I18nextProvider i18n={i18n}>
+        <WorkbenchNewHero
+          busy={props.busy ?? false}
+          resolvedTheme="dark"
+          voiceShortcutLabel={props.voiceShortcutLabel}
+          voiceTriggerSeq={props.voiceTriggerSeq}
+          onSubmitPrompt={props.onSubmitPrompt ?? vi.fn()}
+        />
+      </I18nextProvider>,
+    ),
+  };
+}
+
+describe('WorkbenchNewHero voice input', () => {
+  beforeEach(() => {
+    setupHeroBridge();
+  });
+
+  afterEach(() => {
+    cleanup();
+  });
+
+  it('renders voice input button, transcribes speech into the hero composer, and submits it', async () => {
+    const bridge = setupHeroBridge();
+    const onSubmitPrompt = vi.fn();
+    renderHero({ onSubmitPrompt, voiceShortcutLabel: '⌘⇧V' });
+
+    const voiceBtn = screen.getByRole('button', { name: '语音输入' });
+    expect(voiceBtn.getAttribute('title')).toBe('语音输入 (⌘⇧V)');
+
+    fireEvent.click(voiceBtn);
+    await waitFor(() => expect(bridge.workbenchVoiceStart).toHaveBeenCalledTimes(1));
+    expect(await screen.findByText('Listening...')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: '完成语音输入' }));
+    await waitFor(() => expect(bridge.workbenchVoiceStop).toHaveBeenCalledWith('hero-voice-1'));
+
+    const textbox = (await screen.findByRole('textbox')) as HTMLTextAreaElement;
+    expect(textbox.value).toBe('创建一个季度预算看板');
+
+    fireEvent.click(screen.getByRole('button', { name: '发送' }));
+    expect(onSubmitPrompt).toHaveBeenCalledWith(
+      expect.objectContaining({
+        prompt: '创建一个季度预算看板',
+      }),
+    );
+  });
+
+  it('starts voice dictation on the hero page when voiceTriggerSeq increments', async () => {
+    const bridge = setupHeroBridge();
+    const { i18n, rerender } = renderHero({ voiceTriggerSeq: 0 });
+
+    rerender(
+      <I18nextProvider i18n={i18n}>
+        <WorkbenchNewHero
+          busy={false}
+          resolvedTheme="dark"
+          voiceTriggerSeq={1}
+          onSubmitPrompt={vi.fn()}
+        />
+      </I18nextProvider>,
+    );
+
+    await waitFor(() => expect(bridge.workbenchVoiceStart).toHaveBeenCalledTimes(1));
+    expect(await screen.findByText('Listening...')).toBeTruthy();
+  });
+});

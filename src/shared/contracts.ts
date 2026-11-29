@@ -30,6 +30,17 @@ export type WorkbenchStageAttachmentInput =
 
 export type WorkbenchStagedAttachment = Extract<WorkbenchBuildAttachment, { kind: 'staged_file' }>;
 
+export type WorkbenchDatasetRelation = {
+  id?: string;
+  from_dataset_id: string;
+  from_field: string;
+  to_dataset_id: string;
+  to_field: string;
+  cardinality: 'many_to_one' | 'one_to_many' | 'one_to_one';
+  label: string;
+  description?: string;
+};
+
 export type WorkbenchDatasetCatalogItem = {
   datasetId: string;
   displayName: string;
@@ -48,6 +59,7 @@ export type WorkbenchDatasetCatalogItem = {
     masked?: boolean;
     enum_values?: string[];
   }>;
+  relations?: WorkbenchDatasetRelation[];
   maxPageSize?: number;
   providerPluginId: string;
   providerName?: string;
@@ -57,6 +69,7 @@ export type WorkbenchDatasetCatalogItem = {
 export type WorkbenchDatasetCatalogResult = {
   status: 'ready' | 'no_provider' | 'disconnected' | 'error';
   datasets: WorkbenchDatasetCatalogItem[];
+  relations?: WorkbenchDatasetRelation[];
   fetchedAt?: string;
   factoryName?: string;
   error?: string;

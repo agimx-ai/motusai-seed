@@ -21,6 +21,16 @@ const SAMPLE_DATASETS: WorkbenchDatasetCatalogItem[] = [
       { name: 'line_name', label: '产线', type: 'enum', enum_values: ['A线', 'B线'], filterable: true },
       { name: 'yield_rate', label: '良率', type: 'number', sortable: true },
     ],
+    relations: [
+      {
+        from_dataset_id: 'mes.work_orders',
+        from_field: 'sku_code',
+        to_dataset_id: 'erp.inventory_balance',
+        to_field: 'sku_code',
+        cardinality: 'many_to_one',
+        label: '对应物料库存',
+      },
+    ],
   },
   {
     datasetId: 'erp.inventory_balance',
@@ -88,5 +98,12 @@ describe('workbench @ mention helpers', () => {
       operations: ['read', 'aggregate'],
     });
     expect(attachment.fields).toHaveLength(3);
+    expect(attachment.relations).toEqual([
+      expect.objectContaining({
+        from_dataset_id: 'mes.work_orders',
+        to_dataset_id: 'erp.inventory_balance',
+        label: '对应物料库存',
+      }),
+    ]);
   });
 });

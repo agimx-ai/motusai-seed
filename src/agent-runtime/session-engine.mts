@@ -610,11 +610,23 @@ export class BuiltinAgentSessionEngine {
               })
               .join('; ')
           : '';
+        const relationSummary =
+          Array.isArray(item.relations) && item.relations.length
+            ? item.relations
+                .slice(0, 20)
+                .map((r) => {
+                  const card = r.cardinality === 'one_to_many' ? '1:N' : r.cardinality === 'one_to_one' ? '1:1' : 'N:1';
+                  const tag = [card, r.label].filter(Boolean).join(' · ');
+                  return `${r.from_dataset_id}.${r.from_field} -> ${r.to_dataset_id}.${r.to_field}${tag ? ` (${tag})` : ''}`;
+                })
+                .join('; ')
+            : '';
         datasetMentionBlocks.push(
           [
             `- dataset_id="${item.datasetId}" name="${safeName}" source="${item.sourceKind || 'enterprise'}" cache_policy="${cacheLabel}" operations=[${(item.operations ?? ['read']).join(',')}]`,
             ...(item.description ? [`  description: ${item.description}`] : []),
             ...(fieldSummary ? [`  fields: ${fieldSummary}`] : []),
+            ...(relationSummary ? [`  relations: ${relationSummary}`] : []),
           ].join('\n'),
         );
       }

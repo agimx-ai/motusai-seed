@@ -1,13 +1,21 @@
-import { ArrowUp, Loader2, Paperclip, Square } from 'lucide-react';
-import type {
-  ClipboardEvent,
-  DragEvent,
-  FormEvent,
-  KeyboardEvent,
-  ReactNode,
-  RefObject,
+import { ArrowUp, Loader2, Mic, Paperclip, Square, X } from 'lucide-react';
+import {
+  useEffect,
+  useRef,
+  type ClipboardEvent,
+  type DragEvent,
+  type FormEvent,
+  type KeyboardEvent,
+  type ReactNode,
+  type RefObject,
 } from 'react';
-import { Tooltip, cn } from '@motus-ai/seed-sdk/react';
+import { Tooltip, cn, useReducedMotion } from '@motus-ai/seed-sdk/react';
+import { WorkbenchVoiceBeam } from '../features/workbench/WorkbenchVoiceBeam';
+import {
+  appendVoiceTranscript,
+  formatVoiceDuration,
+  useWorkbenchVoice,
+} from '../features/workbench/use-workbench-voice';
 import { ModelPicker, type PickerModel } from './ModelPicker';
 
 export type PromptComposerProps = {
@@ -49,12 +57,19 @@ export type PromptComposerProps = {
   wrapSurface?: (node: ReactNode) => ReactNode;
   compact?: boolean;
   className?: string;
+  voiceEnabled?: boolean;
+  voiceDisabled?: boolean;
+  voiceShortcutLabel?: string;
+  voiceTriggerSeq?: number;
+  voiceResetKey?: string;
+  resolvedTheme?: 'light' | 'dark';
+  onVoiceTranscript?: (transcript: string) => void;
 };
 
 /**
  * Reusable AI prompt composer aligned 1:1 with the RareUI ModelPicker demo container:
  * rounded-[22px] crisp surface, Paperclip attach trigger, adjacent ModelPicker pill,
- * and monochrome circular send/stop button.
+ * built-in voice dictation beam & trigger, and monochrome circular send/stop button.
  */
 export function PromptComposer({
   value,
@@ -95,7 +110,83 @@ export function PromptComposer({
   wrapSurface,
   compact = false,
   className,
+  voiceEnabled = true,
+  voiceDisabled = false,
+  voiceShortcutLabel,
+  voiceTriggerSeq = 0,
+  voiceResetKey,
+  resolvedTheme = 'light',
+  onVoiceTranscript,
 }: PromptComposerProps) {
+  const reducedMotion = useReducedMotion();
+  const internalTextareaRef = useRef<HTMLTextAreaElement>(null);
+  const resolvedTextareaRef = textareaRef ?? internalTextareaRef;
+  const valueRef = useRef(value);
+  valueRef.current = value;
+  const onChangeRef = useRef(onChange);
+  onChangeRef.current = onChange;
+  const onVoiceTranscriptRef = useRef(onVoiceTranscript);
+  onVoiceTranscriptRef.current = onVoiceTranscript;
+
+  const voice = useWorkbenchVoice({
+    onTranscript: (text) => {
+      if (onVoiceTranscriptRef.current) {
+        onVoiceTranscriptRef.current(text);
+      } else {
+        const nextValue = appendVoiceTranscript(valueRef.current, text);
+        onChangeRef.current(nextValue, nextValue.length);
+      }
+      requestAnimationFrame(() => {
+        const el = resolvedTextareaRef.current;
+        if (el) {
+          el.focus();
+          const len = el.value.length;
+          el.setSelectionRange(len, len);
+        }
+      });
+    },
+  });
+
+  const isVoiceListening = voiceEnabled && (voice.state === 'starting' || voice.state === 'listening');
+  const isVoiceTranscribing = voiceEnabled && voice.state === 'transcribing';
+  const isVoiceMode = isVoiceListening || isVoiceTranscribing;
+
+  const lastVoiceResetKeyRef = useRef(voiceResetKey);
+  useEffect(() => {
+    if (voiceResetKey === lastVoiceResetKeyRef.current) return;
+    lastVoiceResetKeyRef.current = voiceResetKey;
+    if (voiceEnabled) {
+      void voice.cancel();
+    }
+  }, [voice, voiceEnabled, voiceResetKey]);
+
+  useEffect(() => {
+    if (!voiceEnabled && voice.state !== 'idle') {
+      void voice.cancel();
+    }
+  }, [voice, voiceEnabled]);
+
+  const lastVoiceTriggerRef = useRef(voiceTriggerSeq);
+  useEffect(() => {
+    if (voiceTriggerSeq === lastVoiceTriggerRef.current) return;
+    lastVoiceTriggerRef.current = voiceTriggerSeq;
+    if (!voiceEnabled || disabled || voiceDisabled || streaming || submitLoading) return;
+    voice.toggle();
+  }, [disabled, streaming, submitLoading, voice, voiceDisabled, voiceEnabled, voiceTriggerSeq]);
+
+  useEffect(() => {
+    if (!isVoiceListening) return;
+    const handleWindowKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        void voice.cancel();
+      }
+    };
+    window.addEventListener('keydown', handleWindowKeyDown, true);
+    return () => window.removeEventListener('keydown', handleWindowKeyDown, true);
+  }, [isVoiceListening, voice]);
+
   const formContent = (
     <form
       onSubmit={onSubmit}
@@ -109,11 +200,34 @@ export function PromptComposer({
 
       {headerSlot}
 
-      {bodyOverride ? (
+      {isVoiceMode ? (
+        <div
+          className={cn(
+            'flex items-center justify-between gap-2 px-2.5',
+            compact ? 'min-h-[28px] pt-1.5 pb-2.5' : 'min-h-[72px] pt-2 pb-4',
+          )}
+        >
+          <span
+            className={cn(
+              'truncate text-black/55 dark:text-white/55',
+              compact ? 'text-[13px]' : 'text-[15px]',
+            )}
+          >
+            {isVoiceTranscribing
+              ? '正在识别语音…'
+              : voice.state === 'starting'
+                ? '正在打开麦克风…'
+                : 'Listening...'}
+          </span>
+          <span className="shrink-0 font-mono text-[11.5px] tabular-nums text-black/45 dark:text-white/45">
+            {formatVoiceDuration(voice.durationSec)}
+          </span>
+        </div>
+      ) : bodyOverride ? (
         bodyOverride
       ) : (
         <textarea
-          ref={textareaRef}
+          ref={resolvedTextareaRef}
           rows={rows}
           value={value}
           disabled={disabled}
@@ -141,7 +255,7 @@ export function PromptComposer({
               <button
                 type="button"
                 onClick={onAttachClick}
-                disabled={attachDisabled}
+                disabled={attachDisabled || isVoiceMode}
                 aria-label={attachLabel}
                 className="grid size-8 shrink-0 cursor-pointer place-items-center rounded-full text-black/45 transition-colors hover:bg-black/[0.05] hover:text-black/75 disabled:pointer-events-none disabled:opacity-40 dark:text-white/45 dark:hover:bg-white/[0.07] dark:hover:text-white/80"
               >
@@ -154,7 +268,7 @@ export function PromptComposer({
               models={models}
               value={modelValue}
               onChange={onModelChange}
-              disabled={modelDisabled}
+              disabled={modelDisabled || isVoiceMode}
               size={modelPickerSize}
               ariaLabelPrefix={modelAriaLabelPrefix}
             />
@@ -162,31 +276,91 @@ export function PromptComposer({
         </div>
 
         <div className="ml-auto flex shrink-0 items-center gap-1">
-          {rightActions}
+          {isVoiceMode ? (
+            <>
+              <button
+                type="button"
+                disabled={isVoiceTranscribing || voice.state === 'starting'}
+                onClick={() => void voice.stop()}
+                title={voiceShortcutLabel ? `完成语音输入 (${voiceShortcutLabel})` : '完成语音输入'}
+                aria-label="完成语音输入"
+                className="grid size-8 shrink-0 cursor-pointer place-items-center rounded-full bg-black text-white transition-opacity hover:opacity-85 disabled:opacity-50 dark:bg-white dark:text-black"
+              >
+                {isVoiceTranscribing || voice.state === 'starting' ? (
+                  <Loader2 className="size-3.5 animate-spin" />
+                ) : (
+                  <Mic className="size-4" strokeWidth={2} />
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() => void voice.cancel()}
+                title="取消语音输入 (Esc)"
+                aria-label="取消语音输入"
+                className="grid size-8 shrink-0 cursor-pointer place-items-center rounded-full text-black/45 transition-colors hover:bg-black/[0.05] hover:text-black/75 dark:text-white/45 dark:hover:bg-white/[0.07] dark:hover:text-white/80"
+              >
+                <X className="size-3.5" strokeWidth={2} />
+              </button>
+            </>
+          ) : (
+            <>
+              {rightActions}
 
-          {!hideSubmitButton && (
-            <button
-              type="submit"
-              disabled={!streaming && submitDisabled}
-              title={streaming ? stopLabel : submitLabel}
-              aria-label={streaming ? stopLabel : submitLabel}
-              className={cn(
-                'grid size-8 shrink-0 place-items-center rounded-full bg-black text-white transition-opacity dark:bg-white dark:text-black',
-                !streaming && submitDisabled ? 'cursor-not-allowed opacity-30' : 'cursor-pointer hover:opacity-85',
+              {voiceEnabled && !streaming && !submitLoading && (
+                <button
+                  type="button"
+                  disabled={disabled || voiceDisabled}
+                  onClick={() => void voice.start()}
+                  title={voiceShortcutLabel ? `语音输入 (${voiceShortcutLabel})` : '语音输入'}
+                  aria-label="语音输入"
+                  className="grid size-8 shrink-0 cursor-pointer place-items-center rounded-full text-black/45 transition-colors hover:bg-black/[0.05] hover:text-black/75 disabled:pointer-events-none disabled:opacity-40 dark:text-white/45 dark:hover:bg-white/[0.07] dark:hover:text-white/80"
+                >
+                  <Mic className="size-4" strokeWidth={2} />
+                </button>
               )}
-            >
-              {streaming ? (
-                <Square className="size-3 fill-current" strokeWidth={0} />
-              ) : submitLoading ? (
-                <Loader2 className="size-4 animate-spin" />
-              ) : (
-                <ArrowUp className="size-4" strokeWidth={2} />
+
+              {!hideSubmitButton && (
+                <button
+                  type="submit"
+                  disabled={!streaming && submitDisabled}
+                  title={streaming ? stopLabel : submitLabel}
+                  aria-label={streaming ? stopLabel : submitLabel}
+                  className={cn(
+                    'grid size-8 shrink-0 place-items-center rounded-full bg-black text-white transition-opacity dark:bg-white dark:text-black',
+                    !streaming && submitDisabled ? 'cursor-not-allowed opacity-30' : 'cursor-pointer hover:opacity-85',
+                  )}
+                >
+                  {streaming ? (
+                    <Square className="size-3 fill-current" strokeWidth={0} />
+                  ) : submitLoading ? (
+                    <Loader2 className="size-4 animate-spin" />
+                  ) : (
+                    <ArrowUp className="size-4" strokeWidth={2} />
+                  )}
+                </button>
               )}
-            </button>
+            </>
           )}
         </div>
       </div>
     </form>
+  );
+
+  const wrappedForm = wrapSurface ? wrapSurface(formContent) : formContent;
+  const surfaceBody = voiceEnabled ? (
+    <WorkbenchVoiceBeam
+      active={isVoiceListening}
+      processing={isVoiceTranscribing}
+      levelRef={voice.levelRef}
+      theme={resolvedTheme}
+      reducedMotion={reducedMotion}
+      roundedClassName="rounded-[22px]"
+      type="default"
+    >
+      {wrappedForm}
+    </WorkbenchVoiceBeam>
+  ) : (
+    wrappedForm
   );
 
   const surfaceShell = (
@@ -198,7 +372,7 @@ export function PromptComposer({
           : 'border-black/[0.08] focus-within:border-black/[0.15] dark:border-white/[0.08] dark:focus-within:border-white/[0.16]',
       )}
     >
-      {wrapSurface ? wrapSurface(formContent) : formContent}
+      {surfaceBody}
     </div>
   );
 

@@ -58,6 +58,21 @@ export const DatasetDescriptorSchema = z.object({
 });
 export type DatasetDescriptor = z.infer<typeof DatasetDescriptorSchema>;
 
+export const DatasetRelationCardinalitySchema = z.enum(['many_to_one', 'one_to_many', 'one_to_one']);
+export type DatasetRelationCardinality = z.infer<typeof DatasetRelationCardinalitySchema>;
+
+export const DatasetRelationSchema = z.object({
+  id: z.string().min(1).max(128).optional(),
+  from_dataset_id: z.string().regex(/^[a-z][a-z0-9_.-]{1,95}$/),
+  from_field: z.string().regex(/^[a-zA-Z_][a-zA-Z0-9_]{0,63}$/),
+  to_dataset_id: z.string().regex(/^[a-z][a-z0-9_.-]{1,95}$/),
+  to_field: z.string().regex(/^[a-zA-Z_][a-zA-Z0-9_]{0,63}$/),
+  cardinality: DatasetRelationCardinalitySchema.default('many_to_one'),
+  label: z.string().max(160).default(''),
+  description: z.string().max(600).optional(),
+});
+export type DatasetRelation = z.infer<typeof DatasetRelationSchema>;
+
 export const DataCatalogSchema = z.object({
   schema_version: z.literal(1),
   factory_id: z.string().min(1).max(120).optional(),
@@ -65,6 +80,7 @@ export const DataCatalogSchema = z.object({
   user_id: z.string().min(1).max(128).optional(),
   generated_at: z.string().min(1),
   datasets: z.array(DatasetDescriptorSchema).max(200),
+  relations: z.array(DatasetRelationSchema).max(500).optional(),
 });
 export type DataCatalog = z.infer<typeof DataCatalogSchema>;
 

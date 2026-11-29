@@ -56,6 +56,17 @@ const sampleCatalog: DataCatalog = {
       max_page_size: 100,
     },
   ],
+  relations: [
+    {
+      from_dataset_id: 'quality.defects_daily',
+      from_field: 'record_id',
+      to_dataset_id: 'shift.roster',
+      to_field: 'shift_id',
+      cardinality: 'many_to_one',
+      label: '所属班次',
+      description: '统计班次不良率时以主表口径为准',
+    },
+  ],
 };
 
 describe('workbench-cli shared core', () => {
@@ -67,6 +78,9 @@ describe('workbench-cli shared core', () => {
     const catalogMd = await readFile(join(root, '_runtime', 'data-catalog.md'), 'utf8');
     expect(catalogMd).toContain('quality.defects_daily');
     expect(catalogMd).toContain('no_store');
+    expect(catalogMd).toContain('数据集关联关系（Entity Relations）');
+    expect(catalogMd).toContain('quality.defects_daily.record_id');
+    expect(catalogMd).toContain('所属班次');
 
     const second = await bootstrapWorkbench({ rootDir: root, catalog: sampleCatalog });
     expect(second.initialized).toBe(false);

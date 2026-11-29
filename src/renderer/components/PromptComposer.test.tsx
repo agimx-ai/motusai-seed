@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PickerModel } from './ModelPicker';
 import { PromptComposer } from './PromptComposer';
 
@@ -9,12 +9,32 @@ const MODELS: PickerModel[] = [
   { id: 'claude-sonnet-4', name: 'Claude Sonnet 4', provider: 'Anthropic' },
 ];
 
+function setupMockVoiceBridge() {
+  const workbenchVoiceStart = vi.fn(async () => ({ sessionId: 'voice-composer-1' }));
+  const workbenchVoiceStop = vi.fn(async () => ({ text: '增加销售趋势图', durationMs: 1800 }));
+  const workbenchVoiceCancel = vi.fn(async () => ({ ok: true as const }));
+  Object.defineProperty(window, 'motusSeed', {
+    configurable: true,
+    value: {
+      subscribe: vi.fn(() => () => {}),
+      workbenchVoiceStart,
+      workbenchVoiceStop,
+      workbenchVoiceCancel,
+    },
+  });
+  return { workbenchVoiceStart, workbenchVoiceStop, workbenchVoiceCancel };
+}
+
 describe('PromptComposer global component', () => {
+  beforeEach(() => {
+    setupMockVoiceBridge();
+  });
+
   afterEach(() => {
     cleanup();
   });
 
-  it('renders RareUI prompt card with textarea, attach Paperclip, adjacent ModelPicker, and submit button', () => {
+  it('renders RareUI prompt card with textarea, attach Paperclip, adjacent ModelPicker, voice mic, and submit button', () => {
     const onChange = vi.fn();
     const onAttachClick = vi.fn();
     const onModelChange = vi.fn();
@@ -38,6 +58,7 @@ describe('PromptComposer global component', () => {
 
     expect(container.querySelector('[data-slot="prompt-composer"]')).toBeTruthy();
     expect(container.querySelector('[data-slot="model-picker"]')).toBeTruthy();
+    expect(screen.getByRole('button', { name: '语音输入' })).toBeTruthy();
 
     const textarea = screen.getByPlaceholderText('Ask anything') as HTMLTextAreaElement;
     expect(textarea.value).toBe('生成一个季度经营看板');
@@ -55,6 +76,61 @@ describe('PromptComposer global component', () => {
     expect(onSubmit).toHaveBeenCalledTimes(1);
   });
 
+  it('supports built-in voice dictation, cancel button, Escape key, voiceTriggerSeq, and voiceEnabled=false', async () => {
+    const bridge = setupMockVoiceBridge();
+    const onChange = vi.fn();
+
+    const { rerender } = render(
+      <PromptComposer
+        value="现有需求"
+        onChange={onChange}
+        placeholder="Ask anything"
+        onSubmit={(event) => event.preventDefault()}
+        voiceTriggerSeq={0}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: '语音输入' }));
+    await waitFor(() => expect(bridge.workbenchVoiceStart).toHaveBeenCalledTimes(1));
+    expect(await screen.findByText('Listening...')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: '完成语音输入' }));
+    await waitFor(() => expect(bridge.workbenchVoiceStop).toHaveBeenCalledWith('voice-composer-1'));
+    await waitFor(() => expect(onChange).toHaveBeenCalledWith('现有需求 增加销售趋势图', 12));
+
+    rerender(
+      <PromptComposer
+        value="现有需求"
+        onChange={onChange}
+        placeholder="Ask anything"
+        onSubmit={(event) => event.preventDefault()}
+        voiceTriggerSeq={1}
+      />,
+    );
+    await waitFor(() => expect(bridge.workbenchVoiceStart).toHaveBeenCalledTimes(2));
+    expect(await screen.findByText('Listening...')).toBeTruthy();
+
+    fireEvent.keyDown(window, { key: 'Escape' });
+    await waitFor(() => expect(bridge.workbenchVoiceCancel).toHaveBeenCalledWith('voice-composer-1'));
+    expect(screen.queryByText('Listening...')).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: '语音输入' }));
+    await waitFor(() => expect(bridge.workbenchVoiceStart).toHaveBeenCalledTimes(3));
+    fireEvent.click(screen.getByRole('button', { name: '取消语音输入' }));
+    await waitFor(() => expect(bridge.workbenchVoiceCancel).toHaveBeenCalledTimes(2));
+
+    rerender(
+      <PromptComposer
+        value="现有需求"
+        onChange={onChange}
+        placeholder="Ask anything"
+        onSubmit={(event) => event.preventDefault()}
+        voiceEnabled={false}
+      />,
+    );
+    expect(screen.queryByRole('button', { name: '语音输入' })).toBeNull();
+  });
+
   it('renders stop icon button when streaming and allows abort click', () => {
     const onSubmit = vi.fn((event: React.FormEvent) => event.preventDefault());
     render(
@@ -67,9 +143,11 @@ describe('PromptComposer global component', () => {
       />,
     );
 
+    expect(screen.queryByRole('button', { name: '语音输入' })).toBeNull();
     const stopBtn = screen.getByRole('button', { name: '停止生成' }) as HTMLButtonElement;
     expect(stopBtn.disabled).toBe(false);
     fireEvent.click(stopBtn);
     expect(onSubmit).toHaveBeenCalledTimes(1);
   });
 });
+

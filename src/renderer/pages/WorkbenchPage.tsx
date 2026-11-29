@@ -504,7 +504,8 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
 
   // Global in-app shortcuts (including events forwarded from sandboxed workbench iframe)
   useEffect(() => {
-    if (loading || (!snapshot?.manifest.apps.length && !initialBuild) || creatingNew) return;
+    if (loading) return;
+    const isHeroView = !initialBuild && (creatingNew || !snapshot?.manifest.apps.length);
     const isGeneratingCanvas = Boolean(
       initialBuild &&
         initialBuild.appId === (activeAppId || initialBuild.appId) &&
@@ -517,6 +518,7 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
         setVoiceTriggerSeq((prev) => prev + 1);
         return;
       }
+      if (isHeroView) return;
       if (matchesShortcut(eventLike, shortcutBindings.toggleEditMode)) {
         if (!initialBuild && activeApp) {
           prevent?.();
@@ -1110,6 +1112,8 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
           <WorkbenchNewHero
             busy={scaffolding}
             resolvedTheme={resolvedTheme}
+            voiceShortcutLabel={voiceShortcutLabel}
+            voiceTriggerSeq={voiceTriggerSeq}
             onSubmitPrompt={(input) => void handleStartFromHero(input)}
           />
         ) : assistantProfile === 'workbench-build' ? (

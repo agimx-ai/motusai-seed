@@ -413,25 +413,27 @@ export function WorkbenchAssistantPanel({
   useEffect(() => {
     setMentionOpen(false);
     setPendingQuestion(null);
-    void voice.cancel();
+    if (isCopilot) {
+      void voice.cancel();
+    }
     void loadSessionHistory(appId, profile);
-  }, [appId, loadSessionHistory, profile]);
+  }, [appId, isCopilot, loadSessionHistory, profile]);
 
   const lastVoiceTriggerRef = useRef(voiceTriggerSeq);
   useEffect(() => {
     if (voiceTriggerSeq === lastVoiceTriggerRef.current) return;
     lastVoiceTriggerRef.current = voiceTriggerSeq;
-    if (busy || !appId) return;
+    if (!isCopilot || busy || !appId) return;
     if (!open) {
       onOpenChange(true);
       void voice.start();
       return;
     }
     voice.toggle();
-  }, [appId, busy, onOpenChange, open, voice, voiceTriggerSeq]);
+  }, [appId, busy, isCopilot, onOpenChange, open, voice, voiceTriggerSeq]);
 
   useEffect(() => {
-    if (!isVoiceListening) return;
+    if (!isCopilot || !isVoiceListening) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         event.preventDefault();
@@ -441,7 +443,7 @@ export function WorkbenchAssistantPanel({
     };
     window.addEventListener('keydown', onKeyDown, true);
     return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [isVoiceListening, voice]);
+  }, [isCopilot, isVoiceListening, voice]);
 
   useEffect(() => {
     void window.motusSeed
@@ -1397,22 +1399,11 @@ export function WorkbenchAssistantPanel({
           placeholder={placeholder}
           rows={1}
           disabled={scaffolding}
-          bodyOverride={
-            isVoiceMode ? (
-              <div className="flex min-h-[28px] items-center justify-between gap-2 px-2.5 pt-1.5 pb-2.5">
-                <span className="truncate text-[13px] text-black/55 dark:text-white/55">
-                  {isVoiceTranscribing
-                    ? '正在识别语音…'
-                    : voice.state === 'starting'
-                      ? '正在打开麦克风…'
-                      : 'Listening...'}
-                </span>
-                <span className="shrink-0 font-mono text-[11.5px] tabular-nums text-black/45 dark:text-white/45">
-                  {formatVoiceDuration(voice.durationSec)}
-                </span>
-              </div>
-            ) : undefined
-          }
+          resolvedTheme={resolvedTheme}
+          voiceDisabled={!appId || scaffolding}
+          voiceShortcutLabel={voiceShortcutLabel}
+          voiceTriggerSeq={voiceTriggerSeq}
+          voiceResetKey={`${appId}:${profile}`}
           onSubmit={handleFormSubmit}
           onPaste={handlePaste}
           onDragOver={handleDragOver}
@@ -1425,50 +1416,9 @@ export function WorkbenchAssistantPanel({
           models={models.length > 0 ? builderPickerModels : undefined}
           modelValue={selectedModel || DEFAULT_AGENT_MODEL_PICKER_ID}
           onModelChange={(val) => setSelectedModel(val === DEFAULT_AGENT_MODEL_PICKER_ID ? '' : val)}
-          modelDisabled={busy || isVoiceMode || scaffolding}
+          modelDisabled={busy || scaffolding}
           modelPickerSize="sm"
           modelAriaLabelPrefix={t('workbench.builder.defaultModel')}
-          rightActions={
-            isVoiceMode ? (
-              <>
-                <button
-                  type="button"
-                  disabled={isVoiceTranscribing || voice.state === 'starting'}
-                  onClick={() => void voice.stop()}
-                  title={voiceShortcutLabel ? `完成语音输入 (${voiceShortcutLabel})` : '完成语音输入'}
-                  aria-label="完成语音输入"
-                  className="grid size-8 cursor-pointer place-items-center rounded-full bg-black text-white transition-opacity hover:opacity-85 disabled:opacity-50 dark:bg-white dark:text-black"
-                >
-                  {isVoiceTranscribing || voice.state === 'starting' ? (
-                    <Loader2 size={14} className="animate-spin" />
-                  ) : (
-                    <Mic size={15} />
-                  )}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void voice.cancel()}
-                  title="取消语音输入 (Esc)"
-                  aria-label="取消语音输入"
-                  className="grid size-8 cursor-pointer place-items-center rounded-full text-black/45 transition-colors hover:bg-black/[0.05] hover:text-black/75 dark:text-white/45 dark:hover:bg-white/[0.07] dark:hover:text-white/80"
-                >
-                  <X size={14} />
-                </button>
-              </>
-            ) : !busy ? (
-              <button
-                type="button"
-                disabled={!appId}
-                onClick={() => void voice.start()}
-                title={voiceShortcutLabel ? `语音输入 (${voiceShortcutLabel})` : '语音输入'}
-                aria-label="语音输入"
-                className="grid size-8 cursor-pointer place-items-center rounded-full text-black/45 transition-colors hover:bg-black/[0.05] hover:text-black/75 disabled:opacity-40 dark:text-white/45 dark:hover:bg-white/[0.07] dark:hover:text-white/80"
-              >
-                <Mic size={15} />
-              </button>
-            ) : null
-          }
-          hideSubmitButton={isVoiceMode}
           streaming={busy}
           submitDisabled={
             (!hasText && attachments.length === 0 && selectedDatasets.length === 0 && !hasCommentedSelections) ||
@@ -1587,19 +1537,6 @@ export function WorkbenchAssistantPanel({
               )}
             </>
           }
-          wrapSurface={(node) => (
-            <WorkbenchVoiceBeam
-              active={isVoiceListening}
-              processing={isVoiceTranscribing}
-              levelRef={voice.levelRef}
-              theme={resolvedTheme}
-              reducedMotion={reducedMotion}
-              roundedClassName="rounded-[22px]"
-              type="default"
-            >
-              {node}
-            </WorkbenchVoiceBeam>
-          )}
         />
       </div>
     </aside>
