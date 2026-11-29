@@ -1134,7 +1134,7 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
             onSubmitPrompt={(input) => void handleStartFromHero(input)}
           />
         ) : assistantProfile === 'workbench-build' ? (
-          <div ref={splitContainerRef} className="flex min-h-0 flex-1 px-4">
+          <div ref={splitContainerRef} className="flex min-h-0 flex-1">
             <WorkbenchPreviewStage
               device={previewDevice}
               onDeviceChange={setPreviewDevice}
@@ -1174,13 +1174,13 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
                     }
                   }}
                   title="拖动调整面板宽度（双击恢复默认）"
-                  className="group flex w-3 shrink-0 cursor-col-resize select-none items-center justify-center focus:outline-none"
+                  className="group flex w-2 shrink-0 cursor-col-resize select-none items-center justify-center focus:outline-none"
                 >
                   <span
-                    className={`h-10 w-1 rounded-full transition-colors ${
+                    className={`h-9 w-[3px] rounded-full transition-colors ${
                       resizingBuilderPanel
                         ? 'bg-[#007aff] dark:bg-[#0a84ff]'
-                        : 'bg-border/75 group-hover:bg-foreground/35 group-focus-visible:bg-[#007aff]'
+                        : 'bg-black/[0.10] group-hover:bg-black/30 group-focus-visible:bg-[#007aff] dark:bg-white/[0.12] dark:group-hover:bg-white/35'
                     }`}
                   />
                 </div>

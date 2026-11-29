@@ -347,6 +347,7 @@ export function PromptComposer({
   );
 
   const wrappedForm = wrapSurface ? wrapSurface(formContent) : formContent;
+  const surfaceRadiusClass = compact ? 'rounded-[14px]' : 'rounded-[22px]';
   const surfaceBody = voiceEnabled ? (
     <WorkbenchVoiceBeam
       active={isVoiceListening}
@@ -354,7 +355,7 @@ export function PromptComposer({
       levelRef={voice.levelRef}
       theme={resolvedTheme}
       reducedMotion={reducedMotion}
-      roundedClassName="rounded-[22px]"
+      roundedClassName={surfaceRadiusClass}
       type="default"
     >
       {wrappedForm}
@@ -366,7 +367,11 @@ export function PromptComposer({
   const surfaceShell = (
     <div
       className={cn(
-        'relative rounded-[22px] border bg-white shadow-[0_8px_30px_-12px_rgba(0,0,0,0.12)] transition-colors dark:bg-[#1a1a1a] dark:shadow-[0_12px_36px_-12px_rgba(0,0,0,0.55)]',
+        'relative border bg-white transition-colors dark:bg-[#1a1a1a]',
+        surfaceRadiusClass,
+        compact
+          ? 'shadow-[0_2px_10px_-4px_rgba(10,10,12,0.08)] dark:shadow-[0_4px_14px_-4px_rgba(0,0,0,0.45)]'
+          : 'shadow-[0_8px_30px_-12px_rgba(0,0,0,0.12)] dark:shadow-[0_12px_36px_-12px_rgba(0,0,0,0.55)]',
         dragActive
           ? 'border-[#007aff]/50 bg-[#007aff]/[0.02] dark:border-[#0a84ff]/55'
           : 'border-black/[0.08] focus-within:border-black/[0.15] dark:border-white/[0.08] dark:focus-within:border-white/[0.16]',

@@ -97,7 +97,7 @@ export function AppHeader({
   );
   const isWorkbenchPublished = Boolean(activeWorkbenchApp?.cloud);
   const workbenchActions = (
-    <div className="flex shrink-0 items-center gap-1 [-webkit-app-region:no-drag]">
+    <div className="flex shrink-0 items-center gap-1.5 [-webkit-app-region:no-drag]">
       <Tooltip
         content={
           isWorkbenchPublished
@@ -107,12 +107,12 @@ export function AppHeader({
       >
         <Button
           type="button"
-          variant={isWorkbenchPublished ? 'secondary' : 'ghost'}
+          variant="ghost"
           size="xs"
           aria-label={isWorkbenchPublished ? '已发布' : '发布'}
           className={
             isWorkbenchPublished
-              ? 'h-7 gap-1 px-2.5 text-xs font-medium'
+              ? 'h-7 gap-1 rounded-[8px] border border-black/[0.08] bg-white px-2.5 text-xs font-medium text-foreground shadow-[0_1px_2px_rgba(10,10,12,0.04)] hover:bg-white/90 dark:border-white/[0.12] dark:bg-white/[0.08] dark:hover:bg-white/[0.14]'
               : 'h-7 gap-1 px-2 text-xs text-muted-foreground hover:text-foreground'
           }
           onClick={(event) => {
@@ -143,9 +143,9 @@ export function AppHeader({
         workbenchState.editMode ? (
           <Button
             type="button"
-            variant="secondary"
+            variant="ghost"
             size="xs"
-            className="h-7 gap-1 px-2.5 text-xs font-medium"
+            className="h-7 gap-1 rounded-[8px] border border-black/[0.10] bg-white px-2.5 text-xs font-medium text-foreground shadow-[0_1px_2px_rgba(10,10,12,0.05)] hover:bg-white/90 dark:border-white/[0.14] dark:bg-white/[0.10] dark:hover:bg-white/[0.16]"
             onClick={() => workbenchSidebar.dispatchAction({ type: 'exit-edit' })}
           >
             <Check size={13} strokeWidth={2} aria-hidden="true" />
@@ -168,6 +168,7 @@ export function AppHeader({
         <>
           <Tooltip content={t('workbench.history')}>
             <HeaderActionButton
+              compact
               aria-label={t('workbench.history')}
               onClick={(event) => {
                 const rect = event.currentTarget.getBoundingClientRect();
@@ -184,18 +185,19 @@ export function AppHeader({
                 });
               }}
             >
-              <History size={18} strokeWidth={1.8} aria-hidden="true" />
+              <History size={15} strokeWidth={1.8} aria-hidden="true" />
             </HeaderActionButton>
           </Tooltip>
           <DropdownMenu
             align="end"
             trigger={
               <HeaderActionButton
+                compact
                 aria-label="更多操作"
                 aria-haspopup="menu"
                 title="更多操作"
               >
-                <MoreHorizontal size={18} strokeWidth={1.8} aria-hidden="true" />
+                <MoreHorizontal size={15} strokeWidth={1.8} aria-hidden="true" />
               </HeaderActionButton>
             }
             items={[

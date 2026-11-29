@@ -199,9 +199,9 @@ export function WorkbenchPreviewStage({
   const isFramedViewport = isHardwareBezel || isManualZoom;
 
   return (
-    <div className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-xl border border-border bg-card shadow-xs">
-      {/* Slim Studio Stage Toolbar */}
-      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border/75 bg-card/90 p-2">
+    <div className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-[12px] border border-[var(--seed-canvas-border)] bg-[var(--seed-canvas-bg)] shadow-[var(--seed-canvas-shadow)]">
+      {/* Slim Studio Stage Toolbar (44px aligned with Builder Panel header) */}
+      <div className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-black/[0.06] bg-[var(--seed-canvas-bg)] px-3 dark:border-white/[0.08]">
         <div className="flex min-w-0 items-center gap-2">
           <div
             role="group"
@@ -341,7 +341,7 @@ export function WorkbenchPreviewStage({
         ref={stageBodyRef}
         className={
           isFramedViewport
-            ? `relative flex min-h-0 flex-1 bg-muted/45 p-3 dark:bg-muted/20 ${
+            ? `relative flex min-h-0 flex-1 bg-[#f6f6f7]/80 p-3 dark:bg-[#111114]/70 ${
                 isManualZoom ? 'overflow-auto' : 'items-center justify-center overflow-hidden'
               }`
             : 'relative flex min-h-0 flex-1 overflow-hidden bg-background p-0'

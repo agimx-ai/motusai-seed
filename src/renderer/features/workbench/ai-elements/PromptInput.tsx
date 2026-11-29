@@ -21,7 +21,7 @@ export function Suggestions({
           type="button"
           disabled={disabled}
           onClick={() => onSelect(item)}
-          className="rounded-xl border border-border/80 bg-background px-2.5 py-2 text-left text-[11.5px] leading-snug text-muted-foreground transition-colors hover:border-primary/50 hover:bg-muted/40 hover:text-foreground disabled:opacity-50"
+          className="rounded-[10px] border border-black/[0.07] bg-black/[0.015] px-3 py-2 text-left text-[12px] leading-snug text-foreground/75 transition-colors hover:border-black/[0.14] hover:bg-black/[0.04] hover:text-foreground disabled:opacity-50 dark:border-white/[0.08] dark:bg-white/[0.025] dark:hover:border-white/[0.16] dark:hover:bg-white/[0.06] dark:hover:text-foreground"
         >
           {item}
         </button>

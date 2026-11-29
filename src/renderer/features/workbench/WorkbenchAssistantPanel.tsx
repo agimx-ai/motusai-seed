@@ -1326,10 +1326,10 @@ export function WorkbenchAssistantPanel({
   return (
     <aside
       aria-label={t('workbench.builder.title')}
-      className="flex h-full min-h-0 w-full flex-col overflow-hidden rounded-xl border border-border bg-card shadow-xs"
+      className="flex h-full min-h-0 w-full flex-col overflow-hidden rounded-[12px] border border-[var(--seed-canvas-border)] bg-[var(--seed-canvas-bg)] shadow-[var(--seed-canvas-shadow)]"
     >
-      {/* Compact Studio Header */}
-      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border/75 py-2 pr-2 pl-3.5">
+      {/* Compact Studio Header (44px aligned with Preview Stage toolbar) */}
+      <div className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-black/[0.06] pr-2 pl-3.5 dark:border-white/[0.08]">
         <div className="flex min-w-0 items-center gap-2">
           <Bot size={14} className="shrink-0 text-[#007aff] dark:text-[#0a84ff]" />
           <span className="truncate text-[13px] font-medium text-foreground">
@@ -1364,7 +1364,7 @@ export function WorkbenchAssistantPanel({
       {conversationBody}
 
       {/* Docked Bottom Composer Card with VoiceBeam */}
-      <div className="shrink-0 border-t border-border/65 bg-muted/20 p-3">
+      <div className="shrink-0 border-t border-black/[0.05] bg-transparent p-2.5 dark:border-white/[0.06]">
         {pendingQuestion && (
           <div className="mb-2.5">
             <WorkbenchQuestionCard

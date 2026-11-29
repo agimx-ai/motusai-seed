@@ -488,6 +488,14 @@
   padding: 0;
 }
 
+.seed-inset-canvas:has(> main > [data-workbench-layout='framed']) {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  overflow: visible;
+}
+
 .seed-app-header--sidebar-collapsed {
   padding-left: 192px;
 }

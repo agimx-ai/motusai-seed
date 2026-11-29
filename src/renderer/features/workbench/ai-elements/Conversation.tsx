@@ -102,12 +102,12 @@ export function ConversationEmptyState({
   return (
     <div className="my-auto flex flex-col items-center justify-center gap-2 px-3 py-6 text-center">
       {icon ? (
-        <div className="grid h-9 w-9 place-items-center rounded-xl bg-muted text-muted-foreground">
+        <div className="grid h-9 w-9 place-items-center rounded-xl border border-black/[0.06] bg-black/[0.03] text-muted-foreground dark:border-white/[0.08] dark:bg-white/[0.05]">
           {icon}
         </div>
       ) : null}
-      <div className="text-xs font-medium text-foreground">{title}</div>
-      {description ? <p className="m-0 max-w-[260px] text-[11px] leading-relaxed text-muted-foreground">{description}</p> : null}
+      <div className="text-[13px] font-medium text-foreground">{title}</div>
+      {description ? <p className="m-0 max-w-[250px] text-[12px] leading-relaxed text-muted-foreground/85">{description}</p> : null}
       {children ? <div className="mt-2 w-full">{children}</div> : null}
     </div>
   );
