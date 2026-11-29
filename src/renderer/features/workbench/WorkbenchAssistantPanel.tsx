@@ -138,6 +138,7 @@ type WorkbenchAssistantPanelProps = {
   appId: string;
   appName?: string;
   profile?: WorkbenchAssistantProfile;
+  presentation?: 'docked' | 'centered';
   resolvedTheme?: 'light' | 'dark';
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -173,6 +174,7 @@ export function WorkbenchAssistantPanel({
   appId,
   appName,
   profile = 'workbench-build',
+  presentation = 'docked',
   resolvedTheme = 'light',
   open,
   onOpenChange,
@@ -192,6 +194,7 @@ export function WorkbenchAssistantPanel({
   scaffolding = false,
 }: WorkbenchAssistantPanelProps) {
   const isCopilot = profile === 'workbench-copilot';
+  const isCenteredBuild = !isCopilot && presentation === 'centered';
   const { t } = useTranslation();
   const reducedMotion = useReducedMotion();
   const [input, setInput] = useState('');
@@ -859,8 +862,15 @@ export function WorkbenchAssistantPanel({
   const conversationBody = (
 
             <Conversation stickKey={stickKey}>
-              <ConversationContent>
-                {messages.map((message, messageIndex) => {
+              <ConversationContent className={isCenteredBuild ? 'px-0 py-0' : undefined}>
+                <div
+                  className={
+                    isCenteredBuild
+                      ? 'mx-auto flex w-full max-w-[clamp(560px,62cqi,740px)] flex-col gap-3.5 px-6 pt-6 pb-4'
+                      : 'contents'
+                  }
+                >
+                  {messages.map((message, messageIndex) => {
                     const isLast = messageIndex === messages.length - 1;
                     const isStreamingThisMessage = busy && isLast && message.role === 'assistant';
                     const role = message.role === 'user' ? 'user' : 'assistant';
@@ -1021,6 +1031,7 @@ export function WorkbenchAssistantPanel({
                     <div className="min-w-0 flex-1 break-words">{userFacingErrorMessage(error)}</div>
                   </div>
                 )}
+                </div>
               </ConversationContent>
               <ConversationScrollButton label={t('workbench.builder.scrollToBottom')} />
             </Conversation>
@@ -1457,40 +1468,48 @@ export function WorkbenchAssistantPanel({
     );
   }
 
-  // Edit Mode (`workbench-build`): Docked Right Studio Builder Panel
+  // Edit Mode (`workbench-build`): Centered Clarification OR Docked Right Studio Builder Panel
   return (
     <aside
       aria-label={t('workbench.builder.title')}
-      className="flex h-full min-h-0 w-full flex-col overflow-hidden rounded-[12px] border border-[var(--seed-canvas-border)] bg-[var(--seed-canvas-bg)] shadow-[var(--seed-canvas-shadow)]"
+      data-presentation={presentation}
+      className={
+        isCenteredBuild
+          ? '@container flex h-full min-h-0 w-full flex-col overflow-hidden bg-transparent'
+          : 'flex h-full min-h-0 w-full flex-col overflow-hidden rounded-[12px] border border-[var(--seed-canvas-border)] bg-[var(--seed-canvas-bg)] shadow-[var(--seed-canvas-shadow)]'
+      }
     >
-      {/* Compact Studio Header (44px aligned with Preview Stage toolbar) */}
-      <div className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-black/[0.06] pr-2 pl-3.5 dark:border-white/[0.08]">
-        <div className="flex min-w-0 items-center gap-2">
-          <WorkbenchAssistantIcon className="h-[15px] w-[15px] shrink-0" />
-          <span className="truncate text-[13px] font-medium text-foreground">
-            构建助手
-          </span>
-          {busy && !pendingQuestion && <Loader2 size={12} className="shrink-0 animate-spin text-[#007aff] dark:text-[#0a84ff]" />}
+      {/* Compact Studio Header (44px aligned with Preview Stage toolbar when docked) */}
+      {!isCenteredBuild && (
+        <div className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-black/[0.06] pr-2 pl-3.5 dark:border-white/[0.08]">
+          <div className="flex min-w-0 items-center gap-2">
+            <WorkbenchAssistantIcon className="h-[15px] w-[15px] shrink-0" />
+            <span className="truncate text-[13px] font-medium text-foreground">
+              构建助手
+            </span>
+            {busy && !pendingQuestion && <Loader2 size={12} className="shrink-0 animate-spin text-[#007aff] dark:text-[#0a84ff]" />}
+          </div>
+          <div className="flex shrink-0 items-center gap-0.5">
+            <button
+              type="button"
+              onClick={() => void handleReset()}
+              disabled={busy || resetting}
+              title={t('workbench.builder.reset')}
+              aria-label={t('workbench.builder.reset')}
+              className="grid h-7 w-7 place-items-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-40"
+            >
+              <RotateCcw size={13} />
+            </button>
+          </div>
         </div>
-        <div className="flex shrink-0 items-center gap-0.5">
-          <button
-            type="button"
-            onClick={() => void handleReset()}
-            disabled={busy || resetting}
-            title={t('workbench.builder.reset')}
-            aria-label={t('workbench.builder.reset')}
-            className="grid h-7 w-7 place-items-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-40"
-          >
-            <RotateCcw size={13} />
-          </button>
-        </div>
-      </div>
+      )}
 
       {/* Persistent Scrollable Conversation & Thinking Stream */}
       {conversationBody}
 
-      {/* Docked Bottom Composer Card with VoiceBeam */}
-      <div className="shrink-0 p-2.5">
+      {/* Bottom Composer Card with VoiceBeam */}
+      <div className={isCenteredBuild ? 'shrink-0 px-6 pt-2 pb-5' : 'shrink-0 p-2.5'}>
+        <div className={isCenteredBuild ? 'mx-auto w-full max-w-[clamp(560px,62cqi,740px)]' : 'contents'}>
         {pendingQuestion && (
           <div className="mb-2.5">
             <WorkbenchQuestionCard
@@ -1513,7 +1532,7 @@ export function WorkbenchAssistantPanel({
         )}
 
         <PromptComposer
-          compact
+          compact={!isCenteredBuild}
           value={input}
           onChange={(val, caretIndex) => {
             setInput(val);
@@ -1524,7 +1543,7 @@ export function WorkbenchAssistantPanel({
           textareaRef={textareaRef}
           placeholder={placeholder}
           ghostSuggestion={activeGhostSuggestion || undefined}
-          rows={1}
+          rows={isCenteredBuild ? 2 : 1}
           disabled={scaffolding}
           resolvedTheme={resolvedTheme}
           voiceDisabled={!appId || scaffolding}
@@ -1544,7 +1563,7 @@ export function WorkbenchAssistantPanel({
           modelValue={selectedModel || DEFAULT_AGENT_MODEL_PICKER_ID}
           onModelChange={(val) => setSelectedModel(val === DEFAULT_AGENT_MODEL_PICKER_ID ? '' : val)}
           modelDisabled={busy || scaffolding}
-          modelPickerSize="sm"
+          modelPickerSize={isCenteredBuild ? 'md' : 'sm'}
           modelAriaLabelPrefix={t('workbench.builder.defaultModel')}
           streaming={busy}
           submitDisabled={
@@ -1665,6 +1684,7 @@ export function WorkbenchAssistantPanel({
             </>
           }
         />
+        </div>
       </div>
     </aside>
   );

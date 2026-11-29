@@ -97,6 +97,9 @@ export function AppHeader({
     </div>
   );
   const isWorkbenchPublished = Boolean(activeWorkbenchApp?.cloud);
+  const isWorkbenchClarifying = Boolean(
+    activeWorkbenchApp && workbenchState.clarifyingAppIds.includes(activeWorkbenchApp.id),
+  );
   const workbenchActions = (
     <div className="flex shrink-0 items-center gap-1.5 [-webkit-app-region:no-drag]">
       {activeWorkbenchApp && (
@@ -243,7 +246,9 @@ export function AppHeader({
   );
   const actions =
     view === 'workbench'
-      ? workbenchActions
+      ? isWorkbenchClarifying
+        ? null
+        : workbenchActions
       : view === 'plugins' && !selectedPlugin
       ? refreshButton
       : view === 'activity'

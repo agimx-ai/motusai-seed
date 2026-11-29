@@ -358,5 +358,49 @@ describe('workbench header actions', () => {
     expect(screen.queryByRole('button', { name: '历史版本' })).toBeNull();
     expect(screen.getByRole('button', { name: '发布' })).toBeTruthy();
   });
+
+  it('keeps app title visible while hiding studio controls during initial clarifying mode', async () => {
+    window.motusWindow = { platform: 'darwin' } as any;
+    window.motusSeed = { snapshot: async () => ({ locale: 'zh-CN', languagePreference: 'zh-CN' }), subscribe: () => () => {} } as any;
+    workbenchSidebar.resetForTest({
+      loaded: true,
+      creatingNew: false,
+      editMode: true,
+      activeAppId: 'app-clarify',
+      clarifyingAppIds: ['app-clarify'],
+      apps: [
+        {
+          id: 'app-clarify',
+          name: '做个看板',
+          description: '',
+          icon: 'layout-grid',
+          pinned: false,
+          order: 0,
+          updatedAt: '2026-11-29T00:00:00Z',
+        },
+      ],
+    });
+
+    render(
+      <SeedI18nProvider>
+        <AppHeader
+          sidebarCollapsed={false}
+          view="workbench"
+          refreshing={false}
+          onBackToPlugins={vi.fn()}
+          onRefreshPlugins={vi.fn()}
+          onEditProfile={vi.fn()}
+          onAddCredits={vi.fn()}
+        />
+      </SeedI18nProvider>,
+    );
+
+    expect(await screen.findByText('做个看板')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: '退出编辑' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '发布' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '历史版本' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '更多操作' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '收起构建助手' })).toBeNull();
+  });
 });
 

@@ -94,6 +94,7 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
   const [initialBuild, setInitialBuild] = useState<{
     appId: string;
     prompt: string;
+    stageRevealed: boolean;
   } | null>(null);
 
   const [importDraft, setImportDraft] = useState<{
@@ -262,6 +263,17 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
     void loadBundleForApp(activeAppId);
   }, [activeAppId, creatingNew, loadBundleForApp]);
 
+  const revealBuildStage = useCallback((targetAppId: string) => {
+    if (!targetAppId) return;
+    setInitialBuild((prev) =>
+      prev && prev.appId === targetAppId && !prev.stageRevealed ? { ...prev, stageRevealed: true } : prev,
+    );
+    workbenchSidebar.setAppClarifying(targetAppId, false);
+    setEditMode(true);
+    workbenchSidebar.setEditMode(true);
+    setBuilderPanelOpen(true);
+  }, []);
+
   // Listen to atomic HMR publish & non-destructive staged live-preview HMR events from Main process
   useEffect(() => {
     if (!window.motusSeed) return;
@@ -269,7 +281,7 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
       if (event.type === 'workbench.bundle_published') {
         void refreshSnapshot();
         if (event.bundle.appId === activeAppId || event.bundle.appId === initialBuild?.appId) {
-          // Ignore the blank template scaffold publish triggered by app.create (even if its async event arrives after loadBundleForApp) so full-canvas shimmer stays active until Stage 1 real UI mounts
+          // Ignore the blank template scaffold publish triggered by app.create (even if its async event arrives after loadBundleForApp) so centered clarification / Stage 1 stays clean until real UI publishes
           const isInitialScaffoldPublish =
             scaffoldingAppIdRef.current === event.bundle.appId ||
             (scaffoldBundleHashRef.current?.appId === event.bundle.appId &&
@@ -277,6 +289,7 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
           if (!isInitialScaffoldPublish) {
             scaffoldBundleHashRef.current = null;
             setLivePreviewMountedAppId(null);
+            revealBuildStage(event.bundle.appId);
             setInitialBuild((prev) => (prev && prev.appId === event.bundle.appId ? null : prev));
           }
           void loadBundleForApp(event.bundle.appId, 'published');
@@ -286,11 +299,12 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
       }
       if (event.type === 'workbench.bundle_preview') {
         if (event.bundle.appId === activeAppId || event.bundle.appId === initialBuild?.appId) {
+          revealBuildStage(event.bundle.appId);
           void loadBundleForApp(event.bundle.appId, 'staging');
         }
       }
     });
-  }, [activeAppId, initialBuild?.appId, loadBundleForApp, refreshSnapshot]);
+  }, [activeAppId, initialBuild?.appId, loadBundleForApp, refreshSnapshot, revealBuildStage]);
 
   // Clear canvas selection / cursor state when switching apps
   useEffect(() => {
@@ -347,9 +361,8 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
 
   const handleSelectApp = useCallback(
     async (appId: string) => {
+      const isClarifyingDraft = workbenchSidebar.snapshot().clarifyingAppIds.includes(appId);
       setCreatingNew(false);
-      setInitialBuild(null);
-      setEditMode(false);
       setSelectMode(false);
       setCanvasSelections([]);
       setActiveSelectionId(null);
@@ -357,7 +370,16 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
       setHistoryOpen(false);
       setRenameDraft(null);
       workbenchSidebar.setCreatingNew(false);
-      workbenchSidebar.setEditMode(false);
+      if (isClarifyingDraft) {
+        setInitialBuild({ appId, prompt: '', stageRevealed: false });
+        setEditMode(true);
+        workbenchSidebar.setEditMode(true);
+        setBuilderPanelOpen(true);
+      } else {
+        setInitialBuild(null);
+        setEditMode(false);
+        workbenchSidebar.setEditMode(false);
+      }
       try {
         await window.motusSeed.workbenchCall({ type: 'app.select', appId });
         await refreshSnapshot();
@@ -456,6 +478,7 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
     if (!window.confirm(t('workbench.deleteConfirm', { name: activeApp.name }))) return;
     try {
       await window.motusSeed.workbenchCall({ type: 'app.delete', appId: activeApp.id });
+      workbenchSidebar.setAppClarifying(activeApp.id, false);
       await refreshSnapshot();
       toast.success(`已删除微应用「${activeApp.name}」`);
     } catch (error) {
@@ -533,8 +556,14 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
   useEffect(() => {
     if (loading) return;
     const isHeroView = !initialBuild && (creatingNew || !snapshot?.manifest.apps.length);
+    const isCenteredClarify = Boolean(
+      initialBuild &&
+        initialBuild.appId === (initialBuild.appId || activeAppId) &&
+        !initialBuild.stageRevealed,
+    );
     const isGeneratingCanvas = Boolean(
       initialBuild &&
+        initialBuild.stageRevealed &&
         initialBuild.appId === (activeAppId || initialBuild.appId) &&
         livePreviewMountedAppId !== initialBuild.appId,
     );
@@ -545,7 +574,7 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
         setVoiceTriggerSeq((prev) => prev + 1);
         return;
       }
-      if (isHeroView) return;
+      if (isHeroView || isCenteredClarify) return;
       if (matchesShortcut(eventLike, shortcutBindings.toggleEditMode)) {
         if (!initialBuild && activeApp) {
           prevent?.();
@@ -614,12 +643,15 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
     const appId = `app-${suffix}`;
     const name = deriveInitialAppName(input.prompt);
 
-    // Immediately morph Hero composer into docked right Studio Builder + scaled stage preview
+    // Start in Centered Clarification mode; reveal canvas stage only once real building starts
     scaffoldingAppIdRef.current = appId;
-    setInitialBuild({ appId, prompt: input.prompt });
+    setInitialBuild({ appId, prompt: input.prompt, stageRevealed: false });
+    workbenchSidebar.setAppClarifying(appId, true);
     setLivePreviewMountedAppId(null);
     setCreatingNew(false);
     workbenchSidebar.setCreatingNew(false);
+    setEditMode(true);
+    workbenchSidebar.setEditMode(true);
     setBuilderPanelOpen(true);
     setRuntimeError(null);
     activitySeqRef.current += 1;
@@ -660,6 +692,7 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
       scaffoldingAppIdRef.current = null;
       scaffoldBundleHashRef.current = null;
       setInitialBuild(null);
+      workbenchSidebar.setAppClarifying(appId, false);
       setAiActivity(null);
       setCreatingNew(true);
       workbenchSidebar.setCreatingNew(true);
@@ -815,7 +848,7 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
         const targetId = next?.manifest.activeAppId || initialBuild?.appId || activeAppId;
         setLivePreviewMountedAppId(null);
         if (targetId) await loadBundleForApp(targetId, 'published');
-        setInitialBuild((prev) => (prev && prev.appId === targetId ? null : prev));
+        setInitialBuild((prev) => (prev && prev.appId === targetId && prev.stageRevealed ? null : prev));
       });
     },
     [activeAppId, initialBuild?.appId, loadBundleForApp, refreshSnapshot],
@@ -913,6 +946,15 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
         return;
       }
 
+      if (
+        event.phase === 'edit' ||
+        event.phase === 'verify' ||
+        event.phase === 'publish' ||
+        Boolean(event.previewReady)
+      ) {
+        revealBuildStage(event.appId);
+      }
+
       const isCreating = Boolean(initialBuild && initialBuild.appId === event.appId);
       const target = activeRunTargetRef.current;
       const targetName = target?.label;
@@ -965,7 +1007,7 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
         activeRunTargetRef.current = null;
       }
     },
-    [activeAppId, initialBuild, loadBundleForApp, t],
+    [activeAppId, initialBuild, loadBundleForApp, revealBuildStage, t],
   );
 
   if (loading) {
@@ -999,8 +1041,10 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
   const effectiveAppId = initialBuild?.appId || activeAppId || '';
   const assistantProfile = editMode || Boolean(initialBuild) ? 'workbench-build' : 'workbench-copilot';
   const showHero = !initialBuild && (creatingNew || apps.length === 0);
+  const isCenteredClarify = Boolean(initialBuild && initialBuild.appId === effectiveAppId && !initialBuild.stageRevealed);
   const showGeneratingCanvas = Boolean(
     initialBuild &&
+      initialBuild.stageRevealed &&
       initialBuild.appId === effectiveAppId &&
       livePreviewMountedAppId !== initialBuild.appId,
   );
@@ -1117,7 +1161,8 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
     </div>
   );
 
-  const showBuildRightPanel = assistantProfile === 'workbench-build' && (builderPanelOpen || Boolean(pendingPrompt));
+  const showBuildRightPanel =
+    assistantProfile === 'workbench-build' && (isCenteredClarify || builderPanelOpen || Boolean(pendingPrompt));
   const splitContainerWidth = splitContainerRef.current?.clientWidth;
   const maxBuilderPanelWidth =
     splitContainerWidth && splitContainerWidth > 0
@@ -1131,7 +1176,7 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
     <LayoutGroup id="workbench-composer">
       <div
         data-workbench-layout={
-          showHero ? undefined : assistantProfile === 'workbench-build' ? 'framed' : 'edge-to-edge'
+          showHero || isCenteredClarify ? undefined : assistantProfile === 'workbench-build' ? 'framed' : 'edge-to-edge'
         }
         className="relative flex h-full min-h-0 flex-col"
       >
@@ -1147,91 +1192,117 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
             onSubmitPrompt={(input) => void handleStartFromHero(input)}
           />
         ) : assistantProfile === 'workbench-build' ? (
-          <div ref={splitContainerRef} className="flex min-h-0 flex-1">
-            <WorkbenchPreviewStage
-              device={previewDevice}
-              onDeviceChange={setPreviewDevice}
-              selectMode={selectMode}
-              selectionCount={canvasSelections.length}
-              onToggleSelectMode={!showGeneratingCanvas ? () => setSelectMode((prev) => !prev) : undefined}
-              onScaleChange={setStageScale}
-              banners={sharedBanners}
+          <div ref={splitContainerRef} className="flex min-h-0 flex-1 overflow-hidden">
+            <div
+              data-slot="workbench-stage-pane"
+              data-state={isCenteredClarify ? 'hidden' : 'open'}
+              aria-hidden={isCenteredClarify || undefined}
+              inert={isCenteredClarify ? true : undefined}
+              className={
+                isCenteredClarify
+                  ? 'pointer-events-none flex min-w-0 flex-1 overflow-hidden'
+                  : 'flex min-w-0 flex-1'
+              }
+              style={{
+                opacity: isCenteredClarify ? 0 : 1,
+                transform: isCenteredClarify ? 'translate3d(-16px, 0, 0)' : 'translate3d(0, 0, 0)',
+                transition:
+                  resizingBuilderPanel || reducedMotion
+                    ? 'none'
+                    : 'opacity 240ms ease-out 60ms, transform 320ms cubic-bezier(0.22, 1, 0.36, 1)',
+              }}
             >
-              {sandboxViewportContent}
-            </WorkbenchPreviewStage>
+              {!isCenteredClarify && (
+                <WorkbenchPreviewStage
+                  device={previewDevice}
+                  onDeviceChange={setPreviewDevice}
+                  selectMode={selectMode}
+                  selectionCount={canvasSelections.length}
+                  onToggleSelectMode={!showGeneratingCanvas ? () => setSelectMode((prev) => !prev) : undefined}
+                  onScaleChange={setStageScale}
+                  banners={sharedBanners}
+                >
+                  {sandboxViewportContent}
+                </WorkbenchPreviewStage>
+              )}
+            </div>
 
             <div
               data-slot="workbench-builder-drawer"
-              data-state={showBuildRightPanel ? 'open' : 'closed'}
-              aria-hidden={!showBuildRightPanel}
-              inert={!showBuildRightPanel ? true : undefined}
+              data-state={isCenteredClarify ? 'centered' : showBuildRightPanel ? 'open' : 'closed'}
+              aria-hidden={!isCenteredClarify && !showBuildRightPanel}
+              inert={!isCenteredClarify && !showBuildRightPanel ? true : undefined}
               className={
-                showBuildRightPanel
+                isCenteredClarify || showBuildRightPanel
                   ? 'flex h-full min-h-0 shrink-0 overflow-hidden'
                   : 'pointer-events-none flex h-full min-h-0 shrink-0 overflow-hidden'
               }
               style={{
-                width: showBuildRightPanel ? `${builderDrawerTotalWidth}px` : '0px',
+                width: isCenteredClarify
+                  ? '100%'
+                  : showBuildRightPanel
+                    ? `${builderDrawerTotalWidth}px`
+                    : '0px',
                 transition:
                   resizingBuilderPanel || reducedMotion
                     ? 'none'
-                    : 'width 240ms cubic-bezier(0.22, 1, 0.36, 1)',
+                    : 'width 300ms cubic-bezier(0.22, 1, 0.36, 1)',
               }}
             >
               <div
                 data-slot="workbench-builder-drawer-inner"
                 className="flex h-full min-h-0 shrink-0"
                 style={{
-                  width: `${builderDrawerTotalWidth}px`,
+                  width: showBuildRightPanel ? '100%' : `${builderDrawerTotalWidth}px`,
                   opacity: showBuildRightPanel ? 1 : 0,
                   transform: showBuildRightPanel ? 'translate3d(0, 0, 0)' : 'translate3d(20px, 0, 0)',
                   transition:
                     resizingBuilderPanel || reducedMotion
                       ? 'none'
-                      : 'transform 240ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms ease-out',
+                      : 'transform 260ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms ease-out',
                 }}
               >
-                <div
-                  role="separator"
-                  aria-orientation="vertical"
-                  aria-label="调整构建助手面板宽度"
-                  aria-valuemin={BUILDER_PANEL_MIN_WIDTH}
-                  aria-valuemax={maxBuilderPanelWidth}
-                  aria-valuenow={effectiveBuilderPanelWidth}
-                  tabIndex={0}
-                  onPointerDown={startBuilderPanelResize}
-                  onDoubleClick={() => setBuilderPanelWidth(BUILDER_PANEL_DEFAULT_WIDTH)}
-                  onKeyDown={(event) => {
-                    if (event.key === 'ArrowLeft') {
-                      event.preventDefault();
-                      setBuilderPanelWidth((prev) => clampBuilderPanelWidth(prev + 16, splitContainerRef.current?.clientWidth));
-                    } else if (event.key === 'ArrowRight') {
-                      event.preventDefault();
-                      setBuilderPanelWidth((prev) => clampBuilderPanelWidth(prev - 16, splitContainerRef.current?.clientWidth));
-                    } else if (event.key === 'Home') {
-                      event.preventDefault();
-                      setBuilderPanelWidth(BUILDER_PANEL_DEFAULT_WIDTH);
-                    }
-                  }}
-                  title="拖动调整面板宽度（双击恢复默认）"
-                  className="group flex w-2 shrink-0 cursor-col-resize select-none items-center justify-center focus:outline-none"
-                >
-                  <span
-                    className={`h-9 w-[3px] rounded-full transition-colors ${
-                      resizingBuilderPanel
-                        ? 'bg-[#007aff] dark:bg-[#0a84ff]'
-                        : 'bg-black/[0.10] group-hover:bg-black/30 group-focus-visible:bg-[#007aff] dark:bg-white/[0.12] dark:group-hover:bg-white/35'
-                    }`}
-                  />
-                </div>
-                <div
-                  className="flex h-full min-h-0 shrink-0 flex-col"
-                  style={{ width: `${effectiveBuilderPanelWidth}px` }}
-                >
+                {!isCenteredClarify && (
+                  <div
+                    role="separator"
+                    aria-orientation="vertical"
+                    aria-label="调整构建助手面板宽度"
+                    aria-valuemin={BUILDER_PANEL_MIN_WIDTH}
+                    aria-valuemax={maxBuilderPanelWidth}
+                    aria-valuenow={effectiveBuilderPanelWidth}
+                    tabIndex={0}
+                    onPointerDown={startBuilderPanelResize}
+                    onDoubleClick={() => setBuilderPanelWidth(BUILDER_PANEL_DEFAULT_WIDTH)}
+                    onKeyDown={(event) => {
+                      if (event.key === 'ArrowLeft') {
+                        event.preventDefault();
+                        setBuilderPanelWidth((prev) => clampBuilderPanelWidth(prev + 16, splitContainerRef.current?.clientWidth));
+                      } else if (event.key === 'ArrowRight') {
+                        event.preventDefault();
+                        setBuilderPanelWidth((prev) => clampBuilderPanelWidth(prev - 16, splitContainerRef.current?.clientWidth));
+                      } else if (event.key === 'Home') {
+                        event.preventDefault();
+                        setBuilderPanelWidth(BUILDER_PANEL_DEFAULT_WIDTH);
+                      }
+                    }}
+                    title="拖动调整面板宽度（双击恢复默认）"
+                    className="group flex w-2 shrink-0 cursor-col-resize select-none items-center justify-center focus:outline-none"
+                  >
+                    <span
+                      className={`h-9 w-[3px] rounded-full transition-colors ${
+                        resizingBuilderPanel
+                          ? 'bg-[#007aff] dark:bg-[#0a84ff]'
+                          : 'bg-black/[0.10] group-hover:bg-black/30 group-focus-visible:bg-[#007aff] dark:bg-white/[0.12] dark:group-hover:bg-white/35'
+                      }`}
+                    />
+                  </div>
+                )}
+                <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col">
                   <WorkbenchAssistantPanel
                     appId={effectiveAppId}
                     appName={activeApp?.name}
                     profile="workbench-build"
+                    presentation={isCenteredClarify ? 'centered' : 'docked'}
                     resolvedTheme={resolvedTheme}
                     open={showBuildRightPanel}
                     onOpenChange={setBuilderPanelOpen}

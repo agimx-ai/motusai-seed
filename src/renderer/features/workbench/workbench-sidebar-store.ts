@@ -33,6 +33,7 @@ export type WorkbenchSidebarState = {
   editMode: boolean;
   builderPanelOpen: boolean;
   runningAppIds: readonly string[];
+  clarifyingAppIds: readonly string[];
   loaded: boolean;
 };
 
@@ -43,6 +44,7 @@ const EMPTY_STATE: WorkbenchSidebarState = {
   editMode: false,
   builderPanelOpen: true,
   runningAppIds: [],
+  clarifyingAppIds: [],
   loaded: false,
 };
 
@@ -126,6 +128,18 @@ export const workbenchSidebar = {
       emit();
     } else if (!running && exists) {
       state = { ...state, runningAppIds: state.runningAppIds.filter((id) => id !== appId) };
+      emit();
+    }
+  },
+
+  setAppClarifying(appId: string, clarifying: boolean): void {
+    if (!appId) return;
+    const exists = state.clarifyingAppIds.includes(appId);
+    if (clarifying && !exists) {
+      state = { ...state, clarifyingAppIds: [...state.clarifyingAppIds, appId] };
+      emit();
+    } else if (!clarifying && exists) {
+      state = { ...state, clarifyingAppIds: state.clarifyingAppIds.filter((id) => id !== appId) };
       emit();
     }
   },

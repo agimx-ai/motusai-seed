@@ -728,4 +728,67 @@ describe('WorkbenchAssistantPanel dual-mode layout', () => {
     expect(textbox.value).toBe('列出偏差超过 30% 的 SKU 明细');
     expect(rendered.container.querySelector('[data-slot="copilot-composer-ghost"]')).toBeNull();
   });
+
+  it('supports centered presentation without docked header and preserves composer input when switching to docked', async () => {
+    Object.defineProperty(window, 'motusSeed', {
+      configurable: true,
+      value: {
+        workbenchBuildSession: vi.fn(async () => ({ sessionKey: 's1', messages: [], run: null })),
+        agentSettingsSnapshot: vi.fn(async () => ({
+          models: [],
+          custom_profiles: [],
+          default_model_profile_id: '',
+          memory: { mode: 'manual', revision: 0, entries: [] },
+          skills: [],
+        })),
+        subscribe: vi.fn(() => () => {}),
+        workbenchVoiceStart: vi.fn(async () => ({ sessionId: 'voice-sess-1' })),
+        workbenchVoiceStop: vi.fn(async () => ({ text: '', durationMs: 0 })),
+        workbenchVoiceCancel: vi.fn(async () => ({ ok: true as const })),
+      },
+    });
+
+    const i18n = i18next.createInstance();
+    void i18n.init({ lng: 'zh-CN', defaultNS: 'app', resources: seedI18nResources, initAsync: false });
+
+    const { rerender } = render(
+      <I18nextProvider i18n={i18n}>
+        <WorkbenchAssistantPanel
+          appId="app-clarify"
+          appName="做个看板"
+          profile="workbench-build"
+          presentation="centered"
+          resolvedTheme="light"
+          open
+          onOpenChange={vi.fn()}
+        />
+      </I18nextProvider>,
+    );
+
+    const aside = screen.getByRole('complementary', { name: 'AI 构建助手' });
+    expect(aside.getAttribute('data-presentation')).toBe('centered');
+    expect(screen.queryByRole('button', { name: '新建对话' })).toBeNull();
+
+    const textbox = screen.getByRole('textbox') as HTMLTextAreaElement;
+    fireEvent.change(textbox, { target: { value: '加上周同比柱状图' } });
+    expect(textbox.value).toBe('加上周同比柱状图');
+
+    rerender(
+      <I18nextProvider i18n={i18n}>
+        <WorkbenchAssistantPanel
+          appId="app-clarify"
+          appName="做个看板"
+          profile="workbench-build"
+          presentation="docked"
+          resolvedTheme="light"
+          open
+          onOpenChange={vi.fn()}
+        />
+      </I18nextProvider>,
+    );
+
+    expect(aside.getAttribute('data-presentation')).toBe('docked');
+    expect(screen.getByRole('button', { name: '新建对话' })).toBeTruthy();
+    expect((screen.getByRole('textbox') as HTMLTextAreaElement).value).toBe('加上周同比柱状图');
+  });
 });
