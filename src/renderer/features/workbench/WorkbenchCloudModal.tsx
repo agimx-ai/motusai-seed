@@ -1103,9 +1103,9 @@ export function WorkbenchCloudModal({
                   >
                     <SelectValue />
                   </SelectTrigger>
-                  <SelectContent align="end">
-                    <SelectItem value="shared">共享实时协作数据</SelectItem>
-                    <SelectItem value="isolated">克隆独立数据副本</SelectItem>
+                  <SelectContent align="end" className={SHARE_SELECT_CONTENT_CLASS}>
+                    <SelectItem value="shared">共享数据</SelectItem>
+                    <SelectItem value="isolated">独立副本</SelectItem>
                   </SelectContent>
                 </Select>
               </LiquidGlassSection>
