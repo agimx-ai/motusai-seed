@@ -9,6 +9,7 @@ import type { View } from '../lib/display';
 import type { PluginHeaderNavigation } from '../features/plugins/plugin-navigation';
 import { workbenchSidebar } from '../features/workbench/workbench-sidebar-store';
 import { HeaderActionButton, HeaderRefreshButton } from '../components/HeaderActionButton';
+import { SidebarToggleButton } from '../components/SidebarToggleButton';
 
 type AppHeaderProps = {
   sidebarCollapsed: boolean;
@@ -98,6 +99,31 @@ export function AppHeader({
   const isWorkbenchPublished = Boolean(activeWorkbenchApp?.cloud);
   const workbenchActions = (
     <div className="flex shrink-0 items-center gap-1.5 [-webkit-app-region:no-drag]">
+      {activeWorkbenchApp && (
+        workbenchState.editMode ? (
+          <Button
+            type="button"
+            variant="ghost"
+            size="xs"
+            className="h-7 gap-1 rounded-[8px] border border-black/[0.10] bg-white px-2.5 text-xs font-medium text-foreground shadow-[0_1px_2px_rgba(10,10,12,0.05)] hover:bg-white/90 dark:border-white/[0.14] dark:bg-white/[0.10] dark:hover:bg-white/[0.16]"
+            onClick={() => workbenchSidebar.dispatchAction({ type: 'exit-edit' })}
+          >
+            <Check size={13} strokeWidth={2} aria-hidden="true" />
+            <span>退出编辑</span>
+          </Button>
+        ) : (
+          <Button
+            type="button"
+            variant="ghost"
+            size="xs"
+            className="h-7 gap-1 px-2 text-xs text-muted-foreground hover:text-foreground"
+            onClick={() => workbenchSidebar.dispatchAction({ type: 'enter-edit' })}
+          >
+            <Pencil size={13} strokeWidth={1.8} aria-hidden="true" />
+            <span>编辑</span>
+          </Button>
+        )
+      )}
       <Tooltip
         content={
           isWorkbenchPublished
@@ -139,33 +165,12 @@ export function AppHeader({
           <span>{isWorkbenchPublished ? '已发布' : '发布'}</span>
         </Button>
       </Tooltip>
-      {activeWorkbenchApp && (
-        workbenchState.editMode ? (
-          <Button
-            type="button"
-            variant="ghost"
-            size="xs"
-            className="h-7 gap-1 rounded-[8px] border border-black/[0.10] bg-white px-2.5 text-xs font-medium text-foreground shadow-[0_1px_2px_rgba(10,10,12,0.05)] hover:bg-white/90 dark:border-white/[0.14] dark:bg-white/[0.10] dark:hover:bg-white/[0.16]"
-            onClick={() => workbenchSidebar.dispatchAction({ type: 'exit-edit' })}
-          >
-            <Check size={13} strokeWidth={2} aria-hidden="true" />
-            <span>退出编辑</span>
-          </Button>
-        ) : (
-          <Button
-            type="button"
-            variant="ghost"
-            size="xs"
-            className="h-7 gap-1 px-2 text-xs text-muted-foreground hover:text-foreground"
-            onClick={() => workbenchSidebar.dispatchAction({ type: 'enter-edit' })}
-          >
-            <Pencil size={13} strokeWidth={1.8} aria-hidden="true" />
-            <span>编辑</span>
-          </Button>
-        )
-      )}
       {activeWorkbenchApp && workbenchState.editMode && (
         <>
+          <span
+            aria-hidden="true"
+            className="mx-0.5 h-3.5 w-px bg-black/[0.08] dark:bg-white/[0.12]"
+          />
           <Tooltip content={t('workbench.history')}>
             <HeaderActionButton
               compact
@@ -224,6 +229,12 @@ export function AppHeader({
                 onSelect: () => workbenchSidebar.dispatchAction({ type: 'delete' }),
               },
             ]}
+          />
+          <SidebarToggleButton
+            side="right"
+            collapsed={!workbenchState.builderPanelOpen}
+            label={workbenchState.builderPanelOpen ? t('workbench.hideAiBuilder') : t('workbench.showAiBuilder')}
+            onToggle={() => workbenchSidebar.dispatchAction({ type: 'toggle-builder' })}
           />
         </>
       )}

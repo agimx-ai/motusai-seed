@@ -5,12 +5,20 @@ import { Tooltip } from '@motus-ai/seed-sdk/react';
 type SidebarToggleButtonProps = {
   collapsed: boolean;
   onToggle: () => void;
+  side?: 'left' | 'right';
+  label?: string;
   className?: string;
 };
 
-export function SidebarToggleButton({ collapsed, onToggle, className }: SidebarToggleButtonProps) {
+export function SidebarToggleButton({
+  collapsed,
+  onToggle,
+  side = 'left',
+  label: explicitLabel,
+  className,
+}: SidebarToggleButtonProps) {
   const { t } = useTranslation();
-  const label = t(collapsed ? 'nav.expandSidebar' : 'nav.collapseSidebar');
+  const label = explicitLabel ?? t(collapsed ? 'nav.expandSidebar' : 'nav.collapseSidebar');
 
   return (
     <Tooltip content={label}>
@@ -24,7 +32,7 @@ export function SidebarToggleButton({ collapsed, onToggle, className }: SidebarT
         aria-label={label}
       >
         <svg
-          className="h-[18px] w-[18px]"
+          className={cx('h-[18px] w-[18px]', side === 'right' && '-scale-x-100')}
           viewBox="0 0 20 20"
           fill="currentColor"
           fillRule="evenodd"

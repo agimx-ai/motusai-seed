@@ -19,6 +19,7 @@ export type WorkbenchSidebarAction =
   | { type: 'select'; appId: string }
   | { type: 'enter-edit' }
   | { type: 'exit-edit' }
+  | { type: 'toggle-builder' }
   | { type: 'cloud'; anchor?: WorkbenchPopoverAnchor }
   | { type: 'history'; anchor?: WorkbenchPopoverAnchor }
   | { type: 'rename' }
@@ -30,6 +31,7 @@ export type WorkbenchSidebarState = {
   activeAppId: string;
   creatingNew: boolean;
   editMode: boolean;
+  builderPanelOpen: boolean;
   runningAppIds: readonly string[];
   loaded: boolean;
 };
@@ -39,6 +41,7 @@ const EMPTY_STATE: WorkbenchSidebarState = {
   activeAppId: '',
   creatingNew: false,
   editMode: false,
+  builderPanelOpen: true,
   runningAppIds: [],
   loaded: false,
 };
@@ -109,6 +112,12 @@ export const workbenchSidebar = {
     emit();
   },
 
+  setBuilderPanelOpen(builderPanelOpen: boolean): void {
+    if (state.builderPanelOpen === builderPanelOpen) return;
+    state = { ...state, builderPanelOpen };
+    emit();
+  },
+
   setAppRunning(appId: string, running: boolean): void {
     if (!appId) return;
     const exists = state.runningAppIds.includes(appId);
@@ -149,10 +158,13 @@ export const workbenchSidebar = {
       state = { ...state, creatingNew: false, activeAppId: action.appId, editMode: false };
       emit();
     } else if (action.type === 'enter-edit') {
-      state = { ...state, editMode: true };
+      state = { ...state, editMode: true, builderPanelOpen: true };
       emit();
     } else if (action.type === 'exit-edit') {
       state = { ...state, editMode: false };
+      emit();
+    } else if (action.type === 'toggle-builder') {
+      state = { ...state, builderPanelOpen: !state.builderPanelOpen };
       emit();
     }
     if (actionListeners.size === 0) {

@@ -632,6 +632,7 @@
     "history": "历史版本",
     "aiBuilder": "AI 构建助手",
     "hideAiBuilder": "收起构建助手",
+    "showAiBuilder": "展开构建助手",
     "emptyTitle": "还没有个人工作台微应用",
     "emptyDescription": "选择一个经过校验的模板快速起步，或导入外部生成的 .seedapp 应用包，也可以直接让内置 AI 为你构建。",
     "templates": {

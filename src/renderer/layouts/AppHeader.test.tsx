@@ -131,16 +131,28 @@ describe('workbench header actions', () => {
       </SeedI18nProvider>,
     );
 
-    const publishBtn = await screen.findByRole('button', { name: '发布' });
-    const editBtn = screen.getByRole('button', { name: '编辑' });
-    expect(publishBtn.compareDocumentPosition(editBtn) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const editBtn = await screen.findByRole('button', { name: '编辑' });
+    const publishBtn = screen.getByRole('button', { name: '发布' });
+    expect(editBtn.compareDocumentPosition(publishBtn) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 
     fireEvent.click(editBtn);
     const exitEditBtn = await screen.findByRole('button', { name: '退出编辑' });
-    expect(publishBtn.compareDocumentPosition(exitEditBtn) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const historyBtn = screen.getByRole('button', { name: '历史版本' });
+    const moreBtn = screen.getByRole('button', { name: '更多操作' });
+    const toggleBuilderBtn = screen.getByRole('button', { name: '收起构建助手' });
+    expect(exitEditBtn.compareDocumentPosition(publishBtn) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(publishBtn.compareDocumentPosition(historyBtn) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(historyBtn.compareDocumentPosition(moreBtn) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(moreBtn.compareDocumentPosition(toggleBuilderBtn) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    fireEvent.click(toggleBuilderBtn);
+    const showBuilderBtn = await screen.findByRole('button', { name: '展开构建助手' });
+    expect(showBuilderBtn).toBeTruthy();
+    fireEvent.click(showBuilderBtn);
+    expect(await screen.findByRole('button', { name: '收起构建助手' })).toBeTruthy();
   });
 
-  it('renders published status before exit-edit and dispatches cloud action with anchor', async () => {
+  it('renders exit-edit before published status and dispatches cloud and toggle-builder actions', async () => {
     window.motusWindow = { platform: 'darwin' } as any;
     window.motusSeed = { snapshot: async () => ({ locale: 'zh-CN', languagePreference: 'zh-CN' }), subscribe: () => () => {} } as any;
     workbenchSidebar.resetForTest({
@@ -186,9 +198,9 @@ describe('workbench header actions', () => {
       </SeedI18nProvider>,
     );
 
-    const publishedBtn = await screen.findByRole('button', { name: '已发布' });
-    const exitEditBtn = screen.getByRole('button', { name: '退出编辑' });
-    expect(publishedBtn.compareDocumentPosition(exitEditBtn) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const exitEditBtn = await screen.findByRole('button', { name: '退出编辑' });
+    const publishedBtn = screen.getByRole('button', { name: '已发布' });
+    expect(exitEditBtn.compareDocumentPosition(publishedBtn) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 
     fireEvent.click(publishedBtn);
     expect(onAction).toHaveBeenCalledWith(
@@ -200,6 +212,9 @@ describe('workbench header actions', () => {
         }),
       }),
     );
+
+    fireEvent.click(screen.getByRole('button', { name: '收起构建助手' }));
+    expect(onAction).toHaveBeenLastCalledWith({ type: 'toggle-builder' });
     dispose();
   });
 

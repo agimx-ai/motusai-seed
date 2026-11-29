@@ -129,7 +129,7 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
 
   // Floating Copilot overlay (Use Mode), Docked Builder panel & Device Stage (Edit Mode)
   const [copilotOpen, setCopilotOpen] = useState(false);
-  const [builderPanelOpen, setBuilderPanelOpen] = useState(true);
+  const [builderPanelOpen, setBuilderPanelOpen] = useState(() => workbenchSidebar.snapshot().builderPanelOpen);
   const [builderPanelWidth, setBuilderPanelWidth] = useState(() => {
     try {
       const saved = Number(window.localStorage.getItem(BUILDER_PANEL_STORAGE_KEY) ?? BUILDER_PANEL_DEFAULT_WIDTH);
@@ -497,6 +497,8 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
         enterEditMode();
       } else if (action.type === 'exit-edit') {
         exitEditMode();
+      } else if (action.type === 'toggle-builder') {
+        setBuilderPanelOpen(workbenchSidebar.snapshot().builderPanelOpen);
       } else if (action.type === 'cloud') {
         if (action.anchor) setCloudAnchor(action.anchor);
         setHistoryOpen(false);
@@ -518,6 +520,14 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
       }
     });
   }, [activeApp, activeAppId, enterEditMode, exitEditMode, handleDeleteApp, handlePickAndInspectSeedApp, handleSelectApp, handleTogglePinApp, openHistoryPopover]);
+
+  const isBuildProfile = editMode || Boolean(initialBuild);
+  const syncedBuilderPanelOpen = isBuildProfile && (builderPanelOpen || Boolean(pendingPrompt));
+  useEffect(() => {
+    if (isBuildProfile) {
+      workbenchSidebar.setBuilderPanelOpen(syncedBuilderPanelOpen);
+    }
+  }, [isBuildProfile, syncedBuilderPanelOpen]);
 
   // Global in-app shortcuts (including events forwarded from sandboxed workbench iframe)
   useEffect(() => {
@@ -1145,8 +1155,6 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
               selectionCount={canvasSelections.length}
               onToggleSelectMode={!showGeneratingCanvas ? () => setSelectMode((prev) => !prev) : undefined}
               onScaleChange={setStageScale}
-              builderOpen={showBuildRightPanel}
-              onOpenBuilder={() => setBuilderPanelOpen(true)}
               banners={sharedBanners}
             >
               {sandboxViewportContent}

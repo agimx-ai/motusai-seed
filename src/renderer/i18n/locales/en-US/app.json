@@ -632,6 +632,7 @@
     "history": "History",
     "aiBuilder": "AI Builder",
     "hideAiBuilder": "Hide builder",
+    "showAiBuilder": "Show builder",
     "emptyTitle": "No workbench micro-apps yet",
     "emptyDescription": "Start from a verified template, import a .seedapp package, or ask the built-in AI to build one for you.",
     "templates": {

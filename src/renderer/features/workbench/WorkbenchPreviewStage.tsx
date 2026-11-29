@@ -8,7 +8,6 @@ import {
 import {
   Crosshair,
   Monitor,
-  PanelRightOpen,
   RotateCw,
   Smartphone,
   Tablet,
@@ -131,8 +130,6 @@ type WorkbenchPreviewStageProps = {
   selectionCount?: number;
   onToggleSelectMode?: () => void;
   onScaleChange?: (scale: number) => void;
-  builderOpen: boolean;
-  onOpenBuilder: () => void;
   banners?: ReactNode;
   children: ReactNode;
 };
@@ -154,8 +151,6 @@ export function WorkbenchPreviewStage({
   selectionCount = 0,
   onToggleSelectMode,
   onScaleChange,
-  builderOpen,
-  onOpenBuilder,
   banners,
   children,
 }: WorkbenchPreviewStageProps) {
@@ -318,17 +313,6 @@ export function WorkbenchPreviewStage({
                   {selectionCount}
                 </span>
               )}
-            </button>
-          )}
-
-          {!builderOpen && (
-            <button
-              type="button"
-              onClick={onOpenBuilder}
-              className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-lg border border-border/80 bg-background px-2.5 text-[11.5px] font-medium text-foreground transition-colors hover:bg-muted"
-            >
-              <PanelRightOpen size={13} />
-              <span>构建助手</span>
             </button>
           )}
         </div>

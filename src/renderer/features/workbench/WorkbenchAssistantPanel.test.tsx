@@ -95,18 +95,15 @@ describe('WorkbenchAssistantPanel dual-mode layout', () => {
     expect(onOpenChange).toHaveBeenCalledWith(false);
   });
 
-  it('renders docked Studio builder panel without duplicate element picker button in workbench-build mode', () => {
-    const onOpenChange = vi.fn();
-    renderPanel({ profile: 'workbench-build', open: true, onOpenChange });
+  it('renders docked Studio builder panel without duplicate element picker or header collapse button in workbench-build mode', () => {
+    renderPanel({ profile: 'workbench-build', open: true });
 
     expect(screen.getByRole('complementary', { name: 'AI 构建助手' })).toBeTruthy();
     expect(screen.getByText('构建助手')).toBeTruthy();
     expect(screen.getByRole('textbox')).toBeTruthy();
     expect(screen.queryByRole('button', { name: '点选或框选画布区域' })).toBeNull();
     expect(screen.queryByRole('button', { name: '打开工作台业务助手' })).toBeNull();
-
-    fireEvent.click(screen.getByRole('button', { name: '收起构建助手' }));
-    expect(onOpenChange).toHaveBeenCalledWith(false);
+    expect(screen.queryByRole('button', { name: '收起构建助手' })).toBeNull();
   });
 
   it('supports Listening mode and populates transcript in Edit mode docked card', async () => {

@@ -13,7 +13,6 @@ import {
   MessageSquareText,
   Mic,
   Minus,
-  PanelRightClose,
   Pencil,
   Plus,
   RotateCcw,
@@ -1483,15 +1482,6 @@ export function WorkbenchAssistantPanel({
             className="grid h-7 w-7 place-items-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-40"
           >
             <RotateCcw size={13} />
-          </button>
-          <button
-            type="button"
-            onClick={() => onOpenChange(false)}
-            title={t('workbench.hideAiBuilder')}
-            aria-label={t('workbench.hideAiBuilder')}
-            className="grid h-7 w-7 cursor-pointer place-items-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-          >
-            <PanelRightClose size={15} />
           </button>
         </div>
       </div>
