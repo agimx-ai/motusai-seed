@@ -217,7 +217,7 @@ export function ChainOfThought({
       <button
         type="button"
         onClick={() => setOpen((prev) => !prev)}
-        className="group inline-flex max-w-full items-center gap-1.5 rounded-md px-0.5 py-0.5 text-left text-[12px] text-muted-foreground transition-colors hover:text-foreground"
+        className="group inline-flex max-w-full select-none items-center gap-1.5 rounded-md px-0.5 py-0.5 text-left text-[12px] text-muted-foreground transition-colors hover:text-foreground"
       >
         {isStreaming && <Loader2 size={12} className="shrink-0 animate-spin text-primary" />}
         <span className="truncate">{headerLabel}</span>

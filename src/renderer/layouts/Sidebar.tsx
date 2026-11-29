@@ -195,7 +195,7 @@ export function Sidebar({
           </div>
         </div>
         {isSettingsView(view) ? (
-          <SettingsNavigation view={view} onNavigate={navigate} />
+          <SettingsNavigation view={view} user={{ name: displayName, avatar }} onNavigate={navigate} />
         ) : (
           <>
             <SidebarNavigation

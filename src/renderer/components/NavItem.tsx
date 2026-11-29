@@ -25,6 +25,6 @@ export function NavItem({ active, icon, label, onClick, size = 'default', tone =
     )}
     onClick={onClick}
   >
-    {icon}<span>{label}</span>
+    {icon}<span className="min-w-0 flex-1 truncate">{label}</span>
   </button>
 }

@@ -1562,9 +1562,11 @@ export function WorkbenchAssistantPanel({
                 transition={{ duration: reducedMotion ? 0 : 0.14, ease: 'easeOut' }}
               >
                 {busy && liveStepLabel && (
-                  <div className="mb-2 flex items-center gap-2 rounded-lg border border-[#007aff]/20 bg-[#007aff]/[0.06] px-2.5 py-1.5 text-[11.5px] font-medium text-foreground dark:border-[#0a84ff]/25 dark:bg-[#0a84ff]/10">
-                    <span className="h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-[#007aff] dark:bg-[#0a84ff]" />
-                    <span className="truncate">{liveStepLabel}</span>
+                  <div className="mb-2 flex justify-center">
+                    <div className="inline-flex max-w-full items-center gap-2 rounded-full border border-[#007aff]/20 bg-[#007aff]/[0.06] px-3 py-1 text-[11.5px] font-medium text-foreground dark:border-[#0a84ff]/25 dark:bg-[#0a84ff]/10">
+                      <span className="h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-[#007aff] dark:bg-[#0a84ff]" />
+                      <span className="truncate">{liveStepLabel}</span>
+                    </div>
                   </div>
                 )}
 

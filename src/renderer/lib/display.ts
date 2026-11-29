@@ -1,10 +1,11 @@
-export type View = 'workbench' | 'plugins' | 'experience-tips' | 'settings' | 'usage' | 'activity' | 'plugin-settings' | 'agent-settings' | 'plugin-view';
+export type View = 'workbench' | 'plugins' | 'experience-tips' | 'settings' | 'shortcuts' | 'usage' | 'activity' | 'plugin-settings' | 'agent-settings' | 'plugin-view';
 
-export type SettingsView = Extract<View, 'settings' | 'usage' | 'activity' | 'plugin-settings' | 'agent-settings'>;
+export type SettingsView = Extract<View, 'settings' | 'shortcuts' | 'usage' | 'activity' | 'plugin-settings' | 'agent-settings'>;
 
 export function isSettingsView(view: View): view is SettingsView {
   return (
     view === 'settings' ||
+    view === 'shortcuts' ||
     view === 'usage' ||
     view === 'activity' ||
     view === 'plugin-settings' ||

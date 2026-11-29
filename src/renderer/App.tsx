@@ -26,6 +26,7 @@ import { LoginPage } from './pages/LoginPage';
 import { WorkbenchPage } from './pages/WorkbenchPage';
 import { PluginsPage } from './pages/PluginsPage';
 import { SettingsPage } from './pages/SettingsPage';
+import { ShortcutsPage } from './pages/ShortcutsPage';
 import { AgentSettingsPage } from './pages/AgentSettingsPage';
 import { PluginSettingsPage } from './pages/PluginSettingsPage';
 import { UsagePage } from './pages/UsagePage';
@@ -564,6 +565,7 @@ export default function App() {
                 onInstallUpdate={() => void run('update-install', (api) => api.installUpdate())}
               />
             )}
+            {view === 'shortcuts' && <ShortcutsPage platform={snapshot.platform} />}
             {view === 'usage' && <UsagePage plugins={plugins} user={snapshot.user} />}
             </main>
           </div>
