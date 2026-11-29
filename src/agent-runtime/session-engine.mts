@@ -13,7 +13,12 @@ import {
   type ToolDefinition,
 } from '@earendil-works/pi-coding-agent';
 import type {
+  BuiltinAgentPendingQuestion,
   BuiltinAgentProfileId,
+  BuiltinAgentQuestionAnswer,
+  BuiltinAgentQuestionItem,
+  BuiltinAgentQuestionMode,
+  BuiltinAgentQuestionResponseItem,
   BuiltinAgentRunEvent,
   BuiltinAgentRunState,
   BuiltinAgentSessionMessage,
@@ -30,6 +35,7 @@ import {
   type DynamicAgentToolInvoker,
 } from './seed-tools.mjs';
 import {
+  buildInteractiveQuestionTool,
   buildWorkbenchBuildTools,
   buildWorkbenchCopilotTools,
   formatWorkbenchCopilotContext,
@@ -61,6 +67,11 @@ type RunRuntimeSlot = {
   events: BuiltinAgentRunEvent[];
   waiters: Set<() => void>;
   abortController: AbortController;
+  pendingQuestion?: {
+    question: BuiltinAgentPendingQuestion;
+    resolve(answer: BuiltinAgentQuestionAnswer): void;
+    reject(error: Error): void;
+  };
 };
 
 function sanitizeSegment(value: string): string {
@@ -244,11 +255,12 @@ export class BuiltinAgentSessionEngine {
           run.status === 'running'
             ? {
                 ...run,
+                pending_question: undefined,
                 status: 'failed',
                 completed_at: new Date().toISOString(),
                 error: 'Seed built-in agent restarted before the run completed.',
               }
-            : run;
+            : { ...run, pending_question: undefined };
         this.runs.set(run.run_id, {
           state: normalized,
           events: [],
@@ -528,6 +540,7 @@ export class BuiltinAgentSessionEngine {
     attachments?: WorkbenchBuildAttachment[] | unknown[];
     event_id?: string;
     tool_policy?: BuiltinAgentToolPolicy;
+    question_mode?: BuiltinAgentQuestionMode;
     append_system_prompt?: string;
     cwd?: string;
   }): Promise<{ run_id: string; session_id: string; status: BuiltinAgentRunState['status'] }> {
@@ -712,6 +725,15 @@ export class BuiltinAgentSessionEngine {
       waiters: new Set(),
       abortController: new AbortController(),
     };
+    if (
+      policy.allowInteractiveQuestions &&
+      input.question_mode !== 'conversation' &&
+      (input.profile === 'workbench-build' || input.profile === 'workbench-copilot')
+    ) {
+      customTools.push(
+        buildInteractiveQuestionTool((request, signal) => this.requestRunQuestion(slot, request, signal)),
+      );
+    }
     this.runs.set(runId, slot);
     if (input.event_id) {
       this.eventIds.set(`${input.owner_id}\0${input.context_id}\0${input.event_id}`, runId);
@@ -935,6 +957,12 @@ export class BuiltinAgentSessionEngine {
       }
     } finally {
       unsubscribe?.();
+      if (slot.pendingQuestion) {
+        const pending = slot.pendingQuestion;
+        slot.pendingQuestion = undefined;
+        slot.state = { ...slot.state, pending_question: undefined };
+        pending.reject(new Error('Agent run ended before question was answered.'));
+      }
       this.onRunChanged(slot.state.owner_id, { ...slot.state });
       for (const wake of slot.waiters) wake();
       slot.waiters.clear();
@@ -1027,12 +1055,110 @@ export class BuiltinAgentSessionEngine {
     return { run: { ...slot.state }, events, next_cursor: nextCursor };
   }
 
+  private requestRunQuestion(
+    slot: RunRuntimeSlot,
+    request: { title?: string; questions: BuiltinAgentQuestionItem[]; toolCallId?: string },
+    signal?: AbortSignal,
+  ): Promise<BuiltinAgentQuestionAnswer> {
+    if (slot.abortController.signal.aborted || signal?.aborted) {
+      return Promise.reject(new Error('Agent run cancelled.'));
+    }
+    if (slot.pendingQuestion) {
+      return Promise.reject(new Error('Another interactive question is already pending for this run.'));
+    }
+
+    const question: BuiltinAgentPendingQuestion = {
+      question_id: randomUUID(),
+      run_id: slot.state.run_id,
+      ...(request.toolCallId ? { tool_call_id: request.toolCallId } : {}),
+      ...(request.title ? { title: request.title } : {}),
+      questions: request.questions,
+      created_at: new Date().toISOString(),
+    };
+
+    return new Promise<BuiltinAgentQuestionAnswer>((resolve, reject) => {
+      const cleanup = () => {
+        slot.abortController.signal.removeEventListener('abort', onAbort);
+        signal?.removeEventListener('abort', onAbort);
+      };
+      const onAbort = () => {
+        cleanup();
+        if (slot.pendingQuestion?.question.question_id === question.question_id) {
+          slot.pendingQuestion = undefined;
+          slot.state = { ...slot.state, pending_question: undefined };
+          this.onRunChanged(slot.state.owner_id, { ...slot.state });
+          for (const wake of slot.waiters) wake();
+        }
+        reject(new Error('Agent run cancelled.'));
+      };
+
+      slot.pendingQuestion = {
+        question,
+        resolve: (answer) => {
+          cleanup();
+          resolve(answer);
+        },
+        reject: (err) => {
+          cleanup();
+          reject(err);
+        },
+      };
+      slot.abortController.signal.addEventListener('abort', onAbort, { once: true });
+      signal?.addEventListener('abort', onAbort, { once: true });
+
+      slot.state = { ...slot.state, pending_question: question };
+      this.pushRunEvent(slot, 'question.asked', { question });
+      this.onRunChanged(slot.state.owner_id, { ...slot.state });
+      for (const wake of slot.waiters) wake();
+    });
+  }
+
+  answerRunQuestion(input: {
+    owner_id: string;
+    run_id: string;
+    question_id: string;
+    answers: BuiltinAgentQuestionResponseItem[];
+    skipped?: boolean;
+  }): { ok: true } {
+    const slot = this.runs.get(input.run_id);
+    if (!slot || slot.state.owner_id !== input.owner_id) {
+      throw Object.assign(new Error(`Agent run not found: ${input.run_id}`), { code: 'agent_run_not_found' });
+    }
+    if (slot.state.status !== 'running' || slot.pendingQuestion?.question.question_id !== input.question_id) {
+      throw Object.assign(new Error(`Pending question not found: ${input.question_id}`), {
+        code: 'agent_question_not_found',
+      });
+    }
+    const pending = slot.pendingQuestion;
+    slot.pendingQuestion = undefined;
+    slot.state = { ...slot.state, pending_question: undefined };
+    this.pushRunEvent(slot, 'question.answered', {
+      question_id: input.question_id,
+      answers: input.answers,
+      skipped: Boolean(input.skipped),
+    });
+    this.onRunChanged(slot.state.owner_id, { ...slot.state });
+    for (const wake of slot.waiters) wake();
+    pending.resolve({
+      question_id: input.question_id,
+      answers: input.answers,
+      ...(input.skipped ? { skipped: true } : {}),
+    });
+    return { ok: true };
+  }
+
   cancelRun(ownerId: string, runId: string): BuiltinAgentRunState {
     const slot = this.runs.get(runId);
     if (!slot || slot.state.owner_id !== ownerId) {
       throw Object.assign(new Error(`Agent run not found: ${runId}`), { code: 'agent_run_not_found' });
     }
     if (slot.state.status === 'running') {
+      if (slot.pendingQuestion) {
+        const pending = slot.pendingQuestion;
+        slot.pendingQuestion = undefined;
+        slot.state = { ...slot.state, pending_question: undefined };
+        pending.reject(new Error('Agent run cancelled.'));
+      }
       slot.abortController.abort(new Error('Agent run cancelled.'));
     }
     return { ...slot.state };
@@ -1076,6 +1202,12 @@ export class BuiltinAgentSessionEngine {
 
   async shutdown(): Promise<void> {
     for (const slot of this.runs.values()) {
+      if (slot.pendingQuestion) {
+        const pending = slot.pendingQuestion;
+        slot.pendingQuestion = undefined;
+        slot.state = { ...slot.state, pending_question: undefined };
+        pending.reject(new Error('Agent runtime stopping.'));
+      }
       if (slot.state.status === 'running') slot.abortController.abort(new Error('Agent runtime stopping.'));
     }
     await this.persistQueue.catch(() => undefined);

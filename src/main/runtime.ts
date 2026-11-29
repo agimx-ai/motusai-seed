@@ -4581,6 +4581,22 @@ export class SeedRuntime {
     })) as import('../shared/agent-runtime').BuiltinAgentRunState;
   }
 
+  async workbenchBuildAnswerQuestion(input: {
+    runId: string;
+    questionId: string;
+    answers: import('../shared/agent-runtime').BuiltinAgentQuestionResponseItem[];
+    skipped?: boolean;
+  }) {
+    return (await this.agentRuntime.call({
+      type: 'runs.answer_question',
+      owner_id: 'builtin.workbench',
+      run_id: input.runId,
+      question_id: input.questionId,
+      answers: input.answers,
+      ...(input.skipped ? { skipped: true } : {}),
+    })) as { ok: true };
+  }
+
   async workbenchRunAI(input: {
     prompt: string;
     systemPrompt?: string;

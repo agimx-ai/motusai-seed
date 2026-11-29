@@ -590,29 +590,15 @@ export default function App() {
   return { 'schema.ts': schemaTs, 'App.tsx': appTsx };
 }
 
-function blankTemplate(meta: WorkbenchAppMeta): Record<string, string> {
+function blankTemplate(_meta: WorkbenchAppMeta): Record<string, string> {
   const schemaTs = `export const schema = {
   tables: [],
 } as const;
 `;
-  const appTsx = `import { Card, CardContent, PageHeader, WorkbenchPage } from '@workbench/ui';
+  const appTsx = `import { WorkbenchPage } from '@workbench/ui';
 
 export default function App() {
-  return (
-    <WorkbenchPage>
-      <PageHeader
-        title={${JSON.stringify(meta.name)}}
-        description={${JSON.stringify(meta.description || '空白个人微应用骨架')}}
-      />
-      <Card>
-        <CardContent>
-          <p className="m-0 text-xs text-muted-foreground">
-            在右侧对话中描述你的业务场景与数据需求，内置 Agent 将在此微应用上增量构建界面与交互。
-          </p>
-        </CardContent>
-      </Card>
-    </WorkbenchPage>
-  );
+  return <WorkbenchPage><div className="min-h-full" /></WorkbenchPage>;
 }
 `;
   return { 'schema.ts': schemaTs, 'App.tsx': appTsx };

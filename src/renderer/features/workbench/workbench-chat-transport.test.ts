@@ -253,6 +253,14 @@ describe('ElectronWorkbenchChatTransport', () => {
       selectionLabel: '立即登录',
       selectionMode: 'element',
       selectionTagName: 'button',
+      selectionItems: [
+        {
+          index: 1,
+          label: '立即登录',
+          mode: 'element',
+          tagName: 'button',
+        },
+      ],
     });
 
     expect(parsePromptCanvasSelection('普通指令')).toEqual({ text: '普通指令' });
@@ -672,5 +680,115 @@ describe('ElectronWorkbenchChatTransport', () => {
     });
     expect(onAgentActivity).not.toHaveBeenCalled();
     expect(onRunFinished).toHaveBeenCalledWith('app-32n3d5a', 'workbench-copilot');
+  });
+
+  it('forwards question.asked and question.answered events to onPendingQuestionChange', async () => {
+    const sampleQuestion = {
+      question_id: 'q-run-1',
+      run_id: 'run-q-1',
+      tool_call_id: 'tc-ask-1',
+      title: '确认工作台展示维度',
+      questions: [
+        {
+          id: 'q1',
+          question: '优先展示哪个周期？',
+          options: [{ label: '近 7 天（推荐）' }, { label: '近 30 天' }],
+        },
+      ],
+      created_at: '2026-11-28T00:00:00Z',
+    };
+
+    const api: WorkbenchChatTransportApi = {
+      workbenchBuildSubmit: vi.fn(async () => ({
+        run_id: 'run-q-1',
+        session_id: 'sess-q-1',
+        status: 'running' as const,
+      })),
+      workbenchBuildPoll: vi
+        .fn()
+        .mockResolvedValueOnce({
+          run: {
+            run_id: 'run-q-1',
+            context_id: 'workbench-build:app-32n3d5a',
+            session_id: 'sess-q-1',
+            owner_id: 'builtin.workbench',
+            profile: 'workbench-build' as const,
+            status: 'running' as const,
+            started_at: '2026-11-28T00:00:00Z',
+            pending_question: sampleQuestion,
+          },
+          events: [
+            {
+              cursor: 1,
+              run_id: 'run-q-1',
+              session_id: 'sess-q-1',
+              type: 'question.asked' as const,
+              created_at: '2026-11-28T00:00:00Z',
+              payload: { question: sampleQuestion },
+            },
+          ],
+          next_cursor: 1,
+        })
+        .mockResolvedValueOnce({
+          run: {
+            run_id: 'run-q-1',
+            context_id: 'workbench-build:app-32n3d5a',
+            session_id: 'sess-q-1',
+            owner_id: 'builtin.workbench',
+            profile: 'workbench-build' as const,
+            status: 'completed' as const,
+            started_at: '2026-11-28T00:00:00Z',
+            completed_at: '2026-11-28T00:00:02Z',
+          },
+          events: [
+            {
+              cursor: 2,
+              run_id: 'run-q-1',
+              session_id: 'sess-q-1',
+              type: 'question.answered' as const,
+              created_at: '2026-11-28T00:00:01Z',
+              payload: { question_id: 'q-run-1', answers: [], skipped: false },
+            },
+          ],
+          next_cursor: 2,
+        }),
+      workbenchBuildCancel: vi.fn(async () => ({
+        run_id: 'run-q-1',
+        context_id: 'workbench-build:app-32n3d5a',
+        session_id: 'sess-q-1',
+        owner_id: 'builtin.workbench',
+        profile: 'workbench-build' as const,
+        status: 'cancelled' as const,
+        started_at: '2026-11-28T00:00:00Z',
+      })),
+      workbenchBuildSession: vi.fn(async () => ({
+        context_id: 'workbench-build:app-32n3d5a',
+        session_id: 'sess-q-1',
+        messages: [],
+      })),
+    };
+
+    const onPendingQuestionChange = vi.fn();
+    const onAgentActivity = vi.fn();
+    const transport = new ElectronWorkbenchChatTransport({
+      getAppId: () => 'app-32n3d5a',
+      getProfile: () => 'workbench-build',
+      onPendingQuestionChange,
+      onAgentActivity,
+      api,
+    });
+
+    const stream = await transport.sendMessages({
+      trigger: 'submit-message',
+      chatId: 'workbench-build:app-32n3d5a',
+      messageId: undefined,
+      messages: [{ id: 'u-q-1', role: 'user', parts: [{ type: 'text', text: '做个看板' }] }],
+      abortSignal: undefined,
+    });
+    await readAllChunks(stream);
+
+    expect(onPendingQuestionChange).toHaveBeenNthCalledWith(1, 'app-32n3d5a', 'workbench-build', sampleQuestion);
+    expect(onPendingQuestionChange).toHaveBeenNthCalledWith(2, 'app-32n3d5a', 'workbench-build', null);
+    expect(onAgentActivity.mock.calls.some((call) => call[0]?.phase === 'idle')).toBe(true);
   });
 });

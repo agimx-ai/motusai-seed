@@ -313,6 +313,29 @@ export function registerIpc(runtime: SeedRuntime) {
   handle(ipcChannels.workbenchBuildCancel, (_event, runId) =>
     runtime.workbenchBuildCancel(z.string().min(1).max(256).parse(runId)),
   );
+  handle(ipcChannels.workbenchBuildAnswerQuestion, (_event, input) => {
+    const parsed = z
+      .object({
+        runId: z.string().min(1).max(256),
+        questionId: z.string().min(1).max(256),
+        answers: z
+          .array(
+            z
+              .object({
+                question_id: z.string().min(1).max(128),
+                question: z.string().min(1).max(1_000),
+                selected: z.array(z.string().max(240)).max(12),
+                other_text: z.string().max(2_000).optional(),
+              })
+              .strict(),
+          )
+          .max(10),
+        skipped: z.boolean().optional(),
+      })
+      .strict()
+      .parse(input);
+    return runtime.workbenchBuildAnswerQuestion(parsed);
+  });
   handle(ipcChannels.workbenchCopilotSync, (_event, input) => {
     const parsed = z
       .object({

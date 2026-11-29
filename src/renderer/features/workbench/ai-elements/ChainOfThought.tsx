@@ -9,6 +9,7 @@ import {
   FileText,
   FolderSearch,
   GitBranch,
+  HelpCircle,
   History,
   Loader2,
   Rocket,
@@ -62,6 +63,8 @@ function toolMeta(toolName: string): { labelKey: string; icon: ReactNode } {
       return { labelKey: 'workbench.tools.readAttachment', icon: <FileText size={12} /> };
     case 'workbench_preview_dataset':
       return { labelKey: 'workbench.tools.previewDataset', icon: <Database size={12} /> };
+    case 'ask_user':
+      return { labelKey: '', icon: <HelpCircle size={12} /> };
     default:
       return { labelKey: '', icon: <Wrench size={12} /> };
   }
@@ -198,7 +201,11 @@ export function ChainOfThought({
         ? t('workbench.builder.reasoningStreaming')
         : (() => {
             const meta = toolMeta(activeStep.part.toolName);
-            const action = meta.labelKey ? t(meta.labelKey) : activeStep.part.toolName;
+            const action = meta.labelKey
+              ? t(meta.labelKey)
+              : activeStep.part.toolName === 'ask_user'
+                ? '向用户确认'
+                : activeStep.part.toolName;
             return t('workbench.builder.stepWorking', { action });
           })();
     headerLabel =
@@ -249,7 +256,11 @@ export function ChainOfThought({
 
             const { part } = step;
             const meta = toolMeta(part.toolName);
-            const title = meta.labelKey ? t(meta.labelKey) : part.toolName;
+            const title = meta.labelKey
+              ? t(meta.labelKey)
+              : part.toolName === 'ask_user'
+                ? '向用户确认'
+                : part.toolName;
             const { summary, failed, running } = summarizeTool(part);
 
             return (

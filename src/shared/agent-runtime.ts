@@ -148,6 +148,41 @@ export type WorkbenchBuildAttachment =
 
 export type BuiltinAgentRunStatus = 'running' | 'completed' | 'failed' | 'cancelled';
 
+export type BuiltinAgentQuestionOption = {
+  label: string;
+  description?: string;
+};
+
+export type BuiltinAgentQuestionItem = {
+  id: string;
+  question: string;
+  multi_select?: boolean;
+  allow_other?: boolean;
+  options: BuiltinAgentQuestionOption[];
+};
+
+export type BuiltinAgentPendingQuestion = {
+  question_id: string;
+  run_id: string;
+  tool_call_id?: string;
+  title?: string;
+  questions: BuiltinAgentQuestionItem[];
+  created_at: string;
+};
+
+export type BuiltinAgentQuestionResponseItem = {
+  question_id: string;
+  question: string;
+  selected: string[];
+  other_text?: string;
+};
+
+export type BuiltinAgentQuestionAnswer = {
+  question_id: string;
+  skipped?: boolean;
+  answers: BuiltinAgentQuestionResponseItem[];
+};
+
 export type BuiltinAgentRunState = {
   run_id: string;
   context_id: string;
@@ -159,6 +194,7 @@ export type BuiltinAgentRunState = {
   completed_at?: string;
   error?: string;
   event_id?: string;
+  pending_question?: BuiltinAgentPendingQuestion;
 };
 
 export type BuiltinAgentRunEvent = {
@@ -174,6 +210,8 @@ export type BuiltinAgentRunEvent = {
     | 'tool.started'
     | 'tool.delta'
     | 'tool.completed'
+    | 'question.asked'
+    | 'question.answered'
     | 'run.completed'
     | 'run.failed'
     | 'run.cancelled';
@@ -301,6 +339,14 @@ export type BuiltinAgentOperation =
       type: 'runs.cancel';
       owner_id: string;
       run_id: string;
+    }
+  | {
+      type: 'runs.answer_question';
+      owner_id: string;
+      run_id: string;
+      question_id: string;
+      answers: BuiltinAgentQuestionResponseItem[];
+      skipped?: boolean;
     }
   | {
       type: 'workbench.generate_object';

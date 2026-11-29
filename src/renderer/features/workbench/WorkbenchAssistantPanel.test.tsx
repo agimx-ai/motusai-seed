@@ -314,4 +314,237 @@ describe('WorkbenchAssistantPanel dual-mode layout', () => {
     });
     expect(copilotRender.container.querySelector('[data-slot="model-picker"]')).toBeNull();
   });
+
+  it('renders interactive WorkbenchQuestionCard in both edit and copilot modes when a run awaits user input', async () => {
+    const pendingQuestion = {
+      question_id: 'q-ui-1',
+      run_id: 'run-ui-1',
+      title: '确认数据口径',
+      questions: [
+        {
+          id: 'q1',
+          question: '请选择统计周期',
+          options: [{ label: '本月（推荐）' }, { label: '本季度' }],
+        },
+      ],
+      created_at: '2026-11-28T00:00:00Z',
+    };
+    const workbenchBuildAnswerQuestion = vi.fn(async () => ({ ok: true as const }));
+    Object.defineProperty(window, 'motusSeed', {
+      configurable: true,
+      value: {
+        workbenchBuildSession: vi.fn(async () => ({
+          context_id: 'workbench-build:app-32n3d5a',
+          session_id: 'sess-1',
+          messages: [],
+          run: {
+            run_id: 'run-ui-1',
+            context_id: 'workbench-build:app-32n3d5a',
+            session_id: 'sess-1',
+            owner_id: 'builtin.workbench',
+            profile: 'workbench-build',
+            status: 'running',
+            started_at: '2026-11-28T00:00:00Z',
+            pending_question: pendingQuestion,
+          },
+        })),
+        workbenchBuildPoll: vi.fn(async () => ({
+          run: {
+            run_id: 'run-ui-1',
+            context_id: 'workbench-build:app-32n3d5a',
+            session_id: 'sess-1',
+            owner_id: 'builtin.workbench',
+            profile: 'workbench-build',
+            status: 'completed',
+            started_at: '2026-11-28T00:00:00Z',
+            completed_at: '2026-11-28T00:00:01Z',
+          },
+          events: [],
+          next_cursor: 0,
+        })),
+        workbenchBuildAnswerQuestion,
+        agentSettingsSnapshot: vi.fn(async () => ({
+          models: [],
+          custom_profiles: [],
+          default_model_profile_id: '',
+          memory: { mode: 'manual', revision: 0, entries: [] },
+          skills: [],
+        })),
+        subscribe: vi.fn(() => () => {}),
+        workbenchVoiceStart: vi.fn(async () => ({ sessionId: 'voice-sess-1' })),
+        workbenchVoiceStop: vi.fn(async () => ({ text: '', durationMs: 0 })),
+        workbenchVoiceCancel: vi.fn(async () => ({ ok: true as const })),
+      },
+    });
+
+    renderPanel({ profile: 'workbench-build', open: true });
+    expect(await screen.findByRole('region', { name: '确认数据口径' })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: '本月（推荐）' }));
+    fireEvent.change(screen.getByLabelText('请选择统计周期 自定义补充'), {
+      target: { value: '不含退货单' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '确认并继续' }));
+
+    await waitFor(() =>
+      expect(workbenchBuildAnswerQuestion).toHaveBeenCalledWith({
+        runId: 'run-ui-1',
+        questionId: 'q-ui-1',
+        answers: [
+          {
+            question_id: 'q1',
+            question: '请选择统计周期',
+            selected: ['本月（推荐）'],
+            other_text: '不含退货单',
+          },
+        ],
+      }),
+    );
+
+    cleanup();
+    renderPanel({ profile: 'workbench-copilot', open: true });
+    expect(await screen.findByRole('region', { name: '确认数据口径' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '跳过' }));
+
+    await waitFor(() =>
+      expect(workbenchBuildAnswerQuestion).toHaveBeenCalledWith({
+        runId: 'run-ui-1',
+        questionId: 'q-ui-1',
+        answers: [],
+        skipped: true,
+      }),
+    );
+  });
+
+  it('deduplicates replayed ask_user pills and hides planning banner while pendingQuestion is active', async () => {
+    const pendingQuestion = {
+      question_id: 'q-dup-1',
+      run_id: 'run-dup-1',
+      tool_call_id: 'tc-ask-1',
+      title: '确定工作台用途',
+      questions: [
+        {
+          id: 'purpose',
+          question: '这个工作台主要用来处理什么？',
+          options: [{ label: '任务跟进' }, { label: '项目总览' }],
+        },
+      ],
+      created_at: '2026-11-28T00:00:00Z',
+    };
+    let pollCalls = 0;
+    Object.defineProperty(window, 'motusSeed', {
+      configurable: true,
+      value: {
+        workbenchBuildSession: vi.fn(async () => ({
+          context_id: 'workbench-build:app-32n3d5a',
+          session_id: 'sess-dup-1',
+          messages: [
+            {
+              id: 'm-user-1',
+              role: 'user',
+              text: '帮我做一个工作台',
+              created_at: '2026-11-28T00:00:00Z',
+            },
+            {
+              id: 'm-asst-1',
+              role: 'assistant',
+              text: '',
+              created_at: '2026-11-28T00:00:01Z',
+              tool_calls: [
+                {
+                  id: 'tc-ask-1',
+                  name: 'ask_user',
+                  input: { title: '确定工作台用途', questions: pendingQuestion.questions },
+                },
+              ],
+            },
+          ],
+          run: {
+            run_id: 'run-dup-1',
+            context_id: 'workbench-build:app-32n3d5a',
+            session_id: 'sess-dup-1',
+            owner_id: 'builtin.workbench',
+            profile: 'workbench-build',
+            status: 'running',
+            started_at: '2026-11-28T00:00:00Z',
+            pending_question: pendingQuestion,
+          },
+        })),
+        workbenchBuildPoll: vi.fn(async () => {
+          pollCalls += 1;
+          if (pollCalls === 1) {
+            return {
+              run: {
+                run_id: 'run-dup-1',
+                context_id: 'workbench-build:app-32n3d5a',
+                session_id: 'sess-dup-1',
+                owner_id: 'builtin.workbench',
+                profile: 'workbench-build',
+                status: 'running',
+                started_at: '2026-11-28T00:00:00Z',
+                pending_question: pendingQuestion,
+              },
+              events: [
+                {
+                  cursor: 1,
+                  run_id: 'run-dup-1',
+                  session_id: 'sess-dup-1',
+                  type: 'tool.started',
+                  created_at: '2026-11-28T00:00:01Z',
+                  payload: {
+                    tool_call_id: 'tc-ask-1',
+                    tool_name: 'ask_user',
+                    input: { title: '确定工作台用途', questions: pendingQuestion.questions },
+                  },
+                },
+                {
+                  cursor: 2,
+                  run_id: 'run-dup-1',
+                  session_id: 'sess-dup-1',
+                  type: 'question.asked',
+                  created_at: '2026-11-28T00:00:01Z',
+                  payload: { question: pendingQuestion },
+                },
+              ],
+              next_cursor: 2,
+            };
+          }
+          await new Promise((resolve) => setTimeout(resolve, 300));
+          return {
+            run: {
+              run_id: 'run-dup-1',
+              context_id: 'workbench-build:app-32n3d5a',
+              session_id: 'sess-dup-1',
+              owner_id: 'builtin.workbench',
+              profile: 'workbench-build',
+              status: 'completed',
+              started_at: '2026-11-28T00:00:00Z',
+              completed_at: '2026-11-28T00:00:02Z',
+            },
+            events: [],
+            next_cursor: 2,
+          };
+        }),
+        workbenchBuildAnswerQuestion: vi.fn(async () => ({ ok: true as const })),
+        agentSettingsSnapshot: vi.fn(async () => ({
+          models: [],
+          custom_profiles: [],
+          default_model_profile_id: '',
+          memory: { mode: 'manual', revision: 0, entries: [] },
+          skills: [],
+        })),
+        subscribe: vi.fn(() => () => {}),
+        workbenchVoiceStart: vi.fn(async () => ({ sessionId: 'voice-sess-1' })),
+        workbenchVoiceStop: vi.fn(async () => ({ text: '', durationMs: 0 })),
+        workbenchVoiceCancel: vi.fn(async () => ({ ok: true as const })),
+      },
+    });
+
+    renderPanel({ profile: 'workbench-build', open: true });
+    expect(await screen.findByRole('region', { name: '确定工作台用途' })).toBeTruthy();
+    await waitFor(() => {
+      expect(screen.getAllByText('等待你确认：确定工作台用途')).toHaveLength(1);
+    });
+    expect(screen.queryByText(/正在规划修改/)).toBeNull();
+  });
 });

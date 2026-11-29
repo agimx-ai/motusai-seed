@@ -1,11 +1,105 @@
 import { defineTool, type ToolDefinition } from '@earendil-works/pi-coding-agent';
 import { Type } from 'typebox';
+import type {
+  BuiltinAgentQuestionAnswer,
+  BuiltinAgentQuestionItem,
+} from '../shared/agent-runtime.js';
 
 export type WorkbenchHostInvoker = (operation: Record<string, unknown>, signal?: AbortSignal) => Promise<unknown>;
+
+export type InteractiveQuestionHandler = (
+  request: { title?: string; questions: BuiltinAgentQuestionItem[]; toolCallId?: string },
+  signal?: AbortSignal,
+) => Promise<BuiltinAgentQuestionAnswer>;
 
 function formatToolJson(value: unknown): string {
   const raw = JSON.stringify(value, null, 2) ?? 'null';
   return raw.length > 24_000 ? `${raw.slice(0, 24_000)}\n...[truncated]` : raw;
+}
+
+/**
+ * Shared interactive clarification tool (`ask_user`) attached to both Edit (`workbench-build`)
+ * and Business Copilot (`workbench-copilot`) profiles when interactive questions are enabled.
+ */
+export function buildInteractiveQuestionTool(askUser: InteractiveQuestionHandler): ToolDefinition {
+  return defineTool({
+    name: 'ask_user',
+    label: 'Ask User',
+    description:
+      'Ask the user 1-3 concise multiple-choice clarification questions when a request is genuinely ambiguous and the missing decision meaningfully changes the outcome (scope, primary columns/metrics, dataset binding, workflow, or confirming an irreversible action). Put the recommended option first. Skip calling this tool when intent is already clear.',
+    parameters: Type.Object({
+      title: Type.Optional(
+        Type.String({ description: 'Optional brief heading for the clarification card, e.g. 确认构建细节.' }),
+      ),
+      questions: Type.Array(
+        Type.Object({
+          id: Type.Optional(Type.String({ description: 'Short stable identifier like q1.' })),
+          question: Type.String({ description: 'Clear single question in the user language.' }),
+          multi_select: Type.Optional(
+            Type.Boolean({ description: 'Set true if the user can select multiple options.' }),
+          ),
+          allow_other: Type.Optional(
+            Type.Boolean({ description: 'Whether to allow a free-text custom answer (default true).' }),
+          ),
+          options: Type.Array(
+            Type.Object({
+              label: Type.String({ description: 'Concise option label; put recommended choice first.' }),
+              description: Type.Optional(Type.String({ description: 'Optional brief explanation of this choice.' })),
+            }),
+            { minItems: 2, maxItems: 6 },
+          ),
+        }),
+        { minItems: 1, maxItems: 3 },
+      ),
+    }),
+    execute: async (toolCallId, params, signal) => {
+      const title = typeof params.title === 'string' && params.title.trim() ? params.title.trim() : undefined;
+      const normalized: BuiltinAgentQuestionItem[] = [];
+      for (const [idx, raw] of (params.questions ?? []).slice(0, 3).entries()) {
+        const questionText = typeof raw.question === 'string' ? raw.question.trim() : '';
+        if (!questionText) continue;
+        const options = (raw.options ?? [])
+          .map((opt) => ({
+            label: typeof opt.label === 'string' ? opt.label.trim() : '',
+            ...(typeof opt.description === 'string' && opt.description.trim()
+              ? { description: opt.description.trim() }
+              : {}),
+          }))
+          .filter((opt) => Boolean(opt.label));
+        if (options.length < 2) {
+          throw new Error(`Question "${questionText}" must include at least 2 non-empty options.`);
+        }
+        normalized.push({
+          id: typeof raw.id === 'string' && raw.id.trim() ? raw.id.trim() : `q${idx + 1}`,
+          question: questionText,
+          ...(raw.multi_select ? { multi_select: true } : {}),
+          allow_other: raw.allow_other !== false,
+          options,
+        });
+      }
+      if (!normalized.length) {
+        throw new Error('ask_user requires at least one valid question with options.');
+      }
+
+      const answer = await askUser(
+        {
+          ...(title ? { title } : {}),
+          questions: normalized,
+          toolCallId,
+        },
+        signal,
+      );
+      const payload = {
+        status: answer.skipped ? 'skipped' : 'answered',
+        question_id: answer.question_id,
+        answers: answer.answers,
+      };
+      return {
+        content: [{ type: 'text' as const, text: formatToolJson(payload) }],
+        details: payload,
+      };
+    },
+  });
 }
 
 /**

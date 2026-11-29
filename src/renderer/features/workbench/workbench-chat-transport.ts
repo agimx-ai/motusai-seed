@@ -1,5 +1,10 @@
 import type { ChatTransport, DynamicToolUIPart, UIMessage, UIMessageChunk } from 'ai';
-import type { BuiltinAgentRunEvent, BuiltinAgentSessionMessage, WorkbenchAssistantProfile } from '../../../shared/agent-runtime';
+import type {
+  BuiltinAgentPendingQuestion,
+  BuiltinAgentRunEvent,
+  BuiltinAgentSessionMessage,
+  WorkbenchAssistantProfile,
+} from '../../../shared/agent-runtime';
 import type { WorkbenchBuildAttachment } from '../../../shared/contracts';
 import type { WorkbenchCanvasAiPhase } from './workbench-canvas-context';
 
@@ -33,6 +38,11 @@ export type ElectronWorkbenchChatTransportOptions = {
   onRunStatusChange?: (appId: string, running: boolean) => void;
   onRunFinished?: (appId: string, profile: WorkbenchAssistantProfile) => void;
   onAgentActivity?: (event: WorkbenchAgentActivityEvent) => void;
+  onPendingQuestionChange?: (
+    appId: string,
+    profile: WorkbenchAssistantProfile,
+    question: BuiltinAgentPendingQuestion | null,
+  ) => void;
   api?: WorkbenchChatTransportApi;
 };
 
@@ -220,8 +230,14 @@ export class ElectronWorkbenchChatTransport implements ChatTransport<WorkbenchUI
   private readonly onRunStatusChange?: (appId: string, running: boolean) => void;
   private readonly onRunFinished?: (appId: string, profile: WorkbenchAssistantProfile) => void;
   private readonly onAgentActivity?: (event: WorkbenchAgentActivityEvent) => void;
+  private readonly onPendingQuestionChange?: (
+    appId: string,
+    profile: WorkbenchAssistantProfile,
+    question: BuiltinAgentPendingQuestion | null,
+  ) => void;
   private readonly api: WorkbenchChatTransportApi;
   private readonly activeRunIds = new Map<string, string>();
+  private readonly submittingKeys = new Set<string>();
 
   constructor(options: ElectronWorkbenchChatTransportOptions) {
     this.getAppId = options.getAppId;
@@ -230,11 +246,18 @@ export class ElectronWorkbenchChatTransport implements ChatTransport<WorkbenchUI
     this.onRunStatusChange = options.onRunStatusChange;
     this.onRunFinished = options.onRunFinished;
     this.onAgentActivity = options.onAgentActivity;
+    this.onPendingQuestionChange = options.onPendingQuestionChange;
     this.api = options.api ?? window.motusSeed;
   }
 
   private runMapKey(profile: WorkbenchAssistantProfile, appId: string): string {
     return `${profile}:${appId}`;
+  }
+
+  hasActiveRun(appId: string, explicitProfile?: WorkbenchAssistantProfile): boolean {
+    const profile = explicitProfile ?? this.getProfile();
+    const mapKey = this.runMapKey(profile, appId);
+    return this.submittingKeys.has(mapKey) || this.activeRunIds.has(mapKey);
   }
 
   /**
@@ -254,6 +277,7 @@ export class ElectronWorkbenchChatTransport implements ChatTransport<WorkbenchUI
     if (!runId) return;
     this.activeRunIds.delete(mapKey);
     await this.api.workbenchBuildCancel(runId).catch(() => undefined);
+    this.onPendingQuestionChange?.(appId, profile, null);
     this.onRunStatusChange?.(appId, false);
     if (profile === 'workbench-build') {
       this.onAgentActivity?.({ appId, phase: 'idle' });
@@ -283,6 +307,7 @@ export class ElectronWorkbenchChatTransport implements ChatTransport<WorkbenchUI
 
     const appId = this.getAppId();
     const profile = this.getProfile();
+    const mapKey = this.runMapKey(profile, appId);
     const model = this.getModel?.();
     const bodyRecord = options.body && typeof options.body === 'object' ? (options.body as Record<string, unknown>) : undefined;
     const attachments = Array.isArray(bodyRecord?.attachments)
@@ -292,15 +317,21 @@ export class ElectronWorkbenchChatTransport implements ChatTransport<WorkbenchUI
       typeof bodyRecord?.stylePrompt === 'string' && bodyRecord.stylePrompt.trim()
         ? bodyRecord.stylePrompt.trim()
         : undefined;
-    const submitted = await this.api.workbenchBuildSubmit({
-      ...(appId ? { appId } : {}),
-      ...(profile !== 'workbench-build' ? { profile } : {}),
-      text,
-      ...(model ? { model } : {}),
-      ...(attachments?.length ? { attachments } : {}),
-      ...(stylePrompt ? { stylePrompt } : {}),
-    });
-    this.activeRunIds.set(this.runMapKey(profile, appId), submitted.run_id);
+    this.submittingKeys.add(mapKey);
+    let submitted: { run_id: string };
+    try {
+      submitted = await this.api.workbenchBuildSubmit({
+        ...(appId ? { appId } : {}),
+        ...(profile !== 'workbench-build' ? { profile } : {}),
+        text,
+        ...(model ? { model } : {}),
+        ...(attachments?.length ? { attachments } : {}),
+        ...(stylePrompt ? { stylePrompt } : {}),
+      });
+    } finally {
+      this.submittingKeys.delete(mapKey);
+    }
+    this.activeRunIds.set(mapKey, submitted.run_id);
     this.onRunStatusChange?.(appId, true);
 
     return this.streamRun(submitted.run_id, appId, profile, options.abortSignal, undefined, text);
@@ -342,6 +373,7 @@ export class ElectronWorkbenchChatTransport implements ChatTransport<WorkbenchUI
     const onRunStatusChange = this.onRunStatusChange;
     const onRunFinished = this.onRunFinished;
     const onAgentActivity = isBuildProfile ? this.onAgentActivity : undefined;
+    const onPendingQuestionChange = this.onPendingQuestionChange;
 
     return new ReadableStream<UIMessageChunk>({
       async start(controller) {
@@ -354,6 +386,7 @@ export class ElectronWorkbenchChatTransport implements ChatTransport<WorkbenchUI
         let completedOnServer = false;
         let startedAt = initialStartedAt ?? Date.now();
         let syncedServerStart = initialStartedAt !== undefined;
+        let lastQuestionId: string | null = null;
         const streamingToolArgs = new Map<string, string>();
         let lastEmittedFilesKey = '';
 
@@ -482,13 +515,15 @@ export class ElectronWorkbenchChatTransport implements ChatTransport<WorkbenchUI
                       ? Object.keys(inputObj.files as Record<string, unknown>)
                       : undefined;
                   const phase: WorkbenchCanvasAiPhase =
-                    toolName === 'workbench_write_staging' || toolName === 'workbench_create_app'
-                      ? 'edit'
-                      : toolName === 'workbench_verify'
-                        ? 'verify'
-                        : toolName === 'workbench_publish' || toolName === 'workbench_git_revert'
-                          ? 'publish'
-                          : 'inspect';
+                    toolName === 'ask_user'
+                      ? 'idle'
+                      : toolName === 'workbench_write_staging' || toolName === 'workbench_create_app'
+                        ? 'edit'
+                        : toolName === 'workbench_verify'
+                          ? 'verify'
+                          : toolName === 'workbench_publish' || toolName === 'workbench_git_revert'
+                            ? 'publish'
+                            : 'inspect';
                   onAgentActivity?.({
                     appId,
                     phase,
@@ -552,6 +587,23 @@ export class ElectronWorkbenchChatTransport implements ChatTransport<WorkbenchUI
                   }
                   break;
                 }
+                case 'question.asked': {
+                  closeReasoning();
+                  closeText();
+                  const question = evt.payload.question as BuiltinAgentPendingQuestion | undefined;
+                  if (question?.question_id) {
+                    lastQuestionId = question.question_id;
+                    onPendingQuestionChange?.(appId, profile, question);
+                    onAgentActivity?.({ appId, phase: 'idle' });
+                  }
+                  break;
+                }
+                case 'question.answered': {
+                  lastQuestionId = null;
+                  onPendingQuestionChange?.(appId, profile, null);
+                  onAgentActivity?.({ appId, phase: 'thinking', ...(hintText ? { hintText } : {}) });
+                  break;
+                }
                 case 'run.failed': {
                   closeReasoning();
                   closeText();
@@ -567,7 +619,22 @@ export class ElectronWorkbenchChatTransport implements ChatTransport<WorkbenchUI
               }
             }
 
+            const serverPending =
+              polled.run.status === 'running' ? (polled.run.pending_question ?? null) : null;
+            if (serverPending && serverPending.question_id !== lastQuestionId) {
+              lastQuestionId = serverPending.question_id;
+              onPendingQuestionChange?.(appId, profile, serverPending);
+              onAgentActivity?.({ appId, phase: 'idle' });
+            } else if (!serverPending && lastQuestionId !== null) {
+              lastQuestionId = null;
+              onPendingQuestionChange?.(appId, profile, null);
+            }
+
             if (polled.run.status !== 'running') {
+              if (lastQuestionId !== null) {
+                lastQuestionId = null;
+                onPendingQuestionChange?.(appId, profile, null);
+              }
               completedOnServer = true;
               closeReasoning();
               closeText();

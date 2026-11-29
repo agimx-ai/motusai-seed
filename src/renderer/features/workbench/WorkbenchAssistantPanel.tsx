@@ -1,4 +1,5 @@
 import { useChat } from '@ai-sdk/react';
+import type { DynamicToolUIPart } from 'ai';
 import {
   AlertTriangle,
   ArrowUp,
@@ -46,7 +47,12 @@ import {
   Tooltip,
   useReducedMotion,
 } from '@motus-ai/seed-sdk/react';
-import type { BuiltinAgentModelSummary, WorkbenchAssistantProfile } from '../../../shared/agent-runtime';
+import type {
+  BuiltinAgentModelSummary,
+  BuiltinAgentPendingQuestion,
+  BuiltinAgentQuestionResponseItem,
+  WorkbenchAssistantProfile,
+} from '../../../shared/agent-runtime';
 import type {
   WorkbenchBuildAttachment,
   WorkbenchDatasetCatalogItem,
@@ -79,6 +85,7 @@ import {
   type ActiveMentionMatch,
 } from './workbench-mentions';
 import { WorkbenchMentionPopover } from './WorkbenchMentionPopover';
+import { WorkbenchAnsweredQuestionSummary, WorkbenchQuestionCard } from './WorkbenchQuestionCard';
 import {
   ChainOfThought,
   Conversation,
@@ -184,6 +191,8 @@ export function WorkbenchAssistantPanel({
   const [datasetCatalog, setDatasetCatalog] = useState<WorkbenchDatasetCatalogResult | null>(null);
   const [datasetLoading, setDatasetLoading] = useState(false);
   const [dragActive, setDragActive] = useState(false);
+  const [pendingQuestion, setPendingQuestion] = useState<BuiltinAgentPendingQuestion | null>(null);
+  const [answeringQuestion, setAnsweringQuestion] = useState(false);
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -207,6 +216,11 @@ export function WorkbenchAssistantPanel({
         onRunStatusChange: (targetAppId, running) => workbenchSidebar.setAppRunning(targetAppId, running),
         onRunFinished: (_finishedAppId, finishedProfile) => onRunFinishedRef.current?.(finishedProfile),
         onAgentActivity: (event) => onAgentActivityRef.current?.(event),
+        onPendingQuestionChange: (targetAppId, targetProfile, question) => {
+          if (targetAppId === appIdRef.current && targetProfile === profileRef.current) {
+            setPendingQuestion(question);
+          }
+        },
       }),
     [],
   );
@@ -221,6 +235,8 @@ export function WorkbenchAssistantPanel({
     });
 
   const busy = scaffolding || status === 'submitted' || status === 'streaming';
+  const statusRef = useRef(status);
+  statusRef.current = status;
   const voice = useWorkbenchVoice({
     onTranscript: (text) => {
       setInput((prev) => appendVoiceTranscript(prev, text));
@@ -355,6 +371,13 @@ export function WorkbenchAssistantPanel({
   const loadSessionHistory = useCallback(
     async (targetAppId: string, targetProfile: WorkbenchAssistantProfile, reset = false) => {
       if (!targetAppId) return;
+      if (
+        !reset &&
+        (statusRef.current === 'submitted' || statusRef.current === 'streaming') &&
+        transport.hasActiveRun(targetAppId, targetProfile)
+      ) {
+        return;
+      }
       try {
         const session = await window.motusSeed.workbenchBuildSession({
           appId: targetAppId,
@@ -362,8 +385,19 @@ export function WorkbenchAssistantPanel({
           ...(reset ? { reset: true } : {}),
         });
         if (appIdRef.current !== targetAppId || profileRef.current !== targetProfile) return;
-        setMessages(sessionMessagesToUIMessages(session.messages));
-        if (!reset && session.run?.status === 'running') {
+        if (!reset && transport.hasActiveRun(targetAppId, targetProfile)) {
+          return;
+        }
+        const uiMessages = sessionMessagesToUIMessages(session.messages);
+        const isRunning = !reset && session.run?.status === 'running';
+        // resumeStream() replays the entire active run from cursor=0 as a new assistant message (`wb-run-${runId}`),
+        // so drop any trailing partial assistant turn already persisted for this in-flight run to avoid duplicate tool pills.
+        if (isRunning && uiMessages.at(-1)?.role === 'assistant') {
+          uiMessages.pop();
+        }
+        setMessages(uiMessages);
+        setPendingQuestion(isRunning ? (session.run?.pending_question ?? null) : null);
+        if (isRunning) {
           workbenchSidebar.setAppRunning(targetAppId, true);
           void resumeStream();
         } else {
@@ -373,11 +407,12 @@ export function WorkbenchAssistantPanel({
         // Ignore transient session load issues when no model is configured yet.
       }
     },
-    [resumeStream, setMessages],
+    [resumeStream, setMessages, transport],
   );
 
   useEffect(() => {
     setMentionOpen(false);
+    setPendingQuestion(null);
     void voice.cancel();
     void loadSessionHistory(appId, profile);
   }, [appId, loadSessionHistory, profile]);
@@ -491,11 +526,47 @@ export function WorkbenchAssistantPanel({
   const handleReset = async () => {
     if (busy || resetting || !appId) return;
     setResetting(true);
+    setPendingQuestion(null);
     clearError();
     try {
       await loadSessionHistory(appId, profile, true);
     } finally {
       setResetting(false);
+    }
+  };
+
+  const handleSubmitQuestion = async (answers: BuiltinAgentQuestionResponseItem[]) => {
+    if (!pendingQuestion || answeringQuestion) return;
+    setAnsweringQuestion(true);
+    try {
+      await window.motusSeed.workbenchBuildAnswerQuestion({
+        runId: pendingQuestion.run_id,
+        questionId: pendingQuestion.question_id,
+        answers,
+      });
+      setPendingQuestion(null);
+    } catch (err) {
+      toast.error(userFacingErrorMessage(err));
+    } finally {
+      setAnsweringQuestion(false);
+    }
+  };
+
+  const handleSkipQuestion = async () => {
+    if (!pendingQuestion || answeringQuestion) return;
+    setAnsweringQuestion(true);
+    try {
+      await window.motusSeed.workbenchBuildAnswerQuestion({
+        runId: pendingQuestion.run_id,
+        questionId: pendingQuestion.question_id,
+        answers: [],
+        skipped: true,
+      });
+      setPendingQuestion(null);
+    } catch (err) {
+      toast.error(userFacingErrorMessage(err));
+    } finally {
+      setAnsweringQuestion(false);
     }
   };
 
@@ -579,6 +650,7 @@ export function WorkbenchAssistantPanel({
   const handleFormSubmit = (event: FormEvent) => {
     event.preventDefault();
     if (busy) {
+      setPendingQuestion(null);
       if (appId) void transport.cancelActiveRun(appId, profile);
       void stop();
       return;
@@ -605,9 +677,10 @@ export function WorkbenchAssistantPanel({
       .join(',') ?? ''
   }`;
 
-  const liveStepLabel =
-    aiActivity?.label?.trim() ||
-    (busy ? (isCopilot ? '业务助手正在处理…' : t('workbench.canvas.cursorThinking')) : '');
+  const liveStepLabel = pendingQuestion
+    ? ''
+    : aiActivity?.label?.trim() ||
+      (busy ? (isCopilot ? '业务助手正在处理…' : t('workbench.canvas.cursorThinking')) : '');
 
   const hasText = input.trim().length > 0;
   const placeholder = isCopilot
@@ -775,12 +848,19 @@ export function WorkbenchAssistantPanel({
 
                     type RenderSegment =
                       | { kind: 'chain'; id: string; steps: ChainOfThoughtStep[]; streaming: boolean }
+                      | { kind: 'question'; id: string; part: DynamicToolUIPart }
                       | { kind: 'text'; id: string; text: string; streaming: boolean };
                     const segments: RenderSegment[] = [];
 
                     message.parts.forEach((part, partIndex) => {
                       const isLastPart = partIndex === message.parts.length - 1;
-                      if (part.type === 'reasoning' || part.type === 'dynamic-tool') {
+                      if (part.type === 'dynamic-tool' && part.toolName === 'ask_user') {
+                        segments.push({
+                          kind: 'question',
+                          id: part.toolCallId || `q-${partIndex}`,
+                          part,
+                        });
+                      } else if (part.type === 'reasoning' || part.type === 'dynamic-tool') {
                         const step: ChainOfThoughtStep =
                           part.type === 'reasoning'
                             ? {
@@ -832,6 +912,8 @@ export function WorkbenchAssistantPanel({
                                 startedAt={seg.id === lastChainId ? message.metadata?.startedAt : undefined}
                                 durationMs={seg.id === lastChainId ? message.metadata?.durationMs : undefined}
                               />
+                            ) : seg.kind === 'question' ? (
+                              <WorkbenchAnsweredQuestionSummary key={seg.id} part={seg.part} />
                             ) : (
                               <MessageResponse key={seg.id} streaming={seg.streaming}>
                                 {seg.text}
@@ -1050,7 +1132,7 @@ export function WorkbenchAssistantPanel({
                   <span className="truncate text-[13px] font-medium text-foreground">
                     业务助手
                   </span>
-                  {busy && (
+                  {busy && !pendingQuestion && (
                     <Loader2 size={12} className="shrink-0 animate-spin text-emerald-600 dark:text-emerald-400" />
                   )}
                 </div>
@@ -1070,6 +1152,18 @@ export function WorkbenchAssistantPanel({
 
               {/* Scrollable Conversation Area */}
               {conversationBody}
+
+              {pendingQuestion && (
+                <div className="shrink-0 border-t border-border/65 bg-background/45 p-2.5">
+                  <WorkbenchQuestionCard
+                    question={pendingQuestion}
+                    compact
+                    submitting={answeringQuestion}
+                    onSubmit={(answers) => void handleSubmitQuestion(answers)}
+                    onSkip={() => void handleSkipQuestion()}
+                  />
+                </div>
+              )}
 
               {/* Integrated Footer Composer */}
               <div className="relative shrink-0 border-t border-border/65 bg-background/35">
@@ -1239,7 +1333,7 @@ export function WorkbenchAssistantPanel({
           <span className="truncate text-[13px] font-medium text-foreground">
             构建助手
           </span>
-          {busy && <Loader2 size={12} className="shrink-0 animate-spin text-[#007aff] dark:text-[#0a84ff]" />}
+          {busy && !pendingQuestion && <Loader2 size={12} className="shrink-0 animate-spin text-[#007aff] dark:text-[#0a84ff]" />}
         </div>
         <div className="flex shrink-0 items-center gap-0.5">
           <button
@@ -1269,7 +1363,17 @@ export function WorkbenchAssistantPanel({
 
       {/* Docked Bottom Composer Card with VoiceBeam */}
       <div className="shrink-0 border-t border-border/65 bg-muted/20 p-3">
-        {busy && liveStepLabel && (
+        {pendingQuestion && (
+          <div className="mb-2.5">
+            <WorkbenchQuestionCard
+              question={pendingQuestion}
+              submitting={answeringQuestion}
+              onSubmit={(answers) => void handleSubmitQuestion(answers)}
+              onSkip={() => void handleSkipQuestion()}
+            />
+          </div>
+        )}
+        {!pendingQuestion && busy && liveStepLabel && (
           <div className="mb-2 flex items-center gap-2 rounded-lg border border-[#007aff]/20 bg-[#007aff]/[0.06] px-2.5 py-1.5 text-[11.5px] font-medium text-foreground dark:border-[#0a84ff]/25 dark:bg-[#0a84ff]/10">
             <span className="h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-[#007aff] dark:bg-[#0a84ff]" />
             <span className="truncate">{liveStepLabel}</span>

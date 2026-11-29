@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
+  buildInteractiveQuestionTool,
   buildWorkbenchBuildTools,
   buildWorkbenchCopilotTools,
   formatWorkbenchCopilotContext,
@@ -221,5 +222,80 @@ describe('workbench-copilot agent tools', () => {
     expect(markdown).toContain('oms_channel_report_detail');
     expect(markdown).toContain('`batch_fill_demand`');
     expect(markdown).toContain('"month": "202611"');
+  });
+});
+
+describe('ask_user interactive question tool', () => {
+  it('normalizes questions/options and forwards answered or skipped responses', async () => {
+    const askUser = vi.fn(async (req) => ({
+      question_id: 'q-req-1',
+      answers: [
+        {
+          question_id: req.questions[0]!.id,
+          question: req.questions[0]!.question,
+          selected: ['按周统计（推荐）'],
+          other_text: '含周末数据',
+        },
+      ],
+    }));
+
+    const tool = buildInteractiveQuestionTool(askUser);
+    expect(tool.name).toBe('ask_user');
+
+    const res = await tool.execute(
+      'tc-ask-1',
+      {
+        title: ' 确认统计口径 ',
+        questions: [
+          {
+            question: '请问按什么时间粒度汇总？ ',
+            options: [{ label: '按周统计（推荐）' }, { label: '按月统计' }],
+          },
+        ],
+      },
+      undefined,
+      undefined,
+      {} as never,
+    );
+
+    expect(askUser).toHaveBeenCalledWith(
+      {
+        title: '确认统计口径',
+        toolCallId: 'tc-ask-1',
+        questions: [
+          {
+            id: 'q1',
+            question: '请问按什么时间粒度汇总？',
+            allow_other: true,
+            options: [{ label: '按周统计（推荐）' }, { label: '按月统计' }],
+          },
+        ],
+      },
+      undefined,
+    );
+    expect(res.details).toEqual({
+      status: 'answered',
+      question_id: 'q-req-1',
+      answers: [
+        {
+          question_id: 'q1',
+          question: '请问按什么时间粒度汇总？',
+          selected: ['按周统计（推荐）'],
+          other_text: '含周末数据',
+        },
+      ],
+    });
+
+    await expect(
+      tool.execute(
+        'tc-ask-bad',
+        {
+          questions: [{ question: '单一选项？', options: [{ label: '仅此一项' }, { label: '   ' }] }],
+        },
+        undefined,
+        undefined,
+        {} as never,
+      ),
+    ).rejects.toThrow('at least 2 non-empty options');
   });
 });

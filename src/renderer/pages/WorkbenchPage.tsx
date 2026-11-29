@@ -966,7 +966,7 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
   }
 
   const apps = snapshot?.manifest.apps ?? [];
-  const effectiveAppId = activeAppId || initialBuild?.appId || '';
+  const effectiveAppId = initialBuild?.appId || activeAppId || '';
   const assistantProfile = editMode || Boolean(initialBuild) ? 'workbench-build' : 'workbench-copilot';
   const showHero = !initialBuild && (creatingNew || apps.length === 0);
   const showGeneratingCanvas = Boolean(

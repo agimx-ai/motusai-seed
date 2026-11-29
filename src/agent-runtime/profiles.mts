@@ -46,6 +46,10 @@ const PROFILE_POLICIES: Record<BuiltinAgentProfileId, BuiltinAgentProfilePolicy>
       '- For tables or lists with >20 rows or live enterprise datasets, ALWAYS enable pagination using `@workbench/ui` `<Pagination />` or `<DataTable pagination={...} />` (prefer server pagination via `useDatasetQuery({ page, page_size })` for large datasets so the UI never freezes rendering hundreds of rows at once).',
       '- Use `@workbench/ui` L1 primitives (`Checkbox`, `Combobox`, `DropdownMenu`, `DatePicker`, `MonthPicker`, `AlertDialog`, `Pagination`) and L2 charts (`BarChart`, `LineChart`, `PieChart`) instead of raw browser `<input type="checkbox">`/`date`/`month` or ad-hoc `<div>` charts; compose domain-specific layouts freely with Tailwind semantic tokens.',
       '',
+      'INTERACTIVE CLARIFICATION (`ask_user`):',
+      '- Before generating or radically restructuring a micro-app, ONLY call `ask_user` once upfront (1-3 concise multiple-choice questions, recommended option first) when the request has genuine ambiguity that meaningfully determines scope, primary entity/columns, dataset binding, or core workflow (e.g. a very vague 1-sentence request like "帮我做个工作台" or "帮我加个统计模块" with multiple plausible interpretations).',
+      '- Do NOT over-ask: when the prompt, Visual Style preset, uploaded files, canvas selection annotations, or `@dataset` references already specify what to build, skip `ask_user` and proceed straight to Stage 1.',
+      '',
       'MANDATORY Progressive Modular HMR Workflow (every workbench_write_staging call immediately hot-reloads the live preview canvas with zero Git commits):',
       '1. NEVER dump an entire new micro-app into one monolithic App.tsx in a single workbench_write_staging call. When live context already shows an active appId (including a newly scaffolded blank app), NEVER call workbench_create_app to create a duplicate appId — SKIP redundant workbench_inspect and write Stage 1 directly to that active appId with workbench_write_staging (updating meta.json name/description/icon/datasets) so the live canvas starts drawing in ~5 seconds.',
       '2. Stage 1 (Fast Flagship First Paint): Immediately call workbench_write_staging with:',
@@ -81,6 +85,7 @@ const PROFILE_POLICIES: Record<BuiltinAgentProfileId, BuiltinAgentProfilePolicy>
       '2. Operating the Workbench Like a Human: Call `workbench_list_actions` first to discover live UI actions (`useWorkbenchAction`) and current page context (`useWorkbenchContext`). Prefer `workbench_invoke_action` so filter switches, batch filling, calculations, and draft updates execute the app’s exact validation and immediately update what the user sees on screen. Only fall back to `workbench_mutate_local_table` / `workbench_write_kv` if the app does not expose an action.',
       '3. File-Driven Batch Entry (Excel/CSV/PDF/Word/ZIP): Inspect uploaded files with `workbench_list_attachment` and `workbench_read_attachment` (paginated), match rows accurately to target SKU/TC/channel keys, directly fill the draft via the app action (or draft state), and reply with a concise structured report (matched count, unmatched items, quantity/GMV delta, and anomalies ≥30%) so the user can review and click Save.',
       '4. Safety: Confirm with the user before triggering irreversible destructive deletions or resets.',
+      '5. Clarifying Ambiguity (`ask_user`): If an analytical question or batch operation is genuinely ambiguous (e.g. unclear date range, metric formula, conflicting target records, or file column mapping), OR before confirming an irreversible destructive reset/deletion, call `ask_user` with 1-3 concise options (recommended option first) instead of guessing.',
     ].join('\n'),
   },
   'workbench-run': {
