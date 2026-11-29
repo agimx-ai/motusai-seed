@@ -35,7 +35,7 @@ export function SidebarResizeHandle({ width, onResize, onDragChange }: {
       aria-valuemin={defaultSidebarWidth}
       aria-valuemax={maxSidebarWidth}
       aria-valuenow={width}
-      className="absolute inset-y-0 right-0 z-[45] col-start-1 col-end-2 row-start-1 row-end-2 w-2 translate-x-1/2 touch-none cursor-col-resize outline-none [-webkit-app-region:no-drag] after:absolute after:inset-y-0 after:left-1/2 after:w-px hover:after:bg-input"
+      className="absolute top-[44px] bottom-2 right-0 z-[45] col-start-1 col-end-2 row-start-1 row-end-2 w-2 translate-x-1/2 touch-none cursor-col-resize outline-none [-webkit-app-region:no-drag] after:absolute after:inset-y-0 after:left-1/2 after:w-px hover:after:bg-input"
       onPointerDown={(event) => {
         if (event.button !== 0 || drag.current) return;
         event.preventDefault();

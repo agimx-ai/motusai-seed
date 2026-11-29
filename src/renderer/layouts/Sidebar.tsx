@@ -152,19 +152,16 @@ export function Sidebar({
   return (
     <aside
       id="seed-left-sidebar"
-      className={cx(
-        'seed-sidebar relative z-20 min-h-0 min-w-0 overflow-hidden border-r text-sidebar-foreground transition-[border-color] duration-200 ease-out seed-reduced-motion:transition-none',
-        collapsed ? 'border-transparent' : 'border-border',
-      )}
+      className="seed-sidebar relative z-20 min-h-0 min-w-0 overflow-hidden text-sidebar-foreground"
       aria-hidden={collapsed}
       inert={collapsed}
     >
-      <div className="flex h-full min-h-0 shrink-0 flex-col px-4 pb-0" style={{ width }}>
-        <div className="mb-4 flex min-h-6 items-center gap-1 px-1">
-          <div className="min-w-0 flex-1 truncate font-display text-[16px] font-semibold leading-6 tracking-[-.015em]">
+      <div className="flex h-full min-h-0 shrink-0 flex-col pl-3 pr-2.5 pb-0" style={{ width }}>
+        <div className="mb-2.5 flex min-h-6 items-center gap-1 px-1.5">
+          <div className="min-w-0 flex-1 truncate font-display text-[15px] font-semibold leading-6 tracking-[-.015em]">
             {appName}
           </div>
-          <div className="-mr-3 flex shrink-0 items-center gap-1">
+          <div className="-mr-1.5 flex shrink-0 items-center gap-1">
             <SidebarNotificationBell
               pluginUpdateCount={pluginUpdateCount}
               experienceTipCount={experienceTipCount}
@@ -187,7 +184,7 @@ export function Sidebar({
               onNavigate={navigate}
               onOpenPlugin={onOpenPlugin}
             />
-            <div className="relative -mx-4 mt-auto border-t border-border">
+            <div className="relative -ml-3 -mr-2.5 mt-auto border-t border-black/[0.06] px-1 dark:border-white/[0.07]">
               {showLowCredits && (
                 <div className={accountMenuSurfaceClass}>
                   <div className="px-2 py-2 text-foreground">

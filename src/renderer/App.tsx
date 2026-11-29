@@ -334,8 +334,8 @@ export default function App() {
   const windowNavigation = (
     <WindowNavigation
       className={isMac
-        ? 'absolute left-[88px] top-2 z-[70]'
-        : 'absolute left-2 top-[14px] z-[70] col-start-2 col-end-3'}
+        ? 'absolute left-[84px] top-[6px] z-[70]'
+        : 'absolute left-2 top-[6px] z-[70] col-start-2 col-end-3'}
       canGoBack={historyNeighbor(history, -1, available) !== history.index}
       canGoForward={historyNeighbor(history, 1, available) !== history.index}
       onBack={() => dispatchHistory({ type: 'step', direction: -1, available })}
@@ -349,7 +349,7 @@ export default function App() {
   return (
     <>
       <div
-        className={`relative grid h-full text-foreground ${resizingSidebar ? 'select-none' : 'transition-[grid-template-columns] duration-200 ease-out seed-reduced-motion:transition-none'}`}
+        className={`seed-app-shell relative grid h-full text-foreground ${resizingSidebar ? 'select-none' : 'transition-[grid-template-columns] duration-200 ease-out seed-reduced-motion:transition-none'}`}
         style={{ gridTemplateColumns: sidebarCollapsed ? '0 minmax(0,1fr)' : `${sidebarWidth}px minmax(0,1fr)` }}
       >
         <WindowChrome />
@@ -373,7 +373,9 @@ export default function App() {
           onToggle={() => setSidebarCollapsed(true)}
         />
         {!sidebarCollapsed && <SidebarResizeHandle width={sidebarWidth} onResize={setSidebarWidth} onDragChange={setResizingSidebar} />}
-        <section className="seed-page-frame col-start-2 grid min-h-0 min-w-0 grid-rows-[58px_minmax(0,1fr)] bg-background pb-3">
+        <section
+          className={`seed-page-frame col-start-2 grid min-h-0 min-w-0 grid-rows-[44px_minmax(0,1fr)] pr-2 pb-2 ${sidebarCollapsed ? 'pl-2' : 'pl-0'}`}
+        >
           <AppHeader
             sidebarCollapsed={sidebarCollapsed}
             view={view}
@@ -401,9 +403,10 @@ export default function App() {
               ) : undefined
             }
           />
-          <main
-            className={`h-full min-h-0 min-w-0 ${view === 'workbench' ? 'overflow-hidden p-0' : 'overflow-auto px-8 pt-0 max-[980px]:px-6'}`}
-          >
+          <div className="seed-inset-canvas relative flex min-h-0 min-w-0 flex-col overflow-hidden rounded-[12px] border border-[var(--seed-canvas-border)] bg-[var(--seed-canvas-bg)] shadow-[var(--seed-canvas-shadow)]">
+            <main
+              className={`h-full min-h-0 min-w-0 ${view === 'workbench' ? 'overflow-hidden p-0' : 'overflow-auto px-8 py-5 max-[980px]:px-6'}`}
+            >
             {view === 'workbench' && <WorkbenchPage resolvedTheme={resolvedTheme} />}
             {view === 'plugin-view' && pluginRoute && routePluginEnabled && (
               <PluginViewSurface pluginId={pluginRoute.pluginId} target={pluginRoute} onNavigationChange={setPluginNavigation} />
@@ -548,7 +551,8 @@ export default function App() {
               />
             )}
             {view === 'usage' && <UsagePage plugins={plugins} user={snapshot.user} />}
-          </main>
+            </main>
+          </div>
         </section>
       </div>
       {globalToaster}

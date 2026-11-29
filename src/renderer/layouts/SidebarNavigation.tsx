@@ -241,7 +241,7 @@ export function SidebarNavigation({
       className="-mx-2 flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain px-0.5 pb-2 [&_svg.lucide-message-circle]:scale-95"
       aria-label={t('nav.mainNavigation')}
     >
-      {/* Top Primary Action: New Workbench (matches Fig. 1 top rounded pill button) */}
+      {/* Top Primary Action: New Workbench (matches Inset Sidebar crisp elevated card button) */}
       <div className="mb-3 px-1">
         <button
           type="button"
@@ -250,8 +250,8 @@ export function SidebarNavigation({
           className={cx(
             'flex h-9 w-full items-center justify-center gap-2 rounded-[11px] border px-3 text-[13.5px] font-medium text-foreground transition-colors focus-visible:outline-none',
             view === 'workbench' && workbenchState.creatingNew
-              ? 'border-primary/50 bg-[var(--sidebar-item-active)]'
-              : 'border-border bg-[var(--sidebar-item-active)]/60 hover:bg-[var(--sidebar-item-active)]',
+              ? 'border-black/[0.14] bg-white shadow-[0_1px_2px_rgba(10,10,12,0.06)] dark:border-white/[0.18] dark:bg-white/[0.1]'
+              : 'border-black/[0.08] bg-white shadow-[0_1px_2px_rgba(10,10,12,0.04)] hover:bg-white/90 dark:border-white/[0.1] dark:bg-white/[0.06] dark:hover:bg-white/[0.1]',
           )}
         >
           <CirclePlus size={16} strokeWidth={1.8} aria-hidden="true" className="shrink-0" />

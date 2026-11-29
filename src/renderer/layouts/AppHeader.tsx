@@ -240,16 +240,13 @@ export function AppHeader({
             ? profileActions
             : null;
 
-  const showHeaderDivider =
-    view === 'plugin-view' || (view === 'workbench' && Boolean(activeWorkbenchApp) && !workbenchState.editMode);
-
   return (
     <header
-      className={`seed-app-header flex min-w-0 items-center${showHeaderDivider ? isMac ? ' seed-app-header--plugin-mac' : ' border-b border-border' : ''}${isWindows && view !== 'plugin-view' ? '' : ' justify-between'}${isMac ? ' seed-app-header--mac' : ''}${isMac && sidebarCollapsed ? ' seed-app-header--sidebar-collapsed' : ''}${!isMac ? ' seed-app-header--window-navigation' : ''}${!isMac && sidebarCollapsed ? ' seed-app-header--window-navigation-collapsed' : ''}`}
+      className={`seed-app-header flex min-w-0 items-center [-webkit-app-region:drag]${isWindows && view !== 'plugin-view' ? '' : ' justify-between'}${isMac ? ' seed-app-header--mac' : ''}${isMac && sidebarCollapsed ? ' seed-app-header--sidebar-collapsed' : ''}${!isMac ? ' seed-app-header--window-navigation' : ''}${!isMac && sidebarCollapsed ? ' seed-app-header--window-navigation-collapsed' : ''}`}
     >
       {article ? (
         <button
-          className="-mx-2 inline-flex h-9 shrink-0 items-center gap-1 rounded-lg px-2 text-[16px] font-medium text-foreground hover:bg-muted"
+          className="-mx-2 inline-flex h-8 shrink-0 items-center gap-1 rounded-lg px-2 text-[14px] font-medium text-foreground [-webkit-app-region:no-drag] hover:bg-muted"
           type="button"
           onClick={article.onBack}
           aria-label={t('experienceTips.backToList')}
@@ -259,12 +256,12 @@ export function AppHeader({
         </button>
       ) : (view === 'plugins' && selectedPlugin || view === 'plugin-view' && navigation?.path.length) ? (
         <nav
-          className={`seed-header-breadcrumbs flex min-w-0 items-center whitespace-nowrap text-[14px] font-normal leading-none [-webkit-app-region:no-drag] ${hasBreadcrumbRoot ? 'gap-1' : 'gap-2'}`}
+          className={`seed-header-breadcrumbs flex min-w-0 items-center whitespace-nowrap text-[13.5px] font-normal leading-none [-webkit-app-region:no-drag] ${hasBreadcrumbRoot ? 'gap-1' : 'gap-2'}`}
           aria-label={t('plugins.breadcrumb')}
           aria-busy={navigation?.busy || undefined}
         >
           {hasBreadcrumbRoot && <button
-            className="-mx-2 inline-flex h-9 shrink-0 items-center rounded-lg px-2 text-[16px] font-medium text-foreground transition"
+            className="-mx-2 inline-flex h-8 shrink-0 items-center rounded-lg px-2 text-[14px] font-medium text-foreground transition"
             type="button"
             onClick={onBackToPlugins}
           >
@@ -272,13 +269,13 @@ export function AppHeader({
           </button>}
           {breadcrumbs.map((item, index) => (
             <Fragment key={item.id === null ? 'root' : `item:${item.id}`}>
-              {(hasBreadcrumbRoot || index > 0) && <ChevronRight size={16} className="min-w-0 text-muted-foreground" aria-hidden="true" />}
+              {(hasBreadcrumbRoot || index > 0) && <ChevronRight size={15} className="min-w-0 text-muted-foreground" aria-hidden="true" />}
               {index === breadcrumbs.length - 1 ? (
                 <span className="seed-header-breadcrumb seed-header-breadcrumb--tail min-w-0 truncate text-foreground" aria-current="page" title={item.label}>{item.label}</span>
               ) : (
                 <button
                   type="button"
-                  className={`seed-header-breadcrumb seed-header-breadcrumb--${index < breadcrumbs.length - 2 ? 'middle' : 'tail'} -mx-2 inline-flex h-9 min-w-0 items-center rounded-lg px-2 text-muted-foreground transition hover:text-foreground disabled:cursor-wait`}
+                  className={`seed-header-breadcrumb seed-header-breadcrumb--${index < breadcrumbs.length - 2 ? 'middle' : 'tail'} -mx-2 inline-flex h-8 min-w-0 items-center rounded-lg px-2 text-muted-foreground transition hover:text-foreground disabled:cursor-wait`}
                   disabled={navigation?.busy}
                   onClick={() => void navigation?.navigate(item.id)}
                   aria-label={item.label}
@@ -290,14 +287,14 @@ export function AppHeader({
           ))}
         </nav>
       ) : view === 'plugin-view' ? (
-        <h1 className="m-0 min-w-0 truncate text-[14px] font-normal" title={title}>{title}</h1>
+        <h1 className="m-0 min-w-0 truncate text-[13.5px] font-medium" title={title}>{title}</h1>
       ) : isWindows ? (
-        <div className={`flex items-center ${view === 'usage' ? 'gap-2' : 'gap-1'}`}>
-          <h1 className="m-0 text-[16px] font-medium">{title}</h1>
+        <div className={`flex items-center [-webkit-app-region:no-drag] ${view === 'usage' ? 'gap-2' : 'gap-1'}`}>
+          <h1 className="m-0 text-[14px] font-medium">{title}</h1>
           {actions}
         </div>
       ) : (
-        <h1 className="m-0 text-[16px] font-medium">{title}</h1>
+        <h1 className="m-0 truncate text-[13.5px] font-medium">{title}</h1>
       )}
       {view === 'plugin-view' && navigation?.actions?.length ? <div className="flex shrink-0 items-center gap-0.5 [-webkit-app-region:no-drag]">{navigation.actions.map((action) => {
         const key = action.icon.replace(/(^|-)([a-z])/g, (_match, _dash: string, letter: string) => letter.toUpperCase());

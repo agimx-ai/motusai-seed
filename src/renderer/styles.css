@@ -37,6 +37,31 @@
 }
 
 @layer base {
+  :root {
+    --background: #ffffff;
+    --foreground: #0a0a0c;
+    --seed-shell-bg: #f6f6f7;
+    --seed-canvas-bg: #ffffff;
+    --seed-canvas-border: rgba(10, 10, 12, 0.08);
+    --seed-canvas-shadow: 0 1px 2px rgba(10, 10, 12, 0.03);
+    --sidebar-item-active: rgba(10, 10, 12, 0.06);
+  }
+
+  :root[data-theme='dark'],
+  :root.dark {
+    --background: #070708;
+    --foreground: #ffffff;
+    --card: #0e0e11;
+    --main-surface-primary: #070708;
+    --main-surface-secondary: #0e0e11;
+    --color-text-primary: #ffffff;
+    --seed-shell-bg: #111114;
+    --seed-canvas-bg: #070708;
+    --seed-canvas-border: rgba(255, 255, 255, 0.09);
+    --seed-canvas-shadow: 0 1px 3px rgba(0, 0, 0, 0.45);
+    --sidebar-item-active: rgba(255, 255, 255, 0.08);
+  }
+
   :root[data-platform='win32'] {
     --seed-window-control-width: 46px;
   }
@@ -426,9 +451,13 @@
   }
 }
 
+.seed-app-shell {
+  background: var(--seed-shell-bg);
+}
+
 .seed-sidebar {
-  padding-top: 50px;
-  background: linear-gradient(180deg, rgba(247, 250, 252, 0.95) 0%, rgba(238, 248, 251, 0.92) 100%);
+  padding-top: 44px;
+  background: transparent;
 }
 
 .seed-sidebar-label[data-overflowing] {
@@ -442,66 +471,25 @@
 .seed-app-header {
   position: relative;
   z-index: 40;
-  padding-right: 24px;
-  padding-left: 24px;
+  height: 44px;
+  padding-inline: 4px;
   transition:
-    padding-left 200ms ease-out,
-    transform 200ms ease-out;
+    padding-left 200ms ease-out;
 }
 
-.seed-app-header--mac {
-  transform: translateY(-6px);
+.seed-inset-canvas:has(> main > [data-plugin-view-surface] .seed-plugin-body > [data-plugin-view-layout='edge-to-edge']),
+.seed-inset-canvas:has(> main > [data-workbench-layout='edge-to-edge']) {
+  --seed-view-inset-block-end: 0px;
+  --seed-view-inset-inline: 0px;
 }
 
-.seed-app-header--plugin-mac::after {
-  content: '';
-  position: absolute;
-  inset-inline: 0;
-  bottom: 6px;
-  border-bottom: 1px solid var(--border);
-}
-
-.seed-page-frame:has(> main > [data-plugin-view-surface] .seed-plugin-body > [data-plugin-view-layout='edge-to-edge']),
-.seed-page-frame:has(> main > [data-workbench-layout='edge-to-edge']) {
-  --seed-view-inset-block-end: calc(var(--spacing) * 3);
-  --seed-view-inset-inline: calc(var(--spacing) * 8);
-  padding-block-end: 0;
-
-  @media (width < 980px) {
-    --seed-view-inset-inline: calc(var(--spacing) * 6);
-  }
-
-  > main {
-    padding-inline: 0;
-  }
-
-  &:has(> .seed-app-header--plugin-mac) {
-    --seed-view-inset-block-start: 12px;
-    grid-template-rows: calc(58px - var(--seed-view-inset-block-start)) minmax(0, 1fr);
-
-    /* Reclaim the space below the divider while keeping the title and actions centered at the same height. */
-    > .seed-app-header--plugin-mac {
-      box-sizing: border-box;
-      padding-block-start: var(--seed-view-inset-block-start);
-    }
-
-    > .seed-app-header--plugin-mac::after {
-      bottom: -6px;
-    }
-  }
-}
-
-.seed-page-frame:has(> main > [data-workbench-layout='framed']):has(> .seed-app-header--mac) {
-  grid-template-rows: 48px minmax(0, 1fr);
-
-  > .seed-app-header--mac {
-    box-sizing: border-box;
-    padding-block-start: 10px;
-  }
+.seed-inset-canvas:has(> main > [data-plugin-view-surface] .seed-plugin-body > [data-plugin-view-layout='edge-to-edge']) > main,
+.seed-inset-canvas:has(> main > [data-workbench-layout='edge-to-edge']) > main {
+  padding: 0;
 }
 
 .seed-app-header--sidebar-collapsed {
-  padding-left: 196px;
+  padding-left: 192px;
 }
 
 .seed-app-header--window-navigation {
@@ -510,6 +498,10 @@
 
 .seed-app-header--window-navigation-collapsed {
   padding-left: 116px;
+}
+
+:root[data-platform='win32'] .seed-app-header {
+  padding-right: 142px;
 }
 
 .seed-header-breadcrumbs {
@@ -553,7 +545,7 @@
 }
 
 :root[data-platform='win32'] .seed-sidebar {
-  padding-top: 16px;
+  padding-top: 12px;
 }
 
 [data-reduced-motion='true'] .seed-app-header {
@@ -561,37 +553,18 @@
 }
 
 .seed-account-menu {
-  border-color: var(--overlay-border);
-  --sidebar-menu-surface: rgba(247, 251, 252, 0.94);
+  border-color: var(--seed-canvas-border);
+  --sidebar-menu-surface: rgba(255, 255, 255, 0.94);
   background: var(--sidebar-menu-surface);
   box-shadow: var(--overlay-shadow);
   backdrop-filter: blur(20px) saturate(1.15);
-  --sidebar-menu-divider: rgba(30, 50, 58, 0.09);
+  --sidebar-menu-divider: rgba(10, 10, 12, 0.08);
 }
 
-:root[data-theme='dark'] .seed-sidebar {
-  background: linear-gradient(180deg, rgba(38, 55, 65, 0.95) 0%, rgba(34, 49, 55, 0.92) 100%);
-}
-
-:root:is([data-platform='darwin'], [data-platform='win32'])[data-theme='dark'] :is(.seed-sidebar, .seed-quick-actions-menu) {
-  --sidebar-item-active: rgba(255, 255, 255, 0.09);
-}
-
-:root:is([data-platform='darwin'], [data-platform='win32'])[data-theme='dark'] .seed-sidebar {
-  background: linear-gradient(180deg, rgba(34, 34, 34, 0.72) 0%, rgba(27, 27, 27, 0.66) 100%);
-}
-
-:root[data-theme='dark'] .seed-account-menu {
-  --sidebar-menu-surface: rgba(39, 55, 63, 0.95);
+:root[data-theme='dark'] .seed-account-menu,
+:root.dark .seed-account-menu {
+  --sidebar-menu-surface: rgba(24, 24, 28, 0.94);
   --sidebar-menu-divider: rgba(255, 255, 255, 0.09);
-}
-
-:root[data-platform='darwin'][data-theme='dark'] .seed-account-menu {
-  --sidebar-menu-surface: rgba(32, 32, 32, 0.84);
-}
-
-:root[data-platform='win32'][data-theme='dark'] .seed-account-menu {
-  --sidebar-menu-surface: rgba(32, 32, 32, 0.84);
 }
 
 /* App assets follow the explicit theme, including a manual override of system appearance. */
@@ -710,4 +683,3 @@
   animation: none;
   opacity: 0;
 }
-
