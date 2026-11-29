@@ -1,5 +1,6 @@
 import {
   AlertTriangle,
+  Check,
   Database,
   FileArchive,
   FileSpreadsheet,
@@ -51,6 +52,7 @@ import {
   type ActiveMentionMatch,
 } from './workbench-mentions';
 import { WorkbenchMentionPopover } from './WorkbenchMentionPopover';
+import { WorkbenchStyleThumbnail } from './WorkbenchStyleThumbnail';
 import {
   DEFAULT_WORKBENCH_STYLE_ID,
   WORKBENCH_STYLE_PRESETS,
@@ -292,21 +294,21 @@ export function WorkbenchNewHero({
   };
 
   return (
-    <div className="flex h-full min-h-0 flex-1 flex-col items-center justify-center px-6 pb-12">
+    <div className="@container flex h-full min-h-0 flex-1 flex-col items-center justify-center px-6 pb-10 sm:px-8">
       {/* Brand Title Row */}
       <motion.div
         initial={reducedMotion ? false : { opacity: 0, y: 8 }}
         animate={{ opacity: 1, y: 0 }}
         exit={reducedMotion ? undefined : { opacity: 0, y: -12 }}
         transition={{ duration: reducedMotion ? 0 : 0.22 }}
-        className="mb-7 flex items-center gap-2.5"
+        className="mb-7 @5xl:mb-8 flex items-center gap-2.5"
       >
         <div className="flex h-8 w-7 shrink-0 items-center justify-center overflow-visible text-foreground">
           <div className="origin-center scale-[0.52]">
             <AppLogo />
           </div>
         </div>
-        <h2 className="m-0 text-[24px] font-semibold tracking-tight text-foreground">
+        <h2 className="m-0 text-[24px] @5xl:text-[26px] font-semibold tracking-tight text-foreground">
           {t('workbench.hero.title')}
         </h2>
         <span className="rounded-full border border-border bg-secondary px-2 py-0.5 text-[11px] font-medium text-secondary-foreground">
@@ -318,10 +320,11 @@ export function WorkbenchNewHero({
       <motion.div
         layoutId={reducedMotion ? undefined : 'workbench-composer-shell'}
         transition={WORKBENCH_COMPOSER_SPRING}
-        className="relative w-full max-w-[560px]"
+        className="relative w-full max-w-[clamp(560px,62cqi,740px)]"
       >
         <PromptComposer
           value={prompt}
+          textareaClassName="min-h-[58px] @5xl:min-h-[72px]"
           onChange={(val, caretIndex) => {
             setPrompt(val);
             syncMentionFromText(val, caretIndex);
@@ -515,7 +518,7 @@ export function WorkbenchNewHero({
         />
       </motion.div>
 
-      {/* Site Visual Style Presets Row (replaces redundant business quick prompts) */}
+      {/* Site Visual Style Presets Row (5-column mini website snapshot cards) */}
       <motion.div
         initial={reducedMotion ? false : { opacity: 0, y: 6 }}
         animate={{ opacity: 1, y: 0 }}
@@ -523,34 +526,42 @@ export function WorkbenchNewHero({
         transition={{ duration: reducedMotion ? 0 : 0.2 }}
         role="radiogroup"
         aria-label={t('workbench.hero.styleLabel')}
-        className="mt-4 flex max-w-[560px] flex-wrap items-center justify-center gap-2"
+        className="mt-5 grid w-full max-w-[clamp(560px,62cqi,740px)] grid-cols-5 gap-2.5"
       >
         {WORKBENCH_STYLE_PRESETS.map((preset) => {
           const active = preset.id === styleId;
           return (
-            <Tooltip key={preset.id} content={t(preset.descKey)}>
+            <Tooltip key={preset.id} content={t(preset.descKey)} side="bottom">
               <button
                 type="button"
                 role="radio"
                 aria-checked={active}
                 disabled={busy}
                 onClick={() => setStyleId(preset.id)}
-                className={`inline-flex cursor-pointer items-center gap-2 rounded-full border px-3 py-1.5 text-xs transition-all disabled:opacity-50 ${
+                className={`group relative flex w-full cursor-pointer flex-col overflow-hidden rounded-[12px] border p-1.5 text-left transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#007aff]/40 disabled:opacity-50 ${
                   active
-                    ? 'border-foreground/30 bg-card font-medium text-foreground shadow-xs'
-                    : 'border-border/75 bg-card/65 text-muted-foreground hover:border-border hover:bg-card hover:text-foreground'
+                    ? 'border-border/80 bg-card shadow-[0_2px_8px_-4px_rgba(0,0,0,0.08)] dark:shadow-[0_4px_12px_-4px_rgba(0,0,0,0.45)]'
+                    : 'border-border/75 bg-card/65 hover:-translate-y-0.5 hover:border-border hover:bg-card hover:shadow-xs'
                 }`}
               >
-                <span className="inline-flex items-center -space-x-1" aria-hidden="true">
-                  {preset.swatches.map((hex, idx) => (
+                <div className="relative aspect-[16/10] w-full overflow-hidden rounded-[7px] border border-black/[0.06] dark:border-white/[0.08]">
+                  <WorkbenchStyleThumbnail presetId={preset.id} />
+                  {active && (
                     <span
-                      key={idx}
-                      className="inline-block h-2.5 w-2.5 rounded-full ring-1 ring-black/10 dark:ring-white/15"
-                      style={{ backgroundColor: hex }}
-                    />
-                  ))}
+                      aria-hidden="true"
+                      className="absolute top-1 right-1 grid size-4 place-items-center rounded-full bg-foreground text-background shadow-xs"
+                    >
+                      <Check size={10} strokeWidth={2.75} />
+                    </span>
+                  )}
+                </div>
+                <span
+                  className={`mt-1.5 block w-full truncate text-center text-[11.5px] leading-tight ${
+                    active ? 'font-medium text-foreground' : 'text-muted-foreground group-hover:text-foreground'
+                  }`}
+                >
+                  {t(preset.labelKey)}
                 </span>
-                <span>{t(preset.labelKey)}</span>
               </button>
             </Tooltip>
           );

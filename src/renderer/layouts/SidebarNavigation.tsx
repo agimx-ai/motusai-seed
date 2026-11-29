@@ -22,11 +22,27 @@ import { pluginSidebar, type PluginSidebarEntry } from '../features/plugins/plug
 import { workbenchSidebar } from '../features/workbench/workbench-sidebar-store';
 import { NavigationCount } from '../components/NavigationCount';
 
-export function SidebarEntryIcon({ name, sources }: { name?: string; sources?: PluginSidebarEntry['iconSources'] }) {
-  if (sources) return <ThemedIcon iconDataUrl={sources.light} iconDarkDataUrl={sources.dark} className="h-[17px] w-[17px]" />;
+export function SidebarEntryIcon({
+  name,
+  sources,
+  size = 16,
+}: {
+  name?: string;
+  sources?: PluginSidebarEntry['iconSources'];
+  size?: 15 | 16;
+}) {
+  if (sources) {
+    return (
+      <ThemedIcon
+        iconDataUrl={sources.light}
+        iconDarkDataUrl={sources.dark}
+        className={size === 15 ? 'h-[15px] w-[15px]' : 'h-4 w-4'}
+      />
+    );
+  }
   const key = name?.replace(/(^|-)([a-z])/g, (_match, _dash: string, letter: string) => letter.toUpperCase());
   const Icon = key ? (icons[key as keyof typeof icons] ?? Circle) : Circle;
-  return <Icon size={17} strokeWidth={1.8} aria-hidden="true" className="shrink-0" />;
+  return <Icon size={size} strokeWidth={1.8} aria-hidden="true" className="shrink-0" />;
 }
 
 function SidebarNavigationLabel({ title }: { title: string }) {
@@ -133,10 +149,10 @@ export function SidebarNavigation({
       <li key={key} className="min-w-0 list-none">
         <div
           className={cx(
-            'flex min-w-0 items-center rounded-[10px] text-[14px] transition-colors',
+            'group/nav flex min-w-0 items-center rounded-[10px] text-[13.5px] transition-colors',
             active
-              ? 'bg-[var(--sidebar-item-active)] text-foreground'
-              : 'text-muted-foreground hover:bg-[var(--sidebar-item-active)] hover:text-foreground',
+              ? 'bg-[var(--sidebar-item-active)] font-medium text-foreground'
+              : 'text-foreground/82 hover:bg-[var(--sidebar-item-active)] hover:text-foreground dark:text-foreground/85',
           )}
         >
           <button
@@ -148,7 +164,14 @@ export function SidebarNavigation({
             aria-label={badge ? `${title}, ${badge.count}` : undefined}
             {...(!open ? { 'aria-expanded': expanded } : {})}
           >
-            {icon}
+            <span
+              className={cx(
+                'inline-flex shrink-0 items-center transition-colors',
+                active ? 'text-foreground' : 'text-foreground/55 group-hover/nav:text-foreground/80',
+              )}
+            >
+              {icon}
+            </span>
             <SidebarNavigationLabel title={title} />
             {badge && (
               <NavigationCount>
@@ -261,8 +284,8 @@ export function SidebarNavigation({
 
       {/* Primary Built-in Nav: Plugins & Tips */}
       <ul className="m-0 grid gap-px p-0">
-        {builtin('plugins', <Blocks size={17} strokeWidth={1.8} aria-hidden="true" />)}
-        {builtin('experience-tips', <BookOpen size={17} strokeWidth={1.8} aria-hidden="true" />)}
+        {builtin('plugins', <Blocks size={16} strokeWidth={1.8} aria-hidden="true" />)}
+        {builtin('experience-tips', <BookOpen size={16} strokeWidth={1.8} aria-hidden="true" />)}
         {topLevelPluginEntries.map((entry) => pluginNode(entry, 0))}
       </ul>
 
@@ -364,18 +387,27 @@ export function SidebarNavigation({
                   onClick={() => handleSelectWorkbenchApp(app.id)}
                   aria-current={active ? 'page' : undefined}
                   className={cx(
-                    'flex h-8 w-full min-w-0 items-center gap-2.5 rounded-[10px] px-3 text-left text-[13.5px] transition-colors focus-visible:outline-none',
+                    'group/app flex h-8 w-full min-w-0 items-center gap-2.5 rounded-[10px] px-3 text-left text-[13.5px] transition-colors focus-visible:outline-none',
                     active
                       ? 'bg-[var(--sidebar-item-active)] font-medium text-foreground'
-                      : 'text-muted-foreground hover:bg-[var(--sidebar-item-active)] hover:text-foreground',
+                      : 'text-foreground/82 hover:bg-[var(--sidebar-item-active)] hover:text-foreground dark:text-foreground/85',
                   )}
                 >
                   {running ? (
                     <Loader2 size={15} strokeWidth={2} aria-hidden="true" className="shrink-0 animate-spin text-primary" />
-                  ) : app.icon && app.icon !== 'layout-grid' ? (
-                    <SidebarEntryIcon name={app.icon} />
                   ) : (
-                    <LayoutGrid size={15} strokeWidth={1.8} aria-hidden="true" className="shrink-0 opacity-80" />
+                    <span
+                      className={cx(
+                        'inline-flex shrink-0 items-center transition-colors',
+                        active ? 'text-foreground' : 'text-foreground/55 group-hover/app:text-foreground/80',
+                      )}
+                    >
+                      {app.icon && app.icon !== 'layout-grid' ? (
+                        <SidebarEntryIcon name={app.icon} size={15} />
+                      ) : (
+                        <LayoutGrid size={15} strokeWidth={1.8} aria-hidden="true" className="shrink-0" />
+                      )}
+                    </span>
                   )}
                   <SidebarNavigationLabel title={app.name} />
                   {app.pinned && (

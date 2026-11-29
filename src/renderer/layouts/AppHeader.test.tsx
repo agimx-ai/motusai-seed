@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { SeedI18nProvider } from '../i18n';
 import { AppHeader } from './AppHeader';
 import type { PluginHeaderNavigation } from '../features/plugins/plugin-navigation';
@@ -103,6 +103,7 @@ describe('workbench header actions', () => {
     workbenchSidebar.resetForTest({
       loaded: true,
       activeAppId: 'app-1',
+      creatingNew: false,
       editMode: false,
       apps: [
         {
@@ -158,6 +159,7 @@ describe('workbench header actions', () => {
     workbenchSidebar.resetForTest({
       loaded: true,
       activeAppId: 'app-1',
+      creatingNew: false,
       editMode: true,
       apps: [
         {
@@ -224,6 +226,7 @@ describe('workbench header actions', () => {
     workbenchSidebar.resetForTest({
       loaded: true,
       activeAppId: 'app-1',
+      creatingNew: false,
       editMode: true,
       apps: [
         {
@@ -276,6 +279,7 @@ describe('workbench header actions', () => {
     workbenchSidebar.resetForTest({
       loaded: true,
       activeAppId: 'app-1',
+      creatingNew: false,
       editMode: true,
       apps: [
         {
@@ -310,4 +314,49 @@ describe('workbench header actions', () => {
 
     dispose();
   });
+
+  it('defaults cold start to creatingNew=true and hides per-app title and edit controls on hero view', async () => {
+    window.motusWindow = { platform: 'darwin' } as any;
+    window.motusSeed = { snapshot: async () => ({ locale: 'zh-CN', languagePreference: 'zh-CN' }), subscribe: () => () => {} } as any;
+    workbenchSidebar.resetForTest({
+      loaded: true,
+      activeAppId: 'app-1',
+      apps: [
+        {
+          id: 'app-1',
+          name: '渠道填报工作台',
+          description: '',
+          icon: 'layout-grid',
+          pinned: false,
+          order: 0,
+          updatedAt: '2026-11-28T00:00:00Z',
+        },
+      ],
+    });
+
+    expect(workbenchSidebar.snapshot().creatingNew).toBe(true);
+
+    render(
+      <SeedI18nProvider>
+        <AppHeader
+          sidebarCollapsed={false}
+          view="workbench"
+          refreshing={false}
+          onBackToPlugins={vi.fn()}
+          onRefreshPlugins={vi.fn()}
+          onEditProfile={vi.fn()}
+          onAddCredits={vi.fn()}
+        />
+      </SeedI18nProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByRole('banner')).toBeTruthy();
+    });
+    expect(screen.queryByText('渠道填报工作台')).toBeNull();
+    expect(screen.queryByRole('button', { name: '编辑' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '历史版本' })).toBeNull();
+    expect(screen.getByRole('button', { name: '发布' })).toBeTruthy();
+  });
 });
+

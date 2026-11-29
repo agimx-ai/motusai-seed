@@ -107,4 +107,36 @@ describe('WorkbenchNewHero voice input', () => {
     await waitFor(() => expect(bridge.workbenchVoiceStart).toHaveBeenCalledTimes(1));
     expect(await screen.findByText('Listening...')).toBeTruthy();
   });
+
+  it('renders 5 mini website snapshot style cards and passes selected style directive on submit', async () => {
+    const onSubmitPrompt = vi.fn();
+    renderHero({ onSubmitPrompt });
+
+    const radios = screen.getAllByRole('radio');
+    expect(radios).toHaveLength(5);
+    for (const radio of radios) {
+      expect(radio.querySelector('svg')).toBeTruthy();
+    }
+
+    const minimalStudio = screen.getByRole('radio', { name: '极简工坊' });
+    const dataCommand = screen.getByRole('radio', { name: '数据指挥舱' });
+    expect(minimalStudio.getAttribute('aria-checked')).toBe('true');
+    expect(dataCommand.getAttribute('aria-checked')).toBe('false');
+
+    fireEvent.click(dataCommand);
+    expect(minimalStudio.getAttribute('aria-checked')).toBe('false');
+    expect(dataCommand.getAttribute('aria-checked')).toBe('true');
+
+    const textbox = screen.getByRole('textbox');
+    fireEvent.change(textbox, { target: { value: '生成实时运营看板' } });
+    fireEvent.click(screen.getByRole('button', { name: '发送' }));
+
+    expect(onSubmitPrompt).toHaveBeenCalledWith(
+      expect.objectContaining({
+        prompt: '生成实时运营看板',
+        stylePrompt: expect.stringContaining('Data Command / 数据指挥舱'),
+      }),
+    );
+  });
 });
+

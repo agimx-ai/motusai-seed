@@ -211,13 +211,13 @@ export function PromptComposer({
         <div
           className={cn(
             'flex items-center justify-between gap-2 px-2.5',
-            compact ? 'min-h-[28px] pt-1.5 pb-2.5' : 'min-h-[72px] pt-2 pb-4',
+            compact ? 'min-h-[28px] pt-1.5 pb-2.5' : 'min-h-[68px] pt-2 pb-3.5',
           )}
         >
           <span
             className={cn(
               'truncate text-black/55 dark:text-white/55',
-              compact ? 'text-[13px]' : 'text-[15px]',
+              compact ? 'text-[13px]' : 'text-[14px] font-normal',
             )}
           >
             {isVoiceTranscribing
@@ -247,10 +247,10 @@ export function PromptComposer({
             onKeyDown={onKeyDown}
             placeholder={showGhostSuggestion ? '' : placeholder}
             className={cn(
-              'block w-full resize-none bg-transparent text-black/90 placeholder:text-black/35 focus:outline-none disabled:opacity-50 dark:text-white/90 dark:placeholder:text-white/35',
+              'block w-full resize-none bg-transparent font-normal text-black/[0.84] placeholder:text-black/38 focus:outline-none disabled:opacity-50 dark:text-white/[0.90] dark:placeholder:text-white/38',
               compact
                 ? 'max-h-28 px-2.5 pt-1.5 pb-2.5 text-[13.5px] leading-5'
-                : 'px-2.5 pt-2 pb-4 text-[15px] leading-relaxed',
+                : 'px-2.5 pt-2 pb-3.5 text-[14px] leading-[1.55]',
               textareaClassName,
             )}
           />
@@ -259,10 +259,10 @@ export function PromptComposer({
               data-slot="prompt-composer-ghost"
               aria-hidden="true"
               className={cn(
-                'pointer-events-none select-none overflow-hidden text-black/38 dark:text-white/38',
+                'pointer-events-none select-none overflow-hidden font-normal text-black/38 dark:text-white/38',
                 compact
                   ? 'max-h-28 px-2.5 pt-1.5 pb-2.5 text-[13.5px] leading-5'
-                  : 'px-2.5 pt-2 pb-4 text-[15px] leading-relaxed',
+                  : 'px-2.5 pt-2 pb-3.5 text-[14px] leading-[1.55]',
                 textareaClassName,
               )}
             >

@@ -39,7 +39,7 @@ export type WorkbenchSidebarState = {
 const EMPTY_STATE: WorkbenchSidebarState = {
   apps: [],
   activeAppId: '',
-  creatingNew: false,
+  creatingNew: true,
   editMode: false,
   builderPanelOpen: true,
   runningAppIds: [],
