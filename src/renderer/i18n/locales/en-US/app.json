@@ -796,15 +796,10 @@
       "removeImages": "Remove images",
       "styles": {
         "minimalStudio": "Minimal Studio",
-        "minimalStudioDesc": "Apple / Linear clarity with generous whitespace and subtle blue accents",
         "glassAura": "Glass Aura",
-        "glassAuraDesc": "Luminous gradient spotlight with translucent frosted metric capsules",
         "warmEditorial": "Warm Editorial",
-        "warmEditorialDesc": "Paper-warm surfaces, crisp hairlines, and editorial type hierarchy",
         "dataCommand": "Data Command",
-        "dataCommandDesc": "High-signal telemetry panels, trend deltas, and vivid charts",
-        "swissGrid": "Swiss Grid",
-        "swissGridDesc": "1px disciplined architectural grid, crisp radii, and bold markers"
+        "swissGrid": "Swiss Grid"
       }
     }
   },

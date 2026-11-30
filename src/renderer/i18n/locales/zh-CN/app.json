@@ -796,15 +796,10 @@
       "removeImages": "移除图片",
       "styles": {
         "minimalStudio": "极简工坊",
-        "minimalStudioDesc": "Apple / Linear 式纯净留白、柔和灰阶与克制蓝点缀",
         "glassAura": "流光玻璃",
-        "glassAuraDesc": "主视觉渐变横幅 + 半透明磨砂质感指标胶囊",
         "warmEditorial": "暖调编辑风",
-        "warmEditorialDesc": "微暖纸感底色、细线分隔与高对比刊物级排版",
         "dataCommand": "数据指挥舱",
-        "dataCommandDesc": "高密度遥测面板、清晰涨跌指标与多维数据图表",
-        "swissGrid": "瑞士网格",
-        "swissGridDesc": "清晰 1px 秩序栅格、利落方正圆角与鲜明功能标记"
+        "swissGrid": "瑞士网格"
       }
     }
   },

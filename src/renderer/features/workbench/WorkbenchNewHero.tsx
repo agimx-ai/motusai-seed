@@ -20,7 +20,7 @@ import {
 } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from '@motus-ai/seed-sdk';
-import { Tooltip, useReducedMotion } from '@motus-ai/seed-sdk/react';
+import { useReducedMotion } from '@motus-ai/seed-sdk/react';
 import type { BuiltinAgentModelSummary } from '../../../shared/agent-runtime';
 import type {
   WorkbenchBuildAttachment,
@@ -522,39 +522,38 @@ export function WorkbenchNewHero({
         {WORKBENCH_STYLE_PRESETS.map((preset) => {
           const active = preset.id === styleId;
           return (
-            <Tooltip key={preset.id} content={t(preset.descKey)} side="bottom">
-              <button
-                type="button"
-                role="radio"
-                aria-checked={active}
-                disabled={busy}
-                onClick={() => setStyleId(preset.id)}
-                className={`group relative flex w-full cursor-pointer flex-col overflow-hidden rounded-[12px] border p-1.5 text-left transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#007aff]/40 disabled:opacity-50 ${
-                  active
-                    ? 'border-border/80 bg-card shadow-[0_2px_8px_-4px_rgba(0,0,0,0.08)] dark:shadow-[0_4px_12px_-4px_rgba(0,0,0,0.45)]'
-                    : 'border-border/75 bg-card/65 hover:-translate-y-0.5 hover:border-border hover:bg-card hover:shadow-xs'
+            <button
+              key={preset.id}
+              type="button"
+              role="radio"
+              aria-checked={active}
+              disabled={busy}
+              onClick={() => setStyleId(preset.id)}
+              className={`group relative flex w-full cursor-pointer flex-col overflow-hidden rounded-[12px] border p-1.5 text-left transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#007aff]/40 disabled:opacity-50 ${
+                active
+                  ? 'border-border/80 bg-card shadow-[0_2px_8px_-4px_rgba(0,0,0,0.08)] dark:shadow-[0_4px_12px_-4px_rgba(0,0,0,0.45)]'
+                  : 'border-border/75 bg-card/65 hover:border-border hover:bg-card'
+              }`}
+            >
+              <div className="relative aspect-[16/10] w-full overflow-hidden rounded-[7px] border border-black/[0.06] dark:border-white/[0.08]">
+                <WorkbenchStyleThumbnail presetId={preset.id} />
+                {active && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute top-1 right-1 grid size-4 place-items-center rounded-full bg-foreground text-background shadow-xs"
+                  >
+                    <Check size={10} strokeWidth={2.75} />
+                  </span>
+                )}
+              </div>
+              <span
+                className={`mt-1.5 block w-full truncate text-center text-[11.5px] leading-tight ${
+                  active ? 'font-medium text-foreground' : 'text-muted-foreground group-hover:text-foreground'
                 }`}
               >
-                <div className="relative aspect-[16/10] w-full overflow-hidden rounded-[7px] border border-black/[0.06] dark:border-white/[0.08]">
-                  <WorkbenchStyleThumbnail presetId={preset.id} />
-                  {active && (
-                    <span
-                      aria-hidden="true"
-                      className="absolute top-1 right-1 grid size-4 place-items-center rounded-full bg-foreground text-background shadow-xs"
-                    >
-                      <Check size={10} strokeWidth={2.75} />
-                    </span>
-                  )}
-                </div>
-                <span
-                  className={`mt-1.5 block w-full truncate text-center text-[11.5px] leading-tight ${
-                    active ? 'font-medium text-foreground' : 'text-muted-foreground group-hover:text-foreground'
-                  }`}
-                >
-                  {t(preset.labelKey)}
-                </span>
-              </button>
-            </Tooltip>
+                {t(preset.labelKey)}
+              </span>
+            </button>
           );
         })}
       </motion.div>

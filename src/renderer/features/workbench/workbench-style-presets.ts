@@ -8,7 +8,6 @@ export type WorkbenchStylePresetId =
 export type WorkbenchStylePreset = {
   id: WorkbenchStylePresetId;
   labelKey: string;
-  descKey: string;
   swatches: [string, string, string];
   systemDirective: string;
 };
@@ -19,7 +18,6 @@ export const WORKBENCH_STYLE_PRESETS: ReadonlyArray<WorkbenchStylePreset> = [
   {
     id: 'minimal-studio',
     labelKey: 'workbench.hero.styles.minimalStudio',
-    descKey: 'workbench.hero.styles.minimalStudioDesc',
     swatches: ['#fafafa', '#007aff', '#171717'],
     systemDirective: [
       '[Selected Site Visual Style: Minimal Studio / 极简工坊]',
@@ -30,7 +28,6 @@ export const WORKBENCH_STYLE_PRESETS: ReadonlyArray<WorkbenchStylePreset> = [
   {
     id: 'glass-aura',
     labelKey: 'workbench.hero.styles.glassAura',
-    descKey: 'workbench.hero.styles.glassAuraDesc',
     swatches: ['#3b82f6', '#8b5cf6', '#e0f2fe'],
     systemDirective: [
       '[Selected Site Visual Style: Glass Aura / 流光玻璃]',
@@ -41,7 +38,6 @@ export const WORKBENCH_STYLE_PRESETS: ReadonlyArray<WorkbenchStylePreset> = [
   {
     id: 'warm-editorial',
     labelKey: 'workbench.hero.styles.warmEditorial',
-    descKey: 'workbench.hero.styles.warmEditorialDesc',
     swatches: ['#faf7f2', '#d97706', '#292524'],
     systemDirective: [
       '[Selected Site Visual Style: Warm Editorial / 暖调编辑风]',
@@ -52,7 +48,6 @@ export const WORKBENCH_STYLE_PRESETS: ReadonlyArray<WorkbenchStylePreset> = [
   {
     id: 'data-command',
     labelKey: 'workbench.hero.styles.dataCommand',
-    descKey: 'workbench.hero.styles.dataCommandDesc',
     swatches: ['#0f172a', '#0ea5e9', '#10b981'],
     systemDirective: [
       '[Selected Site Visual Style: Data Command / 数据指挥舱]',
@@ -63,7 +58,6 @@ export const WORKBENCH_STYLE_PRESETS: ReadonlyArray<WorkbenchStylePreset> = [
   {
     id: 'swiss-grid',
     labelKey: 'workbench.hero.styles.swissGrid',
-    descKey: 'workbench.hero.styles.swissGridDesc',
     swatches: ['#f4f4f5', '#ef4444', '#18181b'],
     systemDirective: [
       '[Selected Site Visual Style: Swiss Grid / 瑞士网格]',
