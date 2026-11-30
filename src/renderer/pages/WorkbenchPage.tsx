@@ -44,7 +44,7 @@ import type { WorkbenchAgentActivityEvent } from '../features/workbench/workbenc
 import { clearAppComposerState } from '../features/workbench/workbench-composer-store';
 import { workbenchSidebar, type WorkbenchPopoverAnchor } from '../features/workbench/workbench-sidebar-store';
 import {
-  formatShortcutLabel,
+  formatShortcutTooltip,
   isShortcutRecordingActive,
   matchesShortcut,
   useKeyboardShortcuts,
@@ -1127,7 +1127,7 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
     </>
   );
 
-  const voiceShortcutLabel = formatShortcutLabel(shortcutBindings.voiceInput);
+  const voiceShortcutLabel = formatShortcutTooltip(shortcutBindings.voiceInput);
 
   const sandboxViewportContent = (
     <div className="relative flex min-h-0 flex-1 flex-col">

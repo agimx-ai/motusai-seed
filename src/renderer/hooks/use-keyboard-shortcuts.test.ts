@@ -4,6 +4,7 @@ import {
   findShortcutConflict,
   formatShortcutForDisplay,
   formatShortcutLabel,
+  formatShortcutTooltip,
   getDefaultKeyboardShortcuts,
   matchesShortcut,
   normalizeShortcutFromEvent,
@@ -78,9 +79,14 @@ describe('keyboard shortcuts store & helpers (macOS / Windows / Linux)', () => {
 
     expect(formatShortcutForDisplay('Alt+Space', 'darwin')).toEqual(['⌥', 'Space']);
     expect(formatShortcutLabel('Alt+Space', 'darwin')).toBe('⌥ Space');
+    expect(formatShortcutTooltip('Alt+Space', 'darwin')).toBe('⌥ Space');
+    expect(formatShortcutTooltip('Mod+E', 'darwin')).toBe('⌘E');
+    expect(formatShortcutTooltip('Mod+Shift+C', 'darwin')).toBe('⌘⇧C');
 
     expect(formatShortcutForDisplay('Mod+Shift+Space', 'win32')).toEqual(['Ctrl', 'Shift', 'Space']);
     expect(formatShortcutLabel('Mod+Shift+Space', 'win32')).toBe('Ctrl + Shift + Space');
+    expect(formatShortcutTooltip('Mod+Shift+Space', 'win32')).toBe('Ctrl+Shift+Space');
+    expect(formatShortcutTooltip('Mod+E', 'linux')).toBe('Ctrl+E');
 
     expect(formatShortcutForDisplay('Super+V', 'win32')).toEqual(['Win', 'V']);
     expect(formatShortcutForDisplay('Super+V', 'linux')).toEqual(['Super', 'V']);

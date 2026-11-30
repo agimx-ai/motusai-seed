@@ -267,6 +267,15 @@ export function formatShortcutLabel(shortcut: string | null | undefined, platfor
   return resolveShortcutPlatform(platform) === 'darwin' ? tokens.join(' ') : tokens.join(' + ');
 }
 
+export function formatShortcutTooltip(shortcut: string | null | undefined, platform?: string): string {
+  const tokens = formatShortcutForDisplay(shortcut, platform);
+  if (!tokens.length) return '';
+  if (resolveShortcutPlatform(platform) === 'darwin') {
+    return tokens.every((token) => token.length === 1) ? tokens.join('') : tokens.join(' ');
+  }
+  return tokens.join('+');
+}
+
 export function findShortcutConflict(
   bindings: KeyboardShortcutBindings,
   actionId: KeyboardShortcutActionId,

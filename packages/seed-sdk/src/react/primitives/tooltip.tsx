@@ -44,13 +44,21 @@ export function TooltipContent({
         sideOffset={sideOffset}
         collisionPadding={collisionPadding}
         className={cn(
-          'seed-tooltip-content pointer-events-none z-[120] max-w-xs select-none rounded-[7px] px-2 py-1 text-[11.5px] font-medium leading-[1.35]',
+          'seed-tooltip-content pointer-events-none z-[120] max-w-xs select-none rounded-full px-2.5 py-1 text-[12px] font-medium leading-[1.35]',
           className,
         )}
         {...props}
       />
     </RadixTooltip.Portal>
   );
+}
+
+function formatTooltipShortcut(shortcut?: string | readonly string[]): string {
+  if (!shortcut) return '';
+  if (typeof shortcut === 'string') return shortcut.trim();
+  const tokens = shortcut.map((part) => part.trim()).filter(Boolean);
+  if (tokens.length === 0) return '';
+  return tokens.every((part) => part.length === 1) ? tokens.join('') : tokens.join(' ');
 }
 
 /**
@@ -60,12 +68,14 @@ export function TooltipContent({
  */
 export function Tooltip({
   content,
+  shortcut,
   children,
   delayMs,
   side = 'top',
   className,
 }: {
   content: ReactNode;
+  shortcut?: string | readonly string[];
   children: ReactNode;
   delayMs?: number;
   side?: 'top' | 'right' | 'bottom' | 'left';
@@ -75,6 +85,7 @@ export function Tooltip({
   if (content === null || content === undefined || content === false || content === '') {
     return <>{children}</>;
   }
+  const shortcutText = formatTooltipShortcut(shortcut);
   const triggerChild = isValidElement(children) ? (
     children
   ) : (
@@ -83,8 +94,20 @@ export function Tooltip({
   const root = (
     <RadixTooltip.Root delayDuration={delayMs} disableHoverableContent>
       <RadixTooltip.Trigger asChild>{triggerChild}</RadixTooltip.Trigger>
-      <TooltipContent side={side} className={className}>
-        {content}
+      <TooltipContent
+        side={side}
+        className={cn(shortcutText && 'inline-flex items-center gap-1.5 py-1 pl-2.5 pr-1.5', className)}
+      >
+        {shortcutText ? (
+          <>
+            <span>{content}</span>
+            <kbd data-slot="tooltip-kbd" className="seed-tooltip-kbd">
+              {shortcutText}
+            </kbd>
+          </>
+        ) : (
+          content
+        )}
       </TooltipContent>
     </RadixTooltip.Root>
   );

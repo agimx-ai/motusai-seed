@@ -307,66 +307,70 @@ export function PromptComposer({
         <div className="ml-auto flex shrink-0 items-center gap-1">
           {isVoiceMode ? (
             <>
-              <button
-                type="button"
-                disabled={isVoiceTranscribing || voice.state === 'starting'}
-                onClick={() => void voice.stop()}
-                title={voiceShortcutLabel ? `完成语音输入 (${voiceShortcutLabel})` : '完成语音输入'}
-                aria-label="完成语音输入"
-                className="grid size-8 shrink-0 cursor-pointer place-items-center rounded-full bg-black text-white transition-opacity hover:opacity-85 disabled:opacity-50 dark:bg-white dark:text-black"
-              >
-                {isVoiceTranscribing || voice.state === 'starting' ? (
-                  <Loader2 className="size-3.5 animate-spin" />
-                ) : (
-                  <Mic className="size-4" strokeWidth={2} />
-                )}
-              </button>
-              <button
-                type="button"
-                onClick={() => void voice.cancel()}
-                title="取消语音输入 (Esc)"
-                aria-label="取消语音输入"
-                className="grid size-8 shrink-0 cursor-pointer place-items-center rounded-full text-black/45 transition-colors hover:bg-black/[0.05] hover:text-black/75 dark:text-white/45 dark:hover:bg-white/[0.07] dark:hover:text-white/80"
-              >
-                <X className="size-3.5" strokeWidth={2} />
-              </button>
+              <Tooltip content="完成语音输入" shortcut={voiceShortcutLabel}>
+                <button
+                  type="button"
+                  disabled={isVoiceTranscribing || voice.state === 'starting'}
+                  onClick={() => void voice.stop()}
+                  aria-label="完成语音输入"
+                  className="grid size-8 shrink-0 cursor-pointer place-items-center rounded-full bg-black text-white transition-opacity hover:opacity-85 disabled:opacity-50 dark:bg-white dark:text-black"
+                >
+                  {isVoiceTranscribing || voice.state === 'starting' ? (
+                    <Loader2 className="size-3.5 animate-spin" />
+                  ) : (
+                    <Mic className="size-4" strokeWidth={2} />
+                  )}
+                </button>
+              </Tooltip>
+              <Tooltip content="取消语音输入" shortcut="Esc">
+                <button
+                  type="button"
+                  onClick={() => void voice.cancel()}
+                  aria-label="取消语音输入"
+                  className="grid size-8 shrink-0 cursor-pointer place-items-center rounded-full text-black/45 transition-colors hover:bg-black/[0.05] hover:text-black/75 dark:text-white/45 dark:hover:bg-white/[0.07] dark:hover:text-white/80"
+                >
+                  <X className="size-3.5" strokeWidth={2} />
+                </button>
+              </Tooltip>
             </>
           ) : (
             <>
               {rightActions}
 
               {voiceEnabled && !streaming && !submitLoading && (
-                <button
-                  type="button"
-                  disabled={disabled || voiceDisabled}
-                  onClick={() => void voice.start()}
-                  title={voiceShortcutLabel ? `语音输入 (${voiceShortcutLabel})` : '语音输入'}
-                  aria-label="语音输入"
-                  className="grid size-8 shrink-0 cursor-pointer place-items-center rounded-full text-black/45 transition-colors hover:bg-black/[0.05] hover:text-black/75 disabled:pointer-events-none disabled:opacity-40 dark:text-white/45 dark:hover:bg-white/[0.07] dark:hover:text-white/80"
-                >
-                  <Mic className="size-4" strokeWidth={2} />
-                </button>
+                <Tooltip content="语音输入" shortcut={voiceShortcutLabel}>
+                  <button
+                    type="button"
+                    disabled={disabled || voiceDisabled}
+                    onClick={() => void voice.start()}
+                    aria-label="语音输入"
+                    className="grid size-8 shrink-0 cursor-pointer place-items-center rounded-full text-black/45 transition-colors hover:bg-black/[0.05] hover:text-black/75 disabled:pointer-events-none disabled:opacity-40 dark:text-white/45 dark:hover:bg-white/[0.07] dark:hover:text-white/80"
+                  >
+                    <Mic className="size-4" strokeWidth={2} />
+                  </button>
+                </Tooltip>
               )}
 
               {!hideSubmitButton && (
-                <button
-                  type="submit"
-                  disabled={!streaming && submitDisabled}
-                  title={streaming ? stopLabel : submitLabel}
-                  aria-label={streaming ? stopLabel : submitLabel}
-                  className={cn(
-                    'grid size-8 shrink-0 place-items-center rounded-full bg-black text-white transition-opacity dark:bg-white dark:text-black',
-                    !streaming && submitDisabled ? 'cursor-not-allowed opacity-30' : 'cursor-pointer hover:opacity-85',
-                  )}
-                >
-                  {streaming ? (
-                    <Square className="size-3 fill-current" strokeWidth={0} />
-                  ) : submitLoading ? (
-                    <Loader2 className="size-4 animate-spin" />
-                  ) : (
-                    <ArrowUp className="size-4" strokeWidth={2} />
-                  )}
-                </button>
+                <Tooltip content={!streaming && submitDisabled ? undefined : (streaming ? stopLabel : submitLabel)}>
+                  <button
+                    type="submit"
+                    disabled={!streaming && submitDisabled}
+                    aria-label={streaming ? stopLabel : submitLabel}
+                    className={cn(
+                      'grid size-8 shrink-0 place-items-center rounded-full bg-black text-white transition-opacity dark:bg-white dark:text-black',
+                      !streaming && submitDisabled ? 'cursor-not-allowed opacity-30' : 'cursor-pointer hover:opacity-85',
+                    )}
+                  >
+                    {streaming ? (
+                      <Square className="size-3 fill-current" strokeWidth={0} />
+                    ) : submitLoading ? (
+                      <Loader2 className="size-4 animate-spin" />
+                    ) : (
+                      <ArrowUp className="size-4" strokeWidth={2} />
+                    )}
+                  </button>
+                </Tooltip>
               )}
             </>
           )}

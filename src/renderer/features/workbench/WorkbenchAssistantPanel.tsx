@@ -65,6 +65,7 @@ import {
   DEFAULT_AGENT_MODEL_PICKER_ID,
   buildAgentPickerModels,
 } from '../../components/agent-model-picker';
+import { formatShortcutTooltip, useKeyboardShortcuts } from '../../hooks/use-keyboard-shortcuts';
 import { timeAgo } from '../../lib/display';
 import { userFacingErrorMessage } from '../../lib/errors';
 import {
@@ -211,6 +212,7 @@ export function WorkbenchAssistantPanel({
   const { t, i18n } = useTranslation();
   const locale = i18n.language || 'zh-CN';
   const reducedMotion = useReducedMotion();
+  const { bindings: shortcutBindings } = useKeyboardShortcuts();
   const initialDraft = useMemo(() => (scopeKey ? readComposerDraft(scopeKey) : { text: '', selectedDatasets: [], attachments: [] }), []);
   const initialModel = useMemo(() => (appId ? readAssistantModel(profile, appId) : ''), []);
   const [hydratedScopeKey, setHydratedScopeKey] = useState(scopeKey);
@@ -1043,21 +1045,22 @@ export function WorkbenchAssistantPanel({
       )}
       {isCopilot && (
         <div ref={historyPopoverRef} className="relative">
-          <button
-            type="button"
-            onClick={handleToggleHistory}
-            disabled={busy || resetting}
-            title={t('workbench.copilot.history')}
-            aria-label={t('workbench.copilot.history')}
-            aria-expanded={historyOpen}
-            className={`grid h-7 w-7 cursor-pointer place-items-center rounded-full transition-colors disabled:opacity-40 ${
-              historyOpen
-                ? 'bg-muted text-foreground'
-                : 'text-muted-foreground hover:bg-muted hover:text-foreground'
-            }`}
-          >
-            <History size={13} />
-          </button>
+          <Tooltip content={historyOpen ? undefined : t('workbench.copilot.history')} side="bottom">
+            <button
+              type="button"
+              onClick={handleToggleHistory}
+              disabled={busy || resetting}
+              aria-label={t('workbench.copilot.history')}
+              aria-expanded={historyOpen}
+              className={`grid h-7 w-7 cursor-pointer place-items-center rounded-full transition-colors disabled:opacity-40 ${
+                historyOpen
+                  ? 'bg-muted text-foreground'
+                  : 'text-muted-foreground hover:bg-muted hover:text-foreground'
+              }`}
+            >
+              <History size={13} />
+            </button>
+          </Tooltip>
           {historyOpen && (
             <div
               role="dialog"
@@ -1130,16 +1133,17 @@ export function WorkbenchAssistantPanel({
           )}
         </div>
       )}
-      <button
-        type="button"
-        onClick={() => void handleReset()}
-        disabled={busy || resetting}
-        title={t('workbench.builder.reset')}
-        aria-label={t('workbench.builder.reset')}
-        className="grid h-7 w-7 place-items-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-40"
-      >
-        <RotateCcw size={13} />
-      </button>
+      <Tooltip content={t('workbench.builder.reset')} side="bottom">
+        <button
+          type="button"
+          onClick={() => void handleReset()}
+          disabled={busy || resetting}
+          aria-label={t('workbench.builder.reset')}
+          className="grid h-7 w-7 place-items-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-40"
+        >
+          <RotateCcw size={13} />
+        </button>
+      </Tooltip>
     </>
   );
 
@@ -1552,15 +1556,16 @@ export function WorkbenchAssistantPanel({
                 </div>
                 <div className="flex shrink-0 items-center gap-0.5">
                   {headerModelAndReset}
-                  <button
-                    type="button"
-                    onClick={() => onOpenChange(false)}
-                    title="收起"
-                    aria-label="收起"
-                    className="grid h-7 w-7 cursor-pointer place-items-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-                  >
-                    <Minus size={15} />
-                  </button>
+                  <Tooltip content="收起" side="bottom">
+                    <button
+                      type="button"
+                      onClick={() => onOpenChange(false)}
+                      aria-label="收起"
+                      className="grid h-7 w-7 cursor-pointer place-items-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                    >
+                      <Minus size={15} />
+                    </button>
+                  </Tooltip>
                 </div>
               </div>
 
@@ -1651,29 +1656,31 @@ export function WorkbenchAssistantPanel({
                                   </span>
                                 </div>
 
-                                <button
-                                  type="button"
-                                  disabled={isVoiceTranscribing || voice.state === 'starting'}
-                                  onClick={() => void voice.stop()}
-                                  title={voiceShortcutLabel ? `完成语音输入 (${voiceShortcutLabel})` : '完成语音输入'}
-                                  aria-label="完成语音输入"
-                                  className="grid h-8 w-8 shrink-0 cursor-pointer place-items-center rounded-full bg-foreground text-background shadow-xs transition-opacity hover:opacity-90 disabled:opacity-50"
-                                >
-                                  {isVoiceTranscribing || voice.state === 'starting' ? (
-                                    <Loader2 size={14} className="animate-spin" />
-                                  ) : (
-                                    <Mic size={15} />
-                                  )}
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => void voice.cancel()}
-                                  title="取消语音输入 (Esc)"
-                                  aria-label="取消语音输入"
-                                  className="grid h-8 w-8 shrink-0 cursor-pointer place-items-center rounded-full bg-muted text-foreground/80 transition-colors hover:bg-muted/80 hover:text-foreground"
-                                >
-                                  <X size={14} />
-                                </button>
+                                <Tooltip content="完成语音输入" shortcut={voiceShortcutLabel}>
+                                  <button
+                                    type="button"
+                                    disabled={isVoiceTranscribing || voice.state === 'starting'}
+                                    onClick={() => void voice.stop()}
+                                    aria-label="完成语音输入"
+                                    className="grid h-8 w-8 shrink-0 cursor-pointer place-items-center rounded-full bg-foreground text-background shadow-xs transition-opacity hover:opacity-90 disabled:opacity-50"
+                                  >
+                                    {isVoiceTranscribing || voice.state === 'starting' ? (
+                                      <Loader2 size={14} className="animate-spin" />
+                                    ) : (
+                                      <Mic size={15} />
+                                    )}
+                                  </button>
+                                </Tooltip>
+                                <Tooltip content="取消语音输入" shortcut="Esc">
+                                  <button
+                                    type="button"
+                                    onClick={() => void voice.cancel()}
+                                    aria-label="取消语音输入"
+                                    className="grid h-8 w-8 shrink-0 cursor-pointer place-items-center rounded-full bg-muted text-foreground/80 transition-colors hover:bg-muted/80 hover:text-foreground"
+                                  >
+                                    <X size={14} />
+                                  </button>
+                                </Tooltip>
                               </>
                             ) : (
                               <>
@@ -1696,41 +1703,52 @@ export function WorkbenchAssistantPanel({
                                 </div>
 
                                 {!busy && (
-                                  <button
-                                    type="button"
-                                    disabled={!appId}
-                                    onClick={() => void voice.start()}
-                                    title={voiceShortcutLabel ? `语音输入 (${voiceShortcutLabel})` : '语音输入'}
-                                    aria-label="语音输入"
-                                    className="grid h-8 w-8 shrink-0 cursor-pointer place-items-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-40"
-                                  >
-                                    <Mic size={15} />
-                                  </button>
+                                  <Tooltip content="语音输入" shortcut={voiceShortcutLabel}>
+                                    <button
+                                      type="button"
+                                      disabled={!appId}
+                                      onClick={() => void voice.start()}
+                                      aria-label="语音输入"
+                                      className="grid h-8 w-8 shrink-0 cursor-pointer place-items-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-40"
+                                    >
+                                      <Mic size={15} />
+                                    </button>
+                                  </Tooltip>
                                 )}
 
                                 {busy ? (
-                                  <button
-                                    type="submit"
-                                    title={t('workbench.builder.stop')}
-                                    aria-label={t('workbench.builder.stop')}
-                                    className="grid h-8 w-8 shrink-0 cursor-pointer place-items-center rounded-full bg-foreground text-background shadow-xs transition-opacity hover:opacity-90"
-                                  >
-                                    <Square size={11} fill="currentColor" strokeWidth={0} />
-                                  </button>
+                                  <Tooltip content={t('workbench.builder.stop')}>
+                                    <button
+                                      type="submit"
+                                      aria-label={t('workbench.builder.stop')}
+                                      className="grid h-8 w-8 shrink-0 cursor-pointer place-items-center rounded-full bg-foreground text-background shadow-xs transition-opacity hover:opacity-90"
+                                    >
+                                      <Square size={11} fill="currentColor" strokeWidth={0} />
+                                    </button>
+                                  </Tooltip>
                                 ) : (
-                                  <button
-                                    type="submit"
-                                    disabled={(!hasText && attachments.length === 0 && selectedDatasets.length === 0) || !appId || imageBlockedByModel}
-                                    title={t('workbench.builder.send')}
-                                    aria-label={t('workbench.builder.send')}
-                                    className={`grid h-8 w-8 shrink-0 place-items-center rounded-full transition-all ${
-                                      (hasText || attachments.length > 0 || selectedDatasets.length > 0) && appId && !imageBlockedByModel
-                                        ? 'cursor-pointer bg-foreground text-background shadow-xs hover:opacity-90'
-                                        : 'bg-muted text-muted-foreground/60'
-                                    }`}
+                                  <Tooltip
+                                    content={
+                                      (!hasText && attachments.length === 0 && selectedDatasets.length === 0) ||
+                                      !appId ||
+                                      imageBlockedByModel
+                                        ? undefined
+                                        : t('workbench.builder.send')
+                                    }
                                   >
-                                    <ArrowUp size={15} strokeWidth={2.3} />
-                                  </button>
+                                    <button
+                                      type="submit"
+                                      disabled={(!hasText && attachments.length === 0 && selectedDatasets.length === 0) || !appId || imageBlockedByModel}
+                                      aria-label={t('workbench.builder.send')}
+                                      className={`grid h-8 w-8 shrink-0 place-items-center rounded-full transition-all ${
+                                        (hasText || attachments.length > 0 || selectedDatasets.length > 0) && appId && !imageBlockedByModel
+                                          ? 'cursor-pointer bg-foreground text-background shadow-xs hover:opacity-90'
+                                          : 'bg-muted text-muted-foreground/60'
+                                      }`}
+                                    >
+                                      <ArrowUp size={15} strokeWidth={2.3} />
+                                    </button>
+                                  </Tooltip>
                                 )}
                               </>
                             )}
@@ -1743,30 +1761,39 @@ export function WorkbenchAssistantPanel({
               </div>
             </motion.aside>
           ) : (
-            <motion.button
+            <motion.div
               key="workbench-copilot-launcher"
-              type="button"
-              onClick={() => onOpenChange(true)}
-              aria-label="打开工作台业务助手"
-              title={busy ? '业务助手处理中' : '打开工作台业务助手'}
               initial={reducedMotion ? false : { opacity: 0, scale: 0.9 }}
               animate={{ opacity: 1, scale: 1 }}
               exit={reducedMotion ? undefined : { opacity: 0, scale: 0.9 }}
               transition={{ duration: reducedMotion ? 0 : 0.15 }}
-              className="pointer-events-auto relative grid h-10 w-10 cursor-pointer place-items-center rounded-full border border-border/85 bg-card/95 text-foreground shadow-[0_10px_28px_-6px_rgba(0,0,0,0.28)] backdrop-blur-xl transition-transform hover:scale-[1.04] hover:bg-muted/80 dark:bg-card/92"
+              className="pointer-events-auto"
             >
-              {busy ? (
-                <Loader2 size={16} className="animate-spin text-foreground" />
-              ) : (
-                <WorkbenchAssistantIcon className="h-[19px] w-[19px]" />
-              )}
-              {busy && (
-                <span
-                  aria-hidden="true"
-                  className="absolute top-0.5 right-0.5 h-2 w-2 rounded-full bg-emerald-500 ring-2 ring-card"
-                />
-              )}
-            </motion.button>
+              <Tooltip
+                content={busy ? '业务助手处理中' : '工作台业务助手'}
+                shortcut={formatShortcutTooltip(shortcutBindings.toggleAssistant)}
+                side="left"
+              >
+                <button
+                  type="button"
+                  onClick={() => onOpenChange(true)}
+                  aria-label="打开工作台业务助手"
+                  className="relative grid h-10 w-10 cursor-pointer place-items-center rounded-full border border-border/85 bg-card/95 text-foreground shadow-[0_10px_28px_-6px_rgba(0,0,0,0.28)] backdrop-blur-xl transition-transform hover:scale-[1.04] hover:bg-muted/80 dark:bg-card/92"
+                >
+                  {busy ? (
+                    <Loader2 size={16} className="animate-spin text-foreground" />
+                  ) : (
+                    <WorkbenchAssistantIcon className="h-[19px] w-[19px]" />
+                  )}
+                  {busy && (
+                    <span
+                      aria-hidden="true"
+                      className="absolute top-0.5 right-0.5 h-2 w-2 rounded-full bg-emerald-500 ring-2 ring-card"
+                    />
+                  )}
+                </button>
+              </Tooltip>
+            </motion.div>
           )}
         </AnimatePresence>
       </div>
@@ -1795,16 +1822,17 @@ export function WorkbenchAssistantPanel({
             {busy && !pendingQuestion && <Loader2 size={12} className="shrink-0 animate-spin text-[#007aff] dark:text-[#0a84ff]" />}
           </div>
           <div className="flex shrink-0 items-center gap-0.5">
-            <button
-              type="button"
-              onClick={() => void handleReset()}
-              disabled={busy || resetting}
-              title={t('workbench.builder.reset')}
-              aria-label={t('workbench.builder.reset')}
-              className="grid h-7 w-7 place-items-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-40"
-            >
-              <RotateCcw size={13} />
-            </button>
+            <Tooltip content={t('workbench.builder.reset')} side="bottom">
+              <button
+                type="button"
+                onClick={() => void handleReset()}
+                disabled={busy || resetting}
+                aria-label={t('workbench.builder.reset')}
+                className="grid h-7 w-7 place-items-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-40"
+              >
+                <RotateCcw size={13} />
+              </button>
+            </Tooltip>
           </div>
         </div>
       )}
@@ -1914,19 +1942,20 @@ export function WorkbenchAssistantPanel({
                     <span className="tabular-nums">{canvasSelections.length} 条注释</span>
                   </button>
                   {onClearSelections && (
-                    <button
-                      type="button"
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        setAnnotationsPreviewOpen(false);
-                        onClearSelections();
-                      }}
-                      title="清空全部注释"
-                      aria-label="清空注释"
-                      className="grid h-4 w-4 cursor-pointer place-items-center rounded-full bg-foreground/80 text-background transition-opacity hover:opacity-90"
-                    >
-                      <X size={10} strokeWidth={2.5} />
-                    </button>
+                    <Tooltip content="清空全部注释">
+                      <button
+                        type="button"
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          setAnnotationsPreviewOpen(false);
+                          onClearSelections();
+                        }}
+                        aria-label="清空注释"
+                        className="grid h-4 w-4 cursor-pointer place-items-center rounded-full bg-foreground/80 text-background transition-opacity hover:opacity-90"
+                      >
+                        <X size={10} strokeWidth={2.5} />
+                      </button>
+                    </Tooltip>
                   )}
                 </div>
               </div>

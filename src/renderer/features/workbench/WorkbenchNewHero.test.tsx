@@ -71,7 +71,11 @@ describe('WorkbenchNewHero voice input', () => {
     renderHero({ onSubmitPrompt, voiceShortcutLabel: '⌘⇧V' });
 
     const voiceBtn = screen.getByRole('button', { name: '语音输入' });
-    expect(voiceBtn.getAttribute('title')).toBe('语音输入 (⌘⇧V)');
+    expect(voiceBtn.getAttribute('title')).toBeNull();
+    fireEvent.focus(voiceBtn);
+    const tooltipEl = await screen.findByRole('tooltip');
+    expect(tooltipEl.textContent).toContain('语音输入');
+    expect(tooltipEl.textContent).toContain('⌘⇧V');
 
     fireEvent.click(voiceBtn);
     await waitFor(() => expect(bridge.workbenchVoiceStart).toHaveBeenCalledTimes(1));

@@ -1,4 +1,4 @@
-import { useReducedMotion } from '@motus-ai/seed-sdk/react';
+import { Tooltip, useReducedMotion } from '@motus-ai/seed-sdk/react';
 import { ArrowUp, Loader2, Mic, Trash2, X } from 'lucide-react';
 import { motion } from 'motion/react';
 import {
@@ -201,15 +201,16 @@ export function WorkbenchCanvasCommentOverlay({
                       onClick={(event) => event.stopPropagation()}
                       className="flex min-h-11 items-end gap-1.5 rounded-[22px] bg-transparent py-1.5 pr-1.5 pl-2.5"
                     >
-                      <button
-                        type="button"
-                        onClick={() => onRemoveSelection(item.id!)}
-                        title={`移除「${item.label}」`}
-                        aria-label={`移除选区 ${index}`}
-                        className="mt-0.5 grid h-7 w-7 shrink-0 cursor-pointer place-items-center self-start rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-destructive dark:text-white/70 dark:hover:bg-white/10 dark:hover:text-rose-300"
-                      >
-                        <Trash2 size={14} />
-                      </button>
+                      <Tooltip content={`移除「${item.label}」`}>
+                        <button
+                          type="button"
+                          onClick={() => onRemoveSelection(item.id!)}
+                          aria-label={`移除选区 ${index}`}
+                          className="mt-0.5 grid h-7 w-7 shrink-0 cursor-pointer place-items-center self-start rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-destructive dark:text-white/70 dark:hover:bg-white/10 dark:hover:text-rose-300"
+                        >
+                          <Trash2 size={14} />
+                        </button>
+                      </Tooltip>
 
                       {isVoiceMode ? (
                         <div className="flex min-h-8 min-w-0 flex-1 items-center justify-between gap-2 px-1">
@@ -255,53 +256,57 @@ export function WorkbenchCanvasCommentOverlay({
                       <div className="flex shrink-0 items-center gap-1 self-end">
                         {isVoiceMode ? (
                           <>
-                            <button
-                              type="button"
-                              disabled={isVoiceTranscribing || voice.state === 'starting'}
-                              onClick={() => void voice.stop()}
-                              title={voiceShortcutLabel ? `完成语音输入 (${voiceShortcutLabel})` : '完成语音输入'}
-                              aria-label="完成语音输入"
-                              className="grid h-8 w-8 shrink-0 cursor-pointer place-items-center rounded-full bg-[#007aff] text-white shadow-[0_4px_12px_-2px_rgba(0,122,255,0.48)] transition-opacity hover:opacity-90 disabled:opacity-55 dark:bg-[#0a84ff]"
-                            >
-                              {isVoiceTranscribing || voice.state === 'starting' ? (
-                                <Loader2 size={14} className="animate-spin" />
-                              ) : (
-                                <Mic size={14} />
-                              )}
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => void voice.cancel()}
-                              title="取消语音输入"
-                              aria-label="取消语音输入"
-                              className="grid h-8 w-8 shrink-0 cursor-pointer place-items-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground dark:text-white/70 dark:hover:bg-white/10 dark:hover:text-white"
-                            >
-                              <X size={14} />
-                            </button>
+                            <Tooltip content="完成语音输入" shortcut={voiceShortcutLabel}>
+                              <button
+                                type="button"
+                                disabled={isVoiceTranscribing || voice.state === 'starting'}
+                                onClick={() => void voice.stop()}
+                                aria-label="完成语音输入"
+                                className="grid h-8 w-8 shrink-0 cursor-pointer place-items-center rounded-full bg-[#007aff] text-white shadow-[0_4px_12px_-2px_rgba(0,122,255,0.48)] transition-opacity hover:opacity-90 disabled:opacity-55 dark:bg-[#0a84ff]"
+                              >
+                                {isVoiceTranscribing || voice.state === 'starting' ? (
+                                  <Loader2 size={14} className="animate-spin" />
+                                ) : (
+                                  <Mic size={14} />
+                                )}
+                              </button>
+                            </Tooltip>
+                            <Tooltip content="取消语音输入" shortcut="Esc">
+                              <button
+                                type="button"
+                                onClick={() => void voice.cancel()}
+                                aria-label="取消语音输入"
+                                className="grid h-8 w-8 shrink-0 cursor-pointer place-items-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground dark:text-white/70 dark:hover:bg-white/10 dark:hover:text-white"
+                              >
+                                <X size={14} />
+                              </button>
+                            </Tooltip>
                           </>
                         ) : (
                           <>
-                            <button
-                              type="button"
-                              onClick={() => void voice.start()}
-                              title={voiceShortcutLabel ? `语音评论 (${voiceShortcutLabel})` : '语音评论'}
-                              aria-label="语音评论"
-                              className="grid h-8 w-8 shrink-0 cursor-pointer place-items-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground dark:text-white/75 dark:hover:bg-white/12 dark:hover:text-white"
-                            >
-                              <Mic size={14} />
-                            </button>
-                            <button
-                              type="submit"
-                              title="保存评论 (Enter)"
-                              aria-label="保存评论"
-                              className={`grid h-8 w-8 shrink-0 cursor-pointer place-items-center rounded-full transition-colors ${
-                                trimmedDraft
-                                  ? 'bg-[#007aff] text-white shadow-[0_4px_12px_-2px_rgba(0,122,255,0.48)] hover:opacity-90 dark:bg-[#0a84ff]'
-                                  : 'bg-slate-900/[0.07] text-slate-500 hover:bg-slate-900/[0.12] hover:text-slate-800 dark:bg-white/18 dark:text-white/80 dark:hover:bg-white/28'
-                              }`}
-                            >
-                              <ArrowUp size={15} strokeWidth={2.2} />
-                            </button>
+                            <Tooltip content="语音评论" shortcut={voiceShortcutLabel}>
+                              <button
+                                type="button"
+                                onClick={() => void voice.start()}
+                                aria-label="语音评论"
+                                className="grid h-8 w-8 shrink-0 cursor-pointer place-items-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground dark:text-white/75 dark:hover:bg-white/12 dark:hover:text-white"
+                              >
+                                <Mic size={14} />
+                              </button>
+                            </Tooltip>
+                            <Tooltip content="保存评论" shortcut="Enter">
+                              <button
+                                type="submit"
+                                aria-label="保存评论"
+                                className={`grid h-8 w-8 shrink-0 cursor-pointer place-items-center rounded-full transition-colors ${
+                                  trimmedDraft
+                                    ? 'bg-[#007aff] text-white shadow-[0_4px_12px_-2px_rgba(0,122,255,0.48)] hover:opacity-90 dark:bg-[#0a84ff]'
+                                    : 'bg-slate-900/[0.07] text-slate-500 hover:bg-slate-900/[0.12] hover:text-slate-800 dark:bg-white/18 dark:text-white/80 dark:hover:bg-white/28'
+                                }`}
+                              >
+                                <ArrowUp size={15} strokeWidth={2.2} />
+                              </button>
+                            </Tooltip>
                           </>
                         )}
                       </div>

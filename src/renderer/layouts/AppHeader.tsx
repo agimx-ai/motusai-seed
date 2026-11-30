@@ -3,7 +3,16 @@ import { useTranslation } from 'react-i18next';
 import { Fragment, useSyncExternalStore, type ReactNode, type Ref } from 'react';
 import type { SeedCatalogPlugin, SeedInstalledPlugin } from '../../shared/contracts';
 import { resolveSeedLocalizedText } from '../../shared/plugin-manifest';
-import { Button, DropdownMenu, Tooltip } from '@motus-ai/seed-sdk/react';
+import {
+  Button,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuRoot,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+  Tooltip,
+} from '@motus-ai/seed-sdk/react';
+import { formatShortcutTooltip, useKeyboardShortcuts } from '../hooks/use-keyboard-shortcuts';
 import { useSeedI18n } from '../i18n';
 import type { View } from '../lib/display';
 import type { PluginHeaderNavigation } from '../features/plugins/plugin-navigation';
@@ -44,6 +53,7 @@ export function AppHeader({
 }: AppHeaderProps) {
   const { t } = useTranslation();
   const { locale } = useSeedI18n();
+  const { bindings: shortcutBindings } = useKeyboardShortcuts();
   const workbenchState = useSyncExternalStore(workbenchSidebar.subscribe, workbenchSidebar.snapshot);
   const activeWorkbenchApp =
     view === 'workbench' && !workbenchState.creatingNew
@@ -103,69 +113,85 @@ export function AppHeader({
     activeWorkbenchApp && workbenchState.clarifyingAppIds.includes(activeWorkbenchApp.id),
   );
   const workbenchMoreMenu = activeWorkbenchApp ? (
-    <DropdownMenu
-      align="end"
-      trigger={
-        <HeaderActionButton
-          compact
-          aria-label="更多操作"
-          aria-haspopup="menu"
-          title="更多操作"
+    <DropdownMenuRoot>
+      <Tooltip content="更多操作" side="bottom">
+        <DropdownMenuTrigger asChild>
+          <HeaderActionButton
+            compact
+            aria-label="更多操作"
+            aria-haspopup="menu"
+          >
+            <MoreHorizontal size={15} strokeWidth={1.8} aria-hidden="true" />
+          </HeaderActionButton>
+        </DropdownMenuTrigger>
+      </Tooltip>
+      <DropdownMenuContent align="end" side="bottom">
+        <DropdownMenuItem
+          icon={<Pencil size={14} strokeWidth={1.8} aria-hidden="true" />}
+          onSelect={() => workbenchSidebar.dispatchAction({ type: 'rename' })}
         >
-          <MoreHorizontal size={15} strokeWidth={1.8} aria-hidden="true" />
-        </HeaderActionButton>
-      }
-      items={[
-        {
-          key: 'rename',
-          label: '重命名',
-          icon: <Pencil size={14} strokeWidth={1.8} aria-hidden="true" />,
-          onSelect: () => workbenchSidebar.dispatchAction({ type: 'rename' }),
-        },
-        {
-          key: 'toggle-pin',
-          label: activeWorkbenchApp.pinned ? '取消置顶' : '置顶',
-          icon: activeWorkbenchApp.pinned
-            ? <PinOff size={14} strokeWidth={1.8} aria-hidden="true" />
-            : <Pin size={14} strokeWidth={1.8} aria-hidden="true" />,
-          onSelect: () => workbenchSidebar.dispatchAction({ type: 'toggle-pin' }),
-        },
-        {
-          key: 'delete',
-          label: '删除',
-          icon: <Trash2 size={14} strokeWidth={1.8} aria-hidden="true" />,
-          destructive: true,
-          separatorBefore: true,
-          onSelect: () => workbenchSidebar.dispatchAction({ type: 'delete' }),
-        },
-      ]}
-    />
+          重命名
+        </DropdownMenuItem>
+        <DropdownMenuItem
+          icon={
+            activeWorkbenchApp.pinned ? (
+              <PinOff size={14} strokeWidth={1.8} aria-hidden="true" />
+            ) : (
+              <Pin size={14} strokeWidth={1.8} aria-hidden="true" />
+            )
+          }
+          onSelect={() => workbenchSidebar.dispatchAction({ type: 'toggle-pin' })}
+        >
+          {activeWorkbenchApp.pinned ? '取消置顶' : '置顶'}
+        </DropdownMenuItem>
+        <DropdownMenuSeparator />
+        <DropdownMenuItem
+          destructive
+          icon={<Trash2 size={14} strokeWidth={1.8} aria-hidden="true" />}
+          onSelect={() => workbenchSidebar.dispatchAction({ type: 'delete' })}
+        >
+          删除
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenuRoot>
   ) : null;
   const workbenchActions = (
     <div className="flex shrink-0 items-center gap-1.5 [-webkit-app-region:no-drag]">
       {activeWorkbenchApp && (
         workbenchState.editMode ? (
-          <Button
-            type="button"
-            variant="ghost"
-            size="xs"
-            className="h-7 gap-1 rounded-[8px] border border-black/[0.10] bg-white px-2.5 text-xs font-medium text-foreground shadow-[0_1px_2px_rgba(10,10,12,0.05)] hover:bg-white/90 dark:border-white/[0.14] dark:bg-white/[0.10] dark:hover:bg-white/[0.16]"
-            onClick={() => workbenchSidebar.dispatchAction({ type: 'exit-edit' })}
+          <Tooltip
+            content="退出编辑"
+            shortcut={formatShortcutTooltip(shortcutBindings.toggleEditMode)}
+            side="bottom"
           >
-            <Check size={13} strokeWidth={2} aria-hidden="true" />
-            <span>退出编辑</span>
-          </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="xs"
+              className="h-7 gap-1 rounded-[8px] border border-black/[0.10] bg-white px-2.5 text-xs font-medium text-foreground shadow-[0_1px_2px_rgba(10,10,12,0.05)] hover:bg-white/90 dark:border-white/[0.14] dark:bg-white/[0.10] dark:hover:bg-white/[0.16]"
+              onClick={() => workbenchSidebar.dispatchAction({ type: 'exit-edit' })}
+            >
+              <Check size={13} strokeWidth={2} aria-hidden="true" />
+              <span>退出编辑</span>
+            </Button>
+          </Tooltip>
         ) : (
-          <Button
-            type="button"
-            variant="ghost"
-            size="xs"
-            className="h-7 gap-1 px-2 text-xs text-muted-foreground hover:text-foreground"
-            onClick={() => workbenchSidebar.dispatchAction({ type: 'enter-edit' })}
+          <Tooltip
+            content="编辑工作台"
+            shortcut={formatShortcutTooltip(shortcutBindings.toggleEditMode)}
+            side="bottom"
           >
-            <Pencil size={13} strokeWidth={1.8} aria-hidden="true" />
-            <span>编辑</span>
-          </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="xs"
+              className="h-7 gap-1 px-2 text-xs text-muted-foreground hover:text-foreground"
+              onClick={() => workbenchSidebar.dispatchAction({ type: 'enter-edit' })}
+            >
+              <Pencil size={13} strokeWidth={1.8} aria-hidden="true" />
+              <span>编辑</span>
+            </Button>
+          </Tooltip>
         )
       )}
       <Tooltip
@@ -243,6 +269,7 @@ export function AppHeader({
             side="right"
             collapsed={!workbenchState.builderPanelOpen}
             label={workbenchState.builderPanelOpen ? t('workbench.hideAiBuilder') : t('workbench.showAiBuilder')}
+            shortcut={formatShortcutTooltip(shortcutBindings.toggleAssistant)}
             onToggle={() => workbenchSidebar.dispatchAction({ type: 'toggle-builder' })}
           />
         </>

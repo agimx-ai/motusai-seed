@@ -4,6 +4,7 @@ import {
   SelectItem,
   SelectTrigger,
   SelectValue,
+  Tooltip,
 } from '@motus-ai/seed-sdk/react';
 import {
   Crosshair,
@@ -15,6 +16,7 @@ import {
 } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
+import { formatShortcutTooltip, useKeyboardShortcuts } from '../../hooks/use-keyboard-shortcuts';
 import {
   DEVICE_BEZEL_METRICS,
   WorkbenchDeviceBezel,
@@ -155,6 +157,7 @@ export function WorkbenchPreviewStage({
   children,
 }: WorkbenchPreviewStageProps) {
   const { t } = useTranslation();
+  const { bindings: shortcutBindings } = useKeyboardShortcuts();
   const stageBodyRef = useRef<HTMLDivElement>(null);
   const [zoom, setZoom] = useState<WorkbenchPreviewZoom>('auto');
   const [orientation, setOrientation] = useState<WorkbenchPreviewOrientation>('portrait');
@@ -206,25 +209,25 @@ export function WorkbenchPreviewStage({
             {DEVICE_OPTIONS.map(({ id, label, Icon }) => {
               const active = device === id;
               return (
-                <button
-                  key={id}
-                  type="button"
-                  onClick={() => {
-                    setZoom('auto');
-                    setOrientation('portrait');
-                    onDeviceChange(id);
-                  }}
-                  aria-pressed={active}
-                  title={label}
-                  className={`inline-flex h-full cursor-pointer items-center gap-1 rounded-[6px] px-2 text-[11.5px] font-medium transition-colors ${
-                    active
-                      ? 'bg-background text-foreground shadow-2xs'
-                      : 'text-muted-foreground hover:text-foreground'
-                  }`}
-                >
-                  <Icon size={12.5} />
-                  <span className="hidden sm:inline">{label}</span>
-                </button>
+                <Tooltip key={id} content={label} side="bottom">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setZoom('auto');
+                      setOrientation('portrait');
+                      onDeviceChange(id);
+                    }}
+                    aria-pressed={active}
+                    className={`inline-flex h-full cursor-pointer items-center gap-1 rounded-[6px] px-2 text-[11.5px] font-medium transition-colors ${
+                      active
+                        ? 'bg-background text-foreground shadow-2xs'
+                        : 'text-muted-foreground hover:text-foreground'
+                    }`}
+                  >
+                    <Icon size={12.5} />
+                    <span className="hidden sm:inline">{label}</span>
+                  </button>
+                </Tooltip>
               );
             })}
           </div>
@@ -259,20 +262,21 @@ export function WorkbenchPreviewStage({
           </Select>
 
           {isHardwareBezel && (
-            <button
-              type="button"
-              onClick={() => setOrientation((prev) => (prev === 'portrait' ? 'landscape' : 'portrait'))}
-              aria-label="切换横竖屏"
-              aria-pressed={orientation === 'landscape'}
-              title={orientation === 'portrait' ? '切换为横屏' : '切换为竖屏'}
-              className={`grid h-7 w-7 shrink-0 cursor-pointer place-items-center rounded-lg border transition-colors ${
-                orientation === 'landscape'
-                  ? 'border-[#007aff]/35 bg-[#007aff]/10 text-[#007aff] dark:border-[#0a84ff]/40 dark:text-[#60a5fa]'
-                  : 'border-border/75 bg-muted/45 text-muted-foreground hover:bg-muted hover:text-foreground'
-              }`}
-            >
-              <RotateCw size={13} />
-            </button>
+            <Tooltip content={orientation === 'portrait' ? '切换为横屏' : '切换为竖屏'} side="bottom">
+              <button
+                type="button"
+                onClick={() => setOrientation((prev) => (prev === 'portrait' ? 'landscape' : 'portrait'))}
+                aria-label="切换横竖屏"
+                aria-pressed={orientation === 'landscape'}
+                className={`grid h-7 w-7 shrink-0 cursor-pointer place-items-center rounded-lg border transition-colors ${
+                  orientation === 'landscape'
+                    ? 'border-[#007aff]/35 bg-[#007aff]/10 text-[#007aff] dark:border-[#0a84ff]/40 dark:text-[#60a5fa]'
+                    : 'border-border/75 bg-muted/45 text-muted-foreground hover:bg-muted hover:text-foreground'
+                }`}
+              >
+                <RotateCw size={13} />
+              </button>
+            </Tooltip>
           )}
         </div>
 
@@ -294,26 +298,31 @@ export function WorkbenchPreviewStage({
           )}
 
           {onToggleSelectMode && (
-            <button
-              type="button"
-              onClick={onToggleSelectMode}
-              title={t('workbench.canvas.selectElement')}
-              aria-label={t('workbench.canvas.selectElement')}
-              aria-pressed={selectMode}
-              className={`inline-flex h-7 cursor-pointer items-center gap-1 rounded-lg border px-2 text-[11.5px] font-medium transition-colors ${
-                selectMode
-                  ? 'border-[#007aff] bg-[#007aff] text-white dark:border-[#0a84ff] dark:bg-[#0a84ff]'
-                  : 'border-border/80 bg-background text-muted-foreground hover:bg-muted hover:text-foreground'
-              }`}
+            <Tooltip
+              content={t('workbench.canvas.selectElement')}
+              shortcut={formatShortcutTooltip(shortcutBindings.toggleElementPicker)}
+              side="bottom"
             >
-              <Crosshair size={13} />
-              <span className="hidden lg:inline">圈选区域</span>
-              {selectionCount > 0 && (
-                <span className="rounded-full bg-current/15 px-1.5 text-[10px] font-semibold tabular-nums">
-                  {selectionCount}
-                </span>
-              )}
-            </button>
+              <button
+                type="button"
+                onClick={onToggleSelectMode}
+                aria-label={t('workbench.canvas.selectElement')}
+                aria-pressed={selectMode}
+                className={`inline-flex h-7 cursor-pointer items-center gap-1 rounded-lg border px-2 text-[11.5px] font-medium transition-colors ${
+                  selectMode
+                    ? 'border-[#007aff] bg-[#007aff] text-white dark:border-[#0a84ff] dark:bg-[#0a84ff]'
+                    : 'border-border/80 bg-background text-muted-foreground hover:bg-muted hover:text-foreground'
+                }`}
+              >
+                <Crosshair size={13} />
+                <span className="hidden lg:inline">圈选区域</span>
+                {selectionCount > 0 && (
+                  <span className="rounded-full bg-current/15 px-1.5 text-[10px] font-semibold tabular-nums">
+                    {selectionCount}
+                  </span>
+                )}
+              </button>
+            </Tooltip>
           )}
         </div>
       </div>

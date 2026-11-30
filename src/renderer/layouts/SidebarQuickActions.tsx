@@ -3,6 +3,7 @@ import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSy
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { toast } from '@motus-ai/seed-sdk';
+import { Tooltip } from '@motus-ai/seed-sdk/react';
 import { pluginSidebar } from '../features/plugins/plugin-sidebar';
 import { cx } from '../lib/display';
 import { userFacingErrorMessage } from '../lib/errors';
@@ -115,25 +116,26 @@ export function SidebarQuickActions({ collapsed }: { collapsed: boolean }) {
         if (event.relatedTarget && !contains(event.relatedTarget)) setOpen(false);
       }}
     >
-      <button
-        ref={trigger}
-        type="button"
-        title={label}
-        aria-label={label}
-        aria-haspopup="menu"
-        aria-expanded={shown}
-        aria-controls={shown ? menuId : undefined}
-        className={cx(
-          'grid h-6 w-6 place-items-center rounded-lg text-muted-foreground transition-colors hover:bg-[var(--sidebar-item-active)] hover:text-foreground focus-visible:outline-none',
-          shown && 'bg-[var(--sidebar-item-active)] text-foreground',
-        )}
-        onClick={(event) => {
-          initialFocus.current = event.detail === 0 ? 'first' : 'trigger';
-          setOpen(!shown);
-        }}
-      >
-        <Plus size={16} strokeWidth={1.8} aria-hidden="true" />
-      </button>
+      <Tooltip content={shown ? undefined : label} side="bottom">
+        <button
+          ref={trigger}
+          type="button"
+          aria-label={label}
+          aria-haspopup="menu"
+          aria-expanded={shown}
+          aria-controls={shown ? menuId : undefined}
+          className={cx(
+            'grid h-6 w-6 place-items-center rounded-lg text-muted-foreground transition-colors hover:bg-[var(--sidebar-item-active)] hover:text-foreground focus-visible:outline-none',
+            shown && 'bg-[var(--sidebar-item-active)] text-foreground',
+          )}
+          onClick={(event) => {
+            initialFocus.current = event.detail === 0 ? 'first' : 'trigger';
+            setOpen(!shown);
+          }}
+        >
+          <Plus size={16} strokeWidth={1.8} aria-hidden="true" />
+        </button>
+      </Tooltip>
       {shown && createPortal(
         <div
           ref={menu}
