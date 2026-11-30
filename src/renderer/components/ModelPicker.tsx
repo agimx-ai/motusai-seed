@@ -10,7 +10,7 @@ import {
 } from 'motion/react';
 import React, { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { cn } from '@motus-ai/seed-sdk/react';
+import { DiscreteSlider, cn, modelSelectionThinking } from '@motus-ai/seed-sdk/react';
 import { getLiquidGlassFloatingStyle } from './LiquidGlass';
 
 export type PickerModel = {
@@ -20,8 +20,33 @@ export type PickerModel = {
   icon?: React.ReactNode;
   badge?: React.ReactNode;
   description?: string;
+  thinkingLevels?: readonly string[];
   speed?: number;
   intelligence?: number;
+};
+
+export type ModelPickerThinkingLabels = {
+  label: string;
+  default: string;
+  unselected: string;
+  unsupported: string;
+  levels: Record<string, string>;
+};
+
+const DEFAULT_THINKING_LABELS: ModelPickerThinkingLabels = {
+  label: '思考等级',
+  default: '默认',
+  unselected: '未选择思考等级',
+  unsupported: '此模型不支持调整思考等级',
+  levels: {
+    off: '关闭',
+    minimal: '极低',
+    low: '低',
+    medium: '中',
+    high: '高',
+    xhigh: '极高',
+    max: '最高',
+  },
 };
 
 type Phase = 'closed' | 'open' | 'closing';
@@ -118,6 +143,9 @@ export type ModelPickerProps = Omit<React.ComponentProps<'div'>, 'onChange' | 'd
   size?: 'sm' | 'md';
   surfaceVariant?: 'solid' | 'glass';
   appearance?: 'light' | 'dark';
+  thinkingValue?: string;
+  onThinkingChange?: (level: string) => void;
+  thinkingLabels?: ModelPickerThinkingLabels;
   triggerClassName?: string;
   searchPlaceholder?: string;
   emptyText?: string;
@@ -140,6 +168,9 @@ export function ModelPicker({
   size = 'md',
   surfaceVariant = 'solid',
   appearance = 'light',
+  thinkingValue,
+  onThinkingChange,
+  thinkingLabels,
   triggerClassName,
   searchPlaceholder = '搜索模型…',
   emptyText = '未找到匹配的模型',
@@ -178,6 +209,14 @@ export function ModelPicker({
 
   const open = phase === 'open';
   const panelRadius = surfaceVariant === 'glass' ? 18 : PANEL_RADIUS;
+  const resolvedThinkingLabels = thinkingLabels ?? DEFAULT_THINKING_LABELS;
+  const selectedThinkingLevels = selected?.thinkingLevels ?? [];
+  const hasAdjustableThinking = Boolean(onThinkingChange && selectedThinkingLevels.length > 1);
+  const resolvedThinkingValue = modelSelectionThinking(selectedThinkingLevels, thinkingValue ?? '');
+  const thinkingDisplayLabel =
+    onThinkingChange && resolvedThinkingValue
+      ? resolvedThinkingLabels.levels[resolvedThinkingValue] || resolvedThinkingValue
+      : '';
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     return q ? models.filter((model) => `${model.name} ${model.provider ?? ''}`.toLowerCase().includes(q)) : models;
@@ -216,8 +255,17 @@ export function ModelPicker({
     if (model.id !== selectedId) {
       onChange?.(model.id);
     }
+    if (onThinkingChange) {
+      const nextThinking = modelSelectionThinking(model.thinkingLevels, thinkingValue ?? '');
+      if (nextThinking !== (thinkingValue ?? '')) {
+        onThinkingChange(nextThinking);
+      }
+    }
     setPicked(model.id);
-    close(model.id, via);
+    const keepOpenForThinking = Boolean(onThinkingChange && (model.thinkingLevels?.length ?? 0) > 1);
+    if (!keepOpenForThinking) {
+      close(model.id, via);
+    }
   };
 
   // a native overflow:hidden rounded viewport (clipFrameRef) expands around the chosen row and folds smoothly back onto the pill
@@ -518,6 +566,16 @@ export function ModelPicker({
   }, [active, open]);
 
   const onPanelKey = (event: React.KeyboardEvent) => {
+    const target = event.target as HTMLElement | null;
+    if (target instanceof HTMLInputElement && target.type === 'range') {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        close(selectedId, 'keyboard');
+      } else if (event.key === 'Tab') {
+        close(selectedId, false);
+      }
+      return;
+    }
     const count = filtered.length;
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault();
@@ -699,7 +757,47 @@ export function ModelPicker({
                 )}
               </div>
 
-              {detailed && current && (
+              {onThinkingChange ? (
+                <div
+                  data-slot="model-picker-thinking"
+                  role="group"
+                  aria-label={resolvedThinkingLabels.label}
+                  className="flex flex-col gap-1 border-t border-black/[0.06] px-3.5 pt-2 pb-2.5 dark:border-white/[0.06]"
+                >
+                  {hasAdjustableThinking ? (
+                    <>
+                      <div className="flex items-center justify-between gap-2 text-[11px] font-medium text-black/45 dark:text-white/45">
+                        <span className="shrink-0">{resolvedThinkingLabels.label}</span>
+                        {current?.description && (
+                          <span className="min-w-0 truncate font-normal text-black/55 dark:text-white/55">
+                            {current.description}
+                          </span>
+                        )}
+                      </div>
+                      <DiscreteSlider
+                        key={`${selected.id}:${selectedThinkingLevels.join('\0')}`}
+                        label={resolvedThinkingLabels.label}
+                        value={resolvedThinkingValue}
+                        active={open}
+                        options={selectedThinkingLevels.map((level) => ({
+                          value: level,
+                          label: resolvedThinkingLabels.levels[level] || level,
+                        }))}
+                        placeholder={resolvedThinkingLabels.default}
+                        unselectedLabel={resolvedThinkingLabels.unselected}
+                        onChange={onThinkingChange}
+                      />
+                    </>
+                  ) : (
+                    <div className="flex items-center justify-between gap-2 text-[12px] text-black/45 dark:text-white/45">
+                      <span className="min-w-0 truncate text-black/70 dark:text-white/70">
+                        {current?.description ?? current?.name ?? selected.name}
+                      </span>
+                      <span className="shrink-0 text-[11px]">{resolvedThinkingLabels.unsupported}</span>
+                    </div>
+                  )}
+                </div>
+              ) : detailed && current ? (
                 <div className="flex flex-col gap-1.5 border-t border-black/[0.06] px-3.5 py-3 text-[12px] text-black/45 dark:border-white/[0.06] dark:text-white/45">
                   <span className="relative grid">
                     <AnimatePresence mode="popLayout" initial={false}>
@@ -724,7 +822,7 @@ export function ModelPicker({
                     </span>
                   )}
                 </div>
-              )}
+              ) : null}
               </div>
             </div>
           </>,
@@ -769,6 +867,14 @@ export function ModelPicker({
         <span className="min-w-0 overflow-hidden text-ellipsis whitespace-nowrap">
           <RollingText text={selected.name} roll={roll} />
         </span>
+        {thinkingDisplayLabel && (
+          <span
+            data-slot="model-picker-thinking-badge"
+            className="shrink-0 rounded-full bg-black/[0.06] px-1.5 py-[1px] text-[10.5px] font-medium leading-[14px] text-black/60 dark:bg-white/[0.1] dark:text-white/65"
+          >
+            {thinkingDisplayLabel}
+          </span>
+        )}
         <motion.span
           className="grid shrink-0 place-items-center"
           animate={{ opacity: phase === 'closed' ? 0.45 : 0 }}

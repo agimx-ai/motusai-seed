@@ -32,8 +32,9 @@ type StoredDraftRecord = {
 
 type StoredPreferencesRecord = {
   heroModel?: string;
+  heroThinking?: string;
   heroStyleId?: WorkbenchStylePresetId;
-  assistantModels?: Record<string, { model: string; updatedAt: number }>;
+  assistantModels?: Record<string, { model: string; thinking?: string; updatedAt: number }>;
 };
 
 const memoryAttachmentDrafts = new Map<string, WorkbenchAttachmentDraft[]>();
@@ -125,6 +126,7 @@ function writePrefs(prefs: StoredPreferencesRecord): void {
   const prunedModels = Object.fromEntries(modelEntries.slice(0, MAX_STORED_ASSISTANT_MODELS));
   const payload: StoredPreferencesRecord = {
     ...(prefs.heroModel ? { heroModel: prefs.heroModel } : {}),
+    ...(prefs.heroThinking ? { heroThinking: prefs.heroThinking } : {}),
     ...(prefs.heroStyleId ? { heroStyleId: prefs.heroStyleId } : {}),
     ...(Object.keys(prunedModels).length > 0 ? { assistantModels: prunedModels } : {}),
   };
@@ -181,10 +183,11 @@ export function clearComposerDraft(scopeKey: string): void {
   }
 }
 
-export function readHeroPreferences(): { model: string; styleId: WorkbenchStylePresetId } {
+export function readHeroPreferences(): { model: string; thinking: string; styleId: WorkbenchStylePresetId } {
   const prefs = readPrefs();
   return {
     model: typeof prefs.heroModel === 'string' ? prefs.heroModel : '',
+    thinking: typeof prefs.heroThinking === 'string' ? prefs.heroThinking : '',
     styleId: isValidStyleId(prefs.heroStyleId) ? prefs.heroStyleId : DEFAULT_WORKBENCH_STYLE_ID,
   };
 }
@@ -195,6 +198,16 @@ export function writeHeroModel(model: string): void {
     prefs.heroModel = model;
   } else {
     delete prefs.heroModel;
+  }
+  writePrefs(prefs);
+}
+
+export function writeHeroThinking(thinking: string): void {
+  const prefs = readPrefs();
+  if (thinking) {
+    prefs.heroThinking = thinking;
+  } else {
+    delete prefs.heroThinking;
   }
   writePrefs(prefs);
 }
@@ -218,8 +231,39 @@ export function writeAssistantModel(profile: WorkbenchAssistantProfile, appId: s
   const prefs = readPrefs();
   const assistantModels = { ...(prefs.assistantModels ?? {}) };
   const key = assistantScopeKey(profile, appId);
-  if (model) {
-    assistantModels[key] = { model, updatedAt: Date.now() };
+  const existingThinking = assistantModels[key]?.thinking;
+  if (model || existingThinking) {
+    assistantModels[key] = {
+      model,
+      ...(existingThinking ? { thinking: existingThinking } : {}),
+      updatedAt: Date.now(),
+    };
+  } else {
+    delete assistantModels[key];
+  }
+  prefs.assistantModels = assistantModels;
+  writePrefs(prefs);
+}
+
+export function readAssistantThinking(profile: WorkbenchAssistantProfile, appId: string): string {
+  if (!appId) return '';
+  const prefs = readPrefs();
+  const entry = prefs.assistantModels?.[assistantScopeKey(profile, appId)];
+  return typeof entry?.thinking === 'string' ? entry.thinking : '';
+}
+
+export function writeAssistantThinking(profile: WorkbenchAssistantProfile, appId: string, thinking: string): void {
+  if (!appId) return;
+  const prefs = readPrefs();
+  const assistantModels = { ...(prefs.assistantModels ?? {}) };
+  const key = assistantScopeKey(profile, appId);
+  const existingModel = typeof assistantModels[key]?.model === 'string' ? assistantModels[key].model : '';
+  if (existingModel || thinking) {
+    assistantModels[key] = {
+      model: existingModel,
+      ...(thinking ? { thinking } : {}),
+      updatedAt: Date.now(),
+    };
   } else {
     delete assistantModels[key];
   }

@@ -20,7 +20,7 @@ import {
 } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from '@motus-ai/seed-sdk';
-import { useReducedMotion } from '@motus-ai/seed-sdk/react';
+import { modelSelectionThinking, useReducedMotion } from '@motus-ai/seed-sdk/react';
 import type { BuiltinAgentModelSummary } from '../../../shared/agent-runtime';
 import type {
   WorkbenchBuildAttachment,
@@ -32,6 +32,7 @@ import { PromptComposer } from '../../components/PromptComposer';
 import {
   DEFAULT_AGENT_MODEL_PICKER_ID,
   buildAgentPickerModels,
+  buildAgentThinkingLabels,
 } from '../../components/agent-model-picker';
 import {
   MAX_WORKBENCH_ATTACHMENTS,
@@ -61,6 +62,7 @@ import {
   writeComposerDraft,
   writeHeroModel,
   writeHeroStyleId,
+  writeHeroThinking,
 } from './workbench-composer-store';
 import {
   WORKBENCH_STYLE_PRESETS,
@@ -86,6 +88,7 @@ type WorkbenchNewHeroProps = {
     stylePrompt: string;
     attachments?: WorkbenchBuildAttachment[];
     model?: string;
+    thinking?: string;
   }) => void;
 };
 
@@ -104,6 +107,7 @@ export function WorkbenchNewHero({
   const [styleId, setStyleId] = useState<WorkbenchStylePresetId>(initialHeroPrefs.styleId);
   const [models, setModels] = useState<BuiltinAgentModelSummary[]>([]);
   const [selectedModel, setSelectedModel] = useState(initialHeroPrefs.model);
+  const [selectedThinking, setSelectedThinking] = useState(initialHeroPrefs.thinking);
   const [attachments, setAttachments] = useState<WorkbenchAttachmentDraft[]>(initialDraft.attachments);
   const [selectedDatasets, setSelectedDatasets] = useState<WorkbenchDatasetCatalogItem[]>(initialDraft.selectedDatasets);
   const [mentionOpen, setMentionOpen] = useState(false);
@@ -128,6 +132,7 @@ export function WorkbenchNewHero({
       }),
     [models, resolvedTheme, t],
   );
+  const thinkingLabels = useMemo(() => buildAgentThinkingLabels(t), [t]);
   const hasImageAttachments = attachments.some((item) => item.attachment.kind === 'image');
   const imageBlockedByModel = hasImageAttachments && !supportsVision;
   const selectedDatasetIds = useMemo(
@@ -224,12 +229,21 @@ export function WorkbenchNewHero({
         const nextModels = snap.models ?? [];
         setModels(nextModels);
         if (nextModels.length > 0) {
+          let resolvedId = '';
           setSelectedModel((curr) => {
             if (curr && !nextModels.some((m) => m.id === curr)) {
               writeHeroModel('');
+              resolvedId = '';
               return '';
             }
+            resolvedId = curr;
             return curr;
+          });
+          const resolvedMeta = resolveActiveAgentModel(nextModels, resolvedId);
+          setSelectedThinking((curr) => {
+            const valid = modelSelectionThinking(resolvedMeta?.thinking_levels, curr);
+            if (valid !== curr) writeHeroThinking(valid);
+            return valid;
           });
         }
       })
@@ -248,6 +262,11 @@ export function WorkbenchNewHero({
     const nextModel = value === DEFAULT_AGENT_MODEL_PICKER_ID ? '' : value;
     setSelectedModel(nextModel);
     writeHeroModel(nextModel);
+  }, []);
+
+  const handleSelectThinking = useCallback((level: string) => {
+    setSelectedThinking(level);
+    writeHeroThinking(level);
   }, []);
 
   const handleSelectStyle = useCallback((nextStyleId: WorkbenchStylePresetId) => {
@@ -324,12 +343,14 @@ export function WorkbenchNewHero({
     setSelectedDatasets([]);
     setMentionOpen(false);
     setMentionMatch(null);
+    const activeThinking = modelSelectionThinking(activeModel?.thinking_levels, selectedThinking);
     onSubmitPrompt({
       prompt: effectivePrompt,
       styleId,
       stylePrompt: preset.systemDirective,
       ...(outgoingAttachments.length > 0 ? { attachments: outgoingAttachments } : {}),
       ...(selectedModel ? { model: selectedModel } : {}),
+      ...(activeThinking ? { thinking: activeThinking } : {}),
     });
   };
 
@@ -421,6 +442,9 @@ export function WorkbenchNewHero({
           modelDisabled={busy}
           modelPickerSize="md"
           modelAriaLabelPrefix={t('workbench.builder.defaultModel')}
+          thinkingValue={selectedThinking}
+          onThinkingChange={handleSelectThinking}
+          thinkingLabels={thinkingLabels}
           submitLoading={busy}
           submitDisabled={
             busy ||

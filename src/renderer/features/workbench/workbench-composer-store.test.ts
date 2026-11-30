@@ -6,13 +6,16 @@ import {
   clearAppComposerState,
   clearComposerDraft,
   readAssistantModel,
+  readAssistantThinking,
   readComposerDraft,
   readHeroPreferences,
   resetWorkbenchComposerStoreForTest,
   writeAssistantModel,
+  writeAssistantThinking,
   writeComposerDraft,
   writeHeroModel,
   writeHeroStyleId,
+  writeHeroThinking,
 } from './workbench-composer-store';
 
 function createMemoryStorage(): Storage {
@@ -95,20 +98,26 @@ describe('workbench-composer-store', () => {
     });
   });
 
-  it('persists sticky hero style/model preferences and isolates assistant models by app and profile', () => {
+  it('persists sticky hero style/model/thinking preferences and isolates assistant models/thinking by app and profile', () => {
     writeHeroModel('claude-sonnet');
+    writeHeroThinking('high');
     writeHeroStyleId('warm-editorial');
     expect(readHeroPreferences()).toEqual({
       model: 'claude-sonnet',
+      thinking: 'high',
       styleId: 'warm-editorial',
     });
 
     writeAssistantModel('workbench-build', 'app-1', 'gpt-4o');
+    writeAssistantThinking('workbench-build', 'app-1', 'medium');
     writeAssistantModel('workbench-copilot', 'app-1', 'deepseek-chat');
+    writeAssistantThinking('workbench-copilot', 'app-1', 'low');
     writeAssistantModel('workbench-build', 'app-2', 'gemini-pro');
 
     expect(readAssistantModel('workbench-build', 'app-1')).toBe('gpt-4o');
+    expect(readAssistantThinking('workbench-build', 'app-1')).toBe('medium');
     expect(readAssistantModel('workbench-copilot', 'app-1')).toBe('deepseek-chat');
+    expect(readAssistantThinking('workbench-copilot', 'app-1')).toBe('low');
     expect(readAssistantModel('workbench-build', 'app-2')).toBe('gemini-pro');
     expect(readAssistantModel('workbench-copilot', 'app-2')).toBe('');
 
@@ -125,7 +134,9 @@ describe('workbench-composer-store', () => {
 
     clearAppComposerState('app-1');
     expect(readAssistantModel('workbench-build', 'app-1')).toBe('');
+    expect(readAssistantThinking('workbench-build', 'app-1')).toBe('');
     expect(readAssistantModel('workbench-copilot', 'app-1')).toBe('');
+    expect(readAssistantThinking('workbench-copilot', 'app-1')).toBe('');
     expect(readComposerDraft(assistantScopeKey('workbench-build', 'app-1')).text).toBe('');
     expect(readComposerDraft(assistantScopeKey('workbench-copilot', 'app-1')).text).toBe('');
     // app-2 remains untouched

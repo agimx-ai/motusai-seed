@@ -40,6 +40,7 @@ import { useTranslation } from 'react-i18next';
 import { toast } from '@motus-ai/seed-sdk';
 import {
   Tooltip,
+  modelSelectionThinking,
   useReducedMotion,
 } from '@motus-ai/seed-sdk/react';
 import { WorkbenchAssistantIcon } from './WorkbenchAssistantIcon';
@@ -61,6 +62,7 @@ import { PromptComposer } from '../../components/PromptComposer';
 import {
   DEFAULT_AGENT_MODEL_PICKER_ID,
   buildAgentPickerModels,
+  buildAgentThinkingLabels,
 } from '../../components/agent-model-picker';
 import { formatShortcutTooltip, useKeyboardShortcuts } from '../../hooks/use-keyboard-shortcuts';
 import { timeAgo } from '../../lib/display';
@@ -128,8 +130,10 @@ import {
   assistantScopeKey,
   clearComposerDraft,
   readAssistantModel,
+  readAssistantThinking,
   readComposerDraft,
   writeAssistantModel,
+  writeAssistantThinking,
   writeComposerDraft,
 } from './workbench-composer-store';
 import { workbenchSidebar } from './workbench-sidebar-store';
@@ -219,6 +223,7 @@ export type WorkbenchPendingPrompt = {
   id: string;
   text: string;
   model?: string;
+  thinking?: string;
   attachments?: WorkbenchBuildAttachment[];
   stylePrompt?: string;
   /** Open the glassmorphic conversation popover automatically (defaults to false for Hero creation so canvas stays unobstructed). */
@@ -291,10 +296,12 @@ export function WorkbenchAssistantPanel({
   const { bindings: shortcutBindings } = useKeyboardShortcuts();
   const initialDraft = useMemo(() => (scopeKey ? readComposerDraft(scopeKey) : { text: '', selectedDatasets: [], attachments: [] }), []);
   const initialModel = useMemo(() => (appId ? readAssistantModel(profile, appId) : ''), []);
+  const initialThinking = useMemo(() => (appId ? readAssistantThinking(profile, appId) : ''), []);
   const [hydratedScopeKey, setHydratedScopeKey] = useState(scopeKey);
   const [input, setInput] = useState(initialDraft.text);
   const [models, setModels] = useState<BuiltinAgentModelSummary[]>([]);
   const [selectedModel, setSelectedModel] = useState(initialModel);
+  const [selectedThinking, setSelectedThinking] = useState(initialThinking);
   const [resetting, setResetting] = useState(false);
   const [activeSessionId, setActiveSessionId] = useState('');
   const [historyOpen, setHistoryOpen] = useState(false);
@@ -392,6 +399,8 @@ export function WorkbenchAssistantPanel({
   profileRef.current = profile;
   const modelRef = useRef(selectedModel);
   modelRef.current = selectedModel;
+  const thinkingRef = useRef(selectedThinking);
+  thinkingRef.current = selectedThinking;
   const suggestionReqSeqRef = useRef(0);
   const lastTurnKeyRef = useRef('');
   const onRunFinishedRef = useRef(onRunFinished);
@@ -405,6 +414,7 @@ export function WorkbenchAssistantPanel({
         getAppId: () => appIdRef.current,
         getProfile: () => profileRef.current,
         getModel: () => modelRef.current || undefined,
+        getThinking: () => thinkingRef.current || undefined,
         onRunStatusChange: (targetAppId, running) => workbenchSidebar.setAppRunning(targetAppId, running),
         onRunFinished: (_finishedAppId, finishedProfile) => onRunFinishedRef.current?.(finishedProfile),
         onAgentActivity: (event) => onAgentActivityRef.current?.(event),
@@ -457,6 +467,7 @@ export function WorkbenchAssistantPanel({
       }),
     [models, resolvedTheme, t],
   );
+  const thinkingLabels = useMemo(() => buildAgentThinkingLabels(t), [t]);
   const hasImageAttachments = attachments.some((item) => item.attachment.kind === 'image');
   const imageBlockedByModel = hasImageAttachments && !supportsVision;
   const selectedDatasetIds = useMemo(
@@ -683,12 +694,17 @@ export function WorkbenchAssistantPanel({
       const nextModel = readAssistantModel(profile, appId);
       modelRef.current = nextModel;
       setSelectedModel(nextModel);
+      const nextThinking = readAssistantThinking(profile, appId);
+      thinkingRef.current = nextThinking;
+      setSelectedThinking(nextThinking);
     } else {
       setInput('');
       setAttachments([]);
       setSelectedDatasets([]);
       modelRef.current = '';
       setSelectedModel('');
+      thinkingRef.current = '';
+      setSelectedThinking('');
     }
     setMentionOpen(false);
     setMentionMatch(null);
@@ -717,6 +733,17 @@ export function WorkbenchAssistantPanel({
     [appId, profile],
   );
 
+  const handleSelectThinking = useCallback(
+    (level: string) => {
+      thinkingRef.current = level;
+      setSelectedThinking(level);
+      if (appId) {
+        writeAssistantThinking(profile, appId, level);
+      }
+    },
+    [appId, profile],
+  );
+
   useEffect(() => {
     void window.motusSeed
       .agentSettingsSnapshot()
@@ -724,15 +751,29 @@ export function WorkbenchAssistantPanel({
         const nextModels = snap.models ?? [];
         setModels(nextModels);
         if (nextModels.length > 0) {
+          let resolvedId = '';
           setSelectedModel((curr) => {
             if (curr && !nextModels.some((m) => m.id === curr)) {
               modelRef.current = '';
               if (appIdRef.current) {
                 writeAssistantModel(profileRef.current, appIdRef.current, '');
               }
+              resolvedId = '';
               return '';
             }
+            resolvedId = curr;
             return curr;
+          });
+          const resolvedMeta = resolveActiveAgentModel(nextModels, resolvedId);
+          setSelectedThinking((curr) => {
+            const valid = modelSelectionThinking(resolvedMeta?.thinking_levels, curr);
+            if (valid !== curr) {
+              thinkingRef.current = valid;
+              if (appIdRef.current) {
+                writeAssistantThinking(profileRef.current, appIdRef.current, valid);
+              }
+            }
+            return valid;
           });
         }
       })
@@ -750,6 +791,11 @@ export function WorkbenchAssistantPanel({
       modelRef.current = pendingPrompt.model;
       setSelectedModel(pendingPrompt.model);
       writeAssistantModel(profile, appId, pendingPrompt.model);
+    }
+    if (pendingPrompt.thinking) {
+      thinkingRef.current = pendingPrompt.thinking;
+      setSelectedThinking(pendingPrompt.thinking);
+      writeAssistantThinking(profile, appId, pendingPrompt.thinking);
     }
     if (pendingPrompt.autoOpen) {
       onOpenChange(true);
@@ -1158,11 +1204,14 @@ export function WorkbenchAssistantPanel({
           size="sm"
           surfaceVariant={isDockedCopilot ? 'solid' : 'glass'}
           appearance={resolvedTheme === 'dark' ? 'dark' : 'light'}
+          thinkingValue={selectedThinking}
+          onThinkingChange={handleSelectThinking}
+          thinkingLabels={thinkingLabels}
           ariaLabelPrefix={t('workbench.builder.defaultModel')}
           triggerClassName={
             isDockedCopilot
-              ? 'h-7 max-w-[144px] gap-1.5 px-2 text-[12px] text-muted-foreground hover:bg-muted/80 hover:text-foreground'
-              : 'h-7 max-w-[144px] gap-1.5 px-2 text-[12px] text-muted-foreground hover:bg-black/[0.05] hover:text-foreground dark:hover:bg-white/[0.08]'
+              ? 'h-7 max-w-[168px] gap-1.5 px-2 text-[12px] text-muted-foreground hover:bg-muted/80 hover:text-foreground'
+              : 'h-7 max-w-[168px] gap-1.5 px-2 text-[12px] text-muted-foreground hover:bg-black/[0.05] hover:text-foreground dark:hover:bg-white/[0.08]'
           }
         />
       )}
@@ -2324,6 +2373,9 @@ export function WorkbenchAssistantPanel({
           modelDisabled={busy || scaffolding}
           modelPickerSize={isCenteredBuild ? 'md' : 'sm'}
           modelAriaLabelPrefix={t('workbench.builder.defaultModel')}
+          thinkingValue={selectedThinking}
+          onThinkingChange={handleSelectThinking}
+          thinkingLabels={thinkingLabels}
           streaming={busy}
           submitDisabled={
             (!hasText && attachments.length === 0 && selectedDatasets.length === 0 && !hasCommentedSelections) ||

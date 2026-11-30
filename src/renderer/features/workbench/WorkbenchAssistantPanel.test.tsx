@@ -15,6 +15,14 @@ import {
   WorkbenchAssistantPanel,
 } from './WorkbenchAssistantPanel';
 
+if (typeof globalThis.ResizeObserver === 'undefined') {
+  globalThis.ResizeObserver = class ResizeObserver {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  };
+}
+
 function setupMockBridge() {
   const workbenchVoiceStart = vi.fn(async () => ({ sessionId: 'voice-sess-1' }));
   const workbenchVoiceStop = vi.fn(async () => ({ text: '把这个表格改成折线图', durationMs: 2400 }));
@@ -322,8 +330,18 @@ describe('WorkbenchAssistantPanel dual-mode layout', () => {
     const copilotTrigger = screen.getByRole('button', { name: '默认模型: 默认模型' });
     fireEvent.click(copilotTrigger);
     expect(document.body.querySelector('[data-surface="glass"]')).toBeTruthy();
+
+    // Default model inherits claude-sonnet-4 thinking_levels ['off', 'medium'], showing DiscreteSlider inside panel
+    const slider = screen.getByRole('slider', { name: '思考等级' });
+    fireEvent.change(slider, { target: { value: '1' } });
+    expect(
+      copilotRender.container.querySelector('[data-slot="model-picker-thinking-badge"]')?.textContent,
+    ).toBe('中');
+
+    // Selecting DeepSeek Chat (single level ['off']) clears adjusted thinking and closes panel
     fireEvent.click(screen.getByRole('option', { name: /DeepSeek Chat/ }));
     expect(screen.getByRole('button', { name: '默认模型: DeepSeek Chat' })).toBeTruthy();
+    expect(copilotRender.container.querySelector('[data-slot="model-picker-thinking-badge"]')).toBeNull();
   });
 
   it('renders interactive WorkbenchQuestionCard in both edit and copilot modes when a run awaits user input', async () => {

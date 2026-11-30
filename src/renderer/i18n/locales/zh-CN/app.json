@@ -723,6 +723,21 @@
         "form": "加一个新增记录的弹窗表单并持久化到本地 SQLite"
       }
     },
+    "thinking": {
+      "label": "思考等级",
+      "default": "默认",
+      "unselected": "未选择思考等级",
+      "unsupported": "此模型不支持调整思考等级",
+      "levels": {
+        "off": "关闭",
+        "minimal": "极低",
+        "low": "低",
+        "medium": "中",
+        "high": "高",
+        "xhigh": "极高",
+        "max": "最高"
+      }
+    },
     "tools": {
       "createApp": "新建微应用骨架",
       "inspect": "检查应用源码与数据",

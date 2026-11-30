@@ -35,6 +35,7 @@ export type ElectronWorkbenchChatTransportOptions = {
   getAppId: () => string;
   getProfile?: () => WorkbenchAssistantProfile;
   getModel?: () => string | undefined;
+  getThinking?: () => string | undefined;
   onRunStatusChange?: (appId: string, running: boolean) => void;
   onRunFinished?: (appId: string, profile: WorkbenchAssistantProfile) => void;
   onAgentActivity?: (event: WorkbenchAgentActivityEvent) => void;
@@ -227,6 +228,7 @@ export class ElectronWorkbenchChatTransport implements ChatTransport<WorkbenchUI
   private readonly getAppId: () => string;
   private readonly getProfile: () => WorkbenchAssistantProfile;
   private readonly getModel?: () => string | undefined;
+  private readonly getThinking?: () => string | undefined;
   private readonly onRunStatusChange?: (appId: string, running: boolean) => void;
   private readonly onRunFinished?: (appId: string, profile: WorkbenchAssistantProfile) => void;
   private readonly onAgentActivity?: (event: WorkbenchAgentActivityEvent) => void;
@@ -243,6 +245,7 @@ export class ElectronWorkbenchChatTransport implements ChatTransport<WorkbenchUI
     this.getAppId = options.getAppId;
     this.getProfile = options.getProfile ?? (() => 'workbench-build');
     this.getModel = options.getModel;
+    this.getThinking = options.getThinking;
     this.onRunStatusChange = options.onRunStatusChange;
     this.onRunFinished = options.onRunFinished;
     this.onAgentActivity = options.onAgentActivity;
@@ -309,6 +312,7 @@ export class ElectronWorkbenchChatTransport implements ChatTransport<WorkbenchUI
     const profile = this.getProfile();
     const mapKey = this.runMapKey(profile, appId);
     const model = this.getModel?.();
+    const thinking = this.getThinking?.();
     const bodyRecord = options.body && typeof options.body === 'object' ? (options.body as Record<string, unknown>) : undefined;
     const attachments = Array.isArray(bodyRecord?.attachments)
       ? (bodyRecord.attachments as WorkbenchBuildAttachment[])
@@ -325,6 +329,7 @@ export class ElectronWorkbenchChatTransport implements ChatTransport<WorkbenchUI
         ...(profile !== 'workbench-build' ? { profile } : {}),
         text,
         ...(model ? { model } : {}),
+        ...(thinking ? { thinking } : {}),
         ...(attachments?.length ? { attachments } : {}),
         ...(stylePrompt ? { stylePrompt } : {}),
       });

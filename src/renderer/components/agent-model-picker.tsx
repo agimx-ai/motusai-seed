@@ -14,10 +14,11 @@ import qwenIcon from '@lobehub/icons-static-svg/icons/qwen-color.svg';
 import zhipuIcon from '@lobehub/icons-static-svg/icons/zhipu-color.svg';
 import { Image as ImageIcon, Sparkles } from 'lucide-react';
 import type { ReactNode } from 'react';
+import type { TFunction } from 'i18next';
 import { cn } from '@motus-ai/seed-sdk/react';
 import type { BuiltinAgentModelSummary } from '../../shared/agent-runtime';
 import { modelSupportsImageInput } from '../features/workbench/workbench-attachments';
-import type { PickerModel } from './ModelPicker';
+import type { ModelPickerThinkingLabels, PickerModel } from './ModelPicker';
 
 export const DEFAULT_AGENT_MODEL_PICKER_ID = '__default__';
 
@@ -96,6 +97,7 @@ export function buildAgentPickerModels(
     id: DEFAULT_AGENT_MODEL_PICKER_ID,
     name: options.defaultModelLabel,
     icon: <Sparkles className="size-3.5 text-primary" />,
+    thinkingLevels: defaultResolved?.thinking_levels ?? [],
     description: defaultResolved
       ? `跟随全局默认 · ${defaultResolved.name || defaultResolved.id}`
       : options.defaultModelLabel,
@@ -126,6 +128,7 @@ export function buildAgentPickerModels(
         name: model.name || model.id,
         provider: providerLabel,
         icon: renderModelIcon(model, options.resolvedTheme),
+        thinkingLevels: model.thinking_levels ?? [],
         badge: supportsVision ? (
           <span className="inline-flex items-center gap-0.5 rounded bg-foreground/[0.06] px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
             <ImageIcon size={10} />
@@ -142,4 +145,25 @@ export function buildAgentPickerModels(
   }
 
   return items;
+}
+
+/**
+ * Resolves localized labels for the DiscreteSlider thinking level control inside ModelPicker.
+ */
+export function buildAgentThinkingLabels(t: TFunction): ModelPickerThinkingLabels {
+  return {
+    label: t('workbench.thinking.label'),
+    default: t('workbench.thinking.default'),
+    unselected: t('workbench.thinking.unselected'),
+    unsupported: t('workbench.thinking.unsupported'),
+    levels: {
+      off: t('workbench.thinking.levels.off'),
+      minimal: t('workbench.thinking.levels.minimal'),
+      low: t('workbench.thinking.levels.low'),
+      medium: t('workbench.thinking.levels.medium'),
+      high: t('workbench.thinking.levels.high'),
+      xhigh: t('workbench.thinking.levels.xhigh'),
+      max: t('workbench.thinking.levels.max'),
+    },
+  };
 }

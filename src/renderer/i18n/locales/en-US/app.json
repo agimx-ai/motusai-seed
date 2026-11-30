@@ -723,6 +723,21 @@
         "form": "Add a modal form to create records in local SQLite"
       }
     },
+    "thinking": {
+      "label": "Thinking level",
+      "default": "Default",
+      "unselected": "No thinking level selected",
+      "unsupported": "This model does not support adjustable thinking levels.",
+      "levels": {
+        "off": "Off",
+        "minimal": "Minimal",
+        "low": "Low",
+        "medium": "Medium",
+        "high": "High",
+        "xhigh": "Extra high",
+        "max": "Maximum"
+      }
+    },
     "tools": {
       "createApp": "Scaffold micro-app",
       "inspect": "Inspect app source & schema",

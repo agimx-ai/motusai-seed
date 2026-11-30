@@ -16,7 +16,7 @@ import {
   formatVoiceDuration,
   useWorkbenchVoice,
 } from '../features/workbench/use-workbench-voice';
-import { ModelPicker, type PickerModel } from './ModelPicker';
+import { ModelPicker, type ModelPickerThinkingLabels, type PickerModel } from './ModelPicker';
 
 export type PromptComposerProps = {
   value: string;
@@ -46,6 +46,9 @@ export type PromptComposerProps = {
   modelDisabled?: boolean;
   modelPickerSize?: 'sm' | 'md';
   modelAriaLabelPrefix?: string;
+  thinkingValue?: string;
+  onThinkingChange?: (level: string) => void;
+  thinkingLabels?: ModelPickerThinkingLabels;
   rightActions?: ReactNode;
   hideSubmitButton?: boolean;
   submitDisabled?: boolean;
@@ -101,6 +104,9 @@ export function PromptComposer({
   modelDisabled = false,
   modelPickerSize = 'md',
   modelAriaLabelPrefix,
+  thinkingValue,
+  onThinkingChange,
+  thinkingLabels,
   rightActions,
   hideSubmitButton = false,
   submitDisabled = false,
@@ -300,6 +306,9 @@ export function PromptComposer({
               disabled={modelDisabled || isVoiceMode}
               size={modelPickerSize}
               ariaLabelPrefix={modelAriaLabelPrefix}
+              thinkingValue={thinkingValue}
+              onThinkingChange={onThinkingChange}
+              thinkingLabels={thinkingLabels}
             />
           )}
         </div>

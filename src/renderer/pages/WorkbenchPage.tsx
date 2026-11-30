@@ -800,6 +800,7 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
     stylePrompt?: string;
     attachments?: WorkbenchBuildAttachment[];
     model?: string;
+    thinking?: string;
   }) => {
     if (scaffolding) return;
     setScaffolding(true);
@@ -850,6 +851,7 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
         ...(input.attachments?.length ? { attachments: input.attachments } : {}),
         ...(input.stylePrompt?.trim() ? { stylePrompt: input.stylePrompt.trim() } : {}),
         ...(input.model ? { model: input.model } : {}),
+        ...(input.thinking ? { thinking: input.thinking } : {}),
         autoOpen: false,
       });
     } catch (error) {

@@ -123,6 +123,7 @@ describe('ElectronWorkbenchChatTransport', () => {
     const transport = new ElectronWorkbenchChatTransport({
       getAppId: () => 'demo',
       getModel: () => 'openai/gpt-5',
+      getThinking: () => 'high',
       onRunFinished,
       onAgentActivity: (evt) => activities.push(evt),
       api,
@@ -147,6 +148,7 @@ describe('ElectronWorkbenchChatTransport', () => {
       appId: 'demo',
       text: '做一个登录页面',
       model: 'openai/gpt-5',
+      thinking: 'high',
     });
     expect(chunks.map((c) => c.type)).toEqual([
       'start',
