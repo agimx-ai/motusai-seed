@@ -5,6 +5,7 @@ import type { ComponentProps } from 'react';
 import { I18nextProvider } from 'react-i18next';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { seedI18nResources } from '../../i18n/resources';
+import { resetWorkbenchComposerStoreForTest } from './workbench-composer-store';
 import { WorkbenchNewHero } from './WorkbenchNewHero';
 
 function setupHeroBridge() {
@@ -56,6 +57,7 @@ function renderHero(props: {
 
 describe('WorkbenchNewHero voice input', () => {
   beforeEach(() => {
+    resetWorkbenchComposerStoreForTest();
     setupHeroBridge();
   });
 
@@ -138,5 +140,70 @@ describe('WorkbenchNewHero voice input', () => {
       }),
     );
   });
-});
 
+  it('persists hero draft across remounts, clears text on submit, and keeps sticky model/style choices', async () => {
+    const models = [
+      { id: 'model-a', name: 'Model Alpha', provider: 'openai', supports_image_input: true },
+      { id: 'model-b', name: 'Model Beta', provider: 'anthropic', supports_image_input: false },
+    ];
+    Object.defineProperty(window, 'motusSeed', {
+      configurable: true,
+      value: {
+        agentSettingsSnapshot: vi.fn(async () => ({
+          models,
+          custom_profiles: [],
+          default_model_profile_id: 'model-a',
+          memory: { mode: 'manual', revision: 0, entries: [] },
+          skills: [],
+        })),
+        subscribe: vi.fn(() => () => {}),
+        workbenchVoiceStart: vi.fn(),
+        workbenchVoiceStop: vi.fn(),
+        workbenchVoiceCancel: vi.fn(),
+      },
+    });
+
+    const onSubmitFirst = vi.fn();
+    const { container } = renderHero({ onSubmitPrompt: onSubmitFirst });
+
+    const textbox = (await screen.findByRole('textbox')) as HTMLTextAreaElement;
+    fireEvent.change(textbox, { target: { value: '写到一半的工作台想法' } });
+    fireEvent.click(screen.getByRole('radio', { name: '暖调编辑风' }));
+
+    const pickerTrigger = (await waitFor(() => {
+      const btn = container.querySelector('button[aria-label^="默认模型"]');
+      expect(btn).toBeTruthy();
+      return btn!;
+    })) as HTMLButtonElement;
+    fireEvent.click(pickerTrigger);
+    fireEvent.click(await screen.findByRole('option', { name: /Model Beta/ }));
+    expect(screen.getByRole('button', { name: '默认模型: Model Beta' })).toBeTruthy();
+
+    // Unmount and remount Hero (simulating switching away to Settings/Plugins and coming back)
+    cleanup();
+    const onSubmitSecond = vi.fn();
+    renderHero({ onSubmitPrompt: onSubmitSecond });
+
+    const restoredBox = (await screen.findByRole('textbox')) as HTMLTextAreaElement;
+    expect(restoredBox.value).toBe('写到一半的工作台想法');
+    expect(screen.getByRole('radio', { name: '暖调编辑风' }).getAttribute('aria-checked')).toBe('true');
+    expect(await screen.findByRole('button', { name: '默认模型: Model Beta' })).toBeTruthy();
+
+    // Submit clears draft text, but preserves last model & style
+    fireEvent.click(screen.getByRole('button', { name: '发送' }));
+    expect(onSubmitSecond).toHaveBeenCalledWith(
+      expect.objectContaining({
+        prompt: '写到一半的工作台想法',
+        model: 'model-b',
+        styleId: 'warm-editorial',
+      }),
+    );
+
+    cleanup();
+    renderHero({});
+    const afterSubmitBox = (await screen.findByRole('textbox')) as HTMLTextAreaElement;
+    expect(afterSubmitBox.value).toBe('');
+    expect(screen.getByRole('radio', { name: '暖调编辑风' }).getAttribute('aria-checked')).toBe('true');
+    expect(await screen.findByRole('button', { name: '默认模型: Model Beta' })).toBeTruthy();
+  });
+});

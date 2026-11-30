@@ -5,6 +5,7 @@ import { I18nextProvider } from 'react-i18next';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { seedI18nResources } from '../../i18n/resources';
 import type { WorkbenchCanvasSelection } from './workbench-canvas-context';
+import { resetWorkbenchComposerStoreForTest } from './workbench-composer-store';
 import { clearAppNextStepSuggestions } from './workbench-next-suggestion';
 import { WorkbenchAssistantPanel } from './WorkbenchAssistantPanel';
 
@@ -61,6 +62,7 @@ function renderPanel(props: {
 
 describe('WorkbenchAssistantPanel dual-mode layout', () => {
   beforeEach(() => {
+    resetWorkbenchComposerStoreForTest();
     clearAppNextStepSuggestions('app-32n3d5a');
     setupMockBridge();
   });
@@ -647,6 +649,7 @@ describe('WorkbenchAssistantPanel dual-mode layout', () => {
     expect(workbenchBuildSubmit).not.toHaveBeenCalled();
     first.unmount();
 
+    resetWorkbenchComposerStoreForTest();
     clearAppNextStepSuggestions('app-suggest-build');
     const second = render(
       <I18nextProvider i18n={i18n}>
@@ -1082,5 +1085,157 @@ describe('WorkbenchAssistantPanel dual-mode layout', () => {
     fireEvent.keyDown(window, { key: 'Escape' });
     await waitFor(() => expect(screen.queryByRole('dialog', { name: '最近对话' })).toBeNull());
     expect(screen.getByRole('complementary', { name: '工作台业务助手' })).toBeTruthy();
+  });
+
+  it('persists drafts and model selections independently per app and assistant profile, and preserves draft on reset', async () => {
+    const models = [
+      { id: 'model-1', name: 'GPT-5', provider: 'openai', supports_image_input: true },
+      { id: 'model-2', name: 'Claude Opus', provider: 'anthropic', supports_image_input: true },
+    ];
+    const workbenchBuildSubmit = vi.fn(async () => ({
+      run_id: 'run-draft-1',
+      session_id: 'sess-1',
+      status: 'completed' as const,
+    }));
+    const workbenchBuildPoll = vi.fn(async () => ({
+      run: {
+        run_id: 'run-draft-1',
+        context_id: 'workbench-build:app-a',
+        session_id: 'sess-1',
+        owner_id: 'builtin.workbench',
+        profile: 'workbench-build' as const,
+        status: 'completed' as const,
+        started_at: new Date().toISOString(),
+      },
+      events: [],
+      next_cursor: 0,
+    }));
+
+    Object.defineProperty(window, 'motusSeed', {
+      configurable: true,
+      value: {
+        ...(window.motusSeed as Record<string, unknown>),
+        agentSettingsSnapshot: vi.fn(async () => ({
+          models,
+          custom_profiles: [],
+          default_model_profile_id: 'model-1',
+          memory: { mode: 'manual', revision: 0, entries: [] },
+          skills: [],
+        })),
+        workbenchBuildSession: vi.fn(async () => ({
+          context_id: 'workbench-build:app-a',
+          session_id: 'sess-1',
+          messages: [],
+        })),
+        workbenchBuildSubmit,
+        workbenchBuildPoll,
+        workbenchBuildCancel: vi.fn(async () => ({})),
+      },
+    });
+
+    const i18n = i18next.createInstance();
+    void i18n.init({ lng: 'zh-CN', defaultNS: 'app', resources: seedI18nResources, initAsync: false });
+
+    const { container, rerender } = render(
+      <I18nextProvider i18n={i18n}>
+        <WorkbenchAssistantPanel
+          appId="app-a"
+          appName="工作台 A"
+          profile="workbench-build"
+          resolvedTheme="light"
+          open
+          onOpenChange={vi.fn()}
+        />
+      </I18nextProvider>,
+    );
+
+    const boxA = (await screen.findByRole('textbox')) as HTMLTextAreaElement;
+    fireEvent.change(boxA, { target: { value: '给工作台 A 增加导出' } });
+
+    const pickerTrigger = (await waitFor(() => {
+      const btn = container.querySelector('button[aria-label^="默认模型"]');
+      expect(btn).toBeTruthy();
+      return btn!;
+    })) as HTMLButtonElement;
+    fireEvent.click(pickerTrigger);
+    fireEvent.click(await screen.findByRole('option', { name: /Claude Opus/ }));
+    expect(screen.getByRole('button', { name: '默认模型: Claude Opus' })).toBeTruthy();
+
+    // Switch to app-b -> clean composer, default model (no cross-talk!)
+    rerender(
+      <I18nextProvider i18n={i18n}>
+        <WorkbenchAssistantPanel
+          appId="app-b"
+          appName="工作台 B"
+          profile="workbench-build"
+          resolvedTheme="light"
+          open
+          onOpenChange={vi.fn()}
+        />
+      </I18nextProvider>,
+    );
+    await waitFor(() => {
+      expect((screen.getByRole('textbox') as HTMLTextAreaElement).value).toBe('');
+    });
+    expect(screen.getByRole('button', { name: '默认模型: 默认模型' })).toBeTruthy();
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: '工作台 B 的草稿' } });
+
+    // Switch to copilot on app-a -> clean composer & independent model
+    rerender(
+      <I18nextProvider i18n={i18n}>
+        <WorkbenchAssistantPanel
+          appId="app-a"
+          appName="工作台 A"
+          profile="workbench-copilot"
+          resolvedTheme="light"
+          open
+          onOpenChange={vi.fn()}
+        />
+      </I18nextProvider>,
+    );
+    await waitFor(() => {
+      expect((screen.getByRole('textbox') as HTMLTextAreaElement).value).toBe('');
+    });
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Copilot 查数问题' } });
+
+    // Switch back to app-a build -> both draft and Claude Opus restored
+    rerender(
+      <I18nextProvider i18n={i18n}>
+        <WorkbenchAssistantPanel
+          appId="app-a"
+          appName="工作台 A"
+          profile="workbench-build"
+          resolvedTheme="light"
+          open
+          onOpenChange={vi.fn()}
+        />
+      </I18nextProvider>,
+    );
+    await waitFor(() => {
+      expect((screen.getByRole('textbox') as HTMLTextAreaElement).value).toBe('给工作台 A 增加导出');
+    });
+    expect(screen.getByRole('button', { name: '默认模型: Claude Opus' })).toBeTruthy();
+
+    // Clicking "新建对话" keeps the in-progress draft in the input
+    fireEvent.click(screen.getByRole('button', { name: '新建对话' }));
+    await waitFor(() => {
+      expect((screen.getByRole('textbox') as HTMLTextAreaElement).value).toBe('给工作台 A 增加导出');
+    });
+
+    // Sending submits using the remembered model and clears draft (while retaining model)
+    fireEvent.click(screen.getByRole('button', { name: '发送' }));
+    await waitFor(() => {
+      expect(workbenchBuildSubmit).toHaveBeenCalledWith(
+        expect.objectContaining({
+          appId: 'app-a',
+          text: '给工作台 A 增加导出',
+          model: 'model-2',
+        }),
+      );
+    });
+    await waitFor(() => {
+      expect((screen.getByRole('textbox') as HTMLTextAreaElement).value).toBe('');
+    });
+    expect(screen.getByRole('button', { name: '默认模型: Claude Opus' })).toBeTruthy();
   });
 });

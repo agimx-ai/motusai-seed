@@ -54,7 +54,15 @@ import {
 import { WorkbenchMentionPopover } from './WorkbenchMentionPopover';
 import { WorkbenchStyleThumbnail } from './WorkbenchStyleThumbnail';
 import {
-  DEFAULT_WORKBENCH_STYLE_ID,
+  HERO_COMPOSER_SCOPE,
+  clearComposerDraft,
+  readComposerDraft,
+  readHeroPreferences,
+  writeComposerDraft,
+  writeHeroModel,
+  writeHeroStyleId,
+} from './workbench-composer-store';
+import {
   WORKBENCH_STYLE_PRESETS,
   getWorkbenchStylePreset,
   type WorkbenchStylePresetId,
@@ -90,12 +98,14 @@ export function WorkbenchNewHero({
 }: WorkbenchNewHeroProps) {
   const { t } = useTranslation();
   const reducedMotion = useReducedMotion();
-  const [prompt, setPrompt] = useState('');
-  const [styleId, setStyleId] = useState<WorkbenchStylePresetId>(DEFAULT_WORKBENCH_STYLE_ID);
+  const initialDraft = useMemo(() => readComposerDraft(HERO_COMPOSER_SCOPE), []);
+  const initialHeroPrefs = useMemo(() => readHeroPreferences(), []);
+  const [prompt, setPrompt] = useState(initialDraft.text);
+  const [styleId, setStyleId] = useState<WorkbenchStylePresetId>(initialHeroPrefs.styleId);
   const [models, setModels] = useState<BuiltinAgentModelSummary[]>([]);
-  const [selectedModel, setSelectedModel] = useState('');
-  const [attachments, setAttachments] = useState<WorkbenchAttachmentDraft[]>([]);
-  const [selectedDatasets, setSelectedDatasets] = useState<WorkbenchDatasetCatalogItem[]>([]);
+  const [selectedModel, setSelectedModel] = useState(initialHeroPrefs.model);
+  const [attachments, setAttachments] = useState<WorkbenchAttachmentDraft[]>(initialDraft.attachments);
+  const [selectedDatasets, setSelectedDatasets] = useState<WorkbenchDatasetCatalogItem[]>(initialDraft.selectedDatasets);
   const [mentionOpen, setMentionOpen] = useState(false);
   const [mentionMatch, setMentionMatch] = useState<ActiveMentionMatch | null>(null);
   const [mentionActiveIndex, setMentionActiveIndex] = useState(0);
@@ -210,8 +220,39 @@ export function WorkbenchNewHero({
     textareaRef.current?.focus();
     void window.motusSeed
       ?.agentSettingsSnapshot()
-      .then((snap) => setModels(snap.models ?? []))
+      .then((snap) => {
+        const nextModels = snap.models ?? [];
+        setModels(nextModels);
+        if (nextModels.length > 0) {
+          setSelectedModel((curr) => {
+            if (curr && !nextModels.some((m) => m.id === curr)) {
+              writeHeroModel('');
+              return '';
+            }
+            return curr;
+          });
+        }
+      })
       .catch(() => undefined);
+  }, []);
+
+  useEffect(() => {
+    writeComposerDraft(HERO_COMPOSER_SCOPE, {
+      text: prompt,
+      selectedDatasets,
+      attachments,
+    });
+  }, [attachments, prompt, selectedDatasets]);
+
+  const handleSelectModel = useCallback((value: string) => {
+    const nextModel = value === DEFAULT_AGENT_MODEL_PICKER_ID ? '' : value;
+    setSelectedModel(nextModel);
+    writeHeroModel(nextModel);
+  }, []);
+
+  const handleSelectStyle = useCallback((nextStyleId: WorkbenchStylePresetId) => {
+    setStyleId(nextStyleId);
+    writeHeroStyleId(nextStyleId);
   }, []);
 
   const appendFiles = async (fileList: FileList | File[]) => {
@@ -277,6 +318,10 @@ export function WorkbenchNewHero({
       ...attachments.map((item) => item.attachment),
       ...selectedDatasets.map(datasetItemToAttachment),
     ];
+    clearComposerDraft(HERO_COMPOSER_SCOPE);
+    setPrompt('');
+    setAttachments([]);
+    setSelectedDatasets([]);
     setMentionOpen(false);
     setMentionMatch(null);
     onSubmitPrompt({
@@ -372,7 +417,7 @@ export function WorkbenchNewHero({
           attachDisabled={busy}
           models={models.length > 0 ? pickerModels : undefined}
           modelValue={selectedModel || DEFAULT_AGENT_MODEL_PICKER_ID}
-          onModelChange={(val) => setSelectedModel(val === DEFAULT_AGENT_MODEL_PICKER_ID ? '' : val)}
+          onModelChange={handleSelectModel}
           modelDisabled={busy}
           modelPickerSize="md"
           modelAriaLabelPrefix={t('workbench.builder.defaultModel')}
@@ -528,7 +573,7 @@ export function WorkbenchNewHero({
               role="radio"
               aria-checked={active}
               disabled={busy}
-              onClick={() => setStyleId(preset.id)}
+              onClick={() => handleSelectStyle(preset.id)}
               className={`group relative flex w-full cursor-pointer flex-col overflow-hidden rounded-[12px] border p-1.5 text-left transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#007aff]/40 disabled:opacity-50 ${
                 active
                   ? 'border-border/80 bg-card shadow-[0_2px_8px_-4px_rgba(0,0,0,0.08)] dark:shadow-[0_4px_12px_-4px_rgba(0,0,0,0.45)]'

@@ -41,6 +41,7 @@ import {
   type WorkbenchCanvasSelection,
 } from '../features/workbench/workbench-canvas-context';
 import type { WorkbenchAgentActivityEvent } from '../features/workbench/workbench-chat-transport';
+import { clearAppComposerState } from '../features/workbench/workbench-composer-store';
 import { workbenchSidebar, type WorkbenchPopoverAnchor } from '../features/workbench/workbench-sidebar-store';
 import {
   formatShortcutLabel,
@@ -479,6 +480,7 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
     const wasInitialBuild = initialBuild?.appId === activeApp.id;
     try {
       await window.motusSeed.workbenchCall({ type: 'app.delete', appId: activeApp.id });
+      clearAppComposerState(activeApp.id);
       workbenchSidebar.setAppClarifying(activeApp.id, false);
       setInitialBuild((prev) => (prev?.appId === activeApp.id ? null : prev));
       if (wasInitialBuild) {

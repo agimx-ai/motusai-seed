@@ -126,6 +126,14 @@ import {
   formatVoiceDuration,
   useWorkbenchVoice,
 } from './use-workbench-voice';
+import {
+  assistantScopeKey,
+  clearComposerDraft,
+  readAssistantModel,
+  readComposerDraft,
+  writeAssistantModel,
+  writeComposerDraft,
+} from './workbench-composer-store';
 import { workbenchSidebar } from './workbench-sidebar-store';
 
 export type WorkbenchPendingPrompt = {
@@ -199,12 +207,16 @@ export function WorkbenchAssistantPanel({
 }: WorkbenchAssistantPanelProps) {
   const isCopilot = profile === 'workbench-copilot';
   const isCenteredBuild = !isCopilot && presentation === 'centered';
+  const scopeKey = appId ? assistantScopeKey(profile, appId) : '';
   const { t, i18n } = useTranslation();
   const locale = i18n.language || 'zh-CN';
   const reducedMotion = useReducedMotion();
-  const [input, setInput] = useState('');
+  const initialDraft = useMemo(() => (scopeKey ? readComposerDraft(scopeKey) : { text: '', selectedDatasets: [], attachments: [] }), []);
+  const initialModel = useMemo(() => (appId ? readAssistantModel(profile, appId) : ''), []);
+  const [hydratedScopeKey, setHydratedScopeKey] = useState(scopeKey);
+  const [input, setInput] = useState(initialDraft.text);
   const [models, setModels] = useState<BuiltinAgentModelSummary[]>([]);
-  const [selectedModel, setSelectedModel] = useState('');
+  const [selectedModel, setSelectedModel] = useState(initialModel);
   const [resetting, setResetting] = useState(false);
   const [activeSessionId, setActiveSessionId] = useState('');
   const [historyOpen, setHistoryOpen] = useState(false);
@@ -212,8 +224,8 @@ export function WorkbenchAssistantPanel({
   const [historySessions, setHistorySessions] = useState<BuiltinAgentSessionSummary[]>([]);
   const [deletingSessionId, setDeletingSessionId] = useState<string | null>(null);
   const historyPopoverRef = useRef<HTMLDivElement>(null);
-  const [attachments, setAttachments] = useState<WorkbenchAttachmentDraft[]>([]);
-  const [selectedDatasets, setSelectedDatasets] = useState<WorkbenchDatasetCatalogItem[]>([]);
+  const [attachments, setAttachments] = useState<WorkbenchAttachmentDraft[]>(initialDraft.attachments);
+  const [selectedDatasets, setSelectedDatasets] = useState<WorkbenchDatasetCatalogItem[]>(initialDraft.selectedDatasets);
   const [annotationsPreviewOpen, setAnnotationsPreviewOpen] = useState(false);
   const annotationsCloseTimerRef = useRef<number | null>(null);
   const [mentionOpen, setMentionOpen] = useState(false);
@@ -518,9 +530,68 @@ export function WorkbenchAssistantPanel({
   }, [isCopilot, isVoiceListening, voice]);
 
   useEffect(() => {
+    if (hydratedScopeKey === scopeKey) return;
+    if (scopeKey) {
+      const nextDraft = readComposerDraft(scopeKey);
+      setInput(nextDraft.text);
+      setAttachments(nextDraft.attachments);
+      setSelectedDatasets(nextDraft.selectedDatasets);
+      const nextModel = readAssistantModel(profile, appId);
+      modelRef.current = nextModel;
+      setSelectedModel(nextModel);
+    } else {
+      setInput('');
+      setAttachments([]);
+      setSelectedDatasets([]);
+      modelRef.current = '';
+      setSelectedModel('');
+    }
+    setMentionOpen(false);
+    setMentionMatch(null);
+    setHydratedScopeKey(scopeKey);
+  }, [appId, hydratedScopeKey, profile, scopeKey]);
+
+  useEffect(() => {
+    if (!scopeKey || hydratedScopeKey !== scopeKey) return;
+    writeComposerDraft(scopeKey, {
+      text: input,
+      selectedDatasets,
+      attachments,
+    });
+  }, [attachments, hydratedScopeKey, input, scopeKey, selectedDatasets]);
+
+  const handleSelectModel = useCallback(
+    (nextValue: string) => {
+      const normalized =
+        nextValue === DEFAULT_AGENT_MODEL_PICKER_ID || nextValue === '__default__' ? '' : nextValue;
+      modelRef.current = normalized;
+      setSelectedModel(normalized);
+      if (appId) {
+        writeAssistantModel(profile, appId, normalized);
+      }
+    },
+    [appId, profile],
+  );
+
+  useEffect(() => {
     void window.motusSeed
       .agentSettingsSnapshot()
-      .then((snap) => setModels(snap.models ?? []))
+      .then((snap) => {
+        const nextModels = snap.models ?? [];
+        setModels(nextModels);
+        if (nextModels.length > 0) {
+          setSelectedModel((curr) => {
+            if (curr && !nextModels.some((m) => m.id === curr)) {
+              modelRef.current = '';
+              if (appIdRef.current) {
+                writeAssistantModel(profileRef.current, appIdRef.current, '');
+              }
+              return '';
+            }
+            return curr;
+          });
+        }
+      })
       .catch(() => undefined);
   }, []);
 
@@ -534,6 +605,7 @@ export function WorkbenchAssistantPanel({
     if (pendingPrompt.model) {
       modelRef.current = pendingPrompt.model;
       setSelectedModel(pendingPrompt.model);
+      writeAssistantModel(profile, appId, pendingPrompt.model);
     }
     if (pendingPrompt.autoOpen) {
       onOpenChange(true);
@@ -785,6 +857,7 @@ export function WorkbenchAssistantPanel({
     if (!isCopilot) onSubmitWithSelections?.([...canvasSelections]);
     suggestionReqSeqRef.current += 1;
     setNextStepSuggestion('');
+    if (scopeKey) clearComposerDraft(scopeKey);
     setInput('');
     setAttachments([]);
     setSelectedDatasets([]);
@@ -934,7 +1007,7 @@ export function WorkbenchAssistantPanel({
       {models.length > 0 && (
         <Select
           value={selectedModel || '__default__'}
-          onValueChange={(val) => setSelectedModel(val === '__default__' ? '' : val)}
+          onValueChange={handleSelectModel}
           disabled={busy}
         >
           <SelectTrigger
@@ -1811,7 +1884,7 @@ export function WorkbenchAssistantPanel({
           attachDisabled={busy}
           models={models.length > 0 ? builderPickerModels : undefined}
           modelValue={selectedModel || DEFAULT_AGENT_MODEL_PICKER_ID}
-          onModelChange={(val) => setSelectedModel(val === DEFAULT_AGENT_MODEL_PICKER_ID ? '' : val)}
+          onModelChange={handleSelectModel}
           modelDisabled={busy || scaffolding}
           modelPickerSize={isCenteredBuild ? 'md' : 'sm'}
           modelAriaLabelPrefix={t('workbench.builder.defaultModel')}
