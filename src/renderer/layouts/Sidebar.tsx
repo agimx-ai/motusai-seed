@@ -185,6 +185,7 @@ export function Sidebar({
             <SidebarNotificationBell
               pluginUpdateCount={pluginUpdateCount}
               experienceTipCount={experienceTipCount}
+              collapsed={collapsed}
               onShowPluginUpdates={onShowPluginUpdates}
               onShowExperienceTips={() => navigate('experience-tips')}
             />

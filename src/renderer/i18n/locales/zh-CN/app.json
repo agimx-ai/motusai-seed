@@ -621,6 +621,17 @@
     "logsUploaded": "诊断包已上传",
     "settingUpdated": "设置已更新"
   },
+  "notificationCenter": {
+    "title": "通知",
+    "emptyTitle": "暂无新通知",
+    "emptyDescription": "插件更新、技巧动态等提醒会汇总在这里",
+    "pluginUpdatesTitle": "插件更新",
+    "pluginUpdatesDescription_one": "有 {{count, number}} 个插件可更新",
+    "pluginUpdatesDescription_other": "有 {{count, number}} 个插件可更新",
+    "experienceTipsTitle": "技巧动态",
+    "experienceTipsDescription_one": "有 {{count, number}} 条新技巧或投稿动态",
+    "experienceTipsDescription_other": "有 {{count, number}} 条新技巧或投稿动态"
+  },
   "time": {
     "never": "尚未连接",
     "justNow": "刚刚",

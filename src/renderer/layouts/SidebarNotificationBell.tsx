@@ -1,8 +1,10 @@
 import { Tooltip } from '@motus-ai/seed-sdk/react';
-import { Bell } from 'lucide-react';
+import { Bell, Blocks, BookOpen, ChevronRight } from 'lucide-react';
 import { animate, AnimatePresence, motion, useMotionValue } from 'motion/react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
+import { LiquidGlassPopover, LiquidGlassSection, type LiquidGlassAnchor } from '../components/LiquidGlass';
 import { notificationCountColors } from '../components/NavigationCount';
 import { useReducedMotion } from '../hooks/use-reduced-motion';
 import { cx } from '../lib/display';
@@ -16,11 +18,13 @@ const digitRoll = {
 export function SidebarNotificationBell({
   pluginUpdateCount,
   experienceTipCount = 0,
+  collapsed = false,
   onShowPluginUpdates,
   onShowExperienceTips,
 }: {
   pluginUpdateCount: number;
   experienceTipCount?: number;
+  collapsed?: boolean;
   onShowPluginUpdates: () => void;
   onShowExperienceTips: () => void;
 }) {
@@ -29,7 +33,14 @@ export function SidebarNotificationBell({
   const label = count > 0 ? t('nav.notificationsCount', { count }) : t('nav.notifications');
   const reducedMotion = useReducedMotion();
   const swing = useMotionValue(0);
+  const buttonRef = useRef<HTMLButtonElement>(null);
   const [badge, setBadge] = useState({ count, direction: 0 });
+  const [open, setOpen] = useState(false);
+  const [anchor, setAnchor] = useState<LiquidGlassAnchor | null>(null);
+
+  useEffect(() => {
+    if (collapsed) setOpen(false);
+  }, [collapsed]);
 
   useEffect(() => {
     if (count === badge.count) return;
@@ -47,55 +58,168 @@ export function SidebarNotificationBell({
 
   const badgeCount = reducedMotion ? count : badge.count;
   const badgeText = badgeCount > 9 ? '9+' : String(badgeCount);
-  const showNotifications = pluginUpdateCount > 0 || experienceTipCount === 0 ? onShowPluginUpdates : onShowExperienceTips;
+
+  const handleToggle = () => {
+    if (!reducedMotion) {
+      animate(swing, [swing.get(), -7, 0], { duration: 0.22, ease: 'easeInOut' });
+    }
+    if (!open && buttonRef.current) {
+      const rect = buttonRef.current.getBoundingClientRect();
+      setAnchor({
+        top: rect.top,
+        left: rect.left,
+        right: rect.right,
+        bottom: rect.bottom,
+        width: rect.width,
+        height: rect.height,
+      });
+    }
+    setOpen((prev) => !prev);
+  };
 
   return (
-    <Tooltip content={label}>
-      <button
-        className={cx(
-          'relative grid h-7 w-7 shrink-0 place-items-center rounded-lg transition-colors focus-visible:outline-none',
-          count > 0
-            ? 'bg-info-soft text-info hover:bg-info-hover'
-            : 'text-muted-foreground/75 hover:bg-[var(--sidebar-item-active)] hover:text-foreground',
-        )}
-        type="button"
-        onClick={() => {
-          if (!reducedMotion) {
-            animate(swing, [swing.get(), -7, 0], { duration: 0.22, ease: 'easeInOut' });
-          }
-          showNotifications();
-        }}
-        aria-label={label}
-      >
-        <motion.span className="inline-flex" style={{ rotate: swing, transformOrigin: '50% 15%' }} aria-hidden="true">
-          <Bell size={15} strokeWidth={1.75} />
-        </motion.span>
-        {badgeCount > 0 && (
-          <span
-            className={`absolute -right-0.5 -top-0.5 grid h-[10px] min-w-[10px] place-items-center rounded-full px-[2px] text-[7px] font-semibold leading-none ${notificationCountColors}`}
-            aria-hidden="true"
+    <>
+      <Tooltip content={label}>
+        <button
+          ref={buttonRef}
+          className={cx(
+            'relative grid h-7 w-7 shrink-0 place-items-center rounded-lg transition-colors focus-visible:outline-none',
+            count > 0
+              ? 'bg-info-soft text-info hover:bg-info-hover'
+              : 'text-muted-foreground/75 hover:bg-[var(--sidebar-item-active)] hover:text-foreground',
+          )}
+          type="button"
+          onClick={handleToggle}
+          aria-label={label}
+          aria-expanded={open}
+          aria-haspopup="dialog"
+        >
+          <motion.span className="inline-flex" style={{ rotate: swing, transformOrigin: '50% 15%' }} aria-hidden="true">
+            <Bell size={15} strokeWidth={1.75} />
+          </motion.span>
+          {badgeCount > 0 && (
+            <span
+              className={`absolute -right-0.5 -top-0.5 grid h-[10px] min-w-[10px] place-items-center rounded-full px-[2px] text-[7px] font-semibold leading-none ${notificationCountColors}`}
+              aria-hidden="true"
+            >
+              {reducedMotion ? badgeText : (
+                <span className="grid overflow-hidden text-center tabular-nums">
+                  <AnimatePresence custom={badge.direction} initial={badge.direction !== 0}>
+                    <motion.span
+                      key={badgeText}
+                      className="col-start-1 row-start-1"
+                      variants={digitRoll}
+                      custom={badge.direction}
+                      initial="enter"
+                      animate="visible"
+                      exit="exit"
+                      transition={{ duration: 0.18, ease: 'easeOut' }}
+                    >
+                      {badgeText}
+                    </motion.span>
+                  </AnimatePresence>
+                </span>
+              )}
+            </span>
+          )}
+        </button>
+      </Tooltip>
+
+      {typeof document !== 'undefined' &&
+        createPortal(
+          <LiquidGlassPopover
+            open={open}
+            anchor={anchor}
+            align="anchor"
+            width={260}
+            radius={18}
+            onClose={() => setOpen(false)}
+            ariaLabel={t('notificationCenter.title')}
+            headerLeft={
+              <>
+                <Bell size={14} className="shrink-0 text-muted-foreground" />
+                <span className="truncate text-[13.5px] font-semibold tracking-tight text-foreground">
+                  {t('notificationCenter.title')}
+                </span>
+                {count > 0 && (
+                  <span className="shrink-0 rounded-full bg-black/[0.06] px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground dark:bg-white/[0.1]">
+                    {count}
+                  </span>
+                )}
+              </>
+            }
+            bodyClassName={count === 0 ? 'px-3.5 py-4' : 'p-2'}
           >
-            {reducedMotion ? badgeText : (
-              <span className="grid overflow-hidden text-center tabular-nums">
-                <AnimatePresence custom={badge.direction} initial={badge.direction !== 0}>
-                  <motion.span
-                    key={badgeText}
-                    className="col-start-1 row-start-1"
-                    variants={digitRoll}
-                    custom={badge.direction}
-                    initial="enter"
-                    animate="visible"
-                    exit="exit"
-                    transition={{ duration: 0.18, ease: 'easeOut' }}
+            {count === 0 ? (
+              <div className="text-center text-muted-foreground">
+                <div className="text-[12.5px] font-medium text-foreground">{t('notificationCenter.emptyTitle')}</div>
+                <p className="mt-1 text-[11px] leading-relaxed text-muted-foreground">
+                  {t('notificationCenter.emptyDescription')}
+                </p>
+              </div>
+            ) : (
+              <LiquidGlassSection divided padded={false} className="overflow-hidden">
+                {pluginUpdateCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOpen(false);
+                      onShowPluginUpdates();
+                    }}
+                    className="flex w-full cursor-pointer items-center gap-2.5 px-2.5 py-2 text-left transition-colors hover:bg-black/[0.04] focus-visible:bg-black/[0.04] focus-visible:outline-none dark:hover:bg-white/[0.08] dark:focus-visible:bg-white/[0.08]"
                   >
-                    {badgeText}
-                  </motion.span>
-                </AnimatePresence>
-              </span>
+                    <span className="grid h-7 w-7 shrink-0 place-items-center rounded-lg bg-info-soft text-info">
+                      <Blocks size={14} strokeWidth={1.8} aria-hidden="true" />
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-[12.5px] font-medium text-foreground">
+                        {t('notificationCenter.pluginUpdatesTitle')}
+                      </span>
+                      <span className="block truncate text-[11px] text-muted-foreground">
+                        {t('notificationCenter.pluginUpdatesDescription', { count: pluginUpdateCount })}
+                      </span>
+                    </span>
+                    <span
+                      className={`grid h-5 min-w-5 shrink-0 place-items-center rounded-full px-1.5 text-[10.5px] font-semibold leading-none ${notificationCountColors}`}
+                    >
+                      {pluginUpdateCount > 99 ? '99+' : pluginUpdateCount}
+                    </span>
+                    <ChevronRight size={14} className="shrink-0 text-muted-foreground" aria-hidden="true" />
+                  </button>
+                )}
+                {experienceTipCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOpen(false);
+                      onShowExperienceTips();
+                    }}
+                    className="flex w-full cursor-pointer items-center gap-2.5 px-2.5 py-2 text-left transition-colors hover:bg-black/[0.04] focus-visible:bg-black/[0.04] focus-visible:outline-none dark:hover:bg-white/[0.08] dark:focus-visible:bg-white/[0.08]"
+                  >
+                    <span className="grid h-7 w-7 shrink-0 place-items-center rounded-lg bg-info-soft text-info">
+                      <BookOpen size={14} strokeWidth={1.8} aria-hidden="true" />
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-[12.5px] font-medium text-foreground">
+                        {t('notificationCenter.experienceTipsTitle')}
+                      </span>
+                      <span className="block truncate text-[11px] text-muted-foreground">
+                        {t('notificationCenter.experienceTipsDescription', { count: experienceTipCount })}
+                      </span>
+                    </span>
+                    <span
+                      className={`grid h-5 min-w-5 shrink-0 place-items-center rounded-full px-1.5 text-[10.5px] font-semibold leading-none ${notificationCountColors}`}
+                    >
+                      {experienceTipCount > 99 ? '99+' : experienceTipCount}
+                    </span>
+                    <ChevronRight size={14} className="shrink-0 text-muted-foreground" aria-hidden="true" />
+                  </button>
+                )}
+              </LiquidGlassSection>
             )}
-          </span>
+          </LiquidGlassPopover>,
+          document.body,
         )}
-      </button>
-    </Tooltip>
+    </>
   );
 }

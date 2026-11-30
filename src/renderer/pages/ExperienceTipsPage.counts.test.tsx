@@ -107,9 +107,13 @@ it('shows unread activity, clears each tab independently, and keeps checkpoints 
   const total = await screen.findByRole('button', { name: '3 notifications' });
   expect(total.querySelector('.bg-info.text-white')?.textContent).toBe('3');
   fireEvent.click(total);
+  const tipsItem = await screen.findByRole('button', { name: /Experience tips/ });
+  fireEvent.click(tipsItem);
   expect(showExperienceTips).toHaveBeenCalledOnce();
   rerender(<Fixture userId="author" pluginUpdateCount={2} />);
   fireEvent.click(screen.getByRole('button', { name: '5 notifications' }));
+  const pluginsItem = await screen.findByRole('button', { name: /Plugin updates/ });
+  fireEvent.click(pluginsItem);
   expect(showPluginUpdates).toHaveBeenCalledOnce();
   expect(showExperienceTips).toHaveBeenCalledOnce();
   rerender(<Fixture userId="author" showPage />);

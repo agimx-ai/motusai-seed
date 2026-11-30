@@ -621,6 +621,17 @@
     "logsUploaded": "Diagnostic package uploaded",
     "settingUpdated": "Settings updated"
   },
+  "notificationCenter": {
+    "title": "Notifications",
+    "emptyTitle": "No new notifications",
+    "emptyDescription": "Plugin updates and tip activity will appear here.",
+    "pluginUpdatesTitle": "Plugin updates",
+    "pluginUpdatesDescription_one": "{{count, number}} plugin update available",
+    "pluginUpdatesDescription_other": "{{count, number}} plugin updates available",
+    "experienceTipsTitle": "Experience tips",
+    "experienceTipsDescription_one": "{{count, number}} new tip or submission update",
+    "experienceTipsDescription_other": "{{count, number}} new tip or submission updates"
+  },
   "time": {
     "never": "Not connected yet",
     "justNow": "Just now",
