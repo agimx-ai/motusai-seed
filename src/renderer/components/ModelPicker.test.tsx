@@ -360,8 +360,10 @@ describe('ModelPicker global component', () => {
       },
     );
 
-    render(<ModelPicker models={pickerModels} value="__default__" onThinkingChange={vi.fn()} />);
-    fireEvent.click(screen.getByRole('button', { name: /模型: 默认模型/ }));
+    render(<ModelPicker models={pickerModels} value="hosted-promo" onThinkingChange={vi.fn()} />);
+    fireEvent.click(screen.getByRole('button', { name: /模型: DeepSeek V4.1 Flash/ }));
+
+    expect(screen.queryByRole('option', { name: /默认模型/ })).toBeNull();
 
     const promoBadge = (optionName: RegExp) =>
       screen.getByRole('option', { name: optionName }).querySelector('[data-slot="model-picker-inline-badge"]')
@@ -370,8 +372,6 @@ describe('ModelPicker global component', () => {
       screen.getByRole('option', { name: optionName }).querySelector('[data-slot="model-picker-trailing-meta"]')
         ?.textContent ?? null;
 
-    expect(promoBadge(/默认模型/)).toBe('限时优惠');
-    expect(trailingMeta(/默认模型/)).toBe('0.01x');
     expect(promoBadge(/DeepSeek V4.1 Flash/)).toBe('限时优惠');
     expect(trailingMeta(/DeepSeek V4.1 Flash/)).toBe('0.01x');
     expect(promoBadge(/Claude Sonnet/)).toBeNull();

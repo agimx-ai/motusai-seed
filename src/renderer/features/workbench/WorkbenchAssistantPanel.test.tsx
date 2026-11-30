@@ -316,9 +316,9 @@ describe('WorkbenchAssistantPanel dual-mode layout', () => {
     await waitFor(() => {
       expect(container.querySelector('[data-slot="model-picker"]')).toBeTruthy();
     });
-    expect(screen.getByRole('button', { name: '默认模型: 默认模型' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: '默认模型: Claude Sonnet 4' })).toBeTruthy();
 
-    fireEvent.click(screen.getByRole('button', { name: '默认模型: 默认模型' }));
+    fireEvent.click(screen.getByRole('button', { name: '默认模型: Claude Sonnet 4' }));
     fireEvent.click(screen.getByRole('option', { name: /DeepSeek Chat/ }));
     expect(screen.getByRole('button', { name: '默认模型: DeepSeek Chat' })).toBeTruthy();
 
@@ -327,12 +327,12 @@ describe('WorkbenchAssistantPanel dual-mode layout', () => {
     await waitFor(() => {
       expect(copilotRender.container.querySelector('[data-slot="model-picker"]')).toBeTruthy();
     });
-    const copilotTrigger = screen.getByRole('button', { name: '默认模型: 默认模型' });
+    const copilotTrigger = screen.getByRole('button', { name: '默认模型: Claude Sonnet 4' });
     fireEvent.click(copilotTrigger);
     expect(document.body.querySelector('[data-surface="glass"]')).toBeTruthy();
 
-    // Default model inherits claude-sonnet-4 thinking_levels ['off', 'medium'], showing DiscreteSlider on hover detail card
-    fireEvent.pointerMove(screen.getByRole('option', { name: /默认模型/ }));
+    // Global default model claude-sonnet-4 has thinking_levels ['off', 'medium'], showing DiscreteSlider on hover detail card
+    fireEvent.pointerMove(screen.getByRole('option', { name: /Claude Sonnet 4/ }));
     const slider = screen.getByRole('slider', { name: '思考等级' });
     fireEvent.change(slider, { target: { value: '1' } });
     expect(
@@ -1203,7 +1203,7 @@ describe('WorkbenchAssistantPanel dual-mode layout', () => {
     await waitFor(() => {
       expect((screen.getByRole('textbox') as HTMLTextAreaElement).value).toBe('');
     });
-    expect(screen.getByRole('button', { name: '默认模型: 默认模型' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: '默认模型: GPT-5' })).toBeTruthy();
     fireEvent.change(screen.getByRole('textbox'), { target: { value: '工作台 B 的草稿' } });
 
     // Switch to copilot on app-a -> clean composer & independent model

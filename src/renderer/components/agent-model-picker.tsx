@@ -19,8 +19,6 @@ import { cn } from '@motus-ai/seed-sdk/react';
 import type { BuiltinAgentModelSummary } from '../../shared/agent-runtime';
 import type { ModelPickerThinkingLabels, PickerModel, PickerModelCapability } from './ModelPicker';
 
-export const DEFAULT_AGENT_MODEL_PICKER_ID = '__default__';
-
 const BRAND_ICON_RULES: Array<{ match: RegExp; src: string; monochrome?: boolean }> = [
   { match: /\b(claude|anthropic)\b/, src: claudeIcon },
   { match: /\b(openai|gpt|o1|o3|o4|codex)\b/, src: openaiIcon, monochrome: true },
@@ -216,24 +214,16 @@ function renderMultiplierMeta(model: BuiltinAgentModelSummary | undefined): Reac
   );
 }
 
-function renderPricingSummary(model: BuiltinAgentModelSummary | undefined, defaultPrefix?: string): ReactNode {
-  if (!model) return defaultPrefix;
+function renderPricingSummary(model: BuiltinAgentModelSummary | undefined): ReactNode {
+  if (!model || typeof model.display_discounted_multiplier_basis_points !== 'number') return undefined;
   const discounted = model.display_discounted_multiplier_basis_points;
   const original = model.display_original_multiplier_basis_points;
-  const hasMultiplier = typeof discounted === 'number';
-  const hasDiscount = hasMultiplier && typeof original === 'number' && discounted < original;
-  if (!defaultPrefix && !hasMultiplier) return undefined;
+  const hasDiscount = typeof original === 'number' && discounted < original;
 
   return (
-    <span className="inline-flex flex-wrap items-center gap-x-1.5 gap-y-0.5 tabular-nums">
-      {defaultPrefix && <span>{defaultPrefix}</span>}
-      {defaultPrefix && hasMultiplier && <span className="opacity-40">·</span>}
-      {hasMultiplier && (
-        <span className="inline-flex items-center gap-1">
-          {hasDiscount && <span className="line-through opacity-55">{formatMultiplier(original)}</span>}
-          <span className={cn(hasDiscount && 'font-medium text-info')}>{formatMultiplier(discounted)} 倍率</span>
-        </span>
-      )}
+    <span className="inline-flex flex-wrap items-center gap-1 tabular-nums">
+      {hasDiscount && <span className="line-through opacity-55">{formatMultiplier(original)}</span>}
+      <span className={cn(hasDiscount && 'font-medium text-info')}>{formatMultiplier(discounted)} 倍率</span>
     </span>
   );
 }
@@ -242,28 +232,13 @@ export function buildAgentPickerModels(
   models: BuiltinAgentModelSummary[],
   options: {
     resolvedTheme: 'light' | 'dark';
-    defaultModelLabel: string;
+    defaultModelLabel?: string;
     visionTagLabel?: string;
     textOnlyTagLabel?: string;
     thinkingTagLabel?: string;
     capabilityLabels?: Partial<AgentModelCapabilityLabels>;
   },
 ): PickerModel[] {
-  const defaultResolved = models.find((m) => m.is_default) ?? models[0];
-  const defaultPrefix = defaultResolved ? `跟随全局默认 · ${defaultResolved.name || defaultResolved.id}` : options.defaultModelLabel;
-  const defaultOption: PickerModel = {
-    id: DEFAULT_AGENT_MODEL_PICKER_ID,
-    name: options.defaultModelLabel,
-    icon: <Sparkles className="size-3.5 text-primary" />,
-    badge: renderPromoBadge(defaultResolved),
-    trailingMeta: renderMultiplierMeta(defaultResolved),
-    pricingSummary: renderPricingSummary(defaultResolved, defaultPrefix),
-    capabilities: buildModelCapabilities(defaultResolved, options),
-    thinkingLevels: defaultResolved?.thinking_levels ?? [],
-    defaultThinkingLevel: defaultResolved?.default_thinking_level,
-    description: defaultPrefix,
-  };
-
   // Group stably by formatted provider label so ModelPicker never emits duplicate consecutive headers.
   const grouped = new Map<string, BuiltinAgentModelSummary[]>();
   for (const model of models) {
@@ -276,7 +251,7 @@ export function buildAgentPickerModels(
     }
   }
 
-  const items: PickerModel[] = [defaultOption];
+  const items: PickerModel[] = [];
   for (const [providerLabel, groupModels] of grouped) {
     for (const model of groupModels) {
       items.push({

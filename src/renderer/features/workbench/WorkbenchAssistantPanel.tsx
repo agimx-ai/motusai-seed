@@ -59,7 +59,6 @@ import { DEFAULT_POPOVER_RADIUS, getLiquidGlassFloatingStyle } from '../../compo
 import { ModelPicker, resolvePreferredThinkingLevel } from '../../components/ModelPicker';
 import { PromptComposer } from '../../components/PromptComposer';
 import {
-  DEFAULT_AGENT_MODEL_PICKER_ID,
   buildAgentCapabilityLabels,
   buildAgentPickerModels,
   buildAgentThinkingLabels,
@@ -724,8 +723,7 @@ export function WorkbenchAssistantPanel({
 
   const handleSelectModel = useCallback(
     (nextValue: string) => {
-      const normalized =
-        nextValue === DEFAULT_AGENT_MODEL_PICKER_ID || nextValue === '__default__' ? '' : nextValue;
+      const normalized = nextValue === '__default__' ? '' : nextValue;
       modelRef.current = normalized;
       setSelectedModel(normalized);
       if (appId) {
@@ -1203,7 +1201,7 @@ export function WorkbenchAssistantPanel({
       {models.length > 0 && (
         <ModelPicker
           models={builderPickerModels}
-          value={selectedModel || DEFAULT_AGENT_MODEL_PICKER_ID}
+          value={activeModel?.id ?? ''}
           onChange={handleSelectModel}
           disabled={busy}
           searchable={models.length >= 6}
@@ -2374,7 +2372,7 @@ export function WorkbenchAssistantPanel({
           attachLabel={attachFilesLabel}
           attachDisabled={busy}
           models={models.length > 0 ? builderPickerModels : undefined}
-          modelValue={selectedModel || DEFAULT_AGENT_MODEL_PICKER_ID}
+          modelValue={activeModel?.id ?? ''}
           onModelChange={handleSelectModel}
           modelDisabled={busy || scaffolding}
           modelPickerSize={isCenteredBuild ? 'md' : 'sm'}

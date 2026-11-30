@@ -31,7 +31,6 @@ import { AppLogo } from '../../components/AppBrand';
 import { resolvePreferredThinkingLevel } from '../../components/ModelPicker';
 import { PromptComposer } from '../../components/PromptComposer';
 import {
-  DEFAULT_AGENT_MODEL_PICKER_ID,
   buildAgentCapabilityLabels,
   buildAgentPickerModels,
   buildAgentThinkingLabels,
@@ -267,7 +266,7 @@ export function WorkbenchNewHero({
   }, [attachments, prompt, selectedDatasets]);
 
   const handleSelectModel = useCallback((value: string) => {
-    const nextModel = value === DEFAULT_AGENT_MODEL_PICKER_ID ? '' : value;
+    const nextModel = value === '__default__' ? '' : value;
     setSelectedModel(nextModel);
     writeHeroModel(nextModel);
   }, []);
@@ -449,7 +448,7 @@ export function WorkbenchNewHero({
           attachLabel={supportsVision ? t('workbench.hero.attachFiles') : t('workbench.hero.attachTextFiles')}
           attachDisabled={busy}
           models={models.length > 0 ? pickerModels : undefined}
-          modelValue={selectedModel || DEFAULT_AGENT_MODEL_PICKER_ID}
+          modelValue={activeModel?.id ?? ''}
           onModelChange={handleSelectModel}
           modelDisabled={busy}
           modelPickerSize="md"
