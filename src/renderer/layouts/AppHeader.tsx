@@ -1,4 +1,4 @@
-import { Check, ChevronLeft, ChevronRight, Cloud, History, MoreHorizontal, Pencil, Pin, PinOff, Plus, Trash2, icons } from 'lucide-react';
+import { Check, ChevronLeft, ChevronRight, Cloud, History, MoreHorizontal, Pencil, Pin, PinOff, Plus, Trash2, Users, icons } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Fragment, useSyncExternalStore, type ReactNode, type Ref } from 'react';
 import type { SeedCatalogPlugin, SeedInstalledPlugin } from '../../shared/contracts';
@@ -194,48 +194,77 @@ export function AppHeader({
           </Tooltip>
         )
       )}
-      <Tooltip
-        side="bottom"
-        content={
-          isWorkbenchPublished
-            ? '已发布到企业云端 · 点击管理分享与更新'
-            : '发布到企业云端与团队协作'
-        }
-      >
-        <Button
-          type="button"
-          variant="ghost"
-          size="xs"
-          aria-label={isWorkbenchPublished ? '已发布' : '发布'}
-          className={
+      {activeWorkbenchApp ? (
+        <Tooltip
+          side="bottom"
+          content={
             isWorkbenchPublished
-              ? 'h-7 gap-1 rounded-[8px] border border-black/[0.08] bg-white px-2.5 text-xs font-medium text-foreground shadow-[0_1px_2px_rgba(10,10,12,0.04)] hover:bg-white/90 dark:border-white/[0.12] dark:bg-white/[0.08] dark:hover:bg-white/[0.14]'
-              : 'h-7 gap-1 px-2 text-xs text-muted-foreground hover:text-foreground'
+              ? '已发布到企业云端 · 点击管理分享与更新'
+              : '发布到企业云端与团队协作'
           }
-          onClick={(event) => {
-            const rect = event.currentTarget.getBoundingClientRect();
-            workbenchSidebar.dispatchAction({
-              type: 'cloud',
-              anchor: {
-                top: rect.top,
-                left: rect.left,
-                right: rect.right,
-                bottom: rect.bottom,
-                width: rect.width,
-                height: rect.height,
-              },
-            });
-          }}
         >
-          <Cloud
-            size={13}
-            strokeWidth={isWorkbenchPublished ? 1.9 : 1.8}
-            className={isWorkbenchPublished ? 'text-emerald-600 dark:text-emerald-400' : undefined}
-            aria-hidden="true"
-          />
-          <span>{isWorkbenchPublished ? '已发布' : '发布'}</span>
-        </Button>
-      </Tooltip>
+          <Button
+            type="button"
+            variant="ghost"
+            size="xs"
+            aria-label={isWorkbenchPublished ? '已发布' : '发布'}
+            className={
+              isWorkbenchPublished
+                ? 'h-7 gap-1 rounded-[8px] border border-black/[0.08] bg-white px-2.5 text-xs font-medium text-foreground shadow-[0_1px_2px_rgba(10,10,12,0.04)] hover:bg-white/90 dark:border-white/[0.12] dark:bg-white/[0.08] dark:hover:bg-white/[0.14]'
+                : 'h-7 gap-1 px-2 text-xs text-muted-foreground hover:text-foreground'
+            }
+            onClick={(event) => {
+              const rect = event.currentTarget.getBoundingClientRect();
+              workbenchSidebar.dispatchAction({
+                type: 'cloud',
+                anchor: {
+                  top: rect.top,
+                  left: rect.left,
+                  right: rect.right,
+                  bottom: rect.bottom,
+                  width: rect.width,
+                  height: rect.height,
+                },
+              });
+            }}
+          >
+            <Cloud
+              size={13}
+              strokeWidth={isWorkbenchPublished ? 1.9 : 1.8}
+              className={isWorkbenchPublished ? 'text-emerald-600 dark:text-emerald-400' : undefined}
+              aria-hidden="true"
+            />
+            <span>{isWorkbenchPublished ? '已发布' : '发布'}</span>
+          </Button>
+        </Tooltip>
+      ) : (
+        <Tooltip side="bottom" content="查看团队分享的工作台">
+          <Button
+            type="button"
+            variant="ghost"
+            size="xs"
+            aria-label="团队分享"
+            className="h-7 gap-1 px-2 text-xs text-muted-foreground hover:text-foreground"
+            onClick={(event) => {
+              const rect = event.currentTarget.getBoundingClientRect();
+              workbenchSidebar.dispatchAction({
+                type: 'cloud',
+                anchor: {
+                  top: rect.top,
+                  left: rect.left,
+                  right: rect.right,
+                  bottom: rect.bottom,
+                  width: rect.width,
+                  height: rect.height,
+                },
+              });
+            }}
+          >
+            <Users size={13} strokeWidth={1.8} aria-hidden="true" />
+            <span>团队分享</span>
+          </Button>
+        </Tooltip>
+      )}
       {activeWorkbenchApp && workbenchState.editMode && (
         <>
           <span

@@ -1652,8 +1652,8 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
         open={cloudOpen}
         anchor={cloudAnchor}
         onClose={() => setCloudOpen(false)}
-        activeApp={activeApp}
-        pendingAdoptedUpstreamCommitId={pendingAdoptedUpstreamCommitId}
+        activeApp={showHero ? undefined : activeApp}
+        pendingAdoptedUpstreamCommitId={showHero ? null : pendingAdoptedUpstreamCommitId}
         onAdoptedCommitPushed={() => setPendingAdoptedUpstreamCommitId(null)}
         onCloudChanged={async (openedAppId) => {
           setCreatingNew(false);

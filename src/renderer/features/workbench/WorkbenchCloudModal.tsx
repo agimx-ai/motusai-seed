@@ -243,10 +243,11 @@ export function WorkbenchCloudModal({
 
   useEffect(() => {
     if (!open) return;
+    setTab(activeApp ? 'publish' : 'shared');
     setShowCommitInput(false);
     setPickerOpen(false);
     void loadCloudState();
-  }, [open, loadCloudState]);
+  }, [open, activeApp, loadCloudState]);
 
   useEffect(() => {
     if (!open) return;
@@ -527,6 +528,7 @@ export function WorkbenchCloudModal({
   };
 
   const activeWidth = pickerOpen ? PICKER_POPOVER_WIDTH : Math.max(POPOVER_WIDTH, 348);
+  const effectiveTab = activeApp ? tab : 'shared';
 
   const isOwner = !activeApp?.cloud || activeApp.cloud.role === 'owner';
   const customDepartments = shares
@@ -542,7 +544,7 @@ export function WorkbenchCloudModal({
       anchor={anchor}
       width={activeWidth}
       onClose={onClose}
-      ariaLabel={pickerOpen ? '选择可查看范围' : '发布与分享'}
+      ariaLabel={pickerOpen ? '选择可查看范围' : activeApp ? '发布与分享' : '团队分享'}
       headerLeft={
         pickerOpen ? (
           <button
@@ -555,29 +557,42 @@ export function WorkbenchCloudModal({
           </button>
         ) : (
           <div className="flex items-center gap-3 text-[13px]">
-            <button
-              type="button"
-              onClick={() => setTab('publish')}
-              className={`cursor-pointer font-semibold transition-colors ${
-                tab === 'publish' ? 'text-foreground' : 'font-normal text-muted-foreground hover:text-foreground'
-              }`}
-            >
-              发布
-            </button>
-            <button
-              type="button"
-              onClick={() => setTab('shared')}
-              className={`inline-flex cursor-pointer items-center gap-1 transition-colors ${
-                tab === 'shared' ? 'font-semibold text-foreground' : 'text-muted-foreground hover:text-foreground'
-              }`}
-            >
-              <span>团队分享</span>
-              {sharedWithMe.length > 0 && (
-                <span className="rounded-full bg-black/[0.06] px-1.5 text-[10px] font-medium text-foreground dark:bg-white/[0.12]">
-                  {sharedWithMe.length}
-                </span>
-              )}
-            </button>
+            {activeApp && (
+              <button
+                type="button"
+                onClick={() => setTab('publish')}
+                className={`cursor-pointer font-semibold transition-colors ${
+                  effectiveTab === 'publish' ? 'text-foreground' : 'font-normal text-muted-foreground hover:text-foreground'
+                }`}
+              >
+                发布
+              </button>
+            )}
+            {activeApp ? (
+              <button
+                type="button"
+                onClick={() => setTab('shared')}
+                className={`inline-flex cursor-pointer items-center gap-1 transition-colors ${
+                  effectiveTab === 'shared' ? 'font-semibold text-foreground' : 'text-muted-foreground hover:text-foreground'
+                }`}
+              >
+                <span>团队分享</span>
+                {sharedWithMe.length > 0 && (
+                  <span className="rounded-full bg-black/[0.06] px-1.5 text-[10px] font-medium text-foreground dark:bg-white/[0.12]">
+                    {sharedWithMe.length}
+                  </span>
+                )}
+              </button>
+            ) : (
+              <span className="inline-flex items-center gap-1 font-semibold text-foreground">
+                <span>团队分享</span>
+                {sharedWithMe.length > 0 && (
+                  <span className="rounded-full bg-black/[0.06] px-1.5 text-[10px] font-medium text-foreground dark:bg-white/[0.12]">
+                    {sharedWithMe.length}
+                  </span>
+                )}
+              </span>
+            )}
           </div>
         )
       }
@@ -631,12 +646,8 @@ export function WorkbenchCloudModal({
                 请前往左侧「插件 → MotusAI Seed Edge」点击「登录并连接」完成授权。
               </p>
             </div>
-          ) : tab === 'publish' ? (
-            !activeApp ? (
-              <div className="px-2 py-4 text-center text-[12px] text-muted-foreground">
-                请先打开一个工作台微应用
-              </div>
-            ) : !isOwner ? (
+          ) : effectiveTab === 'publish' && activeApp ? (
+            !isOwner ? (
               <div className="space-y-3 px-0.5 py-0.5">
                 <div className="flex items-start gap-2.5">
                   <Eye size={16} className="mt-0.5 shrink-0 text-muted-foreground" />
