@@ -42,12 +42,10 @@ import {
   SelectItem,
   SelectTrigger,
   SelectValue,
-  ThemedIcon,
   Tooltip,
   useReducedMotion,
 } from '@motus-ai/seed-sdk/react';
-import workbenchAssistantDarkIcon from '../../assets/workbench-assistant-dark.png';
-import workbenchAssistantLightIcon from '../../assets/workbench-assistant-light.png';
+import { WorkbenchAssistantIcon } from './WorkbenchAssistantIcon';
 import type {
   BuiltinAgentModelSummary,
   BuiltinAgentPendingQuestion,
@@ -171,17 +169,6 @@ type WorkbenchAssistantPanelProps = {
   /** True while the initial app is being scaffolded/created before `appId` is ready to run chat. */
   scaffolding?: boolean;
 };
-
-/** Renders the theme-aware Seed workbench assistant icon. */
-function WorkbenchAssistantIcon({ className }: { className?: string }) {
-  return (
-    <ThemedIcon
-      iconDataUrl={workbenchAssistantLightIcon}
-      iconDarkDataUrl={workbenchAssistantDarkIcon}
-      className={className}
-    />
-  );
-}
 
 export function WorkbenchAssistantPanel({
   appId,
@@ -1546,7 +1533,7 @@ export function WorkbenchAssistantPanel({
               {/* Integrated Corner Header */}
               <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border/65 px-3.5 py-2.5">
                 <div className="flex min-w-0 items-center gap-2">
-                  <WorkbenchAssistantIcon className="h-[15px] w-[15px] shrink-0" />
+                  <WorkbenchAssistantIcon className="h-[15px] w-[15px] shrink-0 text-foreground" />
                   <span className="truncate text-[13px] font-medium text-foreground">
                     业务助手
                   </span>
@@ -1783,7 +1770,7 @@ export function WorkbenchAssistantPanel({
                   {busy ? (
                     <Loader2 size={16} className="animate-spin text-foreground" />
                   ) : (
-                    <WorkbenchAssistantIcon className="h-[19px] w-[19px]" />
+                    <WorkbenchAssistantIcon className="h-[19px] w-[19px] text-foreground" />
                   )}
                   {busy && (
                     <span
@@ -1815,7 +1802,7 @@ export function WorkbenchAssistantPanel({
       {!isCenteredBuild && (
         <div className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-black/[0.06] pr-2 pl-3.5 dark:border-white/[0.08]">
           <div className="flex min-w-0 items-center gap-2">
-            <WorkbenchAssistantIcon className="h-[15px] w-[15px] shrink-0" />
+            <WorkbenchAssistantIcon className="h-[15px] w-[15px] shrink-0 text-foreground" />
             <span className="truncate text-[13px] font-medium text-foreground">
               构建助手
             </span>

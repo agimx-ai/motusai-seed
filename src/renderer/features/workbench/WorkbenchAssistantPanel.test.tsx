@@ -552,24 +552,21 @@ describe('WorkbenchAssistantPanel dual-mode layout', () => {
     expect(screen.queryByText(/正在规划修改/)).toBeNull();
   });
 
-  it('renders light and dark themed assistant icons without empty welcome cards across build and copilot modes', () => {
+  it('renders currentColor vector assistant SVG across build and copilot modes without empty welcome cards', () => {
     const buildRender = renderPanel({ profile: 'workbench-build', open: true });
-    const buildLightImgs = buildRender.container.querySelectorAll('.seed-themed-icon-light');
-    const buildDarkImgs = buildRender.container.querySelectorAll('.seed-themed-icon-dark');
-    expect(buildLightImgs.length).toBe(1);
-    expect(buildDarkImgs.length).toBe(1);
+    const buildSvgs = buildRender.container.querySelectorAll('svg[viewBox="0 0 466.73 487.04"]');
+    expect(buildSvgs.length).toBe(1);
+    expect(buildSvgs[0]?.getAttribute('fill')).toBe('currentColor');
     expect(screen.queryByText('告诉 AI 你想构建什么')).toBeNull();
     expect(screen.queryByText(/加一个关键词搜索框/)).toBeNull();
     buildRender.unmount();
 
     const launcherRender = renderPanel({ profile: 'workbench-copilot', open: false });
-    expect(launcherRender.container.querySelectorAll('.seed-themed-icon-light').length).toBe(1);
-    expect(launcherRender.container.querySelectorAll('.seed-themed-icon-dark').length).toBe(1);
+    expect(launcherRender.container.querySelectorAll('svg[viewBox="0 0 466.73 487.04"]').length).toBe(1);
     launcherRender.unmount();
 
     const cardRender = renderPanel({ profile: 'workbench-copilot', open: true });
-    expect(cardRender.container.querySelectorAll('.seed-themed-icon-light').length).toBe(1);
-    expect(cardRender.container.querySelectorAll('.seed-themed-icon-dark').length).toBe(1);
+    expect(cardRender.container.querySelectorAll('svg[viewBox="0 0 466.73 487.04"]').length).toBe(1);
     expect(screen.queryByText('工作台业务助手已就绪')).toBeNull();
     expect(screen.queryByText(/汇总当前工作台核心指标/)).toBeNull();
   });

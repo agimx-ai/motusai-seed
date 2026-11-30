@@ -18,7 +18,7 @@ import type { View } from '../lib/display';
 import type { PluginHeaderNavigation } from '../features/plugins/plugin-navigation';
 import { workbenchSidebar } from '../features/workbench/workbench-sidebar-store';
 import { HeaderActionButton, HeaderRefreshButton } from '../components/HeaderActionButton';
-import { SidebarToggleButton } from '../components/SidebarToggleButton';
+import { WorkbenchAssistantIcon } from '../features/workbench/WorkbenchAssistantIcon';
 
 type AppHeaderProps = {
   sidebarCollapsed: boolean;
@@ -265,13 +265,25 @@ export function AppHeader({
             </HeaderActionButton>
           </Tooltip>
           {workbenchMoreMenu}
-          <SidebarToggleButton
-            side="right"
-            collapsed={!workbenchState.builderPanelOpen}
-            label={workbenchState.builderPanelOpen ? t('workbench.hideAiBuilder') : t('workbench.showAiBuilder')}
+          <Tooltip
+            content={workbenchState.builderPanelOpen ? t('workbench.hideAiBuilder') : t('workbench.showAiBuilder')}
             shortcut={formatShortcutTooltip(shortcutBindings.toggleAssistant)}
-            onToggle={() => workbenchSidebar.dispatchAction({ type: 'toggle-builder' })}
-          />
+            side="bottom"
+          >
+            <HeaderActionButton
+              compact
+              aria-label={workbenchState.builderPanelOpen ? t('workbench.hideAiBuilder') : t('workbench.showAiBuilder')}
+              aria-pressed={workbenchState.builderPanelOpen}
+              className={
+                workbenchState.builderPanelOpen
+                  ? 'rounded-[8px] bg-black/[0.07] text-foreground hover:bg-black/[0.11] dark:bg-white/[0.12] dark:hover:bg-white/[0.18]'
+                  : 'rounded-[8px]'
+              }
+              onClick={() => workbenchSidebar.dispatchAction({ type: 'toggle-builder' })}
+            >
+              <WorkbenchAssistantIcon className="h-[14.5px] w-[14.5px]" />
+            </HeaderActionButton>
+          </Tooltip>
         </>
       )}
     </div>

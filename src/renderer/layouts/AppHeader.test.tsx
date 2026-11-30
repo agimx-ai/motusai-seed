@@ -410,5 +410,89 @@ describe('workbench header actions', () => {
     expect(onAction).toHaveBeenLastCalledWith({ type: 'delete' });
     dispose();
   });
-});
 
+  it('renders the vector assistant SVG toggle with aria-pressed state in edit mode', async () => {
+    window.motusWindow = { platform: 'darwin' } as any;
+    window.motusSeed = { snapshot: async () => ({ locale: 'zh-CN', languagePreference: 'zh-CN' }), subscribe: () => () => {} } as any;
+    workbenchSidebar.resetForTest({
+      loaded: true,
+      activeAppId: 'app-1',
+      creatingNew: false,
+      editMode: true,
+      builderPanelOpen: true,
+      apps: [
+        {
+          id: 'app-1',
+          name: '渠道填报工作台',
+          description: '',
+          icon: 'layout-grid',
+          pinned: false,
+          order: 0,
+          updatedAt: '2026-11-28T00:00:00Z',
+        },
+      ],
+    });
+
+    const onAction = vi.fn();
+    const dispose = workbenchSidebar.onAction(onAction);
+
+    const { rerender } = render(
+      <SeedI18nProvider>
+        <AppHeader
+          sidebarCollapsed={false}
+          view="workbench"
+          refreshing={false}
+          onBackToPlugins={vi.fn()}
+          onRefreshPlugins={vi.fn()}
+          onEditProfile={vi.fn()}
+          onAddCredits={vi.fn()}
+        />
+      </SeedI18nProvider>,
+    );
+
+    const hideBtn = await screen.findByRole('button', { name: '收起构建助手' });
+    expect(hideBtn.getAttribute('aria-pressed')).toBe('true');
+    expect(hideBtn.querySelector('svg')?.getAttribute('viewBox')).toBe('0 0 466.73 487.04');
+
+    fireEvent.click(hideBtn);
+    expect(onAction).toHaveBeenLastCalledWith({ type: 'toggle-builder' });
+
+    workbenchSidebar.resetForTest({
+      loaded: true,
+      activeAppId: 'app-1',
+      creatingNew: false,
+      editMode: true,
+      builderPanelOpen: false,
+      apps: [
+        {
+          id: 'app-1',
+          name: '渠道填报工作台',
+          description: '',
+          icon: 'layout-grid',
+          pinned: false,
+          order: 0,
+          updatedAt: '2026-11-28T00:00:00Z',
+        },
+      ],
+    });
+
+    rerender(
+      <SeedI18nProvider>
+        <AppHeader
+          sidebarCollapsed={false}
+          view="workbench"
+          refreshing={false}
+          onBackToPlugins={vi.fn()}
+          onRefreshPlugins={vi.fn()}
+          onEditProfile={vi.fn()}
+          onAddCredits={vi.fn()}
+        />
+      </SeedI18nProvider>,
+    );
+
+    const showBtn = await screen.findByRole('button', { name: '展开构建助手' });
+    expect(showBtn.getAttribute('aria-pressed')).toBe('false');
+    expect(showBtn.querySelector('svg')?.getAttribute('viewBox')).toBe('0 0 466.73 487.04');
+    dispose();
+  });
+});
