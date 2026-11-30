@@ -296,25 +296,16 @@ export function WorkbenchNewHero({
   return (
     <div className="@container flex h-full min-h-0 flex-1 flex-col items-center justify-center px-6 pb-10 sm:px-8">
       {/* Brand Title Row */}
-      <motion.div
+      <motion.h2
         initial={reducedMotion ? false : { opacity: 0, y: 8 }}
         animate={{ opacity: 1, y: 0 }}
         exit={reducedMotion ? undefined : { opacity: 0, y: -12 }}
         transition={{ duration: reducedMotion ? 0 : 0.22 }}
-        className="mb-7 @5xl:mb-8 flex items-center gap-2.5"
+        className="workbench-hero-title m-0 mb-7 flex items-center gap-2.5 text-[24px] font-semibold tracking-tight text-foreground @5xl:mb-8 @5xl:text-[26px]"
       >
-        <div className="flex h-8 w-7 shrink-0 items-center justify-center overflow-visible text-foreground">
-          <div className="origin-center scale-[0.52]">
-            <AppLogo />
-          </div>
-        </div>
-        <h2 className="m-0 text-[24px] @5xl:text-[26px] font-semibold tracking-tight text-foreground">
-          {t('workbench.hero.title')}
-        </h2>
-        <span className="rounded-full border border-border bg-secondary px-2 py-0.5 text-[11px] font-medium text-secondary-foreground">
-          {t('workbench.hero.badge')}
-        </span>
-      </motion.div>
+        <AppLogo />
+        <span>{t('workbench.hero.title')}</span>
+      </motion.h2>
 
       {/* Centered Composer Card (morphs smoothly to bottom floating pill via shared layoutId) */}
       <motion.div

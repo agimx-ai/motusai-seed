@@ -775,7 +775,6 @@
     },
     "hero": {
       "title": "有什么新点子吗？",
-      "badge": "预览版",
       "placeholder": "说说你想做什么，剩下的交给我…",
       "moreOptions": "更多选项",
       "attachFiles": "上传参考图或文件",

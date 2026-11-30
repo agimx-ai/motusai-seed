@@ -775,7 +775,6 @@
     },
     "hero": {
       "title": "Got a new idea in mind?",
-      "badge": "Preview",
       "placeholder": "Tell me what you’d like to build…",
       "moreOptions": "More options",
       "attachFiles": "Attach reference images or files",

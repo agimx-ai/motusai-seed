@@ -583,6 +583,12 @@
   flex: 0 0 auto;
 }
 
+/* The visible mark fills 80% of the square SVG. */
+.workbench-hero-title > .app-logo {
+  width: 1.25em;
+  height: 1.25em;
+}
+
 .app-logo img {
   display: block;
   width: 100%;
