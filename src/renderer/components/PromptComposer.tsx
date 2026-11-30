@@ -9,14 +9,20 @@ import {
   type ReactNode,
   type RefObject,
 } from 'react';
-import { Tooltip, cn, useReducedMotion } from '@motus-ai/seed-sdk/react';
+import {
+  ModelPicker,
+  Tooltip,
+  cn,
+  useReducedMotion,
+  type ModelPickerThinkingLabels,
+  type PickerModel,
+} from '@motus-ai/seed-sdk/react';
 import { WorkbenchVoiceBeam } from '../features/workbench/WorkbenchVoiceBeam';
 import {
   appendVoiceTranscript,
   formatVoiceDuration,
   useWorkbenchVoice,
 } from '../features/workbench/use-workbench-voice';
-import { ModelPicker, type ModelPickerThinkingLabels, type PickerModel } from './ModelPicker';
 
 export type PromptComposerProps = {
   value: string;

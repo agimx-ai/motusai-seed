@@ -1,7 +1,13 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ModelPicker, isPointInSafeTriangle, resolvePreferredThinkingLevel, type PickerModel } from './ModelPicker';
+import {
+  ComponentProvider,
+  ModelPicker,
+  isPointInSafeTriangle,
+  resolvePreferredThinkingLevel,
+  type PickerModel,
+} from '@motus-ai/seed-sdk/react';
 import { buildAgentPickerModels } from './agent-model-picker';
 
 if (typeof globalThis.ResizeObserver === 'undefined') {
@@ -353,7 +359,6 @@ describe('ModelPicker global component', () => {
       ],
       {
         resolvedTheme: 'light',
-        defaultModelLabel: '默认模型',
         visionTagLabel: '视觉',
         textOnlyTagLabel: '仅文本',
         thinkingTagLabel: '深度思考',
@@ -402,7 +407,6 @@ describe('ModelPicker global component', () => {
       ],
       {
         resolvedTheme: 'light',
-        defaultModelLabel: '默认模型',
       },
     );
 
@@ -561,5 +565,122 @@ describe('ModelPicker global component', () => {
     const sideCard = document.body.querySelector<HTMLElement>('[data-slot="model-picker-detail-card"]');
     expect(sideCard).not.toBeNull();
     expect(sideCard?.style.top).toBe('130px');
+  });
+
+  it('supports loading, empty placeholder, and unavailable value states', () => {
+    const onChange = vi.fn();
+    const { rerender } = render(
+      <ModelPicker
+        models={[]}
+        value=""
+        loading
+        loadingText="正在加载列表…"
+        placeholder="选择模型"
+        unavailableText="模型不可用"
+        onChange={onChange}
+      />,
+    );
+
+    const loadingTrigger = screen.getByRole('button', { name: '模型: 正在加载列表…' }) as HTMLButtonElement;
+    expect(loadingTrigger.disabled).toBe(true);
+    expect(loadingTrigger.getAttribute('aria-busy')).toBe('true');
+    expect(loadingTrigger.textContent).toContain('正在加载列表…');
+
+    rerender(
+      <ModelPicker
+        models={[]}
+        value=""
+        loading={false}
+        loadingText="正在加载列表…"
+        placeholder="选择模型"
+        unavailableText="模型不可用"
+        onChange={onChange}
+      />,
+    );
+    const emptyTrigger = screen.getByRole('button', { name: '模型: 选择模型' }) as HTMLButtonElement;
+    expect(emptyTrigger.disabled).toBe(true);
+    expect(emptyTrigger.getAttribute('aria-busy')).toBeNull();
+
+    rerender(
+      <ModelPicker
+        models={SAMPLE_MODELS}
+        value="missing-model"
+        placeholder="选择模型"
+        unavailableText="模型不可用"
+        onChange={onChange}
+      />,
+    );
+    const unavailableTrigger = screen.getByRole('button', { name: '模型: 模型不可用' }) as HTMLButtonElement;
+    expect(unavailableTrigger.disabled).toBe(false);
+    expect(unavailableTrigger.textContent).toContain('模型不可用');
+  });
+
+  it('applies form trigger styling when size is form', () => {
+    render(
+      <ModelPicker
+        models={SAMPLE_MODELS}
+        value="claude-sonnet-4"
+        size="form"
+        onChange={vi.fn()}
+      />,
+    );
+    const trigger = screen.getByRole('button', { name: /模型: Claude Sonnet 4/ });
+    expect(trigger.className).toContain('border-input');
+    expect(trigger.className).toContain('bg-card');
+  });
+
+  it('fires onSelectionChange atomically once on model click and once on hovered slider change', () => {
+    const onSelectionChange = vi.fn();
+    render(
+      <ModelPicker
+        models={[
+          { id: 'gpt-6-luna', name: 'GPT-6 Luna', thinkingLevels: ['off', 'medium', 'high'] },
+          { id: 'deepseek-r1', name: 'DeepSeek R1', thinkingLevels: ['low', 'high'] },
+        ]}
+        value="gpt-6-luna"
+        thinkingValue="medium"
+        onSelectionChange={onSelectionChange}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /模型: GPT-6 Luna/ }));
+    fireEvent.pointerMove(screen.getByRole('option', { name: /DeepSeek R1/ }), { clientX: 200, clientY: 120 });
+
+    const slider = document.body.querySelector<HTMLInputElement>('input[type="range"]');
+    expect(slider).toBeTruthy();
+    fireEvent.input(slider!, { target: { value: '1' } });
+    fireEvent.change(slider!, { target: { value: '1' } });
+
+    expect(onSelectionChange).toHaveBeenCalledTimes(1);
+    expect(onSelectionChange).toHaveBeenLastCalledWith('deepseek-r1', 'high');
+
+    onSelectionChange.mockClear();
+    fireEvent.click(screen.getByRole('option', { name: /DeepSeek R1/ }));
+
+    expect(onSelectionChange).toHaveBeenCalledTimes(1);
+    expect(onSelectionChange).toHaveBeenLastCalledWith('deepseek-r1', 'low');
+  });
+
+  it('tags main and detail-card portals with ComponentProvider pluginId', () => {
+    render(
+      <ComponentProvider pluginId="com.example.plugin">
+        <ModelPicker
+          models={[
+            { id: 'gpt-6-luna', name: 'GPT-6 Luna', thinkingLevels: ['off', 'medium', 'high'] },
+          ]}
+          value="gpt-6-luna"
+          thinkingValue="medium"
+          onSelectionChange={vi.fn()}
+        />
+      </ComponentProvider>,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /模型: GPT-6 Luna/ }));
+    const frame = document.body.querySelector<HTMLElement>('[data-slot="model-picker-frame"]');
+    expect(frame?.getAttribute('data-plugin-view-portal')).toBe('com.example.plugin');
+
+    fireEvent.pointerMove(screen.getByRole('option', { name: /GPT-6 Luna/ }), { clientX: 200, clientY: 120 });
+    const sideCard = document.body.querySelector<HTMLElement>('[data-slot="model-picker-detail-card"]');
+    expect(sideCard?.getAttribute('data-plugin-view-portal')).toBe('com.example.plugin');
   });
 });

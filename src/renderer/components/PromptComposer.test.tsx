@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { PickerModel } from './ModelPicker';
+import type { PickerModel } from '@motus-ai/seed-sdk/react';
 import { PromptComposer } from './PromptComposer';
 
 const MODELS: PickerModel[] = [

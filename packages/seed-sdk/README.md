@@ -410,9 +410,9 @@ export default class GreetingService extends PluginService {
 
 | 组件 | 主要参数 | 用途 |
 | --- | --- | --- |
-| `SelectControl` | `label`、`value`、`options`、`onValueChange` | 单级或递归多级下拉选择 |
+| `Select` | `value`、`onValueChange`、子项 | 基于 Radix 的标准下拉选择 |
 | `SegmentedControl` | `label`、`value`、`options`、`onValueChange` | 分段切换 |
-| `ModelSelectControl` / `ModelSelect` | `label`、`value`、`options`、`onChange`、`presentation` | 选择模型和思考等级 |
+| `ModelPicker` | `models`、`value`、`onChange`、`onSelectionChange`、`thinkingLabels` | 选择模型和思考等级 |
 | `AsyncCombobox` | `value`、`options`、`onChange` | 可输入、可搜索的选择框 |
 | `TextInputControl` | 原生 input 属性，如 `value`、`onChange` | 文本输入 |
 | `ActionButton` | 原生 button 属性、`tone`、`busy`、`icon` | 操作按钮 |
@@ -439,33 +439,20 @@ export default class GreetingService extends PluginService {
 }
 ```
 
-#### `SelectControl` 参数
-
-| 参数 | 类型 | 必填 | 默认值 | 说明 |
-| --- | --- | --- | --- | --- |
-| `label` | `string` | 是 | — | 控件名称 |
-| `value` | `Value` | 是 | — | 当前选中值 |
-| `options` | `SelectControlOption<Value>[]` | 是 | — | 选项列表，`children` 用于添加子选项 |
-| `onValueChange` | `(value: Value) => void` | 是 | — | 选中叶子选项时回调，参数为该项的 `value` |
-| `placeholder` | `string` | 否 | `label` | 未选中时显示的文案 |
-| `disabled` / `loading` | `boolean` | 否 | `false` | 禁用 / 加载状态 |
-| `portal` | `boolean` | 否 | `false` | 将下拉菜单挂载到页面弹层容器 |
-| `closeOnSelect` | `boolean` | 否 | `true` | 选择后关闭菜单 |
-| `variant` | `'compact' \| 'form' \| 'model'` | 否 | `'compact'` | 展示样式 |
-| `size` | `'default' \| 'form'` | 否 | `'default'` | 控件尺寸 |
-
-#### `ModelSelectControl` 参数
+#### `ModelPicker` 参数
 
 | 参数 | 类型 | 必填 | 说明 |
 | --- | --- | --- | --- |
-| `label` | `string` | 是 | 控件名称 |
-| `value` | `string` | 是 | 选中的模型 |
-| `options` | `(SelectControlOption<string> & { thinkingLevels?: readonly string[] })[]` | 是 | 模型选项 |
-| `onChange` | `(model: string, thinking: string) => void` | 是 | 模型 / 思考等级变化 |
-| `presentation` | `ModelSelectPresentation` | 是 | 分类与状态文案 |
-| `thinkingValue` | `string` | 否 | 当前思考等级 |
-| `disabled` / `loading` | `boolean` | 否 | 禁用 / 加载状态 |
-| `size` | `'default' \| 'form'` | 否 | 控件尺寸，默认 `'default'` |
+| `models` | `PickerModel[]` | 是 | 模型选项 |
+| `value` / `defaultValue` | `string` | 否 | 当前选中或默认选中的模型 ID |
+| `onChange` | `(id: string) => void` | 否 | 选中模型变化 |
+| `onSelectionChange` | `(modelId: string, thinkingLevel: string) => void` | 否 | 同时提交模型与思考等级变化 |
+| `thinkingValue` / `onThinkingChange` | `string` / `(level: string) => void` | 否 | 当前思考等级与变更回调 |
+| `thinkingLabels` | `ModelPickerThinkingLabels` | 否 | 思考等级与状态文案 |
+| `placeholder` / `unavailableText` / `loadingText` | `string` | 否 | 空选、不可用与加载文案 |
+| `searchPlaceholder` / `emptyText` | `string` | 否 | 搜索占位符与空搜索提示 |
+| `disabled` / `loading` / `searchable` | `boolean` | 否 | 禁用、加载态与是否显示搜索 |
+| `size` | `'sm' \| 'md' \| 'form'` | 否 | 控件尺寸，默认 `'md'` |
 
 ---
 
@@ -935,37 +922,35 @@ export type PluginBreadcrumb = {
 };
 ```
 
-### `SelectControlOption<Value>`
+### `PickerModel`
 
 ```ts
-export type SelectControlOption<Value extends string> = {
-  value: Value;
-  label: string;
-  description?: string;
-  children?: SelectControlOption<Value>[];
-  disabled?: boolean;
-  group?: string;
+export type PickerModel = {
+  id: string;
+  name: string;
+  provider?: string;
+  icon?: React.ReactNode;
   iconDataUrl?: string;
   iconDarkDataUrl?: string;
+  badge?: React.ReactNode;
+  trailingMeta?: React.ReactNode;
+  pricingSummary?: React.ReactNode;
+  description?: string;
+  capabilities?: readonly PickerModelCapability[];
+  thinkingLevels?: readonly string[];
+  defaultThinkingLevel?: string;
 };
 ```
 
-### `ModelSelectPresentation`
+### `ModelPickerThinkingLabels`
 
 ```ts
-export type ModelSelectPresentation = {
-  placeholder: string;
-  unavailable: string;
-  loading: string;
-  groups?: Record<string, string>;
-  thinking: {
-    label: string;
-    unselected: string;
-    unsupported: string;
-    chooseModel: string;
-    default: string;
-    levels: Record<string, string>;
-  };
+export type ModelPickerThinkingLabels = {
+  label: string;
+  default: string;
+  unselected: string;
+  unsupported: string;
+  levels: Record<string, string>;
 };
 ```
 
@@ -1245,7 +1230,11 @@ import { Plugin, toast, type App } from '@motus-ai/seed-sdk';
 import {
   ActionButton,
   ReactSettingTab,
-  SelectControl,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
 } from '@motus-ai/seed-sdk/react';
 
 function ClockPage({ app }: { app: App }) {
@@ -1269,16 +1258,19 @@ function ClockPage({ app }: { app: App }) {
 
   return (
     <div className="flex flex-col gap-3">
-      <SelectControl<'local' | 'iso'>
-        label="时间格式"
+      <Select
         value={format}
-        options={[
-          { value: 'local', label: '本地时间' },
-          { value: 'iso', label: 'ISO 8601' },
-        ]}
-        onValueChange={setFormat}
+        onValueChange={(next) => setFormat(next as 'local' | 'iso')}
         disabled={busy}
-      />
+      >
+        <SelectTrigger aria-label="时间格式">
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectItem value="local">本地时间</SelectItem>
+          <SelectItem value="iso">ISO 8601</SelectItem>
+        </SelectContent>
+      </Select>
       <ActionButton busy={busy} onClick={() => void refresh()}>
         读取时间
       </ActionButton>
@@ -1310,24 +1302,6 @@ await buildPlugin({
   view: 'src/main.tsx',
   service: 'src/service.ts',
 });
-```
-
-### 多级下拉菜单
-
-```ts
-import type { SelectControlOption } from '@motus-ai/seed-sdk/react';
-
-export const destinations: SelectControlOption<string>[] = [
-  {
-    value: 'team',
-    label: '团队',
-    children: [
-      { value: 'engineering', label: '研发', children: [
-        { value: 'room-1', label: '项目频道', description: '可用' },
-      ] },
-    ],
-  },
-];
 ```
 
 ### 保存结果提示

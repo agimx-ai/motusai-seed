@@ -39,7 +39,9 @@ import {
 import { useTranslation } from 'react-i18next';
 import { toast } from '@motus-ai/seed-sdk';
 import {
+  ModelPicker,
   Tooltip,
+  resolvePreferredThinkingLevel,
   useReducedMotion,
 } from '@motus-ai/seed-sdk/react';
 import { WorkbenchAssistantIcon } from './WorkbenchAssistantIcon';
@@ -56,7 +58,6 @@ import type {
   WorkbenchDatasetCatalogResult,
 } from '../../../shared/contracts';
 import { DEFAULT_POPOVER_RADIUS, getLiquidGlassFloatingStyle } from '../../components/LiquidGlass';
-import { ModelPicker, resolvePreferredThinkingLevel } from '../../components/ModelPicker';
 import { PromptComposer } from '../../components/PromptComposer';
 import {
   buildAgentCapabilityLabels,
@@ -460,7 +461,6 @@ export function WorkbenchAssistantPanel({
     () =>
       buildAgentPickerModels(models, {
         resolvedTheme,
-        defaultModelLabel: t('workbench.builder.defaultModel'),
         visionTagLabel: t('workbench.hero.visionModelTag'),
         textOnlyTagLabel: t('workbench.hero.textOnlyModelTag'),
         thinkingTagLabel: t('workbench.thinking.capabilityTag'),

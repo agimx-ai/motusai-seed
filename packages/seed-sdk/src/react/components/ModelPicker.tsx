@@ -1,17 +1,19 @@
-import { Check, ChevronsUpDown, Search } from 'lucide-react';
+import { BrainCircuit, Check, ChevronsUpDown, LoaderCircle, Search } from 'lucide-react';
 import {
   AnimatePresence,
   animate,
   motion,
-  useReducedMotion,
   type AnimationPlaybackControls,
   type Transition,
   type Variants,
 } from 'motion/react';
 import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { DiscreteSlider, cn } from '@motus-ai/seed-sdk/react';
-import { getLiquidGlassFloatingStyle } from './LiquidGlass';
+import { cn } from '../primitives/utils';
+import { usePluginStyleScope } from '../style-scope';
+import { useReducedMotion } from '../use-reduced-motion';
+import { DiscreteSlider } from './DiscreteSlider';
+import { ThemedIcon } from './ThemedIcon';
 
 export type PickerModelCapability = {
   id: string;
@@ -24,6 +26,8 @@ export type PickerModel = {
   name: string;
   provider?: string;
   icon?: React.ReactNode;
+  iconDataUrl?: string;
+  iconDarkDataUrl?: string;
   badge?: React.ReactNode;
   trailingMeta?: React.ReactNode;
   pricingSummary?: React.ReactNode;
@@ -31,8 +35,6 @@ export type PickerModel = {
   capabilities?: readonly PickerModelCapability[];
   thinkingLevels?: readonly string[];
   defaultThinkingLevel?: string;
-  speed?: number;
-  intelligence?: number;
 };
 
 /**
@@ -114,13 +116,46 @@ export function isPointInSafeTriangle(
   return !(hasNeg && hasPos);
 }
 
+const LIGHT_GLASS_SHADOW =
+  '0 0 0 0.5px rgba(15, 23, 42, 0.11), 0 18px 40px -8px rgba(15, 23, 42, 0.14), 0 4px 12px -2px rgba(15, 23, 42, 0.06)';
+const DARK_GLASS_SHADOW =
+  '0 0 0 0.5px rgba(255, 255, 255, 0.18), 0 22px 48px -8px rgba(0, 0, 0, 0.52), 0 4px 14px -2px rgba(0, 0, 0, 0.30)';
+
+function getGlassPanelStyle(appearance: 'light' | 'dark'): React.CSSProperties {
+  const isDark = appearance === 'dark';
+  const backdropFilter = isDark ? 'blur(24px) saturate(1.75)' : 'blur(24px) saturate(1.85)';
+  const background = isDark
+    ? 'linear-gradient(180deg, rgba(36, 38, 44, 0.86) 0%, rgba(26, 28, 34, 0.78) 55%, rgba(32, 34, 40, 0.84) 100%)'
+    : 'linear-gradient(180deg, rgba(255, 255, 255, 0.86) 0%, rgba(250, 252, 255, 0.78) 52%, rgba(255, 255, 255, 0.84) 100%)';
+  const innerRim = isDark
+    ? 'inset 0 1px 0 rgba(255, 255, 255, 0.16), inset 0 0 0 1px rgba(255, 255, 255, 0.07)'
+    : 'inset 0 1px 0 rgba(255, 255, 255, 0.94), inset 0 0 0 1px rgba(255, 255, 255, 0.52)';
+  const exteriorShadow = isDark ? DARK_GLASS_SHADOW : LIGHT_GLASS_SHADOW;
+
+  return {
+    background,
+    backdropFilter,
+    WebkitBackdropFilter: backdropFilter,
+    boxShadow: `${innerRim}, ${exteriorShadow}`,
+  };
+}
+
+function renderModelIcon(model: PickerModel): React.ReactNode {
+  if (model.icon !== undefined) {
+    return model.icon;
+  }
+  if (model.iconDataUrl) {
+    return <ThemedIcon iconDataUrl={model.iconDataUrl} iconDarkDataUrl={model.iconDarkDataUrl} />;
+  }
+  return <BrainCircuit className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.8} aria-hidden="true" />;
+}
+
 const PANEL_WIDTH = 296;
 const SIDE_CARD_WIDTH = 264;
 const SIDE_CARD_GAP = 4;
 const PANEL_RADIUS = 16;
 const LIST_MAX_HEIGHT = 320;
 const EDGE = 8;
-const METER_STEPS = 5;
 const ROLL_STAGGER = 0.014;
 
 const OPEN: Transition = { type: 'spring', duration: 0.24, bounce: 0.08 };
@@ -177,26 +212,6 @@ function RollingText({ text, roll }: { text: string; roll: boolean }) {
   );
 }
 
-function Meter({ label, value }: { label: string; value: number }) {
-  return (
-    <span className="flex items-center gap-2">
-      <span>{label}</span>
-      <span className="flex items-center gap-[3px]" role="img" aria-label={`${value} of ${METER_STEPS}`}>
-        {Array.from({ length: METER_STEPS }, (_, i) => (
-          <span
-            key={i}
-            className={cn(
-              'h-2.5 w-[3px] rounded-full bg-current transition-opacity duration-300',
-              i < value ? 'opacity-80' : 'opacity-15',
-            )}
-            style={{ transitionDelay: `${i * 30}ms` }}
-          />
-        ))}
-      </span>
-    </span>
-  );
-}
-
 function renderCapabilityTags(capabilities: readonly PickerModelCapability[]) {
   return (
     <div data-slot="model-picker-capabilities" className="flex min-h-5 flex-wrap items-center gap-1.5">
@@ -223,19 +238,22 @@ export type ModelPickerProps = Omit<React.ComponentProps<'div'>, 'onChange' | 'd
   value?: string;
   defaultValue?: string;
   onChange?: (id: string) => void;
+  onSelectionChange?: (modelId: string, thinkingLevel: string) => void;
   searchable?: boolean;
   disabled?: boolean;
-  size?: 'sm' | 'md';
+  loading?: boolean;
+  size?: 'sm' | 'md' | 'form';
   surfaceVariant?: 'solid' | 'glass';
   appearance?: 'light' | 'dark';
   thinkingValue?: string;
   onThinkingChange?: (level: string) => void;
   thinkingLabels?: ModelPickerThinkingLabels;
   triggerClassName?: string;
+  placeholder?: string;
+  unavailableText?: string;
+  loadingText?: string;
   searchPlaceholder?: string;
   emptyText?: string;
-  speedLabel?: string;
-  intelligenceLabel?: string;
   ariaLabelPrefix?: string;
 };
 
@@ -248,8 +266,10 @@ export function ModelPicker({
   value,
   defaultValue,
   onChange,
+  onSelectionChange,
   searchable = true,
   disabled = false,
+  loading = false,
   size = 'md',
   surfaceVariant = 'solid',
   appearance = 'light',
@@ -257,20 +277,25 @@ export function ModelPicker({
   onThinkingChange,
   thinkingLabels,
   triggerClassName,
+  placeholder = '选择模型',
+  unavailableText = '模型不可用',
+  loadingText = '正在加载列表…',
   searchPlaceholder = '搜索模型…',
   emptyText = '未找到匹配的模型',
-  speedLabel = '速度',
-  intelligenceLabel = '智能',
   ariaLabelPrefix = '模型',
   className,
   ...props
 }: ModelPickerProps) {
-  const reduced = !!useReducedMotion();
+  const scope = usePluginStyleScope();
+  const reduced = useReducedMotion();
   const id = useId();
   const listId = `${id}-list`;
   const [inner, setInner] = useState(defaultValue ?? models[0]?.id);
   const selectedId = value ?? inner;
-  const selected = models.find((model) => model.id === selectedId) ?? models[0];
+  const selected =
+    value !== undefined
+      ? models.find((model) => model.id === value)
+      : (models.find((model) => model.id === inner) ?? models[0]);
 
   const [phase, setPhase] = useState<Phase>('closed');
   const [foldTo, setFoldTo] = useState<string | undefined>(undefined);
@@ -304,6 +329,8 @@ export function ModelPicker({
   const aimSwitchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const open = phase === 'open';
+  const hasThinkingHandler = Boolean(onThinkingChange || onSelectionChange);
+  const isTriggerDisabled = disabled || loading || models.length === 0;
   const panelRadius = surfaceVariant === 'glass' ? 18 : PANEL_RADIUS;
   const resolvedThinkingLabels = thinkingLabels ?? DEFAULT_THINKING_LABELS;
   const selectedThinkingLevels = selected?.thinkingLevels ?? [];
@@ -312,8 +339,9 @@ export function ModelPicker({
     thinkingValue,
     selected?.defaultThinkingLevel,
   );
+  const displayLabel = loading ? loadingText : selected ? selected.name : value ? unavailableText : placeholder;
   const thinkingDisplayLabel =
-    onThinkingChange && resolvedThinkingValue
+    hasThinkingHandler && selected && resolvedThinkingValue
       ? resolvedThinkingLabels.levels[resolvedThinkingValue] || resolvedThinkingValue
       : '';
   const filtered = useMemo(() => {
@@ -321,7 +349,6 @@ export function ModelPicker({
     return q ? models.filter((model) => `${model.name} ${model.provider ?? ''}`.toLowerCase().includes(q)) : models;
   }, [models, query]);
   selectedIndexRef.current = selected ? filtered.findIndex((model) => model.id === selected.id) : -1;
-  const detailed = models.some((model) => model.description || model.speed || model.intelligence);
   const current = filtered[active];
   const showSideCard = Boolean(
     open &&
@@ -330,8 +357,7 @@ export function ModelPicker({
       (current.capabilities?.length ||
         current.description ||
         current.pricingSummary ||
-        onThinkingChange ||
-        (detailed && (current.speed !== undefined || current.intelligence !== undefined))),
+        hasThinkingHandler),
   );
 
   const cancelAimSwitch = useCallback(() => {
@@ -365,7 +391,7 @@ export function ModelPicker({
   }, [cancelHideDetail]);
 
   const show = () => {
-    if (disabled || phase !== 'closed') {
+    if (isTriggerDisabled || phase !== 'closed') {
       return;
     }
     cancelHideDetail();
@@ -406,21 +432,22 @@ export function ModelPicker({
     cancelAimSwitch();
     aimAnchorRef.current = null;
     aimLastXRef.current = null;
+    const nextThinking = resolvePreferredThinkingLevel(
+      model.thinkingLevels,
+      thinkingValue,
+      model.defaultThinkingLevel,
+    );
     if (value === undefined) {
       setInner(model.id);
+    }
+    if (onSelectionChange && (model.id !== selectedId || nextThinking !== (thinkingValue ?? ''))) {
+      onSelectionChange(model.id, nextThinking);
     }
     if (model.id !== selectedId) {
       onChange?.(model.id);
     }
-    if (onThinkingChange) {
-      const nextThinking = resolvePreferredThinkingLevel(
-        model.thinkingLevels,
-        thinkingValue,
-        model.defaultThinkingLevel,
-      );
-      if (nextThinking !== (thinkingValue ?? '')) {
-        onThinkingChange(nextThinking);
-      }
+    if (onThinkingChange && nextThinking !== (thinkingValue ?? '')) {
+      onThinkingChange(nextThinking);
     }
     setPicked(model.id);
     close(model.id, via);
@@ -506,7 +533,7 @@ export function ModelPicker({
       heightRef.current = height;
       const openOffsetX = place.x - triggerRect.left;
       const openOffsetY = place.y - triggerRect.top;
-      ;(searchable ? inputRef.current : list)?.focus({ preventScroll: true });
+      (searchable ? inputRef.current : list)?.focus({ preventScroll: true });
 
       if (skipMotion) {
         Object.assign(surface.style, {
@@ -720,10 +747,10 @@ export function ModelPicker({
         !contentRef.current?.contains(target) &&
         !sideCardRef.current?.contains(target)
       ) {
-        close(selectedId, false);
+        close(selected?.id, false);
       }
     };
-    const resize = () => close(selectedId, false);
+    const resize = () => close(selected?.id, false);
     document.addEventListener('pointerdown', outside);
     window.addEventListener('pointerup', clearDrag);
     window.addEventListener('pointercancel', clearDrag);
@@ -783,9 +810,9 @@ export function ModelPicker({
     if (target instanceof HTMLInputElement && target.type === 'range') {
       if (event.key === 'Escape') {
         event.preventDefault();
-        close(selectedId, 'keyboard');
+        close(selected?.id, 'keyboard');
       } else if (event.key === 'Tab') {
-        close(selectedId, false);
+        close(selected?.id, false);
       }
       return;
     }
@@ -815,9 +842,9 @@ export function ModelPicker({
       }
     } else if (event.key === 'Escape') {
       event.preventDefault();
-      close(selectedId, 'keyboard');
+      close(selected?.id, 'keyboard');
     } else if (event.key === 'Tab') {
-      close(selectedId, false);
+      close(selected?.id, false);
     }
   };
 
@@ -840,12 +867,8 @@ export function ModelPicker({
     }
   }
 
-  if (!selected) {
-    return null;
-  }
-
   // a pick already flies the row into place, so only outside changes to value roll the name
-  const roll = !reduced && selected.id !== picked;
+  const roll = !reduced && Boolean(selected) && selected?.id !== picked;
 
   const portalContent =
     phase !== 'closed' && typeof document !== 'undefined'
@@ -853,22 +876,22 @@ export function ModelPicker({
           <>
             <div
               ref={surfaceRef}
+              data-plugin-view-portal={scope}
               aria-hidden="true"
               data-surface={surfaceVariant}
-              style={
-                surfaceVariant === 'glass' ? getLiquidGlassFloatingStyle(appearance, 'panel') : undefined
-              }
+              style={surfaceVariant === 'glass' ? getGlassPanelStyle(appearance) : undefined}
               className={
                 surfaceVariant === 'glass'
-                  ? 'pointer-events-none fixed top-0 left-0 z-[70] opacity-0'
-                  : 'pointer-events-none fixed top-0 left-0 z-[70] border border-black/[0.08] bg-white opacity-0 shadow-[0_12px_40px_-12px_rgba(0,0,0,0.25)] dark:border-white/[0.08] dark:bg-[#1c1c1c] dark:shadow-[0_12px_40px_-12px_rgba(0,0,0,0.7)]'
+                  ? 'pointer-events-none fixed top-0 left-0 z-[110] opacity-0'
+                  : 'pointer-events-none fixed top-0 left-0 z-[110] border border-black/[0.08] bg-white opacity-0 shadow-[0_12px_40px_-12px_rgba(0,0,0,0.25)] dark:border-white/[0.08] dark:bg-[#1c1c1c] dark:shadow-[0_12px_40px_-12px_rgba(0,0,0,0.7)]'
               }
             />
             <div
               ref={clipFrameRef}
+              data-plugin-view-portal={scope}
               data-slot="model-picker-frame"
               className={cn(
-                'fixed top-0 left-0 z-[70] isolate overflow-hidden',
+                'fixed top-0 left-0 z-[110] isolate overflow-hidden',
                 phase === 'closing' && 'pointer-events-none',
               )}
             >
@@ -879,173 +902,174 @@ export function ModelPicker({
                 className="absolute top-0 left-0 flex flex-col text-black/90 dark:text-white/90"
                 style={{ width: PANEL_WIDTH }}
               >
-              {searchable && (
-                <div className="flex h-10 items-center gap-2 border-b border-black/[0.06] px-3.5 text-black/40 dark:border-white/[0.06] dark:text-white/40">
-                  <Search className="size-3.5 shrink-0" />
-                  <input
-                    ref={inputRef}
-                    value={query}
-                    onChange={(event) => {
-                      setQuery(event.target.value);
-                      setActive(0);
-                    }}
-                    placeholder={searchPlaceholder}
-                    role="combobox"
-                    aria-expanded={open}
-                    aria-controls={listId}
-                    aria-activedescendant={current ? `${id}-option-${active}` : undefined}
-                    aria-label={searchPlaceholder}
-                    className="h-full min-w-0 flex-1 bg-transparent text-[13px] text-black outline-none placeholder:text-black/35 dark:text-white dark:placeholder:text-white/35"
-                  />
-                </div>
-              )}
-
-              <div
-                ref={listRef}
-                id={listId}
-                role="listbox"
-                tabIndex={searchable ? undefined : -1}
-                aria-label={ariaLabelPrefix}
-                aria-activedescendant={!searchable && current ? `${id}-option-${active}` : undefined}
-                onPointerLeave={() => {
-                  pointerInListRef.current = false;
-                  cancelAimSwitch();
-                  scheduleHideDetail();
-                }}
-                className={cn(
-                  'relative p-1.5 outline-none [scrollbar-width:none]',
-                  phase === 'closing' ? 'overflow-hidden' : 'overflow-y-auto',
+                {searchable && (
+                  <div className="flex h-10 items-center gap-2 border-b border-black/[0.06] px-3.5 text-black/40 dark:border-white/[0.06] dark:text-white/40">
+                    <Search className="size-3.5 shrink-0" />
+                    <input
+                      ref={inputRef}
+                      value={query}
+                      onChange={(event) => {
+                        setQuery(event.target.value);
+                        setActive(0);
+                      }}
+                      placeholder={searchPlaceholder}
+                      role="combobox"
+                      aria-expanded={open}
+                      aria-controls={listId}
+                      aria-activedescendant={current ? `${id}-option-${active}` : undefined}
+                      aria-label={searchPlaceholder}
+                      className="h-full min-w-0 flex-1 bg-transparent text-[13px] text-black outline-none placeholder:text-black/35 dark:text-white dark:placeholder:text-white/35"
+                    />
+                  </div>
                 )}
-                style={{ maxHeight: LIST_MAX_HEIGHT }}
-              >
+
                 <div
-                  ref={highlightRef}
-                  aria-hidden="true"
-                  className="pointer-events-none absolute top-0 right-1.5 left-1.5 rounded-[10px] bg-black/[0.05] opacity-0 dark:bg-white/[0.07]"
-                />
-                {groups.map((group, g) => (
-                  <div key={`${group.provider ?? ''}-${g}`} role="group" aria-label={group.provider}>
-                    {group.provider && (
-                      <div className="px-2.5 pt-2 pb-1 text-[11px] font-medium text-black/35 dark:text-white/35">
-                        {group.provider}
-                      </div>
-                    )}
-                    {group.items.map(({ model, index: i }) => {
-                      const isSelected = model.id === selected.id;
-                      return (
-                        <div
-                          key={model.id}
-                          id={`${id}-option-${i}`}
-                          role="option"
-                          aria-selected={isSelected}
-                          data-id={model.id}
-                          data-index={i}
-                          onPointerMove={(event) => {
-                            if (draggingSliderRef.current) {
-                              return;
-                            }
-                            cancelHideDetail();
-                            pointerInListRef.current = true;
-                            const point: Point = { x: event.clientX, y: event.clientY };
-
-                            if (i === active) {
-                              cancelAimSwitch();
-                              aimAnchorRef.current = point;
-                              aimLastXRef.current = point.x;
-                              setDetailVisible(true);
-                              return;
-                            }
-
-                            if (showSideCard && sideCardRef.current && aimAnchorRef.current) {
-                              const cardRect = sideCardRef.current.getBoundingClientRect();
-                              const reversed =
-                                aimLastXRef.current !== null &&
-                                (sideCardSide === 'right'
-                                  ? point.x < aimLastXRef.current - 2
-                                  : point.x > aimLastXRef.current + 2);
-                              if (!reversed && isPointInSafeTriangle(point, aimAnchorRef.current, cardRect, sideCardSide)) {
-                                aimLastXRef.current = point.x;
-                                cancelAimSwitch();
-                                aimSwitchTimerRef.current = setTimeout(() => {
-                                  aimSwitchTimerRef.current = null;
-                                  if (!pointerInCardRef.current && !draggingSliderRef.current) {
-                                    setActive(i);
-                                    setDetailVisible(true);
-                                    aimAnchorRef.current = point;
-                                    aimLastXRef.current = point.x;
-                                  }
-                                }, 200);
+                  ref={listRef}
+                  id={listId}
+                  role="listbox"
+                  tabIndex={searchable ? undefined : -1}
+                  aria-label={ariaLabelPrefix}
+                  aria-activedescendant={!searchable && current ? `${id}-option-${active}` : undefined}
+                  onPointerLeave={() => {
+                    pointerInListRef.current = false;
+                    cancelAimSwitch();
+                    scheduleHideDetail();
+                  }}
+                  className={cn(
+                    'relative p-1.5 outline-none [scrollbar-width:none]',
+                    phase === 'closing' ? 'overflow-hidden' : 'overflow-y-auto',
+                  )}
+                  style={{ maxHeight: LIST_MAX_HEIGHT }}
+                >
+                  <div
+                    ref={highlightRef}
+                    aria-hidden="true"
+                    className="pointer-events-none absolute top-0 right-1.5 left-1.5 rounded-[10px] bg-black/[0.05] opacity-0 dark:bg-white/[0.07]"
+                  />
+                  {groups.map((group, g) => (
+                    <div key={`${group.provider ?? ''}-${g}`} role="group" aria-label={group.provider}>
+                      {group.provider && (
+                        <div className="px-2.5 pt-2 pb-1 text-[11px] font-medium text-black/35 dark:text-white/35">
+                          {group.provider}
+                        </div>
+                      )}
+                      {group.items.map(({ model, index: i }) => {
+                        const isSelected = Boolean(selected && model.id === selected.id);
+                        return (
+                          <div
+                            key={model.id}
+                            id={`${id}-option-${i}`}
+                            role="option"
+                            aria-selected={isSelected}
+                            data-id={model.id}
+                            data-index={i}
+                            onPointerMove={(event) => {
+                              if (draggingSliderRef.current) {
                                 return;
                               }
-                            }
+                              cancelHideDetail();
+                              pointerInListRef.current = true;
+                              const point: Point = { x: event.clientX, y: event.clientY };
 
-                            cancelAimSwitch();
-                            setActive(i);
-                            setDetailVisible(true);
-                            aimAnchorRef.current = point;
-                            aimLastXRef.current = point.x;
-                          }}
-                          onMouseDown={(event) => event.preventDefault()}
-                          onClick={() => choose(model, 'pointer')}
-                          className={cn(
-                            'relative flex h-9 cursor-pointer items-center gap-2 rounded-[10px] px-2.5 text-[13px] font-medium transition-colors',
-                            i === active || model.id === foldTo
-                              ? 'text-black/90 dark:text-white/90'
-                              : 'text-black/65 dark:text-white/65',
-                          )}
-                        >
-                          <span
-                            data-slot="model-picker-icon"
-                            className="relative grid size-4 shrink-0 place-items-center"
+                              if (i === active) {
+                                cancelAimSwitch();
+                                aimAnchorRef.current = point;
+                                aimLastXRef.current = point.x;
+                                setDetailVisible(true);
+                                return;
+                              }
+
+                              if (showSideCard && sideCardRef.current && aimAnchorRef.current) {
+                                const cardRect = sideCardRef.current.getBoundingClientRect();
+                                const reversed =
+                                  aimLastXRef.current !== null &&
+                                  (sideCardSide === 'right'
+                                    ? point.x < aimLastXRef.current - 2
+                                    : point.x > aimLastXRef.current + 2);
+                                if (!reversed && isPointInSafeTriangle(point, aimAnchorRef.current, cardRect, sideCardSide)) {
+                                  aimLastXRef.current = point.x;
+                                  cancelAimSwitch();
+                                  aimSwitchTimerRef.current = setTimeout(() => {
+                                    aimSwitchTimerRef.current = null;
+                                    if (!pointerInCardRef.current && !draggingSliderRef.current) {
+                                      setActive(i);
+                                      setDetailVisible(true);
+                                      aimAnchorRef.current = point;
+                                      aimLastXRef.current = point.x;
+                                    }
+                                  }, 200);
+                                  return;
+                                }
+                              }
+
+                              cancelAimSwitch();
+                              setActive(i);
+                              setDetailVisible(true);
+                              aimAnchorRef.current = point;
+                              aimLastXRef.current = point.x;
+                            }}
+                            onMouseDown={(event) => event.preventDefault()}
+                            onClick={() => choose(model, 'pointer')}
+                            className={cn(
+                              'relative flex h-9 cursor-pointer items-center gap-2 rounded-[10px] px-2.5 text-[13px] font-medium transition-colors',
+                              i === active || model.id === foldTo
+                                ? 'text-black/90 dark:text-white/90'
+                                : 'text-black/65 dark:text-white/65',
+                            )}
                           >
-                            {model.icon}
-                          </span>
-                          <span className="relative flex min-w-0 flex-1 items-center gap-1.5">
-                            <span className="truncate">{model.name}</span>
-                            {model.badge && (
+                            <span
+                              data-slot="model-picker-icon"
+                              className="relative grid size-4 shrink-0 place-items-center"
+                            >
+                              {renderModelIcon(model)}
+                            </span>
+                            <span className="relative flex min-w-0 flex-1 items-center gap-1.5">
+                              <span className="truncate">{model.name}</span>
+                              {model.badge && (
+                                <span
+                                  className={cn(
+                                    'shrink-0 transition-opacity duration-150',
+                                    phase === 'closing' && 'opacity-0',
+                                  )}
+                                >
+                                  {model.badge}
+                                </span>
+                              )}
+                            </span>
+                            {model.trailingMeta && (
                               <span
+                                data-slot="model-picker-trailing-meta"
                                 className={cn(
-                                  'shrink-0 transition-opacity duration-150',
+                                  'relative shrink-0 text-[11.5px] tabular-nums transition-opacity duration-150',
                                   phase === 'closing' && 'opacity-0',
                                 )}
                               >
-                                {model.badge}
+                                {model.trailingMeta}
                               </span>
                             )}
-                          </span>
-                          {model.trailingMeta && (
                             <span
-                              data-slot="model-picker-trailing-meta"
                               className={cn(
-                                'relative shrink-0 text-[11.5px] tabular-nums transition-opacity duration-150',
+                                'relative grid size-3.5 shrink-0 place-items-center transition-opacity duration-150',
                                 phase === 'closing' && 'opacity-0',
                               )}
                             >
-                              {model.trailingMeta}
+                              {isSelected && <Check className="size-3.5 opacity-60" />}
                             </span>
-                          )}
-                          <span
-                            className={cn(
-                              'relative grid size-3.5 shrink-0 place-items-center transition-opacity duration-150',
-                              phase === 'closing' && 'opacity-0',
-                            )}
-                          >
-                            {isSelected && <Check className="size-3.5 opacity-60" />}
-                          </span>
-                        </div>
-                      );
-                    })}
-                  </div>
-                ))}
-                {!filtered.length && (
-                  <div className="px-2.5 py-6 text-center text-[13px] text-black/40 dark:text-white/40">{emptyText}</div>
-                )}
-              </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  ))}
+                  {!filtered.length && (
+                    <div className="px-2.5 py-6 text-center text-[13px] text-black/40 dark:text-white/40">{emptyText}</div>
+                  )}
+                </div>
               </div>
             </div>
             {showSideCard && current && (
               <div
                 ref={sideCardRef}
+                data-plugin-view-portal={scope}
                 data-slot="model-picker-detail-card"
                 data-side={sideCardSide}
                 data-surface={surfaceVariant}
@@ -1062,10 +1086,10 @@ export function ModelPicker({
                 style={{
                   width: SIDE_CARD_WIDTH,
                   borderRadius: `${panelRadius}px`,
-                  ...(surfaceVariant === 'glass' ? getLiquidGlassFloatingStyle(appearance, 'panel') : undefined),
+                  ...(surfaceVariant === 'glass' ? getGlassPanelStyle(appearance) : undefined),
                 }}
                 className={cn(
-                  'fixed top-0 left-0 z-[71] text-black/90 dark:text-white/90',
+                  'fixed top-0 left-0 z-[111] text-black/90 dark:text-white/90',
                   surfaceVariant !== 'glass' &&
                     'border border-black/[0.08] bg-white shadow-[0_12px_40px_-12px_rgba(0,0,0,0.22)] dark:border-white/[0.08] dark:bg-[#1c1c1c] dark:shadow-[0_12px_40px_-12px_rgba(0,0,0,0.68)]',
                 )}
@@ -1083,7 +1107,7 @@ export function ModelPicker({
                 >
                   <div className="flex flex-col gap-1">
                     <div className="flex items-center gap-2">
-                      <span className="grid size-4 shrink-0 place-items-center">{current.icon}</span>
+                      <span className="grid size-4 shrink-0 place-items-center">{renderModelIcon(current)}</span>
                       <span className="min-w-0 truncate text-[13px] font-semibold">{current.name}</span>
                       {current.badge && <span className="shrink-0">{current.badge}</span>}
                     </div>
@@ -1100,16 +1124,7 @@ export function ModelPicker({
                     </div>
                   )}
 
-                  {detailed && (current.speed !== undefined || current.intelligence !== undefined) && (
-                    <div className="flex items-center gap-4 border-t border-black/[0.06] pt-2.5 text-[11.5px] text-black/50 dark:border-white/[0.06] dark:text-white/50">
-                      {current.speed !== undefined && <Meter label={speedLabel} value={current.speed} />}
-                      {current.intelligence !== undefined && (
-                        <Meter label={intelligenceLabel} value={current.intelligence} />
-                      )}
-                    </div>
-                  )}
-
-                  {onThinkingChange && (
+                  {hasThinkingHandler && (
                     <div
                       data-slot="model-picker-thinking"
                       role="group"
@@ -1143,10 +1158,16 @@ export function ModelPicker({
                               if (value === undefined) {
                                 setInner(current.id);
                               }
-                              onChange?.(current.id);
                               setPicked(current.id);
                             }
-                            onThinkingChange(nextLevel);
+                            if (onSelectionChange) {
+                              onSelectionChange(current.id, nextLevel);
+                            } else {
+                              if (current.id !== selectedId) {
+                                onChange?.(current.id);
+                              }
+                              onThinkingChange?.(nextLevel);
+                            }
                           }}
                         />
                       ) : (
@@ -1169,16 +1190,21 @@ export function ModelPicker({
       <button
         ref={triggerRef}
         type="button"
-        disabled={disabled}
+        disabled={isTriggerDisabled}
         aria-haspopup="listbox"
         aria-expanded={open}
         aria-controls={open ? listId : undefined}
-        aria-label={`${ariaLabelPrefix}: ${selected.name}`}
-        onClick={() => (open ? close(selectedId, 'pointer') : show())}
+        aria-busy={loading || undefined}
+        aria-label={`${ariaLabelPrefix}: ${displayLabel}`}
+        onClick={() => (open ? close(selected?.id, 'pointer') : show())}
         onKeyDown={onTriggerKey}
         className={cn(
-          'flex max-w-full cursor-pointer items-center rounded-full font-medium text-black/90 outline-none transition-colors hover:bg-black/[0.05] focus-visible:ring-2 focus-visible:ring-black/15 disabled:pointer-events-none disabled:opacity-50 dark:text-white/90 dark:hover:bg-white/[0.07] dark:focus-visible:ring-white/25',
-          size === 'sm' ? 'h-8 max-w-[180px] gap-2 pr-2 pl-2 text-[13px]' : 'h-8 max-w-[230px] gap-2 pr-2 pl-2.5 text-[13px]',
+          'flex max-w-full cursor-pointer items-center outline-none transition-colors focus-visible:ring-2 focus-visible:ring-black/15 disabled:pointer-events-none disabled:opacity-50 dark:focus-visible:ring-white/25',
+          size === 'form'
+            ? 'h-[var(--text-input-height)] gap-2 rounded-[var(--radius-control)] border border-input bg-card px-[var(--text-input-padding-x)] text-[var(--text-input-font-size)] font-normal text-foreground hover:bg-muted'
+            : size === 'sm'
+              ? 'h-8 max-w-[180px] gap-2 rounded-full pr-2 pl-2 text-[13px] font-medium text-black/90 hover:bg-black/[0.05] dark:text-white/90 dark:hover:bg-white/[0.07]'
+              : 'h-8 max-w-[230px] gap-2 rounded-full pr-2 pl-2.5 text-[13px] font-medium text-black/90 hover:bg-black/[0.05] dark:text-white/90 dark:hover:bg-white/[0.07]',
           phase !== 'closed' && 'opacity-0',
           triggerClassName,
         )}
@@ -1186,7 +1212,7 @@ export function ModelPicker({
         <span ref={triggerIconRef} className="grid size-4 shrink-0 place-items-center">
           <AnimatePresence mode="popLayout" initial={false}>
             <motion.span
-              key={selected.id}
+              key={selected?.id ?? '__empty__'}
               variants={swapVariants}
               initial="enter"
               animate="center"
@@ -1194,12 +1220,19 @@ export function ModelPicker({
               transition={roll ? ROLL : INSTANT}
               className="col-start-1 row-start-1 grid size-4 place-items-center"
             >
-              {selected.icon}
+              {selected ? (
+                renderModelIcon(selected)
+              ) : (
+                <BrainCircuit className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.8} aria-hidden="true" />
+              )}
             </motion.span>
           </AnimatePresence>
         </span>
-        <span className="min-w-0 overflow-hidden text-ellipsis whitespace-nowrap">
-          <RollingText text={selected.name} roll={roll} />
+        <span
+          data-slot="model-picker-label"
+          className="min-w-0 overflow-hidden text-ellipsis whitespace-nowrap"
+        >
+          <RollingText text={displayLabel} roll={roll} />
         </span>
         {thinkingDisplayLabel && (
           <span
@@ -1211,10 +1244,14 @@ export function ModelPicker({
         )}
         <motion.span
           className="grid shrink-0 place-items-center"
-          animate={{ opacity: phase === 'closed' ? 0.45 : 0 }}
+          animate={{ opacity: phase === 'closed' ? (loading ? 1 : 0.45) : 0 }}
           transition={reduced || phase !== 'closed' ? INSTANT : { duration: 0.25 }}
         >
-          <ChevronsUpDown className="size-3.5" />
+          {loading ? (
+            <LoaderCircle className="size-3.5 shrink-0 animate-spin text-muted-foreground" aria-hidden="true" />
+          ) : (
+            <ChevronsUpDown className="size-3.5" />
+          )}
         </motion.span>
       </button>
 
@@ -1222,5 +1259,3 @@ export function ModelPicker({
     </div>
   );
 }
-
-export default ModelPicker;

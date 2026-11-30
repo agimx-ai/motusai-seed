@@ -20,7 +20,7 @@ import {
 } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from '@motus-ai/seed-sdk';
-import { useReducedMotion } from '@motus-ai/seed-sdk/react';
+import { resolvePreferredThinkingLevel, useReducedMotion } from '@motus-ai/seed-sdk/react';
 import type { BuiltinAgentModelSummary } from '../../../shared/agent-runtime';
 import type {
   WorkbenchBuildAttachment,
@@ -28,7 +28,6 @@ import type {
   WorkbenchDatasetCatalogResult,
 } from '../../../shared/contracts';
 import { AppLogo } from '../../components/AppBrand';
-import { resolvePreferredThinkingLevel } from '../../components/ModelPicker';
 import { PromptComposer } from '../../components/PromptComposer';
 import {
   buildAgentCapabilityLabels,
@@ -127,7 +126,6 @@ export function WorkbenchNewHero({
     () =>
       buildAgentPickerModels(models, {
         resolvedTheme,
-        defaultModelLabel: t('workbench.builder.defaultModel'),
         visionTagLabel: t('workbench.hero.visionModelTag'),
         textOnlyTagLabel: t('workbench.hero.textOnlyModelTag'),
         thinkingTagLabel: t('workbench.thinking.capabilityTag'),

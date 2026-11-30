@@ -478,7 +478,7 @@ export default function App() {
                 onArticleNavigate={navigateToTip}
               />
             )}
-            {view === 'agent-settings' && <AgentSettingsPage />}
+            {view === 'agent-settings' && <AgentSettingsPage resolvedTheme={resolvedTheme} />}
             {view === 'plugin-settings' && (
               <PluginSettingsPage
                 catalog={snapshot.catalogPlugins}

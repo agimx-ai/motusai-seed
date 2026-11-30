@@ -5,6 +5,7 @@ import { toast } from '@motus-ai/seed-sdk';
 import {
   Button,
   Input,
+  ModelPicker,
   Select,
   SelectContent,
   SelectItem,
@@ -19,6 +20,7 @@ import type {
   BuiltinAgentMemoryMode,
   BuiltinAgentSettingsSnapshot,
 } from '../../shared/agent-runtime';
+import { buildAgentCapabilityLabels, buildAgentPickerModels } from '../components/agent-model-picker';
 import { SettingsRow } from '../components/SettingsControls';
 import { userFacingErrorMessage } from '../lib/errors';
 
@@ -33,7 +35,7 @@ const CUSTOM_PROVIDER_OPTIONS: Array<{ value: BuiltinAgentCustomProviderId; labe
   { value: 'openai-completions', label: 'OpenAI Compatible' },
 ];
 
-export function AgentSettingsPage() {
+export function AgentSettingsPage({ resolvedTheme = 'light' }: { resolvedTheme?: 'light' | 'dark' }) {
   const { t } = useTranslation();
   const [snapshot, setSnapshot] = useState<BuiltinAgentSettingsSnapshot | null>(null);
   const [loading, setLoading] = useState(true);
@@ -219,10 +221,10 @@ export function AgentSettingsPage() {
     );
   }
 
-  const modelOptions = (snapshot?.models ?? []).map((item) => ({
-    value: item.id,
-    label: `${item.name} (${item.provider})`,
-  }));
+  const pickerModels = buildAgentPickerModels(snapshot?.models ?? [], {
+    resolvedTheme,
+    capabilityLabels: buildAgentCapabilityLabels(t),
+  });
 
   return (
     <section className="mx-auto w-full max-w-[730px] pt-7 seed-full-motion:animate-[rise_.25s_ease_both]">
@@ -244,23 +246,18 @@ export function AgentSettingsPage() {
             title={t('agentSettings.defaultModel')}
             description={t('agentSettings.defaultModelDesc')}
             action={
-              modelOptions.length ? (
-                <Select
-                  value={snapshot?.default_model_profile_id || modelOptions[0]!.value}
+              pickerModels.length ? (
+                <ModelPicker
+                  size="form"
+                  className="w-[240px]"
+                  triggerClassName="w-full"
+                  models={pickerModels}
+                  value={snapshot?.default_model_profile_id || pickerModels[0]?.id || ''}
                   disabled={busyAction === 'default-model'}
-                  onValueChange={(value) => void handleSelectDefault(value)}
-                >
-                  <SelectTrigger className="h-8 w-[220px] text-[13px]" aria-label={t('agentSettings.defaultModel')}>
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {modelOptions.map((option) => (
-                      <SelectItem key={option.value} value={option.value}>
-                        {option.label}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+                  ariaLabelPrefix={t('agentSettings.defaultModel')}
+                  appearance={resolvedTheme}
+                  onChange={(value) => void handleSelectDefault(value)}
+                />
               ) : (
                 <span className="text-[12px] text-muted-foreground">{t('agentSettings.noModels')}</span>
               )

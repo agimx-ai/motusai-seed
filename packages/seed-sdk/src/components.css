@@ -177,31 +177,6 @@
     transform: scale(var(--action-button-pencil-scale));
   }
 
-  .seed-model-menu--bottom {
-    --seed-model-menu-offset: 6px;
-    transform-origin: top center;
-  }
-
-  .seed-model-menu--top {
-    --seed-model-menu-offset: -6px;
-    transform-origin: bottom center;
-  }
-
-  .seed-model-menu--enter {
-    animation: seedModelMenuEnter 160ms cubic-bezier(0.2, 0.75, 0.25, 1) both;
-  }
-
-  .seed-model-menu--exit {
-    animation: seedModelMenuExit 120ms ease-in both;
-  }
-
-  .seed-model-menu--enter,
-  .seed-model-menu--exit {
-    @variant seed-sdk-reduced-motion {
-      animation-duration: 0.01ms;
-    }
-  }
-
   .seed-discrete-slider {
     position: relative;
     isolation: isolate;
@@ -471,27 +446,5 @@
   to {
     opacity: 1;
     transform: translate3d(0, 0, 0) scale(1);
-  }
-}
-
-@keyframes seedModelMenuEnter {
-  from {
-    opacity: 0;
-    transform: translateY(var(--seed-model-menu-offset)) scale(0.985);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0) scale(1);
-  }
-}
-
-@keyframes seedModelMenuExit {
-  from {
-    opacity: 1;
-    transform: translateY(0) scale(1);
-  }
-  to {
-    opacity: 0;
-    transform: translateY(var(--seed-model-menu-offset)) scale(0.985);
   }
 }

@@ -127,6 +127,7 @@
     "driver.js": "1.10.2",
     "esbuild": "^0.28.2",
     "i18next": "^26.4.0",
+    "motion": "^12.43.0",
     "sonner": "^2.0.8",
     "tailwind-merge": "^3.7.1",
     "tailwindcss": "4.3.3",

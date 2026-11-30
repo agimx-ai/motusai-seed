@@ -15,9 +15,13 @@ import zhipuIcon from '@lobehub/icons-static-svg/icons/zhipu-color.svg';
 import { Brain, FileText, Globe, Image as ImageIcon, Sparkles, Type } from 'lucide-react';
 import type { ReactNode } from 'react';
 import type { TFunction } from 'i18next';
-import { cn } from '@motus-ai/seed-sdk/react';
+import {
+  cn,
+  type ModelPickerThinkingLabels,
+  type PickerModel,
+  type PickerModelCapability,
+} from '@motus-ai/seed-sdk/react';
 import type { BuiltinAgentModelSummary } from '../../shared/agent-runtime';
-import type { ModelPickerThinkingLabels, PickerModel, PickerModelCapability } from './ModelPicker';
 
 const BRAND_ICON_RULES: Array<{ match: RegExp; src: string; monochrome?: boolean }> = [
   { match: /\b(claude|anthropic)\b/, src: claudeIcon },
@@ -232,7 +236,6 @@ export function buildAgentPickerModels(
   models: BuiltinAgentModelSummary[],
   options: {
     resolvedTheme: 'light' | 'dark';
-    defaultModelLabel?: string;
     visionTagLabel?: string;
     textOnlyTagLabel?: string;
     thinkingTagLabel?: string;

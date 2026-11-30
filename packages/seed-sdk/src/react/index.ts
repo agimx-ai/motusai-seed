@@ -126,12 +126,14 @@ export {
   type SemanticStatus,
 } from './patterns/index';
 export {
-  ModelSelectControl,
-  ModelSelectControl as ModelSelect,
-  modelSelectionThinking,
-  type ModelSelectOption,
-  type ModelSelectPresentation,
-} from './components/ModelSelectControl';
+  ModelPicker,
+  isPointInSafeTriangle,
+  resolvePreferredThinkingLevel,
+  type ModelPickerProps,
+  type ModelPickerThinkingLabels,
+  type PickerModel,
+  type PickerModelCapability,
+} from './components/ModelPicker';
 export { AsyncCombobox, type AsyncComboboxOption, type AsyncComboboxProps } from './components/AsyncCombobox';
 export { DiscreteSlider } from './components/DiscreteSlider';
 export { ThemedIcon, isCurrentColorIcon } from './components/ThemedIcon';
