@@ -645,7 +645,6 @@ export function ModelPicker({
     }
     const mainX = placeRef.current.x;
     const mainY = placeRef.current.y;
-    const mainH = heightRef.current || contentRef.current?.offsetHeight || 0;
     const cardH = card.offsetHeight;
     const rightX = mainX + PANEL_WIDTH + SIDE_CARD_GAP;
     const leftX = mainX - SIDE_CARD_GAP - SIDE_CARD_WIDTH;
@@ -657,13 +656,14 @@ export function ModelPicker({
     } else {
       x = Math.max(EDGE, Math.min(rightX, window.innerWidth - EDGE - SIDE_CARD_WIDTH));
     }
-    const preferBottomAlign = mainY + mainH > window.innerHeight * 0.65;
-    const rawY = preferBottomAlign && cardH > 0 ? mainY + mainH - cardH : mainY;
+    const row = listRef.current?.querySelector<HTMLElement>(`[data-index="${active}"]`);
+    const rowRect = row?.getBoundingClientRect();
+    const rawY = rowRect && rowRect.height > 0 ? rowRect.top - 10 : mainY;
     const y = Math.max(EDGE, Math.min(rawY, Math.max(EDGE, window.innerHeight - EDGE - cardH)));
     card.style.left = `${x}px`;
     card.style.top = `${y}px`;
     setSideCardSide((prev) => (prev === nextSide ? prev : nextSide));
-  }, [open]);
+  }, [active, open]);
 
   // filtering changes the panel height, so both surface and clipFrame follow it
   useEffect(() => {
@@ -699,7 +699,7 @@ export function ModelPicker({
 
   useLayoutEffect(() => {
     positionSideCard();
-  }, [positionSideCard, showSideCard, current?.id, filtered.length, phase]);
+  }, [positionSideCard, showSideCard, active, current?.id, filtered.length, phase]);
 
   useEffect(() => {
     if (!open) {

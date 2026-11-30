@@ -513,4 +513,53 @@ describe('ModelPicker global component', () => {
       vi.useRealTimers();
     }
   });
+
+  it('aligns side detail card vertically beside hovered row instead of bottom-aligning', () => {
+    const models: PickerModel[] = [
+      { id: 'gpt-6-luna', name: 'GPT-6 Luna', provider: 'MotusAI Seed', thinkingLevels: ['off', 'medium', 'high'] },
+      { id: 'glm-5', name: 'GLM 5', provider: 'MotusAI Seed', thinkingLevels: ['off', 'high'] },
+    ];
+    render(
+      <ModelPicker
+        models={models}
+        value="gpt-6-luna"
+        thinkingValue="medium"
+        onThinkingChange={vi.fn()}
+        onChange={vi.fn()}
+      />,
+    );
+
+    const trigger = screen.getByRole('button', { name: /模型: GPT-6 Luna/ });
+    vi.spyOn(trigger, 'getBoundingClientRect').mockReturnValue({
+      x: 16,
+      y: 520,
+      top: 520,
+      bottom: 552,
+      left: 16,
+      right: 160,
+      width: 144,
+      height: 32,
+      toJSON: () => ({}),
+    });
+
+    fireEvent.click(trigger);
+    const options = screen.getAllByRole('option');
+    vi.spyOn(options[0], 'getBoundingClientRect').mockReturnValue({
+      x: 16,
+      y: 140,
+      top: 140,
+      bottom: 176,
+      left: 16,
+      right: 300,
+      width: 284,
+      height: 36,
+      toJSON: () => ({}),
+    });
+
+    fireEvent.pointerMove(options[0], { clientX: 200, clientY: 155 });
+
+    const sideCard = document.body.querySelector<HTMLElement>('[data-slot="model-picker-detail-card"]');
+    expect(sideCard).not.toBeNull();
+    expect(sideCard?.style.top).toBe('130px');
+  });
 });
