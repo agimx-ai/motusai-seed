@@ -34,12 +34,12 @@ const EDGE = 8;
 const METER_STEPS = 5;
 const ROLL_STAGGER = 0.014;
 
-const OPEN: Transition = { type: 'spring', duration: 0.42, bounce: 0.14 };
-const CLOSE: Transition = { type: 'spring', duration: 0.36, bounce: 0.06 };
-const SLIDE: Transition = { type: 'spring', duration: 0.3, bounce: 0.12 };
+const OPEN: Transition = { type: 'spring', duration: 0.24, bounce: 0.08 };
+const CLOSE: Transition = { type: 'spring', duration: 0.2, bounce: 0 };
+const SLIDE: Transition = { type: 'spring', duration: 0.2, bounce: 0.06 };
 // fast and bounceless so the highlight stays under the pointer instead of trailing it
 const TRACK: Transition = { type: 'spring', duration: 0.18, bounce: 0 };
-const ROLL: Transition = { type: 'spring', duration: 0.42, bounce: 0.1 };
+const ROLL: Transition = { type: 'spring', duration: 0.26, bounce: 0.08 };
 const INSTANT: Transition = { duration: 0 };
 
 const swapVariants: Variants = {
@@ -351,7 +351,7 @@ export function ModelPicker({
 
       const openControls = [
         animate(surface, frameKeyframes, OPEN),
-        animate(surface, { opacity: [0, 1] }, { duration: 0.12 }),
+        animate(surface, { opacity: [0, 1] }, { duration: 0.08 }),
         animate(clipFrame, frameKeyframes, OPEN),
         animate(content, { x: [openOffsetX, 0], y: [openOffsetY, 0] }, OPEN),
       ];
@@ -410,10 +410,10 @@ export function ModelPicker({
 
     runningRef.current = [
       animate(surface, closeFrameKeyframes, CLOSE),
-      animate(surface, { opacity: [startSurfaceOpacity, 0] }, { duration: 0.2, delay: 0.1 }),
+      animate(surface, { opacity: [startSurfaceOpacity, 0] }, { duration: 0.12, delay: 0.05 }),
       animate(clipFrame, closeFrameKeyframes, CLOSE),
       animate(content, { x: [startContentOffsetX, endOffsetX], y: [startContentOffsetY, endOffsetY] }, CLOSE),
-      animate(content, { opacity: [startContentOpacity, closingAligned ? 1 : 0] }, { duration: 0.12 }),
+      animate(content, { opacity: [startContentOpacity, closingAligned ? 1 : 0] }, { duration: 0.09 }),
     ];
     const finish = runningRef.current;
     Promise.all(finish.map((control) => control.finished)).then(() => {
