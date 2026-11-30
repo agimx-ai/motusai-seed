@@ -7,6 +7,7 @@ import { seedI18nResources } from '../i18n/resources';
 import { workbenchSidebar } from '../features/workbench/workbench-sidebar-store';
 
 let assistantMountCount = 0;
+let sandboxMountCount = 0;
 let latestAssistantProps: {
   appId: string;
   presentation?: 'docked' | 'centered';
@@ -49,9 +50,17 @@ vi.mock('../features/workbench/WorkbenchAssistantPanel', async () => {
   };
 });
 
-vi.mock('../features/workbench/WorkbenchSandboxFrame', () => ({
-  WorkbenchSandboxFrame: () => <div data-testid="mock-sandbox-frame" />,
-}));
+vi.mock('../features/workbench/WorkbenchSandboxFrame', async () => {
+  const React = await import('react');
+  return {
+    WorkbenchSandboxFrame: () => {
+      React.useEffect(() => {
+        sandboxMountCount += 1;
+      }, []);
+      return <div data-testid="mock-sandbox-frame" />;
+    },
+  };
+});
 
 vi.mock('../features/workbench/WorkbenchGeneratingCanvas', () => ({
   WorkbenchGeneratingCanvas: () => <div data-testid="mock-generating-canvas" />,
@@ -147,6 +156,7 @@ function setupWorkbenchBridge() {
 describe('WorkbenchPage two-stage clarify-to-build flow', () => {
   beforeEach(() => {
     assistantMountCount = 0;
+    sandboxMountCount = 0;
     latestAssistantProps = null;
     workbenchSidebar.resetForTest();
   });
@@ -214,5 +224,42 @@ describe('WorkbenchPage two-stage clarify-to-build flow', () => {
     expect(workbenchSidebar.snapshot().clarifyingAppIds).not.toContain(createdAppId);
     expect(assistantMountCount).toBe(1);
     expect((screen.getByLabelText('mock-builder-draft') as HTMLInputElement).value).toBe('保留草稿内容');
+  });
+
+  it('keeps WorkbenchSandboxFrame mounted and animates drawer + toolbar states across enter-edit and exit-edit', async () => {
+    setupWorkbenchBridge();
+    workbenchSidebar.setCreatingNew(false);
+    const i18n = i18next.createInstance();
+    void i18n.init({ lng: 'zh-CN', defaultNS: 'app', resources: seedI18nResources, initAsync: false });
+
+    const { container } = render(
+      <I18nextProvider i18n={i18n}>
+        <WorkbenchPage resolvedTheme="light" />
+      </I18nextProvider>,
+    );
+
+    await screen.findByTestId('mock-sandbox-frame');
+    expect(sandboxMountCount).toBe(1);
+
+    const builderDrawer = container.querySelector('[data-slot="workbench-builder-drawer"]')!;
+    const stageToolbar = container.querySelector('[data-slot="workbench-stage-toolbar"]')!;
+    expect(builderDrawer.getAttribute('data-state')).toBe('closed');
+    expect(stageToolbar.getAttribute('data-state')).toBe('closed');
+
+    // Enter edit mode -> drawer slides open & edit toolbar expands without remounting sandbox iframe
+    workbenchSidebar.dispatchAction({ type: 'enter-edit' });
+    await waitFor(() => {
+      expect(builderDrawer.getAttribute('data-state')).toBe('open');
+      expect(stageToolbar.getAttribute('data-state')).toBe('open');
+    });
+    expect(sandboxMountCount).toBe(1);
+
+    // Exit edit mode -> drawer closes & edit toolbar collapses while keeping sandbox mounted
+    workbenchSidebar.dispatchAction({ type: 'exit-edit' });
+    await waitFor(() => {
+      expect(builderDrawer.getAttribute('data-state')).toBe('closed');
+      expect(stageToolbar.getAttribute('data-state')).toBe('closed');
+    });
+    expect(sandboxMountCount).toBe(1);
   });
 });

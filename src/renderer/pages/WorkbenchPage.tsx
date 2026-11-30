@@ -205,8 +205,9 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
   const [copilotCorner, setCopilotCorner] = useState<CopilotCorner>(readStoredCopilotCorner);
   const [copilotPanelWidth, setCopilotPanelWidth] = useState(() => readStoredPanelWidth(COPILOT_PANEL_WIDTH_STORAGE_KEY));
   const [resizingCopilotPanel, setResizingCopilotPanel] = useState(false);
-  const copilotSplitRef = useRef<HTMLDivElement>(null);
   const [builderPanelOpen, setBuilderPanelOpen] = useState(() => workbenchSidebar.snapshot().builderPanelOpen);
+  const [builderExitMounted, setBuilderExitMounted] = useState(false);
+  const [copilotExitMounted, setCopilotExitMounted] = useState(false);
   const [builderPanelWidth, setBuilderPanelWidth] = useState(() => readStoredPanelWidth(BUILDER_PANEL_STORAGE_KEY));
   const [resizingBuilderPanel, setResizingBuilderPanel] = useState(false);
   const splitContainerRef = useRef<HTMLDivElement>(null);
@@ -279,7 +280,7 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
     (startEvent: React.PointerEvent<HTMLDivElement>) => {
       beginPanelWidthDrag(
         startEvent,
-        copilotSplitRef.current,
+        splitContainerRef.current,
         copilotPanelWidth,
         setCopilotPanelWidth,
         setResizingCopilotPanel,
@@ -611,12 +612,20 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
   }, [activeApp, initialBuild?.appId, refreshSnapshot, t]);
 
   const enterEditMode = useCallback(() => {
+    setBuilderExitMounted(false);
+    if (copilotDocked && copilotOpen && !reducedMotion) {
+      setCopilotExitMounted(true);
+    }
     setEditMode(true);
     setBuilderPanelOpen(true);
     workbenchSidebar.setEditMode(true);
-  }, []);
+  }, [copilotDocked, copilotOpen, reducedMotion]);
 
   const exitEditMode = useCallback(() => {
+    setCopilotExitMounted(false);
+    if (builderPanelOpen && !reducedMotion) {
+      setBuilderExitMounted(true);
+    }
     setEditMode(false);
     setSelectMode(false);
     setCanvasSelections([]);
@@ -625,7 +634,38 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
     setRenameDraft(null);
     setCopilotOpen(false);
     workbenchSidebar.setEditMode(false);
-  }, []);
+  }, [builderPanelOpen, reducedMotion]);
+
+  const isEditStageActive = editMode || Boolean(initialBuild);
+
+  useEffect(() => {
+    if (!builderExitMounted) return;
+    if (isEditStageActive || creatingNew || reducedMotion) {
+      setBuilderExitMounted(false);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setBuilderExitMounted(false);
+    }, 320);
+    return () => window.clearTimeout(timer);
+  }, [builderExitMounted, creatingNew, isEditStageActive, reducedMotion]);
+
+  useEffect(() => {
+    if (!copilotExitMounted) return;
+    if (!isEditStageActive || !copilotDocked || creatingNew || reducedMotion) {
+      setCopilotExitMounted(false);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setCopilotExitMounted(false);
+    }, 320);
+    return () => window.clearTimeout(timer);
+  }, [copilotDocked, copilotExitMounted, creatingNew, isEditStageActive, reducedMotion]);
+
+  useEffect(() => {
+    setBuilderExitMounted(false);
+    setCopilotExitMounted(false);
+  }, [activeAppId]);
 
   // Respond to left sidebar & AppHeader actions
   useEffect(() => {
@@ -1163,7 +1203,7 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
 
   const apps = snapshot?.manifest.apps ?? [];
   const effectiveAppId = initialBuild?.appId || activeAppId || '';
-  const assistantProfile = editMode || Boolean(initialBuild) ? 'workbench-build' : 'workbench-copilot';
+  const isEditStage = editMode || Boolean(initialBuild);
   const showHero = !initialBuild && (creatingNew || apps.length === 0);
   const isCenteredClarify = Boolean(initialBuild && initialBuild.appId === effectiveAppId && !initialBuild.stageRevealed);
   const showGeneratingCanvas = Boolean(
@@ -1286,7 +1326,7 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
   );
 
   const showBuildRightPanel =
-    assistantProfile === 'workbench-build' && (isCenteredClarify || builderPanelOpen || Boolean(pendingPrompt));
+    isEditStage && (isCenteredClarify || builderPanelOpen || Boolean(pendingPrompt));
   const splitContainerWidth = splitContainerRef.current?.clientWidth;
   const maxBuilderPanelWidth =
     splitContainerWidth && splitContainerWidth > 0
@@ -1296,15 +1336,8 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
   const BUILDER_PANEL_SEPARATOR_WIDTH = 8;
   const builderDrawerTotalWidth = effectiveBuilderPanelWidth + BUILDER_PANEL_SEPARATOR_WIDTH;
 
-  const copilotSplitContainerWidth = copilotSplitRef.current?.clientWidth;
-  const maxCopilotPanelWidth =
-    copilotSplitContainerWidth && copilotSplitContainerWidth > 0
-      ? Math.min(
-          BUILDER_PANEL_MAX_WIDTH,
-          Math.max(BUILDER_PANEL_MIN_WIDTH, Math.floor(copilotSplitContainerWidth - STAGE_MIN_WIDTH)),
-        )
-      : BUILDER_PANEL_MAX_WIDTH;
-  const effectiveCopilotPanelWidth = clampBuilderPanelWidth(copilotPanelWidth, copilotSplitContainerWidth);
+  const maxCopilotPanelWidth = maxBuilderPanelWidth;
+  const effectiveCopilotPanelWidth = clampBuilderPanelWidth(copilotPanelWidth, splitContainerWidth);
   const copilotDrawerTotalWidth = effectiveCopilotPanelWidth + BUILDER_PANEL_SEPARATOR_WIDTH;
   const copilotCornerPosClass =
     copilotCorner === 'top-left'
@@ -1315,13 +1348,12 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
           ? 'bottom-4 left-4'
           : 'bottom-4 right-4';
   const isCopilotLeftCorner = copilotCorner === 'top-left' || copilotCorner === 'bottom-left';
+  const showCopilotRightPanel = !isEditStage && copilotDocked && copilotOpen;
 
   return (
     <LayoutGroup id="workbench-composer">
       <div
-        data-workbench-layout={
-          showHero || isCenteredClarify ? undefined : assistantProfile === 'workbench-build' ? 'framed' : 'edge-to-edge'
-        }
+        data-workbench-layout={showHero || isCenteredClarify ? undefined : 'framed'}
         className="relative flex h-full min-h-0 flex-col"
       >
         {(resizingBuilderPanel || resizingCopilotPanel) && (
@@ -1335,8 +1367,8 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
             voiceTriggerSeq={voiceTriggerSeq}
             onSubmitPrompt={(input) => void handleStartFromHero(input)}
           />
-        ) : assistantProfile === 'workbench-build' ? (
-          <div ref={splitContainerRef} className="flex min-h-0 flex-1 overflow-hidden">
+        ) : (
+          <div ref={splitContainerRef} className="relative flex min-h-0 flex-1 overflow-hidden">
             <div
               data-slot="workbench-stage-pane"
               data-state={isCenteredClarify ? 'hidden' : 'open'}
@@ -1345,29 +1377,54 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
               className={
                 isCenteredClarify
                   ? 'pointer-events-none flex min-w-0 flex-1 overflow-hidden'
-                  : 'flex min-w-0 flex-1'
+                  : 'relative flex min-w-0 flex-1'
               }
               style={{
                 opacity: isCenteredClarify ? 0 : 1,
                 transform: isCenteredClarify ? 'translate3d(-16px, 0, 0)' : 'translate3d(0, 0, 0)',
                 transition:
-                  resizingBuilderPanel || reducedMotion
+                  resizingBuilderPanel || resizingCopilotPanel || reducedMotion
                     ? 'none'
                     : 'opacity 240ms ease-out 60ms, transform 320ms cubic-bezier(0.22, 1, 0.36, 1)',
               }}
             >
               {!isCenteredClarify && (
-                <WorkbenchPreviewStage
-                  device={previewDevice}
-                  onDeviceChange={setPreviewDevice}
-                  selectMode={selectMode}
-                  selectionCount={canvasSelections.length}
-                  onToggleSelectMode={!showGeneratingCanvas ? () => setSelectMode((prev) => !prev) : undefined}
-                  onScaleChange={setStageScale}
-                  banners={sharedBanners}
-                >
-                  {sandboxViewportContent}
-                </WorkbenchPreviewStage>
+                <>
+                  <WorkbenchPreviewStage
+                    editChrome={isEditStage}
+                    device={isEditStage ? previewDevice : 'desktop'}
+                    onDeviceChange={setPreviewDevice}
+                    selectMode={isEditStage ? selectMode : false}
+                    selectionCount={isEditStage ? canvasSelections.length : 0}
+                    onToggleSelectMode={
+                      isEditStage && !showGeneratingCanvas ? () => setSelectMode((prev) => !prev) : undefined
+                    }
+                    onScaleChange={setStageScale}
+                    banners={sharedBanners}
+                  >
+                    {sandboxViewportContent}
+                  </WorkbenchPreviewStage>
+
+                  {!isEditStage && copilotDocked && !copilotOpen && (
+                    <div className={`pointer-events-auto absolute ${copilotCornerPosClass} z-30`}>
+                      <Tooltip
+                        content="展开业务助手"
+                        shortcut={formatShortcutTooltip(shortcutBindings.toggleAssistant)}
+                        side={isCopilotLeftCorner ? 'right' : 'left'}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => setCopilotOpen(true)}
+                          aria-label="打开工作台业务助手"
+                          style={getLiquidGlassFloatingStyle(resolvedTheme === 'dark' ? 'dark' : 'light', 'launcher')}
+                          className="grid h-10 w-10 cursor-pointer place-items-center rounded-full text-foreground transition-[transform,background-color] hover:scale-[1.04] hover:bg-black/[0.04] dark:hover:bg-white/[0.08]"
+                        >
+                          <WorkbenchAssistantIcon className="h-[19px] w-[19px] text-foreground" />
+                        </button>
+                      </Tooltip>
+                    </div>
+                  )}
+                </>
               )}
             </div>
 
@@ -1441,172 +1498,151 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
                     />
                   </div>
                 )}
-                <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col">
-                  <WorkbenchAssistantPanel
-                    appId={effectiveAppId}
-                    appName={activeApp?.name}
-                    profile="workbench-build"
-                    presentation={isCenteredClarify ? 'centered' : 'docked'}
-                    resolvedTheme={resolvedTheme}
-                    open={showBuildRightPanel}
-                    onOpenChange={setBuilderPanelOpen}
-                    canvasSelections={canvasSelections}
-                    activeSelectionId={activeSelectionId}
-                    onFocusSelection={handleFocusSelection}
-                    onRemoveSelection={handleRemoveSelection}
-                    onClearSelections={handleClearSelections}
-                    onSubmitWithSelections={handleSubmitWithSelections}
-                    onAgentActivity={handleAgentActivity}
-                    aiActivity={aiActivity}
-                    pendingPrompt={pendingPrompt}
-                    onPendingPromptConsumed={() => setPendingPrompt(null)}
-                    onRunFinished={handleAssistantRunFinished}
-                    voiceShortcutLabel={voiceShortcutLabel}
-                    voiceTriggerSeq={voiceTriggerSeq}
-                    scaffolding={scaffolding}
-                  />
-                </div>
+                {(isEditStage || builderExitMounted) && (
+                  <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col">
+                    <WorkbenchAssistantPanel
+                      appId={effectiveAppId}
+                      appName={activeApp?.name}
+                      profile="workbench-build"
+                      presentation={isCenteredClarify ? 'centered' : 'docked'}
+                      resolvedTheme={resolvedTheme}
+                      open={isEditStage && showBuildRightPanel}
+                      onOpenChange={setBuilderPanelOpen}
+                      canvasSelections={canvasSelections}
+                      activeSelectionId={activeSelectionId}
+                      onFocusSelection={handleFocusSelection}
+                      onRemoveSelection={handleRemoveSelection}
+                      onClearSelections={handleClearSelections}
+                      onSubmitWithSelections={handleSubmitWithSelections}
+                      onAgentActivity={handleAgentActivity}
+                      aiActivity={aiActivity}
+                      pendingPrompt={isEditStage ? pendingPrompt : null}
+                      onPendingPromptConsumed={() => setPendingPrompt(null)}
+                      onRunFinished={handleAssistantRunFinished}
+                      voiceShortcutLabel={voiceShortcutLabel}
+                      voiceTriggerSeq={voiceTriggerSeq}
+                      scaffolding={scaffolding}
+                    />
+                  </div>
+                )}
               </div>
             </div>
-          </div>
-        ) : (
-          <div ref={copilotSplitRef} className="relative flex min-h-0 flex-1 overflow-hidden bg-background">
-            <div className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background">
-              {sharedBanners}
-              {sandboxViewportContent}
 
-              {copilotDocked && !copilotOpen && (
-                <div className={`pointer-events-auto absolute ${copilotCornerPosClass} z-30`}>
-                  <Tooltip
-                    content="展开业务助手"
-                    shortcut={formatShortcutTooltip(shortcutBindings.toggleAssistant)}
-                    side={isCopilotLeftCorner ? 'right' : 'left'}
-                  >
-                    <button
-                      type="button"
-                      onClick={() => setCopilotOpen(true)}
-                      aria-label="打开工作台业务助手"
-                      style={getLiquidGlassFloatingStyle(resolvedTheme === 'dark' ? 'dark' : 'light', 'launcher')}
-                      className="grid h-10 w-10 cursor-pointer place-items-center rounded-full text-foreground transition-[transform,background-color] hover:scale-[1.04] hover:bg-black/[0.04] dark:hover:bg-white/[0.08]"
-                    >
-                      <WorkbenchAssistantIcon className="h-[19px] w-[19px] text-foreground" />
-                    </button>
-                  </Tooltip>
-                </div>
-              )}
-            </div>
-
-            <div
-              data-slot="workbench-copilot-slot"
-              data-dock-mode={copilotDocked ? 'docked' : 'floating'}
-              aria-hidden={copilotDocked && !copilotOpen ? true : undefined}
-              inert={copilotDocked && !copilotOpen ? true : undefined}
-              className={
-                copilotDocked
-                  ? copilotOpen
-                    ? 'flex h-full min-h-0 shrink-0 overflow-hidden'
-                    : 'pointer-events-none flex h-full min-h-0 shrink-0 overflow-hidden'
-                  : 'pointer-events-none absolute inset-0 z-30'
-              }
-              style={
-                copilotDocked
-                  ? {
-                      width: copilotOpen ? `${copilotDrawerTotalWidth}px` : '0px',
-                      transition:
-                        resizingCopilotPanel || reducedMotion
-                          ? 'none'
-                          : 'width 300ms cubic-bezier(0.22, 1, 0.36, 1)',
-                    }
-                  : undefined
-              }
-            >
+            {!isCenteredClarify && (
               <div
-                className={copilotDocked ? 'flex h-full min-h-0 shrink-0' : 'h-full w-full'}
+                data-slot="workbench-copilot-slot"
+                data-dock-mode={copilotDocked ? 'docked' : 'floating'}
+                aria-hidden={copilotDocked && !showCopilotRightPanel ? true : undefined}
+                inert={copilotDocked && !showCopilotRightPanel ? true : undefined}
+                className={
+                  copilotDocked
+                    ? showCopilotRightPanel
+                      ? 'flex h-full min-h-0 shrink-0 overflow-hidden'
+                      : 'pointer-events-none flex h-full min-h-0 shrink-0 overflow-hidden'
+                    : 'pointer-events-none absolute inset-0 z-30'
+                }
                 style={
                   copilotDocked
                     ? {
-                        width: `${copilotDrawerTotalWidth}px`,
-                        opacity: copilotOpen ? 1 : 0,
-                        transform: copilotOpen ? 'translate3d(0, 0, 0)' : 'translate3d(20px, 0, 0)',
+                        width: showCopilotRightPanel ? `${copilotDrawerTotalWidth}px` : '0px',
                         transition:
                           resizingCopilotPanel || reducedMotion
                             ? 'none'
-                            : 'transform 260ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms ease-out',
+                            : 'width 300ms cubic-bezier(0.22, 1, 0.36, 1)',
                       }
                     : undefined
                 }
               >
-                {copilotDocked && (
-                  <div
-                    key="copilot-separator"
-                    role="separator"
-                    aria-orientation="vertical"
-                    aria-label="调整业务助手面板宽度"
-                    aria-valuemin={BUILDER_PANEL_MIN_WIDTH}
-                    aria-valuemax={maxCopilotPanelWidth}
-                    aria-valuenow={effectiveCopilotPanelWidth}
-                    tabIndex={0}
-                    onPointerDown={startCopilotPanelResize}
-                    onDoubleClick={() => setCopilotPanelWidth(BUILDER_PANEL_DEFAULT_WIDTH)}
-                    onKeyDown={(event) => {
-                      if (event.key === 'ArrowLeft') {
-                        event.preventDefault();
-                        setCopilotPanelWidth((prev) =>
-                          clampBuilderPanelWidth(prev + 16, copilotSplitRef.current?.clientWidth),
-                        );
-                      } else if (event.key === 'ArrowRight') {
-                        event.preventDefault();
-                        setCopilotPanelWidth((prev) =>
-                          clampBuilderPanelWidth(prev - 16, copilotSplitRef.current?.clientWidth),
-                        );
-                      } else if (event.key === 'Home') {
-                        event.preventDefault();
-                        setCopilotPanelWidth(BUILDER_PANEL_DEFAULT_WIDTH);
-                      }
-                    }}
-                    title="拖动调整面板宽度（双击恢复默认）"
-                    className="group flex w-2 shrink-0 cursor-col-resize select-none items-center justify-center focus:outline-none"
-                  >
-                    <span
-                      className={`h-9 w-[3px] rounded-full transition-colors ${
-                        resizingCopilotPanel
-                          ? 'bg-[#007aff] dark:bg-[#0a84ff]'
-                          : 'bg-black/[0.10] group-hover:bg-black/30 group-focus-visible:bg-[#007aff] dark:bg-white/[0.12] dark:group-hover:bg-white/35'
-                      }`}
-                    />
-                  </div>
-                )}
                 <div
-                  key="copilot-panel-wrap"
-                  className={copilotDocked ? 'flex h-full min-h-0 min-w-0 flex-1 flex-col' : 'h-full w-full'}
+                  className={copilotDocked ? 'flex h-full min-h-0 shrink-0' : 'h-full w-full'}
+                  style={
+                    copilotDocked
+                      ? {
+                          width: `${copilotDrawerTotalWidth}px`,
+                          opacity: showCopilotRightPanel ? 1 : 0,
+                          transform: showCopilotRightPanel ? 'translate3d(0, 0, 0)' : 'translate3d(20px, 0, 0)',
+                          transition:
+                            resizingCopilotPanel || reducedMotion
+                              ? 'none'
+                              : 'transform 260ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms ease-out',
+                        }
+                      : undefined
+                  }
                 >
-                  <WorkbenchAssistantPanel
-                    key="workbench-copilot-panel"
-                    appId={effectiveAppId}
-                    appName={activeApp?.name}
-                    profile="workbench-copilot"
-                    presentation={copilotDocked ? 'docked' : 'floating'}
-                    resolvedTheme={resolvedTheme}
-                    open={copilotOpen}
-                    onOpenChange={setCopilotOpen}
-                    copilotCorner={copilotCorner}
-                    onCopilotCornerChange={setCopilotCorner}
-                    onToggleCopilotDock={() => {
-                      setCopilotDocked((prev) => !prev);
-                      setCopilotOpen(true);
-                    }}
-                    onAgentActivity={handleAgentActivity}
-                    aiActivity={aiActivity}
-                    pendingPrompt={pendingPrompt}
-                    onPendingPromptConsumed={() => setPendingPrompt(null)}
-                    onRunFinished={handleAssistantRunFinished}
-                    voiceShortcutLabel={voiceShortcutLabel}
-                    voiceTriggerSeq={voiceTriggerSeq}
-                    scaffolding={scaffolding}
-                  />
+                  {copilotDocked && (
+                    <div
+                      key="copilot-separator"
+                      role="separator"
+                      aria-orientation="vertical"
+                      aria-label="调整业务助手面板宽度"
+                      aria-valuemin={BUILDER_PANEL_MIN_WIDTH}
+                      aria-valuemax={maxCopilotPanelWidth}
+                      aria-valuenow={effectiveCopilotPanelWidth}
+                      tabIndex={0}
+                      onPointerDown={startCopilotPanelResize}
+                      onDoubleClick={() => setCopilotPanelWidth(BUILDER_PANEL_DEFAULT_WIDTH)}
+                      onKeyDown={(event) => {
+                        if (event.key === 'ArrowLeft') {
+                          event.preventDefault();
+                          setCopilotPanelWidth((prev) =>
+                            clampBuilderPanelWidth(prev + 16, splitContainerRef.current?.clientWidth),
+                          );
+                        } else if (event.key === 'ArrowRight') {
+                          event.preventDefault();
+                          setCopilotPanelWidth((prev) =>
+                            clampBuilderPanelWidth(prev - 16, splitContainerRef.current?.clientWidth),
+                          );
+                        } else if (event.key === 'Home') {
+                          event.preventDefault();
+                          setCopilotPanelWidth(BUILDER_PANEL_DEFAULT_WIDTH);
+                        }
+                      }}
+                      title="拖动调整面板宽度（双击恢复默认）"
+                      className="group flex w-2 shrink-0 cursor-col-resize select-none items-center justify-center focus:outline-none"
+                    >
+                      <span
+                        className={`h-9 w-[3px] rounded-full transition-colors ${
+                          resizingCopilotPanel
+                            ? 'bg-[#007aff] dark:bg-[#0a84ff]'
+                            : 'bg-black/[0.10] group-hover:bg-black/30 group-focus-visible:bg-[#007aff] dark:bg-white/[0.12] dark:group-hover:bg-white/35'
+                        }`}
+                      />
+                    </div>
+                  )}
+                  {(!isEditStage || copilotExitMounted) && (
+                    <div
+                      key="copilot-panel-wrap"
+                      className={copilotDocked ? 'flex h-full min-h-0 min-w-0 flex-1 flex-col' : 'h-full w-full'}
+                    >
+                      <WorkbenchAssistantPanel
+                        key="workbench-copilot-panel"
+                        appId={effectiveAppId}
+                        appName={activeApp?.name}
+                        profile="workbench-copilot"
+                        presentation={copilotDocked ? 'docked' : 'floating'}
+                        resolvedTheme={resolvedTheme}
+                        open={!isEditStage && copilotOpen}
+                        onOpenChange={setCopilotOpen}
+                        copilotCorner={copilotCorner}
+                        onCopilotCornerChange={setCopilotCorner}
+                        onToggleCopilotDock={() => {
+                          setCopilotDocked((prev) => !prev);
+                          setCopilotOpen(true);
+                        }}
+                        onAgentActivity={handleAgentActivity}
+                        aiActivity={aiActivity}
+                        pendingPrompt={!isEditStage ? pendingPrompt : null}
+                        onPendingPromptConsumed={() => setPendingPrompt(null)}
+                        onRunFinished={handleAssistantRunFinished}
+                        voiceShortcutLabel={voiceShortcutLabel}
+                        voiceTriggerSeq={voiceTriggerSeq}
+                        scaffolding={scaffolding}
+                      />
+                    </div>
+                  )}
                 </div>
               </div>
-            </div>
+            )}
           </div>
         )}
 

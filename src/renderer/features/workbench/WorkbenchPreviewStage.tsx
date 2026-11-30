@@ -5,6 +5,7 @@ import {
   SelectTrigger,
   SelectValue,
   Tooltip,
+  useReducedMotion,
 } from '@motus-ai/seed-sdk/react';
 import {
   Crosshair,
@@ -126,6 +127,7 @@ export function computeStageViewportMetrics(
 }
 
 type WorkbenchPreviewStageProps = {
+  editChrome?: boolean;
   device: WorkbenchPreviewDevice;
   onDeviceChange: (device: WorkbenchPreviewDevice) => void;
   selectMode?: boolean;
@@ -147,6 +149,7 @@ const DEVICE_OPTIONS: Array<{
 ];
 
 export function WorkbenchPreviewStage({
+  editChrome = true,
   device,
   onDeviceChange,
   selectMode = false,
@@ -157,6 +160,7 @@ export function WorkbenchPreviewStage({
   children,
 }: WorkbenchPreviewStageProps) {
   const { t } = useTranslation();
+  const reducedMotion = useReducedMotion();
   const { bindings: shortcutBindings } = useKeyboardShortcuts();
   const stageBodyRef = useRef<HTMLDivElement>(null);
   const frameRef = useRef<HTMLDivElement>(null);
@@ -174,8 +178,10 @@ export function WorkbenchPreviewStage({
   const onScaleChangeRef = useRef(onScaleChange);
   onScaleChangeRef.current = onScaleChange;
 
-  const isManualZoom = zoom !== 'auto';
-  const isHardwareBezel = device !== 'desktop';
+  const effectiveDevice: WorkbenchPreviewDevice = editChrome ? device : 'desktop';
+  const effectiveZoom: WorkbenchPreviewZoom = editChrome ? zoom : 'auto';
+  const isManualZoom = effectiveZoom !== 'auto';
+  const isHardwareBezel = effectiveDevice !== 'desktop';
   const isFramedViewport = isHardwareBezel || isManualZoom;
 
   useLayoutEffect(() => {
@@ -239,7 +245,7 @@ export function WorkbenchPreviewStage({
         return;
       }
       latestStageSizeRef.current = { width, height };
-      const nextMetrics = computeStageViewportMetrics(device, width, height, zoom, orientation);
+      const nextMetrics = computeStageViewportMetrics(effectiveDevice, width, height, effectiveZoom, orientation);
       applyMetricsToDom(nextMetrics, !immediateReactCommit);
 
       if (immediateReactCommit) {
@@ -259,7 +265,13 @@ export function WorkbenchPreviewStage({
         settleTimerRef.current = null;
         const settled = latestStageSizeRef.current;
         if (!settled) return;
-        const settledMetrics = computeStageViewportMetrics(device, settled.width, settled.height, zoom, orientation);
+        const settledMetrics = computeStageViewportMetrics(
+          effectiveDevice,
+          settled.width,
+          settled.height,
+          effectiveZoom,
+          orientation,
+        );
         applyMetricsToDom(settledMetrics, false);
         setStageSize((curr) => (curr.width === settled.width && curr.height === settled.height ? curr : settled));
         onScaleChangeRef.current?.(settledMetrics.scale);
@@ -290,22 +302,36 @@ export function WorkbenchPreviewStage({
         settleTimerRef.current = null;
       }
     };
-  }, [device, zoom, orientation, isHardwareBezel, isFramedViewport]);
+  }, [effectiveDevice, effectiveZoom, orientation, isHardwareBezel, isFramedViewport]);
 
   const activeStageSize = latestStageSizeRef.current ?? stageSize;
   const metrics = computeStageViewportMetrics(
-    device,
+    effectiveDevice,
     activeStageSize.width,
     activeStageSize.height,
-    zoom,
+    effectiveZoom,
     orientation,
   );
   const zoomPercent = Math.round(metrics.scale * 100);
-  const zoomSelectValue = zoom === 'auto' ? 'auto' : String(zoomPercent);
+  const zoomSelectValue = effectiveZoom === 'auto' ? 'auto' : String(zoomPercent);
 
   return (
     <div className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-[12px] border border-[var(--seed-canvas-border)] bg-[var(--seed-canvas-bg)] shadow-[var(--seed-canvas-shadow)]">
-      {/* Slim Studio Stage Toolbar (44px aligned with Builder Panel header) */}
+      {/* Slim Studio Stage Toolbar (44px aligned with Builder Panel header; smoothly collapses outside edit mode) */}
+      <div
+        data-slot="workbench-stage-toolbar"
+        data-state={editChrome ? 'open' : 'closed'}
+        aria-hidden={!editChrome || undefined}
+        inert={!editChrome ? true : undefined}
+        style={{
+          height: editChrome ? '44px' : '0px',
+          opacity: editChrome ? 1 : 0,
+          transition: reducedMotion
+            ? 'none'
+            : 'height 300ms cubic-bezier(0.22, 1, 0.36, 1), opacity 200ms ease-out',
+        }}
+        className="shrink-0 overflow-hidden"
+      >
       <div className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-black/[0.06] bg-[var(--seed-canvas-bg)] px-3 dark:border-white/[0.08]">
         <div className="flex min-w-0 items-center gap-2">
           <div
@@ -435,6 +461,7 @@ export function WorkbenchPreviewStage({
           )}
         </div>
       </div>
+      </div>
 
       {banners}
 
@@ -461,7 +488,7 @@ export function WorkbenchPreviewStage({
         {isHardwareBezel ? (
           <div
             ref={frameRef}
-            data-workbench-stage-frame={device}
+            data-workbench-stage-frame={effectiveDevice}
             className={`${isManualZoom ? 'm-auto ' : ''}relative shrink-0 overflow-visible`}
             style={{
               width: `${metrics.outerVisualWidth}px`,
@@ -477,13 +504,13 @@ export function WorkbenchPreviewStage({
               }}
             >
               <WorkbenchDeviceBezel
-                device={device}
+                device={effectiveDevice}
                 orientation={orientation}
                 screenWidth={metrics.logicalWidth}
                 screenHeight={metrics.logicalHeight}
               >
                 <div
-                  data-workbench-stage-viewport={device}
+                  data-workbench-stage-viewport={effectiveDevice}
                   className="flex h-full w-full flex-col"
                 >
                   {children}
@@ -494,7 +521,7 @@ export function WorkbenchPreviewStage({
         ) : (
           <div
             ref={frameRef}
-            data-workbench-stage-frame={device}
+            data-workbench-stage-frame={effectiveDevice}
             className={
               isFramedViewport
                 ? 'relative m-auto shrink-0 overflow-hidden rounded-xl border border-border/85 bg-background shadow-[0_14px_40px_-14px_rgba(15,23,42,0.22)] dark:shadow-[0_18px_48px_-14px_rgba(0,0,0,0.55)]'
@@ -511,7 +538,7 @@ export function WorkbenchPreviewStage({
           >
             <div
               ref={viewportRef}
-              data-workbench-stage-viewport={device}
+              data-workbench-stage-viewport={effectiveDevice}
               className="flex flex-col"
               style={
                 !isFramedViewport && metrics.scale === 1

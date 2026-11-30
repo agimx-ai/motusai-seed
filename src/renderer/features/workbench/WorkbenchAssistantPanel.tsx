@@ -2048,7 +2048,7 @@ export function WorkbenchAssistantPanel({
         <aside
           aria-label="工作台业务助手"
           data-presentation="docked"
-          className="flex h-full min-h-0 w-full flex-col overflow-hidden border-l border-black/[0.06] bg-[var(--seed-canvas-bg)] dark:border-white/[0.08]"
+          className="flex h-full min-h-0 w-full flex-col overflow-hidden rounded-[12px] border border-[var(--seed-canvas-border)] bg-[var(--seed-canvas-bg)] shadow-[var(--seed-canvas-shadow)]"
         >
           {copilotCardContent}
         </aside>
