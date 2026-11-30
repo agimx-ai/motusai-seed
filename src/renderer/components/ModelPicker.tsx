@@ -82,6 +82,38 @@ const DEFAULT_THINKING_LABELS: ModelPickerThinkingLabels = {
 type Phase = 'closed' | 'open' | 'closing';
 type Point = { x: number; y: number };
 
+function crossSign(p1: Point, p2: Point, p3: Point): number {
+  return (p1.x - p3.x) * (p2.y - p3.y) - (p2.x - p3.x) * (p1.y - p3.y);
+}
+
+/**
+ * Geometric Safe Triangle (aim cone) guard between an active row pointer anchor and the
+ * near edge of the hover side detail card. Prevents accidental model switches while sweeping diagonally.
+ */
+export function isPointInSafeTriangle(
+  point: Point,
+  origin: Point,
+  cardRect: { left: number; right: number; top: number; bottom: number; width: number; height: number },
+  side: 'left' | 'right',
+  verticalPadding = 8,
+): boolean {
+  if (cardRect.width <= 0 || cardRect.height <= 0) {
+    return false;
+  }
+  if (side === 'right' ? point.x <= origin.x : point.x >= origin.x) {
+    return false;
+  }
+  const nearX = side === 'right' ? cardRect.left : cardRect.right;
+  const topCorner: Point = { x: nearX, y: cardRect.top - verticalPadding };
+  const bottomCorner: Point = { x: nearX, y: cardRect.bottom + verticalPadding };
+  const d1 = crossSign(point, origin, topCorner);
+  const d2 = crossSign(point, topCorner, bottomCorner);
+  const d3 = crossSign(point, bottomCorner, origin);
+  const hasNeg = d1 < 0 || d2 < 0 || d3 < 0;
+  const hasPos = d1 > 0 || d2 > 0 || d3 > 0;
+  return !(hasNeg && hasPos);
+}
+
 const PANEL_WIDTH = 296;
 const SIDE_CARD_WIDTH = 264;
 const SIDE_CARD_GAP = 4;
@@ -267,6 +299,9 @@ export function ModelPicker({
   const pointerInCardRef = useRef(false);
   const hideDetailTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const selectedIndexRef = useRef(0);
+  const aimAnchorRef = useRef<Point | null>(null);
+  const aimLastXRef = useRef<number | null>(null);
+  const aimSwitchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const open = phase === 'open';
   const panelRadius = surfaceVariant === 'glass' ? 18 : PANEL_RADIUS;
@@ -299,6 +334,13 @@ export function ModelPicker({
         (detailed && (current.speed !== undefined || current.intelligence !== undefined))),
   );
 
+  const cancelAimSwitch = useCallback(() => {
+    if (aimSwitchTimerRef.current !== null) {
+      clearTimeout(aimSwitchTimerRef.current);
+      aimSwitchTimerRef.current = null;
+    }
+  }, []);
+
   const cancelHideDetail = useCallback(() => {
     if (hideDetailTimerRef.current !== null) {
       clearTimeout(hideDetailTimerRef.current);
@@ -313,6 +355,8 @@ export function ModelPicker({
       if (pointerInListRef.current || pointerInCardRef.current || draggingSliderRef.current) {
         return;
       }
+      aimAnchorRef.current = null;
+      aimLastXRef.current = null;
       setDetailVisible(false);
       if (selectedIndexRef.current >= 0) {
         setActive(selectedIndexRef.current);
@@ -325,6 +369,9 @@ export function ModelPicker({
       return;
     }
     cancelHideDetail();
+    cancelAimSwitch();
+    aimAnchorRef.current = null;
+    aimLastXRef.current = null;
     pointerInListRef.current = false;
     pointerInCardRef.current = false;
     setDetailVisible(false);
@@ -340,6 +387,9 @@ export function ModelPicker({
       return;
     }
     cancelHideDetail();
+    cancelAimSwitch();
+    aimAnchorRef.current = null;
+    aimLastXRef.current = null;
     pointerInListRef.current = false;
     pointerInCardRef.current = false;
     setDetailVisible(false);
@@ -353,6 +403,9 @@ export function ModelPicker({
   };
 
   const choose = (model: PickerModel, via: 'keyboard' | 'pointer') => {
+    cancelAimSwitch();
+    aimAnchorRef.current = null;
+    aimLastXRef.current = null;
     if (value === undefined) {
       setInner(model.id);
     }
@@ -580,8 +633,9 @@ export function ModelPicker({
     () => () => {
       runningRef.current.forEach((control) => control.stop());
       cancelHideDetail();
+      cancelAimSwitch();
     },
-    [cancelHideDetail],
+    [cancelAimSwitch, cancelHideDetail],
   );
 
   const positionSideCard = useCallback(() => {
@@ -740,12 +794,18 @@ export function ModelPicker({
       event.preventDefault();
       if (count) {
         cancelHideDetail();
+        cancelAimSwitch();
+        aimAnchorRef.current = null;
+        aimLastXRef.current = null;
         setDetailVisible(true);
         setActive((n) => (n + (event.key === 'ArrowDown' ? 1 : -1) + count) % count);
       }
     } else if (event.key === 'Home' || event.key === 'End') {
       event.preventDefault();
       cancelHideDetail();
+      cancelAimSwitch();
+      aimAnchorRef.current = null;
+      aimLastXRef.current = null;
       setDetailVisible(true);
       setActive(event.key === 'Home' ? 0 : Math.max(0, count - 1));
     } else if (event.key === 'Enter') {
@@ -849,6 +909,7 @@ export function ModelPicker({
                 aria-activedescendant={!searchable && current ? `${id}-option-${active}` : undefined}
                 onPointerLeave={() => {
                   pointerInListRef.current = false;
+                  cancelAimSwitch();
                   scheduleHideDetail();
                 }}
                 className={cn(
@@ -879,13 +940,50 @@ export function ModelPicker({
                           aria-selected={isSelected}
                           data-id={model.id}
                           data-index={i}
-                          onPointerMove={() => {
-                            if (!draggingSliderRef.current) {
-                              cancelHideDetail();
-                              pointerInListRef.current = true;
-                              setActive(i);
-                              setDetailVisible(true);
+                          onPointerMove={(event) => {
+                            if (draggingSliderRef.current) {
+                              return;
                             }
+                            cancelHideDetail();
+                            pointerInListRef.current = true;
+                            const point: Point = { x: event.clientX, y: event.clientY };
+
+                            if (i === active) {
+                              cancelAimSwitch();
+                              aimAnchorRef.current = point;
+                              aimLastXRef.current = point.x;
+                              setDetailVisible(true);
+                              return;
+                            }
+
+                            if (showSideCard && sideCardRef.current && aimAnchorRef.current) {
+                              const cardRect = sideCardRef.current.getBoundingClientRect();
+                              const reversed =
+                                aimLastXRef.current !== null &&
+                                (sideCardSide === 'right'
+                                  ? point.x < aimLastXRef.current - 2
+                                  : point.x > aimLastXRef.current + 2);
+                              if (!reversed && isPointInSafeTriangle(point, aimAnchorRef.current, cardRect, sideCardSide)) {
+                                aimLastXRef.current = point.x;
+                                cancelAimSwitch();
+                                aimSwitchTimerRef.current = setTimeout(() => {
+                                  aimSwitchTimerRef.current = null;
+                                  if (!pointerInCardRef.current && !draggingSliderRef.current) {
+                                    setActive(i);
+                                    setDetailVisible(true);
+                                    aimAnchorRef.current = point;
+                                    aimLastXRef.current = point.x;
+                                  }
+                                }, 200);
+                                return;
+                              }
+                            }
+
+                            cancelAimSwitch();
+                            setActive(i);
+                            setDetailVisible(true);
+                            aimAnchorRef.current = point;
+                            aimLastXRef.current = point.x;
                           }}
                           onMouseDown={(event) => event.preventDefault()}
                           onClick={() => choose(model, 'pointer')}
@@ -955,6 +1053,7 @@ export function ModelPicker({
                 onPointerEnter={() => {
                   pointerInCardRef.current = true;
                   cancelHideDetail();
+                  cancelAimSwitch();
                 }}
                 onPointerLeave={() => {
                   pointerInCardRef.current = false;

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ModelPicker, resolvePreferredThinkingLevel, type PickerModel } from './ModelPicker';
+import { ModelPicker, isPointInSafeTriangle, resolvePreferredThinkingLevel, type PickerModel } from './ModelPicker';
 import { buildAgentPickerModels } from './agent-model-picker';
 
 if (typeof globalThis.ResizeObserver === 'undefined') {
@@ -421,5 +421,96 @@ describe('ModelPicker global component', () => {
       (el) => el.textContent,
     );
     expect(tagTexts).toEqual(['视觉', '文件', '生图', '深度思考', '联网搜索']);
+  });
+
+  it('computes geometric safe triangle cones for both right and left side cards', () => {
+    const rightCard = { left: 300, right: 564, top: 80, bottom: 260, width: 264, height: 180 };
+    const leftCard = { left: 20, right: 284, top: 80, bottom: 260, width: 264, height: 180 };
+
+    // Diagonal sweep toward right card stays inside cone
+    expect(isPointInSafeTriangle({ x: 250, y: 150 }, { x: 200, y: 100 }, rightCard, 'right')).toBe(true);
+    // Purely vertical move (dx === 0) or moving left away from right card is outside cone
+    expect(isPointInSafeTriangle({ x: 200, y: 150 }, { x: 200, y: 100 }, rightCard, 'right')).toBe(false);
+    expect(isPointInSafeTriangle({ x: 170, y: 150 }, { x: 200, y: 100 }, rightCard, 'right')).toBe(false);
+    // Far below cone is outside
+    expect(isPointInSafeTriangle({ x: 220, y: 320 }, { x: 200, y: 100 }, rightCard, 'right')).toBe(false);
+
+    // Flipped left card direction
+    expect(isPointInSafeTriangle({ x: 320, y: 150 }, { x: 380, y: 100 }, leftCard, 'left')).toBe(true);
+    expect(isPointInSafeTriangle({ x: 380, y: 150 }, { x: 380, y: 100 }, leftCard, 'left')).toBe(false);
+
+    // Unmeasured / zero rect returns false
+    expect(
+      isPointInSafeTriangle({ x: 250, y: 150 }, { x: 200, y: 100 }, { left: 0, right: 0, top: 0, bottom: 0, width: 0, height: 0 }, 'right'),
+    ).toBe(false);
+  });
+
+  it('keeps active model stable during diagonal sweeps inside aim cone, but switches immediately on vertical moves or after linger', () => {
+    vi.useFakeTimers();
+    try {
+      render(
+        <ModelPicker
+          models={[
+            { id: 'gpt-6-luna', name: 'GPT-6 Luna', thinkingLevels: ['off', 'medium', 'high'] },
+            { id: 'deepseek-r1', name: 'DeepSeek R1', thinkingLevels: ['off', 'high'] },
+            { id: 'glm-5', name: 'GLM 5', thinkingLevels: ['off'] },
+          ]}
+          value="gpt-6-luna"
+          thinkingValue="medium"
+          onThinkingChange={vi.fn()}
+        />,
+      );
+
+      fireEvent.click(screen.getByRole('button', { name: /模型: GPT-6 Luna/ }));
+      const searchInput = screen.getByPlaceholderText('搜索模型…');
+      const gptOption = screen.getByRole('option', { name: /GPT-6 Luna/ });
+      const deepseekOption = screen.getByRole('option', { name: /DeepSeek R1/ });
+      const glmOption = screen.getByRole('option', { name: /GLM 5/ });
+
+      // Step 1: hover GPT-6 Luna at (200, 100) to open side detail card
+      fireEvent.pointerMove(gptOption, { clientX: 200, clientY: 100 });
+      const card = document.querySelector('[data-slot="model-picker-detail-card"]') as HTMLElement;
+      expect(card).toBeTruthy();
+      vi.spyOn(card, 'getBoundingClientRect').mockReturnValue({
+        left: 300,
+        right: 564,
+        top: 80,
+        bottom: 260,
+        width: 264,
+        height: 180,
+        x: 300,
+        y: 80,
+        toJSON: () => ({}),
+      });
+
+      // Step 2: sweep diagonally toward right detail card over DeepSeek R1 -> stays locked on GPT-6 Luna
+      fireEvent.pointerMove(deepseekOption, { clientX: 260, clientY: 150 });
+      expect(searchInput.getAttribute('aria-activedescendant')).toBe(gptOption.id);
+      expect(card.textContent).toContain('GPT-6 Luna');
+
+      // Entering the card cancels pending aim-switch linger timer -> stays GPT-6 Luna
+      fireEvent.pointerEnter(card);
+      act(() => {
+        vi.advanceTimersByTime(250);
+      });
+      expect(searchInput.getAttribute('aria-activedescendant')).toBe(gptOption.id);
+
+      // Step 3: return to GPT-6 Luna, then move straight down vertically -> switches immediately (0ms)
+      fireEvent.pointerLeave(card);
+      fireEvent.pointerMove(gptOption, { clientX: 200, clientY: 100 });
+      fireEvent.pointerMove(deepseekOption, { clientX: 200, clientY: 150 });
+      expect(searchInput.getAttribute('aria-activedescendant')).toBe(deepseekOption.id);
+      expect(card.textContent).toContain('DeepSeek R1');
+
+      // Step 4: sweep diagonally into GLM 5 and linger 220ms without entering card -> switches after linger
+      fireEvent.pointerMove(glmOption, { clientX: 260, clientY: 190 });
+      expect(searchInput.getAttribute('aria-activedescendant')).toBe(deepseekOption.id);
+      act(() => {
+        vi.advanceTimersByTime(220);
+      });
+      expect(searchInput.getAttribute('aria-activedescendant')).toBe(glmOption.id);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
