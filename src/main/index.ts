@@ -4,7 +4,7 @@ import { registerWorkbenchSandboxProtocol } from './workbench-sandbox-host'
 import { join, resolve } from 'node:path'
 import { release } from 'node:os'
 import { seedDeepLinkScheme } from '@motus-ai/seed-sdk'
-import { app, BrowserWindow, Menu, Tray, crashReporter, ipcMain, nativeImage, nativeTheme, powerMonitor, protocol, session, shell, systemPreferences } from 'electron'
+import { app, BrowserWindow, Menu, Tray, crashReporter, ipcMain, nativeImage, nativeTheme, powerMonitor, protocol, screen, session, shell, systemPreferences } from 'electron'
 import { buildConfig } from '../shared/build-config.generated'
 import { ipcChannels, type SeedAppNavigationTarget, type SeedLanguagePreference } from '../shared/contracts'
 import { registerIpc } from './ipc'
@@ -13,6 +13,7 @@ import { textContextMenu } from './text-context-menu'
 import { SeedRuntime } from './runtime'
 import { parseSeedDeepLink, seedDeepLinkFromArguments } from './deep-link'
 import { ObservationStore, errorDetails } from './observation-store'
+import { attachMainWindowStatePersistence, loadMainWindowState, MIN_HEIGHT, MIN_WIDTH } from './window-state'
 
 if (process.platform !== 'darwin') process.title = buildConfig.appName
 app.setName(buildConfig.appName)
@@ -41,6 +42,7 @@ if (process.defaultApp && process.argv[1]) app.setAsDefaultProtocolClient(buildC
 else app.setAsDefaultProtocolClient(buildConfig.appId)
 
 let mainWindow: BrowserWindow | null = null
+let flushMainWindowState: (() => void) | null = null
 let tray: Tray | null = null
 let quitting = false
 let runtime: SeedRuntime | null = null
@@ -111,6 +113,12 @@ function trayImage() {
 }
 
 function createWindow() {
+  const userDataDir = app.getPath('userData')
+  const initialWindowState = loadMainWindowState(
+    userDataDir,
+    screen.getAllDisplays().map((display) => display.workArea),
+    screen.getPrimaryDisplay().workArea,
+  )
   const windowsBackgroundColor = () => nativeTheme.shouldUseDarkColors ? '#171717' : '#f4f6f1'
   const windowsBuild = process.platform === 'win32' ? Number(release().split('.')[2]) : 0
   const supportsWindowsAcrylic = windowsBuild >= 22_621
@@ -125,10 +133,13 @@ function createWindow() {
     backgroundColor: windowsBackgroundColor(),
   }
   const window = new BrowserWindow({
-    width: 960,
-    height: 640,
-    minWidth: 960,
-    minHeight: 640,
+    width: initialWindowState.width,
+    height: initialWindowState.height,
+    ...(initialWindowState.x !== undefined && initialWindowState.y !== undefined
+      ? { x: initialWindowState.x, y: initialWindowState.y }
+      : {}),
+    minWidth: MIN_WIDTH,
+    minHeight: MIN_HEIGHT,
     title: buildConfig.appName,
     icon: appAsset('app-icon.png'),
     ...platformVisualEffect,
@@ -181,12 +192,21 @@ function createWindow() {
     event.preventDefault()
     window.hide()
   })
-  window.once('ready-to-show', () => {
-    window.show()
+  const stateTracker = attachMainWindowStatePersistence(window, userDataDir, initialWindowState)
+  flushMainWindowState = stateTracker.flush
+  window.once('closed', () => {
+    if (flushMainWindowState === stateTracker.flush) flushMainWindowState = null
   })
   const sendMaximizedState = () => {
     if (!window.webContents.isDestroyed()) window.webContents.send(ipcChannels.windowMaximizedChanged, window.isMaximized())
   }
+  window.once('ready-to-show', () => {
+    if (initialWindowState.isMaximized && !window.isMaximized()) {
+      window.maximize()
+    }
+    window.show()
+    sendMaximizedState()
+  })
   window.on('maximize', sendMaximizedState)
   window.on('unmaximize', sendMaximizedState)
   if (process.platform === 'win32' && !supportsWindowsAcrylic) {
@@ -311,6 +331,7 @@ app.on('before-quit', (event) => {
   quitting = true
   if (shutdownComplete) return
   event.preventDefault()
+  flushMainWindowState?.()
   mainWindow?.hide()
   tray?.destroy()
   tray = null
