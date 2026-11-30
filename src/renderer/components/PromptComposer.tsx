@@ -298,9 +298,9 @@ export function PromptComposer({
                 onClick={onAttachClick}
                 disabled={attachDisabled || isVoiceMode}
                 aria-label={attachLabel}
-                className="grid size-8 shrink-0 cursor-pointer place-items-center rounded-full text-black/45 transition-colors hover:bg-black/[0.05] hover:text-black/75 disabled:pointer-events-none disabled:opacity-40 dark:text-white/45 dark:hover:bg-white/[0.07] dark:hover:text-white/80"
+                className="grid size-7 shrink-0 cursor-pointer place-items-center rounded-full text-black/45 transition-colors hover:bg-black/[0.05] hover:text-black/75 disabled:pointer-events-none disabled:opacity-40 dark:text-white/45 dark:hover:bg-white/[0.07] dark:hover:text-white/80"
               >
-                <Paperclip className="size-4" strokeWidth={2} />
+                <Paperclip className="size-4" strokeWidth={1.85} />
               </button>
             </Tooltip>
           )}
@@ -311,6 +311,7 @@ export function PromptComposer({
               onChange={onModelChange}
               disabled={modelDisabled || isVoiceMode}
               size={modelPickerSize}
+              triggerClassName="h-7"
               ariaLabelPrefix={modelAriaLabelPrefix}
               thinkingValue={thinkingValue}
               onThinkingChange={onThinkingChange}
@@ -328,12 +329,12 @@ export function PromptComposer({
                   disabled={isVoiceTranscribing || voice.state === 'starting'}
                   onClick={() => void voice.stop()}
                   aria-label="完成语音输入"
-                  className="grid size-8 shrink-0 cursor-pointer place-items-center rounded-full bg-black text-white transition-opacity hover:opacity-85 disabled:opacity-50 dark:bg-white dark:text-black"
+                  className="grid size-7 shrink-0 cursor-pointer place-items-center rounded-full bg-black text-white transition-opacity hover:opacity-85 disabled:opacity-50 dark:bg-white dark:text-black"
                 >
                   {isVoiceTranscribing || voice.state === 'starting' ? (
                     <Loader2 className="size-3.5 animate-spin" />
                   ) : (
-                    <Mic className="size-4" strokeWidth={2} />
+                    <Mic className="size-3.5" strokeWidth={2} />
                   )}
                 </button>
               </Tooltip>
@@ -342,7 +343,7 @@ export function PromptComposer({
                   type="button"
                   onClick={() => void voice.cancel()}
                   aria-label="取消语音输入"
-                  className="grid size-8 shrink-0 cursor-pointer place-items-center rounded-full text-black/45 transition-colors hover:bg-black/[0.05] hover:text-black/75 dark:text-white/45 dark:hover:bg-white/[0.07] dark:hover:text-white/80"
+                  className="grid size-7 shrink-0 cursor-pointer place-items-center rounded-full text-black/45 transition-colors hover:bg-black/[0.05] hover:text-black/75 dark:text-white/45 dark:hover:bg-white/[0.07] dark:hover:text-white/80"
                 >
                   <X className="size-3.5" strokeWidth={2} />
                 </button>
@@ -359,9 +360,9 @@ export function PromptComposer({
                     disabled={disabled || voiceDisabled}
                     onClick={() => void voice.start()}
                     aria-label="语音输入"
-                    className="grid size-8 shrink-0 cursor-pointer place-items-center rounded-full text-black/45 transition-colors hover:bg-black/[0.05] hover:text-black/75 disabled:pointer-events-none disabled:opacity-40 dark:text-white/45 dark:hover:bg-white/[0.07] dark:hover:text-white/80"
+                    className="grid size-7 shrink-0 cursor-pointer place-items-center rounded-full text-black/45 transition-colors hover:bg-black/[0.05] hover:text-black/75 disabled:pointer-events-none disabled:opacity-40 dark:text-white/45 dark:hover:bg-white/[0.07] dark:hover:text-white/80"
                   >
-                    <Mic className="size-4" strokeWidth={2} />
+                    <Mic className="size-4" strokeWidth={1.85} />
                   </button>
                 </Tooltip>
               )}
@@ -373,16 +374,16 @@ export function PromptComposer({
                     disabled={!streaming && submitDisabled}
                     aria-label={streaming ? stopLabel : submitLabel}
                     className={cn(
-                      'grid size-8 shrink-0 place-items-center rounded-full bg-black text-white transition-opacity dark:bg-white dark:text-black',
+                      'grid size-7 shrink-0 place-items-center rounded-full bg-black text-white transition-opacity dark:bg-white dark:text-black',
                       !streaming && submitDisabled ? 'cursor-not-allowed opacity-30' : 'cursor-pointer hover:opacity-85',
                     )}
                   >
                     {streaming ? (
-                      <Square className="size-3 fill-current" strokeWidth={0} />
+                      <Square className="size-2.5 fill-current" strokeWidth={0} />
                     ) : submitLoading ? (
-                      <Loader2 className="size-4 animate-spin" />
+                      <Loader2 className="size-3.5 animate-spin" />
                     ) : (
-                      <ArrowUp className="size-4" strokeWidth={2} />
+                      <ArrowUp className="size-3.5" strokeWidth={2.2} />
                     )}
                   </button>
                 </Tooltip>
