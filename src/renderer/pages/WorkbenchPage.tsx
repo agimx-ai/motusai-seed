@@ -1290,7 +1290,7 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
                 data-slot="workbench-builder-drawer-inner"
                 className="flex h-full min-h-0 shrink-0"
                 style={{
-                  width: showBuildRightPanel ? '100%' : `${builderDrawerTotalWidth}px`,
+                  width: isCenteredClarify ? '100%' : `${builderDrawerTotalWidth}px`,
                   opacity: showBuildRightPanel ? 1 : 0,
                   transform: showBuildRightPanel ? 'translate3d(0, 0, 0)' : 'translate3d(20px, 0, 0)',
                   transition:

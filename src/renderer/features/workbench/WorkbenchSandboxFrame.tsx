@@ -13,6 +13,35 @@ import type {
 const SANDBOX_ORIGIN = 'seed-workbench://sandbox';
 const SANDBOX_URL = `${SANDBOX_ORIGIN}/index.html`;
 
+let cachedSandboxHtml: string | null = null;
+let pendingSandboxHtmlPromise: Promise<string> | null = null;
+
+export function resetWorkbenchSandboxHtmlCache(): void {
+  cachedSandboxHtml = null;
+  pendingSandboxHtmlPromise = null;
+}
+
+export function loadWorkbenchSandboxHtml(): Promise<string> {
+  if (cachedSandboxHtml !== null) return Promise.resolve(cachedSandboxHtml);
+  if (!pendingSandboxHtmlPromise) {
+    pendingSandboxHtmlPromise = fetch(SANDBOX_URL)
+      .then(async (response) => {
+        if (!response.ok) {
+          throw new Error(`Failed to fetch workbench sandbox shell: ${response.status}`);
+        }
+        const html = await response.text();
+        cachedSandboxHtml = html;
+        pendingSandboxHtmlPromise = null;
+        return html;
+      })
+      .catch((error) => {
+        pendingSandboxHtmlPromise = null;
+        throw error;
+      });
+  }
+  return pendingSandboxHtmlPromise;
+}
+
 const SYNCED_CSS_TOKENS = [
   '--background',
   '--foreground',
@@ -97,6 +126,11 @@ export function WorkbenchSandboxFrame({
   const { bindings: shortcutBindings } = useKeyboardShortcuts();
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const [sandboxReady, setSandboxReady] = useState(false);
+  const [sandboxShell, setSandboxShell] = useState<
+    { mode: 'loading' } | { mode: 'srcdoc'; html: string } | { mode: 'url' }
+  >(() => (cachedSandboxHtml !== null ? { mode: 'srcdoc', html: cachedSandboxHtml } : { mode: 'loading' }));
+  const targetOriginRef = useRef('*');
+  targetOriginRef.current = sandboxShell.mode === 'url' ? SANDBOX_ORIGIN : '*';
   const lastLoadedBundleKeyRef = useRef<string>('');
   const latestAppId = useRef(appId);
   latestAppId.current = appId;
@@ -124,8 +158,23 @@ export function WorkbenchSandboxFrame({
   const postToSandbox = (payload: Record<string, unknown>) => {
     const target = iframeRef.current?.contentWindow;
     if (!target) return;
-    target.postMessage(payload, SANDBOX_ORIGIN);
+    target.postMessage(payload, targetOriginRef.current);
   };
+
+  useEffect(() => {
+    if (sandboxShell.mode !== 'loading') return;
+    let cancelled = false;
+    void loadWorkbenchSandboxHtml()
+      .then((html) => {
+        if (!cancelled) setSandboxShell({ mode: 'srcdoc', html });
+      })
+      .catch(() => {
+        if (!cancelled) setSandboxShell({ mode: 'url' });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [sandboxShell.mode]);
 
   useEffect(() => {
     const handleMessage = (event: MessageEvent) => {
@@ -146,7 +195,7 @@ export function WorkbenchSandboxFrame({
         const mountedHash = typeof data.bundleHash === 'string' ? data.bundleHash : '';
         const source = data.source === 'staging' ? 'staging' : 'published';
         callbacksRef.current.onBundleMounted?.({ appId: mountedAppId, bundleHash: mountedHash, source });
-        win.postMessage({ channel: 'seed-workbench:copilot-sync-request' }, SANDBOX_ORIGIN);
+        win.postMessage({ channel: 'seed-workbench:copilot-sync-request' }, targetOriginRef.current);
         return;
       }
 
@@ -354,7 +403,10 @@ export function WorkbenchSandboxFrame({
               default:
                 throw new Error(`Unsupported workbench bridge request: ${(req as { type?: string }).type ?? 'unknown'}`);
             }
-            win.postMessage({ channel: 'seed-workbench:rpc-response', requestId, ok: true, result }, SANDBOX_ORIGIN);
+            win.postMessage(
+              { channel: 'seed-workbench:rpc-response', requestId, ok: true, result },
+              targetOriginRef.current,
+            );
           } catch (error) {
             win.postMessage(
               {
@@ -363,7 +415,7 @@ export function WorkbenchSandboxFrame({
                 ok: false,
                 error: error instanceof Error ? error.message : String(error),
               },
-              SANDBOX_ORIGIN,
+              targetOriginRef.current,
             );
           }
         })();
@@ -406,7 +458,7 @@ export function WorkbenchSandboxFrame({
             name: event.action,
             args: event.args,
           },
-          SANDBOX_ORIGIN,
+          targetOriginRef.current,
         );
         return;
       }
@@ -497,14 +549,26 @@ export function WorkbenchSandboxFrame({
   }, [sandboxReady, shortcutBindings]);
 
   return (
-    <div className="relative flex min-h-0 flex-1 flex-col">
-      <iframe
-        ref={iframeRef}
-        title={`Seed Workbench: ${appId}`}
-        src={SANDBOX_URL}
-        sandbox="allow-scripts allow-forms allow-downloads allow-same-origin"
-        className="h-full min-h-0 w-full flex-1 border-0 bg-background"
-      />
+    <div className="relative flex min-h-0 flex-1 flex-col bg-background">
+      {sandboxShell.mode === 'srcdoc' ? (
+        <iframe
+          ref={iframeRef}
+          title={`Seed Workbench: ${appId}`}
+          srcDoc={sandboxShell.html}
+          sandbox="allow-scripts allow-forms allow-downloads"
+          className="h-full min-h-0 w-full flex-1 border-0 bg-background"
+        />
+      ) : sandboxShell.mode === 'url' ? (
+        <iframe
+          ref={iframeRef}
+          title={`Seed Workbench: ${appId}`}
+          src={SANDBOX_URL}
+          sandbox="allow-scripts allow-forms allow-downloads allow-same-origin"
+          className="h-full min-h-0 w-full flex-1 border-0 bg-background"
+        />
+      ) : (
+        <div className="h-full min-h-0 w-full flex-1 bg-background" />
+      )}
       {onActiveSelectionChange && onUpdateSelectionComment && onRemoveSelection && (
         <WorkbenchCanvasCommentOverlay
           selections={canvasSelections}

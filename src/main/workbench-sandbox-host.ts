@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { app, type Session } from 'electron';
 import type { WorkbenchPublishedBundle } from '../shared/workbench';
 import { WORKBENCH_DRAW_ENGINE_CSS, WORKBENCH_DRAW_ENGINE_SCRIPT } from './workbench-draw-engine.js';
+import { WORKBENCH_SANDBOX_CSP, WORKBENCH_SANDBOX_IMPORTMAP_JSON } from './workbench-sandbox-csp.js';
 
 const ALLOWED_RUNTIME_FILES = new Set([
   'react.js',
@@ -15,9 +16,6 @@ const ALLOWED_RUNTIME_FILES = new Set([
   'workbench-ui.js',
   'base.css',
 ]);
-
-const SANDBOX_CSP =
-  "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'none'; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'";
 
 /**
  * Normalize section mount-state text by collapsing whitespace and masking volatile
@@ -53,11 +51,16 @@ export function getWorkbenchSandboxIndexHtml(): string {
   return SANDBOX_INDEX_HTML;
 }
 
+export function getWorkbenchSandboxBootstrapJs(): string {
+  return SANDBOX_BOOTSTRAP_JS;
+}
+
 const SANDBOX_INDEX_HTML = `<!doctype html>
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta http-equiv="Content-Security-Policy" content="${WORKBENCH_SANDBOX_CSP}" />
   <title>MotusAI Seed Workbench Sandbox</title>
   <link rel="stylesheet" href="seed-workbench://sandbox/runtime/base.css" />
   <style id="workbench-app-css"></style>
@@ -351,20 +354,7 @@ const SANDBOX_INDEX_HTML = `<!doctype html>
     }
     ${WORKBENCH_DRAW_ENGINE_CSS}
   </style>
-  <script type="importmap">
-  {
-    "imports": {
-      "react": "seed-workbench://sandbox/runtime/react.js",
-      "react/jsx-runtime": "seed-workbench://sandbox/runtime/react-jsx-runtime.js",
-      "react-dom": "seed-workbench://sandbox/runtime/react-dom.js",
-      "react-dom/client": "seed-workbench://sandbox/runtime/react-dom-client.js",
-      "lucide-react": "seed-workbench://sandbox/runtime/lucide-react.js",
-      "zod": "seed-workbench://sandbox/runtime/zod.js",
-      "@workbench/sdk": "seed-workbench://sandbox/runtime/workbench-sdk.js",
-      "@workbench/ui": "seed-workbench://sandbox/runtime/workbench-ui.js"
-    }
-  }
-  </script>
+  <script type="importmap">${WORKBENCH_SANDBOX_IMPORTMAP_JSON}</script>
 </head>
 <body>
   <div id="root"></div>
@@ -379,7 +369,12 @@ const SANDBOX_INDEX_HTML = `<!doctype html>
     <div id="wb-marquee-box" class="wb-ov-box"></div>
     <div id="wb-ai-cursors"></div>
   </div>
-  <script type="module">
+  <script type="module" src="seed-workbench://sandbox/bootstrap.js"></script>
+</body>
+</html>
+`;
+
+const SANDBOX_BOOTSTRAP_JS = `
     import React from 'react';
     import { flushSync } from 'react-dom';
     import { createRoot } from 'react-dom/client';
@@ -1648,9 +1643,6 @@ const SANDBOX_INDEX_HTML = `<!doctype html>
     });
 
     window.parent.postMessage({ channel: 'seed-workbench:ready' }, '*');
-  </script>
-</body>
-</html>
 `;
 
 function sandboxRuntimeDir(): string {
@@ -1675,7 +1667,19 @@ export function registerWorkbenchSandboxProtocol(
         status: 200,
         headers: {
           'Content-Type': 'text/html; charset=utf-8',
-          'Content-Security-Policy': SANDBOX_CSP,
+          'Content-Security-Policy': WORKBENCH_SANDBOX_CSP,
+          'Access-Control-Allow-Origin': '*',
+          'Cache-Control': 'no-store',
+        },
+      });
+    }
+
+    if (parsed.pathname === '/bootstrap.js') {
+      return new Response(SANDBOX_BOOTSTRAP_JS, {
+        status: 200,
+        headers: {
+          'Content-Type': 'text/javascript; charset=utf-8',
+          'Access-Control-Allow-Origin': '*',
           'Cache-Control': 'no-store',
         },
       });
@@ -1690,6 +1694,7 @@ export function registerWorkbenchSandboxProtocol(
           status: 200,
           headers: {
             'Content-Type': file.endsWith('.css') ? 'text/css; charset=utf-8' : 'text/javascript; charset=utf-8',
+            'Access-Control-Allow-Origin': '*',
             'Cache-Control': 'no-store',
           },
         });
@@ -1708,6 +1713,7 @@ export function registerWorkbenchSandboxProtocol(
         status: 200,
         headers: {
           'Content-Type': asset === 'bundle.js' ? 'text/javascript; charset=utf-8' : 'text/css; charset=utf-8',
+          'Access-Control-Allow-Origin': '*',
           'Cache-Control': 'no-store',
         },
       });

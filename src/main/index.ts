@@ -17,6 +17,9 @@ import { attachMainWindowStatePersistence, loadMainWindowState, MIN_HEIGHT, MIN_
 
 if (process.platform !== 'darwin') process.title = buildConfig.appName
 app.setName(buildConfig.appName)
+// Keep sandboxed srcdoc workbench iframes in-process so macOS NSWindow resize/zoom reflows at 120fps
+// while retaining cross-origin opaque-null SOP, strict CSP, and mainFrame-only IPC boundaries.
+app.commandLine.appendSwitch('disable-features', 'IsolateSandboxedIframes')
 if (process.platform === 'darwin') {
   // The app supplies its own fullscreen item; prevent AppKit from inserting another.
   systemPreferences.setUserDefault('NSFullScreenMenuItemEverywhere', 'boolean', false)

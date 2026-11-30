@@ -14,7 +14,7 @@ import {
   Tablet,
   X,
 } from 'lucide-react';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { formatShortcutTooltip, useKeyboardShortcuts } from '../../hooks/use-keyboard-shortcuts';
 import {
@@ -159,42 +159,149 @@ export function WorkbenchPreviewStage({
   const { t } = useTranslation();
   const { bindings: shortcutBindings } = useKeyboardShortcuts();
   const stageBodyRef = useRef<HTMLDivElement>(null);
+  const frameRef = useRef<HTMLDivElement>(null);
+  const bezelScaleRef = useRef<HTMLDivElement>(null);
+  const viewportRef = useRef<HTMLDivElement>(null);
+  const zoomLabelRef = useRef<HTMLSpanElement>(null);
   const [zoom, setZoom] = useState<WorkbenchPreviewZoom>('auto');
   const [orientation, setOrientation] = useState<WorkbenchPreviewOrientation>('portrait');
   const [stageSize, setStageSize] = useState<{ width: number; height: number }>({
     width: 1280,
     height: 720,
   });
+  const latestStageSizeRef = useRef<{ width: number; height: number } | null>(null);
+  const settleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const onScaleChangeRef = useRef(onScaleChange);
+  onScaleChangeRef.current = onScaleChange;
 
-  useEffect(() => {
-    const el = stageBodyRef.current;
-    if (!el || typeof ResizeObserver === 'undefined') return;
-
-    const measure = () => {
-      const style = window.getComputedStyle(el);
-      const padX = (parseFloat(style.paddingLeft) || 0) + (parseFloat(style.paddingRight) || 0);
-      const padY = (parseFloat(style.paddingTop) || 0) + (parseFloat(style.paddingBottom) || 0);
-      const width = Math.max(240, Math.floor(el.clientWidth - padX));
-      const height = Math.max(240, Math.floor(el.clientHeight - padY));
-      setStageSize((prev) => (prev.width === width && prev.height === height ? prev : { width, height }));
-    };
-
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, [device, zoom, orientation]);
-
-  const metrics = computeStageViewportMetrics(device, stageSize.width, stageSize.height, zoom, orientation);
-
-  useEffect(() => {
-    onScaleChange?.(metrics.scale);
-  }, [metrics.scale, onScaleChange]);
-  const zoomPercent = Math.round(metrics.scale * 100);
-  const zoomSelectValue = zoom === 'auto' ? 'auto' : String(zoomPercent);
   const isManualZoom = zoom !== 'auto';
   const isHardwareBezel = device !== 'desktop';
   const isFramedViewport = isHardwareBezel || isManualZoom;
+
+  useLayoutEffect(() => {
+    const el = stageBodyRef.current;
+    if (!el) return;
+
+    const applyMetricsToDom = (nextMetrics: StageViewportMetrics, useGpuTransform: boolean) => {
+      if (isHardwareBezel) {
+        if (frameRef.current) {
+          frameRef.current.style.width = `${nextMetrics.outerVisualWidth}px`;
+          frameRef.current.style.height = `${nextMetrics.outerVisualHeight}px`;
+        }
+        if (bezelScaleRef.current) {
+          bezelScaleRef.current.style.width = `${nextMetrics.outerLogicalWidth}px`;
+          bezelScaleRef.current.style.height = `${nextMetrics.outerLogicalHeight}px`;
+          if (useGpuTransform && nextMetrics.scale !== 1) {
+            bezelScaleRef.current.style.setProperty('zoom', '1');
+            bezelScaleRef.current.style.transform = `scale(${nextMetrics.scale})`;
+            bezelScaleRef.current.style.transformOrigin = '0 0';
+          } else {
+            bezelScaleRef.current.style.transform = '';
+            bezelScaleRef.current.style.transformOrigin = '';
+            bezelScaleRef.current.style.setProperty('zoom', String(nextMetrics.scale));
+          }
+        }
+      } else {
+        if (isFramedViewport && frameRef.current) {
+          frameRef.current.style.width = `${nextMetrics.visualWidth}px`;
+          frameRef.current.style.height = `${nextMetrics.visualHeight}px`;
+        }
+        if (viewportRef.current) {
+          if (!isFramedViewport && nextMetrics.scale === 1) {
+            viewportRef.current.style.width = '100%';
+            viewportRef.current.style.height = '100%';
+            viewportRef.current.style.transform = '';
+            viewportRef.current.style.transformOrigin = '';
+            viewportRef.current.style.setProperty('zoom', '1');
+          } else {
+            viewportRef.current.style.width = `${nextMetrics.logicalWidth}px`;
+            viewportRef.current.style.height = `${nextMetrics.logicalHeight}px`;
+            if (useGpuTransform && nextMetrics.scale !== 1) {
+              viewportRef.current.style.setProperty('zoom', '1');
+              viewportRef.current.style.transform = `scale(${nextMetrics.scale})`;
+              viewportRef.current.style.transformOrigin = '0 0';
+            } else {
+              viewportRef.current.style.transform = '';
+              viewportRef.current.style.transformOrigin = '';
+              viewportRef.current.style.setProperty('zoom', String(nextMetrics.scale));
+            }
+          }
+        }
+      }
+      if (zoomLabelRef.current) {
+        zoomLabelRef.current.textContent = `${Math.round(nextMetrics.scale * 100)}%`;
+      }
+    };
+
+    const commitSize = (width: number, height: number, immediateReactCommit: boolean) => {
+      const prev = latestStageSizeRef.current;
+      if (prev && prev.width === width && prev.height === height && !immediateReactCommit) {
+        return;
+      }
+      latestStageSizeRef.current = { width, height };
+      const nextMetrics = computeStageViewportMetrics(device, width, height, zoom, orientation);
+      applyMetricsToDom(nextMetrics, !immediateReactCommit);
+
+      if (immediateReactCommit) {
+        if (settleTimerRef.current) {
+          clearTimeout(settleTimerRef.current);
+          settleTimerRef.current = null;
+        }
+        setStageSize((curr) => (curr.width === width && curr.height === height ? curr : { width, height }));
+        onScaleChangeRef.current?.(nextMetrics.scale);
+        return;
+      }
+
+      if (settleTimerRef.current) {
+        clearTimeout(settleTimerRef.current);
+      }
+      settleTimerRef.current = setTimeout(() => {
+        settleTimerRef.current = null;
+        const settled = latestStageSizeRef.current;
+        if (!settled) return;
+        const settledMetrics = computeStageViewportMetrics(device, settled.width, settled.height, zoom, orientation);
+        applyMetricsToDom(settledMetrics, false);
+        setStageSize((curr) => (curr.width === settled.width && curr.height === settled.height ? curr : settled));
+        onScaleChangeRef.current?.(settledMetrics.scale);
+      }, 120);
+    };
+
+    const style = window.getComputedStyle(el);
+    const padX = (parseFloat(style.paddingLeft) || 0) + (parseFloat(style.paddingRight) || 0);
+    const padY = (parseFloat(style.paddingTop) || 0) + (parseFloat(style.paddingBottom) || 0);
+    const initialW = Math.max(240, Math.floor(el.clientWidth - padX));
+    const initialH = Math.max(240, Math.floor(el.clientHeight - padY));
+    commitSize(initialW, initialH, true);
+
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver((entries) => {
+      const entry = entries[0];
+      const rawW = entry?.contentRect ? entry.contentRect.width : el.clientWidth - padX;
+      const rawH = entry?.contentRect ? entry.contentRect.height : el.clientHeight - padY;
+      const width = Math.max(240, Math.floor(rawW));
+      const height = Math.max(240, Math.floor(rawH));
+      commitSize(width, height, false);
+    });
+    observer.observe(el);
+    return () => {
+      observer.disconnect();
+      if (settleTimerRef.current) {
+        clearTimeout(settleTimerRef.current);
+        settleTimerRef.current = null;
+      }
+    };
+  }, [device, zoom, orientation, isHardwareBezel, isFramedViewport]);
+
+  const activeStageSize = latestStageSizeRef.current ?? stageSize;
+  const metrics = computeStageViewportMetrics(
+    device,
+    activeStageSize.width,
+    activeStageSize.height,
+    zoom,
+    orientation,
+  );
+  const zoomPercent = Math.round(metrics.scale * 100);
+  const zoomSelectValue = zoom === 'auto' ? 'auto' : String(zoomPercent);
 
   return (
     <div className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-[12px] border border-[var(--seed-canvas-border)] bg-[var(--seed-canvas-bg)] shadow-[var(--seed-canvas-shadow)]">
@@ -249,7 +356,9 @@ export function WorkbenchPreviewStage({
               aria-label="预览缩放比例"
               className="h-7 w-auto gap-1 rounded-lg border border-border/75 bg-muted/45 px-2 font-mono text-[11.5px] tabular-nums text-muted-foreground shadow-none hover:bg-muted hover:text-foreground"
             >
-              <SelectValue>{zoomPercent}%</SelectValue>
+              <SelectValue>
+                <span ref={zoomLabelRef}>{zoomPercent}%</span>
+              </SelectValue>
             </SelectTrigger>
             <SelectContent align="start">
               <SelectItem value="auto">自适应</SelectItem>
@@ -351,6 +460,7 @@ export function WorkbenchPreviewStage({
       >
         {isHardwareBezel ? (
           <div
+            ref={frameRef}
             data-workbench-stage-frame={device}
             className={`${isManualZoom ? 'm-auto ' : ''}relative shrink-0 overflow-visible`}
             style={{
@@ -359,6 +469,7 @@ export function WorkbenchPreviewStage({
             }}
           >
             <div
+              ref={bezelScaleRef}
               style={{
                 width: `${metrics.outerLogicalWidth}px`,
                 height: `${metrics.outerLogicalHeight}px`,
@@ -382,6 +493,7 @@ export function WorkbenchPreviewStage({
           </div>
         ) : (
           <div
+            ref={frameRef}
             data-workbench-stage-frame={device}
             className={
               isFramedViewport
@@ -398,13 +510,18 @@ export function WorkbenchPreviewStage({
             }
           >
             <div
+              ref={viewportRef}
               data-workbench-stage-viewport={device}
               className="flex flex-col"
-              style={{
-                width: `${metrics.logicalWidth}px`,
-                height: `${metrics.logicalHeight}px`,
-                zoom: metrics.scale,
-              }}
+              style={
+                !isFramedViewport && metrics.scale === 1
+                  ? { width: '100%', height: '100%' }
+                  : {
+                      width: `${metrics.logicalWidth}px`,
+                      height: `${metrics.logicalHeight}px`,
+                      zoom: metrics.scale,
+                    }
+              }
             >
               {children}
             </div>

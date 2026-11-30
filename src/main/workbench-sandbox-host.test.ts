@@ -9,6 +9,7 @@ vi.mock('electron', () => ({
 
 import {
   diffSectionFingerprints,
+  getWorkbenchSandboxBootstrapJs,
   getWorkbenchSandboxIndexHtml,
   normalizeSectionSignatureText,
 } from './workbench-sandbox-host.js';
@@ -62,12 +63,17 @@ describe('workbench-sandbox-host incremental mount diff', () => {
     expect(diffSectionFingerprints(map3, stage5)).toEqual(['overview']);
   });
 
-  it('includes bundleHash dedupe and staging-to-published seamless promotion in sandbox HTML', () => {
+  it('includes bundleHash dedupe and staging-to-published seamless promotion in sandbox bootstrap and strict CSP in HTML', () => {
     const html = getWorkbenchSandboxIndexHtml();
-    expect(html).toContain("let activeBundleHash = '';");
-    expect(html).toContain("if (activeBundleSource === 'staging' && normalizedSource === 'published')");
-    expect(html).toContain('function computeSectionMountSignature(el)');
-    expect(html).toContain('function detectChangedSectionEntries(prevMap, nextEntries)');
-    expect(html).not.toContain('function snapshotSections()');
+    const bootstrapJs = getWorkbenchSandboxBootstrapJs();
+    expect(html).toContain('<meta http-equiv="Content-Security-Policy"');
+    expect(html).toContain('<script type="module" src="seed-workbench://sandbox/bootstrap.js"></script>');
+    expect(html).not.toContain("let activeBundleHash = '';");
+
+    expect(bootstrapJs).toContain("let activeBundleHash = '';");
+    expect(bootstrapJs).toContain("if (activeBundleSource === 'staging' && normalizedSource === 'published')");
+    expect(bootstrapJs).toContain('function computeSectionMountSignature(el)');
+    expect(bootstrapJs).toContain('function detectChangedSectionEntries(prevMap, nextEntries)');
+    expect(bootstrapJs).not.toContain('function snapshotSections()');
   });
 });

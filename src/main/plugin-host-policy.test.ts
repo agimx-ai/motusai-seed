@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { pluginHostContentSecurityPolicy } from './plugin-host-policy';
+import { WORKBENCH_SANDBOX_IMPORTMAP_CSP_HASH } from './workbench-sandbox-csp';
 
 const nonce = 'a'.repeat(43) + '=';
 const development = 'http://127.0.0.1:5173';
@@ -22,9 +23,9 @@ describe('product and isolated service host content security policy', () => {
   it('allows HTTP and HTTPS product images without granting scripts, connections, or service access', () => {
     const product = directives(pluginHostContentSecurityPolicy('product', response));
     expect(product['media-src']).toEqual(["'self'", 'http:', 'https:']);
-    expect(product['img-src']).toEqual(["'self'", 'data:', 'seed-plugin:', 'http:', 'https:']);
-    expect(product['script-src']).toEqual(["'self'", 'seed-plugin:']);
-    expect(product['connect-src']).toEqual(['seed-plugin:']);
+    expect(product['img-src']).toEqual(["'self'", 'data:', 'seed-plugin:', 'seed-workbench:', 'http:', 'https:']);
+    expect(product['script-src']).toEqual(["'self'", 'seed-plugin:', 'seed-workbench:', `'${WORKBENCH_SANDBOX_IMPORTMAP_CSP_HASH}'`]);
+    expect(product['connect-src']).toEqual(['seed-plugin:', 'seed-workbench:']);
     const service = directives(pluginHostContentSecurityPolicy('service', response));
     expect(service['media-src']).toBeUndefined();
     expect(service['img-src']).toEqual(["'self'", 'data:']);
@@ -35,11 +36,15 @@ describe('product and isolated service host content security policy', () => {
     'keeps production %s scripts nonce-free and all connections disabled',
     (role) => {
       const policy = directives(pluginHostContentSecurityPolicy(role, response));
-      expect(policy['script-src']).toEqual(role === 'product' ? ["'self'", 'seed-plugin:'] : ["'self'"]);
-      expect(policy['connect-src']).toEqual(role === 'product' ? ['seed-plugin:'] : ["'none'"]);
+      expect(policy['script-src']).toEqual(
+        role === 'product'
+          ? ["'self'", 'seed-plugin:', 'seed-workbench:', `'${WORKBENCH_SANDBOX_IMPORTMAP_CSP_HASH}'`]
+          : ["'self'"],
+      );
+      expect(policy['connect-src']).toEqual(role === 'product' ? ['seed-plugin:', 'seed-workbench:'] : ["'none'"]);
       expect(policy['script-src']).not.toContain("'unsafe-inline'");
       expect(policy['script-src']).not.toContain("'unsafe-eval'");
-      expect(policy['frame-src']).toEqual(role === 'product' ? ['seed-workbench:'] : ["'none'"]);
+      expect(policy['frame-src']).toEqual(role === 'product' ? ["'self'", 'seed-workbench:'] : ["'none'"]);
       expect(policy['object-src']).toEqual(["'none'"]);
     },
   );
@@ -48,9 +53,13 @@ describe('product and isolated service host content security policy', () => {
     'authorizes the Vite nonce and only its HTTP/WebSocket origins for %s',
     (role) => {
       const policy = directives(pluginHostContentSecurityPolicy(role, response, development));
-      expect(policy['script-src']).toEqual(["'self'", 'seed-plugin:', `'nonce-${nonce}'`]);
+      expect(policy['script-src']).toEqual(
+        role === 'product'
+          ? ["'self'", 'seed-plugin:', 'seed-workbench:', `'${WORKBENCH_SANDBOX_IMPORTMAP_CSP_HASH}'`, `'nonce-${nonce}'`]
+          : ["'self'", 'seed-plugin:', `'nonce-${nonce}'`],
+      );
       expect(policy['connect-src']).toEqual([
-        ...(role === 'product' ? ['seed-plugin:'] : []),
+        ...(role === 'product' ? ['seed-plugin:', 'seed-workbench:'] : []),
         development,
         'ws://127.0.0.1:5173',
       ]);
@@ -65,7 +74,7 @@ describe('product and isolated service host content security policy', () => {
       pluginHostContentSecurityPolicy('product', { ...response, url: origin + '/index.html' }, origin),
     );
     expect(policy['script-src']).toContain(`'nonce-${nonce}'`);
-    expect(policy['connect-src']).toEqual(['seed-plugin:', origin, origin.replace(/^http/, 'ws')]);
+    expect(policy['connect-src']).toEqual(['seed-plugin:', 'seed-workbench:', origin, origin.replace(/^http/, 'ws')]);
   });
 
   it.each([
@@ -76,7 +85,7 @@ describe('product and isolated service host content security policy', () => {
     'not-a-url',
   ])('does not grant development exceptions to an untrusted server (%s)', (url) => {
     const policy = directives(pluginHostContentSecurityPolicy('product', response, url));
-    expect(policy['connect-src']).toEqual(['seed-plugin:']);
+    expect(policy['connect-src']).toEqual(['seed-plugin:', 'seed-workbench:']);
     expect(policy['script-src']).not.toContain(`'nonce-${nonce}'`);
   });
 
