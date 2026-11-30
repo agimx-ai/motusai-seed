@@ -752,6 +752,15 @@
     },
     "deleteApp": "Delete app",
     "deleteConfirm": "Delete micro-app “{{name}}”? Its local source and SQLite data will be removed.",
+    "copilot": {
+      "history": "Recent chats",
+      "historyEmpty": "No recent chats yet",
+      "historyLoading": "Loading recent chats…",
+      "untitledSession": "Untitled chat",
+      "messageCount": "{{count}} messages",
+      "deleteSession": "Delete chat",
+      "currentSession": "Current"
+    },
     "canvas": {
       "selectElement": "Select canvas element or region",
       "selectModeBanner": "Click an element or drag to select a canvas region · Esc to exit",

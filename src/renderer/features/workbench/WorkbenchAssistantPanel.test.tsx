@@ -961,4 +961,126 @@ describe('WorkbenchAssistantPanel dual-mode layout', () => {
     await waitFor(() => expect(workbenchBuildCancel).toHaveBeenCalledWith('run-step-1'));
     expect(await screen.findByPlaceholderText('说说哪里想调整…')).toBeTruthy();
   });
+
+  it('shows recent chats dropdown only for workbench-copilot and supports switching, deleting, and Escape close', async () => {
+    let sessions = [
+      {
+        session_id: 'sess-2',
+        title: '总结昨日数据',
+        message_count: 4,
+        updated_at: new Date().toISOString(),
+        is_active: true,
+      },
+      {
+        session_id: 'sess-1',
+        title: '帮我分析本周库存异常',
+        message_count: 2,
+        updated_at: new Date(Date.now() - 3600_000).toISOString(),
+        is_active: false,
+      },
+    ];
+    let activeSessionId = 'sess-2';
+
+    const workbenchBuildSession = vi.fn(
+      async (input?: { appId?: string; profile?: string; sessionId?: string; reset?: boolean }) => {
+        if (input?.sessionId) {
+          activeSessionId = input.sessionId;
+          sessions = sessions.map((s) => ({ ...s, is_active: s.session_id === activeSessionId }));
+        }
+        return {
+          context_id: 'workbench-copilot:app-32n3d5a',
+          session_id: activeSessionId,
+          messages:
+            activeSessionId === 'sess-1'
+              ? [
+                  {
+                    id: 'u-hist-1',
+                    role: 'user' as const,
+                    text: '帮我分析本周库存异常',
+                    created_at: new Date().toISOString(),
+                  },
+                  {
+                    id: 'a-hist-1',
+                    role: 'assistant' as const,
+                    text: '本周华东仓安全库存偏低。',
+                    created_at: new Date().toISOString(),
+                  },
+                ]
+              : [],
+        };
+      },
+    );
+
+    const workbenchListSessions = vi.fn(async () => ({
+      context_id: 'workbench-copilot:app-32n3d5a',
+      active_session_id: activeSessionId,
+      sessions,
+    }));
+
+    const workbenchDeleteSession = vi.fn(async (input: { sessionId: string }) => {
+      sessions = sessions.filter((s) => s.session_id !== input.sessionId);
+      if (activeSessionId === input.sessionId) {
+        activeSessionId = sessions[0]?.session_id ?? 'sess-fresh';
+        sessions = sessions.map((s) => ({ ...s, is_active: s.session_id === activeSessionId }));
+      }
+      return { deleted: true, active_session_id: activeSessionId };
+    });
+
+    Object.defineProperty(window, 'motusSeed', {
+      configurable: true,
+      value: {
+        ...(window.motusSeed as Record<string, unknown>),
+        workbenchBuildSession,
+        workbenchListSessions,
+        workbenchDeleteSession,
+      },
+    });
+
+    // Build assistant must NOT show recent chats history button
+    renderPanel({ profile: 'workbench-build', open: true });
+    expect(screen.queryByRole('button', { name: '最近对话' })).toBeNull();
+    cleanup();
+
+    // Copilot shows recent chats history button
+    renderPanel({ profile: 'workbench-copilot', open: true });
+    const historyBtn = screen.getByRole('button', { name: '最近对话' });
+    fireEvent.click(historyBtn);
+
+    expect(await screen.findByText('帮我分析本周库存异常')).toBeTruthy();
+    expect(screen.getByText('总结昨日数据')).toBeTruthy();
+    expect(workbenchListSessions).toHaveBeenCalledWith({
+      appId: 'app-32n3d5a',
+      profile: 'workbench-copilot',
+      limit: 20,
+    });
+
+    // Switch to sess-1
+    fireEvent.click(screen.getByText('帮我分析本周库存异常'));
+    await waitFor(() => {
+      expect(workbenchBuildSession).toHaveBeenCalledWith({
+        appId: 'app-32n3d5a',
+        profile: 'workbench-copilot',
+        sessionId: 'sess-1',
+      });
+    });
+    expect(await screen.findByText('本周华东仓安全库存偏低。')).toBeTruthy();
+
+    // Reopen, delete sess-2, and verify Escape closes dropdown without unmounting card
+    fireEvent.click(screen.getByRole('button', { name: '最近对话' }));
+    await screen.findByText('总结昨日数据');
+    const deleteButtons = screen.getAllByRole('button', { name: '删除此对话' });
+    fireEvent.click(deleteButtons[0]!);
+    await waitFor(() => {
+      expect(workbenchDeleteSession).toHaveBeenCalledWith({
+        appId: 'app-32n3d5a',
+        profile: 'workbench-copilot',
+        sessionId: 'sess-2',
+      });
+    });
+    await waitFor(() => expect(screen.queryByText('总结昨日数据')).toBeNull());
+
+    fireEvent.keyDown(window, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: '最近对话' })).toBeNull());
+    expect(screen.getByRole('complementary', { name: '工作台业务助手' })).toBeTruthy();
+  });
 });

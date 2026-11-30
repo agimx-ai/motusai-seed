@@ -3,11 +3,13 @@ import type { DynamicToolUIPart } from 'ai';
 import {
   AlertTriangle,
   ArrowUp,
+  Check,
   Crosshair,
   Database,
   FileArchive,
   FileSpreadsheet,
   FileText,
+  History,
   Image as ImageIcon,
   Loader2,
   MessageSquareText,
@@ -50,6 +52,7 @@ import type {
   BuiltinAgentModelSummary,
   BuiltinAgentPendingQuestion,
   BuiltinAgentQuestionResponseItem,
+  BuiltinAgentSessionSummary,
   WorkbenchAssistantProfile,
 } from '../../../shared/agent-runtime';
 import type {
@@ -62,6 +65,7 @@ import {
   DEFAULT_AGENT_MODEL_PICKER_ID,
   buildAgentPickerModels,
 } from '../../components/agent-model-picker';
+import { timeAgo } from '../../lib/display';
 import { userFacingErrorMessage } from '../../lib/errors';
 import {
   MAX_WORKBENCH_ATTACHMENTS,
@@ -195,12 +199,19 @@ export function WorkbenchAssistantPanel({
 }: WorkbenchAssistantPanelProps) {
   const isCopilot = profile === 'workbench-copilot';
   const isCenteredBuild = !isCopilot && presentation === 'centered';
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const locale = i18n.language || 'zh-CN';
   const reducedMotion = useReducedMotion();
   const [input, setInput] = useState('');
   const [models, setModels] = useState<BuiltinAgentModelSummary[]>([]);
   const [selectedModel, setSelectedModel] = useState('');
   const [resetting, setResetting] = useState(false);
+  const [activeSessionId, setActiveSessionId] = useState('');
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [historySessions, setHistorySessions] = useState<BuiltinAgentSessionSummary[]>([]);
+  const [deletingSessionId, setDeletingSessionId] = useState<string | null>(null);
+  const historyPopoverRef = useRef<HTMLDivElement>(null);
   const [attachments, setAttachments] = useState<WorkbenchAttachmentDraft[]>([]);
   const [selectedDatasets, setSelectedDatasets] = useState<WorkbenchDatasetCatalogItem[]>([]);
   const [annotationsPreviewOpen, setAnnotationsPreviewOpen] = useState(false);
@@ -394,10 +405,17 @@ export function WorkbenchAssistantPanel({
   }, [activeSelectionId, canvasSelections.length]);
 
   const loadSessionHistory = useCallback(
-    async (targetAppId: string, targetProfile: WorkbenchAssistantProfile, reset = false) => {
+    async (
+      targetAppId: string,
+      targetProfile: WorkbenchAssistantProfile,
+      options?: { reset?: boolean; sessionId?: string },
+    ) => {
+      const reset = options?.reset ?? false;
+      const sessionId = options?.sessionId;
       if (!targetAppId) return;
       if (
         !reset &&
+        !sessionId &&
         (statusRef.current === 'submitted' || statusRef.current === 'streaming') &&
         transport.hasActiveRun(targetAppId, targetProfile)
       ) {
@@ -407,12 +425,14 @@ export function WorkbenchAssistantPanel({
         const session = await window.motusSeed.workbenchBuildSession({
           appId: targetAppId,
           ...(targetProfile !== 'workbench-build' ? { profile: targetProfile } : {}),
+          ...(sessionId ? { sessionId } : {}),
           ...(reset ? { reset: true } : {}),
         });
         if (appIdRef.current !== targetAppId || profileRef.current !== targetProfile) return;
-        if (!reset && transport.hasActiveRun(targetAppId, targetProfile)) {
+        if (!reset && !sessionId && transport.hasActiveRun(targetAppId, targetProfile)) {
           return;
         }
+        setActiveSessionId(session.session_id);
         const uiMessages = sessionMessagesToUIMessages(session.messages);
         const isRunning = !reset && session.run?.status === 'running';
         // resumeStream() replays the entire active run from cursor=0 as a new assistant message (`wb-run-${runId}`),
@@ -437,12 +457,39 @@ export function WorkbenchAssistantPanel({
 
   useEffect(() => {
     setMentionOpen(false);
+    setHistoryOpen(false);
+    setHistorySessions([]);
     setPendingQuestion(null);
     if (isCopilot) {
       void voice.cancel();
     }
     void loadSessionHistory(appId, profile);
   }, [appId, isCopilot, loadSessionHistory, profile]);
+
+  useEffect(() => {
+    if (!open) setHistoryOpen(false);
+  }, [open]);
+
+  useEffect(() => {
+    if (!historyOpen) return;
+    const closeOnOutsidePress = (event: PointerEvent) => {
+      if (!historyPopoverRef.current?.contains(event.target as Node)) {
+        setHistoryOpen(false);
+      }
+    };
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      event.stopPropagation();
+      setHistoryOpen(false);
+    };
+    document.addEventListener('pointerdown', closeOnOutsidePress);
+    window.addEventListener('keydown', closeOnEscape, true);
+    return () => {
+      document.removeEventListener('pointerdown', closeOnOutsidePress);
+      window.removeEventListener('keydown', closeOnEscape, true);
+    };
+  }, [historyOpen]);
 
   const lastVoiceTriggerRef = useRef(voiceTriggerSeq);
   useEffect(() => {
@@ -553,15 +600,86 @@ export function WorkbenchAssistantPanel({
   const handleReset = async () => {
     if (busy || resetting || !appId) return;
     setResetting(true);
+    setHistoryOpen(false);
     setPendingQuestion(null);
     suggestionReqSeqRef.current += 1;
     setNextStepSuggestion('');
     clearAppNextStepSuggestions(appId, profile);
     clearError();
     try {
-      await loadSessionHistory(appId, profile, true);
+      await loadSessionHistory(appId, profile, { reset: true });
     } finally {
       setResetting(false);
+    }
+  };
+
+  const refreshHistorySessions = async (targetAppId = appId) => {
+    if (!targetAppId || !window.motusSeed.workbenchListSessions) {
+      setHistorySessions([]);
+      return;
+    }
+    setHistoryLoading(true);
+    try {
+      const result = await window.motusSeed.workbenchListSessions({
+        appId: targetAppId,
+        profile: 'workbench-copilot',
+        limit: 20,
+      });
+      if (appIdRef.current !== targetAppId || !isCopilot) return;
+      setActiveSessionId(result.active_session_id || '');
+      setHistorySessions(result.sessions);
+    } catch {
+      if (appIdRef.current === targetAppId) setHistorySessions([]);
+    } finally {
+      if (appIdRef.current === targetAppId) setHistoryLoading(false);
+    }
+  };
+
+  const handleToggleHistory = () => {
+    if (!isCopilot || busy || resetting || !appId) return;
+    const next = !historyOpen;
+    setHistoryOpen(next);
+    if (next) {
+      void refreshHistorySessions(appId);
+    }
+  };
+
+  const handleSelectHistorySession = async (sessionId: string) => {
+    if (!isCopilot || busy || resetting || !appId) return;
+    setHistoryOpen(false);
+    setPendingQuestion(null);
+    suggestionReqSeqRef.current += 1;
+    setNextStepSuggestion('');
+    clearAppNextStepSuggestions(appId, profile);
+    clearError();
+    await loadSessionHistory(appId, 'workbench-copilot', { sessionId });
+  };
+
+  const handleDeleteHistorySession = async (sessionId: string) => {
+    if (!isCopilot || !appId || !window.motusSeed.workbenchDeleteSession) return;
+    if (deletingSessionId) return;
+    setDeletingSessionId(sessionId);
+    try {
+      const res = await window.motusSeed.workbenchDeleteSession({
+        appId,
+        profile: 'workbench-copilot',
+        sessionId,
+      });
+      if (appIdRef.current !== appId) return;
+      if (res.deleted) {
+        if (sessionId === activeSessionId || res.active_session_id !== activeSessionId) {
+          setPendingQuestion(null);
+          suggestionReqSeqRef.current += 1;
+          setNextStepSuggestion('');
+          clearError();
+          await loadSessionHistory(appId, 'workbench-copilot', { sessionId: res.active_session_id });
+        }
+        await refreshHistorySessions(appId);
+      }
+    } catch (err) {
+      toast.error(userFacingErrorMessage(err));
+    } finally {
+      setDeletingSessionId(null);
     }
   };
 
@@ -849,6 +967,95 @@ export function WorkbenchAssistantPanel({
             ))}
           </SelectContent>
         </Select>
+      )}
+      {isCopilot && (
+        <div ref={historyPopoverRef} className="relative">
+          <button
+            type="button"
+            onClick={handleToggleHistory}
+            disabled={busy || resetting}
+            title={t('workbench.copilot.history')}
+            aria-label={t('workbench.copilot.history')}
+            aria-expanded={historyOpen}
+            className={`grid h-7 w-7 cursor-pointer place-items-center rounded-full transition-colors disabled:opacity-40 ${
+              historyOpen
+                ? 'bg-muted text-foreground'
+                : 'text-muted-foreground hover:bg-muted hover:text-foreground'
+            }`}
+          >
+            <History size={13} />
+          </button>
+          {historyOpen && (
+            <div
+              role="dialog"
+              aria-label={t('workbench.copilot.history')}
+              className="absolute top-[calc(100%+6px)] right-0 z-40 w-[272px] max-w-[calc(100vw-3rem)] overflow-hidden rounded-xl border border-border/90 bg-popover/98 p-1 shadow-[var(--overlay-shadow)] backdrop-blur-xl"
+            >
+              <div className="px-2.5 py-1.5 text-[11px] font-medium text-muted-foreground">
+                {t('workbench.copilot.history')}
+              </div>
+              <div className="max-h-[260px] overflow-y-auto">
+                {historyLoading ? (
+                  <div className="flex items-center justify-center gap-1.5 py-6 text-[12px] text-muted-foreground">
+                    <Loader2 size={13} className="animate-spin" />
+                    <span>{t('workbench.copilot.historyLoading')}</span>
+                  </div>
+                ) : historySessions.length === 0 ? (
+                  <div className="py-6 text-center text-[12px] text-muted-foreground">
+                    {t('workbench.copilot.historyEmpty')}
+                  </div>
+                ) : (
+                  <div className="grid gap-0.5">
+                    {historySessions.map((item) => {
+                      const isActive = item.is_active || item.session_id === activeSessionId;
+                      return (
+                        <div
+                          key={item.session_id}
+                          className={`group flex items-center gap-1 rounded-lg pr-1 transition-colors ${
+                            isActive ? 'bg-accent/70 text-foreground' : 'text-foreground/90 hover:bg-muted/70'
+                          }`}
+                        >
+                          <button
+                            type="button"
+                            onClick={() => void handleSelectHistorySession(item.session_id)}
+                            className="flex min-w-0 flex-1 cursor-pointer items-start gap-2 rounded-lg px-2 py-1.5 text-left"
+                          >
+                            <span className="mt-0.5 grid h-3.5 w-3.5 shrink-0 place-items-center text-foreground">
+                              {isActive && <Check size={12} strokeWidth={2.2} />}
+                            </span>
+                            <span className="min-w-0 flex-1">
+                              <span className="block truncate text-[12.5px] font-medium leading-4">
+                                {item.title || t('workbench.copilot.untitledSession')}
+                              </span>
+                              <span className="mt-0.5 flex items-center gap-1.5 text-[11px] leading-4 text-muted-foreground">
+                                <span>{timeAgo(item.updated_at, locale)}</span>
+                                <span>·</span>
+                                <span>{t('workbench.copilot.messageCount', { count: item.message_count })}</span>
+                              </span>
+                            </span>
+                          </button>
+                          <button
+                            type="button"
+                            disabled={item.is_running || deletingSessionId === item.session_id}
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              void handleDeleteHistorySession(item.session_id);
+                            }}
+                            aria-label={t('workbench.copilot.deleteSession')}
+                            title={t('workbench.copilot.deleteSession')}
+                            className="grid h-6 w-6 shrink-0 cursor-pointer place-items-center rounded-md text-muted-foreground/75 opacity-0 transition-opacity group-hover:opacity-100 focus:opacity-100 hover:bg-muted hover:text-destructive disabled:pointer-events-none disabled:opacity-30"
+                          >
+                            <Trash2 size={12} />
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+        </div>
       )}
       <button
         type="button"

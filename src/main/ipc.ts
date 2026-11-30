@@ -212,11 +212,34 @@ export function registerIpc(runtime: SeedRuntime) {
       .object({
         appId: z.string().min(1).max(64).optional(),
         profile: z.enum(['workbench-build', 'workbench-copilot']).optional(),
+        sessionId: z.string().min(1).max(128).optional(),
         reset: z.boolean().optional(),
       })
       .strict()
       .parse(input ?? {});
     return runtime.workbenchBuildSession(parsed);
+  });
+  handle(ipcChannels.workbenchListSessions, (_event, input) => {
+    const parsed = z
+      .object({
+        appId: z.string().min(1).max(64).optional(),
+        profile: z.enum(['workbench-build', 'workbench-copilot']).optional(),
+        limit: z.number().int().min(1).max(50).optional(),
+      })
+      .strict()
+      .parse(input ?? {});
+    return runtime.workbenchListSessions(parsed);
+  });
+  handle(ipcChannels.workbenchDeleteSession, (_event, input) => {
+    const parsed = z
+      .object({
+        appId: z.string().min(1).max(64).optional(),
+        profile: z.enum(['workbench-build', 'workbench-copilot']).optional(),
+        sessionId: z.string().min(1).max(128),
+      })
+      .strict()
+      .parse(input);
+    return runtime.workbenchDeleteSession(parsed);
   });
   handle(ipcChannels.workbenchBuildSubmit, (_event, input) => {
     const attachmentSchema = z.discriminatedUnion('kind', [

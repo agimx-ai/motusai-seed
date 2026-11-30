@@ -99,6 +99,15 @@ export type BuiltinAgentSessionMessage = {
   tool_calls?: Array<{ id: string; name: string; input?: unknown }>;
 };
 
+export type BuiltinAgentSessionSummary = {
+  session_id: string;
+  title: string;
+  message_count: number;
+  updated_at: string;
+  is_active: boolean;
+  is_running?: boolean;
+};
+
 export type WorkbenchStagedAttachmentFormat = 'zip' | 'xlsx' | 'docx' | 'pdf' | 'text' | 'binary';
 
 export type WorkbenchDatasetAttachmentField = {
@@ -269,7 +278,9 @@ export type BuiltinAgentOperation =
       owner_id: string;
       profile: BuiltinAgentProfileId;
       context_id: string;
+      session_id?: string;
       reset?: boolean;
+      purge_previous?: boolean;
       visibility?: string;
       skill_paths?: string[];
       cwd?: string;
@@ -279,6 +290,18 @@ export type BuiltinAgentOperation =
       owner_id: string;
       context_id: string;
       session_id?: string;
+    }
+  | {
+      type: 'sessions.list';
+      owner_id: string;
+      context_id: string;
+      limit?: number;
+    }
+  | {
+      type: 'sessions.delete';
+      owner_id: string;
+      context_id: string;
+      session_id: string;
     }
   | {
       type: 'sessions.reset';

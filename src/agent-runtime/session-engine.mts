@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { lstat, mkdir, readFile, realpath, rename, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import { basename, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type { ThinkingLevel } from '@earendil-works/pi-agent-core';
 import { contentText, type Api, type ImageContent, type Model } from '@earendil-works/pi-ai';
@@ -22,6 +22,7 @@ import type {
   BuiltinAgentRunEvent,
   BuiltinAgentRunState,
   BuiltinAgentSessionMessage,
+  BuiltinAgentSessionSummary,
   BuiltinAgentToolPolicy,
   WorkbenchBuildAttachment,
 } from '../shared/agent-runtime.js';
@@ -76,6 +77,13 @@ type RunRuntimeSlot = {
 
 function sanitizeSegment(value: string): string {
   return value.replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 96) || 'default';
+}
+
+function extractSummaryTitle(raw: string): string {
+  const withoutAttachments = raw.replace(/\n\n\[(Attached |Referenced ).*/s, '');
+  const normalized = withoutAttachments.replace(/\s+/g, ' ').trim();
+  if (!normalized) return '';
+  return normalized.length > 48 ? `${normalized.slice(0, 48)}…` : normalized;
 }
 
 function guessMimeType(filePath: string): string {
@@ -305,8 +313,131 @@ export class BuiltinAgentSessionEngine {
     return record;
   }
 
+  private sessionDirFor(record: ContextRecord): string {
+    return join(this.sessionsRoot, sanitizeSegment(record.owner_id), sanitizeSegment(record.context_id));
+  }
+
+  private async removeSessionFile(filePath?: string): Promise<void> {
+    if (!filePath) return;
+    await rm(filePath, { force: true }).catch(() => undefined);
+  }
+
+  private hasRunningRunForSession(ownerId: string, sessionId: string): boolean {
+    for (const slot of this.runs.values()) {
+      if (slot.state.owner_id === ownerId && slot.state.session_id === sessionId && slot.state.status === 'running') {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private clearFinishedRunsForContext(ownerId: string, contextId: string, sessionId?: string): void {
+    for (const [runId, slot] of this.runs.entries()) {
+      if (slot.state.owner_id !== ownerId || slot.state.context_id !== contextId) continue;
+      if (sessionId && slot.state.session_id !== sessionId) continue;
+      if (slot.state.status !== 'running') {
+        this.runs.delete(runId);
+      }
+    }
+  }
+
+  private async inspectSessionMeta(
+    record: ContextRecord,
+    sessionId: string,
+  ): Promise<{
+    session_id: string;
+    title: string;
+    message_count: number;
+    updated_at: string;
+    is_running: boolean;
+  } | null> {
+    const filePath = record.session_files[sessionId];
+    if (!filePath) return null;
+    const isRunning = this.hasRunningRunForSession(record.owner_id, sessionId);
+    try {
+      const info = await lstat(filePath);
+      if (!info.isFile()) return null;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+        return {
+          session_id: sessionId,
+          title: '',
+          message_count: 0,
+          updated_at: record.updated_at,
+          is_running: isRunning,
+        };
+      }
+      return null;
+    }
+    const sessionDir = this.sessionDirFor(record);
+    try {
+      const manager = SessionManager.open(filePath, sessionDir);
+      const entries = manager.getEntries();
+      let messageCount = 0;
+      let firstUserTitle = '';
+      let updatedAt = '';
+      for (const entry of entries) {
+        if (entry.type !== 'message') continue;
+        const msg = entry.message as { role?: unknown };
+        if (msg.role !== 'user' && msg.role !== 'assistant' && msg.role !== 'system') continue;
+        messageCount += 1;
+        if (entry.timestamp) updatedAt = entry.timestamp;
+        if (!firstUserTitle && msg.role === 'user') {
+          const title = extractSummaryTitle(extractMessageText(msg));
+          if (title) firstUserTitle = title;
+        }
+      }
+      return {
+        session_id: sessionId,
+        title: firstUserTitle,
+        message_count: messageCount,
+        updated_at: updatedAt || record.updated_at,
+        is_running: isRunning,
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  private async pruneIdleSessions(record: ContextRecord, maxRetained = 20): Promise<boolean> {
+    let changed = false;
+    const retained: Array<{ session_id: string; updated_at: string }> = [];
+    let activeHasMessages = false;
+
+    for (const sid of Object.keys(record.session_files)) {
+      const meta = await this.inspectSessionMeta(record, sid);
+      if (sid === record.active_session_id) {
+        if (meta && (meta.message_count > 0 || meta.is_running)) {
+          activeHasMessages = true;
+        }
+        continue;
+      }
+      if (!meta || (meta.message_count === 0 && !meta.is_running)) {
+        await this.removeSessionFile(record.session_files[sid]);
+        delete record.session_files[sid];
+        changed = true;
+        continue;
+      }
+      if (!meta.is_running) {
+        retained.push({ session_id: sid, updated_at: meta.updated_at });
+      }
+    }
+
+    const keepNonActive = activeHasMessages ? Math.max(0, maxRetained - 1) : maxRetained;
+    if (retained.length > keepNonActive) {
+      retained.sort((a, b) => Date.parse(b.updated_at) - Date.parse(a.updated_at));
+      for (const stale of retained.slice(keepNonActive)) {
+        await this.removeSessionFile(record.session_files[stale.session_id]);
+        delete record.session_files[stale.session_id];
+        this.clearFinishedRunsForContext(record.owner_id, record.context_id, stale.session_id);
+        changed = true;
+      }
+    }
+    return changed;
+  }
+
   private async openSessionManager(record: ContextRecord, sessionId: string): Promise<SessionManager> {
-    const sessionDir = join(this.sessionsRoot, sanitizeSegment(record.owner_id), sanitizeSegment(record.context_id));
+    const sessionDir = this.sessionDirFor(record);
     await mkdir(sessionDir, { recursive: true });
     const existingFile = record.session_files[sessionId];
     if (existingFile) {
@@ -329,7 +460,9 @@ export class BuiltinAgentSessionEngine {
     owner_id: string;
     profile: BuiltinAgentProfileId;
     context_id: string;
+    session_id?: string;
     reset?: boolean;
+    purge_previous?: boolean;
     skill_paths?: string[];
     cwd?: string;
   }): Promise<{ context_id: string; session_id: string; profile: BuiltinAgentProfileId }> {
@@ -337,15 +470,77 @@ export class BuiltinAgentSessionEngine {
     const existing = this.contexts.get(key);
     if (existing) {
       if (input.reset) {
+        if (input.purge_previous) {
+          for (const filePath of Object.values(existing.session_files)) {
+            await this.removeSessionFile(filePath);
+          }
+          existing.session_files = {};
+          this.clearFinishedRunsForContext(existing.owner_id, existing.context_id);
+          const nextSessionId = randomUUID();
+          existing.active_session_id = nextSessionId;
+          if (input.cwd) existing.cwd = input.cwd;
+          existing.skill_paths = input.skill_paths?.length ? [...input.skill_paths] : undefined;
+          existing.updated_at = new Date().toISOString();
+          await this.openSessionManager(existing, nextSessionId);
+          await this.persist();
+          return { context_id: existing.context_id, session_id: nextSessionId, profile: existing.profile };
+        }
+
+        const currentMeta = await this.inspectSessionMeta(existing, existing.active_session_id);
+        if (currentMeta && currentMeta.message_count === 0 && !currentMeta.is_running) {
+          if (input.cwd) existing.cwd = input.cwd;
+          existing.skill_paths = input.skill_paths?.length ? [...input.skill_paths] : undefined;
+          existing.updated_at = new Date().toISOString();
+          await this.openSessionManager(existing, existing.active_session_id);
+          await this.pruneIdleSessions(existing);
+          await this.persist();
+          return {
+            context_id: existing.context_id,
+            session_id: existing.active_session_id,
+            profile: existing.profile,
+          };
+        }
+
         const nextSessionId = randomUUID();
         existing.active_session_id = nextSessionId;
         if (input.cwd) existing.cwd = input.cwd;
         existing.skill_paths = input.skill_paths?.length ? [...input.skill_paths] : undefined;
         existing.updated_at = new Date().toISOString();
         await this.openSessionManager(existing, nextSessionId);
+        await this.pruneIdleSessions(existing);
         await this.persist();
         return { context_id: existing.context_id, session_id: nextSessionId, profile: existing.profile };
       }
+
+      if (input.session_id) {
+        if (!existing.session_files[input.session_id]) {
+          throw Object.assign(new Error(`Agent session not found: ${input.session_id}`), {
+            code: 'agent_session_not_found',
+          });
+        }
+        const prevSessionId = existing.active_session_id;
+        existing.active_session_id = input.session_id;
+        if (input.cwd && input.cwd !== existing.cwd) existing.cwd = input.cwd;
+        if (input.skill_paths !== undefined) {
+          existing.skill_paths = input.skill_paths.length ? [...input.skill_paths] : undefined;
+        }
+        if (prevSessionId && prevSessionId !== input.session_id) {
+          const prevMeta = await this.inspectSessionMeta(existing, prevSessionId);
+          if (!prevMeta || (prevMeta.message_count === 0 && !prevMeta.is_running)) {
+            await this.removeSessionFile(existing.session_files[prevSessionId]);
+            delete existing.session_files[prevSessionId];
+          }
+        }
+        existing.updated_at = new Date().toISOString();
+        await this.openSessionManager(existing, existing.active_session_id);
+        await this.persist();
+        return {
+          context_id: existing.context_id,
+          session_id: existing.active_session_id,
+          profile: existing.profile,
+        };
+      }
+
       let dirty = false;
       if (input.cwd && input.cwd !== existing.cwd) {
         existing.cwd = input.cwd;
@@ -381,6 +576,88 @@ export class BuiltinAgentSessionEngine {
     await this.openSessionManager(record, sessionId);
     await this.persist();
     return { context_id: record.context_id, session_id: sessionId, profile: record.profile };
+  }
+
+  async listSessions(input: {
+    owner_id: string;
+    context_id: string;
+    limit?: number;
+  }): Promise<{
+    context_id: string;
+    active_session_id: string;
+    sessions: BuiltinAgentSessionSummary[];
+  }> {
+    const record = this.contexts.get(this.contextKey(input.owner_id, input.context_id));
+    if (!record) {
+      return { context_id: input.context_id, active_session_id: '', sessions: [] };
+    }
+    const pruned = await this.pruneIdleSessions(record);
+    if (pruned) await this.persist();
+
+    const summaries: BuiltinAgentSessionSummary[] = [];
+    for (const sessionId of Object.keys(record.session_files)) {
+      const meta = await this.inspectSessionMeta(record, sessionId);
+      if (!meta) continue;
+      if (meta.message_count === 0 && !meta.is_running) continue;
+      summaries.push({
+        session_id: meta.session_id,
+        title: meta.title,
+        message_count: meta.message_count,
+        updated_at: meta.updated_at,
+        is_active: sessionId === record.active_session_id,
+        ...(meta.is_running ? { is_running: true } : {}),
+      });
+    }
+    summaries.sort((a, b) => Date.parse(b.updated_at) - Date.parse(a.updated_at));
+    const maxItems = typeof input.limit === 'number' && input.limit > 0 ? Math.min(input.limit, 50) : 20;
+    return {
+      context_id: record.context_id,
+      active_session_id: record.active_session_id,
+      sessions: summaries.slice(0, maxItems),
+    };
+  }
+
+  async deleteSession(input: {
+    owner_id: string;
+    context_id: string;
+    session_id: string;
+  }): Promise<{ deleted: boolean; active_session_id: string }> {
+    const record = this.contexts.get(this.contextKey(input.owner_id, input.context_id));
+    if (!record) return { deleted: false, active_session_id: '' };
+    if (this.hasRunningRunForSession(input.owner_id, input.session_id)) {
+      throw Object.assign(new Error('Cannot delete a session while a run is still active.'), {
+        code: 'session_busy',
+      });
+    }
+    const filePath = record.session_files[input.session_id];
+    if (!filePath && record.active_session_id !== input.session_id) {
+      return { deleted: false, active_session_id: record.active_session_id };
+    }
+    await this.removeSessionFile(filePath);
+    delete record.session_files[input.session_id];
+    this.clearFinishedRunsForContext(input.owner_id, input.context_id, input.session_id);
+
+    if (record.active_session_id === input.session_id) {
+      const candidates: Array<{ session_id: string; updated_at: string }> = [];
+      for (const sid of Object.keys(record.session_files)) {
+        const meta = await this.inspectSessionMeta(record, sid);
+        if (meta && (meta.message_count > 0 || meta.is_running)) {
+          candidates.push({ session_id: sid, updated_at: meta.updated_at });
+        }
+      }
+      candidates.sort((a, b) => Date.parse(b.updated_at) - Date.parse(a.updated_at));
+      if (candidates[0]) {
+        record.active_session_id = candidates[0].session_id;
+      } else {
+        const freshId = randomUUID();
+        record.active_session_id = freshId;
+        await this.openSessionManager(record, freshId);
+      }
+    }
+
+    record.updated_at = new Date().toISOString();
+    await this.persist();
+    return { deleted: true, active_session_id: record.active_session_id };
   }
 
   async getSession(input: {
@@ -457,7 +734,13 @@ export class BuiltinAgentSessionEngine {
 
   async deleteContext(input: { owner_id: string; context_id: string }): Promise<{ deleted: boolean }> {
     const key = this.contextKey(input.owner_id, input.context_id);
+    const existing = this.contexts.get(key);
     const existed = this.contexts.delete(key);
+    this.clearFinishedRunsForContext(input.owner_id, input.context_id);
+    const sessionDir = existing
+      ? this.sessionDirFor(existing)
+      : join(this.sessionsRoot, sanitizeSegment(input.owner_id), sanitizeSegment(input.context_id));
+    await rm(sessionDir, { recursive: true, force: true }).catch(() => undefined);
     if (existed) await this.persist();
     return { deleted: existed };
   }

@@ -4483,7 +4483,20 @@ export class SeedRuntime {
   }
 
   async workbenchCall<T = unknown>(operation: WorkbenchRuntimeOperation): Promise<T> {
-    return await this.workbenchRuntime.call<T>(operation);
+    const result = await this.workbenchRuntime.call<T>(operation);
+    if (operation.type === 'app.delete' && operation.appId?.trim()) {
+      const profiles: Array<import('../shared/agent-runtime').WorkbenchAssistantProfile> = [
+        'workbench-build',
+        'workbench-copilot',
+      ];
+      for (const profile of profiles) {
+        const contextId = this.workbenchAssistantContextId(operation.appId, profile);
+        await this.agentRuntime
+          .call({ type: 'contexts.delete', owner_id: 'builtin.workbench', context_id: contextId })
+          .catch(() => undefined);
+      }
+    }
+    return result;
   }
 
   async workbenchPickSeedAppFile(): Promise<string | null> {
@@ -4545,6 +4558,7 @@ export class SeedRuntime {
   async workbenchBuildSession(input: {
     appId?: string;
     profile?: import('../shared/agent-runtime').WorkbenchAssistantProfile;
+    sessionId?: string;
     reset?: boolean;
   }) {
     const profile = input.profile ?? 'workbench-build';
@@ -4555,7 +4569,8 @@ export class SeedRuntime {
       profile,
       context_id: contextId,
       cwd: this.workbenchRuntime.rootDir(),
-      ...(input.reset ? { reset: true } : {}),
+      ...(input.sessionId ? { session_id: input.sessionId } : {}),
+      ...(input.reset ? { reset: true, ...(profile === 'workbench-build' ? { purge_previous: true } : {}) } : {}),
     })) as { context_id: string; session_id: string };
     return (await this.agentRuntime.call({
       type: 'sessions.get',
@@ -4567,6 +4582,43 @@ export class SeedRuntime {
       session_id: string;
       messages: import('../shared/agent-runtime').BuiltinAgentSessionMessage[];
       run?: import('../shared/agent-runtime').BuiltinAgentRunState;
+    };
+  }
+
+  async workbenchListSessions(input: {
+    appId?: string;
+    profile?: import('../shared/agent-runtime').WorkbenchAssistantProfile;
+    limit?: number;
+  }) {
+    const profile = input.profile ?? 'workbench-copilot';
+    const contextId = this.workbenchAssistantContextId(input.appId, profile);
+    return (await this.agentRuntime.call({
+      type: 'sessions.list',
+      owner_id: 'builtin.workbench',
+      context_id: contextId,
+      ...(input.limit !== undefined ? { limit: input.limit } : {}),
+    })) as {
+      context_id: string;
+      active_session_id: string;
+      sessions: import('../shared/agent-runtime').BuiltinAgentSessionSummary[];
+    };
+  }
+
+  async workbenchDeleteSession(input: {
+    appId?: string;
+    profile?: import('../shared/agent-runtime').WorkbenchAssistantProfile;
+    sessionId: string;
+  }) {
+    const profile = input.profile ?? 'workbench-copilot';
+    const contextId = this.workbenchAssistantContextId(input.appId, profile);
+    return (await this.agentRuntime.call({
+      type: 'sessions.delete',
+      owner_id: 'builtin.workbench',
+      context_id: contextId,
+      session_id: input.sessionId,
+    })) as {
+      deleted: boolean;
+      active_session_id: string;
     };
   }
 

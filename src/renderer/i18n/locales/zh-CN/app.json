@@ -752,6 +752,15 @@
     },
     "deleteApp": "删除应用",
     "deleteConfirm": "确定删除微应用「{{name}}」？本地源码与 SQLite 数据将被移除。",
+    "copilot": {
+      "history": "最近对话",
+      "historyEmpty": "暂无历史对话",
+      "historyLoading": "正在读取历史对话…",
+      "untitledSession": "未命名对话",
+      "messageCount": "{{count}} 条消息",
+      "deleteSession": "删除此对话",
+      "currentSession": "当前"
+    },
     "canvas": {
       "selectElement": "点选或框选画布区域",
       "selectModeBanner": "单击选中元素，或按住拖拽框选画布区域 · Esc 退出",

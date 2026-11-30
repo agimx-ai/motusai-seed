@@ -540,12 +540,30 @@ export type SeedApi = {
   workbenchBuildSession(input?: {
     appId?: string;
     profile?: import('./agent-runtime').WorkbenchAssistantProfile;
+    sessionId?: string;
     reset?: boolean;
   }): Promise<{
     context_id: string;
     session_id: string;
     messages: import('./agent-runtime').BuiltinAgentSessionMessage[];
     run?: import('./agent-runtime').BuiltinAgentRunState;
+  }>;
+  workbenchListSessions(input?: {
+    appId?: string;
+    profile?: import('./agent-runtime').WorkbenchAssistantProfile;
+    limit?: number;
+  }): Promise<{
+    context_id: string;
+    active_session_id: string;
+    sessions: import('./agent-runtime').BuiltinAgentSessionSummary[];
+  }>;
+  workbenchDeleteSession(input: {
+    appId?: string;
+    profile?: import('./agent-runtime').WorkbenchAssistantProfile;
+    sessionId: string;
+  }): Promise<{
+    deleted: boolean;
+    active_session_id: string;
   }>;
   workbenchStageAttachment(input: WorkbenchStageAttachmentInput): Promise<WorkbenchStagedAttachment>;
   workbenchListDatasets(options?: { refresh?: boolean }): Promise<WorkbenchDatasetCatalogResult>;
@@ -678,6 +696,8 @@ export const ipcChannels = {
   workbenchStageAttachment: 'seed:workbench:stage-attachment',
   workbenchListDatasets: 'seed:workbench:list-datasets',
   workbenchBuildSession: 'seed:workbench:build-session',
+  workbenchListSessions: 'seed:workbench:list-sessions',
+  workbenchDeleteSession: 'seed:workbench:delete-session',
   workbenchBuildSubmit: 'seed:workbench:build-submit',
   workbenchBuildPoll: 'seed:workbench:build-poll',
   workbenchBuildCancel: 'seed:workbench:build-cancel',

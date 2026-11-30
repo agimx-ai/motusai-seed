@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { access, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { SessionManager } from '@earendil-works/pi-coding-agent';
@@ -228,6 +228,201 @@ describe('builtin agent session-engine multimodal behavior', () => {
       engine.cancelRun('builtin.workbench', 'run-ask-1');
       await expect(secondPromise).rejects.toThrow('Agent run cancelled.');
       expect(engine.getRun('builtin.workbench', 'run-ask-1').pending_question).toBeUndefined();
+
+      await engine.shutdown();
+    } finally {
+      await rm(dataPath, { recursive: true, force: true });
+    }
+  });
+
+  it('purges old .jsonl files on build reset while retaining, switching, pruning, and deleting copilot sessions', async () => {
+    const dataPath = await mkdtemp(join(tmpdir(), 'seed-session-lifecycle-'));
+    try {
+      const config = normalizeBrainConfig(
+        {
+          default_profile_id: 'oai-test',
+          profiles: [{ id: 'oai-test', provider: 'openai', model: 'gpt-4o', api_key: 'sk-test' }],
+        },
+        [],
+      );
+      const memory = new BuiltinMemoryStore(join(dataPath, 'memory', 'state.json'));
+      await memory.initialize('manual');
+      const skills = new BuiltinSkillRegistry(dataPath);
+      await skills.initialize();
+      const modelRuntime = await createBuiltinModelRuntime({ config, dataPath, cloudModels: [] });
+
+      const engine = new BuiltinAgentSessionEngine(
+        dataPath,
+        () => config,
+        async () => modelRuntime,
+        memory,
+        skills,
+        vi.fn(),
+      );
+      await engine.initialize();
+
+      const getContextRecord = async (contextId: string) => {
+        const raw = await readFile(join(dataPath, 'builtin-sessions-state.json'), 'utf8');
+        const state = JSON.parse(raw) as {
+          contexts: Array<{ context_id: string; active_session_id: string; session_files: Record<string, string> }>;
+        };
+        return state.contexts.find((c) => c.context_id === contextId)!;
+      };
+
+      const fileExists = async (filePath: string) => {
+        try {
+          await access(filePath);
+          return true;
+        } catch {
+          return false;
+        }
+      };
+
+      // 1. Build mode reset with purge_previous removes old .jsonl physically
+      const buildS1 = await engine.openSession({
+        owner_id: 'builtin.workbench',
+        profile: 'workbench-build',
+        context_id: 'workbench-build:app-1',
+      });
+      await engine.appendEvent({
+        owner_id: 'builtin.workbench',
+        context_id: 'workbench-build:app-1',
+        session_id: buildS1.session_id,
+        role: 'user',
+        text: '构建第一个版本',
+      });
+      const buildFile1 = (await getContextRecord('workbench-build:app-1')).session_files[buildS1.session_id]!;
+      expect(await fileExists(buildFile1)).toBe(true);
+
+      const buildS2 = await engine.openSession({
+        owner_id: 'builtin.workbench',
+        profile: 'workbench-build',
+        context_id: 'workbench-build:app-1',
+        reset: true,
+        purge_previous: true,
+      });
+      expect(buildS2.session_id).not.toBe(buildS1.session_id);
+      expect(await fileExists(buildFile1)).toBe(false);
+      const buildRecordAfter = await getContextRecord('workbench-build:app-1');
+      expect(Object.keys(buildRecordAfter.session_files)).toEqual([buildS2.session_id]);
+
+      // 2. Copilot mode keeps non-empty history across resets and reuses empty sessions without bloating
+      const copilotS1 = await engine.openSession({
+        owner_id: 'builtin.workbench',
+        profile: 'workbench-copilot',
+        context_id: 'workbench-copilot:app-1',
+      });
+      const copilotS1EmptyReset = await engine.openSession({
+        owner_id: 'builtin.workbench',
+        profile: 'workbench-copilot',
+        context_id: 'workbench-copilot:app-1',
+        reset: true,
+      });
+      expect(copilotS1EmptyReset.session_id).toBe(copilotS1.session_id);
+
+      await engine.appendEvent({
+        owner_id: 'builtin.workbench',
+        context_id: 'workbench-copilot:app-1',
+        session_id: copilotS1.session_id,
+        role: 'user',
+        text: '帮我分析本周订单波动',
+      });
+      await engine.appendEvent({
+        owner_id: 'builtin.workbench',
+        context_id: 'workbench-copilot:app-1',
+        session_id: copilotS1.session_id,
+        role: 'assistant',
+        text: '本周订单环比上涨 12%。',
+      });
+
+      const copilotS2 = await engine.openSession({
+        owner_id: 'builtin.workbench',
+        profile: 'workbench-copilot',
+        context_id: 'workbench-copilot:app-1',
+        reset: true,
+      });
+      expect(copilotS2.session_id).not.toBe(copilotS1.session_id);
+      await engine.appendEvent({
+        owner_id: 'builtin.workbench',
+        context_id: 'workbench-copilot:app-1',
+        session_id: copilotS2.session_id,
+        role: 'user',
+        text: '总结昨天异常记录',
+      });
+
+      // Reset to empty S3, then listSessions omits empty S3 and keeps S1 + S2
+      const copilotS3Empty = await engine.openSession({
+        owner_id: 'builtin.workbench',
+        profile: 'workbench-copilot',
+        context_id: 'workbench-copilot:app-1',
+        reset: true,
+      });
+      expect(copilotS3Empty.session_id).not.toBe(copilotS2.session_id);
+
+      const listRes = await engine.listSessions({
+        owner_id: 'builtin.workbench',
+        context_id: 'workbench-copilot:app-1',
+      });
+      expect(listRes.sessions.map((s) => s.title)).toEqual(['总结昨天异常记录', '帮我分析本周订单波动']);
+      expect(listRes.sessions.map((s) => s.message_count)).toEqual([1, 2]);
+
+      // Switching back to S1 drops the empty S3 slot
+      const switched = await engine.openSession({
+        owner_id: 'builtin.workbench',
+        profile: 'workbench-copilot',
+        context_id: 'workbench-copilot:app-1',
+        session_id: copilotS1.session_id,
+      });
+      expect(switched.session_id).toBe(copilotS1.session_id);
+      const copilotRecordSwitched = await getContextRecord('workbench-copilot:app-1');
+      expect(copilotRecordSwitched.session_files[copilotS3Empty.session_id]).toBeUndefined();
+
+      // Deleting active S1 removes its .jsonl physically and falls back to S2
+      const s1File = copilotRecordSwitched.session_files[copilotS1.session_id]!;
+      expect(await fileExists(s1File)).toBe(true);
+      const delRes = await engine.deleteSession({
+        owner_id: 'builtin.workbench',
+        context_id: 'workbench-copilot:app-1',
+        session_id: copilotS1.session_id,
+      });
+      expect(delRes).toEqual({ deleted: true, active_session_id: copilotS2.session_id });
+      expect(await fileExists(s1File)).toBe(false);
+
+      // Creating >20 non-empty sessions prunes the oldest .jsonl files
+      let latestId = copilotS2.session_id;
+      for (let i = 0; i < 21; i += 1) {
+        const next = await engine.openSession({
+          owner_id: 'builtin.workbench',
+          profile: 'workbench-copilot',
+          context_id: 'workbench-copilot:app-1',
+          reset: true,
+        });
+        await engine.appendEvent({
+          owner_id: 'builtin.workbench',
+          context_id: 'workbench-copilot:app-1',
+          session_id: next.session_id,
+          role: 'user',
+          text: `历史分析批次 ${i}`,
+        });
+        latestId = next.session_id;
+      }
+      const afterPruneList = await engine.listSessions({
+        owner_id: 'builtin.workbench',
+        context_id: 'workbench-copilot:app-1',
+        limit: 50,
+      });
+      expect(afterPruneList.sessions).toHaveLength(20);
+      expect(afterPruneList.active_session_id).toBe(latestId);
+
+      // deleteContext removes the whole directory from disk
+      const copilotRecordFinal = await getContextRecord('workbench-copilot:app-1');
+      const remainingSampleFile = copilotRecordFinal.session_files[latestId]!;
+      expect(await fileExists(remainingSampleFile)).toBe(true);
+      await engine.deleteContext({
+        owner_id: 'builtin.workbench',
+        context_id: 'workbench-copilot:app-1',
+      });
+      expect(await fileExists(remainingSampleFile)).toBe(false);
 
       await engine.shutdown();
     } finally {
