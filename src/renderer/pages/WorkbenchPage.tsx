@@ -111,6 +111,9 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
   const [historyAppId, setHistoryAppId] = useState<string>('');
   const historyOpenRef = useRef(historyOpen);
   historyOpenRef.current = historyOpen;
+  const historyAppIdRef = useRef(historyAppId);
+  historyAppIdRef.current = historyAppId;
+  const historyRequestSeqRef = useRef(0);
   const [cloudOpen, setCloudOpen] = useState(false);
   const [cloudAnchor, setCloudAnchor] = useState<WorkbenchPopoverAnchor | null>(null);
   const [syncStatus, setSyncStatus] = useState<{
@@ -405,34 +408,58 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
     }
   }, []);
 
-  const loadHistoryCommits = useCallback(async (targetAppId: string) => {
-    if (!targetAppId) return;
-    setLoadingHistory(true);
-    try {
-      const result = await window.motusSeed.workbenchCall<WorkbenchGitCommit[] | { commits: WorkbenchGitCommit[] }>({
-        type: 'git.log',
-        appId: targetAppId,
-        limit: 30,
-      });
-      setCommits(Array.isArray(result) ? result : (result?.commits ?? []));
-    } catch (error) {
-      toast.error(userFacingErrorMessage(error));
-    } finally {
-      setLoadingHistory(false);
-    }
-  }, []);
+  const loadHistoryCommits = useCallback(
+    async (targetAppId: string, options?: { clearPrevious?: boolean }) => {
+      if (!targetAppId) return;
+      const requestSeq = ++historyRequestSeqRef.current;
+      if (options?.clearPrevious) {
+        setCommits([]);
+        setRestoreDataMap({});
+      }
+      setLoadingHistory(true);
+      try {
+        const result = await window.motusSeed.workbenchCall<WorkbenchGitCommit[] | { commits: WorkbenchGitCommit[] }>({
+          type: 'git.log',
+          appId: targetAppId,
+          limit: 30,
+        });
+        if (historyRequestSeqRef.current !== requestSeq) return;
+        setCommits(Array.isArray(result) ? result : (result?.commits ?? []));
+      } catch (error) {
+        if (historyRequestSeqRef.current !== requestSeq) return;
+        toast.error(userFacingErrorMessage(error));
+      } finally {
+        if (historyRequestSeqRef.current === requestSeq) {
+          setLoadingHistory(false);
+        }
+      }
+    },
+    [],
+  );
 
   const openHistoryPopover = useCallback(
     async (targetAppId = activeAppId, anchor?: WorkbenchPopoverAnchor | null) => {
       if (!targetAppId) return;
+      const switchedApp = historyAppIdRef.current !== targetAppId;
       setCloudOpen(false);
+      historyAppIdRef.current = targetAppId;
       setHistoryAppId(targetAppId);
       setHistoryAnchor(anchor ?? null);
       setHistoryOpen(true);
-      await loadHistoryCommits(targetAppId);
+      await loadHistoryCommits(targetAppId, { clearPrevious: switchedApp });
     },
     [activeAppId, loadHistoryCommits],
   );
+
+  useEffect(() => {
+    historyRequestSeqRef.current += 1;
+    historyAppIdRef.current = '';
+    setHistoryOpen(false);
+    setCommits([]);
+    setRestoreDataMap({});
+    setHistoryAppId('');
+    setLoadingHistory(false);
+  }, [activeAppId]);
 
   const handleTogglePinApp = useCallback(async () => {
     if (!activeApp) return;
