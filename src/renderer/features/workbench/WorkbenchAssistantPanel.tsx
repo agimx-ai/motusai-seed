@@ -10,7 +10,6 @@ import {
   FileSpreadsheet,
   FileText,
   History,
-  Image as ImageIcon,
   Loader2,
   MessageSquareText,
   Mic,
@@ -40,11 +39,6 @@ import {
 import { useTranslation } from 'react-i18next';
 import { toast } from '@motus-ai/seed-sdk';
 import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
   Tooltip,
   useReducedMotion,
 } from '@motus-ai/seed-sdk/react';
@@ -62,6 +56,7 @@ import type {
   WorkbenchDatasetCatalogResult,
 } from '../../../shared/contracts';
 import { DEFAULT_POPOVER_RADIUS, getLiquidGlassFloatingStyle } from '../../components/LiquidGlass';
+import { ModelPicker } from '../../components/ModelPicker';
 import { PromptComposer } from '../../components/PromptComposer';
 import {
   DEFAULT_AGENT_MODEL_PICKER_ID,
@@ -1154,41 +1149,22 @@ export function WorkbenchAssistantPanel({
   const headerModelAndReset = (
     <>
       {models.length > 0 && (
-        <Select
-          value={selectedModel || '__default__'}
-          onValueChange={handleSelectModel}
+        <ModelPicker
+          models={builderPickerModels}
+          value={selectedModel || DEFAULT_AGENT_MODEL_PICKER_ID}
+          onChange={handleSelectModel}
           disabled={busy}
-        >
-          <SelectTrigger
-            size="sm"
-            aria-label={t('workbench.builder.defaultModel')}
-            className="h-7 w-auto max-w-[160px] rounded-full border-transparent bg-transparent px-2 text-[11px] text-muted-foreground shadow-none hover:bg-muted/70 hover:text-foreground"
-          >
-            <SelectValue placeholder={t('workbench.builder.defaultModel')}>
-              {selectedModel ? activeModel?.name || activeModel?.id : t('workbench.builder.defaultModel')}
-            </SelectValue>
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="__default__">{t('workbench.builder.defaultModel')}</SelectItem>
-            {models.map((m) => (
-              <SelectItem key={m.id} value={m.id}>
-                <span className="flex w-full items-center justify-between gap-2">
-                  <span className="truncate">{m.name || m.id}</span>
-                  {modelSupportsImageInput(m) ? (
-                    <span className="inline-flex shrink-0 items-center gap-0.5 rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
-                      <ImageIcon size={10} />
-                      {t('workbench.hero.visionModelTag')}
-                    </span>
-                  ) : (
-                    <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
-                      {t('workbench.hero.textOnlyModelTag')}
-                    </span>
-                  )}
-                </span>
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
+          searchable={models.length >= 6}
+          size="sm"
+          surfaceVariant={isDockedCopilot ? 'solid' : 'glass'}
+          appearance={resolvedTheme === 'dark' ? 'dark' : 'light'}
+          ariaLabelPrefix={t('workbench.builder.defaultModel')}
+          triggerClassName={
+            isDockedCopilot
+              ? 'h-7 max-w-[144px] gap-1.5 px-2 text-[12px] text-muted-foreground hover:bg-muted/80 hover:text-foreground'
+              : 'h-7 max-w-[144px] gap-1.5 px-2 text-[12px] text-muted-foreground hover:bg-black/[0.05] hover:text-foreground dark:hover:bg-white/[0.08]'
+          }
+        />
       )}
       {isCopilot && (
         <div ref={historyPopoverRef} className="relative">
@@ -1212,7 +1188,16 @@ export function WorkbenchAssistantPanel({
             <div
               role="dialog"
               aria-label={t('workbench.copilot.history')}
-              className="absolute top-[calc(100%+6px)] right-0 z-40 w-[272px] max-w-[calc(100vw-3rem)] overflow-hidden rounded-xl border border-border/90 bg-popover/98 p-1 shadow-[var(--overlay-shadow)] backdrop-blur-xl"
+              style={
+                isDockedCopilot
+                  ? undefined
+                  : getLiquidGlassFloatingStyle(resolvedTheme === 'dark' ? 'dark' : 'light', 'panel')
+              }
+              className={
+                isDockedCopilot
+                  ? 'absolute top-[calc(100%+6px)] right-0 z-40 w-[272px] max-w-[calc(100vw-3rem)] overflow-hidden rounded-xl border border-border/90 bg-popover/98 p-1 shadow-[var(--overlay-shadow)] backdrop-blur-xl'
+                  : 'absolute top-[calc(100%+6px)] right-0 z-40 w-[272px] max-w-[calc(100vw-3rem)] overflow-hidden rounded-[18px] p-1'
+              }
             >
               <div className="px-2.5 py-1.5 text-[11px] font-medium text-muted-foreground">
                 {t('workbench.copilot.history')}

@@ -477,6 +477,10 @@
     padding-left 240ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
+.seed-app-header--mac {
+  -webkit-app-region: drag;
+}
+
 .seed-inset-canvas:has(> main > [data-plugin-view-surface] .seed-plugin-body > [data-plugin-view-layout='edge-to-edge']),
 .seed-inset-canvas:has(> main > [data-workbench-layout='edge-to-edge']) {
   --seed-view-inset-block-end: 0px;

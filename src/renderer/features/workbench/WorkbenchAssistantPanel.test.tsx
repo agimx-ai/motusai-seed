@@ -264,7 +264,7 @@ describe('WorkbenchAssistantPanel dual-mode layout', () => {
     expect(onSubmitWithSelections).toHaveBeenCalledWith(selections);
   });
 
-  it('uses global ModelPicker in build composer while preserving copilot header Select', async () => {
+  it('uses global ModelPicker in both build composer and copilot header with glass surface for floating copilot', async () => {
     Object.defineProperty(window, 'motusSeed', {
       configurable: true,
       value: {
@@ -317,9 +317,13 @@ describe('WorkbenchAssistantPanel dual-mode layout', () => {
     cleanup();
     const copilotRender = renderPanel({ profile: 'workbench-copilot', open: true });
     await waitFor(() => {
-      expect(screen.getByRole('combobox', { name: '默认模型' })).toBeTruthy();
+      expect(copilotRender.container.querySelector('[data-slot="model-picker"]')).toBeTruthy();
     });
-    expect(copilotRender.container.querySelector('[data-slot="model-picker"]')).toBeNull();
+    const copilotTrigger = screen.getByRole('button', { name: '默认模型: 默认模型' });
+    fireEvent.click(copilotTrigger);
+    expect(document.body.querySelector('[data-surface="glass"]')).toBeTruthy();
+    fireEvent.click(screen.getByRole('option', { name: /DeepSeek Chat/ }));
+    expect(screen.getByRole('button', { name: '默认模型: DeepSeek Chat' })).toBeTruthy();
   });
 
   it('renders interactive WorkbenchQuestionCard in both edit and copilot modes when a run awaits user input', async () => {

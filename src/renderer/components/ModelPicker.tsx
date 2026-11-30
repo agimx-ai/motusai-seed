@@ -11,6 +11,7 @@ import {
 import React, { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { cn } from '@motus-ai/seed-sdk/react';
+import { getLiquidGlassFloatingStyle } from './LiquidGlass';
 
 export type PickerModel = {
   id: string;
@@ -115,6 +116,8 @@ export type ModelPickerProps = Omit<React.ComponentProps<'div'>, 'onChange' | 'd
   searchable?: boolean;
   disabled?: boolean;
   size?: 'sm' | 'md';
+  surfaceVariant?: 'solid' | 'glass';
+  appearance?: 'light' | 'dark';
   triggerClassName?: string;
   searchPlaceholder?: string;
   emptyText?: string;
@@ -135,6 +138,8 @@ export function ModelPicker({
   searchable = true,
   disabled = false,
   size = 'md',
+  surfaceVariant = 'solid',
+  appearance = 'light',
   triggerClassName,
   searchPlaceholder = '搜索模型…',
   emptyText = '未找到匹配的模型',
@@ -172,6 +177,7 @@ export function ModelPicker({
   const runningRef = useRef<AnimationPlaybackControls[]>([]);
 
   const open = phase === 'open';
+  const panelRadius = surfaceVariant === 'glass' ? 18 : PANEL_RADIUS;
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     return q ? models.filter((model) => `${model.name} ${model.provider ?? ''}`.toLowerCase().includes(q)) : models;
@@ -259,7 +265,7 @@ export function ModelPicker({
     const startWidth = frameRect.width > 0 ? frameRect.width : PANEL_WIDTH;
     const startHeight = frameRect.height > 0 ? frameRect.height : heightRef.current || height;
     const rawSurfaceRadius = Number.parseFloat(surfaceStyle.borderRadius);
-    const startRadius = Number.isFinite(rawSurfaceRadius) ? rawSurfaceRadius : PANEL_RADIUS;
+    const startRadius = Number.isFinite(rawSurfaceRadius) ? rawSurfaceRadius : panelRadius;
     const rawSurfaceOpacity = Number.parseFloat(surfaceStyle.opacity);
     const startSurfaceOpacity = Number.isFinite(rawSurfaceOpacity) && rawSurfaceOpacity > 0 ? rawSurfaceOpacity : 1;
     const startContentOffsetX = frameRect.width > 0 ? contentRect.left - frameRect.left : 0;
@@ -302,7 +308,7 @@ export function ModelPicker({
           top: `${place.y}px`,
           width: `${PANEL_WIDTH}px`,
           height: `${height}px`,
-          borderRadius: `${PANEL_RADIUS}px`,
+          borderRadius: `${panelRadius}px`,
           opacity: '1',
         });
         Object.assign(clipFrame.style, {
@@ -310,7 +316,7 @@ export function ModelPicker({
           top: `${place.y}px`,
           width: `${PANEL_WIDTH}px`,
           height: `${height}px`,
-          borderRadius: `${PANEL_RADIUS}px`,
+          borderRadius: `${panelRadius}px`,
         });
         content.style.transform = 'translateX(0px) translateY(0px)';
         content.style.opacity = '1';
@@ -340,7 +346,7 @@ export function ModelPicker({
         top: [triggerRect.top, place.y],
         width: [pillWidth, PANEL_WIDTH],
         height: [pillHeight, height],
-        borderRadius: [pillHeight / 2, PANEL_RADIUS],
+        borderRadius: [pillHeight / 2, panelRadius],
       };
 
       const openControls = [
@@ -358,7 +364,7 @@ export function ModelPicker({
             top: `${place.y}px`,
             width: `${PANEL_WIDTH}px`,
             height: `${restedHeight}px`,
-            borderRadius: `${PANEL_RADIUS}px`,
+            borderRadius: `${panelRadius}px`,
           };
           Object.assign(surface.style, { ...restedBox, opacity: '1' });
           Object.assign(clipFrame.style, restedBox);
@@ -415,7 +421,7 @@ export function ModelPicker({
         setPhase('closed');
       }
     });
-  }, [phase, foldTo, reduced, searchable]);
+  }, [phase, foldTo, panelRadius, reduced, searchable]);
 
   useEffect(() => () => runningRef.current.forEach((control) => control.stop()), []);
 
@@ -567,7 +573,15 @@ export function ModelPicker({
             <div
               ref={surfaceRef}
               aria-hidden="true"
-              className="pointer-events-none fixed top-0 left-0 z-[70] border border-black/[0.08] bg-white opacity-0 shadow-[0_12px_40px_-12px_rgba(0,0,0,0.25)] dark:border-white/[0.08] dark:bg-[#1c1c1c] dark:shadow-[0_12px_40px_-12px_rgba(0,0,0,0.7)]"
+              data-surface={surfaceVariant}
+              style={
+                surfaceVariant === 'glass' ? getLiquidGlassFloatingStyle(appearance, 'panel') : undefined
+              }
+              className={
+                surfaceVariant === 'glass'
+                  ? 'pointer-events-none fixed top-0 left-0 z-[70] opacity-0'
+                  : 'pointer-events-none fixed top-0 left-0 z-[70] border border-black/[0.08] bg-white opacity-0 shadow-[0_12px_40px_-12px_rgba(0,0,0,0.25)] dark:border-white/[0.08] dark:bg-[#1c1c1c] dark:shadow-[0_12px_40px_-12px_rgba(0,0,0,0.7)]'
+              }
             />
             <div
               ref={clipFrameRef}

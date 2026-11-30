@@ -86,4 +86,21 @@ describe('ModelPicker global component', () => {
     fireEvent.click(trigger);
     expect(screen.queryByRole('listbox')).toBeNull();
   });
+
+  it('applies Liquid Glass backdrop surface styling when surfaceVariant is glass', () => {
+    render(
+      <ModelPicker
+        models={SAMPLE_MODELS}
+        value="__default__"
+        surfaceVariant="glass"
+        appearance="light"
+        searchable={false}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: /模型: 默认模型/ }));
+    const surface = document.body.querySelector('[data-surface="glass"]') as HTMLDivElement | null;
+    expect(surface).toBeTruthy();
+    expect(String(surface?.style.backdropFilter)).toContain('blur(24px)');
+    expect(screen.queryByPlaceholderText('搜索模型…')).toBeNull();
+  });
 });
