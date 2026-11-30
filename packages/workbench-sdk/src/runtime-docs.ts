@@ -1,36 +1,56 @@
 import type { DataCatalog } from './contracts.js';
 
 export const WORKBENCH_GITIGNORE = `# Managed by MotusAI Seed Workbench. Do not track local databases or build outputs.
+*.sqlite
+*.sqlite-*
 **/*.sqlite
 **/*.sqlite-*
-**/dist/**
-**/.staging/**
-.staging/
-.data-backups/
+dist/
 node_modules/
 `;
 
 export const WORKBENCH_AGENTS_MD = `# MotusAI Seed 个人工作台微应用开发规范
 
-## 目录约定
-- \`_runtime/\`：平台托管契约（**严格只读**），包含 SDK 类型、UI 组件清单、已授权 Seed 插件能力与本厂业务 Data Catalog。
-- \`apps/<appId>/\`：单个微应用目录，包含 \`meta.json\`、\`schema.ts\`、\`App.tsx\`，以及推荐按模块拆分的 \`components/*.tsx\` 子组件（例如 \`components/MetricsSection.tsx\`、\`components/ProgressSection.tsx\`、\`components/TaskTableSection.tsx\`；仅在 \`cache_policy != no_store\` 时允许 \`sync.ts\`）。
+## 目录结构
 
-## 强制铁律
-1. **永远从脚手架起步**：新建微应用必须先调用 \`workbench_create_app\`，再写入 \`.staging/<appId>/\` 做增量修改。
-2. **分阶段模块化渐进构建（强制）**：每次调用 \`workbench_write_staging\` 都会自动触发实时沙箱预览 HMR（不污染 Git）。从空白骨架新建应用时，如果上下文已包含空白骨架信息可直接跳过多余的 \`workbench_inspect\`，**禁止**把整页一次性塞进单个大 \`App.tsx\`，必须分 2～3 次调用 \`workbench_write_staging\`：
-   - **第 1 阶段（快速出首屏）**：写入 \`meta.json\`、\`schema.ts\`、轻量 \`App.tsx\`（\`WorkbenchPage\` + 按需放置紧凑 \`PageHeader\`——宿主顶栏已展示工作台名称，仅在需要页面级主操作、状态标签或简短操作说明时使用 + 引入 \`components/*.tsx\`）、第 1 个真实业务模块（如 \`components/MetricsSection.tsx\`，桌面端优先紧凑单行 \`grid-cols-2 lg:grid-cols-4\`，用 \`<section data-section="metrics" data-section-title="核心指标">\` 包裹），以及其余 \`components/*.tsx\` 的简洁占位（每个同样带 \`data-section\` 与 \`data-section-title\` 中文标题），让真实界面在几秒内立刻渲染出来；
-   - **第 2～3 阶段（逐块热更新）**：分次用真实交互组件替换剩余 \`components/*.tsx\`（保留相同的 \`data-section\` 与 \`data-section-title\`，每次 1～2 个模块），让画布自动聚焦并逐块原地丝滑生长；
-   - **修改已有应用**：仅修改受影响的 \`components/*.tsx\` 或文件，不重写无关模块。
-3. **仅使用白名单依赖**：只能 \`import\` \`react\`、\`react-dom\`、\`lucide-react\`、\`zod\`、\`@workbench/sdk\`、\`@workbench/ui\`；严禁引用 \`node:*\`、本地文件系统或未声明的第三方包。
-4. **外部数据源永久只读 + 协作数据分流**：厂内业务数据集（\`useDatasetQuery\`）**永久只读**，严禁假设可以修改或删除外部业务表。个人私有状态存入本地 SQLite（\`schema.ts\` + \`useTableQuery\`/\`useTableMutation\`）；需要团队实时共享/多人协同编辑的备注、进度或标注记录，使用 \`useCloudCollection(collection)\` 写入 Edge 独立协作数据空间。
-5. **严格遵守 \`cache_policy\`**：凡在 \`_runtime/data-catalog.md\` 标记为 \`no_store\` 的数据集，只能通过 \`useDatasetQuery\` 实时内存查询展示，**严禁**写入 \`data.sqlite\` 或在 \`sync.ts\` 中引用。
-6. **旗舰级视觉规格与 Studio Admin 规范**：
-   - **满宽呼吸感布局**：顶层始终使用 \`<WorkbenchPage>\` 占满画布宽度（严禁自己再套 \`max-w-3xl\` / \`max-w-4xl\` 窄居中容器）；沙箱默认桌面宽度约 \`740–960px\`，4 列指标必须使用 \`<StatGrid columns={4}>\` 或 \`grid-cols-2 sm:grid-cols-4\`（用 \`sm:\` 而非 \`md:\` / \`lg:\`），确保桌面端始终一行 4 列紧凑平铺，不折成占满首屏的 2×2 大方块。
-   - **按场景与风格预设自适应**：严格遵循用户选定的视觉风格预设，禁止给每个工作台硬塞装饰性的深蓝紫渐变大横幅或口号文案；仅在用户选择了 \`流光玻璃 (Glass Aura)\` 或明确要求汇报/展示型总览看板时才使用聚焦摘要横幅。填报、台账、审批、库存明细等高频操作型工作台应直接从紧凑 4 列核心指标卡、筛选栏与业务数据主区起手，把首屏空间还给业务数据；纯汇报看板可在首屏下半区配合 \`BarChart\` / \`LineChart\` / \`PieChart\` 与交互切换控件。
-   - **强主题一致**：只使用 \`@workbench/ui\` 提供的 shadcn/ui 原语与 Studio Admin 复合组件，以及 OKLCH 语义令牌（\`bg-background\` / \`bg-card\` / \`bg-primary\` / \`text-primary-foreground\` / \`bg-secondary\` / \`bg-muted\` / \`text-foreground\` / \`text-muted-foreground\` / \`border-border\` / \`text-destructive\`），同时保证亮色与深色模式都具备高对比度和层次感。禁止手写裸 \`<table>\`、原生 \`<select>\`、裸 \`<input type="checkbox">\`、原生 \`<input type="date">\`/\`<input type="month">\` 或手搓 \`<div>\` 柱状图——优先使用 \`Checkbox\`、\`Combobox\`、\`DatePicker\`/\`MonthPicker\`、\`DropdownMenu\`、\`AlertDialog\`、\`Pagination\` 与 \`BarChart\`/\`LineChart\`/\`PieChart\`，并用 Tailwind 自由组合领域布局；状态标签统一使用 \`StatusBadge\` 或克制 \`Badge variant="outline"\`。全部交互控件遵循统一三档尺寸体系（\`default\` 为 \`h-9\` 36px / 13px，\`sm\` 为 \`h-8\` 32px / 12px，\`xs\` 为 \`h-7\` 28px / 12px），同一行或工具栏内的并排按钮、输入框、下拉选择器须保持相同 \`size\`，避免临时覆写不一致的 \`h-*\` 或 \`text-*\`。
-7. **为使用态业务助手暴露语义化动作与上下文**：凡是包含筛选、表单录入、批量填报、状态切换或保存草稿的微应用，请从 \`@workbench/sdk\` 引入 \`useWorkbenchAction\` 与 \`useWorkbenchContext\`，把当前关键筛选/汇总上下文和核心操作暴露给运行态助手，让人机共享同一套校验与页面刷新逻辑。
-8. **校验闭环**：每次修改后必须通过 \`workbench_verify\` 才能 \`workbench_publish\`；遇到编译、类型或合规错误先读精确报错行号自动修复。
+- \`_runtime/\`：平台托管契约（**严格只读**），包含 React / SDK / \`@workbench/ui\` 类型声明、UI 组件清单、已授权插件能力与企业数据集目录（\`data-catalog.md\`）。
+- \`workbench.json\`：工作台全局索引与云端绑定元数据（由平台管理）。
+- \`apps/<appId>/\`：独立微应用目录，每个应用自带独立版本库与本地存储：
+  - 源码文件：\`meta.json\`、\`schema.ts\`、\`App.tsx\`、模块化子组件 \`components/*.tsx\`，以及（仅当 \`cache_policy != no_store\` 时允许的）\`sync.ts\`。
+  - 独立仓库与数据：\`apps/<appId>/.git\`、\`.gitignore\`、\`data.sqlite\`（均由平台托管）。
+- \`.staging/<appId>/\`：预览暂存区，写入即触发实时 HMR 渲染，不污染应用 Git 历史。
+- \`.data-backups/<appId>/\`：表结构变更时自动生成的 SQLite 回滚快照，删除应用时随之一并清理。
+
+## 开发与发布流程
+
+1. **优先复用上下文已有 \`appId\`**：仅在需要新建空白应用时调用 \`workbench_create_app\`；若上下文已提供当前 \`appId\`，跳过冗余检查，直接向 \`.staging/<appId>/\` 增量写入。
+2. **分阶段渐进构建（2～3 步）**：禁止把整页逻辑堆进单个 \`App.tsx\`：
+   - **第 1 阶段（首屏骨架）**：写入 \`meta.json\`、\`schema.ts\`、轻量 \`App.tsx\`（\`WorkbenchPage\` + 按需紧凑 \`PageHeader\`）及第 1 个核心业务模块（如 \`components/OverviewSection.tsx\`），其余 \`components/*.tsx\` 先放语义化占位（各模块均带 \`data-section\` 与中文 \`data-section-title\`），确保首屏秒级渲染。
+   - **第 2～3 阶段（逐块替换）**：每次替换 1～2 个 \`components/*.tsx\` 为完整交互实现，保持 \`data-section\` 与 \`data-section-title\` 不变。
+   - **修改已有应用**：仅改动受影响的文件，不重写无关模块。
+3. **校验闭环**：每次定稿前必须通过 \`workbench_verify\` 再执行 \`workbench_publish\`；遇到类型或合规报错按精确行号修复。
+
+## 依赖与数据边界
+
+- **白名单导入**：仅允许导入 \`react\`、\`react-dom\`、\`lucide-react\`、\`zod\`、\`@workbench/sdk\`、\`@workbench/ui\`；严禁引用 \`node:*\`、本地文件系统或未声明的第三方包。
+- **企业数据源只读**：业务数据集（\`useDatasetQuery\`）**永久只读**，严禁假设可写回或删除外部表；多表关联按 \`data-catalog.md\` 中的关系字段查询，避免 \`1:N\` 明细行重复累加主表汇总。
+- **状态存储分流**：
+  - 个人私有状态：写入本地 SQLite（\`schema.ts\` + \`useTableQuery\` / \`useTableMutation\` / \`useKvState\`）。
+  - 团队协作/共享状态：使用 \`useCloudCollection(collection)\` 写入 Edge 协作数据空间。
+- **严守 \`cache_policy\`**：标记为 \`no_store\` 的数据集仅允许通过 \`useDatasetQuery\` 实时查询展示，**严禁**落盘 \`data.sqlite\` 或出现在 \`sync.ts\` 中。
+
+## 布局与 UI 规范
+
+- **满宽与响应式**：顶层始终使用 \`<WorkbenchPage>\` 铺满画布（勿套 \`max-w-3xl\` / \`max-w-4xl\` 窄容器）。沙箱默认桌面宽度约 \`740–960px\`，4 列指标卡统一使用 \`<StatGrid columns={4}>\` 或 \`grid-cols-2 sm:grid-cols-4\`（用 \`sm:\` 而非 \`md:\` / \`lg:\`），确保桌面端保持单行 4 列。
+- **克制首屏结构**：遵循选定视觉风格，仅在\`流光玻璃 (Glass Aura)\`或明确汇报展示场景下使用摘要横幅；填报、台账、审批、库存类工作台直接从紧凑核心指标、筛选栏与主表区起手，宿主顶栏已展示标题时可省略多余的 \`<PageHeader>\`。
+- **统一组件与令牌**：
+  - 颜色与表面使用 OKLCH 语义令牌（\`bg-background\`、\`bg-card\`、\`bg-muted\`、\`text-foreground\`、\`text-muted-foreground\`、\`border-border\` 等），同时兼顾亮暗双主题对比度。
+  - 优先复用 \`@workbench/ui\` 原语与复合组件（\`Checkbox\`、\`Combobox\`、\`DatePicker\`、\`MonthPicker\`、\`DropdownMenu\`、\`AlertDialog\`、\`Pagination\`、\`DataTable\`、\`BarChart\` / \`LineChart\` / \`PieChart\`、\`StatusBadge\`），禁止手写裸 \`<table>\`、原生 \`<select>\`、原生日期输入框或 \`<div>\` 柱状图。
+  - 长列表或企业数据集表格必须开启分页（\`<Pagination />\` 或 \`<DataTable pagination={...} />\`）；同一行/工具栏控件保持统一尺寸档位（\`default\` \`h-9\` / \`sm\` \`h-8\` / \`xs\` \`h-7\`）。
+
+## 业务助手集成
+
+- 对包含筛选、表单录入、批量填报、状态切换或草稿保存的工作台，从 \`@workbench/sdk\` 引入 \`useWorkbenchContext\` 与 \`useWorkbenchAction\` 暴露当前关键筛选/汇总上下文与标准操作，让运行态业务助手与页面共享同一套校验和状态刷新。
 `;
 
 export const WORKBENCH_REACT_DTS = `// Built-in ambient declarations for Workbench React 19 / JSX / lucide-react / zod typechecking.

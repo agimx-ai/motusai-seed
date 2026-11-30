@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -70,11 +71,13 @@ const sampleCatalog: DataCatalog = {
 };
 
 describe('workbench-cli shared core', () => {
-  it('bootstraps a git-backed workbench idempotently with _runtime contracts and data-catalog.md', async () => {
+  it('bootstraps workbench idempotently with _runtime contracts without creating root .git', async () => {
     const root = await makeTempDir('seed-wb-boot-');
     const first = await bootstrapWorkbench({ rootDir: root, catalog: sampleCatalog });
     expect(first.initialized).toBe(true);
     expect(first.manifest.apps).toEqual([]);
+    expect(existsSync(join(root, '.git'))).toBe(false);
+    expect(existsSync(join(root, '.gitignore'))).toBe(false);
     const catalogMd = await readFile(join(root, '_runtime', 'data-catalog.md'), 'utf8');
     expect(catalogMd).toContain('quality.defects_daily');
     expect(catalogMd).toContain('no_store');

@@ -1,10 +1,17 @@
+import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { bootstrapWorkbench } from '@motus-ai/workbench-cli';
 import { DatasetCachePolicyEnforcer } from './cache-policy.mjs';
-import { commitWorkbenchApp, diffWorkbenchApp, listWorkbenchCommits, revertWorkbenchAppCode } from './git-engine.mjs';
+import {
+  commitWorkbenchApp,
+  diffWorkbenchApp,
+  listWorkbenchCommits,
+  migrateLegacyAppGitIfNeeded,
+  revertWorkbenchAppCode,
+} from './git-engine.mjs';
 import { WorkbenchSqliteManager } from './sqlite-engine.mjs';
 
 const tempDirs: string[] = [];
@@ -91,6 +98,10 @@ describe('workbench runtime engines (sqlite, git, cache_policy)', () => {
       await sqlite.insertRow('board', 'notes', { id: '1', text: '员工备注1' });
 
       const oid1 = await commitWorkbenchApp({ rootDir: root, appId: 'board', message: 'feat(board): v1', sessionId: 's1' });
+      expect(existsSync(join(root, '.git'))).toBe(false);
+      expect(existsSync(join(appDir, '.git'))).toBe(true);
+      expect(existsSync(join(appDir, '.gitignore'))).toBe(true);
+
       await writeFile(join(appDir, 'App.tsx'), 'export default function App() { return <div>v2 broken</div>; }\n');
       await sqlite.insertRow('board', 'notes', { id: '2', text: '员工备注2' });
 
@@ -105,6 +116,74 @@ describe('workbench runtime engines (sqlite, git, cache_policy)', () => {
       expect(logs[0]?.message).toContain('revert(board)');
       // Personal SQLite data added after v1 is 100% preserved!
       expect((await sqlite.queryTable('board', 'notes')).rows).toHaveLength(2);
+    } finally {
+      sqlite.closeAll();
+    }
+  });
+
+  it('isolates git commits, logs, and diffs per app without cross-app pollution', async () => {
+    const root = await makeTempDir('seed-wb-git-isolated-');
+    await bootstrapWorkbench({ rootDir: root });
+    const appADir = join(root, 'apps', 'board-a');
+    const appBDir = join(root, 'apps', 'board-b');
+    await mkdir(appADir, { recursive: true });
+    await mkdir(appBDir, { recursive: true });
+
+    await writeFile(join(appADir, 'App.tsx'), 'export default function App() { return <div>A1</div>; }\n');
+    await commitWorkbenchApp({ rootDir: root, appId: 'board-a', message: 'feat(board-a): a1' });
+
+    await writeFile(join(appBDir, 'App.tsx'), 'export default function App() { return <div>B1</div>; }\n');
+    await commitWorkbenchApp({ rootDir: root, appId: 'board-b', message: 'feat(board-b): b1' });
+
+    await writeFile(join(appBDir, 'App.tsx'), 'export default function App() { return <div>B2</div>; }\n');
+    await commitWorkbenchApp({ rootDir: root, appId: 'board-b', message: 'feat(board-b): b2' });
+
+    const logsA = await listWorkbenchCommits({ rootDir: root, appId: 'board-a', limit: 10 });
+    const logsB = await listWorkbenchCommits({ rootDir: root, appId: 'board-b', limit: 10 });
+    expect(logsA.map((c) => c.message)).toEqual(['feat(board-a): a1']);
+    expect(logsB.map((c) => c.message)).toEqual(['feat(board-b): b2', 'feat(board-b): b1']);
+
+    await writeFile(join(appADir, 'App.tsx'), 'export default function App() { return <div>A2 draft</div>; }\n');
+    const diffA = await diffWorkbenchApp({ rootDir: root, appId: 'board-a' });
+    expect(diffA.targetOid).toBe(logsA[0]?.oid);
+    expect(diffA.changedFiles).toEqual([
+      {
+        file: 'App.tsx',
+        before: 'export default function App() { return <div>A1</div>; }\n',
+        after: 'export default function App() { return <div>A2 draft</div>; }\n',
+      },
+    ]);
+
+    // Deleting board-b completely removes its .git without touching board-a
+    await rm(appBDir, { recursive: true, force: true });
+    expect(await listWorkbenchCommits({ rootDir: root, appId: 'board-b', limit: 10 })).toEqual([]);
+    expect((await listWorkbenchCommits({ rootDir: root, appId: 'board-a', limit: 10 })).map((c) => c.message)).toEqual([
+      'feat(board-a): a1',
+    ]);
+  });
+
+  it('migrates legacy app directory into standalone .git idempotently without touching data.sqlite', async () => {
+    const root = await makeTempDir('seed-wb-git-migrate-');
+    await bootstrapWorkbench({ rootDir: root });
+    const appDir = join(root, 'apps', 'legacy-app');
+    await mkdir(appDir, { recursive: true });
+    await writeFile(join(appDir, 'App.tsx'), 'export default function App() { return <div>Legacy</div>; }\n');
+
+    const sqlite = new WorkbenchSqliteManager(root);
+    try {
+      await sqlite.applySchema('legacy-app', {
+        tables: [{ name: 'items', columns: [{ name: 'id', type: 'text', primaryKey: true }, { name: 'name', type: 'text' }] }],
+      });
+      await sqlite.insertRow('legacy-app', 'items', { id: '1', name: '保留数据' });
+
+      expect(await migrateLegacyAppGitIfNeeded(root, 'legacy-app')).toBe(true);
+      expect(existsSync(join(appDir, '.git'))).toBe(true);
+      expect(await migrateLegacyAppGitIfNeeded(root, 'legacy-app')).toBe(false);
+
+      const logs = await listWorkbenchCommits({ rootDir: root, appId: 'legacy-app', limit: 5 });
+      expect(logs).toHaveLength(1);
+      expect(logs[0]?.message).toContain('initialize standalone app git history');
+      expect((await sqlite.queryTable('legacy-app', 'items')).rows).toEqual([{ id: '1', name: '保留数据' }]);
     } finally {
       sqlite.closeAll();
     }

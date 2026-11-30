@@ -1,7 +1,6 @@
 import fs from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import git from 'isomorphic-git';
 import {
   WORKBENCH_API_VERSION,
   WorkbenchManifestSchema,
@@ -10,7 +9,6 @@ import {
 } from '@motus-ai/workbench-sdk/contracts';
 import {
   WORKBENCH_AGENTS_MD,
-  WORKBENCH_GITIGNORE,
   WORKBENCH_REACT_DTS,
   WORKBENCH_SDK_DTS,
   WORKBENCH_UI_CATALOG_MD,
@@ -56,7 +54,8 @@ export async function writeWorkbenchManifest(rootDir: string, manifest: Workbenc
 
 /**
  * Layer-1 deterministic scaffolder & self-healing synchronizer (<50ms).
- * Safely initializes the Git repo, _runtime/* read-only contracts, AGENTS.md and workbench.json.
+ * Safely initializes _runtime/* read-only contracts, AGENTS.md and workbench.json.
+ * Per-app Git repositories live inside each apps/<appId>/.git directory.
  */
 export async function bootstrapWorkbench(options: BootstrapWorkbenchOptions): Promise<BootstrapWorkbenchResult> {
   const startedAt = performance.now();
@@ -71,14 +70,9 @@ export async function bootstrapWorkbench(options: BootstrapWorkbenchOptions): Pr
     mkdir(join(rootDir, '.data-backups'), { recursive: true }),
   ]);
 
-  const gitDir = join(rootDir, '.git');
-  const initialized = !fs.existsSync(gitDir);
-  if (initialized) {
-    await git.init({ fs, dir: rootDir, defaultBranch: 'main' });
-  }
+  const initialized = !fs.existsSync(join(rootDir, 'workbench.json'));
 
   await Promise.all([
-    writeIfChanged(join(rootDir, '.gitignore'), WORKBENCH_GITIGNORE),
     writeIfChanged(join(rootDir, 'AGENTS.md'), WORKBENCH_AGENTS_MD),
     writeIfChanged(join(runtimeDir, 'workbench-react.d.ts'), WORKBENCH_REACT_DTS),
     writeIfChanged(join(runtimeDir, 'workbench-sdk.d.ts'), WORKBENCH_SDK_DTS),
@@ -98,32 +92,6 @@ export async function bootstrapWorkbench(options: BootstrapWorkbenchOptions): Pr
       apps: [],
     };
     await writeWorkbenchManifest(rootDir, manifest);
-  }
-
-  if (initialized) {
-    const tracked = [
-      '.gitignore',
-      'AGENTS.md',
-      'workbench.json',
-      '_runtime/workbench-react.d.ts',
-      '_runtime/workbench-sdk.d.ts',
-      '_runtime/workbench-ui.d.ts',
-      '_runtime/ui-catalog.md',
-      '_runtime/seed-capabilities.d.ts',
-      '_runtime/data-catalog.md',
-    ];
-    for (const filepath of tracked) {
-      await git.add({ fs, dir: rootDir, filepath });
-    }
-    await git.commit({
-      fs,
-      dir: rootDir,
-      message: 'chore(workbench): initialize personal workbench baseline',
-      author: {
-        name: options.authorName || 'MotusAI Seed',
-        email: options.authorEmail || 'workbench@motusai.local',
-      },
-    });
   }
 
   return {

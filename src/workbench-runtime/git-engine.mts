@@ -1,29 +1,73 @@
 import fs from 'node:fs';
-import { readdir, readFile } from 'node:fs/promises';
-import { join, relative } from 'node:path';
+import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 import git from 'isomorphic-git';
 import type { WorkbenchGitCommit } from '@motus-ai/workbench-sdk/contracts';
+import { WORKBENCH_GITIGNORE } from '@motus-ai/workbench-sdk/runtime-docs';
 
 const DEFAULT_AUTHOR = {
   name: 'MotusAI Seed',
   email: 'workbench@motusai.local',
 };
 
-async function listTrackedFiles(rootDir: string, relBase: string): Promise<string[]> {
-  const fullDir = join(rootDir, relBase);
+function appRepoDir(rootDir: string, appId: string): string {
+  return join(rootDir, 'apps', appId);
+}
+
+function isHiddenOrIgnoredPath(filepath: string): boolean {
+  const normalized = filepath.replace(/\\/g, '/');
+  if (normalized.split('/').some((part) => !part || part.startsWith('.'))) return true;
+  if (normalized.split('/').some((part) => part === 'node_modules' || part === 'dist')) return true;
+  if (/\.sqlite(?:-wal|-shm)?$/i.test(normalized)) return true;
+  return false;
+}
+
+async function listAppTrackedFiles(appDir: string, relBase = ''): Promise<string[]> {
+  const fullDir = relBase ? join(appDir, relBase) : appDir;
   const entries = await readdir(fullDir, { withFileTypes: true }).catch(() => []);
   const results: string[] = [];
   for (const entry of entries) {
     if (entry.name.startsWith('.') || entry.name === 'node_modules' || entry.name === 'dist') continue;
     if (/\.sqlite(?:-wal|-shm)?$/i.test(entry.name)) continue;
-    const rel = join(relBase, entry.name).replace(/\\/g, '/');
+    const rel = relBase ? `${relBase}/${entry.name}` : entry.name;
     if (entry.isDirectory()) {
-      results.push(...(await listTrackedFiles(rootDir, rel)));
+      results.push(...(await listAppTrackedFiles(appDir, rel)));
     } else if (entry.isFile()) {
       results.push(rel);
     }
   }
-  return results;
+  return results.sort();
+}
+
+export async function ensureAppGitRepo(rootDir: string, appId: string): Promise<string> {
+  const appDir = appRepoDir(rootDir, appId);
+  await mkdir(appDir, { recursive: true });
+  const gitignorePath = join(appDir, '.gitignore');
+  const existingIgnore = await readFile(gitignorePath, 'utf8').catch(() => null);
+  if (existingIgnore !== WORKBENCH_GITIGNORE) {
+    await writeFile(gitignorePath, WORKBENCH_GITIGNORE, 'utf8');
+  }
+  if (!fs.existsSync(join(appDir, '.git'))) {
+    await git.init({ fs, dir: appDir, defaultBranch: 'main' });
+  }
+  return appDir;
+}
+
+export async function migrateLegacyAppGitIfNeeded(rootDir: string, appId: string): Promise<boolean> {
+  const appDir = appRepoDir(rootDir, appId);
+  if (!fs.existsSync(appDir) || fs.existsSync(join(appDir, '.git'))) {
+    return false;
+  }
+  const files = await listAppTrackedFiles(appDir);
+  if (files.length === 0) {
+    return false;
+  }
+  await commitWorkbenchApp({
+    rootDir,
+    appId,
+    message: `chore(${appId}): initialize standalone app git history`,
+  });
+  return true;
 }
 
 export async function commitWorkbenchApp(input: {
@@ -33,18 +77,18 @@ export async function commitWorkbenchApp(input: {
   sessionId?: string;
   userIntent?: string;
 }): Promise<string> {
-  const appRel = `apps/${input.appId}`;
-  const files = ['workbench.json', ...(await listTrackedFiles(input.rootDir, appRel))];
+  const appDir = await ensureAppGitRepo(input.rootDir, input.appId);
+  const files = ['.gitignore', ...(await listAppTrackedFiles(appDir))];
   for (const filepath of files) {
-    if (fs.existsSync(join(input.rootDir, filepath))) {
-      await git.add({ fs, dir: input.rootDir, filepath });
+    if (fs.existsSync(join(appDir, filepath))) {
+      await git.add({ fs, dir: appDir, filepath });
     }
   }
-  // Stage deletions within apps/<appId> if any source files were removed
-  const matrix = await git.statusMatrix({ fs, dir: input.rootDir, filepaths: [appRel] });
+  // Stage deletions within apps/<appId> if any tracked source files were removed
+  const matrix = await git.statusMatrix({ fs, dir: appDir });
   for (const [filepath, , workdirStatus] of matrix) {
     if (workdirStatus === 0) {
-      await git.remove({ fs, dir: input.rootDir, filepath });
+      await git.remove({ fs, dir: appDir, filepath });
     }
   }
 
@@ -55,7 +99,7 @@ export async function commitWorkbenchApp(input: {
 
   return await git.commit({
     fs,
-    dir: input.rootDir,
+    dir: appDir,
     message: fullMessage,
     author: DEFAULT_AUTHOR,
   });
@@ -66,12 +110,14 @@ export async function listWorkbenchCommits(input: {
   appId?: string;
   limit?: number;
 }): Promise<WorkbenchGitCommit[]> {
-  const logs = await git.log({ fs, dir: input.rootDir, depth: Math.min(50, Math.max(1, input.limit ?? 20)) }).catch(() => []);
+  if (!input.appId) return [];
+  const appDir = appRepoDir(input.rootDir, input.appId);
+  if (!fs.existsSync(join(appDir, '.git'))) return [];
+
+  const logs = await git.log({ fs, dir: appDir, depth: Math.min(50, Math.max(1, input.limit ?? 20)) }).catch(() => []);
   const results: WorkbenchGitCommit[] = [];
   for (const entry of logs) {
-    const hasBackup = input.appId
-      ? fs.existsSync(join(input.rootDir, '.data-backups', input.appId, `${entry.oid}.sqlite`))
-      : false;
+    const hasBackup = fs.existsSync(join(input.rootDir, '.data-backups', input.appId, `${entry.oid}.sqlite`));
     results.push({
       oid: entry.oid,
       message: entry.commit.message.trim(),
@@ -84,14 +130,15 @@ export async function listWorkbenchCommits(input: {
 }
 
 export async function readAppFilesAtCommit(rootDir: string, appId: string, oid: string): Promise<Record<string, string>> {
-  const appPrefix = `apps/${appId}/`;
+  const appDir = appRepoDir(rootDir, appId);
+  if (!fs.existsSync(join(appDir, '.git'))) return {};
   const files: Record<string, string> = {};
-  const list = await git.listFiles({ fs, dir: rootDir, ref: oid }).catch(() => []);
+  const list = await git.listFiles({ fs, dir: appDir, ref: oid }).catch(() => []);
   for (const filepath of list) {
-    if (!filepath.startsWith(appPrefix)) continue;
-    const rel = relative(`apps/${appId}`, filepath).replace(/\\/g, '/');
+    const rel = filepath.replace(/\\/g, '/');
+    if (isHiddenOrIgnoredPath(rel)) continue;
     try {
-      const { blob } = await git.readBlob({ fs, dir: rootDir, oid, filepath });
+      const { blob } = await git.readBlob({ fs, dir: appDir, oid, filepath });
       files[rel] = Buffer.from(blob).toString('utf8');
     } catch {
       // Skip unreadable blobs
@@ -105,15 +152,18 @@ export async function diffWorkbenchApp(input: {
   appId: string;
   oid?: string;
 }): Promise<{ appId: string; targetOid: string; changedFiles: Array<{ file: string; before: string; after: string }> }> {
-  const logs = await git.log({ fs, dir: input.rootDir, depth: 2 }).catch(() => []);
+  const appDir = appRepoDir(input.rootDir, input.appId);
+  if (!fs.existsSync(join(appDir, '.git'))) {
+    return { appId: input.appId, targetOid: '', changedFiles: [] };
+  }
+  const logs = await git.log({ fs, dir: appDir, depth: 2 }).catch(() => []);
   const targetOid = input.oid || logs[0]?.oid || '';
   if (!targetOid) return { appId: input.appId, targetOid: '', changedFiles: [] };
   const baseFiles = await readAppFilesAtCommit(input.rootDir, input.appId, targetOid);
-  const currentPaths = await listTrackedFiles(input.rootDir, `apps/${input.appId}`);
+  const currentPaths = await listAppTrackedFiles(appDir);
   const currentFiles: Record<string, string> = {};
-  for (const filepath of currentPaths) {
-    const rel = relative(`apps/${input.appId}`, filepath).replace(/\\/g, '/');
-    currentFiles[rel] = await readFile(join(input.rootDir, filepath), 'utf8');
+  for (const rel of currentPaths) {
+    currentFiles[rel] = await readFile(join(appDir, rel), 'utf8');
   }
   const allKeys = new Set([...Object.keys(baseFiles), ...Object.keys(currentFiles)]);
   const changedFiles: Array<{ file: string; before: string; after: string }> = [];
@@ -137,20 +187,19 @@ export async function revertWorkbenchAppCode(input: {
       code: 'git_revert_empty',
     });
   }
-  const appDir = join(input.rootDir, 'apps', input.appId);
-  await fs.promises.mkdir(appDir, { recursive: true });
-  // Remove current source files (never touching data.sqlite)
-  const existing = await listTrackedFiles(input.rootDir, `apps/${input.appId}`);
+  const appDir = appRepoDir(input.rootDir, input.appId);
+  await mkdir(appDir, { recursive: true });
+  // Remove current source files (never touching .git, .gitignore, or data.sqlite)
+  const existing = await listAppTrackedFiles(appDir);
   for (const rel of existing) {
-    const short = relative(`apps/${input.appId}`, rel).replace(/\\/g, '/');
-    if (!(short in appFiles)) {
-      await fs.promises.rm(join(input.rootDir, rel), { force: true });
+    if (!(rel in appFiles)) {
+      await rm(join(appDir, rel), { force: true });
     }
   }
   for (const [rel, content] of Object.entries(appFiles)) {
     const dest = join(appDir, rel);
-    await fs.promises.mkdir(join(dest, '..'), { recursive: true });
-    await fs.promises.writeFile(dest, content, 'utf8');
+    await mkdir(dirname(dest), { recursive: true });
+    await writeFile(dest, content, 'utf8');
   }
   const commitOid = await commitWorkbenchApp({
     rootDir: input.rootDir,

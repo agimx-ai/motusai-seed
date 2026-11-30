@@ -35,6 +35,7 @@ import {
   commitWorkbenchApp,
   diffWorkbenchApp,
   listWorkbenchCommits,
+  migrateLegacyAppGitIfNeeded,
   revertWorkbenchAppCode,
 } from './git-engine.mjs';
 import { WorkbenchSqliteManager } from './sqlite-engine.mjs';
@@ -223,6 +224,7 @@ async function startRuntime(config: WorkbenchRuntimeStartConfig): Promise<void> 
   await bootstrapWorkbench({ rootDir: config.rootDir });
   const manifest = await readWorkbenchManifest(config.rootDir);
   for (const entry of manifest.apps) {
+    await migrateLegacyAppGitIfNeeded(config.rootDir, entry.id).catch(() => undefined);
     await compileAndCachePublished(entry.id).catch(() => undefined);
   }
   emit({ type: 'ready' });
@@ -427,11 +429,11 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
       lastRuntimeErrors.delete(appId);
       await rm(join(rootDir, 'apps', appId), { recursive: true, force: true });
       await rm(join(rootDir, '.staging', appId), { recursive: true, force: true });
+      await rm(join(rootDir, '.data-backups', appId), { recursive: true, force: true });
       const manifest = await readWorkbenchManifest(rootDir);
       manifest.apps = manifest.apps.filter((item) => item.id !== appId);
       if (manifest.activeAppId === appId) manifest.activeAppId = manifest.apps[0]?.id;
       await writeWorkbenchManifest(rootDir, manifest);
-      await commitWorkbenchApp({ rootDir, appId, message: `chore(${appId}): remove workbench app` });
       return await buildSnapshot();
     }
     case 'app.update': {
@@ -466,7 +468,7 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
         entry.pinned = Boolean(operation.pinned);
       }
       await writeWorkbenchManifest(rootDir, manifest);
-      if (renamed) {
+      if (renamed && fs.existsSync(join(rootDir, 'apps', appId))) {
         await commitWorkbenchApp({ rootDir, appId, message: `chore(${appId}): rename workbench app` });
       }
       return await buildSnapshot();
@@ -633,7 +635,13 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
       return report;
     }
     case 'git.log':
-      return { commits: await listWorkbenchCommits({ rootDir, appId: operation.appId, limit: operation.limit }) };
+      return {
+        commits: await listWorkbenchCommits({
+          rootDir,
+          appId: operation.appId ? assertAppId(operation.appId) : undefined,
+          limit: operation.limit,
+        }),
+      };
     case 'git.diff':
       return await diffWorkbenchApp({ rootDir, appId: assertAppId(operation.appId), oid: operation.oid });
     case 'git.revert': {
