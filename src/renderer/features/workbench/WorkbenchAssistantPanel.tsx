@@ -40,7 +40,6 @@ import { useTranslation } from 'react-i18next';
 import { toast } from '@motus-ai/seed-sdk';
 import {
   Tooltip,
-  modelSelectionThinking,
   useReducedMotion,
 } from '@motus-ai/seed-sdk/react';
 import { WorkbenchAssistantIcon } from './WorkbenchAssistantIcon';
@@ -57,10 +56,11 @@ import type {
   WorkbenchDatasetCatalogResult,
 } from '../../../shared/contracts';
 import { DEFAULT_POPOVER_RADIUS, getLiquidGlassFloatingStyle } from '../../components/LiquidGlass';
-import { ModelPicker } from '../../components/ModelPicker';
+import { ModelPicker, resolvePreferredThinkingLevel } from '../../components/ModelPicker';
 import { PromptComposer } from '../../components/PromptComposer';
 import {
   DEFAULT_AGENT_MODEL_PICKER_ID,
+  buildAgentCapabilityLabels,
   buildAgentPickerModels,
   buildAgentThinkingLabels,
 } from '../../components/agent-model-picker';
@@ -464,6 +464,8 @@ export function WorkbenchAssistantPanel({
         defaultModelLabel: t('workbench.builder.defaultModel'),
         visionTagLabel: t('workbench.hero.visionModelTag'),
         textOnlyTagLabel: t('workbench.hero.textOnlyModelTag'),
+        thinkingTagLabel: t('workbench.thinking.capabilityTag'),
+        capabilityLabels: buildAgentCapabilityLabels(t),
       }),
     [models, resolvedTheme, t],
   );
@@ -766,7 +768,11 @@ export function WorkbenchAssistantPanel({
           });
           const resolvedMeta = resolveActiveAgentModel(nextModels, resolvedId);
           setSelectedThinking((curr) => {
-            const valid = modelSelectionThinking(resolvedMeta?.thinking_levels, curr);
+            const valid = resolvePreferredThinkingLevel(
+              resolvedMeta?.thinking_levels,
+              curr,
+              resolvedMeta?.default_thinking_level,
+            );
             if (valid !== curr) {
               thinkingRef.current = valid;
               if (appIdRef.current) {

@@ -331,7 +331,8 @@ describe('WorkbenchAssistantPanel dual-mode layout', () => {
     fireEvent.click(copilotTrigger);
     expect(document.body.querySelector('[data-surface="glass"]')).toBeTruthy();
 
-    // Default model inherits claude-sonnet-4 thinking_levels ['off', 'medium'], showing DiscreteSlider inside panel
+    // Default model inherits claude-sonnet-4 thinking_levels ['off', 'medium'], showing DiscreteSlider on hover detail card
+    fireEvent.pointerMove(screen.getByRole('option', { name: /默认模型/ }));
     const slider = screen.getByRole('slider', { name: '思考等级' });
     fireEvent.change(slider, { target: { value: '1' } });
     expect(

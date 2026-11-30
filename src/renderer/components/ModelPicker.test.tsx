@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ModelPicker, type PickerModel } from './ModelPicker';
+import { ModelPicker, resolvePreferredThinkingLevel, type PickerModel } from './ModelPicker';
+import { buildAgentPickerModels } from './agent-model-picker';
 
 if (typeof globalThis.ResizeObserver === 'undefined') {
   globalThis.ResizeObserver = class ResizeObserver {
@@ -112,21 +113,33 @@ describe('ModelPicker global component', () => {
     expect(screen.queryByPlaceholderText('搜索模型…')).toBeNull();
   });
 
-  it('keeps panel open for adjustable thinking models (Option A), adjusts slider via DiscreteSlider, and closes for single-level models', () => {
+  it('resolves preferred thinking level to medium first, then defaultEffort, then middle non-off level', () => {
+    expect(resolvePreferredThinkingLevel(['off', 'low', 'medium', 'high'])).toBe('medium');
+    expect(resolvePreferredThinkingLevel(['off', 'low', 'medium', 'high'], 'high')).toBe('high');
+    expect(resolvePreferredThinkingLevel(['low', 'high', 'max'], '', 'high')).toBe('high');
+    expect(resolvePreferredThinkingLevel(['low', 'high', 'max'])).toBe('high');
+    expect(resolvePreferredThinkingLevel(['none', 'low', 'high'])).toBe('low');
+    expect(resolvePreferredThinkingLevel(['off'])).toBe('');
+  });
+
+  it('closes immediately when selecting any model, while exposing DiscreteSlider inside hover side detail card', () => {
     const THINKING_MODELS: PickerModel[] = [
       {
         id: 'claude-sonnet-4',
         name: 'Claude Sonnet 4',
         provider: 'Anthropic',
         thinkingLevels: ['off', 'low', 'medium', 'high'],
-        description: '支持视觉理解 · 支持深度思考',
+        capabilities: [
+          { id: 'vision', label: '视觉' },
+          { id: 'thinking', label: '深度思考' },
+        ],
       },
       {
         id: 'deepseek-chat',
         name: 'DeepSeek Chat',
         provider: 'DeepSeek',
         thinkingLevels: ['off'],
-        description: '纯文本对话',
+        capabilities: [{ id: 'text', label: '仅文本' }],
       },
     ];
     const onChange = vi.fn();
@@ -145,6 +158,13 @@ describe('ModelPicker global component', () => {
     const trigger = screen.getByRole('button', { name: '默认模型: Claude Sonnet 4' });
     fireEvent.click(trigger);
 
+    // Side detail card is hidden when initially opened (revealed only on hover or keyboard navigation)
+    expect(document.querySelector('[data-slot="model-picker-detail-card"]')).toBeNull();
+
+    fireEvent.pointerMove(screen.getByRole('option', { name: /Claude Sonnet 4/ }));
+    const card = document.querySelector('[data-slot="model-picker-detail-card"]') as HTMLElement;
+    expect(card).toBeTruthy();
+
     const slider = screen.getByRole('slider', { name: '思考等级' }) as HTMLInputElement;
     expect(slider).toBeTruthy();
 
@@ -152,21 +172,123 @@ describe('ModelPicker global component', () => {
     fireEvent.keyDown(slider, { key: 'ArrowRight' });
     expect(screen.getByRole('listbox')).toBeTruthy();
 
-    // Selecting a thinking level emits onThinkingChange
+    // Selecting a thinking level emits onThinkingChange without closing
     fireEvent.change(slider, { target: { value: '3' } });
     expect(onThinkingChange).toHaveBeenCalledWith('high');
-
-    // Option A: clicking a multi-level model keeps the panel open so the user can adjust the slider
-    fireEvent.click(screen.getByRole('option', { name: /Claude Sonnet 4/ }));
     expect(screen.getByRole('listbox')).toBeTruthy();
 
-    // Clicking a single-level (non-adjustable) model automatically closes the panel
+    // Clicking a model row selects it and immediately closes both the panel and detail card
     fireEvent.click(screen.getByRole('option', { name: /DeepSeek Chat/ }));
     expect(onChange).toHaveBeenCalledWith('deepseek-chat');
     expect(screen.queryByRole('listbox')).toBeNull();
+    expect(document.querySelector('[data-slot="model-picker-detail-card"]')).toBeNull();
   });
 
-  it('renders selected thinking level badge inside trigger button', () => {
+  it('hides detail card and snaps highlight back to selected option when pointer leaves list and card', () => {
+    vi.useFakeTimers();
+    try {
+      render(
+        <ModelPicker
+          models={[
+            {
+              id: 'gpt-6-luna',
+              name: 'GPT-6 Luna',
+              thinkingLevels: ['off', 'medium', 'high'],
+              capabilities: [{ id: 'vision', label: '视觉' }],
+            },
+            {
+              id: 'deepseek-r1',
+              name: 'DeepSeek R1',
+              thinkingLevels: ['low', 'high'],
+              capabilities: [{ id: 'text', label: '仅文本' }],
+            },
+          ]}
+          value="gpt-6-luna"
+          thinkingValue="medium"
+          onThinkingChange={vi.fn()}
+        />,
+      );
+
+      fireEvent.click(screen.getByRole('button', { name: /模型: GPT-6 Luna/ }));
+      const searchInput = screen.getByPlaceholderText('搜索模型…');
+      const listbox = screen.getByRole('listbox');
+      expect(document.querySelector('[data-slot="model-picker-detail-card"]')).toBeNull();
+
+      // Hovering DeepSeek R1 shows detail card and moves active highlight to DeepSeek R1
+      const deepseekOption = screen.getByRole('option', { name: /DeepSeek R1/ });
+      const gptOption = screen.getByRole('option', { name: /GPT-6 Luna/ });
+      fireEvent.pointerMove(deepseekOption);
+      expect(searchInput.getAttribute('aria-activedescendant')).toBe(deepseekOption.id);
+      const card = document.querySelector('[data-slot="model-picker-detail-card"]') as HTMLElement;
+      expect(card).toBeTruthy();
+
+      // Moving from listbox into detail card keeps detail card visible past grace delay
+      fireEvent.pointerLeave(listbox);
+      fireEvent.pointerEnter(card);
+      act(() => {
+        vi.advanceTimersByTime(200);
+      });
+      expect(document.querySelector('[data-slot="model-picker-detail-card"]')).toBeTruthy();
+      expect(searchInput.getAttribute('aria-activedescendant')).toBe(deepseekOption.id);
+
+      // Leaving detail card hides it after grace delay and snaps highlight back to selected GPT-6 Luna
+      fireEvent.pointerLeave(card);
+      act(() => {
+        vi.advanceTimersByTime(160);
+      });
+      expect(document.querySelector('[data-slot="model-picker-detail-card"]')).toBeNull();
+      expect(searchInput.getAttribute('aria-activedescendant')).toBe(gptOption.id);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('switches to hovered model automatically when dragging or changing slider in hover side card', () => {
+    const onChange = vi.fn();
+    const onThinkingChange = vi.fn();
+    render(
+      <ModelPicker
+        models={[
+          {
+            id: 'gpt-6-luna',
+            name: 'GPT-6 Luna',
+            thinkingLevels: ['off', 'low', 'medium', 'high'],
+            capabilities: [{ id: 'vision', label: '视觉' }],
+          },
+          {
+            id: 'deepseek-r1',
+            name: 'DeepSeek R1',
+            thinkingLevels: ['low', 'high', 'max'],
+            defaultThinkingLevel: 'high',
+            capabilities: [
+              { id: 'text', label: '仅文本' },
+              { id: 'thinking', label: '深度思考' },
+            ],
+          },
+        ]}
+        value="gpt-6-luna"
+        onChange={onChange}
+        thinkingValue="medium"
+        onThinkingChange={onThinkingChange}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /模型: GPT-6 Luna/ }));
+    fireEvent.pointerMove(screen.getByRole('option', { name: /DeepSeek R1/ }));
+
+    const card = document.querySelector('[data-slot="model-picker-detail-card"]') as HTMLElement;
+    const tagTexts = Array.from(card.querySelectorAll('[data-slot="model-picker-capability-tag"]')).map(
+      (el) => el.textContent,
+    );
+    expect(tagTexts).toEqual(['仅文本', '深度思考']);
+
+    const slider = screen.getByRole('slider', { name: '思考等级' }) as HTMLInputElement;
+    fireEvent.change(slider, { target: { value: '2' } });
+    expect(onChange).toHaveBeenCalledWith('deepseek-r1');
+    expect(onThinkingChange).toHaveBeenCalledWith('max');
+  });
+
+  it('renders selected thinking level badge inside trigger button (defaulting to medium)', () => {
     render(
       <ModelPicker
         models={[
@@ -177,12 +299,127 @@ describe('ModelPicker global component', () => {
           },
         ]}
         value="claude-sonnet-4"
-        thinkingValue="high"
+        thinkingValue=""
         onThinkingChange={vi.fn()}
       />,
     );
 
     const badge = document.querySelector('[data-slot="model-picker-thinking-badge"]');
-    expect(badge?.textContent).toBe('高');
+    expect(badge?.textContent).toBe('中');
+  });
+
+  it('places promo badge inline and right-aligned multiplier in trailingMeta via buildAgentPickerModels', () => {
+    const pickerModels = buildAgentPickerModels(
+      [
+        {
+          id: 'hosted-promo',
+          name: 'DeepSeek V4.1 Flash',
+          provider: 'seed',
+          is_default: true,
+          thinking_levels: ['off', 'medium', 'high'],
+          input_modalities: ['text', 'image'],
+          badge: '限时优惠',
+          display_original_multiplier_basis_points: 10_000,
+          display_discounted_multiplier_basis_points: 100,
+        },
+        {
+          id: 'hosted-discount',
+          name: 'Claude Sonnet',
+          provider: 'seed',
+          is_default: false,
+          thinking_levels: ['off', 'high'],
+          input_modalities: ['text', 'image'],
+          display_original_multiplier_basis_points: 10_000,
+          display_discounted_multiplier_basis_points: 3_000,
+        },
+        {
+          id: 'hosted-standard',
+          name: 'GLM 5.3',
+          provider: 'seed',
+          is_default: false,
+          thinking_levels: ['off'],
+          input_modalities: ['text'],
+          display_original_multiplier_basis_points: 6_500,
+          display_discounted_multiplier_basis_points: 6_500,
+        },
+        {
+          id: 'custom-ds',
+          name: 'Custom DeepSeek',
+          provider: 'deepseek',
+          is_default: false,
+          thinking_levels: ['off'],
+          input_modalities: ['text'],
+        },
+      ],
+      {
+        resolvedTheme: 'light',
+        defaultModelLabel: '默认模型',
+        visionTagLabel: '视觉',
+        textOnlyTagLabel: '仅文本',
+        thinkingTagLabel: '深度思考',
+      },
+    );
+
+    render(<ModelPicker models={pickerModels} value="__default__" onThinkingChange={vi.fn()} />);
+    fireEvent.click(screen.getByRole('button', { name: /模型: 默认模型/ }));
+
+    const promoBadge = (optionName: RegExp) =>
+      screen.getByRole('option', { name: optionName }).querySelector('[data-slot="model-picker-inline-badge"]')
+        ?.textContent ?? null;
+    const trailingMeta = (optionName: RegExp) =>
+      screen.getByRole('option', { name: optionName }).querySelector('[data-slot="model-picker-trailing-meta"]')
+        ?.textContent ?? null;
+
+    expect(promoBadge(/默认模型/)).toBe('限时优惠');
+    expect(trailingMeta(/默认模型/)).toBe('0.01x');
+    expect(promoBadge(/DeepSeek V4.1 Flash/)).toBe('限时优惠');
+    expect(trailingMeta(/DeepSeek V4.1 Flash/)).toBe('0.01x');
+    expect(promoBadge(/Claude Sonnet/)).toBeNull();
+    expect(trailingMeta(/Claude Sonnet/)).toBe('0.3x');
+    expect(promoBadge(/GLM 5.3/)).toBeNull();
+    expect(trailingMeta(/GLM 5.3/)).toBe('0.65x');
+    expect(promoBadge(/Custom DeepSeek/)).toBeNull();
+    expect(trailingMeta(/Custom DeepSeek/)).toBeNull();
+  });
+
+  it('emits and renders high-signal capability tags inside hover detail card and restores multiplier summary in header', () => {
+    const pickerModels = buildAgentPickerModels(
+      [
+        {
+          id: 'hosted-omni',
+          name: 'Omni Pro',
+          provider: 'seed',
+          is_default: true,
+          thinking_levels: ['off', 'low', 'high'],
+          input_modalities: ['text', 'image', 'file', 'audio', 'video'],
+          output_modalities: ['text', 'image'],
+          supported_parameters: ['tools', 'response_format', 'reasoning_effort', 'web_search'],
+          context_window: 1_000_000,
+          max_output_tokens: 64_000,
+          display_original_multiplier_basis_points: 10_000,
+          display_discounted_multiplier_basis_points: 1_100,
+        },
+      ],
+      {
+        resolvedTheme: 'light',
+        defaultModelLabel: '默认模型',
+      },
+    );
+
+    render(<ModelPicker models={pickerModels} value="hosted-omni" onThinkingChange={vi.fn()} />);
+    fireEvent.click(screen.getByRole('button', { name: /模型: Omni Pro/ }));
+
+    const panel = document.querySelector('[data-slot="model-picker-panel"]') as HTMLElement;
+    expect(panel.querySelector('[data-slot="model-picker-capabilities"]')).toBeNull();
+
+    fireEvent.pointerMove(screen.getByRole('option', { name: /Omni Pro/ }));
+    const card = document.querySelector('[data-slot="model-picker-detail-card"]') as HTMLElement;
+    expect(card.querySelector('[data-slot="model-picker-specs"]')).toBeNull();
+    expect(card.textContent).toContain('1x0.11x 倍率');
+
+    const tagTexts = Array.from(card.querySelectorAll('[data-slot="model-picker-capability-tag"]')).map(
+      (el) => el.textContent,
+    );
+    expect(tagTexts).toEqual(['视觉', '文件', '生图', '深度思考', '联网搜索']);
   });
 });

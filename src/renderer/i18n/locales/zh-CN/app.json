@@ -725,6 +725,7 @@
     },
     "thinking": {
       "label": "思考等级",
+      "capabilityTag": "深度思考",
       "default": "默认",
       "unselected": "未选择思考等级",
       "unsupported": "此模型不支持调整思考等级",
@@ -827,6 +828,23 @@
         "dataCommand": "数据指挥舱",
         "swissGrid": "瑞士网格"
       }
+    },
+    "modelCapabilities": {
+      "textOnly": "仅文本",
+      "vision": "视觉",
+      "file": "文件",
+      "audio": "音频",
+      "video": "视频",
+      "imageOutput": "生图",
+      "audioOutput": "语音输出",
+      "videoOutput": "视频输出",
+      "outputSuffix": "{{modality}} 输出",
+      "thinking": "深度思考",
+      "tools": "工具调用",
+      "structuredOutput": "结构化输出",
+      "webSearch": "联网搜索",
+      "contextWindow": "{{size}} 上下文",
+      "maxOutput": "{{size}} 输出"
     }
   },
   "startup": "正在启动…"

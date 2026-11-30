@@ -40,8 +40,11 @@ export type SeedCloudModel = {
   icon_data_url?: string | null;
   icon_dark_data_url?: string | null;
   badge?: string | null;
+  display_original_multiplier_basis_points?: number;
+  display_discounted_multiplier_basis_points?: number;
   max_output_tokens?: number;
   context_window?: number;
+  supported_parameters?: string[];
   architecture?: {
     input_modalities: string[];
     output_modalities: string[];
@@ -180,13 +183,28 @@ function createSeedCloudProvider(
       const input: ('text' | 'image')[] = meta?.architecture?.input_modalities?.includes('image')
         ? ['text', 'image']
         : ['text'];
+      const supported = meta?.reasoning?.supported_efforts ?? [];
+      const levels = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'] as const;
+      const reasoning = Boolean(
+        meta?.reasoning &&
+          (supported.some((effort) => effort !== 'none' && effort !== 'off') || meta.reasoning.mandatory),
+      );
       return {
         id: profile.model,
         name: meta?.display_name || profile.model,
         api: 'openai-completions',
         provider: 'seed',
         baseUrl: 'https://seed-cloud-relay.local/v1',
-        reasoning: Boolean(meta?.reasoning?.supported_efforts?.length || meta?.reasoning?.mandatory),
+        reasoning,
+        ...(reasoning
+          ? {
+              thinkingLevelMap: {
+                off: !meta?.reasoning?.mandatory ? 'none' : null,
+                ...Object.fromEntries(levels.map((level) => [level, supported.includes(level) ? level : null])),
+              },
+              compat: { thinkingFormat: 'openrouter' as const },
+            }
+          : {}),
         input,
         cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
         contextWindow: meta?.context_window || 128_000,
@@ -358,6 +376,19 @@ export function resolveBuiltinModel(
   return undefined;
 }
 
+function normalizeCapabilityList(values: readonly string[] | null | undefined): string[] {
+  if (!values?.length) return [];
+  const seen = new Set<string>();
+  const normalized: string[] = [];
+  for (const raw of values) {
+    const item = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
+    if (!item || seen.has(item)) continue;
+    seen.add(item);
+    normalized.push(item);
+  }
+  return normalized;
+}
+
 export function listAvailableModels(
   config: BrainConfig,
   runtime: ModelRuntime,
@@ -374,23 +405,45 @@ export function listAvailableModels(
       : cloudMeta?.reasoning?.supported_efforts?.length
         ? cloudMeta.reasoning.supported_efforts
         : ['off'];
-    const rawInput: readonly ('text' | 'image')[] = resolved?.input?.length
-      ? resolved.input
-      : cloudMeta?.architecture?.input_modalities?.includes('image')
-        ? ['text', 'image']
-        : ['text'];
-    const inputModalities: Array<'text' | 'image'> = rawInput.includes('image')
-      ? ['text', 'image']
-      : ['text'];
+    const cloudInput = normalizeCapabilityList(cloudMeta?.architecture?.input_modalities);
+    const resolvedInput = normalizeCapabilityList(resolved?.input);
+    const inputModalities = cloudInput.length > 0 ? cloudInput : resolvedInput.length > 0 ? resolvedInput : ['text'];
+    const outputModalities = normalizeCapabilityList(cloudMeta?.architecture?.output_modalities);
+    const supportedParameters = normalizeCapabilityList(cloudMeta?.supported_parameters);
+    const rawContextWindow = cloudMeta ? cloudMeta.context_window : resolved?.contextWindow;
+    const contextWindow =
+      typeof rawContextWindow === 'number' && Number.isFinite(rawContextWindow) && rawContextWindow > 0
+        ? rawContextWindow
+        : undefined;
+    const rawMaxOutput = cloudMeta ? cloudMeta.max_output_tokens : resolved?.maxTokens;
+    const maxOutputTokens =
+      typeof rawMaxOutput === 'number' && Number.isFinite(rawMaxOutput) && rawMaxOutput > 0
+        ? rawMaxOutput
+        : undefined;
     models.push({
       id: profile.id,
       name: cloudMeta?.display_name || resolved?.name || profile.model,
       provider: profile.provider,
       is_default: profile.id === config.default_model_profile_id,
       thinking_levels: thinkingLevels,
+      ...(cloudMeta?.reasoning?.default_effort?.trim()
+        ? { default_thinking_level: cloudMeta.reasoning.default_effort.trim() }
+        : {}),
       input_modalities: inputModalities,
+      ...(outputModalities.length > 0 ? { output_modalities: outputModalities } : {}),
+      ...(supportedParameters.length > 0 ? { supported_parameters: supportedParameters } : {}),
+      ...(contextWindow !== undefined ? { context_window: contextWindow } : {}),
+      ...(maxOutputTokens !== undefined ? { max_output_tokens: maxOutputTokens } : {}),
+      ...(cloudMeta?.reasoning?.mandatory === true ? { reasoning_mandatory: true } : {}),
       ...(cloudMeta?.icon_data_url ? { icon_data_url: cloudMeta.icon_data_url } : {}),
       ...(cloudMeta?.icon_dark_data_url ? { icon_dark_data_url: cloudMeta.icon_dark_data_url } : {}),
+      ...(cloudMeta?.badge?.trim() ? { badge: cloudMeta.badge.trim() } : {}),
+      ...(typeof cloudMeta?.display_original_multiplier_basis_points === 'number'
+        ? { display_original_multiplier_basis_points: cloudMeta.display_original_multiplier_basis_points }
+        : {}),
+      ...(typeof cloudMeta?.display_discounted_multiplier_basis_points === 'number'
+        ? { display_discounted_multiplier_basis_points: cloudMeta.display_discounted_multiplier_basis_points }
+        : {}),
     });
   }
   return models;

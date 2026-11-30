@@ -54,9 +54,18 @@ export type BuiltinAgentModelSummary = {
   provider: string;
   is_default: boolean;
   thinking_levels: string[];
-  input_modalities?: Array<'text' | 'image'>;
+  default_thinking_level?: string;
+  input_modalities?: string[];
+  output_modalities?: string[];
+  supported_parameters?: string[];
+  context_window?: number;
+  max_output_tokens?: number;
+  reasoning_mandatory?: boolean;
   icon_data_url?: string;
   icon_dark_data_url?: string;
+  badge?: string;
+  display_original_multiplier_basis_points?: number;
+  display_discounted_multiplier_basis_points?: number;
 };
 
 export type BuiltinAgentSkillSummary = {

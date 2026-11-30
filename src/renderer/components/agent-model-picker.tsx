@@ -12,13 +12,12 @@ import openaiIcon from '@lobehub/icons-static-svg/icons/openai.svg';
 import openrouterIcon from '@lobehub/icons-static-svg/icons/openrouter.svg';
 import qwenIcon from '@lobehub/icons-static-svg/icons/qwen-color.svg';
 import zhipuIcon from '@lobehub/icons-static-svg/icons/zhipu-color.svg';
-import { Image as ImageIcon, Sparkles } from 'lucide-react';
+import { Brain, FileText, Globe, Image as ImageIcon, Sparkles, Type } from 'lucide-react';
 import type { ReactNode } from 'react';
 import type { TFunction } from 'i18next';
 import { cn } from '@motus-ai/seed-sdk/react';
 import type { BuiltinAgentModelSummary } from '../../shared/agent-runtime';
-import { modelSupportsImageInput } from '../features/workbench/workbench-attachments';
-import type { ModelPickerThinkingLabels, PickerModel } from './ModelPicker';
+import type { ModelPickerThinkingLabels, PickerModel, PickerModelCapability } from './ModelPicker';
 
 export const DEFAULT_AGENT_MODEL_PICKER_ID = '__default__';
 
@@ -79,28 +78,190 @@ function renderModelIcon(model: BuiltinAgentModelSummary, resolvedTheme: 'light'
   return <Sparkles className="size-3.5 text-muted-foreground" />;
 }
 
-/**
- * Maps runtime agent model summaries into global ModelPicker options, grouping stably by
- * provider and resolving local @lobehub SVG icons or uploaded Seed Cloud brand icons.
- */
+export type AgentModelCapabilityLabels = {
+  textOnly: string;
+  vision: string;
+  file: string;
+  audio: string;
+  video: string;
+  imageOutput: string;
+  audioOutput: string;
+  videoOutput: string;
+  outputSuffix: (modality: string) => string;
+  thinking: string;
+  tools: string;
+  structuredOutput: string;
+  webSearch: string;
+  contextWindow: (size: string) => string;
+  maxOutput: (size: string) => string;
+};
+
+const DEFAULT_CAPABILITY_LABELS: AgentModelCapabilityLabels = {
+  textOnly: '仅文本',
+  vision: '视觉',
+  file: '文件',
+  audio: '音频',
+  video: '视频',
+  imageOutput: '生图',
+  audioOutput: '语音输出',
+  videoOutput: '视频输出',
+  outputSuffix: (modality) => `${modality} 输出`,
+  thinking: '深度思考',
+  tools: '工具调用',
+  structuredOutput: '结构化输出',
+  webSearch: '联网搜索',
+  contextWindow: (size) => `${size} 上下文`,
+  maxOutput: (size) => `${size} 输出`,
+};
+
+function normalizeTags(values: readonly string[] | undefined): string[] {
+  if (!values?.length) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of values) {
+    const item = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
+    if (!item || seen.has(item)) continue;
+    seen.add(item);
+    out.push(item);
+  }
+  return out;
+}
+
+function resolveCapabilityLabels(options: {
+  visionTagLabel?: string;
+  textOnlyTagLabel?: string;
+  thinkingTagLabel?: string;
+  capabilityLabels?: Partial<AgentModelCapabilityLabels>;
+}): AgentModelCapabilityLabels {
+  return {
+    ...DEFAULT_CAPABILITY_LABELS,
+    ...(options.visionTagLabel ? { vision: options.visionTagLabel } : {}),
+    ...(options.textOnlyTagLabel ? { textOnly: options.textOnlyTagLabel } : {}),
+    ...(options.thinkingTagLabel ? { thinking: options.thinkingTagLabel } : {}),
+    ...options.capabilityLabels,
+  };
+}
+
+function buildModelCapabilities(
+  model: BuiltinAgentModelSummary | undefined,
+  options: {
+    visionTagLabel?: string;
+    textOnlyTagLabel?: string;
+    thinkingTagLabel?: string;
+    capabilityLabels?: Partial<AgentModelCapabilityLabels>;
+  },
+): PickerModelCapability[] {
+  if (!model) return [];
+  const labels = resolveCapabilityLabels(options);
+  const capabilities: PickerModelCapability[] = [];
+
+  const inputs = normalizeTags(model.input_modalities);
+  if (model.input_modalities === undefined || inputs.includes('image')) {
+    capabilities.push({ id: 'vision', label: labels.vision, icon: <ImageIcon className="size-3" /> });
+  } else {
+    capabilities.push({ id: 'text', label: labels.textOnly, icon: <Type className="size-3" /> });
+  }
+  if (inputs.includes('file')) {
+    capabilities.push({ id: 'file', label: labels.file, icon: <FileText className="size-3" /> });
+  }
+
+  const outputs = normalizeTags(model.output_modalities);
+  if (outputs.includes('image')) {
+    capabilities.push({ id: 'output-image', label: labels.imageOutput, icon: <ImageIcon className="size-3" /> });
+  }
+
+  const params = new Set(normalizeTags(model.supported_parameters));
+  const supportsThinking =
+    model.reasoning_mandatory === true ||
+    model.thinking_levels?.some((lvl) => lvl && lvl !== 'off') ||
+    params.has('reasoning') ||
+    params.has('reasoning_effort') ||
+    params.has('include_reasoning');
+  if (supportsThinking) {
+    capabilities.push({ id: 'thinking', label: labels.thinking, icon: <Brain className="size-3" /> });
+  }
+  if (params.has('web_search') || params.has('web_search_options')) {
+    capabilities.push({ id: 'web-search', label: labels.webSearch, icon: <Globe className="size-3" /> });
+  }
+
+  return capabilities;
+}
+
+function formatMultiplier(basisPoints: number): string {
+  return `${(basisPoints / 10_000).toFixed(2).replace(/\.?0+$/, '')}x`;
+}
+
+function renderPromoBadge(model: BuiltinAgentModelSummary | undefined): ReactNode {
+  const badgeText = model?.badge?.trim();
+  if (!badgeText) return undefined;
+  return (
+    <span
+      data-slot="model-picker-inline-badge"
+      className="inline-flex items-center rounded-[5px] bg-info-soft px-1.5 py-[1px] text-[10.5px] font-medium leading-[15px] text-info"
+    >
+      {badgeText}
+    </span>
+  );
+}
+
+function renderMultiplierMeta(model: BuiltinAgentModelSummary | undefined): ReactNode {
+  if (!model || typeof model.display_discounted_multiplier_basis_points !== 'number') return undefined;
+  const discounted = model.display_discounted_multiplier_basis_points;
+  const original = model.display_original_multiplier_basis_points;
+  const hasDiscount = typeof original === 'number' && discounted < original;
+  return (
+    <span className={cn(hasDiscount ? 'font-medium text-info' : 'text-black/40 dark:text-white/40')}>
+      {formatMultiplier(discounted)}
+    </span>
+  );
+}
+
+function renderPricingSummary(model: BuiltinAgentModelSummary | undefined, defaultPrefix?: string): ReactNode {
+  if (!model) return defaultPrefix;
+  const discounted = model.display_discounted_multiplier_basis_points;
+  const original = model.display_original_multiplier_basis_points;
+  const hasMultiplier = typeof discounted === 'number';
+  const hasDiscount = hasMultiplier && typeof original === 'number' && discounted < original;
+  if (!defaultPrefix && !hasMultiplier) return undefined;
+
+  return (
+    <span className="inline-flex flex-wrap items-center gap-x-1.5 gap-y-0.5 tabular-nums">
+      {defaultPrefix && <span>{defaultPrefix}</span>}
+      {defaultPrefix && hasMultiplier && <span className="opacity-40">·</span>}
+      {hasMultiplier && (
+        <span className="inline-flex items-center gap-1">
+          {hasDiscount && <span className="line-through opacity-55">{formatMultiplier(original)}</span>}
+          <span className={cn(hasDiscount && 'font-medium text-info')}>{formatMultiplier(discounted)} 倍率</span>
+        </span>
+      )}
+    </span>
+  );
+}
+
 export function buildAgentPickerModels(
   models: BuiltinAgentModelSummary[],
   options: {
     resolvedTheme: 'light' | 'dark';
     defaultModelLabel: string;
-    visionTagLabel: string;
-    textOnlyTagLabel: string;
+    visionTagLabel?: string;
+    textOnlyTagLabel?: string;
+    thinkingTagLabel?: string;
+    capabilityLabels?: Partial<AgentModelCapabilityLabels>;
   },
 ): PickerModel[] {
   const defaultResolved = models.find((m) => m.is_default) ?? models[0];
+  const defaultPrefix = defaultResolved ? `跟随全局默认 · ${defaultResolved.name || defaultResolved.id}` : options.defaultModelLabel;
   const defaultOption: PickerModel = {
     id: DEFAULT_AGENT_MODEL_PICKER_ID,
     name: options.defaultModelLabel,
     icon: <Sparkles className="size-3.5 text-primary" />,
+    badge: renderPromoBadge(defaultResolved),
+    trailingMeta: renderMultiplierMeta(defaultResolved),
+    pricingSummary: renderPricingSummary(defaultResolved, defaultPrefix),
+    capabilities: buildModelCapabilities(defaultResolved, options),
     thinkingLevels: defaultResolved?.thinking_levels ?? [],
-    description: defaultResolved
-      ? `跟随全局默认 · ${defaultResolved.name || defaultResolved.id}`
-      : options.defaultModelLabel,
+    defaultThinkingLevel: defaultResolved?.default_thinking_level,
+    description: defaultPrefix,
   };
 
   // Group stably by formatted provider label so ModelPicker never emits duplicate consecutive headers.
@@ -118,33 +279,45 @@ export function buildAgentPickerModels(
   const items: PickerModel[] = [defaultOption];
   for (const [providerLabel, groupModels] of grouped) {
     for (const model of groupModels) {
-      const supportsVision = modelSupportsImageInput(model);
-      const supportsThinking = model.thinking_levels?.some((lvl) => lvl && lvl !== 'off');
-      const capability = supportsVision ? '支持视觉理解' : '纯文本对话';
-      const description = supportsThinking ? `${capability} · 支持深度思考` : capability;
-
       items.push({
         id: model.id,
         name: model.name || model.id,
         provider: providerLabel,
         icon: renderModelIcon(model, options.resolvedTheme),
+        badge: renderPromoBadge(model),
+        trailingMeta: renderMultiplierMeta(model),
+        pricingSummary: renderPricingSummary(model) ?? providerLabel,
+        capabilities: buildModelCapabilities(model, options),
         thinkingLevels: model.thinking_levels ?? [],
-        badge: supportsVision ? (
-          <span className="inline-flex items-center gap-0.5 rounded bg-foreground/[0.06] px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
-            <ImageIcon size={10} />
-            {options.visionTagLabel}
-          </span>
-        ) : (
-          <span className="rounded bg-foreground/[0.06] px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
-            {options.textOnlyTagLabel}
-          </span>
-        ),
-        description,
+        defaultThinkingLevel: model.default_thinking_level,
       });
     }
   }
 
   return items;
+}
+
+/**
+ * Resolves localized labels for all model capability tags inside ModelPicker.
+ */
+export function buildAgentCapabilityLabels(t: TFunction): AgentModelCapabilityLabels {
+  return {
+    textOnly: t('workbench.modelCapabilities.textOnly'),
+    vision: t('workbench.modelCapabilities.vision'),
+    file: t('workbench.modelCapabilities.file'),
+    audio: t('workbench.modelCapabilities.audio'),
+    video: t('workbench.modelCapabilities.video'),
+    imageOutput: t('workbench.modelCapabilities.imageOutput'),
+    audioOutput: t('workbench.modelCapabilities.audioOutput'),
+    videoOutput: t('workbench.modelCapabilities.videoOutput'),
+    outputSuffix: (modality) => t('workbench.modelCapabilities.outputSuffix', { modality }),
+    thinking: t('workbench.modelCapabilities.thinking'),
+    tools: t('workbench.modelCapabilities.tools'),
+    structuredOutput: t('workbench.modelCapabilities.structuredOutput'),
+    webSearch: t('workbench.modelCapabilities.webSearch'),
+    contextWindow: (size) => t('workbench.modelCapabilities.contextWindow', { size }),
+    maxOutput: (size) => t('workbench.modelCapabilities.maxOutput', { size }),
+  };
 }
 
 /**

@@ -725,6 +725,7 @@
     },
     "thinking": {
       "label": "Thinking level",
+      "capabilityTag": "Thinking",
       "default": "Default",
       "unselected": "No thinking level selected",
       "unsupported": "This model does not support adjustable thinking levels.",
@@ -827,6 +828,23 @@
         "dataCommand": "Data Command",
         "swissGrid": "Swiss Grid"
       }
+    },
+    "modelCapabilities": {
+      "textOnly": "Text",
+      "vision": "Vision",
+      "file": "Files",
+      "audio": "Audio",
+      "video": "Video",
+      "imageOutput": "Image out",
+      "audioOutput": "Audio out",
+      "videoOutput": "Video out",
+      "outputSuffix": "{{modality}} out",
+      "thinking": "Thinking",
+      "tools": "Tools",
+      "structuredOutput": "Structured",
+      "webSearch": "Web search",
+      "contextWindow": "{{size}} context",
+      "maxOutput": "{{size}} output"
     }
   },
   "startup": "Starting…"

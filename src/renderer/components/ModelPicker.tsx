@@ -8,10 +8,16 @@ import {
   type Transition,
   type Variants,
 } from 'motion/react';
-import React, { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { DiscreteSlider, cn, modelSelectionThinking } from '@motus-ai/seed-sdk/react';
+import { DiscreteSlider, cn } from '@motus-ai/seed-sdk/react';
 import { getLiquidGlassFloatingStyle } from './LiquidGlass';
+
+export type PickerModelCapability = {
+  id: string;
+  label: string;
+  icon?: React.ReactNode;
+};
 
 export type PickerModel = {
   id: string;
@@ -19,11 +25,35 @@ export type PickerModel = {
   provider?: string;
   icon?: React.ReactNode;
   badge?: React.ReactNode;
+  trailingMeta?: React.ReactNode;
+  pricingSummary?: React.ReactNode;
   description?: string;
+  capabilities?: readonly PickerModelCapability[];
   thinkingLevels?: readonly string[];
+  defaultThinkingLevel?: string;
   speed?: number;
   intelligence?: number;
 };
+
+/**
+ * Resolves the active thinking level for a model, preferring the existing valid level,
+ * otherwise 'medium' (balanced default), Cloud default_effort, or the middle non-off level.
+ */
+export function resolvePreferredThinkingLevel(
+  levels: readonly string[] | undefined,
+  currentValue?: string,
+  defaultEffort?: string | null,
+): string {
+  if (!levels || levels.length <= 1) return '';
+  if (currentValue && levels.includes(currentValue)) return currentValue;
+  if (levels.includes('medium')) return 'medium';
+  if (defaultEffort && levels.includes(defaultEffort)) return defaultEffort;
+  const nonOff = levels.filter((lvl) => lvl && lvl !== 'off' && lvl !== 'none');
+  if (nonOff.length > 0) {
+    return nonOff[Math.floor((nonOff.length - 1) / 2)];
+  }
+  return '';
+}
 
 export type ModelPickerThinkingLabels = {
   label: string;
@@ -52,7 +82,9 @@ const DEFAULT_THINKING_LABELS: ModelPickerThinkingLabels = {
 type Phase = 'closed' | 'open' | 'closing';
 type Point = { x: number; y: number };
 
-const PANEL_WIDTH = 288;
+const PANEL_WIDTH = 296;
+const SIDE_CARD_WIDTH = 264;
+const SIDE_CARD_GAP = 4;
 const PANEL_RADIUS = 16;
 const LIST_MAX_HEIGHT = 320;
 const EDGE = 8;
@@ -133,6 +165,27 @@ function Meter({ label, value }: { label: string; value: number }) {
   );
 }
 
+function renderCapabilityTags(capabilities: readonly PickerModelCapability[]) {
+  return (
+    <div data-slot="model-picker-capabilities" className="flex min-h-5 flex-wrap items-center gap-1.5">
+      {capabilities.map((cap) => (
+        <span
+          key={cap.id}
+          data-slot="model-picker-capability-tag"
+          className="inline-flex items-center gap-1 rounded-[6px] bg-black/[0.05] px-1.5 py-0.5 text-[11px] font-medium leading-4 text-black/60 dark:bg-white/[0.08] dark:text-white/65"
+        >
+          {cap.icon && (
+            <span className="grid size-3 shrink-0 place-items-center opacity-80" aria-hidden="true">
+              {cap.icon}
+            </span>
+          )}
+          <span>{cap.label}</span>
+        </span>
+      ))}
+    </div>
+  );
+}
+
 export type ModelPickerProps = Omit<React.ComponentProps<'div'>, 'onChange' | 'defaultValue' | 'children'> & {
   models: PickerModel[];
   value?: string;
@@ -192,6 +245,8 @@ export function ModelPicker({
   const [picked, setPicked] = useState<string | undefined>(undefined);
   const [query, setQuery] = useState('');
   const [active, setActive] = useState(0);
+  const [detailVisible, setDetailVisible] = useState(false);
+  const [sideCardSide, setSideCardSide] = useState<'left' | 'right'>('right');
 
   const rootRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -199,6 +254,7 @@ export function ModelPicker({
   const surfaceRef = useRef<HTMLDivElement>(null);
   const clipFrameRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
+  const sideCardRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const highlightRef = useRef<HTMLDivElement>(null);
@@ -206,13 +262,21 @@ export function ModelPicker({
   const placeRef = useRef<Point>({ x: 0, y: 0 });
   const heightRef = useRef(0);
   const runningRef = useRef<AnimationPlaybackControls[]>([]);
+  const draggingSliderRef = useRef(false);
+  const pointerInListRef = useRef(false);
+  const pointerInCardRef = useRef(false);
+  const hideDetailTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const selectedIndexRef = useRef(0);
 
   const open = phase === 'open';
   const panelRadius = surfaceVariant === 'glass' ? 18 : PANEL_RADIUS;
   const resolvedThinkingLabels = thinkingLabels ?? DEFAULT_THINKING_LABELS;
   const selectedThinkingLevels = selected?.thinkingLevels ?? [];
-  const hasAdjustableThinking = Boolean(onThinkingChange && selectedThinkingLevels.length > 1);
-  const resolvedThinkingValue = modelSelectionThinking(selectedThinkingLevels, thinkingValue ?? '');
+  const resolvedThinkingValue = resolvePreferredThinkingLevel(
+    selectedThinkingLevels,
+    thinkingValue,
+    selected?.defaultThinkingLevel,
+  );
   const thinkingDisplayLabel =
     onThinkingChange && resolvedThinkingValue
       ? resolvedThinkingLabels.levels[resolvedThinkingValue] || resolvedThinkingValue
@@ -221,13 +285,49 @@ export function ModelPicker({
     const q = query.trim().toLowerCase();
     return q ? models.filter((model) => `${model.name} ${model.provider ?? ''}`.toLowerCase().includes(q)) : models;
   }, [models, query]);
+  selectedIndexRef.current = selected ? filtered.findIndex((model) => model.id === selected.id) : -1;
   const detailed = models.some((model) => model.description || model.speed || model.intelligence);
   const current = filtered[active];
+  const showSideCard = Boolean(
+    open &&
+      detailVisible &&
+      current &&
+      (current.capabilities?.length ||
+        current.description ||
+        current.pricingSummary ||
+        onThinkingChange ||
+        (detailed && (current.speed !== undefined || current.intelligence !== undefined))),
+  );
+
+  const cancelHideDetail = useCallback(() => {
+    if (hideDetailTimerRef.current !== null) {
+      clearTimeout(hideDetailTimerRef.current);
+      hideDetailTimerRef.current = null;
+    }
+  }, []);
+
+  const scheduleHideDetail = useCallback(() => {
+    cancelHideDetail();
+    hideDetailTimerRef.current = setTimeout(() => {
+      hideDetailTimerRef.current = null;
+      if (pointerInListRef.current || pointerInCardRef.current || draggingSliderRef.current) {
+        return;
+      }
+      setDetailVisible(false);
+      if (selectedIndexRef.current >= 0) {
+        setActive(selectedIndexRef.current);
+      }
+    }, 140);
+  }, [cancelHideDetail]);
 
   const show = () => {
     if (disabled || phase !== 'closed') {
       return;
     }
+    cancelHideDetail();
+    pointerInListRef.current = false;
+    pointerInCardRef.current = false;
+    setDetailVisible(false);
     setQuery('');
     const idx = selected ? models.indexOf(selected) : -1;
     setActive(Math.max(0, idx));
@@ -239,6 +339,10 @@ export function ModelPicker({
     if (phase !== 'open') {
       return;
     }
+    cancelHideDetail();
+    pointerInListRef.current = false;
+    pointerInCardRef.current = false;
+    setDetailVisible(false);
     const triggerWidth = triggerRef.current?.getBoundingClientRect().width ?? 0;
     const skipMotion = reduced || triggerWidth === 0;
     setFoldTo(to);
@@ -256,16 +360,17 @@ export function ModelPicker({
       onChange?.(model.id);
     }
     if (onThinkingChange) {
-      const nextThinking = modelSelectionThinking(model.thinkingLevels, thinkingValue ?? '');
+      const nextThinking = resolvePreferredThinkingLevel(
+        model.thinkingLevels,
+        thinkingValue,
+        model.defaultThinkingLevel,
+      );
       if (nextThinking !== (thinkingValue ?? '')) {
         onThinkingChange(nextThinking);
       }
     }
     setPicked(model.id);
-    const keepOpenForThinking = Boolean(onThinkingChange && (model.thinkingLevels?.length ?? 0) > 1);
-    if (!keepOpenForThinking) {
-      close(model.id, via);
-    }
+    close(model.id, via);
   };
 
   // a native overflow:hidden rounded viewport (clipFrameRef) expands around the chosen row and folds smoothly back onto the pill
@@ -471,7 +576,40 @@ export function ModelPicker({
     });
   }, [phase, foldTo, panelRadius, reduced, searchable]);
 
-  useEffect(() => () => runningRef.current.forEach((control) => control.stop()), []);
+  useEffect(
+    () => () => {
+      runningRef.current.forEach((control) => control.stop());
+      cancelHideDetail();
+    },
+    [cancelHideDetail],
+  );
+
+  const positionSideCard = useCallback(() => {
+    const card = sideCardRef.current;
+    if (!open || !card) {
+      return;
+    }
+    const mainX = placeRef.current.x;
+    const mainY = placeRef.current.y;
+    const mainH = heightRef.current || contentRef.current?.offsetHeight || 0;
+    const cardH = card.offsetHeight;
+    const rightX = mainX + PANEL_WIDTH + SIDE_CARD_GAP;
+    const leftX = mainX - SIDE_CARD_GAP - SIDE_CARD_WIDTH;
+    let nextSide: 'left' | 'right' = 'right';
+    let x = rightX;
+    if (rightX + SIDE_CARD_WIDTH > window.innerWidth - EDGE && leftX >= EDGE) {
+      nextSide = 'left';
+      x = leftX;
+    } else {
+      x = Math.max(EDGE, Math.min(rightX, window.innerWidth - EDGE - SIDE_CARD_WIDTH));
+    }
+    const preferBottomAlign = mainY + mainH > window.innerHeight * 0.65;
+    const rawY = preferBottomAlign && cardH > 0 ? mainY + mainH - cardH : mainY;
+    const y = Math.max(EDGE, Math.min(rawY, Math.max(EDGE, window.innerHeight - EDGE - cardH)));
+    card.style.left = `${x}px`;
+    card.style.top = `${y}px`;
+    setSideCardSide((prev) => (prev === nextSide ? prev : nextSide));
+  }, [open]);
 
   // filtering changes the panel height, so both surface and clipFrame follow it
   useEffect(() => {
@@ -485,6 +623,7 @@ export function ModelPicker({
       const height = content.offsetHeight;
       if (height !== heightRef.current) {
         heightRef.current = height;
+        positionSideCard();
         if (reduced || (triggerRef.current?.getBoundingClientRect().width ?? 0) === 0) {
           surface.style.height = `${height}px`;
           clipFrame.style.height = `${height}px`;
@@ -502,23 +641,43 @@ export function ModelPicker({
     });
     observer.observe(content);
     return () => observer.disconnect();
-  }, [open, phase, reduced]);
+  }, [open, phase, positionSideCard, reduced]);
+
+  useLayoutEffect(() => {
+    positionSideCard();
+  }, [positionSideCard, showSideCard, current?.id, filtered.length, phase]);
 
   useEffect(() => {
     if (!open) {
+      draggingSliderRef.current = false;
       return;
     }
+    const clearDrag = () => {
+      draggingSliderRef.current = false;
+      if (!pointerInListRef.current && !pointerInCardRef.current) {
+        scheduleHideDetail();
+      }
+    };
     const outside = (event: PointerEvent) => {
       const target = event.target as Node | null;
-      if (target && !rootRef.current?.contains(target) && !contentRef.current?.contains(target)) {
+      if (
+        target &&
+        !rootRef.current?.contains(target) &&
+        !contentRef.current?.contains(target) &&
+        !sideCardRef.current?.contains(target)
+      ) {
         close(selectedId, false);
       }
     };
     const resize = () => close(selectedId, false);
     document.addEventListener('pointerdown', outside);
+    window.addEventListener('pointerup', clearDrag);
+    window.addEventListener('pointercancel', clearDrag);
     window.addEventListener('resize', resize);
     return () => {
       document.removeEventListener('pointerdown', outside);
+      window.removeEventListener('pointerup', clearDrag);
+      window.removeEventListener('pointercancel', clearDrag);
       window.removeEventListener('resize', resize);
     };
   });
@@ -580,10 +739,14 @@ export function ModelPicker({
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault();
       if (count) {
+        cancelHideDetail();
+        setDetailVisible(true);
         setActive((n) => (n + (event.key === 'ArrowDown' ? 1 : -1) + count) % count);
       }
     } else if (event.key === 'Home' || event.key === 'End') {
       event.preventDefault();
+      cancelHideDetail();
+      setDetailVisible(true);
       setActive(event.key === 'Home' ? 0 : Math.max(0, count - 1));
     } else if (event.key === 'Enter') {
       event.preventDefault();
@@ -684,6 +847,10 @@ export function ModelPicker({
                 tabIndex={searchable ? undefined : -1}
                 aria-label={ariaLabelPrefix}
                 aria-activedescendant={!searchable && current ? `${id}-option-${active}` : undefined}
+                onPointerLeave={() => {
+                  pointerInListRef.current = false;
+                  scheduleHideDetail();
+                }}
                 className={cn(
                   'relative p-1.5 outline-none [scrollbar-width:none]',
                   phase === 'closing' ? 'overflow-hidden' : 'overflow-y-auto',
@@ -712,7 +879,14 @@ export function ModelPicker({
                           aria-selected={isSelected}
                           data-id={model.id}
                           data-index={i}
-                          onPointerMove={() => setActive(i)}
+                          onPointerMove={() => {
+                            if (!draggingSliderRef.current) {
+                              cancelHideDetail();
+                              pointerInListRef.current = true;
+                              setActive(i);
+                              setDetailVisible(true);
+                            }
+                          }}
                           onMouseDown={(event) => event.preventDefault()}
                           onClick={() => choose(model, 'pointer')}
                           className={cn(
@@ -728,25 +902,38 @@ export function ModelPicker({
                           >
                             {model.icon}
                           </span>
-                          <span className="relative min-w-0 flex-1 truncate">{model.name}</span>
-                          {model.badge && (
+                          <span className="relative flex min-w-0 flex-1 items-center gap-1.5">
+                            <span className="truncate">{model.name}</span>
+                            {model.badge && (
+                              <span
+                                className={cn(
+                                  'shrink-0 transition-opacity duration-150',
+                                  phase === 'closing' && 'opacity-0',
+                                )}
+                              >
+                                {model.badge}
+                              </span>
+                            )}
+                          </span>
+                          {model.trailingMeta && (
                             <span
+                              data-slot="model-picker-trailing-meta"
                               className={cn(
-                                'relative shrink-0 transition-opacity duration-150',
+                                'relative shrink-0 text-[11.5px] tabular-nums transition-opacity duration-150',
                                 phase === 'closing' && 'opacity-0',
                               )}
                             >
-                              {model.badge}
+                              {model.trailingMeta}
                             </span>
                           )}
-                          {isSelected && (
-                            <Check
-                              className={cn(
-                                'relative size-3.5 shrink-0 opacity-60 transition-opacity duration-150',
-                                phase === 'closing' && 'opacity-0',
-                              )}
-                            />
-                          )}
+                          <span
+                            className={cn(
+                              'relative grid size-3.5 shrink-0 place-items-center transition-opacity duration-150',
+                              phase === 'closing' && 'opacity-0',
+                            )}
+                          >
+                            {isSelected && <Check className="size-3.5 opacity-60" />}
+                          </span>
                         </div>
                       );
                     })}
@@ -756,75 +943,123 @@ export function ModelPicker({
                   <div className="px-2.5 py-6 text-center text-[13px] text-black/40 dark:text-white/40">{emptyText}</div>
                 )}
               </div>
-
-              {onThinkingChange ? (
+              </div>
+            </div>
+            {showSideCard && current && (
+              <div
+                ref={sideCardRef}
+                data-slot="model-picker-detail-card"
+                data-side={sideCardSide}
+                data-surface={surfaceVariant}
+                onKeyDown={onPanelKey}
+                onPointerEnter={() => {
+                  pointerInCardRef.current = true;
+                  cancelHideDetail();
+                }}
+                onPointerLeave={() => {
+                  pointerInCardRef.current = false;
+                  scheduleHideDetail();
+                }}
+                style={{
+                  width: SIDE_CARD_WIDTH,
+                  borderRadius: `${panelRadius}px`,
+                  ...(surfaceVariant === 'glass' ? getLiquidGlassFloatingStyle(appearance, 'panel') : undefined),
+                }}
+                className={cn(
+                  'fixed top-0 left-0 z-[71] text-black/90 dark:text-white/90',
+                  surfaceVariant !== 'glass' &&
+                    'border border-black/[0.08] bg-white shadow-[0_12px_40px_-12px_rgba(0,0,0,0.22)] dark:border-white/[0.08] dark:bg-[#1c1c1c] dark:shadow-[0_12px_40px_-12px_rgba(0,0,0,0.68)]',
+                )}
+              >
                 <div
-                  data-slot="model-picker-thinking"
-                  role="group"
-                  aria-label={resolvedThinkingLabels.label}
-                  className="flex flex-col gap-1 border-t border-black/[0.06] px-3.5 pt-2 pb-2.5 dark:border-white/[0.06]"
+                  aria-hidden="true"
+                  className={cn('absolute top-0 bottom-0', sideCardSide === 'right' ? '-left-2 w-2' : '-right-2 w-2')}
+                />
+                <motion.div
+                  key={`${current.id}:${sideCardSide}`}
+                  initial={reduced ? false : { opacity: 0, x: sideCardSide === 'right' ? -6 : 6, scale: 0.98 }}
+                  animate={{ opacity: 1, x: 0, scale: 1 }}
+                  transition={reduced ? INSTANT : { duration: 0.16, ease: [0.2, 0.9, 0.3, 1] }}
+                  className="flex flex-col gap-2.5 p-3.5"
                 >
-                  {hasAdjustableThinking ? (
-                    <>
-                      <div className="flex items-center justify-between gap-2 text-[11px] font-medium text-black/45 dark:text-white/45">
-                        <span className="shrink-0">{resolvedThinkingLabels.label}</span>
-                        {current?.description && (
-                          <span className="min-w-0 truncate font-normal text-black/55 dark:text-white/55">
-                            {current.description}
-                          </span>
-                        )}
+                  <div className="flex flex-col gap-1">
+                    <div className="flex items-center gap-2">
+                      <span className="grid size-4 shrink-0 place-items-center">{current.icon}</span>
+                      <span className="min-w-0 truncate text-[13px] font-semibold">{current.name}</span>
+                      {current.badge && <span className="shrink-0">{current.badge}</span>}
+                    </div>
+                    {(current.pricingSummary || current.description) && (
+                      <div className="text-[11.5px] leading-4 text-black/50 dark:text-white/50">
+                        {current.pricingSummary ?? current.description}
                       </div>
-                      <DiscreteSlider
-                        key={`${selected.id}:${selectedThinkingLevels.join('\0')}`}
-                        label={resolvedThinkingLabels.label}
-                        value={resolvedThinkingValue}
-                        active={open}
-                        options={selectedThinkingLevels.map((level) => ({
-                          value: level,
-                          label: resolvedThinkingLabels.levels[level] || level,
-                        }))}
-                        placeholder={resolvedThinkingLabels.default}
-                        unselectedLabel={resolvedThinkingLabels.unselected}
-                        onChange={onThinkingChange}
-                      />
-                    </>
-                  ) : (
-                    <div className="flex items-center justify-between gap-2 text-[12px] text-black/45 dark:text-white/45">
-                      <span className="min-w-0 truncate text-black/70 dark:text-white/70">
-                        {current?.description ?? current?.name ?? selected.name}
-                      </span>
-                      <span className="shrink-0 text-[11px]">{resolvedThinkingLabels.unsupported}</span>
+                    )}
+                  </div>
+
+                  {current.capabilities && current.capabilities.length > 0 && (
+                    <div className="border-t border-black/[0.06] pt-2.5 dark:border-white/[0.06]">
+                      {renderCapabilityTags(current.capabilities)}
                     </div>
                   )}
-                </div>
-              ) : detailed && current ? (
-                <div className="flex flex-col gap-1.5 border-t border-black/[0.06] px-3.5 py-3 text-[12px] text-black/45 dark:border-white/[0.06] dark:text-white/45">
-                  <span className="relative grid">
-                    <AnimatePresence mode="popLayout" initial={false}>
-                      <motion.span
-                        key={current.id}
-                        initial={{ opacity: 0, y: 4, filter: 'blur(3px)' }}
-                        animate={{ opacity: 1, y: 0, filter: 'blur(0px)' }}
-                        exit={{ opacity: 0, y: -4, filter: 'blur(3px)' }}
-                        transition={reduced ? INSTANT : SLIDE}
-                        className="col-start-1 row-start-1 truncate text-black/70 dark:text-white/70"
-                      >
-                        {current.description ?? current.name}
-                      </motion.span>
-                    </AnimatePresence>
-                  </span>
-                  {(current.speed !== undefined || current.intelligence !== undefined) && (
-                    <span className="flex items-center gap-5">
+
+                  {detailed && (current.speed !== undefined || current.intelligence !== undefined) && (
+                    <div className="flex items-center gap-4 border-t border-black/[0.06] pt-2.5 text-[11.5px] text-black/50 dark:border-white/[0.06] dark:text-white/50">
                       {current.speed !== undefined && <Meter label={speedLabel} value={current.speed} />}
                       {current.intelligence !== undefined && (
                         <Meter label={intelligenceLabel} value={current.intelligence} />
                       )}
-                    </span>
+                    </div>
                   )}
-                </div>
-              ) : null}
+
+                  {onThinkingChange && (
+                    <div
+                      data-slot="model-picker-thinking"
+                      role="group"
+                      aria-label={resolvedThinkingLabels.label}
+                      className="flex flex-col gap-1.5 border-t border-black/[0.06] pt-2.5 dark:border-white/[0.06]"
+                      onPointerDownCapture={() => {
+                        draggingSliderRef.current = true;
+                      }}
+                    >
+                      <div className="text-[11px] font-medium text-black/45 dark:text-white/45">
+                        {resolvedThinkingLabels.label}
+                      </div>
+                      {(current.thinkingLevels?.length ?? 0) > 1 ? (
+                        <DiscreteSlider
+                          key={`${current.id}:${(current.thinkingLevels ?? []).join('\0')}`}
+                          label={resolvedThinkingLabels.label}
+                          value={resolvePreferredThinkingLevel(
+                            current.thinkingLevels,
+                            current.id === selectedId ? thinkingValue : undefined,
+                            current.defaultThinkingLevel,
+                          )}
+                          active={open}
+                          options={(current.thinkingLevels ?? []).map((level) => ({
+                            value: level,
+                            label: resolvedThinkingLabels.levels[level] || level,
+                          }))}
+                          placeholder={resolvedThinkingLabels.default}
+                          unselectedLabel={resolvedThinkingLabels.unselected}
+                          onChange={(nextLevel) => {
+                            if (current.id !== selectedId) {
+                              if (value === undefined) {
+                                setInner(current.id);
+                              }
+                              onChange?.(current.id);
+                              setPicked(current.id);
+                            }
+                            onThinkingChange(nextLevel);
+                          }}
+                        />
+                      ) : (
+                        <div className="text-[11px] text-black/45 dark:text-white/45">
+                          {resolvedThinkingLabels.unsupported}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </motion.div>
               </div>
-            </div>
+            )}
           </>,
           document.body,
         )

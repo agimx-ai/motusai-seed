@@ -20,7 +20,7 @@ import {
 } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from '@motus-ai/seed-sdk';
-import { modelSelectionThinking, useReducedMotion } from '@motus-ai/seed-sdk/react';
+import { useReducedMotion } from '@motus-ai/seed-sdk/react';
 import type { BuiltinAgentModelSummary } from '../../../shared/agent-runtime';
 import type {
   WorkbenchBuildAttachment,
@@ -28,9 +28,11 @@ import type {
   WorkbenchDatasetCatalogResult,
 } from '../../../shared/contracts';
 import { AppLogo } from '../../components/AppBrand';
+import { resolvePreferredThinkingLevel } from '../../components/ModelPicker';
 import { PromptComposer } from '../../components/PromptComposer';
 import {
   DEFAULT_AGENT_MODEL_PICKER_ID,
+  buildAgentCapabilityLabels,
   buildAgentPickerModels,
   buildAgentThinkingLabels,
 } from '../../components/agent-model-picker';
@@ -129,6 +131,8 @@ export function WorkbenchNewHero({
         defaultModelLabel: t('workbench.builder.defaultModel'),
         visionTagLabel: t('workbench.hero.visionModelTag'),
         textOnlyTagLabel: t('workbench.hero.textOnlyModelTag'),
+        thinkingTagLabel: t('workbench.thinking.capabilityTag'),
+        capabilityLabels: buildAgentCapabilityLabels(t),
       }),
     [models, resolvedTheme, t],
   );
@@ -241,7 +245,11 @@ export function WorkbenchNewHero({
           });
           const resolvedMeta = resolveActiveAgentModel(nextModels, resolvedId);
           setSelectedThinking((curr) => {
-            const valid = modelSelectionThinking(resolvedMeta?.thinking_levels, curr);
+            const valid = resolvePreferredThinkingLevel(
+              resolvedMeta?.thinking_levels,
+              curr,
+              resolvedMeta?.default_thinking_level,
+            );
             if (valid !== curr) writeHeroThinking(valid);
             return valid;
           });
@@ -343,7 +351,11 @@ export function WorkbenchNewHero({
     setSelectedDatasets([]);
     setMentionOpen(false);
     setMentionMatch(null);
-    const activeThinking = modelSelectionThinking(activeModel?.thinking_levels, selectedThinking);
+    const activeThinking = resolvePreferredThinkingLevel(
+      activeModel?.thinking_levels,
+      selectedThinking,
+      activeModel?.default_thinking_level,
+    );
     onSubmitPrompt({
       prompt: effectivePrompt,
       styleId,
