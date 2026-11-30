@@ -315,10 +315,10 @@ export function SidebarNavigation({
                 'grid h-6 w-6 place-items-center rounded-md transition-colors focus-visible:outline-none',
                 searchOpen
                   ? 'bg-[var(--sidebar-item-active)] text-foreground'
-                  : 'text-muted-foreground hover:bg-[var(--sidebar-item-active)] hover:text-foreground',
+                  : 'text-muted-foreground/75 hover:bg-[var(--sidebar-item-active)] hover:text-foreground',
               )}
             >
-              <Search size={14} strokeWidth={1.8} aria-hidden="true" />
+              <Search size={14} strokeWidth={1.75} aria-hidden="true" />
             </button>
           </Tooltip>
           <Tooltip content={`${t('nav.sortWorkbenchApps')} · ${t(sortMode === 'recent' ? 'nav.sortByRecent' : 'nav.sortByName')}`}>
@@ -330,10 +330,10 @@ export function SidebarNavigation({
                 'grid h-6 w-6 place-items-center rounded-md transition-colors focus-visible:outline-none',
                 sortMode === 'name'
                   ? 'bg-[var(--sidebar-item-active)] text-foreground'
-                  : 'text-muted-foreground hover:bg-[var(--sidebar-item-active)] hover:text-foreground',
+                  : 'text-muted-foreground/75 hover:bg-[var(--sidebar-item-active)] hover:text-foreground',
               )}
             >
-              <SlidersHorizontal size={14} strokeWidth={1.8} aria-hidden="true" />
+              <SlidersHorizontal size={14} strokeWidth={1.75} aria-hidden="true" />
             </button>
           </Tooltip>
           <Tooltip content={t('nav.importWorkbenchApp')}>
@@ -341,9 +341,9 @@ export function SidebarNavigation({
               type="button"
               aria-label={t('nav.importWorkbenchApp')}
               onClick={handleImportWorkbench}
-              className="grid h-6 w-6 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-[var(--sidebar-item-active)] hover:text-foreground focus-visible:outline-none"
+              className="grid h-6 w-6 place-items-center rounded-md text-muted-foreground/75 transition-colors hover:bg-[var(--sidebar-item-active)] hover:text-foreground focus-visible:outline-none"
             >
-              <FolderPlus size={14} strokeWidth={1.8} aria-hidden="true" />
+              <FolderPlus size={14} strokeWidth={1.75} aria-hidden="true" />
             </button>
           </Tooltip>
         </div>

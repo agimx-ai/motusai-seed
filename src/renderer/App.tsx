@@ -18,7 +18,7 @@ import { useExperienceTipCounts } from './hooks/use-experience-tip-counts';
 import { useReducedMotionPreference } from './hooks/use-reduced-motion';
 import { useTheme } from './hooks/use-theme';
 import type { View } from './lib/display';
-import { historyNeighbor, initialHistory, navigationHistory, type AppPage } from './lib/navigation-history';
+import { initialHistory, navigationHistory } from './lib/navigation-history';
 import { ExperienceTipsPage } from './pages/ExperienceTipsPage';
 import { experienceTipsLocalScope } from '../shared/experience-tips';
 import { ActivityActions, ActivityPage } from './pages/ActivityPage';
@@ -323,25 +323,11 @@ export default function App() {
   };
   const backToPlugins = () => dispatchHistory({ type: 'open', page: { view: 'plugins' } });
   const navigate = (view: Exclude<View, 'plugin-view'>) => dispatchHistory({ type: 'open', page: { view } });
-  const available = (page: AppPage) => {
-    if (page.view === 'plugin-view') {
-      return snapshot.plugins.some((plugin) => plugin.id === page.pluginRoute.pluginId && plugin.enabled && plugin.status === 'ready')
-        && navigationEntries.some((entry) => entry.key === page.pluginRoute.key && entry.view === page.pluginRoute.view);
-    }
-    if (page.view === 'plugins' && page.settingsTarget) {
-      return snapshot.plugins.some((plugin) => plugin.id === page.pluginId && plugin.enabled && plugin.status === 'ready');
-    }
-    return true;
-  };
   const windowNavigation = (
     <WindowNavigation
       className={isMac
-        ? 'absolute left-[84px] top-[6px] z-[70]'
-        : 'absolute left-2 top-[6px] z-[70] col-start-2 col-end-3'}
-      canGoBack={historyNeighbor(history, -1, available) !== history.index}
-      canGoForward={historyNeighbor(history, 1, available) !== history.index}
-      onBack={() => dispatchHistory({ type: 'step', direction: -1, available })}
-      onForward={() => dispatchHistory({ type: 'step', direction: 1, available })}
+        ? 'absolute left-[84px] top-[8px] z-[70]'
+        : 'absolute left-2 top-[8px] z-[70] col-start-2 col-end-3'}
       showSidebarToggle={isMac || sidebarCollapsed}
       collapsed={sidebarCollapsed}
       onToggle={() => setSidebarCollapsed((collapsed) => !collapsed)}

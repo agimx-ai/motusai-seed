@@ -177,8 +177,8 @@ export function Sidebar({
               : 'transform 240ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms ease-out',
         }}
       >
-        <div className="mb-2.5 flex min-h-6 items-center gap-1 px-1.5">
-          <div className="min-w-0 flex-1 truncate font-display text-[13.5px] font-semibold leading-6 tracking-[-.01em] text-foreground/85">
+        <div className="mb-3 flex min-h-7 items-center gap-1.5 px-1.5">
+          <div className="min-w-0 flex-1 truncate font-display text-[15.5px] font-semibold leading-6 tracking-[-0.02em] text-foreground">
             {appName}
           </div>
           <div className="-mr-1.5 flex shrink-0 items-center gap-1">

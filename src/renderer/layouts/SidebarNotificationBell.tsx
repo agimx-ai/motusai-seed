@@ -53,10 +53,10 @@ export function SidebarNotificationBell({
     <Tooltip content={label}>
       <button
         className={cx(
-          'relative grid h-6 w-6 shrink-0 place-items-center rounded-lg transition-colors focus-visible:outline-none',
+          'relative grid h-7 w-7 shrink-0 place-items-center rounded-lg transition-colors focus-visible:outline-none',
           count > 0
             ? 'bg-info-soft text-info hover:bg-info-hover'
-            : 'text-muted-foreground hover:bg-[var(--sidebar-item-active)] hover:text-foreground',
+            : 'text-muted-foreground/75 hover:bg-[var(--sidebar-item-active)] hover:text-foreground',
         )}
         type="button"
         onClick={() => {
@@ -68,7 +68,7 @@ export function SidebarNotificationBell({
         aria-label={label}
       >
         <motion.span className="inline-flex" style={{ rotate: swing, transformOrigin: '50% 15%' }} aria-hidden="true">
-          <Bell size={14} strokeWidth={1.8} />
+          <Bell size={15} strokeWidth={1.75} />
         </motion.span>
         {badgeCount > 0 && (
           <span

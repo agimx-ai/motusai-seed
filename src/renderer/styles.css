@@ -497,15 +497,11 @@
 }
 
 .seed-app-header--sidebar-collapsed {
-  padding-left: 192px;
-}
-
-.seed-app-header--window-navigation {
-  padding-left: 84px;
+  padding-left: 116px;
 }
 
 .seed-app-header--window-navigation-collapsed {
-  padding-left: 116px;
+  padding-left: 40px;
 }
 
 :root[data-platform='win32'] .seed-app-header {
