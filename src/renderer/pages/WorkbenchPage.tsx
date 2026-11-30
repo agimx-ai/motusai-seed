@@ -10,7 +10,7 @@ import { AnimatePresence, LayoutGroup } from 'motion/react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from '@motus-ai/seed-sdk';
-import { Button, Input, useReducedMotion } from '@motus-ai/seed-sdk/react';
+import { Button, Input, Tooltip, useReducedMotion } from '@motus-ai/seed-sdk/react';
 import type {
   SeedAppImportInspection,
   WorkbenchGitCommit,
@@ -21,8 +21,11 @@ import type {
   WorkbenchRuntimeErrorReport,
   WorkbenchSnapshot,
 } from '../../shared/workbench';
+import { getLiquidGlassFloatingStyle } from '../components/LiquidGlass';
+import { WorkbenchAssistantIcon } from '../features/workbench/WorkbenchAssistantIcon';
 import {
   WorkbenchAssistantPanel,
+  type CopilotCorner,
   type WorkbenchPendingPrompt,
 } from '../features/workbench/WorkbenchAssistantPanel';
 import { WorkbenchCloudModal } from '../features/workbench/WorkbenchCloudModal';
@@ -57,6 +60,9 @@ type WorkbenchPageProps = {
 };
 
 const BUILDER_PANEL_STORAGE_KEY = 'seed.workbench.builderPanelWidth.v1';
+const COPILOT_DOCK_STORAGE_KEY = 'seed.workbench.copilotDockMode.v1';
+const COPILOT_CORNER_STORAGE_KEY = 'seed.workbench.copilotCorner.v1';
+const COPILOT_PANEL_WIDTH_STORAGE_KEY = 'seed.workbench.copilotPanelWidth.v1';
 const BUILDER_PANEL_DEFAULT_WIDTH = 360;
 const BUILDER_PANEL_MIN_WIDTH = 300;
 const BUILDER_PANEL_MAX_WIDTH = 560;
@@ -68,6 +74,67 @@ function clampBuilderPanelWidth(width: number, splitContainerWidth?: number): nu
       ? Math.min(BUILDER_PANEL_MAX_WIDTH, Math.max(BUILDER_PANEL_MIN_WIDTH, Math.floor(splitContainerWidth - STAGE_MIN_WIDTH)))
       : BUILDER_PANEL_MAX_WIDTH;
   return Math.max(BUILDER_PANEL_MIN_WIDTH, Math.min(safeMax, Math.round(width)));
+}
+
+function readStoredPanelWidth(storageKey: string): number {
+  try {
+    const saved = Number(window.localStorage.getItem(storageKey) ?? BUILDER_PANEL_DEFAULT_WIDTH);
+    return Number.isFinite(saved) ? clampBuilderPanelWidth(saved) : BUILDER_PANEL_DEFAULT_WIDTH;
+  } catch {
+    return BUILDER_PANEL_DEFAULT_WIDTH;
+  }
+}
+
+function readStoredCopilotCorner(): CopilotCorner {
+  try {
+    const raw = window.localStorage.getItem(COPILOT_CORNER_STORAGE_KEY);
+    if (raw === 'top-left' || raw === 'top-right' || raw === 'bottom-left' || raw === 'bottom-right') {
+      return raw;
+    }
+  } catch {
+    // Ignore storage failures.
+  }
+  return 'bottom-right';
+}
+
+function readStoredCopilotDocked(): boolean {
+  try {
+    return window.localStorage.getItem(COPILOT_DOCK_STORAGE_KEY) === 'docked';
+  } catch {
+    return false;
+  }
+}
+
+function beginPanelWidthDrag(
+  startEvent: React.PointerEvent<HTMLDivElement>,
+  containerEl: HTMLDivElement | null,
+  currentWidth: number,
+  setWidth: (width: number) => void,
+  setResizing: (active: boolean) => void,
+): void {
+  if (startEvent.button !== 0) return;
+  startEvent.preventDefault();
+  const startX = startEvent.clientX;
+  const containerWidth = containerEl?.clientWidth;
+  const startWidth = clampBuilderPanelWidth(currentWidth, containerWidth);
+  setResizing(true);
+
+  const handleMove = (event: PointerEvent) => {
+    const currentContainerWidth = containerEl?.clientWidth ?? containerWidth;
+    const deltaX = startX - event.clientX;
+    setWidth(clampBuilderPanelWidth(startWidth + deltaX, currentContainerWidth));
+  };
+
+  const finish = () => {
+    setResizing(false);
+    window.removeEventListener('pointermove', handleMove);
+    window.removeEventListener('pointerup', finish);
+    window.removeEventListener('pointercancel', finish);
+  };
+
+  window.addEventListener('pointermove', handleMove);
+  window.addEventListener('pointerup', finish);
+  window.addEventListener('pointercancel', finish);
 }
 
 function deriveInitialAppName(prompt: string): string {
@@ -132,17 +199,15 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
   const [restoreDataMap, setRestoreDataMap] = useState<Record<string, boolean>>({});
   const [revertingOid, setRevertingOid] = useState<string | null>(null);
 
-  // Floating Copilot overlay (Use Mode), Docked Builder panel & Device Stage (Edit Mode)
+  // Floating/Docked Copilot overlay (Use Mode), Docked Builder panel & Device Stage (Edit Mode)
   const [copilotOpen, setCopilotOpen] = useState(false);
+  const [copilotDocked, setCopilotDocked] = useState<boolean>(readStoredCopilotDocked);
+  const [copilotCorner, setCopilotCorner] = useState<CopilotCorner>(readStoredCopilotCorner);
+  const [copilotPanelWidth, setCopilotPanelWidth] = useState(() => readStoredPanelWidth(COPILOT_PANEL_WIDTH_STORAGE_KEY));
+  const [resizingCopilotPanel, setResizingCopilotPanel] = useState(false);
+  const copilotSplitRef = useRef<HTMLDivElement>(null);
   const [builderPanelOpen, setBuilderPanelOpen] = useState(() => workbenchSidebar.snapshot().builderPanelOpen);
-  const [builderPanelWidth, setBuilderPanelWidth] = useState(() => {
-    try {
-      const saved = Number(window.localStorage.getItem(BUILDER_PANEL_STORAGE_KEY) ?? BUILDER_PANEL_DEFAULT_WIDTH);
-      return Number.isFinite(saved) ? clampBuilderPanelWidth(saved) : BUILDER_PANEL_DEFAULT_WIDTH;
-    } catch {
-      return BUILDER_PANEL_DEFAULT_WIDTH;
-    }
-  });
+  const [builderPanelWidth, setBuilderPanelWidth] = useState(() => readStoredPanelWidth(BUILDER_PANEL_STORAGE_KEY));
   const [resizingBuilderPanel, setResizingBuilderPanel] = useState(false);
   const splitContainerRef = useRef<HTMLDivElement>(null);
   const [previewDevice, setPreviewDevice] = useState<WorkbenchPreviewDevice>('desktop');
@@ -172,33 +237,55 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
     }
   }, [builderPanelWidth, resizingBuilderPanel]);
 
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(COPILOT_DOCK_STORAGE_KEY, copilotDocked ? 'docked' : 'floating');
+    } catch {
+      // Ignore storage failures in restricted contexts.
+    }
+  }, [copilotDocked]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(COPILOT_CORNER_STORAGE_KEY, copilotCorner);
+    } catch {
+      // Ignore storage failures in restricted contexts.
+    }
+  }, [copilotCorner]);
+
+  useEffect(() => {
+    if (resizingCopilotPanel) return;
+    try {
+      window.localStorage.setItem(COPILOT_PANEL_WIDTH_STORAGE_KEY, String(copilotPanelWidth));
+    } catch {
+      // Ignore storage failures in restricted contexts.
+    }
+  }, [copilotPanelWidth, resizingCopilotPanel]);
+
   const startBuilderPanelResize = useCallback(
     (startEvent: React.PointerEvent<HTMLDivElement>) => {
-      if (startEvent.button !== 0) return;
-      startEvent.preventDefault();
-      const startX = startEvent.clientX;
-      const containerWidth = splitContainerRef.current?.clientWidth;
-      const startWidth = clampBuilderPanelWidth(builderPanelWidth, containerWidth);
-      setResizingBuilderPanel(true);
-
-      const handleMove = (event: PointerEvent) => {
-        const currentContainerWidth = splitContainerRef.current?.clientWidth ?? containerWidth;
-        const deltaX = startX - event.clientX;
-        setBuilderPanelWidth(clampBuilderPanelWidth(startWidth + deltaX, currentContainerWidth));
-      };
-
-      const finish = () => {
-        setResizingBuilderPanel(false);
-        window.removeEventListener('pointermove', handleMove);
-        window.removeEventListener('pointerup', finish);
-        window.removeEventListener('pointercancel', finish);
-      };
-
-      window.addEventListener('pointermove', handleMove);
-      window.addEventListener('pointerup', finish);
-      window.addEventListener('pointercancel', finish);
+      beginPanelWidthDrag(
+        startEvent,
+        splitContainerRef.current,
+        builderPanelWidth,
+        setBuilderPanelWidth,
+        setResizingBuilderPanel,
+      );
     },
     [builderPanelWidth],
+  );
+
+  const startCopilotPanelResize = useCallback(
+    (startEvent: React.PointerEvent<HTMLDivElement>) => {
+      beginPanelWidthDrag(
+        startEvent,
+        copilotSplitRef.current,
+        copilotPanelWidth,
+        setCopilotPanelWidth,
+        setResizingCopilotPanel,
+      );
+    },
+    [copilotPanelWidth],
   );
 
   const activeAppId = snapshot?.manifest.activeAppId || snapshot?.manifest.apps[0]?.id || '';
@@ -1209,6 +1296,26 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
   const BUILDER_PANEL_SEPARATOR_WIDTH = 8;
   const builderDrawerTotalWidth = effectiveBuilderPanelWidth + BUILDER_PANEL_SEPARATOR_WIDTH;
 
+  const copilotSplitContainerWidth = copilotSplitRef.current?.clientWidth;
+  const maxCopilotPanelWidth =
+    copilotSplitContainerWidth && copilotSplitContainerWidth > 0
+      ? Math.min(
+          BUILDER_PANEL_MAX_WIDTH,
+          Math.max(BUILDER_PANEL_MIN_WIDTH, Math.floor(copilotSplitContainerWidth - STAGE_MIN_WIDTH)),
+        )
+      : BUILDER_PANEL_MAX_WIDTH;
+  const effectiveCopilotPanelWidth = clampBuilderPanelWidth(copilotPanelWidth, copilotSplitContainerWidth);
+  const copilotDrawerTotalWidth = effectiveCopilotPanelWidth + BUILDER_PANEL_SEPARATOR_WIDTH;
+  const copilotCornerPosClass =
+    copilotCorner === 'top-left'
+      ? 'top-4 left-4'
+      : copilotCorner === 'top-right'
+        ? 'top-4 right-4'
+        : copilotCorner === 'bottom-left'
+          ? 'bottom-4 left-4'
+          : 'bottom-4 right-4';
+  const isCopilotLeftCorner = copilotCorner === 'top-left' || copilotCorner === 'bottom-left';
+
   return (
     <LayoutGroup id="workbench-composer">
       <div
@@ -1217,7 +1324,7 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
         }
         className="relative flex h-full min-h-0 flex-col"
       >
-        {resizingBuilderPanel && (
+        {(resizingBuilderPanel || resizingCopilotPanel) && (
           <div className="fixed inset-0 z-50 cursor-col-resize select-none" aria-hidden="true" />
         )}
         {showHero ? (
@@ -1363,26 +1470,143 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
             </div>
           </div>
         ) : (
-          <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-background">
-            {sharedBanners}
-            {sandboxViewportContent}
+          <div ref={copilotSplitRef} className="relative flex min-h-0 flex-1 overflow-hidden bg-background">
+            <div className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background">
+              {sharedBanners}
+              {sandboxViewportContent}
 
-            <WorkbenchAssistantPanel
-              appId={effectiveAppId}
-              appName={activeApp?.name}
-              profile="workbench-copilot"
-              resolvedTheme={resolvedTheme}
-              open={copilotOpen}
-              onOpenChange={setCopilotOpen}
-              onAgentActivity={handleAgentActivity}
-              aiActivity={aiActivity}
-              pendingPrompt={pendingPrompt}
-              onPendingPromptConsumed={() => setPendingPrompt(null)}
-              onRunFinished={handleAssistantRunFinished}
-              voiceShortcutLabel={voiceShortcutLabel}
-              voiceTriggerSeq={voiceTriggerSeq}
-              scaffolding={scaffolding}
-            />
+              {copilotDocked && !copilotOpen && (
+                <div className={`pointer-events-auto absolute ${copilotCornerPosClass} z-30`}>
+                  <Tooltip
+                    content="展开业务助手"
+                    shortcut={formatShortcutTooltip(shortcutBindings.toggleAssistant)}
+                    side={isCopilotLeftCorner ? 'right' : 'left'}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => setCopilotOpen(true)}
+                      aria-label="打开工作台业务助手"
+                      style={getLiquidGlassFloatingStyle(resolvedTheme === 'dark' ? 'dark' : 'light', 'launcher')}
+                      className="grid h-10 w-10 cursor-pointer place-items-center rounded-full text-foreground transition-[transform,background-color] hover:scale-[1.04] hover:bg-black/[0.04] dark:hover:bg-white/[0.08]"
+                    >
+                      <WorkbenchAssistantIcon className="h-[19px] w-[19px] text-foreground" />
+                    </button>
+                  </Tooltip>
+                </div>
+              )}
+            </div>
+
+            <div
+              data-slot="workbench-copilot-slot"
+              data-dock-mode={copilotDocked ? 'docked' : 'floating'}
+              aria-hidden={copilotDocked && !copilotOpen ? true : undefined}
+              inert={copilotDocked && !copilotOpen ? true : undefined}
+              className={
+                copilotDocked
+                  ? copilotOpen
+                    ? 'flex h-full min-h-0 shrink-0 overflow-hidden'
+                    : 'pointer-events-none flex h-full min-h-0 shrink-0 overflow-hidden'
+                  : 'pointer-events-none absolute inset-0 z-30'
+              }
+              style={
+                copilotDocked
+                  ? {
+                      width: copilotOpen ? `${copilotDrawerTotalWidth}px` : '0px',
+                      transition:
+                        resizingCopilotPanel || reducedMotion
+                          ? 'none'
+                          : 'width 300ms cubic-bezier(0.22, 1, 0.36, 1)',
+                    }
+                  : undefined
+              }
+            >
+              <div
+                className={copilotDocked ? 'flex h-full min-h-0 shrink-0' : 'h-full w-full'}
+                style={
+                  copilotDocked
+                    ? {
+                        width: `${copilotDrawerTotalWidth}px`,
+                        opacity: copilotOpen ? 1 : 0,
+                        transform: copilotOpen ? 'translate3d(0, 0, 0)' : 'translate3d(20px, 0, 0)',
+                        transition:
+                          resizingCopilotPanel || reducedMotion
+                            ? 'none'
+                            : 'transform 260ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms ease-out',
+                      }
+                    : undefined
+                }
+              >
+                {copilotDocked && (
+                  <div
+                    key="copilot-separator"
+                    role="separator"
+                    aria-orientation="vertical"
+                    aria-label="调整业务助手面板宽度"
+                    aria-valuemin={BUILDER_PANEL_MIN_WIDTH}
+                    aria-valuemax={maxCopilotPanelWidth}
+                    aria-valuenow={effectiveCopilotPanelWidth}
+                    tabIndex={0}
+                    onPointerDown={startCopilotPanelResize}
+                    onDoubleClick={() => setCopilotPanelWidth(BUILDER_PANEL_DEFAULT_WIDTH)}
+                    onKeyDown={(event) => {
+                      if (event.key === 'ArrowLeft') {
+                        event.preventDefault();
+                        setCopilotPanelWidth((prev) =>
+                          clampBuilderPanelWidth(prev + 16, copilotSplitRef.current?.clientWidth),
+                        );
+                      } else if (event.key === 'ArrowRight') {
+                        event.preventDefault();
+                        setCopilotPanelWidth((prev) =>
+                          clampBuilderPanelWidth(prev - 16, copilotSplitRef.current?.clientWidth),
+                        );
+                      } else if (event.key === 'Home') {
+                        event.preventDefault();
+                        setCopilotPanelWidth(BUILDER_PANEL_DEFAULT_WIDTH);
+                      }
+                    }}
+                    title="拖动调整面板宽度（双击恢复默认）"
+                    className="group flex w-2 shrink-0 cursor-col-resize select-none items-center justify-center focus:outline-none"
+                  >
+                    <span
+                      className={`h-9 w-[3px] rounded-full transition-colors ${
+                        resizingCopilotPanel
+                          ? 'bg-[#007aff] dark:bg-[#0a84ff]'
+                          : 'bg-black/[0.10] group-hover:bg-black/30 group-focus-visible:bg-[#007aff] dark:bg-white/[0.12] dark:group-hover:bg-white/35'
+                      }`}
+                    />
+                  </div>
+                )}
+                <div
+                  key="copilot-panel-wrap"
+                  className={copilotDocked ? 'flex h-full min-h-0 min-w-0 flex-1 flex-col' : 'h-full w-full'}
+                >
+                  <WorkbenchAssistantPanel
+                    key="workbench-copilot-panel"
+                    appId={effectiveAppId}
+                    appName={activeApp?.name}
+                    profile="workbench-copilot"
+                    presentation={copilotDocked ? 'docked' : 'floating'}
+                    resolvedTheme={resolvedTheme}
+                    open={copilotOpen}
+                    onOpenChange={setCopilotOpen}
+                    copilotCorner={copilotCorner}
+                    onCopilotCornerChange={setCopilotCorner}
+                    onToggleCopilotDock={() => {
+                      setCopilotDocked((prev) => !prev);
+                      setCopilotOpen(true);
+                    }}
+                    onAgentActivity={handleAgentActivity}
+                    aiActivity={aiActivity}
+                    pendingPrompt={pendingPrompt}
+                    onPendingPromptConsumed={() => setPendingPrompt(null)}
+                    onRunFinished={handleAssistantRunFinished}
+                    voiceShortcutLabel={voiceShortcutLabel}
+                    voiceTriggerSeq={voiceTriggerSeq}
+                    scaffolding={scaffolding}
+                  />
+                </div>
+              </div>
+            </div>
           </div>
         )}
 

@@ -15,7 +15,9 @@ import {
   MessageSquareText,
   Mic,
   Minus,
+  PanelRight,
   Pencil,
+  PictureInPicture2,
   Plus,
   RotateCcw,
   Square,
@@ -33,6 +35,7 @@ import {
   type DragEvent,
   type FormEvent,
   type KeyboardEvent as ReactKeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
 } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from '@motus-ai/seed-sdk';
@@ -58,6 +61,7 @@ import type {
   WorkbenchDatasetCatalogItem,
   WorkbenchDatasetCatalogResult,
 } from '../../../shared/contracts';
+import { DEFAULT_POPOVER_RADIUS, getLiquidGlassFloatingStyle } from '../../components/LiquidGlass';
 import { PromptComposer } from '../../components/PromptComposer';
 import {
   DEFAULT_AGENT_MODEL_PICKER_ID,
@@ -135,6 +139,87 @@ import {
 } from './workbench-composer-store';
 import { workbenchSidebar } from './workbench-sidebar-store';
 
+export const COPILOT_LAUNCHER_SIZE = 40;
+export const COPILOT_CORNER_INSET = 16;
+
+export type CopilotCorner = 'bottom-right' | 'bottom-left' | 'top-right' | 'top-left';
+export type CopilotDockMode = 'floating' | 'docked';
+
+/**
+ * Computes responsive pixel bounds for the floating copilot drawer so Motion can spring-morph
+ * directly from the 40x40 circular launcher to the full card without CSS calc/min discontinuities.
+ */
+export function computeCopilotCardSize(
+  viewportWidth: number,
+  viewportHeight: number,
+): { width: number; height: number } {
+  const safeW = Number.isFinite(viewportWidth) && viewportWidth > 0 ? viewportWidth : 1280;
+  const safeH = Number.isFinite(viewportHeight) && viewportHeight > 0 ? viewportHeight : 800;
+  return {
+    width: Math.max(280, Math.min(420, Math.round(safeW - 32))),
+    height: Math.max(320, Math.min(560, Math.round(safeH - 120))),
+  };
+}
+
+/**
+ * Resolves the top-left coordinates (relative to the floating host box) for a snapped corner.
+ */
+export function computeCopilotCornerPosition(
+  corner: CopilotCorner,
+  containerWidth: number,
+  containerHeight: number,
+  surfaceWidth: number,
+  surfaceHeight: number,
+  inset = COPILOT_CORNER_INSET,
+): { x: number; y: number } {
+  const safeW = Math.max(surfaceWidth + inset * 2, Math.round(containerWidth));
+  const safeH = Math.max(surfaceHeight + inset * 2, Math.round(containerHeight));
+  const isLeft = corner === 'top-left' || corner === 'bottom-left';
+  const isTop = corner === 'top-left' || corner === 'top-right';
+  return {
+    x: isLeft ? inset : Math.max(inset, safeW - inset - surfaceWidth),
+    y: isTop ? inset : Math.max(inset, safeH - inset - surfaceHeight),
+  };
+}
+
+/**
+ * Clamps free drag coordinates cleanly inside the workbench stage bounds.
+ */
+export function clampCopilotDragPosition(
+  x: number,
+  y: number,
+  containerWidth: number,
+  containerHeight: number,
+  surfaceWidth: number,
+  surfaceHeight: number,
+  inset = 8,
+): { x: number; y: number } {
+  const maxX = Math.max(inset, containerWidth - surfaceWidth - inset);
+  const maxY = Math.max(inset, containerHeight - surfaceHeight - inset);
+  return {
+    x: Math.max(inset, Math.min(maxX, Math.round(x))),
+    y: Math.max(inset, Math.min(maxY, Math.round(y))),
+  };
+}
+
+/**
+ * Chooses the nearest corner using position plus fling velocity projection (Mac PiP feel).
+ */
+export function resolveNearestCopilotCorner(
+  centerX: number,
+  centerY: number,
+  containerWidth: number,
+  containerHeight: number,
+  velocityX = 0,
+  velocityY = 0,
+): CopilotCorner {
+  const projectedX = centerX + velocityX * 0.12;
+  const projectedY = centerY + velocityY * 0.12;
+  const horizontal = projectedX < containerWidth / 2 ? 'left' : 'right';
+  const vertical = projectedY < containerHeight / 2 ? 'top' : 'bottom';
+  return `${vertical}-${horizontal}` as CopilotCorner;
+}
+
 export type WorkbenchPendingPrompt = {
   id: string;
   text: string;
@@ -149,10 +234,13 @@ type WorkbenchAssistantPanelProps = {
   appId: string;
   appName?: string;
   profile?: WorkbenchAssistantProfile;
-  presentation?: 'docked' | 'centered';
+  presentation?: 'docked' | 'centered' | 'floating';
   resolvedTheme?: 'light' | 'dark';
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  copilotCorner?: CopilotCorner;
+  onCopilotCornerChange?: (corner: CopilotCorner) => void;
+  onToggleCopilotDock?: () => void;
   canvasSelections?: readonly WorkbenchCanvasSelection[];
   activeSelectionId?: string | null;
   onFocusSelection?: (id: string) => void;
@@ -174,10 +262,13 @@ export function WorkbenchAssistantPanel({
   appId,
   appName,
   profile = 'workbench-build',
-  presentation = 'docked',
+  presentation,
   resolvedTheme = 'light',
   open,
   onOpenChange,
+  copilotCorner = 'bottom-right',
+  onCopilotCornerChange,
+  onToggleCopilotDock,
   canvasSelections = [],
   activeSelectionId = null,
   onFocusSelection,
@@ -194,7 +285,10 @@ export function WorkbenchAssistantPanel({
   scaffolding = false,
 }: WorkbenchAssistantPanelProps) {
   const isCopilot = profile === 'workbench-copilot';
-  const isCenteredBuild = !isCopilot && presentation === 'centered';
+  const resolvedPresentation = presentation ?? (isCopilot ? 'floating' : 'docked');
+  const isFloatingCopilot = isCopilot && resolvedPresentation === 'floating';
+  const isDockedCopilot = isCopilot && resolvedPresentation === 'docked';
+  const isCenteredBuild = !isCopilot && resolvedPresentation === 'centered';
   const scopeKey = appId ? assistantScopeKey(profile, appId) : '';
   const { t, i18n } = useTranslation();
   const locale = i18n.language || 'zh-CN';
@@ -226,6 +320,72 @@ export function WorkbenchAssistantPanel({
   const [pendingQuestion, setPendingQuestion] = useState<BuiltinAgentPendingQuestion | null>(null);
   const [answeringQuestion, setAnsweringQuestion] = useState(false);
   const [nextStepSuggestion, setNextStepSuggestion] = useState('');
+  const [copilotCardSize, setCopilotCardSize] = useState(() =>
+    typeof window !== 'undefined'
+      ? computeCopilotCardSize(window.innerWidth, window.innerHeight)
+      : computeCopilotCardSize(1280, 800),
+  );
+  const floatingHostRef = useRef<HTMLDivElement>(null);
+  const [floatingHostSize, setFloatingHostSize] = useState(() =>
+    typeof window !== 'undefined'
+      ? { width: window.innerWidth, height: window.innerHeight }
+      : { width: 1280, height: 800 },
+  );
+  const [localCorner, setLocalCorner] = useState<CopilotCorner>(copilotCorner);
+  const effectiveCorner = onCopilotCornerChange ? copilotCorner : localCorner;
+  const [dragState, setDragState] = useState<{
+    x: number;
+    y: number;
+    previewCorner: CopilotCorner;
+  } | null>(null);
+  const pointerDragRef = useRef<{
+    moved: boolean;
+    pointerId: number;
+    startClientX: number;
+    startClientY: number;
+    originX: number;
+    originY: number;
+    surfaceWidth: number;
+    surfaceHeight: number;
+    containerWidth: number;
+    containerHeight: number;
+    lastClientX: number;
+    lastClientY: number;
+    lastTime: number;
+    vx: number;
+    vy: number;
+  } | null>(null);
+  const suppressLauncherClickRef = useRef(false);
+  const onCopilotCornerChangeRef = useRef(onCopilotCornerChange);
+  onCopilotCornerChangeRef.current = onCopilotCornerChange;
+
+  useEffect(() => {
+    setLocalCorner(copilotCorner);
+  }, [copilotCorner]);
+
+  useEffect(() => {
+    if (!isFloatingCopilot || typeof window === 'undefined') return;
+    const syncSizes = () => {
+      const el = floatingHostRef.current;
+      const hostW = el && el.clientWidth > 0 ? Math.round(el.clientWidth) : window.innerWidth;
+      const hostH = el && el.clientHeight > 0 ? Math.round(el.clientHeight) : window.innerHeight;
+      setFloatingHostSize((prev) => (prev.width === hostW && prev.height === hostH ? prev : { width: hostW, height: hostH }));
+      const nextCard = computeCopilotCardSize(hostW, hostH);
+      setCopilotCardSize((prev) => (prev.width === nextCard.width && prev.height === nextCard.height ? prev : nextCard));
+    };
+    syncSizes();
+    const el = floatingHostRef.current;
+    let observer: ResizeObserver | undefined;
+    if (el && typeof ResizeObserver !== 'undefined') {
+      observer = new ResizeObserver(syncSizes);
+      observer.observe(el);
+    }
+    window.addEventListener('resize', syncSizes);
+    return () => {
+      window.removeEventListener('resize', syncSizes);
+      observer?.disconnect();
+    };
+  }, [isFloatingCopilot]);
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -1506,283 +1666,559 @@ export function WorkbenchAssistantPanel({
     </div>
   );
 
-  // Use Mode (`workbench-copilot`): Bottom-Right Circular Launcher (Closed) <-> Integrated Corner Card (Open)
+  const startSurfaceDrag = (event: ReactPointerEvent<HTMLElement>, isLauncher: boolean) => {
+    if (!isFloatingCopilot || event.button !== 0) return;
+    if (!isLauncher) {
+      const target = event.target as HTMLElement | null;
+      if (target?.closest('button, input, textarea, select, [role="button"], [role="combobox"], a')) {
+        return;
+      }
+    }
+    const el = floatingHostRef.current;
+    const containerWidth = el && el.clientWidth > 0 ? Math.round(el.clientWidth) : floatingHostSize.width;
+    const containerHeight = el && el.clientHeight > 0 ? Math.round(el.clientHeight) : floatingHostSize.height;
+    const surfaceWidth = open ? copilotCardSize.width : COPILOT_LAUNCHER_SIZE;
+    const surfaceHeight = open ? copilotCardSize.height : COPILOT_LAUNCHER_SIZE;
+    const startSnapped = computeCopilotCornerPosition(
+      effectiveCorner,
+      containerWidth,
+      containerHeight,
+      surfaceWidth,
+      surfaceHeight,
+    );
+    const originX = dragState ? dragState.x : startSnapped.x;
+    const originY = dragState ? dragState.y : startSnapped.y;
+    const now = performance.now();
+
+    pointerDragRef.current = {
+      moved: false,
+      pointerId: event.pointerId,
+      startClientX: event.clientX,
+      startClientY: event.clientY,
+      originX,
+      originY,
+      surfaceWidth,
+      surfaceHeight,
+      containerWidth,
+      containerHeight,
+      lastClientX: event.clientX,
+      lastClientY: event.clientY,
+      lastTime: now,
+      vx: 0,
+      vy: 0,
+    };
+
+    const handleMove = (moveEvent: PointerEvent) => {
+      const drag = pointerDragRef.current;
+      if (!drag || moveEvent.pointerId !== drag.pointerId) return;
+      const dx = moveEvent.clientX - drag.startClientX;
+      const dy = moveEvent.clientY - drag.startClientY;
+      if (!drag.moved && Math.hypot(dx, dy) < 5) return;
+      drag.moved = true;
+
+      const moveNow = performance.now();
+      const dtSec = Math.max(0.008, (moveNow - drag.lastTime) / 1000);
+      drag.vx = (moveEvent.clientX - drag.lastClientX) / dtSec;
+      drag.vy = (moveEvent.clientY - drag.lastClientY) / dtSec;
+      drag.lastClientX = moveEvent.clientX;
+      drag.lastClientY = moveEvent.clientY;
+      drag.lastTime = moveNow;
+
+      const clamped = clampCopilotDragPosition(
+        drag.originX + dx,
+        drag.originY + dy,
+        drag.containerWidth,
+        drag.containerHeight,
+        drag.surfaceWidth,
+        drag.surfaceHeight,
+      );
+      const previewCorner = resolveNearestCopilotCorner(
+        clamped.x + drag.surfaceWidth / 2,
+        clamped.y + drag.surfaceHeight / 2,
+        drag.containerWidth,
+        drag.containerHeight,
+        drag.vx,
+        drag.vy,
+      );
+      setDragState({ x: clamped.x, y: clamped.y, previewCorner });
+    };
+
+    const handleFinish = (endEvent: PointerEvent) => {
+      const drag = pointerDragRef.current;
+      if (!drag || endEvent.pointerId !== drag.pointerId) return;
+      pointerDragRef.current = null;
+      window.removeEventListener('pointermove', handleMove);
+      window.removeEventListener('pointerup', handleFinish);
+      window.removeEventListener('pointercancel', handleFinish);
+
+      if (!drag.moved) {
+        setDragState(null);
+        return;
+      }
+
+      if (isLauncher) {
+        suppressLauncherClickRef.current = true;
+        window.setTimeout(() => {
+          suppressLauncherClickRef.current = false;
+        }, 0);
+      }
+
+      const dx = endEvent.clientX - drag.startClientX;
+      const dy = endEvent.clientY - drag.startClientY;
+      const clamped = clampCopilotDragPosition(
+        drag.originX + dx,
+        drag.originY + dy,
+        drag.containerWidth,
+        drag.containerHeight,
+        drag.surfaceWidth,
+        drag.surfaceHeight,
+      );
+      const finalCorner = resolveNearestCopilotCorner(
+        clamped.x + drag.surfaceWidth / 2,
+        clamped.y + drag.surfaceHeight / 2,
+        drag.containerWidth,
+        drag.containerHeight,
+        drag.vx,
+        drag.vy,
+      );
+      setLocalCorner(finalCorner);
+      onCopilotCornerChangeRef.current?.(finalCorner);
+      setDragState(null);
+    };
+
+    window.addEventListener('pointermove', handleMove);
+    window.addEventListener('pointerup', handleFinish);
+    window.addEventListener('pointercancel', handleFinish);
+  };
+
+  // Use Mode (`workbench-copilot`): Floating (Magnetic 4-Corner Drag + Container Transform) OR Docked Right Split
   if (isCopilot) {
-    return (
-      <div
-        className={
-          open
-            ? 'pointer-events-none absolute right-4 bottom-4 z-30 flex flex-col items-end'
-            : 'pointer-events-none absolute right-5 bottom-5 z-30 flex items-center justify-end'
-        }
-      >
-        <AnimatePresence mode="wait" initial={false}>
-          {open ? (
-            <motion.aside
-              key="workbench-copilot-card"
-              aria-label="工作台业务助手"
-              initial={reducedMotion ? false : { opacity: 0, y: 12, scale: 0.96 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={reducedMotion ? undefined : { opacity: 0, y: 10, scale: 0.96 }}
-              transition={{ duration: reducedMotion ? 0 : 0.18, ease: [0.22, 1, 0.36, 1] }}
-              style={{ transformOrigin: 'bottom right' }}
-              className={`pointer-events-auto relative flex h-[min(560px,calc(100vh-120px))] w-[min(420px,calc(100vw-2rem))] flex-col overflow-hidden rounded-2xl border bg-card/95 shadow-[0_24px_64px_-16px_rgba(0,0,0,0.34)] backdrop-blur-xl transition-colors dark:bg-card/94 ${
-                dragActive ? 'border-[#007aff]/60' : 'border-border/85'
-              }`}
-            >
-              {/* Integrated Corner Header */}
-              <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border/65 px-3.5 py-2.5">
-                <div className="flex min-w-0 items-center gap-2">
-                  <WorkbenchAssistantIcon className="h-[15px] w-[15px] shrink-0 text-foreground" />
-                  <span className="truncate text-[13px] font-medium text-foreground">
-                    业务助手
-                  </span>
-                  {busy && !pendingQuestion && (
-                    <Loader2 size={12} className="shrink-0 animate-spin text-emerald-600 dark:text-emerald-400" />
-                  )}
-                </div>
-                <div className="flex shrink-0 items-center gap-0.5">
-                  {headerModelAndReset}
-                  <Tooltip content="收起" side="bottom">
-                    <button
-                      type="button"
-                      onClick={() => onOpenChange(false)}
-                      aria-label="收起"
-                      className="grid h-7 w-7 cursor-pointer place-items-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-                    >
-                      <Minus size={15} />
-                    </button>
-                  </Tooltip>
-                </div>
-              </div>
+    const dockToggleButton = onToggleCopilotDock ? (
+      <Tooltip content={isDockedCopilot ? '转为悬浮窗' : '停靠到右侧'} side="bottom">
+        <button
+          type="button"
+          onClick={onToggleCopilotDock}
+          aria-label={isDockedCopilot ? '转为悬浮窗' : '停靠到右侧'}
+          className="grid h-7 w-7 cursor-pointer place-items-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+        >
+          {isDockedCopilot ? <PictureInPicture2 size={14} /> : <PanelRight size={14} />}
+        </button>
+      </Tooltip>
+    ) : null;
 
-              {/* Scrollable Conversation Area */}
-              {conversationBody}
+    const copilotCardContent = (
+      <>
+        {/* Integrated Header */}
+        <div
+          onPointerDown={!isDockedCopilot ? (event) => startSurfaceDrag(event, false) : undefined}
+          className={
+            isDockedCopilot
+              ? 'flex h-11 shrink-0 items-center justify-between gap-2 border-b border-black/[0.06] pr-2 pl-3.5 dark:border-white/[0.08]'
+              : 'flex shrink-0 cursor-grab items-center justify-between gap-2 border-b border-black/[0.06] px-3.5 py-2.5 select-none active:cursor-grabbing dark:border-white/[0.08]'
+          }
+        >
+          <div className="flex min-w-0 items-center gap-2">
+            <WorkbenchAssistantIcon className="h-[15px] w-[15px] shrink-0 text-foreground" />
+            <span className="truncate text-[13px] font-medium text-foreground">
+              业务助手
+            </span>
+            {busy && !pendingQuestion && (
+              <Loader2 size={12} className="shrink-0 animate-spin text-emerald-600 dark:text-emerald-400" />
+            )}
+          </div>
+          <div className="flex shrink-0 items-center gap-0.5">
+            {headerModelAndReset}
+            {dockToggleButton}
+            <Tooltip content="收起" side="bottom">
+              <button
+                type="button"
+                onClick={() => onOpenChange(false)}
+                aria-label="收起"
+                className="grid h-7 w-7 cursor-pointer place-items-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+              >
+                <Minus size={15} />
+              </button>
+            </Tooltip>
+          </div>
+        </div>
 
-              {/* Integrated Footer Slot: Question Card OR Composer (mutually exclusive) */}
-              <div className="relative shrink-0 border-t border-border/65 bg-background/35">
-                <AnimatePresence mode="wait" initial={false}>
-                  {pendingQuestion ? (
-                    <motion.div
-                      key={`copilot-question-${pendingQuestion.question_id}`}
-                      initial={reducedMotion ? false : { opacity: 0, y: 6 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      exit={reducedMotion ? undefined : { opacity: 0, y: 4 }}
-                      transition={{ duration: reducedMotion ? 0 : 0.14, ease: 'easeOut' }}
-                      className="p-2.5"
-                    >
-                      <WorkbenchQuestionCard
-                        question={pendingQuestion}
-                        compact
-                        submitting={answeringQuestion}
-                        onSubmit={(answers) => void handleSubmitQuestion(answers)}
-                        onSkip={() => void handleSkipQuestion()}
-                        onStop={handleStopRun}
-                      />
-                    </motion.div>
-                  ) : (
-                    <motion.div
-                      key="copilot-composer"
-                      initial={reducedMotion ? false : { opacity: 0, y: 6 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      exit={reducedMotion ? undefined : { opacity: 0, y: 4 }}
-                      transition={{ duration: reducedMotion ? 0 : 0.14, ease: 'easeOut' }}
-                      className="relative"
-                    >
-                      {mentionPopoverEl}
-                      <WorkbenchVoiceBeam
-                        active={isVoiceListening}
-                        processing={isVoiceTranscribing}
-                        levelRef={voice.levelRef}
-                        theme={resolvedTheme}
-                        reducedMotion={reducedMotion}
-                        type="default"
-                      >
-                        <form
-                          onSubmit={handleFormSubmit}
-                          onPaste={handlePaste}
-                          onDragOver={handleDragOver}
-                          onDragLeave={handleDragLeave}
-                          onDrop={handleDrop}
-                          className={`relative px-2.5 py-2 transition-colors ${
-                            dragActive ? 'bg-[#007aff]/[0.05]' : ''
-                          }`}
-                        >
-                          {hiddenFileInput}
-                          {(attachments.length > 0 || selectedDatasets.length > 0 || imageBlockedByModel) && (
-                            <div className="mb-1.5 flex flex-wrap items-center gap-1">{attachmentChipsContent}</div>
-                          )}
+        {/* Scrollable Conversation Area */}
+        {conversationBody}
 
-                          <div className="flex items-center gap-1.5">
-                            <div className="flex shrink-0 items-center">
-                              <Tooltip content={attachFilesLabel}>
-                                <button
-                                  type="button"
-                                  onClick={() => fileInputRef.current?.click()}
-                                  disabled={busy}
-                                  aria-label={attachFilesLabel}
-                                  className="grid h-8 w-8 cursor-pointer place-items-center rounded-full text-foreground/75 transition-colors hover:bg-muted hover:text-foreground disabled:opacity-40"
-                                >
-                                  <Plus size={16} strokeWidth={2} />
-                                </button>
-                              </Tooltip>
-                            </div>
+        {/* Integrated Footer Slot: Question Card OR Composer (mutually exclusive) */}
+        <div
+          className={
+            isDockedCopilot
+              ? 'relative shrink-0 p-2.5'
+              : 'relative shrink-0 border-t border-black/[0.06] bg-white/[0.34] dark:border-white/[0.08] dark:bg-white/[0.03]'
+          }
+        >
+          <AnimatePresence mode="wait" initial={false}>
+            {pendingQuestion ? (
+              <motion.div
+                key={`copilot-question-${pendingQuestion.question_id}`}
+                initial={reducedMotion ? false : { opacity: 0, y: 6 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={reducedMotion ? undefined : { opacity: 0, y: 4 }}
+                transition={{ duration: reducedMotion ? 0 : 0.14, ease: 'easeOut' }}
+                className={isDockedCopilot ? '' : 'p-2.5'}
+              >
+                <WorkbenchQuestionCard
+                  question={pendingQuestion}
+                  compact
+                  submitting={answeringQuestion}
+                  onSubmit={(answers) => void handleSubmitQuestion(answers)}
+                  onSkip={() => void handleSkipQuestion()}
+                  onStop={handleStopRun}
+                />
+              </motion.div>
+            ) : (
+              <motion.div
+                key="copilot-composer"
+                initial={reducedMotion ? false : { opacity: 0, y: 6 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={reducedMotion ? undefined : { opacity: 0, y: 4 }}
+                transition={{ duration: reducedMotion ? 0 : 0.14, ease: 'easeOut' }}
+                className="relative"
+              >
+                {mentionPopoverEl}
+                <WorkbenchVoiceBeam
+                  active={isVoiceListening}
+                  processing={isVoiceTranscribing}
+                  levelRef={voice.levelRef}
+                  theme={resolvedTheme}
+                  reducedMotion={reducedMotion}
+                  type="default"
+                >
+                  <form
+                    onSubmit={handleFormSubmit}
+                    onPaste={handlePaste}
+                    onDragOver={handleDragOver}
+                    onDragLeave={handleDragLeave}
+                    onDrop={handleDrop}
+                    className={`relative transition-colors ${
+                      isDockedCopilot
+                        ? 'rounded-xl border border-border/80 bg-background/85 px-2.5 py-2 shadow-2xs'
+                        : 'px-2.5 py-2'
+                    } ${dragActive ? 'bg-[#007aff]/[0.05]' : ''}`}
+                  >
+                    {hiddenFileInput}
+                    {(attachments.length > 0 || selectedDatasets.length > 0 || imageBlockedByModel) && (
+                      <div className="mb-1.5 flex flex-wrap items-center gap-1">{attachmentChipsContent}</div>
+                    )}
 
-                            {isVoiceMode ? (
-                              <>
-                                <div className="flex min-w-0 flex-1 items-center justify-between gap-2 py-1.5 leading-5">
-                                  <span className="truncate text-[13px] text-muted-foreground">
-                                    {isVoiceTranscribing
-                                      ? '正在识别语音…'
-                                      : voice.state === 'starting'
-                                        ? '正在打开麦克风…'
-                                        : 'Listening...'}
-                                  </span>
-                                  <span className="shrink-0 font-mono text-[11px] tabular-nums text-muted-foreground/80">
-                                    {formatVoiceDuration(voice.durationSec)}
-                                  </span>
-                                </div>
+                    <div className="flex items-center gap-1.5">
+                      <div className="flex shrink-0 items-center">
+                        <Tooltip content={attachFilesLabel}>
+                          <button
+                            type="button"
+                            onClick={() => fileInputRef.current?.click()}
+                            disabled={busy}
+                            aria-label={attachFilesLabel}
+                            className="grid h-8 w-8 cursor-pointer place-items-center rounded-full text-foreground/75 transition-colors hover:bg-muted hover:text-foreground disabled:opacity-40"
+                          >
+                            <Plus size={16} strokeWidth={2} />
+                          </button>
+                        </Tooltip>
+                      </div>
 
-                                <Tooltip content="完成语音输入" shortcut={voiceShortcutLabel}>
-                                  <button
-                                    type="button"
-                                    disabled={isVoiceTranscribing || voice.state === 'starting'}
-                                    onClick={() => void voice.stop()}
-                                    aria-label="完成语音输入"
-                                    className="grid h-8 w-8 shrink-0 cursor-pointer place-items-center rounded-full bg-foreground text-background shadow-xs transition-opacity hover:opacity-90 disabled:opacity-50"
-                                  >
-                                    {isVoiceTranscribing || voice.state === 'starting' ? (
-                                      <Loader2 size={14} className="animate-spin" />
-                                    ) : (
-                                      <Mic size={15} />
-                                    )}
-                                  </button>
-                                </Tooltip>
-                                <Tooltip content="取消语音输入" shortcut="Esc">
-                                  <button
-                                    type="button"
-                                    onClick={() => void voice.cancel()}
-                                    aria-label="取消语音输入"
-                                    className="grid h-8 w-8 shrink-0 cursor-pointer place-items-center rounded-full bg-muted text-foreground/80 transition-colors hover:bg-muted/80 hover:text-foreground"
-                                  >
-                                    <X size={14} />
-                                  </button>
-                                </Tooltip>
-                              </>
-                            ) : (
-                              <>
-                                <div className="relative flex min-w-0 flex-1 items-center">
-                                  {composerTextarea}
-                                  {activeGhostSuggestion && !scaffolding && (
-                                    <div
-                                      data-slot="copilot-composer-ghost"
-                                      aria-hidden="true"
-                                      className="pointer-events-none absolute inset-0 flex items-center gap-1.5 overflow-hidden py-1.5 select-none"
-                                    >
-                                      <span className="min-w-0 truncate text-[13px] leading-5 text-foreground/40">
-                                        {activeGhostSuggestion}
-                                      </span>
-                                      <kbd className="shrink-0 rounded-[5px] border border-black/[0.12] bg-black/[0.04] px-1.5 py-[1px] font-sans text-[10px] font-medium leading-[14px] text-foreground/50 dark:border-white/[0.14] dark:bg-white/[0.07]">
-                                        Tab
-                                      </kbd>
-                                    </div>
-                                  )}
-                                </div>
+                      {isVoiceMode ? (
+                        <>
+                          <div className="flex min-w-0 flex-1 items-center justify-between gap-2 py-1.5 leading-5">
+                            <span className="truncate text-[13px] text-muted-foreground">
+                              {isVoiceTranscribing
+                                ? '正在识别语音…'
+                                : voice.state === 'starting'
+                                  ? '正在打开麦克风…'
+                                  : 'Listening...'}
+                            </span>
+                            <span className="shrink-0 font-mono text-[11px] tabular-nums text-muted-foreground/80">
+                              {formatVoiceDuration(voice.durationSec)}
+                            </span>
+                          </div>
 
-                                {!busy && (
-                                  <Tooltip content="语音输入" shortcut={voiceShortcutLabel}>
-                                    <button
-                                      type="button"
-                                      disabled={!appId}
-                                      onClick={() => void voice.start()}
-                                      aria-label="语音输入"
-                                      className="grid h-8 w-8 shrink-0 cursor-pointer place-items-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-40"
-                                    >
-                                      <Mic size={15} />
-                                    </button>
-                                  </Tooltip>
-                                )}
-
-                                {busy ? (
-                                  <Tooltip content={t('workbench.builder.stop')}>
-                                    <button
-                                      type="submit"
-                                      aria-label={t('workbench.builder.stop')}
-                                      className="grid h-8 w-8 shrink-0 cursor-pointer place-items-center rounded-full bg-foreground text-background shadow-xs transition-opacity hover:opacity-90"
-                                    >
-                                      <Square size={11} fill="currentColor" strokeWidth={0} />
-                                    </button>
-                                  </Tooltip>
-                                ) : (
-                                  <Tooltip
-                                    content={
-                                      (!hasText && attachments.length === 0 && selectedDatasets.length === 0) ||
-                                      !appId ||
-                                      imageBlockedByModel
-                                        ? undefined
-                                        : t('workbench.builder.send')
-                                    }
-                                  >
-                                    <button
-                                      type="submit"
-                                      disabled={(!hasText && attachments.length === 0 && selectedDatasets.length === 0) || !appId || imageBlockedByModel}
-                                      aria-label={t('workbench.builder.send')}
-                                      className={`grid h-8 w-8 shrink-0 place-items-center rounded-full transition-all ${
-                                        (hasText || attachments.length > 0 || selectedDatasets.length > 0) && appId && !imageBlockedByModel
-                                          ? 'cursor-pointer bg-foreground text-background shadow-xs hover:opacity-90'
-                                          : 'bg-muted text-muted-foreground/60'
-                                      }`}
-                                    >
-                                      <ArrowUp size={15} strokeWidth={2.3} />
-                                    </button>
-                                  </Tooltip>
-                                )}
-                              </>
+                          <Tooltip content="完成语音输入" shortcut={voiceShortcutLabel}>
+                            <button
+                              type="button"
+                              disabled={isVoiceTranscribing || voice.state === 'starting'}
+                              onClick={() => void voice.stop()}
+                              aria-label="完成语音输入"
+                              className="grid h-8 w-8 shrink-0 cursor-pointer place-items-center rounded-full bg-foreground text-background shadow-xs transition-opacity hover:opacity-90 disabled:opacity-50"
+                            >
+                              {isVoiceTranscribing || voice.state === 'starting' ? (
+                                <Loader2 size={14} className="animate-spin" />
+                              ) : (
+                                <Mic size={15} />
+                              )}
+                            </button>
+                          </Tooltip>
+                          <Tooltip content="取消语音输入" shortcut="Esc">
+                            <button
+                              type="button"
+                              onClick={() => void voice.cancel()}
+                              aria-label="取消语音输入"
+                              className="grid h-8 w-8 shrink-0 cursor-pointer place-items-center rounded-full bg-muted text-foreground/80 transition-colors hover:bg-muted/80 hover:text-foreground"
+                            >
+                              <X size={14} />
+                            </button>
+                          </Tooltip>
+                        </>
+                      ) : (
+                        <>
+                          <div className="relative flex min-w-0 flex-1 items-center">
+                            {composerTextarea}
+                            {activeGhostSuggestion && !scaffolding && (
+                              <div
+                                data-slot="copilot-composer-ghost"
+                                aria-hidden="true"
+                                className="pointer-events-none absolute inset-0 flex items-center gap-1.5 overflow-hidden py-1.5 select-none"
+                              >
+                                <span className="min-w-0 truncate text-[13px] leading-5 text-foreground/40">
+                                  {activeGhostSuggestion}
+                                </span>
+                                <kbd className="shrink-0 rounded-[5px] border border-black/[0.12] bg-black/[0.04] px-1.5 py-[1px] font-sans text-[10px] font-medium leading-[14px] text-foreground/50 dark:border-white/[0.14] dark:bg-white/[0.07]">
+                                  Tab
+                                </kbd>
+                              </div>
                             )}
                           </div>
-                        </form>
-                      </WorkbenchVoiceBeam>
-                    </motion.div>
-                  )}
-                </AnimatePresence>
-              </div>
-            </motion.aside>
-          ) : (
-            <motion.div
-              key="workbench-copilot-launcher"
-              initial={reducedMotion ? false : { opacity: 0, scale: 0.9 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={reducedMotion ? undefined : { opacity: 0, scale: 0.9 }}
-              transition={{ duration: reducedMotion ? 0 : 0.15 }}
-              className="pointer-events-auto"
-            >
-              <Tooltip
-                content={busy ? '业务助手处理中' : '工作台业务助手'}
-                shortcut={formatShortcutTooltip(shortcutBindings.toggleAssistant)}
-                side="left"
+
+                          {!busy && (
+                            <Tooltip content="语音输入" shortcut={voiceShortcutLabel}>
+                              <button
+                                type="button"
+                                disabled={!appId}
+                                onClick={() => void voice.start()}
+                                aria-label="语音输入"
+                                className="grid h-8 w-8 shrink-0 cursor-pointer place-items-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-40"
+                              >
+                                <Mic size={15} />
+                              </button>
+                            </Tooltip>
+                          )}
+
+                          {busy ? (
+                            <Tooltip content={t('workbench.builder.stop')}>
+                              <button
+                                type="submit"
+                                aria-label={t('workbench.builder.stop')}
+                                className="grid h-8 w-8 shrink-0 cursor-pointer place-items-center rounded-full bg-foreground text-background shadow-xs transition-opacity hover:opacity-90"
+                              >
+                                <Square size={11} fill="currentColor" strokeWidth={0} />
+                              </button>
+                            </Tooltip>
+                          ) : (
+                            <Tooltip
+                              content={
+                                (!hasText && attachments.length === 0 && selectedDatasets.length === 0) ||
+                                !appId ||
+                                imageBlockedByModel
+                                  ? undefined
+                                  : t('workbench.builder.send')
+                              }
+                            >
+                              <button
+                                type="submit"
+                                disabled={(!hasText && attachments.length === 0 && selectedDatasets.length === 0) || !appId || imageBlockedByModel}
+                                aria-label={t('workbench.builder.send')}
+                                className={`grid h-8 w-8 shrink-0 place-items-center rounded-full transition-all ${
+                                  (hasText || attachments.length > 0 || selectedDatasets.length > 0) && appId && !imageBlockedByModel
+                                    ? 'cursor-pointer bg-foreground text-background shadow-xs hover:opacity-90'
+                                    : 'bg-muted text-muted-foreground/60'
+                                }`}
+                              >
+                                <ArrowUp size={15} strokeWidth={2.3} />
+                              </button>
+                            </Tooltip>
+                          )}
+                        </>
+                      )}
+                    </div>
+                  </form>
+                </WorkbenchVoiceBeam>
+              </motion.div>
+            )}
+          </AnimatePresence>
+        </div>
+      </>
+    );
+
+    if (isDockedCopilot) {
+      return (
+        <aside
+          aria-label="工作台业务助手"
+          data-presentation="docked"
+          className="flex h-full min-h-0 w-full flex-col overflow-hidden border-l border-black/[0.06] bg-[var(--seed-canvas-bg)] dark:border-white/[0.08]"
+        >
+          {copilotCardContent}
+        </aside>
+      );
+    }
+
+    const surfaceTargetWidth = open ? copilotCardSize.width : COPILOT_LAUNCHER_SIZE;
+    const surfaceTargetHeight = open ? copilotCardSize.height : COPILOT_LAUNCHER_SIZE;
+    const surfaceBorderRadius = open ? DEFAULT_POPOVER_RADIUS : COPILOT_LAUNCHER_SIZE / 2;
+    const glassAppearance = resolvedTheme === 'dark' ? 'dark' : 'light';
+    const floatingSurfaceGlassStyle = getLiquidGlassFloatingStyle(
+      glassAppearance,
+      open ? 'panel' : 'launcher',
+      { accentRing: open && dragActive },
+    );
+    const isLeftCorner = effectiveCorner === 'top-left' || effectiveCorner === 'bottom-left';
+    const isTopCorner = effectiveCorner === 'top-left' || effectiveCorner === 'top-right';
+    const cornerOrigin = `${isTopCorner ? 'top' : 'bottom'} ${isLeftCorner ? 'left' : 'right'}`;
+    const cardAnchorClasses = `${isTopCorner ? 'top-0' : 'bottom-0'} ${isLeftCorner ? 'left-0' : 'right-0'}`;
+    const snappedPosition = computeCopilotCornerPosition(
+      effectiveCorner,
+      floatingHostSize.width,
+      floatingHostSize.height,
+      surfaceTargetWidth,
+      surfaceTargetHeight,
+    );
+    const surfaceX = dragState ? dragState.x : snappedPosition.x;
+    const surfaceY = dragState ? dragState.y : snappedPosition.y;
+    const previewPosition = dragState
+      ? computeCopilotCornerPosition(
+          dragState.previewCorner,
+          floatingHostSize.width,
+          floatingHostSize.height,
+          surfaceTargetWidth,
+          surfaceTargetHeight,
+        )
+      : null;
+
+    const surfaceTransition = dragState
+      ? { duration: 0 }
+      : reducedMotion
+        ? { duration: 0 }
+        : open
+          ? { type: 'spring' as const, stiffness: 420, damping: 34, mass: 0.9 }
+          : { type: 'spring' as const, stiffness: 480, damping: 38, mass: 0.85 };
+
+    return (
+      <div ref={floatingHostRef} className="pointer-events-none absolute inset-0 z-30 overflow-hidden">
+        {dragState && (
+          <div className="fixed inset-0 z-40 cursor-grabbing select-none" aria-hidden="true" />
+        )}
+        {previewPosition && (
+          <div
+            aria-hidden="true"
+            data-slot="workbench-copilot-snap-preview"
+            data-corner={dragState?.previewCorner}
+            style={{
+              width: surfaceTargetWidth,
+              height: surfaceTargetHeight,
+              borderRadius: surfaceBorderRadius,
+              transform: `translate3d(${previewPosition.x}px, ${previewPosition.y}px, 0)`,
+            }}
+            className="pointer-events-none absolute top-0 left-0 border-2 border-dashed border-[#007aff]/45 bg-[#007aff]/[0.06] transition-transform duration-150 ease-out dark:border-[#0a84ff]/50 dark:bg-[#0a84ff]/[0.08]"
+          />
+        )}
+        <motion.div
+          data-slot="workbench-copilot-surface"
+          data-state={open ? 'open' : 'closed'}
+          data-corner={effectiveCorner}
+          initial={false}
+          animate={{
+            x: surfaceX,
+            y: surfaceY,
+            width: surfaceTargetWidth,
+            height: surfaceTargetHeight,
+            borderRadius: surfaceBorderRadius,
+            scale: 1,
+          }}
+          whileHover={!open && !dragState && !reducedMotion ? { scale: 1.05 } : undefined}
+          whileTap={!open && !dragState && !reducedMotion ? { scale: 0.96 } : undefined}
+          transition={surfaceTransition}
+          style={{
+            position: 'absolute',
+            top: 0,
+            left: 0,
+            transformOrigin: cornerOrigin,
+            ...floatingSurfaceGlassStyle,
+          }}
+          className="pointer-events-auto relative z-50 overflow-hidden transition-[box-shadow,background] duration-200"
+        >
+          <AnimatePresence initial={false}>
+            {open ? (
+              <motion.aside
+                key="workbench-copilot-card"
+                aria-label="工作台业务助手"
+                data-presentation="floating"
+                initial={reducedMotion ? false : { opacity: 0, scale: 0.97 }}
+                animate={{ opacity: 1, scale: 1 }}
+                exit={reducedMotion ? undefined : { opacity: 0, scale: 0.97 }}
+                transition={
+                  reducedMotion
+                    ? { duration: 0 }
+                    : open
+                      ? { delay: 0.05, duration: 0.18, ease: [0.22, 1, 0.36, 1] }
+                      : { duration: 0.1, ease: [0.4, 0, 1, 1] }
+                }
+                style={{
+                  width: copilotCardSize.width,
+                  height: copilotCardSize.height,
+                  transformOrigin: cornerOrigin,
+                }}
+                className={`absolute ${cardAnchorClasses} flex flex-col`}
               >
-                <button
-                  type="button"
-                  onClick={() => onOpenChange(true)}
-                  aria-label="打开工作台业务助手"
-                  className="relative grid h-10 w-10 cursor-pointer place-items-center rounded-full border border-border/85 bg-card/95 text-foreground shadow-[0_10px_28px_-6px_rgba(0,0,0,0.28)] backdrop-blur-xl transition-transform hover:scale-[1.04] hover:bg-muted/80 dark:bg-card/92"
+                {copilotCardContent}
+              </motion.aside>
+            ) : (
+              <motion.div
+                key="workbench-copilot-launcher"
+                initial={reducedMotion ? false : { opacity: 0, scale: 0.78 }}
+                animate={{ opacity: 1, scale: 1 }}
+                exit={reducedMotion ? undefined : { opacity: 0, scale: 0.72 }}
+                transition={
+                  reducedMotion
+                    ? { duration: 0 }
+                    : open
+                      ? { duration: 0.09, ease: [0.4, 0, 1, 1] }
+                      : { delay: 0.09, duration: 0.15, ease: [0.22, 1, 0.36, 1] }
+                }
+                className="absolute inset-0 flex items-center justify-center"
+              >
+                <Tooltip
+                  content={busy ? '业务助手处理中' : '工作台业务助手（可拖拽靠角）'}
+                  shortcut={formatShortcutTooltip(shortcutBindings.toggleAssistant)}
+                  side={isLeftCorner ? 'right' : 'left'}
                 >
-                  {busy ? (
-                    <Loader2 size={16} className="animate-spin text-foreground" />
-                  ) : (
-                    <WorkbenchAssistantIcon className="h-[19px] w-[19px] text-foreground" />
-                  )}
-                  {busy && (
-                    <span
-                      aria-hidden="true"
-                      className="absolute top-0.5 right-0.5 h-2 w-2 rounded-full bg-emerald-500 ring-2 ring-card"
-                    />
-                  )}
-                </button>
-              </Tooltip>
-            </motion.div>
-          )}
-        </AnimatePresence>
+                  <button
+                    type="button"
+                    onPointerDown={(event) => startSurfaceDrag(event, true)}
+                    onClick={() => {
+                      if (suppressLauncherClickRef.current) return;
+                      onOpenChange(true);
+                    }}
+                    aria-label="打开工作台业务助手"
+                    className="grid h-full w-full cursor-pointer place-items-center text-foreground transition-colors hover:bg-black/[0.04] dark:hover:bg-white/[0.08]"
+                  >
+                    {busy ? (
+                      <Loader2 size={16} className="animate-spin text-foreground" />
+                    ) : (
+                      <WorkbenchAssistantIcon className="h-[19px] w-[19px] text-foreground" />
+                    )}
+                  </button>
+                </Tooltip>
+              </motion.div>
+            )}
+          </AnimatePresence>
+        </motion.div>
+        {!open && busy && (
+          <div
+            aria-hidden="true"
+            style={{
+              left: surfaceX,
+              top: surfaceY,
+              width: COPILOT_LAUNCHER_SIZE,
+              height: COPILOT_LAUNCHER_SIZE,
+            }}
+            className="pointer-events-none absolute z-50"
+          >
+            <span className="absolute top-0.5 right-0.5 h-2 w-2 rounded-full bg-emerald-500 ring-2 ring-white/85 dark:ring-[#24262c]" />
+          </div>
+        )}
       </div>
     );
   }

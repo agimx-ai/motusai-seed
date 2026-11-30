@@ -7,7 +7,13 @@ import { seedI18nResources } from '../../i18n/resources';
 import type { WorkbenchCanvasSelection } from './workbench-canvas-context';
 import { resetWorkbenchComposerStoreForTest } from './workbench-composer-store';
 import { clearAppNextStepSuggestions } from './workbench-next-suggestion';
-import { WorkbenchAssistantPanel } from './WorkbenchAssistantPanel';
+import {
+  clampCopilotDragPosition,
+  computeCopilotCardSize,
+  computeCopilotCornerPosition,
+  resolveNearestCopilotCorner,
+  WorkbenchAssistantPanel,
+} from './WorkbenchAssistantPanel';
 
 function setupMockBridge() {
   const workbenchVoiceStart = vi.fn(async () => ({ sessionId: 'voice-sess-1' }));
@@ -1234,5 +1240,168 @@ describe('WorkbenchAssistantPanel dual-mode layout', () => {
       expect((screen.getByRole('textbox') as HTMLTextAreaElement).value).toBe('');
     });
     expect(screen.getByRole('button', { name: '默认模型: Claude Opus' })).toBeTruthy();
+  });
+
+  it('morphs a single copilot surface between circular launcher and fixed-size card via container transform', () => {
+    expect(computeCopilotCardSize(1280, 800)).toEqual({ width: 420, height: 560 });
+    expect(computeCopilotCardSize(340, 480)).toEqual({ width: 308, height: 360 });
+    expect(computeCopilotCardSize(240, 300)).toEqual({ width: 280, height: 320 });
+
+    const prevW = window.innerWidth;
+    const prevH = window.innerHeight;
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1280 });
+    Object.defineProperty(window, 'innerHeight', { configurable: true, value: 800 });
+
+    const i18n = i18next.createInstance();
+    void i18n.init({ lng: 'zh-CN', defaultNS: 'app', resources: seedI18nResources, initAsync: false });
+    const onOpenChange = vi.fn();
+
+    const { container, rerender } = render(
+      <I18nextProvider i18n={i18n}>
+        <WorkbenchAssistantPanel
+          appId="app-morph"
+          appName="渠道填报工作台"
+          profile="workbench-copilot"
+          resolvedTheme="light"
+          open={false}
+          onOpenChange={onOpenChange}
+        />
+      </I18nextProvider>,
+    );
+
+    const surface = container.querySelector('[data-slot="workbench-copilot-surface"]') as HTMLElement | null;
+    expect(surface).toBeTruthy();
+    expect(surface?.getAttribute('data-state')).toBe('closed');
+    expect(screen.getByRole('button', { name: '打开工作台业务助手' })).toBeTruthy();
+
+    rerender(
+      <I18nextProvider i18n={i18n}>
+        <WorkbenchAssistantPanel
+          appId="app-morph"
+          appName="渠道填报工作台"
+          profile="workbench-copilot"
+          resolvedTheme="light"
+          open
+          onOpenChange={onOpenChange}
+        />
+      </I18nextProvider>,
+    );
+
+    expect(container.querySelector('[data-slot="workbench-copilot-surface"]')).toBe(surface);
+    expect(surface?.getAttribute('data-state')).toBe('open');
+    const card = screen.getByRole('complementary', { name: '工作台业务助手' });
+    expect(card.style.width).toBe('420px');
+    expect(card.style.height).toBe('560px');
+
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: prevW });
+    Object.defineProperty(window, 'innerHeight', { configurable: true, value: prevH });
+  });
+
+  it('computes 4-corner coordinates, clamps drag bounds, and projects fling velocity to nearest corner', () => {
+    expect(computeCopilotCornerPosition('top-left', 1280, 800, 40, 40)).toEqual({ x: 16, y: 16 });
+    expect(computeCopilotCornerPosition('top-right', 1280, 800, 40, 40)).toEqual({ x: 1224, y: 16 });
+    expect(computeCopilotCornerPosition('bottom-left', 1280, 800, 420, 560)).toEqual({ x: 16, y: 224 });
+    expect(computeCopilotCornerPosition('bottom-right', 1280, 800, 420, 560)).toEqual({ x: 844, y: 224 });
+
+    expect(clampCopilotDragPosition(-50, 900, 1280, 800, 420, 560)).toEqual({ x: 8, y: 232 });
+    expect(resolveNearestCopilotCorner(300, 200, 1280, 800)).toBe('top-left');
+    // Slight past-center fling velocity pushes selection to bottom-left
+    expect(resolveNearestCopilotCorner(660, 620, 1280, 800, -400, 100)).toBe('bottom-left');
+  });
+
+  it('supports dock toggle button in both floating and docked copilot modes', () => {
+    const i18n = i18next.createInstance();
+    void i18n.init({ lng: 'zh-CN', defaultNS: 'app', resources: seedI18nResources, initAsync: false });
+    const onToggleDock = vi.fn();
+
+    const { rerender } = render(
+      <I18nextProvider i18n={i18n}>
+        <WorkbenchAssistantPanel
+          appId="app-dock"
+          appName="渠道填报工作台"
+          profile="workbench-copilot"
+          presentation="floating"
+          resolvedTheme="light"
+          open
+          onOpenChange={vi.fn()}
+          onToggleCopilotDock={onToggleDock}
+        />
+      </I18nextProvider>,
+    );
+
+    const dockBtn = screen.getByRole('button', { name: '停靠到右侧' });
+    fireEvent.click(dockBtn);
+    expect(onToggleDock).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <I18nextProvider i18n={i18n}>
+        <WorkbenchAssistantPanel
+          appId="app-dock"
+          appName="渠道填报工作台"
+          profile="workbench-copilot"
+          presentation="docked"
+          resolvedTheme="light"
+          open
+          onOpenChange={vi.fn()}
+          onToggleCopilotDock={onToggleDock}
+        />
+      </I18nextProvider>,
+    );
+
+    const dockedAside = screen.getByRole('complementary', { name: '工作台业务助手' });
+    expect(dockedAside.getAttribute('data-presentation')).toBe('docked');
+    const undockBtn = screen.getByRole('button', { name: '转为悬浮窗' });
+    fireEvent.click(undockBtn);
+    expect(onToggleDock).toHaveBeenCalledTimes(2);
+  });
+
+  it('drags floating copilot header past midpoint and snaps to bottom-left corner on release', () => {
+    const prevW = window.innerWidth;
+    const prevH = window.innerHeight;
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1280 });
+    Object.defineProperty(window, 'innerHeight', { configurable: true, value: 800 });
+
+    const i18n = i18next.createInstance();
+    void i18n.init({ lng: 'zh-CN', defaultNS: 'app', resources: seedI18nResources, initAsync: false });
+    const onCornerChange = vi.fn();
+
+    const { container } = render(
+      <I18nextProvider i18n={i18n}>
+        <WorkbenchAssistantPanel
+          appId="app-drag"
+          appName="渠道填报工作台"
+          profile="workbench-copilot"
+          presentation="floating"
+          resolvedTheme="light"
+          open
+          onOpenChange={vi.fn()}
+          copilotCorner="bottom-right"
+          onCopilotCornerChange={onCornerChange}
+        />
+      </I18nextProvider>,
+    );
+
+    const surface = container.querySelector('[data-slot="workbench-copilot-surface"]') as HTMLElement;
+    expect(surface.getAttribute('data-corner')).toBe('bottom-right');
+
+    const titleEl = screen.getByText('业务助手');
+    const headerDragArea = titleEl.parentElement?.parentElement as HTMLElement;
+
+    const PtrEvent = typeof PointerEvent !== 'undefined' ? PointerEvent : MouseEvent;
+    const mkEvt = (type: string, clientX: number, clientY: number) => {
+      const evt = new PtrEvent(type, { bubbles: true, cancelable: true, clientX, clientY, button: 0 });
+      if (!('pointerId' in evt)) Object.defineProperty(evt, 'pointerId', { value: 1 });
+      return evt;
+    };
+
+    fireEvent(headerDragArea, mkEvt('pointerdown', 1000, 620));
+    fireEvent(window, mkEvt('pointermove', 300, 620));
+    expect(container.querySelector('[data-slot="workbench-copilot-snap-preview"]')?.getAttribute('data-corner')).toBe('bottom-left');
+    fireEvent(window, mkEvt('pointerup', 300, 620));
+
+    expect(onCornerChange).toHaveBeenCalledWith('bottom-left');
+
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: prevW });
+    Object.defineProperty(window, 'innerHeight', { configurable: true, value: prevH });
   });
 });

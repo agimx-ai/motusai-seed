@@ -6,6 +6,7 @@ import {
   CARET_HEIGHT,
   CARET_WIDTH,
   clampPopoverCaretX,
+  getLiquidGlassFloatingStyle,
   LiquidGlassButton,
   LiquidGlassPopover,
   LiquidGlassSection,
@@ -263,5 +264,17 @@ describe('LiquidGlass client component suite', () => {
     } finally {
       Object.defineProperty(window, 'innerWidth', { value: origWidth, configurable: true });
     }
+  });
+
+  it('builds readable Liquid Glass floating styles for light/dark panels and launchers', () => {
+    const lightPanel = getLiquidGlassFloatingStyle('light', 'panel');
+    expect(String(lightPanel.backdropFilter)).toContain('blur(24px)');
+    expect(lightPanel.WebkitBackdropFilter).toBe(lightPanel.backdropFilter);
+    expect(String(lightPanel.background)).toContain('255, 255, 255, 0.86');
+    expect(String(lightPanel.boxShadow)).toContain('rgba(15, 23, 42, 0.14)');
+
+    const darkLauncher = getLiquidGlassFloatingStyle('dark', 'launcher', { accentRing: true });
+    expect(String(darkLauncher.background)).toContain('36, 38, 44, 0.86');
+    expect(String(darkLauncher.boxShadow)).toContain('rgba(10, 132, 255, 0.65)');
   });
 });

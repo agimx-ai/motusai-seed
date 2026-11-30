@@ -134,6 +134,52 @@ const LIGHT_GLASS_SHADOW =
   '0 0 0 0.5px rgba(15, 23, 42, 0.11), 0 18px 40px -8px rgba(15, 23, 42, 0.14), 0 4px 12px -2px rgba(15, 23, 42, 0.06)';
 const DARK_GLASS_SHADOW =
   '0 0 0 0.5px rgba(255, 255, 255, 0.18), 0 22px 48px -8px rgba(0, 0, 0, 0.52), 0 4px 14px -2px rgba(0, 0, 0, 0.30)';
+const LIGHT_GLASS_LAUNCHER_SHADOW =
+  '0 0 0 0.5px rgba(15, 23, 42, 0.10), 0 10px 24px -6px rgba(15, 23, 42, 0.14), 0 2px 6px -1px rgba(15, 23, 42, 0.06)';
+const DARK_GLASS_LAUNCHER_SHADOW =
+  '0 0 0 0.5px rgba(255, 255, 255, 0.16), 0 12px 28px -6px rgba(0, 0, 0, 0.46), 0 2px 8px -1px rgba(0, 0, 0, 0.28)';
+
+export type LiquidGlassFloatingVariant = 'panel' | 'launcher';
+
+/**
+ * Returns optical Liquid Glass backdrop, gradient tint, specular inner rim, and contour shadow
+ * styles tuned for persistent readable floating utility surfaces (`panel`) and compact morphing
+ * triggers (`launcher`).
+ */
+export function getLiquidGlassFloatingStyle(
+  appearance: 'light' | 'dark',
+  variant: LiquidGlassFloatingVariant = 'panel',
+  options?: { accentRing?: boolean },
+): CSSProperties {
+  const isDark = appearance === 'dark';
+  const backdropFilter = isDark ? 'blur(24px) saturate(1.75)' : 'blur(24px) saturate(1.85)';
+  const background = isDark
+    ? 'linear-gradient(180deg, rgba(36, 38, 44, 0.86) 0%, rgba(26, 28, 34, 0.78) 55%, rgba(32, 34, 40, 0.84) 100%)'
+    : 'linear-gradient(180deg, rgba(255, 255, 255, 0.86) 0%, rgba(250, 252, 255, 0.78) 52%, rgba(255, 255, 255, 0.84) 100%)';
+  const innerRim = isDark
+    ? 'inset 0 1px 0 rgba(255, 255, 255, 0.16), inset 0 0 0 1px rgba(255, 255, 255, 0.07)'
+    : 'inset 0 1px 0 rgba(255, 255, 255, 0.94), inset 0 0 0 1px rgba(255, 255, 255, 0.52)';
+  const exteriorShadow =
+    variant === 'launcher'
+      ? isDark
+        ? DARK_GLASS_LAUNCHER_SHADOW
+        : LIGHT_GLASS_LAUNCHER_SHADOW
+      : isDark
+        ? DARK_GLASS_SHADOW
+        : LIGHT_GLASS_SHADOW;
+  const accentShadow = options?.accentRing
+    ? isDark
+      ? ', 0 0 0 1.5px rgba(10, 132, 255, 0.65)'
+      : ', 0 0 0 1.5px rgba(0, 122, 255, 0.55)'
+    : '';
+
+  return {
+    background,
+    backdropFilter,
+    WebkitBackdropFilter: backdropFilter,
+    boxShadow: `${innerRim}, ${exteriorShadow}${accentShadow}`,
+  };
+}
 
 function readIsDarkDocument(): boolean {
   if (typeof document === 'undefined') return false;
