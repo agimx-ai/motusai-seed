@@ -285,11 +285,19 @@ export function WorkbenchCloudModal({
     return uuidMatch?.[0] ?? trimmed;
   };
 
+  const copyTextToClipboard = async (text: string): Promise<void> => {
+    if (typeof window.motusWindow?.copyText === 'function') {
+      await window.motusWindow.copyText(text);
+      return;
+    }
+    await navigator.clipboard.writeText(text);
+  };
+
   const handleCopyClientLink = async () => {
     if (!activeApp?.cloud?.workbenchId) return;
     const link = buildClientShareLink(activeApp.cloud.workbenchId);
     try {
-      await navigator.clipboard.writeText(link);
+      await copyTextToClipboard(link);
       setCopiedTarget('client');
       toast.success('已复制 Seed 客户端链接');
       setTimeout(() => setCopiedTarget(null), 1800);
@@ -306,7 +314,7 @@ export function WorkbenchCloudModal({
       return;
     }
     try {
-      await navigator.clipboard.writeText(webUrl);
+      await copyTextToClipboard(webUrl);
       setCopiedTarget('web');
       toast.success('已复制网页链接，可在任意浏览器打开');
       setTimeout(() => setCopiedTarget(null), 1800);
@@ -882,19 +890,20 @@ export function WorkbenchCloudModal({
                         <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-muted-foreground">
                           {buildClientShareLink(activeApp.cloud.workbenchId)}
                         </span>
-                        <button
-                          type="button"
-                          onClick={() => void handleCopyClientLink()}
-                          className="shrink-0 rounded p-0.5 text-muted-foreground hover:bg-black/[0.05] hover:text-foreground dark:hover:bg-white/[0.08]"
-                          title="复制 Seed 客户端链接"
-                          aria-label="复制 Seed 客户端链接"
-                        >
-                          {copiedTarget === 'client' ? (
-                            <Check size={13} className="text-emerald-600" />
-                          ) : (
-                            <Copy size={13} />
-                          )}
-                        </button>
+                        <Tooltip content="复制 Seed 客户端链接">
+                          <button
+                            type="button"
+                            onClick={() => void handleCopyClientLink()}
+                            className="shrink-0 rounded p-0.5 text-muted-foreground hover:bg-black/[0.05] hover:text-foreground dark:hover:bg-white/[0.08]"
+                            aria-label="复制 Seed 客户端链接"
+                          >
+                            {copiedTarget === 'client' ? (
+                              <Check size={13} className="text-emerald-600" />
+                            ) : (
+                              <Copy size={13} />
+                            )}
+                          </button>
+                        </Tooltip>
                       </div>
                     </div>
                   )}
@@ -1034,20 +1043,21 @@ export function WorkbenchCloudModal({
                               <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-muted-foreground">
                                 {webUrl || '正在获取 http(s) 网页地址...'}
                               </span>
-                              <button
-                                type="button"
-                                disabled={!webUrl}
-                                onClick={() => void handleCopyWebLink()}
-                                className="shrink-0 rounded p-0.5 text-muted-foreground hover:bg-black/[0.05] hover:text-foreground disabled:opacity-40 dark:hover:bg-white/[0.08]"
-                                title="复制网页链接"
-                                aria-label="复制网页链接"
-                              >
-                                {copiedTarget === 'web' ? (
-                                  <Check size={13} className="text-emerald-600" />
-                                ) : (
-                                  <Copy size={13} />
-                                )}
-                              </button>
+                              <Tooltip content="复制网页链接">
+                                <button
+                                  type="button"
+                                  disabled={!webUrl}
+                                  onClick={() => void handleCopyWebLink()}
+                                  className="shrink-0 rounded p-0.5 text-muted-foreground hover:bg-black/[0.05] hover:text-foreground disabled:opacity-40 dark:hover:bg-white/[0.08]"
+                                  aria-label="复制网页链接"
+                                >
+                                  {copiedTarget === 'web' ? (
+                                    <Check size={13} className="text-emerald-600" />
+                                  ) : (
+                                    <Copy size={13} />
+                                  )}
+                                </button>
+                              </Tooltip>
                             </div>
                           </div>
                         );
