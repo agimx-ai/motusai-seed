@@ -661,7 +661,7 @@ function CrudTableContent() {
             </FormField>
             <FormField label={t('dialog.fieldStatus')}>
               <Select value={status} onValueChange={setStatus}>
-                <SelectTrigger>
+                <SelectTrigger className="w-full">
                   <SelectValue placeholder={t('dialog.statusPlaceholder')} />
                 </SelectTrigger>
                 <SelectContent>

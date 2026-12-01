@@ -270,7 +270,7 @@ export function AgentSettingsPage({ resolvedTheme = 'light' }: { resolvedTheme?:
                   value={draftProvider}
                   onValueChange={(value) => setDraftProvider(value as BuiltinAgentCustomProviderId)}
                 >
-                  <SelectTrigger className="h-9 text-[13px]" aria-label={t('agentSettings.provider')}>
+                  <SelectTrigger className="h-9 w-full text-[13px]" aria-label={t('agentSettings.provider')}>
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>

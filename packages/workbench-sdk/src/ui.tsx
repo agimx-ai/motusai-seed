@@ -662,7 +662,7 @@ export function FormField({
   className?: string;
 }) {
   return (
-    <div className={cn('flex flex-col gap-1.5', className)}>
+    <div className={cn('flex flex-col gap-1.5 [&>[data-slot=select-trigger]]:w-full', className)}>
       <Label>{label}</Label>
       {children}
       {error ? (

@@ -126,7 +126,7 @@ export function Pagination({
               <SelectTrigger
                 size="xs"
                 aria-label={t('pagination.pageSizeAria')}
-                className="w-[96px] tabular-nums"
+                className="tabular-nums"
               >
                 <SelectValue />
               </SelectTrigger>

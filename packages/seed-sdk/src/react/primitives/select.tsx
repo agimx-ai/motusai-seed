@@ -24,7 +24,7 @@ export function SelectTrigger({
     <RadixSelect.Trigger
       data-slot="select-trigger"
       className={cn(
-        'flex w-full cursor-pointer items-center justify-between gap-2 rounded-md border border-input bg-background text-left text-foreground shadow-xs transition-[color,background-color,border-color,box-shadow] outline-none',
+        'inline-flex w-fit max-w-full cursor-pointer items-center justify-between gap-2 whitespace-nowrap rounded-md border border-input bg-background text-left text-foreground shadow-xs transition-[color,background-color,border-color,box-shadow] outline-none',
         'disabled:cursor-not-allowed disabled:opacity-50',
         'data-[placeholder]:text-muted-foreground dark:bg-input/25',
         sizeClass,
@@ -32,7 +32,7 @@ export function SelectTrigger({
       )}
       {...rest}
     >
-      <span className="truncate">{children}</span>
+      <span className="min-w-0 truncate">{children}</span>
       <RadixSelect.Icon asChild>
         <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" />
       </RadixSelect.Icon>
@@ -56,7 +56,7 @@ export function SelectContent({
         sideOffset={4}
         className={cn(
           'z-50 max-h-72 min-w-[8rem] overflow-hidden rounded-lg border border-border bg-popover text-popover-foreground shadow-lg',
-          position === 'popper' && 'w-[var(--radix-select-trigger-width)]',
+          position === 'popper' && 'min-w-[var(--radix-select-trigger-width)]',
           className,
         )}
         {...rest}

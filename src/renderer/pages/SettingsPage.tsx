@@ -141,10 +141,10 @@ export function SettingsPage({
                 value={languagePreference}
                 onValueChange={(value) => setLanguagePreference(value as SeedLanguagePreference)}
               >
-                <SelectTrigger className="h-8 w-[160px] text-[13px]" aria-label={t('settings.language')}>
+                <SelectTrigger size="sm" className="text-[13px]" aria-label={t('settings.language')}>
                   <SelectValue />
                 </SelectTrigger>
-                <SelectContent>
+                <SelectContent align="end">
                   {languageOptions.map((option) => (
                     <SelectItem key={option.value} value={option.value}>
                       {option.label}

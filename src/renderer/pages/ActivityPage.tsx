@@ -189,10 +189,10 @@ export function ActivityActions({
               value={String(uploadRange.days) as '1' | '3' | '7'}
               onValueChange={(days) => setUploadRange({ days: Number(days) as 1 | 3 | 7 })}
             >
-              <SelectTrigger className="h-8 w-[140px] text-xs" aria-label={t('activity.uploadRange')}>
+              <SelectTrigger size="sm" aria-label={t('activity.uploadRange')}>
                 <SelectValue />
               </SelectTrigger>
-              <SelectContent>
+              <SelectContent align="end">
                 {uploadRangeOptions.map((option) => (
                   <SelectItem key={option.value} value={option.value}>
                     {option.label}

@@ -10,8 +10,11 @@ import {
   FilterChipGroup,
   Input,
   MonthPicker,
+  Pagination,
   SearchInput,
   Select,
+  SelectContent,
+  SelectItem,
   SelectTrigger,
   SelectValue,
   StatusBadge,
@@ -151,5 +154,43 @@ describe('unified shadcn/ui & Studio Admin SDK presentation', () => {
 
       cleanup();
     }
+  });
+
+  it('uses adaptive w-fit default width on SelectTrigger, allows w-full override, and omits fixed width on Pagination page-size selector', () => {
+    const { container } = render(
+      <div>
+        <Select value="auto" onValueChange={() => undefined}>
+          <SelectTrigger aria-label="Adaptive select">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="auto">自动检测</SelectItem>
+          </SelectContent>
+        </Select>
+        <Select value="openai" onValueChange={() => undefined}>
+          <SelectTrigger className="w-full" aria-label="Full select">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="openai">OpenAI</SelectItem>
+          </SelectContent>
+        </Select>
+        <Pagination page={1} pageSize={20} total={40} onPageChange={() => undefined} onPageSizeChange={() => undefined} />
+      </div>,
+    );
+
+    const adaptive = screen.getByLabelText('Adaptive select');
+    const adaptiveClasses = adaptive.className.split(/\s+/);
+    expect(adaptiveClasses).toContain('w-fit');
+    expect(adaptiveClasses).toContain('max-w-full');
+    expect(adaptiveClasses).not.toContain('w-full');
+
+    const full = screen.getByLabelText('Full select');
+    expect(full.className).toContain('w-full');
+
+    const pageSizeTrigger = container.querySelector('[data-slot="pagination"] [data-slot="select-trigger"]') as HTMLElement;
+    expect(pageSizeTrigger).toBeTruthy();
+    expect(pageSizeTrigger.className).toContain('w-fit');
+    expect(pageSizeTrigger.className).not.toContain('w-[96px]');
   });
 });
