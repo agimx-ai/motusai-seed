@@ -115,6 +115,10 @@ const BASE_CSS = `:root {
   --input: oklch(0.922 0 0);
   --ring: transparent;
   --color-focus-ring: transparent;
+  --scrollbar-idle: rgba(15, 23, 42, 0.18);
+  --scrollbar: rgba(15, 23, 42, 0.26);
+  --scrollbar-hover: rgba(15, 23, 42, 0.42);
+  --scrollbar-active: rgba(15, 23, 42, 0.56);
 }
 :root.dark,
 :root[data-theme='dark'] {
@@ -140,10 +144,21 @@ const BASE_CSS = `:root {
   --input: oklch(1 0 0 / 15%);
   --ring: transparent;
   --color-focus-ring: transparent;
+  --scrollbar-idle: rgba(255, 255, 255, 0.22);
+  --scrollbar: rgba(255, 255, 255, 0.28);
+  --scrollbar-hover: rgba(255, 255, 255, 0.42);
+  --scrollbar-active: rgba(255, 255, 255, 0.56);
 }
 *, *::before, *::after { box-sizing: border-box; border-color: var(--border); }
 html, body, #root { margin: 0; padding: 0; min-height: 100%; background: var(--background); color: var(--foreground); font-family: var(--app-font-sans); font-size: 14px; font-weight: 400; line-height: 1.5; -webkit-font-smoothing: antialiased; }
 button, input, select, textarea { font: inherit; }
+*::-webkit-scrollbar { width: 12px; height: 12px; }
+*::-webkit-scrollbar-button { display: none; width: 0; height: 0; }
+*::-webkit-scrollbar-track, *::-webkit-scrollbar-corner { background: transparent; }
+*::-webkit-scrollbar-thumb { min-width: 36px; min-height: 36px; border: 3px solid transparent; border-radius: 999px; background-color: var(--scrollbar-idle); background-clip: content-box; }
+*:hover::-webkit-scrollbar-thumb { background-color: var(--scrollbar); }
+*::-webkit-scrollbar-thumb:hover { background-color: var(--scrollbar-hover); }
+*::-webkit-scrollbar-thumb:active { background-color: var(--scrollbar-active); }
 `;
 
 async function readAllTsSources(dir) {
