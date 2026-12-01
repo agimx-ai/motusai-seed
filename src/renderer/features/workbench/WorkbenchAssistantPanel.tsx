@@ -5,9 +5,6 @@ import {
   ArrowUp,
   Check,
   Crosshair,
-  Database,
-  FileArchive,
-  FileSpreadsheet,
   FileText,
   History,
   Loader2,
@@ -84,9 +81,9 @@ import {
   datasetItemToAttachment,
   detectActiveMention,
   filterDatasetsByQuery,
-  formatDatasetTooltip,
   type ActiveMentionMatch,
 } from './workbench-mentions';
+import { WorkbenchAttachmentTray } from './WorkbenchAttachmentTray';
 import { WorkbenchMentionPopover } from './WorkbenchMentionPopover';
 import { WorkbenchAnsweredQuestionSummary, WorkbenchQuestionCard } from './WorkbenchQuestionCard';
 import {
@@ -1512,82 +1509,30 @@ export function WorkbenchAssistantPanel({
             </Conversation>
   );
 
-  const attachmentChipsContent = (
-    <>
-      {selectedDatasets.map((ds) => (
-        <div
-          key={ds.datasetId}
-          title={formatDatasetTooltip(ds)}
-          className="inline-flex max-w-[210px] items-center gap-1.5 rounded-full border border-[#007aff]/30 bg-card/95 py-0.5 pr-1.5 pl-2 text-[11px] font-medium text-[#0066d6] shadow-sm backdrop-blur-md dark:border-[#0a84ff]/35 dark:text-[#66b0ff]"
-        >
-          <Database size={11} className="shrink-0 text-[#007aff] dark:text-[#0a84ff]" />
-          <span className="min-w-0 truncate">{ds.displayName}</span>
-          <button
-            type="button"
-            onClick={() => setSelectedDatasets((prev) => prev.filter((item) => item.datasetId !== ds.datasetId))}
-            aria-label={`移除 ${ds.displayName}`}
-            className="grid h-4 w-4 shrink-0 place-items-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-          >
-            <X size={10} />
-          </button>
-        </div>
-      ))}
-      {attachments.map((item) => {
-        const format = item.attachment.kind === 'staged_file' ? item.attachment.format : null;
-        const chipTitle = item.attachment.kind === 'staged_file' ? item.attachment.summary : item.attachment.name;
-        return (
-          <div
-            key={item.id}
-            title={chipTitle}
-            className="inline-flex max-w-[190px] items-center gap-1.5 rounded-full border border-border bg-card/95 py-0.5 pr-1.5 pl-1 text-[11px] font-medium text-foreground shadow-sm backdrop-blur-md"
-          >
-            {item.attachment.kind === 'image' && item.previewUrl ? (
-              <img
-                src={item.previewUrl}
-                alt={item.attachment.name}
-                className="h-5 w-5 shrink-0 rounded-full border border-border/60 object-cover"
-              />
-            ) : (
-              <span className="grid h-5 w-5 shrink-0 place-items-center rounded-full bg-muted text-muted-foreground">
-                {format === 'zip' ? (
-                  <FileArchive size={11} />
-                ) : format === 'xlsx' ? (
-                  <FileSpreadsheet size={11} />
-                ) : (
-                  <FileText size={11} />
-                )}
-              </span>
-            )}
-            <span className="min-w-0 truncate">{item.attachment.name}</span>
-            <button
-              type="button"
-              onClick={() => setAttachments((prev) => prev.filter((a) => a.id !== item.id))}
-              aria-label={`移除 ${item.attachment.name}`}
-              className="grid h-4 w-4 shrink-0 place-items-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-            >
-              <X size={10} />
-            </button>
-          </div>
-        );
-      })}
-      {imageBlockedByModel && (
-        <div className="inline-flex max-w-[min(560px,calc(100%-1rem))] items-center gap-1.5 rounded-full border border-amber-500/35 bg-card/95 px-3 py-1 text-[11px] font-medium text-amber-700 shadow-sm backdrop-blur-md dark:text-amber-300">
-          <AlertTriangle size={12} className="shrink-0" />
-          <span className="truncate">
-            {t('workbench.hero.imageUnsupportedWarning', {
-              model: activeModel?.name || activeModel?.id || t('workbench.builder.defaultModel'),
-            })}
-          </span>
-          <button
-            type="button"
-            onClick={() => setAttachments((prev) => prev.filter((item) => item.attachment.kind !== 'image'))}
-            className="shrink-0 underline underline-offset-2"
-          >
-            {t('workbench.hero.removeImages')}
-          </button>
-        </div>
-      )}
-    </>
+  const hasAttachmentTrayContent = attachments.length > 0 || selectedDatasets.length > 0 || imageBlockedByModel;
+  const renderAttachmentTray = (traySize: 'md' | 'sm', trayClassName?: string) => (
+    <WorkbenchAttachmentTray
+      attachments={attachments}
+      onRemoveAttachment={(id) => setAttachments((prev) => prev.filter((a) => a.id !== id))}
+      datasets={selectedDatasets}
+      onRemoveDataset={(datasetId) =>
+        setSelectedDatasets((prev) => prev.filter((item) => item.datasetId !== datasetId))
+      }
+      imageBlockedWarning={
+        imageBlockedByModel
+          ? {
+              message: t('workbench.hero.imageUnsupportedWarning', {
+                model: activeModel?.name || activeModel?.id || t('workbench.builder.defaultModel'),
+              }),
+              actionLabel: t('workbench.hero.removeImages'),
+              onRemoveImages: () =>
+                setAttachments((prev) => prev.filter((item) => item.attachment.kind !== 'image')),
+            }
+          : null
+      }
+      size={traySize}
+      className={trayClassName}
+    />
   );
 
   const handleComposerKeyDown = (event: ReactKeyboardEvent<HTMLTextAreaElement>) => {
@@ -1941,9 +1886,7 @@ export function WorkbenchAssistantPanel({
                     } ${dragActive ? 'bg-[#007aff]/[0.05]' : ''}`}
                   >
                     {hiddenFileInput}
-                    {(attachments.length > 0 || selectedDatasets.length > 0 || imageBlockedByModel) && (
-                      <div className="mb-1.5 flex flex-wrap items-center gap-1">{attachmentChipsContent}</div>
-                    )}
+                    {renderAttachmentTray('sm', 'mb-1')}
 
                     <div className="flex items-center gap-1.5">
                       <div className="flex shrink-0 items-center">
@@ -2339,10 +2282,6 @@ export function WorkbenchAssistantPanel({
                   </div>
                 )}
 
-                {(attachments.length > 0 || selectedDatasets.length > 0 || imageBlockedByModel) && (
-                  <div className="mb-2 flex flex-wrap items-center gap-1.5">{attachmentChipsContent}</div>
-                )}
-
                 <PromptComposer
                   compact={!isCenteredBuild}
           value={input}
@@ -2390,38 +2329,43 @@ export function WorkbenchAssistantPanel({
           stopLabel={t('workbench.builder.stop')}
           hiddenInputs={hiddenFileInput}
           headerSlot={
-            canvasSelections.length > 0 ? (
-              <div className="flex items-center px-2 pt-1.5">
-                <div
-                  onMouseEnter={openAnnotationsPreview}
-                  onMouseLeave={scheduleCloseAnnotationsPreview}
-                  className="group/ann inline-flex items-center gap-1.5 rounded-full border border-border bg-muted/55 py-1 pr-1.5 pl-2.5 text-[12px] font-medium text-foreground transition-colors hover:border-border/90 hover:bg-muted"
-                >
-                  <button
-                    type="button"
-                    onClick={() => setAnnotationsPreviewOpen((prev) => !prev)}
-                    className="flex cursor-pointer items-center gap-1.5 text-left focus:outline-none"
-                  >
-                    <MessageSquareText size={13} className="shrink-0 text-muted-foreground" />
-                    <span className="tabular-nums">{canvasSelections.length} 条注释</span>
-                  </button>
-                  {onClearSelections && (
-                    <Tooltip content="清空全部注释">
+            hasAttachmentTrayContent || canvasSelections.length > 0 ? (
+              <div className="flex flex-col gap-1.5">
+                {renderAttachmentTray(isCenteredBuild ? 'md' : 'sm', 'px-0.5 pt-0 pb-0.5')}
+                {canvasSelections.length > 0 && (
+                  <div className="flex items-center px-2 pt-1">
+                    <div
+                      onMouseEnter={openAnnotationsPreview}
+                      onMouseLeave={scheduleCloseAnnotationsPreview}
+                      className="group/ann inline-flex items-center gap-1.5 rounded-full border border-border bg-muted/55 py-1 pr-1.5 pl-2.5 text-[12px] font-medium text-foreground transition-colors hover:border-border/90 hover:bg-muted"
+                    >
                       <button
                         type="button"
-                        onClick={(event) => {
-                          event.stopPropagation();
-                          setAnnotationsPreviewOpen(false);
-                          onClearSelections();
-                        }}
-                        aria-label="清空注释"
-                        className="grid h-4 w-4 cursor-pointer place-items-center rounded-full bg-foreground/80 text-background transition-opacity hover:opacity-90"
+                        onClick={() => setAnnotationsPreviewOpen((prev) => !prev)}
+                        className="flex cursor-pointer items-center gap-1.5 text-left focus:outline-none"
                       >
-                        <X size={10} strokeWidth={2.5} />
+                        <MessageSquareText size={13} className="shrink-0 text-muted-foreground" />
+                        <span className="tabular-nums">{canvasSelections.length} 条注释</span>
                       </button>
-                    </Tooltip>
-                  )}
-                </div>
+                      {onClearSelections && (
+                        <Tooltip content="清空全部注释">
+                          <button
+                            type="button"
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              setAnnotationsPreviewOpen(false);
+                              onClearSelections();
+                            }}
+                            aria-label="清空注释"
+                            className="grid h-4 w-4 cursor-pointer place-items-center rounded-full bg-foreground/80 text-background transition-opacity hover:opacity-90"
+                          >
+                            <X size={10} strokeWidth={2.5} />
+                          </button>
+                        </Tooltip>
+                      )}
+                    </div>
+                  </div>
+                )}
               </div>
             ) : undefined
           }

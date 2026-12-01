@@ -1,12 +1,4 @@
-import {
-  AlertTriangle,
-  Check,
-  Database,
-  FileArchive,
-  FileSpreadsheet,
-  FileText,
-  X,
-} from 'lucide-react';
+import { Check } from 'lucide-react';
 import { motion } from 'motion/react';
 import {
   useCallback,
@@ -49,9 +41,9 @@ import {
   datasetItemToAttachment,
   detectActiveMention,
   filterDatasetsByQuery,
-  formatDatasetTooltip,
   type ActiveMentionMatch,
 } from './workbench-mentions';
+import { WorkbenchAttachmentTray } from './WorkbenchAttachmentTray';
 import { WorkbenchMentionPopover } from './WorkbenchMentionPopover';
 import { WorkbenchStyleThumbnail } from './WorkbenchStyleThumbnail';
 import {
@@ -382,7 +374,9 @@ export function WorkbenchNewHero({
       <div className="relative w-full max-w-[clamp(560px,62cqi,740px)]">
         <PromptComposer
           value={prompt}
-          textareaClassName="min-h-[58px] @5xl:min-h-[72px]"
+          textareaClassName={
+            attachments.length > 0 ? 'min-h-[44px] @5xl:min-h-[52px]' : 'min-h-[58px] @5xl:min-h-[72px]'
+          }
           expanded={composerExpanded}
           onExpandedChange={setComposerExpanded}
           onChange={(val, caretIndex) => {
@@ -471,93 +465,28 @@ export function WorkbenchNewHero({
           }
           headerSlot={
             attachments.length > 0 || selectedDatasets.length > 0 || imageBlockedByModel ? (
-              <div className="flex flex-col gap-2 px-2.5 pt-2 pb-1">
-                {(attachments.length > 0 || selectedDatasets.length > 0) && (
-                  <div className="flex flex-wrap items-center gap-2">
-                    {selectedDatasets.map((ds) => (
-                      <div
-                        key={ds.datasetId}
-                        title={formatDatasetTooltip(ds)}
-                        className="inline-flex max-w-[240px] items-center gap-1.5 rounded-xl border border-[#007aff]/25 bg-[#007aff]/[0.07] py-1 pr-2 pl-2 text-xs text-foreground dark:border-[#0a84ff]/30 dark:bg-[#0a84ff]/12"
-                      >
-                        <Database size={13} className="shrink-0 text-[#007aff] dark:text-[#0a84ff]" />
-                        <span className="min-w-0 truncate text-[11.5px] font-medium text-[#0066d6] dark:text-[#66b0ff]">
-                          {ds.displayName}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setSelectedDatasets((prev) => prev.filter((item) => item.datasetId !== ds.datasetId))
-                          }
-                          aria-label={`移除 ${ds.displayName}`}
-                          className="grid h-4 w-4 shrink-0 place-items-center rounded-full text-muted-foreground transition-colors hover:bg-background hover:text-foreground"
-                        >
-                          <X size={11} />
-                        </button>
-                      </div>
-                    ))}
-                    {attachments.map((item) => {
-                      const format = item.attachment.kind === 'staged_file' ? item.attachment.format : null;
-                      const chipTitle =
-                        item.attachment.kind === 'staged_file' ? item.attachment.summary : item.attachment.name;
-                      return (
-                        <div
-                          key={item.id}
-                          title={chipTitle}
-                          className="group relative inline-flex max-w-[200px] items-center gap-2 rounded-xl border border-border bg-muted/45 py-1 pr-2 pl-1.5 text-xs text-foreground"
-                        >
-                          {item.attachment.kind === 'image' && item.previewUrl ? (
-                            <img
-                              src={item.previewUrl}
-                              alt={item.attachment.name}
-                              className="h-7 w-7 shrink-0 rounded-lg border border-border/60 object-cover"
-                            />
-                          ) : (
-                            <span className="grid h-7 w-7 shrink-0 place-items-center rounded-lg bg-background text-muted-foreground">
-                              {format === 'zip' ? (
-                                <FileArchive size={14} />
-                              ) : format === 'xlsx' ? (
-                                <FileSpreadsheet size={14} />
-                              ) : (
-                                <FileText size={14} />
-                              )}
-                            </span>
-                          )}
-                          <span className="min-w-0 truncate text-[11.5px] font-medium">{item.attachment.name}</span>
-                          <button
-                            type="button"
-                            onClick={() => setAttachments((prev) => prev.filter((a) => a.id !== item.id))}
-                            aria-label={`移除 ${item.attachment.name}`}
-                            className="grid h-4 w-4 shrink-0 place-items-center rounded-full text-muted-foreground transition-colors hover:bg-background hover:text-foreground"
-                          >
-                            <X size={11} />
-                          </button>
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-
-                {imageBlockedByModel && (
-                  <div className="flex items-center justify-between gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-1.5 text-[11.5px] text-amber-700 dark:text-amber-300">
-                    <div className="flex min-w-0 items-center gap-1.5">
-                      <AlertTriangle size={13} className="shrink-0" />
-                      <span className="truncate">
-                        {t('workbench.hero.imageUnsupportedWarning', {
+              <WorkbenchAttachmentTray
+                attachments={attachments}
+                onRemoveAttachment={(id) => setAttachments((prev) => prev.filter((a) => a.id !== id))}
+                datasets={selectedDatasets}
+                onRemoveDataset={(datasetId) =>
+                  setSelectedDatasets((prev) => prev.filter((item) => item.datasetId !== datasetId))
+                }
+                imageBlockedWarning={
+                  imageBlockedByModel
+                    ? {
+                        message: t('workbench.hero.imageUnsupportedWarning', {
                           model: activeModel?.name || activeModel?.id || t('workbench.builder.defaultModel'),
-                        })}
-                      </span>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => setAttachments((prev) => prev.filter((item) => item.attachment.kind !== 'image'))}
-                      className="shrink-0 rounded-md px-1.5 py-0.5 text-[11px] font-medium underline-offset-2 hover:underline"
-                    >
-                      {t('workbench.hero.removeImages')}
-                    </button>
-                  </div>
-                )}
-              </div>
+                        }),
+                        actionLabel: t('workbench.hero.removeImages'),
+                        onRemoveImages: () =>
+                          setAttachments((prev) => prev.filter((item) => item.attachment.kind !== 'image')),
+                      }
+                    : null
+                }
+                size="md"
+                className="px-0.5 pt-0 pb-0.5"
+              />
             ) : undefined
           }
           overlaySlot={

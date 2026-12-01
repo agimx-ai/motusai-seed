@@ -393,13 +393,17 @@ export function PromptComposer({
                 'block resize-none bg-transparent font-normal text-black/[0.84] placeholder:text-black/38 focus:outline-none disabled:opacity-50 dark:text-white/[0.90] dark:placeholder:text-white/38',
                 showExpandToggle
                   ? cn(
-                      'mr-2 w-[calc(100%-8px)] pl-2.5 [&::-webkit-scrollbar-track]:mt-[30px] [&::-webkit-scrollbar-track]:mb-1',
+                      'mr-2 w-[calc(100%-8px)] pl-1.5 [&::-webkit-scrollbar-track]:mt-[30px] [&::-webkit-scrollbar-track]:mb-1',
                       isOverflowing ? 'pr-4' : 'pr-7',
                     )
-                  : 'w-full px-2.5',
+                  : 'w-full px-1.5',
                 compact
-                  ? 'pt-1.5 pb-2.5 text-[13.5px] leading-5'
-                  : 'pt-2 pb-3.5 text-[14px] leading-[1.55]',
+                  ? headerSlot
+                    ? 'pt-1 pb-2 text-[13.5px] leading-5'
+                    : 'pt-1.5 pb-2 text-[13.5px] leading-5'
+                  : headerSlot
+                    ? 'pt-1.5 pb-2.5 text-[14px] leading-[1.55]'
+                    : 'pt-2 pb-2.5 text-[14px] leading-[1.55]',
                 textareaClassName,
                 isExpanded && (compact ? 'h-[min(52vh,380px)] overflow-y-auto' : 'h-[min(64vh,520px)] overflow-y-auto'),
               )}
@@ -410,10 +414,14 @@ export function PromptComposer({
                 aria-hidden="true"
                 className={cn(
                   'pointer-events-none select-none overflow-hidden font-normal text-black/38 dark:text-white/38',
-                  showExpandToggle ? 'pr-9 pl-2.5' : 'px-2.5',
+                  showExpandToggle ? 'pr-9 pl-1.5' : 'px-1.5',
                   compact
-                    ? 'pt-1.5 pb-2.5 text-[13.5px] leading-5'
-                    : 'pt-2 pb-3.5 text-[14px] leading-[1.55]',
+                    ? headerSlot
+                      ? 'pt-1 pb-2 text-[13.5px] leading-5'
+                      : 'pt-1.5 pb-2 text-[13.5px] leading-5'
+                    : headerSlot
+                      ? 'pt-1.5 pb-2.5 text-[14px] leading-[1.55]'
+                      : 'pt-2 pb-2.5 text-[14px] leading-[1.55]',
                   textareaClassName,
                 )}
               >

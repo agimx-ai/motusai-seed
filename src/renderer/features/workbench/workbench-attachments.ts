@@ -105,6 +105,7 @@ export type WorkbenchAttachmentDraft = {
   id: string;
   attachment: Exclude<WorkbenchBuildAttachment, { kind: 'dataset' }>;
   previewUrl?: string;
+  previewText?: string;
 };
 
 const SUPPORTED_IMAGE_MIMES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif']);
@@ -351,6 +352,12 @@ export async function readWorkbenchAttachmentsFromFiles(
         warnings.push(`「${file.name}」内容为空，已跳过`);
         continue;
       }
+      const isSvg = mime === 'image/svg+xml' || ext === '.svg';
+      const svgPreviewUrl =
+        isSvg && trimmed.includes('<svg') && trimmed.length <= 2_000_000
+          ? `data:image/svg+xml;charset=utf-8,${encodeURIComponent(trimmed)}`
+          : undefined;
+      const previewText = trimmed.slice(0, 600);
       if (
         trimmed.length > INLINE_TEXT_MAX_CHARS &&
         typeof window !== 'undefined' &&
@@ -365,6 +372,8 @@ export async function readWorkbenchAttachmentsFromFiles(
           items.push({
             id: `att-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
             attachment: staged,
+            ...(svgPreviewUrl ? { previewUrl: svgPreviewUrl } : {}),
+            previewText,
           });
           remaining -= 1;
           continue;
@@ -385,6 +394,8 @@ export async function readWorkbenchAttachmentsFromFiles(
           content,
           size: file.size,
         },
+        ...(svgPreviewUrl ? { previewUrl: svgPreviewUrl } : {}),
+        previewText,
       });
       remaining -= 1;
       continue;
