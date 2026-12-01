@@ -270,6 +270,7 @@ export type SeedSnapshot = {
   };
   user?: TerminalUserProfile;
   plugins: SeedInstalledPlugin[];
+  agentToolDisplayNames?: Record<string, SeedLocalizedText>;
   installedPluginsStatus: 'loading' | 'ready' | 'error';
   catalogPlugins: SeedCatalogPlugin[];
   pluginCatalogStatus: 'loading' | 'ready' | 'error';

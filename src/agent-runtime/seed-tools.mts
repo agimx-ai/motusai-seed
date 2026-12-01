@@ -13,6 +13,7 @@ export type DynamicAgentToolDescriptor = {
   capability_id: string;
   method: string;
   tool_name: string;
+  display_name?: string;
   description: string;
   risk: 'read' | 'write' | 'control';
   input_schema?: Record<string, unknown>;
@@ -93,7 +94,7 @@ export function buildSeedAgentTools(
 
     return defineTool({
       name,
-      label: name,
+      label: descriptor.display_name?.trim() || name,
       description: descriptor.description || `${descriptor.capability_id}.${descriptor.method}`,
       parameters,
       async execute(_toolCallId, params, signal) {

@@ -4,23 +4,17 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
-  Database,
-  FileCode2,
-  FileText,
-  FolderSearch,
-  GitBranch,
-  HelpCircle,
-  History,
   Loader2,
-  Rocket,
-  Search,
-  ShieldCheck,
-  Sparkles,
-  Wrench,
 } from 'lucide-react';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { DynamicToolUIPart } from 'ai';
+import {
+  formatWorkbenchToolTitle,
+  getWorkbenchToolPresentation,
+  summarizeWorkbenchToolOutcome,
+  usePluginToolDisplayNames,
+} from './tool-presentation';
 
 export function formatElapsedDuration(durationMs: number): string {
   const totalSeconds = Math.max(1, Math.round(durationMs / 1000));
@@ -38,98 +32,6 @@ export function formatElapsedDuration(durationMs: number): string {
 export type ChainOfThoughtStep =
   | { kind: 'reasoning'; id: string; text: string; streaming: boolean }
   | { kind: 'tool'; id: string; part: DynamicToolUIPart };
-
-function toolMeta(toolName: string): { labelKey: string; icon: ReactNode } {
-  switch (toolName) {
-    case 'workbench_create_app':
-      return { labelKey: 'workbench.tools.createApp', icon: <Sparkles size={12} /> };
-    case 'workbench_inspect':
-      return { labelKey: 'workbench.tools.inspect', icon: <Search size={12} /> };
-    case 'workbench_write_staging':
-      return { labelKey: 'workbench.tools.writeStaging', icon: <FileCode2 size={12} /> };
-    case 'workbench_verify':
-      return { labelKey: 'workbench.tools.verify', icon: <ShieldCheck size={12} /> };
-    case 'workbench_publish':
-      return { labelKey: 'workbench.tools.publish', icon: <Rocket size={12} /> };
-    case 'workbench_git_log':
-      return { labelKey: 'workbench.tools.gitLog', icon: <History size={12} /> };
-    case 'workbench_git_diff':
-      return { labelKey: 'workbench.tools.gitDiff', icon: <GitBranch size={12} /> };
-    case 'workbench_git_revert':
-      return { labelKey: 'workbench.tools.gitRevert', icon: <History size={12} /> };
-    case 'workbench_list_local_file':
-      return { labelKey: 'workbench.tools.listAttachment', icon: <FolderSearch size={12} /> };
-    case 'workbench_read_local_file':
-      return { labelKey: 'workbench.tools.readAttachment', icon: <FileText size={12} /> };
-    case 'workbench_preview_dataset':
-      return { labelKey: 'workbench.tools.previewDataset', icon: <Database size={12} /> };
-    case 'ask_user':
-      return { labelKey: '', icon: <HelpCircle size={12} /> };
-    default:
-      return { labelKey: '', icon: <Wrench size={12} /> };
-  }
-}
-
-function summarizeTool(part: DynamicToolUIPart): { summary: string; failed: boolean; running: boolean } {
-  const running = part.state === 'input-streaming' || part.state === 'input-available';
-  if (running) return { summary: '', failed: false, running: true };
-  if (part.state === 'output-error') return { summary: '', failed: true, running: false };
-
-  const out =
-    part.state === 'output-available' && part.output && typeof part.output === 'object'
-      ? (part.output as Record<string, unknown>)
-      : null;
-  const inp = part.input && typeof part.input === 'object' ? (part.input as Record<string, unknown>) : null;
-
-  if (part.toolName === 'workbench_write_staging') {
-    const written = Array.isArray(out?.written)
-      ? out.written.map(String)
-      : inp?.files && typeof inp.files === 'object'
-        ? Object.keys(inp.files as Record<string, unknown>)
-        : [];
-    return { summary: written.join(', '), failed: false, running: false };
-  }
-  if (part.toolName === 'workbench_verify') {
-    if (out?.ok === true) {
-      return {
-        summary: typeof out.durationMs === 'number' ? `${out.durationMs}ms` : '',
-        failed: false,
-        running: false,
-      };
-    }
-    const count = Array.isArray(out?.issues) ? out.issues.length : 0;
-    return { summary: count ? `${count} 个待修复` : '未通过', failed: true, running: false };
-  }
-  if (part.toolName === 'workbench_publish') {
-    if (out?.published === true) {
-      return {
-        summary: typeof out.bundleHash === 'string' ? `#${out.bundleHash.slice(0, 7)}` : 'HMR',
-        failed: false,
-        running: false,
-      };
-    }
-    return { summary: '等待修复', failed: true, running: false };
-  }
-  if (part.toolName === 'workbench_inspect') {
-    const app = out?.app && typeof out.app === 'object' ? (out.app as Record<string, unknown>) : null;
-    return { summary: typeof app?.appId === 'string' ? app.appId : '', failed: false, running: false };
-  }
-  if (part.toolName === 'workbench_list_local_file' || part.toolName === 'workbench_read_local_file') {
-    const target =
-      (typeof inp?.entryPath === 'string' && inp.entryPath) ||
-      (typeof inp?.sheet === 'string' && inp.sheet) ||
-      (typeof out?.name === 'string' && out.name) ||
-      (typeof inp?.path === 'string' && inp.path) ||
-      '';
-    return { summary: target, failed: false, running: false };
-  }
-  if (part.toolName === 'workbench_preview_dataset') {
-    const id = (typeof out?.dataset_id === 'string' && out.dataset_id) || (typeof inp?.datasetId === 'string' && inp.datasetId) || '';
-    const count = typeof out?.returned_rows === 'number' ? `${out.returned_rows} 条样本` : '';
-    return { summary: id && count ? `${id} · ${count}` : id, failed: false, running: false };
-  }
-  return { summary: '', failed: false, running: false };
-}
 
 function formatJson(value: unknown): string {
   if (value === undefined) return '';
@@ -158,7 +60,9 @@ export function ChainOfThought({
   startedAt?: number;
   durationMs?: number;
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const pluginToolDisplayNames = usePluginToolDisplayNames();
+  const activeLocale = i18n.resolvedLanguage || i18n.language;
   const [open, setOpen] = useState(isStreaming);
   const [expandedStepId, setExpandedStepId] = useState<string | null>(null);
   const fallbackStartRef = useRef<number | undefined>(isStreaming ? Date.now() : undefined);
@@ -200,15 +104,12 @@ export function ChainOfThought({
     const actionLabel =
       activeStep.kind === 'reasoning'
         ? t('workbench.builder.reasoningStreaming')
-        : (() => {
-            const meta = toolMeta(activeStep.part.toolName);
-            const action = meta.labelKey
-              ? t(meta.labelKey)
-              : activeStep.part.toolName === 'ask_user'
-                ? '向用户确认'
-                : activeStep.part.toolName;
-            return t('workbench.builder.stepWorking', { action });
-          })();
+        : t('workbench.builder.stepWorking', {
+            action: formatWorkbenchToolTitle(activeStep.part.toolName, t, {
+              locale: activeLocale,
+              pluginToolDisplayNames,
+            }),
+          });
     headerLabel =
       liveElapsedMs !== undefined ? `${actionLabel} · ${formatElapsedDuration(liveElapsedMs)}` : actionLabel;
   }
@@ -256,13 +157,22 @@ export function ChainOfThought({
             }
 
             const { part } = step;
-            const meta = toolMeta(part.toolName);
-            const title = meta.labelKey
-              ? t(meta.labelKey)
-              : part.toolName === 'ask_user'
-                ? '向用户确认'
-                : part.toolName;
-            const { summary, failed, running } = summarizeTool(part);
+            const meta = getWorkbenchToolPresentation(part.toolName);
+            const title = formatWorkbenchToolTitle(part.toolName, t, {
+              locale: activeLocale,
+              pluginToolDisplayNames,
+            });
+            const running = part.state === 'input-streaming' || part.state === 'input-available';
+            const isError = part.state === 'output-error';
+            const output = part.state === 'output-available' ? part.output : undefined;
+            const { summary, failed } = summarizeWorkbenchToolOutcome(
+              part.toolName,
+              part.input,
+              output,
+              running,
+              isError,
+              t,
+            );
 
             return (
               <div key={step.id} className="text-[11.5px]">

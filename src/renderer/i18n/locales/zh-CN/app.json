@@ -741,17 +741,33 @@
       }
     },
     "tools": {
-      "createApp": "新建微应用骨架",
-      "inspect": "检查应用源码与数据",
-      "writeStaging": "写入暂存源码",
-      "verify": "校验与编译",
-      "publish": "原子发布并热重载",
-      "gitLog": "读取 Git 历史",
-      "gitDiff": "查看版本差异",
-      "gitRevert": "无损回滚代码",
+      "createApp": "创建工作台",
+      "inspect": "检查页面与数据",
+      "writeStaging": "更新页面代码",
+      "verify": "检查构建结果",
+      "publish": "应用最新更改",
+      "gitLog": "查看历史版本",
+      "gitDiff": "对比版本差异",
+      "gitRevert": "恢复历史版本",
       "listAttachment": "查看附件目录",
       "readAttachment": "读取附件内容",
-      "previewDataset": "探查真实数据集样本"
+      "previewDataset": "预览数据样本",
+      "queryDataset": "查询企业数据",
+      "listActions": "查看页面可用操作",
+      "invokeAction": "执行页面操作",
+      "queryLocalTable": "查询本地数据表",
+      "mutateLocalTable": "更新本地数据表",
+      "readKv": "读取本地状态",
+      "writeKv": "保存本地状态",
+      "askUser": "向你确认需求",
+      "summary": {
+        "issuesToFix": "{{count}} 个待修复",
+        "verifyFailed": "未通过",
+        "waitingFix": "等待修复",
+        "sampleRows": "{{count}} 条样本",
+        "rowsCount": "{{count}} 条",
+        "actionsCount": "{{count}} 项操作"
+      }
     },
     "mention": {
       "datasetsGroup": "企业真实数据集",

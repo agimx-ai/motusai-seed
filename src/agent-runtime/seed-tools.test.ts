@@ -58,4 +58,17 @@ describe('builtin agent dynamic seed tools', () => {
     expect(result.content[0]).toMatchObject({ type: 'text' });
     expect((result.content[0] as { text: string }).text).toContain('hello world');
   });
+
+  it('uses localized display_name as tool label when provided and falls back to resolved name', () => {
+    const tools = buildSeedAgentTools(
+      [
+        { ...sampleTools[0]!, display_name: '读取文件' },
+        sampleTools[1]!,
+      ],
+      'all',
+      vi.fn(async () => ({})),
+    );
+    expect(tools[0]!.label).toBe('读取文件');
+    expect(tools[1]!.label).toBe('write_workspace_file');
+  });
 });

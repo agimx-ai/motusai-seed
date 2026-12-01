@@ -24,6 +24,7 @@ import { experienceTipsLocalScope } from '../shared/experience-tips';
 import { ActivityActions, ActivityPage } from './pages/ActivityPage';
 import { LoginPage } from './pages/LoginPage';
 import { WorkbenchPage } from './pages/WorkbenchPage';
+import { PluginToolDisplayNamesProvider } from './features/workbench/ai-elements/tool-presentation';
 import { PluginsPage } from './pages/PluginsPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { ShortcutsPage } from './pages/ShortcutsPage';
@@ -421,7 +422,11 @@ export default function App() {
             <main
               className={`h-full min-h-0 min-w-0 ${view === 'workbench' ? 'overflow-hidden p-0' : 'overflow-auto px-8 py-5 max-[980px]:px-6'}`}
             >
-            {view === 'workbench' && <WorkbenchPage resolvedTheme={resolvedTheme} />}
+            {view === 'workbench' && (
+              <PluginToolDisplayNamesProvider displayNames={snapshot.agentToolDisplayNames}>
+                <WorkbenchPage resolvedTheme={resolvedTheme} />
+              </PluginToolDisplayNamesProvider>
+            )}
             {view === 'plugin-view' && pluginRoute && routePluginEnabled && (
               <PluginViewSurface pluginId={pluginRoute.pluginId} target={pluginRoute} onNavigationChange={setPluginNavigation} />
             )}

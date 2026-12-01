@@ -62,7 +62,7 @@ import {
   type ExperienceTipSource,
 } from '../shared/experience-tips';
 import { pluginAuditRecordSchema, seedCatalogResponseSchema, serverUrlSchema } from '../shared/validation';
-import { resolveSeedLocalizedText } from '../shared/plugin-manifest';
+import { resolveSeedLocalizedText, type SeedLocalizedText } from '../shared/plugin-manifest';
 import { isBuiltinCapabilityPlugin } from '../shared/builtin-capabilities';
 import { ConnectorManager } from './system/connector-manager';
 import { AgentRuntimeManager } from './system/agent-runtime-manager';
@@ -1510,6 +1510,7 @@ export class SeedRuntime {
           const runtime = this.runtimePlugins.find((candidate) => candidate.package_id === plugin.id);
           return runtime ? { ...plugin, capabilities: this.pluginCapabilityCatalog.capabilities(runtime) } : plugin;
         }),
+      agentToolDisplayNames: this.collectAgentToolDisplayNames(),
       installedPluginsStatus: this.installedPluginsStatus,
       catalogPlugins: this.remotePluginCatalog,
       pluginCatalogStatus: this.pluginCatalogStatus,
@@ -3852,37 +3853,20 @@ export class SeedRuntime {
     }
     if (service === 'seed.agent.tools.list') {
       const locale = resolveSeedLocale(this.store.languagePreference());
-      const descriptors: Array<{
-        provider_plugin_id: string;
-        capability_id: string;
-        method: string;
-        tool_name: string;
-        description: string;
-        risk: 'read' | 'write' | 'control';
-        input_schema?: Record<string, unknown>;
-        annotations?: Record<string, unknown>;
-      }> = [];
-      for (const plugin of this.runtimePlugins) {
-        if (!this.pluginIsAuthorized(plugin.package_id)) continue;
-        for (const capability of this.pluginCapabilityCatalog.capabilities(plugin)) {
-          if (capability.exposure === 'local') continue;
-          for (const method of capability.methods) {
-            if (method.annotations?.['agent.tool'] !== true) continue;
-            const alias = method.annotations?.['agent.tool_name'];
-            descriptors.push({
-              provider_plugin_id: plugin.package_id,
-              capability_id: capability.id,
-              method: method.name,
-              tool_name: typeof alias === 'string' && alias.trim() ? alias.trim() : `${capability.id}.${method.name}`,
-              description: resolveSeedLocalizedText(method.description, locale, `${capability.id}.${method.name}`),
-              risk: method.risk,
-              ...(method.inputSchema ? { input_schema: method.inputSchema } : {}),
-              ...(method.annotations ? { annotations: method.annotations } : {}),
-            });
-          }
-        }
-      }
-      return descriptors;
+      return this.listAuthorizedAgentToolEntries().map(({ plugin, capability, method, toolName }) => {
+        const displayName = resolveSeedLocalizedText(method.display_name, locale, '').trim();
+        return {
+          provider_plugin_id: plugin.package_id,
+          capability_id: capability.id,
+          method: method.name,
+          tool_name: toolName,
+          ...(displayName ? { display_name: displayName } : {}),
+          description: resolveSeedLocalizedText(method.description, locale, `${capability.id}.${method.name}`),
+          risk: method.risk,
+          ...(method.inputSchema ? { input_schema: method.inputSchema } : {}),
+          ...(method.annotations ? { annotations: method.annotations } : {}),
+        };
+      });
     }
     if (service === 'seed.agent.tools.invoke') {
       const input = z
@@ -4851,6 +4835,38 @@ export class SeedRuntime {
       await active.transcription.catch(() => undefined);
     }
     return { ok: true };
+  }
+
+  private listAuthorizedAgentToolEntries() {
+    const entries: Array<{
+      plugin: SeedPluginRuntimeDefinition;
+      capability: ReturnType<PluginCapabilityCatalog['capabilities']>[number];
+      method: ReturnType<PluginCapabilityCatalog['capabilities']>[number]['methods'][number];
+      toolName: string;
+    }> = [];
+    for (const plugin of this.runtimePlugins) {
+      if (!this.pluginIsAuthorized(plugin.package_id)) continue;
+      for (const capability of this.pluginCapabilityCatalog.capabilities(plugin)) {
+        if (capability.exposure === 'local') continue;
+        for (const method of capability.methods) {
+          if (method.annotations?.['agent.tool'] !== true) continue;
+          const alias = method.annotations?.['agent.tool_name'];
+          const toolName = typeof alias === 'string' && alias.trim() ? alias.trim() : `${capability.id}.${method.name}`;
+          entries.push({ plugin, capability, method, toolName });
+        }
+      }
+    }
+    return entries;
+  }
+
+  private collectAgentToolDisplayNames(): Record<string, SeedLocalizedText> {
+    const map: Record<string, SeedLocalizedText> = {};
+    for (const { method, toolName } of this.listAuthorizedAgentToolEntries()) {
+      if (method.display_name && (method.display_name.en_US?.trim() || method.display_name.zh_Hans?.trim())) {
+        map[toolName] = method.display_name;
+      }
+    }
+    return map;
   }
 
   async stop() {
