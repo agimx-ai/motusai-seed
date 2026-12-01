@@ -1907,13 +1907,23 @@ export function WorkbenchAssistantPanel({
                                 ? '正在识别语音…'
                                 : voice.state === 'starting'
                                   ? '正在打开麦克风…'
-                                  : 'Listening...'}
+                                  : '正在聆听…'}
                             </span>
                             <span className="shrink-0 font-mono text-[11px] tabular-nums text-muted-foreground/80">
                               {formatVoiceDuration(voice.durationSec)}
                             </span>
                           </div>
 
+                          <Tooltip content="取消语音输入" shortcut="Esc">
+                            <button
+                              type="button"
+                              onClick={() => void voice.cancel()}
+                              aria-label="取消语音输入"
+                              className="grid h-8 w-8 shrink-0 cursor-pointer place-items-center rounded-full bg-muted text-foreground/80 transition-colors hover:bg-muted/80 hover:text-foreground"
+                            >
+                              <X size={14} />
+                            </button>
+                          </Tooltip>
                           <Tooltip content="完成语音输入" shortcut={voiceShortcutLabel}>
                             <button
                               type="button"
@@ -1925,18 +1935,8 @@ export function WorkbenchAssistantPanel({
                               {isVoiceTranscribing || voice.state === 'starting' ? (
                                 <Loader2 size={14} className="animate-spin" />
                               ) : (
-                                <Mic size={15} />
+                                <Check size={15} strokeWidth={2.3} />
                               )}
-                            </button>
-                          </Tooltip>
-                          <Tooltip content="取消语音输入" shortcut="Esc">
-                            <button
-                              type="button"
-                              onClick={() => void voice.cancel()}
-                              aria-label="取消语音输入"
-                              className="grid h-8 w-8 shrink-0 cursor-pointer place-items-center rounded-full bg-muted text-foreground/80 transition-colors hover:bg-muted/80 hover:text-foreground"
-                            >
-                              <X size={14} />
                             </button>
                           </Tooltip>
                         </>

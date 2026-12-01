@@ -80,7 +80,7 @@ describe('PromptComposer global component', () => {
     const bridge = setupMockVoiceBridge();
     const onChange = vi.fn();
 
-    const { rerender } = render(
+    const { container, rerender } = render(
       <PromptComposer
         value="现有需求"
         onChange={onChange}
@@ -92,9 +92,19 @@ describe('PromptComposer global component', () => {
 
     fireEvent.click(screen.getByRole('button', { name: '语音输入' }));
     await waitFor(() => expect(bridge.workbenchVoiceStart).toHaveBeenCalledTimes(1));
-    expect(await screen.findByText('Listening...')).toBeTruthy();
+    expect(await screen.findByText('正在聆听…')).toBeTruthy();
 
-    fireEvent.click(screen.getByRole('button', { name: '完成语音输入' }));
+    const voiceStatusSlot = container.querySelector('[data-slot="prompt-composer-voice"]');
+    expect(voiceStatusSlot).toBeTruthy();
+    expect(voiceStatusSlot?.className).toContain('items-start');
+    expect(voiceStatusSlot?.className).toContain('px-1.5');
+    expect(voiceStatusSlot?.className).not.toContain('items-center');
+
+    const cancelBtn = screen.getByRole('button', { name: '取消语音输入' });
+    const confirmBtn = screen.getByRole('button', { name: '完成语音输入' });
+    expect(cancelBtn.compareDocumentPosition(confirmBtn) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    fireEvent.click(confirmBtn);
     await waitFor(() => expect(bridge.workbenchVoiceStop).toHaveBeenCalledWith('voice-composer-1'));
     await waitFor(() => expect(onChange).toHaveBeenCalledWith('现有需求 增加销售趋势图', 12));
 
@@ -108,11 +118,11 @@ describe('PromptComposer global component', () => {
       />,
     );
     await waitFor(() => expect(bridge.workbenchVoiceStart).toHaveBeenCalledTimes(2));
-    expect(await screen.findByText('Listening...')).toBeTruthy();
+    expect(await screen.findByText('正在聆听…')).toBeTruthy();
 
     fireEvent.keyDown(window, { key: 'Escape' });
     await waitFor(() => expect(bridge.workbenchVoiceCancel).toHaveBeenCalledWith('voice-composer-1'));
-    expect(screen.queryByText('Listening...')).toBeNull();
+    expect(screen.queryByText('正在聆听…')).toBeNull();
 
     fireEvent.click(screen.getByRole('button', { name: '语音输入' }));
     await waitFor(() => expect(bridge.workbenchVoiceStart).toHaveBeenCalledTimes(3));

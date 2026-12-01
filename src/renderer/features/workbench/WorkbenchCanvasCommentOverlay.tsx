@@ -1,5 +1,5 @@
 import { Tooltip, useReducedMotion } from '@motus-ai/seed-sdk/react';
-import { ArrowUp, Loader2, Mic, Trash2, X } from 'lucide-react';
+import { ArrowUp, Check, Loader2, Mic, Trash2, X } from 'lucide-react';
 import { motion } from 'motion/react';
 import {
   useEffect,
@@ -219,7 +219,7 @@ export function WorkbenchCanvasCommentOverlay({
                               ? '正在识别语音…'
                               : voice.state === 'starting'
                                 ? '正在打开麦克风…'
-                                : 'Listening...'}
+                                : '正在聆听…'}
                           </span>
                           <span className="shrink-0 font-mono text-[11px] tabular-nums text-muted-foreground dark:text-white/60">
                             {formatVoiceDuration(voice.durationSec)}
@@ -256,6 +256,16 @@ export function WorkbenchCanvasCommentOverlay({
                       <div className="flex shrink-0 items-center gap-1 self-end">
                         {isVoiceMode ? (
                           <>
+                            <Tooltip content="取消语音输入" shortcut="Esc">
+                              <button
+                                type="button"
+                                onClick={() => void voice.cancel()}
+                                aria-label="取消语音输入"
+                                className="grid h-8 w-8 shrink-0 cursor-pointer place-items-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground dark:text-white/70 dark:hover:bg-white/10 dark:hover:text-white"
+                              >
+                                <X size={14} />
+                              </button>
+                            </Tooltip>
                             <Tooltip content="完成语音输入" shortcut={voiceShortcutLabel}>
                               <button
                                 type="button"
@@ -267,18 +277,8 @@ export function WorkbenchCanvasCommentOverlay({
                                 {isVoiceTranscribing || voice.state === 'starting' ? (
                                   <Loader2 size={14} className="animate-spin" />
                                 ) : (
-                                  <Mic size={14} />
+                                  <Check size={14} strokeWidth={2.3} />
                                 )}
-                              </button>
-                            </Tooltip>
-                            <Tooltip content="取消语音输入" shortcut="Esc">
-                              <button
-                                type="button"
-                                onClick={() => void voice.cancel()}
-                                aria-label="取消语音输入"
-                                className="grid h-8 w-8 shrink-0 cursor-pointer place-items-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground dark:text-white/70 dark:hover:bg-white/10 dark:hover:text-white"
-                              >
-                                <X size={14} />
                               </button>
                             </Tooltip>
                           </>

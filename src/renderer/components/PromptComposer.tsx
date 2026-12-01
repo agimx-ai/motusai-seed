@@ -1,4 +1,4 @@
-import { ArrowUp, Loader2, Maximize2, Mic, Minimize2, Paperclip, Square, X } from 'lucide-react';
+import { ArrowUp, Check, Loader2, Maximize2, Mic, Minimize2, Paperclip, Square, X } from 'lucide-react';
 import {
   useCallback,
   useEffect,
@@ -472,26 +472,36 @@ export function PromptComposer({
 
       {isVoiceMode ? (
         <div
+          data-slot="prompt-composer-voice"
           className={cn(
-            'flex items-center justify-between gap-2 px-2.5',
-            compact ? 'min-h-[28px] pt-1.5 pb-2.5' : 'min-h-[68px] pt-2 pb-3.5',
+            'flex items-start px-1.5',
+            compact
+              ? headerSlot
+                ? 'min-h-[32px] pt-1 pb-2'
+                : 'min-h-[34px] pt-1.5 pb-2'
+              : headerSlot
+                ? 'min-h-[44px] pt-1.5 pb-2.5'
+                : 'min-h-[58px] pt-2 pb-2.5',
+            textareaClassName,
           )}
         >
-          <span
-            className={cn(
-              'truncate text-black/55 dark:text-white/55',
-              compact ? 'text-[13px]' : 'text-[14px] font-normal',
-            )}
-          >
-            {isVoiceTranscribing
-              ? '正在识别语音…'
-              : voice.state === 'starting'
-                ? '正在打开麦克风…'
-                : 'Listening...'}
-          </span>
-          <span className="shrink-0 font-mono text-[11.5px] tabular-nums text-black/45 dark:text-white/45">
-            {formatVoiceDuration(voice.durationSec)}
-          </span>
+          <div className="flex w-full items-center justify-between gap-2">
+            <span
+              className={cn(
+                'truncate font-normal text-black/55 dark:text-white/55',
+                compact ? 'text-[13.5px] leading-5' : 'text-[14px] leading-[1.55]',
+              )}
+            >
+              {isVoiceTranscribing
+                ? '正在识别语音…'
+                : voice.state === 'starting'
+                  ? '正在打开麦克风…'
+                  : '正在聆听…'}
+            </span>
+            <span className="shrink-0 font-mono text-[11.5px] tabular-nums text-black/45 dark:text-white/45">
+              {formatVoiceDuration(voice.durationSec)}
+            </span>
+          </div>
         </div>
       ) : bodyOverride ? (
         bodyOverride
@@ -620,6 +630,16 @@ export function PromptComposer({
         <div className="ml-auto flex shrink-0 items-center gap-1">
           {isVoiceMode ? (
             <>
+              <Tooltip content="取消语音输入" shortcut="Esc">
+                <button
+                  type="button"
+                  onClick={() => void voice.cancel()}
+                  aria-label="取消语音输入"
+                  className="grid size-7 shrink-0 cursor-pointer place-items-center rounded-full text-black/45 transition-colors hover:bg-black/[0.05] hover:text-black/75 dark:text-white/45 dark:hover:bg-white/[0.07] dark:hover:text-white/80"
+                >
+                  <X className="size-3.5" strokeWidth={2} />
+                </button>
+              </Tooltip>
               <Tooltip content="完成语音输入" shortcut={voiceShortcutLabel}>
                 <button
                   type="button"
@@ -631,18 +651,8 @@ export function PromptComposer({
                   {isVoiceTranscribing || voice.state === 'starting' ? (
                     <Loader2 className="size-3.5 animate-spin" />
                   ) : (
-                    <Mic className="size-3.5" strokeWidth={2} />
+                    <Check className="size-3.5" strokeWidth={2.3} />
                   )}
-                </button>
-              </Tooltip>
-              <Tooltip content="取消语音输入" shortcut="Esc">
-                <button
-                  type="button"
-                  onClick={() => void voice.cancel()}
-                  aria-label="取消语音输入"
-                  className="grid size-7 shrink-0 cursor-pointer place-items-center rounded-full text-black/45 transition-colors hover:bg-black/[0.05] hover:text-black/75 dark:text-white/45 dark:hover:bg-white/[0.07] dark:hover:text-white/80"
-                >
-                  <X className="size-3.5" strokeWidth={2} />
                 </button>
               </Tooltip>
             </>

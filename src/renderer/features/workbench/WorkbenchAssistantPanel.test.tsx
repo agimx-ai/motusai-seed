@@ -128,20 +128,24 @@ describe('WorkbenchAssistantPanel dual-mode layout', () => {
 
     fireEvent.click(screen.getByRole('button', { name: '语音输入' }));
     await waitFor(() => expect(bridge.workbenchVoiceStart).toHaveBeenCalledTimes(1));
-    expect(await screen.findByText('Listening...')).toBeTruthy();
+    expect(await screen.findByText('正在聆听…')).toBeTruthy();
 
-    fireEvent.click(screen.getByRole('button', { name: '完成语音输入' }));
+    const cancelBtn = screen.getByRole('button', { name: '取消语音输入' });
+    const confirmBtn = screen.getByRole('button', { name: '完成语音输入' });
+    expect(cancelBtn.compareDocumentPosition(confirmBtn) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    fireEvent.click(confirmBtn);
     await waitFor(() => expect(bridge.workbenchVoiceStop).toHaveBeenCalledWith('voice-sess-1'));
     const textbox = (await screen.findByRole('textbox')) as HTMLTextAreaElement;
     expect(textbox.value).toBe('把这个表格改成折线图');
 
     fireEvent.click(screen.getByRole('button', { name: '语音输入' }));
     await waitFor(() => expect(bridge.workbenchVoiceStart).toHaveBeenCalledTimes(2));
-    expect(await screen.findByText('Listening...')).toBeTruthy();
+    expect(await screen.findByText('正在聆听…')).toBeTruthy();
 
     fireEvent.click(screen.getByRole('button', { name: '取消语音输入' }));
     await waitFor(() => expect(bridge.workbenchVoiceCancel).toHaveBeenCalledWith('voice-sess-1'));
-    expect(screen.queryByText('Listening...')).toBeNull();
+    expect(screen.queryByText('正在聆听…')).toBeNull();
   });
 
   it('auto-opens workbench-copilot corner card and starts voice when shortcut triggers while closed', async () => {

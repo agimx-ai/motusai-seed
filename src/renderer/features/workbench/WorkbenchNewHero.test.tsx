@@ -79,7 +79,7 @@ describe('WorkbenchNewHero voice input', () => {
 
     fireEvent.click(voiceBtn);
     await waitFor(() => expect(bridge.workbenchVoiceStart).toHaveBeenCalledTimes(1));
-    expect(await screen.findByText('Listening...')).toBeTruthy();
+    expect(await screen.findByText('正在聆听…')).toBeTruthy();
 
     fireEvent.click(screen.getByRole('button', { name: '完成语音输入' }));
     await waitFor(() => expect(bridge.workbenchVoiceStop).toHaveBeenCalledWith('hero-voice-1'));
@@ -111,7 +111,7 @@ describe('WorkbenchNewHero voice input', () => {
     );
 
     await waitFor(() => expect(bridge.workbenchVoiceStart).toHaveBeenCalledTimes(1));
-    expect(await screen.findByText('Listening...')).toBeTruthy();
+    expect(await screen.findByText('正在聆听…')).toBeTruthy();
   });
 
   it('renders 5 mini website snapshot style cards and passes selected style directive on submit', async () => {
