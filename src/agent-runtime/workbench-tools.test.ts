@@ -3,6 +3,7 @@ import {
   buildInteractiveQuestionTool,
   buildWorkbenchBuildTools,
   buildWorkbenchCopilotTools,
+  formatDataCatalogForContext,
   formatWorkbenchCopilotContext,
   formatWorkbenchLiveContext,
 } from './workbench-tools.mjs';
@@ -408,5 +409,71 @@ describe('ask_user interactive question tool', () => {
       app: { appId: 'app-a', files: { 'App.tsx': '' }, ddl: [] },
     });
     expect(emptyMd).not.toContain('App-Specific Instructions');
+  });
+
+  it('preserves full catalog under limit and keeps all datasets and Entity Relations without truncation when compressed', () => {
+    const buildDatasetSection = (index: number, fieldCount: number) => {
+      const fields = Array.from({ length: fieldCount }, (_, f) =>
+        `  - \`col_${index}_${f}\`（字段${f}，\`string\`）`,
+      ).join('\n');
+      return [
+        `## 数据集_${index} (\`ds_${index}\`)`,
+        `第 ${index} 张业务明细表`,
+        '- 允许操作：read',
+        '- 留存策略（cache_policy）：`no_store`（严禁落盘，仅允许 `useDatasetQuery` 实时内存读取）',
+        `- 字段清单：\n${fields}`,
+      ].join('\n');
+    };
+
+    const smallCatalog = [
+      '# 业务数据目录（Data Catalog）',
+      '',
+      buildDatasetSection(1, 3),
+      buildDatasetSection(2, 3),
+      '## 数据集关联关系（Entity Relations）',
+      '- `ds_2.parent_id` -> `ds_1.id`（N:1 · 所属主档）',
+    ].join('\n\n');
+
+    expect(formatDataCatalogForContext(smallCatalog, 12000)).toBe(smallCatalog);
+
+    const largeDatasets = Array.from({ length: 12 }, (_, idx) => buildDatasetSection(idx + 1, 24));
+    const largeCatalog = [
+      '# 业务数据目录（Data Catalog）\n\n- 工厂/组织：MotusAI Seed Edge',
+      ...largeDatasets,
+      '## 数据集关联关系（Entity Relations）\n\n- `ds_12.parent_id` -> `ds_1.id`（N:1 · 跨表主键）',
+    ].join('\n\n');
+
+    // Level 1 compression (> 3500 chars, <= 7000 chars won't matter if level 1 fits under 2x)
+    const compactL1 = formatDataCatalogForContext(largeCatalog, 4500);
+    expect(compactL1).toContain('## 数据集_1 (`ds_1`)');
+    expect(compactL1).toContain('## 数据集_12 (`ds_12`)');
+    expect(compactL1).toContain('cache_policy');
+    expect(compactL1).toContain('等 24 个');
+    expect(compactL1).toContain('## 数据集关联关系（Entity Relations）');
+    expect(compactL1).toContain('`ds_12.parent_id` -> `ds_1.id`');
+
+    // Level 2 fallback when level 1 exceeds 2 * maxChars
+    const compactL2 = formatDataCatalogForContext(largeCatalog, 600);
+    expect(compactL2).toContain('## 数据集_1 (`ds_1`)');
+    expect(compactL2).toContain('## 数据集_12 (`ds_12`)');
+    expect(compactL2).toContain('- 字段数：24');
+    expect(compactL2).toContain('## 数据集关联关系（Entity Relations）');
+    expect(compactL2).toContain('`ds_12.parent_id` -> `ds_1.id`');
+
+    const liveWithLargeCatalog = formatWorkbenchLiveContext({
+      manifest: { apps: [] },
+      dataCatalogMd: largeCatalog,
+    });
+    expect(liveWithLargeCatalog).toContain('### Authorized Data Catalog');
+    expect(liveWithLargeCatalog).toContain('## 数据集_12 (`ds_12`)');
+    expect(liveWithLargeCatalog).toContain('`ds_12.parent_id` -> `ds_1.id`');
+
+    const copilotWithLargeCatalog = formatWorkbenchCopilotContext({
+      appId: 'app-a',
+      dataCatalogMd: largeCatalog,
+    });
+    expect(copilotWithLargeCatalog).toContain('### Authorized Data Catalog');
+    expect(copilotWithLargeCatalog).toContain('## 数据集_12 (`ds_12`)');
+    expect(copilotWithLargeCatalog).toContain('`ds_12.parent_id` -> `ds_1.id`');
   });
 });

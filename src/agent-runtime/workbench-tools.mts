@@ -420,6 +420,87 @@ function formatAppAgentsSection(files?: Record<string, string>): string | null {
   ].join('\n');
 }
 
+function summarizeDatasetBlock(block: string, level: 1 | 2): string {
+  const lines = block.split('\n');
+  const heading = lines[0] ?? '';
+  const fieldStartIdx = lines.findIndex((line) => /^-\s*(字段清单|Fields)[:：]/.test(line.trim()));
+  const fieldLines =
+    fieldStartIdx >= 0
+      ? lines.slice(fieldStartIdx + 1).filter((line) => /^\s+-\s+/.test(line))
+      : [];
+
+  const headerAndMeta = (fieldStartIdx >= 0 ? lines.slice(0, fieldStartIdx) : lines).filter((line) => {
+    const t = line.trim();
+    if (!t) return false;
+    if (level === 2 && /^-\s*允许操作[:：]/.test(t)) return false;
+    return true;
+  });
+
+  if (fieldLines.length === 0) {
+    return headerAndMeta.join('\n');
+  }
+
+  if (level === 2) {
+    headerAndMeta.push(`- 字段数：${fieldLines.length}（调用 \`workbench_preview_dataset\` 查看样本与字段值格式）`);
+    return headerAndMeta.join('\n') || heading;
+  }
+
+  const compactFields = fieldLines.slice(0, 20).map((line) => {
+    const match = line.match(/^\s+-\s+`([^`]+)`(?:（([^，）]+))?/);
+    if (!match) return line.trim().replace(/^-\s*/, '');
+    return match[2] ? `\`${match[1]}\`(${match[2]})` : `\`${match[1]}\``;
+  });
+  const suffix = fieldLines.length > 20 ? ` 等 ${fieldLines.length} 个` : '';
+  headerAndMeta.push(`- 字段（${fieldLines.length}）：${compactFields.join(', ')}${suffix}`);
+  return headerAndMeta.join('\n');
+}
+
+/**
+ * Formats `_runtime/data-catalog.md` for LLM context injection without ever silently slicing off
+ * trailing datasets or the Entity Relations section.
+ */
+export function formatDataCatalogForContext(rawMarkdown: string, maxChars = 12000): string {
+  const trimmed = rawMarkdown.trim();
+  if (!trimmed) return '';
+  if (trimmed.length <= maxChars) return trimmed;
+
+  const blocks = trimmed.split(/\n(?=## )/);
+  const preamble = blocks[0]?.startsWith('## ') ? '' : (blocks.shift() ?? '');
+  const relationBlocks: string[] = [];
+  const datasetBlocks: string[] = [];
+
+  for (const block of blocks) {
+    const firstLine = block.split('\n', 1)[0] ?? '';
+    if (/^## .*(Entity Relations|数据集关联关系)/i.test(firstLine)) {
+      relationBlocks.push(block);
+    } else {
+      datasetBlocks.push(block);
+    }
+  }
+
+  if (datasetBlocks.length === 0) {
+    return trimmed;
+  }
+
+  const buildOutput = (level: 1 | 2) => {
+    const summarizedDatasets = datasetBlocks.map((block) => summarizeDatasetBlock(block, level));
+    return [
+      preamble,
+      ...summarizedDatasets,
+      ...relationBlocks,
+      '> 目录已按紧凑模式摘要以保留全部数据集与关联关系；构建或查询前请调用 `workbench_preview_dataset`（limit 3-5）查看真实样本与完整字段值格式。',
+    ]
+      .filter(Boolean)
+      .join('\n\n');
+  };
+
+  const level1 = buildOutput(1);
+  if (level1.length <= maxChars * 2) {
+    return level1;
+  }
+  return buildOutput(2);
+}
+
 export function formatWorkbenchLiveContext(inspection: {
   manifest?: { activeAppId?: string; apps?: Array<{ id: string; name: string }> };
   app?: {
@@ -471,8 +552,11 @@ export function formatWorkbenchLiveContext(inspection: {
       parts.push(appAgentsSection);
     }
   }
-  if (inspection.dataCatalogMd) {
-    parts.push(`### Authorized Data Catalog\n${inspection.dataCatalogMd.slice(0, 4000)}`);
+  const formattedCatalog = inspection.dataCatalogMd
+    ? formatDataCatalogForContext(inspection.dataCatalogMd)
+    : '';
+  if (formattedCatalog) {
+    parts.push(`### Authorized Data Catalog\n${formattedCatalog}`);
   }
   if (inspection.uiCatalogMd) {
     parts.push(inspection.uiCatalogMd.slice(0, 2000));
@@ -712,8 +796,11 @@ export function formatWorkbenchCopilotContext(input: {
   if (input.app?.ddl?.length) {
     parts.push(`### Local SQLite DDL\n\`\`\`sql\n${input.app.ddl.join('\n')}\n\`\`\``);
   }
-  if (input.dataCatalogMd) {
-    parts.push(`### Authorized Data Catalog\n${input.dataCatalogMd.slice(0, 5000)}`);
+  const formattedCatalog = input.dataCatalogMd
+    ? formatDataCatalogForContext(input.dataCatalogMd)
+    : '';
+  if (formattedCatalog) {
+    parts.push(`### Authorized Data Catalog\n${formattedCatalog}`);
   }
   const appAgentsSection = formatAppAgentsSection(input.app?.files);
   if (appAgentsSection) {

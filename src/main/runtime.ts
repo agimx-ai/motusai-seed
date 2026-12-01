@@ -4265,21 +4265,22 @@ export class SeedRuntime {
     }
 
     const fetchedAt = latestGeneratedAt || new Date().toISOString();
-    if (rawCatalogDatasets.length > 0) {
-      void this.workbenchRuntime
-        .call({
-          type: 'bootstrap',
-          catalog: {
-            schema_version: 1,
-            ...(factoryId ? { factory_id: factoryId } : {}),
-            ...(factoryName ? { factory_name: factoryName } : {}),
-            generated_at: fetchedAt,
-            datasets: rawCatalogDatasets,
-            ...(authorizedRelations.length > 0 ? { relations: authorizedRelations } : {}),
-          },
-        })
-        .catch(() => undefined);
-    }
+    await this.workbenchRuntime
+      .call({
+        type: 'bootstrap',
+        catalog:
+          rawCatalogDatasets.length > 0
+            ? {
+                schema_version: 1,
+                ...(factoryId ? { factory_id: factoryId } : {}),
+                ...(factoryName ? { factory_name: factoryName } : {}),
+                generated_at: fetchedAt,
+                datasets: rawCatalogDatasets,
+                ...(authorizedRelations.length > 0 ? { relations: authorizedRelations } : {}),
+              }
+            : null,
+      })
+      .catch(() => undefined);
 
     const result: import('../shared/contracts').WorkbenchDatasetCatalogResult = {
       status: 'ready',
@@ -4293,6 +4294,28 @@ export class SeedRuntime {
       result,
     };
     return result;
+  }
+
+  private async syncWorkbenchDataCatalogBestEffort(timeoutMs = 3500): Promise<void> {
+    if (this.workbenchDatasetCatalogCache && this.workbenchDatasetCatalogCache.expiresAt > Date.now()) {
+      return;
+    }
+    if (this.findEnterpriseConnectorPlugins('enterprise_data').length === 0) {
+      return;
+    }
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([
+        this.workbenchListDatasets({ refresh: false }).catch(() => undefined),
+        new Promise<void>((resolve) => {
+          timer = setTimeout(resolve, timeoutMs);
+        }),
+      ]);
+    } catch {
+      // Best-effort catalog sync must never block workbench submission.
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
   }
 
   private async invokeWorkbenchHostService(service: string, args: Record<string, unknown>): Promise<unknown> {
@@ -4616,13 +4639,16 @@ export class SeedRuntime {
   }) {
     const profile = input.profile ?? 'workbench-build';
     const contextId = this.workbenchAssistantContextId(input.appId, profile);
-    const opened = (await this.agentRuntime.call({
-      type: 'sessions.open',
-      owner_id: 'builtin.workbench',
-      profile,
-      context_id: contextId,
-      cwd: this.workbenchRuntime.rootDir(),
-    })) as { context_id: string; session_id: string };
+    const [opened] = await Promise.all([
+      this.agentRuntime.call({
+        type: 'sessions.open',
+        owner_id: 'builtin.workbench',
+        profile,
+        context_id: contextId,
+        cwd: this.workbenchRuntime.rootDir(),
+      }) as Promise<{ context_id: string; session_id: string }>,
+      this.syncWorkbenchDataCatalogBestEffort(),
+    ]);
     return (await this.agentRuntime.call({
       type: 'messages.submit',
       owner_id: 'builtin.workbench',

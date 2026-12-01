@@ -37,4 +37,17 @@ describe('builtin agent profiles', () => {
       'workbench-run',
     ]);
   });
+
+  it('guides workbench-build and workbench-copilot to use Authorized Data Catalog even without @dataset mentions', () => {
+    const build = getProfilePolicy('workbench-build');
+    const copilot = getProfilePolicy('workbench-copilot');
+
+    expect(build.systemPromptPrefix).toContain('Authorized Data Catalog');
+    expect(build.systemPromptPrefix).toContain('did NOT explicitly `@dataset`');
+    expect(build.systemPromptPrefix).toContain('seed_edge_catalog');
+    expect(build.systemPromptPrefix).toContain('workbench_preview_dataset');
+
+    expect(copilot.systemPromptPrefix).toContain('Authorized Data Catalog');
+    expect(copilot.systemPromptPrefix).toContain('mentioned via `@dataset`');
+  });
 });
