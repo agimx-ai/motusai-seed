@@ -117,7 +117,7 @@ export type BuiltinAgentSessionSummary = {
   is_running?: boolean;
 };
 
-export type WorkbenchStagedAttachmentFormat = 'zip' | 'xlsx' | 'docx' | 'pdf' | 'text' | 'binary';
+export type WorkbenchLocalFileFormat = 'directory' | 'zip' | 'xlsx' | 'docx' | 'pdf' | 'image' | 'text' | 'binary';
 
 export type WorkbenchDatasetAttachmentField = {
   name: string;
@@ -136,6 +136,7 @@ export type WorkbenchBuildAttachment =
       mimeType: 'image/png' | 'image/jpeg' | 'image/webp' | 'image/gif';
       data: string;
       size: number;
+      path?: string;
     }
   | {
       kind: 'text';
@@ -143,15 +144,14 @@ export type WorkbenchBuildAttachment =
       mimeType: string;
       content: string;
       size: number;
+      path?: string;
     }
   | {
-      kind: 'staged_file';
-      attachmentId: string;
+      kind: 'local_file';
+      path: string;
       name: string;
       mimeType: string;
       size: number;
-      format: WorkbenchStagedAttachmentFormat;
-      summary: string;
     }
   | {
       kind: 'dataset';

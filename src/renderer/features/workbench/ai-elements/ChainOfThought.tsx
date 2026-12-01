@@ -57,9 +57,9 @@ function toolMeta(toolName: string): { labelKey: string; icon: ReactNode } {
       return { labelKey: 'workbench.tools.gitDiff', icon: <GitBranch size={12} /> };
     case 'workbench_git_revert':
       return { labelKey: 'workbench.tools.gitRevert', icon: <History size={12} /> };
-    case 'workbench_list_attachment':
+    case 'workbench_list_local_file':
       return { labelKey: 'workbench.tools.listAttachment', icon: <FolderSearch size={12} /> };
-    case 'workbench_read_attachment':
+    case 'workbench_read_local_file':
       return { labelKey: 'workbench.tools.readAttachment', icon: <FileText size={12} /> };
     case 'workbench_preview_dataset':
       return { labelKey: 'workbench.tools.previewDataset', icon: <Database size={12} /> };
@@ -114,11 +114,12 @@ function summarizeTool(part: DynamicToolUIPart): { summary: string; failed: bool
     const app = out?.app && typeof out.app === 'object' ? (out.app as Record<string, unknown>) : null;
     return { summary: typeof app?.appId === 'string' ? app.appId : '', failed: false, running: false };
   }
-  if (part.toolName === 'workbench_list_attachment' || part.toolName === 'workbench_read_attachment') {
+  if (part.toolName === 'workbench_list_local_file' || part.toolName === 'workbench_read_local_file') {
     const target =
-      (typeof inp?.path === 'string' && inp.path) ||
+      (typeof inp?.entryPath === 'string' && inp.entryPath) ||
       (typeof inp?.sheet === 'string' && inp.sheet) ||
       (typeof out?.name === 'string' && out.name) ||
+      (typeof inp?.path === 'string' && inp.path) ||
       '';
     return { summary: target, failed: false, running: false };
   }

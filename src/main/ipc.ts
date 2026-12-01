@@ -182,27 +182,6 @@ export function registerIpc(runtime: SeedRuntime) {
     return runtime.workbenchCall(parsed as import('../shared/workbench').WorkbenchRuntimeOperation);
   });
   handle(ipcChannels.workbenchPickSeedAppFile, () => runtime.workbenchPickSeedAppFile());
-  handle(ipcChannels.workbenchStageAttachment, (_event, input) => {
-    const parsed = z
-      .union([
-        z
-          .object({
-            filePath: z.string().min(1).max(4096),
-            name: z.string().min(1).max(200).optional(),
-            mimeType: z.string().min(1).max(120).optional(),
-          })
-          .strict(),
-        z
-          .object({
-            name: z.string().min(1).max(200),
-            mimeType: z.string().min(1).max(120).optional(),
-            dataBase64: z.string().min(1).max(36_000_000),
-          })
-          .strict(),
-      ])
-      .parse(input);
-    return runtime.workbenchStageAttachment(parsed);
-  });
   handle(ipcChannels.workbenchListDatasets, (_event, input) => {
     const parsed = z.object({ refresh: z.boolean().optional() }).strict().optional().parse(input);
     return runtime.workbenchListDatasets(parsed);
@@ -250,6 +229,7 @@ export function registerIpc(runtime: SeedRuntime) {
           mimeType: z.enum(['image/png', 'image/jpeg', 'image/webp', 'image/gif']),
           data: z.string().min(1).max(6_000_000),
           size: z.number().int().min(0).max(20_000_000),
+          path: z.string().min(1).max(2_048).optional(),
         })
         .strict(),
       z
@@ -259,17 +239,16 @@ export function registerIpc(runtime: SeedRuntime) {
           mimeType: z.string().min(1).max(120),
           content: z.string().min(1).max(24_000),
           size: z.number().int().min(0).max(20_000_000),
+          path: z.string().min(1).max(2_048).optional(),
         })
         .strict(),
       z
         .object({
-          kind: z.literal('staged_file'),
-          attachmentId: z.string().regex(/^[a-zA-Z0-9_-]{8,80}$/),
-          name: z.string().min(1).max(200),
-          mimeType: z.string().min(1).max(120),
-          size: z.number().int().min(0).max(26_214_400),
-          format: z.enum(['zip', 'xlsx', 'docx', 'pdf', 'text', 'binary']),
-          summary: z.string().min(1).max(2_000),
+          kind: z.literal('local_file'),
+          path: z.string().min(1).max(2_048),
+          name: z.string().min(1).max(255),
+          mimeType: z.string().max(160),
+          size: z.number().int().min(0),
         })
         .strict(),
       z
@@ -315,7 +294,7 @@ export function registerIpc(runtime: SeedRuntime) {
         text: z.string().trim().min(1).max(50_000),
         model: z.string().min(1).max(200).optional(),
         thinking: z.string().min(1).max(64).optional(),
-        attachments: z.array(attachmentSchema).max(12).optional(),
+        attachments: z.array(attachmentSchema).max(64).optional(),
         stylePrompt: z.string().max(4_000).optional(),
       })
       .strict()

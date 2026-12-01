@@ -18,6 +18,97 @@ function formatToolJson(value: unknown): string {
 }
 
 /**
+ * Shared zero-copy local file inspection tools (`workbench_list_local_file`, `workbench_read_local_file`)
+ * that read user-attached or authorized local paths directly from disk without copying into a staging folder.
+ */
+function buildWorkbenchLocalFileTools(invoke: WorkbenchHostInvoker, supportsImageInput: boolean): ToolDefinition[] {
+  const callTool = async (operation: Record<string, unknown>, signal?: AbortSignal) => {
+    const result = await invoke(operation, signal);
+    return {
+      content: [{ type: 'text' as const, text: formatToolJson(result) }],
+      details: result,
+    };
+  };
+
+  return [
+    defineTool({
+      name: 'workbench_list_local_file',
+      label: 'Inspect Local File or Folder',
+      description:
+        'Inspect metadata or entries of a local file or folder directly on disk without copying (directory entries, .zip archive entries, .xlsx sheets & column headers, or line/page summary for .docx/.pdf/text/media files). Always call this before reading a directory, .zip, or .xlsx.',
+      parameters: Type.Object({
+        path: Type.String({ description: 'Absolute local file or directory path from [Attached local files ...] or workspace.' }),
+        entryPath: Type.Optional(Type.String({ description: 'Optional relative folder prefix inside a .zip archive.' })),
+        limit: Type.Optional(Type.Number({ description: 'Maximum entries to list for directories or .zip archives (default 100, max 200).' })),
+      }),
+      execute: async (_id, params, signal) => callTool({ type: 'local_file.list', ...params }, signal),
+    }),
+    defineTool({
+      name: 'workbench_read_local_file',
+      label: 'Read Local File',
+      description:
+        'Read bounded slices directly from a local file on disk: paginated text/code/CSV lines (including inside .docx/.pdf/.zip), paginated rows from an .xlsx worksheet, or an image (returned as native multimodal image when supported).',
+      parameters: Type.Object({
+        path: Type.String({ description: 'Absolute local file path on disk.' }),
+        entryPath: Type.Optional(Type.String({ description: 'Relative file path inside a .zip archive (required when reading a .zip file).' })),
+        sheet: Type.Optional(Type.String({ description: 'Worksheet name inside an .xlsx workbook (defaults to the first sheet).' })),
+        offset: Type.Optional(Type.Number({ description: '0-based start line (text/.docx/.pdf/zip) or 0-based start data row (.xlsx).' })),
+        limit: Type.Optional(Type.Number({ description: 'Max lines (default 200, max 400) or max .xlsx rows (default 50, max 100).' })),
+      }),
+      execute: async (_id, params, signal) => {
+        const result = await invoke({ type: 'local_file.read', ...params }, signal);
+        if (result && typeof result === 'object' && (result as { kind?: unknown }).kind === 'image') {
+          const img = result as {
+            path?: unknown;
+            name?: unknown;
+            entryPath?: unknown;
+            mimeType?: unknown;
+            data?: unknown;
+            size?: unknown;
+          };
+          if (typeof img.data === 'string' && img.data && typeof img.mimeType === 'string' && img.mimeType) {
+            const summary = {
+              kind: 'image',
+              path: img.path,
+              name: img.name,
+              ...(img.entryPath !== undefined ? { entryPath: img.entryPath } : {}),
+              mimeType: img.mimeType,
+              size: img.size,
+            };
+            if (supportsImageInput) {
+              return {
+                content: [
+                  { type: 'text' as const, text: formatToolJson(summary) },
+                  { type: 'image' as const, data: img.data, mimeType: img.mimeType },
+                ],
+                details: summary,
+              };
+            }
+            return {
+              content: [
+                {
+                  type: 'text' as const,
+                  text: formatToolJson({
+                    ...summary,
+                    kind: 'image_unsupported',
+                    message: 'The currently selected model does not support multimodal image input.',
+                  }),
+                },
+              ],
+              details: summary,
+            };
+          }
+        }
+        return {
+          content: [{ type: 'text' as const, text: formatToolJson(result) }],
+          details: result,
+        };
+      },
+    }),
+  ];
+}
+
+/**
  * Shared interactive clarification tool (`ask_user`) attached to both Edit (`workbench-build`)
  * and Business Copilot (`workbench-copilot`) profiles when interactive questions are enabled.
  */
@@ -232,82 +323,7 @@ export function buildWorkbenchBuildTools(
       execute: async (_id, params, signal) =>
         callTool({ type: 'git.revert', ...params }, signal),
     }),
-    defineTool({
-      name: 'workbench_list_attachment',
-      label: 'List Staged Attachment',
-      description:
-        'Inspect the index of a user-uploaded staged attachment (files inside a .zip archive, sheet names & column headers of an .xlsx workbook, or line/page summary of .docx/.pdf/large text files). Always use this before reading a .zip or .xlsx.',
-      parameters: Type.Object({
-        attachmentId: Type.String({ description: 'The attachment_id listed in [Attached workspace files ...].' }),
-        path: Type.Optional(Type.String({ description: 'Optional relative folder prefix inside a .zip archive.' })),
-        limit: Type.Optional(Type.Number({ description: 'Maximum entries to list for .zip archives (default 100, max 200).' })),
-      }),
-      execute: async (_id, params, signal) =>
-        callTool({ type: 'attachment.list', ...params }, signal),
-    }),
-    defineTool({
-      name: 'workbench_read_attachment',
-      label: 'Read Staged Attachment',
-      description:
-        'Read bounded slices from a staged attachment: paginated text/code lines (for large text/.docx/.pdf or a file inside .zip), paginated rows from an .xlsx sheet, or an image inside a .zip archive (returned as native multimodal image when supported).',
-      parameters: Type.Object({
-        attachmentId: Type.String({ description: 'The attachment_id listed in [Attached workspace files ...].' }),
-        path: Type.Optional(Type.String({ description: 'Relative file path inside a .zip archive (required for .zip).' })),
-        sheet: Type.Optional(Type.String({ description: 'Worksheet name inside an .xlsx workbook (defaults to the first sheet).' })),
-        offset: Type.Optional(Type.Number({ description: '0-based start line (text/.docx/.pdf/zip) or 0-based start data row (.xlsx).' })),
-        limit: Type.Optional(Type.Number({ description: 'Max lines (default 200, max 400) or max .xlsx rows (default 50, max 100).' })),
-      }),
-      execute: async (_id, params, signal) => {
-        const result = await invoke({ type: 'attachment.read', ...params }, signal);
-        if (result && typeof result === 'object' && (result as { kind?: unknown }).kind === 'image') {
-          const img = result as {
-            attachmentId?: unknown;
-            path?: unknown;
-            mimeType?: unknown;
-            data?: unknown;
-            size?: unknown;
-          };
-          if (typeof img.data === 'string' && img.data && typeof img.mimeType === 'string' && img.mimeType) {
-            const summary = {
-              kind: 'image',
-              attachmentId: img.attachmentId,
-              path: img.path,
-              mimeType: img.mimeType,
-              size: img.size,
-            };
-            if (supportsImageInput) {
-              return {
-                content: [
-                  { type: 'text' as const, text: formatToolJson(summary) },
-                  { type: 'image' as const, data: img.data, mimeType: img.mimeType },
-                ],
-                details: summary,
-              };
-            }
-            return {
-              content: [
-                {
-                  type: 'text' as const,
-                  text: formatToolJson({
-                    kind: 'image_unsupported',
-                    attachmentId: img.attachmentId,
-                    path: img.path,
-                    mimeType: img.mimeType,
-                    size: img.size,
-                    message: 'The currently selected model does not support multimodal image input.',
-                  }),
-                },
-              ],
-              details: summary,
-            };
-          }
-        }
-        return {
-          content: [{ type: 'text' as const, text: formatToolJson(result) }],
-          details: result,
-        };
-      },
-    }),
+    ...buildWorkbenchLocalFileTools(invoke, supportsImageInput),
     defineTool({
       name: 'workbench_preview_dataset',
       label: 'Preview Enterprise Dataset',
@@ -566,81 +582,7 @@ export function buildWorkbenchCopilotTools(
       execute: async (_id, params, signal) =>
         callTool({ type: 'kv.set', appId: resolveAppId(params.appId), key: params.key, value: params.value }, signal),
     }),
-    defineTool({
-      name: 'workbench_list_attachment',
-      label: 'List Staged Attachment',
-      description:
-        'Inspect the index of a user-uploaded staged attachment (.xlsx sheets/columns, .zip files, or .docx/.pdf summary). Always call this before reading a .xlsx or .zip.',
-      parameters: Type.Object({
-        attachmentId: Type.String(),
-        path: Type.Optional(Type.String()),
-        limit: Type.Optional(Type.Number()),
-      }),
-      execute: async (_id, params, signal) => callTool({ type: 'attachment.list', ...params }, signal),
-    }),
-    defineTool({
-      name: 'workbench_read_attachment',
-      label: 'Read Staged Attachment',
-      description:
-        'Read paginated rows from an .xlsx worksheet, paginated text lines from .csv/.txt/.docx/.pdf/zip, or an image inside a .zip archive.',
-      parameters: Type.Object({
-        attachmentId: Type.String(),
-        path: Type.Optional(Type.String()),
-        sheet: Type.Optional(Type.String()),
-        offset: Type.Optional(Type.Number()),
-        limit: Type.Optional(Type.Number()),
-      }),
-      execute: async (_id, params, signal) => {
-        const result = await invoke({ type: 'attachment.read', ...params }, signal);
-        if (result && typeof result === 'object' && (result as { kind?: unknown }).kind === 'image') {
-          const img = result as {
-            attachmentId?: unknown;
-            path?: unknown;
-            mimeType?: unknown;
-            data?: unknown;
-            size?: unknown;
-          };
-          if (typeof img.data === 'string' && img.data && typeof img.mimeType === 'string' && img.mimeType) {
-            const summary = {
-              kind: 'image',
-              attachmentId: img.attachmentId,
-              path: img.path,
-              mimeType: img.mimeType,
-              size: img.size,
-            };
-            if (supportsImageInput) {
-              return {
-                content: [
-                  { type: 'text' as const, text: formatToolJson(summary) },
-                  { type: 'image' as const, data: img.data, mimeType: img.mimeType },
-                ],
-                details: summary,
-              };
-            }
-            return {
-              content: [
-                {
-                  type: 'text' as const,
-                  text: formatToolJson({
-                    kind: 'image_unsupported',
-                    attachmentId: img.attachmentId,
-                    path: img.path,
-                    mimeType: img.mimeType,
-                    size: img.size,
-                    message: 'The currently selected model does not support multimodal image input.',
-                  }),
-                },
-              ],
-              details: summary,
-            };
-          }
-        }
-        return {
-          content: [{ type: 'text' as const, text: formatToolJson(result) }],
-          details: result,
-        };
-      },
-    }),
+    ...buildWorkbenchLocalFileTools(invoke, supportsImageInput),
   ];
 }
 

@@ -11,6 +11,8 @@ const DRAFTS_STORAGE_KEY = 'seed.workbench.composerDrafts.v1';
 const PREFS_STORAGE_KEY = 'seed.workbench.composerPrefs.v1';
 const MAX_STORED_DRAFTS = 40;
 const MAX_STORED_ASSISTANT_MODELS = 80;
+const MAX_STORED_IMAGE_BASE64_CHARS = 2_200_000;
+const MAX_STORED_PREVIEW_URL_CHARS = 131_072;
 
 export const HERO_COMPOSER_SCOPE = 'hero';
 
@@ -27,6 +29,7 @@ export type WorkbenchComposerDraft = {
 type StoredDraftRecord = {
   text: string;
   selectedDatasets: WorkbenchDatasetCatalogItem[];
+  attachments?: WorkbenchAttachmentDraft[];
   updatedAt: number;
 };
 
@@ -83,6 +86,143 @@ function writeRawKey(key: string, value: string | null): void {
   else fallbackStorage.set(key, value);
 }
 
+function serializeAttachmentDraftsForStorage(
+  attachments: readonly WorkbenchAttachmentDraft[],
+  compactImagesOnly = false,
+): WorkbenchAttachmentDraft[] {
+  const result: WorkbenchAttachmentDraft[] = [];
+  for (const item of attachments) {
+    if (!item || typeof item.id !== 'string' || !item.id || !item.attachment) continue;
+    const { attachment, previewUrl, previewText } = item;
+    if (attachment.kind === 'image') {
+      if (!compactImagesOnly && attachment.data.length <= MAX_STORED_IMAGE_BASE64_CHARS) {
+        result.push({
+          id: item.id,
+          attachment: {
+            kind: 'image',
+            name: attachment.name,
+            mimeType: attachment.mimeType,
+            data: attachment.data,
+            size: attachment.size,
+            ...(attachment.path ? { path: attachment.path } : {}),
+          },
+        });
+      } else if (attachment.path) {
+        result.push({
+          id: item.id,
+          attachment: {
+            kind: 'local_file',
+            path: attachment.path,
+            name: attachment.name,
+            mimeType: attachment.mimeType,
+            size: attachment.size,
+          },
+        });
+      }
+      continue;
+    }
+    if (attachment.kind === 'local_file' || attachment.kind === 'text') {
+      const compactPreviewUrl =
+        !compactImagesOnly && typeof previewUrl === 'string' && previewUrl.length <= MAX_STORED_PREVIEW_URL_CHARS
+          ? previewUrl
+          : undefined;
+      const compactPreviewText =
+        typeof previewText === 'string' && previewText ? previewText.slice(0, 600) : undefined;
+      result.push({
+        id: item.id,
+        attachment: { ...attachment },
+        ...(compactPreviewUrl ? { previewUrl: compactPreviewUrl } : {}),
+        ...(compactPreviewText ? { previewText: compactPreviewText } : {}),
+      });
+    }
+  }
+  return result;
+}
+
+function deserializeAttachmentDraftsFromStorage(raw: unknown): WorkbenchAttachmentDraft[] {
+  if (!Array.isArray(raw)) return [];
+  const validImageMimes = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif']);
+  const result: WorkbenchAttachmentDraft[] = [];
+  for (const entry of raw) {
+    if (!entry || typeof entry !== 'object') continue;
+    const candidate = entry as Partial<WorkbenchAttachmentDraft>;
+    if (typeof candidate.id !== 'string' || !candidate.id || !candidate.attachment || typeof candidate.attachment !== 'object') {
+      continue;
+    }
+    const att = candidate.attachment as Record<string, unknown>;
+    const previewText = typeof candidate.previewText === 'string' ? candidate.previewText : undefined;
+    if (
+      att.kind === 'image' &&
+      typeof att.name === 'string' &&
+      typeof att.mimeType === 'string' &&
+      validImageMimes.has(att.mimeType) &&
+      typeof att.data === 'string' &&
+      att.data.length > 0 &&
+      typeof att.size === 'number'
+    ) {
+      const mimeType = att.mimeType as 'image/png' | 'image/jpeg' | 'image/webp' | 'image/gif';
+      const reconstructedPreviewUrl =
+        typeof candidate.previewUrl === 'string' && candidate.previewUrl
+          ? candidate.previewUrl
+          : `data:${mimeType};base64,${att.data}`;
+      result.push({
+        id: candidate.id,
+        attachment: {
+          kind: 'image',
+          name: att.name,
+          mimeType,
+          data: att.data,
+          size: att.size,
+          ...(typeof att.path === 'string' && att.path ? { path: att.path } : {}),
+        },
+        previewUrl: reconstructedPreviewUrl,
+      });
+    } else if (
+      att.kind === 'local_file' &&
+      typeof att.path === 'string' &&
+      att.path &&
+      typeof att.name === 'string' &&
+      typeof att.mimeType === 'string' &&
+      typeof att.size === 'number'
+    ) {
+      result.push({
+        id: candidate.id,
+        attachment: {
+          kind: 'local_file',
+          path: att.path,
+          name: att.name,
+          mimeType: att.mimeType,
+          size: att.size,
+        },
+        ...(typeof candidate.previewUrl === 'string' && candidate.previewUrl ? { previewUrl: candidate.previewUrl } : {}),
+        ...(previewText ? { previewText } : {}),
+      });
+    } else if (
+      att.kind === 'text' &&
+      typeof att.name === 'string' &&
+      typeof att.mimeType === 'string' &&
+      typeof att.content === 'string' &&
+      att.content.length > 0 &&
+      typeof att.size === 'number'
+    ) {
+      result.push({
+        id: candidate.id,
+        attachment: {
+          kind: 'text',
+          name: att.name,
+          mimeType: att.mimeType,
+          content: att.content,
+          size: att.size,
+          ...(typeof att.path === 'string' && att.path ? { path: att.path } : {}),
+        },
+        ...(typeof candidate.previewUrl === 'string' && candidate.previewUrl ? { previewUrl: candidate.previewUrl } : {}),
+        ...(previewText ? { previewText } : {}),
+      });
+    }
+  }
+  return result;
+}
+
 function readDraftsMap(): Record<string, StoredDraftRecord> {
   try {
     const raw = readRawKey(DRAFTS_STORAGE_KEY);
@@ -96,15 +236,64 @@ function readDraftsMap(): Record<string, StoredDraftRecord> {
 }
 
 function writeDraftsMap(map: Record<string, StoredDraftRecord>): void {
-  const entries = Object.entries(map).filter(
-    ([, item]) => item && (Boolean(item.text) || (Array.isArray(item.selectedDatasets) && item.selectedDatasets.length > 0)),
-  );
-  entries.sort((a, b) => (b[1].updatedAt ?? 0) - (a[1].updatedAt ?? 0));
-  const trimmed = Object.fromEntries(entries.slice(0, MAX_STORED_DRAFTS));
+  const pruneAndTrim = (source: Record<string, StoredDraftRecord>, compactImagesOnly: boolean) => {
+    const entries = Object.entries(source)
+      .map(([key, item]) => {
+        if (!item) return null;
+        const compactedAttachments =
+          Array.isArray(item.attachments) && item.attachments.length > 0
+            ? compactImagesOnly
+              ? serializeAttachmentDraftsForStorage(item.attachments, true)
+              : item.attachments
+            : undefined;
+        const nextItem: StoredDraftRecord = {
+          text: typeof item.text === 'string' ? item.text : '',
+          selectedDatasets: Array.isArray(item.selectedDatasets) ? item.selectedDatasets : [],
+          ...(compactedAttachments && compactedAttachments.length > 0 ? { attachments: compactedAttachments } : {}),
+          updatedAt: item.updatedAt ?? Date.now(),
+        };
+        if (
+          !nextItem.text &&
+          nextItem.selectedDatasets.length === 0 &&
+          (!nextItem.attachments || nextItem.attachments.length === 0)
+        ) {
+          return null;
+        }
+        return [key, nextItem] as const;
+      })
+      .filter((entry): entry is readonly [string, StoredDraftRecord] => entry !== null);
+
+    entries.sort((a, b) => (b[1].updatedAt ?? 0) - (a[1].updatedAt ?? 0));
+    return Object.fromEntries(entries.slice(0, MAX_STORED_DRAFTS));
+  };
+
+  const trimmed = pruneAndTrim(map, false);
   if (Object.keys(trimmed).length === 0) {
     writeRawKey(DRAFTS_STORAGE_KEY, null);
-  } else {
-    writeRawKey(DRAFTS_STORAGE_KEY, JSON.stringify(trimmed));
+    return;
+  }
+
+  const storage = usableLocalStorage();
+  const payload = JSON.stringify(trimmed);
+  if (!storage) {
+    fallbackStorage.set(DRAFTS_STORAGE_KEY, payload);
+    return;
+  }
+
+  try {
+    storage.setItem(DRAFTS_STORAGE_KEY, payload);
+  } catch {
+    const compact = pruneAndTrim(map, true);
+    if (Object.keys(compact).length === 0) {
+      writeRawKey(DRAFTS_STORAGE_KEY, null);
+      return;
+    }
+    const compactPayload = JSON.stringify(compact);
+    try {
+      storage.setItem(DRAFTS_STORAGE_KEY, compactPayload);
+    } catch {
+      fallbackStorage.set(DRAFTS_STORAGE_KEY, compactPayload);
+    }
   }
 }
 
@@ -145,11 +334,17 @@ export function readComposerDraft(scopeKey: string): WorkbenchComposerDraft {
   if (!scopeKey) return { text: '', selectedDatasets: [], attachments: [] };
   const map = readDraftsMap();
   const stored = map[scopeKey];
-  const attachments = memoryAttachmentDrafts.get(scopeKey);
+  const cachedAttachments = memoryAttachmentDrafts.get(scopeKey);
+  const attachments = cachedAttachments
+    ? [...cachedAttachments]
+    : deserializeAttachmentDraftsFromStorage(stored?.attachments);
+  if (!cachedAttachments && attachments.length > 0) {
+    memoryAttachmentDrafts.set(scopeKey, [...attachments]);
+  }
   return {
     text: typeof stored?.text === 'string' ? stored.text : '',
     selectedDatasets: Array.isArray(stored?.selectedDatasets) ? [...stored.selectedDatasets] : [],
-    attachments: attachments ? [...attachments] : [],
+    attachments,
   };
 }
 
@@ -161,10 +356,12 @@ export function writeComposerDraft(scopeKey: string, draft: WorkbenchComposerDra
     memoryAttachmentDrafts.delete(scopeKey);
   }
   const map = readDraftsMap();
-  if (draft.text.length > 0 || draft.selectedDatasets.length > 0) {
+  const storedAttachments = serializeAttachmentDraftsForStorage(draft.attachments);
+  if (draft.text.length > 0 || draft.selectedDatasets.length > 0 || storedAttachments.length > 0) {
     map[scopeKey] = {
       text: draft.text,
       selectedDatasets: [...draft.selectedDatasets],
+      ...(storedAttachments.length > 0 ? { attachments: storedAttachments } : {}),
       updatedAt: Date.now(),
     };
   } else {
@@ -303,6 +500,10 @@ export function clearAppComposerState(appId: string): void {
       writePrefs(prefs);
     }
   }
+}
+
+export function clearMemoryComposerDraftCacheForTest(): void {
+  memoryAttachmentDrafts.clear();
 }
 
 export function resetWorkbenchComposerStoreForTest(): void {

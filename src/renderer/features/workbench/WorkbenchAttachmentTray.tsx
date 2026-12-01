@@ -1,11 +1,15 @@
 import {
   AlertTriangle,
   Database,
+  File as FileGenericIcon,
   FileArchive,
+  FileAudio,
   FileCode2,
   FileSpreadsheet,
   FileText,
+  Film,
   Image as ImageIcon,
+  Play,
   X,
 } from 'lucide-react';
 import { cn } from '@motus-ai/seed-sdk/react';
@@ -29,7 +33,22 @@ export type WorkbenchAttachmentTrayProps = {
   className?: string;
 };
 
-type CardCategory = 'image' | 'svg' | 'spreadsheet' | 'pdf' | 'code' | 'text' | 'archive' | 'binary';
+type CardCategory =
+  | 'image'
+  | 'svg'
+  | 'video'
+  | 'audio'
+  | 'spreadsheet'
+  | 'pdf'
+  | 'code'
+  | 'text'
+  | 'archive'
+  | 'binary';
+
+const VIDEO_EXTENSIONS = new Set(['.mp4', '.mov', '.webm', '.mkv', '.avi', '.m4v']);
+const AUDIO_EXTENSIONS = new Set(['.mp3', '.wav', '.m4a', '.flac', '.ogg', '.aac']);
+const RASTER_IMAGE_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif']);
+const ARCHIVE_EXTENSIONS = new Set(['.zip', '.tar', '.gz', '.tgz', '.7z', '.rar']);
 
 const CODE_EXTENSIONS = new Set([
   '.ts',
@@ -81,8 +100,9 @@ function getExtension(name: string): string {
 
 function resolvePreviewUrl(item: WorkbenchAttachmentDraft): string | undefined {
   if (item.previewUrl) return item.previewUrl;
-  if (item.attachment.kind === 'text') {
-    const trimmed = item.attachment.content.trim();
+  const rawText = item.attachment.kind === 'text' ? item.attachment.content : item.previewText;
+  if (rawText) {
+    const trimmed = rawText.trim();
     const ext = getExtension(item.attachment.name);
     if (
       (ext === '.svg' || item.attachment.mimeType === 'image/svg+xml' || trimmed.startsWith('<svg')) &&
@@ -98,25 +118,43 @@ function resolvePreviewUrl(item: WorkbenchAttachmentDraft): string | undefined {
 function classifyCard(item: WorkbenchAttachmentDraft): CardCategory {
   const { attachment } = item;
   const previewUrl = resolvePreviewUrl(item);
-  if (attachment.kind === 'image' && previewUrl) return 'image';
   const ext = getExtension(attachment.name);
-  if (previewUrl && (ext === '.svg' || attachment.mimeType === 'image/svg+xml' || attachment.kind === 'text')) {
-    return 'svg';
+  const mime = attachment.mimeType.toLowerCase();
+
+  if (ext === '.svg' || mime === 'image/svg+xml') {
+    return previewUrl ? 'svg' : 'code';
   }
-  if (attachment.kind === 'staged_file') {
-    if (attachment.format === 'xlsx') return 'spreadsheet';
-    if (attachment.format === 'pdf') return 'pdf';
-    if (attachment.format === 'zip') return 'archive';
-    if (attachment.format === 'docx') return 'text';
-    if (attachment.format === 'text') {
-      if (ext === '.csv' || ext === '.tsv') return 'spreadsheet';
-      return CODE_EXTENSIONS.has(ext) ? 'code' : 'text';
-    }
-    return 'binary';
+  if (attachment.kind === 'image' && previewUrl) return 'image';
+  if ((RASTER_IMAGE_EXTENSIONS.has(ext) || mime.startsWith('image/')) && previewUrl) {
+    return 'image';
   }
-  if (attachment.kind === 'text') {
-    if (ext === '.csv' || ext === '.tsv') return 'spreadsheet';
-    return CODE_EXTENSIONS.has(ext) ? 'code' : 'text';
+  if (VIDEO_EXTENSIONS.has(ext) || mime.startsWith('video/')) return 'video';
+  if (AUDIO_EXTENSIONS.has(ext) || mime.startsWith('audio/')) return 'audio';
+  if (
+    ext === '.xlsx' ||
+    ext === '.xls' ||
+    ext === '.csv' ||
+    ext === '.tsv' ||
+    mime === 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+  ) {
+    return 'spreadsheet';
+  }
+  if (ext === '.pdf' || mime === 'application/pdf') return 'pdf';
+  if (ARCHIVE_EXTENSIONS.has(ext) || mime === 'application/zip' || mime === 'application/x-zip-compressed') {
+    return 'archive';
+  }
+  if (CODE_EXTENSIONS.has(ext)) return 'code';
+  if (
+    attachment.kind === 'text' ||
+    ext === '.docx' ||
+    ext === '.txt' ||
+    ext === '.md' ||
+    ext === '.markdown' ||
+    ext === '.log' ||
+    mime.startsWith('text/') ||
+    Boolean(item.previewText)
+  ) {
+    return 'text';
   }
   return 'binary';
 }
@@ -147,28 +185,7 @@ function parseTableRows(item: WorkbenchAttachmentDraft): { title?: string; rows:
     const rows = lines.map((line) => splitDelimitedRow(line, delimiter));
     if (rows.length > 0) return { rows };
   }
-  if (item.attachment.kind === 'staged_file' && item.attachment.summary) {
-    const summary = item.attachment.summary;
-    const colsMatch = /cols:\s*([^)]+)/.exec(summary);
-    const sheetMatch = /:\s*([^(;]+)\s*\(/.exec(summary);
-    const cols = colsMatch
-      ? colsMatch[1]
-          .split(',')
-          .map((c) => c.trim())
-          .filter(Boolean)
-          .slice(0, 3)
-      : [];
-    return {
-      title: sheetMatch?.[1]?.trim(),
-      rows: cols.length > 0 ? [cols] : [],
-    };
-  }
   return { rows: [] };
-}
-
-function parseDocxSnippet(summary: string): string {
-  const match = /Preview:\s*"([^"]*)"/.exec(summary);
-  return match?.[1]?.trim() || summary;
 }
 
 function extractTextSnippet(item: WorkbenchAttachmentDraft): string {
@@ -178,13 +195,8 @@ function extractTextSnippet(item: WorkbenchAttachmentDraft): string {
   if (item.attachment.kind === 'text') {
     return item.attachment.content.trim().split(/\r?\n/).slice(0, 8).join('\n');
   }
-  if (item.attachment.kind === 'staged_file') {
-    if (item.attachment.format === 'docx') {
-      return parseDocxSnippet(item.attachment.summary);
-    }
-    return item.attachment.summary;
-  }
-  return item.attachment.name;
+  const extLabel = getExtension(item.attachment.name).replace(/^\./, '').toUpperCase();
+  return extLabel ? `${extLabel}\n${formatFileSize(item.attachment.size)}` : item.attachment.name;
 }
 
 function renderCardBody(item: WorkbenchAttachmentDraft, category: CardCategory) {
@@ -246,15 +258,13 @@ function renderCardBody(item: WorkbenchAttachmentDraft, category: CardCategory) 
   }
 
   if (category === 'pdf') {
-    const pagesMatch = item.attachment.kind === 'staged_file' ? /~?(\d+)\s*pages?/i.exec(item.attachment.summary) : null;
-    const pageLabel = pagesMatch ? `${pagesMatch[1]}P` : 'PDF';
     return (
       <div className="relative flex min-h-0 flex-1 flex-col items-center justify-center overflow-hidden bg-black/[0.015] px-2.5 pt-2 pb-1 dark:bg-white/[0.025]">
         <div className="flex h-full w-full flex-col gap-1 rounded-[4px] border border-black/[0.07] bg-white p-1.5 shadow-[0_1px_2px_rgba(0,0,0,0.03)] dark:border-white/[0.08] dark:bg-[#25262b]">
           <div className="flex items-center justify-between gap-1">
             <span className="h-[3px] w-7 rounded-full bg-black/22 dark:bg-white/25" />
             <span className="rounded bg-[#e5484d]/12 px-1 py-[0.5px] text-[5.5px] font-semibold leading-none text-[#e5484d] dark:bg-[#f87171]/18 dark:text-[#f87171]">
-              {pageLabel}
+              PDF
             </span>
           </div>
           <span className="h-[2.5px] w-full rounded-full bg-black/[0.09] dark:bg-white/[0.12]" />
@@ -270,13 +280,51 @@ function renderCardBody(item: WorkbenchAttachmentDraft, category: CardCategory) 
     );
   }
 
+  if (category === 'video') {
+    const extBadge = getExtension(item.attachment.name).replace(/^\./, '').toUpperCase() || 'VIDEO';
+    return (
+      <div className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-gradient-to-br from-[#1f222a] to-[#111318] p-2">
+        <span className="grid size-7 place-items-center rounded-full bg-white/16 text-white ring-1 ring-white/20 backdrop-blur-xs">
+          <Play className="ml-0.5 size-3.5 fill-current" strokeWidth={1.8} />
+        </span>
+        <span className="absolute top-1.5 right-1.5 rounded bg-black/45 px-1 py-[1px] text-[6px] font-semibold leading-none tracking-wide text-white/85">
+          {extBadge}
+        </span>
+      </div>
+    );
+  }
+
+  if (category === 'audio') {
+    return (
+      <div className="flex min-h-0 flex-1 items-center justify-center gap-1 bg-black/[0.015] p-2 dark:bg-white/[0.025]">
+        {[3, 6, 9, 5, 8, 4, 6].map((h, idx) => (
+          <span
+            key={idx}
+            style={{ height: `${h * 3}px` }}
+            className="w-[2.5px] rounded-full bg-[#0d9488]/65 dark:bg-[#2dd4bf]/70"
+          />
+        ))}
+      </div>
+    );
+  }
+
   if (category === 'archive' || category === 'binary') {
+    const extBadge = getExtension(item.attachment.name).replace(/^\./, '').slice(0, 6).toUpperCase();
     return (
       <div className="flex min-h-0 flex-1 items-center justify-center bg-black/[0.015] p-2 dark:bg-white/[0.025]">
-        <div className="relative flex h-12 w-10 flex-col items-center justify-center rounded-[5px] border border-black/[0.08] bg-gradient-to-b from-white to-[#f6f7f9] shadow-[0_1px_3px_rgba(0,0,0,0.05)] dark:border-white/[0.10] dark:from-[#2b2d33] dark:to-[#22242a]">
+        <div className="relative flex h-12 w-10 flex-col items-center justify-center gap-1 rounded-[5px] border border-black/[0.08] bg-gradient-to-b from-white to-[#f6f7f9] shadow-[0_1px_3px_rgba(0,0,0,0.05)] dark:border-white/[0.10] dark:from-[#2b2d33] dark:to-[#22242a]">
           <span className="grid size-5 place-items-center rounded-[5px] bg-[#ea7b2f]/14 text-[#ea7b2f] dark:bg-[#fb923c]/18 dark:text-[#fb923c]">
-            <FileArchive className="size-3" strokeWidth={2} />
+            {category === 'archive' ? (
+              <FileArchive className="size-3" strokeWidth={2} />
+            ) : (
+              <FileGenericIcon className="size-3" strokeWidth={2} />
+            )}
           </span>
+          {extBadge && (
+            <span className="max-w-full truncate px-1 text-[5.5px] font-semibold leading-none text-black/50 dark:text-white/55">
+              {extBadge}
+            </span>
+          )}
         </div>
       </div>
     );
@@ -297,6 +345,10 @@ function renderFooterIcon(category: CardCategory) {
   switch (category) {
     case 'svg':
       return <ImageIcon className="size-3 shrink-0 text-[#e05297] dark:text-[#f472b6]" strokeWidth={2} />;
+    case 'video':
+      return <Film className="size-3 shrink-0 text-[#e11d48] dark:text-[#fb7185]" strokeWidth={2} />;
+    case 'audio':
+      return <FileAudio className="size-3 shrink-0 text-[#0d9488] dark:text-[#2dd4bf]" strokeWidth={2} />;
     case 'spreadsheet':
       return <FileSpreadsheet className="size-3 shrink-0 text-[#16a34a] dark:text-[#4ade80]" strokeWidth={2} />;
     case 'pdf':
@@ -308,8 +360,9 @@ function renderFooterIcon(category: CardCategory) {
     case 'code':
       return <FileCode2 className="size-3 shrink-0 text-[#7c3aed] dark:text-[#a78bfa]" strokeWidth={2} />;
     case 'archive':
-    case 'binary':
       return <FileArchive className="size-3 shrink-0 text-[#ea7b2f] dark:text-[#fb923c]" strokeWidth={2} />;
+    case 'binary':
+      return <FileGenericIcon className="size-3 shrink-0 text-[#ea7b2f] dark:text-[#fb923c]" strokeWidth={2} />;
     case 'text':
     default:
       return <FileText className="size-3 shrink-0 text-[#2b7fff] dark:text-[#60a5fa]" strokeWidth={2} />;
@@ -338,6 +391,7 @@ function AttachmentPreviewModal({
 
   const { attachment, previewText } = item;
   const previewUrl = resolvePreviewUrl(item);
+  const localPath = 'path' in attachment && typeof attachment.path === 'string' ? attachment.path : undefined;
   const textContent =
     attachment.kind === 'text' ? attachment.content : previewText?.trim() ? previewText : undefined;
 
@@ -359,6 +413,9 @@ function AttachmentPreviewModal({
             <div className="mt-0.5 text-[11px] text-muted-foreground">
               {formatFileSize(attachment.size)} · {attachment.mimeType}
             </div>
+            {localPath && (
+              <div className="mt-1 truncate font-mono text-[10.5px] text-muted-foreground/85">{localPath}</div>
+            )}
           </div>
           <button
             type="button"
@@ -385,7 +442,8 @@ function AttachmentPreviewModal({
             </pre>
           ) : (
             <div className="rounded-xl border border-black/[0.07] bg-black/[0.025] p-4 text-[12.5px] leading-relaxed text-muted-foreground dark:border-white/[0.08] dark:bg-white/[0.03]">
-              {attachment.kind === 'staged_file' ? attachment.summary : attachment.name}
+              <div>{attachment.name}</div>
+              {localPath && <div className="mt-1.5 break-all font-mono text-[11.5px] text-foreground/80">{localPath}</div>}
             </div>
           )}
         </div>
@@ -456,7 +514,7 @@ export function WorkbenchAttachmentTray({
           {attachments.map((item) => {
             const category = classifyCard(item);
             const cardTitle =
-              item.attachment.kind === 'staged_file' ? item.attachment.summary : item.attachment.name;
+              item.attachment.kind === 'local_file' ? item.attachment.path : item.attachment.name;
             const showFooter = category !== 'image';
             return (
               <div
@@ -492,9 +550,9 @@ export function WorkbenchAttachmentTray({
                     onRemoveAttachment(item.id);
                   }}
                   aria-label={`移除 ${item.attachment.name}`}
-                  className="pointer-events-none absolute -top-1.5 -right-1.5 z-10 grid size-5 scale-90 cursor-pointer place-items-center rounded-full bg-[#1f2023] text-white opacity-0 shadow-xs ring-2 ring-white transition-[opacity,transform] duration-150 group-hover/att:pointer-events-auto group-hover/att:scale-100 group-hover/att:opacity-100 group-focus-within/att:pointer-events-auto group-focus-within/att:scale-100 group-focus-within/att:opacity-100 focus-visible:pointer-events-auto focus-visible:scale-100 focus-visible:opacity-100 focus-visible:outline-none dark:bg-[#e5e5ea] dark:text-[#141416] dark:ring-[#18191b]"
+                  className="pointer-events-none absolute -top-1 -right-1 z-10 grid size-4 scale-90 cursor-pointer place-items-center rounded-full bg-[#1f2023] text-white opacity-0 shadow-xs ring-2 ring-white transition-[opacity,transform] duration-150 group-hover/att:pointer-events-auto group-hover/att:scale-100 group-hover/att:opacity-100 group-focus-within/att:pointer-events-auto group-focus-within/att:scale-100 group-focus-within/att:opacity-100 focus-visible:pointer-events-auto focus-visible:scale-100 focus-visible:opacity-100 focus-visible:outline-none dark:bg-[#e5e5ea] dark:text-[#141416] dark:ring-[#18191b]"
                 >
-                  <X className="size-3" strokeWidth={2.5} />
+                  <X className="size-2.5" strokeWidth={2.1} />
                 </button>
               </div>
             );

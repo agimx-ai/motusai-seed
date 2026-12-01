@@ -27,9 +27,6 @@ import {
   buildAgentThinkingLabels,
 } from '../../components/agent-model-picker';
 import {
-  MAX_WORKBENCH_ATTACHMENTS,
-  WORKBENCH_ATTACHMENT_ACCEPT,
-  WORKBENCH_TEXT_ATTACHMENT_ACCEPT,
   modelSupportsImageInput,
   readWorkbenchAttachmentsFromFiles,
   resolveActiveAgentModel,
@@ -266,13 +263,13 @@ export function WorkbenchNewHero({
   }, []);
 
   const appendFiles = async (fileList: FileList | File[]) => {
-    const { items, warnings } = await readWorkbenchAttachmentsFromFiles(fileList, attachments.length, {
+    const { items, warnings } = await readWorkbenchAttachmentsFromFiles(fileList, {
       allowImages: supportsVision,
       modelName: activeModel?.name || activeModel?.id,
     });
     for (const msg of warnings) toast.warning(msg);
     if (items.length > 0) {
-      setAttachments((prev) => [...prev, ...items].slice(0, MAX_WORKBENCH_ATTACHMENTS));
+      setAttachments((prev) => [...prev, ...items]);
     }
   };
 
@@ -454,7 +451,6 @@ export function WorkbenchNewHero({
               ref={fileInputRef}
               type="file"
               multiple
-              accept={supportsVision ? WORKBENCH_ATTACHMENT_ACCEPT : WORKBENCH_TEXT_ATTACHMENT_ACCEPT}
               onChange={(event) => {
                 if (event.target.files?.length) void appendFiles(event.target.files);
                 event.target.value = '';

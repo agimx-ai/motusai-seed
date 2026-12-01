@@ -20,8 +20,8 @@ describe('workbench-build agent tools', () => {
       'workbench_git_log',
       'workbench_git_diff',
       'workbench_git_revert',
-      'workbench_list_attachment',
-      'workbench_read_attachment',
+      'workbench_list_local_file',
+      'workbench_read_local_file',
       'workbench_preview_dataset',
     ]);
 
@@ -91,21 +91,22 @@ describe('workbench-build agent tools', () => {
     expect(markdown).toContain('WorkbenchPage');
   });
 
-  it('returns native image content for staged ZIP image reads only when model supports image input', async () => {
+  it('returns native image content for local image or ZIP image reads only when model supports image input', async () => {
     const invoke = vi.fn(async () => ({
       kind: 'image',
-      attachmentId: 'att_zip123456',
-      path: 'assets/mockup.png',
+      path: '/tmp/project.zip',
+      name: 'project.zip',
+      entryPath: 'assets/mockup.png',
       mimeType: 'image/png',
       data: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
       size: 68,
     }));
 
     const visionTools = buildWorkbenchBuildTools(invoke, { supportsImageInput: true });
-    const visionRead = visionTools.find((tool) => tool.name === 'workbench_read_attachment')!;
+    const visionRead = visionTools.find((tool) => tool.name === 'workbench_read_local_file')!;
     const visionRes = await visionRead.execute(
       'call-img-1',
-      { attachmentId: 'att_zip123456', path: 'assets/mockup.png' },
+      { path: '/tmp/project.zip', entryPath: 'assets/mockup.png' },
       undefined,
       undefined,
       {} as never,
@@ -118,10 +119,10 @@ describe('workbench-build agent tools', () => {
     });
 
     const textTools = buildWorkbenchBuildTools(invoke, { supportsImageInput: false });
-    const textRead = textTools.find((tool) => tool.name === 'workbench_read_attachment')!;
+    const textRead = textTools.find((tool) => tool.name === 'workbench_read_local_file')!;
     const textRes = await textRead.execute(
       'call-img-2',
-      { attachmentId: 'att_zip123456', path: 'assets/mockup.png' },
+      { path: '/tmp/project.zip', entryPath: 'assets/mockup.png' },
       undefined,
       undefined,
       {} as never,
@@ -145,8 +146,8 @@ describe('workbench-copilot agent tools', () => {
       'workbench_mutate_local_table',
       'workbench_read_kv',
       'workbench_write_kv',
-      'workbench_list_attachment',
-      'workbench_read_attachment',
+      'workbench_list_local_file',
+      'workbench_read_local_file',
     ]);
     expect(names).not.toContain('workbench_write_staging');
     expect(names).not.toContain('workbench_publish');

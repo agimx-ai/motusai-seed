@@ -2,14 +2,10 @@ import type { FileUIPart } from 'ai';
 import type { BuiltinAgentModelSummary } from '../../../shared/agent-runtime';
 import type { WorkbenchBuildAttachment } from '../../../shared/contracts';
 
-export const MAX_WORKBENCH_ATTACHMENTS = 4;
 export const MAX_IMAGE_EDGE_PX = 1600;
-export const INLINE_TEXT_MAX_CHARS = 12_000;
 export const MAX_TEXT_CHARS = 24_000;
-export const MAX_STAGED_FILE_BYTES = 25 * 1024 * 1024;
-export const WORKBENCH_TEXT_ATTACHMENT_ACCEPT =
-  '.zip,.xlsx,.docx,.pdf,.svg,.csv,.tsv,.json,.jsonl,.md,.markdown,.txt,.html,.htm,.css,.scss,.less,.xml,.yaml,.yml,.ts,.tsx,.js,.jsx,.mjs,.cjs,.py,.sql,.sh,.bash,.zsh,.go,.rs,.java,.kt,.swift,.c,.cpp,.h,.hpp,.rb,.php,.toml,.ini,.conf,.env,.prisma,.graphql,.vue,.svelte,.log';
-export const WORKBENCH_ATTACHMENT_ACCEPT = `image/png,image/jpeg,image/webp,image/gif,${WORKBENCH_TEXT_ATTACHMENT_ACCEPT}`;
+const CARD_PREVIEW_MAX_BYTES = 512 * 1024;
+const CARD_IMAGE_PREVIEW_MAX_BYTES = 4 * 1024 * 1024;
 
 export function resolveActiveAgentModel(
   models: BuiltinAgentModelSummary[],
@@ -72,6 +68,18 @@ export function parsePromptAttachmentsDisplay(rawText: string): {
   );
 
   cleaned = cleaned.replace(
+    /\n*\[Attached local files[^\]]*\]\n([\s\S]*?)(?=\n*\[Referenced live enterprise datasets|$)/,
+    (_, block: string) => {
+      const nameRe = /name="([^"]*)"/g;
+      let match: RegExpExecArray | null;
+      while ((match = nameRe.exec(block)) !== null) {
+        if (match[1]) attachedFileNames.push(match[1]);
+      }
+      return '';
+    },
+  );
+
+  cleaned = cleaned.replace(
     /\n*\[Attached workspace files[^\]]*\]\n([\s\S]*?)(?=\n*\[Referenced live enterprise datasets|$)/,
     (_, block: string) => {
       const nameRe = /name="([^"]*)"/g;
@@ -109,14 +117,7 @@ export type WorkbenchAttachmentDraft = {
 };
 
 const SUPPORTED_IMAGE_MIMES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif']);
-const STAGED_FILE_EXTENSIONS = new Set(['.zip', '.xlsx', '.docx', '.pdf']);
-const STAGED_MIME_TYPES = new Set([
-  'application/zip',
-  'application/x-zip-compressed',
-  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-  'application/pdf',
-]);
+const IMAGE_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif']);
 const TEXT_EXTENSIONS = new Set([
   '.svg',
   '.csv',
@@ -167,34 +168,12 @@ const TEXT_EXTENSIONS = new Set([
   '.log',
 ]);
 
-async function stageFileViaMain(
-  file: File,
-): Promise<Extract<WorkbenchBuildAttachment, { kind: 'staged_file' }>> {
-  const stageApi = typeof window !== 'undefined' ? window.motusSeed?.workbenchStageAttachment : undefined;
-  if (!stageApi) {
-    throw new Error('当前环境不支持暂存二进制或大文件附件。');
-  }
-  let filePath = '';
+function resolveLocalFilePath(file: File): string {
   try {
-    filePath = window.motusWindow?.getPathForFile?.(file) || '';
+    return window.motusWindow?.getPathForFile?.(file) || '';
   } catch {
-    filePath = '';
+    return '';
   }
-  if (filePath) {
-    return await stageApi({
-      filePath,
-      name: file.name || 'attachment',
-      ...(file.type ? { mimeType: file.type } : {}),
-    });
-  }
-  const dataUrl = await readFileAsDataUrl(file);
-  const commaIdx = dataUrl.indexOf(',');
-  const dataBase64 = commaIdx >= 0 ? dataUrl.slice(commaIdx + 1) : dataUrl;
-  return await stageApi({
-    name: file.name || 'attachment',
-    ...(file.type ? { mimeType: file.type } : {}),
-    dataBase64,
-  });
 }
 
 function getFileExtension(name: string): string {
@@ -293,100 +272,105 @@ async function encodeImageAttachment(file: File): Promise<{
 
 export async function readWorkbenchAttachmentsFromFiles(
   fileList: FileList | File[],
-  existingCount: number,
   options?: { allowImages?: boolean; modelName?: string },
 ): Promise<{ items: WorkbenchAttachmentDraft[]; warnings: string[] }> {
   const files = Array.from(fileList);
   const items: WorkbenchAttachmentDraft[] = [];
   const warnings: string[] = [];
-  let remaining = Math.max(0, MAX_WORKBENCH_ATTACHMENTS - existingCount);
 
   for (const file of files) {
-    if (remaining <= 0) {
-      warnings.push(`最多可同时附加 ${MAX_WORKBENCH_ATTACHMENTS} 个参考文件`);
-      break;
-    }
-
     const mime = file.type.toLowerCase();
     const ext = getFileExtension(file.name);
+    const filePath = resolveLocalFilePath(file);
+    const makeId = () => `att-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
 
-    if (SUPPORTED_IMAGE_MIMES.has(mime)) {
-      if (options?.allowImages === false) {
-        warnings.push(
-          `当前模型「${options.modelName || '默认模型'}」不支持图片输入，已跳过「${file.name}」。请切换支持视觉的模型，或上传文本/数据文件。`,
-        );
-        continue;
-      }
-      const encoded = await encodeImageAttachment(file);
-      items.push({
-        id: `att-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
-        attachment: encoded.attachment,
-        previewUrl: encoded.previewUrl,
-      });
-      remaining -= 1;
-      continue;
-    }
-
-    if (STAGED_FILE_EXTENSIONS.has(ext) || STAGED_MIME_TYPES.has(mime)) {
-      if (file.size > MAX_STAGED_FILE_BYTES) {
-        warnings.push(`「${file.name}」超过 25 MiB 上限，已跳过`);
-        continue;
-      }
-      try {
-        const staged = await stageFileViaMain(file);
+    if (SUPPORTED_IMAGE_MIMES.has(mime) || IMAGE_EXTENSIONS.has(ext)) {
+      if (options?.allowImages !== false) {
+        const encoded = await encodeImageAttachment(file);
         items.push({
-          id: `att-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
-          attachment: staged,
+          id: makeId(),
+          attachment: {
+            ...encoded.attachment,
+            ...(filePath ? { path: filePath } : {}),
+          },
+          previewUrl: encoded.previewUrl,
         });
-        remaining -= 1;
-      } catch (err) {
-        warnings.push(`无法解析「${file.name}」：${err instanceof Error ? err.message : String(err)}`);
+        continue;
       }
+      if (filePath) {
+        const previewUrl =
+          file.size <= CARD_IMAGE_PREVIEW_MAX_BYTES ? await readFileAsDataUrl(file).catch(() => undefined) : undefined;
+        items.push({
+          id: makeId(),
+          attachment: {
+            kind: 'local_file',
+            path: filePath,
+            name: file.name || 'image',
+            mimeType: mime || 'application/octet-stream',
+            size: file.size,
+          },
+          ...(previewUrl ? { previewUrl } : {}),
+        });
+        continue;
+      }
+      warnings.push(
+        `当前模型「${options?.modelName || '默认模型'}」不支持图片多模态输入，请切换支持视觉的模型。`,
+      );
       continue;
     }
 
-    if (mime.startsWith('text/') || mime === 'application/json' || mime === 'image/svg+xml' || TEXT_EXTENSIONS.has(ext)) {
+    const isTextLike =
+      mime.startsWith('text/') || mime === 'application/json' || mime === 'image/svg+xml' || TEXT_EXTENSIONS.has(ext);
+    const isSvg = mime === 'image/svg+xml' || ext === '.svg';
+
+    if (filePath) {
+      let previewText: string | undefined;
+      let svgPreviewUrl: string | undefined;
+      if (isTextLike && file.size > 0 && file.size <= CARD_PREVIEW_MAX_BYTES) {
+        try {
+          const trimmed = (await file.text()).trim();
+          if (trimmed) {
+            previewText = trimmed.slice(0, 600);
+            if (isSvg && trimmed.includes('<svg')) {
+              svgPreviewUrl = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(trimmed)}`;
+            }
+          }
+        } catch {
+          // Best-effort thumbnail generation only; path reference still succeeds.
+        }
+      }
+      items.push({
+        id: makeId(),
+        attachment: {
+          kind: 'local_file',
+          path: filePath,
+          name: file.name || 'attachment',
+          mimeType: mime || 'application/octet-stream',
+          size: file.size,
+        },
+        ...(svgPreviewUrl ? { previewUrl: svgPreviewUrl } : {}),
+        ...(previewText ? { previewText } : {}),
+      });
+      continue;
+    }
+
+    if (isTextLike) {
       const rawText = await file.text();
       const trimmed = rawText.trim();
       if (!trimmed) {
         warnings.push(`「${file.name}」内容为空，已跳过`);
         continue;
       }
-      const isSvg = mime === 'image/svg+xml' || ext === '.svg';
       const svgPreviewUrl =
         isSvg && trimmed.includes('<svg') && trimmed.length <= 2_000_000
           ? `data:image/svg+xml;charset=utf-8,${encodeURIComponent(trimmed)}`
           : undefined;
-      const previewText = trimmed.slice(0, 600);
-      if (
-        trimmed.length > INLINE_TEXT_MAX_CHARS &&
-        typeof window !== 'undefined' &&
-        typeof window.motusSeed?.workbenchStageAttachment === 'function'
-      ) {
-        if (file.size > MAX_STAGED_FILE_BYTES) {
-          warnings.push(`「${file.name}」超过 25 MiB 上限，已跳过`);
-          continue;
-        }
-        try {
-          const staged = await stageFileViaMain(file);
-          items.push({
-            id: `att-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
-            attachment: staged,
-            ...(svgPreviewUrl ? { previewUrl: svgPreviewUrl } : {}),
-            previewText,
-          });
-          remaining -= 1;
-          continue;
-        } catch {
-          // Fall back to truncated inline text below if staging fails
-        }
-      }
       const content =
         trimmed.length > MAX_TEXT_CHARS
           ? `${trimmed.slice(0, MAX_TEXT_CHARS)}\n... [truncated after ${MAX_TEXT_CHARS} chars]`
           : trimmed;
       items.push({
-        id: `att-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+        id: makeId(),
         attachment: {
           kind: 'text',
           name: file.name || 'reference.txt',
@@ -395,15 +379,12 @@ export async function readWorkbenchAttachmentsFromFiles(
           size: file.size,
         },
         ...(svgPreviewUrl ? { previewUrl: svgPreviewUrl } : {}),
-        previewText,
+        previewText: trimmed.slice(0, 600),
       });
-      remaining -= 1;
       continue;
     }
 
-    warnings.push(
-      `暂不支持「${file.name}」格式，请上传 PNG/JPG/WebP/SVG、ZIP、Excel(.xlsx)、Word(.docx)、PDF 或常见源码/CSV/JSON/MD/TXT 文件`,
-    );
+    warnings.push(`未能获取「${file.name}」的本地文件路径，请从本地磁盘拖入或选择该文件。`);
   }
 
   return { items, warnings };

@@ -568,8 +568,20 @@ describe('ElectronWorkbenchChatTransport', () => {
     ]);
   });
 
-  it('strips staged workspace attachment manifest from user display prompt and extracts filenames', () => {
-    const parsed = parsePromptAttachmentsDisplay(
+  it('strips local file manifest and legacy staged attachment manifest from user display prompt', () => {
+    const parsedLocal = parsePromptAttachmentsDisplay(
+      [
+        '帮我分析视频和表格',
+        '',
+        '[Attached local files — read directly from disk via workbench_list_local_file / workbench_read_local_file or local tools]',
+        '- path="/Users/test/office-intro.mp4" name="office-intro.mp4" mime="video/mp4" size=10485760',
+        '- path="/Users/test/orders.xlsx" name="orders.xlsx" mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" size=2048',
+      ].join('\n'),
+    );
+    expect(parsedLocal.text).toBe('帮我分析视频和表格');
+    expect(parsedLocal.attachedFileNames).toEqual(['office-intro.mp4', 'orders.xlsx']);
+
+    const parsedLegacy = parsePromptAttachmentsDisplay(
       [
         '帮我做一个订单看板',
         '',
@@ -578,8 +590,8 @@ describe('ElectronWorkbenchChatTransport', () => {
         '- attachment_id="att_98765432" name="project.zip" format="zip" size=4096: ZIP archive with 5 readable files',
       ].join('\n'),
     );
-    expect(parsed.text).toBe('帮我做一个订单看板');
-    expect(parsed.attachedFileNames).toEqual(['orders.xlsx', 'project.zip']);
+    expect(parsedLegacy.text).toBe('帮我做一个订单看板');
+    expect(parsedLegacy.attachedFileNames).toEqual(['orders.xlsx', 'project.zip']);
   });
 
   it('strips referenced live enterprise datasets block from user display prompt and extracts dataset names', () => {

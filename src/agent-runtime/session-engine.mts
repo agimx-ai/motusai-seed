@@ -847,7 +847,7 @@ export class BuiltinAgentSessionEngine {
     const rawAttachments = Array.isArray(input.attachments) ? input.attachments : [];
     const promptImages: ImageContent[] = [];
     const textAttachmentBlocks: string[] = [];
-    const stagedAttachmentLines: string[] = [];
+    const localFileLines: string[] = [];
     const datasetMentionBlocks: string[] = [];
     const imageNames: string[] = [];
     for (const rawItem of rawAttachments) {
@@ -861,19 +861,20 @@ export class BuiltinAgentSessionEngine {
         item.mimeType
       ) {
         promptImages.push({ type: 'image', data: item.data, mimeType: item.mimeType });
-        if (typeof item.name === 'string' && item.name) imageNames.push(item.name);
+        if (typeof item.name === 'string' && item.name) {
+          imageNames.push(typeof item.path === 'string' && item.path ? `${item.name} (${item.path})` : item.name);
+        }
       } else if (item.kind === 'text' && typeof item.content === 'string' && item.content) {
-        textAttachmentBlocks.push(
-          `<attached_file name="${typeof item.name === 'string' && item.name ? item.name : 'file'}">\n${item.content}\n</attached_file>`,
-        );
-      } else if (item.kind === 'staged_file' && typeof item.attachmentId === 'string' && item.attachmentId) {
         const safeName = (typeof item.name === 'string' && item.name ? item.name : 'file').replace(/"/g, "'");
-        const safeFormat = typeof item.format === 'string' ? item.format : 'binary';
+        const pathAttr =
+          typeof item.path === 'string' && item.path ? ` path="${item.path.replace(/"/g, "'")}"` : '';
+        textAttachmentBlocks.push(`<attached_file name="${safeName}"${pathAttr}>\n${item.content}\n</attached_file>`);
+      } else if (item.kind === 'local_file' && typeof item.path === 'string' && item.path) {
+        const safePath = item.path.replace(/"/g, "'");
+        const safeName = (typeof item.name === 'string' && item.name ? item.name : 'file').replace(/"/g, "'");
+        const safeMime = (typeof item.mimeType === 'string' && item.mimeType ? item.mimeType : 'application/octet-stream').replace(/"/g, "'");
         const safeSize = typeof item.size === 'number' ? item.size : 0;
-        const safeSummary = typeof item.summary === 'string' ? item.summary : '';
-        stagedAttachmentLines.push(
-          `- attachment_id="${item.attachmentId}" name="${safeName}" format="${safeFormat}" size=${safeSize}: ${safeSummary}`,
-        );
+        localFileLines.push(`- path="${safePath}" name="${safeName}" mime="${safeMime}" size=${safeSize}`);
       } else if (item.kind === 'dataset' && typeof item.datasetId === 'string' && item.datasetId) {
         const safeName = (typeof item.displayName === 'string' && item.displayName ? item.displayName : item.datasetId).replace(/"/g, "'");
         const cacheLabel = item.cachePolicy?.kind
@@ -1003,6 +1004,18 @@ export class BuiltinAgentSessionEngine {
       customTools = buildSeedAgentTools(descriptors, effectiveToolPolicy, this.invokeDynamicTool);
     }
 
+    if ((input.profile === 'workbench-build' || input.profile === 'workbench-copilot') && effectiveToolPolicy !== 'none' && this.invokeDynamicTool) {
+      const descriptors = await this.listDynamicTools();
+      const dynamicTools = buildSeedAgentTools(descriptors, effectiveToolPolicy, this.invokeDynamicTool);
+      const existingNames = new Set(customTools.map((tool) => tool.name));
+      for (const tool of dynamicTools) {
+        if (!existingNames.has(tool.name)) {
+          customTools.push(tool);
+          existingNames.add(tool.name);
+        }
+      }
+    }
+
     const runId = randomUUID();
     const state: BuiltinAgentRunState = {
       run_id: runId,
@@ -1060,9 +1073,9 @@ export class BuiltinAgentSessionEngine {
     if (textAttachmentBlocks.length) {
       attachmentSections.push(`[Attached reference files]\n${textAttachmentBlocks.join('\n\n')}`);
     }
-    if (stagedAttachmentLines.length) {
+    if (localFileLines.length) {
       attachmentSections.push(
-        `[Attached workspace files — call workbench_list_attachment / workbench_read_attachment on demand]\n${stagedAttachmentLines.join('\n')}`,
+        `[Attached local files — read directly from disk via workbench_list_local_file / workbench_read_local_file or local tools]\n${localFileLines.join('\n')}`,
       );
     }
     if (datasetMentionBlocks.length) {

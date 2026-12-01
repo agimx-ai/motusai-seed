@@ -16,20 +16,6 @@ import type {
 
 export type { WorkbenchBuildAttachment };
 
-export type WorkbenchStageAttachmentInput =
-  | {
-      filePath: string;
-      name?: string;
-      mimeType?: string;
-    }
-  | {
-      name: string;
-      mimeType?: string;
-      dataBase64: string;
-    };
-
-export type WorkbenchStagedAttachment = Extract<WorkbenchBuildAttachment, { kind: 'staged_file' }>;
-
 export type WorkbenchDatasetRelation = {
   id?: string;
   from_dataset_id: string;
@@ -565,7 +551,6 @@ export type SeedApi = {
     deleted: boolean;
     active_session_id: string;
   }>;
-  workbenchStageAttachment(input: WorkbenchStageAttachmentInput): Promise<WorkbenchStagedAttachment>;
   workbenchListDatasets(options?: { refresh?: boolean }): Promise<WorkbenchDatasetCatalogResult>;
   workbenchBuildSubmit(input: {
     appId?: string;
@@ -693,7 +678,6 @@ export const ipcChannels = {
   agentRemoveSkill: 'seed:agent:remove-skill',
   workbenchCall: 'seed:workbench:call',
   workbenchPickSeedAppFile: 'seed:workbench:pick-seedapp-file',
-  workbenchStageAttachment: 'seed:workbench:stage-attachment',
   workbenchListDatasets: 'seed:workbench:list-datasets',
   workbenchBuildSession: 'seed:workbench:build-session',
   workbenchListSessions: 'seed:workbench:list-sessions',

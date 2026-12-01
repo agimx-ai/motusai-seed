@@ -65,9 +65,6 @@ import { formatShortcutTooltip, useKeyboardShortcuts } from '../../hooks/use-key
 import { timeAgo } from '../../lib/display';
 import { userFacingErrorMessage } from '../../lib/errors';
 import {
-  MAX_WORKBENCH_ATTACHMENTS,
-  WORKBENCH_ATTACHMENT_ACCEPT,
-  WORKBENCH_TEXT_ATTACHMENT_ACCEPT,
   attachmentsToFileUIParts,
   modelSupportsImageInput,
   parsePromptAttachmentsDisplay,
@@ -819,13 +816,13 @@ export function WorkbenchAssistantPanel({
   }, [appId, clearError, onOpenChange, onPendingPromptConsumed, pendingPrompt, scaffolding, sendMessage, status]);
 
   const appendFiles = async (fileList: FileList | File[]) => {
-    const { items, warnings } = await readWorkbenchAttachmentsFromFiles(fileList, attachments.length, {
+    const { items, warnings } = await readWorkbenchAttachmentsFromFiles(fileList, {
       allowImages: supportsVision,
       modelName: activeModel?.name || activeModel?.id,
     });
     for (const msg of warnings) toast.warning(msg);
     if (items.length > 0) {
-      setAttachments((prev) => [...prev, ...items].slice(0, MAX_WORKBENCH_ATTACHMENTS));
+      setAttachments((prev) => [...prev, ...items]);
     }
   };
 
@@ -1176,14 +1173,13 @@ export function WorkbenchAssistantPanel({
         ? t('workbench.canvas.placeholderMultiSelected', { count: canvasSelections.length })
         : t('workbench.canvas.pillPlaceholder');
 
-  const attachFilesLabel = supportsVision ? t('workbench.hero.attachFiles') : t('workbench.hero.attachTextFiles');
+  const attachFilesLabel = t('workbench.hero.attachFiles');
 
   const hiddenFileInput = (
     <input
       ref={fileInputRef}
       type="file"
       multiple
-      accept={supportsVision ? WORKBENCH_ATTACHMENT_ACCEPT : WORKBENCH_TEXT_ATTACHMENT_ACCEPT}
       onChange={(event) => {
         if (event.target.files?.length) void appendFiles(event.target.files);
         event.target.value = '';

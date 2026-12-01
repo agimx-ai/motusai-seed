@@ -10,6 +10,7 @@ import { WorkbenchAttachmentTray } from './WorkbenchAttachmentTray';
 describe('WorkbenchAttachmentTray', () => {
   afterEach(() => {
     cleanup();
+    delete (window as { motusWindow?: unknown }).motusWindow;
   });
 
   const sampleAttachments: WorkbenchAttachmentDraft[] = [
@@ -21,16 +22,17 @@ describe('WorkbenchAttachmentTray', () => {
         mimeType: 'image/jpeg',
         data: 'ZmFrZQ==',
         size: 4096,
+        path: '/Users/test/mascot.jpg',
       },
       previewUrl: 'data:image/jpeg;base64,ZmFrZQ==',
     },
     {
       id: 'att-svg',
       attachment: {
-        kind: 'text',
+        kind: 'local_file',
+        path: '/Users/test/iphone-frame.svg',
         name: 'iphone-frame.svg',
         mimeType: 'image/svg+xml',
-        content: '<svg viewBox="0 0 100 100"><rect width="80" height="80" /></svg>',
         size: 128,
       },
       previewUrl: 'data:image/svg+xml;charset=utf-8,%3Csvg%20viewBox%3D%220%200%20100%20100%22%3E%3C/svg%3E',
@@ -39,53 +41,67 @@ describe('WorkbenchAttachmentTray', () => {
     {
       id: 'att-txt',
       attachment: {
-        kind: 'text',
+        kind: 'local_file',
+        path: '/Users/test/test.txt',
         name: 'test.txt',
         mimeType: 'text/plain',
-        content: 'hello world\nsecond line',
         size: 24,
       },
       previewText: 'hello world\nsecond line',
     },
     {
+      id: 'att-mp4',
+      attachment: {
+        kind: 'local_file',
+        path: '/Users/test/office-intro.mp4',
+        name: 'office-intro.mp4',
+        mimeType: 'video/mp4',
+        size: 10_485_760,
+      },
+    },
+    {
+      id: 'att-mp3',
+      attachment: {
+        kind: 'local_file',
+        path: '/Users/test/voiceover.mp3',
+        name: 'voiceover.mp3',
+        mimeType: 'audio/mpeg',
+        size: 524_288,
+      },
+    },
+    {
       id: 'att-pdf',
       attachment: {
-        kind: 'staged_file',
-        attachmentId: 'att_pdf123',
+        kind: 'local_file',
+        path: '/Users/test/invoice.pdf',
         name: 'invoice.pdf',
         mimeType: 'application/pdf',
         size: 81920,
-        format: 'pdf',
-        summary: 'PDF document (~3 pages, 42 lines extracted)',
       },
     },
     {
       id: 'att-xlsx',
       attachment: {
-        kind: 'staged_file',
-        attachmentId: 'att_xlsx123',
+        kind: 'local_file',
+        path: '/Users/test/sales.xlsx',
         name: 'sales.xlsx',
         mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
         size: 20480,
-        format: 'xlsx',
-        summary: 'Excel workbook with 1 sheet(s): Revenue (120 rows, cols: Month, Region, Amount)',
       },
     },
     {
       id: 'att-zip',
       attachment: {
-        kind: 'staged_file',
-        attachmentId: 'att_zip123',
+        kind: 'local_file',
+        path: '/Users/test/bundle.zip',
         name: 'bundle.zip',
         mimeType: 'application/zip',
         size: 512000,
-        format: 'zip',
-        summary: 'ZIP archive with 4 readable files (index.ts, styles.css)',
       },
     },
   ];
 
-  it('renders full-bleed raster image card, svg preview card, mini text card, and staged file cards', () => {
+  it('renders full-bleed raster image, svg, text, video (.mp4), audio (.mp3), pdf, spreadsheet, and archive cards', () => {
     const { container } = render(
       <WorkbenchAttachmentTray
         attachments={sampleAttachments}
@@ -94,30 +110,27 @@ describe('WorkbenchAttachmentTray', () => {
     );
 
     const cards = container.querySelectorAll('[data-slot="workbench-attachment-card"]');
-    expect(cards).toHaveLength(6);
+    expect(cards).toHaveLength(8);
     expect(cards[0]?.getAttribute('data-category')).toBe('image');
     expect(cards[1]?.getAttribute('data-category')).toBe('svg');
     expect(cards[2]?.getAttribute('data-category')).toBe('text');
-    expect(cards[3]?.getAttribute('data-category')).toBe('pdf');
-    expect(cards[4]?.getAttribute('data-category')).toBe('spreadsheet');
-    expect(cards[5]?.getAttribute('data-category')).toBe('archive');
+    expect(cards[3]?.getAttribute('data-category')).toBe('video');
+    expect(cards[4]?.getAttribute('data-category')).toBe('audio');
+    expect(cards[5]?.getAttribute('data-category')).toBe('pdf');
+    expect(cards[6]?.getAttribute('data-category')).toBe('spreadsheet');
+    expect(cards[7]?.getAttribute('data-category')).toBe('archive');
 
-    // Raster image uses full-bleed <img> without filename footer text
     expect(screen.getByAltText('mascot.jpg')).toBeTruthy();
     expect(cards[0]?.textContent?.trim()).toBe('');
 
-    // SVG renders visual thumbnail + footer name
     expect(screen.getByAltText('iphone-frame.svg')).toBeTruthy();
     expect(screen.getByText('iphone-frame.svg')).toBeTruthy();
-
-    // Text shows snippet + footer name
     expect(screen.getByText(/hello world/)).toBeTruthy();
     expect(screen.getByText('test.txt')).toBeTruthy();
-
-    // Staged PDF, spreadsheet, and archive render format-specific visual previews + footer names
-    expect(screen.getByText('3P')).toBeTruthy();
+    expect(screen.getByText('MP4')).toBeTruthy();
+    expect(screen.getByText('office-intro.mp4')).toBeTruthy();
+    expect(screen.getByText('voiceover.mp3')).toBeTruthy();
     expect(screen.getByText('invoice.pdf')).toBeTruthy();
-    expect(screen.getByText('Revenue')).toBeTruthy();
     expect(screen.getByText('sales.xlsx')).toBeTruthy();
     expect(screen.getByText('bundle.zip')).toBeTruthy();
   });
@@ -136,7 +149,7 @@ describe('WorkbenchAttachmentTray', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 
-  it('opens a preview dialog on card click and closes on Escape or close button', () => {
+  it('opens a preview dialog showing local path on card click and closes on Escape or close button', () => {
     render(
       <WorkbenchAttachmentTray
         attachments={[sampleAttachments[2]!, sampleAttachments[3]!]}
@@ -146,15 +159,15 @@ describe('WorkbenchAttachmentTray', () => {
 
     fireEvent.click(screen.getByRole('button', { name: '预览 test.txt' }));
     const dialog = screen.getByRole('dialog', { name: '附件预览: test.txt' });
-    expect(dialog).toBeTruthy();
+    expect(dialog.textContent).toContain('/Users/test/test.txt');
     expect(dialog.textContent).toContain('second line');
 
     fireEvent.keyDown(window, { key: 'Escape' });
     expect(screen.queryByRole('dialog')).toBeNull();
 
-    fireEvent.click(screen.getByRole('button', { name: '预览 invoice.pdf' }));
-    expect(screen.getByRole('dialog', { name: '附件预览: invoice.pdf' }).textContent).toContain(
-      'PDF document (~3 pages',
+    fireEvent.click(screen.getByRole('button', { name: '预览 office-intro.mp4' }));
+    expect(screen.getByRole('dialog', { name: '附件预览: office-intro.mp4' }).textContent).toContain(
+      '/Users/test/office-intro.mp4',
     );
     fireEvent.click(screen.getByRole('button', { name: '关闭预览' }));
     expect(screen.queryByRole('dialog')).toBeNull();
@@ -197,21 +210,42 @@ describe('WorkbenchAttachmentTray', () => {
     expect(onRemoveImages).toHaveBeenCalledTimes(1);
   });
 
-  it('attaches SVG previewUrl and text previewText in readWorkbenchAttachmentsFromFiles', async () => {
-    const svgFile = new File(['<svg xmlns="http://www.w3.org/2000/svg"><circle r="10"/></svg>'], 'phone.svg', {
-      type: 'image/svg+xml',
-    });
-    const txtFile = new File(['alpha\nbeta\ngamma'], 'notes.txt', {
-      type: 'text/plain',
+  it('passes any local file (including .mp4 and >4 files) directly by disk path without copying or rejection', async () => {
+    Object.defineProperty(window, 'motusWindow', {
+      configurable: true,
+      value: {
+        getPathForFile: (file: File) => `/Users/test/${file.name}`,
+      },
     });
 
-    const { items, warnings } = await readWorkbenchAttachmentsFromFiles([svgFile, txtFile], 0);
+    const files = [
+      new File(['video-bytes'], 'office-intro.mp4', { type: 'video/mp4' }),
+      new File(['<svg xmlns="http://www.w3.org/2000/svg"><circle r="10"/></svg>'], 'phone.svg', {
+        type: 'image/svg+xml',
+      }),
+      new File(['alpha\nbeta'], 'notes.txt', { type: 'text/plain' }),
+      new File(['zip-bytes'], 'assets.zip', { type: 'application/zip' }),
+      new File(['sqlite-bytes'], 'local.sqlite', { type: 'application/octet-stream' }),
+    ];
+
+    const { items, warnings } = await readWorkbenchAttachmentsFromFiles(files);
     expect(warnings).toEqual([]);
-    expect(items).toHaveLength(2);
-    expect(items[0]?.previewUrl).toMatch(/^data:image\/svg\+xml;charset=utf-8,/);
-    expect(items[0]?.previewText).toContain('<svg');
-    expect(items[1]?.previewUrl).toBeUndefined();
-    expect(items[1]?.previewText).toBe('alpha\nbeta\ngamma');
+    expect(items).toHaveLength(5);
+    expect(items[0]?.attachment).toEqual({
+      kind: 'local_file',
+      path: '/Users/test/office-intro.mp4',
+      name: 'office-intro.mp4',
+      mimeType: 'video/mp4',
+      size: 11,
+    });
+    expect(items[1]?.attachment.kind).toBe('local_file');
+    expect(items[1]?.previewUrl).toMatch(/^data:image\/svg\+xml;charset=utf-8,/);
+    expect(items[2]?.attachment.kind).toBe('local_file');
+    expect(items[2]?.previewText).toBe('alpha\nbeta');
+    expect(items[4]?.attachment).toMatchObject({
+      kind: 'local_file',
+      path: '/Users/test/local.sqlite',
+    });
   });
 
   it('derives an SVG image preview on the fly for restored SVG drafts without previewUrl', () => {
