@@ -27,6 +27,13 @@ import {
   useWorkbenchVoice,
 } from '../features/workbench/use-workbench-voice';
 
+const EXPAND_HEIGHT_TRANSITION = 'height 260ms cubic-bezier(0.22, 1, 0.36, 1)';
+
+function getExpandedTargetHeight(compact: boolean): number {
+  const viewportHeight = typeof window !== 'undefined' && window.innerHeight > 0 ? window.innerHeight : 900;
+  return Math.round(Math.min(viewportHeight * (compact ? 0.52 : 0.64), compact ? 380 : 520));
+}
+
 export type PromptComposerProps = {
   value: string;
   onChange: (value: string, selectionStart: number) => void;
@@ -43,6 +50,7 @@ export type PromptComposerProps = {
   expandable?: boolean;
   expanded?: boolean;
   onExpandedChange?: (expanded: boolean) => void;
+  onExpandTransitionEnd?: (expanded: boolean) => void;
   expandLabel?: string;
   collapseLabel?: string;
   bodyOverride?: ReactNode;
@@ -107,6 +115,7 @@ export function PromptComposer({
   expandable = true,
   expanded,
   onExpandedChange,
+  onExpandTransitionEnd,
   expandLabel = '展开输入框',
   collapseLabel = '收起输入框',
   bodyOverride,
@@ -189,6 +198,67 @@ export function PromptComposer({
   const resolvedMaxHeight = maxHeight ?? (compact ? 160 : 220);
   const showExpandToggle = expandable && !isVoiceMode && !bodyOverride && (isExpanded || isMultiline);
 
+  const prevExpandedRef = useRef(isExpanded);
+  const prevValueRef = useRef(value);
+  const isHeightTransitioningRef = useRef(false);
+  const heightTransitionCleanupRef = useRef<(() => void) | null>(null);
+  const lastObservedWidthRef = useRef<number | null>(null);
+  const onExpandTransitionEndRef = useRef(onExpandTransitionEnd);
+  onExpandTransitionEndRef.current = onExpandTransitionEnd;
+
+  const cancelActiveHeightTransition = useCallback((el?: HTMLTextAreaElement | null) => {
+    heightTransitionCleanupRef.current?.();
+    heightTransitionCleanupRef.current = null;
+    isHeightTransitioningRef.current = false;
+    if (el) {
+      el.style.transition = '';
+    }
+  }, []);
+
+  const startHeightTransition = useCallback(
+    (el: HTMLTextAreaElement, fromHeight: number, toHeight: number, onFinish: () => void) => {
+      cancelActiveHeightTransition(el);
+      el.style.transition = 'none';
+      el.style.height = `${fromHeight}px`;
+      void el.offsetHeight;
+      el.style.transition = EXPAND_HEIGHT_TRANSITION;
+      el.style.height = `${toHeight}px`;
+      isHeightTransitioningRef.current = true;
+
+      let settled = false;
+      let timerId: ReturnType<typeof setTimeout> | undefined;
+      const cleanup = () => {
+        el.removeEventListener('transitionend', handleTransitionEnd);
+        if (timerId !== undefined) {
+          clearTimeout(timerId);
+          timerId = undefined;
+        }
+      };
+      const finalize = () => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        heightTransitionCleanupRef.current = null;
+        isHeightTransitioningRef.current = false;
+        el.style.transition = '';
+        onFinish();
+      };
+      const handleTransitionEnd = (event: TransitionEvent) => {
+        if (event.target === el && event.propertyName === 'height') {
+          finalize();
+        }
+      };
+      el.addEventListener('transitionend', handleTransitionEnd);
+      timerId = setTimeout(finalize, 300);
+      heightTransitionCleanupRef.current = () => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+      };
+    },
+    [cancelActiveHeightTransition],
+  );
+
   const setExpandedState = useCallback(
     (next: boolean) => {
       if (expanded === undefined) {
@@ -205,57 +275,136 @@ export function PromptComposer({
     }
   }, [isExpanded, isVoiceMode, setExpandedState]);
 
+  useEffect(() => () => heightTransitionCleanupRef.current?.(), []);
+
   const syncTextareaLayout = useCallback(() => {
     const el = resolvedTextareaRef.current;
+    const expandedChanged = prevExpandedRef.current !== isExpanded;
+    const valueChanged = prevValueRef.current !== value;
+    prevExpandedRef.current = isExpanded;
+    prevValueRef.current = value;
     if (!el || isVoiceMode || bodyOverride) {
       return;
     }
-    const hasNewline = value.includes('\n');
-    if (isExpanded) {
-      el.style.height = '';
-      el.style.minHeight = '';
-      el.style.overflowY = 'auto';
-      setIsMultiline(true);
-      setIsOverflowing(el.scrollHeight > el.clientHeight + 1);
+
+    if (!expandedChanged && !valueChanged && isHeightTransitioningRef.current && !reducedMotion) {
       return;
     }
 
+    const fromHeight =
+      expandedChanged && !reducedMotion ? el.getBoundingClientRect().height || el.offsetHeight : 0;
+    const hasNewline = value.includes('\n');
+
+    if (isExpanded) {
+      el.style.minHeight = '';
+      el.style.overflowY = 'auto';
+      setIsMultiline(true);
+      const toHeight = getExpandedTargetHeight(compact);
+      if (expandedChanged && !reducedMotion && fromHeight > 0 && Math.abs(toHeight - fromHeight) > 1) {
+        setIsOverflowing(el.scrollHeight > toHeight + 1);
+        startHeightTransition(el, fromHeight, toHeight, () => {
+          setIsOverflowing(el.scrollHeight > el.clientHeight + 1);
+          onExpandTransitionEndRef.current?.(true);
+        });
+      } else if (!isHeightTransitioningRef.current || reducedMotion) {
+        cancelActiveHeightTransition(el);
+        el.style.height = `${toHeight}px`;
+        setIsOverflowing(el.scrollHeight > el.clientHeight + 1);
+        if (expandedChanged) {
+          onExpandTransitionEndRef.current?.(true);
+        }
+      }
+      return;
+    }
+
+    cancelActiveHeightTransition(el);
     const computed = window.getComputedStyle(el);
     const minHeight = Number.parseFloat(computed.minHeight) || 0;
     const lineHeight = Number.parseFloat(computed.lineHeight) || (compact ? 20 : 22);
     const padY = (Number.parseFloat(computed.paddingTop) || 0) + (Number.parseFloat(computed.paddingBottom) || 0);
 
+    el.style.transition = 'none';
     el.style.minHeight = '0px';
     el.style.height = '0px';
     const naturalHeight = el.scrollHeight;
     el.style.minHeight = '';
 
     if (naturalHeight <= 0) {
+      el.style.transition = '';
       el.style.height = '';
       el.style.overflowY = '';
       setIsMultiline(hasNewline);
       setIsOverflowing(false);
+      if (expandedChanged) {
+        onExpandTransitionEndRef.current?.(false);
+      }
       return;
     }
 
     const nextHeight = Math.min(resolvedMaxHeight, Math.max(minHeight, naturalHeight));
     const overflowing = naturalHeight > resolvedMaxHeight;
-    el.style.height = `${nextHeight}px`;
-    el.style.overflowY = overflowing ? 'auto' : 'hidden';
     setIsMultiline(hasNewline || (Boolean(value) && naturalHeight > padY + lineHeight * 1.5));
     setIsOverflowing(overflowing);
-  }, [bodyOverride, compact, isExpanded, isVoiceMode, resolvedMaxHeight, resolvedTextareaRef, value]);
+
+    if (expandedChanged && !reducedMotion && fromHeight > 0 && Math.abs(nextHeight - fromHeight) > 1) {
+      el.style.overflowY = 'hidden';
+      startHeightTransition(el, fromHeight, nextHeight, () => {
+        el.style.overflowY = overflowing ? 'auto' : 'hidden';
+        onExpandTransitionEndRef.current?.(false);
+      });
+    } else {
+      el.style.transition = '';
+      el.style.height = `${nextHeight}px`;
+      el.style.overflowY = overflowing ? 'auto' : 'hidden';
+      if (expandedChanged) {
+        onExpandTransitionEndRef.current?.(false);
+      }
+    }
+  }, [
+    bodyOverride,
+    cancelActiveHeightTransition,
+    compact,
+    isExpanded,
+    isVoiceMode,
+    reducedMotion,
+    resolvedMaxHeight,
+    resolvedTextareaRef,
+    startHeightTransition,
+    value,
+  ]);
 
   useLayoutEffect(() => {
     syncTextareaLayout();
   }, [syncTextareaLayout, showExpandToggle]);
 
   useEffect(() => {
+    if (!isExpanded || typeof window === 'undefined') {
+      return;
+    }
+    const handleWindowResize = () => {
+      const el = resolvedTextareaRef.current;
+      if (!el || isHeightTransitioningRef.current) return;
+      el.style.height = `${getExpandedTargetHeight(compact)}px`;
+      setIsOverflowing(el.scrollHeight > el.clientHeight + 1);
+    };
+    window.addEventListener('resize', handleWindowResize);
+    return () => window.removeEventListener('resize', handleWindowResize);
+  }, [compact, isExpanded, resolvedTextareaRef]);
+
+  useEffect(() => {
     const el = resolvedTextareaRef.current;
     if (!el || typeof ResizeObserver === 'undefined') {
       return;
     }
-    const observer = new ResizeObserver(() => {
+    const observer = new ResizeObserver((entries) => {
+      if (isHeightTransitioningRef.current) {
+        return;
+      }
+      const width = entries[0]?.contentRect.width ?? el.clientWidth;
+      if (lastObservedWidthRef.current !== null && Math.abs(width - lastObservedWidthRef.current) < 1) {
+        return;
+      }
+      lastObservedWidthRef.current = width;
       syncTextareaLayout();
     });
     observer.observe(el);
@@ -405,7 +554,7 @@ export function PromptComposer({
                     ? 'pt-1.5 pb-2.5 text-[14px] leading-[1.55]'
                     : 'pt-2 pb-2.5 text-[14px] leading-[1.55]',
                 textareaClassName,
-                isExpanded && (compact ? 'h-[min(52vh,380px)] overflow-y-auto' : 'h-[min(64vh,520px)] overflow-y-auto'),
+                isExpanded && 'overflow-y-auto',
               )}
             />
             {showGhostSuggestion && (

@@ -224,4 +224,60 @@ describe('PromptComposer global component', () => {
     expect(onSubmit).toHaveBeenCalledTimes(1);
     expect(screen.getByRole('button', { name: '展开输入框' }).getAttribute('aria-expanded')).toBe('false');
   });
+
+  it('animates textarea height smoothly via inline pixels when expanding/collapsing and preserves height while expanded', () => {
+    const onExpandTransitionEnd = vi.fn();
+    render(
+      <PromptComposer
+        value={'第一行\n第二行'}
+        onChange={vi.fn()}
+        onSubmit={(event) => event.preventDefault()}
+        onExpandTransitionEnd={onExpandTransitionEnd}
+      />,
+    );
+
+    const textarea = screen.getByRole('textbox') as HTMLTextAreaElement;
+    Object.defineProperty(textarea, 'scrollHeight', {
+      configurable: true,
+      get: () => 84,
+    });
+    vi.spyOn(textarea, 'getBoundingClientRect').mockImplementation(() => {
+      const h = Number.parseFloat(textarea.style.height) || 84;
+      return {
+        width: 480,
+        height: h,
+        top: 0,
+        left: 0,
+        bottom: h,
+        right: 480,
+        x: 0,
+        y: 0,
+        toJSON: () => ({}),
+      } as DOMRect;
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: '展开输入框' }));
+    expect(textarea.style.transition).toBe('height 260ms cubic-bezier(0.22, 1, 0.36, 1)');
+    const expandedTarget = Number.parseFloat(textarea.style.height);
+    expect(expandedTarget).toBeGreaterThan(84);
+
+    const expandEnd = new Event('transitionend');
+    Object.defineProperty(expandEnd, 'propertyName', { value: 'height' });
+    fireEvent(textarea, expandEnd);
+    expect(textarea.style.transition).toBe('');
+    expect(textarea.style.height).toBe(`${expandedTarget}px`);
+    expect(onExpandTransitionEnd).toHaveBeenCalledWith(true);
+
+    // Without artificial height mocking, collapse naturally reads the preserved expanded style.height
+    fireEvent.click(screen.getByRole('button', { name: '收起输入框' }));
+    expect(textarea.style.transition).toBe('height 260ms cubic-bezier(0.22, 1, 0.36, 1)');
+    expect(textarea.style.height).toBe('84px');
+
+    const collapseEnd = new Event('transitionend');
+    Object.defineProperty(collapseEnd, 'propertyName', { value: 'height' });
+    fireEvent(textarea, collapseEnd);
+    expect(textarea.style.transition).toBe('');
+    expect(textarea.style.height).toBe('84px');
+    expect(onExpandTransitionEnd).toHaveBeenCalledWith(false);
+  });
 });
