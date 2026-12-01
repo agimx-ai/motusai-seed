@@ -47,12 +47,15 @@ const PROVIDER_LABELS: Record<string, string> = {
   google: 'Google',
   deepseek: 'DeepSeek',
   openrouter: 'OpenRouter',
-  'openai-compatible': '自定义接口',
 };
 
-function formatProviderLabel(provider?: string): string {
+function formatProviderLabel(
+  provider: string | undefined,
+  labels: AgentModelCapabilityLabels,
+): string {
   const key = (provider ?? '').trim().toLowerCase();
-  if (!key) return '其他';
+  if (!key) return labels.otherProvider;
+  if (key === 'openai-compatible') return labels.customProvider;
   if (PROVIDER_LABELS[key]) return PROVIDER_LABELS[key];
   return key.charAt(0).toUpperCase() + key.slice(1);
 }
@@ -96,6 +99,9 @@ export type AgentModelCapabilityLabels = {
   webSearch: string;
   contextWindow: (size: string) => string;
   maxOutput: (size: string) => string;
+  customProvider: string;
+  otherProvider: string;
+  multiplier: (value: string) => string;
 };
 
 const DEFAULT_CAPABILITY_LABELS: AgentModelCapabilityLabels = {
@@ -114,6 +120,9 @@ const DEFAULT_CAPABILITY_LABELS: AgentModelCapabilityLabels = {
   webSearch: '联网搜索',
   contextWindow: (size) => `${size} 上下文`,
   maxOutput: (size) => `${size} 输出`,
+  customProvider: '自定义接口',
+  otherProvider: '其他',
+  multiplier: (value) => `${value} 倍率`,
 };
 
 function normalizeTags(values: readonly string[] | undefined): string[] {
@@ -218,7 +227,10 @@ function renderMultiplierMeta(model: BuiltinAgentModelSummary | undefined): Reac
   );
 }
 
-function renderPricingSummary(model: BuiltinAgentModelSummary | undefined): ReactNode {
+function renderPricingSummary(
+  model: BuiltinAgentModelSummary | undefined,
+  labels: AgentModelCapabilityLabels,
+): ReactNode {
   if (!model || typeof model.display_discounted_multiplier_basis_points !== 'number') return undefined;
   const discounted = model.display_discounted_multiplier_basis_points;
   const original = model.display_original_multiplier_basis_points;
@@ -227,7 +239,9 @@ function renderPricingSummary(model: BuiltinAgentModelSummary | undefined): Reac
   return (
     <span className="inline-flex flex-wrap items-center gap-1 tabular-nums">
       {hasDiscount && <span className="line-through opacity-55">{formatMultiplier(original)}</span>}
-      <span className={cn(hasDiscount && 'font-medium text-info')}>{formatMultiplier(discounted)} 倍率</span>
+      <span className={cn(hasDiscount && 'font-medium text-info')}>
+        {labels.multiplier(formatMultiplier(discounted))}
+      </span>
     </span>
   );
 }
@@ -242,10 +256,11 @@ export function buildAgentPickerModels(
     capabilityLabels?: Partial<AgentModelCapabilityLabels>;
   },
 ): PickerModel[] {
+  const labels = resolveCapabilityLabels(options);
   // Group stably by formatted provider label so ModelPicker never emits duplicate consecutive headers.
   const grouped = new Map<string, BuiltinAgentModelSummary[]>();
   for (const model of models) {
-    const providerLabel = formatProviderLabel(model.provider);
+    const providerLabel = formatProviderLabel(model.provider, labels);
     const bucket = grouped.get(providerLabel);
     if (bucket) {
       bucket.push(model);
@@ -264,7 +279,7 @@ export function buildAgentPickerModels(
         icon: renderModelIcon(model, options.resolvedTheme),
         badge: renderPromoBadge(model),
         trailingMeta: renderMultiplierMeta(model),
-        pricingSummary: renderPricingSummary(model) ?? providerLabel,
+        pricingSummary: renderPricingSummary(model, labels) ?? providerLabel,
         capabilities: buildModelCapabilities(model, options),
         thinkingLevels: model.thinking_levels ?? [],
         defaultThinkingLevel: model.default_thinking_level,
@@ -295,6 +310,9 @@ export function buildAgentCapabilityLabels(t: TFunction): AgentModelCapabilityLa
     webSearch: t('workbench.modelCapabilities.webSearch'),
     contextWindow: (size) => t('workbench.modelCapabilities.contextWindow', { size }),
     maxOutput: (size) => t('workbench.modelCapabilities.maxOutput', { size }),
+    customProvider: t('workbench.modelCapabilities.customProvider'),
+    otherProvider: t('workbench.modelCapabilities.otherProvider'),
+    multiplier: (value) => t('workbench.modelCapabilities.multiplier', { value }),
   };
 }
 

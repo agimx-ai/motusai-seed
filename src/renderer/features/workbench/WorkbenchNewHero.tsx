@@ -297,6 +297,7 @@ export function WorkbenchNewHero({
     const { items, warnings } = await readWorkbenchAttachmentsFromFiles(fileList, {
       allowImages: supportsVision,
       modelName: activeModel?.name || activeModel?.id,
+      t,
     });
     for (const msg of warnings) toast.warning(msg);
     if (items.length > 0) {
@@ -350,8 +351,8 @@ export function WorkbenchNewHero({
     const effectivePrompt =
       trimmed ||
       (selectedDatasets.length > 0
-        ? '请基于我引用的真实企业数据集构建这个工作台应用。'
-        : '请参考我上传的附件来构建这个工作台应用。');
+        ? t('workbench.assistant.defaultHeroPromptDataset', '请基于我引用的真实企业数据集构建这个工作台应用。')
+        : t('workbench.assistant.defaultHeroPromptAttachment', '请参考我上传的附件来构建这个工作台应用。'));
     const outgoingAttachments: WorkbenchBuildAttachment[] = [
       ...attachments.map((item) => item.attachment),
       ...selectedDatasets.map(datasetItemToAttachment),

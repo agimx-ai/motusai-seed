@@ -114,11 +114,11 @@ export function AppHeader({
   );
   const workbenchMoreMenu = activeWorkbenchApp ? (
     <DropdownMenuRoot>
-      <Tooltip content="更多操作" side="bottom">
+      <Tooltip content={t('workbench.header.moreActions', '更多操作')} side="bottom">
         <DropdownMenuTrigger asChild>
           <HeaderActionButton
             compact
-            aria-label="更多操作"
+            aria-label={t('workbench.header.moreActions', '更多操作')}
             aria-haspopup="menu"
           >
             <MoreHorizontal size={15} strokeWidth={1.8} aria-hidden="true" />
@@ -130,7 +130,7 @@ export function AppHeader({
           icon={<Pencil size={14} strokeWidth={1.8} aria-hidden="true" />}
           onSelect={() => workbenchSidebar.dispatchAction({ type: 'rename' })}
         >
-          重命名
+          {t('workbench.header.rename', '重命名')}
         </DropdownMenuItem>
         <DropdownMenuItem
           icon={
@@ -142,7 +142,9 @@ export function AppHeader({
           }
           onSelect={() => workbenchSidebar.dispatchAction({ type: 'toggle-pin' })}
         >
-          {activeWorkbenchApp.pinned ? '取消置顶' : '置顶'}
+          {activeWorkbenchApp.pinned
+            ? t('workbench.header.unpin', '取消置顶')
+            : t('workbench.header.pin', '置顶')}
         </DropdownMenuItem>
         <DropdownMenuSeparator />
         <DropdownMenuItem
@@ -150,7 +152,7 @@ export function AppHeader({
           icon={<Trash2 size={14} strokeWidth={1.8} aria-hidden="true" />}
           onSelect={() => workbenchSidebar.dispatchAction({ type: 'delete' })}
         >
-          删除
+          {t('workbench.header.delete', '删除')}
         </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenuRoot>
@@ -160,7 +162,7 @@ export function AppHeader({
       {activeWorkbenchApp && (
         workbenchState.editMode ? (
           <Tooltip
-            content="退出编辑"
+            content={t('workbench.header.exitEdit', '退出编辑')}
             shortcut={formatShortcutTooltip(shortcutBindings.toggleEditMode)}
             side="bottom"
           >
@@ -172,12 +174,12 @@ export function AppHeader({
               onClick={() => workbenchSidebar.dispatchAction({ type: 'exit-edit' })}
             >
               <Check size={13} strokeWidth={2} aria-hidden="true" />
-              <span>退出编辑</span>
+              <span>{t('workbench.header.exitEdit', '退出编辑')}</span>
             </Button>
           </Tooltip>
         ) : (
           <Tooltip
-            content="编辑工作台"
+            content={t('workbench.header.editWorkbench', '编辑工作台')}
             shortcut={formatShortcutTooltip(shortcutBindings.toggleEditMode)}
             side="bottom"
           >
@@ -189,7 +191,7 @@ export function AppHeader({
               onClick={() => workbenchSidebar.dispatchAction({ type: 'enter-edit' })}
             >
               <Pencil size={13} strokeWidth={1.8} aria-hidden="true" />
-              <span>编辑</span>
+              <span>{t('workbench.header.edit', '编辑')}</span>
             </Button>
           </Tooltip>
         )
@@ -199,15 +201,19 @@ export function AppHeader({
           side="bottom"
           content={
             isWorkbenchPublished
-              ? '已发布到企业云端 · 点击管理分享与更新'
-              : '发布到企业云端与团队协作'
+              ? t('workbench.header.publishedTooltip', '已发布到企业云端 · 点击管理分享与更新')
+              : t('workbench.header.publishTooltip', '发布到企业云端与团队协作')
           }
         >
           <Button
             type="button"
             variant="ghost"
             size="xs"
-            aria-label={isWorkbenchPublished ? '已发布' : '发布'}
+            aria-label={
+              isWorkbenchPublished
+                ? t('workbench.header.published', '已发布')
+                : t('workbench.header.publish', '发布')
+            }
             className={
               isWorkbenchPublished
                 ? 'h-7 gap-1 rounded-[8px] border border-black/[0.08] bg-white px-2.5 text-xs font-medium text-foreground shadow-[0_1px_2px_rgba(10,10,12,0.04)] hover:bg-white/90 dark:border-white/[0.12] dark:bg-white/[0.08] dark:hover:bg-white/[0.14]'
@@ -234,16 +240,20 @@ export function AppHeader({
               className={isWorkbenchPublished ? 'text-emerald-600 dark:text-emerald-400' : undefined}
               aria-hidden="true"
             />
-            <span>{isWorkbenchPublished ? '已发布' : '发布'}</span>
+            <span>
+              {isWorkbenchPublished
+                ? t('workbench.header.published', '已发布')
+                : t('workbench.header.publish', '发布')}
+            </span>
           </Button>
         </Tooltip>
       ) : (
-        <Tooltip side="bottom" content="查看团队分享的工作台">
+        <Tooltip side="bottom" content={t('workbench.header.teamShareTooltip', '查看团队分享的工作台')}>
           <Button
             type="button"
             variant="ghost"
             size="xs"
-            aria-label="团队分享"
+            aria-label={t('workbench.header.teamShare', '团队分享')}
             className="h-7 gap-1 px-2 text-xs text-muted-foreground hover:text-foreground"
             onClick={(event) => {
               const rect = event.currentTarget.getBoundingClientRect();
@@ -261,7 +271,7 @@ export function AppHeader({
             }}
           >
             <Users size={13} strokeWidth={1.8} aria-hidden="true" />
-            <span>团队分享</span>
+            <span>{t('workbench.header.teamShare', '团队分享')}</span>
           </Button>
         </Tooltip>
       )}

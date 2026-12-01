@@ -15,6 +15,7 @@ import {
 import { cn } from '@motus-ai/seed-sdk/react';
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { useTranslation } from 'react-i18next';
 import type { WorkbenchDatasetCatalogItem } from '../../../shared/contracts';
 import type { WorkbenchAttachmentDraft } from './workbench-attachments';
 import { formatDatasetTooltip } from './workbench-mentions';
@@ -376,6 +377,7 @@ function AttachmentPreviewModal({
   item: WorkbenchAttachmentDraft;
   onClose: () => void;
 }) {
+  const { t } = useTranslation();
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
@@ -399,7 +401,10 @@ function AttachmentPreviewModal({
     <div
       role="dialog"
       aria-modal="true"
-      aria-label={`附件预览: ${attachment.name}`}
+      aria-label={t('workbench.attachment.previewAria', {
+        name: attachment.name,
+        defaultValue: `附件预览: ${attachment.name}`,
+      })}
       onClick={onClose}
       className="fixed inset-0 z-[130] flex items-center justify-center bg-black/45 p-6 backdrop-blur-[2px]"
     >
@@ -420,7 +425,7 @@ function AttachmentPreviewModal({
           <button
             type="button"
             onClick={onClose}
-            aria-label="关闭预览"
+            aria-label={t('workbench.attachment.closePreviewAria', '关闭预览')}
             className="grid size-7 shrink-0 cursor-pointer place-items-center rounded-full text-muted-foreground transition-colors hover:bg-black/[0.06] hover:text-foreground dark:hover:bg-white/[0.08]"
           >
             <X className="size-4" />
@@ -462,6 +467,7 @@ export function WorkbenchAttachmentTray({
   size = 'md',
   className,
 }: WorkbenchAttachmentTrayProps) {
+  const { t } = useTranslation();
   const [previewItem, setPreviewItem] = useState<WorkbenchAttachmentDraft | null>(null);
   const hasDatasets = Boolean(datasets && datasets.length > 0);
   const hasAttachments = attachments.length > 0;
@@ -484,7 +490,7 @@ export function WorkbenchAttachmentTray({
           {datasets!.map((ds) => (
             <div
               key={ds.datasetId}
-              title={formatDatasetTooltip(ds)}
+              title={formatDatasetTooltip(ds, t)}
               className="inline-flex max-w-[240px] items-center gap-1.5 rounded-full border border-[#007aff]/25 bg-[#007aff]/[0.07] py-0.5 pr-1.5 pl-2 text-xs text-foreground dark:border-[#0a84ff]/30 dark:bg-[#0a84ff]/12"
             >
               <Database size={12} className="shrink-0 text-[#007aff] dark:text-[#0a84ff]" />
@@ -495,7 +501,10 @@ export function WorkbenchAttachmentTray({
                 <button
                   type="button"
                   onClick={() => onRemoveDataset(ds.datasetId)}
-                  aria-label={`移除 ${ds.displayName}`}
+                  aria-label={t('workbench.attachment.removeAria', {
+                    name: ds.displayName,
+                    defaultValue: `移除 ${ds.displayName}`,
+                  })}
                   className="grid h-4 w-4 shrink-0 cursor-pointer place-items-center rounded-full text-muted-foreground transition-colors hover:bg-background hover:text-foreground"
                 >
                   <X size={10} />
@@ -529,7 +538,10 @@ export function WorkbenchAttachmentTray({
                 <button
                   type="button"
                   onClick={() => setPreviewItem(item)}
-                  aria-label={`预览 ${item.attachment.name}`}
+                  aria-label={t('workbench.attachment.openPreviewAria', {
+                    name: item.attachment.name,
+                    defaultValue: `预览 ${item.attachment.name}`,
+                  })}
                   title={cardTitle}
                   className="relative flex h-full w-full cursor-pointer flex-col overflow-hidden rounded-[12px] border border-black/[0.08] bg-white text-left shadow-[0_1px_2px_rgba(0,0,0,0.03)] transition-[border-color,box-shadow] hover:border-black/[0.16] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#007aff]/40 dark:border-white/[0.10] dark:bg-[#1e1f22] dark:hover:border-white/[0.20]"
                 >
@@ -549,7 +561,10 @@ export function WorkbenchAttachmentTray({
                     event.stopPropagation();
                     onRemoveAttachment(item.id);
                   }}
-                  aria-label={`移除 ${item.attachment.name}`}
+                  aria-label={t('workbench.attachment.removeAria', {
+                    name: item.attachment.name,
+                    defaultValue: `移除 ${item.attachment.name}`,
+                  })}
                   className="pointer-events-none absolute -top-1 -right-1 z-10 grid size-4 scale-90 cursor-pointer place-items-center rounded-full bg-[#1f2023] text-white opacity-0 shadow-xs ring-2 ring-white transition-[opacity,transform] duration-150 group-hover/att:pointer-events-auto group-hover/att:scale-100 group-hover/att:opacity-100 group-focus-within/att:pointer-events-auto group-focus-within/att:scale-100 group-focus-within/att:opacity-100 focus-visible:pointer-events-auto focus-visible:scale-100 focus-visible:opacity-100 focus-visible:outline-none dark:bg-[#e5e5ea] dark:text-[#141416] dark:ring-[#18191b]"
                 >
                   <X className="size-2.5" strokeWidth={2.1} />

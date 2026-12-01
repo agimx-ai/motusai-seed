@@ -37,6 +37,7 @@ export type ElectronWorkbenchChatTransportOptions = {
   getProfile?: () => WorkbenchAssistantProfile;
   getModel?: () => string | undefined;
   getThinking?: () => string | undefined;
+  translate?: (key: string, defaultValue: string) => string;
   onRunStatusChange?: (appId: string, running: boolean) => void;
   onRunFinished?: (appId: string, profile: WorkbenchAssistantProfile) => void;
   onAgentActivity?: (event: WorkbenchAgentActivityEvent) => void;
@@ -230,6 +231,7 @@ export class ElectronWorkbenchChatTransport implements ChatTransport<WorkbenchUI
   private readonly getProfile: () => WorkbenchAssistantProfile;
   private readonly getModel?: () => string | undefined;
   private readonly getThinking?: () => string | undefined;
+  private readonly translate?: (key: string, defaultValue: string) => string;
   private readonly onRunStatusChange?: (appId: string, running: boolean) => void;
   private readonly onRunFinished?: (appId: string, profile: WorkbenchAssistantProfile) => void;
   private readonly onAgentActivity?: (event: WorkbenchAgentActivityEvent) => void;
@@ -247,6 +249,7 @@ export class ElectronWorkbenchChatTransport implements ChatTransport<WorkbenchUI
     this.getProfile = options.getProfile ?? (() => 'workbench-build');
     this.getModel = options.getModel;
     this.getThinking = options.getThinking;
+    this.translate = options.translate;
     this.onRunStatusChange = options.onRunStatusChange;
     this.onRunFinished = options.onRunFinished;
     this.onAgentActivity = options.onAgentActivity;
@@ -301,9 +304,10 @@ export class ElectronWorkbenchChatTransport implements ChatTransport<WorkbenchUI
     const lastUser = [...options.messages].reverse().find((m) => m.role === 'user');
     const text = lastUser ? extractTextFromUIMessage(lastUser) : '';
     if (!text) {
+      const emptyMsg = this.translate?.('workbench.errors.emptyPrompt', '请输入指令后再发送。') ?? '请输入指令后再发送。';
       return new ReadableStream<UIMessageChunk>({
         start(controller) {
-          controller.enqueue({ type: 'error', errorText: '请输入指令后再发送。' });
+          controller.enqueue({ type: 'error', errorText: emptyMsg });
           controller.close();
         },
       });
@@ -380,6 +384,7 @@ export class ElectronWorkbenchChatTransport implements ChatTransport<WorkbenchUI
     const onRunFinished = this.onRunFinished;
     const onAgentActivity = isBuildProfile ? this.onAgentActivity : undefined;
     const onPendingQuestionChange = this.onPendingQuestionChange;
+    const translate = this.translate;
 
     return new ReadableStream<UIMessageChunk>({
       async start(controller) {
@@ -616,7 +621,7 @@ export class ElectronWorkbenchChatTransport implements ChatTransport<WorkbenchUI
                   const errText =
                     typeof evt.payload.error === 'string' && evt.payload.error
                       ? userFacingErrorMessage(evt.payload.error)
-                      : 'AI 构建运行失败。';
+                      : (translate?.('workbench.errors.buildFailed', 'AI 构建运行失败。') ?? 'AI 构建运行失败。');
                   safeEnqueue({ type: 'error', errorText: errText });
                   break;
                 }

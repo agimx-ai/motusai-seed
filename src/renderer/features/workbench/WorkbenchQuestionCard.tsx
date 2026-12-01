@@ -1,6 +1,7 @@
 import { Check, ChevronLeft, ChevronRight, HelpCircle, Loader2, SkipForward, Square } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { useEffect, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import type { DynamicToolUIPart } from 'ai';
 import { cn, useReducedMotion } from '@motus-ai/seed-sdk/react';
 import type {
@@ -29,6 +30,7 @@ export function WorkbenchQuestionCard({
   onSkip,
   onStop,
 }: WorkbenchQuestionCardProps) {
+  const { t } = useTranslation();
   const reducedMotion = useReducedMotion();
   const [selections, setSelections] = useState<Record<string, string[]>>({});
   const [otherTexts, setOtherTexts] = useState<Record<string, string>>({});
@@ -126,7 +128,7 @@ export function WorkbenchQuestionCard({
   return (
     <div
       role="region"
-      aria-label={question.title || '需要你确认细节'}
+      aria-label={question.title || t('workbench.question.defaultAria', '需要你确认细节')}
       data-slot="workbench-question-card"
       className={cn(
         'rounded-2xl border border-black/[0.08] bg-card shadow-[0_8px_28px_-12px_rgba(0,0,0,0.16)] dark:border-white/[0.1] dark:shadow-[0_12px_32px_-12px_rgba(0,0,0,0.55)]',
@@ -139,7 +141,7 @@ export function WorkbenchQuestionCard({
             <HelpCircle size={12.5} />
           </span>
           <span className="truncate text-[12.5px] font-semibold text-foreground">
-            {question.title || '需要你确认以下问题'}
+            {question.title || t('workbench.question.defaultTitle', '需要你确认以下问题')}
           </span>
         </div>
         {hasMultiple && (
@@ -151,7 +153,7 @@ export function WorkbenchQuestionCard({
               type="button"
               disabled={submitting || isFirst}
               onClick={() => goToStep(safeIndex - 1)}
-              aria-label="上一题"
+              aria-label={t('workbench.question.prev', '上一题')}
               className="grid size-4.5 cursor-pointer place-items-center rounded-full transition-colors hover:bg-background hover:text-foreground disabled:pointer-events-none disabled:opacity-35"
             >
               <ChevronLeft size={12} strokeWidth={2.2} />
@@ -166,7 +168,7 @@ export function WorkbenchQuestionCard({
               type="button"
               disabled={submitting || isLast}
               onClick={() => goToStep(safeIndex + 1)}
-              aria-label="下一题"
+              aria-label={t('workbench.question.next', '下一题')}
               className="grid size-4.5 cursor-pointer place-items-center rounded-full transition-colors hover:bg-background hover:text-foreground disabled:pointer-events-none disabled:opacity-35"
             >
               <ChevronRight size={12} strokeWidth={2.2} />
@@ -192,7 +194,9 @@ export function WorkbenchQuestionCard({
                   {currentItem.question}
                 </span>
                 {multi && (
-                  <span className="shrink-0 text-[10.5px] font-normal text-muted-foreground">可多选</span>
+                  <span className="shrink-0 text-[10.5px] font-normal text-muted-foreground">
+                    {t('workbench.question.multiSelect', '可多选')}
+                  </span>
                 )}
               </div>
               <div className="grid gap-1.5">
@@ -260,8 +264,11 @@ export function WorkbenchQuestionCard({
                       }
                     }
                   }}
-                  placeholder="其他 / 自定义补充说明…"
-                  aria-label={`${currentItem.question} 自定义补充`}
+                  placeholder={t('workbench.question.otherPlaceholder', '其他 / 自定义补充说明…')}
+                  aria-label={t('workbench.question.otherAria', {
+                    question: currentItem.question,
+                    defaultValue: `${currentItem.question} 自定义补充`,
+                  })}
                   className="w-full rounded-xl border border-border/80 bg-background px-2.5 py-1.5 text-[12px] text-foreground outline-none placeholder:text-muted-foreground/70 focus:border-[#007aff]/60 disabled:opacity-55"
                 />
               )}
@@ -277,11 +284,11 @@ export function WorkbenchQuestionCard({
               type="button"
               disabled={submitting}
               onClick={onStop}
-              aria-label="停止"
+              aria-label={t('workbench.question.stop', '停止')}
               className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full px-2.5 text-[11.5px] font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-50"
             >
               <Square size={9.5} className="fill-current" />
-              <span>停止</span>
+              <span>{t('workbench.question.stop', '停止')}</span>
             </button>
           )}
         </div>
@@ -293,7 +300,7 @@ export function WorkbenchQuestionCard({
             className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-full px-2.5 text-[11.5px] font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-50"
           >
             <SkipForward size={12} />
-            <span>跳过</span>
+            <span>{t('workbench.question.skip', '跳过')}</span>
           </button>
           {!isLast ? (
             <button
@@ -307,7 +314,7 @@ export function WorkbenchQuestionCard({
                   : 'cursor-pointer bg-black text-white hover:opacity-85 dark:bg-white dark:text-black',
               )}
             >
-              <span>下一题</span>
+              <span>{t('workbench.question.next', '下一题')}</span>
               <ChevronRight size={12.5} />
             </button>
           ) : (
@@ -323,7 +330,7 @@ export function WorkbenchQuestionCard({
               )}
             >
               {submitting && <Loader2 size={12} className="animate-spin" />}
-              <span>确认并继续</span>
+              <span>{t('workbench.question.confirm', '确认并继续')}</span>
             </button>
           )}
         </div>
@@ -336,8 +343,12 @@ export function WorkbenchQuestionCard({
  * Compact persisted/live summary block rendered inside assistant chat messages for `ask_user` calls.
  */
 export function WorkbenchAnsweredQuestionSummary({ part }: { part: DynamicToolUIPart }) {
+  const { t } = useTranslation();
   const inputObj = part.input && typeof part.input === 'object' ? (part.input as Record<string, unknown>) : null;
-  const title = typeof inputObj?.title === 'string' && inputObj.title.trim() ? inputObj.title.trim() : '澄清问题';
+  const title =
+    typeof inputObj?.title === 'string' && inputObj.title.trim()
+      ? inputObj.title.trim()
+      : t('workbench.question.fallbackTitle', '澄清问题');
 
   if (part.state === 'input-streaming' || part.state === 'input-available') {
     return null;
@@ -346,7 +357,7 @@ export function WorkbenchAnsweredQuestionSummary({ part }: { part: DynamicToolUI
   if (part.state === 'output-error') {
     return (
       <div className="my-1 rounded-xl border border-border/75 bg-muted/45 px-2.5 py-1.5 text-[11.5px] text-muted-foreground">
-        已取消确认：{title}
+        {t('workbench.question.cancelled', { title, defaultValue: `已取消确认：${title}` })}
       </div>
     );
   }
@@ -364,15 +375,28 @@ export function WorkbenchAnsweredQuestionSummary({ part }: { part: DynamicToolUI
     <div className="my-1 rounded-xl border border-border/75 bg-muted/35 px-2.5 py-2 text-[11.5px]">
       <div className="flex items-center gap-1.5 font-medium text-foreground/85">
         <HelpCircle size={12.5} className="shrink-0 text-muted-foreground" />
-        <span className="truncate">{skipped ? `${title}（已跳过，按默认方案继续）` : title}</span>
+        <span className="truncate">
+          {skipped
+            ? t('workbench.question.skippedSummary', {
+                title,
+                defaultValue: `${title}（已跳过，按默认方案继续）`,
+              })
+            : title}
+        </span>
       </div>
       {!skipped && answers.length > 0 && (
         <div className="mt-1.5 space-y-1">
           {answers.map((ans, idx) => {
-            const qText = typeof ans.question === 'string' ? ans.question : `问题 ${idx + 1}`;
+            const qText =
+              typeof ans.question === 'string'
+                ? ans.question
+                : t('workbench.question.questionIndex', { index: idx + 1, defaultValue: `问题 ${idx + 1}` });
             const selected = Array.isArray(ans.selected) ? ans.selected.map(String).filter(Boolean) : [];
             const other = typeof ans.other_text === 'string' ? ans.other_text.trim() : '';
-            const combined = [...selected, ...(other ? [`补充：${other}`] : [])];
+            const combined = [
+              ...selected,
+              ...(other ? [t('workbench.question.otherPrefix', { text: other, defaultValue: `补充：${other}` })] : []),
+            ];
             return (
               <div key={idx} className="flex flex-col gap-0.5 text-muted-foreground">
                 <span className="text-[11px]">{qText}</span>

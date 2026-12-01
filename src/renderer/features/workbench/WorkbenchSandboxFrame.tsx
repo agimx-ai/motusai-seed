@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { toast } from '@motus-ai/seed-sdk';
 import type { WorkbenchBridgeRequest } from '@motus-ai/workbench-sdk/contracts';
 import type { WorkbenchPublishedBundle } from '../../../shared/workbench';
@@ -123,6 +124,9 @@ export function WorkbenchSandboxFrame({
   onRequestAutoFix,
   onRequestRollback,
 }: WorkbenchSandboxFrameProps) {
+  const { t } = useTranslation();
+  const tRef = useRef(t);
+  tRef.current = t;
   const { bindings: shortcutBindings } = useKeyboardShortcuts();
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const [sandboxReady, setSandboxReady] = useState(false);
@@ -446,7 +450,7 @@ export function WorkbenchSandboxFrame({
             .workbenchCopilotActionResult({
               requestId: event.requestId,
               ok: false,
-              error: '工作台沙箱尚未就绪，无法执行动作。',
+              error: tRef.current('workbench.errors.sandboxNotReady', '工作台沙箱尚未就绪，无法执行动作。'),
             })
             .catch(() => undefined);
           return;

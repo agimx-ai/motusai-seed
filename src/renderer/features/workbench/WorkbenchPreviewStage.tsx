@@ -146,12 +146,13 @@ type WorkbenchPreviewStageProps = {
 
 const DEVICE_OPTIONS: Array<{
   id: WorkbenchPreviewDevice;
-  label: string;
+  labelKey: string;
+  fallbackLabel: string;
   Icon: typeof Monitor;
 }> = [
-  { id: 'desktop', label: '桌面', Icon: Monitor },
-  { id: 'tablet', label: '平板', Icon: Tablet },
-  { id: 'mobile', label: '手机', Icon: Smartphone },
+  { id: 'desktop', labelKey: 'workbench.preview.deviceDesktop', fallbackLabel: '桌面', Icon: Monitor },
+  { id: 'tablet', labelKey: 'workbench.preview.deviceTablet', fallbackLabel: '平板', Icon: Tablet },
+  { id: 'mobile', labelKey: 'workbench.preview.deviceMobile', fallbackLabel: '手机', Icon: Smartphone },
 ];
 
 export function WorkbenchPreviewStage({
@@ -352,11 +353,12 @@ export function WorkbenchPreviewStage({
         <div className="flex min-w-0 items-center gap-2">
           <div
             role="group"
-            aria-label="预览设备"
+            aria-label={t('workbench.preview.deviceAria', '预览设备')}
             className="inline-flex h-7 items-center rounded-lg border border-border/75 bg-muted/55 p-0.5"
           >
-            {DEVICE_OPTIONS.map(({ id, label, Icon }) => {
+            {DEVICE_OPTIONS.map(({ id, labelKey, fallbackLabel, Icon }) => {
               const active = device === id;
+              const label = t(labelKey, fallbackLabel);
               return (
                 <Tooltip key={id} content={label} side="bottom">
                   <button
@@ -395,7 +397,7 @@ export function WorkbenchPreviewStage({
           >
             <SelectTrigger
               size="sm"
-              aria-label="预览缩放比例"
+              aria-label={t('workbench.preview.scaleAria', '预览缩放比例')}
               className="h-7 w-auto gap-1 rounded-lg border border-border/75 bg-muted/45 px-2 font-mono text-[11.5px] tabular-nums text-muted-foreground shadow-none hover:bg-muted hover:text-foreground"
             >
               <SelectValue>
@@ -403,7 +405,7 @@ export function WorkbenchPreviewStage({
               </SelectValue>
             </SelectTrigger>
             <SelectContent align="start">
-              <SelectItem value="auto">自适应</SelectItem>
+              <SelectItem value="auto">{t('workbench.preview.scaleAuto', '自适应')}</SelectItem>
               {PREVIEW_ZOOM_PRESETS.map((pct) => (
                 <SelectItem key={pct} value={String(pct)}>
                   {pct}%
@@ -413,11 +415,18 @@ export function WorkbenchPreviewStage({
           </Select>
 
           {isHardwareBezel && (
-            <Tooltip content={orientation === 'portrait' ? '切换为横屏' : '切换为竖屏'} side="bottom">
+            <Tooltip
+              content={
+                orientation === 'portrait'
+                  ? t('workbench.preview.toLandscape', '切换为横屏')
+                  : t('workbench.preview.toPortrait', '切换为竖屏')
+              }
+              side="bottom"
+            >
               <button
                 type="button"
                 onClick={() => setOrientation((prev) => (prev === 'portrait' ? 'landscape' : 'portrait'))}
-                aria-label="切换横竖屏"
+                aria-label={t('workbench.preview.orientationAria', '切换横竖屏')}
                 aria-pressed={orientation === 'landscape'}
                 className={`grid h-7 w-7 shrink-0 cursor-pointer place-items-center rounded-lg border transition-colors ${
                   orientation === 'landscape'
@@ -466,7 +475,7 @@ export function WorkbenchPreviewStage({
                 }`}
               >
                 <Crosshair size={13} />
-                <span className="hidden lg:inline">圈选区域</span>
+                <span className="hidden lg:inline">{t('workbench.preview.selectArea', '圈选区域')}</span>
                 {selectionCount > 0 && (
                   <span className="rounded-full bg-current/15 px-1.5 text-[10px] font-semibold tabular-nums">
                     {selectionCount}

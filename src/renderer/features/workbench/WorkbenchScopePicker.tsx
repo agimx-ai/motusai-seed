@@ -1,5 +1,6 @@
 import { Building2, Check, ChevronDown, ChevronRight, Folder, Loader2, X } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Button, SearchInput } from '@motus-ai/seed-sdk/react';
 
 export type OrgDirectoryMember = {
@@ -85,6 +86,7 @@ export function WorkbenchScopePicker({
   onCancel,
   onConfirm,
 }: WorkbenchScopePickerProps) {
+  const { t } = useTranslation();
   const [query, setQuery] = useState('');
   const [selectedDepartments, setSelectedDepartments] = useState<string[]>(initialDepartments);
   const [selectedUserIds, setSelectedUserIds] = useState<string[]>(initialUserIds);
@@ -189,18 +191,23 @@ export function WorkbenchScopePicker({
       {/* Left Pane: Search + Collapsible Org/Department/Member Tree */}
       <div className="flex min-h-0 flex-col border-r border-border/70 bg-muted/30">
         <div className="p-2.5 pb-2">
-          <SearchInput value={query} onChange={setQuery} size="sm" placeholder="搜索成员或部门" />
+          <SearchInput
+            value={query}
+            onChange={setQuery}
+            size="sm"
+            placeholder={t('workbench.scopePicker.searchPlaceholder', '搜索成员或部门')}
+          />
         </div>
 
         <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-2.5">
           {loading ? (
             <div className="flex h-full items-center justify-center gap-1.5 text-muted-foreground">
               <Loader2 size={14} className="animate-spin" />
-              <span>加载企业通讯录...</span>
+              <span>{t('workbench.scopePicker.loadingDirectory', '加载企业通讯录…')}</span>
             </div>
           ) : !directory ? (
             <div className="flex h-full items-center justify-center px-4 text-center text-muted-foreground">
-              无法加载企业通讯录，请检查 Seed Edge 连接状态。
+              {t('workbench.scopePicker.loadFailed', '无法加载企业通讯录，请检查 Seed Edge 连接状态。')}
             </div>
           ) : (
             <div className="space-y-0.5">
@@ -236,7 +243,9 @@ export function WorkbenchScopePicker({
                     </span>
                     <span className="min-w-0 flex-1 truncate text-[12px]">{member.display_name}</span>
                     {isSelf && (
-                      <span className="shrink-0 text-[10px] text-muted-foreground">我</span>
+                      <span className="shrink-0 text-[10px] text-muted-foreground">
+                        {t('workbench.scopePicker.meBadge', '我')}
+                      </span>
                     )}
                   </button>
                 );
@@ -257,7 +266,10 @@ export function WorkbenchScopePicker({
                         type="button"
                         onClick={() => toggleDepartment(dept.name)}
                         className="shrink-0 rounded p-0.5"
-                        aria-label={`勾选部门 ${dept.name}`}
+                        aria-label={t('workbench.scopePicker.selectDeptAria', {
+                          name: dept.name,
+                          defaultValue: `勾选部门 ${dept.name}`,
+                        })}
                       >
                         <CheckboxBox checked={isDeptChecked} />
                       </button>
@@ -313,10 +325,12 @@ export function WorkbenchScopePicker({
                                 {member.display_name}
                               </span>
                               {isSelf ? (
-                                <span className="shrink-0 text-[10px] text-muted-foreground">我</span>
+                                <span className="shrink-0 text-[10px] text-muted-foreground">
+                                  {t('workbench.scopePicker.meBadge', '我')}
+                                </span>
                               ) : inherited ? (
                                 <span className="shrink-0 text-[10px] text-muted-foreground">
-                                  已含
+                                  {t('workbench.scopePicker.included', '已含')}
                                 </span>
                               ) : null}
                             </button>
@@ -330,7 +344,7 @@ export function WorkbenchScopePicker({
 
               {filteredUnassigned.length === 0 && filteredDepartments.length === 0 && (
                 <div className="py-8 text-center text-[11px] text-muted-foreground">
-                  未找到匹配的成员或部门
+                  {t('workbench.scopePicker.noMatch', '未找到匹配的成员或部门')}
                 </div>
               )}
             </div>
@@ -341,16 +355,21 @@ export function WorkbenchScopePicker({
       {/* Right Pane: Selected Scope List + Cancel / Confirm */}
       <div className="flex min-h-0 flex-col bg-card">
         <div className="flex items-center justify-between px-3.5 py-2.5">
-          <span className="text-[12px] font-medium text-foreground">选择范围</span>
+          <span className="text-[12px] font-medium text-foreground">
+            {t('workbench.scopePicker.selectedScope', '选择范围')}
+          </span>
           <span className="text-[11px] text-muted-foreground">
-            已选择 {totalSelected} 项
+            {t('workbench.scopePicker.selectedCount', {
+              count: totalSelected,
+              defaultValue: `已选择 ${totalSelected} 项`,
+            })}
           </span>
         </div>
 
         <div className="min-h-0 flex-1 overflow-y-auto px-2.5 pb-2">
           {totalSelected === 0 ? (
             <div className="flex h-full items-center justify-center px-3 text-center text-[11px] text-muted-foreground">
-              请从左侧勾选可查看的部门或具体成员
+              {t('workbench.scopePicker.emptyHint', '请从左侧勾选可查看的部门或具体成员')}
             </div>
           ) : (
             <div className="space-y-1">
@@ -363,7 +382,7 @@ export function WorkbenchScopePicker({
                     <Folder size={14} className="shrink-0 fill-blue-500/85 text-blue-500" />
                     <span className="truncate text-[12px] text-foreground">{deptName}</span>
                     <span className="shrink-0 rounded bg-muted px-1 py-0.5 text-[10px] text-muted-foreground">
-                      部门
+                      {t('workbench.scopePicker.deptTag', '部门')}
                     </span>
                   </div>
                   <button
@@ -372,7 +391,10 @@ export function WorkbenchScopePicker({
                       setSelectedDepartments((prev) => prev.filter((d) => d !== deptName))
                     }
                     className="shrink-0 rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
-                    aria-label={`移除部门 ${deptName}`}
+                    aria-label={t('workbench.scopePicker.removeDeptAria', {
+                      name: deptName,
+                      defaultValue: `移除部门 ${deptName}`,
+                    })}
                   >
                     <X size={13} />
                   </button>
@@ -408,7 +430,10 @@ export function WorkbenchScopePicker({
                         setSelectedUserIds((prev) => prev.filter((id) => id !== userId))
                       }
                       className="shrink-0 rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
-                      aria-label={`移除成员 ${label}`}
+                      aria-label={t('workbench.scopePicker.removeMemberAria', {
+                        name: label,
+                        defaultValue: `移除成员 ${label}`,
+                      })}
                     >
                       <X size={13} />
                     </button>
@@ -421,7 +446,7 @@ export function WorkbenchScopePicker({
 
         <div className="grid grid-cols-2 gap-2 border-t border-border/60 p-3">
           <Button variant="outline" size="sm" disabled={saving} onClick={onCancel}>
-            取消
+            {t('workbench.scopePicker.cancel', '取消')}
           </Button>
           <Button
             size="sm"
@@ -434,7 +459,7 @@ export function WorkbenchScopePicker({
             }
           >
             {saving && <Loader2 size={12} className="animate-spin" />}
-            <span>确定</span>
+            <span>{t('workbench.scopePicker.confirm', '确定')}</span>
           </Button>
         </div>
       </div>

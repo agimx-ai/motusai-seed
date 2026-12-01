@@ -425,7 +425,7 @@ export function SidebarNavigation({
                       <Pin
                         size={12}
                         strokeWidth={1.8}
-                        aria-label="已置顶"
+                        aria-label={t('workbench.header.pinnedAria', '已置顶')}
                         className="shrink-0 text-muted-foreground/70"
                       />
                     )}

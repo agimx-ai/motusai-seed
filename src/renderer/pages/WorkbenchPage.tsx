@@ -137,13 +137,13 @@ function beginPanelWidthDrag(
   window.addEventListener('pointercancel', finish);
 }
 
-function deriveInitialAppName(prompt: string): string {
+function deriveInitialAppName(prompt: string, fallback = '新微应用'): string {
   const cleaned = prompt
     .replace(/^(请|帮我|给我|帮忙|做一个|构建一个|创建一个|build\s+a\s+|create\s+a\s+)/i, '')
     .replace(/[\r\n]+/g, ' ')
     .trim();
   const short = cleaned.slice(0, 18).trim();
-  return short || '新微应用';
+  return short || fallback;
 }
 
 export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
@@ -555,21 +555,25 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
     try {
       await window.motusSeed.workbenchCall({ type: 'app.update', appId: activeApp.id, pinned: nextPinned });
       await refreshSnapshot();
-      toast.success(nextPinned ? '已置顶工作台' : '已取消置顶');
+      toast.success(
+        nextPinned
+          ? t('workbench.actions.toastPinned', '已置顶工作台')
+          : t('workbench.actions.toastUnpinned', '已取消置顶'),
+      );
     } catch (error) {
       toast.error(userFacingErrorMessage(error));
     }
-  }, [activeApp, refreshSnapshot]);
+  }, [activeApp, refreshSnapshot, t]);
 
   const handleConfirmRename = async () => {
     if (!renameDraft || renaming) return;
     const trimmed = renameDraft.name.trim();
     if (!trimmed) {
-      toast.error('工作台名称不能为空');
+      toast.error(t('workbench.actions.toastNameEmpty', '工作台名称不能为空'));
       return;
     }
     if (trimmed.length > 80) {
-      toast.error('工作台名称不能超过 80 个字符');
+      toast.error(t('workbench.actions.toastNameTooLong', '工作台名称不能超过 80 个字符'));
       return;
     }
     if (activeApp && activeApp.id === renameDraft.appId && trimmed === activeApp.name) {
@@ -580,7 +584,7 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
     try {
       await window.motusSeed.workbenchCall({ type: 'app.update', appId: renameDraft.appId, name: trimmed });
       await refreshSnapshot();
-      toast.success('已重命名工作台');
+      toast.success(t('workbench.actions.toastRenamed', '已重命名工作台'));
       setRenameDraft(null);
     } catch (error) {
       toast.error(userFacingErrorMessage(error));
@@ -605,7 +609,12 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
         workbenchSidebar.setCreatingNew(true);
       }
       await refreshSnapshot();
-      toast.success(`已删除微应用「${activeApp.name}」`);
+      toast.success(
+        t('workbench.actions.toastDeleted', {
+          name: activeApp.name,
+          defaultValue: `已删除微应用「${activeApp.name}」`,
+        }),
+      );
     } catch (error) {
       toast.error(userFacingErrorMessage(error));
     }
@@ -812,7 +821,10 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
     setScaffolding(true);
     const suffix = `${Date.now().toString(36).slice(-5)}${Math.random().toString(36).slice(2, 4)}`;
     const appId = `app-${suffix}`;
-    const name = deriveInitialAppName(input.prompt);
+    const name = deriveInitialAppName(
+      input.prompt,
+      t('workbench.actions.defaultAppName', '新微应用'),
+    );
 
     // Start in Centered Clarification mode; reveal canvas stage only once real building starts
     scaffoldingAppIdRef.current = appId;
@@ -890,7 +902,13 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
       workbenchSidebar.setCreatingNew(false);
       await refreshSnapshot();
       await loadBundleForApp(result.appId);
-      toast.success(`已安全导入微应用「${importDraft.inspection.meta?.name || result.appId}」`);
+      const importedName = importDraft.inspection.meta?.name || result.appId;
+      toast.success(
+        t('workbench.actions.toastImported', {
+          name: importedName,
+          defaultValue: `已安全导入微应用「${importedName}」`,
+        }),
+      );
     } catch (error) {
       toast.error(userFacingErrorMessage(error));
     } finally {
@@ -1431,14 +1449,14 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
                   {!isEditStage && copilotDocked && !copilotOpen && (
                     <div className={`pointer-events-auto absolute ${copilotCornerPosClass} z-30`}>
                       <Tooltip
-                        content="展开业务助手"
+                        content={t('workbench.actions.expandCopilot', '展开业务助手')}
                         shortcut={formatShortcutTooltip(shortcutBindings.toggleAssistant)}
                         side={isCopilotLeftCorner ? 'right' : 'left'}
                       >
                         <button
                           type="button"
                           onClick={() => setCopilotOpen(true)}
-                          aria-label="打开工作台业务助手"
+                          aria-label={t('workbench.actions.openCopilotAria', '打开工作台业务助手')}
                           style={getLiquidGlassFloatingStyle(resolvedTheme === 'dark' ? 'dark' : 'light', 'launcher')}
                           className="grid h-10 w-10 cursor-pointer place-items-center rounded-full text-foreground transition-[transform,background-color] hover:scale-[1.04] hover:bg-black/[0.04] dark:hover:bg-white/[0.08]"
                         >
@@ -1490,7 +1508,7 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
                   <div
                     role="separator"
                     aria-orientation="vertical"
-                    aria-label="调整构建助手面板宽度"
+                    aria-label={t('workbench.actions.resizeBuilderAria', '调整构建助手面板宽度')}
                     aria-valuemin={BUILDER_PANEL_MIN_WIDTH}
                     aria-valuemax={maxBuilderPanelWidth}
                     aria-valuenow={effectiveBuilderPanelWidth}
@@ -1509,7 +1527,7 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
                         setBuilderPanelWidth(BUILDER_PANEL_DEFAULT_WIDTH);
                       }
                     }}
-                    title="拖动调整面板宽度（双击恢复默认）"
+                    title={t('workbench.actions.resizePanelTitle', '拖动调整面板宽度（双击恢复默认）')}
                     className="group flex w-2 shrink-0 cursor-col-resize select-none items-center justify-center focus:outline-none"
                   >
                     <span
@@ -1597,7 +1615,7 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
                       key="copilot-separator"
                       role="separator"
                       aria-orientation="vertical"
-                      aria-label="调整业务助手面板宽度"
+                      aria-label={t('workbench.actions.resizeCopilotAria', '调整业务助手面板宽度')}
                       aria-valuemin={BUILDER_PANEL_MIN_WIDTH}
                       aria-valuemax={maxCopilotPanelWidth}
                       aria-valuenow={effectiveCopilotPanelWidth}
@@ -1620,7 +1638,7 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
                           setCopilotPanelWidth(BUILDER_PANEL_DEFAULT_WIDTH);
                         }
                       }}
-                      title="拖动调整面板宽度（双击恢复默认）"
+                      title={t('workbench.actions.resizePanelTitle', '拖动调整面板宽度（双击恢复默认）')}
                       className="group flex w-2 shrink-0 cursor-col-resize select-none items-center justify-center focus:outline-none"
                     >
                       <span
@@ -1692,7 +1710,7 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
           role="dialog"
           aria-modal="true"
-          aria-label="重命名工作台名称"
+          aria-label={t('workbench.actions.renameTitle', '重命名工作台名称')}
           onClick={() => {
             if (!renaming) setRenameDraft(null);
           }}
@@ -1706,12 +1724,14 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
             }}
           >
             <div className="flex items-center justify-between">
-              <h3 className="m-0 text-sm font-semibold text-foreground">重命名工作台名称</h3>
+              <h3 className="m-0 text-sm font-semibold text-foreground">
+                {t('workbench.actions.renameTitle', '重命名工作台名称')}
+              </h3>
               <button
                 type="button"
                 disabled={renaming}
                 onClick={() => setRenameDraft(null)}
-                aria-label="关闭"
+                aria-label={t('workbench.actions.close', '关闭')}
                 className="rounded-md p-1 text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"
               >
                 <X size={15} />
@@ -1727,7 +1747,7 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
                 onChange={(event) =>
                   setRenameDraft((prev) => (prev ? { ...prev, name: event.target.value } : null))
                 }
-                placeholder="输入工作台名称"
+                placeholder={t('workbench.actions.renamePlaceholder', '输入工作台名称')}
               />
             </div>
             <div className="mt-4 flex justify-end gap-2">
@@ -1738,14 +1758,16 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
                 disabled={renaming}
                 onClick={() => setRenameDraft(null)}
               >
-                取消
+                {t('workbench.actions.cancel', '取消')}
               </Button>
               <Button
                 type="submit"
                 size="sm"
                 disabled={renaming || !renameDraft.name.trim()}
               >
-                {renaming ? '保存中...' : '保存'}
+                {renaming
+                  ? t('workbench.actions.saving', '保存中…')
+                  : t('workbench.actions.save', '保存')}
               </Button>
             </div>
           </form>

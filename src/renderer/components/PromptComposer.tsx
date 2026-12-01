@@ -124,8 +124,8 @@ export function PromptComposer({
   expanded,
   onExpandedChange,
   onExpandTransitionEnd,
-  expandLabel = '展开输入框',
-  collapseLabel = '收起输入框',
+  expandLabel,
+  collapseLabel,
   bodyOverride,
   onSubmit,
   onPaste,
@@ -134,7 +134,7 @@ export function PromptComposer({
   onDrop,
   dragActive = false,
   onAttachClick,
-  attachLabel = '添加附件',
+  attachLabel,
   attachDisabled = false,
   models,
   modelValue,
@@ -150,8 +150,8 @@ export function PromptComposer({
   submitDisabled = false,
   submitLoading = false,
   streaming = false,
-  submitLabel = '发送',
-  stopLabel = '停止',
+  submitLabel,
+  stopLabel,
   hiddenInputs,
   headerSlot,
   overlaySlot,
@@ -198,6 +198,11 @@ export function PromptComposer({
   const voice = voiceController ?? internalVoice;
 
   const { t } = useTranslation();
+  const resolvedExpandLabel = expandLabel ?? t('workbench.composer.expand', '展开输入框');
+  const resolvedCollapseLabel = collapseLabel ?? t('workbench.composer.collapse', '收起输入框');
+  const resolvedAttachLabel = attachLabel ?? t('workbench.composer.attach', '添加附件');
+  const resolvedSubmitLabel = submitLabel ?? t('workbench.builder.send', '发送');
+  const resolvedStopLabel = stopLabel ?? t('workbench.builder.stop', '停止');
   const isVoiceListening = voiceEnabled && (voice.state === 'starting' || voice.state === 'listening');
   const isVoiceTranscribing = voiceEnabled && voice.state === 'transcribing';
   const isVoiceMode = isVoiceListening || isVoiceTranscribing;
@@ -530,10 +535,10 @@ export function PromptComposer({
         <div className="relative w-full">
           {showExpandToggle && (
             <div data-slot="prompt-composer-expand" className="absolute top-0 right-0 z-10">
-              <Tooltip content={isExpanded ? collapseLabel : expandLabel}>
+              <Tooltip content={isExpanded ? resolvedCollapseLabel : resolvedExpandLabel}>
                 <button
                   type="button"
-                  aria-label={isExpanded ? collapseLabel : expandLabel}
+                  aria-label={isExpanded ? resolvedCollapseLabel : resolvedExpandLabel}
                   aria-expanded={isExpanded}
                   onClick={() => {
                     setExpandedState(!isExpanded);
@@ -620,12 +625,12 @@ export function PromptComposer({
       <div className="flex items-center gap-1">
         <div className="flex min-w-0 flex-1 items-center gap-1">
           {onAttachClick && (
-            <Tooltip content={attachLabel}>
+            <Tooltip content={resolvedAttachLabel}>
               <button
                 type="button"
                 onClick={onAttachClick}
                 disabled={attachDisabled || isVoiceMode}
-                aria-label={attachLabel}
+                aria-label={resolvedAttachLabel}
                 className="grid size-7 shrink-0 cursor-pointer place-items-center rounded-full text-black/45 transition-colors hover:bg-black/[0.05] hover:text-black/75 disabled:pointer-events-none disabled:opacity-40 dark:text-white/45 dark:hover:bg-white/[0.07] dark:hover:text-white/80"
               >
                 <Paperclip className="size-4" strokeWidth={1.85} />
@@ -696,11 +701,11 @@ export function PromptComposer({
               )}
 
               {!hideSubmitButton && (
-                <Tooltip content={!streaming && submitDisabled ? undefined : (streaming ? stopLabel : submitLabel)}>
+                <Tooltip content={!streaming && submitDisabled ? undefined : (streaming ? resolvedStopLabel : resolvedSubmitLabel)}>
                   <button
                     type="submit"
                     disabled={!streaming && submitDisabled}
-                    aria-label={streaming ? stopLabel : submitLabel}
+                    aria-label={streaming ? resolvedStopLabel : resolvedSubmitLabel}
                     className={cn(
                       'grid size-7 shrink-0 place-items-center rounded-full bg-black text-white transition-opacity dark:bg-white dark:text-black',
                       !streaming && submitDisabled ? 'cursor-not-allowed opacity-30' : 'cursor-pointer hover:opacity-85',

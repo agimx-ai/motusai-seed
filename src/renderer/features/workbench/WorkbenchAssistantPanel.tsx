@@ -281,6 +281,8 @@ export function WorkbenchAssistantPanel({
   const scopeKey = appId ? assistantScopeKey(profile, appId) : '';
   const { t, i18n } = useTranslation();
   const locale = i18n.language || 'zh-CN';
+  const tRef = useRef(t);
+  tRef.current = t;
   const reducedMotion = useReducedMotion();
   const { bindings: shortcutBindings } = useKeyboardShortcuts();
   const initialDraft = useMemo(() => (scopeKey ? readComposerDraft(scopeKey) : { text: '', selectedDatasets: [], attachments: [] }), []);
@@ -405,6 +407,7 @@ export function WorkbenchAssistantPanel({
         getProfile: () => profileRef.current,
         getModel: () => modelRef.current || undefined,
         getThinking: () => thinkingRef.current || undefined,
+        translate: (key, defaultValue) => tRef.current(key, defaultValue),
         onRunStatusChange: (targetAppId, running) => workbenchSidebar.setAppRunning(targetAppId, running),
         onRunFinished: (_finishedAppId, finishedProfile) => onRunFinishedRef.current?.(finishedProfile),
         onAgentActivity: (event) => onAgentActivityRef.current?.(event),
@@ -838,6 +841,7 @@ export function WorkbenchAssistantPanel({
     const { items, warnings } = await readWorkbenchAttachmentsFromFiles(fileList, {
       allowImages: supportsVision,
       modelName: activeModel?.name || activeModel?.id,
+      t,
     });
     for (const msg of warnings) toast.warning(msg);
     if (items.length > 0) {
@@ -1048,12 +1052,12 @@ export function WorkbenchAssistantPanel({
       trimmed ||
       (selectedDatasets.length > 0
         ? isCopilot
-          ? '请结合我引用的企业数据集分析关键指标并回答。'
-          : '请结合我引用的真实企业数据集来更新当前工作台。'
+          ? t('workbench.assistant.defaultPromptDatasetCopilot', '请结合我引用的企业数据集分析关键指标并回答。')
+          : t('workbench.assistant.defaultPromptDatasetBuilder', '请结合我引用的真实企业数据集来更新当前工作台。')
         : attachments.length > 0
           ? isCopilot
-            ? '请读取我上传的文件内容，并在当前工作台中按需协助查数或填报。'
-            : '请参考我上传的附件来调整当前工作台。'
+            ? t('workbench.assistant.defaultPromptAttachmentCopilot', '请读取我上传的文件内容，并在当前工作台中按需协助查数或填报。')
+            : t('workbench.assistant.defaultPromptAttachmentBuilder', '请参考我上传的附件来调整当前工作台。')
           : '');
     const encoded = isCopilot ? rawPrompt : encodePromptWithCanvasSelections(rawPrompt, canvasSelections);
     const outgoingAttachments: WorkbenchBuildAttachment[] = [
@@ -1181,7 +1185,11 @@ export function WorkbenchAssistantPanel({
   const liveStepLabel = pendingQuestion
     ? ''
     : aiActivity?.label?.trim() ||
-      (busy ? (isCopilot ? '业务助手正在处理…' : t('workbench.canvas.cursorThinking')) : '');
+      (busy
+        ? isCopilot
+          ? t('workbench.assistant.copilotWorking', '业务助手正在处理…')
+          : t('workbench.canvas.cursorThinking')
+        : '');
 
   const hasText = input.trim().length > 0;
   const placeholder = isCopilot
@@ -1777,11 +1785,22 @@ export function WorkbenchAssistantPanel({
   // Use Mode (`workbench-copilot`): Floating (Magnetic 4-Corner Drag + Container Transform) OR Docked Right Split
   if (isCopilot) {
     const dockToggleButton = onToggleCopilotDock ? (
-      <Tooltip content={isDockedCopilot ? '转为悬浮窗' : '停靠到右侧'} side="bottom">
+      <Tooltip
+        content={
+          isDockedCopilot
+            ? t('workbench.assistant.dockToFloating', '转为悬浮窗')
+            : t('workbench.assistant.dockToSide', '停靠到右侧')
+        }
+        side="bottom"
+      >
         <button
           type="button"
           onClick={onToggleCopilotDock}
-          aria-label={isDockedCopilot ? '转为悬浮窗' : '停靠到右侧'}
+          aria-label={
+            isDockedCopilot
+              ? t('workbench.assistant.dockToFloating', '转为悬浮窗')
+              : t('workbench.assistant.dockToSide', '停靠到右侧')
+          }
           className="grid h-7 w-7 cursor-pointer place-items-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
         >
           {isDockedCopilot ? <PictureInPicture2 size={14} /> : <PanelRight size={14} />}
@@ -1803,7 +1822,7 @@ export function WorkbenchAssistantPanel({
           <div className="flex min-w-0 items-center gap-2">
             <WorkbenchAssistantIcon className="h-[15px] w-[15px] shrink-0 text-foreground" />
             <span className="truncate text-[13px] font-medium text-foreground">
-              业务助手
+              {t('workbench.assistant.copilotTitle', '业务助手')}
             </span>
             {busy && !pendingQuestion && (
               <Loader2 size={12} className="shrink-0 animate-spin text-emerald-600 dark:text-emerald-400" />
@@ -1812,11 +1831,11 @@ export function WorkbenchAssistantPanel({
           <div className="flex shrink-0 items-center gap-0.5">
             {headerModelAndReset}
             {dockToggleButton}
-            <Tooltip content="收起" side="bottom">
+            <Tooltip content={t('workbench.assistant.collapse', '收起')} side="bottom">
               <button
                 type="button"
                 onClick={() => onOpenChange(false)}
-                aria-label="收起"
+                aria-label={t('workbench.assistant.collapse', '收起')}
                 className="grid h-7 w-7 cursor-pointer place-items-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
               >
                 <Minus size={15} />
@@ -1918,7 +1937,7 @@ export function WorkbenchAssistantPanel({
     if (isDockedCopilot) {
       return (
         <aside
-          aria-label="工作台业务助手"
+          aria-label={t('workbench.assistant.copilotAria', '工作台业务助手')}
           data-presentation="docked"
           className="flex h-full min-h-0 w-full flex-col overflow-hidden rounded-[12px] border border-[var(--seed-canvas-border)] bg-[var(--seed-canvas-bg)] shadow-[var(--seed-canvas-shadow)]"
         >
@@ -2015,7 +2034,7 @@ export function WorkbenchAssistantPanel({
             {open ? (
               <motion.aside
                 key="workbench-copilot-card"
-                aria-label="工作台业务助手"
+                aria-label={t('workbench.assistant.copilotAria', '工作台业务助手')}
                 data-presentation="floating"
                 initial={reducedMotion ? false : { opacity: 0, scale: 0.97 }}
                 animate={{ opacity: 1, scale: 1 }}
@@ -2052,7 +2071,11 @@ export function WorkbenchAssistantPanel({
                 className="absolute inset-0 flex items-center justify-center"
               >
                 <Tooltip
-                  content={busy ? '业务助手处理中' : '工作台业务助手（可拖拽靠角）'}
+                  content={
+                    busy
+                      ? t('workbench.assistant.copilotBusy', '业务助手处理中')
+                      : t('workbench.assistant.copilotLauncherTooltip', '工作台业务助手（可拖拽靠角）')
+                  }
                   shortcut={formatShortcutTooltip(shortcutBindings.toggleAssistant)}
                   side={isLeftCorner ? 'right' : 'left'}
                 >
@@ -2063,7 +2086,7 @@ export function WorkbenchAssistantPanel({
                       if (suppressLauncherClickRef.current) return;
                       onOpenChange(true);
                     }}
-                    aria-label="打开工作台业务助手"
+                    aria-label={t('workbench.actions.openCopilotAria', '打开工作台业务助手')}
                     className="grid h-full w-full cursor-pointer place-items-center text-foreground transition-colors hover:bg-black/[0.04] dark:hover:bg-white/[0.08]"
                   >
                     {busy ? (
@@ -2112,7 +2135,7 @@ export function WorkbenchAssistantPanel({
           <div className="flex min-w-0 items-center gap-2">
             <WorkbenchAssistantIcon className="h-[15px] w-[15px] shrink-0 text-foreground" />
             <span className="truncate text-[13px] font-medium text-foreground">
-              构建助手
+              {t('workbench.assistant.builderTitle', '构建助手')}
             </span>
             {busy && !pendingQuestion && <Loader2 size={12} className="shrink-0 animate-spin text-[#007aff] dark:text-[#0a84ff]" />}
           </div>
@@ -2236,10 +2259,15 @@ export function WorkbenchAssistantPanel({
                         className="flex cursor-pointer items-center gap-1.5 text-left focus:outline-none"
                       >
                         <MessageSquareText size={13} className="shrink-0 text-muted-foreground" />
-                        <span className="tabular-nums">{canvasSelections.length} 条注释</span>
+                        <span className="tabular-nums">
+                          {t('workbench.assistant.annotationsCount', {
+                            count: canvasSelections.length,
+                            defaultValue: `${canvasSelections.length} 条注释`,
+                          })}
+                        </span>
                       </button>
                       {onClearSelections && (
-                        <Tooltip content="清空全部注释">
+                        <Tooltip content={t('workbench.assistant.clearAllAnnotations', '清空全部注释')}>
                           <button
                             type="button"
                             onClick={(event) => {
@@ -2247,7 +2275,7 @@ export function WorkbenchAssistantPanel({
                               setAnnotationsPreviewOpen(false);
                               onClearSelections();
                             }}
-                            aria-label="清空注释"
+                            aria-label={t('workbench.assistant.clearAnnotationsAria', '清空注释')}
                             className="grid h-4 w-4 cursor-pointer place-items-center rounded-full bg-foreground/80 text-background transition-opacity hover:opacity-90"
                           >
                             <X size={10} strokeWidth={2.5} />
@@ -2266,7 +2294,7 @@ export function WorkbenchAssistantPanel({
               {canvasSelections.length > 0 && annotationsPreviewOpen && (
                 <div
                   role="region"
-                  aria-label="选区注释预览"
+                  aria-label={t('workbench.assistant.annotationsPreviewAria', '选区注释预览')}
                   onMouseEnter={openAnnotationsPreview}
                   onMouseLeave={scheduleCloseAnnotationsPreview}
                   className="absolute bottom-full left-0 z-40 mb-2 w-full max-w-[360px] overflow-hidden rounded-xl border border-border bg-popover/98 text-popover-foreground shadow-xl backdrop-blur-xl"
@@ -2296,8 +2324,11 @@ export function WorkbenchAssistantPanel({
                                     setAnnotationsPreviewOpen(false);
                                     onFocusSelection(sel.id!);
                                   }}
-                                  title="跳转并编辑注释"
-                                  aria-label={`编辑注释 ${index}`}
+                                  title={t('workbench.assistant.editAnnotationTitle', '跳转并编辑注释')}
+                                  aria-label={t('workbench.assistant.editAnnotationAria', {
+                                    index,
+                                    defaultValue: `编辑注释 ${index}`,
+                                  })}
                                   className="grid h-6 w-6 cursor-pointer place-items-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
                                 >
                                   <Pencil size={12.5} />
@@ -2310,8 +2341,11 @@ export function WorkbenchAssistantPanel({
                                     if (sel.id && onRemoveSelection) onRemoveSelection(sel.id);
                                     else onClearSelections?.();
                                   }}
-                                  title="删除注释"
-                                  aria-label={`删除注释 ${index}`}
+                                  title={t('workbench.assistant.deleteAnnotationTitle', '删除注释')}
+                                  aria-label={t('workbench.assistant.deleteAnnotationAria', {
+                                    index,
+                                    defaultValue: `删除注释 ${index}`,
+                                  })}
                                   className="grid h-6 w-6 cursor-pointer place-items-center rounded-md text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive"
                                 >
                                   <Trash2 size={12.5} />
@@ -2324,7 +2358,7 @@ export function WorkbenchAssistantPanel({
                               commentText ? 'text-foreground' : 'italic text-muted-foreground/70'
                             }`}
                           >
-                            {commentText || '未添加评论'}
+                            {commentText || t('workbench.assistant.emptyAnnotation', '未添加评论')}
                           </p>
                         </div>
                       );

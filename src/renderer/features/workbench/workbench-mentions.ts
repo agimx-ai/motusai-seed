@@ -1,3 +1,4 @@
+import type { TFunction } from 'i18next';
 import type {
   WorkbenchBuildAttachment,
   WorkbenchDatasetCatalogItem,
@@ -113,21 +114,49 @@ export function datasetItemToAttachment(
   };
 }
 
-export function formatDatasetTooltip(item: WorkbenchDatasetCatalogItem): string {
+export function formatDatasetTooltip(item: WorkbenchDatasetCatalogItem, t?: TFunction): string {
   const sampleFields = item.fields
     .slice(0, 5)
     .map((f) => `${f.label || f.name}(${f.name})`)
     .join('、');
+  const joinedRelations = item.relations
+    ?.slice(0, 3)
+    .map((r) => `${r.from_dataset_id}.${r.from_field} -> ${r.to_dataset_id}.${r.to_field}`)
+    .join('; ');
   const relationSummary = item.relations?.length
-    ? `关联: ${item.relations
-        .slice(0, 3)
-        .map((r) => `${r.from_dataset_id}.${r.from_field} -> ${r.to_dataset_id}.${r.to_field}`)
-        .join('；')}${item.relations.length > 3 ? ` 等 ${item.relations.length} 条` : ''}`
+    ? (t
+        ? `${t('workbench.mention.relationsPrefix', {
+            items: joinedRelations,
+            defaultValue: `关联: ${joinedRelations}`,
+          })}${
+            item.relations.length > 3
+              ? t('workbench.mention.relationsMore', {
+                  count: item.relations.length,
+                  defaultValue: ` 等 ${item.relations.length} 条`,
+                })
+              : ''
+          }`
+        : `关联: ${joinedRelations}${item.relations.length > 3 ? ` 等 ${item.relations.length} 条` : ''}`)
+    : '';
+  const fieldSummary = sampleFields
+    ? (t
+        ? `${t('workbench.mention.fieldsPrefix', {
+            items: sampleFields,
+            defaultValue: `字段: ${sampleFields}`,
+          })}${
+            item.fields.length > 5
+              ? t('workbench.mention.fieldsMore', {
+                  count: item.fields.length,
+                  defaultValue: ` 等 ${item.fields.length} 个`,
+                })
+              : ''
+          }`
+        : `字段: ${sampleFields}${item.fields.length > 5 ? ` 等 ${item.fields.length} 个` : ''}`)
     : '';
   return [
     `${item.displayName} (${item.datasetId})`,
     item.description || '',
-    sampleFields ? `字段: ${sampleFields}${item.fields.length > 5 ? ` 等 ${item.fields.length} 个` : ''}` : '',
+    fieldSummary,
     relationSummary,
   ]
     .filter(Boolean)

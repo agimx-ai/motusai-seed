@@ -1,4 +1,5 @@
 import type { FileUIPart } from 'ai';
+import type { TFunction } from 'i18next';
 import type { BuiltinAgentModelSummary } from '../../../shared/agent-runtime';
 import type { WorkbenchBuildAttachment } from '../../../shared/contracts';
 
@@ -272,8 +273,9 @@ async function encodeImageAttachment(file: File): Promise<{
 
 export async function readWorkbenchAttachmentsFromFiles(
   fileList: FileList | File[],
-  options?: { allowImages?: boolean; modelName?: string },
+  options?: { allowImages?: boolean; modelName?: string; t?: TFunction },
 ): Promise<{ items: WorkbenchAttachmentDraft[]; warnings: string[] }> {
+  const tr = options?.t;
   const files = Array.from(fileList);
   const items: WorkbenchAttachmentDraft[] = [];
   const warnings: string[] = [];
@@ -313,8 +315,14 @@ export async function readWorkbenchAttachmentsFromFiles(
         });
         continue;
       }
+      const modelLabel = options?.modelName || tr?.('workbench.builder.defaultModel', '默认模型') || '默认模型';
       warnings.push(
-        `当前模型「${options?.modelName || '默认模型'}」不支持图片多模态输入，请切换支持视觉的模型。`,
+        tr
+          ? tr('workbench.attachment.imageUnsupported', {
+              model: modelLabel,
+              defaultValue: `当前模型「${modelLabel}」不支持图片多模态输入，请切换支持视觉的模型。`,
+            })
+          : `当前模型「${modelLabel}」不支持图片多模态输入，请切换支持视觉的模型。`,
       );
       continue;
     }
@@ -358,7 +366,14 @@ export async function readWorkbenchAttachmentsFromFiles(
       const rawText = await file.text();
       const trimmed = rawText.trim();
       if (!trimmed) {
-        warnings.push(`「${file.name}」内容为空，已跳过`);
+        warnings.push(
+          tr
+            ? tr('workbench.attachment.emptyFileSkipped', {
+                name: file.name,
+                defaultValue: `「${file.name}」内容为空，已跳过`,
+              })
+            : `「${file.name}」内容为空，已跳过`,
+        );
         continue;
       }
       const svgPreviewUrl =
@@ -384,7 +399,14 @@ export async function readWorkbenchAttachmentsFromFiles(
       continue;
     }
 
-    warnings.push(`未能获取「${file.name}」的本地文件路径，请从本地磁盘拖入或选择该文件。`);
+    warnings.push(
+      tr
+        ? tr('workbench.attachment.missingLocalPath', {
+            name: file.name,
+            defaultValue: `未能获取「${file.name}」的本地文件路径，请从本地磁盘拖入或选择该文件。`,
+          })
+        : `未能获取「${file.name}」的本地文件路径，请从本地磁盘拖入或选择该文件。`,
+    );
   }
 
   return { items, warnings };

@@ -41,6 +41,7 @@ export function WorkbenchCanvasCommentOverlay({
   onUpdateComment,
   onRemoveSelection,
 }: WorkbenchCanvasCommentOverlayProps) {
+  const { t } = useTranslation();
   const reducedMotion = useReducedMotion();
   const containerRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -111,7 +112,6 @@ export function WorkbenchCanvasCommentOverlay({
   const isVoiceTranscribing = voice.state === 'transcribing';
   const isVoiceMode = isVoiceListening || isVoiceTranscribing;
   const trimmedDraft = draftComment.trim();
-  const { t } = useTranslation();
 
   const handleSaveAndClose = (event?: FormEvent) => {
     event?.preventDefault();
@@ -159,9 +159,29 @@ export function WorkbenchCanvasCommentOverlay({
                   event.stopPropagation();
                   onActiveSelectionChange(isActive ? null : item.id!);
                 }}
-                aria-label={`选区 ${index}：${item.label}${hasComment ? `（${item.comment}）` : ''}`}
+                aria-label={
+                  hasComment
+                    ? t('workbench.commentOverlay.selectionAriaWithComment', {
+                        index,
+                        label: item.label,
+                        comment: item.comment,
+                        defaultValue: `选区 ${index}：${item.label}（${item.comment}）`,
+                      })
+                    : t('workbench.commentOverlay.selectionAria', {
+                        index,
+                        label: item.label,
+                        defaultValue: `选区 ${index}：${item.label}`,
+                      })
+                }
                 aria-expanded={isActive}
-                title={hasComment ? `${item.label}：${item.comment}` : `${item.label} · 点击添加评论`}
+                title={
+                  hasComment
+                    ? `${item.label}：${item.comment}`
+                    : t('workbench.commentOverlay.clickToComment', {
+                        label: item.label,
+                        defaultValue: `${item.label} · 点击添加评论`,
+                      })
+                }
                 className={`group relative grid h-7 w-7 cursor-pointer place-items-center rounded-full rounded-bl-[4px] border-2 border-white bg-[#2b92ff] text-[11px] font-semibold text-white shadow-[0_6px_18px_-3px_rgba(43,146,255,0.58)] transition-transform hover:scale-105 ${
                   isActive ? 'scale-110 ring-2 ring-[#2b92ff]/35' : ''
                 }`}
@@ -203,11 +223,19 @@ export function WorkbenchCanvasCommentOverlay({
                       onClick={(event) => event.stopPropagation()}
                       className="flex min-h-11 items-end gap-1.5 rounded-[22px] bg-transparent py-1.5 pr-1.5 pl-2.5"
                     >
-                      <Tooltip content={`移除「${item.label}」`}>
+                      <Tooltip
+                        content={t('workbench.commentOverlay.removeTarget', {
+                          label: item.label,
+                          defaultValue: `移除「${item.label}」`,
+                        })}
+                      >
                         <button
                           type="button"
                           onClick={() => onRemoveSelection(item.id!)}
-                          aria-label={`移除选区 ${index}`}
+                          aria-label={t('workbench.commentOverlay.removeSelectionAria', {
+                            index,
+                            defaultValue: `移除选区 ${index}`,
+                          })}
                           className="mt-0.5 grid h-7 w-7 shrink-0 cursor-pointer place-items-center self-start rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-destructive dark:text-white/70 dark:hover:bg-white/10 dark:hover:text-rose-300"
                         >
                           <Trash2 size={14} />
@@ -250,7 +278,10 @@ export function WorkbenchCanvasCommentOverlay({
                               handleSaveAndClose();
                             }
                           }}
-                          aria-label={`为「${item.label}」添加评论`}
+                          aria-label={t('workbench.commentOverlay.addCommentAria', {
+                            label: item.label,
+                            defaultValue: `为「${item.label}」添加评论`,
+                          })}
                           className="my-auto max-h-32 min-w-0 flex-1 resize-none bg-transparent py-[5px] text-[13px] leading-[21px] text-foreground placeholder:text-muted-foreground/75 focus:outline-none dark:text-white dark:placeholder:text-white/45"
                         />
                       )}
@@ -296,10 +327,10 @@ export function WorkbenchCanvasCommentOverlay({
                                 <Mic size={14} />
                               </button>
                             </Tooltip>
-                            <Tooltip content="保存评论" shortcut="Enter">
+                            <Tooltip content={t('workbench.commentOverlay.saveComment', '保存评论')} shortcut="Enter">
                               <button
                                 type="submit"
-                                aria-label="保存评论"
+                                aria-label={t('workbench.commentOverlay.saveComment', '保存评论')}
                                 className={`grid h-8 w-8 shrink-0 cursor-pointer place-items-center rounded-full transition-colors ${
                                   trimmedDraft
                                     ? 'bg-[#007aff] text-white shadow-[0_4px_12px_-2px_rgba(0,122,255,0.48)] hover:opacity-90 dark:bg-[#0a84ff]'
