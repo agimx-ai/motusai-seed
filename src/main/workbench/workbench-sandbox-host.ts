@@ -12,6 +12,8 @@ const ALLOWED_RUNTIME_FILES = new Set([
   'react-dom-client.js',
   'lucide-react.js',
   'zod.js',
+  'i18next.js',
+  'react-i18next.js',
   'workbench-sdk.js',
   'workbench-ui.js',
   'base.css',
@@ -1443,6 +1445,14 @@ const SANDBOX_BOOTSTRAP_JS = `
       }
     }
 
+    function applyLocale(locale) {
+      const next = typeof locale === 'string' && locale.trim() ? locale.trim() : 'zh-CN';
+      if (document.documentElement.getAttribute('lang') !== next) {
+        document.documentElement.setAttribute('lang', next);
+      }
+      window.dispatchEvent(new CustomEvent('seed-workbench:locale-change', { detail: { locale: next } }));
+    }
+
     async function mountBundle(appId, bundleHash, cssText, source = 'published') {
       const normalizedSource = source === 'staging' ? 'staging' : 'published';
       const switchedApp = Boolean(activeAppId && activeAppId !== appId);
@@ -1576,6 +1586,8 @@ const SANDBOX_BOOTSTRAP_JS = `
       if (!data || typeof data !== 'object') return;
       if (data.channel === 'seed-workbench:theme') {
         applyTheme(data.theme, data.tokens);
+      } else if (data.channel === 'seed-workbench:locale') {
+        applyLocale(data.locale);
       } else if (data.channel === 'seed-workbench:load') {
         void mountBundle(data.appId, data.bundleHash, data.appCss, data.source);
       } else if (data.channel === 'seed-workbench:select-mode') {

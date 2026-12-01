@@ -1,5 +1,6 @@
 import { Tooltip } from '../primitives/tooltip';
 import { cn } from '../primitives/utils';
+import { useSeedUiI18n } from '../i18n/index';
 
 export type HealthBarData = {
   score: number | null;
@@ -26,6 +27,7 @@ export function HealthBar({
   segments?: number;
   className?: string;
 }) {
+  const { t } = useSeedUiI18n();
   const score = health?.score ?? null;
   const activeCount =
     score === null ? 0 : score === 0 ? 0 : Math.max(1, Math.min(segments, Math.round((score / 100) * segments)));
@@ -42,12 +44,16 @@ export function HealthBar({
   const tooltip = (
     <div className="space-y-1 text-left text-[11px]">
       <div className="font-medium text-foreground">
-        健康度：{score === null ? '暂无探测数据' : `${score}%`}
+        {t('healthBar.title', {
+          value: score === null ? t('healthBar.unknownValue') : `${score}%`,
+        })}
       </div>
       {health && health.sample_count > 0 && (
         <div className="text-muted-foreground">
-          成功 {health.ok_count} / {health.sample_count}
-          {health.avg_latency_ms !== null ? ` · 均值 ${health.avg_latency_ms}ms` : ''}
+          {t('healthBar.samples', { ok: health.ok_count, total: health.sample_count })}
+          {health.avg_latency_ms !== null
+            ? t('healthBar.avgLatency', { ms: health.avg_latency_ms })
+            : ''}
         </div>
       )}
       {health?.last_error && <div className="text-destructive">{health.last_error}</div>}
@@ -57,7 +63,11 @@ export function HealthBar({
   return (
     <Tooltip content={tooltip}>
       <span
-        aria-label={score === null ? '健康度未知' : `健康度 ${score}%`}
+        aria-label={
+          score === null
+            ? t('healthBar.ariaUnknown')
+            : t('healthBar.ariaScore', { score })
+        }
         className={cn('inline-flex items-center gap-[2px]', className)}
       >
         {Array.from({ length: segments }).map((_, index) => (

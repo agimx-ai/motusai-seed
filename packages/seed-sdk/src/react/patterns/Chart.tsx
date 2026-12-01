@@ -1,5 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { cn } from '../primitives/utils';
+import { getUiLocale, normalizeUiLocale, useSeedUiI18n, type SeedUiLocale } from '../i18n/index';
 
 export const CHART_PALETTE = [
   '#2563eb',
@@ -32,23 +33,24 @@ export type ComputedPieSlice = {
 };
 
 /**
- * Formats chart axis ticks and tooltip numbers compactly in Chinese/metric scale.
+ * Formats chart axis ticks and tooltip numbers compactly using Intl.NumberFormat for the active locale.
  */
-export function formatCompactChartValue(value: number, unit = ''): string {
+export function formatCompactChartValue(value: number, unit = '', locale: SeedUiLocale = getUiLocale()): string {
   if (!Number.isFinite(value)) return '—';
-  const sign = value < 0 ? '-' : '';
+  const normalized = normalizeUiLocale(locale);
   const abs = Math.abs(value);
   let formatted: string;
-  if (abs >= 1e8) {
-    formatted = `${(abs / 1e8).toFixed(1).replace(/\.0$/, '')}亿`;
-  } else if (abs >= 1e4) {
-    formatted = `${(abs / 1e4).toFixed(1).replace(/\.0$/, '')}万`;
-  } else if (Number.isInteger(abs)) {
-    formatted = abs.toLocaleString('en-US');
+  if (abs < 1000) {
+    formatted = Number.isInteger(value)
+      ? value.toLocaleString(normalized)
+      : Number(value.toFixed(1)).toLocaleString(normalized);
   } else {
-    formatted = Number(abs.toFixed(1)).toLocaleString('en-US');
+    formatted = new Intl.NumberFormat(normalized, {
+      notation: 'compact',
+      maximumFractionDigits: 1,
+    }).format(value);
   }
-  return `${sign}${formatted}${unit}`;
+  return `${formatted}${unit}`;
 }
 
 /**
@@ -206,10 +208,12 @@ export function BarChart<TDatum extends Record<string, unknown>>({
   valueFormatter,
   showLegend = true,
   showValues = false,
-  emptyText = '暂无图表数据',
+  emptyText,
   onSelectDatum,
   className,
 }: BarChartProps<TDatum>) {
+  const { t, locale } = useSeedUiI18n();
+  const resolvedEmptyText = emptyText ?? t('chart.emptyBar');
   const { containerRef, width } = useContainerWidth(640);
   const [hoveredIndex, setHoveredIndex] = useState<number | null>(null);
   const [hoveredSeries, setHoveredSeries] = useState<string | null>(null);
@@ -224,8 +228,8 @@ export function BarChart<TDatum extends Record<string, unknown>>({
   );
 
   const formatVal = useMemo(
-    () => valueFormatter ?? ((val: number) => formatCompactChartValue(val, unit)),
-    [unit, valueFormatter],
+    () => valueFormatter ?? ((val: number) => formatCompactChartValue(val, unit, locale)),
+    [locale, unit, valueFormatter],
   );
 
   const { max, ticks } = useMemo(() => {
@@ -250,7 +254,7 @@ export function BarChart<TDatum extends Record<string, unknown>>({
   if (data.length === 0 || normalizedSeries.length === 0) {
     return (
       <div ref={containerRef} className={cn('w-full', className)}>
-        <ChartEmpty height={height} text={emptyText} />
+        <ChartEmpty height={height} text={resolvedEmptyText} />
       </div>
     );
   }
@@ -277,7 +281,7 @@ export function BarChart<TDatum extends Record<string, unknown>>({
           className="block w-full overflow-visible"
           style={{ height }}
           role="img"
-          aria-label="柱状图"
+          aria-label={t('chart.barAria')}
         >
           {ticks.map((tick) => {
             const y = margin.top + plotH - (tick / max) * plotH;
@@ -491,10 +495,12 @@ export function LineChart<TDatum extends Record<string, unknown>>({
   unit = '',
   valueFormatter,
   showLegend = true,
-  emptyText = '暂无趋势数据',
+  emptyText,
   onSelectDatum,
   className,
 }: LineChartProps<TDatum>) {
+  const { t, locale } = useSeedUiI18n();
+  const resolvedEmptyText = emptyText ?? t('chart.emptyLine');
   const uid = useId().replace(/:/g, '');
   const { containerRef, width } = useContainerWidth(640);
   const [hoveredIndex, setHoveredIndex] = useState<number | null>(null);
@@ -510,8 +516,8 @@ export function LineChart<TDatum extends Record<string, unknown>>({
   );
 
   const formatVal = useMemo(
-    () => valueFormatter ?? ((val: number) => formatCompactChartValue(val, unit)),
-    [unit, valueFormatter],
+    () => valueFormatter ?? ((val: number) => formatCompactChartValue(val, unit, locale)),
+    [locale, unit, valueFormatter],
   );
 
   const { max, ticks } = useMemo(() => {
@@ -528,7 +534,7 @@ export function LineChart<TDatum extends Record<string, unknown>>({
   if (data.length === 0 || normalizedSeries.length === 0) {
     return (
       <div ref={containerRef} className={cn('w-full', className)}>
-        <ChartEmpty height={height} text={emptyText} />
+        <ChartEmpty height={height} text={resolvedEmptyText} />
       </div>
     );
   }
@@ -577,7 +583,7 @@ export function LineChart<TDatum extends Record<string, unknown>>({
           className="block w-full overflow-visible"
           style={{ height }}
           role="img"
-          aria-label="折线图"
+          aria-label={t('chart.lineAria')}
         >
           <defs>
             {normalizedSeries.map((s, sIdx) => (
@@ -758,27 +764,30 @@ function describeArcSegment(
 export function PieChart({
   data,
   donut = true,
-  centerLabel = '合计',
+  centerLabel,
   centerValue,
   height = 220,
   unit = '',
   valueFormatter,
   showLegend = true,
-  emptyText = '暂无分布数据',
+  emptyText,
   onSelectSlice,
   className,
 }: PieChartProps) {
+  const { t, locale } = useSeedUiI18n();
+  const resolvedCenterLabelDefault = centerLabel ?? t('chart.total');
+  const resolvedEmptyText = emptyText ?? t('chart.emptyPie');
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
   const slices = useMemo(() => computePieSlices(data), [data]);
   const total = useMemo(() => slices.reduce((sum, s) => sum + s.value, 0), [slices]);
 
   const formatVal = useMemo(
-    () => valueFormatter ?? ((val: number) => formatCompactChartValue(val, unit)),
-    [unit, valueFormatter],
+    () => valueFormatter ?? ((val: number) => formatCompactChartValue(val, unit, locale)),
+    [locale, unit, valueFormatter],
   );
 
   if (slices.length === 0) {
-    return <ChartEmpty height={height} text={emptyText} />;
+    return <ChartEmpty height={height} text={resolvedEmptyText} />;
   }
 
   const size = Math.max(160, height);
@@ -792,13 +801,13 @@ export function PieChart({
     ? formatVal(activeSlice.value)
     : (centerValue ?? formatVal(total));
   const resolvedCenterLabel = activeSlice
-    ? `${activeSlice.label} (${Math.round(activeSlice.ratio * 100)}%)`
-    : centerLabel;
+    ? t('chart.sliceLabel', { label: activeSlice.label, percent: Math.round(activeSlice.ratio * 100) })
+    : resolvedCenterLabelDefault;
 
   return (
     <div className={cn('flex flex-col items-center gap-4 sm:flex-row sm:items-center', className)}>
       <div className="relative shrink-0" style={{ width: size, height: size }}>
-        <svg viewBox={`0 0 ${size} ${size}`} width={size} height={size} role="img" aria-label="饼图">
+        <svg viewBox={`0 0 ${size} ${size}`} width={size} height={size} role="img" aria-label={t('chart.pieAria')}>
           {slices.map((slice, idx) => {
             const isHovered = hoveredIdx === idx;
             const dimmed = hoveredIdx !== null && !isHovered;

@@ -4,6 +4,7 @@ import { Button } from './button';
 import { Input } from './input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './select';
 import { cn } from './utils';
+import { useSeedUiI18n } from '../i18n/index';
 
 export type PaginationItem = number | 'ellipsis-left' | 'ellipsis-right';
 
@@ -57,6 +58,8 @@ export function Pagination({
   disabled = false,
   className,
 }: PaginationProps) {
+  const { t, locale } = useSeedUiI18n();
+  const jumpSuffix = t('pagination.jumpSuffix');
   const safeTotal = Math.max(0, Math.floor(Number.isFinite(total) ? total : 0));
   const safePageSize = Math.max(1, Math.floor(Number.isFinite(pageSize) ? pageSize : 20));
   const totalPages = Math.max(1, Math.ceil(safeTotal / safePageSize));
@@ -99,7 +102,11 @@ export function Pagination({
       <div className="flex flex-wrap items-center gap-2.5">
         {summary && <div className="text-foreground">{summary}</div>}
         <span className="tabular-nums">
-          共 {safeTotal.toLocaleString('zh-CN')} 条 · 第 {safePage} / {totalPages} 页
+          {t('pagination.summary', {
+            total: safeTotal.toLocaleString(locale),
+            page: safePage,
+            totalPages,
+          })}
         </span>
       </div>
 
@@ -116,13 +123,17 @@ export function Pagination({
               }}
               disabled={disabled}
             >
-              <SelectTrigger size="xs" aria-label="每页条数" className="w-[96px] tabular-nums">
+              <SelectTrigger
+                size="xs"
+                aria-label={t('pagination.pageSizeAria')}
+                className="w-[96px] tabular-nums"
+              >
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
                 {normalizedSizeOptions.map((sizeOpt) => (
                   <SelectItem key={sizeOpt} value={String(sizeOpt)}>
-                    {sizeOpt} 条/页
+                    {t('pagination.perPage', { size: sizeOpt })}
                   </SelectItem>
                 ))}
               </SelectContent>
@@ -130,13 +141,13 @@ export function Pagination({
           </div>
         )}
 
-        <nav aria-label="分页导航" className="flex items-center gap-1">
+        <nav aria-label={t('pagination.navAria')} className="flex items-center gap-1">
           <Button
             variant="outline"
             size="icon-xs"
             disabled={disabled || safePage <= 1}
             onClick={() => onPageChange(safePage - 1)}
-            aria-label="上一页"
+            aria-label={t('pagination.prevPage')}
           >
             <ChevronLeft size={14} />
           </Button>
@@ -152,7 +163,7 @@ export function Pagination({
                   if (item !== safePage) onPageChange(item);
                 }}
                 aria-current={item === safePage ? 'page' : undefined}
-                aria-label={`第 ${item} 页`}
+                aria-label={t('pagination.pageAria', { page: item })}
                 className="min-w-7 px-2 tabular-nums"
               >
                 {item}
@@ -173,7 +184,7 @@ export function Pagination({
             size="icon-xs"
             disabled={disabled || safePage >= totalPages}
             onClick={() => onPageChange(safePage + 1)}
-            aria-label="下一页"
+            aria-label={t('pagination.nextPage')}
           >
             <ChevronRight size={14} />
           </Button>
@@ -187,20 +198,20 @@ export function Pagination({
               commitJump();
             }}
           >
-            <span>跳至</span>
+            <span>{t('pagination.jumpPrefix')}</span>
             <Input
               type="text"
               size="xs"
               inputMode="numeric"
               value={jumpInput}
               disabled={disabled}
-              aria-label="跳转页码"
+              aria-label={t('pagination.jumpAria')}
               placeholder={String(safePage)}
               onChange={(event) => setJumpInput(event.target.value.replace(/[^\d]/g, ''))}
               onBlur={commitJump}
               className="w-12 px-1.5 text-center tabular-nums"
             />
-            <span>页</span>
+            {jumpSuffix && <span>{jumpSuffix}</span>}
           </form>
         )}
       </div>

@@ -21,8 +21,8 @@ function browserImportMapExternalsPlugin(specifiers) {
   return {
     name: 'browser-importmap-externals',
     setup(build) {
-      build.onResolve({ filter: /^@motus-ai\/seed-sdk\/(primitives|patterns)$/ }, (args) => {
-        const sub = args.path.endsWith('/primitives') ? 'primitives' : 'patterns';
+      build.onResolve({ filter: /^@motus-ai\/seed-sdk\/(primitives|patterns|i18n)$/ }, (args) => {
+        const sub = args.path.split('/').pop();
         return { path: join(root, 'packages', 'seed-sdk', 'src', 'react', sub, 'index.ts') };
       });
       build.onResolve({ filter: /.*/ }, (args) => {
@@ -76,17 +76,24 @@ const SHARED_ENTRIES = [
     exactExternal: ['react', 'react/jsx-runtime', 'react-dom', 'react-dom/client'],
   },
   { name: 'zod.js', entry: 'zod', mode: 'esm-both', exactExternal: [] },
+  { name: 'i18next.js', entry: 'i18next', mode: 'esm-both', exactExternal: [] },
+  {
+    name: 'react-i18next.js',
+    entry: 'react-i18next',
+    mode: 'esm-star',
+    exactExternal: ['react', 'react/jsx-runtime', 'react-dom', 'react-dom/client', 'i18next'],
+  },
   {
     name: 'workbench-sdk.js',
     entry: '@motus-ai/workbench-sdk',
     mode: 'esm-star',
-    exactExternal: ['react', 'react/jsx-runtime', 'react-dom', 'react-dom/client'],
+    exactExternal: ['react', 'react/jsx-runtime', 'react-dom', 'react-dom/client', 'i18next'],
   },
   {
     name: 'workbench-ui.js',
     entry: '@motus-ai/workbench-sdk/ui',
     mode: 'esm-star',
-    exactExternal: ['react', 'react/jsx-runtime', 'react-dom', 'react-dom/client', 'lucide-react'],
+    exactExternal: ['react', 'react/jsx-runtime', 'react-dom', 'react-dom/client', 'lucide-react', 'i18next'],
   },
 ];
 

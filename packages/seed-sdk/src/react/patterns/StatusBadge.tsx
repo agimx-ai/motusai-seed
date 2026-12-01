@@ -2,6 +2,7 @@ import { CircleAlert, CircleCheck, CircleX, Clock, Info, Loader } from 'lucide-r
 import type { ReactNode } from 'react';
 import { Badge } from '../primitives/badge';
 import { cn } from '../primitives/utils';
+import { useSeedUiI18n } from '../i18n/index';
 
 export type SemanticStatus =
   | 'connected'
@@ -25,25 +26,25 @@ export type SemanticStatus =
 
 type StatusTone = 'plain' | 'info' | 'success' | 'warning' | 'error' | 'clock' | 'pending';
 
-const STATUS_MAP: Record<SemanticStatus, { label: string; tone: StatusTone }> = {
-  connected: { label: '已连通', tone: 'success' },
-  failed: { label: '连接失败', tone: 'error' },
-  untested: { label: '未测试', tone: 'clock' },
-  readonly: { label: '只读保护', tone: 'plain' },
-  ok: { label: '通过', tone: 'success' },
-  denied: { label: '已拦截', tone: 'warning' },
-  error: { label: '异常', tone: 'error' },
-  active: { label: '启用', tone: 'success' },
-  disabled: { label: '已停用', tone: 'error' },
-  published: { label: '已发布', tone: 'success' },
-  available: { label: '可用', tone: 'success' },
-  planned: { label: '规划中', tone: 'clock' },
-  pending: { label: '处理中', tone: 'pending' },
-  info: { label: '进行中', tone: 'info' },
-  success: { label: '正常', tone: 'success' },
-  warning: { label: '注意', tone: 'warning' },
-  danger: { label: '异常', tone: 'error' },
-  neutral: { label: '未配置', tone: 'plain' },
+const STATUS_MAP: Record<SemanticStatus, { labelKey: string; tone: StatusTone }> = {
+  connected: { labelKey: 'statusBadge.connected', tone: 'success' },
+  failed: { labelKey: 'statusBadge.failed', tone: 'error' },
+  untested: { labelKey: 'statusBadge.untested', tone: 'clock' },
+  readonly: { labelKey: 'statusBadge.readonly', tone: 'plain' },
+  ok: { labelKey: 'statusBadge.ok', tone: 'success' },
+  denied: { labelKey: 'statusBadge.denied', tone: 'warning' },
+  error: { labelKey: 'statusBadge.error', tone: 'error' },
+  active: { labelKey: 'statusBadge.active', tone: 'success' },
+  disabled: { labelKey: 'statusBadge.disabled', tone: 'error' },
+  published: { labelKey: 'statusBadge.published', tone: 'success' },
+  available: { labelKey: 'statusBadge.available', tone: 'success' },
+  planned: { labelKey: 'statusBadge.planned', tone: 'clock' },
+  pending: { labelKey: 'statusBadge.pending', tone: 'pending' },
+  info: { labelKey: 'statusBadge.info', tone: 'info' },
+  success: { labelKey: 'statusBadge.success', tone: 'success' },
+  warning: { labelKey: 'statusBadge.warning', tone: 'warning' },
+  danger: { labelKey: 'statusBadge.danger', tone: 'error' },
+  neutral: { labelKey: 'statusBadge.neutral', tone: 'plain' },
 };
 
 function renderToneIcon(tone: StatusTone) {
@@ -83,6 +84,7 @@ export function StatusBadge({
   title?: string;
   className?: string;
 }) {
+  const { t } = useSeedUiI18n();
   const cfg = STATUS_MAP[status] ?? STATUS_MAP.neutral;
   return (
     <Badge
@@ -94,7 +96,7 @@ export function StatusBadge({
       )}
     >
       {renderToneIcon(cfg.tone)}
-      <span>{children ?? label ?? cfg.label}</span>
+      <span>{children ?? label ?? t(cfg.labelKey)}</span>
     </Badge>
   );
 }

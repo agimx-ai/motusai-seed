@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { ZipArchive } from 'archiver';
 import { createWriteStream } from 'node:fs';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -103,7 +103,9 @@ describe('workbench-cli shared core', () => {
     const appDir = join(root, 'apps', appId);
     await mkdir(appDir, { recursive: true });
     for (const [rel, content] of Object.entries(generated.files)) {
-      await writeFile(join(appDir, rel), content, 'utf8');
+      const dest = join(appDir, rel);
+      await mkdir(dirname(dest), { recursive: true });
+      await writeFile(dest, content, 'utf8');
     }
 
     const verified = await verifyWorkbenchApp({
@@ -133,7 +135,9 @@ describe('workbench-cli shared core', () => {
     const appDir = join(root, 'apps', appId);
     await mkdir(appDir, { recursive: true });
     for (const [rel, content] of Object.entries(generated.files)) {
-      await writeFile(join(appDir, rel), content, 'utf8');
+      const dest = join(appDir, rel);
+      await mkdir(dirname(dest), { recursive: true });
+      await writeFile(dest, content, 'utf8');
     }
     await writeFile(
       join(appDir, 'App.tsx'),
@@ -171,12 +175,21 @@ describe('workbench-cli shared core', () => {
     const appDir = join(root, 'apps', appId);
     await mkdir(appDir, { recursive: true });
     for (const [rel, content] of Object.entries(generated.files)) {
-      await writeFile(join(appDir, rel), content, 'utf8');
+      const dest = join(appDir, rel);
+      await mkdir(dirname(dest), { recursive: true });
+      await writeFile(dest, content, 'utf8');
     }
 
     const archivePath = join(root, 'quality-board.seedapp');
     const packed = await packWorkbenchApp({ sourceDir: appDir, outputFile: archivePath });
-    expect(packed.files).toEqual(['App.tsx', 'meta.json', 'schema.ts']);
+    expect(packed.files).toEqual([
+      'App.tsx',
+      'i18n.ts',
+      'locales/en-US.json',
+      'locales/zh-CN.json',
+      'meta.json',
+      'schema.ts',
+    ]);
 
     const inspected = await inspectSeedAppArchive({
       archivePath,
@@ -197,9 +210,9 @@ describe('workbench-cli shared core', () => {
       out.on('error', reject);
       zip.on('error', reject);
       zip.pipe(out);
-      zip.append(generated.files['meta.json']!, { name: 'meta.json' });
-      zip.append(generated.files['App.tsx']!, { name: 'App.tsx' });
-      zip.append(generated.files['schema.ts']!, { name: 'schema.ts' });
+      for (const [rel, content] of Object.entries(generated.files)) {
+        zip.append(content, { name: rel });
+      }
       zip.append('SQLite format 3', { name: 'data.sqlite' });
       zip.append('evil()', { name: 'node_modules/evil/index.js' });
       void zip.finalize();

@@ -170,6 +170,7 @@ async function runTsTypecheck(
     '--noEmit',
     '--strict',
     '--skipLibCheck',
+    '--resolveJsonModule',
     '--jsx',
     'react-jsx',
     '--target',

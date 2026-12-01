@@ -42,6 +42,11 @@
       "import": "./dist/react/patterns/index.js",
       "require": "./dist/react/patterns/index.js"
     },
+    "./i18n": {
+      "types": "./dist/react/i18n/index.d.ts",
+      "import": "./dist/react/i18n/index.js",
+      "require": "./dist/react/i18n/index.js"
+    },
     "./tools": {
       "node": {
         "types": "./dist/tools/index.d.mts",

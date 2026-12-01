@@ -2,6 +2,7 @@ import { Calendar, ChevronLeft, ChevronRight, X } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { Popover, PopoverContent, PopoverTrigger } from './popover';
 import { cn } from './utils';
+import { useSeedUiI18n } from '../i18n/index';
 
 function pad2(value: number): string {
   return String(value).padStart(2, '0');
@@ -106,9 +107,6 @@ export function buildCalendarDays(year: number, month: number): CalendarDayCell[
   return cells;
 }
 
-const WEEKDAY_LABELS = ['一', '二', '三', '四', '五', '六', '日'];
-const MONTH_LABELS = ['1月', '2月', '3月', '4月', '5月', '6月', '7月', '8月', '9月', '10月', '11月', '12月'];
-
 export type DatePickerProps = {
   value?: string;
   onValueChange?: (value: string) => void;
@@ -127,7 +125,7 @@ export type DatePickerProps = {
 export function DatePicker({
   value,
   onValueChange,
-  placeholder = '选择日期',
+  placeholder,
   min,
   max,
   clearable = true,
@@ -135,6 +133,10 @@ export function DatePicker({
   size = 'default',
   className,
 }: DatePickerProps) {
+  const { t, tList } = useSeedUiI18n();
+  const resolvedPlaceholder = placeholder ?? t('datePicker.placeholder');
+  const weekdayLabels = tList('datePicker.weekdays');
+  const monthLabels = tList('monthPicker.months');
   const now = new Date();
   const todayStr = formatDateValue(now.getFullYear(), now.getMonth() + 1, now.getDate());
   const parsed = parseDateValue(value);
@@ -198,14 +200,14 @@ export function DatePicker({
           <span className="flex min-w-0 items-center gap-2">
             <Calendar className="size-3.5 shrink-0 text-muted-foreground" />
             <span className={cn('truncate tabular-nums', value ? 'text-foreground' : 'text-muted-foreground')}>
-              {value || placeholder}
+              {value || resolvedPlaceholder}
             </span>
           </span>
           {clearable && value && !disabled && (
             <span
               role="button"
               tabIndex={-1}
-              aria-label="清空日期"
+              aria-label={t('datePicker.clearAria')}
               onClick={(e) => {
                 e.stopPropagation();
                 onValueChange?.('');
@@ -229,18 +231,22 @@ export function DatePicker({
         <div className="mb-2 flex items-center justify-between">
           <button
             type="button"
-            aria-label="上个月"
+            aria-label={t('datePicker.prevMonthAria')}
             onClick={() => shiftMonth(-1)}
             className="inline-flex size-7 cursor-pointer items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
           >
             <ChevronLeft className="size-4" />
           </button>
           <span className="text-xs font-semibold tabular-nums text-foreground">
-            {viewYear}年{viewMonth}月
+            {t('datePicker.monthHeader', {
+              year: viewYear,
+              month: viewMonth,
+              monthName: monthLabels[viewMonth - 1] ?? String(viewMonth),
+            })}
           </span>
           <button
             type="button"
-            aria-label="下个月"
+            aria-label={t('datePicker.nextMonthAria')}
             onClick={() => shiftMonth(1)}
             className="inline-flex size-7 cursor-pointer items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
           >
@@ -249,7 +255,7 @@ export function DatePicker({
         </div>
 
         <div className="mb-1 grid grid-cols-7 text-center">
-          {WEEKDAY_LABELS.map((wd) => (
+          {weekdayLabels.map((wd) => (
             <span key={wd} className="py-1 text-[11px] font-medium text-muted-foreground">
               {wd}
             </span>
@@ -291,7 +297,7 @@ export function DatePicker({
             onClick={() => handleSelectDay(todayStr)}
             className="cursor-pointer font-medium text-primary hover:underline disabled:pointer-events-none disabled:opacity-40"
           >
-            今天
+            {t('datePicker.today')}
           </button>
           {clearable && (
             <button
@@ -302,7 +308,7 @@ export function DatePicker({
               }}
               className="cursor-pointer text-muted-foreground hover:text-foreground"
             >
-              清除
+              {t('datePicker.clear')}
             </button>
           )}
         </div>
@@ -325,13 +331,13 @@ export type MonthPickerProps = {
 };
 
 /**
- * MonthPicker displaying `YYYY年MM月` while preserving `YYYY-MM` or `YYYYMM` dataset value formats.
+ * MonthPicker displaying localized year/month while preserving `YYYY-MM` or `YYYYMM` dataset value formats.
  */
 export function MonthPicker({
   value,
   onValueChange,
   valueFormat = 'YYYY-MM',
-  placeholder = '选择月份',
+  placeholder,
   min,
   max,
   clearable = true,
@@ -339,6 +345,9 @@ export function MonthPicker({
   size = 'default',
   className,
 }: MonthPickerProps) {
+  const { t, tList } = useSeedUiI18n();
+  const resolvedPlaceholder = placeholder ?? t('monthPicker.placeholder');
+  const monthLabels = tList('monthPicker.months');
   const now = new Date();
   const currentYear = now.getFullYear();
   const currentMonth = now.getMonth() + 1;
@@ -379,7 +388,14 @@ export function MonthPicker({
     setOpen(false);
   };
 
-  const displayLabel = parsed ? `${parsed.year}年${pad2(parsed.month)}月` : '';
+  const displayLabel = parsed
+    ? t('monthPicker.selectedLabel', {
+        year: parsed.year,
+        month: parsed.month,
+        monthPadded: pad2(parsed.month),
+        monthName: monthLabels[parsed.month - 1] ?? String(parsed.month),
+      })
+    : '';
   const triggerSizeClass =
     size === 'xs'
       ? 'h-7 px-2 text-xs leading-4'
@@ -405,14 +421,14 @@ export function MonthPicker({
           <span className="flex min-w-0 items-center gap-2">
             <Calendar className="size-3.5 shrink-0 text-muted-foreground" />
             <span className={cn('truncate tabular-nums', displayLabel ? 'text-foreground' : 'text-muted-foreground')}>
-              {displayLabel || placeholder}
+              {displayLabel || resolvedPlaceholder}
             </span>
           </span>
           {clearable && value && !disabled && (
             <span
               role="button"
               tabIndex={-1}
-              aria-label="清空月份"
+              aria-label={t('monthPicker.clearAria')}
               onClick={(e) => {
                 e.stopPropagation();
                 onValueChange?.('');
@@ -436,16 +452,18 @@ export function MonthPicker({
         <div className="mb-2.5 flex items-center justify-between">
           <button
             type="button"
-            aria-label="上一年"
+            aria-label={t('monthPicker.prevYearAria')}
             onClick={() => setViewYear((y) => y - 1)}
             className="inline-flex size-7 cursor-pointer items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
           >
             <ChevronLeft className="size-4" />
           </button>
-          <span className="text-xs font-semibold tabular-nums text-foreground">{viewYear}年</span>
+          <span className="text-xs font-semibold tabular-nums text-foreground">
+            {t('monthPicker.yearLabel', { year: viewYear })}
+          </span>
           <button
             type="button"
-            aria-label="下一年"
+            aria-label={t('monthPicker.nextYearAria')}
             onClick={() => setViewYear((y) => y + 1)}
             className="inline-flex size-7 cursor-pointer items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
           >
@@ -454,7 +472,7 @@ export function MonthPicker({
         </div>
 
         <div className="grid grid-cols-3 gap-1.5">
-          {MONTH_LABELS.map((label, idx) => {
+          {monthLabels.map((label, idx) => {
             const month = idx + 1;
             const isSelected = parsed?.year === viewYear && parsed?.month === month;
             const isCurrentMonth = viewYear === currentYear && month === currentMonth;
@@ -487,7 +505,7 @@ export function MonthPicker({
             onClick={() => handleSelectMonth(currentYear, currentMonth)}
             className="cursor-pointer font-medium text-primary hover:underline disabled:pointer-events-none disabled:opacity-40"
           >
-            本月
+            {t('monthPicker.thisMonth')}
           </button>
           {clearable && (
             <button
@@ -498,7 +516,7 @@ export function MonthPicker({
               }}
               className="cursor-pointer text-muted-foreground hover:text-foreground"
             >
-              清除
+              {t('monthPicker.clear')}
             </button>
           )}
         </div>

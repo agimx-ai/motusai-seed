@@ -9,6 +9,8 @@ export const WORKBENCH_SANDBOX_IMPORTMAP_JSON = JSON.stringify(
       'react-dom/client': 'seed-workbench://sandbox/runtime/react-dom-client.js',
       'lucide-react': 'seed-workbench://sandbox/runtime/lucide-react.js',
       zod: 'seed-workbench://sandbox/runtime/zod.js',
+      i18next: 'seed-workbench://sandbox/runtime/i18next.js',
+      'react-i18next': 'seed-workbench://sandbox/runtime/react-i18next.js',
       '@workbench/sdk': 'seed-workbench://sandbox/runtime/workbench-sdk.js',
       '@workbench/ui': 'seed-workbench://sandbox/runtime/workbench-ui.js',
     },

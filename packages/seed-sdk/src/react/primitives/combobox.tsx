@@ -2,6 +2,7 @@ import { Check, ChevronsUpDown, Search, X } from 'lucide-react';
 import { useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { Popover, PopoverContent, PopoverTrigger } from './popover';
 import { cn } from './utils';
+import { useSeedUiI18n } from '../i18n/index';
 
 export type ComboboxOption = {
   value: string;
@@ -45,12 +46,13 @@ export type ComboboxProps = ComboboxSingleProps | ComboboxMultipleProps;
  * Searchable single- or multi-select Combobox built on Radix Popover with keyboard navigation.
  */
 export function Combobox(props: ComboboxProps) {
+  const { t } = useSeedUiI18n();
   const {
     options,
     multiple = false,
-    placeholder = '请选择...',
-    searchPlaceholder = '搜索选项...',
-    emptyText = '无匹配项',
+    placeholder = t('combobox.placeholder'),
+    searchPlaceholder = t('combobox.searchPlaceholder'),
+    emptyText = t('combobox.emptyText'),
     clearable = false,
     disabled = false,
     maxDisplayTags = 2,
@@ -253,7 +255,7 @@ export function Combobox(props: ComboboxProps) {
               <span
                 role="button"
                 tabIndex={-1}
-                aria-label="清空选择"
+                aria-label={t('combobox.clearSelectionAria')}
                 onClick={(e) => {
                   e.stopPropagation();
                   handleClearAll();
@@ -297,7 +299,7 @@ export function Combobox(props: ComboboxProps) {
           {query && (
             <button
               type="button"
-              aria-label="清除搜索"
+              aria-label={t('combobox.clearSearchAria')}
               onClick={() => {
                 setQuery('');
                 setActiveIndex(0);
@@ -371,13 +373,15 @@ export function Combobox(props: ComboboxProps) {
 
         {multiple && selectedValues.length > 0 && (
           <div className="flex items-center justify-between border-t border-border px-2.5 py-1.5 text-[11px] text-muted-foreground">
-            <span className="tabular-nums">已选 {selectedValues.length} 项</span>
+            <span className="tabular-nums">
+              {t('combobox.selectedCount', { count: selectedValues.length })}
+            </span>
             <button
               type="button"
               onClick={handleClearAll}
               className="cursor-pointer font-medium text-foreground hover:underline"
             >
-              清空
+              {t('combobox.clear')}
             </button>
           </div>
         )}

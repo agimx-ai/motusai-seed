@@ -16,7 +16,7 @@ export const WORKBENCH_AGENTS_MD = `# MotusAI Seed 个人工作台微应用开�
 - \`_runtime/\`：平台托管契约（**严格只读**），包含 React / SDK / \`@workbench/ui\` 类型声明、UI 组件清单、已授权插件能力与企业数据集目录（\`data-catalog.md\`）。
 - \`workbench.json\`：工作台全局索引与云端绑定元数据（由平台管理）。
 - \`apps/<appId>/\`：独立微应用目录，每个应用自带独立版本库与本地存储：
-  - 源码文件：\`meta.json\`、\`schema.ts\`、\`App.tsx\`、模块化子组件 \`components/*.tsx\`，以及（仅当 \`cache_policy != no_store\` 时允许的）\`sync.ts\`。
+  - 源码文件：\`meta.json\`、\`schema.ts\`、\`App.tsx\`、\`i18n.ts\`、\`locales/*.json\`、模块化子组件 \`components/*.tsx\`，以及（仅当 \`cache_policy != no_store\` 时允许的）\`sync.ts\`。
   - 独立仓库与数据：\`apps/<appId>/.git\`、\`.gitignore\`、\`data.sqlite\`（均由平台托管）。
 - \`.staging/<appId>/\`：预览暂存区，写入即触发实时 HMR 渲染，不污染应用 Git 历史。
 - \`.data-backups/<appId>/\`：表结构变更时自动生成的 SQLite 回滚快照，删除应用时随之一并清理。
@@ -32,7 +32,7 @@ export const WORKBENCH_AGENTS_MD = `# MotusAI Seed 个人工作台微应用开�
 
 ## 依赖与数据边界
 
-- **白名单导入**：仅允许导入 \`react\`、\`react-dom\`、\`lucide-react\`、\`zod\`、\`@workbench/sdk\`、\`@workbench/ui\`；严禁引用 \`node:*\`、本地文件系统或未声明的第三方包。
+- **白名单导入**：仅允许导入 \`react\`、\`react-dom\`、\`lucide-react\`、\`zod\`、\`i18next\`、\`react-i18next\`、\`@workbench/sdk\`、\`@workbench/ui\`；严禁引用 \`node:*\`、本地文件系统或未声明的第三方包。
 - **企业数据源只读**：业务数据集（\`useDatasetQuery\`）**永久只读**，严禁假设可写回或删除外部表；多表关联按 \`data-catalog.md\` 中的关系字段查询，避免 \`1:N\` 明细行重复累加主表汇总。
 - **状态存储分流**：
   - 个人私有状态：写入本地 SQLite（\`schema.ts\` + \`useTableQuery\` / \`useTableMutation\` / \`useKvState\`）。
@@ -48,6 +48,12 @@ export const WORKBENCH_AGENTS_MD = `# MotusAI Seed 个人工作台微应用开�
   - 优先复用 \`@workbench/ui\` 原语与复合组件（\`Checkbox\`、\`Combobox\`、\`DatePicker\`、\`MonthPicker\`、\`DropdownMenu\`、\`Dialog\`、\`AlertDialog\`、\`Pagination\`、\`DataTable\`、\`BarChart\` / \`LineChart\` / \`PieChart\`、\`StatusBadge\`），禁止手写裸 \`<table>\`、原生 \`<select>\`、原生日期输入框或 \`<div>\` 柱状图。
   - **禁止原生阻塞弹窗**：Electron 沙箱 iframe 不支持 \`window.prompt\` / \`window.alert\` / \`window.confirm\`（调用会静默返回 \`null\`），请统一使用 \`@workbench/ui\` 的 \`Dialog\`、\`AlertDialog\` 或 \`toast\`。
   - 长列表或企业数据集表格必须开启分页（\`<Pagination />\` 或 \`<DataTable pagination={...} />\`）；同一行/工具栏控件保持统一尺寸档位（\`default\` \`h-9\` / \`sm\` \`h-8\` / \`xs\` \`h-7\`）。
+
+## 多语言与 i18n 规范
+
+- **统一使用 \`i18next\` + \`react-i18next\`**：所有微应用界面文案、表头、状态、提示语与弹窗标题必须集中维护在 \`locales/zh-CN.json\`、\`locales/en-US.json\`（或更多语种 JSON）中，通过组件内的 \`useTranslation()\` / \`t('...')\` 渲染。
+- **SDK 仅负责通知**：在 \`i18n.ts\` 中用 \`i18next.createInstance().use(initReactI18next).init({ lng: getLocale(), fallbackLng: 'zh-CN', ... })\` 初始化独立实例，并调用 \`@workbench/sdk\` 的 \`onLocaleChange((lng) => { void i18n.changeLanguage(lng); })\` 监听宿主语言切换，根节点包一层 \`<I18nextProvider i18n={i18n}>\`；宿主切换语言时微应用会在不重载沙箱的前提下实时响应。
+- **禁止硬编码三元文案**：严禁在业务组件中写死单语文案，更禁止写 \`locale === 'en-US' ? '...' : '...'\`；\`@workbench/ui\` 内置原语（\`Pagination\`、\`DatePicker\`、\`MonthPicker\`、\`Combobox\`、\`DataTable\`、\`SearchInput\`、\`Chart\`、\`StatusBadge\` 等）会自动跟随宿主语言。
 
 ## 业务助手集成
 
@@ -184,6 +190,59 @@ declare module 'zod' {
   export const z: any;
   export default z;
 }
+
+declare module 'i18next' {
+  export type TFunction = (key: string, options?: Record<string, unknown>) => string;
+  export type Resource = Record<string, Record<string, Record<string, unknown>>>;
+  export type InitOptions = {
+    lng?: string;
+    fallbackLng?: string | string[];
+    defaultNS?: string;
+    ns?: string | string[];
+    initAsync?: boolean;
+    resources?: Resource;
+    interpolation?: { escapeValue?: boolean };
+    returnNull?: boolean;
+    returnEmptyString?: boolean;
+    [key: string]: unknown;
+  };
+  export interface i18n {
+    language: string;
+    resolvedLanguage?: string;
+    use: (module: any) => i18n;
+    init: (options?: InitOptions) => Promise<TFunction>;
+    changeLanguage: (lng: string) => Promise<TFunction>;
+    t: TFunction;
+    exists: (key: string, options?: Record<string, unknown>) => boolean;
+    on: (event: string, callback: (...args: any[]) => void) => void;
+    off: (event: string, callback: (...args: any[]) => void) => void;
+    addResourceBundle: (
+      lng: string,
+      ns: string,
+      resources: Record<string, unknown>,
+      deep?: boolean,
+      overwrite?: boolean,
+    ) => i18n;
+  }
+  export function createInstance(): i18n;
+  const i18next: {
+    createInstance: typeof createInstance;
+    [key: string]: any;
+  };
+  export default i18next;
+}
+
+declare module 'react-i18next' {
+  import type { FC, ReactNode } from 'react';
+  import type { i18n, TFunction } from 'i18next';
+  export const initReactI18next: { type: '3rdParty'; init: (instance: i18n) => void };
+  export const I18nextProvider: FC<{ i18n: i18n; defaultNS?: string; children?: ReactNode }>;
+  export function useTranslation(ns?: string | string[]): {
+    t: TFunction;
+    i18n: i18n;
+    ready: boolean;
+  };
+}
 `;
 
 export const WORKBENCH_SDK_DTS = `declare module '@workbench/sdk' {
@@ -281,6 +340,10 @@ export const WORKBENCH_SDK_DTS = `declare module '@workbench/sdk' {
     parameters?: Record<string, unknown>;
     handler: (args: TArgs) => TResult | Promise<TResult>;
   }): void;
+  export type WorkbenchLocale = string;
+  export function getLocale(): WorkbenchLocale;
+  export function onLocaleChange(listener: (locale: WorkbenchLocale) => void): () => void;
+  export function useLocale(): WorkbenchLocale;
   export const toast: {
     info: (message: string) => void;
     success: (message: string) => void;

@@ -1,3 +1,10 @@
+import {
+  getUiLocale,
+  normalizeUiLocale,
+  onUiLocaleChange,
+  SEED_WORKBENCH_LOCALE_EVENT,
+  useUiLocale,
+} from '@motus-ai/seed-sdk/i18n';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type {
   CloudDataListResult,
@@ -69,6 +76,15 @@ function ensureSandboxMessageListener(): void {
       return;
     }
 
+    if (channel === 'seed-workbench:locale' && typeof data.locale === 'string') {
+      const next = normalizeUiLocale(data.locale);
+      if (typeof document !== 'undefined' && document.documentElement.getAttribute('lang') !== next) {
+        document.documentElement.setAttribute('lang', next);
+      }
+      window.dispatchEvent(new CustomEvent(SEED_WORKBENCH_LOCALE_EVENT, { detail: { locale: next } }));
+      return;
+    }
+
     if (channel === 'seed-workbench:copilot-sync-request') {
       emitCopilotSyncNow();
       return;
@@ -103,7 +119,7 @@ function ensureSandboxMessageListener(): void {
           channel: 'seed-workbench:copilot-action-result',
           requestId,
           ok: false,
-          error: `当前微应用未注册业务动作：${name || '(empty)'}`,
+          error: `Action is not registered in this micro-app: ${name || '(empty)'}`,
         });
         return;
       }
@@ -600,4 +616,29 @@ export function useWorkbenchAction<
       scheduleCopilotSync();
     };
   }, [spec.name, spec.description, paramsKey]);
+}
+
+export type WorkbenchLocale = string;
+
+/**
+ * Returns the active host UI locale (BCP-47, e.g. `zh-CN` / `en-US`).
+ */
+export function getLocale(): WorkbenchLocale {
+  return getUiLocale();
+}
+
+/**
+ * Subscribes to live host locale changes inside the sandbox without reloading the micro-app.
+ */
+export function onLocaleChange(listener: (locale: WorkbenchLocale) => void): () => void {
+  ensureSandboxMessageListener();
+  return onUiLocaleChange(listener);
+}
+
+/**
+ * React hook returning the active host UI locale when components need raw locale notifications.
+ */
+export function useLocale(): WorkbenchLocale {
+  ensureSandboxMessageListener();
+  return useUiLocale();
 }

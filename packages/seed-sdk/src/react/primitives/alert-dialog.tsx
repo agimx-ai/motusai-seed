@@ -1,6 +1,7 @@
 import * as RadixDialog from '@radix-ui/react-dialog';
 import { AlertTriangle, Info, Loader2 } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
+import { useSeedUiI18n } from '../i18n/index';
 import { usePluginStyleScope } from '../style-scope';
 import { Button } from './button';
 import { cn } from './utils';
@@ -29,8 +30,8 @@ export function AlertDialog({
   onClose,
   title,
   description,
-  confirmText = '确认',
-  cancelText = '取消',
+  confirmText,
+  cancelText,
   variant = 'default',
   loading = false,
   onConfirm,
@@ -38,6 +39,9 @@ export function AlertDialog({
   className,
 }: AlertDialogProps) {
   const scope = usePluginStyleScope();
+  const { t } = useSeedUiI18n();
+  const resolvedConfirmText = confirmText ?? t('alertDialog.confirm');
+  const resolvedCancelText = cancelText ?? t('alertDialog.cancel');
   const [pending, setPending] = useState(false);
   const busy = loading || pending;
 
@@ -124,7 +128,7 @@ export function AlertDialog({
 
           <div className="flex items-center justify-end gap-2 border-t border-border bg-muted/20 px-5 py-3">
             <Button variant="outline" size="sm" disabled={busy} onClick={closeDialog}>
-              {cancelText}
+              {resolvedCancelText}
             </Button>
             <Button
               variant={variant === 'destructive' ? 'destructive' : 'default'}
@@ -133,7 +137,7 @@ export function AlertDialog({
               onClick={handleConfirm}
             >
               {busy && <Loader2 className="size-3.5 animate-spin" />}
-              {confirmText}
+              {resolvedConfirmText}
             </Button>
           </div>
         </RadixDialog.Content>

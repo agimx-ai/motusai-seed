@@ -1,6 +1,7 @@
 import * as RadixDialog from '@radix-ui/react-dialog';
 import { X } from 'lucide-react';
 import type { ComponentProps, ReactNode } from 'react';
+import { useSeedUiI18n } from '../i18n/index';
 import { usePluginStyleScope } from '../style-scope';
 import { cn } from './utils';
 
@@ -49,6 +50,7 @@ export function DialogContent({
   ...rest
 }: ComponentProps<typeof RadixDialog.Content> & { hideClose?: boolean }) {
   const scope = usePluginStyleScope();
+  const { t } = useSeedUiI18n();
   return (
     <RadixDialog.Portal>
       <RadixDialog.Overlay
@@ -67,7 +69,7 @@ export function DialogContent({
         {children}
         {!hideClose && (
           <RadixDialog.Close
-            aria-label="关闭"
+            aria-label={t('dialog.closeAria')}
             className="absolute top-3.5 right-3.5 grid size-7 cursor-pointer place-items-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
           >
             <X size={15} />

@@ -278,6 +278,8 @@ export const WORKBENCH_ALLOWED_IMPORTS = [
   'react-dom/client',
   'lucide-react',
   'zod',
+  'i18next',
+  'react-i18next',
   '@workbench/sdk',
   '@workbench/ui',
 ] as const;

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { DataCatalogSchema, type WorkbenchTemplateId } from '@motus-ai/workbench-sdk/contracts';
 import { formatDataCatalogMarkdown } from '@motus-ai/workbench-sdk/runtime-docs';
 import { bootstrapWorkbench, readWorkbenchManifest, writeWorkbenchManifest } from './bootstrap.js';
@@ -28,7 +28,9 @@ async function main() {
     const appDir = join(rootDir, 'apps', generated.meta.id);
     await mkdir(appDir, { recursive: true });
     for (const [rel, content] of Object.entries(generated.files)) {
-      await writeFile(join(appDir, rel), content, 'utf8');
+      const dest = join(appDir, rel);
+      await mkdir(dirname(dest), { recursive: true });
+      await writeFile(dest, content, 'utf8');
     }
     const manifest = await readWorkbenchManifest(rootDir);
     manifest.apps = [

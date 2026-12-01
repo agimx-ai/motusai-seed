@@ -70,6 +70,10 @@ describe('WorkbenchSandboxFrame in-process srcDoc sandbox', () => {
     const themeMsg = postMessage.mock.calls.find((call) => call[0]?.channel === 'seed-workbench:theme');
     expect(themeMsg?.[1]).toBe('*');
 
+    const localeMsg = postMessage.mock.calls.find((call) => call[0]?.channel === 'seed-workbench:locale');
+    expect(localeMsg?.[0]).toEqual({ channel: 'seed-workbench:locale', locale: expect.any(String) });
+    expect(localeMsg?.[1]).toBe('*');
+
     act(() => {
       window.dispatchEvent(
         new MessageEvent('message', {

@@ -12,6 +12,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { Pagination } from '../primitives/pagination';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../primitives/table';
 import { cn } from '../primitives/utils';
+import { useSeedUiI18n } from '../i18n/index';
 
 export type { ColumnDef } from '@tanstack/react-table';
 
@@ -32,7 +33,7 @@ export type DataTablePaginationConfig = {
 export function DataTable<TData>({
   columns,
   data,
-  emptyText = '暂无数据',
+  emptyText,
   stickyHeader = false,
   bordered = true,
   sortable = false,
@@ -52,6 +53,8 @@ export function DataTable<TData>({
   onRowClick?: (row: TData) => void;
   getRowId?: (row: TData, index: number) => string;
 }) {
+  const { t } = useSeedUiI18n();
+  const resolvedEmptyText = emptyText ?? t('dataTable.emptyText');
   const [sorting, setSorting] = useState<SortingState>([]);
   const paginationConfig: DataTablePaginationConfig | null =
     pagination === true ? { mode: 'client', pageSize: 20 } : pagination && typeof pagination === 'object' ? pagination : null;
@@ -166,7 +169,7 @@ export function DataTable<TData>({
           {table.getRowModel().rows.length === 0 ? (
             <TableRow className="hover:bg-transparent">
               <TableCell colSpan={columns.length} className="py-12 text-center text-muted-foreground">
-                {emptyText}
+                {resolvedEmptyText}
               </TableCell>
             </TableRow>
           ) : (

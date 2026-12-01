@@ -2,6 +2,7 @@ import { Search, X } from 'lucide-react';
 import { forwardRef, type CompositionEventHandler, type ReactNode } from 'react';
 import { Input } from '../primitives/input';
 import { cn } from '../primitives/utils';
+import { useSeedUiI18n } from '../i18n/index';
 
 export type SearchInputProps = {
   value: string;
@@ -25,13 +26,13 @@ export const SearchInput = forwardRef<HTMLInputElement, SearchInputProps>(functi
     value,
     onChange,
     onValueChange,
-    placeholder = '搜索…',
+    placeholder,
     size = 'default',
     className,
     inputClassName,
     ariaLabel,
     label,
-    clearLabel = '清空搜索',
+    clearLabel,
     leading,
     maxLength,
     onCompositionStart,
@@ -39,6 +40,9 @@ export const SearchInput = forwardRef<HTMLInputElement, SearchInputProps>(functi
   },
   ref,
 ) {
+  const { t } = useSeedUiI18n();
+  const resolvedPlaceholder = placeholder ?? t('searchInput.placeholder');
+  const resolvedClearLabel = clearLabel ?? t('searchInput.clearAria');
   const emit = (next: string) => {
     onChange?.(next);
     onValueChange?.(next);
@@ -72,11 +76,11 @@ export const SearchInput = forwardRef<HTMLInputElement, SearchInputProps>(functi
           type="search"
           value={value}
           maxLength={maxLength}
-          aria-label={ariaLabel ?? label ?? placeholder}
+          aria-label={ariaLabel ?? label ?? resolvedPlaceholder}
           onChange={(e) => emit(e.target.value)}
           onCompositionStart={onCompositionStart}
           onCompositionEnd={onCompositionEnd}
-          placeholder={placeholder}
+          placeholder={resolvedPlaceholder}
           className={cn(
             'h-full min-w-0 flex-1 bg-transparent text-foreground outline-none placeholder:text-muted-foreground [&::-webkit-search-cancel-button]:hidden',
             leadingInputSize,
@@ -87,7 +91,7 @@ export const SearchInput = forwardRef<HTMLInputElement, SearchInputProps>(functi
           <button
             type="button"
             onClick={() => emit('')}
-            aria-label={clearLabel}
+            aria-label={resolvedClearLabel}
             className="grid size-5 shrink-0 cursor-pointer place-items-center rounded text-muted-foreground hover:text-foreground"
           >
             <X size={12} />
@@ -113,11 +117,11 @@ export const SearchInput = forwardRef<HTMLInputElement, SearchInputProps>(functi
         size={size}
         value={value}
         maxLength={maxLength}
-        aria-label={ariaLabel ?? label ?? placeholder}
+        aria-label={ariaLabel ?? label ?? resolvedPlaceholder}
         onChange={(e) => emit(e.target.value)}
         onCompositionStart={onCompositionStart}
         onCompositionEnd={onCompositionEnd}
-        placeholder={placeholder}
+        placeholder={resolvedPlaceholder}
         className={cn(
           standaloneInputPad,
           '[&::-webkit-search-cancel-button]:hidden',
@@ -128,7 +132,7 @@ export const SearchInput = forwardRef<HTMLInputElement, SearchInputProps>(functi
         <button
           type="button"
           onClick={() => emit('')}
-          aria-label={clearLabel}
+          aria-label={resolvedClearLabel}
           className={cn(
             'absolute top-1/2 -translate-y-1/2 cursor-pointer rounded p-0.5 text-muted-foreground hover:text-foreground',
             standaloneClearPos,

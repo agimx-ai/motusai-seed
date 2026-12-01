@@ -140,6 +140,16 @@ export { ThemedIcon, isCurrentColorIcon } from './components/ThemedIcon';
 export { cx } from './utils';
 export { ComponentProvider, usePluginStyleScope } from './style-scope';
 export { useReducedMotion } from './use-reduced-motion';
+export {
+  getUiLocale,
+  normalizeUiLocale,
+  onUiLocaleChange,
+  registerSeedUiTranslations,
+  SEED_WORKBENCH_LOCALE_EVENT,
+  useSeedUiI18n,
+  useUiLocale,
+  type SeedUiLocale,
+} from './i18n/index';
 export { ReactSettingTab } from './react-setting-tab';
 export { Flow, FlowStep } from './components/Flow';
 export { MarkdownContent, type MarkdownImage, type MarkdownLink } from './components/MarkdownContent';

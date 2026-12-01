@@ -11,7 +11,12 @@ import {
   parseDateValue,
   parseMonthValue,
 } from '../../../../packages/seed-sdk/src/react/primitives/date-picker.js';
-import { WORKBENCH_UI_CATALOG_MD, WORKBENCH_UI_DTS } from '../../../../packages/workbench-sdk/src/runtime-docs.js';
+import {
+  WORKBENCH_REACT_DTS,
+  WORKBENCH_SDK_DTS,
+  WORKBENCH_UI_CATALOG_MD,
+  WORKBENCH_UI_DTS,
+} from '../../../../packages/workbench-sdk/src/runtime-docs.js';
 import {
   AlertDialog,
   BarChart,
@@ -44,11 +49,14 @@ describe('workbench L1 primitives & L2 charting foundation', () => {
   });
 
   it('computes chart scales, compact formatting, and pie slices cleanly', () => {
-    expect(formatCompactChartValue(0)).toBe('0');
-    expect(formatCompactChartValue(850, '件')).toBe('850件');
-    expect(formatCompactChartValue(12500, '元')).toBe('1.3万元');
-    expect(formatCompactChartValue(250000000)).toBe('2.5亿');
-    expect(formatCompactChartValue(Number.NaN)).toBe('—');
+    expect(formatCompactChartValue(0, '', 'zh-CN')).toBe('0');
+    expect(formatCompactChartValue(850, '件', 'zh-CN')).toBe('850件');
+    expect(formatCompactChartValue(12500, '元', 'zh-CN')).toBe('1.3万元');
+    expect(formatCompactChartValue(250000000, '', 'zh-CN')).toBe('2.5亿');
+    expect(formatCompactChartValue(12500, '', 'en-US')).toBe('12.5K');
+    expect(formatCompactChartValue(250000000, '', 'en-US')).toBe('250M');
+    expect(formatCompactChartValue(250000000, '', 'ja-JP')).toBe('2.5億');
+    expect(formatCompactChartValue(Number.NaN, '', 'zh-CN')).toBe('—');
 
     expect(computeNiceScale(0, 5)).toEqual({ max: 4, ticks: [0, 1, 2, 3, 4] });
     const scale = computeNiceScale(340, 5);
@@ -102,5 +110,10 @@ describe('workbench L1 primitives & L2 charting foundation', () => {
       expect(WORKBENCH_UI_DTS).toContain(`function ${name}`);
       expect(WORKBENCH_UI_CATALOG_MD).toContain(name);
     }
+    expect(WORKBENCH_SDK_DTS).toContain('function getLocale()');
+    expect(WORKBENCH_SDK_DTS).toContain('function onLocaleChange(');
+    expect(WORKBENCH_SDK_DTS).toContain('function useLocale()');
+    expect(WORKBENCH_REACT_DTS).toContain("declare module 'i18next'");
+    expect(WORKBENCH_REACT_DTS).toContain("declare module 'react-i18next'");
   });
 });

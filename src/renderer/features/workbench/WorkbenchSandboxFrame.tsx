@@ -124,7 +124,8 @@ export function WorkbenchSandboxFrame({
   onRequestAutoFix,
   onRequestRollback,
 }: WorkbenchSandboxFrameProps) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const resolvedLocale = i18n.resolvedLanguage || i18n.language || 'zh-CN';
   const tRef = useRef(t);
   tRef.current = t;
   const { bindings: shortcutBindings } = useKeyboardShortcuts();
@@ -484,6 +485,14 @@ export function WorkbenchSandboxFrame({
       tokens: readComputedTokens(),
     });
   }, [sandboxReady, resolvedTheme]);
+
+  useEffect(() => {
+    if (!sandboxReady) return;
+    postToSandbox({
+      channel: 'seed-workbench:locale',
+      locale: resolvedLocale,
+    });
+  }, [sandboxReady, resolvedLocale]);
 
   useEffect(() => {
     if (!sandboxReady) {

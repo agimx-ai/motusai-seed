@@ -31,6 +31,45 @@ function defaultIconForTemplate(template: WorkbenchTemplateId): string {
   return 'layout-grid';
 }
 
+function buildWorkbenchI18nFiles(
+  zhCN: Record<string, unknown>,
+  enUS: Record<string, unknown>,
+): Record<string, string> {
+  const i18nTs = `import i18next from 'i18next';
+import { initReactI18next } from 'react-i18next';
+import { getLocale, onLocaleChange } from '@workbench/sdk';
+import enUS from './locales/en-US.json';
+import zhCN from './locales/zh-CN.json';
+
+export const i18n = i18next.createInstance();
+
+void i18n.use(initReactI18next).init({
+  initAsync: false,
+  lng: getLocale(),
+  fallbackLng: 'zh-CN',
+  interpolation: { escapeValue: false },
+  returnNull: false,
+  resources: {
+    'zh-CN': { translation: zhCN },
+    'en-US': { translation: enUS },
+  },
+});
+
+onLocaleChange((next) => {
+  if (i18n.language !== next) {
+    void i18n.changeLanguage(next);
+  }
+});
+
+export default i18n;
+`;
+  return {
+    'i18n.ts': i18nTs,
+    'locales/zh-CN.json': `${JSON.stringify(zhCN, null, 2)}\n`,
+    'locales/en-US.json': `${JSON.stringify(enUS, null, 2)}\n`,
+  };
+}
+
 function dashboardTemplate(meta: WorkbenchAppMeta): Record<string, string> {
   const primaryDataset = meta.datasets[0] ?? '';
   const schemaTs = `export const schema = {
@@ -50,8 +89,104 @@ function dashboardTemplate(meta: WorkbenchAppMeta): Record<string, string> {
 } as const;
 `;
 
+  const i18nFiles = buildWorkbenchI18nFiles(
+    {
+      app: {
+        description: meta.description || '实时业务指标与个人跟进看板',
+        datasetBadge: '数据集: {{dataset}}',
+        localModeBadge: '本地模式',
+        refresh: '刷新',
+        addNote: '添加备注',
+        searchPlaceholder: '按关键词筛选记录...',
+        recordCount: '{{count}} 条记录',
+        toastSaved: '已保存个人跟进备注',
+      },
+      metrics: {
+        visibleRecords: '当前展示记录',
+        visibleRecordsHint: '随筛选条件实时更新',
+        pendingFollowups: '个人待跟进',
+        pending: '待处理',
+        cleared: '已清零',
+        totalNotes: '历史备注总数',
+      },
+      sections: {
+        distribution: '状态分布',
+        details: '明细数据',
+        detailsDesc: '点击任意行记录仅属于自己的本地跟进备注',
+      },
+      chart: {
+        currentRecords: '当前记录',
+        pendingNotes: '待跟进备注',
+        archivedNotes: '已归档备注',
+      },
+      columns: {
+        id: '编号',
+        title: '内容',
+        status: '状态',
+        updatedAt: '更新时间',
+        defaultStatus: '正常',
+      },
+      dialog: {
+        title: '个人跟进备注',
+        description: '仅保存在本机 data.sqlite，不会覆盖工厂主数据',
+        cancel: '取消',
+        save: '保存备注',
+        keyLabel: '关联标识',
+        noteLabel: '备注内容',
+        notePlaceholder: '记录异常原因、处理进展或下次复核要点...',
+      },
+    },
+    {
+      app: {
+        description: meta.description || 'Live operational metrics and personal follow-up dashboard',
+        datasetBadge: 'Dataset: {{dataset}}',
+        localModeBadge: 'Local mode',
+        refresh: 'Refresh',
+        addNote: 'Add note',
+        searchPlaceholder: 'Filter records by keyword...',
+        recordCount: '{{count}} records',
+        toastSaved: 'Saved personal follow-up note',
+      },
+      metrics: {
+        visibleRecords: 'Visible records',
+        visibleRecordsHint: 'Updates live with active filters',
+        pendingFollowups: 'Pending follow-ups',
+        pending: 'Pending',
+        cleared: 'Cleared',
+        totalNotes: 'Total notes',
+      },
+      sections: {
+        distribution: 'Status distribution',
+        details: 'Record details',
+        detailsDesc: 'Click any row to attach a private local follow-up note',
+      },
+      chart: {
+        currentRecords: 'Visible records',
+        pendingNotes: 'Open notes',
+        archivedNotes: 'Archived notes',
+      },
+      columns: {
+        id: 'ID',
+        title: 'Summary',
+        status: 'Status',
+        updatedAt: 'Updated at',
+        defaultStatus: 'Healthy',
+      },
+      dialog: {
+        title: 'Follow-up note',
+        description: 'Stored locally in data.sqlite without modifying factory source data',
+        cancel: 'Cancel',
+        save: 'Save note',
+        keyLabel: 'Reference key',
+        noteLabel: 'Note',
+        notePlaceholder: 'Record root cause, progress, or next review checkpoints...',
+      },
+    },
+  );
+
   const appTsx = `import { useMemo, useState } from 'react';
 import { RefreshCw, Plus } from 'lucide-react';
+import { I18nextProvider, useTranslation } from 'react-i18next';
 import {
   ${primaryDataset ? 'useDatasetQuery, ' : ''}useTableMutation,
   useTableQuery,
@@ -78,6 +213,7 @@ import {
   WorkbenchPage,
   type ColumnDef,
 } from '@workbench/ui';
+import i18n from './i18n';
 
 type NoteRow = {
   id: string;
@@ -89,7 +225,8 @@ type NoteRow = {
 
 type DisplayRow = Record<string, unknown>;
 
-export default function App() {
+function DashboardContent() {
+  const { t } = useTranslation();
   const [keyword, setKeyword] = useState('');
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [draftNote, setDraftNote] = useState('');
@@ -118,23 +255,23 @@ export default function App() {
   const openCount = notes.rows.filter((item) => item.status === 'open').length;
 
   const columns: ColumnDef<DisplayRow>[] = [
-    { accessorKey: 'id', header: '编号' },
+    { accessorKey: 'id', header: t('columns.id') },
     {
       id: 'title',
-      header: '内容',
+      header: t('columns.title'),
       cell: ({ row }) => String(row.original.title ?? row.original.name ?? row.original.note ?? '—'),
     },
     {
       id: 'status',
-      header: '状态',
+      header: t('columns.status'),
       cell: ({ row }) => (
         <StatusBadge
           status={row.original.status === 'open' ? 'warning' : 'ok'}
-          label={String(row.original.status ?? '正常')}
+          label={row.original.status ? String(row.original.status) : t('columns.defaultStatus')}
         />
       ),
     },
-    { accessorKey: 'updated_at', header: '更新时间' },
+    { accessorKey: 'updated_at', header: t('columns.updatedAt') },
   ];
 
   const saveNote = async () => {
@@ -150,22 +287,26 @@ export default function App() {
     setDraftNote('');
     setSelectedKey(null);
     await notes.refetch();
-    toast.success('已保存个人跟进备注');
+    toast.success(t('app.toastSaved'));
   };
 
   return (
     <WorkbenchPage>
       <PageHeader
         title={${JSON.stringify(meta.name)}}
-        description={${JSON.stringify(meta.description || '实时业务指标与个人跟进看板')}}
-        badge={<Badge variant="outline">${primaryDataset ? `数据集: ${primaryDataset}` : '本地模式'}</Badge>}
+        description={t('app.description')}
+        badge={
+          <Badge variant="outline">
+            ${primaryDataset ? `{t('app.datasetBadge', { dataset: ${JSON.stringify(primaryDataset)} })}` : `{t('app.localModeBadge')}`}
+          </Badge>
+        }
         actions={
           <>
             <Button variant="outline" size="sm" onClick={() => void Promise.all([dataset.refetch(), notes.refetch()])}>
-              <RefreshCw size={14} /> 刷新
+              <RefreshCw size={14} /> {t('app.refresh')}
             </Button>
             <Button size="sm" onClick={() => setSelectedKey('new')}>
-              <Plus size={14} /> 添加备注
+              <Plus size={14} /> {t('app.addNote')}
             </Button>
           </>
         }
@@ -175,39 +316,44 @@ export default function App() {
         <SearchInput
           value={keyword}
           onChange={setKeyword}
-          placeholder="按关键词筛选记录..."
+          placeholder={t('app.searchPlaceholder')}
           className="min-w-[220px] flex-1"
         />
         <Badge variant="outline" className="rounded-full text-muted-foreground">
-          {rows.length} 条记录
+          {t('app.recordCount', { count: rows.length })}
         </Badge>
       </FilterBar>
 
       <StatGrid columns={3}>
-        <MetricCard label="当前展示记录" value={rows.length} footerSubtitle="随筛选条件实时更新" />
+        <MetricCard label={t('metrics.visibleRecords')} value={rows.length} footerSubtitle={t('metrics.visibleRecordsHint')} />
         <MetricCard
-          label="个人待跟进"
+          label={t('metrics.pendingFollowups')}
           value={openCount}
-          badge={<StatusBadge status={openCount > 0 ? 'warning' : 'ok'} label={openCount > 0 ? '待处理' : '已清零'} />}
+          badge={
+            <StatusBadge
+              status={openCount > 0 ? 'warning' : 'ok'}
+              label={openCount > 0 ? t('metrics.pending') : t('metrics.cleared')}
+            />
+          }
         />
-        <MetricCard label="历史备注总数" value={notes.rows.length} />
+        <MetricCard label={t('metrics.totalNotes')} value={notes.rows.length} />
       </StatGrid>
 
-      <Section title="状态分布">
+      <Section title={t('sections.distribution')}>
         <Card>
           <CardContent>
             <SimpleBarChart
               data={[
-                { label: '当前记录', value: rows.length, tone: 'primary' },
-                { label: '待跟进备注', value: openCount, tone: 'warning' },
-                { label: '已归档备注', value: Math.max(0, notes.rows.length - openCount), tone: 'success' },
+                { label: t('chart.currentRecords'), value: rows.length, tone: 'primary' },
+                { label: t('chart.pendingNotes'), value: openCount, tone: 'warning' },
+                { label: t('chart.archivedNotes'), value: Math.max(0, notes.rows.length - openCount), tone: 'success' },
               ]}
             />
           </CardContent>
         </Card>
       </Section>
 
-      <Section title="明细数据" description="点击任意行记录仅属于自己的本地跟进备注">
+      <Section title={t('sections.details')} description={t('sections.detailsDesc')}>
         <DataTable
           sortable
           data={rows}
@@ -218,30 +364,30 @@ export default function App() {
 
       <Dialog
         open={selectedKey !== null}
-        title="个人跟进备注"
-        description="仅保存在本机 data.sqlite，不会覆盖工厂主数据"
+        title={t('dialog.title')}
+        description={t('dialog.description')}
         onOpenChange={(open) => {
           if (!open) setSelectedKey(null);
         }}
         footer={
           <>
             <Button variant="outline" size="sm" onClick={() => setSelectedKey(null)}>
-              取消
+              {t('dialog.cancel')}
             </Button>
             <Button size="sm" disabled={noteMutation.busy || !draftNote.trim()} onClick={() => void saveNote()}>
-              保存备注
+              {t('dialog.save')}
             </Button>
           </>
         }
       >
         <div className="space-y-3">
-          <FormField label="关联标识">
+          <FormField label={t('dialog.keyLabel')}>
             <Input value={selectedKey ?? ''} onChange={(event) => setSelectedKey(event.target.value)} />
           </FormField>
-          <FormField label="备注内容">
+          <FormField label={t('dialog.noteLabel')}>
             <Textarea
               rows={4}
-              placeholder="记录异常原因、处理进展或下次复核要点..."
+              placeholder={t('dialog.notePlaceholder')}
               value={draftNote}
               onChange={(event) => setDraftNote(event.target.value)}
             />
@@ -251,9 +397,17 @@ export default function App() {
     </WorkbenchPage>
   );
 }
+
+export default function App() {
+  return (
+    <I18nextProvider i18n={i18n}>
+      <DashboardContent />
+    </I18nextProvider>
+  );
+}
 `;
 
-  return { 'schema.ts': schemaTs, 'App.tsx': appTsx };
+  return { 'schema.ts': schemaTs, ...i18nFiles, 'App.tsx': appTsx };
 }
 
 function crudTableTemplate(meta: WorkbenchAppMeta): Record<string, string> {
@@ -264,8 +418,8 @@ function crudTableTemplate(meta: WorkbenchAppMeta): Record<string, string> {
       columns: [
         { name: 'id', type: 'text', primaryKey: true },
         { name: 'title', type: 'text' },
-        { name: 'category', type: 'text', defaultValue: '默认' },
-        { name: 'status', type: 'text', defaultValue: '进行中' },
+        { name: 'category', type: 'text', defaultValue: 'general' },
+        { name: 'status', type: 'text', defaultValue: 'in_progress' },
         { name: 'remark', type: 'text', nullable: true },
         { name: 'updated_at', type: 'text' },
       ],
@@ -274,8 +428,80 @@ function crudTableTemplate(meta: WorkbenchAppMeta): Record<string, string> {
 } as const;
 `;
 
+  const i18nFiles = buildWorkbenchI18nFiles(
+    {
+      app: {
+        description: meta.description || '本地结构化台账与快速录入',
+        newRecord: '新建记录',
+        searchPlaceholder: '搜索标题、分类或备注...',
+        count: '{{count}} 条',
+        toastCreated: '已新增记录',
+        toastDeleted: '已删除记录',
+        defaultCategory: '常规',
+      },
+      columns: {
+        title: '标题',
+        category: '分类',
+        status: '状态',
+        remark: '备注',
+        actions: '操作',
+      },
+      status: {
+        in_progress: '进行中',
+        pending_confirm: '待确认',
+        completed: '已完成',
+      },
+      dialog: {
+        title: '新建台账记录',
+        cancel: '取消',
+        save: '保存',
+        fieldTitle: '标题',
+        titlePlaceholder: '输入记录标题',
+        fieldCategory: '分类',
+        fieldStatus: '状态',
+        statusPlaceholder: '选择状态',
+        fieldRemark: '备注',
+      },
+    },
+    {
+      app: {
+        description: meta.description || 'Local structured ledger and quick entry',
+        newRecord: 'New record',
+        searchPlaceholder: 'Search title, category, or remark...',
+        count: '{{count}} items',
+        toastCreated: 'Created record',
+        toastDeleted: 'Deleted record',
+        defaultCategory: 'General',
+      },
+      columns: {
+        title: 'Title',
+        category: 'Category',
+        status: 'Status',
+        remark: 'Remark',
+        actions: 'Actions',
+      },
+      status: {
+        in_progress: 'In progress',
+        pending_confirm: 'Needs review',
+        completed: 'Completed',
+      },
+      dialog: {
+        title: 'New ledger record',
+        cancel: 'Cancel',
+        save: 'Save',
+        fieldTitle: 'Title',
+        titlePlaceholder: 'Enter record title',
+        fieldCategory: 'Category',
+        fieldStatus: 'Status',
+        statusPlaceholder: 'Select status',
+        fieldRemark: 'Remark',
+      },
+    },
+  );
+
   const appTsx = `import { useMemo, useState } from 'react';
 import { Plus, Trash2 } from 'lucide-react';
+import { I18nextProvider, useTranslation } from 'react-i18next';
 import { useTableMutation, useTableQuery, toast } from '@workbench/sdk';
 import {
   Badge,
@@ -297,6 +523,7 @@ import {
   WorkbenchPage,
   type ColumnDef,
 } from '@workbench/ui';
+import i18n from './i18n';
 
 type RecordRow = {
   id: string;
@@ -307,16 +534,24 @@ type RecordRow = {
   updated_at: string;
 };
 
-export default function App() {
+function CrudTableContent() {
+  const { t } = useTranslation();
   const [search, setSearch] = useState('');
   const [dialogOpen, setDialogOpen] = useState(false);
   const [title, setTitle] = useState('');
-  const [category, setCategory] = useState('常规');
-  const [status, setStatus] = useState('进行中');
+  const [category, setCategory] = useState('general');
+  const [status, setStatus] = useState('in_progress');
   const [remark, setRemark] = useState('');
 
   const query = useTableQuery<RecordRow>('records', { orderBy: 'updated_at', desc: true, limit: 200 });
   const mutation = useTableMutation<RecordRow>('records');
+
+  const resolveStatusLabel = (raw: string) => {
+    if (raw === 'completed' || raw === '已完成') return t('status.completed');
+    if (raw === 'pending_confirm' || raw === '待确认') return t('status.pending_confirm');
+    if (raw === 'in_progress' || raw === '进行中') return t('status.in_progress');
+    return raw;
+  };
 
   const filtered = useMemo(() => {
     const needle = search.trim().toLowerCase();
@@ -331,7 +566,7 @@ export default function App() {
     await mutation.insert({
       id: \`rec-\${Date.now()}\`,
       title: title.trim(),
-      category,
+      category: category === 'general' ? t('app.defaultCategory') : category,
       status,
       remark: remark.trim(),
       updated_at: new Date().toISOString(),
@@ -340,32 +575,31 @@ export default function App() {
     setRemark('');
     setDialogOpen(false);
     await query.refetch();
-    toast.success('已新增记录');
+    toast.success(t('app.toastCreated'));
   };
 
   const removeRecord = async (id: string) => {
     await mutation.remove(id);
     await query.refetch();
-    toast.info('已删除记录');
+    toast.info(t('app.toastDeleted'));
   };
 
   const columns: ColumnDef<RecordRow>[] = [
-    { accessorKey: 'title', header: '标题' },
-    { accessorKey: 'category', header: '分类' },
+    { accessorKey: 'title', header: t('columns.title') },
+    { accessorKey: 'category', header: t('columns.category') },
     {
       accessorKey: 'status',
-      header: '状态',
-      cell: ({ row }) => (
-        <StatusBadge
-          status={row.original.status === '已完成' ? 'ok' : row.original.status === '待确认' ? 'warning' : 'pending'}
-          label={row.original.status}
-        />
-      ),
+      header: t('columns.status'),
+      cell: ({ row }) => {
+        const s = row.original.status;
+        const semantic = s === 'completed' || s === '已完成' ? 'ok' : s === 'pending_confirm' || s === '待确认' ? 'warning' : 'pending';
+        return <StatusBadge status={semantic} label={resolveStatusLabel(s)} />;
+      },
     },
-    { accessorKey: 'remark', header: '备注' },
+    { accessorKey: 'remark', header: t('columns.remark') },
     {
       id: 'actions',
-      header: '操作',
+      header: t('columns.actions'),
       enableSorting: false,
       meta: { headClassName: 'text-right', cellClassName: 'text-right' },
       cell: ({ row }) => (
@@ -380,62 +614,65 @@ export default function App() {
     <WorkbenchPage>
       <PageHeader
         title={${JSON.stringify(meta.name)}}
-        description={${JSON.stringify(meta.description || '本地结构化台账与快速录入')}}
+        description={t('app.description')}
         actions={
           <Button size="sm" onClick={() => setDialogOpen(true)}>
-            <Plus size={14} /> 新建记录
+            <Plus size={14} /> {t('app.newRecord')}
           </Button>
         }
       />
       <FilterBar>
         <SearchInput
-          placeholder="搜索标题、分类或备注..."
+          placeholder={t('app.searchPlaceholder')}
           value={search}
           onChange={setSearch}
           className="min-w-[220px] flex-1"
         />
         <Badge variant="outline" className="rounded-full text-muted-foreground">
-          {filtered.length} 条
+          {t('app.count', { count: filtered.length })}
         </Badge>
       </FilterBar>
       <DataTable sortable data={filtered} columns={columns} />
       <Dialog
         open={dialogOpen}
-        title="新建台账记录"
+        title={t('dialog.title')}
         onOpenChange={setDialogOpen}
         footer={
           <>
             <Button variant="outline" size="sm" onClick={() => setDialogOpen(false)}>
-              取消
+              {t('dialog.cancel')}
             </Button>
             <Button size="sm" disabled={mutation.busy || !title.trim()} onClick={() => void createRecord()}>
-              保存
+              {t('dialog.save')}
             </Button>
           </>
         }
       >
         <div className="space-y-3">
-          <FormField label="标题">
-            <Input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="输入记录标题" />
+          <FormField label={t('dialog.fieldTitle')}>
+            <Input value={title} onChange={(e) => setTitle(e.target.value)} placeholder={t('dialog.titlePlaceholder')} />
           </FormField>
           <div className="grid grid-cols-2 gap-3">
-            <FormField label="分类">
-              <Input value={category} onChange={(e) => setCategory(e.target.value)} />
+            <FormField label={t('dialog.fieldCategory')}>
+              <Input
+                value={category === 'general' ? t('app.defaultCategory') : category}
+                onChange={(e) => setCategory(e.target.value)}
+              />
             </FormField>
-            <FormField label="状态">
+            <FormField label={t('dialog.fieldStatus')}>
               <Select value={status} onValueChange={setStatus}>
                 <SelectTrigger>
-                  <SelectValue placeholder="选择状态" />
+                  <SelectValue placeholder={t('dialog.statusPlaceholder')} />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="进行中">进行中</SelectItem>
-                  <SelectItem value="待确认">待确认</SelectItem>
-                  <SelectItem value="已完成">已完成</SelectItem>
+                  <SelectItem value="in_progress">{t('status.in_progress')}</SelectItem>
+                  <SelectItem value="pending_confirm">{t('status.pending_confirm')}</SelectItem>
+                  <SelectItem value="completed">{t('status.completed')}</SelectItem>
                 </SelectContent>
               </Select>
             </FormField>
           </div>
-          <FormField label="备注">
+          <FormField label={t('dialog.fieldRemark')}>
             <Textarea rows={3} value={remark} onChange={(e) => setRemark(e.target.value)} />
           </FormField>
         </div>
@@ -443,8 +680,16 @@ export default function App() {
     </WorkbenchPage>
   );
 }
+
+export default function App() {
+  return (
+    <I18nextProvider i18n={i18n}>
+      <CrudTableContent />
+    </I18nextProvider>
+  );
+}
 `;
-  return { 'schema.ts': schemaTs, 'App.tsx': appTsx };
+  return { 'schema.ts': schemaTs, ...i18nFiles, 'App.tsx': appTsx };
 }
 
 function splitWorkspaceTemplate(meta: WorkbenchAppMeta): Record<string, string> {
@@ -464,8 +709,40 @@ function splitWorkspaceTemplate(meta: WorkbenchAppMeta): Record<string, string> 
 } as const;
 `;
 
+  const i18nFiles = buildWorkbenchI18nFiles(
+    {
+      app: {
+        description: meta.description || '双栏事项跟进与复盘工作区',
+        newItemPlaceholder: '新增事项...',
+        emptyList: '暂无事项',
+        saveChanges: '保存更改',
+        summaryLabel: '跟进记录',
+        summaryPlaceholder: '填写背景、关键数据与后续动作...',
+        emptyTitle: '选择一个事项',
+        emptyDescription: '从左侧列表选择或新建事项开始跟进。',
+        toastCreated: '已创建事项',
+        toastUpdated: '已更新详情',
+      },
+    },
+    {
+      app: {
+        description: meta.description || 'Split-pane tracking and review workspace',
+        newItemPlaceholder: 'Add item...',
+        emptyList: 'No items yet',
+        saveChanges: 'Save changes',
+        summaryLabel: 'Follow-up notes',
+        summaryPlaceholder: 'Enter context, key metrics, and next actions...',
+        emptyTitle: 'Select an item',
+        emptyDescription: 'Choose an item from the left list or create a new one to get started.',
+        toastCreated: 'Created item',
+        toastUpdated: 'Updated details',
+      },
+    },
+  );
+
   const appTsx = `import { useState } from 'react';
 import { Plus } from 'lucide-react';
+import { I18nextProvider, useTranslation } from 'react-i18next';
 import { useTableMutation, useTableQuery, toast } from '@workbench/sdk';
 import {
   Button,
@@ -481,10 +758,12 @@ import {
   Textarea,
   WorkbenchPage,
 } from '@workbench/ui';
+import i18n from './i18n';
 
 type WorkItem = { id: string; title: string; summary?: string; status: string; updated_at: string };
 
-export default function App() {
+function SplitWorkspaceContent() {
+  const { t } = useTranslation();
   const query = useTableQuery<WorkItem>('items', { orderBy: 'updated_at', desc: true, limit: 100 });
   const mutation = useTableMutation<WorkItem>('items');
   const [selectedId, setSelectedId] = useState<string>('');
@@ -500,28 +779,28 @@ export default function App() {
     setNewTitle('');
     setSelectedId(id);
     await query.refetch();
-    toast.success('已创建事项');
+    toast.success(t('app.toastCreated'));
   };
 
   const saveSummary = async () => {
     if (!selected) return;
     await mutation.update(selected.id, { summary: summaryDraft, updated_at: new Date().toISOString() });
     await query.refetch();
-    toast.success('已更新详情');
+    toast.success(t('app.toastUpdated'));
   };
 
   return (
     <WorkbenchPage>
       <PageHeader
         title={${JSON.stringify(meta.name)}}
-        description={${JSON.stringify(meta.description || '双栏事项跟进与复盘工作区')}}
+        description={t('app.description')}
       />
       <SplitExplorer>
         <SplitExplorerSidebar
           header={
             <div className="flex gap-2">
               <Input
-                placeholder="新增事项..."
+                placeholder={t('app.newItemPlaceholder')}
                 value={newTitle}
                 onChange={(e) => setNewTitle(e.target.value)}
                 onKeyDown={(e) => {
@@ -550,7 +829,7 @@ export default function App() {
             </SplitExplorerItem>
           ))}
           {!query.rows.length && (
-            <p className="m-0 py-8 text-center text-xs text-muted-foreground">暂无事项</p>
+            <p className="m-0 py-8 text-center text-xs text-muted-foreground">{t('app.emptyList')}</p>
           )}
         </SplitExplorerSidebar>
         <SplitExplorerMain
@@ -562,7 +841,7 @@ export default function App() {
                   <StatusBadge status={selected.status === 'done' ? 'ok' : 'pending'} label={selected.status} />
                 </div>
                 <Button size="sm" disabled={mutation.busy} onClick={() => void saveSummary()}>
-                  保存更改
+                  {t('app.saveChanges')}
                 </Button>
               </>
             ) : undefined
@@ -570,38 +849,58 @@ export default function App() {
           bodyClassName="p-5"
         >
           {selected ? (
-            <FormField label="跟进记录">
+            <FormField label={t('app.summaryLabel')}>
               <Textarea
                 rows={10}
                 value={summaryDraft || selected.summary || ''}
                 onChange={(e) => setSummaryDraft(e.target.value)}
-                placeholder="填写背景、关键数据与后续动作..."
+                placeholder={t('app.summaryPlaceholder')}
               />
             </FormField>
           ) : (
-            <EmptyState title="选择一个事项" description="从左侧列表选择或新建事项开始跟进。" />
+            <EmptyState title={t('app.emptyTitle')} description={t('app.emptyDescription')} />
           )}
         </SplitExplorerMain>
       </SplitExplorer>
     </WorkbenchPage>
   );
 }
+
+export default function App() {
+  return (
+    <I18nextProvider i18n={i18n}>
+      <SplitWorkspaceContent />
+    </I18nextProvider>
+  );
+}
 `;
-  return { 'schema.ts': schemaTs, 'App.tsx': appTsx };
+  return { 'schema.ts': schemaTs, ...i18nFiles, 'App.tsx': appTsx };
 }
 
-function blankTemplate(_meta: WorkbenchAppMeta): Record<string, string> {
+function blankTemplate(meta: WorkbenchAppMeta): Record<string, string> {
   const schemaTs = `export const schema = {
   tables: [],
 } as const;
 `;
-  const appTsx = `import { WorkbenchPage } from '@workbench/ui';
+  const i18nFiles = buildWorkbenchI18nFiles(
+    { app: { title: meta.name } },
+    { app: { title: meta.name } },
+  );
+  const appTsx = `import { I18nextProvider } from 'react-i18next';
+import { WorkbenchPage } from '@workbench/ui';
+import i18n from './i18n';
 
 export default function App() {
-  return <WorkbenchPage><div className="min-h-full" /></WorkbenchPage>;
+  return (
+    <I18nextProvider i18n={i18n}>
+      <WorkbenchPage>
+        <div className="min-h-full" />
+      </WorkbenchPage>
+    </I18nextProvider>
+  );
 }
 `;
-  return { 'schema.ts': schemaTs, 'App.tsx': appTsx };
+  return { 'schema.ts': schemaTs, ...i18nFiles, 'App.tsx': appTsx };
 }
 
 export function generateWorkbenchAppFiles(input: CreateAppTemplateInput): GeneratedAppFiles {
