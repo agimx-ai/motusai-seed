@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { toast } from '@motus-ai/seed-sdk';
 import { userFacingErrorMessage } from '../../lib/errors';
 
@@ -26,6 +27,7 @@ export function useWorkbenchVoice({
 }: {
   onTranscript: (text: string) => void;
 }) {
+  const { t } = useTranslation();
   const [state, setState] = useState<WorkbenchVoiceState>('idle');
   const [durationSec, setDurationSec] = useState(0);
   const stateRef = useRef<WorkbenchVoiceState>('idle');
@@ -76,7 +78,7 @@ export function useWorkbenchVoice({
     if (stateRef.current !== 'idle') return;
     const api = window.motusSeed?.workbenchVoiceStart;
     if (!api) {
-      toast.error('当前环境不支持语音输入。');
+      toast.error(t('workbench.voice.unsupported', '当前环境不支持语音输入'));
       return;
     }
     const opSeq = ++opSeqRef.current;
@@ -97,7 +99,7 @@ export function useWorkbenchVoice({
       updateState('idle');
       toast.error(userFacingErrorMessage(error));
     }
-  }, [updateState]);
+  }, [t, updateState]);
 
   const stop = useCallback(async () => {
     const sid = sessionIdRef.current;
@@ -116,7 +118,7 @@ export function useWorkbenchVoice({
       if (text) {
         onTranscriptRef.current(text);
       } else {
-        toast.info('未识别到清晰语音，请重试。');
+        toast.info(t('workbench.voice.noSpeech', '未识别到清晰语音，请重试'));
       }
     } catch (error) {
       if (opSeqRef.current !== opSeq) return;
@@ -124,7 +126,7 @@ export function useWorkbenchVoice({
       updateState('idle');
       toast.error(userFacingErrorMessage(error));
     }
-  }, [updateState]);
+  }, [t, updateState]);
 
   const cancel = useCallback(async () => {
     if (stateRef.current === 'idle') return;

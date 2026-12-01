@@ -7,6 +7,7 @@ import {
   useState,
   type FormEvent,
 } from 'react';
+import { useTranslation } from 'react-i18next';
 import { WorkbenchVoiceBeam } from './WorkbenchVoiceBeam';
 import {
   appendVoiceTranscript,
@@ -110,6 +111,7 @@ export function WorkbenchCanvasCommentOverlay({
   const isVoiceTranscribing = voice.state === 'transcribing';
   const isVoiceMode = isVoiceListening || isVoiceTranscribing;
   const trimmedDraft = draftComment.trim();
+  const { t } = useTranslation();
 
   const handleSaveAndClose = (event?: FormEvent) => {
     event?.preventDefault();
@@ -216,10 +218,10 @@ export function WorkbenchCanvasCommentOverlay({
                         <div className="flex min-h-8 min-w-0 flex-1 items-center justify-between gap-2 px-1">
                           <span className="truncate text-[12.5px] text-foreground/85 dark:text-white/85">
                             {isVoiceTranscribing
-                              ? '正在识别语音…'
+                              ? t('workbench.voice.transcribing', '正在识别语音…')
                               : voice.state === 'starting'
-                                ? '正在打开麦克风…'
-                                : '正在聆听…'}
+                                ? t('workbench.voice.starting', '正在打开麦克风…')
+                                : t('workbench.voice.listening', '正在聆听…')}
                           </span>
                           <span className="shrink-0 font-mono text-[11px] tabular-nums text-muted-foreground dark:text-white/60">
                             {formatVoiceDuration(voice.durationSec)}
@@ -256,22 +258,22 @@ export function WorkbenchCanvasCommentOverlay({
                       <div className="flex shrink-0 items-center gap-1 self-end">
                         {isVoiceMode ? (
                           <>
-                            <Tooltip content="取消语音输入" shortcut="Esc">
+                            <Tooltip content={t('workbench.voice.cancel', '取消语音输入')} shortcut="Esc">
                               <button
                                 type="button"
                                 onClick={() => void voice.cancel()}
-                                aria-label="取消语音输入"
+                                aria-label={t('workbench.voice.cancel', '取消语音输入')}
                                 className="grid h-8 w-8 shrink-0 cursor-pointer place-items-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground dark:text-white/70 dark:hover:bg-white/10 dark:hover:text-white"
                               >
                                 <X size={14} />
                               </button>
                             </Tooltip>
-                            <Tooltip content="完成语音输入" shortcut={voiceShortcutLabel}>
+                            <Tooltip content={t('workbench.voice.finish', '完成语音输入')} shortcut={voiceShortcutLabel}>
                               <button
                                 type="button"
                                 disabled={isVoiceTranscribing || voice.state === 'starting'}
                                 onClick={() => void voice.stop()}
-                                aria-label="完成语音输入"
+                                aria-label={t('workbench.voice.finish', '完成语音输入')}
                                 className="grid h-8 w-8 shrink-0 cursor-pointer place-items-center rounded-full bg-[#007aff] text-white shadow-[0_4px_12px_-2px_rgba(0,122,255,0.48)] transition-opacity hover:opacity-90 disabled:opacity-55 dark:bg-[#0a84ff]"
                               >
                                 {isVoiceTranscribing || voice.state === 'starting' ? (
@@ -284,11 +286,11 @@ export function WorkbenchCanvasCommentOverlay({
                           </>
                         ) : (
                           <>
-                            <Tooltip content="语音评论" shortcut={voiceShortcutLabel}>
+                            <Tooltip content={t('workbench.voice.comment', '语音评论')} shortcut={voiceShortcutLabel}>
                               <button
                                 type="button"
                                 onClick={() => void voice.start()}
-                                aria-label="语音评论"
+                                aria-label={t('workbench.voice.comment', '语音评论')}
                                 className="grid h-8 w-8 shrink-0 cursor-pointer place-items-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground dark:text-white/75 dark:hover:bg-white/12 dark:hover:text-white"
                               >
                                 <Mic size={14} />

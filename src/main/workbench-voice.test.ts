@@ -1,14 +1,105 @@
-import { describe, expect, it, vi } from 'vitest';
+import { EventEmitter } from 'node:events';
+import type { AudioStreamDelivery } from '@motus-ai/seed-sdk';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   HOSTED_TRANSCRIPTION_CAPABILITY_ID,
   HOSTED_TRANSCRIPTION_METHOD,
   HOSTED_TRANSCRIPTION_PLUGIN_ID,
   encodePcm16Wav,
   transcribeWorkbenchVoicePcm,
+  transcribeWorkbenchVoiceStream,
   type WorkbenchVoiceBillingClient,
+  type WorkbenchVoiceStreamReader,
 } from './workbench-voice';
 
+type MockWebSocketInstance = EventEmitter & {
+  readyState: number;
+  bufferedAmount: number;
+  url: URL | string;
+  protocols?: unknown;
+  options?: unknown;
+  send(data: Buffer | string, opts?: { binary?: boolean }): void;
+  terminate(): void;
+};
+
+type MockSocketSession = {
+  receivedBinary: Buffer[];
+  receivedCommands: string[];
+  onConnect: (socket: MockWebSocketInstance) => void;
+};
+
+const wsMockState = vi.hoisted(() => ({
+  activeHandler: null as ((socket: MockWebSocketInstance, url: URL | string, protocols: unknown) => void) | null,
+}));
+
+vi.mock('ws', async () => {
+  const { EventEmitter: NodeEventEmitter } = await import('node:events');
+  class MockWebSocket extends NodeEventEmitter {
+    static OPEN = 1;
+    static CLOSED = 3;
+    readyState = 0;
+    bufferedAmount = 0;
+
+    constructor(
+      public readonly url: URL | string,
+      public readonly protocols?: unknown,
+      public readonly options?: unknown,
+    ) {
+      super();
+      queueMicrotask(() => {
+        wsMockState.activeHandler?.(this as unknown as MockWebSocketInstance, url, protocols);
+      });
+    }
+
+    send(data: Buffer | string, _opts?: { binary?: boolean }) {
+      if (Buffer.isBuffer(data)) {
+        this.emit('client_binary', data);
+        return;
+      }
+      this.emit('client_text', String(data));
+    }
+
+    terminate() {
+      this.readyState = MockWebSocket.CLOSED;
+    }
+  }
+  return {
+    default: MockWebSocket,
+    WebSocket: MockWebSocket,
+  };
+});
+
+function installMockTingwuHandler(
+  onMessage: (ws: MockWebSocketInstance, data: Buffer | string, isBinary: boolean) => void,
+): MockSocketSession {
+  const receivedBinary: Buffer[] = [];
+  const receivedCommands: string[] = [];
+  const onConnect = (ws: MockWebSocketInstance) => {
+    ws.readyState = 1;
+    ws.on('client_binary', (buf: Buffer) => {
+      receivedBinary.push(buf);
+      onMessage(ws, buf, true);
+    });
+    ws.on('client_text', (text: string) => {
+      try {
+        const msg = JSON.parse(text) as { header?: { name?: string } };
+        if (msg.header?.name) receivedCommands.push(msg.header.name);
+      } catch {
+        // ignore invalid test command
+      }
+      onMessage(ws, text, false);
+    });
+    ws.emit('open');
+  };
+  wsMockState.activeHandler = onConnect;
+  return { receivedBinary, receivedCommands, onConnect };
+}
+
 describe('workbench voice transcription', () => {
+  afterEach(() => {
+    wsMockState.activeHandler = null;
+  });
+
   it('encodes canonical 16kHz mono PCM16 WAV headers', () => {
     const pcm = Buffer.from([1, 0, 2, 0, 3, 0, 4, 0]);
     const wav = encodePcm16Wav(pcm, 16_000, 1);
@@ -102,5 +193,260 @@ describe('workbench voice transcription', () => {
     ).rejects.toThrow('upstream unavailable');
 
     expect(creditBilling.cancel).toHaveBeenCalledWith('00000000-0000-4000-8000-000000000002');
+  });
+
+  it('streams native float32 audio chunks live through Tingwu WS and stops cleanly', async () => {
+    const session = installMockTingwuHandler((ws, data, isBinary) => {
+      if (isBinary) return;
+      const msg = JSON.parse(String(data)) as { header?: { name?: string } };
+      if (msg.header?.name === 'StartTranscription') {
+        queueMicrotask(() =>
+          ws.emit(
+            'message',
+            Buffer.from(JSON.stringify({ header: { name: 'TranscriptionStarted', status: 20000000 } })),
+            false,
+          ),
+        );
+      } else if (msg.header?.name === 'StopTranscription') {
+        queueMicrotask(() => {
+          ws.emit(
+            'message',
+            Buffer.from(
+              JSON.stringify({
+                header: { name: 'SentenceEnd', status: 20000000 },
+                payload: { index: 0, result: '把季度数据做成柱状图' },
+              }),
+            ),
+            false,
+          );
+          ws.emit(
+            'message',
+            Buffer.from(JSON.stringify({ header: { name: 'TranscriptionCompleted', status: 20000000 } })),
+            false,
+          );
+        });
+      }
+    });
+
+    const relayControl = vi.fn(async ({ payload }: { payload: Record<string, unknown> }) => {
+      if (payload.transcription_protocol) return { payload: 'speech_transcriber_ws' };
+      return { payload: { Code: '0' } };
+    });
+
+    const creditBilling: WorkbenchVoiceBillingClient = {
+      relayControl,
+      prepare: vi.fn(async () => ({
+        billable: true as const,
+        call_id: '00000000-0000-4000-8000-000000000003',
+        amount: 1,
+        charged_amount: null,
+        price_revision: 1,
+        state: 'prepared' as const,
+      })),
+      relay: vi.fn(async () => ({
+        payload: {
+          Code: '0',
+          Data: {
+            TaskId: 'task-stream-1',
+            MeetingJoinUrl: 'wss://cloud.example.com/api/v1/credits/relay/tingwu',
+            CloudRelayProtocol: 'tingwu.ticket-123',
+          },
+        },
+        billing: { state: 'settled' as const, call_id: '00000000-0000-4000-8000-000000000003', charged_amount: 1 },
+      })),
+      cancel: vi.fn(),
+    };
+
+    const planar48k = new Float32Array(4800 * 2);
+    for (let i = 0; i < planar48k.length; i += 1) planar48k[i] = 0.25;
+    const deliveries: AudioStreamDelivery[] = [
+      {
+        done: false,
+        chunks: [
+          {
+            source: 'microphone',
+            sequence: 0,
+            sample_offset: 0,
+            frames: 4800,
+            format: {
+              encoding: 'pcm_f32le',
+              sample_rate: 48_000,
+              channels: 2,
+              bits_per_sample: 32,
+              layout: 'planar',
+            },
+            data_base64: Buffer.from(planar48k.buffer).toString('base64'),
+          },
+        ],
+      },
+      { done: true, chunks: [] },
+    ];
+
+    const reader: WorkbenchVoiceStreamReader = {
+      next: vi.fn(async () => deliveries.shift() ?? { done: true, chunks: [] }),
+    };
+
+    const text = await transcribeWorkbenchVoiceStream({
+      reader,
+      locale: 'zh-CN',
+      pluginVersion: '1.0.0',
+      creditBilling,
+    });
+
+    expect(text).toBe('把季度数据做成柱状图');
+    expect(session.receivedCommands).toEqual(['StartTranscription', 'StopTranscription']);
+    expect(session.receivedBinary.length).toBeGreaterThan(0);
+    expect(relayControl).toHaveBeenCalledWith(
+      expect.objectContaining({
+        payload: expect.objectContaining({ operation: 'stop', body: { Input: { TaskId: 'task-stream-1' } } }),
+      }),
+    );
+  });
+
+  it.each([
+    { locale: 'zh-CN', expected: '语音转写服务返回异常：Gateway idle timeout' },
+    { locale: 'en-US', expected: 'Voice transcription error: Gateway idle timeout' },
+  ])('unwraps Tingwu TaskFailed errors cleanly for $locale instead of AbortError', async ({ locale, expected }) => {
+    installMockTingwuHandler((ws, data, isBinary) => {
+      if (isBinary) return;
+      const msg = JSON.parse(String(data)) as { header?: { name?: string } };
+      if (msg.header?.name === 'StartTranscription') {
+        queueMicrotask(() =>
+          ws.emit(
+            'message',
+            Buffer.from(JSON.stringify({ header: { name: 'TranscriptionStarted', status: 20000000 } })),
+            false,
+          ),
+        );
+      } else if (msg.header?.name === 'StopTranscription') {
+        queueMicrotask(() =>
+          ws.emit(
+            'message',
+            Buffer.from(
+              JSON.stringify({
+                header: {
+                  name: 'TaskFailed',
+                  status: 40000004,
+                  status_text: 'Gateway idle timeout',
+                },
+              }),
+            ),
+            false,
+          ),
+        );
+      }
+    });
+
+    const creditBilling: WorkbenchVoiceBillingClient = {
+      relayControl: vi.fn(async ({ payload }: { payload: Record<string, unknown> }) =>
+        payload.transcription_protocol ? { payload: 'speech_transcriber_ws' } : { payload: { Code: '0' } },
+      ),
+      prepare: vi.fn(async () => ({
+        billable: true as const,
+        call_id: '00000000-0000-4000-8000-000000000004',
+        amount: 1,
+        charged_amount: null,
+        price_revision: 1,
+        state: 'prepared' as const,
+      })),
+      relay: vi.fn(async () => ({
+        payload: {
+          Code: '0',
+          Data: {
+            TaskId: 'task-fail-1',
+            MeetingJoinUrl: 'wss://cloud.example.com/api/v1/credits/relay/tingwu',
+            CloudRelayProtocol: 'tingwu.ticket-456',
+          },
+        },
+      })),
+      cancel: vi.fn(),
+    };
+
+    const pcm = Buffer.alloc(3200, 1);
+    const deliveries: AudioStreamDelivery[] = [
+      {
+        done: false,
+        chunks: [
+          {
+            source: 'microphone',
+            sequence: 0,
+            sample_offset: 0,
+            frames: 1600,
+            format: {
+              encoding: 'pcm_s16le',
+              sample_rate: 16_000,
+              channels: 1,
+              bits_per_sample: 16,
+              layout: 'interleaved',
+            },
+            data_base64: pcm.toString('base64'),
+          },
+        ],
+      },
+      { done: true, chunks: [] },
+    ];
+
+    const failure = transcribeWorkbenchVoiceStream({
+      reader: { next: async () => deliveries.shift() ?? { done: true, chunks: [] } },
+      locale,
+      pluginVersion: '1.0.0',
+      creditBilling,
+    });
+
+    await expect(failure).rejects.toThrow(expected);
+  });
+
+  it('resamples live stream chunks for request_response fallback', async () => {
+    const onCharge = vi.fn();
+    const creditBilling: WorkbenchVoiceBillingClient = {
+      relayControl: vi.fn(async () => ({ payload: 'request_response' })),
+      prepare: vi.fn(async () => ({
+        billable: true as const,
+        call_id: '00000000-0000-4000-8000-000000000005',
+        amount: 1,
+        charged_amount: null,
+        price_revision: 1,
+        state: 'prepared' as const,
+      })),
+      relay: vi.fn(async () => ({
+        payload: { choices: [{ message: { content: '切换到深色模式' } }] },
+        billing: { state: 'settled' as const, call_id: '00000000-0000-4000-8000-000000000005', charged_amount: 1 },
+      })),
+      cancel: vi.fn(),
+    };
+
+    const deliveries: AudioStreamDelivery[] = [
+      {
+        done: false,
+        chunks: [
+          {
+            source: 'microphone',
+            sequence: 0,
+            sample_offset: 0,
+            frames: 960,
+            format: {
+              encoding: 'pcm_f32le',
+              sample_rate: 48_000,
+              channels: 1,
+              bits_per_sample: 32,
+              layout: 'interleaved',
+            },
+            data_base64: Buffer.from(new Float32Array(960).fill(0.1).buffer).toString('base64'),
+          },
+        ],
+      },
+      { done: true, chunks: [] },
+    ];
+
+    const text = await transcribeWorkbenchVoiceStream({
+      reader: { next: async () => deliveries.shift() ?? { done: true, chunks: [] } },
+      locale: 'zh-CN',
+      pluginVersion: '1.0.0',
+      creditBilling,
+      onCharge,
+    });
+
+    expect(text).toBe('切换到深色模式');
+    expect(onCharge).toHaveBeenCalledWith(HOSTED_TRANSCRIPTION_PLUGIN_ID, 1);
   });
 });

@@ -166,7 +166,7 @@ class SpeechAgc {
 }
 
 /** Downmixes and resamples arbitrary captured PCM to 16 kHz mono 16-bit PCM with a 1-pole low-pass filter and AGC. */
-class Pcm16MonoResampler {
+export class Pcm16MonoResampler {
   private rate = 0
   private position = 0
   private next = 0

@@ -1,7 +1,10 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import i18next from 'i18next';
+import { I18nextProvider } from 'react-i18next';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PickerModel } from '@motus-ai/seed-sdk/react';
+import { seedI18nResources } from '../i18n/resources';
 import { PromptComposer } from './PromptComposer';
 
 const MODELS: PickerModel[] = [
@@ -139,6 +142,30 @@ describe('PromptComposer global component', () => {
       />,
     );
     expect(screen.queryByRole('button', { name: '语音输入' })).toBeNull();
+  });
+
+  it('renders English voice labels and button order when locale is en-US', async () => {
+    setupMockVoiceBridge();
+    const i18n = i18next.createInstance();
+    await i18n.init({ lng: 'en-US', defaultNS: 'app', resources: seedI18nResources, initAsync: false });
+
+    render(
+      <I18nextProvider i18n={i18n}>
+        <PromptComposer
+          value=""
+          onChange={vi.fn()}
+          placeholder="Ask anything"
+          onSubmit={(event) => event.preventDefault()}
+        />
+      </I18nextProvider>,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Voice input' }));
+    expect(await screen.findByText('Listening…')).toBeTruthy();
+
+    const cancelBtn = screen.getByRole('button', { name: 'Cancel voice input' });
+    const confirmBtn = screen.getByRole('button', { name: 'Finish voice input' });
+    expect(cancelBtn.compareDocumentPosition(confirmBtn) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it('renders stop icon button when streaming and allows abort click', () => {

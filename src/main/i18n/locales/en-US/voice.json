@@ -1,0 +1,22 @@
+{
+  "loginRequired": "Sign in to your MotusAI account to use voice input",
+  "serviceUnavailable": "Voice transcription is currently unavailable. Check your network and sign in again",
+  "noActiveSession": "There is no active voice input session",
+  "cancelled": "Voice transcription was cancelled",
+  "invalidRelayUrl": "Invalid real-time voice transcription relay URL",
+  "priceUnavailable": "Voice transcription pricing is not configured yet. Please try again later",
+  "realtimeUnavailable": "Seed Cloud real-time voice transcription is currently unavailable",
+  "timeout": "Voice transcription timed out. Please try again",
+  "connectTimeout": "Voice transcription connection timed out. Check your network and try again",
+  "startTimeout": "Starting voice transcription timed out. Please try again",
+  "completeTimeout": "Finishing voice transcription timed out. Please try again",
+  "connectFailed": "Failed to connect to voice transcription. Check your network and try again",
+  "disconnected": "Voice transcription connection was lost. Please try again",
+  "closed": "Voice transcription connection closed unexpectedly. Please try again",
+  "interrupted": "Voice transcription connection was interrupted. Please try again",
+  "busy": "Voice transcription channel is busy. Please try again later",
+  "taskFailed": "Voice transcription service returned an error. Please try again",
+  "taskFailedWithDetail": "Voice transcription error: {{detail}}",
+  "parseFailed": "Could not parse voice transcription result",
+  "audioTooLong": "Voice recording is too long. Please split it and try again"
+}

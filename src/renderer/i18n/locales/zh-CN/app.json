@@ -846,6 +846,17 @@
       "webSearch": "联网搜索",
       "contextWindow": "{{size}} 上下文",
       "maxOutput": "{{size}} 输出"
+    },
+    "voice": {
+      "input": "语音输入",
+      "comment": "语音评论",
+      "finish": "完成语音输入",
+      "cancel": "取消语音输入",
+      "starting": "正在打开麦克风…",
+      "listening": "正在聆听…",
+      "transcribing": "正在识别语音…",
+      "unsupported": "当前环境不支持语音输入",
+      "noSpeech": "未识别到清晰语音，请重试"
     }
   },
   "startup": "正在启动…"

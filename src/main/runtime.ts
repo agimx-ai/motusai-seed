@@ -36,6 +36,7 @@ import {
 } from '../shared/contracts';
 import { resolveSeedLocale } from './i18n/locale';
 import { nativeMenuMessages } from './i18n/native-menu';
+import { workbenchVoiceMessages } from './i18n/workbench-voice';
 import { openPluginPath } from './plugin-path-opening';
 import { fetchMcpSetupPrompt } from './mcp-setup-prompt';
 import { invokePluginSettings } from './plugin-settings';
@@ -114,14 +115,14 @@ import { entitlementRefreshChangesRuntime, pluginInstallNeedsReload } from './en
 import { selectDevelopmentOverrides } from './plugin-source-selection';
 import { DevelopmentPluginSource } from './development-plugin-source';
 import { PluginDevelopmentStatusWriter } from './plugin-development-status';
-import type { PluginDevelopmentStatus } from '@motus-ai/seed-sdk';
+import type { AudioStreamDelivery, PluginDevelopmentStatus } from '@motus-ai/seed-sdk';
 import { PluginDataCleaner } from './plugin-data-cleaner';
 import { pluginErrorBilling, pluginErrorParams } from '../shared/plugin-error';
 import { hostAudioOperation, type DiagnosticTraceContext } from '../shared/diagnostic-trace';
 import {
   HOSTED_TRANSCRIPTION_PLUGIN_ID,
   WORKBENCH_VOICE_OWNER_ID,
-  transcribeWorkbenchVoicePcm,
+  transcribeWorkbenchVoiceStream,
 } from './workbench-voice';
 
 const entitlementResponseSchema = z
@@ -254,8 +255,11 @@ export class SeedRuntime {
   private readonly billedRelayStreams = new Map<string, string>();
   private readonly capabilityCalls = new Map<string, AbortController>();
   private readonly sandboxCalls = new Map<string, AbortController>();
-  private activeWorkbenchVoiceSessionId: string | null = null;
-  private activeWorkbenchVoiceAbort: AbortController | null = null;
+  private activeWorkbenchVoice: {
+    sessionId: string;
+    controller: AbortController;
+    transcription: Promise<string>;
+  } | null = null;
   private readonly workbenchCopilotState = new Map<
     string,
     {
@@ -4738,55 +4742,12 @@ export class SeedRuntime {
     );
   }
 
-  async workbenchVoiceStart(): Promise<{ sessionId: string }> {
-    if (!this.user) {
-      throw new Error('请先登录 MotusAI 账号以使用语音输入。');
-    }
-    const status = (await this.audioService.invoke(
-      { operation: 'capture.start', source: 'microphone' },
-      WORKBENCH_VOICE_OWNER_ID,
-    )) as { session_id?: string };
-    const sessionId = typeof status.session_id === 'string' ? status.session_id : '';
-    if (!sessionId) {
-      throw new Error('未能初始化语音采集会话。');
-    }
-    this.activeWorkbenchVoiceSessionId = sessionId;
-    return { sessionId };
+  private workbenchVoiceStrings() {
+    const locale = resolveSeedLocale(this.store.languagePreference());
+    return { locale, msg: workbenchVoiceMessages(locale) };
   }
 
-  async workbenchVoiceStop(sessionId: string): Promise<{ text: string; durationMs: number }> {
-    if (!this.user) {
-      await this.workbenchVoiceCancel(sessionId).catch(() => undefined);
-      throw new Error('请先登录 MotusAI 账号以使用语音输入。');
-    }
-    let stopped: { audio_session_id?: string; duration_ms?: number };
-    try {
-      stopped = (await this.audioService.invoke(
-        { operation: 'capture.stop' },
-        WORKBENCH_VOICE_OWNER_ID,
-      )) as { audio_session_id?: string; duration_ms?: number };
-    } catch (error) {
-      this.activeWorkbenchVoiceSessionId = null;
-      await this.audioService
-        .invoke({ operation: 'capture.discard', session_id: sessionId }, WORKBENCH_VOICE_OWNER_ID)
-        .catch(() => undefined);
-      throw error;
-    }
-
-    this.activeWorkbenchVoiceSessionId = null;
-    const durationMs = Number(stopped.duration_ms || 0);
-    if (!stopped.audio_session_id) {
-      await this.audioService
-        .invoke({ operation: 'capture.discard', session_id: sessionId }, WORKBENCH_VOICE_OWNER_ID)
-        .catch(() => undefined);
-      return { text: '', durationMs };
-    }
-
-    const audio = this.audioService.consume(stopped.audio_session_id, WORKBENCH_VOICE_OWNER_ID);
-    await this.audioService
-      .invoke({ operation: 'capture.discard', session_id: sessionId }, WORKBENCH_VOICE_OWNER_ID)
-      .catch(() => undefined);
-
+  private async resolveWorkbenchVoicePluginVersion(serviceUnavailableMessage: string): Promise<string> {
     let pluginVersion =
       this.installedPlugins.find((plugin) => plugin.id === HOSTED_TRANSCRIPTION_PLUGIN_ID)?.version ||
       this.remotePluginCatalog.find((plugin) => plugin.id === HOSTED_TRANSCRIPTION_PLUGIN_ID)?.latestVersion ||
@@ -4799,49 +4760,102 @@ export class SeedRuntime {
         '';
     }
     if (!pluginVersion) {
-      throw new Error('语音转写服务暂不可用，请确认网络连接并登录后重试。');
+      throw new Error(serviceUnavailableMessage);
+    }
+    return pluginVersion;
+  }
+
+  async workbenchVoiceStart(): Promise<{ sessionId: string }> {
+    const { locale, msg } = this.workbenchVoiceStrings();
+    if (!this.user) {
+      throw new Error(msg.loginRequired);
+    }
+    if (this.activeWorkbenchVoice) {
+      await this.workbenchVoiceCancel().catch(() => undefined);
     }
 
+    const pluginVersion = await this.resolveWorkbenchVoicePluginVersion(msg.serviceUnavailable);
+    const sessionId = randomUUID();
+    await this.audioService.startLiveStream(sessionId, 'microphone', WORKBENCH_VOICE_OWNER_ID);
+
     const controller = new AbortController();
-    this.activeWorkbenchVoiceAbort?.abort();
-    this.activeWorkbenchVoiceAbort = controller;
-    try {
-      const text = await transcribeWorkbenchVoicePcm({
-        pcm: audio.pcm,
-        sampleRate: audio.sampleRate,
-        channels: audio.channels,
-        locale: resolveSeedLocale(this.store.languagePreference()),
-        pluginVersion,
-        creditBilling: this.creditBilling,
-        signal: controller.signal,
-        onCharge: (pluginId, amount) => this.recordRelayCharge(pluginId, amount),
-      });
-      return { text, durationMs: audio.durationMs || durationMs };
-    } finally {
-      if (this.activeWorkbenchVoiceAbort === controller) {
-        this.activeWorkbenchVoiceAbort = null;
-      }
+    const transcription = transcribeWorkbenchVoiceStream({
+      reader: {
+        next: () =>
+          this.audioService.invoke(
+            { operation: 'stream.next', session_id: sessionId },
+            WORKBENCH_VOICE_OWNER_ID,
+          ) as Promise<AudioStreamDelivery>,
+      },
+      locale,
+      pluginVersion,
+      creditBilling: this.creditBilling,
+      signal: controller.signal,
+      onCharge: (pluginId, amount) => this.recordRelayCharge(pluginId, amount),
+    });
+    // Prevent UnhandledPromiseRejection if the remote stream fails while the user is still speaking;
+    // workbenchVoiceStop() awaits `transcription` directly to surface the failure to the UI.
+    void transcription.catch(() => undefined);
+
+    this.activeWorkbenchVoice = { sessionId, controller, transcription };
+    return { sessionId };
+  }
+
+  async workbenchVoiceStop(sessionId: string): Promise<{ text: string; durationMs: number }> {
+    const { msg } = this.workbenchVoiceStrings();
+    const active = this.activeWorkbenchVoice;
+    if (!active || active.sessionId !== sessionId) {
+      await this.workbenchVoiceCancel(sessionId).catch(() => undefined);
+      throw new Error(msg.noActiveSession);
     }
+    this.activeWorkbenchVoice = null;
+
+    if (!this.user) {
+      active.controller.abort(new Error(msg.loginRequired));
+      await this.audioService
+        .invoke({ operation: 'stream.cancel', session_id: sessionId }, WORKBENCH_VOICE_OWNER_ID)
+        .catch(() => undefined);
+      await active.transcription.catch(() => undefined);
+      throw new Error(msg.loginRequired);
+    }
+
+    let stopped: { duration_ms?: number };
+    try {
+      stopped = (await this.audioService.invoke(
+        { operation: 'stream.stop', session_id: sessionId },
+        WORKBENCH_VOICE_OWNER_ID,
+      )) as { duration_ms?: number };
+    } catch (error) {
+      active.controller.abort(error instanceof Error ? error : new Error(String(error)));
+      await this.audioService
+        .invoke({ operation: 'stream.cancel', session_id: sessionId }, WORKBENCH_VOICE_OWNER_ID)
+        .catch(() => undefined);
+      await active.transcription.catch(() => undefined);
+      throw error;
+    }
+
+    const durationMs = Number(stopped.duration_ms || 0);
+    const text = await active.transcription;
+    return { text, durationMs };
   }
 
   async workbenchVoiceCancel(sessionId?: string): Promise<{ ok: true }> {
-    this.activeWorkbenchVoiceAbort?.abort();
-    this.activeWorkbenchVoiceAbort = null;
-    if (this.activeWorkbenchVoiceSessionId && (!sessionId || this.activeWorkbenchVoiceSessionId === sessionId)) {
-      const targetSessionId = this.activeWorkbenchVoiceSessionId;
-      this.activeWorkbenchVoiceSessionId = null;
-      await this.audioService.invoke({ operation: 'capture.cancel' }, WORKBENCH_VOICE_OWNER_ID).catch(() => undefined);
+    const { msg } = this.workbenchVoiceStrings();
+    const active = this.activeWorkbenchVoice;
+    if (active && (!sessionId || active.sessionId === sessionId)) {
+      this.activeWorkbenchVoice = null;
+      active.controller.abort(new Error(msg.cancelled));
       await this.audioService
-        .invoke({ operation: 'capture.discard', session_id: targetSessionId }, WORKBENCH_VOICE_OWNER_ID)
+        .invoke({ operation: 'stream.cancel', session_id: active.sessionId }, WORKBENCH_VOICE_OWNER_ID)
         .catch(() => undefined);
+      await active.transcription.catch(() => undefined);
     }
     return { ok: true };
   }
 
   async stop() {
     this.stopping = true;
-    this.activeWorkbenchVoiceAbort?.abort();
-    this.activeWorkbenchVoiceAbort = null;
+    void this.workbenchVoiceCancel().catch(() => undefined);
     this.cloudResources.reset();
     for (const requests of this.pluginViewPreparations.values())
       for (const controller of requests.values()) controller.abort();

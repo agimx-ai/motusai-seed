@@ -334,6 +334,32 @@ describe('AudioService segmented capture', () => {
     }
   })
 
+  it('opens a memory-only live stream for host voice input and emits float32 audio levels', async () => {
+    const { service, push } = microphoneStream()
+    const levels: Array<{ sessionId: string; packageId: string; level: number }> = []
+    service.setLevelListener((info) => levels.push(info))
+    const sessionId = randomUUID()
+    try {
+      await service.startLiveStream(sessionId, 'microphone', 'builtin.workbench.voice')
+      expect(service.snapshot()).toMatchObject({ state: 'recording', session_id: sessionId })
+      const waitingDelivery = service.invoke({ operation: 'stream.next', session_id: sessionId }, 'builtin.workbench.voice')
+      const samples = new Float32Array(256).fill(0.25)
+      push(samples.buffer)
+      await expect(waitingDelivery).resolves.toMatchObject({
+        done: false,
+        chunks: [{ sequence: 0, source: 'microphone', frames: 128 }],
+      })
+      expect(levels.length).toBeGreaterThanOrEqual(1)
+      expect(levels[0]!.sessionId).toBe(sessionId)
+      expect(levels[0]!.level).toBeGreaterThan(0.5)
+      await service.invoke({ operation: 'stream.stop', session_id: sessionId }, 'builtin.workbench.voice')
+      await expect(service.invoke({ operation: 'stream.next', session_id: sessionId }, 'builtin.workbench.voice')).resolves.toEqual({
+        done: true,
+        chunks: [],
+      })
+    } finally { await service.destroy() }
+  })
+
   it.each(['system', 'mixed'])('rejects %s capture on Linux without opening capture devices', async (source) => {
     setPlatform('linux')
     const factory = vi.fn()

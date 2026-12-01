@@ -846,6 +846,17 @@
       "webSearch": "Web search",
       "contextWindow": "{{size}} context",
       "maxOutput": "{{size}} output"
+    },
+    "voice": {
+      "input": "Voice input",
+      "comment": "Voice comment",
+      "finish": "Finish voice input",
+      "cancel": "Cancel voice input",
+      "starting": "Opening microphone…",
+      "listening": "Listening…",
+      "transcribing": "Transcribing…",
+      "unsupported": "Voice input is not supported in this environment",
+      "noSpeech": "No clear speech detected. Please try again"
     }
   },
   "startup": "Starting…"

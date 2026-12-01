@@ -50,7 +50,20 @@ function codedError(message: string, code: string) {
   return error;
 }
 
-function computePcm16Level(pcm: ArrayBuffer): number {
+function computeAudioLevel(pcm: ArrayBuffer, format?: AudioStreamFormat): number {
+  if (format?.encoding === 'pcm_f32le' && format.bits_per_sample === 32) {
+    const sampleCount = Math.floor(pcm.byteLength / 4);
+    if (sampleCount <= 0) return 0;
+    const view = new DataView(pcm);
+    let sumSquares = 0;
+    for (let i = 0; i < sampleCount; i += 1) {
+      const sample = view.getFloat32(i * 4, true);
+      if (Number.isFinite(sample)) sumSquares += sample * sample;
+    }
+    const rms = Math.sqrt(sumSquares / sampleCount);
+    if (rms < 0.002) return 0;
+    return Math.min(1, Math.pow(rms * 5, 0.72));
+  }
   const sampleCount = Math.floor(pcm.byteLength / 2);
   if (sampleCount <= 0) return 0;
   const view = new DataView(pcm);
@@ -157,14 +170,14 @@ export class AudioService {
   private handleChunk = (event: Electron.IpcMainEvent, sessionId: string, pcm: ArrayBuffer, format?: AudioStreamFormat) => {
     this.trustedSender(event);
     if (sessionId !== (this.inputSessionId || this.sessionId) || !pcm?.byteLength) return;
-    if (!this.live && this.state === 'recording' && this.levelListener && this.sessionId) {
+    if (this.state === 'recording' && this.levelListener && this.sessionId) {
       const now = Date.now();
       if (now - this.lastLevelEmittedAt >= 33) {
         this.lastLevelEmittedAt = now;
         this.levelListener({
           sessionId: this.sessionId,
           packageId: this.ownerPackageId,
-          level: computePcm16Level(pcm),
+          level: computeAudioLevel(pcm, format),
         });
       }
     }
@@ -405,7 +418,7 @@ export class AudioService {
     this.setState('idle');
   }
 
-  private async start(argumentsValue: Record<string, unknown>, packageId: string, stream?: AudioStream) {
+  private async start(argumentsValue: Record<string, unknown>, packageId: string, stream?: AudioStream, skipFileOutput = false) {
     const source = parseAudioCaptureSource(argumentsValue.source);
     if (source !== 'microphone' && !['darwin', 'win32'].includes(process.platform)) {
       throw codedError('当前平台不支持系统音频采集。请选择麦克风。', 'audio_source_unsupported');
@@ -442,17 +455,19 @@ export class AudioService {
     this.setState('starting');
     try {
       if (stream) {
-        const output = await AudioFileOutput.prepare(
-          this.pluginDataRoot,
-          packageId,
-          source,
-          argumentsValue.output,
-          () => {
-            if (this.fileOutput === output) this.stateChanged(this.snapshot());
-          },
-        );
-        assertStarting();
-        this.fileOutput = output;
+        if (!skipFileOutput) {
+          const output = await AudioFileOutput.prepare(
+            this.pluginDataRoot,
+            packageId,
+            source,
+            argumentsValue.output,
+            () => {
+              if (this.fileOutput === output) this.stateChanged(this.snapshot());
+            },
+          );
+          assertStarting();
+          this.fileOutput = output;
+        }
       } else await this.durableStore?.create(packageId, sessionId, source);
       assertStarting();
       this.inputSessionId = sessionId;
@@ -988,6 +1003,23 @@ export class AudioService {
 
   async cancelActive() {
     return await this.cancel();
+  }
+
+  /** Opens a memory-only live audio stream for internal host features without requiring WAV output paths. */
+  async startLiveStream(sessionId: string, source: AudioCaptureSource, packageId: string) {
+    if (!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(sessionId))
+      throw codedError('录音会话 ID 无效。', 'audio_session_invalid');
+    const current = this.audioStreams.get(sessionId);
+    if (current || this.audioStreams.size >= 8)
+      throw codedError('录音会话已存在或达到上限。', 'audio_stream_limit');
+    const stream = new AudioStream(packageId, sessionId);
+    this.audioStreams.set(sessionId, stream);
+    try {
+      return await this.start({ session_id: sessionId, source }, packageId, stream, true);
+    } catch (error) {
+      this.removeAudioStream(stream);
+      throw error;
+    }
   }
 
   async releasePlugin(packageId: string) {

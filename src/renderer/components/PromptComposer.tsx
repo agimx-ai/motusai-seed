@@ -1,4 +1,5 @@
 import { ArrowUp, Check, Loader2, Maximize2, Mic, Minimize2, Paperclip, Square, X } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 import {
   useCallback,
   useEffect,
@@ -187,6 +188,7 @@ export function PromptComposer({
     },
   });
 
+  const { t } = useTranslation();
   const isVoiceListening = voiceEnabled && (voice.state === 'starting' || voice.state === 'listening');
   const isVoiceTranscribing = voiceEnabled && voice.state === 'transcribing';
   const isVoiceMode = isVoiceListening || isVoiceTranscribing;
@@ -493,10 +495,10 @@ export function PromptComposer({
               )}
             >
               {isVoiceTranscribing
-                ? '正在识别语音…'
+                ? t('workbench.voice.transcribing', '正在识别语音…')
                 : voice.state === 'starting'
-                  ? '正在打开麦克风…'
-                  : '正在聆听…'}
+                  ? t('workbench.voice.starting', '正在打开麦克风…')
+                  : t('workbench.voice.listening', '正在聆听…')}
             </span>
             <span className="shrink-0 font-mono text-[11.5px] tabular-nums text-black/45 dark:text-white/45">
               {formatVoiceDuration(voice.durationSec)}
@@ -630,22 +632,22 @@ export function PromptComposer({
         <div className="ml-auto flex shrink-0 items-center gap-1">
           {isVoiceMode ? (
             <>
-              <Tooltip content="取消语音输入" shortcut="Esc">
+              <Tooltip content={t('workbench.voice.cancel', '取消语音输入')} shortcut="Esc">
                 <button
                   type="button"
                   onClick={() => void voice.cancel()}
-                  aria-label="取消语音输入"
+                  aria-label={t('workbench.voice.cancel', '取消语音输入')}
                   className="grid size-7 shrink-0 cursor-pointer place-items-center rounded-full text-black/45 transition-colors hover:bg-black/[0.05] hover:text-black/75 dark:text-white/45 dark:hover:bg-white/[0.07] dark:hover:text-white/80"
                 >
                   <X className="size-3.5" strokeWidth={2} />
                 </button>
               </Tooltip>
-              <Tooltip content="完成语音输入" shortcut={voiceShortcutLabel}>
+              <Tooltip content={t('workbench.voice.finish', '完成语音输入')} shortcut={voiceShortcutLabel}>
                 <button
                   type="button"
                   disabled={isVoiceTranscribing || voice.state === 'starting'}
                   onClick={() => void voice.stop()}
-                  aria-label="完成语音输入"
+                  aria-label={t('workbench.voice.finish', '完成语音输入')}
                   className="grid size-7 shrink-0 cursor-pointer place-items-center rounded-full bg-black text-white transition-opacity hover:opacity-85 disabled:opacity-50 dark:bg-white dark:text-black"
                 >
                   {isVoiceTranscribing || voice.state === 'starting' ? (
@@ -661,12 +663,12 @@ export function PromptComposer({
               {rightActions}
 
               {voiceEnabled && !streaming && !submitLoading && (
-                <Tooltip content="语音输入" shortcut={voiceShortcutLabel}>
+                <Tooltip content={t('workbench.voice.input', '语音输入')} shortcut={voiceShortcutLabel}>
                   <button
                     type="button"
                     disabled={disabled || voiceDisabled}
                     onClick={() => void voice.start()}
-                    aria-label="语音输入"
+                    aria-label={t('workbench.voice.input', '语音输入')}
                     className="grid size-7 shrink-0 cursor-pointer place-items-center rounded-full text-black/45 transition-colors hover:bg-black/[0.05] hover:text-black/75 disabled:pointer-events-none disabled:opacity-40 dark:text-white/45 dark:hover:bg-white/[0.07] dark:hover:text-white/80"
                   >
                     <Mic className="size-4" strokeWidth={1.85} />

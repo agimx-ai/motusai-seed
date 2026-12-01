@@ -1,0 +1,22 @@
+{
+  "loginRequired": "请先登录 MotusAI 账号以使用语音输入",
+  "serviceUnavailable": "语音转写服务暂不可用，请确认网络连接并登录后重试",
+  "noActiveSession": "当前没有正在进行的语音输入",
+  "cancelled": "语音转写已取消",
+  "invalidRelayUrl": "实时语音转写通道地址无效",
+  "priceUnavailable": "语音转写服务尚未配置积分价格，请稍后重试",
+  "realtimeUnavailable": "Seed Cloud 实时语音转写当前不可用",
+  "timeout": "语音转写超时，请稍后重试",
+  "connectTimeout": "语音转写连接超时，请检查网络后重试",
+  "startTimeout": "语音转写启动超时，请稍后重试",
+  "completeTimeout": "语音转写完成超时，请稍后重试",
+  "connectFailed": "语音转写连接失败，请检查网络后重试",
+  "disconnected": "语音转写连接已断开，请重试",
+  "closed": "语音转写连接已关闭，请重试",
+  "interrupted": "语音转写连接已中断，请重试",
+  "busy": "语音转写通道繁忙，请稍后重试",
+  "taskFailed": "语音转写服务返回异常，请稍后重试",
+  "taskFailedWithDetail": "语音转写服务返回异常：{{detail}}",
+  "parseFailed": "无法解析语音转写结果",
+  "audioTooLong": "语音输入过长，请分段后重试"
+}

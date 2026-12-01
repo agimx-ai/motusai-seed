@@ -1904,32 +1904,32 @@ export function WorkbenchAssistantPanel({
                           <div className="flex min-w-0 flex-1 items-center justify-between gap-2 py-1.5 leading-5">
                             <span className="truncate text-[13px] text-muted-foreground">
                               {isVoiceTranscribing
-                                ? '正在识别语音…'
+                                ? t('workbench.voice.transcribing', '正在识别语音…')
                                 : voice.state === 'starting'
-                                  ? '正在打开麦克风…'
-                                  : '正在聆听…'}
+                                  ? t('workbench.voice.starting', '正在打开麦克风…')
+                                  : t('workbench.voice.listening', '正在聆听…')}
                             </span>
                             <span className="shrink-0 font-mono text-[11px] tabular-nums text-muted-foreground/80">
                               {formatVoiceDuration(voice.durationSec)}
                             </span>
                           </div>
 
-                          <Tooltip content="取消语音输入" shortcut="Esc">
+                          <Tooltip content={t('workbench.voice.cancel', '取消语音输入')} shortcut="Esc">
                             <button
                               type="button"
                               onClick={() => void voice.cancel()}
-                              aria-label="取消语音输入"
+                              aria-label={t('workbench.voice.cancel', '取消语音输入')}
                               className="grid h-8 w-8 shrink-0 cursor-pointer place-items-center rounded-full bg-muted text-foreground/80 transition-colors hover:bg-muted/80 hover:text-foreground"
                             >
                               <X size={14} />
                             </button>
                           </Tooltip>
-                          <Tooltip content="完成语音输入" shortcut={voiceShortcutLabel}>
+                          <Tooltip content={t('workbench.voice.finish', '完成语音输入')} shortcut={voiceShortcutLabel}>
                             <button
                               type="button"
                               disabled={isVoiceTranscribing || voice.state === 'starting'}
                               onClick={() => void voice.stop()}
-                              aria-label="完成语音输入"
+                              aria-label={t('workbench.voice.finish', '完成语音输入')}
                               className="grid h-8 w-8 shrink-0 cursor-pointer place-items-center rounded-full bg-foreground text-background shadow-xs transition-opacity hover:opacity-90 disabled:opacity-50"
                             >
                               {isVoiceTranscribing || voice.state === 'starting' ? (
@@ -1961,12 +1961,12 @@ export function WorkbenchAssistantPanel({
                           </div>
 
                           {!busy && (
-                            <Tooltip content="语音输入" shortcut={voiceShortcutLabel}>
+                            <Tooltip content={t('workbench.voice.input', '语音输入')} shortcut={voiceShortcutLabel}>
                               <button
                                 type="button"
                                 disabled={!appId}
                                 onClick={() => void voice.start()}
-                                aria-label="语音输入"
+                                aria-label={t('workbench.voice.input', '语音输入')}
                                 className="grid h-8 w-8 shrink-0 cursor-pointer place-items-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-40"
                               >
                                 <Mic size={15} />
