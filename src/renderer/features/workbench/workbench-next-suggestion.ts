@@ -2,6 +2,7 @@ import type { WorkbenchAssistantProfile } from '../../../shared/agent-runtime';
 import { parsePromptAttachmentsDisplay } from './workbench-attachments';
 import { parsePromptCanvasSelection } from './workbench-canvas-context';
 import type { WorkbenchUIMessage } from './workbench-chat-transport';
+import { formatInlineDatasetPlainText } from './workbench-mentions';
 
 const MAX_USER_QUESTION_CHARS = 600;
 const MAX_ASSISTANT_ANSWER_CHARS = 1200;
@@ -25,7 +26,7 @@ function extractMessageText(message: WorkbenchUIMessage): string {
 
 function cleanUserPromptText(rawText: string): string {
   const withoutSelection = parsePromptCanvasSelection(rawText).text;
-  return parsePromptAttachmentsDisplay(withoutSelection).text.trim();
+  return formatInlineDatasetPlainText(parsePromptAttachmentsDisplay(withoutSelection).text).trim();
 }
 
 function truncateText(text: string, maxChars: number): string {

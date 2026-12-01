@@ -200,26 +200,13 @@ describe('WorkbenchAttachmentTray', () => {
     });
   });
 
-  it('renders dataset pills and imageBlockedWarning with working remove callbacks', () => {
-    const onRemoveDataset = vi.fn();
+  it('renders imageBlockedWarning with working removeImages callback without dataset attachment pills', () => {
     const onRemoveImages = vi.fn();
 
     render(
       <WorkbenchAttachmentTray
         attachments={[sampleAttachments[0]!]}
         onRemoveAttachment={vi.fn()}
-        datasets={[
-          {
-            datasetId: 'ds-sales',
-            displayName: '华东销售明细',
-            description: '季度订单汇总',
-            cachePolicy: { kind: 'no_store' },
-            operations: ['read'],
-            fields: [{ name: 'amount', label: '金额', type: 'number' }],
-            providerPluginId: 'com.example.dataset',
-          },
-        ]}
-        onRemoveDataset={onRemoveDataset}
         imageBlockedWarning={{
           message: '当前模型不支持图片输入',
           actionLabel: '移除图片',
@@ -227,10 +214,6 @@ describe('WorkbenchAttachmentTray', () => {
         }}
       />,
     );
-
-    expect(screen.getByText('华东销售明细')).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: '移除 华东销售明细' }));
-    expect(onRemoveDataset).toHaveBeenCalledWith('ds-sales');
 
     expect(screen.getByText('当前模型不支持图片输入')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: '移除图片' }));

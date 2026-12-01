@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
+  Fragment,
   useCallback,
   useEffect,
   useMemo,
@@ -26,7 +27,6 @@ import {
   type ClipboardEvent,
   type DragEvent,
   type SubmitEvent,
-  type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
 } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -51,7 +51,12 @@ import type {
   WorkbenchDatasetCatalogResult,
 } from '../../../shared/contracts';
 import { DEFAULT_POPOVER_RADIUS, getLiquidGlassFloatingStyle } from '../../components/LiquidGlass';
-import { PromptComposer } from '../../components/PromptComposer';
+import {
+  PromptComposer,
+  type PromptRichEditorHandle,
+  type PromptRichMentionMatch,
+} from '../../components/PromptComposer';
+import { InlineDatasetBadge } from '../../components/PromptRichEditor';
 import { ShimmerText } from '../../components/Shimmer';
 import {
   buildAgentCapabilityLabels,
@@ -71,11 +76,13 @@ import {
 } from './workbench-attachments';
 import {
   MAX_WORKBENCH_DATASET_MENTIONS,
-  applyMentionSelection,
   datasetItemToAttachment,
-  detectActiveMention,
+  extractInlineDatasetIds,
   filterDatasetsByQuery,
-  type ActiveMentionMatch,
+  formatDatasetTooltip,
+  formatInlineDatasetPlainText,
+  hasInlineDatasetToken,
+  parseInlineDatasetTokens,
 } from './workbench-mentions';
 import { WorkbenchAttachmentTray } from './WorkbenchAttachmentTray';
 import { WorkbenchMentionPopover } from './WorkbenchMentionPopover';
@@ -302,11 +309,13 @@ export function WorkbenchAssistantPanel({
   const [deletingSessionId, setDeletingSessionId] = useState<string | null>(null);
   const historyPopoverRef = useRef<HTMLDivElement>(null);
   const [attachments, setAttachments] = useState<WorkbenchAttachmentDraft[]>(initialDraft.attachments);
-  const [selectedDatasets, setSelectedDatasets] = useState<WorkbenchDatasetCatalogItem[]>(initialDraft.selectedDatasets);
+  const [knownDatasetsById, setKnownDatasetsById] = useState<Record<string, WorkbenchDatasetCatalogItem>>(() =>
+    Object.fromEntries(initialDraft.selectedDatasets.map((d) => [d.datasetId, d])),
+  );
   const [annotationsPreviewOpen, setAnnotationsPreviewOpen] = useState(false);
   const annotationsCloseTimerRef = useRef<number | null>(null);
   const [mentionOpen, setMentionOpen] = useState(false);
-  const [mentionMatch, setMentionMatch] = useState<ActiveMentionMatch | null>(null);
+  const [mentionMatch, setMentionMatch] = useState<PromptRichMentionMatch | null>(null);
   const [mentionActiveIndex, setMentionActiveIndex] = useState(0);
   const [datasetCatalog, setDatasetCatalog] = useState<WorkbenchDatasetCatalogResult | null>(null);
   const [datasetLoading, setDatasetLoading] = useState(false);
@@ -389,7 +398,7 @@ export function WorkbenchAssistantPanel({
     };
   }, [isFloatingCopilot]);
 
-  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const editorRef = useRef<PromptRichEditorHandle>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const appIdRef = useRef(appId);
   appIdRef.current = appId;
@@ -444,12 +453,7 @@ export function WorkbenchAssistantPanel({
     onTranscript: (text) => {
       setInput((prev) => appendVoiceTranscript(prev, text));
       requestAnimationFrame(() => {
-        const el = textareaRef.current;
-        if (el) {
-          el.focus();
-          const len = el.value.length;
-          el.setSelectionRange(len, len);
-        }
+        editorRef.current?.focus('end');
       });
     },
   });
@@ -472,9 +476,15 @@ export function WorkbenchAssistantPanel({
   const thinkingLabels = useMemo(() => buildAgentThinkingLabels(t), [t]);
   const hasImageAttachments = attachments.some((item) => item.attachment.kind === 'image');
   const imageBlockedByModel = hasImageAttachments && !supportsVision;
-  const selectedDatasetIds = useMemo(
-    () => new Set(selectedDatasets.map((d) => d.datasetId)),
-    [selectedDatasets],
+  const referencedDatasetIds = useMemo(() => extractInlineDatasetIds(input), [input]);
+  const selectedDatasetIds = useMemo(() => new Set(referencedDatasetIds), [referencedDatasetIds]);
+  const selectedDatasets = useMemo(
+    () =>
+      referencedDatasetIds.flatMap((id) => {
+        const item = knownDatasetsById[id];
+        return item ? [item] : [];
+      }),
+    [knownDatasetsById, referencedDatasetIds],
   );
   const filteredDatasets = useMemo(
     () => filterDatasetsByQuery(datasetCatalog?.datasets ?? [], mentionMatch?.query ?? ''),
@@ -488,6 +498,15 @@ export function WorkbenchAssistantPanel({
     try {
       const result = await api({ refresh });
       setDatasetCatalog(result);
+      if (result.datasets?.length) {
+        setKnownDatasetsById((prev) => {
+          const next = { ...prev };
+          for (const item of result.datasets) {
+            next[item.datasetId] = item;
+          }
+          return next;
+        });
+      }
     } catch (err) {
       setDatasetCatalog({
         status: 'error',
@@ -504,8 +523,9 @@ export function WorkbenchAssistantPanel({
       messages.some((msg) =>
         msg.parts.some(
           (part) =>
-            part.type === 'dynamic-tool' &&
-            (part.toolName === 'workbench_query_dataset' || part.toolName === 'workbench_preview_dataset'),
+            (part.type === 'dynamic-tool' &&
+              (part.toolName === 'workbench_query_dataset' || part.toolName === 'workbench_preview_dataset')) ||
+            (part.type === 'text' && hasInlineDatasetToken(part.text)),
         ),
       ),
     [messages],
@@ -521,18 +541,14 @@ export function WorkbenchAssistantPanel({
 
   const datasetDisplayNames = useMemo(() => {
     const map: Record<string, string> = {};
-    for (const item of selectedDatasets) {
-      if (item.datasetId && item.displayName) map[item.datasetId] = item.displayName;
-    }
-    for (const item of datasetCatalog?.datasets ?? []) {
-      if (item.datasetId && item.displayName) map[item.datasetId] = item.displayName;
+    for (const [id, item] of Object.entries(knownDatasetsById)) {
+      if (item.displayName) map[id] = item.displayName;
     }
     return map;
-  }, [datasetCatalog?.datasets, selectedDatasets]);
+  }, [knownDatasetsById]);
 
-  const syncMentionFromText = useCallback(
-    (nextValue: string, caretIndex: number) => {
-      const match = detectActiveMention(nextValue, caretIndex);
+  const handleMentionMatch = useCallback(
+    (match: PromptRichMentionMatch | null) => {
       if (match) {
         setMentionMatch(match);
         setMentionActiveIndex(0);
@@ -552,47 +568,39 @@ export function WorkbenchAssistantPanel({
 
   const handleSelectDataset = useCallback(
     (item: WorkbenchDatasetCatalogItem) => {
-      const fromTyping = mentionMatch !== null;
-      if (fromTyping) {
-        const applied = applyMentionSelection(input, mentionMatch);
-        setInput(applied.nextText);
-        setMentionMatch(null);
-        setMentionOpen(false);
-        setSelectedDatasets((prev) => {
-          if (prev.some((d) => d.datasetId === item.datasetId)) return prev;
-          if (prev.length >= MAX_WORKBENCH_DATASET_MENTIONS) {
-            toast.warning(t('workbench.mention.maxSelectedWarning', { max: MAX_WORKBENCH_DATASET_MENTIONS }));
-            return prev;
-          }
-          return [...prev, item];
-        });
-        requestAnimationFrame(() => {
-          const el = textareaRef.current;
-          if (el) {
-            el.focus();
-            el.setSelectionRange(applied.nextCaret, applied.nextCaret);
-          }
-        });
-      } else {
-        setSelectedDatasets((prev) => {
-          if (prev.some((d) => d.datasetId === item.datasetId)) {
-            return prev.filter((d) => d.datasetId !== item.datasetId);
-          }
-          if (prev.length >= MAX_WORKBENCH_DATASET_MENTIONS) {
-            toast.warning(t('workbench.mention.maxSelectedWarning', { max: MAX_WORKBENCH_DATASET_MENTIONS }));
-            return prev;
-          }
-          return [...prev, item];
-        });
+      if (
+        !referencedDatasetIds.includes(item.datasetId) &&
+        referencedDatasetIds.length >= MAX_WORKBENCH_DATASET_MENTIONS
+      ) {
+        toast.warning(
+          t('workbench.mention.maxSelectedWarning', { max: MAX_WORKBENCH_DATASET_MENTIONS }),
+        );
+        return;
       }
+      setKnownDatasetsById((prev) => ({ ...prev, [item.datasetId]: item }));
+      editorRef.current?.insertInlineEntity(
+        { kind: 'dataset', id: item.datasetId, label: item.displayName },
+        mentionMatch,
+      );
+      setMentionMatch(null);
+      setMentionOpen(false);
     },
-    [input, mentionMatch, t],
+    [mentionMatch, referencedDatasetIds, t],
   );
 
-  // Keep main textarea focus untouched while user is typing in an active inline comment capsule.
+  const getEntityTooltip = useCallback(
+    (kind: 'dataset', id: string) => {
+      if (kind !== 'dataset') return undefined;
+      const item = knownDatasetsById[id];
+      return item ? formatDatasetTooltip(item, t) : id;
+    },
+    [knownDatasetsById, t],
+  );
+
+  // Keep main editor focus untouched while user is typing in an active inline comment capsule.
   useEffect(() => {
     if (canvasSelections.length > 0 && !activeSelectionId) {
-      textareaRef.current?.focus();
+      editorRef.current?.focus();
     }
   }, [activeSelectionId, canvasSelections.length]);
 
@@ -715,7 +723,15 @@ export function WorkbenchAssistantPanel({
       const nextDraft = readComposerDraft(scopeKey);
       setInput(nextDraft.text);
       setAttachments(nextDraft.attachments);
-      setSelectedDatasets(nextDraft.selectedDatasets);
+      if (nextDraft.selectedDatasets.length > 0) {
+        setKnownDatasetsById((prev) => {
+          const next = { ...prev };
+          for (const d of nextDraft.selectedDatasets) {
+            next[d.datasetId] = d;
+          }
+          return next;
+        });
+      }
       const nextModel = readAssistantModel(profile, appId);
       modelRef.current = nextModel;
       setSelectedModel(nextModel);
@@ -725,7 +741,6 @@ export function WorkbenchAssistantPanel({
     } else {
       setInput('');
       setAttachments([]);
-      setSelectedDatasets([]);
       modelRef.current = '';
       setSelectedModel('');
       thinkingRef.current = '';
@@ -1079,7 +1094,6 @@ export function WorkbenchAssistantPanel({
     if (scopeKey) clearComposerDraft(scopeKey);
     setInput('');
     setAttachments([]);
-    setSelectedDatasets([]);
     setMentionOpen(false);
     setMentionMatch(null);
     clearError();
@@ -1445,12 +1459,24 @@ export function WorkbenchAssistantPanel({
                             </div>
                           )}
                           {cleanedAttachments.text && (
-                            <MessageContent from="user">{cleanedAttachments.text}</MessageContent>
+                            <MessageContent from="user">
+                              {parseInlineDatasetTokens(cleanedAttachments.text).map((seg, idx) =>
+                                seg.type === 'entity' ? (
+                                  <InlineDatasetBadge
+                                    key={`${message.id}-ds-${idx}`}
+                                    label={seg.entity.label}
+                                    title={getEntityTooltip('dataset', seg.entity.id)}
+                                  />
+                                ) : (
+                                  <Fragment key={`${message.id}-txt-${idx}`}>{seg.text}</Fragment>
+                                ),
+                              )}
+                            </MessageContent>
                           )}
                           <MessageToolbar
                             from="user"
                             timestamp={message.metadata?.createdAt}
-                            copyText={cleanedAttachments.text || rawText}
+                            copyText={formatInlineDatasetPlainText(cleanedAttachments.text || rawText)}
                             copyLabel={copyMessageLabel}
                             copiedLabel={copiedMessageLabel}
                             locale={activeLocale}
@@ -1586,15 +1612,11 @@ export function WorkbenchAssistantPanel({
             </Conversation>
   );
 
-  const hasAttachmentTrayContent = attachments.length > 0 || selectedDatasets.length > 0 || imageBlockedByModel;
+  const hasAttachmentTrayContent = attachments.length > 0 || imageBlockedByModel;
   const renderAttachmentTray = (traySize: 'md' | 'sm', trayClassName?: string) => (
     <WorkbenchAttachmentTray
       attachments={attachments}
       onRemoveAttachment={(id) => setAttachments((prev) => prev.filter((a) => a.id !== id))}
-      datasets={selectedDatasets}
-      onRemoveDataset={(datasetId) =>
-        setSelectedDatasets((prev) => prev.filter((item) => item.datasetId !== datasetId))
-      }
       imageBlockedWarning={
         imageBlockedByModel
           ? {
@@ -1612,7 +1634,7 @@ export function WorkbenchAssistantPanel({
     />
   );
 
-  const handleComposerKeyDown = (event: ReactKeyboardEvent<HTMLTextAreaElement>) => {
+  const handleComposerKeyDown = (event: KeyboardEvent) => {
     if (mentionOpen) {
       if (event.key === 'Escape') {
         event.preventDefault();
@@ -1630,7 +1652,7 @@ export function WorkbenchAssistantPanel({
         setMentionActiveIndex((prev) => (prev - 1 + filteredDatasets.length) % filteredDatasets.length);
         return;
       }
-      if ((event.key === 'Enter' || event.key === 'Tab') && !event.shiftKey && !event.nativeEvent.isComposing) {
+      if ((event.key === 'Enter' || event.key === 'Tab') && !event.shiftKey && !event.isComposing) {
         const candidate = filteredDatasets[mentionActiveIndex];
         if (candidate) {
           event.preventDefault();
@@ -1645,7 +1667,7 @@ export function WorkbenchAssistantPanel({
       !event.altKey &&
       !event.ctrlKey &&
       !event.metaKey &&
-      !event.nativeEvent.isComposing &&
+      !event.isComposing &&
       !busy &&
       !input &&
       activeGhostSuggestion
@@ -1658,11 +1680,7 @@ export function WorkbenchAssistantPanel({
       setNextStepSuggestion('');
       setInput(accepted);
       requestAnimationFrame(() => {
-        const el = textareaRef.current;
-        if (el) {
-          el.focus();
-          el.setSelectionRange(accepted.length, accepted.length);
-        }
+        editorRef.current?.focus('end');
       });
       return;
     }
@@ -1674,7 +1692,7 @@ export function WorkbenchAssistantPanel({
       setNextStepSuggestion('');
       return;
     }
-    if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
+    if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
       event.preventDefault();
       if (!busy) handleSubmitText(input);
     }
@@ -1962,13 +1980,11 @@ export function WorkbenchAssistantPanel({
                   compact
                   variant={isDockedCopilot ? 'card' : 'embedded'}
                   value={input}
-                  onChange={(val, caretIndex) => {
-                    setInput(val);
-                    syncMentionFromText(val, caretIndex);
-                  }}
-                  onTextareaClick={(caretIndex) => syncMentionFromText(input, caretIndex)}
+                  onChange={setInput}
+                  onMentionMatch={handleMentionMatch}
+                  getEntityTooltip={getEntityTooltip}
                   onKeyDown={handleComposerKeyDown}
-                  textareaRef={textareaRef}
+                  editorRef={editorRef}
                   placeholder={placeholder}
                   ghostSuggestion={activeGhostSuggestion || undefined}
                   maxHeight={isDockedCopilot ? 160 : 120}
@@ -2281,13 +2297,11 @@ export function WorkbenchAssistantPanel({
                 <PromptComposer
                   compact={!isCenteredBuild}
           value={input}
-          onChange={(val, caretIndex) => {
-            setInput(val);
-            syncMentionFromText(val, caretIndex);
-          }}
-          onTextareaClick={(caretIndex) => syncMentionFromText(input, caretIndex)}
+          onChange={setInput}
+          onMentionMatch={handleMentionMatch}
+          getEntityTooltip={getEntityTooltip}
           onKeyDown={handleComposerKeyDown}
-          textareaRef={textareaRef}
+          editorRef={editorRef}
           placeholder={placeholder}
           ghostSuggestion={activeGhostSuggestion || undefined}
           disabled={scaffolding}

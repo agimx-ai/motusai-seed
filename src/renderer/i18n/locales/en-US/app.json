@@ -782,7 +782,6 @@
       "errorTitle": "Failed to load data catalog",
       "noMatch": "No dataset matching “{{query}}”",
       "emptyCatalog": "No authorized datasets available for your account",
-      "fieldCount": "{{count}} fields",
       "maxSelectedWarning": "You can reference up to {{max}} datasets at once",
       "relationsPrefix": "Relations: {{items}}",
       "relationsMore": " ({{count}} total)",

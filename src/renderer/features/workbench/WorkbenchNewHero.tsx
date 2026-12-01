@@ -19,7 +19,11 @@ import type {
   WorkbenchDatasetCatalogResult,
 } from '../../../shared/contracts';
 import { AppLogo } from '../../components/AppBrand';
-import { PromptComposer } from '../../components/PromptComposer';
+import {
+  PromptComposer,
+  type PromptRichEditorHandle,
+  type PromptRichMentionMatch,
+} from '../../components/PromptComposer';
 import {
   buildAgentCapabilityLabels,
   buildAgentPickerModels,
@@ -33,11 +37,10 @@ import {
 } from './workbench-attachments';
 import {
   MAX_WORKBENCH_DATASET_MENTIONS,
-  applyMentionSelection,
   datasetItemToAttachment,
-  detectActiveMention,
+  extractInlineDatasetIds,
   filterDatasetsByQuery,
-  type ActiveMentionMatch,
+  formatDatasetTooltip,
 } from './workbench-mentions';
 import { WorkbenchAttachmentTray } from './WorkbenchAttachmentTray';
 import { WorkbenchMentionPopover } from './WorkbenchMentionPopover';
@@ -90,9 +93,11 @@ export function WorkbenchNewHero({
   const [selectedModel, setSelectedModel] = useState(initialHeroPrefs.model);
   const [selectedThinking, setSelectedThinking] = useState(initialHeroPrefs.thinking);
   const [attachments, setAttachments] = useState<WorkbenchAttachmentDraft[]>(initialDraft.attachments);
-  const [selectedDatasets, setSelectedDatasets] = useState<WorkbenchDatasetCatalogItem[]>(initialDraft.selectedDatasets);
+  const [knownDatasetsById, setKnownDatasetsById] = useState<Record<string, WorkbenchDatasetCatalogItem>>(() =>
+    Object.fromEntries(initialDraft.selectedDatasets.map((d) => [d.datasetId, d])),
+  );
   const [mentionOpen, setMentionOpen] = useState(false);
-  const [mentionMatch, setMentionMatch] = useState<ActiveMentionMatch | null>(null);
+  const [mentionMatch, setMentionMatch] = useState<PromptRichMentionMatch | null>(null);
   const [mentionActiveIndex, setMentionActiveIndex] = useState(0);
   const [datasetCatalog, setDatasetCatalog] = useState<WorkbenchDatasetCatalogResult | null>(null);
   const [datasetLoading, setDatasetLoading] = useState(false);
@@ -101,7 +106,7 @@ export function WorkbenchNewHero({
   const [composerOverlayActive, setComposerOverlayActive] = useState(false);
   const [collapsedSlotHeight, setCollapsedSlotHeight] = useState<number | null>(null);
 
-  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const editorRef = useRef<PromptRichEditorHandle>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const composerAnchorRef = useRef<HTMLDivElement>(null);
 
@@ -150,9 +155,15 @@ export function WorkbenchNewHero({
   const thinkingLabels = useMemo(() => buildAgentThinkingLabels(t), [t]);
   const hasImageAttachments = attachments.some((item) => item.attachment.kind === 'image');
   const imageBlockedByModel = hasImageAttachments && !supportsVision;
-  const selectedDatasetIds = useMemo(
-    () => new Set(selectedDatasets.map((d) => d.datasetId)),
-    [selectedDatasets],
+  const referencedDatasetIds = useMemo(() => extractInlineDatasetIds(prompt), [prompt]);
+  const selectedDatasetIds = useMemo(() => new Set(referencedDatasetIds), [referencedDatasetIds]);
+  const selectedDatasets = useMemo(
+    () =>
+      referencedDatasetIds.flatMap((id) => {
+        const item = knownDatasetsById[id];
+        return item ? [item] : [];
+      }),
+    [knownDatasetsById, referencedDatasetIds],
   );
   const filteredDatasets = useMemo(
     () => filterDatasetsByQuery(datasetCatalog?.datasets ?? [], mentionMatch?.query ?? ''),
@@ -166,6 +177,15 @@ export function WorkbenchNewHero({
     try {
       const result = await api({ refresh });
       setDatasetCatalog(result);
+      if (result.datasets?.length) {
+        setKnownDatasetsById((prev) => {
+          const next = { ...prev };
+          for (const item of result.datasets) {
+            next[item.datasetId] = item;
+          }
+          return next;
+        });
+      }
     } catch (err) {
       setDatasetCatalog({
         status: 'error',
@@ -177,9 +197,8 @@ export function WorkbenchNewHero({
     }
   }, []);
 
-  const syncMentionFromText = useCallback(
-    (nextValue: string, caretIndex: number) => {
-      const match = detectActiveMention(nextValue, caretIndex);
+  const handleMentionMatch = useCallback(
+    (match: PromptRichMentionMatch | null) => {
       if (match) {
         setMentionMatch(match);
         setMentionActiveIndex(0);
@@ -199,45 +218,37 @@ export function WorkbenchNewHero({
 
   const handleSelectDataset = useCallback(
     (item: WorkbenchDatasetCatalogItem) => {
-      const fromTyping = mentionMatch !== null;
-      if (fromTyping) {
-        const applied = applyMentionSelection(prompt, mentionMatch);
-        setPrompt(applied.nextText);
-        setMentionMatch(null);
-        setMentionOpen(false);
-        setSelectedDatasets((prev) => {
-          if (prev.some((d) => d.datasetId === item.datasetId)) return prev;
-          if (prev.length >= MAX_WORKBENCH_DATASET_MENTIONS) {
-            toast.warning(t('workbench.mention.maxSelectedWarning', { max: MAX_WORKBENCH_DATASET_MENTIONS }));
-            return prev;
-          }
-          return [...prev, item];
-        });
-        requestAnimationFrame(() => {
-          const el = textareaRef.current;
-          if (el) {
-            el.focus();
-            el.setSelectionRange(applied.nextCaret, applied.nextCaret);
-          }
-        });
-      } else {
-        setSelectedDatasets((prev) => {
-          if (prev.some((d) => d.datasetId === item.datasetId)) {
-            return prev.filter((d) => d.datasetId !== item.datasetId);
-          }
-          if (prev.length >= MAX_WORKBENCH_DATASET_MENTIONS) {
-            toast.warning(t('workbench.mention.maxSelectedWarning', { max: MAX_WORKBENCH_DATASET_MENTIONS }));
-            return prev;
-          }
-          return [...prev, item];
-        });
+      if (
+        !referencedDatasetIds.includes(item.datasetId) &&
+        referencedDatasetIds.length >= MAX_WORKBENCH_DATASET_MENTIONS
+      ) {
+        toast.warning(
+          t('workbench.mention.maxSelectedWarning', { max: MAX_WORKBENCH_DATASET_MENTIONS }),
+        );
+        return;
       }
+      setKnownDatasetsById((prev) => ({ ...prev, [item.datasetId]: item }));
+      editorRef.current?.insertInlineEntity(
+        { kind: 'dataset', id: item.datasetId, label: item.displayName },
+        mentionMatch,
+      );
+      setMentionMatch(null);
+      setMentionOpen(false);
     },
-    [mentionMatch, prompt, t],
+    [mentionMatch, referencedDatasetIds, t],
+  );
+
+  const getEntityTooltip = useCallback(
+    (kind: 'dataset', id: string) => {
+      if (kind !== 'dataset') return undefined;
+      const item = knownDatasetsById[id];
+      return item ? formatDatasetTooltip(item, t) : id;
+    },
+    [knownDatasetsById, t],
   );
 
   useEffect(() => {
-    textareaRef.current?.focus();
+    editorRef.current?.focus();
     void window.motusSeed
       ?.agentSettingsSnapshot()
       .then((snap) => {
@@ -360,7 +371,6 @@ export function WorkbenchNewHero({
     clearComposerDraft(HERO_COMPOSER_SCOPE);
     setPrompt('');
     setAttachments([]);
-    setSelectedDatasets([]);
     setMentionOpen(false);
     setMentionMatch(null);
     setComposerExpanded(false);
@@ -412,11 +422,9 @@ export function WorkbenchNewHero({
             expanded={composerExpanded}
             onExpandedChange={handleComposerExpandedChange}
             onExpandTransitionEnd={handleComposerExpandTransitionEnd}
-          onChange={(val, caretIndex) => {
-            setPrompt(val);
-            syncMentionFromText(val, caretIndex);
-          }}
-          onTextareaClick={(caretIndex) => syncMentionFromText(prompt, caretIndex)}
+          onChange={(val) => setPrompt(val)}
+          onMentionMatch={handleMentionMatch}
+          getEntityTooltip={getEntityTooltip}
           onKeyDown={(event) => {
             if (mentionOpen) {
               if (event.key === 'Escape') {
@@ -435,7 +443,7 @@ export function WorkbenchNewHero({
                 setMentionActiveIndex((prev) => (prev - 1 + filteredDatasets.length) % filteredDatasets.length);
                 return;
               }
-              if ((event.key === 'Enter' || event.key === 'Tab') && !event.shiftKey && !event.nativeEvent.isComposing) {
+              if ((event.key === 'Enter' || event.key === 'Tab') && !event.shiftKey && !event.isComposing) {
                 const candidate = filteredDatasets[mentionActiveIndex];
                 if (candidate) {
                   event.preventDefault();
@@ -444,14 +452,13 @@ export function WorkbenchNewHero({
                 }
               }
             }
-            if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
+            if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
               event.preventDefault();
               submitText(prompt);
             }
           }}
-          textareaRef={textareaRef}
+          editorRef={editorRef}
           placeholder={dragActive ? t('workbench.hero.dropFiles') : t('workbench.hero.placeholder')}
-          rows={2}
           disabled={busy}
           resolvedTheme={resolvedTheme}
           voiceDisabled={busy}
@@ -496,14 +503,10 @@ export function WorkbenchNewHero({
             />
           }
           headerSlot={
-            attachments.length > 0 || selectedDatasets.length > 0 || imageBlockedByModel ? (
+            attachments.length > 0 || imageBlockedByModel ? (
               <WorkbenchAttachmentTray
                 attachments={attachments}
                 onRemoveAttachment={(id) => setAttachments((prev) => prev.filter((a) => a.id !== id))}
-                datasets={selectedDatasets}
-                onRemoveDataset={(datasetId) =>
-                  setSelectedDatasets((prev) => prev.filter((item) => item.datasetId !== datasetId))
-                }
                 imageBlockedWarning={
                   imageBlockedByModel
                     ? {

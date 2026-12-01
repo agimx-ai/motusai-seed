@@ -1,6 +1,5 @@
 import {
   AlertTriangle,
-  Database,
   File as FileGenericIcon,
   FileArchive,
   FileAudio,
@@ -15,15 +14,11 @@ import {
 import { cn, ImagePreview, PreviewDialog } from '@motus-ai/seed-sdk/react';
 import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import type { WorkbenchDatasetCatalogItem } from '../../../shared/contracts';
 import type { WorkbenchAttachmentDraft } from './workbench-attachments';
-import { formatDatasetTooltip } from './workbench-mentions';
 
 export type WorkbenchAttachmentTrayProps = {
   attachments: WorkbenchAttachmentDraft[];
   onRemoveAttachment: (id: string) => void;
-  datasets?: WorkbenchDatasetCatalogItem[];
-  onRemoveDataset?: (datasetId: string) => void;
   imageBlockedWarning?: {
     message: string;
     actionLabel: string;
@@ -372,15 +367,12 @@ function renderFooterIcon(category: CardCategory) {
 export function WorkbenchAttachmentTray({
   attachments,
   onRemoveAttachment,
-  datasets,
-  onRemoveDataset,
   imageBlockedWarning,
   size = 'md',
   className,
 }: WorkbenchAttachmentTrayProps) {
   const { t } = useTranslation();
   const [previewItem, setPreviewItem] = useState<WorkbenchAttachmentDraft | null>(null);
-  const hasDatasets = Boolean(datasets && datasets.length > 0);
   const hasAttachments = attachments.length > 0;
 
   useEffect(() => {
@@ -417,42 +409,12 @@ export function WorkbenchAttachmentTray({
         : undefined
     : undefined;
 
-  if (!hasAttachments && !hasDatasets && !imageBlockedWarning) {
+  if (!hasAttachments && !imageBlockedWarning) {
     return null;
   }
 
   return (
     <div className={cn('flex flex-col gap-1.5', className)}>
-      {hasDatasets && (
-        <div className="flex flex-wrap items-center gap-1.5">
-          {datasets!.map((ds) => (
-            <div
-              key={ds.datasetId}
-              title={formatDatasetTooltip(ds, t)}
-              className="inline-flex max-w-[240px] items-center gap-1.5 rounded-full border border-[#007aff]/25 bg-[#007aff]/[0.07] py-0.5 pr-1.5 pl-2 text-xs text-foreground dark:border-[#0a84ff]/30 dark:bg-[#0a84ff]/12"
-            >
-              <Database size={12} className="shrink-0 text-[#007aff] dark:text-[#0a84ff]" />
-              <span className="min-w-0 truncate text-[11.5px] font-medium text-[#0066d6] dark:text-[#66b0ff]">
-                {ds.displayName}
-              </span>
-              {onRemoveDataset && (
-                <button
-                  type="button"
-                  onClick={() => onRemoveDataset(ds.datasetId)}
-                  aria-label={t('workbench.attachment.removeAria', {
-                    name: ds.displayName,
-                    defaultValue: `移除 ${ds.displayName}`,
-                  })}
-                  className="grid h-4 w-4 shrink-0 cursor-pointer place-items-center rounded-full text-muted-foreground transition-colors hover:bg-background hover:text-foreground"
-                >
-                  <X size={10} />
-                </button>
-              )}
-            </div>
-          ))}
-        </div>
-      )}
-
       {hasAttachments && (
         <div
           data-slot="workbench-attachment-strip"

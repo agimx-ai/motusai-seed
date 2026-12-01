@@ -8,6 +8,19 @@ import { seedI18nResources } from '../../i18n/resources';
 import { resetWorkbenchComposerStoreForTest } from './workbench-composer-store';
 import { WorkbenchNewHero } from './WorkbenchNewHero';
 
+if (typeof Element !== 'undefined' && !Element.prototype.getClientRects) {
+  Element.prototype.getClientRects = () =>
+    ({ length: 0, item: () => null, [Symbol.iterator]: function* () {} }) as unknown as DOMRectList;
+}
+if (typeof Range !== 'undefined' && !Range.prototype.getClientRects) {
+  Range.prototype.getClientRects = () =>
+    ({ length: 0, item: () => null, [Symbol.iterator]: function* () {} }) as unknown as DOMRectList;
+}
+if (typeof Range !== 'undefined' && !Range.prototype.getBoundingClientRect) {
+  Range.prototype.getBoundingClientRect = () =>
+    ({ x: 0, y: 0, width: 0, height: 0, top: 0, left: 0, right: 0, bottom: 0, toJSON: () => ({}) }) as DOMRect;
+}
+
 function setupHeroBridge() {
   const workbenchVoiceStart = vi.fn(async () => ({ sessionId: 'hero-voice-1' }));
   const workbenchVoiceStop = vi.fn(async () => ({ text: '创建一个季度预算看板', durationMs: 2100 }));
@@ -55,6 +68,15 @@ function renderHero(props: {
   };
 }
 
+function pastePlainText(textbox: HTMLElement, text: string) {
+  fireEvent.paste(textbox, {
+    clipboardData: {
+      getData: (type: string) => (type === 'text/plain' ? text : ''),
+      files: [],
+    },
+  });
+}
+
 describe('WorkbenchNewHero voice input', () => {
   beforeEach(() => {
     resetWorkbenchComposerStoreForTest();
@@ -84,8 +106,8 @@ describe('WorkbenchNewHero voice input', () => {
     fireEvent.click(screen.getByRole('button', { name: '完成语音输入' }));
     await waitFor(() => expect(bridge.workbenchVoiceStop).toHaveBeenCalledWith('hero-voice-1'));
 
-    const textbox = (await screen.findByRole('textbox')) as HTMLTextAreaElement;
-    expect(textbox.value).toBe('创建一个季度预算看板');
+    const textbox = await screen.findByRole('textbox');
+    expect(textbox.textContent).toBe('创建一个季度预算看板');
 
     fireEvent.click(screen.getByRole('button', { name: '发送' }));
     expect(onSubmitPrompt).toHaveBeenCalledWith(
@@ -134,7 +156,7 @@ describe('WorkbenchNewHero voice input', () => {
     expect(dataCommand.getAttribute('aria-checked')).toBe('true');
 
     const textbox = screen.getByRole('textbox');
-    fireEvent.change(textbox, { target: { value: '生成实时运营看板' } });
+    pastePlainText(textbox, '生成实时运营看板');
     fireEvent.click(screen.getByRole('button', { name: '发送' }));
 
     expect(onSubmitPrompt).toHaveBeenCalledWith(
@@ -170,8 +192,8 @@ describe('WorkbenchNewHero voice input', () => {
     const onSubmitFirst = vi.fn();
     const { container } = renderHero({ onSubmitPrompt: onSubmitFirst });
 
-    const textbox = (await screen.findByRole('textbox')) as HTMLTextAreaElement;
-    fireEvent.change(textbox, { target: { value: '写到一半的工作台想法' } });
+    const textbox = await screen.findByRole('textbox');
+    pastePlainText(textbox, '写到一半的工作台想法');
     fireEvent.click(screen.getByRole('radio', { name: '暖调编辑风' }));
 
     const pickerTrigger = (await waitFor(() => {
@@ -188,8 +210,8 @@ describe('WorkbenchNewHero voice input', () => {
     const onSubmitSecond = vi.fn();
     renderHero({ onSubmitPrompt: onSubmitSecond });
 
-    const restoredBox = (await screen.findByRole('textbox')) as HTMLTextAreaElement;
-    expect(restoredBox.value).toBe('写到一半的工作台想法');
+    const restoredBox = await screen.findByRole('textbox');
+    expect(restoredBox.textContent).toBe('写到一半的工作台想法');
     expect(screen.getByRole('radio', { name: '暖调编辑风' }).getAttribute('aria-checked')).toBe('true');
     expect(await screen.findByRole('button', { name: '默认模型: Model Beta' })).toBeTruthy();
 
@@ -205,8 +227,8 @@ describe('WorkbenchNewHero voice input', () => {
 
     cleanup();
     renderHero({});
-    const afterSubmitBox = (await screen.findByRole('textbox')) as HTMLTextAreaElement;
-    expect(afterSubmitBox.value).toBe('');
+    const afterSubmitBox = await screen.findByRole('textbox');
+    expect(afterSubmitBox.textContent).toBe('');
     expect(screen.getByRole('radio', { name: '暖调编辑风' }).getAttribute('aria-checked')).toBe('true');
     expect(await screen.findByRole('button', { name: '默认模型: Model Beta' })).toBeTruthy();
   });

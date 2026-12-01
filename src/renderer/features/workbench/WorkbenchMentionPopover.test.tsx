@@ -107,7 +107,7 @@ describe('WorkbenchMentionPopover', () => {
     const options = screen.getAllByRole('option');
     expect(options).toHaveLength(2);
     expect(options[0]?.textContent).toContain('TC子件BOM明细');
-    expect(options[0]?.textContent).toContain('11 个字段');
+    expect(options[0]?.textContent).not.toContain('11 个字段');
     expect(options[0]?.textContent).not.toContain('oms_bom_detail');
     expect(options[0]?.textContent).not.toContain('TTL 缓存');
 

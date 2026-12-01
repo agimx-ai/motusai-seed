@@ -82,7 +82,7 @@ export function WorkbenchMentionPopover({
       data-slot="mention-popover-panel"
       role="listbox"
       aria-label={t('workbench.mention.datasetsGroup')}
-      className={`absolute ${positionClass} z-50 overflow-hidden rounded-[16px] border border-black/[0.08] bg-white text-black/90 shadow-[0_12px_40px_-12px_rgba(0,0,0,0.22)] dark:border-white/[0.08] dark:bg-[#1c1c1c] dark:text-white/90 dark:shadow-[0_12px_40px_-12px_rgba(0,0,0,0.68)]`}
+      className={`absolute ${positionClass} z-50 overflow-hidden rounded-[16px] border border-black/[0.08] bg-white text-black/90 shadow-[var(--overlay-shadow)] dark:border-white/[0.08] dark:bg-[#1c1c1c] dark:text-white/90`}
     >
       <div
         ref={listRef}
@@ -166,9 +166,6 @@ export function WorkbenchMentionPopover({
               >
                 <Database className="size-3.5 shrink-0 opacity-50" />
                 <span className="min-w-0 flex-1 truncate">{item.displayName}</span>
-                <span className="shrink-0 text-[11.5px] font-normal tabular-nums text-black/40 dark:text-white/40">
-                  {t('workbench.mention.fieldCount', { count: item.fields.length })}
-                </span>
                 {isSelected && <Check className="size-3.5 shrink-0 opacity-65" />}
               </button>
             );

@@ -697,3 +697,21 @@
   animation: none;
   opacity: 0;
 }
+
+.ProseMirror {
+  outline: none;
+}
+
+.ProseMirror p {
+  margin: 0;
+}
+
+.ProseMirror-selectednode[data-inline-entity] {
+  outline: none;
+  box-shadow: 0 0 0 2px rgba(15, 118, 110, 0.35);
+}
+
+:root.dark .ProseMirror-selectednode[data-inline-entity],
+:root[data-theme='dark'] .ProseMirror-selectednode[data-inline-entity] {
+  box-shadow: 0 0 0 2px rgba(45, 212, 191, 0.45);
+}

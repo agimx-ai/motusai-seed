@@ -599,8 +599,8 @@ describe('ElectronWorkbenchChatTransport', () => {
     expect(parsedLegacy.attachedFileNames).toEqual(['orders.xlsx', 'project.zip']);
   });
 
-  it('strips referenced live enterprise datasets block from user display prompt and extracts dataset names', () => {
-    const parsed = parsePromptAttachmentsDisplay(
+  it('strips referenced live enterprise datasets block from user display prompt without duplicating inline tokens', () => {
+    const legacyParsed = parsePromptAttachmentsDisplay(
       [
         '做一个工单看板',
         '',
@@ -609,8 +609,22 @@ describe('ElectronWorkbenchChatTransport', () => {
         '  fields: order_no (工单号: string [filter])',
       ].join('\n'),
     );
-    expect(parsed.text).toBe('做一个工单看板');
-    expect(parsed.attachedFileNames).toEqual(['生产工单台账']);
+    expect(legacyParsed.text).toBe('做一个工单看板');
+    expect(legacyParsed.attachedFileNames).toEqual(['生产工单台账']);
+
+    const inlineParsed = parsePromptAttachmentsDisplay(
+      [
+        '帮我把 @[TC组套主档](dataset:oms_bom_header) 和 @[TC子件BOM明细](dataset:oms_bom_detail) 关联起来',
+        '',
+        '[Referenced live enterprise datasets — bind via useDatasetQuery, declare in meta.json datasets, and inspect samples with workbench_preview_dataset]',
+        '- dataset_id="oms_bom_header" name="TC组套主档" source="sql_db" cache_policy="no_store" operations=[read]',
+        '- dataset_id="oms_bom_detail" name="TC子件BOM明细" source="sql_db" cache_policy="no_store" operations=[read]',
+      ].join('\n'),
+    );
+    expect(inlineParsed.text).toBe(
+      '帮我把 @[TC组套主档](dataset:oms_bom_header) 和 @[TC子件BOM明细](dataset:oms_bom_detail) 关联起来',
+    );
+    expect(inlineParsed.attachedFileNames).toEqual([]);
   });
 
   it('forwards workbench-copilot profile cleanly and suppresses canvas build draw overlays', async () => {

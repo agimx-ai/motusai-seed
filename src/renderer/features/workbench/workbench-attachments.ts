@@ -2,6 +2,7 @@ import type { FileUIPart } from 'ai';
 import type { TFunction } from 'i18next';
 import type { BuiltinAgentModelSummary } from '../../../shared/agent-runtime';
 import type { WorkbenchBuildAttachment } from '../../../shared/contracts';
+import { hasInlineDatasetToken } from './workbench-mentions';
 
 export const MAX_IMAGE_EDGE_PX = 1600;
 export const MAX_TEXT_CHARS = 24_000;
@@ -92,13 +93,17 @@ export function parsePromptAttachmentsDisplay(rawText: string): {
     },
   );
 
+  const inlineDatasetMentionPresent = hasInlineDatasetToken(cleaned);
+
   cleaned = cleaned.replace(
     /\n*\[Referenced live enterprise datasets[^\]]*\]\n([\s\S]*)$/,
     (_, block: string) => {
-      const nameRe = /name="([^"]*)"/g;
-      let match: RegExpExecArray | null;
-      while ((match = nameRe.exec(block)) !== null) {
-        if (match[1]) attachedFileNames.push(match[1]);
+      if (!inlineDatasetMentionPresent) {
+        const nameRe = /name="([^"]*)"/g;
+        let match: RegExpExecArray | null;
+        while ((match = nameRe.exec(block)) !== null) {
+          if (match[1]) attachedFileNames.push(match[1]);
+        }
       }
       return '';
     },

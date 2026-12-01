@@ -24,6 +24,19 @@ if (typeof globalThis.ResizeObserver === 'undefined') {
   };
 }
 
+if (typeof Element !== 'undefined' && !Element.prototype.getClientRects) {
+  Element.prototype.getClientRects = () =>
+    ({ length: 0, item: () => null, [Symbol.iterator]: function* () {} }) as unknown as DOMRectList;
+}
+if (typeof Range !== 'undefined' && !Range.prototype.getClientRects) {
+  Range.prototype.getClientRects = () =>
+    ({ length: 0, item: () => null, [Symbol.iterator]: function* () {} }) as unknown as DOMRectList;
+}
+if (typeof Range !== 'undefined' && !Range.prototype.getBoundingClientRect) {
+  Range.prototype.getBoundingClientRect = () =>
+    ({ x: 0, y: 0, width: 0, height: 0, top: 0, left: 0, right: 0, bottom: 0, toJSON: () => ({}) }) as DOMRect;
+}
+
 function setupMockBridge() {
   const workbenchVoiceStart = vi.fn(async () => ({ sessionId: 'voice-sess-1' }));
   const workbenchVoiceStop = vi.fn(async () => ({ text: '把这个表格改成折线图', durationMs: 2400 }));
@@ -75,6 +88,15 @@ function renderPanel(props: {
   );
 }
 
+function pastePlainText(textbox: HTMLElement, text: string) {
+  fireEvent.paste(textbox, {
+    clipboardData: {
+      getData: (type: string) => (type === 'text/plain' ? text : ''),
+      files: [],
+    },
+  });
+}
+
 describe('WorkbenchAssistantPanel dual-mode layout', () => {
   beforeEach(() => {
     resetWorkbenchComposerStoreForTest();
@@ -104,7 +126,8 @@ describe('WorkbenchAssistantPanel dual-mode layout', () => {
     renderPanel({ profile: 'workbench-copilot', open: true, onOpenChange });
 
     expect(screen.getByRole('complementary', { name: '工作台业务助手' })).toBeTruthy();
-    expect(screen.getByPlaceholderText('有什么需要帮忙的？')).toBeTruthy();
+    expect(screen.getByRole('textbox', { name: '有什么需要帮忙的？' })).toBeTruthy();
+    expect(screen.getByText('有什么需要帮忙的？')).toBeTruthy();
     expect(screen.queryByRole('button', { name: '打开工作台业务助手' })).toBeNull();
 
     const minimizeBtn = screen.getByRole('button', { name: '收起' });
@@ -137,8 +160,8 @@ describe('WorkbenchAssistantPanel dual-mode layout', () => {
 
     fireEvent.click(confirmBtn);
     await waitFor(() => expect(bridge.workbenchVoiceStop).toHaveBeenCalledWith('voice-sess-1'));
-    const textbox = (await screen.findByRole('textbox')) as HTMLTextAreaElement;
-    expect(textbox.value).toBe('把这个表格改成折线图');
+    const textbox = await screen.findByRole('textbox');
+    expect(textbox.textContent).toBe('把这个表格改成折线图');
 
     fireEvent.click(screen.getByRole('button', { name: '语音输入' }));
     await waitFor(() => expect(bridge.workbenchVoiceStart).toHaveBeenCalledTimes(2));
@@ -673,9 +696,11 @@ describe('WorkbenchAssistantPanel dual-mode layout', () => {
     expect(ghost.textContent).toContain('给表格增加按状态筛选和导出 CSV');
     expect(ghost.textContent).toContain('Tab');
 
-    const textbox = screen.getByRole('textbox') as HTMLTextAreaElement;
+    const textbox = screen.getByRole('textbox');
     fireEvent.keyDown(textbox, { key: 'Tab' });
-    expect(textbox.value).toBe('给表格增加按状态筛选和导出 CSV');
+    await waitFor(() => {
+      expect(textbox.textContent).toBe('给表格增加按状态筛选和导出 CSV');
+    });
     expect(first.container.querySelector('[data-slot="prompt-composer-ghost"]')).toBeNull();
     expect(workbenchBuildSubmit).not.toHaveBeenCalled();
     first.unmount();
@@ -698,9 +723,9 @@ describe('WorkbenchAssistantPanel dual-mode layout', () => {
     await waitFor(() => {
       expect(second.container.querySelector('[data-slot="prompt-composer-ghost"]')).toBeTruthy();
     });
-    const secondBox = screen.getByRole('textbox') as HTMLTextAreaElement;
+    const secondBox = screen.getByRole('textbox');
     fireEvent.keyDown(secondBox, { key: 'Escape' });
-    expect(secondBox.value).toBe('');
+    expect(secondBox.textContent).toBe('');
     expect(second.container.querySelector('[data-slot="prompt-composer-ghost"]')).toBeNull();
   });
 
@@ -760,9 +785,11 @@ describe('WorkbenchAssistantPanel dual-mode layout', () => {
     expect(ghost.textContent).toContain('列出偏差超过 30% 的 SKU 明细');
     expect(ghost.textContent).toContain('Tab');
 
-    const textbox = screen.getByRole('textbox') as HTMLTextAreaElement;
+    const textbox = screen.getByRole('textbox');
     fireEvent.keyDown(textbox, { key: 'Tab' });
-    expect(textbox.value).toBe('列出偏差超过 30% 的 SKU 明细');
+    await waitFor(() => {
+      expect(textbox.textContent).toBe('列出偏差超过 30% 的 SKU 明细');
+    });
     expect(rendered.container.querySelector('[data-slot="prompt-composer-ghost"]')).toBeNull();
   });
 
@@ -806,9 +833,9 @@ describe('WorkbenchAssistantPanel dual-mode layout', () => {
     expect(aside.getAttribute('data-presentation')).toBe('centered');
     expect(screen.queryByRole('button', { name: '新建对话' })).toBeNull();
 
-    const textbox = screen.getByRole('textbox') as HTMLTextAreaElement;
-    fireEvent.change(textbox, { target: { value: '加上周同比柱状图' } });
-    expect(textbox.value).toBe('加上周同比柱状图');
+    const textbox = screen.getByRole('textbox');
+    pastePlainText(textbox, '加上周同比柱状图');
+    expect(textbox.textContent).toBe('加上周同比柱状图');
 
     rerender(
       <I18nextProvider i18n={i18n}>
@@ -826,7 +853,7 @@ describe('WorkbenchAssistantPanel dual-mode layout', () => {
 
     expect(aside.getAttribute('data-presentation')).toBe('docked');
     expect(screen.getByRole('button', { name: '新建对话' })).toBeTruthy();
-    expect((screen.getByRole('textbox') as HTMLTextAreaElement).value).toBe('加上周同比柱状图');
+    expect(screen.getByRole('textbox').textContent).toBe('加上周同比柱状图');
   });
 
   it('steps through multi-question ask card with x/n counter, auto-advances single-select, preserves answers, and supports Stop', async () => {
@@ -972,7 +999,7 @@ describe('WorkbenchAssistantPanel dual-mode layout', () => {
         ],
       }),
     );
-    expect(await screen.findByPlaceholderText('说说哪里想调整…')).toBeTruthy();
+    expect(await screen.findByRole('textbox', { name: '说说哪里想调整…' })).toBeTruthy();
 
     // Stop button inside the Ask card cancels the active run and restores composer
     cleanup();
@@ -993,7 +1020,7 @@ describe('WorkbenchAssistantPanel dual-mode layout', () => {
     expect(await screen.findByRole('region', { name: '确认看板方向' })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: '停止' }));
     await waitFor(() => expect(workbenchBuildCancel).toHaveBeenCalledWith('run-step-1'));
-    expect(await screen.findByPlaceholderText('说说哪里想调整…')).toBeTruthy();
+    expect(await screen.findByRole('textbox', { name: '说说哪里想调整…' })).toBeTruthy();
   });
 
   it('shows recent chats dropdown only for workbench-copilot and supports switching, deleting, and Escape close', async () => {
@@ -1180,8 +1207,8 @@ describe('WorkbenchAssistantPanel dual-mode layout', () => {
       </I18nextProvider>,
     );
 
-    const boxA = (await screen.findByRole('textbox')) as HTMLTextAreaElement;
-    fireEvent.change(boxA, { target: { value: '给工作台 A 增加导出' } });
+    const boxA = await screen.findByRole('textbox');
+    pastePlainText(boxA, '给工作台 A 增加导出');
 
     const pickerTrigger = (await waitFor(() => {
       const btn = container.querySelector('button[aria-label^="默认模型"]');
@@ -1206,10 +1233,10 @@ describe('WorkbenchAssistantPanel dual-mode layout', () => {
       </I18nextProvider>,
     );
     await waitFor(() => {
-      expect((screen.getByRole('textbox') as HTMLTextAreaElement).value).toBe('');
+      expect(screen.getByRole('textbox').textContent).toBe('');
     });
     expect(screen.getByRole('button', { name: '默认模型: GPT-5' })).toBeTruthy();
-    fireEvent.change(screen.getByRole('textbox'), { target: { value: '工作台 B 的草稿' } });
+    pastePlainText(screen.getByRole('textbox'), '工作台 B 的草稿');
 
     // Switch to copilot on app-a -> clean composer & independent model
     rerender(
@@ -1225,9 +1252,9 @@ describe('WorkbenchAssistantPanel dual-mode layout', () => {
       </I18nextProvider>,
     );
     await waitFor(() => {
-      expect((screen.getByRole('textbox') as HTMLTextAreaElement).value).toBe('');
+      expect(screen.getByRole('textbox').textContent).toBe('');
     });
-    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Copilot 查数问题' } });
+    pastePlainText(screen.getByRole('textbox'), 'Copilot 查数问题');
 
     // Switch back to app-a build -> both draft and Claude Opus restored
     rerender(
@@ -1243,14 +1270,14 @@ describe('WorkbenchAssistantPanel dual-mode layout', () => {
       </I18nextProvider>,
     );
     await waitFor(() => {
-      expect((screen.getByRole('textbox') as HTMLTextAreaElement).value).toBe('给工作台 A 增加导出');
+      expect(screen.getByRole('textbox').textContent).toBe('给工作台 A 增加导出');
     });
     expect(screen.getByRole('button', { name: '默认模型: Claude Opus' })).toBeTruthy();
 
     // Clicking "新建对话" keeps the in-progress draft in the input
     fireEvent.click(screen.getByRole('button', { name: '新建对话' }));
     await waitFor(() => {
-      expect((screen.getByRole('textbox') as HTMLTextAreaElement).value).toBe('给工作台 A 增加导出');
+      expect(screen.getByRole('textbox').textContent).toBe('给工作台 A 增加导出');
     });
 
     // Sending submits using the remembered model and clears draft (while retaining model)
@@ -1265,7 +1292,7 @@ describe('WorkbenchAssistantPanel dual-mode layout', () => {
       );
     });
     await waitFor(() => {
-      expect((screen.getByRole('textbox') as HTMLTextAreaElement).value).toBe('');
+      expect(screen.getByRole('textbox').textContent).toBe('');
     });
     expect(screen.getByRole('button', { name: '默认模型: Claude Opus' })).toBeTruthy();
   });
@@ -1441,10 +1468,10 @@ describe('WorkbenchAssistantPanel dual-mode layout', () => {
     // Floating copilot uses embedded variant (no outer rounded-14px bordered card shell inside footer)
     expect(composerRoot?.querySelector('.rounded-\\[14px\\]')).toBeNull();
 
-    const textbox = screen.getByRole('textbox') as HTMLTextAreaElement;
+    const textbox = screen.getByRole('textbox');
     expect(screen.queryByRole('button', { name: '展开输入框' })).toBeNull();
 
-    fireEvent.change(textbox, { target: { value: '第一行\n第二行\n第三行' } });
+    pastePlainText(textbox, '第一行\n第二行\n第三行');
     const expandBtn = screen.getByRole('button', { name: '展开输入框' });
     expect(expandBtn.getAttribute('aria-expanded')).toBe('false');
 
@@ -1586,5 +1613,70 @@ describe('WorkbenchAssistantPanel dual-mode layout', () => {
     expect(formatCalendarTime(threeDaysAgo, 'en-US', now).label).toBe('Sat 14:03');
     expect(formatCalendarTime(earlierThisYear, 'en-US', now).label).toBe('Nov 10, 09:05');
     expect(formatCalendarTime(prevYear, 'en-US', now).label).toBe('Dec 18, 2025, 14:03');
+  });
+
+  it('renders inline dataset entities in exact order inside sent user bubbles without duplicate pills and copies @label text', async () => {
+    const writeText = vi.fn(async () => undefined);
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText },
+    });
+
+    Object.defineProperty(window, 'motusSeed', {
+      configurable: true,
+      value: {
+        workbenchBuildSession: vi.fn(async () => ({
+          sessionKey: 'sess-inline-entity',
+          run: null,
+          messages: [
+            {
+              id: 'u-inline-1',
+              role: 'user',
+              created_at: '2026-12-01T08:00:00.000Z',
+              text: [
+                '帮我把 @[TC组套主档](dataset:oms_bom_header) 和 @[TC子件BOM明细](dataset:oms_bom_detail) 关联起来，按主档统计明细数',
+                '',
+                '[Referenced live enterprise datasets — bind via useDatasetQuery, declare in meta.json datasets, and inspect samples with workbench_preview_dataset]',
+                '- dataset_id="oms_bom_header" name="TC组套主档" source="sql_db" cache_policy="ttl(300s)" operations=[read]',
+                '- dataset_id="oms_bom_detail" name="TC子件BOM明细" source="sql_db" cache_policy="ttl(300s)" operations=[read]',
+              ].join('\n'),
+            },
+          ],
+        })),
+        agentSettingsSnapshot: vi.fn(async () => ({
+          models: [],
+          custom_profiles: [],
+          default_model_profile_id: '',
+          memory: { mode: 'manual', revision: 0, entries: [] },
+          skills: [],
+        })),
+        workbenchListDatasets: vi.fn(async () => ({ status: 'ready', datasets: [] })),
+        subscribe: vi.fn(() => () => {}),
+        workbenchVoiceStart: vi.fn(async () => ({ sessionId: 'v1' })),
+        workbenchVoiceStop: vi.fn(async () => ({ text: '', durationMs: 0 })),
+        workbenchVoiceCancel: vi.fn(async () => ({ ok: true as const })),
+      },
+    });
+
+    const { container } = renderPanel({ profile: 'workbench-build', open: true });
+
+    const userBubble = await waitFor(() => {
+      const msg = container.querySelector('[data-role="user"]');
+      expect(msg).toBeTruthy();
+      return msg!;
+    });
+
+    const chips = Array.from(userBubble.querySelectorAll('[data-inline-entity="dataset"]'));
+    expect(chips.map((el) => el.textContent)).toEqual(['TC组套主档', 'TC子件BOM明细']);
+    expect(userBubble.textContent).toContain('帮我把 TC组套主档 和 TC子件BOM明细 关联起来，按主档统计明细数');
+    // Must not render redundant top attachment pills for inline dataset tokens
+    expect(userBubble.querySelector('.lucide-file-text')).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: '复制消息' }));
+    await waitFor(() => {
+      expect(writeText).toHaveBeenCalledWith(
+        '帮我把 @TC组套主档 和 @TC子件BOM明细 关联起来，按主档统计明细数',
+      );
+    });
   });
 });

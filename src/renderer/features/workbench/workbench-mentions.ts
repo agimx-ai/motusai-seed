@@ -6,13 +6,81 @@ import type {
 
 export const MAX_WORKBENCH_DATASET_MENTIONS = 8;
 
+export type InlinePromptEntity = {
+  kind: 'dataset';
+  id: string;
+  label: string;
+};
+
+export type InlineTextSegment =
+  | { type: 'text'; text: string }
+  | { type: 'entity'; entity: InlinePromptEntity };
+
 export type ActiveMentionMatch = {
   startIndex: number;
   endIndex: number;
   query: string;
 };
 
-const MENTION_BOUNDARY_RE = /[\s,.;:!?(\[{'"，。！？、；：（【「『]/;
+export const MENTION_BOUNDARY_RE = /[\s,.;:!?(\[{'"，。！？、；：（【「『]/;
+const INLINE_DATASET_TOKEN_SOURCE = '@\\[([^\\]]+)\\]\\(dataset:([^\\s)]+)\\)';
+
+export function formatInlineDatasetToken(datasetId: string, displayName: string): string {
+  const safeId = datasetId.trim().replace(/[)\s]/g, '');
+  const safeLabel = (displayName || datasetId)
+    .replace(/[\r\n]+/g, ' ')
+    .replace(/\[/g, '(')
+    .replace(/\]/g, ')')
+    .trim();
+  return `@[${safeLabel || safeId}](dataset:${safeId})`;
+}
+
+export function parseInlineDatasetTokens(text: string): InlineTextSegment[] {
+  if (!text) return [];
+  const regex = new RegExp(INLINE_DATASET_TOKEN_SOURCE, 'g');
+  const segments: InlineTextSegment[] = [];
+  let cursor = 0;
+  let match: RegExpExecArray | null;
+  while ((match = regex.exec(text)) !== null) {
+    if (match.index > cursor) {
+      segments.push({ type: 'text', text: text.slice(cursor, match.index) });
+    }
+    const label = match[1]?.trim() ?? '';
+    const id = match[2]?.trim() ?? '';
+    if (id && label) {
+      segments.push({ type: 'entity', entity: { kind: 'dataset', id, label } });
+    } else {
+      segments.push({ type: 'text', text: match[0] });
+    }
+    cursor = regex.lastIndex;
+  }
+  if (cursor < text.length) {
+    segments.push({ type: 'text', text: text.slice(cursor) });
+  }
+  return segments;
+}
+
+export function extractInlineDatasetIds(text: string): string[] {
+  const ids: string[] = [];
+  const seen = new Set<string>();
+  for (const seg of parseInlineDatasetTokens(text)) {
+    if (seg.type !== 'entity') continue;
+    if (seen.has(seg.entity.id)) continue;
+    seen.add(seg.entity.id);
+    ids.push(seg.entity.id);
+  }
+  return ids;
+}
+
+export function formatInlineDatasetPlainText(text: string): string {
+  return parseInlineDatasetTokens(text)
+    .map((seg) => (seg.type === 'entity' ? `@${seg.entity.label}` : seg.text))
+    .join('');
+}
+
+export function hasInlineDatasetToken(text: string): boolean {
+  return new RegExp(INLINE_DATASET_TOKEN_SOURCE).test(text);
+}
 
 /**
  * Detects an active `@query` mention token directly before `caretIndex`.
@@ -39,24 +107,6 @@ export function detectActiveMention(text: string, caretIndex: number): ActiveMen
     }
   }
   return null;
-}
-
-/**
- * Removes the active `@query` token after the user picks a dataset chip so prompt text stays clean.
- */
-export function applyMentionSelection(
-  text: string,
-  match: ActiveMentionMatch,
-): { nextText: string; nextCaret: number } {
-  const before = text.slice(0, match.startIndex);
-  const after = text.slice(match.endIndex);
-
-  if (before.endsWith(' ') && after.startsWith(' ')) {
-    const combined = `${before}${after.slice(1)}`;
-    return { nextText: combined, nextCaret: before.length };
-  }
-  const combined = `${before}${after}`;
-  return { nextText: combined, nextCaret: before.length };
 }
 
 /**

@@ -12,6 +12,19 @@ const MODELS: PickerModel[] = [
   { id: 'claude-sonnet-4', name: 'Claude Sonnet 4', provider: 'Anthropic' },
 ];
 
+if (typeof Element !== 'undefined' && !Element.prototype.getClientRects) {
+  Element.prototype.getClientRects = () =>
+    ({ length: 0, item: () => null, [Symbol.iterator]: function* () {} }) as unknown as DOMRectList;
+}
+if (typeof Range !== 'undefined' && !Range.prototype.getClientRects) {
+  Range.prototype.getClientRects = () =>
+    ({ length: 0, item: () => null, [Symbol.iterator]: function* () {} }) as unknown as DOMRectList;
+}
+if (typeof Range !== 'undefined' && !Range.prototype.getBoundingClientRect) {
+  Range.prototype.getBoundingClientRect = () =>
+    ({ x: 0, y: 0, width: 0, height: 0, top: 0, left: 0, right: 0, bottom: 0, toJSON: () => ({}) }) as DOMRect;
+}
+
 function setupMockVoiceBridge() {
   const workbenchVoiceStart = vi.fn(async () => ({ sessionId: 'voice-composer-1' }));
   const workbenchVoiceStop = vi.fn(async () => ({ text: '增加销售趋势图', durationMs: 1800 }));
@@ -63,10 +76,15 @@ describe('PromptComposer global component', () => {
     expect(container.querySelector('[data-slot="model-picker"]')).toBeTruthy();
     expect(screen.getByRole('button', { name: '语音输入' })).toBeTruthy();
 
-    const textarea = screen.getByPlaceholderText('Ask anything') as HTMLTextAreaElement;
-    expect(textarea.value).toBe('生成一个季度经营看板');
-    fireEvent.change(textarea, { target: { value: '调整图表配色' } });
-    expect(onChange).toHaveBeenCalledWith('调整图表配色', 6);
+    const textbox = screen.getByRole('textbox', { name: 'Ask anything' });
+    expect(textbox.textContent).toBe('生成一个季度经营看板');
+    fireEvent.paste(textbox, {
+      clipboardData: {
+        getData: (type: string) => (type === 'text/plain' ? '（加同比）' : ''),
+        files: [],
+      },
+    });
+    expect(onChange).toHaveBeenCalledWith('（加同比）生成一个季度经营看板');
 
     fireEvent.click(screen.getByRole('button', { name: '上传参考图或文件' }));
     expect(onAttachClick).toHaveBeenCalledTimes(1);
@@ -109,7 +127,7 @@ describe('PromptComposer global component', () => {
 
     fireEvent.click(confirmBtn);
     await waitFor(() => expect(bridge.workbenchVoiceStop).toHaveBeenCalledWith('voice-composer-1'));
-    await waitFor(() => expect(onChange).toHaveBeenCalledWith('现有需求 增加销售趋势图', 12));
+    await waitFor(() => expect(onChange).toHaveBeenCalledWith('现有需求 增加销售趋势图'));
 
     rerender(
       <PromptComposer
@@ -204,7 +222,7 @@ describe('PromptComposer global component', () => {
     expect(ghost).toBeTruthy();
     expect(ghost?.textContent).toContain('帮我添加按状态筛选按钮');
     expect(ghost?.textContent).toContain('Tab');
-    expect((screen.getByRole('textbox') as HTMLTextAreaElement).placeholder).toBe('');
+    expect(container.querySelector('[data-slot="prompt-composer-placeholder-sizer"]')).toBeNull();
 
     rerender(
       <PromptComposer
@@ -411,9 +429,9 @@ describe('PromptComposer global component', () => {
       />,
     );
 
-    const textarea = screen.getByRole('textbox') as HTMLTextAreaElement;
-    expect(textarea.getAttribute('rows')).toBe('2');
-    expect(textarea.className).toContain('min-h-[56px]');
+    const textbox = screen.getByRole('textbox');
+    expect(textbox.getAttribute('data-slot')).toBe('prompt-rich-editor');
+    expect(textbox.className).toContain('min-h-[56px]');
     expect(container.querySelector('[data-slot="prompt-composer-expand"]')).toBeNull();
 
     rerender(
@@ -426,7 +444,7 @@ describe('PromptComposer global component', () => {
         placeholder="输入修改建议"
       />,
     );
-    expect(textarea.className).toContain('min-h-[48px]');
+    expect(textbox.className).toContain('min-h-[48px]');
 
     rerender(
       <PromptComposer
@@ -438,7 +456,7 @@ describe('PromptComposer global component', () => {
         placeholder="输入修改建议"
       />,
     );
-    expect(textarea.className).toContain('min-h-[72px]');
-    expect(textarea.className).not.toContain('min-h-[56px]');
+    expect(textbox.className).toContain('min-h-[72px]');
+    expect(textbox.className).not.toContain('min-h-[56px]');
   });
 });

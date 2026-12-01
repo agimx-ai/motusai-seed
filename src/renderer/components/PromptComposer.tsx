@@ -9,7 +9,6 @@ import {
   type ClipboardEvent,
   type DragEvent,
   type SubmitEvent,
-  type KeyboardEvent,
   type ReactNode,
   type RefObject,
 } from 'react';
@@ -21,12 +20,20 @@ import {
   type ModelPickerThinkingLabels,
   type PickerModel,
 } from '@motus-ai/seed-sdk/react';
+import type { InlinePromptEntity } from '../features/workbench/workbench-mentions';
 import { WorkbenchVoiceBeam } from '../features/workbench/WorkbenchVoiceBeam';
 import {
   appendVoiceTranscript,
   formatVoiceDuration,
   useWorkbenchVoice,
 } from '../features/workbench/use-workbench-voice';
+import {
+  PromptRichEditor,
+  type PromptRichEditorHandle,
+  type PromptRichMentionMatch,
+} from './PromptRichEditor';
+
+export type { PromptRichEditorHandle, PromptRichMentionMatch };
 
 const EXPAND_HEIGHT_TRANSITION = 'height 260ms cubic-bezier(0.22, 1, 0.36, 1)';
 
@@ -39,14 +46,14 @@ function getExpandedTargetHeight(compact: boolean, expandedMaxHeight?: number): 
 
 export type PromptComposerProps = {
   value: string;
-  onChange: (value: string, selectionStart: number) => void;
-  onTextareaClick?: (selectionStart: number) => void;
-  onKeyDown?: (event: KeyboardEvent<HTMLTextAreaElement>) => void;
-  textareaRef?: RefObject<HTMLTextAreaElement | null>;
+  onChange: (value: string) => void;
+  onMentionMatch?: (match: PromptRichMentionMatch | null) => void;
+  onKeyDown?: (event: KeyboardEvent) => void;
+  editorRef?: RefObject<PromptRichEditorHandle | null>;
+  getEntityTooltip?: (kind: InlinePromptEntity['kind'], id: string) => string | undefined;
   placeholder?: string;
   ghostSuggestion?: string;
   ghostHintLabel?: string;
-  rows?: number;
   disabled?: boolean;
   textareaClassName?: string;
   maxHeight?: number;
@@ -108,13 +115,13 @@ export type PromptComposerProps = {
 export function PromptComposer({
   value,
   onChange,
-  onTextareaClick,
+  onMentionMatch,
   onKeyDown,
-  textareaRef,
+  editorRef,
+  getEntityTooltip,
   placeholder,
   ghostSuggestion,
   ghostHintLabel = 'Tab',
-  rows = 2,
   disabled = false,
   textareaClassName,
   maxHeight,
@@ -168,8 +175,8 @@ export function PromptComposer({
   onVoiceTranscript,
 }: PromptComposerProps) {
   const reducedMotion = useReducedMotion();
-  const internalTextareaRef = useRef<HTMLTextAreaElement>(null);
-  const resolvedTextareaRef = textareaRef ?? internalTextareaRef;
+  const internalEditorRef = useRef<PromptRichEditorHandle>(null);
+  const resolvedEditorRef = editorRef ?? internalEditorRef;
   const placeholderSizerRef = useRef<HTMLDivElement>(null);
   const ghostRef = useRef<HTMLDivElement>(null);
   const valueRef = useRef(value);
@@ -185,15 +192,10 @@ export function PromptComposer({
         onVoiceTranscriptRef.current(text);
       } else {
         const nextValue = appendVoiceTranscript(valueRef.current, text);
-        onChangeRef.current(nextValue, nextValue.length);
+        onChangeRef.current(nextValue);
       }
       requestAnimationFrame(() => {
-        const el = resolvedTextareaRef.current;
-        if (el) {
-          el.focus();
-          const len = el.value.length;
-          el.setSelectionRange(len, len);
-        }
+        resolvedEditorRef.current?.focus();
       });
     },
   });
@@ -238,7 +240,7 @@ export function PromptComposer({
   const onExpandTransitionEndRef = useRef(onExpandTransitionEnd);
   onExpandTransitionEndRef.current = onExpandTransitionEnd;
 
-  const cancelActiveHeightTransition = useCallback((el?: HTMLTextAreaElement | null) => {
+  const cancelActiveHeightTransition = useCallback((el?: HTMLElement | null) => {
     heightTransitionCleanupRef.current?.();
     heightTransitionCleanupRef.current = null;
     isHeightTransitioningRef.current = false;
@@ -248,7 +250,7 @@ export function PromptComposer({
   }, []);
 
   const startHeightTransition = useCallback(
-    (el: HTMLTextAreaElement, fromHeight: number, toHeight: number, onFinish: () => void) => {
+    (el: HTMLElement, fromHeight: number, toHeight: number, onFinish: () => void) => {
       cancelActiveHeightTransition(el);
       el.style.transition = 'none';
       el.style.height = `${fromHeight}px`;
@@ -310,7 +312,7 @@ export function PromptComposer({
   useEffect(() => () => heightTransitionCleanupRef.current?.(), []);
 
   const syncTextareaLayout = useCallback(() => {
-    const el = resolvedTextareaRef.current;
+    const el = resolvedEditorRef.current?.getElement() ?? null;
     const expandedChanged = prevExpandedRef.current !== isExpanded;
     const valueChanged = prevValueRef.current !== value;
     prevExpandedRef.current = isExpanded;
@@ -410,8 +412,8 @@ export function PromptComposer({
     isVoiceMode,
     placeholder,
     reducedMotion,
+    resolvedEditorRef,
     resolvedMaxHeight,
-    resolvedTextareaRef,
     showGhostSuggestion,
     showPlaceholderSizer,
     startHeightTransition,
@@ -428,17 +430,17 @@ export function PromptComposer({
       return;
     }
     const handleWindowResize = () => {
-      const el = resolvedTextareaRef.current;
+      const el = resolvedEditorRef.current?.getElement() ?? null;
       if (!el || isHeightTransitioningRef.current) return;
       el.style.height = `${getExpandedTargetHeight(compact, expandedMaxHeight)}px`;
       setIsOverflowing(el.scrollHeight > el.clientHeight + 1);
     };
     window.addEventListener('resize', handleWindowResize);
     return () => window.removeEventListener('resize', handleWindowResize);
-  }, [compact, expandedMaxHeight, isExpanded, resolvedTextareaRef]);
+  }, [compact, expandedMaxHeight, isExpanded, resolvedEditorRef]);
 
   useEffect(() => {
-    const el = resolvedTextareaRef.current;
+    const el = resolvedEditorRef.current?.getElement() ?? null;
     if (!el || typeof ResizeObserver === 'undefined') {
       return;
     }
@@ -455,7 +457,7 @@ export function PromptComposer({
     });
     observer.observe(el);
     return () => observer.disconnect();
-  }, [resolvedTextareaRef, syncTextareaLayout]);
+  }, [resolvedEditorRef, syncTextareaLayout]);
 
   const handleFormSubmit = (event: SubmitEvent<HTMLFormElement>) => {
     onSubmit(event);
@@ -568,7 +570,7 @@ export function PromptComposer({
                   aria-expanded={isExpanded}
                   onClick={() => {
                     setExpandedState(!isExpanded);
-                    requestAnimationFrame(() => resolvedTextareaRef.current?.focus());
+                    requestAnimationFrame(() => resolvedEditorRef.current?.focus());
                   }}
                   className="grid size-7 cursor-pointer place-items-center rounded-full text-black/45 transition-colors hover:bg-black/[0.05] hover:text-black/75 dark:text-white/45 dark:hover:bg-white/[0.07] dark:hover:text-white/80"
                 >
@@ -582,16 +584,14 @@ export function PromptComposer({
             </div>
           )}
           <div className="grid w-full [&>*]:col-start-1 [&>*]:row-start-1">
-            <textarea
-              ref={resolvedTextareaRef}
-              rows={rows}
+            <PromptRichEditor
+              ref={resolvedEditorRef}
               value={value}
               disabled={disabled}
-              onChange={(event) => onChange(event.target.value, event.target.selectionStart ?? event.target.value.length)}
-              onClick={(event) => {
-                const el = event.currentTarget;
-                onTextareaClick?.(el.selectionStart ?? el.value.length);
-              }}
+              ariaLabel={placeholder}
+              onChange={onChange}
+              onMentionMatch={onMentionMatch}
+              getEntityTooltip={getEntityTooltip}
               onKeyDown={(event) => {
                 onKeyDown?.(event);
                 if (!event.defaultPrevented && event.key === 'Escape' && isExpanded) {
@@ -599,9 +599,9 @@ export function PromptComposer({
                   setExpandedState(false);
                 }
               }}
-              placeholder={showGhostSuggestion ? '' : placeholder}
               className={cn(
-                'block resize-none bg-transparent font-normal text-black/[0.84] placeholder:text-black/38 focus:outline-none disabled:opacity-50 dark:text-white/[0.90] dark:placeholder:text-white/38',
+                'block font-normal text-black/[0.84] focus:outline-none dark:text-white/[0.90]',
+                disabled && 'opacity-50',
                 showExpandToggle
                   ? cn(
                       'mr-2 w-[calc(100%-8px)] pl-1.5 [&::-webkit-scrollbar-track]:mt-[30px] [&::-webkit-scrollbar-track]:mb-1',
@@ -619,7 +619,7 @@ export function PromptComposer({
                 aria-hidden="true"
                 style={{ maxHeight: resolvedMaxHeight }}
                 className={cn(
-                  'pointer-events-none invisible w-full select-none overflow-hidden whitespace-pre-wrap break-words font-normal px-1.5',
+                  'pointer-events-none w-full select-none overflow-hidden whitespace-pre-wrap break-words font-normal px-1.5 text-black/38 dark:text-white/38',
                   textareaMetricClassName,
                 )}
               >

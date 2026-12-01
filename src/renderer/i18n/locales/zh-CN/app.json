@@ -782,7 +782,6 @@
       "errorTitle": "读取数据目录失败",
       "noMatch": "未找到匹配「{{query}}」的数据集",
       "emptyCatalog": "当前账号暂无已授权的数据集",
-      "fieldCount": "{{count}} 个字段",
       "maxSelectedWarning": "单次最多可同时引用 {{max}} 个企业数据集",
       "relationsPrefix": "关联: {{items}}",
       "relationsMore": " 等 {{count}} 条",

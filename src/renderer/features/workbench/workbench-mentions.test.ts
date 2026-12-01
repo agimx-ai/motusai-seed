@@ -1,10 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import type { WorkbenchDatasetCatalogItem } from '../../../shared/contracts';
 import {
-  applyMentionSelection,
   datasetItemToAttachment,
   detectActiveMention,
+  extractInlineDatasetIds,
   filterDatasetsByQuery,
+  formatInlineDatasetPlainText,
+  formatInlineDatasetToken,
+  hasInlineDatasetToken,
+  parseInlineDatasetTokens,
 } from './workbench-mentions';
 
 const SAMPLE_DATASETS: WorkbenchDatasetCatalogItem[] = [
@@ -68,13 +72,29 @@ describe('workbench @ mention helpers', () => {
     expect(detectActiveMention('@工单 然后统计', 8)).toBeNull();
   });
 
-  it('clears the @query token without leaving awkward double spaces', () => {
-    const text = '请基于 @工单 做一个趋势看板';
-    const match = detectActiveMention(text, 7)!;
-    const result = applyMentionSelection(text, match);
-    expect(result).toEqual({
-      nextText: '请基于 做一个趋势看板',
-      nextCaret: 4,
+  it('formats, parses, deduplicates in order, and renders plain text for inline dataset tokens', () => {
+    const tokenHeader = formatInlineDatasetToken('oms_bom_header', 'TC组套主档');
+    const tokenDetail = formatInlineDatasetToken('oms_bom_detail', 'TC子件[BOM]明细');
+    expect(tokenHeader).toBe('@[TC组套主档](dataset:oms_bom_header)');
+    expect(tokenDetail).toBe('@[TC子件(BOM)明细](dataset:oms_bom_detail)');
+
+    const sentence = `帮我把 ${tokenHeader} 和 ${tokenDetail} 关联起来，按 ${tokenHeader} 统计`;
+    expect(hasInlineDatasetToken(sentence)).toBe(true);
+    expect(extractInlineDatasetIds(sentence)).toEqual(['oms_bom_header', 'oms_bom_detail']);
+    expect(formatInlineDatasetPlainText(sentence)).toBe(
+      '帮我把 @TC组套主档 和 @TC子件(BOM)明细 关联起来，按 @TC组套主档 统计',
+    );
+
+    const segments = parseInlineDatasetTokens(sentence);
+    expect(segments[0]).toEqual({ type: 'text', text: '帮我把 ' });
+    expect(segments[1]).toEqual({
+      type: 'entity',
+      entity: { kind: 'dataset', id: 'oms_bom_header', label: 'TC组套主档' },
+    });
+    expect(segments[2]).toEqual({ type: 'text', text: ' 和 ' });
+    expect(segments[3]).toEqual({
+      type: 'entity',
+      entity: { kind: 'dataset', id: 'oms_bom_detail', label: 'TC子件(BOM)明细' },
     });
   });
 
