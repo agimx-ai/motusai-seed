@@ -60,18 +60,24 @@ export function computeStageViewportMetrics(
   stageHeight: number,
   zoom: WorkbenchPreviewZoom = 'auto',
   orientation: WorkbenchPreviewOrientation = 'portrait',
+  options?: { allowDesktopAutoScale?: boolean },
 ): StageViewportMetrics {
   const safeW = Math.max(240, Math.floor(stageWidth));
   const safeH = Math.max(240, Math.floor(stageHeight));
+  const allowDesktopAutoScale = options?.allowDesktopAutoScale ?? true;
   const manualScale =
     typeof zoom === 'number' && Number.isFinite(zoom)
       ? Math.max(0.25, Math.min(2, zoom))
       : null;
 
   if (device === 'desktop') {
-    const logicalWidth = Math.max(DESKTOP_LOGICAL_MIN_WIDTH, safeW);
+    const logicalWidth =
+      !allowDesktopAutoScale && manualScale === null
+        ? safeW
+        : Math.max(DESKTOP_LOGICAL_MIN_WIDTH, safeW);
     const scale = manualScale ?? (safeW < logicalWidth ? safeW / logicalWidth : 1);
-    const logicalHeight = Math.max(320, Math.round(safeH / scale));
+    const logicalHeight =
+      scale === 1 ? safeH : Math.max(320, Math.round(safeH / scale));
     const visualWidth = Math.floor(logicalWidth * scale);
     const visualHeight = Math.floor(logicalHeight * scale);
     return {
@@ -180,6 +186,7 @@ export function WorkbenchPreviewStage({
 
   const effectiveDevice: WorkbenchPreviewDevice = editChrome ? device : 'desktop';
   const effectiveZoom: WorkbenchPreviewZoom = editChrome ? zoom : 'auto';
+  const allowDesktopAutoScale = editChrome;
   const isManualZoom = effectiveZoom !== 'auto';
   const isHardwareBezel = effectiveDevice !== 'desktop';
   const isFramedViewport = isHardwareBezel || isManualZoom;
@@ -218,7 +225,7 @@ export function WorkbenchPreviewStage({
             viewportRef.current.style.height = '100%';
             viewportRef.current.style.transform = '';
             viewportRef.current.style.transformOrigin = '';
-            viewportRef.current.style.setProperty('zoom', '1');
+            viewportRef.current.style.removeProperty('zoom');
           } else {
             viewportRef.current.style.width = `${nextMetrics.logicalWidth}px`;
             viewportRef.current.style.height = `${nextMetrics.logicalHeight}px`;
@@ -245,7 +252,14 @@ export function WorkbenchPreviewStage({
         return;
       }
       latestStageSizeRef.current = { width, height };
-      const nextMetrics = computeStageViewportMetrics(effectiveDevice, width, height, effectiveZoom, orientation);
+      const nextMetrics = computeStageViewportMetrics(
+        effectiveDevice,
+        width,
+        height,
+        effectiveZoom,
+        orientation,
+        { allowDesktopAutoScale },
+      );
       applyMetricsToDom(nextMetrics, !immediateReactCommit);
 
       if (immediateReactCommit) {
@@ -271,6 +285,7 @@ export function WorkbenchPreviewStage({
           settled.height,
           effectiveZoom,
           orientation,
+          { allowDesktopAutoScale },
         );
         applyMetricsToDom(settledMetrics, false);
         setStageSize((curr) => (curr.width === settled.width && curr.height === settled.height ? curr : settled));
@@ -302,7 +317,7 @@ export function WorkbenchPreviewStage({
         settleTimerRef.current = null;
       }
     };
-  }, [effectiveDevice, effectiveZoom, orientation, isHardwareBezel, isFramedViewport]);
+  }, [effectiveDevice, effectiveZoom, orientation, allowDesktopAutoScale, isHardwareBezel, isFramedViewport]);
 
   const activeStageSize = latestStageSizeRef.current ?? stageSize;
   const metrics = computeStageViewportMetrics(
@@ -311,6 +326,7 @@ export function WorkbenchPreviewStage({
     activeStageSize.height,
     effectiveZoom,
     orientation,
+    { allowDesktopAutoScale },
   );
   const zoomPercent = Math.round(metrics.scale * 100);
   const zoomSelectValue = effectiveZoom === 'auto' ? 'auto' : String(zoomPercent);

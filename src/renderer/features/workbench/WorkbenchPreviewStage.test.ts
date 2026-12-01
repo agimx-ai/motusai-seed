@@ -12,6 +12,24 @@ describe('WorkbenchPreviewStage viewport scaling', () => {
     expect(metrics.logicalHeight).toBe(Math.round(650 / (800 / 1120)));
   });
 
+  it('keeps native 1:1 desktop resolution when auto-scaling is disabled outside edit mode', () => {
+    const metrics = computeStageViewportMetrics('desktop', 800, 650, 'auto', 'portrait', {
+      allowDesktopAutoScale: false,
+    });
+    expect(metrics).toEqual({
+      logicalWidth: 800,
+      logicalHeight: 650,
+      scale: 1,
+      visualWidth: 800,
+      visualHeight: 650,
+      bezelInset: 0,
+      outerLogicalWidth: 800,
+      outerLogicalHeight: 650,
+      outerVisualWidth: 800,
+      outerVisualHeight: 650,
+    });
+  });
+
   it('uses native 1:1 resolution for desktop when stage is at least 1120px wide', () => {
     const metrics = computeStageViewportMetrics('desktop', 1600, 900);
     expect(metrics).toEqual({
