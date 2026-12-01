@@ -824,4 +824,69 @@ describe('ElectronWorkbenchChatTransport', () => {
     expect(onPendingQuestionChange).toHaveBeenNthCalledWith(2, 'app-32n3d5a', 'workbench-build', null);
     expect(onAgentActivity.mock.calls.some((call) => call[0]?.phase === 'idle')).toBe(true);
   });
+
+  it('detaches cleanly on reader.cancel() without abortSignal and leaves background running status intact', async () => {
+    const releaseRef: { fn?: () => void } = {};
+    const runningState = {
+      run_id: 'run-cancel-detach',
+      session_id: 'sess-1',
+      context_id: 'workbench-build:demo',
+      owner_id: 'builtin.workbench',
+      profile: 'workbench-build' as const,
+      status: 'running' as const,
+      started_at: '2026-11-28T00:00:00Z',
+    };
+    const api = {
+      workbenchBuildSubmit: vi.fn(async () => ({
+        run_id: 'run-cancel-detach',
+        session_id: 'sess-1',
+        status: 'running' as const,
+      })),
+      workbenchBuildPoll: vi.fn(async ({ after = 0 }: { after?: number }) => {
+        if (after === 0) {
+          return { run: runningState, events: [], next_cursor: 1 };
+        }
+        await new Promise<void>((resolve) => {
+          releaseRef.fn = resolve;
+        });
+        return {
+          run: { ...runningState, status: 'completed' as const, completed_at: '2026-11-28T00:00:05Z' },
+          events: [],
+          next_cursor: 2,
+        };
+      }),
+      workbenchBuildCancel: vi.fn(async () => ({ ...runningState, status: 'cancelled' as const })),
+      workbenchBuildSession: vi.fn(async () => ({
+        context_id: 'workbench-build:demo',
+        session_id: 'sess-1',
+        messages: [],
+        run: runningState,
+      })),
+    };
+
+    const statusEvents: Array<[string, boolean, string]> = [];
+    const transport = new ElectronWorkbenchChatTransport({
+      getAppId: () => 'demo',
+      getProfile: () => 'workbench-build',
+      onRunStatusChange: (id, running, profile) => statusEvents.push([id, running, profile]),
+      api,
+    });
+
+    const stream = await transport.sendMessages({
+      trigger: 'submit-message',
+      chatId: 'workbench-build:demo',
+      messageId: undefined,
+      messages: [{ id: 'u1', role: 'user', parts: [{ type: 'text', text: '继续构建' }] }],
+      abortSignal: undefined,
+    });
+    const reader = stream.getReader();
+    await reader.read(); // 'start'
+    await reader.cancel();
+    releaseRef.fn?.();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(api.workbenchBuildCancel).not.toHaveBeenCalled();
+    expect(statusEvents).toEqual([['demo', true, 'workbench-build']]);
+  });
 });

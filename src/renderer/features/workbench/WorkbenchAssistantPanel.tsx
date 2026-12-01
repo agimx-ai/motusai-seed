@@ -425,7 +425,8 @@ export function WorkbenchAssistantPanel({
         getModel: () => modelRef.current || undefined,
         getThinking: () => thinkingRef.current || undefined,
         translate: (key, defaultValue) => tRef.current(key, defaultValue),
-        onRunStatusChange: (targetAppId, running) => workbenchSidebar.setAppRunning(targetAppId, running),
+        onRunStatusChange: (targetAppId, running, targetProfile) =>
+          workbenchSidebar.setAppRunning(targetAppId, running, targetProfile),
         onRunFinished: (_finishedAppId, finishedProfile) => onRunFinishedRef.current?.(finishedProfile),
         onAgentActivity: (event) => onAgentActivityRef.current?.(event),
         onPendingQuestionChange: (targetAppId, targetProfile, question) => {
@@ -643,10 +644,10 @@ export function WorkbenchAssistantPanel({
         setMessages(uiMessages);
         setPendingQuestion(isRunning ? (session.run?.pending_question ?? null) : null);
         if (isRunning) {
-          workbenchSidebar.setAppRunning(targetAppId, true);
+          workbenchSidebar.setAppRunning(targetAppId, true, targetProfile);
           void resumeStream();
         } else {
-          workbenchSidebar.setAppRunning(targetAppId, false);
+          workbenchSidebar.setAppRunning(targetAppId, false, targetProfile);
         }
       } catch {
         // Ignore transient session load issues when no model is configured yet.

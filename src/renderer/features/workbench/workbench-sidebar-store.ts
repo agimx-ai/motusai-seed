@@ -1,4 +1,5 @@
 import type { WorkbenchManifestAppEntry } from '@motus-ai/workbench-sdk/contracts';
+import type { WorkbenchAssistantProfile } from '../../../shared/agent-runtime';
 import type { WorkbenchSnapshot } from '../../../shared/workbench';
 
 type Listener = () => void;
@@ -49,11 +50,81 @@ const EMPTY_STATE: WorkbenchSidebarState = {
 };
 
 let state: WorkbenchSidebarState = EMPTY_STATE;
+const runningProfileKeys = new Set<string>();
+let runningPollTimer: ReturnType<typeof setInterval> | null = null;
+let pollingRunning = false;
 const listeners = new Set<Listener>();
 const actionListeners = new Set<ActionListener>();
 let pendingAction: WorkbenchSidebarAction | null = null;
 let refreshPromise: Promise<void> | null = null;
 let subscribedToHost = false;
+
+const RUNNING_POLL_INTERVAL_MS = 4000;
+
+function runningKey(profile: WorkbenchAssistantProfile, appId: string): string {
+  return `${profile}:${appId}`;
+}
+
+function deriveRunningAppIds(): string[] {
+  const seen = new Set<string>();
+  const ids: string[] = [];
+  for (const key of runningProfileKeys) {
+    const sep = key.indexOf(':');
+    const appId = sep >= 0 ? key.slice(sep + 1) : '';
+    if (!appId || seen.has(appId)) continue;
+    seen.add(appId);
+    ids.push(appId);
+  }
+  return ids;
+}
+
+function stopRunningPollTimer() {
+  if (runningPollTimer !== null) {
+    clearInterval(runningPollTimer);
+    runningPollTimer = null;
+  }
+}
+
+async function pollRunningEntries() {
+  if (pollingRunning || runningProfileKeys.size === 0) return;
+  const getSession = typeof window !== 'undefined' ? window.motusSeed?.workbenchBuildSession : undefined;
+  if (typeof getSession !== 'function') return;
+
+  pollingRunning = true;
+  try {
+    const keys = [...runningProfileKeys];
+    await Promise.all(
+      keys.map(async (key) => {
+        const sep = key.indexOf(':');
+        if (sep < 0) return;
+        const profile = key.slice(0, sep) as WorkbenchAssistantProfile;
+        const appId = key.slice(sep + 1);
+        if (!appId || !runningProfileKeys.has(key)) return;
+        const sess = await getSession({
+          appId,
+          ...(profile !== 'workbench-build' ? { profile } : {}),
+        }).catch(() => null);
+        if (!sess || !runningProfileKeys.has(key)) return;
+        if (sess.run?.status !== 'running') {
+          workbenchSidebar.setAppRunning(appId, false, profile);
+        }
+      }),
+    );
+  } finally {
+    pollingRunning = false;
+  }
+}
+
+function ensureRunningPollTimer() {
+  if (runningProfileKeys.size === 0) {
+    stopRunningPollTimer();
+    return;
+  }
+  if (runningPollTimer !== null || typeof window === 'undefined') return;
+  runningPollTimer = setInterval(() => {
+    void pollRunningEntries();
+  }, RUNNING_POLL_INTERVAL_MS);
+}
 
 function emit() {
   for (const listener of listeners) listener();
@@ -66,11 +137,16 @@ function ensureHostSubscription() {
     if (event.type === 'workbench.bundle_published') {
       void workbenchSidebar.refresh();
       const targetAppId = event.bundle.appId;
-      if (state.runningAppIds.includes(targetAppId) && typeof window.motusSeed?.workbenchBuildSession === 'function') {
+      if (
+        runningProfileKeys.has(runningKey('workbench-build', targetAppId)) &&
+        typeof window.motusSeed?.workbenchBuildSession === 'function'
+      ) {
         void window.motusSeed
           .workbenchBuildSession({ appId: targetAppId })
           .then((sess) => {
-            if (sess.run?.status !== 'running') workbenchSidebar.setAppRunning(targetAppId, false);
+            if (sess.run?.status !== 'running') {
+              workbenchSidebar.setAppRunning(targetAppId, false, 'workbench-build');
+            }
           })
           .catch(() => undefined);
       }
@@ -120,14 +196,29 @@ export const workbenchSidebar = {
     emit();
   },
 
-  setAppRunning(appId: string, running: boolean): void {
+  setAppRunning(
+    appId: string,
+    running: boolean,
+    profile: WorkbenchAssistantProfile = 'workbench-build',
+  ): void {
     if (!appId) return;
-    const exists = state.runningAppIds.includes(appId);
-    if (running && !exists) {
-      state = { ...state, runningAppIds: [...state.runningAppIds, appId] };
-      emit();
-    } else if (!running && exists) {
-      state = { ...state, runningAppIds: state.runningAppIds.filter((id) => id !== appId) };
+    const key = runningKey(profile, appId);
+    const hasKey = runningProfileKeys.has(key);
+    if (running) {
+      if (!hasKey) {
+        runningProfileKeys.add(key);
+        const nextIds = deriveRunningAppIds();
+        state = { ...state, runningAppIds: nextIds };
+        emit();
+      }
+      ensureRunningPollTimer();
+    } else if (hasKey) {
+      runningProfileKeys.delete(key);
+      if (runningProfileKeys.size === 0) {
+        stopRunningPollTimer();
+      }
+      const nextIds = deriveRunningAppIds();
+      state = { ...state, runningAppIds: nextIds };
       emit();
     }
   },
@@ -202,6 +293,14 @@ export const workbenchSidebar = {
 
   /** Reset store for deterministic unit tests. */
   resetForTest(next?: Partial<WorkbenchSidebarState>): void {
+    runningProfileKeys.clear();
+    pollingRunning = false;
+    stopRunningPollTimer();
+    if (next?.runningAppIds) {
+      for (const appId of next.runningAppIds) {
+        if (appId) runningProfileKeys.add(runningKey('workbench-build', appId));
+      }
+    }
     state = { ...EMPTY_STATE, ...next };
     pendingAction = null;
     emit();

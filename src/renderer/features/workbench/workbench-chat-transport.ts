@@ -40,7 +40,7 @@ export type ElectronWorkbenchChatTransportOptions = {
   getModel?: () => string | undefined;
   getThinking?: () => string | undefined;
   translate?: (key: string, defaultValue: string) => string;
-  onRunStatusChange?: (appId: string, running: boolean) => void;
+  onRunStatusChange?: (appId: string, running: boolean, profile: WorkbenchAssistantProfile) => void;
   onRunFinished?: (appId: string, profile: WorkbenchAssistantProfile) => void;
   onAgentActivity?: (event: WorkbenchAgentActivityEvent) => void;
   onPendingQuestionChange?: (
@@ -241,7 +241,7 @@ export class ElectronWorkbenchChatTransport implements ChatTransport<WorkbenchUI
   private readonly getModel?: () => string | undefined;
   private readonly getThinking?: () => string | undefined;
   private readonly translate?: (key: string, defaultValue: string) => string;
-  private readonly onRunStatusChange?: (appId: string, running: boolean) => void;
+  private readonly onRunStatusChange?: (appId: string, running: boolean, profile: WorkbenchAssistantProfile) => void;
   private readonly onRunFinished?: (appId: string, profile: WorkbenchAssistantProfile) => void;
   private readonly onAgentActivity?: (event: WorkbenchAgentActivityEvent) => void;
   private readonly onPendingQuestionChange?: (
@@ -294,7 +294,7 @@ export class ElectronWorkbenchChatTransport implements ChatTransport<WorkbenchUI
     this.activeRunIds.delete(mapKey);
     await this.api.workbenchBuildCancel(runId).catch(() => undefined);
     this.onPendingQuestionChange?.(appId, profile, null);
-    this.onRunStatusChange?.(appId, false);
+    this.onRunStatusChange?.(appId, false, profile);
     if (profile === 'workbench-build') {
       this.onAgentActivity?.({ appId, phase: 'idle' });
     }
@@ -351,7 +351,7 @@ export class ElectronWorkbenchChatTransport implements ChatTransport<WorkbenchUI
       this.submittingKeys.delete(mapKey);
     }
     this.activeRunIds.set(mapKey, submitted.run_id);
-    this.onRunStatusChange?.(appId, true);
+    this.onRunStatusChange?.(appId, true, profile);
 
     return this.streamRun(submitted.run_id, appId, profile, options.abortSignal, undefined, text);
   }
@@ -366,11 +366,11 @@ export class ElectronWorkbenchChatTransport implements ChatTransport<WorkbenchUI
       });
       if (session.run?.status === 'running') {
         this.activeRunIds.set(this.runMapKey(profile, appId), session.run.run_id);
-        this.onRunStatusChange?.(appId, true);
+        this.onRunStatusChange?.(appId, true, profile);
         return this.streamRun(session.run.run_id, appId, profile, undefined, parseTimestamp(session.run.started_at));
       }
       this.activeRunIds.delete(this.runMapKey(profile, appId));
-      this.onRunStatusChange?.(appId, false);
+      this.onRunStatusChange?.(appId, false, profile);
       return null;
     } catch {
       return null;
@@ -394,15 +394,19 @@ export class ElectronWorkbenchChatTransport implements ChatTransport<WorkbenchUI
     const onAgentActivity = isBuildProfile ? this.onAgentActivity : undefined;
     const onPendingQuestionChange = this.onPendingQuestionChange;
     const translate = this.translate;
+    let closed = false;
 
     return new ReadableStream<UIMessageChunk>({
+      cancel() {
+        // Consumer detached stream (e.g., app switch / unmount): leave backend run intact.
+        closed = true;
+      },
       async start(controller) {
         let cursor = 0;
         let partCounter = 0;
         let activeTextId: string | null = null;
         let activeReasoningId: string | null = null;
         let stepOpen = false;
-        let closed = false;
         let completedOnServer = false;
         let startedAt = initialStartedAt ?? Date.now();
         let syncedServerStart = initialStartedAt !== undefined;
@@ -411,7 +415,12 @@ export class ElectronWorkbenchChatTransport implements ChatTransport<WorkbenchUI
         let lastEmittedFilesKey = '';
 
         const safeEnqueue = (chunk: UIMessageChunk) => {
-          if (!closed) controller.enqueue(chunk);
+          if (closed) return;
+          try {
+            controller.enqueue(chunk);
+          } catch {
+            closed = true;
+          }
         };
 
         const closeText = () => {
@@ -699,7 +708,7 @@ export class ElectronWorkbenchChatTransport implements ChatTransport<WorkbenchUI
           abortSignal?.removeEventListener('abort', onAbort);
           if (completedOnServer) {
             if (activeRunIds.get(mapKey) === runId) activeRunIds.delete(mapKey);
-            onRunStatusChange?.(appId, false);
+            onRunStatusChange?.(appId, false, profile);
             onRunFinished?.(appId, profile);
           }
           if (!closed) {
