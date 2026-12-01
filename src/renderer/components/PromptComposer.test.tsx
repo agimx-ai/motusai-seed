@@ -181,4 +181,47 @@ describe('PromptComposer global component', () => {
     );
     expect(container.querySelector('[data-slot="prompt-composer-ghost"]')).toBeNull();
   });
+
+  it('reveals top-right expand toggle on multiline input, toggles expanded state, and collapses on Escape or submit', () => {
+    const onExpandedChange = vi.fn();
+    const onSubmit = vi.fn((event: React.FormEvent) => event.preventDefault());
+    const { container, rerender } = render(
+      <PromptComposer
+        value="单行文本"
+        onChange={vi.fn()}
+        onSubmit={onSubmit}
+        onExpandedChange={onExpandedChange}
+      />,
+    );
+
+    expect(container.querySelector('[data-slot="prompt-composer-expand"]')).toBeNull();
+
+    rerender(
+      <PromptComposer
+        value={'第一行\n第二行'}
+        onChange={vi.fn()}
+        onSubmit={onSubmit}
+        onExpandedChange={onExpandedChange}
+      />,
+    );
+
+    const expandButton = screen.getByRole('button', { name: '展开输入框' });
+    expect(expandButton.getAttribute('aria-expanded')).toBe('false');
+    fireEvent.click(expandButton);
+
+    expect(onExpandedChange).toHaveBeenCalledWith(true);
+    const collapseButton = screen.getByRole('button', { name: '收起输入框' });
+    expect(collapseButton.getAttribute('aria-expanded')).toBe('true');
+
+    fireEvent.keyDown(screen.getByRole('textbox'), { key: 'Escape' });
+    expect(onExpandedChange).toHaveBeenCalledWith(false);
+    expect(screen.getByRole('button', { name: '展开输入框' }).getAttribute('aria-expanded')).toBe('false');
+
+    fireEvent.click(screen.getByRole('button', { name: '展开输入框' }));
+    expect(screen.getByRole('button', { name: '收起输入框' })).toBeTruthy();
+
+    fireEvent.submit(container.querySelector('form')!);
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('button', { name: '展开输入框' }).getAttribute('aria-expanded')).toBe('false');
+  });
 });

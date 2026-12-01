@@ -1,7 +1,10 @@
-import { ArrowUp, Loader2, Mic, Paperclip, Square, X } from 'lucide-react';
+import { ArrowUp, Loader2, Maximize2, Mic, Minimize2, Paperclip, Square, X } from 'lucide-react';
 import {
+  useCallback,
   useEffect,
+  useLayoutEffect,
   useRef,
+  useState,
   type ClipboardEvent,
   type DragEvent,
   type FormEvent,
@@ -36,6 +39,12 @@ export type PromptComposerProps = {
   rows?: number;
   disabled?: boolean;
   textareaClassName?: string;
+  maxHeight?: number;
+  expandable?: boolean;
+  expanded?: boolean;
+  onExpandedChange?: (expanded: boolean) => void;
+  expandLabel?: string;
+  collapseLabel?: string;
   bodyOverride?: ReactNode;
   onSubmit: (event: FormEvent) => void;
   onPaste?: (event: ClipboardEvent<HTMLFormElement>) => void;
@@ -94,6 +103,12 @@ export function PromptComposer({
   rows = 2,
   disabled = false,
   textareaClassName,
+  maxHeight,
+  expandable = true,
+  expanded,
+  onExpandedChange,
+  expandLabel = '展开输入框',
+  collapseLabel = '收起输入框',
   bodyOverride,
   onSubmit,
   onPaste,
@@ -167,6 +182,93 @@ export function PromptComposer({
   const isVoiceTranscribing = voiceEnabled && voice.state === 'transcribing';
   const isVoiceMode = isVoiceListening || isVoiceTranscribing;
 
+  const [innerExpanded, setInnerExpanded] = useState(false);
+  const [isMultiline, setIsMultiline] = useState(false);
+  const [isOverflowing, setIsOverflowing] = useState(false);
+  const isExpanded = expandable ? (expanded ?? innerExpanded) : false;
+  const resolvedMaxHeight = maxHeight ?? (compact ? 160 : 220);
+  const showExpandToggle = expandable && !isVoiceMode && !bodyOverride && (isExpanded || isMultiline);
+
+  const setExpandedState = useCallback(
+    (next: boolean) => {
+      if (expanded === undefined) {
+        setInnerExpanded(next);
+      }
+      onExpandedChange?.(next);
+    },
+    [expanded, onExpandedChange],
+  );
+
+  useEffect(() => {
+    if (isVoiceMode && isExpanded) {
+      setExpandedState(false);
+    }
+  }, [isExpanded, isVoiceMode, setExpandedState]);
+
+  const syncTextareaLayout = useCallback(() => {
+    const el = resolvedTextareaRef.current;
+    if (!el || isVoiceMode || bodyOverride) {
+      return;
+    }
+    const hasNewline = value.includes('\n');
+    if (isExpanded) {
+      el.style.height = '';
+      el.style.minHeight = '';
+      el.style.overflowY = 'auto';
+      setIsMultiline(true);
+      setIsOverflowing(el.scrollHeight > el.clientHeight + 1);
+      return;
+    }
+
+    const computed = window.getComputedStyle(el);
+    const minHeight = Number.parseFloat(computed.minHeight) || 0;
+    const lineHeight = Number.parseFloat(computed.lineHeight) || (compact ? 20 : 22);
+    const padY = (Number.parseFloat(computed.paddingTop) || 0) + (Number.parseFloat(computed.paddingBottom) || 0);
+
+    el.style.minHeight = '0px';
+    el.style.height = '0px';
+    const naturalHeight = el.scrollHeight;
+    el.style.minHeight = '';
+
+    if (naturalHeight <= 0) {
+      el.style.height = '';
+      el.style.overflowY = '';
+      setIsMultiline(hasNewline);
+      setIsOverflowing(false);
+      return;
+    }
+
+    const nextHeight = Math.min(resolvedMaxHeight, Math.max(minHeight, naturalHeight));
+    const overflowing = naturalHeight > resolvedMaxHeight;
+    el.style.height = `${nextHeight}px`;
+    el.style.overflowY = overflowing ? 'auto' : 'hidden';
+    setIsMultiline(hasNewline || (Boolean(value) && naturalHeight > padY + lineHeight * 1.5));
+    setIsOverflowing(overflowing);
+  }, [bodyOverride, compact, isExpanded, isVoiceMode, resolvedMaxHeight, resolvedTextareaRef, value]);
+
+  useLayoutEffect(() => {
+    syncTextareaLayout();
+  }, [syncTextareaLayout, showExpandToggle]);
+
+  useEffect(() => {
+    const el = resolvedTextareaRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') {
+      return;
+    }
+    const observer = new ResizeObserver(() => {
+      syncTextareaLayout();
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [resolvedTextareaRef, syncTextareaLayout]);
+
+  const handleFormSubmit = (event: FormEvent) => {
+    onSubmit(event);
+    if (isExpanded) {
+      setExpandedState(false);
+    }
+  };
+
   const lastVoiceResetKeyRef = useRef(voiceResetKey);
   useEffect(() => {
     if (voiceResetKey === lastVoiceResetKeyRef.current) return;
@@ -208,7 +310,7 @@ export function PromptComposer({
 
   const formContent = (
     <form
-      onSubmit={onSubmit}
+      onSubmit={handleFormSubmit}
       onPaste={onPaste}
       onDragOver={onDragOver}
       onDragLeave={onDragLeave}
@@ -245,47 +347,85 @@ export function PromptComposer({
       ) : bodyOverride ? (
         bodyOverride
       ) : (
-        <div className="grid w-full [&>*]:col-start-1 [&>*]:row-start-1">
-          <textarea
-            ref={resolvedTextareaRef}
-            rows={rows}
-            value={value}
-            disabled={disabled}
-            onChange={(event) => onChange(event.target.value, event.target.selectionStart ?? event.target.value.length)}
-            onClick={(event) => {
-              const el = event.currentTarget;
-              onTextareaClick?.(el.selectionStart ?? el.value.length);
-            }}
-            onKeyDown={onKeyDown}
-            placeholder={showGhostSuggestion ? '' : placeholder}
-            className={cn(
-              'block w-full resize-none bg-transparent font-normal text-black/[0.84] placeholder:text-black/38 focus:outline-none disabled:opacity-50 dark:text-white/[0.90] dark:placeholder:text-white/38',
-              compact
-                ? 'max-h-28 px-2.5 pt-1.5 pb-2.5 text-[13.5px] leading-5'
-                : 'px-2.5 pt-2 pb-3.5 text-[14px] leading-[1.55]',
-              textareaClassName,
-            )}
-          />
-          {showGhostSuggestion && (
-            <div
-              data-slot="prompt-composer-ghost"
-              aria-hidden="true"
-              className={cn(
-                'pointer-events-none select-none overflow-hidden font-normal text-black/38 dark:text-white/38',
-                compact
-                  ? 'max-h-28 px-2.5 pt-1.5 pb-2.5 text-[13.5px] leading-5'
-                  : 'px-2.5 pt-2 pb-3.5 text-[14px] leading-[1.55]',
-                textareaClassName,
-              )}
-            >
-              <span className="line-clamp-2 break-words">
-                <span>{trimmedGhost}</span>
-                <kbd className="ml-1.5 inline-flex align-baseline rounded-[5px] border border-black/[0.12] bg-black/[0.04] px-1.5 py-[1px] font-sans text-[10px] font-medium leading-[14px] text-black/48 dark:border-white/[0.14] dark:bg-white/[0.07] dark:text-white/50">
-                  {ghostHintLabel}
-                </kbd>
-              </span>
+        <div className="relative w-full">
+          {showExpandToggle && (
+            <div data-slot="prompt-composer-expand" className="absolute top-0 right-0 z-10">
+              <Tooltip content={isExpanded ? collapseLabel : expandLabel}>
+                <button
+                  type="button"
+                  aria-label={isExpanded ? collapseLabel : expandLabel}
+                  aria-expanded={isExpanded}
+                  onClick={() => {
+                    setExpandedState(!isExpanded);
+                    requestAnimationFrame(() => resolvedTextareaRef.current?.focus());
+                  }}
+                  className="grid size-7 cursor-pointer place-items-center rounded-full text-black/45 transition-colors hover:bg-black/[0.05] hover:text-black/75 dark:text-white/45 dark:hover:bg-white/[0.07] dark:hover:text-white/80"
+                >
+                  {isExpanded ? (
+                    <Minimize2 className="size-3.5" strokeWidth={2} />
+                  ) : (
+                    <Maximize2 className="size-3.5" strokeWidth={2} />
+                  )}
+                </button>
+              </Tooltip>
             </div>
           )}
+          <div className="grid w-full [&>*]:col-start-1 [&>*]:row-start-1">
+            <textarea
+              ref={resolvedTextareaRef}
+              rows={rows}
+              value={value}
+              disabled={disabled}
+              onChange={(event) => onChange(event.target.value, event.target.selectionStart ?? event.target.value.length)}
+              onClick={(event) => {
+                const el = event.currentTarget;
+                onTextareaClick?.(el.selectionStart ?? el.value.length);
+              }}
+              onKeyDown={(event) => {
+                onKeyDown?.(event);
+                if (!event.defaultPrevented && event.key === 'Escape' && isExpanded) {
+                  event.preventDefault();
+                  setExpandedState(false);
+                }
+              }}
+              placeholder={showGhostSuggestion ? '' : placeholder}
+              className={cn(
+                'block resize-none bg-transparent font-normal text-black/[0.84] placeholder:text-black/38 focus:outline-none disabled:opacity-50 dark:text-white/[0.90] dark:placeholder:text-white/38',
+                showExpandToggle
+                  ? cn(
+                      'mr-2 w-[calc(100%-8px)] pl-2.5 [&::-webkit-scrollbar-track]:mt-[30px] [&::-webkit-scrollbar-track]:mb-1',
+                      isOverflowing ? 'pr-4' : 'pr-7',
+                    )
+                  : 'w-full px-2.5',
+                compact
+                  ? 'pt-1.5 pb-2.5 text-[13.5px] leading-5'
+                  : 'pt-2 pb-3.5 text-[14px] leading-[1.55]',
+                textareaClassName,
+                isExpanded && (compact ? 'h-[min(52vh,380px)] overflow-y-auto' : 'h-[min(64vh,520px)] overflow-y-auto'),
+              )}
+            />
+            {showGhostSuggestion && (
+              <div
+                data-slot="prompt-composer-ghost"
+                aria-hidden="true"
+                className={cn(
+                  'pointer-events-none select-none overflow-hidden font-normal text-black/38 dark:text-white/38',
+                  showExpandToggle ? 'pr-9 pl-2.5' : 'px-2.5',
+                  compact
+                    ? 'pt-1.5 pb-2.5 text-[13.5px] leading-5'
+                    : 'pt-2 pb-3.5 text-[14px] leading-[1.55]',
+                  textareaClassName,
+                )}
+              >
+                <span className="line-clamp-2 break-words">
+                  <span>{trimmedGhost}</span>
+                  <kbd className="ml-1.5 inline-flex align-baseline rounded-[5px] border border-black/[0.12] bg-black/[0.04] px-1.5 py-[1px] font-sans text-[10px] font-medium leading-[14px] text-black/48 dark:border-white/[0.14] dark:bg-white/[0.07] dark:text-white/50">
+                    {ghostHintLabel}
+                  </kbd>
+                </span>
+              </div>
+            )}
+          </div>
         </div>
       )}
 

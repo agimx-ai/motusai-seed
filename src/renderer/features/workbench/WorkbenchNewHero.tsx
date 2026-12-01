@@ -116,6 +116,7 @@ export function WorkbenchNewHero({
   const [datasetCatalog, setDatasetCatalog] = useState<WorkbenchDatasetCatalogResult | null>(null);
   const [datasetLoading, setDatasetLoading] = useState(false);
   const [dragActive, setDragActive] = useState(false);
+  const [composerExpanded, setComposerExpanded] = useState(false);
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -348,6 +349,7 @@ export function WorkbenchNewHero({
     setSelectedDatasets([]);
     setMentionOpen(false);
     setMentionMatch(null);
+    setComposerExpanded(false);
     const activeThinking = resolvePreferredThinkingLevel(
       activeModel?.thinking_levels,
       selectedThinking,
@@ -371,16 +373,18 @@ export function WorkbenchNewHero({
   return (
     <div className="@container flex h-full min-h-0 flex-1 flex-col items-center justify-center px-6 pb-10 sm:px-8">
       {/* Brand Title Row */}
-      <motion.h2
-        initial={reducedMotion ? false : { opacity: 0, y: 8 }}
-        animate={{ opacity: 1, y: 0 }}
-        exit={reducedMotion ? undefined : { opacity: 0, y: -12 }}
-        transition={{ duration: reducedMotion ? 0 : 0.22 }}
-        className="workbench-hero-title m-0 mb-7 flex items-center gap-2.5 text-[24px] font-semibold tracking-tight text-foreground @5xl:mb-8 @5xl:text-[26px]"
-      >
-        <AppLogo />
-        <span>{t('workbench.hero.title')}</span>
-      </motion.h2>
+      {!composerExpanded && (
+        <motion.h2
+          initial={reducedMotion ? false : { opacity: 0, y: 8 }}
+          animate={{ opacity: 1, y: 0 }}
+          exit={reducedMotion ? undefined : { opacity: 0, y: -12 }}
+          transition={{ duration: reducedMotion ? 0 : 0.22 }}
+          className="workbench-hero-title m-0 mb-7 flex items-center gap-2.5 text-[24px] font-semibold tracking-tight text-foreground @5xl:mb-8 @5xl:text-[26px]"
+        >
+          <AppLogo />
+          <span>{t('workbench.hero.title')}</span>
+        </motion.h2>
+      )}
 
       {/* Centered Composer Card (morphs smoothly to bottom floating pill via shared layoutId) */}
       <motion.div
@@ -391,6 +395,8 @@ export function WorkbenchNewHero({
         <PromptComposer
           value={prompt}
           textareaClassName="min-h-[58px] @5xl:min-h-[72px]"
+          expanded={composerExpanded}
+          onExpandedChange={setComposerExpanded}
           onChange={(val, caretIndex) => {
             setPrompt(val);
             syncMentionFromText(val, caretIndex);
@@ -588,53 +594,55 @@ export function WorkbenchNewHero({
       </motion.div>
 
       {/* Site Visual Style Presets Row (5-column mini website snapshot cards) */}
-      <motion.div
-        initial={reducedMotion ? false : { opacity: 0, y: 6 }}
-        animate={{ opacity: 1, y: 0 }}
-        exit={reducedMotion ? undefined : { opacity: 0, y: 8 }}
-        transition={{ duration: reducedMotion ? 0 : 0.2 }}
-        role="radiogroup"
-        aria-label={t('workbench.hero.styleLabel')}
-        className="mt-5 grid w-full max-w-[clamp(560px,62cqi,740px)] grid-cols-5 gap-2.5"
-      >
-        {WORKBENCH_STYLE_PRESETS.map((preset) => {
-          const active = preset.id === styleId;
-          return (
-            <button
-              key={preset.id}
-              type="button"
-              role="radio"
-              aria-checked={active}
-              disabled={busy}
-              onClick={() => handleSelectStyle(preset.id)}
-              className={`group relative flex w-full cursor-pointer flex-col overflow-hidden rounded-[12px] border p-1.5 text-left transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#007aff]/40 disabled:opacity-50 ${
-                active
-                  ? 'border-border/80 bg-card shadow-[0_2px_8px_-4px_rgba(0,0,0,0.08)] dark:shadow-[0_4px_12px_-4px_rgba(0,0,0,0.45)]'
-                  : 'border-border/75 bg-card/65 hover:border-border hover:bg-card'
-              }`}
-            >
-              <div className="relative aspect-[16/10] w-full overflow-hidden rounded-[7px] border border-black/[0.06] dark:border-white/[0.08]">
-                <WorkbenchStyleThumbnail presetId={preset.id} />
-                {active && (
-                  <span
-                    aria-hidden="true"
-                    className="absolute top-1 right-1 grid size-4 place-items-center rounded-full bg-foreground text-background shadow-xs"
-                  >
-                    <Check size={10} strokeWidth={2.75} />
-                  </span>
-                )}
-              </div>
-              <span
-                className={`mt-1.5 block w-full truncate text-center text-[11.5px] leading-tight ${
-                  active ? 'font-medium text-foreground' : 'text-muted-foreground group-hover:text-foreground'
+      {!composerExpanded && (
+        <motion.div
+          initial={reducedMotion ? false : { opacity: 0, y: 6 }}
+          animate={{ opacity: 1, y: 0 }}
+          exit={reducedMotion ? undefined : { opacity: 0, y: 8 }}
+          transition={{ duration: reducedMotion ? 0 : 0.2 }}
+          role="radiogroup"
+          aria-label={t('workbench.hero.styleLabel')}
+          className="mt-5 grid w-full max-w-[clamp(560px,62cqi,740px)] grid-cols-5 gap-2.5"
+        >
+          {WORKBENCH_STYLE_PRESETS.map((preset) => {
+            const active = preset.id === styleId;
+            return (
+              <button
+                key={preset.id}
+                type="button"
+                role="radio"
+                aria-checked={active}
+                disabled={busy}
+                onClick={() => handleSelectStyle(preset.id)}
+                className={`group relative flex w-full cursor-pointer flex-col overflow-hidden rounded-[12px] border p-1.5 text-left transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#007aff]/40 disabled:opacity-50 ${
+                  active
+                    ? 'border-border/80 bg-card shadow-[0_2px_8px_-4px_rgba(0,0,0,0.08)] dark:shadow-[0_4px_12px_-4px_rgba(0,0,0,0.45)]'
+                    : 'border-border/75 bg-card/65 hover:border-border hover:bg-card'
                 }`}
               >
-                {t(preset.labelKey)}
-              </span>
-            </button>
-          );
-        })}
-      </motion.div>
+                <div className="relative aspect-[16/10] w-full overflow-hidden rounded-[7px] border border-black/[0.06] dark:border-white/[0.08]">
+                  <WorkbenchStyleThumbnail presetId={preset.id} />
+                  {active && (
+                    <span
+                      aria-hidden="true"
+                      className="absolute top-1 right-1 grid size-4 place-items-center rounded-full bg-foreground text-background shadow-xs"
+                    >
+                      <Check size={10} strokeWidth={2.75} />
+                    </span>
+                  )}
+                </div>
+                <span
+                  className={`mt-1.5 block w-full truncate text-center text-[11.5px] leading-tight ${
+                    active ? 'font-medium text-foreground' : 'text-muted-foreground group-hover:text-foreground'
+                  }`}
+                >
+                  {t(preset.labelKey)}
+                </span>
+              </button>
+            );
+          })}
+        </motion.div>
+      )}
     </div>
   );
 }
