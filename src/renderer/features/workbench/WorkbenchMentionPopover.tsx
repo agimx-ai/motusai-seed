@@ -74,9 +74,7 @@ export function WorkbenchMentionPopover({
       ? 'bottom-full left-0 right-0 mb-2'
       : 'top-full left-0 right-0 mt-2';
 
-  const groupHeaderText = catalog?.factoryName
-    ? `${t('workbench.mention.datasetsGroup')} · ${catalog.factoryName}`
-    : t('workbench.mention.datasetsGroup');
+  const groupHeaderText = catalog?.factoryName || t('workbench.mention.datasetsGroup');
 
   return (
     <div

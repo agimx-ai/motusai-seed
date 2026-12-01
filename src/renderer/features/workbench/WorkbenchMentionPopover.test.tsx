@@ -99,7 +99,8 @@ describe('WorkbenchMentionPopover', () => {
 
     const panel = document.querySelector('[data-slot="mention-popover-panel"]') as HTMLElement;
     expect(panel).not.toBeNull();
-    expect(panel.textContent).toContain('企业真实数据集 · MotusAI Seed Edge');
+    expect(panel.textContent).toContain('MotusAI Seed Edge');
+    expect(panel.textContent).not.toContain('企业真实数据集');
     expect(panel.textContent).not.toContain('Esc 关闭');
     expect(document.querySelector('[data-slot="mention-popover-detail-card"]')).toBeNull();
 
