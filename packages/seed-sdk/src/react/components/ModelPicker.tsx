@@ -194,6 +194,7 @@ function RollingText({ text, roll }: { text: string; roll: boolean }) {
           <motion.span
             key={key}
             layout={roll ? 'position' : false}
+            layoutDependency={text}
             initial={roll ? { opacity: 0, y: '0.7em', filter: 'blur(3px)' } : false}
             animate={{ opacity: 1, y: 0, filter: 'blur(0px)' }}
             exit={{

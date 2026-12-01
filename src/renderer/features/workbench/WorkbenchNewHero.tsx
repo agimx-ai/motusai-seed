@@ -70,13 +70,6 @@ import {
   type WorkbenchStylePresetId,
 } from './workbench-style-presets';
 
-export const WORKBENCH_COMPOSER_SPRING = {
-  type: 'spring' as const,
-  stiffness: 320,
-  damping: 32,
-  mass: 0.85,
-};
-
 type WorkbenchNewHeroProps = {
   busy: boolean;
   resolvedTheme?: 'light' | 'dark';
@@ -386,12 +379,7 @@ export function WorkbenchNewHero({
         </motion.h2>
       )}
 
-      {/* Centered Composer Card (morphs smoothly to bottom floating pill via shared layoutId) */}
-      <motion.div
-        layoutId={reducedMotion ? undefined : 'workbench-composer-shell'}
-        transition={WORKBENCH_COMPOSER_SPRING}
-        className="relative w-full max-w-[clamp(560px,62cqi,740px)]"
-      >
+      <div className="relative w-full max-w-[clamp(560px,62cqi,740px)]">
         <PromptComposer
           value={prompt}
           textareaClassName="min-h-[58px] @5xl:min-h-[72px]"
@@ -591,7 +579,7 @@ export function WorkbenchNewHero({
             />
           }
         />
-      </motion.div>
+      </div>
 
       {/* Site Visual Style Presets Row (5-column mini website snapshot cards) */}
       {!composerExpanded && (
