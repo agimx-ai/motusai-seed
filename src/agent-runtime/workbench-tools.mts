@@ -125,6 +125,62 @@ function buildWorkbenchLocalFileTools(invoke: WorkbenchHostInvoker, supportsImag
   ];
 }
 
+export function normalizeAskUserParams(raw: unknown): {
+  title?: string;
+  questions: BuiltinAgentQuestionItem[];
+} | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const params = raw as {
+    title?: unknown;
+    questions?: Array<{
+      id?: unknown;
+      question?: unknown;
+      multi_select?: unknown;
+      allow_other?: unknown;
+      options?: Array<{ label?: unknown; description?: unknown }>;
+    }>;
+  };
+  const title = typeof params.title === 'string' && params.title.trim() ? params.title.trim() : undefined;
+  const normalized: BuiltinAgentQuestionItem[] = [];
+  const rawQuestions = Array.isArray(params.questions) ? params.questions.slice(0, 3) : [];
+  for (const [idx, item] of rawQuestions.entries()) {
+    if (!item || typeof item !== 'object') continue;
+    const questionText = typeof item.question === 'string' ? item.question.trim() : '';
+    if (!questionText) continue;
+    const rawOptions = Array.isArray(item.options) ? item.options : [];
+    const options = rawOptions
+      .map((opt) => ({
+        label: typeof opt?.label === 'string' ? opt.label.trim() : '',
+        ...(typeof opt?.description === 'string' && opt.description.trim()
+          ? { description: opt.description.trim() }
+          : {}),
+      }))
+      .filter((opt) => Boolean(opt.label));
+    if (options.length < 2) continue;
+    normalized.push({
+      id: typeof item.id === 'string' && item.id.trim() ? item.id.trim() : `q${idx + 1}`,
+      question: questionText,
+      ...(item.multi_select ? { multi_select: true } : {}),
+      allow_other: item.allow_other !== false,
+      options,
+    });
+  }
+  if (!normalized.length) return null;
+  return { ...(title ? { title } : {}), questions: normalized };
+}
+
+export function formatAskUserToolPayload(answer: BuiltinAgentQuestionAnswer): {
+  status: 'skipped' | 'answered';
+  question_id: string;
+  answers: BuiltinAgentQuestionAnswer['answers'];
+} {
+  return {
+    status: answer.skipped ? 'skipped' : 'answered',
+    question_id: answer.question_id,
+    answers: answer.answers,
+  };
+}
+
 /**
  * Shared interactive clarification tool (`ask_user`) attached to both Edit (`workbench-build`)
  * and Business Copilot (`workbench-copilot`) profiles when interactive questions are enabled.
@@ -161,47 +217,20 @@ export function buildInteractiveQuestionTool(askUser: InteractiveQuestionHandler
       ),
     }),
     execute: async (toolCallId, params, signal) => {
-      const title = typeof params.title === 'string' && params.title.trim() ? params.title.trim() : undefined;
-      const normalized: BuiltinAgentQuestionItem[] = [];
-      for (const [idx, raw] of (params.questions ?? []).slice(0, 3).entries()) {
-        const questionText = typeof raw.question === 'string' ? raw.question.trim() : '';
-        if (!questionText) continue;
-        const options = (raw.options ?? [])
-          .map((opt) => ({
-            label: typeof opt.label === 'string' ? opt.label.trim() : '',
-            ...(typeof opt.description === 'string' && opt.description.trim()
-              ? { description: opt.description.trim() }
-              : {}),
-          }))
-          .filter((opt) => Boolean(opt.label));
-        if (options.length < 2) {
-          throw new Error(`Question "${questionText}" must include at least 2 non-empty options.`);
-        }
-        normalized.push({
-          id: typeof raw.id === 'string' && raw.id.trim() ? raw.id.trim() : `q${idx + 1}`,
-          question: questionText,
-          ...(raw.multi_select ? { multi_select: true } : {}),
-          allow_other: raw.allow_other !== false,
-          options,
-        });
-      }
-      if (!normalized.length) {
-        throw new Error('ask_user requires at least one valid question with options.');
+      const normalized = normalizeAskUserParams(params);
+      if (!normalized) {
+        throw new Error('ask_user requires at least one valid question with at least 2 non-empty options.');
       }
 
       const answer = await askUser(
         {
-          ...(title ? { title } : {}),
-          questions: normalized,
+          ...(normalized.title ? { title: normalized.title } : {}),
+          questions: normalized.questions,
           toolCallId,
         },
         signal,
       );
-      const payload = {
-        status: answer.skipped ? 'skipped' : 'answered',
-        question_id: answer.question_id,
-        answers: answer.answers,
-      };
+      const payload = formatAskUserToolPayload(answer);
       return {
         content: [{ type: 'text' as const, text: formatToolJson(payload) }],
         details: payload,

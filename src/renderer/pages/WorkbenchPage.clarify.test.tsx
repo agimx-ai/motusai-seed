@@ -6,6 +6,19 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { seedI18nResources } from '../i18n/resources';
 import { workbenchSidebar } from '../features/workbench/workbench-sidebar-store';
 
+if (typeof Element !== 'undefined' && !Element.prototype.getClientRects) {
+  Element.prototype.getClientRects = () =>
+    ({ length: 0, item: () => null, [Symbol.iterator]: function* () {} }) as unknown as DOMRectList;
+}
+if (typeof Range !== 'undefined' && !Range.prototype.getClientRects) {
+  Range.prototype.getClientRects = () =>
+    ({ length: 0, item: () => null, [Symbol.iterator]: function* () {} }) as unknown as DOMRectList;
+}
+if (typeof Range !== 'undefined' && !Range.prototype.getBoundingClientRect) {
+  Range.prototype.getBoundingClientRect = () =>
+    ({ x: 0, y: 0, width: 0, height: 0, top: 0, left: 0, right: 0, bottom: 0, toJSON: () => ({}) }) as DOMRect;
+}
+
 let assistantMountCount = 0;
 let sandboxMountCount = 0;
 let latestAssistantProps: {
@@ -177,8 +190,13 @@ describe('WorkbenchPage two-stage clarify-to-build flow', () => {
       </I18nextProvider>,
     );
 
-    const textbox = (await screen.findByRole('textbox')) as HTMLTextAreaElement;
-    fireEvent.change(textbox, { target: { value: '做个看板' } });
+    const textbox = await screen.findByRole('textbox');
+    fireEvent.paste(textbox, {
+      clipboardData: {
+        getData: (type: string) => (type === 'text/plain' ? '做个看板' : ''),
+        files: [],
+      },
+    });
     fireEvent.click(screen.getByRole('button', { name: '发送' }));
 
     const assistant = await screen.findByRole('complementary', { name: 'AI 构建助手' });
@@ -261,5 +279,201 @@ describe('WorkbenchPage two-stage clarify-to-build flow', () => {
       expect(stageToolbar.getAttribute('data-state')).toBe('closed');
     });
     expect(sandboxMountCount).toBe(1);
+  });
+
+  it('restores an unbuilt app with pending_question directly into centered clarification mode after restart', async () => {
+    const { workbenchCall } = setupWorkbenchBridge();
+    const baseCall = workbenchCall.getMockImplementation()!;
+    workbenchCall.mockImplementation(async (req) => {
+      const result = await baseCall(req);
+      if (req.type === 'snapshot' && result && typeof result === 'object') {
+        return { ...(result as Record<string, unknown>), unbuiltAppIds: ['app-existing'] } as Awaited<
+          ReturnType<typeof baseCall>
+        >;
+      }
+      return result;
+    });
+    (window.motusSeed as unknown as Record<string, unknown>).workbenchBuildSession = vi.fn(async () => ({
+      context_id: 'workbench-build:app-existing',
+      session_id: 'sess-unbuilt',
+      messages: [],
+      pending_question: {
+        question_id: 'resumed:tc-unbuilt',
+        run_id: 'resumed:sess-unbuilt:tc-unbuilt',
+        tool_call_id: 'tc-unbuilt',
+        title: '想做什么工作台？',
+        questions: [{ id: 'q1', question: '核心用途？', options: [{ label: '库存看板' }] }],
+        created_at: '2026-12-01T10:00:00.000Z',
+      },
+    }));
+    workbenchSidebar.setCreatingNew(false);
+
+    const i18n = i18next.createInstance();
+    void i18n.init({ lng: 'zh-CN', defaultNS: 'app', resources: seedI18nResources, initAsync: false });
+
+    const { container } = render(
+      <I18nextProvider i18n={i18n}>
+        <WorkbenchPage resolvedTheme="light" />
+      </I18nextProvider>,
+    );
+
+    await waitFor(() => {
+      const drawer = container.querySelector('[data-slot="workbench-builder-drawer"]');
+      const stagePane = container.querySelector('[data-slot="workbench-stage-pane"]');
+      const assistant = container.querySelector('aside[data-presentation]');
+      expect(assistant?.getAttribute('data-presentation')).toBe('centered');
+      expect(drawer?.getAttribute('data-state')).toBe('centered');
+      expect(stagePane?.hasAttribute('inert')).toBe(true);
+      expect(workbenchSidebar.snapshot().clarifyingAppIds).toContain('app-existing');
+    });
+  });
+
+  it('restores an already-built app with pending_question directly into docked edit mode after restart', async () => {
+    setupWorkbenchBridge();
+    (window.motusSeed as unknown as Record<string, unknown>).workbenchBuildSession = vi.fn(async () => ({
+      context_id: 'workbench-build:app-existing',
+      session_id: 'sess-built',
+      messages: [],
+      pending_question: {
+        question_id: 'resumed:tc-built',
+        run_id: 'resumed:sess-built:tc-built',
+        tool_call_id: 'tc-built',
+        title: '要继续修改哪部分？',
+        questions: [{ id: 'q1', question: '调整方向？', options: [{ label: '新增筛选栏' }] }],
+        created_at: '2026-12-01T10:00:00.000Z',
+      },
+    }));
+    workbenchSidebar.setCreatingNew(false);
+
+    const i18n = i18next.createInstance();
+    void i18n.init({ lng: 'zh-CN', defaultNS: 'app', resources: seedI18nResources, initAsync: false });
+
+    const { container } = render(
+      <I18nextProvider i18n={i18n}>
+        <WorkbenchPage resolvedTheme="light" />
+      </I18nextProvider>,
+    );
+
+    await waitFor(() => {
+      const drawer = container.querySelector('[data-slot="workbench-builder-drawer"]');
+      const stagePane = container.querySelector('[data-slot="workbench-stage-pane"]');
+      const assistant = container.querySelector('aside[data-presentation]');
+      expect(assistant?.getAttribute('data-presentation')).toBe('docked');
+      expect(drawer?.getAttribute('data-state')).toBe('open');
+      expect(stagePane?.hasAttribute('inert')).toBe(false);
+      expect(workbenchSidebar.snapshot().clarifyingAppIds).not.toContain('app-existing');
+    });
+  });
+
+  it('does not leak centered clarification state onto another workbench when switching apps during async selection', async () => {
+    const apps = [
+      {
+        id: 'app-nihao',
+        name: '你好',
+        description: '',
+        icon: 'layout-grid',
+        pinned: false,
+        order: 0,
+        updatedAt: '2026-12-01T09:00:00Z',
+      },
+      {
+        id: 'app-kanban',
+        name: '个人任务看板',
+        description: '',
+        icon: 'layout-grid',
+        pinned: false,
+        order: 1,
+        updatedAt: '2026-12-01T08:00:00Z',
+      },
+    ];
+    let currentAppId = 'app-nihao';
+    const { workbenchCall } = setupWorkbenchBridge();
+    const baseCall = workbenchCall.getMockImplementation()!;
+    workbenchCall.mockImplementation(async (req) => {
+      if (req.type === 'snapshot') {
+        return {
+          manifest: { activeAppId: currentAppId, apps: [...apps] },
+          unbuiltAppIds: ['app-nihao'],
+          lastRuntimeErrors: {},
+        } as Awaited<ReturnType<typeof baseCall>>;
+      }
+      if (req.type === 'app.select') {
+        await new Promise((resolve) => setTimeout(resolve, 25));
+        currentAppId = req.appId!;
+        return { ok: true };
+      }
+      return baseCall(req);
+    });
+
+    const workbenchBuildSession = vi.fn(async (input: { appId: string }) => {
+      if (input.appId === 'app-nihao') {
+        return {
+          context_id: 'workbench-build:app-nihao',
+          session_id: 'sess-nihao',
+          messages: [],
+          pending_question: {
+            question_id: 'resumed:tc-nihao',
+            run_id: 'resumed:sess-nihao:tc-nihao',
+            tool_call_id: 'tc-nihao',
+            title: '想做什么工作台？',
+            questions: [{ id: 'q1', question: '核心用途？', options: [{ label: '渠道库存分析' }] }],
+            created_at: '2026-12-01T10:00:00.000Z',
+          },
+        };
+      }
+      return {
+        context_id: `workbench-build:${input.appId}`,
+        session_id: 'sess-kanban',
+        messages: [{ id: 'u1', role: 'user', text: '做个任务看板' }],
+      };
+    });
+    (window.motusSeed as unknown as Record<string, unknown>).workbenchBuildSession = workbenchBuildSession;
+    workbenchSidebar.setCreatingNew(false);
+
+    const i18n = i18next.createInstance();
+    void i18n.init({ lng: 'zh-CN', defaultNS: 'app', resources: seedI18nResources, initAsync: false });
+
+    const { container } = render(
+      <I18nextProvider i18n={i18n}>
+        <WorkbenchPage resolvedTheme="light" />
+      </I18nextProvider>,
+    );
+
+    // 1. Initial app-nihao opens in centered clarification mode
+    await waitFor(() => {
+      const drawer = container.querySelector('[data-slot="workbench-builder-drawer"]');
+      const assistant = container.querySelector('aside[data-presentation]');
+      expect(drawer?.getAttribute('data-state')).toBe('centered');
+      expect(assistant?.getAttribute('data-presentation')).toBe('centered');
+    });
+
+    // 2. Switch to normal built app-kanban -> must stay in clean view mode without app-nihao clarification leaking
+    workbenchSidebar.dispatchAction({ type: 'select', appId: 'app-kanban' });
+
+    await waitFor(() => {
+      expect(currentAppId).toBe('app-kanban');
+      const drawer = container.querySelector('[data-slot="workbench-builder-drawer"]');
+      const stagePane = container.querySelector('[data-slot="workbench-stage-pane"]');
+      expect(drawer?.getAttribute('data-state')).toBe('closed');
+      expect(stagePane?.getAttribute('data-state')).toBe('open');
+      expect(stagePane?.hasAttribute('inert')).toBe(false);
+      expect(container.querySelector('aside[data-presentation="centered"]')).toBeNull();
+      expect(workbenchSidebar.snapshot().editMode).toBe(false);
+    });
+
+    // Settle extra microtasks to make sure no stale check flips app-kanban back to centered
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    expect(container.querySelector('[data-slot="workbench-builder-drawer"]')?.getAttribute('data-state')).toBe('closed');
+    expect(container.querySelector('aside[data-presentation="centered"]')).toBeNull();
+
+    // 3. Switching back to app-nihao restores centered clarification cleanly
+    workbenchSidebar.dispatchAction({ type: 'select', appId: 'app-nihao' });
+    await waitFor(() => {
+      expect(currentAppId).toBe('app-nihao');
+      const drawer = container.querySelector('[data-slot="workbench-builder-drawer"]');
+      const assistant = container.querySelector('aside[data-presentation]');
+      expect(drawer?.getAttribute('data-state')).toBe('centered');
+      expect(assistant?.getAttribute('data-presentation')).toBe('centered');
+    });
   });
 });

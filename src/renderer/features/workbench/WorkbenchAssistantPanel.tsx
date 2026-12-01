@@ -636,13 +636,14 @@ export function WorkbenchAssistantPanel({
         setActiveSessionId(session.session_id);
         const uiMessages = sessionMessagesToUIMessages(session.messages);
         const isRunning = !reset && session.run?.status === 'running';
+        const restoredPendingQuestion = !reset && !isRunning ? (session.pending_question ?? null) : null;
         // resumeStream() replays the entire active run from cursor=0 as a new assistant message (`wb-run-${runId}`),
         // so drop any trailing partial assistant turn already persisted for this in-flight run to avoid duplicate tool pills.
         if (isRunning && uiMessages.at(-1)?.role === 'assistant') {
           uiMessages.pop();
         }
         setMessages(uiMessages);
-        setPendingQuestion(isRunning ? (session.run?.pending_question ?? null) : null);
+        setPendingQuestion(isRunning ? (session.run?.pending_question ?? null) : restoredPendingQuestion);
         if (isRunning) {
           workbenchSidebar.setAppRunning(targetAppId, true, targetProfile);
           void resumeStream();
@@ -990,16 +991,42 @@ export function WorkbenchAssistantPanel({
     }
   };
 
-  const handleSubmitQuestion = async (answers: BuiltinAgentQuestionResponseItem[]) => {
+  const submitQuestionResponse = async (
+    answers: BuiltinAgentQuestionResponseItem[],
+    skipped = false,
+  ) => {
     if (!pendingQuestion || answeringQuestion) return;
     setAnsweringQuestion(true);
+    const targetAppId = appId;
+    const targetProfile = profile;
     try {
-      await window.motusSeed.workbenchBuildAnswerQuestion({
+      const res = await window.motusSeed.workbenchBuildAnswerQuestion({
         runId: pendingQuestion.run_id,
         questionId: pendingQuestion.question_id,
         answers,
+        ...(skipped ? { skipped: true } : {}),
+        ...(selectedModel ? { model: selectedModel } : {}),
+        ...(selectedThinking ? { thinking: selectedThinking } : {}),
       });
       setPendingQuestion(null);
+      if (res?.resumed_run_id) {
+        const refreshed = await window.motusSeed
+          .workbenchBuildSession({
+            appId: targetAppId,
+            ...(targetProfile !== 'workbench-build' ? { profile: targetProfile } : {}),
+          })
+          .catch(() => null);
+        if (appIdRef.current === targetAppId && profileRef.current === targetProfile) {
+          if (refreshed?.messages) {
+            setMessages(sessionMessagesToUIMessages(refreshed.messages));
+          }
+          const stillRunning = !refreshed || refreshed.run?.status === 'running';
+          workbenchSidebar.setAppRunning(targetAppId, stillRunning, targetProfile);
+          if (stillRunning) {
+            void resumeStream();
+          }
+        }
+      }
     } catch (err) {
       toast.error(userFacingErrorMessage(err));
     } finally {
@@ -1007,22 +1034,12 @@ export function WorkbenchAssistantPanel({
     }
   };
 
+  const handleSubmitQuestion = async (answers: BuiltinAgentQuestionResponseItem[]) => {
+    await submitQuestionResponse(answers, false);
+  };
+
   const handleSkipQuestion = async () => {
-    if (!pendingQuestion || answeringQuestion) return;
-    setAnsweringQuestion(true);
-    try {
-      await window.motusSeed.workbenchBuildAnswerQuestion({
-        runId: pendingQuestion.run_id,
-        questionId: pendingQuestion.question_id,
-        answers: [],
-        skipped: true,
-      });
-      setPendingQuestion(null);
-    } catch (err) {
-      toast.error(userFacingErrorMessage(err));
-    } finally {
-      setAnsweringQuestion(false);
-    }
+    await submitQuestionResponse([], true);
   };
 
   useEffect(() => {
@@ -1105,7 +1122,21 @@ export function WorkbenchAssistantPanel({
   };
 
   const handleStopRun = () => {
+    const currentPending = pendingQuestion;
     setPendingQuestion(null);
+    if (currentPending?.run_id.startsWith('resumed:')) {
+      const targetAppId = appId;
+      const targetProfile = profile;
+      void window.motusSeed
+        .workbenchBuildCancel(currentPending.run_id)
+        .then(() => {
+          if (appIdRef.current === targetAppId && profileRef.current === targetProfile) {
+            return loadSessionHistory(targetAppId, targetProfile);
+          }
+        })
+        .catch(() => undefined);
+      return;
+    }
     if (appId) void transport.cancelActiveRun(appId, profile);
     void stop();
   };

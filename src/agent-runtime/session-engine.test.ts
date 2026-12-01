@@ -1,6 +1,7 @@
 import { access, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { createAssistantMessageEventStream } from '@earendil-works/pi-ai';
 import { SessionManager } from '@earendil-works/pi-coding-agent';
 import { describe, expect, it, vi } from 'vitest';
 import { BuiltinMemoryStore } from './memory-store.mjs';
@@ -200,7 +201,7 @@ describe('builtin agent session-engine multimodal behavior', () => {
       const ev1 = await engine.readRunEvents({ owner_id: 'builtin.workbench', run_id: 'run-ask-1', after: 0 });
       expect(ev1.events.map((e) => e.type)).toContain('question.asked');
 
-      engine.answerRunQuestion({
+      await engine.answerRunQuestion({
         owner_id: 'builtin.workbench',
         run_id: 'run-ask-1',
         question_id: questionId,
@@ -225,7 +226,7 @@ describe('builtin agent session-engine multimodal behavior', () => {
       ).requestRunQuestion(slot, {
         questions: [{ id: 'q2', question: '是否覆盖？', options: [{ label: '是' }, { label: '否' }] }],
       });
-      engine.cancelRun('builtin.workbench', 'run-ask-1');
+      await engine.cancelRun('builtin.workbench', 'run-ask-1');
       await expect(secondPromise).rejects.toThrow('Agent run cancelled.');
       expect(engine.getRun('builtin.workbench', 'run-ask-1').pending_question).toBeUndefined();
 
@@ -425,6 +426,270 @@ describe('builtin agent session-engine multimodal behavior', () => {
       expect(await fileExists(remainingSampleFile)).toBe(false);
 
       await engine.shutdown();
+    } finally {
+      await rm(dataPath, { recursive: true, force: true });
+    }
+  });
+
+  it('restores dangling ask_user across engine restart, supports cancel and continues via Pi toolResult', async () => {
+    const dataPath = await mkdtemp(join(tmpdir(), 'seed-session-ask-resume-'));
+    try {
+      const config = normalizeBrainConfig(
+        {
+          default_profile_id: 'oai-vision',
+          profiles: [{ id: 'oai-vision', provider: 'openai', model: 'gpt-4o', api_key: 'sk-oai' }],
+        },
+        [],
+      );
+      const memory = new BuiltinMemoryStore(join(dataPath, 'memory', 'state.json'));
+      await memory.initialize('manual');
+      const skills = new BuiltinSkillRegistry(dataPath);
+      await skills.initialize();
+      const modelRuntime = await createBuiltinModelRuntime({ config, dataPath, cloudModels: [] });
+
+      const engine1 = new BuiltinAgentSessionEngine(
+        dataPath,
+        () => config,
+        async () => modelRuntime,
+        memory,
+        skills,
+        vi.fn(),
+      );
+      await engine1.initialize();
+
+      const openedCancel = await engine1.openSession({
+        owner_id: 'builtin.workbench',
+        profile: 'workbench-build',
+        context_id: 'workbench:app-cancel-resume',
+      });
+      const openedAnswer = await engine1.openSession({
+        owner_id: 'builtin.workbench',
+        profile: 'workbench-build',
+        context_id: 'workbench:app-answer-resume',
+      });
+
+      const stateRaw = await readFile(join(dataPath, 'builtin-sessions-state.json'), 'utf8');
+      const state = JSON.parse(stateRaw) as {
+        contexts: Array<{ context_id: string; session_files: Record<string, string> }>;
+      };
+
+      const appendDanglingTurn = (contextId: string, sessionId: string, askCallId: string) => {
+        const sessionFile = state.contexts.find((c) => c.context_id === contextId)?.session_files[sessionId];
+        expect(sessionFile).toBeTruthy();
+        const manager = SessionManager.open(sessionFile!, dirname(sessionFile!));
+        const baseTs = Date.now();
+        manager.appendMessage({
+          role: 'user',
+          content: [{ type: 'text', text: '做个看板' }],
+          timestamp: baseTs,
+        } as Parameters<SessionManager['appendMessage']>[0]);
+        manager.appendMessage({
+          role: 'assistant',
+          content: [
+            {
+              type: 'toolCall',
+              id: `${askCallId}-pre`,
+              name: 'workbench_inspect_app',
+              arguments: {},
+            },
+            {
+              type: 'toolCall',
+              id: askCallId,
+              name: 'ask_user',
+              arguments: {
+                title: '想做什么工作台？',
+                questions: [
+                  {
+                    id: 'q1',
+                    question: '核心用途？',
+                    options: [{ label: '库存健康看板' }, { label: '个人任务看板' }],
+                  },
+                ],
+              },
+            },
+          ],
+          api: 'openai-responses',
+          provider: 'openai',
+          model: 'gpt-4o',
+          usage: {
+            input: 10,
+            output: 20,
+            cacheRead: 0,
+            cacheWrite: 0,
+            totalTokens: 30,
+            cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+          },
+          stopReason: 'toolUse',
+          timestamp: baseTs + 10,
+        } as Parameters<SessionManager['appendMessage']>[0]);
+        manager.appendMessage({
+          role: 'toolResult',
+          toolCallId: `${askCallId}-pre`,
+          toolName: 'workbench_inspect_app',
+          content: [{ type: 'text', text: '{"ok":true}' }],
+          isError: false,
+          timestamp: baseTs + 20,
+        } as Parameters<SessionManager['appendMessage']>[0]);
+        return sessionFile!;
+      };
+
+      const cancelSessionFile = appendDanglingTurn(openedCancel.context_id, openedCancel.session_id, 'tc-ask-cancel');
+      const answerSessionFile = appendDanglingTurn(openedAnswer.context_id, openedAnswer.session_id, 'tc-ask-answer');
+      await engine1.shutdown();
+
+      // Simulate client restart with a brand new engine instance
+      const engine2 = new BuiltinAgentSessionEngine(
+        dataPath,
+        () => config,
+        async () => modelRuntime,
+        memory,
+        skills,
+        vi.fn(),
+      );
+      await engine2.initialize();
+
+      // 1. Cancel closes dangling toolCall with isError: true
+      const restoredCancel = await engine2.getSession({
+        owner_id: 'builtin.workbench',
+        context_id: openedCancel.context_id,
+        session_id: openedCancel.session_id,
+      });
+      expect(restoredCancel.pending_question).toMatchObject({
+        run_id: `resumed:${openedCancel.session_id}:tc-ask-cancel`,
+        question_id: 'resumed:tc-ask-cancel',
+        tool_call_id: 'tc-ask-cancel',
+        title: '想做什么工作台？',
+      });
+
+      await engine2.cancelRun('builtin.workbench', restoredCancel.pending_question!.run_id);
+      const afterCancel = await engine2.getSession({
+        owner_id: 'builtin.workbench',
+        context_id: openedCancel.context_id,
+        session_id: openedCancel.session_id,
+      });
+      expect(afterCancel.pending_question).toBeUndefined();
+      const cancelBranch = SessionManager.open(cancelSessionFile, dirname(cancelSessionFile)).getBranch();
+      const cancelToolResult = cancelBranch.at(-1);
+      expect(cancelToolResult?.type).toBe('message');
+      expect((cancelToolResult as { message?: Record<string, unknown> }).message).toMatchObject({
+        role: 'toolResult',
+        toolCallId: 'tc-ask-cancel',
+        toolName: 'ask_user',
+        isError: true,
+      });
+
+      // 2. Answering appends non-error toolResult and invokes session.agent.continue()
+      const restoredAnswer = await engine2.getSession({
+        owner_id: 'builtin.workbench',
+        context_id: openedAnswer.context_id,
+        session_id: openedAnswer.session_id,
+      });
+      expect(restoredAnswer.pending_question?.tool_call_id).toBe('tc-ask-answer');
+
+      const continuedContexts: Array<Array<{ role: string; toolCallId?: string }>> = [];
+      const spy = vi.spyOn(modelRuntime, 'streamSimple').mockImplementation((model, context) => {
+        continuedContexts.push(
+          context.messages.map((m) => ({
+            role: m.role,
+            ...(m.role === 'toolResult' ? { toolCallId: m.toolCallId } : {}),
+          })),
+        );
+        const stream = createAssistantMessageEventStream();
+        queueMicrotask(() => {
+          const finalMsg = {
+            role: 'assistant' as const,
+            content: [{ type: 'text' as const, text: '已收到，开始为你构建库存健康看板。' }],
+            api: model.api,
+            provider: model.provider,
+            model: model.id,
+            usage: {
+              input: 5,
+              output: 12,
+              cacheRead: 0,
+              cacheWrite: 0,
+              totalTokens: 17,
+              cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+            },
+            stopReason: 'stop' as const,
+            timestamp: Date.now(),
+          };
+          stream.push({ type: 'start', partial: { ...finalMsg, content: [] } });
+          stream.push({ type: 'text_start', contentIndex: 0, partial: { ...finalMsg, content: [{ type: 'text', text: '' }] } });
+          stream.push({
+            type: 'text_delta',
+            contentIndex: 0,
+            delta: '已收到，开始为你构建库存健康看板。',
+            partial: finalMsg,
+          });
+          stream.push({
+            type: 'text_end',
+            contentIndex: 0,
+            content: '已收到，开始为你构建库存健康看板。',
+            partial: finalMsg,
+          });
+          stream.push({ type: 'done', reason: 'stop', message: finalMsg });
+          stream.end();
+        });
+        return stream;
+      });
+
+      const answerRes = await engine2.answerRunQuestion({
+        owner_id: 'builtin.workbench',
+        run_id: restoredAnswer.pending_question!.run_id,
+        question_id: restoredAnswer.pending_question!.question_id,
+        answers: [{ question_id: 'q1', question: '核心用途？', selected: ['库存健康看板'] }],
+      });
+      expect(answerRes.ok).toBe(true);
+      expect(answerRes.resumed_run_id).toBeTruthy();
+
+      const poll = await engine2.readRunEvents({
+        owner_id: 'builtin.workbench',
+        run_id: answerRes.resumed_run_id!,
+        after: 0,
+        wait_ms: 5_000,
+      });
+      // Wait for completion event if started first
+      let runStatus = poll.run.status;
+      let cursor = poll.next_cursor;
+      const deadline = Date.now() + 5_000;
+      while (runStatus === 'running' && Date.now() < deadline) {
+        const nextPoll = await engine2.readRunEvents({
+          owner_id: 'builtin.workbench',
+          run_id: answerRes.resumed_run_id!,
+          after: cursor,
+          wait_ms: 500,
+        });
+        runStatus = nextPoll.run.status;
+        cursor = nextPoll.next_cursor;
+      }
+
+      expect(runStatus).toBe('completed');
+      expect(spy).toHaveBeenCalledTimes(1);
+      expect(continuedContexts[0]).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ role: 'toolResult', toolCallId: 'tc-ask-answer' }),
+        ]),
+      );
+
+      const afterAnswer = await engine2.getSession({
+        owner_id: 'builtin.workbench',
+        context_id: openedAnswer.context_id,
+        session_id: openedAnswer.session_id,
+      });
+      expect(afterAnswer.pending_question).toBeUndefined();
+      expect(afterAnswer.messages.at(-1)).toMatchObject({
+        role: 'assistant',
+        text: '已收到，开始为你构建库存健康看板。',
+      });
+      const answerBranch = SessionManager.open(answerSessionFile, dirname(answerSessionFile)).getBranch();
+      expect(answerBranch.some((entry) => {
+        if (entry.type !== 'message') return false;
+        const msg = entry.message as { role?: string; toolCallId?: string; isError?: boolean };
+        return msg.role === 'toolResult' && msg.toolCallId === 'tc-ask-answer' && msg.isError === false;
+      })).toBe(true);
+
+      spy.mockRestore();
+      await engine2.shutdown();
     } finally {
       await rm(dataPath, { recursive: true, force: true });
     }

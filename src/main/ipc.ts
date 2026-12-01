@@ -333,6 +333,8 @@ export function registerIpc(runtime: SeedRuntime) {
           )
           .max(10),
         skipped: z.boolean().optional(),
+        model: z.string().min(1).max(200).optional(),
+        thinking: z.string().min(1).max(64).optional(),
       })
       .strict()
       .parse(input);

@@ -36,6 +36,7 @@ export type WorkbenchSnapshot = {
   catalog: DataCatalog | null;
   bundles: Record<string, { bundleHash: string; updatedAt: string }>;
   lastRuntimeErrors: Record<string, WorkbenchRuntimeErrorReport>;
+  unbuiltAppIds?: string[];
 };
 
 export type WorkbenchAppInspection = {

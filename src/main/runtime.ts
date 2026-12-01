@@ -4588,6 +4588,7 @@ export class SeedRuntime {
       session_id: string;
       messages: import('../shared/agent-runtime').BuiltinAgentSessionMessage[];
       run?: import('../shared/agent-runtime').BuiltinAgentRunState;
+      pending_question?: import('../shared/agent-runtime').BuiltinAgentPendingQuestion;
     };
   }
 
@@ -4695,6 +4696,8 @@ export class SeedRuntime {
     questionId: string;
     answers: import('../shared/agent-runtime').BuiltinAgentQuestionResponseItem[];
     skipped?: boolean;
+    model?: string;
+    thinking?: string;
   }) {
     return (await this.agentRuntime.call({
       type: 'runs.answer_question',
@@ -4703,7 +4706,9 @@ export class SeedRuntime {
       question_id: input.questionId,
       answers: input.answers,
       ...(input.skipped ? { skipped: true } : {}),
-    })) as { ok: true };
+      ...(input.model ? { model: input.model } : {}),
+      ...(input.thinking ? { thinking: input.thinking } : {}),
+    })) as { ok: true; resumed_run_id?: string };
   }
 
   async workbenchRunAI(input: {

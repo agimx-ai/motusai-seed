@@ -289,8 +289,49 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
     [copilotPanelWidth],
   );
 
+  const activeAppIdRef = useRef('');
+  const selectingAppIdRef = useRef<string | null>(null);
+  const pendingAskCheckSeqRef = useRef(0);
+  const lastCheckedPendingAskAppRef = useRef('');
+
   const activeAppId = snapshot?.manifest.activeAppId || snapshot?.manifest.apps[0]?.id || '';
+  activeAppIdRef.current = selectingAppIdRef.current ?? scaffoldingAppIdRef.current ?? activeAppId;
   const activeApp = snapshot?.manifest.apps.find((app) => app.id === activeAppId);
+  const activeInitialBuild =
+    initialBuild && (initialBuild.appId === activeAppId || scaffoldingAppIdRef.current === initialBuild.appId)
+      ? initialBuild
+      : null;
+
+  const checkAndRestorePendingQuestionForApp = useCallback(
+    async (appId: string, snap: WorkbenchSnapshot | null) => {
+      if (!appId || typeof window.motusSeed?.workbenchBuildSession !== 'function') return;
+      const seq = ++pendingAskCheckSeqRef.current;
+      try {
+        const session = await window.motusSeed.workbenchBuildSession({ appId });
+        if (pendingAskCheckSeqRef.current !== seq) return;
+        if (activeAppIdRef.current !== appId || workbenchSidebar.snapshot().creatingNew) return;
+        const hasPendingAsk = Boolean(
+          session?.pending_question || (session?.run?.status === 'running' && session?.run?.pending_question),
+        );
+        if (!hasPendingAsk) return;
+
+        const isUnbuilt = Boolean(snap?.unbuiltAppIds?.includes(appId));
+        if (isUnbuilt) {
+          setInitialBuild({ appId, prompt: '', stageRevealed: false });
+          workbenchSidebar.setAppClarifying(appId, true);
+        } else {
+          setInitialBuild(null);
+          workbenchSidebar.setAppClarifying(appId, false);
+        }
+        setEditMode(true);
+        workbenchSidebar.setEditMode(true);
+        setBuilderPanelOpen(true);
+      } catch {
+        // Ignore transient session checks during startup or unconfigured models.
+      }
+    },
+    [],
+  );
 
   const refreshSnapshot = useCallback(async () => {
     setLoadError(null);
@@ -354,6 +395,14 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
     setRuntimeError(snapshot?.lastRuntimeErrors?.[activeAppId] ?? null);
     void loadBundleForApp(activeAppId);
   }, [activeAppId, creatingNew, loadBundleForApp]);
+
+  useEffect(() => {
+    if (creatingNew || !activeAppId || !snapshot || initialBuild) return;
+    if (selectingAppIdRef.current && selectingAppIdRef.current !== activeAppId) return;
+    if (lastCheckedPendingAskAppRef.current === activeAppId) return;
+    lastCheckedPendingAskAppRef.current = activeAppId;
+    void checkAndRestorePendingQuestionForApp(activeAppId, snapshot);
+  }, [activeAppId, checkAndRestorePendingQuestionForApp, creatingNew, initialBuild, snapshot]);
 
   const revealBuildStage = useCallback((targetAppId: string) => {
     if (!targetAppId) return;
@@ -454,6 +503,10 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
   const handleSelectApp = useCallback(
     async (appId: string) => {
       const isClarifyingDraft = workbenchSidebar.snapshot().clarifyingAppIds.includes(appId);
+      pendingAskCheckSeqRef.current += 1;
+      selectingAppIdRef.current = appId;
+      lastCheckedPendingAskAppRef.current = appId;
+      activeAppIdRef.current = appId;
       setCreatingNew(false);
       setSelectMode(false);
       setCanvasSelections([]);
@@ -461,6 +514,8 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
       setCopilotOpen(false);
       setHistoryOpen(false);
       setRenameDraft(null);
+      setBuilderExitMounted(false);
+      setCopilotExitMounted(false);
       workbenchSidebar.setCreatingNew(false);
       if (isClarifyingDraft) {
         setInitialBuild({ appId, prompt: '', stageRevealed: false });
@@ -474,12 +529,19 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
       }
       try {
         await window.motusSeed.workbenchCall({ type: 'app.select', appId });
-        await refreshSnapshot();
+        const nextSnap = await refreshSnapshot();
+        if (activeAppIdRef.current === appId) {
+          await checkAndRestorePendingQuestionForApp(appId, nextSnap);
+        }
       } catch (error) {
         toast.error(userFacingErrorMessage(error));
+      } finally {
+        if (selectingAppIdRef.current === appId) {
+          selectingAppIdRef.current = null;
+        }
       }
     },
-    [refreshSnapshot],
+    [checkAndRestorePendingQuestionForApp, refreshSnapshot],
   );
 
   const handlePickAndInspectSeedApp = useCallback(async () => {
@@ -634,6 +696,7 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
   }, [activeAppId, copilotDocked, copilotOpen, loadBundleForApp, reducedMotion]);
 
   const exitEditMode = useCallback(() => {
+    pendingAskCheckSeqRef.current += 1;
     setCopilotExitMounted(false);
     if (builderPanelOpen && !reducedMotion) {
       setBuilderExitMounted(true);
@@ -651,7 +714,7 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
     }
   }, [activeAppId, builderPanelOpen, loadBundleForApp, reducedMotion]);
 
-  const isEditStageActive = editMode || Boolean(initialBuild);
+  const isEditStageActive = editMode || Boolean(activeInitialBuild);
 
   useEffect(() => {
     if (!builderExitMounted) return;
@@ -686,6 +749,8 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
   useEffect(() => {
     return workbenchSidebar.onAction((action) => {
       if (action.type === 'create') {
+        pendingAskCheckSeqRef.current += 1;
+        selectingAppIdRef.current = null;
         setInitialBuild(null);
         setCopilotOpen(false);
         setCreatingNew(true);
@@ -723,7 +788,7 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
     });
   }, [activeApp, activeAppId, enterEditMode, exitEditMode, handleDeleteApp, handlePickAndInspectSeedApp, handleSelectApp, handleTogglePinApp, openHistoryPopover]);
 
-  const isBuildProfile = editMode || Boolean(initialBuild);
+  const isBuildProfile = editMode || Boolean(activeInitialBuild);
   const syncedBuilderPanelOpen = isBuildProfile && (builderPanelOpen || Boolean(pendingPrompt));
   useEffect(() => {
     if (isBuildProfile) {
@@ -741,17 +806,17 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
   // Global in-app shortcuts (including events forwarded from sandboxed workbench iframe)
   useEffect(() => {
     if (loading) return;
-    const isHeroView = !initialBuild && (creatingNew || !snapshot?.manifest.apps.length);
+    const isHeroView = !activeInitialBuild && (creatingNew || !snapshot?.manifest.apps.length);
     const isCenteredClarify = Boolean(
-      initialBuild &&
-        initialBuild.appId === (initialBuild.appId || activeAppId) &&
-        !initialBuild.stageRevealed,
+      activeInitialBuild &&
+        activeInitialBuild.appId === (activeInitialBuild.appId || activeAppId) &&
+        !activeInitialBuild.stageRevealed,
     );
     const isGeneratingCanvas = Boolean(
-      initialBuild &&
-        initialBuild.stageRevealed &&
-        initialBuild.appId === (activeAppId || initialBuild.appId) &&
-        livePreviewMountedAppId !== initialBuild.appId,
+      activeInitialBuild &&
+        activeInitialBuild.stageRevealed &&
+        activeInitialBuild.appId === (activeAppId || activeInitialBuild.appId) &&
+        livePreviewMountedAppId !== activeInitialBuild.appId,
     );
     const handleShortcutEvent = (eventLike: KeyboardEventLike, prevent?: () => void) => {
       if (isShortcutRecordingActive() || eventLike.repeat) return;
@@ -762,7 +827,7 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
       }
       if (isHeroView || isCenteredClarify) return;
       if (matchesShortcut(eventLike, shortcutBindings.toggleEditMode)) {
-        if (!initialBuild && activeApp) {
+        if (!activeInitialBuild && activeApp) {
           prevent?.();
           if (editMode) exitEditMode();
           else enterEditMode();
@@ -771,7 +836,7 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
       }
       if (matchesShortcut(eventLike, shortcutBindings.toggleAssistant)) {
         prevent?.();
-        if (editMode || Boolean(initialBuild)) {
+        if (editMode || Boolean(activeInitialBuild)) {
           setBuilderPanelOpen((prev) => !prev);
         } else {
           setCopilotOpen((prev) => !prev);
@@ -779,7 +844,7 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
         return;
       }
       if (matchesShortcut(eventLike, shortcutBindings.toggleElementPicker)) {
-        if ((editMode || Boolean(initialBuild)) && !isGeneratingCanvas) {
+        if ((editMode || Boolean(activeInitialBuild)) && !isGeneratingCanvas) {
           prevent?.();
           handleToggleSelectMode();
         }
@@ -835,6 +900,10 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
     );
 
     // Start in Centered Clarification mode; reveal canvas stage only once real building starts
+    pendingAskCheckSeqRef.current += 1;
+    selectingAppIdRef.current = null;
+    lastCheckedPendingAskAppRef.current = appId;
+    activeAppIdRef.current = appId;
     scaffoldingAppIdRef.current = appId;
     setInitialBuild({ appId, prompt: input.prompt, stageRevealed: false });
     workbenchSidebar.setAppClarifying(appId, true);
@@ -1241,15 +1310,17 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
   }
 
   const apps = snapshot?.manifest.apps ?? [];
-  const effectiveAppId = initialBuild?.appId || activeAppId || '';
-  const isEditStage = editMode || Boolean(initialBuild);
-  const showHero = !initialBuild && (creatingNew || apps.length === 0);
-  const isCenteredClarify = Boolean(initialBuild && initialBuild.appId === effectiveAppId && !initialBuild.stageRevealed);
+  const effectiveAppId = activeInitialBuild?.appId || activeAppId || '';
+  const isEditStage = editMode || Boolean(activeInitialBuild);
+  const showHero = !activeInitialBuild && (creatingNew || apps.length === 0);
+  const isCenteredClarify = Boolean(
+    activeInitialBuild && activeInitialBuild.appId === effectiveAppId && !activeInitialBuild.stageRevealed,
+  );
   const showGeneratingCanvas = Boolean(
-    initialBuild &&
-      initialBuild.stageRevealed &&
-      initialBuild.appId === effectiveAppId &&
-      livePreviewMountedAppId !== initialBuild.appId,
+    activeInitialBuild &&
+      activeInitialBuild.stageRevealed &&
+      activeInitialBuild.appId === effectiveAppId &&
+      livePreviewMountedAppId !== activeInitialBuild.appId,
   );
 
   const sharedBanners = (
@@ -1365,7 +1436,7 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
       )}
 
       <AnimatePresence>
-        {showGeneratingCanvas && initialBuild && (
+        {showGeneratingCanvas && activeInitialBuild && (
           <div className="absolute inset-0 z-20 flex flex-col">
             <WorkbenchGeneratingCanvas aiActivity={aiActivity} />
           </div>

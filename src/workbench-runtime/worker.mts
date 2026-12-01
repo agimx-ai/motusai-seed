@@ -203,9 +203,32 @@ async function ensureStaging(appId: string): Promise<string> {
   return stagingDir;
 }
 
+function isBlankScaffoldAppTsx(source: string): boolean {
+  return (
+    source.length > 0 &&
+    source.length < 500 &&
+    /<WorkbenchPage>\s*<div className="min-h-full"\s*\/>\s*<\/WorkbenchPage>/.test(source)
+  );
+}
+
+async function isUnbuiltBlankApp(rootDir: string, appId: string): Promise<boolean> {
+  const stagingAppPath = join(rootDir, '.staging', appId, 'App.tsx');
+  if (fs.existsSync(stagingAppPath)) {
+    const stagingSource = await readFile(stagingAppPath, 'utf8').catch(() => '');
+    return isBlankScaffoldAppTsx(stagingSource);
+  }
+  const appPath = join(rootDir, 'apps', appId, 'App.tsx');
+  const source = await readFile(appPath, 'utf8').catch(() => '');
+  return isBlankScaffoldAppTsx(source);
+}
+
 async function buildSnapshot(): Promise<WorkbenchSnapshot> {
   const rootDir = startConfig!.rootDir;
   const manifest = await readWorkbenchManifest(rootDir);
+  const unbuiltFlags = await Promise.all(
+    manifest.apps.map(async (entry) => ((await isUnbuiltBlankApp(rootDir, entry.id)) ? entry.id : null)),
+  );
+  const unbuiltAppIds = unbuiltFlags.filter((id): id is string => Boolean(id));
   return {
     ready: true,
     rootDir,
@@ -215,6 +238,7 @@ async function buildSnapshot(): Promise<WorkbenchSnapshot> {
       [...publishedBundles.entries()].map(([id, b]) => [id, { bundleHash: b.bundleHash, updatedAt: b.updatedAt }]),
     ),
     lastRuntimeErrors: Object.fromEntries(lastRuntimeErrors.entries()),
+    unbuiltAppIds,
   };
 }
 

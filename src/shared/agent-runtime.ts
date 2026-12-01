@@ -388,6 +388,8 @@ export type BuiltinAgentOperation =
       question_id: string;
       answers: BuiltinAgentQuestionResponseItem[];
       skipped?: boolean;
+      model?: string;
+      thinking?: string;
     }
   | {
       type: 'workbench.generate_object';

@@ -535,6 +535,7 @@ export type SeedApi = {
     session_id: string;
     messages: import('./agent-runtime').BuiltinAgentSessionMessage[];
     run?: import('./agent-runtime').BuiltinAgentRunState;
+    pending_question?: import('./agent-runtime').BuiltinAgentPendingQuestion;
   }>;
   workbenchListSessions(input?: {
     appId?: string;
@@ -578,7 +579,9 @@ export type SeedApi = {
     questionId: string;
     answers: import('./agent-runtime').BuiltinAgentQuestionResponseItem[];
     skipped?: boolean;
-  }): Promise<{ ok: true }>;
+    model?: string;
+    thinking?: string;
+  }): Promise<{ ok: true; resumed_run_id?: string }>;
   workbenchCopilotSync(input: {
     appId: string;
     actions: Array<{ name: string; description: string; parameters?: Record<string, unknown> }>;

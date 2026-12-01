@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { lstat, mkdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import { basename, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type { ThinkingLevel } from '@earendil-works/pi-agent-core';
-import { contentText, type Api, type ImageContent, type Model } from '@earendil-works/pi-ai';
+import { contentText, type Api, type ImageContent, type Model, type ToolResultMessage } from '@earendil-works/pi-ai';
 import {
   createAgentSession,
   DefaultResourceLoader,
@@ -39,8 +39,10 @@ import {
   buildInteractiveQuestionTool,
   buildWorkbenchBuildTools,
   buildWorkbenchCopilotTools,
+  formatAskUserToolPayload,
   formatWorkbenchCopilotContext,
   formatWorkbenchLiveContext,
+  normalizeAskUserParams,
   type WorkbenchHostInvoker,
 } from './workbench-tools.mjs';
 import type { BuiltinSkillRegistry } from './skill-registry.mjs';
@@ -225,11 +227,67 @@ function extractSessionMessages(
   return messages;
 }
 
+type ResumedQuestionRecord = {
+  owner_id: string;
+  context_id: string;
+  session_id: string;
+  tool_call_id: string;
+  question: BuiltinAgentPendingQuestion;
+};
+
+function extractDanglingPendingQuestion(
+  sessionManager: SessionManager,
+  sessionId: string,
+): { question: BuiltinAgentPendingQuestion; toolCallId: string } | null {
+  const entries =
+    typeof sessionManager.getBranch === 'function' ? sessionManager.getBranch() : sessionManager.getEntries();
+  const answeredToolCallIds = new Set<string>();
+  let lastNonToolResultEntry: (typeof entries)[number] | undefined;
+
+  for (let i = entries.length - 1; i >= 0; i -= 1) {
+    const entry = entries[i]!;
+    if (entry.type !== 'message') continue;
+    const msg = entry.message as { role?: unknown; toolCallId?: unknown };
+    if (msg.role === 'toolResult') {
+      if (typeof msg.toolCallId === 'string' && msg.toolCallId) {
+        answeredToolCallIds.add(msg.toolCallId);
+      }
+      continue;
+    }
+    lastNonToolResultEntry = entry;
+    break;
+  }
+
+  if (!lastNonToolResultEntry || lastNonToolResultEntry.type !== 'message') return null;
+  const lastMsg = lastNonToolResultEntry.message as { role?: unknown; stopReason?: unknown };
+  if (lastMsg.role !== 'assistant') return null;
+  if (lastMsg.stopReason === 'error' || lastMsg.stopReason === 'aborted') return null;
+
+  for (const call of extractToolCalls(lastMsg)) {
+    if (call.name !== 'ask_user' || answeredToolCallIds.has(call.id)) continue;
+    const normalized = normalizeAskUserParams(call.input);
+    if (!normalized) continue;
+    return {
+      toolCallId: call.id,
+      question: {
+        question_id: `resumed:${call.id}`,
+        run_id: `resumed:${sessionId}:${call.id}`,
+        tool_call_id: call.id,
+        ...(normalized.title ? { title: normalized.title } : {}),
+        questions: normalized.questions,
+        created_at: lastNonToolResultEntry.timestamp || new Date().toISOString(),
+      },
+    };
+  }
+  return null;
+}
+
 export class BuiltinAgentSessionEngine {
   private readonly statePath: string;
   private readonly sessionsRoot: string;
   private readonly contexts = new Map<string, ContextRecord>();
   private readonly runs = new Map<string, RunRuntimeSlot>();
+  private readonly resumedQuestions = new Map<string, ResumedQuestionRecord>();
   private readonly eventIds = new Map<string, string>();
   private persistQueue: Promise<void> = Promise.resolve();
 
@@ -329,6 +387,14 @@ export class BuiltinAgentSessionEngine {
       }
     }
     return false;
+  }
+
+  private clearResumedQuestionsForSession(ownerId: string, contextId: string, sessionId?: string): void {
+    for (const [key, item] of this.resumedQuestions.entries()) {
+      if (item.owner_id !== ownerId || item.context_id !== contextId) continue;
+      if (sessionId && item.session_id !== sessionId) continue;
+      this.resumedQuestions.delete(key);
+    }
   }
 
   private clearFinishedRunsForContext(ownerId: string, contextId: string, sessionId?: string): void {
@@ -636,6 +702,7 @@ export class BuiltinAgentSessionEngine {
     await this.removeSessionFile(filePath);
     delete record.session_files[input.session_id];
     this.clearFinishedRunsForContext(input.owner_id, input.context_id, input.session_id);
+    this.clearResumedQuestionsForSession(input.owner_id, input.context_id, input.session_id);
 
     if (record.active_session_id === input.session_id) {
       const candidates: Array<{ session_id: string; updated_at: string }> = [];
@@ -669,6 +736,7 @@ export class BuiltinAgentSessionEngine {
     session_id: string;
     messages: BuiltinAgentSessionMessage[];
     run?: BuiltinAgentRunState;
+    pending_question?: BuiltinAgentPendingQuestion;
   }> {
     const record = this.requireContext(input.owner_id, input.context_id);
     const sessionId = input.session_id || record.active_session_id;
@@ -676,11 +744,27 @@ export class BuiltinAgentSessionEngine {
     const activeRun = [...this.runs.values()]
       .filter((slot) => slot.state.owner_id === input.owner_id && slot.state.session_id === sessionId)
       .at(-1)?.state;
+    let resumedPendingQuestion: BuiltinAgentPendingQuestion | undefined;
+    if (activeRun?.status !== 'running') {
+      const dangling = extractDanglingPendingQuestion(manager, sessionId);
+      this.clearResumedQuestionsForSession(input.owner_id, record.context_id, sessionId);
+      if (dangling) {
+        this.resumedQuestions.set(dangling.question.run_id, {
+          owner_id: input.owner_id,
+          context_id: record.context_id,
+          session_id: sessionId,
+          tool_call_id: dangling.toolCallId,
+          question: dangling.question,
+        });
+        resumedPendingQuestion = dangling.question;
+      }
+    }
     return {
       context_id: record.context_id,
       session_id: sessionId,
       messages: extractSessionMessages(manager, activeRun?.run_id),
       ...(activeRun ? { run: activeRun } : {}),
+      ...(resumedPendingQuestion ? { pending_question: resumedPendingQuestion } : {}),
     };
   }
 
@@ -690,6 +774,7 @@ export class BuiltinAgentSessionEngine {
     cwd?: string;
   }): Promise<{ context_id: string; session_id: string }> {
     const record = this.requireContext(input.owner_id, input.context_id);
+    this.clearResumedQuestionsForSession(input.owner_id, record.context_id);
     const sessionId = randomUUID();
     record.active_session_id = sessionId;
     if (input.cwd) record.cwd = input.cwd;
@@ -737,6 +822,7 @@ export class BuiltinAgentSessionEngine {
     const existing = this.contexts.get(key);
     const existed = this.contexts.delete(key);
     this.clearFinishedRunsForContext(input.owner_id, input.context_id);
+    this.clearResumedQuestionsForSession(input.owner_id, input.context_id);
     const sessionDir = existing
       ? this.sessionDirFor(existing)
       : join(this.sessionsRoot, sanitizeSegment(input.owner_id), sanitizeSegment(input.context_id));
@@ -811,112 +897,34 @@ export class BuiltinAgentSessionEngine {
     return { model, profileId: profile.id };
   }
 
-  async submitMessage(input: {
-    owner_id: string;
-    profile: BuiltinAgentProfileId;
-    context_id: string;
-    session_id: string;
-    text: string;
-    model?: string;
-    thinking?: string;
-    skill_ids?: string[];
-    attachments?: WorkbenchBuildAttachment[] | unknown[];
-    event_id?: string;
-    tool_policy?: BuiltinAgentToolPolicy;
-    question_mode?: BuiltinAgentQuestionMode;
-    append_system_prompt?: string;
-    cwd?: string;
-  }): Promise<{ run_id: string; session_id: string; status: BuiltinAgentRunState['status'] }> {
-    const record = this.requireContext(input.owner_id, input.context_id);
-    if (input.event_id) {
-      const idempotencyKey = `${input.owner_id}\0${input.context_id}\0${input.event_id}`;
-      const existingRunId = this.eventIds.get(idempotencyKey);
-      const existingSlot = existingRunId ? this.runs.get(existingRunId) : undefined;
-      if (existingSlot) {
-        return {
-          run_id: existingSlot.state.run_id,
-          session_id: existingSlot.state.session_id,
-          status: existingSlot.state.status,
-        };
-      }
-    }
-
+  private async prepareSessionRun(
+    record: ContextRecord,
+    input: {
+      owner_id: string;
+      profile: BuiltinAgentProfileId;
+      session_id: string;
+      model?: string;
+      thinking?: string;
+      skill_ids?: string[];
+      event_id?: string;
+      tool_policy?: BuiltinAgentToolPolicy;
+      question_mode?: BuiltinAgentQuestionMode;
+      append_system_prompt?: string;
+      cwd?: string;
+      promptImagesCount?: number;
+    },
+  ): Promise<{
+    slot: RunRuntimeSlot;
+    modelRuntime: ModelRuntime;
+    model: Model<Api>;
+    cwd: string;
+    appendPrompts: string[];
+    customTools: ToolDefinition[];
+  }> {
     const modelRuntime = await this.getModelRuntime();
     const { model } = this.resolveModelSelection(modelRuntime, input.model);
-
-    const rawAttachments = Array.isArray(input.attachments) ? input.attachments : [];
-    const promptImages: ImageContent[] = [];
-    const textAttachmentBlocks: string[] = [];
-    const localFileLines: string[] = [];
-    const datasetMentionBlocks: string[] = [];
-    const imageNames: string[] = [];
-    for (const rawItem of rawAttachments) {
-      if (!rawItem || typeof rawItem !== 'object') continue;
-      const item = rawItem as Partial<WorkbenchBuildAttachment>;
-      if (
-        item.kind === 'image' &&
-        typeof item.data === 'string' &&
-        item.data &&
-        typeof item.mimeType === 'string' &&
-        item.mimeType
-      ) {
-        promptImages.push({ type: 'image', data: item.data, mimeType: item.mimeType });
-        if (typeof item.name === 'string' && item.name) {
-          imageNames.push(typeof item.path === 'string' && item.path ? `${item.name} (${item.path})` : item.name);
-        }
-      } else if (item.kind === 'text' && typeof item.content === 'string' && item.content) {
-        const safeName = (typeof item.name === 'string' && item.name ? item.name : 'file').replace(/"/g, "'");
-        const pathAttr =
-          typeof item.path === 'string' && item.path ? ` path="${item.path.replace(/"/g, "'")}"` : '';
-        textAttachmentBlocks.push(`<attached_file name="${safeName}"${pathAttr}>\n${item.content}\n</attached_file>`);
-      } else if (item.kind === 'local_file' && typeof item.path === 'string' && item.path) {
-        const safePath = item.path.replace(/"/g, "'");
-        const safeName = (typeof item.name === 'string' && item.name ? item.name : 'file').replace(/"/g, "'");
-        const safeMime = (typeof item.mimeType === 'string' && item.mimeType ? item.mimeType : 'application/octet-stream').replace(/"/g, "'");
-        const safeSize = typeof item.size === 'number' ? item.size : 0;
-        localFileLines.push(`- path="${safePath}" name="${safeName}" mime="${safeMime}" size=${safeSize}`);
-      } else if (item.kind === 'dataset' && typeof item.datasetId === 'string' && item.datasetId) {
-        const safeName = (typeof item.displayName === 'string' && item.displayName ? item.displayName : item.datasetId).replace(/"/g, "'");
-        const cacheLabel = item.cachePolicy?.kind
-          ? item.cachePolicy.kind === 'ttl' && item.cachePolicy.ttl_seconds
-            ? `ttl(${item.cachePolicy.ttl_seconds}s)`
-            : item.cachePolicy.kind
-          : 'no_store';
-        const fieldSummary = Array.isArray(item.fields) && item.fields.length
-          ? item.fields
-              .slice(0, 24)
-              .map((f) => {
-                const flags = [f.filterable ? 'filter' : '', f.sortable ? 'sort' : '', f.masked ? 'masked' : '']
-                  .filter(Boolean)
-                  .join(',');
-                const enums = f.enum_values?.length ? ` enum=[${f.enum_values.slice(0, 6).join('|')}]` : '';
-                return `${f.name} (${f.label}: ${f.type}${flags ? ` [${flags}]` : ''}${enums})`;
-              })
-              .join('; ')
-          : '';
-        const relationSummary =
-          Array.isArray(item.relations) && item.relations.length
-            ? item.relations
-                .slice(0, 20)
-                .map((r) => {
-                  const card = r.cardinality === 'one_to_many' ? '1:N' : r.cardinality === 'one_to_one' ? '1:1' : 'N:1';
-                  const tag = [card, r.label].filter(Boolean).join(' · ');
-                  return `${r.from_dataset_id}.${r.from_field} -> ${r.to_dataset_id}.${r.to_field}${tag ? ` (${tag})` : ''}`;
-                })
-                .join('; ')
-            : '';
-        datasetMentionBlocks.push(
-          [
-            `- dataset_id="${item.datasetId}" name="${safeName}" source="${item.sourceKind || 'enterprise'}" cache_policy="${cacheLabel}" operations=[${(item.operations ?? ['read']).join(',')}]`,
-            ...(item.description ? [`  description: ${item.description}`] : []),
-            ...(fieldSummary ? [`  fields: ${fieldSummary}`] : []),
-            ...(relationSummary ? [`  relations: ${relationSummary}`] : []),
-          ].join('\n'),
-        );
-      }
-    }
     const supportsImageInput = Array.isArray(model.input) && model.input.includes('image');
-    if (promptImages.length > 0 && !supportsImageInput) {
+    if ((input.promptImagesCount ?? 0) > 0 && !supportsImageInput) {
       throw Object.assign(
         new Error(
           `当前所选模型「${model.name || model.id}」不支持图片多模态输入，请切换支持视觉的模型，或移除图片附件后重试。`,
@@ -1007,7 +1015,11 @@ export class BuiltinAgentSessionEngine {
       customTools = buildSeedAgentTools(descriptors, effectiveToolPolicy, this.invokeDynamicTool);
     }
 
-    if ((input.profile === 'workbench-build' || input.profile === 'workbench-copilot') && effectiveToolPolicy !== 'none' && this.invokeDynamicTool) {
+    if (
+      (input.profile === 'workbench-build' || input.profile === 'workbench-copilot') &&
+      effectiveToolPolicy !== 'none' &&
+      this.invokeDynamicTool
+    ) {
       const descriptors = await this.listDynamicTools();
       const dynamicTools = buildSeedAgentTools(descriptors, effectiveToolPolicy, this.invokeDynamicTool);
       const existingNames = new Set(customTools.map((tool) => tool.name));
@@ -1047,7 +1059,7 @@ export class BuiltinAgentSessionEngine {
     }
     this.runs.set(runId, slot);
     if (input.event_id) {
-      this.eventIds.set(`${input.owner_id}\0${input.context_id}\0${input.event_id}`, runId);
+      this.eventIds.set(`${input.owner_id}\0${record.context_id}\0${input.event_id}`, runId);
     }
     this.pushRunEvent(slot, 'run.started', { profile: input.profile, tool_count: customTools.length });
     this.onRunChanged(input.owner_id, { ...state });
@@ -1068,6 +1080,126 @@ export class BuiltinAgentSessionEngine {
     if (input.append_system_prompt?.trim()) {
       appendPrompts.push(input.append_system_prompt.trim());
     }
+
+    return { slot, modelRuntime, model, cwd, appendPrompts, customTools };
+  }
+
+  async submitMessage(input: {
+    owner_id: string;
+    profile: BuiltinAgentProfileId;
+    context_id: string;
+    session_id: string;
+    text: string;
+    model?: string;
+    thinking?: string;
+    skill_ids?: string[];
+    attachments?: WorkbenchBuildAttachment[] | unknown[];
+    event_id?: string;
+    tool_policy?: BuiltinAgentToolPolicy;
+    question_mode?: BuiltinAgentQuestionMode;
+    append_system_prompt?: string;
+    cwd?: string;
+  }): Promise<{ run_id: string; session_id: string; status: BuiltinAgentRunState['status'] }> {
+    const record = this.requireContext(input.owner_id, input.context_id);
+    if (input.event_id) {
+      const idempotencyKey = `${input.owner_id}\0${input.context_id}\0${input.event_id}`;
+      const existingRunId = this.eventIds.get(idempotencyKey);
+      const existingSlot = existingRunId ? this.runs.get(existingRunId) : undefined;
+      if (existingSlot) {
+        return {
+          run_id: existingSlot.state.run_id,
+          session_id: existingSlot.state.session_id,
+          status: existingSlot.state.status,
+        };
+      }
+    }
+
+    const rawAttachments = Array.isArray(input.attachments) ? input.attachments : [];
+    const promptImages: ImageContent[] = [];
+    const textAttachmentBlocks: string[] = [];
+    const localFileLines: string[] = [];
+    const datasetMentionBlocks: string[] = [];
+    const imageNames: string[] = [];
+    for (const rawItem of rawAttachments) {
+      if (!rawItem || typeof rawItem !== 'object') continue;
+      const item = rawItem as Partial<WorkbenchBuildAttachment>;
+      if (
+        item.kind === 'image' &&
+        typeof item.data === 'string' &&
+        item.data &&
+        typeof item.mimeType === 'string' &&
+        item.mimeType
+      ) {
+        promptImages.push({ type: 'image', data: item.data, mimeType: item.mimeType });
+        if (typeof item.name === 'string' && item.name) {
+          imageNames.push(typeof item.path === 'string' && item.path ? `${item.name} (${item.path})` : item.name);
+        }
+      } else if (item.kind === 'text' && typeof item.content === 'string' && item.content) {
+        const safeName = (typeof item.name === 'string' && item.name ? item.name : 'file').replace(/"/g, "'");
+        const pathAttr =
+          typeof item.path === 'string' && item.path ? ` path="${item.path.replace(/"/g, "'")}"` : '';
+        textAttachmentBlocks.push(`<attached_file name="${safeName}"${pathAttr}>\n${item.content}\n</attached_file>`);
+      } else if (item.kind === 'local_file' && typeof item.path === 'string' && item.path) {
+        const safePath = item.path.replace(/"/g, "'");
+        const safeName = (typeof item.name === 'string' && item.name ? item.name : 'file').replace(/"/g, "'");
+        const safeMime = (typeof item.mimeType === 'string' && item.mimeType ? item.mimeType : 'application/octet-stream').replace(/"/g, "'");
+        const safeSize = typeof item.size === 'number' ? item.size : 0;
+        localFileLines.push(`- path="${safePath}" name="${safeName}" mime="${safeMime}" size=${safeSize}`);
+      } else if (item.kind === 'dataset' && typeof item.datasetId === 'string' && item.datasetId) {
+        const safeName = (typeof item.displayName === 'string' && item.displayName ? item.displayName : item.datasetId).replace(/"/g, "'");
+        const cacheLabel = item.cachePolicy?.kind
+          ? item.cachePolicy.kind === 'ttl' && item.cachePolicy.ttl_seconds
+            ? `ttl(${item.cachePolicy.ttl_seconds}s)`
+            : item.cachePolicy.kind
+          : 'no_store';
+        const fieldSummary = Array.isArray(item.fields) && item.fields.length
+          ? item.fields
+              .slice(0, 24)
+              .map((f) => {
+                const flags = [f.filterable ? 'filter' : '', f.sortable ? 'sort' : '', f.masked ? 'masked' : '']
+                  .filter(Boolean)
+                  .join(',');
+                const enums = f.enum_values?.length ? ` enum=[${f.enum_values.slice(0, 6).join('|')}]` : '';
+                return `${f.name} (${f.label}: ${f.type}${flags ? ` [${flags}]` : ''}${enums})`;
+              })
+              .join('; ')
+          : '';
+        const relationSummary =
+          Array.isArray(item.relations) && item.relations.length
+            ? item.relations
+                .slice(0, 20)
+                .map((r) => {
+                  const card = r.cardinality === 'one_to_many' ? '1:N' : r.cardinality === 'one_to_one' ? '1:1' : 'N:1';
+                  const tag = [card, r.label].filter(Boolean).join(' · ');
+                  return `${r.from_dataset_id}.${r.from_field} -> ${r.to_dataset_id}.${r.to_field}${tag ? ` (${tag})` : ''}`;
+                })
+                .join('; ')
+            : '';
+        datasetMentionBlocks.push(
+          [
+            `- dataset_id="${item.datasetId}" name="${safeName}" source="${item.sourceKind || 'enterprise'}" cache_policy="${cacheLabel}" operations=[${(item.operations ?? ['read']).join(',')}]`,
+            ...(item.description ? [`  description: ${item.description}`] : []),
+            ...(fieldSummary ? [`  fields: ${fieldSummary}`] : []),
+            ...(relationSummary ? [`  relations: ${relationSummary}`] : []),
+          ].join('\n'),
+        );
+      }
+    }
+
+    const prepared = await this.prepareSessionRun(record, {
+      owner_id: input.owner_id,
+      profile: input.profile,
+      session_id: input.session_id,
+      model: input.model,
+      thinking: input.thinking,
+      skill_ids: input.skill_ids,
+      event_id: input.event_id,
+      tool_policy: input.tool_policy,
+      question_mode: input.question_mode,
+      append_system_prompt: input.append_system_prompt,
+      cwd: input.cwd,
+      promptImagesCount: promptImages.length,
+    });
 
     const attachmentSections: string[] = [];
     if (imageNames.length) {
@@ -1090,24 +1222,30 @@ export class BuiltinAgentSessionEngine {
       ? `${input.text}\n\n${attachmentSections.join('\n\n')}`
       : input.text;
 
-    void this.executeRun(record, slot, {
-      modelRuntime,
-      model,
-      cwd,
+    void this.executeRun(record, prepared.slot, {
+      mode: 'prompt',
+      modelRuntime: prepared.modelRuntime,
+      model: prepared.model,
+      cwd: prepared.cwd,
       text: effectiveText,
       images: promptImages.length ? promptImages : undefined,
       thinkingLevel: input.thinking as ThinkingLevel | undefined,
-      appendSystemPrompt: appendPrompts,
-      customTools,
+      appendSystemPrompt: prepared.appendPrompts,
+      customTools: prepared.customTools,
     });
 
-    return { run_id: runId, session_id: input.session_id, status: 'running' };
+    return {
+      run_id: prepared.slot.state.run_id,
+      session_id: input.session_id,
+      status: 'running',
+    };
   }
 
   private async executeRun(
     record: ContextRecord,
     slot: RunRuntimeSlot,
     params: {
+      mode: 'prompt' | 'continue';
       modelRuntime: ModelRuntime;
       model: Model<Api>;
       cwd: string;
@@ -1237,7 +1375,11 @@ export class BuiltinAgentSessionEngine {
         }
       });
 
-      await session.prompt(params.text, params.images?.length ? { images: params.images } : undefined);
+      if (params.mode === 'continue') {
+        await session.agent.continue();
+      } else {
+        await session.prompt(params.text, params.images?.length ? { images: params.images } : undefined);
+      }
       slot.abortController.signal.removeEventListener('abort', onAbort);
 
       if (slot.abortController.signal.aborted) {
@@ -1424,55 +1566,183 @@ export class BuiltinAgentSessionEngine {
     });
   }
 
-  answerRunQuestion(input: {
+  private findResumedQuestion(
+    ownerId: string,
+    runId: string,
+    questionId?: string,
+  ): ResumedQuestionRecord | undefined {
+    const direct = this.resumedQuestions.get(runId);
+    if (direct && direct.owner_id === ownerId && (!questionId || direct.question.question_id === questionId)) {
+      return direct;
+    }
+    if (!questionId) return undefined;
+    for (const item of this.resumedQuestions.values()) {
+      if (item.owner_id === ownerId && item.question.question_id === questionId) {
+        return item;
+      }
+    }
+    return undefined;
+  }
+
+  async answerRunQuestion(input: {
     owner_id: string;
     run_id: string;
     question_id: string;
     answers: BuiltinAgentQuestionResponseItem[];
     skipped?: boolean;
-  }): { ok: true } {
+    model?: string;
+    thinking?: string;
+  }): Promise<{ ok: true; resumed_run_id?: string }> {
     const slot = this.runs.get(input.run_id);
-    if (!slot || slot.state.owner_id !== input.owner_id) {
-      throw Object.assign(new Error(`Agent run not found: ${input.run_id}`), { code: 'agent_run_not_found' });
+    if (slot) {
+      if (slot.state.owner_id !== input.owner_id) {
+        throw Object.assign(new Error(`Agent run not found: ${input.run_id}`), { code: 'agent_run_not_found' });
+      }
+      if (slot.state.status !== 'running' || slot.pendingQuestion?.question.question_id !== input.question_id) {
+        throw Object.assign(new Error(`Pending question not found: ${input.question_id}`), {
+          code: 'agent_question_not_found',
+        });
+      }
+      const pending = slot.pendingQuestion;
+      slot.pendingQuestion = undefined;
+      slot.state = { ...slot.state, pending_question: undefined };
+      this.pushRunEvent(slot, 'question.answered', {
+        question_id: input.question_id,
+        answers: input.answers,
+        skipped: Boolean(input.skipped),
+      });
+      this.onRunChanged(slot.state.owner_id, { ...slot.state });
+      for (const wake of slot.waiters) wake();
+      pending.resolve({
+        question_id: input.question_id,
+        answers: input.answers,
+        ...(input.skipped ? { skipped: true } : {}),
+      });
+      return { ok: true };
     }
-    if (slot.state.status !== 'running' || slot.pendingQuestion?.question.question_id !== input.question_id) {
+
+    const resumed = this.findResumedQuestion(input.owner_id, input.run_id, input.question_id);
+    if (!resumed) {
       throw Object.assign(new Error(`Pending question not found: ${input.question_id}`), {
         code: 'agent_question_not_found',
       });
     }
-    const pending = slot.pendingQuestion;
-    slot.pendingQuestion = undefined;
-    slot.state = { ...slot.state, pending_question: undefined };
-    this.pushRunEvent(slot, 'question.answered', {
-      question_id: input.question_id,
-      answers: input.answers,
-      skipped: Boolean(input.skipped),
-    });
-    this.onRunChanged(slot.state.owner_id, { ...slot.state });
-    for (const wake of slot.waiters) wake();
-    pending.resolve({
+    const record = this.requireContext(resumed.owner_id, resumed.context_id);
+    if (this.hasRunningRunForSession(resumed.owner_id, resumed.session_id)) {
+      throw Object.assign(new Error('Agent session already has an active run.'), { code: 'session_busy' });
+    }
+
+    const sessionManager = await this.openSessionManager(record, resumed.session_id);
+    const stillDangling = extractDanglingPendingQuestion(sessionManager, resumed.session_id);
+    this.clearResumedQuestionsForSession(resumed.owner_id, resumed.context_id, resumed.session_id);
+    if (!stillDangling || stillDangling.toolCallId !== resumed.tool_call_id) {
+      throw Object.assign(new Error(`Pending question not found: ${input.question_id}`), {
+        code: 'agent_question_not_found',
+      });
+    }
+
+    const payload = formatAskUserToolPayload({
       question_id: input.question_id,
       answers: input.answers,
       ...(input.skipped ? { skipped: true } : {}),
     });
-    return { ok: true };
+    const toolResultMsg: ToolResultMessage = {
+      role: 'toolResult',
+      toolCallId: resumed.tool_call_id,
+      toolName: 'ask_user',
+      content: [{ type: 'text', text: JSON.stringify(payload, null, 2) }],
+      details: payload,
+      isError: false,
+      timestamp: Date.now(),
+    };
+    sessionManager.appendMessage(toolResultMsg);
+
+    const sessionCtx = sessionManager.buildSessionContext();
+    let modelIdToUse = input.model;
+    if (!modelIdToUse && sessionCtx.model) {
+      const config = this.getConfig();
+      const matchedProfile = config.model_profiles.find(
+        (item) =>
+          isModelProfileConfigured(item) &&
+          item.provider === sessionCtx.model?.provider &&
+          item.model === sessionCtx.model?.modelId,
+      );
+      modelIdToUse = matchedProfile?.id;
+    }
+    const thinkingToUse =
+      input.thinking || (sessionCtx.thinkingLevel && sessionCtx.thinkingLevel !== 'off' ? sessionCtx.thinkingLevel : undefined);
+
+    const prepared = await this.prepareSessionRun(record, {
+      owner_id: resumed.owner_id,
+      profile: record.profile,
+      session_id: resumed.session_id,
+      model: modelIdToUse,
+      thinking: thinkingToUse,
+      cwd: record.cwd,
+    });
+
+    void this.executeRun(record, prepared.slot, {
+      mode: 'continue',
+      modelRuntime: prepared.modelRuntime,
+      model: prepared.model,
+      cwd: prepared.cwd,
+      text: '',
+      thinkingLevel: thinkingToUse as ThinkingLevel | undefined,
+      appendSystemPrompt: prepared.appendPrompts,
+      customTools: prepared.customTools,
+    });
+
+    return { ok: true, resumed_run_id: prepared.slot.state.run_id };
   }
 
-  cancelRun(ownerId: string, runId: string): BuiltinAgentRunState {
+  async cancelRun(ownerId: string, runId: string): Promise<BuiltinAgentRunState> {
     const slot = this.runs.get(runId);
-    if (!slot || slot.state.owner_id !== ownerId) {
-      throw Object.assign(new Error(`Agent run not found: ${runId}`), { code: 'agent_run_not_found' });
-    }
-    if (slot.state.status === 'running') {
-      if (slot.pendingQuestion) {
-        const pending = slot.pendingQuestion;
-        slot.pendingQuestion = undefined;
-        slot.state = { ...slot.state, pending_question: undefined };
-        pending.reject(new Error('Agent run cancelled.'));
+    if (slot) {
+      if (slot.state.owner_id !== ownerId) {
+        throw Object.assign(new Error(`Agent run not found: ${runId}`), { code: 'agent_run_not_found' });
       }
-      slot.abortController.abort(new Error('Agent run cancelled.'));
+      if (slot.state.status === 'running') {
+        if (slot.pendingQuestion) {
+          const pending = slot.pendingQuestion;
+          slot.pendingQuestion = undefined;
+          slot.state = { ...slot.state, pending_question: undefined };
+          pending.reject(new Error('Agent run cancelled.'));
+        }
+        slot.abortController.abort(new Error('Agent run cancelled.'));
+      }
+      return { ...slot.state };
     }
-    return { ...slot.state };
+
+    const resumed = this.findResumedQuestion(ownerId, runId);
+    if (resumed) {
+      const record = this.requireContext(resumed.owner_id, resumed.context_id);
+      const sessionManager = await this.openSessionManager(record, resumed.session_id);
+      const stillDangling = extractDanglingPendingQuestion(sessionManager, resumed.session_id);
+      this.clearResumedQuestionsForSession(resumed.owner_id, resumed.context_id, resumed.session_id);
+      if (stillDangling && stillDangling.toolCallId === resumed.tool_call_id) {
+        const cancelResult: ToolResultMessage = {
+          role: 'toolResult',
+          toolCallId: resumed.tool_call_id,
+          toolName: 'ask_user',
+          content: [{ type: 'text', text: 'Agent run cancelled.' }],
+          isError: true,
+          timestamp: Date.now(),
+        };
+        sessionManager.appendMessage(cancelResult);
+      }
+      return {
+        run_id: runId,
+        context_id: resumed.context_id,
+        session_id: resumed.session_id,
+        owner_id: resumed.owner_id,
+        profile: record.profile,
+        status: 'cancelled',
+        started_at: resumed.question.created_at,
+        completed_at: new Date().toISOString(),
+      };
+    }
+
+    throw Object.assign(new Error(`Agent run not found: ${runId}`), { code: 'agent_run_not_found' });
   }
 
   /**

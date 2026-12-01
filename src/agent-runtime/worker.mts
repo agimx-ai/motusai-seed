@@ -305,9 +305,9 @@ async function executeOperation(operation: BuiltinAgentOperation, signal: AbortS
     case 'runs.events':
       return await sessionEngine.readRunEvents(operation);
     case 'runs.cancel':
-      return sessionEngine.cancelRun(operation.owner_id, operation.run_id);
+      return await sessionEngine.cancelRun(operation.owner_id, operation.run_id);
     case 'runs.answer_question':
-      return sessionEngine.answerRunQuestion(operation);
+      return await sessionEngine.answerRunQuestion(operation);
     case 'workbench.generate_object':
       return await sessionEngine.generateWorkbenchObject({ ...operation, signal });
   }

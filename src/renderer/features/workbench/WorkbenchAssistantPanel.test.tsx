@@ -1679,4 +1679,224 @@ describe('WorkbenchAssistantPanel dual-mode layout', () => {
       );
     });
   });
+
+  it('restores dangling ask_user after restart, resumes via Pi continue, and supports stopping resumed question', async () => {
+    const resumedQuestion = {
+      question_id: 'resumed:tc-restart-1',
+      run_id: 'resumed:sess-restart:tc-restart-1',
+      tool_call_id: 'tc-restart-1',
+      title: '重启后继续确认',
+      questions: [
+        {
+          id: 'q1',
+          question: '想做什么看板？',
+          options: [{ label: '库存看板' }, { label: '销售看板' }],
+        },
+      ],
+      created_at: '2026-12-01T10:00:00.000Z',
+    };
+
+    let pollCount = 0;
+    const workbenchBuildSession = vi
+      .fn()
+      .mockResolvedValueOnce({
+        context_id: 'workbench-build:app-restart',
+        session_id: 'sess-restart',
+        messages: [
+          { id: 'u-1', role: 'user', text: '做个看板', created_at: '2026-12-01T09:59:00.000Z' },
+          {
+            id: 'a-1',
+            role: 'assistant',
+            text: '',
+            tools: [{ id: 'tc-restart-1', name: 'ask_user', status: 'running', input: { title: '重启后继续确认' } }],
+          },
+        ],
+        run: {
+          run_id: 'old-crashed-run',
+          context_id: 'workbench-build:app-restart',
+          session_id: 'sess-restart',
+          owner_id: 'builtin.workbench',
+          profile: 'workbench-build',
+          status: 'failed',
+          started_at: '2026-12-01T09:59:00.000Z',
+          completed_at: '2026-12-01T10:00:00.000Z',
+        },
+        pending_question: resumedQuestion,
+      })
+      .mockResolvedValue({
+        context_id: 'workbench-build:app-restart',
+        session_id: 'sess-restart',
+        messages: [
+          { id: 'u-1', role: 'user', text: '做个看板', created_at: '2026-12-01T09:59:00.000Z' },
+          {
+            id: 'a-1',
+            role: 'assistant',
+            text: '',
+            tools: [
+              {
+                id: 'tc-restart-1',
+                name: 'ask_user',
+                status: 'completed',
+                output: '{"status":"answered","summary":"想做什么看板？：库存看板"}',
+              },
+            ],
+          },
+        ],
+        run: {
+          run_id: 'resumed-run-99',
+          context_id: 'workbench-build:app-restart',
+          session_id: 'sess-restart',
+          owner_id: 'builtin.workbench',
+          profile: 'workbench-build',
+          status: 'running',
+          started_at: '2026-12-01T10:01:00.000Z',
+        },
+      });
+
+    const workbenchBuildAnswerQuestion = vi.fn(async () => ({
+      ok: true as const,
+      resumed_run_id: 'resumed-run-99',
+    }));
+    const workbenchBuildPoll = vi.fn(async () => {
+      pollCount += 1;
+      return {
+        run: {
+          run_id: 'resumed-run-99',
+          context_id: 'workbench-build:app-restart',
+          session_id: 'sess-restart',
+          owner_id: 'builtin.workbench',
+          profile: 'workbench-build',
+          status: 'completed',
+          started_at: '2026-12-01T10:01:00.000Z',
+          completed_at: '2026-12-01T10:01:02.000Z',
+        },
+        events: [
+          {
+            cursor: 1,
+            type: 'run.completed',
+            timestamp: '2026-12-01T10:01:02.000Z',
+            data: { text: '已根据选择完成构建。' },
+          },
+        ],
+        next_cursor: 1,
+      };
+    });
+    const workbenchBuildCancel = vi.fn(async () => ({ ok: true as const }));
+
+    Object.defineProperty(window, 'motusSeed', {
+      configurable: true,
+      value: {
+        workbenchBuildSession,
+        workbenchBuildPoll,
+        workbenchBuildAnswerQuestion,
+        workbenchBuildCancel,
+        agentSettingsSnapshot: vi.fn(async () => ({
+          models: [],
+          custom_profiles: [],
+          default_model_profile_id: '',
+          memory: { mode: 'manual', revision: 0, entries: [] },
+          skills: [],
+        })),
+        subscribe: vi.fn(() => () => {}),
+        workbenchVoiceStart: vi.fn(async () => ({ sessionId: 'v-restart' })),
+        workbenchVoiceStop: vi.fn(async () => ({ text: '', durationMs: 0 })),
+        workbenchVoiceCancel: vi.fn(async () => ({ ok: true as const })),
+      },
+    });
+
+    const i18n = i18next.createInstance();
+    void i18n.init({ lng: 'zh-CN', defaultNS: 'app', resources: seedI18nResources, initAsync: false });
+
+    const firstRender = render(
+      <I18nextProvider i18n={i18n}>
+        <WorkbenchAssistantPanel
+          appId="app-restart"
+          appName="做个看板"
+          profile="workbench-build"
+          resolvedTheme="light"
+          open={true}
+          onOpenChange={vi.fn()}
+        />
+      </I18nextProvider>,
+    );
+
+    expect(await screen.findByText('想做什么看板？')).toBeTruthy();
+    fireEvent.click(screen.getByText('库存看板'));
+    fireEvent.click(screen.getByRole('button', { name: '确认' }));
+
+    await waitFor(() => {
+      expect(workbenchBuildAnswerQuestion).toHaveBeenCalledWith(
+        expect.objectContaining({
+          runId: 'resumed:sess-restart:tc-restart-1',
+          questionId: 'resumed:tc-restart-1',
+          answers: [expect.objectContaining({ question_id: 'q1', selected: ['库存看板'] })],
+        }),
+      );
+      expect(pollCount).toBeGreaterThan(0);
+    });
+
+    firstRender.unmount();
+
+    // Verify stopping a resumed pending question calls workbenchBuildCancel and reloads session
+    const workbenchBuildSessionStop = vi
+      .fn()
+      .mockResolvedValueOnce({
+        context_id: 'workbench-build:app-stop',
+        session_id: 'sess-stop',
+        messages: [],
+        pending_question: {
+          ...resumedQuestion,
+          run_id: 'resumed:sess-stop:tc-stop-1',
+          question_id: 'resumed:tc-stop-1',
+          tool_call_id: 'tc-stop-1',
+        },
+      })
+      .mockResolvedValueOnce({
+        context_id: 'workbench-build:app-stop',
+        session_id: 'sess-stop',
+        messages: [],
+      });
+
+    Object.defineProperty(window, 'motusSeed', {
+      configurable: true,
+      value: {
+        workbenchBuildSession: workbenchBuildSessionStop,
+        workbenchBuildPoll: vi.fn(),
+        workbenchBuildAnswerQuestion: vi.fn(),
+        workbenchBuildCancel,
+        agentSettingsSnapshot: vi.fn(async () => ({
+          models: [],
+          custom_profiles: [],
+          default_model_profile_id: '',
+          memory: { mode: 'manual', revision: 0, entries: [] },
+          skills: [],
+        })),
+        subscribe: vi.fn(() => () => {}),
+        workbenchVoiceStart: vi.fn(async () => ({ sessionId: 'v-stop' })),
+        workbenchVoiceStop: vi.fn(async () => ({ text: '', durationMs: 0 })),
+        workbenchVoiceCancel: vi.fn(async () => ({ ok: true as const })),
+      },
+    });
+
+    render(
+      <I18nextProvider i18n={i18n}>
+        <WorkbenchAssistantPanel
+          appId="app-stop"
+          appName="做个看板"
+          profile="workbench-build"
+          resolvedTheme="light"
+          open={true}
+          onOpenChange={vi.fn()}
+        />
+      </I18nextProvider>,
+    );
+
+    expect(await screen.findByText('想做什么看板？')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '停止' }));
+
+    await waitFor(() => {
+      expect(workbenchBuildCancel).toHaveBeenCalledWith('resumed:sess-stop:tc-stop-1');
+      expect(workbenchBuildSessionStop).toHaveBeenCalledTimes(2);
+    });
+  });
 });
