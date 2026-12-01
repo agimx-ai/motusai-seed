@@ -17,6 +17,23 @@ function formatToolJson(value: unknown): string {
   return raw.length > 24_000 ? `${raw.slice(0, 24_000)}\n...[truncated]` : raw;
 }
 
+function resolveScopedAppId(boundAppId: string, requested?: string, required = true): string {
+  const candidate = requested?.trim() || '';
+  if (boundAppId) {
+    if (candidate && candidate !== boundAppId) {
+      throw Object.assign(
+        new Error(`Cross-app workbench access denied: session is locked to "${boundAppId}", cannot access "${candidate}".`),
+        { code: 'workbench_app_scope_violation' },
+      );
+    }
+    return boundAppId;
+  }
+  if (required && !candidate) {
+    throw Object.assign(new Error('Missing required workbench appId.'), { code: 'invalid_argument' });
+  }
+  return candidate;
+}
+
 /**
  * Shared zero-copy local file inspection tools (`workbench_list_local_file`, `workbench_read_local_file`)
  * that read user-attached or authorized local paths directly from disk without copying into a staging folder.
@@ -194,15 +211,17 @@ export function buildInteractiveQuestionTool(askUser: InteractiveQuestionHandler
 }
 
 /**
- * Builds the 11 dedicated build-time tools attached ONLY to the `workbench-build` profile.
- * Agents never get arbitrary shell/filesystem access; all mutations go through Staging -> Verify -> Publish,
- * staged uploaded files are inspected read-only via attachmentId, and enterprise datasets support bounded 5-row previews.
+ * Builds the dedicated build-time tools attached ONLY to the `workbench-build` profile.
+ * When `options.appId` is bound, mutating/inspection tools are hard-locked to that appId and
+ * `workbench_create_app` is omitted so cross-app edits are rejected at tool execution time.
  */
 export function buildWorkbenchBuildTools(
   invoke: WorkbenchHostInvoker,
-  options?: { supportsImageInput?: boolean },
+  options?: { supportsImageInput?: boolean; appId?: string },
 ): ToolDefinition[] {
   const supportsImageInput = options?.supportsImageInput ?? true;
+  const boundAppId = options?.appId?.trim() || '';
+  const scopedAppIdParam = boundAppId ? Type.Optional(Type.String()) : Type.String();
   const callTool = async (operation: Record<string, unknown>, signal?: AbortSignal) => {
     const result = await invoke(operation, signal);
     return {
@@ -212,30 +231,34 @@ export function buildWorkbenchBuildTools(
   };
 
   return [
-    defineTool({
-      name: 'workbench_create_app',
-      label: 'Create Workbench App',
-      description:
-        'Scaffold a new workbench micro-app from one of the 4 verified templates (data-dashboard, crud-table, split-workspace, blank). ONLY call this when no active appId exists in context or the user explicitly asks to create an additional separate micro-app; when an active appId (even a newly scaffolded blank app) is already provided in context, NEVER call this tool — build directly into that active appId using workbench_write_staging (including updated meta.json).',
-      parameters: Type.Object({
-        id: Type.String({ description: 'Lowercase kebab-case app id, e.g. workshop-quality-daily.' }),
-        name: Type.String({ description: 'Human-readable display name for the app.' }),
-        description: Type.Optional(Type.String({ description: 'Brief description of the app purpose.' })),
-        icon: Type.Optional(Type.String({ description: 'Lucide icon name in kebab-case, e.g. bar-chart-3.' })),
-        template: Type.Optional(
-          Type.Union([
-            Type.Literal('data-dashboard'),
-            Type.Literal('crud-table'),
-            Type.Literal('split-workspace'),
-            Type.Literal('blank'),
-          ]),
-        ),
-        datasets: Type.Optional(Type.Array(Type.String())),
-        capabilities: Type.Optional(Type.Array(Type.String())),
-      }),
-      execute: async (_id, params, signal) =>
-        callTool({ type: 'app.create', ...params }, signal),
-    }),
+    ...(boundAppId
+      ? []
+      : [
+          defineTool({
+            name: 'workbench_create_app',
+            label: 'Create Workbench App',
+            description:
+              'Scaffold a new workbench micro-app from one of the 4 verified templates (data-dashboard, crud-table, split-workspace, blank).',
+            parameters: Type.Object({
+              id: Type.String({ description: 'Lowercase kebab-case app id, e.g. workshop-quality-daily.' }),
+              name: Type.String({ description: 'Human-readable display name for the app.' }),
+              description: Type.Optional(Type.String({ description: 'Brief description of the app purpose.' })),
+              icon: Type.Optional(Type.String({ description: 'Lucide icon name in kebab-case, e.g. bar-chart-3.' })),
+              template: Type.Optional(
+                Type.Union([
+                  Type.Literal('data-dashboard'),
+                  Type.Literal('crud-table'),
+                  Type.Literal('split-workspace'),
+                  Type.Literal('blank'),
+                ]),
+              ),
+              datasets: Type.Optional(Type.Array(Type.String())),
+              capabilities: Type.Optional(Type.Array(Type.String())),
+            }),
+            execute: async (_id, params, signal) =>
+              callTool({ type: 'app.create', ...params }, signal),
+          }),
+        ]),
     defineTool({
       name: 'workbench_inspect',
       label: 'Inspect Workbench App',
@@ -246,23 +269,31 @@ export function buildWorkbenchBuildTools(
         includeCatalog: Type.Optional(Type.Boolean()),
         includeUiCatalog: Type.Optional(Type.Boolean()),
       }),
-      execute: async (_id, params, signal) =>
-        callTool({ type: 'app.inspect', ...params }, signal),
+      execute: async (_id, params, signal) => {
+        const scopedAppId = resolveScopedAppId(boundAppId, params.appId, false);
+        return callTool(
+          { ...params, ...(scopedAppId ? { appId: scopedAppId } : {}), type: 'app.inspect' },
+          signal,
+        );
+      },
     }),
     defineTool({
       name: 'workbench_write_staging',
       label: 'Write Workbench Staging Files',
       description:
-        'Write incremental source edits (App.tsx, schema.ts, meta.json, components/*.tsx) into .staging/<appId>/. Automatically compiles and hot-reloads a live sandbox preview on every valid call (zero Git commits). For new apps, ALWAYS call this in 2-3 incremental stages (Stage 1: App.tsx shell + first real component + lightweight <section data-section="..."> stubs for remaining components/*.tsx; Stage 2+: replace stubs with full implementations) so the live UI grows piece by piece.',
+        'Write incremental source edits (App.tsx, schema.ts, meta.json, components/*.tsx) into the app staging directory. Automatically compiles and hot-reloads a live sandbox preview on every valid call (zero Git commits). For new apps, ALWAYS call this in 2-3 incremental stages (Stage 1: App.tsx shell + first real component + lightweight <section data-section="..."> stubs for remaining components/*.tsx; Stage 2+: replace stubs with full implementations) so the live UI grows piece by piece.',
       parameters: Type.Object({
-        appId: Type.String(),
+        appId: scopedAppIdParam,
         files: Type.Record(Type.String(), Type.String(), {
           description:
             'Map of relative file path (e.g. "App.tsx", "schema.ts", "components/MetricsSection.tsx") to full file contents.',
         }),
       }),
       execute: async (_id, params, signal) =>
-        callTool({ type: 'staging.write', appId: params.appId, files: params.files }, signal),
+        callTool(
+          { type: 'staging.write', appId: resolveScopedAppId(boundAppId, params.appId), files: params.files },
+          signal,
+        ),
     }),
     defineTool({
       name: 'workbench_verify',
@@ -270,24 +301,35 @@ export function buildWorkbenchBuildTools(
       description:
         'Run meta validation, security/cache_policy static checks, TypeScript typecheck, esbuild bundling, Tailwind CSS build, and SQLite schema diff on staging before publishing.',
       parameters: Type.Object({
-        appId: Type.String(),
+        appId: scopedAppIdParam,
         runTypecheck: Type.Optional(Type.Boolean()),
       }),
       execute: async (_id, params, signal) =>
-        callTool({ type: 'app.verify', appId: params.appId, target: 'staging', runTypecheck: params.runTypecheck ?? true }, signal),
+        callTool(
+          {
+            type: 'app.verify',
+            appId: resolveScopedAppId(boundAppId, params.appId),
+            target: 'staging',
+            runTypecheck: params.runTypecheck ?? true,
+          },
+          signal,
+        ),
     }),
     defineTool({
       name: 'workbench_publish',
       label: 'Publish Workbench App',
       description:
-        'Verify staging, back up SQLite on schema change, apply safe migrations, atomically publish apps/<appId>/, create a Git commit, and push HMR to the live sandbox iframe.',
+        'Verify staging, back up SQLite on schema change, apply safe migrations, atomically publish the app, create a Git commit, and push HMR to the live sandbox iframe.',
       parameters: Type.Object({
-        appId: Type.String(),
+        appId: scopedAppIdParam,
         commitMessage: Type.Optional(Type.String()),
         userIntent: Type.Optional(Type.String()),
       }),
       execute: async (_id, params, signal) =>
-        callTool({ type: 'app.publish', ...params }, signal),
+        callTool(
+          { ...params, type: 'app.publish', appId: resolveScopedAppId(boundAppId, params.appId) },
+          signal,
+        ),
     }),
     defineTool({
       name: 'workbench_git_log',
@@ -297,31 +339,42 @@ export function buildWorkbenchBuildTools(
         appId: Type.Optional(Type.String()),
         limit: Type.Optional(Type.Number()),
       }),
-      execute: async (_id, params, signal) =>
-        callTool({ type: 'git.log', ...params }, signal),
+      execute: async (_id, params, signal) => {
+        const scopedAppId = resolveScopedAppId(boundAppId, params.appId, false);
+        return callTool(
+          { ...params, ...(scopedAppId ? { appId: scopedAppId } : {}), type: 'git.log' },
+          signal,
+        );
+      },
     }),
     defineTool({
       name: 'workbench_git_diff',
       label: 'Workbench Git Diff',
       description: 'Compare current published source files of an app against a commit OID.',
       parameters: Type.Object({
-        appId: Type.String(),
+        appId: scopedAppIdParam,
         oid: Type.Optional(Type.String()),
       }),
       execute: async (_id, params, signal) =>
-        callTool({ type: 'git.diff', ...params }, signal),
+        callTool(
+          { ...params, type: 'git.diff', appId: resolveScopedAppId(boundAppId, params.appId) },
+          signal,
+        ),
     }),
     defineTool({
       name: 'workbench_git_revert',
       label: 'Revert Workbench App Code',
       description: 'Restore an app source tree to a previous commit OID while preserving local SQLite data.',
       parameters: Type.Object({
-        appId: Type.String(),
+        appId: scopedAppIdParam,
         oid: Type.String(),
         restoreData: Type.Optional(Type.Boolean()),
       }),
       execute: async (_id, params, signal) =>
-        callTool({ type: 'git.revert', ...params }, signal),
+        callTool(
+          { ...params, type: 'git.revert', appId: resolveScopedAppId(boundAppId, params.appId) },
+          signal,
+        ),
     }),
     ...buildWorkbenchLocalFileTools(invoke, supportsImageInput),
     defineTool({
@@ -371,9 +424,16 @@ export function formatWorkbenchLiveContext(inspection: {
   uiCatalogMd?: string;
 }): string {
   const parts: string[] = ['## Workbench Live Context'];
-  const appsList = inspection.manifest?.apps?.map((a) => `${a.id} (${a.name})`).join(', ') || '(none)';
-  parts.push(`- Installed Workbench Apps: ${appsList}`);
-  parts.push(`- Active App ID: ${inspection.manifest?.activeAppId || '(none)'}`);
+  if (inspection.app) {
+    const activeEntry = inspection.manifest?.apps?.find((a) => a.id === inspection.app!.appId);
+    parts.push(
+      `- Active App: ${activeEntry ? `${inspection.app.appId} (${activeEntry.name})` : inspection.app.appId}`,
+    );
+  } else {
+    const appsList = inspection.manifest?.apps?.map((a) => `${a.id} (${a.name})`).join(', ') || '(none)';
+    parts.push(`- Installed Workbench Apps: ${appsList}`);
+    parts.push(`- Active App ID: ${inspection.manifest?.activeAppId || '(none)'}`);
+  }
   if (inspection.app) {
     parts.push(`- Active App Files: ${Object.keys(inspection.app.files).join(', ') || '(none)'}`);
     if (inspection.app.ddl.length) {
@@ -416,7 +476,7 @@ export function buildWorkbenchCopilotTools(
 ): ToolDefinition[] {
   const supportsImageInput = options?.supportsImageInput ?? true;
   const boundAppId = options?.appId?.trim() || '';
-  const resolveAppId = (explicit?: string) => (explicit?.trim() || boundAppId);
+  const resolveAppId = (explicit?: string) => resolveScopedAppId(boundAppId, explicit, false);
   const callTool = async (operation: Record<string, unknown>, signal?: AbortSignal) => {
     const result = await invoke(operation, signal);
     return {

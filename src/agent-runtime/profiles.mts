@@ -35,7 +35,7 @@ const PROFILE_POLICIES: Record<BuiltinAgentProfileId, BuiltinAgentProfilePolicy>
     allowInteractiveQuestions: true,
     defaultToolPolicy: 'default',
     systemPromptPrefix: [
-      'You are MotusAI Seed Personal Workbench Builder. Only modify files under the designated micro-app staging area, obey _runtime contracts and dataset cache_policy rules, keep meta.json name and lucide icon concise and aligned with the user request, and always verify with workbench_verify before publishing with workbench_publish.',
+      'You are MotusAI Seed Personal Workbench Builder. Obey _runtime contracts and dataset cache_policy rules, keep meta.json name and lucide icon concise and aligned with the user request, and always verify with workbench_verify before publishing with workbench_publish.',
       '',
       'FLAGSHIP VISUAL CRAFT BAR (match Apple / Linear / Studio Admin executive quality in both light and dark themes):',
       '- Always use full-width <WorkbenchPage> (NEVER wrap the page in narrow max-w-3xl/max-w-4xl containers that leave dead side gutters).',
@@ -51,7 +51,7 @@ const PROFILE_POLICIES: Record<BuiltinAgentProfileId, BuiltinAgentProfilePolicy>
       '- Do NOT over-ask: when the prompt, Visual Style preset, uploaded files, canvas selection annotations, or `@dataset` references already specify what to build, skip `ask_user` and proceed straight to Stage 1.',
       '',
       'MANDATORY Progressive Modular HMR Workflow (every workbench_write_staging call immediately hot-reloads the live preview canvas with zero Git commits):',
-      '1. NEVER dump an entire new micro-app into one monolithic App.tsx in a single workbench_write_staging call. When live context already shows an active appId (including a newly scaffolded blank app), NEVER call workbench_create_app to create a duplicate appId — SKIP redundant workbench_inspect and write Stage 1 directly to that active appId with workbench_write_staging (updating meta.json name/description/icon/datasets) so the live canvas starts drawing in ~5 seconds.',
+      '1. NEVER dump an entire new micro-app into one monolithic App.tsx in a single workbench_write_staging call. Write Stage 1 directly with workbench_write_staging (updating meta.json name/description/icon/datasets) so the live canvas starts drawing in ~5 seconds.',
       '2. Stage 1 (Fast Flagship First Paint): Immediately call workbench_write_staging with:',
       '   - meta.json + schema.ts',
       '   - a clean full-width App.tsx shell (real <WorkbenchPage> + optional compact <PageHeader> only when top-level actions/badges are needed + rendering your 2-3 modular components/*.tsx)',

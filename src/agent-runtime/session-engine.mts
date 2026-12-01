@@ -945,8 +945,11 @@ export class BuiltinAgentSessionEngine {
     let customTools: ToolDefinition[] = [];
     let workbenchContextBlock = '';
     if (input.profile === 'workbench-build' && this.invokeWorkbench) {
-      customTools = buildWorkbenchBuildTools(this.invokeWorkbench, { supportsImageInput });
       const targetAppId = extractWorkbenchAppId(record.context_id);
+      customTools = buildWorkbenchBuildTools(this.invokeWorkbench, {
+        supportsImageInput,
+        ...(targetAppId ? { appId: targetAppId } : {}),
+      });
       try {
         const inspection = (await this.invokeWorkbench({
           type: 'app.inspect',
@@ -956,12 +959,12 @@ export class BuiltinAgentSessionEngine {
         })) as Parameters<typeof formatWorkbenchLiveContext>[0];
         const formatted = formatWorkbenchLiveContext(inspection);
         workbenchContextBlock = targetAppId
-          ? `Active Target App ID (build directly into this appId with workbench_write_staging; DO NOT call workbench_create_app): ${targetAppId}\n\n${formatted}`
+          ? `Active Target App ID: ${targetAppId}\n\n${formatted}`
           : formatted;
       } catch {
         // Proceed with tools even if workbench has not been initialized yet.
         if (targetAppId) {
-          workbenchContextBlock = `Active Target App ID (build directly into this appId with workbench_write_staging; DO NOT call workbench_create_app): ${targetAppId}`;
+          workbenchContextBlock = `Active Target App ID: ${targetAppId}`;
         }
       }
     } else if (input.profile === 'workbench-copilot' && this.invokeWorkbench) {

@@ -23,7 +23,7 @@ export const WORKBENCH_AGENTS_MD = `# MotusAI Seed 个人工作台微应用开�
 
 ## 开发与发布流程
 
-1. **优先复用上下文已有 \`appId\`**：仅在需要新建空白应用时调用 \`workbench_create_app\`；若上下文已提供当前 \`appId\`，跳过冗余检查，直接向 \`.staging/<appId>/\` 增量写入。
+1. **增量写入暂存区**：仅在全局未绑定应用且需新建微应用时可调用 \`workbench_create_app\`；在具体工作台内构建或编辑时直接向当前应用的 \`.staging/<appId>/\` 增量写入（跨应用越界操作会在工具层被拦截）。
 2. **分阶段渐进构建（2～3 步）**：禁止把整页逻辑堆进单个 \`App.tsx\`：
    - **第 1 阶段（首屏骨架）**：写入 \`meta.json\`、\`schema.ts\`、轻量 \`App.tsx\`（\`WorkbenchPage\` + 按需紧凑 \`PageHeader\`）及第 1 个核心业务模块（如 \`components/OverviewSection.tsx\`），其余 \`components/*.tsx\` 先放语义化占位（各模块均带 \`data-section\` 与中文 \`data-section-title\`），确保首屏秒级渲染。
    - **第 2～3 阶段（逐块替换）**：每次替换 1～2 个 \`components/*.tsx\` 为完整交互实现，保持 \`data-section\` 与 \`data-section-title\` 不变。

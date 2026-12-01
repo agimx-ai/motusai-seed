@@ -299,4 +299,78 @@ describe('ask_user interactive question tool', () => {
       ),
     ).rejects.toThrow('at least 2 non-empty options');
   });
+
+  it('hard-locks workbench-build tools to bound appId, omits workbench_create_app, and blocks cross-app writes', async () => {
+    const invoke = vi.fn(async (operation: Record<string, unknown>) => ({ ok: true, echoed: operation }));
+    const tools = buildWorkbenchBuildTools(invoke, { appId: 'app-a' });
+    const names = tools.map((t) => t.name);
+
+    expect(names).not.toContain('workbench_create_app');
+    expect(names).toHaveLength(10);
+
+    // Defaults to bound appId when appId param is omitted
+    const writeTool = tools.find((t) => t.name === 'workbench_write_staging')!;
+    await writeTool.execute('c1', { files: { 'App.tsx': 'x' } }, undefined, undefined, {} as never);
+    expect(invoke).toHaveBeenCalledWith(
+      { type: 'staging.write', appId: 'app-a', files: { 'App.tsx': 'x' } },
+      undefined,
+    );
+
+    invoke.mockClear();
+    const restrictedTools = [
+      { name: 'workbench_inspect', args: { appId: 'app-b' } },
+      { name: 'workbench_write_staging', args: { appId: 'app-b', files: { 'App.tsx': 'x' } } },
+      { name: 'workbench_verify', args: { appId: 'app-b' } },
+      { name: 'workbench_publish', args: { appId: 'app-b' } },
+      { name: 'workbench_git_revert', args: { appId: 'app-b', oid: 'abc123' } },
+    ];
+    for (const item of restrictedTools) {
+      const tool = tools.find((t) => t.name === item.name)!;
+      await expect(tool.execute(`err-${item.name}`, item.args as never, undefined, undefined, {} as never)).rejects.toMatchObject({
+        code: 'workbench_app_scope_violation',
+      });
+    }
+    expect(invoke).not.toHaveBeenCalled();
+
+    // Hides unrelated installed workbench IDs when bound to a specific app
+    const contextMd = formatWorkbenchLiveContext({
+      manifest: {
+        activeAppId: 'app-a',
+        apps: [
+          { id: 'app-a', name: '应用A' },
+          { id: 'app-b', name: '敏感应用B' },
+        ],
+      },
+      app: {
+        appId: 'app-a',
+        files: { 'App.tsx': '' },
+        ddl: [],
+        samples: {},
+        commits: [],
+      },
+    });
+    expect(contextMd).toContain('app-a (应用A)');
+    expect(contextMd).not.toContain('app-b');
+    expect(contextMd).not.toContain('敏感应用B');
+  });
+
+  it('hard-locks workbench-copilot tools against cross-app access via explicit appId override', async () => {
+    const invoke = vi.fn(async (operation: Record<string, unknown>) => ({ ok: true, echoed: operation }));
+    const tools = buildWorkbenchCopilotTools(invoke, { appId: 'app-a' });
+
+    const crossAppCalls = [
+      { name: 'workbench_invoke_action', args: { appId: 'app-b', action: 'reset' } },
+      { name: 'workbench_mutate_local_table', args: { appId: 'app-b', op: 'delete', table: 't', id: '1' } },
+      { name: 'workbench_write_kv', args: { appId: 'app-b', key: 'k', value: 1 } },
+      { name: 'workbench_read_kv', args: { appId: 'app-b', key: 'k' } },
+      { name: 'workbench_query_dataset', args: { appId: 'app-b', datasetId: 'ds' } },
+    ];
+    for (const item of crossAppCalls) {
+      const tool = tools.find((t) => t.name === item.name)!;
+      await expect(tool.execute(`err-${item.name}`, item.args as never, undefined, undefined, {} as never)).rejects.toMatchObject({
+        code: 'workbench_app_scope_violation',
+      });
+    }
+    expect(invoke).not.toHaveBeenCalled();
+  });
 });
