@@ -399,4 +399,46 @@ describe('PromptComposer global component', () => {
     expect(textarea.style.height).toBe('120px');
     expect(container.querySelector('[data-slot="prompt-composer-expand"]')).toBeNull();
   });
+
+  it('gives compact composers two-row default breathing room without showing expand toggle and respects overrides', () => {
+    const { container, rerender } = render(
+      <PromptComposer
+        compact
+        value=""
+        onChange={vi.fn()}
+        onSubmit={(e) => e.preventDefault()}
+        placeholder="输入修改建议"
+      />,
+    );
+
+    const textarea = screen.getByRole('textbox') as HTMLTextAreaElement;
+    expect(textarea.getAttribute('rows')).toBe('2');
+    expect(textarea.className).toContain('min-h-[56px]');
+    expect(container.querySelector('[data-slot="prompt-composer-expand"]')).toBeNull();
+
+    rerender(
+      <PromptComposer
+        compact
+        value=""
+        headerSlot={<div>header</div>}
+        onChange={vi.fn()}
+        onSubmit={(e) => e.preventDefault()}
+        placeholder="输入修改建议"
+      />,
+    );
+    expect(textarea.className).toContain('min-h-[48px]');
+
+    rerender(
+      <PromptComposer
+        compact
+        value=""
+        textareaClassName="min-h-[72px]"
+        onChange={vi.fn()}
+        onSubmit={(e) => e.preventDefault()}
+        placeholder="输入修改建议"
+      />,
+    );
+    expect(textarea.className).toContain('min-h-[72px]');
+    expect(textarea.className).not.toContain('min-h-[56px]');
+  });
 });

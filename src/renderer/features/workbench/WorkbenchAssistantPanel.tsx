@@ -1971,7 +1971,6 @@ export function WorkbenchAssistantPanel({
                   textareaRef={textareaRef}
                   placeholder={placeholder}
                   ghostSuggestion={activeGhostSuggestion || undefined}
-                  rows={1}
                   maxHeight={isDockedCopilot ? 160 : 120}
                   expandedMaxHeight={
                     isDockedCopilot ? undefined : Math.max(160, Math.min(280, copilotCardSize.height - 190))
@@ -2291,7 +2290,6 @@ export function WorkbenchAssistantPanel({
           textareaRef={textareaRef}
           placeholder={placeholder}
           ghostSuggestion={activeGhostSuggestion || undefined}
-          rows={isCenteredBuild ? 2 : 1}
           disabled={scaffolding}
           resolvedTheme={resolvedTheme}
           voiceDisabled={!appId || scaffolding}

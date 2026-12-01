@@ -222,11 +222,11 @@ export function PromptComposer({
   const textareaMetricClassName = cn(
     compact
       ? hasHeaderSlot
-        ? 'pt-1 pb-2 text-[13.5px] leading-5'
-        : 'pt-1.5 pb-2 text-[13.5px] leading-5'
+        ? 'min-h-[48px] pt-1 pb-2 text-[13.5px] leading-5'
+        : 'min-h-[56px] pt-1.5 pb-2 text-[13.5px] leading-5'
       : hasHeaderSlot
-        ? 'pt-1.5 pb-2.5 text-[14px] leading-[1.55]'
-        : 'pt-2 pb-2.5 text-[14px] leading-[1.55]',
+        ? 'min-h-[52px] pt-1.5 pb-2.5 text-[14px] leading-[1.55]'
+        : 'min-h-[64px] pt-2 pb-2.5 text-[14px] leading-[1.55]',
     textareaClassName,
   );
 
@@ -529,11 +529,11 @@ export function PromptComposer({
             'flex items-start px-1.5',
             compact
               ? headerSlot
-                ? 'min-h-[32px] pt-1 pb-2'
-                : 'min-h-[34px] pt-1.5 pb-2'
+                ? 'min-h-[48px] pt-1 pb-2'
+                : 'min-h-[56px] pt-1.5 pb-2'
               : headerSlot
-                ? 'min-h-[44px] pt-1.5 pb-2.5'
-                : 'min-h-[58px] pt-2 pb-2.5',
+                ? 'min-h-[52px] pt-1.5 pb-2.5'
+                : 'min-h-[64px] pt-2 pb-2.5',
             textareaClassName,
           )}
         >
