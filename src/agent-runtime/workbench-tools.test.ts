@@ -373,4 +373,40 @@ describe('ask_user interactive question tool', () => {
     }
     expect(invoke).not.toHaveBeenCalled();
   });
+
+  it('injects full app-level AGENTS.md into both build and copilot contexts without truncation', () => {
+    const longBody = '口径规则：所有填报量单位均以箱计算。\n' + 'x'.repeat(4200);
+    const liveMd = formatWorkbenchLiveContext({
+      manifest: { activeAppId: 'app-a', apps: [{ id: 'app-a', name: '填报工作台' }] },
+      app: {
+        appId: 'app-a',
+        files: { 'App.tsx': 'export default function App() {}', 'AGENTS.md': longBody },
+        ddl: [],
+        samples: {},
+        commits: [],
+      },
+    });
+    expect(liveMd).toContain('### App-Specific Instructions (AGENTS.md)');
+    expect(liveMd).toContain('所有填报量单位均以箱计算');
+    expect(liveMd).toContain(longBody);
+    expect(liveMd).not.toContain('...[truncated]');
+
+    const copilotMd = formatWorkbenchCopilotContext({
+      appId: 'app-a',
+      manifest: { apps: [{ id: 'app-a', name: '填报工作台' }] },
+      app: {
+        appId: 'app-a',
+        files: { 'AGENTS.md': '优先汇总渠道总计划量（link_plan_qty）。' },
+        ddl: [],
+      },
+    });
+    expect(copilotMd).toContain('### App-Specific Instructions (AGENTS.md)');
+    expect(copilotMd).toContain('优先汇总渠道总计划量（link_plan_qty）。');
+
+    const emptyMd = formatWorkbenchCopilotContext({
+      appId: 'app-a',
+      app: { appId: 'app-a', files: { 'App.tsx': '' }, ddl: [] },
+    });
+    expect(emptyMd).not.toContain('App-Specific Instructions');
+  });
 });

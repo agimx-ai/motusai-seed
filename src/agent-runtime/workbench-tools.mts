@@ -410,6 +410,16 @@ export function buildWorkbenchBuildTools(
   ];
 }
 
+function formatAppAgentsSection(files?: Record<string, string>): string | null {
+  const raw = files?.['AGENTS.md']?.trim();
+  if (!raw) return null;
+  return [
+    '### App-Specific Instructions (AGENTS.md)',
+    '> Project-level domain notes for this micro-app only (platform security, sandbox, and app-scope boundaries remain enforced):',
+    raw,
+  ].join('\n');
+}
+
 export function formatWorkbenchLiveContext(inspection: {
   manifest?: { activeAppId?: string; apps?: Array<{ id: string; name: string }> };
   app?: {
@@ -455,6 +465,10 @@ export function formatWorkbenchLiveContext(inspection: {
       parts.push(
         `### Last Sandbox Runtime Error (${inspection.app.lastRuntimeError.timestamp})\n${inspection.app.lastRuntimeError.message}\n${inspection.app.lastRuntimeError.stack ?? ''}`,
       );
+    }
+    const appAgentsSection = formatAppAgentsSection(inspection.app.files);
+    if (appAgentsSection) {
+      parts.push(appAgentsSection);
     }
   }
   if (inspection.dataCatalogMd) {
@@ -700,6 +714,10 @@ export function formatWorkbenchCopilotContext(input: {
   }
   if (input.dataCatalogMd) {
     parts.push(`### Authorized Data Catalog\n${input.dataCatalogMd.slice(0, 5000)}`);
+  }
+  const appAgentsSection = formatAppAgentsSection(input.app?.files);
+  if (appAgentsSection) {
+    parts.push(appAgentsSection);
   }
   return parts.join('\n\n');
 }
