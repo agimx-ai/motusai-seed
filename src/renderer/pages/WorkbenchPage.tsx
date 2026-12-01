@@ -1374,7 +1374,7 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
       ? Math.min(BUILDER_PANEL_MAX_WIDTH, Math.max(BUILDER_PANEL_MIN_WIDTH, Math.floor(splitContainerWidth - STAGE_MIN_WIDTH)))
       : BUILDER_PANEL_MAX_WIDTH;
   const effectiveBuilderPanelWidth = clampBuilderPanelWidth(builderPanelWidth, splitContainerWidth);
-  const BUILDER_PANEL_SEPARATOR_WIDTH = 8;
+  const BUILDER_PANEL_SEPARATOR_WIDTH = 4;
   const builderDrawerTotalWidth = effectiveBuilderPanelWidth + BUILDER_PANEL_SEPARATOR_WIDTH;
 
   const maxCopilotPanelWidth = maxBuilderPanelWidth;
@@ -1528,16 +1528,12 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
                       }
                     }}
                     title={t('workbench.actions.resizePanelTitle', '拖动调整面板宽度（双击恢复默认）')}
-                    className="group flex w-2 shrink-0 cursor-col-resize select-none items-center justify-center focus:outline-none"
-                  >
-                    <span
-                      className={`h-9 w-[3px] rounded-full transition-colors ${
-                        resizingBuilderPanel
-                          ? 'bg-[#007aff] dark:bg-[#0a84ff]'
-                          : 'bg-black/[0.10] group-hover:bg-black/30 group-focus-visible:bg-[#007aff] dark:bg-white/[0.12] dark:group-hover:bg-white/35'
-                      }`}
-                    />
-                  </div>
+                    className={`relative z-10 w-1 shrink-0 touch-none cursor-col-resize select-none outline-none before:absolute before:inset-y-0 before:-inset-x-1 after:pointer-events-none after:absolute after:inset-y-0 after:left-1/2 after:w-px after:-translate-x-1/2 after:transition-colors ${
+                      resizingBuilderPanel
+                        ? 'after:bg-input'
+                        : 'hover:after:bg-input focus-visible:after:bg-input'
+                    }`}
+                  />
                 )}
                 {(isEditStage || builderExitMounted) && (
                   <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col">
@@ -1639,16 +1635,12 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
                         }
                       }}
                       title={t('workbench.actions.resizePanelTitle', '拖动调整面板宽度（双击恢复默认）')}
-                      className="group flex w-2 shrink-0 cursor-col-resize select-none items-center justify-center focus:outline-none"
-                    >
-                      <span
-                        className={`h-9 w-[3px] rounded-full transition-colors ${
-                          resizingCopilotPanel
-                            ? 'bg-[#007aff] dark:bg-[#0a84ff]'
-                            : 'bg-black/[0.10] group-hover:bg-black/30 group-focus-visible:bg-[#007aff] dark:bg-white/[0.12] dark:group-hover:bg-white/35'
-                        }`}
-                      />
-                    </div>
+                      className={`relative z-10 w-1 shrink-0 touch-none cursor-col-resize select-none outline-none before:absolute before:inset-y-0 before:-inset-x-1 after:pointer-events-none after:absolute after:inset-y-0 after:left-1/2 after:w-px after:-translate-x-1/2 after:transition-colors ${
+                        resizingCopilotPanel
+                          ? 'after:bg-input'
+                          : 'hover:after:bg-input focus-visible:after:bg-input'
+                      }`}
+                    />
                   )}
                   {(!isEditStage || copilotExitMounted) && (
                     <div
