@@ -470,19 +470,29 @@ export function useWorkbenchAI() {
 }
 
 export function useKvState<T>(key: string, initialValue: T): [T, (next: T) => void, boolean] {
+  const initialValueRef = useRef(initialValue);
+  initialValueRef.current = initialValue;
+  const lastKeyRef = useRef(key);
   const [value, setValue] = useState<T>(initialValue);
   const [loaded, setLoaded] = useState(false);
 
   const loadLatest = useCallback(() => {
     let active = true;
+    if (lastKeyRef.current !== key) {
+      lastKeyRef.current = key;
+      setValue(initialValueRef.current);
+      setLoaded(false);
+    }
     void invokeWorkbenchBridge<{ found: boolean; value: T }>({ type: 'kv.get', key })
       .then((result) => {
         if (!active) return;
-        if (result?.found) setValue(result.value);
+        setValue(result?.found ? result.value : initialValueRef.current);
         setLoaded(true);
       })
       .catch(() => {
-        if (active) setLoaded(true);
+        if (!active) return;
+        setValue(initialValueRef.current);
+        setLoaded(true);
       });
     return () => {
       active = false;
@@ -496,7 +506,7 @@ export function useKvState<T>(key: string, initialValue: T): [T, (next: T) => vo
       if (evt.scope === 'all' || (evt.scope === 'kv' && (!evt.target || evt.target === key))) {
         void invokeWorkbenchBridge<{ found: boolean; value: T }>({ type: 'kv.get', key })
           .then((result) => {
-            if (result?.found) setValue(result.value);
+            setValue(result?.found ? result.value : initialValueRef.current);
           })
           .catch(() => undefined);
       }

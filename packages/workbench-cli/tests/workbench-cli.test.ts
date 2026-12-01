@@ -253,6 +253,7 @@ describe('workbench-cli shared core', () => {
     expect(verified.result.ok).toBe(true);
     expect(verified.artifacts?.bundleJs).toContain('MetricsSection');
     expect(verified.artifacts?.bundleJs).toContain('TaskTable');
+    expect(verified.artifacts?.bundleJs).toContain('良率 99.4%');
     expect(verified.artifacts?.bundleHash).toBeTruthy();
   });
 

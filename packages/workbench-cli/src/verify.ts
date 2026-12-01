@@ -342,6 +342,7 @@ export async function verifyWorkbenchApp(options: VerifyWorkbenchAppOptions): Pr
         platform: 'browser',
         jsx: 'automatic',
         target: 'es2022',
+        charset: 'utf8',
         write: false,
         external: [...WORKBENCH_ALLOWED_IMPORTS],
         sourcemap: 'inline',
