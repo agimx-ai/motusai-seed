@@ -1517,4 +1517,52 @@ describe('WorkbenchAssistantPanel dual-mode layout', () => {
     Object.defineProperty(window, 'innerWidth', { configurable: true, value: prevW });
     Object.defineProperty(window, 'innerHeight', { configurable: true, value: prevH });
   });
+
+  it('renders hover/latest lightweight message toolbars with time and copy button (no regenerate)', async () => {
+    const writeText = vi.fn(async () => undefined);
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText },
+    });
+
+    (window.motusSeed.workbenchBuildSession as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
+      context_id: 'workbench-copilot:app-32n3d5a',
+      session_id: 'sess-toolbar',
+      messages: [
+        { id: 'u1', role: 'user', text: '这是啥', created_at: '2026-12-01T08:10:00.000Z' },
+        { id: 'a1', role: 'assistant', text: '第一轮回答', created_at: '2026-12-01T08:11:00.000Z' },
+        { id: 'u2', role: 'user', text: '再查一下汇总', created_at: '2026-12-01T08:12:00.000Z' },
+        { id: 'a2', role: 'assistant', text: '第二轮最终回答', created_at: '2026-12-01T08:13:00.000Z' },
+      ],
+    });
+
+    const { container } = renderPanel({ profile: 'workbench-copilot', open: true });
+
+    await waitFor(() => {
+      expect(screen.getByText('第二轮最终回答')).toBeTruthy();
+    });
+
+    const toolbars = Array.from(container.querySelectorAll('[data-slot="message-toolbar"]')) as HTMLElement[];
+    expect(toolbars).toHaveLength(4);
+    expect(toolbars[0]?.className).toContain('opacity-0');
+    expect(toolbars[1]?.className).toContain('opacity-0');
+    expect(toolbars[2]?.className).toContain('opacity-0');
+    expect(toolbars[3]?.className).toContain('opacity-80');
+
+    for (const bar of toolbars) {
+      const timeEl = bar.querySelector('time');
+      expect(timeEl?.textContent).toMatch(/^\d{2}:\d{2}$/);
+    }
+
+    expect(screen.queryByRole('button', { name: '重新生成' })).toBeNull();
+
+    const copyButtons = screen.getAllByRole('button', { name: '复制消息' });
+    expect(copyButtons).toHaveLength(4);
+    fireEvent.click(copyButtons[3]!);
+
+    await waitFor(() => {
+      expect(writeText).toHaveBeenCalledWith('第二轮最终回答');
+      expect(screen.getByRole('button', { name: '已复制' })).toBeTruthy();
+    });
+  });
 });

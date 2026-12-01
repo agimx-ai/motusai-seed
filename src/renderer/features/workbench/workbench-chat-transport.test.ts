@@ -207,7 +207,11 @@ describe('ElectronWorkbenchChatTransport', () => {
 
     const uiMessages = sessionMessagesToUIMessages(history);
     expect(uiMessages).toHaveLength(2);
-    expect(uiMessages[0]).toMatchObject({ role: 'user', parts: [{ type: 'text', text: '做一个登录页面' }] });
+    expect(uiMessages[0]).toMatchObject({
+      role: 'user',
+      parts: [{ type: 'text', text: '做一个登录页面' }],
+      metadata: { createdAt: Date.parse('2026-11-26T00:00:00Z') },
+    });
     expect(uiMessages[1]?.role).toBe('assistant');
     expect(uiMessages[1]?.parts).toEqual([
       { type: 'reasoning', text: '需要创建双栏卡片', state: 'done' },
@@ -223,6 +227,7 @@ describe('ElectronWorkbenchChatTransport', () => {
     ]);
     expect(uiMessages[1]?.metadata).toEqual({
       startedAt: Date.parse('2026-11-26T00:00:00Z'),
+      completedAt: Date.parse('2026-11-26T00:00:03Z'),
       durationMs: 3000,
     });
   });

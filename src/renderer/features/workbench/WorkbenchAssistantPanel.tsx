@@ -88,6 +88,7 @@ import {
   Message,
   MessageContent,
   MessageResponse,
+  MessageToolbar,
   type ChainOfThoughtStep,
 } from './ai-elements';
 import {
@@ -832,7 +833,7 @@ export function WorkbenchAssistantPanel({
     const hasExtras = Boolean(pendingPrompt.attachments?.length || pendingPrompt.stylePrompt?.trim());
     const fileParts = attachmentsToFileUIParts(pendingPrompt.attachments);
     void sendMessage(
-      { text: pendingPrompt.text, ...(fileParts.length ? { files: fileParts } : {}) },
+      { text: pendingPrompt.text, metadata: { createdAt: Date.now() }, ...(fileParts.length ? { files: fileParts } : {}) },
       hasExtras
         ? {
             body: {
@@ -1083,7 +1084,7 @@ export function WorkbenchAssistantPanel({
     setMentionMatch(null);
     clearError();
     void sendMessage(
-      { text: encoded, ...(fileParts.length ? { files: fileParts } : {}) },
+      { text: encoded, metadata: { createdAt: Date.now() }, ...(fileParts.length ? { files: fileParts } : {}) },
       outgoingAttachments.length > 0 ? { body: { attachments: outgoingAttachments } } : undefined,
     );
   };
@@ -1359,6 +1360,17 @@ export function WorkbenchAssistantPanel({
     </>
   );
 
+  const activeLocale = i18n.resolvedLanguage || i18n.language || 'zh-CN';
+  const copyMessageLabel = t('workbench.assistant.copyMessage', '复制消息');
+  const copiedMessageLabel = t('workbench.assistant.copiedMessage', '已复制');
+  let lastAssistantIndex = -1;
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    if (messages[i]?.role === 'assistant') {
+      lastAssistantIndex = i;
+      break;
+    }
+  }
+
   const conversationBody = (
 
             <Conversation stickKey={stickKey}>
@@ -1435,6 +1447,14 @@ export function WorkbenchAssistantPanel({
                           {cleanedAttachments.text && (
                             <MessageContent from="user">{cleanedAttachments.text}</MessageContent>
                           )}
+                          <MessageToolbar
+                            from="user"
+                            timestamp={message.metadata?.createdAt}
+                            copyText={cleanedAttachments.text || rawText}
+                            copyLabel={copyMessageLabel}
+                            copiedLabel={copiedMessageLabel}
+                            locale={activeLocale}
+                          />
                         </Message>
                       );
                     }
@@ -1494,6 +1514,12 @@ export function WorkbenchAssistantPanel({
                     if (!segments.length) return null;
 
                     const lastChainId = [...segments].reverse().find((s) => s.kind === 'chain')?.id;
+                    const assistantCopyText = segments
+                      .filter((seg): seg is Extract<RenderSegment, { kind: 'text' }> => seg.kind === 'text')
+                      .map((seg) => seg.text.trim())
+                      .filter(Boolean)
+                      .join('\n\n');
+                    const isLatestAssistant = messageIndex === lastAssistantIndex;
 
                     return (
                       <Message key={message.id} from="assistant">
@@ -1517,6 +1543,17 @@ export function WorkbenchAssistantPanel({
                             ),
                           )}
                         </MessageContent>
+                        {!isStreamingThisMessage && (
+                          <MessageToolbar
+                            from="assistant"
+                            timestamp={message.metadata?.completedAt ?? message.metadata?.startedAt}
+                            copyText={assistantCopyText}
+                            alwaysVisible={isLatestAssistant}
+                            copyLabel={copyMessageLabel}
+                            copiedLabel={copiedMessageLabel}
+                            locale={activeLocale}
+                          />
+                        )}
                       </Message>
                     );
                   })}

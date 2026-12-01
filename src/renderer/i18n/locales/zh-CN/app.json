@@ -1027,6 +1027,8 @@
       "dockToFloating": "转为悬浮窗",
       "dockToSide": "停靠到右侧",
       "collapse": "收起",
+      "copyMessage": "复制消息",
+      "copiedMessage": "已复制",
       "annotationsCount": "{{count}} 条注释",
       "clearAllAnnotations": "清空全部注释",
       "clearAnnotationsAria": "清空注释",

@@ -10,7 +10,9 @@ import { userFacingErrorMessage } from '../../lib/errors';
 import type { WorkbenchCanvasAiPhase } from './workbench-canvas-context';
 
 export type WorkbenchMessageMetadata = {
+  createdAt?: number;
   startedAt?: number;
+  completedAt?: number;
   durationMs?: number;
 };
 
@@ -92,7 +94,13 @@ export function sessionMessagesToUIMessages(messages: BuiltinAgentSessionMessage
     if (currentStartMs !== undefined && currentEndMs !== undefined && currentEndMs >= currentStartMs) {
       currentAssistant.metadata = {
         startedAt: currentStartMs,
+        completedAt: currentEndMs,
         durationMs: Math.max(1000, currentEndMs - currentStartMs),
+      };
+    } else if (currentEndMs !== undefined || currentStartMs !== undefined) {
+      currentAssistant.metadata = {
+        ...(currentStartMs !== undefined ? { startedAt: currentStartMs } : {}),
+        ...(currentEndMs !== undefined ? { completedAt: currentEndMs } : {}),
       };
     }
   };
@@ -133,6 +141,7 @@ export function sessionMessagesToUIMessages(messages: BuiltinAgentSessionMessage
         id: msg.id,
         role: 'user',
         parts: [...imageParts, ...(text ? [{ type: 'text' as const, text }] : [])],
+        ...(lastUserTimestamp !== undefined ? { metadata: { createdAt: lastUserTimestamp } } : {}),
       });
       continue;
     }
@@ -664,6 +673,7 @@ export class ElectronWorkbenchChatTransport implements ChatTransport<WorkbenchUI
                 finishReason: polled.run.status === 'cancelled' ? 'stop' : polled.run.status === 'failed' ? 'error' : 'stop',
                 messageMetadata: {
                   startedAt: runStartMs,
+                  completedAt: runEndMs,
                   durationMs,
                 } satisfies WorkbenchMessageMetadata,
               });

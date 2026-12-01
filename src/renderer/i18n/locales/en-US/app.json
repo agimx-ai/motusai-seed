@@ -1027,6 +1027,8 @@
       "dockToFloating": "Switch to floating",
       "dockToSide": "Dock to right",
       "collapse": "Collapse",
+      "copyMessage": "Copy message",
+      "copiedMessage": "Copied",
       "annotationsCount": "{{count}} notes",
       "clearAllAnnotations": "Clear all notes",
       "clearAnnotationsAria": "Clear notes",
