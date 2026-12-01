@@ -2,21 +2,17 @@ import { useChat } from '@ai-sdk/react';
 import type { DynamicToolUIPart } from 'ai';
 import {
   AlertTriangle,
-  ArrowUp,
   Check,
   Crosshair,
   FileText,
   History,
   Loader2,
   MessageSquareText,
-  Mic,
   Minus,
   PanelRight,
   Pencil,
   PictureInPicture2,
-  Plus,
   RotateCcw,
-  Square,
   Trash2,
   X,
 } from 'lucide-react';
@@ -115,10 +111,8 @@ import {
   type WorkbenchAgentActivityEvent,
   type WorkbenchUIMessage,
 } from './workbench-chat-transport';
-import { WorkbenchVoiceBeam } from './WorkbenchVoiceBeam';
 import {
   appendVoiceTranscript,
-  formatVoiceDuration,
   useWorkbenchVoice,
 } from './use-workbench-voice';
 import {
@@ -583,14 +577,6 @@ export function WorkbenchAssistantPanel({
     },
     [input, mentionMatch, t],
   );
-
-  // Auto-grow single-line pill textarea up to 112px
-  useEffect(() => {
-    const el = textareaRef.current;
-    if (!el) return;
-    el.style.height = 'auto';
-    el.style.height = `${Math.min(el.scrollHeight, 112)}px`;
-  }, [input]);
 
   // Keep main textarea focus untouched while user is typing in an active inline comment capsule.
   useEffect(() => {
@@ -1642,31 +1628,6 @@ export function WorkbenchAssistantPanel({
     }
   };
 
-  const composerTextarea = (
-    <textarea
-      ref={textareaRef}
-      rows={1}
-      value={input}
-      disabled={scaffolding}
-      onChange={(event) => {
-        const val = event.target.value;
-        setInput(val);
-        syncMentionFromText(val, event.target.selectionStart ?? val.length);
-      }}
-      onClick={(event) => {
-        const el = event.currentTarget;
-        syncMentionFromText(el.value, el.selectionStart ?? el.value.length);
-      }}
-      onKeyDown={handleComposerKeyDown}
-      placeholder={activeGhostSuggestion ? '' : placeholder}
-      className={
-        isCopilot
-          ? 'max-h-24 w-full min-w-0 resize-none bg-transparent py-1.5 text-[13px] leading-5 text-foreground placeholder:text-muted-foreground focus:outline-none disabled:opacity-50'
-          : 'max-h-28 w-full resize-none bg-transparent py-1 text-[13px] leading-5 text-foreground placeholder:text-muted-foreground focus:outline-none disabled:opacity-50'
-      }
-    />
-  );
-
   const mentionPopoverEl = (
     <div className="text-foreground">
       <WorkbenchMentionPopover
@@ -1903,159 +1864,50 @@ export function WorkbenchAssistantPanel({
                 transition={{ duration: reducedMotion ? 0 : 0.14, ease: 'easeOut' }}
                 className="relative"
               >
-                {mentionPopoverEl}
-                <WorkbenchVoiceBeam
-                  active={isVoiceListening}
-                  processing={isVoiceTranscribing}
-                  levelRef={voice.levelRef}
-                  theme={resolvedTheme}
-                  reducedMotion={reducedMotion}
-                  type="default"
-                >
-                  <form
-                    onSubmit={handleFormSubmit}
-                    onPaste={handlePaste}
-                    onDragOver={handleDragOver}
-                    onDragLeave={handleDragLeave}
-                    onDrop={handleDrop}
-                    className={`relative transition-colors ${
-                      isDockedCopilot
-                        ? 'rounded-xl border border-border/80 bg-background/85 px-2.5 py-2 shadow-2xs'
-                        : 'px-2.5 py-2'
-                    } ${dragActive ? 'bg-[#007aff]/[0.05]' : ''}`}
-                  >
-                    {hiddenFileInput}
-                    {renderAttachmentTray('sm', 'mb-1')}
-
-                    <div className="flex items-center gap-1.5">
-                      <div className="flex shrink-0 items-center">
-                        <Tooltip content={attachFilesLabel}>
-                          <button
-                            type="button"
-                            onClick={() => fileInputRef.current?.click()}
-                            disabled={busy}
-                            aria-label={attachFilesLabel}
-                            className="grid h-8 w-8 cursor-pointer place-items-center rounded-full text-foreground/75 transition-colors hover:bg-muted hover:text-foreground disabled:opacity-40"
-                          >
-                            <Plus size={16} strokeWidth={2} />
-                          </button>
-                        </Tooltip>
-                      </div>
-
-                      {isVoiceMode ? (
-                        <>
-                          <div className="flex min-w-0 flex-1 items-center justify-between gap-2 py-1.5 leading-5">
-                            <span className="truncate text-[13px] text-muted-foreground">
-                              {isVoiceTranscribing
-                                ? t('workbench.voice.transcribing', '正在识别语音…')
-                                : voice.state === 'starting'
-                                  ? t('workbench.voice.starting', '正在打开麦克风…')
-                                  : t('workbench.voice.listening', '正在聆听…')}
-                            </span>
-                            <span className="shrink-0 font-mono text-[11px] tabular-nums text-muted-foreground/80">
-                              {formatVoiceDuration(voice.durationSec)}
-                            </span>
-                          </div>
-
-                          <Tooltip content={t('workbench.voice.cancel', '取消语音输入')} shortcut="Esc">
-                            <button
-                              type="button"
-                              onClick={() => void voice.cancel()}
-                              aria-label={t('workbench.voice.cancel', '取消语音输入')}
-                              className="grid h-8 w-8 shrink-0 cursor-pointer place-items-center rounded-full bg-muted text-foreground/80 transition-colors hover:bg-muted/80 hover:text-foreground"
-                            >
-                              <X size={14} />
-                            </button>
-                          </Tooltip>
-                          <Tooltip content={t('workbench.voice.finish', '完成语音输入')} shortcut={voiceShortcutLabel}>
-                            <button
-                              type="button"
-                              disabled={isVoiceTranscribing || voice.state === 'starting'}
-                              onClick={() => void voice.stop()}
-                              aria-label={t('workbench.voice.finish', '完成语音输入')}
-                              className="grid h-8 w-8 shrink-0 cursor-pointer place-items-center rounded-full bg-foreground text-background shadow-xs transition-opacity hover:opacity-90 disabled:opacity-50"
-                            >
-                              {isVoiceTranscribing || voice.state === 'starting' ? (
-                                <Loader2 size={14} className="animate-spin" />
-                              ) : (
-                                <Check size={15} strokeWidth={2.3} />
-                              )}
-                            </button>
-                          </Tooltip>
-                        </>
-                      ) : (
-                        <>
-                          <div className="relative flex min-w-0 flex-1 items-center">
-                            {composerTextarea}
-                            {activeGhostSuggestion && !scaffolding && (
-                              <div
-                                data-slot="copilot-composer-ghost"
-                                aria-hidden="true"
-                                className="pointer-events-none absolute inset-0 flex items-center gap-1.5 overflow-hidden py-1.5 select-none"
-                              >
-                                <span className="min-w-0 truncate text-[13px] leading-5 text-foreground/40">
-                                  {activeGhostSuggestion}
-                                </span>
-                                <kbd className="shrink-0 rounded-[5px] border border-black/[0.12] bg-black/[0.04] px-1.5 py-[1px] font-sans text-[10px] font-medium leading-[14px] text-foreground/50 dark:border-white/[0.14] dark:bg-white/[0.07]">
-                                  Tab
-                                </kbd>
-                              </div>
-                            )}
-                          </div>
-
-                          {!busy && (
-                            <Tooltip content={t('workbench.voice.input', '语音输入')} shortcut={voiceShortcutLabel}>
-                              <button
-                                type="button"
-                                disabled={!appId}
-                                onClick={() => void voice.start()}
-                                aria-label={t('workbench.voice.input', '语音输入')}
-                                className="grid h-8 w-8 shrink-0 cursor-pointer place-items-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-40"
-                              >
-                                <Mic size={15} />
-                              </button>
-                            </Tooltip>
-                          )}
-
-                          {busy ? (
-                            <Tooltip content={t('workbench.builder.stop')}>
-                              <button
-                                type="submit"
-                                aria-label={t('workbench.builder.stop')}
-                                className="grid h-8 w-8 shrink-0 cursor-pointer place-items-center rounded-full bg-foreground text-background shadow-xs transition-opacity hover:opacity-90"
-                              >
-                                <Square size={11} fill="currentColor" strokeWidth={0} />
-                              </button>
-                            </Tooltip>
-                          ) : (
-                            <Tooltip
-                              content={
-                                (!hasText && attachments.length === 0 && selectedDatasets.length === 0) ||
-                                !appId ||
-                                imageBlockedByModel
-                                  ? undefined
-                                  : t('workbench.builder.send')
-                              }
-                            >
-                              <button
-                                type="submit"
-                                disabled={(!hasText && attachments.length === 0 && selectedDatasets.length === 0) || !appId || imageBlockedByModel}
-                                aria-label={t('workbench.builder.send')}
-                                className={`grid h-8 w-8 shrink-0 place-items-center rounded-full transition-all ${
-                                  (hasText || attachments.length > 0 || selectedDatasets.length > 0) && appId && !imageBlockedByModel
-                                    ? 'cursor-pointer bg-foreground text-background shadow-xs hover:opacity-90'
-                                    : 'bg-muted text-muted-foreground/60'
-                                }`}
-                              >
-                                <ArrowUp size={15} strokeWidth={2.3} />
-                              </button>
-                            </Tooltip>
-                          )}
-                        </>
-                      )}
-                    </div>
-                  </form>
-                </WorkbenchVoiceBeam>
+                <PromptComposer
+                  compact
+                  variant={isDockedCopilot ? 'card' : 'embedded'}
+                  value={input}
+                  onChange={(val, caretIndex) => {
+                    setInput(val);
+                    syncMentionFromText(val, caretIndex);
+                  }}
+                  onTextareaClick={(caretIndex) => syncMentionFromText(input, caretIndex)}
+                  onKeyDown={handleComposerKeyDown}
+                  textareaRef={textareaRef}
+                  placeholder={placeholder}
+                  ghostSuggestion={activeGhostSuggestion || undefined}
+                  rows={1}
+                  maxHeight={isDockedCopilot ? 160 : 120}
+                  expandedMaxHeight={
+                    isDockedCopilot ? undefined : Math.max(160, Math.min(280, copilotCardSize.height - 190))
+                  }
+                  disabled={scaffolding}
+                  resolvedTheme={resolvedTheme}
+                  voiceController={voice}
+                  voiceDisabled={!appId || scaffolding}
+                  voiceShortcutLabel={voiceShortcutLabel}
+                  onSubmit={handleFormSubmit}
+                  onPaste={handlePaste}
+                  onDragOver={handleDragOver}
+                  onDragLeave={handleDragLeave}
+                  onDrop={handleDrop}
+                  dragActive={dragActive}
+                  onAttachClick={() => fileInputRef.current?.click()}
+                  attachLabel={attachFilesLabel}
+                  attachDisabled={busy}
+                  streaming={busy}
+                  submitDisabled={
+                    (!hasText && attachments.length === 0 && selectedDatasets.length === 0) ||
+                    !appId ||
+                    imageBlockedByModel
+                  }
+                  submitLabel={t('workbench.builder.send')}
+                  stopLabel={t('workbench.builder.stop')}
+                  hiddenInputs={hiddenFileInput}
+                  headerSlot={hasAttachmentTrayContent ? renderAttachmentTray('sm', 'px-0.5 pt-0 pb-0.5') : undefined}
+                  overlaySlot={mentionPopoverEl}
+                />
               </motion.div>
             )}
           </AnimatePresence>

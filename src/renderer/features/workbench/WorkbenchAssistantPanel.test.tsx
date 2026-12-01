@@ -752,7 +752,7 @@ describe('WorkbenchAssistantPanel dual-mode layout', () => {
     );
 
     const ghost = await waitFor(() => {
-      const el = rendered.container.querySelector('[data-slot="copilot-composer-ghost"]');
+      const el = rendered.container.querySelector('[data-slot="prompt-composer-ghost"]');
       expect(el).toBeTruthy();
       return el!;
     });
@@ -762,7 +762,7 @@ describe('WorkbenchAssistantPanel dual-mode layout', () => {
     const textbox = screen.getByRole('textbox') as HTMLTextAreaElement;
     fireEvent.keyDown(textbox, { key: 'Tab' });
     expect(textbox.value).toBe('列出偏差超过 30% 的 SKU 明细');
-    expect(rendered.container.querySelector('[data-slot="copilot-composer-ghost"]')).toBeNull();
+    expect(rendered.container.querySelector('[data-slot="prompt-composer-ghost"]')).toBeNull();
   });
 
   it('supports centered presentation without docked header and preserves composer input when switching to docked', async () => {
@@ -1430,5 +1430,25 @@ describe('WorkbenchAssistantPanel dual-mode layout', () => {
 
     Object.defineProperty(window, 'innerWidth', { configurable: true, value: prevW });
     Object.defineProperty(window, 'innerHeight', { configurable: true, value: prevH });
+  });
+
+  it('uses shared PromptComposer for workbench-copilot with multiline expand toggle and toolbar below textarea', () => {
+    const { container } = renderPanel({ profile: 'workbench-copilot', open: true });
+
+    const composerRoot = container.querySelector('[data-slot="prompt-composer"]');
+    expect(composerRoot).toBeTruthy();
+    // Floating copilot uses embedded variant (no outer rounded-14px bordered card shell inside footer)
+    expect(composerRoot?.querySelector('.rounded-\\[14px\\]')).toBeNull();
+
+    const textbox = screen.getByRole('textbox') as HTMLTextAreaElement;
+    expect(screen.queryByRole('button', { name: '展开输入框' })).toBeNull();
+
+    fireEvent.change(textbox, { target: { value: '第一行\n第二行\n第三行' } });
+    const expandBtn = screen.getByRole('button', { name: '展开输入框' });
+    expect(expandBtn.getAttribute('aria-expanded')).toBe('false');
+
+    // Bottom toolbar buttons appear after the textarea in DOM order (separate bottom row)
+    const sendBtn = screen.getByRole('button', { name: '发送' });
+    expect(textbox.compareDocumentPosition(sendBtn) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 });

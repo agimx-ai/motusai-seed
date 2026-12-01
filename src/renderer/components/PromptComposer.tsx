@@ -30,9 +30,11 @@ import {
 
 const EXPAND_HEIGHT_TRANSITION = 'height 260ms cubic-bezier(0.22, 1, 0.36, 1)';
 
-function getExpandedTargetHeight(compact: boolean): number {
+function getExpandedTargetHeight(compact: boolean, expandedMaxHeight?: number): number {
   const viewportHeight = typeof window !== 'undefined' && window.innerHeight > 0 ? window.innerHeight : 900;
-  return Math.round(Math.min(viewportHeight * (compact ? 0.52 : 0.64), compact ? 380 : 520));
+  const defaultCap = compact ? 380 : 520;
+  const cap = expandedMaxHeight !== undefined ? Math.min(defaultCap, expandedMaxHeight) : defaultCap;
+  return Math.round(Math.min(viewportHeight * (compact ? 0.52 : 0.64), cap));
 }
 
 export type PromptComposerProps = {
@@ -48,6 +50,8 @@ export type PromptComposerProps = {
   disabled?: boolean;
   textareaClassName?: string;
   maxHeight?: number;
+  expandedMaxHeight?: number;
+  variant?: 'card' | 'embedded';
   expandable?: boolean;
   expanded?: boolean;
   onExpandedChange?: (expanded: boolean) => void;
@@ -87,6 +91,7 @@ export type PromptComposerProps = {
   compact?: boolean;
   className?: string;
   voiceEnabled?: boolean;
+  voiceController?: ReturnType<typeof useWorkbenchVoice>;
   voiceDisabled?: boolean;
   voiceShortcutLabel?: string;
   voiceTriggerSeq?: number;
@@ -113,6 +118,8 @@ export function PromptComposer({
   disabled = false,
   textareaClassName,
   maxHeight,
+  expandedMaxHeight,
+  variant = 'card',
   expandable = true,
   expanded,
   onExpandedChange,
@@ -152,6 +159,7 @@ export function PromptComposer({
   compact = false,
   className,
   voiceEnabled = true,
+  voiceController,
   voiceDisabled = false,
   voiceShortcutLabel,
   voiceTriggerSeq = 0,
@@ -169,7 +177,7 @@ export function PromptComposer({
   const onVoiceTranscriptRef = useRef(onVoiceTranscript);
   onVoiceTranscriptRef.current = onVoiceTranscript;
 
-  const voice = useWorkbenchVoice({
+  const internalVoice = useWorkbenchVoice({
     onTranscript: (text) => {
       if (onVoiceTranscriptRef.current) {
         onVoiceTranscriptRef.current(text);
@@ -187,6 +195,7 @@ export function PromptComposer({
       });
     },
   });
+  const voice = voiceController ?? internalVoice;
 
   const { t } = useTranslation();
   const isVoiceListening = voiceEnabled && (voice.state === 'starting' || voice.state === 'listening');
@@ -301,7 +310,7 @@ export function PromptComposer({
       el.style.minHeight = '';
       el.style.overflowY = 'auto';
       setIsMultiline(true);
-      const toHeight = getExpandedTargetHeight(compact);
+      const toHeight = getExpandedTargetHeight(compact, expandedMaxHeight);
       if (expandedChanged && !reducedMotion && fromHeight > 0 && Math.abs(toHeight - fromHeight) > 1) {
         setIsOverflowing(el.scrollHeight > toHeight + 1);
         startHeightTransition(el, fromHeight, toHeight, () => {
@@ -366,6 +375,7 @@ export function PromptComposer({
     bodyOverride,
     cancelActiveHeightTransition,
     compact,
+    expandedMaxHeight,
     isExpanded,
     isVoiceMode,
     reducedMotion,
@@ -386,12 +396,12 @@ export function PromptComposer({
     const handleWindowResize = () => {
       const el = resolvedTextareaRef.current;
       if (!el || isHeightTransitioningRef.current) return;
-      el.style.height = `${getExpandedTargetHeight(compact)}px`;
+      el.style.height = `${getExpandedTargetHeight(compact, expandedMaxHeight)}px`;
       setIsOverflowing(el.scrollHeight > el.clientHeight + 1);
     };
     window.addEventListener('resize', handleWindowResize);
     return () => window.removeEventListener('resize', handleWindowResize);
-  }, [compact, isExpanded, resolvedTextareaRef]);
+  }, [compact, expandedMaxHeight, isExpanded, resolvedTextareaRef]);
 
   useEffect(() => {
     const el = resolvedTextareaRef.current;
@@ -422,29 +432,32 @@ export function PromptComposer({
 
   const lastVoiceResetKeyRef = useRef(voiceResetKey);
   useEffect(() => {
+    if (voiceController) return;
     if (voiceResetKey === lastVoiceResetKeyRef.current) return;
     lastVoiceResetKeyRef.current = voiceResetKey;
     if (voiceEnabled) {
       void voice.cancel();
     }
-  }, [voice, voiceEnabled, voiceResetKey]);
+  }, [voice, voiceController, voiceEnabled, voiceResetKey]);
 
   useEffect(() => {
+    if (voiceController) return;
     if (!voiceEnabled && voice.state !== 'idle') {
       void voice.cancel();
     }
-  }, [voice, voiceEnabled]);
+  }, [voice, voiceController, voiceEnabled]);
 
   const lastVoiceTriggerRef = useRef(voiceTriggerSeq);
   useEffect(() => {
+    if (voiceController) return;
     if (voiceTriggerSeq === lastVoiceTriggerRef.current) return;
     lastVoiceTriggerRef.current = voiceTriggerSeq;
     if (!voiceEnabled || disabled || voiceDisabled || streaming || submitLoading) return;
     voice.toggle();
-  }, [disabled, streaming, submitLoading, voice, voiceDisabled, voiceEnabled, voiceTriggerSeq]);
+  }, [disabled, streaming, submitLoading, voice, voiceController, voiceDisabled, voiceEnabled, voiceTriggerSeq]);
 
   useEffect(() => {
-    if (!isVoiceListening) return;
+    if (voiceController || !isVoiceListening) return;
     const handleWindowKeyDown = (event: globalThis.KeyboardEvent) => {
       if (event.key === 'Escape') {
         event.preventDefault();
@@ -454,10 +467,12 @@ export function PromptComposer({
     };
     window.addEventListener('keydown', handleWindowKeyDown, true);
     return () => window.removeEventListener('keydown', handleWindowKeyDown, true);
-  }, [isVoiceListening, voice]);
+  }, [isVoiceListening, voice, voiceController]);
 
   const trimmedGhost = ghostSuggestion?.trim() ?? '';
   const showGhostSuggestion = Boolean(trimmedGhost && !value && !disabled && !isVoiceMode);
+
+  const isEmbedded = variant === 'embedded';
 
   const formContent = (
     <form
@@ -466,7 +481,11 @@ export function PromptComposer({
       onDragOver={onDragOver}
       onDragLeave={onDragLeave}
       onDrop={onDrop}
-      className={cn('relative flex flex-col', compact ? 'p-2' : 'p-2')}
+      className={
+        isEmbedded
+          ? cn('relative flex flex-col px-2.5 py-2 transition-colors', dragActive && 'bg-[#007aff]/[0.05]')
+          : cn('relative flex flex-col', compact ? 'p-2' : 'p-2')
+      }
     >
       {hiddenInputs}
 
@@ -713,7 +732,7 @@ export function PromptComposer({
       levelRef={voice.levelRef}
       theme={resolvedTheme}
       reducedMotion={reducedMotion}
-      roundedClassName={surfaceRadiusClass}
+      roundedClassName={isEmbedded ? '' : surfaceRadiusClass}
       type="default"
     >
       {wrappedForm}
@@ -722,7 +741,9 @@ export function PromptComposer({
     wrappedForm
   );
 
-  const surfaceShell = (
+  const surfaceShell = isEmbedded ? (
+    surfaceBody
+  ) : (
     <div
       className={cn(
         'relative border bg-white transition-colors dark:bg-[#1a1a1a]',

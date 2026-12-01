@@ -317,4 +317,35 @@ describe('PromptComposer global component', () => {
     expect(textarea.style.height).toBe('84px');
     expect(onExpandTransitionEnd).toHaveBeenCalledWith(false);
   });
+
+  it('supports variant="embedded" without outer card border and caps expanded height with expandedMaxHeight', () => {
+    const i18n = i18next.createInstance();
+    void i18n.init({ lng: 'zh-CN', defaultNS: 'app', resources: seedI18nResources, initAsync: false });
+
+    const { container } = render(
+      <I18nextProvider i18n={i18n}>
+        <PromptComposer
+          compact
+          variant="embedded"
+          value={'line 1\nline 2\nline 3'}
+          onChange={vi.fn()}
+          onSubmit={(e) => e.preventDefault()}
+          onAttachClick={vi.fn()}
+          expandedMaxHeight={210}
+          placeholder="Ask anything"
+        />
+      </I18nextProvider>,
+    );
+
+    const root = container.querySelector('[data-slot="prompt-composer"]');
+    expect(root).toBeTruthy();
+    expect(root?.querySelector('.rounded-\\[14px\\]')).toBeNull();
+    expect(root?.querySelector('.rounded-\\[22px\\]')).toBeNull();
+    expect(screen.getByRole('button', { name: '发送' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: '语音输入' })).toBeTruthy();
+
+    const textarea = screen.getByRole('textbox') as HTMLTextAreaElement;
+    fireEvent.click(screen.getByRole('button', { name: '展开输入框' }));
+    expect(Number.parseFloat(textarea.style.height)).toBe(210);
+  });
 });
