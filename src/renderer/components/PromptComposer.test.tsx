@@ -348,4 +348,55 @@ describe('PromptComposer global component', () => {
     fireEvent.click(screen.getByRole('button', { name: '展开输入框' }));
     expect(Number.parseFloat(textarea.style.height)).toBe(210);
   });
+
+  it('auto-resizes empty textarea to fit wrapped placeholder text without triggering the expand toggle', () => {
+    let wrappedHeight = 52;
+    const { container, rerender } = render(
+      <PromptComposer
+        compact
+        maxHeight={120}
+        value=""
+        onChange={vi.fn()}
+        onSubmit={(e) => e.preventDefault()}
+        placeholder="说说「A1XH0347 · 阿芙依兰依兰香氛洗发水」想怎么改…"
+      />,
+    );
+
+    const textarea = screen.getByRole('textbox') as HTMLTextAreaElement;
+    const sizer = container.querySelector('[data-slot="prompt-composer-placeholder-sizer"]') as HTMLDivElement;
+    expect(sizer).toBeTruthy();
+
+    Object.defineProperty(textarea, 'scrollHeight', { configurable: true, get: () => 32 });
+    Object.defineProperty(sizer, 'scrollHeight', { configurable: true, get: () => wrappedHeight });
+
+    // Re-render with an even longer placeholder to verify height updates past single-line scrollHeight
+    wrappedHeight = 72;
+    rerender(
+      <PromptComposer
+        compact
+        maxHeight={120}
+        value=""
+        onChange={vi.fn()}
+        onSubmit={(e) => e.preventDefault()}
+        placeholder="说说「A1XH0347 · 阿芙依兰依兰香氛洗发水」与「A1XH0349 · 护发素」想怎么调整布局和计算逻辑…"
+      />,
+    );
+    expect(textarea.style.height).toBe('72px');
+    expect(container.querySelector('[data-slot="prompt-composer-expand"]')).toBeNull();
+
+    // Respect maxHeight cap
+    wrappedHeight = 160;
+    rerender(
+      <PromptComposer
+        compact
+        maxHeight={120}
+        value=""
+        onChange={vi.fn()}
+        onSubmit={(e) => e.preventDefault()}
+        placeholder="超长提示文本触发 maxHeight 限制……"
+      />,
+    );
+    expect(textarea.style.height).toBe('120px');
+    expect(container.querySelector('[data-slot="prompt-composer-expand"]')).toBeNull();
+  });
 });

@@ -170,6 +170,8 @@ export function PromptComposer({
   const reducedMotion = useReducedMotion();
   const internalTextareaRef = useRef<HTMLTextAreaElement>(null);
   const resolvedTextareaRef = textareaRef ?? internalTextareaRef;
+  const placeholderSizerRef = useRef<HTMLDivElement>(null);
+  const ghostRef = useRef<HTMLDivElement>(null);
   const valueRef = useRef(value);
   valueRef.current = value;
   const onChangeRef = useRef(onChange);
@@ -213,6 +215,20 @@ export function PromptComposer({
   const isExpanded = expandable ? (expanded ?? innerExpanded) : false;
   const resolvedMaxHeight = maxHeight ?? (compact ? 160 : 220);
   const showExpandToggle = expandable && !isVoiceMode && !bodyOverride && (isExpanded || isMultiline);
+  const trimmedGhost = ghostSuggestion?.trim() ?? '';
+  const showGhostSuggestion = Boolean(trimmedGhost && !value && !disabled && !isVoiceMode);
+  const hasHeaderSlot = Boolean(headerSlot);
+  const showPlaceholderSizer = Boolean(!value && !showGhostSuggestion && placeholder && !isVoiceMode && !bodyOverride);
+  const textareaMetricClassName = cn(
+    compact
+      ? hasHeaderSlot
+        ? 'pt-1 pb-2 text-[13.5px] leading-5'
+        : 'pt-1.5 pb-2 text-[13.5px] leading-5'
+      : hasHeaderSlot
+        ? 'pt-1.5 pb-2.5 text-[14px] leading-[1.55]'
+        : 'pt-2 pb-2.5 text-[14px] leading-[1.55]',
+    textareaClassName,
+  );
 
   const prevExpandedRef = useRef(isExpanded);
   const prevValueRef = useRef(value);
@@ -345,7 +361,15 @@ export function PromptComposer({
     const naturalHeight = el.scrollHeight;
     el.style.minHeight = '';
 
-    if (naturalHeight <= 0) {
+    const placeholderHeight = showPlaceholderSizer
+      ? Math.max(placeholderSizerRef.current?.scrollHeight ?? 0, placeholderSizerRef.current?.offsetHeight ?? 0)
+      : 0;
+    const ghostHeight = showGhostSuggestion
+      ? Math.max(ghostRef.current?.scrollHeight ?? 0, ghostRef.current?.offsetHeight ?? 0)
+      : 0;
+    const measuredHeight = Math.max(naturalHeight, placeholderHeight, ghostHeight);
+
+    if (measuredHeight <= 0) {
       el.style.transition = '';
       el.style.height = '';
       el.style.overflowY = '';
@@ -357,8 +381,8 @@ export function PromptComposer({
       return;
     }
 
-    const nextHeight = Math.min(resolvedMaxHeight, Math.max(minHeight, naturalHeight));
-    const overflowing = naturalHeight > resolvedMaxHeight;
+    const nextHeight = Math.min(resolvedMaxHeight, Math.max(minHeight, measuredHeight));
+    const overflowing = measuredHeight > resolvedMaxHeight;
     setIsMultiline(hasNewline || (Boolean(value) && naturalHeight > padY + lineHeight * 1.5));
     setIsOverflowing(overflowing);
 
@@ -381,12 +405,17 @@ export function PromptComposer({
     cancelActiveHeightTransition,
     compact,
     expandedMaxHeight,
+    hasHeaderSlot,
     isExpanded,
     isVoiceMode,
+    placeholder,
     reducedMotion,
     resolvedMaxHeight,
     resolvedTextareaRef,
+    showGhostSuggestion,
+    showPlaceholderSizer,
     startHeightTransition,
+    trimmedGhost,
     value,
   ]);
 
@@ -473,9 +502,6 @@ export function PromptComposer({
     window.addEventListener('keydown', handleWindowKeyDown, true);
     return () => window.removeEventListener('keydown', handleWindowKeyDown, true);
   }, [isVoiceListening, voice, voiceController]);
-
-  const trimmedGhost = ghostSuggestion?.trim() ?? '';
-  const showGhostSuggestion = Boolean(trimmedGhost && !value && !disabled && !isVoiceMode);
 
   const isEmbedded = variant === 'embedded';
 
@@ -582,32 +608,33 @@ export function PromptComposer({
                       isOverflowing ? 'pr-4' : 'pr-7',
                     )
                   : 'w-full px-1.5',
-                compact
-                  ? headerSlot
-                    ? 'pt-1 pb-2 text-[13.5px] leading-5'
-                    : 'pt-1.5 pb-2 text-[13.5px] leading-5'
-                  : headerSlot
-                    ? 'pt-1.5 pb-2.5 text-[14px] leading-[1.55]'
-                    : 'pt-2 pb-2.5 text-[14px] leading-[1.55]',
-                textareaClassName,
+                textareaMetricClassName,
                 isExpanded && 'overflow-y-auto',
               )}
             />
+            {showPlaceholderSizer && (
+              <div
+                ref={placeholderSizerRef}
+                data-slot="prompt-composer-placeholder-sizer"
+                aria-hidden="true"
+                style={{ maxHeight: resolvedMaxHeight }}
+                className={cn(
+                  'pointer-events-none invisible w-full select-none overflow-hidden whitespace-pre-wrap break-words font-normal px-1.5',
+                  textareaMetricClassName,
+                )}
+              >
+                {placeholder}
+              </div>
+            )}
             {showGhostSuggestion && (
               <div
+                ref={ghostRef}
                 data-slot="prompt-composer-ghost"
                 aria-hidden="true"
                 className={cn(
                   'pointer-events-none select-none overflow-hidden font-normal text-black/38 dark:text-white/38',
                   showExpandToggle ? 'pr-9 pl-1.5' : 'px-1.5',
-                  compact
-                    ? headerSlot
-                      ? 'pt-1 pb-2 text-[13.5px] leading-5'
-                      : 'pt-1.5 pb-2 text-[13.5px] leading-5'
-                    : headerSlot
-                      ? 'pt-1.5 pb-2.5 text-[14px] leading-[1.55]'
-                      : 'pt-2 pb-2.5 text-[14px] leading-[1.55]',
-                  textareaClassName,
+                  textareaMetricClassName,
                 )}
               >
                 <span className="line-clamp-2 break-words">
