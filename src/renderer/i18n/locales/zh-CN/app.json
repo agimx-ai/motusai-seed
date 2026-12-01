@@ -1104,6 +1104,7 @@
     "attachment": {
       "previewAria": "附件预览: {{name}}",
       "closePreviewAria": "关闭预览",
+      "imageLoadFailed": "无法加载图片预览",
       "removeAria": "移除 {{name}}",
       "openPreviewAria": "预览 {{name}}",
       "imageUnsupported": "当前模型「{{model}}」不支持图片多模态输入，请切换支持视觉的模型。",

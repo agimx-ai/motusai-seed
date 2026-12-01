@@ -1104,6 +1104,7 @@
     "attachment": {
       "previewAria": "Preview attachment: {{name}}",
       "closePreviewAria": "Close preview",
+      "imageLoadFailed": "Could not load image preview",
       "removeAria": "Remove {{name}}",
       "openPreviewAria": "Preview {{name}}",
       "imageUnsupported": "Current model “{{model}}” does not support image input. Switch to a vision model.",

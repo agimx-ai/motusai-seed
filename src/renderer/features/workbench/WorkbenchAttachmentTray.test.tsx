@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   readWorkbenchAttachmentsFromFiles,
@@ -149,7 +149,7 @@ describe('WorkbenchAttachmentTray', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 
-  it('opens a preview dialog showing local path on card click and closes on Escape or close button', () => {
+  it('opens SDK PreviewDialog showing local path on card click and closes on Escape or close button', () => {
     render(
       <WorkbenchAttachmentTray
         attachments={[sampleAttachments[2]!, sampleAttachments[3]!]}
@@ -158,19 +158,46 @@ describe('WorkbenchAttachmentTray', () => {
     );
 
     fireEvent.click(screen.getByRole('button', { name: '预览 test.txt' }));
-    const dialog = screen.getByRole('dialog', { name: '附件预览: test.txt' });
+    const dialog = screen.getByRole('dialog', { name: 'test.txt' });
+    expect(dialog.className).toContain('seed-preview-dialog');
     expect(dialog.textContent).toContain('/Users/test/test.txt');
     expect(dialog.textContent).toContain('second line');
 
-    fireEvent.keyDown(window, { key: 'Escape' });
+    fireEvent.keyDown(document, { key: 'Escape' });
     expect(screen.queryByRole('dialog')).toBeNull();
 
     fireEvent.click(screen.getByRole('button', { name: '预览 office-intro.mp4' }));
-    expect(screen.getByRole('dialog', { name: '附件预览: office-intro.mp4' }).textContent).toContain(
+    expect(screen.getByRole('dialog', { name: 'office-intro.mp4' }).textContent).toContain(
       '/Users/test/office-intro.mp4',
     );
     fireEvent.click(screen.getByRole('button', { name: '关闭预览' }));
     expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('opens SDK ImagePreview lightbox for image/svg attachments and closes on close button', async () => {
+    render(
+      <WorkbenchAttachmentTray
+        attachments={[sampleAttachments[0]!, sampleAttachments[1]!]}
+        onRemoveAttachment={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: '预览 mascot.jpg' }));
+    const portal = document.querySelector('.seed-image-preview');
+    expect(portal).not.toBeNull();
+    expect(portal?.querySelector('img[src="data:image/jpeg;base64,ZmFrZQ=="]')).not.toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: '关闭预览' }));
+    await waitFor(() => {
+      expect(document.querySelector('.seed-image-preview')).toBeNull();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: '预览 iphone-frame.svg' }));
+    expect(document.querySelector('.seed-image-preview')).not.toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '关闭预览' }));
+    await waitFor(() => {
+      expect(document.querySelector('.seed-image-preview')).toBeNull();
+    });
   });
 
   it('renders dataset pills and imageBlockedWarning with working remove callbacks', () => {

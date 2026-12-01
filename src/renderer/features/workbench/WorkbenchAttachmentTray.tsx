@@ -12,9 +12,8 @@ import {
   Play,
   X,
 } from 'lucide-react';
-import { cn } from '@motus-ai/seed-sdk/react';
-import { useEffect, useState } from 'react';
-import { createPortal } from 'react-dom';
+import { cn, ImagePreview, PreviewDialog } from '@motus-ai/seed-sdk/react';
+import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { WorkbenchDatasetCatalogItem } from '../../../shared/contracts';
 import type { WorkbenchAttachmentDraft } from './workbench-attachments';
@@ -370,94 +369,6 @@ function renderFooterIcon(category: CardCategory) {
   }
 }
 
-function AttachmentPreviewModal({
-  item,
-  onClose,
-}: {
-  item: WorkbenchAttachmentDraft;
-  onClose: () => void;
-}) {
-  const { t } = useTranslation();
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [onClose]);
-
-  if (typeof document === 'undefined') return null;
-
-  const { attachment, previewText } = item;
-  const previewUrl = resolvePreviewUrl(item);
-  const localPath = 'path' in attachment && typeof attachment.path === 'string' ? attachment.path : undefined;
-  const textContent =
-    attachment.kind === 'text' ? attachment.content : previewText?.trim() ? previewText : undefined;
-
-  return createPortal(
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-label={t('workbench.attachment.previewAria', {
-        name: attachment.name,
-        defaultValue: `附件预览: ${attachment.name}`,
-      })}
-      onClick={onClose}
-      className="fixed inset-0 z-[130] flex items-center justify-center bg-black/45 p-6 backdrop-blur-[2px]"
-    >
-      <div
-        onClick={(event) => event.stopPropagation()}
-        className="flex max-h-[82vh] w-full max-w-[640px] flex-col overflow-hidden rounded-2xl border border-black/[0.1] bg-white text-foreground shadow-2xl dark:border-white/[0.12] dark:bg-[#1e1f22]"
-      >
-        <div className="flex items-center justify-between gap-3 border-b border-black/[0.07] px-4 py-3 dark:border-white/[0.08]">
-          <div className="min-w-0">
-            <div className="truncate text-[13.5px] font-medium text-foreground">{attachment.name}</div>
-            <div className="mt-0.5 text-[11px] text-muted-foreground">
-              {formatFileSize(attachment.size)} · {attachment.mimeType}
-            </div>
-            {localPath && (
-              <div className="mt-1 truncate font-mono text-[10.5px] text-muted-foreground/85">{localPath}</div>
-            )}
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label={t('workbench.attachment.closePreviewAria', '关闭预览')}
-            className="grid size-7 shrink-0 cursor-pointer place-items-center rounded-full text-muted-foreground transition-colors hover:bg-black/[0.06] hover:text-foreground dark:hover:bg-white/[0.08]"
-          >
-            <X className="size-4" />
-          </button>
-        </div>
-
-        <div className="min-h-0 flex-1 overflow-auto p-4">
-          {previewUrl ? (
-            <div className="flex items-center justify-center rounded-xl bg-black/[0.025] p-3 dark:bg-white/[0.03]">
-              <img
-                src={previewUrl}
-                alt={attachment.name}
-                className="max-h-[64vh] max-w-full rounded-lg object-contain"
-              />
-            </div>
-          ) : textContent ? (
-            <pre className="max-h-[64vh] overflow-auto whitespace-pre-wrap break-words rounded-xl border border-black/[0.07] bg-black/[0.025] p-3.5 font-mono text-[12px] leading-relaxed text-foreground dark:border-white/[0.08] dark:bg-black/25">
-              {textContent}
-            </pre>
-          ) : (
-            <div className="rounded-xl border border-black/[0.07] bg-black/[0.025] p-4 text-[12.5px] leading-relaxed text-muted-foreground dark:border-white/[0.08] dark:bg-white/[0.03]">
-              <div>{attachment.name}</div>
-              {localPath && <div className="mt-1.5 break-all font-mono text-[11.5px] text-foreground/80">{localPath}</div>}
-            </div>
-          )}
-        </div>
-      </div>
-    </div>,
-    document.body,
-  );
-}
-
 export function WorkbenchAttachmentTray({
   attachments,
   onRemoveAttachment,
@@ -478,6 +389,33 @@ export function WorkbenchAttachmentTray({
       setPreviewItem(null);
     }
   }, [attachments, previewItem]);
+
+  const previewableImages = useMemo(
+    () =>
+      attachments.flatMap((item) => {
+        const src = resolvePreviewUrl(item);
+        return src ? [{ id: item.id, src, alt: item.attachment.name }] : [];
+      }),
+    [attachments],
+  );
+  const imageSlides = useMemo(
+    () => previewableImages.map(({ src, alt }) => ({ src, alt })),
+    [previewableImages],
+  );
+  const activeImageIndex = previewItem
+    ? previewableImages.findIndex((item) => item.id === previewItem.id)
+    : -1;
+  const previewLocalPath =
+    previewItem && 'path' in previewItem.attachment && typeof previewItem.attachment.path === 'string'
+      ? previewItem.attachment.path
+      : undefined;
+  const previewTextContent = previewItem
+    ? previewItem.attachment.kind === 'text'
+      ? previewItem.attachment.content
+      : previewItem.previewText?.trim()
+        ? previewItem.previewText
+        : undefined
+    : undefined;
 
   if (!hasAttachments && !hasDatasets && !imageBlockedWarning) {
     return null;
@@ -591,8 +529,51 @@ export function WorkbenchAttachmentTray({
         </div>
       )}
 
-      {previewItem && (
-        <AttachmentPreviewModal item={previewItem} onClose={() => setPreviewItem(null)} />
+      {previewItem && activeImageIndex >= 0 && (
+        <ImagePreview
+          images={imageSlides}
+          initialIndex={activeImageIndex}
+          title={t('workbench.attachment.previewAria', {
+            name: previewItem.attachment.name,
+            defaultValue: `附件预览: ${previewItem.attachment.name}`,
+          })}
+          labels={{
+            close: t('workbench.attachment.closePreviewAria', '关闭预览'),
+            previous: t('experienceTips.imagePreview.previous', '上一张图片'),
+            next: t('experienceTips.imagePreview.next', '下一张图片'),
+            loadFailed: t('workbench.attachment.imageLoadFailed', '无法加载图片预览'),
+          }}
+          onClose={() => setPreviewItem(null)}
+        />
+      )}
+
+      {previewItem && activeImageIndex < 0 && (
+        <PreviewDialog
+          title={previewItem.attachment.name}
+          description={[
+            `${formatFileSize(previewItem.attachment.size)} · ${previewItem.attachment.mimeType}`,
+            previewLocalPath,
+          ]
+            .filter(Boolean)
+            .join(' · ')}
+          closeLabel={t('workbench.attachment.closePreviewAria', '关闭预览')}
+          onClose={() => setPreviewItem(null)}
+        >
+          {previewTextContent ? (
+            <pre className="max-h-[64vh] overflow-auto whitespace-pre-wrap break-words rounded-xl border border-black/[0.07] bg-black/[0.025] p-3.5 font-mono text-[12px] leading-relaxed text-foreground dark:border-white/[0.08] dark:bg-black/25">
+              {previewTextContent}
+            </pre>
+          ) : (
+            <div className="rounded-xl border border-black/[0.07] bg-black/[0.025] p-4 text-[12.5px] leading-relaxed text-muted-foreground dark:border-white/[0.08] dark:bg-white/[0.03]">
+              <div>{previewItem.attachment.name}</div>
+              {previewLocalPath && (
+                <div className="mt-1.5 break-all font-mono text-[11.5px] text-foreground/80">
+                  {previewLocalPath}
+                </div>
+              )}
+            </div>
+          )}
+        </PreviewDialog>
       )}
     </div>
   );
