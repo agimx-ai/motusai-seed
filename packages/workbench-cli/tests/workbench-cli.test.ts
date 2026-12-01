@@ -255,4 +255,120 @@ describe('workbench-cli shared core', () => {
     expect(verified.artifacts?.bundleJs).toContain('TaskTable');
     expect(verified.artifacts?.bundleHash).toBeTruthy();
   });
+
+  it('preserves strict Input event handler inference and normalizes typecheck file paths', async () => {
+    const root = await makeTempDir('seed-wb-input-');
+    await bootstrapWorkbench({ rootDir: root, catalog: sampleCatalog });
+    const appId = 'typed-input-app';
+    const stagingDir = join(root, '.staging', appId);
+    await mkdir(join(stagingDir, 'components'), { recursive: true });
+    await writeFile(
+      join(stagingDir, 'meta.json'),
+      JSON.stringify({ id: appId, name: 'Typed Input', description: 'Typecheck test', icon: 'layout-grid', datasets: [], capabilities: [] }),
+      'utf8',
+    );
+    await writeFile(join(stagingDir, 'schema.ts'), 'export {};\n', 'utf8');
+    await writeFile(
+      join(stagingDir, 'components', 'Filters.tsx'),
+      `import { Input } from '@workbench/ui';
+export function Filters({ value, onChange }: { value: string; onChange: (next: string) => void }) {
+  return <Input value={value} onChange={(e) => onChange(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') onChange(''); }} />;
+}
+`,
+      'utf8',
+    );
+    await writeFile(
+      join(stagingDir, 'App.tsx'),
+      `import { useState } from 'react';
+import { Filters } from './components/Filters';
+export default function App() {
+  const [val, setVal] = useState('');
+  return <Filters value={val} onChange={setVal} />;
+}
+`,
+      'utf8',
+    );
+
+    const pass = await verifyWorkbenchApp({
+      workbenchRoot: root,
+      appId,
+      sourceDir: stagingDir,
+      catalog: sampleCatalog,
+      runTypecheck: true,
+    });
+    expect(pass.result.ok).toBe(true);
+    expect(pass.result.issues).toEqual([]);
+
+    await writeFile(
+      join(stagingDir, 'components', 'Filters.tsx'),
+      `import { Input } from '@workbench/ui';
+export function Filters() {
+  const fn = (x) => x;
+  return <Input value={fn('a')} />;
+}
+`,
+      'utf8',
+    );
+    const fail = await verifyWorkbenchApp({
+      workbenchRoot: root,
+      appId,
+      sourceDir: stagingDir,
+      catalog: sampleCatalog,
+      runTypecheck: true,
+    });
+    expect(fail.result.ok).toBe(false);
+    expect(fail.result.issues.some((i) => i.stage === 'typecheck' && i.file === 'components/Filters.tsx')).toBe(true);
+    expect(fail.result.issues.every((i) => !i.file?.includes('..'))).toBe(true);
+  });
+
+  it('blocks window.prompt/alert/confirm only when rejectBlockingDialogs is enabled and keeps warning-only compatibility by default', async () => {
+    const root = await makeTempDir('seed-wb-prompt-');
+    await bootstrapWorkbench({ rootDir: root, catalog: sampleCatalog });
+    const appId = 'prompt-app';
+    const stagingDir = join(root, '.staging', appId);
+    const appDir = join(root, 'apps', appId);
+    await mkdir(stagingDir, { recursive: true });
+    await mkdir(appDir, { recursive: true });
+
+    const files: Record<string, string> = {
+      'meta.json': JSON.stringify({ id: appId, name: 'Prompt App', description: 'Prompt test', icon: 'layout-grid', datasets: [], capabilities: [] }),
+      'schema.ts': 'export {};\n',
+      'App.tsx': `export default function App() { return <button onClick={() => window.prompt('Reason')}>Ask</button>; }\n`,
+    };
+    for (const [rel, content] of Object.entries(files)) {
+      await writeFile(join(stagingDir, rel), content, 'utf8');
+      await writeFile(join(appDir, rel), content, 'utf8');
+    }
+
+    const stagingRes = await verifyWorkbenchApp({
+      workbenchRoot: root,
+      appId,
+      sourceDir: stagingDir,
+      catalog: sampleCatalog,
+      runTypecheck: false,
+      allowLocalSqlite: false,
+      rejectBlockingDialogs: true,
+    });
+    expect(stagingRes.result.ok).toBe(false);
+    expect(stagingRes.result.issues).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ stage: 'security', severity: 'error', file: 'App.tsx' }),
+      ]),
+    );
+
+    const compatRes = await verifyWorkbenchApp({
+      workbenchRoot: root,
+      appId,
+      sourceDir: appDir,
+      catalog: sampleCatalog,
+      runTypecheck: false,
+      allowLocalSqlite: false,
+    });
+    expect(compatRes.result.ok).toBe(true);
+    expect(compatRes.result.issues).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ stage: 'security', severity: 'warning', file: 'App.tsx' }),
+      ]),
+    );
+  });
 });

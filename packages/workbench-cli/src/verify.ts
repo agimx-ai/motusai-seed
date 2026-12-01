@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { readdir, readFile } from 'node:fs/promises';
-import { extname, join, relative } from 'node:path';
+import { extname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -26,6 +26,7 @@ export type VerifyWorkbenchAppOptions = {
   runTypecheck?: boolean;
   tscBinaryPath?: string;
   allowLocalSqlite?: boolean;
+  rejectBlockingDialogs?: boolean;
 };
 
 export type CompiledWorkbenchArtifacts = {
@@ -197,7 +198,7 @@ async function runTsTypecheck(
         issues.push({
           stage: 'typecheck',
           severity: 'error',
-          file: relative(sourceDir, m[1]!),
+          file: relative(sourceDir, resolve(workbenchRoot, m[1]!)),
           line: Number(m[2]),
           column: Number(m[3]),
           message: `${m[4]}: ${m[5]}`,
@@ -270,6 +271,14 @@ export async function verifyWorkbenchApp(options: VerifyWorkbenchAppOptions): Pr
         issues.push({ stage: 'security', severity: 'error', file: relPath, message: rule.message });
       }
     }
+    if (/\bwindow\.(?:prompt|alert|confirm)\s*\(/.test(content)) {
+      issues.push({
+        stage: 'security',
+        severity: options.rejectBlockingDialogs ? 'error' : 'warning',
+        file: relPath,
+        message: 'Browser blocking dialogs (window.prompt/alert/confirm) are not supported in Workbench sandbox; use @workbench/ui Dialog, AlertDialog, or toast.',
+      });
+    }
     for (const imp of extractImports(content)) {
       if (!isAllowedImport(imp.specifier)) {
         issues.push({
@@ -317,7 +326,7 @@ export async function verifyWorkbenchApp(options: VerifyWorkbenchAppOptions): Pr
   const schema = await evaluateSchemaFile(join(options.sourceDir, 'schema.ts'), issues);
 
   // 4. Optional TypeScript typecheck
-  if (options.runTypecheck && issues.length === 0) {
+  if (options.runTypecheck && !issues.some((issue) => issue.severity === 'error')) {
     await runTsTypecheck(options.workbenchRoot, options.sourceDir, options.tscBinaryPath, issues);
   }
 

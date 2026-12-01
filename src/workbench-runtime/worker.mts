@@ -571,6 +571,7 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
         runTypecheck: operation.runTypecheck ?? true,
         tscBinaryPath: startConfig.tscBinaryPath,
         allowLocalSqlite: targetDir === join(rootDir, 'apps', appId),
+        rejectBlockingDialogs: targetDir === stagingDir,
       });
       if (verified.artifacts) {
         const schemaChanges = await sqliteManager.diffSchema(appId, verified.artifacts.schema);
@@ -591,6 +592,7 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
         runTypecheck: true,
         tscBinaryPath: startConfig.tscBinaryPath,
         allowLocalSqlite: sourceDir === join(rootDir, 'apps', appId),
+        rejectBlockingDialogs: sourceDir === stagingDir,
       });
       if (!verified.result.ok || !verified.artifacts) {
         return { verify: verified.result, published: false } satisfies WorkbenchVerifyPublishResponse;

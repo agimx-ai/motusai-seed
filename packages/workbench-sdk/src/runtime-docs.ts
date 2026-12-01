@@ -45,7 +45,8 @@ export const WORKBENCH_AGENTS_MD = `# MotusAI Seed 个人工作台微应用开�
 - **克制首屏结构**：遵循选定视觉风格，仅在\`流光玻璃 (Glass Aura)\`或明确汇报展示场景下使用摘要横幅；填报、台账、审批、库存类工作台直接从紧凑核心指标、筛选栏与主表区起手，宿主顶栏已展示标题时可省略多余的 \`<PageHeader>\`。
 - **统一组件与令牌**：
   - 颜色与表面使用 OKLCH 语义令牌（\`bg-background\`、\`bg-card\`、\`bg-muted\`、\`text-foreground\`、\`text-muted-foreground\`、\`border-border\` 等），同时兼顾亮暗双主题对比度。
-  - 优先复用 \`@workbench/ui\` 原语与复合组件（\`Checkbox\`、\`Combobox\`、\`DatePicker\`、\`MonthPicker\`、\`DropdownMenu\`、\`AlertDialog\`、\`Pagination\`、\`DataTable\`、\`BarChart\` / \`LineChart\` / \`PieChart\`、\`StatusBadge\`），禁止手写裸 \`<table>\`、原生 \`<select>\`、原生日期输入框或 \`<div>\` 柱状图。
+  - 优先复用 \`@workbench/ui\` 原语与复合组件（\`Checkbox\`、\`Combobox\`、\`DatePicker\`、\`MonthPicker\`、\`DropdownMenu\`、\`Dialog\`、\`AlertDialog\`、\`Pagination\`、\`DataTable\`、\`BarChart\` / \`LineChart\` / \`PieChart\`、\`StatusBadge\`），禁止手写裸 \`<table>\`、原生 \`<select>\`、原生日期输入框或 \`<div>\` 柱状图。
+  - **禁止原生阻塞弹窗**：Electron 沙箱 iframe 不支持 \`window.prompt\` / \`window.alert\` / \`window.confirm\`（调用会静默返回 \`null\`），请统一使用 \`@workbench/ui\` 的 \`Dialog\`、\`AlertDialog\` 或 \`toast\`。
   - 长列表或企业数据集表格必须开启分页（\`<Pagination />\` 或 \`<DataTable pagination={...} />\`）；同一行/工具栏控件保持统一尺寸档位（\`default\` \`h-9\` / \`sm\` \`h-8\` / \`xs\` \`h-7\`）。
 
 ## 业务助手集成
@@ -302,7 +303,7 @@ export const WORKBENCH_UI_DTS = `declare module '@workbench/ui' {
   export function Button(props: ButtonProps): ReactNode;
   export type BadgeVariant = 'default' | 'secondary' | 'outline' | 'success' | 'warning' | 'destructive';
   export function Badge(props: HTMLAttributes<HTMLSpanElement> & { variant?: BadgeVariant }): ReactNode;
-  export type InputProps = Omit<InputHTMLAttributes<HTMLInputElement>, 'size'> & {
+  export type InputProps = InputHTMLAttributes<HTMLInputElement> & {
     size?: 'default' | 'sm' | 'xs';
     htmlSize?: number;
   };

@@ -619,7 +619,10 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
     setEditMode(true);
     setBuilderPanelOpen(true);
     workbenchSidebar.setEditMode(true);
-  }, [copilotDocked, copilotOpen, reducedMotion]);
+    if (activeAppId) {
+      void loadBundleForApp(activeAppId, 'staging');
+    }
+  }, [activeAppId, copilotDocked, copilotOpen, loadBundleForApp, reducedMotion]);
 
   const exitEditMode = useCallback(() => {
     setCopilotExitMounted(false);
@@ -634,7 +637,10 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
     setRenameDraft(null);
     setCopilotOpen(false);
     workbenchSidebar.setEditMode(false);
-  }, [builderPanelOpen, reducedMotion]);
+    if (activeAppId) {
+      void loadBundleForApp(activeAppId, 'published');
+    }
+  }, [activeAppId, builderPanelOpen, loadBundleForApp, reducedMotion]);
 
   const isEditStageActive = editMode || Boolean(initialBuild);
 
@@ -1013,7 +1019,12 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
       void refreshSnapshot().then(async (next) => {
         const targetId = next?.manifest.activeAppId || initialBuild?.appId || activeAppId;
         setLivePreviewMountedAppId(null);
-        if (targetId) await loadBundleForApp(targetId, 'published');
+        if (targetId) {
+          const staged = await loadBundleForApp(targetId, 'staging');
+          if (!staged) {
+            await loadBundleForApp(targetId, 'published');
+          }
+        }
         setInitialBuild((prev) => (prev && prev.appId === targetId && prev.stageRevealed ? null : prev));
       });
     },
