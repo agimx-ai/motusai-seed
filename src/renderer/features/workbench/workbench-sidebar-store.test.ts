@@ -61,4 +61,23 @@ describe('workbenchSidebar profile-isolated running state', () => {
     await vi.advanceTimersByTimeAsync(8000);
     expect(workbenchBuildSession.mock.calls.length).toBe(callsAfterFinish);
   });
+
+  it('restores and updates pendingAskAppIds from snapshot and setAppPendingAsk', () => {
+    workbenchSidebar.syncFromSnapshot({
+      ready: true,
+      rootDir: '/tmp/wb',
+      manifest: { schemaVersion: 1, workbenchApiVersion: 1, activeAppId: 'app-a', apps: [] },
+      catalog: null,
+      bundles: {},
+      lastRuntimeErrors: {},
+      pendingAskAppIds: ['app-a'],
+    });
+    expect(workbenchSidebar.snapshot().pendingAskAppIds).toEqual(['app-a']);
+
+    workbenchSidebar.setAppPendingAsk('app-b', true);
+    expect(workbenchSidebar.snapshot().pendingAskAppIds).toEqual(['app-a', 'app-b']);
+
+    workbenchSidebar.setAppPendingAsk('app-a', false);
+    expect(workbenchSidebar.snapshot().pendingAskAppIds).toEqual(['app-b']);
+  });
 });

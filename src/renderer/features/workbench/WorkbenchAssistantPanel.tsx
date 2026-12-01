@@ -430,6 +430,9 @@ export function WorkbenchAssistantPanel({
         onRunFinished: (_finishedAppId, finishedProfile) => onRunFinishedRef.current?.(finishedProfile),
         onAgentActivity: (event) => onAgentActivityRef.current?.(event),
         onPendingQuestionChange: (targetAppId, targetProfile, question) => {
+          if (targetProfile === 'workbench-build') {
+            workbenchSidebar.setAppPendingAsk(targetAppId, Boolean(question));
+          }
           if (targetAppId === appIdRef.current && targetProfile === profileRef.current) {
             setPendingQuestion(question);
           }
@@ -643,7 +646,11 @@ export function WorkbenchAssistantPanel({
           uiMessages.pop();
         }
         setMessages(uiMessages);
-        setPendingQuestion(isRunning ? (session.run?.pending_question ?? null) : restoredPendingQuestion);
+        const resolvedPending = isRunning ? (session.run?.pending_question ?? null) : restoredPendingQuestion;
+        setPendingQuestion(resolvedPending);
+        if (targetProfile === 'workbench-build') {
+          workbenchSidebar.setAppPendingAsk(targetAppId, Boolean(resolvedPending));
+        }
         if (isRunning) {
           workbenchSidebar.setAppRunning(targetAppId, true, targetProfile);
           void resumeStream();
@@ -910,6 +917,9 @@ export function WorkbenchAssistantPanel({
     setResetting(true);
     setHistoryOpen(false);
     setPendingQuestion(null);
+    if (profile === 'workbench-build') {
+      workbenchSidebar.setAppPendingAsk(appId, false);
+    }
     suggestionReqSeqRef.current += 1;
     setNextStepSuggestion('');
     clearAppNextStepSuggestions(appId, profile);
@@ -1009,6 +1019,9 @@ export function WorkbenchAssistantPanel({
         ...(selectedThinking ? { thinking: selectedThinking } : {}),
       });
       setPendingQuestion(null);
+      if (targetProfile === 'workbench-build') {
+        workbenchSidebar.setAppPendingAsk(targetAppId, false);
+      }
       if (res?.resumed_run_id) {
         const refreshed = await window.motusSeed
           .workbenchBuildSession({
@@ -1124,6 +1137,9 @@ export function WorkbenchAssistantPanel({
   const handleStopRun = () => {
     const currentPending = pendingQuestion;
     setPendingQuestion(null);
+    if (appId && profile === 'workbench-build') {
+      workbenchSidebar.setAppPendingAsk(appId, false);
+    }
     if (currentPending?.run_id.startsWith('resumed:')) {
       const targetAppId = appId;
       const targetProfile = profile;
@@ -1420,11 +1436,11 @@ export function WorkbenchAssistantPanel({
   const conversationBody = (
 
             <Conversation stickKey={stickKey}>
-              <ConversationContent className={isCenteredBuild ? 'px-0 py-0' : undefined}>
+              <ConversationContent className={isCenteredBuild ? 'px-6 pt-6 pb-4' : undefined}>
                 <div
                   className={
                     isCenteredBuild
-                      ? 'mx-auto flex w-full max-w-[clamp(560px,62cqi,740px)] flex-col gap-3.5 px-6 pt-6 pb-4'
+                      ? 'mx-auto flex w-full max-w-[clamp(560px,62cqi,740px)] flex-col gap-3.5'
                       : 'contents'
                   }
                 >
@@ -1976,7 +1992,7 @@ export function WorkbenchAssistantPanel({
         <div
           className={
             isDockedCopilot
-              ? 'relative shrink-0 p-2.5'
+              ? 'relative shrink-0 px-3 pt-2 pb-3'
               : 'relative shrink-0 border-t border-black/[0.06] bg-white/[0.34] dark:border-white/[0.08] dark:bg-white/[0.03]'
           }
         >
@@ -1988,7 +2004,7 @@ export function WorkbenchAssistantPanel({
                 animate={{ opacity: 1, y: 0, scale: 1 }}
                 exit={reducedMotion ? undefined : { opacity: 0, y: 6, scale: 0.99 }}
                 transition={reducedMotion ? { duration: 0 } : { duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
-                className={isDockedCopilot ? '' : 'p-2.5'}
+                className={isDockedCopilot ? '' : 'px-3 py-2.5'}
               >
                 <WorkbenchQuestionCard
                   question={pendingQuestion}
@@ -2292,7 +2308,7 @@ export function WorkbenchAssistantPanel({
       {conversationBody}
 
       {/* Bottom Footer Slot: Question Card OR Composer (mutually exclusive) */}
-      <div className={isCenteredBuild ? 'shrink-0 px-6 pt-2 pb-5' : 'shrink-0 p-2.5'}>
+      <div className={isCenteredBuild ? 'shrink-0 px-6 pt-2 pb-5' : 'shrink-0 px-3 pt-2 pb-3'}>
         <div className={isCenteredBuild ? 'mx-auto w-full max-w-[clamp(560px,62cqi,740px)]' : 'contents'}>
           <AnimatePresence mode="wait" initial={false}>
             {pendingQuestion ? (

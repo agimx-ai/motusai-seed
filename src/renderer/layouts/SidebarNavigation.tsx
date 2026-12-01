@@ -390,7 +390,9 @@ export function SidebarNavigation({
           <ul className="m-0 grid gap-0.5 p-0" aria-label={t('nav.workbench')}>
             {filteredApps.map((app) => {
               const active = view === 'workbench' && !workbenchState.creatingNew && workbenchState.activeAppId === app.id;
-              const running = workbenchState.runningAppIds.includes(app.id);
+              const running =
+                workbenchState.runningAppIds.includes(app.id) ||
+                workbenchState.pendingAskAppIds.includes(app.id);
               return (
                 <li key={app.id} className="min-w-0 list-none">
                   <button

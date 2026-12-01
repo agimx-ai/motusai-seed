@@ -174,4 +174,40 @@ describe('host-rendered plugin and workbench navigation', () => {
     expect(buttons[1]?.textContent).toContain('Newer App');
     expect(screen.getByLabelText('已置顶')).toBeTruthy();
   });
+
+  it('shows spinning loader in sidebar when pendingAskAppIds is restored from snapshot after restart', () => {
+    workbenchSidebar.resetForTest({
+      loaded: true,
+      activeAppId: 'quality-board',
+      creatingNew: false,
+      runningAppIds: [],
+      pendingAskAppIds: ['quality-board'],
+      apps: [
+        {
+          id: 'quality-board',
+          name: 'Quality Board',
+          description: '',
+          icon: 'layout-grid',
+          pinned: false,
+          order: 0,
+          updatedAt: '2026-11-26T06:00:00Z',
+        },
+      ],
+    });
+    const i18n = i18next.createInstance();
+    void i18n.init({ lng: 'zh-CN', defaultNS: 'app', resources: seedI18nResources, initAsync: false });
+    render(
+      <I18nextProvider i18n={i18n}>
+        <SidebarNavigation view="workbench" onNavigate={vi.fn()} onOpenPlugin={vi.fn()} />
+      </I18nextProvider>,
+    );
+
+    const button = screen.getByRole('button', { name: 'Quality Board' });
+    expect(button.querySelector('.animate-spin')).toBeTruthy();
+
+    act(() => {
+      workbenchSidebar.setAppPendingAsk('quality-board', false);
+    });
+    expect(button.querySelector('.animate-spin')).toBeNull();
+  });
 });

@@ -35,6 +35,7 @@ export type WorkbenchSidebarState = {
   builderPanelOpen: boolean;
   runningAppIds: readonly string[];
   clarifyingAppIds: readonly string[];
+  pendingAskAppIds: readonly string[];
   loaded: boolean;
 };
 
@@ -46,6 +47,7 @@ const EMPTY_STATE: WorkbenchSidebarState = {
   builderPanelOpen: true,
   runningAppIds: [],
   clarifyingAppIds: [],
+  pendingAskAppIds: [],
   loaded: false,
 };
 
@@ -174,7 +176,13 @@ export const workbenchSidebar = {
     if (!snap) return;
     const apps = snap.manifest.apps ?? [];
     const activeAppId = snap.manifest.activeAppId || apps[0]?.id || '';
-    state = { ...state, apps, activeAppId, loaded: true };
+    state = {
+      ...state,
+      apps,
+      activeAppId,
+      ...(snap.pendingAskAppIds !== undefined ? { pendingAskAppIds: [...snap.pendingAskAppIds] } : {}),
+      loaded: true,
+    };
     emit();
   },
 
@@ -231,6 +239,18 @@ export const workbenchSidebar = {
       emit();
     } else if (!clarifying && exists) {
       state = { ...state, clarifyingAppIds: state.clarifyingAppIds.filter((id) => id !== appId) };
+      emit();
+    }
+  },
+
+  setAppPendingAsk(appId: string, pending: boolean): void {
+    if (!appId) return;
+    const exists = state.pendingAskAppIds.includes(appId);
+    if (pending && !exists) {
+      state = { ...state, pendingAskAppIds: [...state.pendingAskAppIds, appId] };
+      emit();
+    } else if (!pending && exists) {
+      state = { ...state, pendingAskAppIds: state.pendingAskAppIds.filter((id) => id !== appId) };
       emit();
     }
   },

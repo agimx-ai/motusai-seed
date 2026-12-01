@@ -8,6 +8,7 @@ import {
   useState,
   type ReactNode,
 } from 'react';
+import { cn } from '@motus-ai/seed-sdk/react';
 
 type ConversationContextValue = {
   scrollRef: React.RefObject<HTMLDivElement | null>;
@@ -81,7 +82,7 @@ export function ConversationContent({
   return (
     <div
       ref={ctx?.scrollRef}
-      className={`flex min-h-0 flex-1 select-text flex-col gap-3 overflow-y-auto px-3 py-3 ${className}`}
+      className={cn('flex min-h-0 flex-1 select-text flex-col gap-3 overflow-y-auto px-3 py-3', className)}
     >
       {children}
     </div>

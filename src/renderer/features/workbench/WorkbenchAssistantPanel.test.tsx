@@ -1899,4 +1899,79 @@ describe('WorkbenchAssistantPanel dual-mode layout', () => {
       expect(workbenchBuildSessionStop).toHaveBeenCalledTimes(2);
     });
   });
+
+  it('aligns horizontal message column width with footer question/input column in centered and docked modes', async () => {
+    Object.defineProperty(window, 'motusSeed', {
+      configurable: true,
+      value: {
+        workbenchBuildSession: vi.fn(async () => ({
+          context_id: 'workbench-build:app-align',
+          session_id: 'sess-align',
+          messages: [{ id: 'u-1', role: 'user', text: '你好', created_at: '2026-12-01T10:00:00.000Z' }],
+        })),
+        workbenchBuildPoll: vi.fn(),
+        workbenchBuildAnswerQuestion: vi.fn(),
+        workbenchBuildCancel: vi.fn(),
+        agentSettingsSnapshot: vi.fn(async () => ({
+          models: [],
+          custom_profiles: [],
+          default_model_profile_id: '',
+          memory: { mode: 'manual', revision: 0, entries: [] },
+          skills: [],
+        })),
+        subscribe: vi.fn(() => () => {}),
+        workbenchVoiceStart: vi.fn(async () => ({ sessionId: 'v-align' })),
+        workbenchVoiceStop: vi.fn(async () => ({ text: '', durationMs: 0 })),
+        workbenchVoiceCancel: vi.fn(async () => ({ ok: true as const })),
+      },
+    });
+
+    const i18n = i18next.createInstance();
+    void i18n.init({ lng: 'zh-CN', defaultNS: 'app', resources: seedI18nResources, initAsync: false });
+
+    const centered = render(
+      <I18nextProvider i18n={i18n}>
+        <WorkbenchAssistantPanel
+          appId="app-align"
+          appName="你好"
+          profile="workbench-build"
+          presentation="centered"
+          resolvedTheme="dark"
+          open={true}
+          onOpenChange={vi.fn()}
+        />
+      </I18nextProvider>,
+    );
+
+    const userMsgBubble = await screen.findByText('你好');
+    const centeredInnerColumn = userMsgBubble.closest('.max-w-\\[clamp\\(560px\\,62cqi\\,740px\\)\\]');
+    expect(centeredInnerColumn).not.toBeNull();
+    // Centered message column must not add inner px-6 inside max-w (px-6 belongs on the outer scroll content)
+    expect(centeredInnerColumn?.className).not.toContain('px-6');
+    const centeredScrollContainer = centeredInnerColumn?.parentElement;
+    expect(centeredScrollContainer?.className).toContain('px-6');
+    expect(centeredScrollContainer?.className).not.toContain('px-3');
+
+    centered.unmount();
+
+    const docked = render(
+      <I18nextProvider i18n={i18n}>
+        <WorkbenchAssistantPanel
+          appId="app-align-docked"
+          appName="你好"
+          profile="workbench-build"
+          presentation="docked"
+          resolvedTheme="dark"
+          open={true}
+          onOpenChange={vi.fn()}
+        />
+      </I18nextProvider>,
+    );
+
+    const dockedText = await screen.findByText('你好');
+    const dockedScroll = dockedText.closest('.overflow-y-auto');
+    expect(dockedScroll?.className).toContain('px-3');
+    const footerWrapper = docked.container.querySelector('aside > div:last-child');
+    expect(footerWrapper?.className).toContain('px-3');
+  });
 });
