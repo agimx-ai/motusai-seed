@@ -28,7 +28,7 @@ export function SidebarToggleButton({
     <Tooltip content={label} shortcut={shortcut} side={tooltipSide}>
       <button
         className={cx(
-          'grid h-7 w-7 shrink-0 place-items-center rounded-[8px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:bg-muted focus-visible:text-foreground focus-visible:outline-none',
+          'grid h-7 w-7 shrink-0 place-items-center rounded-[8px] text-muted-foreground transition-colors [-webkit-app-region:no-drag] hover:bg-muted hover:text-foreground focus-visible:bg-muted focus-visible:text-foreground focus-visible:outline-none',
           className,
         )}
         type="button"

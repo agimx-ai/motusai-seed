@@ -361,7 +361,6 @@ export default function App() {
         }}
       >
         <WindowChrome />
-        {windowNavigation}
         <Sidebar
           collapsed={sidebarCollapsed}
           resizing={resizingSidebar}
@@ -574,6 +573,7 @@ export default function App() {
             </main>
           </div>
         </section>
+        {windowNavigation}
       </div>
       {globalToaster}
       {profileEditing && <ProfileEditDialog user={snapshot.user} onClose={() => setProfileEditing(false)} />}
