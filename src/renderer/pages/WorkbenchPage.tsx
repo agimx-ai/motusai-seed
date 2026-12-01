@@ -731,6 +731,13 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
     }
   }, [isBuildProfile, syncedBuilderPanelOpen]);
 
+  const handleToggleSelectMode = useCallback(() => {
+    if (!selectMode) {
+      setActiveSelectionId(null);
+    }
+    setSelectMode((prev) => !prev);
+  }, [selectMode]);
+
   // Global in-app shortcuts (including events forwarded from sandboxed workbench iframe)
   useEffect(() => {
     if (loading) return;
@@ -774,7 +781,7 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
       if (matchesShortcut(eventLike, shortcutBindings.toggleElementPicker)) {
         if ((editMode || Boolean(initialBuild)) && !isGeneratingCanvas) {
           prevent?.();
-          setSelectMode((prev) => !prev);
+          handleToggleSelectMode();
         }
       }
     };
@@ -803,6 +810,7 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
     editMode,
     enterEditMode,
     exitEditMode,
+    handleToggleSelectMode,
     initialBuild,
     livePreviewMountedAppId,
     loading,
@@ -1438,7 +1446,7 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
                     selectMode={isEditStage ? selectMode : false}
                     selectionCount={isEditStage ? canvasSelections.length : 0}
                     onToggleSelectMode={
-                      isEditStage && !showGeneratingCanvas ? () => setSelectMode((prev) => !prev) : undefined
+                      isEditStage && !showGeneratingCanvas ? handleToggleSelectMode : undefined
                     }
                     onScaleChange={setStageScale}
                     banners={sharedBanners}

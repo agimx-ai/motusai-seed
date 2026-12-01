@@ -512,13 +512,18 @@ export function WorkbenchSandboxFrame({
     });
   }, [sandboxReady, appId, bundle]);
 
+  const hasActiveSelection = Boolean(
+    activeSelectionId && canvasSelections.some((item) => item.id === activeSelectionId),
+  );
+  const effectiveSelectMode = selectMode && !hasActiveSelection;
+
   useEffect(() => {
     if (!sandboxReady) return;
     postToSandbox({
       channel: 'seed-workbench:select-mode',
-      enabled: selectMode,
+      enabled: effectiveSelectMode,
     });
-  }, [sandboxReady, selectMode]);
+  }, [sandboxReady, effectiveSelectMode]);
 
   useEffect(() => {
     if (!sandboxReady) return;

@@ -979,7 +979,7 @@ const SANDBOX_BOOTSTRAP_JS = `
           setSelectMode(false);
           window.parent.postMessage({ channel: 'seed-workbench:select-mode-changed', enabled: false }, '*');
           return;
-        } else if (selectedStates.length > 0) {
+        } else if (!activeSelectionId && selectedStates.length > 0) {
           window.parent.postMessage({ channel: 'seed-workbench:selection-cleared' }, '*');
           return;
         }

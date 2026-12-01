@@ -1089,7 +1089,8 @@
       "toLandscape": "切换为横屏",
       "toPortrait": "切换为竖屏",
       "orientationAria": "切换横竖屏",
-      "selectArea": "圈选区域"
+      "selectArea": "圈选区域",
+      "exitSelectArea": "退出圈选"
     },
     "commentOverlay": {
       "selectionAria": "选区 {{index}}：{{label}}",

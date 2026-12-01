@@ -1,7 +1,20 @@
 // @vitest-environment jsdom
-import { act, cleanup, render, waitFor } from '@testing-library/react';
+import { TooltipProvider } from '@motus-ai/seed-sdk/react';
+import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react';
+import i18next from 'i18next';
+import { I18nextProvider } from 'react-i18next';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { seedI18nResources } from '../../i18n/resources';
+import type { WorkbenchCanvasSelection } from './workbench-canvas-context';
 import { resetWorkbenchSandboxHtmlCache, WorkbenchSandboxFrame } from './WorkbenchSandboxFrame';
+
+if (typeof globalThis.ResizeObserver === 'undefined') {
+  globalThis.ResizeObserver = class ResizeObserver {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  };
+}
 
 describe('WorkbenchSandboxFrame in-process srcDoc sandbox', () => {
   afterEach(() => {
@@ -129,5 +142,123 @@ describe('WorkbenchSandboxFrame in-process srcDoc sandbox', () => {
     expect(iframe.getAttribute('src')).toBe('seed-workbench://sandbox/index.html');
     expect(iframe.getAttribute('srcdoc')).toBeNull();
     expect(iframe.getAttribute('sandbox')).toBe('allow-scripts allow-forms allow-downloads allow-same-origin');
+  });
+
+  it('pauses sandbox picking while a comment capsule is active and resumes on close or removal', async () => {
+    const html = '<!doctype html><html><body></body></html>';
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(html, { status: 200 })));
+    Object.defineProperty(window, 'motusWindow', {
+      configurable: true,
+      value: { platform: 'darwin' },
+    });
+    Object.defineProperty(window, 'motusSeed', {
+      configurable: true,
+      value: {
+        workbenchCall: vi.fn().mockResolvedValue(undefined),
+        workbenchCopilotSync: vi.fn().mockResolvedValue(undefined),
+      },
+    });
+
+    const i18n = i18next.createInstance();
+    await i18n.init({
+      lng: 'zh-CN',
+      defaultNS: 'app',
+      fallbackLng: 'zh-CN',
+      resources: seedI18nResources,
+      interpolation: { escapeValue: false },
+    });
+
+    const sampleSelection: WorkbenchCanvasSelection = {
+      id: 'sel-1',
+      mode: 'element',
+      selector: '#submit-btn',
+      tagName: 'button',
+      textSnippet: '提交',
+      className: 'btn-primary',
+      htmlSnippet: '<button id="submit-btn">提交</button>',
+      label: '提交按钮',
+      rect: { x: 40, y: 60, width: 120, height: 36, viewportWidth: 1200, viewportHeight: 800 },
+      anchor: { x: 80, y: 78 },
+      visible: true,
+    };
+
+    const onActiveSelectionChange = vi.fn();
+    const onUpdateSelectionComment = vi.fn();
+    const onRemoveSelection = vi.fn();
+
+    const makeElement = (
+      selections: WorkbenchCanvasSelection[],
+      activeSelectionId: string | null,
+    ) => (
+      <I18nextProvider i18n={i18n}>
+        <TooltipProvider>
+          <WorkbenchSandboxFrame
+            appId="demo-app"
+            bundle={null}
+            resolvedTheme="light"
+            selectMode={true}
+            canvasSelections={selections}
+            activeSelectionId={activeSelectionId}
+            onActiveSelectionChange={onActiveSelectionChange}
+            onUpdateSelectionComment={onUpdateSelectionComment}
+            onRemoveSelection={onRemoveSelection}
+            onRuntimeError={vi.fn()}
+            onRequestAutoFix={vi.fn()}
+            onRequestRollback={vi.fn()}
+          />
+        </TooltipProvider>
+      </I18nextProvider>
+    );
+
+    const { container, rerender } = render(makeElement([sampleSelection], null));
+
+    await waitFor(() => {
+      expect(container.querySelector('iframe')).not.toBeNull();
+    });
+
+    const iframe = container.querySelector('iframe') as HTMLIFrameElement;
+    const postMessage = vi.fn();
+    const fakeContentWindow = { postMessage } as unknown as Window;
+    Object.defineProperty(iframe, 'contentWindow', { configurable: true, value: fakeContentWindow });
+
+    act(() => {
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          origin: 'null',
+          source: fakeContentWindow,
+          data: { channel: 'seed-workbench:ready' },
+        }),
+      );
+    });
+
+    const getSelectModeMessages = () =>
+      postMessage.mock.calls
+        .map((call) => call[0])
+        .filter((msg) => msg?.channel === 'seed-workbench:select-mode')
+        .map((msg) => Boolean(msg.enabled));
+
+    expect(getSelectModeMessages()).toEqual([true]);
+    expect(container.querySelector('[data-canvas-comment-backdrop="true"]')).toBeNull();
+
+    // Opening a comment capsule pauses picking
+    rerender(makeElement([sampleSelection], 'sel-1'));
+    expect(getSelectModeMessages()).toEqual([true, false]);
+    const backdrop = container.querySelector('[data-canvas-comment-backdrop="true"]');
+    expect(backdrop).not.toBeNull();
+
+    // Clicking outside the comment capsule saves comment and asks parent to close active selection
+    fireEvent.click(backdrop!);
+    expect(onUpdateSelectionComment).toHaveBeenCalledWith('sel-1', '');
+    expect(onActiveSelectionChange).toHaveBeenCalledWith(null);
+
+    // Clearing activeSelectionId resumes picking
+    rerender(makeElement([sampleSelection], null));
+    expect(getSelectModeMessages()).toEqual([true, false, true]);
+
+    // Re-opening pauses picking, and deleting the selection resumes immediately even if activeSelectionId clears slightly after
+    rerender(makeElement([sampleSelection], 'sel-1'));
+    expect(getSelectModeMessages()).toEqual([true, false, true, false]);
+    rerender(makeElement([], 'sel-1'));
+    expect(getSelectModeMessages()).toEqual([true, false, true, false, true]);
   });
 });

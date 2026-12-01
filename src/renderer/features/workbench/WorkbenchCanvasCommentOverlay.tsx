@@ -125,6 +125,23 @@ export function WorkbenchCanvasCommentOverlay({
       ref={containerRef}
       className="pointer-events-none absolute inset-0 z-20 overflow-visible"
     >
+      {activeSelection && (
+        <div
+          data-canvas-comment-backdrop="true"
+          aria-hidden="true"
+          onPointerDown={(event) => {
+            event.preventDefault();
+            event.stopPropagation();
+          }}
+          onClick={(event) => {
+            event.stopPropagation();
+            if (!isVoiceMode) {
+              handleSaveAndClose();
+            }
+          }}
+          className="pointer-events-auto absolute inset-0 z-0"
+        />
+      )}
       {selections.map((item, idx) => {
         if (!item.id || item.visible === false) return null;
         const index = idx + 1;
@@ -145,7 +162,7 @@ export function WorkbenchCanvasCommentOverlay({
           <div
             key={item.id}
             data-canvas-comment-pin={item.id}
-            className="pointer-events-none absolute"
+            className={`pointer-events-none absolute ${isActive ? 'z-30' : 'z-10'}`}
             style={{ left: `${pinX}px`, top: `${pinY}px` }}
           >
             {/* Blue Teardrop Pin */}

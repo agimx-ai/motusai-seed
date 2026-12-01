@@ -13,7 +13,6 @@ import {
   RotateCw,
   Smartphone,
   Tablet,
-  X,
 } from 'lucide-react';
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -331,6 +330,12 @@ export function WorkbenchPreviewStage({
   );
   const zoomPercent = Math.round(metrics.scale * 100);
   const zoomSelectValue = effectiveZoom === 'auto' ? 'auto' : String(zoomPercent);
+  const selectToggleLabel = selectMode
+    ? t('workbench.preview.exitSelectArea', '退出圈选')
+    : t('workbench.preview.selectArea', '圈选区域');
+  const selectToggleAria = selectMode
+    ? t('workbench.preview.exitSelectArea', '退出圈选')
+    : t('workbench.canvas.selectElement');
 
   return (
     <div className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-[12px] border border-[var(--seed-canvas-border)] bg-[var(--seed-canvas-bg)] shadow-[var(--seed-canvas-shadow)]">
@@ -347,14 +352,14 @@ export function WorkbenchPreviewStage({
             ? 'none'
             : 'height 300ms cubic-bezier(0.22, 1, 0.36, 1), opacity 200ms ease-out',
         }}
-        className="shrink-0 overflow-hidden"
+        className="@container shrink-0 overflow-hidden"
       >
       <div className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-black/[0.06] bg-[var(--seed-canvas-bg)] px-3 dark:border-white/[0.08]">
-        <div className="flex min-w-0 items-center gap-2">
+        <div className="flex shrink-0 items-center gap-2">
           <div
             role="group"
             aria-label={t('workbench.preview.deviceAria', '预览设备')}
-            className="inline-flex h-7 items-center rounded-lg border border-border/75 bg-muted/55 p-0.5"
+            className="inline-flex h-7 shrink-0 items-center rounded-lg border border-border/75 bg-muted/55 p-0.5"
           >
             {DEVICE_OPTIONS.map(({ id, labelKey, fallbackLabel, Icon }) => {
               const active = device === id;
@@ -368,15 +373,18 @@ export function WorkbenchPreviewStage({
                       setOrientation('portrait');
                       onDeviceChange(id);
                     }}
+                    aria-label={label}
                     aria-pressed={active}
-                    className={`inline-flex h-full cursor-pointer items-center gap-1 rounded-[6px] px-2 text-[11.5px] font-medium transition-colors ${
+                    className={`inline-flex h-full shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-[6px] px-2 text-[11.5px] font-medium transition-colors ${
                       active
                         ? 'bg-background text-foreground shadow-2xs'
                         : 'text-muted-foreground hover:text-foreground'
                     }`}
                   >
-                    <Icon size={12.5} />
-                    <span className="hidden sm:inline">{label}</span>
+                    <Icon size={12.5} className="shrink-0" />
+                    <span className={selectMode ? 'hidden @[760px]:inline' : 'hidden @[480px]:inline'}>
+                      {label}
+                    </span>
                   </button>
                 </Tooltip>
               );
@@ -440,42 +448,32 @@ export function WorkbenchPreviewStage({
           )}
         </div>
 
-        <div className="flex shrink-0 items-center gap-1.5">
+        <div className="flex min-w-0 items-center justify-end gap-1.5">
           {selectMode && (
-            <div className="hidden items-center gap-1.5 rounded-full border border-[#007aff]/30 bg-[#007aff]/10 px-2.5 py-0.5 text-[11px] font-medium text-[#007aff] md:inline-flex dark:border-[#0a84ff]/35 dark:text-[#60a5fa]">
-              <span>{t('workbench.canvas.selectModeBanner')}</span>
-              {onToggleSelectMode && (
-                <button
-                  type="button"
-                  onClick={onToggleSelectMode}
-                  className="rounded-full p-0.5 hover:bg-[#007aff]/15"
-                  aria-label={t('workbench.importModal.cancel')}
-                >
-                  <X size={11} />
-                </button>
-              )}
+            <div className="hidden min-w-0 items-center rounded-full border border-[#007aff]/30 bg-[#007aff]/10 px-2.5 py-0.5 text-[11px] font-medium text-[#007aff] @[580px]:inline-flex dark:border-[#0a84ff]/35 dark:text-[#60a5fa]">
+              <span className="truncate">{t('workbench.canvas.selectModeBanner')}</span>
             </div>
           )}
 
           {onToggleSelectMode && (
             <Tooltip
-              content={t('workbench.canvas.selectElement')}
+              content={selectToggleAria}
               shortcut={formatShortcutTooltip(shortcutBindings.toggleElementPicker)}
               side="bottom"
             >
               <button
                 type="button"
                 onClick={onToggleSelectMode}
-                aria-label={t('workbench.canvas.selectElement')}
+                aria-label={selectToggleAria}
                 aria-pressed={selectMode}
-                className={`inline-flex h-7 cursor-pointer items-center gap-1 rounded-lg border px-2 text-[11.5px] font-medium transition-colors ${
+                className={`inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-lg border px-2 text-[11.5px] font-medium transition-colors ${
                   selectMode
                     ? 'border-[#007aff] bg-[#007aff] text-white dark:border-[#0a84ff] dark:bg-[#0a84ff]'
                     : 'border-border/80 bg-background text-muted-foreground hover:bg-muted hover:text-foreground'
                 }`}
               >
-                <Crosshair size={13} />
-                <span className="hidden lg:inline">{t('workbench.preview.selectArea', '圈选区域')}</span>
+                <Crosshair size={13} className="shrink-0" />
+                <span className="hidden @[360px]:inline">{selectToggleLabel}</span>
                 {selectionCount > 0 && (
                   <span className="rounded-full bg-current/15 px-1.5 text-[10px] font-semibold tabular-nums">
                     {selectionCount}

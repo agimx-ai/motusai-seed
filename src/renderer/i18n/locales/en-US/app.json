@@ -1089,7 +1089,8 @@
       "toLandscape": "Switch to landscape",
       "toPortrait": "Switch to portrait",
       "orientationAria": "Toggle orientation",
-      "selectArea": "Select area"
+      "selectArea": "Select area",
+      "exitSelectArea": "Exit select"
     },
     "commentOverlay": {
       "selectionAria": "Selection {{index}}: {{label}}",
