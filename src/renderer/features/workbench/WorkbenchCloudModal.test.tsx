@@ -6,7 +6,7 @@ import { toast } from '@motus-ai/seed-sdk';
 import type { WorkbenchManifestAppEntry } from '@motus-ai/workbench-sdk/contracts';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { seedI18nResources } from '../../i18n/resources';
-import { WorkbenchCloudModal } from './WorkbenchCloudModal';
+import { WorkbenchCloudModal, parseWorkbenchIdFromInput } from './WorkbenchCloudModal';
 
 const SAMPLE_APP: WorkbenchManifestAppEntry = {
   id: 'app-channel-1',
@@ -307,5 +307,47 @@ describe('WorkbenchCloudModal link copy', () => {
     fireEvent.click(duplicateButtons[0]!);
     expect(await screen.findByText('Copy as independent workbench')).toBeTruthy();
     expect(screen.getByText('Custom view (keep shared data)')).toBeTruthy();
+  });
+
+  it('rejects invalid input like "1" locally with a deduplicated error toast before calling cloud', async () => {
+    const { workbenchCall } = setupWorkbenchBridge();
+    const errorSpy = vi.spyOn(toast, 'error').mockImplementation(() => '');
+
+    render(
+      <WorkbenchCloudModal
+        open={true}
+        onClose={vi.fn()}
+        activeApp={undefined}
+        onCloudChanged={vi.fn(async () => {})}
+      />,
+    );
+
+    const linkInput = await screen.findByPlaceholderText('粘贴链接或编号');
+    fireEvent.change(linkInput, { target: { value: '1' } });
+    fireEvent.click(screen.getByRole('button', { name: '打开' }));
+
+    await waitFor(() => {
+      expect(errorSpy).toHaveBeenCalledWith('请先粘贴有效的分享链接或工作台编号', {
+        id: 'workbench-open-link-error',
+      });
+    });
+    expect(workbenchCall).not.toHaveBeenCalledWith(
+      expect.objectContaining({ type: 'cloud.open_shared' }),
+    );
+  });
+
+  it('parses valid share links and workbench IDs while rejecting invalid strings', () => {
+    const uuid = '550e8400-e29b-41d4-a716-446655440000';
+    expect(parseWorkbenchIdFromInput(`https://edge.example.com/w/${uuid}`)).toBe(uuid);
+    expect(parseWorkbenchIdFromInput('https://edge.example.com/w/wb-shared-1')).toBe('wb-shared-1');
+    expect(parseWorkbenchIdFromInput('motusai-seed://workbench/wb-pasted-2')).toBe('wb-pasted-2');
+    expect(parseWorkbenchIdFromInput(`编号：${uuid}`)).toBe(uuid);
+    expect(parseWorkbenchIdFromInput('wb_abc_123')).toBe('wb_abc_123');
+
+    expect(parseWorkbenchIdFromInput('1')).toBe('');
+    expect(parseWorkbenchIdFromInput('hello')).toBe('');
+    expect(parseWorkbenchIdFromInput('https://edge.example.com/w/1')).toBe('');
+    expect(parseWorkbenchIdFromInput('motusai-seed://workbench/1')).toBe('');
+    expect(parseWorkbenchIdFromInput('https://edge.example.com/w/%E0%A4%A')).toBe('');
   });
 });

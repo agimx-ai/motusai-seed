@@ -97,6 +97,44 @@ type CopyDataMode = 'isolated' | 'shared';
 
 const SHARE_SELECT_CONTENT_CLASS = 'w-max min-w-[var(--radix-select-trigger-width)] whitespace-nowrap';
 
+const WORKBENCH_UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const WORKBENCH_EMBEDDED_UUID_PATTERN = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
+const WORKBENCH_PREFIX_ID_PATTERN = /^wb[-_][a-zA-Z0-9_-]{2,}$/i;
+const OPEN_BY_LINK_ERROR_TOAST_ID = 'workbench-open-link-error';
+
+function isValidWorkbenchId(candidate: string): boolean {
+  return WORKBENCH_UUID_PATTERN.test(candidate) || WORKBENCH_PREFIX_ID_PATTERN.test(candidate);
+}
+
+/**
+ * Extracts and validates a workbench identifier from a web share URL, client deep link,
+ * UUID, or `wb-*` ID. Returns an empty string for invalid input such as `"1"`.
+ */
+export function parseWorkbenchIdFromInput(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+
+  const webMatch = trimmed.match(/https?:\/\/[^/\s]+\/w\/([^\s?#]+)/i);
+  if (webMatch?.[1]) {
+    try {
+      const decoded = decodeURIComponent(webMatch[1]);
+      return isValidWorkbenchId(decoded) ? decoded : '';
+    } catch {
+      return '';
+    }
+  }
+
+  const clientMatch = trimmed.match(/motusai-seed:\/\/workbench\/([^\s?#]+)/i);
+  if (clientMatch?.[1]) {
+    return isValidWorkbenchId(clientMatch[1]) ? clientMatch[1] : '';
+  }
+
+  const uuidMatch = trimmed.match(WORKBENCH_EMBEDDED_UUID_PATTERN);
+  if (uuidMatch?.[0]) return uuidMatch[0];
+
+  return WORKBENCH_PREFIX_ID_PATTERN.test(trimmed) ? trimmed : '';
+}
+
 function toSharePreset(permission: 'view_only' | 'allow_fork', dataAccess: 'read' | 'read_write'): SharePreset {
   if (permission === 'allow_fork') return 'collaborate_fork';
   return dataAccess === 'read_write' ? 'collaborate' : 'preview_only';
@@ -343,16 +381,6 @@ export function WorkbenchCloudModal({
       return `${webOrigin}/w/${encodeURIComponent(workbenchId)}`;
     }
     return '';
-  };
-
-  const parseWorkbenchIdFromInput = (raw: string): string => {
-    const trimmed = raw.trim();
-    const webMatch = trimmed.match(/https?:\/\/[^/\s]+\/w\/([a-zA-Z0-9_-]+)/i);
-    if (webMatch?.[1]) return decodeURIComponent(webMatch[1]);
-    const match = trimmed.match(/motusai-seed:\/\/workbench\/([a-zA-Z0-9-]+)/i);
-    if (match?.[1]) return match[1];
-    const uuidMatch = trimmed.match(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i);
-    return uuidMatch?.[0] ?? trimmed;
   };
 
   const copyTextToClipboard = async (text: string): Promise<void> => {
@@ -605,7 +633,9 @@ export function WorkbenchCloudModal({
   const handleOpenByLink = async () => {
     const workbenchId = parseWorkbenchIdFromInput(pasteTarget);
     if (!workbenchId) {
-      toast.error(t('workbench.cloud.toastInvalidLink', '请先粘贴有效的分享链接或工作台编号'));
+      toast.error(t('workbench.cloud.toastInvalidLink', '请先粘贴有效的分享链接或工作台编号'), {
+        id: OPEN_BY_LINK_ERROR_TOAST_ID,
+      });
       return;
     }
     setOpeningByLink(true);
@@ -619,7 +649,7 @@ export function WorkbenchCloudModal({
       await onCloudChanged(res.appId);
       onClose();
     } catch (error) {
-      toast.error(userFacingErrorMessage(error));
+      toast.error(userFacingErrorMessage(error), { id: OPEN_BY_LINK_ERROR_TOAST_ID });
     } finally {
       setOpeningByLink(false);
     }
