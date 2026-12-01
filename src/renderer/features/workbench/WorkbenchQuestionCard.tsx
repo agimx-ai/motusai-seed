@@ -1,9 +1,9 @@
-import { Check, ChevronLeft, ChevronRight, HelpCircle, Loader2, SkipForward, Square } from 'lucide-react';
+import { Check, ChevronLeft, ChevronRight, CircleStop, HelpCircle, Loader2, PenLine } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { DynamicToolUIPart } from 'ai';
-import { cn, useReducedMotion } from '@motus-ai/seed-sdk/react';
+import { cn, Tooltip, useReducedMotion } from '@motus-ai/seed-sdk/react';
 import type {
   BuiltinAgentPendingQuestion,
   BuiltinAgentQuestionResponseItem,
@@ -17,6 +17,14 @@ type WorkbenchQuestionCardProps = {
   onSkip: () => void;
   onStop?: () => void;
 };
+
+function isEditableKeyboardTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  const tag = target.tagName;
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
+  if (target.isContentEditable) return true;
+  return Boolean(target.closest('[contenteditable="true"]'));
+}
 
 /**
  * Interactive single-step (`x / n`) clarification card rendered in place of the composer when either
@@ -124,58 +132,96 @@ export function WorkbenchQuestionCard({
   const picked = currentItem ? selections[currentItem.id] ?? [] : [];
   const customText = currentItem ? otherTexts[currentItem.id] ?? '' : '';
   const multi = Boolean(currentItem?.multi_select);
+  const explicitTitle = question.title?.trim() ?? '';
+  const showHeaderRow = Boolean(explicitTitle) || hasMultiple;
+
+  const keyHandlerRef = useRef<(event: KeyboardEvent) => void>(() => {});
+  keyHandlerRef.current = (event: KeyboardEvent) => {
+    if (submitting || event.defaultPrevented || event.isComposing) return;
+    if (event.metaKey || event.ctrlKey || event.altKey) return;
+    if (isEditableKeyboardTarget(event.target)) return;
+
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      onSkip();
+      return;
+    }
+
+    if (event.key === 'Enter' && !event.shiftKey) {
+      if (!isLast && currentAnswered) {
+        event.preventDefault();
+        goToStep(safeIndex + 1);
+      } else if (isLast && canSubmit) {
+        event.preventDefault();
+        handleConfirm();
+      }
+      return;
+    }
+
+    if (/^[1-9]$/.test(event.key) && currentItem) {
+      const idx = Number(event.key) - 1;
+      const opt = currentItem.options[idx];
+      if (opt) {
+        event.preventDefault();
+        toggleOption(currentItem.id, opt.label, multi);
+      }
+    }
+  };
+
+  useEffect(() => {
+    const onWindowKeyDown = (event: KeyboardEvent) => keyHandlerRef.current(event);
+    window.addEventListener('keydown', onWindowKeyDown);
+    return () => window.removeEventListener('keydown', onWindowKeyDown);
+  }, []);
 
   return (
     <div
       role="region"
-      aria-label={question.title || t('workbench.question.defaultAria', '需要你确认细节')}
+      aria-label={explicitTitle || t('workbench.question.defaultAria', '需要你确认细节')}
       data-slot="workbench-question-card"
       className={cn(
-        'rounded-2xl border border-black/[0.08] bg-card shadow-[0_8px_28px_-12px_rgba(0,0,0,0.16)] dark:border-white/[0.1] dark:shadow-[0_12px_32px_-12px_rgba(0,0,0,0.55)]',
-        compact ? 'p-2.5' : 'p-3.5',
+        'rounded-2xl border border-black/[0.08] bg-card shadow-[var(--overlay-shadow)] dark:border-white/[0.1]',
+        compact ? 'p-3' : 'p-4',
       )}
     >
-      <div className="mb-2.5 flex items-center justify-between gap-2">
-        <div className="flex min-w-0 items-center gap-1.5">
-          <span className="grid size-5 shrink-0 place-items-center rounded-full bg-[#007aff]/12 text-[#007aff] dark:bg-[#0a84ff]/15 dark:text-[#60a5fa]">
-            <HelpCircle size={12.5} />
+      {showHeaderRow && (
+        <div className="mb-1.5 flex items-center justify-between gap-2">
+          <span className="min-w-0 truncate text-[11px] font-medium text-muted-foreground/80">
+            {explicitTitle}
           </span>
-          <span className="truncate text-[12.5px] font-semibold text-foreground">
-            {question.title || t('workbench.question.defaultTitle', '需要你确认以下问题')}
-          </span>
+          {hasMultiple && (
+            <div
+              data-slot="question-stepper"
+              className="inline-flex shrink-0 items-center gap-0.5 rounded-full border border-border/75 bg-muted/65 px-1 py-0.5 text-[11px] font-medium text-muted-foreground"
+            >
+              <button
+                type="button"
+                disabled={submitting || isFirst}
+                onClick={() => goToStep(safeIndex - 1)}
+                aria-label={t('workbench.question.prev', '上一题')}
+                className="grid size-4.5 cursor-pointer place-items-center rounded-full transition-colors hover:bg-background hover:text-foreground disabled:pointer-events-none disabled:opacity-35"
+              >
+                <ChevronLeft size={12} strokeWidth={2.2} />
+              </button>
+              <span
+                data-slot="question-step-counter"
+                className="min-w-[2.25rem] px-0.5 text-center font-medium tabular-nums text-foreground/85"
+              >
+                {safeIndex + 1} / {total}
+              </span>
+              <button
+                type="button"
+                disabled={submitting || isLast}
+                onClick={() => goToStep(safeIndex + 1)}
+                aria-label={t('workbench.question.next', '下一题')}
+                className="grid size-4.5 cursor-pointer place-items-center rounded-full transition-colors hover:bg-background hover:text-foreground disabled:pointer-events-none disabled:opacity-35"
+              >
+                <ChevronRight size={12} strokeWidth={2.2} />
+              </button>
+            </div>
+          )}
         </div>
-        {hasMultiple && (
-          <div
-            data-slot="question-stepper"
-            className="inline-flex shrink-0 items-center gap-0.5 rounded-full border border-border/75 bg-muted/65 px-1 py-0.5 text-[11px] font-medium text-muted-foreground"
-          >
-            <button
-              type="button"
-              disabled={submitting || isFirst}
-              onClick={() => goToStep(safeIndex - 1)}
-              aria-label={t('workbench.question.prev', '上一题')}
-              className="grid size-4.5 cursor-pointer place-items-center rounded-full transition-colors hover:bg-background hover:text-foreground disabled:pointer-events-none disabled:opacity-35"
-            >
-              <ChevronLeft size={12} strokeWidth={2.2} />
-            </button>
-            <span
-              data-slot="question-step-counter"
-              className="min-w-[2.25rem] px-0.5 text-center font-medium tabular-nums text-foreground/85"
-            >
-              {safeIndex + 1} / {total}
-            </span>
-            <button
-              type="button"
-              disabled={submitting || isLast}
-              onClick={() => goToStep(safeIndex + 1)}
-              aria-label={t('workbench.question.next', '下一题')}
-              className="grid size-4.5 cursor-pointer place-items-center rounded-full transition-colors hover:bg-background hover:text-foreground disabled:pointer-events-none disabled:opacity-35"
-            >
-              <ChevronRight size={12} strokeWidth={2.2} />
-            </button>
-          </div>
-        )}
-      </div>
+      )}
 
       {currentItem && (
         <div className={cn('overflow-y-auto pr-0.5', compact ? 'max-h-[260px]' : 'max-h-[min(48vh,360px)]')}>
@@ -186,21 +232,26 @@ export function WorkbenchQuestionCard({
               animate={{ opacity: 1, x: 0 }}
               exit={reducedMotion ? undefined : { opacity: 0, x: slideDir * -14 }}
               transition={{ duration: reducedMotion ? 0 : 0.14, ease: 'easeOut' }}
-              className="space-y-2"
             >
-              <div className="flex items-baseline justify-between gap-2 text-[12.5px] font-medium text-foreground">
+              <div
+                className={cn(
+                  'mb-2.5 flex items-baseline justify-between gap-2 font-semibold leading-snug text-foreground',
+                  compact ? 'text-[13.5px]' : 'text-[14px]',
+                )}
+              >
                 <span>
                   {hasMultiple ? `${safeIndex + 1}. ` : ''}
                   {currentItem.question}
                 </span>
                 {multi && (
-                  <span className="shrink-0 text-[10.5px] font-normal text-muted-foreground">
+                  <span className="shrink-0 rounded-full bg-black/[0.045] px-1.5 py-0.5 text-[10.5px] font-medium text-muted-foreground dark:bg-white/[0.08]">
                     {t('workbench.question.multiSelect', '可多选')}
                   </span>
                 )}
               </div>
-              <div className="grid gap-1.5">
-                {currentItem.options.map((opt) => {
+
+              <div className="flex flex-col gap-0.5">
+                {currentItem.options.map((opt, idx) => {
                   const active = picked.includes(opt.label);
                   return (
                     <button
@@ -210,32 +261,33 @@ export function WorkbenchQuestionCard({
                       aria-pressed={active}
                       onClick={() => toggleOption(currentItem.id, opt.label, multi)}
                       className={cn(
-                        'flex w-full cursor-pointer items-start gap-2 rounded-xl border px-2.5 py-2 text-left transition-colors disabled:opacity-55',
+                        'flex w-full cursor-pointer items-start gap-2.5 rounded-[11px] px-2.5 py-2 text-left transition-colors disabled:opacity-55',
                         active
-                          ? 'border-[#007aff]/55 bg-[#007aff]/[0.08] text-foreground dark:border-[#0a84ff]/60 dark:bg-[#0a84ff]/[0.14]'
-                          : 'border-border/80 bg-background/70 text-foreground/85 hover:border-border hover:bg-muted/60',
+                          ? 'bg-[#007aff]/[0.08] text-foreground dark:bg-[#0a84ff]/[0.14]'
+                          : 'text-foreground/85 hover:bg-black/[0.04] dark:hover:bg-white/[0.06]',
                       )}
                     >
                       <span
+                        aria-hidden="true"
                         className={cn(
-                          'mt-0.5 grid size-3.5 shrink-0 place-items-center border transition-colors',
-                          multi ? 'rounded-[4px]' : 'rounded-full',
+                          'mt-0.5 grid size-5 shrink-0 place-items-center rounded-[6px] text-[10.5px] font-medium tabular-nums transition-colors',
                           active
-                            ? 'border-[#007aff] bg-[#007aff] text-white dark:border-[#0a84ff] dark:bg-[#0a84ff]'
-                            : 'border-muted-foreground/45 bg-transparent',
+                            ? 'bg-[#007aff] text-white dark:bg-[#0a84ff]'
+                            : 'bg-black/[0.045] text-muted-foreground/80 dark:bg-white/[0.07]',
                         )}
                       >
-                        {active &&
-                          (multi ? (
-                            <Check size={9.5} strokeWidth={3} />
-                          ) : (
-                            <span className="size-1.5 rounded-full bg-white" />
-                          ))}
+                        {active ? (
+                          <Check size={11} strokeWidth={2.75} />
+                        ) : idx < 9 ? (
+                          idx + 1
+                        ) : (
+                          '•'
+                        )}
                       </span>
                       <span className="min-w-0 flex-1">
-                        <span className="block text-[12.5px] leading-snug font-medium">{opt.label}</span>
+                        <span className="block text-[13px] leading-snug font-medium">{opt.label}</span>
                         {opt.description && (
-                          <span className="mt-0.5 block text-[11px] leading-snug text-muted-foreground">
+                          <span className="mt-0.5 block text-[11.5px] leading-snug text-muted-foreground">
                             {opt.description}
                           </span>
                         )}
@@ -244,74 +296,98 @@ export function WorkbenchQuestionCard({
                   );
                 })}
               </div>
+
               {currentItem.allow_other !== false && (
-                <input
-                  type="text"
-                  disabled={submitting}
-                  value={customText}
-                  onChange={(event) => {
-                    clearAutoAdvance();
-                    setOtherTexts((prev) => ({ ...prev, [currentItem.id]: event.target.value }));
-                  }}
-                  onKeyDown={(event) => {
-                    if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
-                      if (!isLast && currentAnswered) {
-                        event.preventDefault();
-                        goToStep(safeIndex + 1);
-                      } else if (isLast && canSubmit) {
-                        event.preventDefault();
-                        handleConfirm();
+                <div
+                  className={cn(
+                    'mt-0.5 flex items-center gap-2.5 rounded-[11px] px-2.5 py-2 transition-colors',
+                    customText.trim()
+                      ? 'bg-[#007aff]/[0.06] dark:bg-[#0a84ff]/[0.12]'
+                      : 'bg-black/[0.025] focus-within:bg-black/[0.045] dark:bg-white/[0.03] dark:focus-within:bg-white/[0.06]',
+                  )}
+                >
+                  <span
+                    aria-hidden="true"
+                    className={cn(
+                      'grid size-5 shrink-0 place-items-center rounded-[6px] transition-colors',
+                      customText.trim()
+                        ? 'bg-[#007aff] text-white dark:bg-[#0a84ff]'
+                        : 'bg-black/[0.045] text-muted-foreground/75 dark:bg-white/[0.07]',
+                    )}
+                  >
+                    <PenLine size={11} />
+                  </span>
+                  <input
+                    type="text"
+                    disabled={submitting}
+                    value={customText}
+                    onChange={(event) => {
+                      clearAutoAdvance();
+                      setOtherTexts((prev) => ({ ...prev, [currentItem.id]: event.target.value }));
+                    }}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
+                        if (!isLast && currentAnswered) {
+                          event.preventDefault();
+                          goToStep(safeIndex + 1);
+                        } else if (isLast && canSubmit) {
+                          event.preventDefault();
+                          handleConfirm();
+                        }
                       }
-                    }
-                  }}
-                  placeholder={t('workbench.question.otherPlaceholder', '其他 / 自定义补充说明…')}
-                  aria-label={t('workbench.question.otherAria', {
-                    question: currentItem.question,
-                    defaultValue: `${currentItem.question} 自定义补充`,
-                  })}
-                  className="w-full rounded-xl border border-border/80 bg-background px-2.5 py-1.5 text-[12px] text-foreground outline-none placeholder:text-muted-foreground/70 focus:border-[#007aff]/60 disabled:opacity-55"
-                />
+                    }}
+                    placeholder={t('workbench.question.otherPlaceholder', '其他 / 自定义补充说明…')}
+                    aria-label={t('workbench.question.otherAria', {
+                      question: currentItem.question,
+                      defaultValue: `${currentItem.question} 自定义补充`,
+                    })}
+                    className="w-full bg-transparent text-[12.5px] text-foreground outline-none placeholder:text-muted-foreground/70 disabled:opacity-55"
+                  />
+                </div>
               )}
             </motion.div>
           </AnimatePresence>
         </div>
       )}
 
-      <div className="mt-3 flex items-center justify-between gap-2 border-t border-border/65 pt-2.5">
+      <div className="mt-3 flex items-center justify-between gap-2 pt-0.5">
         <div>
           {onStop && (
-            <button
-              type="button"
-              disabled={submitting}
-              onClick={onStop}
-              aria-label={t('workbench.question.stop', '停止')}
-              className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full px-2.5 text-[11.5px] font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-50"
-            >
-              <Square size={9.5} className="fill-current" />
-              <span>{t('workbench.question.stop', '停止')}</span>
-            </button>
+            <Tooltip content={t('workbench.question.stopTooltip', '停止本次运行')} side="top">
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={onStop}
+                aria-label={t('workbench.question.stop', '停止')}
+                className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full px-2.5 text-[12px] font-medium text-destructive/85 transition-colors hover:bg-destructive/[0.08] hover:text-destructive disabled:opacity-50 dark:text-rose-400/90 dark:hover:bg-rose-500/[0.14] dark:hover:text-rose-300"
+              >
+                <CircleStop size={14} strokeWidth={2} />
+                <span>{t('workbench.question.stop', '停止')}</span>
+              </button>
+            </Tooltip>
           )}
         </div>
         <div className="flex items-center gap-1.5">
-          <button
-            type="button"
-            disabled={submitting}
-            onClick={onSkip}
-            className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-full px-2.5 text-[11.5px] font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-50"
-          >
-            <SkipForward size={12} />
-            <span>{t('workbench.question.skip', '跳过')}</span>
-          </button>
+          <Tooltip content={t('workbench.question.skipTooltip', '跳过提问，按默认方案继续')} side="top">
+            <button
+              type="button"
+              disabled={submitting}
+              onClick={onSkip}
+              className="inline-flex h-7 cursor-pointer items-center rounded-full px-2.5 text-[11.5px] font-medium text-muted-foreground transition-colors hover:bg-black/[0.05] hover:text-foreground disabled:opacity-50 dark:hover:bg-white/[0.08]"
+            >
+              <span>{t('workbench.question.skip', '跳过')}</span>
+            </button>
+          </Tooltip>
           {!isLast ? (
             <button
               type="button"
               disabled={submitting || !currentAnswered}
               onClick={() => goToStep(safeIndex + 1)}
               className={cn(
-                'inline-flex h-7 items-center gap-1 rounded-full px-3 text-[11.5px] font-medium transition-opacity',
+                'inline-flex h-7 items-center gap-1 rounded-full px-3 text-[11.5px] font-medium transition-colors',
                 submitting || !currentAnswered
-                  ? 'cursor-not-allowed bg-foreground/20 text-foreground/45'
-                  : 'cursor-pointer bg-black text-white hover:opacity-85 dark:bg-white dark:text-black',
+                  ? 'cursor-not-allowed bg-black/[0.06] text-black/30 dark:bg-white/[0.08] dark:text-white/30'
+                  : 'cursor-pointer bg-foreground text-background hover:opacity-85',
               )}
             >
               <span>{t('workbench.question.next', '下一题')}</span>
@@ -323,14 +399,14 @@ export function WorkbenchQuestionCard({
               disabled={submitting || !canSubmit}
               onClick={handleConfirm}
               className={cn(
-                'inline-flex h-7 items-center gap-1.5 rounded-full px-3 text-[11.5px] font-medium transition-opacity',
+                'inline-flex h-7 items-center gap-1.5 rounded-full px-3.5 text-[11.5px] font-medium transition-colors',
                 submitting || !canSubmit
-                  ? 'cursor-not-allowed bg-foreground/20 text-foreground/45'
-                  : 'cursor-pointer bg-black text-white hover:opacity-85 dark:bg-white dark:text-black',
+                  ? 'cursor-not-allowed bg-black/[0.06] text-black/30 dark:bg-white/[0.08] dark:text-white/30'
+                  : 'cursor-pointer bg-foreground text-background hover:opacity-85',
               )}
             >
               {submitting && <Loader2 size={12} className="animate-spin" />}
-              <span>{t('workbench.question.confirm', '确认并继续')}</span>
+              <span>{t('workbench.question.confirm', '确认')}</span>
             </button>
           )}
         </div>

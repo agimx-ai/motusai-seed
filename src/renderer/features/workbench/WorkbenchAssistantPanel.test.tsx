@@ -444,7 +444,7 @@ describe('WorkbenchAssistantPanel dual-mode layout', () => {
     fireEvent.change(screen.getByLabelText('请选择统计周期 自定义补充'), {
       target: { value: '不含退货单' },
     });
-    fireEvent.click(screen.getByRole('button', { name: '确认并继续' }));
+    fireEvent.click(screen.getByRole('button', { name: '确认' }));
 
     await waitFor(() =>
       expect(workbenchBuildAnswerQuestion).toHaveBeenCalledWith({
@@ -988,7 +988,7 @@ describe('WorkbenchAssistantPanel dual-mode layout', () => {
     fireEvent.click(await screen.findByRole('button', { name: '本地手动维护' }));
     expect(workbenchBuildAnswerQuestion).not.toHaveBeenCalled();
 
-    fireEvent.click(screen.getByRole('button', { name: '确认并继续' }));
+    fireEvent.click(screen.getByRole('button', { name: '确认' }));
     await waitFor(() =>
       expect(workbenchBuildAnswerQuestion).toHaveBeenCalledWith({
         runId: 'run-step-1',
