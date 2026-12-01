@@ -350,8 +350,15 @@ export function WorkbenchAssistantPanel({
     vy: number;
   } | null>(null);
   const suppressLauncherClickRef = useRef(false);
+  const activeDragCleanupRef = useRef<(() => void) | null>(null);
   const onCopilotCornerChangeRef = useRef(onCopilotCornerChange);
   onCopilotCornerChangeRef.current = onCopilotCornerChange;
+
+  useEffect(() => {
+    return () => {
+      activeDragCleanupRef.current?.();
+    };
+  }, []);
 
   useEffect(() => {
     setLocalCorner(copilotCorner);
@@ -1665,6 +1672,14 @@ export function WorkbenchAssistantPanel({
         return;
       }
     }
+    activeDragCleanupRef.current?.();
+    const captureEl = event.currentTarget;
+    try {
+      captureEl.setPointerCapture?.(event.pointerId);
+    } catch {
+      // Ignore synthetic pointer events without an active pointer ID.
+    }
+
     const el = floatingHostRef.current;
     const containerWidth = el && el.clientWidth > 0 ? Math.round(el.clientWidth) : floatingHostSize.width;
     const containerHeight = el && el.clientHeight > 0 ? Math.round(el.clientHeight) : floatingHostSize.height;
@@ -1699,6 +1714,22 @@ export function WorkbenchAssistantPanel({
       vy: 0,
     };
 
+    const cleanup = () => {
+      pointerDragRef.current = null;
+      activeDragCleanupRef.current = null;
+      window.removeEventListener('pointermove', handleMove);
+      window.removeEventListener('pointerup', handleFinish);
+      window.removeEventListener('pointercancel', handleFinish);
+      window.removeEventListener('blur', handleBlur);
+      try {
+        if (captureEl.hasPointerCapture?.(event.pointerId)) {
+          captureEl.releasePointerCapture(event.pointerId);
+        }
+      } catch {
+        // Ignore if element is already unmounted or capture was lost.
+      }
+    };
+
     const handleMove = (moveEvent: PointerEvent) => {
       const drag = pointerDragRef.current;
       if (!drag || moveEvent.pointerId !== drag.pointerId) return;
@@ -1706,6 +1737,7 @@ export function WorkbenchAssistantPanel({
       const dy = moveEvent.clientY - drag.startClientY;
       if (!drag.moved && Math.hypot(dx, dy) < 5) return;
       drag.moved = true;
+      moveEvent.preventDefault();
 
       const moveNow = performance.now();
       const dtSec = Math.max(0.008, (moveNow - drag.lastTime) / 1000);
@@ -1737,10 +1769,7 @@ export function WorkbenchAssistantPanel({
     const handleFinish = (endEvent: PointerEvent) => {
       const drag = pointerDragRef.current;
       if (!drag || endEvent.pointerId !== drag.pointerId) return;
-      pointerDragRef.current = null;
-      window.removeEventListener('pointermove', handleMove);
-      window.removeEventListener('pointerup', handleFinish);
-      window.removeEventListener('pointercancel', handleFinish);
+      cleanup();
 
       if (!drag.moved) {
         setDragState(null);
@@ -1777,9 +1806,16 @@ export function WorkbenchAssistantPanel({
       setDragState(null);
     };
 
+    const handleBlur = () => {
+      cleanup();
+      setDragState(null);
+    };
+
+    activeDragCleanupRef.current = cleanup;
     window.addEventListener('pointermove', handleMove);
     window.addEventListener('pointerup', handleFinish);
     window.addEventListener('pointercancel', handleFinish);
+    window.addEventListener('blur', handleBlur);
   };
 
   // Use Mode (`workbench-copilot`): Floating (Magnetic 4-Corner Drag + Container Transform) OR Docked Right Split
@@ -1812,11 +1848,13 @@ export function WorkbenchAssistantPanel({
       <>
         {/* Integrated Header */}
         <div
+          draggable={!isDockedCopilot ? false : undefined}
+          onDragStart={!isDockedCopilot ? (event) => event.preventDefault() : undefined}
           onPointerDown={!isDockedCopilot ? (event) => startSurfaceDrag(event, false) : undefined}
           className={
             isDockedCopilot
               ? 'flex h-11 shrink-0 items-center justify-between gap-2 border-b border-black/[0.06] pr-2 pl-3.5 dark:border-white/[0.08]'
-              : 'flex shrink-0 cursor-grab items-center justify-between gap-2 border-b border-black/[0.06] px-3.5 py-2.5 select-none active:cursor-grabbing dark:border-white/[0.08]'
+              : 'flex shrink-0 cursor-grab touch-none items-center justify-between gap-2 border-b border-black/[0.06] px-3.5 py-2.5 select-none active:cursor-grabbing dark:border-white/[0.08]'
           }
         >
           <div className="flex min-w-0 items-center gap-2">
@@ -1989,7 +2027,11 @@ export function WorkbenchAssistantPanel({
     return (
       <div ref={floatingHostRef} className="pointer-events-none absolute inset-0 z-30 overflow-hidden">
         {dragState && (
-          <div className="fixed inset-0 z-40 cursor-grabbing select-none" aria-hidden="true" />
+          <div
+            data-slot="workbench-copilot-drag-shield"
+            className="pointer-events-auto fixed inset-0 z-40 cursor-grabbing select-none"
+            aria-hidden="true"
+          />
         )}
         {previewPosition && (
           <div
@@ -2081,13 +2123,17 @@ export function WorkbenchAssistantPanel({
                 >
                   <button
                     type="button"
+                    draggable={false}
+                    onDragStart={(event) => event.preventDefault()}
                     onPointerDown={(event) => startSurfaceDrag(event, true)}
                     onClick={() => {
                       if (suppressLauncherClickRef.current) return;
                       onOpenChange(true);
                     }}
                     aria-label={t('workbench.actions.openCopilotAria', '打开工作台业务助手')}
-                    className="grid h-full w-full cursor-pointer place-items-center text-foreground transition-colors hover:bg-black/[0.04] dark:hover:bg-white/[0.08]"
+                    className={`grid h-full w-full touch-none select-none place-items-center text-foreground transition-colors hover:bg-black/[0.04] dark:hover:bg-white/[0.08] ${
+                      dragState ? 'cursor-grabbing' : 'cursor-pointer'
+                    }`}
                   >
                     {busy ? (
                       <Loader2 size={16} className="animate-spin text-foreground" />

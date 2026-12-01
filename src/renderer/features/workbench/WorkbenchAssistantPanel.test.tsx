@@ -1451,4 +1451,70 @@ describe('WorkbenchAssistantPanel dual-mode layout', () => {
     const sendBtn = screen.getByRole('button', { name: '发送' });
     expect(textbox.compareDocumentPosition(sendBtn) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
+
+  it('captures pointer and mounts pointer-events-auto drag shield when dragging collapsed launcher', () => {
+    const prevW = window.innerWidth;
+    const prevH = window.innerHeight;
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1280 });
+    Object.defineProperty(window, 'innerHeight', { configurable: true, value: 800 });
+
+    const i18n = i18next.createInstance();
+    void i18n.init({ lng: 'zh-CN', defaultNS: 'app', resources: seedI18nResources, initAsync: false });
+    const onCornerChange = vi.fn();
+    const onOpenChange = vi.fn();
+
+    const { container } = render(
+      <I18nextProvider i18n={i18n}>
+        <WorkbenchAssistantPanel
+          appId="app-launcher-drag"
+          appName="渠道填报工作台"
+          profile="workbench-copilot"
+          presentation="floating"
+          resolvedTheme="light"
+          open={false}
+          onOpenChange={onOpenChange}
+          copilotCorner="bottom-right"
+          onCopilotCornerChange={onCornerChange}
+        />
+      </I18nextProvider>,
+    );
+
+    const launcher = screen.getByRole('button', { name: '打开工作台业务助手' });
+    let captured = false;
+    const setPointerCapture = vi.fn(() => {
+      captured = true;
+    });
+    const hasPointerCapture = vi.fn(() => captured);
+    const releasePointerCapture = vi.fn(() => {
+      captured = false;
+    });
+    Object.assign(launcher, { setPointerCapture, hasPointerCapture, releasePointerCapture });
+
+    const PtrEvent = typeof PointerEvent !== 'undefined' ? PointerEvent : MouseEvent;
+    const mkEvt = (type: string, clientX: number, clientY: number) => {
+      const evt = new PtrEvent(type, { bubbles: true, cancelable: true, clientX, clientY, button: 0 });
+      Object.defineProperty(evt, 'pointerId', { configurable: true, value: 7 });
+      return evt;
+    };
+
+    fireEvent(launcher, mkEvt('pointerdown', 1240, 760));
+    expect(setPointerCapture).toHaveBeenCalledWith(7);
+
+    fireEvent(window, mkEvt('pointermove', 120, 100));
+    const shield = container.querySelector('[data-slot="workbench-copilot-drag-shield"]') as HTMLElement | null;
+    expect(shield).toBeTruthy();
+    expect(shield?.className).toContain('pointer-events-auto');
+    expect(container.querySelector('[data-slot="workbench-copilot-snap-preview"]')?.getAttribute('data-corner')).toBe('top-left');
+
+    fireEvent(window, mkEvt('pointerup', 120, 100));
+    expect(releasePointerCapture).toHaveBeenCalledWith(7);
+    expect(container.querySelector('[data-slot="workbench-copilot-drag-shield"]')).toBeNull();
+    expect(onCornerChange).toHaveBeenCalledWith('top-left');
+
+    fireEvent.click(launcher);
+    expect(onOpenChange).not.toHaveBeenCalled();
+
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: prevW });
+    Object.defineProperty(window, 'innerHeight', { configurable: true, value: prevH });
+  });
 });
