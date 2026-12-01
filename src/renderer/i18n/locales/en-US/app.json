@@ -709,6 +709,7 @@
       "emptyHint": "Iterates safely with staged verification, local SQLite, and instant HMR",
       "thinking": "Planning changes…",
       "reasoningStreaming": "Thinking…",
+      "thinkingFor": "Thinking for {{duration}}",
       "reasoningDone": "View thought process",
       "stepsCompleted": "Completed {{count}} steps",
       "workedFor": "Worked for {{duration}}",
@@ -766,7 +767,8 @@
         "waitingFix": "Waiting for fix",
         "sampleRows": "{{count}} sample rows",
         "rowsCount": "{{count}} rows",
-        "actionsCount": "{{count}} actions"
+        "actionsCount": "{{count}} actions",
+        "callCount": "{{count}}×"
       }
     },
     "mention": {

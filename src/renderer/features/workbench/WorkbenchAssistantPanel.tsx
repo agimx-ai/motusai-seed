@@ -56,6 +56,7 @@ import type {
 } from '../../../shared/contracts';
 import { DEFAULT_POPOVER_RADIUS, getLiquidGlassFloatingStyle } from '../../components/LiquidGlass';
 import { PromptComposer } from '../../components/PromptComposer';
+import { ShimmerText } from '../../components/Shimmer';
 import {
   buildAgentCapabilityLabels,
   buildAgentPickerModels,
@@ -312,6 +313,7 @@ export function WorkbenchAssistantPanel({
   const [mentionActiveIndex, setMentionActiveIndex] = useState(0);
   const [datasetCatalog, setDatasetCatalog] = useState<WorkbenchDatasetCatalogResult | null>(null);
   const [datasetLoading, setDatasetLoading] = useState(false);
+  const autoFetchedCatalogRef = useRef(false);
   const [dragActive, setDragActive] = useState(false);
   const [pendingQuestion, setPendingQuestion] = useState<BuiltinAgentPendingQuestion | null>(null);
   const [answeringQuestion, setAnsweringQuestion] = useState(false);
@@ -491,6 +493,37 @@ export function WorkbenchAssistantPanel({
       setDatasetLoading(false);
     }
   }, []);
+
+  const hasDatasetToolCalls = useMemo(
+    () =>
+      messages.some((msg) =>
+        msg.parts.some(
+          (part) =>
+            part.type === 'dynamic-tool' &&
+            (part.toolName === 'workbench_query_dataset' || part.toolName === 'workbench_preview_dataset'),
+        ),
+      ),
+    [messages],
+  );
+
+  useEffect(() => {
+    if (!hasDatasetToolCalls || datasetCatalog || datasetLoading || autoFetchedCatalogRef.current) {
+      return;
+    }
+    autoFetchedCatalogRef.current = true;
+    void loadDatasetCatalog(false);
+  }, [hasDatasetToolCalls, datasetCatalog, datasetLoading, loadDatasetCatalog]);
+
+  const datasetDisplayNames = useMemo(() => {
+    const map: Record<string, string> = {};
+    for (const item of selectedDatasets) {
+      if (item.datasetId && item.displayName) map[item.datasetId] = item.displayName;
+    }
+    for (const item of datasetCatalog?.datasets ?? []) {
+      if (item.datasetId && item.displayName) map[item.datasetId] = item.displayName;
+    }
+    return map;
+  }, [datasetCatalog?.datasets, selectedDatasets]);
 
   const syncMentionFromText = useCallback(
     (nextValue: string, caretIndex: number) => {
@@ -1472,6 +1505,7 @@ export function WorkbenchAssistantPanel({
                                 isStreaming={seg.streaming}
                                 startedAt={seg.id === lastChainId ? message.metadata?.startedAt : undefined}
                                 durationMs={seg.id === lastChainId ? message.metadata?.durationMs : undefined}
+                                datasetDisplayNames={datasetDisplayNames}
                               />
                             ) : seg.kind === 'question' ? (
                               <WorkbenchAnsweredQuestionSummary key={seg.id} part={seg.part} />
@@ -1487,9 +1521,18 @@ export function WorkbenchAssistantPanel({
                   })}
 
                 {status === 'submitted' && (
-                  <div className="inline-flex items-center gap-1.5 self-start rounded-full border border-border bg-muted/50 px-2.5 py-1 text-[11px] text-muted-foreground">
-                    <Loader2 size={11} className="animate-spin text-[#007aff] dark:text-[#0a84ff]" />
-                    <span>{t('workbench.builder.thinking')}</span>
+                  <div className="inline-flex items-center self-start py-0.5 text-[12px] text-muted-foreground">
+                    {reducedMotion ? (
+                      <span>{t('workbench.builder.reasoningStreaming')}</span>
+                    ) : (
+                      <ShimmerText
+                        text={t('workbench.builder.reasoningStreaming')}
+                        color="var(--muted-foreground)"
+                        shineColor="var(--foreground)"
+                        speed={1.8}
+                        delay={0.3}
+                      />
+                    )}
                   </div>
                 )}
 

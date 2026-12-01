@@ -58,15 +58,56 @@ function serializeRelayRequest(input: Record<string, unknown>) {
   return body;
 }
 
+function extractRawMetadataMessage(metadata: Record<string, unknown>): string | undefined {
+  const raw = typeof metadata.raw === 'string' ? metadata.raw.trim() : '';
+  if (!raw) return undefined;
+  let detail = raw;
+  try {
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    const parsedNested =
+      parsed.error && typeof parsed.error === 'object' ? (parsed.error as Record<string, unknown>) : null;
+    if (parsedNested && typeof parsedNested.message === 'string' && parsedNested.message.trim()) {
+      detail = parsedNested.message.trim();
+    } else if (typeof parsed.message === 'string' && parsed.message.trim()) {
+      detail = parsed.message.trim();
+    }
+  } catch {
+    // Keep non-JSON raw text bounded.
+  }
+  if (detail.length > 300) detail = `${detail.slice(0, 300)}…`;
+  const providerName = typeof metadata.provider_name === 'string' ? metadata.provider_name.trim() : '';
+  return providerName ? `${providerName}: ${detail}` : detail;
+}
+
+function extractErrorMessage(body: Record<string, unknown> | null): string | undefined {
+  if (!body) return undefined;
+  if (typeof body.message === 'string' && body.message.trim()) return body.message.trim();
+  const nested = body.error && typeof body.error === 'object' ? (body.error as Record<string, unknown>) : null;
+  if (nested) {
+    const metadata =
+      nested.metadata && typeof nested.metadata === 'object'
+        ? (nested.metadata as Record<string, unknown>)
+        : null;
+    const rawDetail = metadata ? extractRawMetadataMessage(metadata) : undefined;
+    const nestedMsg = typeof nested.message === 'string' ? nested.message.trim() : '';
+    if (rawDetail && (!nestedMsg || nestedMsg === 'Provider returned error' || !rawDetail.includes(nestedMsg))) {
+      return rawDetail;
+    }
+    if (nestedMsg) return nestedMsg;
+  }
+  if (typeof body.error === 'string' && body.error.trim()) return body.error.trim();
+  return undefined;
+}
+
 function creditRequestError(response: Response, body: Record<string, unknown> | null) {
   const tooLarge = response.status === 413;
+  const extractedMessage = extractErrorMessage(body);
   return Object.assign(
     new Error(
-      typeof body?.message === 'string'
-        ? body.message
-        : tooLarge
+      extractedMessage ??
+        (tooLarge
           ? '云转发请求超过大小限制，请减少内容后重试。'
-          : `积分服务请求失败（${response.status}）。`,
+          : `积分服务请求失败（${response.status}）。`),
     ),
     {
       status: response.status,

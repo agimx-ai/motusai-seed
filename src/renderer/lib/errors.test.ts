@@ -38,4 +38,16 @@ describe('userFacingErrorMessage', () => {
     userFacingErrorMessage(error)
     expect(error.message).toBe('网络连接失败。')
   })
+
+  it('unwraps JSON error payloads with or without HTTP status prefix', () => {
+    expect(
+      userFacingErrorMessage('400: {"code":"credit_service_error","message":"积分服务请求失败（400）。"}'),
+    ).toBe('积分服务请求失败（400）')
+    expect(
+      userFacingErrorMessage('Error: 400 {"error":{"message":"Invalid parameter: input."}}'),
+    ).toBe('Invalid parameter: input')
+    expect(
+      userFacingErrorMessage('{"message":"上下文长度超出限制"}'),
+    ).toBe('上下文长度超出限制')
+  })
 })

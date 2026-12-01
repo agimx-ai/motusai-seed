@@ -121,13 +121,20 @@ function asRecord(value: unknown): Record<string, unknown> | null {
   return value && typeof value === 'object' ? (value as Record<string, unknown>) : null;
 }
 
-function formatNameWithRowCount(name: string, count: number | undefined, countText: string): string {
-  if (name && count !== undefined) return `${name} · ${countText}`;
-  return name || (count !== undefined ? countText : '');
+export type WorkbenchToolOutcomeSummary = {
+  target: string;
+  badge: string;
+  summary: string;
+  failed: boolean;
+};
+
+function makeOutcome(target: string, badge: string, failed = false): WorkbenchToolOutcomeSummary {
+  const summary = target && badge ? `${target} · ${badge}` : target || badge;
+  return { target, badge, summary, failed };
 }
 
 /**
- * Produces a concise localized outcome summary and failure flag for a workbench tool call.
+ * Produces structured target, right-aligned badge, and failure flag for a workbench tool call.
  */
 export function summarizeWorkbenchToolOutcome(
   toolName: string,
@@ -136,12 +143,40 @@ export function summarizeWorkbenchToolOutcome(
   isRunning: boolean,
   isError: boolean,
   t: TFunction,
-): { summary: string; failed: boolean } {
-  if (isRunning) return { summary: '', failed: false };
-  if (isError) return { summary: '', failed: true };
-
+  options?: { datasetDisplayNames?: Record<string, string> },
+): WorkbenchToolOutcomeSummary {
   const out = asRecord(output);
   const inp = asRecord(input);
+  const datasetDisplayNames = options?.datasetDisplayNames;
+
+  // Resolve target even while running/errored so grouped or active rows keep dataset/table context.
+  const resolveDatasetTarget = () => {
+    const id =
+      (typeof out?.dataset_id === 'string' && out.dataset_id) ||
+      (typeof inp?.datasetId === 'string' && inp.datasetId) ||
+      '';
+    return id ? datasetDisplayNames?.[id] || id : '';
+  };
+
+  if (isRunning || isError) {
+    let target = '';
+    if (toolName === 'workbench_query_dataset' || toolName === 'workbench_preview_dataset') {
+      target = resolveDatasetTarget();
+    } else if (toolName === 'workbench_invoke_action' && typeof inp?.action === 'string') {
+      target = inp.action;
+    } else if (
+      (toolName === 'workbench_query_local_table' || toolName === 'workbench_mutate_local_table') &&
+      typeof inp?.table === 'string'
+    ) {
+      target = inp.table;
+    } else if (
+      (toolName === 'workbench_read_kv' || toolName === 'workbench_write_kv') &&
+      typeof inp?.key === 'string'
+    ) {
+      target = inp.key;
+    }
+    return makeOutcome(target, '', isError);
+  }
 
   if (toolName === 'workbench_write_staging') {
     const written = Array.isArray(out?.written)
@@ -149,50 +184,40 @@ export function summarizeWorkbenchToolOutcome(
       : inp?.files && typeof inp.files === 'object'
         ? Object.keys(inp.files as Record<string, unknown>)
         : [];
-    return { summary: written.join(', '), failed: false };
+    return makeOutcome(written.join(', '), '');
   }
 
   if (toolName === 'workbench_verify') {
     if (out?.ok === true) {
-      return {
-        summary: typeof out.durationMs === 'number' ? `${out.durationMs}ms` : '',
-        failed: false,
-      };
+      return makeOutcome('', typeof out.durationMs === 'number' ? `${out.durationMs}ms` : '');
     }
     const issuesCount = Array.isArray(out?.issues) ? out.issues.length : 0;
-    return {
-      summary: issuesCount
-        ? String(t('workbench.tools.summary.issuesToFix', { count: issuesCount }))
-        : String(t('workbench.tools.summary.verifyFailed')),
-      failed: true,
-    };
+    const badge = issuesCount
+      ? String(t('workbench.tools.summary.issuesToFix', { count: issuesCount }))
+      : String(t('workbench.tools.summary.verifyFailed'));
+    return makeOutcome('', badge, true);
   }
 
   if (toolName === 'workbench_publish') {
     if (out?.published === true) {
-      return {
-        summary: typeof out.bundleHash === 'string' ? `#${out.bundleHash.slice(0, 7)}` : 'HMR',
-        failed: false,
-      };
+      return makeOutcome('', typeof out.bundleHash === 'string' ? `#${out.bundleHash.slice(0, 7)}` : 'HMR');
     }
     const verify = asRecord(out?.verify);
     const issuesCount = Array.isArray(verify?.issues) ? verify.issues.length : 0;
-    return {
-      summary: issuesCount
-        ? String(t('workbench.tools.summary.issuesToFix', { count: issuesCount }))
-        : String(t('workbench.tools.summary.waitingFix')),
-      failed: true,
-    };
+    const badge = issuesCount
+      ? String(t('workbench.tools.summary.issuesToFix', { count: issuesCount }))
+      : String(t('workbench.tools.summary.waitingFix'));
+    return makeOutcome('', badge, true);
   }
 
   if (toolName === 'workbench_inspect') {
     const app = asRecord(out?.app);
-    return { summary: typeof app?.appId === 'string' ? app.appId : '', failed: false };
+    return makeOutcome(typeof app?.appId === 'string' ? app.appId : '', '');
   }
 
   if (toolName === 'workbench_create_app') {
     const meta = asRecord(out?.meta);
-    return { summary: typeof meta?.name === 'string' ? meta.name : '', failed: false };
+    return makeOutcome(typeof meta?.name === 'string' ? meta.name : '', '');
   }
 
   if (toolName === 'workbench_list_local_file' || toolName === 'workbench_read_local_file') {
@@ -202,43 +227,37 @@ export function summarizeWorkbenchToolOutcome(
       (typeof out?.name === 'string' && out.name) ||
       (typeof inp?.path === 'string' && inp.path) ||
       '';
-    return { summary: target, failed: false };
+    return makeOutcome(target, '');
   }
 
   if (toolName === 'workbench_preview_dataset') {
-    const id =
-      (typeof out?.dataset_id === 'string' && out.dataset_id) ||
-      (typeof inp?.datasetId === 'string' && inp.datasetId) ||
-      '';
+    const target = resolveDatasetTarget();
     const count = typeof out?.returned_rows === 'number' ? out.returned_rows : undefined;
-    const countText =
+    const badge =
       count !== undefined ? String(t('workbench.tools.summary.sampleRows', { count })) : '';
-    return { summary: formatNameWithRowCount(id, count, countText), failed: false };
+    return makeOutcome(target, badge);
   }
 
   if (toolName === 'workbench_query_dataset') {
-    const id =
-      (typeof out?.dataset_id === 'string' && out.dataset_id) ||
-      (typeof inp?.datasetId === 'string' && inp.datasetId) ||
-      '';
+    const target = resolveDatasetTarget();
     const count = Array.isArray(out?.rows)
       ? out.rows.length
       : typeof out?.returned_rows === 'number'
         ? out.returned_rows
         : undefined;
-    const countText =
+    const badge =
       count !== undefined ? String(t('workbench.tools.summary.rowsCount', { count })) : '';
-    return { summary: formatNameWithRowCount(id, count, countText), failed: false };
+    return makeOutcome(target, badge);
   }
 
   if (toolName === 'workbench_list_actions') {
     if (Array.isArray(out?.actions)) {
-      return {
-        summary: String(t('workbench.tools.summary.actionsCount', { count: out.actions.length })),
-        failed: false,
-      };
+      return makeOutcome(
+        '',
+        String(t('workbench.tools.summary.actionsCount', { count: out.actions.length })),
+      );
     }
-    return { summary: '', failed: false };
+    return makeOutcome('', '');
   }
 
   if (toolName === 'workbench_invoke_action') {
@@ -246,7 +265,7 @@ export function summarizeWorkbenchToolOutcome(
       (typeof out?.action === 'string' && out.action) ||
       (typeof inp?.action === 'string' && inp.action) ||
       '';
-    return { summary: action, failed: false };
+    return makeOutcome(action, '');
   }
 
   if (toolName === 'workbench_query_local_table') {
@@ -256,18 +275,46 @@ export function summarizeWorkbenchToolOutcome(
       : Array.isArray(output)
         ? output.length
         : undefined;
-    const countText =
+    const badge =
       count !== undefined ? String(t('workbench.tools.summary.rowsCount', { count })) : '';
-    return { summary: formatNameWithRowCount(table, count, countText), failed: false };
+    return makeOutcome(table, badge);
   }
 
   if (toolName === 'workbench_mutate_local_table') {
-    return { summary: typeof inp?.table === 'string' ? inp.table : '', failed: false };
+    return makeOutcome(typeof inp?.table === 'string' ? inp.table : '', '');
   }
 
   if (toolName === 'workbench_read_kv' || toolName === 'workbench_write_kv') {
-    return { summary: typeof inp?.key === 'string' ? inp.key : '', failed: false };
+    return makeOutcome(typeof inp?.key === 'string' ? inp.key : '', '');
   }
 
-  return { summary: '', failed: false };
+  return makeOutcome('', '');
+}
+
+/**
+ * Extracts a brief human-readable parameter hint (e.g. filter/group fields) for expanded sub-steps.
+ */
+export function formatToolSubStepHint(toolName: string, input: unknown): string {
+  const inp = asRecord(input);
+  if (!inp) return '';
+  if (toolName === 'workbench_query_dataset') {
+    const fields: string[] = [];
+    if (Array.isArray(inp.filters)) {
+      for (const item of inp.filters) {
+        const rec = asRecord(item);
+        if (typeof rec?.field === 'string' && rec.field && !fields.includes(rec.field)) {
+          fields.push(rec.field);
+        }
+      }
+    }
+    if (Array.isArray(inp.group_by)) {
+      for (const field of inp.group_by) {
+        if (typeof field === 'string' && field && !fields.includes(field)) {
+          fields.push(field);
+        }
+      }
+    }
+    return fields.slice(0, 3).join(', ');
+  }
+  return '';
 }

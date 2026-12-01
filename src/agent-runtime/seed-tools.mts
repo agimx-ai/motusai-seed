@@ -6,7 +6,7 @@ import {
   type ToolDefinition,
 } from '@earendil-works/pi-coding-agent';
 import type { TSchema } from 'typebox';
-import type { BuiltinAgentToolPolicy } from '../shared/agent-runtime.js';
+import { resolveAgentToolName, type BuiltinAgentToolPolicy } from '../shared/agent-runtime.js';
 
 export type DynamicAgentToolDescriptor = {
   provider_plugin_id: string;
@@ -28,13 +28,10 @@ export type DynamicAgentToolInvoker = (input: {
   signal?: AbortSignal;
 }) => Promise<unknown>;
 
-const VALID_TOOL_NAME = /^[a-z][a-z0-9_.-]{0,127}$/;
+const VALID_TOOL_NAME = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/;
 
 export function resolveToolName(descriptor: DynamicAgentToolDescriptor): string {
-  const alias = descriptor.annotations?.['agent.tool_name'];
-  if (typeof alias === 'string' && alias.trim()) return alias.trim();
-  if (descriptor.tool_name.trim()) return descriptor.tool_name.trim();
-  return `${descriptor.capability_id}.${descriptor.method}`;
+  return resolveAgentToolName(descriptor);
 }
 
 export function assertUniqueToolNames(names: readonly string[]): void {
@@ -54,16 +51,17 @@ export function filterToolsByPolicy(
   descriptors: readonly DynamicAgentToolDescriptor[],
   policy: BuiltinAgentToolPolicy,
 ): DynamicAgentToolDescriptor[] {
+  const visible = descriptors.filter((item) => item.annotations?.['agent.hidden'] !== true);
   if (policy === 'none') return [];
   if (policy === 'read_only') {
-    return descriptors.filter((item) => item.risk === 'read');
+    return visible.filter((item) => item.risk === 'read');
   }
   if (policy === 'attachments_only') {
-    return descriptors.filter(
+    return visible.filter(
       (item) => item.risk === 'read' && item.annotations?.['agent.attachment_reader'] === true,
     );
   }
-  return [...descriptors];
+  return visible;
 }
 
 function formatToolOutputText(result: unknown): string {

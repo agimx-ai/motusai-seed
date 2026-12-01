@@ -71,4 +71,62 @@ describe('builtin agent dynamic seed tools', () => {
     expect(tools[0]!.label).toBe('读取文件');
     expect(tools[1]!.label).toBe('write_workspace_file');
   });
+
+  it('filters out agent.hidden methods regardless of policy', () => {
+    const withHidden: DynamicAgentToolDescriptor[] = [
+      ...sampleTools,
+      {
+        provider_plugin_id: 'com.motusai.seed.terminal',
+        capability_id: 'terminal',
+        method: 'cancel',
+        tool_name: 'terminal_cancel',
+        description: 'Cancel terminal command',
+        risk: 'write',
+        annotations: { 'agent.tool': true, 'agent.hidden': true },
+      },
+    ];
+    expect(filterToolsByPolicy(withHidden, 'all').map((item) => item.method)).toEqual(['read_file', 'write_file']);
+  });
+
+  it('normalizes dotted fallback tool names without altering capability/method invocation args', async () => {
+    const invoker = vi.fn(async () => ({ ok: true }));
+    const dottedTools: DynamicAgentToolDescriptor[] = [
+      {
+        provider_plugin_id: 'com.motusai.seed.recording',
+        capability_id: 'recording',
+        method: 'start',
+        tool_name: '',
+        description: 'Start recording',
+        risk: 'write',
+        annotations: { 'agent.tool': true },
+      },
+      {
+        provider_plugin_id: 'com.motusai.seed.computer-use',
+        capability_id: 'computer_use.observation',
+        method: 'start',
+        tool_name: 'computer_use.observation.start',
+        description: 'Start observation',
+        risk: 'read',
+        annotations: { 'agent.tool': true },
+      },
+    ];
+    const tools = buildSeedAgentTools(dottedTools, 'all', invoker);
+    expect(tools.map((tool) => tool.name)).toEqual(['recording_start', 'computer_use_observation_start']);
+
+    await tools[0]!.execute('c1', {}, undefined, undefined, undefined as never);
+    await tools[1]!.execute('c2', {}, undefined, undefined, undefined as never);
+    expect(invoker).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({ capability: 'recording', method: 'start' }),
+    );
+    expect(invoker).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({ capability: 'computer_use.observation', method: 'start' }),
+    );
+  });
+
+  it('rejects dotted or overly long tool names in assertUniqueToolNames', () => {
+    expect(() => assertUniqueToolNames(['recording.start'])).toThrow(/Invalid/);
+    expect(() => assertUniqueToolNames(['a'.repeat(65)])).toThrow(/Invalid/);
+  });
 });

@@ -334,4 +334,54 @@ describe('generic Cloud relay client', () => {
       plugin_id: 'com.example.plugin', capability_id: 'search', method: 'run', payload: {} }))
       .rejects.toMatchObject({ code: 'credit_relay_outcome_uncertain' })
   })
+
+  it('surfaces nested upstream error messages on HTTP 400 from startRelayStream', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(
+      Response.json(
+        { error: { message: 'Invalid parameter: encrypted_content is invalid', type: 'invalid_request_error' } },
+        { status: 400 },
+      ),
+    ))
+    const client = new CreditBillingClient('https://cloud.example.com', async () => 'access-token')
+    await expect(client.startRelayStream({
+      call_id: 'a9505c1e-9f5d-4658-a3e1-594a8bab2432',
+      plugin_id: 'com.example.plugin',
+      capability_id: 'hosted_models',
+      method: 'complete',
+      payload: { model: 'gpt-6-luna', stream: true },
+    })).rejects.toMatchObject({
+      code: 'credit_service_error',
+      status: 400,
+      message: 'Invalid parameter: encrypted_content is invalid',
+    })
+  })
+
+  it('unwraps OpenRouter error.metadata.raw details when message is generic', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(
+      Response.json(
+        {
+          error: {
+            message: 'Provider returned error',
+            metadata: {
+              provider_name: 'OpenAI',
+              raw: JSON.stringify({ error: { message: 'Duplicate item found' } }),
+            },
+          },
+        },
+        { status: 400 },
+      ),
+    ))
+    const client = new CreditBillingClient('https://cloud.example.com', async () => 'access-token')
+    await expect(client.startRelayStream({
+      call_id: 'a9505c1e-9f5d-4658-a3e1-594a8bab2432',
+      plugin_id: 'com.example.plugin',
+      capability_id: 'hosted_models',
+      method: 'complete',
+      payload: { model: 'gpt-6-luna', stream: true },
+    })).rejects.toMatchObject({
+      code: 'credit_service_error',
+      status: 400,
+      message: 'OpenAI: Duplicate item found',
+    })
+  })
 })

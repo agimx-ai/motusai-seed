@@ -6,6 +6,7 @@ import type {
   WorkbenchAssistantProfile,
 } from '../../../shared/agent-runtime';
 import type { WorkbenchBuildAttachment } from '../../../shared/contracts';
+import { userFacingErrorMessage } from '../../lib/errors';
 import type { WorkbenchCanvasAiPhase } from './workbench-canvas-context';
 
 export type WorkbenchMessageMetadata = {
@@ -159,7 +160,7 @@ export function sessionMessagesToUIMessages(messages: BuiltinAgentSessionMessage
       if (msg.error?.trim()) {
         target.parts.push({
           type: 'text',
-          text: `> **Error**: ${msg.error.trim()}`,
+          text: `> **Error**: ${userFacingErrorMessage(msg.error)}`,
         });
       }
       continue;
@@ -614,7 +615,7 @@ export class ElectronWorkbenchChatTransport implements ChatTransport<WorkbenchUI
                   closeText();
                   const errText =
                     typeof evt.payload.error === 'string' && evt.payload.error
-                      ? evt.payload.error
+                      ? userFacingErrorMessage(evt.payload.error)
                       : 'AI 构建运行失败。';
                   safeEnqueue({ type: 'error', errorText: errText });
                   break;
@@ -644,7 +645,7 @@ export class ElectronWorkbenchChatTransport implements ChatTransport<WorkbenchUI
               closeReasoning();
               closeText();
               if (polled.run.status === 'failed' && polled.run.error && !polled.events.some((e) => e.type === 'run.failed')) {
-                safeEnqueue({ type: 'error', errorText: polled.run.error });
+                safeEnqueue({ type: 'error', errorText: userFacingErrorMessage(polled.run.error) });
               }
               if (stepOpen) {
                 safeEnqueue({ type: 'finish-step' });

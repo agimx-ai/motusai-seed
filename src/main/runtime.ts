@@ -8,6 +8,7 @@ import { buildConfig } from '../shared/build-config.generated';
 import {
   BUILTIN_AGENT_STORAGE_ID,
   LEGACY_AGENT_HARNESS_PLUGIN_ID,
+  resolveAgentToolName,
   type BuiltinAgentOperation,
 } from '../shared/agent-runtime';
 import {
@@ -4850,8 +4851,13 @@ export class SeedRuntime {
         if (capability.exposure === 'local') continue;
         for (const method of capability.methods) {
           if (method.annotations?.['agent.tool'] !== true) continue;
-          const alias = method.annotations?.['agent.tool_name'];
-          const toolName = typeof alias === 'string' && alias.trim() ? alias.trim() : `${capability.id}.${method.name}`;
+          if (method.annotations?.['agent.hidden'] === true) continue;
+          const toolName = resolveAgentToolName({
+            capability_id: capability.id,
+            method: method.name,
+            annotations: method.annotations,
+          });
+          if (!toolName) continue;
           entries.push({ plugin, capability, method, toolName });
         }
       }

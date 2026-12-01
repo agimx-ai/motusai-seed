@@ -709,6 +709,7 @@
       "emptyHint": "支持增量改版、增删 SQLite 本地字段与实时热重载预览",
       "thinking": "正在思考并规划修改…",
       "reasoningStreaming": "正在思考…",
+      "thinkingFor": "正在思考 {{duration}}",
       "reasoningDone": "查看思考过程",
       "stepsCompleted": "已完成 {{count}} 个步骤",
       "workedFor": "用时 {{duration}}",
@@ -766,7 +767,8 @@
         "waitingFix": "等待修复",
         "sampleRows": "{{count}} 条样本",
         "rowsCount": "{{count}} 条",
-        "actionsCount": "{{count}} 项操作"
+        "actionsCount": "{{count}} 项操作",
+        "callCount": "{{count}} 次"
       }
     },
     "mention": {

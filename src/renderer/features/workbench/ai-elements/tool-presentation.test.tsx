@@ -78,7 +78,29 @@ describe('workbench tool presentation & i18n', () => {
         false,
         zh.t.bind(zh),
       ),
-    ).toEqual({ summary: 'channel_demands · 2 条', failed: false });
+    ).toEqual({
+      target: 'channel_demands',
+      badge: '2 条',
+      summary: 'channel_demands · 2 条',
+      failed: false,
+    });
+
+    expect(
+      summarizeWorkbenchToolOutcome(
+        'workbench_query_dataset',
+        { datasetId: 'oms_channel_report_v1' },
+        { dataset_id: 'oms_channel_report_v1', rows: [{ id: 1 }, { id: 2 }] },
+        false,
+        false,
+        zh.t.bind(zh),
+        { datasetDisplayNames: { oms_channel_report_v1: '渠道填报明细' } },
+      ),
+    ).toEqual({
+      target: '渠道填报明细',
+      badge: '2 条',
+      summary: '渠道填报明细 · 2 条',
+      failed: false,
+    });
 
     expect(
       summarizeWorkbenchToolOutcome(
@@ -89,7 +111,7 @@ describe('workbench tool presentation & i18n', () => {
         false,
         en.t.bind(en),
       ),
-    ).toEqual({ summary: '3 actions', failed: false });
+    ).toEqual({ target: '', badge: '3 actions', summary: '3 actions', failed: false });
 
     expect(
       summarizeWorkbenchToolOutcome(
@@ -100,7 +122,7 @@ describe('workbench tool presentation & i18n', () => {
         false,
         zh.t.bind(zh),
       ),
-    ).toEqual({ summary: 'saveDraft', failed: false });
+    ).toEqual({ target: 'saveDraft', badge: '', summary: 'saveDraft', failed: false });
 
     expect(
       summarizeWorkbenchToolOutcome(
@@ -111,7 +133,7 @@ describe('workbench tool presentation & i18n', () => {
         false,
         zh.t.bind(zh),
       ),
-    ).toEqual({ summary: 'drafts · 1 条', failed: false });
+    ).toEqual({ target: 'drafts', badge: '1 条', summary: 'drafts · 1 条', failed: false });
 
     expect(
       summarizeWorkbenchToolOutcome(
@@ -122,14 +144,44 @@ describe('workbench tool presentation & i18n', () => {
         false,
         en.t.bind(en),
       ),
-    ).toEqual({ summary: 'last_filter', failed: false });
+    ).toEqual({ target: 'last_filter', badge: '', summary: 'last_filter', failed: false });
   });
 
-  it('renders localized copilot step titles in ChainOfThought instead of raw tool IDs', async () => {
+  it('renders single-line shimmer during thinking and hides thinking events once completed', async () => {
     const zh = i18next.createInstance();
     await zh.init({ lng: 'zh-CN', defaultNS: 'app', resources: seedI18nResources, initAsync: false });
+    const en = i18next.createInstance();
+    await en.init({ lng: 'en-US', defaultNS: 'app', resources: seedI18nResources, initAsync: false });
 
-    const steps: ChainOfThoughtStep[] = [
+    const pureThinkingSteps: ChainOfThoughtStep[] = [
+      { kind: 'reasoning', id: 'r-only', text: '**Clarifying report quantities**', streaming: true },
+    ];
+
+    const { rerender, container } = render(
+      <I18nextProvider i18n={en}>
+        <ChainOfThought steps={pureThinkingSteps} isStreaming={true} startedAt={Date.now() - 12000} />
+      </I18nextProvider>,
+    );
+
+    expect(screen.getByText(/Thinking for \d+s/)).toBeTruthy();
+    expect(screen.queryByText(/Clarifying report quantities/)).toBeNull();
+    expect(screen.queryByRole('button')).toBeNull();
+
+    // Once pure thinking finishes without tool calls, nothing remains rendered.
+    rerender(
+      <I18nextProvider i18n={en}>
+        <ChainOfThought
+          steps={[{ kind: 'reasoning', id: 'r-only', text: '**Clarifying report quantities**', streaming: false }]}
+          isStreaming={false}
+          durationMs={12000}
+        />
+      </I18nextProvider>,
+    );
+    expect(container.innerHTML).toBe('');
+
+    const mixedSteps: ChainOfThoughtStep[] = [
+      { kind: 'reasoning', id: 'r-1', text: '先核对今天是否有新增或修改的渠道填报记录', streaming: false },
+      { kind: 'reasoning', id: 'r-empty', text: '   ', streaming: false },
       {
         kind: 'tool',
         id: 'step-1',
@@ -138,8 +190,8 @@ describe('workbench tool presentation & i18n', () => {
           toolCallId: 'call-1',
           toolName: 'workbench_query_dataset',
           state: 'output-available',
-          input: { datasetId: 'channel_demands' },
-          output: { dataset_id: 'channel_demands', rows: [{ id: 1 }, { id: 2 }, { id: 3 }] },
+          input: { datasetId: 'oms_channel_report_v1', filters: [{ field: 'updated_at', op: 'gte', value: '2026-11-28' }] },
+          output: { dataset_id: 'oms_channel_report_v1', rows: [{ id: 1 }, { id: 2 }, { id: 3 }] },
         },
       },
       {
@@ -148,6 +200,30 @@ describe('workbench tool presentation & i18n', () => {
         part: {
           type: 'dynamic-tool',
           toolCallId: 'call-2',
+          toolName: 'workbench_query_dataset',
+          state: 'output-available',
+          input: { datasetId: 'oms_channel_report_v1', group_by: ['channel'] },
+          output: { dataset_id: 'oms_channel_report_v1', rows: [{ channel: 'jd' }] },
+        },
+      },
+      {
+        kind: 'tool',
+        id: 'step-3',
+        part: {
+          type: 'dynamic-tool',
+          toolCallId: 'call-3',
+          toolName: 'workbench_query_dataset',
+          state: 'output-available',
+          input: { datasetId: 'oms_channel_report_v1' },
+          output: { dataset_id: 'oms_channel_report_v1', rows: [] },
+        },
+      },
+      {
+        kind: 'tool',
+        id: 'step-4',
+        part: {
+          type: 'dynamic-tool',
+          toolCallId: 'call-4',
           toolName: 'workbench_list_actions',
           state: 'output-available',
           input: {},
@@ -158,17 +234,36 @@ describe('workbench tool presentation & i18n', () => {
 
     render(
       <I18nextProvider i18n={zh}>
-        <ChainOfThought steps={steps} durationMs={13000} />
+        <ChainOfThought
+          steps={mixedSteps}
+          durationMs={13000}
+          datasetDisplayNames={{ oms_channel_report_v1: '渠道填报明细' }}
+        />
       </I18nextProvider>,
     );
 
-    fireEvent.click(screen.getByRole('button'));
+    const toggle = screen.getByRole('button', { name: /用时 13s/ });
+    fireEvent.click(toggle);
 
-    expect(screen.getByText('查询企业数据')).toBeTruthy();
-    expect(screen.getByText('channel_demands · 3 条')).toBeTruthy();
+    // Completed timeline omits thinking events and only displays grouped tool steps.
+    expect(screen.queryByText(/先核对今天/)).toBeNull();
+    expect(screen.queryByText('查看思考过程')).toBeNull();
+
+    // Consecutive 3 calls to the same dataset are merged with human display name & count badge
+    const groupRow = screen.getByRole('button', { name: /查询企业数据.*渠道填报明细.*3 次/ });
+    expect(screen.queryByText('oms_channel_report_v1')).toBeNull();
+    expect(screen.queryByText('workbench_query_dataset')).toBeNull();
+
+    // Expanding the group reveals individual sub-calls and row counts
+    fireEvent.click(groupRow);
+    expect(screen.getByText('#1')).toBeTruthy();
+    expect(screen.getByText('updated_at')).toBeTruthy();
+    expect(screen.getByText('3 条')).toBeTruthy();
+    expect(screen.getByText('#2')).toBeTruthy();
+    expect(screen.getByText('channel')).toBeTruthy();
+
     expect(screen.getByText('查看页面可用操作')).toBeTruthy();
     expect(screen.getByText('2 项操作')).toBeTruthy();
-    expect(screen.queryByText('workbench_query_dataset')).toBeNull();
     expect(screen.queryByText('workbench_list_actions')).toBeNull();
   });
 

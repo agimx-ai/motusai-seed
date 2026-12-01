@@ -452,3 +452,26 @@ export type BuiltinAgentRuntimeEvent =
       type: 'host.diagnostic';
       entry: HostDiagnosticEvent;
     };
+
+/**
+ * Resolves and normalizes a plugin capability method into an OpenAI/LLM-compatible tool name
+ * (`^[a-zA-Z0-9_-]+$`, max 64 chars).
+ */
+export function resolveAgentToolName(descriptor: {
+  capability_id: string;
+  method: string;
+  tool_name?: string;
+  annotations?: Record<string, unknown>;
+}): string {
+  const alias = descriptor.annotations?.['agent.tool_name'];
+  const candidate =
+    typeof alias === 'string' && alias.trim()
+      ? alias.trim()
+      : typeof descriptor.tool_name === 'string' && descriptor.tool_name.trim()
+        ? descriptor.tool_name.trim()
+        : `${descriptor.capability_id}_${descriptor.method}`;
+  return candidate
+    .replace(/[^a-zA-Z0-9_-]+/g, '_')
+    .replace(/^[^a-zA-Z0-9]+/, '')
+    .slice(0, 64);
+}

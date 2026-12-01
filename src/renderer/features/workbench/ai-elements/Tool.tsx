@@ -1,6 +1,5 @@
 import {
   AlertCircle,
-  CheckCircle2,
   ChevronDown,
   ChevronRight,
   Loader2,
@@ -37,7 +36,7 @@ export function Tool({ part }: { part: DynamicToolUIPart }) {
   const outputValue = part.state === 'output-available' ? part.output : undefined;
   const errorText = part.state === 'output-error' ? part.errorText : undefined;
 
-  const { summary, failed } = summarizeWorkbenchToolOutcome(
+  const { target, badge, failed } = summarizeWorkbenchToolOutcome(
     part.toolName,
     part.input,
     outputValue,
@@ -51,12 +50,6 @@ export function Tool({ part }: { part: DynamicToolUIPart }) {
     pluginToolDisplayNames,
   });
 
-  const statusTone = isRunning
-    ? 'text-primary'
-    : failed || isHardError
-      ? 'text-amber-600 dark:text-amber-400'
-      : 'text-emerald-600 dark:text-emerald-400';
-
   return (
     <div className="w-full overflow-hidden rounded-xl border border-border/75 bg-muted/35">
       <button
@@ -64,20 +57,26 @@ export function Tool({ part }: { part: DynamicToolUIPart }) {
         onClick={() => setOpen((prev) => !prev)}
         className="flex w-full items-center gap-2 px-2.5 py-1.5 text-left text-[11px] transition-colors hover:bg-muted/70"
       >
-        <span className={`shrink-0 ${statusTone}`}>
+        <span className="shrink-0">
           {isRunning ? (
-            <Loader2 size={12} className="animate-spin" />
+            <Loader2 size={12} className="animate-spin text-primary" />
           ) : failed || isHardError ? (
-            <AlertCircle size={12} />
+            <AlertCircle size={12} className="text-amber-600 dark:text-amber-400" />
           ) : (
-            <CheckCircle2 size={12} />
+            <span className="inline-flex text-muted-foreground">{pres.icon}</span>
           )}
         </span>
-        <span className="shrink-0 text-muted-foreground">{pres.icon}</span>
-        <span className="min-w-0 flex-1 truncate font-medium text-foreground">{title}</span>
-        {summary && (
-          <span className="max-w-[110px] shrink-0 truncate rounded bg-background/80 px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
-            {summary}
+        <span className="min-w-0 flex flex-1 items-center gap-1.5">
+          <span className="shrink-0 font-medium text-foreground">{title}</span>
+          {target && (
+            <span className="min-w-0 truncate text-[10.5px] text-muted-foreground/80">
+              {target}
+            </span>
+          )}
+        </span>
+        {badge && (
+          <span className="shrink-0 tabular-nums rounded bg-background/80 px-1.5 py-0.5 text-[10px] text-muted-foreground">
+            {badge}
           </span>
         )}
         <span className="shrink-0 text-muted-foreground">
