@@ -7,7 +7,7 @@ import {
   X,
 } from 'lucide-react';
 import { AnimatePresence, LayoutGroup } from 'motion/react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from '@motus-ai/seed-sdk';
 import { Button, Input, Tooltip, useReducedMotion } from '@motus-ai/seed-sdk/react';
@@ -144,6 +144,14 @@ function deriveInitialAppName(prompt: string, fallback = '新微应用'): string
     .trim();
   const short = cleaned.slice(0, 18).trim();
   return short || fallback;
+}
+
+function resolvePendingAskLayout(
+  appId: string,
+  snap: WorkbenchSnapshot | null,
+): 'centered' | 'docked' | null {
+  if (!appId || !snap?.pendingAskAppIds?.includes(appId)) return null;
+  return snap.unbuiltAppIds?.includes(appId) ? 'centered' : 'docked';
 }
 
 export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
@@ -291,8 +299,18 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
 
   const activeAppIdRef = useRef('');
   const selectingAppIdRef = useRef<string | null>(null);
+  const initialSnapshotAppliedRef = useRef(false);
   const pendingAskCheckSeqRef = useRef(0);
   const lastCheckedPendingAskAppRef = useRef('');
+  const lastDrawerLayoutRef = useRef<{
+    appId: string;
+    state: 'centered' | 'open' | 'closed';
+    animated: boolean;
+  }>({
+    appId: '',
+    state: 'closed',
+    animated: false,
+  });
 
   const activeAppId = snapshot?.manifest.activeAppId || snapshot?.manifest.apps[0]?.id || '';
   activeAppIdRef.current = selectingAppIdRef.current ?? scaffoldingAppIdRef.current ?? activeAppId;
@@ -337,6 +355,28 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
     setLoadError(null);
     try {
       const next = await window.motusSeed.workbenchCall<WorkbenchSnapshot>({ type: 'snapshot' });
+      if (!initialSnapshotAppliedRef.current) {
+        initialSnapshotAppliedRef.current = true;
+        const firstAppId = next.manifest.activeAppId || next.manifest.apps[0]?.id || '';
+        if (!workbenchSidebar.snapshot().creatingNew && firstAppId && next.pendingAskAppIds !== undefined) {
+          lastCheckedPendingAskAppRef.current = firstAppId;
+          activeAppIdRef.current = firstAppId;
+          const initialLayout = resolvePendingAskLayout(firstAppId, next);
+          if (initialLayout === 'centered') {
+            setInitialBuild({ appId: firstAppId, prompt: '', stageRevealed: false });
+            workbenchSidebar.setAppClarifying(firstAppId, true);
+            setEditMode(true);
+            workbenchSidebar.setEditMode(true);
+            setBuilderPanelOpen(true);
+          } else if (initialLayout === 'docked') {
+            setInitialBuild(null);
+            workbenchSidebar.setAppClarifying(firstAppId, false);
+            setEditMode(true);
+            workbenchSidebar.setEditMode(true);
+            setBuilderPanelOpen(true);
+          }
+        }
+      }
       setSnapshot(next);
       workbenchSidebar.syncFromSnapshot(next);
       return next;
@@ -398,6 +438,7 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
 
   useEffect(() => {
     if (creatingNew || !activeAppId || !snapshot || initialBuild) return;
+    if (snapshot.pendingAskAppIds !== undefined) return;
     if (selectingAppIdRef.current && selectingAppIdRef.current !== activeAppId) return;
     if (lastCheckedPendingAskAppRef.current === activeAppId) return;
     lastCheckedPendingAskAppRef.current = activeAppId;
@@ -503,6 +544,7 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
   const handleSelectApp = useCallback(
     async (appId: string) => {
       const isClarifyingDraft = workbenchSidebar.snapshot().clarifyingAppIds.includes(appId);
+      const optimisticLayout = resolvePendingAskLayout(appId, snapshot);
       pendingAskCheckSeqRef.current += 1;
       selectingAppIdRef.current = appId;
       lastCheckedPendingAskAppRef.current = appId;
@@ -517,8 +559,20 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
       setBuilderExitMounted(false);
       setCopilotExitMounted(false);
       workbenchSidebar.setCreatingNew(false);
-      if (isClarifyingDraft) {
+      setSnapshot((prev) =>
+        prev ? { ...prev, manifest: { ...prev.manifest, activeAppId: appId } } : prev,
+      );
+      if (isClarifyingDraft || optimisticLayout === 'centered') {
         setInitialBuild({ appId, prompt: '', stageRevealed: false });
+        if (optimisticLayout === 'centered') {
+          workbenchSidebar.setAppClarifying(appId, true);
+        }
+        setEditMode(true);
+        workbenchSidebar.setEditMode(true);
+        setBuilderPanelOpen(true);
+      } else if (optimisticLayout === 'docked') {
+        setInitialBuild(null);
+        workbenchSidebar.setAppClarifying(appId, false);
         setEditMode(true);
         workbenchSidebar.setEditMode(true);
         setBuilderPanelOpen(true);
@@ -530,8 +584,29 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
       try {
         await window.motusSeed.workbenchCall({ type: 'app.select', appId });
         const nextSnap = await refreshSnapshot();
-        if (activeAppIdRef.current === appId) {
-          await checkAndRestorePendingQuestionForApp(appId, nextSnap);
+        if (activeAppIdRef.current === appId && !workbenchSidebar.snapshot().creatingNew) {
+          if (nextSnap?.pendingAskAppIds !== undefined) {
+            const nextLayout = resolvePendingAskLayout(appId, nextSnap);
+            if (nextLayout === 'centered') {
+              setInitialBuild({ appId, prompt: '', stageRevealed: false });
+              workbenchSidebar.setAppClarifying(appId, true);
+              setEditMode(true);
+              workbenchSidebar.setEditMode(true);
+              setBuilderPanelOpen(true);
+            } else if (nextLayout === 'docked') {
+              setInitialBuild(null);
+              workbenchSidebar.setAppClarifying(appId, false);
+              setEditMode(true);
+              workbenchSidebar.setEditMode(true);
+              setBuilderPanelOpen(true);
+            } else if (optimisticLayout !== null && !workbenchSidebar.snapshot().clarifyingAppIds.includes(appId)) {
+              setInitialBuild(null);
+              setEditMode(false);
+              workbenchSidebar.setEditMode(false);
+            }
+          } else {
+            await checkAndRestorePendingQuestionForApp(appId, nextSnap);
+          }
         }
       } catch (error) {
         toast.error(userFacingErrorMessage(error));
@@ -541,7 +616,7 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
         }
       }
     },
-    [checkAndRestorePendingQuestionForApp, refreshSnapshot],
+    [checkAndRestorePendingQuestionForApp, refreshSnapshot, snapshot],
   );
 
   const handlePickAndInspectSeedApp = useCallback(async () => {
@@ -1282,6 +1357,40 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
     [activeAppId, initialBuild, loadBundleForApp, revealBuildStage, t],
   );
 
+  const derivedEffectiveAppId = activeInitialBuild?.appId || activeAppId || '';
+  const derivedIsEditStage = editMode || Boolean(activeInitialBuild);
+  const derivedIsCenteredClarify = Boolean(
+    activeInitialBuild && activeInitialBuild.appId === derivedEffectiveAppId && !activeInitialBuild.stageRevealed,
+  );
+  const derivedShowBuildRightPanel =
+    derivedIsEditStage && (derivedIsCenteredClarify || builderPanelOpen || Boolean(pendingPrompt));
+  const drawerState: 'centered' | 'open' | 'closed' = derivedIsCenteredClarify
+    ? 'centered'
+    : derivedShowBuildRightPanel
+      ? 'open'
+      : 'closed';
+  const isSameAppLayoutTransition = Boolean(
+    !loading && derivedEffectiveAppId && lastDrawerLayoutRef.current.appId === derivedEffectiveAppId,
+  );
+  const drawerLayoutAnimated = Boolean(
+    isSameAppLayoutTransition &&
+      !derivedIsCenteredClarify &&
+      !resizingBuilderPanel &&
+      !reducedMotion &&
+      (lastDrawerLayoutRef.current.state !== drawerState || lastDrawerLayoutRef.current.animated),
+  );
+  const animateDrawerHorizontal = drawerLayoutAnimated;
+  const animateStagePane = Boolean(drawerLayoutAnimated && !resizingCopilotPanel);
+
+  useLayoutEffect(() => {
+    if (loading || !derivedEffectiveAppId) return;
+    lastDrawerLayoutRef.current = {
+      appId: derivedEffectiveAppId,
+      state: drawerState,
+      animated: drawerLayoutAnimated,
+    };
+  }, [derivedEffectiveAppId, drawerLayoutAnimated, drawerState, loading]);
+
   if (loading) {
     return (
       <div className="flex h-full items-center justify-center gap-2 text-sm text-muted-foreground">
@@ -1502,10 +1611,9 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
               style={{
                 opacity: isCenteredClarify ? 0 : 1,
                 transform: isCenteredClarify ? 'translate3d(-16px, 0, 0)' : 'translate3d(0, 0, 0)',
-                transition:
-                  resizingBuilderPanel || resizingCopilotPanel || reducedMotion
-                    ? 'none'
-                    : 'opacity 240ms ease-out 60ms, transform 320ms cubic-bezier(0.22, 1, 0.36, 1)',
+                transition: animateStagePane
+                  ? 'opacity 240ms ease-out 60ms, transform 320ms cubic-bezier(0.22, 1, 0.36, 1)'
+                  : 'none',
               }}
             >
               {!isCenteredClarify && (
@@ -1550,7 +1658,7 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
 
             <div
               data-slot="workbench-builder-drawer"
-              data-state={isCenteredClarify ? 'centered' : showBuildRightPanel ? 'open' : 'closed'}
+              data-state={drawerState}
               aria-hidden={!isCenteredClarify && !showBuildRightPanel}
               inert={!isCenteredClarify && !showBuildRightPanel ? true : undefined}
               className={
@@ -1564,10 +1672,9 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
                   : showBuildRightPanel
                     ? `${builderDrawerTotalWidth}px`
                     : '0px',
-                transition:
-                  resizingBuilderPanel || reducedMotion
-                    ? 'none'
-                    : 'width 300ms cubic-bezier(0.22, 1, 0.36, 1)',
+                transition: animateDrawerHorizontal
+                  ? 'width 300ms cubic-bezier(0.22, 1, 0.36, 1)'
+                  : 'none',
               }}
             >
               <div
@@ -1575,12 +1682,11 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
                 className="flex h-full min-h-0 shrink-0"
                 style={{
                   width: isCenteredClarify ? '100%' : `${builderDrawerTotalWidth}px`,
-                  opacity: showBuildRightPanel ? 1 : 0,
-                  transform: showBuildRightPanel ? 'translate3d(0, 0, 0)' : 'translate3d(20px, 0, 0)',
-                  transition:
-                    resizingBuilderPanel || reducedMotion
-                      ? 'none'
-                      : 'transform 260ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms ease-out',
+                  opacity: isCenteredClarify || showBuildRightPanel ? 1 : 0,
+                  transform: isCenteredClarify || showBuildRightPanel ? 'translate3d(0, 0, 0)' : 'translate3d(20px, 0, 0)',
+                  transition: animateDrawerHorizontal
+                    ? 'transform 260ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms ease-out'
+                    : 'none',
                 }}
               >
                 {!isCenteredClarify && (

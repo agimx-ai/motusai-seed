@@ -261,4 +261,88 @@ describe('WorkbenchSandboxFrame in-process srcDoc sandbox', () => {
     rerender(makeElement([], 'sel-1'));
     expect(getSelectModeMessages()).toEqual([true, false, true, false, true]);
   });
+
+  it('keeps newly mounted iframe hidden with opacity-0 until dark theme & bundle mount to prevent cold-start white flash', async () => {
+    const html = '<!doctype html><html><body><script type="module" src="seed-workbench://sandbox/bootstrap.js"></script></body></html>';
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(html, { status: 200 })));
+    Object.defineProperty(window, 'motusSeed', {
+      configurable: true,
+      value: { workbenchCopilotSync: vi.fn().mockResolvedValue(undefined) },
+    });
+    Object.defineProperty(window, 'motusWindow', {
+      configurable: true,
+      value: { platform: 'darwin' },
+    });
+
+    const { container } = render(
+      <WorkbenchSandboxFrame
+        appId="app-kanban"
+        bundle={{
+          appId: 'app-kanban',
+          bundleHash: 'hash-kanban-1',
+          bundleJs: '',
+          appCss: '',
+          updatedAt: '2026-12-01T10:00:00Z',
+          source: 'published',
+        }}
+        resolvedTheme="dark"
+        onRuntimeError={vi.fn()}
+        onRequestAutoFix={vi.fn()}
+        onRequestRollback={vi.fn()}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(container.querySelector('iframe')).not.toBeNull();
+    });
+
+    const iframe = container.querySelector('iframe') as HTMLIFrameElement;
+    expect(iframe.className).toContain('opacity-0');
+    expect(iframe.className).toContain('bg-[var(--seed-canvas-bg)]');
+    expect(iframe.style.opacity).toBe('');
+    expect(iframe.getAttribute('srcdoc')).toBe(html);
+
+    const postMessage = vi.fn();
+    const fakeContentWindow = { postMessage } as unknown as Window;
+    Object.defineProperty(iframe, 'contentWindow', { configurable: true, value: fakeContentWindow });
+
+    act(() => {
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          origin: 'null',
+          source: fakeContentWindow,
+          data: { channel: 'seed-workbench:ready' },
+        }),
+      );
+    });
+
+    expect(iframe.className).toContain('opacity-0');
+    expect(postMessage).toHaveBeenCalledWith(
+      expect.objectContaining({ channel: 'seed-workbench:theme', theme: 'dark' }),
+      '*',
+    );
+    expect(postMessage).toHaveBeenCalledWith(
+      expect.objectContaining({ channel: 'seed-workbench:load', appId: 'app-kanban', bundleHash: 'hash-kanban-1' }),
+      '*',
+    );
+
+    act(() => {
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          origin: 'null',
+          source: fakeContentWindow,
+          data: {
+            channel: 'seed-workbench:mounted',
+            appId: 'app-kanban',
+            bundleHash: 'hash-kanban-1',
+            source: 'published',
+          },
+        }),
+      );
+    });
+
+    expect(iframe.className).toContain('opacity-100');
+    expect(iframe.className).not.toContain('opacity-0');
+    expect(iframe.style.opacity).toBe('');
+  });
 });

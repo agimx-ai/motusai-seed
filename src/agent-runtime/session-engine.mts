@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { lstat, mkdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
-import { basename, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { lstat, mkdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type { ThinkingLevel } from '@earendil-works/pi-agent-core';
 import { contentText, type Api, type ImageContent, type Model, type ToolResultMessage } from '@earendil-works/pi-ai';
 import {
@@ -288,6 +288,7 @@ export class BuiltinAgentSessionEngine {
   private readonly contexts = new Map<string, ContextRecord>();
   private readonly runs = new Map<string, RunRuntimeSlot>();
   private readonly resumedQuestions = new Map<string, ResumedQuestionRecord>();
+  private readonly danglingAskCache = new Map<string, { mtimeMs: number; size: number; hasDangling: boolean }>();
   private readonly eventIds = new Map<string, string>();
   private persistQueue: Promise<void> = Promise.resolve();
 
@@ -766,6 +767,66 @@ export class BuiltinAgentSessionEngine {
       ...(activeRun ? { run: activeRun } : {}),
       ...(resumedPendingQuestion ? { pending_question: resumedPendingQuestion } : {}),
     };
+  }
+
+  async listPendingQuestionContexts(input: {
+    owner_id: string;
+    profile?: BuiltinAgentProfileId;
+  }): Promise<{ context_ids: string[] }> {
+    const contextIds: string[] = [];
+    for (const record of this.contexts.values()) {
+      if (record.owner_id !== input.owner_id) continue;
+      if (input.profile && record.profile !== input.profile) continue;
+      const sessionId = record.active_session_id;
+      if (!sessionId) continue;
+
+      const activeRun = Array.from(this.runs.values())
+        .filter(
+          (slot) =>
+            slot.state.owner_id === input.owner_id &&
+            slot.state.context_id === record.context_id &&
+            slot.state.session_id === sessionId,
+        )
+        .at(-1)?.state;
+      if (activeRun?.status === 'running') {
+        if (activeRun.pending_question) {
+          contextIds.push(record.context_id);
+        }
+        continue;
+      }
+
+      const sessionFile = record.session_files[sessionId];
+      if (!sessionFile) continue;
+      let fileStats;
+      try {
+        fileStats = await stat(sessionFile);
+      } catch {
+        continue;
+      }
+      const cached = this.danglingAskCache.get(sessionFile);
+      if (cached && cached.mtimeMs === fileStats.mtimeMs && cached.size === fileStats.size) {
+        if (cached.hasDangling) {
+          contextIds.push(record.context_id);
+        }
+        continue;
+      }
+
+      try {
+        const manager = SessionManager.open(sessionFile, dirname(sessionFile));
+        const hasDangling = Boolean(extractDanglingPendingQuestion(manager, sessionId));
+        this.danglingAskCache.set(sessionFile, {
+          mtimeMs: fileStats.mtimeMs,
+          size: fileStats.size,
+          hasDangling,
+        });
+        if (hasDangling) {
+          contextIds.push(record.context_id);
+        }
+      } catch {
+        // Ignore unreadable or corrupt session files when scanning snapshots.
+      }
+    }
+    return { context_ids: contextIds };
   }
 
   async resetSession(input: {

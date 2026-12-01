@@ -1984,10 +1984,10 @@ export function WorkbenchAssistantPanel({
             {pendingQuestion ? (
               <motion.div
                 key={`copilot-question-${pendingQuestion.question_id}`}
-                initial={reducedMotion ? false : { opacity: 0, y: 6 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={reducedMotion ? undefined : { opacity: 0, y: 4 }}
-                transition={{ duration: reducedMotion ? 0 : 0.14, ease: 'easeOut' }}
+                initial={reducedMotion ? false : { opacity: 0, y: 10, scale: 0.99 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={reducedMotion ? undefined : { opacity: 0, y: 6, scale: 0.99 }}
+                transition={reducedMotion ? { duration: 0 } : { duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
                 className={isDockedCopilot ? '' : 'p-2.5'}
               >
                 <WorkbenchQuestionCard
@@ -2250,9 +2250,12 @@ export function WorkbenchAssistantPanel({
 
   // Edit Mode (`workbench-build`): Centered Clarification OR Docked Right Studio Builder Panel
   return (
-    <aside
+    <motion.aside
       aria-label={t('workbench.builder.title')}
       data-presentation={presentation}
+      initial={isCenteredBuild && !reducedMotion ? { opacity: 0, y: 8 } : false}
+      animate={{ opacity: 1, y: 0 }}
+      transition={reducedMotion ? { duration: 0 } : { duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
       className={
         isCenteredBuild
           ? '@container flex h-full min-h-0 w-full flex-col overflow-hidden bg-transparent'
@@ -2295,10 +2298,10 @@ export function WorkbenchAssistantPanel({
             {pendingQuestion ? (
               <motion.div
                 key={`build-question-${pendingQuestion.question_id}`}
-                initial={reducedMotion ? false : { opacity: 0, y: 6 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={reducedMotion ? undefined : { opacity: 0, y: 4 }}
-                transition={{ duration: reducedMotion ? 0 : 0.14, ease: 'easeOut' }}
+                initial={reducedMotion ? false : { opacity: 0, y: 10, scale: 0.99 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={reducedMotion ? undefined : { opacity: 0, y: 6, scale: 0.99 }}
+                transition={reducedMotion ? { duration: 0 } : { duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
               >
                 <WorkbenchQuestionCard
                   question={pendingQuestion}
@@ -2501,6 +2504,6 @@ export function WorkbenchAssistantPanel({
           </AnimatePresence>
         </div>
       </div>
-    </aside>
+    </motion.aside>
   );
 }

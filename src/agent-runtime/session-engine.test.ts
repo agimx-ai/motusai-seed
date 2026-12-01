@@ -548,6 +548,14 @@ describe('builtin agent session-engine multimodal behavior', () => {
       );
       await engine2.initialize();
 
+      const pendingBefore = await engine2.listPendingQuestionContexts({
+        owner_id: 'builtin.workbench',
+        profile: 'workbench-build',
+      });
+      expect(pendingBefore.context_ids).toEqual(
+        expect.arrayContaining([openedCancel.context_id, openedAnswer.context_id]),
+      );
+
       // 1. Cancel closes dangling toolCall with isError: true
       const restoredCancel = await engine2.getSession({
         owner_id: 'builtin.workbench',
@@ -562,6 +570,11 @@ describe('builtin agent session-engine multimodal behavior', () => {
       });
 
       await engine2.cancelRun('builtin.workbench', restoredCancel.pending_question!.run_id);
+      const pendingAfterCancel = await engine2.listPendingQuestionContexts({
+        owner_id: 'builtin.workbench',
+        profile: 'workbench-build',
+      });
+      expect(pendingAfterCancel.context_ids).toEqual([openedAnswer.context_id]);
       const afterCancel = await engine2.getSession({
         owner_id: 'builtin.workbench',
         context_id: openedCancel.context_id,
@@ -677,6 +690,11 @@ describe('builtin agent session-engine multimodal behavior', () => {
         session_id: openedAnswer.session_id,
       });
       expect(afterAnswer.pending_question).toBeUndefined();
+      const pendingAfterAnswer = await engine2.listPendingQuestionContexts({
+        owner_id: 'builtin.workbench',
+        profile: 'workbench-build',
+      });
+      expect(pendingAfterAnswer.context_ids).toEqual([]);
       expect(afterAnswer.messages.at(-1)).toMatchObject({
         role: 'assistant',
         text: '已收到，开始为你构建库存健康看板。',

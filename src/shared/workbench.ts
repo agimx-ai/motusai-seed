@@ -37,6 +37,7 @@ export type WorkbenchSnapshot = {
   bundles: Record<string, { bundleHash: string; updatedAt: string }>;
   lastRuntimeErrors: Record<string, WorkbenchRuntimeErrorReport>;
   unbuiltAppIds?: string[];
+  pendingAskAppIds?: string[];
 };
 
 export type WorkbenchAppInspection = {

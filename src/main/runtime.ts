@@ -4496,6 +4496,26 @@ export class SeedRuntime {
 
   async workbenchCall<T = unknown>(operation: WorkbenchRuntimeOperation): Promise<T> {
     const result = await this.workbenchRuntime.call<T>(operation);
+    if (operation.type === 'snapshot' && result && typeof result === 'object') {
+      const pending = await this.agentRuntime
+        .call<{ context_ids?: string[] }>({
+          type: 'sessions.pending_questions',
+          owner_id: 'builtin.workbench',
+          profile: 'workbench-build',
+        })
+        .catch(() => null);
+      const pendingAskAppIds = Array.from(
+        new Set(
+          (pending?.context_ids ?? [])
+            .map((id) => (id.startsWith('workbench-build:') ? id.slice('workbench-build:'.length).trim() : ''))
+            .filter((appId) => Boolean(appId) && appId !== 'global'),
+        ),
+      );
+      return {
+        ...(result as Record<string, unknown>),
+        pendingAskAppIds,
+      } as T;
+    }
     if (operation.type === 'app.delete' && operation.appId?.trim()) {
       const profiles: Array<import('../shared/agent-runtime').WorkbenchAssistantProfile> = [
         'workbench-build',

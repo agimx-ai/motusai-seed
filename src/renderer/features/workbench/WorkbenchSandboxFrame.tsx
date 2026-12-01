@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from '@motus-ai/seed-sdk';
+import { useReducedMotion } from '@motus-ai/seed-sdk/react';
 import type { WorkbenchBridgeRequest } from '@motus-ai/workbench-sdk/contracts';
 import type { WorkbenchPublishedBundle } from '../../../shared/workbench';
 import { useKeyboardShortcuts } from '../../hooks/use-keyboard-shortcuts';
@@ -128,9 +129,11 @@ export function WorkbenchSandboxFrame({
   const resolvedLocale = i18n.resolvedLanguage || i18n.language || 'zh-CN';
   const tRef = useRef(t);
   tRef.current = t;
+  const reducedMotion = useReducedMotion();
   const { bindings: shortcutBindings } = useKeyboardShortcuts();
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const [sandboxReady, setSandboxReady] = useState(false);
+  const [iframeRevealed, setIframeRevealed] = useState(false);
   const [sandboxShell, setSandboxShell] = useState<
     { mode: 'loading' } | { mode: 'srcdoc'; html: string } | { mode: 'url' }
   >(() => (cachedSandboxHtml !== null ? { mode: 'srcdoc', html: cachedSandboxHtml } : { mode: 'loading' }));
@@ -199,6 +202,7 @@ export function WorkbenchSandboxFrame({
         const mountedAppId = typeof data.appId === 'string' && data.appId ? data.appId : latestAppId.current;
         const mountedHash = typeof data.bundleHash === 'string' ? data.bundleHash : '';
         const source = data.source === 'staging' ? 'staging' : 'published';
+        setIframeRevealed(true);
         callbacksRef.current.onBundleMounted?.({ appId: mountedAppId, bundleHash: mountedHash, source });
         win.postMessage({ channel: 'seed-workbench:copilot-sync-request' }, targetOriginRef.current);
         return;
@@ -232,6 +236,7 @@ export function WorkbenchSandboxFrame({
       }
 
       if (channel === 'seed-workbench:runtime-error') {
+        setIframeRevealed(true);
         if (data.source === 'staging') {
           // Transient staging preview errors must never pollute persisted lastRuntimeErrors or interrupt live builds.
           return;
@@ -566,15 +571,43 @@ export function WorkbenchSandboxFrame({
     });
   }, [sandboxReady, shortcutBindings]);
 
+  useEffect(() => {
+    if (!sandboxReady || iframeRevealed) return;
+    if (!bundle) {
+      let raf2 = 0;
+      const raf1 = window.requestAnimationFrame(() => {
+        raf2 = window.requestAnimationFrame(() => {
+          setIframeRevealed(true);
+        });
+      });
+      return () => {
+        window.cancelAnimationFrame(raf1);
+        if (raf2) window.cancelAnimationFrame(raf2);
+      };
+    }
+    const timer = window.setTimeout(() => {
+      setIframeRevealed(true);
+    }, 600);
+    return () => window.clearTimeout(timer);
+  }, [bundle, iframeRevealed, sandboxReady]);
+
+  const iframeClassName = [
+    'h-full min-h-0 w-full flex-1 border-0 bg-[var(--seed-canvas-bg)]',
+    reducedMotion ? '' : 'transition-opacity duration-150',
+    iframeRevealed ? 'opacity-100' : 'opacity-0',
+  ]
+    .filter(Boolean)
+    .join(' ');
+
   return (
-    <div className="relative flex min-h-0 flex-1 flex-col bg-background">
+    <div className="relative flex min-h-0 flex-1 flex-col bg-[var(--seed-canvas-bg)]">
       {sandboxShell.mode === 'srcdoc' ? (
         <iframe
           ref={iframeRef}
           title={`Seed Workbench: ${appId}`}
           srcDoc={sandboxShell.html}
           sandbox="allow-scripts allow-forms allow-downloads"
-          className="h-full min-h-0 w-full flex-1 border-0 bg-background"
+          className={iframeClassName}
         />
       ) : sandboxShell.mode === 'url' ? (
         <iframe
@@ -582,10 +615,10 @@ export function WorkbenchSandboxFrame({
           title={`Seed Workbench: ${appId}`}
           src={SANDBOX_URL}
           sandbox="allow-scripts allow-forms allow-downloads allow-same-origin"
-          className="h-full min-h-0 w-full flex-1 border-0 bg-background"
+          className={iframeClassName}
         />
       ) : (
-        <div className="h-full min-h-0 w-full flex-1 bg-background" />
+        <div className="h-full min-h-0 w-full flex-1 bg-[var(--seed-canvas-bg)]" />
       )}
       {onActiveSelectionChange && onUpdateSelectionComment && onRemoveSelection && (
         <WorkbenchCanvasCommentOverlay

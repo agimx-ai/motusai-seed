@@ -290,6 +290,8 @@ async function executeOperation(operation: BuiltinAgentOperation, signal: AbortS
       return await sessionEngine.deleteSession(operation);
     case 'sessions.reset':
       return await sessionEngine.resetSession(operation);
+    case 'sessions.pending_questions':
+      return await sessionEngine.listPendingQuestionContexts(operation);
     case 'sessions.read_resource':
       return await sessionEngine.readSessionResource(operation);
     case 'contexts.delete':

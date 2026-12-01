@@ -319,6 +319,11 @@ export type BuiltinAgentOperation =
       cwd?: string;
     }
   | {
+      type: 'sessions.pending_questions';
+      owner_id: string;
+      profile?: BuiltinAgentProfileId;
+    }
+  | {
       type: 'sessions.read_resource';
       owner_id: string;
       context_id: string;

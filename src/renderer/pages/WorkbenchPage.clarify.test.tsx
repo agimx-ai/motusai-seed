@@ -476,4 +476,90 @@ describe('WorkbenchPage two-stage clarify-to-build flow', () => {
       expect(assistant?.getAttribute('data-presentation')).toBe('centered');
     });
   });
+
+  it('opens pendingAskAppIds from snapshot directly into centered mode without horizontal width transition, and animates only within same app', async () => {
+    const apps = [
+      {
+        id: 'app-nihao',
+        name: '你好',
+        description: '',
+        icon: 'layout-grid',
+        pinned: false,
+        order: 0,
+        updatedAt: '2026-12-01T09:00:00Z',
+      },
+      {
+        id: 'app-kanban',
+        name: '个人任务看板',
+        description: '',
+        icon: 'layout-grid',
+        pinned: false,
+        order: 1,
+        updatedAt: '2026-12-01T08:00:00Z',
+      },
+    ];
+    let currentAppId = 'app-nihao';
+    const { workbenchCall } = setupWorkbenchBridge();
+    const baseCall = workbenchCall.getMockImplementation()!;
+    workbenchCall.mockImplementation(async (req) => {
+      if (req.type === 'snapshot') {
+        return {
+          manifest: { activeAppId: currentAppId, apps: [...apps] },
+          unbuiltAppIds: ['app-nihao'],
+          pendingAskAppIds: ['app-nihao'],
+          lastRuntimeErrors: {},
+        } as Awaited<ReturnType<typeof baseCall>>;
+      }
+      if (req.type === 'app.select') {
+        currentAppId = req.appId!;
+        return { ok: true };
+      }
+      return baseCall(req);
+    });
+    const workbenchBuildSession = vi.fn(async () => ({
+      context_id: 'workbench-build:app-nihao',
+      session_id: 'sess-nihao',
+      messages: [],
+    }));
+    (window.motusSeed as unknown as Record<string, unknown>).workbenchBuildSession = workbenchBuildSession;
+    workbenchSidebar.setCreatingNew(false);
+
+    const i18n = i18next.createInstance();
+    void i18n.init({ lng: 'zh-CN', defaultNS: 'app', resources: seedI18nResources, initAsync: false });
+
+    const { container } = render(
+      <I18nextProvider i18n={i18n}>
+        <WorkbenchPage resolvedTheme="light" />
+      </I18nextProvider>,
+    );
+
+    // 1. Snapshot immediately restores app-nihao to centered without sliding width from 0 -> 100%
+    await waitFor(() => {
+      const drawer = container.querySelector('[data-slot="workbench-builder-drawer"]') as HTMLElement | null;
+      const stagePane = container.querySelector('[data-slot="workbench-stage-pane"]') as HTMLElement | null;
+      expect(drawer?.getAttribute('data-state')).toBe('centered');
+      expect(drawer?.style.transition).toBe('none');
+      expect(stagePane?.style.transition).toBe('none');
+    });
+    // Did not need redundant per-app session probe when snapshot supplied pendingAskAppIds
+    expect(workbenchBuildSession).not.toHaveBeenCalled();
+
+    // 2. Switching to app-kanban disables horizontal drawer slide across apps
+    workbenchSidebar.dispatchAction({ type: 'select', appId: 'app-kanban' });
+    await waitFor(() => {
+      const drawer = container.querySelector('[data-slot="workbench-builder-drawer"]') as HTMLElement | null;
+      expect(currentAppId).toBe('app-kanban');
+      expect(drawer?.getAttribute('data-state')).toBe('closed');
+      expect(drawer?.style.width).toBe('0px');
+      expect(drawer?.style.transition).toBe('none');
+    });
+
+    // 3. Deliberate enter-edit within app-kanban uses the 300ms drawer width transition
+    workbenchSidebar.dispatchAction({ type: 'enter-edit' });
+    await waitFor(() => {
+      const drawer = container.querySelector('[data-slot="workbench-builder-drawer"]') as HTMLElement | null;
+      expect(drawer?.getAttribute('data-state')).toBe('open');
+      expect(drawer?.style.transition).toContain('width 300ms');
+    });
+  });
 });
