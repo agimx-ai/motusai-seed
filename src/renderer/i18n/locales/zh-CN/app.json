@@ -835,9 +835,9 @@
       "styles": {
         "minimalStudio": "极简工坊",
         "glassAura": "流光玻璃",
-        "warmEditorial": "暖调编辑风",
-        "dataCommand": "数据指挥舱",
-        "swissGrid": "瑞士网格"
+        "seedMono": "纯净素雅",
+        "sageClarity": "清雅青翠",
+        "slatePrecision": "精密分析"
       }
     },
     "modelCapabilities": {

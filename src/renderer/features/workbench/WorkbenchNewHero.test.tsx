@@ -147,13 +147,13 @@ describe('WorkbenchNewHero voice input', () => {
     }
 
     const minimalStudio = screen.getByRole('radio', { name: '极简工坊' });
-    const dataCommand = screen.getByRole('radio', { name: '数据指挥舱' });
+    const slatePrecision = screen.getByRole('radio', { name: '精密分析' });
     expect(minimalStudio.getAttribute('aria-checked')).toBe('true');
-    expect(dataCommand.getAttribute('aria-checked')).toBe('false');
+    expect(slatePrecision.getAttribute('aria-checked')).toBe('false');
 
-    fireEvent.click(dataCommand);
+    fireEvent.click(slatePrecision);
     expect(minimalStudio.getAttribute('aria-checked')).toBe('false');
-    expect(dataCommand.getAttribute('aria-checked')).toBe('true');
+    expect(slatePrecision.getAttribute('aria-checked')).toBe('true');
 
     const textbox = screen.getByRole('textbox');
     pastePlainText(textbox, '生成实时运营看板');
@@ -162,7 +162,7 @@ describe('WorkbenchNewHero voice input', () => {
     expect(onSubmitPrompt).toHaveBeenCalledWith(
       expect.objectContaining({
         prompt: '生成实时运营看板',
-        stylePrompt: expect.stringContaining('Data Command / 数据指挥舱'),
+        stylePrompt: expect.stringContaining('Slate Precision / 精密分析'),
       }),
     );
   });
@@ -194,7 +194,7 @@ describe('WorkbenchNewHero voice input', () => {
 
     const textbox = await screen.findByRole('textbox');
     pastePlainText(textbox, '写到一半的工作台想法');
-    fireEvent.click(screen.getByRole('radio', { name: '暖调编辑风' }));
+    fireEvent.click(screen.getByRole('radio', { name: '清雅青翠' }));
 
     const pickerTrigger = (await waitFor(() => {
       const btn = container.querySelector('button[aria-label^="默认模型"]');
@@ -212,7 +212,7 @@ describe('WorkbenchNewHero voice input', () => {
 
     const restoredBox = await screen.findByRole('textbox');
     expect(restoredBox.textContent).toBe('写到一半的工作台想法');
-    expect(screen.getByRole('radio', { name: '暖调编辑风' }).getAttribute('aria-checked')).toBe('true');
+    expect(screen.getByRole('radio', { name: '清雅青翠' }).getAttribute('aria-checked')).toBe('true');
     expect(await screen.findByRole('button', { name: '默认模型: Model Beta' })).toBeTruthy();
 
     // Submit clears draft text, but preserves last model & style
@@ -221,7 +221,7 @@ describe('WorkbenchNewHero voice input', () => {
       expect.objectContaining({
         prompt: '写到一半的工作台想法',
         model: 'model-b',
-        styleId: 'warm-editorial',
+        styleId: 'sage-clarity',
       }),
     );
 
@@ -229,7 +229,7 @@ describe('WorkbenchNewHero voice input', () => {
     renderHero({});
     const afterSubmitBox = await screen.findByRole('textbox');
     expect(afterSubmitBox.textContent).toBe('');
-    expect(screen.getByRole('radio', { name: '暖调编辑风' }).getAttribute('aria-checked')).toBe('true');
+    expect(screen.getByRole('radio', { name: '清雅青翠' }).getAttribute('aria-checked')).toBe('true');
     expect(await screen.findByRole('button', { name: '默认模型: Model Beta' })).toBeTruthy();
   });
 });

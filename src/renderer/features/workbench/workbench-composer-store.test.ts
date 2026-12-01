@@ -269,11 +269,11 @@ describe('workbench-composer-store', () => {
   it('persists sticky hero style/model/thinking preferences and isolates assistant models/thinking by app and profile', () => {
     writeHeroModel('claude-sonnet');
     writeHeroThinking('high');
-    writeHeroStyleId('warm-editorial');
+    writeHeroStyleId('sage-clarity');
     expect(readHeroPreferences()).toEqual({
       model: 'claude-sonnet',
       thinking: 'high',
-      styleId: 'warm-editorial',
+      styleId: 'sage-clarity',
     });
 
     writeAssistantModel('workbench-build', 'app-1', 'gpt-4o');

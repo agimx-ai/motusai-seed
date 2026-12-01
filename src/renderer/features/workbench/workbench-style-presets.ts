@@ -1,9 +1,9 @@
 export type WorkbenchStylePresetId =
   | 'minimal-studio'
   | 'glass-aura'
-  | 'warm-editorial'
-  | 'data-command'
-  | 'swiss-grid';
+  | 'seed-mono'
+  | 'sage-clarity'
+  | 'slate-precision';
 
 export type WorkbenchStylePreset = {
   id: WorkbenchStylePresetId;
@@ -36,33 +36,33 @@ export const WORKBENCH_STYLE_PRESETS: ReadonlyArray<WorkbenchStylePreset> = [
     ].join('\n'),
   },
   {
-    id: 'warm-editorial',
-    labelKey: 'workbench.hero.styles.warmEditorial',
-    swatches: ['#faf7f2', '#d97706', '#292524'],
+    id: 'seed-mono',
+    labelKey: 'workbench.hero.styles.seedMono',
+    swatches: ['#ffffff', '#171717', '#e5e7eb'],
     systemDirective: [
-      '[Selected Site Visual Style: Warm Editorial / 暖调编辑风]',
-      '- Aesthetic: Refined magazine/editorial paper warmth — warm stone/ivory surface accents (`bg-stone-50/70 dark:bg-stone-900/40`), hairline dividers, editorial typographic hierarchy (bold tight display headlines paired with relaxed readable descriptions and quiet uppercase metadata labels), and terracotta/amber/emerald muted accents.',
-      '- Layout: Generous vertical cadence, crisp tabular stats, and calm tactile framing without neon saturation.',
+      '[Selected Site Visual Style: Pure Monochrome / 纯净素雅]',
+      '- Aesthetic: Native MotusAI Seed / Vercel / Notion monochrome efficiency — pure white canvas, #fafafa subtle panels, crisp 1px neutral hairline borders, and charcoal-black (#171717) primary actions with zero decorative color noise.',
+      '- Hierarchy: Establish order strictly through whitespace, typography weights, tabular numbers (`tabular-nums`), hairline table dividers, and restrained neutral status pills (reserve semantic color solely for genuine alerts/trends).',
     ].join('\n'),
   },
   {
-    id: 'data-command',
-    labelKey: 'workbench.hero.styles.dataCommand',
-    swatches: ['#0f172a', '#0ea5e9', '#10b981'],
+    id: 'sage-clarity',
+    labelKey: 'workbench.hero.styles.sageClarity',
+    swatches: ['#f4f9f7', '#0d7377', '#10b981'],
     systemDirective: [
-      '[Selected Site Visual Style: Data Command / 数据指挥舱]',
-      '- Aesthetic: High-precision telemetry & operations command center — structured multi-panel layout featuring an executive dark-contrast or slate telemetry header card, compact dense KPI strips with trend deltas, vivid cyan/emerald/amber semantic chart series, status indicators, and tight filterable data tables.',
-      '- Precision: Prioritize scannable numbers (`font-semibold tabular-nums`), crisp alignment, and high-signal visual hierarchy.',
+      '[Selected Site Visual Style: Sage Clarity / 清雅青翠]',
+      '- Aesthetic: Calm modern operational monitor — ultra-light mist canvas (`#f4f9f7` / `#ffffff` cards), crisp hairline borders, and refined teal/sage-emerald accents (`#0d7377`, `#10b981`) harmonizing with Seed’s entity pills for key metrics, health badges, progress bars, and trend lines.',
+      '- Balance: Keep typography dark neutral (`foreground` / `muted-foreground`) and use airy breathing room so metrics, health status, and line charts feel crisp and refreshing.',
     ].join('\n'),
   },
   {
-    id: 'swiss-grid',
-    labelKey: 'workbench.hero.styles.swissGrid',
-    swatches: ['#f4f4f5', '#ef4444', '#18181b'],
+    id: 'slate-precision',
+    labelKey: 'workbench.hero.styles.slatePrecision',
+    swatches: ['#f1f5f9', '#2563eb', '#334155'],
     systemDirective: [
-      '[Selected Site Visual Style: Swiss Grid / 瑞士网格]',
-      '- Aesthetic: Swiss International Typographic Style — disciplined 1px hairline grid cells, sharper crisp corners (`rounded-md` / `rounded-lg`), strong high-contrast typography scale, monospace index/code micro-labels, and punchy singular accent markers (vermilion `#ef4444` or cobalt `#2563eb`) on clean architectural surfaces.',
-      '- Discipline: Avoid soft blur blobs; let alignment, proportions, typography, and structured borders create unmistakable visual authority.',
+      '[Selected Site Visual Style: Slate Precision / 精密分析]',
+      '- Aesthetic: Bright high-density Stripe / Linear analytical workbench — cool slate-tinted canvas (`#f1f5f9`), crisp pure-white modular containers, compact 3–4 column KPI strips with delta tags, steel-blue & indigo multi-series charts (`#2563eb`, `#4f46e5`), and tightly aligned filterable data tables.',
+      '- Precision: Prioritize scannable numeric alignment (`font-semibold tabular-nums`), crisp section headers, and structured multi-table analytical clarity on a light, non-glaring surface.',
     ].join('\n'),
   },
 ];

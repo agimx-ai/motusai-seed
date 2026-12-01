@@ -131,119 +131,152 @@ export function WorkbenchStyleThumbnail({ presetId }: WorkbenchStyleThumbnailPro
         </svg>
       );
 
-    case 'warm-editorial':
+    case 'seed-mono':
       return (
         <svg viewBox="0 0 160 100" className="block h-full w-full" aria-hidden="true">
-          <rect width="160" height="100" fill="#faf7f2" />
-          {/* Editorial masthead rule */}
-          <rect x="12" y="10" width="26" height="3" rx="1.5" fill="#d97706" />
-          <rect x="116" y="10" width="32" height="2.5" rx="1.25" fill="#a8a29e" />
-          <line x1="12" y1="18.5" x2="148" y2="18.5" stroke="#e7dfd2" strokeWidth="1" />
+          <rect width="160" height="100" fill="#fafafa" />
+          {/* Native monochrome top bar with charcoal primary pill */}
+          <rect x="0" y="0" width="160" height="15" fill="#ffffff" />
+          <line x1="0" y1="15.5" x2="160" y2="15.5" stroke="#e5e7eb" strokeWidth="1" />
+          <rect x="10" y="6" width="28" height="3" rx="1.5" fill="#171717" />
+          <rect x="44" y="6" width="18" height="3" rx="1.5" fill="#d4d4d8" />
+          <rect x="128" y="4.5" width="22" height="6" rx="3" fill="#171717" />
 
-          {/* Bold magazine headline block */}
-          <rect x="12" y="25" width="94" height="6.5" rx="2" fill="#292524" />
-          <rect x="12" y="35" width="64" height="5" rx="1.5" fill="#44403c" fillOpacity="0.82" />
-          <rect x="12" y="44" width="118" height="2.5" rx="1.25" fill="#a8a29e" />
-          <line x1="12" y1="53.5" x2="148" y2="53.5" stroke="#e7dfd2" strokeWidth="1" />
+          {/* Clean monochrome summary strip */}
+          <rect x="10" y="21" width="140" height="20" rx="4" fill="#ffffff" stroke="#e5e7eb" strokeWidth="1" />
+          <rect x="17" y="27" width="18" height="2.2" rx="1.1" fill="#a1a1aa" />
+          <rect x="17" y="32" width="26" height="4.5" rx="1.5" fill="#171717" />
+          <line x1="57" y1="25" x2="57" y2="37" stroke="#f0f0f2" strokeWidth="1" />
+          <rect x="66" y="27" width="18" height="2.2" rx="1.1" fill="#a1a1aa" />
+          <rect x="66" y="32" width="24" height="4.5" rx="1.5" fill="#171717" />
+          <line x1="104" y1="25" x2="104" y2="37" stroke="#f0f0f2" strokeWidth="1" />
+          <rect x="113" y="27" width="16" height="2.2" rx="1.1" fill="#a1a1aa" />
+          <rect x="113" y="32" width="22" height="4.5" rx="1.5" fill="#52525b" />
 
-          {/* Editorial 2-column article + warm sand callout */}
-          <rect x="12" y="60" width="68" height="3" rx="1.5" fill="#57534e" />
-          <rect x="12" y="67" width="62" height="2.5" rx="1.25" fill="#a8a29e" />
-          <rect x="12" y="73" width="66" height="2.5" rx="1.25" fill="#a8a29e" />
-          <rect x="12" y="79" width="48" height="2.5" rx="1.25" fill="#a8a29e" />
+          {/* Hairline monochrome data table */}
+          <rect x="10" y="46" width="140" height="45" rx="4" fill="#ffffff" stroke="#e5e7eb" strokeWidth="1" />
+          <rect x="10" y="46" width="140" height="11" rx="4" fill="#f7f7f8" />
+          <line x1="10" y1="57.5" x2="150" y2="57.5" stroke="#e5e7eb" strokeWidth="1" />
+          <rect x="17" y="50.5" width="20" height="2" rx="1" fill="#71717a" />
+          <rect x="64" y="50.5" width="18" height="2" rx="1" fill="#71717a" />
+          <rect x="122" y="50.5" width="18" height="2" rx="1" fill="#71717a" />
 
-          <rect x="90" y="59" width="58" height="31" rx="4" fill="#f2eadc" stroke="#e5d9c5" strokeWidth="1" />
-          <rect x="97" y="65" width="22" height="4" rx="1.5" fill="#292524" />
-          <rect x="97" y="73" width="44" height="3" rx="1.5" fill="#d97706" />
-          <rect x="97" y="79" width="32" height="3" rx="1.5" fill="#d6c8b2" />
+          <line x1="16" y1="69" x2="144" y2="69" stroke="#f1f1f3" strokeWidth="1" />
+          <rect x="17" y="62.5" width="32" height="2.8" rx="1.4" fill="#27272a" />
+          <rect x="64" y="62.5" width="26" height="2.5" rx="1.25" fill="#a1a1aa" />
+          <rect x="124" y="61" width="18" height="5.5" rx="2.75" fill="#171717" />
+
+          <line x1="16" y1="80" x2="144" y2="80" stroke="#f1f1f3" strokeWidth="1" />
+          <rect x="17" y="73.5" width="28" height="2.8" rx="1.4" fill="#27272a" />
+          <rect x="64" y="73.5" width="22" height="2.5" rx="1.25" fill="#a1a1aa" />
+          <rect x="124" y="72" width="18" height="5.5" rx="2.75" fill="#f4f4f5" stroke="#e4e4e7" strokeWidth="0.8" />
+
+          <rect x="17" y="84.5" width="36" height="2.8" rx="1.4" fill="#27272a" />
+          <rect x="64" y="84.5" width="24" height="2.5" rx="1.25" fill="#a1a1aa" />
+          <rect x="124" y="83" width="18" height="5.5" rx="2.75" fill="#f4f4f5" stroke="#e4e4e7" strokeWidth="0.8" />
         </svg>
       );
 
-    case 'data-command':
+    case 'sage-clarity':
       return (
         <svg viewBox="0 0 160 100" className="block h-full w-full" aria-hidden="true">
-          <rect width="160" height="100" fill="#0f172a" />
-          {/* Telemetry command bar */}
-          <rect x="0" y="0" width="160" height="14" fill="#111c33" />
-          <line x1="0" y1="14.5" x2="160" y2="14.5" stroke="#24344d" strokeWidth="1" />
-          <circle cx="11" cy="7" r="2.3" fill="#10b981" />
-          <rect x="17" y="5.5" width="30" height="3" rx="1.5" fill="#94a3b8" />
-          <rect x="124" y="4.5" width="26" height="5" rx="2.5" fill="#0ea5e9" fillOpacity="0.25" stroke="#0ea5e9" strokeWidth="0.7" />
+          <defs>
+            <linearGradient id="wb-style-thumb-sage-area" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor="#0d7377" stopOpacity="0.22" />
+              <stop offset="100%" stopColor="#10b981" stopOpacity="0.02" />
+            </linearGradient>
+          </defs>
+          <rect width="160" height="100" fill="#f3f9f7" />
+          {/* Top calm mist bar */}
+          <rect x="0" y="0" width="160" height="14" fill="#ffffff" />
+          <line x1="0" y1="14.5" x2="160" y2="14.5" stroke="#dfeae6" strokeWidth="1" />
+          <circle cx="11" cy="7" r="2.5" fill="#0d7377" />
+          <rect x="17" y="5.5" width="26" height="3" rx="1.5" fill="#334155" fillOpacity="0.7" />
+          <rect x="124" y="4.5" width="26" height="5" rx="2.5" fill="#e6f4f1" />
+          <rect x="130" y="6" width="14" height="2" rx="1" fill="#0d7377" />
 
-          {/* 3 compact KPI strips */}
-          <rect x="9" y="20" width="44" height="24" rx="4" fill="#1e293b" stroke="#334155" strokeWidth="0.9" />
-          <rect x="14" y="25" width="16" height="2.2" rx="1.1" fill="#64748b" />
-          <rect x="14" y="31" width="24" height="4.5" rx="1.5" fill="#f8fafc" />
-          <rect x="14" y="38" width="14" height="2" rx="1" fill="#10b981" />
+          {/* Two crisp white health KPI cards with sage progress */}
+          <rect x="10" y="20" width="67" height="27" rx="5" fill="#ffffff" stroke="#deebe6" strokeWidth="1" />
+          <rect x="16" y="25" width="20" height="2.2" rx="1.1" fill="#64748b" fillOpacity="0.65" />
+          <rect x="16" y="30.5" width="26" height="4.8" rx="1.6" fill="#134e4a" />
+          <rect x="52" y="25.5" width="19" height="5.5" rx="2.75" fill="#d1fae5" />
+          <rect x="56" y="27.2" width="11" height="2" rx="1" fill="#059669" />
+          <rect x="16" y="39.5" width="55" height="3" rx="1.5" fill="#e2eeea" />
+          <rect x="16" y="39.5" width="40" height="3" rx="1.5" fill="#0d7377" />
 
-          <rect x="58" y="20" width="44" height="24" rx="4" fill="#1e293b" stroke="#334155" strokeWidth="0.9" />
-          <rect x="63" y="25" width="18" height="2.2" rx="1.1" fill="#64748b" />
-          <rect x="63" y="31" width="22" height="4.5" rx="1.5" fill="#f8fafc" />
-          <rect x="63" y="38" width="16" height="2" rx="1" fill="#0ea5e9" />
+          <rect x="83" y="20" width="67" height="27" rx="5" fill="#ffffff" stroke="#deebe6" strokeWidth="1" />
+          <rect x="89" y="25" width="22" height="2.2" rx="1.1" fill="#64748b" fillOpacity="0.65" />
+          <rect x="89" y="30.5" width="28" height="4.8" rx="1.6" fill="#134e4a" />
+          <rect x="89" y="39.5" width="55" height="3" rx="1.5" fill="#e2eeea" />
+          <rect x="89" y="39.5" width="32" height="3" rx="1.5" fill="#10b981" />
 
-          <rect x="107" y="20" width="44" height="24" rx="4" fill="#1e293b" stroke="#334155" strokeWidth="0.9" />
-          <rect x="112" y="25" width="15" height="2.2" rx="1.1" fill="#64748b" />
-          <rect x="112" y="31" width="25" height="4.5" rx="1.5" fill="#f8fafc" />
-          <rect x="112" y="38" width="12" height="2" rx="1" fill="#f59e0b" />
-
-          {/* Multi-series telemetry chart panel */}
-          <rect x="9" y="50" width="142" height="41" rx="4" fill="#1e293b" stroke="#334155" strokeWidth="0.9" />
-          <line x1="15" y1="62" x2="145" y2="62" stroke="#29384d" strokeWidth="0.8" />
-          <line x1="15" y1="73" x2="145" y2="73" stroke="#29384d" strokeWidth="0.8" />
-          <line x1="15" y1="84" x2="145" y2="84" stroke="#29384d" strokeWidth="0.8" />
-          <polyline
-            points="16,81 36,75 56,77 78,65 100,68 122,57 144,60"
-            fill="none"
-            stroke="#0ea5e9"
-            strokeWidth="1.8"
-            strokeLinecap="round"
-            strokeLinejoin="round"
+          {/* Smooth teal-sage trend area chart */}
+          <rect x="10" y="53" width="140" height="38" rx="5" fill="#ffffff" stroke="#deebe6" strokeWidth="1" />
+          <rect x="16" y="59" width="28" height="2.5" rx="1.25" fill="#64748b" fillOpacity="0.6" />
+          <path
+            d="M 18 82 C 36 80, 48 70, 66 72 C 84 74, 100 62, 118 64 C 130 65, 137 60, 142 59 L 142 86 L 18 86 Z"
+            fill="url(#wb-style-thumb-sage-area)"
           />
-          <polyline
-            points="16,85 36,83 56,80 78,79 100,73 122,71 144,66"
+          <path
+            d="M 18 82 C 36 80, 48 70, 66 72 C 84 74, 100 62, 118 64 C 130 65, 137 60, 142 59"
             fill="none"
-            stroke="#10b981"
-            strokeWidth="1.6"
+            stroke="#0d7377"
+            strokeWidth="1.9"
             strokeLinecap="round"
-            strokeLinejoin="round"
           />
-          <circle cx="144" cy="60" r="2" fill="#0ea5e9" />
+          <circle cx="142" cy="59" r="2.2" fill="#10b981" />
         </svg>
       );
 
-    case 'swiss-grid':
+    case 'slate-precision':
       return (
         <svg viewBox="0 0 160 100" className="block h-full w-full" aria-hidden="true">
-          <rect width="160" height="100" fill="#f4f4f5" />
-          {/* Outer Swiss architectural frame & internal hairline grid */}
-          <rect x="10" y="9" width="140" height="82" fill="#ffffff" stroke="#d4d4d8" strokeWidth="1" />
-          <line x1="10" y1="42" x2="150" y2="42" stroke="#d4d4d8" strokeWidth="1" />
-          <line x1="56" y1="42" x2="56" y2="91" stroke="#d4d4d8" strokeWidth="1" />
-          <line x1="103" y1="42" x2="103" y2="91" stroke="#d4d4d8" strokeWidth="1" />
-          <line x1="112" y1="9" x2="112" y2="42" stroke="#d4d4d8" strokeWidth="1" />
+          <rect width="160" height="100" fill="#f1f5f9" />
+          {/* Precision analytical header */}
+          <rect x="0" y="0" width="160" height="14" fill="#ffffff" />
+          <line x1="0" y1="14.5" x2="160" y2="14.5" stroke="#e2e8f0" strokeWidth="1" />
+          <rect x="10" y="5.5" width="24" height="3" rx="1.5" fill="#334155" />
+          <rect x="106" y="4.5" width="18" height="5" rx="2" fill="#e2e8f0" />
+          <rect x="128" y="4.5" width="22" height="5" rx="2" fill="#2563eb" />
 
-          {/* Hero typographic row + signature vermilion block */}
-          <rect x="17" y="16" width="18" height="2.5" fill="#71717a" />
-          <rect x="17" y="23" width="76" height="6.5" fill="#18181b" />
-          <rect x="17" y="33" width="44" height="3" fill="#a1a1aa" />
-          <rect x="120" y="16" width="22" height="19" fill="#ef4444" />
+          {/* 3 compact slate KPI strips */}
+          <rect x="9" y="19" width="44" height="22" rx="4" fill="#ffffff" stroke="#e2e8f0" strokeWidth="0.9" />
+          <rect x="14" y="24" width="16" height="2" rx="1" fill="#94a3b8" />
+          <rect x="14" y="29" width="22" height="4.2" rx="1.5" fill="#0f172a" />
+          <rect x="14" y="35.5" width="14" height="2" rx="1" fill="#2563eb" />
 
-          {/* 3-cell structured modular grid */}
-          <rect x="17" y="49" width="12" height="2.5" fill="#18181b" />
-          <rect x="17" y="57" width="28" height="5" fill="#18181b" />
-          <rect x="17" y="67" width="30" height="2.5" fill="#a1a1aa" />
-          <rect x="17" y="73" width="22" height="2.5" fill="#d4d4d8" />
+          <rect x="58" y="19" width="44" height="22" rx="4" fill="#ffffff" stroke="#e2e8f0" strokeWidth="0.9" />
+          <rect x="63" y="24" width="18" height="2" rx="1" fill="#94a3b8" />
+          <rect x="63" y="29" width="24" height="4.2" rx="1.5" fill="#0f172a" />
+          <rect x="63" y="35.5" width="16" height="2" rx="1" fill="#4f46e5" />
 
-          <rect x="63" y="49" width="14" height="2.5" fill="#ef4444" />
-          <rect x="63" y="57" width="26" height="5" fill="#18181b" />
-          <rect x="63" y="67" width="32" height="2.5" fill="#a1a1aa" />
-          <rect x="63" y="73" width="24" height="2.5" fill="#d4d4d8" />
+          <rect x="107" y="19" width="44" height="22" rx="4" fill="#ffffff" stroke="#e2e8f0" strokeWidth="0.9" />
+          <rect x="112" y="24" width="15" height="2" rx="1" fill="#94a3b8" />
+          <rect x="112" y="29" width="21" height="4.2" rx="1.5" fill="#0f172a" />
+          <rect x="112" y="35.5" width="12" height="2" rx="1" fill="#0284c7" />
 
-          <rect x="110" y="49" width="14" height="2.5" fill="#71717a" />
-          <rect x="110" y="68" width="6" height="14" fill="#d4d4d8" />
-          <rect x="120" y="61" width="6" height="21" fill="#18181b" />
-          <rect x="130" y="56" width="6" height="26" fill="#ef4444" />
-          <rect x="140" y="65" width="4" height="17" fill="#d4d4d8" />
+          {/* Split analytics row: steel-blue multi-series bar chart + structured mini table */}
+          <rect x="9" y="46" width="76" height="45" rx="4" fill="#ffffff" stroke="#e2e8f0" strokeWidth="0.9" />
+          <rect x="15" y="52" width="22" height="2.4" rx="1.2" fill="#64748b" />
+          <rect x="17" y="72" width="6" height="12" rx="1.2" fill="#cbd5e1" />
+          <rect x="25" y="66" width="6" height="18" rx="1.2" fill="#2563eb" />
+          <rect x="35" y="70" width="6" height="14" rx="1.2" fill="#cbd5e1" />
+          <rect x="43" y="61" width="6" height="23" rx="1.2" fill="#4f46e5" />
+          <rect x="53" y="68" width="6" height="16" rx="1.2" fill="#cbd5e1" />
+          <rect x="61" y="58" width="6" height="26" rx="1.2" fill="#2563eb" />
+          <rect x="71" y="65" width="6" height="19" rx="1.2" fill="#93c5fd" />
+
+          <rect x="90" y="46" width="61" height="45" rx="4" fill="#ffffff" stroke="#e2e8f0" strokeWidth="0.9" />
+          <rect x="96" y="52" width="20" height="2.4" rx="1.2" fill="#64748b" />
+          <line x1="95" y1="60" x2="145" y2="60" stroke="#f1f5f9" strokeWidth="1" />
+          <rect x="96" y="64" width="22" height="2.4" rx="1.2" fill="#334155" />
+          <rect x="132" y="64" width="12" height="2.4" rx="1.2" fill="#2563eb" />
+          <line x1="95" y1="71" x2="145" y2="71" stroke="#f1f5f9" strokeWidth="1" />
+          <rect x="96" y="75" width="26" height="2.4" rx="1.2" fill="#334155" />
+          <rect x="134" y="75" width="10" height="2.4" rx="1.2" fill="#64748b" />
+          <line x1="95" y1="82" x2="145" y2="82" stroke="#f1f5f9" strokeWidth="1" />
+          <rect x="96" y="85.5" width="18" height="2.4" rx="1.2" fill="#334155" />
+          <rect x="130" y="85.5" width="14" height="2.4" rx="1.2" fill="#4f46e5" />
         </svg>
       );
   }

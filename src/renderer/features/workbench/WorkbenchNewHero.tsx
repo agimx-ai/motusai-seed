@@ -1,4 +1,3 @@
-import { Check } from 'lucide-react';
 import {
   useCallback,
   useEffect,
@@ -552,7 +551,7 @@ export function WorkbenchNewHero({
         aria-label={t('workbench.hero.styleLabel')}
         aria-hidden={composerOverlayActive || undefined}
         className={cn(
-          'mt-5 grid w-full max-w-[clamp(560px,62cqi,740px)] grid-cols-5 gap-2.5 transition-opacity duration-150',
+          'mt-5 grid w-full max-w-[460px] grid-cols-5 gap-3 transition-opacity duration-150',
           composerOverlayActive && 'pointer-events-none opacity-0',
         )}
       >
@@ -567,27 +566,23 @@ export function WorkbenchNewHero({
               tabIndex={composerOverlayActive ? -1 : undefined}
               disabled={busy || composerOverlayActive}
               onClick={() => handleSelectStyle(preset.id)}
-              className={`group relative flex w-full cursor-pointer flex-col overflow-hidden rounded-[12px] border p-1.5 text-left transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#007aff]/40 disabled:opacity-50 ${
-                active
-                  ? 'border-border/80 bg-card shadow-[0_2px_8px_-4px_rgba(0,0,0,0.08)] dark:shadow-[0_4px_12px_-4px_rgba(0,0,0,0.45)]'
-                  : 'border-border/75 bg-card/65 hover:border-border hover:bg-card'
-              }`}
+              className="group relative flex w-full cursor-pointer flex-col items-center rounded-[10px] text-left transition-opacity duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#007aff]/40 disabled:opacity-50"
             >
-              <div className="relative aspect-[16/10] w-full overflow-hidden rounded-[7px] border border-black/[0.06] dark:border-white/[0.08]">
-                <WorkbenchStyleThumbnail presetId={preset.id} />
-                {active && (
-                  <span
-                    aria-hidden="true"
-                    className="absolute top-1 right-1 grid size-4 place-items-center rounded-full bg-foreground text-background shadow-xs"
-                  >
-                    <Check size={10} strokeWidth={2.75} />
-                  </span>
+              <div
+                className={cn(
+                  'relative aspect-[16/10] w-full overflow-hidden rounded-[8px] transition-all duration-150',
+                  active
+                    ? 'border border-[#007aff]/75 opacity-100 saturate-100 ring-[2.5px] ring-[#007aff]/14 shadow-[0_2px_6px_-2px_rgba(0,122,255,0.18)] dark:border-[#0a84ff]/80 dark:ring-[#0a84ff]/20'
+                    : 'border border-black/[0.07] opacity-70 saturate-[0.75] group-hover:border-black/[0.14] group-hover:opacity-95 group-hover:saturate-100 dark:border-white/[0.1] dark:group-hover:border-white/[0.2]',
                 )}
+              >
+                <WorkbenchStyleThumbnail presetId={preset.id} />
               </div>
               <span
-                className={`mt-1.5 block w-full truncate text-center text-[11.5px] leading-tight ${
-                  active ? 'font-medium text-foreground' : 'text-muted-foreground group-hover:text-foreground'
-                }`}
+                className={cn(
+                  'mt-1.5 block w-full truncate text-center text-[11px] leading-tight transition-colors',
+                  active ? 'font-medium text-[#007aff] dark:text-[#4da3ff]' : 'text-muted-foreground/85 group-hover:text-foreground',
+                )}
               >
                 {t(preset.labelKey)}
               </span>

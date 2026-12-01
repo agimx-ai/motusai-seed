@@ -835,9 +835,9 @@
       "styles": {
         "minimalStudio": "Minimal Studio",
         "glassAura": "Glass Aura",
-        "warmEditorial": "Warm Editorial",
-        "dataCommand": "Data Command",
-        "swissGrid": "Swiss Grid"
+        "seedMono": "Monochrome",
+        "sageClarity": "Sage Clarity",
+        "slatePrecision": "Slate Precision"
       }
     },
     "modelCapabilities": {
