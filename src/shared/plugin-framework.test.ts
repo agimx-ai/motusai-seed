@@ -39,13 +39,13 @@ describe('single plugin framework boundary', () => {
   });
 
   it('does not impose a form schema or create an independent plugin rendering surface', async () => {
-    for (const path of ['packages/seed-sdk/src/settings.ts', 'src/main/plugin-settings.ts'])
+    for (const path of ['packages/seed-sdk/src/settings.ts', 'src/main/plugins/plugin-settings.ts'])
       expect(await readFile(path, 'utf8'), path).not.toMatch(/profiles|default_profile_id|schema_version/);
     expect(existsSync('src/renderer/hosts/plugin-view')).toBe(false);
     expect(existsSync('src/preload/plugin-view.ts')).toBe(false);
     expect(existsSync('src/renderer/features/plugins/plugin-view-frame.ts')).toBe(false);
     for (const path of [
-      'src/main/plugin-view-host.ts',
+      'src/main/plugins/plugin-view-host.ts',
       'src/renderer/features/plugins/PluginViewSurface.tsx',
       'src/renderer/features/plugins/plugin-dom-host.ts',
     ])

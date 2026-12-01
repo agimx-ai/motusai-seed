@@ -6,8 +6,8 @@ import { randomUUID } from 'node:crypto';
 const require = createRequire(import.meta.url);
 const { SeedRuntime } = require('../dist/electron/main/runtime.js');
 const { registerIpc } = require('../dist/electron/main/ipc.js');
-const { registerPluginViewProtocol } = require('../dist/electron/main/plugin-view-host.js');
-const { pluginHostContentSecurityPolicy } = require('../dist/electron/main/plugin-host-policy.js');
+const { registerPluginViewProtocol } = require('../dist/electron/main/plugins/plugin-view-host.js');
+const { pluginHostContentSecurityPolicy } = require('../dist/electron/main/plugins/plugin-host-policy.js');
 const { ipcChannels } = require('../dist/electron/shared/contracts.js');
 
 /** Real product renderer and IPC/mount path, with isolated platform data and no Cloud/user writes. */

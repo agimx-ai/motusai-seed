@@ -8,8 +8,8 @@ import { buildPlugin } from '@motus-ai/seed-sdk/tools';
 import { createPluginPage } from './plugin-page-smoke.mjs';
 
 const require = createRequire(import.meta.url);
-const { SeedPluginViewHost } = require('../dist/electron/main/plugin-view-host.js');
-const { inspectPluginDirectory, directoryRuntimePlugin } = require('../dist/electron/main/plugin-directory.js');
+const { SeedPluginViewHost } = require('../dist/electron/main/plugins/plugin-view-host.js');
+const { inspectPluginDirectory, directoryRuntimePlugin } = require('../dist/electron/main/plugins/plugin-directory.js');
 const root = await mkdtemp(join(tmpdir(), 'seed-sidebar-smoke-'));
 const screenshots = await mkdtemp(join(tmpdir(), 'seed-sidebar-preview-'));
 app.setPath('userData', join(root, 'user-data'));

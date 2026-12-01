@@ -4,11 +4,11 @@ import { readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { app, protocol } from 'electron';
-import { SeedPluginInstaller } from '../dist/electron/main/seed-plugin-installer.js';
-import { SeedPluginSandboxHost } from '../dist/electron/main/plugin-sandbox-host.js';
-import { NativePluginManager } from '../dist/electron/main/native-plugin-manager.js';
-import { verifySeedPackage } from '../dist/electron/main/seed-package.js';
-import { PluginCapabilityCatalog } from '../dist/electron/main/plugin-capability-catalog.js';
+import { SeedPluginInstaller } from '../dist/electron/main/plugins/seed-plugin-installer.js';
+import { SeedPluginSandboxHost } from '../dist/electron/main/plugins/plugin-sandbox-host.js';
+import { NativePluginManager } from '../dist/electron/main/plugins/native-plugin-manager.js';
+import { verifySeedPackage } from '../dist/electron/main/plugins/seed-package.js';
+import { PluginCapabilityCatalog } from '../dist/electron/main/plugins/plugin-capability-catalog.js';
 
 const packageArgument = process.argv[2];
 if (!packageArgument) {

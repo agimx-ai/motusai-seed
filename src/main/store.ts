@@ -17,8 +17,8 @@ import type {
   StoredPluginConfiguration,
   UsageSummary,
 } from '../shared/contracts';
-import type { CloudSessionCredential } from './cloud-auth';
-import type { PluginUpdateCheckpoint } from './plugin-updates';
+import type { CloudSessionCredential } from './cloud/cloud-auth';
+import type { PluginUpdateCheckpoint } from './plugins/plugin-updates';
 import { ObservationStore, observationDatabaseFileName } from './observation-store';
 import type { PluginDataSnapshot } from '@motus-ai/seed-sdk';
 import { BUILTIN_AGENT_STORAGE_ID } from '../shared/agent-runtime';

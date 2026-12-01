@@ -9,11 +9,11 @@ import { buildPlugin } from '@motus-ai/seed-sdk/tools';
 
 const require = createRequire(import.meta.url);
 const { SeedRuntime } = require('../dist/electron/main/runtime.js');
-const { PluginCapabilityCatalog } = require('../dist/electron/main/plugin-capability-catalog.js');
-const { PluginEventBroker } = require('../dist/electron/main/plugin-event-broker.js');
-const { NativePluginManager } = require('../dist/electron/main/native-plugin-manager.js');
-const { SeedPluginSandboxSupervisor } = require('../dist/electron/main/plugin-sandbox-host.js');
-const { inspectPluginDirectory, directoryRuntimePlugin } = require('../dist/electron/main/plugin-directory.js');
+const { PluginCapabilityCatalog } = require('../dist/electron/main/plugins/plugin-capability-catalog.js');
+const { PluginEventBroker } = require('../dist/electron/main/plugins/plugin-event-broker.js');
+const { NativePluginManager } = require('../dist/electron/main/plugins/native-plugin-manager.js');
+const { SeedPluginSandboxSupervisor } = require('../dist/electron/main/plugins/plugin-sandbox-host.js');
+const { inspectPluginDirectory, directoryRuntimePlugin } = require('../dist/electron/main/plugins/plugin-directory.js');
 const root = await mkdtemp(join(tmpdir(), 'seed-plugin-events-'));
 app.setPath('userData', join(root, 'user-data'));
 app.on('window-all-closed', () => {});

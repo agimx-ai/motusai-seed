@@ -10,8 +10,8 @@ import { createPluginPage } from './plugin-page-smoke.mjs';
 import { verifyPluginPage } from './verify-plugin-page.mjs';
 
 const require = createRequire(import.meta.url);
-const { SeedPluginViewHost } = require('../dist/electron/main/plugin-view-host.js');
-const { inspectPluginDirectory, directoryRuntimePlugin } = require('../dist/electron/main/plugin-directory.js');
+const { SeedPluginViewHost } = require('../dist/electron/main/plugins/plugin-view-host.js');
+const { inspectPluginDirectory, directoryRuntimePlugin } = require('../dist/electron/main/plugins/plugin-directory.js');
 const root = await mkdtemp(join(tmpdir(), 'seed-navigation-smoke-'));
 const screenshots = await mkdtemp(join(tmpdir(), 'seed-navigation-preview-'));
 app.setPath('userData', join(root, 'user-data'));

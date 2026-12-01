@@ -8,9 +8,9 @@ vi.mock('electron', () => ({
   ipcMain: {},
   session: {},
 }));
-vi.mock('./updater', () => ({ SeedUpdater: class {} }));
+vi.mock('./app/updater', () => ({ SeedUpdater: class {} }));
 import { SeedRuntime } from './runtime';
-import { PluginCapabilityCatalog } from './plugin-capability-catalog';
+import { PluginCapabilityCatalog } from './plugins/plugin-capability-catalog';
 
 function relayRuntime(creditBilling: Record<string, unknown>, permissions = ['cloud.relay']) {
   const plugin = {

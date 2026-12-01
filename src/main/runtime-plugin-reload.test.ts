@@ -1,16 +1,16 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { app } from 'electron';
 vi.mock('electron', () => ({
-  app: { isPackaged: false, getPreferredSystemLanguages: () => ['en-US'], getLocale: () => 'en-US' },
+  app: { isPackaged: false, getPreferredSystemLanguages: () => ['en-US'], getLocale: () => 'en-US', getVersion: () => '0.0.0-test' },
   BrowserWindow: class {},
   powerSaveBlocker: {},
   shell: {},
   ipcMain: {},
   session: {},
 }));
-vi.mock('./updater', () => ({ SeedUpdater: class {} }));
+vi.mock('./app/updater', () => ({ SeedUpdater: class {} }));
 import { SeedRuntime } from './runtime';
-import { PluginCapabilityCatalog } from './plugin-capability-catalog';
+import { PluginCapabilityCatalog } from './plugins/plugin-capability-catalog';
 
 function fixture() {
   const one = {
@@ -71,7 +71,14 @@ function fixture() {
       [two.package_id, { plugin: two, destroy: destroyTwo }],
     ]),
     sandboxHost: { configure: vi.fn() },
-    store: { languagePreference: () => 'en-US' },
+    builtinCapabilities: {
+      runtimeDefinitions: vi.fn(() => []),
+      isBuiltin: () => false,
+      stop: vi.fn(),
+      capabilityDefinitions: vi.fn(() => []),
+    },
+    diagnostics: { record: vi.fn() },
+    store: { languagePreference: () => 'en-US', builtinTerminalEnabled: () => false },
   });
   return {
     runtime,

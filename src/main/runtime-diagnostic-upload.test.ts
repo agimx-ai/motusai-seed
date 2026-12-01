@@ -2,7 +2,7 @@ import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 
 vi.mock('electron', () => ({ app: { getPath: () => '/user-data', getVersion: () => '0.2.15' }, BrowserWindow: class {}, powerSaveBlocker: {}, shell: {}, ipcMain: {}, session: {} }))
-vi.mock('./updater', () => ({ SeedUpdater: class {} }))
+vi.mock('./app/updater', () => ({ SeedUpdater: class {} }))
 import { SeedRuntime } from './runtime'
 
 describe('Runtime diagnostic upload', () => {

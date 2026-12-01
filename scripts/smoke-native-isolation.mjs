@@ -2,10 +2,10 @@ import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { app } from 'electron';
-import { NativePluginManager } from '../dist/electron/main/native-plugin-manager.js';
+import { NativePluginManager } from '../dist/electron/main/plugins/native-plugin-manager.js';
 import { SeedPluginHost } from '../dist/electron/connector/plugin-host.js';
-import { PluginCapabilityCatalog } from '../dist/electron/main/plugin-capability-catalog.js';
-import { invokeLocalCreditRelay } from '../dist/electron/main/local-credit-relay.js';
+import { PluginCapabilityCatalog } from '../dist/electron/main/plugins/plugin-capability-catalog.js';
+import { invokeLocalCreditRelay } from '../dist/electron/main/cloud/local-credit-relay.js';
 
 const root = await mkdtemp(join(tmpdir(), 'seed-native-isolation-'));
 app.setPath('userData', root);

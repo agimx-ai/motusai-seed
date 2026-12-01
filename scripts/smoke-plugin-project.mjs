@@ -7,11 +7,11 @@ import { pathToFileURL } from 'node:url';
 import { verifyPluginPage } from './verify-plugin-page.mjs';
 
 const require = createRequire(import.meta.url);
-const { inspectPluginDirectory, directoryRuntimePlugin } = require('../dist/electron/main/plugin-directory.js');
-const { SeedPluginViewHost } = require('../dist/electron/main/plugin-view-host.js');
-const { NativePluginManager } = require('../dist/electron/main/native-plugin-manager.js');
-const { PluginCapabilityCatalog } = require('../dist/electron/main/plugin-capability-catalog.js');
-const { SeedPluginSandboxSupervisor } = require('../dist/electron/main/plugin-sandbox-host.js');
+const { inspectPluginDirectory, directoryRuntimePlugin } = require('../dist/electron/main/plugins/plugin-directory.js');
+const { SeedPluginViewHost } = require('../dist/electron/main/plugins/plugin-view-host.js');
+const { NativePluginManager } = require('../dist/electron/main/plugins/native-plugin-manager.js');
+const { PluginCapabilityCatalog } = require('../dist/electron/main/plugins/plugin-capability-catalog.js');
+const { SeedPluginSandboxSupervisor } = require('../dist/electron/main/plugins/plugin-sandbox-host.js');
 const input = process.argv[2];
 if (!input)
   throw new Error('Usage: electron scripts/smoke-plugin-project.mjs <built-project-directory> [capability.method]');

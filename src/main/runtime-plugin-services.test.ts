@@ -12,7 +12,7 @@ vi.mock('electron', () => ({
   ipcMain: {},
   session: { defaultSession: { resolveProxy: vi.fn(async () => 'PROXY 127.0.0.1:7890') } },
 }));
-vi.mock('./updater', () => ({ SeedUpdater: class {} }));
+vi.mock('./app/updater', () => ({ SeedUpdater: class {} }));
 import { SeedRuntime } from './runtime';
 import { session, shell } from 'electron';
 
@@ -255,6 +255,7 @@ describe('generic plugin SDK brokers', () => {
       store: {
         audit: () => [],
         preventSystemSleep: () => false,
+        builtinTerminalEnabled: () => false,
         autoUpdatePlugins: () => true,
         pluginDevelopmentEnabled: () => false,
         systemNotificationsEnabled: () => true,

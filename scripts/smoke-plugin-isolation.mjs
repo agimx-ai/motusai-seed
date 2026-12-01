@@ -6,8 +6,8 @@ import { app, BrowserWindow, protocol } from 'electron';
 import { buildPlugin } from '@motus-ai/seed-sdk/tools';
 
 const require = createRequire(import.meta.url);
-const { SeedPluginSandboxSupervisor } = require('../dist/electron/main/plugin-sandbox-host.js');
-const { inspectPluginDirectory, directoryRuntimePlugin } = require('../dist/electron/main/plugin-directory.js');
+const { SeedPluginSandboxSupervisor } = require('../dist/electron/main/plugins/plugin-sandbox-host.js');
+const { inspectPluginDirectory, directoryRuntimePlugin } = require('../dist/electron/main/plugins/plugin-directory.js');
 const temporary = await mkdtemp(join(tmpdir(), 'seed-plugin-isolation-'));
 app.setPath('userData', join(temporary, 'user-data'));
 protocol.registerSchemesAsPrivileged([

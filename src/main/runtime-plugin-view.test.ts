@@ -7,7 +7,7 @@ vi.mock('electron', () => ({
   ipcMain: {},
   session: {},
 }));
-vi.mock('./updater', () => ({ SeedUpdater: class {} }));
+vi.mock('./app/updater', () => ({ SeedUpdater: class {} }));
 import { SeedRuntime } from './runtime';
 
 function fixture() {

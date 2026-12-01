@@ -16,11 +16,11 @@ assert.equal(
   'Run this smoke against the production renderer, without Vite.',
 );
 const { SeedRuntime } = require('../dist/electron/main/runtime.js');
-const { SeedPluginViewHost } = require('../dist/electron/main/plugin-view-host.js');
-const { SeedPluginSandboxSupervisor } = require('../dist/electron/main/plugin-sandbox-host.js');
-const { PluginCapabilityCatalog } = require('../dist/electron/main/plugin-capability-catalog.js');
-const { PluginDevelopmentStatusWriter } = require('../dist/electron/main/plugin-development-status.js');
-const { inspectPluginDirectory, directoryRuntimePlugin } = require('../dist/electron/main/plugin-directory.js');
+const { SeedPluginViewHost } = require('../dist/electron/main/plugins/plugin-view-host.js');
+const { SeedPluginSandboxSupervisor } = require('../dist/electron/main/plugins/plugin-sandbox-host.js');
+const { PluginCapabilityCatalog } = require('../dist/electron/main/plugins/plugin-capability-catalog.js');
+const { PluginDevelopmentStatusWriter } = require('../dist/electron/main/plugins/plugin-development-status.js');
+const { inspectPluginDirectory, directoryRuntimePlugin } = require('../dist/electron/main/plugins/plugin-directory.js');
 const { buildPlugin } = await import('../packages/seed-sdk/dist/tools/index.mjs');
 const root = await mkdtemp(join(tmpdir(), 'seed-development-mode-'));
 const screenshots = await mkdtemp(join(tmpdir(), 'seed-development-mode-preview-'));

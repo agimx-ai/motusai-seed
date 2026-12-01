@@ -1,4 +1,4 @@
-import { fetchMcpClients } from './mcp-clients';
+import { fetchMcpClients } from './system/mcp-clients';
 import type { McpClientEntry } from '../shared/mcp-clients';
 import { join } from 'node:path';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
@@ -37,15 +37,15 @@ import {
 import { resolveSeedLocale } from './i18n/locale';
 import { nativeMenuMessages } from './i18n/native-menu';
 import { workbenchVoiceMessages } from './i18n/workbench-voice';
-import { openPluginPath } from './plugin-path-opening';
-import { fetchMcpSetupPrompt } from './mcp-setup-prompt';
-import { invokePluginSettings } from './plugin-settings';
-import { pluginUserProfile } from './plugin-user-profile';
-import { pluginCatalogV2Url } from './plugin-catalog-url';
-import { PluginCapabilityCatalog } from './plugin-capability-catalog';
-import { PluginEventBroker } from './plugin-event-broker';
-import { PluginCloudResourceBroker } from './plugin-cloud-resources';
-import { requestExperienceTips, type ExperienceTipCloudRequest } from './experience-tips';
+import { openPluginPath } from './plugins/plugin-path-opening';
+import { fetchMcpSetupPrompt } from './system/mcp-setup-prompt';
+import { invokePluginSettings } from './plugins/plugin-settings';
+import { pluginUserProfile } from './plugins/plugin-user-profile';
+import { pluginCatalogV2Url } from './plugins/plugin-catalog-url';
+import { PluginCapabilityCatalog } from './plugins/plugin-capability-catalog';
+import { PluginEventBroker } from './plugins/plugin-event-broker';
+import { PluginCloudResourceBroker } from './plugins/plugin-cloud-resources';
+import { requestExperienceTips, type ExperienceTipCloudRequest } from './cloud/experience-tips';
 import {
   experienceTipArticleSchema,
   experienceTipCountsSchema,
@@ -64,14 +64,14 @@ import {
 import { pluginAuditRecordSchema, seedCatalogResponseSchema, serverUrlSchema } from '../shared/validation';
 import { resolveSeedLocalizedText } from '../shared/plugin-manifest';
 import { isBuiltinCapabilityPlugin } from '../shared/builtin-capabilities';
-import { ConnectorManager } from './connector-manager';
-import { AgentRuntimeManager } from './agent-runtime-manager';
-import { WorkbenchRuntimeManager } from './workbench-runtime-manager';
-import { WorkbenchLocalFileReader } from './workbench-attachments';
+import { ConnectorManager } from './system/connector-manager';
+import { AgentRuntimeManager } from './system/agent-runtime-manager';
+import { WorkbenchRuntimeManager } from './workbench/workbench-runtime-manager';
+import { WorkbenchLocalFileReader } from './workbench/workbench-attachments';
 import type { WorkbenchPublishedBundle, WorkbenchRuntimeOperation } from '../shared/workbench';
-import { filterRetiredCatalogPlugins, filterRetiredRuntimePlugins } from './builtin-retired-plugins';
+import { filterRetiredCatalogPlugins, filterRetiredRuntimePlugins } from './plugins/builtin-retired-plugins';
 import { BuiltinCapabilityRegistry } from './builtin-capabilities';
-import { migrateLegacyAgentHarness } from './legacy-agent-harness-migration';
+import { migrateLegacyAgentHarness } from './plugins/legacy-agent-harness-migration';
 import {
   createCloudAuthorization,
   cloudSessionWasRejected,
@@ -83,47 +83,47 @@ import {
   revokeCloudCredential,
   stateMatches,
   updateCloudUser,
-} from './cloud-auth';
+} from './cloud/cloud-auth';
 import { FileBroker } from './brokers/files';
 import { fileBrokerPermissions } from './brokers/files/permissions';
-import { ScreenCaptureService } from './screen-capture-service';
-import { AudioService } from './audio-service';
-import { SeedPluginSandboxSupervisor } from './plugin-sandbox-host';
-import { NativePluginManager } from './native-plugin-manager';
-import { SeedPluginViewHost } from './plugin-view-host';
-import { currentNativePluginRuntimeDefinition } from './native-plugin-runtime-definition';
+import { ScreenCaptureService } from './system/screen-capture-service';
+import { AudioService } from './audio/audio-service';
+import { SeedPluginSandboxSupervisor } from './plugins/plugin-sandbox-host';
+import { NativePluginManager } from './plugins/native-plugin-manager';
+import { SeedPluginViewHost } from './plugins/plugin-view-host';
+import { currentNativePluginRuntimeDefinition } from './plugins/native-plugin-runtime-definition';
 import { SeedStore } from './store';
-import { SeedPluginInstaller } from './seed-plugin-installer';
-import { PluginUpdates } from './plugin-updates';
-import { SystemNotifications } from './system-notifications';
-import { mascotTiming, remainingMascotRunningMs } from './mascot-timing';
-import { SeedUpdater } from './updater';
-import { CloudDiagnosticUploader } from './cloud-diagnostic-uploader';
-import { CreditBillingClient } from './credit-billing';
-import { invokeLocalCreditRelay } from './local-credit-relay';
+import { SeedPluginInstaller } from './plugins/seed-plugin-installer';
+import { PluginUpdates } from './plugins/plugin-updates';
+import { SystemNotifications } from './system/system-notifications';
+import { mascotTiming, remainingMascotRunningMs } from './app/mascot-timing';
+import { SeedUpdater } from './app/updater';
+import { CloudDiagnosticUploader } from './cloud/cloud-diagnostic-uploader';
+import { CreditBillingClient } from './cloud/credit-billing';
+import { invokeLocalCreditRelay } from './cloud/local-credit-relay';
 import { ObservationStore, errorDetails } from './observation-store';
-import { validateLocalClientCapabilityApproval } from './local-client-capability-approval';
-import { SidecarProcessService } from './sidecar-process-service';
-import { discoverDistribution } from './distribution-discovery';
-import { SeedDistributionEvents } from './distribution-events';
-import { ObsidianPluginInstaller } from './obsidian-plugin-installer';
-import { registeredObsidianVaultPaths } from './obsidian-desktop';
-import { AnnouncementInbox } from './announcements';
-import { CompanionDiscoveryFeed } from './companion-discoveries';
-import { authorizationEndpointPermission, PluginBrowserAuthorization } from './plugin-browser-authorization';
-import { entitlementRefreshChangesRuntime, pluginInstallNeedsReload } from './entitlement-refresh';
-import { selectDevelopmentOverrides } from './plugin-source-selection';
-import { DevelopmentPluginSource } from './development-plugin-source';
-import { PluginDevelopmentStatusWriter } from './plugin-development-status';
+import { validateLocalClientCapabilityApproval } from './system/local-client-capability-approval';
+import { SidecarProcessService } from './system/sidecar-process-service';
+import { discoverDistribution } from './cloud/distribution-discovery';
+import { SeedDistributionEvents } from './cloud/distribution-events';
+import { ObsidianPluginInstaller } from './system/obsidian-plugin-installer';
+import { registeredObsidianVaultPaths } from './system/obsidian-desktop';
+import { AnnouncementInbox } from './cloud/announcements';
+import { CompanionDiscoveryFeed } from './cloud/companion-discoveries';
+import { authorizationEndpointPermission, PluginBrowserAuthorization } from './plugins/plugin-browser-authorization';
+import { entitlementRefreshChangesRuntime, pluginInstallNeedsReload } from './plugins/entitlement-refresh';
+import { selectDevelopmentOverrides } from './plugins/plugin-source-selection';
+import { DevelopmentPluginSource } from './plugins/development-plugin-source';
+import { PluginDevelopmentStatusWriter } from './plugins/plugin-development-status';
 import type { AudioStreamDelivery, PluginDevelopmentStatus } from '@motus-ai/seed-sdk';
-import { PluginDataCleaner } from './plugin-data-cleaner';
+import { PluginDataCleaner } from './plugins/plugin-data-cleaner';
 import { pluginErrorBilling, pluginErrorParams } from '../shared/plugin-error';
 import { hostAudioOperation, type DiagnosticTraceContext } from '../shared/diagnostic-trace';
 import {
   HOSTED_TRANSCRIPTION_PLUGIN_ID,
   WORKBENCH_VOICE_OWNER_ID,
   transcribeWorkbenchVoiceStream,
-} from './workbench-voice';
+} from './workbench/workbench-voice';
 
 const entitlementResponseSchema = z
   .object({
