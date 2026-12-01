@@ -793,7 +793,6 @@
       "cacheNoStore": "实时直查",
       "cacheTtl": "TTL 缓存",
       "cacheAllowLocal": "可本地同步",
-      "keyboardHint": "↑↓ 选择 · Enter 引用 · Esc 关闭",
       "maxSelectedWarning": "单次最多可同时引用 {{max}} 个企业数据集",
       "relationsPrefix": "关联: {{items}}",
       "relationsMore": " 等 {{count}} 条",
