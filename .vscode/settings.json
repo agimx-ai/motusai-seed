@@ -2,7 +2,10 @@
   "files.exclude": {
     "**/node_modules": true,
     "**/dist": true,
-    "**/.codex-mascot-preview": true
+    "**/.codex-mascot-preview": true,
+    "**/.build": true,
+    "**/release": true,
+    "**/release-notes": true
   },
   "search.exclude": {
     "**/node_modules": true
