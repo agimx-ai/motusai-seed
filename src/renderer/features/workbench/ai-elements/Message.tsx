@@ -66,24 +66,62 @@ export function MessageResponse({
   );
 }
 
-function formatMessageTime(timestamp: number, locale?: string): { short: string; full: string } {
+export function formatCalendarTime(
+  timestamp: number,
+  locale?: string,
+  now = Date.now(),
+): { label: string; full: string } {
+  const target = new Date(timestamp);
+  const pad2 = (n: number) => String(n).padStart(2, '0');
+  const fallbackTime = `${pad2(target.getHours())}:${pad2(target.getMinutes())}`;
   try {
     const resolvedLocale = locale || undefined;
-    const short = new Intl.DateTimeFormat(resolvedLocale, {
+    const ref = new Date(now);
+    const startOfDay = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+    const dayDiff = Math.round((startOfDay(ref) - startOfDay(target)) / 86_400_000);
+    const time = new Intl.DateTimeFormat(resolvedLocale, {
       hour: '2-digit',
       minute: '2-digit',
       hour12: false,
-    }).format(timestamp);
+    }).format(target);
     const full = new Intl.DateTimeFormat(resolvedLocale, {
       dateStyle: 'medium',
       timeStyle: 'medium',
       hour12: false,
-    }).format(timestamp);
-    return { short, full };
+    }).format(target);
+
+    let label: string;
+    if (dayDiff === 0) {
+      label = time;
+    } else if (dayDiff === 1) {
+      const yesterday = new Intl.RelativeTimeFormat(resolvedLocale, { numeric: 'auto' })
+        .format(-1, 'day')
+        .replace(/^\p{Ll}/u, (c) => c.toLocaleUpperCase(resolvedLocale));
+      label = `${yesterday} ${time}`;
+    } else if (dayDiff >= 2 && dayDiff <= 6) {
+      const weekday = new Intl.DateTimeFormat(resolvedLocale, { weekday: 'short' }).format(target);
+      label = `${weekday} ${time}`;
+    } else if (target.getFullYear() === ref.getFullYear()) {
+      label = new Intl.DateTimeFormat(resolvedLocale, {
+        month: 'short',
+        day: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: false,
+      }).format(target);
+    } else {
+      label = new Intl.DateTimeFormat(resolvedLocale, {
+        year: 'numeric',
+        month: 'short',
+        day: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: false,
+      }).format(target);
+    }
+    return { label, full };
   } catch {
-    const d = new Date(timestamp);
-    const short = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
-    return { short, full: d.toLocaleString() };
+    return { label: fallbackTime, full: target.toLocaleString() };
   }
 }
 
@@ -118,7 +156,7 @@ export function MessageToolbar({
   const hasCopy = trimmedCopy.length > 0;
   if (validTimestamp === undefined && !hasCopy) return null;
 
-  const formatted = validTimestamp !== undefined ? formatMessageTime(validTimestamp, locale) : null;
+  const formatted = validTimestamp !== undefined ? formatCalendarTime(validTimestamp, locale) : null;
 
   const handleCopy = async () => {
     if (!trimmedCopy) return;
@@ -153,7 +191,7 @@ export function MessageToolbar({
       title={formatted.full}
       className="px-0.5 tabular-nums select-none"
     >
-      {formatted.short}
+      {formatted.label}
     </time>
   ) : null;
 

@@ -7,6 +7,7 @@ import { seedI18nResources } from '../../i18n/resources';
 import type { WorkbenchCanvasSelection } from './workbench-canvas-context';
 import { resetWorkbenchComposerStoreForTest } from './workbench-composer-store';
 import { clearAppNextStepSuggestions } from './workbench-next-suggestion';
+import { formatCalendarTime } from './ai-elements/Message';
 import {
   clampCopilotDragPosition,
   computeCopilotCardSize,
@@ -1551,7 +1552,7 @@ describe('WorkbenchAssistantPanel dual-mode layout', () => {
 
     for (const bar of toolbars) {
       const timeEl = bar.querySelector('time');
-      expect(timeEl?.textContent).toMatch(/^\d{2}:\d{2}$/);
+      expect(timeEl?.textContent).toMatch(/\d{2}:\d{2}$/);
     }
 
     expect(screen.queryByRole('button', { name: '重新生成' })).toBeNull();
@@ -1564,5 +1565,26 @@ describe('WorkbenchAssistantPanel dual-mode layout', () => {
       expect(writeText).toHaveBeenCalledWith('第二轮最终回答');
       expect(screen.getByRole('button', { name: '已复制' })).toBeTruthy();
     });
+  });
+
+  it('formats Calendar Time across today, yesterday, weekday, same year, and cross-year in zh-CN and en-US', () => {
+    const now = new Date(2026, 11, 1, 16, 35).getTime();
+    const today = new Date(2026, 11, 1, 15, 41).getTime();
+    const yesterday = new Date(2026, 10, 30, 21, 26).getTime();
+    const threeDaysAgo = new Date(2026, 10, 28, 14, 3).getTime();
+    const earlierThisYear = new Date(2026, 10, 10, 9, 5).getTime();
+    const prevYear = new Date(2025, 11, 18, 14, 3).getTime();
+
+    expect(formatCalendarTime(today, 'zh-CN', now).label).toBe('15:41');
+    expect(formatCalendarTime(yesterday, 'zh-CN', now).label).toBe('昨天 21:26');
+    expect(formatCalendarTime(threeDaysAgo, 'zh-CN', now).label).toBe('周六 14:03');
+    expect(formatCalendarTime(earlierThisYear, 'zh-CN', now).label).toBe('11月10日 09:05');
+    expect(formatCalendarTime(prevYear, 'zh-CN', now).label).toBe('2025年12月18日 14:03');
+
+    expect(formatCalendarTime(today, 'en-US', now).label).toBe('15:41');
+    expect(formatCalendarTime(yesterday, 'en-US', now).label).toBe('Yesterday 21:26');
+    expect(formatCalendarTime(threeDaysAgo, 'en-US', now).label).toBe('Sat 14:03');
+    expect(formatCalendarTime(earlierThisYear, 'en-US', now).label).toBe('Nov 10, 09:05');
+    expect(formatCalendarTime(prevYear, 'en-US', now).label).toBe('Dec 18, 2025, 14:03');
   });
 });
