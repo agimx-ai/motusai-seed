@@ -1,8 +1,11 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import i18next from 'i18next';
+import { I18nextProvider } from 'react-i18next';
 import { toast } from '@motus-ai/seed-sdk';
 import type { WorkbenchManifestAppEntry } from '@motus-ai/workbench-sdk/contracts';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { seedI18nResources } from '../../i18n/resources';
 import { WorkbenchCloudModal } from './WorkbenchCloudModal';
 
 const SAMPLE_APP: WorkbenchManifestAppEntry = {
@@ -25,7 +28,9 @@ const SAMPLE_APP: WorkbenchManifestAppEntry = {
   },
 };
 
-function setupWorkbenchBridge() {
+function setupWorkbenchBridge(options?: {
+  sharedWithMe?: Array<Record<string, unknown>>;
+}) {
   const workbenchCall = vi.fn(async (op: { type: string }) => {
     if (op.type === 'cloud.available') return { available: true };
     if (op.type === 'cloud.list') {
@@ -52,7 +57,7 @@ function setupWorkbenchBridge() {
             updated_at: '2026-11-30T00:00:00.000Z',
           },
         ],
-        shared_with_me: [],
+        shared_with_me: options?.sharedWithMe ?? [],
         web_origin: 'http://127.0.0.1:43281',
       };
     }
@@ -69,6 +74,9 @@ function setupWorkbenchBridge() {
         ],
       };
     }
+    if (op.type === 'cloud.fork') {
+      return { appId: 'copied-app-1' };
+    }
     return {};
   });
 
@@ -76,6 +84,7 @@ function setupWorkbenchBridge() {
     configurable: true,
     value: { workbenchCall },
   });
+  return { workbenchCall };
 }
 
 describe('WorkbenchCloudModal link copy', () => {
@@ -165,5 +174,138 @@ describe('WorkbenchCloudModal link copy', () => {
     });
     expect(successSpy).toHaveBeenCalledWith('已复制网页链接，可在任意浏览器打开');
     expect(errorSpy).not.toHaveBeenCalled();
+  });
+
+  it('replaces standalone Fork data-mode bar with plain-language copy menu choices', async () => {
+    const { workbenchCall } = setupWorkbenchBridge({
+      sharedWithMe: [
+        {
+          id: 'wb-shared-1',
+          slug: 'wb-shared-1',
+          title: '渠道费用台账',
+          description: '',
+          owner_username: 'alice',
+          owner_display_name: 'Alice',
+          data_space_id: 'ds-shared-1',
+          head_seq: 3,
+          is_fork: false,
+          upstream_title: null,
+          ahead_count: 0,
+          behind_count: 0,
+          fork_count: 0,
+          share_count: 1,
+          data_record_count: 12,
+          access: {
+            role: 'shared',
+            permission: 'allow_fork',
+            data_access: 'read_write',
+          },
+          updated_at: '2026-11-30T00:00:00.000Z',
+        },
+      ],
+    });
+    vi.spyOn(toast, 'success').mockImplementation(() => '');
+
+    render(
+      <WorkbenchCloudModal
+        open={true}
+        onClose={vi.fn()}
+        activeApp={undefined}
+        onCloudChanged={vi.fn(async () => {})}
+      />,
+    );
+
+    expect(await screen.findByText('渠道费用台账')).toBeTruthy();
+    expect(screen.queryByText('Fork 数据模式')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Fork' })).toBeNull();
+
+    // Row copy menu -> isolated & shared (paste-link row no longer shows a duplicate button)
+    const copyButtons = screen.getAllByRole('button', { name: '复制一份' });
+    expect(copyButtons).toHaveLength(1);
+    fireEvent.click(copyButtons[0]!);
+    fireEvent.click(await screen.findByRole('menuitem', { name: /复制为独立工作台/ }));
+
+    await waitFor(() => {
+      expect(workbenchCall).toHaveBeenCalledWith({
+        type: 'cloud.fork',
+        workbenchId: 'wb-shared-1',
+        dataMode: 'isolated',
+      });
+    });
+
+    fireEvent.click(copyButtons[0]!);
+    fireEvent.click(await screen.findByRole('menuitem', { name: /自定义视图（沿用原数据）/ }));
+
+    await waitFor(() => {
+      expect(workbenchCall).toHaveBeenCalledWith({
+        type: 'cloud.fork',
+        workbenchId: 'wb-shared-1',
+        dataMode: 'shared',
+      });
+    });
+
+    // Paste-link row submits directly via the single primary Open button
+    const linkInput = screen.getByPlaceholderText('粘贴链接或编号');
+    fireEvent.change(linkInput, { target: { value: 'motusai-seed://workbench/wb-pasted-2' } });
+    fireEvent.click(screen.getAllByRole('button', { name: '打开' })[0]!);
+
+    await waitFor(() => {
+      expect(workbenchCall).toHaveBeenCalledWith({
+        type: 'cloud.open_shared',
+        workbenchId: 'wb-pasted-2',
+      });
+    });
+  });
+
+  it('renders jargon-free English team-share controls when locale is en-US', async () => {
+    setupWorkbenchBridge({
+      sharedWithMe: [
+        {
+          id: 'wb-en-shared',
+          slug: 'wb-en-shared',
+          title: 'Sales Ops Ledger',
+          description: '',
+          owner_username: 'bob',
+          owner_display_name: 'Bob',
+          data_space_id: 'ds-en-1',
+          head_seq: 1,
+          is_fork: false,
+          upstream_title: null,
+          ahead_count: 0,
+          behind_count: 0,
+          fork_count: 0,
+          share_count: 1,
+          data_record_count: 4,
+          access: {
+            role: 'shared',
+            permission: 'allow_fork',
+            data_access: 'read_write',
+          },
+          updated_at: '2026-11-30T00:00:00.000Z',
+        },
+      ],
+    });
+    const i18n = i18next.createInstance();
+    await i18n.init({ lng: 'en-US', defaultNS: 'app', resources: seedI18nResources, initAsync: false });
+
+    render(
+      <I18nextProvider i18n={i18n}>
+        <WorkbenchCloudModal
+          open={true}
+          onClose={vi.fn()}
+          activeApp={undefined}
+          onCloudChanged={vi.fn(async () => {})}
+        />
+      </I18nextProvider>,
+    );
+
+    expect(await screen.findByText('Team Share')).toBeTruthy();
+    expect(screen.getByPlaceholderText('Paste link or ID')).toBeTruthy();
+    expect(screen.getAllByRole('button', { name: 'Open' })).toHaveLength(2);
+    const duplicateButtons = screen.getAllByRole('button', { name: 'Duplicate' });
+    expect(duplicateButtons).toHaveLength(1);
+    fireEvent.click(duplicateButtons[0]!);
+    expect(await screen.findByText('Copy as independent workbench')).toBeTruthy();
+    expect(screen.getByText('Custom view (keep shared data)')).toBeTruthy();
   });
 });

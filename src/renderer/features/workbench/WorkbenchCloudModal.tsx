@@ -1,13 +1,14 @@
 import {
   Check,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   CircleHelp,
   Cloud,
   CloudUpload,
   Copy,
+  CopyPlus,
   Eye,
-  GitFork,
   Globe,
   Loader2,
   Lock,
@@ -17,9 +18,14 @@ import {
   Users,
 } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { toast } from '@motus-ai/seed-sdk';
 import {
   Button,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuRoot,
+  DropdownMenuTrigger,
   Input,
   Select,
   SelectContent,
@@ -87,12 +93,8 @@ type WorkbenchCloudModalProps = {
 };
 
 type SharePreset = 'preview_only' | 'collaborate' | 'collaborate_fork';
+type CopyDataMode = 'isolated' | 'shared';
 
-const SHARE_PRESET_LABELS: Record<SharePreset, string> = {
-  preview_only: '仅预览',
-  collaborate: '可协作',
-  collaborate_fork: '协作 + Fork',
-};
 const SHARE_SELECT_CONTENT_CLASS = 'w-max min-w-[var(--radix-select-trigger-width)] whitespace-nowrap';
 
 function toSharePreset(permission: 'view_only' | 'allow_fork', dataAccess: 'read' | 'read_write'): SharePreset {
@@ -106,10 +108,65 @@ function fromSharePreset(preset: SharePreset): { permission: 'view_only' | 'allo
   return { permission: 'view_only', dataAccess: 'read' };
 }
 
-function formatSharePresetLabel(permission?: string, dataAccess?: string): string {
-  if (permission === 'allow_fork') return SHARE_PRESET_LABELS.collaborate_fork;
-  if (dataAccess === 'read_write') return SHARE_PRESET_LABELS.collaborate;
-  return SHARE_PRESET_LABELS.preview_only;
+function CopyWorkbenchMenuButton({
+  label,
+  size = 'xs',
+  fullWidth = false,
+  leadingIcon = false,
+  disabled = false,
+  isolatedTitle,
+  isolatedDesc,
+  sharedTitle,
+  sharedDesc,
+  onSelectMode,
+}: {
+  label: string;
+  size?: 'xs' | 'default';
+  fullWidth?: boolean;
+  leadingIcon?: boolean;
+  disabled?: boolean;
+  isolatedTitle: string;
+  isolatedDesc: string;
+  sharedTitle: string;
+  sharedDesc: string;
+  onSelectMode: (mode: CopyDataMode) => void;
+}) {
+  return (
+    <DropdownMenuRoot>
+      <DropdownMenuTrigger asChild>
+        <Button
+          type="button"
+          size={size}
+          disabled={disabled}
+          className={fullWidth ? 'w-full' : 'shrink-0'}
+        >
+          {leadingIcon && <CopyPlus size={13} />}
+          <span>{label}</span>
+          <ChevronDown size={12} className="opacity-75" />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="z-[60] w-[264px] p-1">
+        <DropdownMenuItem
+          onSelect={() => onSelectMode('isolated')}
+          className="items-start py-2 [&>span]:whitespace-normal [&>span]:overflow-visible"
+        >
+          <div className="space-y-0.5">
+            <div className="text-[12px] font-medium leading-4 text-foreground">{isolatedTitle}</div>
+            <div className="text-[11px] leading-snug text-muted-foreground">{isolatedDesc}</div>
+          </div>
+        </DropdownMenuItem>
+        <DropdownMenuItem
+          onSelect={() => onSelectMode('shared')}
+          className="items-start py-2 [&>span]:whitespace-normal [&>span]:overflow-visible"
+        >
+          <div className="space-y-0.5">
+            <div className="text-[12px] font-medium leading-4 text-foreground">{sharedTitle}</div>
+            <div className="text-[11px] leading-snug text-muted-foreground">{sharedDesc}</div>
+          </div>
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenuRoot>
+  );
 }
 
 const POPOVER_WIDTH = 344;
@@ -124,6 +181,7 @@ export function WorkbenchCloudModal({
   onCloudChanged,
   onAdoptedCommitPushed,
 }: WorkbenchCloudModalProps) {
+  const { t } = useTranslation();
   const [tab, setTab] = useState<'publish' | 'shared'>('publish');
   const [loading, setLoading] = useState(false);
   const [cloudAvailable, setCloudAvailable] = useState(true);
@@ -146,11 +204,22 @@ export function WorkbenchCloudModal({
 
   const [webOrigin, setWebOrigin] = useState<string>('');
   const [sharedWithMe, setSharedWithMe] = useState<CloudWorkbenchSummary[]>([]);
-  const [forkDataMode, setForkDataMode] = useState<'shared' | 'isolated'>('shared');
   const [busyWorkbenchId, setBusyWorkbenchId] = useState<string | null>(null);
   const [copiedTarget, setCopiedTarget] = useState<'client' | 'web' | null>(null);
   const [pasteTarget, setPasteTarget] = useState('');
   const [openingByLink, setOpeningByLink] = useState(false);
+
+  const presetLabels: Record<SharePreset, string> = {
+    preview_only: t('workbench.cloud.presetViewOnly', '仅查看'),
+    collaborate: t('workbench.cloud.presetCollaborate', '可协作'),
+    collaborate_fork: t('workbench.cloud.presetCollaborateCopy', '协作并允许复制'),
+  };
+
+  const formatSharePresetLabel = (permission?: string, dataAccess?: string): string => {
+    if (permission === 'allow_fork') return presetLabels.collaborate_fork;
+    if (dataAccess === 'read_write') return presetLabels.collaborate;
+    return presetLabels.preview_only;
+  };
 
   const loadCloudState = useCallback(async () => {
     setLoading(true);
@@ -300,10 +369,10 @@ export function WorkbenchCloudModal({
     try {
       await copyTextToClipboard(link);
       setCopiedTarget('client');
-      toast.success('已复制 Seed 客户端链接');
+      toast.success(t('workbench.cloud.toastCopiedClientLink', '已复制 Seed 客户端链接'));
       setTimeout(() => setCopiedTarget(null), 1800);
     } catch {
-      toast.error('写入剪贴板失败');
+      toast.error(t('workbench.cloud.toastCopyFailed', '写入剪贴板失败'));
     }
   };
 
@@ -311,16 +380,16 @@ export function WorkbenchCloudModal({
     if (!activeApp?.cloud?.workbenchId) return;
     const webUrl = buildWebUrl(activeApp.cloud.workbenchId);
     if (!webUrl) {
-      toast.error('网页链接尚未就绪，请点击刷新重试');
+      toast.error(t('workbench.cloud.toastWebUrlNotReady', '网页链接尚未就绪，请点击刷新重试'));
       return;
     }
     try {
       await copyTextToClipboard(webUrl);
       setCopiedTarget('web');
-      toast.success('已复制网页链接，可在任意浏览器打开');
+      toast.success(t('workbench.cloud.toastCopiedWebLink', '已复制网页链接，可在任意浏览器打开'));
       setTimeout(() => setCopiedTarget(null), 1800);
     } catch {
-      toast.error('写入剪贴板失败');
+      toast.error(t('workbench.cloud.toastCopyFailed', '写入剪贴板失败'));
     }
   };
 
@@ -336,7 +405,9 @@ export function WorkbenchCloudModal({
         appId: activeApp.id,
         commitMessage:
           commitMessage.trim() ||
-          (pendingAdoptedUpstreamCommitId ? '由 AI 助手采纳上游更新并同步' : undefined),
+          (pendingAdoptedUpstreamCommitId
+            ? t('workbench.cloud.defaultMergeNote', '合并原工作台更新并发布')
+            : undefined),
         ...(pendingAdoptedUpstreamCommitId
           ? { adoptedUpstreamCommitId: pendingAdoptedUpstreamCommitId }
           : {}),
@@ -346,10 +417,16 @@ export function WorkbenchCloudModal({
       if (pendingAdoptedUpstreamCommitId) onAdoptedCommitPushed?.();
       toast.success(
         res.mode === 'created'
-          ? `已发布「${activeApp.name}」到企业云端`
+          ? t('workbench.cloud.toastPublished', {
+              name: activeApp.name,
+              defaultValue: `已发布「${activeApp.name}」到企业云端`,
+            })
           : res.notified_forks && res.notified_forks > 0
-            ? `已再次发布，并提醒 ${res.notified_forks} 个下游 Fork`
-            : '已同步最新版本到云端',
+            ? t('workbench.cloud.toastUpdatedWithCopies', {
+                count: res.notified_forks,
+                defaultValue: `已发布更新，并提醒 ${res.notified_forks} 个基于此复制的工作台`,
+              })
+            : t('workbench.cloud.toastUpdated', '已同步最新版本到云端'),
       );
       await onCloudChanged();
       await loadCloudState();
@@ -385,7 +462,11 @@ export function WorkbenchCloudModal({
         permission: mapped.permission,
         dataAccess: mapped.dataAccess,
       });
-      toast.success(next.scope === 'private' ? '已设为仅自己可在 Seed 查看' : 'Seed 团队分享权限已更新');
+      toast.success(
+        next.scope === 'private'
+          ? t('workbench.cloud.toastSetPrivate', '已设为仅自己可在 Seed 查看')
+          : t('workbench.cloud.toastShareUpdated', 'Seed 团队分享权限已更新'),
+      );
       await loadCloudState();
     } catch (error) {
       toast.error(userFacingErrorMessage(error));
@@ -413,8 +494,11 @@ export function WorkbenchCloudModal({
       setPickerOpen(false);
       toast.success(
         targets.length > 0
-          ? `已更新指定范围（${targets.length} 项）`
-          : '未选择任何成员或部门，已恢复为仅自己可见',
+          ? t('workbench.cloud.toastScopeUpdated', {
+              count: targets.length,
+              defaultValue: `已更新指定范围（${targets.length} 项）`,
+            })
+          : t('workbench.cloud.toastScopeCleared', '未选择任何成员或部门，已恢复为仅自己可见'),
       );
       await loadCloudState();
     } catch (error) {
@@ -439,10 +523,10 @@ export function WorkbenchCloudModal({
       });
       toast.success(
         next.mode === 'off'
-          ? '已关闭网页分享'
+          ? t('workbench.cloud.toastWebOff', '已关闭网页分享')
           : next.mode === 'public'
-            ? '已开启公开网页分享（免登录）'
-            : '已开启企业内网页分享（需登录）',
+            ? t('workbench.cloud.toastWebPublic', '已开启公开网页分享（免登录）')
+            : t('workbench.cloud.toastWebOrg', '已开启企业内网页分享（需登录）'),
       );
       await onCloudChanged();
       await loadCloudState();
@@ -461,7 +545,7 @@ export function WorkbenchCloudModal({
         appId: activeApp.id,
         shareId,
       });
-      toast.success('已移除授权');
+      toast.success(t('workbench.cloud.toastShareRevoked', '已移除授权'));
       await loadCloudState();
     } catch (error) {
       toast.error(userFacingErrorMessage(error));
@@ -475,7 +559,12 @@ export function WorkbenchCloudModal({
         type: 'cloud.open_shared',
         workbenchId: wb.id,
       });
-      toast.success(`已打开「${wb.title}」`);
+      toast.success(
+        t('workbench.cloud.toastOpenedNamed', {
+          title: wb.title,
+          defaultValue: `已打开「${wb.title}」`,
+        }),
+      );
       await onCloudChanged(res.appId);
       onClose();
     } catch (error) {
@@ -485,15 +574,25 @@ export function WorkbenchCloudModal({
     }
   };
 
-  const handleFork = async (wb: CloudWorkbenchSummary) => {
+  const handleFork = async (wb: CloudWorkbenchSummary, dataMode: CopyDataMode) => {
     setBusyWorkbenchId(wb.id);
     try {
       const res = await window.motusSeed.workbenchCall<{ appId: string }>({
         type: 'cloud.fork',
         workbenchId: wb.id,
-        dataMode: forkDataMode,
+        dataMode,
       });
-      toast.success(`已 Fork「${wb.title}」为你的独立版本`);
+      toast.success(
+        dataMode === 'isolated'
+          ? t('workbench.cloud.toastCopiedIsolatedNamed', {
+              title: wb.title,
+              defaultValue: `已将「${wb.title}」复制为你的独立工作台`,
+            })
+          : t('workbench.cloud.toastCopiedSharedNamed', {
+              title: wb.title,
+              defaultValue: `已为「${wb.title}」创建自定义视图（沿用原数据）`,
+            }),
+      );
       await onCloudChanged(res.appId);
       onClose();
     } catch (error) {
@@ -503,20 +602,19 @@ export function WorkbenchCloudModal({
     }
   };
 
-  const handleOpenByLink = async (mode: 'preview' | 'fork') => {
+  const handleOpenByLink = async () => {
     const workbenchId = parseWorkbenchIdFromInput(pasteTarget);
     if (!workbenchId) {
-      toast.error('请粘贴分享链接或工作台 ID');
+      toast.error(t('workbench.cloud.toastInvalidLink', '请先粘贴有效的分享链接或工作台编号'));
       return;
     }
     setOpeningByLink(true);
     try {
-      const res = await window.motusSeed.workbenchCall<{ appId: string }>(
-        mode === 'fork'
-          ? { type: 'cloud.fork', workbenchId, dataMode: forkDataMode }
-          : { type: 'cloud.open_shared', workbenchId },
-      );
-      toast.success(mode === 'fork' ? '已 Fork 为你的独立版本' : '已打开实时预览');
+      const res = await window.motusSeed.workbenchCall<{ appId: string }>({
+        type: 'cloud.open_shared',
+        workbenchId,
+      });
+      toast.success(t('workbench.cloud.toastOpened', '已打开工作台'));
       setPasteTarget('');
       await onCloudChanged(res.appId);
       onClose();
@@ -538,13 +636,26 @@ export function WorkbenchCloudModal({
     .filter((s) => s.target_type === 'user')
     .map((s) => s.target_value);
 
+  const copyMenuProps = {
+    isolatedTitle: t('workbench.cloud.copyIsolatedTitle', '复制为独立工作台'),
+    isolatedDesc: t('workbench.cloud.copyIsolatedDesc', '只复制界面模板，使用独立数据'),
+    sharedTitle: t('workbench.cloud.copySharedTitle', '自定义视图（沿用原数据）'),
+    sharedDesc: t('workbench.cloud.copySharedDesc', '自由修改界面，共用原工作台数据'),
+  };
+
   return (
     <LiquidGlassPopover
       open={open}
       anchor={anchor}
       width={activeWidth}
       onClose={onClose}
-      ariaLabel={pickerOpen ? '选择可查看范围' : activeApp ? '发布与分享' : '团队分享'}
+      ariaLabel={
+        pickerOpen
+          ? t('workbench.cloud.ariaSelectScope', '选择可查看范围')
+          : activeApp
+            ? t('workbench.cloud.ariaPublishAndShare', '发布与分享')
+            : t('workbench.cloud.ariaTeamShare', '团队分享')
+      }
       headerLeft={
         pickerOpen ? (
           <button
@@ -553,7 +664,7 @@ export function WorkbenchCloudModal({
             className="inline-flex cursor-pointer items-center gap-1 rounded-md px-1 py-0.5 text-[13px] font-semibold text-foreground transition-colors hover:bg-black/[0.05] dark:hover:bg-white/[0.08]"
           >
             <ChevronLeft size={15} />
-            <span>选择可查看范围</span>
+            <span>{t('workbench.cloud.selectScopeTitle', '选择可查看范围')}</span>
           </button>
         ) : (
           <div className="flex items-center gap-3 text-[13px]">
@@ -565,7 +676,7 @@ export function WorkbenchCloudModal({
                   effectiveTab === 'publish' ? 'text-foreground' : 'font-normal text-muted-foreground hover:text-foreground'
                 }`}
               >
-                发布
+                {t('workbench.cloud.tabPublish', '发布')}
               </button>
             )}
             {activeApp ? (
@@ -576,7 +687,7 @@ export function WorkbenchCloudModal({
                   effectiveTab === 'shared' ? 'font-semibold text-foreground' : 'text-muted-foreground hover:text-foreground'
                 }`}
               >
-                <span>团队分享</span>
+                <span>{t('workbench.cloud.tabTeamShare', '团队分享')}</span>
                 {sharedWithMe.length > 0 && (
                   <span className="rounded-full bg-black/[0.06] px-1.5 text-[10px] font-medium text-foreground dark:bg-white/[0.12]">
                     {sharedWithMe.length}
@@ -585,7 +696,7 @@ export function WorkbenchCloudModal({
               </button>
             ) : (
               <span className="inline-flex items-center gap-1 font-semibold text-foreground">
-                <span>团队分享</span>
+                <span>{t('workbench.cloud.tabTeamShare', '团队分享')}</span>
                 {sharedWithMe.length > 0 && (
                   <span className="rounded-full bg-black/[0.06] px-1.5 text-[10px] font-medium text-foreground dark:bg-white/[0.12]">
                     {sharedWithMe.length}
@@ -603,7 +714,7 @@ export function WorkbenchCloudModal({
             disabled={loading}
             onClick={() => void loadCloudState()}
             className="rounded-md p-1 text-muted-foreground transition-colors hover:bg-black/[0.05] hover:text-foreground disabled:opacity-50 dark:hover:bg-white/[0.08]"
-            aria-label="刷新"
+            aria-label={t('workbench.cloud.refresh', '刷新')}
           >
             <RefreshCw size={13} className={loading ? 'animate-spin' : ''} />
           </button>
@@ -633,17 +744,21 @@ export function WorkbenchCloudModal({
           {!cloudAvailable ? (
             <div className="px-2 py-3 text-center">
               <Cloud size={20} className="mx-auto text-muted-foreground" />
-              <div className="mt-1.5 text-[13px] font-semibold text-foreground">未启用企业云端插件</div>
+              <div className="mt-1.5 text-[13px] font-semibold text-foreground">
+                {t('workbench.cloud.pluginDisabledTitle', '未启用企业云端插件')}
+              </div>
               <p className="mt-1 text-[12px] leading-relaxed text-muted-foreground">
-                请先在「插件」中启用并登录 MotusAI Seed Edge。
+                {t('workbench.cloud.pluginDisabledDesc', '请先在「插件」中启用并登录 MotusAI Seed Edge')}
               </p>
             </div>
           ) : !cloudConnected ? (
             <div className="px-2 py-3 text-center">
               <Cloud size={20} className="mx-auto text-muted-foreground" />
-              <div className="mt-1.5 text-[13px] font-semibold text-foreground">尚未登录 Seed Edge</div>
+              <div className="mt-1.5 text-[13px] font-semibold text-foreground">
+                {t('workbench.cloud.notConnectedTitle', '尚未登录 Seed Edge')}
+              </div>
               <p className="mt-1 text-[12px] leading-relaxed text-muted-foreground">
-                请前往左侧「插件 → MotusAI Seed Edge」点击「登录并连接」完成授权。
+                {t('workbench.cloud.notConnectedDesc', '请前往左侧「插件 → MotusAI Seed Edge」点击「登录并连接」完成授权')}
               </p>
             </div>
           ) : effectiveTab === 'publish' && activeApp ? (
@@ -652,41 +767,49 @@ export function WorkbenchCloudModal({
                 <div className="flex items-start gap-2.5">
                   <Eye size={16} className="mt-0.5 shrink-0 text-muted-foreground" />
                   <div className="min-w-0">
-                    <div className="text-[13.5px] font-semibold text-foreground">实时预览他人分享的工作台</div>
+                    <div className="text-[13.5px] font-semibold text-foreground">
+                      {t('workbench.cloud.sharedPreviewTitle', '正在使用同事分享的工作台')}
+                    </div>
                     <p className="mt-1 text-[12px] leading-relaxed text-muted-foreground">
-                      协作数据实时同步。如需按自己习惯修改页面，可 Fork 为独立版本，原工作台删除也不影响你。
+                      {t(
+                        'workbench.cloud.sharedPreviewDesc',
+                        '当前数据与原工作台实时同步。如需按自己习惯调整界面，可复制一份归你所有，原工作台删除也不受影响',
+                      )}
                     </p>
                   </div>
                 </div>
                 {activeApp.cloud?.permission === 'allow_fork' && (
-                  <Button
+                  <CopyWorkbenchMenuButton
+                    label={t('workbench.cloud.copyAsMine', '复制为我的工作台')}
                     size="default"
+                    fullWidth
+                    leadingIcon
                     disabled={busyWorkbenchId === activeApp.cloud.workbenchId}
-                    onClick={() =>
-                      void handleFork({
-                        id: activeApp.cloud!.workbenchId,
-                        slug: activeApp.id,
-                        title: activeApp.name,
-                        description: activeApp.description,
-                        owner_username: '',
-                        owner_display_name: '',
-                        data_space_id: activeApp.cloud!.dataSpaceId,
-                        head_seq: activeApp.cloud!.headSeq,
-                        is_fork: false,
-                        upstream_title: null,
-                        ahead_count: 0,
-                        behind_count: 0,
-                        fork_count: 0,
-                        share_count: 0,
-                        data_record_count: 0,
-                        updated_at: activeApp.updatedAt,
-                      })
+                    {...copyMenuProps}
+                    onSelectMode={(mode) =>
+                      void handleFork(
+                        {
+                          id: activeApp.cloud!.workbenchId,
+                          slug: activeApp.id,
+                          title: activeApp.name,
+                          description: activeApp.description,
+                          owner_username: '',
+                          owner_display_name: '',
+                          data_space_id: activeApp.cloud!.dataSpaceId,
+                          head_seq: activeApp.cloud!.headSeq,
+                          is_fork: false,
+                          upstream_title: null,
+                          ahead_count: 0,
+                          behind_count: 0,
+                          fork_count: 0,
+                          share_count: 0,
+                          data_record_count: 0,
+                          updated_at: activeApp.updatedAt,
+                        },
+                        mode,
+                      )
                     }
-                    className="w-full"
-                  >
-                    <GitFork size={13} />
-                    <span>Fork 为我的二开版本</span>
-                  </Button>
+                  />
                 )}
               </div>
             ) : !activeApp.cloud ? (
@@ -697,7 +820,10 @@ export function WorkbenchCloudModal({
                   <div className="min-w-0">
                     <div className="text-[13.5px] font-semibold text-foreground">{activeApp.name}</div>
                     <p className="mt-1 text-[11.5px] leading-relaxed text-muted-foreground">
-                      发布到企业内网云端后，即可分享给同事预览或 Fork 二开，并启用多人实时协作数据空间。
+                      {t(
+                        'workbench.cloud.unpublishedDesc',
+                        '发布到企业云端后，即可分享给同事使用或复制，并支持多人实时协作数据',
+                      )}
                     </p>
                   </div>
                 </div>
@@ -708,7 +834,7 @@ export function WorkbenchCloudModal({
                   className="w-full"
                 >
                   {publishing ? <Loader2 size={14} className="animate-spin" /> : <CloudUpload size={14} />}
-                  <span>发布到企业云端</span>
+                  <span>{t('workbench.cloud.publishToCloud', '发布到企业云端')}</span>
                 </Button>
               </div>
             ) : (
@@ -718,7 +844,9 @@ export function WorkbenchCloudModal({
                 <LiquidGlassSection padded={false} className="p-2.5">
                   <div className="flex items-center justify-between gap-2 rounded-[9px] bg-black/[0.04] px-2.5 py-2 text-[12px] dark:bg-white/[0.06]">
                     <span className="truncate text-foreground/85">
-                      {pendingAdoptedUpstreamCommitId ? '已采纳上游更新待同步' : '本地修改可同步到云端'}
+                      {pendingAdoptedUpstreamCommitId
+                        ? t('workbench.cloud.pendingUpstreamSync', '已合并原工作台更新，待发布')
+                        : t('workbench.cloud.localChangesReady', '本地有新修改，可同步到云端')}
                     </span>
                     <button
                       type="button"
@@ -729,7 +857,9 @@ export function WorkbenchCloudModal({
                       }}
                       className="shrink-0 font-medium text-primary hover:underline disabled:opacity-50"
                     >
-                      {publishing ? '发布中...' : '再次发布'}
+                      {publishing
+                        ? t('workbench.cloud.publishing', '发布中…')
+                        : t('workbench.cloud.publishUpdate', '发布更新')}
                     </button>
                   </div>
 
@@ -744,7 +874,7 @@ export function WorkbenchCloudModal({
                         onKeyDown={(e) => {
                           if (e.key === 'Enter') void handlePublishOrPush();
                         }}
-                        placeholder="更新说明（回车直接发布）"
+                        placeholder={t('workbench.cloud.updateNotePlaceholder', '更新说明（可选，回车直接发布）')}
                         className="min-w-0 flex-1"
                       />
                       <Button
@@ -753,7 +883,7 @@ export function WorkbenchCloudModal({
                         onClick={() => void handlePublishOrPush()}
                         className="shrink-0"
                       >
-                        发布
+                        {t('workbench.cloud.publish', '发布')}
                       </Button>
                     </div>
                   )}
@@ -761,17 +891,17 @@ export function WorkbenchCloudModal({
                   <div className="mt-2 flex items-center justify-between px-1 py-1 text-[12px]">
                     <div className="flex items-center gap-2 font-medium text-foreground">
                       <Cloud size={14} className="text-muted-foreground" />
-                      <span>已发布到企业云端</span>
+                      <span>{t('workbench.cloud.publishedBadge', '已发布到企业云端')}</span>
                     </div>
                     <span className="font-mono text-[11px] text-muted-foreground">
-                      #{activeApp.cloud.headSeq}
+                      v{activeApp.cloud.headSeq}
                     </span>
                   </div>
                 </LiquidGlassSection>
 
                 {/* Section 1: 企业云端分享（Seed 客户端内使用） */}
                 <div className="px-1 pt-0.5 text-[11px] text-muted-foreground">
-                  Seed 团队分享
+                  {t('workbench.cloud.teamShareSection', 'Seed 团队分享')}
                 </div>
 
                 <LiquidGlassSection divided padded={false}>
@@ -780,7 +910,7 @@ export function WorkbenchCloudModal({
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex items-center gap-2 text-[12px] text-foreground">
                         <Lock size={14} className="text-muted-foreground" />
-                        <span>谁可查看</span>
+                        <span>{t('workbench.cloud.whoCanView', '谁可查看')}</span>
                       </div>
                       <Select
                         disabled={savingShare}
@@ -803,9 +933,9 @@ export function WorkbenchCloudModal({
                           <SelectValue />
                         </SelectTrigger>
                         <SelectContent align="end">
-                          <SelectItem value="private">仅自己</SelectItem>
-                          <SelectItem value="org">企业内</SelectItem>
-                          <SelectItem value="custom">指定范围</SelectItem>
+                          <SelectItem value="private">{t('workbench.cloud.scopePrivate', '仅自己')}</SelectItem>
+                          <SelectItem value="org">{t('workbench.cloud.scopeOrg', '企业内')}</SelectItem>
+                          <SelectItem value="custom">{t('workbench.cloud.scopeCustom', '指定范围')}</SelectItem>
                         </SelectContent>
                       </Select>
                     </div>
@@ -820,17 +950,27 @@ export function WorkbenchCloudModal({
                           <Users size={12} className="shrink-0 text-muted-foreground" />
                           <span className="truncate">
                             {customDepartments.length === 0 && customUserIds.length === 0
-                              ? '点击勾选部门或成员'
+                              ? t('workbench.cloud.pickMembersOrDepts', '点击勾选部门或成员')
                               : [
-                                  customDepartments.length > 0 ? `${customDepartments.length} 个部门` : '',
-                                  customUserIds.length > 0 ? `${customUserIds.length} 位成员` : '',
+                                  customDepartments.length > 0
+                                    ? t('workbench.cloud.deptCount', {
+                                        count: customDepartments.length,
+                                        defaultValue: `${customDepartments.length} 个部门`,
+                                      })
+                                    : '',
+                                  customUserIds.length > 0
+                                    ? t('workbench.cloud.memberCount', {
+                                        count: customUserIds.length,
+                                        defaultValue: `${customUserIds.length} 位成员`,
+                                      })
+                                    : '',
                                 ]
                                   .filter(Boolean)
                                   .join('、')}
                           </span>
                         </span>
                         <span className="inline-flex shrink-0 items-center gap-0.5 font-medium text-primary">
-                          <span>调整</span>
+                          <span>{t('workbench.cloud.adjust', '调整')}</span>
                           <ChevronRight size={12} />
                         </span>
                       </button>
@@ -843,26 +983,32 @@ export function WorkbenchCloudModal({
                       <div className="flex items-center gap-2 text-[12px] text-foreground">
                         <ShieldCheck size={14} className="text-muted-foreground" />
                         <span className="inline-flex items-center gap-1">
-                          <span>协作权限</span>
+                          <span>{t('workbench.cloud.collabPermission', '协作权限')}</span>
                           <Tooltip
                             delayMs={150}
                             content={
                               <div className="space-y-1 text-left text-[11px] leading-relaxed">
                                 <div>
-                                  <strong>{SHARE_PRESET_LABELS.preview_only}</strong>：仅实时查看页面与数据，不可编辑、不可 Fork
+                                  <strong>{presetLabels.preview_only}</strong>：
+                                  {t('workbench.cloud.presetViewOnlyDesc', '只能查看页面与数据，不可修改或复制')}
                                 </div>
                                 <div>
-                                  <strong>{SHARE_PRESET_LABELS.collaborate}</strong>：使用原版页面，可多人实时读写协作记录
+                                  <strong>{presetLabels.collaborate}</strong>：
+                                  {t('workbench.cloud.presetCollaborateDesc', '使用当前页面，支持多人实时填写和编辑数据')}
                                 </div>
                                 <div>
-                                  <strong>{SHARE_PRESET_LABELS.collaborate_fork}</strong>：可实时读写协作，也可 Fork 二开（上游更新自动提醒）
+                                  <strong>{presetLabels.collaborate_fork}</strong>：
+                                  {t(
+                                    'workbench.cloud.presetCollaborateCopyDesc',
+                                    '可多人协作编辑，也可复制一份按自己习惯调整（原工作台更新时自动提醒）',
+                                  )}
                                 </div>
                               </div>
                             }
                           >
                             <span
                               tabIndex={0}
-                              aria-label="Seed 协作权限说明"
+                              aria-label={t('workbench.cloud.collabPermissionHelp', 'Seed 协作权限说明')}
                               className="grid h-4 w-4 shrink-0 cursor-help place-items-center rounded-full text-muted-foreground transition-colors hover:text-foreground focus-visible:text-foreground focus-visible:outline-none"
                             >
                               <CircleHelp size={12} strokeWidth={1.8} aria-hidden="true" />
@@ -886,9 +1032,9 @@ export function WorkbenchCloudModal({
                           <SelectValue />
                         </SelectTrigger>
                         <SelectContent align="end" className={SHARE_SELECT_CONTENT_CLASS}>
-                          <SelectItem value="preview_only">{SHARE_PRESET_LABELS.preview_only}</SelectItem>
-                          <SelectItem value="collaborate">{SHARE_PRESET_LABELS.collaborate}</SelectItem>
-                          <SelectItem value="collaborate_fork">{SHARE_PRESET_LABELS.collaborate_fork}</SelectItem>
+                          <SelectItem value="preview_only">{presetLabels.preview_only}</SelectItem>
+                          <SelectItem value="collaborate">{presetLabels.collaborate}</SelectItem>
+                          <SelectItem value="collaborate_fork">{presetLabels.collaborate_fork}</SelectItem>
                         </SelectContent>
                       </Select>
                     </div>
@@ -901,12 +1047,12 @@ export function WorkbenchCloudModal({
                         <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-muted-foreground">
                           {buildClientShareLink(activeApp.cloud.workbenchId)}
                         </span>
-                        <Tooltip content="复制 Seed 客户端链接">
+                        <Tooltip content={t('workbench.cloud.copyClientLink', '复制 Seed 客户端链接')}>
                           <button
                             type="button"
                             onClick={() => void handleCopyClientLink()}
                             className="shrink-0 rounded p-0.5 text-muted-foreground hover:bg-black/[0.05] hover:text-foreground dark:hover:bg-white/[0.08]"
-                            aria-label="复制 Seed 客户端链接"
+                            aria-label={t('workbench.cloud.copyClientLink', '复制 Seed 客户端链接')}
                           >
                             {copiedTarget === 'client' ? (
                               <Check size={13} className="text-emerald-600" />
@@ -932,14 +1078,17 @@ export function WorkbenchCloudModal({
                         >
                           <span>
                             {s.target_type === 'department'
-                              ? `部门 · ${s.target_value}`
+                              ? t('workbench.cloud.departmentChip', {
+                                  name: s.target_value,
+                                  defaultValue: `部门 · ${s.target_value}`,
+                                })
                               : s.target_display_name || s.target_username || s.target_value}
                           </span>
                           <button
                             type="button"
                             onClick={() => void handleRevokeShare(s.id)}
                             className="hover:text-destructive"
-                            aria-label="移除该授权"
+                            aria-label={t('workbench.cloud.revokeShare', '移除该授权')}
                           >
                             <Trash2 size={10} />
                           </button>
@@ -950,10 +1099,10 @@ export function WorkbenchCloudModal({
 
                 {/* Section 2: 网页分享（任意浏览器直接访问，独立开关） */}
                 <div className="flex items-center gap-1.5 px-1 pt-0.5 text-[11px] text-muted-foreground">
-                  <span>网页分享</span>
+                  <span>{t('workbench.cloud.webShareSection', '网页分享')}</span>
                   {webShareMode === 'public' && (
                     <span className="rounded-full bg-amber-500/15 px-1.5 py-0.2 text-[10px] font-medium text-amber-600 dark:text-amber-400">
-                      公开免登录
+                      {t('workbench.cloud.webPublicBadge', '公开免登录')}
                     </span>
                   )}
                 </div>
@@ -963,7 +1112,7 @@ export function WorkbenchCloudModal({
                   <div className="flex items-center justify-between gap-2 px-3 py-2.5">
                     <div className="flex items-center gap-2 text-[12px] text-foreground">
                       <Globe size={14} className="text-muted-foreground" />
-                      <span>网页访问</span>
+                      <span>{t('workbench.cloud.webAccess', '网页访问')}</span>
                     </div>
                     <Select
                       disabled={savingWebShare}
@@ -981,42 +1130,50 @@ export function WorkbenchCloudModal({
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent align="end" className={SHARE_SELECT_CONTENT_CLASS}>
-                        <SelectItem value="off">关闭</SelectItem>
-                        <SelectItem value="org">企业内登录</SelectItem>
-                        <SelectItem value="public">公开免登录</SelectItem>
+                        <SelectItem value="off">{t('workbench.cloud.webOff', '关闭')}</SelectItem>
+                        <SelectItem value="org">{t('workbench.cloud.webOrg', '企业内登录')}</SelectItem>
+                        <SelectItem value="public">{t('workbench.cloud.webPublic', '公开免登录')}</SelectItem>
                       </SelectContent>
                     </Select>
                   </div>
 
-                  {/* Row 2 & 3: Enabled Web Share permissions & real http(s) URL */}
+                  {/* Row 2 & 3: Enabled Web Share permissions & web link */}
                   {webShareMode !== 'off' && (
                     <>
                       <div className="flex items-center justify-between gap-2 px-3 py-2.5">
                         <div className="flex items-center gap-2 text-[12px] text-foreground">
                           <ShieldCheck size={14} className="text-muted-foreground" />
                           <span className="inline-flex items-center gap-1">
-                            <span>网页权限</span>
+                            <span>{t('workbench.cloud.webPermission', '网页权限')}</span>
                             <Tooltip
                               delayMs={150}
                               content={
                                 <div className="space-y-1 text-left text-[11px] leading-relaxed">
                                   <div>
-                                    <strong>{SHARE_PRESET_LABELS.preview_only}</strong>：浏览器实时查看页面与数据，不可编辑
+                                    <strong>{presetLabels.preview_only}</strong>：
+                                    {t('workbench.cloud.webViewOnlyDesc', '浏览器实时查看页面与数据，不可编辑')}
                                   </div>
                                   <div>
-                                    <strong>{SHARE_PRESET_LABELS.collaborate}</strong>：浏览器直接使用，多人实时读写协作记录
+                                    <strong>{presetLabels.collaborate}</strong>：
+                                    {t('workbench.cloud.webCollaborateDesc', '浏览器直接使用，支持多人实时填写与编辑')}
                                   </div>
                                   <div className="text-amber-600 dark:text-amber-400">
                                     {webShareMode === 'public'
-                                      ? '公开免登录仅访问本工作台协作数据，无法查询企业外部数据库且不支持匿名 Fork。'
-                                      : '企业内网页登录后按员工行级权限查看只读数据集与实时协作数据；如需 Fork 二开请在 Seed 客户端打开。'}
+                                      ? t(
+                                          'workbench.cloud.webPublicHint',
+                                          '公开免登录仅访问本工作台数据，无法查询企业内部数据库，也不支持匿名复制',
+                                        )
+                                      : t(
+                                          'workbench.cloud.webOrgHint',
+                                          '企业内网页登录后按员工权限查看数据；如需复制一份自己修改，请在 Seed 客户端打开',
+                                        )}
                                   </div>
                                 </div>
                               }
                             >
                               <span
                                 tabIndex={0}
-                                aria-label="网页权限说明"
+                                aria-label={t('workbench.cloud.webPermissionHelp', '网页权限说明')}
                                 className="grid h-4 w-4 shrink-0 cursor-help place-items-center rounded-full text-muted-foreground transition-colors hover:text-foreground focus-visible:text-foreground focus-visible:outline-none"
                               >
                                 <CircleHelp size={12} strokeWidth={1.8} aria-hidden="true" />
@@ -1040,8 +1197,8 @@ export function WorkbenchCloudModal({
                             <SelectValue />
                           </SelectTrigger>
                           <SelectContent align="end" className={SHARE_SELECT_CONTENT_CLASS}>
-                            <SelectItem value="read">{SHARE_PRESET_LABELS.preview_only}</SelectItem>
-                            <SelectItem value="read_write">{SHARE_PRESET_LABELS.collaborate}</SelectItem>
+                            <SelectItem value="read">{presetLabels.preview_only}</SelectItem>
+                            <SelectItem value="read_write">{presetLabels.collaborate}</SelectItem>
                           </SelectContent>
                         </Select>
                       </div>
@@ -1052,15 +1209,15 @@ export function WorkbenchCloudModal({
                           <div className="px-3 py-2.5">
                             <div className="flex items-center gap-1.5 rounded-[10px] bg-black/[0.04] px-2.5 py-1.5 dark:bg-white/[0.07]">
                               <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-muted-foreground">
-                                {webUrl || '正在获取 http(s) 网页地址...'}
+                                {webUrl || t('workbench.cloud.webUrlLoading', '正在生成网页链接…')}
                               </span>
-                              <Tooltip content="复制网页链接">
+                              <Tooltip content={t('workbench.cloud.copyWebLink', '复制网页链接')}>
                                 <button
                                   type="button"
                                   disabled={!webUrl}
                                   onClick={() => void handleCopyWebLink()}
                                   className="shrink-0 rounded p-0.5 text-muted-foreground hover:bg-black/[0.05] hover:text-foreground disabled:opacity-40 dark:hover:bg-white/[0.08]"
-                                  aria-label="复制网页链接"
+                                  aria-label={t('workbench.cloud.copyWebLink', '复制网页链接')}
                                 >
                                   {copiedTarget === 'web' ? (
                                     <Check size={13} className="text-emerald-600" />
@@ -1082,59 +1239,41 @@ export function WorkbenchCloudModal({
             /* Tab 2: 团队分享给我 */
             <>
               <LiquidGlassSection padded={false} className="p-3">
-                <div className="text-[11px] font-medium text-foreground">粘贴链接打开</div>
-                <div className="mt-1.5 flex gap-1.5">
+                <div className="text-[11px] font-medium text-foreground">
+                  {t('workbench.cloud.openViaLink', '通过链接打开')}
+                </div>
+                <form
+                  className="mt-1.5 flex gap-1.5"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    if (!openingByLink && pasteTarget.trim()) {
+                      void handleOpenByLink();
+                    }
+                  }}
+                >
                   <Input
                     type="text"
                     size="xs"
                     value={pasteTarget}
                     onChange={(e) => setPasteTarget(e.target.value)}
-                    placeholder="链接或工作台 ID"
+                    placeholder={t('workbench.cloud.linkPlaceholder', '粘贴链接或编号')}
                     className="min-w-0 flex-1"
                   />
                   <Button
-                    variant="outline"
+                    type="submit"
                     size="xs"
                     disabled={openingByLink || !pasteTarget.trim()}
-                    onClick={() => void handleOpenByLink('preview')}
                     className="shrink-0"
                   >
-                    预览
+                    {t('workbench.cloud.openAction', '打开')}
                   </Button>
-                  <Button
-                    size="xs"
-                    disabled={openingByLink || !pasteTarget.trim()}
-                    onClick={() => void handleOpenByLink('fork')}
-                    className="shrink-0"
-                  >
-                    Fork
-                  </Button>
-                </div>
-              </LiquidGlassSection>
-
-              <LiquidGlassSection padded={false} className="flex items-center justify-between px-3 py-2 text-[11px]">
-                <span className="text-muted-foreground">Fork 数据模式</span>
-                <Select
-                  value={forkDataMode}
-                  onValueChange={(val) => setForkDataMode(val as 'shared' | 'isolated')}
-                >
-                  <SelectTrigger
-                    size="sm"
-                    className="h-7 w-auto gap-1 border-transparent bg-transparent px-1.5 text-[11px] text-foreground shadow-none hover:bg-accent dark:bg-transparent"
-                  >
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent align="end" className={SHARE_SELECT_CONTENT_CLASS}>
-                    <SelectItem value="shared">共享数据</SelectItem>
-                    <SelectItem value="isolated">独立副本</SelectItem>
-                  </SelectContent>
-                </Select>
+                </form>
               </LiquidGlassSection>
 
               <LiquidGlassSection divided padded={false}>
                 {sharedWithMe.length === 0 ? (
                   <div className="p-4 text-center text-[11px] text-muted-foreground">
-                    暂无同事分享给你的工作台
+                    {t('workbench.cloud.noSharedWorkbenches', '暂无同事分享给你的工作台')}
                   </div>
                 ) : (
                   sharedWithMe.map((wb) => (
@@ -1153,16 +1292,16 @@ export function WorkbenchCloudModal({
                           disabled={busyWorkbenchId === wb.id}
                           onClick={() => void handleOpenShared(wb)}
                         >
-                          预览
+                          {t('workbench.cloud.openAction', '打开')}
                         </Button>
                         {wb.access?.permission === 'allow_fork' && (
-                          <Button
+                          <CopyWorkbenchMenuButton
+                            label={t('workbench.cloud.copyAction', '复制一份')}
                             size="xs"
                             disabled={busyWorkbenchId === wb.id}
-                            onClick={() => void handleFork(wb)}
-                          >
-                            Fork
-                          </Button>
+                            {...copyMenuProps}
+                            onSelectMode={(mode) => void handleFork(wb, mode)}
+                          />
                         )}
                       </div>
                     </div>

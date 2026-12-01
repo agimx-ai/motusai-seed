@@ -1,6 +1,6 @@
 import {
   AlertTriangle,
-  GitFork,
+  CopyPlus,
   Loader2,
   ShieldCheck,
   Sparkles,
@@ -998,7 +998,7 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
     if (!activeApp?.cloud?.isFork) return;
     try {
       await window.motusSeed.workbenchCall({ type: 'cloud.dismiss_sync', appId: activeApp.id });
-      toast.success('已忽略当前上游更新提醒');
+      toast.success(t('workbench.cloud.toastUpstreamDismissed', '已忽略原工作台的本次更新提醒'));
       await refreshSyncStatus();
     } catch (error) {
       toast.error(userFacingErrorMessage(error));
@@ -1220,14 +1220,22 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
       {activeApp?.cloud?.role === 'shared' && (
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-muted/40 px-3.5 py-2 text-xs">
           <div className="flex min-w-0 items-center gap-2 text-foreground">
-            <GitFork size={14} className="shrink-0 text-muted-foreground" />
+            <CopyPlus size={14} className="shrink-0 text-muted-foreground" />
             <span className="truncate">
-              当前为团队分享的实时预览工作台（{activeApp.cloud.permission === 'allow_fork' ? '支持 Fork 二开' : '仅预览'} · 协作数据实时同步）
+              {t('workbench.cloud.bannerShared', {
+                permission:
+                  activeApp.cloud.permission === 'allow_fork'
+                    ? t('workbench.cloud.bannerAllowCopy', '允许复制一份')
+                    : t('workbench.cloud.presetViewOnly', '仅查看'),
+                defaultValue: `正在使用同事分享的工作台（${
+                  activeApp.cloud.permission === 'allow_fork' ? '允许复制一份' : '仅查看'
+                } · 协作数据实时同步）`,
+              })}
             </span>
           </div>
           {activeApp.cloud.permission === 'allow_fork' && (
             <Button size="xs" onClick={() => setCloudOpen(true)}>
-              Fork 为我的二开版本
+              {t('workbench.cloud.copyAsMine', '复制为我的工作台')}
             </Button>
           )}
         </div>
@@ -1236,11 +1244,13 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
       {activeApp?.cloud?.isFork && syncStatus && syncStatus.behind_count > 0 && (
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-muted/60 px-3.5 py-2 text-xs">
           <div className="flex min-w-0 items-center gap-2 text-foreground">
-            <GitFork size={14} className="shrink-0 text-primary" />
+            <CopyPlus size={14} className="shrink-0 text-primary" />
             <span className="truncate">
-              上游「{syncStatus.upstream_title || '原工作台'}」有 <strong>{syncStatus.behind_count}</strong> 次新提交
-              {syncStatus.ahead_count > 0 ? `（你的版本领先 ${syncStatus.ahead_count} 次提交）` : ''}
-              ，可由 AI 助手审阅差异并选择性采纳。
+              {t('workbench.cloud.bannerUpstreamUpdates', {
+                title: syncStatus.upstream_title || t('workbench.cloud.defaultOriginalTitle', '原工作台'),
+                count: syncStatus.behind_count,
+                defaultValue: `原工作台「${syncStatus.upstream_title || '原工作台'}」有 ${syncStatus.behind_count} 项新更新，可让 AI 助手帮你查看并按需合并`,
+              })}
             </span>
           </div>
           <div className="flex shrink-0 items-center gap-1.5">
@@ -1250,14 +1260,14 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
               onClick={() => void handleAdoptUpstreamWithAgent()}
             >
               {adoptingUpstream ? <Loader2 size={12} className="animate-spin" /> : <Sparkles size={12} />}
-              <span>用 AI 助手审阅并采纳</span>
+              <span>{t('workbench.cloud.bannerMergeWithAi', '让 AI 合并更新')}</span>
             </Button>
             <Button
               variant="outline"
               size="xs"
               onClick={() => void handleDismissUpstreamSync()}
             >
-              忽略
+              {t('workbench.cloud.bannerDismiss', '忽略')}
             </Button>
           </div>
         </div>
