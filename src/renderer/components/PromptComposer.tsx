@@ -8,7 +8,7 @@ import {
   useState,
   type ClipboardEvent,
   type DragEvent,
-  type FormEvent,
+  type SubmitEvent,
   type KeyboardEvent,
   type ReactNode,
   type RefObject,
@@ -59,7 +59,7 @@ export type PromptComposerProps = {
   expandLabel?: string;
   collapseLabel?: string;
   bodyOverride?: ReactNode;
-  onSubmit: (event: FormEvent) => void;
+  onSubmit: (event: SubmitEvent<HTMLFormElement>) => void;
   onPaste?: (event: ClipboardEvent<HTMLFormElement>) => void;
   onDragOver?: (event: DragEvent<HTMLFormElement>) => void;
   onDragLeave?: (event: DragEvent<HTMLFormElement>) => void;
@@ -428,7 +428,7 @@ export function PromptComposer({
     return () => observer.disconnect();
   }, [resolvedTextareaRef, syncTextareaLayout]);
 
-  const handleFormSubmit = (event: FormEvent) => {
+  const handleFormSubmit = (event: SubmitEvent<HTMLFormElement>) => {
     onSubmit(event);
     if (isExpanded) {
       setExpandedState(false);

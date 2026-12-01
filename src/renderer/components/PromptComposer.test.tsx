@@ -41,7 +41,7 @@ describe('PromptComposer global component', () => {
     const onChange = vi.fn();
     const onAttachClick = vi.fn();
     const onModelChange = vi.fn();
-    const onSubmit = vi.fn((event: React.FormEvent) => event.preventDefault());
+    const onSubmit = vi.fn((event: React.SubmitEvent<HTMLFormElement>) => event.preventDefault());
 
     const { container } = render(
       <PromptComposer
@@ -169,7 +169,7 @@ describe('PromptComposer global component', () => {
   });
 
   it('renders stop icon button when streaming and allows abort click', () => {
-    const onSubmit = vi.fn((event: React.FormEvent) => event.preventDefault());
+    const onSubmit = vi.fn((event: React.SubmitEvent<HTMLFormElement>) => event.preventDefault());
     render(
       <PromptComposer
         value=""
@@ -221,7 +221,7 @@ describe('PromptComposer global component', () => {
 
   it('reveals top-right expand toggle on multiline input, toggles expanded state, and collapses on Escape or submit', () => {
     const onExpandedChange = vi.fn();
-    const onSubmit = vi.fn((event: React.FormEvent) => event.preventDefault());
+    const onSubmit = vi.fn((event: React.SubmitEvent<HTMLFormElement>) => event.preventDefault());
     const { container, rerender } = render(
       <PromptComposer
         value="单行文本"

@@ -5,7 +5,7 @@ import {
   useEffect,
   useRef,
   useState,
-  type FormEvent,
+  type SubmitEvent,
 } from 'react';
 import { useTranslation } from 'react-i18next';
 import { WorkbenchVoiceBeam } from './WorkbenchVoiceBeam';
@@ -113,7 +113,7 @@ export function WorkbenchCanvasCommentOverlay({
   const isVoiceMode = isVoiceListening || isVoiceTranscribing;
   const trimmedDraft = draftComment.trim();
 
-  const handleSaveAndClose = (event?: FormEvent) => {
+  const handleSaveAndClose = (event?: SubmitEvent<HTMLFormElement>) => {
     event?.preventDefault();
     if (!activeSelection?.id) return;
     onUpdateComment(activeSelection.id, trimmedDraft);

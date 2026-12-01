@@ -7,7 +7,7 @@ import {
   useState,
   type ClipboardEvent,
   type DragEvent,
-  type FormEvent,
+  type SubmitEvent,
 } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from '@motus-ai/seed-sdk';
@@ -379,7 +379,7 @@ export function WorkbenchNewHero({
     });
   };
 
-  const handleFormSubmit = (event: FormEvent) => {
+  const handleFormSubmit = (event: SubmitEvent<HTMLFormElement>) => {
     event.preventDefault();
     submitText(prompt);
   };

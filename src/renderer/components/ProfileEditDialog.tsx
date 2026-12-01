@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type SubmitEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from '@motus-ai/seed-sdk';
 import { Loader2, Pencil } from 'lucide-react';
@@ -66,7 +66,7 @@ export function ProfileEditDialog({ user, onClose }: Props) {
     }
   }
 
-  async function save(event: FormEvent<HTMLFormElement>) {
+  async function save(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
     const name = displayName.trim();
     const handle = username.trim();

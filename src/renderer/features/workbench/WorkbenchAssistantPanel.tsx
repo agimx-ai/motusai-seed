@@ -25,7 +25,7 @@ import {
   useState,
   type ClipboardEvent,
   type DragEvent,
-  type FormEvent,
+  type SubmitEvent,
   type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
 } from 'react';
@@ -1087,7 +1087,7 @@ export function WorkbenchAssistantPanel({
     void stop();
   };
 
-  const handleFormSubmit = (event: FormEvent) => {
+  const handleFormSubmit = (event: SubmitEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (busy) {
       handleStopRun();
