@@ -743,4 +743,381 @@ describe('WorkbenchPage two-stage clarify-to-build flow', () => {
       });
     });
   });
+
+  it('remembers edit mode per app across A -> B -> A switches and falls back to published if staging is unavailable', async () => {
+    const apps = [
+      {
+        id: 'app-a',
+        name: '应用 A',
+        description: '',
+        icon: 'layout-grid',
+        pinned: false,
+        order: 0,
+        updatedAt: '2026-12-01T08:00:00Z',
+      },
+      {
+        id: 'app-b',
+        name: '应用 B',
+        description: '',
+        icon: 'layout-grid',
+        pinned: false,
+        order: 1,
+        updatedAt: '2026-12-01T08:05:00Z',
+      },
+    ];
+    let currentAppId = 'app-a';
+    const { workbenchCall } = setupWorkbenchBridge();
+    const baseCall = workbenchCall.getMockImplementation()!;
+    workbenchCall.mockImplementation(async (req) => {
+      if (req.type === 'snapshot') {
+        return {
+          manifest: { activeAppId: currentAppId, apps: [...apps] },
+          unbuiltAppIds: [],
+          pendingAskAppIds: [],
+          lastRuntimeErrors: {},
+        } as Awaited<ReturnType<typeof baseCall>>;
+      }
+      if (req.type === 'app.select') {
+        currentAppId = req.appId ?? currentAppId;
+        return { ok: true };
+      }
+      if (req.type === 'app.bundle') {
+        const source = (req as { source?: string }).source ?? 'published';
+        if (req.appId === 'app-a' && source === 'staging') {
+          throw new Error('Staging preview bundle unavailable for app: app-a');
+        }
+        return {
+          appId: req.appId ?? '',
+          bundleHash: `hash-${req.appId}-${source}`,
+          js: '',
+          css: '',
+          source,
+        } as Awaited<ReturnType<typeof baseCall>>;
+      }
+      return baseCall(req);
+    });
+    workbenchSidebar.setCreatingNew(false);
+
+    const i18n = i18next.createInstance();
+    void i18n.init({ lng: 'zh-CN', defaultNS: 'app', resources: seedI18nResources, initAsync: false });
+
+    const { container } = render(
+      <I18nextProvider i18n={i18n}>
+        <WorkbenchPage resolvedTheme="light" />
+      </I18nextProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('mock-sandbox-frame')).toBeTruthy();
+    });
+
+    // 1. Enter edit mode on app-a
+    workbenchSidebar.dispatchAction({ type: 'enter-edit' });
+    await waitFor(() => {
+      expect(workbenchSidebar.snapshot().editMode).toBe(true);
+      expect(container.querySelector('[data-slot="workbench-builder-drawer"]')?.getAttribute('data-state')).toBe('open');
+    });
+
+    // 2. Switch to app-b -> app-b opens in clean preview mode
+    workbenchSidebar.dispatchAction({ type: 'select', appId: 'app-b' });
+    await waitFor(() => {
+      expect(currentAppId).toBe('app-b');
+      expect(workbenchSidebar.snapshot().editMode).toBe(false);
+      expect(container.querySelector('[data-slot="workbench-builder-drawer"]')?.getAttribute('data-state')).toBe('closed');
+      expect(workbenchCall).toHaveBeenCalledWith({
+        type: 'app.bundle',
+        appId: 'app-b',
+        source: 'published',
+      });
+    });
+
+    // 3. Switch back to app-a -> edit mode restores automatically, requests staging and falls back to published cleanly
+    workbenchCall.mockClear();
+    workbenchSidebar.dispatchAction({ type: 'select', appId: 'app-a' });
+    await waitFor(() => {
+      expect(currentAppId).toBe('app-a');
+      expect(workbenchSidebar.snapshot().editMode).toBe(true);
+      expect(container.querySelector('[data-slot="workbench-builder-drawer"]')?.getAttribute('data-state')).toBe('open');
+      expect(workbenchCall).toHaveBeenCalledWith({
+        type: 'app.bundle',
+        appId: 'app-a',
+        source: 'staging',
+      });
+      expect(workbenchCall).toHaveBeenCalledWith({
+        type: 'app.bundle',
+        appId: 'app-a',
+        source: 'published',
+      });
+    });
+
+    // 4. Explicitly exit edit mode on app-a, switch to app-b and back to app-a -> stays in preview mode
+    workbenchSidebar.dispatchAction({ type: 'exit-edit' });
+    await waitFor(() => {
+      expect(workbenchSidebar.snapshot().editMode).toBe(false);
+    });
+    workbenchSidebar.dispatchAction({ type: 'select', appId: 'app-b' });
+    await waitFor(() => {
+      expect(currentAppId).toBe('app-b');
+    });
+    workbenchSidebar.dispatchAction({ type: 'select', appId: 'app-a' });
+    await waitFor(() => {
+      expect(currentAppId).toBe('app-a');
+      expect(workbenchSidebar.snapshot().editMode).toBe(false);
+      expect(container.querySelector('[data-slot="workbench-builder-drawer"]')?.getAttribute('data-state')).toBe('closed');
+    });
+  });
+
+  it('persists per-app edit mode across simulated client restarts and loads staging bundle on reopen', async () => {
+    const memoryBacking = new Map<string, string>();
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => memoryBacking.get(key) ?? null,
+      setItem: (key: string, value: string) => {
+        memoryBacking.set(key, value);
+      },
+      removeItem: (key: string) => {
+        memoryBacking.delete(key);
+      },
+      clear: () => {
+        memoryBacking.clear();
+      },
+      key: (index: number) => [...memoryBacking.keys()][index] ?? null,
+      get length() {
+        return memoryBacking.size;
+      },
+    });
+    try {
+      const apps = [
+        {
+          id: 'app-a',
+          name: '应用 A',
+          description: '',
+          icon: 'layout-grid',
+          pinned: false,
+          order: 0,
+          updatedAt: '2026-12-01T08:00:00Z',
+        },
+      ];
+      const { workbenchCall } = setupWorkbenchBridge();
+      const baseCall = workbenchCall.getMockImplementation()!;
+      workbenchCall.mockImplementation(async (req) => {
+        if (req.type === 'snapshot') {
+          return {
+            manifest: { activeAppId: 'app-a', apps: [...apps] },
+            unbuiltAppIds: [],
+            pendingAskAppIds: [],
+            lastRuntimeErrors: {},
+          } as Awaited<ReturnType<typeof baseCall>>;
+        }
+        if (req.type === 'app.bundle') {
+          const source = (req as { source?: string }).source ?? 'published';
+          return {
+            appId: req.appId ?? '',
+            bundleHash: `hash-${source}`,
+            js: '',
+            css: '',
+            source,
+          } as Awaited<ReturnType<typeof baseCall>>;
+        }
+        return baseCall(req);
+      });
+      workbenchSidebar.setCreatingNew(false);
+
+      const i18n = i18next.createInstance();
+      void i18n.init({ lng: 'zh-CN', defaultNS: 'app', resources: seedI18nResources, initAsync: false });
+
+      const firstRender = render(
+        <I18nextProvider i18n={i18n}>
+          <WorkbenchPage resolvedTheme="light" />
+        </I18nextProvider>,
+      );
+
+      await waitFor(() => {
+        expect(screen.getByTestId('mock-sandbox-frame')).toBeTruthy();
+      });
+
+      workbenchSidebar.dispatchAction({ type: 'enter-edit' });
+      await waitFor(() => {
+        expect(workbenchSidebar.snapshot().editMode).toBe(true);
+      });
+
+      // Simulate closing the app and restarting later
+      firstRender.unmount();
+      workbenchCall.mockClear();
+      workbenchSidebar.resetForTest({ creatingNew: false }, { keepPersisted: true });
+
+      const secondRender = render(
+        <I18nextProvider i18n={i18n}>
+          <WorkbenchPage resolvedTheme="light" />
+        </I18nextProvider>,
+      );
+
+      await waitFor(() => {
+        expect(workbenchSidebar.snapshot().editMode).toBe(true);
+        expect(
+          secondRender.container.querySelector('[data-slot="workbench-builder-drawer"]')?.getAttribute('data-state'),
+        ).toBe('open');
+        expect(workbenchCall).toHaveBeenCalledWith({
+          type: 'app.bundle',
+          appId: 'app-a',
+          source: 'staging',
+        });
+      });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('persists device, zoom, and orientation per app across switches and simulated restarts', async () => {
+    if (typeof Element !== 'undefined' && !Element.prototype.scrollIntoView) {
+      Element.prototype.scrollIntoView = () => {};
+    }
+    if (typeof Element !== 'undefined' && !Element.prototype.hasPointerCapture) {
+      Element.prototype.hasPointerCapture = () => false;
+    }
+
+    const memoryBacking = new Map<string, string>();
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => memoryBacking.get(key) ?? null,
+      setItem: (key: string, value: string) => {
+        memoryBacking.set(key, value);
+      },
+      removeItem: (key: string) => {
+        memoryBacking.delete(key);
+      },
+      clear: () => {
+        memoryBacking.clear();
+      },
+      key: (index: number) => [...memoryBacking.keys()][index] ?? null,
+      get length() {
+        return memoryBacking.size;
+      },
+    });
+
+    try {
+      const apps = [
+        {
+          id: 'app-a',
+          name: '应用 A',
+          description: '',
+          icon: 'layout-grid',
+          pinned: false,
+          order: 0,
+          updatedAt: '2026-12-01T08:00:00Z',
+        },
+        {
+          id: 'app-b',
+          name: '应用 B',
+          description: '',
+          icon: 'layout-grid',
+          pinned: false,
+          order: 1,
+          updatedAt: '2026-12-01T08:05:00Z',
+        },
+      ];
+      let currentAppId = 'app-a';
+      const { workbenchCall } = setupWorkbenchBridge();
+      const baseCall = workbenchCall.getMockImplementation()!;
+      workbenchCall.mockImplementation(async (req) => {
+        if (req.type === 'snapshot') {
+          return {
+            manifest: { activeAppId: currentAppId, apps: [...apps] },
+            unbuiltAppIds: [],
+            pendingAskAppIds: [],
+            lastRuntimeErrors: {},
+          } as Awaited<ReturnType<typeof baseCall>>;
+        }
+        if (req.type === 'app.select') {
+          currentAppId = req.appId ?? currentAppId;
+          return { ok: true };
+        }
+        if (req.type === 'app.bundle') {
+          const source = (req as { source?: string }).source ?? 'published';
+          return {
+            appId: req.appId ?? '',
+            bundleHash: `hash-${req.appId}-${source}`,
+            js: '',
+            css: '',
+            source,
+          } as Awaited<ReturnType<typeof baseCall>>;
+        }
+        return baseCall(req);
+      });
+      workbenchSidebar.setCreatingNew(false);
+
+      const i18n = i18next.createInstance();
+      void i18n.init({ lng: 'zh-CN', defaultNS: 'app', resources: seedI18nResources, initAsync: false });
+
+      const firstRender = render(
+        <I18nextProvider i18n={i18n}>
+          <WorkbenchPage resolvedTheme="light" />
+        </I18nextProvider>,
+      );
+
+      await waitFor(() => {
+        expect(screen.getByTestId('mock-sandbox-frame')).toBeTruthy();
+      });
+
+      // 1. Enter edit mode on app-a, switch device -> tablet, orientation -> landscape, zoom -> 125%
+      workbenchSidebar.dispatchAction({ type: 'enter-edit' });
+      await waitFor(() => {
+        expect(workbenchSidebar.snapshot().editMode).toBe(true);
+      });
+
+      fireEvent.click(screen.getByRole('button', { name: '平板' }));
+      await waitFor(() => {
+        expect(screen.getByRole('button', { name: '平板' }).getAttribute('aria-pressed')).toBe('true');
+      });
+
+      fireEvent.click(screen.getByRole('button', { name: '切换横竖屏' }));
+      await waitFor(() => {
+        expect(screen.getByRole('button', { name: '切换横竖屏' }).getAttribute('aria-pressed')).toBe('true');
+      });
+
+      const scaleTrigger = screen.getByRole('combobox', { name: '预览缩放比例' });
+      fireEvent.keyDown(scaleTrigger, { key: 'Enter' });
+      const option125 = await screen.findByRole('option', { name: '125%' });
+      fireEvent.click(option125);
+      await waitFor(() => {
+        expect(screen.getByRole('combobox', { name: '预览缩放比例' }).textContent).toContain('125%');
+      });
+
+      // 2. Switch to app-b and enter edit mode -> app-b starts with desktop default
+      workbenchSidebar.dispatchAction({ type: 'select', appId: 'app-b' });
+      await waitFor(() => {
+        expect(currentAppId).toBe('app-b');
+      });
+      workbenchSidebar.dispatchAction({ type: 'enter-edit' });
+      await waitFor(() => {
+        expect(screen.getByRole('button', { name: '桌面' }).getAttribute('aria-pressed')).toBe('true');
+      });
+
+      // 3. Switch back to app-a -> tablet, landscape, and 125% zoom are restored cleanly
+      workbenchSidebar.dispatchAction({ type: 'select', appId: 'app-a' });
+      await waitFor(() => {
+        expect(currentAppId).toBe('app-a');
+        expect(screen.getByRole('button', { name: '平板' }).getAttribute('aria-pressed')).toBe('true');
+        expect(screen.getByRole('button', { name: '切换横竖屏' }).getAttribute('aria-pressed')).toBe('true');
+        expect(screen.getByRole('combobox', { name: '预览缩放比例' }).textContent).toContain('125%');
+      });
+
+      // 4. Simulated client restart restores app-a's edit mode, device, orientation, and zoom
+      firstRender.unmount();
+      workbenchSidebar.resetForTest({ creatingNew: false }, { keepPersisted: true });
+
+      render(
+        <I18nextProvider i18n={i18n}>
+          <WorkbenchPage resolvedTheme="light" />
+        </I18nextProvider>,
+      );
+
+      await waitFor(() => {
+        expect(workbenchSidebar.snapshot().editMode).toBe(true);
+        expect(screen.getByRole('button', { name: '平板' }).getAttribute('aria-pressed')).toBe('true');
+        expect(screen.getByRole('button', { name: '切换横竖屏' }).getAttribute('aria-pressed')).toBe('true');
+        expect(screen.getByRole('combobox', { name: '预览缩放比例' }).textContent).toContain('125%');
+      });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });

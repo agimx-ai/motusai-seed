@@ -52,6 +52,53 @@ const EMPTY_STATE: WorkbenchSidebarState = {
 };
 
 let state: WorkbenchSidebarState = EMPTY_STATE;
+const EDITING_APPS_STORAGE_KEY = 'motusai.workbench.editingApps.v1';
+
+function getEditingStorage(): Storage | null {
+  try {
+    if (typeof localStorage === 'undefined') return null;
+    if (
+      typeof localStorage.getItem !== 'function' ||
+      typeof localStorage.setItem !== 'function' ||
+      typeof localStorage.removeItem !== 'function'
+    ) {
+      return null;
+    }
+    return localStorage;
+  } catch {
+    return null;
+  }
+}
+
+function readPersistedEditingAppIds(): Set<string> {
+  const storage = getEditingStorage();
+  if (!storage) return new Set();
+  try {
+    const raw = storage.getItem(EDITING_APPS_STORAGE_KEY);
+    if (!raw) return new Set();
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return new Set();
+    return new Set(parsed.filter((item): item is string => typeof item === 'string' && item.trim().length > 0));
+  } catch {
+    return new Set();
+  }
+}
+
+function writePersistedEditingAppIds(ids: ReadonlySet<string>): void {
+  const storage = getEditingStorage();
+  if (!storage) return;
+  try {
+    if (ids.size === 0) {
+      storage.removeItem(EDITING_APPS_STORAGE_KEY);
+    } else {
+      storage.setItem(EDITING_APPS_STORAGE_KEY, JSON.stringify([...ids]));
+    }
+  } catch {
+    // Ignore storage quota or sandbox restrictions.
+  }
+}
+
+const editingAppIds = readPersistedEditingAppIds();
 const runningProfileKeys = new Set<string>();
 let runningPollTimer: ReturnType<typeof setInterval> | null = null;
 let pollingRunning = false;
@@ -180,6 +227,17 @@ export const workbenchSidebar = {
     if (!snap) return;
     const apps = snap.manifest.apps ?? [];
     const activeAppId = snap.manifest.activeAppId || apps[0]?.id || '';
+    const existingIds = new Set(apps.map((app) => app.id));
+    let pruned = false;
+    for (const id of [...editingAppIds]) {
+      if (!existingIds.has(id)) {
+        editingAppIds.delete(id);
+        pruned = true;
+      }
+    }
+    if (pruned) {
+      writePersistedEditingAppIds(editingAppIds);
+    }
     state = {
       ...state,
       apps,
@@ -188,6 +246,26 @@ export const workbenchSidebar = {
       loaded: true,
     };
     emit();
+  },
+
+  isAppEditing(appId: string): boolean {
+    return Boolean(appId && editingAppIds.has(appId));
+  },
+
+  isAppRunningBuild(appId: string): boolean {
+    return Boolean(appId && runningProfileKeys.has(runningKey('workbench-build', appId)));
+  },
+
+  setAppEditing(appId: string, editing: boolean): void {
+    if (!appId) return;
+    const exists = editingAppIds.has(appId);
+    if (editing && !exists) {
+      editingAppIds.add(appId);
+      writePersistedEditingAppIds(editingAppIds);
+    } else if (!editing && exists) {
+      editingAppIds.delete(appId);
+      writePersistedEditingAppIds(editingAppIds);
+    }
   },
 
   setCreatingNew(creatingNew: boolean): void {
@@ -284,18 +362,36 @@ export const workbenchSidebar = {
       state = { ...state, creatingNew: true, editMode: true };
       emit();
     } else if (action.type === 'select') {
+      if (action.assistantProfile === 'workbench-build') {
+        workbenchSidebar.setAppEditing(action.appId, true);
+      }
+      const shouldEdit =
+        action.assistantProfile === 'workbench-build'
+          ? true
+          : action.assistantProfile === 'workbench-copilot'
+            ? false
+            : editingAppIds.has(action.appId) ||
+              runningProfileKeys.has(runningKey('workbench-build', action.appId)) ||
+              state.clarifyingAppIds.includes(action.appId) ||
+              state.pendingAskAppIds.includes(action.appId);
       state = {
         ...state,
         creatingNew: false,
         activeAppId: action.appId,
-        editMode: action.assistantProfile === 'workbench-build',
-        ...(action.assistantProfile === 'workbench-build' ? { builderPanelOpen: true } : {}),
+        editMode: shouldEdit,
+        ...(shouldEdit ? { builderPanelOpen: true } : {}),
       };
       emit();
     } else if (action.type === 'enter-edit') {
+      if (state.activeAppId && !state.creatingNew) {
+        workbenchSidebar.setAppEditing(state.activeAppId, true);
+      }
       state = { ...state, editMode: true, builderPanelOpen: true };
       emit();
     } else if (action.type === 'exit-edit') {
+      if (state.activeAppId) {
+        workbenchSidebar.setAppEditing(state.activeAppId, false);
+      }
       state = { ...state, editMode: false };
       emit();
     } else if (action.type === 'toggle-builder') {
@@ -322,10 +418,18 @@ export const workbenchSidebar = {
   },
 
   /** Reset store for deterministic unit tests. */
-  resetForTest(next?: Partial<WorkbenchSidebarState>): void {
+  resetForTest(next?: Partial<WorkbenchSidebarState>, options?: { keepPersisted?: boolean }): void {
     runningProfileKeys.clear();
     pollingRunning = false;
     stopRunningPollTimer();
+    editingAppIds.clear();
+    if (options?.keepPersisted) {
+      for (const id of readPersistedEditingAppIds()) {
+        editingAppIds.add(id);
+      }
+    } else {
+      getEditingStorage()?.removeItem(EDITING_APPS_STORAGE_KEY);
+    }
     if (next?.runningAppIds) {
       for (const appId of next.runningAppIds) {
         if (appId) runningProfileKeys.add(runningKey('workbench-build', appId));

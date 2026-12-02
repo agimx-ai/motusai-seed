@@ -135,6 +135,10 @@ type WorkbenchPreviewStageProps = {
   editChrome?: boolean;
   device: WorkbenchPreviewDevice;
   onDeviceChange: (device: WorkbenchPreviewDevice) => void;
+  zoom?: WorkbenchPreviewZoom;
+  onZoomChange?: (zoom: WorkbenchPreviewZoom) => void;
+  orientation?: WorkbenchPreviewOrientation;
+  onOrientationChange?: (orientation: WorkbenchPreviewOrientation) => void;
   selectMode?: boolean;
   selectionCount?: number;
   onToggleSelectMode?: () => void;
@@ -158,6 +162,10 @@ export function WorkbenchPreviewStage({
   editChrome = true,
   device,
   onDeviceChange,
+  zoom: zoomProp,
+  onZoomChange,
+  orientation: orientationProp,
+  onOrientationChange,
   selectMode = false,
   selectionCount = 0,
   onToggleSelectMode,
@@ -173,8 +181,18 @@ export function WorkbenchPreviewStage({
   const bezelScaleRef = useRef<HTMLDivElement>(null);
   const viewportRef = useRef<HTMLDivElement>(null);
   const zoomLabelRef = useRef<HTMLSpanElement>(null);
-  const [zoom, setZoom] = useState<WorkbenchPreviewZoom>('auto');
-  const [orientation, setOrientation] = useState<WorkbenchPreviewOrientation>('portrait');
+  const [innerZoom, setInnerZoom] = useState<WorkbenchPreviewZoom>('auto');
+  const [innerOrientation, setInnerOrientation] = useState<WorkbenchPreviewOrientation>('portrait');
+  const zoom = zoomProp ?? innerZoom;
+  const orientation = orientationProp ?? innerOrientation;
+  const setZoom = (next: WorkbenchPreviewZoom) => {
+    if (zoomProp === undefined) setInnerZoom(next);
+    onZoomChange?.(next);
+  };
+  const setOrientation = (next: WorkbenchPreviewOrientation) => {
+    if (orientationProp === undefined) setInnerOrientation(next);
+    onOrientationChange?.(next);
+  };
   const [stageSize, setStageSize] = useState<{ width: number; height: number }>({
     width: 1280,
     height: 720,
@@ -369,6 +387,7 @@ export function WorkbenchPreviewStage({
                   <button
                     type="button"
                     onClick={() => {
+                      if (id === device) return;
                       setZoom('auto');
                       setOrientation('portrait');
                       onDeviceChange(id);
@@ -433,7 +452,7 @@ export function WorkbenchPreviewStage({
             >
               <button
                 type="button"
-                onClick={() => setOrientation((prev) => (prev === 'portrait' ? 'landscape' : 'portrait'))}
+                onClick={() => setOrientation(orientation === 'portrait' ? 'landscape' : 'portrait')}
                 aria-label={t('workbench.preview.orientationAria', '切换横竖屏')}
                 aria-pressed={orientation === 'landscape'}
                 className={`grid h-7 w-7 shrink-0 cursor-pointer place-items-center rounded-lg border transition-colors ${

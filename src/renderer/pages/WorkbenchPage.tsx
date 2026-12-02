@@ -36,6 +36,8 @@ import { WorkbenchNewHero } from '../features/workbench/WorkbenchNewHero';
 import {
   WorkbenchPreviewStage,
   type WorkbenchPreviewDevice,
+  type WorkbenchPreviewOrientation,
+  type WorkbenchPreviewZoom,
 } from '../features/workbench/WorkbenchPreviewStage';
 import { WorkbenchSandboxFrame } from '../features/workbench/WorkbenchSandboxFrame';
 import {
@@ -64,7 +66,98 @@ const BUILDER_PANEL_STORAGE_KEY = 'seed.workbench.builderPanelWidth.v1';
 const COPILOT_DOCK_STORAGE_KEY = 'seed.workbench.copilotDockMode.v1';
 const COPILOT_CORNER_STORAGE_KEY = 'seed.workbench.copilotCorner.v1';
 const COPILOT_PANEL_WIDTH_STORAGE_KEY = 'seed.workbench.copilotPanelWidth.v1';
+const EDIT_VIEWPORT_STORAGE_KEY = 'motusai.workbench.editViewport.v1';
 const BUILDER_PANEL_DEFAULT_WIDTH = 360;
+
+type WorkbenchEditViewportState = {
+  device: WorkbenchPreviewDevice;
+  zoom: WorkbenchPreviewZoom;
+  orientation: WorkbenchPreviewOrientation;
+};
+
+const DEFAULT_EDIT_VIEWPORT: WorkbenchEditViewportState = {
+  device: 'desktop',
+  zoom: 'auto',
+  orientation: 'portrait',
+};
+
+function getSafeLocalStorage(): Storage | null {
+  try {
+    if (typeof localStorage === 'undefined') return null;
+    if (
+      typeof localStorage.getItem !== 'function' ||
+      typeof localStorage.setItem !== 'function' ||
+      typeof localStorage.removeItem !== 'function'
+    ) {
+      return null;
+    }
+    return localStorage;
+  } catch {
+    return null;
+  }
+}
+
+function isValidPreviewDevice(v: unknown): v is WorkbenchPreviewDevice {
+  return v === 'desktop' || v === 'tablet' || v === 'mobile';
+}
+
+function isValidPreviewZoom(v: unknown): v is WorkbenchPreviewZoom {
+  return v === 'auto' || (typeof v === 'number' && Number.isFinite(v) && v >= 0.25 && v <= 2);
+}
+
+function isValidPreviewOrientation(v: unknown): v is WorkbenchPreviewOrientation {
+  return v === 'portrait' || v === 'landscape';
+}
+
+function isDefaultEditViewport(entry: WorkbenchEditViewportState): boolean {
+  return (
+    entry.device === DEFAULT_EDIT_VIEWPORT.device &&
+    entry.zoom === DEFAULT_EDIT_VIEWPORT.zoom &&
+    entry.orientation === DEFAULT_EDIT_VIEWPORT.orientation
+  );
+}
+
+function readStoredEditViewports(): Record<string, WorkbenchEditViewportState> {
+  const storage = getSafeLocalStorage();
+  if (!storage) return {};
+  try {
+    const raw = storage.getItem(EDIT_VIEWPORT_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    const next: Record<string, WorkbenchEditViewportState> = {};
+    for (const [appId, val] of Object.entries(parsed)) {
+      if (!appId || !val || typeof val !== 'object' || Array.isArray(val)) continue;
+      const rec = val as Record<string, unknown>;
+      const entry: WorkbenchEditViewportState = {
+        device: isValidPreviewDevice(rec.device) ? rec.device : DEFAULT_EDIT_VIEWPORT.device,
+        zoom: isValidPreviewZoom(rec.zoom) ? rec.zoom : DEFAULT_EDIT_VIEWPORT.zoom,
+        orientation: isValidPreviewOrientation(rec.orientation) ? rec.orientation : DEFAULT_EDIT_VIEWPORT.orientation,
+      };
+      if (!isDefaultEditViewport(entry)) {
+        next[appId] = entry;
+      }
+    }
+    return next;
+  } catch {
+    return {};
+  }
+}
+
+function writeStoredEditViewports(map: Record<string, WorkbenchEditViewportState>): void {
+  const storage = getSafeLocalStorage();
+  if (!storage) return;
+  try {
+    const keys = Object.keys(map);
+    if (keys.length === 0) {
+      storage.removeItem(EDIT_VIEWPORT_STORAGE_KEY);
+    } else {
+      storage.setItem(EDIT_VIEWPORT_STORAGE_KEY, JSON.stringify(map));
+    }
+  } catch {
+    // Ignore storage quota or sandbox restrictions.
+  }
+}
 const BUILDER_PANEL_MIN_WIDTH = 300;
 const BUILDER_PANEL_MAX_WIDTH = 560;
 const STAGE_MIN_WIDTH = 360;
@@ -220,7 +313,7 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
   const [builderPanelWidth, setBuilderPanelWidth] = useState(() => readStoredPanelWidth(BUILDER_PANEL_STORAGE_KEY));
   const [resizingBuilderPanel, setResizingBuilderPanel] = useState(false);
   const splitContainerRef = useRef<HTMLDivElement>(null);
-  const [previewDevice, setPreviewDevice] = useState<WorkbenchPreviewDevice>('desktop');
+  const [editViewports, setEditViewports] = useState<Record<string, WorkbenchEditViewportState>>(readStoredEditViewports);
   const [stageScale, setStageScale] = useState(1);
   const [pendingPrompt, setPendingPrompt] = useState<WorkbenchPendingPrompt | null>(null);
   const [voiceTriggerSeq, setVoiceTriggerSeq] = useState(0);
@@ -315,6 +408,53 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
 
   const activeAppId = snapshot?.manifest.activeAppId || snapshot?.manifest.apps[0]?.id || '';
   activeAppIdRef.current = selectingAppIdRef.current ?? scaffoldingAppIdRef.current ?? activeAppId;
+  const activeEditViewport = (activeAppId && editViewports[activeAppId]) || DEFAULT_EDIT_VIEWPORT;
+  const previewDevice = activeEditViewport.device;
+  const previewZoom = activeEditViewport.zoom;
+  const previewOrientation = activeEditViewport.orientation;
+
+  const updateActiveEditViewport = useCallback((patch: Partial<WorkbenchEditViewportState>) => {
+    setEditViewports((prev) => {
+      const targetId = activeAppIdRef.current;
+      if (!targetId) return prev;
+      const current = prev[targetId] ?? DEFAULT_EDIT_VIEWPORT;
+      const nextEntry: WorkbenchEditViewportState = { ...current, ...patch };
+      if (
+        nextEntry.device === current.device &&
+        nextEntry.zoom === current.zoom &&
+        nextEntry.orientation === current.orientation
+      ) {
+        return prev;
+      }
+      const nextMap = { ...prev };
+      if (isDefaultEditViewport(nextEntry)) {
+        delete nextMap[targetId];
+      } else {
+        nextMap[targetId] = nextEntry;
+      }
+      writeStoredEditViewports(nextMap);
+      return nextMap;
+    });
+  }, []);
+
+  const handlePreviewDeviceChange = useCallback(
+    (device: WorkbenchPreviewDevice) => {
+      updateActiveEditViewport({ device });
+    },
+    [updateActiveEditViewport],
+  );
+  const handlePreviewZoomChange = useCallback(
+    (zoom: WorkbenchPreviewZoom) => {
+      updateActiveEditViewport({ zoom });
+    },
+    [updateActiveEditViewport],
+  );
+  const handlePreviewOrientationChange = useCallback(
+    (orientation: WorkbenchPreviewOrientation) => {
+      updateActiveEditViewport({ orientation });
+    },
+    [updateActiveEditViewport],
+  );
   const activeApp = snapshot?.manifest.apps.find((app) => app.id === activeAppId);
   const activeInitialBuild =
     initialBuild && (initialBuild.appId === activeAppId || scaffoldingAppIdRef.current === initialBuild.appId)
@@ -361,30 +501,58 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
         pendingSelectId && next.manifest.activeAppId !== pendingSelectId
           ? { ...next, manifest: { ...next.manifest, activeAppId: pendingSelectId } }
           : next;
+      workbenchSidebar.syncFromSnapshot(resolvedSnapshot);
+      const existingIds = new Set((resolvedSnapshot.manifest.apps ?? []).map((app) => app.id));
+      setEditViewports((prev) => {
+        let changed = false;
+        const nextMap: Record<string, WorkbenchEditViewportState> = {};
+        for (const [id, val] of Object.entries(prev)) {
+          if (existingIds.has(id)) {
+            nextMap[id] = val;
+          } else {
+            changed = true;
+          }
+        }
+        if (!changed) return prev;
+        writeStoredEditViewports(nextMap);
+        return nextMap;
+      });
       if (!initialSnapshotAppliedRef.current) {
         initialSnapshotAppliedRef.current = true;
         const firstAppId = resolvedSnapshot.manifest.activeAppId || resolvedSnapshot.manifest.apps[0]?.id || '';
-        if (!pendingSelectId && !workbenchSidebar.snapshot().creatingNew && firstAppId && resolvedSnapshot.pendingAskAppIds !== undefined) {
-          lastCheckedPendingAskAppRef.current = firstAppId;
-          activeAppIdRef.current = firstAppId;
-          const initialLayout = resolvePendingAskLayout(firstAppId, resolvedSnapshot);
+        if (!pendingSelectId && !workbenchSidebar.snapshot().creatingNew && firstAppId) {
+          const initialLayout =
+            resolvedSnapshot.pendingAskAppIds !== undefined
+              ? resolvePendingAskLayout(firstAppId, resolvedSnapshot)
+              : null;
           if (initialLayout === 'centered') {
+            lastCheckedPendingAskAppRef.current = firstAppId;
+            activeAppIdRef.current = firstAppId;
             setInitialBuild({ appId: firstAppId, prompt: '', stageRevealed: false });
             workbenchSidebar.setAppClarifying(firstAppId, true);
             setEditMode(true);
             workbenchSidebar.setEditMode(true);
             setBuilderPanelOpen(true);
-          } else if (initialLayout === 'docked') {
+          } else if (
+            initialLayout === 'docked' ||
+            workbenchSidebar.isAppEditing(firstAppId) ||
+            workbenchSidebar.isAppRunningBuild(firstAppId)
+          ) {
+            if (resolvedSnapshot.pendingAskAppIds !== undefined) {
+              lastCheckedPendingAskAppRef.current = firstAppId;
+            }
+            activeAppIdRef.current = firstAppId;
             setInitialBuild(null);
             workbenchSidebar.setAppClarifying(firstAppId, false);
             setEditMode(true);
             workbenchSidebar.setEditMode(true);
             setBuilderPanelOpen(true);
+          } else if (resolvedSnapshot.pendingAskAppIds !== undefined) {
+            lastCheckedPendingAskAppRef.current = firstAppId;
           }
         }
       }
       setSnapshot(resolvedSnapshot);
-      workbenchSidebar.syncFromSnapshot(resolvedSnapshot);
       return resolvedSnapshot;
     } catch (error) {
       setLoadError(userFacingErrorMessage(error));
@@ -395,7 +563,11 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
   }, []);
 
   const loadBundleForApp = useCallback(
-    async (appId: string, source: 'published' | 'staging' = 'published'): Promise<WorkbenchPublishedBundle | null> => {
+    async (
+      appId: string,
+      source: 'published' | 'staging' = 'published',
+      options?: { fallbackToPublished?: boolean },
+    ): Promise<WorkbenchPublishedBundle | null> => {
       if (!appId) {
         setActiveBundle(null);
         return null;
@@ -406,6 +578,9 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
           appId,
           source,
         });
+        if (activeAppIdRef.current && activeAppIdRef.current !== appId) {
+          return null;
+        }
         const resolved = { ...bundle, source };
         setActiveBundle((prev) =>
           prev &&
@@ -417,6 +592,13 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
         );
         return resolved;
       } catch (error) {
+        if (
+          source === 'staging' &&
+          options?.fallbackToPublished &&
+          (!activeAppIdRef.current || activeAppIdRef.current === appId)
+        ) {
+          return await loadBundleForApp(appId, 'published');
+        }
         if (source !== 'staging') {
           toast.error(userFacingErrorMessage(error));
         }
@@ -439,7 +621,8 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
       return;
     }
     setRuntimeError(snapshot?.lastRuntimeErrors?.[activeAppId] ?? null);
-    void loadBundleForApp(activeAppId);
+    const source = workbenchSidebar.snapshot().editMode ? 'staging' : 'published';
+    void loadBundleForApp(activeAppId, source, source === 'staging' ? { fallbackToPublished: true } : undefined);
   }, [activeAppId, creatingNew, loadBundleForApp]);
 
   useEffect(() => {
@@ -457,6 +640,7 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
       prev && prev.appId === targetAppId && !prev.stageRevealed ? { ...prev, stageRevealed: true } : prev,
     );
     workbenchSidebar.setAppClarifying(targetAppId, false);
+    workbenchSidebar.setAppEditing(targetAppId, true);
     setEditMode(true);
     workbenchSidebar.setEditMode(true);
     setBuilderPanelOpen(true);
@@ -550,6 +734,8 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
   const handleSelectApp = useCallback(
     async (appId: string, assistantProfile?: WorkbenchAssistantProfile) => {
       const isClarifyingDraft = workbenchSidebar.snapshot().clarifyingAppIds.includes(appId);
+      const shouldRestoreEdit =
+        workbenchSidebar.isAppEditing(appId) || workbenchSidebar.isAppRunningBuild(appId);
       const optimisticLayout = resolvePendingAskLayout(appId, snapshot);
       pendingAskCheckSeqRef.current += 1;
       selectingAppIdRef.current = appId;
@@ -578,6 +764,7 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
           setInitialBuild(null);
           workbenchSidebar.setAppClarifying(appId, false);
         }
+        workbenchSidebar.setAppEditing(appId, true);
         setEditMode(true);
         workbenchSidebar.setEditMode(true);
         setBuilderPanelOpen(true);
@@ -595,7 +782,7 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
         setEditMode(true);
         workbenchSidebar.setEditMode(true);
         setBuilderPanelOpen(true);
-      } else if (optimisticLayout === 'docked') {
+      } else if (optimisticLayout === 'docked' || shouldRestoreEdit) {
         setInitialBuild(null);
         workbenchSidebar.setAppClarifying(appId, false);
         setEditMode(true);
@@ -633,7 +820,9 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
             } else if (
               assistantProfile !== 'workbench-build' &&
               optimisticLayout !== null &&
-              !workbenchSidebar.snapshot().clarifyingAppIds.includes(appId)
+              !workbenchSidebar.snapshot().clarifyingAppIds.includes(appId) &&
+              !workbenchSidebar.isAppEditing(appId) &&
+              !workbenchSidebar.isAppRunningBuild(appId)
             ) {
               setInitialBuild(null);
               setEditMode(false);
@@ -643,7 +832,7 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
             await checkAndRestorePendingQuestionForApp(appId, nextSnap);
           }
           if (assistantProfile === 'workbench-build') {
-            void loadBundleForApp(appId, 'staging');
+            void loadBundleForApp(appId, 'staging', { fallbackToPublished: true });
           }
         }
       } catch (error) {
@@ -776,6 +965,14 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
       await window.motusSeed.workbenchCall({ type: 'app.delete', appId: activeApp.id });
       clearAppComposerState(activeApp.id);
       workbenchSidebar.setAppClarifying(activeApp.id, false);
+      workbenchSidebar.setAppEditing(activeApp.id, false);
+      setEditViewports((prev) => {
+        if (!(activeApp.id in prev)) return prev;
+        const nextMap = { ...prev };
+        delete nextMap[activeApp.id];
+        writeStoredEditViewports(nextMap);
+        return nextMap;
+      });
       setInitialBuild((prev) => (prev?.appId === activeApp.id ? null : prev));
       if (wasInitialBuild) {
         setEditMode(false);
@@ -804,6 +1001,7 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
     setBuilderPanelOpen(true);
     workbenchSidebar.setEditMode(true);
     if (activeAppId) {
+      workbenchSidebar.setAppEditing(activeAppId, true);
       void loadBundleForApp(activeAppId, 'staging');
     }
   }, [activeAppId, copilotDocked, copilotOpen, loadBundleForApp, reducedMotion]);
@@ -823,6 +1021,7 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
     setCopilotOpen(false);
     workbenchSidebar.setEditMode(false);
     if (activeAppId) {
+      workbenchSidebar.setAppEditing(activeAppId, false);
       void loadBundleForApp(activeAppId, 'published');
     }
   }, [activeAppId, builderPanelOpen, loadBundleForApp, reducedMotion]);
@@ -1024,6 +1223,7 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
     setCreatingNew(false);
     workbenchSidebar.setCreatingNew(false);
     setEditMode(true);
+    workbenchSidebar.setAppEditing(appId, true);
     workbenchSidebar.setEditMode(true);
     setBuilderPanelOpen(true);
     setRuntimeError(null);
@@ -1147,6 +1347,7 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
       ? `\n\n错误堆栈摘要：\n\`\`\`\n${stackText.split('\n').slice(0, 6).join('\n')}\n\`\`\``
       : '';
     setEditMode(true);
+    workbenchSidebar.setAppEditing(targetAppId, true);
     workbenchSidebar.setEditMode(true);
     setBuilderPanelOpen(true);
     setPendingPrompt({
@@ -1195,6 +1396,7 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
 
       setPendingAdoptedUpstreamCommitId(diff.sync_status.upstream_head_commit_id);
       setEditMode(true);
+      workbenchSidebar.setAppEditing(activeApp.id, true);
       workbenchSidebar.setEditMode(true);
       setBuilderPanelOpen(true);
       setPendingPrompt({
@@ -1675,7 +1877,11 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
                   <WorkbenchPreviewStage
                     editChrome={isEditStage}
                     device={isEditStage ? previewDevice : 'desktop'}
-                    onDeviceChange={setPreviewDevice}
+                    onDeviceChange={handlePreviewDeviceChange}
+                    zoom={isEditStage ? previewZoom : 'auto'}
+                    onZoomChange={handlePreviewZoomChange}
+                    orientation={isEditStage ? previewOrientation : 'portrait'}
+                    onOrientationChange={handlePreviewOrientationChange}
                     selectMode={isEditStage ? selectMode : false}
                     selectionCount={isEditStage ? canvasSelections.length : 0}
                     onToggleSelectMode={

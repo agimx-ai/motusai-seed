@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { TooltipProvider } from '@motus-ai/seed-sdk/react';
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import i18next from 'i18next';
 import { I18nextProvider } from 'react-i18next';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -90,5 +90,67 @@ describe('WorkbenchPreviewStage toolbar copy and responsive controls', () => {
     expect(screen.getByText('单击选中元素，或按住拖拽框选画布区域 · Esc 退出')).toBeTruthy();
     // Redundant close icon inside the hint banner is removed
     expect(screen.queryByRole('button', { name: '取消' })).toBeNull();
+  });
+
+  it('supports controlled zoom and orientation without resetting when clicking the active device', async () => {
+    Object.defineProperty(window, 'motusWindow', {
+      configurable: true,
+      value: { platform: 'darwin' },
+    });
+
+    const i18n = i18next.createInstance();
+    await i18n.init({
+      lng: 'zh-CN',
+      defaultNS: 'app',
+      fallbackLng: 'zh-CN',
+      resources: seedI18nResources,
+      interpolation: { escapeValue: false },
+    });
+
+    const onDeviceChange = vi.fn();
+    const onZoomChange = vi.fn();
+    const onOrientationChange = vi.fn();
+
+    render(
+      <I18nextProvider i18n={i18n}>
+        <TooltipProvider>
+          <WorkbenchPreviewStage
+            editChrome={true}
+            device="tablet"
+            onDeviceChange={onDeviceChange}
+            zoom={1.25}
+            onZoomChange={onZoomChange}
+            orientation="landscape"
+            onOrientationChange={onOrientationChange}
+          >
+            <div>stage</div>
+          </WorkbenchPreviewStage>
+        </TooltipProvider>
+      </I18nextProvider>,
+    );
+
+    const tabletBtn = screen.getByRole('button', { name: '平板' });
+    const orientBtn = screen.getByRole('button', { name: '切换横竖屏' });
+    const scaleTrigger = screen.getByRole('combobox', { name: '预览缩放比例' });
+
+    expect(tabletBtn.getAttribute('aria-pressed')).toBe('true');
+    expect(orientBtn.getAttribute('aria-pressed')).toBe('true');
+    expect(scaleTrigger.textContent).toContain('125%');
+
+    // Clicking active device does not wipe zoom/orientation
+    fireEvent.click(tabletBtn);
+    expect(onDeviceChange).not.toHaveBeenCalled();
+    expect(onZoomChange).not.toHaveBeenCalled();
+    expect(onOrientationChange).not.toHaveBeenCalled();
+
+    // Toggling orientation reports portrait
+    fireEvent.click(orientBtn);
+    expect(onOrientationChange).toHaveBeenCalledWith('portrait');
+
+    // Switching to another device resets zoom & orientation
+    fireEvent.click(screen.getByRole('button', { name: '手机' }));
+    expect(onZoomChange).toHaveBeenCalledWith('auto');
+    expect(onOrientationChange).toHaveBeenCalledWith('portrait');
+    expect(onDeviceChange).toHaveBeenCalledWith('mobile');
   });
 });
