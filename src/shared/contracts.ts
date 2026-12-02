@@ -556,6 +556,12 @@ export type SeedApi = {
   workbenchPickSeedAppFile(): Promise<string | null>;
   workbenchSaveSeedAppFile(defaultFileName?: string): Promise<string | null>;
   workbenchOpenExportedFile(input: { filePath: string; reveal?: boolean }): Promise<{ ok: true }>;
+  workbenchReadSessionImage(input: {
+    appId?: string;
+    profile: import('./agent-runtime').WorkbenchAssistantProfile;
+    sessionId: string;
+    uri: string;
+  }): Promise<{ data: string; mime_type: string; size: number; name: string }>;
   workbenchBuildSession(input?: {
     appId?: string;
     profile?: import('./agent-runtime').WorkbenchAssistantProfile;
@@ -723,6 +729,7 @@ export const ipcChannels = {
   workbenchPickSeedAppFile: 'seed:workbench:pick-seedapp-file',
   workbenchSaveSeedAppFile: 'seed:workbench:save-seedapp-file',
   workbenchOpenExportedFile: 'seed:workbench:open-exported-file',
+  workbenchReadSessionImage: 'seed:workbench:read-session-image',
   workbenchListDatasets: 'seed:workbench:list-datasets',
   workbenchBuildSession: 'seed:workbench:build-session',
   workbenchListSessions: 'seed:workbench:list-sessions',

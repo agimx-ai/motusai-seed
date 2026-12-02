@@ -72,6 +72,7 @@ const ipcChannels = {
   workbenchPickSeedAppFile: 'seed:workbench:pick-seedapp-file',
   workbenchSaveSeedAppFile: 'seed:workbench:save-seedapp-file',
   workbenchOpenExportedFile: 'seed:workbench:open-exported-file',
+  workbenchReadSessionImage: 'seed:workbench:read-session-image',
   workbenchListDatasets: 'seed:workbench:list-datasets',
   workbenchBuildSession: 'seed:workbench:build-session',
   workbenchListSessions: 'seed:workbench:list-sessions',
@@ -175,6 +176,8 @@ const api: SeedApi = {
     ipcRenderer.invoke(ipcChannels.workbenchSaveSeedAppFile, defaultFileName),
   workbenchOpenExportedFile: (input) =>
     ipcRenderer.invoke(ipcChannels.workbenchOpenExportedFile, input),
+  workbenchReadSessionImage: (input) =>
+    ipcRenderer.invoke(ipcChannels.workbenchReadSessionImage, input),
   workbenchListDatasets: (options) => ipcRenderer.invoke(ipcChannels.workbenchListDatasets, options),
   workbenchBuildSession: (input) => ipcRenderer.invoke(ipcChannels.workbenchBuildSession, input),
   workbenchListSessions: (input) => ipcRenderer.invoke(ipcChannels.workbenchListSessions, input),

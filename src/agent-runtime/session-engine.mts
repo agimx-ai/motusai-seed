@@ -48,6 +48,12 @@ import {
   type WorkbenchHostInvoker,
 } from './workbench-tools.mjs';
 import type { BuiltinSkillRegistry } from './skill-registry.mjs';
+import {
+  createToolImageReferencesExtension,
+  extractToolResultImages,
+  parseToolImageReference,
+  TOOL_IMAGE_PROTOCOL,
+} from './tool-image-references.mjs';
 
 type ContextRecord = {
   context_id: string;
@@ -998,6 +1004,76 @@ export class BuiltinAgentSessionEngine {
     if (!rawUri || rawUri.includes('\0')) {
       throw Object.assign(new Error('Invalid session resource URI.'), { code: 'invalid_resource_uri' });
     }
+    if (rawUri.startsWith(`${TOOL_IMAGE_PROTOCOL}:`)) {
+      const ref = parseToolImageReference(rawUri);
+      if (!ref) {
+        throw Object.assign(new Error('Invalid tool image reference URI.'), { code: 'invalid_resource_uri' });
+      }
+      const sessionFile = record.session_files[input.session_id];
+      const activeSlot = Array.from(this.runs.values())
+        .filter(
+          (slot) =>
+            slot.state.owner_id === input.owner_id &&
+            slot.state.context_id === input.context_id &&
+            slot.state.session_id === input.session_id,
+        )
+        .at(-1);
+      if (!sessionFile && !activeSlot?.session) {
+        throw Object.assign(new Error(`Agent session not found: ${input.session_id}`), {
+          code: 'agent_session_not_found',
+        });
+      }
+
+      const findInMessages = (messages: readonly unknown[]) => {
+        for (let i = messages.length - 1; i >= 0; i -= 1) {
+          const msg = messages[i] as { role?: unknown; toolCallId?: unknown; content?: unknown } | undefined;
+          if (!msg || typeof msg !== 'object') continue;
+          if (msg.role === 'toolResult' && msg.toolCallId === ref.toolCallId) {
+            const images = extractToolResultImages(msg.content);
+            return images[ref.imageIndex];
+          }
+        }
+        return undefined;
+      };
+
+      let match = activeSlot?.session?.messages ? findInMessages(activeSlot.session.messages) : undefined;
+      if (!match && sessionFile) {
+        const manager = SessionManager.open(sessionFile, dirname(sessionFile));
+        const entries = typeof manager.getBranch === 'function' ? manager.getBranch() : manager.getEntries();
+        const branchMessages = entries.flatMap((entry) =>
+          entry.type === 'message' ? [entry.message as unknown] : [],
+        );
+        match = findInMessages(branchMessages);
+      }
+
+      if (!match) {
+        throw Object.assign(new Error('Tool image is unavailable in this session.'), {
+          code: 'resource_not_found',
+        });
+      }
+
+      const size = Buffer.byteLength(match.data, 'base64');
+      if (size > 25 * 1024 * 1024) {
+        throw Object.assign(new Error('Tool image exceeds 25 MiB limit.'), {
+          code: 'resource_unavailable',
+        });
+      }
+      const ext =
+        match.mimeType === 'image/jpeg'
+          ? 'jpg'
+          : match.mimeType === 'image/gif'
+            ? 'gif'
+            : match.mimeType === 'image/webp'
+              ? 'webp'
+              : 'png';
+      return {
+        data: match.data,
+        mime_type: match.mimeType,
+        size,
+        name: `tool-image-${ref.imageIndex + 1}.${ext}`,
+      };
+    }
+
     const rootPath = await realpath(record.cwd);
     const candidate = isAbsolute(rawUri) ? resolve(rawUri) : resolve(rootPath, rawUri);
     const targetPath = await realpath(candidate);
@@ -1218,7 +1294,9 @@ export class BuiltinAgentSessionEngine {
       }
     } else if (effectiveToolPolicy !== 'none' && this.invokeDynamicTool) {
       const descriptors = await this.listDynamicTools();
-      customTools = buildSeedAgentTools(descriptors, effectiveToolPolicy, this.invokeDynamicTool);
+      customTools = buildSeedAgentTools(descriptors, effectiveToolPolicy, this.invokeDynamicTool, {
+        supportsImageInput,
+      });
     }
 
     if (
@@ -1227,7 +1305,9 @@ export class BuiltinAgentSessionEngine {
       this.invokeDynamicTool
     ) {
       const descriptors = await this.listDynamicTools();
-      const dynamicTools = buildSeedAgentTools(descriptors, effectiveToolPolicy, this.invokeDynamicTool);
+      const dynamicTools = buildSeedAgentTools(descriptors, effectiveToolPolicy, this.invokeDynamicTool, {
+        supportsImageInput,
+      });
       const existingNames = new Set(customTools.map((tool) => tool.name));
       for (const tool of dynamicTools) {
         if (!existingNames.has(tool.name)) {
@@ -1397,6 +1477,7 @@ export class BuiltinAgentSessionEngine {
         cwd: params.cwd,
         agentDir: join(this.dataPath, 'pi-agent'),
         settingsManager,
+        extensionFactories: [createToolImageReferencesExtension()],
         noExtensions: true,
         noSkills: true,
         noPromptTemplates: true,

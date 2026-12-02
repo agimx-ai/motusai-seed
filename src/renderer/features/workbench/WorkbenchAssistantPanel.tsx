@@ -650,6 +650,34 @@ export function WorkbenchAssistantPanel({
     [knownDatasetsById, t],
   );
 
+  const toolImageCacheRef = useRef(
+    new Map<string, Promise<{ data: string; mime_type: string; size: number; name?: string }>>(),
+  );
+  const loadToolImage = useCallback(
+    (uri: string) => {
+      const reader = window.motusSeed?.workbenchReadSessionImage;
+      if (typeof reader !== 'function' || !activeSessionId) {
+        return Promise.reject(new Error('Session image reader unavailable.'));
+      }
+      const cacheKey = `${appId ?? ''}:${profile}:${activeSessionId}:${uri}`;
+      let pending = toolImageCacheRef.current.get(cacheKey);
+      if (!pending) {
+        pending = reader({
+          ...(appId ? { appId } : {}),
+          profile,
+          sessionId: activeSessionId,
+          uri,
+        }).catch((err) => {
+          toolImageCacheRef.current.delete(cacheKey);
+          throw err;
+        });
+        toolImageCacheRef.current.set(cacheKey, pending);
+      }
+      return pending;
+    },
+    [activeSessionId, appId, profile],
+  );
+
   // Keep main editor focus untouched while user is typing in an active inline comment capsule.
   useEffect(() => {
     if (canvasSelections.length > 0 && !activeSelectionId) {
@@ -1925,7 +1953,7 @@ export function WorkbenchAssistantPanel({
                             ) : seg.kind === 'export-file' ? (
                               <WorkbenchExportFileCard key={seg.id} data={seg.data} />
                             ) : (
-                              <MessageResponse key={seg.id} streaming={seg.streaming}>
+                              <MessageResponse key={seg.id} streaming={seg.streaming} loadToolImage={loadToolImage}>
                                 {seg.text}
                               </MessageResponse>
                             ),

@@ -4778,6 +4778,25 @@ export class SeedRuntime {
     return { ok: true };
   }
 
+  async workbenchReadSessionImage(input: {
+    appId?: string;
+    profile: import('../shared/agent-runtime').WorkbenchAssistantProfile;
+    sessionId: string;
+    uri: string;
+  }): Promise<{ data: string; mime_type: string; size: number; name: string }> {
+    if (!input.uri.startsWith('motusai-tool-image:')) {
+      throw new Error('仅支持读取会话工具图片引用。');
+    }
+    const contextId = this.workbenchAssistantContextId(input.appId, input.profile);
+    return (await this.agentRuntime.call({
+      type: 'sessions.read_resource',
+      owner_id: 'builtin.workbench',
+      context_id: contextId,
+      session_id: input.sessionId,
+      uri: input.uri,
+    })) as { data: string; mime_type: string; size: number; name: string };
+  }
+
   private workbenchAssistantContextId(
     appId?: string,
     profile: import('../shared/agent-runtime').WorkbenchAssistantProfile = 'workbench-build',

@@ -1,6 +1,19 @@
-import { Check, Copy } from 'lucide-react';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { MarkdownContent } from '@motus-ai/seed-sdk/react';
+import { Check, Copy, Download, RotateCw } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useTranslation } from 'react-i18next';
+import { ImagePreview, MarkdownContent, Tooltip, type MarkdownImage } from '@motus-ai/seed-sdk/react';
+
+export type ToolImageResource = {
+  data: string;
+  mime_type: string;
+  size: number;
+  name?: string;
+};
+
+export type ToolImageLoader = (uri: string, signal: AbortSignal) => Promise<ToolImageResource>;
+
+const TOOL_IMAGE_PROTOCOL = 'motusai-tool-image';
+const TOOL_IMAGE_PROTOCOLS = [TOOL_IMAGE_PROTOCOL] as const;
 
 export function Message({
   from,
@@ -68,22 +81,182 @@ export function stripBlockedLocalFileLinks(markdown: string): string {
     .join('');
 }
 
+function WorkbenchInlineToolImage({
+  image,
+  loadImage,
+}: {
+  image: MarkdownImage;
+  loadImage: ToolImageLoader;
+}) {
+  const { t } = useTranslation();
+  const anchorRef = useRef<HTMLSpanElement>(null);
+  const [visible, setVisible] = useState(() => typeof IntersectionObserver === 'undefined');
+  const [attempt, setAttempt] = useState(0);
+  const [url, setUrl] = useState('');
+  const [failed, setFailed] = useState(false);
+  const [previewOpen, setPreviewOpen] = useState(false);
+  const [filename, setFilename] = useState('image.png');
+  const label = image.alt?.trim() || t('workbench.toolImage.defaultAlt', '工具图片');
+
+  useEffect(() => {
+    if (visible || !anchorRef.current || typeof IntersectionObserver === 'undefined') {
+      setVisible(true);
+      return;
+    }
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        if (entry?.isIntersecting) {
+          setVisible(true);
+          observer.disconnect();
+        }
+      },
+      { rootMargin: '200px' },
+    );
+    observer.observe(anchorRef.current);
+    return () => observer.disconnect();
+  }, [visible]);
+
+  useEffect(() => {
+    if (!visible) return;
+    const controller = new AbortController();
+    setUrl('');
+    setFailed(false);
+    setPreviewOpen(false);
+    void loadImage(image.src, controller.signal)
+      .then((resource) => {
+        if (controller.signal.aborted) return;
+        const mime = resource.mime_type || 'image/png';
+        setUrl(`data:${mime};base64,${resource.data}`);
+        setFilename(resource.name || `tool-image.${mime.split('/')[1] || 'png'}`);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setFailed(true);
+      });
+    return () => controller.abort();
+  }, [attempt, image.src, loadImage, visible]);
+
+  return (
+    <span
+      ref={anchorRef}
+      data-slot="workbench-inline-tool-image"
+      className="group/toolimg relative my-1.5 inline-flex max-w-full overflow-hidden rounded-[12px] border border-black/[0.08] bg-black/[0.018] align-top dark:border-white/[0.09] dark:bg-white/[0.03]"
+    >
+      {url && !failed ? (
+        <>
+          <button
+            type="button"
+            onClick={(event) => {
+              event.stopPropagation();
+              setPreviewOpen(true);
+            }}
+            aria-label={t('workbench.toolImage.previewAria', {
+              name: label,
+              defaultValue: `预览 ${label}`,
+            })}
+            className="block max-w-full cursor-zoom-in focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#007aff]/40"
+          >
+            <img
+              src={url}
+              alt={label}
+              title={image.title || label}
+              onError={() => setFailed(true)}
+              decoding="async"
+              className="block max-h-[280px] max-w-full object-contain"
+            />
+          </button>
+          <Tooltip content={t('workbench.toolImage.download', '下载图片')} side="top">
+            <button
+              type="button"
+              aria-label={t('workbench.toolImage.download', '下载图片')}
+              onClick={(event) => {
+                event.stopPropagation();
+                const link = document.createElement('a');
+                link.href = url;
+                link.download = filename;
+                link.click();
+              }}
+              className="absolute top-1.5 right-1.5 grid size-7 cursor-pointer place-items-center rounded-[8px] border border-black/[0.08] bg-white/90 text-black/65 opacity-0 shadow-[0_1px_2px_rgba(0,0,0,0.06)] backdrop-blur-xs transition-opacity hover:bg-white hover:text-black/90 group-hover/toolimg:opacity-100 focus-visible:opacity-100 focus-visible:outline-none dark:border-white/[0.12] dark:bg-[#1e1f22]/90 dark:text-white/75 dark:hover:text-white"
+            >
+              <Download size={13.5} strokeWidth={1.75} />
+            </button>
+          </Tooltip>
+          {previewOpen && (
+            <ImagePreview
+              images={[{ src: url, alt: label }]}
+              initialIndex={0}
+              title={label}
+              labels={{
+                close: t('workbench.attachment.closePreviewAria', '关闭预览'),
+                previous: t('experienceTips.imagePreview.previous', '上一张图片'),
+                next: t('experienceTips.imagePreview.next', '下一张图片'),
+                loadFailed: t('workbench.attachment.imageLoadFailed', '无法加载图片预览'),
+              }}
+              onClose={() => setPreviewOpen(false)}
+            />
+          )}
+        </>
+      ) : (
+        <span
+          role="status"
+          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[11.5px] text-black/50 dark:text-white/50"
+        >
+          <span>
+            {failed
+              ? t('workbench.toolImage.unavailable', '工具图片不可用')
+              : t('workbench.toolImage.loading', '正在加载图片…')}
+          </span>
+          {failed && (
+            <button
+              type="button"
+              aria-label={t('workbench.toolImage.retry', '重试')}
+              onClick={(event) => {
+                event.stopPropagation();
+                setAttempt((prev) => prev + 1);
+              }}
+              className="grid size-5 cursor-pointer place-items-center rounded text-black/55 hover:bg-black/[0.06] hover:text-black/85 dark:text-white/60 dark:hover:bg-white/[0.08] dark:hover:text-white/90"
+            >
+              <RotateCw size={12} strokeWidth={1.85} />
+            </button>
+          )}
+        </span>
+      )}
+    </span>
+  );
+}
+
 export function MessageResponse({
   children,
   streaming = false,
   className = '',
+  loadToolImage,
 }: {
   children: string;
   streaming?: boolean;
   className?: string;
+  loadToolImage?: ToolImageLoader;
 }) {
+  const renderImage = useCallback(
+    (image: MarkdownImage) => {
+      if (loadToolImage && image.src.startsWith(`${TOOL_IMAGE_PROTOCOL}:`)) {
+        return <WorkbenchInlineToolImage image={image} loadImage={loadToolImage} />;
+      }
+      return <span>{image.alt || ''}</span>;
+    },
+    [loadToolImage],
+  );
+
   if (!children.trim()) return null;
   const sanitized = stripBlockedLocalFileLinks(children);
   return (
     <div
       className={`w-full min-w-0 px-0.5 text-[13px] leading-[1.65] text-foreground [&_code]:rounded [&_code]:bg-muted [&_code]:px-1.5 [&_code]:py-0.5 [&_code]:text-[11.5px] [&_p]:my-1.5 [&_p:first-child]:mt-0 [&_p:last-child]:mb-0 [&_pre]:my-2 [&_pre]:overflow-x-auto [&_pre]:rounded-lg [&_pre]:bg-muted [&_pre]:p-2.5 [&_ul]:my-1.5 [&_ul]:pl-4 ${className}`}
     >
-      <MarkdownContent streaming={streaming}>{sanitized}</MarkdownContent>
+      <MarkdownContent
+        streaming={streaming}
+        {...(loadToolImage ? { renderImage, imageProtocols: TOOL_IMAGE_PROTOCOLS } : {})}
+      >
+        {sanitized}
+      </MarkdownContent>
     </div>
   );
 }

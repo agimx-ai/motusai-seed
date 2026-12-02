@@ -1166,6 +1166,14 @@
       "openFile": "Open file",
       "revealInFolder": "Show in folder"
     },
+    "toolImage": {
+      "defaultAlt": "Tool image",
+      "loading": "Loading image…",
+      "unavailable": "Tool image unavailable",
+      "retry": "Retry",
+      "download": "Download image",
+      "previewAria": "Preview {{name}}"
+    },
     "composer": {
       "expand": "Expand input",
       "collapse": "Collapse input",

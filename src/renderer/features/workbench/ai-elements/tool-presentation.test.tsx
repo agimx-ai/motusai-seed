@@ -5,7 +5,7 @@ import { I18nextProvider } from 'react-i18next';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { seedI18nResources } from '../../../i18n/resources';
 import { ChainOfThought, type ChainOfThoughtStep } from './ChainOfThought';
-import { MessageToolbar, stripBlockedLocalFileLinks } from './Message';
+import { MessageResponse, MessageToolbar, stripBlockedLocalFileLinks } from './Message';
 import { WorkbenchAnsweredQuestionSummary } from '../WorkbenchQuestionCard';
 import { extractExportedFileResult, WorkbenchExportFileCard } from '../WorkbenchExportFileCard';
 import {
@@ -942,5 +942,41 @@ describe('ChainOfThought OS permission guidance', () => {
     expect(cleaned).toContain('沙箱链接：`预览包`');
     expect(cleaned).toContain('[MotusAI](https://motusseed.com)');
     expect(cleaned).toContain('[keep-in-code](file:///tmp/example.txt)');
+  });
+
+  it('renders motusai-tool-image Markdown images inline via loadToolImage, retries on failure, and ignores non-whitelisted schemes', async () => {
+    const zh = i18next.createInstance();
+    await zh.init({ lng: 'zh-CN', defaultNS: 'app', resources: seedI18nResources, initAsync: false });
+
+    const loadToolImage = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('temporary error'))
+      .mockResolvedValue({
+        data: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVQI12NgAAIAAAUAAeImBZsAAAAASUVORK5CYII=',
+        mime_type: 'image/png',
+        size: 67,
+        name: 'screen.png',
+      });
+
+    render(
+      <I18nextProvider i18n={zh}>
+        <MessageResponse loadToolImage={loadToolImage}>
+          {'关键结果截图如下：\n\n![屏幕截图](motusai-tool-image:call%2F1/0)\n\n![忽略](https://example.com/x.png)'}
+        </MessageResponse>
+      </I18nextProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('工具图片不可用')).toBeTruthy();
+    });
+    expect(loadToolImage).toHaveBeenCalledTimes(1);
+    expect(loadToolImage.mock.calls[0]?.[0]).toBe('motusai-tool-image:call%2F1/0');
+
+    fireEvent.click(screen.getByRole('button', { name: '重试' }));
+    await waitFor(() => {
+      const img = screen.getByRole('img', { name: '屏幕截图' }) as HTMLImageElement;
+      expect(img.src).toContain('data:image/png;base64,iVBORw0KGgo');
+    });
+    expect(loadToolImage).toHaveBeenCalledTimes(2);
   });
 });

@@ -203,6 +203,19 @@ export function registerIpc(runtime: SeedRuntime) {
       z.object({ filePath: z.string().min(1).max(4_096), reveal: z.boolean().optional() }).strict().parse(input),
     ),
   );
+  handle(ipcChannels.workbenchReadSessionImage, (_event, input) =>
+    runtime.workbenchReadSessionImage(
+      z
+        .object({
+          appId: z.string().min(1).max(64).optional(),
+          profile: z.enum(['workbench-build', 'workbench-copilot']),
+          sessionId: z.string().min(1).max(128),
+          uri: z.string().startsWith('motusai-tool-image:').max(512),
+        })
+        .strict()
+        .parse(input),
+    ),
+  );
   handle(ipcChannels.workbenchListDatasets, (_event, input) => {
     const parsed = z.object({ refresh: z.boolean().optional() }).strict().optional().parse(input);
     return runtime.workbenchListDatasets(parsed);

@@ -7,6 +7,7 @@ import {
 } from '@earendil-works/pi-coding-agent';
 import type { TSchema } from 'typebox';
 import { resolveAgentToolName, type BuiltinAgentToolPolicy } from '../shared/agent-runtime.js';
+import { ALLOWED_TOOL_IMAGE_MIME_TYPES } from './tool-image-references.mjs';
 
 export type DynamicAgentToolDescriptor = {
   provider_plugin_id: string;
@@ -27,6 +28,10 @@ export type DynamicAgentToolInvoker = (input: {
   arguments: Record<string, unknown>;
   signal?: AbortSignal;
 }) => Promise<unknown>;
+
+export type NormalizedPluginToolContent =
+  | { type: 'text'; text: string }
+  | { type: 'image'; data: string; mimeType: string };
 
 const VALID_TOOL_NAME = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/;
 
@@ -73,16 +78,57 @@ function formatToolOutputText(result: unknown): string {
   return truncated.content;
 }
 
+export function normalizePluginToolOutput(
+  output: unknown,
+  supportsImageInput = true,
+): NormalizedPluginToolContent[] {
+  if (
+    output &&
+    typeof output === 'object' &&
+    !Array.isArray(output) &&
+    Array.isArray((output as { content?: unknown }).content)
+  ) {
+    const rawBlocks = (output as { content: unknown[] }).content;
+    const normalized: NormalizedPluginToolContent[] = [];
+    for (const part of rawBlocks) {
+      if (!part || typeof part !== 'object') continue;
+      const item = part as { type?: unknown; text?: unknown; data?: unknown; mimeType?: unknown; mime_type?: unknown };
+      if (item.type === 'text' && typeof item.text === 'string') {
+        normalized.push({ type: 'text', text: formatToolOutputText(item.text) });
+      } else if (item.type === 'image' && typeof item.data === 'string' && item.data) {
+        const rawMime =
+          typeof item.mimeType === 'string' ? item.mimeType : typeof item.mime_type === 'string' ? item.mime_type : '';
+        const mimeType = rawMime.trim().toLowerCase();
+        if (!ALLOWED_TOOL_IMAGE_MIME_TYPES.has(mimeType)) continue;
+        if (supportsImageInput) {
+          normalized.push({ type: 'image', data: item.data, mimeType });
+        } else {
+          normalized.push({
+            type: 'text',
+            text: '[Tool returned an image, but the selected model does not support multimodal image input.]',
+          });
+        }
+      }
+    }
+    if (normalized.length > 0) {
+      return normalized;
+    }
+  }
+  return [{ type: 'text', text: formatToolOutputText(output) }];
+}
+
 export function buildSeedAgentTools(
   descriptors: readonly DynamicAgentToolDescriptor[],
   policy: BuiltinAgentToolPolicy,
   invoke: DynamicAgentToolInvoker,
+  options?: { supportsImageInput?: boolean },
 ): ToolDefinition[] {
   const selected = filterToolsByPolicy(descriptors, policy);
   if (!selected.length) return [];
 
   const resolvedNames = selected.map(resolveToolName);
   assertUniqueToolNames(resolvedNames);
+  const supportsImageInput = options?.supportsImageInput ?? true;
 
   return selected.map((descriptor, index) => {
     const name = resolvedNames[index]!;
@@ -106,7 +152,7 @@ export function buildSeedAgentTools(
           signal,
         });
         return {
-          content: [{ type: 'text', text: formatToolOutputText(output) }],
+          content: normalizePluginToolOutput(output, supportsImageInput),
           details: {
             provider_plugin_id: descriptor.provider_plugin_id,
             capability_id: descriptor.capability_id,
