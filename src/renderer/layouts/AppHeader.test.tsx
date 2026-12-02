@@ -258,18 +258,32 @@ describe('workbench header actions', () => {
       </SeedI18nProvider>,
     );
 
+    const exitEditBtn = await screen.findByRole('button', { name: '退出编辑' });
+    expect(exitEditBtn.className).toContain('bg-white');
+    expect(exitEditBtn.className).toContain('text-[#007aff]');
+
     const moreBtn = await screen.findByRole('button', { name: '更多操作' });
     expect(screen.queryByRole('button', { name: '删除工作台微应用' })).toBeNull();
 
     fireEvent.click(moreBtn);
+    const menu = await screen.findByRole('menu');
+    expect(menu.className).toContain('min-w-[124px]');
+    expect(menu.className).not.toContain('min-w-[168px]');
     const renameItem = await screen.findByRole('menuitem', { name: '重命名' });
     const pinItem = screen.getByRole('menuitem', { name: '置顶' });
+    const exportItem = screen.getByRole('menuitem', { name: '导出' });
+    expect(screen.queryByRole('menuitem', { name: '导出 .seedapp' })).toBeNull();
     const deleteItem = screen.getByRole('menuitem', { name: '删除' });
     expect(renameItem).toBeTruthy();
     expect(pinItem).toBeTruthy();
+    expect(exportItem).toBeTruthy();
     expect(deleteItem).toBeTruthy();
 
-    fireEvent.click(renameItem);
+    fireEvent.click(exportItem);
+    expect(onAction).toHaveBeenLastCalledWith({ type: 'export-seedapp' });
+
+    fireEvent.click(moreBtn);
+    fireEvent.click(await screen.findByRole('menuitem', { name: '重命名' }));
     expect(onAction).toHaveBeenLastCalledWith({ type: 'rename' });
 
     fireEvent.click(moreBtn);

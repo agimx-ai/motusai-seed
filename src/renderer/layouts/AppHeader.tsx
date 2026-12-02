@@ -127,7 +127,7 @@ export function AppHeader({
           </HeaderActionButton>
         </DropdownMenuTrigger>
       </Tooltip>
-      <DropdownMenuContent align="end" side="bottom">
+      <DropdownMenuContent align="end" side="bottom" className="min-w-[124px]">
         <DropdownMenuItem
           icon={<Pencil size={14} strokeWidth={1.8} aria-hidden="true" />}
           onSelect={() => workbenchSidebar.dispatchAction({ type: 'rename' })}
@@ -152,7 +152,7 @@ export function AppHeader({
           icon={<Download size={14} strokeWidth={1.8} aria-hidden="true" />}
           onSelect={() => workbenchSidebar.dispatchAction({ type: 'export-seedapp' })}
         >
-          {t('workbench.header.exportSeedApp', '导出 .seedapp')}
+          {t('workbench.header.exportSeedApp', '导出')}
         </DropdownMenuItem>
         <DropdownMenuSeparator />
         <DropdownMenuItem
@@ -178,7 +178,7 @@ export function AppHeader({
               type="button"
               variant="ghost"
               size="xs"
-              className="h-7 gap-1.5 rounded-[8px] border border-black/[0.10] bg-white px-2.5 text-xs font-medium text-foreground shadow-[0_1px_2px_rgba(10,10,12,0.05)] hover:bg-white/90 dark:border-white/[0.14] dark:bg-white/[0.10] dark:hover:bg-white/[0.16]"
+              className="h-7 gap-1.5 rounded-[8px] border border-black/[0.10] bg-white px-2.5 text-xs font-medium text-[#007aff] shadow-[0_1px_2px_rgba(10,10,12,0.05)] hover:bg-white/90 hover:text-[#007aff] dark:border-white/[0.14] dark:bg-white/[0.10] dark:text-[#0a84ff] dark:hover:bg-white/[0.16] dark:hover:text-[#0a84ff]"
               onClick={() => workbenchSidebar.dispatchAction({ type: 'exit-edit' })}
             >
               <Check size={14} strokeWidth={2} aria-hidden="true" />

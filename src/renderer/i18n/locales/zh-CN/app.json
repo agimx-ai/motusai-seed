@@ -1017,7 +1017,7 @@
       "rename": "重命名",
       "pin": "置顶",
       "unpin": "取消置顶",
-      "exportSeedApp": "导出 .seedapp",
+      "exportSeedApp": "导出",
       "delete": "删除",
       "pinnedAria": "已置顶",
       "exitEdit": "退出编辑",
