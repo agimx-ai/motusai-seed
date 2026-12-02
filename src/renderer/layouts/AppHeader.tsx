@@ -173,7 +173,7 @@ export function AppHeader({
               className="h-7 gap-1.5 rounded-[8px] border border-black/[0.10] bg-white px-2.5 text-xs font-medium text-foreground shadow-[0_1px_2px_rgba(10,10,12,0.05)] hover:bg-white/90 dark:border-white/[0.14] dark:bg-white/[0.10] dark:hover:bg-white/[0.16]"
               onClick={() => workbenchSidebar.dispatchAction({ type: 'exit-edit' })}
             >
-              <Check size={15} strokeWidth={2} aria-hidden="true" />
+              <Check size={14} strokeWidth={2} aria-hidden="true" />
               <span>{t('workbench.header.exitEdit', '退出编辑')}</span>
             </Button>
           </Tooltip>
@@ -190,7 +190,7 @@ export function AppHeader({
               className="h-7 gap-1.5 px-2 text-xs text-muted-foreground hover:text-foreground"
               onClick={() => workbenchSidebar.dispatchAction({ type: 'enter-edit' })}
             >
-              <Pencil size={15} strokeWidth={1.8} aria-hidden="true" />
+              <Pencil size={13} strokeWidth={1.8} aria-hidden="true" />
               <span>{t('workbench.header.edit', '编辑')}</span>
             </Button>
           </Tooltip>
@@ -270,7 +270,7 @@ export function AppHeader({
               });
             }}
           >
-            <Users size={15} strokeWidth={1.8} aria-hidden="true" />
+            <Users size={14} strokeWidth={1.8} aria-hidden="true" />
             <span>{t('workbench.header.teamShare', '团队分享')}</span>
           </Button>
         </Tooltip>
