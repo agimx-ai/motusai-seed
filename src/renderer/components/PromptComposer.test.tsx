@@ -237,26 +237,50 @@ describe('PromptComposer global component', () => {
     expect(container.querySelector('[data-slot="prompt-composer-ghost"]')).toBeNull();
   });
 
-  it('reveals top-right expand toggle on multiline input, toggles expanded state, and collapses on Escape or submit', () => {
+  it('reveals top-right expand toggle only when content overflows maxHeight, toggles expanded state, and collapses on Escape or submit', () => {
     const onExpandedChange = vi.fn();
     const onSubmit = vi.fn((event: React.SubmitEvent<HTMLFormElement>) => event.preventDefault());
+    let scrollHeightMock = 24;
     const { container, rerender } = render(
       <PromptComposer
         value="单行文本"
         onChange={vi.fn()}
         onSubmit={onSubmit}
         onExpandedChange={onExpandedChange}
+        maxHeight={120}
       />,
     );
 
+    const textbox = screen.getByRole('textbox') as HTMLElement;
+    Object.defineProperty(textbox, 'scrollHeight', {
+      configurable: true,
+      get: () => scrollHeightMock,
+    });
+
     expect(container.querySelector('[data-slot="prompt-composer-expand"]')).toBeNull();
 
+    // Non-overflowing multiline input (no scrollbar yet) must NOT show the expand toggle
+    scrollHeightMock = 84;
     rerender(
       <PromptComposer
         value={'第一行\n第二行'}
         onChange={vi.fn()}
         onSubmit={onSubmit}
         onExpandedChange={onExpandedChange}
+        maxHeight={120}
+      />,
+    );
+    expect(container.querySelector('[data-slot="prompt-composer-expand"]')).toBeNull();
+
+    // Once content exceeds maxHeight (scrollbar appears), expand toggle becomes visible
+    scrollHeightMock = 180;
+    rerender(
+      <PromptComposer
+        value={'第一行\n第二行\n第三行\n第四行\n第五行\n第六行'}
+        onChange={vi.fn()}
+        onSubmit={onSubmit}
+        onExpandedChange={onExpandedChange}
+        maxHeight={120}
       />,
     );
 
@@ -282,19 +306,21 @@ describe('PromptComposer global component', () => {
 
   it('animates textarea height smoothly via inline pixels when expanding/collapsing and preserves height while expanded', () => {
     const onExpandTransitionEnd = vi.fn();
-    render(
+    let scrollHeightMock = 120;
+    const { rerender } = render(
       <PromptComposer
-        value={'第一行\n第二行'}
+        value=""
         onChange={vi.fn()}
         onSubmit={(event) => event.preventDefault()}
         onExpandTransitionEnd={onExpandTransitionEnd}
+        maxHeight={84}
       />,
     );
 
     const textarea = screen.getByRole('textbox') as HTMLTextAreaElement;
     Object.defineProperty(textarea, 'scrollHeight', {
       configurable: true,
-      get: () => 84,
+      get: () => scrollHeightMock,
     });
     vi.spyOn(textarea, 'getBoundingClientRect').mockImplementation(() => {
       const h = Number.parseFloat(textarea.style.height) || 84;
@@ -310,6 +336,17 @@ describe('PromptComposer global component', () => {
         toJSON: () => ({}),
       } as DOMRect;
     });
+
+    scrollHeightMock = 120;
+    rerender(
+      <PromptComposer
+        value={'第一行\n第二行\n第三行\n第四行\n第五行'}
+        onChange={vi.fn()}
+        onSubmit={(event) => event.preventDefault()}
+        onExpandTransitionEnd={onExpandTransitionEnd}
+        maxHeight={84}
+      />,
+    );
 
     fireEvent.click(screen.getByRole('button', { name: '展开输入框' }));
     expect(textarea.style.transition).toBe('height 260ms cubic-bezier(0.22, 1, 0.36, 1)');
@@ -340,12 +377,12 @@ describe('PromptComposer global component', () => {
     const i18n = i18next.createInstance();
     void i18n.init({ lng: 'zh-CN', defaultNS: 'app', resources: seedI18nResources, initAsync: false });
 
-    const { container } = render(
+    const { container, rerender } = render(
       <I18nextProvider i18n={i18n}>
         <PromptComposer
           compact
           variant="embedded"
-          value={'line 1\nline 2\nline 3'}
+          value=""
           onChange={vi.fn()}
           onSubmit={(e) => e.preventDefault()}
           onAttachClick={vi.fn()}
@@ -363,6 +400,22 @@ describe('PromptComposer global component', () => {
     expect(screen.getByRole('button', { name: '语音输入' })).toBeTruthy();
 
     const textarea = screen.getByRole('textbox') as HTMLTextAreaElement;
+    Object.defineProperty(textarea, 'scrollHeight', { configurable: true, get: () => 180 });
+    rerender(
+      <I18nextProvider i18n={i18n}>
+        <PromptComposer
+          compact
+          variant="embedded"
+          value={'line 1\nline 2\nline 3\nline 4\nline 5\nline 6\nline 7\nline 8'}
+          onChange={vi.fn()}
+          onSubmit={(e) => e.preventDefault()}
+          onAttachClick={vi.fn()}
+          expandedMaxHeight={210}
+          placeholder="Ask anything"
+        />
+      </I18nextProvider>,
+    );
+
     fireEvent.click(screen.getByRole('button', { name: '展开输入框' }));
     expect(Number.parseFloat(textarea.style.height)).toBe(210);
   });

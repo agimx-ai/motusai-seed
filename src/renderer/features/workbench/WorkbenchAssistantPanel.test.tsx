@@ -1543,7 +1543,17 @@ describe('WorkbenchAssistantPanel dual-mode layout', () => {
     const textbox = screen.getByRole('textbox');
     expect(screen.queryByRole('button', { name: '展开输入框' })).toBeNull();
 
-    pastePlainText(textbox, '第一行\n第二行\n第三行');
+    let scrollHeightMock = 64;
+    Object.defineProperty(textbox, 'scrollHeight', {
+      configurable: true,
+      get: () => scrollHeightMock,
+    });
+
+    pastePlainText(textbox, '第一行\n第二行');
+    expect(screen.queryByRole('button', { name: '展开输入框' })).toBeNull();
+
+    scrollHeightMock = 180;
+    pastePlainText(textbox, '\n第三行\n第四行\n第五行\n第六行\n第七行');
     const expandBtn = screen.getByRole('button', { name: '展开输入框' });
     expect(expandBtn.getAttribute('aria-expanded')).toBe('false');
 

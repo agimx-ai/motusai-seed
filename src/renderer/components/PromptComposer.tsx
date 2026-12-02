@@ -218,11 +218,10 @@ export function PromptComposer({
   const isVoiceMode = isVoiceListening || isVoiceTranscribing;
 
   const [innerExpanded, setInnerExpanded] = useState(false);
-  const [isMultiline, setIsMultiline] = useState(false);
   const [isOverflowing, setIsOverflowing] = useState(false);
   const isExpanded = expandable ? (expanded ?? innerExpanded) : false;
   const resolvedMaxHeight = maxHeight ?? (compact ? 160 : 220);
-  const showExpandToggle = expandable && !isVoiceMode && !bodyOverride && (isExpanded || isMultiline);
+  const showExpandToggle = expandable && !isVoiceMode && !bodyOverride && (isExpanded || isOverflowing);
   const trimmedGhost = ghostSuggestion?.trim() ?? '';
   const showGhostSuggestion = Boolean(trimmedGhost && !value && !disabled && !isVoiceMode);
   const hasHeaderSlot = Boolean(headerSlot);
@@ -333,23 +332,21 @@ export function PromptComposer({
 
     const fromHeight =
       expandedChanged && !reducedMotion ? el.getBoundingClientRect().height || el.offsetHeight : 0;
-    const hasNewline = value.includes('\n');
 
     if (isExpanded) {
       el.style.minHeight = '';
       el.style.overflowY = 'auto';
-      setIsMultiline(true);
       const toHeight = getExpandedTargetHeight(compact, expandedMaxHeight);
       if (expandedChanged && !reducedMotion && fromHeight > 0 && Math.abs(toHeight - fromHeight) > 1) {
-        setIsOverflowing(el.scrollHeight > toHeight + 1);
+        setIsOverflowing(Boolean(value) && el.scrollHeight > toHeight + 1);
         startHeightTransition(el, fromHeight, toHeight, () => {
-          setIsOverflowing(el.scrollHeight > el.clientHeight + 1);
+          setIsOverflowing(Boolean(value) && el.scrollHeight > el.clientHeight + 1);
           onExpandTransitionEndRef.current?.(true);
         });
       } else if (!isHeightTransitioningRef.current || reducedMotion) {
         cancelActiveHeightTransition(el);
         el.style.height = `${toHeight}px`;
-        setIsOverflowing(el.scrollHeight > el.clientHeight + 1);
+        setIsOverflowing(Boolean(value) && el.scrollHeight > el.clientHeight + 1);
         if (expandedChanged) {
           onExpandTransitionEndRef.current?.(true);
         }
@@ -360,8 +357,6 @@ export function PromptComposer({
     cancelActiveHeightTransition(el);
     const computed = window.getComputedStyle(el);
     const minHeight = Number.parseFloat(computed.minHeight) || 0;
-    const lineHeight = Number.parseFloat(computed.lineHeight) || (compact ? 20 : 22);
-    const padY = (Number.parseFloat(computed.paddingTop) || 0) + (Number.parseFloat(computed.paddingBottom) || 0);
 
     el.style.transition = 'none';
     el.style.minHeight = '0px';
@@ -381,7 +376,6 @@ export function PromptComposer({
       el.style.transition = '';
       el.style.height = '';
       el.style.overflowY = '';
-      setIsMultiline(hasNewline);
       setIsOverflowing(false);
       if (expandedChanged) {
         onExpandTransitionEndRef.current?.(false);
@@ -390,8 +384,7 @@ export function PromptComposer({
     }
 
     const nextHeight = Math.min(resolvedMaxHeight, Math.max(minHeight, measuredHeight));
-    const overflowing = measuredHeight > resolvedMaxHeight;
-    setIsMultiline(hasNewline || (Boolean(value) && naturalHeight > padY + lineHeight * 1.5));
+    const overflowing = Boolean(value) && naturalHeight > resolvedMaxHeight;
     setIsOverflowing(overflowing);
 
     if (expandedChanged && !reducedMotion && fromHeight > 0 && Math.abs(nextHeight - fromHeight) > 1) {
