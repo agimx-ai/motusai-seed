@@ -1145,6 +1145,78 @@ describe('WorkbenchAssistantPanel dual-mode layout', () => {
     expect(screen.getByRole('complementary', { name: '工作台业务助手' })).toBeTruthy();
   });
 
+  it('fades overflowing recent chat titles without horizontal scrollbars', async () => {
+    const longTitle = '请直接调用 workbench_export_file 工具导出最近90天异常渠道库存明细表';
+    Object.defineProperty(window, 'motusSeed', {
+      configurable: true,
+      value: {
+        ...(window.motusSeed as Record<string, unknown>),
+        workbenchBuildSession: vi.fn(async () => ({
+          context_id: 'workbench-copilot:app-history-fade',
+          session_id: 'sess-long',
+          messages: [],
+        })),
+        workbenchListSessions: vi.fn(async () => ({
+          context_id: 'workbench-copilot:app-history-fade',
+          active_session_id: 'sess-long',
+          sessions: [
+            {
+              session_id: 'sess-long',
+              title: longTitle,
+              message_count: 5,
+              updated_at: new Date().toISOString(),
+              is_active: true,
+            },
+          ],
+        })),
+      },
+    });
+
+    const PrevResizeObserver = globalThis.ResizeObserver;
+    const observers: Array<{ callback: ResizeObserverCallback; targets: Element[] }> = [];
+    globalThis.ResizeObserver = class MockResizeObserver {
+      private record: { callback: ResizeObserverCallback; targets: Element[] };
+      constructor(callback: ResizeObserverCallback) {
+        this.record = { callback, targets: [] };
+        observers.push(this.record);
+      }
+      observe(target: Element) {
+        this.record.targets.push(target);
+      }
+      unobserve() {}
+      disconnect() {}
+    };
+
+    try {
+      renderPanel({ profile: 'workbench-copilot', open: true });
+      fireEvent.click(screen.getByRole('button', { name: '最近对话' }));
+
+      const titleText = await screen.findByText(longTitle);
+      const dialog = screen.getByRole('dialog', { name: '最近对话' });
+      const scrollContainer = dialog.querySelector('.overflow-y-auto') as HTMLElement | null;
+      expect(scrollContainer).toBeTruthy();
+      expect(scrollContainer?.className).toContain('overflow-x-hidden');
+
+      const fadeViewport = titleText.closest('.seed-sidebar-label') as HTMLElement | null;
+      expect(fadeViewport).toBeTruthy();
+      expect(fadeViewport?.closest('.group')?.className).toContain('min-w-0');
+
+      Object.defineProperty(fadeViewport!, 'scrollWidth', { configurable: true, value: 360 });
+      Object.defineProperty(fadeViewport!, 'clientWidth', { configurable: true, value: 180 });
+      act(() => {
+        for (const obs of observers) {
+          if (obs.targets.includes(fadeViewport!)) {
+            obs.callback([], {} as ResizeObserver);
+          }
+        }
+      });
+
+      expect(fadeViewport?.getAttribute('data-overflowing')).toBe('true');
+    } finally {
+      globalThis.ResizeObserver = PrevResizeObserver;
+    }
+  });
+
   it('persists drafts and model selections independently per app and assistant profile, and preserves draft on reset', async () => {
     const models = [
       { id: 'model-1', name: 'GPT-5', provider: 'openai', supports_image_input: true },

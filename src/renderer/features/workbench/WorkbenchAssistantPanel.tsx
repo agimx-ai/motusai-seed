@@ -63,6 +63,7 @@ import {
 } from '../../components/PromptComposer';
 import { InlineDatasetBadge } from '../../components/PromptRichEditor';
 import { ShimmerText } from '../../components/Shimmer';
+import { OverflowFadeLabel } from '../../components/OverflowFadeLabel';
 import {
   buildAgentCapabilityLabels,
   buildAgentPickerModels,
@@ -1718,7 +1719,7 @@ export function WorkbenchAssistantPanel({
               <div className="px-2.5 py-1.5 text-[11px] font-medium text-muted-foreground">
                 {t('workbench.copilot.history')}
               </div>
-              <div className="max-h-[260px] overflow-y-auto">
+              <div className="max-h-[260px] overflow-y-auto overflow-x-hidden overscroll-contain">
                 {historyLoading ? (
                   <div className="flex items-center justify-center gap-1.5 py-6 text-[12px] text-muted-foreground">
                     <Loader2 size={13} className="animate-spin" />
@@ -1729,13 +1730,13 @@ export function WorkbenchAssistantPanel({
                     {t('workbench.copilot.historyEmpty')}
                   </div>
                 ) : (
-                  <div className="grid gap-0.5">
+                  <div className="flex min-w-0 flex-col gap-0.5">
                     {historySessions.map((item) => {
                       const isActive = item.is_active || item.session_id === activeSessionId;
                       return (
                         <div
                           key={item.session_id}
-                          className={`group flex items-center gap-1 rounded-lg pr-1 transition-colors ${
+                          className={`group flex min-w-0 items-center gap-1 rounded-lg pr-1 transition-colors ${
                             isActive ? 'bg-accent/70 text-foreground' : 'text-foreground/90 hover:bg-muted/70'
                           }`}
                         >
@@ -1748,10 +1749,11 @@ export function WorkbenchAssistantPanel({
                               {isActive && <Check size={12} strokeWidth={2.2} />}
                             </span>
                             <span className="min-w-0 flex-1">
-                              <span className="block truncate text-[12.5px] font-medium leading-4">
-                                {item.title || t('workbench.copilot.untitledSession')}
-                              </span>
-                              <span className="mt-0.5 flex items-center gap-1.5 text-[11px] leading-4 text-muted-foreground">
+                              <OverflowFadeLabel
+                                text={item.title || t('workbench.copilot.untitledSession')}
+                                className="text-[12.5px] font-medium leading-4"
+                              />
+                              <span className="mt-0.5 flex min-w-0 items-center gap-1.5 overflow-hidden whitespace-nowrap text-[11px] leading-4 text-muted-foreground">
                                 <span>{timeAgo(item.updated_at, locale)}</span>
                                 <span>·</span>
                                 <span>{t('workbench.copilot.messageCount', { count: item.message_count })}</span>

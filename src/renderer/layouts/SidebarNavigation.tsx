@@ -15,12 +15,13 @@ import {
   icons,
 } from 'lucide-react';
 import { ThemedIcon, Tooltip } from '@motus-ai/seed-sdk/react';
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { cx, type View } from '../lib/display';
 import { pluginSidebar, type PluginSidebarEntry } from '../features/plugins/plugin-sidebar';
 import { workbenchSidebar } from '../features/workbench/workbench-sidebar-store';
 import { NavigationCount } from '../components/NavigationCount';
+import { OverflowFadeLabel } from '../components/OverflowFadeLabel';
 
 export function SidebarEntryIcon({
   name,
@@ -46,27 +47,7 @@ export function SidebarEntryIcon({
 }
 
 function SidebarNavigationLabel({ title }: { title: string }) {
-  const label = useRef<HTMLSpanElement>(null);
-  const text = useRef<HTMLSpanElement>(null);
-  const [overflowing, setOverflowing] = useState(false);
-
-  useLayoutEffect(() => {
-    const viewport = label.current!;
-    const content = text.current!;
-    const measure = () => setOverflowing(viewport.scrollWidth > viewport.clientWidth);
-    measure();
-    if (typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(measure);
-    observer.observe(viewport);
-    observer.observe(content);
-    return () => observer.disconnect();
-  }, [title]);
-
-  return (
-    <span ref={label} data-overflowing={overflowing || undefined} className="seed-sidebar-label min-w-0 flex-1 overflow-hidden whitespace-nowrap">
-      <span ref={text} className="block w-max">{title}</span>
-    </span>
-  );
+  return <OverflowFadeLabel text={title} className="flex-1" />;
 }
 
 export function SidebarNavigation({
