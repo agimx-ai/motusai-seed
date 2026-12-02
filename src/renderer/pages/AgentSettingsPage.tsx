@@ -260,8 +260,7 @@ export function AgentSettingsPage({
               pickerModels.length ? (
                 <ModelPicker
                   size="form"
-                  className="w-[240px]"
-                  triggerClassName="w-full"
+                  className="max-w-[260px]"
                   models={pickerModels}
                   value={snapshot?.default_model_profile_id || pickerModels[0]?.id || ''}
                   disabled={busyAction === 'default-model'}

@@ -1244,7 +1244,7 @@ export function ModelPicker({
           </span>
         )}
         <motion.span
-          className="grid shrink-0 place-items-center"
+          className={cn('grid shrink-0 place-items-center', size === 'form' && 'ml-auto')}
           animate={{ opacity: phase === 'closed' ? (loading ? 1 : 0.45) : 0 }}
           transition={reduced || phase !== 'closed' ? INSTANT : { duration: 0.25 }}
         >
