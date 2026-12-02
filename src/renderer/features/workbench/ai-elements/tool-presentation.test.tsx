@@ -1046,7 +1046,7 @@ describe('ChainOfThought OS permission guidance', () => {
     });
   });
 
-  it('renders deduplicated bare icons left of duration without borders/backgrounds and shows warning only on terminal errors', async () => {
+  it('keeps completed header minimal without leading icons unless actively streaming or ending in a terminal error', async () => {
     const zh = i18next.createInstance();
     await zh.init({ lng: 'zh-CN', defaultNS: 'app', resources: seedI18nResources, initAsync: false });
 
@@ -1108,26 +1108,8 @@ describe('ChainOfThought OS permission guidance', () => {
     );
 
     expect(container.querySelector('[data-slot="chain-header-error-icon"]')).toBeNull();
-    const bareIcons = Array.from(
-      container.querySelectorAll<HTMLElement>('[data-slot="chain-header-icon-stack"] > [data-icon-key]'),
-    );
-    expect(bareIcons.map((el) => el.getAttribute('data-icon-key'))).toEqual([
-      'icon:shield-check',
-      'icon:file-code',
-      'icon:rocket',
-    ]);
-    expect(bareIcons.map((el) => el.style.zIndex)).toEqual(['3', '2', '1']);
-    expect(bareIcons[0]?.className).not.toContain('-ml-[4px]');
-    expect(bareIcons[0]?.className).not.toContain('seed-chain-icon-occluded');
-    expect(bareIcons[1]?.className).toContain('-ml-[4px]');
-    expect(bareIcons[1]?.className).toContain('seed-chain-icon-occluded');
-    expect(bareIcons[2]?.className).toContain('-ml-[4px]');
-    expect(bareIcons[2]?.className).toContain('seed-chain-icon-occluded');
-    for (const el of bareIcons) {
-      expect(el.className).not.toContain('rounded-full');
-      expect(el.className).not.toContain('bg-');
-      expect(el.className).not.toContain('border');
-    }
+    expect(container.querySelector('[data-slot="chain-header-streaming-icon"]')).toBeNull();
+    expect(container.querySelector('[data-slot="chain-header-icon-stack"]')).toBeNull();
 
     fireEvent.click(screen.getByRole('button', { name: /用时 55s/ }));
     expect(screen.getByText('1 个待修复')).toBeTruthy();
@@ -1165,11 +1147,9 @@ describe('ChainOfThought OS permission guidance', () => {
       </I18nextProvider>,
     );
     expect(container.querySelector('[data-slot="chain-header-error-icon"]')).toBeNull();
-    expect(
-      container.querySelector('[data-slot="chain-header-icon-stack"] > [data-icon-key]')?.getAttribute('data-icon-key'),
-    ).toBe('icon:database');
+    expect(container.querySelector('[data-slot="chain-header-icon-stack"]')).toBeNull();
 
-    // Terminal output-error MUST show header error icon instead of bare tool icons
+    // Terminal output-error MUST show header error icon
     const terminalErrorSteps: ChainOfThoughtStep[] = [
       retriedErrorSteps[1]!,
       {
@@ -1191,57 +1171,6 @@ describe('ChainOfThought OS permission guidance', () => {
       </I18nextProvider>,
     );
     expect(container.querySelector('[data-slot="chain-header-error-icon"]')).toBeTruthy();
-    expect(container.querySelector('[data-slot="chain-header-icon-stack"]')).toBeNull();
-
-    // Deduplicates identical Database icons across preview_dataset, query_dataset, and plugin tool icon:'database'
-    const duplicateIconSteps: ChainOfThoughtStep[] = [
-      {
-        kind: 'tool',
-        id: 'dup-1',
-        part: {
-          type: 'dynamic-tool',
-          toolCallId: 'd1',
-          toolName: 'workbench_preview_dataset',
-          state: 'output-available',
-          input: { datasetId: 'ds_a' },
-          output: { returned_rows: 3 },
-        },
-      },
-      {
-        kind: 'tool',
-        id: 'dup-2',
-        part: {
-          type: 'dynamic-tool',
-          toolCallId: 'd2',
-          toolName: 'workbench_query_dataset',
-          state: 'output-available',
-          input: { datasetId: 'ds_a' },
-          output: { rows: [] },
-        },
-      },
-      {
-        kind: 'tool',
-        id: 'dup-3',
-        part: {
-          type: 'dynamic-tool',
-          toolCallId: 'd3',
-          toolName: 'custom_db_tool',
-          state: 'output-available',
-          input: {},
-          output: { ok: true },
-        },
-      },
-    ];
-    rerender(
-      <I18nextProvider i18n={zh}>
-        <PluginToolDisplayNamesProvider toolMeta={{ custom_db_tool: { icon: 'database' } }}>
-          <ChainOfThought steps={duplicateIconSteps} isStreaming={false} durationMs={19000} />
-        </PluginToolDisplayNamesProvider>
-      </I18nextProvider>,
-    );
-    const dedupedChips = container.querySelectorAll('[data-slot="chain-header-icon-stack"] > [data-icon-key]');
-    expect(dedupedChips).toHaveLength(1);
-    expect(dedupedChips[0]?.getAttribute('data-icon-key')).toBe('icon:database');
 
     // Active streaming renders a clean leading streaming icon
     rerender(

@@ -246,19 +246,6 @@ export function ChainOfThought({
     }
   }
 
-  const completedStackIcons: Array<{ key: string; icon: ReactNode }> = [];
-  const seenIconKeys = new Set<string>();
-  for (const step of groupedSteps) {
-    const repPart = step.kind === 'tool-group' ? step.parts.at(-1)?.part : step.part;
-    if (!repPart) continue;
-    const presentation = getWorkbenchToolPresentation(repPart.toolName, pluginToolMeta);
-    if (seenIconKeys.has(presentation.iconKey) || completedStackIcons.length >= 3) continue;
-    seenIconKeys.add(presentation.iconKey);
-    completedStackIcons.push({
-      key: presentation.iconKey,
-      icon: presentation.icon,
-    });
-  }
   const lastCompletedToolStep = [...toolSteps]
     .reverse()
     .find((s) => s.part.state !== 'input-streaming' && s.part.state !== 'input-available');
@@ -347,21 +334,6 @@ export function ChainOfThought({
     </span>
   ) : hasTerminalToolError ? (
     <AlertCircle data-slot="chain-header-error-icon" size={12} className="shrink-0 text-amber-500" />
-  ) : completedStackIcons.length > 0 ? (
-    <span data-slot="chain-header-icon-stack" className="inline-flex shrink-0 items-center">
-      {completedStackIcons.map((entry, index) => (
-        <span
-          key={entry.key}
-          data-icon-key={entry.key}
-          style={{ zIndex: completedStackIcons.length - index }}
-          className={`relative inline-flex h-[14px] w-[14px] shrink-0 items-center justify-center text-muted-foreground opacity-80 ${
-            index > 0 ? '-ml-[4px] seed-chain-icon-occluded' : ''
-          }`}
-        >
-          {entry.icon}
-        </span>
-      ))}
-    </span>
   ) : null;
 
   return (
