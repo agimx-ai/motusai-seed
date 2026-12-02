@@ -1,3 +1,9 @@
+import { randomUUID } from 'node:crypto';
+import { rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { BrowserWindow } from 'electron';
+
 export type WorkbenchPageInspectRect = {
   x: number;
   y: number;
@@ -53,6 +59,7 @@ export type WorkbenchPageInspectFocusedElement = {
   selector: string;
   tagName?: string;
   inViewport?: boolean;
+  scrolledToTarget?: boolean;
   rect?: WorkbenchPageInspectRect;
   textSnippet?: string;
   htmlSnippet?: string;
@@ -98,8 +105,24 @@ export type WorkbenchPageInspectSnapshot = {
   consoleWarnings: WorkbenchPageConsoleEntry[];
 };
 
+export type WorkbenchPageVisualMirror = {
+  lang: string;
+  htmlClass: string;
+  htmlStyle: string;
+  bgColor: string;
+  width: number;
+  height: number;
+  scrollX: number;
+  scrollY: number;
+  scrolledToTarget?: boolean;
+  headStyles: string[];
+  rootHtml: string;
+  portalHtmls: string[];
+};
+
 export type WorkbenchPageInspectFramePayload = {
   snapshot: WorkbenchPageInspectSnapshot;
+  visualMirror?: WorkbenchPageVisualMirror | null;
   frameRect?: WorkbenchPageInspectRect | null;
   occludedByFloatingAssistant?: boolean;
   rpcErrors?: WorkbenchPageRpcError[];
@@ -267,7 +290,8 @@ export function buildWorkbenchPageInspectSummary(
   const visual = extras?.visual
     ? {
         ...extras.visual,
-        ...(payload.occludedByFloatingAssistant !== undefined
+        ...(extras.visual.occludedByFloatingAssistant === undefined &&
+        payload.occludedByFloatingAssistant !== undefined
           ? { occludedByFloatingAssistant: Boolean(payload.occludedByFloatingAssistant) }
           : {}),
       }
@@ -303,4 +327,218 @@ export function buildWorkbenchPageInspectSummary(
     ...(liveContextText ? { liveContext: liveContextText } : {}),
     ...(visual ? { visual } : {}),
   };
+}
+
+const DEFAULT_MIRROR_CAPTURE_TIMEOUT_MS = 8_000;
+const MIRROR_HTML_CSP =
+  "default-src 'none'; script-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none'; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'";
+
+function escapeHtmlAttr(raw: string): string {
+  return String(raw || '')
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+function stripScriptTags(rawHtml: string): string {
+  return String(rawHtml || '')
+    .replace(/<script\b[\s\S]*?<\/script>/gi, '')
+    .replace(/<script\b[^>]*>/gi, '');
+}
+
+function sanitizeInlineStyleText(css: string): string {
+  return String(css || '').replace(/<\/style/gi, '<\\/style');
+}
+
+/**
+ * Builds a strict static, script-free self-contained HTML snapshot from a serialized
+ * workbench sandbox DOM mirror for off-screen capture.
+ */
+export function buildWorkbenchMirrorHtml(mirror: WorkbenchPageVisualMirror, baseCss: string): string {
+  const htmlClass = escapeHtmlAttr(mirror.htmlClass || '');
+  const htmlStyle = escapeHtmlAttr(mirror.htmlStyle || '');
+  const lang = escapeHtmlAttr(mirror.lang || 'zh-CN');
+  const isDark = /\bdark\b/.test(mirror.htmlClass || '');
+  const rawBg = typeof mirror.bgColor === 'string' ? mirror.bgColor.trim() : '';
+  const safeBgColor =
+    rawBg && !/[<>;\n\r]/.test(rawBg) ? rawBg : isDark ? '#09090b' : '#ffffff';
+
+  const headStyleBlocks = Array.isArray(mirror.headStyles)
+    ? mirror.headStyles.map((css) => `<style>${sanitizeInlineStyleText(css)}</style>`).join('\n  ')
+    : '';
+  const rootHtml = stripScriptTags(mirror.rootHtml || '<div id="root"></div>');
+  const portalHtml = Array.isArray(mirror.portalHtmls)
+    ? mirror.portalHtmls.map(stripScriptTags).join('\n  ')
+    : '';
+  const sx = Math.max(0, Math.round(Number(mirror.scrollX) || 0));
+  const sy = Math.max(0, Math.round(Number(mirror.scrollY) || 0));
+  const scrollOffsetCss =
+    sx > 0 || sy > 0
+      ? `\n    html, body { overflow: hidden; }\n    #root { transform: translate3d(-${sx}px, -${sy}px, 0); }`
+      : '';
+
+  return [
+    '<!doctype html>',
+    `<html lang="${lang}" class="${htmlClass}" style="${htmlStyle}">`,
+    '<head>',
+    '  <meta charset="utf-8" />',
+    '  <meta name="viewport" content="width=device-width, initial-scale=1" />',
+    `  <meta http-equiv="Content-Security-Policy" content="${MIRROR_HTML_CSP}" />`,
+    `  <style>${sanitizeInlineStyleText(baseCss)}</style>`,
+    ...(headStyleBlocks ? [`  ${headStyleBlocks}`] : []),
+    `  <style>
+    html, body { background: ${safeBgColor}; margin: 0; }
+    #root { padding-bottom: 84px; }${scrollOffsetCss}
+    *::-webkit-scrollbar { display: none !important; width: 0 !important; height: 0 !important; }
+  </style>`,
+    '</head>',
+    `<body style="background:${escapeHtmlAttr(safeBgColor)};min-height:100vh;">`,
+    `  ${rootHtml}`,
+    ...(portalHtml ? [`  ${portalHtml}`] : []),
+    '</body>',
+    '</html>',
+  ].join('\n');
+}
+
+export type MirrorCaptureImage = {
+  isEmpty(): boolean;
+  getSize(): { width: number; height: number };
+  resize(options: { width?: number; height?: number; quality?: 'good' | 'better' | 'best' }): MirrorCaptureImage;
+  toJPEG(quality: number): Buffer;
+};
+
+export type MirrorRenderWindow = {
+  loadFile(filePath: string): Promise<void>;
+  isDestroyed(): boolean;
+  destroy(): void;
+  webContents: {
+    executeJavaScript(code: string): Promise<unknown>;
+    capturePage(): Promise<MirrorCaptureImage>;
+    once(event: 'render-process-gone', listener: (event: unknown, details: { reason: string }) => void): unknown;
+    once(
+      event: 'did-fail-load',
+      listener: (event: unknown, errorCode: number, errorDescription: string) => void,
+    ): unknown;
+    removeListener(event: 'render-process-gone' | 'did-fail-load', listener: (...args: any[]) => void): unknown;
+  };
+};
+
+export type CapturedMirrorScreenshot = {
+  data: string;
+  mimeType: 'image/jpeg';
+  width: number;
+  height: number;
+};
+
+/**
+ * Renders the static sandbox DOM mirror inside a hidden, non-focusable `BrowserWindow`
+ * without altering or flickering the visible main window, and returns a compressed JPEG.
+ */
+export async function captureWorkbenchMirrorWithElectron(
+  mirror: WorkbenchPageVisualMirror,
+  options?: {
+    baseCss?: string;
+    timeoutMs?: number;
+    createWindow?: (bounds: { width: number; height: number; backgroundColor: string }) => MirrorRenderWindow;
+  },
+): Promise<CapturedMirrorScreenshot | null> {
+  const timeoutMs = Math.max(50, options?.timeoutMs ?? DEFAULT_MIRROR_CAPTURE_TIMEOUT_MS);
+  const captureWidth = Math.max(320, Math.min(1600, Math.round(Number(mirror.width) || 1024)));
+  const captureHeight = Math.max(320, Math.min(1400, Math.round(Number(mirror.height) || 768)));
+  const isDark = /\bdark\b/.test(mirror.htmlClass || '');
+  const backgroundColor = isDark ? '#09090b' : '#ffffff';
+
+  const html = buildWorkbenchMirrorHtml(mirror, options?.baseCss ?? '');
+  const tempPath = join(tmpdir(), `seed-wb-inspect-${randomUUID()}.html`);
+  await writeFile(tempPath, html, 'utf8');
+
+  const win = (
+    options?.createWindow ??
+    ((bounds) =>
+      new BrowserWindow({
+        show: false,
+        focusable: false,
+        skipTaskbar: true,
+        frame: false,
+        useContentSize: true,
+        width: bounds.width,
+        height: bounds.height,
+        backgroundColor: bounds.backgroundColor,
+        webPreferences: {
+          sandbox: true,
+          contextIsolation: true,
+          nodeIntegration: false,
+          backgroundThrottling: false,
+        },
+      }))
+  )({ width: captureWidth, height: captureHeight, backgroundColor });
+
+  let timer: NodeJS.Timeout | null = null;
+  let onRenderGone: ((event: unknown, details: { reason: string }) => void) | null = null;
+  let onFailLoad: ((event: unknown, errorCode: number, errorDescription: string) => void) | null = null;
+
+  const guardPromise = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => {
+      try {
+        if (!win.isDestroyed()) win.destroy();
+      } catch {}
+      reject(new Error('Offscreen mirror capture timed out.'));
+    }, timeoutMs);
+    timer.unref?.();
+
+    onRenderGone = (_event, details) => {
+      reject(new Error(`Offscreen mirror render process gone (${details?.reason || 'unknown'}).`));
+    };
+    win.webContents.once('render-process-gone', onRenderGone);
+
+    onFailLoad = (_event, errorCode, errorDescription) => {
+      if (errorCode === -3) return;
+      reject(new Error(`Offscreen mirror load failed (${errorDescription || errorCode}).`));
+    };
+    win.webContents.once('did-fail-load', onFailLoad);
+  });
+
+  const renderWork = async (): Promise<CapturedMirrorScreenshot | null> => {
+    await win.loadFile(tempPath);
+    await win.webContents
+      .executeJavaScript(`(() => {
+        document.querySelectorAll('[data-wb-st]').forEach((el) => {
+          const v = Number(el.getAttribute('data-wb-st'));
+          if (Number.isFinite(v) && v > 0) el.scrollTop = v;
+        });
+        document.querySelectorAll('[data-wb-sl]').forEach((el) => {
+          const v = Number(el.getAttribute('data-wb-sl'));
+          if (Number.isFinite(v) && v > 0) el.scrollLeft = v;
+        });
+      })()`)
+      .catch(() => undefined);
+    await new Promise((resolve) => setTimeout(resolve, 60));
+
+    let image = await win.webContents.capturePage();
+    if (image.isEmpty()) return null;
+    if (image.getSize().width > 1280) {
+      image = image.resize({ width: 1280, quality: 'good' });
+    }
+    const finalSize = image.getSize();
+    const jpeg = image.toJPEG(82);
+    return {
+      data: jpeg.toString('base64'),
+      mimeType: 'image/jpeg',
+      width: finalSize.width,
+      height: finalSize.height,
+    };
+  };
+
+  try {
+    return await Promise.race([renderWork(), guardPromise]);
+  } finally {
+    if (timer) clearTimeout(timer);
+    if (onRenderGone) win.webContents.removeListener('render-process-gone', onRenderGone);
+    if (onFailLoad) win.webContents.removeListener('did-fail-load', onFailLoad);
+    if (!win.isDestroyed()) {
+      win.destroy();
+    }
+    await rm(tempPath, { force: true }).catch(() => undefined);
+  }
 }

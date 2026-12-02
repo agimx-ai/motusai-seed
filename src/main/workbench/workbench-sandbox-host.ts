@@ -1705,7 +1705,179 @@ const SANDBOX_BOOTSTRAP_JS = `
       return r.width > 0 && r.height > 0 && r.bottom > 0 && r.top < vh && r.right > 0 && r.left < vw;
     }
 
-    function collectPageInspectionSnapshot(selector) {
+    function syncCloneForVisualMirror(orig, clone) {
+      if (!orig || !clone || orig.nodeType !== 1 || clone.nodeType !== 1) return;
+      try {
+        const attrs = Array.from(clone.attributes || []);
+        for (const attr of attrs) {
+          const name = attr.name.toLowerCase();
+          if (name.startsWith('on')) {
+            clone.removeAttribute(attr.name);
+          } else if ((name === 'href' || name === 'src') && /^\\s*javascript:/i.test(attr.value || '')) {
+            clone.removeAttribute(attr.name);
+          }
+        }
+      } catch {}
+
+      const tag = orig.tagName;
+      if (tag === 'INPUT') {
+        try {
+          clone.setAttribute('value', orig.value || '');
+          if (orig.type === 'checkbox' || orig.type === 'radio') {
+            if (orig.checked) clone.setAttribute('checked', '');
+            else clone.removeAttribute('checked');
+          }
+        } catch {}
+      } else if (tag === 'TEXTAREA') {
+        try {
+          clone.textContent = orig.value || '';
+        } catch {}
+      } else if (tag === 'SELECT') {
+        try {
+          const origOpts = orig.options || [];
+          const cloneOpts = clone.options || [];
+          for (let i = 0; i < origOpts.length && i < cloneOpts.length; i++) {
+            if (origOpts[i].selected) cloneOpts[i].setAttribute('selected', '');
+            else cloneOpts[i].removeAttribute('selected');
+          }
+        } catch {}
+      } else if (tag === 'CANVAS') {
+        try {
+          const r = orig.getBoundingClientRect();
+          if (r.width > 0 && r.height > 0 && typeof orig.toDataURL === 'function') {
+            const dataUrl = orig.toDataURL('image/png');
+            if (dataUrl && dataUrl.startsWith('data:image/')) {
+              const img = document.createElement('img');
+              const cls = clone.getAttribute('class');
+              if (cls) img.setAttribute('class', cls);
+              const inlineStyle = clone.getAttribute('style') || '';
+              if (inlineStyle) img.setAttribute('style', inlineStyle);
+              img.style.width = Math.round(r.width) + 'px';
+              img.style.height = Math.round(r.height) + 'px';
+              img.src = dataUrl;
+              const ariaLabel = clone.getAttribute('aria-label');
+              if (ariaLabel) img.setAttribute('alt', ariaLabel);
+              if (clone.parentNode) {
+                clone.parentNode.replaceChild(img, clone);
+              }
+              return;
+            }
+          }
+        } catch {}
+      }
+
+      if (orig.scrollTop > 0) clone.setAttribute('data-wb-st', String(Math.round(orig.scrollTop)));
+      if (orig.scrollLeft > 0) clone.setAttribute('data-wb-sl', String(Math.round(orig.scrollLeft)));
+
+      const origChildren = orig.children || [];
+      const cloneChildren = clone.children || [];
+      for (let i = 0; i < origChildren.length && i < cloneChildren.length; i++) {
+        syncCloneForVisualMirror(origChildren[i], cloneChildren[i]);
+      }
+    }
+
+    function cloneElementForVisualMirror(el) {
+      if (!el || el.nodeType !== 1) return '';
+      try {
+        const clone = el.cloneNode(true);
+        syncCloneForVisualMirror(el, clone);
+        clone.querySelectorAll?.('script, style, link, #seed-workbench-overlay, #wb-draw-stage').forEach((n) => n.remove());
+        return clone.outerHTML || '';
+      } catch {
+        return '';
+      }
+    }
+
+    function serializeSandboxVisualMirror(selector) {
+      try {
+        const docEl = document.documentElement;
+        const vw = Math.max(1, Math.round(window.innerWidth || docEl?.clientWidth || 1024));
+        const vh = Math.max(1, Math.round(window.innerHeight || docEl?.clientHeight || 768));
+        let scrollX = Math.round(window.scrollX || 0);
+        let scrollY = Math.round(window.scrollY || 0);
+        let scrolledToTarget = false;
+
+        if (typeof selector === 'string' && selector.trim()) {
+          let targetEl = null;
+          try {
+            targetEl = rootEl?.querySelector(selector.trim()) || document.body.querySelector(selector.trim());
+          } catch {
+            targetEl = null;
+          }
+          if (targetEl && !isNodeExcludedFromPageInspect(targetEl)) {
+            const r = targetEl.getBoundingClientRect();
+            const isOutside = r.top < 0 || r.bottom > vh || r.left < 0 || r.right > vw;
+            if (isOutside) {
+              const maxScrollX = Math.max(0, (docEl?.scrollWidth || vw) - vw);
+              const maxScrollY = Math.max(0, (docEl?.scrollHeight || vh) - vh);
+              scrollX = Math.max(0, Math.min(maxScrollX, Math.round(scrollX + r.left + r.width / 2 - vw / 2)));
+              scrollY = Math.max(0, Math.min(maxScrollY, Math.round(scrollY + r.top + r.height / 2 - vh / 2)));
+              scrolledToTarget = true;
+            }
+          }
+        }
+
+        const htmlClass = docEl?.className || '';
+        const htmlStyle = docEl?.getAttribute('style') || '';
+        const lang = docEl?.getAttribute('lang') || 'zh-CN';
+        const isDark = docEl?.classList?.contains('dark');
+        let bgColor = '';
+        try {
+          const bodyBg = document.body ? window.getComputedStyle(document.body).backgroundColor : '';
+          const docBg = docEl ? window.getComputedStyle(docEl).backgroundColor : '';
+          const valid = (c) => c && c !== 'rgba(0, 0, 0, 0)' && c !== 'transparent';
+          bgColor = valid(bodyBg) ? bodyBg : valid(docBg) ? docBg : '';
+        } catch {}
+        if (!bgColor) bgColor = isDark ? '#09090b' : '#ffffff';
+
+        const headStyles = [];
+        for (const el of Array.from(document.head?.querySelectorAll('style') || [])) {
+          if (el.id === 'seed-workbench-overlay-css') continue;
+          const text = el.textContent || '';
+          if (text.trim()) headStyles.push(text);
+        }
+
+        const rootHtml = rootEl ? cloneElementForVisualMirror(rootEl) : '<div id="root"></div>';
+        const portalHtmls = [];
+        for (const child of Array.from(document.body?.children || [])) {
+          if (!child || child === rootEl || isNodeExcludedFromPageInspect(child)) continue;
+          const t = child.tagName;
+          if (t === 'SCRIPT' || t === 'STYLE' || t === 'LINK') continue;
+          if (!isElementDisplayed(child)) continue;
+          const r = child.getBoundingClientRect();
+          if (r.width < 2 || r.height < 2) continue;
+          const html = cloneElementForVisualMirror(child);
+          if (html) portalHtmls.push(html);
+        }
+
+        const totalBytes =
+          headStyles.reduce((acc, s) => acc + s.length, 0) +
+          rootHtml.length +
+          portalHtmls.reduce((acc, s) => acc + s.length, 0);
+        if (totalBytes > 4_000_000) {
+          return null;
+        }
+
+        return {
+          lang,
+          htmlClass,
+          htmlStyle,
+          bgColor,
+          width: vw,
+          height: vh,
+          scrollX,
+          scrollY,
+          scrolledToTarget,
+          headStyles,
+          rootHtml,
+          portalHtmls,
+        };
+      } catch {
+        return null;
+      }
+    }
+
+    function collectPageInspectionSnapshot(selector, scrolledToTarget = false) {
       const docEl = document.documentElement;
       const vw = Math.max(1, window.innerWidth || docEl?.clientWidth || 1);
       const vh = Math.max(1, window.innerHeight || docEl?.clientHeight || 1);
@@ -1894,7 +2066,8 @@ const SANDBOX_BOOTSTRAP_JS = `
             found: true,
             selector: targetSelector,
             tagName: targetEl.tagName.toLowerCase(),
-            inViewport: isRectWithinViewport(r, vw, vh),
+            inViewport: Boolean(scrolledToTarget) || isRectWithinViewport(r, vw, vh),
+            ...(scrolledToTarget ? { scrolledToTarget: true } : {}),
             rect: roundInspectRect(r),
             textSnippet: cleanText(targetEl.innerText || targetEl.textContent, 240),
             htmlSnippet: sanitizeHtmlSnippet(targetEl),
@@ -2016,14 +2189,19 @@ const SANDBOX_BOOTSTRAP_JS = `
           ? data.shortcuts.filter((item) => typeof item === 'string')
           : [];
       } else if (data.channel === 'seed-workbench:page-inspect-request' && typeof data.requestId === 'string') {
+        const requestId = data.requestId;
+        const selector = typeof data.selector === 'string' && data.selector.trim() ? data.selector.trim() : undefined;
+        const includeVisual = Boolean(data.includeVisual);
         try {
-          const snapshot = collectPageInspectionSnapshot(typeof data.selector === 'string' ? data.selector : undefined);
+          const visualMirror = includeVisual ? serializeSandboxVisualMirror(selector) : null;
+          const snapshot = collectPageInspectionSnapshot(selector, Boolean(visualMirror?.scrolledToTarget));
           window.parent.postMessage(
             {
               channel: 'seed-workbench:page-inspect-result',
-              requestId: data.requestId,
+              requestId,
               ok: true,
               snapshot,
+              ...(visualMirror ? { visualMirror } : {}),
             },
             '*',
           );
@@ -2031,7 +2209,7 @@ const SANDBOX_BOOTSTRAP_JS = `
           window.parent.postMessage(
             {
               channel: 'seed-workbench:page-inspect-result',
-              requestId: data.requestId,
+              requestId,
               ok: false,
               error: error?.message || String(error),
             },

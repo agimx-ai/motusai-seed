@@ -253,7 +253,10 @@ function buildWorkbenchPageInspectionTool(
       appId: scopedAppIdParam,
       mode: Type.Optional(Type.Union([Type.Literal('summary'), Type.Literal('visual')])),
       selector: Type.Optional(
-        Type.String({ description: 'Optional CSS selector to inspect a specific rendered element in detail.' }),
+        Type.String({
+          description:
+            'Optional CSS selector to inspect a specific rendered element in detail. In `mode: "visual"`, off-screen elements are temporarily scrolled into view for the screenshot and restored immediately afterward.',
+        }),
       ),
     }),
     execute: async (_id, params, signal) => {

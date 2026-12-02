@@ -77,10 +77,13 @@ describe('workbench-sandbox-host incremental mount diff', () => {
     expect(bootstrapJs).not.toContain('function snapshotSections()');
   });
 
-  it('includes page inspection snapshot collector, runtime error telemetry, and valid JS syntax', () => {
+  it('includes page inspection snapshot collector, read-only visual mirror serializer, runtime error telemetry, and valid JS syntax', () => {
     const bootstrapJs = getWorkbenchSandboxBootstrapJs();
     expect(bootstrapJs).toContain('seed-workbench:page-inspect-request');
     expect(bootstrapJs).toContain('seed-workbench:page-inspect-result');
+    expect(bootstrapJs).toContain('function serializeSandboxVisualMirror(');
+    expect(bootstrapJs).not.toContain('function restoreInspectScroll(');
+    expect(bootstrapJs).not.toContain('seed-workbench:page-inspect-complete');
     expect(bootstrapJs).toContain('unhandledrejection');
     expect(bootstrapJs).toContain('data-wb-error-boundary');
 

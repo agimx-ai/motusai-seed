@@ -464,7 +464,8 @@ describe('WorkbenchSandboxFrame in-process srcDoc sandbox', () => {
     });
 
     const floatingCard = document.createElement('div');
-    floatingCard.setAttribute('data-slot', 'workbench-copilot-card');
+    floatingCard.setAttribute('data-slot', 'workbench-copilot-surface');
+    floatingCard.setAttribute('data-state', 'open');
     floatingCard.getBoundingClientRect = () =>
       ({ left: 600, top: 380, right: 960, bottom: 740, width: 360, height: 360, x: 600, y: 380, toJSON() {} }) as DOMRect;
     document.body.appendChild(floatingCard);
@@ -522,6 +523,7 @@ describe('WorkbenchSandboxFrame in-process srcDoc sandbox', () => {
         {
           channel: 'seed-workbench:page-inspect-request',
           requestId: 'inspect-req-1',
+          includeVisual: false,
           selector: '#chart-panel',
         },
         '*',
@@ -565,6 +567,73 @@ describe('WorkbenchSandboxFrame in-process srcDoc sandbox', () => {
         type: 'dataset.query',
         target: 'oms.inventory',
         message: 'Dataset query unauthorized',
+      });
+
+      // Visual inspect keeps the floating surface untouched (zero flicker) and forwards visualMirror to host
+      workbenchPageInspectResult.mockClear();
+      (fakeContentWindow.postMessage as ReturnType<typeof vi.fn>).mockClear();
+
+      act(() => {
+        subscriber?.({
+          type: 'workbench.page_inspect_request',
+          requestId: 'inspect-vis-2',
+          appId: 'app-inspect',
+          includeVisual: true,
+          selector: '#bottom-chart',
+        });
+      });
+
+      expect(floatingCard.style.visibility).toBe('');
+      expect((fakeContentWindow.postMessage as ReturnType<typeof vi.fn>)).toHaveBeenCalledWith(
+        {
+          channel: 'seed-workbench:page-inspect-request',
+          requestId: 'inspect-vis-2',
+          includeVisual: true,
+          selector: '#bottom-chart',
+        },
+        '*',
+      );
+
+      const mockMirror = {
+        lang: 'zh-CN',
+        htmlClass: 'dark',
+        htmlStyle: '--background: #09090b;',
+        bgColor: 'rgb(9, 9, 11)',
+        width: 860,
+        height: 712,
+        scrollX: 0,
+        scrollY: 180,
+        scrolledToTarget: true,
+        headStyles: [],
+        rootHtml: '<div id="root">ok</div>',
+        portalHtmls: [],
+      };
+      act(() => {
+        window.dispatchEvent(
+          new MessageEvent('message', {
+            origin: 'null',
+            source: fakeContentWindow,
+            data: {
+              channel: 'seed-workbench:page-inspect-result',
+              requestId: 'inspect-vis-2',
+              ok: true,
+              snapshot: mockSnapshot,
+              visualMirror: mockMirror,
+            },
+          }),
+        );
+      });
+
+      expect(floatingCard.style.visibility).toBe('');
+      expect(workbenchPageInspectResult).toHaveBeenCalledTimes(1);
+      expect(workbenchPageInspectResult.mock.calls[0]?.[0]).toMatchObject({
+        requestId: 'inspect-vis-2',
+        ok: true,
+        result: {
+          snapshot: mockSnapshot,
+          visualMirror: mockMirror,
+          occludedByFloatingAssistant: true,
+        },
       });
     } finally {
       floatingCard.remove();

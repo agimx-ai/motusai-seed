@@ -282,21 +282,23 @@ export function WorkbenchSandboxFrame({
       }
 
       if (channel === 'seed-workbench:page-inspect-result' && typeof data.requestId === 'string') {
-        const pending = pendingPageInspectRef.current.get(data.requestId);
+        const requestId = data.requestId;
+        const pending = pendingPageInspectRef.current.get(requestId);
         if (pending) {
           window.clearTimeout(pending.timer);
-          pendingPageInspectRef.current.delete(data.requestId);
+          pendingPageInspectRef.current.delete(requestId);
         }
-        if (typeof window.motusSeed?.workbenchPageInspectResult !== 'function') return;
         const ok = Boolean(data.ok) && Boolean(data.snapshot && typeof data.snapshot === 'object');
+        if (typeof window.motusSeed?.workbenchPageInspectResult !== 'function') return;
         void window.motusSeed
           .workbenchPageInspectResult({
-            requestId: data.requestId,
+            requestId,
             ok,
             ...(ok
               ? {
                   result: {
                     snapshot: data.snapshot,
+                    ...(data.visualMirror !== undefined ? { visualMirror: data.visualMirror } : {}),
                     frameRect: pending?.frameRect ?? null,
                     occludedByFloatingAssistant: pending?.occludedByFloatingAssistant ?? false,
                     rpcErrors: pending?.rpcErrors ?? [...recentRpcErrorsRef.current],
@@ -606,9 +608,11 @@ export function WorkbenchSandboxFrame({
             : null;
         let occludedByFloatingAssistant = false;
         if (rawFrameRect && rawFrameRect.width > 0 && rawFrameRect.height > 0) {
-          const cardEl = document.querySelector('[data-slot="workbench-copilot-card"]');
-          if (cardEl) {
-            const cardRect = cardEl.getBoundingClientRect();
+          const surfaceEl =
+            document.querySelector<HTMLElement>('[data-slot="workbench-copilot-surface"]') ||
+            document.querySelector<HTMLElement>('[data-slot="workbench-copilot-card"]');
+          if (surfaceEl) {
+            const cardRect = surfaceEl.getBoundingClientRect();
             const overlapX = Math.max(
               0,
               Math.min(rawFrameRect.right, cardRect.right) - Math.max(rawFrameRect.left, cardRect.left),
@@ -635,6 +639,7 @@ export function WorkbenchSandboxFrame({
           {
             channel: 'seed-workbench:page-inspect-request',
             requestId: event.requestId,
+            includeVisual: Boolean(event.includeVisual),
             ...(event.selector ? { selector: event.selector } : {}),
           },
           targetOriginRef.current,

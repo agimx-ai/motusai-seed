@@ -1,8 +1,16 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+
+vi.mock('electron', () => ({
+  BrowserWindow: class {},
+}));
+
 import {
+  buildWorkbenchMirrorHtml,
   buildWorkbenchPageInspectSummary,
+  captureWorkbenchMirrorWithElectron,
   computeSandboxCaptureRect,
   type WorkbenchPageInspectSnapshot,
+  type WorkbenchPageVisualMirror,
 } from './workbench-page-inspect.js';
 
 function makeSnapshot(overrides?: Partial<WorkbenchPageInspectSnapshot>): WorkbenchPageInspectSnapshot {
@@ -111,6 +119,7 @@ describe('workbench-page-inspect helpers', () => {
           captured: true,
           width: 820,
           height: 640,
+          occludedByFloatingAssistant: false,
         },
       },
     );
@@ -127,7 +136,105 @@ describe('workbench-page-inspect helpers', () => {
       captured: true,
       width: 820,
       height: 640,
-      occludedByFloatingAssistant: true,
+      occludedByFloatingAssistant: false,
+    });
+  });
+
+  it('builds strict script-free static HTML mirror preserving dark theme, CSS tokens, and styles', () => {
+    const mirror: WorkbenchPageVisualMirror = {
+      lang: 'zh-CN',
+      htmlClass: 'dark',
+      htmlStyle: '--background: #09090b; --foreground: #fafafa;',
+      bgColor: 'rgb(9, 9, 11)',
+      width: 1120,
+      height: 820,
+      scrollX: 0,
+      scrollY: 220,
+      scrolledToTarget: true,
+      headStyles: ['.chart-box { height: 240px; }'],
+      rootHtml: '<div id="root"><h1>看板</h1><script>alert(1)</script></div>',
+      portalHtmls: ['<div role="dialog">弹窗</div><script>evil()</script>'],
+    };
+
+    const html = buildWorkbenchMirrorHtml(mirror, 'body { font-family: sans-serif; }');
+    expect(html).toContain("script-src 'none'");
+    expect(html).toContain('<html lang="zh-CN" class="dark" style="--background: #09090b; --foreground: #fafafa;">');
+    expect(html).toContain('body { font-family: sans-serif; }');
+    expect(html).toContain('#root { padding-bottom: 84px; }');
+    expect(html).toContain('#root { transform: translate3d(-0px, -220px, 0); }');
+    expect(html).toContain('.chart-box { height: 240px; }');
+    expect(html).toContain('<h1>看板</h1>');
+    expect(html).toContain('<div role="dialog">弹窗</div>');
+    expect(html).not.toContain('alert(1)');
+    expect(html).not.toContain('evil()');
+
+    const topHtml = buildWorkbenchMirrorHtml({ ...mirror, scrollX: 0, scrollY: 0 }, '');
+    expect(topHtml).toContain('#root { padding-bottom: 84px; }');
+    expect(topHtml).not.toContain('translate3d');
+  });
+
+  it('captures resized JPEG from offscreen BrowserWindow without relying on requestAnimationFrame or window.scrollTo', async () => {
+    const mirror: WorkbenchPageVisualMirror = {
+      lang: 'zh-CN',
+      htmlClass: 'dark',
+      htmlStyle: '--background: #09090b;',
+      bgColor: '#09090b',
+      width: 1500,
+      height: 900,
+      scrollX: 0,
+      scrollY: 180,
+      headStyles: [],
+      rootHtml: '<div id="root">content</div>',
+      portalHtmls: [],
+    };
+
+    const resizeMock = vi.fn(() => ({
+      isEmpty: () => false,
+      getSize: () => ({ width: 1280, height: 768 }),
+      resize: resizeMock,
+      toJPEG: () => Buffer.from('mock-jpeg-bytes'),
+    }));
+    const executeJavaScript = vi.fn().mockResolvedValue(true);
+    const loadFile = vi.fn().mockResolvedValue(undefined);
+    const destroy = vi.fn();
+    let destroyed = false;
+
+    const result = await captureWorkbenchMirrorWithElectron(mirror, {
+      baseCss: 'body {}',
+      createWindow: () => ({
+        loadFile,
+        isDestroyed: () => destroyed,
+        destroy: () => {
+          destroyed = true;
+          destroy();
+        },
+        webContents: {
+          executeJavaScript,
+          capturePage: async () => ({
+            isEmpty: () => false,
+            getSize: () => ({ width: 1500, height: 900 }),
+            resize: resizeMock,
+            toJPEG: () => Buffer.from('mock-jpeg-bytes'),
+          }),
+          once: vi.fn(),
+          removeListener: vi.fn(),
+        },
+      }),
+    });
+
+    expect(loadFile).toHaveBeenCalledTimes(1);
+    expect(executeJavaScript).toHaveBeenCalledTimes(1);
+    const scriptRun = String(executeJavaScript.mock.calls[0]?.[0]);
+    expect(scriptRun).toContain('data-wb-st');
+    expect(scriptRun).not.toContain('window.scrollTo');
+    expect(scriptRun).not.toContain('requestAnimationFrame');
+    expect(resizeMock).toHaveBeenCalledWith({ width: 1280, quality: 'good' });
+    expect(destroy).toHaveBeenCalledTimes(1);
+    expect(result).toEqual({
+      data: Buffer.from('mock-jpeg-bytes').toString('base64'),
+      mimeType: 'image/jpeg',
+      width: 1280,
+      height: 768,
     });
   });
 });

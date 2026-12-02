@@ -1,7 +1,7 @@
 import { fetchMcpClients } from './system/mcp-clients';
 import type { McpClientEntry } from '../shared/mcp-clients';
 import { join } from 'node:path';
-import { stat } from 'node:fs/promises';
+import { readFile, stat } from 'node:fs/promises';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { app, BrowserWindow, clipboard, dialog, nativeTheme, net, powerSaveBlocker, shell, session } from 'electron';
 import { z } from 'zod';
@@ -14,7 +14,7 @@ import {
 } from './workbench/export/workbench-exporter';
 import {
   buildWorkbenchPageInspectSummary,
-  computeSandboxCaptureRect,
+  captureWorkbenchMirrorWithElectron,
   type WorkbenchPageInspectFramePayload,
   type WorkbenchPageInspectVisualMeta,
 } from './workbench/workbench-page-inspect';
@@ -305,6 +305,7 @@ export class SeedRuntime {
     string,
     { resolve: (value: unknown) => void; reject: (error: Error) => void; timer: NodeJS.Timeout }
   >();
+  private cachedWorkbenchSandboxBaseCss: string | null = null;
   private readonly sandboxTasks = new Map<string, { requestId: string; taskId: string; operation: string }>();
   private readonly pluginBrowserAuthorization = new PluginBrowserAuthorization(buildConfig.appId, async (url) => {
     await shell.openExternal(url);
@@ -3976,6 +3977,7 @@ export class SeedRuntime {
               type: 'workbench.page_inspect_request',
               requestId,
               appId: inspectInput.appId,
+              ...(inspectInput.includeVisual ? { includeVisual: true } : {}),
               ...(inspectInput.selector ? { selector: inspectInput.selector } : {}),
             });
           })) as WorkbenchPageInspectFramePayload;
@@ -4004,42 +4006,30 @@ export class SeedRuntime {
         let visual: WorkbenchPageInspectVisualMeta | undefined;
         let screenshot: { data: string; mimeType: 'image/jpeg'; width: number; height: number } | undefined;
         if (inspectInput.includeVisual) {
-          const win = this.window();
-          if (!win || win.isDestroyed() || win.isMinimized()) {
-            visual = { captured: false, reason: 'window_unavailable' };
+          if (!framePayload.visualMirror || typeof framePayload.visualMirror.rootHtml !== 'string') {
+            visual = {
+              captured: false,
+              reason: 'frame_not_visible',
+              occludedByFloatingAssistant: Boolean(framePayload.occludedByFloatingAssistant),
+              message: 'Sandbox visual mirror was unavailable or exceeded size limit.',
+            };
           } else {
-            const contentSize = win.getContentSize() as [number, number];
-            const zoomFactor = win.webContents.getZoomFactor();
-            const captureRect = computeSandboxCaptureRect(framePayload.frameRect, contentSize, zoomFactor);
-            if (!captureRect) {
-              visual = { captured: false, reason: 'frame_not_visible' };
-            } else {
-              try {
-                let image = await win.webContents.capturePage(captureRect);
-                if (image.isEmpty()) {
-                  visual = { captured: false, reason: 'capture_empty' };
-                } else {
-                  const initialSize = image.getSize();
-                  if (initialSize.width > 1280) {
-                    image = image.resize({ width: 1280, quality: 'good' });
-                  }
-                  const finalSize = image.getSize();
-                  const jpegBuffer = image.toJPEG(82);
-                  screenshot = {
-                    data: jpegBuffer.toString('base64'),
-                    mimeType: 'image/jpeg',
-                    width: finalSize.width,
-                    height: finalSize.height,
-                  };
-                  visual = {
-                    captured: true,
-                    width: finalSize.width,
-                    height: finalSize.height,
-                  };
-                }
-              } catch {
-                visual = { captured: false, reason: 'window_unavailable' };
+            try {
+              const baseCss = await this.readWorkbenchSandboxBaseCss();
+              const captured = await captureWorkbenchMirrorWithElectron(framePayload.visualMirror, { baseCss });
+              if (!captured) {
+                visual = { captured: false, reason: 'capture_empty', occludedByFloatingAssistant: false };
+              } else {
+                screenshot = captured;
+                visual = {
+                  captured: true,
+                  width: captured.width,
+                  height: captured.height,
+                  occludedByFloatingAssistant: false,
+                };
               }
+            } catch {
+              visual = { captured: false, reason: 'window_unavailable', occludedByFloatingAssistant: false };
             }
           }
         }
@@ -5018,6 +5008,18 @@ export class SeedRuntime {
       waiter.reject(new Error(input.error || '工作台动作执行失败。'));
     }
     return { ok: true };
+  }
+
+  private async readWorkbenchSandboxBaseCss(): Promise<string> {
+    if (this.cachedWorkbenchSandboxBaseCss !== null) return this.cachedWorkbenchSandboxBaseCss;
+    const baseDir = join(app.isPackaged ? process.resourcesPath : app.getAppPath(), 'dist', 'workbench-sandbox');
+    try {
+      const css = await readFile(join(baseDir, 'base.css'), 'utf8');
+      this.cachedWorkbenchSandboxBaseCss = css;
+      return css;
+    } catch {
+      return '';
+    }
   }
 
   workbenchPageInspectResult(input: {

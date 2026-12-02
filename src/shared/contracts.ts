@@ -464,6 +464,7 @@ export type SeedEvent =
       type: 'workbench.page_inspect_request';
       requestId: string;
       appId: string;
+      includeVisual?: boolean;
       selector?: string;
     }
   | {
