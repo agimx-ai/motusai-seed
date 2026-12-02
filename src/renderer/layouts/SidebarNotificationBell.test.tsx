@@ -55,7 +55,8 @@ describe('SidebarNotificationBell notification center popover', () => {
 
     const dialog = await screen.findByRole('dialog', { name: '通知' });
     expect(dialog).toBeTruthy();
-    expect(dialog.style.left).toBe('12px');
+    expect(dialog.style.left).toBe('74px');
+    expect(dialog.style.transformOrigin).toBe('130px 0px');
     expect(dialog.style.top).toBe('74px');
     expect(screen.getByText('暂无新通知')).toBeTruthy();
     expect(screen.getByText('插件更新、技巧动态等提醒会汇总在这里')).toBeTruthy();

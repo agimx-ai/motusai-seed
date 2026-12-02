@@ -227,6 +227,40 @@ describe('LiquidGlass client component suite', () => {
         </LiquidGlassPopover>,
       );
       expect(screen.getByRole('dialog', { name: 'Anchor Docked' }).style.left).toBe('320px');
+
+      rerender(
+        <LiquidGlassPopover
+          open
+          width={260}
+          anchor={{ top: 10, left: 226, right: 254, bottom: 38, width: 28, height: 28 }}
+          align="center"
+          ariaLabel="Centered Panel"
+          onClose={vi.fn()}
+        >
+          <div>Centered Content</div>
+        </LiquidGlassPopover>,
+      );
+      const centeredDialog = screen.getByRole('dialog', { name: 'Centered Panel' });
+      // Anchor center = 240px -> left = 240 - 130 = 110px; caretX = 240 - 110 = 130px (panel center).
+      expect(centeredDialog.style.left).toBe('110px');
+      expect(centeredDialog.style.transformOrigin).toBe('130px 0px');
+
+      rerender(
+        <LiquidGlassPopover
+          open
+          width={260}
+          anchor={{ top: 10, left: 90, right: 118, bottom: 38, width: 28, height: 28 }}
+          align="center"
+          ariaLabel="Edge Clamped Centered Panel"
+          onClose={vi.fn()}
+        >
+          <div>Edge Clamped</div>
+        </LiquidGlassPopover>,
+      );
+      const clampedCentered = screen.getByRole('dialog', { name: 'Edge Clamped Centered Panel' });
+      // Desired left = 104 - 130 = -26px -> clamped to 12px; caret tracks anchor center 104 - 12 = 92px.
+      expect(clampedCentered.style.left).toBe('12px');
+      expect(clampedCentered.style.transformOrigin).toBe('92px 0px');
     } finally {
       Object.defineProperty(window, 'innerWidth', { value: origWidth, configurable: true });
     }

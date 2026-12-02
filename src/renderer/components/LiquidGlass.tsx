@@ -308,7 +308,7 @@ export function LiquidGlassSurface({
 export type LiquidGlassPopoverProps = {
   open: boolean;
   anchor?: LiquidGlassAnchor | null;
-  align?: 'right' | 'anchor';
+  align?: 'right' | 'anchor' | 'center';
   showCaret?: boolean;
   width?: number;
   radius?: number;
@@ -409,9 +409,11 @@ export function LiquidGlassPopover({
       ? 44
       : 52;
   const desiredLeft =
-    align === 'anchor' && effectiveAnchor
-      ? Math.round(effectiveAnchor.right - activeWidth)
-      : viewportWidth - activeWidth - 16;
+    align === 'center' && effectiveAnchor
+      ? Math.round(effectiveAnchor.left + effectiveAnchor.width / 2 - activeWidth / 2)
+      : align === 'anchor' && effectiveAnchor
+        ? Math.round(effectiveAnchor.right - activeWidth)
+        : viewportWidth - activeWidth - 16;
   const leftPx = Math.max(12, Math.min(viewportWidth - activeWidth - 12, desiredLeft));
   const rawCaretX = effectiveAnchor
     ? Math.round(effectiveAnchor.left + effectiveAnchor.width / 2 - leftPx)

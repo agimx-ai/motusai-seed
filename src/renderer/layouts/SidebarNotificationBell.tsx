@@ -130,7 +130,7 @@ export function SidebarNotificationBell({
           <LiquidGlassPopover
             open={open}
             anchor={anchor}
-            align="anchor"
+            align="center"
             width={260}
             radius={18}
             onClose={() => setOpen(false)}
