@@ -1,5 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
+import * as lucideReact from 'lucide-react';
 import {
+  LUCIDE_CANONICAL_ICON_NAMES,
+  WORKBENCH_REACT_DTS,
   WORKBENCH_SDK_DTS,
   WORKBENCH_UI_CATALOG_MD,
   WORKBENCH_UI_DTS,
@@ -636,5 +639,26 @@ describe('ask_user interactive question tool', () => {
     expect(cappedLookup.truncated).toBe(true);
     expect(cappedLookup.notice).toContain('400');
     expect(cappedLookup.notice).toContain('workbench_inspect');
+
+    // Sync check: every declared Lucide icon (and its *Icon alias) must exist in the installed lucide-react runtime
+    expect(LUCIDE_CANONICAL_ICON_NAMES.length).toBeGreaterThan(1500);
+    for (const highFreq of ['RotateCcw', 'ArrowUpRight', 'ArrowDownRight', 'Minus', 'TrendingUp', 'Calendar', 'Package']) {
+      expect(LUCIDE_CANONICAL_ICON_NAMES).toContain(highFreq);
+    }
+    const lucideExports = lucideReact as Record<string, unknown>;
+    for (const iconName of LUCIDE_CANONICAL_ICON_NAMES) {
+      expect(iconName in lucideExports).toBe(true);
+      expect(`${iconName}Icon` in lucideExports).toBe(true);
+    }
+
+    const lucideLookup = extractRuntimeSymbolDeclarations(
+      { ...dtsFiles, 'workbench-react.d.ts': WORKBENCH_REACT_DTS },
+      ['RotateCcw', 'DataTable'],
+    );
+    expect(lucideLookup.notFound).toEqual([]);
+    expect(lucideLookup.matched.find((m) => m.file === 'workbench-react.d.ts')?.symbols).toEqual(
+      expect.arrayContaining(['RotateCcw', 'LucideIcon', 'LucideProps']),
+    );
+    expect(lucideLookup.matched.find((m) => m.file === 'workbench-ui.d.ts')?.symbols).toContain('DataTable');
   });
 });

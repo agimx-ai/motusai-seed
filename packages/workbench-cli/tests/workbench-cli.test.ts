@@ -422,4 +422,68 @@ export default function App() {
     expect(css).not.toMatch(/\.px-3\s*\{/);
     expect(css).not.toContain('box-sizing: border-box');
   });
+
+  it('accepts all real lucide-react icons (including trend/refresh/reset icons) and still rejects non-existent hallucinated icons under tsc', async () => {
+    const root = await makeTempDir('wb-cli-lucide-tsc-');
+    await bootstrapWorkbench({ rootDir: root, catalog: sampleCatalog });
+    const appId = 'lucide-tsc-app';
+    const stagingDir = join(root, '.staging', appId);
+    await mkdir(stagingDir, { recursive: true });
+    await writeFile(
+      join(stagingDir, 'meta.json'),
+      JSON.stringify({ id: appId, name: 'Lucide Check', description: 'Lucide tsc test', icon: 'trending-up', datasets: [], capabilities: [] }),
+      'utf8',
+    );
+    await writeFile(join(stagingDir, 'schema.ts'), 'export const schema = { tables: [] };\n', 'utf8');
+    await writeFile(
+      join(stagingDir, 'App.tsx'),
+      `import { ArrowDownRight, ArrowUpRight, Minus, RotateCcw, TableIcon } from 'lucide-react';
+export default function App() {
+  return (
+    <div className="flex items-center gap-2">
+      <RotateCcw size={14} />
+      <ArrowUpRight size={14} />
+      <ArrowDownRight size={14} />
+      <Minus size={14} />
+      <TableIcon size={14} />
+    </div>
+  );
+}
+`,
+      'utf8',
+    );
+
+    const startedAt = performance.now();
+    const pass = await verifyWorkbenchApp({
+      workbenchRoot: root,
+      appId,
+      sourceDir: stagingDir,
+      catalog: sampleCatalog,
+      runTypecheck: true,
+    });
+    const elapsedMs = performance.now() - startedAt;
+    expect(pass.result.ok).toBe(true);
+    expect(pass.result.issues).toEqual([]);
+    expect(elapsedMs).toBeLessThan(5000);
+
+    await writeFile(
+      join(stagingDir, 'App.tsx'),
+      `import { NonExistentMagicWidget } from 'lucide-react';
+export default function App() {
+  return <NonExistentMagicWidget size={14} />;
+}
+`,
+      'utf8',
+    );
+
+    const fail = await verifyWorkbenchApp({
+      workbenchRoot: root,
+      appId,
+      sourceDir: stagingDir,
+      catalog: sampleCatalog,
+      runTypecheck: true,
+    });
+    expect(fail.result.ok).toBe(false);
+    expect(fail.result.issues.some((i) => i.stage === 'typecheck' && i.message.includes('TS2305'))).toBe(true);
+  });
 });

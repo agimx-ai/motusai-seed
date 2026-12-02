@@ -1,4 +1,15 @@
 import type { DataCatalog } from './contracts.js';
+import { LUCIDE_CANONICAL_ICON_NAMES } from './lucide-icons.js';
+
+export { LUCIDE_CANONICAL_ICON_NAMES };
+
+const LUCIDE_ICON_DECLARATIONS = [
+  '  export const Icon: LucideIcon;',
+  ...LUCIDE_CANONICAL_ICON_NAMES.flatMap((name) => [
+    `  export const ${name}: LucideIcon;`,
+    `  export const ${name}Icon: LucideIcon;`,
+  ]),
+].join('\n');
 
 export const WORKBENCH_GITIGNORE = `# Managed by MotusAI Seed Workbench. Do not track local databases or build outputs.
 *.sqlite
@@ -158,32 +169,7 @@ declare module 'lucide-react' {
   export type LucideIcon = FC<LucideProps>;
   const icons: Record<string, LucideIcon>;
   export { icons };
-  export const Plus: LucideIcon;
-  export const Search: LucideIcon;
-  export const RefreshCw: LucideIcon;
-  export const Trash2: LucideIcon;
-  export const Edit: LucideIcon;
-  export const Pencil: LucideIcon;
-  export const Check: LucideIcon;
-  export const X: LucideIcon;
-  export const ChevronRight: LucideIcon;
-  export const ChevronDown: LucideIcon;
-  export const AlertTriangle: LucideIcon;
-  export const CheckCircle2: LucideIcon;
-  export const Clock: LucideIcon;
-  export const Filter: LucideIcon;
-  export const Download: LucideIcon;
-  export const Upload: LucideIcon;
-  export const Sparkles: LucideIcon;
-  export const Mail: LucideIcon;
-  export const Lock: LucideIcon;
-  export const User: LucideIcon;
-  export const Shield: LucideIcon;
-  export const ArrowRight: LucideIcon;
-  export const BarChart3: LucideIcon;
-  export const Layers: LucideIcon;
-  export const FileText: LucideIcon;
-  export const Settings: LucideIcon;
+${LUCIDE_ICON_DECLARATIONS}
 }
 
 declare module 'zod' {
