@@ -10,6 +10,7 @@ import { ipcChannels, type SeedAppNavigationTarget, type SeedLanguagePreference 
 import { registerIpc } from './ipc'
 import { nativeMenuLabel, nativeMenuMessages } from './i18n/native-menu'
 import { textContextMenu } from './app/text-context-menu'
+import { buildTrayMenuTemplate, resolveTrayIconAsset, type TrayIconAssetFileName } from './app/tray-menu'
 import { SeedRuntime } from './runtime'
 import { parseSeedDeepLink, seedDeepLinkFromArguments } from './app/deep-link'
 import { ObservationStore, errorDetails } from './observation-store'
@@ -100,7 +101,7 @@ function handleDeepLink(value: string) {
   if (request) handleNavigationRequest(request)
 }
 
-function appAsset(fileName: 'app-icon.png') {
+function appAsset(fileName: 'app-icon.png' | TrayIconAssetFileName) {
   const relativePath = join('app', fileName)
   const resourcesDirectory = app.isPackaged
     ? process.resourcesPath
@@ -109,10 +110,25 @@ function appAsset(fileName: 'app-icon.png') {
 }
 
 function trayImage() {
-  const iconPath = appAsset('app-icon.png')
-  const image = nativeImage.createFromPath(iconPath).resize({ height: 18 })
-  if (image.isEmpty()) throw new Error(`Tray icon could not be loaded: ${iconPath}`)
-  return image
+  const { fileName, isTemplate } = resolveTrayIconAsset(process.platform, nativeTheme.shouldUseDarkColors)
+  const assetPath = appAsset(fileName)
+  const image = nativeImage.createFromPath(assetPath)
+  if (!image.isEmpty()) {
+    if (isTemplate) {
+      // Do NOT resize Template image on macOS, or Electron drops the @2x representation.
+      image.setTemplateImage(true)
+    }
+    return image
+  }
+  const fallbackPath = appAsset('app-icon.png')
+  const fallback = nativeImage.createFromPath(fallbackPath).resize({ height: 18 })
+  if (fallback.isEmpty()) throw new Error(`Tray icon could not be loaded: ${assetPath}`)
+  return fallback
+}
+
+function refreshTrayIcon() {
+  if (!tray || tray.isDestroyed() || process.platform === 'darwin') return
+  tray.setImage(trayImage())
 }
 
 function createWindow() {
@@ -224,25 +240,42 @@ function createWindow() {
 
 function updateTrayMenu() {
   const messages = nativeMenuMessages(languagePreference)
+  const displayName = process.platform === 'darwin' ? nativeMenuMessages('system').appName : buildConfig.appName
+  const apps = runtime?.workbenchTrayAppsSnapshot() ?? { pinned: [], recent: [] }
   const audio = runtime?.audioSnapshot()
-  const audioActive = Boolean(audio && audio.state !== 'idle')
-  tray?.setContextMenu(Menu.buildFromTemplate([
-    { label: nativeMenuLabel(messages.openApp, buildConfig.appName), click: () => mainWindow?.show() },
-    ...(audioActive ? [
-      { type: 'separator' as const },
-      { label: audio?.state === 'paused' ? messages.recordingPaused : messages.recordingActive, enabled: false },
-      { label: messages.stopRecording, click: () => void runtime?.cancelAudio() },
-    ] : []),
-    { type: 'separator' },
-    { label: messages.quit, click: () => { quitting = true; app.quit() } },
-  ]))
+  tray?.setContextMenu(
+    Menu.buildFromTemplate(
+      buildTrayMenuTemplate({
+        messages,
+        displayName,
+        pinned: apps.pinned,
+        recent: apps.recent,
+        audioState: audio?.state,
+        onNewWorkbench: () => runtime?.openWorkbenchFromTray({ create: true }),
+        onSelectApp: (appId) => runtime?.openWorkbenchFromTray({ appId }),
+        onStopRecording: () => void runtime?.cancelAudio(),
+        onQuit: () => {
+          quitting = true
+          app.quit()
+        },
+      }),
+    ),
+  )
 }
 
 function createTray() {
   tray = new Tray(trayImage())
   tray.setToolTip(buildConfig.appName)
   updateTrayMenu()
-  tray.on('click', () => mainWindow?.show())
+  if (process.platform !== 'darwin') {
+    nativeTheme.on('updated', refreshTrayIcon)
+    tray.on('click', () => {
+      if (!mainWindow || mainWindow.isDestroyed()) return
+      if (mainWindow.isMinimized()) mainWindow.restore()
+      mainWindow.show()
+      mainWindow.focus()
+    })
+  }
 }
 
 function createApplicationMenu() {
@@ -336,6 +369,7 @@ app.on('before-quit', (event) => {
   event.preventDefault()
   flushMainWindowState?.()
   mainWindow?.hide()
+  nativeTheme.off('updated', refreshTrayIcon)
   tray?.destroy()
   tray = null
   shutdownPromise ??= (runtime?.stop() ?? Promise.resolve())

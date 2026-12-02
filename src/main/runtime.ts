@@ -224,6 +224,14 @@ export class SeedRuntime {
   private readonly systemNotifications: SystemNotifications;
   private readonly workbenchNotifications: WorkbenchNotifications;
   private readonly workbenchAppNames = new Map<string, string>();
+  private workbenchTrayApps: Array<{
+    id: string;
+    name: string;
+    pinned: boolean;
+    order: number;
+    updatedAt: string;
+  }> = [];
+  private workbenchTrayFingerprint = '';
   private readonly fileBroker: FileBroker;
   private readonly builtinCapabilities: BuiltinCapabilityRegistry;
   private readonly screenCaptureService = new ScreenCaptureService();
@@ -816,7 +824,7 @@ export class SeedRuntime {
     private window: () => BrowserWindow | null,
     private languagePreferenceChanged: (preference: SeedLanguagePreference) => void,
     prepareToInstallUpdate: () => void,
-    audioStateChanged: () => void = () => undefined,
+    private readonly trayStateChanged: () => void = () => undefined,
     readonly diagnostics = new ObservationStore(app.getPath('userData'), buildConfig.appName),
   ) {
     this.store = new SeedStore(app.getPath('userData'), buildConfig.appName, diagnostics);
@@ -927,7 +935,7 @@ export class SeedRuntime {
     );
     this.audioService = new AudioService(
       () => {
-        audioStateChanged();
+        this.trayStateChanged();
         void this.publishSnapshot();
       },
       join(app.getPath('userData'), 'plugin-data'),
@@ -1289,6 +1297,10 @@ export class SeedRuntime {
     this.startupStatus = 'ready';
     await this.publishSnapshot();
     void this.refreshStartupCloudState(storedCloudSession).catch(() => undefined);
+    void this.workbenchRuntime
+      .call({ type: 'snapshot' })
+      .then((snapshot) => this.cacheWorkbenchAppNames(snapshot))
+      .catch(() => undefined);
   }
 
   private async refreshStartupCloudState(storedCloudSession: ReturnType<SeedStore['cloudSession']>) {
@@ -1968,14 +1980,77 @@ export class SeedRuntime {
         ? (snapshot as { snapshot?: unknown }).snapshot
         : snapshot;
     if (!candidate || typeof candidate !== 'object') return;
-    const manifest = (candidate as { manifest?: { apps?: Array<{ id?: unknown; name?: unknown }> } }).manifest;
+    const manifest = (
+      candidate as {
+        manifest?: {
+          apps?: Array<{
+            id?: unknown;
+            name?: unknown;
+            pinned?: unknown;
+            order?: unknown;
+            updatedAt?: unknown;
+          }>;
+        };
+      }
+    ).manifest;
     if (!Array.isArray(manifest?.apps)) return;
     this.workbenchAppNames.clear();
+    const nextTrayApps: Array<{
+      id: string;
+      name: string;
+      pinned: boolean;
+      order: number;
+      updatedAt: string;
+    }> = [];
     for (const entry of manifest.apps) {
       if (typeof entry?.id === 'string' && typeof entry?.name === 'string' && entry.id.trim() && entry.name.trim()) {
-        this.workbenchAppNames.set(entry.id.trim(), entry.name.trim());
+        const id = entry.id.trim();
+        const name = entry.name.trim();
+        this.workbenchAppNames.set(id, name);
+        nextTrayApps.push({
+          id,
+          name,
+          pinned: entry.pinned === true,
+          order: typeof entry.order === 'number' && Number.isFinite(entry.order) ? entry.order : 0,
+          updatedAt: typeof entry.updatedAt === 'string' ? entry.updatedAt : '',
+        });
       }
     }
+    this.workbenchTrayApps = nextTrayApps;
+    const nextFingerprint = JSON.stringify(
+      nextTrayApps.map((app) => [app.id, app.name, app.pinned, app.order, app.updatedAt]),
+    );
+    if (nextFingerprint !== this.workbenchTrayFingerprint) {
+      this.workbenchTrayFingerprint = nextFingerprint;
+      this.trayStateChanged();
+    }
+  }
+
+  workbenchTrayAppsSnapshot(): {
+    pinned: Array<{ id: string; name: string }>;
+    recent: Array<{ id: string; name: string }>;
+  } {
+    const compareUpdatedDesc = (a: { updatedAt: string }, b: { updatedAt: string }) =>
+      (Date.parse(b.updatedAt) || 0) - (Date.parse(a.updatedAt) || 0);
+    const pinned = this.workbenchTrayApps
+      .filter((entry) => entry.pinned)
+      .sort((a, b) => a.order - b.order || compareUpdatedDesc(a, b))
+      .slice(0, 12)
+      .map(({ id, name }) => ({ id, name }));
+    const recent = [...this.workbenchTrayApps]
+      .sort(compareUpdatedDesc)
+      .slice(0, 8)
+      .map(({ id, name }) => ({ id, name }));
+    return { pinned, recent };
+  }
+
+  openWorkbenchFromTray(target: { appId?: string; create?: boolean }): void {
+    this.activateMainWindow();
+    void this.requestNavigation({
+      destination: 'workbench',
+      ...(target.create ? { create: true } : {}),
+      ...(target.appId ? { appId: target.appId } : {}),
+    }).catch(() => undefined);
   }
 
   private async resolveWorkbenchAppName(appId: string): Promise<string | undefined> {

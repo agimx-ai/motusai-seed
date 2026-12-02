@@ -51,6 +51,21 @@ function iconComposerLogoSvg(appearance) {
   return `<svg width="1024" height="1024" viewBox="0 0 1024 1024" xmlns="http://www.w3.org/2000/svg"><image href="${logoDataUrl}" x="${logoOffset}" y="${logoOffset}" width="${logoSize}" height="${logoSize}"/></svg>`;
 }
 
+function trayTemplateSvg() {
+  const lightSvg = staticLogoSvg("light");
+  const eyeMatch = lightSvg.match(/<g\s+fill="[^"]+">([\s\S]*?)<\/g>\s*<\/svg>/i);
+  const eyesMarkup = eyeMatch
+    ? eyeMatch[1]
+    : `<g transform="translate(22 -43) rotate(-28)"><rect x="-9.3" y="-20.6" width="18.6" height="41.2" rx="9.3"/></g><g transform="translate(64 -53) rotate(-21)"><rect x="-7.2" y="-20.6" width="14.4" height="41.2" rx="7.2"/></g>`;
+  return `<svg width="1024" height="1024" viewBox="-125 -125 250 250" xmlns="http://www.w3.org/2000/svg"><defs><mask id="tray-cutout"><rect x="-125" y="-125" width="250" height="250" fill="#ffffff"/><g fill="#000000">${eyesMarkup}</g></mask></defs><circle cx="0" cy="0" r="102" fill="#000000" mask="url(#tray-cutout)"/></svg>`;
+}
+
+function trayOpaqueSvg(appearance) {
+  return staticLogoSvg(appearance)
+    .replace(/width="\d+"\s+height="\d+"\s+viewBox="-125 -125 250 250"/, 'width="1024" height="1024" viewBox="-125 -125 250 250"')
+    .replace(/(<circle[^>]*\br=")100(")/, '$1102$2');
+}
+
 function writeIconComposerPackage(
   backgroundLightImage,
   backgroundDarkImage,
@@ -184,7 +199,43 @@ async function generate() {
       window,
       iconComposerLogoSvg("dark"),
     );
+    const trayTemplateBaseImage = await renderSvg(
+      window,
+      trayTemplateSvg(),
+      false,
+    );
+    const trayLightImage = await renderSvg(
+      window,
+      trayOpaqueSvg("light"),
+      true,
+    );
+    const trayDarkImage = await renderSvg(
+      window,
+      trayOpaqueSvg("dark"),
+      true,
+    );
     writeFileSync(join(appDirectory, "app-icon.png"), image.toPNG());
+    rmSync(join(appDirectory, "tray-icon.png"), { force: true });
+    writeFileSync(
+      join(appDirectory, "tray-iconTemplate.png"),
+      trayTemplateBaseImage
+        .resize({ width: 18, height: 18, quality: "best" })
+        .toPNG(),
+    );
+    writeFileSync(
+      join(appDirectory, "tray-iconTemplate@2x.png"),
+      trayTemplateBaseImage
+        .resize({ width: 36, height: 36, quality: "best" })
+        .toPNG(),
+    );
+    writeFileSync(
+      join(appDirectory, "tray-icon-light.png"),
+      trayLightImage.resize({ width: 32, height: 32, quality: "best" }).toPNG(),
+    );
+    writeFileSync(
+      join(appDirectory, "tray-icon-dark.png"),
+      trayDarkImage.resize({ width: 32, height: 32, quality: "best" }).toPNG(),
+    );
     writeIconComposerPackage(
       iconComposerBackgroundLightImage,
       iconComposerBackgroundDarkImage,

@@ -152,7 +152,9 @@ export default function App() {
       if (!request.pluginId) window.setTimeout(() => pluginSearchRef.current?.focus(), 0);
     } else if (request.destination === 'workbench') {
       dispatchHistory({ type: 'open', page: { view: 'workbench' } });
-      if (request.appId) {
+      if (request.create) {
+        workbenchSidebar.dispatchAction({ type: 'create' });
+      } else if (request.appId) {
         workbenchSidebar.dispatchAction({
           type: 'select',
           appId: request.appId,

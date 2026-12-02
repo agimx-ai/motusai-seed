@@ -70,6 +70,7 @@ export type SeedAppNavigationTarget =
       destination: 'workbench';
       appId?: string;
       profile?: import('./agent-runtime').WorkbenchAssistantProfile;
+      create?: boolean;
     };
 export type MascotState = 'idle' | 'running' | 'working' | 'waiting' | 'review' | 'failed';
 
