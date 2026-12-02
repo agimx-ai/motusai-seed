@@ -8,7 +8,11 @@ export function Table({
   ...rest
 }: ComponentProps<'table'> & { containerClassName?: string; bordered?: boolean }) {
   return (
-    <div className={cn('relative w-full overflow-auto', bordered && 'rounded-lg border border-border', containerClassName)}>
+    <div
+      data-slot="table-container"
+      data-bordered={bordered ? 'true' : 'false'}
+      className={cn('relative w-full overflow-auto', bordered && 'rounded-lg border border-border', containerClassName)}
+    >
       <table data-slot="table" className={cn('w-full caption-bottom text-xs', className)} {...rest} />
     </div>
   );
