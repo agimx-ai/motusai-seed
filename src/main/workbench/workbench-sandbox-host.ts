@@ -448,6 +448,8 @@ const SANDBOX_BOOTSTRAP_JS = `
     let activeAppId = '';
     let activeBundleHash = '';
     let activeBundleSource = 'published';
+    let hostVisible = true;
+    window.__seedWorkbenchVisible = true;
 
     const recentConsoleErrors = [];
     const recentConsoleWarnings = [];
@@ -1496,6 +1498,7 @@ const SANDBOX_BOOTSTRAP_JS = `
     }
 
     window.addEventListener('scroll', () => {
+      if (!hostVisible) return;
       refreshSelectedOverlay();
       if (aiActivity.active) {
         renderAllAiCursors(aiActivity, false);
@@ -1503,6 +1506,7 @@ const SANDBOX_BOOTSTRAP_JS = `
     }, true);
 
     window.addEventListener('resize', () => {
+      if (!hostVisible) return;
       refreshSelectedOverlay();
       if (aiActivity.active) {
         renderAllAiCursors(aiActivity, false);
@@ -1526,6 +1530,18 @@ const SANDBOX_BOOTSTRAP_JS = `
         document.documentElement.setAttribute('lang', next);
       }
       window.dispatchEvent(new CustomEvent('seed-workbench:locale-change', { detail: { locale: next } }));
+    }
+
+    function applyVisibility(visible) {
+      const next = Boolean(visible);
+      if (hostVisible === next) return;
+      hostVisible = next;
+      window.__seedWorkbenchVisible = next;
+      if (!next) {
+        drawEngine.finishAll();
+        hideAiOverlay();
+      }
+      window.dispatchEvent(new CustomEvent('seed-workbench:visibility-change', { detail: { visible: next } }));
     }
 
     async function mountBundle(appId, bundleHash, cssText, source = 'published') {
@@ -2125,6 +2141,8 @@ const SANDBOX_BOOTSTRAP_JS = `
         applyTheme(data.theme, data.tokens);
       } else if (data.channel === 'seed-workbench:locale') {
         applyLocale(data.locale);
+      } else if (data.channel === 'seed-workbench:visibility') {
+        applyVisibility(data.visible);
       } else if (data.channel === 'seed-workbench:load') {
         void mountBundle(data.appId, data.bundleHash, data.appCss, data.source);
       } else if (data.channel === 'seed-workbench:select-mode') {

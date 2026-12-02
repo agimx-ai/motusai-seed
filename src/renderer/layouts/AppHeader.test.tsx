@@ -509,4 +509,75 @@ describe('workbench header actions', () => {
     expect(showBtn.querySelector('svg')?.getAttribute('viewBox')).toBe('0 0 466.73 487.04');
     dispose();
   });
+
+  it('exposes reload and stop actions in the More menu across use mode and edit mode when mounted', async () => {
+    window.motusWindow = { platform: 'darwin' } as any;
+    window.motusSeed = { snapshot: async () => ({ locale: 'zh-CN', languagePreference: 'zh-CN' }), subscribe: () => () => {} } as any;
+    workbenchSidebar.resetForTest({
+      loaded: true,
+      activeAppId: 'app-1',
+      creatingNew: false,
+      editMode: false,
+      mountedAppIds: ['app-1'],
+      apps: [
+        {
+          id: 'app-1',
+          name: '渠道填报工作台',
+          description: '',
+          icon: 'layout-grid',
+          pinned: false,
+          order: 0,
+          updatedAt: '2026-11-28T00:00:00Z',
+        },
+      ],
+    });
+
+    const onAction = vi.fn();
+    const dispose = workbenchSidebar.onAction(onAction);
+
+    const { rerender } = render(
+      <SeedI18nProvider>
+        <AppHeader
+          sidebarCollapsed={false}
+          view="workbench"
+          refreshing={false}
+          onBackToPlugins={vi.fn()}
+          onRefreshPlugins={vi.fn()}
+          onEditProfile={vi.fn()}
+          onAddCredits={vi.fn()}
+        />
+      </SeedI18nProvider>,
+    );
+
+    // Available in Use Mode too
+    const useMoreBtn = await screen.findByRole('button', { name: '更多操作' });
+    fireEvent.click(useMoreBtn);
+    fireEvent.click(await screen.findByRole('menuitem', { name: '重新加载' }));
+    expect(onAction).toHaveBeenLastCalledWith({ type: 'reload', appId: 'app-1' });
+
+    fireEvent.click(useMoreBtn);
+    fireEvent.click(await screen.findByRole('menuitem', { name: '停止运行' }));
+    expect(onAction).toHaveBeenLastCalledWith({ type: 'stop', appId: 'app-1' });
+
+    // When unmounted, Stop running hides while Reload remains
+    workbenchSidebar.setMountedAppIds([]);
+    rerender(
+      <SeedI18nProvider>
+        <AppHeader
+          sidebarCollapsed={false}
+          view="workbench"
+          refreshing={false}
+          onBackToPlugins={vi.fn()}
+          onRefreshPlugins={vi.fn()}
+          onEditProfile={vi.fn()}
+          onAddCredits={vi.fn()}
+        />
+      </SeedI18nProvider>,
+    );
+    fireEvent.click(await screen.findByRole('button', { name: '更多操作' }));
+    expect(await screen.findByRole('menuitem', { name: '重新加载' })).toBeTruthy();
+    expect(screen.queryByRole('menuitem', { name: '停止运行' })).toBeNull();
+
+    dispose();
+  });
 });

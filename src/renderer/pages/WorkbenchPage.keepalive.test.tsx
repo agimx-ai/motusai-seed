@@ -1,0 +1,395 @@
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import i18next from 'i18next';
+import { I18nextProvider } from 'react-i18next';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { workbenchSidebar } from '../features/workbench/workbench-sidebar-store';
+import { seedI18nResources } from '../i18n/resources';
+
+if (typeof Element !== 'undefined' && !Element.prototype.getClientRects) {
+  Element.prototype.getClientRects = () =>
+    ({ length: 0, item: () => null, [Symbol.iterator]: function* () {} }) as unknown as DOMRectList;
+}
+if (typeof Range !== 'undefined' && !Range.prototype.getClientRects) {
+  Range.prototype.getClientRects = () =>
+    ({ length: 0, item: () => null, [Symbol.iterator]: function* () {} }) as unknown as DOMRectList;
+}
+if (typeof Range !== 'undefined' && !Range.prototype.getBoundingClientRect) {
+  Range.prototype.getBoundingClientRect = () =>
+    ({ x: 0, y: 0, width: 0, height: 0, top: 0, left: 0, right: 0, bottom: 0, toJSON: () => ({}) }) as DOMRect;
+}
+
+type FrameRecord = {
+  mountCount: number;
+  unmountCount: number;
+  active: boolean;
+  onRuntimeError: (error: { appId: string; message: string; stack?: string }) => void;
+};
+
+const frameRecords = new Map<string, FrameRecord>();
+
+vi.mock('../features/workbench/WorkbenchAssistantPanel', () => ({
+  WorkbenchAssistantPanel: () => <div data-testid="mock-assistant" />,
+}));
+
+vi.mock('../features/workbench/WorkbenchSandboxFrame', async () => {
+  const React = await import('react');
+  return {
+    WorkbenchSandboxFrame: (props: {
+      appId: string;
+      active?: boolean;
+      onRuntimeError: (error: { appId: string; message: string; stack?: string }) => void;
+    }) => {
+      React.useEffect(() => {
+        const existing = frameRecords.get(props.appId);
+        if (existing) {
+          existing.mountCount += 1;
+          existing.active = Boolean(props.active);
+          existing.onRuntimeError = props.onRuntimeError;
+        } else {
+          frameRecords.set(props.appId, {
+            mountCount: 1,
+            unmountCount: 0,
+            active: Boolean(props.active),
+            onRuntimeError: props.onRuntimeError,
+          });
+        }
+        return () => {
+          const rec = frameRecords.get(props.appId);
+          if (rec) rec.unmountCount += 1;
+        };
+      }, [props.appId]);
+
+      const rec = frameRecords.get(props.appId);
+      if (rec) {
+        rec.active = Boolean(props.active);
+        rec.onRuntimeError = props.onRuntimeError;
+      }
+
+      return (
+        <div
+          data-testid={`mock-sandbox-${props.appId}`}
+          data-active={props.active ? 'true' : 'false'}
+        />
+      );
+    },
+  };
+});
+
+vi.mock('../features/workbench/WorkbenchGeneratingCanvas', () => ({
+  WorkbenchGeneratingCanvas: () => null,
+}));
+
+vi.mock('../features/workbench/WorkbenchCloudModal', () => ({
+  WorkbenchCloudModal: () => null,
+}));
+
+vi.mock('../features/workbench/WorkbenchHistoryPopover', () => ({
+  WorkbenchHistoryPopover: () => null,
+}));
+
+import { WorkbenchPage } from './WorkbenchPage';
+
+function makeApps(count: number) {
+  return Array.from({ length: count }, (_, idx) => ({
+    id: `app-${idx + 1}`,
+    name: `工作台 ${idx + 1}`,
+    description: '',
+    icon: 'layout-grid',
+    pinned: false,
+    order: idx,
+    updatedAt: `2026-12-02T00:00:0${idx % 10}Z`,
+  }));
+}
+
+function setupKeepAliveBridge(initialCount: number) {
+  let apps = makeApps(initialCount);
+  let activeAppId = apps[0]?.id ?? '';
+
+  const workbenchCall = vi.fn(async (req: { type: string; appId?: string }) => {
+    if (req.type === 'snapshot') {
+      return {
+        manifest: { activeAppId, apps: [...apps] },
+        unbuiltAppIds: [],
+        pendingAskAppIds: [],
+        lastRuntimeErrors: {},
+      };
+    }
+    if (req.type === 'app.select') {
+      activeAppId = req.appId ?? activeAppId;
+      return { ok: true };
+    }
+    if (req.type === 'app.bundle') {
+      return {
+        appId: req.appId ?? '',
+        bundleHash: `hash-${req.appId}`,
+        js: '',
+        css: '',
+        source: 'published',
+      };
+    }
+    if (req.type === 'app.delete') {
+      apps = apps.filter((item) => item.id !== req.appId);
+      if (activeAppId === req.appId) {
+        activeAppId = apps[0]?.id ?? '';
+      }
+      return { ok: true };
+    }
+    return {};
+  });
+
+  Object.defineProperty(window, 'motusWindow', {
+    configurable: true,
+    value: { platform: 'darwin' },
+  });
+  Object.defineProperty(window, 'motusSeed', {
+    configurable: true,
+    value: {
+      workbenchCall,
+      subscribe: vi.fn(() => () => {}),
+      agentSettingsSnapshot: vi.fn(async () => ({
+        models: [],
+        custom_profiles: [],
+        default_model_profile_id: '',
+        memory: { mode: 'manual', revision: 0, entries: [] },
+        skills: [],
+      })),
+      shortcutsSnapshot: vi.fn(async () => ({
+        toggleEditMode: 'Mod+E',
+        toggleAssistant: 'Mod+J',
+      })),
+      workbenchVoiceStart: vi.fn(async () => ({ sessionId: 'v1' })),
+      workbenchVoiceStop: vi.fn(async () => ({ text: '', durationMs: 0 })),
+      workbenchVoiceCancel: vi.fn(async () => ({ ok: true as const })),
+    },
+  });
+
+  return {
+    workbenchCall,
+    getActiveAppId: () => activeAppId,
+  };
+}
+
+describe('WorkbenchPage unbounded per-app iframe keep-alive', () => {
+  beforeEach(() => {
+    frameRecords.clear();
+    workbenchSidebar.resetForTest({ creatingNew: false });
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+    workbenchSidebar.resetForTest();
+  });
+
+  it('keeps every opened workbench iframe alive with no eviction cap, even across 9 workbenches and Hero transitions', async () => {
+    setupKeepAliveBridge(9);
+    const i18n = i18next.createInstance();
+    void i18n.init({ lng: 'zh-CN', defaultNS: 'app', resources: seedI18nResources, initAsync: false });
+
+    const { container } = render(
+      <I18nextProvider i18n={i18n}>
+        <WorkbenchPage resolvedTheme="light" />
+      </I18nextProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('mock-sandbox-app-1')).toBeTruthy();
+    });
+
+    // Open app-2 through app-9 sequentially — all 9 must remain mounted with mountCount === 1
+    for (let idx = 2; idx <= 9; idx++) {
+      const targetId = `app-${idx}`;
+      act(() => {
+        workbenchSidebar.dispatchAction({ type: 'select', appId: targetId });
+      });
+      await waitFor(() => {
+        expect(screen.getByTestId(`mock-sandbox-${targetId}`).getAttribute('data-active')).toBe('true');
+      });
+    }
+
+    for (let idx = 1; idx <= 9; idx++) {
+      const id = `app-${idx}`;
+      const el = screen.getByTestId(`mock-sandbox-${id}`);
+      const wrapper = container.querySelector(`[data-workbench-frame-app-id="${id}"]`);
+      expect(wrapper?.getAttribute('data-workbench-frame-active')).toBe(idx === 9 ? 'true' : 'false');
+      expect(el.getAttribute('data-active')).toBe(idx === 9 ? 'true' : 'false');
+      expect(frameRecords.get(id)?.mountCount).toBe(1);
+      expect(frameRecords.get(id)?.unmountCount).toBe(0);
+    }
+
+    // Enter New Workbench Hero -> existing 9 iframes stay mounted (all inactive), return to app-1 without remounting
+    act(() => {
+      workbenchSidebar.dispatchAction({ type: 'create' });
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId('mock-sandbox-app-9').getAttribute('data-active')).toBe('false');
+    });
+    for (let idx = 1; idx <= 9; idx++) {
+      expect(frameRecords.get(`app-${idx}`)?.mountCount).toBe(1);
+      expect(frameRecords.get(`app-${idx}`)?.unmountCount).toBe(0);
+    }
+
+    act(() => {
+      workbenchSidebar.dispatchAction({ type: 'select', appId: 'app-1' });
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId('mock-sandbox-app-1').getAttribute('data-active')).toBe('true');
+    });
+    expect(frameRecords.get('app-1')?.mountCount).toBe(1);
+    expect(frameRecords.get('app-1')?.unmountCount).toBe(0);
+  });
+
+  it('unmounts only the deleted workbench frame while keeping all other opened workbenches alive', async () => {
+    setupKeepAliveBridge(3);
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+
+    const i18n = i18next.createInstance();
+    void i18n.init({ lng: 'zh-CN', defaultNS: 'app', resources: seedI18nResources, initAsync: false });
+
+    render(
+      <I18nextProvider i18n={i18n}>
+        <WorkbenchPage resolvedTheme="light" />
+      </I18nextProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('mock-sandbox-app-1')).toBeTruthy();
+    });
+
+    act(() => {
+      workbenchSidebar.dispatchAction({ type: 'select', appId: 'app-2' });
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId('mock-sandbox-app-2').getAttribute('data-active')).toBe('true');
+    });
+
+    // Delete app-2 -> app-2 must unmount cleanly, app-1 must remain untouched
+    act(() => {
+      workbenchSidebar.dispatchAction({ type: 'delete' });
+    });
+
+    await waitFor(() => {
+      expect(screen.queryByTestId('mock-sandbox-app-2')).toBeNull();
+    });
+    expect(frameRecords.get('app-2')?.unmountCount).toBe(1);
+    expect(frameRecords.get('app-1')?.mountCount).toBe(1);
+    expect(frameRecords.get('app-1')?.unmountCount).toBe(0);
+    expect(screen.getByTestId('mock-sandbox-app-1').getAttribute('data-active')).toBe('true');
+  });
+
+  it('deactivates frames and ignores global shortcuts when WorkbenchPage active becomes false, and isolates runtime errors per app', async () => {
+    setupKeepAliveBridge(2);
+    const i18n = i18next.createInstance();
+    void i18n.init({ lng: 'zh-CN', defaultNS: 'app', resources: seedI18nResources, initAsync: false });
+
+    const { rerender } = render(
+      <I18nextProvider i18n={i18n}>
+        <WorkbenchPage resolvedTheme="light" active={true} />
+      </I18nextProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('mock-sandbox-app-1')).toBeTruthy();
+    });
+
+    act(() => {
+      workbenchSidebar.dispatchAction({ type: 'select', appId: 'app-2' });
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId('mock-sandbox-app-2').getAttribute('data-active')).toBe('true');
+    });
+
+    // Background app-1 reports runtime error -> must NOT hijack app-2's viewport banner
+    act(() => {
+      frameRecords.get('app-1')?.onRuntimeError({
+        appId: 'app-1',
+        message: 'Background boom in app-1',
+      });
+    });
+    expect(screen.queryByText(/Background boom in app-1/)).toBeNull();
+
+    // Switching back to app-1 shows app-1's runtime error banner
+    act(() => {
+      workbenchSidebar.dispatchAction({ type: 'select', appId: 'app-1' });
+    });
+    await waitFor(() => {
+      expect(screen.getByText(/Background boom in app-1/)).toBeTruthy();
+    });
+
+    // Leaving workbench view (`active={false}`): keeps frames alive, marks inactive, disables Cmd+E shortcut
+    rerender(
+      <I18nextProvider i18n={i18n}>
+        <WorkbenchPage resolvedTheme="light" active={false} />
+      </I18nextProvider>,
+    );
+    expect(frameRecords.get('app-1')?.mountCount).toBe(1);
+    expect(frameRecords.get('app-1')?.unmountCount).toBe(0);
+    expect(screen.getByTestId('mock-sandbox-app-1').getAttribute('data-active')).toBe('false');
+    expect(screen.getByTestId('mock-sandbox-app-2').getAttribute('data-active')).toBe('false');
+
+    fireEvent.keyDown(window, { key: 'e', metaKey: true });
+    expect(workbenchSidebar.snapshot().editMode).toBe(false);
+  });
+
+  it('reloads only the target workbench frame and supports stopping background or active workbenches cleanly', async () => {
+    setupKeepAliveBridge(3);
+
+    const i18n = i18next.createInstance();
+    void i18n.init({ lng: 'zh-CN', defaultNS: 'app', resources: seedI18nResources, initAsync: false });
+
+    render(
+      <I18nextProvider i18n={i18n}>
+        <WorkbenchPage resolvedTheme="light" />
+      </I18nextProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('mock-sandbox-app-1')).toBeTruthy();
+    });
+
+    act(() => {
+      workbenchSidebar.dispatchAction({ type: 'select', appId: 'app-2' });
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId('mock-sandbox-app-2').getAttribute('data-active')).toBe('true');
+    });
+
+    await waitFor(() => {
+      expect(workbenchSidebar.snapshot().mountedAppIds).toEqual(['app-1', 'app-2']);
+    });
+
+    // Reload background app-1 -> only app-1 remounts (mountCount 2, unmountCount 1); app-2 untouched
+    act(() => {
+      workbenchSidebar.dispatchAction({ type: 'reload', appId: 'app-1' });
+    });
+    await waitFor(() => {
+      expect(frameRecords.get('app-1')?.mountCount).toBe(2);
+      expect(frameRecords.get('app-1')?.unmountCount).toBe(1);
+    });
+    expect(frameRecords.get('app-2')?.mountCount).toBe(1);
+    expect(frameRecords.get('app-2')?.unmountCount).toBe(0);
+
+    // Stop background app-1 -> unmounts only app-1 without leaving app-2
+    act(() => {
+      workbenchSidebar.dispatchAction({ type: 'stop', appId: 'app-1' });
+    });
+    await waitFor(() => {
+      expect(screen.queryByTestId('mock-sandbox-app-1')).toBeNull();
+    });
+    expect(frameRecords.get('app-1')?.unmountCount).toBe(2);
+    expect(screen.getByTestId('mock-sandbox-app-2').getAttribute('data-active')).toBe('true');
+    expect(workbenchSidebar.snapshot().mountedAppIds).toEqual(['app-2']);
+
+    // Stop the last active app-2 -> unmounts cleanly and returns to Hero without auto-remounting
+    act(() => {
+      workbenchSidebar.dispatchAction({ type: 'stop', appId: 'app-2' });
+    });
+    await waitFor(() => {
+      expect(screen.queryByTestId('mock-sandbox-app-2')).toBeNull();
+      expect(workbenchSidebar.snapshot().creatingNew).toBe(true);
+      expect(workbenchSidebar.snapshot().mountedAppIds).toEqual([]);
+    });
+    expect(frameRecords.get('app-2')?.unmountCount).toBe(1);
+  });
+});

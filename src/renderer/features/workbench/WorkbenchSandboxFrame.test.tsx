@@ -639,4 +639,233 @@ describe('WorkbenchSandboxFrame in-process srcDoc sandbox', () => {
       floatingCard.remove();
     }
   });
+
+  it('sends visibility updates, suppresses foreground overlays/shortcuts when inactive, and still handles RPC and copilot actions for its own appId', async () => {
+    const html = '<!doctype html><html><body><div id="root"></div></body></html>';
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(html, { status: 200 })));
+
+    let subscriber: ((event: Record<string, unknown>) => void) | null = null;
+    const workbenchCall = vi.fn().mockResolvedValue({ ok: true, value: 'bg-value' });
+    const workbenchCopilotActionResult = vi.fn().mockResolvedValue({ ok: true });
+    const workbenchPageInspectResult = vi.fn().mockResolvedValue({ ok: true });
+
+    Object.defineProperty(window, 'motusSeed', {
+      configurable: true,
+      value: {
+        workbenchCall,
+        workbenchCopilotSync: vi.fn().mockResolvedValue(undefined),
+        workbenchCopilotActionResult,
+        workbenchPageInspectResult,
+        subscribe(fn: (event: Record<string, unknown>) => void) {
+          subscriber = fn;
+          return () => {
+            subscriber = null;
+          };
+        },
+      },
+    });
+    Object.defineProperty(window, 'motusWindow', {
+      configurable: true,
+      value: { platform: 'darwin' },
+    });
+
+    const floatingCard = document.createElement('div');
+    floatingCard.setAttribute('data-slot', 'workbench-copilot-surface');
+    floatingCard.getBoundingClientRect = () =>
+      ({ left: 600, top: 380, right: 960, bottom: 740, width: 360, height: 360, x: 600, y: 380, toJSON() {} }) as DOMRect;
+    document.body.appendChild(floatingCard);
+
+    const onElementSelected = vi.fn();
+    const onShortcutKeyDown = vi.fn();
+    window.addEventListener('seed:workbench-shortcut-keydown', onShortcutKeyDown);
+
+    try {
+      const { container, rerender } = render(
+        <WorkbenchSandboxFrame
+          appId="app-bg"
+          active={false}
+          bundle={null}
+          resolvedTheme="light"
+          selectMode={true}
+          onElementSelected={onElementSelected}
+          onRuntimeError={vi.fn()}
+          onRequestAutoFix={vi.fn()}
+          onRequestRollback={vi.fn()}
+        />,
+      );
+
+      await waitFor(() => {
+        expect(container.querySelector('iframe')).not.toBeNull();
+        expect(subscriber).not.toBeNull();
+      });
+
+      const iframe = container.querySelector('iframe') as HTMLIFrameElement;
+      const postMessage = vi.fn();
+      const fakeContentWindow = { postMessage } as unknown as Window;
+      Object.defineProperty(iframe, 'contentWindow', { configurable: true, value: fakeContentWindow });
+      iframe.getBoundingClientRect = () =>
+        ({ left: 120, top: 48, right: 980, bottom: 760, width: 860, height: 712, x: 120, y: 48, toJSON() {} }) as DOMRect;
+
+      act(() => {
+        window.dispatchEvent(
+          new MessageEvent('message', {
+            origin: 'null',
+            source: fakeContentWindow,
+            data: { channel: 'seed-workbench:ready' },
+          }),
+        );
+      });
+
+      expect(postMessage).toHaveBeenCalledWith(
+        { channel: 'seed-workbench:visibility', visible: false },
+        '*',
+      );
+      expect(postMessage).toHaveBeenCalledWith(
+        { channel: 'seed-workbench:select-mode', enabled: false },
+        '*',
+      );
+
+      // Foreground-only events must be suppressed while inactive
+      act(() => {
+        window.dispatchEvent(
+          new MessageEvent('message', {
+            origin: 'null',
+            source: fakeContentWindow,
+            data: { channel: 'seed-workbench:shortcut', key: 'e', metaKey: true },
+          }),
+        );
+        window.dispatchEvent(
+          new MessageEvent('message', {
+            origin: 'null',
+            source: fakeContentWindow,
+            data: {
+              channel: 'seed-workbench:element-selected',
+              selection: { selector: '#card', tagName: 'div', label: 'Card' },
+            },
+          }),
+        );
+      });
+      expect(onShortcutKeyDown).not.toHaveBeenCalled();
+      expect(onElementSelected).not.toHaveBeenCalled();
+
+      // Background RPCs must continue to work for own appId
+      await act(async () => {
+        window.dispatchEvent(
+          new MessageEvent('message', {
+            origin: 'null',
+            source: fakeContentWindow,
+            data: {
+              channel: 'seed-workbench:rpc-request',
+              requestId: 'bg-rpc-1',
+              request: { type: 'kv.get', key: 'pollState' },
+            },
+          }),
+        );
+        await Promise.resolve();
+      });
+      expect(workbenchCall).toHaveBeenCalledWith({
+        type: 'kv.get',
+        appId: 'app-bg',
+        key: 'pollState',
+      });
+      expect(postMessage).toHaveBeenCalledWith(
+        {
+          channel: 'seed-workbench:rpc-response',
+          requestId: 'bg-rpc-1',
+          ok: true,
+          result: { ok: true, value: 'bg-value' },
+        },
+        '*',
+      );
+
+      // Background copilot action routes only to matching appId
+      act(() => {
+        subscriber?.({
+          type: 'workbench.copilot_action_request',
+          requestId: 'act-other',
+          appId: 'app-other',
+          action: 'refresh',
+          args: {},
+        });
+        subscriber?.({
+          type: 'workbench.copilot_action_request',
+          requestId: 'act-bg-1',
+          appId: 'app-bg',
+          action: 'syncNow',
+          args: { force: true },
+        });
+      });
+      expect(postMessage).not.toHaveBeenCalledWith(
+        expect.objectContaining({ requestId: 'act-other' }),
+        '*',
+      );
+      expect(postMessage).toHaveBeenCalledWith(
+        {
+          channel: 'seed-workbench:copilot-action-invoke',
+          requestId: 'act-bg-1',
+          name: 'syncNow',
+          args: { force: true },
+        },
+        '*',
+      );
+
+      // Background page_inspect_request does not falsely claim occlusion from active floating copilot
+      act(() => {
+        subscriber?.({
+          type: 'workbench.page_inspect_request',
+          requestId: 'inspect-bg-1',
+          appId: 'app-bg',
+        });
+      });
+      act(() => {
+        window.dispatchEvent(
+          new MessageEvent('message', {
+            origin: 'null',
+            source: fakeContentWindow,
+            data: {
+              channel: 'seed-workbench:page-inspect-result',
+              requestId: 'inspect-bg-1',
+              ok: true,
+              snapshot: { appId: 'app-bg' },
+            },
+          }),
+        );
+      });
+      expect(workbenchPageInspectResult).toHaveBeenCalledWith(
+        expect.objectContaining({
+          requestId: 'inspect-bg-1',
+          ok: true,
+          result: expect.objectContaining({
+            occludedByFloatingAssistant: false,
+          }),
+        }),
+      );
+
+      // Switching back to active={true} notifies visibility: true and resumes select mode
+      rerender(
+        <WorkbenchSandboxFrame
+          appId="app-bg"
+          active={true}
+          bundle={null}
+          resolvedTheme="light"
+          selectMode={true}
+          onElementSelected={onElementSelected}
+          onRuntimeError={vi.fn()}
+          onRequestAutoFix={vi.fn()}
+          onRequestRollback={vi.fn()}
+        />,
+      );
+      expect(postMessage).toHaveBeenCalledWith(
+        { channel: 'seed-workbench:visibility', visible: true },
+        '*',
+      );
+      expect(postMessage).toHaveBeenCalledWith(
+        { channel: 'seed-workbench:select-mode', enabled: true },
+        '*',
+      );
+    } finally {
+      window.removeEventListener('seed:workbench-shortcut-keydown', onShortcutKeyDown);
+      floatingCard.remove();
+    }
+  });
 });

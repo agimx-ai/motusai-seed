@@ -2,6 +2,7 @@
 import { TooltipProvider } from '@motus-ai/seed-sdk/react';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import i18next from 'i18next';
+import { useEffect } from 'react';
 import { I18nextProvider } from 'react-i18next';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { seedI18nResources } from '../../i18n/resources';
@@ -152,5 +153,66 @@ describe('WorkbenchPreviewStage toolbar copy and responsive controls', () => {
     expect(onZoomChange).toHaveBeenCalledWith('auto');
     expect(onOrientationChange).toHaveBeenCalledWith('portrait');
     expect(onDeviceChange).toHaveBeenCalledWith('mobile');
+  });
+
+  it('keeps children mounted without remounting across desktop, tablet, mobile, and orientation changes', async () => {
+    Object.defineProperty(window, 'motusWindow', {
+      configurable: true,
+      value: { platform: 'darwin' },
+    });
+
+    const i18n = i18next.createInstance();
+    await i18n.init({
+      lng: 'zh-CN',
+      defaultNS: 'app',
+      fallbackLng: 'zh-CN',
+      resources: seedI18nResources,
+      interpolation: { escapeValue: false },
+    });
+
+    let mountCount = 0;
+    let unmountCount = 0;
+    function ProbeChild() {
+      useEffect(() => {
+        mountCount += 1;
+        return () => {
+          unmountCount += 1;
+        };
+      }, []);
+      return <div data-testid="probe-child">iframe-placeholder</div>;
+    }
+
+    const renderStage = (
+      device: 'desktop' | 'tablet' | 'mobile',
+      orientation: 'portrait' | 'landscape' = 'portrait',
+    ) => (
+      <I18nextProvider i18n={i18n}>
+        <TooltipProvider>
+          <WorkbenchPreviewStage
+            editChrome={true}
+            device={device}
+            orientation={orientation}
+            onDeviceChange={vi.fn()}
+          >
+            <ProbeChild />
+          </WorkbenchPreviewStage>
+        </TooltipProvider>
+      </I18nextProvider>
+    );
+
+    const { rerender } = render(renderStage('desktop', 'portrait'));
+    expect(screen.getByTestId('probe-child')).toBeTruthy();
+    expect(mountCount).toBe(1);
+    expect(unmountCount).toBe(0);
+
+    rerender(renderStage('tablet', 'portrait'));
+    rerender(renderStage('tablet', 'landscape'));
+    rerender(renderStage('mobile', 'portrait'));
+    rerender(renderStage('mobile', 'landscape'));
+    rerender(renderStage('desktop', 'portrait'));
+
+    expect(screen.getByTestId('probe-child')).toBeTruthy();
+    expect(mountCount).toBe(1);
+    expect(unmountCount).toBe(0);
   });
 });

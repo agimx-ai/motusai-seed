@@ -99,6 +99,7 @@ function resolveRpcTarget(req: WorkbenchBridgeRequest): string | undefined {
 
 type WorkbenchSandboxFrameProps = {
   appId: string;
+  active?: boolean;
   bundle: WorkbenchPublishedBundle | null;
   resolvedTheme: 'light' | 'dark';
   selectMode?: boolean;
@@ -126,6 +127,7 @@ type WorkbenchSandboxFrameProps = {
 
 export function WorkbenchSandboxFrame({
   appId,
+  active = true,
   bundle,
   resolvedTheme,
   selectMode = false,
@@ -164,6 +166,8 @@ export function WorkbenchSandboxFrame({
   const lastLoadedBundleKeyRef = useRef<string>('');
   const latestAppId = useRef(appId);
   latestAppId.current = appId;
+  const activeRef = useRef(active);
+  activeRef.current = active;
   const recentRpcErrorsRef = useRef<PageInspectRpcError[]>([]);
   const pendingPageInspectRef = useRef(
     new Map<
@@ -359,6 +363,7 @@ export function WorkbenchSandboxFrame({
       }
 
       if (channel === 'seed-workbench:element-selected') {
+        if (!activeRef.current) return;
         const selection = data.selection as WorkbenchCanvasSelection | undefined;
         if (selection && typeof selection === 'object') {
           callbacksRef.current.onElementSelected?.(selection);
@@ -367,16 +372,19 @@ export function WorkbenchSandboxFrame({
       }
 
       if (channel === 'seed-workbench:select-mode-changed') {
+        if (!activeRef.current) return;
         callbacksRef.current.onSelectModeChange?.(Boolean(data.enabled));
         return;
       }
 
       if (channel === 'seed-workbench:selection-cleared') {
+        if (!activeRef.current) return;
         callbacksRef.current.onSelectionCleared?.();
         return;
       }
 
       if (channel === 'seed-workbench:selections-rects') {
+        if (!activeRef.current) return;
         const rects = Array.isArray(data.rects)
           ? (data.rects as Array<{ id: string; rect: WorkbenchCanvasRect; visible: boolean }>)
           : [];
@@ -387,6 +395,7 @@ export function WorkbenchSandboxFrame({
       }
 
       if (channel === 'seed-workbench:shortcut') {
+        if (!activeRef.current) return;
         window.dispatchEvent(new CustomEvent('seed:workbench-shortcut-keydown', { detail: data }));
         return;
       }
@@ -607,7 +616,7 @@ export function WorkbenchSandboxFrame({
               }
             : null;
         let occludedByFloatingAssistant = false;
-        if (rawFrameRect && rawFrameRect.width > 0 && rawFrameRect.height > 0) {
+        if (activeRef.current && rawFrameRect && rawFrameRect.width > 0 && rawFrameRect.height > 0) {
           const surfaceEl =
             document.querySelector<HTMLElement>('[data-slot="workbench-copilot-surface"]') ||
             document.querySelector<HTMLElement>('[data-slot="workbench-copilot-card"]');
@@ -674,6 +683,14 @@ export function WorkbenchSandboxFrame({
   }, [sandboxReady, resolvedLocale]);
 
   useEffect(() => {
+    if (!sandboxReady) return;
+    postToSandbox({
+      channel: 'seed-workbench:visibility',
+      visible: active,
+    });
+  }, [sandboxReady, active]);
+
+  useEffect(() => {
     if (!sandboxReady) {
       lastLoadedBundleKeyRef.current = '';
       return;
@@ -694,7 +711,7 @@ export function WorkbenchSandboxFrame({
   const hasActiveSelection = Boolean(
     activeSelectionId && canvasSelections.some((item) => item.id === activeSelectionId),
   );
-  const effectiveSelectMode = selectMode && !hasActiveSelection;
+  const effectiveSelectMode = active && selectMode && !hasActiveSelection;
 
   useEffect(() => {
     if (!sandboxReady) return;
@@ -706,6 +723,14 @@ export function WorkbenchSandboxFrame({
 
   useEffect(() => {
     if (!sandboxReady) return;
+    if (!active) {
+      postToSandbox({
+        channel: 'seed-workbench:sync-selections',
+        selections: [],
+        activeId: null,
+      });
+      return;
+    }
     postToSandbox({
       channel: 'seed-workbench:sync-selections',
       selections: canvasSelections.map((item) => ({
@@ -717,23 +742,23 @@ export function WorkbenchSandboxFrame({
       })),
       activeId: activeSelectionId,
     });
-  }, [sandboxReady, canvasSelections, activeSelectionId]);
+  }, [sandboxReady, active, canvasSelections, activeSelectionId]);
 
   useEffect(() => {
-    if (!sandboxReady || !focusRequest?.id) return;
+    if (!sandboxReady || !active || !focusRequest?.id) return;
     postToSandbox({
       channel: 'seed-workbench:focus-selection',
       id: focusRequest.id,
     });
-  }, [sandboxReady, focusRequest]);
+  }, [sandboxReady, active, focusRequest]);
 
   useEffect(() => {
     if (!sandboxReady) return;
     postToSandbox({
       channel: 'seed-workbench:ai-activity',
-      activity: aiActivity ?? { active: false, phase: 'idle', label: '' },
+      activity: active && aiActivity ? aiActivity : { active: false, phase: 'idle', label: '' },
     });
-  }, [sandboxReady, aiActivity]);
+  }, [sandboxReady, active, aiActivity]);
 
   useEffect(() => {
     if (!sandboxReady) return;
@@ -794,7 +819,7 @@ export function WorkbenchSandboxFrame({
       ) : (
         <div className="h-full min-h-0 w-full flex-1 bg-[var(--seed-canvas-bg)]" />
       )}
-      {onActiveSelectionChange && onUpdateSelectionComment && onRemoveSelection && (
+      {active && onActiveSelectionChange && onUpdateSelectionComment && onRemoveSelection && (
         <WorkbenchCanvasCommentOverlay
           selections={canvasSelections}
           activeSelectionId={activeSelectionId}

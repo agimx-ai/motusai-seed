@@ -173,6 +173,7 @@ function createWindow() {
       contextIsolation: true,
       sandbox: true,
       webSecurity: true,
+      backgroundThrottling: false,
       spellcheck: false,
     },
   })

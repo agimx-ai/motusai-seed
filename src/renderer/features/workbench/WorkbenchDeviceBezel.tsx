@@ -20,9 +20,10 @@ export const DEVICE_BEZEL_METRICS = {
 } as const;
 
 type HardwareDeviceKind = keyof typeof DEVICE_BEZEL_METRICS;
+export type WorkbenchBezelDevice = 'desktop' | HardwareDeviceKind;
 
 type WorkbenchDeviceBezelProps = {
-  device: HardwareDeviceKind;
+  device: WorkbenchBezelDevice;
   orientation: WorkbenchPreviewOrientation;
   screenWidth: number;
   screenHeight: number;
@@ -95,19 +96,21 @@ function formatDeviceClock(now: Date): { timeLabel: string; dateLabel: string } 
   return { timeLabel, dateLabel };
 }
 
-function useDeviceClock(): { timeLabel: string; dateLabel: string } {
+function useDeviceClock(enabled: boolean): { timeLabel: string; dateLabel: string } {
   const [clock, setClock] = useState(() => formatDeviceClock(new Date()));
 
   useEffect(() => {
+    if (!enabled) return;
     const sync = () => {
       const next = formatDeviceClock(new Date());
       setClock((prev) =>
         prev.timeLabel === next.timeLabel && prev.dateLabel === next.dateLabel ? prev : next,
       );
     };
+    sync();
     const timer = window.setInterval(sync, 15_000);
     return () => window.clearInterval(timer);
-  }, []);
+  }, [enabled]);
 
   return clock;
 }
@@ -200,37 +203,42 @@ export function WorkbenchDeviceBezel({
   children,
 }: WorkbenchDeviceBezelProps) {
   const uid = useId().replace(/:/g, '');
-  const { timeLabel, dateLabel } = useDeviceClock();
-  const spec = DEVICE_BEZEL_METRICS[device];
-  const outerWidth = screenWidth + spec.bezelInset * 2;
-  const outerHeight = screenHeight + spec.bezelInset * 2;
+  const isDesktop = device === 'desktop';
+  const spec = isDesktop ? null : DEVICE_BEZEL_METRICS[device];
+  const { timeLabel, dateLabel } = useDeviceClock(!isDesktop);
+  const outerWidth = spec ? screenWidth + spec.bezelInset * 2 : screenWidth;
+  const outerHeight = spec ? screenHeight + spec.bezelInset * 2 : screenHeight;
   const isLandscape = orientation === 'landscape';
 
-  const outerPath = buildContinuousRectPath(0, 0, outerWidth, outerHeight, spec.outerRadius);
-  const innerScreenPath = buildContinuousRectPath(
-    spec.bezelInset,
-    spec.bezelInset,
-    screenWidth,
-    screenHeight,
-    spec.screenRadius,
-  );
-  const screenLocalPath = buildContinuousRectPath(0, 0, screenWidth, screenHeight, spec.screenRadius);
+  const outerPath = spec ? buildContinuousRectPath(0, 0, outerWidth, outerHeight, spec.outerRadius) : '';
+  const innerScreenPath = spec
+    ? buildContinuousRectPath(
+        spec.bezelInset,
+        spec.bezelInset,
+        screenWidth,
+        screenHeight,
+        spec.screenRadius,
+      )
+    : '';
+  const screenLocalPath = spec ? buildContinuousRectPath(0, 0, screenWidth, screenHeight, spec.screenRadius) : '';
 
   const insetPath = (offset: number) =>
-    buildContinuousRectPath(
-      offset,
-      offset,
-      outerWidth - offset * 2,
-      outerHeight - offset * 2,
-      Math.max(0, spec.outerRadius - offset),
-    );
+    spec
+      ? buildContinuousRectPath(
+          offset,
+          offset,
+          outerWidth - offset * 2,
+          outerHeight - offset * 2,
+          Math.max(0, spec.outerRadius - offset),
+        )
+      : '';
 
   const glassGradId = `${uid}-glass-grad`;
   const rimGradId = `${uid}-rim-grad`;
   const highlightGradId = `${uid}-highlight-grad`;
 
   // Tablet TrueDepth front camera sits on the landscape long edge (right bezel in portrait, top bezel in landscape)
-  const tabletGlassCenterOffset = spec.frameThickness + (spec.bezelInset - spec.frameThickness) / 2;
+  const tabletGlassCenterOffset = spec ? spec.frameThickness + (spec.bezelInset - spec.frameThickness) / 2 : 0;
   const tabletCamCx = isLandscape ? outerWidth / 2 : outerWidth - tabletGlassCenterOffset;
   const tabletCamCy = isLandscape ? tabletGlassCenterOffset : outerHeight / 2;
 
@@ -238,7 +246,7 @@ export function WorkbenchDeviceBezel({
   const diWidth = 79;
   const diHeight = 32;
   const diRadius = 16;
-  const diOffset = spec.bezelInset + 10;
+  const diOffset = (spec?.bezelInset ?? 0) + 10;
   const diX = isLandscape ? diOffset : (outerWidth - diWidth) / 2;
   const diY = isLandscape ? (outerHeight - diWidth) / 2 : diOffset;
   const diFaceIdCx = isLandscape ? diX + 16 : diX + 20;
@@ -289,123 +297,143 @@ export function WorkbenchDeviceBezel({
 
   return (
     <div
-      data-workbench-device-bezel={device}
-      data-workbench-device-orientation={orientation}
-      className="relative select-none"
-      style={{
-        width: `${outerWidth}px`,
-        height: `${outerHeight}px`,
-      }}
+      data-workbench-device-bezel={isDesktop ? undefined : device}
+      data-workbench-device-orientation={isDesktop ? undefined : orientation}
+      className={isDesktop ? 'relative flex h-full w-full flex-col' : 'relative select-none'}
+      style={
+        isDesktop
+          ? undefined
+          : {
+              width: `${outerWidth}px`,
+              height: `${outerHeight}px`,
+            }
+      }
     >
       {/* Hardware Side Buttons */}
-      {device === 'tablet' ? (
-        isLandscape ? (
+      {!isDesktop &&
+        (device === 'tablet' ? (
+          isLandscape ? (
+            <>
+              <span
+                aria-hidden="true"
+                className={`${TABLET_BUTTON_BASE} -left-[2px] top-[10%] h-[10%] w-[2px] rounded-l-[1.2px]`}
+              />
+              <span
+                aria-hidden="true"
+                className={`${TABLET_BUTTON_BASE} -top-[2px] left-[5.98%] h-[2px] w-[5.02%] rounded-t-[1.2px]`}
+              />
+              <span
+                aria-hidden="true"
+                className={`${TABLET_BUTTON_BASE} -top-[2px] left-[11.99%] h-[2px] w-[5.02%] rounded-t-[1.2px]`}
+              />
+            </>
+          ) : (
+            <>
+              <span
+                aria-hidden="true"
+                className={`${TABLET_BUTTON_BASE} -top-[2px] left-[80%] h-[2px] w-[10%] rounded-t-[1.2px]`}
+              />
+              <span
+                aria-hidden="true"
+                className={`${TABLET_BUTTON_BASE} -right-[2px] top-[5.98%] h-[5.02%] w-[2px] rounded-r-[1.2px]`}
+              />
+              <span
+                aria-hidden="true"
+                className={`${TABLET_BUTTON_BASE} -right-[2px] top-[11.99%] h-[5.02%] w-[2px] rounded-r-[1.2px]`}
+              />
+            </>
+          )
+        ) : isLandscape ? (
           <>
             <span
               aria-hidden="true"
-              className={`${TABLET_BUTTON_BASE} -left-[2px] top-[10%] h-[10%] w-[2px] rounded-l-[1.2px]`}
+              className={`${MOBILE_BUTTON_BASE} -top-[2.5px] left-[31.18%] h-[2.5px] w-[11.62%] rounded-t-[1.5px]`}
             />
             <span
               aria-hidden="true"
-              className={`${TABLET_BUTTON_BASE} -top-[2px] left-[5.98%] h-[2px] w-[5.02%] rounded-t-[1.2px]`}
+              className="pointer-events-none absolute -top-[1.5px] left-[55.98%] h-[1.5px] w-[6.82%] rounded-t-[1px] bg-[#95a1b3] shadow-[inset_0_0_0_0.5px_rgba(255,255,255,0.32)]"
             />
             <span
               aria-hidden="true"
-              className={`${TABLET_BUTTON_BASE} -top-[2px] left-[11.99%] h-[2px] w-[5.02%] rounded-t-[1.2px]`}
+              className={`${MOBILE_BUTTON_BASE} -bottom-[2.5px] left-[20.47%] h-[2.5px] w-[4.32%] rounded-b-[1.5px]`}
+            />
+            <span
+              aria-hidden="true"
+              className={`${MOBILE_BUTTON_BASE} -bottom-[2.5px] left-[28.68%] h-[2.5px] w-[6.93%] rounded-b-[1.5px]`}
+            />
+            <span
+              aria-hidden="true"
+              className={`${MOBILE_BUTTON_BASE} -bottom-[2.5px] left-[38.07%] h-[2.5px] w-[6.93%] rounded-b-[1.5px]`}
             />
           </>
         ) : (
           <>
             <span
               aria-hidden="true"
-              className={`${TABLET_BUTTON_BASE} -top-[2px] left-[80%] h-[2px] w-[10%] rounded-t-[1.2px]`}
+              className={`${MOBILE_BUTTON_BASE} -left-[2.5px] top-[20.47%] h-[4.32%] w-[2.5px] rounded-l-[1.5px]`}
             />
             <span
               aria-hidden="true"
-              className={`${TABLET_BUTTON_BASE} -right-[2px] top-[5.98%] h-[5.02%] w-[2px] rounded-r-[1.2px]`}
+              className={`${MOBILE_BUTTON_BASE} -left-[2.5px] top-[28.68%] h-[6.93%] w-[2.5px] rounded-l-[1.5px]`}
             />
             <span
               aria-hidden="true"
-              className={`${TABLET_BUTTON_BASE} -right-[2px] top-[11.99%] h-[5.02%] w-[2px] rounded-r-[1.2px]`}
+              className={`${MOBILE_BUTTON_BASE} -left-[2.5px] top-[38.07%] h-[6.93%] w-[2.5px] rounded-l-[1.5px]`}
+            />
+            <span
+              aria-hidden="true"
+              className={`${MOBILE_BUTTON_BASE} -right-[2.5px] top-[31.18%] h-[11.62%] w-[2.5px] rounded-r-[1.5px]`}
+            />
+            <span
+              aria-hidden="true"
+              className="pointer-events-none absolute -right-[1.5px] top-[55.98%] h-[6.82%] w-[1.5px] rounded-r-[1px] bg-[#95a1b3] shadow-[inset_0_0_0_0.5px_rgba(255,255,255,0.32)]"
             />
           </>
-        )
-      ) : isLandscape ? (
-        <>
-          <span
-            aria-hidden="true"
-            className={`${MOBILE_BUTTON_BASE} -top-[2.5px] left-[31.18%] h-[2.5px] w-[11.62%] rounded-t-[1.5px]`}
-          />
-          <span
-            aria-hidden="true"
-            className="pointer-events-none absolute -top-[1.5px] left-[55.98%] h-[1.5px] w-[6.82%] rounded-t-[1px] bg-[#95a1b3] shadow-[inset_0_0_0_0.5px_rgba(255,255,255,0.32)]"
-          />
-          <span
-            aria-hidden="true"
-            className={`${MOBILE_BUTTON_BASE} -bottom-[2.5px] left-[20.47%] h-[2.5px] w-[4.32%] rounded-b-[1.5px]`}
-          />
-          <span
-            aria-hidden="true"
-            className={`${MOBILE_BUTTON_BASE} -bottom-[2.5px] left-[28.68%] h-[2.5px] w-[6.93%] rounded-b-[1.5px]`}
-          />
-          <span
-            aria-hidden="true"
-            className={`${MOBILE_BUTTON_BASE} -bottom-[2.5px] left-[38.07%] h-[2.5px] w-[6.93%] rounded-b-[1.5px]`}
-          />
-        </>
-      ) : (
-        <>
-          <span
-            aria-hidden="true"
-            className={`${MOBILE_BUTTON_BASE} -left-[2.5px] top-[20.47%] h-[4.32%] w-[2.5px] rounded-l-[1.5px]`}
-          />
-          <span
-            aria-hidden="true"
-            className={`${MOBILE_BUTTON_BASE} -left-[2.5px] top-[28.68%] h-[6.93%] w-[2.5px] rounded-l-[1.5px]`}
-          />
-          <span
-            aria-hidden="true"
-            className={`${MOBILE_BUTTON_BASE} -left-[2.5px] top-[38.07%] h-[6.93%] w-[2.5px] rounded-l-[1.5px]`}
-          />
-          <span
-            aria-hidden="true"
-            className={`${MOBILE_BUTTON_BASE} -right-[2.5px] top-[31.18%] h-[11.62%] w-[2.5px] rounded-r-[1.5px]`}
-          />
-          <span
-            aria-hidden="true"
-            className="pointer-events-none absolute -right-[1.5px] top-[55.98%] h-[6.82%] w-[1.5px] rounded-r-[1px] bg-[#95a1b3] shadow-[inset_0_0_0_0.5px_rgba(255,255,255,0.32)]"
-          />
-        </>
-      )}
+        ))}
 
       {/* Back Squircle Shadow Shell (isolated from iframe children to preserve Retina subpixel sharpness) */}
-      <svg
-        aria-hidden="true"
-        viewBox={`0 0 ${outerWidth} ${outerHeight}`}
-        className="pointer-events-none absolute inset-0 h-full w-full overflow-visible"
-        style={{
-          filter: 'drop-shadow(0 24px 48px rgba(0,0,0,0.30)) drop-shadow(0 6px 16px rgba(0,0,0,0.16))',
-        }}
-      >
-        <path d={outerPath} fill="#171719" />
-      </svg>
+      {!isDesktop && (
+        <svg
+          aria-hidden="true"
+          viewBox={`0 0 ${outerWidth} ${outerHeight}`}
+          className="pointer-events-none absolute inset-0 h-full w-full overflow-visible"
+          style={{
+            filter: 'drop-shadow(0 24px 48px rgba(0,0,0,0.30)) drop-shadow(0 6px 16px rgba(0,0,0,0.16))',
+          }}
+        >
+          <path d={outerPath} fill="#171719" />
+        </svg>
+      )}
 
-      {/* Display Screen Container */}
+      {/* Display Screen Container (kept structurally invariant across desktop/tablet/mobile to avoid iframe reloads) */}
       <div
-        className={`absolute flex overflow-hidden bg-background ${
-          device === 'mobile' && isLandscape ? 'flex-row' : 'flex-col'
-        }`}
-        style={{
-          left: `${spec.bezelInset}px`,
-          top: `${spec.bezelInset}px`,
-          width: `${screenWidth}px`,
-          height: `${screenHeight}px`,
-          borderRadius: `${spec.screenRadius}px`,
-          clipPath: `path('${screenLocalPath}')`,
-        }}
+        className={
+          isDesktop
+            ? 'flex h-full min-h-0 w-full flex-1 flex-row'
+            : 'absolute flex flex-row overflow-hidden bg-background'
+        }
+        style={
+          spec
+            ? {
+                left: `${spec.bezelInset}px`,
+                top: `${spec.bezelInset}px`,
+                width: `${screenWidth}px`,
+                height: `${screenHeight}px`,
+                borderRadius: `${spec.screenRadius}px`,
+                clipPath: `path('${screenLocalPath}')`,
+              }
+            : undefined
+        }
       >
-        {device === 'tablet' ? (
-          <>
+        {device === 'mobile' && isLandscape && (
+          <div
+            data-workbench-device-safe-area="mobile-landscape"
+            aria-hidden="true"
+            className="w-[46px] shrink-0 bg-background"
+          />
+        )}
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+          {device === 'tablet' ? (
             <div
               data-workbench-device-status-bar="tablet"
               className="flex h-[26px] shrink-0 items-center justify-between bg-background px-[20px] text-foreground select-none"
@@ -420,35 +448,7 @@ export function WorkbenchDeviceBezel({
                 <IosBatteryIcon width={23} height={11} />
               </div>
             </div>
-            <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">{children}</div>
-            <div
-              aria-hidden="true"
-              className="flex h-[18px] shrink-0 items-end justify-center bg-background pb-[6px]"
-            >
-              <span
-                className={`h-[4px] rounded-full bg-foreground/75 ${isLandscape ? 'w-[200px]' : 'w-[144px]'}`}
-              />
-            </div>
-          </>
-        ) : isLandscape ? (
-          <>
-            <div
-              data-workbench-device-safe-area="mobile-landscape"
-              aria-hidden="true"
-              className="w-[46px] shrink-0 bg-background"
-            />
-            <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-              <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">{children}</div>
-              <div
-                aria-hidden="true"
-                className="flex h-[16px] shrink-0 items-end justify-center bg-background pb-[5px]"
-              >
-                <span className="h-[4px] w-[190px] rounded-full bg-foreground/75" />
-              </div>
-            </div>
-          </>
-        ) : (
-          <>
+          ) : device === 'mobile' && !isLandscape ? (
             <div
               data-workbench-device-status-bar="mobile"
               className="flex h-[52px] shrink-0 items-center justify-between bg-background pt-[10px] pb-[10px] text-foreground select-none"
@@ -465,23 +465,44 @@ export function WorkbenchDeviceBezel({
                 <IosBatteryIcon width={24} height={11.5} />
               </div>
             </div>
-            <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">{children}</div>
+          ) : null}
+
+          <div data-workbench-stage-viewport={device} className="relative flex min-h-0 min-w-0 flex-1 flex-col">
+            {children}
+          </div>
+
+          {!isDesktop && (
             <div
               aria-hidden="true"
-              className="flex h-[20px] shrink-0 items-end justify-center bg-background pb-[7px]"
+              className={
+                device === 'tablet'
+                  ? 'flex h-[18px] shrink-0 items-end justify-center bg-background pb-[6px]'
+                  : isLandscape
+                    ? 'flex h-[16px] shrink-0 items-end justify-center bg-background pb-[5px]'
+                    : 'flex h-[20px] shrink-0 items-end justify-center bg-background pb-[7px]'
+              }
             >
-              <span className="h-[4.5px] w-[134px] rounded-full bg-foreground/80" />
+              <span
+                className={
+                  device === 'tablet'
+                    ? `h-[4px] rounded-full bg-foreground/75 ${isLandscape ? 'w-[200px]' : 'w-[144px]'}`
+                    : isLandscape
+                      ? 'h-[4px] w-[190px] rounded-full bg-foreground/75'
+                      : 'h-[4.5px] w-[134px] rounded-full bg-foreground/80'
+                }
+              />
             </div>
-          </>
-        )}
+          )}
+        </div>
       </div>
 
       {/* Front Bezel Frame, Optical Glass Ring, Metallic Rail Cross-Section & Sensors */}
-      <svg
-        aria-hidden="true"
-        viewBox={`0 0 ${outerWidth} ${outerHeight}`}
-        className="pointer-events-none absolute inset-0 z-20 h-full w-full"
-      >
+      {!isDesktop && (
+        <svg
+          aria-hidden="true"
+          viewBox={`0 0 ${outerWidth} ${outerHeight}`}
+          className="pointer-events-none absolute inset-0 z-20 h-full w-full"
+        >
         <defs>
           <linearGradient id={glassGradId} x1="0%" y1="0%" x2="0%" y2="100%">
             <stop offset="0%" stopColor="#1b1b1e" />
@@ -612,7 +633,8 @@ export function WorkbenchDeviceBezel({
             </g>
           </>
         )}
-      </svg>
+        </svg>
+      )}
     </div>
   );
 }

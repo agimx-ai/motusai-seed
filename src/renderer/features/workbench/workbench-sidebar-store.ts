@@ -26,6 +26,8 @@ export type WorkbenchSidebarAction =
   | { type: 'rename' }
   | { type: 'toggle-pin' }
   | { type: 'export-seedapp' }
+  | { type: 'reload'; appId?: string }
+  | { type: 'stop'; appId?: string }
   | { type: 'delete' };
 
 export type WorkbenchSidebarState = {
@@ -37,6 +39,7 @@ export type WorkbenchSidebarState = {
   runningAppIds: readonly string[];
   clarifyingAppIds: readonly string[];
   pendingAskAppIds: readonly string[];
+  mountedAppIds: readonly string[];
   loaded: boolean;
 };
 
@@ -49,6 +52,7 @@ const EMPTY_STATE: WorkbenchSidebarState = {
   runningAppIds: [],
   clarifyingAppIds: [],
   pendingAskAppIds: [],
+  mountedAppIds: [],
   loaded: false,
 };
 
@@ -239,10 +243,12 @@ export const workbenchSidebar = {
     if (pruned) {
       writePersistedEditingAppIds(editingAppIds);
     }
+    const filteredMounted = state.mountedAppIds.filter((id) => existingIds.has(id));
     state = {
       ...state,
       apps,
       activeAppId,
+      ...(filteredMounted.length !== state.mountedAppIds.length ? { mountedAppIds: filteredMounted } : {}),
       ...(snap.pendingAskAppIds !== undefined ? { pendingAskAppIds: [...snap.pendingAskAppIds] } : {}),
       loaded: true,
     };
@@ -336,6 +342,21 @@ export const workbenchSidebar = {
       state = { ...state, pendingAskAppIds: state.pendingAskAppIds.filter((id) => id !== appId) };
       emit();
     }
+  },
+
+  setMountedAppIds(appIds: readonly string[]): void {
+    const deduped: string[] = [];
+    for (const id of appIds) {
+      if (id && !deduped.includes(id)) deduped.push(id);
+    }
+    if (
+      deduped.length === state.mountedAppIds.length &&
+      deduped.every((id, index) => id === state.mountedAppIds[index])
+    ) {
+      return;
+    }
+    state = { ...state, mountedAppIds: deduped };
+    emit();
   },
 
   async refresh(): Promise<void> {

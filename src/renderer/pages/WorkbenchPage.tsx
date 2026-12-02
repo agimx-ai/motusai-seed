@@ -60,7 +60,10 @@ import { userFacingErrorMessage } from '../lib/errors';
 
 type WorkbenchPageProps = {
   resolvedTheme: 'light' | 'dark';
+  active?: boolean;
 };
+
+const EMPTY_CANVAS_SELECTIONS: readonly WorkbenchCanvasSelection[] = [];
 
 const BUILDER_PANEL_STORAGE_KEY = 'seed.workbench.builderPanelWidth.v1';
 const COPILOT_DOCK_STORAGE_KEY = 'seed.workbench.copilotDockMode.v1';
@@ -248,14 +251,18 @@ function resolvePendingAskLayout(
   return snap.unbuiltAppIds?.includes(appId) ? 'centered' : 'docked';
 }
 
-export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
+export function WorkbenchPage({ resolvedTheme, active = true }: WorkbenchPageProps) {
   const { t } = useTranslation();
   const reducedMotion = useReducedMotion();
   const [snapshot, setSnapshot] = useState<WorkbenchSnapshot | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [activeBundle, setActiveBundle] = useState<WorkbenchPublishedBundle | null>(null);
-  const [runtimeError, setRuntimeError] = useState<WorkbenchRuntimeErrorReport | null>(null);
+  const [bundlesByAppId, setBundlesByAppId] = useState<Record<string, WorkbenchPublishedBundle>>({});
+  const bundleLoadSeqByAppRef = useRef<Record<string, number>>({});
+  const [mountedAppIds, setMountedAppIds] = useState<string[]>([]);
+  const mountedAppIdsRef = useRef<string[]>([]);
+  const [frameReloadNonceByAppId, setFrameReloadNonceByAppId] = useState<Record<string, number>>({});
+  const [runtimeErrorsByAppId, setRuntimeErrorsByAppId] = useState<Record<string, WorkbenchRuntimeErrorReport>>({});
 
   // Full-canvas New Workbench hero mode & initial Stitch wireframe build transition
   const [creatingNew, setCreatingNew] = useState(() => workbenchSidebar.snapshot().creatingNew);
@@ -456,6 +463,7 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
     [updateActiveEditViewport],
   );
   const activeApp = snapshot?.manifest.apps.find((app) => app.id === activeAppId);
+  const runtimeError = activeAppId ? (runtimeErrorsByAppId[activeAppId] ?? null) : null;
   const activeInitialBuild =
     initialBuild && (initialBuild.appId === activeAppId || scaffoldingAppIdRef.current === initialBuild.appId)
       ? initialBuild
@@ -503,6 +511,62 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
           : next;
       workbenchSidebar.syncFromSnapshot(resolvedSnapshot);
       const existingIds = new Set((resolvedSnapshot.manifest.apps ?? []).map((app) => app.id));
+      setMountedAppIds((prev) => {
+        const filtered = prev.filter((id) => existingIds.has(id));
+        return filtered.length === prev.length ? prev : filtered;
+      });
+      setBundlesByAppId((prev) => {
+        let changed = false;
+        const nextMap: Record<string, WorkbenchPublishedBundle> = {};
+        for (const [id, val] of Object.entries(prev)) {
+          if (existingIds.has(id)) {
+            nextMap[id] = val;
+          } else {
+            changed = true;
+          }
+        }
+        return changed ? nextMap : prev;
+      });
+      setFrameReloadNonceByAppId((prev) => {
+        let changed = false;
+        const nextMap: Record<string, number> = {};
+        for (const [id, val] of Object.entries(prev)) {
+          if (existingIds.has(id)) {
+            nextMap[id] = val;
+          } else {
+            changed = true;
+          }
+        }
+        return changed ? nextMap : prev;
+      });
+      for (const id of Object.keys(bundleLoadSeqByAppRef.current)) {
+        if (!existingIds.has(id)) {
+          delete bundleLoadSeqByAppRef.current[id];
+        }
+      }
+      setRuntimeErrorsByAppId((prev) => {
+        const snapshotErrors = resolvedSnapshot.lastRuntimeErrors ?? {};
+        const nextMap: Record<string, WorkbenchRuntimeErrorReport> = {};
+        let changed = false;
+        for (const id of existingIds) {
+          const fromPrev = prev[id];
+          const fromSnap = snapshotErrors[id];
+          if (fromSnap && (!fromPrev || fromSnap.timestamp > fromPrev.timestamp)) {
+            nextMap[id] = fromSnap;
+            if (!fromPrev || fromPrev.message !== fromSnap.message || fromPrev.timestamp !== fromSnap.timestamp) {
+              changed = true;
+            }
+          } else if (fromPrev) {
+            nextMap[id] = fromPrev;
+          }
+        }
+        for (const prevId of Object.keys(prev)) {
+          if (!existingIds.has(prevId)) {
+            changed = true;
+          }
+        }
+        return changed ? nextMap : prev;
+      });
       setEditViewports((prev) => {
         let changed = false;
         const nextMap: Record<string, WorkbenchEditViewportState> = {};
@@ -569,34 +633,38 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
       options?: { fallbackToPublished?: boolean },
     ): Promise<WorkbenchPublishedBundle | null> => {
       if (!appId) {
-        setActiveBundle(null);
         return null;
       }
+      const seq = (bundleLoadSeqByAppRef.current[appId] ?? 0) + 1;
+      bundleLoadSeqByAppRef.current[appId] = seq;
       try {
         const bundle = await window.motusSeed.workbenchCall<WorkbenchPublishedBundle>({
           type: 'app.bundle',
           appId,
           source,
         });
-        if (activeAppIdRef.current && activeAppIdRef.current !== appId) {
+        if (bundleLoadSeqByAppRef.current[appId] !== seq) {
           return null;
         }
         const resolved = { ...bundle, source };
-        setActiveBundle((prev) =>
-          prev &&
-          prev.appId === resolved.appId &&
-          prev.bundleHash === resolved.bundleHash &&
-          prev.source === resolved.source
-            ? prev
-            : resolved,
-        );
+        setBundlesByAppId((prev) => {
+          const existing = prev[appId];
+          if (
+            existing &&
+            existing.appId === resolved.appId &&
+            existing.bundleHash === resolved.bundleHash &&
+            existing.source === resolved.source
+          ) {
+            return prev;
+          }
+          return { ...prev, [appId]: resolved };
+        });
         return resolved;
       } catch (error) {
-        if (
-          source === 'staging' &&
-          options?.fallbackToPublished &&
-          (!activeAppIdRef.current || activeAppIdRef.current === appId)
-        ) {
+        if (bundleLoadSeqByAppRef.current[appId] !== seq) {
+          return null;
+        }
+        if (source === 'staging' && options?.fallbackToPublished) {
           return await loadBundleForApp(appId, 'published');
         }
         if (source !== 'staging') {
@@ -614,13 +682,16 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
 
   useEffect(() => {
     if (!activeAppId || creatingNew) {
-      if (!activeAppId) {
-        setActiveBundle(null);
-        setRuntimeError(null);
-      }
       return;
     }
-    setRuntimeError(snapshot?.lastRuntimeErrors?.[activeAppId] ?? null);
+    const snapErr = snapshot?.lastRuntimeErrors?.[activeAppId];
+    if (snapErr) {
+      setRuntimeErrorsByAppId((prev) => {
+        const existing = prev[activeAppId];
+        if (existing && existing.timestamp >= snapErr.timestamp) return prev;
+        return { ...prev, [activeAppId]: snapErr };
+      });
+    }
     const source = workbenchSidebar.snapshot().editMode ? 'staging' : 'published';
     void loadBundleForApp(activeAppId, source, source === 'staging' ? { fallbackToPublished: true } : undefined);
   }, [activeAppId, creatingNew, loadBundleForApp]);
@@ -652,6 +723,12 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
     return window.motusSeed.subscribe((event) => {
       if (event.type === 'workbench.bundle_published') {
         void refreshSnapshot();
+        setRuntimeErrorsByAppId((prev) => {
+          if (!(event.bundle.appId in prev)) return prev;
+          const next = { ...prev };
+          delete next[event.bundle.appId];
+          return next;
+        });
         if (event.bundle.appId === activeAppId || event.bundle.appId === initialBuild?.appId) {
           // Ignore the blank template scaffold publish triggered by app.create (even if its async event arrives after loadBundleForApp) so centered clarification / Stage 1 stays clean until real UI publishes
           const isInitialScaffoldPublish =
@@ -665,13 +742,19 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
             setInitialBuild((prev) => (prev && prev.appId === event.bundle.appId ? null : prev));
           }
           void loadBundleForApp(event.bundle.appId, 'published');
-          setRuntimeError(null);
+        } else if (mountedAppIdsRef.current.includes(event.bundle.appId)) {
+          void loadBundleForApp(event.bundle.appId, 'published');
         }
         return;
       }
       if (event.type === 'workbench.bundle_preview') {
         if (event.bundle.appId === activeAppId || event.bundle.appId === initialBuild?.appId) {
           revealBuildStage(event.bundle.appId);
+          void loadBundleForApp(event.bundle.appId, 'staging');
+        } else if (
+          mountedAppIdsRef.current.includes(event.bundle.appId) &&
+          workbenchSidebar.isAppEditing(event.bundle.appId)
+        ) {
           void loadBundleForApp(event.bundle.appId, 'staging');
         }
       }
@@ -717,6 +800,7 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
 
   // Escape closes active comment capsule / select mode / modals / drawers / floating copilot
   useEffect(() => {
+    if (!active) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return;
       if (activeSelectionId) setActiveSelectionId(null);
@@ -729,7 +813,7 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [activeSelectionId, cloudOpen, copilotOpen, editMode, historyOpen, importDraft, initialBuild, renameDraft, selectMode]);
+  }, [active, activeSelectionId, cloudOpen, copilotOpen, editMode, historyOpen, importDraft, initialBuild, renameDraft, selectMode]);
 
   const handleSelectApp = useCallback(
     async (appId: string, assistantProfile?: WorkbenchAssistantProfile) => {
@@ -981,20 +1065,41 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
   const handleDeleteApp = useCallback(async () => {
     if (!activeApp) return;
     if (!window.confirm(t('workbench.deleteConfirm', { name: activeApp.name }))) return;
-    const wasInitialBuild = initialBuild?.appId === activeApp.id;
+    const deletedId = activeApp.id;
+    const wasInitialBuild = initialBuild?.appId === deletedId;
     try {
-      await window.motusSeed.workbenchCall({ type: 'app.delete', appId: activeApp.id });
-      clearAppComposerState(activeApp.id);
-      workbenchSidebar.setAppClarifying(activeApp.id, false);
-      workbenchSidebar.setAppEditing(activeApp.id, false);
+      await window.motusSeed.workbenchCall({ type: 'app.delete', appId: deletedId });
+      delete bundleLoadSeqByAppRef.current[deletedId];
+      setMountedAppIds((prev) => prev.filter((id) => id !== deletedId));
+      setBundlesByAppId((prev) => {
+        if (!(deletedId in prev)) return prev;
+        const next = { ...prev };
+        delete next[deletedId];
+        return next;
+      });
+      setFrameReloadNonceByAppId((prev) => {
+        if (!(deletedId in prev)) return prev;
+        const next = { ...prev };
+        delete next[deletedId];
+        return next;
+      });
+      setRuntimeErrorsByAppId((prev) => {
+        if (!(deletedId in prev)) return prev;
+        const next = { ...prev };
+        delete next[deletedId];
+        return next;
+      });
+      clearAppComposerState(deletedId);
+      workbenchSidebar.setAppClarifying(deletedId, false);
+      workbenchSidebar.setAppEditing(deletedId, false);
       setEditViewports((prev) => {
-        if (!(activeApp.id in prev)) return prev;
+        if (!(deletedId in prev)) return prev;
         const nextMap = { ...prev };
-        delete nextMap[activeApp.id];
+        delete nextMap[deletedId];
         writeStoredEditViewports(nextMap);
         return nextMap;
       });
-      setInitialBuild((prev) => (prev?.appId === activeApp.id ? null : prev));
+      setInitialBuild((prev) => (prev?.appId === deletedId ? null : prev));
       if (wasInitialBuild) {
         setEditMode(false);
         workbenchSidebar.setEditMode(false);
@@ -1012,6 +1117,89 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
       toast.error(userFacingErrorMessage(error));
     }
   }, [activeApp, initialBuild?.appId, refreshSnapshot, t]);
+
+  const handleReloadApp = useCallback(
+    async (targetAppId?: string) => {
+      const id = targetAppId || activeAppId;
+      if (!id) return;
+      const appName = snapshot?.manifest.apps.find((app) => app.id === id)?.name || id;
+      setRuntimeErrorsByAppId((prev) => {
+        if (!(id in prev)) return prev;
+        const next = { ...prev };
+        delete next[id];
+        return next;
+      });
+      setFrameReloadNonceByAppId((prev) => ({
+        ...prev,
+        [id]: (prev[id] ?? 0) + 1,
+      }));
+      if (id === activeAppId && !creatingNew) {
+        setMountedAppIds((prev) => (prev.includes(id) ? prev : [...prev, id]));
+      }
+      const preferStaging =
+        id === activeAppId ? workbenchSidebar.snapshot().editMode : workbenchSidebar.isAppEditing(id);
+      const source: 'published' | 'staging' = preferStaging ? 'staging' : 'published';
+      await loadBundleForApp(id, source, source === 'staging' ? { fallbackToPublished: true } : undefined);
+      toast.success(
+        t('workbench.actions.toastReloaded', {
+          name: appName,
+          defaultValue: `已重新加载「${appName}」`,
+        }),
+      );
+    },
+    [activeAppId, creatingNew, loadBundleForApp, snapshot?.manifest.apps, t],
+  );
+
+  const handleStopApp = useCallback(
+    (targetAppId?: string) => {
+      const id = targetAppId || activeAppId;
+      if (!id) return;
+      const appName = snapshot?.manifest.apps.find((app) => app.id === id)?.name || id;
+      delete bundleLoadSeqByAppRef.current[id];
+      const remaining = mountedAppIdsRef.current.filter((item) => item !== id);
+      mountedAppIdsRef.current = remaining;
+      setMountedAppIds((prev) => prev.filter((item) => item !== id));
+      setBundlesByAppId((prev) => {
+        if (!(id in prev)) return prev;
+        const next = { ...prev };
+        delete next[id];
+        return next;
+      });
+      setRuntimeErrorsByAppId((prev) => {
+        if (!(id in prev)) return prev;
+        const next = { ...prev };
+        delete next[id];
+        return next;
+      });
+      setFrameReloadNonceByAppId((prev) => {
+        if (!(id in prev)) return prev;
+        const next = { ...prev };
+        delete next[id];
+        return next;
+      });
+
+      if (id === activeAppId && !creatingNew) {
+        if (remaining.length > 0) {
+          void handleSelectApp(remaining[remaining.length - 1]!);
+        } else {
+          pendingAskCheckSeqRef.current += 1;
+          selectingAppIdRef.current = null;
+          setInitialBuild(null);
+          setEditMode(false);
+          workbenchSidebar.setEditMode(false);
+          setCreatingNew(true);
+          workbenchSidebar.setCreatingNew(true);
+        }
+      }
+      toast.success(
+        t('workbench.actions.toastStopped', {
+          name: appName,
+          defaultValue: `已停止「${appName}」运行`,
+        }),
+      );
+    },
+    [activeAppId, creatingNew, handleSelectApp, snapshot?.manifest.apps, t],
+  );
 
   const enterEditMode = useCallback(() => {
     setBuilderExitMounted(false);
@@ -1117,11 +1305,15 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
         void handleTogglePinApp();
       } else if (action.type === 'export-seedapp') {
         void handleExportSeedApp();
+      } else if (action.type === 'reload') {
+        void handleReloadApp(action.appId);
+      } else if (action.type === 'stop') {
+        handleStopApp(action.appId);
       } else if (action.type === 'delete') {
         void handleDeleteApp();
       }
     });
-  }, [activeApp, activeAppId, enterEditMode, exitEditMode, handleDeleteApp, handleExportSeedApp, handlePickAndInspectSeedApp, handleSelectApp, handleTogglePinApp, openHistoryPopover]);
+  }, [activeApp, activeAppId, enterEditMode, exitEditMode, handleDeleteApp, handleExportSeedApp, handlePickAndInspectSeedApp, handleReloadApp, handleSelectApp, handleStopApp, handleTogglePinApp, openHistoryPopover]);
 
   const isBuildProfile = editMode || Boolean(activeInitialBuild);
   const syncedBuilderPanelOpen = isBuildProfile && (builderPanelOpen || Boolean(pendingPrompt));
@@ -1140,7 +1332,7 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
 
   // Global in-app shortcuts (including events forwarded from sandboxed workbench iframe)
   useEffect(() => {
-    if (loading) return;
+    if (loading || !active) return;
     const isHeroView = !activeInitialBuild && (creatingNew || !snapshot?.manifest.apps.length);
     const isCenteredClarify = Boolean(
       activeInitialBuild &&
@@ -1204,6 +1396,7 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
       window.removeEventListener('seed:workbench-shortcut-keydown', onIframeShortcut);
     };
   }, [
+    active,
     activeApp,
     activeAppId,
     creatingNew,
@@ -1249,7 +1442,12 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
     workbenchSidebar.setAppEditing(appId, true);
     workbenchSidebar.setEditMode(true);
     setBuilderPanelOpen(true);
-    setRuntimeError(null);
+    setRuntimeErrorsByAppId((prev) => {
+      if (!(appId in prev)) return prev;
+      const next = { ...prev };
+      delete next[appId];
+      return next;
+    });
     activitySeqRef.current += 1;
     setAiActivity({
       active: true,
@@ -1342,6 +1540,12 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
       });
       toast.success(t('workbench.historyDrawer.rolledBack'));
       setHistoryOpen(false);
+      setRuntimeErrorsByAppId((prev) => {
+        if (!(targetId in prev)) return prev;
+        const next = { ...prev };
+        delete next[targetId];
+        return next;
+      });
       await refreshSnapshot();
       await loadBundleForApp(targetId);
     } catch (error) {
@@ -1355,16 +1559,19 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
     targetAppId: string,
     inlineError?: { message: string; stack?: string; source?: string },
   ) => {
-    const fallbackError = runtimeError?.appId === targetAppId ? runtimeError : null;
+    const fallbackError = runtimeErrorsByAppId[targetAppId] ?? null;
     const message = inlineError?.message?.trim() || fallbackError?.message?.trim() || '请检查最近一次运行错误';
     const stackText = inlineError?.stack?.trim() || fallbackError?.stack?.trim() || '';
     if (inlineError?.message?.trim()) {
-      setRuntimeError({
-        appId: targetAppId,
-        message: inlineError.message.trim(),
-        ...(inlineError.stack ? { stack: inlineError.stack } : {}),
-        timestamp: new Date().toISOString(),
-      });
+      setRuntimeErrorsByAppId((prev) => ({
+        ...prev,
+        [targetAppId]: {
+          appId: targetAppId,
+          message: inlineError.message.trim(),
+          ...(inlineError.stack ? { stack: inlineError.stack } : {}),
+          timestamp: new Date().toISOString(),
+        },
+      }));
     }
     const stackSnippet = stackText
       ? `\n\n错误堆栈摘要：\n\`\`\`\n${stackText.split('\n').slice(0, 6).join('\n')}\n\`\`\``
@@ -1661,6 +1868,28 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
   const animateDrawerHorizontal = drawerLayoutAnimated;
   const animateStagePane = Boolean(drawerLayoutAnimated && !resizingCopilotPanel);
 
+  const derivedApps = snapshot?.manifest.apps ?? [];
+  const derivedShowHero = !activeInitialBuild && (creatingNew || derivedApps.length === 0);
+  const shouldMountActive = Boolean(!loading && !derivedShowHero && !derivedIsCenteredClarify && activeAppId);
+  const renderMountedAppIds =
+    shouldMountActive && !mountedAppIds.includes(activeAppId) ? [...mountedAppIds, activeAppId] : mountedAppIds;
+  mountedAppIdsRef.current = renderMountedAppIds;
+
+  useEffect(() => {
+    if (!shouldMountActive || !activeAppId) return;
+    setMountedAppIds((prev) => (prev.includes(activeAppId) ? prev : [...prev, activeAppId]));
+  }, [shouldMountActive, activeAppId]);
+
+  useEffect(() => {
+    workbenchSidebar.setMountedAppIds(renderMountedAppIds);
+  }, [renderMountedAppIds]);
+
+  useEffect(() => {
+    return () => {
+      workbenchSidebar.setMountedAppIds([]);
+    };
+  }, []);
+
   useLayoutEffect(() => {
     if (loading || !derivedEffectiveAppId) return;
     lastDrawerLayoutRef.current = {
@@ -1793,35 +2022,59 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
 
   const sandboxViewportContent = (
     <div className="relative flex min-h-0 flex-1 flex-col">
-      {activeAppId && (
-        <WorkbenchSandboxFrame
-          appId={activeAppId}
-          bundle={activeBundle}
-          resolvedTheme={resolvedTheme}
-          selectMode={selectMode}
-          canvasSelections={canvasSelections}
-          activeSelectionId={activeSelectionId}
-          focusRequest={focusSelectionReq}
-          previewScale={stageScale}
-          voiceShortcutLabel={voiceShortcutLabel}
-          aiActivity={showGeneratingCanvas ? null : aiActivity}
-          onElementSelected={handleElementSelected}
-          onSelectModeChange={setSelectMode}
-          onSelectionCleared={handleClearSelections}
-          onActiveSelectionChange={setActiveSelectionId}
-          onUpdateSelectionComment={handleUpdateSelectionComment}
-          onRemoveSelection={handleRemoveSelection}
-          onSelectionsRectsChange={handleSelectionsRectsChange}
-          onBundleMounted={({ appId: mountedId, source }) => {
-            if (source === 'staging' && mountedId === effectiveAppId) {
-              setLivePreviewMountedAppId(mountedId);
+      {renderMountedAppIds.map((mountedId) => {
+        const isCurrentApp = mountedId === activeAppId && !showHero && !isCenteredClarify;
+        const isFrameActive = active && isCurrentApp;
+        return (
+          <div
+            key={mountedId}
+            data-workbench-frame-app-id={mountedId}
+            data-workbench-frame-active={isCurrentApp ? 'true' : 'false'}
+            aria-hidden={!isCurrentApp || undefined}
+            inert={!isCurrentApp ? true : undefined}
+            className={
+              isCurrentApp
+                ? 'relative z-10 flex h-full min-h-0 w-full flex-1 flex-col'
+                : 'pointer-events-none opacity-0 [contain:strict] absolute inset-0 z-0 flex h-full min-h-0 w-full flex-col'
             }
-          }}
-          onRuntimeError={(err) => setRuntimeError({ ...err, timestamp: new Date().toISOString() })}
-          onRequestAutoFix={handleRequestAutoFix}
-          onRequestRollback={(targetAppId) => void openHistoryPopover(targetAppId)}
-        />
-      )}
+          >
+            <WorkbenchSandboxFrame
+              key={`${mountedId}:${frameReloadNonceByAppId[mountedId] ?? 0}`}
+              appId={mountedId}
+              active={isFrameActive}
+              bundle={bundlesByAppId[mountedId] ?? null}
+              resolvedTheme={resolvedTheme}
+              selectMode={isFrameActive ? selectMode : false}
+              canvasSelections={isFrameActive ? canvasSelections : EMPTY_CANVAS_SELECTIONS}
+              activeSelectionId={isFrameActive ? activeSelectionId : null}
+              focusRequest={isFrameActive ? focusSelectionReq : null}
+              previewScale={stageScale}
+              voiceShortcutLabel={voiceShortcutLabel}
+              aiActivity={isFrameActive && !showGeneratingCanvas ? aiActivity : null}
+              onElementSelected={handleElementSelected}
+              onSelectModeChange={setSelectMode}
+              onSelectionCleared={handleClearSelections}
+              onActiveSelectionChange={setActiveSelectionId}
+              onUpdateSelectionComment={handleUpdateSelectionComment}
+              onRemoveSelection={handleRemoveSelection}
+              onSelectionsRectsChange={handleSelectionsRectsChange}
+              onBundleMounted={({ appId: mountedAppId, source }) => {
+                if (source === 'staging' && mountedAppId === effectiveAppId) {
+                  setLivePreviewMountedAppId(mountedAppId);
+                }
+              }}
+              onRuntimeError={(err) =>
+                setRuntimeErrorsByAppId((prev) => ({
+                  ...prev,
+                  [err.appId]: { ...err, timestamp: new Date().toISOString() },
+                }))
+              }
+              onRequestAutoFix={handleRequestAutoFix}
+              onRequestRollback={(targetAppId) => void openHistoryPopover(targetAppId)}
+            />
+          </div>
+        );
+      })}
 
       <AnimatePresence>
         {showGeneratingCanvas && activeInitialBuild && (
@@ -1867,16 +2120,27 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
         {(resizingBuilderPanel || resizingCopilotPanel) && (
           <div className="fixed inset-0 z-50 cursor-col-resize select-none" aria-hidden="true" />
         )}
-        {showHero ? (
-          <WorkbenchNewHero
-            busy={scaffolding}
-            resolvedTheme={resolvedTheme}
-            voiceShortcutLabel={voiceShortcutLabel}
-            voiceTriggerSeq={voiceTriggerSeq}
-            onSubmitPrompt={(input) => void handleStartFromHero(input)}
-          />
-        ) : (
-          <div ref={splitContainerRef} className="relative flex min-h-0 flex-1 overflow-hidden">
+        {showHero && (
+          <div className="relative z-20 flex h-full min-h-0 flex-1 flex-col bg-[var(--seed-canvas-bg)]">
+            <WorkbenchNewHero
+              busy={scaffolding}
+              resolvedTheme={resolvedTheme}
+              voiceShortcutLabel={voiceShortcutLabel}
+              voiceTriggerSeq={voiceTriggerSeq}
+              onSubmitPrompt={(input) => void handleStartFromHero(input)}
+            />
+          </div>
+        )}
+        <div
+          ref={splitContainerRef}
+          aria-hidden={showHero || undefined}
+          inert={showHero ? true : undefined}
+          className={
+            showHero
+              ? 'pointer-events-none opacity-0 [contain:strict] absolute inset-0 z-0 flex min-h-0 flex-1 overflow-hidden'
+              : 'relative z-10 flex min-h-0 flex-1 overflow-hidden'
+          }
+        >
             <div
               data-slot="workbench-stage-pane"
               data-state={isCenteredClarify ? 'hidden' : 'open'}
@@ -1895,47 +2159,43 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
                   : 'none',
               }}
             >
-              {!isCenteredClarify && (
-                <>
-                  <WorkbenchPreviewStage
-                    editChrome={isEditStage}
-                    device={isEditStage ? previewDevice : 'desktop'}
-                    onDeviceChange={handlePreviewDeviceChange}
-                    zoom={isEditStage ? previewZoom : 'auto'}
-                    onZoomChange={handlePreviewZoomChange}
-                    orientation={isEditStage ? previewOrientation : 'portrait'}
-                    onOrientationChange={handlePreviewOrientationChange}
-                    selectMode={isEditStage ? selectMode : false}
-                    selectionCount={isEditStage ? canvasSelections.length : 0}
-                    onToggleSelectMode={
-                      isEditStage && !showGeneratingCanvas ? handleToggleSelectMode : undefined
-                    }
-                    onScaleChange={setStageScale}
-                    banners={sharedBanners}
-                  >
-                    {sandboxViewportContent}
-                  </WorkbenchPreviewStage>
+              <WorkbenchPreviewStage
+                editChrome={isEditStage}
+                device={isEditStage ? previewDevice : 'desktop'}
+                onDeviceChange={handlePreviewDeviceChange}
+                zoom={isEditStage ? previewZoom : 'auto'}
+                onZoomChange={handlePreviewZoomChange}
+                orientation={isEditStage ? previewOrientation : 'portrait'}
+                onOrientationChange={handlePreviewOrientationChange}
+                selectMode={isEditStage ? selectMode : false}
+                selectionCount={isEditStage ? canvasSelections.length : 0}
+                onToggleSelectMode={
+                  isEditStage && !showGeneratingCanvas ? handleToggleSelectMode : undefined
+                }
+                onScaleChange={setStageScale}
+                banners={sharedBanners}
+              >
+                {sandboxViewportContent}
+              </WorkbenchPreviewStage>
 
-                  {!isEditStage && copilotDocked && !copilotOpen && (
-                    <div className={`pointer-events-auto absolute ${copilotCornerPosClass} z-30`}>
-                      <Tooltip
-                        content={t('workbench.actions.expandCopilot', '展开业务助手')}
-                        shortcut={formatShortcutTooltip(shortcutBindings.toggleAssistant)}
-                        side={isCopilotLeftCorner ? 'right' : 'left'}
-                      >
-                        <button
-                          type="button"
-                          onClick={() => setCopilotOpen(true)}
-                          aria-label={t('workbench.actions.openCopilotAria', '打开工作台业务助手')}
-                          style={getLiquidGlassFloatingStyle(resolvedTheme === 'dark' ? 'dark' : 'light', 'launcher')}
-                          className="grid h-10 w-10 cursor-pointer place-items-center rounded-full text-foreground transition-[transform,background-color] hover:scale-[1.04] hover:bg-black/[0.04] dark:hover:bg-white/[0.08]"
-                        >
-                          <WorkbenchAssistantIcon className="h-[19px] w-[19px] text-foreground" />
-                        </button>
-                      </Tooltip>
-                    </div>
-                  )}
-                </>
+              {!isCenteredClarify && !isEditStage && copilotDocked && !copilotOpen && (
+                <div className={`pointer-events-auto absolute ${copilotCornerPosClass} z-30`}>
+                  <Tooltip
+                    content={t('workbench.actions.expandCopilot', '展开业务助手')}
+                    shortcut={formatShortcutTooltip(shortcutBindings.toggleAssistant)}
+                    side={isCopilotLeftCorner ? 'right' : 'left'}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => setCopilotOpen(true)}
+                      aria-label={t('workbench.actions.openCopilotAria', '打开工作台业务助手')}
+                      style={getLiquidGlassFloatingStyle(resolvedTheme === 'dark' ? 'dark' : 'light', 'launcher')}
+                      className="grid h-10 w-10 cursor-pointer place-items-center rounded-full text-foreground transition-[transform,background-color] hover:scale-[1.04] hover:bg-black/[0.04] dark:hover:bg-white/[0.08]"
+                    >
+                      <WorkbenchAssistantIcon className="h-[19px] w-[19px] text-foreground" />
+                    </button>
+                  </Tooltip>
+                </div>
               )}
             </div>
 
@@ -2003,7 +2263,7 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
                     }`}
                   />
                 )}
-                {(isEditStage || builderExitMounted) && (
+                {!showHero && (isEditStage || builderExitMounted) && (
                   <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col">
                     <WorkbenchAssistantPanel
                       appId={effectiveAppId}
@@ -2110,7 +2370,7 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
                       }`}
                     />
                   )}
-                  {(!isEditStage || copilotExitMounted) && (
+                  {!showHero && (!isEditStage || copilotExitMounted) && (
                     <div
                       key="copilot-panel-wrap"
                       className={copilotDocked ? 'flex h-full min-h-0 min-w-0 flex-1 flex-col' : 'h-full w-full'}
@@ -2145,7 +2405,6 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
               </div>
             )}
           </div>
-        )}
 
       <WorkbenchCloudModal
         open={cloudOpen}

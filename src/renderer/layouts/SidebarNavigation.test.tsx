@@ -210,4 +210,60 @@ describe('host-rendered plugin and workbench navigation', () => {
     });
     expect(button.querySelector('.animate-spin')).toBeNull();
   });
+
+  it('shows background running dot for inactive mounted apps and dispatches reload/stop from context menu', async () => {
+    workbenchSidebar.resetForTest({
+      loaded: true,
+      activeAppId: 'app-1',
+      creatingNew: false,
+      runningAppIds: [],
+      mountedAppIds: ['app-1', 'app-2'],
+      apps: [
+        {
+          id: 'app-1',
+          name: 'Active Workbench',
+          description: '',
+          icon: 'layout-grid',
+          pinned: false,
+          order: 0,
+          updatedAt: '2026-11-28T09:00:00Z',
+        },
+        {
+          id: 'app-2',
+          name: 'Background Workbench',
+          description: '',
+          icon: 'layout-grid',
+          pinned: false,
+          order: 1,
+          updatedAt: '2026-11-28T08:00:00Z',
+        },
+      ],
+    });
+    const wbAction = vi.fn();
+    dispose.push(workbenchSidebar.onAction(wbAction));
+
+    const i18n = i18next.createInstance();
+    void i18n.init({ lng: 'zh-CN', defaultNS: 'app', resources: seedI18nResources, initAsync: false });
+    render(
+      <I18nextProvider i18n={i18n}>
+        <SidebarNavigation view="workbench" onNavigate={vi.fn()} onOpenPlugin={vi.fn()} />
+      </I18nextProvider>,
+    );
+
+    const list = screen.getByRole('list', { name: '工作台' });
+    const buttons = Array.from(list.querySelectorAll('button'));
+    expect(buttons).toHaveLength(2);
+    expect(buttons[0]?.querySelector('[data-workbench-bg-running="true"]')).toBeNull();
+    expect(buttons[1]?.querySelector('[data-workbench-bg-running="true"]')).toBeTruthy();
+
+    fireEvent.contextMenu(buttons[1]!, { clientX: 120, clientY: 160 });
+    const reloadItem = await screen.findByRole('menuitem', { name: '重新加载' });
+    fireEvent.click(reloadItem);
+    expect(wbAction).toHaveBeenLastCalledWith({ type: 'reload', appId: 'app-2' });
+
+    fireEvent.contextMenu(buttons[1]!, { clientX: 120, clientY: 160 });
+    const stopItem = await screen.findByRole('menuitem', { name: '停止运行' });
+    fireEvent.click(stopItem);
+    expect(wbAction).toHaveBeenLastCalledWith({ type: 'stop', appId: 'app-2' });
+  });
 });

@@ -1,4 +1,4 @@
-import { Check, ChevronLeft, ChevronRight, Cloud, Download, History, MoreHorizontal, Pencil, Pin, PinOff, Plus, Trash2, Users, icons } from 'lucide-react';
+import { Check, ChevronLeft, ChevronRight, Cloud, Download, History, MoreHorizontal, Pencil, Pin, PinOff, Plus, RotateCw, Square, Trash2, Users, icons } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Fragment, useSyncExternalStore, type ReactNode, type Ref } from 'react';
 import type { SeedCatalogPlugin, SeedInstalledPlugin } from '../../shared/contracts';
@@ -114,6 +114,9 @@ export function AppHeader({
   const isWorkbenchClarifying = Boolean(
     activeWorkbenchApp && workbenchState.clarifyingAppIds.includes(activeWorkbenchApp.id),
   );
+  const isWorkbenchMounted = Boolean(
+    activeWorkbenchApp && workbenchState.mountedAppIds.includes(activeWorkbenchApp.id),
+  );
   const workbenchMoreMenu = activeWorkbenchApp ? (
     <DropdownMenuRoot>
       <Tooltip content={t('workbench.header.moreActions', '更多操作')} side="bottom">
@@ -128,6 +131,25 @@ export function AppHeader({
         </DropdownMenuTrigger>
       </Tooltip>
       <DropdownMenuContent align="end" side="bottom" className="min-w-[124px]">
+        {!isWorkbenchClarifying && (
+          <>
+            <DropdownMenuItem
+              icon={<RotateCw size={14} strokeWidth={1.8} aria-hidden="true" />}
+              onSelect={() => workbenchSidebar.dispatchAction({ type: 'reload', appId: activeWorkbenchApp.id })}
+            >
+              {t('workbench.header.reload', '重新加载')}
+            </DropdownMenuItem>
+            {isWorkbenchMounted && (
+              <DropdownMenuItem
+                icon={<Square size={14} strokeWidth={1.8} aria-hidden="true" />}
+                onSelect={() => workbenchSidebar.dispatchAction({ type: 'stop', appId: activeWorkbenchApp.id })}
+              >
+                {t('workbench.header.stop', '停止运行')}
+              </DropdownMenuItem>
+            )}
+            <DropdownMenuSeparator />
+          </>
+        )}
         <DropdownMenuItem
           icon={<Pencil size={14} strokeWidth={1.8} aria-hidden="true" />}
           onSelect={() => workbenchSidebar.dispatchAction({ type: 'rename' })}
@@ -283,6 +305,7 @@ export function AppHeader({
           </Button>
         </Tooltip>
       )}
+      {activeWorkbenchApp && !workbenchState.editMode && workbenchMoreMenu}
       {activeWorkbenchApp && workbenchState.editMode && (
         <>
           <span

@@ -63,6 +63,10 @@ export default function App() {
   const [history, dispatchHistory] = useReducer(navigationHistory, initialHistory);
   const page = history.pages[history.index]!;
   const { view, query: pluginQuery = '' } = page;
+  const [workbenchMounted, setWorkbenchMounted] = useState(() => view === 'workbench');
+  useEffect(() => {
+    if (view === 'workbench') setWorkbenchMounted(true);
+  }, [view]);
   const pluginRoute = page.view === 'plugin-view' ? page.pluginRoute : undefined;
   const selectedPluginId = page.view === 'plugins' ? page.pluginId ?? '' : '';
   const pluginSettingsTarget = page.view === 'plugins' ? page.settingsTarget : undefined;
@@ -431,22 +435,38 @@ export default function App() {
             }
           />
           <div className="seed-inset-canvas relative flex min-h-0 min-w-0 flex-col overflow-hidden rounded-[12px] border border-[var(--seed-canvas-border)] bg-[var(--seed-canvas-bg)] shadow-[var(--seed-canvas-shadow)]">
-            <main
-              className={`h-full min-h-0 min-w-0 ${view === 'workbench' ? 'overflow-hidden p-0' : 'overflow-auto px-8 py-5 max-[980px]:px-6'}`}
-            >
-            {view === 'workbench' && (
-              <PluginToolDisplayNamesProvider
-                displayNames={snapshot.agentToolDisplayNames}
-                toolMeta={snapshot.agentToolMeta}
-                plugins={snapshot.plugins}
-                developerMode={snapshot.pluginDevelopmentEnabled}
+            {workbenchMounted && (
+              <div
+                data-slot="workbench-view-host"
+                data-state={view === 'workbench' ? 'active' : 'hidden'}
+                role={view === 'workbench' ? 'main' : undefined}
+                aria-hidden={view !== 'workbench' || undefined}
+                inert={view !== 'workbench' ? true : undefined}
+                className={
+                  view === 'workbench'
+                    ? 'relative z-10 h-full min-h-0 min-w-0 overflow-hidden'
+                    : 'pointer-events-none opacity-0 [contain:strict] absolute inset-0 z-0 overflow-hidden'
+                }
               >
-                <WorkbenchPage resolvedTheme={resolvedTheme} />
-              </PluginToolDisplayNamesProvider>
+                <PluginToolDisplayNamesProvider
+                  displayNames={snapshot.agentToolDisplayNames}
+                  toolMeta={snapshot.agentToolMeta}
+                  plugins={snapshot.plugins}
+                  developerMode={snapshot.pluginDevelopmentEnabled}
+                >
+                  <WorkbenchPage
+                    key={snapshot.user.id}
+                    resolvedTheme={resolvedTheme}
+                    active={view === 'workbench'}
+                  />
+                </PluginToolDisplayNamesProvider>
+              </div>
             )}
-            {view === 'plugin-view' && pluginRoute && routePluginEnabled && (
-              <PluginViewSurface pluginId={pluginRoute.pluginId} target={pluginRoute} onNavigationChange={setPluginNavigation} />
-            )}
+            {view !== 'workbench' && (
+              <main className="relative z-10 h-full min-h-0 min-w-0 overflow-auto bg-[var(--seed-canvas-bg)] px-8 py-5 max-[980px]:px-6">
+                {view === 'plugin-view' && pluginRoute && routePluginEnabled && (
+                  <PluginViewSurface pluginId={pluginRoute.pluginId} target={pluginRoute} onNavigationChange={setPluginNavigation} />
+                )}
             {view === 'plugins' && (
               <PluginsPage
                 appName={snapshot.appName}
@@ -603,7 +623,8 @@ export default function App() {
             )}
             {view === 'shortcuts' && <ShortcutsPage platform={snapshot.platform} />}
             {view === 'usage' && <UsagePage plugins={plugins} user={snapshot.user} />}
-            </main>
+              </main>
+            )}
           </div>
         </section>
         {windowNavigation}

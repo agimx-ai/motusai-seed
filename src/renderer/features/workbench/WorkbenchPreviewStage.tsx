@@ -178,7 +178,6 @@ export function WorkbenchPreviewStage({
   const { bindings: shortcutBindings } = useKeyboardShortcuts();
   const stageBodyRef = useRef<HTMLDivElement>(null);
   const frameRef = useRef<HTMLDivElement>(null);
-  const bezelScaleRef = useRef<HTMLDivElement>(null);
   const viewportRef = useRef<HTMLDivElement>(null);
   const zoomLabelRef = useRef<HTMLSpanElement>(null);
   const [innerZoom, setInnerZoom] = useState<WorkbenchPreviewZoom>('auto');
@@ -219,23 +218,28 @@ export function WorkbenchPreviewStage({
           frameRef.current.style.width = `${nextMetrics.outerVisualWidth}px`;
           frameRef.current.style.height = `${nextMetrics.outerVisualHeight}px`;
         }
-        if (bezelScaleRef.current) {
-          bezelScaleRef.current.style.width = `${nextMetrics.outerLogicalWidth}px`;
-          bezelScaleRef.current.style.height = `${nextMetrics.outerLogicalHeight}px`;
+        if (viewportRef.current) {
+          viewportRef.current.style.width = `${nextMetrics.outerLogicalWidth}px`;
+          viewportRef.current.style.height = `${nextMetrics.outerLogicalHeight}px`;
           if (useGpuTransform && nextMetrics.scale !== 1) {
-            bezelScaleRef.current.style.setProperty('zoom', '1');
-            bezelScaleRef.current.style.transform = `scale(${nextMetrics.scale})`;
-            bezelScaleRef.current.style.transformOrigin = '0 0';
+            viewportRef.current.style.setProperty('zoom', '1');
+            viewportRef.current.style.transform = `scale(${nextMetrics.scale})`;
+            viewportRef.current.style.transformOrigin = '0 0';
           } else {
-            bezelScaleRef.current.style.transform = '';
-            bezelScaleRef.current.style.transformOrigin = '';
-            bezelScaleRef.current.style.setProperty('zoom', String(nextMetrics.scale));
+            viewportRef.current.style.transform = '';
+            viewportRef.current.style.transformOrigin = '';
+            viewportRef.current.style.setProperty('zoom', String(nextMetrics.scale));
           }
         }
       } else {
-        if (isFramedViewport && frameRef.current) {
-          frameRef.current.style.width = `${nextMetrics.visualWidth}px`;
-          frameRef.current.style.height = `${nextMetrics.visualHeight}px`;
+        if (frameRef.current) {
+          if (isFramedViewport) {
+            frameRef.current.style.width = `${nextMetrics.visualWidth}px`;
+            frameRef.current.style.height = `${nextMetrics.visualHeight}px`;
+          } else {
+            frameRef.current.style.width = '';
+            frameRef.current.style.height = '';
+          }
         }
         if (viewportRef.current) {
           if (!isFramedViewport && nextMetrics.scale === 1) {
@@ -527,75 +531,59 @@ export function WorkbenchPreviewStage({
             : undefined
         }
       >
-        {isHardwareBezel ? (
-          <div
-            ref={frameRef}
-            data-workbench-stage-frame={effectiveDevice}
-            className={`${isManualZoom ? 'm-auto ' : ''}relative shrink-0 overflow-visible`}
-            style={{
-              width: `${metrics.outerVisualWidth}px`,
-              height: `${metrics.outerVisualHeight}px`,
-            }}
-          >
-            <div
-              ref={bezelScaleRef}
-              style={{
-                width: `${metrics.outerLogicalWidth}px`,
-                height: `${metrics.outerLogicalHeight}px`,
-                zoom: metrics.scale,
-              }}
-            >
-              <WorkbenchDeviceBezel
-                device={effectiveDevice}
-                orientation={orientation}
-                screenWidth={metrics.logicalWidth}
-                screenHeight={metrics.logicalHeight}
-              >
-                <div
-                  data-workbench-stage-viewport={effectiveDevice}
-                  className="flex h-full w-full flex-col"
-                >
-                  {children}
-                </div>
-              </WorkbenchDeviceBezel>
-            </div>
-          </div>
-        ) : (
-          <div
-            ref={frameRef}
-            data-workbench-stage-frame={effectiveDevice}
-            className={
-              isFramedViewport
+        <div
+          ref={frameRef}
+          data-workbench-stage-frame={effectiveDevice}
+          className={
+            isHardwareBezel
+              ? `${isManualZoom ? 'm-auto ' : ''}relative shrink-0 overflow-visible`
+              : isFramedViewport
                 ? 'relative m-auto shrink-0 overflow-hidden rounded-xl border border-border/85 bg-background shadow-[0_14px_40px_-14px_rgba(15,23,42,0.22)] dark:shadow-[0_18px_48px_-14px_rgba(0,0,0,0.55)]'
                 : 'relative h-full w-full shrink-0 overflow-hidden bg-background'
-            }
-            style={
-              isFramedViewport
+          }
+          style={
+            isHardwareBezel
+              ? {
+                  width: `${metrics.outerVisualWidth}px`,
+                  height: `${metrics.outerVisualHeight}px`,
+                }
+              : isFramedViewport
                 ? {
                     width: `${metrics.visualWidth}px`,
                     height: `${metrics.visualHeight}px`,
                   }
                 : undefined
-            }
-          >
-            <div
-              ref={viewportRef}
-              data-workbench-stage-viewport={effectiveDevice}
-              className="flex flex-col"
-              style={
-                !isFramedViewport && metrics.scale === 1
+          }
+        >
+          <div
+            ref={viewportRef}
+            className="flex flex-col"
+            style={
+              isHardwareBezel
+                ? {
+                    width: `${metrics.outerLogicalWidth}px`,
+                    height: `${metrics.outerLogicalHeight}px`,
+                    zoom: metrics.scale,
+                  }
+                : !isFramedViewport && metrics.scale === 1
                   ? { width: '100%', height: '100%' }
                   : {
                       width: `${metrics.logicalWidth}px`,
                       height: `${metrics.logicalHeight}px`,
                       zoom: metrics.scale,
                     }
-              }
+            }
+          >
+            <WorkbenchDeviceBezel
+              device={effectiveDevice}
+              orientation={orientation}
+              screenWidth={metrics.logicalWidth}
+              screenHeight={metrics.logicalHeight}
             >
               {children}
-            </div>
+            </WorkbenchDeviceBezel>
           </div>
-        )}
+        </div>
       </div>
     </div>
   );

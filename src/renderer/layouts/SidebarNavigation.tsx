@@ -9,13 +9,17 @@ import {
   LayoutGrid,
   Loader2,
   Pin,
+  Play,
+  RotateCw,
   Search,
   SlidersHorizontal,
+  Square,
   X,
   icons,
 } from 'lucide-react';
 import { ThemedIcon, Tooltip } from '@motus-ai/seed-sdk/react';
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { cx, type View } from '../lib/display';
 import { pluginSidebar, type PluginSidebarEntry } from '../features/plugins/plugin-sidebar';
@@ -68,11 +72,37 @@ export function SidebarNavigation({
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [sortMode, setSortMode] = useState<'recent' | 'name'>('recent');
+  const [contextMenu, setContextMenu] = useState<{ appId: string; x: number; y: number } | null>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const contextMenuRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (searchOpen) searchInputRef.current?.focus();
   }, [searchOpen]);
+
+  useEffect(() => {
+    if (!contextMenu) return;
+    const handlePointerDown = (event: PointerEvent) => {
+      if (contextMenuRef.current && event.target instanceof Node && contextMenuRef.current.contains(event.target)) {
+        return;
+      }
+      setContextMenu(null);
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setContextMenu(null);
+    };
+    const handleDismiss = () => setContextMenu(null);
+    window.addEventListener('pointerdown', handlePointerDown, true);
+    window.addEventListener('keydown', handleKeyDown, true);
+    window.addEventListener('scroll', handleDismiss, true);
+    window.addEventListener('blur', handleDismiss);
+    return () => {
+      window.removeEventListener('pointerdown', handlePointerDown, true);
+      window.removeEventListener('keydown', handleKeyDown, true);
+      window.removeEventListener('scroll', handleDismiss, true);
+      window.removeEventListener('blur', handleDismiss);
+    };
+  }, [contextMenu]);
 
   useEffect(() => {
     if (view !== 'plugin-view' || !selectedKey) return;
@@ -371,6 +401,7 @@ export function SidebarNavigation({
           <ul className="m-0 grid gap-0.5 p-0" aria-label={t('nav.workbench')}>
             {filteredApps.map((app) => {
               const active = view === 'workbench' && !workbenchState.creatingNew && workbenchState.activeAppId === app.id;
+              const isMounted = workbenchState.mountedAppIds.includes(app.id);
               const running =
                 workbenchState.runningAppIds.includes(app.id) ||
                 workbenchState.pendingAskAppIds.includes(app.id);
@@ -379,6 +410,14 @@ export function SidebarNavigation({
                   <button
                     type="button"
                     onClick={() => handleSelectWorkbenchApp(app.id)}
+                    onContextMenu={(event) => {
+                      event.preventDefault();
+                      setContextMenu({
+                        appId: app.id,
+                        x: Math.max(8, Math.min(event.clientX, window.innerWidth - 168)),
+                        y: Math.max(8, Math.min(event.clientY, window.innerHeight - 120)),
+                      });
+                    }}
                     aria-current={active ? 'page' : undefined}
                     className={cx(
                       'group/app flex h-8 w-full min-w-0 items-center gap-2.5 rounded-[10px] px-3 text-left text-[13.5px] transition-colors focus-visible:outline-none',
@@ -404,6 +443,14 @@ export function SidebarNavigation({
                       </span>
                     )}
                     <SidebarNavigationLabel title={app.name} />
+                    {isMounted && !active && !running && (
+                      <span
+                        data-workbench-bg-running="true"
+                        title={t('workbench.header.runningInBackground', '后台运行中')}
+                        aria-label={t('workbench.header.runningInBackground', '后台运行中')}
+                        className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-500/75"
+                      />
+                    )}
                     {app.pinned && (
                       <Pin
                         size={12}
@@ -423,6 +470,62 @@ export function SidebarNavigation({
           </div>
         )}
       </div>
+      {contextMenu &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            ref={contextMenuRef}
+            role="menu"
+            style={{ left: `${contextMenu.x}px`, top: `${contextMenu.y}px` }}
+            className="fixed z-[80] min-w-[144px] rounded-xl border border-border bg-popover p-1 text-popover-foreground shadow-lg"
+          >
+            {workbenchState.mountedAppIds.includes(contextMenu.appId) ? (
+              <>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    const targetId = contextMenu.appId;
+                    setContextMenu(null);
+                    workbenchSidebar.dispatchAction({ type: 'reload', appId: targetId });
+                  }}
+                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12.5px] text-foreground transition-colors hover:bg-muted focus-visible:outline-none"
+                >
+                  <RotateCw size={13.5} strokeWidth={1.8} aria-hidden="true" className="shrink-0 text-muted-foreground" />
+                  <span>{t('workbench.header.reload', '重新加载')}</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    const targetId = contextMenu.appId;
+                    setContextMenu(null);
+                    workbenchSidebar.dispatchAction({ type: 'stop', appId: targetId });
+                  }}
+                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12.5px] text-foreground transition-colors hover:bg-muted focus-visible:outline-none"
+                >
+                  <Square size={13.5} strokeWidth={1.8} aria-hidden="true" className="shrink-0 text-muted-foreground" />
+                  <span>{t('workbench.header.stop', '停止运行')}</span>
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  const targetId = contextMenu.appId;
+                  setContextMenu(null);
+                  handleSelectWorkbenchApp(targetId);
+                }}
+                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12.5px] text-foreground transition-colors hover:bg-muted focus-visible:outline-none"
+              >
+                <Play size={13.5} strokeWidth={1.8} aria-hidden="true" className="shrink-0 text-muted-foreground" />
+                <span>{t('workbench.header.open', '打开')}</span>
+              </button>
+            )}
+          </div>,
+          document.body,
+        )}
     </nav>
   );
 }
