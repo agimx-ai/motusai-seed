@@ -76,4 +76,18 @@ describe('workbench-sandbox-host incremental mount diff', () => {
     expect(bootstrapJs).toContain('function detectChangedSectionEntries(prevMap, nextEntries)');
     expect(bootstrapJs).not.toContain('function snapshotSections()');
   });
+
+  it('includes page inspection snapshot collector, runtime error telemetry, and valid JS syntax', () => {
+    const bootstrapJs = getWorkbenchSandboxBootstrapJs();
+    expect(bootstrapJs).toContain('seed-workbench:page-inspect-request');
+    expect(bootstrapJs).toContain('seed-workbench:page-inspect-result');
+    expect(bootstrapJs).toContain('unhandledrejection');
+    expect(bootstrapJs).toContain('data-wb-error-boundary');
+
+    const bodyWithoutImports = bootstrapJs
+      .split('\n')
+      .filter((line) => !/^\s*import\s+/.test(line))
+      .join('\n');
+    expect(() => new Function(bodyWithoutImports)).not.toThrow();
+  });
 });

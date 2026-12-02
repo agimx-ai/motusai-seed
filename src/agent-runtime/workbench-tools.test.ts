@@ -38,6 +38,7 @@ describe('workbench-build agent tools', () => {
       'workbench_list_local_file',
       'workbench_read_local_file',
       'workbench_preview_dataset',
+      'workbench_inspect_page',
     ]);
 
     const previewTool = tools.find((tool) => tool.name === 'workbench_preview_dataset')!;
@@ -165,6 +166,7 @@ describe('workbench-copilot agent tools', () => {
       'workbench_export_file',
       'workbench_list_local_file',
       'workbench_read_local_file',
+      'workbench_inspect_page',
     ]);
     expect(names).not.toContain('workbench_write_staging');
     expect(names).not.toContain('workbench_publish');
@@ -362,7 +364,7 @@ describe('ask_user interactive question tool', () => {
     const names = tools.map((t) => t.name);
 
     expect(names).not.toContain('workbench_create_app');
-    expect(names).toHaveLength(11);
+    expect(names).toHaveLength(12);
 
     // Defaults to bound appId when appId param is omitted
     const writeTool = tools.find((t) => t.name === 'workbench_write_staging')!;
@@ -380,6 +382,7 @@ describe('ask_user interactive question tool', () => {
       { name: 'workbench_verify', args: { appId: 'app-b' } },
       { name: 'workbench_publish', args: { appId: 'app-b' } },
       { name: 'workbench_git_revert', args: { appId: 'app-b', oid: 'abc123' } },
+      { name: 'workbench_inspect_page', args: { appId: 'app-b' } },
     ];
     for (const item of restrictedTools) {
       const tool = tools.find((t) => t.name === item.name)!;
@@ -421,6 +424,7 @@ describe('ask_user interactive question tool', () => {
       { name: 'workbench_write_kv', args: { appId: 'app-b', key: 'k', value: 1 } },
       { name: 'workbench_read_kv', args: { appId: 'app-b', key: 'k' } },
       { name: 'workbench_query_dataset', args: { appId: 'app-b', datasetId: 'ds' } },
+      { name: 'workbench_inspect_page', args: { appId: 'app-b' } },
     ];
     for (const item of crossAppCalls) {
       const tool = tools.find((t) => t.name === item.name)!;
@@ -683,5 +687,79 @@ describe('ask_user interactive question tool', () => {
       expect.arrayContaining(['RotateCcw', 'LucideIcon', 'LucideProps']),
     );
     expect(lucideLookup.matched.find((m) => m.file === 'workbench-ui.d.ts')?.symbols).toContain('DataTable');
+  });
+
+  it('supports summary, vision screenshot, and non-vision degradation for workbench_inspect_page without leaking base64 into details', async () => {
+    const sampleSummary = {
+      available: true,
+      appId: 'app-vis',
+      sections: [{ key: 'overview', title: '概览' }],
+      health: { isBlank: false, hasHorizontalOverflow: false, consoleErrorCount: 0, rpcErrorCount: 0 },
+      visual: { captured: true, width: 800, height: 600 },
+    };
+    const invoke = vi.fn(async (operation: Record<string, unknown>) => {
+      if (operation.includeVisual) {
+        return {
+          summary: sampleSummary,
+          screenshot: {
+            data: '/9j/4AAQSkZJRgABAQAAAQABAAD/',
+            mimeType: 'image/jpeg',
+            width: 800,
+            height: 600,
+          },
+        };
+      }
+      return {
+        summary: {
+          ...sampleSummary,
+          visual: undefined,
+        },
+      };
+    });
+
+    const visionBuildTools = buildWorkbenchBuildTools(invoke, { appId: 'app-vis', supportsImageInput: true });
+    const inspectToolVision = visionBuildTools.find((t) => t.name === 'workbench_inspect_page')!;
+
+    // 1. Default summary mode
+    const summaryRes = await inspectToolVision.execute('call-sum', {}, undefined, undefined, {} as never);
+    expect(invoke).toHaveBeenCalledWith(
+      { type: 'page.inspect', appId: 'app-vis', includeVisual: false },
+      undefined,
+    );
+    expect(summaryRes.content).toHaveLength(1);
+
+    // 2. Visual mode with vision-capable model returns image block in content but omits base64 from details
+    const visualRes = await inspectToolVision.execute(
+      'call-vis',
+      { mode: 'visual', selector: '#kpi-row' },
+      undefined,
+      undefined,
+      {} as never,
+    );
+    expect(invoke).toHaveBeenCalledWith(
+      { type: 'page.inspect', appId: 'app-vis', includeVisual: true, selector: '#kpi-row' },
+      undefined,
+    );
+    expect(visualRes.content).toHaveLength(2);
+    expect(visualRes.content[1]).toEqual({
+      type: 'image',
+      data: '/9j/4AAQSkZJRgABAQAAAQABAAD/',
+      mimeType: 'image/jpeg',
+    });
+    expect(JSON.stringify(visualRes.details)).not.toContain('/9j/4AAQ');
+
+    // 3. Visual mode with non-vision model degrades cleanly to summary with model_unsupported marker
+    const textCopilotTools = buildWorkbenchCopilotTools(invoke, { appId: 'app-vis', supportsImageInput: false });
+    const inspectToolTextOnly = textCopilotTools.find((t) => t.name === 'workbench_inspect_page')!;
+    const fallbackRes = await inspectToolTextOnly.execute('call-novis', { mode: 'visual' }, undefined, undefined, {} as never);
+    expect(invoke).toHaveBeenLastCalledWith(
+      { type: 'page.inspect', appId: 'app-vis', includeVisual: false },
+      undefined,
+    );
+    expect(fallbackRes.content).toHaveLength(1);
+    expect((fallbackRes.details as { visual?: { captured?: boolean; reason?: string } }).visual).toMatchObject({
+      captured: false,
+      reason: 'model_unsupported',
+    });
   });
 });

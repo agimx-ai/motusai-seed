@@ -461,6 +461,12 @@ export type SeedEvent =
       args: Record<string, unknown>;
     }
   | {
+      type: 'workbench.page_inspect_request';
+      requestId: string;
+      appId: string;
+      selector?: string;
+    }
+  | {
       type: 'workbench.data_invalidated';
       appId: string;
       scope: 'db' | 'kv' | 'cloud' | 'all';
@@ -636,6 +642,12 @@ export type SeedApi = {
     result?: unknown;
     error?: string;
   }): Promise<{ ok: true }>;
+  workbenchPageInspectResult(input: {
+    requestId: string;
+    ok: boolean;
+    result?: unknown;
+    error?: string;
+  }): Promise<{ ok: true }>;
   workbenchRunAI(input: {
     prompt: string;
     systemPrompt?: string;
@@ -742,6 +754,7 @@ export const ipcChannels = {
   workbenchBuildAnswerQuestion: 'seed:workbench:build-answer-question',
   workbenchCopilotSync: 'seed:workbench:copilot-sync',
   workbenchCopilotActionResult: 'seed:workbench:copilot-action-result',
+  workbenchPageInspectResult: 'seed:workbench:page-inspect-result',
   workbenchRunAI: 'seed:workbench:run-ai',
   workbenchInvokeCapability: 'seed:workbench:invoke-capability',
   workbenchVoiceStart: 'seed:workbench:voice-start',

@@ -418,6 +418,18 @@ export function registerIpc(runtime: SeedRuntime) {
       .parse(input);
     return runtime.workbenchCopilotActionResult(parsed);
   });
+  handle(ipcChannels.workbenchPageInspectResult, (_event, input) => {
+    const parsed = z
+      .object({
+        requestId: z.string().min(1).max(256),
+        ok: z.boolean(),
+        result: z.unknown().optional(),
+        error: z.string().max(4_000).optional(),
+      })
+      .strict()
+      .parse(input);
+    return runtime.workbenchPageInspectResult(parsed);
+  });
   handle(ipcChannels.workbenchRunAI, (_event, input) => {
     const parsed = z
       .object({

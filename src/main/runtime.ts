@@ -12,6 +12,12 @@ import {
   parseWorkbenchExportInput,
   type ExportDatasetPageResult,
 } from './workbench/export/workbench-exporter';
+import {
+  buildWorkbenchPageInspectSummary,
+  computeSandboxCaptureRect,
+  type WorkbenchPageInspectFramePayload,
+  type WorkbenchPageInspectVisualMeta,
+} from './workbench/workbench-page-inspect';
 import { buildConfig } from '../shared/build-config.generated';
 import {
   BUILTIN_AGENT_STORAGE_ID,
@@ -292,6 +298,10 @@ export class SeedRuntime {
     }
   >();
   private readonly pendingCopilotActions = new Map<
+    string,
+    { resolve: (value: unknown) => void; reject: (error: Error) => void; timer: NodeJS.Timeout }
+  >();
+  private readonly pendingPageInspections = new Map<
     string,
     { resolve: (value: unknown) => void; reject: (error: Error) => void; timer: NodeJS.Timeout }
   >();
@@ -3943,6 +3953,106 @@ export class SeedRuntime {
         });
         return result;
       }
+      if (operation.type === 'page.inspect') {
+        const inspectInput = z
+          .object({
+            type: z.literal('page.inspect'),
+            appId: z.string().min(1).max(64),
+            includeVisual: z.boolean().optional(),
+            selector: z.string().max(300).optional(),
+          })
+          .parse(operation);
+        const requestId = randomUUID();
+        let framePayload: WorkbenchPageInspectFramePayload | null = null;
+        try {
+          framePayload = (await new Promise<unknown>((resolve, reject) => {
+            const timer = setTimeout(() => {
+              if (this.pendingPageInspections.delete(requestId)) {
+                reject(new Error('读取工作台实时渲染页面超时，请确认工作台预览区已打开并加载完成。'));
+              }
+            }, 8_000);
+            this.pendingPageInspections.set(requestId, { resolve, reject, timer });
+            this.emit({
+              type: 'workbench.page_inspect_request',
+              requestId,
+              appId: inspectInput.appId,
+              ...(inspectInput.selector ? { selector: inspectInput.selector } : {}),
+            });
+          })) as WorkbenchPageInspectFramePayload;
+        } catch (error) {
+          return {
+            summary: {
+              available: false,
+              appId: inspectInput.appId,
+              reason: 'sandbox_not_open',
+              message: error instanceof Error ? error.message : String(error),
+            },
+          };
+        }
+
+        if (!framePayload?.snapshot || typeof framePayload.snapshot !== 'object') {
+          return {
+            summary: {
+              available: false,
+              appId: inspectInput.appId,
+              reason: 'sandbox_not_open',
+              message: '工作台实时渲染页面暂不可用或尚未挂载完成。',
+            },
+          };
+        }
+
+        let visual: WorkbenchPageInspectVisualMeta | undefined;
+        let screenshot: { data: string; mimeType: 'image/jpeg'; width: number; height: number } | undefined;
+        if (inspectInput.includeVisual) {
+          const win = this.window();
+          if (!win || win.isDestroyed() || win.isMinimized()) {
+            visual = { captured: false, reason: 'window_unavailable' };
+          } else {
+            const contentSize = win.getContentSize() as [number, number];
+            const zoomFactor = win.webContents.getZoomFactor();
+            const captureRect = computeSandboxCaptureRect(framePayload.frameRect, contentSize, zoomFactor);
+            if (!captureRect) {
+              visual = { captured: false, reason: 'frame_not_visible' };
+            } else {
+              try {
+                let image = await win.webContents.capturePage(captureRect);
+                if (image.isEmpty()) {
+                  visual = { captured: false, reason: 'capture_empty' };
+                } else {
+                  const initialSize = image.getSize();
+                  if (initialSize.width > 1280) {
+                    image = image.resize({ width: 1280, quality: 'good' });
+                  }
+                  const finalSize = image.getSize();
+                  const jpegBuffer = image.toJPEG(82);
+                  screenshot = {
+                    data: jpegBuffer.toString('base64'),
+                    mimeType: 'image/jpeg',
+                    width: finalSize.width,
+                    height: finalSize.height,
+                  };
+                  visual = {
+                    captured: true,
+                    width: finalSize.width,
+                    height: finalSize.height,
+                  };
+                }
+              } catch {
+                visual = { captured: false, reason: 'window_unavailable' };
+              }
+            }
+          }
+        }
+
+        const summary = buildWorkbenchPageInspectSummary(framePayload, {
+          liveContext: this.workbenchCopilotState.get(inspectInput.appId)?.context ?? null,
+          visual,
+        });
+        return {
+          summary,
+          ...(screenshot ? { screenshot } : {}),
+        };
+      }
       if (operation.type === 'dataset.query') {
         const safeAlias = z
           .string()
@@ -4906,6 +5016,24 @@ export class SeedRuntime {
       waiter.resolve(input.result ?? { ok: true });
     } else {
       waiter.reject(new Error(input.error || '工作台动作执行失败。'));
+    }
+    return { ok: true };
+  }
+
+  workbenchPageInspectResult(input: {
+    requestId: string;
+    ok: boolean;
+    result?: unknown;
+    error?: string;
+  }): { ok: true } {
+    const waiter = this.pendingPageInspections.get(input.requestId);
+    if (!waiter) return { ok: true };
+    this.pendingPageInspections.delete(input.requestId);
+    clearTimeout(waiter.timer);
+    if (input.ok) {
+      waiter.resolve(input.result ?? {});
+    } else {
+      waiter.reject(new Error(input.error || '工作台页面检查失败。'));
     }
     return { ok: true };
   }

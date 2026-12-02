@@ -18,6 +18,7 @@ import {
 const BUILTIN_WORKBENCH_TOOLS = [
   'workbench_create_app',
   'workbench_inspect',
+  'workbench_inspect_page',
   'workbench_install_packages',
   'workbench_write_staging',
   'workbench_verify',
@@ -978,5 +979,70 @@ describe('ChainOfThought OS permission guidance', () => {
       expect(img.src).toContain('data:image/png;base64,iVBORw0KGgo');
     });
     expect(loadToolImage).toHaveBeenCalledTimes(2);
+  });
+
+  it('summarizes workbench_inspect_page outcomes for runtime issues, visual capture, and section count', async () => {
+    const zh = i18next.createInstance();
+    await zh.init({ lng: 'zh-CN', defaultNS: 'app', resources: seedI18nResources, initAsync: false });
+    const t = zh.t.bind(zh);
+
+    expect(
+      summarizeWorkbenchToolOutcome(
+        'workbench_inspect_page',
+        { mode: 'summary' },
+        {
+          health: { consoleErrorCount: 1, rpcErrorCount: 1, hasHorizontalOverflow: true },
+          sections: [{ key: 'overview' }],
+          visual: { captured: true },
+        },
+        false,
+        false,
+        t,
+      ),
+    ).toEqual({
+      target: '',
+      badge: '3 个待修复',
+      summary: '3 个待修复',
+      failed: true,
+    });
+
+    expect(
+      summarizeWorkbenchToolOutcome(
+        'workbench_inspect_page',
+        { mode: 'visual' },
+        {
+          health: { consoleErrorCount: 0, rpcErrorCount: 0 },
+          sections: [{ key: 'overview' }, { key: 'table' }],
+          visual: { captured: true },
+        },
+        false,
+        false,
+        t,
+      ),
+    ).toEqual({
+      target: '',
+      badge: '含画面截图',
+      summary: '含画面截图',
+      failed: false,
+    });
+
+    expect(
+      summarizeWorkbenchToolOutcome(
+        'workbench_inspect_page',
+        { mode: 'summary' },
+        {
+          health: { consoleErrorCount: 0, rpcErrorCount: 0 },
+          sections: [{ key: 'overview' }, { key: 'filters' }, { key: 'table' }],
+        },
+        false,
+        false,
+        t,
+      ),
+    ).toEqual({
+      target: '',
+      badge: '3 个区域',
+      summary: '3 个区域',
+      failed: false,
+    });
   });
 });

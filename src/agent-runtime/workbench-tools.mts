@@ -239,6 +239,82 @@ export function buildInteractiveQuestionTool(askUser: InteractiveQuestionHandler
   });
 }
 
+function buildWorkbenchPageInspectionTool(
+  invoke: WorkbenchHostInvoker,
+  options: { supportsImageInput: boolean; boundAppId: string },
+): ToolDefinition {
+  const scopedAppIdParam = options.boundAppId ? Type.Optional(Type.String()) : Type.String();
+  return defineTool({
+    name: 'workbench_inspect_page',
+    label: 'Inspect Rendered Workbench Page',
+    description:
+      'Inspect the currently rendered workbench micro-app inside its sandbox preview: defaults to `mode: "summary"` (fast DOM/section skeleton, active tabs/dialogs, visible tables, charts, empty states, console/runtime/RPC errors, and layout health like blank screen, 0-size charts, or horizontal overflow). Use `mode: "visual"` only when inspecting layout craft, styling, dark/light contrast, or ambiguous chart/UI appearance (auto-degrades to summary on non-vision models).',
+    parameters: Type.Object({
+      appId: scopedAppIdParam,
+      mode: Type.Optional(Type.Union([Type.Literal('summary'), Type.Literal('visual')])),
+      selector: Type.Optional(
+        Type.String({ description: 'Optional CSS selector to inspect a specific rendered element in detail.' }),
+      ),
+    }),
+    execute: async (_id, params, signal) => {
+      const appId = resolveScopedAppId(options.boundAppId, params.appId, true);
+      const requestedMode = params.mode === 'visual' ? 'visual' : 'summary';
+      const raw = (await invoke(
+        {
+          type: 'page.inspect',
+          appId,
+          includeVisual: requestedMode === 'visual' && options.supportsImageInput,
+          ...(params.selector ? { selector: params.selector } : {}),
+        },
+        signal,
+      )) as {
+        summary?: Record<string, unknown>;
+        screenshot?: { data?: string; mimeType?: string; width?: number; height?: number };
+      } | null;
+
+      const summary =
+        raw && typeof raw === 'object' && raw.summary && typeof raw.summary === 'object'
+          ? { ...raw.summary }
+          : ({ ...(raw && typeof raw === 'object' ? raw : {}) } as Record<string, unknown>);
+
+      if (requestedMode === 'visual' && !options.supportsImageInput) {
+        const prevVisual =
+          summary.visual && typeof summary.visual === 'object' ? (summary.visual as Record<string, unknown>) : {};
+        summary.visual = {
+          ...prevVisual,
+          captured: false,
+          reason: 'model_unsupported',
+          message:
+            'The currently selected model does not support multimodal image input; returning DOM/runtime summary instead.',
+        };
+      }
+
+      const screenshot = raw?.screenshot;
+      if (
+        options.supportsImageInput &&
+        screenshot &&
+        typeof screenshot.data === 'string' &&
+        screenshot.data &&
+        typeof screenshot.mimeType === 'string' &&
+        screenshot.mimeType
+      ) {
+        return {
+          content: [
+            { type: 'text' as const, text: formatToolJson(summary) },
+            { type: 'image' as const, data: screenshot.data, mimeType: screenshot.mimeType },
+          ],
+          details: summary,
+        };
+      }
+
+      return {
+        content: [{ type: 'text' as const, text: formatToolJson(summary) }],
+        details: summary,
+      };
+    },
+  });
+}
+
 /**
  * Builds the dedicated build-time tools attached ONLY to the `workbench-build` profile.
  * When `options.appId` is bound, mutating/inspection tools are hard-locked to that appId and
@@ -465,6 +541,7 @@ export function buildWorkbenchBuildTools(
       execute: async (_id, params, signal) =>
         callTool({ type: 'dataset.preview', ...params }, signal),
     }),
+    buildWorkbenchPageInspectionTool(invoke, { supportsImageInput, boundAppId }),
   ];
 }
 
@@ -1080,6 +1157,7 @@ export function buildWorkbenchCopilotTools(
         ),
     }),
     ...buildWorkbenchLocalFileTools(invoke, supportsImageInput),
+    buildWorkbenchPageInspectionTool(invoke, { supportsImageInput, boundAppId }),
   ];
 }
 

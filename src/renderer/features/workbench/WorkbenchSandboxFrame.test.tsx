@@ -435,4 +435,139 @@ describe('WorkbenchSandboxFrame in-process srcDoc sandbox', () => {
     fireEvent.click(clearBtn);
     expect(onChange).toHaveBeenCalledWith('');
   });
+
+  it('forwards workbench.page_inspect_request to sandbox, collects RPC failures, and returns frameRect & occlusion metadata', async () => {
+    const html = '<!doctype html><html><body><div id="root"></div></body></html>';
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(html, { status: 200 })));
+
+    let subscriber: ((event: Record<string, unknown>) => void) | null = null;
+    const workbenchPageInspectResult = vi.fn().mockResolvedValue({ ok: true });
+    const workbenchCall = vi.fn().mockRejectedValue(new Error('Dataset query unauthorized'));
+
+    Object.defineProperty(window, 'motusSeed', {
+      configurable: true,
+      value: {
+        workbenchCall,
+        workbenchCopilotSync: vi.fn().mockResolvedValue(undefined),
+        workbenchPageInspectResult,
+        subscribe(fn: (event: Record<string, unknown>) => void) {
+          subscriber = fn;
+          return () => {
+            subscriber = null;
+          };
+        },
+      },
+    });
+    Object.defineProperty(window, 'motusWindow', {
+      configurable: true,
+      value: { platform: 'darwin' },
+    });
+
+    const floatingCard = document.createElement('div');
+    floatingCard.setAttribute('data-slot', 'workbench-copilot-card');
+    floatingCard.getBoundingClientRect = () =>
+      ({ left: 600, top: 380, right: 960, bottom: 740, width: 360, height: 360, x: 600, y: 380, toJSON() {} }) as DOMRect;
+    document.body.appendChild(floatingCard);
+
+    try {
+      const { container } = render(
+        <WorkbenchSandboxFrame
+          appId="app-inspect"
+          bundle={null}
+          resolvedTheme="light"
+          onRuntimeError={vi.fn()}
+          onRequestAutoFix={vi.fn()}
+          onRequestRollback={vi.fn()}
+        />,
+      );
+
+      await waitFor(() => {
+        expect(container.querySelector('iframe')).not.toBeNull();
+        expect(subscriber).not.toBeNull();
+      });
+
+      const iframe = container.querySelector('iframe') as HTMLIFrameElement;
+      const fakeContentWindow = { postMessage: vi.fn() } as unknown as Window;
+      Object.defineProperty(iframe, 'contentWindow', { configurable: true, value: fakeContentWindow });
+      iframe.getBoundingClientRect = () =>
+        ({ left: 120, top: 48, right: 980, bottom: 760, width: 860, height: 712, x: 120, y: 48, toJSON() {} }) as DOMRect;
+
+      // Record a failed RPC request inside the sandbox
+      await act(async () => {
+        window.dispatchEvent(
+          new MessageEvent('message', {
+            origin: 'null',
+            source: fakeContentWindow,
+            data: {
+              channel: 'seed-workbench:rpc-request',
+              requestId: 'rpc-err-1',
+              request: { type: 'dataset.query', datasetId: 'oms.inventory' },
+            },
+          }),
+        );
+        await Promise.resolve();
+      });
+
+      // Dispatch host page inspection request
+      act(() => {
+        subscriber?.({
+          type: 'workbench.page_inspect_request',
+          requestId: 'inspect-req-1',
+          appId: 'app-inspect',
+          selector: '#chart-panel',
+        });
+      });
+
+      expect((fakeContentWindow.postMessage as ReturnType<typeof vi.fn>)).toHaveBeenCalledWith(
+        {
+          channel: 'seed-workbench:page-inspect-request',
+          requestId: 'inspect-req-1',
+          selector: '#chart-panel',
+        },
+        '*',
+      );
+
+      // Sandbox posts inspection snapshot back
+      const mockSnapshot = { appId: 'app-inspect', theme: 'light' };
+      act(() => {
+        window.dispatchEvent(
+          new MessageEvent('message', {
+            origin: 'null',
+            source: fakeContentWindow,
+            data: {
+              channel: 'seed-workbench:page-inspect-result',
+              requestId: 'inspect-req-1',
+              ok: true,
+              snapshot: mockSnapshot,
+            },
+          }),
+        );
+      });
+
+      expect(workbenchPageInspectResult).toHaveBeenCalledTimes(1);
+      const callArg = workbenchPageInspectResult.mock.calls[0]?.[0] as {
+        requestId: string;
+        ok: boolean;
+        result: {
+          snapshot: unknown;
+          frameRect: { x: number; y: number; width: number; height: number };
+          occludedByFloatingAssistant: boolean;
+          rpcErrors: Array<{ type: string; target?: string; message: string }>;
+        };
+      };
+      expect(callArg.requestId).toBe('inspect-req-1');
+      expect(callArg.ok).toBe(true);
+      expect(callArg.result.snapshot).toEqual(mockSnapshot);
+      expect(callArg.result.frameRect).toEqual({ x: 120, y: 48, width: 860, height: 712 });
+      expect(callArg.result.occludedByFloatingAssistant).toBe(true);
+      expect(callArg.result.rpcErrors).toHaveLength(1);
+      expect(callArg.result.rpcErrors[0]).toMatchObject({
+        type: 'dataset.query',
+        target: 'oms.inventory',
+        message: 'Dataset query unauthorized',
+      });
+    } finally {
+      floatingCard.remove();
+    }
+  });
 });

@@ -587,7 +587,7 @@ export class ElectronWorkbenchChatTransport implements ChatTransport<WorkbenchUI
                       ? Object.keys(inputObj.files as Record<string, unknown>)
                       : undefined;
                   const phase: WorkbenchCanvasAiPhase =
-                    toolName === 'ask_user'
+                    toolName === 'ask_user' || toolName === 'workbench_inspect_page'
                       ? 'idle'
                       : toolName === 'workbench_write_staging' || toolName === 'workbench_create_app'
                         ? 'edit'

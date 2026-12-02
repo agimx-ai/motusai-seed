@@ -5,6 +5,7 @@ import {
   Camera,
   Compass,
   Database,
+  Eye,
   FileCode2,
   FileDown,
   FileText,
@@ -161,6 +162,7 @@ const GENERIC_TOOL_ICON_MAP: Record<string, () => ReactNode> = {
 const WORKBENCH_TOOL_TABLE: Record<string, ToolEntry> = {
   workbench_create_app: { labelKey: 'workbench.tools.createApp', icon: () => <Sparkles size={12} /> },
   workbench_inspect: { labelKey: 'workbench.tools.inspect', icon: () => <Search size={12} /> },
+  workbench_inspect_page: { labelKey: 'workbench.tools.inspectPage', icon: () => <Eye size={12} /> },
   workbench_install_packages: { labelKey: 'workbench.tools.installPackages', icon: () => <Package size={12} /> },
   workbench_write_staging: { labelKey: 'workbench.tools.writeStaging', icon: () => <FileCode2 size={12} /> },
   workbench_verify: { labelKey: 'workbench.tools.verify', icon: () => <ShieldCheck size={12} /> },
@@ -349,6 +351,33 @@ export function summarizeWorkbenchToolOutcome(
         ? Object.keys(inp.files as Record<string, unknown>)
         : [];
     return makeOutcome(written.join(', '), '');
+  }
+
+  if (toolName === 'workbench_inspect_page') {
+    const health = asRecord(out?.health);
+    const visual = asRecord(out?.visual);
+    const consoleErrCount = typeof health?.consoleErrorCount === 'number' ? health.consoleErrorCount : 0;
+    const uncaughtErrCount = typeof health?.uncaughtErrorCount === 'number' ? health.uncaughtErrorCount : 0;
+    const rpcErrCount = typeof health?.rpcErrorCount === 'number' ? health.rpcErrorCount : 0;
+    const zeroVisualCount = Array.isArray(health?.zeroSizedVisuals) ? health.zeroSizedVisuals.length : 0;
+    const runtimeErrs = Math.max(consoleErrCount, uncaughtErrCount) + rpcErrCount;
+    const boundaryFallback = health?.hasErrorBoundary === true && runtimeErrs === 0 ? 1 : 0;
+    const issueCount =
+      runtimeErrs +
+      boundaryFallback +
+      (health?.isBlank === true ? 1 : 0) +
+      (health?.hasHorizontalOverflow === true ? 1 : 0) +
+      zeroVisualCount;
+    if (issueCount > 0) {
+      return makeOutcome('', String(t('workbench.tools.summary.issuesToFix', { count: issueCount })), true);
+    }
+    if (visual?.captured === true) {
+      return makeOutcome('', String(t('workbench.tools.summary.visualCaptured')));
+    }
+    if (Array.isArray(out?.sections)) {
+      return makeOutcome('', String(t('workbench.tools.summary.sectionsCount', { count: out.sections.length })));
+    }
+    return makeOutcome('', '');
   }
 
   if (toolName === 'workbench_verify') {

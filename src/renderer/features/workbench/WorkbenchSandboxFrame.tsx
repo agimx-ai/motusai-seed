@@ -78,6 +78,25 @@ function readComputedTokens(): Record<string, string> {
   return tokens;
 }
 
+type PageInspectRpcError = {
+  type: string;
+  target?: string;
+  message: string;
+  at: string;
+};
+
+function resolveRpcTarget(req: WorkbenchBridgeRequest): string | undefined {
+  if ('datasetId' in req && typeof req.datasetId === 'string') return req.datasetId;
+  if ('table' in req && typeof req.table === 'string') return req.table;
+  if ('key' in req && typeof req.key === 'string') return req.key;
+  if ('collection' in req && typeof req.collection === 'string') return req.collection;
+  if ('capability' in req && typeof req.capability === 'string') {
+    const method = 'method' in req && typeof req.method === 'string' ? `.${req.method}` : '';
+    return `${req.capability}${method}`;
+  }
+  return undefined;
+}
+
 type WorkbenchSandboxFrameProps = {
   appId: string;
   bundle: WorkbenchPublishedBundle | null;
@@ -145,6 +164,30 @@ export function WorkbenchSandboxFrame({
   const lastLoadedBundleKeyRef = useRef<string>('');
   const latestAppId = useRef(appId);
   latestAppId.current = appId;
+  const recentRpcErrorsRef = useRef<PageInspectRpcError[]>([]);
+  const pendingPageInspectRef = useRef(
+    new Map<
+      string,
+      {
+        frameRect: { x: number; y: number; width: number; height: number } | null;
+        occludedByFloatingAssistant: boolean;
+        rpcErrors: PageInspectRpcError[];
+        timer: number;
+      }
+    >(),
+  );
+  const bundleHash = bundle?.bundleHash ?? '';
+  useEffect(() => {
+    recentRpcErrorsRef.current = [];
+  }, [appId, bundleHash]);
+  useEffect(() => {
+    return () => {
+      for (const pending of pendingPageInspectRef.current.values()) {
+        window.clearTimeout(pending.timer);
+      }
+      pendingPageInspectRef.current.clear();
+    };
+  }, []);
   const callbacksRef = useRef({
     onRuntimeError,
     onRequestAutoFix,
@@ -233,6 +276,35 @@ export function WorkbenchSandboxFrame({
             ok: Boolean(data.ok),
             ...(data.result !== undefined ? { result: data.result } : {}),
             ...(typeof data.error === 'string' ? { error: data.error } : {}),
+          })
+          .catch(() => undefined);
+        return;
+      }
+
+      if (channel === 'seed-workbench:page-inspect-result' && typeof data.requestId === 'string') {
+        const pending = pendingPageInspectRef.current.get(data.requestId);
+        if (pending) {
+          window.clearTimeout(pending.timer);
+          pendingPageInspectRef.current.delete(data.requestId);
+        }
+        if (typeof window.motusSeed?.workbenchPageInspectResult !== 'function') return;
+        const ok = Boolean(data.ok) && Boolean(data.snapshot && typeof data.snapshot === 'object');
+        void window.motusSeed
+          .workbenchPageInspectResult({
+            requestId: data.requestId,
+            ok,
+            ...(ok
+              ? {
+                  result: {
+                    snapshot: data.snapshot,
+                    frameRect: pending?.frameRect ?? null,
+                    occludedByFloatingAssistant: pending?.occludedByFloatingAssistant ?? false,
+                    rpcErrors: pending?.rpcErrors ?? [...recentRpcErrorsRef.current],
+                  },
+                }
+              : {
+                  error: typeof data.error === 'string' ? data.error : 'Sandbox page inspection failed.',
+                }),
           })
           .catch(() => undefined);
         return;
@@ -444,12 +516,23 @@ export function WorkbenchSandboxFrame({
               targetOriginRef.current,
             );
           } catch (error) {
+            const errMessage = error instanceof Error ? error.message : String(error);
+            const target = resolveRpcTarget(req);
+            recentRpcErrorsRef.current.push({
+              type: String(req.type || 'unknown'),
+              ...(target ? { target } : {}),
+              message: errMessage.slice(0, 300),
+              at: new Date().toISOString(),
+            });
+            if (recentRpcErrorsRef.current.length > 10) {
+              recentRpcErrorsRef.current.splice(0, recentRpcErrorsRef.current.length - 10);
+            }
             win.postMessage(
               {
                 channel: 'seed-workbench:rpc-response',
                 requestId,
                 ok: false,
-                error: error instanceof Error ? error.message : String(error),
+                error: errMessage,
               },
               targetOriginRef.current,
             );
@@ -493,6 +576,66 @@ export function WorkbenchSandboxFrame({
             requestId: event.requestId,
             name: event.action,
             args: event.args,
+          },
+          targetOriginRef.current,
+        );
+        return;
+      }
+      if (event.type === 'workbench.page_inspect_request') {
+        if (event.appId !== latestAppId.current) return;
+        const win = iframeRef.current?.contentWindow;
+        if (!win) {
+          void window.motusSeed
+            .workbenchPageInspectResult({
+              requestId: event.requestId,
+              ok: false,
+              error: tRef.current('workbench.errors.sandboxNotReady', '工作台沙箱尚未就绪，无法检查页面。'),
+            })
+            .catch(() => undefined);
+          return;
+        }
+        const rawFrameRect = iframeRef.current?.getBoundingClientRect();
+        const frameRect =
+          rawFrameRect && rawFrameRect.width > 0 && rawFrameRect.height > 0
+            ? {
+                x: rawFrameRect.left,
+                y: rawFrameRect.top,
+                width: rawFrameRect.width,
+                height: rawFrameRect.height,
+              }
+            : null;
+        let occludedByFloatingAssistant = false;
+        if (rawFrameRect && rawFrameRect.width > 0 && rawFrameRect.height > 0) {
+          const cardEl = document.querySelector('[data-slot="workbench-copilot-card"]');
+          if (cardEl) {
+            const cardRect = cardEl.getBoundingClientRect();
+            const overlapX = Math.max(
+              0,
+              Math.min(rawFrameRect.right, cardRect.right) - Math.max(rawFrameRect.left, cardRect.left),
+            );
+            const overlapY = Math.max(
+              0,
+              Math.min(rawFrameRect.bottom, cardRect.bottom) - Math.max(rawFrameRect.top, cardRect.top),
+            );
+            if (overlapX > 8 && overlapY > 8) {
+              occludedByFloatingAssistant = true;
+            }
+          }
+        }
+        const timer = window.setTimeout(() => {
+          pendingPageInspectRef.current.delete(event.requestId);
+        }, 10_000);
+        pendingPageInspectRef.current.set(event.requestId, {
+          frameRect,
+          occludedByFloatingAssistant,
+          rpcErrors: [...recentRpcErrorsRef.current],
+          timer,
+        });
+        win.postMessage(
+          {
+            channel: 'seed-workbench:page-inspect-request',
+            requestId: event.requestId,
+            ...(event.selector ? { selector: event.selector } : {}),
           },
           targetOriginRef.current,
         );

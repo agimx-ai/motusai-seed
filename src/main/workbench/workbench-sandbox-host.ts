@@ -395,6 +395,7 @@ const SANDBOX_BOOTSTRAP_JS = `
         }
       }
       componentDidCatch(error) {
+        recordConsoleError('error-boundary', error?.message || String(error), error?.stack || '');
         window.parent.postMessage({
           channel: 'seed-workbench:runtime-error',
           appId: this.props.appId,
@@ -406,6 +407,7 @@ const SANDBOX_BOOTSTRAP_JS = `
       render() {
         if (this.state.error) {
           return React.createElement('div', {
+            'data-wb-error-boundary': 'true',
             style: { padding: '24px', maxWidth: '640px', margin: '32px auto', border: '1px solid var(--border)', borderRadius: '12px', background: 'var(--card)' }
           },
             React.createElement('h3', { style: { margin: '0 0 8px', fontSize: '15px', color: 'var(--danger)' } }, '微应用渲染出错'),
@@ -446,6 +448,66 @@ const SANDBOX_BOOTSTRAP_JS = `
     let activeAppId = '';
     let activeBundleHash = '';
     let activeBundleSource = 'published';
+
+    const recentConsoleErrors = [];
+    const recentConsoleWarnings = [];
+    let uncaughtErrorCount = 0;
+
+    function formatConsoleArg(arg) {
+      if (arg instanceof Error) return arg.message || String(arg);
+      if (typeof arg === 'string') return arg;
+      try {
+        return JSON.stringify(arg);
+      } catch {
+        return String(arg);
+      }
+    }
+
+    function pushRuntimeLog(target, entry, maxLen) {
+      target.push(entry);
+      if (target.length > maxLen) target.splice(0, target.length - maxLen);
+    }
+
+    function recordConsoleError(source, message, stack) {
+      const text = String(message || '').replace(/\\s+/g, ' ').trim().slice(0, 400);
+      if (!text) return;
+      if (source !== 'console') uncaughtErrorCount += 1;
+      pushRuntimeLog(
+        recentConsoleErrors,
+        {
+          source,
+          message: text,
+          ...(stack ? { stack: String(stack).slice(0, 400) } : {}),
+          at: new Date().toISOString(),
+        },
+        20,
+      );
+    }
+
+    function resetRuntimeTelemetry() {
+      recentConsoleErrors.length = 0;
+      recentConsoleWarnings.length = 0;
+      uncaughtErrorCount = 0;
+    }
+
+    const origConsoleError = console.error.bind(console);
+    console.error = (...args) => {
+      recordConsoleError('console', args.map(formatConsoleArg).join(' '));
+      return origConsoleError(...args);
+    };
+
+    const origConsoleWarn = console.warn.bind(console);
+    console.warn = (...args) => {
+      const text = args.map(formatConsoleArg).join(' ').replace(/\\s+/g, ' ').trim().slice(0, 300);
+      if (text) {
+        pushRuntimeLog(
+          recentConsoleWarnings,
+          { source: 'console', message: text, at: new Date().toISOString() },
+          10,
+        );
+      }
+      return origConsoleWarn(...args);
+    };
 
     // =========================================================================
     // Visual Canvas Inspector (Element Pick + Drag Region) & Adaptive Multi-Cursor AI
@@ -1481,6 +1543,9 @@ const SANDBOX_BOOTSTRAP_JS = `
           return;
         }
       }
+      if (switchedApp || activeBundleHash !== bundleHash) {
+        resetRuntimeTelemetry();
+      }
       activeAppId = appId;
       activeBundleSource = normalizedSource;
       if (switchedApp) {
@@ -1566,6 +1631,7 @@ const SANDBOX_BOOTSTRAP_JS = `
         });
       } catch (error) {
         activeBundleHash = '';
+        recordConsoleError('error', error?.message || String(error), error?.stack || '');
         window.parent.postMessage({
           channel: 'seed-workbench:runtime-error',
           appId,
@@ -1575,7 +1641,7 @@ const SANDBOX_BOOTSTRAP_JS = `
         }, '*');
         if (normalizedSource !== 'staging') {
           root.render(
-            React.createElement('div', { style: { padding: '24px', color: 'var(--danger)', fontSize: '13px' } },
+            React.createElement('div', { 'data-wb-error-boundary': 'true', style: { padding: '24px', color: 'var(--danger)', fontSize: '13px' } },
               '加载微应用失败：' + (error?.message || String(error))
             )
           );
@@ -1584,6 +1650,7 @@ const SANDBOX_BOOTSTRAP_JS = `
     }
 
     window.addEventListener('error', (event) => {
+      recordConsoleError('error', event.message || 'Uncaught sandbox error', event.error?.stack || '');
       if (!activeAppId) return;
       window.parent.postMessage({
         channel: 'seed-workbench:runtime-error',
@@ -1593,6 +1660,290 @@ const SANDBOX_BOOTSTRAP_JS = `
         stack: event.error?.stack || '',
       }, '*');
     });
+
+    window.addEventListener('unhandledrejection', (event) => {
+      const reason = event?.reason;
+      const message =
+        reason instanceof Error
+          ? reason.message || String(reason)
+          : typeof reason === 'string'
+            ? reason
+            : 'Unhandled promise rejection';
+      const stack = reason instanceof Error && typeof reason.stack === 'string' ? reason.stack : '';
+      recordConsoleError('unhandledrejection', message, stack);
+    });
+
+    function isNodeExcludedFromPageInspect(el) {
+      if (!el || el.nodeType !== 1) return true;
+      if (overlayEl && (overlayEl === el || overlayEl.contains(el))) return true;
+      if (drawStageEl && (drawStageEl === el || drawStageEl.contains(el))) return true;
+      return false;
+    }
+
+    function isElementDisplayed(el) {
+      if (isNodeExcludedFromPageInspect(el)) return false;
+      try {
+        const style = window.getComputedStyle(el);
+        if (style.display === 'none' || style.visibility === 'hidden') return false;
+        if (parseFloat(style.opacity || '1') <= 0.01) return false;
+      } catch {
+        // Ignore computed style failure
+      }
+      return true;
+    }
+
+    function roundInspectRect(r) {
+      return {
+        x: Math.round(r.left ?? r.x ?? 0),
+        y: Math.round(r.top ?? r.y ?? 0),
+        width: Math.round(r.width ?? 0),
+        height: Math.round(r.height ?? 0),
+      };
+    }
+
+    function isRectWithinViewport(r, vw, vh) {
+      return r.width > 0 && r.height > 0 && r.bottom > 0 && r.top < vh && r.right > 0 && r.left < vw;
+    }
+
+    function collectPageInspectionSnapshot(selector) {
+      const docEl = document.documentElement;
+      const vw = Math.max(1, window.innerWidth || docEl?.clientWidth || 1);
+      const vh = Math.max(1, window.innerHeight || docEl?.clientHeight || 1);
+      const clientWidth = Math.max(1, docEl?.clientWidth || vw);
+      const scrollWidth = Math.max(clientWidth, docEl?.scrollWidth || vw);
+      const scrollHeight = Math.max(vh, docEl?.scrollHeight || vh);
+      const overflowPx = Math.max(0, Math.round(scrollWidth - clientWidth));
+      const hasHorizontalOverflow = overflowPx > 1;
+      const hasErrorBoundary = Boolean(rootEl?.querySelector('[data-wb-error-boundary="true"]'));
+
+      const visibleTextExcerpt = cleanText(rootEl ? (rootEl.innerText || rootEl.textContent) : '', 1800);
+      const interactiveOrMediaCount = rootEl
+        ? rootEl.querySelectorAll('canvas, svg, img, table, input, button').length
+        : 0;
+      const isBlank =
+        !hasErrorBoundary &&
+        (!rootEl || rootEl.childElementCount === 0 || (!visibleTextExcerpt && interactiveOrMediaCount === 0));
+
+      const zeroSizedVisuals = [];
+      const charts = [];
+      if (rootEl) {
+        const visualNodes = Array.from(rootEl.querySelectorAll('canvas, svg'));
+        for (const el of visualNodes) {
+          if (isNodeExcludedFromPageInspect(el)) continue;
+          let style = null;
+          try {
+            style = window.getComputedStyle(el);
+            if (style.display === 'none' || style.visibility === 'hidden') continue;
+          } catch {}
+          const tag = el.tagName.toLowerCase();
+          const r = el.getBoundingClientRect();
+          const ariaLabel = cleanText(
+            el.getAttribute('aria-label') || el.closest('[data-section-title]')?.getAttribute('data-section-title'),
+            60,
+          );
+          const isChartCandidate =
+            tag === 'canvas' ||
+            el.classList?.contains('recharts-surface') ||
+            Boolean(el.closest('[class*="chart" i], [data-chart], [data-section*="chart" i], [role="img"]')) ||
+            Boolean(el.getAttribute('aria-label'));
+
+          if ((r.width < 1 || r.height < 1) && isChartCandidate && zeroSizedVisuals.length < 8) {
+            zeroSizedVisuals.push({
+              tag,
+              selector: computeCssSelector(el),
+              ...(ariaLabel ? { label: ariaLabel } : {}),
+            });
+          } else if (
+            (tag === 'canvas' && r.width >= 20 && r.height >= 20) ||
+            (tag === 'svg' && r.width >= 80 && r.height >= 60)
+          ) {
+            if (charts.length < 6) {
+              charts.push({
+                tag,
+                width: Math.round(r.width),
+                height: Math.round(r.height),
+                inViewport: isRectWithinViewport(r, vw, vh),
+                ...(ariaLabel || findNearbyHeading(el) ? { label: ariaLabel || findNearbyHeading(el) } : {}),
+              });
+            }
+          }
+        }
+      }
+
+      const headings = [];
+      if (rootEl) {
+        for (const el of Array.from(rootEl.querySelectorAll('h1, h2, h3'))) {
+          if (!isElementDisplayed(el)) continue;
+          const text = cleanText(el.innerText || el.textContent, 80);
+          if (!text) continue;
+          const r = el.getBoundingClientRect();
+          headings.push({
+            level: el.tagName.toLowerCase(),
+            text,
+            inViewport: isRectWithinViewport(r, vw, vh),
+          });
+          if (headings.length >= 12) break;
+        }
+      }
+
+      const activeTabs = [];
+      if (rootEl) {
+        for (const el of Array.from(
+          rootEl.querySelectorAll('[role="tab"][aria-selected="true"], [data-state="active"][role="tab"], button[aria-selected="true"]'),
+        )) {
+          if (!isElementDisplayed(el)) continue;
+          const text = cleanText(el.innerText || el.textContent, 40);
+          if (text && !activeTabs.includes(text)) activeTabs.push(text);
+          if (activeTabs.length >= 6) break;
+        }
+      }
+
+      const openDialogs = [];
+      for (const el of Array.from(document.body.querySelectorAll('[role="dialog"], [role="alertdialog"]'))) {
+        if (!isElementDisplayed(el)) continue;
+        const r = el.getBoundingClientRect();
+        if (r.width < 10 || r.height < 10) continue;
+        const titleEl = el.querySelector('h1, h2, h3, [data-slot="dialog-title"], [data-slot="alert-dialog-title"]');
+        const title = cleanText(titleEl?.textContent || el.getAttribute('aria-label') || 'Dialog', 80);
+        const textSnippet = cleanText(el.innerText || el.textContent, 240);
+        openDialogs.push({ title, textSnippet });
+        if (openDialogs.length >= 3) break;
+      }
+
+      const sections = [];
+      const trackableBlocks = collectTrackableBlocks();
+      for (let idx = 0; idx < trackableBlocks.length && sections.length < 10; idx++) {
+        const el = trackableBlocks[idx];
+        if (!isElementDisplayed(el)) continue;
+        const r = el.getBoundingClientRect();
+        if (r.width < 4 || r.height < 4) continue;
+        const rawText = cleanText(el.innerText || el.textContent, 260);
+        const title =
+          cleanText(el.getAttribute('data-section-title'), 80) ||
+          cleanText(el.querySelector('h1, h2, h3, [data-slot="card-title"], legend, caption')?.textContent, 80) ||
+          cleanText(el.getAttribute('data-section'), 60) ||
+          \`section-\${idx + 1}\`;
+        sections.push({
+          key: el.getAttribute('data-section') || \`idx-\${idx}\`,
+          title,
+          inViewport: isRectWithinViewport(r, vw, vh),
+          rect: roundInspectRect(r),
+          textSnippet: rawText,
+          isPlaceholderStub: rawText.includes('正在构建'),
+        });
+      }
+
+      const tables = [];
+      for (const table of Array.from(document.body.querySelectorAll('table'))) {
+        if (!isElementDisplayed(table)) continue;
+        const r = table.getBoundingClientRect();
+        if (r.width < 10 || r.height < 10) continue;
+        const theadThs = Array.from(table.querySelectorAll('thead th'));
+        const fallbackHeaderRow = theadThs.length === 0 ? table.querySelector('tr') : null;
+        const headerEls = theadThs.length > 0 ? theadThs : Array.from(fallbackHeaderRow?.querySelectorAll('th') || []);
+        const headers = headerEls
+          .slice(0, 12)
+          .map((cell) => cleanText(cell.innerText || cell.textContent, 40));
+        const tbodyRows = Array.from(table.querySelectorAll('tbody tr'));
+        const allRows = tbodyRows.length > 0 ? tbodyRows : Array.from(table.querySelectorAll('tr')).slice(headerEls.length > 0 ? 1 : 0);
+        const sampleRows = allRows.slice(0, 3).map((row) =>
+          Array.from(row.querySelectorAll('td, th'))
+            .slice(0, 12)
+            .map((cell) => cleanText(cell.innerText || cell.textContent, 40)),
+        );
+        const nearbyHeading = findNearbyHeading(table);
+        tables.push({
+          ...(nearbyHeading ? { nearbyHeading } : {}),
+          headers,
+          visibleRowCount: allRows.length,
+          sampleRows,
+        });
+        if (tables.length >= 5) break;
+      }
+
+      const emptyStates = [];
+      if (rootEl) {
+        const emptyPattern = /暂无数据|暂无记录|没有匹配|暂无内容|No data|No results|Empty/i;
+        for (const el of Array.from(
+          rootEl.querySelectorAll('[data-empty], [data-slot="empty"], [class*="empty" i], p, div'),
+        )) {
+          if (!isElementDisplayed(el)) continue;
+          if (el.children.length > 3) continue;
+          const text = cleanText(el.innerText || el.textContent, 120);
+          if (!text) continue;
+          const hasEmptyAttr = el.hasAttribute('data-empty') || el.getAttribute('data-slot') === 'empty';
+          if (hasEmptyAttr || emptyPattern.test(text)) {
+            if (!emptyStates.includes(text)) emptyStates.push(text);
+            if (emptyStates.length >= 5) break;
+          }
+        }
+      }
+
+      let focusedElement;
+      if (typeof selector === 'string' && selector.trim()) {
+        const targetSelector = selector.trim();
+        let targetEl = null;
+        try {
+          targetEl = rootEl?.querySelector(targetSelector) || document.body.querySelector(targetSelector);
+        } catch {
+          targetEl = null;
+        }
+        if (targetEl && !isNodeExcludedFromPageInspect(targetEl)) {
+          const r = targetEl.getBoundingClientRect();
+          focusedElement = {
+            found: true,
+            selector: targetSelector,
+            tagName: targetEl.tagName.toLowerCase(),
+            inViewport: isRectWithinViewport(r, vw, vh),
+            rect: roundInspectRect(r),
+            textSnippet: cleanText(targetEl.innerText || targetEl.textContent, 240),
+            htmlSnippet: sanitizeHtmlSnippet(targetEl),
+          };
+        } else {
+          focusedElement = {
+            found: false,
+            selector: targetSelector,
+          };
+        }
+      }
+
+      return {
+        appId: activeAppId,
+        bundleSource: activeBundleSource === 'staging' ? 'staging' : 'published',
+        bundleHash: activeBundleHash,
+        theme: document.documentElement.classList.contains('dark') ? 'dark' : 'light',
+        locale: document.documentElement.getAttribute('lang') || 'zh-CN',
+        viewport: {
+          width: vw,
+          height: vh,
+          scrollX: Math.round(window.scrollX || 0),
+          scrollY: Math.round(window.scrollY || 0),
+          scrollWidth: Math.round(scrollWidth),
+          scrollHeight: Math.round(scrollHeight),
+        },
+        health: {
+          hasErrorBoundary,
+          isBlank,
+          hasHorizontalOverflow,
+          overflowPx,
+          zeroSizedVisuals,
+          consoleErrorCount: recentConsoleErrors.length,
+          consoleWarnCount: recentConsoleWarnings.length,
+          uncaughtErrorCount,
+        },
+        headings,
+        activeTabs,
+        openDialogs,
+        sections,
+        tables,
+        charts,
+        emptyStates,
+        visibleTextExcerpt,
+        ...(focusedElement ? { focusedElement } : {}),
+        consoleErrors: recentConsoleErrors.slice(-10),
+        consoleWarnings: recentConsoleWarnings.slice(-5),
+      };
+    }
 
     window.addEventListener('message', (event) => {
       const data = event.data;
@@ -1664,6 +2015,29 @@ const SANDBOX_BOOTSTRAP_JS = `
         hostShortcuts = Array.isArray(data.shortcuts)
           ? data.shortcuts.filter((item) => typeof item === 'string')
           : [];
+      } else if (data.channel === 'seed-workbench:page-inspect-request' && typeof data.requestId === 'string') {
+        try {
+          const snapshot = collectPageInspectionSnapshot(typeof data.selector === 'string' ? data.selector : undefined);
+          window.parent.postMessage(
+            {
+              channel: 'seed-workbench:page-inspect-result',
+              requestId: data.requestId,
+              ok: true,
+              snapshot,
+            },
+            '*',
+          );
+        } catch (error) {
+          window.parent.postMessage(
+            {
+              channel: 'seed-workbench:page-inspect-result',
+              requestId: data.requestId,
+              ok: false,
+              error: error?.message || String(error),
+            },
+            '*',
+          );
+        }
       }
     });
 
