@@ -1,3 +1,4 @@
+import { Upload } from 'lucide-react';
 import {
   useCallback,
   useEffect,
@@ -29,6 +30,7 @@ import {
   buildAgentThinkingLabels,
 } from '../../components/agent-model-picker';
 import {
+  isFileDragEvent,
   modelSupportsImageInput,
   readWorkbenchAttachmentsFromFiles,
   resolveActiveAgentModel,
@@ -323,21 +325,29 @@ export function WorkbenchNewHero({
     }
   };
 
-  const handleDragOver = (event: DragEvent<HTMLFormElement>) => {
-    if (busy) return;
-    if (event.dataTransfer?.types?.includes('Files')) {
-      event.preventDefault();
-      setDragActive(true);
-    }
+  const handleDragEnter = (event: DragEvent<HTMLElement>) => {
+    if (busy || !isFileDragEvent(event.dataTransfer)) return;
+    event.preventDefault();
+    setDragActive(true);
   };
 
-  const handleDragLeave = (event: DragEvent<HTMLFormElement>) => {
-    if (!event.currentTarget.contains(event.relatedTarget as Node)) {
-      setDragActive(false);
+  const handleDragOver = (event: DragEvent<HTMLElement>) => {
+    if (busy || !isFileDragEvent(event.dataTransfer)) return;
+    event.preventDefault();
+    if (event.dataTransfer) {
+      event.dataTransfer.dropEffect = 'copy';
     }
+    setDragActive(true);
   };
 
-  const handleDrop = (event: DragEvent<HTMLFormElement>) => {
+  const handleDragLeave = (event: DragEvent<HTMLElement>) => {
+    const nextTarget = event.relatedTarget as Node | null;
+    if (nextTarget && event.currentTarget.contains(nextTarget)) return;
+    setDragActive(false);
+  };
+
+  const handleDrop = (event: DragEvent<HTMLElement>) => {
+    if (!isFileDragEvent(event.dataTransfer)) return;
     event.preventDefault();
     setDragActive(false);
     if (busy) return;
@@ -345,6 +355,17 @@ export function WorkbenchNewHero({
       void appendFiles(event.dataTransfer.files);
     }
   };
+
+  useEffect(() => {
+    if (!dragActive) return;
+    const clearDrag = () => setDragActive(false);
+    window.addEventListener('dragend', clearDrag);
+    window.addEventListener('blur', clearDrag);
+    return () => {
+      window.removeEventListener('dragend', clearDrag);
+      window.removeEventListener('blur', clearDrag);
+    };
+  }, [dragActive]);
 
   const submitText = (text: string) => {
     const trimmed = text.trim();
@@ -394,7 +415,29 @@ export function WorkbenchNewHero({
   };
 
   return (
-    <div className="@container flex h-full min-h-0 flex-1 flex-col items-center justify-center px-6 pb-10 sm:px-8">
+    <div
+      data-slot="workbench-hero-dropzone"
+      onDragEnter={handleDragEnter}
+      onDragOver={handleDragOver}
+      onDragLeave={handleDragLeave}
+      onDrop={handleDrop}
+      className="relative @container flex h-full min-h-0 flex-1 flex-col items-center justify-center px-6 pb-10 sm:px-8"
+    >
+      {dragActive && !busy && (
+        <div
+          data-slot="workbench-drop-overlay"
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-4 z-40 flex flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-[#007aff]/45 bg-background/75 px-6 text-center backdrop-blur-[2px] dark:border-[#0a84ff]/55"
+        >
+          <div className="flex h-11 w-11 items-center justify-center rounded-full border border-[#007aff]/25 bg-[#007aff]/10 text-[#007aff] dark:border-[#0a84ff]/30 dark:text-[#4da3ff]">
+            <Upload size={20} />
+          </div>
+          <p className="m-0 text-[14px] font-medium text-foreground">{t('workbench.hero.dropFiles')}</p>
+          <p className="m-0 max-w-[320px] text-[12px] text-muted-foreground">
+            {supportsVision ? t('workbench.hero.attachFiles') : t('workbench.hero.attachTextFiles')}
+          </p>
+        </div>
+      )}
       {/* Brand Title Row (stays stationary in layout and fades cleanly during overlay expand) */}
       <h2
         aria-hidden={composerOverlayActive || undefined}
@@ -465,9 +508,6 @@ export function WorkbenchNewHero({
           voiceTriggerSeq={voiceTriggerSeq}
           onSubmit={handleFormSubmit}
           onPaste={handlePaste}
-          onDragOver={handleDragOver}
-          onDragLeave={handleDragLeave}
-          onDrop={handleDrop}
           dragActive={dragActive}
           onAttachClick={() => fileInputRef.current?.click()}
           attachLabel={supportsVision ? t('workbench.hero.attachFiles') : t('workbench.hero.attachTextFiles')}

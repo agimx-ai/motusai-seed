@@ -232,4 +232,35 @@ describe('WorkbenchNewHero voice input', () => {
     expect(screen.getByRole('radio', { name: '清雅青翠' }).getAttribute('aria-checked')).toBe('true');
     expect(await screen.findByRole('button', { name: '默认模型: Model Beta' })).toBeTruthy();
   });
+
+  it('accepts file drag-and-drop across the entire hero dropzone with overlay feedback', async () => {
+    setupHeroBridge();
+    const { container } = renderHero({});
+
+    const dropzone = container.querySelector('[data-slot="workbench-hero-dropzone"]') as HTMLElement | null;
+    expect(dropzone).toBeTruthy();
+
+    // Drag non-file text over the dropzone -> overlay must stay hidden
+    fireEvent.dragOver(dropzone!, {
+      dataTransfer: { types: ['text/plain'], files: [] },
+    });
+    expect(container.querySelector('[data-slot="workbench-drop-overlay"]')).toBeNull();
+
+    // Drag a file over the outer hero background -> overlay renders
+    const file = new File(['quarterly budget numbers'], 'budget.txt', { type: 'text/plain' });
+    fireEvent.dragEnter(dropzone!, {
+      dataTransfer: { types: ['Files'], files: [file] },
+    });
+    expect(container.querySelector('[data-slot="workbench-drop-overlay"]')).toBeTruthy();
+
+    // Drop the file on the outer dropzone -> overlay disappears and file is attached once
+    fireEvent.drop(dropzone!, {
+      dataTransfer: { types: ['Files'], files: [file] },
+    });
+
+    await waitFor(() => {
+      expect(container.querySelector('[data-slot="workbench-drop-overlay"]')).toBeNull();
+      expect(screen.getAllByText('budget.txt')).toHaveLength(1);
+    });
+  });
 });

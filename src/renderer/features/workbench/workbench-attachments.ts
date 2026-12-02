@@ -420,3 +420,12 @@ export async function readWorkbenchAttachmentsFromFiles(
 
   return { items, warnings };
 }
+
+/**
+ * Returns true when a browser drag event carries OS or local files (ignoring plain text/DOM drags).
+ */
+export function isFileDragEvent(dataTransfer: DataTransfer | null | undefined): boolean {
+  if (!dataTransfer) return false;
+  const types = Array.from(dataTransfer.types ?? []);
+  return types.includes('Files') || (dataTransfer.files?.length ?? 0) > 0;
+}

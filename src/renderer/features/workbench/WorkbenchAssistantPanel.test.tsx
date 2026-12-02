@@ -2490,4 +2490,47 @@ describe('WorkbenchAssistantPanel dual-mode layout', () => {
       'submit:下一步增加导出',
     ]);
   });
+
+  it('accepts file drag-and-drop across the whole assistant panel with overlay and ignores plain-text drags', async () => {
+    const i18n = i18next.createInstance();
+    void i18n.init({ lng: 'zh-CN', defaultNS: 'app', resources: seedI18nResources, initAsync: false });
+
+    const { container } = render(
+      <I18nextProvider i18n={i18n}>
+        <WorkbenchAssistantPanel
+          appId="app-panel-drop"
+          appName="整面板拖拽测试"
+          profile="workbench-build"
+          resolvedTheme="light"
+          open
+          onOpenChange={vi.fn()}
+        />
+      </I18nextProvider>,
+    );
+
+    const aside = await screen.findByRole('complementary', { name: 'AI 构建助手' });
+
+    // Non-file drag must not show the file drop overlay
+    fireEvent.dragOver(aside, {
+      dataTransfer: { types: ['text/plain'], files: [] },
+    });
+    expect(container.querySelector('[data-slot="workbench-drop-overlay"]')).toBeNull();
+
+    // File drag over the outer aside (outside PromptComposer) activates the overlay
+    const file = new File(['export const a = 1;'], 'helper.ts', { type: 'text/plain' });
+    fireEvent.dragEnter(aside, {
+      dataTransfer: { types: ['Files'], files: [file] },
+    });
+    expect(container.querySelector('[data-slot="workbench-drop-overlay"]')).toBeTruthy();
+
+    // Dropping on the panel attaches the file once and clears the overlay
+    fireEvent.drop(aside, {
+      dataTransfer: { types: ['Files'], files: [file] },
+    });
+
+    await waitFor(() => {
+      expect(container.querySelector('[data-slot="workbench-drop-overlay"]')).toBeNull();
+      expect(screen.getAllByText('helper.ts')).toHaveLength(1);
+    });
+  });
 });

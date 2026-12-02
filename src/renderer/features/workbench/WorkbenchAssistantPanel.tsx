@@ -17,6 +17,7 @@ import {
   PictureInPicture2,
   RotateCcw,
   Trash2,
+  Upload,
   X,
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
@@ -71,6 +72,7 @@ import { timeAgo } from '../../lib/display';
 import { userFacingErrorMessage } from '../../lib/errors';
 import {
   attachmentsToFileUIParts,
+  isFileDragEvent,
   modelSupportsImageInput,
   parsePromptAttachmentsDisplay,
   readWorkbenchAttachmentsFromFiles,
@@ -953,28 +955,55 @@ export function WorkbenchAssistantPanel({
     }
   };
 
-  const handleDragOver = (event: DragEvent<HTMLFormElement>) => {
-    if (scaffolding) return;
-    if (event.dataTransfer?.types?.includes('Files')) {
-      event.preventDefault();
-      setDragActive(true);
-    }
+  const dragDisabled = scaffolding || Boolean(pendingQuestion);
+
+  const handleDragEnter = (event: DragEvent<HTMLElement>) => {
+    if (dragDisabled || !isFileDragEvent(event.dataTransfer)) return;
+    event.preventDefault();
+    setDragActive(true);
   };
 
-  const handleDragLeave = (event: DragEvent<HTMLFormElement>) => {
-    if (!event.currentTarget.contains(event.relatedTarget as Node)) {
-      setDragActive(false);
+  const handleDragOver = (event: DragEvent<HTMLElement>) => {
+    if (dragDisabled || !isFileDragEvent(event.dataTransfer)) return;
+    event.preventDefault();
+    if (event.dataTransfer) {
+      event.dataTransfer.dropEffect = 'copy';
     }
+    setDragActive(true);
   };
 
-  const handleDrop = (event: DragEvent<HTMLFormElement>) => {
+  const handleDragLeave = (event: DragEvent<HTMLElement>) => {
+    const nextTarget = event.relatedTarget as Node | null;
+    if (nextTarget && event.currentTarget.contains(nextTarget)) return;
+    setDragActive(false);
+  };
+
+  const handleDrop = (event: DragEvent<HTMLElement>) => {
+    if (!isFileDragEvent(event.dataTransfer)) return;
     event.preventDefault();
     setDragActive(false);
-    if (scaffolding) return;
+    if (dragDisabled) return;
     if (event.dataTransfer?.files?.length) {
       void appendFiles(event.dataTransfer.files);
     }
   };
+
+  useEffect(() => {
+    if (pendingQuestion || (isCopilot && !isDockedCopilot && !open)) {
+      setDragActive(false);
+    }
+  }, [isCopilot, isDockedCopilot, open, pendingQuestion]);
+
+  useEffect(() => {
+    if (!dragActive) return;
+    const clearDrag = () => setDragActive(false);
+    window.addEventListener('dragend', clearDrag);
+    window.addEventListener('blur', clearDrag);
+    return () => {
+      window.removeEventListener('dragend', clearDrag);
+      window.removeEventListener('blur', clearDrag);
+    };
+  }, [dragActive]);
 
   const handleReset = async () => {
     if (busy || resetting || !appId) return;
@@ -2331,6 +2360,28 @@ export function WorkbenchAssistantPanel({
     window.addEventListener('blur', handleBlur);
   };
 
+  const panelDragProps = {
+    onDragEnter: handleDragEnter,
+    onDragOver: handleDragOver,
+    onDragLeave: handleDragLeave,
+    onDrop: handleDrop,
+  };
+
+  const dropOverlay =
+    dragActive && !dragDisabled ? (
+      <div
+        data-slot="workbench-drop-overlay"
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-2.5 z-40 flex flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-[#007aff]/45 bg-background/80 px-4 text-center backdrop-blur-[2px] dark:border-[#0a84ff]/55"
+      >
+        <div className="flex h-10 w-10 items-center justify-center rounded-full border border-[#007aff]/25 bg-[#007aff]/10 text-[#007aff] dark:border-[#0a84ff]/30 dark:text-[#4da3ff]">
+          <Upload size={18} />
+        </div>
+        <p className="m-0 text-[13px] font-medium text-foreground">{t('workbench.hero.dropFiles')}</p>
+        <p className="m-0 max-w-[260px] text-[11.5px] text-muted-foreground">{attachFilesLabel}</p>
+      </div>
+    ) : null;
+
   // Use Mode (`workbench-copilot`): Floating (Magnetic 4-Corner Drag + Container Transform) OR Docked Right Split
   if (isCopilot) {
     const dockToggleButton = onToggleCopilotDock ? (
@@ -2457,9 +2508,6 @@ export function WorkbenchAssistantPanel({
                   voiceShortcutLabel={voiceShortcutLabel}
                   onSubmit={handleFormSubmit}
                   onPaste={handlePaste}
-                  onDragOver={handleDragOver}
-                  onDragLeave={handleDragLeave}
-                  onDrop={handleDrop}
                   dragActive={dragActive}
                   onAttachClick={() => fileInputRef.current?.click()}
                   attachLabel={attachFilesLabel}
@@ -2484,6 +2532,7 @@ export function WorkbenchAssistantPanel({
             )}
           </AnimatePresence>
         </div>
+        {dropOverlay}
       </>
     );
 
@@ -2492,7 +2541,8 @@ export function WorkbenchAssistantPanel({
         <aside
           aria-label={t('workbench.assistant.copilotAria', '工作台业务助手')}
           data-presentation="docked"
-          className="flex h-full min-h-0 w-full flex-col overflow-hidden rounded-[12px] border border-[var(--seed-canvas-border)] bg-[var(--seed-canvas-bg)] shadow-[var(--seed-canvas-shadow)]"
+          {...panelDragProps}
+          className="relative flex h-full min-h-0 w-full flex-col overflow-hidden rounded-[12px] border border-[var(--seed-canvas-border)] bg-[var(--seed-canvas-bg)] shadow-[var(--seed-canvas-shadow)]"
         >
           {copilotCardContent}
         </aside>
@@ -2593,6 +2643,7 @@ export function WorkbenchAssistantPanel({
                 key="workbench-copilot-card"
                 aria-label={t('workbench.assistant.copilotAria', '工作台业务助手')}
                 data-presentation="floating"
+                {...panelDragProps}
                 initial={reducedMotion ? false : { opacity: 0, scale: 0.97 }}
                 animate={{ opacity: 1, scale: 1 }}
                 exit={reducedMotion ? undefined : { opacity: 0, scale: 0.97 }}
@@ -2684,15 +2735,17 @@ export function WorkbenchAssistantPanel({
     <motion.aside
       aria-label={t('workbench.builder.title')}
       data-presentation={presentation}
+      {...panelDragProps}
       initial={isCenteredBuild && !reducedMotion ? { opacity: 0, y: 8 } : false}
       animate={{ opacity: 1, y: 0 }}
       transition={reducedMotion ? { duration: 0 } : { duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
       className={
         isCenteredBuild
-          ? '@container flex h-full min-h-0 w-full flex-col overflow-hidden bg-transparent'
-          : 'flex h-full min-h-0 w-full flex-col overflow-hidden rounded-[12px] border border-[var(--seed-canvas-border)] bg-[var(--seed-canvas-bg)] shadow-[var(--seed-canvas-shadow)]'
+          ? 'relative @container flex h-full min-h-0 w-full flex-col overflow-hidden bg-transparent'
+          : 'relative flex h-full min-h-0 w-full flex-col overflow-hidden rounded-[12px] border border-[var(--seed-canvas-border)] bg-[var(--seed-canvas-bg)] shadow-[var(--seed-canvas-shadow)]'
       }
     >
+      {dropOverlay}
       {/* Compact Studio Header (44px aligned with Preview Stage toolbar when docked) */}
       {!isCenteredBuild && (
         <div className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-black/[0.06] pr-2 pl-3.5 dark:border-white/[0.08]">
@@ -2780,9 +2833,6 @@ export function WorkbenchAssistantPanel({
           voiceResetKey={`${appId}:${profile}`}
           onSubmit={handleFormSubmit}
           onPaste={handlePaste}
-          onDragOver={handleDragOver}
-          onDragLeave={handleDragLeave}
-          onDrop={handleDrop}
           dragActive={dragActive}
           onAttachClick={() => fileInputRef.current?.click()}
           attachLabel={attachFilesLabel}
