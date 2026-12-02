@@ -113,19 +113,19 @@ function formatJson(value: unknown): string {
 
 function StepDetailsDrawer({ part }: { part: DynamicToolUIPart }) {
   return (
-    <div className="mt-1 grid gap-1.5 rounded-lg bg-muted/45 p-2 text-[10.5px]">
+    <div className="mt-1 grid min-w-0 max-w-full gap-1.5 overflow-hidden rounded-lg bg-muted/45 p-2 text-[10.5px]">
       {part.input !== undefined && (
-        <pre className="m-0 max-h-32 overflow-auto font-mono leading-relaxed text-muted-foreground">
+        <pre className="m-0 max-h-32 min-w-0 max-w-full overflow-auto font-mono leading-relaxed text-muted-foreground">
           {formatJson(part.input)}
         </pre>
       )}
       {part.state === 'output-available' && part.output !== undefined && (
-        <pre className="m-0 max-h-40 overflow-auto border-t border-border/50 pt-1.5 font-mono leading-relaxed text-foreground/85">
+        <pre className="m-0 max-h-40 min-w-0 max-w-full overflow-auto border-t border-border/50 pt-1.5 font-mono leading-relaxed text-foreground/85">
           {formatJson(part.output)}
         </pre>
       )}
       {part.state === 'output-error' && part.errorText && (
-        <div className="font-mono text-danger">{part.errorText}</div>
+        <div className="min-w-0 break-all whitespace-pre-wrap font-mono text-danger">{part.errorText}</div>
       )}
     </div>
   );

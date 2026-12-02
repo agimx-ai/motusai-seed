@@ -754,6 +754,37 @@ export function buildWorkbenchCopilotTools(
         ),
     }),
     defineTool({
+      name: 'workbench_preview_dataset',
+      label: 'Preview Enterprise Dataset',
+      description:
+        'Fetch a bounded read-only sample (up to 5 real rows) from an authorized enterprise dataset to inspect actual column names, value formats, enums, date strings, and numeric units before querying or exporting.',
+      parameters: Type.Object({
+        appId: Type.Optional(Type.String()),
+        datasetId: Type.String({ description: 'Dataset ID from Authorized Data Catalog or @[dataset] mention.' }),
+        limit: Type.Optional(Type.Number({ description: 'Sample rows to inspect (1-5, default 5).' })),
+        select: Type.Optional(Type.Array(Type.String(), { description: 'Optional subset of field names to project.' })),
+        filters: Type.Optional(
+          Type.Array(
+            Type.Object({
+              field: Type.String(),
+              op: Type.String(),
+              value: Type.Any(),
+            }),
+          ),
+        ),
+        sort: Type.Optional(
+          Type.Array(
+            Type.Object({
+              field: Type.String(),
+              direction: Type.Optional(Type.Union([Type.Literal('asc'), Type.Literal('desc')])),
+            }),
+          ),
+        ),
+      }),
+      execute: async (_id, params, signal) =>
+        callTool({ type: 'dataset.preview', ...params, appId: resolveAppId(params.appId) }, signal),
+    }),
+    defineTool({
       name: 'workbench_query_dataset',
       label: 'Query Enterprise Dataset',
       description:
@@ -997,7 +1028,12 @@ export function buildWorkbenchCopilotTools(
                   }),
                 ),
               ),
-              maxRows: Type.Optional(Type.Number()),
+              maxRows: Type.Optional(
+                Type.Number({
+                  description:
+                    'Maximum rows to export (default 5000, up to 100000; larger values are automatically capped at 100000).',
+                }),
+              ),
             },
             { description: 'Let the host paginate and stream enterprise dataset query results directly into xlsx/csv/json.' },
           ),

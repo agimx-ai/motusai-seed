@@ -27,7 +27,7 @@ export const ALLOWED_EXPORT_EXTENSIONS = new Set<string>(
 );
 
 const DEFAULT_MAX_DATASET_ROWS = 5_000;
-const HARD_MAX_DATASET_ROWS = 20_000;
+const HARD_MAX_DATASET_ROWS = 100_000;
 
 export const ExportDatasetQuerySchema = z.object({
   datasetId: z.string().regex(/^[a-zA-Z0-9._-]{1,128}$/),
@@ -52,7 +52,7 @@ export const ExportDatasetQuerySchema = z.object({
     )
     .max(6)
     .optional(),
-  maxRows: z.number().int().min(1).max(HARD_MAX_DATASET_ROWS).optional(),
+  maxRows: z.number().int().min(1).optional(),
 });
 
 export const ExportLocalTableSchema = z.object({
@@ -60,7 +60,7 @@ export const ExportLocalTableSchema = z.object({
   where: z.record(z.string(), z.unknown()).optional(),
   orderBy: z.string().min(1).max(128).optional(),
   desc: z.boolean().optional(),
-  limit: z.number().int().min(1).max(HARD_MAX_DATASET_ROWS).optional(),
+  limit: z.number().int().min(1).optional(),
 });
 
 export const ExportSheetSpecSchema = z.object({
@@ -89,6 +89,18 @@ export type WorkbenchExportInput = z.infer<typeof WorkbenchExportInputSchema>;
 export type ExportDatasetQuerySpec = z.infer<typeof ExportDatasetQuerySchema>;
 export type ExportLocalTableSpec = z.infer<typeof ExportLocalTableSchema>;
 export type ExportSheetSpec = z.infer<typeof ExportSheetSpecSchema>;
+
+export function parseWorkbenchExportInput(raw: unknown): WorkbenchExportInput {
+  const parsed = WorkbenchExportInputSchema.safeParse(raw);
+  if (parsed.success) {
+    return parsed.data;
+  }
+  const detail = parsed.error.issues
+    .slice(0, 4)
+    .map((iss) => `${iss.path.join('.') || 'input'}: ${iss.message}`)
+    .join('；');
+  throw new Error(`导出参数无效：${detail}`);
+}
 
 export type WorkbenchExportResult = {
   ok: true;
@@ -223,7 +235,7 @@ async function fetchPaginatedDatasetSheet(
       break;
     }
     page += 1;
-    if (page > 200) {
+    if (page > 1_000) {
       truncated = true;
       break;
     }
@@ -345,7 +357,7 @@ export async function exportWorkbenchFile(
   rawInput: WorkbenchExportInput,
   deps: WorkbenchExportDeps,
 ): Promise<WorkbenchExportResult> {
-  const input = WorkbenchExportInputSchema.parse(rawInput);
+  const input = parseWorkbenchExportInput(rawInput);
   await mkdir(deps.outputDir, { recursive: true });
   const { fileName, filePath } = allocateUniqueFilePath(deps.outputDir, input.filename, input.format);
 

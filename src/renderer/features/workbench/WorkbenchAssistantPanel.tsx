@@ -1633,8 +1633,8 @@ export function WorkbenchAssistantPanel({
           ariaLabelPrefix={t('workbench.builder.defaultModel')}
           triggerClassName={
             isDockedCopilot
-              ? 'h-7 max-w-[168px] gap-1.5 px-2 text-[12px] text-muted-foreground hover:bg-muted/80 hover:text-foreground'
-              : 'h-7 max-w-[168px] gap-1.5 px-2 text-[12px] text-muted-foreground hover:bg-black/[0.05] hover:text-foreground dark:hover:bg-white/[0.08]'
+              ? 'h-7 max-w-[144px] min-w-0 gap-1.5 px-2 text-[12px] text-muted-foreground hover:bg-muted/80 hover:text-foreground'
+              : 'h-7 max-w-[144px] min-w-0 gap-1.5 px-2 text-[12px] text-muted-foreground hover:bg-black/[0.05] hover:text-foreground dark:hover:bg-white/[0.08]'
           }
         />
       )}
@@ -2467,16 +2467,16 @@ export function WorkbenchAssistantPanel({
               : 'flex shrink-0 cursor-grab touch-none items-center justify-between gap-2 border-b border-black/[0.06] px-3.5 py-2.5 select-none active:cursor-grabbing dark:border-white/[0.08]'
           }
         >
-          <div className="flex min-w-0 items-center gap-2">
+          <div className="flex shrink-0 items-center gap-2">
             <WorkbenchAssistantIcon className="h-[15px] w-[15px] shrink-0 text-foreground" />
-            <span className="truncate text-[13px] font-medium text-foreground">
+            <span className="whitespace-nowrap text-[13px] font-medium text-foreground">
               {t('workbench.assistant.copilotTitle', '业务助手')}
             </span>
             {busy && !pendingQuestion && (
               <Loader2 size={12} className="shrink-0 animate-spin text-emerald-600 dark:text-emerald-400" />
             )}
           </div>
-          <div className="flex shrink-0 items-center gap-0.5">
+          <div className="flex min-w-0 items-center gap-0.5">
             {headerModelAndReset}
             {dockToggleButton}
             <Tooltip content={t('workbench.assistant.collapse', '收起')} side="bottom">

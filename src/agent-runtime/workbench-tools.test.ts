@@ -156,6 +156,7 @@ describe('workbench-copilot agent tools', () => {
     expect(names).toEqual([
       'workbench_list_actions',
       'workbench_invoke_action',
+      'workbench_preview_dataset',
       'workbench_query_dataset',
       'workbench_query_local_table',
       'workbench_mutate_local_table',

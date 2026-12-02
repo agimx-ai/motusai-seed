@@ -214,4 +214,34 @@ describe('workbench pure-TS multi-format exporter', () => {
     expect(() => assertSafeExportedFilePath(join(outDir, '..', 'escape.pdf'), outDir)).toThrow();
     expect(() => assertSafeExportedFilePath(join(outDir, 'evil.sh'), outDir)).toThrow();
   });
+
+  it('clamps oversized datasetQuery.maxRows without failing and formats validation errors cleanly', async () => {
+    const outDir = await makeTempDir('seed-export-clamp-');
+    const queryDataset = vi.fn(async () => ({
+      rows: [{ sku: 'S1', qty: 250 }],
+      has_more: false,
+    }));
+
+    const res = await exportWorkbenchFile(
+      {
+        format: 'xlsx',
+        filename: '大上限兼容.xlsx',
+        datasetQuery: { datasetId: 'inv.all', maxRows: 500_000 },
+      },
+      { outputDir: outDir, queryDataset },
+    );
+    expect(res.ok).toBe(true);
+    expect(res.rowCount).toBe(1);
+    expect(queryDataset).toHaveBeenCalledWith('inv.all', { page: 1, page_size: 500 });
+
+    await expect(
+      exportWorkbenchFile(
+        {
+          format: 'xlsx',
+          filename: '',
+        },
+        { outputDir: outDir },
+      ),
+    ).rejects.toThrow(/^导出参数无效：filename:/);
+  });
 });

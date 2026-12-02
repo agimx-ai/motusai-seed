@@ -9,7 +9,7 @@ import { WorkbenchExportRunner } from './workbench/export/export-runner';
 import { renderHtmlWithElectron } from './workbench/export/html-visual';
 import {
   assertSafeExportedFilePath,
-  WorkbenchExportInputSchema,
+  parseWorkbenchExportInput,
   type ExportDatasetPageResult,
 } from './workbench/export/workbench-exporter';
 import { buildConfig } from '../shared/build-config.generated';
@@ -3975,7 +3975,7 @@ export class SeedRuntime {
         });
       }
       if (operation.type === 'export.file') {
-        const parsedExport = WorkbenchExportInputSchema.parse(operation);
+        const parsedExport = parseWorkbenchExportInput(operation);
         const appId = parsedExport.appId?.trim() || 'builtin.copilot';
         return await this.workbenchExporter.export(parsedExport, {
           outputDir: app.getPath('downloads'),
@@ -3993,7 +3993,7 @@ export class SeedRuntime {
               ...(tableSpec.where ? { where: tableSpec.where } : {}),
               ...(tableSpec.orderBy ? { orderBy: tableSpec.orderBy } : {}),
               ...(tableSpec.desc !== undefined ? { desc: tableSpec.desc } : {}),
-              limit: tableSpec.limit ?? 5_000,
+              limit: Math.min(100_000, tableSpec.limit ?? 5_000),
             } as WorkbenchRuntimeOperation)) as { rows: Array<Record<string, unknown>> },
           renderVisual: renderHtmlWithElectron,
         });
