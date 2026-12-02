@@ -331,4 +331,31 @@ describe('workbench tool presentation & i18n', () => {
     expect(screen.queryByText('capture_desktop_screenshot')).toBeNull();
     expect(screen.queryByText('read_file')).toBeNull();
   });
+
+  it('summarizes symbol-only workbench_inspect calls concisely without an app context', async () => {
+    const zh = i18next.createInstance();
+    await zh.init({ lng: 'zh-CN', defaultNS: 'app', resources: seedI18nResources, initAsync: false });
+
+    expect(
+      summarizeWorkbenchToolOutcome(
+        'workbench_inspect',
+        { runtimeSymbols: ['DataTable', 'Combobox', 'BarChart', 'useDatasetQuery'] },
+        {
+          runtimeDeclarations: {
+            requested: ['DataTable', 'Combobox', 'BarChart', 'useDatasetQuery'],
+            matched: [],
+            notFound: [],
+          },
+        },
+        false,
+        false,
+        zh.t.bind(zh),
+      ),
+    ).toEqual({
+      target: 'DataTable, Combobox, BarChart',
+      badge: '+1',
+      summary: 'DataTable, Combobox, BarChart · +1',
+      failed: false,
+    });
+  });
 });

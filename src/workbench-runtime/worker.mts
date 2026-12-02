@@ -21,6 +21,12 @@ import {
   type WorkbenchCloudBinding,
   type WorkbenchManifest,
 } from '@motus-ai/workbench-sdk/contracts';
+import {
+  extractRuntimeSymbolDeclarations,
+  WORKBENCH_REACT_DTS,
+  WORKBENCH_SDK_DTS,
+  WORKBENCH_UI_DTS,
+} from '@motus-ai/workbench-sdk/runtime-docs';
 import type {
   WorkbenchAppInspection,
   WorkbenchPublishedBundle,
@@ -553,6 +559,49 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
       const manifest = await readWorkbenchManifest(rootDir);
       const explicitAppId = operation.appId ? assertAppId(operation.appId) : '';
       const appId = explicitAppId || manifest.activeAppId;
+      const requestedSymbols = Array.isArray(operation.runtimeSymbols)
+        ? operation.runtimeSymbols.filter((item): item is string => typeof item === 'string' && Boolean(item.trim()))
+        : [];
+      const runtimeDeclarations = requestedSymbols.length
+        ? extractRuntimeSymbolDeclarations(
+            {
+              'workbench-ui.d.ts': await readFile(join(rootDir, '_runtime', 'workbench-ui.d.ts'), 'utf8').catch(
+                () => WORKBENCH_UI_DTS,
+              ),
+              'workbench-sdk.d.ts': await readFile(join(rootDir, '_runtime', 'workbench-sdk.d.ts'), 'utf8').catch(
+                () => WORKBENCH_SDK_DTS,
+              ),
+              'workbench-react.d.ts': await readFile(join(rootDir, '_runtime', 'workbench-react.d.ts'), 'utf8').catch(
+                () => WORKBENCH_REACT_DTS,
+              ),
+              ...(fs.existsSync(join(rootDir, '_runtime', 'seed-capabilities.d.ts'))
+                ? {
+                    'seed-capabilities.d.ts': await readFile(
+                      join(rootDir, '_runtime', 'seed-capabilities.d.ts'),
+                      'utf8',
+                    ).catch(() => ''),
+                  }
+                : {}),
+            },
+            requestedSymbols,
+          )
+        : undefined;
+      const requestedFiles = Array.isArray(operation.files)
+        ? new Set(operation.files.map((item) => item.trim()).filter(Boolean))
+        : null;
+      // Fast path for pure `.d.ts` contract lookup: skip loading app source, SQLite, and git history.
+      if (
+        runtimeDeclarations &&
+        !requestedFiles &&
+        !operation.includeCatalog &&
+        !operation.includeUiCatalog &&
+        !operation.includeManifestAll
+      ) {
+        return {
+          ...(appId ? { appId } : {}),
+          runtimeDeclarations,
+        };
+      }
       const scopedManifest: WorkbenchManifest =
         explicitAppId && !operation.includeManifestAll
           ? {
@@ -567,15 +616,18 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
         ? await readFile(join(rootDir, '_runtime', 'ui-catalog.md'), 'utf8').catch(() => '')
         : undefined;
       if (!appId) {
-        return { manifest: scopedManifest, app: null, ...(catalogMd !== undefined ? { dataCatalogMd: catalogMd } : {}), ...(uiCatalogMd !== undefined ? { uiCatalogMd } : {}) };
+        return {
+          manifest: scopedManifest,
+          app: null,
+          ...(catalogMd !== undefined ? { dataCatalogMd: catalogMd } : {}),
+          ...(uiCatalogMd !== undefined ? { uiCatalogMd } : {}),
+          ...(runtimeDeclarations ? { runtimeDeclarations } : {}),
+        };
       }
       const appDir = join(rootDir, 'apps', appId);
       const stagingDir = join(rootDir, '.staging', appId);
       const allFiles = await readTextFiles(appDir);
       const allStagingFiles = fs.existsSync(stagingDir) ? await readTextFiles(stagingDir) : {};
-      const requestedFiles = Array.isArray(operation.files)
-        ? new Set(operation.files.map((item) => item.trim()).filter(Boolean))
-        : null;
       const fileList = Array.from(new Set([...Object.keys(allFiles), ...Object.keys(allStagingFiles)])).sort();
       const files = requestedFiles
         ? Object.fromEntries(Object.entries(allFiles).filter(([rel]) => requestedFiles.has(rel)))
@@ -614,6 +666,7 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
         app,
         ...(catalogMd !== undefined ? { dataCatalogMd: catalogMd } : {}),
         ...(uiCatalogMd !== undefined ? { uiCatalogMd } : {}),
+        ...(runtimeDeclarations ? { runtimeDeclarations } : {}),
       };
     }
     case 'staging.write': {

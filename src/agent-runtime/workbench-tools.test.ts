@@ -1,9 +1,16 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
+  WORKBENCH_SDK_DTS,
+  WORKBENCH_UI_CATALOG_MD,
+  WORKBENCH_UI_DTS,
+  extractRuntimeSymbolDeclarations,
+} from '@motus-ai/workbench-sdk/runtime-docs';
+import {
   buildInteractiveQuestionTool,
   buildWorkbenchBuildTools,
   buildWorkbenchCopilotTools,
   formatDataCatalogForContext,
+  formatUiCatalogForContext,
   formatWorkbenchCopilotContext,
   formatWorkbenchLiveContext,
   formatWorkbenchStaticContext,
@@ -544,5 +551,90 @@ describe('ask_user interactive question tool', () => {
       { type: 'app.inspect', appId: 'quality-daily', files: ['App.tsx'] },
       undefined,
     );
+
+    await inspectTool.execute(
+      'call-inspect-symbols',
+      { runtimeSymbols: ['DataTable', 'useDatasetQuery'] },
+      undefined,
+      undefined,
+      {} as never,
+    );
+    expect(invoke).toHaveBeenLastCalledWith(
+      { type: 'app.inspect', appId: 'quality-daily', runtimeSymbols: ['DataTable', 'useDatasetQuery'] },
+      undefined,
+    );
+
+    await expect(
+      inspectTool.execute(
+        'call-inspect-cross-app',
+        { appId: 'app-b', runtimeSymbols: ['DataTable'] },
+        undefined,
+        undefined,
+        {} as never,
+      ),
+    ).rejects.toMatchObject({ code: 'workbench_app_scope_violation' });
+  });
+
+  it('keeps static UI catalog under budget, emits explicit truncation notice if exceeded, and extracts exact _runtime/*.d.ts declarations progressively', () => {
+    // Budget guard on first-party static index
+    expect(WORKBENCH_UI_CATALOG_MD.length).toBeLessThanOrEqual(4000);
+
+    const normal = formatUiCatalogForContext(WORKBENCH_UI_CATALOG_MD);
+    expect(normal).toContain(WORKBENCH_UI_CATALOG_MD.trim());
+    expect(normal).toContain('workbench_inspect({ runtimeSymbols:');
+    expect(normal).not.toContain('已截断');
+
+    const oversized = `${'# UI Catalog\n'}${Array.from({ length: 180 }, (_, idx) => `- Component_${idx}: ${'x'.repeat(40)}`).join('\n')}`;
+    const bounded = formatUiCatalogForContext(oversized, 6000);
+    expect(bounded).toContain('[已截断：UI 目录仅展示前');
+    expect(bounded).toContain('/181 行（省略');
+    expect(bounded).toContain('includeUiCatalog: true');
+    expect(bounded).toContain('runtimeSymbols');
+
+    const dtsFiles = {
+      'workbench-ui.d.ts': WORKBENCH_UI_DTS,
+      'workbench-sdk.d.ts': WORKBENCH_SDK_DTS,
+    };
+
+    const dataTableLookup = extractRuntimeSymbolDeclarations(dtsFiles, ['DataTable']);
+    expect(dataTableLookup.notFound).toEqual([]);
+    const uiDecl = dataTableLookup.matched.find((item) => item.file === 'workbench-ui.d.ts')!;
+    expect(uiDecl.symbols).toContain('DataTable');
+    expect(uiDecl.symbols).toContain('ColumnDef');
+    expect(uiDecl.symbols).toContain('DataTablePaginationConfig');
+
+    const comboAndChartLookup = extractRuntimeSymbolDeclarations(dtsFiles, ['Combobox', 'BarChart']);
+    const comboSymbols = comboAndChartLookup.matched.find((item) => item.file === 'workbench-ui.d.ts')!.symbols;
+    expect(comboSymbols).toEqual(
+      expect.arrayContaining(['Combobox', 'ComboboxProps', 'ComboboxOption', 'BarChart', 'BarChartProps', 'ChartSeries']),
+    );
+
+    const sdkLookup = extractRuntimeSymbolDeclarations(dtsFiles, ['useDatasetQuery']);
+    const sdkSymbols = sdkLookup.matched.find((item) => item.file === 'workbench-sdk.d.ts')!.symbols;
+    expect(sdkSymbols).toEqual(
+      expect.arrayContaining(['useDatasetQuery', 'DatasetQuery', 'DatasetFilter', 'DatasetFilterOp']),
+    );
+
+    const compoundLookup = extractRuntimeSymbolDeclarations(dtsFiles, ['Select']);
+    const selectSymbols = compoundLookup.matched[0]!.symbols;
+    expect(selectSymbols).toEqual(expect.arrayContaining(['Select', 'SelectTrigger', 'SelectItem']));
+
+    const alertLookup = extractRuntimeSymbolDeclarations(dtsFiles, ['Alert']);
+    const alertSymbols = alertLookup.matched[0]!.symbols;
+    expect(alertSymbols).toContain('Alert');
+    expect(alertSymbols).not.toContain('AlertDialog');
+
+    const unknownLookup = extractRuntimeSymbolDeclarations(dtsFiles, ['NonExistentDataGridWidget', 'DataTabl']);
+    expect(unknownLookup.notFound).toEqual(['NonExistentDataGridWidget', 'DataTabl']);
+    expect(unknownLookup.suggestions?.DataTabl).toContain('DataTable');
+
+    const cappedLookup = extractRuntimeSymbolDeclarations(
+      dtsFiles,
+      ['DataTable', 'Combobox', 'BarChart', 'LineChart', 'PieChart', 'useDatasetQuery'],
+      400,
+    );
+    expect(cappedLookup.truncated).toBe(true);
+    expect(cappedLookup.notice).toContain('400');
+    expect(cappedLookup.notice).toContain('workbench_inspect');
   });
 });

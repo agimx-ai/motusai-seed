@@ -292,10 +292,18 @@ export function buildWorkbenchBuildTools(
       name: 'workbench_inspect',
       label: 'Inspect Workbench App',
       description:
-        'Read current app metadata, source files (optionally filtered via `files`), SQLite DDL + masked sample rows, recent git commits, lastRuntimeError, and optionally _runtime/data-catalog.md and _runtime/ui-catalog.md. Prefer passing `files` (e.g. ["App.tsx"]) when only inspecting specific files.',
+        'Read current app metadata, source files (optionally filtered via `files`), SQLite DDL + masked sample rows, recent git commits, lastRuntimeError, `_runtime/data-catalog.md`, `_runtime/ui-catalog.md`, OR exact TypeScript definitions for specific `@workbench/ui` components / `@workbench/sdk` hooks via `runtimeSymbols` (fast on-demand lookup without loading app source files). Prefer passing `files` (e.g. ["App.tsx"]) when inspecting source or `runtimeSymbols` (e.g. ["DataTable", "Combobox", "useDatasetQuery"]) when verifying component Props or Hook signatures.',
       parameters: Type.Object({
         appId: Type.Optional(Type.String()),
         files: Type.Optional(Type.Array(Type.String({ description: 'Optional subset of relative file paths to return contents for (e.g. ["App.tsx"]).' }))),
+        runtimeSymbols: Type.Optional(
+          Type.Array(
+            Type.String({
+              description:
+                'Optional list of @workbench/ui component or @workbench/sdk hook/type names (e.g. ["DataTable", "Combobox", "useDatasetQuery"]) to fetch exact _runtime/*.d.ts signatures on demand without loading app source files.',
+            }),
+          ),
+        ),
         includeCatalog: Type.Optional(Type.Boolean()),
         includeUiCatalog: Type.Optional(Type.Boolean()),
       }),
@@ -546,19 +554,33 @@ export type WorkbenchLiveInspectionInput = {
   uiCatalogMd?: string;
 };
 
-function trimUiCatalogByLine(raw: string, maxChars = 6000): string {
+const UI_CATALOG_LOOKUP_HINT =
+  '> 如需查阅组件完整 Props 或 SDK Hook 类型签名，可调用 `workbench_inspect({ runtimeSymbols: ["DataTable", "Combobox", "useDatasetQuery"] })` 按需读取 `_runtime/*.d.ts`。';
+
+/**
+ * Formats `_runtime/ui-catalog.md` for LLM context injection with a progressive-disclosure
+ * pointer to `_runtime/*.d.ts` and an explicit truncation notice whenever bounded.
+ */
+export function formatUiCatalogForContext(raw: string, maxChars = 6000): string {
   const trimmed = raw.trim();
-  if (!trimmed || trimmed.length <= maxChars) return trimmed;
+  if (!trimmed) return '';
+  if (trimmed.length <= maxChars) {
+    return `${trimmed}\n\n${UI_CATALOG_LOOKUP_HINT}`;
+  }
+
   const lines = trimmed.split('\n');
   const kept: string[] = [];
   let len = 0;
   for (const line of lines) {
-    const nextLen = len + line.length + 1;
-    if (nextLen > maxChars) break;
+    const nextLen = len + line.length + (kept.length > 0 ? 1 : 0);
+    if (nextLen > maxChars && kept.length > 0) break;
     kept.push(line);
     len = nextLen;
   }
-  return kept.join('\n');
+
+  const omittedLines = Math.max(0, lines.length - kept.length);
+  const truncationNotice = `> [已截断：UI 目录仅展示前 ${kept.length}/${lines.length} 行（省略 ${omittedLines} 行）。请调用 \`workbench_inspect({ includeUiCatalog: true })\` 获取完整目录，或使用 \`workbench_inspect({ runtimeSymbols: [...] })\` 按需查阅指定组件类型定义。]`;
+  return `${kept.join('\n')}\n\n${truncationNotice}\n${UI_CATALOG_LOOKUP_HINT}`;
 }
 
 function readMetaSummary(files?: Record<string, string>): { description?: string; datasets?: string[] } | null {
@@ -591,7 +613,7 @@ export function formatWorkbenchStaticContext(inspection: WorkbenchLiveInspection
     parts.push(`### Authorized Data Catalog\n${formattedCatalog}`);
   }
   if (inspection.uiCatalogMd) {
-    const compactUi = trimUiCatalogByLine(inspection.uiCatalogMd, 6000);
+    const compactUi = formatUiCatalogForContext(inspection.uiCatalogMd, 6000);
     if (compactUi) parts.push(compactUi);
   }
   return parts.join('\n\n');

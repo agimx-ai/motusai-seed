@@ -212,7 +212,21 @@ export function summarizeWorkbenchToolOutcome(
 
   if (toolName === 'workbench_inspect') {
     const app = asRecord(out?.app);
-    return makeOutcome(typeof app?.appId === 'string' ? app.appId : '', '');
+    if (typeof app?.appId === 'string' && app.appId) {
+      return makeOutcome(app.appId, '');
+    }
+    const runtimeDecl = asRecord(out?.runtimeDeclarations);
+    const requestedSymbols = Array.isArray(runtimeDecl?.requested)
+      ? runtimeDecl.requested.filter((item): item is string => typeof item === 'string' && Boolean(item.trim()))
+      : Array.isArray(inp?.runtimeSymbols)
+        ? inp.runtimeSymbols.filter((item): item is string => typeof item === 'string' && Boolean(item.trim()))
+        : [];
+    if (requestedSymbols.length > 0) {
+      const preview = requestedSymbols.slice(0, 3).join(', ');
+      const badge = requestedSymbols.length > 3 ? `+${requestedSymbols.length - 3}` : '';
+      return makeOutcome(preview, badge);
+    }
+    return makeOutcome('', '');
   }
 
   if (toolName === 'workbench_create_app') {

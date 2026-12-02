@@ -751,3 +751,329 @@ export function formatDataCatalogMarkdown(catalog: DataCatalog | null): string {
 
   return `${header}\n${sections.join('\n\n')}\n\n${relationSection}\n`;
 }
+
+export type RuntimeSymbolLookupResult = {
+  requested: string[];
+  matched: Array<{
+    file: string;
+    module?: string;
+    symbols: string[];
+    declarations: string;
+  }>;
+  notFound: string[];
+  suggestions?: Record<string, string[]>;
+  truncated?: boolean;
+  notice?: string;
+};
+
+type ParsedRuntimeDecl = {
+  id: number;
+  file: string;
+  module?: string;
+  name: string;
+  kind: 'type' | 'interface' | 'function' | 'const';
+  text: string;
+  order: number;
+};
+
+const COMPOUND_SUBCOMPONENT_SUFFIXES =
+  '(?:Header|Footer|Title|Description|Content|Trigger|Item|List|Root|Group|Value|Label|Separator|Action|Close|Body|Row|Head|Cell|Sidebar|Main)';
+const MAX_RUNTIME_LOOKUP_SYMBOLS = 20;
+
+function parseRuntimeDtsFile(file: string, content: string, nextIdStart: number): ParsedRuntimeDecl[] {
+  const decls: ParsedRuntimeDecl[] = [];
+  const lines = content.split('\n');
+  let currentModule: string | undefined;
+  let currentDecl: {
+    id: number;
+    file: string;
+    module?: string;
+    name: string;
+    kind: 'type' | 'interface' | 'function' | 'const';
+    lines: string[];
+    order: number;
+  } | null = null;
+  let nextId = nextIdStart;
+  let order = 0;
+
+  const flushDecl = () => {
+    if (!currentDecl) return;
+    while (currentDecl.lines.length > 0 && currentDecl.lines[currentDecl.lines.length - 1]!.trim() === '') {
+      currentDecl.lines.pop();
+    }
+    if (currentDecl.lines.length > 0) {
+      decls.push({
+        id: currentDecl.id,
+        file: currentDecl.file,
+        ...(currentDecl.module ? { module: currentDecl.module } : {}),
+        name: currentDecl.name,
+        kind: currentDecl.kind,
+        text: currentDecl.lines.join('\n'),
+        order: currentDecl.order,
+      });
+    }
+    currentDecl = null;
+  };
+
+  for (const line of lines) {
+    const moduleMatch = line.match(/^declare\s+module\s+['"]([^'"]+)['"]\s*\{/);
+    if (moduleMatch) {
+      flushDecl();
+      currentModule = moduleMatch[1];
+      continue;
+    }
+
+    if (/^\}\s*$/.test(line) && currentModule) {
+      flushDecl();
+      currentModule = undefined;
+      continue;
+    }
+
+    const exportMatch = line.match(/^(?:  )?export\s+(type|interface|function|const)\s+([A-Za-z_][A-Za-z0-9_]*)\b/);
+    if (exportMatch) {
+      flushDecl();
+      currentDecl = {
+        id: nextId++,
+        file,
+        ...(currentModule ? { module: currentModule } : {}),
+        kind: exportMatch[1] as ParsedRuntimeDecl['kind'],
+        name: exportMatch[2]!,
+        lines: [line],
+        order: order++,
+      };
+      continue;
+    }
+
+    if (currentDecl) {
+      if (/^(?:  )?\/\/\s*/.test(line) || /^(?:  )?export\s+(?:\{|default\b|\*)/.test(line)) {
+        flushDecl();
+        continue;
+      }
+      currentDecl.lines.push(line);
+    }
+  }
+
+  flushDecl();
+  return decls;
+}
+
+/**
+ * Extracts exact TypeScript declarations from `_runtime/*.d.ts` files for requested symbol names,
+ * including compound subcomponents (e.g. `Select` -> `SelectTrigger`/`SelectItem`) and up to 3 hops
+ * of transitive same-module `type`/`interface` references, bounded safely without silent drops.
+ */
+export function extractRuntimeSymbolDeclarations(
+  dtsFiles: Record<string, string>,
+  rawSymbols: string[],
+  maxTotalChars = 12_000,
+): RuntimeSymbolLookupResult {
+  const requested: string[] = [];
+  const seenReq = new Set<string>();
+  for (const raw of rawSymbols) {
+    if (typeof raw !== 'string') continue;
+    const trimmed = raw.trim();
+    if (!trimmed) continue;
+    const key = trimmed.toLowerCase();
+    if (seenReq.has(key)) continue;
+    seenReq.add(key);
+    requested.push(trimmed);
+    if (requested.length >= MAX_RUNTIME_LOOKUP_SYMBOLS) break;
+  }
+
+  if (requested.length === 0) {
+    return { requested: [], matched: [], notFound: [] };
+  }
+
+  const allDecls: ParsedRuntimeDecl[] = [];
+  let nextId = 1;
+  for (const [file, content] of Object.entries(dtsFiles)) {
+    if (typeof content !== 'string' || !content.trim()) continue;
+    const parsed = parseRuntimeDtsFile(file, content, nextId);
+    allDecls.push(...parsed);
+    nextId += parsed.length;
+  }
+
+  const byLowerName = new Map<string, ParsedRuntimeDecl[]>();
+  const scopeKey = (decl: ParsedRuntimeDecl) => `${decl.file}::${decl.module ?? ''}`;
+  const typesByScope = new Map<string, Map<string, ParsedRuntimeDecl[]>>();
+  const declsByScope = new Map<string, ParsedRuntimeDecl[]>();
+  const allSymbolNames: string[] = [];
+  const seenAllSymbolNames = new Set<string>();
+
+  for (const decl of allDecls) {
+    const lower = decl.name.toLowerCase();
+    const list = byLowerName.get(lower) ?? [];
+    list.push(decl);
+    byLowerName.set(lower, list);
+
+    const sKey = scopeKey(decl);
+    const sList = declsByScope.get(sKey) ?? [];
+    sList.push(decl);
+    declsByScope.set(sKey, sList);
+
+    if (decl.kind === 'type' || decl.kind === 'interface') {
+      let typeMap = typesByScope.get(sKey);
+      if (!typeMap) {
+        typeMap = new Map<string, ParsedRuntimeDecl[]>();
+        typesByScope.set(sKey, typeMap);
+      }
+      const tList = typeMap.get(decl.name) ?? [];
+      tList.push(decl);
+      typeMap.set(decl.name, tList);
+    }
+
+    if (!seenAllSymbolNames.has(decl.name)) {
+      seenAllSymbolNames.add(decl.name);
+      allSymbolNames.push(decl.name);
+    }
+  }
+
+  const selectedIds = new Set<number>();
+  const frontier: ParsedRuntimeDecl[] = [];
+  const notFound: string[] = [];
+
+  const addDecl = (decl: ParsedRuntimeDecl) => {
+    if (selectedIds.has(decl.id)) return;
+    selectedIds.add(decl.id);
+    frontier.push(decl);
+  };
+
+  for (const symbol of requested) {
+    const hits = byLowerName.get(symbol.toLowerCase());
+    if (!hits || hits.length === 0) {
+      notFound.push(symbol);
+      continue;
+    }
+    for (const hit of hits) {
+      addDecl(hit);
+      if (hit.kind === 'function' && /^[A-Z]/.test(hit.name)) {
+        const subRe = new RegExp(`^${hit.name}${COMPOUND_SUBCOMPONENT_SUFFIXES}$`);
+        const scopeDecls = declsByScope.get(scopeKey(hit)) ?? [];
+        for (const candidate of scopeDecls) {
+          if (candidate.kind === 'function' && subRe.test(candidate.name)) {
+            addDecl(candidate);
+          }
+        }
+      }
+    }
+  }
+
+  // Resolve transitive same-module type/interface dependencies up to 3 hops.
+  let currentWave = frontier.slice();
+  for (let hop = 0; hop < 3 && currentWave.length > 0; hop++) {
+    const nextWave: ParsedRuntimeDecl[] = [];
+    for (const decl of currentWave) {
+      const typeMap = typesByScope.get(scopeKey(decl));
+      if (!typeMap) continue;
+      const tokens = decl.text.match(/[A-Za-z_][A-Za-z0-9_]*/g);
+      if (!tokens) continue;
+      for (const token of tokens) {
+        if (token === decl.name) continue;
+        const typeHits = typeMap.get(token);
+        if (!typeHits) continue;
+        for (const typeDecl of typeHits) {
+          if (!selectedIds.has(typeDecl.id)) {
+            selectedIds.add(typeDecl.id);
+            nextWave.push(typeDecl);
+          }
+        }
+      }
+    }
+    currentWave = nextWave;
+  }
+
+  const suggestions: Record<string, string[]> = {};
+  for (const missing of notFound) {
+    const qLower = missing.toLowerCase();
+    const prefixMatches = allSymbolNames.filter((name) => name.toLowerCase().startsWith(qLower));
+    const substringMatches = allSymbolNames.filter(
+      (name) => !name.toLowerCase().startsWith(qLower) && name.toLowerCase().includes(qLower),
+    );
+    const reverseMatches =
+      qLower.length >= 3
+        ? allSymbolNames.filter(
+            (name) =>
+              name.length >= 3 &&
+              !prefixMatches.includes(name) &&
+              !substringMatches.includes(name) &&
+              qLower.includes(name.toLowerCase()),
+          )
+        : [];
+    const combined = [...prefixMatches, ...substringMatches, ...reverseMatches].slice(0, 6);
+    if (combined.length > 0) {
+      suggestions[missing] = combined;
+    }
+  }
+
+  const grouped = new Map<string, { file: string; module?: string; decls: ParsedRuntimeDecl[] }>();
+  for (const decl of allDecls) {
+    if (!selectedIds.has(decl.id)) continue;
+    const key = scopeKey(decl);
+    let group = grouped.get(key);
+    if (!group) {
+      group = {
+        file: decl.file,
+        ...(decl.module ? { module: decl.module } : {}),
+        decls: [],
+      };
+      grouped.set(key, group);
+    }
+    group.decls.push(decl);
+  }
+
+  const matched: RuntimeSymbolLookupResult['matched'] = [];
+  let totalChars = 0;
+  let truncated = false;
+  let droppedDeclCount = 0;
+
+  for (const group of grouped.values()) {
+    group.decls.sort((a, b) => a.order - b.order);
+    const wrapperHeader = group.module ? `declare module '${group.module}' {\n` : '';
+    const wrapperFooter = group.module ? '\n}' : '';
+    const wrapperOverhead = wrapperHeader.length + wrapperFooter.length;
+    const keptDecls: ParsedRuntimeDecl[] = [];
+    let bodyChars = 0;
+
+    for (let i = 0; i < group.decls.length; i++) {
+      const decl = group.decls[i]!;
+      if (truncated) {
+        droppedDeclCount++;
+        continue;
+      }
+      const nextBodyChars = bodyChars + (keptDecls.length > 0 ? 1 : 0) + decl.text.length;
+      const projectedTotal = totalChars + wrapperOverhead + nextBodyChars;
+      if (projectedTotal > maxTotalChars && (matched.length > 0 || keptDecls.length > 0)) {
+        truncated = true;
+        droppedDeclCount++;
+        continue;
+      }
+      keptDecls.push(decl);
+      bodyChars = nextBodyChars;
+    }
+
+    if (keptDecls.length === 0) continue;
+
+    const bodyText = keptDecls.map((d) => d.text).join('\n');
+    const declarations = group.module ? `${wrapperHeader}${bodyText}${wrapperFooter}` : bodyText;
+    totalChars += declarations.length;
+    matched.push({
+      file: group.file,
+      ...(group.module ? { module: group.module } : {}),
+      symbols: keptDecls.map((d) => d.name),
+      declarations,
+    });
+  }
+
+  return {
+    requested,
+    matched,
+    notFound,
+    ...(Object.keys(suggestions).length > 0 ? { suggestions } : {}),
+    ...(truncated
+      ? {
+          truncated: true,
+          notice: `类型声明输出已达到 ${maxTotalChars} 字符上限，省略了后续 ${droppedDeclCount} 条声明；请减少单次 runtimeSymbols 数量并分批调用 workbench_inspect。`,
+        }
+      : {}),
+  };
+}

@@ -76,7 +76,15 @@ export type WorkbenchRuntimeOperation =
   | { type: 'app.delete'; appId: string }
   | { type: 'app.update'; appId: string; name?: string; pinned?: boolean }
   | { type: 'app.select'; appId: string }
-  | { type: 'app.inspect'; appId?: string; files?: string[]; includeCatalog?: boolean; includeUiCatalog?: boolean; includeManifestAll?: boolean }
+  | {
+      type: 'app.inspect';
+      appId?: string;
+      files?: string[];
+      runtimeSymbols?: string[];
+      includeCatalog?: boolean;
+      includeUiCatalog?: boolean;
+      includeManifestAll?: boolean;
+    }
   | { type: 'staging.write'; appId: string; files: Record<string, string> }
   | { type: 'app.verify'; appId: string; target?: 'staging' | 'published'; runTypecheck?: boolean }
   | {
