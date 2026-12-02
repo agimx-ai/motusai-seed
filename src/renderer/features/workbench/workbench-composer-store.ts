@@ -1,6 +1,7 @@
-import type { WorkbenchAssistantProfile } from '../../../shared/agent-runtime';
+import type { WorkbenchAssistantProfile, WorkbenchBuildAttachment } from '../../../shared/agent-runtime';
 import type { WorkbenchDatasetCatalogItem } from '../../../shared/contracts';
 import type { WorkbenchAttachmentDraft } from './workbench-attachments';
+import type { WorkbenchCanvasSelection } from './workbench-canvas-context';
 import {
   DEFAULT_WORKBENCH_STYLE_ID,
   WORKBENCH_STYLE_PRESETS,
@@ -26,6 +27,18 @@ export type WorkbenchComposerDraft = {
   attachments: WorkbenchAttachmentDraft[];
 };
 
+export type WorkbenchQueuedMessage = {
+  id: string;
+  rawText: string;
+  encodedText: string;
+  previewText: string;
+  attachments: WorkbenchBuildAttachment[];
+  draftAttachments: WorkbenchAttachmentDraft[];
+  selectedDatasets: WorkbenchDatasetCatalogItem[];
+  canvasSelections: WorkbenchCanvasSelection[];
+  createdAt: number;
+};
+
 type StoredDraftRecord = {
   text: string;
   selectedDatasets: WorkbenchDatasetCatalogItem[];
@@ -41,6 +54,7 @@ type StoredPreferencesRecord = {
 };
 
 const memoryAttachmentDrafts = new Map<string, WorkbenchAttachmentDraft[]>();
+const memoryQueuedMessages = new Map<string, WorkbenchQueuedMessage[]>();
 const fallbackStorage = new Map<string, string>();
 
 function usableLocalStorage(): Storage | null {
@@ -380,6 +394,25 @@ export function clearComposerDraft(scopeKey: string): void {
   }
 }
 
+export function loadQueuedMessages(scopeKey: string): WorkbenchQueuedMessage[] {
+  if (!scopeKey) return [];
+  return [...(memoryQueuedMessages.get(scopeKey) ?? [])];
+}
+
+export function saveQueuedMessages(scopeKey: string, items: readonly WorkbenchQueuedMessage[]): void {
+  if (!scopeKey) return;
+  if (items.length === 0) {
+    memoryQueuedMessages.delete(scopeKey);
+  } else {
+    memoryQueuedMessages.set(scopeKey, [...items]);
+  }
+}
+
+export function clearQueuedMessages(scopeKey: string): void {
+  if (!scopeKey) return;
+  memoryQueuedMessages.delete(scopeKey);
+}
+
 export function readHeroPreferences(): { model: string; thinking: string; styleId: WorkbenchStylePresetId } {
   const prefs = readPrefs();
   return {
@@ -478,6 +511,7 @@ export function clearAppComposerState(appId: string): void {
   let draftsChanged = false;
   for (const scope of scopes) {
     memoryAttachmentDrafts.delete(scope);
+    memoryQueuedMessages.delete(scope);
     if (scope in drafts) {
       delete drafts[scope];
       draftsChanged = true;
@@ -504,10 +538,12 @@ export function clearAppComposerState(appId: string): void {
 
 export function clearMemoryComposerDraftCacheForTest(): void {
   memoryAttachmentDrafts.clear();
+  memoryQueuedMessages.clear();
 }
 
 export function resetWorkbenchComposerStoreForTest(): void {
   memoryAttachmentDrafts.clear();
+  memoryQueuedMessages.clear();
   fallbackStorage.clear();
   writeRawKey(DRAFTS_STORAGE_KEY, null);
   writeRawKey(PREFS_STORAGE_KEY, null);

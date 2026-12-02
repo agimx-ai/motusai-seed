@@ -239,6 +239,8 @@ export type BuiltinAgentRunEvent = {
     | 'tool.completed'
     | 'question.asked'
     | 'question.answered'
+    | 'queue.updated'
+    | 'steering.delivered'
     | 'run.completed'
     | 'run.failed'
     | 'run.cancelled';
@@ -385,6 +387,13 @@ export type BuiltinAgentOperation =
       type: 'runs.cancel';
       owner_id: string;
       run_id: string;
+    }
+  | {
+      type: 'runs.steer';
+      owner_id: string;
+      run_id: string;
+      text: string;
+      attachments?: WorkbenchBuildAttachment[] | unknown[];
     }
   | {
       type: 'runs.answer_question';

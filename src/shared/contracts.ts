@@ -580,6 +580,11 @@ export type SeedApi = {
     next_cursor: number;
   }>;
   workbenchBuildCancel(runId: string): Promise<import('./agent-runtime').BuiltinAgentRunState>;
+  workbenchBuildSteer(input: {
+    runId: string;
+    text: string;
+    attachments?: import('./agent-runtime').WorkbenchBuildAttachment[];
+  }): Promise<{ ok: true; queued: boolean }>;
   workbenchBuildAnswerQuestion(input: {
     runId: string;
     questionId: string;
@@ -697,6 +702,7 @@ export const ipcChannels = {
   workbenchBuildSubmit: 'seed:workbench:build-submit',
   workbenchBuildPoll: 'seed:workbench:build-poll',
   workbenchBuildCancel: 'seed:workbench:build-cancel',
+  workbenchBuildSteer: 'seed:workbench:build-steer',
   workbenchBuildAnswerQuestion: 'seed:workbench:build-answer-question',
   workbenchCopilotSync: 'seed:workbench:copilot-sync',
   workbenchCopilotActionResult: 'seed:workbench:copilot-action-result',

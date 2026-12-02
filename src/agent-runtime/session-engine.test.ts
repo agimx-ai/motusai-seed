@@ -906,4 +906,218 @@ describe('builtin agent session-engine multimodal behavior', () => {
       await rm(dataPath, { recursive: true, force: true }).catch(() => undefined);
     }
   });
+
+  it('delivers live steering messages mid-run via session.steer, emits queue events, and rejects non-running targets', async () => {
+    const dataPath = await mkdtemp(join(tmpdir(), 'seed-session-steer-'));
+    try {
+      const config = normalizeBrainConfig(
+        {
+          default_profile_id: 'oai-vision',
+          profiles: [{ id: 'oai-vision', provider: 'openai', model: 'gpt-4o', api_key: 'sk-oai' }],
+        },
+        [],
+      );
+      const memory = new BuiltinMemoryStore(join(dataPath, 'memory', 'state.json'));
+      await memory.initialize('manual');
+      const skills = new BuiltinSkillRegistry(dataPath);
+      await skills.initialize();
+      const modelRuntime = await createBuiltinModelRuntime({ config, dataPath, cloudModels: [] });
+
+      let releaseTool!: () => void;
+      const toolGate = new Promise<void>((resolve) => {
+        releaseTool = resolve;
+      });
+      let markToolStarted!: () => void;
+      const toolStarted = new Promise<void>((resolve) => {
+        markToolStarted = resolve;
+      });
+
+      const invokeWorkbench = vi.fn(async (op: Record<string, unknown>) => {
+        if (op.type === 'app.inspect') {
+          return {
+            app: { id: 'app-steer', name: '排产工作台' },
+            datasets: [],
+            files: [],
+            dataCatalogMd: '',
+            uiCatalogMd: '',
+          };
+        }
+        if (op.type === 'staging.write') {
+          markToolStarted();
+          await toolGate;
+          return { written: ['App.tsx'] };
+        }
+        return {};
+      });
+
+      const userTurnTexts: string[][] = [];
+      let callCount = 0;
+      const spy = vi.spyOn(modelRuntime, 'streamSimple').mockImplementation((model, context) => {
+        callCount += 1;
+        userTurnTexts.push(
+          context.messages
+            .filter((m) => m.role === 'user')
+            .map((m) =>
+              typeof m.content === 'string'
+                ? m.content
+                : m.content
+                    .filter((p): p is { type: 'text'; text: string } => p.type === 'text')
+                    .map((p) => p.text)
+                    .join(''),
+            ),
+        );
+        const stream = createAssistantMessageEventStream();
+        const turnNo = callCount;
+        queueMicrotask(() => {
+          const baseUsage = {
+            input: 10,
+            output: 5,
+            cacheRead: 0,
+            cacheWrite: 0,
+            totalTokens: 15,
+            cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+          };
+          if (turnNo === 1) {
+            const partial = {
+              role: 'assistant' as const,
+              content: [
+                {
+                  type: 'toolCall' as const,
+                  id: 'tc-write-1',
+                  name: 'workbench_write_staging',
+                  arguments: { appId: 'app-steer', files: { 'App.tsx': 'export default function App() { return null; }' } },
+                },
+              ],
+              api: model.api,
+              provider: model.provider,
+              model: model.id,
+              usage: baseUsage,
+              stopReason: 'toolUse' as const,
+              timestamp: Date.now(),
+            };
+            stream.push({ type: 'start', partial: { ...partial, content: [] } });
+            stream.push({ type: 'toolcall_start', contentIndex: 0, partial });
+            stream.push({ type: 'toolcall_end', contentIndex: 0, toolCall: partial.content[0]!, partial });
+            stream.push({ type: 'done', reason: 'toolUse', message: partial });
+            stream.end();
+          } else {
+            const finalMsg = {
+              role: 'assistant' as const,
+              content: [{ type: 'text' as const, text: '已按新要求调整为按月统计。' }],
+              api: model.api,
+              provider: model.provider,
+              model: model.id,
+              usage: baseUsage,
+              stopReason: 'stop' as const,
+              timestamp: Date.now(),
+            };
+            stream.push({ type: 'start', partial: { ...finalMsg, content: [] } });
+            stream.push({ type: 'text_start', contentIndex: 0, partial: { ...finalMsg, content: [{ type: 'text', text: '' }] } });
+            stream.push({ type: 'text_delta', contentIndex: 0, delta: '已按新要求调整为按月统计。', partial: finalMsg });
+            stream.push({ type: 'text_end', contentIndex: 0, content: '已按新要求调整为按月统计。', partial: finalMsg });
+            stream.push({ type: 'done', reason: 'stop', message: finalMsg });
+            stream.end();
+          }
+        });
+        return stream;
+      });
+
+      const engine = new BuiltinAgentSessionEngine(
+        dataPath,
+        () => config,
+        async () => modelRuntime,
+        memory,
+        skills,
+        vi.fn(),
+        async () => [],
+        undefined,
+        invokeWorkbench,
+      );
+      await engine.initialize();
+
+      const opened = await engine.openSession({
+        owner_id: 'builtin.workbench',
+        profile: 'workbench-build',
+        context_id: 'workbench-build:app-steer',
+      });
+
+      const submitted = await engine.submitMessage({
+        owner_id: 'builtin.workbench',
+        profile: 'workbench-build',
+        context_id: opened.context_id,
+        session_id: opened.session_id,
+        text: '先做一个销量统计表',
+      });
+
+      await toolStarted;
+      const steered = await engine.steerRun({
+        owner_id: 'builtin.workbench',
+        run_id: submitted.run_id,
+        text: '补充：请按月汇总并剔除退货单',
+        attachments: [
+          {
+            kind: 'local_file',
+            path: '/tmp/returns.csv',
+            name: 'returns.csv',
+            mimeType: 'text/csv',
+            size: 128,
+          },
+        ],
+      });
+      expect(steered).toEqual({ ok: true, queued: true });
+      releaseTool();
+
+      const allEvents: Array<{ type: string; payload: Record<string, unknown> }> = [];
+      let cursor = 0;
+      let finalStatus = 'running';
+      for (let i = 0; i < 40; i += 1) {
+        const res = await engine.readRunEvents({
+          owner_id: 'builtin.workbench',
+          run_id: submitted.run_id,
+          after: cursor,
+          wait_ms: 200,
+        });
+        allEvents.push(...res.events.map((e) => ({ type: e.type, payload: e.payload })));
+        cursor = res.next_cursor;
+        if (res.run.status !== 'running') {
+          finalStatus = res.run.status;
+          break;
+        }
+      }
+
+      expect(finalStatus).toBe('completed');
+      expect(userTurnTexts.length).toBeGreaterThanOrEqual(2);
+      expect(userTurnTexts[1]!.some((txt) => txt.includes('补充：请按月汇总并剔除退货单') && txt.includes('returns.csv'))).toBe(true);
+      expect(allEvents.some((e) => e.type === 'steering.delivered' && e.payload.text === '补充：请按月汇总并剔除退货单')).toBe(true);
+      const queueEvents = allEvents.filter((e) => e.type === 'queue.updated');
+      expect(queueEvents.length).toBeGreaterThan(0);
+      expect(
+        queueEvents.every((e) => {
+          const list = Array.isArray(e.payload.steering) ? (e.payload.steering as string[]) : [];
+          return list.every((item) => !item.includes('[Attached local files'));
+        }),
+      ).toBe(true);
+
+      await expect(
+        engine.steerRun({
+          owner_id: 'builtin.workbench',
+          run_id: submitted.run_id,
+          text: '已结束后再插话',
+        }),
+      ).rejects.toMatchObject({ code: 'agent_run_not_running' });
+
+      await expect(
+        engine.steerRun({
+          owner_id: 'builtin.workbench',
+          run_id: 'non-existent-run',
+          text: '不存在的任务',
+        }),
+      ).rejects.toMatchObject({ code: 'agent_run_not_found' });
+
+      spy.mockRestore();
+      await engine.shutdown();
+    } finally {
+      await rm(dataPath, { recursive: true, force: true }).catch(() => undefined);
+    }
+  });
 });

@@ -1052,7 +1052,18 @@
       "defaultPromptAttachmentCopilot": "Read the uploaded files and help query or fill data in this workbench.",
       "defaultPromptAttachmentBuilder": "Update this workbench based on the uploaded attachments.",
       "defaultHeroPromptDataset": "Build this workbench app based on the referenced enterprise datasets.",
-      "defaultHeroPromptAttachment": "Build this workbench app based on the uploaded attachments."
+      "defaultHeroPromptAttachment": "Build this workbench app based on the uploaded attachments.",
+      "queueSend": "Queue message",
+      "queueSendHint": "Queue message (Enter) to run after this turn",
+      "steerNow": "Steer",
+      "steerNowTooltip": "Steer current run immediately (⌘Enter)",
+      "steerNowTooltipWin": "Steer current run immediately (Ctrl+Enter)",
+      "queueCount": "Queued · {{count}}",
+      "steeringPending": "Steering next",
+      "steeringDelivered": "Steered",
+      "editQueued": "Edit in composer",
+      "removeQueued": "Remove from queue",
+      "sendQueuedNow": "Send now"
     },
     "question": {
       "defaultAria": "Details needed",

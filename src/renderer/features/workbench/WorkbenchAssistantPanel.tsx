@@ -2,7 +2,10 @@ import { useChat } from '@ai-sdk/react';
 import type { DynamicToolUIPart } from 'ai';
 import {
   AlertTriangle,
+  ArrowUp,
   Check,
+  Clock3,
+  CornerDownRight,
   Crosshair,
   FileText,
   History,
@@ -126,12 +129,16 @@ import {
 import {
   assistantScopeKey,
   clearComposerDraft,
+  clearQueuedMessages,
+  loadQueuedMessages,
   readAssistantModel,
   readAssistantThinking,
   readComposerDraft,
+  saveQueuedMessages,
   writeAssistantModel,
   writeAssistantThinking,
   writeComposerDraft,
+  type WorkbenchQueuedMessage,
 } from './workbench-composer-store';
 import { workbenchSidebar } from './workbench-sidebar-store';
 
@@ -324,6 +331,18 @@ export function WorkbenchAssistantPanel({
   const [pendingQuestion, setPendingQuestion] = useState<BuiltinAgentPendingQuestion | null>(null);
   const [answeringQuestion, setAnsweringQuestion] = useState(false);
   const [nextStepSuggestion, setNextStepSuggestion] = useState('');
+  const [queuedMessages, setQueuedMessages] = useState<WorkbenchQueuedMessage[]>(() =>
+    scopeKey ? loadQueuedMessages(scopeKey) : [],
+  );
+  const [pendingSteers, setPendingSteers] = useState<string[]>([]);
+  const [deliveredSteers, setDeliveredSteers] = useState<string[]>([]);
+  const [steeringSubmitting, setSteeringSubmitting] = useState(false);
+  const [reconcilingSteers, setReconcilingSteers] = useState(false);
+  const reconcilingSteersRef = useRef(false);
+  const userStoppedRunRef = useRef(false);
+  const wasBusyRef = useRef(false);
+  const deliveredSteersCountRef = useRef(0);
+  deliveredSteersCountRef.current = deliveredSteers.length;
   const [copilotCardSize, setCopilotCardSize] = useState(() =>
     typeof window !== 'undefined'
       ? computeCopilotCardSize(window.innerWidth, window.innerHeight)
@@ -429,6 +448,29 @@ export function WorkbenchAssistantPanel({
           workbenchSidebar.setAppRunning(targetAppId, running, targetProfile),
         onRunFinished: (_finishedAppId, finishedProfile) => onRunFinishedRef.current?.(finishedProfile),
         onAgentActivity: (event) => onAgentActivityRef.current?.(event),
+        onSteeringEvent: (event) => {
+          if (event.appId !== appIdRef.current || event.profile !== profileRef.current) return;
+          const cleanSteerText = (raw: string) => {
+            const trimmed = raw.trim();
+            if (!trimmed) return '';
+            return parsePromptCanvasSelection(trimmed).text || trimmed;
+          };
+          if (event.kind === 'queue_updated') {
+            setPendingSteers((event.pendingSteering ?? []).map(cleanSteerText).filter(Boolean));
+          } else if (event.kind === 'delivered') {
+            const deliveredText = cleanSteerText(event.deliveredText ?? '');
+            setPendingSteers((prev) => {
+              if (!prev.length) return prev;
+              const idx = deliveredText ? prev.indexOf(deliveredText) : 0;
+              const next = [...prev];
+              next.splice(idx >= 0 ? idx : 0, 1);
+              return next;
+            });
+            if (deliveredText) {
+              setDeliveredSteers((prev) => [...prev, deliveredText]);
+            }
+          }
+        },
         onPendingQuestionChange: (targetAppId, targetProfile, question) => {
           if (targetProfile === 'workbench-build') {
             workbenchSidebar.setAppPendingAsk(targetAppId, Boolean(question));
@@ -757,6 +799,12 @@ export function WorkbenchAssistantPanel({
     }
     setMentionOpen(false);
     setMentionMatch(null);
+    setPendingSteers([]);
+    setDeliveredSteers([]);
+    reconcilingSteersRef.current = false;
+    setReconcilingSteers(false);
+    userStoppedRunRef.current = false;
+    setQueuedMessages(scopeKey ? loadQueuedMessages(scopeKey) : []);
     setHydratedScopeKey(scopeKey);
   }, [appId, hydratedScopeKey, profile, scopeKey]);
 
@@ -768,6 +816,11 @@ export function WorkbenchAssistantPanel({
       attachments,
     });
   }, [attachments, hydratedScopeKey, input, scopeKey, selectedDatasets]);
+
+  useEffect(() => {
+    if (!scopeKey || hydratedScopeKey !== scopeKey) return;
+    saveQueuedMessages(scopeKey, queuedMessages);
+  }, [hydratedScopeKey, queuedMessages, scopeKey]);
 
   const handleSelectModel = useCallback(
     (nextValue: string) => {
@@ -890,7 +943,7 @@ export function WorkbenchAssistantPanel({
   };
 
   const handleDragOver = (event: DragEvent<HTMLFormElement>) => {
-    if (busy) return;
+    if (scaffolding) return;
     if (event.dataTransfer?.types?.includes('Files')) {
       event.preventDefault();
       setDragActive(true);
@@ -906,7 +959,7 @@ export function WorkbenchAssistantPanel({
   const handleDrop = (event: DragEvent<HTMLFormElement>) => {
     event.preventDefault();
     setDragActive(false);
-    if (busy) return;
+    if (scaffolding) return;
     if (event.dataTransfer?.files?.length) {
       void appendFiles(event.dataTransfer.files);
     }
@@ -917,6 +970,11 @@ export function WorkbenchAssistantPanel({
     setResetting(true);
     setHistoryOpen(false);
     setPendingQuestion(null);
+    setPendingSteers([]);
+    setDeliveredSteers([]);
+    setQueuedMessages([]);
+    if (scopeKey) clearQueuedMessages(scopeKey);
+    userStoppedRunRef.current = false;
     if (profile === 'workbench-build') {
       workbenchSidebar.setAppPendingAsk(appId, false);
     }
@@ -966,6 +1024,9 @@ export function WorkbenchAssistantPanel({
     if (!isCopilot || busy || resetting || !appId) return;
     setHistoryOpen(false);
     setPendingQuestion(null);
+    setPendingSteers([]);
+    setDeliveredSteers([]);
+    userStoppedRunRef.current = false;
     suggestionReqSeqRef.current += 1;
     setNextStepSuggestion('');
     clearAppNextStepSuggestions(appId, profile);
@@ -1089,10 +1150,10 @@ export function WorkbenchAssistantPanel({
 
   const hasCommentedSelections = !isCopilot && canvasSelections.some((item) => Boolean(item.comment?.trim()));
 
-  const handleSubmitText = (text: string) => {
+  const buildOutgoingItem = (text: string): WorkbenchQueuedMessage | null => {
     const trimmed = text.trim();
-    if ((!trimmed && attachments.length === 0 && selectedDatasets.length === 0 && !hasCommentedSelections) || busy || !appId) {
-      return;
+    if ((!trimmed && attachments.length === 0 && selectedDatasets.length === 0 && !hasCommentedSelections) || !appId) {
+      return null;
     }
     if (imageBlockedByModel) {
       toast.warning(
@@ -1100,7 +1161,7 @@ export function WorkbenchAssistantPanel({
           model: activeModel?.name || activeModel?.id || t('workbench.builder.defaultModel'),
         }),
       );
-      return;
+      return null;
     }
     const rawPrompt =
       trimmed ||
@@ -1118,7 +1179,24 @@ export function WorkbenchAssistantPanel({
       ...attachments.map((item) => item.attachment),
       ...selectedDatasets.map(datasetItemToAttachment),
     ];
-    const fileParts = attachmentsToFileUIParts(outgoingAttachments);
+    const previewText =
+      trimmed ||
+      selectedDatasets[0]?.displayName ||
+      attachments[0]?.attachment.name ||
+      rawPrompt;
+
+    const captured: WorkbenchQueuedMessage = {
+      id: `q-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+      rawText: text,
+      encodedText: encoded,
+      previewText,
+      attachments: outgoingAttachments,
+      draftAttachments: [...attachments],
+      selectedDatasets: [...selectedDatasets],
+      canvasSelections: isCopilot ? [] : [...canvasSelections],
+      createdAt: Date.now(),
+    };
+
     if (!isCopilot) onSubmitWithSelections?.([...canvasSelections]);
     suggestionReqSeqRef.current += 1;
     setNextStepSuggestion('');
@@ -1128,13 +1206,182 @@ export function WorkbenchAssistantPanel({
     setMentionOpen(false);
     setMentionMatch(null);
     clearError();
-    void sendMessage(
-      { text: encoded, metadata: { createdAt: Date.now() }, ...(fileParts.length ? { files: fileParts } : {}) },
-      outgoingAttachments.length > 0 ? { body: { attachments: outgoingAttachments } } : undefined,
-    );
+    return captured;
   };
 
+  const dispatchOutgoingItem = useCallback(
+    (item: WorkbenchQueuedMessage) => {
+      userStoppedRunRef.current = false;
+      const fileParts = attachmentsToFileUIParts(item.attachments);
+      void sendMessage(
+        { text: item.encodedText, metadata: { createdAt: Date.now() }, ...(fileParts.length ? { files: fileParts } : {}) },
+        item.attachments.length > 0 ? { body: { attachments: item.attachments } } : undefined,
+      );
+    },
+    [sendMessage],
+  );
+
+  const steerOutgoingItem = useCallback(
+    async (item: WorkbenchQueuedMessage, restoreToQueueOnFailure = false) => {
+      const targetAppId = appIdRef.current;
+      const targetProfile = profileRef.current;
+      const activeRunId = targetAppId ? transport.getActiveRunId(targetAppId, targetProfile) : undefined;
+      const steerFn = window.motusSeed?.workbenchBuildSteer;
+      if (!activeRunId || typeof steerFn !== 'function') {
+        dispatchOutgoingItem(item);
+        return;
+      }
+      setSteeringSubmitting(true);
+      setPendingSteers((prev) => (prev.includes(item.previewText) ? prev : [...prev, item.previewText]));
+      try {
+        await steerFn({
+          runId: activeRunId,
+          text: item.encodedText,
+          ...(item.attachments.length > 0 ? { attachments: item.attachments } : {}),
+        });
+      } catch (err) {
+        setPendingSteers((prev) => {
+          const idx = prev.indexOf(item.previewText);
+          if (idx < 0) return prev;
+          const next = [...prev];
+          next.splice(idx, 1);
+          return next;
+        });
+        const errCode = err && typeof err === 'object' && 'code' in err ? String((err as { code?: unknown }).code) : '';
+        const errMsg = err instanceof Error ? err.message : String(err);
+        if (errCode === 'agent_run_not_running' || errCode === 'agent_run_not_found' || /not active|not running/i.test(errMsg)) {
+          dispatchOutgoingItem(item);
+          return;
+        }
+        toast.error(userFacingErrorMessage(err));
+        if (restoreToQueueOnFailure) {
+          setQueuedMessages((prev) => [item, ...prev]);
+        }
+      } finally {
+        setSteeringSubmitting(false);
+      }
+    },
+    [dispatchOutgoingItem, transport],
+  );
+
+  const handleSubmitText = (text: string) => {
+    if (busy) return;
+    const item = buildOutgoingItem(text);
+    if (!item) return;
+    dispatchOutgoingItem(item);
+  };
+
+  const handleQueueCurrentInput = () => {
+    const item = buildOutgoingItem(input);
+    if (!item) return;
+    setQueuedMessages((prev) => [...prev, item]);
+  };
+
+  const handleSteerCurrentInput = () => {
+    if (steeringSubmitting) return;
+    const item = buildOutgoingItem(input);
+    if (!item) return;
+    if (!busy) {
+      dispatchOutgoingItem(item);
+      return;
+    }
+    void steerOutgoingItem(item, true);
+  };
+
+  const handleEditQueuedItem = (id: string) => {
+    const target = queuedMessages.find((item) => item.id === id);
+    if (!target) return;
+    if (!busy && queuedMessages.length > 1) {
+      userStoppedRunRef.current = true;
+    }
+    setQueuedMessages((prev) => prev.filter((item) => item.id !== id));
+    setInput(target.rawText);
+    if (target.draftAttachments.length > 0) {
+      setAttachments(target.draftAttachments);
+    }
+    if (target.selectedDatasets.length > 0) {
+      setKnownDatasetsById((prev) => {
+        const next = { ...prev };
+        for (const ds of target.selectedDatasets) {
+          next[ds.datasetId] = ds;
+        }
+        return next;
+      });
+    }
+    requestAnimationFrame(() => {
+      editorRef.current?.focus('end');
+    });
+  };
+
+  const handleRemoveQueuedItem = (id: string) => {
+    setQueuedMessages((prev) => prev.filter((item) => item.id !== id));
+  };
+
+  const handleSteerQueuedItem = (id: string) => {
+    if (steeringSubmitting) return;
+    const target = queuedMessages.find((item) => item.id === id);
+    if (!target) return;
+    setQueuedMessages((prev) => prev.filter((item) => item.id !== id));
+    if (!busy) {
+      dispatchOutgoingItem(target);
+      return;
+    }
+    void steerOutgoingItem(target, true);
+  };
+
+  const handleSendQueuedItemNow = (id: string) => {
+    if (busy) return;
+    const target = queuedMessages.find((item) => item.id === id);
+    if (!target) return;
+    setQueuedMessages((prev) => prev.filter((item) => item.id !== id));
+    dispatchOutgoingItem(target);
+  };
+
+  useEffect(() => {
+    const prevBusy = wasBusyRef.current;
+    wasBusyRef.current = busy;
+    if (!prevBusy || busy) return;
+
+    const hadDeliveredSteers = deliveredSteersCountRef.current > 0;
+    setPendingSteers([]);
+    setDeliveredSteers([]);
+
+    if (hadDeliveredSteers && appId && !userStoppedRunRef.current && !scaffolding) {
+      reconcilingSteersRef.current = true;
+      setReconcilingSteers(true);
+      const targetAppId = appId;
+      const targetProfile = profile;
+      void loadSessionHistory(targetAppId, targetProfile).finally(() => {
+        if (appIdRef.current === targetAppId && profileRef.current === targetProfile) {
+          reconcilingSteersRef.current = false;
+          setReconcilingSteers(false);
+        }
+      });
+    }
+  }, [appId, busy, loadSessionHistory, profile, scaffolding]);
+
+  useEffect(() => {
+    if (
+      busy ||
+      scaffolding ||
+      reconcilingSteers ||
+      reconcilingSteersRef.current ||
+      Boolean(pendingQuestion) ||
+      Boolean(error) ||
+      userStoppedRunRef.current ||
+      !appId ||
+      queuedMessages.length === 0
+    ) {
+      return;
+    }
+    const [nextItem, ...rest] = queuedMessages;
+    if (!nextItem) return;
+    setQueuedMessages(rest);
+    dispatchOutgoingItem(nextItem);
+  }, [appId, busy, dispatchOutgoingItem, error, pendingQuestion, queuedMessages, reconcilingSteers, scaffolding]);
+
   const handleStopRun = () => {
+    userStoppedRunRef.current = true;
     const currentPending = pendingQuestion;
     setPendingQuestion(null);
     if (appId && profile === 'workbench-build') {
@@ -1157,9 +1404,18 @@ export function WorkbenchAssistantPanel({
     void stop();
   };
 
+  const canSendCurrentDraft =
+    Boolean(input.trim() || attachments.length > 0 || selectedDatasets.length > 0 || hasCommentedSelections) &&
+    Boolean(appId) &&
+    !imageBlockedByModel;
+
   const handleFormSubmit = (event: SubmitEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (busy) {
+      if (canSendCurrentDraft) {
+        handleQueueCurrentInput();
+        return;
+      }
       handleStopRun();
       return;
     }
@@ -1632,6 +1888,23 @@ export function WorkbenchAssistantPanel({
                     );
                   })}
 
+                {deliveredSteers.length > 0 && (
+                  <div data-slot="steering-delivered-list" className="space-y-1">
+                    {deliveredSteers.map((steerText, idx) => (
+                      <div
+                        key={`delivered-steer-${idx}`}
+                        className="inline-flex max-w-full items-center gap-1.5 rounded-lg bg-muted/65 px-2 py-1 text-[11.5px] text-muted-foreground"
+                      >
+                        <CornerDownRight size={12} className="shrink-0 text-primary" />
+                        <span className="shrink-0 font-medium text-foreground/85">
+                          {t('workbench.assistant.steeringDelivered', '已插话引导')}
+                        </span>
+                        <span className="min-w-0 truncate">{steerText}</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
                 {status === 'submitted' && (
                   <div className="inline-flex items-center self-start py-0.5 text-[12px] text-muted-foreground">
                     {reducedMotion ? (
@@ -1681,6 +1954,124 @@ export function WorkbenchAssistantPanel({
       className={trayClassName}
     />
   );
+
+  const hasQueueOrSteerItems = pendingSteers.length > 0 || queuedMessages.length > 0;
+  const steerShortcutTooltip =
+    typeof window !== 'undefined' && window.motusWindow?.platform === 'darwin'
+      ? t('workbench.assistant.steerNowTooltip', '立即插话引导当前任务（⌘Enter）')
+      : t('workbench.assistant.steerNowTooltipWin', '立即插话引导当前任务（Ctrl+Enter）');
+
+  const steerRightAction =
+    busy && canSendCurrentDraft ? (
+      <Tooltip content={steerShortcutTooltip}>
+        <button
+          type="button"
+          disabled={steeringSubmitting}
+          onClick={handleSteerCurrentInput}
+          className="inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-full border border-border/80 bg-muted/65 px-2 text-[11px] font-medium text-foreground/90 transition-colors hover:bg-muted disabled:opacity-45"
+        >
+          <CornerDownRight size={11} />
+          <span>{t('workbench.assistant.steerNow', '插话')}</span>
+        </button>
+      </Tooltip>
+    ) : undefined;
+
+  const renderMessageQueueBar = (wrapperClassName?: string) => {
+    if (!hasQueueOrSteerItems) return null;
+    return (
+      <div
+        data-slot="workbench-message-queue"
+        className={`rounded-[13px] border border-black/[0.08] bg-muted/45 px-2.5 py-2 text-[12px] dark:border-white/[0.08] dark:bg-white/[0.04] ${wrapperClassName ?? ''}`}
+      >
+        {pendingSteers.length > 0 && (
+          <div className={queuedMessages.length > 0 ? 'mb-1.5 space-y-1 border-b border-border/60 pb-1.5' : 'space-y-1'}>
+            {pendingSteers.map((steerText, idx) => (
+              <div key={`pending-steer-${idx}`} className="flex items-center gap-1.5 text-[11.5px]">
+                <CornerDownRight size={12} className="shrink-0 text-primary" />
+                <span className="shrink-0 font-medium text-foreground/85">
+                  {t('workbench.assistant.steeringPending', '即将插话')}
+                </span>
+                <span className="min-w-0 flex-1 truncate text-muted-foreground">{steerText}</span>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {queuedMessages.length > 0 && (
+          <div className="space-y-1">
+            <div className="flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground">
+              <Clock3 size={11} className="shrink-0" />
+              <span>
+                {t('workbench.assistant.queueCount', {
+                  count: queuedMessages.length,
+                  defaultValue: `排队中 · ${queuedMessages.length} 条`,
+                })}
+              </span>
+            </div>
+            <div className="space-y-1">
+              {queuedMessages.map((item) => (
+                <div
+                  key={item.id}
+                  className="flex items-center gap-1.5 rounded-lg bg-background/80 px-2 py-1 text-[11.5px] shadow-[0_1px_2px_rgba(0,0,0,0.03)] dark:bg-white/[0.04]"
+                >
+                  <span className="min-w-0 flex-1 truncate text-foreground">{item.previewText}</span>
+                  {item.attachments.length > 0 && (
+                    <span className="shrink-0 rounded bg-muted px-1 py-0.5 text-[10px] text-muted-foreground">
+                      +{item.attachments.length}
+                    </span>
+                  )}
+                  <div className="flex shrink-0 items-center gap-0.5">
+                    {busy ? (
+                      <button
+                        type="button"
+                        disabled={steeringSubmitting}
+                        onClick={() => handleSteerQueuedItem(item.id)}
+                        className="inline-flex h-5 cursor-pointer items-center gap-0.5 rounded-full bg-muted px-1.5 text-[10.5px] font-medium text-foreground/90 transition-colors hover:bg-muted/80 disabled:opacity-45"
+                      >
+                        <CornerDownRight size={10} />
+                        <span>{t('workbench.assistant.steerNow', '插话')}</span>
+                      </button>
+                    ) : (
+                      <Tooltip content={t('workbench.assistant.sendQueuedNow', '立即发送')}>
+                        <button
+                          type="button"
+                          onClick={() => handleSendQueuedItemNow(item.id)}
+                          aria-label={t('workbench.assistant.sendQueuedNow', '立即发送')}
+                          className="grid h-5 w-5 cursor-pointer place-items-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                        >
+                          <ArrowUp size={11.5} />
+                        </button>
+                      </Tooltip>
+                    )}
+                    <Tooltip content={t('workbench.assistant.editQueued', '放回输入框编辑')}>
+                      <button
+                        type="button"
+                        onClick={() => handleEditQueuedItem(item.id)}
+                        aria-label={t('workbench.assistant.editQueued', '放回输入框编辑')}
+                        className="grid h-5 w-5 cursor-pointer place-items-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                      >
+                        <Pencil size={11} />
+                      </button>
+                    </Tooltip>
+                    <Tooltip content={t('workbench.assistant.removeQueued', '移出队列')}>
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveQueuedItem(item.id)}
+                        aria-label={t('workbench.assistant.removeQueued', '移出队列')}
+                        className="grid h-5 w-5 cursor-pointer place-items-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-destructive"
+                      >
+                        <X size={11.5} />
+                      </button>
+                    </Tooltip>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  };
 
   const handleComposerKeyDown = (event: KeyboardEvent) => {
     if (mentionOpen) {
@@ -1742,7 +2133,15 @@ export function WorkbenchAssistantPanel({
     }
     if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
       event.preventDefault();
-      if (!busy) handleSubmitText(input);
+      if (busy) {
+        if (event.metaKey || event.ctrlKey) {
+          handleSteerCurrentInput();
+        } else {
+          handleQueueCurrentInput();
+        }
+        return;
+      }
+      handleSubmitText(input);
     }
   };
 
@@ -2024,6 +2423,7 @@ export function WorkbenchAssistantPanel({
                 transition={{ duration: reducedMotion ? 0 : 0.14, ease: 'easeOut' }}
                 className="relative"
               >
+                {renderMessageQueueBar(isDockedCopilot ? 'mb-2' : 'mx-2.5 mt-2 mb-1')}
                 <PromptComposer
                   compact
                   variant={isDockedCopilot ? 'card' : 'embedded'}
@@ -2052,14 +2452,18 @@ export function WorkbenchAssistantPanel({
                   dragActive={dragActive}
                   onAttachClick={() => fileInputRef.current?.click()}
                   attachLabel={attachFilesLabel}
-                  attachDisabled={busy}
+                  attachDisabled={scaffolding}
+                  rightActions={steerRightAction}
                   streaming={busy}
+                  allowSubmitWhileStreaming
+                  onStop={handleStopRun}
                   submitDisabled={
                     (!hasText && attachments.length === 0 && selectedDatasets.length === 0) ||
                     !appId ||
                     imageBlockedByModel
                   }
                   submitLabel={t('workbench.builder.send')}
+                  streamingSubmitLabel={t('workbench.assistant.queueSendHint', '排队发送（Enter），等本轮完成后自动执行')}
                   stopLabel={t('workbench.builder.stop')}
                   hiddenInputs={hiddenFileInput}
                   headerSlot={hasAttachmentTrayContent ? renderAttachmentTray('sm', 'px-0.5 pt-0 pb-0.5') : undefined}
@@ -2345,6 +2749,8 @@ export function WorkbenchAssistantPanel({
                   </div>
                 )}
 
+                {renderMessageQueueBar('mb-2')}
+
                 <PromptComposer
                   compact={!isCenteredBuild}
           value={input}
@@ -2369,7 +2775,7 @@ export function WorkbenchAssistantPanel({
           dragActive={dragActive}
           onAttachClick={() => fileInputRef.current?.click()}
           attachLabel={attachFilesLabel}
-          attachDisabled={busy}
+          attachDisabled={scaffolding}
           models={models.length > 0 ? builderPickerModels : undefined}
           modelValue={activeModel?.id ?? ''}
           onModelChange={handleSelectModel}
@@ -2379,13 +2785,17 @@ export function WorkbenchAssistantPanel({
           thinkingValue={selectedThinking}
           onThinkingChange={handleSelectThinking}
           thinkingLabels={thinkingLabels}
+          rightActions={steerRightAction}
           streaming={busy}
+          allowSubmitWhileStreaming
+          onStop={handleStopRun}
           submitDisabled={
             (!hasText && attachments.length === 0 && selectedDatasets.length === 0 && !hasCommentedSelections) ||
             !appId ||
             imageBlockedByModel
           }
           submitLabel={t('workbench.builder.send')}
+          streamingSubmitLabel={t('workbench.assistant.queueSendHint', '排队发送（Enter），等本轮完成后自动执行')}
           stopLabel={t('workbench.builder.stop')}
           hiddenInputs={hiddenFileInput}
           headerSlot={

@@ -29,6 +29,14 @@ export type WorkbenchAgentActivityEvent = {
   previewBundleHash?: string;
 };
 
+export type WorkbenchSteeringEvent = {
+  appId: string;
+  profile: WorkbenchAssistantProfile;
+  kind: 'queue_updated' | 'delivered';
+  pendingSteering?: string[];
+  deliveredText?: string;
+};
+
 export type WorkbenchChatTransportApi = Pick<
   typeof window.motusSeed,
   'workbenchBuildSubmit' | 'workbenchBuildPoll' | 'workbenchBuildCancel' | 'workbenchBuildSession'
@@ -43,6 +51,7 @@ export type ElectronWorkbenchChatTransportOptions = {
   onRunStatusChange?: (appId: string, running: boolean, profile: WorkbenchAssistantProfile) => void;
   onRunFinished?: (appId: string, profile: WorkbenchAssistantProfile) => void;
   onAgentActivity?: (event: WorkbenchAgentActivityEvent) => void;
+  onSteeringEvent?: (event: WorkbenchSteeringEvent) => void;
   onPendingQuestionChange?: (
     appId: string,
     profile: WorkbenchAssistantProfile,
@@ -268,6 +277,7 @@ export class ElectronWorkbenchChatTransport implements ChatTransport<WorkbenchUI
   private readonly onRunStatusChange?: (appId: string, running: boolean, profile: WorkbenchAssistantProfile) => void;
   private readonly onRunFinished?: (appId: string, profile: WorkbenchAssistantProfile) => void;
   private readonly onAgentActivity?: (event: WorkbenchAgentActivityEvent) => void;
+  private readonly onSteeringEvent?: (event: WorkbenchSteeringEvent) => void;
   private readonly onPendingQuestionChange?: (
     appId: string,
     profile: WorkbenchAssistantProfile,
@@ -286,6 +296,7 @@ export class ElectronWorkbenchChatTransport implements ChatTransport<WorkbenchUI
     this.onRunStatusChange = options.onRunStatusChange;
     this.onRunFinished = options.onRunFinished;
     this.onAgentActivity = options.onAgentActivity;
+    this.onSteeringEvent = options.onSteeringEvent;
     this.onPendingQuestionChange = options.onPendingQuestionChange;
     this.api = options.api ?? window.motusSeed;
   }
@@ -298,6 +309,11 @@ export class ElectronWorkbenchChatTransport implements ChatTransport<WorkbenchUI
     const profile = explicitProfile ?? this.getProfile();
     const mapKey = this.runMapKey(profile, appId);
     return this.submittingKeys.has(mapKey) || this.activeRunIds.has(mapKey);
+  }
+
+  getActiveRunId(appId: string, explicitProfile?: WorkbenchAssistantProfile): string | undefined {
+    const profile = explicitProfile ?? this.getProfile();
+    return this.activeRunIds.get(this.runMapKey(profile, appId));
   }
 
   /**
@@ -416,6 +432,7 @@ export class ElectronWorkbenchChatTransport implements ChatTransport<WorkbenchUI
     const onRunStatusChange = this.onRunStatusChange;
     const onRunFinished = this.onRunFinished;
     const onAgentActivity = isBuildProfile ? this.onAgentActivity : undefined;
+    const onSteeringEvent = this.onSteeringEvent;
     const onPendingQuestionChange = this.onPendingQuestionChange;
     const translate = this.translate;
     let closed = false;
@@ -665,6 +682,30 @@ export class ElectronWorkbenchChatTransport implements ChatTransport<WorkbenchUI
                   lastQuestionId = null;
                   onPendingQuestionChange?.(appId, profile, null);
                   onAgentActivity?.({ appId, phase: 'thinking', ...(hintText ? { hintText } : {}) });
+                  break;
+                }
+                case 'queue.updated': {
+                  const steering = Array.isArray(evt.payload.steering)
+                    ? evt.payload.steering.filter((item): item is string => typeof item === 'string')
+                    : [];
+                  onSteeringEvent?.({
+                    appId,
+                    profile,
+                    kind: 'queue_updated',
+                    pendingSteering: steering,
+                  });
+                  break;
+                }
+                case 'steering.delivered': {
+                  closeReasoning();
+                  closeText();
+                  const deliveredText = typeof evt.payload.text === 'string' ? evt.payload.text : '';
+                  onSteeringEvent?.({
+                    appId,
+                    profile,
+                    kind: 'delivered',
+                    deliveredText,
+                  });
                   break;
                 }
                 case 'run.failed': {

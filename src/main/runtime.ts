@@ -4789,6 +4789,20 @@ export class SeedRuntime {
     })) as import('../shared/agent-runtime').BuiltinAgentRunState;
   }
 
+  async workbenchBuildSteer(input: {
+    runId: string;
+    text: string;
+    attachments?: import('../shared/agent-runtime').WorkbenchBuildAttachment[];
+  }) {
+    return (await this.agentRuntime.call({
+      type: 'runs.steer',
+      owner_id: 'builtin.workbench',
+      run_id: input.runId,
+      text: input.text,
+      ...(input.attachments?.length ? { attachments: input.attachments } : {}),
+    })) as { ok: true; queued: boolean };
+  }
+
   async workbenchBuildAnswerQuestion(input: {
     runId: string;
     questionId: string;

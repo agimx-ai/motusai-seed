@@ -89,7 +89,10 @@ export type PromptComposerProps = {
   submitDisabled?: boolean;
   submitLoading?: boolean;
   streaming?: boolean;
+  allowSubmitWhileStreaming?: boolean;
+  onStop?: () => void;
   submitLabel?: string;
+  streamingSubmitLabel?: string;
   stopLabel?: string;
   hiddenInputs?: ReactNode;
   headerSlot?: ReactNode;
@@ -157,7 +160,10 @@ export function PromptComposer({
   submitDisabled = false,
   submitLoading = false,
   streaming = false,
+  allowSubmitWhileStreaming = false,
+  onStop,
   submitLabel,
+  streamingSubmitLabel,
   stopLabel,
   hiddenInputs,
   headerSlot,
@@ -728,25 +734,51 @@ export function PromptComposer({
               )}
 
               {!hideSubmitButton && (
-                <Tooltip content={!streaming && submitDisabled ? undefined : (streaming ? resolvedStopLabel : resolvedSubmitLabel)}>
-                  <button
-                    type="submit"
-                    disabled={!streaming && submitDisabled}
-                    aria-label={streaming ? resolvedStopLabel : resolvedSubmitLabel}
-                    className={cn(
-                      'grid size-7 shrink-0 place-items-center rounded-full bg-black text-white transition-opacity dark:bg-white dark:text-black',
-                      !streaming && submitDisabled ? 'cursor-not-allowed opacity-30' : 'cursor-pointer hover:opacity-85',
+                streaming && allowSubmitWhileStreaming && !submitDisabled ? (
+                  <div className="flex shrink-0 items-center gap-1">
+                    {onStop && (
+                      <Tooltip content={resolvedStopLabel}>
+                        <button
+                          type="button"
+                          onClick={onStop}
+                          aria-label={resolvedStopLabel}
+                          className="grid size-7 shrink-0 cursor-pointer place-items-center rounded-full border border-black/[0.09] bg-black/[0.04] text-black/75 transition-colors hover:bg-black/[0.08] hover:text-black dark:border-white/[0.12] dark:bg-white/[0.08] dark:text-white/80 dark:hover:bg-white/[0.14] dark:hover:text-white"
+                        >
+                          <Square className="size-2.5 fill-current" strokeWidth={0} />
+                        </button>
+                      </Tooltip>
                     )}
-                  >
-                    {streaming ? (
-                      <Square className="size-2.5 fill-current" strokeWidth={0} />
-                    ) : submitLoading ? (
-                      <Loader2 className="size-3.5 animate-spin" />
-                    ) : (
-                      <ArrowUp className="size-3.5" strokeWidth={2.2} />
-                    )}
-                  </button>
-                </Tooltip>
+                    <Tooltip content={streamingSubmitLabel ?? resolvedSubmitLabel}>
+                      <button
+                        type="submit"
+                        aria-label={streamingSubmitLabel ?? resolvedSubmitLabel}
+                        className="grid size-7 shrink-0 cursor-pointer place-items-center rounded-full bg-black text-white transition-opacity hover:opacity-85 dark:bg-white dark:text-black"
+                      >
+                        <ArrowUp className="size-3.5" strokeWidth={2.2} />
+                      </button>
+                    </Tooltip>
+                  </div>
+                ) : (
+                  <Tooltip content={!streaming && submitDisabled ? undefined : (streaming ? resolvedStopLabel : resolvedSubmitLabel)}>
+                    <button
+                      type="submit"
+                      disabled={!streaming && submitDisabled}
+                      aria-label={streaming ? resolvedStopLabel : resolvedSubmitLabel}
+                      className={cn(
+                        'grid size-7 shrink-0 place-items-center rounded-full bg-black text-white transition-opacity dark:bg-white dark:text-black',
+                        !streaming && submitDisabled ? 'cursor-not-allowed opacity-30' : 'cursor-pointer hover:opacity-85',
+                      )}
+                    >
+                      {streaming ? (
+                        <Square className="size-2.5 fill-current" strokeWidth={0} />
+                      ) : submitLoading ? (
+                        <Loader2 className="size-3.5 animate-spin" />
+                      ) : (
+                        <ArrowUp className="size-3.5" strokeWidth={2.2} />
+                      )}
+                    </button>
+                  </Tooltip>
+                )
               )}
             </>
           )}

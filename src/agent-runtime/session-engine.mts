@@ -8,6 +8,7 @@ import {
   DefaultResourceLoader,
   SessionManager,
   SettingsManager,
+  type AgentSession,
   type AgentSessionEvent,
   type ModelRuntime,
   type ToolDefinition,
@@ -66,17 +67,136 @@ type PersistedState = {
   runs: BuiltinAgentRunState[];
 };
 
+type PendingSteerEntry = {
+  effectiveText: string;
+  displayText: string;
+  images?: ImageContent[];
+};
+
 type RunRuntimeSlot = {
   state: BuiltinAgentRunState;
   events: BuiltinAgentRunEvent[];
   waiters: Set<() => void>;
   abortController: AbortController;
+  session?: AgentSession;
+  supportsImageInput?: boolean;
+  pendingSteers?: PendingSteerEntry[];
+  earlySteers?: PendingSteerEntry[];
   pendingQuestion?: {
     question: BuiltinAgentPendingQuestion;
     resolve(answer: BuiltinAgentQuestionAnswer): void;
     reject(error: Error): void;
   };
 };
+
+function buildPromptAttachmentsPayload(
+  text: string,
+  attachments: unknown[] | undefined,
+  turnContextBlock: string,
+): { effectiveText: string; promptImages: ImageContent[] } {
+  const rawAttachments = Array.isArray(attachments) ? attachments : [];
+  const promptImages: ImageContent[] = [];
+  const textAttachmentBlocks: string[] = [];
+  const localFileLines: string[] = [];
+  const datasetMentionBlocks: string[] = [];
+  const inlineImageDiskPaths: string[] = [];
+  for (const rawItem of rawAttachments) {
+    if (!rawItem || typeof rawItem !== 'object') continue;
+    const item = rawItem as Partial<WorkbenchBuildAttachment>;
+    if (
+      item.kind === 'image' &&
+      typeof item.data === 'string' &&
+      item.data &&
+      typeof item.mimeType === 'string' &&
+      item.mimeType
+    ) {
+      promptImages.push({ type: 'image', data: item.data, mimeType: item.mimeType });
+      if (typeof item.path === 'string' && item.path.trim()) {
+        inlineImageDiskPaths.push(item.path.trim());
+      }
+    } else if (item.kind === 'text' && typeof item.content === 'string' && item.content) {
+      const safeName = (typeof item.name === 'string' && item.name ? item.name : 'file').replace(/"/g, "'");
+      const pathAttr =
+        typeof item.path === 'string' && item.path ? ` path="${item.path.replace(/"/g, "'")}"` : '';
+      textAttachmentBlocks.push(`<attached_file name="${safeName}"${pathAttr}>\n${item.content}\n</attached_file>`);
+    } else if (item.kind === 'local_file' && typeof item.path === 'string' && item.path) {
+      const safePath = item.path.replace(/"/g, "'");
+      const safeName = (typeof item.name === 'string' && item.name ? item.name : 'file').replace(/"/g, "'");
+      const safeMime = (
+        typeof item.mimeType === 'string' && item.mimeType ? item.mimeType : 'application/octet-stream'
+      ).replace(/"/g, "'");
+      const safeSize = typeof item.size === 'number' ? item.size : 0;
+      localFileLines.push(`- path="${safePath}" name="${safeName}" mime="${safeMime}" size=${safeSize}`);
+    } else if (item.kind === 'dataset' && typeof item.datasetId === 'string' && item.datasetId) {
+      const safeName = (typeof item.displayName === 'string' && item.displayName ? item.displayName : item.datasetId).replace(/"/g, "'");
+      const cacheLabel = item.cachePolicy?.kind
+        ? item.cachePolicy.kind === 'ttl' && item.cachePolicy.ttl_seconds
+          ? `ttl(${item.cachePolicy.ttl_seconds}s)`
+          : item.cachePolicy.kind
+        : 'no_store';
+      const fieldSummary =
+        Array.isArray(item.fields) && item.fields.length
+          ? item.fields
+              .slice(0, 24)
+              .map((f) => {
+                const flags = [f.filterable ? 'filter' : '', f.sortable ? 'sort' : '', f.masked ? 'masked' : '']
+                  .filter(Boolean)
+                  .join(',');
+                const enums = f.enum_values?.length ? ` enum=[${f.enum_values.slice(0, 6).join('|')}]` : '';
+                return `${f.name} (${f.label}: ${f.type}${flags ? ` [${flags}]` : ''}${enums})`;
+              })
+              .join('; ')
+          : '';
+      const relationSummary =
+        Array.isArray(item.relations) && item.relations.length
+          ? item.relations
+              .slice(0, 20)
+              .map((r) => {
+                const card = r.cardinality === 'one_to_many' ? '1:N' : r.cardinality === 'one_to_one' ? '1:1' : 'N:1';
+                const tag = [card, r.label].filter(Boolean).join(' · ');
+                return `${r.from_dataset_id}.${r.from_field} -> ${r.to_dataset_id}.${r.to_field}${tag ? ` (${tag})` : ''}`;
+              })
+              .join('; ')
+          : '';
+      datasetMentionBlocks.push(
+        [
+          `- dataset_id="${item.datasetId}" name="${safeName}" source="${item.sourceKind || 'enterprise'}" cache_policy="${cacheLabel}" operations=[${(item.operations ?? ['read']).join(',')}]`,
+          ...(item.description ? [`  description: ${item.description}`] : []),
+          ...(fieldSummary ? [`  fields: ${fieldSummary}`] : []),
+          ...(relationSummary ? [`  relations: ${relationSummary}`] : []),
+        ].join('\n'),
+      );
+    }
+  }
+
+  const attachmentSections: string[] = [];
+  if (promptImages.length > 0) {
+    const sourceNote = inlineImageDiskPaths.length
+      ? ` Source path(s): ${inlineImageDiskPaths.join(', ')}.`
+      : '';
+    attachmentSections.push(
+      `[Attached inline vision images: ${promptImages.length} image(s) already embedded directly in this message. Inspect them directly using vision — do NOT call workbench_list_local_file or workbench_read_local_file for them.${sourceNote}]`,
+    );
+  }
+  if (textAttachmentBlocks.length) {
+    attachmentSections.push(`[Attached reference files]\n${textAttachmentBlocks.join('\n\n')}`);
+  }
+  if (localFileLines.length) {
+    attachmentSections.push(
+      `[Attached local files — read directly from disk via workbench_list_local_file / workbench_read_local_file or local tools]\n${localFileLines.join('\n')}`,
+    );
+  }
+  if (datasetMentionBlocks.length) {
+    attachmentSections.push(
+      `[Referenced live enterprise datasets — bind via useDatasetQuery, declare in meta.json datasets, and inspect samples with workbench_preview_dataset]\n${datasetMentionBlocks.join('\n')}`,
+    );
+  }
+  if (turnContextBlock) {
+    attachmentSections.push(turnContextBlock);
+  }
+  const effectiveText = attachmentSections.length ? `${text}\n\n${attachmentSections.join('\n\n')}` : text;
+  return { effectiveText, promptImages };
+}
 
 function sanitizeSegment(value: string): string {
   return value.replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 96) || 'default';
@@ -1210,76 +1330,7 @@ export class BuiltinAgentSessionEngine {
     }
 
     const rawAttachments = Array.isArray(input.attachments) ? input.attachments : [];
-    const promptImages: ImageContent[] = [];
-    const textAttachmentBlocks: string[] = [];
-    const localFileLines: string[] = [];
-    const datasetMentionBlocks: string[] = [];
-    const inlineImageDiskPaths: string[] = [];
-    for (const rawItem of rawAttachments) {
-      if (!rawItem || typeof rawItem !== 'object') continue;
-      const item = rawItem as Partial<WorkbenchBuildAttachment>;
-      if (
-        item.kind === 'image' &&
-        typeof item.data === 'string' &&
-        item.data &&
-        typeof item.mimeType === 'string' &&
-        item.mimeType
-      ) {
-        promptImages.push({ type: 'image', data: item.data, mimeType: item.mimeType });
-        if (typeof item.path === 'string' && item.path.trim()) {
-          inlineImageDiskPaths.push(item.path.trim());
-        }
-      } else if (item.kind === 'text' && typeof item.content === 'string' && item.content) {
-        const safeName = (typeof item.name === 'string' && item.name ? item.name : 'file').replace(/"/g, "'");
-        const pathAttr =
-          typeof item.path === 'string' && item.path ? ` path="${item.path.replace(/"/g, "'")}"` : '';
-        textAttachmentBlocks.push(`<attached_file name="${safeName}"${pathAttr}>\n${item.content}\n</attached_file>`);
-      } else if (item.kind === 'local_file' && typeof item.path === 'string' && item.path) {
-        const safePath = item.path.replace(/"/g, "'");
-        const safeName = (typeof item.name === 'string' && item.name ? item.name : 'file').replace(/"/g, "'");
-        const safeMime = (typeof item.mimeType === 'string' && item.mimeType ? item.mimeType : 'application/octet-stream').replace(/"/g, "'");
-        const safeSize = typeof item.size === 'number' ? item.size : 0;
-        localFileLines.push(`- path="${safePath}" name="${safeName}" mime="${safeMime}" size=${safeSize}`);
-      } else if (item.kind === 'dataset' && typeof item.datasetId === 'string' && item.datasetId) {
-        const safeName = (typeof item.displayName === 'string' && item.displayName ? item.displayName : item.datasetId).replace(/"/g, "'");
-        const cacheLabel = item.cachePolicy?.kind
-          ? item.cachePolicy.kind === 'ttl' && item.cachePolicy.ttl_seconds
-            ? `ttl(${item.cachePolicy.ttl_seconds}s)`
-            : item.cachePolicy.kind
-          : 'no_store';
-        const fieldSummary = Array.isArray(item.fields) && item.fields.length
-          ? item.fields
-              .slice(0, 24)
-              .map((f) => {
-                const flags = [f.filterable ? 'filter' : '', f.sortable ? 'sort' : '', f.masked ? 'masked' : '']
-                  .filter(Boolean)
-                  .join(',');
-                const enums = f.enum_values?.length ? ` enum=[${f.enum_values.slice(0, 6).join('|')}]` : '';
-                return `${f.name} (${f.label}: ${f.type}${flags ? ` [${flags}]` : ''}${enums})`;
-              })
-              .join('; ')
-          : '';
-        const relationSummary =
-          Array.isArray(item.relations) && item.relations.length
-            ? item.relations
-                .slice(0, 20)
-                .map((r) => {
-                  const card = r.cardinality === 'one_to_many' ? '1:N' : r.cardinality === 'one_to_one' ? '1:1' : 'N:1';
-                  const tag = [card, r.label].filter(Boolean).join(' · ');
-                  return `${r.from_dataset_id}.${r.from_field} -> ${r.to_dataset_id}.${r.to_field}${tag ? ` (${tag})` : ''}`;
-                })
-                .join('; ')
-            : '';
-        datasetMentionBlocks.push(
-          [
-            `- dataset_id="${item.datasetId}" name="${safeName}" source="${item.sourceKind || 'enterprise'}" cache_policy="${cacheLabel}" operations=[${(item.operations ?? ['read']).join(',')}]`,
-            ...(item.description ? [`  description: ${item.description}`] : []),
-            ...(fieldSummary ? [`  fields: ${fieldSummary}`] : []),
-            ...(relationSummary ? [`  relations: ${relationSummary}`] : []),
-          ].join('\n'),
-        );
-      }
-    }
+    const previewPayload = buildPromptAttachmentsPayload(input.text, rawAttachments, '');
 
     const prepared = await this.prepareSessionRun(record, {
       owner_id: input.owner_id,
@@ -1293,37 +1344,14 @@ export class BuiltinAgentSessionEngine {
       question_mode: input.question_mode,
       append_system_prompt: input.append_system_prompt,
       cwd: input.cwd,
-      promptImagesCount: promptImages.length,
+      promptImagesCount: previewPayload.promptImages.length,
     });
 
-    const attachmentSections: string[] = [];
-    if (promptImages.length > 0) {
-      const sourceNote = inlineImageDiskPaths.length
-        ? ` Source path(s): ${inlineImageDiskPaths.join(', ')}.`
-        : '';
-      attachmentSections.push(
-        `[Attached inline vision images: ${promptImages.length} image(s) already embedded directly in this message. Inspect them directly using vision — do NOT call workbench_list_local_file or workbench_read_local_file for them.${sourceNote}]`,
-      );
-    }
-    if (textAttachmentBlocks.length) {
-      attachmentSections.push(`[Attached reference files]\n${textAttachmentBlocks.join('\n\n')}`);
-    }
-    if (localFileLines.length) {
-      attachmentSections.push(
-        `[Attached local files — read directly from disk via workbench_list_local_file / workbench_read_local_file or local tools]\n${localFileLines.join('\n')}`,
-      );
-    }
-    if (datasetMentionBlocks.length) {
-      attachmentSections.push(
-        `[Referenced live enterprise datasets — bind via useDatasetQuery, declare in meta.json datasets, and inspect samples with workbench_preview_dataset]\n${datasetMentionBlocks.join('\n')}`,
-      );
-    }
-    if (prepared.turnContextBlock) {
-      attachmentSections.push(prepared.turnContextBlock);
-    }
-    const effectiveText = attachmentSections.length
-      ? `${input.text}\n\n${attachmentSections.join('\n\n')}`
-      : input.text;
+    const { effectiveText, promptImages } = buildPromptAttachmentsPayload(
+      input.text,
+      rawAttachments,
+      prepared.turnContextBlock,
+    );
 
     void this.executeRun(record, prepared.slot, {
       mode: 'prompt',
@@ -1392,6 +1420,10 @@ export class BuiltinAgentSessionEngine {
         settingsManager,
       });
 
+      slot.session = session;
+      slot.supportsImageInput = Array.isArray(params.model.input) && params.model.input.includes('image');
+      let initialPromptConsumed = params.mode !== 'prompt';
+
       const onAbort = () => {
         void session.abort().catch(() => undefined);
       };
@@ -1420,7 +1452,37 @@ export class BuiltinAgentSessionEngine {
       };
 
       unsubscribe = session.subscribe((event: AgentSessionEvent) => {
-        if (event.type === 'message_start' && event.message.role === 'assistant') {
+        if (event.type === 'agent_start') {
+          if (slot.earlySteers?.length) {
+            const early = slot.earlySteers.splice(0, slot.earlySteers.length);
+            for (const entry of early) {
+              void session
+                .steer(entry.effectiveText, entry.images?.length ? entry.images : undefined)
+                .catch(() => undefined);
+            }
+          }
+        } else if (event.type === 'queue_update') {
+          const sanitizedSteering = event.steering.map((raw) => {
+            const match = slot.pendingSteers?.find((entry) => entry.effectiveText === raw);
+            if (match) return match.displayText;
+            return raw.replace(/\n\n\[(Attached |Referenced )[\s\S]*$/s, '').trim();
+          });
+          this.pushRunEvent(slot, 'queue.updated', {
+            steering: sanitizedSteering,
+            follow_up: [...event.followUp],
+          });
+        } else if (event.type === 'message_start' && event.message.role === 'user') {
+          if (!initialPromptConsumed) {
+            initialPromptConsumed = true;
+          } else if (slot.pendingSteers?.length) {
+            const deliveredText = extractMessageText(event.message);
+            const matchIdx = slot.pendingSteers.findIndex((entry) => entry.effectiveText === deliveredText);
+            const matched = slot.pendingSteers.splice(matchIdx >= 0 ? matchIdx : 0, 1)[0];
+            if (matched) {
+              this.pushRunEvent(slot, 'steering.delivered', { text: matched.displayText });
+            }
+          }
+        } else if (event.type === 'message_start' && event.message.role === 'assistant') {
           this.pushRunEvent(slot, 'assistant.started', {});
         } else if (event.type === 'message_update' && event.assistantMessageEvent.type === 'text_delta') {
           this.pushRunEvent(slot, 'assistant.delta', { delta: event.assistantMessageEvent.delta });
@@ -1515,6 +1577,9 @@ export class BuiltinAgentSessionEngine {
         this.pushRunEvent(slot, 'run.failed', { error: message });
       }
     } finally {
+      slot.session = undefined;
+      slot.pendingSteers = undefined;
+      slot.earlySteers = undefined;
       unsubscribe?.();
       if (slot.pendingQuestion) {
         const pending = slot.pendingQuestion;
@@ -1535,6 +1600,48 @@ export class BuiltinAgentSessionEngine {
       throw Object.assign(new Error(`Agent run not found: ${runId}`), { code: 'agent_run_not_found' });
     }
     return { ...slot.state };
+  }
+
+  async steerRun(input: {
+    owner_id: string;
+    run_id: string;
+    text: string;
+    attachments?: unknown[];
+  }): Promise<{ ok: true; queued: boolean }> {
+    const slot = this.runs.get(input.run_id);
+    if (!slot || slot.state.owner_id !== input.owner_id) {
+      throw Object.assign(new Error(`Agent run not found: ${input.run_id}`), { code: 'agent_run_not_found' });
+    }
+    if (slot.state.status !== 'running' || slot.abortController.signal.aborted) {
+      throw Object.assign(new Error(`Agent run is not active: ${input.run_id}`), { code: 'agent_run_not_running' });
+    }
+    const { effectiveText, promptImages } = buildPromptAttachmentsPayload(input.text, input.attachments, '');
+    if (promptImages.length > 0 && slot.supportsImageInput === false) {
+      throw Object.assign(
+        new Error('当前所选模型不支持图片多模态输入，请切换支持视觉的模型，或移除图片附件后重试。'),
+        { code: 'model_image_input_unsupported' },
+      );
+    }
+
+    const entry: PendingSteerEntry = {
+      effectiveText,
+      displayText: input.text.trim(),
+      ...(promptImages.length ? { images: promptImages } : {}),
+    };
+    slot.pendingSteers ??= [];
+    slot.pendingSteers.push(entry);
+
+    if (slot.session?.isStreaming) {
+      await slot.session.steer(effectiveText, promptImages.length ? promptImages : undefined);
+    } else {
+      slot.earlySteers ??= [];
+      slot.earlySteers.push(entry);
+      this.pushRunEvent(slot, 'queue.updated', {
+        steering: slot.pendingSteers.map((item) => item.displayText),
+        follow_up: [],
+      });
+    }
+    return { ok: true, queued: true };
   }
 
   async waitForRun(

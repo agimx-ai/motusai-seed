@@ -1974,4 +1974,520 @@ describe('WorkbenchAssistantPanel dual-mode layout', () => {
     const footerWrapper = docked.container.querySelector('aside > div:last-child');
     expect(footerWrapper?.className).toContain('px-3');
   });
+
+  it('queues follow-up messages on Enter while streaming, supports editing/removing, and auto-drains after run completion unless stopped', async () => {
+    let releasePoll1!: () => void;
+    let releasePoll2!: () => void;
+    let pollCalls = 0;
+
+    const workbenchBuildSubmit = vi
+      .fn()
+      .mockResolvedValueOnce({ run_id: 'run-q-1', session_id: 'sess-q', status: 'running' })
+      .mockResolvedValueOnce({ run_id: 'run-q-2', session_id: 'sess-q', status: 'running' });
+
+    const workbenchBuildPoll = vi.fn(async ({ runId }: { runId: string }) => {
+      pollCalls += 1;
+      if (runId === 'run-q-1') {
+        await new Promise<void>((resolve) => {
+          releasePoll1 = resolve;
+        });
+        return {
+          run: {
+            run_id: 'run-q-1',
+            session_id: 'sess-q',
+            context_id: 'workbench-build:app-queue',
+            owner_id: 'builtin.workbench',
+            profile: 'workbench-build',
+            status: 'completed',
+            started_at: '2026-12-02T11:00:00Z',
+            completed_at: '2026-12-02T11:00:03Z',
+          },
+          events: [
+            {
+              cursor: 1,
+              run_id: 'run-q-1',
+              session_id: 'sess-q',
+              type: 'assistant.delta',
+              created_at: '2026-12-02T11:00:02Z',
+              payload: { delta: '第一轮已完成。' },
+            },
+            {
+              cursor: 2,
+              run_id: 'run-q-1',
+              session_id: 'sess-q',
+              type: 'run.completed',
+              created_at: '2026-12-02T11:00:03Z',
+              payload: {},
+            },
+          ],
+          next_cursor: 2,
+        };
+      }
+      await new Promise<void>((resolve) => {
+        releasePoll2 = resolve;
+      });
+      return {
+        run: {
+          run_id: 'run-q-2',
+          session_id: 'sess-q',
+          context_id: 'workbench-build:app-queue',
+          owner_id: 'builtin.workbench',
+          profile: 'workbench-build',
+          status: 'completed',
+          started_at: '2026-12-02T11:00:04Z',
+          completed_at: '2026-12-02T11:00:05Z',
+        },
+        events: [
+          {
+            cursor: 1,
+            run_id: 'run-q-2',
+            session_id: 'sess-q',
+            type: 'assistant.delta',
+            created_at: '2026-12-02T11:00:05Z',
+            payload: { delta: '第二轮已完成。' },
+          },
+          {
+            cursor: 2,
+            run_id: 'run-q-2',
+            session_id: 'sess-q',
+            type: 'run.completed',
+            created_at: '2026-12-02T11:00:05Z',
+            payload: {},
+          },
+        ],
+        next_cursor: 2,
+      };
+    });
+
+    const workbenchBuildCancel = vi.fn(async () => ({
+      run_id: 'run-q-2',
+      session_id: 'sess-q',
+      context_id: 'workbench-build:app-queue',
+      owner_id: 'builtin.workbench',
+      profile: 'workbench-build',
+      status: 'cancelled',
+      started_at: '2026-12-02T11:00:04Z',
+    }));
+
+    Object.defineProperty(window, 'motusSeed', {
+      configurable: true,
+      value: {
+        ...(window.motusSeed as Record<string, unknown>),
+        workbenchBuildSession: vi.fn(async () => ({
+          context_id: 'workbench-build:app-queue',
+          session_id: 'sess-q',
+          messages: [],
+        })),
+        workbenchBuildSubmit,
+        workbenchBuildPoll,
+        workbenchBuildCancel,
+      },
+    });
+
+    const i18n = i18next.createInstance();
+    void i18n.init({ lng: 'zh-CN', defaultNS: 'app', resources: seedI18nResources, initAsync: false });
+
+    const { container } = render(
+      <I18nextProvider i18n={i18n}>
+        <WorkbenchAssistantPanel
+          appId="app-queue"
+          appName="排产看板"
+          profile="workbench-build"
+          resolvedTheme="light"
+          open
+          onOpenChange={vi.fn()}
+        />
+      </I18nextProvider>,
+    );
+
+    const textbox = await screen.findByRole('textbox');
+    pastePlainText(textbox, '做个基础库存表');
+    fireEvent.keyDown(textbox, { key: 'Enter' });
+
+    await waitFor(() => {
+      expect(workbenchBuildSubmit).toHaveBeenCalledTimes(1);
+      expect(pollCalls).toBeGreaterThanOrEqual(1);
+    });
+
+    // While run-q-1 is still busy, Enter queues follow-up messages without cancelling run-q-1.
+    pastePlainText(textbox, '加个导出 Excel 按钮');
+    fireEvent.keyDown(textbox, { key: 'Enter' });
+    pastePlainText(textbox, '顺便调整配色');
+    fireEvent.keyDown(textbox, { key: 'Enter' });
+
+    await waitFor(() => {
+      expect(screen.getByText('排队中 · 2 条')).toBeTruthy();
+      expect(screen.getByText('加个导出 Excel 按钮')).toBeTruthy();
+      expect(screen.getByText('顺便调整配色')).toBeTruthy();
+    });
+    expect(workbenchBuildSubmit).toHaveBeenCalledTimes(1);
+    expect(workbenchBuildCancel).not.toHaveBeenCalled();
+
+    // Remove the second queued item, edit the first one and re-queue.
+    const removeButtons = screen.getAllByRole('button', { name: '移出队列' });
+    fireEvent.click(removeButtons[1]!);
+    await waitFor(() => {
+      expect(screen.getByText('排队中 · 1 条')).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: '放回输入框编辑' }));
+    await waitFor(() => {
+      expect(container.querySelector('[data-slot="workbench-message-queue"]')).toBeNull();
+      expect(screen.getByRole('textbox').textContent).toBe('加个导出 Excel 按钮');
+    });
+
+    pastePlainText(screen.getByRole('textbox'), '（含明细）');
+    fireEvent.keyDown(screen.getByRole('textbox'), { key: 'Enter' });
+    await waitFor(() => {
+      expect(screen.getByText('加个导出 Excel 按钮（含明细）')).toBeTruthy();
+    });
+
+    // Normal completion of run-q-1 auto-dispatches queued run-q-2.
+    releasePoll1();
+    await waitFor(() => {
+      expect(workbenchBuildSubmit).toHaveBeenCalledTimes(2);
+      expect(workbenchBuildSubmit).toHaveBeenLastCalledWith(
+        expect.objectContaining({ text: '加个导出 Excel 按钮（含明细）' }),
+      );
+    });
+
+    // Queue another message while run-q-2 is running, then click Stop -> queued item must remain unsent.
+    pastePlainText(screen.getByRole('textbox'), '停止后不要自动发');
+    fireEvent.keyDown(screen.getByRole('textbox'), { key: 'Enter' });
+    await waitFor(() => {
+      expect(screen.getByText('停止后不要自动发')).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: '停止' }));
+    releasePoll2();
+
+    await waitFor(() => {
+      expect(workbenchBuildCancel).toHaveBeenCalled();
+    });
+    expect(workbenchBuildSubmit).toHaveBeenCalledTimes(2);
+    expect(screen.getByText('停止后不要自动发')).toBeTruthy();
+    expect(screen.getByRole('button', { name: '立即发送' })).toBeTruthy();
+  });
+
+  it('steers active runs immediately via Steer action without stopping and reconciles split messages after finish', async () => {
+    let releasePoll!: () => void;
+    let pollReady = false;
+    const workbenchBuildSubmit = vi.fn(async () => ({
+      run_id: 'run-steer-ui',
+      session_id: 'sess-steer',
+      status: 'running',
+    }));
+    const workbenchBuildSteer = vi.fn(async () => ({ ok: true as const, queued: true }));
+    const workbenchBuildSession = vi
+      .fn()
+      .mockResolvedValueOnce({
+        context_id: 'workbench-build:app-steer-ui',
+        session_id: 'sess-steer',
+        messages: [],
+      })
+      .mockResolvedValueOnce({
+        context_id: 'workbench-build:app-steer-ui',
+        session_id: 'sess-steer',
+        messages: [
+          { id: 'u-1', role: 'user', text: '做销量表', created_at: '2026-12-02T11:10:00Z' },
+          { id: 'a-1', role: 'assistant', text: '正在构建…', created_at: '2026-12-02T11:10:01Z' },
+          { id: 'u-2', role: 'user', text: '改成按月汇总', created_at: '2026-12-02T11:10:02Z' },
+          { id: 'a-2', role: 'assistant', text: '已按月汇总完成。', created_at: '2026-12-02T11:10:03Z' },
+        ],
+      });
+
+    let pollStep = 0;
+    const workbenchBuildPoll = vi.fn(async () => {
+      pollStep += 1;
+      if (pollStep === 1) {
+        pollReady = true;
+        await new Promise<void>((resolve) => {
+          releasePoll = resolve;
+        });
+        return {
+          run: {
+            run_id: 'run-steer-ui',
+            session_id: 'sess-steer',
+            context_id: 'workbench-build:app-steer-ui',
+            owner_id: 'builtin.workbench',
+            profile: 'workbench-build',
+            status: 'running',
+            started_at: '2026-12-02T11:10:00Z',
+          },
+          events: [
+            {
+              cursor: 1,
+              run_id: 'run-steer-ui',
+              session_id: 'sess-steer',
+              type: 'steering.delivered',
+              created_at: '2026-12-02T11:10:02Z',
+              payload: { text: '改成按月汇总' },
+            },
+          ],
+          next_cursor: 1,
+        };
+      }
+      return {
+        run: {
+          run_id: 'run-steer-ui',
+          session_id: 'sess-steer',
+          context_id: 'workbench-build:app-steer-ui',
+          owner_id: 'builtin.workbench',
+          profile: 'workbench-build',
+          status: 'completed',
+          started_at: '2026-12-02T11:10:00Z',
+          completed_at: '2026-12-02T11:10:03Z',
+        },
+        events: [
+          {
+            cursor: 2,
+            run_id: 'run-steer-ui',
+            session_id: 'sess-steer',
+            type: 'assistant.delta',
+            created_at: '2026-12-02T11:10:03Z',
+            payload: { delta: '已按月汇总完成。' },
+          },
+          {
+            cursor: 3,
+            run_id: 'run-steer-ui',
+            session_id: 'sess-steer',
+            type: 'run.completed',
+            created_at: '2026-12-02T11:10:03Z',
+            payload: {},
+          },
+        ],
+        next_cursor: 3,
+      };
+    });
+
+    Object.defineProperty(window, 'motusSeed', {
+      configurable: true,
+      value: {
+        ...(window.motusSeed as Record<string, unknown>),
+        workbenchBuildSession,
+        workbenchBuildSubmit,
+        workbenchBuildPoll,
+        workbenchBuildSteer,
+        workbenchBuildCancel: vi.fn(),
+      },
+    });
+
+    const i18n = i18next.createInstance();
+    void i18n.init({ lng: 'zh-CN', defaultNS: 'app', resources: seedI18nResources, initAsync: false });
+
+    render(
+      <I18nextProvider i18n={i18n}>
+        <WorkbenchAssistantPanel
+          appId="app-steer-ui"
+          appName="销量看板"
+          profile="workbench-build"
+          resolvedTheme="light"
+          open
+          onOpenChange={vi.fn()}
+        />
+      </I18nextProvider>,
+    );
+
+    const textbox = await screen.findByRole('textbox');
+    pastePlainText(textbox, '做销量表');
+    fireEvent.keyDown(textbox, { key: 'Enter' });
+
+    await waitFor(() => expect(pollReady).toBe(true));
+
+    pastePlainText(textbox, '改成按月汇总');
+    const steerBtn = await screen.findByRole('button', { name: '插话' });
+    fireEvent.click(steerBtn);
+
+    await waitFor(() => {
+      expect(workbenchBuildSteer).toHaveBeenCalledWith({
+        runId: 'run-steer-ui',
+        text: '改成按月汇总',
+      });
+    });
+
+    releasePoll();
+    expect(await screen.findByText('已按月汇总完成。')).toBeTruthy();
+
+    // After completion, session history reconciliation splits the steered user message into authoritative turns.
+    await waitFor(() => {
+      expect(workbenchBuildSession).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  it('reconciles steered session history BEFORE draining queued follow-up messages when both happen in the same run', async () => {
+    const callOrder: string[] = [];
+    let releasePoll!: () => void;
+    let pollReady = false;
+    let releaseReconcile!: () => void;
+
+    const workbenchBuildSubmit = vi.fn(async (input: { text: string }) => {
+      callOrder.push(`submit:${input.text}`);
+      return {
+        run_id: `run-${callOrder.filter((c) => c.startsWith('submit:')).length}`,
+        session_id: 'sess-order',
+        status: 'running',
+      };
+    });
+    const workbenchBuildSteer = vi.fn(async () => ({ ok: true as const, queued: true }));
+    const workbenchBuildSession = vi
+      .fn()
+      .mockImplementationOnce(async () => {
+        callOrder.push('session:initial');
+        return {
+          context_id: 'workbench-build:app-steer-queue-order',
+          session_id: 'sess-order',
+          messages: [],
+        };
+      })
+      .mockImplementationOnce(async () => {
+        callOrder.push('session:reconcile-start');
+        await new Promise<void>((resolve) => {
+          releaseReconcile = resolve;
+        });
+        callOrder.push('session:reconcile-end');
+        return {
+          context_id: 'workbench-build:app-steer-queue-order',
+          session_id: 'sess-order',
+          messages: [
+            { id: 'u-1', role: 'user', text: '做销量表', created_at: '2026-12-02T11:20:00Z' },
+            { id: 'u-2', role: 'user', text: '改成按月汇总', created_at: '2026-12-02T11:20:01Z' },
+            { id: 'a-2', role: 'assistant', text: '已完成按月汇总。', created_at: '2026-12-02T11:20:02Z' },
+          ],
+        };
+      });
+
+    let pollStep = 0;
+    const workbenchBuildPoll = vi.fn(async ({ runId }: { runId: string }) => {
+      if (runId === 'run-1') {
+        pollStep += 1;
+        if (pollStep === 1) {
+          pollReady = true;
+          await new Promise<void>((resolve) => {
+            releasePoll = resolve;
+          });
+          return {
+            run: {
+              run_id: 'run-1',
+              session_id: 'sess-order',
+              context_id: 'workbench-build:app-steer-queue-order',
+              owner_id: 'builtin.workbench',
+              profile: 'workbench-build',
+              status: 'completed',
+              started_at: '2026-12-02T11:20:00Z',
+              completed_at: '2026-12-02T11:20:02Z',
+            },
+            events: [
+              {
+                cursor: 1,
+                run_id: 'run-1',
+                session_id: 'sess-order',
+                type: 'steering.delivered',
+                created_at: '2026-12-02T11:20:01Z',
+                payload: { text: '改成按月汇总' },
+              },
+              {
+                cursor: 2,
+                run_id: 'run-1',
+                session_id: 'sess-order',
+                type: 'assistant.delta',
+                created_at: '2026-12-02T11:20:02Z',
+                payload: { delta: '已完成按月汇总。' },
+              },
+              {
+                cursor: 3,
+                run_id: 'run-1',
+                session_id: 'sess-order',
+                type: 'run.completed',
+                created_at: '2026-12-02T11:20:02Z',
+                payload: {},
+              },
+            ],
+            next_cursor: 3,
+          };
+        }
+      }
+      return {
+        run: {
+          run_id: runId,
+          session_id: 'sess-order',
+          context_id: 'workbench-build:app-steer-queue-order',
+          owner_id: 'builtin.workbench',
+          profile: 'workbench-build',
+          status: 'completed',
+          started_at: '2026-12-02T11:20:03Z',
+          completed_at: '2026-12-02T11:20:04Z',
+        },
+        events: [
+          {
+            cursor: 1,
+            run_id: runId,
+            session_id: 'sess-order',
+            type: 'run.completed',
+            created_at: '2026-12-02T11:20:04Z',
+            payload: {},
+          },
+        ],
+        next_cursor: 1,
+      };
+    });
+
+    Object.defineProperty(window, 'motusSeed', {
+      configurable: true,
+      value: {
+        ...(window.motusSeed as Record<string, unknown>),
+        workbenchBuildSession,
+        workbenchBuildSubmit,
+        workbenchBuildPoll,
+        workbenchBuildSteer,
+        workbenchBuildCancel: vi.fn(),
+      },
+    });
+
+    const i18n = i18next.createInstance();
+    void i18n.init({ lng: 'zh-CN', defaultNS: 'app', resources: seedI18nResources, initAsync: false });
+
+    render(
+      <I18nextProvider i18n={i18n}>
+        <WorkbenchAssistantPanel
+          appId="app-steer-queue-order"
+          appName="秩序看板"
+          profile="workbench-build"
+          resolvedTheme="light"
+          open
+          onOpenChange={vi.fn()}
+        />
+      </I18nextProvider>,
+    );
+
+    const textbox = await screen.findByRole('textbox');
+    pastePlainText(textbox, '做销量表');
+    fireEvent.keyDown(textbox, { key: 'Enter' });
+
+    await waitFor(() => expect(pollReady).toBe(true));
+
+    // Steer first, then queue a follow-up in the same active run.
+    pastePlainText(textbox, '改成按月汇总');
+    fireEvent.click(await screen.findByRole('button', { name: '插话' }));
+    await waitFor(() => expect(workbenchBuildSteer).toHaveBeenCalledTimes(1));
+
+    pastePlainText(textbox, '下一步增加导出');
+    fireEvent.keyDown(textbox, { key: 'Enter' });
+    expect(await screen.findByText('下一步增加导出')).toBeTruthy();
+
+    // Finish run-1 -> must trigger session reconcile first, NOT submit:下一步增加导出 yet!
+    releasePoll();
+    await waitFor(() => expect(callOrder).toContain('session:reconcile-start'));
+    expect(workbenchBuildSubmit).toHaveBeenCalledTimes(1);
+
+    // Completing reconciliation then drains the queued follow-up message.
+    releaseReconcile();
+    await waitFor(() => expect(workbenchBuildSubmit).toHaveBeenCalledTimes(2));
+    expect(callOrder).toEqual([
+      'session:initial',
+      'submit:做销量表',
+      'session:reconcile-start',
+      'session:reconcile-end',
+      'submit:下一步增加导出',
+    ]);
+  });
 });

@@ -956,4 +956,114 @@ describe('ElectronWorkbenchChatTransport', () => {
     expect(api.workbenchBuildCancel).not.toHaveBeenCalled();
     expect(statusEvents).toEqual([['demo', true, 'workbench-build']]);
   });
+
+  it('forwards queue.updated and steering.delivered events and exposes getActiveRunId', async () => {
+    const runningState = {
+      run_id: 'run-steer-stream',
+      session_id: 'sess-1',
+      context_id: 'workbench-build:demo',
+      owner_id: 'builtin.workbench',
+      profile: 'workbench-build' as const,
+      status: 'running' as const,
+      started_at: '2026-12-02T00:00:00Z',
+    };
+    const api = {
+      workbenchBuildSubmit: vi.fn(async () => ({
+        run_id: 'run-steer-stream',
+        session_id: 'sess-1',
+        status: 'running' as const,
+      })),
+      workbenchBuildPoll: vi.fn(async ({ after = 0 }: { after?: number }) => {
+        if (after === 0) {
+          return {
+            run: runningState,
+            events: [
+              {
+                cursor: 1,
+                run_id: 'run-steer-stream',
+                session_id: 'sess-1',
+                type: 'queue.updated' as const,
+                created_at: '2026-12-02T00:00:01Z',
+                payload: { steering: ['补充条件：按月汇总'], follow_up: [] },
+              },
+              {
+                cursor: 2,
+                run_id: 'run-steer-stream',
+                session_id: 'sess-1',
+                type: 'steering.delivered' as const,
+                created_at: '2026-12-02T00:00:02Z',
+                payload: { text: '补充条件：按月汇总' },
+              },
+            ],
+            next_cursor: 2,
+          };
+        }
+        return {
+          run: { ...runningState, status: 'completed' as const, completed_at: '2026-12-02T00:00:03Z' },
+          events: [
+            {
+              cursor: 3,
+              run_id: 'run-steer-stream',
+              session_id: 'sess-1',
+              type: 'assistant.delta' as const,
+              created_at: '2026-12-02T00:00:03Z',
+              payload: { delta: '已按月汇总完成。' },
+            },
+            {
+              cursor: 4,
+              run_id: 'run-steer-stream',
+              session_id: 'sess-1',
+              type: 'run.completed' as const,
+              created_at: '2026-12-02T00:00:03Z',
+              payload: {},
+            },
+          ],
+          next_cursor: 4,
+        };
+      }),
+      workbenchBuildCancel: vi.fn(),
+      workbenchBuildSession: vi.fn(),
+    };
+
+    const steeringEvents: unknown[] = [];
+    let observedActiveRunId: string | undefined;
+    const transport = new ElectronWorkbenchChatTransport({
+      getAppId: () => 'demo',
+      getProfile: () => 'workbench-build',
+      onSteeringEvent: (evt) => {
+        steeringEvents.push(evt);
+        observedActiveRunId = transport.getActiveRunId('demo', 'workbench-build');
+      },
+      api,
+    });
+
+    const stream = await transport.sendMessages({
+      trigger: 'submit-message',
+      chatId: 'workbench-build:demo',
+      messageId: undefined,
+      messages: [{ id: 'u1', role: 'user', parts: [{ type: 'text', text: '做个销量分析' }] }],
+      abortSignal: undefined,
+    });
+    const reader = stream.getReader();
+    while (!(await reader.read()).done) {
+      // Drain chunks until completion
+    }
+
+    expect(observedActiveRunId).toBe('run-steer-stream');
+    expect(transport.getActiveRunId('demo', 'workbench-build')).toBeUndefined();
+    expect(steeringEvents).toEqual([
+      {
+        appId: 'demo',
+        profile: 'workbench-build',
+        kind: 'queue_updated',
+        pendingSteering: ['补充条件：按月汇总'],
+      },
+      {
+        appId: 'demo',
+        profile: 'workbench-build',
+        kind: 'delivered',
+        deliveredText: '补充条件：按月汇总',
+      },
+    ]);
+  });
 });
