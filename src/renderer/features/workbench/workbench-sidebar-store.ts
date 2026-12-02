@@ -17,7 +17,7 @@ export type WorkbenchPopoverAnchor = {
 export type WorkbenchSidebarAction =
   | { type: 'create' }
   | { type: 'import' }
-  | { type: 'select'; appId: string }
+  | { type: 'select'; appId: string; assistantProfile?: WorkbenchAssistantProfile }
   | { type: 'enter-edit' }
   | { type: 'exit-edit' }
   | { type: 'toggle-builder' }
@@ -136,6 +136,10 @@ function ensureHostSubscription() {
   if (subscribedToHost || typeof window === 'undefined' || typeof window.motusSeed?.subscribe !== 'function') return;
   subscribedToHost = true;
   window.motusSeed.subscribe((event) => {
+    if (event.type === 'workbench.run_started') {
+      workbenchSidebar.setAppRunning(event.appId, true, event.profile);
+      return;
+    }
     if (event.type === 'workbench.bundle_published') {
       void workbenchSidebar.refresh();
       const targetAppId = event.bundle.appId;
@@ -280,7 +284,13 @@ export const workbenchSidebar = {
       state = { ...state, creatingNew: true, editMode: true };
       emit();
     } else if (action.type === 'select') {
-      state = { ...state, creatingNew: false, activeAppId: action.appId, editMode: false };
+      state = {
+        ...state,
+        creatingNew: false,
+        activeAppId: action.appId,
+        editMode: action.assistantProfile === 'workbench-build',
+        ...(action.assistantProfile === 'workbench-build' ? { builderPanelOpen: true } : {}),
+      };
       emit();
     } else if (action.type === 'enter-edit') {
       state = { ...state, editMode: true, builderPanelOpen: true };

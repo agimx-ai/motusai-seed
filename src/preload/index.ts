@@ -43,6 +43,7 @@ const ipcChannels = {
   autoUpdatePlugins: 'seed:settings:auto-update-plugins',
   pluginDevelopmentEnabled: 'seed:settings:plugin-development-enabled',
   systemNotificationsEnabled: 'seed:settings:system-notifications',
+  notificationPreferences: 'seed:settings:notifications',
   languagePreference: 'seed:settings:language-preference',
   themePreference: 'seed:settings:theme-preference',
   checkForUpdates: 'seed:updates:check',
@@ -137,6 +138,7 @@ const api: SeedApi = {
   setAutoUpdatePlugins: (enabled: boolean) => ipcRenderer.invoke(ipcChannels.autoUpdatePlugins, enabled),
   setPluginDevelopmentEnabled: (enabled: boolean) => ipcRenderer.invoke(ipcChannels.pluginDevelopmentEnabled, enabled),
   setSystemNotificationsEnabled: (enabled) => ipcRenderer.invoke(ipcChannels.systemNotificationsEnabled, enabled),
+  setNotificationPreferences: (patch) => ipcRenderer.invoke(ipcChannels.notificationPreferences, patch),
   setLanguagePreference: (preference: SeedLanguagePreference) =>
     ipcRenderer.invoke(ipcChannels.languagePreference, preference),
   setThemePreference: (preference: SeedThemePreference) => ipcRenderer.invoke(ipcChannels.themePreference, preference),

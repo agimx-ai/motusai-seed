@@ -1562,7 +1562,13 @@ export class BuiltinAgentSessionEngine {
           slot.state = { ...slot.state, status: 'failed', completed_at: new Date().toISOString(), error: errText };
           this.pushRunEvent(slot, 'run.failed', { error: errText });
         } else {
-          slot.state = { ...slot.state, status: 'completed', completed_at: new Date().toISOString() };
+          const summary = lastAssistant?.text?.trim() ? lastAssistant.text.trim().slice(0, 600) : undefined;
+          slot.state = {
+            ...slot.state,
+            status: 'completed',
+            completed_at: new Date().toISOString(),
+            ...(summary ? { summary } : {}),
+          };
           this.pushRunEvent(slot, 'run.completed', {});
         }
       }

@@ -105,7 +105,6 @@ describe('Plugin settings placement', () => {
           onPreventSystemSleepChange={() => {}}
           onBuiltinTerminalChange={() => {}}
           onLaunchAtLoginChange={() => {}}
-          onSystemNotificationsChange={() => {}}
           onCheckForUpdates={() => {}}
           onDownloadUpdate={() => {}}
           onInstallUpdate={() => {}}
@@ -116,6 +115,7 @@ describe('Plugin settings placement', () => {
     expect(html).toContain('语言');
     expect(html).toContain('版本');
     expect(html).not.toContain('清理插件数据');
+    expect(html).not.toContain('系统通知');
   });
   it('shows development mode off by default and lets the user enable it without changing other settings', async () => {
     const changed = vi.fn();

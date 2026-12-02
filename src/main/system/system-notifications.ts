@@ -33,6 +33,7 @@ type Delivery = { done: boolean; event?: SystemNotificationEvent };
 type Context = {
   plugin: SeedPluginRuntimeDefinition;
   enabled(): boolean;
+  silent?(): boolean;
   assertActive(): void;
   activate(target: SeedNavigationTarget): void;
 };
@@ -145,7 +146,12 @@ export class SystemNotifications {
     }
     let notification: Notification;
     try {
-      notification = new Notification({ ...options, ...(image ? { icon: image } : {}) });
+      const silent = context.silent?.() ? true : options.silent;
+      notification = new Notification({
+        ...options,
+        ...(silent !== undefined ? { silent } : {}),
+        ...(image ? { icon: image } : {}),
+      });
     } catch (error) {
       this.failed(owner, error instanceof Error ? error.message : String(error));
       this.release(input.id, current);

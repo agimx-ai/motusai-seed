@@ -27,6 +27,7 @@ import { WorkbenchPage } from './pages/WorkbenchPage';
 import { PluginToolDisplayNamesProvider } from './features/workbench/ai-elements/tool-presentation';
 import { PluginsPage } from './pages/PluginsPage';
 import { SettingsPage } from './pages/SettingsPage';
+import { NotificationSettingsPage } from './pages/NotificationSettingsPage';
 import { ShortcutsPage } from './pages/ShortcutsPage';
 import { AgentSettingsPage } from './pages/AgentSettingsPage';
 import { PluginSettingsPage } from './pages/PluginSettingsPage';
@@ -39,6 +40,7 @@ import { useSeedI18n } from './i18n';
 import { usePluginFrontends } from './features/plugins/use-plugin-frontends';
 import { useObsidianIntegration } from './features/plugins/use-obsidian-integration';
 import { pluginSidebar } from './features/plugins/plugin-sidebar';
+import { workbenchSidebar } from './features/workbench/workbench-sidebar-store';
 import { PluginViewSurface } from './features/plugins/PluginViewSurface';
 
 const previewStartupScreen = false;
@@ -148,6 +150,15 @@ export default function App() {
     if (request.destination === 'plugins') {
       dispatchHistory({ type: 'open', page: { view: 'plugins', pluginId: request.pluginId || undefined, query: request.query || '' } });
       if (!request.pluginId) window.setTimeout(() => pluginSearchRef.current?.focus(), 0);
+    } else if (request.destination === 'workbench') {
+      dispatchHistory({ type: 'open', page: { view: 'workbench' } });
+      if (request.appId) {
+        workbenchSidebar.dispatchAction({
+          type: 'select',
+          appId: request.appId,
+          ...(request.profile ? { assistantProfile: request.profile } : {}),
+        });
+      }
     } else {
       navigateToTip(request.tipId);
     }
@@ -532,12 +543,6 @@ export default function App() {
                 reducedMotionPreference={reducedMotionPreference}
                 onReducedMotionChange={setReducedMotionPreference}
                 resolvedTheme={resolvedTheme}
-                notificationsBusy={busy === 'system-notifications'}
-                onSystemNotificationsChange={() =>
-                  void run('system-notifications', (api) =>
-                    api.setSystemNotificationsEnabled(!snapshot.systemNotificationsEnabled),
-                  )
-                }
                 onThemeChange={(preference) =>
                   void run(
                     'theme-preference',
@@ -571,6 +576,21 @@ export default function App() {
                 }
                 onDownloadUpdate={() => void run('update-download', (api) => api.downloadUpdate())}
                 onInstallUpdate={() => void run('update-install', (api) => api.installUpdate())}
+              />
+            )}
+            {view === 'notifications' && (
+              <NotificationSettingsPage
+                preferences={snapshot.notifications}
+                systemNotificationsEnabled={snapshot.systemNotificationsEnabled}
+                busy={busy === 'system-notifications' || busy === 'notification-preferences'}
+                onUpdatePreferences={(patch) =>
+                  void run('notification-preferences', (api) => api.setNotificationPreferences(patch))
+                }
+                onSystemNotificationsChange={() =>
+                  void run('system-notifications', (api) =>
+                    api.setSystemNotificationsEnabled(!snapshot.systemNotificationsEnabled),
+                  )
+                }
               />
             )}
             {view === 'shortcuts' && <ShortcutsPage platform={snapshot.platform} />}

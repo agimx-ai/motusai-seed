@@ -63,7 +63,14 @@ export type WorkbenchDatasetCatalogResult = {
 };
 
 export type AuthStatus = 'signed_out' | 'authorizing' | 'signed_in' | 'error';
-export type SeedAppNavigationTarget = SeedNavigationTarget | { destination: 'experience-tips'; tipId: string };
+export type SeedAppNavigationTarget =
+  | SeedNavigationTarget
+  | { destination: 'experience-tips'; tipId: string }
+  | {
+      destination: 'workbench';
+      appId?: string;
+      profile?: import('./agent-runtime').WorkbenchAssistantProfile;
+    };
 export type MascotState = 'idle' | 'running' | 'working' | 'waiting' | 'review' | 'failed';
 
 export type SeedDistribution = {
@@ -106,6 +113,13 @@ export type FilesystemPermission = 'read' | 'write';
 export type SeedLocale = 'zh-CN' | 'en-US';
 export type SeedLanguagePreference = 'system' | SeedLocale;
 export type SeedThemePreference = 'light' | 'dark' | 'system';
+export type AssistantCompletionNotificationMode = 'never' | 'unfocused' | 'always';
+export type NotificationSoundMode = 'default' | 'silent';
+export type SeedNotificationPreferences = {
+  assistantCompletion: AssistantCompletionNotificationMode;
+  assistantQuestion: boolean;
+  sound: NotificationSoundMode;
+};
 /** Encrypted plugin-owned JSON; Core does not interpret configuration fields. */
 export type StoredPluginConfiguration = unknown;
 export function pluginConfigurationKey(pluginId: string, configurationId: string) {
@@ -292,6 +306,7 @@ export type SeedSnapshot = {
   autoUpdatePlugins: boolean;
   pluginDevelopmentEnabled: boolean;
   systemNotificationsEnabled: boolean;
+  notifications: SeedNotificationPreferences;
   languagePreference: SeedLanguagePreference;
   locale: SeedLocale;
   themePreference: SeedThemePreference;
@@ -450,6 +465,13 @@ export type SeedEvent =
       scope: 'db' | 'kv' | 'cloud' | 'all';
       target?: string;
     }
+  | {
+      type: 'workbench.run_started';
+      appId: string;
+      profile: import('./agent-runtime').WorkbenchAssistantProfile;
+      sessionId: string;
+      runId: string;
+    }
   | { type: 'workbench.voice_level'; sessionId: string; level: number };
 
 export type PluginDataResetResult = {
@@ -496,6 +518,7 @@ export type SeedApi = {
   setAutoUpdatePlugins(enabled: boolean): Promise<boolean>;
   setPluginDevelopmentEnabled(enabled: boolean): Promise<boolean>;
   setSystemNotificationsEnabled(enabled: boolean): Promise<boolean>;
+  setNotificationPreferences(patch: Partial<SeedNotificationPreferences>): Promise<SeedNotificationPreferences>;
   setLanguagePreference(preference: SeedLanguagePreference): Promise<void>;
   setThemePreference(preference: SeedThemePreference): Promise<void>;
   checkForUpdates(): Promise<boolean>;
@@ -669,6 +692,7 @@ export const ipcChannels = {
   autoUpdatePlugins: 'seed:settings:auto-update-plugins',
   pluginDevelopmentEnabled: 'seed:settings:plugin-development-enabled',
   systemNotificationsEnabled: 'seed:settings:system-notifications',
+  notificationPreferences: 'seed:settings:notifications',
   languagePreference: 'seed:settings:language-preference',
   themePreference: 'seed:settings:theme-preference',
   checkForUpdates: 'seed:updates:check',

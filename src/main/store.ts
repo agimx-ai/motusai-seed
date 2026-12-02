@@ -5,6 +5,7 @@ import { safeStorage } from 'electron';
 import createKnex, { type Knex } from 'knex';
 import { activityCategory, activityRisk } from '../shared/activity';
 import type {
+  AssistantCompletionNotificationMode,
   AuditCategory,
   AuditEntry,
   AuditMetadata,
@@ -12,7 +13,9 @@ import type {
   AuditPage,
   AuditQueryInput,
   LocalClientAuthorization,
+  NotificationSoundMode,
   SeedLanguagePreference,
+  SeedNotificationPreferences,
   SeedThemePreference,
   StoredPluginConfiguration,
   UsageSummary,
@@ -34,6 +37,9 @@ type StoredConfig = {
   autoUpdatePlugins: boolean;
   pluginDevelopmentEnabled: boolean;
   systemNotificationsEnabled: boolean;
+  assistantCompletionNotification: AssistantCompletionNotificationMode;
+  assistantQuestionNotification: boolean;
+  notificationSound: NotificationSoundMode;
   languagePreference: SeedLanguagePreference;
   themePreference: SeedThemePreference;
 };
@@ -96,6 +102,9 @@ const defaults = (): StoredConfig => ({
   autoUpdatePlugins: true,
   pluginDevelopmentEnabled: false,
   systemNotificationsEnabled: true,
+  assistantCompletionNotification: 'unfocused',
+  assistantQuestionNotification: true,
+  notificationSound: 'default',
   languagePreference: 'system',
   themePreference: 'system',
 });
@@ -387,6 +396,7 @@ export class SeedStore {
       (await database<SettingRow>('app_settings').select('*')).map((row) => [row.key, row.value]),
     );
     const language = settings.get('language_preference');
+    const completionNotification = settings.get('assistant_completion_notification');
     this.value = {
       encryptedCloudSession: settings.get('encrypted_cloud_session'),
       encryptedPluginConfigurations: settings.get('encrypted_plugin_configurations'),
@@ -397,6 +407,12 @@ export class SeedStore {
       autoUpdatePlugins: settings.get('auto_update_plugins') !== 'false',
       pluginDevelopmentEnabled: settings.get('plugin_development_enabled') === 'true',
       systemNotificationsEnabled: settings.get('system_notifications_enabled') !== 'false',
+      assistantCompletionNotification:
+        completionNotification === 'never' || completionNotification === 'always' || completionNotification === 'unfocused'
+          ? completionNotification
+          : 'unfocused',
+      assistantQuestionNotification: settings.get('assistant_question_notification') !== 'false',
+      notificationSound: settings.get('notification_sound') === 'silent' ? 'silent' : 'default',
       languagePreference: language === 'zh-CN' || language === 'en-US' ? language : 'system',
       themePreference:
         settings.get('theme_preference') === 'light' || settings.get('theme_preference') === 'dark'
@@ -505,6 +521,30 @@ export class SeedStore {
   async setSystemNotificationsEnabled(enabled: boolean) {
     await this.setSetting('system_notifications_enabled', JSON.stringify(enabled));
     this.value.systemNotificationsEnabled = enabled;
+  }
+  notificationPreferences(): SeedNotificationPreferences {
+    return {
+      assistantCompletion: this.value.assistantCompletionNotification,
+      assistantQuestion: this.value.assistantQuestionNotification,
+      sound: this.value.notificationSound,
+    };
+  }
+  async setNotificationPreferences(
+    patch: Partial<SeedNotificationPreferences>,
+  ): Promise<SeedNotificationPreferences> {
+    if (patch.assistantCompletion !== undefined) {
+      await this.setSetting('assistant_completion_notification', patch.assistantCompletion);
+      this.value.assistantCompletionNotification = patch.assistantCompletion;
+    }
+    if (patch.assistantQuestion !== undefined) {
+      await this.setSetting('assistant_question_notification', JSON.stringify(patch.assistantQuestion));
+      this.value.assistantQuestionNotification = patch.assistantQuestion;
+    }
+    if (patch.sound !== undefined) {
+      await this.setSetting('notification_sound', patch.sound);
+      this.value.notificationSound = patch.sound;
+    }
+    return this.notificationPreferences();
   }
   async setPreventSystemSleep(enabled: boolean) {
     await this.setSetting('prevent_system_sleep', JSON.stringify(enabled));

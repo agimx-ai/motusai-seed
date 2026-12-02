@@ -85,9 +85,11 @@ export function AppHeader({
           ? t('nav.profile')
           : view === 'settings'
             ? t('nav.general')
-            : view === 'shortcuts'
-              ? t('nav.shortcuts')
-              : '';
+            : view === 'notifications'
+              ? t('nav.notifications')
+              : view === 'shortcuts'
+                ? t('nav.shortcuts')
+                : '';
   const profileButton = (
     <Button variant="ghost" size="sm" onClick={onEditProfile} type="button">
       <Pencil size={13} />

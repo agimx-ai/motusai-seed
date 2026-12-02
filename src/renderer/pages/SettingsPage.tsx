@@ -29,8 +29,6 @@ type SettingsPageProps = {
   onPreventSystemSleepChange: () => void;
   onBuiltinTerminalChange: () => void;
   onLaunchAtLoginChange: () => void;
-  notificationsBusy?: boolean;
-  onSystemNotificationsChange: () => void;
   onCheckForUpdates: () => void;
   onDownloadUpdate: () => void;
   onInstallUpdate: () => void;
@@ -53,8 +51,6 @@ export function SettingsPage({
   onPreventSystemSleepChange,
   onBuiltinTerminalChange,
   onLaunchAtLoginChange,
-  notificationsBusy = false,
-  onSystemNotificationsChange,
   onCheckForUpdates,
   onDownloadUpdate,
   onInstallUpdate,
@@ -189,18 +185,6 @@ export function SettingsPage({
                 checked={snapshot.builtinTerminalEnabled}
                 onCheckedChange={onBuiltinTerminalChange}
                 aria-label={t('settings.builtinTerminal')}
-              />
-            }
-          />
-          <SettingsRow
-            title={t('settings.systemNotifications')}
-            description={t('settings.systemNotificationsDescription')}
-            action={
-              <Switch
-                checked={snapshot.systemNotificationsEnabled}
-                aria-label={t('settings.systemNotifications')}
-                disabled={notificationsBusy}
-                onCheckedChange={onSystemNotificationsChange}
               />
             }
           />

@@ -718,6 +718,17 @@ export function WorkbenchAssistantPanel({
   }, [appId, isCopilot, loadSessionHistory, profile]);
 
   useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.motusSeed?.subscribe !== 'function') return;
+    return window.motusSeed.subscribe((event) => {
+      if (event.type !== 'workbench.run_started') return;
+      if (event.appId !== appIdRef.current || event.profile !== profileRef.current) return;
+      if (!transport.hasActiveRun(event.appId, event.profile)) {
+        void loadSessionHistory(event.appId, event.profile, { sessionId: event.sessionId });
+      }
+    });
+  }, [loadSessionHistory, transport]);
+
+  useEffect(() => {
     if (!open) setHistoryOpen(false);
   }, [open]);
 

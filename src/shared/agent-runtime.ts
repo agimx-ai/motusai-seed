@@ -219,6 +219,7 @@ export type BuiltinAgentRunState = {
   status: BuiltinAgentRunStatus;
   started_at: string;
   completed_at?: string;
+  summary?: string;
   error?: string;
   event_id?: string;
   pending_question?: BuiltinAgentPendingQuestion;

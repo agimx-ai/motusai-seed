@@ -15,6 +15,7 @@ import type {
   SeedAppImportInspection,
   WorkbenchGitCommit,
 } from '@motus-ai/workbench-sdk/contracts';
+import type { WorkbenchAssistantProfile } from '../../shared/agent-runtime';
 import type { WorkbenchBuildAttachment } from '../../shared/contracts';
 import type {
   WorkbenchPublishedBundle,
@@ -542,7 +543,7 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
   }, [activeSelectionId, cloudOpen, copilotOpen, editMode, historyOpen, importDraft, initialBuild, renameDraft, selectMode]);
 
   const handleSelectApp = useCallback(
-    async (appId: string) => {
+    async (appId: string, assistantProfile?: WorkbenchAssistantProfile) => {
       const isClarifyingDraft = workbenchSidebar.snapshot().clarifyingAppIds.includes(appId);
       const optimisticLayout = resolvePendingAskLayout(appId, snapshot);
       pendingAskCheckSeqRef.current += 1;
@@ -562,7 +563,26 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
       setSnapshot((prev) =>
         prev ? { ...prev, manifest: { ...prev.manifest, activeAppId: appId } } : prev,
       );
-      if (isClarifyingDraft || optimisticLayout === 'centered') {
+      if (assistantProfile === 'workbench-build') {
+        if (isClarifyingDraft || optimisticLayout === 'centered') {
+          setInitialBuild({ appId, prompt: '', stageRevealed: false });
+          if (optimisticLayout === 'centered') {
+            workbenchSidebar.setAppClarifying(appId, true);
+          }
+        } else {
+          setInitialBuild(null);
+          workbenchSidebar.setAppClarifying(appId, false);
+        }
+        setEditMode(true);
+        workbenchSidebar.setEditMode(true);
+        setBuilderPanelOpen(true);
+      } else if (assistantProfile === 'workbench-copilot') {
+        setInitialBuild(null);
+        workbenchSidebar.setAppClarifying(appId, false);
+        setEditMode(false);
+        workbenchSidebar.setEditMode(false);
+        setCopilotOpen(true);
+      } else if (isClarifyingDraft || optimisticLayout === 'centered') {
         setInitialBuild({ appId, prompt: '', stageRevealed: false });
         if (optimisticLayout === 'centered') {
           workbenchSidebar.setAppClarifying(appId, true);
@@ -585,7 +605,13 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
         await window.motusSeed.workbenchCall({ type: 'app.select', appId });
         const nextSnap = await refreshSnapshot();
         if (activeAppIdRef.current === appId && !workbenchSidebar.snapshot().creatingNew) {
-          if (nextSnap?.pendingAskAppIds !== undefined) {
+          if (assistantProfile === 'workbench-copilot') {
+            setInitialBuild(null);
+            workbenchSidebar.setAppClarifying(appId, false);
+            setEditMode(false);
+            workbenchSidebar.setEditMode(false);
+            setCopilotOpen(true);
+          } else if (nextSnap?.pendingAskAppIds !== undefined) {
             const nextLayout = resolvePendingAskLayout(appId, nextSnap);
             if (nextLayout === 'centered') {
               setInitialBuild({ appId, prompt: '', stageRevealed: false });
@@ -599,12 +625,16 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
               setEditMode(true);
               workbenchSidebar.setEditMode(true);
               setBuilderPanelOpen(true);
-            } else if (optimisticLayout !== null && !workbenchSidebar.snapshot().clarifyingAppIds.includes(appId)) {
+            } else if (
+              assistantProfile !== 'workbench-build' &&
+              optimisticLayout !== null &&
+              !workbenchSidebar.snapshot().clarifyingAppIds.includes(appId)
+            ) {
               setInitialBuild(null);
               setEditMode(false);
               workbenchSidebar.setEditMode(false);
             }
-          } else {
+          } else if (assistantProfile !== 'workbench-build') {
             await checkAndRestorePendingQuestionForApp(appId, nextSnap);
           }
         }
@@ -834,7 +864,7 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
       } else if (action.type === 'import') {
         void handlePickAndInspectSeedApp();
       } else if (action.type === 'select') {
-        void handleSelectApp(action.appId);
+        void handleSelectApp(action.appId, action.assistantProfile);
       } else if (action.type === 'enter-edit') {
         enterEditMode();
       } else if (action.type === 'exit-edit') {

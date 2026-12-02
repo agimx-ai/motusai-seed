@@ -96,6 +96,18 @@ export function registerIpc(runtime: SeedRuntime) {
   handle(ipcChannels.systemNotificationsEnabled, (_event, enabled) =>
     runtime.setSystemNotificationsEnabled(z.boolean().parse(enabled)),
   );
+  handle(ipcChannels.notificationPreferences, (_event, patch) =>
+    runtime.setNotificationPreferences(
+      z
+        .object({
+          assistantCompletion: z.enum(['never', 'unfocused', 'always']).optional(),
+          assistantQuestion: z.boolean().optional(),
+          sound: z.enum(['default', 'silent']).optional(),
+        })
+        .strict()
+        .parse(patch),
+    ),
+  );
   handle(ipcChannels.languagePreference, (_event, preference) =>
     runtime.setLanguagePreference(z.enum(['system', 'zh-CN', 'en-US']).parse(preference)),
   );

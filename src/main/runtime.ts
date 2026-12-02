@@ -27,6 +27,7 @@ import {
   SeedEvent,
   SeedInstalledPlugin,
   SeedLanguagePreference,
+  SeedNotificationPreferences,
   SeedPluginRuntimeDefinition,
   SeedSnapshot,
   SeedThemePreference,
@@ -98,6 +99,7 @@ import { SeedStore } from './store';
 import { SeedPluginInstaller } from './plugins/seed-plugin-installer';
 import { PluginUpdates } from './plugins/plugin-updates';
 import { SystemNotifications } from './system/system-notifications';
+import { WorkbenchNotifications } from './system/workbench-notifications';
 import { mascotTiming, remainingMascotRunningMs } from './app/mascot-timing';
 import { SeedUpdater } from './app/updater';
 import { CloudDiagnosticUploader } from './cloud/cloud-diagnostic-uploader';
@@ -212,6 +214,8 @@ export class SeedRuntime {
   private readonly pluginInstaller: SeedPluginInstaller;
   private readonly pluginUpdates: PluginUpdates;
   private readonly systemNotifications: SystemNotifications;
+  private readonly workbenchNotifications: WorkbenchNotifications;
+  private readonly workbenchAppNames = new Map<string, string>();
   private readonly fileBroker: FileBroker;
   private readonly builtinCapabilities: BuiltinCapabilityRegistry;
   private readonly screenCaptureService = new ScreenCaptureService();
@@ -816,6 +820,49 @@ export class SeedRuntime {
         message,
       }),
     );
+    this.workbenchNotifications = new WorkbenchNotifications({
+      getPreferences: () => this.store.notificationPreferences(),
+      getLocale: () => resolveSeedLocale(this.store.languagePreference()),
+      isWindowFocused: () => {
+        const win = this.window();
+        return Boolean(win && !win.isDestroyed() && win.isFocused());
+      },
+      resolveAppName: (appId) => this.resolveWorkbenchAppName(appId),
+      activate: (target) => {
+        this.activateMainWindow();
+        void this.requestNavigation(target).catch((error: unknown) => {
+          this.diagnostics.record({
+            level: 'warn',
+            source: 'main',
+            event: 'notification.activation.failed',
+            message: error instanceof Error ? error.message : String(error),
+          });
+        });
+      },
+      reply: async (target, text, sessionId) => {
+        if (this.stopping || !target.appId || !target.profile) return;
+        const submitted = await this.workbenchBuildSubmit({
+          appId: target.appId,
+          profile: target.profile,
+          sessionId,
+          text,
+        });
+        this.emit({
+          type: 'workbench.run_started',
+          appId: target.appId,
+          profile: target.profile,
+          sessionId: submitted.session_id,
+          runId: submitted.run_id,
+        });
+      },
+      onError: (message) =>
+        this.diagnostics.record({
+          level: 'warn',
+          source: 'main',
+          event: 'notification.failed',
+          message,
+        }),
+    });
     this.pluginInstaller = new SeedPluginInstaller(
       app.getPath('userData'),
       () => this.distribution?.market_url || '',
@@ -959,8 +1006,8 @@ export class SeedRuntime {
     this.agentRuntime = new AgentRuntimeManager(
       buildConfig.appName,
       (service, args) => this.invokeBuiltinAgentHostService(service, args),
-      (_ownerId, _run) => {
-        // Run state notifications will be bridged to subscribed plugins/views in Step 5.
+      (ownerId, run) => {
+        if (!this.stopping) void this.workbenchNotifications.handleRunChanged(ownerId, run);
       },
       (event, error) => {
         this.diagnostics.record({
@@ -1532,6 +1579,7 @@ export class SeedRuntime {
       autoUpdatePlugins: this.store.autoUpdatePlugins(),
       pluginDevelopmentEnabled: this.store.pluginDevelopmentEnabled(),
       systemNotificationsEnabled: this.store.systemNotificationsEnabled(),
+      notifications: this.store.notificationPreferences(),
       languagePreference: this.store.languagePreference(),
       locale: resolveSeedLocale(this.store.languagePreference()),
       themePreference: this.store.themePreference(),
@@ -1887,6 +1935,51 @@ export class SeedRuntime {
     if (!enabled) this.systemNotifications.clear();
     await this.publishSnapshot();
     return enabled;
+  }
+
+  async setNotificationPreferences(patch: Partial<SeedNotificationPreferences>) {
+    const updated = await this.store.setNotificationPreferences(patch);
+    await this.publishSnapshot();
+    return updated;
+  }
+
+  private activateMainWindow() {
+    const window = this.window();
+    if (window && !window.isDestroyed()) {
+      if (window.isMinimized()) window.restore();
+      window.show();
+      window.focus();
+    }
+  }
+
+  private cacheWorkbenchAppNames(snapshot: unknown) {
+    if (!snapshot || typeof snapshot !== 'object') return;
+    const candidate =
+      'snapshot' in snapshot && (snapshot as { snapshot?: unknown }).snapshot
+        ? (snapshot as { snapshot?: unknown }).snapshot
+        : snapshot;
+    if (!candidate || typeof candidate !== 'object') return;
+    const manifest = (candidate as { manifest?: { apps?: Array<{ id?: unknown; name?: unknown }> } }).manifest;
+    if (!Array.isArray(manifest?.apps)) return;
+    this.workbenchAppNames.clear();
+    for (const entry of manifest.apps) {
+      if (typeof entry?.id === 'string' && typeof entry?.name === 'string' && entry.id.trim() && entry.name.trim()) {
+        this.workbenchAppNames.set(entry.id.trim(), entry.name.trim());
+      }
+    }
+  }
+
+  private async resolveWorkbenchAppName(appId: string): Promise<string | undefined> {
+    const cached = this.workbenchAppNames.get(appId);
+    if (cached) return cached;
+    if (this.stopping) return undefined;
+    try {
+      const snapshot = await this.workbenchRuntime.call({ type: 'snapshot' });
+      this.cacheWorkbenchAppNames(snapshot);
+      return this.workbenchAppNames.get(appId);
+    } catch {
+      return undefined;
+    }
   }
 
   async setLanguagePreference(preference: SeedLanguagePreference) {
@@ -3408,18 +3501,14 @@ export class SeedRuntime {
       return await this.systemNotifications.invoke(packageId, request, {
         plugin,
         enabled: () => !this.stopping && this.store.systemNotificationsEnabled(),
+        silent: () => this.store.notificationPreferences?.().sound === 'silent',
         assertActive: () => {
           assertActive?.();
           if (!this.runtimePlugins.includes(plugin) || !this.pluginIsAuthorized(packageId))
             throw new Error('System notification owner is no longer running.');
         },
         activate: (target) => {
-          const window = this.window();
-          if (window && !window.isDestroyed()) {
-            if (window.isMinimized()) window.restore();
-            window.show();
-            window.focus();
-          }
+          this.activateMainWindow();
           void this.requestNavigation(target).catch((error: unknown) => {
             this.diagnostics.record({
               level: 'warn',
@@ -4574,6 +4663,7 @@ export class SeedRuntime {
 
   async workbenchCall<T = unknown>(operation: WorkbenchRuntimeOperation): Promise<T> {
     const result = await this.workbenchRuntime.call<T>(operation);
+    this.cacheWorkbenchAppNames(result);
     if (operation.type === 'snapshot' && result && typeof result === 'object') {
       const pending = await this.agentRuntime
         .call<{ context_ids?: string[] }>({
@@ -4730,6 +4820,7 @@ export class SeedRuntime {
   async workbenchBuildSubmit(input: {
     appId?: string;
     profile?: import('../shared/agent-runtime').WorkbenchAssistantProfile;
+    sessionId?: string;
     text: string;
     model?: string;
     thinking?: string;
@@ -4745,6 +4836,7 @@ export class SeedRuntime {
         profile,
         context_id: contextId,
         cwd: this.workbenchRuntime.rootDir(),
+        ...(input.sessionId ? { session_id: input.sessionId } : {}),
       }) as Promise<{ context_id: string; session_id: string }>,
       this.syncWorkbenchDataCatalogBestEffort(),
     ]);
@@ -5045,6 +5137,7 @@ export class SeedRuntime {
     this.pluginViewPreparations.clear();
     for (const request of this.pluginViewMounts.values()) request.controller.abort();
     this.systemNotifications.clear();
+    this.workbenchNotifications.clear();
     await this.pluginUpdates.stop();
     this.pluginEvents.clear();
     for (const calls of [this.capabilityCalls, this.sandboxCalls]) {

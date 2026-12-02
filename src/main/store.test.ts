@@ -36,6 +36,11 @@ describe('SeedStore SQLite persistence', () => {
       expect(store.autoUpdatePlugins()).toBe(true);
       expect(store.pluginDevelopmentEnabled()).toBe(false);
       expect(store.systemNotificationsEnabled()).toBe(true);
+      expect(store.notificationPreferences()).toEqual({
+        assistantCompletion: 'unfocused',
+        assistantQuestion: true,
+        sound: 'default',
+      });
       for (const enabled of [false, true]) {
         await store.setAutoUpdatePlugins(enabled);
         await store.setPluginDevelopmentEnabled(enabled);
@@ -47,6 +52,31 @@ describe('SeedStore SQLite persistence', () => {
         expect(store.pluginDevelopmentEnabled()).toBe(enabled);
         expect(store.systemNotificationsEnabled()).toBe(enabled);
       }
+
+      await store.setNotificationPreferences({ assistantCompletion: 'always' });
+      expect(store.notificationPreferences()).toEqual({
+        assistantCompletion: 'always',
+        assistantQuestion: true,
+        sound: 'default',
+      });
+      await store.setNotificationPreferences({ assistantQuestion: false, sound: 'silent' });
+      await store.close();
+      store = new SeedStore(directory, 'MotusAI Seed');
+      await store.load();
+      expect(store.notificationPreferences()).toEqual({
+        assistantCompletion: 'always',
+        assistantQuestion: false,
+        sound: 'silent',
+      });
+      await store.setNotificationPreferences({ assistantCompletion: 'never' });
+      await store.close();
+      store = new SeedStore(directory, 'MotusAI Seed');
+      await store.load();
+      expect(store.notificationPreferences()).toEqual({
+        assistantCompletion: 'never',
+        assistantQuestion: false,
+        sound: 'silent',
+      });
     } finally {
       await store.close();
     }

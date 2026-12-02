@@ -1,4 +1,4 @@
-import { ArrowLeft, Blocks, Bot, History, Keyboard, Settings } from 'lucide-react'
+import { ArrowLeft, Bell, Blocks, Bot, History, Keyboard, Settings } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { NavItem } from '../components/NavItem'
 import { UserAvatar } from '../components/UserAvatar'
@@ -38,6 +38,7 @@ export function SettingsNavigation({
     <span className="mb-2 mt-5 px-1 text-[14px] font-medium text-muted-foreground">{t('nav.app')}</span>
     <nav className="grid gap-px" aria-label={t('nav.app')}>
       <NavItem size="compact" tone="foreground" iconSpacing="compact" active={view === 'settings'} icon={<Settings size={16} strokeWidth={1.8} />} label={t('nav.general')} onClick={() => onNavigate('settings')} />
+      <NavItem size="compact" tone="foreground" iconSpacing="compact" active={view === 'notifications'} icon={<Bell size={16} strokeWidth={1.8} />} label={t('nav.notifications')} onClick={() => onNavigate('notifications')} />
       <NavItem size="compact" tone="foreground" iconSpacing="compact" active={view === 'shortcuts'} icon={<Keyboard size={16} strokeWidth={1.8} />} label={t('nav.shortcuts')} onClick={() => onNavigate('shortcuts')} />
       <NavItem size="compact" tone="foreground" iconSpacing="compact" active={view === 'activity'} icon={<History size={16} strokeWidth={1.8} />} label={t('nav.activity')} onClick={() => onNavigate('activity')} />
     </nav>

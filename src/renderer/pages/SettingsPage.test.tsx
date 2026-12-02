@@ -14,7 +14,7 @@ function buildSnapshot(status: AppUpdateStatus = 'disabled', platform: NodeJS.Pl
 
 function render(status: AppUpdateStatus = 'disabled', platform: NodeJS.Platform = 'darwin') {
   const snapshot = buildSnapshot(status, platform)
-  return renderToStaticMarkup(<SeedI18nProvider><SettingsPage snapshot={snapshot} themePreference="system" reducedMotionPreference="system" onReducedMotionChange={() => {}} resolvedTheme="light" onThemeChange={() => {}} onPreventSystemSleepChange={() => {}} onBuiltinTerminalChange={() => {}} onLaunchAtLoginChange={() => {}} onSystemNotificationsChange={() => {}} onCheckForUpdates={() => {}} onDownloadUpdate={() => {}} onInstallUpdate={() => {}} /></SeedI18nProvider>)
+  return renderToStaticMarkup(<SeedI18nProvider><SettingsPage snapshot={snapshot} themePreference="system" reducedMotionPreference="system" onReducedMotionChange={() => {}} resolvedTheme="light" onThemeChange={() => {}} onPreventSystemSleepChange={() => {}} onBuiltinTerminalChange={() => {}} onLaunchAtLoginChange={() => {}} onCheckForUpdates={() => {}} onDownloadUpdate={() => {}} onInstallUpdate={() => {}} /></SeedI18nProvider>)
 }
 
 describe('Settings version row', () => {
@@ -27,6 +27,8 @@ describe('Settings version row', () => {
     expect(html).toContain('系统')
     expect(html).toContain('关于')
     expect(html).not.toContain('键盘快捷键')
+    expect(html).not.toContain('系统通知')
+    expect(html).not.toContain('任务完成通知')
   })
 
   it('keeps only the update action, without a duplicate release notes entry', () => {

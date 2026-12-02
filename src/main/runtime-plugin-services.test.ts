@@ -260,6 +260,11 @@ describe('generic plugin SDK brokers', () => {
         autoUpdatePlugins: () => true,
         pluginDevelopmentEnabled: () => false,
         systemNotificationsEnabled: () => true,
+        notificationPreferences: () => ({
+          assistantCompletion: 'unfocused',
+          assistantQuestion: true,
+          sound: 'default',
+        }),
         languagePreference: () => 'en-US',
         themePreference: () => 'light',
       },
