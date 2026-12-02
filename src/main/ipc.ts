@@ -195,6 +195,9 @@ export function registerIpc(runtime: SeedRuntime) {
     return runtime.workbenchCall(parsed as import('../shared/workbench').WorkbenchRuntimeOperation);
   });
   handle(ipcChannels.workbenchPickSeedAppFile, () => runtime.workbenchPickSeedAppFile());
+  handle(ipcChannels.workbenchSaveSeedAppFile, (_event, defaultFileName) =>
+    runtime.workbenchSaveSeedAppFile(z.string().max(120).optional().parse(defaultFileName)),
+  );
   handle(ipcChannels.workbenchListDatasets, (_event, input) => {
     const parsed = z.object({ refresh: z.boolean().optional() }).strict().optional().parse(input);
     return runtime.workbenchListDatasets(parsed);

@@ -70,6 +70,7 @@ const ipcChannels = {
   agentRemoveSkill: 'seed:agent:remove-skill',
   workbenchCall: 'seed:workbench:call',
   workbenchPickSeedAppFile: 'seed:workbench:pick-seedapp-file',
+  workbenchSaveSeedAppFile: 'seed:workbench:save-seedapp-file',
   workbenchListDatasets: 'seed:workbench:list-datasets',
   workbenchBuildSession: 'seed:workbench:build-session',
   workbenchListSessions: 'seed:workbench:list-sessions',
@@ -169,6 +170,8 @@ const api: SeedApi = {
   agentRemoveSkill: (id) => ipcRenderer.invoke(ipcChannels.agentRemoveSkill, id),
   workbenchCall: (operation) => ipcRenderer.invoke(ipcChannels.workbenchCall, operation),
   workbenchPickSeedAppFile: () => ipcRenderer.invoke(ipcChannels.workbenchPickSeedAppFile),
+  workbenchSaveSeedAppFile: (defaultFileName) =>
+    ipcRenderer.invoke(ipcChannels.workbenchSaveSeedAppFile, defaultFileName),
   workbenchListDatasets: (options) => ipcRenderer.invoke(ipcChannels.workbenchListDatasets, options),
   workbenchBuildSession: (input) => ipcRenderer.invoke(ipcChannels.workbenchBuildSession, input),
   workbenchListSessions: (input) => ipcRenderer.invoke(ipcChannels.workbenchListSessions, input),

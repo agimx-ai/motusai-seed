@@ -929,6 +929,27 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
     }
   }, [activeApp, refreshSnapshot, t]);
 
+  const handleExportSeedApp = useCallback(async () => {
+    if (!activeApp) return;
+    try {
+      const outputFile = await window.motusSeed.workbenchSaveSeedAppFile?.(`${activeApp.name || activeApp.id}.seedapp`);
+      if (!outputFile) return;
+      await window.motusSeed.workbenchCall({
+        type: 'seedapp.pack',
+        appId: activeApp.id,
+        outputFile,
+      });
+      toast.success(
+        t('workbench.actions.toastExported', {
+          name: activeApp.name,
+          defaultValue: `已导出应用包「${activeApp.name}」`,
+        }),
+      );
+    } catch (error) {
+      toast.error(userFacingErrorMessage(error));
+    }
+  }, [activeApp, t]);
+
   const handleConfirmRename = async () => {
     if (!renameDraft || renaming) return;
     const trimmed = renameDraft.name.trim();
@@ -1094,11 +1115,13 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
         }
       } else if (action.type === 'toggle-pin') {
         void handleTogglePinApp();
+      } else if (action.type === 'export-seedapp') {
+        void handleExportSeedApp();
       } else if (action.type === 'delete') {
         void handleDeleteApp();
       }
     });
-  }, [activeApp, activeAppId, enterEditMode, exitEditMode, handleDeleteApp, handlePickAndInspectSeedApp, handleSelectApp, handleTogglePinApp, openHistoryPopover]);
+  }, [activeApp, activeAppId, enterEditMode, exitEditMode, handleDeleteApp, handleExportSeedApp, handlePickAndInspectSeedApp, handleSelectApp, handleTogglePinApp, openHistoryPopover]);
 
   const isBuildProfile = editMode || Boolean(activeInitialBuild);
   const syncedBuilderPanelOpen = isBuildProfile && (builderPanelOpen || Boolean(pendingPrompt));

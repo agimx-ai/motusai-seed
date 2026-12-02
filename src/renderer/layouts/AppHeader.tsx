@@ -1,4 +1,4 @@
-import { Check, ChevronLeft, ChevronRight, Cloud, History, MoreHorizontal, Pencil, Pin, PinOff, Plus, Trash2, Users, icons } from 'lucide-react';
+import { Check, ChevronLeft, ChevronRight, Cloud, Download, History, MoreHorizontal, Pencil, Pin, PinOff, Plus, Trash2, Users, icons } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Fragment, useSyncExternalStore, type ReactNode, type Ref } from 'react';
 import type { SeedCatalogPlugin, SeedInstalledPlugin } from '../../shared/contracts';
@@ -147,6 +147,12 @@ export function AppHeader({
           {activeWorkbenchApp.pinned
             ? t('workbench.header.unpin', '取消置顶')
             : t('workbench.header.pin', '置顶')}
+        </DropdownMenuItem>
+        <DropdownMenuItem
+          icon={<Download size={14} strokeWidth={1.8} aria-hidden="true" />}
+          onSelect={() => workbenchSidebar.dispatchAction({ type: 'export-seedapp' })}
+        >
+          {t('workbench.header.exportSeedApp', '导出 .seedapp')}
         </DropdownMenuItem>
         <DropdownMenuSeparator />
         <DropdownMenuItem

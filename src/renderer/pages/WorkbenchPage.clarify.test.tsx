@@ -1120,4 +1120,80 @@ describe('WorkbenchPage two-stage clarify-to-build flow', () => {
       vi.unstubAllGlobals();
     }
   });
+
+  it('exports the active workbench as a .seedapp archive via save dialog and skips pack when canceled', async () => {
+    const apps = [
+      {
+        id: 'app-a',
+        name: '应用 A',
+        description: '',
+        icon: 'layout-grid',
+        pinned: false,
+        order: 0,
+        updatedAt: '2026-12-01T08:00:00Z',
+      },
+    ];
+    const { workbenchCall } = setupWorkbenchBridge();
+    const baseCall = workbenchCall.getMockImplementation()!;
+    workbenchCall.mockImplementation(async (req) => {
+      if (req.type === 'snapshot') {
+        return {
+          manifest: { activeAppId: 'app-a', apps: [...apps] },
+          unbuiltAppIds: [],
+          pendingAskAppIds: [],
+          lastRuntimeErrors: {},
+        } as Awaited<ReturnType<typeof baseCall>>;
+      }
+      if (req.type === 'app.bundle') {
+        return {
+          appId: req.appId ?? '',
+          bundleHash: 'hash-pub',
+          js: '',
+          css: '',
+          source: 'published',
+        } as Awaited<ReturnType<typeof baseCall>>;
+      }
+      if (req.type === 'seedapp.pack') {
+        return { outputFile: (req as { outputFile?: string }).outputFile } as Awaited<ReturnType<typeof baseCall>>;
+      }
+      return baseCall(req);
+    });
+    const workbenchSaveSeedAppFile = vi
+      .fn<() => Promise<string | null>>()
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce('/tmp/demo.seedapp');
+    (window.motusSeed as unknown as Record<string, unknown>).workbenchSaveSeedAppFile = workbenchSaveSeedAppFile;
+    workbenchSidebar.setCreatingNew(false);
+
+    const i18n = i18next.createInstance();
+    void i18n.init({ lng: 'zh-CN', defaultNS: 'app', resources: seedI18nResources, initAsync: false });
+
+    render(
+      <I18nextProvider i18n={i18n}>
+        <WorkbenchPage resolvedTheme="light" />
+      </I18nextProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('mock-sandbox-frame')).toBeTruthy();
+    });
+
+    // 1. Canceled save dialog must not trigger seedapp.pack
+    workbenchSidebar.dispatchAction({ type: 'export-seedapp' });
+    await waitFor(() => {
+      expect(workbenchSaveSeedAppFile).toHaveBeenCalledTimes(1);
+    });
+    expect(workbenchCall).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'seedapp.pack' }));
+
+    // 2. Confirmed save path packs the active workbench into the chosen .seedapp file
+    workbenchSidebar.dispatchAction({ type: 'export-seedapp' });
+    await waitFor(() => {
+      expect(workbenchSaveSeedAppFile).toHaveBeenCalledWith('应用 A.seedapp');
+      expect(workbenchCall).toHaveBeenCalledWith({
+        type: 'seedapp.pack',
+        appId: 'app-a',
+        outputFile: '/tmp/demo.seedapp',
+      });
+    });
+  });
 });

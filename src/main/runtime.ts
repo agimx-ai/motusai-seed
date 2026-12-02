@@ -4711,6 +4711,23 @@ export class SeedRuntime {
     return result.filePaths[0]!;
   }
 
+  async workbenchSaveSeedAppFile(defaultFileName?: string): Promise<string | null> {
+    const win = this.window();
+    const cleanedBase = (defaultFileName ?? '')
+      .replace(/[/\\:*?"<>|]/g, '-')
+      .replace(/\.seedapp$/i, '')
+      .trim();
+    const safeName = `${cleanedBase || 'workbench-app'}.seedapp`;
+    const options: Electron.SaveDialogOptions = {
+      title: '导出 .seedapp 应用包',
+      defaultPath: safeName,
+      filters: [{ name: 'Seed Workbench App', extensions: ['seedapp'] }],
+    };
+    const result = win ? await dialog.showSaveDialog(win, options) : await dialog.showSaveDialog(options);
+    if (result.canceled || !result.filePath) return null;
+    return result.filePath.toLowerCase().endsWith('.seedapp') ? result.filePath : `${result.filePath}.seedapp`;
+  }
+
   private workbenchAssistantContextId(
     appId?: string,
     profile: import('../shared/agent-runtime').WorkbenchAssistantProfile = 'workbench-build',

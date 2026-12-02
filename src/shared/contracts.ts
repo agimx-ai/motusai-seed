@@ -554,6 +554,7 @@ export type SeedApi = {
   agentRemoveSkill(id: string): Promise<{ skills: BuiltinAgentSkillSummary[] }>;
   workbenchCall<T = unknown>(operation: import('./workbench').WorkbenchRuntimeOperation): Promise<T>;
   workbenchPickSeedAppFile(): Promise<string | null>;
+  workbenchSaveSeedAppFile(defaultFileName?: string): Promise<string | null>;
   workbenchBuildSession(input?: {
     appId?: string;
     profile?: import('./agent-runtime').WorkbenchAssistantProfile;
@@ -719,6 +720,7 @@ export const ipcChannels = {
   agentRemoveSkill: 'seed:agent:remove-skill',
   workbenchCall: 'seed:workbench:call',
   workbenchPickSeedAppFile: 'seed:workbench:pick-seedapp-file',
+  workbenchSaveSeedAppFile: 'seed:workbench:save-seedapp-file',
   workbenchListDatasets: 'seed:workbench:list-datasets',
   workbenchBuildSession: 'seed:workbench:build-session',
   workbenchListSessions: 'seed:workbench:list-sessions',

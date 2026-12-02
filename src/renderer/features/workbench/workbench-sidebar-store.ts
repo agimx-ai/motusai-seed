@@ -25,6 +25,7 @@ export type WorkbenchSidebarAction =
   | { type: 'history'; anchor?: WorkbenchPopoverAnchor }
   | { type: 'rename' }
   | { type: 'toggle-pin' }
+  | { type: 'export-seedapp' }
   | { type: 'delete' };
 
 export type WorkbenchSidebarState = {
