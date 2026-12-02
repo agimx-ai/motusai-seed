@@ -11,6 +11,7 @@ import {
   SelectItem,
   SelectTrigger,
   SelectValue,
+  Switch,
   Tabs,
   TabsList,
   TabsTrigger,
@@ -35,7 +36,17 @@ const CUSTOM_PROVIDER_OPTIONS: Array<{ value: BuiltinAgentCustomProviderId; labe
   { value: 'openai-completions', label: 'OpenAI Compatible' },
 ];
 
-export function AgentSettingsPage({ resolvedTheme = 'light' }: { resolvedTheme?: 'light' | 'dark' }) {
+export function AgentSettingsPage({
+  resolvedTheme = 'light',
+  builtinTerminalEnabled = true,
+  builtinTerminalBusy = false,
+  onBuiltinTerminalChange,
+}: {
+  resolvedTheme?: 'light' | 'dark';
+  builtinTerminalEnabled?: boolean;
+  builtinTerminalBusy?: boolean;
+  onBuiltinTerminalChange?: () => void;
+}) {
   const { t } = useTranslation();
   const [snapshot, setSnapshot] = useState<BuiltinAgentSettingsSnapshot | null>(null);
   const [loading, setLoading] = useState(true);
@@ -340,6 +351,24 @@ export function AgentSettingsPage({ resolvedTheme = 'light' }: { resolvedTheme?:
               }
             />
           ))}
+        </div>
+      </section>
+
+      <section className="mb-10">
+        <h2 className="mb-4 text-[14px] font-medium">{t('agentSettings.toolsTitle')}</h2>
+        <div className="rounded-[16px] border border-border bg-card px-4">
+          <SettingsRow
+            title={t('settings.builtinTerminal')}
+            description={t('settings.builtinTerminalDescription')}
+            action={
+              <Switch
+                checked={builtinTerminalEnabled}
+                disabled={builtinTerminalBusy || !onBuiltinTerminalChange}
+                onCheckedChange={onBuiltinTerminalChange}
+                aria-label={t('settings.builtinTerminal')}
+              />
+            }
+          />
         </div>
       </section>
 

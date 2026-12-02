@@ -511,7 +511,20 @@ export default function App() {
                 onArticleNavigate={navigateToTip}
               />
             )}
-            {view === 'agent-settings' && <AgentSettingsPage resolvedTheme={resolvedTheme} />}
+            {view === 'agent-settings' && (
+              <AgentSettingsPage
+                resolvedTheme={resolvedTheme}
+                builtinTerminalEnabled={snapshot.builtinTerminalEnabled}
+                builtinTerminalBusy={busy === 'builtin-terminal'}
+                onBuiltinTerminalChange={() =>
+                  void run(
+                    'builtin-terminal',
+                    (api) => api.setBuiltinTerminalEnabled(!snapshot.builtinTerminalEnabled),
+                    t('notifications.settingUpdated'),
+                  )
+                }
+              />
+            )}
             {view === 'plugin-settings' && (
               <PluginSettingsPage
                 catalog={snapshot.catalogPlugins}
@@ -554,13 +567,6 @@ export default function App() {
                   void run(
                     'prevent-system-sleep',
                     (api) => api.setPreventSystemSleep(!snapshot.preventSystemSleep),
-                    t('notifications.settingUpdated'),
-                  )
-                }
-                onBuiltinTerminalChange={() =>
-                  void run(
-                    'builtin-terminal',
-                    (api) => api.setBuiltinTerminalEnabled(!snapshot.builtinTerminalEnabled),
                     t('notifications.settingUpdated'),
                   )
                 }

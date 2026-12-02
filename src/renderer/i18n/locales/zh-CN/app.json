@@ -130,6 +130,7 @@
     "clearMemory": "清空记忆",
     "skillsTitle": "已安装 Skills",
     "noSkills": "暂未安装本地 Skill",
+    "toolsTitle": "内置工具",
     "remove": "移除"
   },
   "common": {

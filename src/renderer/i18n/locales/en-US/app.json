@@ -130,6 +130,7 @@
     "clearMemory": "Clear memory",
     "skillsTitle": "Installed Skills",
     "noSkills": "No local skills installed yet",
+    "toolsTitle": "Built-in tools",
     "remove": "Remove"
   },
   "common": {
