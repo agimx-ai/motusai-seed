@@ -392,4 +392,87 @@ describe('WorkbenchPage unbounded per-app iframe keep-alive', () => {
     });
     expect(frameRecords.get('app-2')?.unmountCount).toBe(1);
   });
+
+  it('does not re-mark an exited workbench as editing when navigating to New Workbench and returning', async () => {
+    const { workbenchCall } = setupKeepAliveBridge(2);
+
+    const i18n = i18next.createInstance();
+    void i18n.init({ lng: 'zh-CN', defaultNS: 'app', resources: seedI18nResources, initAsync: false });
+
+    const { container } = render(
+      <I18nextProvider i18n={i18n}>
+        <WorkbenchPage resolvedTheme="light" />
+      </I18nextProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('mock-sandbox-app-1')).toBeTruthy();
+    });
+
+    // 1. Enter edit mode on app-1, then exit edit mode explicitly
+    act(() => {
+      workbenchSidebar.dispatchAction({ type: 'enter-edit' });
+    });
+    await waitFor(() => {
+      expect(workbenchSidebar.snapshot().editMode).toBe(true);
+      expect(container.querySelector('[data-slot="workbench-builder-drawer"]')?.getAttribute('data-state')).toBe('open');
+    });
+
+    act(() => {
+      workbenchSidebar.dispatchAction({ type: 'exit-edit' });
+    });
+    await waitFor(() => {
+      expect(workbenchSidebar.snapshot().editMode).toBe(false);
+      expect(workbenchSidebar.isAppEditing('app-1')).toBe(false);
+      expect(container.querySelector('[data-slot="workbench-builder-drawer"]')?.getAttribute('data-state')).toBe('closed');
+    });
+
+    // 2. Switch to New Workbench (create) -> must NOT mark app-1 editing or fetch staging bundle
+    workbenchCall.mockClear();
+    act(() => {
+      workbenchSidebar.dispatchAction({ type: 'create' });
+    });
+    await waitFor(() => {
+      expect(workbenchSidebar.snapshot().creatingNew).toBe(true);
+      expect(workbenchSidebar.snapshot().editMode).toBe(false);
+    });
+    expect(workbenchSidebar.isAppEditing('app-1')).toBe(false);
+    expect(workbenchCall).not.toHaveBeenCalledWith({
+      type: 'app.bundle',
+      appId: 'app-1',
+      source: 'staging',
+    });
+
+    // 3. Switch back to app-1 -> stays cleanly in preview (use) mode
+    act(() => {
+      workbenchSidebar.dispatchAction({ type: 'select', appId: 'app-1' });
+    });
+    await waitFor(() => {
+      expect(workbenchSidebar.snapshot().creatingNew).toBe(false);
+      expect(workbenchSidebar.snapshot().editMode).toBe(false);
+      expect(container.querySelector('[data-slot="workbench-builder-drawer"]')?.getAttribute('data-state')).toBe('closed');
+    });
+
+    // 4. Conversely, if app-1 stays in edit mode when switching to New Workbench, returning restores edit mode
+    act(() => {
+      workbenchSidebar.dispatchAction({ type: 'enter-edit' });
+    });
+    await waitFor(() => {
+      expect(workbenchSidebar.snapshot().editMode).toBe(true);
+    });
+    act(() => {
+      workbenchSidebar.dispatchAction({ type: 'create' });
+    });
+    await waitFor(() => {
+      expect(workbenchSidebar.snapshot().creatingNew).toBe(true);
+    });
+    act(() => {
+      workbenchSidebar.dispatchAction({ type: 'select', appId: 'app-1' });
+    });
+    await waitFor(() => {
+      expect(workbenchSidebar.snapshot().editMode).toBe(true);
+      expect(workbenchSidebar.isAppEditing('app-1')).toBe(true);
+      expect(container.querySelector('[data-slot="workbench-builder-drawer"]')?.getAttribute('data-state')).toBe('open');
+    });
+  });
 });

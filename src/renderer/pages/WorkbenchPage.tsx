@@ -1274,8 +1274,14 @@ export function WorkbenchPage({ resolvedTheme, active = true }: WorkbenchPagePro
         selectingAppIdRef.current = null;
         setInitialBuild(null);
         setCopilotOpen(false);
+        setSelectMode(false);
+        setCanvasSelections([]);
+        setActiveSelectionId(null);
+        setBuilderExitMounted(false);
+        setCopilotExitMounted(false);
+        setEditMode(false);
+        workbenchSidebar.setEditMode(false);
         setCreatingNew(true);
-        enterEditMode();
         workbenchSidebar.setCreatingNew(true);
       } else if (action.type === 'import') {
         void handlePickAndInspectSeedApp();

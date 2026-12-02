@@ -381,7 +381,7 @@ export const workbenchSidebar = {
 
   dispatchAction(action: WorkbenchSidebarAction): void {
     if (action.type === 'create') {
-      state = { ...state, creatingNew: true, editMode: true };
+      state = { ...state, creatingNew: true, editMode: false };
       emit();
     } else if (action.type === 'select') {
       if (action.assistantProfile === 'workbench-build') {
