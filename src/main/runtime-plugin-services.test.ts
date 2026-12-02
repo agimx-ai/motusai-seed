@@ -42,6 +42,7 @@ function fixture(kind = 'sandboxed-web') {
     window: vi.fn(() => null),
     requestNavigation: vi.fn(async () => undefined),
     diagnostics: { record: vi.fn() },
+    publishSnapshot: vi.fn(async () => undefined),
     configureWorker: vi.fn(),
   });
   const call = (owner: string, service: string, args: Record<string, unknown>) =>
@@ -296,6 +297,7 @@ describe('generic plugin SDK brokers', () => {
     const { runtime, call } = fixture();
     await call('one', 'seed.plugin-capabilities', { definitions: [] });
     expect(runtime.pluginCapabilityCatalog.publish).toHaveBeenCalledWith(runtime.runtimePlugins[0], []);
+    expect(runtime.publishSnapshot).toHaveBeenCalled();
     expect(runtime.configureWorker).toHaveBeenCalledTimes(1);
   });
   it.each(['native-host', 'sandboxed-web'])('uses the same authoritative capability router for %s', async (kind) => {

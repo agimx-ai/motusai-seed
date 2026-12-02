@@ -170,10 +170,10 @@ export function AppHeader({
               type="button"
               variant="ghost"
               size="xs"
-              className="h-7 gap-1 rounded-[8px] border border-black/[0.10] bg-white px-2.5 text-xs font-medium text-foreground shadow-[0_1px_2px_rgba(10,10,12,0.05)] hover:bg-white/90 dark:border-white/[0.14] dark:bg-white/[0.10] dark:hover:bg-white/[0.16]"
+              className="h-7 gap-1.5 rounded-[8px] border border-black/[0.10] bg-white px-2.5 text-xs font-medium text-foreground shadow-[0_1px_2px_rgba(10,10,12,0.05)] hover:bg-white/90 dark:border-white/[0.14] dark:bg-white/[0.10] dark:hover:bg-white/[0.16]"
               onClick={() => workbenchSidebar.dispatchAction({ type: 'exit-edit' })}
             >
-              <Check size={13} strokeWidth={2} aria-hidden="true" />
+              <Check size={15} strokeWidth={2} aria-hidden="true" />
               <span>{t('workbench.header.exitEdit', '退出编辑')}</span>
             </Button>
           </Tooltip>
@@ -187,10 +187,10 @@ export function AppHeader({
               type="button"
               variant="ghost"
               size="xs"
-              className="h-7 gap-1 px-2 text-xs text-muted-foreground hover:text-foreground"
+              className="h-7 gap-1.5 px-2 text-xs text-muted-foreground hover:text-foreground"
               onClick={() => workbenchSidebar.dispatchAction({ type: 'enter-edit' })}
             >
-              <Pencil size={13} strokeWidth={1.8} aria-hidden="true" />
+              <Pencil size={15} strokeWidth={1.8} aria-hidden="true" />
               <span>{t('workbench.header.edit', '编辑')}</span>
             </Button>
           </Tooltip>
@@ -216,8 +216,8 @@ export function AppHeader({
             }
             className={
               isWorkbenchPublished
-                ? 'h-7 gap-1 rounded-[8px] border border-black/[0.08] bg-white px-2.5 text-xs font-medium text-foreground shadow-[0_1px_2px_rgba(10,10,12,0.04)] hover:bg-white/90 dark:border-white/[0.12] dark:bg-white/[0.08] dark:hover:bg-white/[0.14]'
-                : 'h-7 gap-1 px-2 text-xs text-muted-foreground hover:text-foreground'
+                ? 'h-7 gap-1.5 rounded-[8px] border border-black/[0.08] bg-white px-2.5 text-xs font-medium text-foreground shadow-[0_1px_2px_rgba(10,10,12,0.04)] hover:bg-white/90 dark:border-white/[0.12] dark:bg-white/[0.08] dark:hover:bg-white/[0.14]'
+                : 'h-7 gap-1.5 px-2 text-xs text-muted-foreground hover:text-foreground'
             }
             onClick={(event) => {
               const rect = event.currentTarget.getBoundingClientRect();
@@ -235,7 +235,7 @@ export function AppHeader({
             }}
           >
             <Cloud
-              size={13}
+              size={16}
               strokeWidth={isWorkbenchPublished ? 1.9 : 1.8}
               className={isWorkbenchPublished ? 'text-emerald-600 dark:text-emerald-400' : undefined}
               aria-hidden="true"
@@ -254,7 +254,7 @@ export function AppHeader({
             variant="ghost"
             size="xs"
             aria-label={t('workbench.header.teamShare', '团队分享')}
-            className="h-7 gap-1 px-2 text-xs text-muted-foreground hover:text-foreground"
+            className="h-7 gap-1.5 px-2 text-xs text-muted-foreground hover:text-foreground"
             onClick={(event) => {
               const rect = event.currentTarget.getBoundingClientRect();
               workbenchSidebar.dispatchAction({
@@ -270,7 +270,7 @@ export function AppHeader({
               });
             }}
           >
-            <Users size={13} strokeWidth={1.8} aria-hidden="true" />
+            <Users size={15} strokeWidth={1.8} aria-hidden="true" />
             <span>{t('workbench.header.teamShare', '团队分享')}</span>
           </Button>
         </Tooltip>

@@ -232,6 +232,57 @@ describe('ElectronWorkbenchChatTransport', () => {
     });
   });
 
+  it('excludes ask_user human wait time and >10m sleep gaps when computing persisted session durations', () => {
+    const history: BuiltinAgentSessionMessage[] = [
+      { id: 'u1', role: 'user', text: '做个生产日报', created_at: '2026-12-01T08:00:00Z' },
+      {
+        id: 'a1',
+        role: 'assistant',
+        text: '',
+        tool_calls: [{ id: 'ask-1', name: 'ask_user', input: { questions: [] } }],
+        created_at: '2026-12-01T08:00:03Z',
+      },
+      {
+        id: 't1',
+        role: 'tool',
+        tool_name: 'ask_user',
+        tool_call_id: 'ask-1',
+        tool_is_error: false,
+        text: '{"status":"answered"}',
+        // User answered 1h 56m later
+        created_at: '2026-12-01T09:56:03Z',
+      },
+      {
+        id: 'a2',
+        role: 'assistant',
+        text: '',
+        tool_calls: [{ id: 'write-1', name: 'workbench_write_staging', input: { files: { 'App.tsx': '' } } }],
+        created_at: '2026-12-01T09:56:13Z',
+      },
+      {
+        id: 't2',
+        role: 'tool',
+        tool_name: 'workbench_write_staging',
+        tool_call_id: 'write-1',
+        tool_is_error: false,
+        text: '{"written":["App.tsx"]}',
+        // Sleep gap (>10 minutes) between steps
+        created_at: '2026-12-01T11:56:13Z',
+      },
+      {
+        id: 'a3',
+        role: 'assistant',
+        text: '页面已完成。',
+        created_at: '2026-12-01T11:56:18Z',
+      },
+    ];
+
+    const uiMessages = sessionMessagesToUIMessages(history);
+    expect(uiMessages).toHaveLength(2);
+    // Active work = 3s (initial ask) + 10s (post-answer generate) + 5s (final reply) = 18s
+    expect(uiMessages[1]?.metadata?.durationMs).toBe(18_000);
+  });
+
   it('formats elapsed durations cleanly for seconds and minutes', () => {
     expect(formatElapsedDuration(400)).toBe('1s');
     expect(formatElapsedDuration(21_000)).toBe('21s');

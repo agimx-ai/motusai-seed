@@ -422,7 +422,12 @@ export default function App() {
               className={`h-full min-h-0 min-w-0 ${view === 'workbench' ? 'overflow-hidden p-0' : 'overflow-auto px-8 py-5 max-[980px]:px-6'}`}
             >
             {view === 'workbench' && (
-              <PluginToolDisplayNamesProvider displayNames={snapshot.agentToolDisplayNames}>
+              <PluginToolDisplayNamesProvider
+                displayNames={snapshot.agentToolDisplayNames}
+                toolMeta={snapshot.agentToolMeta}
+                plugins={snapshot.plugins}
+                developerMode={snapshot.pluginDevelopmentEnabled}
+              >
                 <WorkbenchPage resolvedTheme={resolvedTheme} />
               </PluginToolDisplayNamesProvider>
             )}

@@ -4,8 +4,10 @@ import {
   ChevronDown,
   ChevronRight,
   Loader2,
+  Sparkles,
 } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { DynamicToolUIPart } from 'ai';
 import { ShimmerText } from '../../../components/Shimmer';
@@ -15,7 +17,11 @@ import {
   getWorkbenchToolPresentation,
   summarizeWorkbenchToolOutcome,
   usePluginToolDisplayNames,
+  usePluginToolMeta,
+  useWorkbenchDeveloperMode,
 } from './tool-presentation';
+
+const BUSINESS_COLLAPSE_TOOLS = new Set(['workbench_write_staging', 'workbench_inspect']);
 
 export function formatElapsedDuration(durationMs: number): string {
   const totalSeconds = Math.max(1, Math.round(durationMs / 1000));
@@ -46,17 +52,28 @@ export type GroupedChainStep =
 
 /**
  * Merges consecutive tool calls with the same tool and target into a single grouped row,
- * omitting internal reasoning steps from the persisted timeline.
+ * optionally collapsing noise tools (such as incremental page writes) into one clean row,
+ * and omitting internal reasoning steps from the persisted timeline.
  */
 export function groupChainOfThoughtSteps(
   steps: ChainOfThoughtStep[],
   getTarget: (part: DynamicToolUIPart) => string,
+  options?: { collapseTools?: ReadonlySet<string> },
 ): GroupedChainStep[] {
+  const collapseTools = options?.collapseTools;
   const grouped: GroupedChainStep[] = [];
   for (const step of steps) {
     if (step.kind === 'reasoning') continue;
-    const target = getTarget(step.part);
     const prev = grouped.at(-1);
+    if (collapseTools?.has(step.part.toolName) && prev && prev.kind === 'tool' && prev.part.toolName === step.part.toolName) {
+      grouped[grouped.length - 1] = {
+        kind: 'tool',
+        id: step.id,
+        part: step.part,
+      };
+      continue;
+    }
+    const target = getTarget(step.part);
     if (prev && prev.kind === 'tool' && prev.part.toolName === step.part.toolName && getTarget(prev.part) === target) {
       grouped[grouped.length - 1] = {
         kind: 'tool-group',
@@ -109,8 +126,8 @@ function StepDetailsDrawer({ part }: { part: DynamicToolUIPart }) {
 }
 
 /**
- * Compact collapsible execution timeline with single-icon tool rows, right-aligned non-truncating
- * outcome badges, shimmer streaming status without exposed thinking prose, and grouped identical calls.
+ * Compact collapsible execution timeline with inline status header, real tool/plugin icons,
+ * business-friendly labels, and developer-only raw JSON diagnostic drawers.
  */
 export function ChainOfThought({
   steps,
@@ -128,16 +145,20 @@ export function ChainOfThought({
   const { t, i18n } = useTranslation();
   const reducedMotion = useReducedMotion();
   const pluginToolDisplayNames = usePluginToolDisplayNames();
+  const pluginToolMeta = usePluginToolMeta();
+  const developerMode = useWorkbenchDeveloperMode();
   const activeLocale = i18n.resolvedLanguage || i18n.language;
   const [open, setOpen] = useState(false);
   const [expandedStepId, setExpandedStepId] = useState<string | null>(null);
   const [expandedGroupId, setExpandedGroupId] = useState<string | null>(null);
   const fallbackStartRef = useRef<number | undefined>(isStreaming ? Date.now() : undefined);
+  const wasStreamingRef = useRef(isStreaming);
   const [now, setNow] = useState(() => Date.now());
   const [capturedDurationMs, setCapturedDurationMs] = useState<number | undefined>(undefined);
 
   useEffect(() => {
     if (isStreaming) {
+      wasStreamingRef.current = true;
       if (fallbackStartRef.current === undefined) {
         fallbackStartRef.current = startedAt ?? Date.now();
       }
@@ -146,10 +167,17 @@ export function ChainOfThought({
       return () => window.clearInterval(timer);
     }
     setOpen(false);
-    if (durationMs === undefined && (startedAt !== undefined || fallbackStartRef.current !== undefined)) {
+    // Only capture elapsed duration when transitioning out of an active live stream;
+    // historical persisted messages without stored durationMs fall back to step counts.
+    if (
+      wasStreamingRef.current &&
+      durationMs === undefined &&
+      (startedAt !== undefined || fallbackStartRef.current !== undefined)
+    ) {
       const start = startedAt ?? fallbackStartRef.current!;
       setCapturedDurationMs((prev) => prev ?? Math.max(1000, Date.now() - start));
     }
+    wasStreamingRef.current = false;
     return undefined;
   }, [durationMs, isStreaming, startedAt]);
 
@@ -159,6 +187,23 @@ export function ChainOfThought({
   // Pure thinking leaves no trace once completed.
   if (!isStreaming && toolSteps.length === 0) return null;
 
+  const resolveStepOutcome = (part: DynamicToolUIPart) => {
+    const running = part.state === 'input-streaming' || part.state === 'input-available';
+    const isError = part.state === 'output-error';
+    const output = part.state === 'output-available' ? part.output : undefined;
+    return {
+      running,
+      ...summarizeWorkbenchToolOutcome(part.toolName, part.input, output, running, isError, t, {
+        datasetDisplayNames,
+        developerMode,
+      }),
+    };
+  };
+
+  const groupedSteps = groupChainOfThoughtSteps(steps, (part) => resolveStepOutcome(part).target, {
+    collapseTools: developerMode ? undefined : BUSINESS_COLLAPSE_TOOLS,
+  });
+
   const activeStep = steps.at(-1);
   const effectiveDurationMs = durationMs ?? capturedDurationMs;
   const liveStart = startedAt ?? fallbackStartRef.current;
@@ -167,7 +212,11 @@ export function ChainOfThought({
   let headerLabel =
     effectiveDurationMs !== undefined
       ? t('workbench.builder.workedFor', { duration: formatElapsedDuration(effectiveDurationMs) })
-      : t('workbench.builder.stepsCompleted', { count: toolSteps.length });
+      : t('workbench.builder.stepsCompleted', { count: groupedSteps.length });
+
+  let streamingIcon: ReactNode = <Sparkles size={12} className="text-muted-foreground" />;
+  let streamingMotionKey = 'reasoning';
+  let streamingTarget = '';
 
   if (isStreaming && activeStep) {
     if (activeStep.kind === 'reasoning') {
@@ -182,40 +231,83 @@ export function ChainOfThought({
           pluginToolDisplayNames,
         }),
       });
-      headerLabel =
-        liveElapsedMs !== undefined ? `${actionLabel} · ${formatElapsedDuration(liveElapsedMs)}` : actionLabel;
+      const activeOutcome = resolveStepOutcome(activeStep.part);
+      streamingTarget = activeOutcome.target;
+      streamingIcon = getWorkbenchToolPresentation(activeStep.part.toolName, pluginToolMeta).icon;
+      streamingMotionKey = `tool:${activeStep.part.toolName}:${streamingTarget}`;
+      headerLabel = actionLabel;
     }
   }
 
+  const completedStackIcons: Array<{ key: string; icon: ReactNode }> = [];
+  const seenIconKeys = new Set<string>();
+  let anyCompletedError = false;
+  for (const step of groupedSteps) {
+    const repPart = step.kind === 'tool-group' ? step.parts.at(-1)?.part : step.part;
+    if (!repPart) continue;
+    const outcome = resolveStepOutcome(repPart);
+    if (!outcome.running && outcome.failed) anyCompletedError = true;
+    const pluginId = pluginToolMeta.toolMeta?.[repPart.toolName]?.pluginId;
+    const dedupeKey = pluginId || repPart.toolName;
+    if (seenIconKeys.has(dedupeKey) || completedStackIcons.length >= 3) continue;
+    seenIconKeys.add(dedupeKey);
+    completedStackIcons.push({
+      key: dedupeKey,
+      icon: getWorkbenchToolPresentation(repPart.toolName, pluginToolMeta).icon,
+    });
+  }
+
   const canExpand = toolSteps.length > 0;
-
-  const resolveStepOutcome = (part: DynamicToolUIPart) => {
-    const running = part.state === 'input-streaming' || part.state === 'input-available';
-    const isError = part.state === 'output-error';
-    const output = part.state === 'output-available' ? part.output : undefined;
-    return {
-      running,
-      ...summarizeWorkbenchToolOutcome(part.toolName, part.input, output, running, isError, t, {
-        datasetDisplayNames,
-      }),
-    };
-  };
-
-  const groupedSteps = groupChainOfThoughtSteps(steps, (part) => resolveStepOutcome(part).target);
+  const activeToolStreaming = isStreaming && activeStep?.kind === 'tool';
 
   const headerTextNode =
     isStreaming && !reducedMotion ? (
-      <ShimmerText
-        text={headerLabel}
-        color="var(--muted-foreground)"
-        shineColor="var(--foreground)"
-        speed={1.8}
-        delay={0.3}
-        className="truncate"
-      />
+      <AnimatePresence mode="wait" initial={false}>
+        <motion.span
+          key={streamingMotionKey}
+          initial={{ opacity: 0, y: 2 }}
+          animate={{ opacity: 1, y: 0 }}
+          exit={{ opacity: 0, y: -2 }}
+          transition={{ duration: 0.16, ease: 'easeOut' }}
+          className="inline-flex min-w-0 items-center gap-1.5 truncate"
+        >
+          <ShimmerText
+            text={streamingTarget ? `${headerLabel} · ${streamingTarget}` : headerLabel}
+            color="var(--muted-foreground)"
+            shineColor="var(--foreground)"
+            speed={1.8}
+            delay={0.3}
+            className="truncate"
+          />
+        </motion.span>
+      </AnimatePresence>
     ) : (
-      <span className="truncate">{headerLabel}</span>
+      <span className="truncate">
+        {activeToolStreaming && streamingTarget ? `${headerLabel} · ${streamingTarget}` : headerLabel}
+      </span>
     );
+
+  const headerLeadingBadge = isStreaming ? (
+    <span className="relative inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-muted/75 text-muted-foreground">
+      {!reducedMotion && (
+        <span className="pointer-events-none absolute inset-0 rounded-full bg-primary/15 animate-pulse" />
+      )}
+      <span className="relative inline-flex items-center justify-center">{streamingIcon}</span>
+    </span>
+  ) : anyCompletedError ? (
+    <AlertCircle size={12} className="shrink-0 text-amber-500" />
+  ) : completedStackIcons.length > 0 ? (
+    <span className="inline-flex shrink-0 items-center -space-x-1">
+      {completedStackIcons.map((entry) => (
+        <span
+          key={entry.key}
+          className="inline-flex h-4 w-4 items-center justify-center overflow-hidden rounded-full border border-background bg-muted/75 text-muted-foreground"
+        >
+          {entry.icon}
+        </span>
+      ))}
+    </span>
+  ) : null;
 
   return (
     <div className="w-full py-0.5">
@@ -225,7 +317,13 @@ export function ChainOfThought({
           onClick={() => setOpen((prev) => !prev)}
           className="group inline-flex max-w-full select-none items-center gap-1.5 rounded-md px-0.5 py-0.5 text-left text-[12px] text-muted-foreground transition-colors hover:text-foreground"
         >
+          {headerLeadingBadge}
           {headerTextNode}
+          {activeToolStreaming && liveElapsedMs !== undefined && (
+            <span className="shrink-0 tabular-nums text-[11px] text-muted-foreground/70">
+              {formatElapsedDuration(liveElapsedMs)}
+            </span>
+          )}
           {open ? (
             <ChevronDown size={12} className="shrink-0 opacity-70 group-hover:opacity-100" />
           ) : (
@@ -233,7 +331,8 @@ export function ChainOfThought({
           )}
         </button>
       ) : (
-        <div className="inline-flex max-w-full select-none items-center px-0.5 py-0.5 text-left text-[12px] text-muted-foreground">
+        <div className="inline-flex max-w-full select-none items-center gap-1.5 px-0.5 py-0.5 text-left text-[12px] text-muted-foreground">
+          {headerLeadingBadge}
           {headerTextNode}
         </div>
       )}
@@ -241,10 +340,9 @@ export function ChainOfThought({
       {open && canExpand && (
         <div className="mt-1.5 ml-1.5 space-y-1.5 border-l border-border/75 pl-3">
           {groupedSteps.map((step) => {
-
             if (step.kind === 'tool-group') {
               const groupOpen = expandedGroupId === step.id;
-              const meta = getWorkbenchToolPresentation(step.toolName);
+              const meta = getWorkbenchToolPresentation(step.toolName, pluginToolMeta);
               const title = formatWorkbenchToolTitle(step.toolName, t, {
                 locale: activeLocale,
                 pluginToolDisplayNames,
@@ -292,32 +390,43 @@ export function ChainOfThought({
                   {groupOpen && (
                     <div className="mt-1 ml-2.5 space-y-1 border-l border-border/55 pl-2.5">
                       {outcomes.map((entry, idx) => {
-                        const subOpen = expandedStepId === entry.id;
-                        const hint = formatToolSubStepHint(entry.part.toolName, entry.part.input);
+                        const subOpen = developerMode && expandedStepId === entry.id;
+                        const hint = developerMode ? formatToolSubStepHint(entry.part.toolName, entry.part.input) : '';
+                        const subRowContent = (
+                          <>
+                            <span className="shrink-0 tabular-nums text-[10.5px] text-muted-foreground/65">
+                              #{idx + 1}
+                            </span>
+                            <span className="min-w-0 flex-1 truncate text-[10.5px] text-muted-foreground/80">
+                              {hint || title}
+                            </span>
+                            {entry.outcome.running ? (
+                              <Loader2 size={11} className="shrink-0 animate-spin text-primary" />
+                            ) : entry.outcome.failed ? (
+                              <AlertCircle size={11} className="shrink-0 text-amber-500" />
+                            ) : null}
+                            {entry.outcome.badge && (
+                              <span className="shrink-0 tabular-nums text-[10.5px] text-muted-foreground/75">
+                                {entry.outcome.badge}
+                              </span>
+                            )}
+                          </>
+                        );
                         return (
                           <div key={entry.id} className="text-[11px]">
-                            <button
-                              type="button"
-                              onClick={() => setExpandedStepId(subOpen ? null : entry.id)}
-                              className="flex w-full items-center gap-1.5 py-0.5 text-left text-muted-foreground/85 transition-colors hover:text-foreground"
-                            >
-                              <span className="shrink-0 tabular-nums text-[10.5px] text-muted-foreground/65">
-                                #{idx + 1}
-                              </span>
-                              <span className="min-w-0 flex-1 truncate text-[10.5px] text-muted-foreground/80">
-                                {hint || title}
-                              </span>
-                              {entry.outcome.running ? (
-                                <Loader2 size={11} className="shrink-0 animate-spin text-primary" />
-                              ) : entry.outcome.failed ? (
-                                <AlertCircle size={11} className="shrink-0 text-amber-500" />
-                              ) : null}
-                              {entry.outcome.badge && (
-                                <span className="shrink-0 tabular-nums text-[10.5px] text-muted-foreground/75">
-                                  {entry.outcome.badge}
-                                </span>
-                              )}
-                            </button>
+                            {developerMode ? (
+                              <button
+                                type="button"
+                                onClick={() => setExpandedStepId(subOpen ? null : entry.id)}
+                                className="flex w-full items-center gap-1.5 py-0.5 text-left text-muted-foreground/85 transition-colors hover:text-foreground"
+                              >
+                                {subRowContent}
+                              </button>
+                            ) : (
+                              <div className="flex w-full items-center gap-1.5 py-0.5 text-left text-muted-foreground/85">
+                                {subRowContent}
+                              </div>
+                            )}
                             {subOpen && <StepDetailsDrawer part={entry.part} />}
                           </div>
                         );
@@ -328,45 +437,56 @@ export function ChainOfThought({
               );
             }
 
-            const detailOpen = expandedStepId === step.id;
+            const detailOpen = developerMode && expandedStepId === step.id;
             const { part } = step;
-            const meta = getWorkbenchToolPresentation(part.toolName);
+            const meta = getWorkbenchToolPresentation(part.toolName, pluginToolMeta);
             const title = formatWorkbenchToolTitle(part.toolName, t, {
               locale: activeLocale,
               pluginToolDisplayNames,
             });
             const { target, badge, failed, running } = resolveStepOutcome(part);
+            const singleRowContent = (
+              <>
+                <span className="shrink-0">
+                  {running ? (
+                    <Loader2 size={12} className="animate-spin text-primary" />
+                  ) : failed ? (
+                    <AlertCircle size={12} className="text-amber-500" />
+                  ) : (
+                    <span className="inline-flex opacity-75">{meta.icon}</span>
+                  )}
+                </span>
+                <span className="min-w-0 flex flex-1 items-center gap-1.5">
+                  <span className="shrink-0 text-foreground/85">{title}</span>
+                  {target && (
+                    <span className="min-w-0 truncate text-[11px] text-muted-foreground/80">
+                      {target}
+                    </span>
+                  )}
+                </span>
+                {badge && (
+                  <span className="shrink-0 tabular-nums text-[10.5px] text-muted-foreground/75">
+                    {badge}
+                  </span>
+                )}
+              </>
+            );
 
             return (
               <div key={step.id} className="text-[11.5px]">
-                <button
-                  type="button"
-                  onClick={() => setExpandedStepId(detailOpen ? null : step.id)}
-                  className="flex w-full items-center gap-1.5 py-0.5 text-left text-muted-foreground transition-colors hover:text-foreground"
-                >
-                  <span className="shrink-0">
-                    {running ? (
-                      <Loader2 size={12} className="animate-spin text-primary" />
-                    ) : failed ? (
-                      <AlertCircle size={12} className="text-amber-500" />
-                    ) : (
-                      <span className="inline-flex opacity-75">{meta.icon}</span>
-                    )}
-                  </span>
-                  <span className="min-w-0 flex flex-1 items-center gap-1.5">
-                    <span className="shrink-0 text-foreground/85">{title}</span>
-                    {target && (
-                      <span className="min-w-0 truncate text-[11px] text-muted-foreground/80">
-                        {target}
-                      </span>
-                    )}
-                  </span>
-                  {badge && (
-                    <span className="shrink-0 tabular-nums text-[10.5px] text-muted-foreground/75">
-                      {badge}
-                    </span>
-                  )}
-                </button>
+                {developerMode ? (
+                  <button
+                    type="button"
+                    onClick={() => setExpandedStepId(detailOpen ? null : step.id)}
+                    className="flex w-full items-center gap-1.5 py-0.5 text-left text-muted-foreground transition-colors hover:text-foreground"
+                  >
+                    {singleRowContent}
+                  </button>
+                ) : (
+                  <div className="flex w-full items-center gap-1.5 py-0.5 text-left text-muted-foreground">
+                    {singleRowContent}
+                  </div>
+                )}
                 {detailOpen && <StepDetailsDrawer part={part} />}
               </div>
             );

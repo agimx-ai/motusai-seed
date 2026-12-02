@@ -18,6 +18,7 @@ import {
   LocalClientAuthorization,
   MascotState,
   PluginInstallProgress,
+  SeedAgentToolMeta,
   SeedAppNavigationTarget,
   SeedCatalogPage,
   SeedCatalogPlugin,
@@ -1065,12 +1066,15 @@ export class SeedRuntime {
         const snapshot = await this.builtinCapabilities.start(plugin.package_id);
         if (configured) {
           this.pluginCapabilityCatalog.publish(configured, snapshot.capabilityDefinitions ?? []);
+          void this.publishSnapshot().catch(() => undefined);
         }
         return snapshot;
       }
       const snapshot = await this.nativeHost.start(plugin, { ...configuration, plugins: this.runtimePlugins });
-      if (plugin.api_version === 2 && configured)
+      if (plugin.api_version === 2 && configured) {
         this.pluginCapabilityCatalog.publish(configured, snapshot.capabilityDefinitions ?? []);
+        void this.publishSnapshot().catch(() => undefined);
+      }
       return snapshot;
     });
     this.hostServices.set('seed.native.stop', async (args) => {
@@ -1512,6 +1516,7 @@ export class SeedRuntime {
           return runtime ? { ...plugin, capabilities: this.pluginCapabilityCatalog.capabilities(runtime) } : plugin;
         }),
       agentToolDisplayNames: this.collectAgentToolDisplayNames(),
+      agentToolMeta: this.collectAgentToolMeta(),
       installedPluginsStatus: this.installedPluginsStatus,
       catalogPlugins: this.remotePluginCatalog,
       pluginCatalogStatus: this.pluginCatalogStatus,
@@ -3136,6 +3141,7 @@ export class SeedRuntime {
       if (!plugin) throw new Error('Code capability owner is not running.');
       this.pluginCapabilityCatalog.publish(plugin, argumentsValue.definitions);
       this.pluginEvents.reconcile();
+      void this.publishSnapshot().catch(() => undefined);
       // Sandboxed registrations are code-owned too. Refresh the authoritative router on publication or withdrawal.
       if (plugin.runtime_kind === 'sandboxed-web') this.configureWorker();
       return null;
@@ -4968,7 +4974,7 @@ export class SeedRuntime {
       method: ReturnType<PluginCapabilityCatalog['capabilities']>[number]['methods'][number];
       toolName: string;
     }> = [];
-    for (const plugin of this.runtimePlugins) {
+    for (const plugin of this.runtimePlugins ?? []) {
       if (!this.pluginIsAuthorized(plugin.package_id)) continue;
       for (const capability of this.pluginCapabilityCatalog.capabilities(plugin)) {
         if (capability.exposure === 'local') continue;
@@ -4993,6 +4999,24 @@ export class SeedRuntime {
     for (const { method, toolName } of this.listAuthorizedAgentToolEntries()) {
       if (method.display_name && (method.display_name.en_US?.trim() || method.display_name.zh_Hans?.trim())) {
         map[toolName] = method.display_name;
+      }
+    }
+    return map;
+  }
+
+  private collectAgentToolMeta(): Record<string, SeedAgentToolMeta> {
+    const map: Record<string, SeedAgentToolMeta> = {};
+    for (const { plugin, method, toolName } of this.listAuthorizedAgentToolEntries()) {
+      const icon =
+        typeof method.annotations?.['agent.tool_icon'] === 'string'
+          ? method.annotations['agent.tool_icon'].trim().toLowerCase()
+          : '';
+      const pluginId = plugin.package_id?.trim() || '';
+      if (icon || pluginId) {
+        map[toolName] = {
+          ...(icon ? { icon } : {}),
+          ...(pluginId ? { pluginId } : {}),
+        };
       }
     }
     return map;

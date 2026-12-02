@@ -234,11 +234,13 @@ describe('workbench tool presentation & i18n', () => {
 
     render(
       <I18nextProvider i18n={zh}>
-        <ChainOfThought
-          steps={mixedSteps}
-          durationMs={13000}
-          datasetDisplayNames={{ oms_channel_report_v1: '渠道填报明细' }}
-        />
+        <PluginToolDisplayNamesProvider developerMode={true}>
+          <ChainOfThought
+            steps={mixedSteps}
+            durationMs={13000}
+            datasetDisplayNames={{ oms_channel_report_v1: '渠道填报明细' }}
+          />
+        </PluginToolDisplayNamesProvider>
       </I18nextProvider>,
     );
 
@@ -332,24 +334,37 @@ describe('workbench tool presentation & i18n', () => {
     expect(screen.queryByText('read_file')).toBeNull();
   });
 
-  it('summarizes symbol-only workbench_inspect calls concisely without an app context', async () => {
+  it('summarizes symbol-only workbench_inspect calls only in developerMode and hides internals for business users', async () => {
     const zh = i18next.createInstance();
     await zh.init({ lng: 'zh-CN', defaultNS: 'app', resources: seedI18nResources, initAsync: false });
+
+    const sampleInput = { runtimeSymbols: ['DataTable', 'Combobox', 'BarChart', 'useDatasetQuery'] };
+    const sampleOutput = {
+      runtimeDeclarations: {
+        requested: ['DataTable', 'Combobox', 'BarChart', 'useDatasetQuery'],
+        matched: [],
+        notFound: [],
+      },
+    };
+
+    expect(
+      summarizeWorkbenchToolOutcome('workbench_inspect', sampleInput, sampleOutput, false, false, zh.t.bind(zh)),
+    ).toEqual({
+      target: '',
+      badge: '',
+      summary: '',
+      failed: false,
+    });
 
     expect(
       summarizeWorkbenchToolOutcome(
         'workbench_inspect',
-        { runtimeSymbols: ['DataTable', 'Combobox', 'BarChart', 'useDatasetQuery'] },
-        {
-          runtimeDeclarations: {
-            requested: ['DataTable', 'Combobox', 'BarChart', 'useDatasetQuery'],
-            matched: [],
-            notFound: [],
-          },
-        },
+        sampleInput,
+        sampleOutput,
         false,
         false,
         zh.t.bind(zh),
+        { developerMode: true },
       ),
     ).toEqual({
       target: 'DataTable, Combobox, BarChart',
@@ -357,5 +372,210 @@ describe('workbench tool presentation & i18n', () => {
       summary: 'DataTable, Combobox, BarChart · +1',
       failed: false,
     });
+  });
+
+  it('prioritizes plugin brand icons (Option 1), falls back to semantic or wrench icons, and formats dataset count badges', async () => {
+    const zh = i18next.createInstance();
+    await zh.init({ lng: 'zh-CN', defaultNS: 'app', resources: seedI18nResources, initAsync: false });
+
+    const steps: ChainOfThoughtStep[] = [
+      {
+        kind: 'tool',
+        id: 'edge-step-1',
+        part: {
+          type: 'dynamic-tool',
+          toolCallId: 'call-edge-1',
+          toolName: 'seed_edge_catalog',
+          state: 'output-available',
+          input: {},
+          output: { dataset_count: 4 },
+        },
+      },
+      {
+        kind: 'tool',
+        id: 'semantic-only-step-2',
+        part: {
+          type: 'dynamic-tool',
+          toolCallId: 'call-semantic-2',
+          toolName: 'semantic_db_tool',
+          state: 'output-available',
+          input: {},
+          output: { ok: true },
+        },
+      },
+      {
+        kind: 'tool',
+        id: 'unknown-step-3',
+        part: {
+          type: 'dynamic-tool',
+          toolCallId: 'call-unknown-3',
+          toolName: 'mystery_fallback_tool',
+          state: 'output-available',
+          input: {},
+          output: { ok: true },
+        },
+      },
+    ];
+
+    const { container } = render(
+      <I18nextProvider i18n={zh}>
+        <PluginToolDisplayNamesProvider
+          displayNames={{
+            seed_edge_catalog: { en_US: 'Fetch enterprise data catalog', zh_Hans: '获取企业数据目录' },
+            semantic_db_tool: { en_US: 'Query semantic index', zh_Hans: '读取语义目录' },
+          }}
+          toolMeta={{
+            seed_edge_catalog: { icon: 'database', pluginId: 'com.motusai.seed.edge' },
+            semantic_db_tool: { icon: 'database', pluginId: 'com.example.noicon' },
+          }}
+          plugins={[
+            { id: 'com.motusai.seed.edge', iconDataUrl: 'data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=' },
+          ]}
+        >
+          <ChainOfThought steps={steps} durationMs={3000} />
+        </PluginToolDisplayNamesProvider>
+      </I18nextProvider>,
+    );
+
+    fireEvent.click(screen.getByRole('button'));
+
+    expect(screen.getByText('获取企业数据目录')).toBeTruthy();
+    expect(screen.getByText('4 个数据源')).toBeTruthy();
+    expect(screen.getByText('读取语义目录')).toBeTruthy();
+    expect(screen.getByText('mystery_fallback_tool')).toBeTruthy();
+    expect(screen.queryByText('seed_edge_catalog')).toBeNull();
+    expect(screen.queryByText('semantic_db_tool')).toBeNull();
+
+    const expandedList = container.querySelector('.border-l')!;
+    expect(expandedList).toBeTruthy();
+    // Edge has brand icon -> renders <img> (Option 1 takes precedence over semantic icon)
+    expect(expandedList.querySelectorAll('img[src^="data:image/svg+xml"]')).toHaveLength(1);
+    // Plugin without brand icon falls back to semantic database Lucide icon
+    expect(expandedList.querySelectorAll('svg.lucide-database')).toHaveLength(1);
+    // Unknown tool falls back to wrench icon
+    expect(expandedList.querySelectorAll('svg.lucide-wrench')).toHaveLength(1);
+  });
+
+  it('hides source filenames, hashes, durations, local paths, and raw JSON drawers for factory/business users and collapses consecutive page updates', async () => {
+    const zh = i18next.createInstance();
+    await zh.init({ lng: 'zh-CN', defaultNS: 'app', resources: seedI18nResources, initAsync: false });
+
+    const steps: ChainOfThoughtStep[] = [
+      {
+        kind: 'tool',
+        id: 'read-local-1',
+        part: {
+          type: 'dynamic-tool',
+          toolCallId: 'call-local-1',
+          toolName: 'workbench_read_local_file',
+          state: 'output-available',
+          input: { path: '/Users/factory/Desktop/11月排产表.xlsx' },
+          output: { rows: [['SKU1', 100]] },
+        },
+      },
+      {
+        kind: 'tool',
+        id: 'write-1',
+        part: {
+          type: 'dynamic-tool',
+          toolCallId: 'call-write-1',
+          toolName: 'workbench_write_staging',
+          state: 'output-available',
+          input: { files: { 'meta.json': '{}', 'schema.ts': 'export {};' } },
+          output: { written: ['meta.json', 'schema.ts'] },
+        },
+      },
+      {
+        kind: 'tool',
+        id: 'write-2',
+        part: {
+          type: 'dynamic-tool',
+          toolCallId: 'call-write-2',
+          toolName: 'workbench_write_staging',
+          state: 'output-available',
+          input: { files: { 'components/Chart.tsx': 'export function Chart() {}' } },
+          output: { written: ['components/Chart.tsx'] },
+        },
+      },
+      {
+        kind: 'tool',
+        id: 'write-3',
+        part: {
+          type: 'dynamic-tool',
+          toolCallId: 'call-write-3',
+          toolName: 'workbench_write_staging',
+          state: 'output-available',
+          input: { files: { 'App.tsx': 'export default function App() {}' } },
+          output: { written: ['App.tsx'] },
+        },
+      },
+      {
+        kind: 'tool',
+        id: 'verify-1',
+        part: {
+          type: 'dynamic-tool',
+          toolCallId: 'call-verify-1',
+          toolName: 'workbench_verify',
+          state: 'output-available',
+          input: {},
+          output: { ok: true, durationMs: 115 },
+        },
+      },
+      {
+        kind: 'tool',
+        id: 'publish-1',
+        part: {
+          type: 'dynamic-tool',
+          toolCallId: 'call-publish-1',
+          toolName: 'workbench_publish',
+          state: 'output-available',
+          input: {},
+          output: { published: true, bundleHash: 'ad65261deadbeef' },
+        },
+      },
+    ];
+
+    const { container } = render(
+      <I18nextProvider i18n={zh}>
+        <PluginToolDisplayNamesProvider developerMode={false}>
+          <ChainOfThought
+            steps={steps}
+            isStreaming={false}
+            // Historical persisted message with old startedAt and no durationMs must NOT compute "用时 2h"
+            startedAt={Date.now() - 2 * 3600 * 1000}
+          />
+        </PluginToolDisplayNamesProvider>
+      </I18nextProvider>,
+    );
+
+    // Consecutive 3 writes merged into 1 -> 4 visible steps total; no bogus "用时 2h"
+    const headerBtn = screen.getByRole('button', { name: '已完成 4 个步骤' });
+    expect(screen.queryByText(/2h/)).toBeNull();
+    expect(screen.queryByText(/用时/)).toBeNull();
+
+    fireEvent.click(headerBtn);
+
+    expect(screen.getByText('读取文件内容')).toBeTruthy();
+    expect(screen.getByText('11月排产表.xlsx')).toBeTruthy();
+    expect(screen.queryByText(/\/Users\/factory\/Desktop/)).toBeNull();
+
+    expect(screen.getAllByText('调整页面内容')).toHaveLength(1);
+    expect(screen.queryByText(/meta\.json/)).toBeNull();
+    expect(screen.queryByText(/schema\.ts/)).toBeNull();
+    expect(screen.queryByText(/Chart\.tsx/)).toBeNull();
+    expect(screen.queryByText(/App\.tsx/)).toBeNull();
+
+    expect(screen.getByText('检查页面效果')).toBeTruthy();
+    expect(screen.getByText('已通过')).toBeTruthy();
+    expect(screen.queryByText(/115ms/)).toBeNull();
+
+    expect(screen.getByText('应用最新更改')).toBeTruthy();
+    expect(screen.getByText('已生效')).toBeTruthy();
+    expect(screen.queryByText(/#ad65261/)).toBeNull();
+
+    // No expandable step buttons / raw JSON drawers inside expanded list for non-developers
+    const expandedList = container.querySelector('.border-l')!;
+    expect(expandedList.querySelectorAll('button')).toHaveLength(0);
+    expect(container.querySelector('pre')).toBeNull();
   });
 });

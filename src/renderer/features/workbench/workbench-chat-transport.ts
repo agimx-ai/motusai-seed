@@ -77,9 +77,12 @@ function tryParseJson(value: string): unknown {
   return value;
 }
 
+const MAX_ACTIVE_STEP_GAP_MS = 10 * 60 * 1000;
+
 /**
  * Converts persisted Seed built-in agent session messages into canonical Vercel AI SDK UIMessages,
- * merging assistant tool calls and subsequent toolResult entries into collapsible dynamic-tool parts.
+ * merging assistant tool calls and subsequent toolResult entries into collapsible dynamic-tool parts,
+ * while excluding human ask_user waits and long sleep/restart gaps from active elapsed duration.
  */
 export function sessionMessagesToUIMessages(messages: BuiltinAgentSessionMessage[]): WorkbenchUIMessage[] {
   const result: WorkbenchUIMessage[] = [];
@@ -88,6 +91,9 @@ export function sessionMessagesToUIMessages(messages: BuiltinAgentSessionMessage
   let lastUserTimestamp: number | undefined;
   let currentStartMs: number | undefined;
   let currentEndMs: number | undefined;
+  let prevTimestampMs: number | undefined;
+  let activeDurationMs = 0;
+  const pendingHumanWaitCallIds = new Set<string>();
 
   const finalizeAssistantMetadata = () => {
     if (!currentAssistant) return;
@@ -95,7 +101,7 @@ export function sessionMessagesToUIMessages(messages: BuiltinAgentSessionMessage
       currentAssistant.metadata = {
         startedAt: currentStartMs,
         completedAt: currentEndMs,
-        durationMs: Math.max(1000, currentEndMs - currentStartMs),
+        durationMs: Math.max(1000, activeDurationMs),
       };
     } else if (currentEndMs !== undefined || currentStartMs !== undefined) {
       currentAssistant.metadata = {
@@ -105,11 +111,20 @@ export function sessionMessagesToUIMessages(messages: BuiltinAgentSessionMessage
     }
   };
 
-  const trackAssistantTimestamp = (createdAt?: string) => {
+  const trackAssistantTimestamp = (createdAt?: string, options?: { isHumanWaitResume?: boolean }) => {
     const ts = parseTimestamp(createdAt);
     if (ts === undefined) return;
     if (currentStartMs === undefined) currentStartMs = ts;
     if (currentEndMs === undefined || ts > currentEndMs) currentEndMs = ts;
+    if (prevTimestampMs !== undefined && ts > prevTimestampMs) {
+      const gapMs = ts - prevTimestampMs;
+      if (!options?.isHumanWaitResume && gapMs <= MAX_ACTIVE_STEP_GAP_MS) {
+        activeDurationMs += gapMs;
+      }
+      prevTimestampMs = ts;
+    } else if (prevTimestampMs === undefined) {
+      prevTimestampMs = ts;
+    }
   };
 
   const ensureAssistant = (id: string, createdAt?: string): WorkbenchUIMessage => {
@@ -117,6 +132,8 @@ export function sessionMessagesToUIMessages(messages: BuiltinAgentSessionMessage
       currentAssistant = { id, role: 'assistant', parts: [] };
       currentStartMs = lastUserTimestamp ?? parseTimestamp(createdAt);
       currentEndMs = parseTimestamp(createdAt);
+      prevTimestampMs = lastUserTimestamp;
+      activeDurationMs = 0;
       result.push(currentAssistant);
     }
     trackAssistantTimestamp(createdAt);
@@ -129,6 +146,9 @@ export function sessionMessagesToUIMessages(messages: BuiltinAgentSessionMessage
       currentAssistant = null;
       currentStartMs = undefined;
       currentEndMs = undefined;
+      prevTimestampMs = undefined;
+      activeDurationMs = 0;
+      pendingHumanWaitCallIds.clear();
       lastUserTimestamp = parseTimestamp(msg.created_at);
       const text = msg.text.trim();
       const imageParts = (msg.images ?? []).map((img) => ({
@@ -153,6 +173,9 @@ export function sessionMessagesToUIMessages(messages: BuiltinAgentSessionMessage
       }
       if (msg.tool_calls?.length) {
         for (const call of msg.tool_calls) {
+          if (call.name === 'ask_user' && call.id) {
+            pendingHumanWaitCallIds.add(call.id);
+          }
           const part: DynamicToolUIPart = {
             type: 'dynamic-tool',
             toolName: call.name,
@@ -180,7 +203,8 @@ export function sessionMessagesToUIMessages(messages: BuiltinAgentSessionMessage
       const parsedOutput = tryParseJson(msg.text);
       const tracked = msg.tool_call_id ? toolPartByCallId.get(msg.tool_call_id) : undefined;
       if (tracked) {
-        trackAssistantTimestamp(msg.created_at);
+        const isHumanWaitResume = Boolean(msg.tool_call_id && pendingHumanWaitCallIds.delete(msg.tool_call_id));
+        trackAssistantTimestamp(msg.created_at, { isHumanWaitResume });
         const updated: DynamicToolUIPart = msg.tool_is_error
           ? {
               type: 'dynamic-tool',
@@ -411,6 +435,8 @@ export class ElectronWorkbenchChatTransport implements ChatTransport<WorkbenchUI
         let startedAt = initialStartedAt ?? Date.now();
         let syncedServerStart = initialStartedAt !== undefined;
         let lastQuestionId: string | null = null;
+        let questionPausedAt: number | null = null;
+        let accumulatedHumanWaitMs = 0;
         const streamingToolArgs = new Map<string, string>();
         let lastEmittedFilesKey = '';
 
@@ -619,6 +645,9 @@ export class ElectronWorkbenchChatTransport implements ChatTransport<WorkbenchUI
                 case 'question.asked': {
                   closeReasoning();
                   closeText();
+                  if (questionPausedAt === null) {
+                    questionPausedAt = parseTimestamp(evt.created_at) ?? Date.now();
+                  }
                   const question = evt.payload.question as BuiltinAgentPendingQuestion | undefined;
                   if (question?.question_id) {
                     lastQuestionId = question.question_id;
@@ -628,6 +657,11 @@ export class ElectronWorkbenchChatTransport implements ChatTransport<WorkbenchUI
                   break;
                 }
                 case 'question.answered': {
+                  if (questionPausedAt !== null) {
+                    const resumedAt = parseTimestamp(evt.created_at) ?? Date.now();
+                    accumulatedHumanWaitMs += Math.max(0, resumedAt - questionPausedAt);
+                    questionPausedAt = null;
+                  }
                   lastQuestionId = null;
                   onPendingQuestionChange?.(appId, profile, null);
                   onAgentActivity?.({ appId, phase: 'thinking', ...(hintText ? { hintText } : {}) });
@@ -651,10 +685,15 @@ export class ElectronWorkbenchChatTransport implements ChatTransport<WorkbenchUI
             const serverPending =
               polled.run.status === 'running' ? (polled.run.pending_question ?? null) : null;
             if (serverPending && serverPending.question_id !== lastQuestionId) {
+              if (questionPausedAt === null) questionPausedAt = Date.now();
               lastQuestionId = serverPending.question_id;
               onPendingQuestionChange?.(appId, profile, serverPending);
               onAgentActivity?.({ appId, phase: 'idle' });
             } else if (!serverPending && lastQuestionId !== null) {
+              if (questionPausedAt !== null) {
+                accumulatedHumanWaitMs += Math.max(0, Date.now() - questionPausedAt);
+                questionPausedAt = null;
+              }
               lastQuestionId = null;
               onPendingQuestionChange?.(appId, profile, null);
             }
@@ -676,7 +715,11 @@ export class ElectronWorkbenchChatTransport implements ChatTransport<WorkbenchUI
               }
               const runStartMs = parseTimestamp(polled.run.started_at) ?? startedAt;
               const runEndMs = parseTimestamp(polled.run.completed_at) ?? Date.now();
-              const durationMs = Math.max(1000, runEndMs - runStartMs);
+              if (questionPausedAt !== null) {
+                accumulatedHumanWaitMs += Math.max(0, runEndMs - questionPausedAt);
+                questionPausedAt = null;
+              }
+              const durationMs = Math.max(1000, runEndMs - runStartMs - accumulatedHumanWaitMs);
               safeEnqueue({
                 type: 'finish',
                 finishReason: polled.run.status === 'cancelled' ? 'stop' : polled.run.status === 'failed' ? 'error' : 'stop',

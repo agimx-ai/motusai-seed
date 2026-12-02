@@ -1,44 +1,104 @@
 import type { TFunction } from 'i18next';
 import {
+  Archive,
+  BookOpen,
+  Camera,
+  Compass,
   Database,
   FileCode2,
   FileText,
+  Folder,
   FolderSearch,
   GitBranch,
+  Globe,
   HardDriveDownload,
   HardDriveUpload,
   HelpCircle,
   History,
+  Layers,
   ListChecks,
+  Mail,
   MousePointerClick,
   Rocket,
   Search,
+  Send,
   ShieldCheck,
   Sparkles,
   Table2,
   TableProperties,
+  Terminal,
   Wrench,
 } from 'lucide-react';
-import type { ReactNode } from 'react';
-import { createContext, useContext } from 'react';
+import { createContext, useContext, useMemo, type ReactNode } from 'react';
+import type { SeedAgentToolMeta } from '../../../../shared/contracts';
 import { resolveSeedLocalizedText, type SeedLocalizedText } from '../../../../shared/plugin-manifest';
 
+export type PluginToolIconSource = {
+  id: string;
+  iconDataUrl?: string;
+  iconDarkDataUrl?: string;
+};
+
+export type PluginToolIconMap = Record<string, { light?: string; dark?: string }>;
+
+export type PluginToolPresentationContextValue = {
+  displayNames?: Record<string, SeedLocalizedText>;
+  toolMeta?: Record<string, SeedAgentToolMeta>;
+  pluginIconsById?: PluginToolIconMap;
+};
+
 const PluginToolDisplayNamesContext = createContext<Record<string, SeedLocalizedText> | undefined>(undefined);
+const PluginToolMetaContext = createContext<{
+  toolMeta?: Record<string, SeedAgentToolMeta>;
+  pluginIconsById?: PluginToolIconMap;
+}>({});
+const WorkbenchDeveloperModeContext = createContext<boolean>(false);
 
 /**
- * Provides localized `display_name` metadata declared by authorized plugins and built-in capabilities
- * so workbench tool timelines can show human-readable labels in the active UI language.
+ * Provides localized `display_name` metadata and generic icon metadata declared by authorized
+ * plugins and built-in capabilities so workbench tool timelines stay human-readable without hardcoding tool names.
  */
 export function PluginToolDisplayNamesProvider({
   displayNames,
+  toolMeta,
+  plugins,
+  developerMode = false,
   children,
 }: {
   displayNames?: Record<string, SeedLocalizedText>;
+  toolMeta?: Record<string, SeedAgentToolMeta>;
+  plugins?: PluginToolIconSource[];
+  developerMode?: boolean;
   children: ReactNode;
 }) {
+  const pluginIconsById = useMemo<PluginToolIconMap | undefined>(() => {
+    if (!plugins?.length) return undefined;
+    const map: PluginToolIconMap = {};
+    for (const plugin of plugins) {
+      if (!plugin.id || (!plugin.iconDataUrl && !plugin.iconDarkDataUrl)) continue;
+      map[plugin.id] = {
+        ...(plugin.iconDataUrl ? { light: plugin.iconDataUrl } : {}),
+        ...(plugin.iconDarkDataUrl ? { dark: plugin.iconDarkDataUrl } : {}),
+      };
+    }
+    return Object.keys(map).length > 0 ? map : undefined;
+  }, [plugins]);
+
+  const metaValue = useMemo(
+    () => ({
+      ...(toolMeta ? { toolMeta } : {}),
+      ...(pluginIconsById ? { pluginIconsById } : {}),
+    }),
+    [pluginIconsById, toolMeta],
+  );
+
   return (
     <PluginToolDisplayNamesContext.Provider value={displayNames}>
-      {children}
+      <PluginToolMetaContext.Provider value={metaValue}>
+        <WorkbenchDeveloperModeContext.Provider value={Boolean(developerMode)}>
+          {children}
+        </WorkbenchDeveloperModeContext.Provider>
+      </PluginToolMetaContext.Provider>
     </PluginToolDisplayNamesContext.Provider>
   );
 }
@@ -50,6 +110,23 @@ export function usePluginToolDisplayNames(): Record<string, SeedLocalizedText> |
   return useContext(PluginToolDisplayNamesContext);
 }
 
+/**
+ * Reads generic icon and provider-plugin metadata for dynamic plugin/capability agent tools.
+ */
+export function usePluginToolMeta(): {
+  toolMeta?: Record<string, SeedAgentToolMeta>;
+  pluginIconsById?: PluginToolIconMap;
+} {
+  return useContext(PluginToolMetaContext);
+}
+
+/**
+ * Reads whether developer diagnostics (source file names, runtime symbol lists, and raw JSON drawers) are enabled.
+ */
+export function useWorkbenchDeveloperMode(): boolean {
+  return useContext(WorkbenchDeveloperModeContext);
+}
+
 export type WorkbenchToolPresentation = {
   labelKey: string;
   icon: ReactNode;
@@ -58,6 +135,24 @@ export type WorkbenchToolPresentation = {
 type ToolEntry = {
   labelKey: string;
   icon: () => ReactNode;
+};
+
+const GENERIC_TOOL_ICON_MAP: Record<string, () => ReactNode> = {
+  database: () => <Database size={12} />,
+  search: () => <Search size={12} />,
+  'file-text': () => <FileText size={12} />,
+  folder: () => <Folder size={12} />,
+  globe: () => <Globe size={12} />,
+  terminal: () => <Terminal size={12} />,
+  mail: () => <Mail size={12} />,
+  send: () => <Send size={12} />,
+  table: () => <Table2 size={12} />,
+  'book-open': () => <BookOpen size={12} />,
+  layers: () => <Layers size={12} />,
+  camera: () => <Camera size={12} />,
+  compass: () => <Compass size={12} />,
+  archive: () => <Archive size={12} />,
+  sparkles: () => <Sparkles size={12} />,
 };
 
 const WORKBENCH_TOOL_TABLE: Record<string, ToolEntry> = {
@@ -82,15 +177,51 @@ const WORKBENCH_TOOL_TABLE: Record<string, ToolEntry> = {
   ask_user: { labelKey: 'workbench.tools.askUser', icon: () => <HelpCircle size={12} /> },
 };
 
-/**
- * Resolves the i18n label key and icon for a built-in workbench or copilot tool.
- */
-export function getWorkbenchToolPresentation(toolName: string): WorkbenchToolPresentation {
-  const entry = WORKBENCH_TOOL_TABLE[toolName];
-  if (!entry) {
-    return { labelKey: '', icon: <Wrench size={12} /> };
+function renderPluginBrandIcon(icons?: { light?: string; dark?: string }): ReactNode {
+  const light = icons?.light;
+  const dark = icons?.dark;
+  if (!light && !dark) return null;
+  if (light && dark) {
+    return (
+      <>
+        <img src={light} alt="" aria-hidden="true" className="h-3 w-3 shrink-0 rounded-[2px] object-contain dark:hidden" />
+        <img
+          src={dark}
+          alt=""
+          aria-hidden="true"
+          className="hidden h-3 w-3 shrink-0 rounded-[2px] object-contain dark:inline-block"
+        />
+      </>
+    );
   }
-  return { labelKey: entry.labelKey, icon: entry.icon() };
+  return <img src={light || dark} alt="" aria-hidden="true" className="h-3 w-3 shrink-0 rounded-[2px] object-contain" />;
+}
+
+/**
+ * Resolves the i18n label key and icon for a built-in workbench, copilot, or plugin tool.
+ * For plugin/capability tools, prioritizes the provider plugin brand icon before generic semantic icons.
+ */
+export function getWorkbenchToolPresentation(
+  toolName: string,
+  options?: {
+    toolMeta?: Record<string, SeedAgentToolMeta>;
+    pluginIconsById?: PluginToolIconMap;
+  },
+): WorkbenchToolPresentation {
+  const entry = WORKBENCH_TOOL_TABLE[toolName];
+  if (entry) {
+    return { labelKey: entry.labelKey, icon: entry.icon() };
+  }
+  const meta = options?.toolMeta?.[toolName];
+  const pluginIcon = meta?.pluginId ? renderPluginBrandIcon(options?.pluginIconsById?.[meta.pluginId]) : null;
+  if (pluginIcon) {
+    return { labelKey: '', icon: pluginIcon };
+  }
+  const semanticIcon = meta?.icon ? GENERIC_TOOL_ICON_MAP[meta.icon] : undefined;
+  if (semanticIcon) {
+    return { labelKey: '', icon: semanticIcon() };
+  }
+  return { labelKey: '', icon: <Wrench size={12} /> };
 }
 
 /**
@@ -133,8 +264,16 @@ function makeOutcome(target: string, badge: string, failed = false): WorkbenchTo
   return { target, badge, summary, failed };
 }
 
+function extractFileBasename(rawPath: string): string {
+  const normalized = rawPath.trim().replace(/[\\/]+$/, '');
+  if (!normalized) return '';
+  const parts = normalized.split(/[\\/]/).filter(Boolean);
+  return parts.at(-1) || normalized;
+}
+
 /**
  * Produces structured target, right-aligned badge, and failure flag for a workbench tool call.
+ * By default hides technical artifacts (source filenames, hashes, durations, local paths) for business users.
  */
 export function summarizeWorkbenchToolOutcome(
   toolName: string,
@@ -143,11 +282,12 @@ export function summarizeWorkbenchToolOutcome(
   isRunning: boolean,
   isError: boolean,
   t: TFunction,
-  options?: { datasetDisplayNames?: Record<string, string> },
+  options?: { datasetDisplayNames?: Record<string, string>; developerMode?: boolean },
 ): WorkbenchToolOutcomeSummary {
   const out = asRecord(output);
   const inp = asRecord(input);
   const datasetDisplayNames = options?.datasetDisplayNames;
+  const developerMode = options?.developerMode ?? false;
 
   // Resolve target even while running/errored so grouped or active rows keep dataset/table context.
   const resolveDatasetTarget = () => {
@@ -179,6 +319,9 @@ export function summarizeWorkbenchToolOutcome(
   }
 
   if (toolName === 'workbench_write_staging') {
+    if (!developerMode) {
+      return makeOutcome('', '');
+    }
     const written = Array.isArray(out?.written)
       ? out.written.map(String)
       : inp?.files && typeof inp.files === 'object'
@@ -189,7 +332,12 @@ export function summarizeWorkbenchToolOutcome(
 
   if (toolName === 'workbench_verify') {
     if (out?.ok === true) {
-      return makeOutcome('', typeof out.durationMs === 'number' ? `${out.durationMs}ms` : '');
+      const badge = developerMode
+        ? typeof out.durationMs === 'number'
+          ? `${out.durationMs}ms`
+          : ''
+        : String(t('workbench.tools.summary.verifiedOk'));
+      return makeOutcome('', badge);
     }
     const issuesCount = Array.isArray(out?.issues) ? out.issues.length : 0;
     const badge = issuesCount
@@ -200,7 +348,12 @@ export function summarizeWorkbenchToolOutcome(
 
   if (toolName === 'workbench_publish') {
     if (out?.published === true) {
-      return makeOutcome('', typeof out.bundleHash === 'string' ? `#${out.bundleHash.slice(0, 7)}` : 'HMR');
+      const badge = developerMode
+        ? typeof out.bundleHash === 'string'
+          ? `#${out.bundleHash.slice(0, 7)}`
+          : 'HMR'
+        : String(t('workbench.tools.summary.applied'));
+      return makeOutcome('', badge);
     }
     const verify = asRecord(out?.verify);
     const issuesCount = Array.isArray(verify?.issues) ? verify.issues.length : 0;
@@ -211,6 +364,9 @@ export function summarizeWorkbenchToolOutcome(
   }
 
   if (toolName === 'workbench_inspect') {
+    if (!developerMode) {
+      return makeOutcome('', '');
+    }
     const app = asRecord(out?.app);
     if (typeof app?.appId === 'string' && app.appId) {
       return makeOutcome(app.appId, '');
@@ -235,13 +391,22 @@ export function summarizeWorkbenchToolOutcome(
   }
 
   if (toolName === 'workbench_list_local_file' || toolName === 'workbench_read_local_file') {
-    const target =
-      (typeof inp?.entryPath === 'string' && inp.entryPath) ||
+    if (developerMode) {
+      const target =
+        (typeof inp?.entryPath === 'string' && inp.entryPath) ||
+        (typeof inp?.sheet === 'string' && inp.sheet) ||
+        (typeof out?.name === 'string' && out.name) ||
+        (typeof inp?.path === 'string' && inp.path) ||
+        '';
+      return makeOutcome(target, '');
+    }
+    const rawCandidate =
       (typeof inp?.sheet === 'string' && inp.sheet) ||
       (typeof out?.name === 'string' && out.name) ||
-      (typeof inp?.path === 'string' && inp.path) ||
+      (typeof inp?.entryPath === 'string' && extractFileBasename(inp.entryPath)) ||
+      (typeof inp?.path === 'string' && extractFileBasename(inp.path)) ||
       '';
-    return makeOutcome(target, '');
+    return makeOutcome(rawCandidate, '');
   }
 
   if (toolName === 'workbench_preview_dataset') {
@@ -300,6 +465,17 @@ export function summarizeWorkbenchToolOutcome(
 
   if (toolName === 'workbench_read_kv' || toolName === 'workbench_write_kv') {
     return makeOutcome(typeof inp?.key === 'string' ? inp.key : '', '');
+  }
+
+  if (out) {
+    const datasetCount = Array.isArray(out.datasets)
+      ? out.datasets.length
+      : typeof out.dataset_count === 'number'
+        ? out.dataset_count
+        : undefined;
+    if (datasetCount !== undefined) {
+      return makeOutcome('', String(t('workbench.tools.summary.datasetsCount', { count: datasetCount })));
+    }
   }
 
   return makeOutcome('', '');

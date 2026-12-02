@@ -253,6 +253,11 @@ export type AuditPage = {
   nextCursor?: string;
 };
 
+export type SeedAgentToolMeta = {
+  icon?: string;
+  pluginId?: string;
+};
+
 export type SeedSnapshot = {
   announcements?: import('./announcements').SeedAnnouncement[];
   companionDiscoveries?: import('./companion-discoveries').CompanionDiscovery[];
@@ -271,6 +276,7 @@ export type SeedSnapshot = {
   user?: TerminalUserProfile;
   plugins: SeedInstalledPlugin[];
   agentToolDisplayNames?: Record<string, SeedLocalizedText>;
+  agentToolMeta?: Record<string, SeedAgentToolMeta>;
   installedPluginsStatus: 'loading' | 'ready' | 'error';
   catalogPlugins: SeedCatalogPlugin[];
   pluginCatalogStatus: 'loading' | 'ready' | 'error';
