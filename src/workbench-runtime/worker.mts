@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import { cp, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { dirname, join, posix, relative, resolve, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import {
   bootstrapWorkbench,
   generateWorkbenchAppFiles,
@@ -11,6 +12,7 @@ import {
   verifyWorkbenchApp,
   writeWorkbenchManifest,
   type CompiledWorkbenchArtifacts,
+  type VerifyWorkbenchAppOptions,
 } from '@motus-ai/workbench-cli';
 import {
   WORKBENCH_APP_ID_REGEX,
@@ -81,6 +83,43 @@ let currentCatalog: DataCatalog | null = null;
 const publishedBundles = new Map<string, WorkbenchPublishedBundle>();
 const stagingPreviewBundles = new Map<string, WorkbenchPublishedBundle>();
 const lastRuntimeErrors = new Map<string, WorkbenchRuntimeErrorReport>();
+let cachedBaseUtilitiesPromise: Promise<ReadonlySet<string>> | null = null;
+
+function loadBaseUtilityClasses(workbenchRoot: string): Promise<ReadonlySet<string>> {
+  if (!cachedBaseUtilitiesPromise) {
+    cachedBaseUtilitiesPromise = (async () => {
+      const resourcesPath = (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath;
+      const candidates = [
+        ...(resourcesPath ? [join(resourcesPath, 'dist', 'workbench-sandbox', 'base-utilities.json')] : []),
+        fileURLToPath(new URL('../../../dist/workbench-sandbox/base-utilities.json', import.meta.url)),
+        fileURLToPath(new URL('../../workbench-sandbox/base-utilities.json', import.meta.url)),
+        join(workbenchRoot, '..', 'dist', 'workbench-sandbox', 'base-utilities.json'),
+        join(process.cwd(), 'dist', 'workbench-sandbox', 'base-utilities.json'),
+      ];
+      for (const candidatePath of candidates) {
+        try {
+          const raw = await readFile(candidatePath, 'utf8');
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed)) {
+            return new Set(parsed.filter((item): item is string => typeof item === 'string'));
+          }
+        } catch {
+          // Try next candidate path.
+        }
+      }
+      return new Set<string>();
+    })();
+  }
+  return cachedBaseUtilitiesPromise;
+}
+
+async function runVerifyWorkbenchApp(options: Omit<VerifyWorkbenchAppOptions, 'baseUtilityClasses'>) {
+  const baseUtilityClasses = await loadBaseUtilityClasses(options.workbenchRoot);
+  return verifyWorkbenchApp({
+    ...options,
+    baseUtilityClasses,
+  });
+}
 
 function assertAppId(appId: string): string {
   if (!WORKBENCH_APP_ID_REGEX.test(appId)) {
@@ -124,7 +163,7 @@ async function compileAndCachePublished(appId: string): Promise<WorkbenchPublish
   if (!startConfig) return null;
   const appDir = join(startConfig.rootDir, 'apps', appId);
   if (!fs.existsSync(join(appDir, 'App.tsx'))) return null;
-  const verified = await verifyWorkbenchApp({
+  const verified = await runVerifyWorkbenchApp({
     workbenchRoot: startConfig.rootDir,
     appId,
     sourceDir: appDir,
@@ -153,7 +192,7 @@ async function compileAndCacheStagingPreview(
   const stagingDir = join(startConfig.rootDir, '.staging', appId);
   if (!fs.existsSync(join(stagingDir, 'App.tsx'))) return { bundle: null, issues: [] };
   try {
-    const verified = await verifyWorkbenchApp({
+    const verified = await runVerifyWorkbenchApp({
       workbenchRoot: startConfig.rootDir,
       appId,
       sourceDir: stagingDir,
@@ -424,7 +463,7 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
         await mkdir(dirname(dest), { recursive: true });
         await writeFile(dest, content, 'utf8');
       }
-      const verified = await verifyWorkbenchApp({
+      const verified = await runVerifyWorkbenchApp({
         workbenchRoot: rootDir,
         appId: generated.meta.id,
         sourceDir: stagingDir,
@@ -512,7 +551,15 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
     }
     case 'app.inspect': {
       const manifest = await readWorkbenchManifest(rootDir);
-      const appId = operation.appId ? assertAppId(operation.appId) : manifest.activeAppId;
+      const explicitAppId = operation.appId ? assertAppId(operation.appId) : '';
+      const appId = explicitAppId || manifest.activeAppId;
+      const scopedManifest: WorkbenchManifest =
+        explicitAppId && !operation.includeManifestAll
+          ? {
+              ...manifest,
+              apps: manifest.apps.filter((item) => item.id === explicitAppId),
+            }
+          : manifest;
       const catalogMd = operation.includeCatalog
         ? await readFile(join(rootDir, '_runtime', 'data-catalog.md'), 'utf8').catch(() => '')
         : undefined;
@@ -520,16 +567,29 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
         ? await readFile(join(rootDir, '_runtime', 'ui-catalog.md'), 'utf8').catch(() => '')
         : undefined;
       if (!appId) {
-        return { manifest, app: null, ...(catalogMd !== undefined ? { dataCatalogMd: catalogMd } : {}), ...(uiCatalogMd !== undefined ? { uiCatalogMd } : {}) };
+        return { manifest: scopedManifest, app: null, ...(catalogMd !== undefined ? { dataCatalogMd: catalogMd } : {}), ...(uiCatalogMd !== undefined ? { uiCatalogMd } : {}) };
       }
       const appDir = join(rootDir, 'apps', appId);
       const stagingDir = join(rootDir, '.staging', appId);
-      const files = await readTextFiles(appDir);
-      const stagingFiles = fs.existsSync(stagingDir) ? await readTextFiles(stagingDir) : {};
+      const allFiles = await readTextFiles(appDir);
+      const allStagingFiles = fs.existsSync(stagingDir) ? await readTextFiles(stagingDir) : {};
+      const requestedFiles = Array.isArray(operation.files)
+        ? new Set(operation.files.map((item) => item.trim()).filter(Boolean))
+        : null;
+      const fileList = Array.from(new Set([...Object.keys(allFiles), ...Object.keys(allStagingFiles)])).sort();
+      const files = requestedFiles
+        ? Object.fromEntries(Object.entries(allFiles).filter(([rel]) => requestedFiles.has(rel)))
+        : allFiles;
+      const stagingFiles = Object.fromEntries(
+        Object.entries(allStagingFiles).filter(([rel, content]) => {
+          if (requestedFiles && !requestedFiles.has(rel)) return false;
+          return allFiles[rel] !== content;
+        }),
+      );
       let meta = null;
-      if (files['meta.json']) {
+      if (allFiles['meta.json']) {
         try {
-          meta = JSON.parse(files['meta.json']);
+          meta = JSON.parse(allFiles['meta.json']);
         } catch {
           meta = null;
         }
@@ -537,10 +597,11 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
       const dbInfo = fs.existsSync(sqliteManager.dbPath(appId))
         ? await sqliteManager.inspectDdlAndSamples(appId)
         : { ddl: [], samples: {} };
-      const commits = await listWorkbenchCommits({ rootDir, appId, limit: 8 });
+      const commits = await listWorkbenchCommits({ rootDir, appId, limit: 5 });
       const app: WorkbenchAppInspection = {
         appId,
         meta,
+        fileList,
         files,
         stagingFiles,
         ddl: dbInfo.ddl,
@@ -549,7 +610,7 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
         ...(lastRuntimeErrors.get(appId) ? { lastRuntimeError: lastRuntimeErrors.get(appId) } : {}),
       };
       return {
-        manifest,
+        manifest: scopedManifest,
         app,
         ...(catalogMd !== undefined ? { dataCatalogMd: catalogMd } : {}),
         ...(uiCatalogMd !== undefined ? { uiCatalogMd } : {}),
@@ -587,7 +648,7 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
       const stagingDir = join(rootDir, '.staging', appId);
       const targetDir =
         operation.target === 'published' || !fs.existsSync(stagingDir) ? join(rootDir, 'apps', appId) : stagingDir;
-      const verified = await verifyWorkbenchApp({
+      const verified = await runVerifyWorkbenchApp({
         workbenchRoot: rootDir,
         appId,
         sourceDir: targetDir,
@@ -608,7 +669,7 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
       const appId = assertAppId(operation.appId);
       const stagingDir = join(rootDir, '.staging', appId);
       const sourceDir = fs.existsSync(stagingDir) ? stagingDir : join(rootDir, 'apps', appId);
-      const verified = await verifyWorkbenchApp({
+      const verified = await runVerifyWorkbenchApp({
         workbenchRoot: rootDir,
         appId,
         sourceDir,
@@ -996,7 +1057,7 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
         await writeFile(dest, finalContent, 'utf8');
       }
 
-      const verified = await verifyWorkbenchApp({
+      const verified = await runVerifyWorkbenchApp({
         workbenchRoot: rootDir,
         appId: localAppId,
         sourceDir: stagingDir,
@@ -1195,7 +1256,7 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
         const stagingDir = join(rootDir, '.staging', inspected.meta.id);
         await rm(stagingDir, { recursive: true, force: true });
         await cp(extractDir, stagingDir, { recursive: true });
-        const verified = await verifyWorkbenchApp({
+        const verified = await runVerifyWorkbenchApp({
           workbenchRoot: rootDir,
           appId: inspected.meta.id,
           sourceDir: stagingDir,

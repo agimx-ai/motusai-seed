@@ -385,4 +385,41 @@ export function Filters() {
       ]),
     );
   });
+
+  it('compiles app.css as utilities-only delta without preflight or duplicate base.css classes like .px-3', async () => {
+    const root = await makeTempDir('wb-cli-delta-css-');
+    await bootstrapWorkbench({ rootDir: root, catalog: sampleCatalog });
+    const appId = 'delta-css-app';
+    const appDir = join(root, 'apps', appId);
+    await mkdir(appDir, { recursive: true });
+    await writeFile(
+      join(appDir, 'meta.json'),
+      JSON.stringify({ id: appId, name: 'Delta CSS', description: 'Delta CSS test', icon: 'layout-grid', datasets: [], capabilities: [] }),
+      'utf8',
+    );
+    await writeFile(join(appDir, 'schema.ts'), 'export const schema = { tables: [] };\n', 'utf8');
+    await writeFile(
+      join(appDir, 'App.tsx'),
+      `import { SearchInput } from '@workbench/ui';
+export default function App() {
+  return <div className="px-3 pl-[42px]"><SearchInput value="" onChange={() => {}} /></div>;
+}\n`,
+      'utf8',
+    );
+
+    const verified = await verifyWorkbenchApp({
+      workbenchRoot: root,
+      appId,
+      sourceDir: appDir,
+      catalog: sampleCatalog,
+      runTypecheck: false,
+      allowLocalSqlite: false,
+      baseUtilityClasses: new Set(['px-3', 'flex', 'items-center']),
+    });
+    expect(verified.result.ok).toBe(true);
+    const css = verified.artifacts?.appCss ?? '';
+    expect(css).toContain('pl-\\[42px\\]');
+    expect(css).not.toMatch(/\.px-3\s*\{/);
+    expect(css).not.toContain('box-sizing: border-box');
+  });
 });

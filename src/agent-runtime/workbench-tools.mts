@@ -52,7 +52,7 @@ function buildWorkbenchLocalFileTools(invoke: WorkbenchHostInvoker, supportsImag
       name: 'workbench_list_local_file',
       label: 'Inspect Local File or Folder',
       description:
-        'Inspect metadata or entries of a local file or folder directly on disk without copying (directory entries, .zip archive entries, .xlsx sheets & column headers, or line/page summary for .docx/.pdf/text/media files). Always call this before reading a directory, .zip, or .xlsx.',
+        'Inspect metadata or entries of a local file or folder directly on disk without copying (directory entries, .zip archive entries, .xlsx sheets & column headers, or line/page summary for .docx/.pdf/text/media files). Only call this with real absolute paths listed under [Attached local files ...]; NEVER call it for inline vision images or clipboard screenshots.',
       parameters: Type.Object({
         path: Type.String({ description: 'Absolute local file or directory path from [Attached local files ...] or workspace.' }),
         entryPath: Type.Optional(Type.String({ description: 'Optional relative folder prefix inside a .zip archive.' })),
@@ -64,7 +64,7 @@ function buildWorkbenchLocalFileTools(invoke: WorkbenchHostInvoker, supportsImag
       name: 'workbench_read_local_file',
       label: 'Read Local File',
       description:
-        'Read bounded slices directly from a local file on disk: paginated text/code/CSV lines (including inside .docx/.pdf/.zip), paginated rows from an .xlsx worksheet, or an image (returned as native multimodal image when supported).',
+        'Read bounded slices directly from a local file on disk: paginated text/code/CSV lines (including inside .docx/.pdf/.zip), paginated rows from an .xlsx worksheet, or a local image file. Only call this for real absolute paths from [Attached local files ...] — NEVER call it for inline vision images or clipboard screenshots already embedded in the message.',
       parameters: Type.Object({
         path: Type.String({ description: 'Absolute local file path on disk.' }),
         entryPath: Type.Optional(Type.String({ description: 'Relative file path inside a .zip archive (required when reading a .zip file).' })),
@@ -292,9 +292,10 @@ export function buildWorkbenchBuildTools(
       name: 'workbench_inspect',
       label: 'Inspect Workbench App',
       description:
-        'Read workbench.json, current app source files, SQLite DDL + masked sample rows, recent git commits, lastRuntimeError, and optionally _runtime/data-catalog.md and _runtime/ui-catalog.md.',
+        'Read current app metadata, source files (optionally filtered via `files`), SQLite DDL + masked sample rows, recent git commits, lastRuntimeError, and optionally _runtime/data-catalog.md and _runtime/ui-catalog.md. Prefer passing `files` (e.g. ["App.tsx"]) when only inspecting specific files.',
       parameters: Type.Object({
         appId: Type.Optional(Type.String()),
+        files: Type.Optional(Type.Array(Type.String({ description: 'Optional subset of relative file paths to return contents for (e.g. ["App.tsx"]).' }))),
         includeCatalog: Type.Optional(Type.Boolean()),
         includeUiCatalog: Type.Optional(Type.Boolean()),
       }),
@@ -530,10 +531,11 @@ export function formatDataCatalogForContext(rawMarkdown: string, maxChars = 1200
   return buildOutput(2);
 }
 
-export function formatWorkbenchLiveContext(inspection: {
+export type WorkbenchLiveInspectionInput = {
   manifest?: { activeAppId?: string; apps?: Array<{ id: string; name: string }> };
   app?: {
     appId: string;
+    fileList?: string[];
     files: Record<string, string>;
     ddl: string[];
     samples: Record<string, Array<Record<string, unknown>>>;
@@ -542,44 +544,45 @@ export function formatWorkbenchLiveContext(inspection: {
   } | null;
   dataCatalogMd?: string;
   uiCatalogMd?: string;
-}): string {
+};
+
+function trimUiCatalogByLine(raw: string, maxChars = 6000): string {
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length <= maxChars) return trimmed;
+  const lines = trimmed.split('\n');
+  const kept: string[] = [];
+  let len = 0;
+  for (const line of lines) {
+    const nextLen = len + line.length + 1;
+    if (nextLen > maxChars) break;
+    kept.push(line);
+    len = nextLen;
+  }
+  return kept.join('\n');
+}
+
+function readMetaSummary(files?: Record<string, string>): { description?: string; datasets?: string[] } | null {
+  const metaJson = files?.['meta.json'];
+  if (!metaJson) return null;
+  try {
+    return JSON.parse(metaJson) as { description?: string; datasets?: string[] };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Formats session-stable context for `workbench-build` (placed in `appendSystemPrompt`
+ * so Pi SDK's prefix cache stays valid across turns without re-emitting changing diffs).
+ */
+export function formatWorkbenchStaticContext(inspection: WorkbenchLiveInspectionInput): string {
   const parts: string[] = ['## Workbench Live Context'];
   if (inspection.app) {
-    const activeEntry = inspection.manifest?.apps?.find((a) => a.id === inspection.app!.appId);
-    parts.push(
-      `- Active App: ${activeEntry ? `${inspection.app.appId} (${activeEntry.name})` : inspection.app.appId}`,
-    );
+    parts.push(`- Active Target App ID: ${inspection.app.appId}`);
   } else {
     const appsList = inspection.manifest?.apps?.map((a) => `${a.id} (${a.name})`).join(', ') || '(none)';
     parts.push(`- Installed Workbench Apps: ${appsList}`);
     parts.push(`- Active App ID: ${inspection.manifest?.activeAppId || '(none)'}`);
-  }
-  if (inspection.app) {
-    parts.push(`- Active App Files: ${Object.keys(inspection.app.files).join(', ') || '(none)'}`);
-    if (inspection.app.ddl.length) {
-      parts.push(`### Current SQLite DDL\n\`\`\`sql\n${inspection.app.ddl.join('\n')}\n\`\`\``);
-    }
-    const sampleKeys = Object.keys(inspection.app.samples);
-    if (sampleKeys.length) {
-      parts.push(`### SQLite Masked Samples (up to 3 rows/table)\n\`\`\`json\n${JSON.stringify(inspection.app.samples, null, 2).slice(0, 3000)}\n\`\`\``);
-    }
-    if (inspection.app.commits.length) {
-      parts.push(
-        `### Recent Git Commits\n${inspection.app.commits
-          .slice(0, 5)
-          .map((c) => `- ${c.oid.slice(0, 7)} ${c.message.split('\n')[0]}`)
-          .join('\n')}`,
-      );
-    }
-    if (inspection.app.lastRuntimeError) {
-      parts.push(
-        `### Last Sandbox Runtime Error (${inspection.app.lastRuntimeError.timestamp})\n${inspection.app.lastRuntimeError.message}\n${inspection.app.lastRuntimeError.stack ?? ''}`,
-      );
-    }
-    const appAgentsSection = formatAppAgentsSection(inspection.app.files);
-    if (appAgentsSection) {
-      parts.push(appAgentsSection);
-    }
   }
   const formattedCatalog = inspection.dataCatalogMd
     ? formatDataCatalogForContext(inspection.dataCatalogMd)
@@ -588,9 +591,72 @@ export function formatWorkbenchLiveContext(inspection: {
     parts.push(`### Authorized Data Catalog\n${formattedCatalog}`);
   }
   if (inspection.uiCatalogMd) {
-    parts.push(inspection.uiCatalogMd.slice(0, 2000));
+    const compactUi = trimUiCatalogByLine(inspection.uiCatalogMd, 6000);
+    if (compactUi) parts.push(compactUi);
   }
   return parts.join('\n\n');
+}
+
+function formatWorkbenchLiveTurnBody(inspection: WorkbenchLiveInspectionInput): string {
+  if (!inspection.app) return '';
+  const parts: string[] = [];
+  const activeEntry = inspection.manifest?.apps?.find((a) => a.id === inspection.app!.appId);
+  if (activeEntry) {
+    parts.push(`- Active App: ${inspection.app.appId} (${activeEntry.name})`);
+  }
+  const meta = readMetaSummary(inspection.app.files);
+  if (meta?.description) parts.push(`- App Purpose: ${meta.description}`);
+  if (Array.isArray(meta?.datasets) && meta.datasets.length) {
+    parts.push(`- Bound Datasets: ${meta.datasets.join(', ')}`);
+  }
+  const fileNames = inspection.app.fileList?.length
+    ? inspection.app.fileList
+    : Object.keys(inspection.app.files);
+  parts.push(`- Active App Files: ${fileNames.join(', ') || '(none)'}`);
+  if (inspection.app.ddl.length) {
+    parts.push(`### Current SQLite DDL\n\`\`\`sql\n${inspection.app.ddl.join('\n')}\n\`\`\``);
+  }
+  const sampleKeys = Object.keys(inspection.app.samples);
+  if (sampleKeys.length) {
+    parts.push(
+      `### SQLite Masked Samples (up to 3 rows/table)\n\`\`\`json\n${JSON.stringify(inspection.app.samples, null, 2).slice(0, 3000)}\n\`\`\``,
+    );
+  }
+  if (inspection.app.commits.length) {
+    parts.push(
+      `### Recent Git Commits\n${inspection.app.commits
+        .slice(0, 3)
+        .map((c) => `- ${c.oid.slice(0, 7)} ${c.message.split('\n')[0]}`)
+        .join('\n')}`,
+    );
+  }
+  if (inspection.app.lastRuntimeError) {
+    parts.push(
+      `### Last Sandbox Runtime Error (${inspection.app.lastRuntimeError.timestamp})\n${inspection.app.lastRuntimeError.message}\n${inspection.app.lastRuntimeError.stack ?? ''}`,
+    );
+  }
+  const appAgentsSection = formatAppAgentsSection(inspection.app.files);
+  if (appAgentsSection) {
+    parts.push(appAgentsSection);
+  }
+  return parts.join('\n\n');
+}
+
+export function formatWorkbenchTurnState(
+  input: WorkbenchLiveInspectionInput | WorkbenchCopilotInspectionInput,
+  mode: 'build' | 'copilot' = 'build',
+): string {
+  const body =
+    mode === 'copilot'
+      ? formatWorkbenchCopilotTurnBody(input as WorkbenchCopilotInspectionInput)
+      : formatWorkbenchLiveTurnBody(input as WorkbenchLiveInspectionInput);
+  return body ? `<workbench_turn_state>\n${body}\n</workbench_turn_state>` : '';
+}
+
+export function formatWorkbenchLiveContext(inspection: WorkbenchLiveInspectionInput): string {
+  return [formatWorkbenchStaticContext(inspection), formatWorkbenchLiveTurnBody(inspection)]
+    .filter(Boolean)
+    .join('\n\n');
 }
 
 /**
@@ -838,7 +904,7 @@ export function buildWorkbenchCopilotTools(
   ];
 }
 
-export function formatWorkbenchCopilotContext(input: {
+export type WorkbenchCopilotInspectionInput = {
   appId?: string;
   manifest?: { activeAppId?: string; apps?: Array<{ id: string; name: string }> };
   app?: {
@@ -851,24 +917,37 @@ export function formatWorkbenchCopilotContext(input: {
     context?: Record<string, unknown>;
   } | null;
   dataCatalogMd?: string;
-}): string {
+};
+
+/**
+ * Formats session-stable context for `workbench-copilot`.
+ */
+export function formatWorkbenchCopilotStaticContext(input: WorkbenchCopilotInspectionInput): string {
   const parts: string[] = ['## Workbench Copilot Runtime Context'];
+  const appId = input.appId || input.app?.appId || input.manifest?.activeAppId || '';
+  if (appId) {
+    parts.push(`- Active Target App ID: ${appId}`);
+  }
+  const formattedCatalog = input.dataCatalogMd
+    ? formatDataCatalogForContext(input.dataCatalogMd)
+    : '';
+  if (formattedCatalog) {
+    parts.push(`### Authorized Data Catalog\n${formattedCatalog}`);
+  }
+  return parts.join('\n\n');
+}
+
+function formatWorkbenchCopilotTurnBody(input: WorkbenchCopilotInspectionInput): string {
+  const parts: string[] = [];
   const appId = input.appId || input.app?.appId || input.manifest?.activeAppId || '';
   const appEntry = input.manifest?.apps?.find((a) => a.id === appId);
   if (appId) {
     parts.push(`- Active App: ${appEntry ? `${appEntry.name} (${appId})` : appId}`);
   }
-  const metaJson = input.app?.files?.['meta.json'];
-  if (metaJson) {
-    try {
-      const parsed = JSON.parse(metaJson) as { description?: string; datasets?: string[] };
-      if (parsed.description) parts.push(`- App Purpose: ${parsed.description}`);
-      if (Array.isArray(parsed.datasets) && parsed.datasets.length) {
-        parts.push(`- Bound Datasets: ${parsed.datasets.join(', ')}`);
-      }
-    } catch {
-      // Ignore malformed meta.json.
-    }
+  const meta = readMetaSummary(input.app?.files);
+  if (meta?.description) parts.push(`- App Purpose: ${meta.description}`);
+  if (Array.isArray(meta?.datasets) && meta.datasets.length) {
+    parts.push(`- Bound Datasets: ${meta.datasets.join(', ')}`);
   }
   if (input.copilotState?.actions?.length) {
     parts.push(
@@ -879,7 +958,7 @@ export function formatWorkbenchCopilotContext(input: {
         )
         .join('\n')}`,
     );
-  } else {
+  } else if (input.copilotState !== undefined) {
     parts.push('### Registered UI Actions\n- (None registered; inspect DDL/KV or query datasets directly.)');
   }
   if (input.copilotState?.context && Object.keys(input.copilotState.context).length > 0) {
@@ -890,15 +969,15 @@ export function formatWorkbenchCopilotContext(input: {
   if (input.app?.ddl?.length) {
     parts.push(`### Local SQLite DDL\n\`\`\`sql\n${input.app.ddl.join('\n')}\n\`\`\``);
   }
-  const formattedCatalog = input.dataCatalogMd
-    ? formatDataCatalogForContext(input.dataCatalogMd)
-    : '';
-  if (formattedCatalog) {
-    parts.push(`### Authorized Data Catalog\n${formattedCatalog}`);
-  }
   const appAgentsSection = formatAppAgentsSection(input.app?.files);
   if (appAgentsSection) {
     parts.push(appAgentsSection);
   }
   return parts.join('\n\n');
+}
+
+export function formatWorkbenchCopilotContext(input: WorkbenchCopilotInspectionInput): string {
+  return [formatWorkbenchCopilotStaticContext(input), formatWorkbenchCopilotTurnBody(input)]
+    .filter(Boolean)
+    .join('\n\n');
 }

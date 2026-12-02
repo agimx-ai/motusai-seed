@@ -98,7 +98,10 @@ type WorkbenchSandboxFrameProps = {
   onSelectionsRectsChange?: (updates: Array<{ id: string; rect: WorkbenchCanvasRect; visible: boolean }>) => void;
   onBundleMounted?: (info: { appId: string; bundleHash: string; source: 'published' | 'staging' }) => void;
   onRuntimeError: (error: { appId: string; message: string; stack?: string }) => void;
-  onRequestAutoFix: (appId: string) => void;
+  onRequestAutoFix: (
+    appId: string,
+    error?: { message: string; stack?: string; source?: string },
+  ) => void;
   onRequestRollback: (appId: string) => void;
 };
 
@@ -253,8 +256,31 @@ export function WorkbenchSandboxFrame({
 
       if (channel === 'seed-workbench:action') {
         const actionAppId = typeof data.appId === 'string' && data.appId ? data.appId : latestAppId.current;
-        if (data.action === 'auto-fix') callbacksRef.current.onRequestAutoFix(actionAppId);
-        else if (data.action === 'rollback') callbacksRef.current.onRequestRollback(actionAppId);
+        if (data.action === 'auto-fix') {
+          const rawErr =
+            data.error && typeof data.error === 'object' ? (data.error as Record<string, unknown>) : null;
+          const inlineError =
+            rawErr && typeof rawErr.message === 'string' && rawErr.message.trim()
+              ? {
+                  message: rawErr.message.trim(),
+                  ...(typeof rawErr.stack === 'string' && rawErr.stack.trim() ? { stack: rawErr.stack.trim() } : {}),
+                  ...(typeof data.source === 'string' && data.source ? { source: data.source } : {}),
+                }
+              : undefined;
+          if (inlineError) {
+            void window.motusSeed
+              .workbenchCall({
+                type: 'app.runtime_error',
+                appId: actionAppId,
+                message: inlineError.message,
+                ...(inlineError.stack ? { stack: inlineError.stack } : {}),
+              })
+              .catch(() => undefined);
+          }
+          callbacksRef.current.onRequestAutoFix(actionAppId, inlineError);
+        } else if (data.action === 'rollback') {
+          callbacksRef.current.onRequestRollback(actionAppId);
+        }
         return;
       }
 

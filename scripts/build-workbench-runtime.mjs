@@ -259,7 +259,18 @@ async function main() {
   }
   const uiTailwindCss = tw.build([...candidates]);
   await writeFile(join(outDir, 'base.css'), `${uiTailwindCss}\n${BASE_CSS}`, 'utf8');
-  console.log(`Built workbench sandbox shared runtime in ${outDir} (base.css: ${uiTailwindCss.length} bytes)`);
+  const baseUtilities = [];
+  for (const token of candidates) {
+    const snippet = tw.build([token]);
+    if (snippet.includes('@layer utilities')) {
+      baseUtilities.push(token);
+    }
+  }
+  baseUtilities.sort();
+  await writeFile(join(outDir, 'base-utilities.json'), `${JSON.stringify(baseUtilities, null, 2)}\n`, 'utf8');
+  console.log(
+    `Built workbench sandbox shared runtime in ${outDir} (base.css: ${uiTailwindCss.length} bytes, utilities: ${baseUtilities.length})`,
+  );
 }
 
 void main();

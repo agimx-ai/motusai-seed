@@ -40,8 +40,9 @@ import {
   buildWorkbenchBuildTools,
   buildWorkbenchCopilotTools,
   formatAskUserToolPayload,
-  formatWorkbenchCopilotContext,
-  formatWorkbenchLiveContext,
+  formatWorkbenchCopilotStaticContext,
+  formatWorkbenchStaticContext,
+  formatWorkbenchTurnState,
   normalizeAskUserParams,
   type WorkbenchHostInvoker,
 } from './workbench-tools.mjs';
@@ -82,7 +83,9 @@ function sanitizeSegment(value: string): string {
 }
 
 function extractSummaryTitle(raw: string): string {
-  const withoutAttachments = raw.replace(/\n\n\[(Attached |Referenced ).*/s, '');
+  const withoutAttachments = raw
+    .replace(/\n*<workbench_turn_state>[\s\S]*?<\/workbench_turn_state>\n*/g, '\n')
+    .replace(/\n\n\[(Attached |Referenced ).*/s, '');
   const normalized = withoutAttachments.replace(/\s+/g, ' ').trim();
   if (!normalized) return '';
   return normalized.length > 48 ? `${normalized.slice(0, 48)}…` : normalized;
@@ -155,15 +158,28 @@ function extractReasoningText(message: unknown): string {
     .join('\n');
 }
 
-function extractToolCalls(message: unknown): Array<{ id: string; name: string; input?: unknown }> {
+function extractToolCalls(
+  message: unknown,
+  skipMalformedAborted = false,
+): Array<{ id: string; name: string; input?: unknown }> {
   if (!message || typeof message !== 'object') return [];
   const record = message as { content?: unknown };
   if (!Array.isArray(record.content)) return [];
   const calls: Array<{ id: string; name: string; input?: unknown }> = [];
   for (const part of record.content) {
     if (!part || typeof part !== 'object') continue;
-    const item = part as { type?: unknown; id?: unknown; name?: unknown; arguments?: unknown; input?: unknown };
+    const item = part as {
+      type?: unknown;
+      id?: unknown;
+      name?: unknown;
+      arguments?: unknown;
+      input?: unknown;
+      argumentsError?: unknown;
+    };
     if (item.type === 'toolCall' && typeof item.name === 'string') {
+      if (skipMalformedAborted && typeof item.argumentsError === 'string' && item.argumentsError) {
+        continue;
+      }
       calls.push({
         id: typeof item.id === 'string' && item.id ? item.id : `call-${calls.length + 1}`,
         name: item.name,
@@ -178,7 +194,8 @@ function extractSessionMessages(
   sessionManager: SessionManager,
   latestRunId?: string,
 ): BuiltinAgentSessionMessage[] {
-  const entries = sessionManager.getEntries();
+  const entries =
+    typeof sessionManager.getBranch === 'function' ? sessionManager.getBranch() : sessionManager.getEntries();
   const messages: BuiltinAgentSessionMessage[] = [];
   for (const entry of entries) {
     if (entry.type !== 'message') continue;
@@ -204,12 +221,17 @@ function extractSessionMessages(
     }
     if (msg.role !== 'user' && msg.role !== 'assistant' && msg.role !== 'system') continue;
     const images = msg.role === 'user' ? extractMessageImages(msg) : [];
+    const text = extractMessageText(msg);
     const reasoning = msg.role === 'assistant' ? extractReasoningText(msg) : '';
-    const toolCalls = msg.role === 'assistant' ? extractToolCalls(msg) : [];
+    const isAborted = msg.role === 'assistant' && msg.stopReason === 'aborted';
+    const toolCalls = msg.role === 'assistant' ? extractToolCalls(msg, isAborted) : [];
+    if (isAborted && !text.trim() && !reasoning.trim() && toolCalls.length === 0) {
+      continue;
+    }
     messages.push({
       id: entry.id,
       role: msg.role,
-      text: extractMessageText(msg),
+      text,
       created_at: entry.timestamp,
       ...(images.length ? { images } : {}),
       ...(msg.role === 'assistant'
@@ -979,7 +1001,9 @@ export class BuiltinAgentSessionEngine {
     modelRuntime: ModelRuntime;
     model: Model<Api>;
     cwd: string;
+    staticSystemPrompt: string;
     appendPrompts: string[];
+    turnContextBlock: string;
     customTools: ToolDefinition[];
   }> {
     const modelRuntime = await this.getModelRuntime();
@@ -1013,6 +1037,7 @@ export class BuiltinAgentSessionEngine {
 
     let customTools: ToolDefinition[] = [];
     let workbenchContextBlock = '';
+    let turnContextBlock = '';
     if (input.profile === 'workbench-build' && this.invokeWorkbench) {
       const targetAppId = extractWorkbenchAppId(record.context_id);
       customTools = buildWorkbenchBuildTools(this.invokeWorkbench, {
@@ -1022,14 +1047,12 @@ export class BuiltinAgentSessionEngine {
       try {
         const inspection = (await this.invokeWorkbench({
           type: 'app.inspect',
-          ...(targetAppId ? { appId: targetAppId } : {}),
+          ...(targetAppId ? { appId: targetAppId, files: ['meta.json', 'AGENTS.md'] } : {}),
           includeCatalog: true,
           includeUiCatalog: true,
-        })) as Parameters<typeof formatWorkbenchLiveContext>[0];
-        const formatted = formatWorkbenchLiveContext(inspection);
-        workbenchContextBlock = targetAppId
-          ? `Active Target App ID: ${targetAppId}\n\n${formatted}`
-          : formatted;
+        })) as Parameters<typeof formatWorkbenchStaticContext>[0];
+        workbenchContextBlock = formatWorkbenchStaticContext(inspection);
+        turnContextBlock = formatWorkbenchTurnState(inspection, 'build');
       } catch {
         // Proceed with tools even if workbench has not been initialized yet.
         if (targetAppId) {
@@ -1046,7 +1069,7 @@ export class BuiltinAgentSessionEngine {
         const [inspection, copilotState] = await Promise.all([
           this.invokeWorkbench({
             type: 'app.inspect',
-            ...(targetAppId ? { appId: targetAppId } : {}),
+            ...(targetAppId ? { appId: targetAppId, files: ['meta.json', 'AGENTS.md'] } : {}),
             includeCatalog: true,
             includeUiCatalog: false,
           }) as Promise<{
@@ -1061,11 +1084,13 @@ export class BuiltinAgentSessionEngine {
               } | null>)
             : Promise.resolve(null),
         ]);
-        workbenchContextBlock = formatWorkbenchCopilotContext({
+        const copilotInput = {
           ...(targetAppId ? { appId: targetAppId } : {}),
           ...inspection,
           copilotState,
-        });
+        };
+        workbenchContextBlock = formatWorkbenchCopilotStaticContext(copilotInput);
+        turnContextBlock = formatWorkbenchTurnState(copilotInput, 'copilot');
       } catch {
         if (targetAppId) {
           workbenchContextBlock = `Active Target App ID: ${targetAppId}`;
@@ -1127,7 +1152,7 @@ export class BuiltinAgentSessionEngine {
     void this.persist();
 
     const cwd = input.cwd || record.cwd;
-    const appendPrompts: string[] = [policy.systemPromptPrefix];
+    const appendPrompts: string[] = [];
     if (policy.allowMemoryRead && effectiveToolPolicy !== 'none') {
       const memoryBlock = this.memoryStore.formatForSystemPrompt();
       if (memoryBlock) appendPrompts.push(memoryBlock);
@@ -1142,7 +1167,16 @@ export class BuiltinAgentSessionEngine {
       appendPrompts.push(input.append_system_prompt.trim());
     }
 
-    return { slot, modelRuntime, model, cwd, appendPrompts, customTools };
+    return {
+      slot,
+      modelRuntime,
+      model,
+      cwd,
+      staticSystemPrompt: policy.systemPromptPrefix,
+      appendPrompts,
+      turnContextBlock,
+      customTools,
+    };
   }
 
   async submitMessage(input: {
@@ -1180,7 +1214,7 @@ export class BuiltinAgentSessionEngine {
     const textAttachmentBlocks: string[] = [];
     const localFileLines: string[] = [];
     const datasetMentionBlocks: string[] = [];
-    const imageNames: string[] = [];
+    const inlineImageDiskPaths: string[] = [];
     for (const rawItem of rawAttachments) {
       if (!rawItem || typeof rawItem !== 'object') continue;
       const item = rawItem as Partial<WorkbenchBuildAttachment>;
@@ -1192,8 +1226,8 @@ export class BuiltinAgentSessionEngine {
         item.mimeType
       ) {
         promptImages.push({ type: 'image', data: item.data, mimeType: item.mimeType });
-        if (typeof item.name === 'string' && item.name) {
-          imageNames.push(typeof item.path === 'string' && item.path ? `${item.name} (${item.path})` : item.name);
+        if (typeof item.path === 'string' && item.path.trim()) {
+          inlineImageDiskPaths.push(item.path.trim());
         }
       } else if (item.kind === 'text' && typeof item.content === 'string' && item.content) {
         const safeName = (typeof item.name === 'string' && item.name ? item.name : 'file').replace(/"/g, "'");
@@ -1263,8 +1297,13 @@ export class BuiltinAgentSessionEngine {
     });
 
     const attachmentSections: string[] = [];
-    if (imageNames.length) {
-      attachmentSections.push(`[Attached reference images: ${imageNames.join(', ')}]`);
+    if (promptImages.length > 0) {
+      const sourceNote = inlineImageDiskPaths.length
+        ? ` Source path(s): ${inlineImageDiskPaths.join(', ')}.`
+        : '';
+      attachmentSections.push(
+        `[Attached inline vision images: ${promptImages.length} image(s) already embedded directly in this message. Inspect them directly using vision — do NOT call workbench_list_local_file or workbench_read_local_file for them.${sourceNote}]`,
+      );
     }
     if (textAttachmentBlocks.length) {
       attachmentSections.push(`[Attached reference files]\n${textAttachmentBlocks.join('\n\n')}`);
@@ -1279,6 +1318,9 @@ export class BuiltinAgentSessionEngine {
         `[Referenced live enterprise datasets — bind via useDatasetQuery, declare in meta.json datasets, and inspect samples with workbench_preview_dataset]\n${datasetMentionBlocks.join('\n')}`,
       );
     }
+    if (prepared.turnContextBlock) {
+      attachmentSections.push(prepared.turnContextBlock);
+    }
     const effectiveText = attachmentSections.length
       ? `${input.text}\n\n${attachmentSections.join('\n\n')}`
       : input.text;
@@ -1291,6 +1333,7 @@ export class BuiltinAgentSessionEngine {
       text: effectiveText,
       images: promptImages.length ? promptImages : undefined,
       thinkingLevel: input.thinking as ThinkingLevel | undefined,
+      staticSystemPrompt: prepared.staticSystemPrompt,
       appendSystemPrompt: prepared.appendPrompts,
       customTools: prepared.customTools,
     });
@@ -1313,6 +1356,7 @@ export class BuiltinAgentSessionEngine {
       text: string;
       images?: ImageContent[];
       thinkingLevel?: ThinkingLevel;
+      staticSystemPrompt: string;
       appendSystemPrompt: string[];
       customTools: ToolDefinition[];
     },
@@ -1330,6 +1374,7 @@ export class BuiltinAgentSessionEngine {
         noPromptTemplates: true,
         noThemes: true,
         noContextFiles: true,
+        systemPrompt: params.staticSystemPrompt,
         appendSystemPrompt: params.appendSystemPrompt,
       });
       await resourceLoader.reload();
@@ -1749,6 +1794,7 @@ export class BuiltinAgentSessionEngine {
       cwd: prepared.cwd,
       text: '',
       thinkingLevel: thinkingToUse as ThinkingLevel | undefined,
+      staticSystemPrompt: prepared.staticSystemPrompt,
       appendSystemPrompt: prepared.appendPrompts,
       customTools: prepared.customTools,
     });

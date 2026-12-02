@@ -1090,14 +1090,30 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
     }
   };
 
-  const handleRequestAutoFix = (targetAppId: string) => {
-    const detail = runtimeError?.appId === targetAppId ? runtimeError.message : '请检查最近一次运行错误';
+  const handleRequestAutoFix = (
+    targetAppId: string,
+    inlineError?: { message: string; stack?: string; source?: string },
+  ) => {
+    const fallbackError = runtimeError?.appId === targetAppId ? runtimeError : null;
+    const message = inlineError?.message?.trim() || fallbackError?.message?.trim() || '请检查最近一次运行错误';
+    const stackText = inlineError?.stack?.trim() || fallbackError?.stack?.trim() || '';
+    if (inlineError?.message?.trim()) {
+      setRuntimeError({
+        appId: targetAppId,
+        message: inlineError.message.trim(),
+        ...(inlineError.stack ? { stack: inlineError.stack } : {}),
+        timestamp: new Date().toISOString(),
+      });
+    }
+    const stackSnippet = stackText
+      ? `\n\n错误堆栈摘要：\n\`\`\`\n${stackText.split('\n').slice(0, 6).join('\n')}\n\`\`\``
+      : '';
     setEditMode(true);
     workbenchSidebar.setEditMode(true);
     setBuilderPanelOpen(true);
     setPendingPrompt({
       id: `autofix-${Date.now()}`,
-      text: `当前微应用（${targetAppId}）在沙箱运行时报错：${detail}。请先调用 workbench_inspect 查看源码和完整错误堆栈，修复问题后通过 workbench_verify 和 workbench_publish 重新发布。`,
+      text: `当前微应用（${targetAppId}）在沙箱运行时报错：${message}。${stackSnippet}\n请调用 workbench_inspect 检查对应源码并修复该错误，然后通过 workbench_verify 和 workbench_publish 重新发布。`,
       autoOpen: true,
     });
   };

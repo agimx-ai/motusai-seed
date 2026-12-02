@@ -597,6 +597,22 @@ describe('ElectronWorkbenchChatTransport', () => {
     );
     expect(parsedLegacy.text).toBe('帮我做一个订单看板');
     expect(parsedLegacy.attachedFileNames).toEqual(['orders.xlsx', 'project.zip']);
+
+    const parsedTurnAndVision = parsePromptAttachmentsDisplay(
+      [
+        '是这个框挡住了',
+        '',
+        '[Attached inline vision images: 1 image(s) already embedded directly in this message. Inspect them directly using vision — do NOT call workbench_list_local_file or workbench_read_local_file for them.]',
+        '',
+        '<workbench_turn_state>',
+        '- Active App: app-k4f3ada (TC子件BOM明细)',
+        '### Recent Git Commits',
+        '- 7297774 fix: remove search icon',
+        '</workbench_turn_state>',
+      ].join('\n'),
+    );
+    expect(parsedTurnAndVision.text).toBe('是这个框挡住了');
+    expect(parsedTurnAndVision.attachedFileNames).toEqual([]);
   });
 
   it('strips referenced live enterprise datasets block from user display prompt without duplicating inline tokens', () => {

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { TooltipProvider } from '@motus-ai/seed-sdk/react';
+import { SearchInput, TooltipProvider } from '@motus-ai/seed-sdk/react';
 import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react';
 import i18next from 'i18next';
 import { I18nextProvider } from 'react-i18next';
@@ -344,5 +344,95 @@ describe('WorkbenchSandboxFrame in-process srcDoc sandbox', () => {
     expect(iframe.className).toContain('opacity-100');
     expect(iframe.className).not.toContain('opacity-0');
     expect(iframe.style.opacity).toBe('');
+  });
+
+  it('forwards inline error details and persists app.runtime_error when auto-fix action is triggered', async () => {
+    const html = '<!doctype html><html><body><div id="root"></div></body></html>';
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(html, { status: 200 })));
+    const workbenchCall = vi.fn().mockResolvedValue({});
+    Object.defineProperty(window, 'motusSeed', {
+      configurable: true,
+      value: {
+        workbenchCopilotSync: vi.fn().mockResolvedValue(undefined),
+        workbenchCall,
+      },
+    });
+    Object.defineProperty(window, 'motusWindow', {
+      configurable: true,
+      value: { platform: 'darwin' },
+    });
+
+    const onRequestAutoFix = vi.fn();
+    const { container } = render(
+      <WorkbenchSandboxFrame
+        appId="app-bom"
+        bundle={{
+          appId: 'app-bom',
+          bundleHash: 'hash-bom-1',
+          bundleJs: '',
+          appCss: '',
+          updatedAt: '2026-12-02T00:00:00Z',
+          source: 'staging',
+        }}
+        resolvedTheme="light"
+        onRuntimeError={vi.fn()}
+        onRequestAutoFix={onRequestAutoFix}
+        onRequestRollback={vi.fn()}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(container.querySelector('iframe')).not.toBeNull();
+    });
+    const iframe = container.querySelector('iframe') as HTMLIFrameElement;
+    const fakeContentWindow = { postMessage: vi.fn() } as unknown as Window;
+    Object.defineProperty(iframe, 'contentWindow', { configurable: true, value: fakeContentWindow });
+
+    act(() => {
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          origin: 'null',
+          source: fakeContentWindow,
+          data: {
+            channel: 'seed-workbench:action',
+            action: 'auto-fix',
+            appId: 'app-bom',
+            source: 'staging',
+            error: {
+              message: 'rows.filter is not a function',
+              stack: 'TypeError: rows.filter is not a function\n    at BomTable (App.tsx:24:18)',
+            },
+          },
+        }),
+      );
+    });
+
+    expect(workbenchCall).toHaveBeenCalledWith({
+      type: 'app.runtime_error',
+      appId: 'app-bom',
+      message: 'rows.filter is not a function',
+      stack: 'TypeError: rows.filter is not a function\n    at BomTable (App.tsx:24:18)',
+    });
+    expect(onRequestAutoFix).toHaveBeenCalledWith('app-bom', {
+      message: 'rows.filter is not a function',
+      stack: 'TypeError: rows.filter is not a function\n    at BomTable (App.tsx:24:18)',
+      source: 'staging',
+    });
+  });
+
+  it('renders SearchInput standalone mode with flex container so search icon never overlaps input text', () => {
+    const onChange = vi.fn();
+    const { container, getByRole } = render(
+      <SearchInput value="精油" onChange={onChange} placeholder="搜索 SKU" clearLabel="清除" />,
+    );
+    const root = container.firstElementChild as HTMLElement;
+    expect(root.className).toContain('flex');
+    expect(root.className).toContain('items-center');
+    const input = getByRole('searchbox') as HTMLInputElement;
+    expect(input.className).toContain('flex-1');
+    expect(input.className).not.toContain('pl-9');
+    const clearBtn = getByRole('button', { name: '清除' });
+    fireEvent.click(clearBtn);
+    expect(onChange).toHaveBeenCalledWith('');
   });
 });

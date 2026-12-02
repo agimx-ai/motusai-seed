@@ -43,6 +43,7 @@ export type WorkbenchSnapshot = {
 export type WorkbenchAppInspection = {
   appId: string;
   meta: WorkbenchAppMeta | null;
+  fileList?: string[];
   files: Record<string, string>;
   stagingFiles: Record<string, string>;
   ddl: string[];
@@ -75,7 +76,7 @@ export type WorkbenchRuntimeOperation =
   | { type: 'app.delete'; appId: string }
   | { type: 'app.update'; appId: string; name?: string; pinned?: boolean }
   | { type: 'app.select'; appId: string }
-  | { type: 'app.inspect'; appId?: string; includeCatalog?: boolean; includeUiCatalog?: boolean }
+  | { type: 'app.inspect'; appId?: string; files?: string[]; includeCatalog?: boolean; includeUiCatalog?: boolean; includeManifestAll?: boolean }
   | { type: 'staging.write'; appId: string; files: Record<string, string> }
   | { type: 'app.verify'; appId: string; target?: 'staging' | 'published'; runTypecheck?: boolean }
   | {

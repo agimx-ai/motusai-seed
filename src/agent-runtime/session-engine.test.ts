@@ -1,7 +1,7 @@
 import { access, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { createAssistantMessageEventStream } from '@earendil-works/pi-ai';
+import { createAssistantMessageEventStream, getSystemMessageText } from '@earendil-works/pi-ai';
 import { SessionManager } from '@earendil-works/pi-coding-agent';
 import { describe, expect, it, vi } from 'vitest';
 import { BuiltinMemoryStore } from './memory-store.mjs';
@@ -710,6 +710,200 @@ describe('builtin agent session-engine multimodal behavior', () => {
       await engine2.shutdown();
     } finally {
       await rm(dataPath, { recursive: true, force: true });
+    }
+  });
+
+  it('keeps static system prompt invariant across workbench-build turns and isolates inline vision images from disk tools', async () => {
+    const dataPath = await mkdtemp(join(tmpdir(), 'seed-session-prompt-cache-'));
+    try {
+      const config = normalizeBrainConfig(
+        {
+          default_profile_id: 'oai-vision',
+          profiles: [{ id: 'oai-vision', provider: 'openai', model: 'gpt-4o', api_key: 'sk-oai' }],
+        },
+        [],
+      );
+      const memory = new BuiltinMemoryStore(join(dataPath, 'memory', 'state.json'));
+      await memory.initialize('manual');
+      const skills = new BuiltinSkillRegistry(dataPath);
+      await skills.initialize();
+      const modelRuntime = await createBuiltinModelRuntime({ config, dataPath, cloudModels: [] });
+
+      let inspectCount = 0;
+      const invokeWorkbench = vi.fn(async (op: Record<string, unknown>) => {
+        if (op.type === 'app.inspect') {
+          inspectCount += 1;
+          return {
+            manifest: {
+              activeAppId: 'app-bom',
+              apps: [{ id: 'app-bom', name: inspectCount === 1 ? '空白应用' : 'BOM 明细' }],
+            },
+            app: {
+              appId: 'app-bom',
+              fileList: inspectCount === 1 ? ['meta.json', 'App.tsx'] : ['meta.json', 'App.tsx', 'i18n.ts'],
+              files: {
+                'meta.json': JSON.stringify({
+                  id: 'app-bom',
+                  name: inspectCount === 1 ? '空白应用' : 'BOM 明细',
+                  description: inspectCount === 1 ? 'Init' : 'Updated BOM viewer',
+                }),
+              },
+              ddl: [],
+              samples: {},
+              commits:
+                inspectCount === 1
+                  ? [{ oid: '1111111abcdef', message: 'init commit' }]
+                  : [
+                      { oid: '2222222abcdef', message: 'feat: update search box' },
+                      { oid: '1111111abcdef', message: 'init commit' },
+                    ],
+              ...(inspectCount >= 2
+                ? {
+                    lastRuntimeError: {
+                      message: 'TypeError: rows.filter is not a function',
+                      timestamp: '2026-12-02T00:00:00Z',
+                    },
+                  }
+                : {}),
+            },
+            dataCatalogMd: '# 业务数据目录（Data Catalog）\n\n## oms_bom_detail (`oms_bom_detail`)',
+            uiCatalogMd: '# @workbench/ui 组件目录\n- `SearchInput`',
+          };
+        }
+        return {};
+      });
+
+      const observedContexts: Array<{
+        systemMessages: Array<Parameters<typeof getSystemMessageText>[0]>;
+        userContents: Array<unknown>;
+      }> = [];
+      const spy = vi.spyOn(modelRuntime, 'streamSimple').mockImplementation((model, context) => {
+        observedContexts.push({
+          systemMessages: context.messages.filter((m) => m.role === 'system') as Array<Parameters<typeof getSystemMessageText>[0]>,
+          userContents: context.messages.filter((m) => m.role === 'user').map((m) => m.content),
+        });
+        const stream = createAssistantMessageEventStream();
+        queueMicrotask(() => {
+          const finalMsg = {
+            role: 'assistant' as const,
+            content: [{ type: 'text' as const, text: '收到' }],
+            api: model.api,
+            provider: model.provider,
+            model: model.id,
+            usage: {
+              input: 10,
+              output: 5,
+              cacheRead: 0,
+              cacheWrite: 0,
+              totalTokens: 15,
+              cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+            },
+            stopReason: 'stop' as const,
+            timestamp: Date.now(),
+          };
+          stream.push({ type: 'start', partial: { ...finalMsg, content: [] } });
+          stream.push({ type: 'text_start', contentIndex: 0, partial: { ...finalMsg, content: [{ type: 'text', text: '' }] } });
+          stream.push({ type: 'text_delta', contentIndex: 0, delta: '收到', partial: finalMsg });
+          stream.push({ type: 'text_end', contentIndex: 0, content: '收到', partial: finalMsg });
+          stream.push({ type: 'done', reason: 'stop', message: finalMsg });
+          stream.end();
+        });
+        return stream;
+      });
+
+      const engine = new BuiltinAgentSessionEngine(
+        dataPath,
+        () => config,
+        async () => modelRuntime,
+        memory,
+        skills,
+        vi.fn(),
+        async () => [],
+        undefined,
+        invokeWorkbench,
+      );
+      await engine.initialize();
+
+      const opened = await engine.openSession({
+        owner_id: 'builtin.workbench',
+        profile: 'workbench-build',
+        context_id: 'workbench-build:app-bom',
+      });
+
+      const waitRun = async (runId: string) => {
+        let cursor = 0;
+        for (let i = 0; i < 40; i += 1) {
+          const res = await engine.readRunEvents({ owner_id: 'builtin.workbench', run_id: runId, after: cursor, wait_ms: 200 });
+          cursor = res.next_cursor;
+          if (res.run.status !== 'running') return res.run;
+        }
+        throw new Error('Timed out waiting for run');
+      };
+
+      const run1 = await engine.submitMessage({
+        owner_id: 'builtin.workbench',
+        profile: 'workbench-build',
+        context_id: opened.context_id,
+        session_id: opened.session_id,
+        text: '第一轮建表',
+      });
+      expect((await waitRun(run1.run_id)).status).toBe('completed');
+
+      const run2 = await engine.submitMessage({
+        owner_id: 'builtin.workbench',
+        profile: 'workbench-build',
+        context_id: opened.context_id,
+        session_id: opened.session_id,
+        text: '是这个截图里的框',
+        attachments: [
+          {
+            kind: 'image',
+            name: 'image.png',
+            mimeType: 'image/png',
+            data: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+            size: 68,
+          },
+        ],
+      });
+      expect((await waitRun(run2.run_id)).status).toBe('completed');
+
+      // Static system message must not contain Pi CLI docs or volatile commits/errors, and must not emit a second system patch on turn 2.
+      expect(observedContexts).toHaveLength(2);
+      expect(observedContexts[0]?.systemMessages).toHaveLength(1);
+      expect(observedContexts[1]?.systemMessages).toHaveLength(1);
+      const renderedSystem0 = getSystemMessageText(observedContexts[0]!.systemMessages[0]!);
+      const renderedSystem1 = getSystemMessageText(observedContexts[1]!.systemMessages[0]!);
+      expect(renderedSystem0).toBe(renderedSystem1);
+      expect(renderedSystem0).toContain('Active Target App ID: app-bom');
+      expect(renderedSystem0).not.toContain('docs/tui.md');
+      expect(renderedSystem0).not.toContain('init commit');
+      expect(renderedSystem0).not.toContain('rows.filter');
+
+      // Persisted JSONL must contain only ONE system entry across both turns.
+      const stateRaw = await readFile(join(dataPath, 'builtin-sessions-state.json'), 'utf8');
+      const state = JSON.parse(stateRaw) as { contexts: Array<{ context_id: string; session_files: Record<string, string> }> };
+      const sessionFile = state.contexts.find((c) => c.context_id === opened.context_id)?.session_files[opened.session_id];
+      expect(sessionFile).toBeTruthy();
+      const entries = SessionManager.open(sessionFile!, dirname(sessionFile!)).getEntries();
+      const systemEntries = entries.filter((e) => e.type === 'message' && (e.message as { role?: string }).role === 'system');
+      expect(systemEntries).toHaveLength(1);
+
+      // Turn 2 user message delivers native ImageContent, dynamic <workbench_turn_state>, and NEVER emits misleading [Attached reference images: image.png].
+      const turn2UserParts = observedContexts[1]?.userContents[1] as Array<{ type: string; text?: string; mimeType?: string }>;
+      expect(Array.isArray(turn2UserParts)).toBe(true);
+      expect(turn2UserParts.some((p) => p.type === 'image' && p.mimeType === 'image/png')).toBe(true);
+      const turn2Text = turn2UserParts.find((p) => p.type === 'text')?.text ?? '';
+      expect(turn2Text).toContain('[Attached inline vision images: 1 image(s)');
+      expect(turn2Text).not.toContain('[Attached reference images: image.png]');
+      expect(turn2Text).toContain('<workbench_turn_state>');
+      expect(turn2Text).toContain('2222222 feat: update search box');
+      expect(turn2Text).toContain('rows.filter is not a function');
+
+      spy.mockRestore();
+      await new Promise((r) => setTimeout(r, 20));
+      await engine.shutdown();
+    } finally {
+      await rm(dataPath, { recursive: true, force: true }).catch(() => undefined);
     }
   });
 });

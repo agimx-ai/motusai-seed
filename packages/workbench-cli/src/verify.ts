@@ -27,6 +27,7 @@ export type VerifyWorkbenchAppOptions = {
   tscBinaryPath?: string;
   allowLocalSqlite?: boolean;
   rejectBlockingDialogs?: boolean;
+  baseUtilityClasses?: ReadonlySet<string>;
 };
 
 export type CompiledWorkbenchArtifacts = {
@@ -90,28 +91,40 @@ function isAllowedImport(specifier: string): boolean {
   return ALLOWED_IMPORT_SET.has(specifier);
 }
 
-async function compileWorkbenchCss(sourceFiles: Array<{ path: string; content: string }>): Promise<string> {
+let cachedDefaultBaseUtilitiesPromise: Promise<ReadonlySet<string>> | null = null;
+
+async function resolveDefaultBaseUtilities(workbenchRoot: string): Promise<ReadonlySet<string>> {
+  if (!cachedDefaultBaseUtilitiesPromise) {
+    cachedDefaultBaseUtilitiesPromise = (async () => {
+      const resourcesPath = (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath;
+      const candidatePaths = [
+        join(workbenchRoot, '..', 'dist', 'workbench-sandbox', 'base-utilities.json'),
+        fileURLToPath(new URL('../../../dist/workbench-sandbox/base-utilities.json', import.meta.url)),
+        join(process.cwd(), 'dist', 'workbench-sandbox', 'base-utilities.json'),
+        ...(resourcesPath ? [join(resourcesPath, 'dist', 'workbench-sandbox', 'base-utilities.json')] : []),
+      ];
+      for (const candidatePath of candidatePaths) {
+        try {
+          const raw = await readFile(candidatePath, 'utf8');
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed)) {
+            return new Set(parsed.filter((item): item is string => typeof item === 'string'));
+          }
+        } catch {
+          // Try next location.
+        }
+      }
+      return new Set<string>();
+    })();
+  }
+  return cachedDefaultBaseUtilitiesPromise;
+}
+
+async function compileWorkbenchCss(
+  sourceFiles: Array<{ path: string; content: string }>,
+  baseUtilityClasses?: ReadonlySet<string>,
+): Promise<string> {
   try {
-    const tailwindNode = await import('@tailwindcss/node');
-    const pkgBase = fileURLToPath(new URL('..', import.meta.url));
-    const compiler = await tailwindNode.compile(
-      `@import "tailwindcss";
-@theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --color-card: var(--card);
-  --color-muted: var(--muted);
-  --color-muted-foreground: var(--muted-foreground);
-  --color-border: var(--border);
-  --color-accent: var(--accent);
-  --color-accent-foreground: var(--accent-foreground);
-  --color-danger: var(--danger);
-}`,
-      {
-        base: pkgBase,
-        onDependency: () => undefined,
-      },
-    );
     const candidates = new Set<string>();
     const tokenRegex = /[a-zA-Z0-9_:\-[\]/.%#!()=&*>+~^$|]+/g;
     for (const file of sourceFiles) {
@@ -119,10 +132,53 @@ async function compileWorkbenchCss(sourceFiles: Array<{ path: string; content: s
       tokenRegex.lastIndex = 0;
       while ((match = tokenRegex.exec(file.content)) !== null) {
         const token = match[0];
-        if (token.length >= 2 && token.length <= 96) candidates.add(token);
+        if (token.length >= 2 && token.length <= 96 && !baseUtilityClasses?.has(token)) {
+          candidates.add(token);
+        }
       }
     }
-    return compiler.build([...candidates]);
+    if (candidates.size === 0) {
+      return '';
+    }
+    const tailwindNode = await import('@tailwindcss/node');
+    const pkgBase = fileURLToPath(new URL('..', import.meta.url));
+    const compiler = await tailwindNode.compile(
+      `@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/utilities.css" layer(utilities);
+@custom-variant dark (&:where(.dark, .dark *, [data-theme="dark"], [data-theme="dark"] *));
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-danger: var(--danger);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+}`,
+      {
+        base: pkgBase,
+        onDependency: () => undefined,
+      },
+    );
+    const compiled = compiler.build([...candidates]);
+    return compiled.includes('@layer utilities') ? compiled : '';
   } catch {
     // Graceful fallback when running outside full Tailwind resolution environment.
     return '/* workbench base styles loaded from sandbox host */\n';
@@ -374,10 +430,12 @@ export async function verifyWorkbenchApp(options: VerifyWorkbenchAppOptions): Pr
     }
   }
 
-  // 6. Tailwind CSS v4 incremental build
+  // 6. Tailwind CSS v4 incremental build (utilities-only delta on top of sandbox base.css)
   let appCss = '';
   if (!issues.some((issue) => issue.severity === 'error')) {
-    appCss = await compileWorkbenchCss(sourceFiles);
+    const baseUtilityClasses =
+      options.baseUtilityClasses ?? (await resolveDefaultBaseUtilities(options.workbenchRoot));
+    appCss = await compileWorkbenchCss(sourceFiles, baseUtilityClasses);
   }
 
   const ok = Boolean(meta && bundleJs && !issues.some((issue) => issue.severity === 'error'));

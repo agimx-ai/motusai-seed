@@ -413,7 +413,20 @@ const SANDBOX_BOOTSTRAP_JS = `
             React.createElement('div', { style: { display: 'flex', gap: '8px' } },
               React.createElement('button', {
                 type: 'button',
-                onClick: () => window.parent.postMessage({ channel: 'seed-workbench:action', action: 'auto-fix', appId: this.props.appId }, '*'),
+                onClick: () =>
+                  window.parent.postMessage(
+                    {
+                      channel: 'seed-workbench:action',
+                      action: 'auto-fix',
+                      appId: this.props.appId,
+                      source: this.props.source || 'published',
+                      error: {
+                        message: String(this.state.error?.message || this.state.error || ''),
+                        stack: String(this.state.error?.stack || ''),
+                      },
+                    },
+                    '*',
+                  ),
                 style: { padding: '6px 12px', borderRadius: '8px', border: 'none', background: 'var(--primary)', color: 'var(--primary-foreground)', cursor: 'pointer', fontSize: '12px' }
               }, '让 Agent 自动修复'),
               React.createElement('button', {

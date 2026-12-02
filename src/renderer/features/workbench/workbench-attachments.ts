@@ -49,6 +49,10 @@ export function parsePromptAttachmentsDisplay(rawText: string): {
   let cleaned = rawText;
   const attachedFileNames: string[] = [];
 
+  cleaned = cleaned.replace(/\n*<workbench_turn_state>[\s\S]*?<\/workbench_turn_state>\n*/g, '\n');
+
+  cleaned = cleaned.replace(/\n*\[Attached inline vision images:[^\]]*\]\n*/g, '\n');
+
   cleaned = cleaned.replace(/\n*\[Attached reference images:\s*([^\]]+)\]\n*/g, (_, list: string) => {
     for (const name of list.split(',')) {
       const trimmed = name.trim();

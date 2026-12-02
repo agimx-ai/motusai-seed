@@ -6,6 +6,9 @@ import {
   formatDataCatalogForContext,
   formatWorkbenchCopilotContext,
   formatWorkbenchLiveContext,
+  formatWorkbenchStaticContext,
+  formatWorkbenchTurnState,
+  normalizeAskUserParams,
 } from './workbench-tools.mjs';
 
 describe('workbench-build agent tools', () => {
@@ -495,5 +498,51 @@ describe('ask_user interactive question tool', () => {
     expect(copilotWithLargeCatalog).toContain('### Authorized Data Catalog');
     expect(copilotWithLargeCatalog).toContain('## 数据集_12 (`ds_12`)');
     expect(copilotWithLargeCatalog).toContain('`ds_12.parent_id` -> `ds_1.id`');
+  });
+
+  it('separates session-invariant static context from per-turn dynamic state and forwards files filter on workbench_inspect', async () => {
+    const inspection = {
+      manifest: {
+        activeAppId: 'quality-daily',
+        apps: [{ id: 'quality-daily', name: '质量日报' }],
+      },
+      app: {
+        appId: 'quality-daily',
+        fileList: ['App.tsx', 'schema.ts'],
+        files: { 'meta.json': JSON.stringify({ description: '日报工具', datasets: ['mes.work_orders'] }) },
+        ddl: ['CREATE TABLE notes (id TEXT PRIMARY KEY)'],
+        samples: {},
+        commits: [{ oid: 'abcdef1234567890', message: 'feat: init' }],
+        lastRuntimeError: {
+          message: 'TypeError: x is not a function',
+          timestamp: '2026-12-02T00:00:00Z',
+        },
+      },
+      dataCatalogMd: '# Catalog',
+      uiCatalogMd: `${'# UI\n'}${'- ComponentA\n'.repeat(220)}`,
+    };
+
+    const staticMd = formatWorkbenchStaticContext(inspection);
+    expect(staticMd).toContain('- Active Target App ID: quality-daily');
+    expect(staticMd).not.toContain('abcdef1');
+    expect(staticMd).not.toContain('x is not a function');
+    expect(staticMd).not.toContain('CREATE TABLE notes');
+    expect(staticMd.length).toBeGreaterThan(2100);
+
+    const turnState = formatWorkbenchTurnState(inspection, 'build');
+    expect(turnState.startsWith('<workbench_turn_state>')).toBe(true);
+    expect(turnState.endsWith('</workbench_turn_state>')).toBe(true);
+    expect(turnState).toContain('quality-daily (质量日报)');
+    expect(turnState).toContain('abcdef1 feat: init');
+    expect(turnState).toContain('TypeError: x is not a function');
+
+    const invoke = vi.fn(async () => ({ ok: true }));
+    const tools = buildWorkbenchBuildTools(invoke, { appId: 'quality-daily' });
+    const inspectTool = tools.find((tool) => tool.name === 'workbench_inspect')!;
+    await inspectTool.execute('call-inspect-files', { files: ['App.tsx'] }, undefined, undefined, {} as never);
+    expect(invoke).toHaveBeenCalledWith(
+      { type: 'app.inspect', appId: 'quality-daily', files: ['App.tsx'] },
+      undefined,
+    );
   });
 });
