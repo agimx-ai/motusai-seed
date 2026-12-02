@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import i18next from 'i18next';
 import { I18nextProvider } from 'react-i18next';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -2532,5 +2532,130 @@ describe('WorkbenchAssistantPanel dual-mode layout', () => {
       expect(container.querySelector('[data-slot="workbench-drop-overlay"]')).toBeNull();
       expect(screen.getAllByText('helper.ts')).toHaveLength(1);
     });
+  });
+
+  it('switches docked copilot ModelPicker to iconOnly when narrow and restores full label when widened', async () => {
+    Object.defineProperty(window, 'motusSeed', {
+      configurable: true,
+      value: {
+        workbenchBuildSession: vi.fn(async () => ({
+          context_id: 'workbench-copilot:app-narrow-header',
+          session_id: 'sess-narrow-1',
+          messages: [],
+        })),
+        agentSettingsSnapshot: vi.fn(async () => ({
+          models: [
+            {
+              id: 'gpt-6-luna',
+              name: 'GPT-6 Luna',
+              provider: 'openai',
+              is_default: true,
+              thinking_levels: ['off', 'medium', 'high'],
+              input_modalities: ['text', 'image'],
+            },
+          ],
+          custom_profiles: [],
+          default_model_profile_id: 'gpt-6-luna',
+          memory: { mode: 'manual', revision: 0, entries: [] },
+          skills: [],
+        })),
+        subscribe: vi.fn(() => () => {}),
+        workbenchVoiceStart: vi.fn(async () => ({ sessionId: 'voice-narrow-1' })),
+        workbenchVoiceStop: vi.fn(async () => ({ text: '', durationMs: 0 })),
+        workbenchVoiceCancel: vi.fn(async () => ({ ok: true as const })),
+      },
+    });
+
+    const PrevResizeObserver = globalThis.ResizeObserver;
+    const observers: Array<{ callback: ResizeObserverCallback; targets: Element[] }> = [];
+    globalThis.ResizeObserver = class MockResizeObserver {
+      private record: { callback: ResizeObserverCallback; targets: Element[] };
+      constructor(callback: ResizeObserverCallback) {
+        this.record = { callback, targets: [] };
+        observers.push(this.record);
+      }
+      observe(target: Element) {
+        this.record.targets.push(target);
+      }
+      unobserve() {}
+      disconnect() {}
+    };
+
+    try {
+      const i18n = i18next.createInstance();
+      void i18n.init({ lng: 'zh-CN', defaultNS: 'app', resources: seedI18nResources, initAsync: false });
+
+      const { container } = render(
+        <I18nextProvider i18n={i18n}>
+          <WorkbenchAssistantPanel
+            appId="app-narrow-header"
+            appName="渠道库存分析"
+            profile="workbench-copilot"
+            presentation="docked"
+            resolvedTheme="light"
+            open
+            onOpenChange={vi.fn()}
+            onToggleCopilotDock={vi.fn()}
+          />
+        </I18nextProvider>,
+      );
+
+      await waitFor(() => {
+        expect(container.querySelector('[data-slot="model-picker"]')).toBeTruthy();
+      });
+
+      const trigger = screen.getByRole('button', { name: '默认模型: GPT-6 Luna' });
+      expect(trigger.getAttribute('data-icon-only')).toBe('true');
+      expect(container.querySelector('[data-slot="model-picker-label"]')).toBeNull();
+
+      const titleEl = screen.getByText('业务助手');
+      const headerEl = titleEl.parentElement?.parentElement as HTMLElement;
+      expect(headerEl).toBeTruthy();
+
+      let currentHeaderWidth = 440;
+      vi.spyOn(headerEl, 'getBoundingClientRect').mockImplementation(
+        () =>
+          ({
+            width: currentHeaderWidth,
+            height: 44,
+            top: 0,
+            left: 0,
+            right: currentHeaderWidth,
+            bottom: 44,
+            x: 0,
+            y: 0,
+            toJSON: () => ({}),
+          }) as DOMRect,
+      );
+
+      act(() => {
+        for (const obs of observers) {
+          if (obs.targets.includes(headerEl)) {
+            obs.callback([], {} as ResizeObserver);
+          }
+        }
+      });
+
+      await waitFor(() => {
+        expect(screen.getByRole('button', { name: '默认模型: GPT-6 Luna' }).getAttribute('data-icon-only')).toBeNull();
+        expect(container.querySelector('[data-slot="model-picker-label"]')).toBeTruthy();
+      });
+
+      currentHeaderWidth = 340;
+      act(() => {
+        for (const obs of observers) {
+          if (obs.targets.includes(headerEl)) {
+            obs.callback([], {} as ResizeObserver);
+          }
+        }
+      });
+
+      await waitFor(() => {
+        expect(screen.getByRole('button', { name: '默认模型: GPT-6 Luna' }).getAttribute('data-icon-only')).toBe('true');
+        expect(container.querySelector('[data-slot="model-picker-label"]')).toBeNull();
+      });
+    } finally {
+      globalThis.ResizeObserver = PrevResizeObserver;
+    }
   });
 });

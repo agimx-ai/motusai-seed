@@ -25,6 +25,7 @@ import {
   Fragment,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -151,6 +152,7 @@ import { workbenchSidebar } from './workbench-sidebar-store';
 
 export const COPILOT_LAUNCHER_SIZE = 40;
 export const COPILOT_CORNER_INSET = 16;
+export const COPILOT_HEADER_ICON_ONLY_THRESHOLD = 396;
 
 export type CopilotCorner = 'bottom-right' | 'bottom-left' | 'top-right' | 'top-left';
 export type CopilotDockMode = 'floating' | 'docked';
@@ -356,6 +358,8 @@ export function WorkbenchAssistantPanel({
       : computeCopilotCardSize(1280, 800),
   );
   const floatingHostRef = useRef<HTMLDivElement>(null);
+  const copilotHeaderRef = useRef<HTMLDivElement>(null);
+  const [copilotHeaderWidth, setCopilotHeaderWidth] = useState<number | null>(null);
   const [floatingHostSize, setFloatingHostSize] = useState(() =>
     typeof window !== 'undefined'
       ? { width: window.innerWidth, height: window.innerHeight }
@@ -423,6 +427,32 @@ export function WorkbenchAssistantPanel({
       observer?.disconnect();
     };
   }, [isFloatingCopilot]);
+
+  useLayoutEffect(() => {
+    if (!isCopilot || !open) {
+      setCopilotHeaderWidth(null);
+      return;
+    }
+    const el = copilotHeaderRef.current;
+    if (!el) {
+      setCopilotHeaderWidth(null);
+      return;
+    }
+    const syncHeaderWidth = () => {
+      const nextW = el.getBoundingClientRect().width;
+      setCopilotHeaderWidth((prev) => {
+        const normalized = nextW > 0 ? nextW : null;
+        return prev === normalized ? prev : normalized;
+      });
+    };
+    syncHeaderWidth();
+    if (typeof ResizeObserver === 'undefined') {
+      return;
+    }
+    const observer = new ResizeObserver(syncHeaderWidth);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [isCopilot, open, isDockedCopilot]);
 
   const editorRef = useRef<PromptRichEditorHandle>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -1615,6 +1645,14 @@ export function WorkbenchAssistantPanel({
     />
   );
 
+  const effectiveCopilotHeaderWidth =
+    copilotHeaderWidth && copilotHeaderWidth > 0
+      ? copilotHeaderWidth
+      : isDockedCopilot
+        ? 360
+        : copilotCardSize.width;
+  const copilotModelIconOnly = isCopilot && effectiveCopilotHeaderWidth < COPILOT_HEADER_ICON_ONLY_THRESHOLD;
+
   const headerModelAndReset = (
     <>
       {models.length > 0 && (
@@ -1625,21 +1663,27 @@ export function WorkbenchAssistantPanel({
           disabled={busy}
           searchable={models.length >= 6}
           size="sm"
+          iconOnly={copilotModelIconOnly}
           surfaceVariant={isDockedCopilot ? 'solid' : 'glass'}
           appearance={resolvedTheme === 'dark' ? 'dark' : 'light'}
           thinkingValue={selectedThinking}
           onThinkingChange={handleSelectThinking}
           thinkingLabels={thinkingLabels}
           ariaLabelPrefix={t('workbench.builder.defaultModel')}
+          className={copilotModelIconOnly ? 'shrink-0' : 'min-w-0 shrink'}
           triggerClassName={
-            isDockedCopilot
-              ? 'h-7 max-w-[144px] min-w-0 gap-1.5 px-2 text-[12px] text-muted-foreground hover:bg-muted/80 hover:text-foreground'
-              : 'h-7 max-w-[144px] min-w-0 gap-1.5 px-2 text-[12px] text-muted-foreground hover:bg-black/[0.05] hover:text-foreground dark:hover:bg-white/[0.08]'
+            copilotModelIconOnly
+              ? isDockedCopilot
+                ? 'h-7 w-7 justify-center gap-0 p-0 text-muted-foreground hover:bg-muted hover:text-foreground'
+                : 'h-7 w-7 justify-center gap-0 p-0 text-muted-foreground hover:bg-black/[0.05] hover:text-foreground dark:hover:bg-white/[0.08]'
+              : isDockedCopilot
+                ? 'h-7 max-w-[144px] min-w-0 gap-1.5 px-2 text-[12px] text-muted-foreground hover:bg-muted/80 hover:text-foreground'
+                : 'h-7 max-w-[144px] min-w-0 gap-1.5 px-2 text-[12px] text-muted-foreground hover:bg-black/[0.05] hover:text-foreground dark:hover:bg-white/[0.08]'
           }
         />
       )}
       {isCopilot && (
-        <div ref={historyPopoverRef} className="relative">
+        <div ref={historyPopoverRef} className="relative shrink-0">
           <Tooltip content={historyOpen ? undefined : t('workbench.copilot.history')} side="bottom">
             <button
               type="button"
@@ -1743,7 +1787,7 @@ export function WorkbenchAssistantPanel({
           onClick={() => void handleReset()}
           disabled={busy || resetting}
           aria-label={t('workbench.builder.reset')}
-          className="grid h-7 w-7 place-items-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-40"
+          className="grid h-7 w-7 shrink-0 place-items-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-40"
         >
           <RotateCcw size={13} />
         </button>
@@ -2447,7 +2491,7 @@ export function WorkbenchAssistantPanel({
               ? t('workbench.assistant.dockToFloating', '转为悬浮窗')
               : t('workbench.assistant.dockToSide', '停靠到右侧')
           }
-          className="grid h-7 w-7 cursor-pointer place-items-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+          className="grid h-7 w-7 shrink-0 cursor-pointer place-items-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
         >
           {isDockedCopilot ? <PictureInPicture2 size={14} /> : <PanelRight size={14} />}
         </button>
@@ -2458,6 +2502,7 @@ export function WorkbenchAssistantPanel({
       <>
         {/* Integrated Header */}
         <div
+          ref={copilotHeaderRef}
           draggable={!isDockedCopilot ? false : undefined}
           onDragStart={!isDockedCopilot ? (event) => event.preventDefault() : undefined}
           onPointerDown={!isDockedCopilot ? (event) => startSurfaceDrag(event, false) : undefined}
@@ -2484,7 +2529,7 @@ export function WorkbenchAssistantPanel({
                 type="button"
                 onClick={() => onOpenChange(false)}
                 aria-label={t('workbench.assistant.collapse', '收起')}
-                className="grid h-7 w-7 cursor-pointer place-items-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                className="grid h-7 w-7 shrink-0 cursor-pointer place-items-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
               >
                 <Minus size={15} />
               </button>

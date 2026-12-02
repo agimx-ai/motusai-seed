@@ -683,4 +683,31 @@ describe('ModelPicker global component', () => {
     const sideCard = document.body.querySelector<HTMLElement>('[data-slot="model-picker-detail-card"]');
     expect(sideCard?.getAttribute('data-plugin-view-portal')).toBe('com.example.plugin');
   });
+
+  it('renders a compact icon-only trigger when iconOnly is true while preserving aria-label and selection flow', () => {
+    const onChange = vi.fn();
+    const { container } = render(
+      <ModelPicker
+        models={[
+          { id: 'gpt-6-luna', name: 'GPT-6 Luna', thinkingLevels: ['off', 'medium', 'high'] },
+          { id: 'deepseek-r1', name: 'DeepSeek R1', thinkingLevels: ['low', 'high'] },
+        ]}
+        value="gpt-6-luna"
+        thinkingValue="medium"
+        onThinkingChange={vi.fn()}
+        onChange={onChange}
+        size="sm"
+        iconOnly
+      />,
+    );
+
+    const trigger = screen.getByRole('button', { name: '模型: GPT-6 Luna' });
+    expect(trigger.getAttribute('data-icon-only')).toBe('true');
+    expect(container.querySelector('[data-slot="model-picker-label"]')).toBeNull();
+    expect(container.querySelector('[data-slot="model-picker-thinking-badge"]')).toBeNull();
+
+    fireEvent.click(trigger);
+    fireEvent.click(screen.getByRole('option', { name: /DeepSeek R1/ }));
+    expect(onChange).toHaveBeenCalledWith('deepseek-r1');
+  });
 });

@@ -10,6 +10,7 @@ import {
 import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { cn } from '../primitives/utils';
+import { Tooltip } from '../primitives/tooltip';
 import { usePluginStyleScope } from '../style-scope';
 import { useReducedMotion } from '../use-reduced-motion';
 import { DiscreteSlider } from './DiscreteSlider';
@@ -249,6 +250,7 @@ export type ModelPickerProps = Omit<React.ComponentProps<'div'>, 'onChange' | 'd
   thinkingValue?: string;
   onThinkingChange?: (level: string) => void;
   thinkingLabels?: ModelPickerThinkingLabels;
+  iconOnly?: boolean;
   triggerClassName?: string;
   placeholder?: string;
   unavailableText?: string;
@@ -277,6 +279,7 @@ export function ModelPicker({
   thinkingValue,
   onThinkingChange,
   thinkingLabels,
+  iconOnly = false,
   triggerClassName,
   placeholder = '选择模型',
   unavailableText = '模型不可用',
@@ -345,6 +348,7 @@ export function ModelPicker({
     hasThinkingHandler && selected && resolvedThinkingValue
       ? resolvedThinkingLabels.levels[resolvedThinkingValue] || resolvedThinkingValue
       : '';
+  const iconOnlyTooltip = thinkingDisplayLabel ? `${displayLabel} · ${thinkingDisplayLabel}` : displayLabel;
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     return q ? models.filter((model) => `${model.name} ${model.provider ?? ''}`.toLowerCase().includes(q)) : models;
@@ -1188,73 +1192,88 @@ export function ModelPicker({
 
   return (
     <div ref={rootRef} data-slot="model-picker" className={cn('relative inline-flex max-w-full', className)} {...props}>
-      <button
-        ref={triggerRef}
-        type="button"
-        disabled={isTriggerDisabled}
-        aria-haspopup="listbox"
-        aria-expanded={open}
-        aria-controls={open ? listId : undefined}
-        aria-busy={loading || undefined}
-        aria-label={`${ariaLabelPrefix}: ${displayLabel}`}
-        onClick={() => (open ? close(selected?.id, 'pointer') : show())}
-        onKeyDown={onTriggerKey}
-        className={cn(
-          'flex max-w-full cursor-pointer items-center outline-none transition-colors focus-visible:ring-2 focus-visible:ring-black/15 disabled:pointer-events-none disabled:opacity-50 dark:focus-visible:ring-white/25',
-          size === 'form'
-            ? 'h-[var(--text-input-height)] gap-2 rounded-[var(--radius-control)] border border-input bg-card px-[var(--text-input-padding-x)] text-[var(--text-input-font-size)] font-normal text-foreground hover:bg-muted'
-            : size === 'sm'
-              ? 'h-8 max-w-[180px] gap-2 rounded-full pr-2 pl-2 text-[13px] font-medium text-black/90 hover:bg-black/[0.05] dark:text-white/90 dark:hover:bg-white/[0.07]'
-              : 'h-8 max-w-[230px] gap-2 rounded-full pr-2 pl-2.5 text-[13px] font-medium text-black/90 hover:bg-black/[0.05] dark:text-white/90 dark:hover:bg-white/[0.07]',
-          phase !== 'closed' && 'opacity-0',
-          triggerClassName,
-        )}
-      >
-        <span ref={triggerIconRef} className="grid size-4 shrink-0 place-items-center">
-          <AnimatePresence mode="popLayout" initial={false}>
-            <motion.span
-              key={selected?.id ?? '__empty__'}
-              variants={swapVariants}
-              initial="enter"
-              animate="center"
-              exit="exit"
-              transition={roll ? ROLL : INSTANT}
-              className="col-start-1 row-start-1 grid size-4 place-items-center"
-            >
-              {selected ? (
-                renderModelIcon(selected)
-              ) : (
-                <BrainCircuit className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.8} aria-hidden="true" />
-              )}
-            </motion.span>
-          </AnimatePresence>
-        </span>
-        <span
-          data-slot="model-picker-label"
-          className="min-w-0 overflow-hidden text-ellipsis whitespace-nowrap"
-        >
-          <RollingText text={displayLabel} roll={roll} />
-        </span>
-        {thinkingDisplayLabel && (
-          <span
-            data-slot="model-picker-thinking-badge"
-            className="shrink-0 rounded-full bg-black/[0.06] px-1.5 py-[1px] text-[10.5px] font-medium leading-[14px] text-black/60 dark:bg-white/[0.1] dark:text-white/65"
-          >
-            {thinkingDisplayLabel}
-          </span>
-        )}
-        <motion.span
-          className={cn('grid shrink-0 place-items-center', size === 'form' && 'ml-auto')}
-          animate={{ opacity: phase === 'closed' ? (loading ? 1 : 0.45) : 0 }}
-          transition={reduced || phase !== 'closed' ? INSTANT : { duration: 0.25 }}
-        >
-          {loading ? (
-            <LoaderCircle className="size-3.5 shrink-0 animate-spin text-muted-foreground" aria-hidden="true" />
-          ) : (
-            <ChevronsUpDown className="size-3.5" />
+      <Tooltip content={iconOnly ? iconOnlyTooltip : undefined} side="bottom">
+        <button
+          ref={triggerRef}
+          type="button"
+          disabled={isTriggerDisabled}
+          aria-haspopup="listbox"
+          aria-expanded={open}
+          aria-controls={open ? listId : undefined}
+          aria-busy={loading || undefined}
+          aria-label={`${ariaLabelPrefix}: ${displayLabel}`}
+          data-icon-only={iconOnly ? 'true' : undefined}
+          onClick={() => (open ? close(selected?.id, 'pointer') : show())}
+          onKeyDown={onTriggerKey}
+          className={cn(
+            'flex max-w-full cursor-pointer items-center outline-none transition-colors focus-visible:ring-2 focus-visible:ring-black/15 disabled:pointer-events-none disabled:opacity-50 dark:focus-visible:ring-white/25',
+            size === 'form'
+              ? iconOnly
+                ? 'h-[var(--text-input-height)] w-[var(--text-input-height)] justify-center gap-0 rounded-[var(--radius-control)] border border-input bg-card p-0 text-foreground hover:bg-muted'
+                : 'h-[var(--text-input-height)] gap-2 rounded-[var(--radius-control)] border border-input bg-card px-[var(--text-input-padding-x)] text-[var(--text-input-font-size)] font-normal text-foreground hover:bg-muted'
+              : size === 'sm'
+                ? iconOnly
+                  ? 'h-7 w-7 justify-center gap-0 rounded-full p-0 text-black/75 hover:bg-black/[0.05] hover:text-black/90 dark:text-white/75 dark:hover:bg-white/[0.07] dark:hover:text-white/90'
+                  : 'h-8 max-w-[180px] gap-2 rounded-full pr-2 pl-2 text-[13px] font-medium text-black/90 hover:bg-black/[0.05] dark:text-white/90 dark:hover:bg-white/[0.07]'
+                : iconOnly
+                  ? 'h-8 w-8 justify-center gap-0 rounded-full p-0 text-black/75 hover:bg-black/[0.05] hover:text-black/90 dark:text-white/75 dark:hover:bg-white/[0.07] dark:hover:text-white/90'
+                  : 'h-8 max-w-[230px] gap-2 rounded-full pr-2 pl-2.5 text-[13px] font-medium text-black/90 hover:bg-black/[0.05] dark:text-white/90 dark:hover:bg-white/[0.07]',
+            phase !== 'closed' && 'opacity-0',
+            triggerClassName,
           )}
-        </motion.span>
-      </button>
+        >
+          <span ref={triggerIconRef} className="grid size-4 shrink-0 place-items-center">
+            <AnimatePresence mode="popLayout" initial={false}>
+              <motion.span
+                key={selected?.id ?? '__empty__'}
+                variants={swapVariants}
+                initial="enter"
+                animate="center"
+                exit="exit"
+                transition={roll ? ROLL : INSTANT}
+                className="col-start-1 row-start-1 grid size-4 place-items-center"
+              >
+                {iconOnly && loading ? (
+                  <LoaderCircle className="size-3.5 shrink-0 animate-spin text-muted-foreground" aria-hidden="true" />
+                ) : selected ? (
+                  renderModelIcon(selected)
+                ) : (
+                  <BrainCircuit className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.8} aria-hidden="true" />
+                )}
+              </motion.span>
+            </AnimatePresence>
+          </span>
+          {!iconOnly && (
+            <>
+              <span
+                data-slot="model-picker-label"
+                className="min-w-0 overflow-hidden text-ellipsis whitespace-nowrap"
+              >
+                <RollingText text={displayLabel} roll={roll} />
+              </span>
+              {thinkingDisplayLabel && (
+                <span
+                  data-slot="model-picker-thinking-badge"
+                  className="shrink-0 rounded-full bg-black/[0.06] px-1.5 py-[1px] text-[10.5px] font-medium leading-[14px] text-black/60 dark:bg-white/[0.1] dark:text-white/65"
+                >
+                  {thinkingDisplayLabel}
+                </span>
+              )}
+              <motion.span
+                className={cn('grid shrink-0 place-items-center', size === 'form' && 'ml-auto')}
+                animate={{ opacity: phase === 'closed' ? (loading ? 1 : 0.45) : 0 }}
+                transition={reduced || phase !== 'closed' ? INSTANT : { duration: 0.25 }}
+              >
+                {loading ? (
+                  <LoaderCircle className="size-3.5 shrink-0 animate-spin text-muted-foreground" aria-hidden="true" />
+                ) : (
+                  <ChevronsUpDown className="size-3.5" />
+                )}
+              </motion.span>
+            </>
+          )}
+        </button>
+      </Tooltip>
 
       {portalContent}
     </div>
