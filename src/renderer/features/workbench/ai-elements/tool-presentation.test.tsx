@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import i18next from 'i18next';
 import { I18nextProvider } from 'react-i18next';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { seedI18nResources } from '../../../i18n/resources';
 import { ChainOfThought, type ChainOfThoughtStep } from './ChainOfThought';
+import { MessageToolbar } from './Message';
 import {
   PluginToolDisplayNamesProvider,
   formatWorkbenchToolTitle,
@@ -577,5 +578,54 @@ describe('workbench tool presentation & i18n', () => {
     const expandedList = container.querySelector('.border-l')!;
     expect(expandedList.querySelectorAll('button')).toHaveLength(0);
     expect(container.querySelector('pre')).toBeNull();
+  });
+
+  it('copies assistant response via Electron motusWindow.copyText even when navigator.clipboard fails', async () => {
+    const origMotusWindow = window.motusWindow;
+    const origClipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+    const copyText = vi.fn(async () => undefined);
+    const navWriteText = vi.fn(async () => {
+      throw new Error('NotAllowedError');
+    });
+
+    Object.defineProperty(window, 'motusWindow', {
+      configurable: true,
+      value: { ...(origMotusWindow ?? {}), copyText },
+    });
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: navWriteText },
+    });
+
+    try {
+      render(
+        <MessageToolbar
+          from="assistant"
+          timestamp={Date.now()}
+          copyText="全渠道近90天销量合计 2,023,552 件"
+          copyLabel="复制"
+          copiedLabel="已复制"
+        />,
+      );
+
+      const copyBtn = screen.getByRole('button', { name: '复制' });
+      fireEvent.click(copyBtn);
+
+      await waitFor(() => {
+        expect(copyText).toHaveBeenCalledExactlyOnceWith('全渠道近90天销量合计 2,023,552 件');
+        expect(screen.getByRole('button', { name: '已复制' })).toBeTruthy();
+      });
+      expect(navWriteText).not.toHaveBeenCalled();
+    } finally {
+      Object.defineProperty(window, 'motusWindow', {
+        configurable: true,
+        value: origMotusWindow,
+      });
+      if (origClipboard) {
+        Object.defineProperty(navigator, 'clipboard', origClipboard);
+      } else {
+        delete (navigator as unknown as Record<string, unknown>).clipboard;
+      }
+    }
   });
 });

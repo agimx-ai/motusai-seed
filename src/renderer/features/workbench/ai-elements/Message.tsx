@@ -160,8 +160,15 @@ export function MessageToolbar({
 
   const handleCopy = async () => {
     if (!trimmedCopy) return;
+    const textToCopy = copyText ?? trimmedCopy;
     try {
-      await navigator.clipboard?.writeText(copyText ?? trimmedCopy);
+      if (typeof window.motusWindow?.copyText === 'function') {
+        await window.motusWindow.copyText(textToCopy);
+      } else if (typeof navigator.clipboard?.writeText === 'function') {
+        await navigator.clipboard.writeText(textToCopy);
+      } else {
+        return;
+      }
       setCopied(true);
       if (timerRef.current !== null) window.clearTimeout(timerRef.current);
       timerRef.current = window.setTimeout(() => {
