@@ -84,27 +84,58 @@ export const DataCatalogSchema = z.object({
 });
 export type DataCatalog = z.infer<typeof DataCatalogSchema>;
 
-export const DatasetFilterOpSchema = z.enum(['eq', 'neq', 'gt', 'gte', 'lt', 'lte', 'in', 'contains', 'between']);
+export const DatasetFilterOpSchema = z.enum([
+  'eq',
+  'neq',
+  'gt',
+  'gte',
+  'lt',
+  'lte',
+  'in',
+  'not_in',
+  'contains',
+  'not_contains',
+  'starts_with',
+  'between',
+  'is_null',
+  'is_not_null',
+]);
 export type DatasetFilterOp = z.infer<typeof DatasetFilterOpSchema>;
 
 export const DatasetFilterSchema = z.object({
   field: z.string().min(1).max(64),
   op: DatasetFilterOpSchema,
-  value: z.unknown(),
+  value: z.unknown().optional(),
 });
 export type DatasetFilter = z.infer<typeof DatasetFilterSchema>;
 
+export const DatasetTimeBucketSchema = z.object({
+  field: z.string().min(1).max(64),
+  bucket: z.enum(['day', 'week', 'month', 'quarter', 'year']),
+  as: z.string().regex(/^[a-zA-Z_][a-zA-Z0-9_]{0,63}$/),
+});
+export type DatasetTimeBucket = z.infer<typeof DatasetTimeBucketSchema>;
+
+export const DatasetSearchSchema = z.object({
+  text: z.string().min(1).max(200),
+  fields: z.array(z.string().min(1).max(64)).max(24).optional(),
+});
+export type DatasetSearch = z.infer<typeof DatasetSearchSchema>;
+
 export const DatasetAggregateMetricSchema = z.object({
   as: z.string().regex(/^[a-zA-Z_][a-zA-Z0-9_]{0,63}$/),
-  fn: z.enum(['count', 'sum', 'avg', 'min', 'max']),
+  fn: z.enum(['count', 'count_distinct', 'sum', 'avg', 'min', 'max']),
   field: z.string().min(1).max(64).optional(),
 });
 
 export const DatasetQuerySchema = z.object({
-  filters: z.array(DatasetFilterSchema).max(32).optional(),
   select: z.array(z.string().min(1).max(64)).max(100).optional(),
+  filters: z.array(DatasetFilterSchema).max(32).optional(),
+  search: DatasetSearchSchema.optional(),
   group_by: z.array(z.string().min(1).max(64)).max(8).optional(),
+  time_buckets: z.array(DatasetTimeBucketSchema).max(4).optional(),
   metrics: z.array(DatasetAggregateMetricSchema).max(16).optional(),
+  having: z.array(DatasetFilterSchema).max(16).optional(),
   sort: z
     .array(
       z.object({
@@ -116,13 +147,16 @@ export const DatasetQuerySchema = z.object({
     .optional(),
   page: z.number().int().min(1).max(10_000).default(1),
   page_size: z.number().int().min(1).max(500).default(50),
+  bypass_cache: z.boolean().optional(),
 });
 export type DatasetQuery = z.infer<typeof DatasetQuerySchema>;
 
 export const DatasetQueryResultSchema = z.object({
   dataset_id: z.string().min(1),
   rows: z.array(z.record(z.string(), z.unknown())),
-  total: z.number().int().min(0),
+  total: z.number().int().min(0).nullable(),
+  has_more: z.boolean().optional(),
+  next_cursor: z.string().nullable().optional(),
   page: z.number().int().min(1),
   page_size: z.number().int().min(1),
   cache_policy: CachePolicySchema,

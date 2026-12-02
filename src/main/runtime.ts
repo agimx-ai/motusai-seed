@@ -3765,51 +3765,101 @@ export class SeedRuntime {
         return result;
       }
       if (operation.type === 'dataset.query') {
-        const queryInput = z
-          .object({
-            type: z.literal('dataset.query'),
-            appId: z.string().min(1).max(64).optional(),
-            datasetId: z.string().regex(/^[a-zA-Z0-9._-]{1,128}$/),
-            query: z
-              .object({
-                select: z.array(z.string().min(1).max(64)).max(100).optional(),
-                filters: z
-                  .array(
-                    z.object({
-                      field: z.string().min(1).max(64),
-                      op: z.string().min(1).max(32),
-                      value: z.unknown(),
-                    }),
-                  )
-                  .max(32)
-                  .optional(),
-                group_by: z.array(z.string().min(1).max(64)).max(16).optional(),
-                metrics: z
-                  .array(
-                    z.object({
-                      as: z.string().min(1).max(64),
-                      fn: z.enum(['count', 'sum', 'avg', 'min', 'max']),
+        const safeAlias = z
+          .string()
+          .regex(/^[a-zA-Z_][a-zA-Z0-9_]{0,63}$/, '别名仅允许英文字母、数字和下划线，且以字母或下划线开头');
+        const filterOpSchema = z.enum([
+          'eq',
+          'neq',
+          'gt',
+          'gte',
+          'lt',
+          'lte',
+          'in',
+          'not_in',
+          'contains',
+          'not_contains',
+          'starts_with',
+          'between',
+          'is_null',
+          'is_not_null',
+        ]);
+        const filterItemSchema = z.object({
+          field: z.string().min(1).max(64),
+          op: filterOpSchema,
+          value: z.unknown().optional(),
+        });
+        const datasetQueryInputSchema = z.object({
+          type: z.literal('dataset.query'),
+          appId: z.string().min(1).max(64).optional(),
+          datasetId: z.string().regex(/^[a-zA-Z0-9._-]{1,128}$/),
+          query: z
+            .object({
+              select: z.array(z.string().min(1).max(64)).max(100).optional(),
+              filters: z.array(filterItemSchema).max(32).optional(),
+              search: z
+                .object({
+                  text: z.string().min(1).max(200),
+                  fields: z.array(z.string().min(1).max(64)).max(24).optional(),
+                })
+                .optional(),
+              group_by: z.array(z.string().min(1).max(64)).max(16).optional(),
+              time_buckets: z
+                .array(
+                  z.object({
+                    field: z.string().min(1).max(64),
+                    bucket: z.enum(['day', 'week', 'month', 'quarter', 'year']),
+                    as: safeAlias,
+                  }),
+                )
+                .max(4)
+                .optional(),
+              metrics: z
+                .array(
+                  z
+                    .object({
+                      as: safeAlias,
+                      fn: z.enum(['count', 'count_distinct', 'sum', 'avg', 'min', 'max']),
                       field: z.string().min(1).max(64).optional(),
+                    })
+                    .superRefine((m, ctx) => {
+                      if (m.fn !== 'count' && !m.field?.trim()) {
+                        ctx.addIssue({
+                          code: 'custom',
+                          path: ['field'],
+                          message: `聚合函数 ${m.fn} 必须指定 field 字段。`,
+                        });
+                      }
                     }),
-                  )
-                  .max(24)
-                  .optional(),
-                sort: z
-                  .array(
-                    z.object({
-                      field: z.string().min(1).max(64),
-                      direction: z.enum(['asc', 'desc']).optional(),
-                    }),
-                  )
-                  .max(6)
-                  .optional(),
-                page: z.number().int().min(1).max(10_000).optional(),
-                page_size: z.number().int().min(1).max(200).optional(),
-              })
-              .optional(),
-          })
-          .parse(operation);
-        const safePageSize = Math.min(200, Math.max(1, queryInput.query?.page_size ?? 50));
+                )
+                .max(24)
+                .optional(),
+              having: z.array(filterItemSchema).max(16).optional(),
+              sort: z
+                .array(
+                  z.object({
+                    field: z.string().min(1).max(64),
+                    direction: z.enum(['asc', 'desc']).optional(),
+                  }),
+                )
+                .max(6)
+                .optional(),
+              page: z.number().int().min(1).max(10_000).optional(),
+              page_size: z.number().int().min(1).max(500).optional(),
+              bypass_cache: z.boolean().optional(),
+            })
+            .optional(),
+        });
+        const parsedQuery = datasetQueryInputSchema.safeParse(operation);
+        if (!parsedQuery.success) {
+          const detail = parsedQuery.error.issues
+            .slice(0, 4)
+            .map((iss) => `${iss.path.join('.') || 'query'}: ${iss.message}`)
+            .join('; ');
+          throw Object.assign(new Error(`dataset.query 参数无效：${detail}`), { code: 'invalid_arguments' });
+        }
+        const queryInput = parsedQuery.data;
+        const safePageSize = Math.min(500, Math.max(1, queryInput.query?.page_size ?? 50));
         return await this.invokeWorkbenchHostService('seed.workbench.dataset.query', {
           app_id: queryInput.appId || 'builtin.copilot',
           dataset_id: queryInput.datasetId,
@@ -4376,17 +4426,29 @@ export class SeedRuntime {
           ? rawQuery.metrics
           : undefined;
 
+      const normalizedSearch =
+        rawQuery.search && typeof rawQuery.search === 'object' && !Array.isArray(rawQuery.search)
+          ? (rawQuery.search as { text?: unknown; fields?: unknown })
+          : undefined;
       const normalizedQuery: Record<string, unknown> = {
+        ...(Array.isArray(rawQuery.select) && rawQuery.select.length > 0 ? { select: rawQuery.select } : {}),
         ...(Array.isArray(rawQuery.filters) ? { filters: rawQuery.filters } : {}),
+        ...(normalizedSearch && typeof normalizedSearch.text === 'string' && normalizedSearch.text.trim()
+          ? { search: normalizedSearch }
+          : {}),
         ...(normalizedSort.length > 0 ? { sort: normalizedSort } : {}),
         limit: pageSize,
         ...(cursor ? { cursor } : {}),
         include_total: rawQuery.include_total !== false,
         ...(rawQuery.bypass_cache ? { bypass_cache: true } : {}),
         ...(Array.isArray(rawQuery.group_by) && rawQuery.group_by.length > 0 ? { group_by: rawQuery.group_by } : {}),
+        ...(Array.isArray(rawQuery.time_buckets) && rawQuery.time_buckets.length > 0
+          ? { time_buckets: rawQuery.time_buckets }
+          : {}),
         ...(Array.isArray(normalizedAggregations) && normalizedAggregations.length > 0
           ? { aggregations: normalizedAggregations }
           : {}),
+        ...(Array.isArray(rawQuery.having) && rawQuery.having.length > 0 ? { having: rawQuery.having } : {}),
       };
 
       const rawResponse = (await this.connector.invokePluginCapability(
@@ -4410,7 +4472,13 @@ export class SeedRuntime {
       const total =
         typeof rawResponse?.total === 'number' && Number.isFinite(rawResponse.total)
           ? rawResponse.total
-          : rows.length;
+          : null;
+      const hasMore =
+        typeof rawResponse?.has_more === 'boolean'
+          ? rawResponse.has_more
+          : total !== null
+            ? (page - 1) * pageSize + rows.length < total
+            : rows.length >= pageSize;
       const cachePolicy =
         rawResponse?.cache_policy && typeof rawResponse.cache_policy === 'object'
           ? rawResponse.cache_policy
@@ -4420,6 +4488,10 @@ export class SeedRuntime {
         dataset_id: typeof rawResponse?.dataset_id === 'string' ? rawResponse.dataset_id : resolvedDatasetId,
         rows,
         total,
+        has_more: hasMore,
+        ...(typeof rawResponse?.next_cursor === 'string' && rawResponse.next_cursor
+          ? { next_cursor: rawResponse.next_cursor }
+          : {}),
         page,
         page_size: pageSize,
         cache_policy: cachePolicy,

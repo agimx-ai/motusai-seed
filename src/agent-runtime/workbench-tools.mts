@@ -649,46 +649,111 @@ export function buildWorkbenchCopilotTools(
       name: 'workbench_query_dataset',
       label: 'Query Enterprise Dataset',
       description:
-        'Run read-only structured queries and aggregations (`filters`, `group_by`, `metrics`, `sort`, `page`, `page_size`) against authorized enterprise datasets to answer analytical questions or inspect metrics.',
+        'Run read-only structured queries and aggregations (`select`, `filters`, `search`, `group_by`, `time_buckets`, `metrics` including `count_distinct`, `having`, `sort`, `page`, `page_size`, `bypass_cache`) against authorized enterprise datasets. Use `count_distinct` for distinct entity counts (e.g. unique SKUs/orders) instead of fetching all groups. NEVER treat a single page or `total: null` with `has_more: true` as the full count.',
       parameters: Type.Object({
         appId: Type.Optional(Type.String()),
         datasetId: Type.String({ description: 'Dataset ID from Authorized Data Catalog or @[dataset] mention.' }),
-        select: Type.Optional(Type.Array(Type.String())),
+        select: Type.Optional(Type.Array(Type.String({ description: 'Columns to project for detail queries.' }))),
         filters: Type.Optional(
           Type.Array(
             Type.Object({
               field: Type.String(),
-              op: Type.String(),
-              value: Type.Any(),
+              op: Type.Union(
+                [
+                  Type.Literal('eq'),
+                  Type.Literal('neq'),
+                  Type.Literal('gt'),
+                  Type.Literal('gte'),
+                  Type.Literal('lt'),
+                  Type.Literal('lte'),
+                  Type.Literal('in'),
+                  Type.Literal('not_in'),
+                  Type.Literal('contains'),
+                  Type.Literal('not_contains'),
+                  Type.Literal('starts_with'),
+                  Type.Literal('between'),
+                  Type.Literal('is_null'),
+                  Type.Literal('is_not_null'),
+                ],
+                { description: 'Filter operator. Omit `value` for `is_null`/`is_not_null`; pass `[min, max]` for `between`.' },
+              ),
+              value: Type.Optional(Type.Any()),
             }),
           ),
         ),
+        search: Type.Optional(
+          Type.Object(
+            {
+              text: Type.String({ description: 'Keyword matched with OR LIKE across text columns.' }),
+              fields: Type.Optional(Type.Array(Type.String())),
+            },
+            { description: 'Multi-field OR text search (e.g. match code OR name).' },
+          ),
+        ),
         group_by: Type.Optional(Type.Array(Type.String())),
+        time_buckets: Type.Optional(
+          Type.Array(
+            Type.Object({
+              field: Type.String(),
+              bucket: Type.Union([
+                Type.Literal('day'),
+                Type.Literal('week'),
+                Type.Literal('month'),
+                Type.Literal('quarter'),
+                Type.Literal('year'),
+              ]),
+              as: Type.String({ description: 'ASCII identifier only: ^[a-zA-Z_][a-zA-Z0-9_]{0,63}$.' }),
+            }),
+          ),
+        ),
         metrics: Type.Optional(
           Type.Array(
             Type.Object({
-              as: Type.String(),
+              as: Type.String({ description: 'ASCII identifier only: ^[a-zA-Z_][a-zA-Z0-9_]{0,63}$ (no Chinese characters or spaces).' }),
               fn: Type.Union([
                 Type.Literal('count'),
+                Type.Literal('count_distinct'),
                 Type.Literal('sum'),
                 Type.Literal('avg'),
                 Type.Literal('min'),
                 Type.Literal('max'),
               ]),
-              field: Type.Optional(Type.String()),
+              field: Type.Optional(Type.String({ description: 'Required for count_distinct/sum/avg/min/max; optional for count.' })),
+            }),
+          ),
+        ),
+        having: Type.Optional(
+          Type.Array(
+            Type.Object({
+              field: Type.String({ description: 'Must reference an `as` alias declared in `metrics`.' }),
+              op: Type.Union([
+                Type.Literal('eq'),
+                Type.Literal('neq'),
+                Type.Literal('gt'),
+                Type.Literal('gte'),
+                Type.Literal('lt'),
+                Type.Literal('lte'),
+                Type.Literal('between'),
+                Type.Literal('in'),
+                Type.Literal('not_in'),
+                Type.Literal('is_null'),
+                Type.Literal('is_not_null'),
+              ]),
+              value: Type.Optional(Type.Any()),
             }),
           ),
         ),
         sort: Type.Optional(
           Type.Array(
             Type.Object({
-              field: Type.String(),
+              field: Type.String({ description: 'Dataset field, group_by field, time_buckets.as, or metrics.as alias.' }),
               direction: Type.Optional(Type.Union([Type.Literal('asc'), Type.Literal('desc')])),
             }),
           ),
         ),
         page: Type.Optional(Type.Number()),
-        page_size: Type.Optional(Type.Number({ description: 'Rows per page (1-200, default 50).' })),
+        page_size: Type.Optional(Type.Number({ description: 'Rows per page (1-500, default 50; also capped by dataset max_page_size).' })),
+        bypass_cache: Type.Optional(Type.Boolean({ description: 'Set true to bypass TTL cache and fetch live data.' })),
       }),
       execute: async (_id, params, signal) => {
         const { appId, datasetId, ...query } = params;

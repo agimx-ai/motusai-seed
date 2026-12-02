@@ -266,26 +266,45 @@ export const WORKBENCH_SDK_DTS = `declare module '@workbench/sdk' {
     busy: boolean;
     error: string | null;
   };
+  export type DatasetFilterOp =
+    | 'eq'
+    | 'neq'
+    | 'gt'
+    | 'gte'
+    | 'lt'
+    | 'lte'
+    | 'in'
+    | 'not_in'
+    | 'contains'
+    | 'not_contains'
+    | 'starts_with'
+    | 'between'
+    | 'is_null'
+    | 'is_not_null';
   export type DatasetFilter = {
     field: string;
-    op: 'eq' | 'neq' | 'gt' | 'gte' | 'lt' | 'lte' | 'in' | 'contains' | 'between';
-    value: unknown;
+    op: DatasetFilterOp;
+    value?: unknown;
   };
   export type DatasetQuery = {
-    filters?: DatasetFilter[];
     select?: string[];
+    filters?: DatasetFilter[];
+    search?: { text: string; fields?: string[] };
     group_by?: string[];
-    metrics?: Array<{ as: string; fn: 'count' | 'sum' | 'avg' | 'min' | 'max'; field?: string }>;
+    time_buckets?: Array<{ field: string; bucket: 'day' | 'week' | 'month' | 'quarter' | 'year'; as: string }>;
+    metrics?: Array<{ as: string; fn: 'count' | 'count_distinct' | 'sum' | 'avg' | 'min' | 'max'; field?: string }>;
+    having?: DatasetFilter[];
     sort?: Array<{ field: string; direction?: 'asc' | 'desc' }>;
     page?: number;
     page_size?: number;
+    bypass_cache?: boolean;
   };
   export function useDatasetQuery<TRow extends Record<string, unknown> = Record<string, unknown>>(
     datasetId: string,
     query?: DatasetQuery,
     options?: { enabled?: boolean; refreshSeconds?: number },
   ): {
-    data: { rows: TRow[]; total: number; page: number; page_size: number; fetched_at: string } | null;
+    data: { rows: TRow[]; total: number | null; has_more?: boolean; next_cursor?: string | null; page: number; page_size: number; fetched_at: string } | null;
     rows: TRow[];
     total: number;
     loading: boolean;

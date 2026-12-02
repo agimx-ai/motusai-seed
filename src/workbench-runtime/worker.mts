@@ -706,8 +706,10 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
     case 'dataset.query': {
       const dataset = currentCatalog?.datasets.find((d) => d.dataset_id === operation.datasetId);
       const policy = dataset?.cache_policy ?? { kind: 'no_store' as const };
-      const queryKey = JSON.stringify(operation.query ?? {});
-      const cached = cacheEnforcer.get(operation.datasetId, queryKey, policy);
+      const bypassCache = Boolean(operation.query?.bypass_cache);
+      const { bypass_cache: _bypassCache, ...cacheableQuery } = operation.query ?? {};
+      const queryKey = JSON.stringify(cacheableQuery);
+      const cached = bypassCache ? undefined : cacheEnforcer.get(operation.datasetId, queryKey, policy);
       if (cached) return cached;
       const live = (await invokeHost('seed.workbench.dataset.query', {
         app_id: assertAppId(operation.appId),
