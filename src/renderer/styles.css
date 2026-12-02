@@ -468,6 +468,11 @@
   mask-image: linear-gradient(to right, transparent, black min(20px, 50%));
 }
 
+.seed-chain-icon-occluded {
+  -webkit-mask-image: radial-gradient(circle 7.5px at -3px 50%, transparent 96%, black 100%);
+  mask-image: radial-gradient(circle 7.5px at -3px 50%, transparent 96%, black 100%);
+}
+
 .seed-app-header {
   position: relative;
   z-index: 40;

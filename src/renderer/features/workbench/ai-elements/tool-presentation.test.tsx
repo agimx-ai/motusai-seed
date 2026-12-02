@@ -1046,7 +1046,7 @@ describe('ChainOfThought OS permission guidance', () => {
     });
   });
 
-  it('shows warning icon left of duration ONLY when the terminal completed tool failed, and deduplicates stacked icons', async () => {
+  it('renders deduplicated bare icons left of duration without borders/backgrounds and shows warning only on terminal errors', async () => {
     const zh = i18next.createInstance();
     await zh.init({ lng: 'zh-CN', defaultNS: 'app', resources: seedI18nResources, initAsync: false });
 
@@ -1108,7 +1108,26 @@ describe('ChainOfThought OS permission guidance', () => {
     );
 
     expect(container.querySelector('[data-slot="chain-header-error-icon"]')).toBeNull();
-    expect(container.querySelector('[data-slot="chain-header-icon-stack"]')).toBeTruthy();
+    const bareIcons = Array.from(
+      container.querySelectorAll<HTMLElement>('[data-slot="chain-header-icon-stack"] > [data-icon-key]'),
+    );
+    expect(bareIcons.map((el) => el.getAttribute('data-icon-key'))).toEqual([
+      'icon:shield-check',
+      'icon:file-code',
+      'icon:rocket',
+    ]);
+    expect(bareIcons.map((el) => el.style.zIndex)).toEqual(['3', '2', '1']);
+    expect(bareIcons[0]?.className).not.toContain('-ml-[4px]');
+    expect(bareIcons[0]?.className).not.toContain('seed-chain-icon-occluded');
+    expect(bareIcons[1]?.className).toContain('-ml-[4px]');
+    expect(bareIcons[1]?.className).toContain('seed-chain-icon-occluded');
+    expect(bareIcons[2]?.className).toContain('-ml-[4px]');
+    expect(bareIcons[2]?.className).toContain('seed-chain-icon-occluded');
+    for (const el of bareIcons) {
+      expect(el.className).not.toContain('rounded-full');
+      expect(el.className).not.toContain('bg-');
+      expect(el.className).not.toContain('border');
+    }
 
     fireEvent.click(screen.getByRole('button', { name: /用时 55s/ }));
     expect(screen.getByText('1 个待修复')).toBeTruthy();
@@ -1146,8 +1165,11 @@ describe('ChainOfThought OS permission guidance', () => {
       </I18nextProvider>,
     );
     expect(container.querySelector('[data-slot="chain-header-error-icon"]')).toBeNull();
+    expect(
+      container.querySelector('[data-slot="chain-header-icon-stack"] > [data-icon-key]')?.getAttribute('data-icon-key'),
+    ).toBe('icon:database');
 
-    // Terminal output-error MUST show header error icon
+    // Terminal output-error MUST show header error icon instead of bare tool icons
     const terminalErrorSteps: ChainOfThoughtStep[] = [
       retriedErrorSteps[1]!,
       {
@@ -1169,6 +1191,7 @@ describe('ChainOfThought OS permission guidance', () => {
       </I18nextProvider>,
     );
     expect(container.querySelector('[data-slot="chain-header-error-icon"]')).toBeTruthy();
+    expect(container.querySelector('[data-slot="chain-header-icon-stack"]')).toBeNull();
 
     // Deduplicates identical Database icons across preview_dataset, query_dataset, and plugin tool icon:'database'
     const duplicateIconSteps: ChainOfThoughtStep[] = [
@@ -1216,8 +1239,33 @@ describe('ChainOfThought OS permission guidance', () => {
         </PluginToolDisplayNamesProvider>
       </I18nextProvider>,
     );
-    const stackChips = container.querySelectorAll('[data-slot="chain-header-icon-stack"] > [data-icon-key]');
-    expect(stackChips).toHaveLength(1);
-    expect(stackChips[0]?.getAttribute('data-icon-key')).toBe('icon:database');
+    const dedupedChips = container.querySelectorAll('[data-slot="chain-header-icon-stack"] > [data-icon-key]');
+    expect(dedupedChips).toHaveLength(1);
+    expect(dedupedChips[0]?.getAttribute('data-icon-key')).toBe('icon:database');
+
+    // Active streaming renders a clean leading streaming icon
+    rerender(
+      <I18nextProvider i18n={zh}>
+        <ChainOfThought
+          steps={[
+            {
+              kind: 'tool',
+              id: 'stream-1',
+              part: {
+                type: 'dynamic-tool',
+                toolCallId: 's1',
+                toolName: 'workbench_query_dataset',
+                state: 'input-available',
+                input: { datasetId: 'ds_a' },
+              },
+            },
+          ]}
+          isStreaming={true}
+          startedAt={Date.now() - 2000}
+        />
+      </I18nextProvider>,
+    );
+    expect(container.querySelector('[data-slot="chain-header-streaming-icon"]')).toBeTruthy();
+    expect(container.querySelector('[data-slot="chain-header-error-icon"]')).toBeNull();
   });
 });

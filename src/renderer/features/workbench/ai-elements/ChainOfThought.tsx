@@ -335,21 +335,28 @@ export function ChainOfThought({
     );
 
   const headerLeadingBadge = isStreaming ? (
-    <span className="relative inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-muted/75 text-muted-foreground">
-      {!reducedMotion && (
-        <span className="pointer-events-none absolute inset-0 rounded-full bg-primary/15 animate-pulse" />
-      )}
-      <span className="relative inline-flex items-center justify-center">{streamingIcon}</span>
+    <span
+      data-slot="chain-header-streaming-icon"
+      className={
+        reducedMotion
+          ? 'inline-flex shrink-0 items-center justify-center text-muted-foreground'
+          : 'inline-flex shrink-0 items-center justify-center text-muted-foreground animate-pulse'
+      }
+    >
+      {streamingIcon}
     </span>
   ) : hasTerminalToolError ? (
     <AlertCircle data-slot="chain-header-error-icon" size={12} className="shrink-0 text-amber-500" />
   ) : completedStackIcons.length > 0 ? (
-    <span data-slot="chain-header-icon-stack" className="inline-flex shrink-0 items-center -space-x-1">
-      {completedStackIcons.map((entry) => (
+    <span data-slot="chain-header-icon-stack" className="inline-flex shrink-0 items-center">
+      {completedStackIcons.map((entry, index) => (
         <span
           key={entry.key}
           data-icon-key={entry.key}
-          className="inline-flex h-4 w-4 items-center justify-center overflow-hidden rounded-full border border-background bg-muted/75 text-muted-foreground"
+          style={{ zIndex: completedStackIcons.length - index }}
+          className={`relative inline-flex h-[14px] w-[14px] shrink-0 items-center justify-center text-muted-foreground opacity-80 ${
+            index > 0 ? '-ml-[4px] seed-chain-icon-occluded' : ''
+          }`}
         >
           {entry.icon}
         </span>
