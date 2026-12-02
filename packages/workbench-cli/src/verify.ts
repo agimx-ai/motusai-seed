@@ -1,5 +1,7 @@
 import { createHash } from 'node:crypto';
-import { readdir, readFile } from 'node:fs/promises';
+import fs from 'node:fs';
+import { readdir, readFile, rmdir, symlink, unlink } from 'node:fs/promises';
+import { builtinModules } from 'node:module';
 import { extname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { execFile } from 'node:child_process';
@@ -15,6 +17,7 @@ import {
   type WorkbenchVerifyIssue,
   type WorkbenchVerifyResult,
 } from '@motus-ai/workbench-sdk/contracts';
+import { extractPackageRootName } from './packages.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -28,6 +31,8 @@ export type VerifyWorkbenchAppOptions = {
   allowLocalSqlite?: boolean;
   rejectBlockingDialogs?: boolean;
   baseUtilityClasses?: ReadonlySet<string>;
+  nodeModulesDir?: string;
+  fallbackDtsPath?: string;
 };
 
 export type CompiledWorkbenchArtifacts = {
@@ -86,9 +91,123 @@ function extractImports(source: string): Array<{ specifier: string; line: number
   return results;
 }
 
-function isAllowedImport(specifier: string): boolean {
+function isAllowedImport(
+  specifier: string,
+  declaredDependencies?: Record<string, string>,
+): boolean {
   if (specifier.startsWith('./') || specifier.startsWith('../')) return true;
-  return ALLOWED_IMPORT_SET.has(specifier);
+  if (ALLOWED_IMPORT_SET.has(specifier)) return true;
+  if (!declaredDependencies) return false;
+  const root = extractPackageRootName(specifier);
+  return Boolean(root && Object.prototype.hasOwnProperty.call(declaredDependencies, root));
+}
+
+const NODE_BUILTIN_SET = new Set(
+  builtinModules.flatMap((name) => {
+    const clean = name.startsWith('node:') ? name.slice('node:'.length) : name;
+    return [clean, `node:${clean}`];
+  }),
+);
+
+const STRICT_NODE_ONLY_MODULES = new Set([
+  'fs',
+  'fs/promises',
+  'child_process',
+  'worker_threads',
+  'cluster',
+  'net',
+  'tls',
+  'dgram',
+  'dns',
+  'http2',
+  'vm',
+  'v8',
+  'inspector',
+  'readline',
+  'module',
+]);
+
+const CJS_DEFAULT_HOST_SPECIFIERS = new Set([
+  'react',
+  'react/jsx-runtime',
+  'react-dom',
+  'react-dom/client',
+  'zod',
+  'i18next',
+]);
+
+/**
+ * Resolve host-provided importmap packages uniformly for both ESM `import` and
+ * third-party CommonJS `require()` calls so esbuild never emits `__require("react")`
+ * calls that crash in a browser sandbox.
+ */
+function workbenchHostExternalsPlugin(): esbuild.Plugin {
+  return {
+    name: 'workbench-host-externals',
+    setup(build) {
+      build.onResolve({ filter: /.*/ }, (args) => {
+        if (args.namespace === 'workbench-importmap-shim') {
+          return { path: args.path, external: true };
+        }
+        if (ALLOWED_IMPORT_SET.has(args.path)) {
+          if (args.kind === 'require-call') {
+            return { path: args.path, namespace: 'workbench-importmap-shim' };
+          }
+          return { path: args.path, external: true };
+        }
+        return null;
+      });
+      build.onLoad({ filter: /.*/, namespace: 'workbench-importmap-shim' }, (args) => ({
+        contents: CJS_DEFAULT_HOST_SPECIFIERS.has(args.path)
+          ? `export * from ${JSON.stringify(args.path)};\nexport { default } from ${JSON.stringify(args.path)};\n`
+          : `import * as __ns from ${JSON.stringify(args.path)};\nexport * from ${JSON.stringify(args.path)};\nexport default __ns;\n`,
+        loader: 'js',
+      }));
+    },
+  };
+}
+
+function forbidNodeBuiltinsPlugin(nodeModulesDir?: string): esbuild.Plugin {
+  return {
+    name: 'forbid-node-builtins',
+    setup(build) {
+      build.onResolve({ filter: /.*/ }, (args) => {
+        if (args.path.startsWith('node:')) {
+          return {
+            errors: [
+              {
+                text: `Node.js built-in module "${args.path}" is not supported in Workbench browser micro-apps.`,
+              },
+            ],
+          };
+        }
+        if (NODE_BUILTIN_SET.has(args.path)) {
+          if (STRICT_NODE_ONLY_MODULES.has(args.path)) {
+            return {
+              errors: [
+                {
+                  text: `Node.js built-in module "${args.path}" is not supported in Workbench browser micro-apps.`,
+                },
+              ],
+            };
+          }
+          const polyfillPkg = args.path.split('/')[0]!;
+          const hasPolyfill =
+            Boolean(nodeModulesDir && fs.existsSync(join(nodeModulesDir, polyfillPkg, 'package.json')));
+          if (!hasPolyfill) {
+            return {
+              errors: [
+                {
+                  text: `Node.js built-in module "${args.path}" is not supported in Workbench browser micro-apps.`,
+                },
+              ],
+            };
+          }
+        }
+        return undefined;
+      });
+    },
+  };
 }
 
 let cachedDefaultBaseUtilitiesPromise: Promise<ReadonlySet<string>> | null = null;
@@ -219,6 +338,8 @@ async function runTsTypecheck(
   sourceDir: string,
   tscBinaryPath: string | undefined,
   issues: WorkbenchVerifyIssue[],
+  nodeModulesDir?: string,
+  fallbackDtsPath?: string,
 ): Promise<void> {
   const bin = tscBinaryPath || join(process.cwd(), 'node_modules', '.bin', process.platform === 'win32' ? 'tsc.cmd' : 'tsc');
   const runtimeDir = join(workbenchRoot, '_runtime');
@@ -238,8 +359,19 @@ async function runTsTypecheck(
     join(runtimeDir, 'workbench-react.d.ts'),
     join(runtimeDir, 'workbench-sdk.d.ts'),
     join(runtimeDir, 'workbench-ui.d.ts'),
+    ...(fallbackDtsPath && fs.existsSync(fallbackDtsPath) ? [fallbackDtsPath] : []),
     join(sourceDir, 'App.tsx'),
   ];
+  const nodeModulesLinkPath = join(sourceDir, 'node_modules');
+  let createdLink = false;
+  if (nodeModulesDir && fs.existsSync(nodeModulesDir) && !fs.existsSync(nodeModulesLinkPath)) {
+    try {
+      await symlink(nodeModulesDir, nodeModulesLinkPath, process.platform === 'win32' ? 'junction' : 'dir');
+      createdLink = true;
+    } catch {
+      createdLink = false;
+    }
+  }
   try {
     await execFileAsync(bin, args, { cwd: workbenchRoot, timeout: 15_000 });
   } catch (error) {
@@ -264,6 +396,12 @@ async function runTsTypecheck(
     }
     if (!matched && output) {
       issues.push({ stage: 'typecheck', severity: 'error', message: output.slice(0, 800) });
+    }
+  } finally {
+    if (createdLink) {
+      await unlink(nodeModulesLinkPath).catch(async () => {
+        await rmdir(nodeModulesLinkPath).catch(() => undefined);
+      });
     }
   }
 }
@@ -337,13 +475,17 @@ export async function verifyWorkbenchApp(options: VerifyWorkbenchAppOptions): Pr
       });
     }
     for (const imp of extractImports(content)) {
-      if (!isAllowedImport(imp.specifier)) {
+      if (!isAllowedImport(imp.specifier, meta?.dependencies)) {
+        const rootName = extractPackageRootName(imp.specifier);
+        const message = rootName
+          ? `Package "${rootName}" is not installed. Call workbench_install_packages to install it (or declare it in meta.json "dependencies") first.`
+          : `Import "${imp.specifier}" is not allowed in Workbench micro-apps.`;
         issues.push({
           stage: 'security',
           severity: 'error',
           file: relPath,
           line: imp.line,
-          message: `Import "${imp.specifier}" is not in the Workbench shared runtime allowlist.`,
+          message,
         });
       }
     }
@@ -384,14 +526,23 @@ export async function verifyWorkbenchApp(options: VerifyWorkbenchAppOptions): Pr
 
   // 4. Optional TypeScript typecheck
   if (options.runTypecheck && !issues.some((issue) => issue.severity === 'error')) {
-    await runTsTypecheck(options.workbenchRoot, options.sourceDir, options.tscBinaryPath, issues);
+    await runTsTypecheck(
+      options.workbenchRoot,
+      options.sourceDir,
+      options.tscBinaryPath,
+      issues,
+      options.nodeModulesDir,
+      options.fallbackDtsPath,
+    );
   }
 
   // 5. Fast esbuild compilation (<30ms)
   let bundleJs = '';
   let bundleHash = '';
+  let bundledCss = '';
   if (allFiles.includes('App.tsx') && !issues.some((issue) => issue.severity === 'error')) {
     try {
+      const hasNodeModules = Boolean(options.nodeModulesDir && fs.existsSync(options.nodeModulesDir));
       const built = await esbuild.build({
         entryPoints: [join(options.sourceDir, 'App.tsx')],
         bundle: true,
@@ -400,11 +551,31 @@ export async function verifyWorkbenchApp(options: VerifyWorkbenchAppOptions): Pr
         jsx: 'automatic',
         target: 'es2022',
         charset: 'utf8',
+        outdir: 'out',
         write: false,
-        external: [...WORKBENCH_ALLOWED_IMPORTS],
-        sourcemap: 'inline',
+        ...(hasNodeModules ? { nodePaths: [options.nodeModulesDir!] } : {}),
+        define: {
+          'process.env.NODE_ENV': '"production"',
+          global: 'globalThis',
+        },
+        loader: {
+          '.svg': 'dataurl',
+          '.png': 'dataurl',
+          '.jpg': 'dataurl',
+          '.jpeg': 'dataurl',
+          '.gif': 'dataurl',
+          '.webp': 'dataurl',
+          '.woff': 'dataurl',
+          '.woff2': 'dataurl',
+          '.ttf': 'dataurl',
+        },
+        plugins: [workbenchHostExternalsPlugin(), forbidNodeBuiltinsPlugin(options.nodeModulesDir)],
+        sourcemap: hasNodeModules ? false : 'inline',
       });
-      bundleJs = built.outputFiles[0]?.text ?? '';
+      const jsOut = built.outputFiles.find((file) => /\.(?:m?js)$/.test(file.path));
+      const cssOut = built.outputFiles.find((file) => file.path.endsWith('.css'));
+      bundleJs = jsOut?.text ?? '';
+      bundledCss = cssOut?.text ?? '';
       bundleHash = createHash('sha256').update(bundleJs).digest('hex').slice(0, 16);
     } catch (error) {
       const esbuildErr = error as { errors?: Array<{ text: string; location?: { file?: string; line?: number; column?: number } }> };
@@ -430,12 +601,13 @@ export async function verifyWorkbenchApp(options: VerifyWorkbenchAppOptions): Pr
     }
   }
 
-  // 6. Tailwind CSS v4 incremental build (utilities-only delta on top of sandbox base.css)
+  // 6. Tailwind CSS v4 incremental build (utilities-only delta on top of sandbox base.css + package CSS)
   let appCss = '';
   if (!issues.some((issue) => issue.severity === 'error')) {
     const baseUtilityClasses =
       options.baseUtilityClasses ?? (await resolveDefaultBaseUtilities(options.workbenchRoot));
-    appCss = await compileWorkbenchCss(sourceFiles, baseUtilityClasses);
+    const tailwindCss = await compileWorkbenchCss(sourceFiles, baseUtilityClasses);
+    appCss = [bundledCss, tailwindCss].filter(Boolean).join('\n');
   }
 
   const ok = Boolean(meta && bundleJs && !issues.some((issue) => issue.severity === 'error'));

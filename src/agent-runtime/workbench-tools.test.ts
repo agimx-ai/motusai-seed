@@ -28,6 +28,7 @@ describe('workbench-build agent tools', () => {
     expect(tools.map((tool) => tool.name)).toEqual([
       'workbench_create_app',
       'workbench_inspect',
+      'workbench_install_packages',
       'workbench_write_staging',
       'workbench_verify',
       'workbench_publish',
@@ -340,7 +341,7 @@ describe('ask_user interactive question tool', () => {
     const names = tools.map((t) => t.name);
 
     expect(names).not.toContain('workbench_create_app');
-    expect(names).toHaveLength(10);
+    expect(names).toHaveLength(11);
 
     // Defaults to bound appId when appId param is omitted
     const writeTool = tools.find((t) => t.name === 'workbench_write_staging')!;
@@ -353,6 +354,7 @@ describe('ask_user interactive question tool', () => {
     invoke.mockClear();
     const restrictedTools = [
       { name: 'workbench_inspect', args: { appId: 'app-b' } },
+      { name: 'workbench_install_packages', args: { appId: 'app-b', packages: ['echarts'] } },
       { name: 'workbench_write_staging', args: { appId: 'app-b', files: { 'App.tsx': 'x' } } },
       { name: 'workbench_verify', args: { appId: 'app-b' } },
       { name: 'workbench_publish', args: { appId: 'app-b' } },

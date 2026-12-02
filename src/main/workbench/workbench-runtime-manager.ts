@@ -187,14 +187,16 @@ export class WorkbenchRuntimeManager {
     this.child?.postMessage(command);
   }
 
-  async call<T = unknown>(operation: WorkbenchRuntimeOperation, timeoutMs = 60_000, trace?: DiagnosticTraceContext): Promise<T> {
+  async call<T = unknown>(operation: WorkbenchRuntimeOperation, timeoutMs?: number, trace?: DiagnosticTraceContext): Promise<T> {
     await this.ensureStarted();
+    const effectiveTimeoutMs =
+      timeoutMs ?? (operation.type === 'packages.install' || operation.type === 'seedapp.import' ? 180_000 : 60_000);
     const requestId = randomUUID();
     return await new Promise<T>((resolve, reject) => {
       const timeout = setTimeout(() => {
         this.pending.delete(requestId);
         reject(Object.assign(new Error(`Workbench runtime call timed out: ${operation.type}`), { code: 'workbench_timeout' }));
-      }, timeoutMs);
+      }, effectiveTimeoutMs);
       this.pending.set(requestId, {
         resolve: resolve as (value: unknown) => void,
         reject,

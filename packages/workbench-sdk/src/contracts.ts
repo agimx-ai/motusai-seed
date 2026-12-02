@@ -201,6 +201,22 @@ export type CloudDataListResult<TData = Record<string, unknown>> = {
   records: Array<CloudDataRecord<TData>>;
 };
 
+export const WORKBENCH_PACKAGE_NAME_REGEX =
+  /^(?:@[a-z0-9-~][a-z0-9-._~]*\/)?[a-z0-9-~][a-z0-9-._~]*$/;
+
+export const WORKBENCH_HOST_SHARED_PACKAGES = [
+  'react',
+  'react-dom',
+  'lucide-react',
+  'zod',
+  'i18next',
+  'react-i18next',
+  '@workbench/sdk',
+  '@workbench/ui',
+  '@motus-ai/seed-sdk',
+  '@motus-ai/workbench-sdk',
+] as const;
+
 export const WorkbenchAppMetaSchema = z.object({
   id: z.string().regex(WORKBENCH_APP_ID_REGEX, 'App id must be lowercase kebab-case (2-48 chars).'),
   name: z.string().trim().min(1).max(80),
@@ -211,6 +227,12 @@ export const WorkbenchAppMetaSchema = z.object({
   minSeedVersion: z.string().regex(/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/).default('0.4.0'),
   datasets: z.array(z.string().regex(/^[a-z][a-z0-9_.-]{1,95}$/)).max(32).default([]),
   capabilities: z.array(z.string().min(1).max(128)).max(32).default([]),
+  dependencies: z
+    .record(
+      z.string().regex(WORKBENCH_PACKAGE_NAME_REGEX, 'Invalid npm package name.'),
+      z.string().trim().min(1).max(128),
+    )
+    .optional(),
   refreshSeconds: z.number().int().min(0).max(86_400).optional(),
 });
 export type WorkbenchAppMeta = z.infer<typeof WorkbenchAppMetaSchema>;

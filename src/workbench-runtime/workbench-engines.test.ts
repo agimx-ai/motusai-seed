@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { bootstrapWorkbench } from '@motus-ai/workbench-cli';
+import { bootstrapWorkbench, mergeMetaDependencies } from '@motus-ai/workbench-cli';
 import { DatasetCachePolicyEnforcer } from './cache-policy.mjs';
 import {
   commitWorkbenchApp,
@@ -212,5 +212,32 @@ describe('workbench runtime engines (sqlite, git, cache_policy)', () => {
     expect(enforcer.get('shift.roster', '{}', { kind: 'ttl', ttl_seconds: 60 })?.source).toBe('ttl_cache');
     enforcer.invalidateDataset('shift.roster');
     expect(enforcer.get('shift.roster', '{}', { kind: 'ttl', ttl_seconds: 60 })).toBeNull();
+  });
+
+  it('preserves existing dependencies when staging meta.json omits dependencies field', () => {
+    const existingMeta = JSON.stringify({
+      id: 'demo',
+      name: 'Demo',
+      dependencies: { echarts: '^6.1.0', '@xyflow/react': '^13.0.3' },
+    });
+    const incomingWithoutDeps = JSON.stringify({
+      id: 'demo',
+      name: 'Demo Renamed',
+      entry: 'App.tsx',
+    });
+
+    const merged = JSON.parse(mergeMetaDependencies(incomingWithoutDeps, existingMeta)) as Record<string, unknown>;
+    expect(merged.name).toBe('Demo Renamed');
+    expect(merged.dependencies).toEqual({ echarts: '^6.1.0', '@xyflow/react': '^13.0.3' });
+
+    const incomingExplicitClear = JSON.stringify({
+      id: 'demo',
+      name: 'Demo Cleared',
+      dependencies: {},
+    });
+    const cleared = JSON.parse(mergeMetaDependencies(incomingExplicitClear, existingMeta)) as Record<string, unknown>;
+    expect(cleared.dependencies).toEqual({});
+
+    expect(mergeMetaDependencies('{ invalid json', existingMeta)).toBe('{ invalid json');
   });
 });

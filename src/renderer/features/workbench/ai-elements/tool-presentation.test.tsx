@@ -17,6 +17,7 @@ import {
 const BUILTIN_WORKBENCH_TOOLS = [
   'workbench_create_app',
   'workbench_inspect',
+  'workbench_install_packages',
   'workbench_write_staging',
   'workbench_verify',
   'workbench_publish',

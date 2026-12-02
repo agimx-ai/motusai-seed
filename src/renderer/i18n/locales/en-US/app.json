@@ -762,6 +762,7 @@
     "tools": {
       "createApp": "Create workbench",
       "inspect": "Review current page",
+      "installPackages": "Install packages",
       "writeStaging": "Update page content",
       "verify": "Check page quality",
       "publish": "Apply changes",

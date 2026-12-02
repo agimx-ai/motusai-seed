@@ -762,6 +762,7 @@
     "tools": {
       "createApp": "创建工作台",
       "inspect": "了解当前页面",
+      "installPackages": "安装扩展库",
       "writeStaging": "调整页面内容",
       "verify": "检查页面效果",
       "publish": "应用最新更改",

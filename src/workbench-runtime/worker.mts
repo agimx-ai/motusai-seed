@@ -5,9 +5,14 @@ import { dirname, join, posix, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   bootstrapWorkbench,
+  cleanupAppPackages,
+  ensureAppDependencies,
   generateWorkbenchAppFiles,
   inspectSeedAppArchive,
+  installWorkbenchPackages,
+  mergeMetaDependencies,
   packWorkbenchApp,
+  parsePackageSpec,
   readWorkbenchManifest,
   verifyWorkbenchApp,
   writeWorkbenchManifest,
@@ -119,10 +124,43 @@ function loadBaseUtilityClasses(workbenchRoot: string): Promise<ReadonlySet<stri
   return cachedBaseUtilitiesPromise;
 }
 
+async function prepareDependenciesForDir(
+  workbenchRoot: string,
+  appId: string,
+  sourceDir: string,
+): Promise<{ nodeModulesDir?: string; fallbackDtsPath?: string }> {
+  try {
+    const rawMeta = await readFile(join(sourceDir, 'meta.json'), 'utf8');
+    const parsed = JSON.parse(rawMeta) as { dependencies?: unknown };
+    const deps = parsed?.dependencies;
+    if (!deps || typeof deps !== 'object' || Array.isArray(deps)) return {};
+    const entries = Object.entries(deps).filter(
+      (item): item is [string, string] => typeof item[0] === 'string' && typeof item[1] === 'string',
+    );
+    if (entries.length === 0) return {};
+    const ensured = await ensureAppDependencies({
+      workbenchRoot,
+      appId,
+      dependencies: Object.fromEntries(entries),
+    });
+    return {
+      nodeModulesDir: ensured.nodeModulesDir,
+      fallbackDtsPath: ensured.fallbackDtsPath,
+    };
+  } catch {
+    return {};
+  }
+}
+
 async function runVerifyWorkbenchApp(options: Omit<VerifyWorkbenchAppOptions, 'baseUtilityClasses'>) {
   const baseUtilityClasses = await loadBaseUtilityClasses(options.workbenchRoot);
+  const resolvedDeps =
+    options.nodeModulesDir || options.fallbackDtsPath
+      ? { nodeModulesDir: options.nodeModulesDir, fallbackDtsPath: options.fallbackDtsPath }
+      : await prepareDependenciesForDir(options.workbenchRoot, options.appId, options.sourceDir);
   return verifyWorkbenchApp({
     ...options,
+    ...resolvedDeps,
     baseUtilityClasses,
   });
 }
@@ -499,6 +537,7 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
       await rm(join(rootDir, 'apps', appId), { recursive: true, force: true });
       await rm(join(rootDir, '.staging', appId), { recursive: true, force: true });
       await rm(join(rootDir, '.data-backups', appId), { recursive: true, force: true });
+      await cleanupAppPackages(rootDir, appId).catch(() => undefined);
       const manifest = await readWorkbenchManifest(rootDir);
       manifest.apps = manifest.apps.filter((item) => item.id !== appId);
       if (manifest.activeAppId === appId) manifest.activeAppId = manifest.apps[0]?.id;
@@ -679,8 +718,13 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
         if (!dest.startsWith(resolve(stagingDir) + sep)) {
           throw Object.assign(new Error(`Path escapes staging directory: ${rawPath}`), { code: 'forbidden_file_path' });
         }
+        let nextContent = content;
+        if (rel === 'meta.json') {
+          const existingMeta = await readFile(dest, 'utf8').catch(() => null);
+          nextContent = mergeMetaDependencies(content, existingMeta);
+        }
         await mkdir(dirname(dest), { recursive: true });
-        await writeFile(dest, content, 'utf8');
+        await writeFile(dest, nextContent, 'utf8');
         written.push(rel);
       }
       // Fast non-destructive staging preview compile (esbuild + Tailwind, <80ms, zero Git/SQLite writes)
@@ -695,6 +739,88 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
         ...(preview ? { previewBundleHash: preview.bundleHash } : {}),
         ...(previewIssues.length ? { previewIssues } : {}),
       };
+    }
+    case 'packages.install': {
+      const appId = assertAppId(operation.appId);
+      const packages = Array.isArray(operation.packages)
+        ? operation.packages.map((item) => String(item).trim()).filter(Boolean)
+        : [];
+      if (packages.length === 0) {
+        throw Object.assign(new Error('packages must contain at least one package name.'), {
+          code: 'invalid_argument',
+        });
+      }
+      const stagingDir = await ensureStaging(appId);
+      const metaPath = join(stagingDir, 'meta.json');
+      const rawMeta = await readFile(metaPath, 'utf8');
+      const metaJson = JSON.parse(rawMeta) as Record<string, unknown>;
+      const existingDeps =
+        metaJson.dependencies && typeof metaJson.dependencies === 'object' && !Array.isArray(metaJson.dependencies)
+          ? (metaJson.dependencies as Record<string, string>)
+          : {};
+      const result = await installWorkbenchPackages({
+        workbenchRoot: rootDir,
+        appId,
+        packages,
+        existingDependencies: existingDeps,
+      });
+      if (Object.keys(result.dependencies).length > 0) {
+        metaJson.dependencies = result.dependencies;
+      } else {
+        delete metaJson.dependencies;
+      }
+      await writeFile(metaPath, `${JSON.stringify(metaJson, null, 2)}\n`, 'utf8');
+      const { bundle: preview } = await compileAndCacheStagingPreview(appId).catch(() => ({ bundle: null }));
+      if (preview) {
+        emit({ type: 'bundle.staging_preview', bundle: preview });
+      }
+      return {
+        appId,
+        installed: result.installed,
+        dependencies: result.dependencies,
+        skippedHostPackages: result.skippedHostPackages,
+        ...(result.registryUsed ? { registryUsed: result.registryUsed } : {}),
+        ...(preview ? { previewReady: true, previewBundleHash: preview.bundleHash } : {}),
+      };
+    }
+    case 'packages.remove': {
+      const appId = assertAppId(operation.appId);
+      const packages = Array.isArray(operation.packages)
+        ? operation.packages.map((item) => parsePackageSpec(String(item)).name)
+        : [];
+      const stagingDir = await ensureStaging(appId);
+      const metaPath = join(stagingDir, 'meta.json');
+      const rawMeta = await readFile(metaPath, 'utf8');
+      const metaJson = JSON.parse(rawMeta) as Record<string, unknown>;
+      const existingDeps =
+        metaJson.dependencies && typeof metaJson.dependencies === 'object' && !Array.isArray(metaJson.dependencies)
+          ? { ...(metaJson.dependencies as Record<string, string>) }
+          : {};
+      const removed: string[] = [];
+      for (const name of packages) {
+        if (name in existingDeps) {
+          delete existingDeps[name];
+          removed.push(name);
+        }
+      }
+      const nextDeps = Object.fromEntries(
+        Object.keys(existingDeps)
+          .sort()
+          .map((key) => [key, existingDeps[key]!]),
+      );
+      if (Object.keys(nextDeps).length > 0) {
+        metaJson.dependencies = nextDeps;
+        await ensureAppDependencies({
+          workbenchRoot: rootDir,
+          appId,
+          dependencies: nextDeps,
+        });
+      } else {
+        delete metaJson.dependencies;
+        await cleanupAppPackages(rootDir, appId).catch(() => undefined);
+      }
+      await writeFile(metaPath, `${JSON.stringify(metaJson, null, 2)}\n`, 'utf8');
+      return { appId, removed, dependencies: nextDeps };
     }
     case 'app.verify': {
       const appId = assertAppId(operation.appId);

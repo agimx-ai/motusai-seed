@@ -86,6 +86,8 @@ export type WorkbenchRuntimeOperation =
       includeManifestAll?: boolean;
     }
   | { type: 'staging.write'; appId: string; files: Record<string, string> }
+  | { type: 'packages.install'; appId: string; packages: string[] }
+  | { type: 'packages.remove'; appId: string; packages: string[] }
   | { type: 'app.verify'; appId: string; target?: 'staging' | 'published'; runTypecheck?: boolean }
   | {
       type: 'app.publish';

@@ -43,7 +43,10 @@ export const WORKBENCH_AGENTS_MD = `# MotusAI Seed 个人工作台微应用开�
 
 ## 依赖与数据边界
 
-- **白名单导入**：仅允许导入 \`react\`、\`react-dom\`、\`lucide-react\`、\`zod\`、\`i18next\`、\`react-i18next\`、\`@workbench/sdk\`、\`@workbench/ui\`；严禁引用 \`node:*\`、本地文件系统或未声明的第三方包。
+- **预置运行时 + 按需安装第三方前端库**：
+  - 免安装内置库：\`react\`、\`react-dom\`、\`lucide-react\`、\`zod\`、\`i18next\`、\`react-i18next\`、\`@workbench/sdk\`、\`@workbench/ui\`；
+  - 任意纯前端 npm 包（如 \`echarts\`、\`@dnd-kit/core\`、\`@xyflow/react\`、\`xlsx\`、\`dayjs\`、\`qrcode\`、\`three\`、\`leaflet\` 等）：在引入前先调用 \`workbench_install_packages\`（会自动写入 \`meta.json\` \`dependencies\` 并打包进浏览器产物，不依赖本机 Node/npm 也不执行安装脚本）；
+  - 严禁引用 \`node:*\`、Node 服务端/原生模块或绕过沙盒访问本地系统。
 - **企业数据源只读**：业务数据集（\`useDatasetQuery\`）**永久只读**，严禁假设可写回或删除外部表；多表关联按 \`data-catalog.md\` 中的关系字段查询，避免 \`1:N\` 明细行重复累加主表汇总。
 - **状态存储分流**：
   - 个人私有状态：写入本地 SQLite（\`schema.ts\` + \`useTableQuery\` / \`useTableMutation\` / \`useKvState\`）。

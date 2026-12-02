@@ -316,6 +316,26 @@ export function buildWorkbenchBuildTools(
       },
     }),
     defineTool({
+      name: 'workbench_install_packages',
+      label: 'Install npm Packages',
+      description:
+        'Install public pure-browser npm packages (e.g. ["echarts"], ["@dnd-kit/core@^6.3.1"], ["xlsx", "dayjs"]) into this workbench micro-app without requiring local Node/npm and without running lifecycle scripts. Always call this before importing third-party packages outside the preloaded host runtime.',
+      parameters: Type.Object({
+        appId: scopedAppIdParam,
+        packages: Type.Array(
+          Type.String({
+            description: 'npm package names with optional semver range or tag, e.g. "echarts" or "@xyflow/react@^12.0.0".',
+          }),
+          { minItems: 1 },
+        ),
+      }),
+      execute: async (_id, params, signal) =>
+        callTool(
+          { type: 'packages.install', appId: resolveScopedAppId(boundAppId, params.appId), packages: params.packages },
+          signal,
+        ),
+    }),
+    defineTool({
       name: 'workbench_write_staging',
       label: 'Write Workbench Staging Files',
       description:

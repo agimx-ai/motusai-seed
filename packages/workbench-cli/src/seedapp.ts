@@ -11,6 +11,7 @@ import {
   type WorkbenchAppMeta,
   type WorkbenchVerifyIssue,
 } from '@motus-ai/workbench-sdk/contracts';
+import { ensureAppDependencies } from './packages.js';
 import { verifyWorkbenchApp } from './verify.js';
 
 const require = createRequire(import.meta.url);
@@ -167,14 +168,38 @@ export async function inspectSeedAppArchive(input: {
   }
 
   if (meta && !issues.some((issue) => issue.severity === 'error')) {
-    const verified = await verifyWorkbenchApp({
-      workbenchRoot: input.workbenchRoot,
-      appId: meta.id,
-      sourceDir: input.extractDir,
-      catalog: input.catalog,
-      runTypecheck: false,
-    });
-    issues.push(...verified.result.issues);
+    let pkgPaths: { nodeModulesDir: string; fallbackDtsPath: string } | undefined;
+    if (meta.dependencies && Object.keys(meta.dependencies).length > 0) {
+      try {
+        const ensured = await ensureAppDependencies({
+          workbenchRoot: input.workbenchRoot,
+          appId: meta.id,
+          dependencies: meta.dependencies,
+        });
+        pkgPaths = {
+          nodeModulesDir: ensured.nodeModulesDir,
+          fallbackDtsPath: ensured.fallbackDtsPath,
+        };
+      } catch (error) {
+        issues.push({
+          stage: 'bundle',
+          severity: 'error',
+          file: 'meta.json',
+          message: `Failed to resolve archive dependencies: ${error instanceof Error ? error.message : String(error)}`,
+        });
+      }
+    }
+    if (!issues.some((issue) => issue.severity === 'error')) {
+      const verified = await verifyWorkbenchApp({
+        workbenchRoot: input.workbenchRoot,
+        appId: meta.id,
+        sourceDir: input.extractDir,
+        catalog: input.catalog,
+        runTypecheck: false,
+        ...(pkgPaths ? { nodeModulesDir: pkgPaths.nodeModulesDir, fallbackDtsPath: pkgPaths.fallbackDtsPath } : {}),
+      });
+      issues.push(...verified.result.issues);
+    }
   }
 
   return {

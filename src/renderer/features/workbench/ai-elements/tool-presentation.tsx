@@ -19,6 +19,7 @@ import {
   ListChecks,
   Mail,
   MousePointerClick,
+  Package,
   Rocket,
   Search,
   Send,
@@ -159,6 +160,7 @@ const GENERIC_TOOL_ICON_MAP: Record<string, () => ReactNode> = {
 const WORKBENCH_TOOL_TABLE: Record<string, ToolEntry> = {
   workbench_create_app: { labelKey: 'workbench.tools.createApp', icon: () => <Sparkles size={12} /> },
   workbench_inspect: { labelKey: 'workbench.tools.inspect', icon: () => <Search size={12} /> },
+  workbench_install_packages: { labelKey: 'workbench.tools.installPackages', icon: () => <Package size={12} /> },
   workbench_write_staging: { labelKey: 'workbench.tools.writeStaging', icon: () => <FileCode2 size={12} /> },
   workbench_verify: { labelKey: 'workbench.tools.verify', icon: () => <ShieldCheck size={12} /> },
   workbench_publish: { labelKey: 'workbench.tools.publish', icon: () => <Rocket size={12} /> },
@@ -321,6 +323,18 @@ export function summarizeWorkbenchToolOutcome(
         ? String(t('workbench.tools.summary.osPermissionDenied'))
         : '';
     return makeOutcome(target, badge, isError);
+  }
+
+  if (toolName === 'workbench_install_packages') {
+    const installedObj = asRecord(out?.installed);
+    const names = installedObj
+      ? Object.keys(installedObj)
+      : Array.isArray(inp?.packages)
+        ? inp.packages.filter((item): item is string => typeof item === 'string' && Boolean(item.trim()))
+        : [];
+    const target = names.slice(0, 3).join(', ');
+    const badge = names.length > 3 ? `+${names.length - 3}` : '';
+    return makeOutcome(target, badge);
   }
 
   if (toolName === 'workbench_write_staging') {
