@@ -1045,4 +1045,179 @@ describe('ChainOfThought OS permission guidance', () => {
       failed: false,
     });
   });
+
+  it('shows warning icon left of duration ONLY when the terminal completed tool failed, and deduplicates stacked icons', async () => {
+    const zh = i18next.createInstance();
+    await zh.init({ lng: 'zh-CN', defaultNS: 'app', resources: seedI18nResources, initAsync: false });
+
+    const selfHealedSteps: ChainOfThoughtStep[] = [
+      {
+        kind: 'tool',
+        id: 'heal-1',
+        part: {
+          type: 'dynamic-tool',
+          toolCallId: 'c1',
+          toolName: 'workbench_verify',
+          state: 'output-available',
+          input: {},
+          output: { ok: false, issues: [{ message: 'type err' }] },
+        },
+      },
+      {
+        kind: 'tool',
+        id: 'heal-2',
+        part: {
+          type: 'dynamic-tool',
+          toolCallId: 'c2',
+          toolName: 'workbench_write_staging',
+          state: 'output-available',
+          input: { files: { 'App.tsx': '...' } },
+          output: { written: ['App.tsx'] },
+        },
+      },
+      {
+        kind: 'tool',
+        id: 'heal-3',
+        part: {
+          type: 'dynamic-tool',
+          toolCallId: 'c3',
+          toolName: 'workbench_verify',
+          state: 'output-available',
+          input: {},
+          output: { ok: true, durationMs: 105 },
+        },
+      },
+      {
+        kind: 'tool',
+        id: 'heal-4',
+        part: {
+          type: 'dynamic-tool',
+          toolCallId: 'c4',
+          toolName: 'workbench_publish',
+          state: 'output-available',
+          input: {},
+          output: { published: true, bundleHash: 'c2c9e71abcdef' },
+        },
+      },
+    ];
+
+    const { container, rerender } = render(
+      <I18nextProvider i18n={zh}>
+        <ChainOfThought steps={selfHealedSteps} isStreaming={false} durationMs={55000} />
+      </I18nextProvider>,
+    );
+
+    expect(container.querySelector('[data-slot="chain-header-error-icon"]')).toBeNull();
+    expect(container.querySelector('[data-slot="chain-header-icon-stack"]')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: /用时 55s/ }));
+    expect(screen.getByText('1 个待修复')).toBeTruthy();
+
+    // Retried tool call that threw output-error once but later succeeded must NOT show header error icon
+    const retriedErrorSteps: ChainOfThoughtStep[] = [
+      {
+        kind: 'tool',
+        id: 'retry-1',
+        part: {
+          type: 'dynamic-tool',
+          toolCallId: 'r1',
+          toolName: 'workbench_query_dataset',
+          state: 'output-error',
+          input: { datasetId: 'ds_a' },
+          errorText: 'timeout',
+        },
+      },
+      {
+        kind: 'tool',
+        id: 'retry-2',
+        part: {
+          type: 'dynamic-tool',
+          toolCallId: 'r2',
+          toolName: 'workbench_query_dataset',
+          state: 'output-available',
+          input: { datasetId: 'ds_a' },
+          output: { rows: [{ id: 1 }] },
+        },
+      },
+    ];
+    rerender(
+      <I18nextProvider i18n={zh}>
+        <ChainOfThought steps={retriedErrorSteps} isStreaming={false} durationMs={19000} />
+      </I18nextProvider>,
+    );
+    expect(container.querySelector('[data-slot="chain-header-error-icon"]')).toBeNull();
+
+    // Terminal output-error MUST show header error icon
+    const terminalErrorSteps: ChainOfThoughtStep[] = [
+      retriedErrorSteps[1]!,
+      {
+        kind: 'tool',
+        id: 'err-last',
+        part: {
+          type: 'dynamic-tool',
+          toolCallId: 'e1',
+          toolName: 'workbench_export_file',
+          state: 'output-error',
+          input: {},
+          errorText: 'disk full',
+        },
+      },
+    ];
+    rerender(
+      <I18nextProvider i18n={zh}>
+        <ChainOfThought steps={terminalErrorSteps} isStreaming={false} durationMs={8000} />
+      </I18nextProvider>,
+    );
+    expect(container.querySelector('[data-slot="chain-header-error-icon"]')).toBeTruthy();
+
+    // Deduplicates identical Database icons across preview_dataset, query_dataset, and plugin tool icon:'database'
+    const duplicateIconSteps: ChainOfThoughtStep[] = [
+      {
+        kind: 'tool',
+        id: 'dup-1',
+        part: {
+          type: 'dynamic-tool',
+          toolCallId: 'd1',
+          toolName: 'workbench_preview_dataset',
+          state: 'output-available',
+          input: { datasetId: 'ds_a' },
+          output: { returned_rows: 3 },
+        },
+      },
+      {
+        kind: 'tool',
+        id: 'dup-2',
+        part: {
+          type: 'dynamic-tool',
+          toolCallId: 'd2',
+          toolName: 'workbench_query_dataset',
+          state: 'output-available',
+          input: { datasetId: 'ds_a' },
+          output: { rows: [] },
+        },
+      },
+      {
+        kind: 'tool',
+        id: 'dup-3',
+        part: {
+          type: 'dynamic-tool',
+          toolCallId: 'd3',
+          toolName: 'custom_db_tool',
+          state: 'output-available',
+          input: {},
+          output: { ok: true },
+        },
+      },
+    ];
+    rerender(
+      <I18nextProvider i18n={zh}>
+        <PluginToolDisplayNamesProvider toolMeta={{ custom_db_tool: { icon: 'database' } }}>
+          <ChainOfThought steps={duplicateIconSteps} isStreaming={false} durationMs={19000} />
+        </PluginToolDisplayNamesProvider>
+      </I18nextProvider>,
+    );
+    const stackChips = container.querySelectorAll('[data-slot="chain-header-icon-stack"] > [data-icon-key]');
+    expect(stackChips).toHaveLength(1);
+    expect(stackChips[0]?.getAttribute('data-icon-key')).toBe('icon:database');
+  });
 });

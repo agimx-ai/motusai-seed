@@ -248,21 +248,21 @@ export function ChainOfThought({
 
   const completedStackIcons: Array<{ key: string; icon: ReactNode }> = [];
   const seenIconKeys = new Set<string>();
-  let anyCompletedError = false;
   for (const step of groupedSteps) {
     const repPart = step.kind === 'tool-group' ? step.parts.at(-1)?.part : step.part;
     if (!repPart) continue;
-    const outcome = resolveStepOutcome(repPart);
-    if (!outcome.running && outcome.failed) anyCompletedError = true;
-    const pluginId = pluginToolMeta.toolMeta?.[repPart.toolName]?.pluginId;
-    const dedupeKey = pluginId || repPart.toolName;
-    if (seenIconKeys.has(dedupeKey) || completedStackIcons.length >= 3) continue;
-    seenIconKeys.add(dedupeKey);
+    const presentation = getWorkbenchToolPresentation(repPart.toolName, pluginToolMeta);
+    if (seenIconKeys.has(presentation.iconKey) || completedStackIcons.length >= 3) continue;
+    seenIconKeys.add(presentation.iconKey);
     completedStackIcons.push({
-      key: dedupeKey,
-      icon: getWorkbenchToolPresentation(repPart.toolName, pluginToolMeta).icon,
+      key: presentation.iconKey,
+      icon: presentation.icon,
     });
   }
+  const lastCompletedToolStep = [...toolSteps]
+    .reverse()
+    .find((s) => s.part.state !== 'input-streaming' && s.part.state !== 'input-available');
+  const hasTerminalToolError = lastCompletedToolStep?.part.state === 'output-error';
 
   const canExpand = toolSteps.length > 0;
   const activeToolStreaming = isStreaming && activeStep?.kind === 'tool';
@@ -341,13 +341,14 @@ export function ChainOfThought({
       )}
       <span className="relative inline-flex items-center justify-center">{streamingIcon}</span>
     </span>
-  ) : anyCompletedError ? (
-    <AlertCircle size={12} className="shrink-0 text-amber-500" />
+  ) : hasTerminalToolError ? (
+    <AlertCircle data-slot="chain-header-error-icon" size={12} className="shrink-0 text-amber-500" />
   ) : completedStackIcons.length > 0 ? (
-    <span className="inline-flex shrink-0 items-center -space-x-1">
+    <span data-slot="chain-header-icon-stack" className="inline-flex shrink-0 items-center -space-x-1">
       {completedStackIcons.map((entry) => (
         <span
           key={entry.key}
+          data-icon-key={entry.key}
           className="inline-flex h-4 w-4 items-center justify-center overflow-hidden rounded-full border border-background bg-muted/75 text-muted-foreground"
         >
           {entry.icon}
@@ -424,7 +425,8 @@ export function ChainOfThought({
                 outcome: resolveStepOutcome(entry.part),
               }));
               const anyRunning = outcomes.some((o) => o.outcome.running);
-              const anyFailed = outcomes.some((o) => !o.outcome.running && o.outcome.failed);
+              const lastCompletedInGroup = [...outcomes].reverse().find((o) => !o.outcome.running);
+              const groupFailed = Boolean(lastCompletedInGroup?.outcome.failed);
 
               return (
                 <div key={step.id} className="text-[11.5px]">
@@ -436,7 +438,7 @@ export function ChainOfThought({
                     <span className="shrink-0">
                       {anyRunning ? (
                         <Loader2 size={12} className="animate-spin text-primary" />
-                      ) : anyFailed ? (
+                      ) : groupFailed ? (
                         <AlertCircle size={12} className="text-amber-500" />
                       ) : (
                         <span className="inline-flex opacity-75">{meta.icon}</span>

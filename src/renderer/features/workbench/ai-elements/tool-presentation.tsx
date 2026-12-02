@@ -133,11 +133,13 @@ export function useWorkbenchDeveloperMode(): boolean {
 
 export type WorkbenchToolPresentation = {
   labelKey: string;
+  iconKey: string;
   icon: ReactNode;
 };
 
 type ToolEntry = {
   labelKey: string;
+  iconKey: string;
   icon: () => ReactNode;
 };
 
@@ -160,28 +162,28 @@ const GENERIC_TOOL_ICON_MAP: Record<string, () => ReactNode> = {
 };
 
 const WORKBENCH_TOOL_TABLE: Record<string, ToolEntry> = {
-  workbench_create_app: { labelKey: 'workbench.tools.createApp', icon: () => <Sparkles size={12} /> },
-  workbench_inspect: { labelKey: 'workbench.tools.inspect', icon: () => <Search size={12} /> },
-  workbench_inspect_page: { labelKey: 'workbench.tools.inspectPage', icon: () => <Eye size={12} /> },
-  workbench_install_packages: { labelKey: 'workbench.tools.installPackages', icon: () => <Package size={12} /> },
-  workbench_write_staging: { labelKey: 'workbench.tools.writeStaging', icon: () => <FileCode2 size={12} /> },
-  workbench_verify: { labelKey: 'workbench.tools.verify', icon: () => <ShieldCheck size={12} /> },
-  workbench_publish: { labelKey: 'workbench.tools.publish', icon: () => <Rocket size={12} /> },
-  workbench_git_log: { labelKey: 'workbench.tools.gitLog', icon: () => <History size={12} /> },
-  workbench_git_diff: { labelKey: 'workbench.tools.gitDiff', icon: () => <GitBranch size={12} /> },
-  workbench_git_revert: { labelKey: 'workbench.tools.gitRevert', icon: () => <History size={12} /> },
-  workbench_list_local_file: { labelKey: 'workbench.tools.listAttachment', icon: () => <FolderSearch size={12} /> },
-  workbench_read_local_file: { labelKey: 'workbench.tools.readAttachment', icon: () => <FileText size={12} /> },
-  workbench_preview_dataset: { labelKey: 'workbench.tools.previewDataset', icon: () => <Database size={12} /> },
-  workbench_query_dataset: { labelKey: 'workbench.tools.queryDataset', icon: () => <Database size={12} /> },
-  workbench_list_actions: { labelKey: 'workbench.tools.listActions', icon: () => <ListChecks size={12} /> },
-  workbench_invoke_action: { labelKey: 'workbench.tools.invokeAction', icon: () => <MousePointerClick size={12} /> },
-  workbench_query_local_table: { labelKey: 'workbench.tools.queryLocalTable', icon: () => <Table2 size={12} /> },
-  workbench_mutate_local_table: { labelKey: 'workbench.tools.mutateLocalTable', icon: () => <TableProperties size={12} /> },
-  workbench_read_kv: { labelKey: 'workbench.tools.readKv', icon: () => <HardDriveDownload size={12} /> },
-  workbench_write_kv: { labelKey: 'workbench.tools.writeKv', icon: () => <HardDriveUpload size={12} /> },
-  workbench_export_file: { labelKey: 'workbench.tools.exportFile', icon: () => <FileDown size={12} /> },
-  ask_user: { labelKey: 'workbench.tools.askUser', icon: () => <HelpCircle size={12} /> },
+  workbench_create_app: { labelKey: 'workbench.tools.createApp', iconKey: 'icon:sparkles', icon: () => <Sparkles size={12} /> },
+  workbench_inspect: { labelKey: 'workbench.tools.inspect', iconKey: 'icon:search', icon: () => <Search size={12} /> },
+  workbench_inspect_page: { labelKey: 'workbench.tools.inspectPage', iconKey: 'icon:eye', icon: () => <Eye size={12} /> },
+  workbench_install_packages: { labelKey: 'workbench.tools.installPackages', iconKey: 'icon:package', icon: () => <Package size={12} /> },
+  workbench_write_staging: { labelKey: 'workbench.tools.writeStaging', iconKey: 'icon:file-code', icon: () => <FileCode2 size={12} /> },
+  workbench_verify: { labelKey: 'workbench.tools.verify', iconKey: 'icon:shield-check', icon: () => <ShieldCheck size={12} /> },
+  workbench_publish: { labelKey: 'workbench.tools.publish', iconKey: 'icon:rocket', icon: () => <Rocket size={12} /> },
+  workbench_git_log: { labelKey: 'workbench.tools.gitLog', iconKey: 'icon:history', icon: () => <History size={12} /> },
+  workbench_git_diff: { labelKey: 'workbench.tools.gitDiff', iconKey: 'icon:git-branch', icon: () => <GitBranch size={12} /> },
+  workbench_git_revert: { labelKey: 'workbench.tools.gitRevert', iconKey: 'icon:history', icon: () => <History size={12} /> },
+  workbench_list_local_file: { labelKey: 'workbench.tools.listAttachment', iconKey: 'icon:folder-search', icon: () => <FolderSearch size={12} /> },
+  workbench_read_local_file: { labelKey: 'workbench.tools.readAttachment', iconKey: 'icon:file-text', icon: () => <FileText size={12} /> },
+  workbench_preview_dataset: { labelKey: 'workbench.tools.previewDataset', iconKey: 'icon:database', icon: () => <Database size={12} /> },
+  workbench_query_dataset: { labelKey: 'workbench.tools.queryDataset', iconKey: 'icon:database', icon: () => <Database size={12} /> },
+  workbench_list_actions: { labelKey: 'workbench.tools.listActions', iconKey: 'icon:list-checks', icon: () => <ListChecks size={12} /> },
+  workbench_invoke_action: { labelKey: 'workbench.tools.invokeAction', iconKey: 'icon:mouse-pointer-click', icon: () => <MousePointerClick size={12} /> },
+  workbench_query_local_table: { labelKey: 'workbench.tools.queryLocalTable', iconKey: 'icon:table', icon: () => <Table2 size={12} /> },
+  workbench_mutate_local_table: { labelKey: 'workbench.tools.mutateLocalTable', iconKey: 'icon:table-properties', icon: () => <TableProperties size={12} /> },
+  workbench_read_kv: { labelKey: 'workbench.tools.readKv', iconKey: 'icon:hard-drive-download', icon: () => <HardDriveDownload size={12} /> },
+  workbench_write_kv: { labelKey: 'workbench.tools.writeKv', iconKey: 'icon:hard-drive-upload', icon: () => <HardDriveUpload size={12} /> },
+  workbench_export_file: { labelKey: 'workbench.tools.exportFile', iconKey: 'icon:file-down', icon: () => <FileDown size={12} /> },
+  ask_user: { labelKey: 'workbench.tools.askUser', iconKey: 'icon:help-circle', icon: () => <HelpCircle size={12} /> },
 };
 
 function renderPluginBrandIcon(icons?: { light?: string; dark?: string }): ReactNode {
@@ -217,18 +219,18 @@ export function getWorkbenchToolPresentation(
 ): WorkbenchToolPresentation {
   const entry = WORKBENCH_TOOL_TABLE[toolName];
   if (entry) {
-    return { labelKey: entry.labelKey, icon: entry.icon() };
+    return { labelKey: entry.labelKey, iconKey: entry.iconKey, icon: entry.icon() };
   }
   const meta = options?.toolMeta?.[toolName];
   const pluginIcon = meta?.pluginId ? renderPluginBrandIcon(options?.pluginIconsById?.[meta.pluginId]) : null;
-  if (pluginIcon) {
-    return { labelKey: '', icon: pluginIcon };
+  if (pluginIcon && meta?.pluginId) {
+    return { labelKey: '', iconKey: `plugin:${meta.pluginId}`, icon: pluginIcon };
   }
   const semanticIcon = meta?.icon ? GENERIC_TOOL_ICON_MAP[meta.icon] : undefined;
-  if (semanticIcon) {
-    return { labelKey: '', icon: semanticIcon() };
+  if (semanticIcon && meta?.icon) {
+    return { labelKey: '', iconKey: `icon:${meta.icon}`, icon: semanticIcon() };
   }
-  return { labelKey: '', icon: <Wrench size={12} /> };
+  return { labelKey: '', iconKey: 'icon:wrench', icon: <Wrench size={12} /> };
 }
 
 /**
