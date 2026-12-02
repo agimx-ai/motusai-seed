@@ -3,13 +3,19 @@ import {
   AlertCircle,
   ChevronDown,
   ChevronRight,
+  ExternalLink,
   Loader2,
+  ShieldAlert,
   Sparkles,
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { DynamicToolUIPart } from 'ai';
+import {
+  detectOsFilePermissionError,
+  type DetectedOsFilePermissionError,
+} from '../../../../shared/os-file-permission';
 import { ShimmerText } from '../../../components/Shimmer';
 import {
   formatToolSubStepHint,
@@ -196,6 +202,7 @@ export function ChainOfThought({
       ...summarizeWorkbenchToolOutcome(part.toolName, part.input, output, running, isError, t, {
         datasetDisplayNames,
         developerMode,
+        ...(isError ? { errorText: part.errorText } : {}),
       }),
     };
   };
@@ -259,6 +266,46 @@ export function ChainOfThought({
 
   const canExpand = toolSteps.length > 0;
   const activeToolStreaming = isStreaming && activeStep?.kind === 'tool';
+
+  let permissionIssue: DetectedOsFilePermissionError | null = null;
+  for (const step of toolSteps) {
+    if (step.part.state !== 'output-error') continue;
+    const detected = detectOsFilePermissionError(step.part.errorText);
+    if (!detected) continue;
+    if (!permissionIssue || detected.scope === 'full_disk_access') {
+      permissionIssue = detected;
+      if (detected.scope === 'full_disk_access') break;
+    }
+  }
+
+  const motusWindow = typeof window !== 'undefined' ? window.motusWindow : undefined;
+  const isMacOs = motusWindow?.platform === 'darwin';
+  const permissionScope = permissionIssue?.scope;
+  const canOpenPrivacySettings =
+    isMacOs && Boolean(permissionScope) && typeof motusWindow?.openSystemPrivacySettings === 'function';
+
+  let permissionTitle = '';
+  let permissionHint = '';
+  if (permissionIssue) {
+    if (isMacOs) {
+      if (permissionIssue.scope === 'full_disk_access') {
+        permissionTitle = t('workbench.tools.permission.fullDiskTitle');
+        permissionHint = t('workbench.tools.permission.macFullDiskHint');
+      } else {
+        const folderLabel =
+          permissionIssue.folderKind && permissionIssue.folderKind !== 'protected'
+            ? t(`workbench.tools.permission.folders.${permissionIssue.folderKind}`)
+            : '';
+        permissionTitle = folderLabel
+          ? t('workbench.tools.permission.folderNamedTitle', { folder: folderLabel })
+          : t('workbench.tools.permission.filesAndFoldersTitle');
+        permissionHint = t('workbench.tools.permission.macFilesHint');
+      }
+    } else {
+      permissionTitle = t('workbench.tools.permission.genericTitle');
+      permissionHint = t('workbench.tools.permission.genericHint');
+    }
+  }
 
   const headerTextNode =
     isStreaming && !reducedMotion ? (
@@ -334,6 +381,31 @@ export function ChainOfThought({
         <div className="inline-flex max-w-full select-none items-center gap-1.5 px-0.5 py-0.5 text-left text-[12px] text-muted-foreground">
           {headerLeadingBadge}
           {headerTextNode}
+        </div>
+      )}
+
+      {permissionIssue && (
+        <div
+          data-slot="os-permission-guidance"
+          className="mt-1.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/30 bg-amber-500/[0.08] px-2.5 py-2 text-[11.5px] dark:border-amber-400/30 dark:bg-amber-400/[0.08]"
+        >
+          <div className="flex min-w-0 flex-1 items-start gap-2">
+            <ShieldAlert size={14} className="mt-0.5 shrink-0 text-amber-600 dark:text-amber-400" />
+            <div className="min-w-0 flex-1">
+              <div className="font-medium text-foreground">{permissionTitle}</div>
+              <div className="mt-0.5 leading-snug text-muted-foreground">{permissionHint}</div>
+            </div>
+          </div>
+          {canOpenPrivacySettings && motusWindow && permissionScope && (
+            <button
+              type="button"
+              onClick={() => void motusWindow.openSystemPrivacySettings(permissionScope)}
+              className="inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-full bg-amber-500/15 px-2.5 text-[11px] font-medium text-amber-800 transition-colors hover:bg-amber-500/25 dark:bg-amber-400/20 dark:text-amber-200 dark:hover:bg-amber-400/30"
+            >
+              <span>{t('workbench.tools.permission.openSettings')}</span>
+              <ExternalLink size={11} />
+            </button>
+          )}
         </div>
       )}
 

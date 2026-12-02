@@ -3,6 +3,7 @@ import { basename, extname, join, posix, resolve } from 'node:path';
 import { inflateSync } from 'node:zlib';
 import * as unzipper from 'unzipper';
 import type { WorkbenchLocalFileFormat } from '../../shared/agent-runtime';
+import { formatOsFilePermissionError, isOsPermissionErrno } from '../../shared/os-file-permission';
 
 const MAX_ZIP_ENTRIES = 200;
 const MAX_ZIP_IMAGE_BYTES = 4 * 1024 * 1024;
@@ -704,6 +705,28 @@ function parsePdfText(bytes: Buffer): { pageCount: number; text: string; scanned
 }
 
 export class WorkbenchLocalFileReader {
+  private readonly fsStat: typeof stat;
+  private readonly fsReaddir: typeof readdir;
+  private readonly fsReadFile: typeof readFile;
+
+  constructor(io?: { stat?: typeof stat; readdir?: typeof readdir; readFile?: typeof readFile }) {
+    this.fsStat = io?.stat ?? stat;
+    this.fsReaddir = io?.readdir ?? readdir;
+    this.fsReadFile = io?.readFile ?? readFile;
+  }
+
+  private async runWithPermissionGuard<T>(resolvedPath: string, action: () => Promise<T>): Promise<T> {
+    try {
+      return await action();
+    } catch (error) {
+      if (isOsPermissionErrno(error)) {
+        const formatted = formatOsFilePermissionError(resolvedPath);
+        throw Object.assign(new Error(formatted.message), { code: formatted.code });
+      }
+      throw error;
+    }
+  }
+
   private sliceTextLines(
     raw: string,
     offset?: number,
@@ -764,65 +787,50 @@ export class WorkbenchLocalFileReader {
     limit?: number;
   }): Promise<WorkbenchListLocalFileResult> {
     const resolvedPath = resolve(input.path);
-    const info = await stat(resolvedPath);
-    const name = basename(resolvedPath) || resolvedPath;
+    return await this.runWithPermissionGuard(resolvedPath, async () => {
+      const info = await this.fsStat(resolvedPath);
+      const name = basename(resolvedPath) || resolvedPath;
 
-    if (info.isDirectory()) {
-      const limit = clampInt(input.limit, DEFAULT_LIST_LIMIT, 1, MAX_LIST_LIMIT);
-      const dirents = await readdir(resolvedPath, { withFileTypes: true });
-      const entries: DirectoryEntrySummary[] = [];
-      for (const entry of dirents) {
-        if (IGNORED_ZIP_SEGMENTS.has(entry.name)) continue;
-        const full = join(resolvedPath, entry.name);
-        if (entry.isDirectory()) {
-          entries.push({ path: full, name: entry.name, kind: 'directory' });
-        } else if (entry.isFile()) {
-          const entryStat = await stat(full).catch(() => null);
-          entries.push({ path: full, name: entry.name, kind: 'file', ...(entryStat ? { size: entryStat.size } : {}) });
+      if (info.isDirectory()) {
+        const limit = clampInt(input.limit, DEFAULT_LIST_LIMIT, 1, MAX_LIST_LIMIT);
+        const dirents = await this.fsReaddir(resolvedPath, { withFileTypes: true });
+        const entries: DirectoryEntrySummary[] = [];
+        for (const entry of dirents) {
+          if (IGNORED_ZIP_SEGMENTS.has(entry.name)) continue;
+          const full = join(resolvedPath, entry.name);
+          if (entry.isDirectory()) {
+            entries.push({ path: full, name: entry.name, kind: 'directory' });
+          } else if (entry.isFile()) {
+            const entryStat = await this.fsStat(full).catch(() => null);
+            entries.push({ path: full, name: entry.name, kind: 'file', ...(entryStat ? { size: entryStat.size } : {}) });
+          }
         }
+        entries.sort((a, b) => (a.kind === b.kind ? a.name.localeCompare(b.name) : a.kind === 'directory' ? -1 : 1));
+        const sliced = entries.slice(0, limit);
+        return {
+          kind: 'directory',
+          path: resolvedPath,
+          name,
+          format: 'directory',
+          summary: `Directory (${entries.length} entries)`,
+          totalEntries: entries.length,
+          truncated: entries.length > sliced.length,
+          entries: sliced,
+        };
       }
-      entries.sort((a, b) => (a.kind === b.kind ? a.name.localeCompare(b.name) : a.kind === 'directory' ? -1 : 1));
-      const sliced = entries.slice(0, limit);
-      return {
-        kind: 'directory',
-        path: resolvedPath,
-        name,
-        format: 'directory',
-        summary: `Directory (${entries.length} entries)`,
-        totalEntries: entries.length,
-        truncated: entries.length > sliced.length,
-        entries: sliced,
-      };
-    }
 
-    const mimeType = guessMimeType(name);
-    const format = await detectLocalFileFormat(resolvedPath, mimeType, info.size);
+      const mimeType = guessMimeType(name);
+      const format = await detectLocalFileFormat(resolvedPath, mimeType, info.size);
 
-    if (format === 'zip') {
-      const limit = clampInt(input.limit, DEFAULT_LIST_LIMIT, 1, MAX_LIST_LIMIT);
-      const prefix = input.entryPath?.trim().replace(/^\/+|\/+$/g, '') ?? '';
-      const { entries: allEntries, truncatedEntries } = await this.scanZipArchive(resolvedPath);
-      const filtered = prefix
-        ? allEntries.filter((entry) => entry.path === prefix || entry.path.startsWith(`${prefix}/`))
-        : allEntries;
-      const sliced = filtered.slice(0, limit);
-      const previewPaths = sliced.slice(0, 6).map((item) => item.path).join(', ');
-      return {
-        kind: 'file',
-        path: resolvedPath,
-        name,
-        mimeType,
-        size: info.size,
-        format,
-        summary: `ZIP archive with ${filtered.length}${truncatedEntries ? '+' : ''} entries${previewPaths ? ` (${previewPaths})` : ''}`.slice(0, 1800),
-        totalEntries: filtered.length,
-        truncated: truncatedEntries || filtered.length > sliced.length,
-        entries: sliced,
-      };
-    }
-
-    if (format === 'xlsx') {
-      if (info.size > MAX_OFFICE_OR_PDF_BYTES) {
+      if (format === 'zip') {
+        const limit = clampInt(input.limit, DEFAULT_LIST_LIMIT, 1, MAX_LIST_LIMIT);
+        const prefix = input.entryPath?.trim().replace(/^\/+|\/+$/g, '') ?? '';
+        const { entries: allEntries, truncatedEntries } = await this.scanZipArchive(resolvedPath);
+        const filtered = prefix
+          ? allEntries.filter((entry) => entry.path === prefix || entry.path.startsWith(`${prefix}/`))
+          : allEntries;
+        const sliced = filtered.slice(0, limit);
+        const previewPaths = sliced.slice(0, 6).map((item) => item.path).join(', ');
         return {
           kind: 'file',
           path: resolvedPath,
@@ -830,29 +838,31 @@ export class WorkbenchLocalFileReader {
           mimeType,
           size: info.size,
           format,
-          summary: `Excel workbook (${info.size} bytes) exceeds 50 MiB direct inspection limit.`,
+          summary: `ZIP archive with ${filtered.length}${truncatedEntries ? '+' : ''} entries${previewPaths ? ` (${previewPaths})` : ''}`.slice(0, 1800),
+          totalEntries: filtered.length,
+          truncated: truncatedEntries || filtered.length > sliced.length,
+          entries: sliced,
         };
       }
-      const sheets = await parseXlsxWorkbook(await readFile(resolvedPath));
-      const sheetMeta = sheets.map((s) => ({ name: s.name, headers: s.headers, totalRows: s.totalRows }));
-      const sheetSummaries = sheets
-        .slice(0, 6)
-        .map((s) => `${s.name} (${s.totalRows} rows${s.headers.length ? `, cols: ${s.headers.slice(0, 8).join(', ')}` : ''})`)
-        .join('; ');
-      return {
-        kind: 'file',
-        path: resolvedPath,
-        name,
-        mimeType,
-        size: info.size,
-        format,
-        summary: `Excel workbook with ${sheets.length} sheet(s): ${sheetSummaries}`.slice(0, 1800),
-        sheets: sheetMeta,
-      };
-    }
 
-    if (format === 'docx') {
-      if (info.size > MAX_OFFICE_OR_PDF_BYTES) {
+      if (format === 'xlsx') {
+        if (info.size > MAX_OFFICE_OR_PDF_BYTES) {
+          return {
+            kind: 'file',
+            path: resolvedPath,
+            name,
+            mimeType,
+            size: info.size,
+            format,
+            summary: `Excel workbook (${info.size} bytes) exceeds 50 MiB direct inspection limit.`,
+          };
+        }
+        const sheets = await parseXlsxWorkbook(await this.fsReadFile(resolvedPath));
+        const sheetMeta = sheets.map((s) => ({ name: s.name, headers: s.headers, totalRows: s.totalRows }));
+        const sheetSummaries = sheets
+          .slice(0, 6)
+          .map((s) => `${s.name} (${s.totalRows} rows${s.headers.length ? `, cols: ${s.headers.slice(0, 8).join(', ')}` : ''})`)
+          .join('; ');
         return {
           kind: 'file',
           path: resolvedPath,
@@ -860,26 +870,25 @@ export class WorkbenchLocalFileReader {
           mimeType,
           size: info.size,
           format,
-          summary: `Word document (${info.size} bytes) exceeds 50 MiB direct inspection limit.`,
+          summary: `Excel workbook with ${sheets.length} sheet(s): ${sheetSummaries}`.slice(0, 1800),
+          sheets: sheetMeta,
         };
       }
-      const text = await parseDocxText(await readFile(resolvedPath));
-      const lines = text ? text.split('\n') : [];
-      return {
-        kind: 'file',
-        path: resolvedPath,
-        name,
-        mimeType,
-        size: info.size,
-        format,
-        summary: `Word document (${lines.length} lines, ${text.length} chars)`,
-        totalLines: lines.length,
-        totalChars: text.length,
-      };
-    }
 
-    if (format === 'pdf') {
-      if (info.size > MAX_OFFICE_OR_PDF_BYTES) {
+      if (format === 'docx') {
+        if (info.size > MAX_OFFICE_OR_PDF_BYTES) {
+          return {
+            kind: 'file',
+            path: resolvedPath,
+            name,
+            mimeType,
+            size: info.size,
+            format,
+            summary: `Word document (${info.size} bytes) exceeds 50 MiB direct inspection limit.`,
+          };
+        }
+        const text = await parseDocxText(await this.fsReadFile(resolvedPath));
+        const lines = text ? text.split('\n') : [];
         return {
           kind: 'file',
           path: resolvedPath,
@@ -887,11 +896,59 @@ export class WorkbenchLocalFileReader {
           mimeType,
           size: info.size,
           format,
-          summary: `PDF document (${info.size} bytes) exceeds 50 MiB direct inspection limit.`,
+          summary: `Word document (${lines.length} lines, ${text.length} chars)`,
+          totalLines: lines.length,
+          totalChars: text.length,
         };
       }
-      const parsedPdf = parsePdfText(await readFile(resolvedPath));
-      const lines = parsedPdf.text ? parsedPdf.text.split('\n') : [];
+
+      if (format === 'pdf') {
+        if (info.size > MAX_OFFICE_OR_PDF_BYTES) {
+          return {
+            kind: 'file',
+            path: resolvedPath,
+            name,
+            mimeType,
+            size: info.size,
+            format,
+            summary: `PDF document (${info.size} bytes) exceeds 50 MiB direct inspection limit.`,
+          };
+        }
+        const parsedPdf = parsePdfText(await this.fsReadFile(resolvedPath));
+        const lines = parsedPdf.text ? parsedPdf.text.split('\n') : [];
+        return {
+          kind: 'file',
+          path: resolvedPath,
+          name,
+          mimeType,
+          size: info.size,
+          format,
+          summary: parsedPdf.scannedOrUnreadable
+            ? `PDF document (~${parsedPdf.pageCount} pages, no extractable text layer)`
+            : `PDF document (~${parsedPdf.pageCount} pages, ${lines.length} lines extracted)`,
+          totalLines: lines.length,
+          totalChars: parsedPdf.text.length,
+          pageCount: parsedPdf.pageCount,
+          scannedOrUnreadable: parsedPdf.scannedOrUnreadable,
+        };
+      }
+
+      if (format === 'text' && info.size <= MAX_TEXT_FILE_BYTES) {
+        const text = await this.fsReadFile(resolvedPath, 'utf8');
+        const lines = text ? text.split('\n') : [];
+        return {
+          kind: 'file',
+          path: resolvedPath,
+          name,
+          mimeType,
+          size: info.size,
+          format,
+          summary: `Text/source file (${lines.length} lines, ${text.length} chars)`,
+          totalLines: lines.length,
+          totalChars: text.length,
+        };
+      }
+
       return {
         kind: 'file',
         path: resolvedPath,
@@ -899,41 +956,9 @@ export class WorkbenchLocalFileReader {
         mimeType,
         size: info.size,
         format,
-        summary: parsedPdf.scannedOrUnreadable
-          ? `PDF document (~${parsedPdf.pageCount} pages, no extractable text layer)`
-          : `PDF document (~${parsedPdf.pageCount} pages, ${lines.length} lines extracted)`,
-        totalLines: lines.length,
-        totalChars: parsedPdf.text.length,
-        pageCount: parsedPdf.pageCount,
-        scannedOrUnreadable: parsedPdf.scannedOrUnreadable,
+        summary: `${format.toUpperCase()} file (${info.size} bytes)`,
       };
-    }
-
-    if (format === 'text' && info.size <= MAX_TEXT_FILE_BYTES) {
-      const text = await readFile(resolvedPath, 'utf8');
-      const lines = text ? text.split('\n') : [];
-      return {
-        kind: 'file',
-        path: resolvedPath,
-        name,
-        mimeType,
-        size: info.size,
-        format,
-        summary: `Text/source file (${lines.length} lines, ${text.length} chars)`,
-        totalLines: lines.length,
-        totalChars: text.length,
-      };
-    }
-
-    return {
-      kind: 'file',
-      path: resolvedPath,
-      name,
-      mimeType,
-      size: info.size,
-      format,
-      summary: `${format.toUpperCase()} file (${info.size} bytes)`,
-    };
+    });
   }
 
   async read(input: {
@@ -944,206 +969,208 @@ export class WorkbenchLocalFileReader {
     limit?: number;
   }): Promise<WorkbenchReadLocalFileResult> {
     const resolvedPath = resolve(input.path);
-    const info = await stat(resolvedPath);
-    if (info.isDirectory()) {
-      throw new Error(`"${resolvedPath}" is a directory. Call workbench_list_local_file instead.`);
-    }
-    const name = basename(resolvedPath) || resolvedPath;
-    const mimeType = guessMimeType(name);
-    const format = await detectLocalFileFormat(resolvedPath, mimeType, info.size);
+    return await this.runWithPermissionGuard(resolvedPath, async () => {
+      const info = await this.fsStat(resolvedPath);
+      if (info.isDirectory()) {
+        throw new Error(`"${resolvedPath}" is a directory. Call workbench_list_local_file instead.`);
+      }
+      const name = basename(resolvedPath) || resolvedPath;
+      const mimeType = guessMimeType(name);
+      const format = await detectLocalFileFormat(resolvedPath, mimeType, info.size);
 
-    if (format === 'image') {
-      if (info.size > MAX_IMAGE_FILE_BYTES) {
-        return {
-          kind: 'binary',
-          path: resolvedPath,
-          name,
-          mimeType,
-          size: info.size,
-          note: `Image exceeds 8 MiB inline vision cap (${info.size} bytes); inspect or resize at "${resolvedPath}".`,
-        };
-      }
-      const ext = extname(resolvedPath).toLowerCase();
-      const imageMime = IMAGE_MIME_BY_EXT[ext] ?? mimeType;
-      const buf = await readFile(resolvedPath);
-      return {
-        kind: 'image',
-        path: resolvedPath,
-        name,
-        mimeType: imageMime,
-        data: buf.toString('base64'),
-        size: buf.byteLength,
-      };
-    }
-
-    if (format === 'zip') {
-      const requestedEntry = normalizeZipEntryPath(input.entryPath?.trim() ?? '');
-      if (!requestedEntry) {
-        throw new Error('Reading a ZIP file requires a valid relative "entryPath" parameter.');
-      }
-      const archive = await unzipper.Open.file(resolvedPath);
-      const entry = archive.files.find(
-        (candidate) => candidate.type !== 'Directory' && normalizeZipEntryPath(candidate.path) === requestedEntry,
-      );
-      if (!entry || isZipEntrySymlink(entry)) {
-        throw new Error(`Entry "${requestedEntry}" was not found in ZIP file "${name}".`);
-      }
-      const buf = await entry.buffer();
-      const entryKind = classifyZipEntryKind(requestedEntry, buf);
-      if (entryKind === 'image') {
-        const ext = extname(requestedEntry).toLowerCase();
-        const imageMime = IMAGE_MIME_BY_EXT[ext] ?? 'image/png';
-        if (buf.byteLength > MAX_ZIP_IMAGE_BYTES) {
+      if (format === 'image') {
+        if (info.size > MAX_IMAGE_FILE_BYTES) {
           return {
             kind: 'binary',
             path: resolvedPath,
             name,
-            entryPath: requestedEntry,
-            mimeType: imageMime,
-            size: buf.byteLength,
-            note: `Image exceeds 4 MiB preview cap (${buf.byteLength} bytes).`,
+            mimeType,
+            size: info.size,
+            note: `Image exceeds 8 MiB inline vision cap (${info.size} bytes); inspect or resize at "${resolvedPath}".`,
           };
         }
+        const ext = extname(resolvedPath).toLowerCase();
+        const imageMime = IMAGE_MIME_BY_EXT[ext] ?? mimeType;
+        const buf = await this.fsReadFile(resolvedPath);
         return {
           kind: 'image',
           path: resolvedPath,
           name,
-          entryPath: requestedEntry,
           mimeType: imageMime,
           data: buf.toString('base64'),
           size: buf.byteLength,
         };
       }
-      if (entryKind === 'binary') {
-        return {
-          kind: 'binary',
-          path: resolvedPath,
-          name,
-          entryPath: requestedEntry,
-          mimeType: guessMimeType(requestedEntry),
-          size: buf.byteLength,
-          note: 'Binary entry inside ZIP cannot be read as UTF-8 text.',
-        };
-      }
-      return {
-        kind: 'text',
-        path: resolvedPath,
-        name,
-        format,
-        entryPath: requestedEntry,
-        ...this.sliceTextLines(buf.toString('utf8'), input.offset, input.limit),
-      };
-    }
 
-    if (format === 'xlsx') {
-      if (info.size > MAX_OFFICE_OR_PDF_BYTES) {
-        return {
-          kind: 'binary',
-          path: resolvedPath,
-          name,
-          mimeType,
-          size: info.size,
-          note: `Excel workbook (${info.size} bytes) exceeds 50 MiB direct read limit.`,
-        };
-      }
-      const sheets = await parseXlsxWorkbook(await readFile(resolvedPath));
-      const availableSheets = sheets.map((s) => s.name);
-      const selected = input.sheet?.trim() ? sheets.find((s) => s.name === input.sheet!.trim()) : sheets[0];
-      if (!selected) {
-        throw new Error(`Sheet "${input.sheet}" not found in "${name}". Available sheets: ${availableSheets.join(', ')}`);
-      }
-      const safeOffset = clampInt(input.offset, 0, 0, Math.max(0, selected.totalRows));
-      const safeLimit = clampInt(input.limit, DEFAULT_XLSX_ROWS, 1, MAX_XLSX_ROWS);
-      const slicedRows = selected.rows.slice(safeOffset, safeOffset + safeLimit);
-      const uniqueHeaders: string[] = [];
-      const seenHeaders = new Map<string, number>();
-      for (const h of selected.headers) {
-        const count = seenHeaders.get(h) ?? 0;
-        seenHeaders.set(h, count + 1);
-        uniqueHeaders.push(count === 0 ? h : `${h}_${count + 1}`);
-      }
-      const rowObjects = slicedRows.map((row) => {
-        const record: Record<string, string> = {};
-        for (let idx = 0; idx < uniqueHeaders.length; idx += 1) {
-          record[uniqueHeaders[idx]!] = row[idx] ?? '';
+      if (format === 'zip') {
+        const requestedEntry = normalizeZipEntryPath(input.entryPath?.trim() ?? '');
+        if (!requestedEntry) {
+          throw new Error('Reading a ZIP file requires a valid relative "entryPath" parameter.');
         }
-        return record;
-      });
-      return {
-        kind: 'xlsx',
-        path: resolvedPath,
-        name,
-        sheet: selected.name,
-        availableSheets,
-        headers: uniqueHeaders,
-        totalRows: selected.totalRows,
-        offset: safeOffset,
-        returnedRows: rowObjects.length,
-        truncated: safeOffset + rowObjects.length < selected.totalRows,
-        rows: rowObjects,
-      };
-    }
+        const archive = await unzipper.Open.file(resolvedPath);
+        const entry = archive.files.find(
+          (candidate) => candidate.type !== 'Directory' && normalizeZipEntryPath(candidate.path) === requestedEntry,
+        );
+        if (!entry || isZipEntrySymlink(entry)) {
+          throw new Error(`Entry "${requestedEntry}" was not found in ZIP file "${name}".`);
+        }
+        const buf = await entry.buffer();
+        const entryKind = classifyZipEntryKind(requestedEntry, buf);
+        if (entryKind === 'image') {
+          const ext = extname(requestedEntry).toLowerCase();
+          const imageMime = IMAGE_MIME_BY_EXT[ext] ?? 'image/png';
+          if (buf.byteLength > MAX_ZIP_IMAGE_BYTES) {
+            return {
+              kind: 'binary',
+              path: resolvedPath,
+              name,
+              entryPath: requestedEntry,
+              mimeType: imageMime,
+              size: buf.byteLength,
+              note: `Image exceeds 4 MiB preview cap (${buf.byteLength} bytes).`,
+            };
+          }
+          return {
+            kind: 'image',
+            path: resolvedPath,
+            name,
+            entryPath: requestedEntry,
+            mimeType: imageMime,
+            data: buf.toString('base64'),
+            size: buf.byteLength,
+          };
+        }
+        if (entryKind === 'binary') {
+          return {
+            kind: 'binary',
+            path: resolvedPath,
+            name,
+            entryPath: requestedEntry,
+            mimeType: guessMimeType(requestedEntry),
+            size: buf.byteLength,
+            note: 'Binary entry inside ZIP cannot be read as UTF-8 text.',
+          };
+        }
+        return {
+          kind: 'text',
+          path: resolvedPath,
+          name,
+          format,
+          entryPath: requestedEntry,
+          ...this.sliceTextLines(buf.toString('utf8'), input.offset, input.limit),
+        };
+      }
 
-    if (format === 'docx') {
-      if (info.size > MAX_OFFICE_OR_PDF_BYTES) {
+      if (format === 'xlsx') {
+        if (info.size > MAX_OFFICE_OR_PDF_BYTES) {
+          return {
+            kind: 'binary',
+            path: resolvedPath,
+            name,
+            mimeType,
+            size: info.size,
+            note: `Excel workbook (${info.size} bytes) exceeds 50 MiB direct read limit.`,
+          };
+        }
+        const sheets = await parseXlsxWorkbook(await this.fsReadFile(resolvedPath));
+        const availableSheets = sheets.map((s) => s.name);
+        const selected = input.sheet?.trim() ? sheets.find((s) => s.name === input.sheet!.trim()) : sheets[0];
+        if (!selected) {
+          throw new Error(`Sheet "${input.sheet}" not found in "${name}". Available sheets: ${availableSheets.join(', ')}`);
+        }
+        const safeOffset = clampInt(input.offset, 0, 0, Math.max(0, selected.totalRows));
+        const safeLimit = clampInt(input.limit, DEFAULT_XLSX_ROWS, 1, MAX_XLSX_ROWS);
+        const slicedRows = selected.rows.slice(safeOffset, safeOffset + safeLimit);
+        const uniqueHeaders: string[] = [];
+        const seenHeaders = new Map<string, number>();
+        for (const h of selected.headers) {
+          const count = seenHeaders.get(h) ?? 0;
+          seenHeaders.set(h, count + 1);
+          uniqueHeaders.push(count === 0 ? h : `${h}_${count + 1}`);
+        }
+        const rowObjects = slicedRows.map((row) => {
+          const record: Record<string, string> = {};
+          for (let idx = 0; idx < uniqueHeaders.length; idx += 1) {
+            record[uniqueHeaders[idx]!] = row[idx] ?? '';
+          }
+          return record;
+        });
+        return {
+          kind: 'xlsx',
+          path: resolvedPath,
+          name,
+          sheet: selected.name,
+          availableSheets,
+          headers: uniqueHeaders,
+          totalRows: selected.totalRows,
+          offset: safeOffset,
+          returnedRows: rowObjects.length,
+          truncated: safeOffset + rowObjects.length < selected.totalRows,
+          rows: rowObjects,
+        };
+      }
+
+      if (format === 'docx') {
+        if (info.size > MAX_OFFICE_OR_PDF_BYTES) {
+          return {
+            kind: 'binary',
+            path: resolvedPath,
+            name,
+            mimeType,
+            size: info.size,
+            note: `Word document (${info.size} bytes) exceeds 50 MiB direct read limit.`,
+          };
+        }
+        const text = await parseDocxText(await this.fsReadFile(resolvedPath));
+        return {
+          kind: 'text',
+          path: resolvedPath,
+          name,
+          format,
+          ...this.sliceTextLines(text, input.offset, input.limit),
+        };
+      }
+
+      if (format === 'pdf') {
+        if (info.size > MAX_OFFICE_OR_PDF_BYTES) {
+          return {
+            kind: 'binary',
+            path: resolvedPath,
+            name,
+            mimeType,
+            size: info.size,
+            note: `PDF document (${info.size} bytes) exceeds 50 MiB direct read limit.`,
+          };
+        }
+        const parsedPdf = parsePdfText(await this.fsReadFile(resolvedPath));
+        return {
+          kind: 'text',
+          path: resolvedPath,
+          name,
+          format,
+          ...this.sliceTextLines(parsedPdf.text, input.offset, input.limit),
+        };
+      }
+
+      if (format === 'binary' || info.size > MAX_TEXT_FILE_BYTES) {
         return {
           kind: 'binary',
           path: resolvedPath,
           name,
           mimeType,
           size: info.size,
-          note: `Word document (${info.size} bytes) exceeds 50 MiB direct read limit.`,
+          note: `Binary/media file at "${resolvedPath}" (${mimeType}, ${info.size} bytes). Use local terminal or available plugin tools to inspect or process it.`,
         };
       }
-      const text = await parseDocxText(await readFile(resolvedPath));
+
+      const raw = await this.fsReadFile(resolvedPath, 'utf8');
       return {
         kind: 'text',
         path: resolvedPath,
         name,
         format,
-        ...this.sliceTextLines(text, input.offset, input.limit),
+        ...this.sliceTextLines(raw, input.offset, input.limit),
       };
-    }
-
-    if (format === 'pdf') {
-      if (info.size > MAX_OFFICE_OR_PDF_BYTES) {
-        return {
-          kind: 'binary',
-          path: resolvedPath,
-          name,
-          mimeType,
-          size: info.size,
-          note: `PDF document (${info.size} bytes) exceeds 50 MiB direct read limit.`,
-        };
-      }
-      const parsedPdf = parsePdfText(await readFile(resolvedPath));
-      return {
-        kind: 'text',
-        path: resolvedPath,
-        name,
-        format,
-        ...this.sliceTextLines(parsedPdf.text, input.offset, input.limit),
-      };
-    }
-
-    if (format === 'binary' || info.size > MAX_TEXT_FILE_BYTES) {
-      return {
-        kind: 'binary',
-        path: resolvedPath,
-        name,
-        mimeType,
-        size: info.size,
-        note: `Binary/media file at "${resolvedPath}" (${mimeType}, ${info.size} bytes). Use local terminal or available plugin tools to inspect or process it.`,
-      };
-    }
-
-    const raw = await readFile(resolvedPath, 'utf8');
-    return {
-      kind: 'text',
-      path: resolvedPath,
-      name,
-      format,
-      ...this.sliceTextLines(raw, input.offset, input.limit),
-    };
+    });
   }
 }

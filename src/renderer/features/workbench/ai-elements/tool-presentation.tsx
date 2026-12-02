@@ -31,6 +31,7 @@ import {
 } from 'lucide-react';
 import { createContext, useContext, useMemo, type ReactNode } from 'react';
 import type { SeedAgentToolMeta } from '../../../../shared/contracts';
+import { detectOsFilePermissionError } from '../../../../shared/os-file-permission';
 import { resolveSeedLocalizedText, type SeedLocalizedText } from '../../../../shared/plugin-manifest';
 
 export type PluginToolIconSource = {
@@ -282,7 +283,7 @@ export function summarizeWorkbenchToolOutcome(
   isRunning: boolean,
   isError: boolean,
   t: TFunction,
-  options?: { datasetDisplayNames?: Record<string, string>; developerMode?: boolean },
+  options?: { datasetDisplayNames?: Record<string, string>; developerMode?: boolean; errorText?: string },
 ): WorkbenchToolOutcomeSummary {
   const out = asRecord(output);
   const inp = asRecord(input);
@@ -315,7 +316,11 @@ export function summarizeWorkbenchToolOutcome(
     ) {
       target = inp.key;
     }
-    return makeOutcome(target, '', isError);
+    const badge =
+      isError && !isRunning && detectOsFilePermissionError(options?.errorText)
+        ? String(t('workbench.tools.summary.osPermissionDenied'))
+        : '';
+    return makeOutcome(target, badge, isError);
   }
 
   if (toolName === 'workbench_write_staging') {

@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { rm } from 'node:fs/promises'
+import { OS_FILE_PERMISSION_ERROR_CODE } from '../../../shared/os-file-permission'
 import { LocalFileService } from './file-service'
 import type { FilesystemRoot } from '../../../shared/contracts'
 
@@ -371,6 +372,51 @@ describe('LocalFileService', () => {
     expect(await readdir(join(root, 'generated.trashed'))).toEqual(['report.txt'])
     expect(result).toMatchObject({ recoverable: true, trashed: true })
     expect(result.backup_id).toBeUndefined()
+  })
+
+  it('throws os_file_permission_denied instead of not_found or empty results on root EPERM', async () => {
+    await mkdir(join(root, 'Desktop'))
+    await writeFile(join(root, 'Desktop', 'secret.txt'), 'locked')
+    const deniedStat = new LocalFileService(
+      [filesystemRoot],
+      backupRoot,
+      async () => undefined,
+      lstat,
+      undefined,
+      readdir,
+      async (candidate) => {
+        if (candidate.endsWith('secret.txt')) {
+          throw Object.assign(new Error(`EPERM: operation not permitted, lstat '${candidate}'`), { code: 'EPERM' })
+        }
+        return lstat(candidate)
+      },
+    )
+    await expect(deniedStat.execute('read', filesystemRoot.id, { path: 'Desktop/secret.txt' })).rejects.toMatchObject({
+      code: OS_FILE_PERMISSION_ERROR_CODE,
+    })
+
+    const deniedList = new LocalFileService(
+      [filesystemRoot],
+      backupRoot,
+      async () => undefined,
+      lstat,
+      undefined,
+      (async () => {
+        throw Object.assign(new Error("EPERM: operation not permitted, scandir '/Users/alice/Desktop'"), {
+          code: 'EPERM',
+          path: '/Users/alice/Desktop',
+        })
+      }) as typeof readdir,
+    )
+    await expect(deniedList.execute('search', filesystemRoot.id, { path: 'Desktop', query: 'secret' })).rejects.toMatchObject({
+      code: OS_FILE_PERMISSION_ERROR_CODE,
+    })
+    await expect(deniedList.execute('find', filesystemRoot.id, { path: 'Desktop', pattern: '*.txt' })).rejects.toMatchObject({
+      code: OS_FILE_PERMISSION_ERROR_CODE,
+    })
+    await expect(deniedList.execute('grep', filesystemRoot.id, { path: 'Desktop', pattern: 'locked' })).rejects.toMatchObject({
+      code: OS_FILE_PERMISSION_ERROR_CODE,
+    })
   })
 
 })

@@ -20,6 +20,7 @@ import ignore, { type Ignore } from 'ignore'
 import { minimatch } from 'minimatch'
 import { z } from 'zod'
 import type { FilesystemRoot } from '../../../shared/contracts'
+import { formatOsFilePermissionError, isOsPermissionErrno } from '../../../shared/os-file-permission'
 import { systemVisibleDirectoryNames } from './system-directory-visibility'
 
 export type LocalFileMethod = 'list' | 'stat' | 'search' | 'find' | 'grep' | 'read' | 'read_binary' | 'mkdir' | 'write' | 'write_binary' | 'edit' | 'move' | 'delete'
@@ -135,6 +136,17 @@ function isoDate(value: Date) {
   return value.toISOString()
 }
 
+function extractErrnoPath(error: unknown): string | undefined {
+  if (!error || typeof error !== 'object' || !('path' in error)) return undefined
+  const pathValue = (error as { path?: unknown }).path
+  return typeof pathValue === 'string' && pathValue.trim() ? pathValue : undefined
+}
+
+function toOsPermissionError(targetPath?: string): LocalFileError {
+  const formatted = formatOsFilePermissionError(targetPath)
+  return new LocalFileError(formatted.code, formatted.message)
+}
+
 function isUnavailableDirectoryEntry(error: unknown) {
   const code = error && typeof error === 'object' && 'code' in error ? error.code : undefined
   return code === 'EACCES' || code === 'EPERM' || code === 'ENOENT' || code === 'EINVAL'
@@ -163,6 +175,8 @@ export class LocalFileService {
     private trashItem: TrashItem,
     private inspectPath: InspectPath = lstat,
     private visibleDirectoryNames = systemVisibleDirectoryNames,
+    private listDirectory: typeof readdir = readdir,
+    private inspectTargetPath: InspectPath = lstat,
   ) {}
 
   replaceRoots(roots: FilesystemRoot[]) {
@@ -170,19 +184,33 @@ export class LocalFileService {
   }
 
   async resolveProcessDirectory(rootId: string, pathValue: unknown, permission: 'read' | 'write') {
-    const root = this.root(rootId, permission)
-    const location = await this.target(root, pathValue, { existing: true, allowRoot: true })
-    const metadata = await stat(location.target)
-    if (!metadata.isDirectory()) throw new LocalFileError('directory_required', '进程工作目录必须是文件系统根目录内的文件夹。')
-    return location.target
+    try {
+      const root = this.root(rootId, permission)
+      const location = await this.target(root, pathValue, { existing: true, allowRoot: true })
+      const metadata = await stat(location.target)
+      if (!metadata.isDirectory()) throw new LocalFileError('directory_required', '进程工作目录必须是文件系统根目录内的文件夹。')
+      return location.target
+    } catch (error) {
+      if (!(error instanceof LocalFileError) && isOsPermissionErrno(error)) {
+        throw toOsPermissionError(extractErrnoPath(error) || (typeof pathValue === 'string' ? pathValue : undefined))
+      }
+      throw error
+    }
   }
 
   async resolveWatchDirectory(rootId: string, pathValue: unknown) {
-    const root = this.root(rootId, 'read')
-    const location = await this.target(root, pathValue, { existing: true, allowRoot: true })
-    const metadata = await stat(location.target)
-    if (!metadata.isDirectory()) throw new LocalFileError('directory_required', 'watch 只能用于目录。')
-    return { target: location.target, relativePath: location.relativePath }
+    try {
+      const root = this.root(rootId, 'read')
+      const location = await this.target(root, pathValue, { existing: true, allowRoot: true })
+      const metadata = await stat(location.target)
+      if (!metadata.isDirectory()) throw new LocalFileError('directory_required', 'watch 只能用于目录。')
+      return { target: location.target, relativePath: location.relativePath }
+    } catch (error) {
+      if (!(error instanceof LocalFileError) && isOsPermissionErrno(error)) {
+        throw toOsPermissionError(extractErrnoPath(error) || (typeof pathValue === 'string' ? pathValue : undefined))
+      }
+      throw error
+    }
   }
 
   private root(id: string, permission: 'read' | 'write') {
@@ -200,14 +228,24 @@ export class LocalFileService {
     const candidate = resolve(rootPath, relativePath)
     if (!isInside(rootPath, candidate)) throw new LocalFileError('path_escape', '路径超出了文件系统根目录。')
     if (options.existing) {
-      const metadata = await lstat(candidate).catch(() => null)
+      const metadata = await this.inspectTargetPath(candidate).catch((error: unknown) => {
+        if (isOsPermissionErrno(error)) throw toOsPermissionError(candidate)
+        return null
+      })
       if (!metadata) throw new LocalFileError('not_found', '文件或目录不存在。')
       if (metadata.isSymbolicLink()) throw new LocalFileError('symlink_forbidden', '不允许通过符号链接访问文件。')
-      const canonical = await realpath(candidate)
+      const canonical = await realpath(candidate).catch((error: unknown) => {
+        if (isOsPermissionErrno(error)) throw toOsPermissionError(candidate)
+        throw error
+      })
       if (!isInside(rootPath, canonical)) throw new LocalFileError('path_escape', '路径解析后超出了文件系统根目录。')
       return { root: rootPath, target: canonical, relativePath }
     }
-    const parent = await realpath(dirname(candidate)).catch(() => null)
+    const parentPath = dirname(candidate)
+    const parent = await realpath(parentPath).catch((error: unknown) => {
+      if (isOsPermissionErrno(error)) throw toOsPermissionError(parentPath)
+      return null
+    })
     if (!parent || !isInside(rootPath, parent)) throw new LocalFileError('parent_missing', '目标文件的父目录不存在或超出文件系统根目录。')
     return { root: rootPath, target: candidate, relativePath }
   }
@@ -223,21 +261,42 @@ export class LocalFileService {
     return backupId
   }
 
+  private async readDirectoryForWalk(current: string, rootTarget: string) {
+    try {
+      return await this.listDirectory(current, { withFileTypes: true })
+    } catch (error) {
+      if (current === rootTarget && isOsPermissionErrno(error)) {
+        throw toOsPermissionError(current)
+      }
+      return []
+    }
+  }
+
   async execute(method: LocalFileMethod, rootId: string, args: Record<string, unknown>) {
-    switch (method) {
-      case 'list': return this.list(rootId, args)
-      case 'stat': return this.stat(rootId, args)
-      case 'search': return this.search(rootId, args)
-      case 'find': return this.find(rootId, args)
-      case 'grep': return this.grep(rootId, args)
-      case 'read': return this.read(rootId, args)
-      case 'read_binary': return this.readBinary(rootId, args)
-      case 'mkdir': return this.mkdir(rootId, args)
-      case 'write': return this.write(rootId, args)
-      case 'write_binary': return this.write(rootId, args, true)
-      case 'edit': return this.edit(rootId, args)
-      case 'move': return this.move(rootId, args)
-      case 'delete': return this.delete(rootId, args)
+    try {
+      switch (method) {
+        case 'list': return await this.list(rootId, args)
+        case 'stat': return await this.stat(rootId, args)
+        case 'search': return await this.search(rootId, args)
+        case 'find': return await this.find(rootId, args)
+        case 'grep': return await this.grep(rootId, args)
+        case 'read': return await this.read(rootId, args)
+        case 'read_binary': return await this.readBinary(rootId, args)
+        case 'mkdir': return await this.mkdir(rootId, args)
+        case 'write': return await this.write(rootId, args)
+        case 'write_binary': return await this.write(rootId, args, true)
+        case 'edit': return await this.edit(rootId, args)
+        case 'move': return await this.move(rootId, args)
+        case 'delete': return await this.delete(rootId, args)
+      }
+    } catch (error) {
+      if (!(error instanceof LocalFileError) && isOsPermissionErrno(error)) {
+        const root = this.roots.find((candidate) => candidate.id === rootId)
+        const fallback =
+          typeof args.path === 'string' && root ? resolve(root.rootPath, args.path) : typeof args.path === 'string' ? args.path : undefined
+        throw toOsPermissionError(extractErrnoPath(error) || fallback)
+      }
+      throw error
     }
   }
 
@@ -246,7 +305,7 @@ export class LocalFileService {
     const location = await this.target(root, args.path, { existing: true, allowRoot: true })
     const metadata = await stat(location.target)
     if (!metadata.isDirectory()) throw new LocalFileError('directory_required', 'list 只能用于目录。')
-    const entries = await readdir(location.target, { withFileTypes: true })
+    const entries = await this.listDirectory(location.target, { withFileTypes: true })
     const systemVisibleNames = args.respect_system_visibility === true
       ? await this.visibleDirectoryNames(location.target, entries.map((entry) => entry.name)).catch(() => {
         throw new LocalFileError('directory_visibility_unavailable', '暂时无法读取系统的文件显示设置，请重新打开目录。')
@@ -308,7 +367,7 @@ export class LocalFileService {
     let visited = 0
     while (queue.length && visited < maxSearchEntries && results.length < maxSearchResults) {
       const current = queue.shift()!
-      for (const entry of await readdir(current, { withFileTypes: true }).catch(() => [])) {
+      for (const entry of await this.readDirectoryForWalk(current, location.target)) {
         visited += 1
         if (visited >= maxSearchEntries) break
         const absolute = resolve(current, entry.name)
@@ -356,7 +415,7 @@ export class LocalFileService {
     while (queue.length && visited < maxSearchEntries && paths.length < maximum) {
       const current = queue.shift()!
       const rules = await ignoreRules(current.absolute, current.rules)
-      const entries = await readdir(current.absolute, { withFileTypes: true }).catch(() => [])
+      const entries = await this.readDirectoryForWalk(current.absolute, location.target)
       entries.sort((left, right) => left.name.localeCompare(right.name))
       for (const entry of entries) {
         visited += 1
@@ -397,7 +456,7 @@ export class LocalFileService {
     while (queue.length && visited < maxSearchEntries) {
       const current = queue.shift()!
       const rules = await ignoreRules(current.absolute, current.rules)
-      const entries = await readdir(current.absolute, { withFileTypes: true }).catch(() => [])
+      const entries = await this.readDirectoryForWalk(current.absolute, location.target)
       entries.sort((left, right) => left.name.localeCompare(right.name))
       for (const entry of entries) {
         visited += 1
@@ -590,57 +649,64 @@ export class LocalFileService {
   }
 
   async copy(sourceRootId: string, sourcePath: string, destinationRootId: string, destinationPath: string, signal: AbortSignal, assertActive?: () => void) {
-    const checkActive = () => { signal.throwIfAborted(); assertActive?.() }
-    checkActive()
-    const sourceRoot = this.root(sourceRootId, 'read')
-    const destinationRoot = this.root(destinationRootId, 'write')
-    const source = await this.target(sourceRoot, sourcePath, { existing: true })
-    const destination = await this.target(destinationRoot, destinationPath, { existing: false })
-    const parent = await realpath(dirname(destination.target))
-    if (!isInside(destination.root, parent)) throw new LocalFileError('path_escape', '目标文件的父目录超出文件系统根目录。')
-    const target = resolve(parent, basename(destination.target))
-    assertPathAllowed(relative(source.root, source.target).split(sep).join('/'))
-    assertPathAllowed(relative(destination.root, target).split(sep).join('/'))
-    const initial = await lstat(source.target)
-    if (!initial.isFile()) throw new LocalFileError('regular_file_required', '只能复制普通文件。')
-    if (await lstat(target).then(() => true, (error: NodeJS.ErrnoException) => {
-      if (error.code !== 'ENOENT') throw error
-      return false
-    })) return { status: 'destination_exists' as const }
-
-    const temporary = resolve(parent, `.${randomUUID()}.motusai-tmp`)
-    const sameFile = (current: FileMetadata) => current.isFile() && current.ino === initial.ino && current.dev === initial.dev
-      && current.size === initial.size && current.mtimeMs === initial.mtimeMs && current.ctimeMs === initial.ctimeMs
-    const changed = () => new LocalFileError('source_changed', '复制期间源文件发生变化，请重试。')
-    checkActive()
-    const input = await open(source.target, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0))
-    let output: Awaited<ReturnType<typeof open>> | undefined
     try {
-      if (!sameFile(await input.stat())) throw changed()
-      output = await open(temporary, 'wx', 0o600)
-      await pipeline(input.createReadStream(), async function* (chunks: AsyncIterable<Buffer>) {
-        for await (const chunk of chunks) { checkActive(); yield chunk }
-      }, output.createWriteStream(), { signal })
-      const current = await lstat(source.target).catch(() => null)
-      if (!current || !sameFile(current)) throw changed()
-      if (await realpath(dirname(destination.target)) !== parent) {
-        throw new LocalFileError('destination_changed', '复制期间目标目录发生变化，请重试。')
-      }
+      const checkActive = () => { signal.throwIfAborted(); assertActive?.() }
       checkActive()
-      try { await link(temporary, target) }
-      catch (error) {
-        const code = (error as NodeJS.ErrnoException).code
-        if (code === 'EEXIST') return { status: 'destination_exists' as const }
-        if (code === 'ENOTSUP' || code === 'EOPNOTSUPP' || code === 'ENOSYS') throw new LocalFileError('atomic_copy_unavailable', '目标文件系统不支持安全的无覆盖复制。')
-        throw error
+      const sourceRoot = this.root(sourceRootId, 'read')
+      const destinationRoot = this.root(destinationRootId, 'write')
+      const source = await this.target(sourceRoot, sourcePath, { existing: true })
+      const destination = await this.target(destinationRoot, destinationPath, { existing: false })
+      const parent = await realpath(dirname(destination.target))
+      if (!isInside(destination.root, parent)) throw new LocalFileError('path_escape', '目标文件的父目录超出文件系统根目录。')
+      const target = resolve(parent, basename(destination.target))
+      assertPathAllowed(relative(source.root, source.target).split(sep).join('/'))
+      assertPathAllowed(relative(destination.root, target).split(sep).join('/'))
+      const initial = await lstat(source.target)
+      if (!initial.isFile()) throw new LocalFileError('regular_file_required', '只能复制普通文件。')
+      if (await lstat(target).then(() => true, (error: NodeJS.ErrnoException) => {
+        if (error.code !== 'ENOENT') throw error
+        return false
+      })) return { status: 'destination_exists' as const }
+
+      const temporary = resolve(parent, `.${randomUUID()}.motusai-tmp`)
+      const sameFile = (current: FileMetadata) => current.isFile() && current.ino === initial.ino && current.dev === initial.dev
+        && current.size === initial.size && current.mtimeMs === initial.mtimeMs && current.ctimeMs === initial.ctimeMs
+      const changed = () => new LocalFileError('source_changed', '复制期间源文件发生变化，请重试。')
+      checkActive()
+      const input = await open(source.target, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0))
+      let output: Awaited<ReturnType<typeof open>> | undefined
+      try {
+        if (!sameFile(await input.stat())) throw changed()
+        output = await open(temporary, 'wx', 0o600)
+        await pipeline(input.createReadStream(), async function* (chunks: AsyncIterable<Buffer>) {
+          for await (const chunk of chunks) { checkActive(); yield chunk }
+        }, output.createWriteStream(), { signal })
+        const current = await lstat(source.target).catch(() => null)
+        if (!current || !sameFile(current)) throw changed()
+        if (await realpath(dirname(destination.target)) !== parent) {
+          throw new LocalFileError('destination_changed', '复制期间目标目录发生变化，请重试。')
+        }
+        checkActive()
+        try { await link(temporary, target) }
+        catch (error) {
+          const code = (error as NodeJS.ErrnoException).code
+          if (code === 'EEXIST') return { status: 'destination_exists' as const }
+          if (code === 'ENOTSUP' || code === 'EOPNOTSUPP' || code === 'ENOSYS') throw new LocalFileError('atomic_copy_unavailable', '目标文件系统不支持安全的无覆盖复制。')
+          throw error
+        }
+        return { status: 'copied' as const, size: initial.size }
+      } finally {
+        await input.close()
+        if (output) {
+          await output.close()
+          await rm(temporary, { force: true })
+        }
       }
-      return { status: 'copied' as const, size: initial.size }
-    } finally {
-      await input.close()
-      if (output) {
-        await output.close()
-        await rm(temporary, { force: true })
+    } catch (error) {
+      if (!(error instanceof LocalFileError) && isOsPermissionErrno(error)) {
+        throw toOsPermissionError(extractErrnoPath(error) || sourcePath || destinationPath)
       }
+      throw error
     }
   }
 

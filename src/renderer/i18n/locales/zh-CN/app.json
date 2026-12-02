@@ -767,11 +767,29 @@
         "verifiedOk": "已通过",
         "applied": "已生效",
         "waitingFix": "等待修复",
+        "osPermissionDenied": "无系统权限",
         "sampleRows": "{{count}} 条样本",
         "rowsCount": "{{count}} 条",
         "actionsCount": "{{count}} 项操作",
         "datasetsCount": "{{count}} 个数据源",
         "callCount": "{{count}} 次"
+      },
+      "permission": {
+        "filesAndFoldersTitle": "需要开启本地文件夹访问权限",
+        "folderNamedTitle": "需要开启「{{folder}}」访问权限",
+        "fullDiskTitle": "需要开启「完全磁盘访问权限」",
+        "macFilesHint": "请在「系统设置 → 隐私与安全性 → 文件与文件夹」中允许本应用访问，授权后再让助手重试。",
+        "macFullDiskHint": "请在「系统设置 → 隐私与安全性 → 完全磁盘访问权限」中勾选本应用，授权后再让助手重试。",
+        "genericTitle": "系统拒绝访问该本地文件",
+        "genericHint": "请检查文件或文件夹权限，或关闭正在占用该文件的程序后重试。",
+        "openSettings": "打开系统设置",
+        "folders": {
+          "desktop": "桌面",
+          "documents": "文稿",
+          "downloads": "下载",
+          "icloud": "iCloud 云盘",
+          "removable": "外置存储"
+        }
       }
     },
     "mention": {

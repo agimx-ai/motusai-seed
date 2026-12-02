@@ -767,11 +767,29 @@
         "verifiedOk": "Passed",
         "applied": "Applied",
         "waitingFix": "Waiting for fix",
+        "osPermissionDenied": "No OS access",
         "sampleRows": "{{count}} sample rows",
         "rowsCount": "{{count}} rows",
         "actionsCount": "{{count}} actions",
         "datasetsCount": "{{count}} datasets",
         "callCount": "{{count}}×"
+      },
+      "permission": {
+        "filesAndFoldersTitle": "Folder access permission required",
+        "folderNamedTitle": "Access to \"{{folder}}\" is required",
+        "fullDiskTitle": "Full Disk Access required",
+        "macFilesHint": "Enable access for this app in System Settings → Privacy & Security → Files & Folders, then retry.",
+        "macFullDiskHint": "Enable this app in System Settings → Privacy & Security → Full Disk Access, then retry.",
+        "genericTitle": "Operating system denied file access",
+        "genericHint": "Check file permissions or close any app locking the file, then retry.",
+        "openSettings": "Open System Settings",
+        "folders": {
+          "desktop": "Desktop",
+          "documents": "Documents",
+          "downloads": "Downloads",
+          "icloud": "iCloud Drive",
+          "removable": "Removable Volume"
+        }
       }
     },
     "mention": {

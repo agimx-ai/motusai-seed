@@ -758,3 +758,84 @@ describe('WorkbenchAnsweredQuestionSummary', () => {
     expect(screen.queryByRole('button')).toBeNull();
   });
 });
+
+describe('ChainOfThought OS permission guidance', () => {
+  it('displays deduplicated macOS permission banner with Settings action and error badge, and hides button on non-macOS', async () => {
+    const zh = i18next.createInstance();
+    await zh.init({ lng: 'zh-CN', defaultNS: 'app', resources: seedI18nResources, initAsync: false });
+    const origMotusWindow = window.motusWindow;
+    const openSystemPrivacySettings = vi.fn(async () => true);
+
+    const permissionSteps: ChainOfThoughtStep[] = [
+      {
+        kind: 'tool',
+        id: 'perm-1',
+        part: {
+          type: 'dynamic-tool',
+          toolCallId: 'call-p1',
+          toolName: 'workbench_read_local_file',
+          state: 'output-error',
+          input: { path: '/Users/alice/Desktop/排产表.xlsx' },
+          errorText: '[os_file_permission_denied:files_and_folders:desktop] macOS 拒绝访问桌面',
+        },
+      },
+      {
+        kind: 'tool',
+        id: 'perm-2',
+        part: {
+          type: 'dynamic-tool',
+          toolCallId: 'call-p2',
+          toolName: 'workbench_read_local_file',
+          state: 'output-error',
+          input: { path: '/Users/alice/Library/Mail/V10' },
+          errorText: '[os_file_permission_denied:full_disk_access:protected] macOS 拒绝访问受保护系统目录',
+        },
+      },
+    ];
+
+    try {
+      Object.defineProperty(window, 'motusWindow', {
+        configurable: true,
+        value: { ...(origMotusWindow ?? {}), platform: 'darwin', openSystemPrivacySettings },
+      });
+
+      const { rerender, container } = render(
+        <I18nextProvider i18n={zh}>
+          <ChainOfThought steps={permissionSteps} isStreaming={false} durationMs={1500} />
+        </I18nextProvider>,
+      );
+
+      // Deduplicates multiple OS permission errors and prefers full_disk_access over files_and_folders.
+      expect(container.querySelectorAll('[data-slot="os-permission-guidance"]')).toHaveLength(1);
+      expect(screen.getByText('需要开启「完全磁盘访问权限」')).toBeTruthy();
+      const openBtn = screen.getByRole('button', { name: '打开系统设置' });
+      fireEvent.click(openBtn);
+      await waitFor(() => {
+        expect(openSystemPrivacySettings).toHaveBeenCalledExactlyOnceWith('full_disk_access');
+      });
+
+      // Expanding the timeline and grouped row reveals the concise error badge.
+      fireEvent.click(screen.getByRole('button', { name: /用时 2s/ }));
+      fireEvent.click(screen.getByRole('button', { name: /读取文件内容.*2 次/ }));
+      expect(screen.getAllByText('无系统权限')).toHaveLength(2);
+
+      // Non-macOS platform shows generic guidance without macOS Settings button.
+      Object.defineProperty(window, 'motusWindow', {
+        configurable: true,
+        value: { ...(origMotusWindow ?? {}), platform: 'win32', openSystemPrivacySettings },
+      });
+      rerender(
+        <I18nextProvider i18n={zh}>
+          <ChainOfThought steps={[permissionSteps[0]!]} isStreaming={false} durationMs={1000} />
+        </I18nextProvider>,
+      );
+      expect(screen.getByText('系统拒绝访问该本地文件')).toBeTruthy();
+      expect(screen.queryByRole('button', { name: '打开系统设置' })).toBeNull();
+    } finally {
+      Object.defineProperty(window, 'motusWindow', {
+        configurable: true,
+        value: origMotusWindow,
+      });
+    }
+  });
+});

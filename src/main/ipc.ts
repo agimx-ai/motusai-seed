@@ -1,4 +1,4 @@
-import { app, BrowserWindow, clipboard, ipcMain } from 'electron';
+import { app, BrowserWindow, clipboard, ipcMain, shell } from 'electron';
 import { z } from 'zod';
 import {
   auditQuerySchema,
@@ -9,6 +9,7 @@ import {
 } from '../shared/validation';
 import { experienceTipLikeSchema, experienceTipReadSchema, experienceTipRemovalSchema, experienceTipSourceSchema } from '../shared/experience-tips';
 import { ipcChannels } from '../shared/contracts';
+import { macOsPrivacySettingsUrl } from '../shared/os-file-permission';
 import type { SeedRuntime } from './runtime';
 
 function assertTrustedSender(event: Electron.IpcMainInvokeEvent) {
@@ -410,6 +411,12 @@ export function registerIpc(runtime: SeedRuntime) {
   );
   handle(ipcChannels.windowCopyText, (_event, text) => {
     clipboard.writeText(z.string().max(10_000_000).parse(text));
+  });
+  handle(ipcChannels.windowOpenSystemPrivacySettings, async (_event, scope) => {
+    const parsed = z.enum(['files_and_folders', 'full_disk_access']).parse(scope);
+    if (process.platform !== 'darwin') return false;
+    await shell.openExternal(macOsPrivacySettingsUrl(parsed));
+    return true;
   });
   handle(ipcChannels.windowMinimize, (event) => {
     BrowserWindow.fromWebContents(event.sender)?.minimize();

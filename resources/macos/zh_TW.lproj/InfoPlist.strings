@@ -1,2 +1,6 @@
 "CFBundleName" = "MotusAI 小黑";
 "CFBundleDisplayName" = "MotusAI 小黑";
+"NSDesktopFolderUsageDescription" = "MotusAI 小黑需要存取「桌面」檔案夾，以讀取和處理你上傳或指定的本機檔案。";
+"NSDocumentsFolderUsageDescription" = "MotusAI 小黑需要存取「文件」檔案夾，以讀取和處理你上傳或指定的本機檔案。";
+"NSDownloadsFolderUsageDescription" = "MotusAI 小黑需要存取「下載項目」檔案夾，以讀取和處理你上傳或指定的本機檔案。";
+"NSRemovableVolumesUsageDescription" = "MotusAI 小黑需要存取外接儲存裝置，以讀取和處理你上傳或指定的本機檔案。";

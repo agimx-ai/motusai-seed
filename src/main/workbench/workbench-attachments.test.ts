@@ -5,6 +5,7 @@ import { PassThrough } from 'node:stream';
 import { deflateSync } from 'node:zlib';
 import * as archiverModule from 'archiver';
 import { afterEach, describe, expect, it } from 'vitest';
+import { OS_FILE_PERMISSION_ERROR_CODE } from '../../shared/os-file-permission';
 import { WorkbenchLocalFileReader } from './workbench-attachments';
 
 async function buildZipBuffer(entries: Array<{ path: string; body: Buffer | string }>): Promise<Buffer> {
@@ -271,6 +272,21 @@ describe('WorkbenchLocalFileReader', () => {
       returnedLines: 3,
       truncated: true,
       content: 'export const row_250 = 250;\nexport const row_251 = 251;\nexport const row_252 = 252;',
+    });
+  });
+
+  it('converts EPERM and EACCES failures into structured os_file_permission_denied errors', async () => {
+    const reader = new WorkbenchLocalFileReader({
+      stat: async () => {
+        throw Object.assign(new Error('operation not permitted'), { code: 'EPERM' });
+      },
+    });
+
+    await expect(reader.list({ path: '/Users/alice/Desktop/orders.xlsx' })).rejects.toMatchObject({
+      code: OS_FILE_PERMISSION_ERROR_CODE,
+    });
+    await expect(reader.read({ path: '/Users/alice/Downloads/orders.xlsx' })).rejects.toMatchObject({
+      code: OS_FILE_PERMISSION_ERROR_CODE,
     });
   });
 });

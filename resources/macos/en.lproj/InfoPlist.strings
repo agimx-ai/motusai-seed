@@ -1,2 +1,6 @@
 "CFBundleName" = "MotusAI Seed";
 "CFBundleDisplayName" = "MotusAI Seed";
+"NSDesktopFolderUsageDescription" = "MotusAI Seed needs access to your Desktop folder to read or process local files you attach or select.";
+"NSDocumentsFolderUsageDescription" = "MotusAI Seed needs access to your Documents folder to read or process local files you attach or select.";
+"NSDownloadsFolderUsageDescription" = "MotusAI Seed needs access to your Downloads folder to read or process local files you attach or select.";
+"NSRemovableVolumesUsageDescription" = "MotusAI Seed needs access to removable volumes to read or process local files you attach or select.";
