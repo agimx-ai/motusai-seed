@@ -25,7 +25,7 @@ export function SelectTrigger({
       data-slot="select-trigger"
       className={cn(
         'inline-flex w-fit max-w-full cursor-pointer items-center justify-between gap-2 whitespace-nowrap rounded-md border border-input bg-background text-left text-foreground shadow-xs transition-[color,background-color,border-color,box-shadow] outline-none',
-        'disabled:cursor-not-allowed disabled:opacity-50',
+        'hover:bg-accent/50 focus-visible:border-foreground/30 disabled:cursor-not-allowed disabled:opacity-50',
         'data-[placeholder]:text-muted-foreground dark:bg-input/25',
         sizeClass,
         className,

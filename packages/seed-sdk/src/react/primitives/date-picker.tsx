@@ -191,7 +191,7 @@ export function DatePicker({
           disabled={disabled}
           className={cn(
             'flex w-full cursor-pointer items-center justify-between gap-2 rounded-md border border-input bg-background text-left text-foreground shadow-xs transition-[color,background-color,border-color,box-shadow] outline-none',
-            'focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50',
+            'hover:bg-accent/50 focus-visible:border-foreground/30',
             'disabled:cursor-not-allowed disabled:opacity-50 dark:bg-input/25',
             triggerSizeClass,
             className,
@@ -412,7 +412,7 @@ export function MonthPicker({
           disabled={disabled}
           className={cn(
             'flex w-full cursor-pointer items-center justify-between gap-2 rounded-md border border-input bg-background text-left text-foreground shadow-xs transition-[color,background-color,border-color,box-shadow] outline-none',
-            'focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50',
+            'hover:bg-accent/50 focus-visible:border-foreground/30',
             'disabled:cursor-not-allowed disabled:opacity-50 dark:bg-input/25',
             triggerSizeClass,
             className,

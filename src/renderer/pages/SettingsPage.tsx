@@ -120,7 +120,7 @@ export function SettingsPage({
                 value={reducedMotionPreference}
                 onValueChange={(value) => onReducedMotionChange(value as ReducedMotionPreference)}
               >
-                <TabsList aria-label={t('settings.reducedMotion')}>
+                <TabsList size="sm" aria-label={t('settings.reducedMotion')}>
                   <TabsTrigger value="system">{t('settings.themeSystem')}</TabsTrigger>
                   <TabsTrigger value="on">{t('settings.reducedMotionOn')}</TabsTrigger>
                   <TabsTrigger value="off">{t('settings.reducedMotionOff')}</TabsTrigger>

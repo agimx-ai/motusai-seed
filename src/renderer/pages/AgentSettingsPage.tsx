@@ -396,7 +396,7 @@ export function AgentSettingsPage({
                 value={snapshot?.memory.mode ?? 'manual'}
                 onValueChange={(mode) => void handleMemoryModeChange(mode as BuiltinAgentMemoryMode)}
               >
-                <TabsList aria-label={t('agentSettings.memoryMode')}>
+                <TabsList size="sm" aria-label={t('agentSettings.memoryMode')}>
                   <TabsTrigger value="manual">{t('agentSettings.memoryManual')}</TabsTrigger>
                   <TabsTrigger value="read_only">{t('agentSettings.memoryReadOnly')}</TabsTrigger>
                   <TabsTrigger value="off">{t('agentSettings.memoryOff')}</TabsTrigger>

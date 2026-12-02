@@ -514,8 +514,8 @@ export const WORKBENCH_UI_DTS = `declare module '@workbench/ui' {
 
   // Radix Tabs
   export function Tabs(props: { value?: string; defaultValue?: string; onValueChange?: (value: string) => void; className?: string; children: ReactNode }): ReactNode;
-  export function TabsList(props: { size?: 'default' | 'sm'; className?: string; children: ReactNode }): ReactNode;
-  export function TabsTrigger(props: { value: string; size?: 'default' | 'sm'; disabled?: boolean; className?: string; children: ReactNode }): ReactNode;
+  export function TabsList(props: { size?: 'default' | 'sm' | 'xs'; className?: string; children: ReactNode }): ReactNode;
+  export function TabsTrigger(props: { value: string; size?: 'default' | 'sm' | 'xs'; disabled?: boolean; className?: string; children: ReactNode }): ReactNode;
   export function TabsContent(props: { value: string; className?: string; children: ReactNode }): ReactNode;
 
   // Radix Dialog
@@ -674,7 +674,7 @@ export const WORKBENCH_UI_CATALOG_MD = `# @workbench/ui 组件目录（Studio Ad
 - **shadcn/ui 原语**：\`Button\`（\`default\`/\`outline\`/\`secondary\`/\`ghost\`/\`destructive\`/\`link\`）、\`Badge\`、\`Input\`、\`Textarea\`、\`Label\`、\`Checkbox\`（支持 \`indeterminate\` 与 \`label\`）、\`Combobox\`（可搜索单选 / \`multiple\` 多选）、\`DatePicker\`（\`YYYY-MM-DD\`）、\`MonthPicker\`（支持 \`valueFormat="YYYYMM"\` 与 \`YYYY-MM\`）、\`Select\` / \`SelectTrigger\` / \`SelectValue\` / \`SelectContent\` / \`SelectItem\`、\`DropdownMenu\`（支持声明式 \`items\` 与 \`destructive\`）、\`Switch\`、\`Tabs\` / \`TabsList\` / \`TabsTrigger\` / \`TabsContent\`、\`Card\` / \`CardHeader\` / \`CardTitle\` / \`CardDescription\` / \`CardContent\` / \`CardFooter\`、\`Dialog\`、\`AlertDialog\`（二次确认 / \`variant="destructive"\`）、\`Popover\`、\`Tooltip\`、\`Separator\`、\`Skeleton\`
 - **Studio Admin 复合组件**：\`PageHeader\`、\`MetricCard\`、\`DataTable\`（支持 \`sortable\` / \`stickyHeader\` / \`pagination\` / \`ColumnDef\`）、\`Pagination\`（统一紧凑分页条，支持每页条数切换、省略号页码、跳页及 \`summary\` 汇总槽位）、\`StatusBadge\`（白底描边克制胶囊）、\`SearchInput\`、\`FilterChipGroup\`、\`HealthBar\`、\`EmptyState\`、\`SplitExplorer\`（双栏 Master-Detail）、\`EditorWorkspace\` + \`FormSection\`
 - **工作台图表与布局**：\`BarChart\`（多系列分组 / \`stacked\` 堆叠柱状图）、\`LineChart\`（多系列折线 / \`area\` 渐变面积图）、\`PieChart\`（环形 \`donut\` / 饼图与图例）、\`SimpleBarChart\`、\`WorkbenchPage\`、\`Section\`、\`StatGrid\`、\`FilterBar\`、\`FormField\`、\`Alert\`、\`KeyValueList\`
-`;
+- **工具栏与控件一致性**：同一工具栏内的 \`SearchInput\`、\`SelectTrigger\`、\`FilterChipGroup\`、\`TabsList\`、\`Button\` 必须使用相同 \`size\`（表格工具栏统一推荐 \`size="sm"\`，与 32px 控件齐平），禁止额外覆写 \`rounded-*\` 或 \`h-*\`；搜索栏统一用 \`SearchInput\`（不要用裸 \`Input\`）；单选/多选筛选统一用 \`FilterChipGroup\` 或 \`Tabs\`（不要手写零散 \`<button>\`），且选项 \`label\` 必须渲染人类可读文案（禁止暴露原始枚举 key）。`;
 
 export function formatDataCatalogMarkdown(catalog: DataCatalog | null): string {
   if (!catalog || !catalog.datasets.length) {

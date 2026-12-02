@@ -59,7 +59,7 @@ export const SearchInput = forwardRef<HTMLInputElement, SearchInputProps>(functi
   return (
     <div
       className={cn(
-        'flex w-full min-w-0 items-center rounded-md border border-input bg-background text-foreground shadow-xs transition-[color,background-color,border-color,box-shadow] focus-within:border-ring focus-within:ring-[3px] focus-within:ring-ring/20 dark:bg-input/25',
+        'flex w-full min-w-0 items-center rounded-md border border-input bg-background text-foreground shadow-xs transition-[color,background-color,border-color,box-shadow] focus-within:border-foreground/30 dark:bg-input/25',
         containerSize,
         className,
       )}

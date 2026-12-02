@@ -19,7 +19,7 @@ export function Input({ className, type, size = 'default', htmlSize, ...props }:
       size={htmlSize}
       data-slot="input"
       className={cn(
-        'flex w-full min-w-0 rounded-md border border-input bg-background text-foreground shadow-xs transition-[color,background-color,border-color,box-shadow] outline-none placeholder:text-muted-foreground disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50 dark:bg-input/25',
+        'flex w-full min-w-0 rounded-md border border-input bg-background text-foreground shadow-xs transition-[color,background-color,border-color,box-shadow] outline-none placeholder:text-muted-foreground focus-visible:border-foreground/30 disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50 dark:bg-input/25',
         sizeClass,
         className,
       )}
