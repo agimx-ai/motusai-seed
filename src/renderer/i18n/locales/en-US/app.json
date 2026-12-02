@@ -1017,6 +1017,7 @@
       "reload": "Reload",
       "stop": "Stop running",
       "open": "Open",
+      "running": "Running",
       "runningInBackground": "Running in background",
       "rename": "Rename",
       "pin": "Pin",

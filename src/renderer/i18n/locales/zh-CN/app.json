@@ -1017,6 +1017,7 @@
       "reload": "重新加载",
       "stop": "停止运行",
       "open": "打开",
+      "running": "运行中",
       "runningInBackground": "后台运行中",
       "rename": "重命名",
       "pin": "置顶",

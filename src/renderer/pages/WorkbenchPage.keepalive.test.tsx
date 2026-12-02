@@ -475,4 +475,113 @@ describe('WorkbenchPage unbounded per-app iframe keep-alive', () => {
       expect(container.querySelector('[data-slot="workbench-builder-drawer"]')?.getAttribute('data-state')).toBe('open');
     });
   });
+
+  it('persists running workbenches and silently auto-restores unstopped apps in the background after restart', async () => {
+    const memoryBacking = new Map<string, string>();
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => memoryBacking.get(key) ?? null,
+      setItem: (key: string, value: string) => {
+        memoryBacking.set(key, value);
+      },
+      removeItem: (key: string) => {
+        memoryBacking.delete(key);
+      },
+      clear: () => {
+        memoryBacking.clear();
+      },
+      key: (index: number) => [...memoryBacking.keys()][index] ?? null,
+      get length() {
+        return memoryBacking.size;
+      },
+    });
+
+    try {
+      const { workbenchCall } = setupKeepAliveBridge(3);
+      workbenchSidebar.resetForTest({ creatingNew: false }, { keepPersisted: true });
+
+      const i18n = i18next.createInstance();
+      void i18n.init({ lng: 'zh-CN', defaultNS: 'app', resources: seedI18nResources, initAsync: false });
+
+      // Session 1: open app-1 and app-2 (leaving app-3 unopened)
+      const session1 = render(
+        <I18nextProvider i18n={i18n}>
+          <WorkbenchPage resolvedTheme="light" />
+        </I18nextProvider>,
+      );
+
+      await waitFor(() => {
+        expect(screen.getByTestId('mock-sandbox-app-1')).toBeTruthy();
+      });
+
+      act(() => {
+        workbenchSidebar.dispatchAction({ type: 'select', appId: 'app-2' });
+      });
+      await waitFor(() => {
+        expect(screen.getByTestId('mock-sandbox-app-2').getAttribute('data-active')).toBe('true');
+      });
+
+      await waitFor(() => {
+        expect(workbenchSidebar.readPersistedMountedAppIds()).toEqual(['app-1', 'app-2']);
+      });
+
+      // Quit Session 1 -> persisted running list must stay intact
+      session1.unmount();
+      expect(workbenchSidebar.readPersistedMountedAppIds()).toEqual(['app-1', 'app-2']);
+      frameRecords.clear();
+      workbenchCall.mockClear();
+
+      // Session 2: cold start on Hero screen -> app-1 & app-2 auto-restore staggered in background, app-3 stays unmounted
+      workbenchSidebar.resetForTest({ creatingNew: true }, { keepPersisted: true });
+      const session2 = render(
+        <I18nextProvider i18n={i18n}>
+          <WorkbenchPage resolvedTheme="light" />
+        </I18nextProvider>,
+      );
+
+      await waitFor(() => {
+        expect(screen.getByTestId('mock-sandbox-app-1').getAttribute('data-active')).toBe('false');
+        expect(screen.getByTestId('mock-sandbox-app-2').getAttribute('data-active')).toBe('false');
+      });
+      expect(screen.queryByTestId('mock-sandbox-app-3')).toBeNull();
+      expect(workbenchSidebar.snapshot().mountedAppIds).toEqual(['app-1', 'app-2']);
+      expect(workbenchCall).toHaveBeenCalledWith({
+        type: 'app.bundle',
+        appId: 'app-1',
+        source: 'published',
+      });
+      expect(workbenchCall).toHaveBeenCalledWith({
+        type: 'app.bundle',
+        appId: 'app-2',
+        source: 'published',
+      });
+
+      // Explicitly stop app-2 -> removed from persisted list
+      act(() => {
+        workbenchSidebar.dispatchAction({ type: 'stop', appId: 'app-2' });
+      });
+      await waitFor(() => {
+        expect(screen.queryByTestId('mock-sandbox-app-2')).toBeNull();
+      });
+      expect(workbenchSidebar.readPersistedMountedAppIds()).toEqual(['app-1']);
+
+      // Session 3: restart again -> only app-1 auto-restores, stopped app-2 stays stopped
+      session2.unmount();
+      frameRecords.clear();
+      workbenchSidebar.resetForTest({ creatingNew: true }, { keepPersisted: true });
+      render(
+        <I18nextProvider i18n={i18n}>
+          <WorkbenchPage resolvedTheme="light" />
+        </I18nextProvider>,
+      );
+
+      await waitFor(() => {
+        expect(screen.getByTestId('mock-sandbox-app-1').getAttribute('data-active')).toBe('false');
+      });
+      await new Promise((resolve) => setTimeout(resolve, 260));
+      expect(screen.queryByTestId('mock-sandbox-app-2')).toBeNull();
+      expect(screen.queryByTestId('mock-sandbox-app-3')).toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });

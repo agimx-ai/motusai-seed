@@ -211,7 +211,7 @@ describe('host-rendered plugin and workbench navigation', () => {
     expect(button.querySelector('.animate-spin')).toBeNull();
   });
 
-  it('shows background running dot for inactive mounted apps and dispatches reload/stop from context menu', async () => {
+  it('colors the leading icon green for running workbenches, reverts to gray when stopped, and dispatches reload/stop from context menu', async () => {
     workbenchSidebar.resetForTest({
       loaded: true,
       activeAppId: 'app-1',
@@ -237,6 +237,15 @@ describe('host-rendered plugin and workbench navigation', () => {
           order: 1,
           updatedAt: '2026-11-28T08:00:00Z',
         },
+        {
+          id: 'app-3',
+          name: 'Stopped Workbench',
+          description: '',
+          icon: 'layout-grid',
+          pinned: false,
+          order: 2,
+          updatedAt: '2026-11-28T07:00:00Z',
+        },
       ],
     });
     const wbAction = vi.fn();
@@ -252,9 +261,16 @@ describe('host-rendered plugin and workbench navigation', () => {
 
     const list = screen.getByRole('list', { name: '工作台' });
     const buttons = Array.from(list.querySelectorAll('button'));
-    expect(buttons).toHaveLength(2);
-    expect(buttons[0]?.querySelector('[data-workbench-bg-running="true"]')).toBeNull();
-    expect(buttons[1]?.querySelector('[data-workbench-bg-running="true"]')).toBeTruthy();
+    expect(buttons).toHaveLength(3);
+    expect(list.querySelector('[data-workbench-bg-running="true"]')).toBeNull();
+
+    const icon1 = buttons[0]?.querySelector('[data-workbench-running-icon="true"]');
+    const icon2 = buttons[1]?.querySelector('[data-workbench-running-icon="true"]');
+    const icon3Stopped = buttons[2]?.querySelector('[data-workbench-running-icon="true"]');
+    expect(icon1?.className).toContain('text-emerald-600');
+    expect(icon2?.className).toContain('text-emerald-600');
+    expect(icon3Stopped).toBeNull();
+    expect(buttons[2]?.querySelector('span')?.className).toContain('text-foreground/55');
 
     fireEvent.contextMenu(buttons[1]!, { clientX: 120, clientY: 160 });
     const reloadItem = await screen.findByRole('menuitem', { name: '重新加载' });
@@ -263,7 +279,15 @@ describe('host-rendered plugin and workbench navigation', () => {
 
     fireEvent.contextMenu(buttons[1]!, { clientX: 120, clientY: 160 });
     const stopItem = await screen.findByRole('menuitem', { name: '停止运行' });
+    expect(stopItem.className).toContain('text-destructive');
     fireEvent.click(stopItem);
     expect(wbAction).toHaveBeenLastCalledWith({ type: 'stop', appId: 'app-2' });
+
+    // Stopping app-2 reverts its leading icon back to gray immediately
+    act(() => {
+      workbenchSidebar.setMountedAppIds(['app-1']);
+    });
+    expect(buttons[1]?.querySelector('[data-workbench-running-icon="true"]')).toBeNull();
+    expect(buttons[1]?.querySelector('span')?.className).toContain('text-foreground/55');
   });
 });

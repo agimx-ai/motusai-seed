@@ -58,6 +58,7 @@ const EMPTY_STATE: WorkbenchSidebarState = {
 
 let state: WorkbenchSidebarState = EMPTY_STATE;
 const EDITING_APPS_STORAGE_KEY = 'motusai.workbench.editingApps.v1';
+const MOUNTED_APPS_STORAGE_KEY = 'motusai.workbench.mountedApps.v1';
 
 function getEditingStorage(): Storage | null {
   try {
@@ -75,32 +76,53 @@ function getEditingStorage(): Storage | null {
   }
 }
 
-function readPersistedEditingAppIds(): Set<string> {
+function readPersistedAppIdList(storageKey: string): string[] {
   const storage = getEditingStorage();
-  if (!storage) return new Set();
+  if (!storage) return [];
   try {
-    const raw = storage.getItem(EDITING_APPS_STORAGE_KEY);
-    if (!raw) return new Set();
+    const raw = storage.getItem(storageKey);
+    if (!raw) return [];
     const parsed = JSON.parse(raw) as unknown;
-    if (!Array.isArray(parsed)) return new Set();
-    return new Set(parsed.filter((item): item is string => typeof item === 'string' && item.trim().length > 0));
+    if (!Array.isArray(parsed)) return [];
+    const deduped: string[] = [];
+    for (const item of parsed) {
+      if (typeof item === 'string') {
+        const trimmed = item.trim();
+        if (trimmed && !deduped.includes(trimmed)) {
+          deduped.push(trimmed);
+        }
+      }
+    }
+    return deduped;
   } catch {
-    return new Set();
+    return [];
   }
 }
 
-function writePersistedEditingAppIds(ids: ReadonlySet<string>): void {
+function writePersistedAppIdList(storageKey: string, ids: Iterable<string>): void {
   const storage = getEditingStorage();
   if (!storage) return;
   try {
-    if (ids.size === 0) {
-      storage.removeItem(EDITING_APPS_STORAGE_KEY);
+    const deduped: string[] = [];
+    for (const id of ids) {
+      if (id && !deduped.includes(id)) deduped.push(id);
+    }
+    if (deduped.length === 0) {
+      storage.removeItem(storageKey);
     } else {
-      storage.setItem(EDITING_APPS_STORAGE_KEY, JSON.stringify([...ids]));
+      storage.setItem(storageKey, JSON.stringify(deduped));
     }
   } catch {
     // Ignore storage quota or sandbox restrictions.
   }
+}
+
+function readPersistedEditingAppIds(): Set<string> {
+  return new Set(readPersistedAppIdList(EDITING_APPS_STORAGE_KEY));
+}
+
+function writePersistedEditingAppIds(ids: ReadonlySet<string>): void {
+  writePersistedAppIdList(EDITING_APPS_STORAGE_KEY, ids);
 }
 
 const editingAppIds = readPersistedEditingAppIds();
@@ -359,6 +381,14 @@ export const workbenchSidebar = {
     emit();
   },
 
+  readPersistedMountedAppIds(): string[] {
+    return readPersistedAppIdList(MOUNTED_APPS_STORAGE_KEY);
+  },
+
+  writePersistedMountedAppIds(ids: readonly string[]): void {
+    writePersistedAppIdList(MOUNTED_APPS_STORAGE_KEY, ids);
+  },
+
   async refresh(): Promise<void> {
     if (typeof window === 'undefined' || typeof window.motusSeed?.workbenchCall !== 'function') return;
     if (refreshPromise) return refreshPromise;
@@ -450,7 +480,9 @@ export const workbenchSidebar = {
         editingAppIds.add(id);
       }
     } else {
-      getEditingStorage()?.removeItem(EDITING_APPS_STORAGE_KEY);
+      const storage = getEditingStorage();
+      storage?.removeItem(EDITING_APPS_STORAGE_KEY);
+      storage?.removeItem(MOUNTED_APPS_STORAGE_KEY);
     }
     if (next?.runningAppIds) {
       for (const appId of next.runningAppIds) {

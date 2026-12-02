@@ -868,4 +868,83 @@ describe('WorkbenchSandboxFrame in-process srcDoc sandbox', () => {
       floatingCard.remove();
     }
   });
+
+  it('bridges sandbox pointerdown to a bubbling pointerdown on the iframe only when active', async () => {
+    const html = '<!doctype html><html><body></body></html>';
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(html, { status: 200 })));
+    Object.defineProperty(window, 'motusSeed', {
+      configurable: true,
+      value: { workbenchCopilotSync: vi.fn().mockResolvedValue(undefined) },
+    });
+    Object.defineProperty(window, 'motusWindow', {
+      configurable: true,
+      value: { platform: 'darwin' },
+    });
+
+    const { container, rerender } = render(
+      <WorkbenchSandboxFrame
+        appId="app-pointer"
+        active={true}
+        bundle={null}
+        resolvedTheme="light"
+        onRuntimeError={vi.fn()}
+        onRequestAutoFix={vi.fn()}
+        onRequestRollback={vi.fn()}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(container.querySelector('iframe')).not.toBeNull();
+    });
+
+    const iframe = container.querySelector('iframe') as HTMLIFrameElement;
+    const fakeContentWindow = { postMessage: vi.fn() } as unknown as Window;
+    Object.defineProperty(iframe, 'contentWindow', { configurable: true, value: fakeContentWindow });
+
+    const docPointerDownTargets: Array<EventTarget | null> = [];
+    const onDocumentPointerDown = (event: Event) => {
+      docPointerDownTargets.push(event.target);
+    };
+    document.addEventListener('pointerdown', onDocumentPointerDown);
+
+    try {
+      act(() => {
+        window.dispatchEvent(
+          new MessageEvent('message', {
+            origin: 'null',
+            source: fakeContentWindow,
+            data: { channel: 'seed-workbench:pointerdown' },
+          }),
+        );
+      });
+
+      expect(docPointerDownTargets).toEqual([iframe]);
+
+      rerender(
+        <WorkbenchSandboxFrame
+          appId="app-pointer"
+          active={false}
+          bundle={null}
+          resolvedTheme="light"
+          onRuntimeError={vi.fn()}
+          onRequestAutoFix={vi.fn()}
+          onRequestRollback={vi.fn()}
+        />,
+      );
+
+      act(() => {
+        window.dispatchEvent(
+          new MessageEvent('message', {
+            origin: 'null',
+            source: fakeContentWindow,
+            data: { channel: 'seed-workbench:pointerdown' },
+          }),
+        );
+      });
+
+      expect(docPointerDownTargets).toEqual([iframe]);
+    } finally {
+      document.removeEventListener('pointerdown', onDocumentPointerDown);
+    }
+  });
 });

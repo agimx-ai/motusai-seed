@@ -261,8 +261,31 @@ export function WorkbenchPage({ resolvedTheme, active = true }: WorkbenchPagePro
   const bundleLoadSeqByAppRef = useRef<Record<string, number>>({});
   const [mountedAppIds, setMountedAppIds] = useState<string[]>([]);
   const mountedAppIdsRef = useRef<string[]>([]);
+  const mountedAppsHydratedRef = useRef(false);
+  const pendingRestoreIdsRef = useRef<string[]>([]);
+  const suppressedRestoreIdsRef = useRef<Set<string>>(new Set());
+  const restoreTimersRef = useRef<number[]>([]);
   const [frameReloadNonceByAppId, setFrameReloadNonceByAppId] = useState<Record<string, number>>({});
   const [runtimeErrorsByAppId, setRuntimeErrorsByAppId] = useState<Record<string, WorkbenchRuntimeErrorReport>>({});
+
+  const persistRunningAppIds = useCallback((mounted: readonly string[]) => {
+    if (!mountedAppsHydratedRef.current) return;
+    const combined: string[] = [];
+    for (const id of [...mounted, ...pendingRestoreIdsRef.current]) {
+      if (id && !suppressedRestoreIdsRef.current.has(id) && !combined.includes(id)) {
+        combined.push(id);
+      }
+    }
+    workbenchSidebar.writePersistedMountedAppIds(combined);
+  }, []);
+
+  const loadBundleForAppRef = useRef<
+    (
+      appId: string,
+      source?: 'published' | 'staging',
+      options?: { fallbackToPublished?: boolean },
+    ) => Promise<WorkbenchPublishedBundle | null>
+  >(async () => null);
 
   // Full-canvas New Workbench hero mode & initial Stitch wireframe build transition
   const [creatingNew, setCreatingNew] = useState(() => workbenchSidebar.snapshot().creatingNew);
@@ -511,6 +534,7 @@ export function WorkbenchPage({ resolvedTheme, active = true }: WorkbenchPagePro
           : next;
       workbenchSidebar.syncFromSnapshot(resolvedSnapshot);
       const existingIds = new Set((resolvedSnapshot.manifest.apps ?? []).map((app) => app.id));
+      pendingRestoreIdsRef.current = pendingRestoreIdsRef.current.filter((id) => existingIds.has(id));
       setMountedAppIds((prev) => {
         const filtered = prev.filter((id) => existingIds.has(id));
         return filtered.length === prev.length ? prev : filtered;
@@ -616,6 +640,40 @@ export function WorkbenchPage({ resolvedTheme, active = true }: WorkbenchPagePro
           }
         }
       }
+      if (!mountedAppsHydratedRef.current) {
+        mountedAppsHydratedRef.current = true;
+        const unbuiltSet = new Set(resolvedSnapshot.unbuiltAppIds ?? []);
+        const clarifyingSet = new Set(workbenchSidebar.snapshot().clarifyingAppIds);
+        const savedIds = workbenchSidebar.readPersistedMountedAppIds();
+        const validRestorableIds = savedIds.filter(
+          (id) =>
+            existingIds.has(id) &&
+            !unbuiltSet.has(id) &&
+            !clarifyingSet.has(id) &&
+            !suppressedRestoreIdsRef.current.has(id),
+        );
+        const alreadyMounted = new Set(mountedAppIdsRef.current);
+        const toRestore = validRestorableIds.filter((id) => !alreadyMounted.has(id));
+        pendingRestoreIdsRef.current = [...toRestore];
+        if (validRestorableIds.length !== savedIds.length) {
+          persistRunningAppIds(mountedAppIdsRef.current);
+        }
+        toRestore.forEach((restoreId, idx) => {
+          const timer = window.setTimeout(() => {
+            restoreTimersRef.current = restoreTimersRef.current.filter((tId) => tId !== timer);
+            pendingRestoreIdsRef.current = pendingRestoreIdsRef.current.filter((id) => id !== restoreId);
+            if (suppressedRestoreIdsRef.current.has(restoreId)) return;
+            setMountedAppIds((prev) => (prev.includes(restoreId) ? prev : [...prev, restoreId]));
+            const source: 'published' | 'staging' = workbenchSidebar.isAppEditing(restoreId) ? 'staging' : 'published';
+            void loadBundleForAppRef.current(
+              restoreId,
+              source,
+              source === 'staging' ? { fallbackToPublished: true } : undefined,
+            );
+          }, 60 + idx * 120);
+          restoreTimersRef.current.push(timer);
+        });
+      }
       setSnapshot(resolvedSnapshot);
       return resolvedSnapshot;
     } catch (error) {
@@ -624,7 +682,7 @@ export function WorkbenchPage({ resolvedTheme, active = true }: WorkbenchPagePro
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [persistRunningAppIds]);
 
   const loadBundleForApp = useCallback(
     async (
@@ -675,6 +733,7 @@ export function WorkbenchPage({ resolvedTheme, active = true }: WorkbenchPagePro
     },
     [],
   );
+  loadBundleForAppRef.current = loadBundleForApp;
 
   useEffect(() => {
     void refreshSnapshot();
@@ -817,6 +876,7 @@ export function WorkbenchPage({ resolvedTheme, active = true }: WorkbenchPagePro
 
   const handleSelectApp = useCallback(
     async (appId: string, assistantProfile?: WorkbenchAssistantProfile) => {
+      suppressedRestoreIdsRef.current.delete(appId);
       const isClarifyingDraft = workbenchSidebar.snapshot().clarifyingAppIds.includes(appId);
       const shouldRestoreEdit =
         workbenchSidebar.isAppEditing(appId) || workbenchSidebar.isAppRunningBuild(appId);
@@ -1070,7 +1130,12 @@ export function WorkbenchPage({ resolvedTheme, active = true }: WorkbenchPagePro
     try {
       await window.motusSeed.workbenchCall({ type: 'app.delete', appId: deletedId });
       delete bundleLoadSeqByAppRef.current[deletedId];
+      suppressedRestoreIdsRef.current.add(deletedId);
+      pendingRestoreIdsRef.current = pendingRestoreIdsRef.current.filter((id) => id !== deletedId);
+      const remainingAfterDelete = mountedAppIdsRef.current.filter((id) => id !== deletedId);
+      mountedAppIdsRef.current = remainingAfterDelete;
       setMountedAppIds((prev) => prev.filter((id) => id !== deletedId));
+      persistRunningAppIds(remainingAfterDelete);
       setBundlesByAppId((prev) => {
         if (!(deletedId in prev)) return prev;
         const next = { ...prev };
@@ -1122,6 +1187,7 @@ export function WorkbenchPage({ resolvedTheme, active = true }: WorkbenchPagePro
     async (targetAppId?: string) => {
       const id = targetAppId || activeAppId;
       if (!id) return;
+      suppressedRestoreIdsRef.current.delete(id);
       const appName = snapshot?.manifest.apps.find((app) => app.id === id)?.name || id;
       setRuntimeErrorsByAppId((prev) => {
         if (!(id in prev)) return prev;
@@ -1156,9 +1222,12 @@ export function WorkbenchPage({ resolvedTheme, active = true }: WorkbenchPagePro
       if (!id) return;
       const appName = snapshot?.manifest.apps.find((app) => app.id === id)?.name || id;
       delete bundleLoadSeqByAppRef.current[id];
+      suppressedRestoreIdsRef.current.add(id);
+      pendingRestoreIdsRef.current = pendingRestoreIdsRef.current.filter((item) => item !== id);
       const remaining = mountedAppIdsRef.current.filter((item) => item !== id);
       mountedAppIdsRef.current = remaining;
       setMountedAppIds((prev) => prev.filter((item) => item !== id));
+      persistRunningAppIds(remaining);
       setBundlesByAppId((prev) => {
         if (!(id in prev)) return prev;
         const next = { ...prev };
@@ -1198,7 +1267,7 @@ export function WorkbenchPage({ resolvedTheme, active = true }: WorkbenchPagePro
         }),
       );
     },
-    [activeAppId, creatingNew, handleSelectApp, snapshot?.manifest.apps, t],
+    [activeAppId, creatingNew, handleSelectApp, persistRunningAppIds, snapshot?.manifest.apps, t],
   );
 
   const enterEditMode = useCallback(() => {
@@ -1888,10 +1957,16 @@ export function WorkbenchPage({ resolvedTheme, active = true }: WorkbenchPagePro
 
   useEffect(() => {
     workbenchSidebar.setMountedAppIds(renderMountedAppIds);
-  }, [renderMountedAppIds]);
+    persistRunningAppIds(renderMountedAppIds);
+  }, [persistRunningAppIds, renderMountedAppIds]);
 
   useEffect(() => {
     return () => {
+      for (const timer of restoreTimersRef.current) {
+        window.clearTimeout(timer);
+      }
+      restoreTimersRef.current = [];
+      pendingRestoreIdsRef.current = [];
       workbenchSidebar.setMountedAppIds([]);
     };
   }, []);

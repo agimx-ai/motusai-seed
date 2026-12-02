@@ -430,9 +430,15 @@ export function SidebarNavigation({
                       <Loader2 size={15} strokeWidth={2} aria-hidden="true" className="shrink-0 animate-spin text-primary" />
                     ) : (
                       <span
+                        data-workbench-running-icon={isMounted ? 'true' : undefined}
+                        title={isMounted ? t('workbench.header.running', '运行中') : undefined}
                         className={cx(
                           'inline-flex shrink-0 items-center transition-colors',
-                          active ? 'text-foreground' : 'text-foreground/55 group-hover/app:text-foreground/80',
+                          isMounted
+                            ? 'text-emerald-600 dark:text-emerald-400'
+                            : active
+                              ? 'text-foreground'
+                              : 'text-foreground/55 group-hover/app:text-foreground/80',
                         )}
                       >
                         {app.icon && app.icon !== 'layout-grid' ? (
@@ -443,14 +449,6 @@ export function SidebarNavigation({
                       </span>
                     )}
                     <SidebarNavigationLabel title={app.name} />
-                    {isMounted && !active && !running && (
-                      <span
-                        data-workbench-bg-running="true"
-                        title={t('workbench.header.runningInBackground', '后台运行中')}
-                        aria-label={t('workbench.header.runningInBackground', '后台运行中')}
-                        className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-500/75"
-                      />
-                    )}
                     {app.pinned && (
                       <Pin
                         size={12}
@@ -489,7 +487,7 @@ export function SidebarNavigation({
                     setContextMenu(null);
                     workbenchSidebar.dispatchAction({ type: 'reload', appId: targetId });
                   }}
-                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12.5px] text-foreground transition-colors hover:bg-muted focus-visible:outline-none"
+                  className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12.5px] text-foreground transition-colors hover:bg-muted focus-visible:outline-none"
                 >
                   <RotateCw size={13.5} strokeWidth={1.8} aria-hidden="true" className="shrink-0 text-muted-foreground" />
                   <span>{t('workbench.header.reload', '重新加载')}</span>
@@ -502,9 +500,9 @@ export function SidebarNavigation({
                     setContextMenu(null);
                     workbenchSidebar.dispatchAction({ type: 'stop', appId: targetId });
                   }}
-                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12.5px] text-foreground transition-colors hover:bg-muted focus-visible:outline-none"
+                  className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12.5px] text-destructive transition-colors hover:bg-destructive/10 focus-visible:bg-destructive/10 focus-visible:outline-none"
                 >
-                  <Square size={13.5} strokeWidth={1.8} aria-hidden="true" className="shrink-0 text-muted-foreground" />
+                  <Square size={13.5} strokeWidth={1.8} aria-hidden="true" className="shrink-0" />
                   <span>{t('workbench.header.stop', '停止运行')}</span>
                 </button>
               </>

@@ -1,13 +1,41 @@
 import * as RadixPopover from '@radix-ui/react-popover';
-import { createContext, Fragment, useContext, useState, type ComponentProps, type ReactNode } from 'react';
+import {
+  createContext,
+  forwardRef,
+  Fragment,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  type ComponentProps,
+  type ComponentPropsWithoutRef,
+  type ReactNode,
+  type Ref,
+  type RefObject,
+} from 'react';
 import { usePluginStyleScope } from '../style-scope';
 import { cn } from './utils';
 
 type DropdownMenuContextValue = {
   close: () => void;
+  triggerRef: RefObject<HTMLElement | null>;
+  contentRef: RefObject<HTMLElement | null>;
 };
 
 const DropdownMenuContext = createContext<DropdownMenuContextValue | null>(null);
+
+function mergeRefs<T>(...refs: Array<Ref<T> | undefined>) {
+  return (node: T | null) => {
+    for (const ref of refs) {
+      if (!ref) continue;
+      if (typeof ref === 'function') {
+        ref(node);
+      } else {
+        (ref as { current: T | null }).current = node;
+      }
+    }
+  };
+}
 
 export type DropdownMenuItemOption = {
   key?: string;
@@ -34,14 +62,41 @@ export function DropdownMenuRoot({
   const [uncontrolledOpen, setUncontrolledOpen] = useState(Boolean(defaultOpen));
   const isControlled = open !== undefined;
   const resolvedOpen = isControlled ? open : uncontrolledOpen;
+  const onOpenChangeRef = useRef(onOpenChange);
+  onOpenChangeRef.current = onOpenChange;
+  const triggerRef = useRef<HTMLElement | null>(null);
+  const contentRef = useRef<HTMLElement | null>(null);
 
   const setOpen = (next: boolean) => {
     if (!isControlled) setUncontrolledOpen(next);
-    onOpenChange?.(next);
+    onOpenChangeRef.current?.(next);
   };
 
+  const close = () => setOpen(false);
+
+  useEffect(() => {
+    if (!resolvedOpen) return;
+    const closeMenu = () => {
+      if (!isControlled) setUncontrolledOpen(false);
+      onOpenChangeRef.current?.(false);
+    };
+    const handleDocumentPointerDown = (event: Event) => {
+      const target = event.target;
+      if (!(target instanceof Node)) return;
+      if (contentRef.current?.contains(target)) return;
+      if (triggerRef.current?.contains(target)) return;
+      closeMenu();
+    };
+    document.addEventListener('pointerdown', handleDocumentPointerDown, true);
+    window.addEventListener('blur', closeMenu);
+    return () => {
+      document.removeEventListener('pointerdown', handleDocumentPointerDown, true);
+      window.removeEventListener('blur', closeMenu);
+    };
+  }, [resolvedOpen, isControlled]);
+
   return (
-    <DropdownMenuContext.Provider value={{ close: () => setOpen(false) }}>
+    <DropdownMenuContext.Provider value={{ close, triggerRef, contentRef }}>
       <RadixPopover.Root open={resolvedOpen} onOpenChange={setOpen}>
         {children}
       </RadixPopover.Root>
@@ -49,16 +104,28 @@ export function DropdownMenuRoot({
   );
 }
 
-export const DropdownMenuTrigger = RadixPopover.Trigger;
+export const DropdownMenuTrigger = forwardRef<
+  HTMLButtonElement,
+  ComponentPropsWithoutRef<typeof RadixPopover.Trigger>
+>(function DropdownMenuTrigger(props, forwardedRef) {
+  const menuCtx = useContext(DropdownMenuContext);
+  return (
+    <RadixPopover.Trigger
+      {...props}
+      ref={mergeRefs(forwardedRef, menuCtx?.triggerRef as Ref<HTMLButtonElement> | undefined)}
+    />
+  );
+});
 
-export function DropdownMenuContent({
-  className,
-  align = 'end',
-  side = 'bottom',
-  sideOffset = 6,
-  ...props
-}: ComponentProps<typeof RadixPopover.Content>) {
+export const DropdownMenuContent = forwardRef<
+  HTMLDivElement,
+  ComponentPropsWithoutRef<typeof RadixPopover.Content>
+>(function DropdownMenuContent(
+  { className, align = 'end', side = 'bottom', sideOffset = 6, ...props },
+  forwardedRef,
+) {
   const scope = usePluginStyleScope();
+  const menuCtx = useContext(DropdownMenuContext);
   return (
     <RadixPopover.Portal>
       <RadixPopover.Content
@@ -73,10 +140,11 @@ export function DropdownMenuContent({
           className,
         )}
         {...props}
+        ref={mergeRefs(forwardedRef, menuCtx?.contentRef as Ref<HTMLDivElement> | undefined)}
       />
     </RadixPopover.Portal>
   );
-}
+});
 
 export function DropdownMenuLabel({ className, ...props }: ComponentProps<'div'>) {
   return (

@@ -141,6 +141,7 @@ export function AppHeader({
             </DropdownMenuItem>
             {isWorkbenchMounted && (
               <DropdownMenuItem
+                destructive
                 icon={<Square size={14} strokeWidth={1.8} aria-hidden="true" />}
                 onSelect={() => workbenchSidebar.dispatchAction({ type: 'stop', appId: activeWorkbenchApp.id })}
               >

@@ -1513,6 +1513,11 @@ const SANDBOX_BOOTSTRAP_JS = `
       }
     });
 
+    window.addEventListener('pointerdown', () => {
+      if (!hostVisible) return;
+      window.parent.postMessage({ channel: 'seed-workbench:pointerdown' }, '*');
+    }, true);
+
     function applyTheme(theme, tokens) {
       document.documentElement.classList.toggle('dark', theme === 'dark');
       if (tokens && typeof tokens === 'object') {

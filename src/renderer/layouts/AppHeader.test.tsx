@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { SeedI18nProvider } from '../i18n';
 import { AppHeader } from './AppHeader';
 import type { PluginHeaderNavigation } from '../features/plugins/plugin-navigation';
@@ -556,7 +556,9 @@ describe('workbench header actions', () => {
     expect(onAction).toHaveBeenLastCalledWith({ type: 'reload', appId: 'app-1' });
 
     fireEvent.click(useMoreBtn);
-    fireEvent.click(await screen.findByRole('menuitem', { name: '停止运行' }));
+    const stopMenuItem = await screen.findByRole('menuitem', { name: '停止运行' });
+    expect(stopMenuItem.className).toContain('text-destructive');
+    fireEvent.click(stopMenuItem);
     expect(onAction).toHaveBeenLastCalledWith({ type: 'stop', appId: 'app-1' });
 
     // When unmounted, Stop running hides while Reload remains
@@ -579,5 +581,92 @@ describe('workbench header actions', () => {
     expect(screen.queryByRole('menuitem', { name: '停止运行' })).toBeNull();
 
     dispose();
+  });
+
+  it('closes more menu on outside pointerdown or window blur', async () => {
+    window.motusWindow = { platform: 'darwin' } as any;
+    window.motusSeed = { snapshot: async () => ({ locale: 'zh-CN', languagePreference: 'zh-CN' }), subscribe: () => () => {} } as any;
+    workbenchSidebar.resetForTest({
+      loaded: true,
+      activeAppId: 'app-1',
+      creatingNew: false,
+      editMode: false,
+      mountedAppIds: ['app-1'],
+      apps: [
+        {
+          id: 'app-1',
+          name: '渠道填报工作台',
+          description: '',
+          icon: 'layout-grid',
+          pinned: false,
+          order: 0,
+          updatedAt: '2026-11-28T00:00:00Z',
+        },
+      ],
+    });
+
+    const outsideTarget = document.createElement('div');
+    document.body.appendChild(outsideTarget);
+
+    try {
+      render(
+        <SeedI18nProvider>
+          <AppHeader
+            sidebarCollapsed={false}
+            view="workbench"
+            refreshing={false}
+            onBackToPlugins={vi.fn()}
+            onRefreshPlugins={vi.fn()}
+            onEditProfile={vi.fn()}
+            onAddCredits={vi.fn()}
+          />
+        </SeedI18nProvider>,
+      );
+
+      const moreBtn = await screen.findByRole('button', { name: '更多操作' });
+      fireEvent.click(moreBtn);
+      expect(await screen.findByRole('menu')).toBeTruthy();
+
+      act(() => {
+        const pointerDown =
+          typeof PointerEvent === 'function'
+            ? new PointerEvent('pointerdown', { bubbles: true, cancelable: true })
+            : new Event('pointerdown', { bubbles: true, cancelable: true });
+        outsideTarget.dispatchEvent(pointerDown);
+      });
+
+      await waitFor(() => {
+        expect(screen.queryByRole('menu')).toBeNull();
+      });
+
+      // Trigger button toggle still opens and closes cleanly
+      fireEvent.click(moreBtn);
+      expect(await screen.findByRole('menu')).toBeTruthy();
+      act(() => {
+        const triggerPointerDown =
+          typeof PointerEvent === 'function'
+            ? new PointerEvent('pointerdown', { bubbles: true, cancelable: true })
+            : new Event('pointerdown', { bubbles: true, cancelable: true });
+        moreBtn.dispatchEvent(triggerPointerDown);
+      });
+      expect(screen.queryByRole('menu')).toBeTruthy();
+      fireEvent.click(moreBtn);
+      await waitFor(() => {
+        expect(screen.queryByRole('menu')).toBeNull();
+      });
+
+      fireEvent.click(moreBtn);
+      expect(await screen.findByRole('menu')).toBeTruthy();
+
+      act(() => {
+        window.dispatchEvent(new Event('blur'));
+      });
+
+      await waitFor(() => {
+        expect(screen.queryByRole('menu')).toBeNull();
+      });
+    } finally {
+      outsideTarget.remove();
+    }
   });
 });

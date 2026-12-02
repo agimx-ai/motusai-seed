@@ -400,6 +400,24 @@ export function WorkbenchSandboxFrame({
         return;
       }
 
+      if (channel === 'seed-workbench:pointerdown') {
+        if (!activeRef.current) return;
+        const iframeEl = iframeRef.current;
+        if (iframeEl) {
+          const pointerDownEvent =
+            typeof PointerEvent === 'function'
+              ? new PointerEvent('pointerdown', {
+                  bubbles: true,
+                  cancelable: true,
+                  pointerType: 'mouse',
+                  isPrimary: true,
+                })
+              : new Event('pointerdown', { bubbles: true, cancelable: true });
+          iframeEl.dispatchEvent(pointerDownEvent);
+        }
+        return;
+      }
+
       if (channel === 'seed-workbench:rpc-request') {
         const requestId = typeof data.requestId === 'string' ? data.requestId : '';
         const req = data.request as WorkbenchBridgeRequest | undefined;
