@@ -90,6 +90,11 @@ import {
   parseInlineDatasetTokens,
 } from './workbench-mentions';
 import { WorkbenchAttachmentTray } from './WorkbenchAttachmentTray';
+import {
+  extractExportedFileResult,
+  WorkbenchExportFileCard,
+  type ExportedFileCardData,
+} from './WorkbenchExportFileCard';
 import { WorkbenchMentionPopover } from './WorkbenchMentionPopover';
 import { WorkbenchAnsweredQuestionSummary, WorkbenchQuestionCard } from './WorkbenchQuestionCard';
 import {
@@ -1832,6 +1837,7 @@ export function WorkbenchAssistantPanel({
                     type RenderSegment =
                       | { kind: 'chain'; id: string; steps: ChainOfThoughtStep[]; streaming: boolean }
                       | { kind: 'question'; id: string; part: DynamicToolUIPart }
+                      | { kind: 'export-file'; id: string; data: ExportedFileCardData }
                       | { kind: 'text'; id: string; text: string; streaming: boolean };
                     const segments: RenderSegment[] = [];
 
@@ -1871,6 +1877,16 @@ export function WorkbenchAssistantPanel({
                             streaming: isStreamingThisMessage && isLastPart,
                           });
                         }
+                        if (part.type === 'dynamic-tool') {
+                          const exported = extractExportedFileResult(part);
+                          if (exported) {
+                            segments.push({
+                              kind: 'export-file',
+                              id: `export-${part.toolCallId || partIndex}`,
+                              data: exported,
+                            });
+                          }
+                        }
                       } else if (part.type === 'text' && part.text.trim()) {
                         segments.push({
                           kind: 'text',
@@ -1906,6 +1922,8 @@ export function WorkbenchAssistantPanel({
                               />
                             ) : seg.kind === 'question' ? (
                               <WorkbenchAnsweredQuestionSummary key={seg.id} part={seg.part} />
+                            ) : seg.kind === 'export-file' ? (
+                              <WorkbenchExportFileCard key={seg.id} data={seg.data} />
                             ) : (
                               <MessageResponse key={seg.id} streaming={seg.streaming}>
                                 {seg.text}

@@ -779,6 +779,7 @@
       "mutateLocalTable": "Update local table",
       "readKv": "Read local state",
       "writeKv": "Save local state",
+      "exportFile": "Export file",
       "askUser": "Confirm requirements",
       "summary": {
         "issuesToFix": "{{count}} issue(s)",
@@ -789,6 +790,7 @@
         "osPermissionDenied": "No OS access",
         "sampleRows": "{{count}} sample rows",
         "rowsCount": "{{count}} rows",
+        "sheetsCount": "{{count}} sheets",
         "actionsCount": "{{count}} actions",
         "datasetsCount": "{{count}} datasets",
         "callCount": "{{count}}×"
@@ -1157,6 +1159,12 @@
       "imageUnsupported": "Current model “{{model}}” does not support image input. Switch to a vision model.",
       "emptyFileSkipped": "“{{name}}” is empty and was skipped",
       "missingLocalPath": "Could not resolve local path for “{{name}}”. Drag or pick the file from local disk."
+    },
+    "exportCard": {
+      "savedToDownloads": "Saved to Downloads",
+      "truncatedHint": "Truncated at limit",
+      "openFile": "Open file",
+      "revealInFolder": "Show in folder"
     },
     "composer": {
       "expand": "Expand input",

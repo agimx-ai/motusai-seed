@@ -1,9 +1,17 @@
 import { fetchMcpClients } from './system/mcp-clients';
 import type { McpClientEntry } from '../shared/mcp-clients';
 import { join } from 'node:path';
+import { stat } from 'node:fs/promises';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { app, BrowserWindow, clipboard, dialog, nativeTheme, net, powerSaveBlocker, shell, session } from 'electron';
 import { z } from 'zod';
+import { WorkbenchExportRunner } from './workbench/export/export-runner';
+import { renderHtmlWithElectron } from './workbench/export/html-visual';
+import {
+  assertSafeExportedFilePath,
+  WorkbenchExportInputSchema,
+  type ExportDatasetPageResult,
+} from './workbench/export/workbench-exporter';
 import { buildConfig } from '../shared/build-config.generated';
 import {
   BUILTIN_AGENT_STORAGE_ID,
@@ -224,6 +232,7 @@ export class SeedRuntime {
   private readonly sandboxHost: SeedPluginSandboxSupervisor;
   private readonly workbenchRuntime: WorkbenchRuntimeManager;
   private readonly workbenchLocalFiles = new WorkbenchLocalFileReader();
+  private readonly workbenchExporter = new WorkbenchExportRunner();
   private workbenchDatasetCatalogCache: {
     expiresAt: number;
     result: import('../shared/contracts').WorkbenchDatasetCatalogResult;
@@ -3965,6 +3974,30 @@ export class SeedRuntime {
           },
         });
       }
+      if (operation.type === 'export.file') {
+        const parsedExport = WorkbenchExportInputSchema.parse(operation);
+        const appId = parsedExport.appId?.trim() || 'builtin.copilot';
+        return await this.workbenchExporter.export(parsedExport, {
+          outputDir: app.getPath('downloads'),
+          queryDataset: async (datasetId, query) =>
+            (await this.invokeWorkbenchHostService('seed.workbench.dataset.query', {
+              app_id: appId,
+              dataset_id: datasetId,
+              query,
+            })) as ExportDatasetPageResult,
+          queryLocalTable: async (tableSpec) =>
+            (await this.workbenchRuntime.call({
+              type: 'db.query',
+              appId,
+              table: tableSpec.table,
+              ...(tableSpec.where ? { where: tableSpec.where } : {}),
+              ...(tableSpec.orderBy ? { orderBy: tableSpec.orderBy } : {}),
+              ...(tableSpec.desc !== undefined ? { desc: tableSpec.desc } : {}),
+              limit: tableSpec.limit ?? 5_000,
+            } as WorkbenchRuntimeOperation)) as { rows: Array<Record<string, unknown>> },
+          renderVisual: renderHtmlWithElectron,
+        });
+      }
       const result = await this.workbenchRuntime.call(operation as WorkbenchRuntimeOperation);
       const rawAppId = operation['appId'];
       const opAppId = typeof rawAppId === 'string' ? rawAppId.trim() : '';
@@ -4728,6 +4761,23 @@ export class SeedRuntime {
     return result.filePath.toLowerCase().endsWith('.seedapp') ? result.filePath : `${result.filePath}.seedapp`;
   }
 
+  async workbenchOpenExportedFile(input: { filePath: string; reveal?: boolean }): Promise<{ ok: true }> {
+    const safePath = assertSafeExportedFilePath(input.filePath, app.getPath('downloads'));
+    const info = await stat(safePath).catch(() => null);
+    if (!info || !info.isFile()) {
+      throw new Error('导出文件不存在或已被移动。');
+    }
+    if (input.reveal) {
+      shell.showItemInFolder(safePath);
+      return { ok: true };
+    }
+    const err = await shell.openPath(safePath);
+    if (err) {
+      throw new Error(err);
+    }
+    return { ok: true };
+  }
+
   private workbenchAssistantContextId(
     appId?: string,
     profile: import('../shared/agent-runtime').WorkbenchAssistantProfile = 'workbench-build',
@@ -5189,6 +5239,7 @@ export class SeedRuntime {
     if (this.powerSaveBlockerId !== null && powerSaveBlocker.isStarted(this.powerSaveBlockerId))
       powerSaveBlocker.stop(this.powerSaveBlockerId);
     this.powerSaveBlockerId = null;
+    this.workbenchExporter.dispose();
     await this.workbenchRuntime.stop();
     await this.agentRuntime.stop();
     this.builtinCapabilities.stopAll();

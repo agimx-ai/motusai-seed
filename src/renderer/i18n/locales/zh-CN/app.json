@@ -779,6 +779,7 @@
       "mutateLocalTable": "更新本地数据表",
       "readKv": "读取本地状态",
       "writeKv": "保存本地状态",
+      "exportFile": "生成导出文件",
       "askUser": "向你确认需求",
       "summary": {
         "issuesToFix": "{{count}} 个待修复",
@@ -789,6 +790,7 @@
         "osPermissionDenied": "无系统权限",
         "sampleRows": "{{count}} 条样本",
         "rowsCount": "{{count}} 条",
+        "sheetsCount": "{{count}} 个工作表",
         "actionsCount": "{{count}} 项操作",
         "datasetsCount": "{{count}} 个数据源",
         "callCount": "{{count}} 次"
@@ -1157,6 +1159,12 @@
       "imageUnsupported": "当前模型「{{model}}」不支持图片多模态输入，请切换支持视觉的模型。",
       "emptyFileSkipped": "「{{name}}」内容为空，已跳过",
       "missingLocalPath": "未能获取「{{name}}」的本地文件路径，请从本地磁盘拖入或选择该文件。"
+    },
+    "exportCard": {
+      "savedToDownloads": "已保存至下载目录",
+      "truncatedHint": "已达上限截断",
+      "openFile": "打开文件",
+      "revealInFolder": "显示位置"
     },
     "composer": {
       "expand": "展开输入框",

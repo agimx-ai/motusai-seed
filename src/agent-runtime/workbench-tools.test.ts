@@ -161,6 +161,7 @@ describe('workbench-copilot agent tools', () => {
       'workbench_mutate_local_table',
       'workbench_read_kv',
       'workbench_write_kv',
+      'workbench_export_file',
       'workbench_list_local_file',
       'workbench_read_local_file',
     ]);
@@ -168,6 +169,25 @@ describe('workbench-copilot agent tools', () => {
     expect(names).not.toContain('workbench_publish');
     expect(names).not.toContain('workbench_create_app');
     expect(names).not.toContain('workbench_git_revert');
+
+    const exportFile = tools.find((t) => t.name === 'workbench_export_file')!;
+    await exportFile.execute(
+      'call-export-1',
+      { format: 'xlsx', filename: '销售报表.xlsx', datasetQuery: { datasetId: 'sales.daily' } },
+      undefined,
+      undefined,
+      {} as never,
+    );
+    expect(invoke).toHaveBeenCalledWith(
+      {
+        type: 'export.file',
+        appId: 'app-32n3d5a',
+        format: 'xlsx',
+        filename: '销售报表.xlsx',
+        datasetQuery: { datasetId: 'sales.daily' },
+      },
+      undefined,
+    );
 
     const invokeAction = tools.find((t) => t.name === 'workbench_invoke_action')!;
     await invokeAction.execute(

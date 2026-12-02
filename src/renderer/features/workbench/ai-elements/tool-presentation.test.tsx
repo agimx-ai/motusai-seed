@@ -5,8 +5,9 @@ import { I18nextProvider } from 'react-i18next';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { seedI18nResources } from '../../../i18n/resources';
 import { ChainOfThought, type ChainOfThoughtStep } from './ChainOfThought';
-import { MessageToolbar } from './Message';
+import { MessageToolbar, stripBlockedLocalFileLinks } from './Message';
 import { WorkbenchAnsweredQuestionSummary } from '../WorkbenchQuestionCard';
+import { extractExportedFileResult, WorkbenchExportFileCard } from '../WorkbenchExportFileCard';
 import {
   PluginToolDisplayNamesProvider,
   formatWorkbenchToolTitle,
@@ -34,6 +35,7 @@ const BUILTIN_WORKBENCH_TOOLS = [
   'workbench_mutate_local_table',
   'workbench_read_kv',
   'workbench_write_kv',
+  'workbench_export_file',
   'ask_user',
 ] as const;
 
@@ -838,5 +840,107 @@ describe('ChainOfThought OS permission guidance', () => {
         value: origMotusWindow,
       });
     }
+  });
+
+  it('summarizes workbench_export_file outcome and renders clickable WorkbenchExportFileCard open/reveal actions', async () => {
+    const zh = i18next.createInstance();
+    await zh.init({ lng: 'zh-CN', defaultNS: 'app', resources: seedI18nResources, initAsync: false });
+
+    const part = {
+      type: 'dynamic-tool' as const,
+      toolCallId: 'exp-1',
+      toolName: 'workbench_export_file',
+      state: 'output-available' as const,
+      input: { format: 'xlsx', filename: '销售周报' },
+      output: {
+        ok: true,
+        fileName: '销售周报.xlsx',
+        filePath: '/Users/demo/Downloads/销售周报.xlsx',
+        format: 'xlsx',
+        sizeBytes: 15360,
+        rowCount: 128,
+        sheetCount: 2,
+      },
+    };
+
+    const outcome = summarizeWorkbenchToolOutcome(
+      'workbench_export_file',
+      part.input,
+      part.output,
+      false,
+      false,
+      zh.t.bind(zh),
+    );
+    expect(outcome.target).toBe('销售周报.xlsx');
+    expect(outcome.badge).toBe('128 条');
+
+    const extracted = extractExportedFileResult(part);
+    expect(extracted?.fileName).toBe('销售周报.xlsx');
+
+    const workbenchOpenExportedFile = vi.fn(async () => ({ ok: true as const }));
+    const origMotusSeed = window.motusSeed;
+    Object.defineProperty(window, 'motusSeed', {
+      configurable: true,
+      value: { ...(origMotusSeed ?? {}), workbenchOpenExportedFile },
+    });
+
+    try {
+      render(
+        <I18nextProvider i18n={zh}>
+          <WorkbenchExportFileCard data={extracted!} />
+        </I18nextProvider>,
+      );
+
+      expect(screen.getByText('销售周报.xlsx')).toBeTruthy();
+      expect(screen.getByText(/XLSX · 2 个工作表 · 128 条 · 15\.0 KB/)).toBeTruthy();
+
+      fireEvent.click(screen.getByText('销售周报.xlsx'));
+      await waitFor(() => {
+        expect(workbenchOpenExportedFile).toHaveBeenCalledWith({
+          filePath: '/Users/demo/Downloads/销售周报.xlsx',
+        });
+      });
+
+      fireEvent.click(screen.getByRole('button', { name: '打开文件' }));
+      await waitFor(() => {
+        expect(workbenchOpenExportedFile).toHaveBeenCalledWith({
+          filePath: '/Users/demo/Downloads/销售周报.xlsx',
+        });
+      });
+
+      fireEvent.click(screen.getByRole('button', { name: '显示位置' }));
+      await waitFor(() => {
+        expect(workbenchOpenExportedFile).toHaveBeenCalledWith({
+          filePath: '/Users/demo/Downloads/销售周报.xlsx',
+          reveal: true,
+        });
+      });
+    } finally {
+      Object.defineProperty(window, 'motusSeed', {
+        configurable: true,
+        value: origMotusSeed,
+      });
+    }
+  });
+
+  it('strips file:// and sandbox: Markdown links outside code blocks so [blocked] never leaks into export summaries', () => {
+    const raw = [
+      '两份文件已导出：',
+      '- 下载 Excel：[Seed导出实测-渠道汇总.xlsx](file:///Users/test/Downloads/Seed.xlsx)',
+      '- 下载 PDF：[Q4 报告](<file:///Users/test/Downloads/a b.pdf>)',
+      '- 沙箱链接：[预览包](sandbox:/tmp/out.zip)',
+      '- 正常网页：[MotusAI](https://motusseed.com)',
+      '',
+      '```md',
+      '[keep-in-code](file:///tmp/example.txt)',
+      '```',
+    ].join('\n');
+
+    const cleaned = stripBlockedLocalFileLinks(raw);
+    expect(cleaned).toContain('下载 Excel：`Seed导出实测-渠道汇总.xlsx`');
+    expect(cleaned).toContain('下载 PDF：`Q4 报告`');
+    expect(cleaned).toContain('沙箱链接：`预览包`');
+    expect(cleaned).toContain('[MotusAI](https://motusseed.com)');
+    expect(cleaned).toContain('[keep-in-code](file:///tmp/example.txt)');
   });
 });

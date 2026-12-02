@@ -6,6 +6,7 @@ import {
   Compass,
   Database,
   FileCode2,
+  FileDown,
   FileText,
   Folder,
   FolderSearch,
@@ -177,6 +178,7 @@ const WORKBENCH_TOOL_TABLE: Record<string, ToolEntry> = {
   workbench_mutate_local_table: { labelKey: 'workbench.tools.mutateLocalTable', icon: () => <TableProperties size={12} /> },
   workbench_read_kv: { labelKey: 'workbench.tools.readKv', icon: () => <HardDriveDownload size={12} /> },
   workbench_write_kv: { labelKey: 'workbench.tools.writeKv', icon: () => <HardDriveUpload size={12} /> },
+  workbench_export_file: { labelKey: 'workbench.tools.exportFile', icon: () => <FileDown size={12} /> },
   ask_user: { labelKey: 'workbench.tools.askUser', icon: () => <HelpCircle size={12} /> },
 };
 
@@ -484,6 +486,23 @@ export function summarizeWorkbenchToolOutcome(
 
   if (toolName === 'workbench_read_kv' || toolName === 'workbench_write_kv') {
     return makeOutcome(typeof inp?.key === 'string' ? inp.key : '', '');
+  }
+
+  if (toolName === 'workbench_export_file') {
+    const fileName =
+      (typeof out?.fileName === 'string' && out.fileName) ||
+      (typeof inp?.filename === 'string' && inp.filename) ||
+      '';
+    const rowCount = typeof out?.rowCount === 'number' ? out.rowCount : undefined;
+    const sheetCount = typeof out?.sheetCount === 'number' ? out.sheetCount : undefined;
+    const fmt = typeof out?.format === 'string' ? out.format.toUpperCase() : typeof inp?.format === 'string' ? inp.format.toUpperCase() : '';
+    const badge =
+      rowCount !== undefined
+        ? String(t('workbench.tools.summary.rowsCount', { count: rowCount }))
+        : sheetCount !== undefined
+          ? String(t('workbench.tools.summary.sheetsCount', { count: sheetCount }))
+          : fmt;
+    return makeOutcome(fileName, badge);
   }
 
   if (out) {

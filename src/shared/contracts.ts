@@ -555,6 +555,7 @@ export type SeedApi = {
   workbenchCall<T = unknown>(operation: import('./workbench').WorkbenchRuntimeOperation): Promise<T>;
   workbenchPickSeedAppFile(): Promise<string | null>;
   workbenchSaveSeedAppFile(defaultFileName?: string): Promise<string | null>;
+  workbenchOpenExportedFile(input: { filePath: string; reveal?: boolean }): Promise<{ ok: true }>;
   workbenchBuildSession(input?: {
     appId?: string;
     profile?: import('./agent-runtime').WorkbenchAssistantProfile;
@@ -721,6 +722,7 @@ export const ipcChannels = {
   workbenchCall: 'seed:workbench:call',
   workbenchPickSeedAppFile: 'seed:workbench:pick-seedapp-file',
   workbenchSaveSeedAppFile: 'seed:workbench:save-seedapp-file',
+  workbenchOpenExportedFile: 'seed:workbench:open-exported-file',
   workbenchListDatasets: 'seed:workbench:list-datasets',
   workbenchBuildSession: 'seed:workbench:build-session',
   workbenchListSessions: 'seed:workbench:list-sessions',

@@ -942,6 +942,107 @@ export function buildWorkbenchCopilotTools(
       execute: async (_id, params, signal) =>
         callTool({ type: 'kv.set', appId: resolveAppId(params.appId), key: params.key, value: params.value }, signal),
     }),
+    defineTool({
+      name: 'workbench_export_file',
+      label: 'Export Workbench File',
+      description:
+        'Generate and save a local file directly in the user’s Downloads folder (`xlsx`, `csv`, `json`, `jsonl`, `docx`, `pptx`, `pdf`, `png`, `html`, `md`, `txt`) and render a clickable file card in chat. Prefer `datasetQuery` / `localTable` to export large enterprise datasets or local drafts cleanly in paginated batches, or pass `sheets` / `rows` / `markdown` for custom analysis reports, multi-sheet Excel workbooks, Word docs, PDFs, PNG snapshots, and slides (`---` slide breaks). The UI automatically renders a clickable file card — do NOT emit `file://` or `sandbox:` Markdown links in your reply.',
+      parameters: Type.Object({
+        appId: Type.Optional(Type.String()),
+        format: Type.Union([
+          Type.Literal('xlsx'),
+          Type.Literal('csv'),
+          Type.Literal('json'),
+          Type.Literal('jsonl'),
+          Type.Literal('docx'),
+          Type.Literal('pptx'),
+          Type.Literal('pdf'),
+          Type.Literal('png'),
+          Type.Literal('html'),
+          Type.Literal('md'),
+          Type.Literal('txt'),
+        ]),
+        filename: Type.String({ description: 'Desired file name, e.g. "月度销量明细.xlsx" or "分析周报.pdf".' }),
+        title: Type.Optional(Type.String({ description: 'Optional document, report, or deck title.' })),
+        markdown: Type.Optional(
+          Type.String({
+            description:
+              'Markdown content for docx/pdf/png/html/pptx/md/txt (supports headings, lists, code, GFM tables, and `---` slide breaks for pptx), or Markdown tables for xlsx/csv.',
+          }),
+        ),
+        content: Type.Optional(Type.String({ description: 'Plain text or raw content fallback.' })),
+        columns: Type.Optional(Type.Array(Type.String())),
+        rows: Type.Optional(Type.Array(Type.Any())),
+        datasetQuery: Type.Optional(
+          Type.Object(
+            {
+              datasetId: Type.String(),
+              select: Type.Optional(Type.Array(Type.String())),
+              filters: Type.Optional(Type.Array(Type.Record(Type.String(), Type.Any()))),
+              search: Type.Optional(
+                Type.Object({
+                  text: Type.String(),
+                  fields: Type.Optional(Type.Array(Type.String())),
+                }),
+              ),
+              group_by: Type.Optional(Type.Array(Type.String())),
+              time_buckets: Type.Optional(Type.Array(Type.Record(Type.String(), Type.Any()))),
+              metrics: Type.Optional(Type.Array(Type.Record(Type.String(), Type.Any()))),
+              having: Type.Optional(Type.Array(Type.Record(Type.String(), Type.Any()))),
+              sort: Type.Optional(
+                Type.Array(
+                  Type.Object({
+                    field: Type.String(),
+                    direction: Type.Optional(Type.Union([Type.Literal('asc'), Type.Literal('desc')])),
+                  }),
+                ),
+              ),
+              maxRows: Type.Optional(Type.Number()),
+            },
+            { description: 'Let the host paginate and stream enterprise dataset query results directly into xlsx/csv/json.' },
+          ),
+        ),
+        localTable: Type.Optional(
+          Type.Object({
+            table: Type.String(),
+            where: Type.Optional(Type.Record(Type.String(), Type.Any())),
+            orderBy: Type.Optional(Type.String()),
+            desc: Type.Optional(Type.Boolean()),
+            limit: Type.Optional(Type.Number()),
+          }),
+        ),
+        sheets: Type.Optional(
+          Type.Array(
+            Type.Object({
+              name: Type.String(),
+              columns: Type.Optional(Type.Array(Type.String())),
+              rows: Type.Optional(Type.Array(Type.Any())),
+              datasetQuery: Type.Optional(Type.Record(Type.String(), Type.Any())),
+              localTable: Type.Optional(Type.Record(Type.String(), Type.Any())),
+            }),
+            { description: 'Multi-sheet Excel workbook specification.' },
+          ),
+        ),
+      }),
+      execute: async (_id, params, signal) =>
+        callTool(
+          {
+            type: 'export.file',
+            appId: resolveAppId(params.appId),
+            format: params.format,
+            filename: params.filename,
+            ...(params.title !== undefined ? { title: params.title } : {}),
+            ...(params.markdown !== undefined ? { markdown: params.markdown } : {}),
+            ...(params.content !== undefined ? { content: params.content } : {}),
+            ...(params.columns !== undefined ? { columns: params.columns } : {}),
+            ...(params.rows !== undefined ? { rows: params.rows } : {}),
+            ...(params.datasetQuery !== undefined ? { datasetQuery: params.datasetQuery } : {}),
+            ...(params.localTable !== undefined ? { localTable: params.localTable } : {}),
+            ...(params.sheets !== undefined ? { sheets: params.sheets } : {}),
+          },
+          signal,
+        ),
+    }),
     ...buildWorkbenchLocalFileTools(invoke, supportsImageInput),
   ];
 }
