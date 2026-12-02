@@ -356,13 +356,18 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
     setLoadError(null);
     try {
       const next = await window.motusSeed.workbenchCall<WorkbenchSnapshot>({ type: 'snapshot' });
+      const pendingSelectId = selectingAppIdRef.current;
+      const resolvedSnapshot =
+        pendingSelectId && next.manifest.activeAppId !== pendingSelectId
+          ? { ...next, manifest: { ...next.manifest, activeAppId: pendingSelectId } }
+          : next;
       if (!initialSnapshotAppliedRef.current) {
         initialSnapshotAppliedRef.current = true;
-        const firstAppId = next.manifest.activeAppId || next.manifest.apps[0]?.id || '';
-        if (!workbenchSidebar.snapshot().creatingNew && firstAppId && next.pendingAskAppIds !== undefined) {
+        const firstAppId = resolvedSnapshot.manifest.activeAppId || resolvedSnapshot.manifest.apps[0]?.id || '';
+        if (!pendingSelectId && !workbenchSidebar.snapshot().creatingNew && firstAppId && resolvedSnapshot.pendingAskAppIds !== undefined) {
           lastCheckedPendingAskAppRef.current = firstAppId;
           activeAppIdRef.current = firstAppId;
-          const initialLayout = resolvePendingAskLayout(firstAppId, next);
+          const initialLayout = resolvePendingAskLayout(firstAppId, resolvedSnapshot);
           if (initialLayout === 'centered') {
             setInitialBuild({ appId: firstAppId, prompt: '', stageRevealed: false });
             workbenchSidebar.setAppClarifying(firstAppId, true);
@@ -378,9 +383,9 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
           }
         }
       }
-      setSnapshot(next);
-      workbenchSidebar.syncFromSnapshot(next);
-      return next;
+      setSnapshot(resolvedSnapshot);
+      workbenchSidebar.syncFromSnapshot(resolvedSnapshot);
+      return resolvedSnapshot;
     } catch (error) {
       setLoadError(userFacingErrorMessage(error));
       return null;
@@ -637,6 +642,9 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
           } else if (assistantProfile !== 'workbench-build') {
             await checkAndRestorePendingQuestionForApp(appId, nextSnap);
           }
+          if (assistantProfile === 'workbench-build') {
+            void loadBundleForApp(appId, 'staging');
+          }
         }
       } catch (error) {
         toast.error(userFacingErrorMessage(error));
@@ -646,7 +654,7 @@ export function WorkbenchPage({ resolvedTheme }: WorkbenchPageProps) {
         }
       }
     },
-    [checkAndRestorePendingQuestionForApp, refreshSnapshot, snapshot],
+    [checkAndRestorePendingQuestionForApp, loadBundleForApp, refreshSnapshot, snapshot],
   );
 
   const handlePickAndInspectSeedApp = useCallback(async () => {

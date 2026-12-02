@@ -562,4 +562,185 @@ describe('WorkbenchPage two-stage clarify-to-build flow', () => {
       expect(drawer?.style.transition).toContain('width 300ms');
     });
   });
+
+  it('opens the target app in edit mode with staging bundle even when an initial snapshot resolves stale activeAppId during cross-view mount', async () => {
+    const apps = [
+      {
+        id: 'app-a',
+        name: '应用 A',
+        description: '',
+        icon: 'layout-grid',
+        pinned: false,
+        order: 0,
+        updatedAt: '2026-12-01T08:00:00Z',
+      },
+      {
+        id: 'app-b',
+        name: '应用 B',
+        description: '',
+        icon: 'layout-grid',
+        pinned: false,
+        order: 1,
+        updatedAt: '2026-12-01T08:00:00Z',
+      },
+    ];
+    let currentAppId = 'app-a';
+    let releaseMountSnapshot!: () => void;
+    const mountSnapshotBarrier = new Promise<void>((resolve) => {
+      releaseMountSnapshot = resolve;
+    });
+    let snapshotCalls = 0;
+    const { workbenchCall } = setupWorkbenchBridge();
+    const baseCall = workbenchCall.getMockImplementation()!;
+    workbenchCall.mockImplementation(async (req) => {
+      if (req.type === 'snapshot') {
+        snapshotCalls += 1;
+        if (snapshotCalls === 1) {
+          // Wait until app.select has started, then return stale activeAppId: 'app-a'
+          await mountSnapshotBarrier;
+          return {
+            manifest: { activeAppId: 'app-a', apps: [...apps] },
+            unbuiltAppIds: [],
+            pendingAskAppIds: [],
+            lastRuntimeErrors: {},
+          } as Awaited<ReturnType<typeof baseCall>>;
+        }
+        return {
+          manifest: { activeAppId: currentAppId, apps: [...apps] },
+          unbuiltAppIds: [],
+          pendingAskAppIds: [],
+          lastRuntimeErrors: {},
+        } as Awaited<ReturnType<typeof baseCall>>;
+      }
+      if (req.type === 'app.select') {
+        currentAppId = req.appId!;
+        releaseMountSnapshot();
+        return { ok: true };
+      }
+      if (req.type === 'app.bundle') {
+        const source = (req as { source?: string }).source ?? 'published';
+        return {
+          appId: req.appId ?? '',
+          bundleHash: `hash-${req.appId ?? ''}-${source}`,
+          js: '',
+          css: '',
+          source,
+        } as Awaited<ReturnType<typeof baseCall>>;
+      }
+      return baseCall(req);
+    });
+
+    // Queue notification click while WorkbenchPage is unmounted (user was in Settings/Plugins)
+    workbenchSidebar.dispatchAction({
+      type: 'select',
+      appId: 'app-b',
+      assistantProfile: 'workbench-build',
+    });
+
+    const i18n = i18next.createInstance();
+    void i18n.init({ lng: 'zh-CN', defaultNS: 'app', resources: seedI18nResources, initAsync: false });
+
+    const { container } = render(
+      <I18nextProvider i18n={i18n}>
+        <WorkbenchPage resolvedTheme="light" />
+      </I18nextProvider>,
+    );
+
+    await waitFor(() => {
+      expect(currentAppId).toBe('app-b');
+      expect(workbenchSidebar.snapshot().activeAppId).toBe('app-b');
+      expect(workbenchSidebar.snapshot().editMode).toBe(true);
+      const drawer = container.querySelector('[data-slot="workbench-builder-drawer"]') as HTMLElement | null;
+      expect(drawer?.getAttribute('data-state')).toBe('open');
+      expect(workbenchCall).toHaveBeenCalledWith({
+        type: 'app.bundle',
+        appId: 'app-b',
+        source: 'staging',
+      });
+    });
+  });
+
+  it('switches the active app between copilot use mode and builder edit mode when selecting with assistantProfile', async () => {
+    const apps = [
+      {
+        id: 'app-a',
+        name: '应用 A',
+        description: '',
+        icon: 'layout-grid',
+        pinned: false,
+        order: 0,
+        updatedAt: '2026-12-01T08:00:00Z',
+      },
+    ];
+    const { workbenchCall } = setupWorkbenchBridge();
+    const baseCall = workbenchCall.getMockImplementation()!;
+    workbenchCall.mockImplementation(async (req) => {
+      if (req.type === 'snapshot') {
+        return {
+          manifest: { activeAppId: 'app-a', apps: [...apps] },
+          unbuiltAppIds: [],
+          pendingAskAppIds: [],
+          lastRuntimeErrors: {},
+        } as Awaited<ReturnType<typeof baseCall>>;
+      }
+      if (req.type === 'app.select') {
+        return { ok: true };
+      }
+      if (req.type === 'app.bundle') {
+        const source = (req as { source?: string }).source ?? 'published';
+        return {
+          appId: req.appId ?? '',
+          bundleHash: `hash-${source}`,
+          js: '',
+          css: '',
+          source,
+        } as Awaited<ReturnType<typeof baseCall>>;
+      }
+      return baseCall(req);
+    });
+    workbenchSidebar.setCreatingNew(false);
+
+    const i18n = i18next.createInstance();
+    void i18n.init({ lng: 'zh-CN', defaultNS: 'app', resources: seedI18nResources, initAsync: false });
+
+    const { container } = render(
+      <I18nextProvider i18n={i18n}>
+        <WorkbenchPage resolvedTheme="light" />
+      </I18nextProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('mock-sandbox-frame')).toBeTruthy();
+    });
+
+    // Clicking a copilot notification opens copilot in use mode
+    workbenchSidebar.dispatchAction({
+      type: 'select',
+      appId: 'app-a',
+      assistantProfile: 'workbench-copilot',
+    });
+
+    await waitFor(() => {
+      expect(screen.getByTestId('mock-copilot')).toBeTruthy();
+      expect(workbenchSidebar.snapshot().editMode).toBe(false);
+    });
+
+    // Clicking a builder notification switches to edit mode, opens builder drawer, and fetches staging bundle
+    workbenchSidebar.dispatchAction({
+      type: 'select',
+      appId: 'app-a',
+      assistantProfile: 'workbench-build',
+    });
+
+    await waitFor(() => {
+      const drawer = container.querySelector('[data-slot="workbench-builder-drawer"]') as HTMLElement | null;
+      expect(drawer?.getAttribute('data-state')).toBe('open');
+      expect(workbenchSidebar.snapshot().editMode).toBe(true);
+      expect(workbenchCall).toHaveBeenCalledWith({
+        type: 'app.bundle',
+        appId: 'app-a',
+        source: 'staging',
+      });
+    });
+  });
 });
