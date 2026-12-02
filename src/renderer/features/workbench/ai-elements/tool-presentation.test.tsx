@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { seedI18nResources } from '../../../i18n/resources';
 import { ChainOfThought, type ChainOfThoughtStep } from './ChainOfThought';
 import { MessageToolbar } from './Message';
+import { WorkbenchAnsweredQuestionSummary } from '../WorkbenchQuestionCard';
 import {
   PluginToolDisplayNamesProvider,
   formatWorkbenchToolTitle,
@@ -627,5 +628,133 @@ describe('workbench tool presentation & i18n', () => {
         delete (navigator as unknown as Record<string, unknown>).clipboard;
       }
     }
+  });
+});
+
+describe('WorkbenchAnsweredQuestionSummary', () => {
+  it('renders single answered question as a compact inline summary and expands details on click', async () => {
+    const zh = i18next.createInstance();
+    await zh.init({ lng: 'zh-CN', defaultNS: 'app', resources: seedI18nResources, initAsync: false });
+
+    const { container } = render(
+      <I18nextProvider i18n={zh}>
+        <WorkbenchAnsweredQuestionSummary
+          part={{
+            type: 'dynamic-tool',
+            toolCallId: 'ask-1',
+            toolName: 'ask_user',
+            state: 'output-available',
+            input: { title: '想做什么工作台?' },
+            output: {
+              status: 'answered',
+              answers: [
+                {
+                  question_id: 'q1',
+                  question: '你好！你希望我把这个空白应用做成什么？',
+                  selected: ['渠道库存分析'],
+                },
+              ],
+            },
+          }}
+        />
+      </I18nextProvider>,
+    );
+
+    const toggle = screen.getByRole('button', { name: /已确认.*渠道库存分析/ });
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    expect(screen.queryByText('你好！你希望我把这个空白应用做成什么？')).toBeNull();
+    expect(screen.queryByText('想做什么工作台?')).toBeNull();
+    expect(container.querySelector('.lucide-circle-help')).toBeNull();
+
+    fireEvent.click(toggle);
+
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    expect(screen.getByText('你好！你希望我把这个空白应用做成什么？')).toBeTruthy();
+    const expandedChip = container.querySelector('.border-l span.bg-muted\\/70');
+    expect(expandedChip?.textContent).toBe('渠道库存分析');
+  });
+
+  it('renders multi-question summary with count and preview and expands all items including other_text', async () => {
+    const zh = i18next.createInstance();
+    await zh.init({ lng: 'zh-CN', defaultNS: 'app', resources: seedI18nResources, initAsync: false });
+
+    render(
+      <I18nextProvider i18n={zh}>
+        <WorkbenchAnsweredQuestionSummary
+          part={{
+            type: 'dynamic-tool',
+            toolCallId: 'ask-2',
+            toolName: 'ask_user',
+            state: 'output-available',
+            input: { title: '确认统计口径' },
+            output: {
+              status: 'answered',
+              answers: [
+                {
+                  question_id: 'q1',
+                  question: '你想看哪个分析视角？',
+                  selected: ['渠道库存分析'],
+                },
+                {
+                  question_id: 'q2',
+                  question: '统计周期怎么选？',
+                  selected: ['按月汇总'],
+                  other_text: '含近三个月对比',
+                },
+              ],
+            },
+          }}
+        />
+      </I18nextProvider>,
+    );
+
+    const toggle = screen.getByRole('button', { name: /已确认 2 项.*渠道库存分析、按月汇总 等/ });
+    fireEvent.click(toggle);
+
+    expect(screen.getByText('你想看哪个分析视角？')).toBeTruthy();
+    expect(screen.getByText('统计周期怎么选？')).toBeTruthy();
+    expect(screen.getByText('按月汇总')).toBeTruthy();
+    expect(screen.getByText('补充：含近三个月对比')).toBeTruthy();
+  });
+
+  it('renders skipped and cancelled states as compact inline status rows without expand toggle', async () => {
+    const zh = i18next.createInstance();
+    await zh.init({ lng: 'zh-CN', defaultNS: 'app', resources: seedI18nResources, initAsync: false });
+
+    const { rerender } = render(
+      <I18nextProvider i18n={zh}>
+        <WorkbenchAnsweredQuestionSummary
+          part={{
+            type: 'dynamic-tool',
+            toolCallId: 'ask-skip',
+            toolName: 'ask_user',
+            state: 'output-available',
+            input: { title: '澄清问题' },
+            output: { status: 'skipped', answers: [] },
+          }}
+        />
+      </I18nextProvider>,
+    );
+
+    expect(screen.getByText('已按默认方案继续')).toBeTruthy();
+    expect(screen.queryByRole('button')).toBeNull();
+
+    rerender(
+      <I18nextProvider i18n={zh}>
+        <WorkbenchAnsweredQuestionSummary
+          part={{
+            type: 'dynamic-tool',
+            toolCallId: 'ask-err',
+            toolName: 'ask_user',
+            state: 'output-error',
+            input: { title: '澄清问题' },
+            errorText: 'cancelled',
+          }}
+        />
+      </I18nextProvider>,
+    );
+
+    expect(screen.getByText('已取消确认')).toBeTruthy();
+    expect(screen.queryByRole('button')).toBeNull();
   });
 });

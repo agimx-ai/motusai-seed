@@ -1052,7 +1052,12 @@
       "cancelled": "已取消确认：{{title}}",
       "skippedSummary": "{{title}}（已跳过，按默认方案继续）",
       "questionIndex": "问题 {{index}}",
-      "otherPrefix": "补充：{{text}}"
+      "otherPrefix": "补充：{{text}}",
+      "confirmedSingle": "已确认",
+      "confirmedMultiple": "已确认 {{count}} 项",
+      "previewMore": "{{preview}} 等",
+      "skippedCompact": "已按默认方案继续",
+      "cancelledCompact": "已取消确认"
     },
     "scopePicker": {
       "searchPlaceholder": "搜索成员或部门",

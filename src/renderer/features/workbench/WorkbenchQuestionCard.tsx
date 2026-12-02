@@ -1,4 +1,14 @@
-import { Check, ChevronLeft, ChevronRight, CircleStop, HelpCircle, Loader2, PenLine } from 'lucide-react';
+import {
+  Check,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  CircleStop,
+  Loader2,
+  Minus,
+  PenLine,
+  X,
+} from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -416,15 +426,11 @@ export function WorkbenchQuestionCard({
 }
 
 /**
- * Compact persisted/live summary block rendered inside assistant chat messages for `ask_user` calls.
+ * Compact persisted/live inline summary rendered inside assistant chat messages for `ask_user` calls.
  */
 export function WorkbenchAnsweredQuestionSummary({ part }: { part: DynamicToolUIPart }) {
-  const { t } = useTranslation();
-  const inputObj = part.input && typeof part.input === 'object' ? (part.input as Record<string, unknown>) : null;
-  const title =
-    typeof inputObj?.title === 'string' && inputObj.title.trim()
-      ? inputObj.title.trim()
-      : t('workbench.question.fallbackTitle', '澄清问题');
+  const { t, i18n } = useTranslation();
+  const [open, setOpen] = useState(false);
 
   if (part.state === 'input-streaming' || part.state === 'input-available') {
     return null;
@@ -432,63 +438,171 @@ export function WorkbenchAnsweredQuestionSummary({ part }: { part: DynamicToolUI
 
   if (part.state === 'output-error') {
     return (
-      <div className="my-1 rounded-xl border border-border/75 bg-muted/45 px-2.5 py-1.5 text-[11.5px] text-muted-foreground">
-        {t('workbench.question.cancelled', { title, defaultValue: `已取消确认：${title}` })}
+      <div className="w-full py-0.5">
+        <div
+          data-slot="workbench-answered-question-summary"
+          className="inline-flex max-w-full select-none items-center gap-1.5 px-0.5 py-0.5 text-left text-[12px] text-muted-foreground"
+        >
+          <span
+            aria-hidden="true"
+            className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-muted/75 text-muted-foreground"
+          >
+            <X size={10.5} strokeWidth={2.2} />
+          </span>
+          <span className="truncate">{t('workbench.question.cancelledCompact', '已取消确认')}</span>
+        </div>
       </div>
     );
   }
 
+  const inputObj = part.input && typeof part.input === 'object' ? (part.input as Record<string, unknown>) : null;
+  const fallbackTitle = typeof inputObj?.title === 'string' ? inputObj.title.trim() : '';
   const outObj =
     part.state === 'output-available' && part.output && typeof part.output === 'object'
       ? (part.output as { status?: unknown; answers?: unknown })
       : null;
   const skipped = outObj?.status === 'skipped';
-  const answers = Array.isArray(outObj?.answers)
+
+  if (skipped) {
+    return (
+      <div className="w-full py-0.5">
+        <div
+          data-slot="workbench-answered-question-summary"
+          className="inline-flex max-w-full select-none items-center gap-1.5 px-0.5 py-0.5 text-left text-[12px] text-muted-foreground"
+        >
+          <span
+            aria-hidden="true"
+            className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-muted/75 text-muted-foreground"
+          >
+            <Minus size={10.5} strokeWidth={2.2} />
+          </span>
+          <span className="truncate">{t('workbench.question.skippedCompact', '已按默认方案继续')}</span>
+        </div>
+      </div>
+    );
+  }
+
+  const rawAnswers = Array.isArray(outObj?.answers)
     ? (outObj.answers as Array<{ question?: unknown; selected?: unknown; other_text?: unknown }>)
     : [];
 
-  return (
-    <div className="my-1 rounded-xl border border-border/75 bg-muted/35 px-2.5 py-2 text-[11.5px]">
-      <div className="flex items-center gap-1.5 font-medium text-foreground/85">
-        <HelpCircle size={12.5} className="shrink-0 text-muted-foreground" />
-        <span className="truncate">
-          {skipped
-            ? t('workbench.question.skippedSummary', {
-                title,
-                defaultValue: `${title}（已跳过，按默认方案继续）`,
-              })
-            : title}
-        </span>
+  const parsedAnswers = rawAnswers.map((ans, idx) => {
+    const qText =
+      typeof ans.question === 'string' && ans.question.trim()
+        ? ans.question.trim()
+        : t('workbench.question.questionIndex', { index: idx + 1, defaultValue: `问题 ${idx + 1}` });
+    const selected = Array.isArray(ans.selected)
+      ? ans.selected.map(String).map((item) => item.trim()).filter(Boolean)
+      : [];
+    const other = typeof ans.other_text === 'string' ? ans.other_text.trim() : '';
+    const combined = [
+      ...selected,
+      ...(other
+        ? [
+            selected.length > 0
+              ? t('workbench.question.otherPrefix', { text: other, defaultValue: `补充：${other}` })
+              : other,
+          ]
+        : []),
+    ];
+    const previewItems = [...selected, ...(other ? [other] : [])];
+    return { question: qText, combined, previewItems };
+  });
+
+  const allPreviewItems = parsedAnswers.flatMap((entry) => entry.previewItems);
+  const joiner = i18n.language?.toLowerCase().startsWith('zh') ? '、' : ', ';
+  const basePreview = allPreviewItems.slice(0, 2).join(joiner);
+  const preview =
+    allPreviewItems.length > 2
+      ? t('workbench.question.previewMore', { preview: basePreview, defaultValue: `${basePreview} 等` })
+      : allPreviewItems.length > 0
+        ? basePreview
+        : fallbackTitle;
+
+  const statusLabel =
+    parsedAnswers.length > 1
+      ? t('workbench.question.confirmedMultiple', {
+          count: parsedAnswers.length,
+          defaultValue: `已确认 ${parsedAnswers.length} 项`,
+        })
+      : t('workbench.question.confirmedSingle', '已确认');
+
+  const leadingCheckBadge = (
+    <span
+      aria-hidden="true"
+      className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-muted/75 text-foreground/75"
+    >
+      <Check size={10.5} strokeWidth={2.4} />
+    </span>
+  );
+
+  if (parsedAnswers.length === 0) {
+    return (
+      <div className="w-full py-0.5">
+        <div
+          data-slot="workbench-answered-question-summary"
+          className="inline-flex max-w-full select-none items-center gap-1.5 px-0.5 py-0.5 text-left text-[12px] text-muted-foreground"
+        >
+          {leadingCheckBadge}
+          <span className="shrink-0">{statusLabel}</span>
+          {preview && (
+            <>
+              <span aria-hidden="true" className="shrink-0 opacity-50">
+                ·
+              </span>
+              <span className="min-w-0 truncate text-foreground/85">{preview}</span>
+            </>
+          )}
+        </div>
       </div>
-      {!skipped && answers.length > 0 && (
-        <div className="mt-1.5 space-y-1">
-          {answers.map((ans, idx) => {
-            const qText =
-              typeof ans.question === 'string'
-                ? ans.question
-                : t('workbench.question.questionIndex', { index: idx + 1, defaultValue: `问题 ${idx + 1}` });
-            const selected = Array.isArray(ans.selected) ? ans.selected.map(String).filter(Boolean) : [];
-            const other = typeof ans.other_text === 'string' ? ans.other_text.trim() : '';
-            const combined = [
-              ...selected,
-              ...(other ? [t('workbench.question.otherPrefix', { text: other, defaultValue: `补充：${other}` })] : []),
-            ];
-            return (
-              <div key={idx} className="flex flex-col gap-0.5 text-muted-foreground">
-                <span className="text-[11px]">{qText}</span>
-                <div className="flex flex-wrap gap-1">
-                  {combined.map((label, cIdx) => (
+    );
+  }
+
+  return (
+    <div className="w-full py-0.5">
+      <button
+        type="button"
+        aria-expanded={open}
+        data-slot="workbench-answered-question-summary"
+        onClick={() => setOpen((prev) => !prev)}
+        className="group inline-flex max-w-full cursor-pointer select-none items-center gap-1.5 rounded-md px-0.5 py-0.5 text-left text-[12px] text-muted-foreground transition-colors hover:text-foreground"
+      >
+        {leadingCheckBadge}
+        <span className="shrink-0">{statusLabel}</span>
+        {preview && (
+          <>
+            <span aria-hidden="true" className="shrink-0 opacity-50">
+              ·
+            </span>
+            <span className="min-w-0 truncate text-foreground/85">{preview}</span>
+          </>
+        )}
+        {open ? (
+          <ChevronDown size={12} className="shrink-0 opacity-70 group-hover:opacity-100" />
+        ) : (
+          <ChevronRight size={12} className="shrink-0 opacity-70 group-hover:opacity-100" />
+        )}
+      </button>
+
+      {open && (
+        <div className="mt-1.5 ml-1.5 space-y-2 border-l border-border/75 pl-3">
+          {parsedAnswers.map((entry, idx) => (
+            <div key={idx}>
+              <span className="block text-[11.5px] leading-snug text-muted-foreground">{entry.question}</span>
+              {entry.combined.length > 0 && (
+                <div className="mt-1 flex flex-wrap gap-1.5">
+                  {entry.combined.map((label, cIdx) => (
                     <span
                       key={cIdx}
-                      className="inline-flex rounded-md border border-border/80 bg-background px-1.5 py-0.5 text-[11px] font-medium text-foreground"
+                      className="inline-flex rounded-md bg-muted/70 px-1.5 py-0.5 text-[11px] font-medium text-foreground/90"
                     >
                       {label}
                     </span>
                   ))}
                 </div>
-              </div>
-            );
-          })}
+              )}
+            </div>
+          ))}
         </div>
       )}
     </div>

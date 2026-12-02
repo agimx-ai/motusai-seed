@@ -1052,7 +1052,12 @@
       "cancelled": "Cancelled: {{title}}",
       "skippedSummary": "{{title}} (skipped, continuing with defaults)",
       "questionIndex": "Question {{index}}",
-      "otherPrefix": "Note: {{text}}"
+      "otherPrefix": "Note: {{text}}",
+      "confirmedSingle": "Confirmed",
+      "confirmedMultiple": "Confirmed {{count}}",
+      "previewMore": "{{preview}}, …",
+      "skippedCompact": "Continuing with defaults",
+      "cancelledCompact": "Confirmation cancelled"
     },
     "scopePicker": {
       "searchPlaceholder": "Search people or departments",
