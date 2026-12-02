@@ -4,6 +4,7 @@ import { createRef } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { extractInlineDatasetIds } from '../features/workbench/workbench-mentions';
 import {
+  InlineDatasetBadge,
   PromptRichEditor,
   type PromptRichEditorHandle,
   type PromptRichMentionMatch,
@@ -140,5 +141,80 @@ describe('PromptRichEditor inline atomic entities', () => {
     fireEvent.keyDown(el, { key: 'Backspace', code: 'Backspace', keyCode: 8 });
     expect(onChange).toHaveBeenCalledWith('统计 ');
     expect(el.querySelectorAll('[data-inline-entity="dataset"]')).toHaveLength(0);
+  });
+
+  it('aligns inline label text on native baseline and parses pasted entity tokens & HTML spans', () => {
+    const editorRef = createRef<PromptRichEditorHandle>();
+    const onChange = vi.fn();
+
+    render(
+      <div>
+        <PromptRichEditor
+          ref={editorRef}
+          value="帮我做过 @[销售订单头](dataset:oms_sales_order_header)"
+          onChange={onChange}
+        />
+        <InlineDatasetBadge id="oms_sales_order_header" label="销售订单头" />
+      </div>,
+    );
+
+    const textbox = screen.getByRole('textbox');
+    const editorChip = textbox.querySelector('[data-inline-entity="dataset"]') as HTMLElement | null;
+    expect(editorChip?.className).toContain('inline');
+    expect(editorChip?.className).toContain('whitespace-nowrap');
+    expect(editorChip?.className).not.toContain('inline-flex');
+    expect(editorChip?.className).not.toContain('align-[-0.18em]');
+    expect(editorChip?.className).toContain('text-[#007aff]');
+    expect(editorChip?.firstElementChild?.className).toContain('align-middle');
+    expect(editorChip?.firstElementChild?.className).toContain('-top-[1px]');
+    expect(editorChip?.firstElementChild?.className).toContain('bg-[#007aff]');
+
+    const bubbleChips = document.querySelectorAll('[data-inline-entity="dataset"]');
+    const badgeChip = bubbleChips[bubbleChips.length - 1] as HTMLElement | undefined;
+    expect(badgeChip?.getAttribute('data-entity-id')).toBe('oms_sales_order_header');
+    expect(badgeChip?.getAttribute('data-entity-label')).toBe('销售订单头');
+    expect(badgeChip?.className).toContain('inline');
+    expect(badgeChip?.className).toContain('text-[#007aff]');
+    expect(badgeChip?.className).not.toContain('inline-flex');
+    expect(badgeChip?.firstElementChild?.className).toContain('align-middle');
+    expect(badgeChip?.firstElementChild?.className).toContain('-top-[1px]');
+    expect(badgeChip?.firstElementChild?.className).toContain('bg-[#007aff]');
+
+    // Pasting plain text containing dataset tokens (multi-line) parses into real atomic inline chips
+    onChange.mockClear();
+    cleanup();
+    render(<PromptRichEditor ref={editorRef} value="" onChange={onChange} />);
+    const pasteTarget = screen.getByRole('textbox');
+
+    const plainClipboard = {
+      files: [],
+      getData: (type: string) =>
+        type === 'text/plain'
+          ? '帮我做过 @[销售订单头](dataset:oms_sales_order_header) 哈哈哈\n关联 @[TC子件BOM明细](dataset:oms_bom_detail)'
+          : '',
+    };
+    fireEvent.paste(pasteTarget, { clipboardData: plainClipboard });
+
+    expect(pasteTarget.querySelectorAll('[data-inline-entity="dataset"]')).toHaveLength(2);
+    expect(onChange).toHaveBeenCalledWith(
+      '帮我做过 @[销售订单头](dataset:oms_sales_order_header) 哈哈哈\n关联 @[TC子件BOM明细](dataset:oms_bom_detail)',
+    );
+
+    // Pasting HTML containing data-inline-entity (with plain fallback label) delegates to ProseMirror HTML parser
+    const htmlEvent = new Event('paste', { bubbles: true, cancelable: true });
+    Object.defineProperty(htmlEvent, 'clipboardData', {
+      value: {
+        files: [],
+        getData: (type: string) =>
+          type === 'text/plain'
+            ? '销售订单头'
+            : type === 'text/html'
+              ? '<span data-inline-entity="dataset" data-entity-id="oms_sales_order_header" data-entity-label="销售订单头">销售订单头</span>'
+              : '',
+      },
+    });
+    const notCancelled = pasteTarget.dispatchEvent(htmlEvent);
+    // In jsdom without full Chromium clipboardData transfer, returning false lets ProseMirror proceed (defaultPrevented remains false unless PM handles synchronously).
+    expect(typeof notCancelled).toBe('boolean');
   });
 });

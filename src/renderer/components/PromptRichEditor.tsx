@@ -175,7 +175,7 @@ function createInlineEntityExtension(
         const badge = document.createElement('span');
         badge.setAttribute('aria-hidden', 'true');
         badge.className =
-          'inline-grid size-[16px] shrink-0 place-items-center rounded-[4px] bg-[#0f766e] text-white dark:bg-[#14b8a6] dark:text-[#042f2e]';
+          'relative -top-[1px] mr-1 inline-grid size-[16px] align-middle shrink-0 place-items-center rounded-[4px] bg-[#007aff] text-white dark:bg-[#0a84ff] dark:text-white';
         badge.appendChild(createDatabaseSvgElement());
 
         const labelEl = document.createElement('span');
@@ -183,7 +183,7 @@ function createInlineEntityExtension(
 
         dom.setAttribute('contenteditable', 'false');
         dom.className =
-          'inline-flex items-center gap-1 align-[-0.18em] rounded-[5px] px-0.5 font-medium text-[#0f766e] select-none dark:text-[#2dd4bf]';
+          'inline whitespace-nowrap rounded-[5px] px-0.5 font-medium text-[#007aff] select-none dark:text-[#0a84ff]';
         dom.append(badge, labelEl);
 
         const applyAttrs = (node: ProseMirrorNode) => {
@@ -324,10 +324,12 @@ function detectProseMirrorMention(state: PmEditorState): PromptRichMentionMatch 
 }
 
 export function InlineDatasetBadge({
+  id,
   label,
   title,
   onDarkSurface = false,
 }: {
+  id?: string;
   label: string;
   title?: string;
   onDarkSurface?: boolean;
@@ -335,19 +337,21 @@ export function InlineDatasetBadge({
   return (
     <span
       data-inline-entity="dataset"
+      data-entity-id={id}
+      data-entity-label={label}
       title={title}
       className={
         onDarkSurface
-          ? 'inline-flex items-center gap-1 align-[-0.18em] rounded-[5px] px-0.5 font-medium text-white select-none'
-          : 'inline-flex items-center gap-1 align-[-0.18em] rounded-[5px] px-0.5 font-medium text-[#0f766e] select-none dark:text-[#2dd4bf]'
+          ? 'inline whitespace-nowrap rounded-[5px] px-0.5 font-medium text-white select-none'
+          : 'inline whitespace-nowrap rounded-[5px] px-0.5 font-medium text-[#007aff] select-none dark:text-[#0a84ff]'
       }
     >
       <span
         aria-hidden="true"
         className={
           onDarkSurface
-            ? 'inline-grid size-[16px] shrink-0 place-items-center rounded-[4px] bg-white/22 text-white'
-            : 'inline-grid size-[16px] shrink-0 place-items-center rounded-[4px] bg-[#0f766e] text-white dark:bg-[#14b8a6] dark:text-[#042f2e]'
+            ? 'relative -top-[1px] mr-1 inline-grid size-[16px] align-middle shrink-0 place-items-center rounded-[4px] bg-white/22 text-white'
+            : 'relative -top-[1px] mr-1 inline-grid size-[16px] align-middle shrink-0 place-items-center rounded-[4px] bg-[#007aff] text-white dark:bg-[#0a84ff] dark:text-white'
         }
       >
         <Database size={11} strokeWidth={2.1} />
@@ -406,31 +410,47 @@ export const PromptRichEditor = forwardRef<PromptRichEditorHandle, PromptRichEdi
             return true;
           }
           const plain = event.clipboardData?.getData('text/plain');
+          const html = event.clipboardData?.getData('text/html');
+          const hasPlainEntityTokens =
+            typeof plain === 'string' && parseInlineDatasetTokens(plain).some((seg) => seg.type === 'entity');
+          if (!hasPlainEntityTokens && typeof html === 'string' && html.includes('data-inline-entity')) {
+            return false;
+          }
           if (typeof plain === 'string') {
             event.preventDefault();
             const normalized = plain.replace(/\r\n?/g, '\n');
-            if (normalized.includes('\n')) {
-              const lines = normalized.split('\n');
-              const tr = view.state.tr;
-              const { from, to } = view.state.selection;
-              tr.delete(from, to);
-              const hardBreakType = view.state.schema.nodes.hardBreak;
-              let cursor = from;
-              lines.forEach((line, idx) => {
-                if (idx > 0 && hardBreakType) {
-                  const br = hardBreakType.create();
-                  tr.insert(cursor, br);
-                  cursor += br.nodeSize;
+            const lines = normalized.split('\n');
+            const tr = view.state.tr;
+            const { from, to } = view.state.selection;
+            tr.delete(from, to);
+            const hardBreakType = view.state.schema.nodes.hardBreak;
+            const inlineEntityType = view.state.schema.nodes.inlineEntity;
+            let cursor = from;
+            lines.forEach((line, idx) => {
+              if (idx > 0 && hardBreakType) {
+                const br = hardBreakType.create();
+                tr.insert(cursor, br);
+                cursor += br.nodeSize;
+              }
+              if (!line) return;
+              for (const seg of parseInlineDatasetTokens(line)) {
+                if (seg.type === 'text') {
+                  if (seg.text) {
+                    tr.insertText(seg.text, cursor);
+                    cursor += seg.text.length;
+                  }
+                } else if (inlineEntityType) {
+                  const entityNode = inlineEntityType.create({
+                    kind: seg.entity.kind,
+                    id: seg.entity.id,
+                    label: seg.entity.label,
+                  });
+                  tr.insert(cursor, entityNode);
+                  cursor += entityNode.nodeSize;
                 }
-                if (line) {
-                  tr.insertText(line, cursor);
-                  cursor += line.length;
-                }
-              });
-              view.dispatch(tr.scrollIntoView());
-            } else {
-              view.dispatch(view.state.tr.insertText(normalized).scrollIntoView());
-            }
+              }
+            });
+            view.dispatch(tr.scrollIntoView());
             return true;
           }
           return false;

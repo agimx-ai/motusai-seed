@@ -1887,6 +1887,7 @@ export function WorkbenchAssistantPanel({
                                 seg.type === 'entity' ? (
                                   <InlineDatasetBadge
                                     key={`${message.id}-ds-${idx}`}
+                                    id={seg.entity.id}
                                     label={seg.entity.label}
                                     title={getEntityTooltip('dataset', seg.entity.id)}
                                   />
