@@ -355,14 +355,14 @@ export function ActivityPage({
         <>
           <div className="flex flex-wrap items-center gap-2 pb-3">
             <SearchInput
-              className="min-w-[280px] flex-1 gap-2"
+              className="min-w-[280px] flex-1 gap-2 rounded-[10px] border-border/80 bg-card shadow-none dark:bg-input/25"
               leading={
-                <div className="flex shrink-0 items-center border-r border-input pr-1">
-                  <ListFilter aria-hidden="true" size={15} className="text-muted-foreground" />
+                <div className="flex shrink-0 items-center">
+                  <ListFilter aria-hidden="true" size={14} className="shrink-0 text-muted-foreground" />
                   <Select value={category} onValueChange={(value) => setCategory(value as AuditCategory)}>
                     <SelectTrigger
                       aria-label={t('activity.category.label')}
-                      className="h-7 max-w-[150px] gap-1.5 border-0 bg-transparent px-2 text-xs text-muted-foreground shadow-none focus-visible:ring-0"
+                      className="h-7 max-w-[150px] gap-1.5 rounded-[6px] border-0 bg-transparent px-1.5 text-xs text-muted-foreground shadow-none hover:bg-transparent hover:text-foreground focus-visible:ring-0"
                     >
                       <SelectValue />
                     </SelectTrigger>
@@ -374,6 +374,7 @@ export function ActivityPage({
                       ))}
                     </SelectContent>
                   </Select>
+                  <span aria-hidden="true" className="ml-1.5 h-4 w-px shrink-0 bg-border/80" />
                 </div>
               }
               clearLabel={t('common.clearSearch')}
@@ -383,9 +384,12 @@ export function ActivityPage({
               value={query}
             />
             <Tabs value={status} onValueChange={(value) => setStatus(value as AuditStatusFilter)}>
-              <TabsList aria-label={t('activity.status.label')}>
+              <TabsList
+                aria-label={t('activity.status.label')}
+                className="rounded-[10px] border-border/80 bg-card shadow-none dark:bg-input/25"
+              >
                 {statusOptions.map((option) => (
-                  <TabsTrigger key={option.value} value={option.value}>
+                  <TabsTrigger key={option.value} value={option.value} className="rounded-[7px]">
                     {option.label}
                   </TabsTrigger>
                 ))}

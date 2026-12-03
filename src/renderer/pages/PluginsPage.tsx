@@ -372,17 +372,17 @@ export function PluginsPage({
 
   return (
     <>
-      <section className={`mx-auto w-full max-w-[730px] [--plugin-search-sticky-height:60px] seed-full-motion:animate-[rise_.25s_ease_both]${showCatalogEmpty ? ' flex min-h-full flex-col' : ''}`}>
-        <div className="sticky top-0 z-20 flex h-[var(--plugin-search-sticky-height)] shrink-0 items-start bg-background pt-4">
+      <section className={`mx-auto w-full max-w-[730px] [--plugin-search-sticky-height:64px] seed-full-motion:animate-[rise_.25s_ease_both]${showCatalogEmpty ? ' flex min-h-full flex-col' : ''}`}>
+        <div className="sticky top-0 z-20 flex h-[var(--plugin-search-sticky-height)] shrink-0 items-start bg-background pt-5">
           <SearchInput
-            className="gap-2"
+            className="gap-2 rounded-[10px] border-border/80 bg-card shadow-none dark:bg-input/25"
             leading={
-              <div className="flex shrink-0 items-center border-r border-input pr-1">
-                <ListFilter aria-hidden="true" size={15} className="text-muted-foreground" />
+              <div className="flex shrink-0 items-center">
+                <ListFilter aria-hidden="true" size={14} className="shrink-0 text-muted-foreground" />
                 <Select value={labelFilter} onValueChange={setLabelFilter}>
                   <SelectTrigger
                     aria-label={t('plugins.labelFilter')}
-                    className="h-7 max-w-[150px] gap-1.5 border-0 bg-transparent px-2 text-xs text-muted-foreground shadow-none focus-visible:ring-0"
+                    className="h-7 max-w-[150px] gap-1.5 rounded-[6px] border-0 bg-transparent px-1.5 text-xs text-muted-foreground shadow-none hover:bg-transparent hover:text-foreground focus-visible:ring-0"
                   >
                     <SelectValue />
                   </SelectTrigger>
@@ -395,6 +395,7 @@ export function PluginsPage({
                     ))}
                   </SelectContent>
                 </Select>
+                <span aria-hidden="true" className="ml-1.5 h-4 w-px shrink-0 bg-border/80" />
               </div>
             }
             ref={searchRef}

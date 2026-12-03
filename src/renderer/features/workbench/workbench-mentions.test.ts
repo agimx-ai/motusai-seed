@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { WorkbenchDatasetCatalogItem } from '../../../shared/contracts';
+import { workbenchAttachmentSchema } from '../../../shared/validation';
 import {
   datasetItemToAttachment,
   detectActiveMention,
@@ -9,6 +10,7 @@ import {
   formatInlineDatasetToken,
   hasInlineDatasetToken,
   parseInlineDatasetTokens,
+  stripInlineDatasetTokens,
 } from './workbench-mentions';
 
 const SAMPLE_DATASETS: WorkbenchDatasetCatalogItem[] = [
@@ -84,6 +86,9 @@ describe('workbench @ mention helpers', () => {
     expect(formatInlineDatasetPlainText(sentence)).toBe(
       '帮我把 @TC组套主档 和 @TC子件(BOM)明细 关联起来，按 @TC组套主档 统计',
     );
+    expect(stripInlineDatasetTokens('@[供应商主数据](dataset:supplier_master) 这个表的关联关系是啥')).toBe(
+      '供应商主数据 这个表的关联关系是啥',
+    );
 
     const segments = parseInlineDatasetTokens(sentence);
     expect(segments[0]).toEqual({ type: 'text', text: '帮我把 ' });
@@ -125,5 +130,6 @@ describe('workbench @ mention helpers', () => {
         label: '对应物料库存',
       }),
     ]);
+    expect(workbenchAttachmentSchema.parse(attachment)).toEqual(attachment);
   });
 });

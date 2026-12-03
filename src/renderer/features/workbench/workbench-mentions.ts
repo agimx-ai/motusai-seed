@@ -78,6 +78,12 @@ export function formatInlineDatasetPlainText(text: string): string {
     .join('');
 }
 
+export function stripInlineDatasetTokens(text: string): string {
+  return parseInlineDatasetTokens(text)
+    .map((seg) => (seg.type === 'entity' ? seg.entity.label : seg.text))
+    .join('');
+}
+
 export function hasInlineDatasetToken(text: string): boolean {
   return new RegExp(INLINE_DATASET_TOKEN_SOURCE).test(text);
 }

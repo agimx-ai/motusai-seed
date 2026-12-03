@@ -691,10 +691,10 @@ export function ExperienceTipsPage({ actionsContainer, onArticleChange, articleI
         />
       )}
       <div hidden={Boolean(articleId)} className={showListState ? 'flex flex-1 flex-col' : undefined}>
-        <div className="sticky top-0 z-20 shrink-0 bg-background pt-4">
+        <div className="sticky top-0 z-20 shrink-0 bg-background pt-5">
           <div className="flex flex-wrap items-center gap-2 pb-3">
             <SearchInput
-              className="min-w-[min(100%,280px)] flex-1"
+              className="min-w-[min(100%,280px)] flex-1 rounded-[10px] border-border/80 bg-card shadow-none dark:bg-input/25"
               clearLabel={t('common.clearSearch')}
               label={searchLabel}
               maxLength={experienceTipSearchLimit}
@@ -708,13 +708,16 @@ export function ExperienceTipsPage({ actionsContainer, onArticleChange, articleI
               value={searchInput}
             />
             <Tabs value={kind} onValueChange={(value) => selectList(value as ExperienceTipActivityTab)}>
-              <TabsList aria-label={t('nav.experience-tips')}>
-                <TabsTrigger value="articles" className="gap-1.5">
+              <TabsList
+                aria-label={t('nav.experience-tips')}
+                className="rounded-[10px] border-border/80 bg-card shadow-none dark:bg-input/25"
+              >
+                <TabsTrigger value="articles" className="gap-1.5 rounded-[7px]">
                   <span>{t('experienceTips.articles')}</span>
                   {' '}
                   {tabCount(counts?.articles)}
                 </TabsTrigger>
-                <TabsTrigger value="my-submissions" className="gap-1.5">
+                <TabsTrigger value="my-submissions" className="gap-1.5 rounded-[7px]">
                   <span>{t('experienceTips.submissions')}</span>
                   {' '}
                   {tabCount(counts?.my_submissions)}
@@ -725,9 +728,16 @@ export function ExperienceTipsPage({ actionsContainer, onArticleChange, articleI
           {!mine && (
             <div className="flex pb-3">
               <Tabs value={sort} onValueChange={(value) => selectSort(value as ExperienceTipSort)}>
-                <TabsList aria-label={t('experienceTips.sort.label')}>
-                  <TabsTrigger value="latest">{t('experienceTips.sort.latest')}</TabsTrigger>
-                  <TabsTrigger value="popular">{t('experienceTips.sort.popular')}</TabsTrigger>
+                <TabsList
+                  aria-label={t('experienceTips.sort.label')}
+                  className="rounded-[10px] border-border/80 bg-card shadow-none dark:bg-input/25"
+                >
+                  <TabsTrigger value="latest" className="rounded-[7px]">
+                    {t('experienceTips.sort.latest')}
+                  </TabsTrigger>
+                  <TabsTrigger value="popular" className="rounded-[7px]">
+                    {t('experienceTips.sort.popular')}
+                  </TabsTrigger>
                 </TabsList>
               </Tabs>
             </div>

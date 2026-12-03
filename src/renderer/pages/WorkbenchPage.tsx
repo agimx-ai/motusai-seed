@@ -49,6 +49,7 @@ import {
 } from '../features/workbench/workbench-canvas-context';
 import type { WorkbenchAgentActivityEvent } from '../features/workbench/workbench-chat-transport';
 import { clearAppComposerState } from '../features/workbench/workbench-composer-store';
+import { stripInlineDatasetTokens } from '../features/workbench/workbench-mentions';
 import { workbenchSidebar, type WorkbenchPopoverAnchor } from '../features/workbench/workbench-sidebar-store';
 import {
   formatShortcutTooltip,
@@ -236,7 +237,7 @@ function beginPanelWidthDrag(
 }
 
 function deriveInitialAppName(prompt: string, fallback = '新微应用'): string {
-  const cleaned = prompt
+  const cleaned = stripInlineDatasetTokens(prompt)
     .replace(/^(请|帮我|给我|帮忙|做一个|构建一个|创建一个|build\s+a\s+|create\s+a\s+)/i, '')
     .replace(/[\r\n]+/g, ' ')
     .trim();

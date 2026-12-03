@@ -267,3 +267,87 @@ export const installPluginSchema = z
     version: z.string().regex(/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/),
   })
   .strict();
+
+export const workbenchAttachmentSchema = z.discriminatedUnion('kind', [
+  z
+    .object({
+      kind: z.literal('image'),
+      name: z.string().min(1).max(200),
+      mimeType: z.enum(['image/png', 'image/jpeg', 'image/webp', 'image/gif']),
+      data: z.string().min(1).max(6_000_000),
+      size: z.number().int().min(0).max(20_000_000),
+      path: z.string().min(1).max(2_048).optional(),
+    })
+    .strict(),
+  z
+    .object({
+      kind: z.literal('text'),
+      name: z.string().min(1).max(200),
+      mimeType: z.string().min(1).max(120),
+      content: z.string().min(1).max(24_000),
+      size: z.number().int().min(0).max(20_000_000),
+      path: z.string().min(1).max(2_048).optional(),
+    })
+    .strict(),
+  z
+    .object({
+      kind: z.literal('local_file'),
+      path: z.string().min(1).max(2_048),
+      name: z.string().min(1).max(255),
+      mimeType: z.string().max(160),
+      size: z.number().int().min(0),
+    })
+    .strict(),
+  z
+    .object({
+      kind: z.literal('dataset'),
+      datasetId: z.string().regex(/^[a-zA-Z0-9._-]{1,128}$/),
+      displayName: z.string().min(1).max(200),
+      description: z.string().max(1_000).optional(),
+      sourceKind: z
+        .enum(['sql_db', 'rest_api', 'wecom_smartsheet', 'excel_import', 'materialized'])
+        .optional(),
+      cachePolicy: z
+        .object({
+          kind: z.enum(['no_store', 'ttl', 'allow_local']),
+          ttl_seconds: z.number().int().min(1).max(30 * 86_400).optional(),
+        })
+        .strict()
+        .optional(),
+      operations: z.array(z.enum(['read', 'aggregate'])).max(4).optional(),
+      fields: z
+        .array(
+          z
+            .object({
+              name: z.string().min(1).max(128),
+              label: z.string().min(1).max(200),
+              type: z.string().min(1).max(64),
+              filterable: z.boolean().optional(),
+              sortable: z.boolean().optional(),
+              masked: z.boolean().optional(),
+              enum_values: z.array(z.string().max(120)).max(64).optional(),
+            })
+            .strict(),
+        )
+        .max(200)
+        .optional(),
+      relations: z
+        .array(
+          z
+            .object({
+              id: z.string().max(128).optional(),
+              from_dataset_id: z.string().min(1).max(128),
+              from_field: z.string().min(1).max(128),
+              to_dataset_id: z.string().min(1).max(128),
+              to_field: z.string().min(1).max(128),
+              cardinality: z.enum(['many_to_one', 'one_to_many', 'one_to_one']),
+              label: z.string().max(200),
+              description: z.string().max(1_000).optional(),
+            })
+            .strict(),
+        )
+        .max(40)
+        .optional(),
+    })
+    .strict(),
+]);
