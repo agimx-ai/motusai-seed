@@ -42,10 +42,10 @@ export function WorkbenchBuildModeToggle({
         className={cn(
           'inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-full px-2.5 text-[12px] font-medium transition-colors',
           'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/35',
-          'disabled:pointer-events-none disabled:opacity-50',
+          'disabled:pointer-events-none',
           isPlan
-            ? 'text-[#007aff] hover:bg-black/[0.04] dark:text-[#0a84ff] dark:hover:bg-white/[0.06]'
-            : 'text-muted-foreground hover:bg-muted/70 hover:text-foreground',
+            ? 'text-[#007aff] hover:bg-black/[0.04] disabled:opacity-75 dark:text-[#0a84ff] dark:hover:bg-white/[0.06]'
+            : 'text-muted-foreground hover:bg-muted/70 hover:text-foreground disabled:opacity-45',
           className,
         )}
       >

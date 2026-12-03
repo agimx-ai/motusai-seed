@@ -46,6 +46,7 @@ import { WorkbenchAssistantIcon } from './WorkbenchAssistantIcon';
 import {
   DUAL_MODEL_VIRTUAL_PROFILE_ID,
   DUAL_MODEL_VIRTUAL_PROVIDER,
+  PRESENT_PLAN_APPROVE_VALUE,
   type BuiltinAgentModelSummary,
   type BuiltinAgentPendingQuestion,
   type BuiltinAgentQuestionResponseItem,
@@ -1064,6 +1065,11 @@ export function WorkbenchAssistantPanel({
     onPendingPromptConsumed?.(pendingPrompt.id);
     clearError();
     const effectiveBuildMode = !isCopilot ? pendingPrompt.buildMode : undefined;
+    if (!isCopilot) {
+      const resolvedMode: WorkbenchBuildMode = effectiveBuildMode === 'plan' ? 'plan' : 'direct';
+      buildModeRef.current = resolvedMode;
+      setBuildMode(resolvedMode);
+    }
     const hasExtras = Boolean(
       pendingPrompt.attachments?.length ||
       pendingPrompt.stylePrompt?.trim() ||
@@ -1268,7 +1274,18 @@ export function WorkbenchAssistantPanel({
         ...(selectedModel ? { model: selectedModel } : {}),
         ...(selectedThinking ? { thinking: selectedThinking } : {}),
       });
+      const wasApprovedPlan =
+        pendingQuestion.kind === 'plan' &&
+        !skipped &&
+        answers.some(
+          (item) =>
+            item.selected.includes(PRESENT_PLAN_APPROVE_VALUE) && !item.other_text?.trim(),
+        );
       setPendingQuestion(null);
+      if (wasApprovedPlan && !isCopilot) {
+        buildModeRef.current = 'direct';
+        setBuildMode('direct');
+      }
       if (targetProfile === 'workbench-build') {
         workbenchSidebar.setAppPendingAsk(targetAppId, false);
       }

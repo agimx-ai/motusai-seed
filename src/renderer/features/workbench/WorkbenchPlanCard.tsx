@@ -305,7 +305,7 @@ export function WorkbenchAnsweredPlanSummary({ part }: { part: DynamicToolUIPart
   return (
     <div
       data-testid="workbench-answered-plan-summary"
-      className="my-1.5 overflow-hidden rounded-2xl border border-border/70 bg-muted/25 text-[12px]"
+      className="overflow-hidden rounded-2xl border border-border/70 bg-muted/25 text-[12px]"
     >
       <button
         type="button"
