@@ -32,6 +32,7 @@ import {
 import { WorkbenchCloudModal } from '../features/workbench/WorkbenchCloudModal';
 import { WorkbenchHistoryPopover } from '../features/workbench/WorkbenchHistoryPopover';
 import { WorkbenchGeneratingCanvas } from '../features/workbench/WorkbenchGeneratingCanvas';
+import { WorkbenchHomeSkeleton } from '../features/workbench/WorkbenchHomeSkeleton';
 import { WorkbenchNewHero } from '../features/workbench/WorkbenchNewHero';
 import {
   WorkbenchPreviewStage,
@@ -1981,12 +1982,7 @@ export function WorkbenchPage({ resolvedTheme, active = true }: WorkbenchPagePro
   }, [derivedEffectiveAppId, drawerLayoutAnimated, drawerState, loading]);
 
   if (loading) {
-    return (
-      <div className="flex h-full items-center justify-center gap-2 text-sm text-muted-foreground">
-        <Loader2 size={16} className="animate-spin" />
-        <span>{t('workbench.loading')}</span>
-      </div>
-    );
+    return <WorkbenchHomeSkeleton label={t('workbench.loading')} />;
   }
 
   if (loadError && !snapshot) {

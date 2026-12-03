@@ -18,7 +18,15 @@ import {
   icons,
 } from 'lucide-react';
 import { ThemedIcon, Tooltip } from '@motus-ai/seed-sdk/react';
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type CSSProperties,
+  type ReactNode,
+} from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { cx, type View } from '../lib/display';
@@ -26,6 +34,8 @@ import { pluginSidebar, type PluginSidebarEntry } from '../features/plugins/plug
 import { workbenchSidebar } from '../features/workbench/workbench-sidebar-store';
 import { NavigationCount } from '../components/NavigationCount';
 import { OverflowFadeLabel } from '../components/OverflowFadeLabel';
+
+const WORKBENCH_SIDEBAR_SKELETON_WIDTHS = ['w-28', 'w-20', 'w-24', 'w-32', 'w-[84px]'] as const;
 
 export function SidebarEntryIcon({
   name,
@@ -397,7 +407,32 @@ export function SidebarNavigation({
         data-slot="workbench-apps-scroll"
         className="min-h-0 flex-1 overflow-y-auto overscroll-contain pb-2"
       >
-        {filteredApps.length > 0 ? (
+        {!workbenchState.loaded && workbenchState.apps.length === 0 ? (
+          <div
+            role="status"
+            aria-busy="true"
+            aria-label={t('workbench.loading')}
+            data-slot="workbench-sidebar-skeleton"
+            className="grid gap-0.5"
+          >
+            {WORKBENCH_SIDEBAR_SKELETON_WIDTHS.map((widthClass, index) => (
+              <div
+                key={index}
+                aria-hidden="true"
+                className="flex h-8 items-center gap-2.5 rounded-[10px] px-3"
+              >
+                <span
+                  className="seed-skeleton-shimmer h-[15px] w-[15px] shrink-0 rounded-[4px]"
+                  style={{ '--seed-shimmer-delay': `${index * 65}ms` } as CSSProperties}
+                />
+                <span
+                  className={`seed-skeleton-shimmer h-3 rounded-full ${widthClass}`}
+                  style={{ '--seed-shimmer-delay': `${index * 65 + 35}ms` } as CSSProperties}
+                />
+              </div>
+            ))}
+          </div>
+        ) : filteredApps.length > 0 ? (
           <ul className="m-0 grid gap-0.5 p-0" aria-label={t('nav.workbench')}>
             {filteredApps.map((app) => {
               const active = view === 'workbench' && !workbenchState.creatingNew && workbenchState.activeAppId === app.id;

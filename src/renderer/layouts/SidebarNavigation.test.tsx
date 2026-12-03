@@ -290,4 +290,49 @@ describe('host-rendered plugin and workbench navigation', () => {
     expect(buttons[1]?.querySelector('[data-workbench-running-icon="true"]')).toBeNull();
     expect(buttons[1]?.querySelector('span')?.className).toContain('text-foreground/55');
   });
+
+  it('shows shimmer skeleton rows while workbench apps have not loaded instead of flashing empty state', () => {
+    workbenchSidebar.resetForTest({
+      loaded: false,
+      apps: [],
+      activeAppId: '',
+      creatingNew: true,
+    });
+
+    const i18n = i18next.createInstance();
+    void i18n.init({ lng: 'zh-CN', defaultNS: 'app', resources: seedI18nResources, initAsync: false });
+    const { container } = render(
+      <I18nextProvider i18n={i18n}>
+        <SidebarNavigation view="workbench" onNavigate={vi.fn()} onOpenPlugin={vi.fn()} />
+      </I18nextProvider>,
+    );
+
+    const skeleton = container.querySelector('[data-slot="workbench-sidebar-skeleton"]');
+    expect(skeleton).not.toBeNull();
+    expect(skeleton?.getAttribute('role')).toBe('status');
+    expect(skeleton?.getAttribute('aria-busy')).toBe('true');
+    expect(skeleton?.querySelectorAll('.seed-skeleton-shimmer').length).toBeGreaterThanOrEqual(10);
+    expect(screen.queryByText(/暂无应用/)).toBeNull();
+
+    // Once snapshot finishes loading with 0 apps, skeleton clears and empty message appears
+    act(() => {
+      workbenchSidebar.syncFromSnapshot({
+        ready: true,
+        rootDir: '',
+        manifest: {
+          schemaVersion: 1,
+          workbenchApiVersion: 1,
+          activeAppId: '',
+          apps: [],
+        },
+        catalog: { schema_version: 1, generated_at: '', datasets: [] },
+        bundles: {},
+        lastRuntimeErrors: {},
+        pendingAskAppIds: [],
+      });
+    });
+
+    expect(container.querySelector('[data-slot="workbench-sidebar-skeleton"]')).toBeNull();
+    expect(screen.getByText(/暂无应用/)).toBeTruthy();
+  });
 });

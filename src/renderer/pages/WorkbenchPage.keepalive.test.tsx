@@ -584,4 +584,76 @@ describe('WorkbenchPage unbounded per-app iframe keep-alive', () => {
       vi.unstubAllGlobals();
     }
   });
+
+  it('renders a shimmer home skeleton aligned with New Workbench while initial snapshot is loading', async () => {
+    type PendingSnap = {
+      manifest: {
+        schemaVersion: 1;
+        workbenchApiVersion: 1;
+        activeAppId: string;
+        apps: never[];
+      };
+      pendingAskAppIds: never[];
+    };
+    let resolveSnapshot: ((snap: PendingSnap) => void) | null = null;
+    const workbenchCall = vi.fn(async (req: { type: string }) => {
+      if (req.type === 'snapshot') {
+        return await new Promise<PendingSnap>((resolve) => {
+          resolveSnapshot = resolve;
+        });
+      }
+      return null;
+    });
+
+    Object.defineProperty(window, 'motusSeed', {
+      configurable: true,
+      value: {
+        workbenchCall,
+        subscribe: vi.fn(() => () => {}),
+        workbenchBuildSession: vi.fn().mockResolvedValue({ session: null, run: null }),
+        workbenchListDatasets: vi.fn().mockResolvedValue({ status: 'ready', datasets: [] }),
+        workbenchCopilotSync: vi.fn().mockResolvedValue(undefined),
+        workbenchPageInspectResult: vi.fn().mockResolvedValue(undefined),
+        agentSettingsSnapshot: vi.fn().mockResolvedValue({ models: [] }),
+      },
+    });
+    Object.defineProperty(window, 'motusWindow', {
+      configurable: true,
+      value: { platform: 'darwin' },
+    });
+
+    workbenchSidebar.resetForTest({ loaded: false, creatingNew: true, apps: [] });
+
+    const i18n = i18next.createInstance();
+    void i18n.init({ lng: 'zh-CN', defaultNS: 'app', resources: seedI18nResources, initAsync: false });
+
+    const { container } = render(
+      <I18nextProvider i18n={i18n}>
+        <WorkbenchPage resolvedTheme="dark" />
+      </I18nextProvider>,
+    );
+
+    const homeSkeleton = container.querySelector('[data-slot="workbench-home-skeleton"]');
+    expect(homeSkeleton).not.toBeNull();
+    expect(homeSkeleton?.getAttribute('role')).toBe('status');
+    expect(homeSkeleton?.getAttribute('aria-busy')).toBe('true');
+    expect(homeSkeleton?.querySelectorAll('.seed-skeleton-shimmer').length).toBeGreaterThanOrEqual(10);
+
+    act(() => {
+      resolveSnapshot?.({
+        manifest: {
+          schemaVersion: 1,
+          workbenchApiVersion: 1,
+          activeAppId: '',
+          apps: [],
+        },
+        pendingAskAppIds: [],
+      });
+    });
+
+    await waitFor(() => {
+      expect(container.querySelector('[data-slot="workbench-home-skeleton"]')).toBeNull();
+      expect(container.querySelector('[data-slot="workbench-hero-dropzone"]')).not.toBeNull();
+    });
+  });
 });

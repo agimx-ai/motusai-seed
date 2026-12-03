@@ -698,6 +698,68 @@
   opacity: 0;
 }
 
+@keyframes seedSkeletonShimmer {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(100%);
+  }
+}
+
+.seed-skeleton-shimmer {
+  position: relative;
+  overflow: hidden;
+  background-color: rgba(15, 23, 42, 0.065);
+}
+
+.seed-skeleton-shimmer::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  transform: translateX(-100%);
+  background: linear-gradient(
+    105deg,
+    transparent 0%,
+    transparent 28%,
+    rgba(255, 255, 255, 0.62) 50%,
+    transparent 72%,
+    transparent 100%
+  );
+  animation: seedSkeletonShimmer 1.65s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  animation-delay: var(--seed-shimmer-delay, 0ms);
+  pointer-events: none;
+}
+
+:root.dark .seed-skeleton-shimmer,
+:root[data-theme='dark'] .seed-skeleton-shimmer {
+  background-color: rgba(255, 255, 255, 0.055);
+}
+
+:root.dark .seed-skeleton-shimmer::after,
+:root[data-theme='dark'] .seed-skeleton-shimmer::after {
+  background: linear-gradient(
+    105deg,
+    transparent 0%,
+    transparent 26%,
+    rgba(255, 255, 255, 0.085) 50%,
+    transparent 74%,
+    transparent 100%
+  );
+}
+
+:root[data-reduced-motion='true'] .seed-skeleton-shimmer::after {
+  animation: none;
+  opacity: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .seed-skeleton-shimmer::after {
+    animation: none;
+    opacity: 0;
+  }
+}
+
 .ProseMirror {
   outline: none;
 }
