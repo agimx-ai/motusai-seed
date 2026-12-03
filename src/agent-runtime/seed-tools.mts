@@ -26,6 +26,7 @@ export type DynamicAgentToolInvoker = (input: {
   capability: string;
   method: string;
   arguments: Record<string, unknown>;
+  cwd?: string;
   signal?: AbortSignal;
 }) => Promise<unknown>;
 
@@ -121,7 +122,7 @@ export function buildSeedAgentTools(
   descriptors: readonly DynamicAgentToolDescriptor[],
   policy: BuiltinAgentToolPolicy,
   invoke: DynamicAgentToolInvoker,
-  options?: { supportsImageInput?: boolean },
+  options?: { supportsImageInput?: boolean; cwd?: string },
 ): ToolDefinition[] {
   const selected = filterToolsByPolicy(descriptors, policy);
   if (!selected.length) return [];
@@ -149,6 +150,7 @@ export function buildSeedAgentTools(
           capability: descriptor.capability_id,
           method: descriptor.method,
           arguments: args,
+          ...(options?.cwd ? { cwd: options.cwd } : {}),
           signal,
         });
         return {

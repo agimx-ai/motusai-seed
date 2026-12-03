@@ -1279,6 +1279,7 @@ export class BuiltinAgentSessionEngine {
       return '';
     };
 
+    const cwd = input.cwd || record.cwd;
     let customTools: ToolDefinition[] = [];
     let workbenchContextBlock = '';
     let turnContextBlock = '';
@@ -1344,6 +1345,7 @@ export class BuiltinAgentSessionEngine {
       const descriptors = await this.listDynamicTools();
       customTools = buildSeedAgentTools(descriptors, effectiveToolPolicy, this.invokeDynamicTool, {
         supportsImageInput,
+        cwd,
       });
     }
 
@@ -1355,6 +1357,7 @@ export class BuiltinAgentSessionEngine {
       const descriptors = await this.listDynamicTools();
       const dynamicTools = buildSeedAgentTools(descriptors, effectiveToolPolicy, this.invokeDynamicTool, {
         supportsImageInput,
+        cwd,
       });
       const existingNames = new Set(customTools.map((tool) => tool.name));
       for (const tool of dynamicTools) {
@@ -1411,7 +1414,6 @@ export class BuiltinAgentSessionEngine {
     this.onRunChanged(input.owner_id, { ...state });
     void this.persist();
 
-    const cwd = input.cwd || record.cwd;
     const appendPrompts: string[] = [];
     if (policy.allowMemoryRead && effectiveToolPolicy !== 'none') {
       const memoryBlock = this.memoryStore.formatForSystemPrompt();

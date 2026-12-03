@@ -297,7 +297,7 @@ export function Sidebar({
                       <button
                         type="button"
                         role="menuitem"
-                        className="inline-flex h-6 shrink-0 cursor-pointer items-center justify-center rounded-full bg-primary px-2.5 text-[11px] font-medium text-primary-foreground transition-colors hover:bg-primary/90 focus-visible:outline-none"
+                        className="inline-flex h-6 shrink-0 cursor-pointer items-center justify-center rounded-full border border-border/85 bg-card px-2.5 text-[11px] font-medium text-foreground transition-colors hover:bg-[var(--sidebar-item-active)] focus-visible:outline-none"
                         onClick={() => {
                           setAccountMenuOpen(false);
                           onOpenPersonalWallet();

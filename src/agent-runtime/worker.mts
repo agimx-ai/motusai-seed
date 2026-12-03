@@ -176,6 +176,7 @@ async function startRuntime(config: BuiltinAgentRuntimeStartConfig): Promise<voi
         capability: input.capability,
         method: input.method,
         arguments: input.arguments,
+        ...(input.cwd ? { cwd: input.cwd } : {}),
         request_id: randomUUID(),
       });
     },

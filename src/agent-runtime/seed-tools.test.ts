@@ -129,4 +129,35 @@ describe('builtin agent dynamic seed tools', () => {
     expect(() => assertUniqueToolNames(['recording.start'])).toThrow(/Invalid/);
     expect(() => assertUniqueToolNames(['a'.repeat(65)])).toThrow(/Invalid/);
   });
+
+  it('forwards the session cwd when invoking dynamic tools such as builtin.terminal', async () => {
+    const invoker = vi.fn(async () => ({ exit_code: 0, stdout: 'ok' }));
+    const tools = buildSeedAgentTools(
+      [
+        {
+          provider_plugin_id: 'builtin.terminal',
+          capability_id: 'terminal',
+          method: 'run_bash_command',
+          tool_name: 'run_bash_command',
+          description: 'Run bash command',
+          risk: 'control',
+          annotations: { 'agent.tool': true, 'agent.tool_name': 'run_bash_command' },
+        },
+      ],
+      'all',
+      invoker,
+      { cwd: '/tmp/seed-agent-cwd' },
+    );
+
+    await tools[0]!.execute('bash-1', { command: 'pwd' }, undefined, undefined, undefined as never);
+    expect(invoker).toHaveBeenCalledWith(
+      expect.objectContaining({
+        provider_plugin_id: 'builtin.terminal',
+        capability: 'terminal',
+        method: 'run_bash_command',
+        arguments: { command: 'pwd' },
+        cwd: '/tmp/seed-agent-cwd',
+      }),
+    );
+  });
 });

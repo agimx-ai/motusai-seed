@@ -4427,6 +4427,7 @@ export class SeedRuntime {
           capability: z.string().min(1),
           method: z.string().min(1),
           arguments: z.record(z.string(), z.unknown()).default({}),
+          cwd: z.string().min(1).max(1024).optional(),
           request_id: z.string().min(1).optional(),
         })
         .parse(argumentsValue);
@@ -4451,6 +4452,7 @@ export class SeedRuntime {
           capability: input.capability,
           method: input.method,
           arguments: input.arguments,
+          ...(input.cwd ? { context: { cwd: input.cwd } } : {}),
           request_id: input.request_id || randomUUID(),
         },
         [BUILTIN_AGENT_STORAGE_ID],
