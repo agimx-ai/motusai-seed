@@ -13,6 +13,15 @@ import { ipcChannels } from '../shared/contracts';
 import { macOsPrivacySettingsUrl } from '../shared/os-file-permission';
 import type { SeedRuntime } from './runtime';
 
+const usageRecordsQuerySchema = z
+  .object({
+    product: z.string().trim().min(1).max(64).optional(),
+    modelId: z.string().trim().min(1).max(200).optional(),
+    cursor: z.string().regex(/^\d+$/).optional(),
+    pageSize: z.number().int().min(1).max(100).optional(),
+  })
+  .optional();
+
 function assertTrustedSender(event: Electron.IpcMainInvokeEvent) {
   if (event.senderFrame !== event.sender.mainFrame) throw new Error('拒绝来自子页面的 IPC 请求。');
   const url = event.senderFrame?.url || '';
@@ -121,6 +130,9 @@ export function registerIpc(runtime: SeedRuntime) {
   handle(ipcChannels.clearAudit, () => runtime.clearAudit());
   handle(ipcChannels.queryAudit, (_event, input) => runtime.queryAudit(auditQuerySchema.parse(input)));
   handle(ipcChannels.queryUsage, () => runtime.queryUsage());
+  handle(ipcChannels.queryUsageRecords, (_event, input) =>
+    runtime.queryUsageRecords(usageRecordsQuerySchema.parse(input)),
+  );
   handle(ipcChannels.uploadLogs, (_event, input) => runtime.uploadLogs(terminalLogUploadRangeSchema.parse(input)));
   handle(ipcChannels.cancelLogUpload, () => runtime.cancelLogUpload());
   handle(ipcChannels.refreshPluginCatalog, () => runtime.refreshPluginCatalog());

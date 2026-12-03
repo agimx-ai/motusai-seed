@@ -2250,8 +2250,39 @@ export class SeedRuntime {
     return this.store.queryAudit(input);
   }
 
-  queryUsage() {
-    return this.store.queryUsage();
+  async queryUsage() {
+    const local = await this.store.queryUsage();
+    if (!this.user) {
+      return { ...local, source: 'local' as const };
+    }
+    try {
+      const cloud = await this.creditBilling.usageSummary({
+        days: local.retentionDays,
+        tzOffsetMinutes: new Date().getTimezoneOffset(),
+      });
+      return {
+        retentionDays: cloud.retentionDays,
+        days: cloud.days,
+        plugins: local.plugins,
+        source: 'cloud' as const,
+        byProduct: cloud.byProduct,
+        byModel: cloud.byModel,
+        totals: cloud.totals,
+      };
+    } catch {
+      return { ...local, source: 'local' as const };
+    }
+  }
+
+  async queryUsageRecords(input: { product?: string; modelId?: string; cursor?: string; pageSize?: number } = {}) {
+    if (!this.user) {
+      return { items: [], nextCursor: null, unavailable: true };
+    }
+    try {
+      return await this.creditBilling.usageRecords(input);
+    } catch {
+      return { items: [], nextCursor: null, unavailable: true };
+    }
   }
 
   async readProfile(): Promise<TerminalUserProfile> {

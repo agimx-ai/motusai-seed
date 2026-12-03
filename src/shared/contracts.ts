@@ -246,10 +246,70 @@ export type UsagePlugin = {
   creditsCharged: number;
 };
 
+export type UsageProductBreakdown = {
+  billingProductId: string;
+  callCount: number;
+  creditsCharged: number;
+  promptTokens: number;
+  completionTokens: number;
+};
+
+export type UsageModelBreakdown = {
+  modelId: string;
+  billingProductId: string;
+  callCount: number;
+  creditsCharged: number;
+  promptTokens: number;
+  completionTokens: number;
+  cachedTokens: number;
+};
+
+export type UsageTotals = {
+  creditsCharged: number;
+  paidCallCount: number;
+  promptTokens: number;
+  completionTokens: number;
+  cachedTokens: number;
+  reasoningTokens: number;
+};
+
+export type UsageRecord = {
+  id: string;
+  createdAt: string;
+  billingProductId: string | null;
+  pluginId: string;
+  capabilityId: string;
+  method: string;
+  modelId: string | null;
+  chargedAmount: number;
+  promptTokens: number | null;
+  completionTokens: number | null;
+  reasoningTokens: number | null;
+  cachedTokens: number | null;
+  durationMs: number | null;
+};
+
+export type UsageRecordsQueryInput = {
+  product?: string;
+  modelId?: string;
+  cursor?: string;
+  pageSize?: number;
+};
+
+export type UsageRecordPage = {
+  items: UsageRecord[];
+  nextCursor: string | null;
+  unavailable?: boolean;
+};
+
 export type UsageSummary = {
   retentionDays: number;
   days: UsageDay[];
   plugins: UsagePlugin[];
+  source?: 'cloud' | 'local';
+  byProduct?: UsageProductBreakdown[];
+  byModel?: UsageModelBreakdown[];
+  totals?: UsageTotals;
 };
 
 export type AuditQueryInput = {
@@ -535,6 +595,7 @@ export type SeedApi = {
   clearAudit(): Promise<void>;
   queryAudit(input: AuditQueryInput): Promise<AuditPage>;
   queryUsage(): Promise<UsageSummary>;
+  queryUsageRecords(input?: UsageRecordsQueryInput): Promise<UsageRecordPage>;
   uploadLogs(input: TerminalLogUploadRange): Promise<TerminalLogUploadResult | false>;
   cancelLogUpload(): Promise<boolean>;
   refreshPluginCatalog(): Promise<SeedCatalogPlugin[]>;
@@ -728,6 +789,7 @@ export const ipcChannels = {
   clearAudit: 'seed:audit:clear',
   queryAudit: 'seed:audit:query',
   queryUsage: 'seed:usage:query',
+  queryUsageRecords: 'seed:usage:records',
   uploadLogs: 'seed:logs:upload',
   cancelLogUpload: 'seed:logs:cancel-upload',
   refreshPluginCatalog: 'seed:plugins:refresh-catalog',

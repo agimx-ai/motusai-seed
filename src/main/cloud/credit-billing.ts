@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
-import type { PersonalCreditGrantPage } from '../../shared/contracts';
+import type { PersonalCreditGrantPage, UsageRecordPage, UsageRecordsQueryInput, UsageSummary } from '../../shared/contracts';
 import { isCreditAmount } from '../../shared/credit-amount';
 
 const invocationSchema = z.discriminatedUnion('billable', [
@@ -28,6 +28,64 @@ const personalCreditGrantPageSchema = z.object({
       amount: z.number().int().positive(),
       reason: z.string().min(1).max(240),
       created_at: z.string().datetime(),
+    }),
+  ),
+  next_cursor: z.string().nullable(),
+});
+const usageSummarySchema = z.object({
+  retention_days: z.number().int().positive(),
+  days: z.array(
+    z.object({
+      date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+      credits_charged: z.number().nonnegative().refine(isCreditAmount),
+      paid_call_count: z.number().int().nonnegative(),
+    }),
+  ),
+  by_product: z.array(
+    z.object({
+      billing_product_id: z.string().min(1),
+      call_count: z.number().int().nonnegative(),
+      credits_charged: z.number().nonnegative().refine(isCreditAmount),
+      prompt_tokens: z.number().int().nonnegative(),
+      completion_tokens: z.number().int().nonnegative(),
+    }),
+  ),
+  by_model: z.array(
+    z.object({
+      model_id: z.string().min(1),
+      billing_product_id: z.string().min(1),
+      call_count: z.number().int().nonnegative(),
+      credits_charged: z.number().nonnegative().refine(isCreditAmount),
+      prompt_tokens: z.number().int().nonnegative(),
+      completion_tokens: z.number().int().nonnegative(),
+      cached_tokens: z.number().int().nonnegative(),
+    }),
+  ),
+  totals: z.object({
+    credits_charged: z.number().nonnegative().refine(isCreditAmount),
+    paid_call_count: z.number().int().nonnegative(),
+    prompt_tokens: z.number().int().nonnegative(),
+    completion_tokens: z.number().int().nonnegative(),
+    cached_tokens: z.number().int().nonnegative(),
+    reasoning_tokens: z.number().int().nonnegative(),
+  }),
+});
+const usageRecordPageSchema = z.object({
+  items: z.array(
+    z.object({
+      id: z.string().min(1),
+      created_at: z.string().datetime(),
+      billing_product_id: z.string().nullable(),
+      plugin_id: z.string(),
+      capability_id: z.string(),
+      method: z.string(),
+      model_id: z.string().nullable(),
+      charged_amount: z.number().nonnegative().refine(isCreditAmount),
+      prompt_tokens: z.number().int().nonnegative().nullable(),
+      completion_tokens: z.number().int().nonnegative().nullable(),
+      reasoning_tokens: z.number().int().nonnegative().nullable(),
+      cached_tokens: z.number().int().nonnegative().nullable(),
+      duration_ms: z.number().int().nonnegative().nullable(),
     }),
   ),
   next_cursor: z.string().nullable(),
@@ -464,6 +522,75 @@ export class CreditBillingClient {
         createdAt: item.created_at,
       })),
       ...(page.next_cursor ? { nextCursor: page.next_cursor } : {}),
+    };
+  }
+
+  async usageSummary(options: { days?: number; tzOffsetMinutes?: number } = {}): Promise<Omit<UsageSummary, 'plugins'>> {
+    const query = new URLSearchParams({
+      days: String(Math.min(Math.max(Math.trunc(options.days ?? 365), 1), 365)),
+      tz_offset_minutes: String(Math.min(Math.max(Math.trunc(options.tzOffsetMinutes ?? 0), -840), 840)),
+    });
+    const summary = await this.request(`/usage/summary?${query.toString()}`, usageSummarySchema);
+    return {
+      retentionDays: summary.retention_days,
+      days: summary.days.map((day) => ({
+        date: day.date,
+        creditsCharged: day.credits_charged,
+        paidCallCount: day.paid_call_count,
+      })),
+      source: 'cloud',
+      byProduct: summary.by_product.map((item) => ({
+        billingProductId: item.billing_product_id,
+        callCount: item.call_count,
+        creditsCharged: item.credits_charged,
+        promptTokens: item.prompt_tokens,
+        completionTokens: item.completion_tokens,
+      })),
+      byModel: summary.by_model.map((item) => ({
+        modelId: item.model_id,
+        billingProductId: item.billing_product_id,
+        callCount: item.call_count,
+        creditsCharged: item.credits_charged,
+        promptTokens: item.prompt_tokens,
+        completionTokens: item.completion_tokens,
+        cachedTokens: item.cached_tokens,
+      })),
+      totals: {
+        creditsCharged: summary.totals.credits_charged,
+        paidCallCount: summary.totals.paid_call_count,
+        promptTokens: summary.totals.prompt_tokens,
+        completionTokens: summary.totals.completion_tokens,
+        cachedTokens: summary.totals.cached_tokens,
+        reasoningTokens: summary.totals.reasoning_tokens,
+      },
+    };
+  }
+
+  async usageRecords(input: UsageRecordsQueryInput = {}): Promise<UsageRecordPage> {
+    const query = new URLSearchParams({
+      page_size: String(Math.min(Math.max(Math.trunc(input.pageSize ?? 25), 1), 100)),
+    });
+    if (input.cursor) query.set('cursor', input.cursor);
+    if (input.product) query.set('product', input.product);
+    if (input.modelId) query.set('model_id', input.modelId);
+    const page = await this.request(`/usage/records?${query.toString()}`, usageRecordPageSchema);
+    return {
+      items: page.items.map((item) => ({
+        id: item.id,
+        createdAt: item.created_at,
+        billingProductId: item.billing_product_id,
+        pluginId: item.plugin_id,
+        capabilityId: item.capability_id,
+        method: item.method,
+        modelId: item.model_id,
+        chargedAmount: item.charged_amount,
+        promptTokens: item.prompt_tokens,
+        completionTokens: item.completion_tokens,
+        reasoningTokens: item.reasoning_tokens,
+        cachedTokens: item.cached_tokens,
+        durationMs: item.duration_ms,
+      })),
+      nextCursor: page.next_cursor,
     };
   }
 }

@@ -385,3 +385,104 @@ describe('generic Cloud relay client', () => {
     })
   })
 })
+
+describe('Cloud credit usage client endpoints', () => {
+  it('fetches usageSummary and usageRecords and maps snake_case payloads to camelCase', async () => {
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        Response.json({
+          retention_days: 365,
+          days: [{ date: '2026-12-03', credits_charged: 12.5, paid_call_count: 4 }],
+          by_product: [
+            {
+              billing_product_id: 'model.generate',
+              call_count: 3,
+              credits_charged: 10.5,
+              prompt_tokens: 1200,
+              completion_tokens: 400,
+            },
+          ],
+          by_model: [
+            {
+              model_id: 'openai/gpt-5',
+              billing_product_id: 'model.generate',
+              call_count: 3,
+              credits_charged: 10.5,
+              prompt_tokens: 1200,
+              completion_tokens: 400,
+              cached_tokens: 300,
+            },
+          ],
+          totals: {
+            credits_charged: 12.5,
+            paid_call_count: 4,
+            prompt_tokens: 1200,
+            completion_tokens: 400,
+            cached_tokens: 300,
+            reasoning_tokens: 50,
+          },
+        }),
+      )
+      .mockResolvedValueOnce(
+        Response.json({
+          items: [
+            {
+              id: 'call-1',
+              created_at: '2026-12-03T15:00:00.000Z',
+              billing_product_id: 'model.generate',
+              plugin_id: 'builtin.agent',
+              capability_id: 'hosted_models',
+              method: 'complete',
+              model_id: 'openai/gpt-5',
+              charged_amount: 3.25,
+              prompt_tokens: 500,
+              completion_tokens: 120,
+              reasoning_tokens: 20,
+              cached_tokens: 100,
+              duration_ms: 1450,
+            },
+          ],
+          next_cursor: '25',
+        }),
+      );
+    vi.stubGlobal('fetch', fetchMock);
+
+    const client = new CreditBillingClient('https://cloud.example.com', async () => 'access-token');
+    const summary = await client.usageSummary({ days: 365, tzOffsetMinutes: -480 });
+    expect(fetchMock.mock.calls[0]?.[0]).toBe(
+      'https://cloud.example.com/api/v1/credits/usage/summary?days=365&tz_offset_minutes=-480',
+    );
+    expect(summary).toMatchObject({
+      retentionDays: 365,
+      source: 'cloud',
+      totals: { creditsCharged: 12.5, paidCallCount: 4, cachedTokens: 300 },
+      byModel: [{ modelId: 'openai/gpt-5', creditsCharged: 10.5 }],
+    });
+
+    const records = await client.usageRecords({ product: 'model.generate', modelId: 'openai/gpt-5', pageSize: 25 });
+    expect(fetchMock.mock.calls[1]?.[0]).toBe(
+      'https://cloud.example.com/api/v1/credits/usage/records?page_size=25&product=model.generate&model_id=openai%2Fgpt-5',
+    );
+    expect(records).toEqual({
+      items: [
+        {
+          id: 'call-1',
+          createdAt: '2026-12-03T15:00:00.000Z',
+          billingProductId: 'model.generate',
+          pluginId: 'builtin.agent',
+          capabilityId: 'hosted_models',
+          method: 'complete',
+          modelId: 'openai/gpt-5',
+          chargedAmount: 3.25,
+          promptTokens: 500,
+          completionTokens: 120,
+          reasoningTokens: 20,
+          cachedTokens: 100,
+          durationMs: 1450,
+        },
+      ],
+      nextCursor: '25',
+    });
+  });
+});

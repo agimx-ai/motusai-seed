@@ -7,6 +7,7 @@ import type {
   SeedThemePreference,
   SeedWindowApi,
   TerminalLogUploadRange,
+  UsageRecordsQueryInput,
 } from '../shared/contracts';
 
 const ipcChannels = {
@@ -52,6 +53,7 @@ const ipcChannels = {
   clearAudit: 'seed:audit:clear',
   queryAudit: 'seed:audit:query',
   queryUsage: 'seed:usage:query',
+  queryUsageRecords: 'seed:usage:records',
   uploadLogs: 'seed:logs:upload',
   cancelLogUpload: 'seed:logs:cancel-upload',
   refreshPluginCatalog: 'seed:plugins:refresh-catalog',
@@ -153,6 +155,7 @@ const api: SeedApi = {
   clearAudit: () => ipcRenderer.invoke(ipcChannels.clearAudit),
   queryAudit: (input: AuditQueryInput) => ipcRenderer.invoke(ipcChannels.queryAudit, input),
   queryUsage: () => ipcRenderer.invoke(ipcChannels.queryUsage),
+  queryUsageRecords: (input?: UsageRecordsQueryInput) => ipcRenderer.invoke(ipcChannels.queryUsageRecords, input),
   uploadLogs: (input: TerminalLogUploadRange) => ipcRenderer.invoke(ipcChannels.uploadLogs, input),
   cancelLogUpload: () => ipcRenderer.invoke(ipcChannels.cancelLogUpload),
   refreshPluginCatalog: () => ipcRenderer.invoke(ipcChannels.refreshPluginCatalog),
