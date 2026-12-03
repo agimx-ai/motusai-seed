@@ -1,4 +1,4 @@
-import { CircleGauge, LoaderCircle, LogOut, Settings, X } from 'lucide-react';
+import { ChevronRight, LoaderCircle, LogOut, Settings, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { SeedSnapshot } from '../../shared/contracts';
@@ -273,24 +273,44 @@ export function Sidebar({
                       <span className="truncate">{displayName}</span>
                     </button>
                   </div>
-                  <div className="py-1">
-                    <button
-                      className="flex h-8 w-full items-center gap-2 rounded-lg px-2 text-left text-[12px] text-foreground transition hover:bg-[var(--sidebar-item-active)]"
-                      type="button"
-                      role="menuitem"
-                      onClick={() => navigate('usage')}
-                    >
-                      <CircleGauge size={12} />
-                      <span className="min-w-0 flex-1 truncate">{t('nav.usage')}</span>
-                      <span className="shrink-0 text-[11px] leading-none text-muted-foreground">
+                  <div className="my-1.5 rounded-[10px] bg-muted/60 px-2.5 py-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] text-muted-foreground">{t('nav.creditBalance')}</span>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="inline-flex cursor-pointer items-center gap-0.5 text-[11px] text-muted-foreground transition-colors hover:text-foreground focus-visible:text-foreground focus-visible:outline-none"
+                        onClick={() => navigate('usage')}
+                      >
+                        {t('nav.creditDetails')}
+                        <ChevronRight size={11} strokeWidth={1.9} aria-hidden="true" />
+                      </button>
+                    </div>
+                    <div className="mt-1.5 flex items-center justify-between gap-2">
+                      <span className="min-w-0 truncate text-[15px] font-semibold leading-5 tracking-[-0.01em] tabular-nums text-foreground">
                         {walletUnavailable
                           ? t('nav.creditsUnavailable')
-                          : t('nav.creditsRemaining', {
-                              count: personalBalance === null ? '—' : personalBalance.toLocaleString(),
-                            })}
+                          : personalBalance === null
+                            ? '—'
+                            : personalBalance.toLocaleString()}
                       </span>
-                    </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="inline-flex h-6 shrink-0 cursor-pointer items-center justify-center rounded-full bg-primary px-2.5 text-[11px] font-medium text-primary-foreground transition-colors hover:bg-primary/90 focus-visible:outline-none"
+                        onClick={() => {
+                          setAccountMenuOpen(false);
+                          onOpenPersonalWallet();
+                        }}
+                      >
+                        {t('nav.topUpCredits')}
+                      </button>
+                    </div>
+                  </div>
+                  <div className="py-0.5">
                     <button
+                      type="button"
+                      role="menuitem"
                       className="flex h-8 w-full items-center gap-2 rounded-lg px-2 text-left text-[12px] text-foreground transition hover:bg-[var(--sidebar-item-active)]"
                       onClick={() => navigate('settings')}
                     >
