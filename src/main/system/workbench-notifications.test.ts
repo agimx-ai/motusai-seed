@@ -29,6 +29,8 @@ function makeHarness(overrides?: {
   const created: FakeNotification[] = [];
   const activated: WorkbenchNotificationTarget[] = [];
   const replies: Array<{ target: WorkbenchNotificationTarget; text: string; sessionId: string }> = [];
+  const badgeCounts: number[] = [];
+  let attentionCount = 0;
   let prefs: SeedNotificationPreferences = {
     assistantCompletion: 'unfocused',
     assistantQuestion: true,
@@ -55,6 +57,10 @@ function makeHarness(overrides?: {
         }
       : {}),
     isSupported: () => supported,
+    setBadgeCount: (count) => badgeCounts.push(count),
+    requestAttention: () => {
+      attentionCount += 1;
+    },
     createNotification: (options) => {
       const notification = new FakeNotification(options);
       created.push(notification);
@@ -67,6 +73,8 @@ function makeHarness(overrides?: {
     created,
     activated,
     replies,
+    badgeCounts,
+    getAttentionCount: () => attentionCount,
     setPrefs: (next: Partial<SeedNotificationPreferences>) => {
       prefs = { ...prefs, ...next };
     },
@@ -321,5 +329,118 @@ describe('WorkbenchNotifications', () => {
     expect(h.created).toHaveLength(2);
     h.service.clear();
     expect(h.created[1]!.close).toHaveBeenCalledOnce();
+    expect(h.badgeCounts.at(-1)).toBe(0);
+  });
+
+  it('increments unread badge and requests attention only for unfocused pending_question events and clears on focus', async () => {
+    const h = makeHarness({ focused: false, supported: false });
+    const q1 = makeRun({
+      run_id: 'run-badge-1',
+      context_id: 'workbench-build:app-1',
+      status: 'running',
+      completed_at: undefined,
+      pending_question: {
+        question_id: 'bq-1',
+        run_id: 'run-badge-1',
+        title: '确认字段',
+        questions: [{ id: '1', question: '请选择', options: [{ label: 'A' }] }],
+        created_at: '2026-12-02T00:00:02.000Z',
+      },
+    });
+    const q2 = makeRun({
+      run_id: 'run-badge-2',
+      profile: 'workbench-copilot',
+      context_id: 'workbench-copilot:app-2',
+      status: 'running',
+      completed_at: undefined,
+      pending_question: {
+        question_id: 'bq-2',
+        run_id: 'run-badge-2',
+        title: '继续分析吗',
+        questions: [{ id: '1', question: '是否继续', options: [{ label: '是' }] }],
+        created_at: '2026-12-02T00:00:03.000Z',
+      },
+    });
+
+    await h.service.handleRunChanged('builtin.workbench', q1);
+    await h.service.handleRunChanged('builtin.workbench', q1);
+    await h.service.handleRunChanged('builtin.workbench', q2);
+    expect(h.badgeCounts).toEqual([1, 2]);
+    // Still triggers attention when Notification.isSupported() is false, deduplicated by question_id
+    expect(h.getAttentionCount()).toBe(2);
+
+    // Focusing Seed clears unread badge immediately and prevents duplicate 0 writes
+    h.setFocused(true);
+    h.service.clearUnread();
+    h.service.clearUnread();
+    expect(h.badgeCounts).toEqual([1, 2, 0]);
+
+    // Focused window receives new question: does NOT increment badge or trigger bounce
+    await h.service.handleRunChanged('builtin.workbench', {
+      ...q1,
+      pending_question: { ...q1.pending_question!, question_id: 'bq-focused' },
+    });
+    expect(h.badgeCounts).toEqual([1, 2, 0]);
+    expect(h.getAttentionCount()).toBe(2);
+
+    // Unfocused with assistantQuestion disabled: neither badge nor attention fires
+    h.setFocused(false);
+    h.setPrefs({ assistantQuestion: false });
+    await h.service.handleRunChanged('builtin.workbench', {
+      ...q1,
+      pending_question: { ...q1.pending_question!, question_id: 'bq-muted' },
+    });
+    expect(h.badgeCounts).toEqual([1, 2, 0]);
+    expect(h.getAttentionCount()).toBe(2);
+
+    // Re-enabled while unfocused counts cleanly from 1 after previous clearUnread()
+    h.setPrefs({ assistantQuestion: true });
+    await h.service.handleRunChanged('builtin.workbench', {
+      ...q1,
+      pending_question: { ...q1.pending_question!, question_id: 'bq-resumed' },
+    });
+    expect(h.badgeCounts).toEqual([1, 2, 0, 1]);
+    expect(h.getAttentionCount()).toBe(3);
+
+    h.service.clear();
+    expect(h.badgeCounts.at(-1)).toBe(0);
+  });
+
+  it('increments unread badge without bounce for unfocused completion/failure notifications and skips badge when focused', async () => {
+    const h = makeHarness({ focused: false, preferences: { assistantCompletion: 'unfocused' } });
+
+    await h.service.handleRunChanged(
+      'builtin.workbench',
+      makeRun({ run_id: 'run-done-unfocused', context_id: 'workbench-build:app-1', status: 'completed' }),
+    );
+    await h.service.handleRunChanged(
+      'builtin.workbench',
+      makeRun({ run_id: 'run-fail-unfocused', context_id: 'workbench-build:app-2', status: 'failed', error: 'timeout' }),
+    );
+    expect(h.badgeCounts).toEqual([1, 2]);
+    expect(h.getAttentionCount()).toBe(0);
+    expect(h.created).toHaveLength(2);
+
+    // Focused + assistantCompletion === 'always': shows OS notification, does NOT increment badge
+    h.setFocused(true);
+    h.service.clearUnread();
+    h.setPrefs({ assistantCompletion: 'always' });
+    await h.service.handleRunChanged(
+      'builtin.workbench',
+      makeRun({ run_id: 'run-done-focused', context_id: 'workbench-build:app-3', status: 'completed' }),
+    );
+    expect(h.created).toHaveLength(3);
+    expect(h.badgeCounts).toEqual([1, 2, 0]);
+    expect(h.getAttentionCount()).toBe(0);
+
+    // Unfocused + assistantCompletion === 'never': neither notification nor badge fires
+    h.setFocused(false);
+    h.setPrefs({ assistantCompletion: 'never' });
+    await h.service.handleRunChanged(
+      'builtin.workbench',
+      makeRun({ run_id: 'run-done-never', context_id: 'workbench-build:app-4', status: 'completed' }),
+    );
+    expect(h.created).toHaveLength(3);
+    expect(h.badgeCounts).toEqual([1, 2, 0]);
   });
 });

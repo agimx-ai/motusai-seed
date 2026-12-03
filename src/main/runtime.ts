@@ -113,6 +113,7 @@ import { SeedStore } from './store';
 import { SeedPluginInstaller } from './plugins/seed-plugin-installer';
 import { PluginUpdates } from './plugins/plugin-updates';
 import { SystemNotifications } from './system/system-notifications';
+import { AppAttentionController } from './system/app-attention';
 import { WorkbenchNotifications } from './system/workbench-notifications';
 import { mascotTiming, remainingMascotRunningMs } from './app/mascot-timing';
 import { SeedUpdater } from './app/updater';
@@ -228,6 +229,7 @@ export class SeedRuntime {
   private readonly pluginInstaller: SeedPluginInstaller;
   private readonly pluginUpdates: PluginUpdates;
   private readonly systemNotifications: SystemNotifications;
+  private readonly appAttention: AppAttentionController;
   private readonly workbenchNotifications: WorkbenchNotifications;
   private readonly workbenchAppNames = new Map<string, string>();
   private workbenchTrayApps: Array<{
@@ -848,6 +850,16 @@ export class SeedRuntime {
         message,
       }),
     );
+    this.appAttention = new AppAttentionController({
+      getWindow: () => this.window(),
+      onError: (message) =>
+        this.diagnostics.record({
+          level: 'warn',
+          source: 'main',
+          event: 'attention.failed',
+          message,
+        }),
+    });
     this.workbenchNotifications = new WorkbenchNotifications({
       getPreferences: () => this.store.notificationPreferences(),
       getLocale: () => resolveSeedLocale(this.store.languagePreference()),
@@ -890,6 +902,8 @@ export class SeedRuntime {
           event: 'notification.failed',
           message,
         }),
+      setBadgeCount: (count) => this.appAttention.setBadgeCount(count),
+      requestAttention: () => this.appAttention.requestAttention(),
     });
     this.pluginInstaller = new SeedPluginInstaller(
       app.getPath('userData'),
@@ -1987,7 +2001,13 @@ export class SeedRuntime {
     return updated;
   }
 
+  handleMainWindowFocused() {
+    this.appAttention.clearAttention();
+    this.workbenchNotifications.clearUnread();
+  }
+
   private activateMainWindow() {
+    this.handleMainWindowFocused();
     const window = this.window();
     if (window && !window.isDestroyed()) {
       if (window.isMinimized()) window.restore();
@@ -5458,6 +5478,7 @@ export class SeedRuntime {
     for (const request of this.pluginViewMounts.values()) request.controller.abort();
     this.systemNotifications.clear();
     this.workbenchNotifications.clear();
+    this.appAttention.reset();
     await this.pluginUpdates.stop();
     this.pluginEvents.clear();
     for (const calls of [this.capabilityCalls, this.sandboxCalls]) {

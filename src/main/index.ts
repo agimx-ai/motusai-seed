@@ -229,6 +229,7 @@ function createWindow() {
   })
   window.on('maximize', sendMaximizedState)
   window.on('unmaximize', sendMaximizedState)
+  window.on('focus', () => runtime?.handleMainWindowFocused())
   if (process.platform === 'win32' && !supportsWindowsAcrylic) {
     const updateBackgroundColor = () => window.setBackgroundColor(windowsBackgroundColor())
     nativeTheme.on('updated', updateBackgroundColor)
@@ -385,4 +386,5 @@ app.on('before-quit', (event) => {
 app.on('activate', () => {
   if (!mainWindow) mainWindow = createWindow()
   mainWindow.show()
+  runtime?.handleMainWindowFocused()
 })

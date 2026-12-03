@@ -22,6 +22,8 @@ export type WorkbenchNotificationDeps = {
   onError?: (message: string) => void;
   isSupported?: () => boolean;
   createNotification?: (options: WorkbenchNotificationPayload) => Notification;
+  setBadgeCount?: (count: number) => void;
+  requestAttention?: () => void;
 };
 
 const MAX_DEDUP_IDS = 500;
@@ -100,10 +102,25 @@ function profileLabel(profile: WorkbenchAssistantProfile, locale: SeedLocale): s
 export class WorkbenchNotifications {
   private readonly notifiedRuns = new Set<string>();
   private readonly notifiedQuestions = new Set<string>();
+  private readonly badgedRuns = new Set<string>();
+  private readonly badgedQuestions = new Set<string>();
   private readonly active = new Set<Notification>();
+  private unreadCount = 0;
   private cleared = false;
 
   constructor(private readonly deps: WorkbenchNotificationDeps) {}
+
+  private incrementUnread(): void {
+    if (this.cleared) return;
+    this.unreadCount += 1;
+    this.deps.setBadgeCount?.(this.unreadCount);
+  }
+
+  clearUnread(): void {
+    if (this.unreadCount === 0) return;
+    this.unreadCount = 0;
+    this.deps.setBadgeCount?.(0);
+  }
 
   private supported(): boolean {
     return this.deps.isSupported ? this.deps.isSupported() : Notification.isSupported();
@@ -203,10 +220,16 @@ export class WorkbenchNotifications {
     };
 
     if (run.status === 'completed' || run.status === 'failed') {
-      if (this.notifiedRuns.has(run.run_id)) return;
       const prefs = this.deps.getPreferences();
+      const focused = this.deps.isWindowFocused();
       if (prefs.assistantCompletion === 'never') return;
-      if (prefs.assistantCompletion === 'unfocused' && this.deps.isWindowFocused()) return;
+      if (prefs.assistantCompletion === 'unfocused' && focused) return;
+
+      if (!focused && !this.badgedRuns.has(run.run_id)) {
+        rememberBounded(this.badgedRuns, run.run_id);
+        this.incrementUnread();
+      }
+      if (this.notifiedRuns.has(run.run_id)) return;
       if (!this.supported()) return;
 
       rememberBounded(this.notifiedRuns, run.run_id);
@@ -257,9 +280,16 @@ export class WorkbenchNotifications {
 
     if (run.status === 'running' && run.pending_question) {
       const question = run.pending_question;
-      if (this.notifiedQuestions.has(question.question_id)) return;
       const prefs = this.deps.getPreferences();
-      if (!prefs.assistantQuestion || this.deps.isWindowFocused()) return;
+      const focused = this.deps.isWindowFocused();
+      if (!prefs.assistantQuestion || focused) return;
+
+      if (!this.badgedQuestions.has(question.question_id)) {
+        rememberBounded(this.badgedQuestions, question.question_id);
+        this.incrementUnread();
+        this.deps.requestAttention?.();
+      }
+      if (this.notifiedQuestions.has(question.question_id)) return;
       if (!this.supported()) return;
 
       rememberBounded(this.notifiedQuestions, question.question_id);
@@ -286,6 +316,12 @@ export class WorkbenchNotifications {
 
   clear() {
     this.cleared = true;
+    this.notifiedRuns.clear();
+    this.notifiedQuestions.clear();
+    this.badgedRuns.clear();
+    this.badgedQuestions.clear();
+    this.unreadCount = 0;
+    this.deps.setBadgeCount?.(0);
     for (const notification of this.active) {
       notification.removeAllListeners();
       notification.close();
