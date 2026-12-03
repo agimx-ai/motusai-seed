@@ -482,17 +482,20 @@
 }
 
 .seed-inset-canvas:has(> main > [data-plugin-view-surface] .seed-plugin-body > [data-plugin-view-layout='edge-to-edge']),
-.seed-inset-canvas:has(> main > [data-workbench-layout='edge-to-edge']) {
+.seed-inset-canvas:has(> main > [data-workbench-layout='edge-to-edge']),
+.seed-inset-canvas:has(> [data-slot='workbench-view-host'][data-state='active'] > [data-workbench-layout='edge-to-edge']) {
   --seed-view-inset-block-end: 0px;
   --seed-view-inset-inline: 0px;
 }
 
 .seed-inset-canvas:has(> main > [data-plugin-view-surface] .seed-plugin-body > [data-plugin-view-layout='edge-to-edge']) > main,
-.seed-inset-canvas:has(> main > [data-workbench-layout='edge-to-edge']) > main {
+.seed-inset-canvas:has(> main > [data-workbench-layout='edge-to-edge']) > main,
+.seed-inset-canvas:has(> [data-slot='workbench-view-host'][data-state='active'] > [data-workbench-layout='edge-to-edge']) > [data-slot='workbench-view-host'][data-state='active'] {
   padding: 0;
 }
 
-.seed-inset-canvas:has(> main > [data-workbench-layout='framed']) {
+.seed-inset-canvas:has(> main > [data-workbench-layout='framed']),
+.seed-inset-canvas:has(> [data-slot='workbench-view-host'][data-state='active'] > [data-workbench-layout='framed']) {
   border: 0;
   border-radius: 0;
   background: transparent;
