@@ -1,4 +1,4 @@
-import { access, mkdtemp, readFile, rm } from 'node:fs/promises';
+import { access, mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { createAssistantMessageEventStream, getSystemMessageText } from '@earendil-works/pi-ai';
@@ -1118,6 +1118,203 @@ describe('builtin agent session-engine multimodal behavior', () => {
       await engine.shutdown();
     } finally {
       await rm(dataPath, { recursive: true, force: true }).catch(() => undefined);
+    }
+  });
+
+  it('imports legacy local.obsidian workspace sessions without overwriting the current session or resurrecting deleted ones', async () => {
+    const dataPath = await mkdtemp(join(tmpdir(), 'seed-obsidian-legacy-existing-'));
+    try {
+      const config = normalizeBrainConfig(
+        {
+          default_profile_id: 'oai',
+          profiles: [{ id: 'oai', provider: 'openai', model: 'gpt-4o', api_key: 'sk-oai' }],
+        },
+        [],
+      );
+      const memory = new BuiltinMemoryStore(join(dataPath, 'memory', 'state.json'));
+      await memory.initialize('manual');
+      const skills = new BuiltinSkillRegistry(dataPath);
+      await skills.initialize();
+      const modelRuntime = await createBuiltinModelRuntime({ config, dataPath, cloudModels: [] });
+
+      const engine = new BuiltinAgentSessionEngine(
+        dataPath,
+        () => config,
+        async () => modelRuntime,
+        memory,
+        skills,
+        vi.fn(),
+      );
+      await engine.initialize();
+
+      const opened = await engine.openSession({
+        owner_id: 'local.obsidian',
+        profile: 'general',
+        context_id: 'vault-1',
+        cwd: dataPath,
+      });
+
+      // Seed an existing current message via engine-compatible session file
+      const stateRaw = JSON.parse(await readFile(join(dataPath, 'builtin-sessions-state.json'), 'utf8')) as {
+        contexts: Array<{ context_id: string; session_files: Record<string, string> }>;
+      };
+      const currentFile = stateRaw.contexts[0]!.session_files[opened.session_id]!;
+      const activeMgr = SessionManager.open(currentFile, dirname(currentFile));
+      activeMgr.appendMessage({
+        role: 'user',
+        content: [{ type: 'text', text: '你好' }],
+        timestamp: Date.now(),
+      });
+
+      // Place a legacy Pi session under <dataPath>/workspaces/vault-1/sessions/ and simulate
+      // a pre-fix persisted context (before legacy_sessions_imported was introduced)
+      const legacyDir = join(dataPath, 'workspaces', 'vault-1', 'sessions');
+      await mkdir(legacyDir, { recursive: true });
+      const legacyMgr = SessionManager.create(dataPath, legacyDir);
+      const legacyId = legacyMgr.getSessionId();
+      legacyMgr.appendMessage({
+        role: 'user',
+        content: [{ type: 'text', text: '旧会话：整理周报框架' }],
+        timestamp: Date.now() - 60_000,
+      });
+      legacyMgr.appendMessage({
+        role: 'assistant',
+        content: [{ type: 'text', text: '好的，这是周报框架。' }],
+        api: 'openai-responses',
+        provider: 'openai',
+        model: 'gpt-4o',
+        usage: {
+          input: 10,
+          output: 12,
+          cacheRead: 0,
+          cacheWrite: 0,
+          totalTokens: 22,
+          cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+        },
+        stopReason: 'stop',
+        timestamp: Date.now() - 59_000,
+      });
+
+      const { writeFile } = await import('node:fs/promises');
+      const rawPersisted = JSON.parse(await readFile(join(dataPath, 'builtin-sessions-state.json'), 'utf8')) as {
+        schema_version: number;
+        contexts: Array<Record<string, unknown>>;
+        runs: unknown[];
+      };
+      delete rawPersisted.contexts[0]!.legacy_sessions_imported;
+      await writeFile(join(dataPath, 'builtin-sessions-state.json'), JSON.stringify(rawPersisted, null, 2), 'utf8');
+
+      await engine.shutdown();
+      const reloadedEngine = new BuiltinAgentSessionEngine(
+        dataPath,
+        () => config,
+        async () => modelRuntime,
+        memory,
+        skills,
+        vi.fn(),
+      );
+      await reloadedEngine.initialize();
+
+      const listed = await reloadedEngine.listSessions({
+        owner_id: 'local.obsidian',
+        context_id: 'vault-1',
+        include_empty: true,
+      });
+      expect(listed.active_session_id).toBe(opened.session_id);
+      expect(listed.sessions.map((s) => s.session_id)).toEqual(
+        expect.arrayContaining([opened.session_id, legacyId]),
+      );
+
+      const legacySession = await reloadedEngine.getSession({
+        owner_id: 'local.obsidian',
+        context_id: 'vault-1',
+        session_id: legacyId,
+      });
+      expect(legacySession.messages.map((m) => m.text)).toEqual([
+        '旧会话：整理周报框架',
+        '好的，这是周报框架。',
+      ]);
+
+      await reloadedEngine.deleteSession({
+        owner_id: 'local.obsidian',
+        context_id: 'vault-1',
+        session_id: legacyId,
+      });
+      const afterDelete = await reloadedEngine.listSessions({
+        owner_id: 'local.obsidian',
+        context_id: 'vault-1',
+        include_empty: true,
+      });
+      expect(afterDelete.sessions.some((s) => s.session_id === legacyId)).toBe(false);
+
+      await reloadedEngine.shutdown();
+    } finally {
+      await rm(dataPath, { recursive: true, force: true }).catch(() => undefined);
+    }
+  });
+
+  it('falls back to legacy agent-harness plugin-data workspaces directory on initial openSession', async () => {
+    const userDataRoot = await mkdtemp(join(tmpdir(), 'seed-obsidian-legacy-plugindata-'));
+    try {
+      const dataPath = join(userDataRoot, 'agent-runtime');
+      const legacyDir = join(
+        userDataRoot,
+        'plugin-data',
+        'com.motusai.seed.agent-harness',
+        'workspaces',
+        'obsidian-vault',
+        'sessions',
+      );
+      await mkdir(legacyDir, { recursive: true });
+      const legacyMgr = SessionManager.create(userDataRoot, legacyDir);
+      const legacyId = legacyMgr.getSessionId();
+      legacyMgr.appendMessage({
+        role: 'user',
+        content: [{ type: 'text', text: '历史笔记索引总结' }],
+        timestamp: Date.now() - 10_000,
+      });
+
+      const config = normalizeBrainConfig(
+        {
+          default_profile_id: 'oai',
+          profiles: [{ id: 'oai', provider: 'openai', model: 'gpt-4o', api_key: 'sk-oai' }],
+        },
+        [],
+      );
+      const memory = new BuiltinMemoryStore(join(dataPath, 'memory', 'state.json'));
+      await memory.initialize('manual');
+      const skills = new BuiltinSkillRegistry(dataPath);
+      await skills.initialize();
+      const modelRuntime = await createBuiltinModelRuntime({ config, dataPath, cloudModels: [] });
+
+      const engine = new BuiltinAgentSessionEngine(
+        dataPath,
+        () => config,
+        async () => modelRuntime,
+        memory,
+        skills,
+        vi.fn(),
+      );
+      await engine.initialize();
+
+      const opened = await engine.openSession({
+        owner_id: 'local.obsidian',
+        profile: 'general',
+        context_id: 'obsidian-vault',
+        cwd: userDataRoot,
+      });
+      expect(opened.session_id).toBe(legacyId);
+
+      const detail = await engine.getSession({
+        owner_id: 'local.obsidian',
+        context_id: 'obsidian-vault',
+        session_id: legacyId,
+      });
+      expect(detail.messages.map((m) => m.text)).toEqual(['历史笔记索引总结']);
+
+      await engine.shutdown();
+    } finally {
+      await rm(userDataRoot, { recursive: true, force: true }).catch(() => undefined);
     }
   });
 });

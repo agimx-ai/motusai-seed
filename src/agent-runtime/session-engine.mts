@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { lstat, mkdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { copyFile, lstat, mkdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type { ThinkingLevel } from '@earendil-works/pi-agent-core';
 import { contentText, type Api, type ImageContent, type Model, type ToolResultMessage } from '@earendil-works/pi-ai';
@@ -73,6 +73,7 @@ type ContextRecord = {
   active_session_id: string;
   cwd: string;
   session_files: Record<string, string>;
+  legacy_sessions_imported?: boolean;
   skill_paths?: string[];
   appended_event_ids?: string[];
   updated_at: string;
@@ -579,6 +580,69 @@ export class BuiltinAgentSessionEngine {
     return join(this.sessionsRoot, sanitizeSegment(record.owner_id), sanitizeSegment(record.context_id));
   }
 
+  private async importLegacyWorkspaceSessions(record: ContextRecord): Promise<boolean> {
+    if (record.owner_id !== 'local.obsidian' || record.legacy_sessions_imported) {
+      return false;
+    }
+    const contextSegment = sanitizeSegment(record.context_id);
+    const candidateDirs = [
+      join(this.dataPath, 'workspaces', contextSegment, 'sessions'),
+      join(
+        dirname(this.dataPath),
+        'plugin-data',
+        'com.motusai.seed.agent-harness',
+        'workspaces',
+        contextSegment,
+        'sessions',
+      ),
+    ];
+    const targetSessionDir = this.sessionDirFor(record);
+
+    for (const legacyDir of candidateDirs) {
+      let dirStat;
+      try {
+        dirStat = await lstat(legacyDir);
+      } catch {
+        continue;
+      }
+      if (dirStat.isSymbolicLink() || !dirStat.isDirectory()) continue;
+
+      let legacySessions: Awaited<ReturnType<typeof SessionManager.listAll>> = [];
+      try {
+        legacySessions = await SessionManager.listAll(legacyDir);
+      } catch {
+        continue;
+      }
+
+      for (const session of legacySessions) {
+        if (!session?.id || !session?.path || record.session_files[session.id]) continue;
+        let fileStat;
+        try {
+          fileStat = await lstat(session.path);
+        } catch {
+          continue;
+        }
+        if (fileStat.isSymbolicLink() || !fileStat.isFile()) continue;
+
+        await mkdir(targetSessionDir, { recursive: true });
+        const dstPath = join(targetSessionDir, basename(session.path));
+        try {
+          await lstat(dstPath);
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+            await copyFile(session.path, dstPath);
+          } else {
+            throw error;
+          }
+        }
+        record.session_files[session.id] = dstPath;
+      }
+    }
+
+    record.legacy_sessions_imported = true;
+    return true;
+  }
+
   private async removeSessionFile(filePath?: string): Promise<void> {
     if (!filePath) return;
     await rm(filePath, { force: true }).catch(() => undefined);
@@ -741,6 +805,10 @@ export class BuiltinAgentSessionEngine {
     const key = this.contextKey(input.owner_id, input.context_id);
     const existing = this.contexts.get(key);
     if (existing) {
+      let legacyDirty = false;
+      if (existing.owner_id === 'local.obsidian' && !existing.legacy_sessions_imported) {
+        legacyDirty = await this.importLegacyWorkspaceSessions(existing);
+      }
       if (input.create_new) {
         const nextSessionId = randomUUID();
         existing.active_session_id = nextSessionId;
@@ -825,7 +893,7 @@ export class BuiltinAgentSessionEngine {
         };
       }
 
-      let dirty = false;
+      let dirty = legacyDirty;
       if (input.cwd && input.cwd !== existing.cwd) {
         existing.cwd = input.cwd;
         dirty = true;
@@ -844,12 +912,11 @@ export class BuiltinAgentSessionEngine {
         profile: existing.profile,
       };
     }
-    const sessionId = randomUUID();
     const record: ContextRecord = {
       context_id: input.context_id,
       owner_id: input.owner_id,
       profile: input.profile,
-      active_session_id: sessionId,
+      active_session_id: '',
       cwd: input.cwd || this.dataPath,
       session_files: {},
       ...(input.skill_paths?.length ? { skill_paths: [...input.skill_paths] } : {}),
@@ -857,9 +924,33 @@ export class BuiltinAgentSessionEngine {
       updated_at: new Date().toISOString(),
     };
     this.contexts.set(key, record);
-    await this.openSessionManager(record, sessionId);
+    await this.importLegacyWorkspaceSessions(record);
+
+    const importedIds = Object.keys(record.session_files);
+    if (importedIds.length > 0) {
+      const candidates: Array<{ session_id: string; message_count: number; updated_ms: number }> = [];
+      for (const importedId of importedIds) {
+        const meta = await this.inspectSessionMeta(record, importedId);
+        if (!meta) continue;
+        candidates.push({
+          session_id: importedId,
+          message_count: meta.message_count,
+          updated_ms: Date.parse(meta.updated_at || '') || 0,
+        });
+      }
+      candidates.sort((a, b) => {
+        const nonEmptyDiff = Number(b.message_count > 0) - Number(a.message_count > 0);
+        if (nonEmptyDiff !== 0) return nonEmptyDiff;
+        return b.updated_ms - a.updated_ms;
+      });
+      record.active_session_id = candidates[0]?.session_id || randomUUID();
+    } else {
+      record.active_session_id = randomUUID();
+    }
+
+    await this.openSessionManager(record, record.active_session_id);
     await this.persist();
-    return { context_id: record.context_id, session_id: sessionId, profile: record.profile };
+    return { context_id: record.context_id, session_id: record.active_session_id, profile: record.profile };
   }
 
   async listSessions(input: {
@@ -875,6 +966,11 @@ export class BuiltinAgentSessionEngine {
     const record = this.contexts.get(this.contextKey(input.owner_id, input.context_id));
     if (!record) {
       return { context_id: input.context_id, active_session_id: '', sessions: [] };
+    }
+    if (record.owner_id === 'local.obsidian' && !record.legacy_sessions_imported) {
+      if (await this.importLegacyWorkspaceSessions(record)) {
+        await this.persist();
+      }
     }
     if (!input.include_empty) {
       const pruned = await this.pruneIdleSessions(record);
