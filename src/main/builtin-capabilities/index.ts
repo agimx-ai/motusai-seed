@@ -1,6 +1,7 @@
 import { join } from 'node:path';
 import type { CapabilityDefinition, SeedInvocation } from '@motus-ai/seed-sdk';
 import {
+  BUILTIN_CAPABILITY_NAMES,
   BUILTIN_FILES_PLUGIN_ID,
   BUILTIN_TERMINAL_PLUGIN_ID,
   isBuiltinCapabilityPlugin,
@@ -66,6 +67,7 @@ export class BuiltinCapabilityRegistry {
         },
         package_id: BUILTIN_FILES_PLUGIN_ID,
         version: options.appVersion,
+        name: BUILTIN_CAPABILITY_NAMES[BUILTIN_FILES_PLUGIN_ID],
         publisher_type: 'official',
         runtime_kind: 'native-host',
         root_path: '',
@@ -96,6 +98,7 @@ export class BuiltinCapabilityRegistry {
         },
         package_id: BUILTIN_TERMINAL_PLUGIN_ID,
         version: options.appVersion,
+        name: BUILTIN_CAPABILITY_NAMES[BUILTIN_TERMINAL_PLUGIN_ID],
         publisher_type: 'official',
         runtime_kind: 'native-host',
         root_path: '',

@@ -1596,13 +1596,18 @@ export class SeedPluginHost {
       this.plugins.find((candidate) => this.capabilitiesFor(candidate).some((item) => item.id === capability));
     const callerId = context.principal?.kind === 'plugin' ? context.principal.plugin_id : undefined;
     const caller = callerId ? this.plugins.find((candidate) => candidate.package_id === callerId) : undefined;
-    const description = (plugin ? this.capabilitiesFor(plugin) : [])
+    const methodDescriptor = (plugin ? this.capabilitiesFor(plugin) : [])
       .find((item) => item.id === capability)
-      ?.methods.find((item) => item.name === method)?.description;
+      ?.methods.find((item) => item.name === method);
+    const displayName = methodDescriptor?.display_name;
+    const description = methodDescriptor?.description;
     const details = {
       ...(plugin?.name ? { plugin_name_en_us: plugin.name.en_US, plugin_name_zh_hans: plugin.name.zh_Hans } : {}),
       ...(callerId ? { caller_plugin_id: callerId } : {}),
       ...(caller?.name ? { caller_name_en_us: caller.name.en_US, caller_name_zh_hans: caller.name.zh_Hans } : {}),
+      ...(displayName
+        ? { method_display_name_en_us: displayName.en_US, method_display_name_zh_hans: displayName.zh_Hans }
+        : {}),
       ...(description
         ? { method_description_en_us: description.en_US, method_description_zh_hans: description.zh_Hans }
         : {}),

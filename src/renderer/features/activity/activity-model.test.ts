@@ -1,6 +1,20 @@
 import { describe, expect, it } from 'vitest'
-import type { AuditEntry } from '../../../shared/contracts'
-import { activityCategory, activityHeadline, activityHierarchy, activityRisk, filterActivityEntries, groupActivityEntriesByDay, pluginActivityPresentation, visibleActivityChildren } from './activity-model'
+import type { AuditEntry, SeedCatalogPlugin, SeedInstalledPlugin } from '../../../shared/contracts'
+import {
+  activityCategory,
+  activityHeadline,
+  activityHierarchy,
+  activityRisk,
+  buildActivityPluginLookup,
+  collapseConsecutiveActivityEntries,
+  filterActivityEntries,
+  formatActivityDuration,
+  groupActivityEntriesByDay,
+  pluginActivityPresentation,
+  resolveActivityDisplay,
+  resolveActivityIcon,
+  visibleActivityChildren,
+} from './activity-model'
 
 function entry(overrides: Partial<AuditEntry> = {}): AuditEntry {
   return {
@@ -156,5 +170,309 @@ describe('activity model', () => {
 
     expect(activityHeadline(request, children)).toBe('Agent conversation completed.')
     expect(activityHeadline(entry({ operation: 'files.read_file', recordKind: 'span' }), children)).toBeUndefined()
+  })
+
+  it('resolves human-readable capability names from diagnosticDetails or installed plugin manifests and collapses repeated allowed calls', () => {
+    const plugin: SeedInstalledPlugin = {
+      id: 'com.example.data',
+      visibility: 'public',
+      name: { en_US: 'Enterprise Edge', zh_Hans: '企业数据边缘' },
+      description: { en_US: 'Data access', zh_Hans: '数据访问' },
+      labels: ['business'],
+      version: '1.0.0',
+      publisher: 'MotusAI',
+      manifestDigest: 'sha256:abc',
+      capabilities: [
+        {
+          id: 'enterprise_data',
+          version: 1,
+          methods: [
+            {
+              name: 'query_dataset',
+              risk: 'read',
+              display_name: { en_US: 'Query enterprise dataset', zh_Hans: '查询企业数据集' },
+              description: { en_US: 'Query an authorized dataset', zh_Hans: '只读查询企业数据集' },
+            },
+          ],
+        },
+      ],
+      permissions: [],
+      source: 'installed',
+      publisherType: 'official',
+      status: 'ready',
+      enabled: true,
+    }
+    const lookup = buildActivityPluginLookup([plugin])
+
+    // Historical span missing method_display_name_* falls back generically to installed plugin manifest
+    const legacySpan = entry({
+      id: 'legacy-1',
+      recordKind: 'span',
+      pluginId: 'com.example.data',
+      operation: 'enterprise_data.query_dataset',
+      summary: 'Capability invocation completed.',
+      diagnosticDetails: {
+        plugin_name_zh_hans: '企业数据边缘',
+        plugin_name_en_us: 'Enterprise Edge',
+      },
+    })
+    expect(resolveActivityDisplay(legacySpan, 'zh-CN', { lookup })).toEqual({
+      title: '查询企业数据集',
+      pluginName: '企业数据边缘',
+      callerName: '',
+      description: '只读查询企业数据集',
+    })
+    expect(resolveActivityDisplay(legacySpan, 'en-US', { lookup })).toEqual({
+      title: 'Query enterprise dataset',
+      pluginName: 'Enterprise Edge',
+      callerName: '',
+      description: 'Query an authorized dataset',
+    })
+
+    // Repeated allowed leaf calls collapse, whereas failed calls stay separate
+    const calls = [
+      entry({ id: 'c1', timestamp: '2026-12-03T10:33:05Z', pluginId: 'com.example.data', operation: 'enterprise_data.query_dataset', outcome: 'allowed' }),
+      entry({ id: 'c2', timestamp: '2026-12-03T10:33:02Z', pluginId: 'com.example.data', operation: 'enterprise_data.query_dataset', outcome: 'allowed' }),
+      entry({ id: 'c3', timestamp: '2026-12-03T10:32:00Z', pluginId: 'com.example.data', operation: 'enterprise_data.query_dataset', outcome: 'failed' }),
+      entry({ id: 'c4', timestamp: '2026-12-03T10:31:00Z', pluginId: 'com.example.data', operation: 'enterprise_data.query_dataset', outcome: 'allowed' }),
+    ]
+    const collapsed = collapseConsecutiveActivityEntries(calls, new Map(), (item) =>
+      resolveActivityDisplay(item, 'zh-CN', { lookup }).title,
+    )
+    expect(collapsed).toHaveLength(3)
+    expect(collapsed[0]).toMatchObject({ kind: 'collapsed', primary: { id: 'c1' } })
+    if (collapsed[0]?.kind === 'collapsed') {
+      expect(collapsed[0].entries.map((i) => i.id)).toEqual(['c1', 'c2'])
+    }
+    expect(collapsed[1]).toMatchObject({ kind: 'single', entry: { id: 'c3' } })
+    expect(collapsed[2]).toMatchObject({ kind: 'single', entry: { id: 'c4' } })
+
+    expect(formatActivityDuration(85)).toBe('85ms')
+    expect(formatActivityDuration(2400)).toBe('2.4s')
+    expect(formatActivityDuration(75_000)).toBe('1m 15s')
+    expect(formatActivityDuration(undefined)).toBeUndefined()
+  })
+
+  it('resolves built-in capability names, strips machine summaries, and hides raw IDs outside developer mode', () => {
+    const legacyBuiltinTerminal = entry({
+      id: 'term-1',
+      recordKind: 'span',
+      pluginId: 'builtin.terminal',
+      operation: 'terminal.run_bash_command',
+      summary: 'builtin.terminal · terminal.run_bash_command',
+      diagnosticDetails: {
+        method_description_zh_hans: '执行 Bash 命令，可设置超时时间。',
+        method_description_en_us: 'Execute a Bash command with an optional timeout.',
+      },
+    })
+
+    const lookupWithTools = buildActivityPluginLookup([], {
+      run_bash_command: { zh_Hans: '执行 Bash 命令', en_US: 'Run Bash command' },
+    })
+    expect(resolveActivityDisplay(legacyBuiltinTerminal, 'zh-CN', { lookup: lookupWithTools })).toEqual({
+      title: '执行 Bash 命令',
+      pluginName: '终端',
+      callerName: '',
+      description: '执行 Bash 命令，可设置超时时间。',
+    })
+
+    // Even without agentToolDisplayNames, falls back cleanly to description instead of mechanical ID summary
+    const lookupDefault = buildActivityPluginLookup([])
+    expect(resolveActivityDisplay(legacyBuiltinTerminal, 'zh-CN', { lookup: lookupDefault })).toEqual({
+      title: '执行 Bash 命令，可设置超时时间',
+      pluginName: '终端',
+      callerName: '',
+    })
+
+    // Unrecognized reverse-domain pluginId is hidden for regular users, shown only in developerMode
+    const unknownPluginSpan = entry({
+      id: 'unknown-1',
+      recordKind: 'span',
+      pluginId: 'com.unknown.internal',
+      operation: 'internal.sync_index',
+      summary: 'com.unknown.internal · internal.sync_index',
+    })
+    expect(resolveActivityDisplay(unknownPluginSpan, 'zh-CN', { lookup: lookupDefault })).toEqual({
+      title: 'sync index',
+      pluginName: '',
+      callerName: '',
+    })
+    expect(resolveActivityDisplay(unknownPluginSpan, 'zh-CN', { lookup: lookupDefault, developerMode: true })).toEqual({
+      title: 'sync index',
+      pluginName: 'com.unknown.internal',
+      callerName: '',
+    })
+  })
+
+  it('resolves real plugin icons, built-in tool icons, agent tool annotations, and category fallbacks', () => {
+    const installedPlugin: SeedInstalledPlugin = {
+      id: 'com.example.installed',
+      visibility: 'public',
+      name: { en_US: 'Installed Plugin', zh_Hans: '已安装插件' },
+      description: { en_US: 'Installed desc', zh_Hans: '已安装描述' },
+      labels: ['business'],
+      version: '1.0.0',
+      publisher: 'MotusAI',
+      manifestDigest: 'sha256:inst',
+      iconDataUrl: 'data:image/png;base64,LIGHT',
+      iconDarkDataUrl: 'data:image/png;base64,DARK',
+      capabilities: [
+        {
+          id: 'workspace_notes',
+          version: 1,
+          methods: [
+            {
+              name: 'search_notes',
+              risk: 'read',
+              annotations: { 'agent.tool_icon': 'database' },
+            },
+          ],
+        },
+      ],
+      permissions: [],
+      source: 'installed',
+      publisherType: 'official',
+      status: 'ready',
+      enabled: true,
+    }
+    const noIconPlugin: SeedInstalledPlugin = {
+      ...installedPlugin,
+      id: 'com.example.toolonly',
+      iconDataUrl: undefined,
+      iconDarkDataUrl: undefined,
+      capabilities: [
+        {
+          id: 'analytics',
+          version: 1,
+          methods: [
+            {
+              name: 'query_metrics',
+              risk: 'read',
+              annotations: { 'agent.tool_icon': 'database' },
+            },
+          ],
+        },
+      ],
+    }
+    const catalogPlugins: SeedCatalogPlugin[] = [
+      {
+        id: 'com.example.uninstalled',
+        visibility: 'public',
+        organization: null,
+        name: { en_US: 'Catalog Only', zh_Hans: '历史目录插件' },
+        description: { en_US: 'Catalog desc', zh_Hans: '目录描述' },
+        labels: ['business'],
+        publisher: 'MotusAI',
+        publisherType: 'official',
+        latestVersion: '1.0.0',
+        packageSha256: 'sha256:cat',
+        packageSize: 100,
+        apiVersion: '2',
+        minSeedVersion: null,
+        runtimeKind: 'sandboxed-web',
+        permissions: [],
+        capabilities: [],
+        compatible: true,
+        publishedAt: '2026-12-01T00:00:00Z',
+        iconUrl: 'https://cdn.example.com/icon-light.png',
+        iconDarkUrl: 'https://cdn.example.com/icon-dark.png',
+        versions: [],
+      },
+    ]
+
+    const lookup = buildActivityPluginLookup([installedPlugin, noIconPlugin], undefined, {
+      catalogPlugins,
+      agentToolMeta: { inspect_globe: { icon: 'globe' } },
+    })
+
+    // 1. Installed plugin resolves real light/dark plugin icon
+    expect(
+      resolveActivityIcon(
+        entry({ pluginId: 'com.example.installed', operation: 'workspace_notes.search_notes' }),
+        'capabilities',
+        lookup,
+      ),
+    ).toEqual({
+      kind: 'plugin-image',
+      light: 'data:image/png;base64,LIGHT',
+      dark: 'data:image/png;base64,DARK',
+    })
+
+    // 2. Uninstalled plugin falls back to catalog plugin icon
+    expect(
+      resolveActivityIcon(
+        entry({ pluginId: 'com.example.uninstalled', operation: 'legacy.run' }),
+        'capabilities',
+        lookup,
+      ),
+    ).toEqual({
+      kind: 'plugin-image',
+      light: 'https://cdn.example.com/icon-light.png',
+      dark: 'https://cdn.example.com/icon-dark.png',
+    })
+
+    // 3. Built-in terminal resolves terminal tool icon
+    expect(
+      resolveActivityIcon(
+        entry({ pluginId: 'builtin.terminal', operation: 'terminal.run_bash_command', outcome: 'failed' }),
+        'capabilities',
+        lookup,
+      ),
+    ).toEqual({ kind: 'tool', name: 'terminal' })
+
+    // 4. Built-in files resolves method-specific file/folder tool icons
+    expect(
+      resolveActivityIcon(
+        entry({ pluginId: 'builtin.files', operation: 'files.list_directory' }),
+        'capabilities',
+        lookup,
+      ),
+    ).toEqual({ kind: 'tool', name: 'folder' })
+    expect(
+      resolveActivityIcon(
+        entry({ pluginId: 'builtin.files', operation: 'files.read_file' }),
+        'capabilities',
+        lookup,
+      ),
+    ).toEqual({ kind: 'tool', name: 'file-text' })
+    expect(
+      resolveActivityIcon(
+        entry({ pluginId: 'builtin.files', operation: 'files.edit_file' }),
+        'capabilities',
+        lookup,
+      ),
+    ).toEqual({ kind: 'tool', name: 'file-code' })
+    expect(
+      resolveActivityIcon(
+        entry({ pluginId: 'builtin.files', operation: 'files.search_file_contents' }),
+        'capabilities',
+        lookup,
+      ),
+    ).toEqual({ kind: 'tool', name: 'folder-search' })
+
+    // 5. Method annotation / agentToolMeta icon when plugin has no image icon
+    expect(
+      resolveActivityIcon(
+        entry({ pluginId: 'com.example.toolonly', operation: 'analytics.query_metrics' }),
+        'capabilities',
+        lookup,
+      ),
+    ).toEqual({ kind: 'tool', name: 'database' })
+    expect(
+      resolveActivityIcon(
+        entry({ pluginId: 'com.unknown.plugin', operation: 'tools.inspect_globe' }),
+        'capabilities',
+        lookup,
+      ),
+    ).toEqual({ kind: 'tool', name: 'globe' })
+
+    // 6. Generic category fallback when no plugin icon or tool icon matches
+    expect(
+      resolveActivityIcon(
+        entry({ source: 'system', pluginId: undefined, operation: 'logs.upload' }),
+        'system',
+        lookup,
+      ),
+    ).toEqual({ kind: 'category', category: 'system' })
   })
 })

@@ -2,7 +2,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import type { AuditEntry } from '../../shared/contracts';
+import type { AuditEntry, SeedInstalledPlugin } from '../../shared/contracts';
 import { SeedI18nProvider } from '../i18n';
 import { ActivityPage } from './ActivityPage';
 
@@ -165,4 +165,160 @@ it('shows the original summary for failed historical records without a structure
   fireEvent.click(screen.getByRole('button', { name: '展开活动' }));
   expect(screen.getByText('原始摘要')).toBeTruthy();
   expect(screen.getByText(entry.summary)).toBeTruthy();
+});
+
+it('displays localized capability titles including built-in modules, collapses repeats, keeps failures separate, and gates technical details behind developerMode', async () => {
+  const plugins: SeedInstalledPlugin[] = [
+    {
+      id: 'com.motusai.seed.edge',
+      visibility: 'public',
+      name: { en_US: 'MotusAI Seed Edge', zh_Hans: 'MotusAI Seed Edge' },
+      description: { en_US: 'Enterprise data', zh_Hans: '企业数据' },
+      labels: ['business'],
+      version: '1.0.0',
+      publisher: 'MotusAI',
+      manifestDigest: 'sha256:edge',
+      iconDataUrl: 'data:image/png;base64,EDGE_LIGHT',
+      iconDarkDataUrl: 'data:image/png;base64,EDGE_DARK',
+      capabilities: [
+        {
+          id: 'enterprise_data',
+          version: 1,
+          methods: [
+            {
+              name: 'query_dataset',
+              risk: 'read',
+              display_name: { en_US: 'Query enterprise dataset', zh_Hans: '查询企业数据集' },
+              description: { en_US: 'Query an authorized dataset read-only', zh_Hans: '只读查询企业数据集' },
+            },
+          ],
+        },
+      ],
+      permissions: [],
+      source: 'installed',
+      publisherType: 'official',
+      status: 'ready',
+      enabled: true,
+    },
+  ];
+  const entries: AuditEntry[] = [
+    {
+      id: 'e1',
+      timestamp: '2026-12-03T02:33:10Z',
+      source: 'plugin',
+      pluginId: 'com.motusai.seed.edge',
+      recordKind: 'span',
+      spanId: 's1',
+      operation: 'enterprise_data.query_dataset',
+      outcome: 'allowed',
+      durationMs: 142,
+      summary: 'Capability invocation completed.',
+    },
+    {
+      id: 'e2',
+      timestamp: '2026-12-03T02:33:05Z',
+      source: 'plugin',
+      pluginId: 'com.motusai.seed.edge',
+      recordKind: 'span',
+      spanId: 's2',
+      operation: 'enterprise_data.query_dataset',
+      outcome: 'allowed',
+      durationMs: 98,
+      summary: 'Capability invocation completed.',
+    },
+    {
+      id: 'e3',
+      timestamp: '2026-12-03T02:33:01Z',
+      source: 'plugin',
+      pluginId: 'com.motusai.seed.edge',
+      recordKind: 'span',
+      spanId: 's3',
+      operation: 'enterprise_data.query_dataset',
+      outcome: 'allowed',
+      durationMs: 110,
+      summary: 'Capability invocation completed.',
+    },
+    {
+      id: 'e4',
+      timestamp: '2026-12-03T02:31:00Z',
+      source: 'plugin',
+      pluginId: 'builtin.terminal',
+      recordKind: 'span',
+      spanId: 's4',
+      operation: 'terminal.run_bash_command',
+      outcome: 'failed',
+      durationMs: 7,
+      errorCode: 'workspace_required',
+      errorMessage: '终端调用缺少 Agent 工作目录。',
+      summary: 'builtin.terminal · terminal.run_bash_command',
+      diagnosticDetails: {
+        method_description_zh_hans: '执行 Bash 命令，可设置超时时间。',
+      },
+    },
+  ];
+  const agentToolDisplayNames = {
+    run_bash_command: { en_US: 'Run Bash command', zh_Hans: '执行 Bash 命令' },
+  };
+  vi.stubGlobal('motusSeed', {
+    snapshot: async () => ({ locale: 'zh-CN', languagePreference: 'zh-CN' }),
+    subscribe: () => () => {},
+    queryAudit: vi.fn().mockResolvedValue({ items: entries, total: 4, dayCounts: { '2026-12-03': 4 } }),
+  });
+
+  const { container, rerender } = render(
+    <SeedI18nProvider>
+      <ActivityPage
+        appName="Seed"
+        entries={entries}
+        plugins={plugins}
+        agentToolDisplayNames={agentToolDisplayNames}
+      />
+    </SeedI18nProvider>,
+  );
+
+  // Regular user mode: localized Chinese titles everywhere, real icons, no raw IDs, and no technical details button
+  expect(await screen.findByText('查询企业数据集')).toBeTruthy();
+  const pluginImages = Array.from(container.querySelectorAll('img')).map((img) => img.getAttribute('src'));
+  expect(pluginImages).toContain('data:image/png;base64,EDGE_LIGHT');
+  expect(pluginImages).toContain('data:image/png;base64,EDGE_DARK');
+  expect(container.querySelector('svg.lucide-terminal')).toBeTruthy();
+  expect(container.querySelector('svg.lucide-zap')).toBeNull();
+  expect(container.querySelector('svg.lucide-circle-alert')).toBeNull();
+  expect(screen.getByText('失败')).toBeTruthy();
+  expect(screen.queryByText('成功')).toBeNull();
+  expect(screen.getByText('执行 Bash 命令')).toBeTruthy();
+  expect(screen.getByText('终端')).toBeTruthy();
+  expect(screen.getByText('×3')).toBeTruthy();
+  expect(screen.queryByText('142ms')).toBeNull();
+  expect(screen.queryByText('query_dataset')).toBeNull();
+  expect(screen.queryByText('builtin.terminal')).toBeNull();
+  expect(screen.queryByText('terminal.run_bash_command')).toBeNull();
+
+  const expandButtons = screen.getAllByRole('button', { name: '展开活动' });
+  fireEvent.click(expandButtons[0]!);
+  expect(screen.getByText('只读查询企业数据集')).toBeTruthy();
+  expect(screen.getAllByText('142ms').length).toBeGreaterThanOrEqual(1);
+  expect(screen.getByText('共 3 次')).toBeTruthy();
+  expect(screen.queryByRole('button', { name: '诊断信息' })).toBeNull();
+  expect(screen.queryByText('enterprise_data.query_dataset')).toBeNull();
+
+  // Clicking the failed terminal row shows user-friendly 失败原因 and still hides technical details
+  fireEvent.click(screen.getAllByRole('button', { name: '展开活动' })[0]!);
+  expect(screen.getAllByText('失败原因').length).toBeGreaterThanOrEqual(1);
+
+  // Developer mode reveals the collapsible Technical details section
+  rerender(
+    <SeedI18nProvider>
+      <ActivityPage
+        appName="Seed"
+        entries={entries}
+        plugins={plugins}
+        agentToolDisplayNames={agentToolDisplayNames}
+        developerMode
+      />
+    </SeedI18nProvider>,
+  );
+  const techButtons = await screen.findAllByRole('button', { name: '诊断信息' });
+  fireEvent.click(techButtons[0]!);
+  expect(screen.getByText('enterprise_data.query_dataset')).toBeTruthy();
 });

@@ -463,7 +463,11 @@ export default function App() {
               </div>
             )}
             {view !== 'workbench' && (
-              <main className="relative z-10 h-full min-h-0 min-w-0 overflow-auto bg-[var(--seed-canvas-bg)] px-8 py-5 max-[980px]:px-6">
+              <main
+                className={`relative z-10 h-full min-h-0 min-w-0 overflow-auto bg-[var(--seed-canvas-bg)] px-8 max-[980px]:px-6 ${
+                  view === 'plugin-view' ? 'py-5' : 'pt-0 pb-5'
+                }`}
+              >
                 {view === 'plugin-view' && pluginRoute && routePluginEnabled && (
                   <PluginViewSurface pluginId={pluginRoute.pluginId} target={pluginRoute} onNavigationChange={setPluginNavigation} />
                 )}
@@ -519,7 +523,17 @@ export default function App() {
                 }
               />
             )}
-            {view === 'activity' && <ActivityPage entries={snapshot.audit} appName={snapshot.appName} />}
+            {view === 'activity' && (
+              <ActivityPage
+                entries={snapshot.audit}
+                appName={snapshot.appName}
+                plugins={plugins}
+                agentToolDisplayNames={snapshot.agentToolDisplayNames}
+                agentToolMeta={snapshot.agentToolMeta}
+                catalogPlugins={snapshot.catalogPlugins}
+                developerMode={snapshot.pluginDevelopmentEnabled}
+              />
+            )}
             {view === 'experience-tips' && (
               <ExperienceTipsPage
                 key={snapshot.user.id}

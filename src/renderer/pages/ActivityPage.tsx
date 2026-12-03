@@ -5,9 +5,13 @@ import type {
   AuditCategory,
   AuditEntry,
   AuditStatusFilter,
+  SeedAgentToolMeta,
+  SeedCatalogPlugin,
+  SeedInstalledPlugin,
   TerminalLogUploadProgress,
   TerminalLogUploadRange,
 } from '../../shared/contracts';
+import type { SeedLocalizedText } from '../../shared/plugin-manifest';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { InfiniteScrollTrigger } from '../components/InfiniteScrollTrigger';
 import {
@@ -239,7 +243,23 @@ export function ActivityActions({
   );
 }
 
-export function ActivityPage({ entries, appName }: { entries: AuditEntry[]; appName: string }) {
+export function ActivityPage({
+  entries,
+  appName,
+  plugins,
+  agentToolDisplayNames,
+  agentToolMeta,
+  catalogPlugins,
+  developerMode = false,
+}: {
+  entries: AuditEntry[];
+  appName: string;
+  plugins?: readonly SeedInstalledPlugin[];
+  agentToolDisplayNames?: Readonly<Record<string, SeedLocalizedText>>;
+  agentToolMeta?: Readonly<Record<string, SeedAgentToolMeta>>;
+  catalogPlugins?: readonly SeedCatalogPlugin[];
+  developerMode?: boolean;
+}) {
   const { t } = useTranslation();
   const [query, setQuery] = useState('');
   const [status, setStatus] = useState<AuditStatusFilter>('all');
@@ -330,7 +350,7 @@ export function ActivityPage({ entries, appName }: { entries: AuditEntry[]; appN
   };
 
   return (
-    <section className="mx-auto flex h-full w-full max-w-[840px] flex-col pt-4 seed-full-motion:animate-[rise_.25s_ease_both]">
+    <section className="mx-auto flex min-h-full w-full max-w-[840px] flex-col pt-5 seed-full-motion:animate-[rise_.25s_ease_both]">
       {showFilters && (
         <>
           <div className="flex flex-wrap items-center gap-2 pb-3">
@@ -400,7 +420,15 @@ export function ActivityPage({ entries, appName }: { entries: AuditEntry[]; appN
         </div>
       ) : (
         <>
-          <ActivityList entries={results} dayCounts={dayCounts} />
+          <ActivityList
+            entries={results}
+            dayCounts={dayCounts}
+            plugins={plugins}
+            agentToolDisplayNames={agentToolDisplayNames}
+            agentToolMeta={agentToolMeta}
+            catalogPlugins={catalogPlugins}
+            developerMode={developerMode}
+          />
           <InfiniteScrollTrigger
             hasMore={!refreshing && Boolean(nextCursor)}
             label={t('common.loadingMore')}

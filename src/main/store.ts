@@ -1033,6 +1033,7 @@ export class SeedStore {
           'run_id',
           'request_id',
           'metadata',
+          'diagnostic_details',
         ];
         builder.where((scope) => {
           for (const field of fields) scope.orWhereRaw(`lower(coalesce(??, '')) like ? escape '\\'`, [field, pattern]);

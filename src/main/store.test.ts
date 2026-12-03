@@ -764,6 +764,10 @@ describe('SeedStore SQLite persistence', () => {
       risk: 'read',
       outcome: 'allowed',
       summary: '列出项目文件',
+      diagnosticDetails: {
+        plugin_name_zh_hans: '系统工具箱',
+        method_display_name_zh_hans: '列举目录内容',
+      },
     });
     await store.addAudit({ source: 'system', operation: 'logs.upload', outcome: 'failed', summary: '上传诊断包失败' });
 
@@ -778,6 +782,7 @@ describe('SeedStore SQLite persistence', () => {
     expect(Object.values((await store.queryAudit({ status: 'attention' })).dayCounts)).toEqual([1]);
     expect((await store.queryAudit({ category: 'capabilities' })).items).toHaveLength(2);
     expect((await store.queryAudit({ category: 'capabilities', query: 'annual.md' })).items).toHaveLength(1);
+    expect((await store.queryAudit({ query: '列举目录内容' })).items).toHaveLength(1);
     expect((await store.queryAudit({ risk: 'write' })).items).toHaveLength(2);
     expect((await store.queryAudit({ status: 'attention' })).items).toHaveLength(1);
     expect((await store.queryAudit({ status: 'attention', risk: 'write' })).items).toHaveLength(1);
