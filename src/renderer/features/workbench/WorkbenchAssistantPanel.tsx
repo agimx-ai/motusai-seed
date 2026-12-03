@@ -1974,7 +1974,12 @@ export function WorkbenchAssistantPanel({
 
                     if (!segments.length) return null;
 
-                    const lastChainId = [...segments].reverse().find((s) => s.kind === 'chain')?.id;
+                    const visibleChainSegments = segments.filter(
+                      (s): s is Extract<RenderSegment, { kind: 'chain' }> =>
+                        s.kind === 'chain' && (s.streaming || s.steps.some((step) => step.kind === 'tool')),
+                    );
+                    const lastChainId = visibleChainSegments.at(-1)?.id;
+                    const isMultiChain = visibleChainSegments.length > 1;
                     const assistantCopyText = segments
                       .filter((seg): seg is Extract<RenderSegment, { kind: 'text' }> => seg.kind === 'text')
                       .map((seg) => seg.text.trim())
@@ -1985,26 +1990,46 @@ export function WorkbenchAssistantPanel({
                     return (
                       <Message key={message.id} from="assistant">
                         <MessageContent from="assistant">
-                          {segments.map((seg) =>
-                            seg.kind === 'chain' ? (
-                              <ChainOfThought
-                                key={seg.id}
-                                steps={seg.steps}
-                                isStreaming={seg.streaming}
-                                startedAt={seg.id === lastChainId ? message.metadata?.startedAt : undefined}
-                                durationMs={seg.id === lastChainId ? message.metadata?.durationMs : undefined}
-                                datasetDisplayNames={datasetDisplayNames}
-                              />
-                            ) : seg.kind === 'question' ? (
-                              <WorkbenchAnsweredQuestionSummary key={seg.id} part={seg.part} />
-                            ) : seg.kind === 'export-file' ? (
-                              <WorkbenchExportFileCard key={seg.id} data={seg.data} />
-                            ) : (
+                          {segments.map((seg) => {
+                            if (seg.kind === 'chain') {
+                              const firstToolId = seg.steps.find(
+                                (s): s is Extract<ChainOfThoughtStep, { kind: 'tool' }> => s.kind === 'tool',
+                              )?.part.toolCallId;
+                              const perChainDurationMs = firstToolId
+                                ? message.metadata?.chainDurations?.[firstToolId]
+                                : undefined;
+                              const chainDurationMs =
+                                perChainDurationMs ??
+                                (!isMultiChain && seg.id === lastChainId ? message.metadata?.durationMs : undefined);
+                              const chainStartedAt =
+                                seg.id === lastChainId
+                                  ? isMultiChain
+                                    ? (message.metadata?.activeChainStartedAt ?? message.metadata?.startedAt)
+                                    : message.metadata?.startedAt
+                                  : undefined;
+                              return (
+                                <ChainOfThought
+                                  key={seg.id}
+                                  steps={seg.steps}
+                                  isStreaming={seg.streaming}
+                                  startedAt={chainStartedAt}
+                                  durationMs={chainDurationMs}
+                                  datasetDisplayNames={datasetDisplayNames}
+                                />
+                              );
+                            }
+                            if (seg.kind === 'question') {
+                              return <WorkbenchAnsweredQuestionSummary key={seg.id} part={seg.part} />;
+                            }
+                            if (seg.kind === 'export-file') {
+                              return <WorkbenchExportFileCard key={seg.id} data={seg.data} />;
+                            }
+                            return (
                               <MessageResponse key={seg.id} streaming={seg.streaming} loadToolImage={loadToolImage}>
                                 {seg.text}
                               </MessageResponse>
-                            ),
-                          )}
+                            );
+                          })}
                         </MessageContent>
                         {!isStreamingThisMessage && (
                           <MessageToolbar

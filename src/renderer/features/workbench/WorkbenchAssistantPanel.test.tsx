@@ -2740,4 +2740,102 @@ describe('WorkbenchAssistantPanel dual-mode layout', () => {
       globalThis.ResizeObserver = PrevResizeObserver;
     }
   });
+
+  it('renders independent non-cumulative durations on multi-segment persisted assistant replies', async () => {
+    Object.defineProperty(window, 'motusSeed', {
+      configurable: true,
+      value: {
+        workbenchBuildSession: vi.fn(async () => ({
+          context_id: 'workbench-build:app-multi-dur',
+          session_id: 'sess-multi-dur',
+          messages: [
+            { id: 'u1', role: 'user', text: '帮我写一个番茄时钟', created_at: '2026-12-03T10:00:00Z' },
+            {
+              id: 'a1',
+              role: 'assistant',
+              text: '',
+              tool_calls: [{ id: 'tc-1', name: 'workbench_write_staging', input: { files: { 'App.tsx': '' } } }],
+              created_at: '2026-12-03T10:00:10Z',
+            },
+            {
+              id: 't1',
+              role: 'tool',
+              tool_name: 'workbench_write_staging',
+              tool_call_id: 'tc-1',
+              tool_is_error: false,
+              text: '{"written":["App.tsx"]}',
+              created_at: '2026-12-03T10:01:40Z',
+            },
+            {
+              id: 'a2',
+              role: 'assistant',
+              text: '明白，我来搭建番茄时钟，先做第一版骨架。',
+              created_at: '2026-12-03T10:01:49Z',
+            },
+            {
+              id: 'a3',
+              role: 'assistant',
+              text: '',
+              tool_calls: [{ id: 'tc-2', name: 'workbench_verify', input: { appId: 'app-multi-dur' } }],
+              created_at: '2026-12-03T10:02:00Z',
+            },
+            {
+              id: 't2',
+              role: 'tool',
+              tool_name: 'workbench_verify',
+              tool_call_id: 'tc-2',
+              tool_is_error: false,
+              text: '{"ok":true}',
+              created_at: '2026-12-03T10:04:30Z',
+            },
+            {
+              id: 'a4',
+              role: 'assistant',
+              text: '番茄时钟已经完成并发布。',
+              created_at: '2026-12-03T10:04:42Z',
+            },
+          ],
+          run: null,
+        })),
+        agentSettingsSnapshot: vi.fn(async () => ({
+          models: [],
+          custom_profiles: [],
+          default_model_profile_id: '',
+          memory: { mode: 'manual', revision: 0, entries: [] },
+          skills: [],
+        })),
+        workbenchListDatasets: vi.fn(async () => ({ status: 'ready', datasets: [] })),
+        subscribe: vi.fn(() => () => {}),
+        workbenchVoiceStart: vi.fn(async () => ({ sessionId: 'v-1' })),
+        workbenchVoiceStop: vi.fn(async () => ({ text: '', durationMs: 0 })),
+        workbenchVoiceCancel: vi.fn(async () => ({ ok: true as const })),
+      },
+    });
+
+    const i18n = i18next.createInstance();
+    void i18n.init({ lng: 'zh-CN', defaultNS: 'app', resources: seedI18nResources, initAsync: false });
+
+    render(
+      <I18nextProvider i18n={i18n}>
+        <WorkbenchAssistantPanel
+          appId="app-multi-dur"
+          appName="番茄时钟"
+          profile="workbench-build"
+          resolvedTheme="light"
+          open
+          onOpenChange={vi.fn()}
+        />
+      </I18nextProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText(/明白，我来搭建番茄时钟/)).toBeTruthy();
+      expect(screen.getByText(/番茄时钟已经完成并发布/)).toBeTruthy();
+    });
+
+    expect(screen.getByRole('button', { name: '用时 1m 49s' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: '用时 2m 53s' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /已完成 .* 个步骤/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: '用时 4m 42s' })).toBeNull();
+  });
 });

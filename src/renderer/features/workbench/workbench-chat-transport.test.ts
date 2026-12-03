@@ -12,6 +12,7 @@ import {
   sessionMessagesToUIMessages,
   type WorkbenchAgentActivityEvent,
   type WorkbenchChatTransportApi,
+  type WorkbenchMessageMetadata,
   type WorkbenchUIMessage,
 } from './workbench-chat-transport';
 import { parsePromptAttachmentsDisplay } from './workbench-attachments';
@@ -281,6 +282,207 @@ describe('ElectronWorkbenchChatTransport', () => {
     expect(uiMessages).toHaveLength(2);
     // Active work = 3s (initial ask) + 10s (post-answer generate) + 5s (final reply) = 18s
     expect(uiMessages[1]?.metadata?.durationMs).toBe(18_000);
+  });
+
+  it('computes independent non-cumulative per-chain durations in persisted multi-segment replies', () => {
+    const history: BuiltinAgentSessionMessage[] = [
+      { id: 'u1', role: 'user', text: '帮我写一个番茄时钟', created_at: '2026-12-03T10:00:00Z' },
+      {
+        id: 'a1',
+        role: 'assistant',
+        text: '',
+        reasoning: '先搭建第一版骨架',
+        tool_calls: [{ id: 'tc-1', name: 'workbench_write_staging', input: { files: { 'App.tsx': '' } } }],
+        created_at: '2026-12-03T10:00:10Z',
+      },
+      {
+        id: 't1',
+        role: 'tool',
+        tool_name: 'workbench_write_staging',
+        tool_call_id: 'tc-1',
+        tool_is_error: false,
+        text: '{"written":["App.tsx"]}',
+        created_at: '2026-12-03T10:01:40Z',
+      },
+      {
+        id: 'a2',
+        role: 'assistant',
+        text: '明白，我来搭建极简风格的番茄时钟。先做第一版骨架和 KPI 概览。',
+        created_at: '2026-12-03T10:01:49Z',
+      },
+      {
+        id: 'a3',
+        role: 'assistant',
+        text: '',
+        tool_calls: [{ id: 'tc-2', name: 'workbench_verify', input: { appId: 'pomodoro' } }],
+        created_at: '2026-12-03T10:02:00Z',
+      },
+      {
+        id: 't2',
+        role: 'tool',
+        tool_name: 'workbench_verify',
+        tool_call_id: 'tc-2',
+        tool_is_error: false,
+        text: '{"ok":true}',
+        created_at: '2026-12-03T10:04:30Z',
+      },
+      {
+        id: 'a4',
+        role: 'assistant',
+        text: '番茄时钟已经完成并发布。',
+        created_at: '2026-12-03T10:04:42Z',
+      },
+    ];
+
+    const uiMessages = sessionMessagesToUIMessages(history);
+    expect(uiMessages).toHaveLength(2);
+    // Total = 109s (1m 49s) + 173s (2m 53s) = 282s (4m 42s)
+    expect(uiMessages[1]?.metadata).toEqual({
+      startedAt: Date.parse('2026-12-03T10:00:00Z'),
+      completedAt: Date.parse('2026-12-03T10:04:42Z'),
+      durationMs: 282_000,
+      chainDurations: {
+        'tc-1': 109_000,
+        'tc-2': 173_000,
+      },
+    });
+  });
+
+  it('tracks independent per-chain durations and excludes human wait across live multi-segment streams', async () => {
+    const startIso = '2026-12-03T10:00:00.000Z';
+    const seg1ToolEndIso = '2026-12-03T10:01:40.000Z';
+    const seg1TextEndIso = '2026-12-03T10:01:49.000Z';
+    const askPauseIso = '2026-12-03T10:01:55.000Z';
+    const askResumeIso = '2026-12-03T10:02:55.000Z';
+    const seg2StartIso = '2026-12-03T10:03:00.000Z';
+    const endIso = '2026-12-03T10:05:42.000Z';
+
+    const transport = new ElectronWorkbenchChatTransport({
+      api: {
+        workbenchBuildSubmit: vi.fn().mockResolvedValue({ run_id: 'run-multi-1' }),
+        workbenchBuildPoll: vi.fn().mockResolvedValue({
+          run: {
+            run_id: 'run-multi-1',
+            context_id: 'workbench-build:pomodoro',
+            status: 'completed',
+            started_at: startIso,
+            completed_at: endIso,
+            pending_question: null,
+          },
+          next_cursor: 9,
+          events: [
+            {
+              seq: 1,
+              run_id: 'run-multi-1',
+              type: 'tool.started',
+              created_at: startIso,
+              payload: { tool_call_id: 'tc-1', tool_name: 'workbench_write_staging', input: {} },
+            },
+            {
+              seq: 2,
+              run_id: 'run-multi-1',
+              type: 'tool.completed',
+              created_at: seg1ToolEndIso,
+              payload: { tool_call_id: 'tc-1', tool_name: 'workbench_write_staging', is_error: false, output: { written: ['App.tsx'] } },
+            },
+            {
+              seq: 3,
+              run_id: 'run-multi-1',
+              type: 'assistant.delta',
+              created_at: seg1TextEndIso,
+              payload: { delta: '阶段一完成。' },
+            },
+            {
+              seq: 4,
+              run_id: 'run-multi-1',
+              type: 'tool.started',
+              created_at: askPauseIso,
+              payload: { tool_call_id: 'ask-1', tool_name: 'ask_user', input: { questions: [] } },
+            },
+            {
+              seq: 5,
+              run_id: 'run-multi-1',
+              type: 'question.asked',
+              created_at: askPauseIso,
+              payload: { question: { question_id: 'q1', questions: [] } },
+            },
+            {
+              seq: 6,
+              run_id: 'run-multi-1',
+              type: 'question.answered',
+              created_at: askResumeIso,
+              payload: {},
+            },
+            {
+              seq: 7,
+              run_id: 'run-multi-1',
+              type: 'tool.started',
+              created_at: seg2StartIso,
+              payload: { tool_call_id: 'tc-2', tool_name: 'workbench_verify', input: {} },
+            },
+            {
+              seq: 8,
+              run_id: 'run-multi-1',
+              type: 'tool.completed',
+              created_at: endIso,
+              payload: { tool_call_id: 'tc-2', tool_name: 'workbench_verify', is_error: false, output: { ok: true } },
+            },
+            {
+              seq: 9,
+              run_id: 'run-multi-1',
+              type: 'assistant.delta',
+              created_at: endIso,
+              payload: { delta: '全部完成。' },
+            },
+          ],
+        }),
+        workbenchBuildCancel: vi.fn(),
+        workbenchBuildSession: vi.fn(),
+      },
+      getAppId: () => 'pomodoro',
+      getProfile: () => 'workbench-build',
+    });
+
+    const stream = await transport.sendMessages({
+      trigger: 'submit-message',
+      chatId: 'chat-multi-1',
+      messageId: undefined,
+      abortSignal: undefined,
+      messages: [
+        { id: 'u1', role: 'user', parts: [{ type: 'text', text: '做个番茄时钟' }] },
+      ],
+    });
+
+    const chunks = await readAllChunks(stream);
+    const midMetadataChunk = chunks.find(
+      (chunk) =>
+        chunk.type === 'message-metadata' &&
+        Boolean((chunk as { messageMetadata?: WorkbenchMessageMetadata }).messageMetadata?.chainDurations),
+    ) as { messageMetadata?: WorkbenchMessageMetadata } | undefined;
+
+    expect(midMetadataChunk?.messageMetadata).toEqual({
+      startedAt: Date.parse(startIso),
+      chainDurations: {
+        'tc-1': 109_000,
+      },
+      activeChainStartedAt: Date.parse(askResumeIso),
+    });
+
+    const finishChunk = chunks.at(-1) as { type: string; messageMetadata?: WorkbenchMessageMetadata };
+    expect(finishChunk.type).toBe('finish');
+    // Wait time = 60s (10:01:55 -> 10:02:55) excluded:
+    // total active = 342s - 60s = 282s
+    // seg 1 = 10:01:49 - 10:00:00 = 109s (1m 49s)
+    // seg 2 = 10:05:42 - 10:02:55 = 167s (2m 47s)
+    expect(finishChunk.messageMetadata).toEqual({
+      startedAt: Date.parse(startIso),
+      completedAt: Date.parse(endIso),
+      durationMs: 282_000,
+      chainDurations: {
+        'tc-1': 109_000,
+        'tc-2': 167_000,
+      },
+    });
   });
 
   it('formats elapsed durations cleanly for seconds and minutes', () => {

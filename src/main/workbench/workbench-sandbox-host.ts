@@ -1671,13 +1671,18 @@ const SANDBOX_BOOTSTRAP_JS = `
     }
 
     window.addEventListener('error', (event) => {
-      recordConsoleError('error', event.message || 'Uncaught sandbox error', event.error?.stack || '');
+      const rawMsg = typeof event.message === 'string' ? event.message : '';
+      if (/^ResizeObserver loop (completed with undelivered notifications|limit exceeded)/i.test(rawMsg)) {
+        event.stopImmediatePropagation?.();
+        return;
+      }
+      recordConsoleError('error', rawMsg || 'Uncaught sandbox error', event.error?.stack || '');
       if (!activeAppId) return;
       window.parent.postMessage({
         channel: 'seed-workbench:runtime-error',
         appId: activeAppId,
         source: activeBundleSource,
-        message: event.message || 'Uncaught sandbox error',
+        message: rawMsg || 'Uncaught sandbox error',
         stack: event.error?.stack || '',
       }, '*');
     });

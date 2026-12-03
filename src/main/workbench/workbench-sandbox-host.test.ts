@@ -86,6 +86,7 @@ describe('workbench-sandbox-host incremental mount diff', () => {
     expect(bootstrapJs).not.toContain('seed-workbench:page-inspect-complete');
     expect(bootstrapJs).toContain('unhandledrejection');
     expect(bootstrapJs).toContain('data-wb-error-boundary');
+    expect(bootstrapJs).toContain('ResizeObserver loop');
 
     const bodyWithoutImports = bootstrapJs
       .split('\n')

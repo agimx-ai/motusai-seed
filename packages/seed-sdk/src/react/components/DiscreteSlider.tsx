@@ -48,9 +48,20 @@ export function DiscreteSlider({
     const track = trackRef.current;
     const measure = () => setWidth(track.clientWidth);
     measure();
-    const resize = new ResizeObserver(measure);
+    if (typeof ResizeObserver === 'undefined') return;
+    let rafId = 0;
+    const resize = new ResizeObserver(() => {
+      if (rafId) window.cancelAnimationFrame(rafId);
+      rafId = window.requestAnimationFrame(() => {
+        rafId = 0;
+        measure();
+      });
+    });
     resize.observe(track);
-    return () => resize.disconnect();
+    return () => {
+      if (rafId) window.cancelAnimationFrame(rafId);
+      resize.disconnect();
+    };
   }, [active]);
 
   useEffect(() => {
