@@ -101,6 +101,18 @@ export default function App() {
   useEffect(() => pluginSidebar.onOpenSettings((pluginId, target) => {
     dispatchHistory({ type: 'open', page: { view: 'plugins', pluginId, settingsTarget: target, query: '' } });
   }), []);
+  useEffect(() => pluginSidebar.onOpenWorkbench(async (workbenchId) => {
+    if (!window.motusSeed) return false;
+    const res = await window.motusSeed.workbenchCall<{ appId: string }>({
+      type: 'cloud.open_shared',
+      workbenchId,
+    });
+    if (!res?.appId) return false;
+    await workbenchSidebar.refresh();
+    dispatchHistory({ type: 'open', page: { view: 'workbench' } });
+    workbenchSidebar.dispatchAction({ type: 'select', appId: res.appId });
+    return true;
+  }), []);
   useEffect(() => pluginSidebar.onRemove((key) => {
     dispatchHistory({ type: 'remove', matches: (page) => page.view === 'plugin-view' && page.pluginRoute.key === key });
   }), []);

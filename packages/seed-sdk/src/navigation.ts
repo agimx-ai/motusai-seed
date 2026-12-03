@@ -27,4 +27,6 @@ export type PluginNavigation = {
   create(options: PluginNavigationOptions): PluginNavigationHandle;
   /** Open this plugin's settings under Plugins. Pass only small, non-secret identifiers. */
   openSettings?(params?: Readonly<Record<string, string>>): boolean;
+  /** Open a shared cloud workbench by its remote workbench ID in the host workbench area. */
+  openWorkbench?(workbenchId: string): Promise<boolean>;
 };

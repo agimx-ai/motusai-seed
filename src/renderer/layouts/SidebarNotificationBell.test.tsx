@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import i18next from 'i18next';
 import { I18nextProvider } from 'react-i18next';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { pluginSidebar } from '../features/plugins/plugin-sidebar';
 import { seedI18nResources } from '../i18n/resources';
 import { SidebarNotificationBell } from './SidebarNotificationBell';
 
@@ -125,5 +126,42 @@ describe('SidebarNotificationBell notification center popover', () => {
     await waitFor(() => {
       expect(screen.queryByRole('dialog', { name: '通知' })).toBeNull();
     });
+  });
+
+  it('aggregates and renders plugin-registered notifications dynamically and clears when badge becomes 0', async () => {
+    const owner = pluginSidebar.attach('com.example.edge');
+    const onSelect = vi.fn();
+    const handle = owner.api.register({
+      id: 'wb-notifications',
+      title: '工作台通知',
+      description: '有 2 条未读工作台分享或更新',
+      icon: 'users',
+      badge: 2,
+      parent: { host: 'notifications' },
+      onSelect,
+    });
+
+    try {
+      renderBell({ pluginUpdateCount: 1 });
+      const bell = screen.getByRole('button', { name: '3 条通知' });
+      fireEvent.click(bell);
+
+      expect(await screen.findByRole('dialog', { name: '通知' })).toBeTruthy();
+      expect(screen.getByText('工作台通知')).toBeTruthy();
+      expect(screen.getByText('有 2 条未读工作台分享或更新')).toBeTruthy();
+
+      fireEvent.click(screen.getByRole('button', { name: /工作台通知/ }));
+      expect(onSelect).toHaveBeenCalledOnce();
+      await waitFor(() => {
+        expect(screen.queryByRole('dialog', { name: '通知' })).toBeNull();
+      });
+
+      handle.update({ badge: 0 });
+      await waitFor(() => {
+        expect(screen.getByRole('button', { name: '1 条通知' })).toBeTruthy();
+      });
+    } finally {
+      owner.dispose();
+    }
   });
 });

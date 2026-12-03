@@ -1,13 +1,15 @@
 import { Tooltip } from '@motus-ai/seed-sdk/react';
 import { Bell, Blocks, BookOpen, ChevronRight } from 'lucide-react';
 import { animate, AnimatePresence, motion, useMotionValue } from 'motion/react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { LiquidGlassPopover, LiquidGlassSection, type LiquidGlassAnchor } from '../components/LiquidGlass';
 import { notificationCountColors } from '../components/NavigationCount';
+import { pluginSidebar } from '../features/plugins/plugin-sidebar';
 import { useReducedMotion } from '../hooks/use-reduced-motion';
 import { cx } from '../lib/display';
+import { SidebarEntryIcon } from './SidebarNavigation';
 
 const digitRoll = {
   enter: (direction: number) => ({ y: `${direction * 100}%` }),
@@ -29,7 +31,16 @@ export function SidebarNotificationBell({
   onShowExperienceTips: () => void;
 }) {
   const { t } = useTranslation();
-  const count = pluginUpdateCount + experienceTipCount;
+  const sidebarEntries = useSyncExternalStore(pluginSidebar.subscribe, pluginSidebar.snapshot);
+  const pluginNotifications = sidebarEntries.filter(
+    (entry) =>
+      entry.parent &&
+      'host' in entry.parent &&
+      entry.parent.host === 'notifications' &&
+      (entry.badge ?? 0) > 0,
+  );
+  const pluginNotificationCount = pluginNotifications.reduce((sum, entry) => sum + (entry.badge ?? 0), 0);
+  const count = pluginUpdateCount + experienceTipCount + pluginNotificationCount;
   const label = count > 0 ? t('nav.notificationsCount', { count }) : t('nav.notifications');
   const reducedMotion = useReducedMotion();
   const swing = useMotionValue(0);
@@ -215,6 +226,36 @@ export function SidebarNotificationBell({
                     <ChevronRight size={14} className="shrink-0 text-muted-foreground" aria-hidden="true" />
                   </button>
                 )}
+                {pluginNotifications.map((entry) => {
+                  const itemCount = entry.badge ?? 0;
+                  return (
+                    <button
+                      key={entry.key}
+                      type="button"
+                      onClick={() => {
+                        setOpen(false);
+                        pluginSidebar.open(entry.key);
+                      }}
+                      className="flex w-full cursor-pointer items-center gap-2.5 px-2.5 py-2 text-left transition-colors hover:bg-black/[0.04] focus-visible:bg-black/[0.04] focus-visible:outline-none dark:hover:bg-white/[0.08] dark:focus-visible:bg-white/[0.08]"
+                    >
+                      <span className="grid h-7 w-7 shrink-0 place-items-center rounded-lg bg-info-soft text-info">
+                        <SidebarEntryIcon name={entry.icon} sources={entry.iconSources} size={15} />
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-[12.5px] font-medium text-foreground">{entry.title}</span>
+                        {entry.description && (
+                          <span className="block truncate text-[11px] text-muted-foreground">{entry.description}</span>
+                        )}
+                      </span>
+                      <span
+                        className={`grid h-5 min-w-5 shrink-0 place-items-center rounded-full px-1.5 text-[10.5px] font-semibold leading-none ${notificationCountColors}`}
+                      >
+                        {itemCount > 99 ? '99+' : itemCount}
+                      </span>
+                      <ChevronRight size={14} className="shrink-0 text-muted-foreground" aria-hidden="true" />
+                    </button>
+                  );
+                })}
               </LiquidGlassSection>
             )}
           </LiquidGlassPopover>,

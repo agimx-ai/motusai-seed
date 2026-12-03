@@ -255,14 +255,15 @@ export function SidebarNavigation({
       () => onNavigate(id),
     );
 
-  // Hoist top-level plugin entries (excluding quick-actions, which belong exclusively to the top '+' menu)
+  // Hoist top-level plugin entries (excluding quick-actions and notifications host slots)
   const topLevelPluginEntries = entries.filter(
     (entry) =>
       !entry.parent ||
       ('host' in entry.parent &&
         entry.parent.host !== 'plugins' &&
         entry.parent.host !== 'experience-tips' &&
-        entry.parent.host !== 'quick-actions'),
+        entry.parent.host !== 'quick-actions' &&
+        entry.parent.host !== 'notifications'),
   );
 
   const handleNewWorkbench = () => {

@@ -8,7 +8,8 @@ export type PluginPageTarget = PluginViewTarget | PluginSettingsTarget;
 export type PluginSidebarRoute = PluginViewTarget & { key: string; pluginId: string; title: string };
 type Owner = { items: Map<string, RegisteredItem>; resolveResource?: PluginResources['url'] };
 const idPattern = /^[a-z][a-z0-9._-]{0,127}$/;
-const hostSlots = new Set(['overview', 'plugins', 'activity', 'quick-actions']);
+const workbenchIdPattern = /^[a-zA-Z0-9._-]{1,128}$/;
+const hostSlots = new Set(['overview', 'plugins', 'activity', 'quick-actions', 'notifications']);
 const empty: readonly PluginSidebarEntry[] = Object.freeze([]);
 
 function validatePageParams(params: Readonly<Record<string, string>>) {
@@ -23,6 +24,7 @@ export class PluginSidebarRegistry {
   private readonly listeners = new Set<() => void>();
   private readonly routeListeners = new Set<(route: PluginSidebarRoute) => void>();
   private readonly settingsListeners = new Set<(pluginId: string, target: PluginSettingsTarget) => void>();
+  private readonly workbenchListeners = new Set<(workbenchId: string) => boolean | Promise<boolean>>();
   private readonly removalListeners = new Set<(key: string) => void>();
   private entries: readonly PluginSidebarEntry[] = empty;
   readonly subscribe = (listener: () => void) => {
@@ -42,6 +44,12 @@ export class PluginSidebarRegistry {
     this.settingsListeners.add(listener);
     return () => { this.settingsListeners.delete(listener); };
   }
+  onOpenWorkbench(listener: (workbenchId: string) => boolean | Promise<boolean>) {
+    this.workbenchListeners.add(listener);
+    return () => {
+      this.workbenchListeners.delete(listener);
+    };
+  }
 
   /** An item was explicitly removed, rather than temporarily withdrawn during frontend replacement. */
   onRemove(listener: (key: string) => void) {
@@ -54,6 +62,7 @@ export class PluginSidebarRegistry {
   attach(pluginId: string, resolveResource?: PluginResources['url']): {
     api: PluginSidebar;
     openSettings(params?: Readonly<Record<string, string>>): boolean;
+    openWorkbench(workbenchId: string): Promise<boolean>;
     dispose(): void;
   } {
     const owner: Owner = { items: new Map(), resolveResource };
@@ -113,6 +122,17 @@ export class PluginSidebarRegistry {
         for (const listener of this.settingsListeners) listener(pluginId, target);
         return true;
       },
+      openWorkbench: async (workbenchId) => {
+        assertCurrent();
+        const normalized = typeof workbenchId === 'string' ? workbenchId.trim() : '';
+        if (!workbenchIdPattern.test(normalized)) throw new Error('Invalid workbench identifier.');
+        if (!this.workbenchListeners.size) return false;
+        let opened = false;
+        for (const listener of this.workbenchListeners) {
+          if (await listener(normalized)) opened = true;
+        }
+        return opened;
+      },
       dispose: () => {
         if (this.owners.get(pluginId) !== owner) return;
         this.owners.delete(pluginId);
@@ -145,6 +165,7 @@ export class PluginSidebarRegistry {
       typeof item.title !== 'string' ||
       !item.title.trim() ||
       item.title.length > 160 ||
+      (item.description !== undefined && (typeof item.description !== 'string' || item.description.length > 240)) ||
       (item.view !== undefined && !idPattern.test(item.view)) ||
       (item.onSelect !== undefined && (typeof item.onSelect !== 'function' || item.view !== undefined)) ||
       (item.icon !== undefined && (typeof item.icon !== 'string' || !idPattern.test(item.icon))) ||
@@ -165,6 +186,8 @@ export class PluginSidebarRegistry {
           throw new Error('Unknown navigation extension position.');
         if (item.parent.host === 'quick-actions' && (!item.onSelect || item.badge !== undefined))
           throw new Error('Quick actions must be standalone menu actions.');
+        if (item.parent.host === 'notifications' && !item.onSelect && !item.view)
+          throw new Error('Notification items must provide a view or onSelect handler.');
       } else {
         if (Object.keys(item.parent).length !== 1 || !idPattern.test(item.parent.item))
           throw new Error('Invalid plugin navigation parent.');
@@ -192,8 +215,8 @@ export class PluginSidebarRegistry {
         seen.add(parent.item);
         if (++depth > 4) throw new Error('Plugin navigation is too deeply nested.');
         parent = candidates.get(parent.item)?.parent;
-        if (parent && 'host' in parent && parent.host === 'quick-actions')
-          throw new Error('Quick actions cannot contain navigation items.');
+        if (parent && 'host' in parent && (parent.host === 'quick-actions' || parent.host === 'notifications'))
+          throw new Error('Host slot items cannot contain child navigation items.');
       }
     }
     const { iconAsset } = item;

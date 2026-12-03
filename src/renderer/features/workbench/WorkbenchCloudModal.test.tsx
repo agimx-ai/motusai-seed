@@ -6,6 +6,7 @@ import { toast } from '@motus-ai/seed-sdk';
 import type { WorkbenchManifestAppEntry } from '@motus-ai/workbench-sdk/contracts';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { seedI18nResources } from '../../i18n/resources';
+import { pluginSidebar } from '../plugins/plugin-sidebar';
 import { WorkbenchCloudModal, parseWorkbenchIdFromInput } from './WorkbenchCloudModal';
 
 const SAMPLE_APP: WorkbenchManifestAppEntry = {
@@ -349,5 +350,63 @@ describe('WorkbenchCloudModal link copy', () => {
     expect(parseWorkbenchIdFromInput('https://edge.example.com/w/1')).toBe('');
     expect(parseWorkbenchIdFromInput('motusai-seed://workbench/1')).toBe('');
     expect(parseWorkbenchIdFromInput('https://edge.example.com/w/%E0%A4%A')).toBe('');
+  });
+
+  it('silently refreshes shared workbenches when a plugin notification badge updates while open', async () => {
+    const sharedList: Array<Record<string, unknown>> = [];
+    setupWorkbenchBridge({ sharedWithMe: sharedList });
+    const owner = pluginSidebar.attach('com.example.edge');
+    const handle = owner.api.register({
+      id: 'inbox',
+      title: '工作台通知',
+      description: '',
+      icon: 'share-2',
+      badge: 0,
+      parent: { host: 'notifications' },
+      view: 'workbench-notifications',
+    });
+
+    try {
+      render(
+        <WorkbenchCloudModal
+          open={true}
+          onClose={vi.fn()}
+          activeApp={undefined}
+          onCloudChanged={vi.fn(async () => {})}
+        />,
+      );
+
+      expect(await screen.findByText('暂无同事分享给你的工作台')).toBeTruthy();
+
+      sharedList.push({
+        id: 'wb-live-1',
+        slug: 'wb-live-1',
+        title: '实时推送的工作台',
+        description: '',
+        owner_username: 'alice',
+        owner_display_name: 'Alice',
+        data_space_id: 'ds-live-1',
+        head_seq: 1,
+        is_fork: false,
+        upstream_title: null,
+        ahead_count: 0,
+        behind_count: 0,
+        fork_count: 0,
+        share_count: 1,
+        data_record_count: 2,
+        access: {
+          role: 'shared',
+          permission: 'view_only',
+          data_access: 'read',
+        },
+        updated_at: '2026-12-03T00:00:00.000Z',
+      });
+
+      handle.update({ badge: 1, description: '1 条未读' });
+
+      expect(await screen.findByText('实时推送的工作台')).toBeTruthy();
+    } finally {
+      owner.dispose();
+    }
   });
 });

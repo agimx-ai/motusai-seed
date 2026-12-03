@@ -363,4 +363,25 @@ describe('plugin view controller lifecycle', () => {
     expect(b.controller.app.theme).toBe('light');
     await b.controller.stop();
   });
+
+  it('opens a shared workbench only while the plugin page is visible', async () => {
+    const { controller } = fixture();
+    const openListener = vi.fn(async () => true);
+    const unsubscribe = pluginSidebar.onOpenWorkbench(openListener);
+    class Custom extends Plugin {
+      onload() {}
+    }
+    try {
+      await controller.start(Custom, manifest);
+      const openWorkbench = controller.app.navigation!.openWorkbench!;
+      expect(await openWorkbench('wb-001')).toBe(false);
+      await controller.show();
+      await expect(openWorkbench('invalid id')).rejects.toThrow('Invalid workbench identifier.');
+      expect(await openWorkbench('wb-001')).toBe(true);
+      expect(openListener).toHaveBeenCalledExactlyOnceWith('wb-001');
+    } finally {
+      unsubscribe();
+      await controller.stop();
+    }
+  });
 });

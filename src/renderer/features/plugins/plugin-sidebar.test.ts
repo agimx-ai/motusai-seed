@@ -142,4 +142,55 @@ describe('plugin sidebar ownership and routing', () => {
     expect(registry.snapshot().find((entry) => entry.id === 'root')?.parent).toBeUndefined();
     expect(() => owner.api.register({ id: 'invalid', title: 'Invalid', parent: {} as any })).toThrow('parent');
   });
+
+  it('supports notifications host slot with description, badge, and view or onSelect', async () => {
+    const registry = new PluginSidebarRegistry();
+    const owner = registry.attach('com.example.notify');
+    const navigate = vi.fn();
+    registry.onOpen(navigate);
+    expect(owner.api.supportsHost?.('notifications')).toBe(true);
+    expect(() =>
+      owner.api.register({ id: 'bad-group', title: 'Group', parent: { host: 'notifications' } }),
+    ).toThrow('view or onSelect');
+
+    const handle = owner.api.register({
+      id: 'inbox',
+      title: 'Shared Items',
+      description: '2 unread shares',
+      icon: 'users',
+      badge: 2,
+      parent: { host: 'notifications' },
+      view: 'notifications',
+    });
+    expect(registry.snapshot()[0]).toMatchObject({
+      id: 'inbox',
+      description: '2 unread shares',
+      badge: 2,
+      parent: { host: 'notifications' },
+    });
+    expect(() =>
+      owner.api.register({ id: 'nested', title: 'Nested', parent: { item: 'inbox' }, view: 'sub' }),
+    ).toThrow('cannot contain child');
+
+    handle.update({ badge: 0, description: 'All caught up' });
+    expect(registry.snapshot()[0]).toMatchObject({ badge: 0, description: 'All caught up' });
+    expect(await owner.api.open('inbox')).toBe(true);
+    expect(navigate).toHaveBeenCalledWith(expect.objectContaining({ pluginId: 'com.example.notify', view: 'notifications' }));
+    owner.dispose();
+  });
+
+  it('validates and dispatches openWorkbench requests only when a listener is registered', async () => {
+    const registry = new PluginSidebarRegistry();
+    const owner = registry.attach('com.example.notify');
+    expect(await owner.openWorkbench('wb-123')).toBe(false);
+    await expect(owner.openWorkbench('bad id with spaces')).rejects.toThrow('Invalid workbench identifier.');
+
+    const listener = vi.fn(async () => true);
+    const off = registry.onOpenWorkbench(listener);
+    expect(await owner.openWorkbench('  wb_share-01  ')).toBe(true);
+    expect(listener).toHaveBeenCalledExactlyOnceWith('wb_share-01');
+    off();
+    owner.dispose();
+    await expect(owner.openWorkbench('wb-123')).rejects.toThrow('no longer active');
+  });
 });

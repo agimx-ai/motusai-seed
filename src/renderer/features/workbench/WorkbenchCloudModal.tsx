@@ -17,7 +17,7 @@ import {
   Trash2,
   Users,
 } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from '@motus-ai/seed-sdk';
 import {
@@ -37,8 +37,17 @@ import {
 import type { WorkbenchManifestAppEntry } from '@motus-ai/workbench-sdk/contracts';
 import { LiquidGlassPopover, LiquidGlassSection } from '../../components/LiquidGlass';
 import { userFacingErrorMessage } from '../../lib/errors';
+import { pluginSidebar } from '../plugins/plugin-sidebar';
 import { WorkbenchScopePicker, type OrgDirectory } from './WorkbenchScopePicker';
 import type { WorkbenchPopoverAnchor } from './workbench-sidebar-store';
+
+function getNotificationsSlotSignature(): string {
+  return pluginSidebar
+    .snapshot()
+    .filter((entry) => entry.parent && 'host' in entry.parent && entry.parent.host === 'notifications')
+    .map((entry) => `${entry.key}:${entry.badge ?? 0}:${entry.description ?? ''}`)
+    .join('|');
+}
 
 export type CloudWorkbenchSummary = {
   id: string;
@@ -259,8 +268,9 @@ export function WorkbenchCloudModal({
     return presetLabels.preview_only;
   };
 
-  const loadCloudState = useCallback(async () => {
-    setLoading(true);
+  const loadCloudState = useCallback(async (options?: { silent?: boolean }) => {
+    const silent = options?.silent === true;
+    if (!silent) setLoading(true);
     try {
       const avail = await window.motusSeed.workbenchCall<{ available: boolean }>({
         type: 'cloud.available',
@@ -325,11 +335,11 @@ export function WorkbenchCloudModal({
       const msg = userFacingErrorMessage(error);
       if (/not connected|not_connected|尚未连接/i.test(msg)) {
         setCloudConnected(false);
-      } else {
+      } else if (!silent) {
         toast.error(msg);
       }
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, [activeApp]);
 
@@ -348,13 +358,27 @@ export function WorkbenchCloudModal({
     }
   }, []);
 
+  const lastNotificationsSigRef = useRef('');
+
   useEffect(() => {
     if (!open) return;
     setTab(activeApp ? 'publish' : 'shared');
     setShowCommitInput(false);
     setPickerOpen(false);
+    lastNotificationsSigRef.current = getNotificationsSlotSignature();
     void loadCloudState();
   }, [open, activeApp, loadCloudState]);
+
+  useEffect(() => {
+    if (!open) return;
+    lastNotificationsSigRef.current = getNotificationsSlotSignature();
+    return pluginSidebar.subscribe(() => {
+      const nextSig = getNotificationsSlotSignature();
+      if (nextSig === lastNotificationsSigRef.current) return;
+      lastNotificationsSigRef.current = nextSig;
+      void loadCloudState({ silent: true });
+    });
+  }, [open, loadCloudState]);
 
   useEffect(() => {
     if (!open) return;
