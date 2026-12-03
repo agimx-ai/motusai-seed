@@ -238,6 +238,7 @@ function beginPanelWidthDrag(
 
 function deriveInitialAppName(prompt: string, fallback = '新微应用'): string {
   const cleaned = stripInlineDatasetTokens(prompt)
+    .replace(/^\/plan\s+/i, '')
     .replace(/^(请|帮我|给我|帮忙|做一个|构建一个|创建一个|build\s+a\s+|create\s+a\s+)/i, '')
     .replace(/[\r\n]+/g, ' ')
     .trim();
@@ -1491,6 +1492,7 @@ export function WorkbenchPage({ resolvedTheme, active = true }: WorkbenchPagePro
   const handleStartFromHero = async (input: {
     prompt: string;
     stylePrompt?: string;
+    buildMode?: 'direct' | 'plan';
     attachments?: WorkbenchBuildAttachment[];
     model?: string;
     thinking?: string;
@@ -1554,6 +1556,7 @@ export function WorkbenchPage({ resolvedTheme, active = true }: WorkbenchPagePro
       setPendingPrompt({
         id: `hero-${Date.now()}`,
         text: input.prompt,
+        ...(input.buildMode ? { buildMode: input.buildMode } : {}),
         ...(input.attachments?.length ? { attachments: input.attachments } : {}),
         ...(input.stylePrompt?.trim() ? { stylePrompt: input.stylePrompt.trim() } : {}),
         ...(input.model ? { model: input.model } : {}),

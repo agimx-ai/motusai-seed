@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import type {
   BuiltinAgentCustomProviderId,
+  BuiltinAgentDualModelConfig,
   BuiltinAgentModelProfile,
   BuiltinAgentProviderId,
 } from '../shared/agent-runtime.js';
@@ -19,6 +20,7 @@ export const CUSTOM_PROVIDERS = [
 export type BrainConfig = {
   model_profiles: BuiltinAgentModelProfile[];
   default_model_profile_id: string;
+  dual_model_routing: BuiltinAgentDualModelConfig;
   system_prompt: string;
 };
 
@@ -111,6 +113,34 @@ export function isModelProfileConfigured(profile: BuiltinAgentModelProfile | und
   return Boolean(profile?.model && (profile.provider === 'seed' || profile.api_key));
 }
 
+export function normalizeDualModelConfig(
+  rawValue: unknown,
+  config: Pick<BrainConfig, 'model_profiles' | 'default_model_profile_id'>,
+): BuiltinAgentDualModelConfig {
+  const input = asObject(rawValue);
+  const configuredIds = new Set(
+    config.model_profiles.filter((item) => isModelProfileConfigured(item)).map((item) => item.id),
+  );
+  const fallbackId =
+    (config.default_model_profile_id && configuredIds.has(config.default_model_profile_id)
+      ? config.default_model_profile_id
+      : '') ||
+    config.model_profiles.find((item) => isModelProfileConfigured(item))?.id ||
+    config.model_profiles[0]?.id ||
+    '';
+
+  const pickValid = (rawId: unknown): string => {
+    const id = String(rawId || '').trim();
+    return id && configuredIds.has(id) ? id : fallbackId;
+  };
+
+  return {
+    enabled: input.enabled === true && configuredIds.size > 0,
+    planner_model_profile_id: pickValid(input.planner_model_profile_id),
+    executor_model_profile_id: pickValid(input.executor_model_profile_id),
+  };
+}
+
 export function syncHostedModels(
   config: BrainConfig,
   hostedModels: HostedModelCatalogEntry[],
@@ -129,17 +159,20 @@ export function syncHostedModels(
     profiles.find(isModelProfileConfigured)?.id ||
     profiles[0]?.id ||
     '';
+  const prevDual = JSON.stringify(config.dual_model_routing);
   const changed =
     JSON.stringify(profiles) !== JSON.stringify(config.model_profiles) || defaultId !== config.default_model_profile_id;
   config.model_profiles.splice(0, config.model_profiles.length, ...profiles);
   config.default_model_profile_id = defaultId;
-  return changed;
+  config.dual_model_routing = normalizeDualModelConfig(config.dual_model_routing, config);
+  return changed || JSON.stringify(config.dual_model_routing) !== prevDual;
 }
 
 export function normalizeBrainConfig(
   customValue: unknown,
   hostedModels: HostedModelCatalogEntry[] = [],
   hostedValue?: unknown,
+  dualRoutingValue?: unknown,
 ): BrainConfig {
   const custom = asObject(customValue);
   const customProfiles = Array.isArray(custom.profiles)
@@ -151,9 +184,19 @@ export function normalizeBrainConfig(
   const config: BrainConfig = {
     model_profiles: customProfiles,
     default_model_profile_id: preferredId,
+    dual_model_routing: {
+      enabled: false,
+      planner_model_profile_id: '',
+      executor_model_profile_id: '',
+    },
     system_prompt: builtInSystemPrompt,
   };
   syncHostedModels(config, hostedModels, preferredId);
+  if (dualRoutingValue !== undefined) {
+    config.dual_model_routing = normalizeDualModelConfig(dualRoutingValue, config);
+  } else if (custom.dual_model_routing !== undefined) {
+    config.dual_model_routing = normalizeDualModelConfig(custom.dual_model_routing, config);
+  }
   return config;
 }
 

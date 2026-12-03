@@ -4,6 +4,7 @@ import type {
   BuiltinAgentRunEvent,
   BuiltinAgentSessionMessage,
   WorkbenchAssistantProfile,
+  WorkbenchBuildMode,
 } from '../../../shared/agent-runtime';
 import type { WorkbenchBuildAttachment } from '../../../shared/contracts';
 import { userFacingErrorMessage } from '../../lib/errors';
@@ -49,6 +50,7 @@ export type WorkbenchChatTransportApi = Pick<
 export type ElectronWorkbenchChatTransportOptions = {
   getAppId: () => string;
   getProfile?: () => WorkbenchAssistantProfile;
+  getBuildMode?: () => WorkbenchBuildMode | undefined;
   getModel?: () => string | undefined;
   getThinking?: () => string | undefined;
   translate?: (key: string, defaultValue: string) => string;
@@ -91,11 +93,12 @@ function tryParseJson(value: string): unknown {
 }
 
 const MAX_ACTIVE_STEP_GAP_MS = 10 * 60 * 1000;
+const HUMAN_WAIT_TOOL_NAMES = new Set(['ask_user', 'present_plan']);
 
 /**
  * Converts persisted Seed built-in agent session messages into canonical Vercel AI SDK UIMessages,
  * merging assistant tool calls and subsequent toolResult entries into collapsible dynamic-tool parts,
- * while excluding human ask_user waits and long sleep/restart gaps from active elapsed duration.
+ * while excluding human ask_user/present_plan waits and long sleep/restart gaps from active elapsed duration.
  */
 export function sessionMessagesToUIMessages(messages: BuiltinAgentSessionMessage[]): WorkbenchUIMessage[] {
   const result: WorkbenchUIMessage[] = [];
@@ -225,7 +228,7 @@ export function sessionMessagesToUIMessages(messages: BuiltinAgentSessionMessage
       }
       if (msg.tool_calls?.length) {
         for (const call of msg.tool_calls) {
-          if (call.name === 'ask_user') {
+          if (HUMAN_WAIT_TOOL_NAMES.has(call.name)) {
             closeCurrentChain();
             if (call.id) {
               pendingHumanWaitCallIds.add(call.id);
@@ -290,7 +293,7 @@ export function sessionMessagesToUIMessages(messages: BuiltinAgentSessionMessage
       } else {
         const target = ensureAssistant(`assistant-tool-${msg.id}`, msg.created_at);
         const toolCallId = msg.tool_call_id || `call-${msg.id}`;
-        if ((msg.tool_name || 'workbench_tool') !== 'ask_user' && currentChainKey === null) {
+        if (!HUMAN_WAIT_TOOL_NAMES.has(msg.tool_name || 'workbench_tool') && currentChainKey === null) {
           currentChainKey = toolCallId;
         }
         if (currentChainKey !== null) {
@@ -331,6 +334,7 @@ export class ElectronWorkbenchChatTransport implements ChatTransport<WorkbenchUI
   readonly resumeStreamIsReplay = true;
   private readonly getAppId: () => string;
   private readonly getProfile: () => WorkbenchAssistantProfile;
+  private readonly getBuildMode?: () => WorkbenchBuildMode | undefined;
   private readonly getModel?: () => string | undefined;
   private readonly getThinking?: () => string | undefined;
   private readonly translate?: (key: string, defaultValue: string) => string;
@@ -350,6 +354,7 @@ export class ElectronWorkbenchChatTransport implements ChatTransport<WorkbenchUI
   constructor(options: ElectronWorkbenchChatTransportOptions) {
     this.getAppId = options.getAppId;
     this.getProfile = options.getProfile ?? (() => 'workbench-build');
+    this.getBuildMode = options.getBuildMode;
     this.getModel = options.getModel;
     this.getThinking = options.getThinking;
     this.translate = options.translate;
@@ -435,12 +440,18 @@ export class ElectronWorkbenchChatTransport implements ChatTransport<WorkbenchUI
       typeof bodyRecord?.stylePrompt === 'string' && bodyRecord.stylePrompt.trim()
         ? bodyRecord.stylePrompt.trim()
         : undefined;
+    const bodyBuildMode =
+      bodyRecord?.buildMode === 'direct' || bodyRecord?.buildMode === 'plan'
+        ? bodyRecord.buildMode
+        : undefined;
+    const buildMode = bodyBuildMode ?? this.getBuildMode?.();
     this.submittingKeys.add(mapKey);
     let submitted: { run_id: string };
     try {
       submitted = await this.api.workbenchBuildSubmit({
         ...(appId ? { appId } : {}),
         ...(profile !== 'workbench-build' ? { profile } : {}),
+        ...(buildMode && buildMode !== 'direct' ? { buildMode } : {}),
         text,
         ...(model ? { model } : {}),
         ...(thinking ? { thinking } : {}),
@@ -702,7 +713,7 @@ export class ElectronWorkbenchChatTransport implements ChatTransport<WorkbenchUI
                   const toolCallId = String(evt.payload.tool_call_id || `tool-${++partCounter}`);
                   const toolName = String(evt.payload.tool_name || 'workbench_tool');
                   const evtMs = parseTimestamp(evt.created_at) ?? Date.now();
-                  if (toolName === 'ask_user') {
+                  if (HUMAN_WAIT_TOOL_NAMES.has(toolName)) {
                     finalizeOpenChain(evtMs);
                     chainClosedByBoundary = true;
                     lastBoundaryEndMs = evtMs;
@@ -724,7 +735,7 @@ export class ElectronWorkbenchChatTransport implements ChatTransport<WorkbenchUI
                       ? Object.keys(inputObj.files as Record<string, unknown>)
                       : undefined;
                   const phase: WorkbenchCanvasAiPhase =
-                    toolName === 'ask_user' || toolName === 'workbench_inspect_page'
+                    HUMAN_WAIT_TOOL_NAMES.has(toolName) || toolName === 'workbench_inspect_page'
                       ? 'idle'
                       : toolName === 'workbench_write_staging' || toolName === 'workbench_create_app'
                         ? 'edit'

@@ -546,6 +546,10 @@ export type SeedApi = {
   uninstallPlugin(pluginId: string): Promise<boolean>;
   agentSettingsSnapshot(): Promise<BuiltinAgentSettingsSnapshot>;
   agentSelectDefaultModel(profileId: string): Promise<{ default_model_profile_id: string }>;
+  agentSaveDualModelRouting(input: import('./agent-runtime').BuiltinAgentDualModelConfig): Promise<{
+    dual_model_routing: import('./agent-runtime').BuiltinAgentDualModelConfig;
+    models: BuiltinAgentModelSummary[];
+  }>;
   agentSaveCustomModels(input: {
     profiles: Array<{
       id?: string;
@@ -606,6 +610,7 @@ export type SeedApi = {
     text: string;
     model?: string;
     thinking?: string;
+    buildMode?: import('./agent-runtime').WorkbenchBuildMode;
     attachments?: WorkbenchBuildAttachment[];
     stylePrompt?: string;
   }): Promise<{ run_id: string; session_id: string; status: import('./agent-runtime').BuiltinAgentRunState['status'] }>;
@@ -734,6 +739,7 @@ export const ipcChannels = {
   uninstallPlugin: 'seed:plugins:uninstall',
   agentSettingsSnapshot: 'seed:agent:settings-snapshot',
   agentSelectDefaultModel: 'seed:agent:select-default-model',
+  agentSaveDualModelRouting: 'seed:agent:save-dual-model-routing',
   agentSaveCustomModels: 'seed:agent:save-custom-models',
   agentSetMemoryMode: 'seed:agent:set-memory-mode',
   agentRemoveMemory: 'seed:agent:remove-memory',

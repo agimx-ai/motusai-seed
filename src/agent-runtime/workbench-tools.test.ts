@@ -10,6 +10,7 @@ import {
 } from '@motus-ai/workbench-sdk/runtime-docs';
 import {
   buildInteractiveQuestionTool,
+  buildPresentPlanTool,
   buildWorkbenchBuildTools,
   buildWorkbenchCopilotTools,
   formatDataCatalogForContext,
@@ -319,6 +320,7 @@ describe('ask_user interactive question tool', () => {
 
     expect(askUser).toHaveBeenCalledWith(
       {
+        kind: 'questions',
         title: '确认统计口径',
         toolCallId: 'tc-ask-1',
         questions: [
@@ -356,6 +358,80 @@ describe('ask_user interactive question tool', () => {
         {} as never,
       ),
     ).rejects.toThrow('at least 2 non-empty options');
+  });
+
+  it('normalizes present_plan and distinguishes approved vs revise decisions', async () => {
+    const askPlan = vi
+      .fn()
+      .mockResolvedValueOnce({
+        question_id: 'q-plan-1',
+        answers: [
+          {
+            question_id: 'plan_decision',
+            question: 'Proceed with this build plan?',
+            selected: ['approve'],
+          },
+        ],
+      })
+      .mockResolvedValueOnce({
+        question_id: 'q-plan-2',
+        answers: [
+          {
+            question_id: 'plan_decision',
+            question: 'Proceed with this build plan?',
+            selected: ['revise'],
+            other_text: '请增加按部门筛选',
+          },
+        ],
+      });
+
+    const tool = buildPresentPlanTool(askPlan);
+    expect(tool.name).toBe('present_plan');
+
+    const approvedRes = await tool.execute(
+      'tc-plan-1',
+      {
+        title: '库存看板构建方案',
+        summary: '分为顶部 KPI、筛选栏和明细表三部分。',
+        steps: ['绑定库存主数据集', '搭建页面与筛选栏', '验证页面并发布'],
+        plan_markdown: '### 页面结构\n- KPI 卡片\n- 筛选列表',
+      },
+      undefined,
+      undefined,
+      {} as never,
+    );
+
+    expect(askPlan).toHaveBeenCalledWith(
+      expect.objectContaining({
+        kind: 'plan',
+        title: '库存看板构建方案',
+        toolCallId: 'tc-plan-1',
+        plan_summary: '分为顶部 KPI、筛选栏和明细表三部分。',
+        plan_steps: ['绑定库存主数据集', '搭建页面与筛选栏', '验证页面并发布'],
+      }),
+      undefined,
+    );
+    expect(approvedRes.details).toMatchObject({
+      status: 'approved',
+      question_id: 'q-plan-1',
+    });
+
+    const reviseRes = await tool.execute(
+      'tc-plan-2',
+      {
+        title: '修改后的库存看板方案',
+        summary: '补充筛选字段后的方案',
+        plan_markdown: '### 变更说明\n新增部门维度筛选。',
+      },
+      undefined,
+      undefined,
+      {} as never,
+    );
+    expect(reviseRes.details).toMatchObject({
+      status: 'revise',
+      question_id: 'q-plan-2',
+      feedback: '请增加按部门筛选',
+    });
   });
 
   it('hard-locks workbench-build tools to bound appId, omits workbench_create_app, and blocks cross-app writes', async () => {

@@ -131,7 +131,15 @@
     "skillsTitle": "Installed Skills",
     "noSkills": "No local skills installed yet",
     "toolsTitle": "Built-in tools",
-    "remove": "Remove"
+    "remove": "Remove",
+    "dualModel": {
+      "toggleTitle": "Split planning & execution models",
+      "toggleDesc": "Use a stronger planner model to design the plan in Workbench, then switch to an executor model once confirmed",
+      "plannerModel": "Planner model",
+      "plannerModelDesc": "Handles requirements analysis and architectural planning. Choose a high-reasoning model",
+      "executorModel": "Executor model",
+      "executorModelDesc": "Implements edits, builds, and verification. Choose a faster, cost-effective model"
+    }
   },
   "common": {
     "appName": "MotusAI Seed",
@@ -788,6 +796,7 @@
       "writeKv": "Save local state",
       "exportFile": "Export file",
       "askUser": "Confirm requirements",
+      "presentPlan": "Present build plan",
       "summary": {
         "issuesToFix": "{{count}} issue(s)",
         "verifyFailed": "Failed",
@@ -909,7 +918,8 @@
       "maxOutput": "{{size}} output",
       "customProvider": "Custom API",
       "otherProvider": "Other",
-      "multiplier": "{{value}} rate"
+      "multiplier": "{{value}} rate",
+      "dualModelShortName": "Auto Split"
     },
     "voice": {
       "input": "Voice input",
@@ -921,6 +931,26 @@
       "transcribing": "Transcribing…",
       "unsupported": "Voice input is not supported in this environment",
       "noSpeech": "No clear speech detected. Please try again"
+    },
+    "buildMode": {
+      "tooltip": "Enable Plan First (or type /plan): ask clarifying questions if needed and confirm the plan before building",
+      "tooltipActive": "Plan First active: clarify & confirm plan before building (click to turn off)",
+      "slashMenuTitle": "Quick commands",
+      "slashMenuHint": "Enter / Tab apply",
+      "plan": "Plan first",
+      "planDesc": "Clarify ambiguous points if needed, then present a plan for your approval before building"
+    },
+    "planCard": {
+      "title": "Confirm Build Plan",
+      "badge": "Pending confirmation",
+      "decisionPrompt": "Proceed to build with this plan?",
+      "approveAction": "Confirm & Start Building",
+      "reviseAction": "Request Changes",
+      "revisePlaceholder": "Describe what you want changed, e.g. layout, fields, or workflow…",
+      "submitRevise": "Send feedback",
+      "statusApproved": "Approved",
+      "statusRevised": "Revision requested",
+      "reviseLabel": "Feedback: "
     },
     "cloud": {
       "ariaPublishAndShare": "Publish & Share",

@@ -16,10 +16,11 @@ import {
   TabsList,
   TabsTrigger,
 } from '@motus-ai/seed-sdk/react';
-import type {
-  BuiltinAgentCustomProviderId,
-  BuiltinAgentMemoryMode,
-  BuiltinAgentSettingsSnapshot,
+import {
+  DUAL_MODEL_VIRTUAL_PROVIDER,
+  type BuiltinAgentCustomProviderId,
+  type BuiltinAgentMemoryMode,
+  type BuiltinAgentSettingsSnapshot,
 } from '../../shared/agent-runtime';
 import { buildAgentCapabilityLabels, buildAgentPickerModels } from '../components/agent-model-picker';
 import { SettingsRow } from '../components/SettingsControls';
@@ -81,6 +82,42 @@ export function AgentSettingsPage({
     try {
       await window.motusSeed.agentSelectDefaultModel(profileId);
       await load();
+      toast.success(t('notifications.settingUpdated'));
+    } catch (reason) {
+      toast.error(userFacingErrorMessage(reason));
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleSaveDualRouting = async (next: {
+    enabled: boolean;
+    planner_model_profile_id?: string;
+    executor_model_profile_id?: string;
+  }) => {
+    if (!snapshot) return;
+    const dualEnabledJustActivated = next.enabled && !Boolean(snapshot.dual_model_routing?.enabled);
+    setBusyAction('dual-routing');
+    try {
+      const result = await window.motusSeed.agentSaveDualModelRouting({
+        enabled: next.enabled,
+        planner_model_profile_id: next.planner_model_profile_id ?? '',
+        executor_model_profile_id: next.executor_model_profile_id ?? '',
+      });
+      setSnapshot((current) =>
+        current
+          ? {
+              ...current,
+              dual_model_routing: result.dual_model_routing,
+            }
+          : current,
+      );
+      await load();
+      window.dispatchEvent(
+        new CustomEvent('seed:agent-settings-updated', {
+          detail: { dualEnabledJustActivated },
+        }),
+      );
       toast.success(t('notifications.settingUpdated'));
     } catch (reason) {
       toast.error(userFacingErrorMessage(reason));
@@ -232,10 +269,26 @@ export function AgentSettingsPage({
     );
   }
 
-  const pickerModels = buildAgentPickerModels(snapshot?.models ?? [], {
+  const physicalModels = (snapshot?.models ?? []).filter(
+    (model) => model.provider !== DUAL_MODEL_VIRTUAL_PROVIDER,
+  );
+  const pickerModels = buildAgentPickerModels(physicalModels, {
     resolvedTheme,
     capabilityLabels: buildAgentCapabilityLabels(t),
   });
+  const dualRouting = snapshot?.dual_model_routing;
+  const dualEnabled = Boolean(dualRouting?.enabled);
+  const fallbackPhysicalModelId = snapshot?.default_model_profile_id || physicalModels[0]?.id || '';
+  const plannerModelId =
+    (dualRouting?.planner_model_profile_id &&
+    physicalModels.some((model) => model.id === dualRouting.planner_model_profile_id)
+      ? dualRouting.planner_model_profile_id
+      : '') || fallbackPhysicalModelId;
+  const executorModelId =
+    (dualRouting?.executor_model_profile_id &&
+    physicalModels.some((model) => model.id === dualRouting.executor_model_profile_id)
+      ? dualRouting.executor_model_profile_id
+      : '') || fallbackPhysicalModelId;
 
   return (
     <section className="mx-auto w-full max-w-[730px] pt-7 seed-full-motion:animate-[rise_.25s_ease_both]">
@@ -273,6 +326,72 @@ export function AgentSettingsPage({
               )
             }
           />
+          <SettingsRow
+            title={t('agentSettings.dualModel.toggleTitle')}
+            description={t('agentSettings.dualModel.toggleDesc')}
+            action={
+              <Switch
+                checked={dualEnabled}
+                disabled={busyAction === 'dual-routing' || !pickerModels.length}
+                aria-label={t('agentSettings.dualModel.toggleTitle')}
+                onCheckedChange={(checked) =>
+                  void handleSaveDualRouting({
+                    enabled: checked,
+                    planner_model_profile_id: plannerModelId,
+                    executor_model_profile_id: executorModelId,
+                  })
+                }
+              />
+            }
+          />
+          {dualEnabled && pickerModels.length > 0 && (
+            <>
+              <SettingsRow
+                title={t('agentSettings.dualModel.plannerModel')}
+                description={t('agentSettings.dualModel.plannerModelDesc')}
+                action={
+                  <ModelPicker
+                    size="form"
+                    className="max-w-[260px]"
+                    models={pickerModels}
+                    value={plannerModelId}
+                    disabled={busyAction === 'dual-routing'}
+                    ariaLabelPrefix={t('agentSettings.dualModel.plannerModel')}
+                    appearance={resolvedTheme}
+                    onChange={(value) =>
+                      void handleSaveDualRouting({
+                        enabled: true,
+                        planner_model_profile_id: value,
+                        executor_model_profile_id: executorModelId,
+                      })
+                    }
+                  />
+                }
+              />
+              <SettingsRow
+                title={t('agentSettings.dualModel.executorModel')}
+                description={t('agentSettings.dualModel.executorModelDesc')}
+                action={
+                  <ModelPicker
+                    size="form"
+                    className="max-w-[260px]"
+                    models={pickerModels}
+                    value={executorModelId}
+                    disabled={busyAction === 'dual-routing'}
+                    ariaLabelPrefix={t('agentSettings.dualModel.executorModel')}
+                    appearance={resolvedTheme}
+                    onChange={(value) =>
+                      void handleSaveDualRouting({
+                        enabled: true,
+                        planner_model_profile_id: plannerModelId,
+                        executor_model_profile_id: value,
+                      })
+                    }
+                  />
+                }
+              />
+            </>
+          )}
           {addingCustom && (
             <div className="grid gap-3 border-b border-border py-4">
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">

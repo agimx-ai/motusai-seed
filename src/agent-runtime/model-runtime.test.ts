@@ -3,6 +3,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
+  DUAL_MODEL_VIRTUAL_PROFILE_ID,
+  DUAL_MODEL_VIRTUAL_PROVIDER,
+} from '../shared/agent-runtime.js';
+import {
+  buildDualModelVirtualDefinition,
   createBuiltinModelRuntime,
   listAvailableModels,
   type SeedCloudModel,
@@ -99,6 +104,142 @@ describe('builtin agent model-runtime modalities', () => {
       expect(byId.get('ds-text')?.badge).toBeUndefined();
       expect(byId.get('ds-text')?.display_discounted_multiplier_basis_points).toBeUndefined();
       expect(byId.get('openai-vision')?.input_modalities).toEqual(['text', 'image']);
+      expect(byId.get(DUAL_MODEL_VIRTUAL_PROFILE_ID)).toBeUndefined();
+    } finally {
+      await rm(dataPath, { recursive: true, force: true });
+    }
+  });
+
+  it('registers virtual planner-executor model when dual_model_routing is enabled and routes planner -> executor', async () => {
+    const dataPath = await mkdtemp(join(tmpdir(), 'seed-dual-model-runtime-'));
+    try {
+      const cloudModels: SeedCloudModel[] = [
+        {
+          model_id: 'planner-cloud-model',
+          display_name: 'Cloud Planner',
+          architecture: { input_modalities: ['text', 'image'], output_modalities: ['text'] },
+        },
+        {
+          model_id: 'executor-cloud-model',
+          display_name: 'Cloud Executor',
+          architecture: { input_modalities: ['text'], output_modalities: ['text'] },
+        },
+      ];
+      const config = normalizeBrainConfig(
+        {
+          default_profile_id: hostedProfileId('executor-cloud-model'),
+          profiles: [],
+        },
+        cloudModels,
+        undefined,
+        {
+          enabled: true,
+          planner_model_profile_id: hostedProfileId('planner-cloud-model'),
+          executor_model_profile_id: hostedProfileId('executor-cloud-model'),
+        },
+      );
+      const runtime = await createBuiltinModelRuntime({
+        config,
+        dataPath,
+        cloudModels,
+        cloudRelay: async () => ({ stream_id: 'unused' }),
+      });
+
+      const listed = listAvailableModels(config, runtime, cloudModels);
+      expect(listed[0]).toEqual(
+        expect.objectContaining({
+          id: DUAL_MODEL_VIRTUAL_PROFILE_ID,
+          provider: DUAL_MODEL_VIRTUAL_PROVIDER,
+          badge: 'Auto',
+        }),
+      );
+
+      const plannerModel = {
+        id: 'planner-cloud-model',
+        name: 'Cloud Planner',
+        api: 'openai-completions',
+        provider: 'seed',
+        baseUrl: 'https://example.invalid',
+        reasoning: true,
+        input: ['text', 'image'],
+        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+        contextWindow: 128_000,
+        maxTokens: 16_384,
+      } as any;
+      const executorModel = {
+        ...plannerModel,
+        id: 'executor-cloud-model',
+        name: 'Cloud Executor',
+        input: ['text'],
+      } as any;
+
+      const virtualDef = buildDualModelVirtualDefinition({ plannerModel, executorModel });
+
+      // Direct calls always use executorModel
+      expect(
+        virtualDef.route({
+          reason: 'direct',
+          messages: [],
+          thinkingLevel: 'medium',
+          state: undefined,
+        } as any).model.id,
+      ).toBe('executor-cloud-model');
+
+      // Planning turn starts on plannerModel
+      const planningDecision = virtualDef.route({
+        reason: 'turn',
+        messages: [{ role: 'user', content: 'build dashboard' }],
+        thinkingLevel: 'high',
+        state: undefined,
+      } as any);
+      expect(planningDecision.model.id).toBe('planner-cloud-model');
+      expect(planningDecision.state).toEqual({ phase: 'planning' });
+
+      // Approved present_plan switches to executorModel
+      const approvedDecision = virtualDef.route({
+        reason: 'turn',
+        messages: [
+          { role: 'user', content: 'build dashboard' },
+          {
+            role: 'toolResult',
+            toolName: 'present_plan',
+            isError: false,
+            details: { status: 'approved' },
+            content: [{ type: 'text', text: '{"status":"approved"}' }],
+          },
+        ],
+        thinkingLevel: 'medium',
+        state: { phase: 'planning' },
+      } as any);
+      expect(approvedDecision.model.id).toBe('executor-cloud-model');
+      expect(approvedDecision.state).toEqual({ phase: 'executing' });
+
+      // Sticky executing phase stays on executorModel
+      const stickyDecision = virtualDef.route({
+        reason: 'turn',
+        messages: [{ role: 'user', content: 'next follow-up' }],
+        thinkingLevel: 'low',
+        state: { phase: 'executing' },
+      } as any);
+      expect(stickyDecision.model.id).toBe('executor-cloud-model');
+
+      // Direct-mode first write tool also switches to executorModel
+      const directWriteDecision = virtualDef.route({
+        reason: 'turn',
+        messages: [
+          { role: 'user', content: 'edit page' },
+          {
+            role: 'toolResult',
+            toolName: 'workbench_write_staging',
+            isError: false,
+            content: [{ type: 'text', text: '{"ok":true}' }],
+          },
+        ],
+        thinkingLevel: 'medium',
+        state: { phase: 'planning' },
+      } as any);
+      expect(directWriteDecision.model.id).toBe('executor-cloud-model');
+      expect(directWriteDecision.state).toEqual({ phase: 'executing' });
     } finally {
       await rm(dataPath, { recursive: true, force: true });
     }

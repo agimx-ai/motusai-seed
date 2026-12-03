@@ -21,7 +21,10 @@ import {
   type PickerModel,
   type PickerModelCapability,
 } from '@motus-ai/seed-sdk/react';
-import type { BuiltinAgentModelSummary } from '../../shared/agent-runtime';
+import {
+  DUAL_MODEL_VIRTUAL_PROVIDER,
+  type BuiltinAgentModelSummary,
+} from '../../shared/agent-runtime';
 
 const BRAND_ICON_RULES: Array<{ match: RegExp; src: string; monochrome?: boolean }> = [
   { match: /\b(claude|anthropic)\b/, src: claudeIcon },
@@ -41,6 +44,7 @@ const BRAND_ICON_RULES: Array<{ match: RegExp; src: string; monochrome?: boolean
 ];
 
 const PROVIDER_LABELS: Record<string, string> = {
+  'seed-router': 'Auto',
   seed: 'MotusAI Seed',
   anthropic: 'Anthropic',
   openai: 'OpenAI',
@@ -61,10 +65,13 @@ function formatProviderLabel(
 }
 
 function renderModelIcon(model: BuiltinAgentModelSummary, resolvedTheme: 'light' | 'dark'): ReactNode {
+  if (model.provider === 'seed-router') {
+    return <Sparkles className="size-3.5 text-[#007aff] dark:text-[#0a84ff]" />;
+  }
   const customUrl =
     resolvedTheme === 'dark' ? model.icon_dark_data_url || model.icon_data_url : model.icon_data_url;
   if (customUrl) {
-    return <img src={customUrl} alt="" aria-hidden="true" className="size-4 rounded-[3px] object-contain" />;
+    return <img src={customUrl} alt="" aria-hidden="true" className="size-3.5 rounded-[3px] object-contain" />;
   }
 
   const haystack = `${model.provider ?? ''} ${model.id} ${model.name}`.toLowerCase();
@@ -75,7 +82,7 @@ function renderModelIcon(model: BuiltinAgentModelSummary, resolvedTheme: 'light'
         src={matched.src}
         alt=""
         aria-hidden="true"
-        className={cn('size-4 object-contain', matched.monochrome && 'dark:invert')}
+        className={cn('size-3.5 object-contain', matched.monochrome && 'dark:invert')}
       />
     );
   }
@@ -102,6 +109,7 @@ export type AgentModelCapabilityLabels = {
   customProvider: string;
   otherProvider: string;
   multiplier: (value: string) => string;
+  dualModelShortName: string;
 };
 
 const DEFAULT_CAPABILITY_LABELS: AgentModelCapabilityLabels = {
@@ -123,6 +131,7 @@ const DEFAULT_CAPABILITY_LABELS: AgentModelCapabilityLabels = {
   customProvider: '自定义接口',
   otherProvider: '其他',
   multiplier: (value) => `${value} 倍率`,
+  dualModelShortName: '自动分模型',
 };
 
 function normalizeTags(values: readonly string[] | undefined): string[] {
@@ -272,14 +281,17 @@ export function buildAgentPickerModels(
   const items: PickerModel[] = [];
   for (const [providerLabel, groupModels] of grouped) {
     for (const model of groupModels) {
+      const isVirtualRouter = model.provider === DUAL_MODEL_VIRTUAL_PROVIDER;
+      const routeDetail = isVirtualRouter && model.name?.trim() ? model.name.trim() : undefined;
       items.push({
         id: model.id,
-        name: model.name || model.id,
+        name: isVirtualRouter ? labels.dualModelShortName : model.name || model.id,
         provider: providerLabel,
         icon: renderModelIcon(model, options.resolvedTheme),
         badge: renderPromoBadge(model),
         trailingMeta: renderMultiplierMeta(model),
-        pricingSummary: renderPricingSummary(model, labels) ?? providerLabel,
+        pricingSummary: routeDetail ?? renderPricingSummary(model, labels) ?? providerLabel,
+        ...(routeDetail ? { description: routeDetail } : {}),
         capabilities: buildModelCapabilities(model, options),
         thinkingLevels: model.thinking_levels ?? [],
         defaultThinkingLevel: model.default_thinking_level,
@@ -313,6 +325,7 @@ export function buildAgentCapabilityLabels(t: TFunction): AgentModelCapabilityLa
     customProvider: t('workbench.modelCapabilities.customProvider'),
     otherProvider: t('workbench.modelCapabilities.otherProvider'),
     multiplier: (value) => t('workbench.modelCapabilities.multiplier', { value }),
+    dualModelShortName: t('workbench.modelCapabilities.dualModelShortName', '自动分模型'),
   };
 }
 

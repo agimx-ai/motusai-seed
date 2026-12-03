@@ -1268,4 +1268,118 @@ describe('ElectronWorkbenchChatTransport', () => {
       },
     ]);
   });
+
+  it('forwards buildMode to workbenchBuildSubmit and splits chains on present_plan', async () => {
+    const startIso = '2026-04-01T10:00:00.000Z';
+    const planIso = '2026-04-01T10:00:20.000Z';
+    const planEndIso = '2026-04-01T10:00:21.000Z';
+    const execIso = '2026-04-01T10:00:50.000Z';
+
+    const workbenchBuildSubmit = vi.fn().mockResolvedValue({ run_id: 'run-plan-1' });
+    const phases: string[] = [];
+
+    const transport = new ElectronWorkbenchChatTransport({
+      api: {
+        workbenchBuildSubmit,
+        workbenchBuildPoll: vi.fn().mockResolvedValue({
+          run: {
+            run_id: 'run-plan-1',
+            context_id: 'workbench-build:demo',
+            status: 'completed',
+            started_at: startIso,
+            completed_at: execIso,
+            pending_question: null,
+          },
+          next_cursor: 7,
+          events: [
+            { seq: 1, run_id: 'run-plan-1', type: 'run.started', created_at: startIso, payload: {} },
+            {
+              seq: 2,
+              run_id: 'run-plan-1',
+              type: 'tool.started',
+              created_at: startIso,
+              payload: { tool_call_id: 'tc-read', tool_name: 'workbench_inspect', input: {} },
+            },
+            {
+              seq: 3,
+              run_id: 'run-plan-1',
+              type: 'tool.completed',
+              created_at: planIso,
+              payload: { tool_call_id: 'tc-read', tool_name: 'workbench_inspect', is_error: false, output: {} },
+            },
+            {
+              seq: 4,
+              run_id: 'run-plan-1',
+              type: 'tool.started',
+              created_at: planIso,
+              payload: { tool_call_id: 'tc-plan', tool_name: 'present_plan', input: { title: '方案' } },
+            },
+            {
+              seq: 5,
+              run_id: 'run-plan-1',
+              type: 'tool.completed',
+              created_at: planEndIso,
+              payload: {
+                tool_call_id: 'tc-plan',
+                tool_name: 'present_plan',
+                is_error: false,
+                output: { status: 'approved' },
+              },
+            },
+            {
+              seq: 6,
+              run_id: 'run-plan-1',
+              type: 'tool.started',
+              created_at: planEndIso,
+              payload: { tool_call_id: 'tc-write', tool_name: 'workbench_write_staging', input: {} },
+            },
+            {
+              seq: 7,
+              run_id: 'run-plan-1',
+              type: 'tool.completed',
+              created_at: execIso,
+              payload: { tool_call_id: 'tc-write', tool_name: 'workbench_write_staging', is_error: false, output: {} },
+            },
+          ],
+        }),
+        workbenchBuildCancel: vi.fn(),
+        workbenchBuildSession: vi.fn(),
+      },
+      getAppId: () => 'demo',
+      getProfile: () => 'workbench-build',
+      getBuildMode: () => 'plan',
+      onAgentActivity: (evt) => {
+        phases.push(`${evt.toolName}:${evt.phase}`);
+      },
+    });
+
+    const stream = await transport.sendMessages({
+      trigger: 'submit-message',
+      chatId: 'workbench-build:demo',
+      messageId: undefined,
+      abortSignal: undefined,
+      messages: [{ id: 'u1', role: 'user', parts: [{ type: 'text', text: '做个审批页' }] }],
+    });
+
+    const chunks = await readAllChunks(stream);
+    expect(workbenchBuildSubmit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        appId: 'demo',
+        buildMode: 'plan',
+        text: '做个审批页',
+      }),
+    );
+    expect(phases).toEqual([
+      'undefined:thinking',
+      'workbench_inspect:inspect',
+      'present_plan:idle',
+      'workbench_write_staging:edit',
+      'undefined:done',
+    ]);
+    const finish = chunks.at(-1) as { type: string; messageMetadata?: WorkbenchMessageMetadata };
+    expect(finish.messageMetadata?.chainDurations).toEqual({
+      'tc-read': 20_000,
+      'tc-write': 30_000,
+    });
+  });
 });

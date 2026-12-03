@@ -8,7 +8,9 @@ import {
   InMemoryCredentialStore,
   InMemoryModelsStore,
   type Api,
+  type Message,
   type Model,
+  type ModelThinkingLevel,
   type MutableModels,
   type Provider,
   type ProviderStreams,
@@ -20,10 +22,18 @@ import { googleProvider } from '@earendil-works/pi-ai/providers/google';
 import { openaiProvider } from '@earendil-works/pi-ai/providers/openai';
 import { openrouterProvider } from '@earendil-works/pi-ai/providers/openrouter';
 import { xiaomiProvider } from '@earendil-works/pi-ai/providers/xiaomi';
-import { ModelRuntime } from '@earendil-works/pi-coding-agent';
+import { ModelRuntime, type VirtualModelDefinition } from '@earendil-works/pi-coding-agent';
 import { EnvHttpProxyAgent, install, setGlobalDispatcher } from 'undici';
-import type { BuiltinAgentModelProfile, BuiltinAgentModelSummary } from '../shared/agent-runtime.js';
+import {
+  DUAL_MODEL_VIRTUAL_MODEL_ID,
+  DUAL_MODEL_VIRTUAL_PROFILE_ID,
+  DUAL_MODEL_VIRTUAL_PROVIDER,
+  PRESENT_PLAN_APPROVE_VALUE,
+  type BuiltinAgentModelProfile,
+  type BuiltinAgentModelSummary,
+} from '../shared/agent-runtime.js';
 import { isModelProfileConfigured, type BrainConfig } from './model-settings.mjs';
+import { WORKBENCH_WRITE_TOOL_NAMES } from './workbench-plan-extension.mjs';
 
 let proxyInstalled = false;
 export function ensureProxyAwareFetch() {
@@ -308,6 +318,98 @@ export function customProfileProviderId(profile: BuiltinAgentModelProfile): stri
   return profile.provider;
 }
 
+export type DualModelRouterState = {
+  phase: 'planning' | 'executing';
+};
+
+function isToolResultApprovedPlan(message: Message): boolean {
+  if (message.role !== 'toolResult' || message.toolName !== 'present_plan' || message.isError) {
+    return false;
+  }
+  const details =
+    'details' in message && message.details && typeof message.details === 'object'
+      ? (message.details as { status?: unknown })
+      : undefined;
+  if (details?.status === 'approved') return true;
+  if (Array.isArray(message.content)) {
+    const joined = message.content
+      .map((part) => (part.type === 'text' ? part.text : ''))
+      .join('\n');
+    if (
+      /"status"\s*:\s*"approved"/.test(joined) ||
+      joined.includes(PRESENT_PLAN_APPROVE_VALUE) ||
+      joined.includes('确认并开始构建')
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function hasTransitionedToExecutionInTurn(messages: readonly Message[]): boolean {
+  let lastUserIndex = -1;
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    if (messages[i]?.role === 'user') {
+      lastUserIndex = i;
+      break;
+    }
+  }
+  const turnMessages = lastUserIndex >= 0 ? messages.slice(lastUserIndex + 1) : messages;
+  return turnMessages.some((message) => {
+    if (message.role !== 'toolResult' || message.isError) return false;
+    return isToolResultApprovedPlan(message) || WORKBENCH_WRITE_TOOL_NAMES.has(message.toolName);
+  });
+}
+
+/**
+ * Registers a Pi native `VirtualModelDefinition` that uses `plannerModel` while exploring/planning
+ * and switches once to `executorModel` after `present_plan` is approved or the first write tool executes.
+ * Direct out-of-loop calls (summaries/compaction) always route to `executorModel`.
+ */
+export function buildDualModelVirtualDefinition(options: {
+  plannerModel: Model<Api>;
+  executorModel: Model<Api>;
+}): VirtualModelDefinition<DualModelRouterState> {
+  const { plannerModel, executorModel } = options;
+  const plannerThinking = getSupportedThinkingLevels(plannerModel);
+  const executorThinking = getSupportedThinkingLevels(executorModel);
+  const thinkingLevels = [...new Set([...plannerThinking, ...executorThinking])] as ModelThinkingLevel[];
+  const plannerSupportsImage = Array.isArray(plannerModel.input) && plannerModel.input.includes('image');
+  const executorSupportsImage = Array.isArray(executorModel.input) && executorModel.input.includes('image');
+  const input: ('text' | 'image')[] =
+    plannerSupportsImage && executorSupportsImage ? ['text', 'image'] : ['text'];
+
+  return {
+    provider: DUAL_MODEL_VIRTUAL_PROVIDER,
+    id: DUAL_MODEL_VIRTUAL_MODEL_ID,
+    name: 'Planner → Executor',
+    thinkingLevels: thinkingLevels.length > 0 ? thinkingLevels : ['off'],
+    contextWindow: Math.min(plannerModel.contextWindow || 128_000, executorModel.contextWindow || 128_000),
+    maxTokens: Math.min(plannerModel.maxTokens || 16_384, executorModel.maxTokens || 16_384),
+    input,
+    route(request) {
+      if (request.reason === 'direct') {
+        return { model: executorModel, thinkingLevel: request.thinkingLevel };
+      }
+      if (request.state?.phase === 'executing') {
+        return { model: executorModel, thinkingLevel: request.thinkingLevel, state: request.state };
+      }
+      if (hasTransitionedToExecutionInTurn(request.messages)) {
+        return {
+          model: executorModel,
+          thinkingLevel: request.thinkingLevel,
+          state: { phase: 'executing' },
+        };
+      }
+      return {
+        model: plannerModel,
+        thinkingLevel: request.thinkingLevel,
+        state: { phase: 'planning' },
+      };
+    },
+  };
+}
+
 export async function createBuiltinModelRuntime(options: {
   config: BrainConfig;
   dataPath: string;
@@ -339,6 +441,20 @@ export async function createBuiltinModelRuntime(options: {
       runtime.registerNativeProvider(createOpenAICompatibleProvider(profile));
     }
     await runtime.setRuntimeApiKey(providerId, profile.api_key);
+  }
+
+  if (options.config.dual_model_routing?.enabled) {
+    const plannerProfile = options.config.model_profiles.find(
+      (item) => item.id === options.config.dual_model_routing.planner_model_profile_id && isModelProfileConfigured(item),
+    );
+    const executorProfile = options.config.model_profiles.find(
+      (item) => item.id === options.config.dual_model_routing.executor_model_profile_id && isModelProfileConfigured(item),
+    );
+    const plannerModel = plannerProfile ? resolveBuiltinModel(runtime, plannerProfile) : undefined;
+    const executorModel = executorProfile ? resolveBuiltinModel(runtime, executorProfile) : undefined;
+    if (plannerModel && executorModel) {
+      runtime.registerVirtualModel(buildDualModelVirtualDefinition({ plannerModel, executorModel }));
+    }
   }
 
   return runtime;
@@ -446,6 +562,47 @@ export function listAvailableModels(
         : {}),
     });
   }
+
+  if (config.dual_model_routing?.enabled) {
+    const virtualModel = runtime.getModel(DUAL_MODEL_VIRTUAL_PROVIDER, DUAL_MODEL_VIRTUAL_MODEL_ID);
+    const byId = new Map(models.map((item) => [item.id, item]));
+    const planner = byId.get(config.dual_model_routing.planner_model_profile_id);
+    const executor = byId.get(config.dual_model_routing.executor_model_profile_id);
+    if (virtualModel && planner && executor) {
+      const plannerInputs = normalizeCapabilityList(planner.input_modalities);
+      const executorInputs = normalizeCapabilityList(executor.input_modalities);
+      const inputModalities =
+        plannerInputs.includes('image') && executorInputs.includes('image') ? ['text', 'image'] : ['text'];
+      const thinkingLevels = [
+        ...new Set([...(planner.thinking_levels ?? []), ...(executor.thinking_levels ?? [])]),
+      ];
+      const contextWindow =
+        planner.context_window && executor.context_window
+          ? Math.min(planner.context_window, executor.context_window)
+          : (planner.context_window ?? executor.context_window);
+      const maxOutputTokens =
+        planner.max_output_tokens && executor.max_output_tokens
+          ? Math.min(planner.max_output_tokens, executor.max_output_tokens)
+          : (planner.max_output_tokens ?? executor.max_output_tokens);
+      const supportedParameters = [
+        ...new Set([...(planner.supported_parameters ?? []), ...(executor.supported_parameters ?? [])]),
+      ];
+      models.unshift({
+        id: DUAL_MODEL_VIRTUAL_PROFILE_ID,
+        name: `${planner.name} → ${executor.name}`,
+        provider: DUAL_MODEL_VIRTUAL_PROVIDER,
+        is_default: false,
+        thinking_levels: thinkingLevels.length > 0 ? thinkingLevels : ['off'],
+        ...(planner.default_thinking_level ? { default_thinking_level: planner.default_thinking_level } : {}),
+        input_modalities: inputModalities,
+        ...(supportedParameters.length > 0 ? { supported_parameters: supportedParameters } : {}),
+        ...(contextWindow !== undefined ? { context_window: contextWindow } : {}),
+        ...(maxOutputTokens !== undefined ? { max_output_tokens: maxOutputTokens } : {}),
+        badge: 'Auto',
+      });
+    }
+  }
+
   return models;
 }
 

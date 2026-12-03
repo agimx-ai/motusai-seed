@@ -63,6 +63,7 @@ const ipcChannels = {
   cancelPluginInstall: 'seed:plugins:cancel-install',
   agentSettingsSnapshot: 'seed:agent:settings-snapshot',
   agentSelectDefaultModel: 'seed:agent:select-default-model',
+  agentSaveDualModelRouting: 'seed:agent:save-dual-model-routing',
   agentSaveCustomModels: 'seed:agent:save-custom-models',
   agentSetMemoryMode: 'seed:agent:set-memory-mode',
   agentRemoveMemory: 'seed:agent:remove-memory',
@@ -165,6 +166,7 @@ const api: SeedApi = {
   uninstallPlugin: (pluginId: string) => ipcRenderer.invoke(ipcChannels.uninstallPlugin, pluginId),
   agentSettingsSnapshot: () => ipcRenderer.invoke(ipcChannels.agentSettingsSnapshot),
   agentSelectDefaultModel: (profileId: string) => ipcRenderer.invoke(ipcChannels.agentSelectDefaultModel, profileId),
+  agentSaveDualModelRouting: (input) => ipcRenderer.invoke(ipcChannels.agentSaveDualModelRouting, input),
   agentSaveCustomModels: (input) => ipcRenderer.invoke(ipcChannels.agentSaveCustomModels, input),
   agentSetMemoryMode: (mode) => ipcRenderer.invoke(ipcChannels.agentSetMemoryMode, mode),
   agentRemoveMemory: (id, expectedRevision) =>

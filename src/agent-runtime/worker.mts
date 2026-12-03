@@ -20,6 +20,7 @@ import {
 import {
   hostedProfileId,
   normalizeBrainConfig,
+  normalizeDualModelConfig,
   preferredDefaultProfileId,
   syncHostedModels,
   type BrainConfig,
@@ -139,14 +140,15 @@ function normalizeMemoryMode(value: unknown): BuiltinAgentMemoryMode {
 async function startRuntime(config: BuiltinAgentRuntimeStartConfig): Promise<void> {
   startConfig = config;
   await mkdir(config.dataPath, { recursive: true });
-  const [customModels, hostedSelection, memorySetting, cloudModels] = await Promise.all([
+  const [customModels, hostedSelection, dualModelRouting, memorySetting, cloudModels] = await Promise.all([
     readStoredSetting('custom-conversation-models').catch(() => undefined),
     readStoredSetting('hosted-conversation-model').catch(() => undefined),
+    readStoredSetting('dual-model-routing').catch(() => undefined),
     readStoredSetting('global-memory').catch(() => undefined),
     fetchHostedModels(),
   ]);
   preferredDefaultId = preferredDefaultProfileId(customModels, hostedSelection);
-  brainConfig = normalizeBrainConfig(customModels, cloudModels, hostedSelection);
+  brainConfig = normalizeBrainConfig(customModels, cloudModels, hostedSelection, dualModelRouting);
 
   memoryStore = new BuiltinMemoryStore(join(config.dataPath, 'memory', 'state.json'));
   await memoryStore.initialize(normalizeMemoryMode(memorySetting));
@@ -212,6 +214,7 @@ async function executeOperation(operation: BuiltinAgentOperation, signal: AbortS
         models: listAvailableModels(brainConfig, runtime, hostedModels),
         custom_profiles: customProfiles,
         default_model_profile_id: brainConfig.default_model_profile_id,
+        dual_model_routing: brainConfig.dual_model_routing,
         memory: memoryStore.view(),
         skills: await skillRegistry.summaries(),
       };
@@ -241,9 +244,31 @@ async function executeOperation(operation: BuiltinAgentOperation, signal: AbortS
       brainConfig = normalizeBrainConfig(
         { profiles: nextProfiles, default_profile_id: defaultProfileId },
         hostedModels,
+        undefined,
+        brainConfig.dual_model_routing,
       );
       const runtime = await rebuildModelRuntime();
       return { models: listAvailableModels(brainConfig, runtime, hostedModels) };
+    }
+    case 'models.save_dual_routing': {
+      const normalized = normalizeDualModelConfig(
+        {
+          enabled: operation.enabled,
+          planner_model_profile_id: operation.planner_model_profile_id,
+          executor_model_profile_id: operation.executor_model_profile_id,
+        },
+        brainConfig,
+      );
+      await writeStoredSetting('dual-model-routing', normalized);
+      brainConfig = {
+        ...brainConfig,
+        dual_model_routing: normalized,
+      };
+      const runtime = await rebuildModelRuntime();
+      return {
+        dual_model_routing: brainConfig.dual_model_routing,
+        models: listAvailableModels(brainConfig, runtime, hostedModels),
+      };
     }
     case 'models.select_default': {
       const target = brainConfig.model_profiles.find((item) => item.id === operation.profile_id);

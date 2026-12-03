@@ -12,7 +12,11 @@ import {
 import { useTranslation } from 'react-i18next';
 import { toast } from '@motus-ai/seed-sdk';
 import { cn, resolvePreferredThinkingLevel, useReducedMotion } from '@motus-ai/seed-sdk/react';
-import type { BuiltinAgentModelSummary } from '../../../shared/agent-runtime';
+import {
+  DUAL_MODEL_VIRTUAL_PROFILE_ID,
+  type BuiltinAgentModelSummary,
+  type WorkbenchBuildMode,
+} from '../../../shared/agent-runtime';
 import type {
   WorkbenchBuildAttachment,
   WorkbenchDatasetCatalogItem,
@@ -44,7 +48,14 @@ import {
   formatDatasetTooltip,
 } from './workbench-mentions';
 import { WorkbenchAttachmentTray } from './WorkbenchAttachmentTray';
+import { WorkbenchBuildModeToggle } from './WorkbenchBuildModeToggle';
 import { WorkbenchMentionPopover } from './WorkbenchMentionPopover';
+import { WorkbenchSlashCommandPopover } from './WorkbenchSlashCommandPopover';
+import {
+  matchWorkbenchSlashQuery,
+  parseWorkbenchSlashCommand,
+  type WorkbenchSlashCommandItem,
+} from './workbench-build-mode';
 import { WorkbenchStyleThumbnail } from './WorkbenchStyleThumbnail';
 import {
   HERO_COMPOSER_SCOPE,
@@ -71,6 +82,7 @@ type WorkbenchNewHeroProps = {
     prompt: string;
     styleId: WorkbenchStylePresetId;
     stylePrompt: string;
+    buildMode?: WorkbenchBuildMode;
     attachments?: WorkbenchBuildAttachment[];
     model?: string;
     thinking?: string;
@@ -89,6 +101,7 @@ export function WorkbenchNewHero({
   const initialDraft = useMemo(() => readComposerDraft(HERO_COMPOSER_SCOPE), []);
   const initialHeroPrefs = useMemo(() => readHeroPreferences(), []);
   const [prompt, setPrompt] = useState(initialDraft.text);
+  const [buildMode, setBuildMode] = useState<WorkbenchBuildMode>('direct');
   const [styleId, setStyleId] = useState<WorkbenchStylePresetId>(initialHeroPrefs.styleId);
   const [models, setModels] = useState<BuiltinAgentModelSummary[]>([]);
   const [selectedModel, setSelectedModel] = useState(initialHeroPrefs.model);
@@ -100,6 +113,8 @@ export function WorkbenchNewHero({
   const [mentionOpen, setMentionOpen] = useState(false);
   const [mentionMatch, setMentionMatch] = useState<PromptRichMentionMatch | null>(null);
   const [mentionActiveIndex, setMentionActiveIndex] = useState(0);
+  const [slashActiveIndex, setSlashActiveIndex] = useState(0);
+  const [slashDismissedQuery, setSlashDismissedQuery] = useState<string | null>(null);
   const [datasetCatalog, setDatasetCatalog] = useState<WorkbenchDatasetCatalogResult | null>(null);
   const [datasetLoading, setDatasetLoading] = useState(false);
   const [dragActive, setDragActive] = useState(false);
@@ -170,6 +185,26 @@ export function WorkbenchNewHero({
     () => filterDatasetsByQuery(datasetCatalog?.datasets ?? [], mentionMatch?.query ?? ''),
     [datasetCatalog?.datasets, mentionMatch?.query],
   );
+  const slashMatch = useMemo(
+    () => (!mentionOpen ? matchWorkbenchSlashQuery(prompt) : null),
+    [mentionOpen, prompt],
+  );
+  const slashOpen = Boolean(
+    slashMatch && slashMatch.items.length > 0 && slashDismissedQuery !== slashMatch.query,
+  );
+  const safeSlashActiveIndex = slashMatch && slashMatch.items.length > 0
+    ? Math.min(slashActiveIndex, slashMatch.items.length - 1)
+    : 0;
+
+  const handleSelectSlashCommand = useCallback((item: WorkbenchSlashCommandItem) => {
+    setBuildMode(item.mode);
+    setPrompt('');
+    setSlashDismissedQuery(null);
+    setSlashActiveIndex(0);
+    requestAnimationFrame(() => {
+      editorRef.current?.focus('end');
+    });
+  }, []);
 
   const loadDatasetCatalog = useCallback(async (refresh = false) => {
     const api = window.motusSeed?.workbenchListDatasets;
@@ -248,8 +283,7 @@ export function WorkbenchNewHero({
     [knownDatasetsById, t],
   );
 
-  useEffect(() => {
-    editorRef.current?.focus();
+  const syncAgentSettings = useCallback((dualEnabledJustActivated = false) => {
     void window.motusSeed
       ?.agentSettingsSnapshot()
       .then((snap) => {
@@ -257,11 +291,21 @@ export function WorkbenchNewHero({
         setModels(nextModels);
         if (nextModels.length > 0) {
           let resolvedId = '';
+          const hasVirtual = nextModels.some((m) => m.id === DUAL_MODEL_VIRTUAL_PROFILE_ID);
           setSelectedModel((curr) => {
+            if (dualEnabledJustActivated && snap.dual_model_routing?.enabled && hasVirtual) {
+              writeHeroModel('');
+              resolvedId = DUAL_MODEL_VIRTUAL_PROFILE_ID;
+              return DUAL_MODEL_VIRTUAL_PROFILE_ID;
+            }
             if (curr && !nextModels.some((m) => m.id === curr)) {
               writeHeroModel('');
               resolvedId = '';
               return '';
+            }
+            if (!curr && snap.dual_model_routing?.enabled && hasVirtual) {
+              resolvedId = DUAL_MODEL_VIRTUAL_PROFILE_ID;
+              return DUAL_MODEL_VIRTUAL_PROFILE_ID;
             }
             resolvedId = curr;
             return curr;
@@ -280,6 +324,17 @@ export function WorkbenchNewHero({
       })
       .catch(() => undefined);
   }, []);
+
+  useEffect(() => {
+    editorRef.current?.focus();
+    syncAgentSettings(false);
+    const onSettingsUpdated = (event: Event) => {
+      const detail = (event as CustomEvent<{ dualEnabledJustActivated?: boolean }>).detail;
+      syncAgentSettings(Boolean(detail?.dualEnabledJustActivated));
+    };
+    window.addEventListener('seed:agent-settings-updated', onSettingsUpdated);
+    return () => window.removeEventListener('seed:agent-settings-updated', onSettingsUpdated);
+  }, [syncAgentSettings]);
 
   useEffect(() => {
     writeComposerDraft(HERO_COMPOSER_SCOPE, {
@@ -368,7 +423,19 @@ export function WorkbenchNewHero({
   }, [dragActive]);
 
   const submitText = (text: string) => {
-    const trimmed = text.trim();
+    const parsed = parseWorkbenchSlashCommand(text);
+    if (
+      parsed.modeOverride &&
+      !parsed.cleanText.trim() &&
+      attachments.length === 0 &&
+      selectedDatasets.length === 0
+    ) {
+      setBuildMode(parsed.modeOverride);
+      setPrompt('');
+      return;
+    }
+    const effectiveBuildMode = parsed.modeOverride ?? buildMode;
+    const trimmed = parsed.cleanText.trim();
     if ((!trimmed && attachments.length === 0 && selectedDatasets.length === 0) || busy) return;
     if (imageBlockedByModel) {
       toast.warning(
@@ -403,6 +470,7 @@ export function WorkbenchNewHero({
       prompt: effectivePrompt,
       styleId,
       stylePrompt: preset.systemDirective,
+      ...(effectiveBuildMode !== 'direct' ? { buildMode: effectiveBuildMode } : {}),
       ...(outgoingAttachments.length > 0 ? { attachments: outgoingAttachments } : {}),
       ...(selectedModel ? { model: selectedModel } : {}),
       ...(activeThinking ? { thinking: activeThinking } : {}),
@@ -464,7 +532,11 @@ export function WorkbenchNewHero({
             expanded={composerExpanded}
             onExpandedChange={handleComposerExpandedChange}
             onExpandTransitionEnd={handleComposerExpandTransitionEnd}
-          onChange={(val) => setPrompt(val)}
+          onChange={(val) => {
+            setPrompt(val);
+            setSlashDismissedQuery(null);
+            setSlashActiveIndex(0);
+          }}
           onMentionMatch={handleMentionMatch}
           getEntityTooltip={getEntityTooltip}
           onKeyDown={(event) => {
@@ -490,6 +562,31 @@ export function WorkbenchNewHero({
                 if (candidate) {
                   event.preventDefault();
                   handleSelectDataset(candidate);
+                  return;
+                }
+              }
+            }
+            if (slashOpen && slashMatch) {
+              if (event.key === 'Escape') {
+                event.preventDefault();
+                setSlashDismissedQuery(slashMatch.query);
+                return;
+              }
+              if (event.key === 'ArrowDown' && slashMatch.items.length > 0) {
+                event.preventDefault();
+                setSlashActiveIndex((prev) => (prev + 1) % slashMatch.items.length);
+                return;
+              }
+              if (event.key === 'ArrowUp' && slashMatch.items.length > 0) {
+                event.preventDefault();
+                setSlashActiveIndex((prev) => (prev - 1 + slashMatch.items.length) % slashMatch.items.length);
+                return;
+              }
+              if ((event.key === 'Enter' || event.key === 'Tab') && !event.shiftKey && !event.isComposing) {
+                const candidate = slashMatch.items[safeSlashActiveIndex] ?? slashMatch.items[0];
+                if (candidate) {
+                  event.preventDefault();
+                  handleSelectSlashCommand(candidate);
                   return;
                 }
               }
@@ -521,6 +618,13 @@ export function WorkbenchNewHero({
           thinkingValue={selectedThinking}
           onThinkingChange={handleSelectThinking}
           thinkingLabels={thinkingLabels}
+          rightActions={
+            <WorkbenchBuildModeToggle
+              value={buildMode}
+              onChange={setBuildMode}
+              disabled={busy}
+            />
+          }
           submitLoading={busy}
           submitDisabled={
             busy ||
@@ -564,22 +668,34 @@ export function WorkbenchNewHero({
             ) : undefined
           }
           overlaySlot={
-            <WorkbenchMentionPopover
-              open={mentionOpen}
-              query={mentionMatch?.query ?? ''}
-              catalog={datasetCatalog}
-              loading={datasetLoading}
-              selectedDatasetIds={selectedDatasetIds}
-              activeIndex={mentionActiveIndex}
-              onActiveIndexChange={setMentionActiveIndex}
-              onSelect={handleSelectDataset}
-              onRefresh={() => void loadDatasetCatalog(true)}
-              onClose={() => {
-                setMentionOpen(false);
-                setMentionMatch(null);
-              }}
-              placement="bottom"
-            />
+            <>
+              <WorkbenchMentionPopover
+                open={mentionOpen}
+                query={mentionMatch?.query ?? ''}
+                catalog={datasetCatalog}
+                loading={datasetLoading}
+                selectedDatasetIds={selectedDatasetIds}
+                activeIndex={mentionActiveIndex}
+                onActiveIndexChange={setMentionActiveIndex}
+                onSelect={handleSelectDataset}
+                onRefresh={() => void loadDatasetCatalog(true)}
+                onClose={() => {
+                  setMentionOpen(false);
+                  setMentionMatch(null);
+                }}
+                placement="bottom"
+              />
+              <WorkbenchSlashCommandPopover
+                open={slashOpen}
+                items={slashMatch?.items ?? []}
+                activeMode={buildMode}
+                activeIndex={safeSlashActiveIndex}
+                onActiveIndexChange={setSlashActiveIndex}
+                onSelect={handleSelectSlashCommand}
+                onClose={() => setSlashDismissedQuery(slashMatch?.query ?? '/')}
+                placement="bottom"
+              />
+            </>
           }
         />
         </div>

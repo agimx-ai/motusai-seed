@@ -1,16 +1,52 @@
 import { defineTool, type ToolDefinition } from '@earendil-works/pi-coding-agent';
 import { Type } from 'typebox';
-import type {
-  BuiltinAgentQuestionAnswer,
-  BuiltinAgentQuestionItem,
+import {
+  PRESENT_PLAN_APPROVE_VALUE,
+  PRESENT_PLAN_DECISION_QUESTION_ID,
+  PRESENT_PLAN_REVISE_VALUE,
+  type BuiltinAgentQuestionAnswer,
+  type BuiltinAgentQuestionItem,
 } from '../shared/agent-runtime.js';
 
 export type WorkbenchHostInvoker = (operation: Record<string, unknown>, signal?: AbortSignal) => Promise<unknown>;
 
+export type InteractiveQuestionRequest = {
+  kind?: 'questions' | 'plan';
+  title?: string;
+  plan_summary?: string;
+  plan_markdown?: string;
+  plan_steps?: string[];
+  questions: BuiltinAgentQuestionItem[];
+  toolCallId?: string;
+};
+
 export type InteractiveQuestionHandler = (
-  request: { title?: string; questions: BuiltinAgentQuestionItem[]; toolCallId?: string },
+  request: InteractiveQuestionRequest,
   signal?: AbortSignal,
 ) => Promise<BuiltinAgentQuestionAnswer>;
+
+export {
+  PRESENT_PLAN_APPROVE_VALUE,
+  PRESENT_PLAN_DECISION_QUESTION_ID,
+  PRESENT_PLAN_REVISE_VALUE,
+};
+
+const LEGACY_PRESENT_PLAN_APPROVE_LABEL = '确认并开始构建';
+const LEGACY_PRESENT_PLAN_REVISE_LABEL = '补充修改意见';
+
+export function buildPresentPlanFallbackQuestions(): BuiltinAgentQuestionItem[] {
+  return [
+    {
+      id: PRESENT_PLAN_DECISION_QUESTION_ID,
+      question: 'Proceed with this build plan?',
+      allow_other: true,
+      options: [
+        { label: PRESENT_PLAN_APPROVE_VALUE },
+        { label: PRESENT_PLAN_REVISE_VALUE },
+      ],
+    },
+  ];
+}
 
 function formatToolJson(value: unknown): string {
   const raw = JSON.stringify(value, null, 2) ?? 'null';
@@ -224,6 +260,7 @@ export function buildInteractiveQuestionTool(askUser: InteractiveQuestionHandler
 
       const answer = await askUser(
         {
+          kind: 'questions',
           ...(normalized.title ? { title: normalized.title } : {}),
           questions: normalized.questions,
           toolCallId,
@@ -231,6 +268,107 @@ export function buildInteractiveQuestionTool(askUser: InteractiveQuestionHandler
         signal,
       );
       const payload = formatAskUserToolPayload(answer);
+      return {
+        content: [{ type: 'text' as const, text: formatToolJson(payload) }],
+        details: payload,
+      };
+    },
+  });
+}
+
+export function normalizePresentPlanParams(raw: unknown): {
+  title: string;
+  summary?: string;
+  plan_markdown: string;
+  steps?: string[];
+} | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const params = raw as {
+    title?: unknown;
+    summary?: unknown;
+    plan_markdown?: unknown;
+    steps?: unknown;
+  };
+  const title = typeof params.title === 'string' ? params.title.trim() : '';
+  const planMarkdown = typeof params.plan_markdown === 'string' ? params.plan_markdown.trim() : '';
+  if (!title || !planMarkdown) return null;
+  const summary = typeof params.summary === 'string' && params.summary.trim() ? params.summary.trim() : undefined;
+  const rawSteps = Array.isArray(params.steps) ? params.steps.slice(0, 12) : [];
+  const steps = rawSteps
+    .map((item) => (typeof item === 'string' ? item.trim() : ''))
+    .filter(Boolean);
+  return {
+    title,
+    ...(summary ? { summary } : {}),
+    plan_markdown: planMarkdown,
+    ...(steps.length > 0 ? { steps } : {}),
+  };
+}
+
+export function formatPresentPlanToolPayload(answer: BuiltinAgentQuestionAnswer): {
+  status: 'approved' | 'revise';
+  question_id: string;
+  feedback?: string;
+} {
+  const decisionItem =
+    answer.answers.find((item) => item.question_id === PRESENT_PLAN_DECISION_QUESTION_ID) ?? answer.answers[0];
+  const selected = decisionItem?.selected ?? [];
+  const feedback = decisionItem?.other_text?.trim() || undefined;
+  const approved =
+    !answer.skipped &&
+    !selected.includes(PRESENT_PLAN_REVISE_VALUE) &&
+    !selected.includes(LEGACY_PRESENT_PLAN_REVISE_LABEL) &&
+    (selected.includes(PRESENT_PLAN_APPROVE_VALUE) || selected.includes(LEGACY_PRESENT_PLAN_APPROVE_LABEL)) &&
+    !feedback;
+  return {
+    status: approved ? 'approved' : 'revise',
+    question_id: answer.question_id,
+    ...(feedback ? { feedback } : {}),
+  };
+}
+
+/**
+ * Interactive plan approval tool (`present_plan`) used in `plan` build mode.
+ * Suspends execution via the shared `ask_user` confirmation bridge until the user approves or requests revisions.
+ */
+export function buildPresentPlanTool(askUser: InteractiveQuestionHandler): ToolDefinition {
+  return defineTool({
+    name: 'present_plan',
+    label: 'Present Build Plan',
+    description:
+      'Present a concise, business-friendly micro-app build plan for user confirmation before making any edits or writing files.',
+    parameters: Type.Object({
+      title: Type.String({ description: 'Concise Chinese or English title for the proposed build plan.' }),
+      summary: Type.Optional(
+        Type.String({ description: 'Optional 1-2 sentence overview of what this micro-app will achieve.' }),
+      ),
+      plan_markdown: Type.String({
+        description:
+          'Clear user-facing Markdown plan covering page sections, bound data sources/relations, and key user interactions.',
+      }),
+      steps: Type.Optional(
+        Type.Array(Type.String({ description: 'Concise milestone step description.' }), { maxItems: 12 }),
+      ),
+    }),
+    execute: async (toolCallId, params, signal) => {
+      const normalized = normalizePresentPlanParams(params);
+      if (!normalized) {
+        throw new Error('present_plan requires non-empty `title` and `plan_markdown`.');
+      }
+
+      const answer = await askUser(
+        {
+          kind: 'plan',
+          title: normalized.title,
+          ...(normalized.summary ? { plan_summary: normalized.summary } : {}),
+          plan_markdown: normalized.plan_markdown,
+          ...(normalized.steps ? { plan_steps: normalized.steps } : {}),
+          questions: buildPresentPlanFallbackQuestions(),
+          toolCallId,
+        },
+        signal,
+      );
+      const payload = formatPresentPlanToolPayload(answer);
       return {
         content: [{ type: 'text' as const, text: formatToolJson(payload) }],
         details: payload,

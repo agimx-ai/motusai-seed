@@ -1,4 +1,8 @@
-import type { WorkbenchAssistantProfile, WorkbenchBuildAttachment } from '../../../shared/agent-runtime';
+import type {
+  WorkbenchAssistantProfile,
+  WorkbenchBuildAttachment,
+  WorkbenchBuildMode,
+} from '../../../shared/agent-runtime';
 import type { WorkbenchDatasetCatalogItem } from '../../../shared/contracts';
 import type { WorkbenchAttachmentDraft } from './workbench-attachments';
 import type { WorkbenchCanvasSelection } from './workbench-canvas-context';
@@ -32,6 +36,7 @@ export type WorkbenchQueuedMessage = {
   rawText: string;
   encodedText: string;
   previewText: string;
+  buildMode?: WorkbenchBuildMode;
   attachments: WorkbenchBuildAttachment[];
   draftAttachments: WorkbenchAttachmentDraft[];
   selectedDatasets: WorkbenchDatasetCatalogItem[];

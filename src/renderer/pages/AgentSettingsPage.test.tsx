@@ -2,7 +2,11 @@
 import { cleanup, render } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { BuiltinAgentSettingsSnapshot } from '../../shared/agent-runtime';
+import {
+  DUAL_MODEL_VIRTUAL_PROFILE_ID,
+  DUAL_MODEL_VIRTUAL_PROVIDER,
+  type BuiltinAgentSettingsSnapshot,
+} from '../../shared/agent-runtime';
 import type { SeedLocale } from '../../shared/contracts';
 import { SeedI18nProvider } from '../i18n';
 import { AgentSettingsPage } from './AgentSettingsPage';
@@ -101,5 +105,65 @@ describe('AgentSettingsPage', () => {
 
     expect(await page.findByText('Built-in tools')).toBeTruthy();
     expect(page.getByText('Enable built-in terminal')).toBeTruthy();
+  });
+
+  it('filters out virtual router model from physical pickers and toggles dual model routing', async () => {
+    const user = userEvent.setup();
+    let currentDualRouting = {
+      enabled: false,
+      planner_model_profile_id: '',
+      executor_model_profile_id: '',
+    };
+    const agentSaveDualModelRouting = vi.fn(async (input: typeof currentDualRouting) => {
+      currentDualRouting = { ...input };
+      return { dual_model_routing: currentDualRouting };
+    });
+
+    vi.stubGlobal('motusSeed', {
+      snapshot: async () => ({ locale: 'zh-CN' as SeedLocale, languagePreference: 'zh-CN' as SeedLocale }),
+      subscribe: () => () => {},
+      agentSettingsSnapshot: async (): Promise<BuiltinAgentSettingsSnapshot> => ({
+        ...makeAgentSnapshot(),
+        models: [
+          {
+            id: DUAL_MODEL_VIRTUAL_PROFILE_ID,
+            name: '规划 → 执行自动分模型',
+            provider: DUAL_MODEL_VIRTUAL_PROVIDER,
+            is_default: false,
+            thinking_levels: ['off', 'medium'],
+            badge: 'Auto',
+          },
+          ...makeAgentSnapshot().models,
+        ],
+        dual_model_routing: currentDualRouting,
+      }),
+      agentSaveDualModelRouting,
+    });
+
+    const page = render(
+      <SeedI18nProvider>
+        <AgentSettingsPage
+          builtinTerminalEnabled={true}
+          onBuiltinTerminalChange={() => {}}
+        />
+      </SeedI18nProvider>,
+    );
+
+    const dualToggle = await page.findByRole('switch', { name: '规划与执行分模型' });
+    expect(dualToggle.getAttribute('aria-checked')).toBe('false');
+    expect(page.queryByText('规划模型')).toBeNull();
+    expect(page.queryByText('执行模型')).toBeNull();
+    // Physical default model picker does not select virtual model
+    expect(page.queryByText('规划 → 执行自动分模型')).toBeNull();
+
+    await user.click(dualToggle);
+
+    expect(agentSaveDualModelRouting).toHaveBeenCalledWith({
+      enabled: true,
+      planner_model_profile_id: 'seed-default',
+      executor_model_profile_id: 'seed-default',
+    });
+    expect(await page.findByText('规划模型')).toBeTruthy();
+    expect(page.getByText('执行模型')).toBeTruthy();
   });
 });

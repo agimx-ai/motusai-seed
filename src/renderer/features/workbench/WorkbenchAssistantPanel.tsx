@@ -43,12 +43,15 @@ import {
   useReducedMotion,
 } from '@motus-ai/seed-sdk/react';
 import { WorkbenchAssistantIcon } from './WorkbenchAssistantIcon';
-import type {
-  BuiltinAgentModelSummary,
-  BuiltinAgentPendingQuestion,
-  BuiltinAgentQuestionResponseItem,
-  BuiltinAgentSessionSummary,
-  WorkbenchAssistantProfile,
+import {
+  DUAL_MODEL_VIRTUAL_PROFILE_ID,
+  DUAL_MODEL_VIRTUAL_PROVIDER,
+  type BuiltinAgentModelSummary,
+  type BuiltinAgentPendingQuestion,
+  type BuiltinAgentQuestionResponseItem,
+  type BuiltinAgentSessionSummary,
+  type WorkbenchAssistantProfile,
+  type WorkbenchBuildMode,
 } from '../../../shared/agent-runtime';
 import type {
   WorkbenchBuildAttachment,
@@ -98,7 +101,15 @@ import {
   type ExportedFileCardData,
 } from './WorkbenchExportFileCard';
 import { WorkbenchMentionPopover } from './WorkbenchMentionPopover';
+import { WorkbenchBuildModeToggle } from './WorkbenchBuildModeToggle';
+import { WorkbenchSlashCommandPopover } from './WorkbenchSlashCommandPopover';
+import { WorkbenchAnsweredPlanSummary, WorkbenchPlanCard } from './WorkbenchPlanCard';
 import { WorkbenchAnsweredQuestionSummary, WorkbenchQuestionCard } from './WorkbenchQuestionCard';
+import {
+  matchWorkbenchSlashQuery,
+  parseWorkbenchSlashCommand,
+  type WorkbenchSlashCommandItem,
+} from './workbench-build-mode';
 import {
   ChainOfThought,
   Conversation,
@@ -236,6 +247,7 @@ export function resolveNearestCopilotCorner(
 export type WorkbenchPendingPrompt = {
   id: string;
   text: string;
+  buildMode?: WorkbenchBuildMode;
   model?: string;
   thinking?: string;
   attachments?: WorkbenchBuildAttachment[];
@@ -315,7 +327,9 @@ export function WorkbenchAssistantPanel({
   const initialThinking = useMemo(() => (appId ? readAssistantThinking(profile, appId) : ''), []);
   const [hydratedScopeKey, setHydratedScopeKey] = useState(scopeKey);
   const [input, setInput] = useState(initialDraft.text);
+  const [buildMode, setBuildMode] = useState<WorkbenchBuildMode>('direct');
   const [models, setModels] = useState<BuiltinAgentModelSummary[]>([]);
+  const [dualRoutingEnabled, setDualRoutingEnabled] = useState(false);
   const [selectedModel, setSelectedModel] = useState(initialModel);
   const [selectedThinking, setSelectedThinking] = useState(initialThinking);
   const [resetting, setResetting] = useState(false);
@@ -334,6 +348,8 @@ export function WorkbenchAssistantPanel({
   const [mentionOpen, setMentionOpen] = useState(false);
   const [mentionMatch, setMentionMatch] = useState<PromptRichMentionMatch | null>(null);
   const [mentionActiveIndex, setMentionActiveIndex] = useState(0);
+  const [slashActiveIndex, setSlashActiveIndex] = useState(0);
+  const [slashDismissedQuery, setSlashDismissedQuery] = useState<string | null>(null);
   const [datasetCatalog, setDatasetCatalog] = useState<WorkbenchDatasetCatalogResult | null>(null);
   const [datasetLoading, setDatasetLoading] = useState(false);
   const autoFetchedCatalogRef = useRef(false);
@@ -463,6 +479,8 @@ export function WorkbenchAssistantPanel({
   appNameRef.current = appName;
   const profileRef = useRef<WorkbenchAssistantProfile>(profile);
   profileRef.current = profile;
+  const buildModeRef = useRef<WorkbenchBuildMode>(buildMode);
+  buildModeRef.current = buildMode;
   const modelRef = useRef(selectedModel);
   modelRef.current = selectedModel;
   const thinkingRef = useRef(selectedThinking);
@@ -479,6 +497,7 @@ export function WorkbenchAssistantPanel({
       new ElectronWorkbenchChatTransport({
         getAppId: () => appIdRef.current,
         getProfile: () => profileRef.current,
+        getBuildMode: () => (profileRef.current === 'workbench-build' ? buildModeRef.current : undefined),
         getModel: () => modelRef.current || undefined,
         getThinking: () => thinkingRef.current || undefined,
         translate: (key, defaultValue) => tRef.current(key, defaultValue),
@@ -544,18 +563,22 @@ export function WorkbenchAssistantPanel({
   const isVoiceListening = voice.state === 'starting' || voice.state === 'listening';
   const isVoiceTranscribing = voice.state === 'transcribing';
   const isVoiceMode = isVoiceListening || isVoiceTranscribing;
-  const activeModel = resolveActiveAgentModel(models, selectedModel);
+  const visibleModels = useMemo(
+    () => (isCopilot ? models.filter((m) => m.provider !== DUAL_MODEL_VIRTUAL_PROVIDER) : models),
+    [isCopilot, models],
+  );
+  const activeModel = resolveActiveAgentModel(visibleModels, selectedModel);
   const supportsVision = modelSupportsImageInput(activeModel);
   const builderPickerModels = useMemo(
     () =>
-      buildAgentPickerModels(models, {
+      buildAgentPickerModels(visibleModels, {
         resolvedTheme,
         visionTagLabel: t('workbench.hero.visionModelTag'),
         textOnlyTagLabel: t('workbench.hero.textOnlyModelTag'),
         thinkingTagLabel: t('workbench.thinking.capabilityTag'),
         capabilityLabels: buildAgentCapabilityLabels(t),
       }),
-    [models, resolvedTheme, t],
+    [visibleModels, resolvedTheme, t],
   );
   const thinkingLabels = useMemo(() => buildAgentThinkingLabels(t), [t]);
   const hasImageAttachments = attachments.some((item) => item.attachment.kind === 'image');
@@ -574,6 +597,26 @@ export function WorkbenchAssistantPanel({
     () => filterDatasetsByQuery(datasetCatalog?.datasets ?? [], mentionMatch?.query ?? ''),
     [datasetCatalog?.datasets, mentionMatch?.query],
   );
+  const slashMatch = useMemo(
+    () => (!isCopilot && !mentionOpen ? matchWorkbenchSlashQuery(input) : null),
+    [input, isCopilot, mentionOpen],
+  );
+  const slashOpen = Boolean(
+    slashMatch && slashMatch.items.length > 0 && slashDismissedQuery !== slashMatch.query,
+  );
+  const safeSlashActiveIndex = slashMatch && slashMatch.items.length > 0
+    ? Math.min(slashActiveIndex, slashMatch.items.length - 1)
+    : 0;
+
+  const handleSelectSlashCommand = useCallback((item: WorkbenchSlashCommandItem) => {
+    setBuildMode(item.mode);
+    setInput('');
+    setSlashDismissedQuery(null);
+    setSlashActiveIndex(0);
+    requestAnimationFrame(() => {
+      editorRef.current?.focus('end');
+    });
+  }, []);
 
   const loadDatasetCatalog = useCallback(async (refresh = false) => {
     const api = window.motusSeed?.workbenchListDatasets;
@@ -860,7 +903,12 @@ export function WorkbenchAssistantPanel({
           return next;
         });
       }
-      const nextModel = readAssistantModel(profile, appId);
+      const storedModel = readAssistantModel(profile, appId);
+      const nextModel =
+        storedModel ||
+        (!isCopilot && dualRoutingEnabled && visibleModels.some((m) => m.id === DUAL_MODEL_VIRTUAL_PROFILE_ID)
+          ? DUAL_MODEL_VIRTUAL_PROFILE_ID
+          : '');
       modelRef.current = nextModel;
       setSelectedModel(nextModel);
       const nextThinking = readAssistantThinking(profile, appId);
@@ -874,6 +922,7 @@ export function WorkbenchAssistantPanel({
       thinkingRef.current = '';
       setSelectedThinking('');
     }
+    setBuildMode('direct');
     setMentionOpen(false);
     setMentionMatch(null);
     setPendingSteers([]);
@@ -922,16 +971,31 @@ export function WorkbenchAssistantPanel({
     [appId, profile],
   );
 
-  useEffect(() => {
+  const syncAgentSettings = useCallback((dualEnabledJustActivated = false) => {
     void window.motusSeed
       .agentSettingsSnapshot()
       .then((snap) => {
         const nextModels = snap.models ?? [];
+        const dualEnabled = Boolean(snap.dual_model_routing?.enabled);
         setModels(nextModels);
-        if (nextModels.length > 0) {
+        setDualRoutingEnabled(dualEnabled);
+        const scopedModels =
+          profileRef.current === 'workbench-copilot'
+            ? nextModels.filter((m) => m.provider !== DUAL_MODEL_VIRTUAL_PROVIDER)
+            : nextModels;
+        if (scopedModels.length > 0) {
           let resolvedId = '';
+          const hasVirtual = scopedModels.some((m) => m.id === DUAL_MODEL_VIRTUAL_PROFILE_ID);
           setSelectedModel((curr) => {
-            if (curr && !nextModels.some((m) => m.id === curr)) {
+            if (dualEnabledJustActivated && profileRef.current !== 'workbench-copilot' && dualEnabled && hasVirtual) {
+              if (appIdRef.current) {
+                writeAssistantModel(profileRef.current, appIdRef.current, '');
+              }
+              modelRef.current = DUAL_MODEL_VIRTUAL_PROFILE_ID;
+              resolvedId = DUAL_MODEL_VIRTUAL_PROFILE_ID;
+              return DUAL_MODEL_VIRTUAL_PROFILE_ID;
+            }
+            if (curr && !scopedModels.some((m) => m.id === curr)) {
               modelRef.current = '';
               if (appIdRef.current) {
                 writeAssistantModel(profileRef.current, appIdRef.current, '');
@@ -939,10 +1003,15 @@ export function WorkbenchAssistantPanel({
               resolvedId = '';
               return '';
             }
+            if (!curr && profileRef.current !== 'workbench-copilot' && dualEnabled && hasVirtual) {
+              modelRef.current = DUAL_MODEL_VIRTUAL_PROFILE_ID;
+              resolvedId = DUAL_MODEL_VIRTUAL_PROFILE_ID;
+              return DUAL_MODEL_VIRTUAL_PROFILE_ID;
+            }
             resolvedId = curr;
             return curr;
           });
-          const resolvedMeta = resolveActiveAgentModel(nextModels, resolvedId);
+          const resolvedMeta = resolveActiveAgentModel(scopedModels, resolvedId);
           setSelectedThinking((curr) => {
             const valid = resolvePreferredThinkingLevel(
               resolvedMeta?.thinking_levels,
@@ -961,6 +1030,16 @@ export function WorkbenchAssistantPanel({
       })
       .catch(() => undefined);
   }, []);
+
+  useEffect(() => {
+    syncAgentSettings(false);
+    const onSettingsUpdated = (event: Event) => {
+      const detail = (event as CustomEvent<{ dualEnabledJustActivated?: boolean }>).detail;
+      syncAgentSettings(Boolean(detail?.dualEnabledJustActivated));
+    };
+    window.addEventListener('seed:agent-settings-updated', onSettingsUpdated);
+    return () => window.removeEventListener('seed:agent-settings-updated', onSettingsUpdated);
+  }, [syncAgentSettings]);
 
   // Consume external one-click prompts (e.g. from New Workbench hero, Auto-fix, or Adopt Upstream)
   const consumedPromptRef = useRef('');
@@ -984,7 +1063,12 @@ export function WorkbenchAssistantPanel({
     }
     onPendingPromptConsumed?.(pendingPrompt.id);
     clearError();
-    const hasExtras = Boolean(pendingPrompt.attachments?.length || pendingPrompt.stylePrompt?.trim());
+    const effectiveBuildMode = !isCopilot ? pendingPrompt.buildMode : undefined;
+    const hasExtras = Boolean(
+      pendingPrompt.attachments?.length ||
+      pendingPrompt.stylePrompt?.trim() ||
+      (effectiveBuildMode && effectiveBuildMode !== 'direct'),
+    );
     const fileParts = attachmentsToFileUIParts(pendingPrompt.attachments);
     void sendMessage(
       { text: pendingPrompt.text, metadata: { createdAt: Date.now() }, ...(fileParts.length ? { files: fileParts } : {}) },
@@ -993,6 +1077,7 @@ export function WorkbenchAssistantPanel({
             body: {
               ...(pendingPrompt.attachments?.length ? { attachments: pendingPrompt.attachments } : {}),
               ...(pendingPrompt.stylePrompt?.trim() ? { stylePrompt: pendingPrompt.stylePrompt.trim() } : {}),
+              ...(effectiveBuildMode && effectiveBuildMode !== 'direct' ? { buildMode: effectiveBuildMode } : {}),
             },
           }
         : undefined,
@@ -1255,7 +1340,21 @@ export function WorkbenchAssistantPanel({
   const hasCommentedSelections = !isCopilot && canvasSelections.some((item) => Boolean(item.comment?.trim()));
 
   const buildOutgoingItem = (text: string): WorkbenchQueuedMessage | null => {
-    const trimmed = text.trim();
+    const parsed = !isCopilot ? parseWorkbenchSlashCommand(text) : { cleanText: text };
+    if (
+      !isCopilot &&
+      parsed.modeOverride &&
+      !parsed.cleanText.trim() &&
+      attachments.length === 0 &&
+      selectedDatasets.length === 0 &&
+      !hasCommentedSelections
+    ) {
+      setBuildMode(parsed.modeOverride);
+      setInput('');
+      return null;
+    }
+    const effectiveBuildMode = !isCopilot ? (parsed.modeOverride ?? buildMode) : undefined;
+    const trimmed = parsed.cleanText.trim();
     if ((!trimmed && attachments.length === 0 && selectedDatasets.length === 0 && !hasCommentedSelections) || !appId) {
       return null;
     }
@@ -1294,6 +1393,7 @@ export function WorkbenchAssistantPanel({
       rawText: text,
       encodedText: encoded,
       previewText,
+      ...(effectiveBuildMode && effectiveBuildMode !== 'direct' ? { buildMode: effectiveBuildMode } : {}),
       attachments: outgoingAttachments,
       draftAttachments: [...attachments],
       selectedDatasets: [...selectedDatasets],
@@ -1317,9 +1417,17 @@ export function WorkbenchAssistantPanel({
     (item: WorkbenchQueuedMessage) => {
       userStoppedRunRef.current = false;
       const fileParts = attachmentsToFileUIParts(item.attachments);
+      const hasBody = Boolean(item.attachments.length > 0 || (item.buildMode && item.buildMode !== 'direct'));
       void sendMessage(
         { text: item.encodedText, metadata: { createdAt: Date.now() }, ...(fileParts.length ? { files: fileParts } : {}) },
-        item.attachments.length > 0 ? { body: { attachments: item.attachments } } : undefined,
+        hasBody
+          ? {
+              body: {
+                ...(item.attachments.length > 0 ? { attachments: item.attachments } : {}),
+                ...(item.buildMode && item.buildMode !== 'direct' ? { buildMode: item.buildMode } : {}),
+              },
+            }
+          : undefined,
       );
     },
     [sendMessage],
@@ -1656,13 +1764,13 @@ export function WorkbenchAssistantPanel({
 
   const headerModelAndReset = (
     <>
-      {models.length > 0 && (
+      {visibleModels.length > 0 && (
         <ModelPicker
           models={builderPickerModels}
           value={activeModel?.id ?? ''}
           onChange={handleSelectModel}
           disabled={busy}
-          searchable={models.length >= 6}
+          searchable={visibleModels.length >= 6}
           size="sm"
           iconOnly={copilotModelIconOnly}
           surfaceVariant={isDockedCopilot ? 'solid' : 'glass'}
@@ -1912,13 +2020,22 @@ export function WorkbenchAssistantPanel({
                     type RenderSegment =
                       | { kind: 'chain'; id: string; steps: ChainOfThoughtStep[]; streaming: boolean }
                       | { kind: 'question'; id: string; part: DynamicToolUIPart }
+                      | { kind: 'plan'; id: string; part: DynamicToolUIPart }
                       | { kind: 'export-file'; id: string; data: ExportedFileCardData }
                       | { kind: 'text'; id: string; text: string; streaming: boolean };
                     const segments: RenderSegment[] = [];
 
                     message.parts.forEach((part, partIndex) => {
                       const isLastPart = partIndex === message.parts.length - 1;
-                      if (part.type === 'dynamic-tool' && part.toolName === 'ask_user') {
+                      if (part.type === 'dynamic-tool' && part.toolName === 'present_plan') {
+                        if (part.state !== 'input-streaming' && part.state !== 'input-available') {
+                          segments.push({
+                            kind: 'plan',
+                            id: part.toolCallId || `plan-${partIndex}`,
+                            part,
+                          });
+                        }
+                      } else if (part.type === 'dynamic-tool' && part.toolName === 'ask_user') {
                         if (part.state !== 'input-streaming' && part.state !== 'input-available') {
                           segments.push({
                             kind: 'question',
@@ -2020,6 +2137,9 @@ export function WorkbenchAssistantPanel({
                             }
                             if (seg.kind === 'question') {
                               return <WorkbenchAnsweredQuestionSummary key={seg.id} part={seg.part} />;
+                            }
+                            if (seg.kind === 'plan') {
+                              return <WorkbenchAnsweredPlanSummary key={seg.id} part={seg.part} />;
                             }
                             if (seg.kind === 'export-file') {
                               return <WorkbenchExportFileCard key={seg.id} data={seg.data} />;
@@ -2258,6 +2378,31 @@ export function WorkbenchAssistantPanel({
         }
       }
     }
+    if (slashOpen && slashMatch) {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        setSlashDismissedQuery(slashMatch.query);
+        return;
+      }
+      if (event.key === 'ArrowDown' && slashMatch.items.length > 0) {
+        event.preventDefault();
+        setSlashActiveIndex((prev) => (prev + 1) % slashMatch.items.length);
+        return;
+      }
+      if (event.key === 'ArrowUp' && slashMatch.items.length > 0) {
+        event.preventDefault();
+        setSlashActiveIndex((prev) => (prev - 1 + slashMatch.items.length) % slashMatch.items.length);
+        return;
+      }
+      if ((event.key === 'Enter' || event.key === 'Tab') && !event.shiftKey && !event.isComposing) {
+        const candidate = slashMatch.items[safeSlashActiveIndex] ?? slashMatch.items[0];
+        if (candidate) {
+          event.preventDefault();
+          handleSelectSlashCommand(candidate);
+          return;
+        }
+      }
+    }
     if (
       event.key === 'Tab' &&
       !event.shiftKey &&
@@ -2321,6 +2466,18 @@ export function WorkbenchAssistantPanel({
         }}
         placement="top"
       />
+      {!isCopilot && (
+        <WorkbenchSlashCommandPopover
+          open={slashOpen}
+          items={slashMatch?.items ?? []}
+          activeMode={buildMode}
+          activeIndex={safeSlashActiveIndex}
+          onActiveIndexChange={setSlashActiveIndex}
+          onSelect={handleSelectSlashCommand}
+          onClose={() => setSlashDismissedQuery(slashMatch?.query ?? '/')}
+          placement="top"
+        />
+      )}
     </div>
   );
 
@@ -2586,14 +2743,23 @@ export function WorkbenchAssistantPanel({
                 transition={reducedMotion ? { duration: 0 } : { duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
                 className={isDockedCopilot ? '' : 'px-3 py-2.5'}
               >
-                <WorkbenchQuestionCard
-                  question={pendingQuestion}
-                  compact
-                  submitting={answeringQuestion}
-                  onSubmit={(answers) => void handleSubmitQuestion(answers)}
-                  onSkip={() => void handleSkipQuestion()}
-                  onStop={handleStopRun}
-                />
+                {pendingQuestion.kind === 'plan' ? (
+                  <WorkbenchPlanCard
+                    question={pendingQuestion}
+                    submitting={answeringQuestion}
+                    onSubmit={(answers) => void handleSubmitQuestion(answers)}
+                    onDismiss={handleStopRun}
+                  />
+                ) : (
+                  <WorkbenchQuestionCard
+                    question={pendingQuestion}
+                    compact
+                    submitting={answeringQuestion}
+                    onSubmit={(answers) => void handleSubmitQuestion(answers)}
+                    onSkip={() => void handleSkipQuestion()}
+                    onStop={handleStopRun}
+                  />
+                )}
               </motion.div>
             ) : (
               <motion.div
@@ -2906,14 +3072,23 @@ export function WorkbenchAssistantPanel({
                 exit={reducedMotion ? undefined : { opacity: 0, y: 6, scale: 0.99 }}
                 transition={reducedMotion ? { duration: 0 } : { duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
               >
-                <WorkbenchQuestionCard
-                  question={pendingQuestion}
-                  compact={!isCenteredBuild}
-                  submitting={answeringQuestion}
-                  onSubmit={(answers) => void handleSubmitQuestion(answers)}
-                  onSkip={() => void handleSkipQuestion()}
-                  onStop={handleStopRun}
-                />
+                {pendingQuestion.kind === 'plan' ? (
+                  <WorkbenchPlanCard
+                    question={pendingQuestion}
+                    submitting={answeringQuestion}
+                    onSubmit={(answers) => void handleSubmitQuestion(answers)}
+                    onDismiss={handleStopRun}
+                  />
+                ) : (
+                  <WorkbenchQuestionCard
+                    question={pendingQuestion}
+                    compact={!isCenteredBuild}
+                    submitting={answeringQuestion}
+                    onSubmit={(answers) => void handleSubmitQuestion(answers)}
+                    onSkip={() => void handleSkipQuestion()}
+                    onStop={handleStopRun}
+                  />
+                )}
               </motion.div>
             ) : (
               <motion.div
@@ -2937,7 +3112,11 @@ export function WorkbenchAssistantPanel({
                 <PromptComposer
                   compact={!isCenteredBuild}
           value={input}
-          onChange={setInput}
+          onChange={(val) => {
+            setInput(val);
+            setSlashDismissedQuery(null);
+            setSlashActiveIndex(0);
+          }}
           onMentionMatch={handleMentionMatch}
           getEntityTooltip={getEntityTooltip}
           onKeyDown={handleComposerKeyDown}
@@ -2956,7 +3135,7 @@ export function WorkbenchAssistantPanel({
           onAttachClick={() => fileInputRef.current?.click()}
           attachLabel={attachFilesLabel}
           attachDisabled={scaffolding}
-          models={models.length > 0 ? builderPickerModels : undefined}
+          models={visibleModels.length > 0 ? builderPickerModels : undefined}
           modelValue={activeModel?.id ?? ''}
           onModelChange={handleSelectModel}
           modelDisabled={busy || scaffolding}
@@ -2965,7 +3144,15 @@ export function WorkbenchAssistantPanel({
           thinkingValue={selectedThinking}
           onThinkingChange={handleSelectThinking}
           thinkingLabels={thinkingLabels}
-          rightActions={steerRightAction}
+          rightActions={
+            steerRightAction || (
+              <WorkbenchBuildModeToggle
+                value={buildMode}
+                onChange={setBuildMode}
+                disabled={busy || scaffolding}
+              />
+            )
+          }
           streaming={busy}
           allowSubmitWhileStreaming
           onStop={handleStopRun}

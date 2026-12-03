@@ -1192,7 +1192,16 @@ export function ModelPicker({
 
   return (
     <div ref={rootRef} data-slot="model-picker" className={cn('relative inline-flex max-w-full', className)} {...props}>
-      <Tooltip content={iconOnly ? iconOnlyTooltip : undefined} side="bottom">
+      <Tooltip
+        content={
+          iconOnly
+            ? iconOnlyTooltip
+            : phase === 'closed' && selected?.description
+              ? selected.description
+              : undefined
+        }
+        side="bottom"
+      >
         <button
           ref={triggerRef}
           type="button"

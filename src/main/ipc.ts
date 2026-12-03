@@ -141,6 +141,17 @@ export function registerIpc(runtime: SeedRuntime) {
   handle(ipcChannels.agentSelectDefaultModel, (_event, profileId) =>
     runtime.callBuiltinAgent({ type: 'models.select_default', profile_id: z.string().min(1).max(128).parse(profileId) }),
   );
+  handle(ipcChannels.agentSaveDualModelRouting, (_event, input) => {
+    const parsed = z
+      .object({
+        enabled: z.boolean(),
+        planner_model_profile_id: z.string().max(128),
+        executor_model_profile_id: z.string().max(128),
+      })
+      .strict()
+      .parse(input);
+    return runtime.callBuiltinAgent({ type: 'models.save_dual_routing', ...parsed });
+  });
   handle(ipcChannels.agentSaveCustomModels, (_event, input) => {
     const parsed = z
       .object({
@@ -263,6 +274,7 @@ export function registerIpc(runtime: SeedRuntime) {
         text: z.string().trim().min(1).max(50_000),
         model: z.string().min(1).max(200).optional(),
         thinking: z.string().min(1).max(64).optional(),
+        buildMode: z.enum(['direct', 'plan']).optional(),
         attachments: z.array(workbenchAttachmentSchema).max(64).optional(),
         stylePrompt: z.string().max(4_000).optional(),
       })

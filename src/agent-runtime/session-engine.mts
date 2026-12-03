@@ -13,19 +13,22 @@ import {
   type ModelRuntime,
   type ToolDefinition,
 } from '@earendil-works/pi-coding-agent';
-import type {
-  BuiltinAgentPendingQuestion,
-  BuiltinAgentProfileId,
-  BuiltinAgentQuestionAnswer,
-  BuiltinAgentQuestionItem,
-  BuiltinAgentQuestionMode,
-  BuiltinAgentQuestionResponseItem,
-  BuiltinAgentRunEvent,
-  BuiltinAgentRunState,
-  BuiltinAgentSessionMessage,
-  BuiltinAgentSessionSummary,
-  BuiltinAgentToolPolicy,
-  WorkbenchBuildAttachment,
+import {
+  DUAL_MODEL_VIRTUAL_MODEL_ID,
+  DUAL_MODEL_VIRTUAL_PROFILE_ID,
+  DUAL_MODEL_VIRTUAL_PROVIDER,
+  type BuiltinAgentPendingQuestion,
+  type BuiltinAgentProfileId,
+  type BuiltinAgentQuestionAnswer,
+  type BuiltinAgentQuestionMode,
+  type BuiltinAgentQuestionResponseItem,
+  type BuiltinAgentRunEvent,
+  type BuiltinAgentRunState,
+  type BuiltinAgentSessionMessage,
+  type BuiltinAgentSessionSummary,
+  type BuiltinAgentToolPolicy,
+  type WorkbenchBuildAttachment,
+  type WorkbenchBuildMode,
 } from '../shared/agent-runtime.js';
 import type { BuiltinMemoryStore } from './memory-store.mjs';
 import { resolveBuiltinModel } from './model-runtime.mjs';
@@ -38,15 +41,21 @@ import {
 } from './seed-tools.mjs';
 import {
   buildInteractiveQuestionTool,
+  buildPresentPlanFallbackQuestions,
+  buildPresentPlanTool,
   buildWorkbenchBuildTools,
   buildWorkbenchCopilotTools,
   formatAskUserToolPayload,
+  formatPresentPlanToolPayload,
   formatWorkbenchCopilotStaticContext,
   formatWorkbenchStaticContext,
   formatWorkbenchTurnState,
   normalizeAskUserParams,
+  normalizePresentPlanParams,
+  type InteractiveQuestionRequest,
   type WorkbenchHostInvoker,
 } from './workbench-tools.mjs';
+import { createWorkbenchPlanExtension, getWorkbenchPlanToolNames } from './workbench-plan-extension.mjs';
 import type { BuiltinSkillRegistry } from './skill-registry.mjs';
 import {
   createToolImageReferencesExtension,
@@ -412,20 +421,42 @@ function extractDanglingPendingQuestion(
   if (lastMsg.stopReason === 'error' || lastMsg.stopReason === 'aborted') return null;
 
   for (const call of extractToolCalls(lastMsg)) {
-    if (call.name !== 'ask_user' || answeredToolCallIds.has(call.id)) continue;
-    const normalized = normalizeAskUserParams(call.input);
-    if (!normalized) continue;
-    return {
-      toolCallId: call.id,
-      question: {
-        question_id: `resumed:${call.id}`,
-        run_id: `resumed:${sessionId}:${call.id}`,
-        tool_call_id: call.id,
-        ...(normalized.title ? { title: normalized.title } : {}),
-        questions: normalized.questions,
-        created_at: lastNonToolResultEntry.timestamp || new Date().toISOString(),
-      },
-    };
+    if (answeredToolCallIds.has(call.id)) continue;
+    if (call.name === 'ask_user') {
+      const normalized = normalizeAskUserParams(call.input);
+      if (!normalized) continue;
+      return {
+        toolCallId: call.id,
+        question: {
+          kind: 'questions',
+          question_id: `resumed:${call.id}`,
+          run_id: `resumed:${sessionId}:${call.id}`,
+          tool_call_id: call.id,
+          ...(normalized.title ? { title: normalized.title } : {}),
+          questions: normalized.questions,
+          created_at: lastNonToolResultEntry.timestamp || new Date().toISOString(),
+        },
+      };
+    }
+    if (call.name === 'present_plan') {
+      const normalized = normalizePresentPlanParams(call.input);
+      if (!normalized) continue;
+      return {
+        toolCallId: call.id,
+        question: {
+          kind: 'plan',
+          question_id: `resumed:${call.id}`,
+          run_id: `resumed:${sessionId}:${call.id}`,
+          tool_call_id: call.id,
+          title: normalized.title,
+          ...(normalized.summary ? { plan_summary: normalized.summary } : {}),
+          plan_markdown: normalized.plan_markdown,
+          ...(normalized.steps ? { plan_steps: normalized.steps } : {}),
+          questions: buildPresentPlanFallbackQuestions(),
+          created_at: lastNonToolResultEntry.timestamp || new Date().toISOString(),
+        },
+      };
+    }
   }
   return null;
 }
@@ -1157,8 +1188,22 @@ export class BuiltinAgentSessionEngine {
   private resolveModelSelection(
     modelRuntime: ModelRuntime,
     requestedModelId?: string,
+    profileId?: BuiltinAgentProfileId,
   ): { model: Model<Api>; profileId: string } {
     const config = this.getConfig();
+    const shouldUseDualVirtual =
+      profileId === 'workbench-build' &&
+      config.dual_model_routing?.enabled === true &&
+      (requestedModelId === DUAL_MODEL_VIRTUAL_PROFILE_ID ||
+        !requestedModelId ||
+        requestedModelId === config.default_model_profile_id);
+    if (shouldUseDualVirtual) {
+      const virtualModel = modelRuntime.getModel(DUAL_MODEL_VIRTUAL_PROVIDER, DUAL_MODEL_VIRTUAL_MODEL_ID);
+      if (virtualModel) {
+        return { model: virtualModel, profileId: DUAL_MODEL_VIRTUAL_PROFILE_ID };
+      }
+    }
+
     const profile = requestedModelId
       ? config.model_profiles.find((item) => item.id === requestedModelId || item.model === requestedModelId)
       : resolveDefaultProfile(config);
@@ -1187,6 +1232,7 @@ export class BuiltinAgentSessionEngine {
       skill_ids?: string[];
       event_id?: string;
       tool_policy?: BuiltinAgentToolPolicy;
+      build_mode?: WorkbenchBuildMode;
       question_mode?: BuiltinAgentQuestionMode;
       append_system_prompt?: string;
       cwd?: string;
@@ -1201,9 +1247,10 @@ export class BuiltinAgentSessionEngine {
     appendPrompts: string[];
     turnContextBlock: string;
     customTools: ToolDefinition[];
+    buildMode: WorkbenchBuildMode;
   }> {
     const modelRuntime = await this.getModelRuntime();
-    const { model } = this.resolveModelSelection(modelRuntime, input.model);
+    const { model } = this.resolveModelSelection(modelRuntime, input.model, input.profile);
     const supportsImageInput = Array.isArray(model.input) && model.input.includes('image');
     if ((input.promptImagesCount ?? 0) > 0 && !supportsImageInput) {
       throw Object.assign(
@@ -1334,6 +1381,10 @@ export class BuiltinAgentSessionEngine {
       waiters: new Set(),
       abortController: new AbortController(),
     };
+    const buildMode: WorkbenchBuildMode =
+      input.profile === 'workbench-build' && input.build_mode === 'plan'
+        ? 'plan'
+        : 'direct';
     if (
       policy.allowInteractiveQuestions &&
       input.question_mode !== 'conversation' &&
@@ -1342,6 +1393,11 @@ export class BuiltinAgentSessionEngine {
       customTools.push(
         buildInteractiveQuestionTool((request, signal) => this.requestRunQuestion(slot, request, signal)),
       );
+      if (input.profile === 'workbench-build' && buildMode !== 'direct') {
+        customTools.push(
+          buildPresentPlanTool((request, signal) => this.requestRunQuestion(slot, request, signal)),
+        );
+      }
     }
     this.runs.set(runId, slot);
     if (input.event_id) {
@@ -1376,6 +1432,7 @@ export class BuiltinAgentSessionEngine {
       appendPrompts,
       turnContextBlock,
       customTools,
+      buildMode,
     };
   }
 
@@ -1391,6 +1448,7 @@ export class BuiltinAgentSessionEngine {
     attachments?: WorkbenchBuildAttachment[] | unknown[];
     event_id?: string;
     tool_policy?: BuiltinAgentToolPolicy;
+    build_mode?: WorkbenchBuildMode;
     question_mode?: BuiltinAgentQuestionMode;
     append_system_prompt?: string;
     cwd?: string;
@@ -1421,6 +1479,7 @@ export class BuiltinAgentSessionEngine {
       skill_ids: input.skill_ids,
       event_id: input.event_id,
       tool_policy: input.tool_policy,
+      build_mode: input.build_mode,
       question_mode: input.question_mode,
       append_system_prompt: input.append_system_prompt,
       cwd: input.cwd,
@@ -1444,6 +1503,7 @@ export class BuiltinAgentSessionEngine {
       staticSystemPrompt: prepared.staticSystemPrompt,
       appendSystemPrompt: prepared.appendPrompts,
       customTools: prepared.customTools,
+      buildMode: prepared.buildMode,
     });
 
     return {
@@ -1467,17 +1527,23 @@ export class BuiltinAgentSessionEngine {
       staticSystemPrompt: string;
       appendSystemPrompt: string[];
       customTools: ToolDefinition[];
+      buildMode?: WorkbenchBuildMode;
     },
   ): Promise<void> {
     let unsubscribe: (() => void) | undefined;
     try {
       const sessionManager = await this.openSessionManager(record, slot.state.session_id);
       const settingsManager = SettingsManager.inMemory();
+      const buildMode = params.buildMode ?? 'direct';
+      const allToolNames = params.customTools.map((tool) => tool.name);
       const resourceLoader = new DefaultResourceLoader({
         cwd: params.cwd,
         agentDir: join(this.dataPath, 'pi-agent'),
         settingsManager,
-        extensionFactories: [createToolImageReferencesExtension()],
+        extensionFactories: [
+          createToolImageReferencesExtension(),
+          createWorkbenchPlanExtension({ mode: buildMode, allToolNames }),
+        ],
         noExtensions: true,
         noSkills: true,
         noPromptTemplates: true,
@@ -1500,6 +1566,10 @@ export class BuiltinAgentSessionEngine {
         sessionManager,
         settingsManager,
       });
+
+      if (buildMode !== 'direct') {
+        session.setActiveToolsByName(getWorkbenchPlanToolNames(allToolNames));
+      }
 
       slot.session = session;
       slot.supportsImageInput = Array.isArray(params.model.input) && params.model.input.includes('image');
@@ -1810,7 +1880,7 @@ export class BuiltinAgentSessionEngine {
 
   private requestRunQuestion(
     slot: RunRuntimeSlot,
-    request: { title?: string; questions: BuiltinAgentQuestionItem[]; toolCallId?: string },
+    request: InteractiveQuestionRequest,
     signal?: AbortSignal,
   ): Promise<BuiltinAgentQuestionAnswer> {
     if (slot.abortController.signal.aborted || signal?.aborted) {
@@ -1823,8 +1893,12 @@ export class BuiltinAgentSessionEngine {
     const question: BuiltinAgentPendingQuestion = {
       question_id: randomUUID(),
       run_id: slot.state.run_id,
+      ...(request.kind ? { kind: request.kind } : {}),
       ...(request.toolCallId ? { tool_call_id: request.toolCallId } : {}),
       ...(request.title ? { title: request.title } : {}),
+      ...(request.plan_summary ? { plan_summary: request.plan_summary } : {}),
+      ...(request.plan_markdown ? { plan_markdown: request.plan_markdown } : {}),
+      ...(request.plan_steps?.length ? { plan_steps: request.plan_steps } : {}),
       questions: request.questions,
       created_at: new Date().toISOString(),
     };
@@ -1941,15 +2015,19 @@ export class BuiltinAgentSessionEngine {
       });
     }
 
-    const payload = formatAskUserToolPayload({
+    const isPlanDecision = resumed.question.kind === 'plan';
+    const rawAnswer: BuiltinAgentQuestionAnswer = {
       question_id: input.question_id,
       answers: input.answers,
       ...(input.skipped ? { skipped: true } : {}),
-    });
+    };
+    const payload = isPlanDecision
+      ? formatPresentPlanToolPayload(rawAnswer)
+      : formatAskUserToolPayload(rawAnswer);
     const toolResultMsg: ToolResultMessage = {
       role: 'toolResult',
       toolCallId: resumed.tool_call_id,
-      toolName: 'ask_user',
+      toolName: isPlanDecision ? 'present_plan' : 'ask_user',
       content: [{ type: 'text', text: JSON.stringify(payload, null, 2) }],
       details: payload,
       isError: false,
@@ -1960,17 +2038,26 @@ export class BuiltinAgentSessionEngine {
     const sessionCtx = sessionManager.buildSessionContext();
     let modelIdToUse = input.model;
     if (!modelIdToUse && sessionCtx.model) {
-      const config = this.getConfig();
-      const matchedProfile = config.model_profiles.find(
-        (item) =>
-          isModelProfileConfigured(item) &&
-          item.provider === sessionCtx.model?.provider &&
-          item.model === sessionCtx.model?.modelId,
-      );
-      modelIdToUse = matchedProfile?.id;
+      if (
+        sessionCtx.model.provider === DUAL_MODEL_VIRTUAL_PROVIDER &&
+        sessionCtx.model.modelId === DUAL_MODEL_VIRTUAL_MODEL_ID
+      ) {
+        modelIdToUse = DUAL_MODEL_VIRTUAL_PROFILE_ID;
+      } else {
+        const config = this.getConfig();
+        const matchedProfile = config.model_profiles.find(
+          (item) =>
+            isModelProfileConfigured(item) &&
+            item.provider === sessionCtx.model?.provider &&
+            item.model === sessionCtx.model?.modelId,
+        );
+        modelIdToUse = matchedProfile?.id;
+      }
     }
     const thinkingToUse =
       input.thinking || (sessionCtx.thinkingLevel && sessionCtx.thinkingLevel !== 'off' ? sessionCtx.thinkingLevel : undefined);
+    const resumeBuildMode: WorkbenchBuildMode | undefined =
+      isPlanDecision && payload.status === 'revise' ? 'plan' : undefined;
 
     const prepared = await this.prepareSessionRun(record, {
       owner_id: resumed.owner_id,
@@ -1978,6 +2065,7 @@ export class BuiltinAgentSessionEngine {
       session_id: resumed.session_id,
       model: modelIdToUse,
       thinking: thinkingToUse,
+      ...(resumeBuildMode ? { build_mode: resumeBuildMode } : {}),
       cwd: record.cwd,
     });
 
@@ -1991,6 +2079,7 @@ export class BuiltinAgentSessionEngine {
       staticSystemPrompt: prepared.staticSystemPrompt,
       appendSystemPrompt: prepared.appendPrompts,
       customTools: prepared.customTools,
+      buildMode: prepared.buildMode,
     });
 
     return { ok: true, resumed_run_id: prepared.slot.state.run_id };
@@ -2024,7 +2113,7 @@ export class BuiltinAgentSessionEngine {
         const cancelResult: ToolResultMessage = {
           role: 'toolResult',
           toolCallId: resumed.tool_call_id,
-          toolName: 'ask_user',
+          toolName: resumed.question.kind === 'plan' ? 'present_plan' : 'ask_user',
           content: [{ type: 'text', text: 'Agent run cancelled.' }],
           isError: true,
           timestamp: Date.now(),

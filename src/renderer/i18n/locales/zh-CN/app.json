@@ -131,7 +131,15 @@
     "skillsTitle": "已安装 Skills",
     "noSkills": "暂未安装本地 Skill",
     "toolsTitle": "内置工具",
-    "remove": "移除"
+    "remove": "移除",
+    "dualModel": {
+      "toggleTitle": "规划与执行分模型",
+      "toggleDesc": "开启后在工作台构建中自动由规划模型先梳理方案，确认后再切换为执行模型完成编码",
+      "plannerModel": "规划模型",
+      "plannerModelDesc": "负责理解需求、拆解方案与架构决策，建议选用推理能力强的模型",
+      "executorModel": "执行模型",
+      "executorModelDesc": "负责编写代码、调试验证与落地实现，建议选用响应快、性价比高的模型"
+    }
   },
   "common": {
     "appName": "MotusAI 小黑",
@@ -788,6 +796,7 @@
       "writeKv": "保存本地状态",
       "exportFile": "生成导出文件",
       "askUser": "向你确认需求",
+      "presentPlan": "提交构建方案待确认",
       "summary": {
         "issuesToFix": "{{count}} 个待修复",
         "verifyFailed": "未通过",
@@ -909,7 +918,8 @@
       "maxOutput": "{{size}} 输出",
       "customProvider": "自定义接口",
       "otherProvider": "其他",
-      "multiplier": "{{value}} 倍率"
+      "multiplier": "{{value}} 倍率",
+      "dualModelShortName": "自动分模型"
     },
     "voice": {
       "input": "语音输入",
@@ -921,6 +931,26 @@
       "transcribing": "正在识别语音…",
       "unsupported": "当前环境不支持语音输入",
       "noSpeech": "未识别到清晰语音，请重试"
+    },
+    "buildMode": {
+      "tooltip": "开启先出方案（也可输入 /plan）：需求模糊时先提问，列好方案确认后再动手",
+      "tooltipActive": "已开启先出方案：先沟通并确认方案再动手，再次点击可关闭",
+      "slashMenuTitle": "快捷指令",
+      "slashMenuHint": "Enter / Tab 应用",
+      "plan": "先出方案",
+      "planDesc": "需求模糊时先提问理清要点，列出方案经你确认后再构建"
+    },
+    "planCard": {
+      "title": "构建方案确认",
+      "badge": "待确认",
+      "decisionPrompt": "是否按此方案开始构建？",
+      "approveAction": "确认并开始构建",
+      "reviseAction": "补充修改",
+      "revisePlaceholder": "说说你想调整的地方，例如界面布局、数据结构或交互方式…",
+      "submitRevise": "提交修改意见",
+      "statusApproved": "已确认构建",
+      "statusRevised": "已提出修改",
+      "reviseLabel": "修改意见："
     },
     "cloud": {
       "ariaPublishAndShare": "发布与分享",

@@ -11,6 +11,21 @@ export type BuiltinAgentProfileId =
   | 'workbench-run';
 
 export type WorkbenchAssistantProfile = 'workbench-build' | 'workbench-copilot';
+export type WorkbenchBuildMode = 'direct' | 'plan';
+
+export const DUAL_MODEL_VIRTUAL_PROVIDER = 'seed-router';
+export const DUAL_MODEL_VIRTUAL_MODEL_ID = 'planner-executor';
+export const DUAL_MODEL_VIRTUAL_PROFILE_ID = `${DUAL_MODEL_VIRTUAL_PROVIDER}/${DUAL_MODEL_VIRTUAL_MODEL_ID}`;
+
+export const PRESENT_PLAN_DECISION_QUESTION_ID = 'plan_decision';
+export const PRESENT_PLAN_APPROVE_VALUE = 'approve';
+export const PRESENT_PLAN_REVISE_VALUE = 'revise';
+
+export type BuiltinAgentDualModelConfig = {
+  enabled: boolean;
+  planner_model_profile_id: string;
+  executor_model_profile_id: string;
+};
 
 export type BuiltinAgentToolPolicy = 'default' | 'all' | 'read_only' | 'attachments_only' | 'none';
 export type BuiltinAgentQuestionMode = 'interactive' | 'conversation';
@@ -192,7 +207,11 @@ export type BuiltinAgentPendingQuestion = {
   question_id: string;
   run_id: string;
   tool_call_id?: string;
+  kind?: 'questions' | 'plan';
   title?: string;
+  plan_summary?: string;
+  plan_markdown?: string;
+  plan_steps?: string[];
   questions: BuiltinAgentQuestionItem[];
   created_at: string;
 };
@@ -259,6 +278,7 @@ export type BuiltinAgentSettingsSnapshot = {
     has_api_key: boolean;
   }>;
   default_model_profile_id: string;
+  dual_model_routing?: BuiltinAgentDualModelConfig;
   memory: BuiltinAgentMemoryView;
   skills: BuiltinAgentSkillSummary[];
 };
@@ -279,6 +299,12 @@ export type BuiltinAgentOperation =
       default_profile_id?: string;
     }
   | { type: 'models.select_default'; profile_id: string }
+  | {
+      type: 'models.save_dual_routing';
+      enabled: boolean;
+      planner_model_profile_id: string;
+      executor_model_profile_id: string;
+    }
   | { type: 'skills.list' }
   | { type: 'skills.remove'; id: string }
   | { type: 'memory.view' }
@@ -361,6 +387,7 @@ export type BuiltinAgentOperation =
       event_id?: string;
       tool_policy?: BuiltinAgentToolPolicy;
       mode?: 'chat' | 'task';
+      build_mode?: WorkbenchBuildMode;
       question_mode?: BuiltinAgentQuestionMode;
       session_control?: BuiltinAgentSessionControl;
       append_system_prompt?: string;

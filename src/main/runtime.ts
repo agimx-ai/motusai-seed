@@ -5115,6 +5115,7 @@ export class SeedRuntime {
     text: string;
     model?: string;
     thinking?: string;
+    buildMode?: import('../shared/agent-runtime').WorkbenchBuildMode;
     attachments?: import('../shared/contracts').WorkbenchBuildAttachment[];
     stylePrompt?: string;
   }) {
@@ -5140,6 +5141,7 @@ export class SeedRuntime {
       text: input.text,
       ...(input.model ? { model: input.model } : {}),
       ...(input.thinking ? { thinking: input.thinking } : {}),
+      ...(input.buildMode ? { build_mode: input.buildMode } : {}),
       ...(input.attachments?.length ? { attachments: input.attachments } : {}),
       ...(input.stylePrompt?.trim() ? { append_system_prompt: input.stylePrompt.trim() } : {}),
       cwd: this.workbenchRuntime.rootDir(),
