@@ -234,7 +234,7 @@ export function WorkbenchQuestionCard({
       )}
 
       {currentItem && (
-        <div className={cn('overflow-y-auto pr-0.5', compact ? 'max-h-[260px]' : 'max-h-[min(48vh,360px)]')}>
+        <div className={cn('overflow-x-hidden overflow-y-auto pr-0.5', compact ? 'max-h-[260px]' : 'max-h-[min(48vh,360px)]')}>
           <AnimatePresence mode="wait" initial={false}>
             <motion.div
               key={currentItem.id}

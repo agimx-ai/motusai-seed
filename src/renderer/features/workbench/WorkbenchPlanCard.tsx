@@ -124,7 +124,7 @@ export function WorkbenchPlanCard({
       </div>
 
       {/* Scrollable plan details */}
-      <div className="max-h-[280px] space-y-2.5 overflow-y-auto px-3.5 py-3 text-[12.5px]">
+      <div className="max-h-[280px] space-y-2.5 overflow-x-hidden overflow-y-auto px-3.5 py-3 text-[12.5px]">
         {summary && (
           <p className="font-medium leading-relaxed text-foreground">{summary}</p>
         )}
