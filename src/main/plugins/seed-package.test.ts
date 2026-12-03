@@ -32,7 +32,7 @@ async function zip(entries: { path: string; body: Buffer }[]) {
   return await completed;
 }
 
-async function integrityPackage(options: { tamper?: boolean; legacy?: boolean } = {}) {
+async function integrityPackage(options: { tamper?: boolean; legacy?: boolean; organizationConfig?: unknown } = {}) {
   const main = Buffer.from('export const seedPluginBundleVersion = 2; export function loadView() {}');
   const document = {
     id: 'com.example.seed.clock',
@@ -45,6 +45,7 @@ async function integrityPackage(options: { tamper?: boolean; legacy?: boolean } 
     runtime: 'sandboxed-web',
     service: false,
     resources: [{ path: 'main.js', sha256: digest(main) }],
+    ...(options.organizationConfig !== undefined ? { organizationConfig: options.organizationConfig } : {}),
   };
   const packageBytes = await zip(
     options.legacy
@@ -179,5 +180,39 @@ describe('Seed package verification', () => {
         expectedPackageSha256: digest(packageBytes),
       }),
     ).rejects.toThrow(/不安全条目/);
+  });
+
+  it('accepts v2 packages with organizationConfig and rejects duplicate keys', async () => {
+    const valid = await integrityPackage({
+      organizationConfig: {
+        fields: [
+          {
+            key: 'origin',
+            type: 'url',
+            required: true,
+            label: 'Edge URL',
+          },
+          {
+            key: 'allowCustomOrigin',
+            type: 'boolean',
+            default: false,
+            label: 'Allow custom URL',
+          },
+        ],
+      },
+    });
+    await expect(verifySeedPackage(valid.packageBytes, { expectedPackageSha256: valid.packageSha256 })).resolves.toBeTruthy();
+
+    const duplicate = await integrityPackage({
+      organizationConfig: {
+        fields: [
+          { key: 'origin', type: 'url', label: 'A' },
+          { key: 'origin', type: 'string', label: 'B' },
+        ],
+      },
+    });
+    await expect(
+      verifySeedPackage(duplicate.packageBytes, { expectedPackageSha256: duplicate.packageSha256 }),
+    ).rejects.toThrow();
   });
 });

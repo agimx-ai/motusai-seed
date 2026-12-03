@@ -36,6 +36,56 @@ const text = (max: number) => z.string().min(1).max(max);
 const id = z.string().regex(/^[a-z][a-z0-9-]*(?:\.[a-z0-9-]+)+$/);
 const translationReference = z.object({ $t: text(512) }).strict();
 const translatedText = (max: number) => z.union([text(max), translationReference]);
+const orgConfigFieldKey = z
+  .string()
+  .regex(/^[a-zA-Z][a-zA-Z0-9_-]{0,63}$/)
+  .refine((value) => !['__proto__', 'prototype', 'constructor'].includes(value));
+const organizationConfigSchema = z
+  .object({
+    branding: z.boolean().optional(),
+    fields: z
+      .array(
+        z
+          .object({
+            key: orgConfigFieldKey,
+            type: z.enum(['string', 'url', 'boolean', 'number', 'enum']),
+            label: translatedText(80),
+            description: translatedText(300).optional(),
+            placeholder: translatedText(160).optional(),
+            required: z.boolean().optional(),
+            default: z.union([z.string().max(500), z.number().finite(), z.boolean()]).optional(),
+            options: z
+              .array(z.object({ value: text(80), label: translatedText(80) }).strict())
+              .min(1)
+              .max(32)
+              .optional(),
+          })
+          .strict(),
+      )
+      .min(1)
+      .max(32)
+      .optional(),
+  })
+  .strict()
+  .superRefine((schema, context) => {
+    if (schema.branding !== true && !schema.fields?.length) {
+      context.addIssue({
+        code: 'custom',
+        path: ['fields'],
+        message: 'organizationConfig must enable branding or declare at least one field.',
+      });
+    }
+    const seen = new Set<string>();
+    for (const [index, field] of (schema.fields ?? []).entries()) {
+      if (seen.has(field.key)) {
+        context.addIssue({ code: 'custom', path: ['fields', index, 'key'], message: `Duplicate organizationConfig field: ${field.key}` });
+      }
+      seen.add(field.key);
+      if (field.type === 'enum' && !field.options?.length) {
+        context.addIssue({ code: 'custom', path: ['fields', index, 'options'], message: 'Enum field requires options.' });
+      }
+    }
+  });
 const translationDeclaration = z
   .object({
     defaultLocale: text(100),
@@ -88,6 +138,7 @@ export const seedPluginJsonManifestSchema = z
       )
       .max(8)
       .default([]),
+    organizationConfig: organizationConfigSchema.optional(),
   })
   .strict()
   .superRefine((manifest, context) => {

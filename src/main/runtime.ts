@@ -130,7 +130,7 @@ import { registeredObsidianVaultPaths } from './system/obsidian-desktop';
 import { AnnouncementInbox } from './cloud/announcements';
 import { CompanionDiscoveryFeed } from './cloud/companion-discoveries';
 import { authorizationEndpointPermission, PluginBrowserAuthorization } from './plugins/plugin-browser-authorization';
-import { entitlementRefreshChangesRuntime, pluginInstallNeedsReload } from './plugins/entitlement-refresh';
+import { entitlementRefreshChangesRuntime, managedConfigSignature, pluginInstallNeedsReload } from './plugins/entitlement-refresh';
 import { selectDevelopmentOverrides } from './plugins/plugin-source-selection';
 import { DevelopmentPluginSource } from './plugins/development-plugin-source';
 import { PluginDevelopmentStatusWriter } from './plugins/plugin-development-status';
@@ -144,19 +144,50 @@ import {
   transcribeWorkbenchVoiceStream,
 } from './workbench/workbench-voice';
 
+const entitlementManagedValueSchema = z.union([z.string(), z.number().finite(), z.boolean()]);
+
 const entitlementResponseSchema = z
   .object({
     items: z.array(
-      z
-        .object({
-          plugin_id: z.string(),
-          visibility: z.enum(['public', 'organization']),
-          authorized: z.boolean(),
-        })
-        .strict(),
+      z.object({
+        plugin_id: z.string(),
+        visibility: z.enum(['public', 'organization']),
+        authorized: z.boolean(),
+        organization: z.object({ id: z.string(), name: z.string() }).optional(),
+        branding: z
+          .object({
+            display_name: z.string().optional(),
+            description: z.string().optional(),
+            icon_url: z.string().optional(),
+            icon_dark_url: z.string().optional(),
+          })
+          .optional(),
+        managed_config: z
+          .object({
+            organization_id: z.string(),
+            organization_name: z.string(),
+            revision: z.string(),
+            values: z.record(z.string(), entitlementManagedValueSchema),
+          })
+          .optional(),
+      }),
     ),
   })
   .strict();
+
+type CachedManagedEntitlement = {
+  organizationId: string;
+  organizationName: string;
+  revision: string;
+  signature: string;
+  values: Record<string, string | number | boolean>;
+  displayName?: string;
+  description?: string;
+  iconUrl?: string;
+  iconDarkUrl?: string;
+  iconDataUrl?: string;
+  iconDarkDataUrl?: string;
+};
 
 const officialWebsiteUrl = 'https://motusseed.com';
 
@@ -220,6 +251,8 @@ export class SeedRuntime {
     },
   });
   private readonly authorizedInstalledPluginIds = new Set<string>();
+  private readonly pluginManagedEntitlements = new Map<string, CachedManagedEntitlement>();
+  private readonly appliedManagedSignatures = new Map<string, string>();
   private entitlementExpiresAt = 0;
   private entitlementTimer: ReturnType<typeof setInterval> | null = null;
   private cloudRefreshPromise: Promise<string> | null = null;
@@ -530,6 +563,11 @@ export class SeedRuntime {
       'seed.user-profile',
       async (argumentsValue) =>
         await this.invokePluginBroker(String(argumentsValue.package_id || ''), 'seed.user-profile', argumentsValue),
+    ],
+    [
+      'seed.managed-config',
+      async (argumentsValue) =>
+        await this.invokePluginBroker(String(argumentsValue.package_id || ''), 'seed.managed-config', argumentsValue),
     ],
     [
       'seed.agent',
@@ -1818,6 +1856,8 @@ export class SeedRuntime {
     this.user = undefined;
     this.announcements.clear();
     this.authorizedInstalledPluginIds.clear();
+    this.pluginManagedEntitlements.clear();
+    this.appliedManagedSignatures.clear();
     this.entitlementExpiresAt = 0;
     this.remotePluginCatalog = [];
     this.pluginCatalogStatus = 'loading';
@@ -2002,8 +2042,8 @@ export class SeedRuntime {
   }
 
   handleMainWindowFocused() {
-    this.appAttention.clearAttention();
-    this.workbenchNotifications.clearUnread();
+    this.appAttention?.clearAttention();
+    this.workbenchNotifications?.clearUnread();
   }
 
   private activateMainWindow() {
@@ -2377,6 +2417,8 @@ export class SeedRuntime {
     )
       return;
     this.authorizedInstalledPluginIds.clear();
+    this.pluginManagedEntitlements.clear();
+    this.appliedManagedSignatures.clear();
     this.remotePluginCatalog = this.remotePluginCatalog.filter((plugin) => plugin.visibility === 'public');
     for (const [id, plugin] of this.verifiedCatalogPlugins) {
       if (plugin.visibility === 'organization') this.verifiedCatalogPlugins.delete(id);
@@ -2429,21 +2471,60 @@ export class SeedRuntime {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${accessToken}`,
       },
-      body: JSON.stringify({ plugin_ids: installed.map((plugin) => plugin.id) }),
+      body: JSON.stringify({ plugin_ids: installed.map((plugin) => plugin.id), include_managed_config: true }),
       redirect: 'error',
     });
     if (!response.ok) throw new Error(`无法确认插件使用权限（${response.status}）。`);
     const result = entitlementResponseSchema.parse(await response.json());
     if (!this.user || this.store.cloudSession()?.accessToken !== accessToken) return;
+    const previousSignatures = new Map(
+      [...this.pluginManagedEntitlements.entries()].map(([id, entry]) => [id, entry.signature]),
+    );
     const runtimeChanged = entitlementRefreshChangesRuntime(
       installed,
       this.authorizedInstalledPluginIds,
       result.items,
       Date.now() >= this.entitlementExpiresAt,
+      previousSignatures,
     );
     await this.pluginInstaller.syncEntitlements(result.items);
     this.authorizedInstalledPluginIds.clear();
-    for (const item of result.items) if (item.authorized) this.authorizedInstalledPluginIds.add(item.plugin_id);
+    const nextManaged = new Map<string, CachedManagedEntitlement>();
+    for (const item of result.items) {
+      if (item.authorized) this.authorizedInstalledPluginIds.add(item.plugin_id);
+      if (!item.authorized || !item.managed_config) continue;
+      const previous = this.pluginManagedEntitlements.get(item.plugin_id);
+      const nextIconUrl = item.branding?.icon_url ? this.trustedCatalogUrl(item.branding.icon_url) : undefined;
+      const nextIconDarkUrl = item.branding?.icon_dark_url
+        ? this.trustedCatalogUrl(item.branding.icon_dark_url)
+        : undefined;
+      const iconDataUrl = nextIconUrl
+        ? previous?.iconUrl === nextIconUrl && previous.iconDataUrl
+          ? previous.iconDataUrl
+          : await this.privateCatalogIcon(nextIconUrl, accessToken)
+        : undefined;
+      const iconDarkDataUrl = nextIconDarkUrl
+        ? previous?.iconDarkUrl === nextIconDarkUrl && previous.iconDarkDataUrl
+          ? previous.iconDarkDataUrl
+          : await this.privateCatalogIcon(nextIconDarkUrl, accessToken)
+        : undefined;
+      if (!this.user || this.store.cloudSession()?.accessToken !== accessToken) return;
+      nextManaged.set(item.plugin_id, {
+        organizationId: item.managed_config.organization_id,
+        organizationName: item.managed_config.organization_name,
+        revision: item.managed_config.revision,
+        signature: managedConfigSignature(item.managed_config),
+        values: { ...item.managed_config.values },
+        ...(item.branding?.display_name ? { displayName: item.branding.display_name } : {}),
+        ...(item.branding?.description ? { description: item.branding.description } : {}),
+        ...(nextIconUrl ? { iconUrl: nextIconUrl } : {}),
+        ...(nextIconDarkUrl ? { iconDarkUrl: nextIconDarkUrl } : {}),
+        ...(iconDataUrl ? { iconDataUrl } : {}),
+        ...(iconDarkDataUrl ? { iconDarkDataUrl } : {}),
+      });
+    }
+    this.pluginManagedEntitlements.clear();
+    for (const [id, entry] of nextManaged) this.pluginManagedEntitlements.set(id, entry);
     this.entitlementExpiresAt = Date.now() + 5 * 60_000;
     // A routine renewal must not restart plugins or abort their active Cloud streams.
     if (runtimeChanged) {
@@ -3039,9 +3120,26 @@ export class SeedRuntime {
     if (this.stopping) return;
     const developmentIds = new Set(development.map((entry) => entry.installed.id));
     this.installedPlugins = [
-      ...installed.filter((plugin) => !developmentIds.has(plugin.id)),
+      ...installed
+        .filter((plugin) => !developmentIds.has(plugin.id))
+        .map((plugin) => {
+          const managed = plugin.status === 'ready' ? this.pluginManagedEntitlements.get(plugin.id) : undefined;
+          if (!managed) return plugin;
+          const hasCustomIcon = Boolean(managed.iconDataUrl || managed.iconDarkDataUrl);
+          return {
+            ...plugin,
+            ...(managed.displayName ? { name: { en_US: managed.displayName, zh_Hans: managed.displayName } } : {}),
+            ...(managed.description
+              ? { description: { en_US: managed.description, zh_Hans: managed.description } }
+              : {}),
+            iconDataUrl: managed.iconDataUrl ?? plugin.iconDataUrl,
+            iconDarkDataUrl: managed.iconDarkDataUrl ?? (hasCustomIcon ? undefined : plugin.iconDarkDataUrl),
+          };
+        }),
       ...development.map((entry) => entry.installed),
     ];
+    const managedSignatureFor = (packageId: string) =>
+      developmentIds.has(packageId) ? '' : (this.pluginManagedEntitlements.get(packageId)?.signature ?? '');
     const sourceIdentity = (plugin: SeedPluginRuntimeDefinition) => {
       const { configuration_revision: _configurationRevision, ...source } = plugin;
       return JSON.stringify(source);
@@ -3058,10 +3156,18 @@ export class SeedRuntime {
         ),
         ...development.map((entry) => entry.runtime),
       ]),
-    ].map(
-      (candidate) =>
-        this.runtimePlugins.find((previous) => sourceIdentity(previous) === sourceIdentity(candidate)) ?? candidate,
-    );
+    ].map((candidate) => {
+      const previous = this.runtimePlugins.find((item) => sourceIdentity(item) === sourceIdentity(candidate));
+      const nextSig = managedSignatureFor(candidate.package_id);
+      const prevSig = this.appliedManagedSignatures.get(candidate.package_id) ?? '';
+      if (previous && nextSig === prevSig) return previous;
+      return nextSig !== prevSig ? { ...candidate, configuration_revision: randomUUID() } : candidate;
+    });
+    this.appliedManagedSignatures.clear();
+    for (const plugin of next) {
+      const sig = managedSignatureFor(plugin.package_id);
+      if (sig) this.appliedManagedSignatures.set(plugin.package_id, sig);
+    }
     const changed = this.runtimePlugins.filter(
       (previous) => !next.some((plugin) => JSON.stringify(plugin) === JSON.stringify(previous)),
     );
@@ -3070,7 +3176,12 @@ export class SeedRuntime {
     // Revoke frontend RPC before backend shutdown can reject its in-flight reads or writes.
     for (const [id, host] of this.pluginViewHosts) {
       const current = next.find((plugin) => plugin.package_id === id);
-      if (current && sourceIdentity(current) === sourceIdentity(host.plugin)) continue;
+      if (
+        current &&
+        sourceIdentity(current) === sourceIdentity(host.plugin) &&
+        managedSignatureFor(id) === host.managedSignature
+      )
+        continue;
       this.pluginViewHosts.delete(id);
       await host.destroy();
     }
@@ -3131,6 +3242,10 @@ export class SeedRuntime {
       host = undefined;
     }
     if (!host) {
+      const isDevelopment = this.installedPlugins.some(
+        (candidate) => candidate.id === plugin.package_id && candidate.source === 'development',
+      );
+      const managed = isDevelopment ? undefined : this.pluginManagedEntitlements.get(plugin.package_id);
       host = new SeedPluginViewHost(
         plugin,
         {
@@ -3173,6 +3288,18 @@ export class SeedRuntime {
         },
         this.pluginViewAppearance(),
         (error) => this.reportPluginViewFailure(plugin.package_id, error),
+        managed
+          ? {
+              managedConfig: {
+                organizationId: managed.organizationId,
+                organizationName: managed.organizationName,
+                revision: managed.revision,
+                values: { ...managed.values },
+              },
+              ...(managed.displayName ? { displayName: managed.displayName } : {}),
+              signature: managed.signature,
+            }
+          : undefined,
       );
       this.pluginViewHosts.set(plugin.package_id, host);
     }
@@ -3333,6 +3460,30 @@ export class SeedRuntime {
         .strict()
         .parse(Object.fromEntries(Object.entries(argumentsValue).filter(([key]) => key !== 'package_id')));
       return pluginUserProfile(this.user);
+    }
+    if (service === 'seed.managed-config') {
+      const plugin = this.runtimePlugins.find(
+        (candidate) => candidate.package_id === packageId && candidate.api_version === 2 && candidate.has_service,
+      );
+      if (!plugin || !this.pluginIsAuthorized(packageId))
+        throw Object.assign(new Error('Plugin managed configuration access is unavailable.'), {
+          code: 'broker_permission_denied',
+        });
+      z.object({ operation: z.literal('read') })
+        .strict()
+        .parse(Object.fromEntries(Object.entries(argumentsValue).filter(([key]) => key !== 'package_id')));
+      const isDevelopment = this.installedPlugins.some(
+        (candidate) => candidate.id === packageId && candidate.source === 'development',
+      );
+      if (isDevelopment) return null;
+      const managed = this.pluginManagedEntitlements.get(packageId);
+      if (!managed) return null;
+      return {
+        organizationId: managed.organizationId,
+        organizationName: managed.organizationName,
+        revision: managed.revision,
+        values: { ...managed.values },
+      };
     }
     if (service === 'seed.network.resolve-proxy') {
       const plugin = this.runtimePlugins.find(

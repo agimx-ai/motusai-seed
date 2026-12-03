@@ -1,4 +1,4 @@
-import type { PluginManifest, RpcMessage } from '@motus-ai/seed-sdk';
+import type { PluginManifest, RpcMessage, SeedPluginManagedConfig } from '@motus-ai/seed-sdk';
 
 /** Lifecycle and service messages only. Layout and scrolling never cross IPC. */
 export type PluginViewEvent = { token: string } & (
@@ -9,6 +9,7 @@ export type PluginViewEvent = { token: string } & (
 
 export type PluginViewConfiguration = {
   installationId?: string;
+  managedConfig?: SeedPluginManagedConfig | null;
   generation: string;
   manifest: PluginManifest;
   entryUrl: string;

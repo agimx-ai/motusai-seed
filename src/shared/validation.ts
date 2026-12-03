@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { seedLocalizedTextSchema, seedPluginLabelsSchema } from './plugin-manifest';
+import { seedLocalizedTextSchema, seedPluginLabels, type SeedPluginLabel } from './plugin-manifest';
 import { seedVersionPattern } from './seed-version';
 
 export const serverUrlSchema = z
@@ -153,6 +153,22 @@ const catalogCapabilitySchema = z
   })
   .strict();
 
+const catalogWireLabelsSchema = z
+  .array(z.string().min(1).max(40))
+  .min(1)
+  .max(3)
+  .transform((labels): SeedPluginLabel[] => {
+    const known = new Set<string>(seedPluginLabels);
+    const out: SeedPluginLabel[] = [];
+    for (const label of labels) {
+      if (!known.has(label)) continue;
+      const typed = label as SeedPluginLabel;
+      if (!out.includes(typed)) out.push(typed);
+      if (out.length === 3) break;
+    }
+    return out.length ? out : ['other'];
+  });
+
 const seedCatalogPluginWireSchema = z
   .object({
     plugin_id: z.string(),
@@ -161,7 +177,7 @@ const seedCatalogPluginWireSchema = z
     name: seedLocalizedTextSchema(100),
     description: seedLocalizedTextSchema(500),
     readme: seedLocalizedTextSchema(5 * 1024 * 1024).optional(),
-    labels: seedPluginLabelsSchema,
+    labels: catalogWireLabelsSchema,
     publisher_id: z.string(),
     publisher_type: z.enum(['official', 'community']),
     latest_version: z.string(),

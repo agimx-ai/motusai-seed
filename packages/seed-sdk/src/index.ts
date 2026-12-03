@@ -3,6 +3,14 @@ export { Component, type Disposer } from './component.js';
 export { prefersReducedMotion } from './reduced-motion.js';
 export { Events, type EventRef } from './events.js';
 export type { SeedUserProfile, SeedUserService } from './user-profile.js';
+export type {
+  PluginOrganizationConfigField,
+  PluginOrganizationConfigFieldType,
+  PluginOrganizationConfigSchema,
+  SeedManagedConfigService,
+  SeedPluginManagedConfig,
+  SeedPluginManagedConfigValue,
+} from './managed-config.js';
 export type { CloudResourceRequest, CloudResourceChange, CloudResourceSubscription, CloudResourceService } from './cloud-resources.js';
 export type {
   AudioFileOutputPaths,

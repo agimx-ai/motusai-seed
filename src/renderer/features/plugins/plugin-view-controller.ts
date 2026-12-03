@@ -48,7 +48,7 @@ export class PluginViewController {
   constructor(
     private readonly surface: Surface,
     services: Pick<App, 'data' | 'service' | 'resources' | 'files' | 'clipboard' | 'reloadService'>,
-    appearance: Pick<App, 'locale' | 'theme' | 'installationId'>,
+    appearance: Pick<App, 'locale' | 'theme' | 'installationId' | 'managedConfig'>,
     private readonly report: (error: unknown) => void = (error) => {
       toast.error(userFacingErrorMessage(error));
     },
@@ -95,6 +95,7 @@ export class PluginViewController {
         openSettings: (params) => this.visible && !!this.tabs.length && this.sidebar?.openSettings(params) === true,
       },
       ...appearance,
+      managedConfig: appearance.managedConfig ?? null,
       ...services,
       events: new Events(),
       i18n: createPluginI18n(undefined, appearance.locale),

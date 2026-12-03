@@ -116,6 +116,12 @@ describe('seedCatalogResponseSchema', () => {
     expect(
       seedCatalogResponseSchema.parse({
         ...response,
+        items: [{ ...response.items[0], labels: ['enterprise', 'data'] }],
+      }).items[0].labels,
+    ).toEqual(['other']);
+    expect(
+      seedCatalogResponseSchema.parse({
+        ...response,
         items: [{ ...response.items[0], min_seed_version: null, compatible: false }],
       }).items[0],
     ).toMatchObject({ minSeedVersion: null, compatible: false });

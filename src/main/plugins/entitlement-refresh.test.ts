@@ -25,6 +25,38 @@ describe('entitlement refresh', () => {
     expect(entitlementRefreshChangesRuntime(installed, authorized, unchanged, true)).toBe(true)
   })
 
+  it('reloads when managed organization config organization_id or revision changes', () => {
+    const orgInstalled = [{ id: 'plugin.one', visibility: 'organization' as const }]
+    const prevSigs = new Map([['plugin.one', 'org-1:rev-1']])
+    expect(
+      entitlementRefreshChangesRuntime(
+        orgInstalled,
+        authorized,
+        [{ plugin_id: 'plugin.one', visibility: 'organization', authorized: true, managed_config: { organization_id: 'org-1', revision: 'rev-1' } }],
+        false,
+        prevSigs,
+      ),
+    ).toBe(false)
+    expect(
+      entitlementRefreshChangesRuntime(
+        orgInstalled,
+        authorized,
+        [{ plugin_id: 'plugin.one', visibility: 'organization', authorized: true, managed_config: { organization_id: 'org-1', revision: 'rev-2' } }],
+        false,
+        prevSigs,
+      ),
+    ).toBe(true)
+    expect(
+      entitlementRefreshChangesRuntime(
+        orgInstalled,
+        authorized,
+        [{ plugin_id: 'plugin.one', visibility: 'organization', authorized: true, managed_config: { organization_id: 'org-2', revision: 'rev-1' } }],
+        false,
+        prevSigs,
+      ),
+    ).toBe(true)
+  })
+
   it('reloads an installed update even when entitlement is unchanged', () => {
     expect(entitlementRefreshChangesRuntime(installed, authorized, unchanged, false)).toBe(false)
     expect(pluginInstallNeedsReload('plugin.one', '1.1.0',

@@ -3,7 +3,7 @@ import { readFile, realpath, stat } from 'node:fs/promises';
 import { extname, isAbsolute, parse, relative, resolve, sep } from 'node:path';
 import { dialog, type BrowserWindow, type OpenDialogOptions, type Session } from 'electron';
 import { z } from 'zod';
-import { PluginRpcPeer, type PluginDataSnapshot, type RpcMessage } from '@motus-ai/seed-sdk';
+import { PluginRpcPeer, type PluginDataSnapshot, type RpcMessage, type SeedPluginManagedConfig } from '@motus-ai/seed-sdk';
 import { ipcChannels, type SeedPluginRuntimeDefinition } from '../../shared/contracts';
 import type { PluginViewConfiguration, PluginViewEvent } from '../../shared/plugin-view';
 
@@ -114,11 +114,20 @@ export class SeedPluginViewHost {
     return !this.stopped;
   }
 
+  get managedSignature(): string {
+    return this.managedOverride?.signature ?? '';
+  }
+
   constructor(
     readonly plugin: SeedPluginRuntimeDefinition,
     private readonly services: PluginViewServices,
     private appearance: Pick<PluginViewConfiguration, 'locale' | 'theme'>,
     private readonly report: (error: Error) => void,
+    private readonly managedOverride?: {
+      managedConfig?: SeedPluginManagedConfig | null;
+      displayName?: string;
+      signature?: string;
+    },
   ) {
     if (plugin.api_version !== 2 || !plugin.sdk_manifest) throw new Error('Plugin view requires SDK v2.');
   }
@@ -190,10 +199,17 @@ export class SeedPluginViewHost {
     }
     if (visible) this.mounted = true;
     const base = 'seed-plugin://' + this.generation + '/';
+    const baseManifest = this.plugin.sdk_manifest!;
+    const manifest = this.managedOverride?.displayName
+      ? { ...baseManifest, name: this.managedOverride.displayName }
+      : baseManifest;
     return {
       generation: this.generation,
       installationId: this.plugin.installation_id,
-      manifest: this.plugin.sdk_manifest!,
+      ...(this.managedOverride?.managedConfig !== undefined
+        ? { managedConfig: this.managedOverride.managedConfig }
+        : {}),
+      manifest,
       entryUrl: base + 'main.js',
       resources: this.plugin.resources,
       ...(this.plugin.resources?.includes('styles.css') ? { styleUrl: base + 'styles.css' } : {}),

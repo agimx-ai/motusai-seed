@@ -26,6 +26,11 @@ import { createPluginEventClient, type PluginEventService } from './plugin-event
 import type { PluginResources, PluginFilePicker } from './resources.js';
 import { createSystemNotificationClient, type SystemNotificationService } from './notifications.js';
 import { createUserProfileClient, type SeedUserService } from './user-profile.js';
+import {
+  createManagedConfigClient,
+  type SeedManagedConfigService,
+  type SeedPluginManagedConfig,
+} from './managed-config.js';
 import { createCloudResourceClient, type CloudResourceService } from './cloud-resources.js';
 import { createAudioClient, type AudioService } from './audio.js';
 import { createAgentClient, type SeedAgentService } from './agent.js';
@@ -60,6 +65,8 @@ export type App = {
   navigation?: PluginNavigation;
   /** Stable across package updates; changes after uninstall and reinstall. Undefined for local development sources. */
   installationId?: string;
+  /** Non-sensitive organization-managed config supplied by Seed Cloud when governed by an enterprise grant. */
+  managedConfig?: SeedPluginManagedConfig | null;
   /** View registrations belong to this plugin's DOM container, not a global desktop workspace. */
   reloadService?: () => Promise<void>;
   resources?: PluginResources;
@@ -104,6 +111,7 @@ export type PluginServices = {
 
 export type ServiceApp = PluginServices & {
   user: SeedUserService;
+  managedConfig: SeedManagedConfigService;
   cloud: CloudResourceService;
   settings: PluginSettingsStore;
   events: PluginEventService;
@@ -197,6 +205,7 @@ export class PluginService extends Component {
     this.app = {
       ...app,
       user: createUserProfileClient((service, args) => app.invokeHost(service, args), this.signal),
+      managedConfig: createManagedConfigClient((service, args) => app.invokeHost(service, args), this.signal),
       cloud: createCloudResourceClient((service, args) => app.invokeHost(service, args), this.signal,
         error => { void app.diagnostics.error('plugin.cloud.subscription.failed', error).catch(() => undefined); }),
       capabilities: {

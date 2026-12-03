@@ -38,6 +38,8 @@ function fixture(kind = 'sandboxed-web') {
     audioService: { releasePlugin: vi.fn() },
     systemNotifications: { invoke: vi.fn(async () => 'sent'), clear: vi.fn() },
     pluginIsAuthorized: vi.fn(() => true),
+    installedPlugins: [],
+    pluginManagedEntitlements: new Map(),
     store: { systemNotificationsEnabled: vi.fn(() => true) },
     window: vi.fn(() => null),
     requestNavigation: vi.fn(async () => undefined),
@@ -110,6 +112,41 @@ describe('generic plugin SDK brokers', () => {
         code: 'broker_permission_denied',
       });
       await expect(call('missing', 'seed.user-profile', { operation: 'read' })).rejects.toMatchObject({
+        code: 'broker_permission_denied',
+      });
+    },
+  );
+  it.each(['native-host', 'sandboxed-web'])(
+    'returns scoped organization managed config to an active %s plugin',
+    async (kind) => {
+      const { runtime, call } = fixture(kind);
+      runtime.pluginManagedEntitlements.set('com.example.one', {
+        organizationId: 'org-1',
+        organizationName: 'Plant A',
+        revision: 'rev-1',
+        signature: 'org-1:rev-1',
+        values: { origin: 'https://edge.a.internal', allowCustomOrigin: false },
+      });
+      await expect(
+        call('one', 'seed.managed-config', { operation: 'read', package_id: 'com.example.two' }),
+      ).resolves.toEqual({
+        organizationId: 'org-1',
+        organizationName: 'Plant A',
+        revision: 'rev-1',
+        values: { origin: 'https://edge.a.internal', allowCustomOrigin: false },
+      });
+      await expect(call('two', 'seed.managed-config', { operation: 'read' })).resolves.toBeNull();
+      await expect(call('one', 'seed.managed-config', { operation: 'read', unexpected: true })).rejects.toThrow();
+
+      runtime.installedPlugins = [{ id: 'com.example.one', source: 'development' }];
+      await expect(call('one', 'seed.managed-config', { operation: 'read' })).resolves.toBeNull();
+      runtime.installedPlugins = [];
+
+      runtime.pluginIsAuthorized.mockReturnValue(false);
+      await expect(call('one', 'seed.managed-config', { operation: 'read' })).rejects.toMatchObject({
+        code: 'broker_permission_denied',
+      });
+      await expect(call('missing', 'seed.managed-config', { operation: 'read' })).rejects.toMatchObject({
         code: 'broker_permission_denied',
       });
     },
