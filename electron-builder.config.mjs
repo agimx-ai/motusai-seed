@@ -14,6 +14,7 @@ const appResources = 'resources/app';
 const appIconPng = `${appResources}/app-icon.png`;
 const appIconIcns = `${appResources}/app-icon.icns`;
 const appIconComposer = `${appResources}/app-icon.icon`;
+const dmgBackground = 'resources/dmg/background.png';
 
 if (updateChannel !== 'stable' && updateChannel !== 'beta')
   throw new Error('MOTUSAI_UPDATE_CHANNEL must be stable or beta.');
@@ -35,9 +36,9 @@ if (!existsSync(resolve(import.meta.dirname, appIconPng))) {
   throw new Error(`Missing generated icon asset: ${appIconPng}. Run npm run icons:generate.`);
 }
 if (process.platform === 'darwin') {
-  for (const asset of [appIconIcns, appIconComposer]) {
+  for (const asset of [appIconIcns, appIconComposer, dmgBackground]) {
     if (!existsSync(resolve(import.meta.dirname, asset))) {
-      throw new Error(`Missing generated icon asset: ${asset}. Run npm run icons:generate on macOS.`);
+      throw new Error(`Missing macOS packaging asset: ${asset}.`);
     }
   }
 }
@@ -81,7 +82,16 @@ export default {
       NSRemovableVolumesUsageDescription: `${productName} needs access to removable volumes to read or process local files you attach or select.`,
     },
   },
-  dmg: { icon: appIconIcns },
+  dmg: {
+    icon: appIconIcns,
+    background: dmgBackground,
+    iconSize: 80,
+    window: { width: 512, height: 307 },
+    contents: [
+      { x: 130, y: 128 },
+      { x: 372, y: 128, type: 'link', path: '/Applications' },
+    ],
+  },
   win: { icon: appIconPng, target: ['nsis'], artifactName: 'MotusAI-Seed-${version}-win-${arch}.${ext}' },
   nsis: {
     oneClick: true,
