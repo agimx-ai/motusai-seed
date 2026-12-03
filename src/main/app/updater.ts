@@ -53,8 +53,20 @@ export class SeedUpdater {
   }
 
   configure(updateUrl: string | null) {
+    const previousUrl = this.updateUrl
     this.updateUrl = updateUrl || ''
     this.updateChannel = releaseChannel(this.updateUrl)
+    if (previousUrl && previousUrl !== this.updateUrl) {
+      this.manualDownloadUrl = null
+      if (this.state.status === 'available' || this.state.status === 'downloaded' || this.state.status === 'error') {
+        this.setState({
+          status: 'idle',
+          availableVersion: undefined,
+          percent: undefined,
+          error: undefined,
+        })
+      }
+    }
     if (!this.started || !app.isPackaged) return
     if (!this.updateUrl) {
       this.clearCheckTimers()

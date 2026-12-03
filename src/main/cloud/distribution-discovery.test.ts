@@ -35,14 +35,26 @@ function fixture() {
 describe('distribution discovery', () => {
   it('accepts a current document signed by the pinned key', async () => {
     const { payload, sig, trust } = fixture()
-    const request = async (input: string | URL | Request) => {
+    const request = async (input: string | URL | Request, init?: RequestInit) => {
       const url = new URL(String(input))
       expect(url.pathname).toBe('/api/v1/distributions/motusai')
       expect(url.searchParams.get('platform')).toBe(process.platform)
       expect(url.searchParams.get('architecture')).toBe(process.arch)
+      expect((init?.headers as Record<string, string>)?.Authorization).toBeUndefined()
       return Response.json({ alg: 'EdDSA', kid: 'test-key', payload, sig })
     }
     await expect(discoverDistribution(request as typeof fetch, trust)).resolves.toEqual(payload)
+  })
+
+  it('sends Bearer authorization header when an access token is provided', async () => {
+    const { payload, sig, trust } = fixture()
+    const request = async (_input: string | URL | Request, init?: RequestInit) => {
+      expect((init?.headers as Record<string, string>)?.Authorization).toBe('Bearer native-token-123')
+      return Response.json({ alg: 'EdDSA', kid: 'test-key', payload, sig })
+    }
+    await expect(
+      discoverDistribution(request as typeof fetch, trust, { accessToken: 'native-token-123' }),
+    ).resolves.toEqual(payload)
   })
 
   it('rejects a document changed after signing', async () => {

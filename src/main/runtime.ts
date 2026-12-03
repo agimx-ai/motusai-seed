@@ -1319,6 +1319,9 @@ export class SeedRuntime {
     if (this.store.cloudSession()?.refreshToken !== storedCloudSession.refreshToken) return;
     try {
       await this.cloudAccessToken(storedCloudSession.accessToken);
+      void this.currentDistribution(true)
+        .then(() => this.updater.check().catch(() => false))
+        .catch(() => undefined);
       void this.announcements.refresh();
       await this.refreshPluginCatalog().catch(() => undefined);
     } catch (error) {
@@ -1337,6 +1340,11 @@ export class SeedRuntime {
     this.cloudResources.watchAccountEvents((type) => {
       if (this.user && (type === null || type === 'experience.review.changed'))
         this.emit({ type: 'experience.review.changed' });
+      if (this.user && type === 'plugin.catalog.changed') {
+        void this.currentDistribution(true)
+          .then(() => this.updater.check().catch(() => false))
+          .catch(() => undefined);
+      }
     });
   }
 
@@ -1711,6 +1719,9 @@ export class SeedRuntime {
       this.watchCloudAccountEvents();
       void this.announcements.refresh();
       this.authStatus = { status: 'signed_in' };
+      void this.currentDistribution(true)
+        .then(() => this.updater.check().catch(() => false))
+        .catch(() => undefined);
       try {
         await this.refreshInstalledEntitlements();
       } catch (error) {
@@ -1815,6 +1826,7 @@ export class SeedRuntime {
     if (cloudSession && this.distribution) {
       void revokeCloudCredential(this.distribution, cloudSession.refreshToken).catch(() => undefined);
     }
+    void this.currentDistribution(true, { anonymous: true }).catch(() => undefined);
     await this.store.auditSystem('account.logout', 'allowed', '已退出登录。');
     await this.publishSnapshot();
   }
@@ -2106,7 +2118,7 @@ export class SeedRuntime {
   }
 
   async checkForUpdates() {
-    await this.currentDistribution();
+    await this.currentDistribution(true);
     return await this.updater.check();
   }
 
@@ -2312,7 +2324,7 @@ export class SeedRuntime {
   private async refreshCloudAccessToken(session: NonNullable<ReturnType<SeedStore['cloudSession']>>): Promise<string> {
     try {
       const refreshed = await refreshCloudCredential(
-        await this.currentDistribution(),
+        await this.currentDistribution(false, { anonymous: true }),
         session.refreshToken,
         session.user,
       );
@@ -2330,6 +2342,7 @@ export class SeedRuntime {
         this.authStatus = { status: 'signed_out' };
         this.entitlementExpiresAt = 0;
         await this.applyExpiredEntitlements();
+        void this.currentDistribution(true, { anonymous: true }).catch(() => undefined);
         await this.publishSnapshot();
       }
       throw error;
@@ -2482,7 +2495,8 @@ export class SeedRuntime {
           : process.platform === 'linux'
             ? [`linux-${process.arch}`]
             : [];
-    if (event.channel !== 'stable' || !targets.includes(event.platform)) return;
+    if (!targets.includes(event.platform)) return;
+    if (event.channel === 'beta' && !this.user) return;
     await this.currentDistribution(true);
     await this.updater.check().catch(() => false);
   }
@@ -2498,10 +2512,23 @@ export class SeedRuntime {
     await this.updater.check().catch(() => false);
   }
 
-  private async currentDistribution(force = false) {
+  private async currentDistribution(force = false, options?: { anonymous?: boolean }) {
     const now = Math.floor(Date.now() / 1000);
     if (force || !this.distribution || this.distribution.exp <= now + 30) {
-      const discovered = await discoverDistribution();
+      let accessToken: string | undefined;
+      if (!options?.anonymous) {
+        const session = this.store.cloudSession();
+        if (session && Date.parse(session.accessExpiresAt) > Date.now() + 30_000) {
+          accessToken = session.accessToken;
+        } else if (session && this.distribution && Date.parse(session.refreshExpiresAt) > Date.now()) {
+          accessToken = await this.cloudAccessToken().catch(() => undefined);
+        }
+      }
+      const discovered = await discoverDistribution(
+        fetch,
+        buildConfig,
+        accessToken ? { accessToken } : undefined,
+      );
       const expectedRedirectUri = `${buildConfig.appId}:/oauth/callback`;
       if (discovered.auth.redirect_uri !== expectedRedirectUri) {
         throw new Error('登录回调与当前客户端身份不匹配。');

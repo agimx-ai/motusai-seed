@@ -24,14 +24,16 @@ type DistributionTrust = {
 export async function discoverDistribution(
   request: typeof fetch = fetch,
   trust: DistributionTrust = buildConfig,
+  options?: { accessToken?: string },
 ): Promise<SeedDistribution> {
   const url = new URL(`/api/v1/distributions/${encodeURIComponent(trust.distributionId)}`, trust.seedCloudUrl)
   url.searchParams.set('platform', process.platform)
   url.searchParams.set('architecture', process.arch)
-  const response = await request(
-    url,
-    { headers: { Accept: 'application/json' }, redirect: 'error' },
-  )
+  const headers: Record<string, string> = { Accept: 'application/json' }
+  if (options?.accessToken) {
+    headers.Authorization = `Bearer ${options.accessToken}`
+  }
+  const response = await request(url, { headers, redirect: 'error' })
   const body = await response.json().catch(() => null)
   if (!response.ok) throw new Error(`无法读取 Seed Cloud 客户端配置（${response.status}）。`)
   const document = signedSeedDistributionSchema.parse(body)

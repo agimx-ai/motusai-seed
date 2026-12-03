@@ -127,4 +127,22 @@ describe('SeedUpdater macOS manual downloads', () => {
     expect(autoUpdater.allowPrerelease).toBe(channel === 'beta')
     updater.stop()
   })
+
+  it('clears stale beta update state when switching feed channel back to stable', () => {
+    const updater = new SeedUpdater(vi.fn(), vi.fn(), { platform: 'darwin', openExternal })
+    updater.configure('https://downloads.example.test/beta/mac-arm64')
+    updater.start()
+
+    const available = autoUpdater.on.mock.calls.find(([event]) => event === 'update-available')?.[1]
+    available?.({
+      version: '0.3.28-beta.1',
+      files: [{ url: 'MotusAI-Seed-0.3.28-beta.1-mac-arm64.dmg', sha512: 'beta-dmg' }],
+    })
+    expect(updater.snapshot()).toMatchObject({ status: 'available', availableVersion: '0.3.28-beta.1' })
+
+    updater.configure('https://downloads.example.test/stable/mac-arm64')
+    expect(autoUpdater.allowPrerelease).toBe(false)
+    expect(updater.snapshot()).toMatchObject({ status: 'idle', availableVersion: undefined })
+    updater.stop()
+  })
 })
