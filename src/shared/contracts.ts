@@ -878,6 +878,7 @@ export type WorkerCommand =
       trace?: DiagnosticTraceContext;
     }
   | { type: 'local-gateway.event'; event: import('@motus-ai/seed-sdk').SeedLocalGatewayEvent }
+  | { type: 'obsidian-bridge.event'; workspace_id: string; event: Record<string, unknown>; transient?: boolean }
   | { type: 'shutdown' };
 
 export type WorkerEvent =

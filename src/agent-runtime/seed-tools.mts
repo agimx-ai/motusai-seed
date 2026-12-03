@@ -67,6 +67,9 @@ export function filterToolsByPolicy(
       (item) => item.risk === 'read' && item.annotations?.['agent.attachment_reader'] === true,
     );
   }
+  if (policy === 'chat') {
+    return visible.filter((item) => item.risk === 'read' && item.annotations?.['agent.chat_tool'] === true);
+  }
   return visible;
 }
 

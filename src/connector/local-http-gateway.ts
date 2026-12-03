@@ -102,6 +102,7 @@ export class SeedLocalHttpGateway {
   private listeningPort = 0;
   private stateEvents = new SeedLocalEventStream<SeedLocalGatewayEvent>({ initialId: Date.now() * 1_000 });
   private readonly pluginStates = new Map<string, SeedLocalPluginRuntimeState>();
+  private readonly builtinLocalApis = new Map<string, SeedLocalApiRegistration>();
   private mcp: SeedLocalMcpServer | null = null;
 
   constructor(
@@ -159,6 +160,10 @@ export class SeedLocalHttpGateway {
     this.mcp = null;
     this.pluginStates.clear();
     this.stateEvents = new SeedLocalEventStream<SeedLocalGatewayEvent>({ initialId: Date.now() * 1_000 });
+  }
+
+  registerBuiltinLocalApi(packageId: string, registration: SeedLocalApiRegistration) {
+    this.builtinLocalApis.set(packageId, registration);
   }
 
   updatePluginStates(states: SeedLocalPluginRuntimeState[]) {
@@ -297,7 +302,7 @@ export class SeedLocalHttpGateway {
       const route = pluginRoute(url.pathname);
       if (!route)
         return await this.writeResponse(request, response, failure(404, 'not_found', 'Route was not found.'), '');
-      const registration = this.pluginHost().localApi(route.packageId);
+      const registration = this.pluginHost().localApi(route.packageId) ?? this.builtinLocalApis.get(route.packageId);
       if (!registration)
         return await this.writeResponse(
           request,

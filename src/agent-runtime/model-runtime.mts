@@ -540,6 +540,7 @@ export function listAvailableModels(
       id: profile.id,
       name: cloudMeta?.display_name || resolved?.name || profile.model,
       provider: profile.provider,
+      model: profile.model,
       is_default: profile.id === config.default_model_profile_id,
       thinking_levels: thinkingLevels,
       ...(cloudMeta?.reasoning?.default_effort?.trim()

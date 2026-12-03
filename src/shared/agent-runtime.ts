@@ -33,7 +33,7 @@ export type BuiltinAgentDualModelConfig = {
   executor_model_profile_id: string;
 };
 
-export type BuiltinAgentToolPolicy = 'default' | 'all' | 'read_only' | 'attachments_only' | 'none';
+export type BuiltinAgentToolPolicy = 'default' | 'all' | 'read_only' | 'attachments_only' | 'chat' | 'none';
 export type BuiltinAgentQuestionMode = 'interactive' | 'conversation';
 export type BuiltinAgentSessionControl = 'manual' | 'agent';
 export type BuiltinAgentMemoryMode = 'manual' | 'read_only' | 'off';
@@ -73,6 +73,7 @@ export type BuiltinAgentModelSummary = {
   id: string;
   name: string;
   provider: string;
+  model?: string;
   is_default: boolean;
   thinking_levels: string[];
   default_thinking_level?: string;
@@ -126,6 +127,8 @@ export type BuiltinAgentSessionMessage = {
   tool_name?: string;
   tool_call_id?: string;
   tool_is_error?: boolean;
+  tool_images?: Array<{ data: string; mime_type: string; uri: string }>;
+  tool_details?: Record<string, unknown>;
   tool_calls?: Array<{ id: string; name: string; input?: unknown }>;
 };
 
@@ -324,6 +327,7 @@ export type BuiltinAgentOperation =
       context_id: string;
       session_id?: string;
       reset?: boolean;
+      create_new?: boolean;
       purge_previous?: boolean;
       visibility?: string;
       skill_paths?: string[];
@@ -340,6 +344,20 @@ export type BuiltinAgentOperation =
       owner_id: string;
       context_id: string;
       limit?: number;
+      include_empty?: boolean;
+    }
+  | {
+      type: 'sessions.rename';
+      owner_id: string;
+      context_id: string;
+      session_id: string;
+      title: string;
+    }
+  | {
+      type: 'sessions.search';
+      owner_id: string;
+      context_id: string;
+      query: string;
     }
   | {
       type: 'sessions.delete';
@@ -490,6 +508,14 @@ export type BuiltinAgentRuntimeEvent =
       type: 'run.changed';
       owner_id: string;
       run: BuiltinAgentRunState;
+    }
+  | {
+      type: 'run.event';
+      owner_id: string;
+      context_id: string;
+      session_id: string;
+      run_id: string;
+      event: BuiltinAgentRunEvent;
     }
   | {
       type: 'diagnostic';

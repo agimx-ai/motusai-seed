@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { utilityProcess, type UtilityProcess } from 'electron';
 import type {
   BuiltinAgentOperation,
+  BuiltinAgentRunEvent,
   BuiltinAgentRunState,
   BuiltinAgentRuntimeCommand,
   BuiltinAgentRuntimeEvent,
@@ -38,6 +39,13 @@ export class AgentRuntimeManager {
     private readonly onRunChanged: (ownerId: string, run: BuiltinAgentRunState) => void = () => undefined,
     private readonly onFailure: (event: string, error: Error) => void = () => undefined,
     private readonly onOutput: (stream: 'stdout' | 'stderr', chunk: string) => void = () => undefined,
+    private readonly onRunEvent: (
+      ownerId: string,
+      contextId: string,
+      sessionId: string,
+      runId: string,
+      event: BuiltinAgentRunEvent,
+    ) => void = () => undefined,
   ) {}
 
   async start(config: BuiltinAgentRuntimeStartConfig): Promise<{ piVersion: string }> {
@@ -114,6 +122,10 @@ export class AgentRuntimeManager {
     }
     if (event.type === 'run.changed') {
       this.onRunChanged(event.owner_id, event.run);
+      return;
+    }
+    if (event.type === 'run.event') {
+      this.onRunEvent(event.owner_id, event.context_id, event.session_id, event.run_id, event.event);
       return;
     }
     if (event.type === 'diagnostic') {

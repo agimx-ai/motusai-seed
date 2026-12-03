@@ -29,10 +29,27 @@ const sampleTools: DynamicAgentToolDescriptor[] = [
 
 describe('builtin agent dynamic seed tools', () => {
   it('filters tools accurately by policy', () => {
-    expect(filterToolsByPolicy(sampleTools, 'none')).toEqual([]);
-    expect(filterToolsByPolicy(sampleTools, 'read_only').map((item) => item.method)).toEqual(['read_file']);
-    expect(filterToolsByPolicy(sampleTools, 'attachments_only').map((item) => item.method)).toEqual(['read_file']);
-    expect(filterToolsByPolicy(sampleTools, 'all').map((item) => item.method)).toEqual(['read_file', 'write_file']);
+    const withChat: DynamicAgentToolDescriptor[] = [
+      ...sampleTools,
+      {
+        provider_plugin_id: 'com.motusai.seed.web-search',
+        capability_id: 'web_search',
+        method: 'search',
+        tool_name: 'web_search_search',
+        description: 'Search the web',
+        risk: 'read',
+        annotations: { 'agent.tool': true, 'agent.chat_tool': true },
+      },
+    ];
+    expect(filterToolsByPolicy(withChat, 'none')).toEqual([]);
+    expect(filterToolsByPolicy(withChat, 'read_only').map((item) => item.method)).toEqual(['read_file', 'search']);
+    expect(filterToolsByPolicy(withChat, 'attachments_only').map((item) => item.method)).toEqual(['read_file']);
+    expect(filterToolsByPolicy(withChat, 'chat').map((item) => item.method)).toEqual(['search']);
+    expect(filterToolsByPolicy(withChat, 'all').map((item) => item.method)).toEqual([
+      'read_file',
+      'write_file',
+      'search',
+    ]);
   });
 
   it('rejects duplicate or invalid tool names instead of silently renaming', () => {

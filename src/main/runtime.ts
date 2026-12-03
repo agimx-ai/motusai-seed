@@ -90,6 +90,11 @@ import { filterRetiredCatalogPlugins, filterRetiredRuntimePlugins } from './plug
 import { BuiltinCapabilityRegistry } from './builtin-capabilities';
 import { migrateLegacyAgentHarness } from './plugins/legacy-agent-harness-migration';
 import {
+  ObsidianAgentBridge,
+  type ObsidianBridgeRequest,
+  type ObsidianBridgeToolMeta,
+} from './plugins/obsidian-agent-bridge';
+import {
   createCloudAuthorization,
   cloudSessionWasRejected,
   exchangeCloudAuthorizationCode,
@@ -202,6 +207,7 @@ export class SeedRuntime {
   readonly store: SeedStore;
   readonly connector: ConnectorManager;
   readonly agentRuntime: AgentRuntimeManager;
+  private readonly obsidianBridge: ObsidianAgentBridge;
   private readonly seedCloudUrl = serverUrlSchema.parse(buildConfig.seedCloudUrl);
   private readonly obsidianPlugin = new ObsidianPluginInstaller(
     this.seedCloudUrl, (url, options) => net.fetch(url, options), registeredObsidianVaultPaths,
@@ -610,6 +616,12 @@ export class SeedRuntime {
       },
     ],
     [
+      'seed.obsidian-bridge.request',
+      async (argumentsValue) => {
+        return await this.obsidianBridge.handleRequest(argumentsValue as unknown as ObsidianBridgeRequest);
+      },
+    ],
+    [
       'seed.local-client.authorize',
       async (argumentsValue) => {
         const pluginId = String(argumentsValue.package_id || '');
@@ -672,10 +684,15 @@ export class SeedRuntime {
             },
           });
         const authorizedPlugin = this.installedPlugins.find((candidate) => candidate.id === pluginId);
+        const targetLabel = builtInExperienceTips
+          ? '使用技巧'
+          : pluginId === LEGACY_AGENT_HARNESS_PLUGIN_ID || pluginId === BUILTIN_AGENT_STORAGE_ID
+            ? '内置智能体'
+            : authorizedPlugin?.name.zh_Hans || '插件';
         await this.store.auditSystem(
           authorizationBeforeSave ? 'local_client.scope.grant' : 'local_client.authorize',
           'allowed',
-          `已允许 ${displayName} 连接 ${builtInExperienceTips ? '使用技巧' : authorizedPlugin?.name.zh_Hans || '插件'}。`,
+          `已允许 ${displayName} 连接 ${targetLabel}。`,
           'control',
           {
             client_name: displayName,
@@ -692,10 +709,13 @@ export class SeedRuntime {
     [
       'seed.local-client.verify',
       async (argumentsValue) => {
-        const authorizationId = await this.store.localClientAuthorizationId(
-          String(argumentsValue.package_id || ''),
-          String(argumentsValue.token || ''),
-        );
+        const packageId = String(argumentsValue.package_id || '');
+        const token = String(argumentsValue.token || '');
+        const authorizationId =
+          (await this.store.localClientAuthorizationId(packageId, token)) ||
+          (packageId === LEGACY_AGENT_HARNESS_PLUGIN_ID
+            ? await this.store.localClientAuthorizationId(BUILTIN_AGENT_STORAGE_ID, token)
+            : null);
         return {
           authorized: Boolean(authorizationId),
           ...(authorizationId ? { auth_id: authorizationId } : {}),
@@ -1104,7 +1124,26 @@ export class SeedRuntime {
           event: `agent_runtime.process.${stream}`,
           message: chunk,
         }),
+      (ownerId, contextId, sessionId, runId, event) => {
+        if (!this.stopping) {
+          this.obsidianBridge.handleRunEvent(ownerId, contextId, sessionId, runId, event);
+        }
+      },
     );
+    this.obsidianBridge = new ObsidianAgentBridge({
+      agentRuntime: this.agentRuntime,
+      userDataPath: app.getPath('userData'),
+      listToolMeta: () => this.collectObsidianToolMeta(),
+      publishEvent: (workspaceId, event, transient) => {
+        if (this.stopping) return;
+        this.connector.send({
+          type: 'obsidian-bridge.event',
+          workspace_id: workspaceId,
+          event,
+          ...(transient ? { transient: true } : {}),
+        });
+      },
+    });
     this.workbenchRuntime = new WorkbenchRuntimeManager(
       app.getPath('userData'),
       () => resolveSeedLocale(this.store.languagePreference()),
@@ -5621,8 +5660,28 @@ export class SeedRuntime {
     return map;
   }
 
+  private collectObsidianToolMeta(): Record<string, ObsidianBridgeToolMeta> {
+    const map: Record<string, ObsidianBridgeToolMeta> = {
+      ask_user: {
+        display_name: { en_US: 'Ask User', zh_Hans: '向用户提问' },
+      },
+    };
+    for (const { plugin, method, toolName } of this.listAuthorizedAgentToolEntries()) {
+      const displayName =
+        method.display_name && (method.display_name.en_US?.trim() || method.display_name.zh_Hans?.trim())
+          ? method.display_name
+          : undefined;
+      map[toolName] = {
+        ...(displayName ? { display_name: displayName } : {}),
+        ...(plugin.package_id ? { provider_plugin: { id: plugin.package_id, name: plugin.name } } : {}),
+      };
+    }
+    return map;
+  }
+
   async stop() {
     this.stopping = true;
+    this.obsidianBridge.dispose();
     void this.workbenchVoiceCancel().catch(() => undefined);
     this.cloudResources.reset();
     for (const requests of this.pluginViewPreparations.values())

@@ -3,9 +3,11 @@ import type { WorkerCommand, WorkerEvent } from '../shared/contracts';
 import type { PluginHostServices } from './plugin-runtime';
 import { ConnectorCommandDispatcher } from './command-dispatcher';
 import { SeedLocalHttpGateway, seedLocalApiPort } from './local-http-gateway';
+import { ObsidianBridgeLocalApi } from './obsidian-bridge-local-api';
 import { SeedPluginHost } from './plugin-host';
 import { GlobalTaskActivityObserver } from './global-task-activity-observer';
 import { pluginErrorBilling, pluginErrorParams } from '../shared/plugin-error';
+import { LEGACY_AGENT_HARNESS_PLUGIN_ID } from '../shared/agent-runtime';
 
 type ParentPort = {
   on(event: 'message', listener: (event: { data: unknown }) => void): void;
@@ -48,7 +50,33 @@ const localHttpGateway = new SeedLocalHttpGateway(
   taskActivityObserver,
   (event) => emit({ type: 'diagnostic', level: event.phase === 'failed' ? 'error' : 'info', ...event }),
 );
+const obsidianBridgeLocalApi = new ObsidianBridgeLocalApi(runtimeService);
+localHttpGateway.registerBuiltinLocalApi(LEGACY_AGENT_HARNESS_PLUGIN_ID, obsidianBridgeLocalApi.registration());
 let pluginsReady: Promise<void> = Promise.resolve();
+
+function gatewayPluginStates(
+  plugins: Extract<WorkerCommand, { type: 'configure' }>['plugins'],
+  failedPackageId?: string,
+  failedIds?: Set<string>,
+) {
+  const states = plugins.map((plugin) => ({
+    plugin_id: plugin.package_id,
+    version: plugin.version,
+    state:
+      (failedIds && failedIds.has(plugin.package_id)) || plugin.package_id === failedPackageId
+        ? ('failed' as const)
+        : ('ready' as const),
+    ...(plugin.configuration_revision ? { configuration_revision: plugin.configuration_revision } : {}),
+  }));
+  if (!states.some((item) => item.plugin_id === LEGACY_AGENT_HARNESS_PLUGIN_ID)) {
+    states.push({
+      plugin_id: LEGACY_AGENT_HARNESS_PLUGIN_ID,
+      version: 'builtin',
+      state: 'ready',
+    });
+  }
+  return states;
+}
 
 function configurePlugins(command: Extract<WorkerCommand, { type: 'configure' }>) {
   pluginsReady = pluginsReady
@@ -71,14 +99,7 @@ function configurePlugins(command: Extract<WorkerCommand, { type: 'configure' }>
             packageId: plugin.package_id,
             configurationRevision: plugin.configuration_revision,
           });
-      localHttpGateway.updatePluginStates(
-        command.plugins.map((plugin) => ({
-          plugin_id: plugin.package_id,
-          version: plugin.version,
-          state: failedIds.has(plugin.package_id) ? 'failed' : 'ready',
-          ...(plugin.configuration_revision ? { configuration_revision: plugin.configuration_revision } : {}),
-        })),
-      );
+      localHttpGateway.updatePluginStates(gatewayPluginStates(command.plugins, undefined, failedIds));
     });
   return pluginsReady;
 }
@@ -136,12 +157,7 @@ async function handleCommand(command: WorkerCommand) {
     }
     if (configuration)
       localHttpGateway.updatePluginStates(
-        configuration.plugins.map((plugin) => ({
-          plugin_id: plugin.package_id,
-          version: plugin.version,
-          state: plugin.package_id === command.packageId && !snapshot ? 'failed' : 'ready',
-          ...(plugin.configuration_revision ? { configuration_revision: plugin.configuration_revision } : {}),
-        })),
+        gatewayPluginStates(configuration.plugins, !snapshot ? command.packageId : undefined),
       );
     return;
   }
@@ -184,6 +200,10 @@ async function handleCommand(command: WorkerCommand) {
     localHttpGateway.publishStateEvent(command.event);
     return;
   }
+  if (command.type === 'obsidian-bridge.event') {
+    obsidianBridgeLocalApi.publishEvent(command.workspace_id, command.event, command.transient);
+    return;
+  }
   if (command.type === 'configure') {
     configuration = command;
     try {
@@ -224,10 +244,12 @@ async function handleCommand(command: WorkerCommand) {
     pluginHost = new SeedPluginHost(runtimeService, taskActivityObserver, 'remote', undefined, true, (event) =>
       emit({ type: 'diagnostic', level: event.phase === 'failed' ? 'error' : 'info', ...event }),
     );
+    obsidianBridgeLocalApi.reset();
     pluginsReady = Promise.all([previous.stop(), localHttpGateway.stop()]).then(() => undefined);
     await pluginsReady;
   }
   if (command.type === 'shutdown') {
+    obsidianBridgeLocalApi.reset();
     void Promise.all([pluginHost.stop(), localHttpGateway.stop()]).finally(() => process.exit(0));
   }
 }

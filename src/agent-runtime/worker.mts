@@ -184,6 +184,15 @@ async function startRuntime(config: BuiltinAgentRuntimeStartConfig): Promise<voi
       signal?.throwIfAborted();
       return await invokeHost('seed.workbench.invoke', { operation });
     },
+    (ownerId, contextId, sessionId, runId, event) =>
+      emit({
+        type: 'run.event',
+        owner_id: ownerId,
+        context_id: contextId,
+        session_id: sessionId,
+        run_id: runId,
+        event,
+      }),
   );
   await sessionEngine.initialize();
   emit({ type: 'ready', piVersion: PI_CODING_AGENT_VERSION });
@@ -312,6 +321,10 @@ async function executeOperation(operation: BuiltinAgentOperation, signal: AbortS
       return await sessionEngine.getSession(operation);
     case 'sessions.list':
       return await sessionEngine.listSessions(operation);
+    case 'sessions.rename':
+      return await sessionEngine.renameSession(operation);
+    case 'sessions.search':
+      return await sessionEngine.searchSessions(operation);
     case 'sessions.delete':
       return await sessionEngine.deleteSession(operation);
     case 'sessions.reset':

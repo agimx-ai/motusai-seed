@@ -3,6 +3,8 @@ import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/cli
 import type { SeedLocalApiRegistration } from '@motus-ai/seed-sdk'
 import type { CapsRuntimeService } from './caps'
 import { SeedLocalHttpGateway } from './local-http-gateway'
+import { ObsidianBridgeLocalApi } from './obsidian-bridge-local-api'
+import { LEGACY_AGENT_HARNESS_PLUGIN_ID } from '../shared/agent-runtime'
 import type { SeedPluginHost } from './plugin-host'
 import { GlobalTaskActivityObserver } from './global-task-activity-observer'
 
@@ -473,5 +475,130 @@ describe('SeedLocalHttpGateway', () => {
     })
     controller.abort()
     await reader.cancel().catch(() => undefined)
+  })
+
+  it('connects Obsidian to built-in ObsidianBridgeLocalApi over /v1/plugins/com.motusai.seed.agent-harness/*', async () => {
+    const invoke = vi.fn(async (service: string, args: Record<string, unknown>) => {
+      if (service === 'seed.local-client.authorize') {
+        expect(args).toMatchObject({
+          package_id: LEGACY_AGENT_HARNESS_PLUGIN_ID,
+          client_id: 'com.motusai.obsidian',
+        })
+        return { id: 'auth-obs', token: 'obs-token' }
+      }
+      if (service === 'seed.local-client.verify') {
+        return args.token === 'obs-token'
+          ? { authorized: true, auth_id: 'auth-obs' }
+          : { authorized: false }
+      }
+      if (service === 'seed.obsidian-bridge.request') {
+        if (args.kind === 'workspace.exists') {
+          return { status: args.workspace_id === 'ws-1' ? 200 : 404 }
+        }
+        if (args.path === '/status') {
+          return { status: 200, body: { running: true, protocol_version: 2, configured: true, workspace_count: 1 } }
+        }
+        if (args.method === 'POST' && args.path === '/attachments') {
+          return {
+            status: 201,
+            body: {
+              attachment_id: 'att-1',
+              name: 'note.md',
+              mime_type: 'text/markdown',
+              size: Buffer.from(String(args.raw_body_base64 || ''), 'base64').byteLength,
+            },
+          }
+        }
+        return { status: 200, body: [] }
+      }
+      throw new Error(`Unexpected host service: ${service}`)
+    })
+    const runtime = { configuration: () => null, invoke_host: invoke } as unknown as CapsRuntimeService
+    const host = {
+      localApi: () => undefined,
+      mcpTools: () => [],
+      withDiagnosticTrace: (_trace: unknown, run: () => Promise<Response>) => run(),
+      localizeError: (_packageId: string, _code: string, _params: unknown, _locale: string, fallback: string) => fallback,
+    } as unknown as SeedPluginHost
+    const bridgeApi = new ObsidianBridgeLocalApi(runtime)
+    gateway = new SeedLocalHttpGateway(runtime, () => host, 0)
+    gateway.registerBuiltinLocalApi(LEGACY_AGENT_HARNESS_PLUGIN_ID, bridgeApi.registration())
+    await gateway.start()
+
+    const base = `http://127.0.0.1:${gateway.port()}/v1/plugins/${LEGACY_AGENT_HARNESS_PLUGIN_ID}`
+    const statusRes = await fetch(`${base}/status`, { headers: { Origin: origin } })
+    expect(statusRes.status).toBe(200)
+    await expect(statusRes.json()).resolves.toMatchObject({ running: true, protocol_version: 2, configured: true })
+
+    const preflight = await fetch(`${base}/attachments`, {
+      method: 'OPTIONS',
+      headers: {
+        Origin: origin,
+        'Access-Control-Request-Method': 'POST',
+        'Access-Control-Request-Headers': 'Authorization, Content-Type, X-Seed-Attachment-Name',
+      },
+    })
+    expect(preflight.status).toBe(204)
+    expect(preflight.headers.get('Access-Control-Allow-Headers')).toContain('X-Seed-Attachment-Name')
+
+    const authRes = await fetch(`${base}/clients/authorize`, {
+      method: 'POST',
+      headers: { Origin: origin, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        client_id: 'com.motusai.obsidian',
+        installation_id: 'obsidian-vault-1234',
+        display_name: 'Obsidian Vault',
+      }),
+    })
+    expect(authRes.status).toBe(201)
+    await expect(authRes.json()).resolves.toEqual({ auth_id: 'auth-obs', token: 'obs-token' })
+
+    const attachRes = await fetch(`${base}/attachments`, {
+      method: 'POST',
+      headers: {
+        Origin: origin,
+        Authorization: 'Bearer obs-token',
+        'Content-Type': 'text/markdown',
+        'X-Seed-Attachment-Name': encodeURIComponent('note.md'),
+      },
+      body: '# Hello Obsidian',
+    })
+    expect(attachRes.status).toBe(201)
+    await expect(attachRes.json()).resolves.toMatchObject({ attachment_id: 'att-1', name: 'note.md', size: 16 })
+
+    const controller = new AbortController()
+    const sseRes = await fetch(`${base}/events?workspace_id=ws-1`, {
+      headers: { Origin: origin, Authorization: 'Bearer obs-token' },
+      signal: controller.signal,
+    })
+    expect(sseRes.status).toBe(200)
+    const reader = sseRes.body!.getReader()
+    const decoder = new TextDecoder()
+    let buffer = ''
+    const nextBlock = async () => {
+      while (true) {
+        const idx = buffer.indexOf('\n\n')
+        if (idx >= 0) {
+          const block = buffer.slice(0, idx)
+          buffer = buffer.slice(idx + 2)
+          const dataLine = block.split('\n').find((line) => line.startsWith('data:'))
+          if (dataLine) return JSON.parse(dataLine.slice(5).trimStart()) as Record<string, unknown>
+        }
+        const chunk = await reader.read()
+        if (chunk.done) throw new Error('Stream ended unexpectedly')
+        buffer += decoder.decode(chunk.value, { stream: true }).replaceAll('\r\n', '\n')
+      }
+    }
+
+    await expect(nextBlock()).resolves.toEqual({ protocol_version: 2 })
+    bridgeApi.publishEvent('ws-1', { type: 'run.started', conversation_id: 'c-1', run_id: 'r-1' })
+    await expect(nextBlock()).resolves.toMatchObject({
+      workspace_id: 'ws-1',
+      event: { type: 'run.started', conversation_id: 'c-1', run_id: 'r-1' },
+    })
+
+    controller.abort()
+    await reader.cancel().catch(() => undefined)
+    bridgeApi.reset()
   })
 })

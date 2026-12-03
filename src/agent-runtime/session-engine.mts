@@ -59,6 +59,7 @@ import {
 import { createWorkbenchPlanExtension, getWorkbenchPlanToolNames } from './workbench-plan-extension.mjs';
 import type { BuiltinSkillRegistry } from './skill-registry.mjs';
 import {
+  buildToolImageReference,
   createToolImageReferencesExtension,
   extractToolResultImages,
   parseToolImageReference,
@@ -344,14 +345,29 @@ function extractSessionMessages(
       isError?: unknown;
     };
     if (msg.role === 'toolResult') {
+      const toolCallId = typeof msg.toolCallId === 'string' ? msg.toolCallId : '';
+      const rawContent = (msg as { content?: unknown }).content;
+      const rawDetails = (msg as { details?: unknown }).details;
+      const rawImages = toolCallId ? extractToolResultImages(rawContent) : [];
+      const toolImages = rawImages.map((img, index) => ({
+        data: img.data,
+        mime_type: img.mimeType,
+        uri: buildToolImageReference(toolCallId, index),
+      }));
+      const toolDetails =
+        rawDetails && typeof rawDetails === 'object' && !Array.isArray(rawDetails)
+          ? (rawDetails as Record<string, unknown>)
+          : undefined;
       messages.push({
         id: entry.id,
         role: 'tool',
         text: extractMessageText(msg),
         created_at: entry.timestamp,
         ...(typeof msg.toolName === 'string' ? { tool_name: msg.toolName } : {}),
-        ...(typeof msg.toolCallId === 'string' ? { tool_call_id: msg.toolCallId } : {}),
+        ...(toolCallId ? { tool_call_id: toolCallId } : {}),
         ...(typeof msg.isError === 'boolean' ? { tool_is_error: msg.isError } : {}),
+        ...(toolImages.length ? { tool_images: toolImages } : {}),
+        ...(toolDetails ? { tool_details: toolDetails } : {}),
       });
       continue;
     }
@@ -482,6 +498,13 @@ export class BuiltinAgentSessionEngine {
     private readonly listDynamicTools: () => Promise<DynamicAgentToolDescriptor[]> = async () => [],
     private readonly invokeDynamicTool?: DynamicAgentToolInvoker,
     private readonly invokeWorkbench?: WorkbenchHostInvoker,
+    private readonly onRunEvent?: (
+      ownerId: string,
+      contextId: string,
+      sessionId: string,
+      runId: string,
+      event: BuiltinAgentRunEvent,
+    ) => void,
   ) {
     this.statePath = join(dataPath, 'builtin-sessions-state.json');
     this.sessionsRoot = join(dataPath, 'sessions');
@@ -619,6 +642,7 @@ export class BuiltinAgentSessionEngine {
     const sessionDir = this.sessionDirFor(record);
     try {
       const manager = SessionManager.open(filePath, sessionDir);
+      const explicitName = typeof manager.getSessionName === 'function' ? manager.getSessionName()?.trim() : '';
       const entries = manager.getEntries();
       let messageCount = 0;
       let firstUserTitle = '';
@@ -636,7 +660,7 @@ export class BuiltinAgentSessionEngine {
       }
       return {
         session_id: sessionId,
-        title: firstUserTitle,
+        title: explicitName || firstUserTitle,
         message_count: messageCount,
         updated_at: updatedAt || record.updated_at,
         is_running: isRunning,
@@ -709,6 +733,7 @@ export class BuiltinAgentSessionEngine {
     context_id: string;
     session_id?: string;
     reset?: boolean;
+    create_new?: boolean;
     purge_previous?: boolean;
     skill_paths?: string[];
     cwd?: string;
@@ -716,6 +741,18 @@ export class BuiltinAgentSessionEngine {
     const key = this.contextKey(input.owner_id, input.context_id);
     const existing = this.contexts.get(key);
     if (existing) {
+      if (input.create_new) {
+        const nextSessionId = randomUUID();
+        existing.active_session_id = nextSessionId;
+        if (input.cwd) existing.cwd = input.cwd;
+        if (input.skill_paths !== undefined) {
+          existing.skill_paths = input.skill_paths.length ? [...input.skill_paths] : undefined;
+        }
+        existing.updated_at = new Date().toISOString();
+        await this.openSessionManager(existing, nextSessionId);
+        await this.persist();
+        return { context_id: existing.context_id, session_id: nextSessionId, profile: existing.profile };
+      }
       if (input.reset) {
         if (input.purge_previous) {
           for (const filePath of Object.values(existing.session_files)) {
@@ -829,6 +866,7 @@ export class BuiltinAgentSessionEngine {
     owner_id: string;
     context_id: string;
     limit?: number;
+    include_empty?: boolean;
   }): Promise<{
     context_id: string;
     active_session_id: string;
@@ -838,14 +876,16 @@ export class BuiltinAgentSessionEngine {
     if (!record) {
       return { context_id: input.context_id, active_session_id: '', sessions: [] };
     }
-    const pruned = await this.pruneIdleSessions(record);
-    if (pruned) await this.persist();
+    if (!input.include_empty) {
+      const pruned = await this.pruneIdleSessions(record);
+      if (pruned) await this.persist();
+    }
 
     const summaries: BuiltinAgentSessionSummary[] = [];
     for (const sessionId of Object.keys(record.session_files)) {
       const meta = await this.inspectSessionMeta(record, sessionId);
       if (!meta) continue;
-      if (meta.message_count === 0 && !meta.is_running) continue;
+      if (!input.include_empty && meta.message_count === 0 && !meta.is_running) continue;
       summaries.push({
         session_id: meta.session_id,
         title: meta.title,
@@ -856,12 +896,108 @@ export class BuiltinAgentSessionEngine {
       });
     }
     summaries.sort((a, b) => Date.parse(b.updated_at) - Date.parse(a.updated_at));
-    const maxItems = typeof input.limit === 'number' && input.limit > 0 ? Math.min(input.limit, 50) : 20;
+    const maxItems =
+      typeof input.limit === 'number' && input.limit > 0
+        ? Math.min(input.limit, 200)
+        : input.include_empty
+          ? 200
+          : 20;
     return {
       context_id: record.context_id,
       active_session_id: record.active_session_id,
       sessions: summaries.slice(0, maxItems),
     };
+  }
+
+  async renameSession(input: {
+    owner_id: string;
+    context_id: string;
+    session_id: string;
+    title: string;
+  }): Promise<{ session_id: string; title: string }> {
+    const record = this.requireContext(input.owner_id, input.context_id);
+    if (!record.session_files[input.session_id]) {
+      throw Object.assign(new Error(`Agent session not found: ${input.session_id}`), {
+        code: 'agent_session_not_found',
+      });
+    }
+    const normalizedTitle = input.title.replace(/\s+/g, ' ').trim();
+    if (!normalizedTitle || normalizedTitle.length > 120) {
+      throw Object.assign(new Error('Conversation title must contain 1–120 characters.'), {
+        code: 'invalid_request',
+      });
+    }
+    const manager = await this.openSessionManager(record, input.session_id);
+    manager.appendSessionInfo(normalizedTitle);
+    record.updated_at = new Date().toISOString();
+    await this.persist();
+    return { session_id: input.session_id, title: normalizedTitle };
+  }
+
+  async searchSessions(input: {
+    owner_id: string;
+    context_id: string;
+    query: string;
+  }): Promise<{
+    results: Array<{
+      id: string;
+      title: string;
+      modified_at: string;
+      message_count: number;
+      snippet: string;
+    }>;
+  }> {
+    const record = this.contexts.get(this.contextKey(input.owner_id, input.context_id));
+    const normalizedQuery = input.query.trim().toLocaleLowerCase();
+    if (!record || !normalizedQuery) {
+      return { results: [] };
+    }
+    const sessionDir = this.sessionDirFor(record);
+    const matches: Array<{
+      id: string;
+      title: string;
+      modified_at: string;
+      message_count: number;
+      snippet: string;
+    }> = [];
+    for (const sessionId of Object.keys(record.session_files)) {
+      const meta = await this.inspectSessionMeta(record, sessionId);
+      if (!meta) continue;
+      const titleLower = meta.title.toLocaleLowerCase();
+      let snippet = '';
+      if (titleLower.includes(normalizedQuery)) {
+        snippet = meta.title;
+      } else {
+        const filePath = record.session_files[sessionId];
+        if (!filePath) continue;
+        try {
+          const manager = SessionManager.open(filePath, sessionDir);
+          for (const msg of extractSessionMessages(manager)) {
+            if (msg.role !== 'user' && msg.role !== 'assistant') continue;
+            const lowerText = msg.text.toLocaleLowerCase();
+            const idx = lowerText.indexOf(normalizedQuery);
+            if (idx >= 0) {
+              const start = Math.max(0, idx - 32);
+              const end = Math.min(msg.text.length, idx + normalizedQuery.length + 64);
+              snippet = msg.text.slice(start, end).replace(/\s+/g, ' ').trim();
+              break;
+            }
+          }
+        } catch {
+          continue;
+        }
+      }
+      if (!snippet) continue;
+      matches.push({
+        id: sessionId,
+        title: meta.title,
+        modified_at: meta.updated_at,
+        message_count: meta.message_count,
+        snippet,
+      });
+    }
+    matches.sort((a, b) => Date.parse(b.modified_at) - Date.parse(a.modified_at));
+    return { results: matches };
   }
 
   async deleteSession(input: {
@@ -1182,6 +1318,7 @@ export class BuiltinAgentSessionEngine {
       payload,
     };
     slot.events.push(event);
+    this.onRunEvent?.(slot.state.owner_id, slot.state.context_id, slot.state.session_id, slot.state.run_id, event);
     for (const wake of slot.waiters) wake();
     slot.waiters.clear();
   }
@@ -1395,7 +1532,7 @@ export class BuiltinAgentSessionEngine {
     if (
       policy.allowInteractiveQuestions &&
       input.question_mode !== 'conversation' &&
-      (input.profile === 'workbench-build' || input.profile === 'workbench-copilot')
+      (input.profile === 'workbench-build' || input.profile === 'workbench-copilot' || input.profile === 'general')
     ) {
       customTools.push(
         buildInteractiveQuestionTool((request, signal) => this.requestRunQuestion(slot, request, signal)),
@@ -1670,7 +1807,19 @@ export class BuiltinAgentSessionEngine {
           toolDeltaBuffers.delete(event.assistantMessageEvent.contentIndex);
         } else if (event.type === 'message_end' && event.message.role === 'assistant') {
           flushToolDelta();
-          this.pushRunEvent(slot, 'assistant.message', { text: extractMessageText(event.message) });
+          const msgMeta = event.message as { timestamp?: unknown; stopReason?: unknown; errorMessage?: unknown };
+          const createdAt =
+            typeof msgMeta.timestamp === 'number' && Number.isFinite(msgMeta.timestamp)
+              ? new Date(msgMeta.timestamp).toISOString()
+              : new Date().toISOString();
+          const completedAt = new Date().toISOString();
+          this.pushRunEvent(slot, 'assistant.message', {
+            text: extractMessageText(event.message),
+            created_at: createdAt,
+            completed_at: completedAt,
+            ...(typeof msgMeta.stopReason === 'string' ? { stop_reason: msgMeta.stopReason } : {}),
+            ...(typeof msgMeta.errorMessage === 'string' ? { error: msgMeta.errorMessage } : {}),
+          });
         } else if (event.type === 'tool_execution_start') {
           flushToolDelta();
           this.pushRunEvent(slot, 'tool.started', {
@@ -1691,11 +1840,26 @@ export class BuiltinAgentSessionEngine {
           } else if (rawResult && typeof rawResult === 'object' && 'details' in rawResult) {
             parsedOutput = (rawResult as { details?: unknown }).details;
           }
+          const rawContent = rawResult && typeof rawResult === 'object' ? (rawResult as { content?: unknown }).content : undefined;
+          const rawDetails = rawResult && typeof rawResult === 'object' ? (rawResult as { details?: unknown }).details : undefined;
+          const rawImages = event.toolCallId ? extractToolResultImages(rawContent) : [];
+          const images = rawImages.map((img, index) => ({
+            data: img.data,
+            mime_type: img.mimeType,
+            uri: buildToolImageReference(event.toolCallId, index),
+          }));
+          const details =
+            rawDetails && typeof rawDetails === 'object' && !Array.isArray(rawDetails)
+              ? (rawDetails as Record<string, unknown>)
+              : undefined;
           this.pushRunEvent(slot, 'tool.completed', {
             tool_call_id: event.toolCallId,
             tool_name: event.toolName,
             is_error: event.isError,
             output: parsedOutput,
+            result_text: outputText,
+            ...(images.length ? { images } : {}),
+            ...(details ? { details } : {}),
           });
         }
       });
