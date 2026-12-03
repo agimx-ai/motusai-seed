@@ -211,7 +211,7 @@ describe('host-rendered plugin and workbench navigation', () => {
     expect(button.querySelector('.animate-spin')).toBeNull();
   });
 
-  it('colors the leading icon green for running workbenches, reverts to gray when stopped, and dispatches reload/stop from context menu', async () => {
+  it('colors the leading icon blue for running workbenches, reverts to gray when stopped, and dispatches reload/stop from context menu', async () => {
     workbenchSidebar.resetForTest({
       loaded: true,
       activeAppId: 'app-1',
@@ -267,8 +267,8 @@ describe('host-rendered plugin and workbench navigation', () => {
     const icon1 = buttons[0]?.querySelector('[data-workbench-running-icon="true"]');
     const icon2 = buttons[1]?.querySelector('[data-workbench-running-icon="true"]');
     const icon3Stopped = buttons[2]?.querySelector('[data-workbench-running-icon="true"]');
-    expect(icon1?.className).toContain('text-emerald-600');
-    expect(icon2?.className).toContain('text-emerald-600');
+    expect(icon1?.className).toContain('text-[#007aff]');
+    expect(icon2?.className).toContain('text-[#007aff]');
     expect(icon3Stopped).toBeNull();
     expect(buttons[2]?.querySelector('span')?.className).toContain('text-foreground/55');
 

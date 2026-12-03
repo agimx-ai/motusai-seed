@@ -268,7 +268,7 @@ export function AppHeader({
             <Cloud
               size={16}
               strokeWidth={isWorkbenchPublished ? 1.9 : 1.8}
-              className={isWorkbenchPublished ? 'text-emerald-600 dark:text-emerald-400' : undefined}
+              className={isWorkbenchPublished ? 'text-[#007aff] dark:text-[#0a84ff]' : undefined}
               aria-hidden="true"
             />
             <span>

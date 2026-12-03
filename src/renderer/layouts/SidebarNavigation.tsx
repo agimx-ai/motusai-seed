@@ -470,7 +470,7 @@ export function SidebarNavigation({
                         className={cx(
                           'inline-flex shrink-0 items-center transition-colors',
                           isMounted
-                            ? 'text-emerald-600 dark:text-emerald-400'
+                            ? 'text-[#007aff] dark:text-[#0a84ff]'
                             : active
                               ? 'text-foreground'
                               : 'text-foreground/55 group-hover/app:text-foreground/80',
