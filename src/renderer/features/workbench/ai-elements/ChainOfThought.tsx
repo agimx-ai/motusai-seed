@@ -420,7 +420,7 @@ export function ChainOfThought({
 
   return (
     <div className="w-full py-0.5">
-      <div className="flex min-w-0 items-center gap-2">
+      <div className="flex min-w-0 items-center gap-0.5">
         {canExpand ? (
           <button
             type="button"
@@ -453,7 +453,7 @@ export function ChainOfThought({
             data-testid="workbench-steps-toggle"
             aria-expanded={stepsExpanded}
             onClick={() => setStepsExpanded((prev) => !prev)}
-            className="inline-flex shrink-0 cursor-pointer select-none items-center gap-1.5 whitespace-nowrap rounded-md px-1 py-0.5 text-[12px] font-medium text-foreground/80 transition-colors hover:bg-muted/60 hover:text-foreground"
+            className="inline-flex shrink-0 cursor-pointer select-none items-center gap-1.5 whitespace-nowrap rounded-md px-0.5 py-0.5 text-[12px] font-medium text-foreground/80 transition-colors hover:bg-muted/60 hover:text-foreground"
           >
             <svg width="13" height="13" viewBox="0 0 14 14" aria-hidden="true" className="shrink-0 -rotate-90">
               <circle

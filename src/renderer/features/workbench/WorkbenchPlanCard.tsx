@@ -100,9 +100,7 @@ export function WorkbenchPlanCard({
       {/* Header */}
       <div className="flex items-center justify-between gap-2 border-b border-border/60 bg-muted/25 px-3.5 py-2.5">
         <div className="flex min-w-0 items-center gap-2">
-          <span className="inline-flex size-6 shrink-0 items-center justify-center rounded-lg bg-[#007aff]/12 text-[#007aff] dark:bg-[#0a84ff]/15 dark:text-[#0a84ff]">
-            <Compass className="size-3.5" />
-          </span>
+          <Compass className="size-4 shrink-0 text-muted-foreground/75" />
           <span className="truncate text-[13px] font-semibold text-foreground">{title}</span>
           <span className="shrink-0 rounded-full bg-[#007aff]/10 px-2 py-0.5 text-[10.5px] font-medium text-[#007aff] dark:bg-[#0a84ff]/15 dark:text-[#0a84ff]">
             {t('workbench.planCard.badge', '待确认')}
@@ -317,9 +315,7 @@ export function WorkbenchAnsweredPlanSummary({ part }: { part: DynamicToolUIPart
         )}
       >
         <div className="flex min-w-0 items-center gap-2">
-          <span className="inline-flex size-5 shrink-0 items-center justify-center rounded-md bg-[#007aff]/10 text-[#007aff] dark:bg-[#0a84ff]/15 dark:text-[#0a84ff]">
-            <Compass className="size-3" />
-          </span>
+          <Compass className="size-3.5 shrink-0 text-muted-foreground/75" />
           <span className="truncate font-medium text-foreground">{title}</span>
           {parsedOutput && (
             <span
