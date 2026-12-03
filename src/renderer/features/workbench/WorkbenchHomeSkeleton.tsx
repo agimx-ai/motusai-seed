@@ -59,6 +59,10 @@ export function WorkbenchHomeSkeleton({ label }: { label: string }) {
             </div>
             <div className="flex items-center gap-1.5">
               <div
+                className="seed-skeleton-shimmer h-7 w-20 rounded-full"
+                style={shimmerDelay(195)}
+              />
+              <div
                 className="seed-skeleton-shimmer h-7 w-7 rounded-full"
                 style={shimmerDelay(210)}
               />
