@@ -63,6 +63,7 @@ import {
   readComposerDraft,
   readHeroPreferences,
   writeComposerDraft,
+  writeHeroBuildMode,
   writeHeroModel,
   writeHeroStyleId,
   writeHeroThinking,
@@ -101,7 +102,7 @@ export function WorkbenchNewHero({
   const initialDraft = useMemo(() => readComposerDraft(HERO_COMPOSER_SCOPE), []);
   const initialHeroPrefs = useMemo(() => readHeroPreferences(), []);
   const [prompt, setPrompt] = useState(initialDraft.text);
-  const [buildMode, setBuildMode] = useState<WorkbenchBuildMode>('direct');
+  const [buildMode, setBuildMode] = useState<WorkbenchBuildMode>(initialHeroPrefs.buildMode);
   const [styleId, setStyleId] = useState<WorkbenchStylePresetId>(initialHeroPrefs.styleId);
   const [models, setModels] = useState<BuiltinAgentModelSummary[]>([]);
   const [selectedModel, setSelectedModel] = useState(initialHeroPrefs.model);
@@ -196,15 +197,21 @@ export function WorkbenchNewHero({
     ? Math.min(slashActiveIndex, slashMatch.items.length - 1)
     : 0;
 
+  const handleSelectBuildMode = useCallback((nextMode: WorkbenchBuildMode) => {
+    const resolved: WorkbenchBuildMode = nextMode === 'plan' ? 'plan' : 'direct';
+    setBuildMode(resolved);
+    writeHeroBuildMode(resolved);
+  }, []);
+
   const handleSelectSlashCommand = useCallback((item: WorkbenchSlashCommandItem) => {
-    setBuildMode(item.mode);
+    handleSelectBuildMode(item.mode);
     setPrompt('');
     setSlashDismissedQuery(null);
     setSlashActiveIndex(0);
     requestAnimationFrame(() => {
       editorRef.current?.focus('end');
     });
-  }, []);
+  }, [handleSelectBuildMode]);
 
   const loadDatasetCatalog = useCallback(async (refresh = false) => {
     const api = window.motusSeed?.workbenchListDatasets;
@@ -430,11 +437,14 @@ export function WorkbenchNewHero({
       attachments.length === 0 &&
       selectedDatasets.length === 0
     ) {
-      setBuildMode(parsed.modeOverride);
+      handleSelectBuildMode(parsed.modeOverride);
       setPrompt('');
       return;
     }
     const effectiveBuildMode = parsed.modeOverride ?? buildMode;
+    if (parsed.modeOverride) {
+      handleSelectBuildMode(parsed.modeOverride);
+    }
     const trimmed = parsed.cleanText.trim();
     if ((!trimmed && attachments.length === 0 && selectedDatasets.length === 0) || busy) return;
     if (imageBlockedByModel) {
@@ -470,7 +480,7 @@ export function WorkbenchNewHero({
       prompt: effectivePrompt,
       styleId,
       stylePrompt: preset.systemDirective,
-      ...(effectiveBuildMode !== 'direct' ? { buildMode: effectiveBuildMode } : {}),
+      buildMode: effectiveBuildMode,
       ...(outgoingAttachments.length > 0 ? { attachments: outgoingAttachments } : {}),
       ...(selectedModel ? { model: selectedModel } : {}),
       ...(activeThinking ? { thinking: activeThinking } : {}),
@@ -621,7 +631,7 @@ export function WorkbenchNewHero({
           rightActions={
             <WorkbenchBuildModeToggle
               value={buildMode}
-              onChange={setBuildMode}
+              onChange={handleSelectBuildMode}
               disabled={busy}
             />
           }

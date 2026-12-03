@@ -11,6 +11,7 @@ export const WORKBENCH_WRITE_TOOL_NAMES = new Set<string>([
   'workbench_mutate_local_table',
   'workbench_write_kv',
   'workbench_invoke_action',
+  'workbench_update_steps',
 ]);
 
 export const WORKBENCH_PLAN_CONTEXT_CUSTOM_TYPE = 'workbench-plan-context';

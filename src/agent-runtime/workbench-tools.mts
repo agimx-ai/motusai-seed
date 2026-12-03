@@ -6,6 +6,8 @@ import {
   PRESENT_PLAN_REVISE_VALUE,
   type BuiltinAgentQuestionAnswer,
   type BuiltinAgentQuestionItem,
+  type WorkbenchStepItem,
+  type WorkbenchStepStatus,
 } from '../shared/agent-runtime.js';
 
 export type WorkbenchHostInvoker = (operation: Record<string, unknown>, signal?: AbortSignal) => Promise<unknown>;
@@ -368,7 +370,89 @@ export function buildPresentPlanTool(askUser: InteractiveQuestionHandler): ToolD
         },
         signal,
       );
-      const payload = formatPresentPlanToolPayload(answer);
+      const basePayload = formatPresentPlanToolPayload(answer);
+      const payload =
+        basePayload.status === 'approved'
+          ? {
+              ...basePayload,
+              ...(normalized.steps?.length ? { steps: normalized.steps } : {}),
+              guidance:
+                'Plan approved. Write tools are now unlocked. If steps are present (or this build takes 3+ steps), call workbench_update_steps immediately with step 1 marked "in_progress", update each step as you finish it, and mark every step "done" before your final reply.',
+            }
+          : basePayload;
+      return {
+        content: [{ type: 'text' as const, text: formatToolJson(payload) }],
+        details: payload,
+      };
+    },
+  });
+}
+
+export const WORKBENCH_UPDATE_STEPS_TOOL_NAME = 'workbench_update_steps';
+
+const VALID_STEP_STATUSES = new Set<WorkbenchStepStatus>([
+  'pending',
+  'in_progress',
+  'done',
+  'skipped',
+  'failed',
+]);
+
+export function normalizeWorkbenchSteps(raw: unknown): WorkbenchStepItem[] {
+  if (!raw || typeof raw !== 'object') return [];
+  const rawSteps = (raw as { steps?: unknown }).steps;
+  if (!Array.isArray(rawSteps)) return [];
+  const normalized: WorkbenchStepItem[] = [];
+  for (const item of rawSteps) {
+    if (!item || typeof item !== 'object') continue;
+    const rec = item as { title?: unknown; status?: unknown };
+    const title = typeof rec.title === 'string' ? rec.title.trim() : '';
+    const status = typeof rec.status === 'string' && VALID_STEP_STATUSES.has(rec.status as WorkbenchStepStatus)
+      ? (rec.status as WorkbenchStepStatus)
+      : 'pending';
+    if (!title) continue;
+    normalized.push({ title, status });
+    if (normalized.length >= 12) break;
+  }
+  return normalized;
+}
+
+/**
+ * Lightweight, zero-side-effect progress tracker (`workbench_update_steps`) whose outputs
+ * persist directly in Pi session tool results to power the live step checklist UI.
+ */
+export function buildWorkbenchUpdateStepsTool(): ToolDefinition {
+  return defineTool({
+    name: WORKBENCH_UPDATE_STEPS_TOOL_NAME,
+    label: 'Update Execution Steps',
+    description:
+      'Publish and update an ordered build checklist (2-8 concise user-facing steps) for the live UI progress card. Call with the full updated list as each step moves from pending -> in_progress -> done. Skip for quick 1-2 tool tweaks.',
+    parameters: Type.Object({
+      steps: Type.Array(
+        Type.Object({
+          title: Type.String({ description: 'Concise 2-12 word imperative step title in the user’s language.' }),
+          status: Type.Union([
+            Type.Literal('pending'),
+            Type.Literal('in_progress'),
+            Type.Literal('done'),
+            Type.Literal('skipped'),
+            Type.Literal('failed'),
+          ]),
+        }),
+        { minItems: 1, maxItems: 12 },
+      ),
+    }),
+    execute: async (_toolCallId, params) => {
+      const steps = normalizeWorkbenchSteps(params);
+      if (steps.length === 0) {
+        throw new Error('workbench_update_steps requires at least one step with a non-empty title.');
+      }
+      const completed = steps.filter((s) => s.status === 'done' || s.status === 'skipped').length;
+      const payload = {
+        steps,
+        completed,
+        total: steps.length,
+      };
       return {
         content: [{ type: 'text' as const, text: formatToolJson(payload) }],
         details: payload,

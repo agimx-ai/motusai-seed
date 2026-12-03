@@ -48,9 +48,11 @@ describe('workbench-plan-extension', () => {
     expect(planTools).toContain('present_plan');
     expect(planTools).not.toContain('workbench_write_staging');
     expect(planTools).not.toContain('workbench_publish');
+    expect(planTools).not.toContain('workbench_update_steps');
 
     const execTools = getWorkbenchExecutionToolNames(ALL_TOOLS);
     expect(execTools).toContain('workbench_write_staging');
+    expect(execTools).toContain('workbench_update_steps');
     expect(execTools).not.toContain('present_plan');
   });
 

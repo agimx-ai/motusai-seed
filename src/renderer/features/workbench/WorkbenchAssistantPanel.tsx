@@ -46,7 +46,6 @@ import { WorkbenchAssistantIcon } from './WorkbenchAssistantIcon';
 import {
   DUAL_MODEL_VIRTUAL_PROFILE_ID,
   DUAL_MODEL_VIRTUAL_PROVIDER,
-  PRESENT_PLAN_APPROVE_VALUE,
   type BuiltinAgentModelSummary,
   type BuiltinAgentPendingQuestion,
   type BuiltinAgentQuestionResponseItem,
@@ -152,10 +151,12 @@ import {
   clearComposerDraft,
   clearQueuedMessages,
   loadQueuedMessages,
+  readAssistantBuildMode,
   readAssistantModel,
   readAssistantThinking,
   readComposerDraft,
   saveQueuedMessages,
+  writeAssistantBuildMode,
   writeAssistantModel,
   writeAssistantThinking,
   writeComposerDraft,
@@ -326,9 +327,13 @@ export function WorkbenchAssistantPanel({
   const initialDraft = useMemo(() => (scopeKey ? readComposerDraft(scopeKey) : { text: '', selectedDatasets: [], attachments: [] }), []);
   const initialModel = useMemo(() => (appId ? readAssistantModel(profile, appId) : ''), []);
   const initialThinking = useMemo(() => (appId ? readAssistantThinking(profile, appId) : ''), []);
+  const initialBuildMode = useMemo<WorkbenchBuildMode>(
+    () => (!isCopilot && appId ? readAssistantBuildMode(profile, appId) : 'direct'),
+    [],
+  );
   const [hydratedScopeKey, setHydratedScopeKey] = useState(scopeKey);
   const [input, setInput] = useState(initialDraft.text);
-  const [buildMode, setBuildMode] = useState<WorkbenchBuildMode>('direct');
+  const [buildMode, setBuildMode] = useState<WorkbenchBuildMode>(initialBuildMode);
   const [models, setModels] = useState<BuiltinAgentModelSummary[]>([]);
   const [dualRoutingEnabled, setDualRoutingEnabled] = useState(false);
   const [selectedModel, setSelectedModel] = useState(initialModel);
@@ -609,15 +614,30 @@ export function WorkbenchAssistantPanel({
     ? Math.min(slashActiveIndex, slashMatch.items.length - 1)
     : 0;
 
-  const handleSelectSlashCommand = useCallback((item: WorkbenchSlashCommandItem) => {
-    setBuildMode(item.mode);
-    setInput('');
-    setSlashDismissedQuery(null);
-    setSlashActiveIndex(0);
-    requestAnimationFrame(() => {
-      editorRef.current?.focus('end');
-    });
-  }, []);
+  const handleSelectBuildMode = useCallback(
+    (nextMode: WorkbenchBuildMode) => {
+      const resolved: WorkbenchBuildMode = !isCopilot && nextMode === 'plan' ? 'plan' : 'direct';
+      buildModeRef.current = resolved;
+      setBuildMode(resolved);
+      if (appId && !isCopilot) {
+        writeAssistantBuildMode(profile, appId, resolved);
+      }
+    },
+    [appId, isCopilot, profile],
+  );
+
+  const handleSelectSlashCommand = useCallback(
+    (item: WorkbenchSlashCommandItem) => {
+      handleSelectBuildMode(item.mode);
+      setInput('');
+      setSlashDismissedQuery(null);
+      setSlashActiveIndex(0);
+      requestAnimationFrame(() => {
+        editorRef.current?.focus('end');
+      });
+    },
+    [handleSelectBuildMode],
+  );
 
   const loadDatasetCatalog = useCallback(async (refresh = false) => {
     const api = window.motusSeed?.workbenchListDatasets;
@@ -915,6 +935,9 @@ export function WorkbenchAssistantPanel({
       const nextThinking = readAssistantThinking(profile, appId);
       thinkingRef.current = nextThinking;
       setSelectedThinking(nextThinking);
+      const nextBuildMode = !isCopilot ? readAssistantBuildMode(profile, appId) : 'direct';
+      buildModeRef.current = nextBuildMode;
+      setBuildMode(nextBuildMode);
     } else {
       setInput('');
       setAttachments([]);
@@ -922,8 +945,9 @@ export function WorkbenchAssistantPanel({
       setSelectedModel('');
       thinkingRef.current = '';
       setSelectedThinking('');
+      buildModeRef.current = 'direct';
+      setBuildMode('direct');
     }
-    setBuildMode('direct');
     setMentionOpen(false);
     setMentionMatch(null);
     setPendingSteers([]);
@@ -1065,15 +1089,21 @@ export function WorkbenchAssistantPanel({
     onPendingPromptConsumed?.(pendingPrompt.id);
     clearError();
     const effectiveBuildMode = !isCopilot ? pendingPrompt.buildMode : undefined;
-    if (!isCopilot) {
-      const resolvedMode: WorkbenchBuildMode = effectiveBuildMode === 'plan' ? 'plan' : 'direct';
+    if (!isCopilot && pendingPrompt.buildMode) {
+      const resolvedMode: WorkbenchBuildMode = pendingPrompt.buildMode === 'plan' ? 'plan' : 'direct';
       buildModeRef.current = resolvedMode;
       setBuildMode(resolvedMode);
+      writeAssistantBuildMode(profile, appId, resolvedMode);
     }
+    const resolvedOutgoingBuildMode: WorkbenchBuildMode | undefined = !isCopilot
+      ? effectiveBuildMode === 'plan'
+        ? 'plan'
+        : 'direct'
+      : undefined;
     const hasExtras = Boolean(
       pendingPrompt.attachments?.length ||
       pendingPrompt.stylePrompt?.trim() ||
-      (effectiveBuildMode && effectiveBuildMode !== 'direct'),
+      resolvedOutgoingBuildMode !== undefined,
     );
     const fileParts = attachmentsToFileUIParts(pendingPrompt.attachments);
     void sendMessage(
@@ -1083,7 +1113,7 @@ export function WorkbenchAssistantPanel({
             body: {
               ...(pendingPrompt.attachments?.length ? { attachments: pendingPrompt.attachments } : {}),
               ...(pendingPrompt.stylePrompt?.trim() ? { stylePrompt: pendingPrompt.stylePrompt.trim() } : {}),
-              ...(effectiveBuildMode && effectiveBuildMode !== 'direct' ? { buildMode: effectiveBuildMode } : {}),
+              ...(resolvedOutgoingBuildMode !== undefined ? { buildMode: resolvedOutgoingBuildMode } : {}),
             },
           }
         : undefined,
@@ -1274,18 +1304,7 @@ export function WorkbenchAssistantPanel({
         ...(selectedModel ? { model: selectedModel } : {}),
         ...(selectedThinking ? { thinking: selectedThinking } : {}),
       });
-      const wasApprovedPlan =
-        pendingQuestion.kind === 'plan' &&
-        !skipped &&
-        answers.some(
-          (item) =>
-            item.selected.includes(PRESENT_PLAN_APPROVE_VALUE) && !item.other_text?.trim(),
-        );
       setPendingQuestion(null);
-      if (wasApprovedPlan && !isCopilot) {
-        buildModeRef.current = 'direct';
-        setBuildMode('direct');
-      }
       if (targetProfile === 'workbench-build') {
         workbenchSidebar.setAppPendingAsk(targetAppId, false);
       }
@@ -1366,7 +1385,7 @@ export function WorkbenchAssistantPanel({
       selectedDatasets.length === 0 &&
       !hasCommentedSelections
     ) {
-      setBuildMode(parsed.modeOverride);
+      handleSelectBuildMode(parsed.modeOverride);
       setInput('');
       return null;
     }
@@ -2124,8 +2143,22 @@ export function WorkbenchAssistantPanel({
                     return (
                       <Message key={message.id} from="assistant">
                         <MessageContent from="assistant">
-                          {segments.map((seg) => {
+                          {segments.map((seg, segIndex) => {
                             if (seg.kind === 'chain') {
+                              const prevSeg = segIndex > 0 ? segments[segIndex - 1] : undefined;
+                              let initialPlanSteps: string[] | undefined;
+                              if (prevSeg?.kind === 'plan' && prevSeg.part.state === 'output-available') {
+                                const planInput = prevSeg.part.input as { steps?: unknown } | undefined;
+                                const planOutput = prevSeg.part.output as { status?: unknown; approved?: unknown } | undefined;
+                                if (planOutput?.status === 'approved' || planOutput?.approved === true) {
+                                  if (Array.isArray(planInput?.steps)) {
+                                    const filtered = planInput.steps.filter(
+                                      (item): item is string => typeof item === 'string' && item.trim().length > 0,
+                                    );
+                                    if (filtered.length > 0) initialPlanSteps = filtered;
+                                  }
+                                }
+                              }
                               const firstToolId = seg.steps.find(
                                 (s): s is Extract<ChainOfThoughtStep, { kind: 'tool' }> => s.kind === 'tool',
                               )?.part.toolCallId;
@@ -2149,6 +2182,7 @@ export function WorkbenchAssistantPanel({
                                   startedAt={chainStartedAt}
                                   durationMs={chainDurationMs}
                                   datasetDisplayNames={datasetDisplayNames}
+                                  initialPlanSteps={initialPlanSteps}
                                 />
                               );
                             }
@@ -3165,7 +3199,7 @@ export function WorkbenchAssistantPanel({
             steerRightAction || (
               <WorkbenchBuildModeToggle
                 value={buildMode}
-                onChange={setBuildMode}
+                onChange={handleSelectBuildMode}
                 disabled={busy || scaffolding}
               />
             )

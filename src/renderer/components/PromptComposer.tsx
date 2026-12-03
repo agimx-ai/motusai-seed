@@ -36,6 +36,8 @@ import {
 export type { PromptRichEditorHandle, PromptRichMentionMatch };
 
 const EXPAND_HEIGHT_TRANSITION = 'height 260ms cubic-bezier(0.22, 1, 0.36, 1)';
+export const MIN_READABLE_MODEL_LABEL_PX = 32;
+export const MODEL_PICKER_ICON_ONLY_HYSTERESIS = 6;
 
 function getExpandedTargetHeight(compact: boolean, expandedMaxHeight?: number): number {
   const viewportHeight = typeof window !== 'undefined' && window.innerHeight > 0 ? window.innerHeight : 900;
@@ -219,6 +221,10 @@ export function PromptComposer({
 
   const [innerExpanded, setInnerExpanded] = useState(false);
   const [isOverflowing, setIsOverflowing] = useState(false);
+  const [modelIconOnly, setModelIconOnly] = useState(false);
+  const leftSlotRef = useRef<HTMLDivElement>(null);
+  const attachBtnRef = useRef<HTMLButtonElement>(null);
+  const modelMinWidthRef = useRef<number | null>(null);
   const isExpanded = expandable ? (expanded ?? innerExpanded) : false;
   const resolvedMaxHeight = maxHeight ?? (compact ? 160 : 220);
   const showExpandToggle = expandable && !isVoiceMode && !bodyOverride && (isExpanded || isOverflowing);
@@ -315,6 +321,65 @@ export function PromptComposer({
   }, [isExpanded, isVoiceMode, setExpandedState]);
 
   useEffect(() => () => heightTransitionCleanupRef.current?.(), []);
+
+  const hasModels = Boolean(models && models.length > 0);
+  const activePickerModel = models?.find((m) => m.id === modelValue) ?? models?.[0];
+  const hasThinkingBadge = Boolean(
+    onThinkingChange && activePickerModel && (activePickerModel.thinkingLevels?.length ?? 0) > 1,
+  );
+  const hasAttachAction = Boolean(onAttachClick);
+  const modelDisplayKey = `${activePickerModel?.id ?? ''}:${activePickerModel?.name ?? ''}:${thinkingValue ?? ''}:${hasThinkingBadge ? '1' : '0'}:${modelPickerSize}:${compact ? '1' : '0'}`;
+
+  useLayoutEffect(() => {
+    modelMinWidthRef.current = null;
+    setModelIconOnly(false);
+  }, [modelDisplayKey]);
+
+  useLayoutEffect(() => {
+    const leftSlotEl = leftSlotRef.current;
+    if (!hasModels || !leftSlotEl) {
+      modelMinWidthRef.current = null;
+      setModelIconOnly(false);
+      return;
+    }
+    const measure = () => {
+      const slotWidth = leftSlotEl.getBoundingClientRect().width;
+      if (slotWidth <= 0) return;
+      const attachWidth = attachBtnRef.current
+        ? attachBtnRef.current.getBoundingClientRect().width + 4
+        : 0;
+      const availableForModel = Math.floor(slotWidth - attachWidth);
+
+      const triggerEl = leftSlotEl.querySelector<HTMLElement>('[data-slot="model-picker"] button');
+      if (triggerEl && triggerEl.getAttribute('data-icon-only') !== 'true') {
+        const labelEl = triggerEl.querySelector<HTMLElement>('[data-slot="model-picker-label"]');
+        const triggerRenderedWidth = Math.max(triggerEl.getBoundingClientRect().width, triggerEl.scrollWidth);
+        const currentLabelWidth = labelEl ? labelEl.clientWidth : 0;
+        const naturalLabelWidth = labelEl ? labelEl.scrollWidth : 0;
+        const chromeWidth = Math.max(0, triggerRenderedWidth - currentLabelWidth);
+        const measuredMinWidth = Math.ceil(
+          chromeWidth + Math.min(naturalLabelWidth, MIN_READABLE_MODEL_LABEL_PX),
+        );
+        if (measuredMinWidth > 0) {
+          modelMinWidthRef.current = measuredMinWidth;
+        }
+      }
+
+      const requiredWidth = modelMinWidthRef.current;
+      if (requiredWidth === null) return;
+
+      setModelIconOnly((prev) =>
+        prev
+          ? availableForModel < requiredWidth + MODEL_PICKER_ICON_ONLY_HYSTERESIS
+          : availableForModel < requiredWidth,
+      );
+    };
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(measure);
+    ro.observe(leftSlotEl);
+    return () => ro.disconnect();
+  }, [hasAttachAction, hasModels, modelDisplayKey, modelIconOnly]);
 
   const syncTextareaLayout = useCallback(() => {
     const el = resolvedEditorRef.current?.getElement() ?? null;
@@ -649,10 +714,11 @@ export function PromptComposer({
       )}
 
       <div className="flex items-center gap-1">
-        <div className="flex min-w-0 flex-1 items-center gap-1">
+        <div ref={leftSlotRef} className="flex min-w-0 flex-1 items-center gap-1 overflow-hidden">
           {onAttachClick && (
             <Tooltip content={resolvedAttachLabel}>
               <button
+                ref={attachBtnRef}
                 type="button"
                 onClick={onAttachClick}
                 disabled={attachDisabled || isVoiceMode}
@@ -670,7 +736,13 @@ export function PromptComposer({
               onChange={onModelChange}
               disabled={modelDisabled || isVoiceMode}
               size={modelPickerSize}
-              triggerClassName="h-7"
+              iconOnly={modelIconOnly}
+              className={modelIconOnly ? 'shrink-0' : 'min-w-0 shrink'}
+              triggerClassName={
+                modelIconOnly
+                  ? 'h-7 w-7'
+                  : cn('h-7 min-w-0 max-w-full', compact && 'gap-1.5 px-1.5')
+              }
               ariaLabelPrefix={modelAriaLabelPrefix}
               thinkingValue={thinkingValue}
               onThinkingChange={onThinkingChange}

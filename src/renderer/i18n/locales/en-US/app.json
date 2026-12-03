@@ -744,6 +744,7 @@
       "thinkingFor": "Thinking for {{duration}}",
       "reasoningDone": "View thought process",
       "stepsCompleted": "Completed {{count}} steps",
+      "stepsProgress": "{{completed}}/{{total}} steps",
       "workedFor": "Worked for {{duration}}",
       "stepWorking": "{{action}}",
       "defaultModel": "Default model",
@@ -797,6 +798,7 @@
       "exportFile": "Export file",
       "askUser": "Confirm requirements",
       "presentPlan": "Present build plan",
+      "updateSteps": "Update build steps",
       "summary": {
         "issuesToFix": "{{count}} issue(s)",
         "verifyFailed": "Failed",

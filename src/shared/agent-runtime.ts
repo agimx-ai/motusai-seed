@@ -13,6 +13,12 @@ export type BuiltinAgentProfileId =
 export type WorkbenchAssistantProfile = 'workbench-build' | 'workbench-copilot';
 export type WorkbenchBuildMode = 'direct' | 'plan';
 
+export type WorkbenchStepStatus = 'pending' | 'in_progress' | 'done' | 'skipped' | 'failed';
+export type WorkbenchStepItem = {
+  title: string;
+  status: WorkbenchStepStatus;
+};
+
 export const DUAL_MODEL_VIRTUAL_PROVIDER = 'seed-router';
 export const DUAL_MODEL_VIRTUAL_MODEL_ID = 'planner-executor';
 export const DUAL_MODEL_VIRTUAL_PROFILE_ID = `${DUAL_MODEL_VIRTUAL_PROVIDER}/${DUAL_MODEL_VIRTUAL_MODEL_ID}`;

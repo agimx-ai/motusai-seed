@@ -45,6 +45,7 @@ import {
   buildPresentPlanTool,
   buildWorkbenchBuildTools,
   buildWorkbenchCopilotTools,
+  buildWorkbenchUpdateStepsTool,
   formatAskUserToolPayload,
   formatPresentPlanToolPayload,
   formatWorkbenchCopilotStaticContext,
@@ -1385,6 +1386,9 @@ export class BuiltinAgentSessionEngine {
       input.profile === 'workbench-build' && input.build_mode === 'plan'
         ? 'plan'
         : 'direct';
+    if (input.profile === 'workbench-build') {
+      customTools.push(buildWorkbenchUpdateStepsTool());
+    }
     if (
       policy.allowInteractiveQuestions &&
       input.question_mode !== 'conversation' &&

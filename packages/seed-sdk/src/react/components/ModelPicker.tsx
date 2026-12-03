@@ -181,6 +181,28 @@ function escapeAttrSelector(value: string): string {
 }
 
 function RollingText({ text, roll }: { text: string; roll: boolean }) {
+  const prevTextRef = useRef(text);
+  const [rolling, setRolling] = useState(false);
+
+  useEffect(() => {
+    if (text === prevTextRef.current) {
+      if (!roll) setRolling(false);
+      return undefined;
+    }
+    prevTextRef.current = text;
+    if (!roll) {
+      setRolling(false);
+      return undefined;
+    }
+    setRolling(true);
+    const timer = setTimeout(() => setRolling(false), 320);
+    return () => clearTimeout(timer);
+  }, [roll, text]);
+
+  if (!rolling) {
+    return <>{text}</>;
+  }
+
   // letters keep their identity by occurrence, so the ones two names share slide into place instead of rolling
   const seen: Record<string, number> = {};
   const letters = [...text].map((char) => {
@@ -1191,7 +1213,7 @@ export function ModelPicker({
       : null;
 
   return (
-    <div ref={rootRef} data-slot="model-picker" className={cn('relative inline-flex max-w-full', className)} {...props}>
+    <div ref={rootRef} data-slot="model-picker" className={cn('relative inline-flex min-w-0 max-w-full', className)} {...props}>
       <Tooltip
         content={
           iconOnly
@@ -1215,7 +1237,7 @@ export function ModelPicker({
           onClick={() => (open ? close(selected?.id, 'pointer') : show())}
           onKeyDown={onTriggerKey}
           className={cn(
-            'flex max-w-full cursor-pointer items-center outline-none transition-colors focus-visible:ring-2 focus-visible:ring-black/15 disabled:pointer-events-none disabled:opacity-50 dark:focus-visible:ring-white/25',
+            'flex min-w-0 max-w-full cursor-pointer items-center outline-none transition-colors focus-visible:ring-2 focus-visible:ring-black/15 disabled:pointer-events-none disabled:opacity-50 dark:focus-visible:ring-white/25',
             size === 'form'
               ? iconOnly
                 ? 'h-[var(--text-input-height)] w-[var(--text-input-height)] justify-center gap-0 rounded-[var(--radius-control)] border border-input bg-card p-0 text-foreground hover:bg-muted'
@@ -1256,7 +1278,7 @@ export function ModelPicker({
             <>
               <span
                 data-slot="model-picker-label"
-                className="min-w-0 overflow-hidden text-ellipsis whitespace-nowrap"
+                className="block min-w-0 truncate"
               >
                 <RollingText text={displayLabel} roll={roll} />
               </span>

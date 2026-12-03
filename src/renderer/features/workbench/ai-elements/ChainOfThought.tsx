@@ -1,8 +1,10 @@
 import { useReducedMotion } from '@motus-ai/seed-sdk/react';
 import {
   AlertCircle,
+  CheckCircle2,
   ChevronDown,
   ChevronRight,
+  Circle,
   ExternalLink,
   Loader2,
   ShieldAlert,
@@ -12,6 +14,7 @@ import { AnimatePresence, motion } from 'motion/react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { DynamicToolUIPart } from 'ai';
+import type { WorkbenchStepItem, WorkbenchStepStatus } from '../../../../shared/agent-runtime';
 import {
   detectOsFilePermissionError,
   type DetectedOsFilePermissionError,
@@ -28,6 +31,53 @@ import {
 } from './tool-presentation';
 
 const BUSINESS_COLLAPSE_TOOLS = new Set(['workbench_write_staging', 'workbench_inspect']);
+const UPDATE_STEPS_TOOL_NAME = 'workbench_update_steps';
+const VALID_STEP_STATUSES = new Set<WorkbenchStepStatus>([
+  'pending',
+  'in_progress',
+  'done',
+  'skipped',
+  'failed',
+]);
+
+function parseStepList(raw: unknown): WorkbenchStepItem[] {
+  if (!Array.isArray(raw)) return [];
+  const list: WorkbenchStepItem[] = [];
+  for (const entry of raw) {
+    if (!entry || typeof entry !== 'object') continue;
+    const rec = entry as { title?: unknown; status?: unknown };
+    const title = typeof rec.title === 'string' ? rec.title.trim() : '';
+    if (!title) continue;
+    const status =
+      typeof rec.status === 'string' && VALID_STEP_STATUSES.has(rec.status as WorkbenchStepStatus)
+        ? (rec.status as WorkbenchStepStatus)
+        : 'pending';
+    list.push({ title, status });
+  }
+  return list;
+}
+
+/**
+ * Extracts the latest execution checklist reported via `workbench_update_steps`
+ * inside this ChainOfThought segment, falling back to streaming inputs if available.
+ */
+export function extractLatestPlanSteps(steps: readonly ChainOfThoughtStep[]): WorkbenchStepItem[] {
+  for (let i = steps.length - 1; i >= 0; i -= 1) {
+    const step = steps[i];
+    if (!step || step.kind !== 'tool' || step.part.toolName !== UPDATE_STEPS_TOOL_NAME) {
+      continue;
+    }
+    if (step.part.state === 'output-available' && step.part.output && typeof step.part.output === 'object') {
+      const parsed = parseStepList((step.part.output as { steps?: unknown }).steps);
+      if (parsed.length > 0) return parsed;
+    }
+    if (step.part.input && typeof step.part.input === 'object') {
+      const parsed = parseStepList((step.part.input as { steps?: unknown }).steps);
+      if (parsed.length > 0) return parsed;
+    }
+  }
+  return [];
+}
 
 export function formatElapsedDuration(durationMs: number): string {
   const totalSeconds = Math.max(1, Math.round(durationMs / 1000));
@@ -141,12 +191,14 @@ export function ChainOfThought({
   startedAt,
   durationMs,
   datasetDisplayNames,
+  initialPlanSteps,
 }: {
   steps: ChainOfThoughtStep[];
   isStreaming?: boolean;
   startedAt?: number;
   durationMs?: number;
   datasetDisplayNames?: Record<string, string>;
+  initialPlanSteps?: readonly string[];
 }) {
   const { t, i18n } = useTranslation();
   const reducedMotion = useReducedMotion();
@@ -155,6 +207,7 @@ export function ChainOfThought({
   const developerMode = useWorkbenchDeveloperMode();
   const activeLocale = i18n.resolvedLanguage || i18n.language;
   const [open, setOpen] = useState(false);
+  const [stepsExpanded, setStepsExpanded] = useState(true);
   const [expandedStepId, setExpandedStepId] = useState<string | null>(null);
   const [expandedGroupId, setExpandedGroupId] = useState<string | null>(null);
   const fallbackStartRef = useRef<number | undefined>(isStreaming ? Date.now() : undefined);
@@ -189,9 +242,37 @@ export function ChainOfThought({
 
   if (!steps.length) return null;
 
-  const toolSteps = steps.filter((s) => s.kind === 'tool');
+  const visibleSteps = developerMode
+    ? steps
+    : steps.filter((s) => !(s.kind === 'tool' && s.part.toolName === UPDATE_STEPS_TOOL_NAME));
+  const toolSteps = visibleSteps.filter((s) => s.kind === 'tool');
+  const reportedPlanSteps = extractLatestPlanSteps(steps);
+
+  const lastCompletedToolStep = [...toolSteps]
+    .reverse()
+    .find((s) => s.part.state !== 'input-streaming' && s.part.state !== 'input-available');
+  const hasTerminalToolError = lastCompletedToolStep?.part.state === 'output-error';
+
+  const planSteps: WorkbenchStepItem[] =
+    reportedPlanSteps.length > 0
+      ? reportedPlanSteps
+      : initialPlanSteps && initialPlanSteps.length > 0 && (isStreaming || toolSteps.length > 0)
+        ? initialPlanSteps.map((title, idx) => ({
+            title: title.trim(),
+            status: isStreaming
+              ? idx === 0
+                ? 'in_progress'
+                : 'pending'
+              : hasTerminalToolError
+                ? idx === 0
+                  ? 'failed'
+                  : 'pending'
+                : 'done',
+          }))
+        : [];
+
   // Pure thinking leaves no trace once completed.
-  if (!isStreaming && toolSteps.length === 0) return null;
+  if (!isStreaming && toolSteps.length === 0 && planSteps.length === 0) return null;
 
   const resolveStepOutcome = (part: DynamicToolUIPart) => {
     const running = part.state === 'input-streaming' || part.state === 'input-available';
@@ -207,11 +288,11 @@ export function ChainOfThought({
     };
   };
 
-  const groupedSteps = groupChainOfThoughtSteps(steps, (part) => resolveStepOutcome(part).target, {
+  const groupedSteps = groupChainOfThoughtSteps(visibleSteps, (part) => resolveStepOutcome(part).target, {
     collapseTools: developerMode ? undefined : BUSINESS_COLLAPSE_TOOLS,
   });
 
-  const activeStep = steps.at(-1);
+  const activeStep = developerMode ? steps.at(-1) : visibleSteps.at(-1);
   const effectiveDurationMs = durationMs ?? capturedDurationMs;
   const liveStart = startedAt ?? fallbackStartRef.current;
   const liveElapsedMs = liveStart !== undefined ? Math.max(1000, now - liveStart) : undefined;
@@ -225,8 +306,8 @@ export function ChainOfThought({
   let streamingMotionKey = 'reasoning';
   let streamingTarget = '';
 
-  if (isStreaming && activeStep) {
-    if (activeStep.kind === 'reasoning') {
+  if (isStreaming) {
+    if (!activeStep || activeStep.kind === 'reasoning') {
       headerLabel =
         liveElapsedMs !== undefined
           ? t('workbench.builder.thinkingFor', { duration: formatElapsedDuration(liveElapsedMs) })
@@ -246,13 +327,11 @@ export function ChainOfThought({
     }
   }
 
-  const lastCompletedToolStep = [...toolSteps]
-    .reverse()
-    .find((s) => s.part.state !== 'input-streaming' && s.part.state !== 'input-available');
-  const hasTerminalToolError = lastCompletedToolStep?.part.state === 'output-error';
-
   const canExpand = toolSteps.length > 0;
   const activeToolStreaming = isStreaming && activeStep?.kind === 'tool';
+  const completedStepCount = planSteps.filter((s) => s.status === 'done' || s.status === 'skipped').length;
+  const allStepsComplete = planSteps.length > 0 && completedStepCount === planSteps.length;
+  const progressRatio = planSteps.length > 0 ? completedStepCount / planSteps.length : 0;
 
   let permissionIssue: DetectedOsFilePermissionError | null = null;
   for (const step of toolSteps) {
@@ -336,31 +415,118 @@ export function ChainOfThought({
     <AlertCircle data-slot="chain-header-error-icon" size={12} className="shrink-0 text-amber-500" />
   ) : null;
 
+  const ringCircumference = 2 * Math.PI * 5;
+  const ringOffset = ringCircumference * (1 - progressRatio);
+
   return (
     <div className="w-full py-0.5">
-      {canExpand ? (
-        <button
-          type="button"
-          onClick={() => setOpen((prev) => !prev)}
-          className="group inline-flex max-w-full select-none items-center gap-1.5 rounded-md px-0.5 py-0.5 text-left text-[12px] text-muted-foreground transition-colors hover:text-foreground"
-        >
-          {headerLeadingBadge}
-          {headerTextNode}
-          {activeToolStreaming && liveElapsedMs !== undefined && (
-            <span className="shrink-0 tabular-nums text-[11px] text-muted-foreground/70">
-              {formatElapsedDuration(liveElapsedMs)}
+      <div className="flex min-w-0 items-center gap-2">
+        {canExpand ? (
+          <button
+            type="button"
+            onClick={() => setOpen((prev) => !prev)}
+            className="group inline-flex min-w-0 max-w-full select-none items-center gap-1.5 rounded-md px-0.5 py-0.5 text-left text-[12px] text-muted-foreground transition-colors hover:text-foreground"
+          >
+            {headerLeadingBadge}
+            {headerTextNode}
+            {activeToolStreaming && liveElapsedMs !== undefined && (
+              <span className="shrink-0 tabular-nums text-[11px] text-muted-foreground/70">
+                {formatElapsedDuration(liveElapsedMs)}
+              </span>
+            )}
+            {open ? (
+              <ChevronDown size={12} className="shrink-0 opacity-70 group-hover:opacity-100" />
+            ) : (
+              <ChevronRight size={12} className="shrink-0 opacity-70 group-hover:opacity-100" />
+            )}
+          </button>
+        ) : (
+          <div className="inline-flex min-w-0 max-w-full select-none items-center gap-1.5 px-0.5 py-0.5 text-left text-[12px] text-muted-foreground">
+            {headerLeadingBadge}
+            {headerTextNode}
+          </div>
+        )}
+
+        {planSteps.length > 0 && (
+          <button
+            type="button"
+            data-testid="workbench-steps-toggle"
+            aria-expanded={stepsExpanded}
+            onClick={() => setStepsExpanded((prev) => !prev)}
+            className="inline-flex shrink-0 cursor-pointer select-none items-center gap-1.5 whitespace-nowrap rounded-md px-1 py-0.5 text-[12px] font-medium text-foreground/80 transition-colors hover:bg-muted/60 hover:text-foreground"
+          >
+            <svg width="13" height="13" viewBox="0 0 14 14" aria-hidden="true" className="shrink-0 -rotate-90">
+              <circle
+                cx="7"
+                cy="7"
+                r="5"
+                fill="none"
+                strokeWidth="1.6"
+                className="stroke-muted-foreground/30"
+              />
+              <circle
+                cx="7"
+                cy="7"
+                r="5"
+                fill="none"
+                strokeWidth="1.6"
+                strokeDasharray={ringCircumference}
+                strokeDashoffset={ringOffset}
+                strokeLinecap="round"
+                className={allStepsComplete ? 'stroke-foreground/75' : 'stroke-[#007aff] dark:stroke-[#0a84ff]'}
+              />
+            </svg>
+            <span className="tabular-nums">
+              {t('workbench.builder.stepsProgress', {
+                completed: completedStepCount,
+                total: planSteps.length,
+              })}
             </span>
-          )}
-          {open ? (
-            <ChevronDown size={12} className="shrink-0 opacity-70 group-hover:opacity-100" />
-          ) : (
-            <ChevronRight size={12} className="shrink-0 opacity-70 group-hover:opacity-100" />
-          )}
-        </button>
-      ) : (
-        <div className="inline-flex max-w-full select-none items-center gap-1.5 px-0.5 py-0.5 text-left text-[12px] text-muted-foreground">
-          {headerLeadingBadge}
-          {headerTextNode}
+          </button>
+        )}
+      </div>
+
+      {stepsExpanded && planSteps.length > 0 && (
+        <div
+          data-testid="workbench-steps-card"
+          className="mt-1.5 rounded-[14px] border border-border/75 bg-card/80 px-3.5 py-2.5"
+        >
+          <ul className="space-y-1.5">
+            {planSteps.map((item, idx) => (
+              <li
+                key={`${idx}-${item.title}`}
+                data-step-status={item.status}
+                className="flex items-start gap-2 text-[12px] leading-snug"
+              >
+                <span className="mt-[2px] inline-flex shrink-0 items-center justify-center">
+                  {item.status === 'done' ? (
+                    <CheckCircle2 size={14} className="text-muted-foreground/75" />
+                  ) : item.status === 'in_progress' ? (
+                    <Loader2 size={14} className="animate-spin text-[#007aff] dark:text-[#0a84ff]" />
+                  ) : item.status === 'failed' ? (
+                    <AlertCircle size={14} className="text-destructive" />
+                  ) : (
+                    <Circle size={14} className="text-muted-foreground/45" />
+                  )}
+                </span>
+                <span
+                  className={
+                    item.status === 'in_progress'
+                      ? 'min-w-0 flex-1 font-medium text-foreground'
+                      : item.status === 'done'
+                        ? 'min-w-0 flex-1 text-foreground/70'
+                        : item.status === 'skipped'
+                          ? 'min-w-0 flex-1 text-muted-foreground line-through'
+                          : item.status === 'failed'
+                            ? 'min-w-0 flex-1 text-destructive'
+                            : 'min-w-0 flex-1 text-muted-foreground'
+                  }
+                >
+                  {item.title}
+                </span>
+              </li>
+            ))}
+          </ul>
         </div>
       )}
 

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import i18next from 'i18next';
 import { I18nextProvider } from 'react-i18next';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -511,5 +511,115 @@ describe('PromptComposer global component', () => {
     );
     expect(textbox.className).toContain('min-h-[72px]');
     expect(textbox.className).not.toContain('min-h-[56px]');
+  });
+
+  it('switches ModelPicker to iconOnly strictly when leftSlot drops below readable chrome+label width and restores when widened', async () => {
+    let leftSlotWidth = 150;
+    const resizeCallbacks: ResizeObserverCallback[] = [];
+    class MockResizeObserver {
+      constructor(cb: ResizeObserverCallback) {
+        resizeCallbacks.push(cb);
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+    vi.stubGlobal('ResizeObserver', MockResizeObserver);
+
+    const origRect = HTMLElement.prototype.getBoundingClientRect;
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      if (this.className.includes('overflow-hidden') && this.className.includes('flex-1')) {
+        return { x: 0, y: 0, width: leftSlotWidth, height: 28, top: 0, left: 0, right: leftSlotWidth, bottom: 28, toJSON: () => ({}) } as DOMRect;
+      }
+      if (this.getAttribute('aria-label') === '上传附件') {
+        return { x: 0, y: 0, width: 28, height: 28, top: 0, left: 0, right: 28, bottom: 28, toJSON: () => ({}) } as DOMRect;
+      }
+      if (this.tagName === 'BUTTON' && this.closest('[data-slot="model-picker"]')) {
+        const w = this.getAttribute('data-icon-only') === 'true' ? 28 : 118;
+        return { x: 0, y: 0, width: w, height: 28, top: 0, left: 0, right: w, bottom: 28, toJSON: () => ({}) } as DOMRect;
+      }
+      return origRect.call(this);
+    });
+    vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockImplementation(function (this: HTMLElement) {
+      if (this.tagName === 'BUTTON' && this.closest('[data-slot="model-picker"]')) {
+        return this.getAttribute('data-icon-only') === 'true' ? 28 : 118;
+      }
+      if (this.getAttribute('data-slot') === 'model-picker-label') {
+        return 74;
+      }
+      return 0;
+    });
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(function (this: HTMLElement) {
+      if (this.getAttribute('data-slot') === 'model-picker-label') {
+        return 38;
+      }
+      return 0;
+    });
+
+    try {
+      const modelsWithThinking: PickerModel[] = [
+        {
+          id: 'gpt-6-luna',
+          name: 'GPT-6 Luna',
+          provider: 'MotusAI Seed',
+          thinkingLevels: ['low', 'medium', 'high'],
+          defaultThinkingLevel: 'medium',
+        },
+      ];
+      const { container } = render(
+        <PromptComposer
+          compact
+          value=""
+          onChange={vi.fn()}
+          onSubmit={(e) => e.preventDefault()}
+          onAttachClick={vi.fn()}
+          attachLabel="上传附件"
+          models={modelsWithThinking}
+          modelValue="gpt-6-luna"
+          onModelChange={vi.fn()}
+          thinkingValue="high"
+          onThinkingChange={vi.fn()}
+          modelAriaLabelPrefix="默认模型"
+          rightActions={<button type="button">先出方案</button>}
+        />,
+      );
+
+      // chromeWidth = 118 - 38 = 80, measuredMinWidth = 80 + 32 = 112; available = 150 - 32 = 118 >= 112 -> keeps label!
+      const initialTrigger = container.querySelector('[data-slot="model-picker"] button') as HTMLButtonElement;
+      expect(initialTrigger).toBeTruthy();
+      expect(initialTrigger.getAttribute('data-icon-only')).toBeNull();
+      expect(container.querySelector('[data-slot="model-picker-label"]')?.textContent).toContain('GPT-6 Luna');
+
+      // Narrow to 132 (available = 100 < 112) -> switches to iconOnly
+      leftSlotWidth = 132;
+      act(() => {
+        for (const cb of resizeCallbacks) {
+          cb([], {} as ResizeObserver);
+        }
+      });
+
+      await waitFor(() => {
+        const collapsedTrigger = container.querySelector('[data-slot="model-picker"] button') as HTMLButtonElement;
+        expect(collapsedTrigger.getAttribute('data-icon-only')).toBe('true');
+      });
+      expect(container.querySelector('[data-slot="model-picker-label"]')).toBeNull();
+
+      // Widen to 160 (available = 128 >= 112 + 6) -> restores label
+      leftSlotWidth = 160;
+      act(() => {
+        for (const cb of resizeCallbacks) {
+          cb([], {} as ResizeObserver);
+        }
+      });
+
+      await waitFor(() => {
+        const restoredTrigger = container.querySelector('[data-slot="model-picker"] button') as HTMLButtonElement;
+        expect(restoredTrigger.getAttribute('data-icon-only')).toBeNull();
+      });
+      expect(container.querySelector('[data-slot="model-picker-label"]')?.textContent).toContain('GPT-6 Luna');
+    } finally {
+      vi.restoreAllMocks();
+      vi.unstubAllGlobals();
+    }
   });
 });

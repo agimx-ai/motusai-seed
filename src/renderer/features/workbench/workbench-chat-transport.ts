@@ -744,13 +744,15 @@ export class ElectronWorkbenchChatTransport implements ChatTransport<WorkbenchUI
                           : toolName === 'workbench_publish' || toolName === 'workbench_git_revert'
                             ? 'publish'
                             : 'inspect';
-                  onAgentActivity?.({
-                    appId,
-                    phase,
-                    toolName,
-                    ...(files?.length ? { files, activeFile: files[0] } : {}),
-                    ...(hintText ? { hintText } : {}),
-                  });
+                  if (toolName !== 'workbench_update_steps') {
+                    onAgentActivity?.({
+                      appId,
+                      phase,
+                      toolName,
+                      ...(files?.length ? { files, activeFile: files[0] } : {}),
+                      ...(hintText ? { hintText } : {}),
+                    });
+                  }
                   safeEnqueue({
                     type: 'tool-input-available',
                     toolCallId,

@@ -13,6 +13,7 @@ import {
   buildPresentPlanTool,
   buildWorkbenchBuildTools,
   buildWorkbenchCopilotTools,
+  buildWorkbenchUpdateStepsTool,
   formatDataCatalogForContext,
   formatUiCatalogForContext,
   formatWorkbenchCopilotContext,
@@ -20,6 +21,7 @@ import {
   formatWorkbenchStaticContext,
   formatWorkbenchTurnState,
   normalizeAskUserParams,
+  normalizeWorkbenchSteps,
 } from './workbench-tools.mjs';
 
 describe('workbench-build agent tools', () => {
@@ -431,6 +433,48 @@ describe('ask_user interactive question tool', () => {
       status: 'revise',
       question_id: 'q-plan-2',
       feedback: '请增加按部门筛选',
+    });
+  });
+
+  it('normalizes and records execution step checklists with workbench_update_steps', async () => {
+    expect(
+      normalizeWorkbenchSteps({
+        steps: [
+          { title: '  安装依赖  ', status: 'done' },
+          { title: '', status: 'pending' },
+          { title: '构建页面', status: 'invalid_status' },
+        ],
+      }),
+    ).toEqual([
+      { title: '安装依赖', status: 'done' },
+      { title: '构建页面', status: 'pending' },
+    ]);
+
+    const stepsTool = buildWorkbenchUpdateStepsTool();
+    expect(stepsTool.name).toBe('workbench_update_steps');
+
+    const res = await stepsTool.execute(
+      'tc-steps-1',
+      {
+        steps: [
+          { title: '绑定企业数据集', status: 'done' },
+          { title: '搭建页面与交互', status: 'in_progress' },
+          { title: '验证并发布', status: 'pending' },
+        ],
+      },
+      undefined,
+      undefined,
+      {} as never,
+    );
+
+    expect(res.details).toEqual({
+      steps: [
+        { title: '绑定企业数据集', status: 'done' },
+        { title: '搭建页面与交互', status: 'in_progress' },
+        { title: '验证并发布', status: 'pending' },
+      ],
+      completed: 1,
+      total: 3,
     });
   });
 

@@ -744,6 +744,7 @@
       "thinkingFor": "正在思考 {{duration}}",
       "reasoningDone": "查看思考过程",
       "stepsCompleted": "已完成 {{count}} 个步骤",
+      "stepsProgress": "{{completed}}/{{total}} 步",
       "workedFor": "用时 {{duration}}",
       "stepWorking": "正在{{action}}",
       "defaultModel": "默认模型",
@@ -797,6 +798,7 @@
       "exportFile": "生成导出文件",
       "askUser": "向你确认需求",
       "presentPlan": "提交构建方案待确认",
+      "updateSteps": "更新执行步骤",
       "summary": {
         "issuesToFix": "{{count}} 个待修复",
         "verifyFailed": "未通过",

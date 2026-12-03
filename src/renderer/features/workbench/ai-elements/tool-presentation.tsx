@@ -185,6 +185,7 @@ const WORKBENCH_TOOL_TABLE: Record<string, ToolEntry> = {
   workbench_export_file: { labelKey: 'workbench.tools.exportFile', iconKey: 'icon:file-down', icon: () => <FileDown size={12} /> },
   ask_user: { labelKey: 'workbench.tools.askUser', iconKey: 'icon:help-circle', icon: () => <HelpCircle size={12} /> },
   present_plan: { labelKey: 'workbench.tools.presentPlan', iconKey: 'icon:compass', icon: () => <Compass size={12} /> },
+  workbench_update_steps: { labelKey: 'workbench.tools.updateSteps', iconKey: 'icon:list-checks', icon: () => <ListChecks size={12} /> },
 };
 
 function renderPluginBrandIcon(icons?: { light?: string; dark?: string }): ReactNode {

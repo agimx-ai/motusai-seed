@@ -6,14 +6,17 @@ import {
   clearAppComposerState,
   clearComposerDraft,
   clearMemoryComposerDraftCacheForTest,
+  readAssistantBuildMode,
   readAssistantModel,
   readAssistantThinking,
   readComposerDraft,
   readHeroPreferences,
   resetWorkbenchComposerStoreForTest,
+  writeAssistantBuildMode,
   writeAssistantModel,
   writeAssistantThinking,
   writeComposerDraft,
+  writeHeroBuildMode,
   writeHeroModel,
   writeHeroStyleId,
   writeHeroThinking,
@@ -274,19 +277,37 @@ describe('workbench-composer-store', () => {
       model: 'claude-sonnet',
       thinking: 'high',
       styleId: 'sage-clarity',
+      buildMode: 'direct',
     });
+
+    writeHeroBuildMode('plan');
+    expect(readHeroPreferences().buildMode).toBe('plan');
+    writeHeroModel('gpt-5');
+    expect(readHeroPreferences().buildMode).toBe('plan');
+    writeHeroBuildMode('direct');
+    expect(readHeroPreferences().buildMode).toBe('direct');
 
     writeAssistantModel('workbench-build', 'app-1', 'gpt-4o');
     writeAssistantThinking('workbench-build', 'app-1', 'medium');
+    writeAssistantBuildMode('workbench-build', 'app-1', 'plan');
     writeAssistantModel('workbench-copilot', 'app-1', 'deepseek-chat');
     writeAssistantThinking('workbench-copilot', 'app-1', 'low');
+    writeAssistantBuildMode('workbench-copilot', 'app-1', 'plan');
     writeAssistantModel('workbench-build', 'app-2', 'gemini-pro');
 
     expect(readAssistantModel('workbench-build', 'app-1')).toBe('gpt-4o');
     expect(readAssistantThinking('workbench-build', 'app-1')).toBe('medium');
+    expect(readAssistantBuildMode('workbench-build', 'app-1')).toBe('plan');
+    // Updating model/thinking preserves persisted buildMode
+    writeAssistantModel('workbench-build', 'app-1', 'claude-sonnet');
+    writeAssistantThinking('workbench-build', 'app-1', 'high');
+    expect(readAssistantBuildMode('workbench-build', 'app-1')).toBe('plan');
+    // Copilot ignores buildMode persistence
+    expect(readAssistantBuildMode('workbench-copilot', 'app-1')).toBe('direct');
     expect(readAssistantModel('workbench-copilot', 'app-1')).toBe('deepseek-chat');
     expect(readAssistantThinking('workbench-copilot', 'app-1')).toBe('low');
     expect(readAssistantModel('workbench-build', 'app-2')).toBe('gemini-pro');
+    expect(readAssistantBuildMode('workbench-build', 'app-2')).toBe('direct');
     expect(readAssistantModel('workbench-copilot', 'app-2')).toBe('');
 
     writeComposerDraft(assistantScopeKey('workbench-build', 'app-1'), {
@@ -303,6 +324,7 @@ describe('workbench-composer-store', () => {
     clearAppComposerState('app-1');
     expect(readAssistantModel('workbench-build', 'app-1')).toBe('');
     expect(readAssistantThinking('workbench-build', 'app-1')).toBe('');
+    expect(readAssistantBuildMode('workbench-build', 'app-1')).toBe('direct');
     expect(readAssistantModel('workbench-copilot', 'app-1')).toBe('');
     expect(readAssistantThinking('workbench-copilot', 'app-1')).toBe('');
     expect(readComposerDraft(assistantScopeKey('workbench-build', 'app-1')).text).toBe('');
