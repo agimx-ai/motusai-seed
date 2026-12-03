@@ -1,6 +1,5 @@
 import type { DynamicToolUIPart } from 'ai';
 import {
-  Check,
   ChevronDown,
   ChevronUp,
   Compass,
@@ -102,23 +101,25 @@ export function WorkbenchPlanCard({
         <div className="flex min-w-0 items-center gap-2">
           <Compass className="size-4 shrink-0 text-muted-foreground/75" />
           <span className="truncate text-[13px] font-semibold text-foreground">{title}</span>
+        </div>
+        <div className="flex shrink-0 items-center gap-2">
           <span className="shrink-0 rounded-full bg-[#007aff]/10 px-2 py-0.5 text-[10.5px] font-medium text-[#007aff] dark:bg-[#0a84ff]/15 dark:text-[#0a84ff]">
             {t('workbench.planCard.badge', '待确认')}
           </span>
+          {onDismiss && (
+            <Tooltip content={t('common.close', '关闭')} side="left">
+              <button
+                type="button"
+                onClick={onDismiss}
+                disabled={submitting}
+                aria-label={t('common.close', '关闭')}
+                className="inline-flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-40"
+              >
+                <X className="size-3.5" />
+              </button>
+            </Tooltip>
+          )}
         </div>
-        {onDismiss && (
-          <Tooltip content={t('common.close', '关闭')} side="left">
-            <button
-              type="button"
-              onClick={onDismiss}
-              disabled={submitting}
-              aria-label={t('common.close', '关闭')}
-              className="inline-flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-40"
-            >
-              <X className="size-3.5" />
-            </button>
-          </Tooltip>
-        )}
       </div>
 
       {/* Scrollable plan details */}
@@ -317,26 +318,29 @@ export function WorkbenchAnsweredPlanSummary({ part }: { part: DynamicToolUIPart
         <div className="flex min-w-0 items-center gap-2">
           <Compass className="size-3.5 shrink-0 text-muted-foreground/75" />
           <span className="truncate font-medium text-foreground">{title}</span>
-          {parsedOutput && (
-            <span
-              className={cn(
-                'inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[10.5px] font-medium',
-                parsedOutput.approved
-                  ? 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300'
-                  : 'bg-amber-500/12 text-amber-700 dark:text-amber-300',
-              )}
-            >
-              {parsedOutput.approved && <Check className="size-2.5" />}
-              {parsedOutput.approved
-                ? t('workbench.planCard.statusApproved', '已确认构建')
-                : t('workbench.planCard.statusRevised', '已提出修改')}
-            </span>
-          )}
         </div>
-        {hasDetails && (
-          <span className="shrink-0 text-muted-foreground">
-            {expanded ? <ChevronUp className="size-3.5" /> : <ChevronDown className="size-3.5" />}
-          </span>
+        {(parsedOutput || hasDetails) && (
+          <div className="flex shrink-0 items-center gap-2">
+            {parsedOutput && (
+              <span
+                className={cn(
+                  'inline-flex shrink-0 items-center rounded-full px-2 py-0.5 text-[10.5px] font-medium',
+                  parsedOutput.approved
+                    ? 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300'
+                    : 'bg-amber-500/12 text-amber-700 dark:text-amber-300',
+                )}
+              >
+                {parsedOutput.approved
+                  ? t('workbench.planCard.statusApproved', '已确认构建')
+                  : t('workbench.planCard.statusRevised', '已提出修改')}
+              </span>
+            )}
+            {hasDetails && (
+              <span className="shrink-0 text-muted-foreground">
+                {expanded ? <ChevronUp className="size-3.5" /> : <ChevronDown className="size-3.5" />}
+              </span>
+            )}
+          </div>
         )}
       </button>
 
