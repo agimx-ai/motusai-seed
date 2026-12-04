@@ -66,6 +66,9 @@ export type AuthStatus = 'signed_out' | 'authorizing' | 'signed_in' | 'error';
 export type SeedAppNavigationTarget =
   | SeedNavigationTarget
   | { destination: 'experience-tips'; tipId: string }
+  | { destination: 'shortcuts' }
+  | { destination: 'activity' }
+  | { destination: 'diagnostics'; action: 'upload' | 'export' }
   | {
       destination: 'workbench';
       appId?: string;

@@ -8,8 +8,9 @@ import { app, BrowserWindow, Menu, Tray, crashReporter, ipcMain, nativeImage, na
 import { buildConfig } from '../shared/build-config.generated'
 import { ipcChannels, type SeedAppNavigationTarget, type SeedLanguagePreference } from '../shared/contracts'
 import { registerIpc } from './ipc'
-import { nativeMenuLabel, nativeMenuMessages } from './i18n/native-menu'
+import { nativeMenuMessages } from './i18n/native-menu'
 import { textContextMenu } from './app/text-context-menu'
+import { buildMacApplicationMenuTemplate } from './app/application-menu'
 import { buildTrayMenuTemplate, resolveTrayIconAsset, type TrayIconAssetFileName } from './app/tray-menu'
 import { SeedRuntime } from './runtime'
 import { parseSeedDeepLink, seedDeepLinkFromArguments } from './app/deep-link'
@@ -74,6 +75,7 @@ let pendingNavigation = seedDeepLinkFromArguments(process.argv)
 let pendingOAuthCallback = process.argv.find((value) => value.startsWith(`${buildConfig.appId}:/oauth/callback`)) || ''
 
 function showMainWindow() {
+  if ((!mainWindow || mainWindow.isDestroyed()) && app.isReady()) mainWindow = createWindow()
   if (!mainWindow) return
   if (mainWindow.isMinimized()) mainWindow.restore()
   mainWindow.show()
@@ -289,12 +291,20 @@ function createApplicationMenu() {
     return
   }
   const messages = nativeMenuMessages(languagePreference)
-  Menu.setApplicationMenu(Menu.buildFromTemplate([
-    { label: displayName, submenu: [{ role: 'about', label: nativeMenuLabel(messages.about, displayName) }, { type: 'separator' }, { role: 'hide', label: nativeMenuLabel(messages.hide, displayName) }, { role: 'hideOthers', label: messages.hideOthers }, { role: 'unhide', label: messages.showAll }, { type: 'separator' }, { role: 'quit', label: nativeMenuLabel(messages.quitApp, displayName) }] },
-    { label: messages.edit, submenu: [{ role: 'undo', label: messages.undo }, { role: 'redo', label: messages.redo }, { type: 'separator' }, { role: 'cut', label: messages.cut }, { role: 'copy', label: messages.copy }, { role: 'paste', label: messages.paste }, { role: 'selectAll', label: messages.selectAll }] },
-    { label: messages.view, submenu: [{ role: 'toggleDevTools', label: messages.toggleDevTools, accelerator: 'Command+Alt+I', icon: nativeImage.createMenuSymbol('chevron.left.forwardslash.chevron.right') }, { type: 'separator' }, { role: 'togglefullscreen', label: messages.toggleFullScreen, icon: nativeImage.createMenuSymbol('arrow.up.left.and.arrow.down.right') }] },
-    { label: messages.window, submenu: [{ role: 'minimize', label: messages.minimize }, { role: 'zoom', label: messages.zoom }, { type: 'separator' }, { role: 'close', label: messages.closeWindow }] },
-  ]))
+  Menu.setApplicationMenu(
+    Menu.buildFromTemplate(
+      buildMacApplicationMenuTemplate({
+        messages,
+        displayName,
+        menuSymbol: (name) =>
+          typeof nativeImage.createMenuSymbol === 'function' ? nativeImage.createMenuSymbol(name) : undefined,
+        onOpenShortcuts: () => handleNavigationRequest({ destination: 'shortcuts' }),
+        onOpenActivity: () => handleNavigationRequest({ destination: 'activity' }),
+        onUploadDiagnosticPackage: () => handleNavigationRequest({ destination: 'diagnostics', action: 'upload' }),
+        onExportDiagnosticPackage: () => handleNavigationRequest({ destination: 'diagnostics', action: 'export' }),
+      }),
+    ),
+  )
 }
 
 function setLanguagePreference(preference: SeedLanguagePreference) {

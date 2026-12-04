@@ -1,7 +1,6 @@
-import { Check, CloudUpload, Copy, FileArchive, ListFilter, MoreHorizontal, Trash2 } from 'lucide-react';
+import { CloudUpload, FileArchive, ListFilter, MoreHorizontal, Trash2 } from 'lucide-react';
 import { useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { toast } from '@motus-ai/seed-sdk';
 import type {
   AuditCategory,
   AuditEntry,
@@ -14,9 +13,9 @@ import type {
 } from '../../shared/contracts';
 import type { SeedLocalizedText } from '../../shared/plugin-manifest';
 import { ConfirmDialog } from '../components/ConfirmDialog';
+import { DiagnosticPackageDialog, type DiagnosticPackageMode } from '../components/DiagnosticPackageDialog';
 import { InfiniteScrollTrigger } from '../components/InfiniteScrollTrigger';
 import {
-  Button,
   EmptyState,
   SearchInput,
   Select,
@@ -39,21 +38,12 @@ import { HeaderActionButton } from '../components/HeaderActionButton';
 
 const pageSize = 50;
 
-function defaultUploadRange(): TerminalLogUploadRange {
-  return { days: 1 };
-}
-
-function formatBytes(value: number) {
-  if (value < 1_024) return `${value} B`;
-  if (value < 1_048_576) return `${(value / 1_024).toFixed(1)} KB`;
-  return `${(value / 1_048_576).toFixed(1)} MB`;
-}
-
 export function ActivityActions({
   uploading,
   exporting = false,
   uploadProgress,
   onClear,
+  onOpenDiagnosticDialog,
   onUploadLogs,
   onExportLogs,
   onCancelUploadLogs,
@@ -62,6 +52,7 @@ export function ActivityActions({
   exporting?: boolean;
   uploadProgress: TerminalLogUploadProgress | null;
   onClear: () => void;
+  onOpenDiagnosticDialog?: (mode: DiagnosticPackageMode) => void;
   onUploadLogs: (range: TerminalLogUploadRange) => Promise<unknown>;
   onExportLogs?: (range: TerminalLogUploadRange) => Promise<unknown>;
   onCancelUploadLogs: () => Promise<boolean>;
@@ -69,35 +60,21 @@ export function ActivityActions({
   const { t } = useTranslation();
   const [confirmingClear, setConfirmingClear] = useState(false);
   const [confirmingPackage, setConfirmingPackage] = useState(false);
-  const [packageMode, setPackageMode] = useState<'upload' | 'export'>('upload');
-  const [uploadRange, setUploadRange] = useState<TerminalLogUploadRange>(defaultUploadRange);
-  const [completedUploadId, setCompletedUploadId] = useState<string | null>(null);
-  const [copiedUploadId, setCopiedUploadId] = useState(false);
-  const [cancellingUpload, setCancellingUpload] = useState(false);
+  const [packageMode, setPackageMode] = useState<DiagnosticPackageMode>('upload');
   const [open, setOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const menuId = useId();
   const isWindows = window.motusWindow.platform === 'win32';
-  const dialogBusy = packageMode === 'upload' ? uploading : exporting;
-  const uploadRangeOptions: Array<{ value: '1' | '3' | '7'; label: string }> = ([1, 3, 7] as const).map((days) => ({
-    value: String(days) as '1' | '3' | '7',
-    label: t('activity.uploadRangeDays', { count: days }),
-  }));
 
-  const handleCopyUploadId = async () => {
-    if (!completedUploadId) return;
-    try {
-      if (typeof window.motusWindow?.copyText === 'function') {
-        await window.motusWindow.copyText(completedUploadId);
-      } else {
-        await navigator.clipboard.writeText(completedUploadId);
-      }
-      setCopiedUploadId(true);
-      setTimeout(() => setCopiedUploadId(false), 1800);
-    } catch {
-      toast.error(t('common.copyFailed', '复制失败'));
+  const openPackageDialog = (mode: DiagnosticPackageMode) => {
+    setOpen(false);
+    if (onOpenDiagnosticDialog) {
+      onOpenDiagnosticDialog(mode);
+      return;
     }
+    setPackageMode(mode);
+    setConfirmingPackage(true);
   };
 
   useEffect(() => {
@@ -148,14 +125,7 @@ export function ActivityActions({
           >
             <button
               className="flex h-8 w-full items-center gap-2 whitespace-nowrap rounded-[8px] px-2 text-left text-[12px] text-foreground hover:bg-muted"
-              onClick={() => {
-                setOpen(false);
-                setPackageMode('upload');
-                setCompletedUploadId(null);
-                setCopiedUploadId(false);
-                setUploadRange(defaultUploadRange());
-                setConfirmingPackage(true);
-              }}
+              onClick={() => openPackageDialog('upload')}
               role="menuitem"
               type="button"
             >
@@ -165,14 +135,7 @@ export function ActivityActions({
             {onExportLogs && (
               <button
                 className="flex h-8 w-full items-center gap-2 whitespace-nowrap rounded-[8px] px-2 text-left text-[12px] text-foreground hover:bg-muted"
-                onClick={() => {
-                  setOpen(false);
-                  setPackageMode('export');
-                  setCompletedUploadId(null);
-                  setCopiedUploadId(false);
-                  setUploadRange(defaultUploadRange());
-                  setConfirmingPackage(true);
-                }}
+                onClick={() => openPackageDialog('export')}
                 role="menuitem"
                 type="button"
               >
@@ -195,154 +158,19 @@ export function ActivityActions({
           </div>
         )}
       </div>
-      <ConfirmDialog
-        busy={dialogBusy}
-        busyActionDisabled={
-          packageMode === 'upload' &&
-          (cancellingUpload || uploadProgress?.phase === 'completing' || uploadProgress?.phase === 'completed')
-        }
-        busyActionLabel={
-          uploadProgress?.phase === 'completing' || uploadProgress?.phase === 'completed'
-            ? t('activity.completingUpload')
-            : cancellingUpload
-              ? t('activity.cancellingUpload')
-              : t('activity.cancelUpload')
-        }
-        cancelLabel={t('common.cancel')}
-        hideCancel={Boolean(completedUploadId)}
-        confirmLabel={
-          completedUploadId
-            ? t('activity.done')
-            : packageMode === 'export'
-              ? t('activity.exportLogs')
-              : t('activity.uploadLogs')
-        }
-        description={
-          completedUploadId
-            ? t('activity.uploadCompletedDescription')
-            : packageMode === 'export'
-              ? t('activity.exportLogsDescription')
-              : t('activity.uploadLogsDescription')
-        }
-        onCancel={() => {
-          setCompletedUploadId(null);
-          setConfirmingPackage(false);
-        }}
-        onBusyAction={
-          packageMode === 'upload'
-            ? () => {
-                setCancellingUpload(true);
-                void onCancelUploadLogs().then((cancelled) => {
-                  if (!cancelled) setCancellingUpload(false);
-                });
-              }
-            : undefined
-        }
-        onConfirm={() => {
-          if (completedUploadId) {
-            setCompletedUploadId(null);
-            setConfirmingPackage(false);
-            return;
-          }
-          if (packageMode === 'export' && onExportLogs) {
-            void onExportLogs(uploadRange).finally(() => {
-              setConfirmingPackage(false);
-            });
-            return;
-          }
-          void onUploadLogs(uploadRange)
-            .then((result) => {
-              const uploadId =
-                result && typeof result === 'object' && typeof (result as { uploadId?: unknown }).uploadId === 'string'
-                  ? (result as { uploadId: string }).uploadId
-                  : null;
-              if (uploadId) {
-                setCompletedUploadId(uploadId);
-              } else {
-                setConfirmingPackage(false);
-              }
-            })
-            .catch(() => {
-              setConfirmingPackage(false);
-            })
-            .finally(() => {
-              setCancellingUpload(false);
-            });
-        }}
-        open={confirmingPackage}
-        title={
-          completedUploadId
-            ? t('activity.uploadCompletedTitle')
-            : packageMode === 'export'
-              ? t('activity.exportLogsTitle')
-              : t('activity.uploadLogsTitle')
-        }
-        icon={
-          <span className="grid h-8 w-8 place-items-center rounded-[10px] bg-muted text-foreground">
-            {completedUploadId ? (
-              <Check size={17} strokeWidth={1.8} />
-            ) : (
-              <FileArchive size={17} strokeWidth={1.8} />
-            )}
-          </span>
-        }
-      >
-        {completedUploadId ? (
-          <div className="space-y-1.5">
-            <div className="text-[11px] text-muted-foreground">{t('activity.uploadIdLabel')}</div>
-            <div className="flex items-center justify-between gap-2">
-              <div className="min-w-0 flex-1 truncate font-mono text-[12px] font-medium text-foreground select-all">
-                {completedUploadId}
-              </div>
-              <Button className="shrink-0" type="button" variant="outline" size="sm" onClick={() => void handleCopyUploadId()}>
-                {copiedUploadId ? <Check size={13} /> : <Copy size={13} />}
-                <span>{copiedUploadId ? t('activity.uploadIdCopied') : t('activity.copyUploadId')}</span>
-              </Button>
-            </div>
-          </div>
-        ) : (
-          <div className="grid gap-3">
-            <div className="flex items-center justify-between gap-4">
-              <span className="text-muted-foreground">{t('activity.uploadRange')}</span>
-              <Select
-                disabled={dialogBusy}
-                value={String(uploadRange.days) as '1' | '3' | '7'}
-                onValueChange={(days) => setUploadRange((prev) => ({ ...prev, days: Number(days) as 1 | 3 | 7 }))}
-              >
-                <SelectTrigger size="sm" aria-label={t('activity.uploadRange')}>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent align="end">
-                  {uploadRangeOptions.map((option) => (
-                    <SelectItem key={option.value} value={option.value}>
-                      {option.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-            {packageMode === 'upload' && uploading && (
-              <div aria-live="polite" className="grid gap-1.5">
-                <div className="flex items-center justify-between text-muted-foreground">
-                  <span>
-                    {t(`activity.uploadPhase.${uploadProgress?.phase || 'preparing'}`)}
-                    {uploadProgress?.total
-                      ? ` · ${formatBytes(uploadProgress.transferred)} / ${formatBytes(uploadProgress.total)}`
-                      : ''}
-                  </span>
-                  <span className="tabular-nums text-foreground">{uploadProgress?.percent ?? 0}%</span>
-                </div>
-                <div className="h-1.5 overflow-hidden rounded-full bg-border/70">
-                  <div
-                    className="h-full rounded-full bg-primary transition-[width] duration-300 ease-out"
-                    style={{ width: `${uploadProgress?.percent ?? 0}%` }}
-                  />
-                </div>
-              </div>
-            )}
-          </div>
-        )}
-      </ConfirmDialog>
+      {!onOpenDiagnosticDialog && (
+        <DiagnosticPackageDialog
+          open={confirmingPackage}
+          mode={packageMode}
+          uploading={uploading}
+          exporting={exporting}
+          uploadProgress={uploadProgress}
+          onClose={() => setConfirmingPackage(false)}
+          onUploadLogs={onUploadLogs}
+          onExportLogs={onExportLogs}
+          onCancelUploadLogs={onCancelUploadLogs}
+        />
+      )}
       <ConfirmDialog
         cancelLabel={t('common.cancel')}
         confirmLabel={t('activity.clear')}

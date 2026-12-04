@@ -372,3 +372,40 @@ it('uploads diagnostics with default range without recording checkbox and aligns
   await user.click(copyButton);
   await waitFor(() => expect(copyText).toHaveBeenCalledWith('upload-ref-9999'));
 });
+
+it('delegates diagnostic actions to external dialog handler when onOpenDiagnosticDialog is provided', async () => {
+  vi.stubGlobal('motusSeed', {
+    snapshot: async () => ({ locale: 'zh-CN', languagePreference: 'zh-CN' }),
+    subscribe: () => () => {},
+  });
+  vi.stubGlobal('motusWindow', {
+    platform: 'darwin',
+  });
+
+  const onOpenDiagnosticDialog = vi.fn();
+
+  render(
+    <SeedI18nProvider>
+      <ActivityActions
+        uploading={false}
+        uploadProgress={null}
+        onClear={vi.fn()}
+        onOpenDiagnosticDialog={onOpenDiagnosticDialog}
+        onUploadLogs={vi.fn(async () => undefined)}
+        onExportLogs={vi.fn(async () => false)}
+        onCancelUploadLogs={vi.fn(async () => false)}
+      />
+    </SeedI18nProvider>,
+  );
+
+  const user = userEvent.setup();
+  await user.click(screen.getByRole('button', { name: '更多活动操作' }));
+  await user.click(screen.getByRole('menuitem', { name: '上传诊断包' }));
+  expect(onOpenDiagnosticDialog).toHaveBeenLastCalledWith('upload');
+  expect(screen.queryByRole('dialog')).toBeNull();
+
+  await user.click(screen.getByRole('button', { name: '更多活动操作' }));
+  await user.click(screen.getByRole('menuitem', { name: '导出本地诊断包' }));
+  expect(onOpenDiagnosticDialog).toHaveBeenLastCalledWith('export');
+  expect(screen.queryByRole('dialog')).toBeNull();
+});

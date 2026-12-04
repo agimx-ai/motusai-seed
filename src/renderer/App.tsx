@@ -4,6 +4,7 @@ import { toast } from '@motus-ai/seed-sdk';
 import type { SeedCatalogPage } from '../shared/contracts';
 import { resolveSeedLocalizedText } from '../shared/plugin-manifest';
 import { AppHeader } from './layouts/AppHeader';
+import { DiagnosticPackageDialog, type DiagnosticPackageMode } from './components/DiagnosticPackageDialog';
 import { ProfileEditDialog } from './components/ProfileEditDialog';
 import { AnnouncementDialog } from './components/AnnouncementDialog';
 import { Sidebar } from './layouts/Sidebar';
@@ -71,6 +72,21 @@ export default function App() {
   const selectedPluginId = page.view === 'plugins' ? page.pluginId ?? '' : '';
   const pluginSettingsTarget = page.view === 'plugins' ? page.settingsTarget : undefined;
   const [profileEditing, setProfileEditing] = useState(false);
+  const [diagnosticDialog, setDiagnosticDialog] = useState<{ open: boolean; mode: DiagnosticPackageMode }>({
+    open: false,
+    mode: 'upload',
+  });
+  const openDiagnosticDialog = useCallback(
+    (mode: DiagnosticPackageMode) => {
+      setDiagnosticDialog((current) => {
+        if (current.open && (busy === 'upload-logs' || busy === 'export-logs')) {
+          return current;
+        }
+        return { open: true, mode };
+      });
+    },
+    [busy],
+  );
   const [experienceTipsActions, setExperienceTipsActions] = useState<HTMLDivElement | null>(null);
   const [experienceArticle, setExperienceArticle] = useState<{ onBack: () => void }>();
   const navigateToTip = useCallback((tipId?: string) => {
@@ -161,7 +177,19 @@ export default function App() {
   useEffect(() => {
     const request = snapshot?.navigationRequest;
     if (!request || request.id === handledNavigationId.current) return;
-    if (request.destination === 'experience-tips' && !snapshot?.user) return;
+    if (request.destination === 'diagnostics') {
+      handledNavigationId.current = request.id;
+      openDiagnosticDialog(request.action);
+      return;
+    }
+    if (
+      (request.destination === 'experience-tips' ||
+        request.destination === 'shortcuts' ||
+        request.destination === 'activity') &&
+      !snapshot?.user
+    ) {
+      return;
+    }
     handledNavigationId.current = request.id;
     if (request.destination === 'plugins') {
       dispatchHistory({ type: 'open', page: { view: 'plugins', pluginId: request.pluginId || undefined, query: request.query || '' } });
@@ -177,10 +205,14 @@ export default function App() {
           ...(request.profile ? { assistantProfile: request.profile } : {}),
         });
       }
+    } else if (request.destination === 'shortcuts') {
+      dispatchHistory({ type: 'open', page: { view: 'shortcuts' } });
+    } else if (request.destination === 'activity') {
+      dispatchHistory({ type: 'open', page: { view: 'activity' } });
     } else {
       navigateToTip(request.tipId);
     }
-  }, [navigateToTip, snapshot?.navigationRequest, snapshot?.user]);
+  }, [navigateToTip, openDiagnosticDialog, snapshot?.navigationRequest, snapshot?.user]);
 
   useEffect(() => {
     const query = pluginQuery.trim();
@@ -251,6 +283,23 @@ export default function App() {
       contentInsetLeft={snapshot?.startup.status === 'ready' && snapshot.user && !sidebarCollapsed ? sidebarWidth : 0}
     />
   );
+  const diagnosticPackageDialog = (
+    <DiagnosticPackageDialog
+      open={diagnosticDialog.open}
+      mode={diagnosticDialog.mode}
+      uploading={busy === 'upload-logs'}
+      exporting={busy === 'export-logs'}
+      uploadProgress={logUploadProgress}
+      onClose={() => setDiagnosticDialog((current) => ({ ...current, open: false }))}
+      onUploadLogs={(range) =>
+        run('upload-logs', (api) => api.uploadLogs(range), t('notifications.logsUploaded'))
+      }
+      onExportLogs={(range) =>
+        run('export-logs', (api) => api.exportLogs(range), t('notifications.logsExported'))
+      }
+      onCancelUploadLogs={cancelLogUpload}
+    />
+  );
   if (previewStartupScreen || !minimumStartupElapsed || !snapshot || snapshot.startup.status === 'initializing')
     return (
       <>
@@ -279,6 +328,7 @@ export default function App() {
           onCancel={() => void run('cancel-sign-in', (api) => api.cancelSignIn())}
         />
         {globalToaster}
+        {diagnosticPackageDialog}
       </>
     );
 
@@ -439,6 +489,7 @@ export default function App() {
                   exporting={busy === 'export-logs'}
                   uploadProgress={logUploadProgress}
                   onClear={() => void run('clear-audit', (api) => api.clearAudit(), t('notifications.activityCleared'))}
+                  onOpenDiagnosticDialog={openDiagnosticDialog}
                   onUploadLogs={(range) =>
                     run('upload-logs', (api) => api.uploadLogs(range), t('notifications.logsUploaded'))
                   }
@@ -660,6 +711,7 @@ export default function App() {
         {windowNavigation}
       </div>
       {globalToaster}
+      {diagnosticPackageDialog}
       {profileEditing && <ProfileEditDialog user={snapshot.user} onClose={() => setProfileEditing(false)} />}
       {!!snapshot.announcements?.length && !profileEditing && (
         <AnnouncementDialog announcements={snapshot.announcements} locale={locale} />
