@@ -36,6 +36,17 @@ test('publishing waits for Ubuntu packages and verifies the Linux installer and 
   }
 });
 
+test('desktop releases check packaged workbench resources before upload and exercise the archived runtime', async () => {
+  const workflow = parse(await readFile(new URL('../.github/workflows/release.yml', import.meta.url), 'utf8'));
+  for (const name of ['macos', 'windows', 'linux']) {
+    const steps = workflow.jobs[name].steps;
+    const verification = steps.findIndex((step) => step.run?.includes('node scripts/verify-packaged-workbench.mjs'));
+    const upload = steps.findIndex((step) => step.name.startsWith('Upload '));
+    assert.ok(verification >= 0 && verification < upload, `${name} must verify packaged workbench resources before upload`);
+  }
+  assert.ok(workflow.jobs.macos.steps.some((step) => step.run?.includes('electron scripts/smoke-packaged-workbench.cjs')));
+});
+
 test('client and SDK release gates run before drafting and publish the same SDK artifact before GitHub', async () => {
   const workflow = parse(await readFile(new URL('../.github/workflows/release.yml', import.meta.url), 'utf8'));
   const { scripts } = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));

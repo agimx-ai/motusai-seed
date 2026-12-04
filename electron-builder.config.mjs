@@ -49,7 +49,7 @@ export default {
   directories: { output: 'release' },
   electronDist: 'node_modules/electron/dist',
   asar: true,
-  asarUnpack: ['node_modules/@native-audio-node/**'],
+  asarUnpack: ['node_modules/@native-audio-node/**', 'node_modules/@esbuild/**'],
   files: ['dist/renderer/**/*', 'dist/electron/**/*', 'package.json', '!node_modules/audiotee/**'],
   protocols: [
     { name: `${productName} sign-in`, schemes: [appId] },
@@ -57,6 +57,7 @@ export default {
   ],
   extraResources: [
     { from: appResources, to: 'app' },
+    { from: 'dist/workbench-sandbox', to: 'dist/workbench-sandbox' },
     ...(process.platform === 'darwin'
       ? [
           { from: 'node_modules/audiotee/bin/audiotee', to: 'audio/audiotee' },

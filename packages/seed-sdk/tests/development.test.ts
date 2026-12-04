@@ -4,8 +4,8 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { inspectPluginDirectory } from '../../../src/main/plugin-directory';
-import { verifySeedPackage } from '../../../src/main/seed-package';
+import { inspectPluginDirectory } from '../../../src/main/plugins/plugin-directory';
+import { verifySeedPackage } from '../../../src/main/plugins/seed-package';
 
 const roots: string[] = [],
   watchers: Array<{ stop(): Promise<void> }> = [];

@@ -52,6 +52,17 @@ export class WorkbenchRuntimeManager {
       const workerPath = join(__dirname, '../../workbench-runtime/worker.mjs');
       const child = utilityProcess.fork(workerPath, [], {
         serviceName: 'MotusAI Seed Workbench Runtime',
+        ...(app.isPackaged ? {
+          env: {
+            ...process.env,
+            ESBUILD_BINARY_PATH: join(
+              process.resourcesPath,
+              'app.asar.unpacked/node_modules/@esbuild',
+              `${process.platform}-${process.arch}`,
+              process.platform === 'win32' ? 'esbuild.exe' : 'bin/esbuild',
+            ),
+          },
+        } : {}),
       });
       this.child = child;
       let settled = false;

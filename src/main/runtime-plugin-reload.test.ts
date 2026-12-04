@@ -35,6 +35,8 @@ function fixture() {
     configureWorker: vi.fn(async () => {}),
     runtimePlugins: [one, two],
     installedPlugins: [],
+    pluginManagedEntitlements: new Map(),
+    appliedManagedSignatures: new Map(),
     developmentPlugins: {
       failures: new Map(),
       refresh: vi.fn(async () => development),
@@ -67,8 +69,8 @@ function fixture() {
     audioService: { releasePlugin: vi.fn() },
     systemNotifications: { clear: vi.fn() },
     pluginViewHosts: new Map([
-      [one.package_id, { plugin: one, destroy: destroyOne }],
-      [two.package_id, { plugin: two, destroy: destroyTwo }],
+      [one.package_id, { plugin: one, managedSignature: '', destroy: destroyOne }],
+      [two.package_id, { plugin: two, managedSignature: '', destroy: destroyTwo }],
     ]),
     sandboxHost: { configure: vi.fn() },
     builtinCapabilities: {

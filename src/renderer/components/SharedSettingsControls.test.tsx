@@ -99,9 +99,9 @@ describe('unified shadcn/ui & Studio Admin SDK presentation', () => {
       );
 
     const expectations = {
-      default: { h: 'h-9', minH: 'min-h-9', text: 'text-[13px]', pad: 'px-3', searchPad: 'pl-9' },
-      sm: { h: 'h-8', minH: 'min-h-8', text: 'text-xs', pad: 'px-2.5', searchPad: 'pl-8' },
-      xs: { h: 'h-7', minH: 'min-h-7', text: 'text-xs', pad: 'px-2', searchPad: 'pl-7' },
+      default: { h: 'h-9', minH: 'min-h-9', text: 'text-[13px]', pad: 'px-3', chipH: 'h-[28px]' },
+      sm: { h: 'h-8', minH: 'min-h-8', text: 'text-xs', pad: 'px-2.5', chipH: 'h-[26px]' },
+      xs: { h: 'h-7', minH: 'min-h-7', text: 'text-xs', pad: 'px-2', chipH: 'h-[22px]' },
     } as const;
 
     for (const size of ['default', 'sm', 'xs'] as const) {
@@ -118,9 +118,9 @@ describe('unified shadcn/ui & Studio Admin SDK presentation', () => {
       expect(input.className).toContain(exp.pad);
 
       const searchPlain = screen.getByLabelText(`Search-${size}`);
-      expect(searchPlain.className).toContain(exp.h);
+      expect(searchPlain.parentElement?.className).toContain(exp.h);
       expect(searchPlain.className).toContain(exp.text);
-      expect(searchPlain.className).toContain(exp.searchPad);
+      expect(searchPlain.parentElement?.className).toContain(exp.pad);
 
       const searchLeading = screen.getByLabelText(`SearchLeading-${size}`);
       expect(searchLeading.className).toContain(exp.text);
@@ -148,7 +148,8 @@ describe('unified shadcn/ui & Studio Admin SDK presentation', () => {
       expect(monthPicker.className).toContain(exp.pad);
 
       const chip = screen.getByRole('button', { name: 'All' });
-      expect(chip.className).toContain(exp.h);
+      expect(chip.parentElement?.className).toContain(exp.minH);
+      expect(chip.className).toContain(exp.chipH);
       expect(chip.className).toContain(exp.text);
       expect(chip.className).toContain(exp.pad);
 

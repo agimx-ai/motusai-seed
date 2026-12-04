@@ -27,6 +27,8 @@ function fixture() {
     pluginReloadWork: Promise.resolve(),
     pluginServicesReady: Promise.resolve(),
     runtimePlugins: [plugin],
+    installedPlugins: [],
+    pluginManagedEntitlements: new Map(),
     pluginIsAuthorized: () => true,
     ensurePluginView: vi.fn(() => host),
     pluginViewHosts: new Map([[plugin.package_id, host]]),

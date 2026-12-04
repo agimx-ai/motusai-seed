@@ -9,7 +9,7 @@ import { pathToFileURL } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as sdk from '@motus-ai/seed-sdk';
 import { pluginBundle, pluginServiceConstructor, pluginViewConstructor } from '../../../src/shared/plugin-bundle';
-import { verifySeedPackage } from '../../../src/main/seed-package';
+import { verifySeedPackage } from '../../../src/main/plugins/seed-package';
 
 const tools = await import(/* @vite-ignore */ pathToFileURL(resolve('packages/seed-sdk/dist/tools/index.mjs')).href);
 const directories: string[] = [];

@@ -13,6 +13,7 @@ vi.mock('./local-http-gateway', () => ({
   SeedLocalHttpGateway: class {
     start = state.gatewayStart;
     updatePluginStates() {}
+    registerBuiltinLocalApi() {}
   },
 }));
 

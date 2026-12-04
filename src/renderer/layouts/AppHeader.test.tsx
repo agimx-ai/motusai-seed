@@ -61,7 +61,7 @@ describe('product header breadcrumbs', () => {
       refreshing={false} onBackToPlugins={vi.fn()} onRefreshPlugins={vi.fn()} onEditProfile={vi.fn()} onAddCredits={vi.fn()}
     /></SeedI18nProvider>);
     const back = await screen.findByRole('button', { name: '返回使用技巧' });
-    expect(screen.getByRole('banner').textContent).toBe('使用技巧');
+    expect(screen.getByRole('banner').textContent).toBe('技巧');
     fireEvent.click(back);
     expect(onBack).toHaveBeenCalledOnce();
   });
@@ -370,7 +370,8 @@ describe('workbench header actions', () => {
     expect(screen.queryByText('渠道填报工作台')).toBeNull();
     expect(screen.queryByRole('button', { name: '编辑' })).toBeNull();
     expect(screen.queryByRole('button', { name: '历史版本' })).toBeNull();
-    expect(screen.getByRole('button', { name: '发布' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: '发布' })).toBeNull();
+    expect(screen.getByRole('button', { name: '团队分享' })).toBeTruthy();
   });
 
   it('keeps app title visible while hiding studio controls during initial clarifying mode', async () => {

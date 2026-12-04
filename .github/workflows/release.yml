@@ -207,6 +207,8 @@ jobs:
           )
           for file in "${files[@]}"; do test -s "$file" || { echo "Missing $file" >&2; exit 1; }; done
           grep -Fq "version: ${version}" "release/$metadata_name"
+          node scripts/verify-packaged-workbench.mjs "release/mac-arm64/MotusAI Seed.app/Contents/Resources"
+          npx --no-install electron scripts/smoke-packaged-workbench.cjs "release/mac-arm64/MotusAI Seed.app/Contents/Resources"
 
       - name: Upload macOS assets to draft Release
         env:
@@ -282,6 +284,8 @@ jobs:
           if (-not (Select-String -Path "release/$metadataName" -SimpleMatch "version: $version" -Quiet)) {
             throw "$metadataName does not contain the release version."
           }
+          node scripts/verify-packaged-workbench.mjs "release/win-unpacked/resources"
+          if ($LASTEXITCODE -ne 0) { throw 'Workbench package validation failed.' }
 
       - name: Upload Windows assets to draft Release
         env:
@@ -329,7 +333,9 @@ jobs:
           key: ${{ steps.dependencies.outputs.packaging-key }}
 
       - name: Verify Linux release assets
-        run: node scripts/verify-linux-package.mjs
+        run: |
+          node scripts/verify-linux-package.mjs
+          node scripts/verify-packaged-workbench.mjs "release/linux-unpacked/resources"
 
       - name: Upload Linux assets to draft Release
         env:
