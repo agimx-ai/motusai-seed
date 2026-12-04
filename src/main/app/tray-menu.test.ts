@@ -53,6 +53,7 @@ describe('cross-platform tray icon & menu', () => {
     }));
 
     const items = buildTrayMenuTemplate({
+      platform: 'win32',
       messages,
       displayName: 'MotusAI 小黑',
       pinned,
@@ -106,6 +107,7 @@ describe('cross-platform tray icon & menu', () => {
     }));
 
     const items = buildTrayMenuTemplate({
+      platform: 'linux',
       messages,
       displayName: 'MotusAI Seed',
       pinned: [],
@@ -125,12 +127,39 @@ describe('cross-platform tray icon & menu', () => {
     expect(labels.filter((l) => l!.startsWith('Recent App '))).toHaveLength(8);
     expect(labels).toContain('Recording');
     expect(labels).toContain('Stop and cancel recording');
-    expect(labels).toContain('Upload Diagnostic Package…');
-    expect(labels).toContain('Export Diagnostic ZIP…');
+    expect(labels).not.toContain('Upload Diagnostic Package…');
+    expect(labels).not.toContain('Export Diagnostic ZIP…');
     expect(labels.at(-1)).toBe('Quit MotusAI Seed');
 
     const stopItem = items.find((item) => item.label === 'Stop and cancel recording');
     stopItem?.click?.(undefined as never, undefined, {} as never);
     expect(onStopRecording).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['darwin', 'linux', 'win32'] as const)('shows tray diagnostics only on Windows (%s)', (platform) => {
+    for (const locale of ['zh-CN', 'en-US'] as const) {
+      const messages = nativeMenuMessages(locale);
+      const items = buildTrayMenuTemplate({
+        platform,
+        messages,
+        displayName: 'MotusAI Seed',
+        pinned: [],
+        recent: [],
+        onNewWorkbench: vi.fn(),
+        onSelectApp: vi.fn(),
+        onStopRecording: vi.fn(),
+        onUploadDiagnosticPackage: vi.fn(),
+        onExportDiagnosticPackage: vi.fn(),
+        onQuit: vi.fn(),
+      });
+      expect(items.map((item) => item.type === 'separator' ? '---' : item.label)).toEqual([
+        messages.newWorkbench,
+        ...(platform === 'win32'
+          ? ['---', messages.uploadDiagnosticPackage, messages.exportDiagnosticPackage]
+          : []),
+        '---',
+        messages.quitApp.replace('{{appName}}', 'MotusAI Seed'),
+      ]);
+    }
   });
 });

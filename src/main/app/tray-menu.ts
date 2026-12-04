@@ -13,6 +13,7 @@ export type TrayWorkbenchAppItem = {
 };
 
 export type BuildTrayMenuInput = {
+  platform: NodeJS.Platform;
   messages: NativeMenuMessages;
   displayName: string;
   pinned: readonly TrayWorkbenchAppItem[];
@@ -73,9 +74,13 @@ export function buildTrayMenuTemplate(input: BuildTrayMenuInput): MenuItemConstr
           { label: input.messages.stopRecording, click: input.onStopRecording },
         ]
       : []),
-    { type: 'separator' },
-    { label: input.messages.uploadDiagnosticPackage, click: input.onUploadDiagnosticPackage },
-    { label: input.messages.exportDiagnosticPackage, click: input.onExportDiagnosticPackage },
+    ...(input.platform === 'win32'
+      ? [
+          { type: 'separator' as const },
+          { label: input.messages.uploadDiagnosticPackage, click: input.onUploadDiagnosticPackage },
+          { label: input.messages.exportDiagnosticPackage, click: input.onExportDiagnosticPackage },
+        ]
+      : []),
     { type: 'separator' },
     { label: nativeMenuLabel(input.messages.quitApp, input.displayName), click: input.onQuit },
   ];

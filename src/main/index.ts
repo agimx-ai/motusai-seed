@@ -250,6 +250,7 @@ function updateTrayMenu() {
   tray?.setContextMenu(
     Menu.buildFromTemplate(
       buildTrayMenuTemplate({
+        platform: process.platform,
         messages,
         displayName,
         pinned: apps.pinned,
