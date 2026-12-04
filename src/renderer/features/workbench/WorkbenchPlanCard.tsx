@@ -1,14 +1,14 @@
 import type { DynamicToolUIPart } from 'ai';
 import {
+  Check,
   ChevronDown,
   ChevronUp,
+  CircleStop,
   Compass,
   Loader2,
   MessageSquarePlus,
-  Sparkles,
-  X,
 } from 'lucide-react';
-import { AnimatePresence, motion } from 'motion/react';
+import { motion } from 'motion/react';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { cn, Tooltip, useReducedMotion } from '@motus-ai/seed-sdk/react';
@@ -23,15 +23,125 @@ import { MessageResponse } from './ai-elements/Message';
 
 const LEGACY_PLAN_APPROVE_LABEL = '确认并开始构建';
 
+function extractPendingPlanContent(question: BuiltinAgentPendingQuestion, fallbackTitle: string) {
+  const title = question.title?.trim() || fallbackTitle;
+  const summary = question.plan_summary?.trim() || '';
+  const steps = Array.isArray(question.plan_steps)
+    ? question.plan_steps.filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+    : [];
+  const markdown = question.plan_markdown?.trim() || '';
+  return { title, summary, steps, markdown };
+}
+
+export type WorkbenchPlanDocumentProps = {
+  question: BuiltinAgentPendingQuestion;
+  compact?: boolean;
+};
+
+/**
+ * Full-height inline plan document rendered inside the scrollable conversation stream
+ * so the user can read the complete proposal naturally without a small nested scroll box.
+ */
+export function WorkbenchPlanDocument({ question, compact = false }: WorkbenchPlanDocumentProps) {
+  const { t } = useTranslation();
+  const reducedMotion = useReducedMotion();
+  const containerRef = useRef<HTMLDivElement>(null);
+  const { title, summary, steps, markdown } = extractPendingPlanContent(
+    question,
+    t('workbench.planCard.title', '构建方案确认'),
+  );
+
+  useEffect(() => {
+    const rafId = window.requestAnimationFrame(() => {
+      if (typeof containerRef.current?.scrollIntoView === 'function') {
+        containerRef.current.scrollIntoView({
+          block: 'start',
+          behavior: reducedMotion ? 'auto' : 'smooth',
+        });
+      }
+    });
+    return () => window.cancelAnimationFrame(rafId);
+  }, [question.tool_call_id, reducedMotion]);
+
+  return (
+    <motion.div
+      ref={containerRef}
+      data-testid="workbench-plan-document"
+      initial={reducedMotion ? false : { opacity: 0, y: 8 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: reducedMotion ? 0 : 0.18, ease: [0.16, 1, 0.3, 1] }}
+      className="scroll-mt-3 overflow-hidden rounded-2xl border border-black/[0.08] bg-card shadow-[0_1px_2px_rgba(0,0,0,0.03)] dark:border-white/[0.1]"
+    >
+      <div
+        className={cn(
+          'flex items-center justify-between gap-2 border-b border-black/[0.06] dark:border-white/[0.08]',
+          compact ? 'px-3.5 pt-3 pb-2.5' : 'px-5 pt-4 pb-3',
+        )}
+      >
+        <div className="flex min-w-0 items-center gap-2">
+          <Compass className="size-4 shrink-0 text-muted-foreground/75" />
+          <span
+            className={cn(
+              'truncate font-semibold tracking-[-0.01em] text-foreground',
+              compact ? 'text-[13.5px]' : 'text-[15px]',
+            )}
+          >
+            {title}
+          </span>
+        </div>
+        <span className="shrink-0 rounded-full bg-black/[0.045] px-2 py-0.5 text-[11px] font-medium text-muted-foreground dark:bg-white/[0.08]">
+          {t('workbench.planCard.badge', '待确认')}
+        </span>
+      </div>
+
+      <div className={cn(compact ? 'space-y-3 px-3.5 py-3 text-[12.5px]' : 'space-y-3.5 px-5 py-4 text-[13px]')}>
+        {summary && <p className="leading-[1.65] text-foreground/90">{summary}</p>}
+
+        {steps.length > 0 && (
+          <ol className="space-y-1.5">
+            {steps.map((step, idx) => (
+              <li
+                key={`${idx}-${step.slice(0, 24)}`}
+                className="flex items-start gap-2 leading-relaxed text-foreground/90"
+              >
+                <span className="mt-0.5 inline-flex size-4.5 shrink-0 items-center justify-center rounded-full bg-black/[0.045] text-[10.5px] font-medium tabular-nums text-muted-foreground dark:bg-white/[0.08]">
+                  {idx + 1}
+                </span>
+                <span className="min-w-0 flex-1">{step}</span>
+              </li>
+            ))}
+          </ol>
+        )}
+
+        {markdown && (
+          <div
+            className={cn(
+              Boolean(summary || steps.length > 0) && 'border-t border-black/[0.06] pt-3.5 dark:border-white/[0.08]',
+            )}
+          >
+            <MessageResponse className={compact ? 'text-[12.5px]' : 'text-[13px]'}>{markdown}</MessageResponse>
+          </div>
+        )}
+      </div>
+    </motion.div>
+  );
+}
+
 export type WorkbenchPlanCardProps = {
   question: BuiltinAgentPendingQuestion;
+  compact?: boolean;
   submitting?: boolean;
   onSubmit: (answers: BuiltinAgentQuestionResponseItem[]) => Promise<void> | void;
   onDismiss?: () => void;
 };
 
+/**
+ * Compact bottom confirmation bar paired with `WorkbenchPlanDocument`.
+ * Allows stopping the run, expanding an inline revision note, or confirming build execution.
+ */
 export function WorkbenchPlanCard({
   question,
+  compact = false,
   submitting = false,
   onSubmit,
   onDismiss,
@@ -52,13 +162,6 @@ export function WorkbenchPlanCard({
     const id = window.setTimeout(() => textareaRef.current?.focus(), 20);
     return () => window.clearTimeout(id);
   }, [reviseOpen]);
-
-  const title = question.title?.trim() || t('workbench.planCard.title', '构建方案确认');
-  const summary = question.plan_summary?.trim() || '';
-  const steps = Array.isArray(question.plan_steps)
-    ? question.plan_steps.filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
-    : [];
-  const markdown = question.plan_markdown?.trim() || '';
 
   const decisionQuestionText = t('workbench.planCard.decisionPrompt', '是否按此方案开始构建？');
 
@@ -87,104 +190,67 @@ export function WorkbenchPlanCard({
     ]);
   };
 
+  const stopButton = onDismiss ? (
+    <Tooltip content={t('workbench.question.stopTooltip', '停止本次运行')} side="top">
+      <button
+        type="button"
+        disabled={submitting}
+        onClick={onDismiss}
+        aria-label={t('workbench.question.stop', '停止')}
+        className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full px-2.5 text-[12px] font-medium text-destructive/85 transition-colors hover:bg-destructive/[0.08] hover:text-destructive disabled:opacity-50 dark:text-rose-400/90 dark:hover:bg-rose-500/[0.14] dark:hover:text-rose-300"
+      >
+        <CircleStop size={14} strokeWidth={2} />
+        <span>{t('workbench.question.stop', '停止')}</span>
+      </button>
+    </Tooltip>
+  ) : null;
+
   return (
     <motion.div
       data-testid="workbench-plan-card"
       initial={reducedMotion ? false : { opacity: 0, y: 10 }}
       animate={{ opacity: 1, y: 0 }}
       exit={reducedMotion ? undefined : { opacity: 0, y: 6 }}
-      transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
-      className="flex flex-col overflow-hidden rounded-[20px] border border-border/80 bg-card shadow-[0_8px_28px_rgba(0,0,0,0.08)]"
+      transition={{ duration: reducedMotion ? 0 : 0.18, ease: [0.16, 1, 0.3, 1] }}
+      className="overflow-hidden rounded-2xl border border-black/[0.08] bg-card shadow-[var(--overlay-shadow)] dark:border-white/[0.1]"
     >
-      {/* Header */}
-      <div className="flex items-center justify-between gap-2 border-b border-border/60 bg-muted/25 px-3.5 py-2.5">
-        <div className="flex min-w-0 items-center gap-2">
-          <Compass className="size-4 shrink-0 text-muted-foreground/75" />
-          <span className="truncate text-[13px] font-semibold text-foreground">{title}</span>
-        </div>
-        <div className="flex shrink-0 items-center gap-2">
-          <span className="shrink-0 rounded-full bg-[#007aff]/10 px-2 py-0.5 text-[10.5px] font-medium text-[#007aff] dark:bg-[#0a84ff]/15 dark:text-[#0a84ff]">
-            {t('workbench.planCard.badge', '待确认')}
-          </span>
-          {onDismiss && (
-            <Tooltip content={t('common.close', '关闭')} side="left">
-              <button
-                type="button"
-                onClick={onDismiss}
-                disabled={submitting}
-                aria-label={t('common.close', '关闭')}
-                className="inline-flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-40"
-              >
-                <X className="size-3.5" />
-              </button>
-            </Tooltip>
-          )}
-        </div>
-      </div>
-
-      {/* Scrollable plan details */}
-      <div className="max-h-[280px] space-y-2.5 overflow-x-hidden overflow-y-auto px-3.5 py-3 text-[12.5px]">
-        {summary && (
-          <p className="font-medium leading-relaxed text-foreground">{summary}</p>
-        )}
-
-        {steps.length > 0 && (
-          <ol className="space-y-1.5">
-            {steps.map((step, idx) => (
-              <li key={`${idx}-${step.slice(0, 24)}`} className="flex items-start gap-2 text-[12px] leading-relaxed text-foreground/90">
-                <span className="mt-0.5 inline-flex size-4 shrink-0 items-center justify-center rounded-full bg-muted text-[10px] font-semibold text-muted-foreground">
-                  {idx + 1}
-                </span>
-                <span className="min-w-0 flex-1">{step}</span>
-              </li>
-            ))}
-          </ol>
-        )}
-
-        {markdown && (
-          <div className="rounded-xl border border-border/50 bg-muted/20 px-3 py-2">
-            <MessageResponse className="text-[12px]">{markdown}</MessageResponse>
-          </div>
-        )}
-      </div>
-
-      {/* Inline revise input */}
-      <AnimatePresence initial={false}>
-        {reviseOpen && (
-          <motion.div
-            initial={reducedMotion ? false : { height: 0, opacity: 0 }}
-            animate={{ height: 'auto', opacity: 1 }}
-            exit={reducedMotion ? undefined : { height: 0, opacity: 0 }}
-            transition={{ duration: 0.16 }}
-            className="overflow-hidden border-t border-border/60 bg-muted/15 px-3.5 py-2.5"
-          >
-            <textarea
-              ref={textareaRef}
-              value={reviseNote}
-              disabled={submitting}
-              onChange={(event) => setReviseNote(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === 'Escape') {
-                  event.stopPropagation();
-                  setReviseOpen(false);
-                } else if (event.key === 'Enter' && !event.shiftKey) {
-                  event.preventDefault();
-                  void handleSubmitRevise();
-                }
-              }}
-              rows={2}
-              placeholder={t(
-                'workbench.planCard.revisePlaceholder',
-                '说说你想调整的地方，例如界面布局、数据结构或交互方式…',
-              )}
-              className="w-full resize-none rounded-xl border border-border/80 bg-background px-2.5 py-2 text-[12px] leading-relaxed text-foreground placeholder:text-muted-foreground/70 focus:border-[#007aff]/60 focus:outline-none"
-            />
-            <div className="mt-2 flex items-center justify-end gap-2">
+      {reviseOpen ? (
+        <motion.div
+          key="plan-revise"
+          initial={reducedMotion ? false : { opacity: 0, y: 4 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: reducedMotion ? 0 : 0.14, ease: 'easeOut' }}
+          className={compact ? 'p-3' : 'p-3.5'}
+        >
+          <textarea
+            ref={textareaRef}
+            value={reviseNote}
+            disabled={submitting}
+            onChange={(event) => setReviseNote(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === 'Escape') {
+                event.stopPropagation();
+                setReviseOpen(false);
+              } else if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
+                event.preventDefault();
+                void handleSubmitRevise();
+              }
+            }}
+            rows={compact ? 2 : 3}
+            placeholder={t(
+              'workbench.planCard.revisePlaceholder',
+              '说说你想调整的地方，例如界面布局、数据结构或交互方式…',
+            )}
+            className="w-full resize-none rounded-xl border border-black/[0.08] bg-black/[0.02] px-3 py-2 text-[12.5px] leading-relaxed text-foreground placeholder:text-muted-foreground/70 focus:border-foreground/30 focus:bg-background focus:outline-none dark:border-white/[0.1] dark:bg-white/[0.03]"
+          />
+          <div className="mt-2.5 flex items-center justify-between gap-2">
+            <div>{stopButton}</div>
+            <div className="flex items-center gap-1.5">
               <button
                 type="button"
                 disabled={submitting}
                 onClick={() => setReviseOpen(false)}
-                className="inline-flex h-7 items-center rounded-lg px-2.5 text-[11.5px] font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-40"
+                className="inline-flex h-7 cursor-pointer items-center rounded-full px-3 text-[11.5px] font-medium text-muted-foreground transition-colors hover:bg-black/[0.05] hover:text-foreground disabled:opacity-40 dark:hover:bg-white/[0.08]"
               >
                 {t('common.cancel', '取消')}
               </button>
@@ -192,43 +258,43 @@ export function WorkbenchPlanCard({
                 type="button"
                 disabled={submitting || !reviseNote.trim()}
                 onClick={() => void handleSubmitRevise()}
-                className="inline-flex h-7 items-center gap-1.5 rounded-lg bg-foreground px-3 text-[11.5px] font-medium text-background transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
+                className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full bg-foreground px-3.5 text-[11.5px] font-medium text-background transition-opacity hover:opacity-85 disabled:cursor-not-allowed disabled:opacity-40"
               >
                 {submitting && <Loader2 className="size-3 animate-spin" />}
                 <span>{t('workbench.planCard.submitRevise', '提交修改意见')}</span>
               </button>
             </div>
-          </motion.div>
-        )}
-      </AnimatePresence>
-
-      {/* Primary actions */}
-      {!reviseOpen && (
-        <div className="flex items-center justify-between gap-2 border-t border-border/60 bg-muted/15 px-3.5 py-2.5">
-          <button
-            type="button"
-            disabled={submitting}
-            data-testid="workbench-plan-revise-btn"
-            onClick={() => setReviseOpen(true)}
-            className="inline-flex h-8 items-center gap-1.5 rounded-xl border border-border/80 bg-background px-3 text-[12px] font-medium text-foreground transition-colors hover:bg-muted/70 disabled:opacity-40"
-          >
-            <MessageSquarePlus className="size-3.5 text-muted-foreground" />
-            <span>{t('workbench.planCard.reviseAction', '补充修改')}</span>
-          </button>
-          <button
-            type="button"
-            disabled={submitting}
-            data-testid="workbench-plan-approve-btn"
-            onClick={() => void handleApprove()}
-            className="inline-flex h-8 items-center gap-1.5 rounded-xl bg-[#007aff] px-3.5 text-[12px] font-medium text-white shadow-xs transition-colors hover:bg-[#006be0] disabled:opacity-50 dark:bg-[#0a84ff] dark:hover:bg-[#1a8eff]"
-          >
-            {submitting ? (
-              <Loader2 className="size-3.5 animate-spin" />
-            ) : (
-              <Sparkles className="size-3.5" />
-            )}
-            <span>{t('workbench.planCard.approveAction', '确认并开始构建')}</span>
-          </button>
+          </div>
+        </motion.div>
+      ) : (
+        <div className={cn('flex flex-wrap items-center justify-between gap-2', compact ? 'px-3 py-2.5' : 'px-3.5 py-2.5')}>
+          <div>{stopButton}</div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              disabled={submitting}
+              data-testid="workbench-plan-revise-btn"
+              onClick={() => setReviseOpen(true)}
+              className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full border border-black/[0.1] bg-background px-3 text-[12px] font-medium text-foreground transition-colors hover:bg-black/[0.04] disabled:opacity-45 dark:border-white/[0.12] dark:hover:bg-white/[0.06]"
+            >
+              <MessageSquarePlus className="size-3.5 text-muted-foreground" />
+              <span>{t('workbench.planCard.reviseAction', '补充修改')}</span>
+            </button>
+            <button
+              type="button"
+              disabled={submitting}
+              data-testid="workbench-plan-approve-btn"
+              onClick={() => void handleApprove()}
+              className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full bg-foreground px-3.5 text-[12px] font-medium text-background transition-opacity hover:opacity-85 disabled:cursor-not-allowed disabled:opacity-45"
+            >
+              {submitting ? (
+                <Loader2 className="size-3.5 animate-spin" />
+              ) : (
+                <Check size={13} strokeWidth={2.25} />
+              )}
+              <span>{t('workbench.planCard.approveAction', '确认并开始构建')}</span>
+            </button>
+          </div>
         </div>
       )}
     </motion.div>
@@ -304,7 +370,7 @@ export function WorkbenchAnsweredPlanSummary({ part }: { part: DynamicToolUIPart
   return (
     <div
       data-testid="workbench-answered-plan-summary"
-      className="overflow-hidden rounded-2xl border border-border/70 bg-muted/25 text-[12px]"
+      className="overflow-hidden rounded-2xl border border-black/[0.08] bg-muted/25 text-[12px] dark:border-white/[0.1]"
     >
       <button
         type="button"
@@ -345,7 +411,7 @@ export function WorkbenchAnsweredPlanSummary({ part }: { part: DynamicToolUIPart
       </button>
 
       {expanded && hasDetails && (
-        <div className="space-y-2 border-t border-border/50 px-3 py-2.5 text-[12px]">
+        <div className="space-y-2 border-t border-black/[0.06] px-3 py-2.5 text-[12px] dark:border-white/[0.08]">
           {parsedInput.summary && (
             <p className="leading-relaxed text-foreground/90">{parsedInput.summary}</p>
           )}
@@ -360,7 +426,12 @@ export function WorkbenchAnsweredPlanSummary({ part }: { part: DynamicToolUIPart
             </ol>
           )}
           {parsedInput.markdown && (
-            <div className="rounded-lg border border-border/40 bg-background/60 px-2.5 py-2">
+            <div
+              className={cn(
+                Boolean(parsedInput.summary || parsedInput.steps.length > 0) &&
+                  'border-t border-black/[0.06] pt-2 dark:border-white/[0.08]',
+              )}
+            >
               <MessageResponse className="text-[11.5px]">{parsedInput.markdown}</MessageResponse>
             </div>
           )}

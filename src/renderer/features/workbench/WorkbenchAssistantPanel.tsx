@@ -103,7 +103,7 @@ import {
 import { WorkbenchMentionPopover } from './WorkbenchMentionPopover';
 import { WorkbenchBuildModeToggle } from './WorkbenchBuildModeToggle';
 import { WorkbenchSlashCommandPopover } from './WorkbenchSlashCommandPopover';
-import { WorkbenchAnsweredPlanSummary, WorkbenchPlanCard } from './WorkbenchPlanCard';
+import { WorkbenchAnsweredPlanSummary, WorkbenchPlanCard, WorkbenchPlanDocument } from './WorkbenchPlanCard';
 import { WorkbenchAnsweredQuestionSummary, WorkbenchQuestionCard } from './WorkbenchQuestionCard';
 import {
   matchWorkbenchSlashQuery,
@@ -1955,7 +1955,7 @@ export function WorkbenchAssistantPanel({
   const conversationBody = (
 
             <Conversation stickKey={stickKey}>
-              <ConversationContent className={isCenteredBuild ? 'px-6 pt-6 pb-4' : undefined}>
+              <ConversationContent className={isCenteredBuild ? 'overflow-y-scroll pt-6 pr-3 pb-4 pl-6' : undefined}>
                 <div
                   className={
                     isCenteredBuild
@@ -2216,6 +2216,13 @@ export function WorkbenchAssistantPanel({
                       </Message>
                     );
                   })}
+
+                {pendingQuestion?.kind === 'plan' && (
+                  <WorkbenchPlanDocument
+                    question={pendingQuestion}
+                    compact={!isCenteredBuild}
+                  />
+                )}
 
                 {deliveredSteers.length > 0 && (
                   <div data-slot="steering-delivered-list" className="space-y-1">
@@ -2797,6 +2804,7 @@ export function WorkbenchAssistantPanel({
                 {pendingQuestion.kind === 'plan' ? (
                   <WorkbenchPlanCard
                     question={pendingQuestion}
+                    compact
                     submitting={answeringQuestion}
                     onSubmit={(answers) => void handleSubmitQuestion(answers)}
                     onDismiss={handleStopRun}
@@ -3126,6 +3134,7 @@ export function WorkbenchAssistantPanel({
                 {pendingQuestion.kind === 'plan' ? (
                   <WorkbenchPlanCard
                     question={pendingQuestion}
+                    compact={!isCenteredBuild}
                     submitting={answeringQuestion}
                     onSubmit={(answers) => void handleSubmitQuestion(answers)}
                     onDismiss={handleStopRun}
