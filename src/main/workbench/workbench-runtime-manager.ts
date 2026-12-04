@@ -206,11 +206,15 @@ export class WorkbenchRuntimeManager {
     });
   }
 
-  async getBundle(appId: string, source: WorkbenchBundleSource = 'published'): Promise<WorkbenchPublishedBundle> {
+  async getBundle(
+    appId: string,
+    source: WorkbenchBundleSource = 'published',
+  ): Promise<WorkbenchPublishedBundle | null> {
     if (source === 'staging') {
       const cachedPreview = this.stagingBundles.get(appId);
       if (cachedPreview) return cachedPreview;
-      const preview = await this.call<WorkbenchPublishedBundle>({ type: 'app.bundle', appId, source: 'staging' });
+      const preview = await this.call<WorkbenchPublishedBundle | null>({ type: 'app.bundle', appId, source: 'staging' });
+      if (!preview) return null;
       this.stagingBundles.set(appId, preview);
       return preview;
     }

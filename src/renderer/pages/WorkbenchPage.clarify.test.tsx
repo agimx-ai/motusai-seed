@@ -1196,4 +1196,80 @@ describe('WorkbenchPage two-stage clarify-to-build flow', () => {
       });
     });
   });
+
+  it('falls back cleanly to published when staging app.bundle returns null without throwing', async () => {
+    let currentAppId = 'app-a';
+    const apps = [
+      { id: 'app-a', name: '应用 A', description: '', icon: 'layout-grid', pinned: false, order: 0, updatedAt: '2026-11-28T00:00:00Z' },
+      { id: 'app-b', name: '应用 B', description: '', icon: 'layout-grid', pinned: false, order: 1, updatedAt: '2026-11-28T00:00:00Z' },
+    ];
+    const { workbenchCall } = setupWorkbenchBridge();
+    const baseCall = workbenchCall.getMockImplementation()!;
+    workbenchCall.mockImplementation(async (req) => {
+      if (req.type === 'snapshot') {
+        return {
+          manifest: { activeAppId: currentAppId, apps: [...apps] },
+          unbuiltAppIds: [],
+          pendingAskAppIds: [],
+          lastRuntimeErrors: {},
+        } as Awaited<ReturnType<typeof baseCall>>;
+      }
+      if (req.type === 'app.select') {
+        currentAppId = req.appId ?? currentAppId;
+        return { ok: true };
+      }
+      if (req.type === 'app.bundle') {
+        const source = (req as { source?: string }).source ?? 'published';
+        if (req.appId === 'app-a' && source === 'staging') {
+          return null as unknown as Awaited<ReturnType<typeof baseCall>>;
+        }
+        return {
+          appId: req.appId ?? '',
+          bundleHash: `hash-${req.appId}-${source}`,
+          js: '',
+          css: '',
+          source,
+        } as Awaited<ReturnType<typeof baseCall>>;
+      }
+      return baseCall(req);
+    });
+    workbenchSidebar.setCreatingNew(false);
+
+    const i18n = i18next.createInstance();
+    void i18n.init({ lng: 'zh-CN', defaultNS: 'app', resources: seedI18nResources, initAsync: false });
+
+    render(
+      <I18nextProvider i18n={i18n}>
+        <WorkbenchPage resolvedTheme="light" />
+      </I18nextProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('mock-sandbox-frame')).toBeTruthy();
+    });
+
+    workbenchSidebar.dispatchAction({ type: 'enter-edit' });
+    await waitFor(() => {
+      expect(workbenchSidebar.snapshot().editMode).toBe(true);
+    });
+    workbenchSidebar.dispatchAction({ type: 'select', appId: 'app-b' });
+    await waitFor(() => {
+      expect(currentAppId).toBe('app-b');
+    });
+
+    workbenchCall.mockClear();
+    workbenchSidebar.dispatchAction({ type: 'select', appId: 'app-a' });
+    await waitFor(() => {
+      expect(workbenchCall).toHaveBeenCalledWith({
+        type: 'app.bundle',
+        appId: 'app-a',
+        source: 'staging',
+      });
+      expect(workbenchCall).toHaveBeenCalledWith({
+        type: 'app.bundle',
+        appId: 'app-a',
+        source: 'published',
+      });
+    });
+  });
 });

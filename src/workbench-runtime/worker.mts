@@ -874,10 +874,7 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
         const existingPreview = stagingPreviewBundles.get(appId);
         if (existingPreview) return existingPreview;
         const { bundle: compiledPreview } = await compileAndCacheStagingPreview(appId);
-        if (compiledPreview) return compiledPreview;
-        throw Object.assign(new Error(`Staging preview bundle unavailable for app: ${appId}`), {
-          code: 'workbench_bundle_unavailable',
-        });
+        return compiledPreview ?? null;
       }
       const existing = publishedBundles.get(appId);
       if (existing) return existing;

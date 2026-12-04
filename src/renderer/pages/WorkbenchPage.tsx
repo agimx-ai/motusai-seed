@@ -699,12 +699,18 @@ export function WorkbenchPage({ resolvedTheme, active = true }: WorkbenchPagePro
       const seq = (bundleLoadSeqByAppRef.current[appId] ?? 0) + 1;
       bundleLoadSeqByAppRef.current[appId] = seq;
       try {
-        const bundle = await window.motusSeed.workbenchCall<WorkbenchPublishedBundle>({
+        const bundle = await window.motusSeed.workbenchCall<WorkbenchPublishedBundle | null>({
           type: 'app.bundle',
           appId,
           source,
         });
         if (bundleLoadSeqByAppRef.current[appId] !== seq) {
+          return null;
+        }
+        if (!bundle) {
+          if (source === 'staging' && options?.fallbackToPublished) {
+            return await loadBundleForApp(appId, 'published');
+          }
           return null;
         }
         const resolved = { ...bundle, source };
