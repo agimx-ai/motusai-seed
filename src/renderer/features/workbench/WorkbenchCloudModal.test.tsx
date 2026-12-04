@@ -127,7 +127,11 @@ describe('WorkbenchCloudModal link copy', () => {
 
     const copyClientBtn = await screen.findByRole('button', { name: '复制 Seed 客户端链接' });
     const copyWebBtn = await screen.findByRole('button', { name: '复制网页链接' });
+    const webLink = screen.getByRole('link', { name: 'http://127.0.0.1:43281/w/wb-123' });
 
+    expect(webLink.getAttribute('href')).toBe('http://127.0.0.1:43281/w/wb-123');
+    expect(webLink.getAttribute('target')).toBe('_blank');
+    expect(webLink.getAttribute('rel')).toBe('noopener noreferrer');
     expect(copyClientBtn.getAttribute('title')).toBeNull();
     expect(copyWebBtn.getAttribute('title')).toBeNull();
 

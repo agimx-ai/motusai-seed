@@ -1264,9 +1264,22 @@ export function WorkbenchCloudModal({
                         return (
                           <div className="px-3 py-2.5">
                             <div className="flex items-center gap-1.5 rounded-[10px] bg-black/[0.04] px-2.5 py-1.5 dark:bg-white/[0.07]">
-                              <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-muted-foreground">
-                                {webUrl || t('workbench.cloud.webUrlLoading', '正在生成网页链接…')}
-                              </span>
+                              {webUrl ? (
+                                <Tooltip content={t('workbench.cloud.openWebLink', '在浏览器中打开')}>
+                                  <a
+                                    href={webUrl}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="min-w-0 flex-1 truncate font-mono text-[11px] text-muted-foreground transition-colors hover:text-foreground hover:underline focus-visible:text-foreground focus-visible:underline focus-visible:outline-none"
+                                  >
+                                    {webUrl}
+                                  </a>
+                                </Tooltip>
+                              ) : (
+                                <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-muted-foreground">
+                                  {t('workbench.cloud.webUrlLoading', '正在生成网页链接…')}
+                                </span>
+                              )}
                               <Tooltip content={t('workbench.cloud.copyWebLink', '复制网页链接')}>
                                 <button
                                   type="button"
