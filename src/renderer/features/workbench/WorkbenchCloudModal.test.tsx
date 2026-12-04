@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import i18next from 'i18next';
 import { I18nextProvider } from 'react-i18next';
 import { toast } from '@motus-ai/seed-sdk';
@@ -408,5 +408,31 @@ describe('WorkbenchCloudModal link copy', () => {
     } finally {
       owner.dispose();
     }
+  });
+
+  it('renders publish update as a compact lightweight button matching strip height', async () => {
+    render(
+      <WorkbenchCloudModal
+        open={true}
+        onClose={vi.fn()}
+        activeApp={SAMPLE_APP}
+        onCloudChanged={vi.fn(async () => {})}
+      />,
+    );
+
+    const statusLabel = await screen.findByText('本地有新修改，可同步到云端');
+    const updateButton = screen.getByRole('button', { name: '发布更新' });
+
+    expect(statusLabel.closest('button')).toBeNull();
+    expect(updateButton.className).toContain('h-[22px]');
+    expect(updateButton.className).toContain('text-[#007aff]');
+
+    fireEvent.click(updateButton);
+    const noteInput = await screen.findByPlaceholderText('更新说明（可选，回车直接发布）');
+    const noteRow = noteInput.parentElement!;
+    const publishButton = within(noteRow).getByRole('button', { name: '发布' });
+    expect(noteRow.className).toContain('items-center');
+    expect(publishButton.className).toContain('h-7');
+    expect(publishButton.className).toContain('text-[#007aff]');
   });
 });

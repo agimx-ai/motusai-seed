@@ -896,7 +896,7 @@ export function WorkbenchCloudModal({
               <>
                 {/* Card 1: Publish Status + Re-publish strip */}
                 <LiquidGlassSection padded={false} className="p-2.5">
-                  <div className="flex items-center justify-between gap-2 rounded-[9px] bg-black/[0.04] px-2.5 py-2 text-[12px] dark:bg-white/[0.06]">
+                  <div className="flex items-center justify-between gap-2 rounded-[9px] bg-black/[0.04] px-2.5 py-1.5 text-[12px] dark:bg-white/[0.06]">
                     <span className="truncate text-foreground/85">
                       {pendingAdoptedUpstreamCommitId
                         ? t('workbench.cloud.pendingUpstreamSync', '已合并原工作台更新，待发布')
@@ -909,7 +909,7 @@ export function WorkbenchCloudModal({
                         if (showCommitInput) void handlePublishOrPush();
                         else setShowCommitInput(true);
                       }}
-                      className="shrink-0 font-medium text-primary hover:underline disabled:opacity-50"
+                      className="inline-flex h-[22px] shrink-0 cursor-pointer items-center rounded-[6px] bg-white/90 px-2 text-[11.5px] font-medium leading-none text-[#007aff] shadow-[0_1px_1.5px_rgba(10,10,12,0.06)] transition-colors hover:bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#007aff]/30 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-white/[0.12] dark:text-[#0a84ff] dark:hover:bg-white/[0.18]"
                     >
                       {publishing
                         ? t('workbench.cloud.publishing', '发布中…')
@@ -918,7 +918,7 @@ export function WorkbenchCloudModal({
                   </div>
 
                   {showCommitInput && (
-                    <div className="mt-2 flex gap-1.5 px-0.5">
+                    <div className="mt-2 flex items-center gap-1.5 px-0.5">
                       <Input
                         type="text"
                         size="xs"
@@ -932,10 +932,12 @@ export function WorkbenchCloudModal({
                         className="min-w-0 flex-1"
                       />
                       <Button
+                        type="button"
+                        variant="outline"
                         size="xs"
                         disabled={publishing}
                         onClick={() => void handlePublishOrPush()}
-                        className="shrink-0"
+                        className="h-7 shrink-0 rounded-md border-input bg-background px-2.5 text-xs font-medium text-[#007aff] shadow-xs hover:bg-accent hover:text-[#007aff] dark:border-white/[0.14] dark:bg-white/[0.10] dark:text-[#0a84ff] dark:hover:bg-white/[0.16] dark:hover:text-[#0a84ff]"
                       >
                         {t('workbench.cloud.publish', '发布')}
                       </Button>
