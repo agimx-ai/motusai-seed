@@ -258,6 +258,8 @@ function updateTrayMenu() {
         onNewWorkbench: () => runtime?.openWorkbenchFromTray({ create: true }),
         onSelectApp: (appId) => runtime?.openWorkbenchFromTray({ appId }),
         onStopRecording: () => void runtime?.cancelAudio(),
+        onUploadDiagnosticPackage: () => handleNavigationRequest({ destination: 'diagnostics', action: 'upload' }),
+        onExportDiagnosticPackage: () => handleNavigationRequest({ destination: 'diagnostics', action: 'export' }),
         onQuit: () => {
           quitting = true
           app.quit()

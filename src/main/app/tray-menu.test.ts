@@ -43,6 +43,8 @@ describe('cross-platform tray icon & menu', () => {
     const onNewWorkbench = vi.fn();
     const onSelectApp = vi.fn();
     const onStopRecording = vi.fn();
+    const onUploadDiagnosticPackage = vi.fn();
+    const onExportDiagnosticPackage = vi.fn();
     const onQuit = vi.fn();
 
     const pinned = Array.from({ length: 15 }, (_, idx) => ({
@@ -59,6 +61,8 @@ describe('cross-platform tray icon & menu', () => {
       onNewWorkbench,
       onSelectApp,
       onStopRecording,
+      onUploadDiagnosticPackage,
+      onExportDiagnosticPackage,
       onQuit,
     });
 
@@ -69,6 +73,8 @@ describe('cross-platform tray icon & menu', () => {
     expect(labels).toContain('已置顶');
     expect(labels).not.toContain('最近使用');
     expect(labels.filter((l) => l!.startsWith('置顶应用 '))).toHaveLength(12);
+    expect(labels).toContain('上传诊断包…');
+    expect(labels).toContain('导出本地诊断包…');
     expect(labels.at(-1)).toBe('退出 MotusAI 小黑');
 
     const header = items.find((item) => item.label === '已置顶');
@@ -80,6 +86,12 @@ describe('cross-platform tray icon & menu', () => {
     const thirdPinned = items.find((item) => item.label === '置顶应用 3');
     thirdPinned?.click?.(undefined as never, undefined, {} as never);
     expect(onSelectApp).toHaveBeenCalledWith('app-3');
+
+    items.find((item) => item.label === '上传诊断包…')?.click?.(undefined as never, undefined, {} as never);
+    expect(onUploadDiagnosticPackage).toHaveBeenCalledTimes(1);
+
+    items.find((item) => item.label === '导出本地诊断包…')?.click?.(undefined as never, undefined, {} as never);
+    expect(onExportDiagnosticPackage).toHaveBeenCalledTimes(1);
 
     items.at(-1)?.click?.(undefined as never, undefined, {} as never);
     expect(onQuit).toHaveBeenCalledTimes(1);
@@ -102,6 +114,8 @@ describe('cross-platform tray icon & menu', () => {
       onNewWorkbench: vi.fn(),
       onSelectApp: vi.fn(),
       onStopRecording,
+      onUploadDiagnosticPackage: vi.fn(),
+      onExportDiagnosticPackage: vi.fn(),
       onQuit: vi.fn(),
     });
 
@@ -111,6 +125,8 @@ describe('cross-platform tray icon & menu', () => {
     expect(labels.filter((l) => l!.startsWith('Recent App '))).toHaveLength(8);
     expect(labels).toContain('Recording');
     expect(labels).toContain('Stop and cancel recording');
+    expect(labels).toContain('Upload Diagnostic Package…');
+    expect(labels).toContain('Export Diagnostic ZIP…');
     expect(labels.at(-1)).toBe('Quit MotusAI Seed');
 
     const stopItem = items.find((item) => item.label === 'Stop and cancel recording');

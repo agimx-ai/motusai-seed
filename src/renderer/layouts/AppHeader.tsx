@@ -66,7 +66,6 @@ export function AppHeader({
     { id: null, label: view === 'plugin-view' ? pageTitle ?? '' : selectedPlugin ? resolveSeedLocalizedText(selectedPlugin.name, locale) : '' },
     ...(navigation?.path ?? []),
   ];
-  const isWindows = window.motusWindow.platform === 'win32';
   const isMac = window.motusWindow.platform === 'darwin';
   const title =
     view === 'plugin-view'
@@ -369,14 +368,14 @@ export function AppHeader({
       : view === 'activity'
         ? activityActions
         : view === 'experience-tips' && !article
-          ? <div ref={experienceTipsActionsRef} className={`shrink-0 [-webkit-app-region:no-drag]${isWindows ? '' : ' ms-auto ps-3'}`} />
+          ? <div ref={experienceTipsActionsRef} className="shrink-0 [-webkit-app-region:no-drag] ms-auto ps-3" />
           : view === 'usage'
             ? profileActions
             : null;
 
   return (
     <header
-      className={`seed-app-header flex min-w-0 items-center${isWindows && view !== 'plugin-view' ? '' : ' justify-between'}${isMac ? ' seed-app-header--mac' : ''}${isMac && sidebarCollapsed ? ' seed-app-header--sidebar-collapsed' : ''}${!isMac && sidebarCollapsed ? ' seed-app-header--window-navigation-collapsed' : ''}`}
+      className={`seed-app-header flex min-w-0 items-center justify-between${isMac ? ' seed-app-header--mac' : ''}${isMac && sidebarCollapsed ? ' seed-app-header--sidebar-collapsed' : ''}${!isMac && sidebarCollapsed ? ' seed-app-header--window-navigation-collapsed' : ''}`}
     >
       {article ? (
         <button
@@ -422,11 +421,6 @@ export function AppHeader({
         </nav>
       ) : view === 'plugin-view' ? (
         <h1 className="m-0 min-w-0 truncate text-[13.5px] font-medium" title={title}>{title}</h1>
-      ) : isWindows ? (
-        <div className={`flex items-center [-webkit-app-region:no-drag] ${view === 'usage' ? 'gap-2' : 'gap-1'}`}>
-          <h1 className="m-0 text-[14px] font-medium">{title}</h1>
-          {actions}
-        </div>
       ) : (
         <h1 className="m-0 truncate text-[13.5px] font-medium">{title}</h1>
       )}
@@ -438,7 +432,7 @@ export function AppHeader({
         return <HeaderActionButton compact key={action.id} aria-label={action.label} onClick={action.onClick}>
           {Icon && <Icon size={size} strokeWidth={1.8} className={lowerIcon ? 'translate-y-[0.75px]' : undefined} aria-hidden="true" />}
         </HeaderActionButton>;
-      })}</div> : !isWindows && (actions || <span />)}
+      })}</div> : (actions || <span />)}
     </header>
   );
 }

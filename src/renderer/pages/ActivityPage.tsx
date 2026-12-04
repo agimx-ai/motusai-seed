@@ -65,7 +65,6 @@ export function ActivityActions({
   const containerRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const menuId = useId();
-  const isWindows = window.motusWindow.platform === 'win32';
 
   const openPackageDialog = (mode: DiagnosticPackageMode) => {
     setOpen(false);
@@ -116,10 +115,7 @@ export function ActivityActions({
         </HeaderActionButton>
         {open && (
           <div
-            className={cx(
-              'absolute top-[40px] z-10 w-max max-w-[calc(100vw-24px)] overflow-hidden rounded-[12px] border border-border bg-card p-1.5 shadow-[var(--overlay-shadow)]',
-              isWindows ? 'left-0' : 'right-0',
-            )}
+            className="absolute right-0 top-[40px] z-10 w-max max-w-[calc(100vw-24px)] overflow-hidden rounded-[12px] border border-border bg-card p-1.5 shadow-[var(--overlay-shadow)]"
             id={menuId}
             role="menu"
           >

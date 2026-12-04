@@ -21,6 +21,8 @@ export type BuildTrayMenuInput = {
   onNewWorkbench: () => void;
   onSelectApp: (appId: string) => void;
   onStopRecording: () => void;
+  onUploadDiagnosticPackage: () => void;
+  onExportDiagnosticPackage: () => void;
   onQuit: () => void;
 };
 
@@ -71,6 +73,9 @@ export function buildTrayMenuTemplate(input: BuildTrayMenuInput): MenuItemConstr
           { label: input.messages.stopRecording, click: input.onStopRecording },
         ]
       : []),
+    { type: 'separator' },
+    { label: input.messages.uploadDiagnosticPackage, click: input.onUploadDiagnosticPackage },
+    { label: input.messages.exportDiagnosticPackage, click: input.onExportDiagnosticPackage },
     { type: 'separator' },
     { label: nativeMenuLabel(input.messages.quitApp, input.displayName), click: input.onQuit },
   ];

@@ -6,7 +6,6 @@ export const HeaderActionButton = forwardRef<
   HTMLButtonElement,
   ComponentProps<typeof Button> & { compact?: boolean }
 >(function HeaderActionButton({ className, compact = false, variant = 'ghost', ...props }, ref) {
-  const isWindows = window.motusWindow.platform === 'win32';
   return (
     <Button
       ref={ref}
@@ -14,7 +13,7 @@ export const HeaderActionButton = forwardRef<
       size="icon"
       className={cn(
         'text-muted-foreground hover:text-foreground [-webkit-app-region:no-drag]',
-        compact ? 'size-7' : isWindows ? 'size-8' : 'size-9',
+        compact ? 'size-7' : 'size-9',
         className,
       )}
       {...props}

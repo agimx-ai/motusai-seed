@@ -669,4 +669,70 @@ describe('workbench header actions', () => {
       outsideTarget.remove();
     }
   });
+
+  it('uses the same justified title-left and actions-right header layout on Windows as macOS', async () => {
+    window.motusWindow = { platform: 'win32' } as any;
+    window.motusSeed = { snapshot: async () => ({ locale: 'zh-CN', languagePreference: 'zh-CN' }), subscribe: () => () => {} } as any;
+    workbenchSidebar.resetForTest({
+      loaded: true,
+      activeAppId: 'app-1',
+      creatingNew: false,
+      editMode: false,
+      apps: [
+        {
+          id: 'app-1',
+          name: '渠道填报工作台',
+          description: '',
+          icon: 'layout-grid',
+          pinned: false,
+          order: 0,
+          updatedAt: '2026-11-28T00:00:00Z',
+        },
+      ],
+    });
+
+    render(
+      <SeedI18nProvider>
+        <AppHeader
+          sidebarCollapsed={false}
+          view="workbench"
+          refreshing={false}
+          onBackToPlugins={vi.fn()}
+          onRefreshPlugins={vi.fn()}
+          onEditProfile={vi.fn()}
+          onAddCredits={vi.fn()}
+        />
+      </SeedI18nProvider>,
+    );
+
+    const header = screen.getByRole('banner');
+    expect(header.className).toContain('justify-between');
+    const heading = await screen.findByRole('heading', { name: '渠道填报工作台' });
+    const editBtn = await screen.findByRole('button', { name: '编辑' });
+    expect(heading.parentElement).toBe(header);
+    expect(editBtn.closest('header')).toBe(header);
+    expect(editBtn.parentElement).not.toBe(heading.parentElement);
+
+    cleanup();
+    render(
+      <SeedI18nProvider>
+        <AppHeader
+          sidebarCollapsed={false}
+          view="activity"
+          refreshing={false}
+          onBackToPlugins={vi.fn()}
+          onRefreshPlugins={vi.fn()}
+          onEditProfile={vi.fn()}
+          onAddCredits={vi.fn()}
+          activityActions={<button type="button">活动操作</button>}
+        />
+      </SeedI18nProvider>,
+    );
+    const activityHeader = screen.getByRole('banner');
+    expect(activityHeader.className).toContain('justify-between');
+    const activityHeading = await screen.findByRole('heading', { name: '活动记录' });
+    const activityBtn = screen.getByRole('button', { name: '活动操作' });
+    expect(activityHeading.parentElement).toBe(activityHeader);
+    expect(activityBtn.parentElement).toBe(activityHeader);
+  });
 });
