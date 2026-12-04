@@ -1,7 +1,7 @@
 import { fetchMcpClients } from './system/mcp-clients';
 import type { McpClientEntry } from '../shared/mcp-clients';
 import { join } from 'node:path';
-import { readFile, stat } from 'node:fs/promises';
+import { copyFile, mkdir, readFile, rm, stat } from 'node:fs/promises';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { app, BrowserWindow, clipboard, dialog, nativeTheme, net, powerSaveBlocker, shell, session } from 'electron';
 import { z } from 'zod';
@@ -122,7 +122,7 @@ import { AppAttentionController } from './system/app-attention';
 import { WorkbenchNotifications } from './system/workbench-notifications';
 import { mascotTiming, remainingMascotRunningMs } from './app/mascot-timing';
 import { SeedUpdater } from './app/updater';
-import { CloudDiagnosticUploader } from './cloud/cloud-diagnostic-uploader';
+import { CloudDiagnosticUploader, createCloudDiagnosticArchive } from './cloud/cloud-diagnostic-uploader';
 import { CreditBillingClient } from './cloud/credit-billing';
 import { invokeLocalCreditRelay } from './cloud/local-credit-relay';
 import { ObservationStore, errorDetails } from './observation-store';
@@ -2323,41 +2323,53 @@ export class SeedRuntime {
     await this.publishSnapshot();
   }
 
+  private async collectDiagnosticArchiveInputs(input: TerminalLogUploadRange) {
+    const endAt = new Date().toISOString();
+    const startAt = new Date(Date.now() - input.days * 24 * 60 * 60 * 1_000).toISOString();
+    const activity = await this.store.auditForDiagnostics(startAt, endAt);
+    const includeLatestRecording = input.includeLatestRecording !== false;
+    const userDataPath = app.getPath('userData');
+    return {
+      appName: buildConfig.appName,
+      appVersion: app.getVersion(),
+      platform: process.platform,
+      entries: activity.entries,
+      entryCount: activity.count,
+      plugins: this.installedPlugins.map((plugin) => ({
+        package_id: plugin.id,
+        version: plugin.version,
+        runtime_kind: plugin.runtimeKind,
+        enabled: plugin.enabled,
+        status: plugin.status,
+        capabilities: plugin.capabilities.map((capability) => capability.id),
+      })),
+      crashDumpDirectory: app.getPath('crashDumps'),
+      includeLatestRecording,
+      latestRecordingDirectory: includeLatestRecording ? join(userDataPath, 'recordings', 'latest') : undefined,
+      pluginDataDirectory: join(userDataPath, 'plugin-data'),
+      agentRuntimeSessionsDirectory: join(userDataPath, 'agent-runtime', 'sessions'),
+      startAt,
+      endAt,
+    };
+  }
+
   async uploadLogs(input: TerminalLogUploadRange) {
     if (this.logUploadAbortController) throw new Error('已有诊断包正在上传。');
     const accessToken = await this.cloudAccessToken();
     if (!this.user) throw new Error('请先登录 MotusAI Cloud 账号后再上传诊断包。');
-    const endAt = new Date().toISOString();
-    const startAt = new Date(Date.now() - input.days * 24 * 60 * 60 * 1_000).toISOString();
     const abortController = new AbortController();
     this.logUploadAbortController = abortController;
     try {
-      const activity = await this.store.auditForDiagnostics(startAt, endAt);
+      const collected = await this.collectDiagnosticArchiveInputs(input);
       const result = await this.logUploader.upload(
         {
+          ...collected,
           cloudUrl: this.seedCloudUrl,
           accessToken,
+          getAccessToken: (rejectedToken) => this.cloudAccessToken(rejectedToken),
           accountId: this.user.id,
           workDirectory: join(app.getPath('userData'), 'diagnostic-uploads'),
           days: input.days,
-          appName: buildConfig.appName,
-          appVersion: app.getVersion(),
-          platform: process.platform,
-          entries: activity.entries,
-          entryCount: activity.count,
-          plugins: this.installedPlugins.map((plugin) => ({
-            package_id: plugin.id,
-            version: plugin.version,
-            runtime_kind: plugin.runtimeKind,
-            enabled: plugin.enabled,
-            status: plugin.status,
-            capabilities: plugin.capabilities.map((capability) => capability.id),
-          })),
-          crashDumpDirectory: app.getPath('crashDumps'),
-          latestRecordingDirectory: join(app.getPath('userData'), 'recordings', 'latest'),
-          pluginDataDirectory: join(app.getPath('userData'), 'plugin-data'),
-          startAt,
-          endAt,
         },
         {
           signal: abortController.signal,
@@ -2386,6 +2398,32 @@ export class SeedRuntime {
         this.logUploadPhase = null;
         this.emit({ type: 'logs.upload.progress', progress: null });
       }
+    }
+  }
+
+  async exportLogs(input: TerminalLogUploadRange) {
+    const stamp = new Date().toISOString().replace(/[:T]/g, '-').slice(0, 16);
+    const defaultName = `motusai-seed-diagnostics-${stamp}.zip`;
+    const win = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0];
+    const saveOptions: Electron.SaveDialogOptions = {
+      title: '导出本地诊断包',
+      defaultPath: defaultName,
+      filters: [{ name: 'Diagnostic Archive', extensions: ['zip'] }],
+    };
+    const chosen = win ? await dialog.showSaveDialog(win, saveOptions) : await dialog.showSaveDialog(saveOptions);
+    if (chosen.canceled || !chosen.filePath) return false;
+    const targetPath = chosen.filePath.toLowerCase().endsWith('.zip') ? chosen.filePath : `${chosen.filePath}.zip`;
+    const workParent = join(app.getPath('userData'), 'diagnostic-uploads');
+    await mkdir(workParent, { recursive: true, mode: 0o700 });
+    const collected = await this.collectDiagnosticArchiveInputs(input);
+    const archive = await createCloudDiagnosticArchive(collected, workParent);
+    try {
+      await copyFile(archive.path, targetPath);
+      await this.store.auditSystem('logs.export', 'allowed', `本地诊断包已导出：${targetPath}`, 'write');
+      await this.publishSnapshot();
+      return { filePath: targetPath, fileSize: archive.fileSize };
+    } finally {
+      await rm(archive.directory, { recursive: true, force: true });
     }
   }
 

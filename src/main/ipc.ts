@@ -134,6 +134,7 @@ export function registerIpc(runtime: SeedRuntime) {
     runtime.queryUsageRecords(usageRecordsQuerySchema.parse(input)),
   );
   handle(ipcChannels.uploadLogs, (_event, input) => runtime.uploadLogs(terminalLogUploadRangeSchema.parse(input)));
+  handle(ipcChannels.exportLogs, (_event, input) => runtime.exportLogs(terminalLogUploadRangeSchema.parse(input)));
   handle(ipcChannels.cancelLogUpload, () => runtime.cancelLogUpload());
   handle(ipcChannels.refreshPluginCatalog, () => runtime.refreshPluginCatalog());
   handle(ipcChannels.loadMorePluginCatalog, () => runtime.loadMorePluginCatalog());

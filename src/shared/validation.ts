@@ -132,6 +132,7 @@ export const pluginAuditRecordSchema = z
 export const terminalLogUploadRangeSchema = z
   .object({
     days: z.union([z.literal(1), z.literal(3), z.literal(7)]),
+    includeLatestRecording: z.boolean().optional(),
   })
   .strict();
 

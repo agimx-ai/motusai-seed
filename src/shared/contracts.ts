@@ -144,8 +144,14 @@ export type TerminalLogUploadResult = {
   status: 'completed';
 };
 
+export type TerminalLogExportResult = {
+  filePath: string;
+  fileSize: number;
+};
+
 export type TerminalLogUploadRange = {
   days: 1 | 3 | 7;
+  includeLatestRecording?: boolean;
 };
 
 export type TerminalLogUploadProgress = {
@@ -597,6 +603,7 @@ export type SeedApi = {
   queryUsage(): Promise<UsageSummary>;
   queryUsageRecords(input?: UsageRecordsQueryInput): Promise<UsageRecordPage>;
   uploadLogs(input: TerminalLogUploadRange): Promise<TerminalLogUploadResult | false>;
+  exportLogs(input: TerminalLogUploadRange): Promise<TerminalLogExportResult | false>;
   cancelLogUpload(): Promise<boolean>;
   refreshPluginCatalog(): Promise<SeedCatalogPlugin[]>;
   loadMorePluginCatalog(): Promise<SeedCatalogPlugin[]>;
@@ -791,6 +798,7 @@ export const ipcChannels = {
   queryUsage: 'seed:usage:query',
   queryUsageRecords: 'seed:usage:records',
   uploadLogs: 'seed:logs:upload',
+  exportLogs: 'seed:logs:export',
   cancelLogUpload: 'seed:logs:cancel-upload',
   refreshPluginCatalog: 'seed:plugins:refresh-catalog',
   loadMorePluginCatalog: 'seed:plugins:load-more-catalog',

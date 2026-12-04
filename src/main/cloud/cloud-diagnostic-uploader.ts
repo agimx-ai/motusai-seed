@@ -10,17 +10,62 @@ import type { AuditEntry, TerminalLogUploadProgress, TerminalLogUploadResult } f
 import { snapshotDiagnosticJsonl } from './diagnostic-jsonl'
 
 type UploadSession = { upload_id: string; status: 'uploading' | 'completed' | 'aborted'; part_size: number; part_count: number; missing_parts: number[] }
-type Pending = { accountId: string; days: number; createdAt: string; idempotencyKey: string; fileSize: number; fileSha256: string; appVersion: string; uploadId?: string }
+type Pending = {
+  accountId: string
+  days: number
+  includeLatestRecording?: boolean
+  createdAt: string
+  idempotencyKey: string
+  fileSize: number
+  fileSha256: string
+  appVersion: string
+  uploadId?: string
+}
 type PluginInventoryEntry = { package_id: string; version: string; runtime_kind?: 'sandboxed-web' | 'native-host'; enabled: boolean; status: 'ready' | 'incompatible'; capabilities: string[] }
 type UploadInput = {
-  cloudUrl: string; accessToken: string; accountId: string; workDirectory: string; days: number
-  appName: string; appVersion: string; platform: NodeJS.Platform
-  entries: Iterable<AuditEntry> | AsyncIterable<AuditEntry>; entryCount: number
-  plugins?: PluginInventoryEntry[]; crashDumpDirectory?: string; latestRecordingDirectory?: string; pluginDataDirectory?: string; startAt: string; endAt: string
+  cloudUrl: string
+  accessToken?: string
+  getAccessToken?: (rejectedToken?: string) => Promise<string>
+  accountId: string
+  workDirectory: string
+  days: number
+  includeLatestRecording?: boolean
+  appName: string
+  appVersion: string
+  platform: NodeJS.Platform
+  entries: Iterable<AuditEntry> | AsyncIterable<AuditEntry>
+  entryCount: number
+  plugins?: PluginInventoryEntry[]
+  crashDumpDirectory?: string
+  latestRecordingDirectory?: string
+  pluginDataDirectory?: string
+  agentRuntimeSessionsDirectory?: string
+  startAt: string
+  endAt: string
 }
 type UploadOptions = { signal?: AbortSignal; onProgress?: (progress: TerminalLogUploadProgress) => void }
+export type DiagnosticUploaderOptions = {
+  partConcurrency?: number
+  partMaxRetries?: number
+  partRetryBaseMs?: number
+  requestTimeoutMs?: number
+  completeTimeoutMs?: number
+  resumeMaxAgeMs?: number
+}
 type ZipArchive = Transform & { append(body: Buffer | Readable, options: { name: string; date: Date }): void; finalize(): Promise<void> }
 export const diagnosticUploadMaxBytes = 512 * 1024 * 1024
+const DEFAULT_RESUME_MAX_AGE_MS = 30 * 60 * 1000
+const DEFAULT_REQUEST_TIMEOUT_MS = 30_000
+const DEFAULT_COMPLETE_TIMEOUT_MS = 60_000
+const DEFAULT_PART_CONCURRENCY = 3
+const DEFAULT_PART_MAX_RETRIES = 2
+const DEFAULT_PART_RETRY_BASE_MS = 250
+
+class DiagnosticHttpError extends Error {
+  constructor(message: string, readonly retryable: boolean) {
+    super(message)
+  }
+}
 
 export function assertDiagnosticArchiveSize(fileSize: number) {
   if (fileSize > diagnosticUploadMaxBytes) throw new Error('诊断包超过 512 MiB，请缩小记录范围后重试。')
@@ -40,12 +85,43 @@ function entriesJson<T>(entries: Iterable<T> | AsyncIterable<T>) {
 }
 function archiveFactory() {
   const Constructor = (archiverModule as unknown as { ZipArchive: new (options: unknown) => ZipArchive }).ZipArchive
-  return new Constructor({ zlib: { level: 9 } })
+  return new Constructor({ zlib: { level: 6 } })
 }
 async function fileSha256(path: string) {
   const hash = createHash('sha256')
   for await (const chunk of createReadStream(path)) hash.update(chunk as Buffer)
   return hash.digest('hex')
+}
+
+function isAbortError(error: unknown): boolean {
+  return error instanceof Error && (error.name === 'AbortError' || error.name === 'TimeoutError')
+}
+
+function isRetryableStatus(status: number): boolean {
+  return status === 408 || status === 429 || status >= 500
+}
+
+async function waitWithAbort(ms: number, signal?: AbortSignal): Promise<void> {
+  if (ms <= 0) return
+  if (signal?.aborted) throw signal.reason ?? new DOMException('Aborted', 'AbortError')
+  await new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort)
+      resolve()
+    }, ms)
+    const onAbort = () => {
+      clearTimeout(timer)
+      reject(signal?.reason ?? new DOMException('Aborted', 'AbortError'))
+    }
+    signal?.addEventListener('abort', onAbort, { once: true })
+  })
+}
+
+function combineSignals(userSignal: AbortSignal | undefined, timeoutMs: number): AbortSignal {
+  const timeoutSignal = AbortSignal.timeout(timeoutMs)
+  if (!userSignal) return timeoutSignal
+  if (typeof AbortSignal.any === 'function') return AbortSignal.any([userSignal, timeoutSignal])
+  return userSignal
 }
 
 async function recentCrashDumps(directory: string | undefined, startAt: string, endAt: string, maxBytes: number) {
@@ -127,42 +203,105 @@ async function snapshotLatestRecording(source: string | undefined, destination: 
   return files.map((file) => ({ name: file.name, path: join(destination, file.name), size: file.metadata.size }))
 }
 
-export async function createCloudDiagnosticArchive(input: Pick<UploadInput, 'appName' | 'appVersion' | 'platform' | 'entries' | 'entryCount' | 'plugins' | 'crashDumpDirectory' | 'latestRecordingDirectory' | 'pluginDataDirectory' | 'startAt' | 'endAt'>, temporaryParent = tmpdir(), signal?: AbortSignal) {
+export async function createCloudDiagnosticArchive(
+  input: Pick<
+    UploadInput,
+    | 'appName'
+    | 'appVersion'
+    | 'platform'
+    | 'entries'
+    | 'entryCount'
+    | 'plugins'
+    | 'crashDumpDirectory'
+    | 'latestRecordingDirectory'
+    | 'includeLatestRecording'
+    | 'pluginDataDirectory'
+    | 'agentRuntimeSessionsDirectory'
+    | 'startAt'
+    | 'endAt'
+  >,
+  temporaryParent = tmpdir(),
+  signal?: AbortSignal,
+) {
   const directory = await mkdtemp(join(temporaryParent, 'motusai-seed-diagnostics-'))
   const path = join(directory, 'diagnostics.zip')
   const generatedAt = new Date()
   const archiveDate = new Date('1980-01-01T00:00:00.000Z')
   try {
     const recordingDirectory = join(directory, 'recordings', 'latest')
-    const recordings = await snapshotLatestRecording(input.latestRecordingDirectory, recordingDirectory)
+    const recordingSource = input.includeLatestRecording === false ? undefined : input.latestRecordingDirectory
+    const recordings = await snapshotLatestRecording(recordingSource, recordingDirectory)
     const recordingBytes = recordings.reduce((total, recording) => total + recording.size, 0)
-    const jsonlDirectory = join(directory, 'plugin-jsonl')
-    const jsonlFiles = await snapshotDiagnosticJsonl(input.pluginDataDirectory, jsonlDirectory, input.startAt, input.endAt,
-      diagnosticUploadMaxBytes - recordingBytes, signal)
-    const jsonlBytes = jsonlFiles.reduce((total, file) => total + file.size, 0)
-    const crashDumps = await recentCrashDumps(input.crashDumpDirectory, input.startAt, input.endAt, Math.max(0, 448 * 1024 * 1024 - recordingBytes - jsonlBytes))
+
+    const pluginJsonlDirectory = join(directory, 'plugin-jsonl')
+    const pluginSnapshot = await snapshotDiagnosticJsonl(
+      input.pluginDataDirectory,
+      pluginJsonlDirectory,
+      input.startAt,
+      input.endAt,
+      diagnosticUploadMaxBytes - recordingBytes,
+      signal,
+    )
+    const pluginJsonlBytes = pluginSnapshot.files.reduce((total, file) => total + file.size, 0)
+
+    const agentJsonlDirectory = join(directory, 'agent-runtime-jsonl')
+    const agentSnapshot = await snapshotDiagnosticJsonl(
+      input.agentRuntimeSessionsDirectory,
+      agentJsonlDirectory,
+      input.startAt,
+      input.endAt,
+      Math.max(0, diagnosticUploadMaxBytes - recordingBytes - pluginJsonlBytes),
+      signal,
+    )
+    const agentJsonlBytes = agentSnapshot.files.reduce((total, file) => total + file.size, 0)
+
+    const truncatedFiles = [
+      ...pluginSnapshot.truncatedFiles.map((name) => `plugins/data/${name}`),
+      ...agentSnapshot.truncatedFiles.map((name) => `agent-runtime/sessions/${name}`),
+    ]
+
+    const crashDumps = await recentCrashDumps(
+      input.crashDumpDirectory,
+      input.startAt,
+      input.endAt,
+      Math.max(0, 448 * 1024 * 1024 - recordingBytes - pluginJsonlBytes - agentJsonlBytes),
+    )
+
     const archive = archiveFactory()
     const writing = pipeline(archive, createWriteStream(path, { mode: 0o600 }))
     archive.append(json({
-      schema_version: 1, generated_at: generatedAt.toISOString(),
+      schema_version: 1,
+      generated_at: generatedAt.toISOString(),
       app: { name: input.appName, version: input.appVersion },
-      system: { platform: input.platform, architecture: arch(), os_release: release(),
-        node: process.versions.node, electron: process.versions.electron, chrome: process.versions.chrome },
-      activity_range: { start_at: input.startAt, end_at: input.endAt }, record_count: input.entryCount,
+      system: {
+        platform: input.platform,
+        architecture: arch(),
+        os_release: release(),
+        node: process.versions.node,
+        electron: process.versions.electron,
+        chrome: process.versions.chrome,
+      },
+      activity_range: { start_at: input.startAt, end_at: input.endAt },
+      record_count: input.entryCount,
       crash_dump_count: crashDumps.length,
       recording_file_count: recordings.length,
-      plugin_jsonl_file_count: jsonlFiles.length,
+      plugin_jsonl_file_count: pluginSnapshot.files.length,
+      agent_runtime_jsonl_file_count: agentSnapshot.files.length,
+      truncated_jsonl_file_count: truncatedFiles.length,
+      ...(truncatedFiles.length ? { truncated_jsonl_files: truncatedFiles.slice(0, 50) } : {}),
       plugin_jsonl_selection: 'complete_files_with_records_in_activity_range',
     }), { name: 'system/manifest.json', date: archiveDate })
     archive.append(entriesJson(input.entries), { name: 'activity/records.json', date: archiveDate })
     archive.append(json({ plugins: input.plugins || [] }), { name: 'plugins/inventory.json', date: archiveDate })
     for (const recording of recordings) archive.append(createReadStream(recording.path), { name: `recordings/latest/${recording.name}`, date: archiveDate })
-    for (const file of jsonlFiles) archive.append(createReadStream(file.path), { name: `plugins/data/${file.name}`, date: archiveDate })
+    for (const file of pluginSnapshot.files) archive.append(createReadStream(file.path), { name: `plugins/data/${file.name}`, date: archiveDate })
+    for (const file of agentSnapshot.files) archive.append(createReadStream(file.path), { name: `agent-runtime/sessions/${file.name}`, date: archiveDate })
     for (const dump of crashDumps) archive.append(createReadStream(dump.path), { name: `crashes/${dump.name}`, date: archiveDate })
     await archive.finalize()
     await writing
     await rm(join(directory, 'recordings'), { recursive: true, force: true })
-    await rm(jsonlDirectory, { recursive: true, force: true })
+    await rm(pluginJsonlDirectory, { recursive: true, force: true })
+    await rm(agentJsonlDirectory, { recursive: true, force: true })
     const fileSize = (await stat(path)).size
     assertDiagnosticArchiveSize(fileSize)
     return { path, directory, fileSize, fileSha256: await fileSha256(path), generatedAt }
@@ -191,10 +330,29 @@ function validSession(value: unknown): value is UploadSession {
 }
 
 export class CloudDiagnosticUploader {
-  constructor(private readonly fetcher: typeof fetch = fetch) {}
+  private readonly partConcurrency: number
+  private readonly partMaxRetries: number
+  private readonly partRetryBaseMs: number
+  private readonly requestTimeoutMs: number
+  private readonly completeTimeoutMs: number
+  private readonly resumeMaxAgeMs: number
+
+  constructor(
+    private readonly fetcher: typeof fetch = fetch,
+    options: DiagnosticUploaderOptions = {},
+  ) {
+    this.partConcurrency = Math.max(1, Math.min(8, Math.trunc(options.partConcurrency ?? DEFAULT_PART_CONCURRENCY)))
+    this.partMaxRetries = Math.max(0, Math.min(5, Math.trunc(options.partMaxRetries ?? DEFAULT_PART_MAX_RETRIES)))
+    this.partRetryBaseMs = Math.max(10, Math.trunc(options.partRetryBaseMs ?? DEFAULT_PART_RETRY_BASE_MS))
+    this.requestTimeoutMs = Math.max(1_000, Math.trunc(options.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS))
+    this.completeTimeoutMs = Math.max(1_000, Math.trunc(options.completeTimeoutMs ?? DEFAULT_COMPLETE_TIMEOUT_MS))
+    this.resumeMaxAgeMs = Math.max(1_000, Math.trunc(options.resumeMaxAgeMs ?? DEFAULT_RESUME_MAX_AGE_MS))
+  }
 
   async upload(input: UploadInput, options: UploadOptions = {}): Promise<TerminalLogUploadResult> {
-    if (!input.accessToken) throw new Error('请先登录 MotusAI Cloud 账号后再上传诊断包。')
+    let activeToken = input.getAccessToken ? await input.getAccessToken() : (input.accessToken || '')
+    if (!activeToken) throw new Error('请先登录 MotusAI Cloud 账号后再上传诊断包。')
+
     const accountKey = createHash('sha256').update(input.accountId).digest('hex')
     const directory = join(input.workDirectory, accountKey)
     await mkdir(directory, { recursive: true, mode: 0o700 })
@@ -207,28 +365,82 @@ export class CloudDiagnosticUploader {
     const statePath = join(directory, 'pending.json')
     const archivePath = join(directory, 'diagnostics.zip')
     const baseUrl = `${input.cloudUrl.replace(/\/+$/, '')}/api/v1/diagnostics/uploads`
-    const headers = { Authorization: `Bearer ${input.accessToken}`, Accept: 'application/json' }
-    const request = async (url: string, init: RequestInit): Promise<unknown> => {
-      const response = await this.fetcher(url, {
-        ...init, headers: { ...headers, ...init.headers },
-        signal: init.method === 'DELETE' ? undefined : options.signal,
-      })
-      const payload = response.status === 204 ? null : await response.json().catch(() => null) as { message?: string } | null
-      if (!response.ok) {
-        if (response.status === 401) throw new Error('MotusAI Cloud 登录已失效，请重新登录后再上传诊断包。')
-        throw new Error(payload?.message || `诊断包上传请求失败（${response.status}）。`)
+
+    const request = async (
+      url: string,
+      init: RequestInit,
+      timeoutMs = this.requestTimeoutMs,
+      maxRetries = 0,
+    ): Promise<unknown> => {
+      let refreshed = false
+      let attempt = 0
+      while (true) {
+        if (init.method !== 'DELETE' && options.signal?.aborted) {
+          throw options.signal.reason ?? new DOMException('诊断包上传已取消。', 'AbortError')
+        }
+        const tokenUsed = activeToken
+        const requestSignal = init.method === 'DELETE'
+          ? AbortSignal.timeout(timeoutMs)
+          : combineSignals(options.signal, timeoutMs)
+        try {
+          const response = await this.fetcher(url, {
+            ...init,
+            headers: {
+              Authorization: `Bearer ${tokenUsed}`,
+              Accept: 'application/json',
+              ...init.headers,
+            },
+            signal: requestSignal,
+          })
+          const payload = response.status === 204 ? null : await response.json().catch(() => null) as { message?: string } | null
+          if (response.status === 401 && !refreshed && input.getAccessToken && init.method !== 'DELETE') {
+            refreshed = true
+            activeToken = await input.getAccessToken(tokenUsed)
+            if (activeToken) continue
+          }
+          if (!response.ok) {
+            if (isRetryableStatus(response.status)) {
+              throw new DiagnosticHttpError(payload?.message || `诊断包上传请求失败（${response.status}）。`, true)
+            }
+            if (response.status === 401) {
+              throw new DiagnosticHttpError('MotusAI Cloud 登录已失效，请重新登录后再上传诊断包。', false)
+            }
+            throw new DiagnosticHttpError(payload?.message || `诊断包上传请求失败（${response.status}）。`, false)
+          }
+          return payload
+        } catch (error) {
+          if (init.method !== 'DELETE' && options.signal?.aborted) {
+            throw error
+          }
+          const retryable = !(error instanceof DiagnosticHttpError) || error.retryable
+          if (attempt < maxRetries && retryable) {
+            attempt += 1
+            await waitWithAbort(this.partRetryBaseMs * 2 ** (attempt - 1), options.signal)
+            continue
+          }
+          if (isAbortError(error) && options.signal?.aborted) throw error
+          throw error
+        }
       }
-      return payload
     }
+
     let pending: Pending | null = null
     try {
       pending = JSON.parse(await readFile(statePath, 'utf8')) as Pending
     } catch { /* No pending upload. */ }
-    if (pending && (pending.accountId !== input.accountId || pending.days !== input.days
-      || !Number.isFinite(Date.parse(pending.createdAt)) || Date.now() - Date.parse(pending.createdAt) > 7 * 24 * 60 * 60 * 1000
-      || pending.appVersion !== input.appVersion || (await stat(archivePath).catch(() => null))?.size !== pending.fileSize
-      || (await fileSha256(archivePath)) !== pending.fileSha256)) {
-      if (pending.uploadId) await request(`${baseUrl}/${pending.uploadId}`, { method: 'DELETE', signal: undefined }).catch(() => undefined)
+    const includeRecording = input.includeLatestRecording ?? true
+    if (
+      pending &&
+      (pending.accountId !== input.accountId ||
+        pending.days !== input.days ||
+        (pending.includeLatestRecording ?? true) !== includeRecording ||
+        !Number.isFinite(Date.parse(pending.createdAt)) ||
+        Date.now() - Date.parse(pending.createdAt) > this.resumeMaxAgeMs ||
+        pending.appVersion !== input.appVersion ||
+        (await stat(archivePath).catch(() => null))?.size !== pending.fileSize ||
+        (await fileSha256(archivePath)) !== pending.fileSha256)
+    ) {
+      if (pending.uploadId) await request(`${baseUrl}/${pending.uploadId}`, { method: 'DELETE' }).catch(() => undefined)
       await rm(statePath, { force: true })
       await rm(archivePath, { force: true })
       pending = null
@@ -239,8 +451,16 @@ export class CloudDiagnosticUploader {
       try {
         await rm(archivePath, { force: true })
         await rename(archive.path, archivePath)
-        pending = { accountId: input.accountId, days: input.days, createdAt: new Date().toISOString(), idempotencyKey: randomUUID(),
-          fileSize: archive.fileSize, fileSha256: archive.fileSha256, appVersion: input.appVersion }
+        pending = {
+          accountId: input.accountId,
+          days: input.days,
+          includeLatestRecording: includeRecording,
+          createdAt: new Date().toISOString(),
+          idempotencyKey: randomUUID(),
+          fileSize: archive.fileSize,
+          fileSha256: archive.fileSha256,
+          appVersion: input.appVersion,
+        }
         await savePending(statePath, pending)
       } finally {
         await rm(archive.directory, { recursive: true, force: true })
@@ -249,9 +469,14 @@ export class CloudDiagnosticUploader {
     let session: UploadSession | null = null
     try {
       const created = await request(baseUrl, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ idempotency_key: pending.idempotencyKey, file_size: pending.fileSize,
-          file_sha256: pending.fileSha256, client_version: pending.appVersion }),
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          idempotency_key: pending.idempotencyKey,
+          file_size: pending.fileSize,
+          file_sha256: pending.fileSha256,
+          client_version: pending.appVersion,
+        }),
       })
       if (!validSession(created)) throw new Error('云端返回的诊断上传会话无效。')
       session = created
@@ -268,33 +493,56 @@ export class CloudDiagnosticUploader {
         session = fetched
       }
       if (session.status === 'uploading') {
-        const missing = session.missing_parts
-        const transferred = pending.fileSize - missing.reduce((total, part) =>
-          total + Math.min(session!.part_size, pending!.fileSize - (part - 1) * session!.part_size), 0)
+        const activeSession = session
+        const activePending = pending
+        const missing = [...activeSession.missing_parts]
+        const transferred = activePending.fileSize - missing.reduce((total, part) =>
+          total + Math.min(activeSession.part_size, activePending.fileSize - (part - 1) * activeSession.part_size), 0)
         let uploaded = transferred
-        const progress = () => options.onProgress?.({ phase: 'uploading', percent: Math.floor(uploaded / pending!.fileSize * 100),
-          transferred: uploaded, total: pending!.fileSize })
+        const progress = () => options.onProgress?.({
+          phase: 'uploading',
+          percent: Math.floor((uploaded / activePending.fileSize) * 100),
+          transferred: uploaded,
+          total: activePending.fileSize,
+        })
         progress()
         const file = await open(archivePath, 'r')
         try {
-          for (const part of missing) {
-            if (options.signal?.aborted) throw new DOMException('诊断包上传已取消。', 'AbortError')
-            const length = Math.min(session.part_size, pending.fileSize - (part - 1) * session.part_size)
-            const bytes = Buffer.alloc(length)
-            const { bytesRead } = await file.read(bytes, 0, length, (part - 1) * session.part_size)
-            if (bytesRead !== length) throw new Error('本地诊断包已发生变化，请重试。')
-            await request(`${baseUrl}/${session.upload_id}/parts/${part}`, {
-              method: 'PUT', headers: { 'Content-Type': 'application/octet-stream',
-                'X-Part-SHA256': createHash('sha256').update(bytes).digest('hex') }, body: new Uint8Array(bytes),
-            })
-            uploaded += length
-            progress()
-          }
+          let cursor = 0
+          const workerCount = Math.min(this.partConcurrency, missing.length)
+          await Promise.all(
+            Array.from({ length: workerCount }, async () => {
+              while (cursor < missing.length) {
+                if (options.signal?.aborted) throw options.signal.reason ?? new DOMException('诊断包上传已取消。', 'AbortError')
+                const part = missing[cursor++]!
+                const length = Math.min(activeSession.part_size, activePending.fileSize - (part - 1) * activeSession.part_size)
+                const bytes = Buffer.alloc(length)
+                const { bytesRead } = await file.read(bytes, 0, length, (part - 1) * activeSession.part_size)
+                if (bytesRead !== length) throw new Error('本地诊断包已发生变化，请重试。')
+                const partSha = createHash('sha256').update(bytes).digest('hex')
+                await request(
+                  `${baseUrl}/${activeSession.upload_id}/parts/${part}`,
+                  {
+                    method: 'PUT',
+                    headers: {
+                      'Content-Type': 'application/octet-stream',
+                      'X-Part-SHA256': partSha,
+                    },
+                    body: new Uint8Array(bytes),
+                  },
+                  this.requestTimeoutMs,
+                  this.partMaxRetries,
+                )
+                uploaded += length
+                progress()
+              }
+            }),
+          )
         } finally {
           await file.close()
         }
-        options.onProgress?.({ phase: 'completing', percent: 100, transferred: pending.fileSize, total: pending.fileSize })
-        const completed = await request(`${baseUrl}/${session.upload_id}/complete`, { method: 'POST' })
+        options.onProgress?.({ phase: 'completing', percent: 100, transferred: activePending.fileSize, total: activePending.fileSize })
+        const completed = await request(`${baseUrl}/${activeSession.upload_id}/complete`, { method: 'POST' }, this.completeTimeoutMs, 1)
         if (!completed || typeof completed !== 'object' || (completed as { status?: string }).status !== 'completed')
           throw new Error('云端未确认诊断包合并完成。')
       }
@@ -304,7 +552,7 @@ export class CloudDiagnosticUploader {
       return { uploadId: session.upload_id, status: 'completed' }
     } catch (error) {
       if (options.signal?.aborted) {
-        if (session?.status === 'uploading') await request(`${baseUrl}/${session.upload_id}`, { method: 'DELETE', signal: undefined }).catch(() => undefined)
+        if (session?.status === 'uploading') await request(`${baseUrl}/${session.upload_id}`, { method: 'DELETE' }).catch(() => undefined)
         await rm(statePath, { force: true })
         await rm(archivePath, { force: true })
       }

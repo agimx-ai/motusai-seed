@@ -386,6 +386,15 @@
     "uploadingLogs": "Uploading diagnostic package…",
     "uploadLogsTitle": "Upload diagnostic package",
     "uploadLogsDescription": "Upload diagnostic information to MotusAI Cloud to help troubleshoot issues.",
+    "exportLogs": "Export diagnostic ZIP",
+    "exportLogsTitle": "Export diagnostic ZIP",
+    "exportLogsDescription": "Save diagnostic information to a local ZIP archive for offline troubleshooting.",
+    "uploadCompletedTitle": "Diagnostic package uploaded",
+    "uploadCompletedDescription": "Share the reference ID below with support so they can locate your logs.",
+    "uploadIdLabel": "Reference ID",
+    "copyUploadId": "Copy ID",
+    "uploadIdCopied": "Copied",
+    "done": "Done",
     "uploadRange": "Record range",
     "uploadRangeDays": "Last {{count}} day",
     "uploadRangeDays_other": "Last {{count}} days",
@@ -682,6 +691,7 @@
     "audioLowDiskSpace": "Low disk space: local audio recording paused (live transcription continues)",
     "activityCleared": "Activity log cleared",
     "logsUploaded": "Diagnostic package uploaded",
+    "logsExported": "Diagnostic ZIP exported",
     "settingUpdated": "Settings updated"
   },
   "notificationCenter": {

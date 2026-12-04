@@ -356,11 +356,11 @@ describe('cloud diagnostic uploader', () => {
       throw new Error(`Unexpected request: ${init?.method} ${path}`)
     }) as unknown as typeof fetch
     try {
-      await expect(new CloudDiagnosticUploader(fetcher).upload({ ...input(workDirectory), latestRecordingDirectory, pluginDataDirectory })).rejects.toThrow('network interrupted')
+      await expect(new CloudDiagnosticUploader(fetcher, { partMaxRetries: 0, partConcurrency: 1 }).upload({ ...input(workDirectory), latestRecordingDirectory, pluginDataDirectory })).rejects.toThrow('network interrupted')
       expect(sent).toEqual([1])
       await saveRecording(join(workDirectory, 'recordings'), 'mixed', 20)
       await appendFile(sessionPath, JSON.stringify({ timestamp: entries[0]!.timestamp, content: 'Later change' }) + '\n')
-      const result = await new CloudDiagnosticUploader(fetcher).upload({ ...input(workDirectory), entries: [], latestRecordingDirectory, pluginDataDirectory })
+      const result = await new CloudDiagnosticUploader(fetcher, { partMaxRetries: 0, partConcurrency: 1 }).upload({ ...input(workDirectory), entries: [], latestRecordingDirectory, pluginDataDirectory })
       expect(result.status).toBe('completed')
       expect(ids).toHaveLength(2)
       expect(ids[0]).toBe(ids[1])
@@ -409,5 +409,223 @@ describe('cloud diagnostic uploader', () => {
     expect(await new CloudDiagnosticUploader(fetcher).upload(input(root))).toMatchObject({ status: 'completed' })
     expect(await readdir(accountDirectory)).toEqual(['keep.txt'])
     expect(await readFile(join(accountDirectory, 'keep.txt'), 'utf8')).toBe('unrelated')
+  })
+
+  it('collects built-in agent-runtime sessions, redacts secrets, and prioritizes newest files under budget', async () => {
+    const root = await recordingRoot()
+    const pluginDataDirectory = join(root, 'plugin-data')
+    const agentRuntimeSessionsDirectory = join(root, 'agent-runtime', 'sessions')
+    await mkdir(join(agentRuntimeSessionsDirectory, 'builtin.workbench', 'app-1'), { recursive: true })
+    await mkdir(join(pluginDataDirectory, 'com.example.search'), { recursive: true })
+
+    const newestAgentFile = join(agentRuntimeSessionsDirectory, 'builtin.workbench', 'app-1', 'session-new.jsonl')
+    const olderAgentFile = join(agentRuntimeSessionsDirectory, 'builtin.workbench', 'app-1', 'session-old.jsonl')
+    await writeFile(
+      newestAgentFile,
+      [
+        JSON.stringify({ timestamp: '2026-08-30T10:00:00.000Z', header: 'Authorization: Bearer secret_token_1234567890abcdef' }),
+        JSON.stringify({ timestamp: '2026-08-30T10:01:00.000Z', api_key: 'sk-1234567890abcdefghij123456' }),
+      ].join('\n') + '\n',
+    )
+    await writeFile(
+      olderAgentFile,
+      JSON.stringify({ timestamp: '2026-08-29T01:00:00.000Z', text: 'older padding '.repeat(300) }) + '\n',
+    )
+
+    const archive = await createCloudDiagnosticArchive({
+      ...input('/unused'),
+      pluginDataDirectory,
+      agentRuntimeSessionsDirectory,
+    })
+    try {
+      const zip = await unzipper.Open.buffer(await readFile(archive.path))
+      const entry = zip.files.find((f) => f.path === 'agent-runtime/sessions/builtin.workbench/app-1/session-new.jsonl')
+      expect(entry).toBeTruthy()
+      const content = (await entry!.buffer()).toString('utf8')
+      expect(content).toContain('Bearer [REDACTED]')
+      expect(content).not.toContain('secret_token_1234567890abcdef')
+      expect(content).not.toContain('sk-1234567890abcdefghij123456')
+      const manifest = JSON.parse((await zip.files.find((f) => f.path === 'system/manifest.json')!.buffer()).toString())
+      expect(manifest.agent_runtime_jsonl_file_count).toBe(2)
+    } finally {
+      await rm(archive.directory, { recursive: true, force: true })
+    }
+
+    const { snapshotDiagnosticJsonl } = await import('./diagnostic-jsonl')
+    const capped = await snapshotDiagnosticJsonl(
+      agentRuntimeSessionsDirectory,
+      join(root, 'capped-out'),
+      input('/unused').startAt,
+      input('/unused').endAt,
+      500,
+    )
+    expect(capped.files.map((f) => f.name)).toEqual(['builtin.workbench/app-1/session-new.jsonl'])
+    expect(capped.truncatedFiles).toEqual(['builtin.workbench/app-1/session-old.jsonl'])
+  })
+
+  it('refreshes expired 401 tokens, retries transient 503 parts, and runs multi-part uploads concurrently', async () => {
+    const workDirectory = await mkdtemp(join(tmpdir(), 'seed-upload-retry-'))
+    const bigEntry: AuditEntry = {
+      id: 'big-1',
+      timestamp: '2026-08-30T00:00:00.000Z',
+      source: 'system',
+      operation: 'files.read_file',
+      relativePath: '.',
+      outcome: 'allowed',
+      summary: `${Math.random()} `.repeat(400),
+    }
+    let fileSize = 0
+    const stored = new Map<number, Uint8Array>()
+    let failedPart1Once = false
+    let expiredOnce = false
+    let inFlightPuts = 0
+    let maxInFlightPuts = 0
+    const getAccessToken = vi.fn(async (rejected?: string) => (rejected ? 'fresh-token' : 'stale-token'))
+
+    const response = (body: unknown, status = 200) =>
+      new Response(body === null ? null : JSON.stringify(body), {
+        status,
+        headers: { 'Content-Type': 'application/json' },
+      })
+
+    const fetcher = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+      const path = String(url)
+      const auth = (init?.headers as Record<string, string>)?.Authorization
+      if (init?.method === 'POST' && path.endsWith('/uploads')) {
+        fileSize = JSON.parse(String(init.body)).file_size
+        return response({
+          upload_id: '22222222-2222-2222-2222-222222222222',
+          status: 'uploading',
+          part_size: 128,
+          part_count: Math.ceil(fileSize / 128),
+          missing_parts: Array.from({ length: Math.ceil(fileSize / 128) }, (_, i) => i + 1),
+        }, 201)
+      }
+      if (init?.method === 'GET') {
+        return response({
+          upload_id: '22222222-2222-2222-2222-222222222222',
+          status: 'uploading',
+          part_size: 128,
+          part_count: Math.ceil(fileSize / 128),
+          missing_parts: Array.from({ length: Math.ceil(fileSize / 128) }, (_, i) => i + 1),
+        })
+      }
+      if (init?.method === 'PUT') {
+        if (!expiredOnce && auth === 'Bearer stale-token') {
+          expiredOnce = true
+          return response({ message: 'expired' }, 401)
+        }
+        const part = Number(path.split('/').at(-1))
+        if (part === 1 && !failedPart1Once) {
+          failedPart1Once = true
+          return response({ message: 'temporary unavailable' }, 503)
+        }
+        inFlightPuts += 1
+        maxInFlightPuts = Math.max(maxInFlightPuts, inFlightPuts)
+        await new Promise((r) => setTimeout(r, 15))
+        inFlightPuts -= 1
+        stored.set(part, new Uint8Array(init.body as Uint8Array))
+        return response(null, 204)
+      }
+      if (init?.method === 'POST' && path.endsWith('/complete')) {
+        return response({ upload_id: '22222222-2222-2222-2222-222222222222', status: 'completed' })
+      }
+      throw new Error(`Unexpected request: ${init?.method} ${path}`)
+    }) as unknown as typeof fetch
+
+    try {
+      const uploader = new CloudDiagnosticUploader(fetcher, {
+        partConcurrency: 3,
+        partMaxRetries: 2,
+        partRetryBaseMs: 10,
+      })
+      const result = await uploader.upload({
+        ...input(workDirectory),
+        entries: Array.from({ length: 12 }, (_, idx) => ({ ...bigEntry, id: `big-${idx}`, summary: `entry-${idx}-${createHash('sha256').update(String(idx)).digest('hex').repeat(8)}` })),
+        entryCount: 12,
+        getAccessToken,
+      })
+      expect(result).toEqual({ uploadId: '22222222-2222-2222-2222-222222222222', status: 'completed' })
+      expect(getAccessToken).toHaveBeenCalledWith('stale-token')
+      expect(failedPart1Once).toBe(true)
+      expect(maxInFlightPuts).toBeGreaterThanOrEqual(2)
+    } finally {
+      await rm(workDirectory, { recursive: true, force: true })
+    }
+  })
+
+  it('rebuilds a stale pending archive older than resumeMaxAgeMs instead of re-uploading old logs', async () => {
+    const workDirectory = await mkdtemp(join(tmpdir(), 'seed-upload-stale-'))
+    const calls: string[] = []
+    const fetcher = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+      const path = String(url)
+      calls.push(`${init?.method} ${path}`)
+      if (init?.method === 'DELETE') return responseNull(204)
+      if (init?.method === 'POST' && path.endsWith('/uploads')) {
+        const size = JSON.parse(String(init.body)).file_size
+        return new Response(
+          JSON.stringify({
+            upload_id: '33333333-3333-3333-3333-333333333333',
+            status: 'uploading',
+            part_size: size,
+            part_count: 1,
+            missing_parts: [1],
+          }),
+          { status: 201, headers: { 'Content-Type': 'application/json' } },
+        )
+      }
+      if (init?.method === 'GET') {
+        return new Response(
+          JSON.stringify({
+            upload_id: '33333333-3333-3333-3333-333333333333',
+            status: 'uploading',
+            part_size: 10_000,
+            part_count: 1,
+            missing_parts: [1],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        )
+      }
+      if (init?.method === 'PUT') return new Response(null, { status: 204 })
+      if (init?.method === 'POST' && path.endsWith('/complete')) {
+        return new Response(
+          JSON.stringify({ upload_id: '33333333-3333-3333-3333-333333333333', status: 'completed' }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        )
+      }
+      throw new Error(`Unexpected ${init?.method} ${path}`)
+    }) as unknown as typeof fetch
+
+    function responseNull(status: number) {
+      return new Response(null, { status })
+    }
+
+    try {
+      const accountDir = join(workDirectory, createHash('sha256').update('user-1').digest('hex'))
+      await mkdir(accountDir, { recursive: true })
+      const fakeArchive = join(accountDir, 'diagnostics.zip')
+      await writeFile(fakeArchive, Buffer.from('PK\x03\x04stale'))
+      const sha = createHash('sha256').update(await readFile(fakeArchive)).digest('hex')
+      await writeFile(
+        join(accountDir, 'pending.json'),
+        JSON.stringify({
+          accountId: 'user-1',
+          days: 1,
+          includeLatestRecording: true,
+          createdAt: new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString(),
+          idempotencyKey: 'old-key',
+          fileSize: 9,
+          fileSha256: sha,
+          appVersion: '0.1.0',
+          uploadId: '00000000-0000-0000-0000-000000000000',
+        }),
+      )
+
+      const uploader = new CloudDiagnosticUploader(fetcher, { resumeMaxAgeMs: 30 * 60 * 1000 })
+      await uploader.upload(input(workDirectory))
+      expect(calls.some((c) => c.startsWith('DELETE ') && c.includes('00000000-0000-0000-0000-000000000000'))).toBe(true)
+    } finally {
+      await rm(workDirectory, { recursive: true, force: true })
+    }
   })
 })

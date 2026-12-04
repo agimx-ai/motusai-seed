@@ -436,10 +436,14 @@ export default function App() {
               view === 'activity' ? (
                 <ActivityActions
                   uploading={busy === 'upload-logs'}
+                  exporting={busy === 'export-logs'}
                   uploadProgress={logUploadProgress}
                   onClear={() => void run('clear-audit', (api) => api.clearAudit(), t('notifications.activityCleared'))}
                   onUploadLogs={(range) =>
                     run('upload-logs', (api) => api.uploadLogs(range), t('notifications.logsUploaded'))
+                  }
+                  onExportLogs={(range) =>
+                    run('export-logs', (api) => api.exportLogs(range), t('notifications.logsExported'))
                   }
                   onCancelUploadLogs={cancelLogUpload}
                 />

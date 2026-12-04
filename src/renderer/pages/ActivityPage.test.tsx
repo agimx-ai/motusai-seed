@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { AuditEntry, SeedInstalledPlugin } from '../../shared/contracts';
 import { SeedI18nProvider } from '../i18n';
-import { ActivityPage } from './ActivityPage';
+import { ActivityActions, ActivityPage } from './ActivityPage';
 
 beforeEach(() => {
   if (!HTMLElement.prototype.hasPointerCapture) HTMLElement.prototype.hasPointerCapture = () => false;
@@ -321,4 +321,54 @@ it('displays localized capability titles including built-in modules, collapses r
   const techButtons = await screen.findAllByRole('button', { name: '诊断信息' });
   fireEvent.click(techButtons[0]!);
   expect(screen.getByText('enterprise_data.query_dataset')).toBeTruthy();
+});
+
+it('uploads diagnostics with default range without recording checkbox and aligns copy button with uploadId', async () => {
+  const copyText = vi.fn(async () => undefined);
+  vi.stubGlobal('motusSeed', {
+    snapshot: async () => ({ locale: 'zh-CN', languagePreference: 'zh-CN' }),
+    subscribe: () => () => {},
+  });
+  vi.stubGlobal('motusWindow', {
+    platform: 'darwin',
+    copyText,
+  });
+
+  const onUploadLogs = vi.fn(async () => ({
+    uploadId: 'upload-ref-9999',
+    status: 'completed' as const,
+  }));
+
+  render(
+    <SeedI18nProvider>
+      <ActivityActions
+        uploading={false}
+        uploadProgress={null}
+        onClear={vi.fn()}
+        onUploadLogs={onUploadLogs}
+        onExportLogs={vi.fn(async () => false)}
+        onCancelUploadLogs={vi.fn(async () => false)}
+      />
+    </SeedI18nProvider>,
+  );
+
+  const user = userEvent.setup();
+  await user.click(screen.getByRole('button', { name: '更多活动操作' }));
+  await user.click(screen.getByRole('menuitem', { name: '上传诊断包' }));
+
+  expect(await screen.findByText('记录范围')).toBeTruthy();
+  expect(screen.queryByRole('checkbox')).toBeNull();
+
+  await user.click(screen.getByRole('button', { name: '上传诊断包' }));
+  await waitFor(() =>
+    expect(onUploadLogs).toHaveBeenCalledWith({
+      days: 1,
+    }),
+  );
+
+  const uploadIdNode = await screen.findByText('upload-ref-9999');
+  const copyButton = screen.getByRole('button', { name: '复制单号' });
+  expect(uploadIdNode.parentElement).toBe(copyButton.parentElement);
+  await user.click(copyButton);
+  await waitFor(() => expect(copyText).toHaveBeenCalledWith('upload-ref-9999'));
 });

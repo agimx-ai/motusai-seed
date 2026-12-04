@@ -20,6 +20,7 @@ type ConfirmDialogProps = {
   confirmDisabled?: boolean;
   busyActionLabel?: string;
   busyActionDisabled?: boolean;
+  hideCancel?: boolean;
   children?: ReactNode;
   onConfirm: () => void;
   onCancel: () => void;
@@ -38,6 +39,7 @@ export function ConfirmDialog({
   confirmDisabled = false,
   busyActionLabel,
   busyActionDisabled = false,
+  hideCancel = false,
   children,
   onConfirm,
   onCancel,
@@ -91,9 +93,11 @@ export function ConfirmDialog({
             </Button>
           ) : (
             <>
-              <Button variant="outline" size="sm" disabled={busy} onClick={onCancel}>
-                {cancelLabel}
-              </Button>
+              {!hideCancel && (
+                <Button variant="outline" size="sm" disabled={busy} onClick={onCancel}>
+                  {cancelLabel}
+                </Button>
+              )}
               <Button
                 variant={tone === 'danger' ? 'destructive' : 'default'}
                 size="sm"

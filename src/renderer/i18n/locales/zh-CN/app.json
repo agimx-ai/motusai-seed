@@ -386,6 +386,15 @@
     "uploadingLogs": "正在上传诊断包…",
     "uploadLogsTitle": "上传诊断包",
     "uploadLogsDescription": "将诊断信息上传到 MotusAI Cloud，帮助排查问题。",
+    "exportLogs": "导出本地诊断包",
+    "exportLogsTitle": "导出本地诊断包",
+    "exportLogsDescription": "将诊断信息打包保存到本地 ZIP 文件，方便离线发送排查。",
+    "uploadCompletedTitle": "诊断包已上传",
+    "uploadCompletedDescription": "请将下方诊断单号提供给技术支持，便于快速定位你的日志包。",
+    "uploadIdLabel": "诊断单号",
+    "copyUploadId": "复制单号",
+    "uploadIdCopied": "已复制",
+    "done": "完成",
     "uploadRange": "记录范围",
     "uploadRangeDays": "最近 {{count}} 天",
     "uploadRangeDays_other": "最近 {{count}} 天",
@@ -682,6 +691,7 @@
     "audioLowDiskSpace": "磁盘剩余空间不足，已暂停保存本地原音（实时转写不受影响）",
     "activityCleared": "活动记录已清空",
     "logsUploaded": "诊断包已上传",
+    "logsExported": "本地诊断包已导出",
     "settingUpdated": "设置已更新"
   },
   "notificationCenter": {
