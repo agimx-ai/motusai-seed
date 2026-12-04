@@ -4708,10 +4708,18 @@ export class SeedRuntime {
         })
         .parse(argumentsValue);
       const body = JSON.stringify(input.payload);
-      const billingPluginVersion =
+      let billingPluginVersion =
         this.installedPlugins.find((plugin) => plugin.id === LEGACY_AGENT_HARNESS_PLUGIN_ID)?.version ||
         this.remotePluginCatalog.find((plugin) => plugin.id === LEGACY_AGENT_HARNESS_PLUGIN_ID)?.latestVersion ||
-        app.getVersion();
+        '';
+      if (!billingPluginVersion && this.remotePluginCatalog.length === 0) {
+        await this.refreshPluginCatalog({ refreshEntitlements: false }).catch(() => undefined);
+        billingPluginVersion =
+          this.installedPlugins.find((plugin) => plugin.id === LEGACY_AGENT_HARNESS_PLUGIN_ID)?.version ||
+          this.remotePluginCatalog.find((plugin) => plugin.id === LEGACY_AGENT_HARNESS_PLUGIN_ID)?.latestVersion ||
+          '';
+      }
+      if (!billingPluginVersion) billingPluginVersion = app.getVersion();
       const preparation = await this.creditBilling.prepare({
         invocation_id: randomUUID(),
         plugin_id: LEGACY_AGENT_HARNESS_PLUGIN_ID,
