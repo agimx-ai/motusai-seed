@@ -1009,48 +1009,38 @@ export function WorkbenchAssistantPanel({
             ? nextModels.filter((m) => m.provider !== DUAL_MODEL_VIRTUAL_PROVIDER)
             : nextModels;
         if (scopedModels.length > 0) {
-          let resolvedId = '';
+          const currentModel = modelRef.current;
           const hasVirtual = scopedModels.some((m) => m.id === DUAL_MODEL_VIRTUAL_PROFILE_ID);
-          setSelectedModel((curr) => {
-            if (dualEnabledJustActivated && profileRef.current !== 'workbench-copilot' && dualEnabled && hasVirtual) {
-              if (appIdRef.current) {
-                writeAssistantModel(profileRef.current, appIdRef.current, '');
-              }
-              modelRef.current = DUAL_MODEL_VIRTUAL_PROFILE_ID;
-              resolvedId = DUAL_MODEL_VIRTUAL_PROFILE_ID;
-              return DUAL_MODEL_VIRTUAL_PROFILE_ID;
+          let resolvedId = currentModel;
+          if (dualEnabledJustActivated && profileRef.current !== 'workbench-copilot' && dualEnabled && hasVirtual) {
+            if (appIdRef.current) {
+              writeAssistantModel(profileRef.current, appIdRef.current, '');
             }
-            if (curr && !scopedModels.some((m) => m.id === curr)) {
-              modelRef.current = '';
-              if (appIdRef.current) {
-                writeAssistantModel(profileRef.current, appIdRef.current, '');
-              }
-              resolvedId = '';
-              return '';
+            resolvedId = DUAL_MODEL_VIRTUAL_PROFILE_ID;
+          } else if (currentModel && !scopedModels.some((m) => m.id === currentModel)) {
+            if (appIdRef.current) {
+              writeAssistantModel(profileRef.current, appIdRef.current, '');
             }
-            if (!curr && profileRef.current !== 'workbench-copilot' && dualEnabled && hasVirtual) {
-              modelRef.current = DUAL_MODEL_VIRTUAL_PROFILE_ID;
-              resolvedId = DUAL_MODEL_VIRTUAL_PROFILE_ID;
-              return DUAL_MODEL_VIRTUAL_PROFILE_ID;
-            }
-            resolvedId = curr;
-            return curr;
-          });
+            resolvedId = '';
+          } else if (!currentModel && profileRef.current !== 'workbench-copilot' && dualEnabled && hasVirtual) {
+            resolvedId = DUAL_MODEL_VIRTUAL_PROFILE_ID;
+          }
+          modelRef.current = resolvedId;
+          setSelectedModel(resolvedId);
           const resolvedMeta = resolveActiveAgentModel(scopedModels, resolvedId);
-          setSelectedThinking((curr) => {
-            const valid = resolvePreferredThinkingLevel(
-              resolvedMeta?.thinking_levels,
-              curr,
-              resolvedMeta?.default_thinking_level,
-            );
-            if (valid !== curr) {
-              thinkingRef.current = valid;
-              if (appIdRef.current) {
-                writeAssistantThinking(profileRef.current, appIdRef.current, valid);
-              }
+          const currentThinking = thinkingRef.current;
+          const validThinking = resolvePreferredThinkingLevel(
+            resolvedMeta?.thinking_levels,
+            currentThinking,
+            resolvedMeta?.default_thinking_level,
+          );
+          if (validThinking !== currentThinking) {
+            thinkingRef.current = validThinking;
+            if (appIdRef.current) {
+              writeAssistantThinking(profileRef.current, appIdRef.current, validThinking);
             }
-            return valid;
-          });
+          }
+          setSelectedThinking(validThinking);
         }
       })
       .catch(() => undefined);

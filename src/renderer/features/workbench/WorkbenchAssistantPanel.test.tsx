@@ -5,7 +5,7 @@ import { I18nextProvider } from 'react-i18next';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { seedI18nResources } from '../../i18n/resources';
 import type { WorkbenchCanvasSelection } from './workbench-canvas-context';
-import { resetWorkbenchComposerStoreForTest } from './workbench-composer-store';
+import { readAssistantThinking, resetWorkbenchComposerStoreForTest } from './workbench-composer-store';
 import { clearAppNextStepSuggestions } from './workbench-next-suggestion';
 import { formatCalendarTime } from './ai-elements/Message';
 import {
@@ -2837,5 +2837,122 @@ describe('WorkbenchAssistantPanel dual-mode layout', () => {
     expect(screen.getByRole('button', { name: '用时 2m 53s' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: /已完成 .* 个步骤/ })).toBeNull();
     expect(screen.queryByRole('button', { name: '用时 4m 42s' })).toBeNull();
+  });
+
+  it('preserves pendingPrompt model and thinking level when agentSettingsSnapshot resolves after consumption', async () => {
+    let resolveSnapshot!: (snap: unknown) => void;
+    const agentSettingsSnapshot = vi.fn(
+      () =>
+        new Promise((resolve) => {
+          resolveSnapshot = resolve;
+        }),
+    );
+    const workbenchBuildSubmit = vi.fn(async () => ({
+      run_id: 'run-hero-handoff',
+      session_id: 'sess-hero-handoff',
+      status: 'completed' as const,
+    }));
+    const workbenchBuildPoll = vi.fn(async () => ({
+      run: {
+        run_id: 'run-hero-handoff',
+        context_id: 'workbench-build:app-hero-handoff',
+        session_id: 'sess-hero-handoff',
+        owner_id: 'builtin.workbench',
+        profile: 'workbench-build' as const,
+        status: 'completed' as const,
+        started_at: new Date().toISOString(),
+      },
+      events: [],
+      next_cursor: 0,
+    }));
+
+    Object.defineProperty(window, 'motusSeed', {
+      configurable: true,
+      value: {
+        workbenchBuildSession: vi.fn(async () => ({
+          context_id: 'workbench-build:app-hero-handoff',
+          session_id: 'sess-hero-handoff',
+          messages: [],
+        })),
+        workbenchBuildSubmit,
+        workbenchBuildPoll,
+        workbenchBuildCancel: vi.fn(async () => ({ ok: true as const })),
+        agentSettingsSnapshot,
+        subscribe: vi.fn(() => () => {}),
+        workbenchVoiceStart: vi.fn(async () => ({ sessionId: 'voice-sess-h1' })),
+        workbenchVoiceStop: vi.fn(async () => ({ text: '', durationMs: 0 })),
+        workbenchVoiceCancel: vi.fn(async () => ({ ok: true as const })),
+      },
+    });
+
+    const i18n = i18next.createInstance();
+    void i18n.init({ lng: 'zh-CN', defaultNS: 'app', resources: seedI18nResources, initAsync: false });
+
+    const { container } = render(
+      <I18nextProvider i18n={i18n}>
+        <WorkbenchAssistantPanel
+          appId="app-hero-handoff"
+          appName="首页交接测试"
+          profile="workbench-build"
+          resolvedTheme="light"
+          open
+          onOpenChange={vi.fn()}
+          pendingPrompt={{
+            id: 'hero-handoff-1',
+            text: '创建一个数据看板',
+            model: 'target-model',
+            thinking: 'max',
+          }}
+          onPendingPromptConsumed={vi.fn()}
+        />
+      </I18nextProvider>,
+    );
+
+    await waitFor(() => {
+      expect(workbenchBuildSubmit).toHaveBeenCalledWith(
+        expect.objectContaining({
+          appId: 'app-hero-handoff',
+          model: 'target-model',
+          thinking: 'max',
+        }),
+      );
+    });
+    expect(readAssistantThinking('workbench-build', 'app-hero-handoff')).toBe('max');
+
+    await act(async () => {
+      resolveSnapshot({
+        models: [
+          {
+            id: 'default-model',
+            name: 'Default Model',
+            provider: 'openai',
+            is_default: true,
+            thinking_levels: ['low', 'medium', 'high'],
+            default_thinking_level: 'high',
+            input_modalities: ['text'],
+          },
+          {
+            id: 'target-model',
+            name: 'Target Model',
+            provider: 'anthropic',
+            is_default: false,
+            thinking_levels: ['off', 'medium', 'max'],
+            default_thinking_level: 'medium',
+            input_modalities: ['text'],
+          },
+        ],
+        custom_profiles: [],
+        default_model_profile_id: 'default-model',
+        memory: { mode: 'manual', revision: 0, entries: [] },
+        skills: [],
+      });
+    });
+
+    await waitFor(() => {
+      expect(container.querySelector('[data-slot="model-picker"]')).toBeTruthy();
+      expect(screen.getByRole('button', { name: '默认模型: Target Model' })).toBeTruthy();
+    });
+    expect(container.querySelector('[data-slot="model-picker-thinking-badge"]')?.textContent).toBe('最高');
+    expect(readAssistantThinking('workbench-build', 'app-hero-handoff')).toBe('max');
   });
 });

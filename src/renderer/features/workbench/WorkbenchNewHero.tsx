@@ -107,6 +107,10 @@ export function WorkbenchNewHero({
   const [models, setModels] = useState<BuiltinAgentModelSummary[]>([]);
   const [selectedModel, setSelectedModel] = useState(initialHeroPrefs.model);
   const [selectedThinking, setSelectedThinking] = useState(initialHeroPrefs.thinking);
+  const selectedModelRef = useRef(selectedModel);
+  selectedModelRef.current = selectedModel;
+  const selectedThinkingRef = useRef(selectedThinking);
+  selectedThinkingRef.current = selectedThinking;
   const [attachments, setAttachments] = useState<WorkbenchAttachmentDraft[]>(initialDraft.attachments);
   const [knownDatasetsById, setKnownDatasetsById] = useState<Record<string, WorkbenchDatasetCatalogItem>>(() =>
     Object.fromEntries(initialDraft.selectedDatasets.map((d) => [d.datasetId, d])),
@@ -297,36 +301,32 @@ export function WorkbenchNewHero({
         const nextModels = snap.models ?? [];
         setModels(nextModels);
         if (nextModels.length > 0) {
-          let resolvedId = '';
+          const currentModel = selectedModelRef.current;
           const hasVirtual = nextModels.some((m) => m.id === DUAL_MODEL_VIRTUAL_PROFILE_ID);
-          setSelectedModel((curr) => {
-            if (dualEnabledJustActivated && snap.dual_model_routing?.enabled && hasVirtual) {
-              writeHeroModel('');
-              resolvedId = DUAL_MODEL_VIRTUAL_PROFILE_ID;
-              return DUAL_MODEL_VIRTUAL_PROFILE_ID;
-            }
-            if (curr && !nextModels.some((m) => m.id === curr)) {
-              writeHeroModel('');
-              resolvedId = '';
-              return '';
-            }
-            if (!curr && snap.dual_model_routing?.enabled && hasVirtual) {
-              resolvedId = DUAL_MODEL_VIRTUAL_PROFILE_ID;
-              return DUAL_MODEL_VIRTUAL_PROFILE_ID;
-            }
-            resolvedId = curr;
-            return curr;
-          });
+          let resolvedId = currentModel;
+          if (dualEnabledJustActivated && snap.dual_model_routing?.enabled && hasVirtual) {
+            writeHeroModel('');
+            resolvedId = DUAL_MODEL_VIRTUAL_PROFILE_ID;
+          } else if (currentModel && !nextModels.some((m) => m.id === currentModel)) {
+            writeHeroModel('');
+            resolvedId = '';
+          } else if (!currentModel && snap.dual_model_routing?.enabled && hasVirtual) {
+            resolvedId = DUAL_MODEL_VIRTUAL_PROFILE_ID;
+          }
+          selectedModelRef.current = resolvedId;
+          setSelectedModel(resolvedId);
           const resolvedMeta = resolveActiveAgentModel(nextModels, resolvedId);
-          setSelectedThinking((curr) => {
-            const valid = resolvePreferredThinkingLevel(
-              resolvedMeta?.thinking_levels,
-              curr,
-              resolvedMeta?.default_thinking_level,
-            );
-            if (valid !== curr) writeHeroThinking(valid);
-            return valid;
-          });
+          const currentThinking = selectedThinkingRef.current;
+          const validThinking = resolvePreferredThinkingLevel(
+            resolvedMeta?.thinking_levels,
+            currentThinking,
+            resolvedMeta?.default_thinking_level,
+          );
+          if (validThinking !== currentThinking) {
+            selectedThinkingRef.current = validThinking;
+            writeHeroThinking(validThinking);
+          }
+          setSelectedThinking(validThinking);
         }
       })
       .catch(() => undefined);
@@ -375,11 +375,13 @@ export function WorkbenchNewHero({
 
   const handleSelectModel = useCallback((value: string) => {
     const nextModel = value === '__default__' ? '' : value;
+    selectedModelRef.current = nextModel;
     setSelectedModel(nextModel);
     writeHeroModel(nextModel);
   }, []);
 
   const handleSelectThinking = useCallback((level: string) => {
+    selectedThinkingRef.current = level;
     setSelectedThinking(level);
     writeHeroThinking(level);
   }, []);

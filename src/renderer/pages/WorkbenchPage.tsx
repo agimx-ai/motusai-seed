@@ -48,7 +48,12 @@ import {
   type WorkbenchCanvasSelection,
 } from '../features/workbench/workbench-canvas-context';
 import type { WorkbenchAgentActivityEvent } from '../features/workbench/workbench-chat-transport';
-import { clearAppComposerState } from '../features/workbench/workbench-composer-store';
+import {
+  clearAppComposerState,
+  writeAssistantBuildMode,
+  writeAssistantModel,
+  writeAssistantThinking,
+} from '../features/workbench/workbench-composer-store';
 import { stripInlineDatasetTokens } from '../features/workbench/workbench-mentions';
 import { workbenchSidebar, type WorkbenchPopoverAnchor } from '../features/workbench/workbench-sidebar-store';
 import {
@@ -1507,6 +1512,15 @@ export function WorkbenchPage({ resolvedTheme, active = true }: WorkbenchPagePro
     setScaffolding(true);
     const suffix = `${Date.now().toString(36).slice(-5)}${Math.random().toString(36).slice(2, 4)}`;
     const appId = `app-${suffix}`;
+    if (input.model) {
+      writeAssistantModel('workbench-build', appId, input.model);
+    }
+    if (input.thinking) {
+      writeAssistantThinking('workbench-build', appId, input.thinking);
+    }
+    if (input.buildMode) {
+      writeAssistantBuildMode('workbench-build', appId, input.buildMode);
+    }
     const name = deriveInitialAppName(
       input.prompt,
       t('workbench.actions.defaultAppName', '新微应用'),
@@ -1572,6 +1586,7 @@ export function WorkbenchPage({ resolvedTheme, active = true }: WorkbenchPagePro
     } catch (error) {
       scaffoldingAppIdRef.current = null;
       scaffoldBundleHashRef.current = null;
+      clearAppComposerState(appId);
       setInitialBuild(null);
       workbenchSidebar.setAppClarifying(appId, false);
       setAiActivity(null);
