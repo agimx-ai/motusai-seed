@@ -2,7 +2,7 @@
   "name": "motusai-seed",
   "productName": "MotusAI Seed",
   "desktopName": "motusai-seed.desktop",
-  "version": "0.3.28",
+  "version": "0.3.29",
   "private": true,
   "workspaces": [
     "packages/*"
