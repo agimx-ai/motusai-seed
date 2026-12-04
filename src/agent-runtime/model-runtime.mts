@@ -50,8 +50,12 @@ export type SeedCloudModel = {
   icon_data_url?: string | null;
   icon_dark_data_url?: string | null;
   badge?: string | null;
-  display_original_multiplier_basis_points?: number;
-  display_discounted_multiplier_basis_points?: number;
+  source?: 'platform' | 'organization';
+  organization_id?: string | null;
+  organization_name?: string | null;
+  billing_type?: 'credits' | 'org_byok';
+  display_original_multiplier_basis_points?: number | null;
+  display_discounted_multiplier_basis_points?: number | null;
   max_output_tokens?: number;
   context_window?: number;
   supported_parameters?: string[];
@@ -71,7 +75,7 @@ function cloudRelayErrorStatus(code: string): number {
   if (code === 'plugin_not_published') return 409;
   if (code === 'credit_relay_request_too_large') return 413;
   if (code === 'insufficient_credits') return 402;
-  if (code === 'plugin_not_authorized') return 403;
+  if (code === 'plugin_not_authorized' || code === 'organization_model_policy_restricted') return 403;
   if (code === 'credit_relay_upstream_failed') return 502;
   if (code === 'credit_relay_outcome_uncertain') return 503;
   return 400;
@@ -555,10 +559,16 @@ export function listAvailableModels(
       ...(cloudMeta?.icon_data_url ? { icon_data_url: cloudMeta.icon_data_url } : {}),
       ...(cloudMeta?.icon_dark_data_url ? { icon_dark_data_url: cloudMeta.icon_dark_data_url } : {}),
       ...(cloudMeta?.badge?.trim() ? { badge: cloudMeta.badge.trim() } : {}),
-      ...(typeof cloudMeta?.display_original_multiplier_basis_points === 'number'
+      ...(cloudMeta?.source ? { source: cloudMeta.source } : {}),
+      ...(cloudMeta?.organization_id?.trim() ? { organization_id: cloudMeta.organization_id.trim() } : {}),
+      ...(cloudMeta?.organization_name?.trim() ? { organization_name: cloudMeta.organization_name.trim() } : {}),
+      ...(cloudMeta?.billing_type ? { billing_type: cloudMeta.billing_type } : {}),
+      ...(cloudMeta?.billing_type !== 'org_byok' &&
+      typeof cloudMeta?.display_original_multiplier_basis_points === 'number'
         ? { display_original_multiplier_basis_points: cloudMeta.display_original_multiplier_basis_points }
         : {}),
-      ...(typeof cloudMeta?.display_discounted_multiplier_basis_points === 'number'
+      ...(cloudMeta?.billing_type !== 'org_byok' &&
+      typeof cloudMeta?.display_discounted_multiplier_basis_points === 'number'
         ? { display_discounted_multiplier_basis_points: cloudMeta.display_discounted_multiplier_basis_points }
         : {}),
     });

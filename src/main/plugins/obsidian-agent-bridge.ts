@@ -276,6 +276,10 @@ function toObsidianModelProfile(model: BuiltinAgentModelSummary) {
     ...(model.icon_data_url ? { icon_data_url: model.icon_data_url } : {}),
     ...(model.icon_dark_data_url ? { icon_dark_data_url: model.icon_dark_data_url } : {}),
     ...(model.badge ? { badge: model.badge } : {}),
+    ...(model.source ? { source: model.source } : {}),
+    ...(model.organization_id ? { organization_id: model.organization_id } : {}),
+    ...(model.organization_name ? { organization_name: model.organization_name } : {}),
+    ...(model.billing_type ? { billing_type: model.billing_type } : {}),
     ...(typeof model.display_original_multiplier_basis_points === 'number'
       ? { display_original_multiplier_basis_points: model.display_original_multiplier_basis_points }
       : {}),

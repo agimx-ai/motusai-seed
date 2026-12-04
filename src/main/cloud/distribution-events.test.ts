@@ -62,6 +62,20 @@ describe('SeedDistributionEvents', () => {
     events.stop()
   })
 
+  it('receives org.models.changed events on the distribution connection', () => {
+    vi.useFakeTimers()
+    const { events, sockets, received } = setup()
+    events.configure('https://cloud.example.com/api/v1/distributions/motusai/events')
+    sockets[0].open()
+    const notice = {
+      ver: 1, type: 'org.models.changed', dist_id: 'motusai',
+      revision: '22222222-2222-4222-8222-222222222222', occurred_at: '2026-12-04T12:00:00.000Z',
+    }
+    sockets[0].emit('message', JSON.stringify(notice))
+    expect(received).toHaveBeenCalledExactlyOnceWith(notice)
+    events.stop()
+  })
+
   it('terminates a connection that does not finish its handshake and reconnects', () => {
     vi.useFakeTimers()
     const { events, sockets } = setup()

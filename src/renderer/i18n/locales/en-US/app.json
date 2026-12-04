@@ -303,6 +303,12 @@
       "public": "General plugins"
     },
     "organizationName": "{{name}}",
+    "debugOrg": {
+      "label": "Debug organization",
+      "all": "All organizations",
+      "option": "{{name}} ({{count}})",
+      "activeHint": "Loaded plugin config & branding for “{{name}}” (models and billing stay isolated)"
+    },
     "noAvailable": "No plugins available yet",
     "noAvailableDescription": "Check back later",
     "noMatches": "No matching plugins",
@@ -961,6 +967,7 @@
       "customProvider": "Custom API",
       "otherProvider": "Other",
       "multiplier": "{{value}} rate",
+      "orgModelIncluded": "Organization model · No credits",
       "dualModelShortName": "Auto Split"
     },
     "voice": {

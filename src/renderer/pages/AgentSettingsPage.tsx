@@ -75,6 +75,27 @@ export function AgentSettingsPage({
 
   useEffect(() => {
     void load();
+    let lastFocusRefreshAt = Date.now();
+    const onFocus = () => {
+      const now = Date.now();
+      if (now - lastFocusRefreshAt < 3000) return;
+      lastFocusRefreshAt = now;
+      void load();
+    };
+    window.addEventListener('focus', onFocus);
+    const unsubscribe =
+      typeof window.motusSeed?.subscribe === 'function'
+        ? window.motusSeed.subscribe((event) => {
+            if (event.type === 'org.models.changed') {
+              lastFocusRefreshAt = Date.now();
+              void load();
+            }
+          })
+        : undefined;
+    return () => {
+      window.removeEventListener('focus', onFocus);
+      unsubscribe?.();
+    };
   }, [load]);
 
   const handleSelectDefault = async (profileId: string) => {

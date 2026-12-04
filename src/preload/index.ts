@@ -62,6 +62,7 @@ const ipcChannels = {
   updateAllPlugins: 'seed:plugins:update-all',
   loadMorePluginCatalog: 'seed:plugins:load-more-catalog',
   searchPluginCatalog: 'seed:plugins:search-catalog',
+  setPluginDebugOrganization: 'seed:plugins:set-debug-organization',
   uninstallPlugin: 'seed:plugins:uninstall',
   cancelPluginInstall: 'seed:plugins:cancel-install',
   agentSettingsSnapshot: 'seed:agent:settings-snapshot',
@@ -164,6 +165,8 @@ const api: SeedApi = {
   loadMorePluginCatalog: () => ipcRenderer.invoke(ipcChannels.loadMorePluginCatalog),
   searchPluginCatalog: (query: string, cursor?: string) =>
     ipcRenderer.invoke(ipcChannels.searchPluginCatalog, query, cursor),
+  setPluginDebugOrganization: (organizationId: string | null) =>
+    ipcRenderer.invoke(ipcChannels.setPluginDebugOrganization, organizationId),
   installPlugin: (pluginId: string, version: string) =>
     ipcRenderer.invoke(ipcChannels.installPlugin, pluginId, version),
   updateAllPlugins: () => ipcRenderer.invoke(ipcChannels.updateAllPlugins),

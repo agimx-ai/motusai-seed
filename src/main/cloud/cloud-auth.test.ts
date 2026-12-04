@@ -1,6 +1,6 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { SeedDistribution } from '../../shared/contracts'
-import { CloudAuthHttpError, cloudSessionWasRejected, createCloudAuthorization, parseCloudAuthorizationCallback, stateMatches } from './cloud-auth'
+import { CloudAuthHttpError, cloudSessionWasRejected, createCloudAuthorization, parseCloudAuthorizationCallback, readCloudUser, stateMatches } from './cloud-auth'
 
 const distribution: SeedDistribution = {
   ver: 3,
@@ -19,6 +19,10 @@ const distribution: SeedDistribution = {
   events_url: 'https://cloud.example.com/api/v1/distributions/motusai/events',
   exp: Math.floor(Date.now() / 1000) + 300,
 }
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+})
 
 describe('Seed Cloud native authorization', () => {
   it('creates an authorization code request with PKCE and the registered callback', () => {
@@ -55,5 +59,21 @@ describe('Seed Cloud native authorization', () => {
     expect(cloudSessionWasRejected(new CloudAuthHttpError('unauthorized', 401))).toBe(true)
     expect(cloudSessionWasRejected(new CloudAuthHttpError('unavailable', 503))).toBe(false)
     expect(cloudSessionWasRejected(new TypeError('fetch failed'))).toBe(false)
+  })
+
+  it('reads platform developer role from cloud userinfo response', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({
+      id: '11111111-1111-4111-8111-111111111111',
+      username: 'devuser',
+      name: 'Dev User',
+      avatar: null,
+      role: 'developer',
+    })))
+    await expect(readCloudUser(distribution, 'access-token')).resolves.toEqual({
+      id: '11111111-1111-4111-8111-111111111111',
+      displayName: 'Dev User',
+      username: 'devuser',
+      role: 'developer',
+    })
   })
 })

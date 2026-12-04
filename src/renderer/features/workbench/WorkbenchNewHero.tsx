@@ -335,12 +335,34 @@ export function WorkbenchNewHero({
   useEffect(() => {
     editorRef.current?.focus();
     syncAgentSettings(false);
+    let lastFocusRefreshAt = Date.now();
     const onSettingsUpdated = (event: Event) => {
       const detail = (event as CustomEvent<{ dualEnabledJustActivated?: boolean }>).detail;
+      lastFocusRefreshAt = Date.now();
       syncAgentSettings(Boolean(detail?.dualEnabledJustActivated));
     };
+    const onFocus = () => {
+      const now = Date.now();
+      if (now - lastFocusRefreshAt < 3000) return;
+      lastFocusRefreshAt = now;
+      syncAgentSettings(false);
+    };
     window.addEventListener('seed:agent-settings-updated', onSettingsUpdated);
-    return () => window.removeEventListener('seed:agent-settings-updated', onSettingsUpdated);
+    window.addEventListener('focus', onFocus);
+    const unsubscribe =
+      typeof window.motusSeed?.subscribe === 'function'
+        ? window.motusSeed.subscribe((event) => {
+            if (event.type === 'org.models.changed') {
+              lastFocusRefreshAt = Date.now();
+              syncAgentSettings(false);
+            }
+          })
+        : undefined;
+    return () => {
+      window.removeEventListener('seed:agent-settings-updated', onSettingsUpdated);
+      window.removeEventListener('focus', onFocus);
+      unsubscribe?.();
+    };
   }, [syncAgentSettings]);
 
   useEffect(() => {

@@ -88,6 +88,10 @@ export type BuiltinAgentModelSummary = {
   badge?: string;
   display_original_multiplier_basis_points?: number;
   display_discounted_multiplier_basis_points?: number;
+  source?: 'platform' | 'organization';
+  organization_id?: string;
+  organization_name?: string;
+  billing_type?: 'credits' | 'org_byok';
 };
 
 export type BuiltinAgentSkillSummary = {

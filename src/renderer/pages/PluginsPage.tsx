@@ -1,6 +1,11 @@
 import { ListFilter } from 'lucide-react';
 import { useEffect, useState, type RefObject } from 'react';
-import type { PluginInstallProgress, SeedCatalogPlugin, SeedInstalledPlugin } from '../../shared/contracts';
+import type {
+  PluginInstallProgress,
+  SeedCatalogPlugin,
+  SeedDebugCatalogOrganization,
+  SeedInstalledPlugin,
+} from '../../shared/contracts';
 import { resolveSeedLocalizedText, type SeedLocalizedText } from '../../shared/plugin-manifest';
 import { useTranslation } from 'react-i18next';
 import { ConfirmDialog } from '../components/ConfirmDialog';
@@ -66,6 +71,9 @@ type PluginsPageProps = {
   installProgress: Record<string, PluginInstallProgress>;
   hasMore: boolean;
   loadingMore: boolean;
+  debugOrganizations?: SeedDebugCatalogOrganization[];
+  debugOrganizationId?: string | null;
+  onDebugOrganizationChange?: (organizationId: string | null) => void;
   onQueryChange: (query: string) => void;
   onLoadMore: () => void;
   onSelectPlugin: (id: string) => void;
@@ -98,6 +106,9 @@ export function PluginsPage({
   installProgress,
   hasMore,
   loadingMore,
+  debugOrganizations,
+  debugOrganizationId = null,
+  onDebugOrganizationChange,
   onQueryChange,
   onLoadMore,
   onSelectPlugin,
@@ -173,6 +184,12 @@ export function PluginsPage({
       setSourceFilter('all');
     }
   }, [catalogLoading, selectedOrganizationMissing]);
+  const showDebugOrgSelector = Boolean(
+    debugOrganizations && debugOrganizations.length > 0 && onDebugOrganizationChange,
+  );
+  const selectedDebugOrganization = debugOrganizationId
+    ? debugOrganizations?.find((org) => org.id === debugOrganizationId)
+    : undefined;
   const visiblePlugins = sourcePlugins.filter(matches);
   const hasCatalogFilters = Boolean(normalizedQuery) || labelFilter !== 'all' || sourceFilter !== 'all';
   const showCatalogLoading = catalogLoading || (hasMore && !catalogError);
@@ -444,19 +461,48 @@ export function PluginsPage({
           <div className="pl-2 pr-1">
             <div className="flex min-w-0 flex-wrap items-center justify-between gap-3">
               <h3 className="m-0 text-[16px] font-medium">{t('plugins.availableSection')}</h3>
-              <PluginActionButton
-                action="updateAll"
-                busy={updatesBusy}
-                disabled={
-                  !updatesBusy &&
-                  (catalogLoading ||
-                    !updateCount ||
-                    Boolean(busy) ||
-                    Object.values(installProgress).some((progress) => progress.phase !== 'completed'))
-                }
-                onStart={onUpdateAll}
-              />
+              <div className="flex min-w-0 flex-wrap items-center gap-2">
+                {showDebugOrgSelector && debugOrganizations && onDebugOrganizationChange && (
+                  <Select
+                    value={debugOrganizationId ?? '__all__'}
+                    disabled={catalogLoading || busy === 'plugin-debug-org'}
+                    onValueChange={(value) => onDebugOrganizationChange(value === '__all__' ? null : value)}
+                  >
+                    <SelectTrigger
+                      aria-label={t('plugins.debugOrg.label')}
+                      className="h-8 max-w-[220px] gap-1.5 rounded-full border-border/80 bg-background px-3 text-xs text-foreground shadow-none"
+                    >
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="__all__">{t('plugins.debugOrg.all')}</SelectItem>
+                      {debugOrganizations.map((org) => (
+                        <SelectItem key={org.id} value={org.id}>
+                          {t('plugins.debugOrg.option', { name: org.name, count: org.grantedPluginCount })}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                )}
+                <PluginActionButton
+                  action="updateAll"
+                  busy={updatesBusy}
+                  disabled={
+                    !updatesBusy &&
+                    (catalogLoading ||
+                      !updateCount ||
+                      Boolean(busy) ||
+                      Object.values(installProgress).some((progress) => progress.phase !== 'completed'))
+                  }
+                  onStart={onUpdateAll}
+                />
+              </div>
             </div>
+            {selectedDebugOrganization && (
+              <p className="mb-0 mt-2 text-xs text-info">
+                {t('plugins.debugOrg.activeHint', { name: selectedDebugOrganization.name })}
+              </p>
+            )}
             {organizations.size > 0 && (
               <div className="mt-4 flex flex-wrap items-center gap-1" aria-label={t('plugins.sourceFilter')}>
                 {sourceFilters.map(({ key, label }) => (

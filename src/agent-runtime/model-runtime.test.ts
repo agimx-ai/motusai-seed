@@ -44,6 +44,17 @@ describe('builtin agent model-runtime modalities', () => {
           reasoning: { supported_efforts: ['low', 'high', 'max'], mandatory: false, default_effort: 'low' },
           architecture: { input_modalities: ['text'], output_modalities: ['text'] },
         },
+        {
+          model_id: 'org:11111111-1111-4111-8111-111111111111:gpt-4o',
+          display_name: 'Enterprise GPT-4o',
+          source: 'organization',
+          organization_id: '11111111-1111-4111-8111-111111111111',
+          organization_name: 'Acme Corp',
+          billing_type: 'org_byok',
+          display_original_multiplier_basis_points: null,
+          display_discounted_multiplier_basis_points: null,
+          architecture: { input_modalities: ['text', 'image'], output_modalities: ['text'] },
+        },
       ];
 
       const config = normalizeBrainConfig(
@@ -104,6 +115,13 @@ describe('builtin agent model-runtime modalities', () => {
       expect(byId.get('ds-text')?.badge).toBeUndefined();
       expect(byId.get('ds-text')?.display_discounted_multiplier_basis_points).toBeUndefined();
       expect(byId.get('openai-vision')?.input_modalities).toEqual(['text', 'image']);
+      const orgSummary = byId.get(hostedProfileId('org:11111111-1111-4111-8111-111111111111:gpt-4o'));
+      expect(orgSummary?.source).toBe('organization');
+      expect(orgSummary?.organization_id).toBe('11111111-1111-4111-8111-111111111111');
+      expect(orgSummary?.organization_name).toBe('Acme Corp');
+      expect(orgSummary?.billing_type).toBe('org_byok');
+      expect(orgSummary?.display_original_multiplier_basis_points).toBeUndefined();
+      expect(orgSummary?.display_discounted_multiplier_basis_points).toBeUndefined();
       expect(byId.get(DUAL_MODEL_VIRTUAL_PROFILE_ID)).toBeUndefined();
     } finally {
       await rm(dataPath, { recursive: true, force: true });

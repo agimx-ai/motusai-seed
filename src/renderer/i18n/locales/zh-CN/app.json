@@ -303,6 +303,12 @@
       "public": "通用插件"
     },
     "organizationName": "{{name}}",
+    "debugOrg": {
+      "label": "调试组织",
+      "all": "全部组织",
+      "option": "{{name}} ({{count}})",
+      "activeHint": "已加载“{{name}}”的插件配置与品牌（对话模型与积分仍隔离）"
+    },
     "noAvailable": "暂无可用插件",
     "noAvailableDescription": "可以稍后再来看看",
     "noMatches": "没有匹配的插件",
@@ -961,6 +967,7 @@
       "customProvider": "自定义接口",
       "otherProvider": "其他",
       "multiplier": "{{value}} 倍率",
+      "orgModelIncluded": "组织模型 · 不扣积分",
       "dualModelShortName": "自动分模型"
     },
     "voice": {

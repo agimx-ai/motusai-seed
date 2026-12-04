@@ -427,6 +427,58 @@ describe('ModelPicker global component', () => {
     expect(tagTexts).toEqual(['视觉', '文件', '生图', '深度思考', '联网搜索']);
   });
 
+  it('groups organization BYOK models under organization_name and hides credit multiplier metadata', () => {
+    const pickerModels = buildAgentPickerModels(
+      [
+        {
+          id: 'seed/org:11111111-1111-4111-8111-111111111111:gpt-4o',
+          name: 'Enterprise GPT-4o',
+          provider: 'seed',
+          is_default: false,
+          thinking_levels: ['off'],
+          input_modalities: ['text', 'image'],
+          source: 'organization',
+          organization_id: '11111111-1111-4111-8111-111111111111',
+          organization_name: 'Acme Bio',
+          billing_type: 'org_byok',
+        },
+        {
+          id: 'seed/claude-4.5',
+          name: 'Claude 4.5',
+          provider: 'seed',
+          is_default: true,
+          thinking_levels: ['off'],
+          input_modalities: ['text'],
+          source: 'platform',
+          billing_type: 'credits',
+          display_original_multiplier_basis_points: 10_000,
+          display_discounted_multiplier_basis_points: 10_000,
+        },
+      ],
+      { resolvedTheme: 'light' },
+    );
+
+    expect(pickerModels.map((item) => item.provider)).toEqual(['Acme Bio', 'MotusAI Seed']);
+    render(
+      <ModelPicker
+        models={pickerModels}
+        value="seed/org:11111111-1111-4111-8111-111111111111:gpt-4o"
+        onThinkingChange={vi.fn()}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: /模型: Enterprise GPT-4o/ }));
+    const panel = document.querySelector('[data-slot="model-picker-panel"]') as HTMLElement;
+    expect(panel.textContent).toContain('Acme Bio');
+    expect(panel.textContent).toContain('MotusAI Seed');
+
+    const orgOption = screen.getByRole('option', { name: /Enterprise GPT-4o/ });
+    expect(orgOption.querySelector('[data-slot="model-picker-option-meta"]')).toBeNull();
+    fireEvent.pointerMove(orgOption);
+    const card = document.querySelector('[data-slot="model-picker-detail-card"]') as HTMLElement;
+    expect(card.textContent).toContain('组织模型 · 不扣积分');
+    expect(card.textContent).not.toContain('倍率');
+  });
+
   it('computes geometric safe triangle cones for both right and left side cards', () => {
     const rightCard = { left: 300, right: 564, top: 80, bottom: 260, width: 264, height: 180 };
     const leftCard = { left: 20, right: 284, top: 80, bottom: 260, width: 264, height: 180 };

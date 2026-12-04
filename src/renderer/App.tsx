@@ -240,7 +240,7 @@ export default function App() {
       active = false;
       window.clearTimeout(timer);
     };
-  }, [pluginQuery]);
+  }, [pluginQuery, snapshot?.debugOrganizationId]);
 
   useEffect(() => {
     if (!snapshot) return;
@@ -570,6 +570,11 @@ export default function App() {
                 installProgress={pluginInstallProgress}
                 hasMore={searchQuery ? Boolean(currentSearch?.page.nextCursor) : Boolean(snapshot.catalogNextCursor)}
                 loadingMore={pluginQuery.trim() ? pluginSearchLoading : busy === 'plugin-catalog-load-more'}
+                debugOrganizations={snapshot.debugOrganizations}
+                debugOrganizationId={snapshot.debugOrganizationId ?? null}
+                onDebugOrganizationChange={(organizationId) =>
+                  void run('plugin-debug-org', (api) => api.setPluginDebugOrganization(organizationId))
+                }
                 onQueryChange={(query) => dispatchHistory({ type: 'search', query })}
                 onLoadMore={() => void loadMoreCatalog()}
                 onSelectPlugin={(id) => dispatchHistory({ type: 'open', page: { view: 'plugins', pluginId: id } })}

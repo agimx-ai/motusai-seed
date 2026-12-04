@@ -181,6 +181,31 @@ describe('generic Cloud relay client', () => {
       .toEqual(catalog)
   })
 
+  it('parses organization BYOK models with null credit multipliers', async () => {
+    const orgId = '11111111-1111-4111-8111-111111111111'
+    const catalog = [{
+      model_id: `org:${orgId}:gpt-4o`,
+      display_name: 'GPT-4o Enterprise',
+      badge: null,
+      icon_data_url: null,
+      source: 'organization' as const,
+      organization_id: orgId,
+      organization_name: 'Acme Bio',
+      billing_type: 'org_byok' as const,
+      display_original_multiplier_basis_points: null,
+      display_discounted_multiplier_basis_points: null,
+      max_output_tokens: 16384,
+      context_window: 128000,
+      architecture: { input_modalities: ['text', 'image'], output_modalities: ['text'] },
+      supported_parameters: ['tools'],
+      reasoning: null,
+    }]
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json(catalog)))
+    const client = new CreditBillingClient('https://cloud.example.com', async () => 'access-token')
+    expect(await client.models({ plugin_id: 'com.example.plugin', capability_id: 'hosted_models', method: 'complete' }))
+      .toEqual(catalog)
+  })
+
   it('pulls Cloud SSE chunks incrementally through an owner-bound stream handle', async () => {
     let sendSecond!: () => void
     const gate = new Promise<void>((resolve) => { sendSecond = resolve })

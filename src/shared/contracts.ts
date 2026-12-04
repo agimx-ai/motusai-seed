@@ -100,6 +100,7 @@ export type SeedDistributionEvent =
   | { ver: 1; type: 'client.mcp-clients.changed'; dist_id: string; revision: string; occurred_at: string }
   | { ver: 1; type: 'client.discoveries.changed'; dist_id: string; revision: string; occurred_at: string }
   | { ver: 1; type: 'plugin.catalog.changed'; dist_id: string; revision: string; occurred_at: string }
+  | { ver: 1; type: 'org.models.changed'; dist_id: string; revision: string; occurred_at: string }
   | { ver: 1; type: 'obsidian.release.changed'; dist_id: string; revision: string; occurred_at: string }
   | { ver: 1; type: 'experience.articles.changed'; dist_id: string; revision: string; occurred_at: string }
   | {
@@ -164,12 +165,22 @@ export type TerminalLogUploadProgress = {
   total: number;
 };
 
+export type SeedPlatformRole = 'user' | 'developer' | 'admin';
+
 export type TerminalUserProfile = {
   id: string;
   displayName: string;
   username?: string;
   email?: string;
   avatarDataUrl?: string;
+  role?: SeedPlatformRole;
+};
+
+export type SeedDebugCatalogOrganization = {
+  id: string;
+  name: string;
+  slug: string;
+  grantedPluginCount: number;
 };
 
 export type UpdateProfileInput = { displayName: string; username: string; avatarDataUrl?: string };
@@ -367,6 +378,8 @@ export type SeedSnapshot = {
   pluginCatalogError?: string;
   pluginUpdates?: { running: boolean; result?: PluginUpdateResult };
   catalogNextCursor?: string;
+  debugOrganizations?: SeedDebugCatalogOrganization[];
+  debugOrganizationId?: string | null;
   localClients: LocalClientAuthorization[];
   navigationRequest?: SeedAppNavigationTarget & { id: string };
   audit: AuditEntry[];
@@ -511,6 +524,7 @@ export type SeedEvent =
   | { type: 'experience.articles.changed' }
   | { type: 'obsidian.release.changed' }
   | { type: 'experience.review.changed' }
+  | { type: 'org.models.changed' }
   | { type: 'logs.upload.progress'; progress: TerminalLogUploadProgress | null }
   | { type: 'plugin.install.progress'; pluginId: string; progress: PluginInstallProgress }
   | { type: 'plugin.install.progress'; pluginId: string; operationId: string; progress: null }
@@ -611,6 +625,7 @@ export type SeedApi = {
   refreshPluginCatalog(): Promise<SeedCatalogPlugin[]>;
   loadMorePluginCatalog(): Promise<SeedCatalogPlugin[]>;
   searchPluginCatalog(query: string, cursor?: string): Promise<SeedCatalogPage>;
+  setPluginDebugOrganization(organizationId: string | null): Promise<void>;
   installPlugin(pluginId: string, version: string): Promise<boolean>;
   updateAllPlugins(): Promise<void>;
   cancelPluginInstall(pluginId: string): Promise<boolean>;
@@ -806,6 +821,7 @@ export const ipcChannels = {
   refreshPluginCatalog: 'seed:plugins:refresh-catalog',
   loadMorePluginCatalog: 'seed:plugins:load-more-catalog',
   searchPluginCatalog: 'seed:plugins:search-catalog',
+  setPluginDebugOrganization: 'seed:plugins:set-debug-organization',
   installPlugin: 'seed:plugins:install',
   updateAllPlugins: 'seed:plugins:update-all',
   cancelPluginInstall: 'seed:plugins:cancel-install',

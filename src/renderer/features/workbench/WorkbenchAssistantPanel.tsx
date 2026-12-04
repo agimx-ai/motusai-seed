@@ -1058,12 +1058,34 @@ export function WorkbenchAssistantPanel({
 
   useEffect(() => {
     syncAgentSettings(false);
+    let lastFocusRefreshAt = Date.now();
     const onSettingsUpdated = (event: Event) => {
       const detail = (event as CustomEvent<{ dualEnabledJustActivated?: boolean }>).detail;
+      lastFocusRefreshAt = Date.now();
       syncAgentSettings(Boolean(detail?.dualEnabledJustActivated));
     };
+    const onFocus = () => {
+      const now = Date.now();
+      if (now - lastFocusRefreshAt < 3000) return;
+      lastFocusRefreshAt = now;
+      syncAgentSettings(false);
+    };
     window.addEventListener('seed:agent-settings-updated', onSettingsUpdated);
-    return () => window.removeEventListener('seed:agent-settings-updated', onSettingsUpdated);
+    window.addEventListener('focus', onFocus);
+    const unsubscribe =
+      typeof window.motusSeed?.subscribe === 'function'
+        ? window.motusSeed.subscribe((event) => {
+            if (event.type === 'org.models.changed') {
+              lastFocusRefreshAt = Date.now();
+              syncAgentSettings(false);
+            }
+          })
+        : undefined;
+    return () => {
+      window.removeEventListener('seed:agent-settings-updated', onSettingsUpdated);
+      window.removeEventListener('focus', onFocus);
+      unsubscribe?.();
+    };
   }, [syncAgentSettings]);
 
   // Consume external one-click prompts (e.g. from New Workbench hero, Auto-fix, or Adopt Upstream)
@@ -1955,7 +1977,7 @@ export function WorkbenchAssistantPanel({
   const conversationBody = (
 
             <Conversation stickKey={stickKey}>
-              <ConversationContent className={isCenteredBuild ? 'overflow-y-scroll pt-6 pr-3 pb-4 pl-6' : undefined}>
+              <ConversationContent className={isCenteredBuild ? 'overflow-y-scroll px-6 pt-6 pr-3 pb-4' : undefined}>
                 <div
                   className={
                     isCenteredBuild

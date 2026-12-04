@@ -17,7 +17,7 @@ const userResponseSchema = z.object({
   username: z.string().min(1),
   name: z.string().min(1),
   avatar: z.string().url().nullable(),
-  role: z.enum(['user', 'admin']),
+  role: z.enum(['user', 'developer', 'admin']),
 }).strict()
 
 export type CloudSessionCredential = {
@@ -71,6 +71,7 @@ function userProfile(value: z.infer<typeof userResponseSchema>): TerminalUserPro
     id: value.id,
     displayName: value.name,
     username: value.username,
+    role: value.role,
     ...(value.avatar ? { avatarDataUrl: value.avatar } : {}),
   }
 }

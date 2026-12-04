@@ -6,3 +6,10 @@ export function pluginCatalogV2Url(marketUrl: string): URL {
   url.pathname = path;
   return url;
 }
+
+export function pluginCatalogDebugOrganizationsUrl(marketUrl: string): URL {
+  const url = pluginCatalogV2Url(marketUrl);
+  url.search = '';
+  url.pathname = url.pathname.replace(/\/plugins$/, '/debug-organizations');
+  return url;
+}

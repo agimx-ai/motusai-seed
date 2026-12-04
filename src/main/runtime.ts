@@ -36,6 +36,7 @@ import {
   SeedAppNavigationTarget,
   SeedCatalogPage,
   SeedCatalogPlugin,
+  SeedDebugCatalogOrganization,
   SeedDistribution,
   SeedDistributionEvent,
   SeedEvent,
@@ -58,7 +59,7 @@ import { openPluginPath } from './plugins/plugin-path-opening';
 import { fetchMcpSetupPrompt } from './system/mcp-setup-prompt';
 import { invokePluginSettings } from './plugins/plugin-settings';
 import { pluginUserProfile } from './plugins/plugin-user-profile';
-import { pluginCatalogV2Url } from './plugins/plugin-catalog-url';
+import { pluginCatalogDebugOrganizationsUrl, pluginCatalogV2Url } from './plugins/plugin-catalog-url';
 import { PluginCapabilityCatalog } from './plugins/plugin-capability-catalog';
 import { PluginEventBroker } from './plugins/plugin-event-broker';
 import { PluginCloudResourceBroker } from './plugins/plugin-cloud-resources';
@@ -151,6 +152,17 @@ import {
 
 const entitlementManagedValueSchema = z.union([z.string(), z.number().finite(), z.boolean()]);
 
+const debugCatalogOrganizationsResponseSchema = z.object({
+  items: z.array(
+    z.object({
+      id: z.string().uuid(),
+      name: z.string().min(1),
+      slug: z.string().min(1),
+      granted_plugin_count: z.number().int().nonnegative(),
+    }),
+  ),
+});
+
 const entitlementResponseSchema = z
   .object({
     items: z.array(
@@ -237,6 +249,8 @@ export class SeedRuntime {
   private pluginCatalogError: string | undefined;
   private installedPluginsStatus: SeedSnapshot['installedPluginsStatus'] = 'loading';
   private remotePluginCatalogNextCursor: string | null = null;
+  private debugOrganizations: SeedDebugCatalogOrganization[] = [];
+  private debugOrganizationId: string | null = null;
   private readonly verifiedCatalogPlugins = new Map<string, SeedCatalogPlugin>();
   private remotePluginCatalogRevision = '';
   private pluginCatalogRefreshQueue = Promise.resolve();
@@ -1410,11 +1424,16 @@ export class SeedRuntime {
     if (this.store.cloudSession()?.refreshToken !== storedCloudSession.refreshToken) return;
     try {
       await this.cloudAccessToken(storedCloudSession.accessToken);
+      await this.readProfile().catch(() => undefined);
       void this.currentDistribution(true)
         .then(() => this.updater.check().catch(() => false))
         .catch(() => undefined);
       void this.announcements.refresh();
       await this.refreshPluginCatalog().catch(() => undefined);
+      if (this.user) {
+        void this.agentRuntime.call({ type: 'models.list' }).catch(() => undefined);
+        this.emit({ type: 'org.models.changed' });
+      }
     } catch (error) {
       // Keep the current session, but do not report a failed initial load as an empty catalog.
       this.pluginCatalogStatus = 'error';
@@ -1435,6 +1454,10 @@ export class SeedRuntime {
         void this.currentDistribution(true)
           .then(() => this.updater.check().catch(() => false))
           .catch(() => undefined);
+      }
+      if (this.user && (type === null || type === 'org.models.changed' || type === 'plugin.catalog.changed')) {
+        void this.agentRuntime.call({ type: 'models.list' }).catch(() => undefined);
+        this.emit({ type: 'org.models.changed' });
       }
     });
   }
@@ -1701,6 +1724,12 @@ export class SeedRuntime {
       pluginUpdates: this.pluginUpdates?.snapshot(),
       ...(this.pluginCatalogError ? { pluginCatalogError: this.pluginCatalogError } : {}),
       ...(this.remotePluginCatalogNextCursor ? { catalogNextCursor: this.remotePluginCatalogNextCursor } : {}),
+      ...(this.isPlatformStaff()
+        ? {
+            debugOrganizations: this.debugOrganizations,
+            debugOrganizationId: this.debugOrganizationId,
+          }
+        : {}),
       localClients: this.localClients,
       ...(this.navigationRequest ? { navigationRequest: this.navigationRequest } : {}),
       audit: this.store.audit(),
@@ -1899,6 +1928,9 @@ export class SeedRuntime {
     this.appliedManagedSignatures.clear();
     this.entitlementExpiresAt = 0;
     this.remotePluginCatalog = [];
+    this.remotePluginCatalogNextCursor = null;
+    this.debugOrganizations = [];
+    this.debugOrganizationId = null;
     this.pluginCatalogStatus = 'loading';
     this.pluginCatalogError = undefined;
     this.installedPluginsStatus = 'loading';
@@ -2579,7 +2611,11 @@ export class SeedRuntime {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${accessToken}`,
       },
-      body: JSON.stringify({ plugin_ids: installed.map((plugin) => plugin.id), include_managed_config: true }),
+      body: JSON.stringify({
+        plugin_ids: installed.map((plugin) => plugin.id),
+        include_managed_config: true,
+        ...(this.isPlatformStaff() && this.debugOrganizationId ? { debug_org_id: this.debugOrganizationId } : {}),
+      }),
       redirect: 'error',
     });
     if (!response.ok) throw new Error(`无法确认插件使用权限（${response.status}）。`);
@@ -2685,6 +2721,13 @@ export class SeedRuntime {
       if (this.user) this.emit({ type: 'experience.articles.changed' });
       return;
     }
+    if (event.type === 'org.models.changed') {
+      if (this.user) {
+        void this.agentRuntime.call({ type: 'models.list' }).catch(() => undefined);
+        this.emit({ type: 'org.models.changed' });
+      }
+      return;
+    }
     if (event.type === 'plugin.catalog.changed') {
       this.pluginCatalogRefreshQueue = this.pluginCatalogRefreshQueue
         .catch(() => undefined)
@@ -2694,6 +2737,10 @@ export class SeedRuntime {
         })
         .catch(() => undefined);
       await this.pluginCatalogRefreshQueue;
+      if (this.user) {
+        void this.agentRuntime.call({ type: 'models.list' }).catch(() => undefined);
+        this.emit({ type: 'org.models.changed' });
+      }
       return;
     }
     const targets =
@@ -2838,6 +2885,46 @@ export class SeedRuntime {
     await shell.openExternal(new URL('/credits', this.seedCloudUrl).toString());
   }
 
+  private isPlatformStaff(): boolean {
+    return this.user?.role === 'admin' || this.user?.role === 'developer';
+  }
+
+  private async refreshDebugOrganizations(): Promise<void> {
+    if (!this.isPlatformStaff() || !this.user) {
+      this.debugOrganizations = [];
+      this.debugOrganizationId = null;
+      return;
+    }
+    const distribution = await this.currentDistribution();
+    if (!distribution.market_url) return;
+    const accessToken = await this.cloudAccessToken();
+    const response = await fetch(pluginCatalogDebugOrganizationsUrl(distribution.market_url), {
+      headers: { Accept: 'application/json', Authorization: `Bearer ${accessToken}` },
+      redirect: 'error',
+    });
+    if (!response.ok) return;
+    const parsed = debugCatalogOrganizationsResponseSchema.parse(await response.json());
+    if (!this.user || this.store.cloudSession()?.accessToken !== accessToken) return;
+    this.debugOrganizations = parsed.items.map((item) => ({
+      id: item.id,
+      name: item.name,
+      slug: item.slug,
+      grantedPluginCount: item.granted_plugin_count,
+    }));
+    if (this.debugOrganizationId && !this.debugOrganizations.some((org) => org.id === this.debugOrganizationId)) {
+      this.debugOrganizationId = null;
+    }
+  }
+
+  async setPluginDebugOrganization(organizationId: string | null): Promise<void> {
+    if (!this.isPlatformStaff()) {
+      this.debugOrganizationId = null;
+      throw new Error('当前账号无权切换调试组织。');
+    }
+    this.debugOrganizationId = organizationId;
+    await this.refreshPluginCatalog({ refreshEntitlements: true });
+  }
+
   private async fetchPluginCatalog(search = '', cursor?: string): Promise<SeedCatalogPage> {
     const distribution = await this.currentDistribution();
     if (!distribution.market_url) throw new Error('客户端尚未配置插件市场。');
@@ -2848,6 +2935,7 @@ export class SeedRuntime {
     });
     if (search.trim()) query.set('query', search.trim());
     query.set('client_version', app.getVersion());
+    if (this.isPlatformStaff() && this.debugOrganizationId) query.set('debug_org_id', this.debugOrganizationId);
     if (cursor) query.set('cursor', cursor);
     const catalogUrl = pluginCatalogV2Url(distribution.market_url);
     for (const [key, value] of query) catalogUrl.searchParams.set(key, value);
@@ -2905,6 +2993,12 @@ export class SeedRuntime {
   }
 
   private async readPluginCatalog(options: { refreshEntitlements?: boolean }) {
+    if (this.isPlatformStaff()) {
+      await this.refreshDebugOrganizations().catch(() => undefined);
+    } else {
+      this.debugOrganizations = [];
+      this.debugOrganizationId = null;
+    }
     const items: SeedCatalogPlugin[] = [];
     const visited = new Set<string>();
     let cursor: string | undefined;

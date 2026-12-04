@@ -109,6 +109,7 @@ export type AgentModelCapabilityLabels = {
   customProvider: string;
   otherProvider: string;
   multiplier: (value: string) => string;
+  orgModelIncluded: string;
   dualModelShortName: string;
 };
 
@@ -131,6 +132,7 @@ const DEFAULT_CAPABILITY_LABELS: AgentModelCapabilityLabels = {
   customProvider: '自定义接口',
   otherProvider: '其他',
   multiplier: (value) => `${value} 倍率`,
+  orgModelIncluded: '组织模型 · 不扣积分',
   dualModelShortName: '自动分模型',
 };
 
@@ -225,7 +227,9 @@ function renderPromoBadge(model: BuiltinAgentModelSummary | undefined): ReactNod
 }
 
 function renderMultiplierMeta(model: BuiltinAgentModelSummary | undefined): ReactNode {
-  if (!model || typeof model.display_discounted_multiplier_basis_points !== 'number') return undefined;
+  if (!model || model.billing_type === 'org_byok' || typeof model.display_discounted_multiplier_basis_points !== 'number') {
+    return undefined;
+  }
   const discounted = model.display_discounted_multiplier_basis_points;
   const original = model.display_original_multiplier_basis_points;
   const hasDiscount = typeof original === 'number' && discounted < original;
@@ -240,7 +244,11 @@ function renderPricingSummary(
   model: BuiltinAgentModelSummary | undefined,
   labels: AgentModelCapabilityLabels,
 ): ReactNode {
-  if (!model || typeof model.display_discounted_multiplier_basis_points !== 'number') return undefined;
+  if (!model) return undefined;
+  if (model.billing_type === 'org_byok') {
+    return <span>{labels.orgModelIncluded}</span>;
+  }
+  if (typeof model.display_discounted_multiplier_basis_points !== 'number') return undefined;
   const discounted = model.display_discounted_multiplier_basis_points;
   const original = model.display_original_multiplier_basis_points;
   const hasDiscount = typeof original === 'number' && discounted < original;
@@ -266,10 +274,11 @@ export function buildAgentPickerModels(
   },
 ): PickerModel[] {
   const labels = resolveCapabilityLabels(options);
-  // Group stably by formatted provider label so ModelPicker never emits duplicate consecutive headers.
+  // Group stably by formatted provider / organization label so ModelPicker never emits duplicate consecutive headers.
   const grouped = new Map<string, BuiltinAgentModelSummary[]>();
   for (const model of models) {
-    const providerLabel = formatProviderLabel(model.provider, labels);
+    const orgLabel = model.source === 'organization' ? model.organization_name?.trim() : undefined;
+    const providerLabel = orgLabel || formatProviderLabel(model.provider, labels);
     const bucket = grouped.get(providerLabel);
     if (bucket) {
       bucket.push(model);
@@ -325,6 +334,7 @@ export function buildAgentCapabilityLabels(t: TFunction): AgentModelCapabilityLa
     customProvider: t('workbench.modelCapabilities.customProvider'),
     otherProvider: t('workbench.modelCapabilities.otherProvider'),
     multiplier: (value) => t('workbench.modelCapabilities.multiplier', { value }),
+    orgModelIncluded: t('workbench.modelCapabilities.orgModelIncluded', '组织模型 · 不扣积分'),
     dualModelShortName: t('workbench.modelCapabilities.dualModelShortName', '自动分模型'),
   };
 }
