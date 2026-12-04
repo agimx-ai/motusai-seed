@@ -917,8 +917,9 @@ export function ModelPicker({
               ref={clipFrameRef}
               data-plugin-view-portal={scope}
               data-slot="model-picker-frame"
+              onPointerDown={(event) => event.stopPropagation()}
               className={cn(
-                'fixed top-0 left-0 z-[110] isolate overflow-hidden',
+                'fixed top-0 left-0 z-[110] isolate overflow-hidden [-webkit-app-region:no-drag]',
                 phase === 'closing' && 'pointer-events-none',
               )}
             >
@@ -1101,6 +1102,7 @@ export function ModelPicker({
                 data-side={sideCardSide}
                 data-surface={surfaceVariant}
                 onKeyDown={onPanelKey}
+                onPointerDown={(event) => event.stopPropagation()}
                 onPointerEnter={() => {
                   pointerInCardRef.current = true;
                   cancelHideDetail();
@@ -1116,7 +1118,7 @@ export function ModelPicker({
                   ...(surfaceVariant === 'glass' ? getGlassPanelStyle(appearance) : undefined),
                 }}
                 className={cn(
-                  'fixed top-0 left-0 z-[111] text-black/90 dark:text-white/90',
+                  'fixed top-0 left-0 z-[111] text-black/90 [-webkit-app-region:no-drag] dark:text-white/90',
                   surfaceVariant !== 'glass' &&
                     'border border-black/[0.08] bg-white shadow-[0_12px_40px_-12px_rgba(0,0,0,0.22)] dark:border-white/[0.08] dark:bg-[#1c1c1c] dark:shadow-[0_12px_40px_-12px_rgba(0,0,0,0.68)]',
                 )}

@@ -2955,4 +2955,92 @@ describe('WorkbenchAssistantPanel dual-mode layout', () => {
     expect(container.querySelector('[data-slot="model-picker-thinking-badge"]')?.textContent).toBe('最高');
     expect(readAssistantThinking('workbench-build', 'app-hero-handoff')).toBe('max');
   });
+
+  it('switches model by pointer click in floating copilot without header drag capturing the pointer', async () => {
+    Object.defineProperty(window, 'motusSeed', {
+      configurable: true,
+      value: {
+        workbenchBuildSession: vi.fn(async () => ({
+          context_id: 'workbench-copilot:app-floating-model',
+          session_id: 'sess-floating-1',
+          messages: [],
+        })),
+        agentSettingsSnapshot: vi.fn(async () => ({
+          models: [
+            {
+              id: 'gpt-6-2-sol',
+              name: 'GPT-6.2 Sol',
+              provider: 'openai',
+              is_default: true,
+              thinking_levels: ['off', 'medium', 'high'],
+              input_modalities: ['text'],
+            },
+            {
+              id: 'deepseek-v4-1-flash',
+              name: 'DeepSeek V4.1 Flash',
+              provider: 'deepseek',
+              is_default: false,
+              thinking_levels: ['off', 'high', 'max'],
+              input_modalities: ['text'],
+            },
+          ],
+          custom_profiles: [],
+          default_model_profile_id: 'gpt-6-2-sol',
+          memory: { mode: 'manual', revision: 0, entries: [] },
+          skills: [],
+        })),
+        subscribe: vi.fn(() => () => {}),
+        workbenchVoiceStart: vi.fn(async () => ({ sessionId: 'voice-floating-1' })),
+        workbenchVoiceStop: vi.fn(async () => ({ text: '', durationMs: 0 })),
+        workbenchVoiceCancel: vi.fn(async () => ({ ok: true as const })),
+      },
+    });
+
+    const i18n = i18next.createInstance();
+    void i18n.init({ lng: 'zh-CN', defaultNS: 'app', resources: seedI18nResources, initAsync: false });
+
+    const { container } = render(
+      <I18nextProvider i18n={i18n}>
+        <WorkbenchAssistantPanel
+          appId="app-floating-model"
+          appName="生产进度看板"
+          profile="workbench-copilot"
+          presentation="floating"
+          resolvedTheme="light"
+          open
+          onOpenChange={vi.fn()}
+        />
+      </I18nextProvider>,
+    );
+
+    await waitFor(() => {
+      expect(container.querySelector('[data-slot="model-picker"]')).toBeTruthy();
+      expect(screen.getByRole('button', { name: '默认模型: GPT-6.2 Sol' })).toBeTruthy();
+    });
+
+    const titleEl = screen.getByText('业务助手');
+    const headerDragArea = titleEl.parentElement?.parentElement as HTMLElement;
+    const setPointerCapture = vi.fn();
+    Object.assign(headerDragArea, { setPointerCapture });
+
+    fireEvent.click(screen.getByRole('button', { name: '默认模型: GPT-6.2 Sol' }));
+    const targetOption = screen.getByRole('option', { name: /DeepSeek V4.1 Flash/ });
+
+    const PtrEvent = typeof PointerEvent !== 'undefined' ? PointerEvent : MouseEvent;
+    const pointerDownEvt = new PtrEvent('pointerdown', {
+      bubbles: true,
+      cancelable: true,
+      clientX: 900,
+      clientY: 220,
+      button: 0,
+    });
+    Object.defineProperty(pointerDownEvt, 'pointerId', { configurable: true, value: 9 });
+
+    fireEvent(targetOption, pointerDownEvt);
+    expect(setPointerCapture).not.toHaveBeenCalled();
+    fireEvent.mouseDown(targetOption);
+    fireEvent.click(targetOption);
+
+    expect(screen.getByRole('button', { name: '默认模型: DeepSeek V4.1 Flash' })).toBeTruthy();
+  });
 });

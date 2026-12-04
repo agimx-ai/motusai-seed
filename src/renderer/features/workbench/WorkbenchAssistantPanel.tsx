@@ -2555,7 +2555,14 @@ export function WorkbenchAssistantPanel({
     if (!isFloatingCopilot || event.button !== 0) return;
     if (!isLauncher) {
       const target = event.target as HTMLElement | null;
-      if (target?.closest('button, input, textarea, select, [role="button"], [role="combobox"], a')) {
+      if (target && !event.currentTarget.contains(target)) {
+        return;
+      }
+      if (
+        target?.closest(
+          'button, input, textarea, select, [role="button"], [role="combobox"], [role="option"], [role="listbox"], [role="menuitem"], [role="slider"], a',
+        )
+      ) {
         return;
       }
     }
