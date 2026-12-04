@@ -182,7 +182,7 @@
     "sortByRecent": "Recently updated",
     "sortByName": "Sort by name",
     "importWorkbenchApp": "Import .seedapp",
-    "emptyWorkbenchApps": "No apps yet. Click New Workbench above",
+    "emptyWorkbenchApps": "No workbenches yet",
     "noMatchingWorkbenchApps": "No matching apps",
     "activity": "Activity log",
     "settings": "Settings",

@@ -312,7 +312,7 @@ describe('host-rendered plugin and workbench navigation', () => {
     expect(skeleton?.getAttribute('role')).toBe('status');
     expect(skeleton?.getAttribute('aria-busy')).toBe('true');
     expect(skeleton?.querySelectorAll('.seed-skeleton-shimmer').length).toBeGreaterThanOrEqual(10);
-    expect(screen.queryByText(/暂无应用/)).toBeNull();
+    expect(screen.queryByText(/暂无工作台/)).toBeNull();
 
     // Once snapshot finishes loading with 0 apps, skeleton clears and empty message appears
     act(() => {
@@ -333,6 +333,6 @@ describe('host-rendered plugin and workbench navigation', () => {
     });
 
     expect(container.querySelector('[data-slot="workbench-sidebar-skeleton"]')).toBeNull();
-    expect(screen.getByText(/暂无应用/)).toBeTruthy();
+    expect(screen.getByText(/暂无工作台/)).toBeTruthy();
   });
 });

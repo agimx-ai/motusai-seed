@@ -182,7 +182,7 @@
     "sortByRecent": "按最近更新",
     "sortByName": "按名称排序",
     "importWorkbenchApp": "导入 .seedapp",
-    "emptyWorkbenchApps": "暂无应用，点上方「新工作台」创建",
+    "emptyWorkbenchApps": "暂无工作台",
     "noMatchingWorkbenchApps": "没有匹配的工作台应用",
     "activity": "活动记录",
     "settings": "设置",
