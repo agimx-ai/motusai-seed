@@ -362,6 +362,110 @@ describe('ask_user interactive question tool', () => {
     ).rejects.toThrow('at least 2 non-empty options');
   });
 
+  it('caps both single-select and multi-select ask_user options to at most 3 non-empty choices', async () => {
+    const normalized = normalizeAskUserParams({
+      questions: [
+        {
+          id: 'single',
+          question: '你想聚焦哪个方向？',
+          options: [
+            { label: '   ' },
+            { label: '选项一' },
+            { label: '选项二' },
+            { label: '   ' },
+            { label: '选项三' },
+            { label: '选项四' },
+            { label: '选项五' },
+          ],
+        },
+        {
+          id: 'multi',
+          question: '需要包含哪些指标？',
+          multi_select: true,
+          options: [
+            { label: '销售额' },
+            { label: '退货率' },
+            { label: '毛利率' },
+            { label: '客单价' },
+            { label: '复购率' },
+          ],
+        },
+      ],
+    });
+
+    expect(normalized).toEqual({
+      questions: [
+        {
+          id: 'single',
+          question: '你想聚焦哪个方向？',
+          allow_other: true,
+          options: [{ label: '选项一' }, { label: '选项二' }, { label: '选项三' }],
+        },
+        {
+          id: 'multi',
+          question: '需要包含哪些指标？',
+          multi_select: true,
+          allow_other: true,
+          options: [{ label: '销售额' }, { label: '退货率' }, { label: '毛利率' }],
+        },
+      ],
+    });
+
+    const askUser = vi.fn(async (req) => ({
+      question_id: 'q-req-cap',
+      answers: req.questions.map((q: { id: string; question: string; options: Array<{ label: string }> }) => ({
+        question_id: q.id,
+        question: q.question,
+        selected: [q.options[0]!.label],
+      })),
+    }));
+    const tool = buildInteractiveQuestionTool(askUser);
+    expect((tool.parameters as { properties: { questions: { items: { properties: { options: { maxItems?: number } } } } } }).properties.questions.items.properties.options.maxItems).toBe(3);
+
+    await tool.execute(
+      'tc-ask-cap',
+      {
+        questions: [
+          {
+            question: '单项选择？',
+            options: [{ label: 'A' }, { label: 'B' }, { label: 'C' }, { label: 'D' }, { label: 'E' }],
+          },
+          {
+            question: '多项选择？',
+            multi_select: true,
+            options: [{ label: '1' }, { label: '2' }, { label: '3' }, { label: '4' }],
+          },
+        ],
+      },
+      undefined,
+      undefined,
+      {} as never,
+    );
+
+    expect(askUser).toHaveBeenCalledWith(
+      {
+        kind: 'questions',
+        toolCallId: 'tc-ask-cap',
+        questions: [
+          {
+            id: 'q1',
+            question: '单项选择？',
+            allow_other: true,
+            options: [{ label: 'A' }, { label: 'B' }, { label: 'C' }],
+          },
+          {
+            id: 'q2',
+            question: '多项选择？',
+            multi_select: true,
+            allow_other: true,
+            options: [{ label: '1' }, { label: '2' }, { label: '3' }],
+          },
+        ],
+      },
+      undefined,
+    );
+  });
+
   it('normalizes present_plan and distinguishes approved vs revise decisions', async () => {
     const askPlan = vi
       .fn()

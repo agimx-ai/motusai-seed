@@ -31,7 +31,7 @@ function buildPlanInstructionText(): string {
     'Write, staging, verification, publish, and mutation tools are temporarily disabled.',
     'Follow this workflow strictly before making any changes:',
     '1. Inspect the active micro-app, authorized enterprise datasets/relations, and attached files using read-only tools.',
-    '2. If the user request is ambiguous or open-ended (unclear target users, data sources/relations, key columns/metrics, or core workflow), call `ask_user` (1-2 concise rounds of 1-3 multiple-choice questions, recommended option first) to clarify requirements before planning.',
+    '2. If the user request is ambiguous or open-ended (unclear target users, data sources/relations, key columns/metrics, or core workflow), call `ask_user` (1-2 concise rounds of 1-3 multiple-choice questions, 2-3 options per question, max 3 for both single- and multi-select, never add a manual "Other" option, recommended option first) to clarify requirements before planning.',
     '3. Once requirements are clear, synthesize a concise, business-friendly plan and call `present_plan` (cover page sections, bound data sources/relations, core interactions, and 3-6 milestone steps) and wait for explicit user approval.',
     '4. Do NOT write or modify code until `present_plan` returns `"status": "approved"`. Full write tools unlock automatically upon approval.',
   ].join('\n');
