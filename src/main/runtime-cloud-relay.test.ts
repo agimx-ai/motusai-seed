@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('electron', () => ({
-  app: {},
+  app: { getVersion: () => '9.8.7' },
   BrowserWindow: class {},
   powerSaveBlocker: {},
   shell: {},
@@ -11,6 +11,7 @@ vi.mock('electron', () => ({
 vi.mock('./app/updater', () => ({ SeedUpdater: class {} }));
 import { SeedRuntime } from './runtime';
 import { PluginCapabilityCatalog } from './plugins/plugin-capability-catalog';
+import { LEGACY_AGENT_HARNESS_PLUGIN_ID } from '../shared/agent-runtime';
 
 function relayRuntime(creditBilling: Record<string, unknown>, permissions = ['cloud.relay']) {
   const plugin = {
@@ -62,6 +63,44 @@ function relayRuntime(creditBilling: Record<string, unknown>, permissions = ['cl
 }
 
 describe('Runtime Cloud relay', () => {
+  it.each([
+    { installed: [], catalog: [], version: '9.8.7', refresh: true },
+    { installed: [{ id: LEGACY_AGENT_HARNESS_PLUGIN_ID, version: '0.3.16' }], catalog: [], version: '0.3.16', refresh: false },
+    { installed: [], catalog: [{ id: LEGACY_AGENT_HARNESS_PLUGIN_ID, latestVersion: '0.3.17' }], version: '0.3.17', refresh: false },
+  ])('prepares built-in model billing with version $version (catalog refresh: $refresh)', async ({ installed, catalog, version, refresh }) => {
+    const streamId = crypto.randomUUID();
+    let catalogReady = !refresh;
+    const prepare = vi.fn(async () => {
+      expect(catalogReady).toBe(true);
+      return { billable: true, call_id: crypto.randomUUID() };
+    });
+    const refreshPluginCatalog = vi.fn(async () => {
+      await Promise.resolve();
+      catalogReady = true;
+    });
+    const runtime = Object.assign(Object.create(SeedRuntime.prototype), {
+      installedPlugins: installed,
+      remotePluginCatalog: catalog,
+      refreshPluginCatalog,
+      billedRelayStreams: new Map(),
+      creditBilling: {
+        prepare,
+        startRelayStream: vi.fn(async () => ({ stream_id: streamId })),
+      },
+    });
+    await expect(Reflect.get(runtime, 'invokeBuiltinAgentHostService').call(
+      runtime, 'seed.cloud.relay.stream.start', { model_id: 'fixture-model', payload: { messages: [] } },
+    )).resolves.toEqual({ stream_id: streamId });
+    expect(prepare).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      plugin_id: LEGACY_AGENT_HARNESS_PLUGIN_ID,
+      plugin_version: version,
+      model_id: 'fixture-model',
+    }));
+    expect(refreshPluginCatalog).toHaveBeenCalledTimes(refresh ? 1 : 0);
+    if (refresh) expect(refreshPluginCatalog).toHaveBeenCalledWith({ refreshEntitlements: false });
+    expect(runtime.billedRelayStreams.get(streamId)).toBe(LEGACY_AGENT_HARNESS_PLUGIN_ID);
+  });
+
   it('passes control messages without preparing an invoice and uses the installed plugin identity', async () => {
     const prepare = vi.fn();
     const relayControl = vi.fn(async () => ({ payload: 'fixture' }));
