@@ -1,4 +1,4 @@
-import type { CachePolicy, DatasetQueryResult } from '@motus-ai/workbench-sdk/contracts';
+import type { CachePolicy, DatasetQueryResult } from '@motus-ai/seed-sdk/workbench/contracts';
 
 type CachedEntry = {
   result: DatasetQueryResult;

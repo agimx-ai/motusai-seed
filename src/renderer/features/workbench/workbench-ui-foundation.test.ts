@@ -16,7 +16,7 @@ import {
   WORKBENCH_SDK_DTS,
   WORKBENCH_UI_CATALOG_MD,
   WORKBENCH_UI_DTS,
-} from '../../../../packages/workbench-sdk/src/runtime-docs.js';
+} from '../../../../packages/seed-sdk/src/workbench/runtime-docs.js';
 import {
   AlertDialog,
   BarChart,
@@ -27,7 +27,7 @@ import {
   LineChart,
   MonthPicker,
   PieChart,
-} from '../../../../packages/workbench-sdk/src/ui.js';
+} from '../../../../packages/seed-sdk/src/workbench/ui.js';
 
 describe('workbench L1 primitives & L2 charting foundation', () => {
   it('formats and parses dates and calendar grids accurately', () => {

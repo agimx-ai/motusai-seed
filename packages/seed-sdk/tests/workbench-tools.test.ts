@@ -5,14 +5,14 @@ import { dirname, join } from 'node:path';
 import { ZipArchive } from 'archiver';
 import { createWriteStream } from 'node:fs';
 import { afterEach, describe, expect, it } from 'vitest';
-import { WORKBENCH_TEMPLATE_IDS, type DataCatalog } from '@motus-ai/workbench-sdk/contracts';
+import { WORKBENCH_TEMPLATE_IDS, type DataCatalog } from '../src/workbench/contracts.js';
 import {
   bootstrapWorkbench,
   generateWorkbenchAppFiles,
   inspectSeedAppArchive,
   packWorkbenchApp,
   verifyWorkbenchApp,
-} from '../src/index.js';
+} from '../src/workbench/tools.mjs';
 
 const tempDirs: string[] = [];
 

@@ -7,7 +7,7 @@ import {
   WORKBENCH_UI_CATALOG_MD,
   WORKBENCH_UI_DTS,
   extractRuntimeSymbolDeclarations,
-} from '@motus-ai/workbench-sdk/runtime-docs';
+} from '@motus-ai/seed-sdk/workbench/runtime-docs';
 import {
   buildInteractiveQuestionTool,
   buildPresentPlanTool,

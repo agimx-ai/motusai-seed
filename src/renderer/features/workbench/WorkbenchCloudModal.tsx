@@ -34,7 +34,7 @@ import {
   SelectValue,
   Tooltip,
 } from '@motus-ai/seed-sdk/react';
-import type { WorkbenchManifestAppEntry } from '@motus-ai/workbench-sdk/contracts';
+import type { WorkbenchManifestAppEntry } from '@motus-ai/seed-sdk/workbench/contracts';
 import { LiquidGlassPopover, LiquidGlassSection } from '../../components/LiquidGlass';
 import { userFacingErrorMessage } from '../../lib/errors';
 import { pluginSidebar } from '../plugins/plugin-sidebar';

@@ -18,20 +18,20 @@ import {
   writeWorkbenchManifest,
   type CompiledWorkbenchArtifacts,
   type VerifyWorkbenchAppOptions,
-} from '@motus-ai/workbench-cli';
+} from '@motus-ai/seed-sdk/workbench/tools';
 import {
   WORKBENCH_APP_ID_REGEX,
   type DataCatalog,
   type DatasetQueryResult,
   type WorkbenchCloudBinding,
   type WorkbenchManifest,
-} from '@motus-ai/workbench-sdk/contracts';
+} from '@motus-ai/seed-sdk/workbench/contracts';
 import {
   extractRuntimeSymbolDeclarations,
   WORKBENCH_REACT_DTS,
   WORKBENCH_SDK_DTS,
   WORKBENCH_UI_DTS,
-} from '@motus-ai/workbench-sdk/runtime-docs';
+} from '@motus-ai/seed-sdk/workbench/runtime-docs';
 import type {
   WorkbenchAppInspection,
   WorkbenchPublishedBundle,

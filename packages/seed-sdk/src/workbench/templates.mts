@@ -4,7 +4,7 @@ import {
   type DataCatalog,
   type WorkbenchAppMeta,
   type WorkbenchTemplateId,
-} from '@motus-ai/workbench-sdk/contracts';
+} from './contracts.js';
 
 export type CreateAppTemplateInput = {
   id: string;

@@ -4,7 +4,7 @@ import {
   onUiLocaleChange,
   SEED_WORKBENCH_LOCALE_EVENT,
   useUiLocale,
-} from '@motus-ai/seed-sdk/i18n';
+} from '../react/i18n/index.js';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type {
   CloudDataListResult,

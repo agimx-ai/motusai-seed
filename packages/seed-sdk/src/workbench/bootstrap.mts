@@ -6,7 +6,7 @@ import {
   WorkbenchManifestSchema,
   type DataCatalog,
   type WorkbenchManifest,
-} from '@motus-ai/workbench-sdk/contracts';
+} from './contracts.js';
 import {
   WORKBENCH_AGENTS_MD,
   WORKBENCH_REACT_DTS,
@@ -14,7 +14,7 @@ import {
   WORKBENCH_UI_CATALOG_MD,
   WORKBENCH_UI_DTS,
   formatDataCatalogMarkdown,
-} from '@motus-ai/workbench-sdk/runtime-docs';
+} from './runtime-docs.js';
 
 export type BootstrapWorkbenchOptions = {
   rootDir: string;

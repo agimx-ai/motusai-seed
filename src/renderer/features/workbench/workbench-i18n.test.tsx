@@ -8,7 +8,7 @@ import {
   Pagination,
   registerSeedUiTranslations,
 } from '../../../../packages/seed-sdk/src/react/index.js';
-import { getLocale, onLocaleChange, useLocale } from '../../../../packages/workbench-sdk/src/sdk.js';
+import { getLocale, onLocaleChange, useLocale } from '../../../../packages/seed-sdk/src/workbench/sdk.js';
 
 describe('Workbench i18n notification & shared UI runtime', () => {
   beforeEach(() => {

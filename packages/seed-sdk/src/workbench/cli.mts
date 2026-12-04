@@ -1,12 +1,12 @@
 #!/usr/bin/env node
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
-import { DataCatalogSchema, type WorkbenchTemplateId } from '@motus-ai/workbench-sdk/contracts';
-import { formatDataCatalogMarkdown } from '@motus-ai/workbench-sdk/runtime-docs';
-import { bootstrapWorkbench, readWorkbenchManifest, writeWorkbenchManifest } from './bootstrap.js';
-import { packWorkbenchApp } from './seedapp.js';
-import { generateWorkbenchAppFiles } from './templates.js';
-import { verifyWorkbenchApp } from './verify.js';
+import { DataCatalogSchema, type WorkbenchTemplateId } from './contracts.js';
+import { formatDataCatalogMarkdown } from './runtime-docs.js';
+import { bootstrapWorkbench, readWorkbenchManifest, writeWorkbenchManifest } from './bootstrap.mjs';
+import { packWorkbenchApp } from './seedapp.mjs';
+import { generateWorkbenchAppFiles } from './templates.mjs';
+import { verifyWorkbenchApp } from './verify.mjs';
 
 async function main() {
   const [command, ...args] = process.argv.slice(2);

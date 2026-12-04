@@ -1,6 +1,6 @@
 import { History, Loader2, RefreshCw, RotateCcw } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import type { WorkbenchGitCommit } from '@motus-ai/workbench-sdk/contracts';
+import type { WorkbenchGitCommit } from '@motus-ai/seed-sdk/workbench/contracts';
 import { LiquidGlassPopover, LiquidGlassSection } from '../../components/LiquidGlass';
 import { useSeedI18n } from '../../i18n';
 import type { WorkbenchPopoverAnchor } from './workbench-sidebar-store';

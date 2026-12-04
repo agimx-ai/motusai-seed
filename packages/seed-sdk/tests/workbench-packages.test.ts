@@ -15,7 +15,7 @@ import {
   satisfiesSemver,
   verifyWorkbenchApp,
   type FetchLike,
-} from '../src/index.js';
+} from '../src/workbench/tools.mjs';
 
 const tempDirs: string[] = [];
 

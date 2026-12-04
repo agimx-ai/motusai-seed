@@ -1,4 +1,4 @@
-import type { WorkbenchManifestAppEntry } from '@motus-ai/workbench-sdk/contracts';
+import type { WorkbenchManifestAppEntry } from '@motus-ai/seed-sdk/workbench/contracts';
 import type { WorkbenchAssistantProfile } from '../../../shared/agent-runtime';
 import type { WorkbenchSnapshot } from '../../../shared/workbench';
 

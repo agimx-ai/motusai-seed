@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { buildPaginationItems } from '../../../../packages/seed-sdk/src/react/primitives/pagination.js';
-import { WORKBENCH_UI_CATALOG_MD, WORKBENCH_UI_DTS } from '../../../../packages/workbench-sdk/src/runtime-docs.js';
-import { DataTable, Pagination } from '../../../../packages/workbench-sdk/src/ui.js';
+import { WORKBENCH_UI_CATALOG_MD, WORKBENCH_UI_DTS } from '../../../../packages/seed-sdk/src/workbench/runtime-docs.js';
+import { DataTable, Pagination } from '../../../../packages/seed-sdk/src/workbench/ui.js';
 
 describe('workbench unified pagination & DataTable pagination support', () => {
   it('computes compact pagination items across edge and middle pages', () => {

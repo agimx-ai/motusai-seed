@@ -6,7 +6,7 @@ import { gunzipSync } from 'node:zlib';
 import {
   WORKBENCH_HOST_SHARED_PACKAGES,
   WORKBENCH_PACKAGE_NAME_REGEX,
-} from '@motus-ai/workbench-sdk/contracts';
+} from './contracts.js';
 
 export const DEFAULT_WORKBENCH_NPM_REGISTRIES = [
   'https://registry.npmmirror.com',

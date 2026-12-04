@@ -6,7 +6,7 @@ import type {
   SqliteColumnType,
   WorkbenchSchemaChange,
   WorkbenchSchemaDefinition,
-} from '@motus-ai/workbench-sdk/contracts';
+} from '@motus-ai/seed-sdk/workbench/contracts';
 
 const IDENTIFIER_RE = /^[a-zA-Z_][a-zA-Z0-9_]{0,63}$/;
 const RESERVED_TABLES = new Set(['_kv', 'sqlite_sequence']);

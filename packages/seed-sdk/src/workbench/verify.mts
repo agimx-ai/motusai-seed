@@ -16,8 +16,8 @@ import {
   type WorkbenchSchemaDefinition,
   type WorkbenchVerifyIssue,
   type WorkbenchVerifyResult,
-} from '@motus-ai/workbench-sdk/contracts';
-import { extractPackageRootName } from './packages.js';
+} from './contracts.js';
+import { extractPackageRootName } from './packages.mjs';
 
 const execFileAsync = promisify(execFile);
 
@@ -218,7 +218,7 @@ async function resolveDefaultBaseUtilities(workbenchRoot: string): Promise<Reado
       const resourcesPath = (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath;
       const candidatePaths = [
         join(workbenchRoot, '..', 'dist', 'workbench-sandbox', 'base-utilities.json'),
-        fileURLToPath(new URL('../../../dist/workbench-sandbox/base-utilities.json', import.meta.url)),
+        fileURLToPath(new URL('../../../../dist/workbench-sandbox/base-utilities.json', import.meta.url)),
         join(process.cwd(), 'dist', 'workbench-sandbox', 'base-utilities.json'),
         ...(resourcesPath ? [join(resourcesPath, 'dist', 'workbench-sandbox', 'base-utilities.json')] : []),
       ];
@@ -260,7 +260,7 @@ async function compileWorkbenchCss(
       return '';
     }
     const tailwindNode = await import('@tailwindcss/node');
-    const pkgBase = fileURLToPath(new URL('..', import.meta.url));
+    const pkgBase = fileURLToPath(new URL('../..', import.meta.url));
     const compiler = await tailwindNode.compile(
       `@import "tailwindcss/theme.css" layer(theme);
 @import "tailwindcss/utilities.css" layer(utilities);

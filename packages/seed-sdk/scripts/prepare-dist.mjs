@@ -16,3 +16,4 @@ await copy(resolve(packageRoot, 'src/companion'), resolve(packageRoot, 'dist/com
 for (const name of ['theme.css', 'components.css', 'tour.css'])
   await cp(resolve(packageRoot, 'src', name), resolve(packageRoot, 'dist', name));
 await chmod(resolve(packageRoot, 'dist/tools/cli.mjs'), 0o755);
+await chmod(resolve(packageRoot, 'dist/workbench/cli.mjs'), 0o755);

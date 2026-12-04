@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import i18next from 'i18next';
 import { I18nextProvider } from 'react-i18next';
 import { toast } from '@motus-ai/seed-sdk';
-import type { WorkbenchManifestAppEntry } from '@motus-ai/workbench-sdk/contracts';
+import type { WorkbenchManifestAppEntry } from '@motus-ai/seed-sdk/workbench/contracts';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { seedI18nResources } from '../../i18n/resources';
 import { pluginSidebar } from '../plugins/plugin-sidebar';

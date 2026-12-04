@@ -2,8 +2,8 @@ import fs from 'node:fs';
 import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import git from 'isomorphic-git';
-import type { WorkbenchGitCommit } from '@motus-ai/workbench-sdk/contracts';
-import { WORKBENCH_GITIGNORE } from '@motus-ai/workbench-sdk/runtime-docs';
+import type { WorkbenchGitCommit } from '@motus-ai/seed-sdk/workbench/contracts';
+import { WORKBENCH_GITIGNORE } from '@motus-ai/seed-sdk/workbench/runtime-docs';
 
 const DEFAULT_AUTHOR = {
   name: 'MotusAI Seed',

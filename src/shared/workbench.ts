@@ -8,7 +8,7 @@ import type {
   WorkbenchManifest,
   WorkbenchTemplateId,
   WorkbenchVerifyResult,
-} from '@motus-ai/workbench-sdk/contracts' with { 'resolution-mode': 'import' };
+} from '@motus-ai/seed-sdk/workbench/contracts';
 import type { DiagnosticTraceContext } from './diagnostic-trace';
 
 export type WorkbenchBundleSource = 'published' | 'staging';

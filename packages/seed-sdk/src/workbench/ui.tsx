@@ -83,7 +83,7 @@ import {
   type MonthPickerProps,
   type PaginationProps,
   type SwitchProps,
-} from '@motus-ai/seed-sdk/primitives';
+} from '../react/primitives/index.js';
 import {
   BarChart,
   DataTable as StudioDataTable,
@@ -112,7 +112,7 @@ import {
   type PieChartDatum,
   type PieChartProps,
   type SemanticStatus,
-} from '@motus-ai/seed-sdk/patterns';
+} from '../react/patterns/index.js';
 
 // =============================================================================
 // Authoritative shadcn/ui New York v4 Primitives & Studio Admin Composite Layer

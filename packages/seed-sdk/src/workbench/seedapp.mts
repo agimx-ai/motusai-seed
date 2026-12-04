@@ -10,9 +10,9 @@ import {
   type SeedAppImportInspection,
   type WorkbenchAppMeta,
   type WorkbenchVerifyIssue,
-} from '@motus-ai/workbench-sdk/contracts';
-import { ensureAppDependencies } from './packages.js';
-import { verifyWorkbenchApp } from './verify.js';
+} from './contracts.js';
+import { ensureAppDependencies } from './packages.mjs';
+import { verifyWorkbenchApp } from './verify.mjs';
 
 const require = createRequire(import.meta.url);
 type ZipArchiveInstance = {

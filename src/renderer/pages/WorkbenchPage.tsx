@@ -14,7 +14,7 @@ import { Button, Input, Tooltip, useReducedMotion } from '@motus-ai/seed-sdk/rea
 import type {
   SeedAppImportInspection,
   WorkbenchGitCommit,
-} from '@motus-ai/workbench-sdk/contracts';
+} from '@motus-ai/seed-sdk/workbench/contracts';
 import type { WorkbenchAssistantProfile } from '../../shared/agent-runtime';
 import type { WorkbenchBuildAttachment } from '../../shared/contracts';
 import type {

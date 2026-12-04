@@ -85,13 +85,13 @@ const SHARED_ENTRIES = [
   },
   {
     name: 'workbench-sdk.js',
-    entry: '@motus-ai/workbench-sdk',
+    entry: '@motus-ai/seed-sdk/workbench',
     mode: 'esm-star',
     exactExternal: ['react', 'react/jsx-runtime', 'react-dom', 'react-dom/client', 'i18next'],
   },
   {
     name: 'workbench-ui.js',
-    entry: '@motus-ai/workbench-sdk/ui',
+    entry: '@motus-ai/seed-sdk/workbench/ui',
     mode: 'esm-star',
     exactExternal: ['react', 'react/jsx-runtime', 'react-dom', 'react-dom/client', 'lucide-react', 'i18next'],
   },
@@ -245,7 +245,7 @@ async function main() {
   );
 
   const uiSources = [
-    await readFile(join(root, 'packages', 'workbench-sdk', 'src', 'ui.tsx'), 'utf8'),
+    await readFile(join(root, 'packages', 'seed-sdk', 'src', 'workbench', 'ui.tsx'), 'utf8'),
     ...(await readAllTsSources(join(root, 'packages', 'seed-sdk', 'src', 'react', 'primitives'))),
     ...(await readAllTsSources(join(root, 'packages', 'seed-sdk', 'src', 'react', 'patterns'))),
   ].join('\n');

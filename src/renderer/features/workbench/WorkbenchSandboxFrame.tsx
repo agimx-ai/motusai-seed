@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from '@motus-ai/seed-sdk';
 import { useReducedMotion } from '@motus-ai/seed-sdk/react';
-import type { WorkbenchBridgeRequest } from '@motus-ai/workbench-sdk/contracts';
+import type { WorkbenchBridgeRequest } from '@motus-ai/seed-sdk/workbench/contracts';
 import type { WorkbenchPublishedBundle } from '../../../shared/workbench';
 import { useKeyboardShortcuts } from '../../hooks/use-keyboard-shortcuts';
 import { WorkbenchCanvasCommentOverlay } from './WorkbenchCanvasCommentOverlay';

@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { bootstrapWorkbench, mergeMetaDependencies } from '@motus-ai/workbench-cli';
+import { bootstrapWorkbench, mergeMetaDependencies } from '@motus-ai/seed-sdk/workbench/tools';
 import { DatasetCachePolicyEnforcer } from './cache-policy.mjs';
 import {
   commitWorkbenchApp,

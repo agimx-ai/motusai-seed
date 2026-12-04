@@ -1,6 +1,6 @@
 # @motus-ai/seed-sdk
 
-MotusAI Seed 插件开发 SDK —— 提供设置页、前后端通信、数据存储、公开能力、事件订阅和插件构建等核心能力。
+MotusAI Seed 官方开发套件 —— 同时支持 **Seed 插件（`.seedpkg`）** 与 **Seed 工作台微应用（`.seedapp`）** 的运行时、共享 UI 组件、规范校验与构建打包工具。
 
 ## ✨ 特性
 
@@ -14,6 +14,7 @@ MotusAI Seed 插件开发 SDK —— 提供设置页、前后端通信、数据�
 - 🧭 **控件引导** — 创建单步提示或多步导览，支持中英文按钮和异步步骤
 - 🔄 **开发热更新** — 监听源码变化，自动构建并同步到已开启插件开发模式的 Seed 客户端
 - 📦 **插件打包** — 生成 `.seedpkg` 安装包及 SHA-256 摘要
+- 🛠️ **工作台微应用工具链** — 提供 `seed-workbench` CLI（初始化工作区、生成模板、同步数据集目录、静态+类型校验与 `.seedapp` 打包），供开发者与外部 AI Agent（如 Codex、WorkBuddy）按统一规范构建工作台应用
 
 ## 📦 安装
 
@@ -1777,23 +1778,85 @@ npm run pack
 
 ---
 
+## 🖥️ 工作台微应用开发（`.seedapp`）
+
+通过 `@motus-ai/seed-sdk` 自带的 `seed-workbench` CLI 与 `@motus-ai/seed-sdk/workbench/tools`，开发者或外部 AI Agent（如 Codex、WorkBuddy 等）可以在本地按统一规范创建、校验并打包可导入 Seed 客户端的 `.seedapp` 工作台微应用。
+
+### `seed-workbench` CLI 快速上手
+
+```bash
+# 1. 在当前目录初始化工作台工作区（生成 AGENTS.md 与 _runtime/ 只读契约）
+npx seed-workbench init
+
+# 2. 从模板创建微应用
+#    可用模板: data-dashboard | crud-table | split-workspace | blank（默认 data-dashboard）
+npx seed-workbench create my-app "设备巡检看板" data-dashboard
+
+# 3. （可选）导入企业数据集目录清单，同步到 _runtime/data-catalog.md
+npx seed-workbench pull-catalog ./data-catalog.json
+
+# 4. 校验微应用（Schema、允许的导入边界、TypeScript 类型检查与前端编译）
+npx seed-workbench verify my-app
+
+# 5. 校验并打包为可导入 Seed 客户端的 .seedapp 文件
+npx seed-workbench pack my-app ./dist/my-app.seedapp
+```
+
+> 也可以在安装 `@motus-ai/seed-sdk` 后直接在工程 `package.json` 的 `scripts` 中使用 `seed-workbench ...`。
+
+### 面向 Codex / WorkBuddy 等外部 AI Agent 的标准开发规范
+
+1. 在目标目录先运行 `npx seed-workbench init`（或 `create <appId>`）。
+2. 初始化后会自动生成工作区根文档 `AGENTS.md` 与 `_runtime/` 目录（包含 `workbench-react.d.ts`、`workbench-sdk.d.ts`、`workbench-ui.d.ts`、`ui-catalog.md`、`data-catalog.md`）。**请先完整阅读 `AGENTS.md` 和 `_runtime/` 契约再修改代码**。
+3. **沙箱导入约束**：工作台微应用运行在 Seed 客户端的受控沙箱中，应用源码（`apps/<appId>/*.tsx`）应从沙箱预置模块导入：
+   - 运行时钩子与能力：`@workbench/sdk`（`useTableQuery`、`useTableMutation`、`useKvState`、`useDatasetQuery`、`useCloudCollection`、`useWorkbenchContext`、`useWorkbenchAction`、`toast`、`getLocale`、`onLocaleChange`）
+   - 界面组件与图表：`@workbench/ui`（`WorkbenchPage`、`PageHeader`、`Button`、`Input`、`Select`、`Checkbox`、`Combobox`、`DatePicker`、`DataTable`、`Pagination`、`Dialog`、`AlertDialog`、`BarChart`、`LineChart`、`PieChart`、`StatusBadge` 等）
+   - 其他预置库：`react`、`react-dom`、`lucide-react`、`zod`、`i18next`、`react-i18next`
+   - **禁止**在微应用代码内直接导入 `@motus-ai/seed-sdk`、`node:*` 或 Node 原生包。
+4. 每次改动后运行 `npx seed-workbench verify <appId>`，确认退出码为 `0` 后再运行 `npx seed-workbench pack <appId>` 生成 `.seedapp`，即可直接在 Seed 客户端「工作台 → 导入 `.seedapp`」中加载。
+
+### Node.js 编程接口（`@motus-ai/seed-sdk/workbench/tools`）
+
+```ts
+import {
+  bootstrapWorkbench,
+  generateWorkbenchAppFiles,
+  verifyWorkbenchApp,
+  packWorkbenchApp,
+  inspectSeedAppArchive,
+} from '@motus-ai/seed-sdk/workbench/tools';
+```
+
+---
+
 ## 🔗 导出说明
 
 ```ts
-// 类和函数
+// 插件类和函数
 import { Plugin, PluginSettingTab, Setting, toast } from '@motus-ai/seed-sdk';
 
-// 类型
+// 插件类型
 import type { App, PluginManifest, CapabilityDefinition } from '@motus-ai/seed-sdk';
+
+// 工作台契约与打包工具（Node.js）
+import type { WorkbenchAppMeta, DataCatalog } from '@motus-ai/seed-sdk/workbench/contracts';
+import { verifyWorkbenchApp, packWorkbenchApp } from '@motus-ai/seed-sdk/workbench/tools';
 ```
 
-| 入口 | 主要内容 | 使用位置 |
+| 入口 / CLI | 主要内容 | 使用位置 |
 | --- | --- | --- |
 | `@motus-ai/seed-sdk` | `Plugin`、`PluginService`、`Component`、`Events`、`prefersReducedMotion`、能力 / 数据 / 事件类型；前端还可使用 DOM 控件和 `toast` | 插件运行代码 |
-| `@motus-ai/seed-sdk/react` | `ReactSettingTab`、共享组件、`ComponentProvider`、`usePluginStyleScope`、`useReducedMotion` | React 前端 |
+| `@motus-ai/seed-sdk/react` | `ReactSettingTab`、共享组件、`ComponentProvider`、`usePluginStyleScope`、`useReducedMotion` | React 插件前端 |
 | `@motus-ai/seed-sdk/testing` | 服务挂载、翻译与能力测试辅助 | Node.js 测试 |
-| `@motus-ai/seed-sdk/tools` | 构建、开发同步、打包与工具类型 | Node.js 构建脚本 |
+| `@motus-ai/seed-sdk/tools` | 插件构建、开发同步、打包与工具类型 | 插件构建脚本 |
 | `@motus-ai/seed-sdk/theme.css` / `styles.css` | 主题变量 / 组件样式 | 独立页面预览 |
+| `@motus-ai/seed-sdk/workbench` | 工作台前端 SDK、桥接协议契约、UI 组件与文档常量 | 宿主 / 沙箱运行时 |
+| `@motus-ai/seed-sdk/workbench/contracts` | `WorkbenchAppMetaSchema`、`DataCatalogSchema`、模板/表结构/查询契约与 Zod Schema | 宿主与构建校验 |
+| `@motus-ai/seed-sdk/workbench/ui` | 面向工作台微应用的复合 UI 与图表组件集 | 宿主 / 沙箱运行时 |
+| `@motus-ai/seed-sdk/workbench/runtime-docs` | `WORKBENCH_AGENTS_MD`、`WORKBENCH_SDK_DTS`、`WORKBENCH_UI_DTS`、`WORKBENCH_UI_CATALOG_MD` 等只读契约生成常量 | 工作区初始化与校验 |
+| `@motus-ai/seed-sdk/workbench/tools` | `bootstrapWorkbench`、`generateWorkbenchAppFiles`、`verifyWorkbenchApp`、`packWorkbenchApp`、`inspectSeedAppArchive`、`installWorkbenchPackages` | Node.js 工作台工具脚本 |
+| `seed-plugin` | 插件开发热同步与 `.seedpkg` 打包 CLI | 命令行 |
+| `seed-workbench` | 工作台初始化、模板生成、目录同步、校验与 `.seedapp` 打包 CLI | 命令行 |
 
 ---
 
