@@ -18,12 +18,29 @@ const outDir = join(root, 'dist', 'workbench-sandbox');
 function browserImportMapExternalsPlugin(specifiers) {
   const set = new Set(specifiers);
   const cjsDefaultSpecifiers = new Set(['react', 'react/jsx-runtime', 'react-dom', 'react-dom/client']);
+  const workbenchSourceEntries = {
+    '@motus-ai/seed-sdk/workbench': join(root, 'packages', 'seed-sdk', 'src', 'workbench', 'index.ts'),
+    '@motus-ai/seed-sdk/workbench/ui': join(root, 'packages', 'seed-sdk', 'src', 'workbench', 'ui.tsx'),
+    '@motus-ai/seed-sdk/workbench/contracts': join(root, 'packages', 'seed-sdk', 'src', 'workbench', 'contracts.ts'),
+    '@motus-ai/seed-sdk/workbench/runtime-docs': join(
+      root,
+      'packages',
+      'seed-sdk',
+      'src',
+      'workbench',
+      'runtime-docs.ts',
+    ),
+  };
   return {
     name: 'browser-importmap-externals',
     setup(build) {
       build.onResolve({ filter: /^@motus-ai\/seed-sdk\/(primitives|patterns|i18n)$/ }, (args) => {
         const sub = args.path.split('/').pop();
         return { path: join(root, 'packages', 'seed-sdk', 'src', 'react', sub, 'index.ts') };
+      });
+      build.onResolve({ filter: /^@motus-ai\/seed-sdk\/workbench(?:\/(?:ui|contracts|runtime-docs))?$/ }, (args) => {
+        const resolved = workbenchSourceEntries[args.path];
+        return resolved ? { path: resolved } : null;
       });
       build.onResolve({ filter: /.*/ }, (args) => {
         if (args.namespace === 'importmap-shim') {
@@ -87,13 +104,15 @@ const SHARED_ENTRIES = [
     name: 'workbench-sdk.js',
     entry: '@motus-ai/seed-sdk/workbench',
     mode: 'esm-star',
-    exactExternal: ['react', 'react/jsx-runtime', 'react-dom', 'react-dom/client', 'i18next'],
+    exactExternal: ['react', 'react/jsx-runtime', 'react-dom', 'react-dom/client', 'lucide-react', 'zod', 'i18next'],
+    requiredExports: ['useDatasetQuery', 'useWorkbenchAction', 'useWorkbenchContext', 'onLocaleChange', 'getLocale', 'toast'],
   },
   {
     name: 'workbench-ui.js',
     entry: '@motus-ai/seed-sdk/workbench/ui',
     mode: 'esm-star',
     exactExternal: ['react', 'react/jsx-runtime', 'react-dom', 'react-dom/client', 'lucide-react', 'i18next'],
+    requiredExports: ['WorkbenchPage', 'Button', 'Card', 'DataTable', 'BarChart', 'Dialog', 'Section'],
   },
 ];
 
@@ -226,7 +245,8 @@ async function main() {
           : item.mode === 'esm-both'
             ? `export * from ${JSON.stringify(item.entry)};\nexport { default } from ${JSON.stringify(item.entry)};\n`
             : `export * from ${JSON.stringify(item.entry)};\n`;
-      await esbuild.build({
+      const outfile = join(outDir, item.name);
+      const result = await esbuild.build({
         stdin: {
           contents,
           resolveDir: root,
@@ -236,11 +256,29 @@ async function main() {
         format: 'esm',
         platform: 'browser',
         target: 'es2022',
+        jsx: 'automatic',
         minify: true,
-        plugins: item.exactExternal.length ? [browserImportMapExternalsPlugin(item.exactExternal)] : [],
-        outfile: join(outDir, item.name),
+        metafile: true,
+        plugins: [browserImportMapExternalsPlugin(item.exactExternal)],
+        outfile,
         define: { 'process.env.NODE_ENV': '"production"' },
       });
+      if (item.requiredExports?.length) {
+        const outputMeta = Object.values(result.metafile?.outputs ?? {})[0];
+        const exported = new Set(outputMeta?.exports ?? []);
+        const missing = item.requiredExports.filter((name) => !exported.has(name));
+        if (missing.length > 0) {
+          throw new Error(
+            `Workbench sandbox bundle ${item.name} is missing required ESM exports: ${missing.join(', ')}`,
+          );
+        }
+        const emitted = await readFile(outfile, 'utf8');
+        if (/\bReact\.createElement\b/.test(emitted) || /\bReact\.Fragment\b/.test(emitted)) {
+          throw new Error(
+            `Workbench sandbox bundle ${item.name} contains classic JSX global React references; ensure jsx: "automatic".`,
+          );
+        }
+      }
     }),
   );
 
