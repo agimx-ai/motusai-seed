@@ -8,7 +8,9 @@ import {
   resolvePreferredThinkingLevel,
   type PickerModel,
 } from '@motus-ai/seed-sdk/react';
-import { buildAgentPickerModels } from './agent-model-picker';
+import { createInstance } from 'i18next';
+import { buildAgentCapabilityLabels, buildAgentPickerModels } from './agent-model-picker';
+import { seedI18nResources } from '../i18n/resources';
 
 if (typeof globalThis.ResizeObserver === 'undefined') {
   globalThis.ResizeObserver = class ResizeObserver {
@@ -458,7 +460,7 @@ describe('ModelPicker global component', () => {
       { resolvedTheme: 'light' },
     );
 
-    expect(pickerModels.map((item) => item.provider)).toEqual(['Acme Bio', 'MotusAI Seed']);
+    expect(pickerModels.map((item) => item.provider)).toEqual(['Acme Bio', '内置模型']);
     render(
       <ModelPicker
         models={pickerModels}
@@ -469,14 +471,49 @@ describe('ModelPicker global component', () => {
     fireEvent.click(screen.getByRole('button', { name: /模型: Enterprise GPT-4o/ }));
     const panel = document.querySelector('[data-slot="model-picker-panel"]') as HTMLElement;
     expect(panel.textContent).toContain('Acme Bio');
-    expect(panel.textContent).toContain('MotusAI Seed');
+    expect(panel.textContent).toContain('内置模型');
 
     const orgOption = screen.getByRole('option', { name: /Enterprise GPT-4o/ });
     expect(orgOption.querySelector('[data-slot="model-picker-option-meta"]')).toBeNull();
     fireEvent.pointerMove(orgOption);
     const card = document.querySelector('[data-slot="model-picker-detail-card"]') as HTMLElement;
-    expect(card.textContent).toContain('组织模型 · 不扣积分');
+    expect(card.textContent).toContain('组织模型 · 不限量');
     expect(card.textContent).not.toContain('倍率');
+  });
+
+  it.each([
+    ['zh-CN', '内置模型', '自定义模型', '组织模型 · 不限量'],
+    ['en-US', 'Built-in models', 'Custom models', 'Organization model · Unlimited'],
+  ])('localizes model source groups in %s and combines custom providers', async (locale, builtinLabel, customLabel, orgLabel) => {
+    const i18n = createInstance();
+    await i18n.init({ lng: locale, defaultNS: 'app', resources: seedI18nResources, initAsync: false });
+    const base = { is_default: false, thinking_levels: ['off'] };
+    const pickerModels = buildAgentPickerModels(
+      [
+        { ...base, id: 'org-model', name: 'Enterprise model', provider: 'seed', source: 'organization', organization_name: ' Agimx ', billing_type: 'org_byok' },
+        { ...base, id: 'platform-model', name: 'Platform model', provider: 'seed', source: 'platform' },
+        { ...base, id: 'custom-deepseek', name: 'My DeepSeek', provider: 'deepseek' },
+        { ...base, id: 'legacy-platform-model', name: 'Legacy platform model', provider: 'seed' },
+        { ...base, id: 'custom-openai', name: 'My OpenAI', provider: 'openai' },
+      ],
+      { resolvedTheme: 'light', capabilityLabels: buildAgentCapabilityLabels(i18n.t.bind(i18n)) },
+    );
+    expect(pickerModels.map(({ id, provider }) => [id, provider])).toEqual([
+      ['org-model', 'Agimx'],
+      ['platform-model', builtinLabel],
+      ['legacy-platform-model', builtinLabel],
+      ['custom-deepseek', customLabel],
+      ['custom-openai', customLabel],
+    ]);
+    expect(pickerModels.find(({ id }) => id === 'custom-deepseek')?.pricingSummary).toBe('DeepSeek');
+
+    render(<ModelPicker models={pickerModels} value="org-model" />);
+    fireEvent.click(screen.getByRole('button', { name: /Enterprise model/ }));
+    expect(screen.getByRole('group', { name: 'Agimx' })).toBeTruthy();
+    expect(screen.getByRole('group', { name: builtinLabel }).querySelectorAll('[role="option"]')).toHaveLength(2);
+    expect(screen.getByRole('group', { name: customLabel }).querySelectorAll('[role="option"]')).toHaveLength(2);
+    fireEvent.pointerMove(screen.getByRole('option', { name: /Enterprise model/ }));
+    expect(document.querySelector('[data-slot="model-picker-detail-card"]')?.textContent).toContain(orgLabel);
   });
 
   it('computes geometric safe triangle cones for both right and left side cards', () => {

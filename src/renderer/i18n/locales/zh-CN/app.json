@@ -966,8 +966,10 @@
       "maxOutput": "{{size}} 输出",
       "customProvider": "自定义接口",
       "otherProvider": "其他",
+      "builtinModels": "内置模型",
+      "customModels": "自定义模型",
       "multiplier": "{{value}} 倍率",
-      "orgModelIncluded": "组织模型 · 不扣积分",
+      "orgModelIncluded": "组织模型 · 不限量",
       "dualModelShortName": "自动分模型"
     },
     "voice": {

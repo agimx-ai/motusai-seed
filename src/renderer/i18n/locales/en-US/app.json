@@ -966,8 +966,10 @@
       "maxOutput": "{{size}} output",
       "customProvider": "Custom API",
       "otherProvider": "Other",
+      "builtinModels": "Built-in models",
+      "customModels": "Custom models",
       "multiplier": "{{value}} rate",
-      "orgModelIncluded": "Organization model · No credits",
+      "orgModelIncluded": "Organization model · Unlimited",
       "dualModelShortName": "Auto Split"
     },
     "voice": {

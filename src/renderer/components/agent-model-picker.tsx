@@ -108,6 +108,8 @@ export type AgentModelCapabilityLabels = {
   maxOutput: (size: string) => string;
   customProvider: string;
   otherProvider: string;
+  builtinModels: string;
+  customModels: string;
   multiplier: (value: string) => string;
   orgModelIncluded: string;
   dualModelShortName: string;
@@ -131,8 +133,10 @@ const DEFAULT_CAPABILITY_LABELS: AgentModelCapabilityLabels = {
   maxOutput: (size) => `${size} 输出`,
   customProvider: '自定义接口',
   otherProvider: '其他',
+  builtinModels: '内置模型',
+  customModels: '自定义模型',
   multiplier: (value) => `${value} 倍率`,
-  orgModelIncluded: '组织模型 · 不扣积分',
+  orgModelIncluded: '组织模型 · 不限量',
   dualModelShortName: '自动分模型',
 };
 
@@ -274,11 +278,17 @@ export function buildAgentPickerModels(
   },
 ): PickerModel[] {
   const labels = resolveCapabilityLabels(options);
-  // Group stably by formatted provider / organization label so ModelPicker never emits duplicate consecutive headers.
+  // Keep each organization, built-in models and custom models in stable, contiguous groups.
   const grouped = new Map<string, BuiltinAgentModelSummary[]>();
   for (const model of models) {
-    const orgLabel = model.source === 'organization' ? model.organization_name?.trim() : undefined;
-    const providerLabel = orgLabel || formatProviderLabel(model.provider, labels);
+    const providerLabel =
+      model.source === 'organization'
+        ? model.organization_name?.trim() || formatProviderLabel(model.provider, labels)
+        : model.provider === DUAL_MODEL_VIRTUAL_PROVIDER
+          ? formatProviderLabel(model.provider, labels)
+          : model.source === 'platform' || model.provider === 'seed'
+            ? labels.builtinModels
+            : labels.customModels;
     const bucket = grouped.get(providerLabel);
     if (bucket) {
       bucket.push(model);
@@ -299,7 +309,10 @@ export function buildAgentPickerModels(
         icon: renderModelIcon(model, options.resolvedTheme),
         badge: renderPromoBadge(model),
         trailingMeta: renderMultiplierMeta(model),
-        pricingSummary: routeDetail ?? renderPricingSummary(model, labels) ?? providerLabel,
+        pricingSummary:
+          routeDetail ??
+          renderPricingSummary(model, labels) ??
+          (model.source === 'organization' ? providerLabel : formatProviderLabel(model.provider, labels)),
         ...(routeDetail ? { description: routeDetail } : {}),
         capabilities: buildModelCapabilities(model, options),
         thinkingLevels: model.thinking_levels ?? [],
@@ -333,8 +346,10 @@ export function buildAgentCapabilityLabels(t: TFunction): AgentModelCapabilityLa
     maxOutput: (size) => t('workbench.modelCapabilities.maxOutput', { size }),
     customProvider: t('workbench.modelCapabilities.customProvider'),
     otherProvider: t('workbench.modelCapabilities.otherProvider'),
+    builtinModels: t('workbench.modelCapabilities.builtinModels'),
+    customModels: t('workbench.modelCapabilities.customModels'),
     multiplier: (value) => t('workbench.modelCapabilities.multiplier', { value }),
-    orgModelIncluded: t('workbench.modelCapabilities.orgModelIncluded', '组织模型 · 不扣积分'),
+    orgModelIncluded: t('workbench.modelCapabilities.orgModelIncluded', '组织模型 · 不限量'),
     dualModelShortName: t('workbench.modelCapabilities.dualModelShortName', '自动分模型'),
   };
 }
