@@ -334,9 +334,9 @@ button.experience-row:focus-visible {
   max-inline-size: min(10rem, 35vw);
   padding: .25rem .5rem;
   overflow-wrap: anywhere;
-  border-radius: var(--radius-md);
+  border-radius: calc(var(--radius) - 2px);
   background: var(--foreground);
   color: var(--background);
-  box-shadow: var(--shadow-md);
+  box-shadow: var(--overlay-shadow);
   text-align: center;
 }
