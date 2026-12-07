@@ -1,5 +1,6 @@
 import { prefersReducedMotion, toast } from '@motus-ai/seed-sdk';
 import {
+  Badge,
   Button,
   EmptyState,
   SearchInput,
@@ -784,10 +785,10 @@ export function ExperienceTipsPage({ actionsContainer, onArticleChange, articleI
                   <div className="experience-row-main experience-article-row-main">
                     <div className="flex min-w-0 items-center gap-2">
                       {!ranked && item.pinned && (
-                        <StatusBadge status="info" className="h-5 gap-1 px-1.5 text-[10px]">
+                        <Badge variant="outline" className="h-5 gap-1 rounded-full border-border bg-background px-1.5 text-[10px] font-normal text-muted-foreground shadow-none">
                           <Pin size={10} aria-hidden="true" />
                           {t('experienceTips.pinned')}
-                        </StatusBadge>
+                        </Badge>
                       )}
                       <strong className="truncate">{item.title}</strong>
                     </div>
