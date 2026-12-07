@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import i18next from 'i18next';
 import { I18nextProvider } from 'react-i18next';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { SeedInstalledPlugin } from '../../shared/contracts';
 import { workbenchSidebar } from '../features/workbench/workbench-sidebar-store';
 import { seedI18nResources } from '../i18n/resources';
 
@@ -694,7 +695,7 @@ describe('WorkbenchPage unbounded per-app iframe keep-alive', () => {
     });
 
     // When plugins finish loading capabilities, only app-1 remounts/reloads; healthy app-2 stays untouched.
-    const readyPlugins = [
+    const readyPlugins: SeedInstalledPlugin[] = [
       {
         id: 'com.motusai.seed.edge',
         name: { en_US: 'Seed Edge', zh_Hans: 'Seed Edge' },

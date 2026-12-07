@@ -305,6 +305,7 @@ describe('generic plugin SDK brokers', () => {
         }),
         languagePreference: () => 'en-US',
         themePreference: () => 'light',
+        themeBindings: () => ({}),
       },
       companionDiscoveries: { snapshot: () => [] },
       audioService: { snapshot: () => ({ state: 'stopping', duration_ms: 0, task_id: 'capture-task' }) },

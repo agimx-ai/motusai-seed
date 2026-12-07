@@ -107,4 +107,3 @@ export function buildWorkbenchStyleDirective(
   lines.push(SHARED_SEMANTIC_TOKEN_RULE);
   return lines.join('\n');
 }
-
