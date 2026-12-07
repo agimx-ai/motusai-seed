@@ -35,7 +35,7 @@ export function ObsidianIntegrationCard({ busy, checking, status, result, runAct
         </span>
         <div className="min-w-0">
           <div className="mb-0.5 flex min-w-0 items-center gap-1.5 text-[14px] font-medium text-foreground">
-            <span className="truncate">MotusAI for Obsidian</span>
+            <span className="truncate">{t('obsidianPlugin.title')}</span>
             {firstVersion && targetVersion ? (
               <span className="shrink-0 whitespace-nowrap">
                 <PluginVersionTransition currentVersion={`v${firstVersion}`} targetVersion={`v${targetVersion}`} large />

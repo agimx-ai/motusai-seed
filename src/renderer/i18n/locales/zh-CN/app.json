@@ -274,9 +274,10 @@
     "cancelling": "正在取消…"
   },
   "obsidianPlugin": {
-    "summary": "将应用到所有已登记的 Obsidian 仓库",
+    "title": "Obsidian 插件",
+    "summary": "应用到所有已登记仓库",
     "button": {
-      "current": "已是最新版",
+      "current": "最新版",
       "noVaults": "检查仓库",
       "error": "重试检查",
       "checking": "检查中…"

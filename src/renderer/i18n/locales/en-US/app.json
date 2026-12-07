@@ -274,7 +274,8 @@
     "cancelling": "Cancelling…"
   },
   "obsidianPlugin": {
-    "summary": "Applies to all registered Obsidian vaults",
+    "title": "Obsidian plugin",
+    "summary": "Applies to all registered vaults",
     "button": {
       "current": "Up to date",
       "noVaults": "Check vaults",

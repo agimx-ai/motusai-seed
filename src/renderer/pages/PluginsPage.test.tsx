@@ -39,7 +39,7 @@ describe('Plugin list loading states', () => {
   it('keeps Obsidian installation available without Seed plugins or catalog matches', () => {
     const html = render({ query: 'unmatched' });
     expect(html).toContain('>集成</h3>');
-    expect(html).toContain('MotusAI for Obsidian');
+    expect(html).toContain('Obsidian 插件');
     expect(html).toContain('检查中…');
     expect(html).toContain('没有匹配的插件');
   });
@@ -61,7 +61,7 @@ describe('Plugin list loading states', () => {
       },
     });
     expect(html).toContain('v0.1.86');
-    expect(html).toContain('将应用到所有已登记的 Obsidian 仓库');
+    expect(html).toContain('应用到所有已登记仓库');
     expect(html).toContain('写入失败，请检查仓库权限后重试。');
     expect(html).not.toContain('部分仓库需要');
   });
