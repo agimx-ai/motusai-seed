@@ -5,8 +5,13 @@ import { dirname, join } from 'node:path';
 import type { SeedInstalledPlugin, SeedPluginRuntimeDefinition } from '../../shared/contracts';
 import { compareSeedVersions } from '../../shared/seed-version';
 import { directoryRuntimePlugin, inspectPluginDirectory } from './plugin-directory';
+import type { SeedThemePackageSource } from './seed-plugin-installer';
 
-type Entry = { installed: SeedInstalledPlugin; runtime: SeedPluginRuntimeDefinition };
+type Entry = {
+  installed: SeedInstalledPlugin;
+  runtime?: SeedPluginRuntimeDefinition;
+  themeSource?: SeedThemePackageSource;
+};
 const pluginId = /^[a-z][a-z0-9-]*(?:\.[a-z0-9-]+)+$/;
 
 /** Development source only. Uses the same manifest reader and runtime as downloaded packages. */
@@ -100,6 +105,7 @@ export class DevelopmentPluginSource {
         }
         const sealed = await inspectPluginDirectory(snapshot, manifestDigest.slice(7));
         if (this.stopped) return [];
+        const isTheme = manifest.kind === 'theme' || manifest.runtime.kind === 'theme';
         this.entries.set(child.name, {
           installed: {
             id: manifest.id,
@@ -108,7 +114,9 @@ export class DevelopmentPluginSource {
             labels: [],
             version: manifest.version,
             publisher: manifest.publisher,
+            kind: manifest.kind ?? 'plugin',
             runtimeKind: manifest.runtime.kind,
+            ...(manifest.themes ? { themes: manifest.themes } : {}),
             visibility: 'public',
             manifestDigest,
             iconDataUrl: inspected.iconDataUrl,
@@ -120,11 +128,23 @@ export class DevelopmentPluginSource {
             status: 'ready',
             enabled: true,
           },
-          runtime: {
-            ...directoryRuntimePlugin(sealed, 'official'),
-            configuration_revision: manifestDigest,
-            source: 'development',
-          },
+          ...(isTheme
+            ? {
+                themeSource: {
+                  pluginId: manifest.id,
+                  manifestDigest,
+                  rootPath: snapshot,
+                  resources: manifest.jsonManifest.resources.map((resource) => resource.path),
+                  themes: manifest.themes ?? [],
+                },
+              }
+            : {
+                runtime: {
+                  ...directoryRuntimePlugin(sealed, 'official'),
+                  configuration_revision: manifestDigest,
+                  source: 'development',
+                },
+              }),
         });
       } catch (error) {
         // Incomplete/manual edits must not unload an otherwise healthy previous generation.

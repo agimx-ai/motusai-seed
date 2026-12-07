@@ -47,6 +47,8 @@ const ipcChannels = {
   notificationPreferences: 'seed:settings:notifications',
   languagePreference: 'seed:settings:language-preference',
   themePreference: 'seed:settings:theme-preference',
+  setThemeBinding: 'seed:settings:set-theme-binding',
+  resetThemes: 'seed:settings:reset-themes',
   checkForUpdates: 'seed:updates:check',
   downloadUpdate: 'seed:updates:download',
   installUpdate: 'seed:updates:install',
@@ -62,7 +64,6 @@ const ipcChannels = {
   updateAllPlugins: 'seed:plugins:update-all',
   loadMorePluginCatalog: 'seed:plugins:load-more-catalog',
   searchPluginCatalog: 'seed:plugins:search-catalog',
-  setPluginDebugOrganization: 'seed:plugins:set-debug-organization',
   uninstallPlugin: 'seed:plugins:uninstall',
   cancelPluginInstall: 'seed:plugins:cancel-install',
   agentSettingsSnapshot: 'seed:agent:settings-snapshot',
@@ -151,6 +152,12 @@ const api: SeedApi = {
   setLanguagePreference: (preference: SeedLanguagePreference) =>
     ipcRenderer.invoke(ipcChannels.languagePreference, preference),
   setThemePreference: (preference: SeedThemePreference) => ipcRenderer.invoke(ipcChannels.themePreference, preference),
+  setThemeBinding: (
+    target: import('../shared/contracts').SeedThemeBindingTarget,
+    selection: import('../shared/contracts').SeedThemeSelection,
+    switchAppearance?: 'light' | 'dark',
+  ) => ipcRenderer.invoke(ipcChannels.setThemeBinding, target, selection, switchAppearance),
+  resetThemes: () => ipcRenderer.invoke(ipcChannels.resetThemes),
   checkForUpdates: () => ipcRenderer.invoke(ipcChannels.checkForUpdates),
   downloadUpdate: () => ipcRenderer.invoke(ipcChannels.downloadUpdate),
   installUpdate: () => ipcRenderer.invoke(ipcChannels.installUpdate),
@@ -165,8 +172,6 @@ const api: SeedApi = {
   loadMorePluginCatalog: () => ipcRenderer.invoke(ipcChannels.loadMorePluginCatalog),
   searchPluginCatalog: (query: string, cursor?: string) =>
     ipcRenderer.invoke(ipcChannels.searchPluginCatalog, query, cursor),
-  setPluginDebugOrganization: (organizationId: string | null) =>
-    ipcRenderer.invoke(ipcChannels.setPluginDebugOrganization, organizationId),
   installPlugin: (pluginId: string, version: string) =>
     ipcRenderer.invoke(ipcChannels.installPlugin, pluginId, version),
   updateAllPlugins: () => ipcRenderer.invoke(ipcChannels.updateAllPlugins),

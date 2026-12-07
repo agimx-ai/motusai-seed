@@ -1,6 +1,15 @@
-import type { WorkbenchManifestAppEntry } from '@motus-ai/seed-sdk/workbench/contracts';
+import type {
+  WorkbenchManifestAppEntry,
+  WorkbenchManifestFolderEntry,
+} from '@motus-ai/seed-sdk/workbench/contracts';
 import type { WorkbenchAssistantProfile } from '../../../shared/agent-runtime';
 import type { WorkbenchSnapshot } from '../../../shared/workbench';
+import {
+  deleteFolderReparenting,
+  type WorkbenchAppOrderUpdate,
+  type WorkbenchFolderOrderUpdate,
+  type WorkbenchSortMode,
+} from '../../../shared/workbench-tree';
 
 type Listener = () => void;
 type ActionListener = (action: WorkbenchSidebarAction) => void;
@@ -23,6 +32,7 @@ export type WorkbenchSidebarAction =
   | { type: 'toggle-builder' }
   | { type: 'cloud'; anchor?: WorkbenchPopoverAnchor }
   | { type: 'history'; anchor?: WorkbenchPopoverAnchor }
+  | { type: 'workbench-theme'; anchor?: WorkbenchPopoverAnchor }
   | { type: 'rename' }
   | { type: 'toggle-pin' }
   | { type: 'export-seedapp' }
@@ -32,6 +42,7 @@ export type WorkbenchSidebarAction =
 
 export type WorkbenchSidebarState = {
   apps: readonly WorkbenchManifestAppEntry[];
+  folders: readonly WorkbenchManifestFolderEntry[];
   activeAppId: string;
   creatingNew: boolean;
   editMode: boolean;
@@ -45,6 +56,7 @@ export type WorkbenchSidebarState = {
 
 const EMPTY_STATE: WorkbenchSidebarState = {
   apps: [],
+  folders: [],
   activeAppId: '',
   creatingNew: true,
   editMode: false,
@@ -59,6 +71,8 @@ const EMPTY_STATE: WorkbenchSidebarState = {
 let state: WorkbenchSidebarState = EMPTY_STATE;
 const EDITING_APPS_STORAGE_KEY = 'motusai.workbench.editingApps.v1';
 const MOUNTED_APPS_STORAGE_KEY = 'motusai.workbench.mountedApps.v1';
+const COLLAPSED_FOLDERS_STORAGE_KEY = 'motusai.workbench.collapsedFolders.v1';
+const SORT_MODE_STORAGE_KEY = 'motusai.workbench.sortMode.v1';
 
 function getEditingStorage(): Storage | null {
   try {
@@ -253,6 +267,7 @@ export const workbenchSidebar = {
   syncFromSnapshot(snap: WorkbenchSnapshot | null): void {
     if (!snap) return;
     const apps = snap.manifest.apps ?? [];
+    const folders = snap.manifest.folders ?? [];
     const activeAppId = snap.manifest.activeAppId || apps[0]?.id || '';
     const existingIds = new Set(apps.map((app) => app.id));
     let pruned = false;
@@ -269,12 +284,207 @@ export const workbenchSidebar = {
     state = {
       ...state,
       apps,
+      folders,
       activeAppId,
       ...(filteredMounted.length !== state.mountedAppIds.length ? { mountedAppIds: filteredMounted } : {}),
       ...(snap.pendingAskAppIds !== undefined ? { pendingAskAppIds: [...snap.pendingAskAppIds] } : {}),
       loaded: true,
     };
     emit();
+  },
+
+  readCollapsedFolderIds(): string[] {
+    return readPersistedAppIdList(COLLAPSED_FOLDERS_STORAGE_KEY);
+  },
+
+  writeCollapsedFolderIds(ids: Iterable<string>): void {
+    writePersistedAppIdList(COLLAPSED_FOLDERS_STORAGE_KEY, ids);
+  },
+
+  readSortMode(): WorkbenchSortMode {
+    const storage = getEditingStorage();
+    const raw = storage?.getItem(SORT_MODE_STORAGE_KEY);
+    return raw === 'manual' || raw === 'name' || raw === 'recent' ? raw : 'recent';
+  },
+
+  writeSortMode(mode: WorkbenchSortMode): void {
+    const storage = getEditingStorage();
+    if (!storage) return;
+    try {
+      storage.setItem(SORT_MODE_STORAGE_KEY, mode);
+    } catch {
+      // Ignore storage quota or sandbox restrictions.
+    }
+  },
+
+  async createFolder(name: string, parentId: string | null = null): Promise<WorkbenchManifestFolderEntry | null> {
+    const trimmed = name.trim();
+    if (!trimmed) return null;
+    const randomSuffix = Math.random().toString(36).slice(2, 6).replace(/[^a-z0-9]/g, '0') || '0000';
+    const tempId = `folder-${Date.now().toString(36)}-${randomSuffix}`;
+    const siblingOrder = state.folders
+      .filter((folder) => (folder.parentId ?? null) === parentId)
+      .reduce((max, folder) => Math.max(max, folder.order + 1), 0);
+    const optimisticFolder: WorkbenchManifestFolderEntry = {
+      id: tempId,
+      name: trimmed,
+      ...(parentId ? { parentId } : {}),
+      order: siblingOrder,
+      updatedAt: new Date().toISOString(),
+    };
+    const prevFolders = state.folders;
+    state = { ...state, folders: [...state.folders, optimisticFolder] };
+    emit();
+    const call = typeof window !== 'undefined' ? window.motusSeed?.workbenchCall : undefined;
+    if (typeof call !== 'function') return optimisticFolder;
+    try {
+      const res = await call<{ folder?: WorkbenchManifestFolderEntry; snapshot?: WorkbenchSnapshot }>({
+        type: 'folder.create',
+        name: trimmed,
+        parentId,
+        id: tempId,
+      });
+      if (res?.snapshot) {
+        workbenchSidebar.syncFromSnapshot(res.snapshot);
+      }
+      return res?.folder ?? optimisticFolder;
+    } catch (error) {
+      state = { ...state, folders: prevFolders };
+      emit();
+      throw error;
+    }
+  },
+
+  async updateFolder(
+    folderId: string,
+    patch: { name?: string; parentId?: string | null; order?: number },
+  ): Promise<void> {
+    const prevFolders = state.folders;
+    const nextFolders = state.folders.map((folder) => {
+      if (folder.id !== folderId) return folder;
+      const updated = { ...folder, updatedAt: new Date().toISOString() };
+      if (patch.name !== undefined) updated.name = patch.name.trim();
+      if (patch.parentId !== undefined) {
+        if (patch.parentId) updated.parentId = patch.parentId;
+        else delete updated.parentId;
+      }
+      if (patch.order !== undefined) updated.order = patch.order;
+      return updated;
+    });
+    state = { ...state, folders: nextFolders };
+    emit();
+    const call = typeof window !== 'undefined' ? window.motusSeed?.workbenchCall : undefined;
+    if (typeof call !== 'function') return;
+    try {
+      const snapshot = await call<WorkbenchSnapshot>({ type: 'folder.update', folderId, ...patch });
+      if (snapshot?.manifest) {
+        workbenchSidebar.syncFromSnapshot(snapshot);
+      }
+    } catch (error) {
+      state = { ...state, folders: prevFolders };
+      emit();
+      throw error;
+    }
+  },
+
+  async deleteFolder(folderId: string): Promise<void> {
+    const prevFolders = state.folders;
+    const prevApps = state.apps;
+    const next = deleteFolderReparenting(state.folders, state.apps, folderId);
+    state = { ...state, folders: next.folders, apps: next.apps };
+    emit();
+    const call = typeof window !== 'undefined' ? window.motusSeed?.workbenchCall : undefined;
+    if (typeof call !== 'function') return;
+    try {
+      const snapshot = await call<WorkbenchSnapshot>({ type: 'folder.delete', folderId });
+      if (snapshot?.manifest) {
+        workbenchSidebar.syncFromSnapshot(snapshot);
+      }
+    } catch (error) {
+      state = { ...state, folders: prevFolders, apps: prevApps };
+      emit();
+      throw error;
+    }
+  },
+
+  async moveAppToFolder(appId: string, folderId: string | null): Promise<void> {
+    const prevApps = state.apps;
+    const targetApp = state.apps.find((app) => app.id === appId);
+    const shouldClearPinned = Boolean(targetApp?.pinned);
+    const nextApps = state.apps.map((app) => {
+      if (app.id !== appId) return app;
+      const next = { ...app, ...(shouldClearPinned ? { pinned: false } : {}) };
+      if (folderId) next.folderId = folderId;
+      else delete next.folderId;
+      return next;
+    });
+    state = { ...state, apps: nextApps };
+    emit();
+    const call = typeof window !== 'undefined' ? window.motusSeed?.workbenchCall : undefined;
+    if (typeof call !== 'function') return;
+    try {
+      const snapshot = await call<WorkbenchSnapshot>({
+        type: 'app.update',
+        appId,
+        folderId,
+        ...(shouldClearPinned ? { pinned: false } : {}),
+      });
+      if (snapshot?.manifest) {
+        workbenchSidebar.syncFromSnapshot(snapshot);
+      }
+    } catch (error) {
+      state = { ...state, apps: prevApps };
+      emit();
+      throw error;
+    }
+  },
+
+  async reorderTree(payload: {
+    folderUpdates?: WorkbenchFolderOrderUpdate[];
+    appUpdates?: WorkbenchAppOrderUpdate[];
+  }): Promise<void> {
+    const prevFolders = state.folders;
+    const prevApps = state.apps;
+    const folderUpdateMap = new Map((payload.folderUpdates ?? []).map((item) => [item.folderId, item]));
+    const appUpdateMap = new Map((payload.appUpdates ?? []).map((item) => [item.appId, item]));
+    const nextFolders = state.folders.map((folder) => {
+      const update = folderUpdateMap.get(folder.id);
+      if (!update) return folder;
+      const next = { ...folder, order: update.order };
+      if (update.parentId) next.parentId = update.parentId;
+      else delete next.parentId;
+      return next;
+    });
+    const nextApps = state.apps.map((app) => {
+      const update = appUpdateMap.get(app.id);
+      if (!update) return app;
+      const next = {
+        ...app,
+        order: update.order,
+        ...(update.pinned !== undefined ? { pinned: update.pinned } : {}),
+      };
+      if (update.folderId) next.folderId = update.folderId;
+      else delete next.folderId;
+      return next;
+    });
+    state = { ...state, folders: nextFolders, apps: nextApps };
+    emit();
+    const call = typeof window !== 'undefined' ? window.motusSeed?.workbenchCall : undefined;
+    if (typeof call !== 'function') return;
+    try {
+      const snapshot = await call<WorkbenchSnapshot>({
+        type: 'tree.reorder',
+        folderUpdates: payload.folderUpdates,
+        appUpdates: payload.appUpdates,
+      });
+      if (snapshot?.manifest) {
+        workbenchSidebar.syncFromSnapshot(snapshot);
+      }
+    } catch (error) {
+      state = { ...state, folders: prevFolders, apps: prevApps };
+      emit();
+      throw error;
+    }
   },
 
   isAppEditing(appId: string): boolean {
@@ -483,6 +693,8 @@ export const workbenchSidebar = {
       const storage = getEditingStorage();
       storage?.removeItem(EDITING_APPS_STORAGE_KEY);
       storage?.removeItem(MOUNTED_APPS_STORAGE_KEY);
+      storage?.removeItem(COLLAPSED_FOLDERS_STORAGE_KEY);
+      storage?.removeItem(SORT_MODE_STORAGE_KEY);
     }
     if (next?.runningAppIds) {
       for (const appId of next.runningAppIds) {

@@ -1,5 +1,6 @@
 import { useId } from 'react';
 import { useTranslation } from 'react-i18next';
+import { resourceCardGridClass } from '../../components/ResourceCard';
 import { ObsidianIntegrationCard } from './ObsidianIntegrationCard';
 import type { ObsidianIntegration } from './use-obsidian-integration';
 
@@ -9,8 +10,12 @@ export function AppIntegrationsSection({ obsidian }: { obsidian: ObsidianIntegra
 
   return (
     <section aria-labelledby={headingId} className="mb-7 mt-4">
-      <h3 id={headingId} className="mb-2 px-2 text-[16px] font-medium">{t('plugins.integrationsSection')}</h3>
-      <ObsidianIntegrationCard {...obsidian} />
+      <div className="pl-2 pr-1">
+        <h3 id={headingId} className="m-0 text-[16px] font-medium">{t('plugins.integrationsSection')}</h3>
+      </div>
+      <div className={resourceCardGridClass()}>
+        <ObsidianIntegrationCard {...obsidian} />
+      </div>
     </section>
   );
 }

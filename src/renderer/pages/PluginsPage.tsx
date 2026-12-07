@@ -1,16 +1,19 @@
-import { ListFilter } from 'lucide-react';
-import { useEffect, useState, type RefObject } from 'react';
+import { ListFilter, Moon, Sun } from 'lucide-react';
+import { useEffect, useRef, useState, type RefObject } from 'react';
 import type {
   PluginInstallProgress,
   SeedCatalogPlugin,
-  SeedDebugCatalogOrganization,
   SeedInstalledPlugin,
+  SeedThemeBindingTarget,
+  SeedThemeBindings,
+  SeedThemeSelection,
 } from '../../shared/contracts';
 import { resolveSeedLocalizedText, type SeedLocalizedText } from '../../shared/plugin-manifest';
 import { useTranslation } from 'react-i18next';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { InfiniteScrollTrigger } from '../components/InfiniteScrollTrigger';
 import {
+  Button,
   EmptyState,
   MarkdownContent,
   SearchInput,
@@ -31,6 +34,10 @@ import {
   PluginMark,
   PluginVersionTransition,
 } from '../features/plugins/PluginCards';
+import {
+  ClientThemePreviewThumbnail,
+  WorkbenchPluginThemeThumbnail,
+} from '../features/workbench/WorkbenchStyleThumbnail';
 import { PluginActionButton } from '../features/plugins/PluginActionButton';
 import { PluginDetailActions } from '../features/plugins/PluginDetailActions';
 import { PluginListSkeleton } from '../features/plugins/PluginListSkeleton';
@@ -71,9 +78,6 @@ type PluginsPageProps = {
   installProgress: Record<string, PluginInstallProgress>;
   hasMore: boolean;
   loadingMore: boolean;
-  debugOrganizations?: SeedDebugCatalogOrganization[];
-  debugOrganizationId?: string | null;
-  onDebugOrganizationChange?: (organizationId: string | null) => void;
   onQueryChange: (query: string) => void;
   onLoadMore: () => void;
   onSelectPlugin: (id: string) => void;
@@ -81,6 +85,15 @@ type PluginsPageProps = {
   onCancelInstall: (id: string) => void;
   onUninstall: (id: string) => void;
   onNavigationChange?: (navigation: PluginHeaderNavigation | undefined) => void;
+  focusThemesSectionSeq?: number;
+  themeBindings?: SeedThemeBindings;
+  resolvedTheme?: 'light' | 'dark';
+  onApplyThemeBinding?: (
+    target: SeedThemeBindingTarget,
+    selection: SeedThemeSelection,
+    switchAppearance?: 'light' | 'dark',
+  ) => void;
+  onResetThemes?: () => void;
 };
 
 export function PluginsPage({
@@ -106,9 +119,6 @@ export function PluginsPage({
   installProgress,
   hasMore,
   loadingMore,
-  debugOrganizations,
-  debugOrganizationId = null,
-  onDebugOrganizationChange,
   onQueryChange,
   onLoadMore,
   onSelectPlugin,
@@ -116,9 +126,16 @@ export function PluginsPage({
   onCancelInstall,
   onUninstall,
   onNavigationChange,
+  focusThemesSectionSeq = 0,
+  themeBindings,
+  resolvedTheme = 'light',
+  onApplyThemeBinding,
+  onResetThemes,
 }: PluginsPageProps) {
   const { t } = useTranslation();
   const { locale } = useSeedI18n();
+  const themesSectionRef = useRef<HTMLElement | null>(null);
+  const lastHandledThemesSeqRef = useRef(0);
   const [confirmation, setConfirmation] = useState<
     | { kind: 'install'; plugin: SeedCatalogPlugin; version: string; updating: boolean; currentVersion?: string }
     | { kind: 'uninstall'; plugin: SeedInstalledPlugin }
@@ -133,7 +150,7 @@ export function PluginsPage({
     if (!catalogLoading && selectedLabelMissing && (catalogLabels !== undefined || !query.trim())) {
       setLabelFilter('all');
     }
-  }, [catalogLoading, selectedLabelMissing, catalogLabels, query]);
+  }, [catalogLoading, labelFilter, selectedLabelMissing, catalogLabels, query]);
   const normalizedQuery = query.trim().toLocaleLowerCase();
   const installedById = new Map(plugins.map((plugin) => [plugin.id, plugin]));
   const matches = (plugin: SeedInstalledPlugin | SeedCatalogPlugin) =>
@@ -184,16 +201,23 @@ export function PluginsPage({
       setSourceFilter('all');
     }
   }, [catalogLoading, selectedOrganizationMissing]);
-  const showDebugOrgSelector = Boolean(
-    debugOrganizations && debugOrganizations.length > 0 && onDebugOrganizationChange,
-  );
-  const selectedDebugOrganization = debugOrganizationId
-    ? debugOrganizations?.find((org) => org.id === debugOrganizationId)
-    : undefined;
   const visiblePlugins = sourcePlugins.filter(matches);
+  const visibleFunctionalPlugins = visiblePlugins.filter((plugin) => (plugin.kind ?? 'plugin') !== 'theme');
+  const visibleThemePlugins = visiblePlugins.filter((plugin) => plugin.kind === 'theme');
   const hasCatalogFilters = Boolean(normalizedQuery) || labelFilter !== 'all' || sourceFilter !== 'all';
   const showCatalogLoading = catalogLoading || (hasMore && !catalogError);
-  const showCatalogEmpty = !visiblePlugins.length && !showCatalogLoading && !catalogError;
+  const showCatalogEmpty =
+    !visibleFunctionalPlugins.length && !visibleThemePlugins.length && !showCatalogLoading && !catalogError;
+  useEffect(() => {
+    if (
+      focusThemesSectionSeq > lastHandledThemesSeqRef.current &&
+      themesSectionRef.current &&
+      !selectedPlugin
+    ) {
+      lastHandledThemesSeqRef.current = focusThemesSectionSeq;
+      themesSectionRef.current.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+    }
+  }, [focusThemesSectionSeq, visibleThemePlugins.length, selectedPlugin]);
   const selectedInstalledPlugin = selectedPlugin && 'source' in selectedPlugin ? selectedPlugin : undefined;
   const isPluginSubpage =
     selectedInstalledPlugin?.status === 'ready' &&
@@ -356,19 +380,144 @@ export function PluginsPage({
                 : t('plugins.missingSeedVersion')}
             </p>
           )}
+          {(selectedPlugin.kind === 'theme' || selectedInstalledPlugin?.kind === 'theme') && (
+            (() => {
+              const variants = selectedInstalledPlugin?.themes ?? selectedCatalogPlugin?.themes ?? [];
+              const canApply =
+                selectedInstalledPlugin?.status === 'ready' &&
+                selectedInstalledPlugin.enabled &&
+                Boolean(onApplyThemeBinding);
+              const packageInUse =
+                themeBindings?.light?.pluginId === selectedPlugin.id ||
+                themeBindings?.dark?.pluginId === selectedPlugin.id;
+              const appVariants = variants.filter((variant) => (variant.scope ?? 'app') === 'app');
+              const workbenchVariants = variants.filter((variant) => (variant.scope ?? 'app') === 'workbench');
+              const groups = [
+                ...(appVariants.length > 0
+                  ? [{ scope: 'app' as const, title: t('plugins.theme.appSectionTitle'), items: appVariants }]
+                  : []),
+                ...(workbenchVariants.length > 0
+                  ? [{ scope: 'workbench' as const, title: t('plugins.theme.workbenchSectionTitle'), items: workbenchVariants }]
+                  : []),
+              ];
+              if (groups.length === 0) return null;
+              return (
+                <div className="mb-6 mt-2 space-y-6">
+                  {groups.map((group) => (
+                    <section key={group.scope}>
+                      <div className="mb-3.5 flex flex-wrap items-center justify-between gap-2">
+                        <h3 className="m-0 text-[16px] font-medium text-foreground">{group.title}</h3>
+                        {group.scope === 'app' && packageInUse && onResetThemes && (
+                          <Button variant="outline" size="xs" onClick={onResetThemes}>
+                            {t('plugins.theme.resetDefault')}
+                          </Button>
+                        )}
+                      </div>
+                      <div className="flex flex-wrap items-start gap-x-3.5 gap-y-4">
+                        {group.items.map((variant) => {
+                          const isWorkbenchVariant = group.scope === 'workbench';
+                          const activeLight =
+                            !isWorkbenchVariant &&
+                            themeBindings?.light?.pluginId === selectedPlugin.id &&
+                            themeBindings?.light?.themeId === variant.id;
+                          const activeDark =
+                            !isWorkbenchVariant &&
+                            themeBindings?.dark?.pluginId === selectedPlugin.id &&
+                            themeBindings?.dark?.themeId === variant.id;
+                          const anyActive = activeLight || activeDark;
+                          const fullyActive =
+                            !isWorkbenchVariant &&
+                            (!variant.modes.includes('light') || activeLight) &&
+                            (!variant.modes.includes('dark') || activeDark);
+                          const switchAppearance =
+                            !isWorkbenchVariant && variant.modes.length === 1 && variant.modes[0] !== resolvedTheme
+                              ? variant.modes[0]
+                              : undefined;
+                          const singleMode = variant.modes.length === 1 ? variant.modes[0] : null;
+                          const variantName = resolveSeedLocalizedText(variant.name, locale);
+                          const interactiveApp = Boolean(canApply && !isWorkbenchVariant && onApplyThemeBinding);
+                          const thumbnailFrameClass = `relative aspect-[16/10] w-full overflow-hidden rounded-[8px] transition-all duration-150 ${
+                            anyActive
+                              ? 'border border-[#007aff]/75 ring-[2.5px] ring-[#007aff]/14 shadow-[0_2px_6px_-2px_rgba(0,122,255,0.18)] dark:border-[#0a84ff]/80 dark:ring-[#0a84ff]/20'
+                              : 'border border-black/[0.08] dark:border-white/[0.12]'
+                          }`;
+                          const thumbnailContent = (
+                            <>
+                              {isWorkbenchVariant ? (
+                                <WorkbenchPluginThemeThumbnail variant={variant} resolvedTheme={resolvedTheme} />
+                              ) : (
+                                <ClientThemePreviewThumbnail variant={variant} resolvedTheme={resolvedTheme} />
+                              )}
+                              {singleMode && (
+                                <span
+                                  aria-hidden="true"
+                                  className="pointer-events-none absolute right-1 bottom-1 flex h-3.5 w-3.5 items-center justify-center rounded-full bg-black/45 text-white backdrop-blur-[2px]"
+                                >
+                                  {singleMode === 'dark' ? <Moon size={8} /> : <Sun size={8} />}
+                                </span>
+                              )}
+                            </>
+                          );
+                          return (
+                            <div key={variant.id} className="flex w-[96px] flex-col items-center">
+                              {interactiveApp && onApplyThemeBinding ? (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    onApplyThemeBinding(
+                                      'both',
+                                      { pluginId: selectedPlugin.id, themeId: variant.id },
+                                      switchAppearance,
+                                    )
+                                  }
+                                  aria-pressed={fullyActive}
+                                  aria-label={`${variantName} · ${t(fullyActive ? 'plugins.theme.applied' : 'plugins.theme.apply')}`}
+                                  className="group flex w-full cursor-pointer flex-col items-center rounded-[10px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#007aff]/40"
+                                >
+                                  <div className={thumbnailFrameClass}>{thumbnailContent}</div>
+                                  <span
+                                    className={`mt-1.5 block w-full truncate text-center text-[11px] leading-tight transition-colors ${
+                                      anyActive
+                                        ? 'font-medium text-[#007aff] dark:text-[#4da3ff]'
+                                        : 'text-foreground/85 group-hover:text-foreground'
+                                    }`}
+                                  >
+                                    {variantName}
+                                  </span>
+                                </button>
+                              ) : (
+                                <>
+                                  <div className={thumbnailFrameClass}>{thumbnailContent}</div>
+                                  <span className="mt-1.5 block w-full truncate text-center text-[11px] leading-tight text-foreground/85">
+                                    {variantName}
+                                  </span>
+                                </>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </section>
+                  ))}
+                </div>
+              );
+            })()
+          )}
           {!selectedInstalledPlugin && selectedCatalogPlugin?.readme && (
             <section className="mt-2 rounded-[16px] border border-border bg-muted/20 px-6 py-5">
               <MarkdownContent>{resolveSeedLocalizedText(selectedCatalogPlugin.readme, locale)}</MarkdownContent>
             </section>
           )}
-          {selectedInstalledPlugin?.status === 'ready' && (
-            <PluginViewSurface
-              revision={selectedInstalledPlugin.manifestDigest}
-              pluginId={selectedInstalledPlugin.id}
-              target={settingsTarget}
-              onNavigationChange={onNavigationChange}
-            />
-          )}
+          {selectedPlugin.kind !== 'theme' &&
+            selectedInstalledPlugin?.kind !== 'theme' &&
+            selectedInstalledPlugin?.status === 'ready' && (
+              <PluginViewSurface
+                revision={selectedInstalledPlugin.manifestDigest}
+                pluginId={selectedInstalledPlugin.id}
+                target={settingsTarget}
+                onNavigationChange={onNavigationChange}
+              />
+            )}
           {selectedLatestRelease?.releaseNotes && (
             <section hidden={isPluginSubpage} className="mt-8">
               <div>
@@ -390,7 +539,7 @@ export function PluginsPage({
   return (
     <>
       <section className={`mx-auto w-full max-w-[730px] [--plugin-search-sticky-height:64px] seed-full-motion:animate-[rise_.25s_ease_both]${showCatalogEmpty ? ' flex min-h-full flex-col' : ''}`}>
-        <div className="sticky top-0 z-20 flex h-[var(--plugin-search-sticky-height)] shrink-0 items-start bg-background pt-5">
+        <div className="sticky top-0 z-20 flex h-[var(--plugin-search-sticky-height)] shrink-0 items-start bg-background pt-4">
           <SearchInput
             className="gap-2 rounded-[10px] border-border/80 bg-card shadow-none dark:bg-input/25"
             leading={
@@ -425,8 +574,13 @@ export function PluginsPage({
         </div>
         {(installedLoading || installedError || installedPlugins.length > 0) && (
           <section className="mb-7 mt-4" aria-busy={installedLoading}>
-            <div className="pb-2 pl-2">
+            <div className="flex items-center justify-between gap-3 pb-2 pl-2 pr-1">
               <h3 className="m-0 text-[16px] font-medium">{t('plugins.installedSection')}</h3>
+              {(themeBindings?.light || themeBindings?.dark) && onResetThemes && (
+                <Button variant="ghost" size="xs" onClick={onResetThemes}>
+                  {t('plugins.theme.resetDefault')}
+                </Button>
+              )}
             </div>
             {installedLoading ? (
               <PluginListSkeleton installed label={t('plugins.loadingInstalled')} />
@@ -457,121 +611,138 @@ export function PluginsPage({
           </section>
         )}
         <AppIntegrationsSection obsidian={obsidian} />
-        <section aria-busy={catalogLoading} className={showCatalogEmpty ? 'flex flex-1 flex-col' : undefined}>
-          <div className="pl-2 pr-1">
-            <div className="flex min-w-0 flex-wrap items-center justify-between gap-3">
-              <h3 className="m-0 text-[16px] font-medium">{t('plugins.availableSection')}</h3>
-              <div className="flex min-w-0 flex-wrap items-center gap-2">
-                {showDebugOrgSelector && debugOrganizations && onDebugOrganizationChange && (
-                  <Select
-                    value={debugOrganizationId ?? '__all__'}
-                    disabled={catalogLoading || busy === 'plugin-debug-org'}
-                    onValueChange={(value) => onDebugOrganizationChange(value === '__all__' ? null : value)}
-                  >
-                    <SelectTrigger
-                      aria-label={t('plugins.debugOrg.label')}
-                      className="h-8 max-w-[220px] gap-1.5 rounded-full border-border/80 bg-background px-3 text-xs text-foreground shadow-none"
-                    >
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="__all__">{t('plugins.debugOrg.all')}</SelectItem>
-                      {debugOrganizations.map((org) => (
-                        <SelectItem key={org.id} value={org.id}>
-                          {t('plugins.debugOrg.option', { name: org.name, count: org.grantedPluginCount })}
-                        </SelectItem>
+        {(() => {
+          const hasCatalogToolbar = organizations.size > 0;
+          const showCapabilitiesSection = visibleFunctionalPlugins.length > 0 || !visibleThemePlugins.length;
+          const updateAllActionButton = (
+            <PluginActionButton
+              action="updateAll"
+              busy={updatesBusy}
+              disabled={
+                !updatesBusy &&
+                (catalogLoading ||
+                  !updateCount ||
+                  Boolean(busy) ||
+                  Object.values(installProgress).some((progress) => progress.phase !== 'completed'))
+              }
+              onStart={onUpdateAll}
+            />
+          );
+          return (
+            <>
+              {hasCatalogToolbar && (
+                <div className="mb-5 pr-1">
+                  <div className="flex min-w-0 flex-wrap items-center justify-between gap-3">
+                    <div className="flex flex-wrap items-center gap-1" aria-label={t('plugins.sourceFilter')}>
+                      {sourceFilters.map(({ key, label }) => (
+                        <button
+                          className={`h-7 rounded-full px-3 text-[12px] transition-colors ${sourceFilter === key ? 'bg-foreground text-background' : 'text-muted-foreground hover:bg-muted hover:text-foreground'}`}
+                          key={key}
+                          type="button"
+                          aria-pressed={sourceFilter === key}
+                          onClick={() => setSourceFilter(key)}
+                        >
+                          {label}
+                        </button>
                       ))}
-                    </SelectContent>
-                  </Select>
-                )}
-                <PluginActionButton
-                  action="updateAll"
-                  busy={updatesBusy}
-                  disabled={
-                    !updatesBusy &&
-                    (catalogLoading ||
-                      !updateCount ||
-                      Boolean(busy) ||
-                      Object.values(installProgress).some((progress) => progress.phase !== 'completed'))
-                  }
-                  onStart={onUpdateAll}
-                />
-              </div>
-            </div>
-            {selectedDebugOrganization && (
-              <p className="mb-0 mt-2 text-xs text-info">
-                {t('plugins.debugOrg.activeHint', { name: selectedDebugOrganization.name })}
-              </p>
-            )}
-            {organizations.size > 0 && (
-              <div className="mt-4 flex flex-wrap items-center gap-1" aria-label={t('plugins.sourceFilter')}>
-                {sourceFilters.map(({ key, label }) => (
-                  <button
-                    className={`h-7 rounded-full px-3 text-[12px] transition-colors ${sourceFilter === key ? 'bg-foreground text-background' : 'text-muted-foreground hover:bg-muted hover:text-foreground'}`}
-                    key={key}
-                    type="button"
-                    aria-pressed={sourceFilter === key}
-                    onClick={() => setSourceFilter(key)}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-          <div className={showCatalogEmpty ? 'flex flex-1 flex-col' : undefined}>
-            {visiblePlugins.length ? (
-              <div className={resourceCardGridClass()}>
-                {visiblePlugins.map((plugin) => {
-                  return (
-                    <CatalogPluginCard
-                      key={plugin.id}
-                      plugin={plugin}
-                      appName={appName}
-                      installedPlugin={installedById.get(plugin.id)}
-                      installing={busy === `plugin-install-${plugin.id}`}
-                      updatesBusy={updatesBusy}
-                      installProgress={installProgress[plugin.id]}
-                      onInstall={() =>
-                        setConfirmation({
-                          kind: 'install',
-                          plugin,
-                          version: plugin.latestVersion,
-                          updating: installedById.has(plugin.id),
-                          currentVersion: installedById.get(plugin.id)?.version,
-                        })
-                      }
-                      onCancelInstall={() => onCancelInstall(plugin.id)}
-                      onOpen={() => onSelectPlugin(plugin.id)}
-                    />
-                  );
-                })}
-              </div>
-            ) : showCatalogLoading ? (
-              <PluginListSkeleton label={t('plugins.loadingAvailable')} />
-            ) : catalogError ? (
-              <div
-                role="alert"
-                className="flex min-h-[240px] flex-col items-center justify-center text-center text-muted-foreground"
-              >
-                <strong className="text-[14px] font-medium text-foreground">{t('plugins.loadFailed')}</strong>
-                <p className="mb-0 mt-2 max-w-full break-words text-[12px]">{catalogError}</p>
-              </div>
-            ) : (
-              <EmptyState
-                className="flex-1 border-0 bg-transparent"
-                title={t(hasCatalogFilters ? 'plugins.noMatches' : 'plugins.noAvailable')}
-                description={t(hasCatalogFilters ? 'plugins.searchHint' : 'plugins.noAvailableDescription')}
-              />
-            )}
-          </div>
-          <InfiniteScrollTrigger
-            hasMore={hasMore && !catalogLoading}
-            label={t('common.loadingMore')}
-            loading={loadingMore && !catalogLoading}
-            onLoadMore={onLoadMore}
-          />
-        </section>
+                    </div>
+                    {updateAllActionButton}
+                  </div>
+                </div>
+              )}
+              {showCapabilitiesSection && (
+                <section aria-busy={catalogLoading} className={showCatalogEmpty ? 'flex flex-1 flex-col' : undefined}>
+                  <div className="flex min-w-0 flex-wrap items-center justify-between gap-3 pl-2 pr-1">
+                    <h3 className="m-0 text-[16px] font-medium">{t('plugins.availableSection')}</h3>
+                    {!hasCatalogToolbar && updateAllActionButton}
+                  </div>
+                  <div className={showCatalogEmpty ? 'flex flex-1 flex-col' : undefined}>
+                    {visibleFunctionalPlugins.length ? (
+                      <div className={resourceCardGridClass()}>
+                        {visibleFunctionalPlugins.map((plugin) => (
+                          <CatalogPluginCard
+                            key={plugin.id}
+                            plugin={plugin}
+                            appName={appName}
+                            installedPlugin={installedById.get(plugin.id)}
+                            installing={busy === `plugin-install-${plugin.id}`}
+                            updatesBusy={updatesBusy}
+                            installProgress={installProgress[plugin.id]}
+                            onInstall={() =>
+                              setConfirmation({
+                                kind: 'install',
+                                plugin,
+                                version: plugin.latestVersion,
+                                updating: installedById.has(plugin.id),
+                                currentVersion: installedById.get(plugin.id)?.version,
+                              })
+                            }
+                            onCancelInstall={() => onCancelInstall(plugin.id)}
+                            onOpen={() => onSelectPlugin(plugin.id)}
+                          />
+                        ))}
+                      </div>
+                    ) : showCatalogLoading ? (
+                      <PluginListSkeleton label={t('plugins.loadingAvailable')} />
+                    ) : catalogError ? (
+                      <div
+                        role="alert"
+                        className="flex min-h-[240px] flex-col items-center justify-center text-center text-muted-foreground"
+                      >
+                        <strong className="text-[14px] font-medium text-foreground">{t('plugins.loadFailed')}</strong>
+                        <p className="mb-0 mt-2 max-w-full break-words text-[12px]">{catalogError}</p>
+                      </div>
+                    ) : (
+                      <EmptyState
+                        className="flex-1 border-0 bg-transparent"
+                        title={t(hasCatalogFilters ? 'plugins.noMatches' : 'plugins.noAvailable')}
+                        description={t(hasCatalogFilters ? 'plugins.searchHint' : 'plugins.noAvailableDescription')}
+                      />
+                    )}
+                  </div>
+                </section>
+              )}
+              {visibleThemePlugins.length > 0 && (
+                <section ref={themesSectionRef} className={showCapabilitiesSection ? 'mt-4 scroll-mt-4' : 'scroll-mt-4'}>
+                  <div className="flex min-w-0 flex-wrap items-center justify-between gap-3 pl-2 pr-1">
+                    <h3 className="m-0 text-[16px] font-medium">{t('plugins.theme.sectionTitle', '主题')}</h3>
+                    {!hasCatalogToolbar && !showCapabilitiesSection && updateAllActionButton}
+                  </div>
+                  <div className={resourceCardGridClass()}>
+                    {visibleThemePlugins.map((plugin) => (
+                      <CatalogPluginCard
+                        key={plugin.id}
+                        plugin={plugin}
+                        appName={appName}
+                        installedPlugin={installedById.get(plugin.id)}
+                        installing={busy === `plugin-install-${plugin.id}`}
+                        updatesBusy={updatesBusy}
+                        installProgress={installProgress[plugin.id]}
+                        onInstall={() =>
+                          setConfirmation({
+                            kind: 'install',
+                            plugin,
+                            version: plugin.latestVersion,
+                            updating: installedById.has(plugin.id),
+                            currentVersion: installedById.get(plugin.id)?.version,
+                          })
+                        }
+                        onCancelInstall={() => onCancelInstall(plugin.id)}
+                        onOpen={() => onSelectPlugin(plugin.id)}
+                      />
+                    ))}
+                  </div>
+                </section>
+              )}
+            </>
+          );
+        })()}
+        <InfiniteScrollTrigger
+          hasMore={hasMore && !catalogLoading}
+          label={t('common.loadingMore')}
+          loading={loadingMore && !catalogLoading}
+          onLoadMore={onLoadMore}
+        />
       </section>
       {confirmationDialog}
     </>

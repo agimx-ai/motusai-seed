@@ -45,6 +45,7 @@ export default defineConfig(({ command }) => ({
       { find: '@motus-ai/seed-sdk/primitives', replacement: resolve(projectRoot, 'packages/seed-sdk/src/react/primitives/index.ts') },
       { find: '@motus-ai/seed-sdk/patterns', replacement: resolve(projectRoot, 'packages/seed-sdk/src/react/patterns/index.ts') },
       { find: '@motus-ai/seed-sdk/react', replacement: resolve(projectRoot, 'packages/seed-sdk/src/react/index.ts') },
+      { find: '@motus-ai/seed-sdk/workbench/contracts', replacement: resolve(projectRoot, 'packages/seed-sdk/src/workbench/contracts.ts') },
       { find: /^@motus-ai\/seed-sdk$/, replacement: resolve(projectRoot, 'packages/seed-sdk/src/browser.ts') },
       { find: '@renderer', replacement: resolve(projectRoot, 'src/renderer') },
       { find: '@shared', replacement: resolve(projectRoot, 'src/shared') },

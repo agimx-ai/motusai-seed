@@ -1,11 +1,14 @@
 import { isAbsolute } from 'node:path';
+import type { SeedPluginKind, SeedThemeVariantDeclaration } from '../theme-package.js';
 
 export type BuiltPluginManifest = {
   id: string;
   version: string;
   apiVersion: 2;
-  runtime: 'native-host' | 'sandboxed-web';
+  kind?: SeedPluginKind;
+  runtime: 'native-host' | 'sandboxed-web' | 'theme';
   service: boolean;
+  themes?: SeedThemeVariantDeclaration[];
   resources: Array<{ path: string; sha256: string }>;
   sidecars?: Array<{ path: string; [key: string]: unknown }>;
   [key: string]: unknown;

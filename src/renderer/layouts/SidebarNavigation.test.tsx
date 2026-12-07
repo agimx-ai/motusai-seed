@@ -335,4 +335,121 @@ describe('host-rendered plugin and workbench navigation', () => {
     expect(container.querySelector('[data-slot="workbench-sidebar-skeleton"]')).toBeNull();
     expect(screen.getByText(/暂无工作台/)).toBeTruthy();
   });
+
+  it('renders separate New Folder and Import buttons, supports nested folders, pinned-on-top, non-destructive delete, and drag/drop', async () => {
+    const workbenchCall = vi.fn(async () => null);
+    Object.defineProperty(window, 'motusSeed', {
+      configurable: true,
+      value: { workbenchCall },
+    });
+    dispose.push(() => {
+      delete (window as unknown as { motusSeed?: unknown }).motusSeed;
+    });
+
+    workbenchSidebar.resetForTest({
+      loaded: true,
+      activeAppId: 'app-a',
+      creatingNew: false,
+      folders: [
+        { id: 'f-parent', name: '财务中心', order: 0, updatedAt: '2026-12-07T00:00:00Z' },
+        { id: 'f-child', name: '月度对账', parentId: 'f-parent', order: 0, updatedAt: '2026-12-07T00:00:00Z' },
+      ],
+      apps: [
+        {
+          id: 'app-pinned',
+          name: '置顶协作台',
+          description: '',
+          icon: 'layout-grid',
+          pinned: true,
+          folderId: 'f-child',
+          order: 0,
+          updatedAt: '2026-12-01T00:00:00Z',
+        },
+        {
+          id: 'app-nested',
+          name: '对账工具',
+          description: '',
+          icon: 'layout-grid',
+          pinned: false,
+          folderId: 'f-child',
+          order: 0,
+          updatedAt: '2026-12-07T01:00:00Z',
+        },
+        {
+          id: 'app-a',
+          name: '根目录看板',
+          description: '',
+          icon: 'layout-grid',
+          pinned: false,
+          order: 0,
+          updatedAt: '2026-12-07T02:00:00Z',
+        },
+      ],
+    });
+
+    const wbAction = vi.fn();
+    dispose.push(workbenchSidebar.onAction(wbAction));
+
+    const i18n = i18next.createInstance();
+    void i18n.init({ lng: 'zh-CN', defaultNS: 'app', resources: seedI18nResources, initAsync: false });
+    render(
+      <I18nextProvider i18n={i18n}>
+        <SidebarNavigation view="workbench" onNavigate={vi.fn()} onOpenPlugin={vi.fn()} />
+      </I18nextProvider>,
+    );
+
+    // 4 header icons: Search, Sort, New folder, Import .seedapp
+    expect(screen.getByRole('button', { name: '新建文件夹' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '导入 .seedapp' }));
+    expect(wbAction).toHaveBeenCalledWith({ type: 'import' });
+
+    // Pinned app appears at the very top even though it has folderId='f-child'
+    const list = screen.getByRole('list', { name: '工作台' });
+    const rowButtons = Array.from(list.querySelectorAll('button')).map((el) => el.textContent);
+    expect(rowButtons[0]).toContain('置顶协作台');
+    expect(rowButtons[1]).toContain('财务中心');
+    expect(rowButtons[2]).toContain('月度对账');
+    expect(rowButtons[3]).toContain('对账工具');
+    expect(rowButtons[4]).toContain('根目录看板');
+
+    // Create a new root folder inline via FolderPlus button
+    fireEvent.click(screen.getByRole('button', { name: '新建文件夹' }));
+    const newFolderInput = await screen.findByPlaceholderText('输入文件夹名称…');
+    fireEvent.change(newFolderInput, { target: { value: '研发工具' } });
+    fireEvent.keyDown(newFolderInput, { key: 'Enter' });
+    expect(screen.getByRole('button', { name: /研发工具/ })).toBeTruthy();
+
+    // Drag root app into '财务中心' folder
+    const rootAppBtn = screen.getByRole('button', { name: /根目录看板/ });
+    const parentFolderBtn = screen.getByRole('button', { name: /财务中心/ });
+    const parentFolderLi = parentFolderBtn.closest('[data-workbench-folder-id="f-parent"]')!;
+    fireEvent.dragStart(rootAppBtn);
+    fireEvent.dragOver(parentFolderBtn.parentElement!);
+    fireEvent.drop(parentFolderBtn.parentElement!);
+    expect(workbenchSidebar.snapshot().apps.find((a) => a.id === 'app-a')?.folderId).toBe('f-parent');
+    expect(parentFolderLi.textContent).toContain('根目录看板');
+
+    // Delete non-empty subfolder '月度对账' -> '对账工具' stays intact and moves up to '财务中心'
+    fireEvent.contextMenu(screen.getByRole('button', { name: /月度对账/ }), { clientX: 100, clientY: 120 });
+    const folderMenu = await screen.findByRole('menu');
+    expect(folderMenu.className).toContain('w-max');
+    expect(folderMenu.className).not.toContain('min-w-[164px]');
+    fireEvent.click(await screen.findByRole('menuitem', { name: '删除文件夹' }));
+    expect(screen.queryByRole('button', { name: /月度对账/ })).toBeNull();
+    expect(workbenchSidebar.snapshot().apps.find((a) => a.id === 'app-nested')?.folderId).toBe('f-parent');
+
+    // App context menu uses auto width and cascading submenu for '移动到…'
+    fireEvent.contextMenu(screen.getByRole('button', { name: /对账工具/ }), { clientX: 100, clientY: 160 });
+    const moveTrigger = await screen.findByRole('menuitem', { name: /移动到/ });
+    expect(moveTrigger.closest('[role="menu"]')?.className).toContain('w-max');
+    expect(document.querySelector('[data-workbench-move-submenu="true"]')).toBeNull();
+    fireEvent.mouseEnter(moveTrigger, { clientX: 140, clientY: 180 });
+    const submenu = document.querySelector('[data-workbench-move-submenu="true"]');
+    expect(submenu).toBeTruthy();
+    expect(submenu?.className).toContain('w-max');
+    fireEvent.click(await screen.findByRole('menuitem', { name: /研发工具/ }));
+    expect(document.querySelector('[data-workbench-move-submenu="true"]')).toBeNull();
+    expect(workbenchSidebar.snapshot().apps.find((a) => a.id === 'app-nested')?.name).toBe('对账工具');
+    expect(workbenchSidebar.snapshot().apps.find((a) => a.id === 'app-nested')?.folderId).not.toBe('f-parent');
+  });
 });

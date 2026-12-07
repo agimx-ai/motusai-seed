@@ -6,6 +6,8 @@ export const WORKBENCH_TEMPLATE_IDS = ['data-dashboard', 'crud-table', 'split-wo
 export type WorkbenchTemplateId = (typeof WORKBENCH_TEMPLATE_IDS)[number];
 
 export const WORKBENCH_APP_ID_REGEX = /^[a-z][a-z0-9-]{1,47}$/;
+export const WORKBENCH_FOLDER_ID_REGEX = /^[a-z0-9][a-z0-9_-]{0,63}$/;
+export const WORKBENCH_MAX_FOLDER_DEPTH = 5;
 
 export const CachePolicyKindSchema = z.enum(['no_store', 'ttl', 'allow_local']);
 export type CachePolicyKind = z.infer<typeof CachePolicyKindSchema>;
@@ -237,15 +239,39 @@ export const WorkbenchAppMetaSchema = z.object({
 });
 export type WorkbenchAppMeta = z.infer<typeof WorkbenchAppMetaSchema>;
 
+export const WorkbenchThemeBindingSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('follow-app') }).strict(),
+  z.object({ kind: z.literal('builtin'), styleId: z.string().regex(/^[a-z0-9][a-z0-9_-]{0,63}$/) }).strict(),
+  z
+    .object({
+      kind: z.literal('plugin'),
+      pluginId: z.string().regex(/^[a-z][a-z0-9-]*(?:\.[a-z0-9-]+)+$/),
+      themeId: z.string().regex(/^[a-z0-9][a-z0-9._-]{0,63}$/),
+    })
+    .strict(),
+]);
+export type WorkbenchThemeBinding = z.infer<typeof WorkbenchThemeBindingSchema>;
+
+export const WorkbenchManifestFolderEntrySchema = z.object({
+  id: z.string().regex(WORKBENCH_FOLDER_ID_REGEX),
+  name: z.string().trim().min(1).max(80),
+  parentId: z.string().regex(WORKBENCH_FOLDER_ID_REGEX).nullable().optional(),
+  order: z.number().int().min(0).default(0),
+  updatedAt: z.string().min(1),
+});
+export type WorkbenchManifestFolderEntry = z.infer<typeof WorkbenchManifestFolderEntrySchema>;
+
 export const WorkbenchManifestAppEntrySchema = z.object({
   id: z.string().regex(WORKBENCH_APP_ID_REGEX),
   name: z.string().trim().min(1).max(80),
   description: z.string().trim().max(400).default(''),
   icon: z.string().trim().min(1).max(48).default('layout-grid'),
   pinned: z.boolean().default(false),
+  folderId: z.string().regex(WORKBENCH_FOLDER_ID_REGEX).nullable().optional(),
   order: z.number().int().min(0).default(0),
   updatedAt: z.string().min(1),
   cloud: WorkbenchCloudBindingSchema.optional(),
+  theme: WorkbenchThemeBindingSchema.optional(),
 });
 export type WorkbenchManifestAppEntry = z.infer<typeof WorkbenchManifestAppEntrySchema>;
 
@@ -253,6 +279,7 @@ export const WorkbenchManifestSchema = z.object({
   schemaVersion: z.literal(1),
   workbenchApiVersion: z.literal(WORKBENCH_API_VERSION),
   activeAppId: z.string().optional(),
+  folders: z.array(WorkbenchManifestFolderEntrySchema).max(128).optional(),
   apps: z.array(WorkbenchManifestAppEntrySchema).max(64),
 });
 export type WorkbenchManifest = z.infer<typeof WorkbenchManifestSchema>;

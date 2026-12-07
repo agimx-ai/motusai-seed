@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from '@motus-ai/seed-sdk';
 import { useReducedMotion } from '@motus-ai/seed-sdk/react';
-import type { WorkbenchBridgeRequest } from '@motus-ai/seed-sdk/workbench/contracts';
+import type { WorkbenchBridgeRequest, WorkbenchThemeBinding } from '@motus-ai/seed-sdk/workbench/contracts';
+import type { SeedInstalledPlugin } from '../../../shared/contracts';
 import type { WorkbenchPublishedBundle } from '../../../shared/workbench';
 import { useKeyboardShortcuts } from '../../hooks/use-keyboard-shortcuts';
 import { WorkbenchCanvasCommentOverlay } from './WorkbenchCanvasCommentOverlay';
@@ -44,6 +45,18 @@ export function loadWorkbenchSandboxHtml(): Promise<string> {
   return pendingSandboxHtmlPromise;
 }
 
+const workbenchThemeCssCache = new Map<string, string>();
+
+const SAFE_HEX_COLOR_PATTERN = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/;
+
+function buildWorkbenchChartTokenCss(chartColors?: readonly string[]): string {
+  if (!chartColors?.length) return '';
+  const declarations = chartColors
+    .filter((color) => SAFE_HEX_COLOR_PATTERN.test(color))
+    .map((color, index) => `--wb-chart-${index + 1}: ${color};`);
+  return declarations.length ? `:root { ${declarations.join(' ')} }\n` : '';
+}
+
 const SYNCED_CSS_TOKENS = [
   '--background',
   '--foreground',
@@ -66,6 +79,25 @@ const SYNCED_CSS_TOKENS = [
   '--input',
   '--ring',
   '--radius',
+  '--seed-shell-bg',
+  '--seed-shell-fg',
+  '--seed-shell-subtle',
+  '--seed-canvas-bg',
+  '--seed-canvas-border',
+  '--seed-accent',
+  '--seed-accent-soft',
+  '--seed-accent-foreground',
+  '--seed-accent-border',
+  '--seed-accent-emphasis',
+  '--seed-success',
+  '--seed-warning',
+  '--seed-info',
+  '--seed-info-soft',
+  '--seed-danger',
+  '--seed-danger-soft',
+  '--surface-highlight',
+  '--app-font-sans',
+  '--app-font-display',
 ] as const;
 
 function readComputedTokens(): Record<string, string> {
@@ -102,6 +134,9 @@ type WorkbenchSandboxFrameProps = {
   active?: boolean;
   bundle: WorkbenchPublishedBundle | null;
   resolvedTheme: 'light' | 'dark';
+  themeRevision?: number;
+  workbenchTheme?: WorkbenchThemeBinding;
+  plugins?: readonly SeedInstalledPlugin[];
   selectMode?: boolean;
   canvasSelections?: readonly WorkbenchCanvasSelection[];
   activeSelectionId?: string | null;
@@ -130,6 +165,9 @@ export function WorkbenchSandboxFrame({
   active = true,
   bundle,
   resolvedTheme,
+  themeRevision = 0,
+  workbenchTheme,
+  plugins,
   selectMode = false,
   canvasSelections = [],
   activeSelectionId = null,
@@ -158,6 +196,61 @@ export function WorkbenchSandboxFrame({
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const [sandboxReady, setSandboxReady] = useState(false);
   const [iframeRevealed, setIframeRevealed] = useState(false);
+
+  const selectedPluginVariant = useMemo(() => {
+    if (workbenchTheme?.kind !== 'plugin' || !plugins?.length) return null;
+    const plugin = plugins.find(
+      (item) => item.id === workbenchTheme.pluginId && item.kind === 'theme' && item.status === 'ready' && item.enabled,
+    );
+    const variant = plugin?.themes?.find(
+      (item) => item.id === workbenchTheme.themeId && item.scope === 'workbench' && item.styleUrl,
+    );
+    return variant ?? null;
+  }, [workbenchTheme, plugins]);
+
+  const activeThemeStyleUrl = selectedPluginVariant?.styleUrl ?? '';
+  const [fetchedThemeCss, setFetchedThemeCss] = useState<string>(() =>
+    activeThemeStyleUrl ? (workbenchThemeCssCache.get(activeThemeStyleUrl) ?? '') : '',
+  );
+
+  useEffect(() => {
+    if (!activeThemeStyleUrl) {
+      setFetchedThemeCss('');
+      return undefined;
+    }
+    const cached = workbenchThemeCssCache.get(activeThemeStyleUrl);
+    if (cached !== undefined) {
+      setFetchedThemeCss(cached);
+      return undefined;
+    }
+    let cancelled = false;
+    void fetch(activeThemeStyleUrl)
+      .then(async (response) => {
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        return await response.text();
+      })
+      .then((cssText) => {
+        workbenchThemeCssCache.set(activeThemeStyleUrl, cssText);
+        if (!cancelled) setFetchedThemeCss(cssText);
+      })
+      .catch(() => {
+        if (!cancelled) setFetchedThemeCss('');
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeThemeStyleUrl]);
+
+  const effectiveSandboxTheme: 'light' | 'dark' = selectedPluginVariant
+    ? selectedPluginVariant.modes.length === 1
+      ? selectedPluginVariant.modes[0]!
+      : resolvedTheme
+    : resolvedTheme;
+
+  const effectiveWorkbenchThemeCss = useMemo(() => {
+    if (!selectedPluginVariant) return '';
+    return `${buildWorkbenchChartTokenCss(selectedPluginVariant.workbench?.chartColors)}${fetchedThemeCss}`;
+  }, [selectedPluginVariant, fetchedThemeCss]);
   const [sandboxShell, setSandboxShell] = useState<
     { mode: 'loading' } | { mode: 'srcdoc'; html: string } | { mode: 'url' }
   >(() => (cachedSandboxHtml !== null ? { mode: 'srcdoc', html: cachedSandboxHtml } : { mode: 'loading' }));
@@ -687,10 +780,11 @@ export function WorkbenchSandboxFrame({
     if (!sandboxReady) return;
     postToSandbox({
       channel: 'seed-workbench:theme',
-      theme: resolvedTheme,
+      theme: effectiveSandboxTheme,
       tokens: readComputedTokens(),
+      themeCss: effectiveWorkbenchThemeCss,
     });
-  }, [sandboxReady, resolvedTheme]);
+  }, [sandboxReady, effectiveSandboxTheme, themeRevision, effectiveWorkbenchThemeCss]);
 
   useEffect(() => {
     if (!sandboxReady) return;

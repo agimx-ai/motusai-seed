@@ -1,8 +1,8 @@
 import { z } from 'zod';
-import { type SeedLocalizedText } from '@motus-ai/seed-sdk';
+import { type SeedLocalizedText, type SeedPluginKind, type SeedResolvedThemeVariant } from '@motus-ai/seed-sdk';
 
 const identifier = z.string().regex(/^[a-z][a-z0-9_.-]{0,127}$/);
-export type { SeedLocalizedText } from '@motus-ai/seed-sdk';
+export type { SeedLocalizedText, SeedPluginKind, SeedResolvedThemeVariant } from '@motus-ai/seed-sdk';
 
 export function seedLocalizedTextSchema(max: number) {
   const text = z.string().min(1).max(max);
@@ -85,13 +85,15 @@ export type SeedConsumedCapability = z.infer<typeof seedConsumedCapabilitySchema
 export type SeedPluginManifest = {
   id: string;
   version: string;
+  kind?: SeedPluginKind;
   name: SeedLocalizedText;
   description: SeedLocalizedText;
   publisher: string;
   minSeedVersion: string;
   icon: string;
   iconDark?: string;
-  runtime: { kind: 'sandboxed-web' | 'native-host' };
+  runtime: { kind: 'sandboxed-web' | 'native-host' | 'theme' };
+  themes?: SeedResolvedThemeVariant[];
   permissions: string[];
   consumes: SeedConsumedCapability[];
   sidecars: Array<{ id: string; path: string; executable: true }>;

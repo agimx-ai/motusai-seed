@@ -1,6 +1,7 @@
 import { Loader2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import type { SeedSnapshot } from '../../shared/contracts';
+import type { SeedSnapshot, SeedThemeBindings, SeedThemeSelection } from '../../shared/contracts';
+import { resolveSeedLocalizedText } from '../../shared/plugin-manifest';
 import {
   Button,
   Select,
@@ -22,6 +23,9 @@ import { useSeedI18n, type SeedLanguagePreference } from '../i18n';
 type SettingsPageProps = {
   snapshot: SeedSnapshot;
   themePreference: ThemePreference;
+  themeBindings?: SeedThemeBindings;
+  onThemeBindingChange?: (target: 'light' | 'dark', selection: SeedThemeSelection) => void;
+  onResetThemes?: () => void;
   reducedMotionPreference: ReducedMotionPreference;
   onReducedMotionChange: (preference: ReducedMotionPreference) => void;
   resolvedTheme: ResolvedTheme;
@@ -43,6 +47,9 @@ function formatRuntimePlatform(platform: NodeJS.Platform, architecture: NodeJS.A
 export function SettingsPage({
   snapshot,
   themePreference,
+  themeBindings,
+  onThemeBindingChange,
+  onResetThemes,
   reducedMotionPreference,
   onReducedMotionChange,
   resolvedTheme,
@@ -54,7 +61,45 @@ export function SettingsPage({
   onInstallUpdate,
 }: SettingsPageProps) {
   const { t } = useTranslation();
-  const { languagePreference, setLanguagePreference } = useSeedI18n();
+  const { languagePreference, locale, setLanguagePreference } = useSeedI18n();
+  const readyThemePackages = (snapshot.plugins ?? []).filter(
+    (plugin) => plugin.kind === 'theme' && plugin.status === 'ready' && plugin.enabled && plugin.themes?.length,
+  );
+  const themeOptionsForMode = (mode: 'light' | 'dark') =>
+    readyThemePackages.flatMap((plugin) =>
+      (plugin.themes ?? [])
+        .filter((variant) => (variant.scope ?? 'app') === 'app' && variant.modes.includes(mode))
+        .map((variant) => {
+          const pluginName = resolveSeedLocalizedText(plugin.name, locale);
+          const variantName = resolveSeedLocalizedText(variant.name, locale);
+          const label =
+            (plugin.themes?.length ?? 0) === 1 && variantName === pluginName
+              ? pluginName
+              : `${pluginName} · ${variantName}`;
+          return {
+            value: `${plugin.id}::${variant.id}`,
+            selection: { pluginId: plugin.id, themeId: variant.id } as NonNullable<SeedThemeSelection>,
+            label,
+          };
+        }),
+    );
+  const lightThemeOptions = themeOptionsForMode('light');
+  const darkThemeOptions = themeOptionsForMode('dark');
+  const lightBindingValue =
+    themeBindings?.light &&
+    lightThemeOptions.some((option) => option.value === `${themeBindings.light!.pluginId}::${themeBindings.light!.themeId}`)
+      ? `${themeBindings.light.pluginId}::${themeBindings.light.themeId}`
+      : '__default__';
+  const darkBindingValue =
+    themeBindings?.dark &&
+    darkThemeOptions.some((option) => option.value === `${themeBindings.dark!.pluginId}::${themeBindings.dark!.themeId}`)
+      ? `${themeBindings.dark.pluginId}::${themeBindings.dark.themeId}`
+      : '__default__';
+  const currentLightLabel =
+    lightThemeOptions.find((option) => option.value === lightBindingValue)?.label ?? t('settings.defaultTheme');
+  const currentDarkLabel =
+    darkThemeOptions.find((option) => option.value === darkBindingValue)?.label ?? t('settings.defaultTheme');
+  const hasActiveThemeBinding = Boolean(themeBindings?.light || themeBindings?.dark);
   const languageOptions: Array<{ value: SeedLanguagePreference; label: string }> = [
     { value: 'system', label: t('settings.languageSystem') },
     { value: 'zh-CN', label: t('settings.languageZhCN') },
@@ -107,12 +152,83 @@ export function SettingsPage({
   return (
     <section className="mx-auto w-full max-w-[730px] pt-7 seed-full-motion:animate-[rise_.25s_ease_both]">
       <section className="mb-12">
-        <h2 className="mb-4 text-[14px] font-medium">{t('settings.visualStyle')}</h2>
+        <div className="mb-4 flex items-center justify-between gap-3">
+          <h2 className="m-0 text-[14px] font-medium">{t('settings.visualStyle')}</h2>
+          {hasActiveThemeBinding && onResetThemes && (
+            <button
+              type="button"
+              onClick={onResetThemes}
+              className="text-[12px] font-medium text-muted-foreground transition-colors hover:text-foreground"
+            >
+              {t('settings.resetTheme')}
+            </button>
+          )}
+        </div>
         <div className="rounded-[16px] border border-border bg-card px-4">
           <div className="flex min-h-[78px] flex-wrap items-center justify-between gap-5 border-b border-border py-2">
             <strong className="text-[13px] font-medium text-foreground">{t('settings.themeMode')}</strong>
             <ThemePreviewControl value={themePreference} resolvedTheme={resolvedTheme} onValueChange={onThemeChange} />
           </div>
+          {onThemeBindingChange && (
+            <>
+              <SettingsRow
+                title={t('settings.lightTheme')}
+                action={
+                  <Select
+                    value={lightBindingValue}
+                    onValueChange={(value) => {
+                      if (value === '__default__') {
+                        onThemeBindingChange('light', null);
+                        return;
+                      }
+                      const matched = lightThemeOptions.find((option) => option.value === value);
+                      if (matched) onThemeBindingChange('light', matched.selection);
+                    }}
+                  >
+                    <SelectTrigger size="sm" className="text-[13px]" aria-label={t('settings.lightTheme')}>
+                      <SelectValue>{currentLightLabel}</SelectValue>
+                    </SelectTrigger>
+                    <SelectContent align="end">
+                      <SelectItem value="__default__">{t('settings.defaultTheme')}</SelectItem>
+                      {lightThemeOptions.map((option) => (
+                        <SelectItem key={option.value} value={option.value}>
+                          {option.label}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                }
+              />
+              <SettingsRow
+                title={t('settings.darkTheme')}
+                action={
+                  <Select
+                    value={darkBindingValue}
+                    onValueChange={(value) => {
+                      if (value === '__default__') {
+                        onThemeBindingChange('dark', null);
+                        return;
+                      }
+                      const matched = darkThemeOptions.find((option) => option.value === value);
+                      if (matched) onThemeBindingChange('dark', matched.selection);
+                    }}
+                  >
+                    <SelectTrigger size="sm" className="text-[13px]" aria-label={t('settings.darkTheme')}>
+                      <SelectValue>{currentDarkLabel}</SelectValue>
+                    </SelectTrigger>
+                    <SelectContent align="end">
+                      <SelectItem value="__default__">{t('settings.defaultTheme')}</SelectItem>
+                      {darkThemeOptions.map((option) => (
+                        <SelectItem key={option.value} value={option.value}>
+                          {option.label}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                }
+              />
+            </>
+          )}
           <SettingsRow
             title={t('settings.reducedMotion')}
             action={

@@ -171,9 +171,39 @@ const catalogWireLabelsSchema = z
     return out.length ? out : ['other'];
   });
 
+const themeHexColorPattern = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/;
+const themeSwatchTripleSchema = z.tuple([
+  z.string().regex(themeHexColorPattern),
+  z.string().regex(themeHexColorPattern),
+  z.string().regex(themeHexColorPattern),
+]);
+const catalogWorkbenchStyleDescriptorSchema = z.object({
+  surface: z.enum(['flat', 'elevated', 'glass', 'wireframe', 'paper']).optional(),
+  density: z.enum(['airy', 'balanced', 'compact']).optional(),
+  radius: z.enum(['sharp', 'rounded', 'soft']).optional(),
+  accentStyle: z.enum(['monochrome', 'subtle', 'vivid']).optional(),
+  typography: z.enum(['sans', 'serif', 'mono']).optional(),
+  chartColors: z.array(z.string().regex(themeHexColorPattern)).min(1).max(8).optional(),
+});
+const catalogThemeVariantSchema = z.object({
+  id: z.string().min(1).max(64),
+  name: seedLocalizedTextSchema(100),
+  scope: z.enum(['app', 'workbench']).optional(),
+  modes: z.array(z.enum(['light', 'dark'])).min(1).max(2),
+  style: z.string().min(1).max(512),
+  preview: z
+    .object({
+      light: themeSwatchTripleSchema.optional(),
+      dark: themeSwatchTripleSchema.optional(),
+    })
+    .optional(),
+  workbench: catalogWorkbenchStyleDescriptorSchema.optional(),
+});
+
 const seedCatalogPluginWireSchema = z
   .object({
     plugin_id: z.string(),
+    kind: z.enum(['plugin', 'theme']).optional().default('plugin'),
     visibility: z.enum(['public', 'organization']),
     organization: z.object({ id: z.string().uuid(), name: z.string().min(1).max(120) }).nullable(),
     name: seedLocalizedTextSchema(100),
@@ -187,7 +217,8 @@ const seedCatalogPluginWireSchema = z
     package_size: z.number().int().positive(),
     api_version: z.literal('2'),
     min_seed_version: z.string().regex(seedVersionPattern).nullable(),
-    runtime_kind: z.enum(['sandboxed-web', 'native-host']),
+    runtime_kind: z.enum(['sandboxed-web', 'native-host', 'theme']),
+    themes: z.array(catalogThemeVariantSchema).min(1).max(12).optional(),
     permissions: z.array(z.string()),
     capabilities: z.array(catalogCapabilitySchema),
     compatible: z.boolean(),

@@ -1,12 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { app } from 'electron';
+import { app, session } from 'electron';
 vi.mock('electron', () => ({
   app: { isPackaged: false, getPreferredSystemLanguages: () => ['en-US'], getLocale: () => 'en-US', getVersion: () => '0.0.0-test' },
   BrowserWindow: class {},
   powerSaveBlocker: {},
   shell: {},
   ipcMain: {},
-  session: {},
+  session: { defaultSession: { protocol: { handle: vi.fn() } } },
 }));
 vi.mock('./app/updater', () => ({ SeedUpdater: class {} }));
 import { SeedRuntime } from './runtime';
@@ -341,5 +341,76 @@ describe('one runtime with distinct plugin sources', () => {
       state: 'loaded',
       manifestDigest: 'digest-current',
     });
+  });
+
+  it('marks selected development theme packages loaded without runtime readiness and preserves workbench metadata', async () => {
+    (session.defaultSession.protocol.handle as ReturnType<typeof vi.fn>).mockClear();
+    const h = fixture();
+    const publishDevelopmentStatus = vi.fn(async () => {});
+    h.runtime.publishDevelopmentStatus = publishDevelopmentStatus;
+    const themeId = 'com.motusai.theme.workbench-dashboards';
+    const digest = 'sha256:theme-build-1';
+    const workbenchDescriptor = {
+      surface: 'glass' as const,
+      density: 'balanced' as const,
+      radius: 'soft' as const,
+      accentStyle: 'subtle' as const,
+      typography: 'sans' as const,
+      chartColors: ['#2563eb', '#0ea5e9'],
+    };
+    const variant = {
+      id: 'executive-glass',
+      name: { en_US: 'Executive Glass', zh_Hans: '商务流光' },
+      scope: 'workbench' as const,
+      modes: ['light', 'dark'] as const,
+      style: 'themes/executive-glass.css',
+      workbench: workbenchDescriptor,
+    };
+    h.setDevelopment([
+      {
+        installed: {
+          id: themeId,
+          name: { en_US: 'Workbench Dashboards', zh_Hans: '工作台主题包' },
+          description: { en_US: 'Workbench styles', zh_Hans: '工作台样式' },
+          labels: [],
+          version: '0.1.0',
+          publisher: 'MotusAI',
+          kind: 'theme',
+          runtimeKind: 'theme',
+          themes: [variant],
+          visibility: 'public',
+          manifestDigest: digest,
+          capabilities: [],
+          permissions: [],
+          source: 'development',
+          publisherType: 'official',
+          status: 'ready',
+          enabled: true,
+        },
+        themeSource: {
+          pluginId: themeId,
+          manifestDigest: digest,
+          rootPath: '/tmp/theme-snapshot',
+          resources: ['themes/executive-glass.css'],
+          themes: [variant],
+        },
+      },
+    ]);
+
+    await h.runtime.reloadPlugins();
+
+    expect(h.runtime.developmentPluginStates[themeId]).toEqual({
+      manifestDigest: digest,
+      state: 'loaded',
+    });
+    expect(publishDevelopmentStatus).toHaveBeenCalledTimes(2);
+    const loadedThemePlugin = h.runtime.installedPlugins.find((item: { id: string }) => item.id === themeId);
+    expect(loadedThemePlugin).toBeDefined();
+    expect(loadedThemePlugin.themes[0]).toMatchObject({
+      id: 'executive-glass',
+      scope: 'workbench',
+      workbench: workbenchDescriptor,
+    });
+    expect(loadedThemePlugin.themes[0].styleUrl).toMatch(/^seed-plugin:\/\/theme-[^/]+\/themes\/executive-glass\.css$/);
   });
 });

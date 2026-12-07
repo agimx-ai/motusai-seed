@@ -1,4 +1,4 @@
-import { Upload } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Upload } from 'lucide-react';
 import {
   useCallback,
   useEffect,
@@ -56,7 +56,12 @@ import {
   parseWorkbenchSlashCommand,
   type WorkbenchSlashCommandItem,
 } from './workbench-build-mode';
-import { WorkbenchStyleThumbnail } from './WorkbenchStyleThumbnail';
+import {
+  WorkbenchPluginThemeThumbnail,
+  WorkbenchStyleThumbnail,
+} from './WorkbenchStyleThumbnail';
+import type { WorkbenchThemeBinding } from '@motus-ai/seed-sdk/workbench/contracts';
+import type { SeedInstalledPlugin } from '../../../shared/contracts';
 import {
   HERO_COMPOSER_SCOPE,
   clearComposerDraft,
@@ -70,19 +75,26 @@ import {
 } from './workbench-composer-store';
 import {
   WORKBENCH_STYLE_PRESETS,
+  buildWorkbenchStyleDirective,
+  collectInstalledWorkbenchThemes,
   getWorkbenchStylePreset,
+  parseWorkbenchThemeKey,
   type WorkbenchStylePresetId,
 } from './workbench-style-presets';
+import { resolveSeedLocalizedText } from '../../../shared/plugin-manifest';
+import type { SeedLocale } from '../../../shared/contracts';
 
 type WorkbenchNewHeroProps = {
   busy: boolean;
   resolvedTheme?: 'light' | 'dark';
+  plugins?: readonly SeedInstalledPlugin[];
   voiceShortcutLabel?: string;
   voiceTriggerSeq?: number;
   onSubmitPrompt: (input: {
     prompt: string;
     styleId: WorkbenchStylePresetId;
     stylePrompt: string;
+    workbenchTheme: WorkbenchThemeBinding;
     buildMode?: WorkbenchBuildMode;
     attachments?: WorkbenchBuildAttachment[];
     model?: string;
@@ -93,11 +105,13 @@ type WorkbenchNewHeroProps = {
 export function WorkbenchNewHero({
   busy,
   resolvedTheme = 'light',
+  plugins,
   voiceShortcutLabel,
   voiceTriggerSeq = 0,
   onSubmitPrompt,
 }: WorkbenchNewHeroProps) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const locale: SeedLocale = (i18n.resolvedLanguage || i18n.language || '').startsWith('en') ? 'en-US' : 'zh-CN';
   const reducedMotion = useReducedMotion();
   const initialDraft = useMemo(() => readComposerDraft(HERO_COMPOSER_SCOPE), []);
   const initialHeroPrefs = useMemo(() => readHeroPreferences(), []);
@@ -126,10 +140,66 @@ export function WorkbenchNewHero({
   const [composerExpanded, setComposerExpanded] = useState(false);
   const [composerOverlayActive, setComposerOverlayActive] = useState(false);
   const [collapsedSlotHeight, setCollapsedSlotHeight] = useState<number | null>(null);
+  const [themeScrollState, setThemeScrollState] = useState({ canScrollLeft: false, canScrollRight: false });
 
   const editorRef = useRef<PromptRichEditorHandle>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const composerAnchorRef = useRef<HTMLDivElement>(null);
+  const themeStripRef = useRef<HTMLDivElement>(null);
+
+  const installedWorkbenchThemes = useMemo(() => collectInstalledWorkbenchThemes(plugins), [plugins]);
+  const hasWorkbenchThemes = installedWorkbenchThemes.length > 0;
+  const activeStyleKey =
+    hasWorkbenchThemes && installedWorkbenchThemes.some((item) => item.key === styleId) ? styleId : 'follow-app';
+
+  const updateThemeScrollState = useCallback(() => {
+    const el = themeStripRef.current;
+    if (!el) {
+      setThemeScrollState({ canScrollLeft: false, canScrollRight: false });
+      return;
+    }
+    const maxScrollLeft = el.scrollWidth - el.clientWidth;
+    const canScrollLeft = maxScrollLeft > 1 && el.scrollLeft > 1;
+    const canScrollRight = maxScrollLeft > 1 && el.scrollLeft < maxScrollLeft - 1;
+    setThemeScrollState((prev) =>
+      prev.canScrollLeft === canScrollLeft && prev.canScrollRight === canScrollRight
+        ? prev
+        : { canScrollLeft, canScrollRight },
+    );
+  }, []);
+
+  useEffect(() => {
+    if (!hasWorkbenchThemes) {
+      setThemeScrollState({ canScrollLeft: false, canScrollRight: false });
+      return undefined;
+    }
+    updateThemeScrollState();
+    const el = themeStripRef.current;
+    if (!el) return undefined;
+    const handleScroll = () => updateThemeScrollState();
+    el.addEventListener('scroll', handleScroll, { passive: true });
+    let observer: ResizeObserver | undefined;
+    if (typeof ResizeObserver === 'function') {
+      observer = new ResizeObserver(() => updateThemeScrollState());
+      observer.observe(el);
+    }
+    return () => {
+      el.removeEventListener('scroll', handleScroll);
+      observer?.disconnect();
+    };
+  }, [hasWorkbenchThemes, installedWorkbenchThemes.length, updateThemeScrollState]);
+
+  const scrollThemeStrip = useCallback(
+    (direction: -1 | 1) => {
+      const el = themeStripRef.current;
+      if (!el) return;
+      el.scrollBy({
+        left: direction * 240,
+        behavior: reducedMotion ? 'auto' : 'smooth',
+      });
+    },
+    [reducedMotion],
+  );
 
   const handleComposerExpandedChange = useCallback(
     (nextExpanded: boolean) => {
@@ -479,7 +549,15 @@ export function WorkbenchNewHero({
       );
       return;
     }
-    const preset = getWorkbenchStylePreset(styleId);
+    const installedOption = installedWorkbenchThemes.find((item) => item.key === styleId);
+    const effectiveStyleId = installedOption ? styleId : 'follow-app';
+    const workbenchTheme = parseWorkbenchThemeKey(effectiveStyleId);
+    const stylePrompt = installedOption
+      ? buildWorkbenchStyleDirective(
+          resolveSeedLocalizedText(installedOption.variant.name, locale),
+          installedOption.variant.workbench,
+        )
+      : getWorkbenchStylePreset(effectiveStyleId).systemDirective;
     const effectivePrompt =
       trimmed ||
       (selectedDatasets.length > 0
@@ -502,8 +580,9 @@ export function WorkbenchNewHero({
     );
     onSubmitPrompt({
       prompt: effectivePrompt,
-      styleId,
-      stylePrompt: preset.systemDirective,
+      styleId: effectiveStyleId,
+      stylePrompt,
+      workbenchTheme,
       buildMode: effectiveBuildMode,
       ...(outgoingAttachments.length > 0 ? { attachments: outgoingAttachments } : {}),
       ...(selectedModel ? { model: selectedModel } : {}),
@@ -735,51 +814,132 @@ export function WorkbenchNewHero({
         </div>
       </div>
 
-      {/* Site Visual Style Presets Row (stays stationary in layout and fades cleanly during overlay expand) */}
-      <div
-        role="radiogroup"
-        aria-label={t('workbench.hero.styleLabel')}
-        aria-hidden={composerOverlayActive || undefined}
-        className={cn(
-          'mt-5 grid w-full max-w-[460px] grid-cols-5 gap-3 transition-opacity duration-150',
-          composerOverlayActive && 'pointer-events-none opacity-0',
-        )}
-      >
-        {WORKBENCH_STYLE_PRESETS.map((preset) => {
-          const active = preset.id === styleId;
-          return (
-            <button
-              key={preset.id}
-              type="button"
-              role="radio"
-              aria-checked={active}
-              tabIndex={composerOverlayActive ? -1 : undefined}
-              disabled={busy || composerOverlayActive}
-              onClick={() => handleSelectStyle(preset.id)}
-              className="group relative flex w-full cursor-pointer flex-col items-center rounded-[10px] text-left transition-opacity duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#007aff]/40 disabled:opacity-50"
+      {/* Single-row horizontal workbench theme strip (only shown when workbench theme plugins are installed) */}
+      {hasWorkbenchThemes && (
+        <div
+          className={cn(
+            'mt-5 flex w-full max-w-[clamp(560px,62cqi,740px)] items-start gap-2 transition-opacity duration-150',
+            composerOverlayActive && 'pointer-events-none opacity-0',
+          )}
+        >
+          <div className="flex w-7 shrink-0 justify-center pt-[18px]">
+            {themeScrollState.canScrollLeft && (
+              <button
+                type="button"
+                tabIndex={composerOverlayActive ? -1 : undefined}
+                disabled={busy || composerOverlayActive}
+                aria-label={t('workbench.hero.scrollThemesLeft')}
+                onClick={() => scrollThemeStrip(-1)}
+                className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-full border border-border/85 bg-card/95 text-foreground shadow-sm transition-colors hover:bg-muted disabled:opacity-50"
+              >
+                <ChevronLeft size={14} aria-hidden="true" />
+              </button>
+            )}
+          </div>
+          <div className="relative min-w-0 flex-1 overflow-hidden">
+            <div
+              ref={themeStripRef}
+              data-slot="workbench-theme-strip"
+              className="w-full overflow-x-auto py-1.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
             >
               <div
-                className={cn(
-                  'relative aspect-[16/10] w-full overflow-hidden rounded-[8px] transition-all duration-150',
-                  active
-                    ? 'border border-[#007aff]/75 opacity-100 saturate-100 ring-[2.5px] ring-[#007aff]/14 shadow-[0_2px_6px_-2px_rgba(0,122,255,0.18)] dark:border-[#0a84ff]/80 dark:ring-[#0a84ff]/20'
-                    : 'border border-black/[0.07] opacity-70 saturate-[0.75] group-hover:border-black/[0.14] group-hover:opacity-95 group-hover:saturate-100 dark:border-white/[0.1] dark:group-hover:border-white/[0.2]',
-                )}
+                role="radiogroup"
+                aria-label={t('workbench.hero.styleLabel')}
+                aria-hidden={composerOverlayActive || undefined}
+                className="mx-auto flex w-max flex-nowrap items-start gap-3 px-1"
               >
-                <WorkbenchStyleThumbnail presetId={preset.id} />
+                {(() => {
+                  const cardButtonClass =
+                    'group relative flex w-[84px] shrink-0 cursor-pointer flex-col items-center rounded-[10px] text-left transition-opacity duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#007aff]/40 disabled:opacity-50';
+                  const cardFrameClass = (active: boolean) =>
+                    cn(
+                      'relative aspect-[16/10] w-full overflow-hidden rounded-[8px] transition-all duration-150',
+                      active
+                        ? 'border border-[#007aff]/75 opacity-100 saturate-100 ring-[2.5px] ring-[#007aff]/14 shadow-[0_2px_6px_-2px_rgba(0,122,255,0.18)] dark:border-[#0a84ff]/80 dark:ring-[#0a84ff]/20'
+                        : 'border border-black/[0.07] opacity-70 saturate-[0.75] group-hover:border-black/[0.14] group-hover:opacity-95 group-hover:saturate-100 dark:border-white/[0.1] dark:group-hover:border-white/[0.2]',
+                    );
+                  const cardLabelClass = (active: boolean) =>
+                    cn(
+                      'mt-1.5 block w-full truncate text-center text-[11px] leading-tight transition-colors',
+                      active ? 'font-medium text-[#007aff] dark:text-[#4da3ff]' : 'text-muted-foreground/85 group-hover:text-foreground',
+                    );
+                  return (
+                    <>
+                      {WORKBENCH_STYLE_PRESETS.map((preset) => {
+                        const active = preset.id === activeStyleKey;
+                        return (
+                          <button
+                            key={preset.id}
+                            type="button"
+                            role="radio"
+                            aria-checked={active}
+                            tabIndex={composerOverlayActive ? -1 : undefined}
+                            disabled={busy || composerOverlayActive}
+                            onClick={() => handleSelectStyle(preset.id)}
+                            className={cardButtonClass}
+                          >
+                            <div className={cardFrameClass(active)}>
+                              <WorkbenchStyleThumbnail presetId={preset.id} />
+                            </div>
+                            <span className={cardLabelClass(active)}>{t(preset.labelKey)}</span>
+                          </button>
+                        );
+                      })}
+                      {installedWorkbenchThemes.map((option) => {
+                        const active = option.key === activeStyleKey;
+                        const label = resolveSeedLocalizedText(option.variant.name, locale);
+                        return (
+                          <button
+                            key={option.key}
+                            type="button"
+                            role="radio"
+                            aria-checked={active}
+                            tabIndex={composerOverlayActive ? -1 : undefined}
+                            disabled={busy || composerOverlayActive}
+                            onClick={() => handleSelectStyle(option.key)}
+                            className={cardButtonClass}
+                          >
+                            <div className={cardFrameClass(active)}>
+                              <WorkbenchPluginThemeThumbnail variant={option.variant} resolvedTheme={resolvedTheme} />
+                            </div>
+                            <span className={cardLabelClass(active)}>{label}</span>
+                          </button>
+                        );
+                      })}
+                    </>
+                  );
+                })()}
               </div>
-              <span
-                className={cn(
-                  'mt-1.5 block w-full truncate text-center text-[11px] leading-tight transition-colors',
-                  active ? 'font-medium text-[#007aff] dark:text-[#4da3ff]' : 'text-muted-foreground/85 group-hover:text-foreground',
-                )}
+            </div>
+            {themeScrollState.canScrollLeft && (
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-y-0 left-0 w-5 bg-gradient-to-r from-[var(--seed-canvas-bg)] to-transparent"
+              />
+            )}
+            {themeScrollState.canScrollRight && (
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-y-0 right-0 w-5 bg-gradient-to-l from-[var(--seed-canvas-bg)] to-transparent"
+              />
+            )}
+          </div>
+          <div className="flex w-7 shrink-0 justify-center pt-[18px]">
+            {themeScrollState.canScrollRight && (
+              <button
+                type="button"
+                tabIndex={composerOverlayActive ? -1 : undefined}
+                disabled={busy || composerOverlayActive}
+                aria-label={t('workbench.hero.scrollThemesRight')}
+                onClick={() => scrollThemeStrip(1)}
+                className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-full border border-border/85 bg-card/95 text-foreground shadow-sm transition-colors hover:bg-muted disabled:opacity-50"
               >
-                {t(preset.labelKey)}
-              </span>
-            </button>
-          );
-        })}
-      </div>
+                <ChevronRight size={14} aria-hidden="true" />
+              </button>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

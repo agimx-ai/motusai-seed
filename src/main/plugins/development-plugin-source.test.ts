@@ -78,8 +78,8 @@ describe('development directory discovery and reload', () => {
     const entries = await h.source.refresh();
     expect(entries).toHaveLength(1);
     expect(entries[0]!.installed).toMatchObject({ source: 'development', version: '1.0.0' });
-    expect(entries[0]!.runtime.entry_path).toContain(join('.runtime', 'com.example.probe'));
-    expect(await h.host.start(entries.map((entry) => entry.runtime))).toEqual([]);
+    expect(entries[0]!.runtime?.entry_path).toContain(join('.runtime', 'com.example.probe'));
+    expect(await h.host.start(entries.flatMap((entry) => (entry.runtime ? [entry.runtime] : [])))).toEqual([]);
     expect(await h.host.callService('com.example.probe', 'value', {})).toBe('first');
     expect(await readdir(join(h.userData, 'plugins'))).toEqual(['development']);
   });
@@ -88,14 +88,14 @@ describe('development directory discovery and reload', () => {
     await bundle(h.root);
     await bundle(h.root, 'com.example.other', 'other');
     let entries = await h.source.refresh();
-    await h.host.start(entries.map((entry) => entry.runtime));
+    await h.host.start(entries.flatMap((entry) => (entry.runtime ? [entry.runtime] : [])));
     const original = entries[0]!.installed.version;
     const identity = await h.host.callService('com.example.other', 'identity', {});
     const data = join(h.userData, 'plugin-data/com.example.probe/session.json');
     await writeFile(data, '{"pending":true}');
     await bundle(h.root, 'com.example.probe', 'second');
     entries = await h.source.refresh();
-    expect(await h.host.start(entries.map((entry) => entry.runtime))).toEqual([]);
+    expect(await h.host.start(entries.flatMap((entry) => (entry.runtime ? [entry.runtime] : [])))).toEqual([]);
     expect(await h.host.callService('com.example.probe', 'value', {})).toBe('second');
     expect(await h.host.callService('com.example.other', 'identity', {})).toBe(identity);
     expect(entries[0]!.installed.version).toBe(original);
@@ -107,13 +107,13 @@ describe('development directory discovery and reload', () => {
     const h = await fixture(),
       directory = await bundle(h.root);
     const [original] = await h.source.refresh();
-    await h.host.start([original!.runtime]);
+    await h.host.start([original!.runtime!]);
     await writeFile(join(directory, 'main.js'), 'incomplete');
     const [retained] = await h.source.refresh();
     expect(retained).toBe(original);
     expect(h.report).toHaveBeenCalled();
     expect(await h.host.callService('com.example.probe', 'value', {})).toBe('first');
-    expect(await readFile(original!.runtime.entry_path, 'utf8')).not.toBe('incomplete');
+    expect(await readFile(original!.runtime!.entry_path, 'utf8')).not.toBe('incomplete');
     await bundle(h.root, 'com.example.probe', 'recovered');
     expect((await h.source.refresh())[0]!.installed.manifestDigest).not.toBe(original!.installed.manifestDigest);
   });
@@ -121,7 +121,7 @@ describe('development directory discovery and reload', () => {
     const h = await fixture(),
       directory = await bundle(h.root),
       [entry] = await h.source.refresh();
-    await h.host.start([entry!.runtime]);
+    await h.host.start([entry!.runtime!]);
     const data = join(h.userData, 'plugin-data/com.example.probe/session.json');
     await writeFile(data, '{"pending":true}');
     await rm(directory, { recursive: true });
@@ -157,7 +157,7 @@ describe('development directory discovery and reload', () => {
     const h = await fixture();
     await bundle(h.root);
     const [entry] = await h.source.refresh();
-    const file = join(entry!.runtime.root_path, 'manifest.json');
+    const file = join(entry!.runtime!.root_path, 'manifest.json');
     await writeFile(file, JSON.stringify({ ...JSON.parse(await readFile(file, 'utf8')), name: 'Tampered snapshot' }));
     await h.source.stop();
     const fresh = new DevelopmentPluginSource(h.root, '0.2.15', vi.fn(), h.report);
@@ -165,6 +165,48 @@ describe('development directory discovery and reload', () => {
     await fresh.start();
     expect(await fresh.refresh()).toEqual([]);
     expect(h.report).toHaveBeenCalled();
+  });
+  it('discovers development theme packages without host runtimes', async () => {
+    const h = await fixture();
+    const directory = join(h.root, 'com.example.theme');
+    await mkdir(directory, { recursive: true });
+    const css = Buffer.from(':root { --seed-accent: #2563eb; }\n');
+    const manifest = {
+      id: 'com.example.theme',
+      name: 'Theme Probe',
+      description: 'Theme fixture',
+      author: 'Example',
+      version: '1.0.0',
+      minAppVersion: '0.2.15',
+      apiVersion: 2,
+      kind: 'theme',
+      runtime: 'theme',
+      service: false,
+      resources: [{ path: 'theme.css', sha256: hash(css) }],
+      themes: [
+        {
+          id: 'default',
+          name: 'Default',
+          modes: ['light', 'dark'],
+          style: 'theme.css',
+        },
+      ],
+    };
+    await writeFile(join(directory, 'theme.css'), css);
+    await writeFile(join(directory, 'manifest.json'), JSON.stringify(manifest));
+    const entries = await h.source.refresh();
+    expect(entries).toHaveLength(1);
+    expect(entries[0]!.installed).toMatchObject({
+      id: 'com.example.theme',
+      kind: 'theme',
+      runtimeKind: 'theme',
+      source: 'development',
+    });
+    expect(entries[0]!.runtime).toBeUndefined();
+    expect(entries[0]!.themeSource).toMatchObject({
+      pluginId: 'com.example.theme',
+      resources: ['theme.css'],
+    });
   });
   it('rejects mismatched identities, symlinks and unsupported bundles', async () => {
     const h = await fixture();

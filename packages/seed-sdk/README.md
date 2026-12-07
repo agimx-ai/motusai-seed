@@ -1778,6 +1778,74 @@ npm run pack
 
 ---
 
+## 🎨 主题包开发（`kind: "theme"`）
+
+Seed 支持与功能插件共用的 `.seedpkg` 分发机制来发布客户端主题包。主题包不包含 `main.js`、后台服务或系统权限，一个包可声明 **1–12 套款式**，每套款式支持 `modes: ["light"]`、`["dark"]` 或 `["light", "dark"]`，客户端、共享组件与工作台微应用会联动切换配色。
+
+### `manifest.json` 示例
+
+```json
+{
+  "id": "com.example.theme.studio",
+  "version": "1.0.0",
+  "minAppVersion": "0.3.30",
+  "kind": "theme",
+  "name": { "$t": "manifest.name" },
+  "description": { "$t": "manifest.description" },
+  "author": "Example",
+  "icon": "assets/icon.svg",
+  "i18n": {
+    "defaultLocale": "en-US",
+    "resources": {
+      "en-US": "locales/en-US.json",
+      "zh-CN": "locales/zh-CN.json"
+    }
+  },
+  "themes": [
+    {
+      "id": "warm-paper",
+      "name": { "$t": "themes.warmPaper" },
+      "modes": ["light", "dark"],
+      "style": "themes/warm-paper.css",
+      "preview": {
+        "light": ["#f8f5ef", "#ffffff", "#c26d3a"],
+        "dark": ["#1c1917", "#262220", "#e39464"]
+      }
+    }
+  ]
+}
+```
+
+### 构建与打包（`buildTheme` / `buildPlugin`）
+
+```js
+import { buildTheme } from '@motus-ai/seed-sdk/tools';
+
+await buildTheme({
+  root: import.meta.dirname,
+  resources: [
+    { path: 'assets/icon.svg', source: 'assets/icon.svg' },
+    { path: 'README.md', source: 'README.md' },
+    { path: 'README.zh-CN.md', source: 'README.zh-CN.md' },
+  ],
+});
+```
+
+- 主题源码中的本地相对 `@import` 会在构建期自动内联到对应的款式 CSS 中；打包后禁止残留 `@import`、`http(s)://` 外链 `url(...)`、`expression()` 等不安全语法。
+- 若主题 CSS 引用本地字体或背景图片，请将资产文件纳入 `resources` 并使用相对路径引用（`url("../assets/...")`）。
+- 单份 CSS 限制 `1 MB`，包内全部 CSS 总计限制 `4 MB`；开发实时热重载同样使用 `npx seed-plugin dev`。
+- 每套主题款式可通过可选字段 `scope` 指定作用范围：`app`（默认，全局客户端外壳 + 工作台默认继承色板）或 `workbench`（仅注入工作台微应用沙盒，并可附带结构化 `workbench` 外观字段：`surface` / `density` / `radius` / `accentStyle` / `typography` / `chartColors`）。
+
+### 公开稳定 Theme Token
+
+请在 `:root`（或 `:root[data-theme='light']`）与 `:root[data-theme='dark']` 下覆盖以下公开变量（并同步设置 `color-scheme: light` / `dark`）：
+
+- **外壳与表面**：`--seed-shell-bg`、`--seed-canvas-bg`、`--seed-canvas-border`、`--seed-canvas-shadow`、`--background`、`--foreground`、`--card`、`--card-foreground`、`--popover`、`--popover-foreground`、`--sidebar`、`--sidebar-foreground`、`--sidebar-item-active`、`--main-surface-primary`、`--main-surface-secondary`、`--main-surface-tertiary`、`--main-surface-hover`
+- **交互与语义色**：`--primary`、`--primary-foreground`、`--secondary`、`--secondary-foreground`、`--muted`、`--muted-foreground`、`--accent`、`--accent-foreground`、`--border`、`--input`、`--ring`、`--seed-accent`、`--seed-accent-strong`、`--seed-accent-hover`、`--seed-accent-foreground`、`--seed-accent-soft`、`--seed-info`、`--seed-success`、`--seed-warning`、`--seed-danger`、`--destructive`
+- **字体、圆角与细节**：`--app-font-sans`、`--app-font-display`、`--radius`、`--overlay-border`、`--overlay-shadow`、`--color-scrollbar-idle`、`--color-scrollbar`、`--color-scrollbar-hover`、`--surface-highlight`
+
+---
+
 ## 🖥️ 工作台微应用开发（`.seedapp`）
 
 通过 `@motus-ai/seed-sdk` 自带的 `seed-workbench` CLI 与 `@motus-ai/seed-sdk/workbench/tools`，开发者或外部 AI Agent（如 Codex、WorkBuddy 等）可以在本地按统一规范创建、校验并打包可导入 Seed 客户端的 `.seedapp` 工作台微应用。

@@ -1,5 +1,11 @@
 /// <reference types="node" preserve="true" />
-export { buildPlugin, readPluginCapabilities, type BuildPluginOptions } from './build.mjs';
+export {
+  buildPlugin,
+  buildTheme,
+  readPluginCapabilities,
+  type BuildPluginOptions,
+  type BuildThemeOptions,
+} from './build.mjs';
 export {
   collectPluginFiles,
   packPlugin,

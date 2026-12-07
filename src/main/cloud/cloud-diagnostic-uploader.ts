@@ -21,7 +21,7 @@ type Pending = {
   appVersion: string
   uploadId?: string
 }
-type PluginInventoryEntry = { package_id: string; version: string; runtime_kind?: 'sandboxed-web' | 'native-host'; enabled: boolean; status: 'ready' | 'incompatible'; capabilities: string[] }
+type PluginInventoryEntry = { package_id: string; version: string; runtime_kind?: 'sandboxed-web' | 'native-host' | 'theme'; enabled: boolean; status: 'ready' | 'incompatible'; capabilities: string[] }
 type UploadInput = {
   cloudUrl: string
   accessToken?: string

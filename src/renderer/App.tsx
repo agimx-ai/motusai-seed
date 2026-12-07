@@ -58,7 +58,14 @@ export default function App() {
     useExperienceTipCounts(snapshot?.user?.id);
   const themePreference = snapshot?.themePreference ?? 'system';
   const presentationThemePreference = !snapshot?.user ? 'system' : themePreference;
-  const { resolvedTheme } = useTheme(presentationThemePreference);
+  const { resolvedTheme, themeRevision } = useTheme(presentationThemePreference, {
+    bindings: snapshot?.user ? snapshot.themeBindings : undefined,
+    plugins: snapshot?.user ? snapshot.plugins : undefined,
+    onLoadError: (themeKey) => {
+      toast.error(t('notifications.themeLoadFailed'), { id: `seed-theme-load-error-${themeKey}` });
+    },
+  });
+  const [focusThemesSectionSeq, setFocusThemesSectionSeq] = useState(0);
   const { reducedMotionPreference, setReducedMotionPreference } = useReducedMotionPreference();
   const reducedMotion = useReducedMotion();
   const [history, dispatchHistory] = useReducer(navigationHistory, initialHistory);
@@ -240,7 +247,7 @@ export default function App() {
       active = false;
       window.clearTimeout(timer);
     };
-  }, [pluginQuery, snapshot?.debugOrganizationId]);
+  }, [pluginQuery]);
 
   useEffect(() => {
     if (!snapshot) return;
@@ -524,6 +531,12 @@ export default function App() {
                   <WorkbenchPage
                     key={snapshot.user.id}
                     resolvedTheme={resolvedTheme}
+                    themeRevision={themeRevision}
+                    plugins={plugins}
+                    onOpenWorkbenchThemes={() => {
+                      setFocusThemesSectionSeq((seq) => seq + 1);
+                      dispatchHistory({ type: 'open', page: { view: 'plugins', query: '' } });
+                    }}
                     active={view === 'workbench'}
                   />
                 </PluginToolDisplayNamesProvider>
@@ -570,11 +583,6 @@ export default function App() {
                 installProgress={pluginInstallProgress}
                 hasMore={searchQuery ? Boolean(currentSearch?.page.nextCursor) : Boolean(snapshot.catalogNextCursor)}
                 loadingMore={pluginQuery.trim() ? pluginSearchLoading : busy === 'plugin-catalog-load-more'}
-                debugOrganizations={snapshot.debugOrganizations}
-                debugOrganizationId={snapshot.debugOrganizationId ?? null}
-                onDebugOrganizationChange={(organizationId) =>
-                  void run('plugin-debug-org', (api) => api.setPluginDebugOrganization(organizationId))
-                }
                 onQueryChange={(query) => dispatchHistory({ type: 'search', query })}
                 onLoadMore={() => void loadMoreCatalog()}
                 onSelectPlugin={(id) => dispatchHistory({ type: 'open', page: { view: 'plugins', pluginId: id } })}
@@ -592,6 +600,19 @@ export default function App() {
                     (api) => api.uninstallPlugin(id),
                     t('notifications.pluginUninstalled'),
                   )
+                }
+                focusThemesSectionSeq={focusThemesSectionSeq}
+                themeBindings={snapshot.themeBindings}
+                resolvedTheme={resolvedTheme}
+                onApplyThemeBinding={(target, selection, switchAppearance) =>
+                  void run(
+                    'theme-binding',
+                    (api) => api.setThemeBinding(target, selection, switchAppearance),
+                    t('notifications.themeApplied'),
+                  )
+                }
+                onResetThemes={() =>
+                  void run('theme-reset', (api) => api.resetThemes(), t('notifications.themeReset'))
                 }
               />
             )}
@@ -661,6 +682,17 @@ export default function App() {
               <SettingsPage
                 snapshot={snapshot}
                 themePreference={themePreference}
+                themeBindings={snapshot.themeBindings}
+                onThemeBindingChange={(target, selection) =>
+                  void run(
+                    `theme-binding-${target}`,
+                    (api) => api.setThemeBinding(target, selection),
+                    t('notifications.settingUpdated'),
+                  )
+                }
+                onResetThemes={() =>
+                  void run('theme-reset', (api) => api.resetThemes(), t('notifications.themeReset'))
+                }
                 reducedMotionPreference={reducedMotionPreference}
                 onReducedMotionChange={setReducedMotionPreference}
                 resolvedTheme={resolvedTheme}

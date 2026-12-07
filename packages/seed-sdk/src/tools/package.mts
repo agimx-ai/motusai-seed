@@ -69,6 +69,7 @@ export async function collectPluginFiles({ root = process.cwd(), outdir = 'dist'
       target.id !== manifest.id ||
       target.version !== manifest.version ||
       target.apiVersion !== 2 ||
+      (target.kind ?? 'plugin') !== (manifest.kind ?? 'plugin') ||
       target.runtime !== manifest.runtime ||
       target.service !== manifest.service
     )

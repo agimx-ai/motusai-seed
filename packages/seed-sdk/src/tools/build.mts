@@ -1,13 +1,22 @@
 import { createHash } from 'node:crypto';
 import { isUtf8 } from 'node:buffer';
 import { lstat, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
-import { dirname, extname, relative, resolve } from 'node:path';
+import { dirname, extname, posix, relative, resolve } from 'node:path';
 import { build, type BuildOptions } from 'esbuild';
 import { compile } from '@tailwindcss/node';
 import { Scanner } from '@tailwindcss/oxide';
 import { fileURLToPath } from 'node:url';
 import { capabilityPackageMetadata, type CapabilityDefinition } from '../capability.js';
-import { createPluginI18n, resolvePluginTranslationReferences, type PluginTranslations } from '../i18n.js';
+import { createPluginI18n, resolvePluginLocalizedMetadata, resolvePluginTranslationReferences, type PluginTranslations } from '../i18n.js';
+import {
+  MAX_THEME_TOTAL_CSS_BYTES,
+  assertValidThemeCss,
+  normalizeThemeCss,
+  utf8ByteLength,
+  validateThemeVariants,
+  type SeedResolvedThemeVariant,
+  type SeedThemeVariantDeclaration,
+} from '../theme-package.js';
 import { safePath, type BuiltPluginManifest, type PluginResource } from './manifest.mjs';
 
 export type BuildPluginOptions = {
@@ -20,6 +29,12 @@ export type BuildPluginOptions = {
   resources?: PluginResource[];
   serviceOptions?: BuildOptions;
   capabilities?: string;
+};
+
+export type BuildThemeOptions = {
+  root?: string;
+  outdir?: string;
+  resources?: PluginResource[];
 };
 
 const sdkPackages = [
@@ -145,6 +160,234 @@ async function buildStyles(root: string, viewCode: string, styles: string | unde
   return Buffer.from(compiler.build(candidates));
 }
 
+async function bundleThemeCss(root: string, styleRelPath: string): Promise<Buffer> {
+  const entryAbs = resolve(root, styleRelPath);
+  const metadata = await lstat(entryAbs);
+  if (!metadata.isFile() || metadata.isSymbolicLink()) {
+    throw new Error('Theme stylesheet must be a regular file: ' + styleRelPath);
+  }
+  const styleDirPosix = posix.dirname(styleRelPath.replaceAll('\\', '/'));
+  const result = await build({
+    absWorkingDir: root,
+    entryPoints: [styleRelPath],
+    bundle: true,
+    write: false,
+    logLevel: 'silent',
+    plugins: [
+      {
+        name: 'seed-theme-css-assets',
+        setup(cssBuild) {
+          cssBuild.onResolve({ filter: /.*/ }, (args) => {
+            if (args.kind !== 'url-token') return;
+            const raw = args.path.trim();
+            if (!raw || raw.startsWith('#') || raw.startsWith('//') || raw.startsWith('/') || raw.includes(':')) {
+              return { path: raw, external: true };
+            }
+            const cleanRef = raw.split('#', 1)[0]!.split('?', 1)[0]!;
+            const suffix = raw.slice(cleanRef.length);
+            const targetAbs = resolve(args.resolveDir, cleanRef);
+            const targetRelFromRoot = relative(root, targetAbs).replaceAll('\\', '/');
+            if (!safePath(targetRelFromRoot)) {
+              return { path: raw, external: true };
+            }
+            const relFromStyle = styleDirPosix === '.' ? targetRelFromRoot : posix.relative(styleDirPosix, targetRelFromRoot);
+            return { path: relFromStyle + suffix, external: true };
+          });
+        },
+      },
+    ],
+  });
+  if (result.outputFiles.length !== 1) {
+    throw new Error('Theme stylesheet must bundle to a single CSS file: ' + styleRelPath);
+  }
+  return Buffer.from(normalizeThemeCss(result.outputFiles[0].text), 'utf8');
+}
+
+async function readManifestTranslations(root: string, sourceManifest: Record<string, unknown>, files: Map<string, Buffer>) {
+  const declaration = sourceManifest.i18n as { defaultLocale: string; resources?: Record<string, string> } | undefined;
+  const translations: PluginTranslations = { defaultLocale: declaration?.defaultLocale ?? 'en-US', resources: {} };
+  if (declaration) {
+    for (const [locale, path] of Object.entries(declaration.resources ?? {})) {
+      if (!safePath(path) || !path.endsWith('.json') || coreFiles.has(path))
+        throw new Error('Invalid translation resource path: ' + path);
+      const source = resolve(root, path),
+        metadata = await lstat(source);
+      if (!metadata.isFile() || metadata.isSymbolicLink())
+        throw new Error('Translations must be regular JSON files.');
+      const body = normalizeResource(path, await readFile(source));
+      files.set(path, body);
+      translations.resources[locale] = JSON.parse(body.toString('utf8'));
+    }
+    createPluginI18n(translations);
+    resolvePluginTranslationReferences(sourceManifest, translations, declaration.defaultLocale);
+  } else {
+    translations.resources['en-US'] = {};
+  }
+  return translations;
+}
+
+async function readCatalogLabels(root: string, fallback: string[]) {
+  const project = await readFile(resolve(root, 'package.json'), 'utf8').then(
+    (body) => JSON.parse(body),
+    (error) => {
+      if (error.code !== 'ENOENT') throw error;
+      return {};
+    },
+  );
+  const labels = project.keywords ?? fallback;
+  if (
+    !Array.isArray(labels) ||
+    !labels.length ||
+    labels.length > 3 ||
+    new Set(labels).size !== labels.length ||
+    labels.some((label) => typeof label !== 'string' || !/^[a-z][a-z0-9-]{0,39}$/.test(label))
+  )
+    throw new Error('Invalid package catalog labels.');
+  return labels as string[];
+}
+
+async function writeBuildOutputAtomically(output: string, staging: string, files: Map<string, Buffer>) {
+  for (const [path, body] of files) {
+    const target = resolve(staging, path);
+    await mkdir(dirname(target), { recursive: true });
+    await writeFile(target, body);
+  }
+  const previous = output + '.previous-' + process.pid;
+  const exists = await lstat(output).then(
+    () => true,
+    () => false,
+  );
+  if (exists) await rename(output, previous);
+  try {
+    await rename(staging, output);
+  } catch (error) {
+    if (exists) await rename(previous, output);
+    throw error;
+  }
+  if (exists) await rm(previous, { recursive: true, force: true });
+}
+
+function resolveVariantLocalizedName(
+  name: SeedThemeVariantDeclaration['name'],
+  translations: PluginTranslations,
+): { en_US: string; zh_Hans: string } {
+  if (typeof name === 'string') return { en_US: name, zh_Hans: name };
+  const resolved = resolvePluginLocalizedMetadata(name, translations) as { en_US: string; zh_Hans: string };
+  return resolved;
+}
+
+export async function buildTheme({
+  root = process.cwd(),
+  outdir = 'dist',
+  resources = [],
+}: BuildThemeOptions = {}): Promise<{ output: string; manifest: BuiltPluginManifest }> {
+  root = resolve(root);
+  const sourceManifest = JSON.parse(await readFile(resolve(root, 'manifest.json'), 'utf8')) as Record<string, unknown>;
+  if (sourceManifest.kind !== 'theme') throw new Error('Theme builds require manifest.kind to be "theme".');
+  for (const field of [
+    'seed',
+    'apiVersion',
+    'runtime',
+    'service',
+    'resources',
+    'publisherId',
+    'labels',
+    'capabilities',
+    'caps',
+    'management',
+    'configurations',
+    'detail_presentation',
+    'permissions',
+    'consumes',
+    'sidecars',
+    'organizationConfig',
+  ]) {
+    if (Object.hasOwn(sourceManifest, field)) throw new Error(`Theme manifest must not declare ${field}.`);
+  }
+  const validatedThemes = validateThemeVariants(sourceManifest.themes);
+  if (!validatedThemes.ok) {
+    throw new Error(validatedThemes.reasons.join(' '));
+  }
+
+  const output = resolve(root, outdir);
+  if (output === root || relative(root, output).startsWith('..'))
+    throw new Error('Build output must be a child directory of the theme project.');
+  const staging = output + '.building-' + process.pid + '-' + Date.now();
+  await mkdir(staging, { recursive: true });
+  try {
+    const files = new Map<string, Buffer>();
+    const translations = await readManifestTranslations(root, sourceManifest, files);
+    const themeCssPaths = new Set<string>();
+    let totalCssBytes = 0;
+
+    for (const variant of validatedThemes.value) {
+      if (coreFiles.has(variant.style)) {
+        throw new Error('Theme stylesheet path cannot overwrite core file: ' + variant.style);
+      }
+      if (themeCssPaths.has(variant.style)) continue;
+      themeCssPaths.add(variant.style);
+      const cssBuffer = await bundleThemeCss(root, variant.style);
+      totalCssBytes += cssBuffer.byteLength;
+      if (totalCssBytes > MAX_THEME_TOTAL_CSS_BYTES) {
+        throw new Error(`Combined theme stylesheets exceed ${MAX_THEME_TOTAL_CSS_BYTES} byte limit.`);
+      }
+      files.set(variant.style, cssBuffer);
+    }
+
+    for (const resource of resources) {
+      if (!safePath(resource.path) || coreFiles.has(resource.path) || files.has(resource.path))
+        throw new Error('Invalid or duplicate resource path: ' + resource.path);
+      const source = resolve(root, resource.source);
+      const metadata = await lstat(source);
+      if (!metadata.isFile() || metadata.isSymbolicLink())
+        throw new Error('Resources must be regular files: ' + resource.source);
+      files.set(resource.path, normalizeResource(resource.path, await readFile(source)));
+    }
+
+    const declaredPaths = new Set([...files.keys()].map((p) => p.normalize('NFC').toLowerCase()));
+    for (const stylePath of themeCssPaths) {
+      const cssText = files.get(stylePath)!.toString('utf8');
+      if (utf8ByteLength(cssText) === 0) throw new Error('Theme stylesheet cannot be empty: ' + stylePath);
+      assertValidThemeCss(cssText, { path: stylePath, declaredPaths });
+    }
+
+    const labels = await readCatalogLabels(root, ['design']);
+    const resolvedThemes: SeedResolvedThemeVariant[] = validatedThemes.value.map((variant) => ({
+      id: variant.id,
+      name: resolveVariantLocalizedName(variant.name, translations),
+      ...(variant.scope ? { scope: variant.scope } : {}),
+      modes: variant.modes,
+      style: variant.style,
+      ...(variant.preview ? { preview: variant.preview } : {}),
+      ...(variant.workbench ? { workbench: variant.workbench } : {}),
+    }));
+    files.set(
+      'metadata.json',
+      Buffer.from(
+        JSON.stringify({ apiVersion: 2, kind: 'theme', capabilities: [], labels, themes: resolvedThemes }) + '\n',
+      ),
+    );
+
+    const manifest: BuiltPluginManifest = {
+      ...sourceManifest,
+      id: String(sourceManifest.id ?? ''),
+      version: String(sourceManifest.version ?? ''),
+      kind: 'theme',
+      apiVersion: 2,
+      runtime: 'theme',
+      service: false,
+      themes: validatedThemes.value,
+      resources: [...files].map(([path, body]) => ({ path, sha256: createHash('sha256').update(body).digest('hex') })),
+    };
+    files.set('manifest.json', Buffer.from(JSON.stringify(manifest, null, 2) + '\n'));
+    await writeBuildOutputAtomically(output, staging, files);
+    return { output, manifest };
+  } catch (error) {
+    await rm(staging, { recursive: true, force: true });
+    throw error;
+  }
+}
+
 export async function buildPlugin({
   root = process.cwd(),
   runtime = 'sandboxed-web',
@@ -158,6 +401,9 @@ export async function buildPlugin({
 }: BuildPluginOptions = {}): Promise<{ output: string; manifest: BuiltPluginManifest }> {
   root = resolve(root);
   const sourceManifest = JSON.parse(await readFile(resolve(root, 'manifest.json'), 'utf8'));
+  if (sourceManifest.kind === 'theme') {
+    return buildTheme({ root, outdir, resources });
+  }
   if (!['sandboxed-web', 'native-host'].includes(runtime)) throw new Error('Invalid plugin build runtime.');
   if (runtime === 'native-host' && !service) throw new Error('A native plugin requires a service entry.');
   for (const field of [

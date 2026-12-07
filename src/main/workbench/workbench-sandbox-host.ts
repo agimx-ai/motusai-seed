@@ -65,6 +65,8 @@ const SANDBOX_INDEX_HTML = `<!doctype html>
   <meta http-equiv="Content-Security-Policy" content="${WORKBENCH_SANDBOX_CSP}" />
   <title>MotusAI Seed Workbench Sandbox</title>
   <link rel="stylesheet" href="seed-workbench://sandbox/runtime/base.css" />
+  <style id="workbench-host-tokens"></style>
+  <style id="workbench-theme-css"></style>
   <style id="workbench-app-css"></style>
   <style id="seed-workbench-overlay-css">
     :root {
@@ -1518,14 +1520,27 @@ const SANDBOX_BOOTSTRAP_JS = `
       window.parent.postMessage({ channel: 'seed-workbench:pointerdown' }, '*');
     }, true);
 
-    function applyTheme(theme, tokens) {
-      document.documentElement.classList.toggle('dark', theme === 'dark');
-      if (tokens && typeof tokens === 'object') {
-        for (const [k, v] of Object.entries(tokens)) {
-          if (typeof k === 'string' && k.startsWith('--') && typeof v === 'string') {
-            document.documentElement.style.setProperty(k, v);
+    function applyTheme(theme, tokens, themeCss) {
+      const normalized = theme === 'dark' ? 'dark' : 'light';
+      document.documentElement.classList.toggle('dark', normalized === 'dark');
+      document.documentElement.dataset.theme = normalized;
+      document.documentElement.style.colorScheme = normalized;
+      const hostTokensEl = document.getElementById('workbench-host-tokens');
+      if (hostTokensEl) {
+        const declarations = [];
+        if (tokens && typeof tokens === 'object') {
+          for (const [k, v] of Object.entries(tokens)) {
+            if (typeof k === 'string' && /^--[a-zA-Z0-9_-]+$/.test(k) && typeof v === 'string') {
+              const safeVal = v.replace(/[{}<>]/g, '').trim();
+              if (safeVal) declarations.push(\`\${k}: \${safeVal};\`);
+            }
           }
         }
+        hostTokensEl.textContent = declarations.length ? \`:root { \${declarations.join(' ')} }\` : '';
+      }
+      if (typeof themeCss === 'string') {
+        const themeCssEl = document.getElementById('workbench-theme-css');
+        if (themeCssEl) themeCssEl.textContent = themeCss;
       }
     }
 
@@ -2148,7 +2163,7 @@ const SANDBOX_BOOTSTRAP_JS = `
       const data = event.data;
       if (!data || typeof data !== 'object') return;
       if (data.channel === 'seed-workbench:theme') {
-        applyTheme(data.theme, data.tokens);
+        applyTheme(data.theme, data.tokens, data.themeCss);
       } else if (data.channel === 'seed-workbench:locale') {
         applyLocale(data.locale);
       } else if (data.channel === 'seed-workbench:visibility') {

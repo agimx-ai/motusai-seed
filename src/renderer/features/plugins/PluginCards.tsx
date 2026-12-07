@@ -1,5 +1,9 @@
 import { TriangleAlert } from 'lucide-react';
-import type { PluginInstallProgress, SeedCatalogPlugin, SeedInstalledPlugin } from '../../../shared/contracts';
+import type {
+  PluginInstallProgress,
+  SeedCatalogPlugin,
+  SeedInstalledPlugin,
+} from '../../../shared/contracts';
 import { resolveSeedLocalizedText } from '../../../shared/plugin-manifest';
 import { useTranslation } from 'react-i18next';
 import { Button, Tooltip } from '@motus-ai/seed-sdk/react';

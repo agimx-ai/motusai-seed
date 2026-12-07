@@ -6,19 +6,16 @@ import {
   Circle,
   CirclePlus,
   FolderPlus,
+  Import,
   LayoutGrid,
-  Loader2,
-  Pin,
-  Play,
-  RotateCw,
   Search,
   SlidersHorizontal,
-  Square,
   X,
   icons,
 } from 'lucide-react';
 import { ThemedIcon, Tooltip } from '@motus-ai/seed-sdk/react';
 import {
+  useCallback,
   useEffect,
   useMemo,
   useRef,
@@ -27,11 +24,18 @@ import {
   type CSSProperties,
   type ReactNode,
 } from 'react';
-import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { cx, type View } from '../lib/display';
 import { pluginSidebar, type PluginSidebarEntry } from '../features/plugins/plugin-sidebar';
 import { workbenchSidebar } from '../features/workbench/workbench-sidebar-store';
+import { WorkbenchSidebarTree } from '../features/workbench/WorkbenchSidebarTree';
+import {
+  buildWorkbenchSidebarTree,
+  computeWorkbenchDropReorder,
+  type WorkbenchDragItem,
+  type WorkbenchReorderResult,
+  type WorkbenchSortMode,
+} from '../../shared/workbench-tree';
 import { NavigationCount } from '../components/NavigationCount';
 import { OverflowFadeLabel } from '../components/OverflowFadeLabel';
 
@@ -81,38 +85,18 @@ export function SidebarNavigation({
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
-  const [sortMode, setSortMode] = useState<'recent' | 'name'>('recent');
-  const [contextMenu, setContextMenu] = useState<{ appId: string; x: number; y: number } | null>(null);
+  const [sortMode, setSortMode] = useState<WorkbenchSortMode>(() => workbenchSidebar.readSortMode());
+  const [collapsedFolderIds, setCollapsedFolderIds] = useState<ReadonlySet<string>>(
+    () => new Set(workbenchSidebar.readCollapsedFolderIds()),
+  );
+  const [newFolderDraft, setNewFolderDraft] = useState<{ parentId: string | null } | null>(null);
+  const [dragItem, setDragItem] = useState<WorkbenchDragItem | null>(null);
+  const [rootDropActive, setRootDropActive] = useState(false);
   const searchInputRef = useRef<HTMLInputElement>(null);
-  const contextMenuRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (searchOpen) searchInputRef.current?.focus();
   }, [searchOpen]);
-
-  useEffect(() => {
-    if (!contextMenu) return;
-    const handlePointerDown = (event: PointerEvent) => {
-      if (contextMenuRef.current && event.target instanceof Node && contextMenuRef.current.contains(event.target)) {
-        return;
-      }
-      setContextMenu(null);
-    };
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setContextMenu(null);
-    };
-    const handleDismiss = () => setContextMenu(null);
-    window.addEventListener('pointerdown', handlePointerDown, true);
-    window.addEventListener('keydown', handleKeyDown, true);
-    window.addEventListener('scroll', handleDismiss, true);
-    window.addEventListener('blur', handleDismiss);
-    return () => {
-      window.removeEventListener('pointerdown', handlePointerDown, true);
-      window.removeEventListener('keydown', handleKeyDown, true);
-      window.removeEventListener('scroll', handleDismiss, true);
-      window.removeEventListener('blur', handleDismiss);
-    };
-  }, [contextMenu]);
 
   useEffect(() => {
     if (view !== 'plugin-view' || !selectedKey) return;
@@ -134,26 +118,75 @@ export function SidebarNavigation({
       return next;
     });
 
-  const filteredApps = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    const list = q
-      ? workbenchState.apps.filter(
-          (app) => app.name.toLowerCase().includes(q) || app.id.toLowerCase().includes(q),
-        )
-      : [...workbenchState.apps];
-    if (sortMode === 'name') {
-      list.sort((a, b) => {
-        if (Boolean(a.pinned) !== Boolean(b.pinned)) return a.pinned ? -1 : 1;
-        return a.name.localeCompare(b.name, i18n.language);
-      });
-    } else {
-      list.sort((a, b) => {
-        if (Boolean(a.pinned) !== Boolean(b.pinned)) return a.pinned ? -1 : 1;
-        return (b.updatedAt || '').localeCompare(a.updatedAt || '');
-      });
-    }
-    return list;
-  }, [i18n.language, searchQuery, sortMode, workbenchState.apps]);
+  const workbenchTree = useMemo(
+    () =>
+      buildWorkbenchSidebarTree({
+        folders: workbenchState.folders,
+        apps: workbenchState.apps,
+        sortMode,
+        searchQuery,
+        locale: i18n.language,
+      }),
+    [i18n.language, searchQuery, sortMode, workbenchState.apps, workbenchState.folders],
+  );
+
+  const handleToggleFolderCollapse = useCallback((folderId: string) => {
+    setCollapsedFolderIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(folderId)) next.delete(folderId);
+      else next.add(folderId);
+      workbenchSidebar.writeCollapsedFolderIds(next);
+      return next;
+    });
+  }, []);
+
+  const handleExpandFolder = useCallback((folderId: string) => {
+    setCollapsedFolderIds((prev) => {
+      if (!prev.has(folderId)) return prev;
+      const next = new Set(prev);
+      next.delete(folderId);
+      workbenchSidebar.writeCollapsedFolderIds(next);
+      return next;
+    });
+  }, []);
+
+  const handleCycleSortMode = () => {
+    const next: WorkbenchSortMode =
+      sortMode === 'recent' ? 'name' : sortMode === 'name' ? 'manual' : 'recent';
+    setSortMode(next);
+    workbenchSidebar.writeSortMode(next);
+  };
+
+  const handleCommitNewFolder = useCallback(
+    (name: string, parentId: string | null) => {
+      setNewFolderDraft(null);
+      if (parentId) handleExpandFolder(parentId);
+      void workbenchSidebar.createFolder(name, parentId).catch(() => undefined);
+    },
+    [handleExpandFolder],
+  );
+
+  const handleReorderTree = useCallback(
+    (result: WorkbenchReorderResult) => {
+      if (result.expandFolderId) {
+        handleExpandFolder(result.expandFolderId);
+      }
+      if (result.switchToManual) {
+        setSortMode('manual');
+        workbenchSidebar.writeSortMode('manual');
+      }
+      void workbenchSidebar
+        .reorderTree({ folderUpdates: result.folderUpdates, appUpdates: result.appUpdates })
+        .catch(() => undefined);
+    },
+    [handleExpandFolder],
+  );
+
+  const canDropToRoot = Boolean(
+    dragItem &&
+      ((dragItem.kind === 'app' && workbenchState.apps.find((a) => a.id === dragItem.id)?.folderId) ||
+        (dragItem.kind === 'folder' && workbenchState.folders.find((f) => f.id === dragItem.id)?.parentId)),
+  );
 
   const node = (
     key: string,
@@ -282,6 +315,13 @@ export function SidebarNavigation({
   };
 
   const newWorkbenchActive = view === 'workbench' && workbenchState.creatingNew;
+  const sortModeLabelKey =
+    sortMode === 'recent' ? 'nav.sortByRecent' : sortMode === 'name' ? 'nav.sortByName' : 'nav.sortByManual';
+  const hasVisibleTreeContent =
+    workbenchTree.pinnedApps.length > 0 ||
+    workbenchTree.rootFolders.length > 0 ||
+    workbenchTree.rootApps.length > 0 ||
+    Boolean(newFolderDraft);
 
   return (
     <nav
@@ -318,8 +358,39 @@ export function SidebarNavigation({
         {topLevelPluginEntries.map((entry) => pluginNode(entry, 0))}
       </ul>
 
-      {/* Workbench Apps Section Header (matches Fig. 2: Workspace + Search / Sort / Import icons) */}
-      <div className="mt-5 mb-1.5 flex shrink-0 items-center justify-between px-3">
+      {/* Workbench Apps Section Header: Workspace + Search / Sort / New Folder / Import icons */}
+      <div
+        onDragOver={(event) => {
+          if (!canDropToRoot) return;
+          event.preventDefault();
+          setRootDropActive(true);
+        }}
+        onDragLeave={(event) => {
+          if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+            setRootDropActive(false);
+          }
+        }}
+        onDrop={(event) => {
+          if (!dragItem || !canDropToRoot) return;
+          const result = computeWorkbenchDropReorder({
+            folders: workbenchState.folders,
+            apps: workbenchState.apps,
+            dragged: dragItem,
+            target: { kind: 'root' },
+            sortMode,
+            locale: i18n.language,
+          });
+          if (!result) return;
+          event.preventDefault();
+          handleReorderTree(result);
+          setRootDropActive(false);
+          setDragItem(null);
+        }}
+        className={cx(
+          'mt-5 mb-1.5 flex shrink-0 items-center justify-between rounded-lg px-3 transition-colors',
+          canDropToRoot && rootDropActive && 'bg-[#007aff]/10 text-[#007aff] dark:bg-[#0a84ff]/15 dark:text-[#0a84ff]',
+        )}
+      >
         <span className="truncate text-[12px] font-medium text-muted-foreground">{t('nav.workbench')}</span>
         <div className="flex shrink-0 items-center gap-0.5">
           <Tooltip content={t('nav.searchWorkbenchApps')}>
@@ -343,19 +414,29 @@ export function SidebarNavigation({
               <Search size={14} strokeWidth={1.75} aria-hidden="true" />
             </button>
           </Tooltip>
-          <Tooltip content={`${t('nav.sortWorkbenchApps')} · ${t(sortMode === 'recent' ? 'nav.sortByRecent' : 'nav.sortByName')}`}>
+          <Tooltip content={`${t('nav.sortWorkbenchApps')} · ${t(sortModeLabelKey)}`}>
             <button
               type="button"
               aria-label={t('nav.sortWorkbenchApps')}
-              onClick={() => setSortMode((prev) => (prev === 'recent' ? 'name' : 'recent'))}
+              onClick={handleCycleSortMode}
               className={cx(
                 'grid h-6 w-6 place-items-center rounded-md transition-colors focus-visible:outline-none',
-                sortMode === 'name'
+                sortMode !== 'recent'
                   ? 'bg-[var(--sidebar-item-active)] text-foreground'
                   : 'text-muted-foreground/75 hover:bg-[var(--sidebar-item-active)] hover:text-foreground',
               )}
             >
               <SlidersHorizontal size={14} strokeWidth={1.75} aria-hidden="true" />
+            </button>
+          </Tooltip>
+          <Tooltip content={t('nav.newWorkbenchFolder', '新建文件夹')}>
+            <button
+              type="button"
+              aria-label={t('nav.newWorkbenchFolder', '新建文件夹')}
+              onClick={() => setNewFolderDraft({ parentId: null })}
+              className="grid h-6 w-6 place-items-center rounded-md text-muted-foreground/75 transition-colors hover:bg-[var(--sidebar-item-active)] hover:text-foreground focus-visible:outline-none"
+            >
+              <FolderPlus size={14} strokeWidth={1.75} aria-hidden="true" />
             </button>
           </Tooltip>
           <Tooltip content={t('nav.importWorkbenchApp')}>
@@ -365,7 +446,7 @@ export function SidebarNavigation({
               onClick={handleImportWorkbench}
               className="grid h-6 w-6 place-items-center rounded-md text-muted-foreground/75 transition-colors hover:bg-[var(--sidebar-item-active)] hover:text-foreground focus-visible:outline-none"
             >
-              <FolderPlus size={14} strokeWidth={1.75} aria-hidden="true" />
+              <Import size={14} strokeWidth={1.75} aria-hidden="true" />
             </button>
           </Tooltip>
         </div>
@@ -433,133 +514,58 @@ export function SidebarNavigation({
               </div>
             ))}
           </div>
-        ) : filteredApps.length > 0 ? (
-          <ul className="m-0 grid gap-0.5 p-0" aria-label={t('nav.workbench')}>
-            {filteredApps.map((app) => {
-              const active = view === 'workbench' && !workbenchState.creatingNew && workbenchState.activeAppId === app.id;
-              const isMounted = workbenchState.mountedAppIds.includes(app.id);
-              const running =
-                workbenchState.runningAppIds.includes(app.id) ||
-                workbenchState.pendingAskAppIds.includes(app.id);
-              return (
-                <li key={app.id} className="min-w-0 list-none">
-                  <button
-                    type="button"
-                    onClick={() => handleSelectWorkbenchApp(app.id)}
-                    onContextMenu={(event) => {
-                      event.preventDefault();
-                      setContextMenu({
-                        appId: app.id,
-                        x: Math.max(8, Math.min(event.clientX, window.innerWidth - 168)),
-                        y: Math.max(8, Math.min(event.clientY, window.innerHeight - 120)),
-                      });
-                    }}
-                    aria-current={active ? 'page' : undefined}
-                    className={cx(
-                      'group/app flex h-8 w-full min-w-0 items-center gap-2.5 rounded-[10px] px-3 text-left text-[13.5px] transition-colors focus-visible:outline-none',
-                      active
-                        ? 'bg-[var(--sidebar-item-active)] font-medium text-foreground'
-                        : 'text-foreground/82 hover:bg-[var(--sidebar-item-active)] hover:text-foreground dark:text-foreground/85',
-                    )}
-                  >
-                    {running ? (
-                      <Loader2 size={15} strokeWidth={2} aria-hidden="true" className="shrink-0 animate-spin text-primary" />
-                    ) : (
-                      <span
-                        data-workbench-running-icon={isMounted ? 'true' : undefined}
-                        title={isMounted ? t('workbench.header.running', '运行中') : undefined}
-                        className={cx(
-                          'inline-flex shrink-0 items-center transition-colors',
-                          isMounted
-                            ? 'text-[#007aff] dark:text-[#0a84ff]'
-                            : active
-                              ? 'text-foreground'
-                              : 'text-foreground/55 group-hover/app:text-foreground/80',
-                        )}
-                      >
-                        {app.icon && app.icon !== 'layout-grid' ? (
-                          <SidebarEntryIcon name={app.icon} size={15} />
-                        ) : (
-                          <LayoutGrid size={15} strokeWidth={1.8} aria-hidden="true" className="shrink-0" />
-                        )}
-                      </span>
-                    )}
-                    <SidebarNavigationLabel title={app.name} />
-                    {app.pinned && (
-                      <Pin
-                        size={12}
-                        strokeWidth={1.8}
-                        aria-label={t('workbench.header.pinnedAria', '已置顶')}
-                        className="shrink-0 text-muted-foreground/70"
-                      />
-                    )}
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
+        ) : hasVisibleTreeContent ? (
+          <WorkbenchSidebarTree
+            tree={workbenchTree}
+            folders={workbenchState.folders}
+            apps={workbenchState.apps}
+            activeAppId={workbenchState.activeAppId}
+            creatingNew={workbenchState.creatingNew}
+            view={view}
+            sortMode={sortMode}
+            searchActive={Boolean(searchQuery.trim())}
+            mountedAppIds={workbenchState.mountedAppIds}
+            runningAppIds={workbenchState.runningAppIds}
+            pendingAskAppIds={workbenchState.pendingAskAppIds}
+            collapsedFolderIds={collapsedFolderIds}
+            newFolderDraft={newFolderDraft}
+            dragItem={dragItem}
+            rootDropActive={rootDropActive}
+            renderAppIcon={(iconName) =>
+              iconName && iconName !== 'layout-grid' ? (
+                <SidebarEntryIcon name={iconName} size={15} />
+              ) : (
+                <LayoutGrid size={15} strokeWidth={1.8} aria-hidden="true" className="shrink-0" />
+              )
+            }
+            onSelectApp={handleSelectWorkbenchApp}
+            onToggleFolderCollapse={handleToggleFolderCollapse}
+            onExpandFolder={handleExpandFolder}
+            onCommitNewFolder={handleCommitNewFolder}
+            onCancelNewFolder={() => setNewFolderDraft(null)}
+            onStartNewSubfolder={(parentId) => setNewFolderDraft({ parentId })}
+            onRenameFolder={(folderId, name) => {
+              void workbenchSidebar.updateFolder(folderId, { name }).catch(() => undefined);
+            }}
+            onDeleteFolder={(folderId) => {
+              void workbenchSidebar.deleteFolder(folderId).catch(() => undefined);
+            }}
+            onMoveFolderToRoot={(folderId) => {
+              void workbenchSidebar.updateFolder(folderId, { parentId: null }).catch(() => undefined);
+            }}
+            onMoveAppToFolder={(appId, folderId) => {
+              void workbenchSidebar.moveAppToFolder(appId, folderId).catch(() => undefined);
+            }}
+            onReorder={handleReorderTree}
+            onDragItemChange={setDragItem}
+            onRootDropActiveChange={setRootDropActive}
+          />
         ) : (
           <div className="px-3 py-2 text-[12px] leading-relaxed text-muted-foreground/80">
             {searchQuery.trim() ? t('nav.noMatchingWorkbenchApps') : t('nav.emptyWorkbenchApps')}
           </div>
         )}
       </div>
-      {contextMenu &&
-        typeof document !== 'undefined' &&
-        createPortal(
-          <div
-            ref={contextMenuRef}
-            role="menu"
-            style={{ left: `${contextMenu.x}px`, top: `${contextMenu.y}px` }}
-            className="fixed z-[80] min-w-[144px] rounded-xl border border-border bg-popover p-1 text-popover-foreground shadow-lg"
-          >
-            {workbenchState.mountedAppIds.includes(contextMenu.appId) ? (
-              <>
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    const targetId = contextMenu.appId;
-                    setContextMenu(null);
-                    workbenchSidebar.dispatchAction({ type: 'reload', appId: targetId });
-                  }}
-                  className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12.5px] text-foreground transition-colors hover:bg-muted focus-visible:outline-none"
-                >
-                  <RotateCw size={13.5} strokeWidth={1.8} aria-hidden="true" className="shrink-0 text-muted-foreground" />
-                  <span>{t('workbench.header.reload', '重新加载')}</span>
-                </button>
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    const targetId = contextMenu.appId;
-                    setContextMenu(null);
-                    workbenchSidebar.dispatchAction({ type: 'stop', appId: targetId });
-                  }}
-                  className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12.5px] text-destructive transition-colors hover:bg-destructive/10 focus-visible:bg-destructive/10 focus-visible:outline-none"
-                >
-                  <Square size={13.5} strokeWidth={1.8} aria-hidden="true" className="shrink-0" />
-                  <span>{t('workbench.header.stop', '停止运行')}</span>
-                </button>
-              </>
-            ) : (
-              <button
-                type="button"
-                role="menuitem"
-                onClick={() => {
-                  const targetId = contextMenu.appId;
-                  setContextMenu(null);
-                  handleSelectWorkbenchApp(targetId);
-                }}
-                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12.5px] text-foreground transition-colors hover:bg-muted focus-visible:outline-none"
-              >
-                <Play size={13.5} strokeWidth={1.8} aria-hidden="true" className="shrink-0 text-muted-foreground" />
-                <span>{t('workbench.header.open', '打开')}</span>
-              </button>
-            )}
-          </div>,
-          document.body,
-        )}
     </nav>
   );
 }

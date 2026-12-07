@@ -3,7 +3,12 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { bootstrapWorkbench, mergeMetaDependencies } from '@motus-ai/seed-sdk/workbench/tools';
+import {
+  bootstrapWorkbench,
+  mergeMetaDependencies,
+  readWorkbenchManifest,
+  writeWorkbenchManifest,
+} from '@motus-ai/seed-sdk/workbench/tools';
 import { DatasetCachePolicyEnforcer } from './cache-policy.mjs';
 import {
   commitWorkbenchApp,
@@ -239,5 +244,47 @@ describe('workbench runtime engines (sqlite, git, cache_policy)', () => {
     expect(cleared.dependencies).toEqual({});
 
     expect(mergeMetaDependencies('{ invalid json', existingMeta)).toBe('{ invalid json');
+  });
+
+  it('reads legacy flat workbench manifests and round-trips nested folders with folderId', async () => {
+    const root = await makeTempDir('seed-wb-manifest-');
+    await bootstrapWorkbench({ rootDir: root });
+    await writeFile(
+      join(root, 'workbench.json'),
+      JSON.stringify({
+        schemaVersion: 1,
+        workbenchApiVersion: 1,
+        apps: [
+          {
+            id: 'legacy-app',
+            name: 'Legacy App',
+            description: '',
+            icon: 'layout-grid',
+            pinned: false,
+            order: 0,
+            updatedAt: '2026-12-01T00:00:00Z',
+          },
+        ],
+      }),
+      'utf8',
+    );
+    const legacy = await readWorkbenchManifest(root);
+    expect(legacy.folders).toBeUndefined();
+    expect(legacy.apps[0]?.folderId).toBeUndefined();
+
+    await writeWorkbenchManifest(root, {
+      schemaVersion: 1,
+      workbenchApiVersion: 1,
+      activeAppId: 'legacy-app',
+      folders: [
+        { id: 'work', name: 'Work', order: 0, updatedAt: '2026-12-07T00:00:00Z' },
+        { id: 'finance', name: 'Finance', parentId: 'work', order: 0, updatedAt: '2026-12-07T00:00:00Z' },
+      ],
+      apps: [{ ...legacy.apps[0]!, folderId: 'finance' }],
+    });
+    const saved = await readWorkbenchManifest(root);
+    expect(saved.folders).toHaveLength(2);
+    expect(saved.folders?.[1]?.parentId).toBe('work');
+    expect(saved.apps[0]?.folderId).toBe('finance');
   });
 });

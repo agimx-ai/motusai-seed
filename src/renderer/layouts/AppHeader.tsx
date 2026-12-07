@@ -1,6 +1,6 @@
-import { Check, ChevronLeft, ChevronRight, Cloud, Download, History, MoreHorizontal, Pencil, Pin, PinOff, Plus, RotateCw, Square, Trash2, Users, icons } from 'lucide-react';
+import { Check, ChevronLeft, ChevronRight, Cloud, Download, History, MoreHorizontal, Palette, Pencil, Pin, PinOff, Plus, RotateCw, Square, Trash2, Users, icons } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import { Fragment, useSyncExternalStore, type ReactNode, type Ref } from 'react';
+import { Fragment, useRef, useSyncExternalStore, type ReactNode, type Ref } from 'react';
 import type { SeedCatalogPlugin, SeedInstalledPlugin } from '../../shared/contracts';
 import { resolveSeedLocalizedText } from '../../shared/plugin-manifest';
 import {
@@ -116,18 +116,21 @@ export function AppHeader({
   const isWorkbenchMounted = Boolean(
     activeWorkbenchApp && workbenchState.mountedAppIds.includes(activeWorkbenchApp.id),
   );
+  const moreMenuAnchorRef = useRef<HTMLSpanElement | null>(null);
   const workbenchMoreMenu = activeWorkbenchApp ? (
     <DropdownMenuRoot>
       <Tooltip content={t('workbench.header.moreActions', '更多操作')} side="bottom">
-        <DropdownMenuTrigger asChild>
-          <HeaderActionButton
-            compact
-            aria-label={t('workbench.header.moreActions', '更多操作')}
-            aria-haspopup="menu"
-          >
-            <MoreHorizontal size={15} strokeWidth={1.8} aria-hidden="true" />
-          </HeaderActionButton>
-        </DropdownMenuTrigger>
+        <span ref={moreMenuAnchorRef} className="inline-flex">
+          <DropdownMenuTrigger asChild>
+            <HeaderActionButton
+              compact
+              aria-label={t('workbench.header.moreActions', '更多操作')}
+              aria-haspopup="menu"
+            >
+              <MoreHorizontal size={15} strokeWidth={1.8} aria-hidden="true" />
+            </HeaderActionButton>
+          </DropdownMenuTrigger>
+        </span>
       </Tooltip>
       <DropdownMenuContent align="end" side="bottom" className="min-w-[124px]">
         {!isWorkbenchClarifying && (
@@ -150,6 +153,29 @@ export function AppHeader({
             <DropdownMenuSeparator />
           </>
         )}
+        <DropdownMenuItem
+          icon={<Palette size={14} strokeWidth={1.8} aria-hidden="true" />}
+          onSelect={() => {
+            const rect = moreMenuAnchorRef.current?.getBoundingClientRect();
+            workbenchSidebar.dispatchAction({
+              type: 'workbench-theme',
+              ...(rect
+                ? {
+                    anchor: {
+                      top: rect.top,
+                      left: rect.left,
+                      right: rect.right,
+                      bottom: rect.bottom,
+                      width: rect.width,
+                      height: rect.height,
+                    },
+                  }
+                : {}),
+            });
+          }}
+        >
+          {t('workbench.header.workbenchTheme', '主题')}
+        </DropdownMenuItem>
         <DropdownMenuItem
           icon={<Pencil size={14} strokeWidth={1.8} aria-hidden="true" />}
           onSelect={() => workbenchSidebar.dispatchAction({ type: 'rename' })}

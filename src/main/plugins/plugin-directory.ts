@@ -72,6 +72,9 @@ export function directoryRuntimePlugin(
   publisherType: 'official' | 'community',
 ): SeedPluginRuntimeDefinition {
   const { root, manifest, iconDataUrl, iconDarkDataUrl } = inspected;
+  if (manifest.runtime.kind === 'theme') {
+    throw new Error('Theme packages cannot run as plugin runtimes.');
+  }
   return {
     package_id: manifest.id,
     version: manifest.version,

@@ -8,7 +8,7 @@ import type { WorkbenchAttachmentDraft } from './workbench-attachments';
 import type { WorkbenchCanvasSelection } from './workbench-canvas-context';
 import {
   DEFAULT_WORKBENCH_STYLE_ID,
-  WORKBENCH_STYLE_PRESETS,
+  isValidWorkbenchStyleKey,
   type WorkbenchStylePresetId,
 } from './workbench-style-presets';
 
@@ -351,7 +351,7 @@ function writePrefs(prefs: StoredPreferencesRecord): void {
 }
 
 function isValidStyleId(value: unknown): value is WorkbenchStylePresetId {
-  return typeof value === 'string' && WORKBENCH_STYLE_PRESETS.some((preset) => preset.id === value);
+  return isValidWorkbenchStyleKey(value);
 }
 
 export function readComposerDraft(scopeKey: string): WorkbenchComposerDraft {

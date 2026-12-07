@@ -57,4 +57,73 @@ describe('Settings version row', () => {
   it('preserves the Windows download action', () => {
     expect(render('available', 'win32')).toContain('下载更新')
   })
+
+  it('renders light/dark theme slot selectors without adding extra SDK buttons', () => {
+    const snapshot = {
+      ...buildSnapshot('idle', 'darwin'),
+      plugins: [
+        {
+          id: 'com.motusai.theme.warm-paper',
+          kind: 'theme',
+          visibility: 'public',
+          name: { en_US: 'Warm Paper', zh_Hans: '暖纸' },
+          description: { en_US: 'Warm paper theme', zh_Hans: '暖纸主题' },
+          labels: ['design'],
+          version: '1.0.0',
+          publisher: 'MotusAI',
+          runtimeKind: 'theme',
+          themes: [
+            {
+              id: 'warm-paper',
+              name: { en_US: 'Warm Paper', zh_Hans: '暖纸' },
+              modes: ['light', 'dark'],
+              style: 'theme.css',
+            },
+            {
+              id: 'wb-only',
+              name: { en_US: 'Workbench Only', zh_Hans: '仅工作台样式' },
+              scope: 'workbench',
+              modes: ['light', 'dark'],
+              style: 'themes/wb.css',
+            },
+          ],
+          manifestDigest: 'sha256:' + 'c'.repeat(64),
+          capabilities: [],
+          permissions: [],
+          source: 'installed',
+          publisherType: 'official',
+          status: 'ready',
+          enabled: true,
+        },
+      ],
+    } as SeedSnapshot
+    const html = renderToStaticMarkup(
+      <SeedI18nProvider>
+        <SettingsPage
+          snapshot={snapshot}
+          themePreference="system"
+          themeBindings={{ light: null, dark: null }}
+          onThemeBindingChange={() => {}}
+          onResetThemes={() => {}}
+          reducedMotionPreference="system"
+          onReducedMotionChange={() => {}}
+          resolvedTheme="light"
+          onThemeChange={() => {}}
+          onPreventSystemSleepChange={() => {}}
+          onLaunchAtLoginChange={() => {}}
+          onCheckForUpdates={() => {}}
+          onDownloadUpdate={() => {}}
+          onInstallUpdate={() => {}}
+        />
+      </SeedI18nProvider>,
+    )
+    expect(html).toContain('浅色主题')
+    expect(html).toContain('深色主题')
+    expect(html).toContain('>默认<')
+    expect(html).not.toContain('Seed 默认浅色')
+    expect(html).not.toContain('Seed 默认深色')
+    expect(html).not.toContain('浏览主题')
+    expect(html).not.toContain('仅工作台样式')
+    expect(html.match(/data-slot="button"/g)).toHaveLength(1)
+  })
 })

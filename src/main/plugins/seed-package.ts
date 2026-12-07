@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { isAbsolute, posix } from 'node:path';
+import { MAX_THEME_TOTAL_CSS_BYTES, assertValidThemeCss } from '@motus-ai/seed-sdk';
 import * as unzipper from 'unzipper';
 import type { SeedPluginManifest } from '../../shared/plugin-manifest';
 import {
@@ -21,7 +22,26 @@ export type VerifiedSeedPackage = {
 
 export async function loadSeedPluginManifest(read: (path: string) => Promise<Buffer>) {
   const document = seedPluginJsonManifestSchema.parse(JSON.parse((await read('manifest.json')).toString('utf8')));
-  for (const resource of document.resources) await read(resource.path);
+  const resourceBodies = new Map<string, Buffer>();
+  for (const resource of document.resources) {
+    resourceBodies.set(resource.path, await read(resource.path));
+  }
+  if (document.kind === 'theme') {
+    const declaredPaths = new Set(document.resources.map((resource) => resource.path.normalize('NFC').toLowerCase()));
+    const checkedCss = new Set<string>();
+    let totalCssBytes = 0;
+    for (const variant of document.themes ?? []) {
+      if (checkedCss.has(variant.style)) continue;
+      checkedCss.add(variant.style);
+      const cssBody = resourceBodies.get(variant.style);
+      if (!cssBody) throw new Error(`Theme stylesheet is missing: ${variant.style}`);
+      totalCssBytes += cssBody.byteLength;
+      if (totalCssBytes > MAX_THEME_TOTAL_CSS_BYTES) {
+        throw new Error(`Theme stylesheets exceed ${MAX_THEME_TOTAL_CSS_BYTES} byte limit.`);
+      }
+      assertValidThemeCss(cssBody.toString('utf8'), { path: variant.style, declaredPaths });
+    }
+  }
   return normalizeJsonPluginManifest(document, await readJsonPluginTranslations(document, read));
 }
 

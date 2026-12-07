@@ -21,11 +21,22 @@ import {
 } from '@motus-ai/seed-sdk/workbench/tools';
 import {
   WORKBENCH_APP_ID_REGEX,
+  WORKBENCH_FOLDER_ID_REGEX,
+  WORKBENCH_MAX_FOLDER_DEPTH,
+  WorkbenchThemeBindingSchema,
   type DataCatalog,
   type DatasetQueryResult,
   type WorkbenchCloudBinding,
   type WorkbenchManifest,
+  type WorkbenchManifestFolderEntry,
+  type WorkbenchThemeBinding,
 } from '@motus-ai/seed-sdk/workbench/contracts';
+import {
+  canCreateSubfolderUnder,
+  canPlaceFolderUnder,
+  deleteFolderReparenting,
+  validateFolderTree,
+} from '../shared/workbench-tree.js';
 import {
   extractRuntimeSymbolDeclarations,
   WORKBENCH_REACT_DTS,
@@ -407,9 +418,11 @@ async function publishArtifacts(
     description: artifacts.meta.description,
     icon: artifacts.meta.icon,
     pinned: existingEntry?.pinned ?? false,
+    ...(existingEntry?.folderId ? { folderId: existingEntry.folderId } : {}),
     order: existingEntry?.order ?? manifest.apps.length,
     updatedAt: new Date().toISOString(),
     ...(existingEntry?.cloud ? { cloud: existingEntry.cloud } : {}),
+    ...(existingEntry?.theme ? { theme: existingEntry.theme } : {}),
   };
   manifest.apps = existingEntry
     ? manifest.apps.map((item) => (item.id === appId ? nextEntry : item))
@@ -521,6 +534,17 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
       const published = await publishArtifacts(generated.meta.id, stagingDir, verified.artifacts, {
         commitMessage: `feat(${generated.meta.id}): scaffold ${generated.meta.template} app`,
       });
+      if (operation.theme !== undefined && operation.theme !== null) {
+        const parsedTheme: WorkbenchThemeBinding = WorkbenchThemeBindingSchema.parse(operation.theme);
+        if (parsedTheme.kind !== 'follow-app') {
+          const manifest = await readWorkbenchManifest(rootDir);
+          const entry = manifest.apps.find((item) => item.id === generated.meta.id);
+          if (entry) {
+            entry.theme = parsedTheme;
+            await writeWorkbenchManifest(rootDir, manifest);
+          }
+        }
+      }
       return {
         meta: generated.meta,
         commitOid: published.commitOid,
@@ -575,10 +599,205 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
       if (operation.pinned !== undefined) {
         entry.pinned = Boolean(operation.pinned);
       }
+      if (operation.folderId !== undefined) {
+        if (operation.folderId === null) {
+          delete entry.folderId;
+        } else {
+          const folders = manifest.folders ?? [];
+          if (!folders.some((folder) => folder.id === operation.folderId)) {
+            throw Object.assign(new Error(`Workbench folder not found: ${operation.folderId}`), {
+              code: 'workbench_folder_not_found',
+            });
+          }
+          entry.folderId = operation.folderId;
+        }
+      }
+      if (operation.order !== undefined) {
+        if (!Number.isInteger(operation.order) || operation.order < 0) {
+          throw new Error('Workbench app order must be a non-negative integer.');
+        }
+        entry.order = operation.order;
+      }
+      if (operation.theme !== undefined) {
+        if (operation.theme === null) {
+          delete entry.theme;
+        } else {
+          const parsedTheme: WorkbenchThemeBinding = WorkbenchThemeBindingSchema.parse(operation.theme);
+          if (parsedTheme.kind === 'follow-app') {
+            delete entry.theme;
+          } else {
+            entry.theme = parsedTheme;
+          }
+        }
+      }
       await writeWorkbenchManifest(rootDir, manifest);
       if (renamed && fs.existsSync(join(rootDir, 'apps', appId))) {
         await commitWorkbenchApp({ rootDir, appId, message: `chore(${appId}): rename workbench app` });
       }
+      return await buildSnapshot();
+    }
+    case 'folder.create': {
+      const trimmedName = operation.name.trim();
+      if (trimmedName.length < 1 || trimmedName.length > 80) {
+        throw new Error('Workbench folder name must be between 1 and 80 characters.');
+      }
+      const manifest = await readWorkbenchManifest(rootDir);
+      const folders = [...(manifest.folders ?? [])];
+      if (folders.length >= 128) {
+        throw new Error('Maximum workbench folder limit reached.');
+      }
+      const parentId = operation.parentId ?? null;
+      if (parentId !== null) {
+        if (!folders.some((folder) => folder.id === parentId)) {
+          throw Object.assign(new Error(`Workbench folder not found: ${parentId}`), {
+            code: 'workbench_folder_not_found',
+          });
+        }
+        if (!canCreateSubfolderUnder(folders, parentId)) {
+          throw new Error(`Folder nesting cannot exceed ${WORKBENCH_MAX_FOLDER_DEPTH} levels.`);
+        }
+      }
+      const folderId = operation.id?.trim() || `folder-${randomUUID().slice(0, 8)}`;
+      if (!WORKBENCH_FOLDER_ID_REGEX.test(folderId)) {
+        throw new Error('Invalid workbench folder id.');
+      }
+      if (folders.some((folder) => folder.id === folderId)) {
+        throw new Error(`Workbench folder already exists: ${folderId}`);
+      }
+      const siblingOrder = folders
+        .filter((folder) => (folder.parentId ?? null) === parentId)
+        .reduce((max, folder) => Math.max(max, folder.order + 1), 0);
+      const folder: WorkbenchManifestFolderEntry = {
+        id: folderId,
+        name: trimmedName,
+        ...(parentId ? { parentId } : {}),
+        order: siblingOrder,
+        updatedAt: new Date().toISOString(),
+      };
+      manifest.folders = [...folders, folder];
+      await writeWorkbenchManifest(rootDir, manifest);
+      return { folder, snapshot: await buildSnapshot() };
+    }
+    case 'folder.update': {
+      const manifest = await readWorkbenchManifest(rootDir);
+      const folders = (manifest.folders ?? []).map((folder) => ({ ...folder }));
+      const idx = folders.findIndex((folder) => folder.id === operation.folderId);
+      if (idx < 0) {
+        throw Object.assign(new Error(`Workbench folder not found: ${operation.folderId}`), {
+          code: 'workbench_folder_not_found',
+        });
+      }
+      const entry = { ...folders[idx]! };
+      if (operation.name !== undefined) {
+        const trimmedName = operation.name.trim();
+        if (trimmedName.length < 1 || trimmedName.length > 80) {
+          throw new Error('Workbench folder name must be between 1 and 80 characters.');
+        }
+        entry.name = trimmedName;
+      }
+      if (operation.parentId !== undefined) {
+        const nextParentId = operation.parentId ?? null;
+        if (!canPlaceFolderUnder(folders, entry.id, nextParentId)) {
+          throw new Error('Cannot move workbench folder to the target location.');
+        }
+        if (nextParentId) {
+          entry.parentId = nextParentId;
+        } else {
+          delete entry.parentId;
+        }
+      }
+      if (operation.order !== undefined) {
+        if (!Number.isInteger(operation.order) || operation.order < 0) {
+          throw new Error('Workbench folder order must be a non-negative integer.');
+        }
+        entry.order = operation.order;
+      }
+      entry.updatedAt = new Date().toISOString();
+      folders[idx] = entry;
+      const treeErr = validateFolderTree(folders);
+      if (treeErr) throw new Error(treeErr);
+      manifest.folders = folders;
+      await writeWorkbenchManifest(rootDir, manifest);
+      return await buildSnapshot();
+    }
+    case 'folder.delete': {
+      const manifest = await readWorkbenchManifest(rootDir);
+      const existingFolders = manifest.folders ?? [];
+      if (!existingFolders.some((folder) => folder.id === operation.folderId)) {
+        throw Object.assign(new Error(`Workbench folder not found: ${operation.folderId}`), {
+          code: 'workbench_folder_not_found',
+        });
+      }
+      const nextTree = deleteFolderReparenting(existingFolders, manifest.apps, operation.folderId);
+      if (nextTree.folders.length > 0) {
+        manifest.folders = nextTree.folders;
+      } else {
+        delete manifest.folders;
+      }
+      manifest.apps = nextTree.apps;
+      await writeWorkbenchManifest(rootDir, manifest);
+      return await buildSnapshot();
+    }
+    case 'tree.reorder': {
+      const manifest = await readWorkbenchManifest(rootDir);
+      const nextFolders = (manifest.folders ?? []).map((folder) => ({ ...folder }));
+      const folderMap = new Map(nextFolders.map((folder) => [folder.id, folder]));
+      for (const update of operation.folderUpdates ?? []) {
+        const folder = folderMap.get(update.folderId);
+        if (!folder) {
+          throw Object.assign(new Error(`Workbench folder not found: ${update.folderId}`), {
+            code: 'workbench_folder_not_found',
+          });
+        }
+        if (!Number.isInteger(update.order) || update.order < 0) {
+          throw new Error('Workbench folder order must be a non-negative integer.');
+        }
+        folder.order = update.order;
+        if (update.parentId) {
+          folder.parentId = update.parentId;
+        } else {
+          delete folder.parentId;
+        }
+      }
+      const treeErr = validateFolderTree(nextFolders);
+      if (treeErr) throw new Error(treeErr);
+
+      const validFolderIds = new Set(nextFolders.map((folder) => folder.id));
+      const nextApps = manifest.apps.map((app) => ({ ...app }));
+      const appMap = new Map(nextApps.map((app) => [app.id, app]));
+      for (const update of operation.appUpdates ?? []) {
+        const app = appMap.get(update.appId);
+        if (!app) {
+          throw Object.assign(new Error(`Workbench app not found: ${update.appId}`), {
+            code: 'workbench_app_not_found',
+          });
+        }
+        if (!Number.isInteger(update.order) || update.order < 0) {
+          throw new Error('Workbench app order must be a non-negative integer.');
+        }
+        app.order = update.order;
+        if (update.pinned !== undefined) {
+          app.pinned = Boolean(update.pinned);
+        }
+        if (update.folderId) {
+          if (!validFolderIds.has(update.folderId)) {
+            throw Object.assign(new Error(`Workbench folder not found: ${update.folderId}`), {
+              code: 'workbench_folder_not_found',
+            });
+          }
+          app.folderId = update.folderId;
+        } else {
+          delete app.folderId;
+        }
+      }
+
+      if (nextFolders.length > 0) {
+        manifest.folders = nextFolders;
+      } else {
+        delete manifest.folders;
+      }
+      manifest.apps = nextApps;
+      await writeWorkbenchManifest(rootDir, manifest);
       return await buildSnapshot();
     }
     case 'app.select': {

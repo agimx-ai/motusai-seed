@@ -16,7 +16,9 @@ import type {
   NotificationSoundMode,
   SeedLanguagePreference,
   SeedNotificationPreferences,
+  SeedThemeBindings,
   SeedThemePreference,
+  SeedThemeSelection,
   StoredPluginConfiguration,
   UsageSummary,
 } from '../shared/contracts';
@@ -42,7 +44,36 @@ type StoredConfig = {
   notificationSound: NotificationSoundMode;
   languagePreference: SeedLanguagePreference;
   themePreference: SeedThemePreference;
+  themeBindings: SeedThemeBindings;
 };
+
+const pluginIdPattern = /^[a-z][a-z0-9-]*(?:\.[a-z0-9-]+)+$/;
+const themeIdPattern = /^[a-z0-9][a-z0-9._-]{0,63}$/;
+
+function parseThemeSelection(raw: unknown): SeedThemeSelection | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const candidate = raw as Record<string, unknown>;
+  if (typeof candidate.pluginId !== 'string' || !pluginIdPattern.test(candidate.pluginId)) return null;
+  if (typeof candidate.themeId !== 'string' || !themeIdPattern.test(candidate.themeId)) return null;
+  return { pluginId: candidate.pluginId, themeId: candidate.themeId };
+}
+
+function normalizeThemeBindings(raw: unknown): SeedThemeBindings {
+  let parsed: unknown = raw;
+  if (typeof raw === 'string') {
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      parsed = null;
+    }
+  }
+  if (!parsed || typeof parsed !== 'object') return { light: null, dark: null };
+  const record = parsed as Record<string, unknown>;
+  return {
+    light: parseThemeSelection(record.light),
+    dark: parseThemeSelection(record.dark),
+  };
+}
 type SettingRow = { key: string; value: string };
 type LocalClientRow = {
   id: string;
@@ -107,6 +138,7 @@ const defaults = (): StoredConfig => ({
   notificationSound: 'default',
   languagePreference: 'system',
   themePreference: 'system',
+  themeBindings: { light: null, dark: null },
 });
 
 function toAuditRow(entry: AuditEntry): AuditRow {
@@ -418,6 +450,7 @@ export class SeedStore {
         settings.get('theme_preference') === 'light' || settings.get('theme_preference') === 'dark'
           ? (settings.get('theme_preference') as SeedThemePreference)
           : 'system',
+      themeBindings: normalizeThemeBindings(settings.get('theme_bindings')),
     };
     this.recentAudit = await this.loadRecentAudit();
   }
@@ -563,6 +596,19 @@ export class SeedStore {
   async setThemePreference(preference: SeedThemePreference) {
     await this.setSetting('theme_preference', preference);
     this.value.themePreference = preference;
+  }
+
+  themeBindings(): SeedThemeBindings {
+    return {
+      light: this.value.themeBindings.light ? { ...this.value.themeBindings.light } : null,
+      dark: this.value.themeBindings.dark ? { ...this.value.themeBindings.dark } : null,
+    };
+  }
+
+  async setThemeBindings(bindings: SeedThemeBindings) {
+    const normalized = normalizeThemeBindings(bindings);
+    await this.setSetting('theme_bindings', JSON.stringify(normalized));
+    this.value.themeBindings = normalized;
   }
   private decodePluginStorage<T>(encrypted: string | undefined): Record<string, T> {
     if (encrypted === undefined) return {};

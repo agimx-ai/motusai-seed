@@ -14,9 +14,10 @@ import { Button, Input, Tooltip, useReducedMotion } from '@motus-ai/seed-sdk/rea
 import type {
   SeedAppImportInspection,
   WorkbenchGitCommit,
+  WorkbenchThemeBinding,
 } from '@motus-ai/seed-sdk/workbench/contracts';
 import type { WorkbenchAssistantProfile } from '../../shared/agent-runtime';
-import type { WorkbenchBuildAttachment } from '../../shared/contracts';
+import type { SeedInstalledPlugin, WorkbenchBuildAttachment } from '../../shared/contracts';
 import type {
   WorkbenchPublishedBundle,
   WorkbenchRuntimeErrorReport,
@@ -31,6 +32,7 @@ import {
 } from '../features/workbench/WorkbenchAssistantPanel';
 import { WorkbenchCloudModal } from '../features/workbench/WorkbenchCloudModal';
 import { WorkbenchHistoryPopover } from '../features/workbench/WorkbenchHistoryPopover';
+import { WorkbenchThemePopover } from '../features/workbench/WorkbenchThemePopover';
 import { WorkbenchGeneratingCanvas } from '../features/workbench/WorkbenchGeneratingCanvas';
 import { WorkbenchHomeSkeleton } from '../features/workbench/WorkbenchHomeSkeleton';
 import { WorkbenchNewHero } from '../features/workbench/WorkbenchNewHero';
@@ -67,6 +69,9 @@ import { userFacingErrorMessage } from '../lib/errors';
 
 type WorkbenchPageProps = {
   resolvedTheme: 'light' | 'dark';
+  themeRevision?: number;
+  plugins?: readonly SeedInstalledPlugin[];
+  onOpenWorkbenchThemes?: () => void;
   active?: boolean;
 };
 
@@ -259,7 +264,13 @@ function resolvePendingAskLayout(
   return snap.unbuiltAppIds?.includes(appId) ? 'centered' : 'docked';
 }
 
-export function WorkbenchPage({ resolvedTheme, active = true }: WorkbenchPageProps) {
+export function WorkbenchPage({
+  resolvedTheme,
+  themeRevision = 0,
+  plugins,
+  onOpenWorkbenchThemes,
+  active = true,
+}: WorkbenchPageProps) {
   const { t } = useTranslation();
   const reducedMotion = useReducedMotion();
   const [snapshot, setSnapshot] = useState<WorkbenchSnapshot | null>(null);
@@ -312,6 +323,8 @@ export function WorkbenchPage({ resolvedTheme, active = true }: WorkbenchPagePro
   const [importing, setImporting] = useState(false);
   const [renameDraft, setRenameDraft] = useState<{ appId: string; name: string } | null>(null);
   const [renaming, setRenaming] = useState(false);
+  const [themeOpen, setThemeOpen] = useState(false);
+  const [themeAnchor, setThemeAnchor] = useState<WorkbenchPopoverAnchor | null>(null);
 
   const [historyOpen, setHistoryOpen] = useState(false);
   const [historyAnchor, setHistoryAnchor] = useState<WorkbenchPopoverAnchor | null>(null);
@@ -879,6 +892,7 @@ export function WorkbenchPage({ resolvedTheme, active = true }: WorkbenchPagePro
       if (activeSelectionId) setActiveSelectionId(null);
       else if (selectMode) setSelectMode(false);
       else if (renameDraft) setRenameDraft(null);
+      else if (themeOpen) setThemeOpen(false);
       else if (cloudOpen) setCloudOpen(false);
       else if (importDraft) setImportDraft(null);
       else if (historyOpen) setHistoryOpen(false);
@@ -886,7 +900,7 @@ export function WorkbenchPage({ resolvedTheme, active = true }: WorkbenchPagePro
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [active, activeSelectionId, cloudOpen, copilotOpen, editMode, historyOpen, importDraft, initialBuild, renameDraft, selectMode]);
+  }, [active, activeSelectionId, cloudOpen, copilotOpen, editMode, historyOpen, importDraft, initialBuild, renameDraft, selectMode, themeOpen]);
 
   const handleSelectApp = useCallback(
     async (appId: string, assistantProfile?: WorkbenchAssistantProfile) => {
@@ -905,6 +919,7 @@ export function WorkbenchPage({ resolvedTheme, active = true }: WorkbenchPagePro
       setActiveSelectionId(null);
       setCopilotOpen(false);
       setHistoryOpen(false);
+      setThemeOpen(false);
       setRenameDraft(null);
       setBuilderExitMounted(false);
       setCopilotExitMounted(false);
@@ -1379,13 +1394,20 @@ export function WorkbenchPage({ resolvedTheme, active = true }: WorkbenchPagePro
       } else if (action.type === 'cloud') {
         if (action.anchor) setCloudAnchor(action.anchor);
         setHistoryOpen(false);
+        setThemeOpen(false);
         setCloudOpen((prev) => !prev);
       } else if (action.type === 'history') {
+        setThemeOpen(false);
         if (historyOpenRef.current) {
           setHistoryOpen(false);
         } else {
           void openHistoryPopover(activeAppId, action.anchor);
         }
+      } else if (action.type === 'workbench-theme') {
+        if (action.anchor) setThemeAnchor(action.anchor);
+        setHistoryOpen(false);
+        setCloudOpen(false);
+        setThemeOpen((prev) => !prev);
       } else if (action.type === 'rename') {
         if (activeApp) {
           setRenameDraft({ appId: activeApp.id, name: activeApp.name });
@@ -1503,6 +1525,7 @@ export function WorkbenchPage({ resolvedTheme, active = true }: WorkbenchPagePro
   const handleStartFromHero = async (input: {
     prompt: string;
     stylePrompt?: string;
+    workbenchTheme?: WorkbenchThemeBinding;
     buildMode?: 'direct' | 'plan';
     attachments?: WorkbenchBuildAttachment[];
     model?: string;
@@ -1566,6 +1589,9 @@ export function WorkbenchPage({ resolvedTheme, active = true }: WorkbenchPagePro
         description: '',
         template: 'blank',
         ...(mentionedDatasets.length > 0 ? { datasets: mentionedDatasets } : {}),
+        ...(input.workbenchTheme && input.workbenchTheme.kind !== 'follow-app'
+          ? { theme: input.workbenchTheme }
+          : {}),
       });
       await refreshSnapshot();
       const initialBundle = await loadBundleForApp(appId);
@@ -2146,6 +2172,9 @@ export function WorkbenchPage({ resolvedTheme, active = true }: WorkbenchPagePro
               active={isFrameActive}
               bundle={bundlesByAppId[mountedId] ?? null}
               resolvedTheme={resolvedTheme}
+              themeRevision={themeRevision}
+              workbenchTheme={snapshot?.manifest.apps.find((app) => app.id === mountedId)?.theme}
+              plugins={plugins}
               selectMode={isFrameActive ? selectMode : false}
               canvasSelections={isFrameActive ? canvasSelections : EMPTY_CANVAS_SELECTIONS}
               activeSelectionId={isFrameActive ? activeSelectionId : null}
@@ -2227,6 +2256,7 @@ export function WorkbenchPage({ resolvedTheme, active = true }: WorkbenchPagePro
             <WorkbenchNewHero
               busy={scaffolding}
               resolvedTheme={resolvedTheme}
+              plugins={plugins}
               voiceShortcutLabel={voiceShortcutLabel}
               voiceTriggerSeq={voiceTriggerSeq}
               onSubmitPrompt={(input) => void handleStartFromHero(input)}
@@ -2719,6 +2749,30 @@ export function WorkbenchPage({ resolvedTheme, active = true }: WorkbenchPagePro
           setRestoreDataMap((prev) => ({ ...prev, [oid]: checked }))
         }
         onRollback={(oid) => void handleRollback(oid)}
+      />
+
+      <WorkbenchThemePopover
+        open={Boolean(themeOpen && activeApp)}
+        anchor={themeAnchor}
+        activeBinding={activeApp?.theme}
+        resolvedTheme={resolvedTheme}
+        plugins={plugins}
+        onBrowseThemes={onOpenWorkbenchThemes}
+        onClose={() => setThemeOpen(false)}
+        onSelectTheme={async (binding) => {
+          if (!activeApp) return;
+          try {
+            await window.motusSeed.workbenchCall({
+              type: 'app.update',
+              appId: activeApp.id,
+              theme: binding,
+            });
+            await refreshSnapshot();
+          } catch (error) {
+            toast.error(userFacingErrorMessage(error));
+            throw error;
+          }
+        }}
       />
     </div>
     </LayoutGroup>

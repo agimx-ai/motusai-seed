@@ -1,6 +1,11 @@
 import type { ObsidianPluginBatchResult, ObsidianPluginStatus } from './obsidian-plugin';
 import type { ExperienceTipArticle, ExperienceTipCounts, ExperienceTipEngagement, ExperienceTipLike, ExperienceTipPage, ExperienceTipRead, ExperienceTipRemoval, ExperienceTipSource } from './experience-tips';
-import type { SeedBillingReceipt, SeedNavigationTarget } from '@motus-ai/seed-sdk';
+import type {
+  SeedBillingReceipt,
+  SeedNavigationTarget,
+  SeedPluginKind,
+  SeedResolvedThemeVariant,
+} from '@motus-ai/seed-sdk';
 import type { SeedConsumedCapability, SeedPluginLabel } from './plugin-manifest';
 import type { SeedLocalizedText } from './plugin-manifest';
 import type { DiagnosticTraceContext } from './diagnostic-trace';
@@ -118,6 +123,10 @@ export type FilesystemPermission = 'read' | 'write';
 export type SeedLocale = 'zh-CN' | 'en-US';
 export type SeedLanguagePreference = 'system' | SeedLocale;
 export type SeedThemePreference = 'light' | 'dark' | 'system';
+export type SeedThemeSelection = { pluginId: string; themeId: string } | null;
+export type SeedThemeBindings = { light: SeedThemeSelection; dark: SeedThemeSelection };
+export type SeedThemeBindingTarget = 'light' | 'dark' | 'both';
+export type SeedClientThemeVariant = SeedResolvedThemeVariant & { styleUrl?: string };
 export type AssistantCompletionNotificationMode = 'never' | 'unfocused' | 'always';
 export type NotificationSoundMode = 'default' | 'silent';
 export type SeedNotificationPreferences = {
@@ -174,13 +183,6 @@ export type TerminalUserProfile = {
   email?: string;
   avatarDataUrl?: string;
   role?: SeedPlatformRole;
-};
-
-export type SeedDebugCatalogOrganization = {
-  id: string;
-  name: string;
-  slug: string;
-  grantedPluginCount: number;
 };
 
 export type UpdateProfileInput = { displayName: string; username: string; avatarDataUrl?: string };
@@ -378,8 +380,6 @@ export type SeedSnapshot = {
   pluginCatalogError?: string;
   pluginUpdates?: { running: boolean; result?: PluginUpdateResult };
   catalogNextCursor?: string;
-  debugOrganizations?: SeedDebugCatalogOrganization[];
-  debugOrganizationId?: string | null;
   localClients: LocalClientAuthorization[];
   navigationRequest?: SeedAppNavigationTarget & { id: string };
   audit: AuditEntry[];
@@ -393,6 +393,7 @@ export type SeedSnapshot = {
   languagePreference: SeedLanguagePreference;
   locale: SeedLocale;
   themePreference: SeedThemePreference;
+  themeBindings?: SeedThemeBindings;
   update: AppUpdateState;
   audio: {
     sessionId?: string;
@@ -423,13 +424,15 @@ export type LocalClientAuthorization = {
 
 export type SeedInstalledPlugin = {
   id: string;
+  kind?: SeedPluginKind;
   visibility: 'public' | 'organization';
   name: SeedLocalizedText;
   description: SeedLocalizedText;
   labels: SeedPluginLabel[];
   version: string;
   publisher: string;
-  runtimeKind?: 'sandboxed-web' | 'native-host';
+  runtimeKind?: 'sandboxed-web' | 'native-host' | 'theme';
+  themes?: SeedClientThemeVariant[];
   manifestDigest: string;
   iconDataUrl?: string;
   iconDarkDataUrl?: string;
@@ -445,6 +448,7 @@ export type SeedInstalledPlugin = {
 
 export type SeedCatalogPlugin = {
   id: string;
+  kind?: SeedPluginKind;
   visibility: 'public' | 'organization';
   organization: { id: string; name: string } | null;
   name: SeedLocalizedText;
@@ -458,7 +462,8 @@ export type SeedCatalogPlugin = {
   packageSize: number;
   apiVersion: '2';
   minSeedVersion: string | null;
-  runtimeKind: 'sandboxed-web' | 'native-host';
+  runtimeKind: 'sandboxed-web' | 'native-host' | 'theme';
+  themes?: SeedResolvedThemeVariant[];
   permissions: string[];
   capabilities: CapsPluginDescriptor[];
   compatible: boolean;
@@ -476,7 +481,7 @@ export type SeedCatalogPluginVersion = {
   packageSize: number;
   apiVersion: '2';
   minSeedVersion: string | null;
-  runtimeKind: 'sandboxed-web' | 'native-host';
+  runtimeKind: 'sandboxed-web' | 'native-host' | 'theme';
   permissions: string[];
   capabilities: CapsPluginDescriptor[];
   publishedAt: string;
@@ -612,6 +617,12 @@ export type SeedApi = {
   setNotificationPreferences(patch: Partial<SeedNotificationPreferences>): Promise<SeedNotificationPreferences>;
   setLanguagePreference(preference: SeedLanguagePreference): Promise<void>;
   setThemePreference(preference: SeedThemePreference): Promise<void>;
+  setThemeBinding(
+    target: SeedThemeBindingTarget,
+    selection: SeedThemeSelection,
+    switchAppearance?: 'light' | 'dark',
+  ): Promise<void>;
+  resetThemes(): Promise<void>;
   checkForUpdates(): Promise<boolean>;
   downloadUpdate(): Promise<boolean>;
   installUpdate(): Promise<boolean>;
@@ -625,7 +636,6 @@ export type SeedApi = {
   refreshPluginCatalog(): Promise<SeedCatalogPlugin[]>;
   loadMorePluginCatalog(): Promise<SeedCatalogPlugin[]>;
   searchPluginCatalog(query: string, cursor?: string): Promise<SeedCatalogPage>;
-  setPluginDebugOrganization(organizationId: string | null): Promise<void>;
   installPlugin(pluginId: string, version: string): Promise<boolean>;
   updateAllPlugins(): Promise<void>;
   cancelPluginInstall(pluginId: string): Promise<boolean>;
@@ -808,6 +818,8 @@ export const ipcChannels = {
   notificationPreferences: 'seed:settings:notifications',
   languagePreference: 'seed:settings:language-preference',
   themePreference: 'seed:settings:theme-preference',
+  setThemeBinding: 'seed:settings:set-theme-binding',
+  resetThemes: 'seed:settings:reset-themes',
   checkForUpdates: 'seed:updates:check',
   downloadUpdate: 'seed:updates:download',
   installUpdate: 'seed:updates:install',
@@ -821,7 +833,6 @@ export const ipcChannels = {
   refreshPluginCatalog: 'seed:plugins:refresh-catalog',
   loadMorePluginCatalog: 'seed:plugins:load-more-catalog',
   searchPluginCatalog: 'seed:plugins:search-catalog',
-  setPluginDebugOrganization: 'seed:plugins:set-debug-organization',
   installPlugin: 'seed:plugins:install',
   updateAllPlugins: 'seed:plugins:update-all',
   cancelPluginInstall: 'seed:plugins:cancel-install',

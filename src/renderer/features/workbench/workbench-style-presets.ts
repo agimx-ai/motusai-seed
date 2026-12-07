@@ -1,72 +1,110 @@
-export type WorkbenchStylePresetId =
-  | 'minimal-studio'
-  | 'glass-aura'
-  | 'seed-mono'
-  | 'sage-clarity'
-  | 'slate-precision';
+import type { SeedWorkbenchStyleDescriptor } from '@motus-ai/seed-sdk';
+import type { WorkbenchThemeBinding } from '@motus-ai/seed-sdk/workbench/contracts';
+import type { SeedClientThemeVariant, SeedInstalledPlugin } from '../../../shared/contracts';
+
+export type BuiltinWorkbenchStylePresetId = 'follow-app';
+
+export type WorkbenchStylePresetId = string;
 
 export type WorkbenchStylePreset = {
-  id: WorkbenchStylePresetId;
+  id: BuiltinWorkbenchStylePresetId;
   labelKey: string;
   swatches: [string, string, string];
   systemDirective: string;
 };
 
-export const DEFAULT_WORKBENCH_STYLE_ID: WorkbenchStylePresetId = 'minimal-studio';
+export type InstalledWorkbenchThemeOption = {
+  key: string;
+  binding: Extract<WorkbenchThemeBinding, { kind: 'plugin' }>;
+  plugin: SeedInstalledPlugin;
+  variant: SeedClientThemeVariant;
+};
+
+export const DEFAULT_WORKBENCH_STYLE_ID: BuiltinWorkbenchStylePresetId = 'follow-app';
+
+const SHARED_SEMANTIC_TOKEN_RULE =
+  '- Color Tokens: NEVER hardcode background, card, or text hex colors; always use semantic CSS tokens (`bg-background`, `bg-card`, `bg-muted`, `text-foreground`, `text-muted-foreground`, `border-border`, `bg-primary`, `var(--seed-accent)`, `var(--wb-chart-1..5)`) so the workbench stays compatible with active light/dark themes.';
 
 export const WORKBENCH_STYLE_PRESETS: ReadonlyArray<WorkbenchStylePreset> = [
   {
-    id: 'minimal-studio',
-    labelKey: 'workbench.hero.styles.minimalStudio',
-    swatches: ['#fafafa', '#007aff', '#171717'],
+    id: 'follow-app',
+    labelKey: 'workbench.hero.styles.followApp',
+    swatches: ['var(--seed-canvas-bg)', 'var(--card)', 'var(--seed-accent)'],
     systemDirective: [
-      '[Selected Site Visual Style: Minimal Studio / 极简工坊]',
-      '- Aesthetic: Apple / Linear studio clarity — generous breathing whitespace, crisp 1px subtle borders, muted neutral surfaces, and restrained primary blue (#007aff) or soft indigo accents reserved for key metrics, chart focal points, and active controls.',
-      '- Cards & Radius: Clean rounded-xl / rounded-2xl cards (`shadow-xs`, subtle border contrast), tabular numbers (`tabular-nums`), clear visual rhythm without clutter or heavy gradients.',
-    ].join('\n'),
-  },
-  {
-    id: 'glass-aura',
-    labelKey: 'workbench.hero.styles.glassAura',
-    swatches: ['#3b82f6', '#8b5cf6', '#e0f2fe'],
-    systemDirective: [
-      '[Selected Site Visual Style: Glass Aura / 流光玻璃]',
-      '- Aesthetic: Flagship translucent frosted-glass layering with a luminous multi-stop hero/spotlight banner (soft blue-indigo-cyan ambient glow), frosted inset metric capsules (`backdrop-blur-md`, translucent inner highlight borders), and smooth rounded-2xl geometry.',
-      '- Restraint: Keep body copy crisp and readable (`foreground` / `muted-foreground`) while elevating featured summary panels and charts with refined depth and subtle luminance.',
-    ].join('\n'),
-  },
-  {
-    id: 'seed-mono',
-    labelKey: 'workbench.hero.styles.seedMono',
-    swatches: ['#ffffff', '#171717', '#e5e7eb'],
-    systemDirective: [
-      '[Selected Site Visual Style: Pure Monochrome / 纯净素雅]',
-      '- Aesthetic: Native MotusAI Seed / Vercel / Notion monochrome efficiency — pure white canvas, #fafafa subtle panels, crisp 1px neutral hairline borders, and charcoal-black (#171717) primary actions with zero decorative color noise.',
-      '- Hierarchy: Establish order strictly through whitespace, typography weights, tabular numbers (`tabular-nums`), hairline table dividers, and restrained neutral status pills (reserve semantic color solely for genuine alerts/trends).',
-    ].join('\n'),
-  },
-  {
-    id: 'sage-clarity',
-    labelKey: 'workbench.hero.styles.sageClarity',
-    swatches: ['#f4f9f7', '#0d7377', '#10b981'],
-    systemDirective: [
-      '[Selected Site Visual Style: Sage Clarity / 清雅青翠]',
-      '- Aesthetic: Calm modern operational monitor — ultra-light mist canvas (`#f4f9f7` / `#ffffff` cards), crisp hairline borders, and refined teal/sage-emerald accents (`#0d7377`, `#10b981`) harmonizing with Seed’s entity pills for key metrics, health badges, progress bars, and trend lines.',
-      '- Balance: Keep typography dark neutral (`foreground` / `muted-foreground`) and use airy breathing room so metrics, health status, and line charts feel crisp and refreshing.',
-    ].join('\n'),
-  },
-  {
-    id: 'slate-precision',
-    labelKey: 'workbench.hero.styles.slatePrecision',
-    swatches: ['#f1f5f9', '#2563eb', '#334155'],
-    systemDirective: [
-      '[Selected Site Visual Style: Slate Precision / 精密分析]',
-      '- Aesthetic: Bright high-density Stripe / Linear analytical workbench — cool slate-tinted canvas (`#f1f5f9`), crisp pure-white modular containers, compact 3–4 column KPI strips with delta tags, steel-blue & indigo multi-series charts (`#2563eb`, `#4f46e5`), and tightly aligned filterable data tables.',
-      '- Precision: Prioritize scannable numeric alignment (`font-semibold tabular-nums`), crisp section headers, and structured multi-table analytical clarity on a light, non-glaring surface.',
+      '[Selected Workbench Visual Style: Follow Client Theme / 跟随客户端]',
+      '- Aesthetic: Clean adaptive Seed layout — let the active Seed client theme palette drive all surfaces, contrast, and accent hues cleanly with modern spacing and clear hierarchy.',
+      SHARED_SEMANTIC_TOKEN_RULE,
     ].join('\n'),
   },
 ];
 
+const BUILTIN_IDS = new Set<string>(WORKBENCH_STYLE_PRESETS.map((item) => item.id));
+const PLUGIN_THEME_KEY_PATTERN =
+  /^plugin:([a-z][a-z0-9-]*(?:\.[a-z0-9-]+)+):([a-z0-9][a-z0-9._-]{0,63})$/;
+
+export function isValidWorkbenchStyleKey(value: unknown): value is string {
+  if (typeof value !== 'string') return false;
+  return BUILTIN_IDS.has(value) || PLUGIN_THEME_KEY_PATTERN.test(value);
+}
+
+export function workbenchThemeKey(binding?: WorkbenchThemeBinding | null): string {
+  if (!binding || binding.kind === 'follow-app' || binding.kind === 'builtin') {
+    return 'follow-app';
+  }
+  return `plugin:${binding.pluginId}:${binding.themeId}`;
+}
+
+export function parseWorkbenchThemeKey(key: string): WorkbenchThemeBinding {
+  const pluginMatch = PLUGIN_THEME_KEY_PATTERN.exec(key);
+  if (pluginMatch) {
+    return {
+      kind: 'plugin',
+      pluginId: pluginMatch[1]!,
+      themeId: pluginMatch[2]!,
+    };
+  }
+  return { kind: 'follow-app' };
+}
+
 export function getWorkbenchStylePreset(id: WorkbenchStylePresetId): WorkbenchStylePreset {
   return WORKBENCH_STYLE_PRESETS.find((item) => item.id === id) ?? WORKBENCH_STYLE_PRESETS[0]!;
 }
+
+export function collectInstalledWorkbenchThemes(
+  plugins: readonly SeedInstalledPlugin[] = [],
+): InstalledWorkbenchThemeOption[] {
+  const result: InstalledWorkbenchThemeOption[] = [];
+  for (const plugin of plugins) {
+    if (plugin.kind !== 'theme' || plugin.status !== 'ready' || !plugin.enabled || !plugin.themes?.length) {
+      continue;
+    }
+    for (const variant of plugin.themes) {
+      if (variant.scope !== 'workbench') continue;
+      result.push({
+        key: `plugin:${plugin.id}:${variant.id}`,
+        binding: { kind: 'plugin', pluginId: plugin.id, themeId: variant.id },
+        plugin,
+        variant,
+      });
+    }
+  }
+  return result;
+}
+
+export function buildWorkbenchStyleDirective(
+  variantName: string,
+  descriptor?: SeedWorkbenchStyleDescriptor,
+): string {
+  const lines = [`[Selected Workbench Visual Style: ${variantName}]`];
+  if (descriptor?.surface) lines.push(`- Surface treatment: ${descriptor.surface}`);
+  if (descriptor?.density) lines.push(`- Information density: ${descriptor.density}`);
+  if (descriptor?.radius) lines.push(`- Corner radius preference: ${descriptor.radius}`);
+  if (descriptor?.accentStyle) lines.push(`- Accent intensity: ${descriptor.accentStyle}`);
+  if (descriptor?.typography) lines.push(`- Typography style: ${descriptor.typography}`);
+  if (descriptor?.chartColors?.length) {
+    lines.push(`- Chart palette tokens: use \`--wb-chart-1\`..\`--wb-chart-${descriptor.chartColors.length}\` for multi-series charts.`);
+  }
+  lines.push(SHARED_SEMANTIC_TOKEN_RULE);
+  return lines.join('\n');
+}
+

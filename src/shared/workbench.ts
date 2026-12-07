@@ -7,6 +7,7 @@ import type {
   WorkbenchGitCommit,
   WorkbenchManifest,
   WorkbenchTemplateId,
+  WorkbenchThemeBinding,
   WorkbenchVerifyResult,
 } from '@motus-ai/seed-sdk/workbench/contracts';
 import type { DiagnosticTraceContext } from './diagnostic-trace';
@@ -72,9 +73,26 @@ export type WorkbenchRuntimeOperation =
       template?: WorkbenchTemplateId;
       datasets?: string[];
       capabilities?: string[];
+      theme?: WorkbenchThemeBinding | null;
     }
   | { type: 'app.delete'; appId: string }
-  | { type: 'app.update'; appId: string; name?: string; pinned?: boolean }
+  | {
+      type: 'app.update';
+      appId: string;
+      name?: string;
+      pinned?: boolean;
+      theme?: WorkbenchThemeBinding | null;
+      folderId?: string | null;
+      order?: number;
+    }
+  | { type: 'folder.create'; name: string; parentId?: string | null; id?: string }
+  | { type: 'folder.update'; folderId: string; name?: string; parentId?: string | null; order?: number }
+  | { type: 'folder.delete'; folderId: string }
+  | {
+      type: 'tree.reorder';
+      folderUpdates?: Array<{ folderId: string; parentId: string | null; order: number }>;
+      appUpdates?: Array<{ appId: string; folderId: string | null; order: number; pinned?: boolean }>;
+    }
   | { type: 'app.select'; appId: string }
   | {
       type: 'app.inspect';

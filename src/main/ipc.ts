@@ -124,6 +124,21 @@ export function registerIpc(runtime: SeedRuntime) {
   handle(ipcChannels.themePreference, (_event, preference) =>
     runtime.setThemePreference(z.enum(['light', 'dark', 'system']).parse(preference)),
   );
+  handle(ipcChannels.setThemeBinding, (_event, target, selection, switchAppearance) =>
+    runtime.setThemeBinding(
+      z.enum(['light', 'dark', 'both']).parse(target),
+      z
+        .object({
+          pluginId: pluginIdSchema,
+          themeId: z.string().regex(/^[a-z0-9][a-z0-9._-]{0,63}$/),
+        })
+        .strict()
+        .nullable()
+        .parse(selection),
+      z.enum(['light', 'dark']).optional().parse(switchAppearance),
+    ),
+  );
+  handle(ipcChannels.resetThemes, () => runtime.resetThemes());
   handle(ipcChannels.checkForUpdates, () => runtime.checkForUpdates());
   handle(ipcChannels.downloadUpdate, () => runtime.downloadUpdate());
   handle(ipcChannels.installUpdate, () => runtime.installUpdate());
@@ -140,9 +155,6 @@ export function registerIpc(runtime: SeedRuntime) {
   handle(ipcChannels.loadMorePluginCatalog, () => runtime.loadMorePluginCatalog());
   handle(ipcChannels.searchPluginCatalog, (_event, query, cursor) =>
     runtime.searchPluginCatalog(z.string().max(500).parse(query), z.string().max(1_000).optional().parse(cursor)),
-  );
-  handle(ipcChannels.setPluginDebugOrganization, (_event, organizationId) =>
-    runtime.setPluginDebugOrganization(z.string().uuid().nullable().parse(organizationId)),
   );
   handle(ipcChannels.installPlugin, (_event, pluginId, version) => {
     const input = installPluginSchema.parse({ pluginId, version });

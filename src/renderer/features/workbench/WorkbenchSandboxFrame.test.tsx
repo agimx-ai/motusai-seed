@@ -947,4 +947,194 @@ describe('WorkbenchSandboxFrame in-process srcDoc sandbox', () => {
       document.removeEventListener('pointerdown', onDocumentPointerDown);
     }
   });
+
+  it('re-posts seed-workbench:theme when themeRevision changes', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response('<!doctype html><html><body></body></html>', { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+    Object.defineProperty(window, 'motusSeed', {
+      configurable: true,
+      value: {
+        workbenchCall: vi.fn().mockResolvedValue({ ok: true }),
+        workbenchCopilotSync: vi.fn().mockResolvedValue(undefined),
+      },
+    });
+    Object.defineProperty(window, 'motusWindow', {
+      configurable: true,
+      value: { platform: 'darwin' },
+    });
+
+    const { container, rerender } = render(
+      <WorkbenchSandboxFrame
+        appId="theme-sync-app"
+        bundle={null}
+        resolvedTheme="light"
+        themeRevision={1}
+        onRuntimeError={vi.fn()}
+        onRequestAutoFix={vi.fn()}
+        onRequestRollback={vi.fn()}
+      />,
+    );
+
+    await waitFor(() => expect(container.querySelector('iframe')).not.toBeNull());
+    const iframe = container.querySelector('iframe') as HTMLIFrameElement;
+    const postMessage = vi.fn();
+    const fakeContentWindow = { postMessage } as unknown as Window;
+    Object.defineProperty(iframe, 'contentWindow', { configurable: true, value: fakeContentWindow });
+
+    act(() => {
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          origin: 'null',
+          source: fakeContentWindow,
+          data: { channel: 'seed-workbench:ready' },
+        }),
+      );
+    });
+
+    const initialCalls = postMessage.mock.calls.filter((call) => call[0]?.channel === 'seed-workbench:theme');
+    expect(initialCalls.length).toBeGreaterThanOrEqual(1);
+
+    rerender(
+      <WorkbenchSandboxFrame
+        appId="theme-sync-app"
+        bundle={null}
+        resolvedTheme="light"
+        themeRevision={2}
+        onRuntimeError={vi.fn()}
+        onRequestAutoFix={vi.fn()}
+        onRequestRollback={vi.fn()}
+      />,
+    );
+
+    const updatedCalls = postMessage.mock.calls.filter((call) => call[0]?.channel === 'seed-workbench:theme');
+    expect(updatedCalls.length).toBeGreaterThan(initialCalls.length);
+  });
+
+  it('fetches and injects per-app workbench plugin theme CSS and clears on follow-app reset', async () => {
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url === 'seed-workbench://sandbox/index.html') {
+        return new Response('<!doctype html><html><body></body></html>', { status: 200 });
+      }
+      if (url === 'seed-plugin://theme-wb-1/themes/command-dark.css') {
+        return new Response(':root { --seed-canvas-bg: #0f172a; }\n', { status: 200 });
+      }
+      return new Response('', { status: 404 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    Object.defineProperty(window, 'motusSeed', {
+      configurable: true,
+      value: {
+        workbenchCall: vi.fn().mockResolvedValue({ ok: true }),
+        workbenchCopilotSync: vi.fn().mockResolvedValue(undefined),
+      },
+    });
+    Object.defineProperty(window, 'motusWindow', {
+      configurable: true,
+      value: { platform: 'darwin' },
+    });
+
+    const plugins = [
+      {
+        id: 'com.motusai.theme.workbench-dashboards',
+        kind: 'theme' as const,
+        visibility: 'public' as const,
+        name: { en_US: 'Workbench Dashboards', zh_Hans: '看板主题' },
+        description: { en_US: 'Dashboards', zh_Hans: '看板主题' },
+        labels: ['design' as const],
+        version: '0.1.0',
+        publisher: 'MotusAI',
+        runtimeKind: 'theme' as const,
+        themes: [
+          {
+            id: 'command-dark',
+            name: { en_US: 'Command Dark', zh_Hans: '智造大屏' },
+            scope: 'workbench' as const,
+            modes: ['dark' as const],
+            style: 'themes/command-dark.css',
+            styleUrl: 'seed-plugin://theme-wb-1/themes/command-dark.css',
+            workbench: {
+              surface: 'elevated' as const,
+              chartColors: ['#38bdf8', '#34d399'],
+            },
+          },
+        ],
+        manifestDigest: 'sha256:' + 'f'.repeat(64),
+        capabilities: [],
+        permissions: [],
+        source: 'installed' as const,
+        publisherType: 'official' as const,
+        status: 'ready' as const,
+        enabled: true,
+      },
+    ];
+
+    const { container, rerender } = render(
+      <WorkbenchSandboxFrame
+        appId="wb-plugin-theme-app"
+        bundle={null}
+        resolvedTheme="light"
+        workbenchTheme={{
+          kind: 'plugin',
+          pluginId: 'com.motusai.theme.workbench-dashboards',
+          themeId: 'command-dark',
+        }}
+        plugins={plugins}
+        onRuntimeError={vi.fn()}
+        onRequestAutoFix={vi.fn()}
+        onRequestRollback={vi.fn()}
+      />,
+    );
+
+    await waitFor(() => expect(container.querySelector('iframe')).not.toBeNull());
+    const iframe = container.querySelector('iframe') as HTMLIFrameElement;
+    const postMessage = vi.fn();
+    const fakeContentWindow = { postMessage } as unknown as Window;
+    Object.defineProperty(iframe, 'contentWindow', { configurable: true, value: fakeContentWindow });
+
+    act(() => {
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          origin: 'null',
+          source: fakeContentWindow,
+          data: { channel: 'seed-workbench:ready' },
+        }),
+      );
+    });
+
+    await waitFor(() => {
+      const matching = postMessage.mock.calls.filter(
+        (call) =>
+          call[0]?.channel === 'seed-workbench:theme' &&
+          call[0]?.theme === 'dark' &&
+          typeof call[0]?.themeCss === 'string' &&
+          call[0].themeCss.includes('--seed-canvas-bg: #0f172a') &&
+          call[0].themeCss.includes('--wb-chart-1: #38bdf8'),
+      );
+      expect(matching.length).toBeGreaterThanOrEqual(1);
+    });
+
+    rerender(
+      <WorkbenchSandboxFrame
+        appId="wb-plugin-theme-app"
+        bundle={null}
+        resolvedTheme="light"
+        workbenchTheme={{ kind: 'follow-app' }}
+        plugins={plugins}
+        onRuntimeError={vi.fn()}
+        onRequestAutoFix={vi.fn()}
+        onRequestRollback={vi.fn()}
+      />,
+    );
+
+    await waitFor(() => {
+      const lastThemeCall = [...postMessage.mock.calls]
+        .reverse()
+        .find((call) => call[0]?.channel === 'seed-workbench:theme');
+      expect(lastThemeCall?.[0]).toMatchObject({
+        channel: 'seed-workbench:theme',
+        theme: 'light',
+        themeCss: '',
+      });
+    });
+  });
 });

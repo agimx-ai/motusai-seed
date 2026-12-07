@@ -14,7 +14,13 @@ export type PluginViewServices = {
   reloadService?(packageId: string): Promise<void>;
 };
 
-const resources = new WeakMap<Session, Map<string, SeedPluginViewHost>>();
+export type RegisteredPluginResourceEntry = {
+  readonly active: boolean;
+  readonly rootPath: string;
+  readonly resources: string[];
+};
+
+const resources = new WeakMap<Session, Map<string, RegisteredPluginResourceEntry>>();
 const filePickerSchema = z.strictObject({
   extensions: z.array(z.string().regex(/^[a-zA-Z0-9]{1,16}$/)).min(1).max(16).optional(),
   multiple: z.boolean().optional(),
@@ -52,7 +58,11 @@ const contentTypes: Record<string, string> = {
   '.jpg': 'image/jpeg',
   '.jpeg': 'image/jpeg',
   '.webp': 'image/webp',
+  '.woff': 'font/woff',
   '.woff2': 'font/woff2',
+  '.ttf': 'font/ttf',
+  '.otf': 'font/otf',
+  '.gif': 'image/gif',
   '.json': 'application/json',
 };
 
@@ -68,9 +78,8 @@ export function registerPluginViewProtocol(session: Session) {
         const current = entries!.get(url.hostname);
         if (!current?.active || request.method !== 'GET') return new Response('Forbidden', { status: 403 });
         const reference = decodeURIComponent(url.pathname).slice(1);
-        if (!(current.plugin.resources ?? ['main.js']).includes(reference))
-          return new Response('Forbidden', { status: 403 });
-        const root = await realpath(current.plugin.root_path);
+        if (!current.resources.includes(reference)) return new Response('Forbidden', { status: 403 });
+        const root = await realpath(current.rootPath);
         const candidate = await realpath(resolve(root, reference));
         const boundary = relative(root, candidate);
         if (!boundary || boundary === '..' || boundary.startsWith('..' + sep))
@@ -92,9 +101,36 @@ export function registerPluginViewProtocol(session: Session) {
   return entries;
 }
 
+export function registerStaticPluginResources(
+  session: Session,
+  generation: string,
+  rootPath: string,
+  allowedResources: string[],
+): () => void {
+  const entries = registerPluginViewProtocol(session);
+  let active = true;
+  entries.set(generation, {
+    get active() {
+      return active;
+    },
+    rootPath,
+    resources: [...allowedResources],
+  });
+  return () => {
+    active = false;
+    entries.delete(generation);
+  };
+}
+
 function registerResources(session: Session, host: SeedPluginViewHost) {
   const entries = registerPluginViewProtocol(session);
-  entries.set(host.generation, host);
+  entries.set(host.generation, {
+    get active() {
+      return host.active;
+    },
+    rootPath: host.plugin.root_path,
+    resources: host.plugin.resources ?? ['main.js'],
+  });
   return () => entries.delete(host.generation);
 }
 

@@ -215,4 +215,74 @@ describe('Seed package verification', () => {
       verifySeedPackage(duplicate.packageBytes, { expectedPackageSha256: duplicate.packageSha256 }),
     ).rejects.toThrow();
   });
+
+  it('accepts valid theme packages and rejects unsafe or external-url theme CSS', async () => {
+    const validCss = Buffer.from(':root { --seed-accent: #2563eb; }\n.dark { --seed-accent: #60a5fa; }\n');
+    const validManifest = {
+      id: 'com.example.theme.paper',
+      name: 'Paper Theme',
+      description: 'Clean theme',
+      author: 'Example',
+      version: '1.0.0',
+      minAppVersion: '0.2.15',
+      apiVersion: 2,
+      kind: 'theme',
+      runtime: 'theme',
+      service: false,
+      resources: [{ path: 'theme.css', sha256: digest(validCss) }],
+      themes: [
+        {
+          id: 'paper',
+          name: 'Paper',
+          modes: ['light', 'dark'],
+          style: 'theme.css',
+        },
+      ],
+    };
+    const validBytes = await zip([
+      { path: 'manifest.json', body: Buffer.from(JSON.stringify(validManifest)) },
+      { path: 'theme.css', body: validCss },
+    ]);
+    await expect(
+      verifySeedPackage(validBytes, { expectedPackageSha256: digest(validBytes) }),
+    ).resolves.toMatchObject({ manifest: { kind: 'theme', runtime: { kind: 'theme' } } });
+
+    const remoteCss = Buffer.from(':root { background: url(https://evil.example.com/bg.png); }\n');
+    const remoteBytes = await zip([
+      {
+        path: 'manifest.json',
+        body: Buffer.from(
+          JSON.stringify({
+            ...validManifest,
+            resources: [{ path: 'theme.css', sha256: digest(remoteCss) }],
+          }),
+        ),
+      },
+      { path: 'theme.css', body: remoteCss },
+    ]);
+    await expect(
+      verifySeedPackage(remoteBytes, { expectedPackageSha256: digest(remoteBytes) }),
+    ).rejects.toThrow(/外部地址|HTTPS|HTTP/i);
+
+    const jsInTheme = Buffer.from('console.log(1);');
+    const jsBytes = await zip([
+      {
+        path: 'manifest.json',
+        body: Buffer.from(
+          JSON.stringify({
+            ...validManifest,
+            resources: [
+              { path: 'theme.css', sha256: digest(validCss) },
+              { path: 'main.js', sha256: digest(jsInTheme) },
+            ],
+          }),
+        ),
+      },
+      { path: 'theme.css', body: validCss },
+      { path: 'main.js', body: jsInTheme },
+    ]);
+    await expect(
+      verifySeedPackage(jsBytes, { expectedPackageSha256: digest(jsBytes) }),
+    ).rejects.toThrow();
+  });
 });

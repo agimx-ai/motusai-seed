@@ -1003,4 +1003,27 @@ describe('SeedStore SQLite persistence', () => {
     await migrated.destroy();
     await reopened.close();
   });
+
+  it('persists light and dark theme bindings across restart and ignores invalid shapes', async () => {
+    const directory = await temporaryDirectory();
+    const store = new SeedStore(directory, 'MotusAI Seed');
+    await store.load();
+    expect(store.themeBindings()).toEqual({ light: null, dark: null });
+    await store.setThemeBindings({
+      light: { pluginId: 'com.motusai.theme.warm-paper', themeId: 'warm-paper' },
+      dark: { pluginId: 'com.motusai.theme.studio-palettes', themeId: 'tokyo-night' },
+    });
+    await store.close();
+
+    const reopened = new SeedStore(directory, 'MotusAI Seed');
+    await reopened.load();
+    try {
+      expect(reopened.themeBindings()).toEqual({
+        light: { pluginId: 'com.motusai.theme.warm-paper', themeId: 'warm-paper' },
+        dark: { pluginId: 'com.motusai.theme.studio-palettes', themeId: 'tokyo-night' },
+      });
+    } finally {
+      await reopened.close();
+    }
+  });
 });

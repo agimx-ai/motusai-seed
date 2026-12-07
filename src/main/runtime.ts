@@ -36,7 +36,6 @@ import {
   SeedAppNavigationTarget,
   SeedCatalogPage,
   SeedCatalogPlugin,
-  SeedDebugCatalogOrganization,
   SeedDistribution,
   SeedDistributionEvent,
   SeedEvent,
@@ -45,7 +44,9 @@ import {
   SeedNotificationPreferences,
   SeedPluginRuntimeDefinition,
   SeedSnapshot,
+  SeedThemeBindingTarget,
   SeedThemePreference,
+  SeedThemeSelection,
   TerminalLogUploadProgress,
   TerminalLogUploadRange,
   TerminalUserProfile,
@@ -59,7 +60,7 @@ import { openPluginPath } from './plugins/plugin-path-opening';
 import { fetchMcpSetupPrompt } from './system/mcp-setup-prompt';
 import { invokePluginSettings } from './plugins/plugin-settings';
 import { pluginUserProfile } from './plugins/plugin-user-profile';
-import { pluginCatalogDebugOrganizationsUrl, pluginCatalogV2Url } from './plugins/plugin-catalog-url';
+import { pluginCatalogV2Url } from './plugins/plugin-catalog-url';
 import { PluginCapabilityCatalog } from './plugins/plugin-capability-catalog';
 import { PluginEventBroker } from './plugins/plugin-event-broker';
 import { PluginCloudResourceBroker } from './plugins/plugin-cloud-resources';
@@ -113,7 +114,7 @@ import { ScreenCaptureService } from './system/screen-capture-service';
 import { AudioService } from './audio/audio-service';
 import { SeedPluginSandboxSupervisor } from './plugins/plugin-sandbox-host';
 import { NativePluginManager } from './plugins/native-plugin-manager';
-import { SeedPluginViewHost } from './plugins/plugin-view-host';
+import { registerStaticPluginResources, SeedPluginViewHost } from './plugins/plugin-view-host';
 import { currentNativePluginRuntimeDefinition } from './plugins/native-plugin-runtime-definition';
 import { SeedStore } from './store';
 import { SeedPluginInstaller } from './plugins/seed-plugin-installer';
@@ -151,17 +152,6 @@ import {
 } from './workbench/workbench-voice';
 
 const entitlementManagedValueSchema = z.union([z.string(), z.number().finite(), z.boolean()]);
-
-const debugCatalogOrganizationsResponseSchema = z.object({
-  items: z.array(
-    z.object({
-      id: z.string().uuid(),
-      name: z.string().min(1),
-      slug: z.string().min(1),
-      granted_plugin_count: z.number().int().nonnegative(),
-    }),
-  ),
-});
 
 const entitlementResponseSchema = z
   .object({
@@ -249,8 +239,6 @@ export class SeedRuntime {
   private pluginCatalogError: string | undefined;
   private installedPluginsStatus: SeedSnapshot['installedPluginsStatus'] = 'loading';
   private remotePluginCatalogNextCursor: string | null = null;
-  private debugOrganizations: SeedDebugCatalogOrganization[] = [];
-  private debugOrganizationId: string | null = null;
   private readonly verifiedCatalogPlugins = new Map<string, SeedCatalogPlugin>();
   private remotePluginCatalogRevision = '';
   private pluginCatalogRefreshQueue = Promise.resolve();
@@ -308,6 +296,7 @@ export class SeedRuntime {
   } | null = null;
   private readonly nativeHost: NativePluginManager;
   private readonly pluginViewHosts = new Map<string, SeedPluginViewHost>();
+  private themeResourceDisposers?: Map<string, { generation: string; manifestDigest: string; dispose: () => void }>;
   private readonly pluginViewPreparations = new Map<BrowserWindow, Map<string, AbortController>>();
   private readonly pluginViewMounts = new Map<
     BrowserWindow,
@@ -1724,12 +1713,6 @@ export class SeedRuntime {
       pluginUpdates: this.pluginUpdates?.snapshot(),
       ...(this.pluginCatalogError ? { pluginCatalogError: this.pluginCatalogError } : {}),
       ...(this.remotePluginCatalogNextCursor ? { catalogNextCursor: this.remotePluginCatalogNextCursor } : {}),
-      ...(this.isPlatformStaff()
-        ? {
-            debugOrganizations: this.debugOrganizations,
-            debugOrganizationId: this.debugOrganizationId,
-          }
-        : {}),
       localClients: this.localClients,
       ...(this.navigationRequest ? { navigationRequest: this.navigationRequest } : {}),
       audit: this.store.audit(),
@@ -1743,6 +1726,7 @@ export class SeedRuntime {
       languagePreference: this.store.languagePreference(),
       locale: resolveSeedLocale(this.store.languagePreference()),
       themePreference: this.store.themePreference(),
+      themeBindings: this.store.themeBindings(),
       update: this.updater.snapshot(),
       audio: {
         ...(audio.session_id ? { sessionId: audio.session_id } : {}),
@@ -1929,8 +1913,6 @@ export class SeedRuntime {
     this.entitlementExpiresAt = 0;
     this.remotePluginCatalog = [];
     this.remotePluginCatalogNextCursor = null;
-    this.debugOrganizations = [];
-    this.debugOrganizationId = null;
     this.pluginCatalogStatus = 'loading';
     this.pluginCatalogError = undefined;
     this.installedPluginsStatus = 'loading';
@@ -2234,6 +2216,65 @@ export class SeedRuntime {
   async setThemePreference(preference: SeedThemePreference) {
     await this.store.setThemePreference(preference);
     this.updatePluginViewAppearance();
+    await this.publishSnapshot();
+  }
+
+  async setThemeBinding(
+    target: SeedThemeBindingTarget,
+    selection: SeedThemeSelection,
+    switchAppearance?: 'light' | 'dark',
+  ) {
+    const next = this.store.themeBindings();
+    if (selection === null) {
+      if (target === 'light' || target === 'both') next.light = null;
+      if (target === 'dark' || target === 'both') next.dark = null;
+      await this.store.setThemeBindings(next);
+      if (switchAppearance) {
+        await this.store.setThemePreference(switchAppearance);
+        this.updatePluginViewAppearance();
+      }
+      await this.publishSnapshot();
+      return;
+    }
+
+    const plugin = this.installedPlugins.find((item) => item.id === selection.pluginId);
+    if (
+      !plugin ||
+      plugin.status !== 'ready' ||
+      !plugin.enabled ||
+      plugin.kind !== 'theme' ||
+      (plugin.source !== 'development' && !this.pluginIsAuthorized(plugin.id))
+    ) {
+      throw new Error('所选主题包当前不可用。');
+    }
+    const variant = plugin.themes?.find((item) => item.id === selection.themeId);
+    if (!variant) throw new Error('未找到对应的主题款式。');
+    if ((variant.scope ?? 'app') !== 'app') {
+      throw new Error('工作台专用主题请在工作台内选用。');
+    }
+
+    if (target === 'both') {
+      if (!variant.modes.length) throw new Error('主题款式未声明适用的外观模式。');
+      if (variant.modes.includes('light')) next.light = { ...selection };
+      if (variant.modes.includes('dark')) next.dark = { ...selection };
+    } else if (target === 'light') {
+      if (!variant.modes.includes('light')) throw new Error('该主题款式不支持浅色外观。');
+      next.light = { ...selection };
+    } else {
+      if (!variant.modes.includes('dark')) throw new Error('该主题款式不支持深色外观。');
+      next.dark = { ...selection };
+    }
+
+    await this.store.setThemeBindings(next);
+    if (switchAppearance) {
+      await this.store.setThemePreference(switchAppearance);
+      this.updatePluginViewAppearance();
+    }
+    await this.publishSnapshot();
+  }
+
+  async resetThemes() {
+    await this.store.setThemeBindings({ light: null, dark: null });
     await this.publishSnapshot();
   }
 
@@ -2614,7 +2655,6 @@ export class SeedRuntime {
       body: JSON.stringify({
         plugin_ids: installed.map((plugin) => plugin.id),
         include_managed_config: true,
-        ...(this.isPlatformStaff() && this.debugOrganizationId ? { debug_org_id: this.debugOrganizationId } : {}),
       }),
       redirect: 'error',
     });
@@ -2885,46 +2925,6 @@ export class SeedRuntime {
     await shell.openExternal(new URL('/credits', this.seedCloudUrl).toString());
   }
 
-  private isPlatformStaff(): boolean {
-    return this.user?.role === 'admin' || this.user?.role === 'developer';
-  }
-
-  private async refreshDebugOrganizations(): Promise<void> {
-    if (!this.isPlatformStaff() || !this.user) {
-      this.debugOrganizations = [];
-      this.debugOrganizationId = null;
-      return;
-    }
-    const distribution = await this.currentDistribution();
-    if (!distribution.market_url) return;
-    const accessToken = await this.cloudAccessToken();
-    const response = await fetch(pluginCatalogDebugOrganizationsUrl(distribution.market_url), {
-      headers: { Accept: 'application/json', Authorization: `Bearer ${accessToken}` },
-      redirect: 'error',
-    });
-    if (!response.ok) return;
-    const parsed = debugCatalogOrganizationsResponseSchema.parse(await response.json());
-    if (!this.user || this.store.cloudSession()?.accessToken !== accessToken) return;
-    this.debugOrganizations = parsed.items.map((item) => ({
-      id: item.id,
-      name: item.name,
-      slug: item.slug,
-      grantedPluginCount: item.granted_plugin_count,
-    }));
-    if (this.debugOrganizationId && !this.debugOrganizations.some((org) => org.id === this.debugOrganizationId)) {
-      this.debugOrganizationId = null;
-    }
-  }
-
-  async setPluginDebugOrganization(organizationId: string | null): Promise<void> {
-    if (!this.isPlatformStaff()) {
-      this.debugOrganizationId = null;
-      throw new Error('当前账号无权切换调试组织。');
-    }
-    this.debugOrganizationId = organizationId;
-    await this.refreshPluginCatalog({ refreshEntitlements: true });
-  }
-
   private async fetchPluginCatalog(search = '', cursor?: string): Promise<SeedCatalogPage> {
     const distribution = await this.currentDistribution();
     if (!distribution.market_url) throw new Error('客户端尚未配置插件市场。');
@@ -2935,7 +2935,6 @@ export class SeedRuntime {
     });
     if (search.trim()) query.set('query', search.trim());
     query.set('client_version', app.getVersion());
-    if (this.isPlatformStaff() && this.debugOrganizationId) query.set('debug_org_id', this.debugOrganizationId);
     if (cursor) query.set('cursor', cursor);
     const catalogUrl = pluginCatalogV2Url(distribution.market_url);
     for (const [key, value] of query) catalogUrl.searchParams.set(key, value);
@@ -2993,12 +2992,6 @@ export class SeedRuntime {
   }
 
   private async readPluginCatalog(options: { refreshEntitlements?: boolean }) {
-    if (this.isPlatformStaff()) {
-      await this.refreshDebugOrganizations().catch(() => undefined);
-    } else {
-      this.debugOrganizations = [];
-      this.debugOrganizationId = null;
-    }
     const items: SeedCatalogPlugin[] = [];
     const visited = new Set<string>();
     let cursor: string | undefined;
@@ -3319,16 +3312,68 @@ export class SeedRuntime {
     }
     await this.publishDevelopmentStatus();
     const downloadedRuntime = await this.pluginInstaller.listRuntimePlugins();
+    const downloadedThemes = await (this.pluginInstaller.listInstalledThemeSources?.() ?? Promise.resolve([]));
     if (this.stopping) return;
     const developmentIds = new Set(development.map((entry) => entry.installed.id));
+
+    const activeThemeSources = [
+      ...downloadedThemes.filter(
+        (source) => !developmentIds.has(source.pluginId) && this.pluginIsAuthorized(source.pluginId),
+      ),
+      ...development.flatMap((entry) => (entry.themeSource ? [entry.themeSource] : [])),
+    ];
+    const themeStyleUrls = new Map<string, Record<string, string>>();
+    const disposers = (this.themeResourceDisposers ??= new Map());
+    const activeThemeById = new Map(activeThemeSources.map((source) => [source.pluginId, source]));
+    for (const [pluginId, current] of [...disposers.entries()]) {
+      const nextTheme = activeThemeById.get(pluginId);
+      if (!nextTheme || nextTheme.manifestDigest !== current.manifestDigest) {
+        current.dispose();
+        disposers.delete(pluginId);
+      }
+    }
+    const targetSession = session?.defaultSession;
+    if (typeof targetSession?.protocol?.handle === 'function') {
+      for (const source of activeThemeSources) {
+        let registered = disposers.get(source.pluginId);
+        if (!registered) {
+          const generation = `theme-${randomUUID()}`;
+          const dispose = registerStaticPluginResources(
+            targetSession,
+            generation,
+            source.rootPath,
+            source.resources,
+          );
+          registered = { generation, manifestDigest: source.manifestDigest, dispose };
+          disposers.set(source.pluginId, registered);
+        }
+        themeStyleUrls.set(
+          source.pluginId,
+          Object.fromEntries(source.themes.map((variant) => [variant.id, `seed-plugin://${registered.generation}/${variant.style}`])),
+        );
+      }
+    }
+
+    const withThemeUrls = (plugin: SeedInstalledPlugin): SeedInstalledPlugin => {
+      if (plugin.status !== 'ready' || plugin.kind !== 'theme' || !plugin.themes?.length) return plugin;
+      const urls = themeStyleUrls.get(plugin.id);
+      return {
+        ...plugin,
+        themes: plugin.themes.map((variant) => {
+          const styleUrl = urls?.[variant.id];
+          return styleUrl ? { ...variant, styleUrl } : variant;
+        }),
+      };
+    };
+
     this.installedPlugins = [
       ...installed
         .filter((plugin) => !developmentIds.has(plugin.id))
         .map((plugin) => {
           const managed = plugin.status === 'ready' ? this.pluginManagedEntitlements.get(plugin.id) : undefined;
-          if (!managed) return plugin;
+          if (!managed) return withThemeUrls(plugin);
           const hasCustomIcon = Boolean(managed.iconDataUrl || managed.iconDarkDataUrl);
-          return {
+          return withThemeUrls({
             ...plugin,
             ...(managed.displayName ? { name: { en_US: managed.displayName, zh_Hans: managed.displayName } } : {}),
             ...(managed.description
@@ -3336,10 +3381,60 @@ export class SeedRuntime {
               : {}),
             iconDataUrl: managed.iconDataUrl ?? plugin.iconDataUrl,
             iconDarkDataUrl: managed.iconDarkDataUrl ?? (hasCustomIcon ? undefined : plugin.iconDarkDataUrl),
-          };
+          });
         }),
-      ...development.map((entry) => entry.installed),
+      ...development.map((entry) => withThemeUrls(entry.installed)),
     ];
+
+    let themeDevelopmentStatusUpdated = false;
+    for (const entry of development) {
+      if (!entry.themeSource || entry.runtime || this.developmentPlugins?.failures.has(entry.installed.id)) {
+        continue;
+      }
+      const currentState = this.developmentPluginStates[entry.installed.id];
+      if (currentState?.manifestDigest === entry.installed.manifestDigest && currentState.state !== 'loaded') {
+        this.developmentPluginStates[entry.installed.id] = {
+          manifestDigest: entry.installed.manifestDigest,
+          state: 'loaded',
+        };
+        themeDevelopmentStatusUpdated = true;
+      }
+    }
+    if (themeDevelopmentStatusUpdated) {
+      await this.publishDevelopmentStatus();
+    }
+
+    if (typeof this.store.themeBindings === 'function') {
+      const bindings = this.store.themeBindings();
+      let changedBindings = false;
+      for (const slot of ['light', 'dark'] as const) {
+        const current = bindings[slot];
+        if (!current) continue;
+        const matchedPlugin = this.installedPlugins.find((item) => item.id === current.pluginId);
+        const valid =
+          Boolean(matchedPlugin) &&
+          matchedPlugin!.status === 'ready' &&
+          matchedPlugin!.enabled &&
+          matchedPlugin!.kind === 'theme' &&
+          (matchedPlugin!.source === 'development' || this.pluginIsAuthorized(matchedPlugin!.id)) &&
+          Boolean(
+            matchedPlugin!.themes?.some(
+              (variant) =>
+                variant.id === current.themeId &&
+                (variant.scope ?? 'app') === 'app' &&
+                variant.modes.includes(slot),
+            ),
+          );
+        if (!valid) {
+          bindings[slot] = null;
+          changedBindings = true;
+        }
+      }
+      if (changedBindings) {
+        await this.store.setThemeBindings(bindings);
+      }
+    }
+
     const managedSignatureFor = (packageId: string) =>
       developmentIds.has(packageId) ? '' : (this.pluginManagedEntitlements.get(packageId)?.signature ?? '');
     const sourceIdentity = (plugin: SeedPluginRuntimeDefinition) => {
@@ -3356,7 +3451,7 @@ export class SeedRuntime {
         ...downloadedRuntime.filter(
           (plugin) => !developmentIds.has(plugin.package_id) && this.pluginIsAuthorized(plugin.package_id),
         ),
-        ...development.map((entry) => entry.runtime),
+        ...development.flatMap((entry) => (entry.runtime ? [entry.runtime] : [])),
       ]),
     ].map((candidate) => {
       const previous = this.runtimePlugins.find((item) => sourceIdentity(item) === sourceIdentity(candidate));
@@ -5875,6 +5970,8 @@ export class SeedRuntime {
     await this.pluginReloadWork.catch(() => undefined);
     nativeTheme?.off?.('updated', this.systemAppearanceChanged);
     this.pluginViewMounts.clear();
+    for (const current of this.themeResourceDisposers?.values() ?? []) current.dispose();
+    this.themeResourceDisposers?.clear();
     await Promise.allSettled([...this.pluginViewHosts.values()].map((host) => host.destroy()));
     this.pluginViewHosts.clear();
     if (this.entitlementTimer) clearInterval(this.entitlementTimer);

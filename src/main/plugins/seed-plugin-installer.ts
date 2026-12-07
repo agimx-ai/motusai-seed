@@ -120,6 +120,14 @@ export async function responseBuffer(
   return Buffer.concat(chunks);
 }
 
+export type SeedThemePackageSource = {
+  pluginId: string;
+  manifestDigest: string;
+  rootPath: string;
+  resources: string[];
+  themes: NonNullable<SeedInstalledPlugin['themes']>;
+};
+
 export class SeedPluginInstaller {
   readonly root: string;
   private readonly installedRoot: string;
@@ -421,7 +429,9 @@ export class SeedPluginInstaller {
             labels: versionState.labels ?? ['other'],
             version: manifest.version,
             publisher: manifest.publisher,
+            kind: manifest.kind ?? 'plugin',
             runtimeKind: manifest.runtime.kind,
+            ...(manifest.themes ? { themes: manifest.themes } : {}),
             manifestDigest,
             iconDataUrl,
             iconDarkDataUrl,
@@ -445,6 +455,7 @@ export class SeedPluginInstaller {
             labels: ['other'],
             version: versionState.version,
             publisher: versionState.publisher_id,
+            kind: 'plugin',
             manifestDigest,
             capabilities: [],
             permissions: [],
@@ -478,6 +489,7 @@ export class SeedPluginInstaller {
         const inspected = await inspectPluginDirectory(rootPath, versionState.manifest_sha256);
         const { manifest } = inspected;
         if (compareSeedVersions(this.currentSeedVersion, manifest.minSeedVersion) < 0) continue;
+        if (manifest.kind === 'theme' || manifest.runtime.kind === 'theme') continue;
         if (manifest.runtime.kind === 'native-host' && versionState.publisher_type !== 'official') continue;
         plugins.push({
           ...directoryRuntimePlugin(inspected, versionState.publisher_type),
@@ -488,6 +500,36 @@ export class SeedPluginInstaller {
       }
     }
     return plugins;
+  }
+
+  async listInstalledThemeSources(allowedPluginIds?: ReadonlySet<string>): Promise<SeedThemePackageSource[]> {
+    const state = await this.readState();
+    const sources: SeedThemePackageSource[] = [];
+    for (const pluginState of state.plugins) {
+      if (!pluginState.enabled) continue;
+      if (allowedPluginIds && !allowedPluginIds.has(pluginState.id)) continue;
+      const versionState = pluginState.versions.find((version) => version.version === pluginState.active_version);
+      if (!versionState?.manifest_sha256) continue;
+      const rootPath = await realpath(join(this.installedRoot, pluginState.id, versionState.version)).catch(() => '');
+      if (!rootPath) continue;
+      try {
+        const inspected = await inspectPluginDirectory(rootPath, versionState.manifest_sha256);
+        const { manifest, manifestDigest } = inspected;
+        if (compareSeedVersions(this.currentSeedVersion, manifest.minSeedVersion) < 0) continue;
+        if (manifest.kind !== 'theme' && manifest.runtime.kind !== 'theme') continue;
+        if (!manifest.themes?.length) continue;
+        sources.push({
+          pluginId: manifest.id,
+          manifestDigest,
+          rootPath,
+          resources: manifest.jsonManifest.resources.map((resource) => resource.path),
+          themes: manifest.themes,
+        });
+      } catch {
+        // Invalid packages never reach the renderer theme loader.
+      }
+    }
+    return sources;
   }
 
   async syncEntitlements(items: Array<{ plugin_id: string; visibility: 'public' | 'organization' }>) {

@@ -13,7 +13,14 @@ export function usePluginFrontends(snapshot: SeedSnapshot | null | undefined) {
     const current = retained.current;
     const enabled = new Map(
       (account ? (plugins ?? []) : [])
-        .filter((plugin) => plugin.enabled && plugin.status === 'ready' && plugin.publisherType === 'official')
+        .filter(
+          (plugin) =>
+            plugin.enabled &&
+            plugin.status === 'ready' &&
+            plugin.publisherType === 'official' &&
+            plugin.kind !== 'theme' &&
+            plugin.runtimeKind !== 'theme',
+        )
         .map((plugin) => [plugin.id, JSON.stringify([account, plugin.version, plugin.source, plugin.manifestDigest])]),
     );
     for (const [id, owner] of current)

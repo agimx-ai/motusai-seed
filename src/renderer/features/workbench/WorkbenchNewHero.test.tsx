@@ -46,6 +46,7 @@ function setupHeroBridge() {
 
 function renderHero(props: {
   busy?: boolean;
+  plugins?: ComponentProps<typeof WorkbenchNewHero>['plugins'];
   voiceShortcutLabel?: string;
   voiceTriggerSeq?: number;
   onSubmitPrompt?: ComponentProps<typeof WorkbenchNewHero>['onSubmitPrompt'];
@@ -59,6 +60,7 @@ function renderHero(props: {
         <WorkbenchNewHero
           busy={props.busy ?? false}
           resolvedTheme="dark"
+          plugins={props.plugins}
           voiceShortcutLabel={props.voiceShortcutLabel}
           voiceTriggerSeq={props.voiceTriggerSeq}
           onSubmitPrompt={props.onSubmitPrompt ?? vi.fn()}
@@ -136,24 +138,12 @@ describe('WorkbenchNewHero voice input', () => {
     expect(await screen.findByText('正在聆听…')).toBeTruthy();
   });
 
-  it('renders 5 mini website snapshot style cards and passes selected style directive on submit', async () => {
+  it('hides the theme strip when no workbench theme plugins are installed and defaults to follow-app', async () => {
     const onSubmitPrompt = vi.fn();
     renderHero({ onSubmitPrompt });
 
-    const radios = screen.getAllByRole('radio');
-    expect(radios).toHaveLength(5);
-    for (const radio of radios) {
-      expect(radio.querySelector('svg')).toBeTruthy();
-    }
-
-    const minimalStudio = screen.getByRole('radio', { name: '极简工坊' });
-    const slatePrecision = screen.getByRole('radio', { name: '精密分析' });
-    expect(minimalStudio.getAttribute('aria-checked')).toBe('true');
-    expect(slatePrecision.getAttribute('aria-checked')).toBe('false');
-
-    fireEvent.click(slatePrecision);
-    expect(minimalStudio.getAttribute('aria-checked')).toBe('false');
-    expect(slatePrecision.getAttribute('aria-checked')).toBe('true');
+    expect(screen.queryAllByRole('radio')).toHaveLength(0);
+    expect(screen.queryByRole('button', { name: '更多主题' })).toBeNull();
 
     const textbox = screen.getByRole('textbox');
     pastePlainText(textbox, '生成实时运营看板');
@@ -162,7 +152,115 @@ describe('WorkbenchNewHero voice input', () => {
     expect(onSubmitPrompt).toHaveBeenCalledWith(
       expect.objectContaining({
         prompt: '生成实时运营看板',
-        stylePrompt: expect.stringContaining('Slate Precision / 精密分析'),
+        styleId: 'follow-app',
+        workbenchTheme: { kind: 'follow-app' },
+      }),
+    );
+  });
+
+  it('renders only follow-app plus installed workbench theme plugins in one scrollable row and supports arrow buttons', () => {
+    setupHeroBridge();
+    const onSubmitPrompt = vi.fn();
+    const workbenchPlugins: ComponentProps<typeof WorkbenchNewHero>['plugins'] = [
+      {
+        id: 'com.motusai.theme.workbench-dashboards',
+        kind: 'theme',
+        visibility: 'public',
+        name: { en_US: 'Workbench Dashboards', zh_Hans: '工作台看板主题' },
+        description: { en_US: 'Dashboards', zh_Hans: '看板主题' },
+        labels: ['design'],
+        version: '0.1.0',
+        publisher: 'MotusAI',
+        runtimeKind: 'theme',
+        themes: [
+          {
+            id: 'executive-glass',
+            name: { en_US: 'Executive Glass', zh_Hans: '商务流光' },
+            scope: 'workbench',
+            modes: ['light', 'dark'],
+            style: 'themes/executive-glass.css',
+            preview: { light: ['#f2f6fc', '#ffffff', '#2563eb'] },
+          },
+          {
+            id: 'command-dark',
+            name: { en_US: 'Command Dark', zh_Hans: '智造大屏' },
+            scope: 'workbench',
+            modes: ['dark'],
+            style: 'themes/command-dark.css',
+            preview: { dark: ['#0f172a', '#1e293b', '#38bdf8'] },
+            workbench: {
+              surface: 'elevated',
+              density: 'compact',
+              chartColors: ['#38bdf8', '#34d399'],
+            },
+          },
+        ],
+        manifestDigest: 'sha256:' + 'e'.repeat(64),
+        capabilities: [],
+        permissions: [],
+        source: 'installed',
+        publisherType: 'official',
+        status: 'ready',
+        enabled: true,
+      },
+    ];
+    const { container } = renderHero({
+      plugins: workbenchPlugins,
+      onSubmitPrompt,
+    });
+
+    const radios = screen.getAllByRole('radio');
+    expect(radios).toHaveLength(3);
+    expect(screen.getByRole('radio', { name: '跟随客户端' }).getAttribute('aria-checked')).toBe('true');
+    expect(screen.queryByRole('radio', { name: '极简工坊' })).toBeNull();
+    expect(screen.queryByRole('radio', { name: '流光玻璃' })).toBeNull();
+    expect(screen.queryByRole('radio', { name: '精密分析' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '更多主题' })).toBeNull();
+
+    const strip = container.querySelector('[data-slot="workbench-theme-strip"]') as HTMLDivElement | null;
+    expect(strip).toBeTruthy();
+    let currentLeft = 0;
+    Object.defineProperty(strip!, 'scrollWidth', { configurable: true, value: 900 });
+    Object.defineProperty(strip!, 'clientWidth', { configurable: true, value: 500 });
+    Object.defineProperty(strip!, 'scrollLeft', {
+      configurable: true,
+      get: () => currentLeft,
+      set: (value: number) => {
+        currentLeft = value;
+      },
+    });
+    const scrollBySpy = vi.fn((options?: ScrollToOptions) => {
+      currentLeft = Math.max(0, Math.min(400, currentLeft + (options?.left ?? 0)));
+      fireEvent.scroll(strip!);
+    });
+    strip!.scrollBy = scrollBySpy as unknown as HTMLDivElement['scrollBy'];
+
+    fireEvent.scroll(strip!);
+    expect(screen.queryByRole('button', { name: '向左查看工作台主题' })).toBeNull();
+    const rightBtn = screen.getByRole('button', { name: '向右查看工作台主题' });
+    fireEvent.click(rightBtn);
+    expect(scrollBySpy).toHaveBeenCalledWith(expect.objectContaining({ left: 240 }));
+
+    const leftBtn = screen.getByRole('button', { name: '向左查看工作台主题' });
+    fireEvent.click(leftBtn);
+    expect(scrollBySpy).toHaveBeenCalledWith(expect.objectContaining({ left: -240 }));
+
+    const commandDark = screen.getByRole('radio', { name: '智造大屏' });
+    fireEvent.click(commandDark);
+
+    const textbox = screen.getByRole('textbox');
+    pastePlainText(textbox, '搭建工厂智造大屏');
+    fireEvent.click(screen.getByRole('button', { name: '发送' }));
+
+    expect(onSubmitPrompt).toHaveBeenCalledWith(
+      expect.objectContaining({
+        prompt: '搭建工厂智造大屏',
+        workbenchTheme: {
+          kind: 'plugin',
+          pluginId: 'com.motusai.theme.workbench-dashboards',
+          themeId: 'command-dark',
+        },
+        stylePrompt: expect.stringContaining('--wb-chart-1'),
       }),
     );
   });
@@ -171,6 +269,35 @@ describe('WorkbenchNewHero voice input', () => {
     const models = [
       { id: 'model-a', name: 'Model Alpha', provider: 'openai', supports_image_input: true },
       { id: 'model-b', name: 'Model Beta', provider: 'anthropic', supports_image_input: false },
+    ];
+    const installedPlugins: ComponentProps<typeof WorkbenchNewHero>['plugins'] = [
+      {
+        id: 'com.motusai.theme.workbench-dashboards',
+        kind: 'theme',
+        visibility: 'public',
+        name: { en_US: 'Workbench Dashboards', zh_Hans: '工作台看板主题' },
+        description: { en_US: 'Dashboards', zh_Hans: '看板主题' },
+        labels: ['design'],
+        version: '0.1.0',
+        publisher: 'MotusAI',
+        runtimeKind: 'theme',
+        themes: [
+          {
+            id: 'executive-glass',
+            name: { en_US: 'Executive Glass', zh_Hans: '商务流光' },
+            scope: 'workbench',
+            modes: ['light', 'dark'],
+            style: 'themes/executive-glass.css',
+          },
+        ],
+        manifestDigest: 'sha256:' + 'f'.repeat(64),
+        capabilities: [],
+        permissions: [],
+        source: 'installed',
+        publisherType: 'official',
+        status: 'ready',
+        enabled: true,
+      },
     ];
     Object.defineProperty(window, 'motusSeed', {
       configurable: true,
@@ -190,11 +317,11 @@ describe('WorkbenchNewHero voice input', () => {
     });
 
     const onSubmitFirst = vi.fn();
-    const { container } = renderHero({ onSubmitPrompt: onSubmitFirst });
+    const { container } = renderHero({ plugins: installedPlugins, onSubmitPrompt: onSubmitFirst });
 
     const textbox = await screen.findByRole('textbox');
     pastePlainText(textbox, '写到一半的工作台想法');
-    fireEvent.click(screen.getByRole('radio', { name: '清雅青翠' }));
+    fireEvent.click(screen.getByRole('radio', { name: '商务流光' }));
 
     const pickerTrigger = (await waitFor(() => {
       const btn = container.querySelector('button[aria-label^="默认模型"]');
@@ -208,11 +335,11 @@ describe('WorkbenchNewHero voice input', () => {
     // Unmount and remount Hero (simulating switching away to Settings/Plugins and coming back)
     cleanup();
     const onSubmitSecond = vi.fn();
-    renderHero({ onSubmitPrompt: onSubmitSecond });
+    renderHero({ plugins: installedPlugins, onSubmitPrompt: onSubmitSecond });
 
     const restoredBox = await screen.findByRole('textbox');
     expect(restoredBox.textContent).toBe('写到一半的工作台想法');
-    expect(screen.getByRole('radio', { name: '清雅青翠' }).getAttribute('aria-checked')).toBe('true');
+    expect(screen.getByRole('radio', { name: '商务流光' }).getAttribute('aria-checked')).toBe('true');
     expect(await screen.findByRole('button', { name: '默认模型: Model Beta' })).toBeTruthy();
 
     // Submit clears draft text, but preserves last model & style
@@ -221,15 +348,15 @@ describe('WorkbenchNewHero voice input', () => {
       expect.objectContaining({
         prompt: '写到一半的工作台想法',
         model: 'model-b',
-        styleId: 'sage-clarity',
+        styleId: 'plugin:com.motusai.theme.workbench-dashboards:executive-glass',
       }),
     );
 
     cleanup();
-    renderHero({});
+    renderHero({ plugins: installedPlugins });
     const afterSubmitBox = await screen.findByRole('textbox');
     expect(afterSubmitBox.textContent).toBe('');
-    expect(screen.getByRole('radio', { name: '清雅青翠' }).getAttribute('aria-checked')).toBe('true');
+    expect(screen.getByRole('radio', { name: '商务流光' }).getAttribute('aria-checked')).toBe('true');
     expect(await screen.findByRole('button', { name: '默认模型: Model Beta' })).toBeTruthy();
   });
 

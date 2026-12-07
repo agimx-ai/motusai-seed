@@ -270,11 +270,13 @@ describe('workbench header actions', () => {
     expect(menu.className).toContain('min-w-[124px]');
     expect(menu.className).not.toContain('min-w-[168px]');
     const renameItem = await screen.findByRole('menuitem', { name: '重命名' });
+    const workbenchThemeItem = screen.getByRole('menuitem', { name: '工作台主题' });
     const pinItem = screen.getByRole('menuitem', { name: '置顶' });
     const exportItem = screen.getByRole('menuitem', { name: '导出' });
     expect(screen.queryByRole('menuitem', { name: '导出 .seedapp' })).toBeNull();
     const deleteItem = screen.getByRole('menuitem', { name: '删除' });
     expect(renameItem).toBeTruthy();
+    expect(workbenchThemeItem).toBeTruthy();
     expect(pinItem).toBeTruthy();
     expect(exportItem).toBeTruthy();
     expect(deleteItem).toBeTruthy();

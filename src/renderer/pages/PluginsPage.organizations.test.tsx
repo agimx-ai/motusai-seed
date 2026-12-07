@@ -100,7 +100,7 @@ it('deduplicates organization tabs and shows only the selected organization, pub
     expect(screen.getByRole('button', { name: organization.name }).getAttribute('aria-pressed')).toBe('true');
     expectPlugins([...names]);
   }
-  fireEvent.click(screen.getByRole('button', { name: '通用插件' }));
+  fireEvent.click(screen.getByRole('button', { name: '通用' }));
   expectPlugins(['Public']);
   fireEvent.click(screen.getByRole('button', { name: '全部' }));
   expectPlugins(catalog.map((item) => item.id));
@@ -116,7 +116,7 @@ it('uses organization IDs even when two organizations have the same name', () =>
 
 it('shows no matches when a source filter alone excludes every plugin', () => {
   render(page([plugin('IQ', w)]));
-  fireEvent.click(screen.getByRole('button', { name: '通用插件' }));
+  fireEvent.click(screen.getByRole('button', { name: '通用' }));
   expect(screen.getByText('没有匹配的插件')).toBeTruthy();
   expect(screen.queryByText('暂无可用插件')).toBeNull();
 });
@@ -191,87 +191,4 @@ it('derives and deduplicates tags from the directory and updates them after refr
   await user.click(screen.getByRole('combobox', { name: '按插件标签筛选' }));
   expect(screen.queryByRole('option', { name: '生产力' })).toBeNull();
   expect(screen.getByRole('option', { name: '实用工具' })).toBeTruthy();
-});
-
-it('hides debug organization selector for regular users and lets platform staff switch debug_org_id', async () => {
-  const user = userEvent.setup();
-  render(page());
-  expect(screen.queryByRole('combobox', { name: '调试组织' })).toBeNull();
-  cleanup();
-
-  const onDebugOrganizationChange = vi.fn();
-  const debugOrganizations = [
-    { id: '11111111-1111-4111-8111-111111111111', name: '药明康德', slug: 'wuxi', grantedPluginCount: 3 },
-    { id: '22222222-2222-4222-8222-222222222222', name: 'AGIMX', slug: 'agimx', grantedPluginCount: 1 },
-  ];
-  const view = render(
-    <SeedI18nProvider>
-      <PluginsPage
-        appName="Seed"
-        plugins={[]}
-        catalogPlugins={catalog}
-        installedLoading={false}
-        catalogLoading={false}
-        query=""
-        searchRef={createRef()}
-        busy=""
-        updateCount={0}
-        obsidian={{ busy: false, checking: true, status: null, result: null, updateAvailable: false, async runAction() {} }}
-        updatesBusy={false}
-        installProgress={{}}
-        hasMore={false}
-        loadingMore={false}
-        debugOrganizations={debugOrganizations}
-        debugOrganizationId={null}
-        onDebugOrganizationChange={onDebugOrganizationChange}
-        onUpdateAll={() => {}}
-        onQueryChange={() => {}}
-        onLoadMore={() => {}}
-        onSelectPlugin={() => {}}
-        onInstall={() => {}}
-        onCancelInstall={() => {}}
-        onUninstall={() => {}}
-      />
-    </SeedI18nProvider>,
-  );
-
-  await user.click(screen.getByRole('combobox', { name: '调试组织' }));
-  await user.click(screen.getByRole('option', { name: /药明康德/ }));
-  expect(onDebugOrganizationChange).toHaveBeenCalledWith('11111111-1111-4111-8111-111111111111');
-
-  view.rerender(
-    <SeedI18nProvider>
-      <PluginsPage
-        appName="Seed"
-        plugins={[]}
-        catalogPlugins={catalog}
-        installedLoading={false}
-        catalogLoading={false}
-        query=""
-        searchRef={createRef()}
-        busy=""
-        updateCount={0}
-        obsidian={{ busy: false, checking: true, status: null, result: null, updateAvailable: false, async runAction() {} }}
-        updatesBusy={false}
-        installProgress={{}}
-        hasMore={false}
-        loadingMore={false}
-        debugOrganizations={debugOrganizations}
-        debugOrganizationId="11111111-1111-4111-8111-111111111111"
-        onDebugOrganizationChange={onDebugOrganizationChange}
-        onUpdateAll={() => {}}
-        onQueryChange={() => {}}
-        onLoadMore={() => {}}
-        onSelectPlugin={() => {}}
-        onInstall={() => {}}
-        onCancelInstall={() => {}}
-        onUninstall={() => {}}
-      />
-    </SeedI18nProvider>,
-  );
-
-  expect(screen.getByText(/已加载“药明康德”的插件配置与品牌/)).toBeTruthy();
-  await user.click(screen.getByRole('combobox', { name: '调试组织' }));
-  await user.click(screen.getByRole('option', { name: '全部组织' }));
-  expect(onDebugOrganizationChange).toHaveBeenCalledWith(null);
 });
