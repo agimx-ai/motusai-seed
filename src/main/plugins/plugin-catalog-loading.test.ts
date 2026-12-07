@@ -114,6 +114,59 @@ describe('Runtime plugin catalog loading', () => {
     }
   })
 
+  it('completes theme package installation without requiring a JS runtime entry', async () => {
+    const runtime = setup()
+    const id = 'com.motusai.theme.studio'
+    const installedTheme = {
+      id,
+      version: '0.1.0',
+      enabled: true,
+      status: 'ready',
+      kind: 'theme',
+      runtimeKind: 'theme',
+      name: { en_US: 'Theme Studio', zh_Hans: '主题工坊' },
+    }
+    const auditSystem = vi.fn(async () => {})
+    const reloadPlugins = vi.fn(async () => {
+      Reflect.set(runtime, 'installedPlugins', [{ ...installedTheme, source: 'installed' }])
+    })
+    Object.assign(runtime, {
+      pluginInstallOperations: new Map(),
+      installedPlugins: [],
+      runtimePlugins: [],
+      authorizedInstalledPluginIds: new Set([id]),
+      entitlementExpiresAt: Date.now() + 60_000,
+      verifiedCatalogPlugins: new Map([[id, {
+        compatible: true,
+        kind: 'theme',
+        runtimeKind: 'theme',
+        publisherType: 'official',
+        labels: ['design'],
+        visibility: 'public',
+        versions: [{ version: '0.1.0', runtimeKind: 'theme' }],
+      }]]),
+      pluginInstaller: {
+        downloadAndVerify: vi.fn(async () => ({ manifest: { id, version: '0.1.0' } })),
+        install: vi.fn(async () => {}),
+        listInstalled: vi.fn(async () => [installedTheme]),
+      },
+      store: { auditSystem },
+      emit: vi.fn(),
+      reloadPlugins,
+      configureWorker: vi.fn(),
+    })
+
+    await expect(runtime.installPlugin(id, '0.1.0')).resolves.toBe(true)
+    expect(reloadPlugins).toHaveBeenCalledOnce()
+    expect(auditSystem).toHaveBeenCalledWith(
+      'plugin.install',
+      'allowed',
+      '已安装 主题工坊（0.1.0）。',
+      undefined,
+      expect.objectContaining({ plugin_id: id, plugin_version: '0.1.0' }),
+    )
+  })
+
   it('does not let a lower development directory bypass authorization for the selected installed release', () => {
     const runtime = setup()
     Object.assign(runtime, {

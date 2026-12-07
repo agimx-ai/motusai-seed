@@ -62,4 +62,35 @@ describe('catalog upgrades for incompatible installed plugins', () => {
     expect(screen.getByRole('button', { name: '详情' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: '更新' })).toBeNull();
   });
+
+  it('shows 获取 instead of 不兼容 for compatible theme packages', () => {
+    const themeCatalog: SeedCatalogPlugin = {
+      ...catalog,
+      id: 'com.motusai.theme.studio',
+      kind: 'theme',
+      runtimeKind: 'theme',
+      latestVersion: '0.1.0',
+      versions: [{
+        ...catalog.versions[0]!,
+        version: '0.1.0',
+        runtimeKind: 'theme',
+      }],
+    };
+    render(
+      <SeedI18nProvider>
+        <CatalogPluginCard
+          plugin={themeCatalog}
+          installedPlugin={undefined}
+          appName="Seed"
+          installing={false}
+          updatesBusy={false}
+          onInstall={vi.fn()}
+          onCancelInstall={() => {}}
+          onOpen={vi.fn()}
+        />
+      </SeedI18nProvider>,
+    );
+    expect(screen.getByRole('button', { name: '获取' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: '不兼容' })).toBeNull();
+  });
 });

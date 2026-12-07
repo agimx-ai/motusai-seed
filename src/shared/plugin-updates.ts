@@ -6,6 +6,7 @@ export function isCatalogPluginInstallable(plugin: SeedCatalogPlugin) {
   return (
     plugin.compatible &&
     (latestRelease?.runtimeKind === 'sandboxed-web' ||
+      latestRelease?.runtimeKind === 'theme' ||
       (latestRelease?.runtimeKind === 'native-host' && plugin.publisherType === 'official'))
   );
 }

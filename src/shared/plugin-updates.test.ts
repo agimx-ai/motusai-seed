@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { SeedCatalogPlugin, SeedInstalledPlugin } from './contracts'
-import { countAvailablePluginUpdates, getAvailablePluginUpdates } from './plugin-updates'
+import { countAvailablePluginUpdates, getAvailablePluginUpdates, isCatalogPluginInstallable } from './plugin-updates'
 
 function installed(id: string, version: string, status: SeedInstalledPlugin['status'] = 'ready') {
   return { id, version, status } as SeedInstalledPlugin
@@ -55,5 +55,28 @@ describe('countAvailablePluginUpdates', () => {
       [catalog('new', '1.0.0'), catalog('current', '1.0.0'), catalog('blocked', '2.0.0', { compatible: false }), catalog('update', '2.0.0')],
     )
     expect(updates.map((plugin) => plugin.id)).toEqual(['update'])
+  })
+
+  it('treats compatible official and community theme packages as installable and updatable', () => {
+    const themeCatalog = (
+      id: string,
+      version: string,
+      options: { compatible?: boolean; publisherType?: SeedCatalogPlugin['publisherType'] } = {},
+    ): SeedCatalogPlugin => ({
+      ...catalog(id, version, options),
+      kind: 'theme',
+      runtimeKind: 'theme',
+      versions: [{ version, runtimeKind: 'theme' }],
+    } as SeedCatalogPlugin)
+
+    expect(isCatalogPluginInstallable(themeCatalog('com.motusai.theme.studio', '0.1.0'))).toBe(true)
+    expect(isCatalogPluginInstallable(themeCatalog('com.example.theme.community', '0.1.0', { publisherType: 'community' }))).toBe(true)
+    expect(isCatalogPluginInstallable(themeCatalog('com.motusai.theme.future', '0.2.0', { compatible: false }))).toBe(false)
+    expect(
+      countAvailablePluginUpdates(
+        [installed('com.motusai.theme.studio', '0.1.0')],
+        [themeCatalog('com.motusai.theme.studio', '0.2.0')],
+      ),
+    ).toBe(1)
   })
 })

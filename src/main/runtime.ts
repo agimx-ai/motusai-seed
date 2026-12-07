@@ -3163,8 +3163,11 @@ export class SeedRuntime {
         if (Date.now() >= this.entitlementExpiresAt || !this.authorizedInstalledPluginIds.has(installed.id))
           throw new Error('插件已安装，但当前账号未获得运行权限。');
         const activeVersion = active?.source === 'development' ? active.version : verified.manifest.version;
-        if (installed.enabled && runtime?.version !== activeVersion)
+        const isTheme = installed.kind === 'theme' || installed.runtimeKind === 'theme';
+        if (installed.enabled && !isTheme && runtime?.version !== activeVersion)
           throw new Error('插件已安装，但对应版本的运行时未能载入。');
+        if (installed.enabled && isTheme && (active?.version !== activeVersion || active?.status !== 'ready'))
+          throw new Error('主题已安装，但未能激活对应版本。');
         installedSummary = `已安装 ${installed.name.zh_Hans}（${installed.version}）。`;
         installedMetadata = {
           plugin_id: installed.id,
