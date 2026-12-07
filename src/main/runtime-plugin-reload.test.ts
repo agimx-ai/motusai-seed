@@ -413,4 +413,54 @@ describe('one runtime with distinct plugin sources', () => {
     });
     expect(loadedThemePlugin.themes[0].styleUrl).toMatch(/^seed-plugin:\/\/theme-[^/]+\/themes\/executive-glass\.css$/);
   });
+
+  it('waits for startupPluginsReady before rejecting workbench dataset queries during cold start', async () => {
+    const h = fixture();
+    let resolveStartup!: () => void;
+    h.runtime.startupPluginsReady = new Promise<void>((resolve) => {
+      resolveStartup = resolve;
+    });
+    h.runtime.runtimePlugins = [];
+    h.runtime.authorizedInstalledPluginIds = new Set();
+    h.runtime.entitlementExpiresAt = Date.now() + 100_000;
+    const invokePluginCapability = vi.fn(async () => ({
+      rows: [{ id: 1 }],
+      total: 1,
+      has_more: false,
+    }));
+    h.runtime.connector = { invokePluginCapability };
+
+    const pending = h.runtime.invokeWorkbenchHostService('seed.workbench.dataset.query', {
+      datasetId: 'oms.inventory',
+      query: { page: 1, page_size: 20 },
+    });
+
+    await Promise.resolve();
+    expect(invokePluginCapability).not.toHaveBeenCalled();
+
+    const edgePlugin = {
+      ...h.one,
+      package_id: 'com.motusai.seed.edge',
+    };
+    h.runtime.pluginCapabilityCatalog = {
+      capabilities: (plugin: { package_id: string }) =>
+        plugin.package_id === edgePlugin.package_id
+          ? [
+              {
+                id: 'enterprise_data',
+                version: 1,
+                description: { en_US: 'Enterprise Data', zh_Hans: '企业数据' },
+                methods: [{ name: 'query_dataset', risk: 'read', description: { en_US: 'Query', zh_Hans: '查询' } }],
+              },
+            ]
+          : [],
+    };
+    h.runtime.runtimePlugins = [edgePlugin];
+    h.runtime.authorizedInstalledPluginIds = new Set([edgePlugin.package_id]);
+    resolveStartup();
+
+    const result = await pending;
+    expect(invokePluginCapability).toHaveBeenCalledTimes(1);
+    expect(result).toMatchObject({ dataset_id: 'oms.inventory', rows: [{ id: 1 }], total: 1 });
+  });
 });

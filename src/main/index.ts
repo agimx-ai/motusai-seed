@@ -1,4 +1,4 @@
-import { pluginHostContentSecurityPolicy } from './plugins/plugin-host-policy'
+import { pluginHostContentSecurityPolicy, shouldApplyProductHostCsp } from './plugins/plugin-host-policy'
 import { registerPluginViewProtocol } from './plugins/plugin-view-host'
 import { registerWorkbenchSandboxProtocol } from './workbench/workbench-sandbox-host'
 import { join, resolve } from 'node:path'
@@ -19,9 +19,6 @@ import { attachMainWindowStatePersistence, loadMainWindowState, MIN_HEIGHT, MIN_
 
 if (process.platform !== 'darwin') process.title = buildConfig.appName
 app.setName(buildConfig.appName)
-// Keep sandboxed srcdoc workbench iframes in-process so macOS NSWindow resize/zoom reflows at 120fps
-// while retaining cross-origin opaque-null SOP, strict CSP, and mainFrame-only IPC boundaries.
-app.commandLine.appendSwitch('disable-features', 'IsolateSandboxedIframes')
 if (process.platform === 'darwin') {
   // The app supplies its own fullscreen item; prevent AppKit from inserting another.
   systemPreferences.setUserDefault('NSFullScreenMenuItemEverywhere', 'boolean', false)
@@ -347,7 +344,7 @@ app.whenReady().then(async () => {
     return await runtime.getWorkbenchBundle(appId, source)
   })
   session.defaultSession.webRequest.onHeadersReceived((details, callback) => {
-    if (details.url.startsWith('seed-workbench://')) {
+    if (!shouldApplyProductHostCsp(details.url, process.env.VITE_DEV_SERVER_URL)) {
       callback({ responseHeaders: details.responseHeaders })
       return
     }

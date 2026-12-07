@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { pluginHostContentSecurityPolicy } from './plugin-host-policy';
+import { pluginHostContentSecurityPolicy, shouldApplyProductHostCsp } from './plugin-host-policy';
 import { WORKBENCH_SANDBOX_IMPORTMAP_CSP_HASH } from '../workbench/workbench-sandbox-csp';
 
 const nonce = 'a'.repeat(43) + '=';
@@ -127,5 +127,19 @@ describe('product and isolated service host content security policy', () => {
         development,
       ),
     ).not.toContain("'nonce-");
+  });
+});
+
+describe('shouldApplyProductHostCsp', () => {
+  it('applies product host CSP to Seed shell documents and trusted Vite dev server only', () => {
+    expect(shouldApplyProductHostCsp('file:///app/renderer/index.html')).toBe(true);
+    expect(shouldApplyProductHostCsp('seed-plugin://view/demo/index.html')).toBe(true);
+    expect(shouldApplyProductHostCsp('http://127.0.0.1:5173/index.html', development)).toBe(true);
+
+    expect(shouldApplyProductHostCsp('seed-workbench://sandbox/index.html', development)).toBe(false);
+    expect(shouldApplyProductHostCsp('https://example.com/embed', development)).toBe(false);
+    expect(shouldApplyProductHostCsp('http://127.0.0.1:8080/api', development)).toBe(false);
+    expect(shouldApplyProductHostCsp('http://127.0.0.1:5173/index.html', 'https://evil.example')).toBe(false);
+    expect(shouldApplyProductHostCsp('not-a-url', development)).toBe(false);
   });
 });

@@ -2,13 +2,7 @@ import { WORKBENCH_SANDBOX_IMPORTMAP_CSP_HASH } from '../workbench/workbench-san
 
 type ResponseHeaders = Record<string, string | string[] | undefined>;
 
-/** Development grants are restricted to the configured loopback Vite origin. Production stays offline. */
-export function pluginHostContentSecurityPolicy(
-  role: 'product' | 'service',
-  response: { url: string; responseHeaders?: ResponseHeaders },
-  developmentServerUrl?: string,
-): string {
-  let development: URL | undefined;
+function parseDevelopmentServerUrl(developmentServerUrl?: string): URL | undefined {
   try {
     const url = new URL(developmentServerUrl ?? '');
     if (
@@ -17,10 +11,37 @@ export function pluginHostContentSecurityPolicy(
       !url.username &&
       !url.password
     )
-      development = url;
+      return url;
   } catch {
     /* No development server: keep the production policy. */
   }
+  return undefined;
+}
+
+/**
+ * Only Seed shell documents (`file://`, `seed-plugin://`, and the trusted local Vite dev origin)
+ * should receive the product host CSP; workbench sandbox URLs and embedded third-party frames
+ * must keep their own headers.
+ */
+export function shouldApplyProductHostCsp(url: string, developmentServerUrl?: string): boolean {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return false;
+  }
+  if (parsed.protocol === 'file:' || parsed.protocol === 'seed-plugin:') return true;
+  const development = parseDevelopmentServerUrl(developmentServerUrl);
+  return Boolean(development && parsed.origin === development.origin);
+}
+
+/** Development grants are restricted to the configured loopback Vite origin. Production stays offline. */
+export function pluginHostContentSecurityPolicy(
+  role: 'product' | 'service',
+  response: { url: string; responseHeaders?: ResponseHeaders },
+  developmentServerUrl?: string,
+): string {
+  const development = parseDevelopmentServerUrl(developmentServerUrl);
 
   let nonce = '';
   if (development && URL.canParse(response.url) && new URL(response.url).origin === development.origin) {

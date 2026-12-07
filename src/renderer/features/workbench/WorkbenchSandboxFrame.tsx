@@ -6,6 +6,7 @@ import type { WorkbenchBridgeRequest, WorkbenchThemeBinding } from '@motus-ai/se
 import type { SeedInstalledPlugin } from '../../../shared/contracts';
 import type { WorkbenchPublishedBundle } from '../../../shared/workbench';
 import { useKeyboardShortcuts } from '../../hooks/use-keyboard-shortcuts';
+import { userFacingErrorMessage } from '../../lib/errors';
 import { WorkbenchCanvasCommentOverlay } from './WorkbenchCanvasCommentOverlay';
 import type {
   WorkbenchCanvasAiActivity,
@@ -15,35 +16,6 @@ import type {
 
 const SANDBOX_ORIGIN = 'seed-workbench://sandbox';
 const SANDBOX_URL = `${SANDBOX_ORIGIN}/index.html`;
-
-let cachedSandboxHtml: string | null = null;
-let pendingSandboxHtmlPromise: Promise<string> | null = null;
-
-export function resetWorkbenchSandboxHtmlCache(): void {
-  cachedSandboxHtml = null;
-  pendingSandboxHtmlPromise = null;
-}
-
-export function loadWorkbenchSandboxHtml(): Promise<string> {
-  if (cachedSandboxHtml !== null) return Promise.resolve(cachedSandboxHtml);
-  if (!pendingSandboxHtmlPromise) {
-    pendingSandboxHtmlPromise = fetch(SANDBOX_URL)
-      .then(async (response) => {
-        if (!response.ok) {
-          throw new Error(`Failed to fetch workbench sandbox shell: ${response.status}`);
-        }
-        const html = await response.text();
-        cachedSandboxHtml = html;
-        pendingSandboxHtmlPromise = null;
-        return html;
-      })
-      .catch((error) => {
-        pendingSandboxHtmlPromise = null;
-        throw error;
-      });
-  }
-  return pendingSandboxHtmlPromise;
-}
 
 const workbenchThemeCssCache = new Map<string, string>();
 
@@ -117,6 +89,14 @@ type PageInspectRpcError = {
   at: string;
 };
 
+const CAPABILITY_RPC_TYPES = new Set([
+  'dataset.query',
+  'seed.invoke',
+  'cloud.data.list',
+  'cloud.data.upsert',
+  'cloud.data.delete',
+]);
+
 function resolveRpcTarget(req: WorkbenchBridgeRequest): string | undefined {
   if ('datasetId' in req && typeof req.datasetId === 'string') return req.datasetId;
   if ('table' in req && typeof req.table === 'string') return req.table;
@@ -152,6 +132,7 @@ type WorkbenchSandboxFrameProps = {
   onRemoveSelection?: (id: string) => void;
   onSelectionsRectsChange?: (updates: Array<{ id: string; rect: WorkbenchCanvasRect; visible: boolean }>) => void;
   onBundleMounted?: (info: { appId: string; bundleHash: string; source: 'published' | 'staging' }) => void;
+  onCapabilityRpcState?: (info: { appId: string; failed: boolean }) => void;
   onRuntimeError: (error: { appId: string; message: string; stack?: string }) => void;
   onRequestAutoFix: (
     appId: string,
@@ -183,6 +164,7 @@ export function WorkbenchSandboxFrame({
   onRemoveSelection,
   onSelectionsRectsChange,
   onBundleMounted,
+  onCapabilityRpcState,
   onRuntimeError,
   onRequestAutoFix,
   onRequestRollback,
@@ -251,11 +233,6 @@ export function WorkbenchSandboxFrame({
     if (!selectedPluginVariant) return '';
     return `${buildWorkbenchChartTokenCss(selectedPluginVariant.workbench?.chartColors)}${fetchedThemeCss}`;
   }, [selectedPluginVariant, fetchedThemeCss]);
-  const [sandboxShell, setSandboxShell] = useState<
-    { mode: 'loading' } | { mode: 'srcdoc'; html: string } | { mode: 'url' }
-  >(() => (cachedSandboxHtml !== null ? { mode: 'srcdoc', html: cachedSandboxHtml } : { mode: 'loading' }));
-  const targetOriginRef = useRef('*');
-  targetOriginRef.current = sandboxShell.mode === 'url' ? SANDBOX_ORIGIN : '*';
   const lastLoadedBundleKeyRef = useRef<string>('');
   const latestAppId = useRef(appId);
   latestAppId.current = appId;
@@ -294,6 +271,7 @@ export function WorkbenchSandboxFrame({
     onSelectionCleared,
     onSelectionsRectsChange,
     onBundleMounted,
+    onCapabilityRpcState,
   });
   callbacksRef.current = {
     onRuntimeError,
@@ -304,34 +282,20 @@ export function WorkbenchSandboxFrame({
     onSelectionCleared,
     onSelectionsRectsChange,
     onBundleMounted,
+    onCapabilityRpcState,
   };
 
   const postToSandbox = (payload: Record<string, unknown>) => {
     const target = iframeRef.current?.contentWindow;
     if (!target) return;
-    target.postMessage(payload, targetOriginRef.current);
+    target.postMessage(payload, SANDBOX_ORIGIN);
   };
-
-  useEffect(() => {
-    if (sandboxShell.mode !== 'loading') return;
-    let cancelled = false;
-    void loadWorkbenchSandboxHtml()
-      .then((html) => {
-        if (!cancelled) setSandboxShell({ mode: 'srcdoc', html });
-      })
-      .catch(() => {
-        if (!cancelled) setSandboxShell({ mode: 'url' });
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [sandboxShell.mode]);
 
   useEffect(() => {
     const handleMessage = (event: MessageEvent) => {
       const win = iframeRef.current?.contentWindow;
       if (!win || event.source !== win) return;
-      if (event.origin !== SANDBOX_ORIGIN && event.origin !== 'null') return;
+      if (event.origin !== SANDBOX_ORIGIN) return;
       const data = event.data as Record<string, unknown> | null;
       if (!data || typeof data !== 'object') return;
       const channel = data.channel;
@@ -347,7 +311,7 @@ export function WorkbenchSandboxFrame({
         const source = data.source === 'staging' ? 'staging' : 'published';
         setIframeRevealed(true);
         callbacksRef.current.onBundleMounted?.({ appId: mountedAppId, bundleHash: mountedHash, source });
-        win.postMessage({ channel: 'seed-workbench:copilot-sync-request' }, targetOriginRef.current);
+        win.postMessage({ channel: 'seed-workbench:copilot-sync-request' }, SANDBOX_ORIGIN);
         return;
       }
 
@@ -633,12 +597,18 @@ export function WorkbenchSandboxFrame({
               default:
                 throw new Error(`Unsupported workbench bridge request: ${(req as { type?: string }).type ?? 'unknown'}`);
             }
+            if (CAPABILITY_RPC_TYPES.has(req.type)) {
+              callbacksRef.current.onCapabilityRpcState?.({ appId: currentAppId, failed: false });
+            }
             win.postMessage(
               { channel: 'seed-workbench:rpc-response', requestId, ok: true, result },
-              targetOriginRef.current,
+              SANDBOX_ORIGIN,
             );
           } catch (error) {
-            const errMessage = error instanceof Error ? error.message : String(error);
+            const errMessage = userFacingErrorMessage(error);
+            if (CAPABILITY_RPC_TYPES.has(req.type)) {
+              callbacksRef.current.onCapabilityRpcState?.({ appId: currentAppId, failed: true });
+            }
             const target = resolveRpcTarget(req);
             recentRpcErrorsRef.current.push({
               type: String(req.type || 'unknown'),
@@ -656,7 +626,7 @@ export function WorkbenchSandboxFrame({
                 ok: false,
                 error: errMessage,
               },
-              targetOriginRef.current,
+              SANDBOX_ORIGIN,
             );
           }
         })();
@@ -699,7 +669,7 @@ export function WorkbenchSandboxFrame({
             name: event.action,
             args: event.args,
           },
-          targetOriginRef.current,
+          SANDBOX_ORIGIN,
         );
         return;
       }
@@ -762,7 +732,7 @@ export function WorkbenchSandboxFrame({
             includeVisual: Boolean(event.includeVisual),
             ...(event.selector ? { selector: event.selector } : {}),
           },
-          targetOriginRef.current,
+          SANDBOX_ORIGIN,
         );
         return;
       }
@@ -912,25 +882,13 @@ export function WorkbenchSandboxFrame({
 
   return (
     <div className="relative flex min-h-0 flex-1 flex-col bg-[var(--seed-canvas-bg)]">
-      {sandboxShell.mode === 'srcdoc' ? (
-        <iframe
-          ref={iframeRef}
-          title={`Seed Workbench: ${appId}`}
-          srcDoc={sandboxShell.html}
-          sandbox="allow-scripts allow-forms allow-downloads"
-          className={iframeClassName}
-        />
-      ) : sandboxShell.mode === 'url' ? (
-        <iframe
-          ref={iframeRef}
-          title={`Seed Workbench: ${appId}`}
-          src={SANDBOX_URL}
-          sandbox="allow-scripts allow-forms allow-downloads allow-same-origin"
-          className={iframeClassName}
-        />
-      ) : (
-        <div className="h-full min-h-0 w-full flex-1 bg-[var(--seed-canvas-bg)]" />
-      )}
+      <iframe
+        ref={iframeRef}
+        title={`Seed Workbench: ${appId}`}
+        src={SANDBOX_URL}
+        sandbox="allow-scripts allow-forms allow-downloads allow-popups allow-same-origin"
+        className={iframeClassName}
+      />
       {active && onActiveSelectionChange && onUpdateSelectionComment && onRemoveSelection && (
         <WorkbenchCanvasCommentOverlay
           selections={canvasSelections}

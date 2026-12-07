@@ -310,6 +310,7 @@ export class SeedRuntime {
   private readonly experienceEditContexts = new Map<string, ExperienceTipSource & { userId: string; expiresAt: number }>();
   private pluginReloadWork: Promise<void> = Promise.resolve();
   private pluginServicesReady: Promise<void> = Promise.resolve();
+  private startupPluginsReady: Promise<void> = Promise.resolve();
   private developmentPlugins?: DevelopmentPluginSource;
   private developmentStatus?: PluginDevelopmentStatusWriter;
   private readonly developmentPluginStates: PluginDevelopmentStatus['plugins'] = {};
@@ -1401,24 +1402,54 @@ export class SeedRuntime {
     void this.refreshMcpClients();
     this.startupStatus = 'ready';
     await this.publishSnapshot();
-    void this.refreshStartupCloudState(storedCloudSession).catch(() => undefined);
+    let resolveStartupPluginsReady!: () => void;
+    this.startupPluginsReady = new Promise<void>((resolve) => {
+      resolveStartupPluginsReady = resolve;
+    });
+    if (storedCloudSession && Date.parse(storedCloudSession.refreshExpiresAt) > Date.now()) {
+      void this.refreshStartupCloudState(storedCloudSession, resolveStartupPluginsReady).catch(() => undefined);
+    } else {
+      void this.waitForPluginServices()
+        .catch(() => undefined)
+        .finally(resolveStartupPluginsReady);
+    }
     void this.workbenchRuntime
       .call({ type: 'snapshot' })
       .then((snapshot) => this.cacheWorkbenchAppNames(snapshot))
       .catch(() => undefined);
   }
 
-  private async refreshStartupCloudState(storedCloudSession: ReturnType<SeedStore['cloudSession']>) {
-    if (!storedCloudSession || Date.parse(storedCloudSession.refreshExpiresAt) <= Date.now()) return;
-    if (this.store.cloudSession()?.refreshToken !== storedCloudSession.refreshToken) return;
+  private async refreshStartupCloudState(
+    storedCloudSession: ReturnType<SeedStore['cloudSession']>,
+    resolveStartupPluginsReady: () => void = () => {},
+  ) {
+    let settled = false;
+    const markPluginsReady = () => {
+      if (settled) return;
+      settled = true;
+      resolveStartupPluginsReady();
+    };
+    if (!storedCloudSession || Date.parse(storedCloudSession.refreshExpiresAt) <= Date.now()) {
+      markPluginsReady();
+      return;
+    }
+    if (this.store.cloudSession()?.refreshToken !== storedCloudSession.refreshToken) {
+      markPluginsReady();
+      return;
+    }
     try {
       await this.cloudAccessToken(storedCloudSession.accessToken);
+      // Prioritize installed entitlements and runtime activation before full catalog pagination so
+      // workbench data/cloud capabilities do not fail during cold start.
+      await this.refreshInstalledEntitlements().catch(() => undefined);
+      await this.waitForPluginServices().catch(() => undefined);
+      markPluginsReady();
       await this.readProfile().catch(() => undefined);
       void this.currentDistribution(true)
         .then(() => this.updater.check().catch(() => false))
         .catch(() => undefined);
       void this.announcements.refresh();
-      await this.refreshPluginCatalog().catch(() => undefined);
+      await this.refreshPluginCatalog({ refreshEntitlements: false }).catch(() => undefined);
       if (this.user) {
         void this.agentRuntime.call({ type: 'models.list' }).catch(() => undefined);
         this.emit({ type: 'org.models.changed' });
@@ -1428,6 +1459,8 @@ export class SeedRuntime {
       this.pluginCatalogStatus = 'error';
       this.pluginCatalogError = error instanceof Error ? error.message : String(error);
       await this.publishSnapshot();
+    } finally {
+      markPluginsReady();
     }
   }
 
@@ -1913,6 +1946,7 @@ export class SeedRuntime {
     this.entitlementExpiresAt = 0;
     this.remotePluginCatalog = [];
     this.remotePluginCatalogNextCursor = null;
+    this.startupPluginsReady = Promise.resolve();
     this.pluginCatalogStatus = 'loading';
     this.pluginCatalogError = undefined;
     this.installedPluginsStatus = 'loading';
@@ -4037,12 +4071,16 @@ export class SeedRuntime {
       );
       if (!plugin) throw new Error('Plugin settings owner is not running with the class-based API.');
       const input = Object.fromEntries(Object.entries(argumentsValue).filter(([key]) => key !== 'package_id'));
-      return await this.withPluginConfigurationWrite(packageId, () =>
+      const result = await this.withPluginConfigurationWrite(packageId, () =>
         invokePluginSettings(this.store, packageId, input, () => {
           assertActive?.();
           if (!this.runtimePlugins.includes(plugin)) throw new Error('Plugin settings owner changed before saving.');
         }),
       );
+      if ((input as { operation?: string }).operation === 'save') {
+        this.workbenchDatasetCatalogCache = null;
+      }
+      return result;
     }
     if (service === 'seed.plugin-data') {
       const plugin = this.runtimePlugins.find((candidate) => candidate.package_id === packageId);
@@ -4886,12 +4924,30 @@ export class SeedRuntime {
     return this.findEnterpriseConnectorPlugins(capabilityId)[0];
   }
 
+  private async waitForWorkbenchPluginsReady(timeoutMs = 8_000): Promise<void> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([
+        (async () => {
+          await this.startupPluginsReady.catch(() => undefined);
+          await this.waitForPluginServices().catch(() => undefined);
+        })(),
+        new Promise<void>((resolve) => {
+          timer = setTimeout(resolve, timeoutMs);
+        }),
+      ]);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
   async workbenchListDatasets(options?: {
     refresh?: boolean;
   }): Promise<import('../shared/contracts').WorkbenchDatasetCatalogResult> {
     if (!options?.refresh && this.workbenchDatasetCatalogCache && this.workbenchDatasetCatalogCache.expiresAt > Date.now()) {
       return this.workbenchDatasetCatalogCache.result;
     }
+    await this.waitForWorkbenchPluginsReady();
 
     const locale = resolveSeedLocale(this.store.languagePreference());
     const providers = this.findEnterpriseConnectorPlugins('enterprise_data');
@@ -5182,6 +5238,7 @@ export class SeedRuntime {
   }
 
   private async invokeWorkbenchHostService(service: string, args: Record<string, unknown>): Promise<unknown> {
+    await this.waitForWorkbenchPluginsReady();
     if (service === 'seed.workbench.dataset.query') {
       const resolvedDatasetId =
         (typeof args.datasetId === 'string' && args.datasetId.trim()) ||
@@ -5740,6 +5797,7 @@ export class SeedRuntime {
     method: string;
     args?: Record<string, unknown>;
   }) {
+    await this.waitForWorkbenchPluginsReady();
     const plugin = this.runtimePlugins.find(
       (candidate) =>
         this.pluginIsAuthorized(candidate.package_id) &&

@@ -23,4 +23,17 @@ export const WORKBENCH_SANDBOX_IMPORTMAP_CSP_HASH = `sha256-${createHash('sha256
   .update(WORKBENCH_SANDBOX_IMPORTMAP_JSON)
   .digest('base64')}`;
 
-export const WORKBENCH_SANDBOX_CSP = `default-src 'none'; script-src 'self' seed-workbench://sandbox '${WORKBENCH_SANDBOX_IMPORTMAP_CSP_HASH}'; style-src 'self' seed-workbench://sandbox 'unsafe-inline'; img-src 'self' seed-workbench://sandbox data:; font-src 'self' seed-workbench://sandbox data:; connect-src 'none'; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'`;
+export const WORKBENCH_SANDBOX_CSP = [
+  "default-src 'none'",
+  `script-src 'self' seed-workbench://sandbox '${WORKBENCH_SANDBOX_IMPORTMAP_CSP_HASH}' https: http: blob: 'unsafe-eval' 'wasm-unsafe-eval'`,
+  "style-src 'self' seed-workbench://sandbox 'unsafe-inline' https: http: blob: data:",
+  "img-src 'self' seed-workbench://sandbox data: blob: https: http:",
+  "media-src 'self' seed-workbench://sandbox data: blob: https: http:",
+  "font-src 'self' seed-workbench://sandbox data: blob: https: http:",
+  "connect-src 'self' seed-workbench://sandbox https: http: ws: wss: data: blob:",
+  "frame-src 'self' seed-workbench://sandbox https: http: data: blob:",
+  "worker-src 'self' seed-workbench://sandbox blob:",
+  "object-src 'none'",
+  "base-uri 'none'",
+  "form-action 'none'",
+].join('; ');

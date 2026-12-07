@@ -63,6 +63,7 @@ const SANDBOX_INDEX_HTML = `<!doctype html>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta http-equiv="Content-Security-Policy" content="${WORKBENCH_SANDBOX_CSP}" />
+  <meta name="referrer" content="no-referrer" />
   <title>MotusAI Seed Workbench Sandbox</title>
   <link rel="stylesheet" href="seed-workbench://sandbox/runtime/base.css" />
   <style id="workbench-host-tokens"></style>

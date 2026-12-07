@@ -7,6 +7,7 @@ vi.mock('electron', () => ({
   },
 }));
 
+import { WORKBENCH_SANDBOX_CSP } from './workbench-sandbox-csp.js';
 import {
   diffSectionFingerprints,
   getWorkbenchSandboxBootstrapJs,
@@ -63,12 +64,26 @@ describe('workbench-sandbox-host incremental mount diff', () => {
     expect(diffSectionFingerprints(map3, stage5)).toEqual(['overview']);
   });
 
-  it('includes bundleHash dedupe and staging-to-published seamless promotion in sandbox bootstrap and strict CSP in HTML', () => {
+  it('includes bundleHash dedupe and staging-to-published seamless promotion in sandbox bootstrap and external-friendly CSP in HTML', () => {
     const html = getWorkbenchSandboxIndexHtml();
     const bootstrapJs = getWorkbenchSandboxBootstrapJs();
     expect(html).toContain('<meta http-equiv="Content-Security-Policy"');
+    expect(html).toContain('<meta name="referrer" content="no-referrer" />');
     expect(html).toContain('<script type="module" src="seed-workbench://sandbox/bootstrap.js"></script>');
     expect(html).not.toContain("let activeBundleHash = '';");
+
+    expect(WORKBENCH_SANDBOX_CSP).toContain("script-src 'self' seed-workbench://sandbox");
+    expect(WORKBENCH_SANDBOX_CSP).toContain('https: http: blob:');
+    expect(WORKBENCH_SANDBOX_CSP).toContain("style-src 'self' seed-workbench://sandbox 'unsafe-inline' https: http: blob: data:");
+    expect(WORKBENCH_SANDBOX_CSP).toContain("img-src 'self' seed-workbench://sandbox data: blob: https: http:");
+    expect(WORKBENCH_SANDBOX_CSP).toContain("media-src 'self' seed-workbench://sandbox data: blob: https: http:");
+    expect(WORKBENCH_SANDBOX_CSP).toContain("font-src 'self' seed-workbench://sandbox data: blob: https: http:");
+    expect(WORKBENCH_SANDBOX_CSP).toContain("connect-src 'self' seed-workbench://sandbox https: http: ws: wss: data: blob:");
+    expect(WORKBENCH_SANDBOX_CSP).toContain("frame-src 'self' seed-workbench://sandbox https: http: data: blob:");
+    expect(WORKBENCH_SANDBOX_CSP).toContain("worker-src 'self' seed-workbench://sandbox blob:");
+    expect(WORKBENCH_SANDBOX_CSP).toContain("object-src 'none'");
+    expect(WORKBENCH_SANDBOX_CSP).toContain("base-uri 'none'");
+    expect(WORKBENCH_SANDBOX_CSP).toContain("form-action 'none'");
 
     expect(bootstrapJs).toContain("let activeBundleHash = '';");
     expect(bootstrapJs).toContain("if (activeBundleSource === 'staging' && normalizedSource === 'published')");

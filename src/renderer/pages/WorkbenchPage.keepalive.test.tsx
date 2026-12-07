@@ -24,6 +24,7 @@ type FrameRecord = {
   unmountCount: number;
   active: boolean;
   onRuntimeError: (error: { appId: string; message: string; stack?: string }) => void;
+  onCapabilityRpcState?: (info: { appId: string; failed: boolean }) => void;
 };
 
 const frameRecords = new Map<string, FrameRecord>();
@@ -39,6 +40,7 @@ vi.mock('../features/workbench/WorkbenchSandboxFrame', async () => {
       appId: string;
       active?: boolean;
       onRuntimeError: (error: { appId: string; message: string; stack?: string }) => void;
+      onCapabilityRpcState?: (info: { appId: string; failed: boolean }) => void;
     }) => {
       React.useEffect(() => {
         const existing = frameRecords.get(props.appId);
@@ -46,12 +48,14 @@ vi.mock('../features/workbench/WorkbenchSandboxFrame', async () => {
           existing.mountCount += 1;
           existing.active = Boolean(props.active);
           existing.onRuntimeError = props.onRuntimeError;
+          existing.onCapabilityRpcState = props.onCapabilityRpcState;
         } else {
           frameRecords.set(props.appId, {
             mountCount: 1,
             unmountCount: 0,
             active: Boolean(props.active),
             onRuntimeError: props.onRuntimeError,
+            onCapabilityRpcState: props.onCapabilityRpcState,
           });
         }
         return () => {
@@ -64,6 +68,7 @@ vi.mock('../features/workbench/WorkbenchSandboxFrame', async () => {
       if (rec) {
         rec.active = Boolean(props.active);
         rec.onRuntimeError = props.onRuntimeError;
+        rec.onCapabilityRpcState = props.onCapabilityRpcState;
       }
 
       return (
@@ -655,5 +660,90 @@ describe('WorkbenchPage unbounded per-app iframe keep-alive', () => {
       expect(container.querySelector('[data-slot="workbench-home-skeleton"]')).toBeNull();
       expect(container.querySelector('[data-slot="workbench-hero-dropzone"]')).not.toBeNull();
     });
+  });
+
+  it('reloads only frames with capability RPC failures when plugins become ready or when returning to workbench', async () => {
+    const { workbenchCall } = setupKeepAliveBridge(2);
+    const i18n = i18next.createInstance();
+    void i18n.init({ lng: 'zh-CN', defaultNS: 'app', resources: seedI18nResources, initAsync: false });
+
+    const { rerender } = render(
+      <I18nextProvider i18n={i18n}>
+        <WorkbenchPage resolvedTheme="light" plugins={[]} active />
+      </I18nextProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('mock-sandbox-app-1').getAttribute('data-active')).toBe('true');
+    });
+
+    act(() => {
+      workbenchSidebar.dispatchAction({ type: 'select', appId: 'app-2' });
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId('mock-sandbox-app-2').getAttribute('data-active')).toBe('true');
+    });
+
+    expect(workbenchCall).toHaveBeenCalledWith({ type: 'app.bundle', appId: 'app-1', source: 'published' });
+    expect(frameRecords.get('app-1')?.mountCount).toBe(1);
+    expect(frameRecords.get('app-2')?.mountCount).toBe(1);
+
+    // Mark only app-1 as having encountered a plugin capability failure (app-2 stays healthy).
+    act(() => {
+      frameRecords.get('app-1')?.onCapabilityRpcState?.({ appId: 'app-1', failed: true });
+    });
+
+    // When plugins finish loading capabilities, only app-1 remounts/reloads; healthy app-2 stays untouched.
+    const readyPlugins = [
+      {
+        id: 'com.motusai.seed.edge',
+        name: { en_US: 'Seed Edge', zh_Hans: 'Seed Edge' },
+        description: { en_US: 'Edge', zh_Hans: 'Edge' },
+        labels: ['business'],
+        version: '0.1.0',
+        publisher: 'MotusAI',
+        visibility: 'public' as const,
+        manifestDigest: 'sha256:' + 'a'.repeat(64),
+        capabilities: [
+          { id: 'enterprise_data', version: 1, description: { en_US: 'Data', zh_Hans: '数据' }, methods: [] },
+        ],
+        permissions: [],
+        source: 'installed' as const,
+        publisherType: 'official' as const,
+        status: 'ready' as const,
+        enabled: true,
+      },
+    ];
+    rerender(
+      <I18nextProvider i18n={i18n}>
+        <WorkbenchPage resolvedTheme="light" plugins={readyPlugins} active />
+      </I18nextProvider>,
+    );
+
+    await waitFor(() => {
+      expect(frameRecords.get('app-1')?.mountCount).toBe(2);
+    });
+    expect(frameRecords.get('app-2')?.mountCount).toBe(1);
+
+    // If active app-2 fails while user is away in Plugins page (signing in) and returns, app-2 auto-reloads.
+    act(() => {
+      frameRecords.get('app-2')?.onCapabilityRpcState?.({ appId: 'app-2', failed: true });
+    });
+    rerender(
+      <I18nextProvider i18n={i18n}>
+        <WorkbenchPage resolvedTheme="light" plugins={readyPlugins} active={false} />
+      </I18nextProvider>,
+    );
+    expect(frameRecords.get('app-2')?.mountCount).toBe(1);
+
+    rerender(
+      <I18nextProvider i18n={i18n}>
+        <WorkbenchPage resolvedTheme="light" plugins={readyPlugins} active />
+      </I18nextProvider>,
+    );
+    await waitFor(() => {
+      expect(frameRecords.get('app-2')?.mountCount).toBe(2);
+    });
+    expect(frameRecords.get('app-1')?.mountCount).toBe(2);
   });
 });

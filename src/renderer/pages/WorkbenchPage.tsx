@@ -7,7 +7,7 @@ import {
   X,
 } from 'lucide-react';
 import { AnimatePresence, LayoutGroup } from 'motion/react';
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from '@motus-ai/seed-sdk';
 import { Button, Input, Tooltip, useReducedMotion } from '@motus-ai/seed-sdk/react';
@@ -285,6 +285,7 @@ export function WorkbenchPage({
   const suppressedRestoreIdsRef = useRef<Set<string>>(new Set());
   const restoreTimersRef = useRef<number[]>([]);
   const [frameReloadNonceByAppId, setFrameReloadNonceByAppId] = useState<Record<string, number>>({});
+  const failedCapabilityAppIdsRef = useRef<Set<string>>(new Set());
   const [runtimeErrorsByAppId, setRuntimeErrorsByAppId] = useState<Record<string, WorkbenchRuntimeErrorReport>>({});
 
   const persistRunningAppIds = useCallback((mounted: readonly string[]) => {
@@ -459,6 +460,66 @@ export function WorkbenchPage({
 
   const activeAppId = snapshot?.manifest.activeAppId || snapshot?.manifest.apps[0]?.id || '';
   activeAppIdRef.current = selectingAppIdRef.current ?? scaffoldingAppIdRef.current ?? activeAppId;
+
+  const pluginCapabilitySignature = useMemo(() => {
+    if (!plugins?.length) return '';
+    return plugins
+      .filter((plugin) => plugin.status === 'ready' && plugin.enabled)
+      .map((plugin) => {
+        const caps = (plugin.capabilities ?? [])
+          .map((cap) => cap.id)
+          .sort()
+          .join(',');
+        return `${plugin.id}@${plugin.version}:${caps}`;
+      })
+      .sort()
+      .join('|');
+  }, [plugins]);
+  const prevPluginCapabilitySignatureRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (prevPluginCapabilitySignatureRef.current === null) {
+      prevPluginCapabilitySignatureRef.current = pluginCapabilitySignature;
+      return;
+    }
+    if (prevPluginCapabilitySignatureRef.current === pluginCapabilitySignature) return;
+    prevPluginCapabilitySignatureRef.current = pluginCapabilitySignature;
+    if (failedCapabilityAppIdsRef.current.size === 0) return;
+    const toReload = mountedAppIdsRef.current.filter((id) => failedCapabilityAppIdsRef.current.has(id));
+    if (toReload.length === 0) return;
+    for (const id of toReload) failedCapabilityAppIdsRef.current.delete(id);
+    setFrameReloadNonceByAppId((prev) => {
+      const next = { ...prev };
+      for (const id of toReload) {
+        next[id] = (next[id] ?? 0) + 1;
+      }
+      return next;
+    });
+  }, [pluginCapabilitySignature]);
+
+  const wasWorkbenchActiveRef = useRef(active);
+  useEffect(() => {
+    const wasActive = wasWorkbenchActiveRef.current;
+    wasWorkbenchActiveRef.current = active;
+    if (!active || !activeAppId) return;
+    if (!failedCapabilityAppIdsRef.current.has(activeAppId)) return;
+    if (!wasActive || mountedAppIdsRef.current.includes(activeAppId)) {
+      failedCapabilityAppIdsRef.current.delete(activeAppId);
+      setFrameReloadNonceByAppId((prev) => ({
+        ...prev,
+        [activeAppId]: (prev[activeAppId] ?? 0) + 1,
+      }));
+    }
+  }, [active, activeAppId]);
+
+  const handleCapabilityRpcState = useCallback(({ appId: targetAppId, failed }: { appId: string; failed: boolean }) => {
+    if (!targetAppId) return;
+    if (failed) {
+      failedCapabilityAppIdsRef.current.add(targetAppId);
+    } else {
+      failedCapabilityAppIdsRef.current.delete(targetAppId);
+    }
+  }, []);
+
   const activeEditViewport = (activeAppId && editViewports[activeAppId]) || DEFAULT_EDIT_VIEWPORT;
   const previewDevice = activeEditViewport.device;
   const previewZoom = activeEditViewport.zoom;
@@ -2194,6 +2255,7 @@ export function WorkbenchPage({
                   setLivePreviewMountedAppId(mountedAppId);
                 }
               }}
+              onCapabilityRpcState={handleCapabilityRpcState}
               onRuntimeError={(err) =>
                 setRuntimeErrorsByAppId((prev) => ({
                   ...prev,
