@@ -419,4 +419,21 @@ describe('LocalFileService', () => {
     })
   })
 
+  it('distinguishes invalid root_id, unavailable roots, missing file, and OS permission denial messages', async () => {
+    await expect(service.execute('read', 'workspace', { path: '周报/2026-W49.md' })).rejects.toMatchObject({
+      code: 'filesystem_root_missing',
+      params: { root_id: 'workspace' },
+      message: expect.stringContaining('无效的文件系统根目录标识'),
+    })
+    await expect(service.execute('read', filesystemRoot.id, { path: 'missing.md' })).rejects.toMatchObject({
+      code: 'not_found',
+      message: expect.stringContaining('文件或目录不存在'),
+    })
+    const emptyRootService = new LocalFileService([], backupRoot, async () => undefined)
+    await expect(emptyRootService.execute('read', 'filesystem-0', { path: 'missing.md' })).rejects.toMatchObject({
+      code: 'filesystem_roots_unavailable',
+      message: expect.stringContaining('当前没有可用的文件系统根目录'),
+    })
+  })
+
 })

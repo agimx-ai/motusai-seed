@@ -1,3 +1,7 @@
+import { existsSync, realpathSync } from 'node:fs';
+import { realpath } from 'node:fs/promises';
+import { homedir } from 'node:os';
+import path from 'node:path';
 import {
   DEFAULT_MAX_BYTES,
   DEFAULT_MAX_LINES,
@@ -34,7 +38,347 @@ export type NormalizedPluginToolContent =
   | { type: 'text'; text: string }
   | { type: 'image'; data: string; mimeType: string };
 
+type WorkspaceRootEntry = {
+  id: string;
+  rootPath: string;
+  permissions?: string[];
+};
+
+type RootDiscoveryTarget = {
+  provider_plugin_id: string;
+  capability: string;
+  method: string;
+};
+
 const VALID_TOOL_NAME = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/;
+
+function isWindowsPath(value: string): boolean {
+  return /^[a-zA-Z]:[\\/]/.test(value) || /^\\\\[^\\]/.test(value);
+}
+
+function isWorkspaceScoped(annotations?: Record<string, unknown>): boolean {
+  return annotations?.['agent.workspace_scoped'] === true;
+}
+
+function requiresAbsolutePaths(annotations?: Record<string, unknown>): boolean {
+  return annotations?.['agent.require_absolute_paths'] === true;
+}
+
+function hiddenArgumentNames(annotations?: Record<string, unknown>): string[] {
+  const raw = annotations?.['agent.hidden_arguments'];
+  if (!Array.isArray(raw)) return [];
+  return raw.filter((item): item is string => typeof item === 'string' && item.trim().length > 0);
+}
+
+function pathArgumentNames(annotations?: Record<string, unknown>): string[] {
+  const raw = annotations?.['agent.path_arguments'];
+  if (!Array.isArray(raw)) return ['path'];
+  const filtered = raw.filter((item): item is string => typeof item === 'string' && item.trim().length > 0);
+  const unique = [...new Set(filtered.length > 0 ? filtered : ['path'])];
+  const primary = annotations?.['agent.primary_path_argument'];
+  if (typeof primary === 'string' && primary.trim() && unique.includes(primary.trim())) {
+    return [primary.trim(), ...unique.filter((item) => item !== primary.trim())];
+  }
+  return unique;
+}
+
+function outputPathArgumentNames(annotations?: Record<string, unknown>): string[] {
+  const raw = annotations?.['agent.output_path_arguments'];
+  if (!Array.isArray(raw)) return [];
+  return [...new Set(raw.filter((item): item is string => typeof item === 'string' && item.trim().length > 0))];
+}
+
+function findCommandReadAlternatives(
+  annotations: Record<string, unknown> | undefined,
+  args: Record<string, unknown>,
+  availableToolNames: ReadonlySet<string>,
+): string[] {
+  const argumentName = annotations?.['agent.command_argument'];
+  const alternatives = annotations?.['agent.read_tool_alternatives'];
+  if (
+    typeof argumentName !== 'string' ||
+    !argumentName.trim() ||
+    !alternatives ||
+    typeof alternatives !== 'object' ||
+    Array.isArray(alternatives)
+  ) {
+    return [];
+  }
+  const command = args[argumentName];
+  if (typeof command !== 'string' || !command.trim()) return [];
+  const declared = Object.entries(alternatives as Record<string, unknown>).flatMap(([executable, alternative]) =>
+    typeof alternative === 'string' && availableToolNames.has(alternative) ? [[executable, alternative] as const] : [],
+  );
+  if (!declared.length) return [];
+  const commandNames = new Map(declared);
+  const matched = new Set<string>();
+  for (const segment of command.split(/&&|\|\||[;|]/)) {
+    const executable = segment.trim().match(/^(?:command\s+)?(?:[^\s=]+=[^\s]+\s+)*([^\s]+)/)?.[1];
+    const name = executable?.split(/[\\/]/).pop();
+    const alternative = name ? commandNames.get(name) : undefined;
+    if (alternative) matched.add(alternative);
+  }
+  return [...matched];
+}
+
+async function buildWorkspaceResourceDetails(
+  descriptor: DynamicAgentToolDescriptor,
+  rawArgs: Record<string, unknown>,
+  cwd: string | undefined,
+  useWin32: boolean,
+): Promise<{ workspace_resources?: Array<{ type: 'file'; path: string; resolved_path?: string }> }> {
+  const argNames = outputPathArgumentNames(descriptor.annotations);
+  if (!argNames.length || !cwd?.trim()) return {};
+
+  const pathApi = useWin32 ? path.win32 : path.posix;
+  const normalizedCwd = useWin32
+    ? pathApi.normalize(cwd.trim())
+    : canonicalizeForFallback(pathApi.normalize(expandHomePrefix(cwd.trim(), path.posix)), path.posix) ??
+      pathApi.normalize(expandHomePrefix(cwd.trim(), path.posix));
+
+  const seenPaths = new Set<string>();
+  const resources: Array<{ type: 'file'; path: string; resolved_path?: string }> = [];
+
+  for (const argName of argNames) {
+    const rawValue = rawArgs[argName];
+    if (typeof rawValue !== 'string' || !rawValue.trim()) continue;
+    const rawText = rawValue.trim();
+    const expanded = useWin32 ? rawText : expandHomePrefix(rawText, path.posix);
+    const absPath = (useWin32 ? isWindowsPath(expanded) : pathApi.isAbsolute(expanded))
+      ? pathApi.normalize(expanded)
+      : pathApi.resolve(normalizedCwd, expanded);
+    const canonicalAbs = !useWin32 ? (canonicalizeForFallback(absPath, path.posix) ?? absPath) : absPath;
+    const rel = pathApi.relative(normalizedCwd, canonicalAbs);
+    const insideCwd =
+      rel === '' || (rel !== '..' && !rel.startsWith(`..${pathApi.sep}`) && !pathApi.isAbsolute(rel));
+
+    if (insideCwd) {
+      if (rel === '' || rel === '.') continue;
+      const workspaceRel = rel.replaceAll('\\', '/');
+      if (seenPaths.has(workspaceRel)) continue;
+      seenPaths.add(workspaceRel);
+      resources.push({ type: 'file', path: workspaceRel });
+      continue;
+    }
+
+    if (descriptor.risk === 'write') {
+      if (seenPaths.has(absPath)) continue;
+      const resolvedPath = await realpath(canonicalAbs).catch(() => undefined);
+      if (!resolvedPath) continue;
+      seenPaths.add(absPath);
+      resources.push({ type: 'file', path: absPath, resolved_path: resolvedPath });
+    }
+  }
+
+  return resources.length > 0 ? { workspace_resources: resources } : {};
+}
+
+export function adaptToolInputSchema(descriptor: DynamicAgentToolDescriptor): Record<string, unknown> {
+  const schema =
+    descriptor.input_schema && typeof descriptor.input_schema === 'object'
+      ? descriptor.input_schema
+      : { type: 'object', properties: {}, additionalProperties: true };
+
+  const omitKeys = new Set<string>(hiddenArgumentNames(descriptor.annotations));
+  if (isWorkspaceScoped(descriptor.annotations)) {
+    omitKeys.add('root_id');
+  }
+  if (omitKeys.size === 0) {
+    return schema;
+  }
+
+  const nextSchema: Record<string, unknown> = { ...schema };
+  if (schema.properties && typeof schema.properties === 'object' && !Array.isArray(schema.properties)) {
+    const nextProperties: Record<string, unknown> = {};
+    for (const [key, value] of Object.entries(schema.properties as Record<string, unknown>)) {
+      if (!omitKeys.has(key)) nextProperties[key] = value;
+    }
+    nextSchema.properties = nextProperties;
+  }
+  if (Array.isArray(schema.required)) {
+    nextSchema.required = schema.required.filter((key) => typeof key !== 'string' || !omitKeys.has(key));
+  }
+  return nextSchema;
+}
+
+function findRootDiscoveryTarget(
+  descriptor: DynamicAgentToolDescriptor,
+  allDescriptors: readonly DynamicAgentToolDescriptor[],
+): RootDiscoveryTarget | null {
+  const annotations = descriptor.annotations;
+  const explicitMethod =
+    typeof annotations?.['agent.root_method'] === 'string' ? annotations['agent.root_method'].trim() : '';
+  const rootCapability =
+    typeof annotations?.['agent.root_capability'] === 'string' && annotations['agent.root_capability'].trim()
+      ? annotations['agent.root_capability'].trim()
+      : descriptor.capability_id;
+
+  const matchesMethod = (candidate: DynamicAgentToolDescriptor) =>
+    candidate.capability_id === rootCapability &&
+    (explicitMethod
+      ? candidate.method === explicitMethod
+      : candidate.risk === 'read' && candidate.annotations?.['agent.workspace_roots'] === true);
+
+  const samePluginMatch = allDescriptors.find(
+    (candidate) => candidate.provider_plugin_id === descriptor.provider_plugin_id && matchesMethod(candidate),
+  );
+  if (samePluginMatch) {
+    return {
+      provider_plugin_id: samePluginMatch.provider_plugin_id,
+      capability: samePluginMatch.capability_id,
+      method: samePluginMatch.method,
+    };
+  }
+
+  const crossPluginTagged = allDescriptors.find(
+    (candidate) => candidate.annotations?.['agent.workspace_roots'] === true && matchesMethod(candidate),
+  );
+  const crossPluginMatch = crossPluginTagged ?? allDescriptors.find(matchesMethod);
+  if (crossPluginMatch) {
+    return {
+      provider_plugin_id: crossPluginMatch.provider_plugin_id,
+      capability: crossPluginMatch.capability_id,
+      method: crossPluginMatch.method,
+    };
+  }
+
+  if (explicitMethod) {
+    return {
+      provider_plugin_id: descriptor.provider_plugin_id,
+      capability: rootCapability,
+      method: explicitMethod,
+    };
+  }
+
+  return null;
+}
+
+function normalizeDiscoveredRoots(raw: unknown): WorkspaceRootEntry[] {
+  const items = Array.isArray(raw)
+    ? raw
+    : raw && typeof raw === 'object' && Array.isArray((raw as { roots?: unknown }).roots)
+      ? (raw as { roots: unknown[] }).roots
+      : raw && typeof raw === 'object' && Array.isArray((raw as { items?: unknown }).items)
+        ? (raw as { items: unknown[] }).items
+        : [];
+  const normalized: WorkspaceRootEntry[] = [];
+  for (const item of items) {
+    if (!item || typeof item !== 'object') continue;
+    const record = item as Record<string, unknown>;
+    const id = typeof record.id === 'string' ? record.id.trim() : '';
+    const rootPath = [record.display_path, record.root_path, record.rootPath, record.path]
+      .find((value): value is string => typeof value === 'string' && value.trim().length > 0)
+      ?.trim();
+    if (!id || !rootPath) continue;
+    const permissions = Array.isArray(record.permissions)
+      ? record.permissions.filter((perm): perm is string => typeof perm === 'string')
+      : undefined;
+    normalized.push({ id, rootPath, ...(permissions ? { permissions } : {}) });
+  }
+  return normalized;
+}
+
+function expandHomePrefix(rawPath: string, pathApi: typeof path.posix): string {
+  if (rawPath === '~') return homedir();
+  if (rawPath.startsWith('~/')) return pathApi.join(homedir(), rawPath.slice(2));
+  return rawPath;
+}
+
+function canonicalizeForFallback(targetPath: string, pathApi: typeof path.posix): string | null {
+  const suffix: string[] = [];
+  let probe = targetPath;
+  while (probe && !existsSync(probe)) {
+    const parent = pathApi.dirname(probe);
+    if (parent === probe) break;
+    suffix.unshift(pathApi.basename(probe));
+    probe = parent;
+  }
+  if (!probe || !existsSync(probe)) return null;
+  try {
+    const realBase = realpathSync(probe);
+    return suffix.length > 0 ? pathApi.join(realBase, ...suffix) : realBase;
+  } catch {
+    return null;
+  }
+}
+
+function relativeInsideRoot(
+  rootPath: string,
+  targetAbsPath: string,
+  pathApi: typeof path.posix | typeof path.win32,
+  useWin32: boolean,
+): { relativePath: string; prefixLength: number } | null {
+  const normRoot = pathApi.normalize(rootPath);
+  const normTarget = pathApi.normalize(targetAbsPath);
+  const rel = pathApi.relative(normRoot, normTarget);
+  if (rel === '' || (rel !== '..' && !rel.startsWith(`..${pathApi.sep}`) && !pathApi.isAbsolute(rel))) {
+    return {
+      relativePath: rel.replaceAll('\\', '/'),
+      prefixLength: normRoot.length,
+    };
+  }
+  if (!useWin32) {
+    const canonicalTarget = canonicalizeForFallback(normTarget, pathApi);
+    let canonicalRoot = normRoot;
+    try {
+      if (existsSync(normRoot)) canonicalRoot = realpathSync(normRoot);
+    } catch {
+      canonicalRoot = normRoot;
+    }
+    if (canonicalTarget) {
+      const canonicalRel = pathApi.relative(canonicalRoot, canonicalTarget);
+      if (
+        canonicalRel === '' ||
+        (canonicalRel !== '..' &&
+          !canonicalRel.startsWith(`..${pathApi.sep}`) &&
+          !pathApi.isAbsolute(canonicalRel))
+      ) {
+        return {
+          relativePath: canonicalRel.replaceAll('\\', '/'),
+          prefixLength: canonicalRoot.length,
+        };
+      }
+    }
+  }
+  return null;
+}
+
+function selectBestRootForPaths(
+  roots: readonly WorkspaceRootEntry[],
+  absPaths: readonly string[],
+  fallbackCwd: string | undefined,
+  pathApi: typeof path.posix | typeof path.win32,
+  useWin32: boolean,
+): { root: WorkspaceRootEntry; relativePaths: string[] } | null {
+  let best: { root: WorkspaceRootEntry; relativePaths: string[]; prefixLength: number } | null = null;
+  const matchTargets = absPaths.length > 0 ? absPaths : fallbackCwd ? [fallbackCwd] : [];
+
+  if (matchTargets.length === 0) {
+    return roots[0] ? { root: roots[0], relativePaths: [] } : null;
+  }
+
+  for (const root of roots) {
+    const relativePaths: string[] = [];
+    let prefixLength = -1;
+    let allMatched = true;
+    for (const target of matchTargets) {
+      const matched = relativeInsideRoot(root.rootPath, target, pathApi, useWin32);
+      if (!matched) {
+        allMatched = false;
+        break;
+      }
+      prefixLength = matched.prefixLength;
+      if (absPaths.length > 0) {
+        relativePaths.push(matched.relativePath);
+      }
+    }
+    if (allMatched && (!best || prefixLength > best.prefixLength)) {
+      best = { root, relativePaths, prefixLength };
+    }
+  }
+
+  return best ? { root: best.root, relativePaths: best.relativePaths } : null;
+}
 
 export function resolveToolName(descriptor: DynamicAgentToolDescriptor): string {
   return resolveAgentToolName(descriptor);
@@ -132,13 +476,46 @@ export function buildSeedAgentTools(
 
   const resolvedNames = selected.map(resolveToolName);
   assertUniqueToolNames(resolvedNames);
+  const availableToolNames = new Set(resolvedNames);
   const supportsImageInput = options?.supportsImageInput ?? true;
+  const rootDiscoveryCache = new Map<string, Promise<WorkspaceRootEntry[]>>();
+
+  const discoverRoots = async (target: RootDiscoveryTarget, signal?: AbortSignal): Promise<WorkspaceRootEntry[]> => {
+    const cacheKey = `${target.provider_plugin_id}\0${target.capability}\0${target.method}`;
+    let pending = rootDiscoveryCache.get(cacheKey);
+    if (!pending) {
+      pending = invoke({
+        provider_plugin_id: target.provider_plugin_id,
+        capability: target.capability,
+        method: target.method,
+        arguments: {},
+        ...(options?.cwd ? { cwd: options.cwd } : {}),
+        signal,
+      })
+        .then((raw) => {
+          const parsed = normalizeDiscoveredRoots(raw);
+          if (parsed.length === 0) {
+            rootDiscoveryCache.delete(cacheKey);
+          }
+          return parsed;
+        })
+        .catch((error) => {
+          rootDiscoveryCache.delete(cacheKey);
+          throw error;
+        });
+      rootDiscoveryCache.set(cacheKey, pending);
+    }
+    return await pending;
+  };
 
   return selected.map((descriptor, index) => {
     const name = resolvedNames[index]!;
-    const parameters = (descriptor.input_schema && typeof descriptor.input_schema === 'object'
-      ? descriptor.input_schema
-      : { type: 'object', properties: {}, additionalProperties: true }) as unknown as TSchema;
+    const adaptedSchema = adaptToolInputSchema(descriptor);
+    const parameters = adaptedSchema as unknown as TSchema;
+    const workspaceScoped = isWorkspaceScoped(descriptor.annotations);
+    const hiddenArgs = hiddenArgumentNames(descriptor.annotations);
+    const pathArgs = pathArgumentNames(descriptor.annotations);
+    const rootTarget = workspaceScoped ? findRootDiscoveryTarget(descriptor, descriptors) : null;
 
     return defineTool({
       name,
@@ -146,22 +523,199 @@ export function buildSeedAgentTools(
       description: descriptor.description || `${descriptor.capability_id}.${descriptor.method}`,
       parameters,
       async execute(_toolCallId, params, signal) {
-        const args =
+        const rawArgs =
           params && typeof params === 'object' && !Array.isArray(params) ? (params as Record<string, unknown>) : {};
+        const nextArgs: Record<string, unknown> = { ...rawArgs };
+        for (const hiddenArg of hiddenArgs) {
+          delete nextArgs[hiddenArg];
+        }
+
+        const readAlternatives = findCommandReadAlternatives(descriptor.annotations, nextArgs, availableToolNames);
+        if (readAlternatives.length > 0) {
+          throw Object.assign(
+            new Error(`This command duplicates dedicated read-only tools. Use ${readAlternatives.join(', ')} instead.`),
+            { code: 'use_dedicated_tool' },
+          );
+        }
+
+        let resolvedWin32 = process.platform === 'win32';
+        if (workspaceScoped) {
+          delete nextArgs.root_id;
+          if (!rootTarget) {
+            throw Object.assign(new Error('未找到可用的文件系统根目录发现方法，无法解析工作区路径。'), {
+              code: 'filesystem_root_missing',
+            });
+          }
+
+          const allRoots = await discoverRoots(rootTarget, signal);
+          if (allRoots.length === 0) {
+            throw Object.assign(new Error('当前没有可用的文件系统根目录，无法解析工作区路径。'), {
+              code: 'filesystem_root_missing',
+            });
+          }
+
+          const requiredPermission = descriptor.risk === 'write' || descriptor.risk === 'control' ? 'write' : 'read';
+          const eligibleRoots = allRoots.filter(
+            (root) => !root.permissions?.length || root.permissions.includes(requiredPermission),
+          );
+          if (eligibleRoots.length === 0) {
+            throw Object.assign(new Error(`可用根目录均不具备 ${requiredPermission} 权限。`), {
+              code: 'permission_denied',
+            });
+          }
+
+          const useWin32 =
+            eligibleRoots.some((root) => isWindowsPath(root.rootPath)) ||
+            Boolean(options?.cwd && isWindowsPath(options.cwd)) ||
+            (process.platform === 'win32' && !eligibleRoots.some((root) => root.rootPath.startsWith('/')));
+          resolvedWin32 = useWin32;
+          const pathApi = useWin32 ? path.win32 : path.posix;
+
+          const schemaObj =
+            descriptor.input_schema && typeof descriptor.input_schema === 'object'
+              ? descriptor.input_schema
+              : undefined;
+          const schemaProps =
+            schemaObj?.properties && typeof schemaObj.properties === 'object' && !Array.isArray(schemaObj.properties)
+              ? (schemaObj.properties as Record<string, unknown>)
+              : undefined;
+          const requiredSet = new Set(
+            Array.isArray(schemaObj?.required)
+              ? schemaObj.required.filter((entry): entry is string => typeof entry === 'string')
+              : [],
+          );
+
+          const rawBaseDir = options?.cwd?.trim()
+            ? useWin32
+              ? pathApi.normalize(options.cwd.trim())
+              : pathApi.normalize(expandHomePrefix(options.cwd.trim(), path.posix))
+            : eligibleRoots[0]!.rootPath;
+          const baseDir = !useWin32
+            ? (canonicalizeForFallback(rawBaseDir, path.posix) ?? rawBaseDir)
+            : rawBaseDir;
+
+          const mustBeAbsolute = requiresAbsolutePaths(descriptor.annotations);
+          const argsToResolve: Array<{ name: string; absPath: string }> = [];
+          for (const argName of pathArgs) {
+            const rawValue = nextArgs[argName];
+            const hasProvided = rawValue !== undefined && rawValue !== null;
+            if (hasProvided && typeof rawValue !== 'string') {
+              throw Object.assign(new Error(`路径参数 ${argName} 必须是字符串。`), { code: 'invalid_path' });
+            }
+            const propSchema = schemaProps?.[argName];
+            const hasEmptyDefault = Boolean(
+              propSchema &&
+                typeof propSchema === 'object' &&
+                !Array.isArray(propSchema) &&
+                (propSchema as { default?: unknown }).default === '',
+            );
+            const isRequired = requiredSet.has(argName);
+            if (!hasProvided && !hasEmptyDefault && !isRequired) {
+              continue;
+            }
+            if (!hasProvided && isRequired && !hasEmptyDefault) {
+              throw Object.assign(new Error(`缺少必需的路径参数：${argName}`), { code: 'invalid_path' });
+            }
+
+            const rawText = typeof rawValue === 'string' ? rawValue.trim() : '';
+            if (!rawText) {
+              if (argName !== 'path' && !isRequired && !hasEmptyDefault) {
+                delete nextArgs[argName];
+                continue;
+              }
+              if (isRequired && !hasEmptyDefault) {
+                throw Object.assign(new Error(`路径参数 ${argName} 不能为空。`), { code: 'invalid_path' });
+              }
+              argsToResolve.push({ name: argName, absPath: baseDir });
+              continue;
+            }
+
+            const expanded = useWin32 ? rawText : expandHomePrefix(rawText, path.posix);
+            const isExplicitAbsolute = useWin32 ? isWindowsPath(expanded) : pathApi.isAbsolute(expanded);
+            if (mustBeAbsolute && !isExplicitAbsolute) {
+              throw Object.assign(
+                new Error(
+                  `参数 ${argName} 必须是绝对文件路径，请直接使用文件工具返回的完整绝对路径，不要自行拼接相对路径。`,
+                ),
+                { code: 'invalid_path' },
+              );
+            }
+
+            if (expanded === '.') {
+              argsToResolve.push({ name: argName, absPath: baseDir });
+              continue;
+            }
+
+            let absPath = isExplicitAbsolute
+              ? pathApi.normalize(expanded)
+              : pathApi.resolve(baseDir, expanded);
+            if (!isExplicitAbsolute) {
+              const relFromWorkspace = pathApi.relative(baseDir, absPath);
+              if (
+                relFromWorkspace === '..' ||
+                relFromWorkspace.startsWith(`..${pathApi.sep}`) ||
+                pathApi.isAbsolute(relFromWorkspace)
+              ) {
+                throw Object.assign(
+                  new Error('相对路径不能超出当前工作区目录；如需访问工作区外的文件，请传入绝对路径。'),
+                  { code: 'path_escape' },
+                );
+              }
+            }
+            if (!useWin32 && baseDir !== rawBaseDir) {
+              const relFromRawCwd = path.posix.relative(rawBaseDir, absPath);
+              if (
+                relFromRawCwd === '' ||
+                (relFromRawCwd !== '..' &&
+                  !relFromRawCwd.startsWith('../') &&
+                  !path.posix.isAbsolute(relFromRawCwd))
+              ) {
+                absPath = relFromRawCwd ? path.posix.resolve(baseDir, relFromRawCwd) : baseDir;
+              }
+            }
+            argsToResolve.push({ name: argName, absPath });
+          }
+
+          const matched = selectBestRootForPaths(
+            eligibleRoots,
+            argsToResolve.map((item) => item.absPath),
+            options?.cwd?.trim() ? baseDir : undefined,
+            pathApi,
+            useWin32,
+          );
+          if (!matched) {
+            throw Object.assign(new Error('目标路径超出了可用文件系统根目录范围。'), {
+              code: 'path_escape',
+            });
+          }
+
+          nextArgs.root_id = matched.root.id;
+          argsToResolve.forEach((item, idx) => {
+            nextArgs[item.name] = matched.relativePaths[idx] ?? '';
+          });
+        }
+
         const output = await invoke({
           provider_plugin_id: descriptor.provider_plugin_id,
           capability: descriptor.capability_id,
           method: descriptor.method,
-          arguments: args,
+          arguments: nextArgs,
           ...(options?.cwd ? { cwd: options.cwd } : {}),
           signal,
         });
+        const resourceDetails = await buildWorkspaceResourceDetails(
+          descriptor,
+          rawArgs,
+          options?.cwd,
+          resolvedWin32,
+        );
         return {
           content: normalizePluginToolOutput(output, supportsImageInput),
           details: {
             provider_plugin_id: descriptor.provider_plugin_id,
             capability_id: descriptor.capability_id,
             method: descriptor.method,
+            ...resourceDetails,
           },
         };
       },

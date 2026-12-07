@@ -1,10 +1,27 @@
-import { describe, expect, it, vi } from 'vitest';
+import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { SeedInvocation } from '@motus-ai/seed-sdk';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { BUILTIN_FILES_PLUGIN_ID } from '../shared/builtin-capabilities';
+import { FileBroker } from '../main/brokers/files';
+import { BuiltinCapabilityRegistry } from '../main/builtin-capabilities';
+import { resolveAgentToolName } from '../shared/agent-runtime';
 import {
+  adaptToolInputSchema,
   assertUniqueToolNames,
   buildSeedAgentTools,
   filterToolsByPolicy,
   type DynamicAgentToolDescriptor,
 } from './seed-tools.mjs';
+
+const tempDirs: string[] = [];
+
+afterEach(async () => {
+  while (tempDirs.length) {
+    await rm(tempDirs.pop()!, { recursive: true, force: true });
+  }
+});
 
 const sampleTools: DynamicAgentToolDescriptor[] = [
   {
@@ -174,6 +191,542 @@ describe('builtin agent dynamic seed tools', () => {
         method: 'run_bash_command',
         arguments: { command: 'pwd' },
         cwd: '/tmp/seed-agent-cwd',
+      }),
+    );
+  });
+
+  it('hides root_id and hidden arguments from model schema without mutating the original descriptor', () => {
+    const descriptor: DynamicAgentToolDescriptor = {
+      provider_plugin_id: BUILTIN_FILES_PLUGIN_ID,
+      capability_id: 'files',
+      method: 'write_file',
+      tool_name: 'write_file',
+      description: 'Write a file',
+      risk: 'write',
+      annotations: {
+        'agent.tool': true,
+        'agent.workspace_scoped': true,
+        'agent.root_method': 'list_filesystem_roots',
+        'agent.hidden_arguments': ['expected_sha256', 'expected_hash'],
+      },
+      input_schema: {
+        type: 'object',
+        properties: {
+          root_id: { type: 'string' },
+          path: { type: 'string' },
+          content: { type: 'string' },
+          expected_sha256: { type: 'string' },
+        },
+        required: ['root_id', 'path', 'content'],
+        additionalProperties: false,
+      },
+    };
+
+    const adapted = adaptToolInputSchema(descriptor) as {
+      properties: Record<string, unknown>;
+      required: string[];
+    };
+    expect(Object.keys(adapted.properties)).toEqual(['path', 'content']);
+    expect(adapted.required).toEqual(['path', 'content']);
+    // Original descriptor remains untouched
+    expect((descriptor.input_schema as { required: string[] }).required).toEqual(['root_id', 'path', 'content']);
+    expect((descriptor.input_schema as { properties: Record<string, unknown> }).properties.root_id).toBeTruthy();
+  });
+
+  it('dynamically discovers custom root IDs, strips guessed root_id, resolves cwd/relative/Windows paths, and supports cross-plugin root discovery', async () => {
+    const descriptors: DynamicAgentToolDescriptor[] = [
+      {
+        provider_plugin_id: BUILTIN_FILES_PLUGIN_ID,
+        capability_id: 'files',
+        method: 'list_filesystem_roots',
+        tool_name: 'list_filesystem_roots',
+        description: 'List roots',
+        risk: 'read',
+        annotations: {
+          'agent.tool': true,
+          'agent.hidden': true,
+          'agent.workspace_roots': true,
+        },
+        input_schema: { type: 'object', additionalProperties: false },
+      },
+      {
+        provider_plugin_id: BUILTIN_FILES_PLUGIN_ID,
+        capability_id: 'files',
+        method: 'list_directory',
+        tool_name: 'list_directory',
+        description: 'List directory',
+        risk: 'read',
+        annotations: {
+          'agent.tool': true,
+          'agent.workspace_scoped': true,
+          'agent.root_method': 'list_filesystem_roots',
+          'agent.hidden_arguments': ['respect_system_visibility'],
+        },
+        input_schema: {
+          type: 'object',
+          properties: {
+            root_id: { type: 'string' },
+            path: { type: 'string', default: '' },
+            respect_system_visibility: { type: 'boolean' },
+          },
+          required: ['root_id'],
+          additionalProperties: false,
+        },
+      },
+      {
+        provider_plugin_id: BUILTIN_FILES_PLUGIN_ID,
+        capability_id: 'files',
+        method: 'read_file',
+        tool_name: 'read_file',
+        description: 'Read file',
+        risk: 'read',
+        annotations: {
+          'agent.tool': true,
+          'agent.workspace_scoped': true,
+          'agent.root_method': 'list_filesystem_roots',
+        },
+        input_schema: {
+          type: 'object',
+          properties: { root_id: { type: 'string' }, path: { type: 'string' } },
+          required: ['root_id', 'path'],
+          additionalProperties: false,
+        },
+      },
+      {
+        provider_plugin_id: 'com.motusai.seed.office',
+        capability_id: 'office',
+        method: 'inspect_office_document',
+        tool_name: 'inspect_office_document',
+        description: 'Inspect Office document',
+        risk: 'read',
+        annotations: {
+          'agent.tool': true,
+          'agent.workspace_scoped': true,
+          'agent.root_capability': 'files',
+          'agent.root_method': 'list_filesystem_roots',
+          'agent.path_arguments': ['document_path'],
+        },
+        input_schema: {
+          type: 'object',
+          properties: {
+            root_id: { type: 'string' },
+            inspection: { type: 'string' },
+            document_path: { type: 'string' },
+          },
+          required: ['root_id'],
+          additionalProperties: false,
+        },
+      },
+    ];
+
+    const posixInvoker = vi.fn(async ({ capability, method }: { capability: string; method: string }) => {
+      if (capability === 'files' && method === 'list_filesystem_roots') {
+        return [
+          { id: 'system-root', display_path: '/', permissions: ['read', 'write'] },
+          { id: 'vault-root-99', display_path: '/Users/alice/Vault', permissions: ['read', 'write'] },
+        ];
+      }
+      return { ok: true };
+    });
+
+    const tools = buildSeedAgentTools(descriptors, 'all', posixInvoker, {
+      cwd: '/Users/alice/Vault',
+    });
+    // Hidden root discovery tool is NOT exposed to the model
+    expect(tools.map((t) => t.name)).toEqual(['list_directory', 'read_file', 'inspect_office_document']);
+
+    // Default empty path resolves to cwd -> most specific root 'vault-root-99' with relative ''
+    await tools[0]!.execute(
+      'c1',
+      { root_id: 'workspace', respect_system_visibility: true },
+      undefined,
+      undefined,
+      undefined as never,
+    );
+    expect(posixInvoker).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        capability: 'files',
+        method: 'list_directory',
+        arguments: { root_id: 'vault-root-99', path: '' },
+      }),
+    );
+
+    // Relative path with ./ and guessed root_id 'local' resolves cleanly inside vault-root-99
+    await tools[1]!.execute(
+      'c2',
+      { root_id: 'local', path: './周报/2026-W49.md' },
+      undefined,
+      undefined,
+      undefined as never,
+    );
+    expect(posixInvoker).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        capability: 'files',
+        method: 'read_file',
+        arguments: { root_id: 'vault-root-99', path: '周报/2026-W49.md' },
+      }),
+    );
+
+    // Cross-plugin office tool reuses cached root discovery and omits optional document_path when not provided
+    await tools[2]!.execute('c3', { inspection: 'schema' }, undefined, undefined, undefined as never);
+    expect(posixInvoker).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        provider_plugin_id: 'com.motusai.seed.office',
+        capability: 'office',
+        method: 'inspect_office_document',
+        arguments: { inspection: 'schema', root_id: 'vault-root-99' },
+      }),
+    );
+    // list_filesystem_roots was discovered dynamically ONCE across all 3 calls in this run
+    expect(posixInvoker.mock.calls.filter(([req]) => req.method === 'list_filesystem_roots')).toHaveLength(1);
+
+    // Windows multi-drive roots select matching drive and convert to forward-slash relative path
+    const winInvoker = vi.fn(async ({ method }: { method: string }) => {
+      if (method === 'list_filesystem_roots') {
+        return [
+          { id: 'win-c', display_path: 'C:\\', permissions: ['read', 'write'] },
+          { id: 'win-d', display_path: 'D:\\', permissions: ['read', 'write'] },
+        ];
+      }
+      return { ok: true };
+    });
+    const winTools = buildSeedAgentTools(descriptors, 'all', winInvoker, { cwd: 'D:\\Obsidian\\Vault' });
+    await winTools[1]!.execute('c4', { path: '周报\\template.md' }, undefined, undefined, undefined as never);
+    expect(winInvoker).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        method: 'read_file',
+        arguments: { root_id: 'win-d', path: 'Obsidian/Vault/周报/template.md' },
+      }),
+    );
+  });
+
+  it('completes workspace weekly report list/find/read/mkdir/write/edit E2E against real BuiltinFilesService and FileBroker without root_id from model', async () => {
+    const tempBase = await mkdtemp(join(tmpdir(), 'seed-obsidian-vault-'));
+    tempDirs.push(tempBase);
+    const vaultDir = join(tempBase, 'ObsidianVault');
+    await mkdir(join(vaultDir, '周报'), { recursive: true });
+    await writeFile(join(vaultDir, '周报', '2026-W49.md'), '# W49 周报\n- 完成插件架构升级\n', 'utf8');
+    await writeFile(join(vaultDir, '周报', '模板.md'), '# {{week}} 周报\n- 本周事项\n', 'utf8');
+
+    const broker = new FileBroker(
+      () => ({ backup_root: join(tempBase, 'backups') }),
+      async () => undefined,
+    );
+    const registry = new BuiltinCapabilityRegistry({ fileBroker: broker, dataRoot: tempBase });
+    await registry.start(BUILTIN_FILES_PLUGIN_ID);
+
+    try {
+      const descriptors: DynamicAgentToolDescriptor[] = [];
+      for (const cap of registry.capabilityDefinitions(BUILTIN_FILES_PLUGIN_ID)) {
+        for (const method of cap.methods) {
+          if (method.annotations?.['agent.tool'] !== true) continue;
+          descriptors.push({
+            provider_plugin_id: BUILTIN_FILES_PLUGIN_ID,
+            capability_id: cap.id,
+            method: method.name,
+            tool_name: resolveAgentToolName({
+              capability_id: cap.id,
+              method: method.name,
+              annotations: method.annotations,
+            }),
+            description: `${cap.id}.${method.name}`,
+            risk: method.risk,
+            ...(method.inputSchema ? { input_schema: method.inputSchema } : {}),
+            ...(method.annotations ? { annotations: method.annotations } : {}),
+          });
+        }
+      }
+
+      const tools = buildSeedAgentTools(
+        descriptors,
+        'all',
+        async (req) =>
+          await registry.invoke(req.provider_plugin_id, req.capability, req.method, {
+            request_id: `req-${Math.random().toString(36).slice(2)}`,
+            arguments: req.arguments,
+          } as SeedInvocation),
+        { cwd: vaultDir },
+      );
+
+      const toolByName = new Map(tools.map((t) => [t.name, t]));
+      expect(toolByName.has('list_filesystem_roots')).toBe(false);
+
+      // 1. List workspace root without root_id or path
+      const listed = await toolByName.get('list_directory')!.execute('t1', {}, undefined, undefined, undefined as never);
+      expect((listed.content[0] as { text: string }).text).toContain('周报');
+
+      // 2. Find weekly reports using relative folder
+      const found = await toolByName
+        .get('find_files')!
+        .execute('t2', { path: '周报', pattern: '*.md' }, undefined, undefined, undefined as never);
+      expect((found.content[0] as { text: string }).text).toContain('2026-W49.md');
+
+      // 3. Read existing weekly report without root_id
+      const readPrev = await toolByName
+        .get('read_file')!
+        .execute('t3', { path: '周报/2026-W49.md' }, undefined, undefined, undefined as never);
+      expect((readPrev.content[0] as { text: string }).text).toContain('完成插件架构升级');
+
+      // 4. Create subfolder, write next week's report, and edit it
+      await toolByName
+        .get('create_directory')!
+        .execute('t4', { path: '周报/归档' }, undefined, undefined, undefined as never);
+      const written = await toolByName
+        .get('write_file')!
+        .execute(
+          't5',
+          { path: '周报/归档/2026-W50.md', content: '# 2026-W50 周报\n- 待补充\n', create_only: true },
+          undefined,
+          undefined,
+          undefined as never,
+        );
+      expect(written.details).toMatchObject({
+        workspace_resources: [{ type: 'file', path: '周报/归档/2026-W50.md' }],
+      });
+      await toolByName
+        .get('edit_file')!
+        .execute(
+          't6',
+          {
+            path: '周报/归档/2026-W50.md',
+            edits: [{ oldText: '- 待补充', newText: '- 完成 Obsidian 根目录解析修复' }],
+          },
+          undefined,
+          undefined,
+          undefined as never,
+        );
+
+      const writtenContent = await readFile(join(vaultDir, '周报', '归档', '2026-W50.md'), 'utf8');
+      expect(writtenContent).toBe('# 2026-W50 周报\n- 完成 Obsidian 根目录解析修复\n');
+
+      // 5. Missing file inside valid workspace returns not_found, NOT filesystem_root_missing
+      await expect(
+        toolByName
+          .get('read_file')!
+          .execute('t7', { path: '周报/not-exist.md' }, undefined, undefined, undefined as never),
+      ).rejects.toMatchObject({ code: 'not_found' });
+    } finally {
+      registry.stopAll();
+      broker.dispose();
+    }
+  });
+
+  it('enforces relative-path workspace containment, require_absolute_paths, optional empty path omission, and read_tool_alternatives', async () => {
+    const descriptors: DynamicAgentToolDescriptor[] = [
+      {
+        provider_plugin_id: BUILTIN_FILES_PLUGIN_ID,
+        capability_id: 'files',
+        method: 'list_filesystem_roots',
+        tool_name: 'list_filesystem_roots',
+        description: 'List roots',
+        risk: 'read',
+        annotations: {
+          'agent.tool': true,
+          'agent.hidden': true,
+          'agent.workspace_roots': true,
+        },
+        input_schema: { type: 'object', additionalProperties: false },
+      },
+      {
+        provider_plugin_id: BUILTIN_FILES_PLUGIN_ID,
+        capability_id: 'files',
+        method: 'list_directory',
+        tool_name: 'list_directory',
+        description: 'List directory',
+        risk: 'read',
+        annotations: {
+          'agent.tool': true,
+          'agent.workspace_scoped': true,
+          'agent.root_method': 'list_filesystem_roots',
+        },
+        input_schema: {
+          type: 'object',
+          properties: { root_id: { type: 'string' }, path: { type: 'string', default: '' } },
+          required: ['root_id'],
+          additionalProperties: false,
+        },
+      },
+      {
+        provider_plugin_id: BUILTIN_FILES_PLUGIN_ID,
+        capability_id: 'files',
+        method: 'find_files',
+        tool_name: 'find_files',
+        description: 'Find files',
+        risk: 'read',
+        annotations: {
+          'agent.tool': true,
+          'agent.workspace_scoped': true,
+          'agent.root_method': 'list_filesystem_roots',
+        },
+        input_schema: {
+          type: 'object',
+          properties: { root_id: { type: 'string' }, pattern: { type: 'string' }, path: { type: 'string', default: '' } },
+          required: ['root_id', 'pattern'],
+          additionalProperties: false,
+        },
+      },
+      {
+        provider_plugin_id: BUILTIN_FILES_PLUGIN_ID,
+        capability_id: 'files',
+        method: 'read_file',
+        tool_name: 'read_file',
+        description: 'Read file',
+        risk: 'read',
+        annotations: {
+          'agent.tool': true,
+          'agent.workspace_scoped': true,
+          'agent.root_method': 'list_filesystem_roots',
+        },
+        input_schema: {
+          type: 'object',
+          properties: { root_id: { type: 'string' }, path: { type: 'string' } },
+          required: ['root_id', 'path'],
+          additionalProperties: false,
+        },
+      },
+      {
+        provider_plugin_id: 'com.motusai.seed.office',
+        capability_id: 'office',
+        method: 'write_office_document',
+        tool_name: 'write_office_document',
+        description: 'Write Office document',
+        risk: 'write',
+        annotations: {
+          'agent.tool': true,
+          'agent.workspace_scoped': true,
+          'agent.require_absolute_paths': true,
+          'agent.root_capability': 'files',
+          'agent.root_method': 'list_filesystem_roots',
+          'agent.path_arguments': ['document_path', 'output_path', 'source_path'],
+          'agent.primary_path_argument': 'document_path',
+        },
+        input_schema: {
+          type: 'object',
+          properties: {
+            root_id: { type: 'string' },
+            operation: { type: 'string' },
+            document_path: { type: 'string' },
+            output_path: { type: 'string' },
+            source_path: { type: 'string' },
+          },
+          required: ['root_id', 'operation', 'document_path'],
+          additionalProperties: false,
+        },
+      },
+      {
+        provider_plugin_id: 'builtin.terminal',
+        capability_id: 'terminal',
+        method: 'run_bash_command',
+        tool_name: 'run_bash_command',
+        description: 'Run bash command',
+        risk: 'control',
+        annotations: {
+          'agent.tool': true,
+          'agent.tool_name': 'run_bash_command',
+          'agent.command_argument': 'command',
+          'agent.read_tool_alternatives': {
+            pwd: 'list_filesystem_roots',
+            ls: 'list_directory',
+            find: 'find_files',
+          },
+        },
+        input_schema: {
+          type: 'object',
+          properties: { command: { type: 'string' } },
+          required: ['command'],
+          additionalProperties: false,
+        },
+      },
+    ];
+
+    const invoker = vi.fn(async ({ capability, method }: { capability: string; method: string }) => {
+      if (capability === 'files' && method === 'list_filesystem_roots') {
+        return [{ id: 'filesystem-0', display_path: '/', permissions: ['read', 'write'] }];
+      }
+      return { ok: true };
+    });
+
+    const tools = buildSeedAgentTools(descriptors, 'all', invoker, {
+      cwd: '/Users/alice/Vault',
+    });
+    const byName = new Map(tools.map((t) => [t.name, t]));
+
+    // 1. Relative traversal outside cwd is blocked even though filesystem-0 root is '/'
+    await expect(
+      byName.get('read_file')!.execute('e1', { path: '../outside.md' }, undefined, undefined, undefined as never),
+    ).rejects.toMatchObject({ code: 'path_escape' });
+
+    // 2. Explicit absolute path outside cwd within '/' is still allowed
+    await byName
+      .get('read_file')!
+      .execute('e2', { path: '/Users/alice/Downloads/notes.md' }, undefined, undefined, undefined as never);
+    expect(invoker).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        method: 'read_file',
+        arguments: { root_id: 'filesystem-0', path: 'Users/alice/Downloads/notes.md' },
+      }),
+    );
+
+    // 3. agent.require_absolute_paths rejects relative paths and empty required path, ignores empty optional output_path
+    await expect(
+      byName
+        .get('write_office_document')!
+        .execute(
+          'e3',
+          { operation: 'set', document_path: 'reports/q1.docx' },
+          undefined,
+          undefined,
+          undefined as never,
+        ),
+    ).rejects.toMatchObject({ code: 'invalid_path' });
+
+    await expect(
+      byName
+        .get('write_office_document')!
+        .execute('e4', { operation: 'set', document_path: '' }, undefined, undefined, undefined as never),
+    ).rejects.toMatchObject({ code: 'invalid_path' });
+
+    await byName.get('write_office_document')!.execute(
+      'e5',
+      {
+        operation: 'set',
+        document_path: '/Users/alice/Vault/reports/q1.docx',
+        output_path: '',
+      },
+      undefined,
+      undefined,
+      undefined as never,
+    );
+    expect(invoker).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        capability: 'office',
+        method: 'write_office_document',
+        arguments: {
+          operation: 'set',
+          root_id: 'filesystem-0',
+          document_path: 'Users/alice/Vault/reports/q1.docx',
+        },
+      }),
+    );
+
+    // 4. agent.read_tool_alternatives intercepts ls/find in compound bash commands, allows pwd (hidden alternative) and git status
+    await expect(
+      byName
+        .get('run_bash_command')!
+        .execute('e6', { command: 'FOO=bar ls -la && find . -name "*.md"' }, undefined, undefined, undefined as never),
+    ).rejects.toMatchObject({
+      code: 'use_dedicated_tool',
+      message: expect.stringContaining('list_directory, find_files'),
+    });
+
+    await byName
+      .get('run_bash_command')!
+      .execute('e7', { command: 'pwd && git status' }, undefined, undefined, undefined as never);
+    expect(invoker).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        capability: 'terminal',
+        method: 'run_bash_command',
+        arguments: { command: 'pwd && git status' },
       }),
     );
   });

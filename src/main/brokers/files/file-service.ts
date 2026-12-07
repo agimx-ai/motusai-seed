@@ -82,7 +82,11 @@ const sensitiveNames = [
 const searchableExtensions = new Set(['.txt', '.md', '.json', '.yaml', '.yml', '.toml', '.ini', '.csv', '.tsv', '.ts', '.tsx', '.js', '.jsx', '.css', '.html', '.xml', '.py', '.swift', '.java', '.cs', '.cpp', '.c', '.h', '.go', '.rs', '.sql'])
 
 export class LocalFileError extends Error {
-  constructor(readonly code: string, message: string) {
+  constructor(
+    readonly code: string,
+    message: string,
+    readonly params?: Record<string, string | number | boolean>,
+  ) {
     super(message)
     this.name = 'LocalFileError'
   }
@@ -214,8 +218,17 @@ export class LocalFileService {
   }
 
   private root(id: string, permission: 'read' | 'write') {
+    if (!this.roots.length) {
+      throw new LocalFileError('filesystem_roots_unavailable', '当前没有可用的文件系统根目录。')
+    }
     const root = this.roots.find((candidate) => candidate.id === id)
-    if (!root) throw new LocalFileError('filesystem_root_missing', '文件系统根目录不可用。')
+    if (!root) {
+      throw new LocalFileError(
+        'filesystem_root_missing',
+        `无效的文件系统根目录标识（root_id: "${id}"）。请先通过根目录发现接口获取有效 root_id，此错误并非文件不存在或系统权限不足。`,
+        { root_id: id },
+      )
+    }
     if (!root.permissions.includes(permission)) throw new LocalFileError('permission_denied', `该目录没有${permission === 'read' ? '读取' : '写入'}权限。`)
     return root
   }

@@ -4702,7 +4702,7 @@ export class SeedRuntime {
     }
     if (service === 'seed.agent.tools.list') {
       const locale = resolveSeedLocale(this.store.languagePreference());
-      return this.listAuthorizedAgentToolEntries().map(({ plugin, capability, method, toolName }) => {
+      return this.listAuthorizedAgentToolEntries({ includeHidden: true }).map(({ plugin, capability, method, toolName }) => {
         const displayName = resolveSeedLocalizedText(method.display_name, locale, '').trim();
         return {
           provider_plugin_id: plugin.package_id,
@@ -4735,7 +4735,12 @@ export class SeedRuntime {
         ? this.pluginCapabilityCatalog
             .capabilities(plugin)
             .find((capability) => capability.id === input.capability && capability.exposure !== 'local')
-            ?.methods.find((method) => method.name === input.method && method.annotations?.['agent.tool'] === true)
+            ?.methods.find(
+              (method) =>
+                method.name === input.method &&
+                method.annotations?.['agent.tool'] === true &&
+                (!method.platforms || method.platforms.some((platform) => platform === process.platform)),
+            )
         : undefined;
       if (!declared) {
         throw Object.assign(new Error(`Tool ${input.capability}.${input.method} is unavailable or not opted in.`), {
@@ -5871,7 +5876,8 @@ export class SeedRuntime {
     return { ok: true };
   }
 
-  private listAuthorizedAgentToolEntries() {
+  private listAuthorizedAgentToolEntries(options?: { includeHidden?: boolean }) {
+    const includeHidden = options?.includeHidden === true;
     const entries: Array<{
       plugin: SeedPluginRuntimeDefinition;
       capability: ReturnType<PluginCapabilityCatalog['capabilities']>[number];
@@ -5884,7 +5890,8 @@ export class SeedRuntime {
         if (capability.exposure === 'local') continue;
         for (const method of capability.methods) {
           if (method.annotations?.['agent.tool'] !== true) continue;
-          if (method.annotations?.['agent.hidden'] === true) continue;
+          if (method.platforms && !method.platforms.some((platform) => platform === process.platform)) continue;
+          if (!includeHidden && method.annotations?.['agent.hidden'] === true) continue;
           const toolName = resolveAgentToolName({
             capability_id: capability.id,
             method: method.name,

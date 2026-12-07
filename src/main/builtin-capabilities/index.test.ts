@@ -9,6 +9,8 @@ import {
 } from '../../shared/builtin-capabilities';
 import { FileBroker } from '../brokers/files';
 import { BuiltinCapabilityRegistry } from './index';
+import { capabilityProtocolDescriptor } from '../../shared/plugin-capability';
+import { resolveSeedLocalizedText } from '../../shared/plugin-manifest';
 
 const tempDirs: string[] = [];
 
@@ -149,6 +151,51 @@ describe('builtin capabilities registry (files + terminal)', () => {
     expect(res.timed_out).toBe(false);
     expect(res.truncated).toBe(false);
     expect(res.output).toContain('seed-builtin-terminal-ok');
+
+    registry.stopAll();
+    broker.dispose();
+  });
+
+  it('interpolates root_id in localized filesystem_root_missing error messages and restricts terminal methods by platform', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'seed-builtin-i18n-'));
+    tempDirs.push(dir);
+    const broker = new FileBroker(
+      () => ({ backup_root: join(dir, 'backups') }),
+      async () => undefined,
+    );
+    const registry = new BuiltinCapabilityRegistry({ fileBroker: broker, dataRoot: dir });
+    await registry.start(BUILTIN_FILES_PLUGIN_ID);
+
+    const defs = registry.runtimeDefinitions({ appVersion: '0.3.29', terminalEnabled: true });
+    const filesDef = defs.find((d) => d.package_id === BUILTIN_FILES_PLUGIN_ID)!;
+    const filesDescriptor = capabilityProtocolDescriptor(
+      registry.capabilityDefinitions(BUILTIN_FILES_PLUGIN_ID)[0]!,
+      filesDef.sdk_manifest?.translations,
+    );
+
+    const localizedZh = resolveSeedLocalizedText(filesDescriptor.errors?.filesystem_root_missing, 'zh-CN', '');
+    expect(localizedZh).toContain('{root_id}');
+
+    let caught: { code?: string; message?: string; params?: Record<string, unknown> } | undefined;
+    try {
+      await registry.invoke(BUILTIN_FILES_PLUGIN_ID, 'files', 'read_file', {
+        request_id: 'r-bad-root',
+        arguments: { root_id: 'local', path: 'note.md' },
+      } as SeedInvocation);
+    } catch (error) {
+      caught = error as { code?: string; message?: string; params?: Record<string, unknown> };
+    }
+    expect(caught?.code).toBe('filesystem_root_missing');
+    expect(caught?.params).toEqual({ root_id: 'local' });
+    const formatted = localizedZh.replace(/\{([a-z][a-z0-9_.-]*)\}/g, (_m, k) => String(caught?.params?.[k] ?? ''));
+    expect(formatted).toContain('local');
+    expect(formatted).not.toContain('{root_id}');
+
+    const termCap = registry.capabilityDefinitions(BUILTIN_TERMINAL_PLUGIN_ID)[0]!;
+    const bashMethod = termCap.methods.find((m) => m.name === 'run_bash_command');
+    const psMethod = termCap.methods.find((m) => m.name === 'run_powershell_command');
+    expect(bashMethod?.platforms).toEqual(['darwin', 'linux']);
+    expect(psMethod?.platforms).toEqual(['win32']);
 
     registry.stopAll();
     broker.dispose();

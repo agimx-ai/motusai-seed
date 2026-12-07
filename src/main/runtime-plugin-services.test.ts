@@ -15,6 +15,7 @@ vi.mock('electron', () => ({
 vi.mock('./app/updater', () => ({ SeedUpdater: class {} }));
 import { SeedRuntime } from './runtime';
 import { session, shell } from 'electron';
+import type { PluginCapabilityCatalog } from './plugins/plugin-capability-catalog';
 
 beforeEach(() => vi.mocked(shell.openExternal).mockReset().mockResolvedValue(undefined));
 
@@ -413,5 +414,79 @@ describe('generic plugin SDK brokers', () => {
     expect(runtime.handleWorkerEvent.mock.calls[3][0].requestId).toBe(
       runtime.handleWorkerEvent.mock.calls[1][0].requestId,
     );
+  });
+
+  it('filters authorized agent tools by process.platform and includes hidden workspace root discovery in seed.agent.tools.list', async () => {
+    const { runtime } = fixture('native-host');
+    runtime.store = {
+      ...runtime.store,
+      languagePreference: () => 'zh-CN',
+    };
+    const otherPlatform = process.platform === 'win32' ? 'darwin' : 'win32';
+    const currentMethod = process.platform === 'win32' ? 'run_powershell_command' : 'run_bash_command';
+    const alienMethod = process.platform === 'win32' ? 'run_bash_command' : 'run_powershell_command';
+    const descriptors = [
+      {
+        id: 'files',
+        version: 1,
+        exposure: 'plugin',
+        methods: [
+          {
+            name: 'list_filesystem_roots',
+            risk: 'read',
+            annotations: { 'agent.tool': true, 'agent.hidden': true, 'agent.workspace_roots': true },
+          },
+          {
+            name: 'read_file',
+            risk: 'read',
+            annotations: { 'agent.tool': true, 'agent.workspace_scoped': true },
+          },
+        ],
+      },
+      {
+        id: 'terminal',
+        version: 1,
+        exposure: 'plugin',
+        methods: [
+          {
+            name: currentMethod,
+            risk: 'control',
+            platforms: [process.platform],
+            annotations: { 'agent.tool': true, 'agent.tool_name': currentMethod },
+          },
+          {
+            name: alienMethod,
+            risk: 'control',
+            platforms: [otherPlatform],
+            annotations: { 'agent.tool': true, 'agent.tool_name': alienMethod },
+          },
+        ],
+      },
+    ];
+    runtime.pluginCapabilityCatalog = {
+      capabilities: vi.fn((plugin: { package_id: string }) => (plugin.package_id === 'com.example.one' ? descriptors : [])),
+    } as unknown as PluginCapabilityCatalog;
+
+    const listed = (await Reflect.get(runtime, 'invokeBuiltinAgentHostService').call(
+      runtime,
+      'seed.agent.tools.list',
+      {},
+    )) as Array<{ tool_name: string }>;
+
+    expect(listed.map((item) => item.tool_name)).toEqual([
+      'files_list_filesystem_roots',
+      'files_read_file',
+      currentMethod,
+    ]);
+    expect(listed.some((item) => item.tool_name === alienMethod)).toBe(false);
+
+    await expect(
+      Reflect.get(runtime, 'invokeBuiltinAgentHostService').call(runtime, 'seed.agent.tools.invoke', {
+        provider_plugin_id: 'com.example.one',
+        capability: 'terminal',
+        method: alienMethod,
+        arguments: { command: 'echo hi' },
+      }),
+    ).rejects.toMatchObject({ code: 'agent_tool_unavailable' });
   });
 });
