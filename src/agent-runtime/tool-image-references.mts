@@ -18,8 +18,9 @@ export type ToolResultImageEntry = {
 const TOOL_IMAGE_DELIVERY_GUIDANCE = [
   '## Tool Image References (`motusai-tool-image:`)',
   '- When a tool result returns images, model context automatically appends exact references under `[motusai-tool-image references]` in the form `motusai-tool-image:<encodedToolCallId>/<imageIndex>`.',
-  '- When an image directly supports or illustrates your final answer, cite it inline using standard Markdown image syntax: `![caption](motusai-tool-image:...)`.',
-  '- Observation or intermediate inspection images that do not belong in the user-facing deliverable should stay in tool records without being embedded.',
+  '- IMPORTANT: Tool call cards in the UI are collapsed by default and tool images inside tool records are NEVER automatically shown to the user. The user can ONLY see an image if you embed it in your reply text using standard Markdown image syntax: `![caption](motusai-tool-image:...)`.',
+  '- When an image is needed by the user (e.g., login QR codes, verification codes, key screenshots, charts) or directly supports your final answer, you MUST cite it inline with `![caption](motusai-tool-image:...)`. NEVER claim an image or QR code was "sent above" or "shown above" without embedding the Markdown image in your reply.',
+  '- Observation or intermediate inspection images that the user does not need to see should stay in tool records without being embedded.',
   '- NEVER invent `motusai-tool-image:` references, output raw base64 `data:` URLs, or guess local file paths as Markdown images.',
 ].join('\n');
 
@@ -63,7 +64,12 @@ export function extractToolResultImages(content: unknown): ToolResultImageEntry[
   return images;
 }
 
-export function createToolImageReferencesExtension(): ExtensionFactory {
+const TEXT_ONLY_IMAGE_PLACEHOLDER =
+  '[Tool returned an image, but the selected model does not support multimodal image input. You cannot inspect its pixels, but you can still show it to the user via its exact motusai-tool-image: reference below.]';
+
+export function createToolImageReferencesExtension(options?: {
+  supportsImageInput?: boolean | (() => boolean);
+}): ExtensionFactory {
   return (pi) => {
     pi.on('before_agent_start', (event) => {
       if (typeof event.systemPrompt === 'string' && event.systemPrompt.includes('`motusai-tool-image:`')) {
@@ -77,6 +83,10 @@ export function createToolImageReferencesExtension(): ExtensionFactory {
 
     pi.on('context', (event) => {
       if (!Array.isArray(event.messages) || event.messages.length === 0) return;
+      const modelSupportsImages =
+        typeof options?.supportsImageInput === 'function'
+          ? options.supportsImageInput()
+          : (options?.supportsImageInput ?? true);
       let changed = false;
 
       const messages = event.messages.map((rawMsg) => {
@@ -93,24 +103,37 @@ export function createToolImageReferencesExtension(): ExtensionFactory {
             typeof (part as { text?: unknown }).text === 'string' &&
             (part as { text: string }).text.startsWith(TOOL_IMAGE_REFERENCES_HEADER),
         );
-        if (alreadyAnnotated) return rawMsg;
-
         const images = extractToolResultImages(msg.content);
-        if (images.length === 0) return rawMsg;
+        const hasRawImages = msg.content.some(
+          (part) => part && typeof part === 'object' && (part as { type?: unknown }).type === 'image',
+        );
+        if (images.length === 0 && (modelSupportsImages || !hasRawImages)) return rawMsg;
+        if (alreadyAnnotated && (modelSupportsImages || !hasRawImages)) return rawMsg;
 
+        const baseContent = modelSupportsImages
+          ? msg.content
+          : msg.content.map((part) =>
+              part && typeof part === 'object' && (part as { type?: unknown }).type === 'image'
+                ? { type: 'text' as const, text: TEXT_ONLY_IMAGE_PLACEHOLDER }
+                : part,
+            );
         const lines = images.map(
           (_img, idx) => `- Image ${idx}: ${buildToolImageReference(msg.toolCallId as string, idx)}`,
         );
+        const nextContent =
+          alreadyAnnotated || images.length === 0
+            ? baseContent
+            : [
+                ...baseContent,
+                {
+                  type: 'text' as const,
+                  text: `${TOOL_IMAGE_REFERENCES_HEADER}\n${lines.join('\n')}`,
+                },
+              ];
         changed = true;
         return {
           ...msg,
-          content: [
-            ...msg.content,
-            {
-              type: 'text' as const,
-              text: `${TOOL_IMAGE_REFERENCES_HEADER}\n${lines.join('\n')}`,
-            },
-          ],
+          content: nextContent,
         };
       });
 

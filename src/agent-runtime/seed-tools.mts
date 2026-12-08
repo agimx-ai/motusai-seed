@@ -428,7 +428,7 @@ function formatToolOutputText(result: unknown): string {
 
 export function normalizePluginToolOutput(
   output: unknown,
-  supportsImageInput = true,
+  _supportsImageInput = true,
 ): NormalizedPluginToolContent[] {
   if (
     output &&
@@ -448,14 +448,9 @@ export function normalizePluginToolOutput(
           typeof item.mimeType === 'string' ? item.mimeType : typeof item.mime_type === 'string' ? item.mime_type : '';
         const mimeType = rawMime.trim().toLowerCase();
         if (!ALLOWED_TOOL_IMAGE_MIME_TYPES.has(mimeType)) continue;
-        if (supportsImageInput) {
-          normalized.push({ type: 'image', data: item.data, mimeType });
-        } else {
-          normalized.push({
-            type: 'text',
-            text: '[Tool returned an image, but the selected model does not support multimodal image input.]',
-          });
-        }
+        // Always keep validated image blocks in toolResult so motusai-tool-image references remain
+        // readable; non-vision models get image blocks stripped later in the context hook.
+        normalized.push({ type: 'image', data: item.data, mimeType });
       }
     }
     if (normalized.length > 0) {

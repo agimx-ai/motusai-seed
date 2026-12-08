@@ -1775,12 +1775,15 @@ export class BuiltinAgentSessionEngine {
       const settingsManager = SettingsManager.inMemory();
       const buildMode = params.buildMode ?? 'direct';
       const allToolNames = params.customTools.map((tool) => tool.name);
+      slot.supportsImageInput = Array.isArray(params.model.input) && params.model.input.includes('image');
       const resourceLoader = new DefaultResourceLoader({
         cwd: params.cwd,
         agentDir: join(this.dataPath, 'pi-agent'),
         settingsManager,
         extensionFactories: [
-          createToolImageReferencesExtension(),
+          createToolImageReferencesExtension({
+            supportsImageInput: () => slot.supportsImageInput !== false,
+          }),
           createWorkbenchPlanExtension({ mode: buildMode, allToolNames }),
         ],
         noExtensions: true,

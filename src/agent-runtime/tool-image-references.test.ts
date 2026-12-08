@@ -58,6 +58,8 @@ describe('tool-image-references protocol & extension', () => {
 
     const firstPrompt = beforeStart!({ systemPrompt: 'Base system prompt' });
     expect(firstPrompt?.systemPrompt).toContain('`motusai-tool-image:`');
+    expect(firstPrompt?.systemPrompt).toContain('collapsed by default');
+    expect(firstPrompt?.systemPrompt).toContain('shown above');
     // Idempotent across turns
     const secondPrompt = beforeStart!({ systemPrompt: firstPrompt.systemPrompt });
     expect(secondPrompt).toBeUndefined();
@@ -91,7 +93,43 @@ describe('tool-image-references protocol & extension', () => {
     expect(contextHook!({ messages: res.messages })).toBeUndefined();
   });
 
-  it('normalizes plugin tool output to preserve valid images for vision models and strip for text-only models', () => {
+  it('strips raw image pixels in context for text-only models while preserving motusai-tool-image references and original history', () => {
+    const handlers = new Map<string, (event: any) => any>();
+    const fakePi = {
+      on(event: string, fn: (e: any) => any) {
+        handlers.set(event, fn);
+      },
+    };
+    createToolImageReferencesExtension({ supportsImageInput: false })(fakePi as any);
+
+    const contextHook = handlers.get('context');
+    expect(contextHook).toBeTypeOf('function');
+
+    const originalImgMsg = {
+      role: 'toolResult',
+      toolCallId: 'call/qr-1',
+      content: [
+        { type: 'text', text: '{"qr":true}' },
+        { type: 'image', data: 'QRDATA', mimeType: 'image/png' },
+      ],
+    };
+
+    const res = contextHook!({ messages: [originalImgMsg] });
+    expect(res?.messages).toHaveLength(1);
+    expect(originalImgMsg.content).toHaveLength(2);
+    expect(originalImgMsg.content[1]).toEqual({ type: 'image', data: 'QRDATA', mimeType: 'image/png' });
+
+    const modelContent = res.messages[0].content as Array<{ type: string; text?: string }>;
+    expect(modelContent.some((part) => part.type === 'image')).toBe(false);
+    expect(modelContent[1]?.type).toBe('text');
+    expect(modelContent[1]?.text).toContain('does not support multimodal image input');
+    expect(modelContent[2]?.text).toContain(TOOL_IMAGE_REFERENCES_HEADER);
+    expect(modelContent[2]?.text).toContain('motusai-tool-image:call%2Fqr-1/0');
+
+    expect(contextHook!({ messages: res.messages })).toBeUndefined();
+  });
+
+  it('normalizes plugin tool output to keep valid image blocks for both vision and text-only models while filtering invalid MIME types', () => {
     const raw = {
       content: [
         { type: 'text', text: 'Screenshot captured' },
@@ -109,7 +147,7 @@ describe('tool-image-references protocol & extension', () => {
     const textOnlyOut = normalizePluginToolOutput(raw, false);
     expect(textOnlyOut).toEqual([
       { type: 'text', text: 'Screenshot captured' },
-      { type: 'text', text: '[Tool returned an image, but the selected model does not support multimodal image input.]' },
+      { type: 'image', data: 'PNGDATA', mimeType: 'image/png' },
     ]);
   });
 
