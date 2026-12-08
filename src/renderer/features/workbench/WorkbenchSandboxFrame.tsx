@@ -91,6 +91,7 @@ type PageInspectRpcError = {
 
 const CAPABILITY_RPC_TYPES = new Set([
   'dataset.query',
+  'dataset.asset.read',
   'seed.invoke',
   'cloud.data.list',
   'cloud.data.upsert',
@@ -484,6 +485,7 @@ export function WorkbenchSandboxFrame({
         void (async () => {
           try {
             let result: unknown;
+            let transferables: Transferable[] = [];
             switch (req.type) {
               case 'db.query':
                 result = await window.motusSeed.workbenchCall({
@@ -544,6 +546,40 @@ export function WorkbenchSandboxFrame({
                   ...(req.query ? { query: req.query } : {}),
                 });
                 break;
+              case 'dataset.asset.read': {
+                const rawAsset = (await window.motusSeed.workbenchCall({
+                  type: 'dataset.asset.read',
+                  appId: currentAppId,
+                  datasetId: req.datasetId,
+                  recordId: req.recordId,
+                  field: req.field,
+                })) as {
+                  mime_type?: string;
+                  filename?: string;
+                  size?: number;
+                  data_base64?: string;
+                };
+                const base64 = typeof rawAsset?.data_base64 === 'string' ? rawAsset.data_base64 : '';
+                const binary = base64 ? atob(base64) : '';
+                const bytes = new Uint8Array(binary.length);
+                for (let i = 0; i < binary.length; i += 1) {
+                  bytes[i] = binary.charCodeAt(i);
+                }
+                result = {
+                  mime_type:
+                    typeof rawAsset?.mime_type === 'string' && rawAsset.mime_type
+                      ? rawAsset.mime_type
+                      : 'application/octet-stream',
+                  filename: typeof rawAsset?.filename === 'string' && rawAsset.filename ? rawAsset.filename : req.field,
+                  size:
+                    typeof rawAsset?.size === 'number' && Number.isFinite(rawAsset.size)
+                      ? rawAsset.size
+                      : bytes.byteLength,
+                  data: bytes.buffer,
+                };
+                transferables = [bytes.buffer];
+                break;
+              }
               case 'cloud.data.list':
                 result = await window.motusSeed.workbenchCall({
                   type: 'cloud.data.list',
@@ -600,10 +636,18 @@ export function WorkbenchSandboxFrame({
             if (CAPABILITY_RPC_TYPES.has(req.type)) {
               callbacksRef.current.onCapabilityRpcState?.({ appId: currentAppId, failed: false });
             }
-            win.postMessage(
-              { channel: 'seed-workbench:rpc-response', requestId, ok: true, result },
-              SANDBOX_ORIGIN,
-            );
+            if (transferables.length > 0) {
+              win.postMessage(
+                { channel: 'seed-workbench:rpc-response', requestId, ok: true, result },
+                SANDBOX_ORIGIN,
+                transferables,
+              );
+            } else {
+              win.postMessage(
+                { channel: 'seed-workbench:rpc-response', requestId, ok: true, result },
+                SANDBOX_ORIGIN,
+              );
+            }
           } catch (error) {
             const errMessage = userFacingErrorMessage(error);
             if (CAPABILITY_RPC_TYPES.has(req.type)) {

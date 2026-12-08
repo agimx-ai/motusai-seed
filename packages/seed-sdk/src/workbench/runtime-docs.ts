@@ -48,6 +48,7 @@ export const WORKBENCH_AGENTS_MD = `# MotusAI Seed 个人工作台微应用开�
   - 任意纯前端 npm 包（如 \`echarts\`、\`@dnd-kit/core\`、\`@xyflow/react\`、\`xlsx\`、\`dayjs\`、\`qrcode\`、\`three\`、\`leaflet\` 等）：在引入前先调用 \`workbench_install_packages\`（会自动写入 \`meta.json\` \`dependencies\` 并打包进浏览器产物，不依赖本机 Node/npm 也不执行安装脚本）；
   - 严禁引用 \`node:*\`、Node 服务端/原生模块或绕过沙盒访问本地系统。
 - **企业数据源只读**：业务数据集（\`useDatasetQuery\`）**永久只读**，严禁假设可写回或删除外部表；多表关联按 \`data-catalog.md\` 中的关系字段查询，避免 \`1:N\` 明细行重复累加主表汇总。
+- **企业文件与附件代理**：当 \`data-catalog.md\` 中字段标明支持附件资产时，**必须**通过 \`useDatasetAsset(datasetId, row[primaryKey], field)\` 或 \`fetchDatasetAsset\` 受控获取临时 \`blob:\` URL，并在页面中直接渲染（PDF 使用 \`<iframe src={url} className="w-full h-full border-0" />\`，图片使用 \`<img src={url} />\`，下载使用 \`<a href={url} download={filename} />\`）；**严禁**自行拼接 \`/assets/...\`、\`/core/assets/...\` 或直接请求外部文件站点 URL。
 - **状态存储分流**：
   - 个人私有状态：写入本地 SQLite（\`schema.ts\` + \`useTableQuery\` / \`useTableMutation\` / \`useKvState\`）。
   - 团队协作/共享状态：使用 \`useCloudCollection(collection)\` 写入 Edge 协作数据空间。
@@ -296,6 +297,34 @@ export const WORKBENCH_SDK_DTS = `declare module '@workbench/sdk' {
     data: { rows: TRow[]; total: number | null; has_more?: boolean; next_cursor?: string | null; page: number; page_size: number; fetched_at: string } | null;
     rows: TRow[];
     total: number;
+    loading: boolean;
+    error: string | null;
+    refetch: () => Promise<void>;
+  };
+  export type DatasetAssetResult = {
+    blob: Blob;
+    url: string;
+    mimeType: string;
+    filename: string;
+    size: number;
+    revoke: () => void;
+  };
+  export function fetchDatasetAsset(
+    datasetId: string,
+    recordId: string | number,
+    field: string,
+  ): Promise<DatasetAssetResult>;
+  export function useDatasetAsset(
+    datasetId: string,
+    recordId: string | number | null | undefined,
+    field: string,
+    options?: { enabled?: boolean },
+  ): {
+    url: string | null;
+    blob: Blob | null;
+    mimeType: string | null;
+    filename: string | null;
+    size: number;
     loading: boolean;
     error: string | null;
     refetch: () => Promise<void>;
@@ -701,14 +730,22 @@ export function formatDataCatalogMarkdown(catalog: DataCatalog | null): string {
           ? `\`ttl\`（受控临时缓存 ${dataset.cache_policy.ttl_seconds}s）`
           : '`allow_local`（允许按需物化到本地 SQLite）';
     const fields = dataset.fields
-      .map(
-        (field) =>
-          `  - \`${field.name}\`（${field.label}，\`${field.type}\`${field.enum_values?.length ? `，枚举: ${field.enum_values.join('/')}` : ''}${field.filterable ? '，可筛选' : ''}${field.masked ? '，已脱敏' : ''}）`,
-      )
+      .map((field) => {
+        const allowedMimes = field.asset?.allowed_mime_types;
+        const mimeLabel =
+          !allowedMimes || allowedMimes.length === 0 || allowedMimes.includes('*/*')
+            ? '全部文件类型'
+            : allowedMimes.join(', ');
+        const assetText = field.asset
+          ? `，附件资产（允许 ${mimeLabel}，请通过 useDatasetAsset('${dataset.dataset_id}', row.${dataset.primary_key || 'id'}, '${field.name}') 获取受控预览/下载 Blob URL）`
+          : '';
+        return `  - \`${field.name}\`（${field.label}，\`${field.type}\`${field.enum_values?.length ? `，枚举: ${field.enum_values.join('/')}` : ''}${field.filterable ? '，可筛选' : ''}${field.masked ? '，已脱敏' : ''}${assetText}）`;
+      })
       .join('\n');
     return [
       `## ${dataset.display_name} (\`${dataset.dataset_id}\`)`,
       dataset.description ? `${dataset.description}` : '',
+      dataset.primary_key ? `- 主键字段：\`${dataset.primary_key}\`` : '',
       `- 允许操作：${dataset.operations.join(', ')}`,
       `- 留存策略（cache_policy）：${cacheText}`,
       `- 字段清单：\n${fields}`,

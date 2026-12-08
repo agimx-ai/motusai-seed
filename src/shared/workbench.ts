@@ -128,6 +128,7 @@ export type WorkbenchRuntimeOperation =
   | { type: 'kv.get'; appId: string; key: string }
   | { type: 'kv.set'; appId: string; key: string; value: unknown }
   | { type: 'dataset.query'; appId: string; datasetId: string; query?: Partial<DatasetQuery> }
+  | { type: 'dataset.asset.read'; appId: string; datasetId: string; recordId: string | number; field: string }
   | { type: 'cloud.available' }
   | { type: 'cloud.list' }
   | {

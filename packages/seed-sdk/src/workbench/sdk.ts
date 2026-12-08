@@ -9,6 +9,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type {
   CloudDataListResult,
   CloudDataRecord,
+  DatasetAssetResult,
+  DatasetAssetWireResult,
   DatasetQuery,
   DatasetQueryResult,
   WorkbenchBridgeRequest,
@@ -331,6 +333,138 @@ export function useDatasetQuery<TRow extends Record<string, unknown> = Record<st
     data,
     rows: data?.rows ?? [],
     total: data?.total ?? 0,
+    loading,
+    error,
+    refetch,
+  };
+}
+
+function decodeWireAssetBytes(wire: DatasetAssetWireResult): ArrayBuffer {
+  if (wire.data instanceof ArrayBuffer || Object.prototype.toString.call(wire.data) === '[object ArrayBuffer]') {
+    return wire.data as ArrayBuffer;
+  }
+  if (ArrayBuffer.isView(wire.data)) {
+    const view = new Uint8Array(wire.data.buffer, wire.data.byteOffset, wire.data.byteLength);
+    return view.slice().buffer;
+  }
+  if (typeof wire.data_base64 === 'string' && wire.data_base64.length > 0 && typeof atob === 'function') {
+    const bin = atob(wire.data_base64);
+    const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i += 1) {
+      out[i] = bin.charCodeAt(i);
+    }
+    return out.buffer;
+  }
+  throw new Error('Workbench bridge returned an empty asset payload.');
+}
+
+/**
+ * Fetches an authorized enterprise dataset field asset as a Blob + Object URL.
+ * Call `result.revoke()` once the Blob URL is no longer needed.
+ */
+export async function fetchDatasetAsset(
+  datasetId: string,
+  recordId: string | number,
+  field: string,
+): Promise<DatasetAssetResult> {
+  const wire = await invokeWorkbenchBridge<DatasetAssetWireResult>({
+    type: 'dataset.asset.read',
+    datasetId,
+    recordId,
+    field,
+  });
+  const mimeType = typeof wire.mime_type === 'string' && wire.mime_type ? wire.mime_type : 'application/octet-stream';
+  const bytes = decodeWireAssetBytes(wire);
+  const blob = new Blob([bytes], { type: mimeType });
+  const url = URL.createObjectURL(blob);
+  const filename = typeof wire.filename === 'string' && wire.filename ? wire.filename : field;
+  const size = typeof wire.size === 'number' && Number.isFinite(wire.size) ? wire.size : blob.size;
+  return {
+    blob,
+    url,
+    mimeType,
+    filename,
+    size,
+    revoke: () => URL.revokeObjectURL(url),
+  };
+}
+
+/**
+ * React hook for securely loading an authorized enterprise dataset field asset as a Blob URL.
+ * Automatically revokes created Object URLs on parameter change, refetch, or unmount.
+ */
+export function useDatasetAsset(
+  datasetId: string,
+  recordId: string | number | null | undefined,
+  field: string,
+  options: { enabled?: boolean } = {},
+) {
+  const hasValidRecordId =
+    typeof recordId === 'number'
+      ? Number.isFinite(recordId)
+      : typeof recordId === 'string' && recordId.trim().length > 0;
+  const isEnabled = options.enabled !== false && Boolean(datasetId) && hasValidRecordId && Boolean(field);
+
+  const [asset, setAsset] = useState<DatasetAssetResult | null>(null);
+  const [loading, setLoading] = useState(isEnabled);
+  const [error, setError] = useState<string | null>(null);
+  const versionRef = useRef(0);
+  const activeUrlRef = useRef<string | null>(null);
+
+  const revokeActiveUrl = useCallback(() => {
+    if (activeUrlRef.current) {
+      URL.revokeObjectURL(activeUrlRef.current);
+      activeUrlRef.current = null;
+    }
+  }, []);
+
+  const refetch = useCallback(async () => {
+    const version = ++versionRef.current;
+    if (!isEnabled || recordId === null || recordId === undefined) {
+      revokeActiveUrl();
+      setAsset(null);
+      setLoading(false);
+      setError(null);
+      return;
+    }
+    setLoading(true);
+    setError(null);
+    try {
+      const next = await fetchDatasetAsset(datasetId, recordId, field);
+      if (version !== versionRef.current) {
+        next.revoke();
+        return;
+      }
+      revokeActiveUrl();
+      activeUrlRef.current = next.url;
+      setAsset(next);
+    } catch (cause) {
+      if (version === versionRef.current) {
+        revokeActiveUrl();
+        setAsset(null);
+        setError(cause instanceof Error ? cause.message : String(cause));
+      }
+    } finally {
+      if (version === versionRef.current) {
+        setLoading(false);
+      }
+    }
+  }, [datasetId, field, isEnabled, recordId, revokeActiveUrl]);
+
+  useEffect(() => {
+    void refetch();
+    return () => {
+      versionRef.current += 1;
+      revokeActiveUrl();
+    };
+  }, [refetch, revokeActiveUrl]);
+
+  return {
+    url: asset?.url ?? null,
+    blob: asset?.blob ?? null,
+    mimeType: asset?.mimeType ?? null,
+    filename: asset?.filename ?? null,
+    size: asset?.size ?? 0,
     loading,
     error,
     refetch,

@@ -375,6 +375,13 @@ export const workbenchAttachmentSchema = z.discriminatedUnion('kind', [
               sortable: z.boolean().optional(),
               masked: z.boolean().optional(),
               enum_values: z.array(z.string().max(120)).max(64).optional(),
+              asset: z
+                .object({
+                  allowed_mime_types: z.array(z.string().max(120)).max(24).optional(),
+                  max_bytes: z.number().int().positive().optional(),
+                })
+                .strict()
+                .optional(),
             })
             .strict(),
         )

@@ -1218,4 +1218,92 @@ describe('WorkbenchSandboxFrame protocol sandbox', () => {
     });
     expect(onCapabilityRpcState).toHaveBeenLastCalledWith({ appId: 'app-rpc-clean', failed: false });
   });
+
+  it('bridges dataset.asset.read requests and transfers decoded ArrayBuffer via postMessage', async () => {
+    const samplePdf = Buffer.from('%PDF-1.7\ntest', 'utf8');
+    window.motusSeed.workbenchCall = vi.fn().mockResolvedValue({
+      dataset_id: 'hr.resumes',
+      record_id: '42',
+      field: 'attachment_ref',
+      mime_type: 'application/pdf',
+      filename: '张三简历.pdf',
+      size: samplePdf.byteLength,
+      data_base64: samplePdf.toString('base64'),
+      fetched_at: '2026-12-08T00:00:00Z',
+    });
+
+    const { container } = render(
+      <WorkbenchSandboxFrame
+        appId="app-asset-bridge"
+        bundle={{
+          appId: 'app-asset-bridge',
+          bundleHash: 'hash-asset',
+          bundleJs: 'export default function App() { return null; }',
+          appCss: '',
+          updatedAt: '2026-12-08T00:00:00.000Z',
+          source: 'published',
+        }}
+        resolvedTheme="light"
+        onRuntimeError={vi.fn()}
+        onRequestAutoFix={vi.fn()}
+        onRequestRollback={vi.fn()}
+      />,
+    );
+
+    await waitFor(() => expect(container.querySelector('iframe')).not.toBeNull());
+    const iframe = container.querySelector('iframe') as HTMLIFrameElement;
+    const postMessage = vi.fn();
+    const fakeContentWindow = { postMessage } as unknown as Window;
+    Object.defineProperty(iframe, 'contentWindow', { configurable: true, value: fakeContentWindow });
+
+    await act(async () => {
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          origin: SANDBOX_ORIGIN,
+          source: fakeContentWindow,
+          data: {
+            channel: 'seed-workbench:rpc-request',
+            requestId: 'rpc-asset-1',
+            request: {
+              type: 'dataset.asset.read',
+              datasetId: 'hr.resumes',
+              recordId: 42,
+              field: 'attachment_ref',
+            },
+          },
+        }),
+      );
+      await Promise.resolve();
+    });
+
+    await waitFor(() => expect(postMessage).toHaveBeenCalled());
+    expect(window.motusSeed.workbenchCall).toHaveBeenCalledWith({
+      type: 'dataset.asset.read',
+      appId: 'app-asset-bridge',
+      datasetId: 'hr.resumes',
+      recordId: 42,
+      field: 'attachment_ref',
+    });
+
+    const assetReplyCall = postMessage.mock.calls.find(
+      (call) => (call[0] as { requestId?: string })?.requestId === 'rpc-asset-1',
+    );
+    expect(assetReplyCall).toBeDefined();
+    const [payload, targetOrigin, transferables] = assetReplyCall!;
+    expect(targetOrigin).toBe(SANDBOX_ORIGIN);
+    expect(payload).toMatchObject({
+      channel: 'seed-workbench:rpc-response',
+      requestId: 'rpc-asset-1',
+      ok: true,
+      result: {
+        mime_type: 'application/pdf',
+        filename: '张三简历.pdf',
+        size: samplePdf.byteLength,
+      },
+    });
+    const transferredBuffer = (payload as { result: { data: ArrayBuffer } }).result.data;
+    expect(transferredBuffer).toBeInstanceOf(ArrayBuffer);
+    expect(Buffer.from(transferredBuffer)).toEqual(samplePdf);
+    expect(transferables).toEqual([transferredBuffer]);
+  });
 });

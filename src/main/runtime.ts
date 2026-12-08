@@ -4685,6 +4685,32 @@ export class SeedRuntime {
           },
         });
       }
+      if (operation.type === 'dataset.asset.read') {
+        const datasetAssetInputSchema = z.object({
+          type: z.literal('dataset.asset.read'),
+          appId: z.string().min(1).max(64).optional(),
+          datasetId: z.string().regex(/^[a-zA-Z0-9._-]{1,128}$/),
+          recordId: z.union([
+            z.string().trim().min(1).max(256),
+            z.number().refine((v) => Number.isFinite(v)),
+          ]),
+          field: z.string().trim().min(1).max(128),
+        });
+        const parsedAsset = datasetAssetInputSchema.safeParse(operation);
+        if (!parsedAsset.success) {
+          const detail = parsedAsset.error.issues
+            .slice(0, 4)
+            .map((iss) => `${iss.path.join('.') || 'asset'}: ${iss.message}`)
+            .join('; ');
+          throw Object.assign(new Error(`dataset.asset.read 参数无效：${detail}`), { code: 'invalid_arguments' });
+        }
+        return await this.invokeWorkbenchHostService('seed.workbench.dataset.asset.read', {
+          app_id: parsedAsset.data.appId || 'builtin.copilot',
+          dataset_id: parsedAsset.data.datasetId,
+          record_id: parsedAsset.data.recordId,
+          field: parsedAsset.data.field,
+        });
+      }
       if (operation.type === 'export.file') {
         const parsedExport = parseWorkbenchExportInput(operation);
         const appId = parsedExport.appId?.trim() || 'builtin.copilot';
@@ -5045,19 +5071,39 @@ export class SeedRuntime {
           const fields = Array.isArray(ds.fields)
             ? ds.fields
                 .filter((f): f is Record<string, unknown> => Boolean(f && typeof f === 'object'))
-                .map((f) => ({
-                  name: typeof f.name === 'string' ? f.name : '',
-                  label: typeof f.label === 'string' && f.label ? f.label : String(f.name || ''),
-                  type: typeof f.type === 'string' && f.type ? f.type : 'string',
-                  ...(typeof f.description === 'string' && f.description ? { description: f.description } : {}),
-                  ...(typeof f.filterable === 'boolean' ? { filterable: f.filterable } : {}),
-                  ...(typeof f.sortable === 'boolean' ? { sortable: f.sortable } : {}),
-                  ...(typeof f.nullable === 'boolean' ? { nullable: f.nullable } : {}),
-                  ...(typeof f.masked === 'boolean' ? { masked: f.masked } : {}),
-                  ...(Array.isArray(f.enum_values)
-                    ? { enum_values: f.enum_values.filter((v): v is string => typeof v === 'string') }
-                    : {}),
-                }))
+                .map((f) => {
+                  const rawAsset = f.asset && typeof f.asset === 'object' ? (f.asset as Record<string, unknown>) : null;
+                  const asset = rawAsset
+                    ? {
+                        ...(Array.isArray(rawAsset.allowed_mime_types)
+                          ? {
+                              allowed_mime_types: rawAsset.allowed_mime_types.filter(
+                                (v): v is string => typeof v === 'string' && Boolean(v.trim()),
+                              ),
+                            }
+                          : {}),
+                        ...(typeof rawAsset.max_bytes === 'number' &&
+                        Number.isFinite(rawAsset.max_bytes) &&
+                        rawAsset.max_bytes > 0
+                          ? { max_bytes: Math.floor(rawAsset.max_bytes) }
+                          : {}),
+                      }
+                    : undefined;
+                  return {
+                    name: typeof f.name === 'string' ? f.name : '',
+                    label: typeof f.label === 'string' && f.label ? f.label : String(f.name || ''),
+                    type: typeof f.type === 'string' && f.type ? f.type : 'string',
+                    ...(typeof f.description === 'string' && f.description ? { description: f.description } : {}),
+                    ...(typeof f.filterable === 'boolean' ? { filterable: f.filterable } : {}),
+                    ...(typeof f.sortable === 'boolean' ? { sortable: f.sortable } : {}),
+                    ...(typeof f.nullable === 'boolean' ? { nullable: f.nullable } : {}),
+                    ...(typeof f.masked === 'boolean' ? { masked: f.masked } : {}),
+                    ...(Array.isArray(f.enum_values)
+                      ? { enum_values: f.enum_values.filter((v): v is string => typeof v === 'string') }
+                      : {}),
+                    ...(asset ? { asset } : {}),
+                  };
+                })
                 .filter((f) => Boolean(f.name))
             : [];
 
@@ -5102,6 +5148,7 @@ export class SeedRuntime {
                     : 'string',
                 ...(f.description ? { description: f.description } : {}),
                 ...(f.enum_values ? { enum_values: f.enum_values } : {}),
+                ...(f.asset ? { asset: f.asset } : {}),
                 filterable: f.filterable ?? true,
                 sortable: f.sortable ?? false,
                 nullable: f.nullable ?? false,
@@ -5375,6 +5422,73 @@ export class SeedRuntime {
             : rawResponse?.cache_hit === true
               ? 'ttl_cache'
               : 'live',
+      };
+    }
+
+    if (service === 'seed.workbench.dataset.asset.read') {
+      const resolvedDatasetId =
+        (typeof args.datasetId === 'string' && args.datasetId.trim()) ||
+        (typeof args.dataset_id === 'string' && args.dataset_id.trim()) ||
+        '';
+      if (!resolvedDatasetId) {
+        throw Object.assign(new Error('缺少有效的数据集 ID（datasetId）。'), { code: 'invalid_arguments' });
+      }
+      const rawRecordId = args.recordId ?? args.record_id;
+      const recordId =
+        typeof rawRecordId === 'number' && Number.isFinite(rawRecordId)
+          ? rawRecordId
+          : typeof rawRecordId === 'string'
+            ? rawRecordId.trim()
+            : '';
+      const field = typeof args.field === 'string' ? args.field.trim() : '';
+      if (recordId === '' || !field) {
+        throw Object.assign(new Error('缺少有效的记录主键（recordId）或字段名（field）。'), {
+          code: 'invalid_arguments',
+        });
+      }
+      const plugin = this.findEnterpriseConnectorPlugin('enterprise_data', resolvedDatasetId);
+      if (!plugin) {
+        throw Object.assign(
+          new Error('未安装或未启用企业业务云连接器插件（enterprise_data），无法读取企业数据集附件。'),
+          { code: 'enterprise_connector_unavailable' },
+        );
+      }
+      const cap = this.pluginCapabilityCatalog
+        .capabilities(plugin)
+        .find((item) => item.id === 'enterprise_data' || item.id === 'business_cloud');
+      if (!cap || !cap.methods.some((m) => m.name === 'read_dataset_asset')) {
+        throw Object.assign(new Error('当前企业业务云连接器插件版本不支持读取数据集附件，请更新插件后重试。'), {
+          code: 'enterprise_connector_unavailable',
+        });
+      }
+      const rawResponse = (await this.connector.invokePluginCapability(
+        'builtin.workbench',
+        {
+          provider_plugin_id: plugin.package_id,
+          capability: cap.id,
+          method: 'read_dataset_asset',
+          arguments: {
+            datasetId: resolvedDatasetId,
+            recordId,
+            field,
+          },
+          request_id: randomUUID(),
+        },
+        ['builtin.workbench'],
+      )) as Record<string, unknown> | null;
+
+      return {
+        dataset_id: typeof rawResponse?.dataset_id === 'string' ? rawResponse.dataset_id : resolvedDatasetId,
+        record_id: typeof rawResponse?.record_id === 'string' ? rawResponse.record_id : String(recordId),
+        field: typeof rawResponse?.field === 'string' ? rawResponse.field : field,
+        mime_type:
+          typeof rawResponse?.mime_type === 'string' && rawResponse.mime_type
+            ? rawResponse.mime_type
+            : 'application/octet-stream',
+        filename: typeof rawResponse?.filename === 'string' && rawResponse.filename ? rawResponse.filename : field,
+        size: typeof rawResponse?.size === 'number' && Number.isFinite(rawResponse.size) ? rawResponse.size : 0,
+        data_base64: typeof rawResponse?.data_base64 === 'string' ? rawResponse.data_base64 : '',
+        fetched_at: typeof rawResponse?.fetched_at === 'string' ? rawResponse.fetched_at : new Date().toISOString(),
       };
     }
 

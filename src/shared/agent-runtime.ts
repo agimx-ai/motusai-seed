@@ -155,6 +155,7 @@ export type WorkbenchDatasetAttachmentField = {
   sortable?: boolean;
   masked?: boolean;
   enum_values?: string[];
+  asset?: { allowed_mime_types?: string[]; max_bytes?: number };
 };
 
 export type WorkbenchBuildAttachment =

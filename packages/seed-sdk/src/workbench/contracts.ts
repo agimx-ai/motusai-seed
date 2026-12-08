@@ -31,6 +31,12 @@ export type CachePolicy = z.infer<typeof CachePolicySchema>;
 export const DatasetFieldTypeSchema = z.enum(['string', 'number', 'boolean', 'date', 'datetime', 'enum', 'json']);
 export type DatasetFieldType = z.infer<typeof DatasetFieldTypeSchema>;
 
+export const DatasetFieldAssetSchema = z.object({
+  allowed_mime_types: z.array(z.string().min(1)).optional(),
+  max_bytes: z.number().int().positive().optional(),
+});
+export type DatasetFieldAssetInfo = z.infer<typeof DatasetFieldAssetSchema>;
+
 export const DatasetFieldSchema = z.object({
   name: z.string().regex(/^[a-zA-Z_][a-zA-Z0-9_]{0,63}$/),
   label: z.string().min(1).max(120),
@@ -41,6 +47,7 @@ export const DatasetFieldSchema = z.object({
   sortable: z.boolean().default(false),
   nullable: z.boolean().default(false),
   masked: z.boolean().default(false),
+  asset: DatasetFieldAssetSchema.optional(),
 });
 export type DatasetField = z.infer<typeof DatasetFieldSchema>;
 
@@ -166,6 +173,23 @@ export const DatasetQueryResultSchema = z.object({
   source: z.enum(['live', 'ttl_cache', 'local_sync', 'mock']).default('live'),
 });
 export type DatasetQueryResult = z.infer<typeof DatasetQueryResultSchema>;
+
+export type DatasetAssetWireResult = {
+  mime_type: string;
+  filename: string;
+  size: number;
+  data?: ArrayBuffer | Uint8Array;
+  data_base64?: string;
+};
+
+export type DatasetAssetResult = {
+  blob: Blob;
+  url: string;
+  mimeType: string;
+  filename: string;
+  size: number;
+  revoke: () => void;
+};
 
 export const WorkbenchCloudBindingSchema = z.object({
   workbenchId: z.string().min(1),
@@ -376,6 +400,7 @@ export type WorkbenchBridgeRequest =
   | { type: 'kv.get'; key: string }
   | { type: 'kv.set'; key: string; value: unknown }
   | { type: 'dataset.query'; datasetId: string; query?: Partial<DatasetQuery> }
+  | { type: 'dataset.asset.read'; datasetId: string; recordId: string | number; field: string }
   | { type: 'cloud.data.list'; collection: string; sinceRevision?: number; limit?: number }
   | {
       type: 'cloud.data.upsert';

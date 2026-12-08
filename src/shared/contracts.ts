@@ -49,6 +49,7 @@ export type WorkbenchDatasetCatalogItem = {
     nullable?: boolean;
     masked?: boolean;
     enum_values?: string[];
+    asset?: { allowed_mime_types?: string[]; max_bytes?: number };
   }>;
   relations?: WorkbenchDatasetRelation[];
   maxPageSize?: number;

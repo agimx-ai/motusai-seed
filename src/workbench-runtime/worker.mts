@@ -1201,6 +1201,13 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
       cacheEnforcer.set(operation.datasetId, queryKey, policy, live);
       return live;
     }
+    case 'dataset.asset.read':
+      return await invokeHost('seed.workbench.dataset.asset.read', {
+        app_id: assertAppId(operation.appId),
+        dataset_id: operation.datasetId,
+        record_id: operation.recordId,
+        field: operation.field,
+      });
     case 'cloud.available':
       return await invokeHost('seed.workbench.cloud.available', {});
     case 'cloud.list':
