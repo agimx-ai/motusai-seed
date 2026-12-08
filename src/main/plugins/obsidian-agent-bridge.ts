@@ -35,7 +35,12 @@ const WORKSPACE_ID_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/;
 
 export type ObsidianBridgeToolMeta = {
   display_name?: SeedLocalizedText;
-  provider_plugin?: { id: string; name?: SeedLocalizedText };
+  provider_plugin?: {
+    plugin_id: string;
+    name: string;
+    icon_data_url?: string;
+    icon_dark_data_url?: string;
+  };
 };
 
 export type ObsidianBridgeRequest =
@@ -764,6 +769,7 @@ export class ObsidianAgentBridge {
           run.assistantStopReason = stopReason;
           run.assistantError = errorText;
         }
+        if (!fullText && !errorText && stopReason !== 'aborted') break;
         this.deps.publishEvent(contextId, {
           type: 'assistant.completed',
           conversation_id: sessionId,
@@ -830,6 +836,7 @@ export class ObsidianAgentBridge {
             ...(meta?.display_name ? { display_name: meta.display_name } : {}),
             arguments: args,
             result: resultText,
+            ...(event.payload.is_error ? { error: true } : {}),
             ...(images?.length ? { images } : {}),
             ...(details ? { details } : {}),
             ...(meta?.provider_plugin ? { provider_plugin: meta.provider_plugin } : {}),
@@ -1181,12 +1188,50 @@ export class ObsidianAgentBridge {
     const argsByCallId = new Map<string, Record<string, unknown>>();
     const transcript: Array<Record<string, unknown>> = [];
 
-    for (const msg of messages) {
+    const turnIdByIndex = new Map<number, string>();
+    const runIdByIndex = new Map<number, string>();
+    let fallbackTurnSeq = 0;
+    let currentTurnId = '';
+    let currentRunId = '';
+
+    for (let i = 0; i < messages.length; i += 1) {
+      const msg = messages[i]!;
+      if (msg.role === 'user') {
+        fallbackTurnSeq += 1;
+        currentTurnId = msg.turn_id || `turn-${fallbackTurnSeq}`;
+        currentRunId = msg.run_id || '';
+      } else {
+        if (msg.turn_id) currentTurnId = msg.turn_id;
+        if (msg.run_id && !currentRunId) currentRunId = msg.run_id;
+      }
+      if (currentTurnId) turnIdByIndex.set(i, currentTurnId);
+      const effectiveRunId = msg.run_id || currentRunId;
+      if (effectiveRunId) runIdByIndex.set(i, effectiveRunId);
+    }
+
+    const finalAssistantIndexByTurn = new Map<string, number>();
+    for (let i = 0; i < messages.length; i += 1) {
+      const msg = messages[i]!;
+      if (msg.role !== 'assistant') continue;
+      const turnId = turnIdByIndex.get(i);
+      if (!turnId) continue;
+      const text = msg.text || (msg.stop_reason === 'error' ? msg.error || '' : '');
+      if ((text || msg.error || msg.stop_reason === 'aborted') && !msg.tool_calls?.length) {
+        finalAssistantIndexByTurn.set(turnId, i);
+      }
+    }
+
+    for (let i = 0; i < messages.length; i += 1) {
+      const msg = messages[i]!;
+      const turnId = turnIdByIndex.get(i);
+      const runId = runIdByIndex.get(i);
       if (msg.role === 'user') {
         transcript.push({
           role: 'user',
           text: msg.text,
           created_at: msg.created_at,
+          ...(turnId ? { turn_id: turnId } : {}),
+          ...(runId ? { run_id: runId } : {}),
           ...(msg.execution_mode ? { execution_mode: msg.execution_mode } : {}),
         });
       } else if (msg.role === 'assistant') {
@@ -1197,18 +1242,26 @@ export class ObsidianAgentBridge {
               : {};
           argsByCallId.set(call.id, args);
         }
+        const finalIndex = turnId ? finalAssistantIndexByTurn.get(turnId) : undefined;
+        const isFinal = turnId ? finalIndex === i : !msg.tool_calls?.length;
+        const isError = Boolean(msg.stop_reason === 'error' || msg.error);
+        if (isError && turnId && finalIndex !== undefined && !isFinal) continue;
+        const text = msg.text || (isError ? msg.error || '' : '');
+        if (!text && !isError && msg.stop_reason !== 'aborted') continue;
         transcript.push({
           role: 'assistant',
-          text: msg.text,
+          text,
           created_at: msg.created_at,
-          ...(msg.run_id ? { run_id: msg.run_id } : {}),
+          ...(msg.completed_at ? { completed_at: msg.completed_at } : {}),
+          ...(turnId ? { turn_id: turnId } : {}),
+          ...(runId ? { run_id: runId } : {}),
           execution_mode: msg.execution_mode ?? 'agent',
-          ...(msg.phase ? { phase: msg.phase } : {}),
+          ...(turnId ? { phase: isFinal ? ('final' as const) : ('progress' as const) } : {}),
+          ...(isError ? { error: true } : {}),
           ...(msg.stop_reason === 'aborted' ? { stop_reason: 'aborted' } : {}),
-          ...(msg.error ? { error: msg.error } : {}),
         });
       } else if (msg.role === 'tool') {
-        if (msg.tool_name === 'ask_user' || msg.tool_name === 'request_work_mode') continue;
+        if (msg.tool_name === 'request_work_mode') continue;
         const callId = msg.tool_call_id || msg.id;
         const toolName = msg.tool_name || 'tool';
         const meta = toolMeta[toolName];
@@ -1216,12 +1269,16 @@ export class ObsidianAgentBridge {
           role: 'tool',
           text: msg.text,
           created_at: msg.created_at,
+          ...(turnId ? { turn_id: turnId } : {}),
+          ...(runId ? { run_id: runId } : {}),
+          ...(turnId ? { phase: 'progress' as const } : {}),
+          ...(msg.tool_is_error ? { error: true } : {}),
           tool: {
             id: callId,
             name: toolName,
             ...(meta?.display_name ? { display_name: meta.display_name } : {}),
             arguments: argsByCallId.get(callId) ?? {},
-            result: msg.text,
+            ...(msg.text ? { result: msg.text } : {}),
             ...(msg.tool_images?.length ? { images: msg.tool_images } : {}),
             ...(msg.tool_details ? { details: msg.tool_details } : {}),
             ...(meta?.provider_plugin ? { provider_plugin: meta.provider_plugin } : {}),

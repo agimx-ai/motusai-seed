@@ -1644,6 +1644,13 @@ describe('builtin agent session-engine multimodal behavior', () => {
       });
       expect(state.goal?.status).toBe('completed');
       expect(state.goal?.objective).toBe('完成项目分析目标');
+      const nonSystemMessages = state.messages.filter((m) => m.role !== 'system');
+      expect(nonSystemMessages.length).toBeGreaterThan(0);
+      expect(nonSystemMessages.every((m) => m.turn_id === 'turn-1' && m.run_id === submitted.run_id)).toBe(true);
+      const goalAssistants = state.messages.filter((m) => m.role === 'assistant');
+      expect(goalAssistants.slice(0, -1).every((m) => m.phase === 'progress')).toBe(true);
+      expect(goalAssistants.at(-1)?.phase).toBe('final');
+      expect(goalAssistants.at(-1)?.completed_at).toBeTruthy();
 
       streamSpy.mockRestore();
       await engine.shutdown();

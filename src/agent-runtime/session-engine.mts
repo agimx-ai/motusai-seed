@@ -357,6 +357,16 @@ function extractToolCalls(
   return calls;
 }
 
+function messageCreatedIso(msg: unknown, fallbackTimestamp: string): string {
+  if (msg && typeof msg === 'object') {
+    const rawTs = (msg as { timestamp?: unknown }).timestamp;
+    if (typeof rawTs === 'number' && Number.isFinite(rawTs) && rawTs > 0) {
+      return new Date(rawTs).toISOString();
+    }
+  }
+  return fallbackTimestamp;
+}
+
 function extractSessionMessages(
   sessionManager: SessionManager,
   latestRunId?: string,
@@ -365,20 +375,49 @@ function extractSessionMessages(
     typeof sessionManager.getBranch === 'function' ? sessionManager.getBranch() : sessionManager.getEntries();
   const messages: BuiltinAgentSessionMessage[] = [];
   let activeExecutionMode: BuiltinAgentExecutionMode | undefined;
+  let activeRunId = '';
+  let turnIndex = 0;
+  let currentTurnId = '';
+  let currentTurnRunId = '';
+
   for (const entry of entries) {
     if (entry.type === 'custom') {
       if (entry.customType === EXECUTION_MODE_TURN_ENTRY_TYPE && entry.data && typeof entry.data === 'object') {
-        const mode = (entry.data as { execution_mode?: unknown }).execution_mode;
+        const data = entry.data as { execution_mode?: unknown; mode?: unknown; run_id?: unknown };
+        const mode = data.execution_mode ?? data.mode;
         if (mode === 'chat' || mode === 'agent' || mode === 'goal') {
           activeExecutionMode = mode;
+        }
+        if (typeof data.run_id === 'string' && data.run_id) {
+          activeRunId = data.run_id;
+        }
+      } else if (entry.customType === 'motusai.prompt-context.v1' && entry.data && typeof entry.data === 'object') {
+        const data = entry.data as { execution_mode?: unknown; run_id?: unknown };
+        if (
+          data.execution_mode === 'chat' ||
+          data.execution_mode === 'agent' ||
+          data.execution_mode === 'goal'
+        ) {
+          activeExecutionMode = data.execution_mode;
+        }
+        if (typeof data.run_id === 'string' && data.run_id) {
+          activeRunId = data.run_id;
         }
       } else if (
         entry.customType === EXECUTION_MODE_TRANSITION_ENTRY_TYPE &&
         entry.data &&
         typeof entry.data === 'object'
       ) {
-        if ((entry.data as { execution_mode?: unknown }).execution_mode === 'agent') {
+        const data = entry.data as { execution_mode?: unknown; run_id?: unknown };
+        if (data.execution_mode === 'agent') {
           activeExecutionMode = 'agent';
+          if (typeof data.run_id === 'string' && data.run_id) {
+            for (const item of messages) {
+              if (item.run_id === data.run_id && (item.role === 'user' || item.role === 'assistant')) {
+                item.execution_mode = 'agent';
+              }
+            }
+          }
         }
       }
       continue;
@@ -410,7 +449,10 @@ function extractSessionMessages(
         id: entry.id,
         role: 'tool',
         text: extractMessageText(msg),
-        created_at: entry.timestamp,
+        created_at: messageCreatedIso(msg, entry.timestamp),
+        ...(currentTurnId ? { turn_id: currentTurnId } : {}),
+        ...(currentTurnRunId ? { run_id: currentTurnRunId } : {}),
+        phase: 'progress',
         ...(typeof msg.toolName === 'string' ? { tool_name: msg.toolName } : {}),
         ...(toolCallId ? { tool_call_id: toolCallId } : {}),
         ...(typeof msg.isError === 'boolean' ? { tool_is_error: msg.isError } : {}),
@@ -420,6 +462,11 @@ function extractSessionMessages(
       continue;
     }
     if (msg.role !== 'user' && msg.role !== 'assistant' && msg.role !== 'system') continue;
+    if (msg.role === 'user') {
+      turnIndex += 1;
+      currentTurnId = `turn-${turnIndex}`;
+      currentTurnRunId = activeRunId;
+    }
     const images = msg.role === 'user' ? extractMessageImages(msg) : [];
     const text = extractMessageText(msg);
     const reasoning = msg.role === 'assistant' ? extractReasoningText(msg) : '';
@@ -428,19 +475,21 @@ function extractSessionMessages(
     if (isAborted && !text.trim() && !reasoning.trim() && toolCalls.length === 0) {
       continue;
     }
+    const createdAt = messageCreatedIso(msg, entry.timestamp);
     messages.push({
       id: entry.id,
       role: msg.role,
       text,
-      created_at: entry.timestamp,
+      created_at: createdAt,
+      ...(currentTurnId && (msg.role === 'user' || msg.role === 'assistant') ? { turn_id: currentTurnId } : {}),
+      ...(currentTurnRunId && (msg.role === 'user' || msg.role === 'assistant') ? { run_id: currentTurnRunId } : {}),
       ...(activeExecutionMode && (msg.role === 'user' || msg.role === 'assistant')
         ? { execution_mode: activeExecutionMode }
         : {}),
       ...(images.length ? { images } : {}),
       ...(msg.role === 'assistant'
         ? {
-            phase: 'final' as const,
-            ...(latestRunId ? { run_id: latestRunId } : {}),
+            completed_at: entry.timestamp,
             ...(typeof msg.stopReason === 'string' ? { stop_reason: msg.stopReason } : {}),
             ...(typeof msg.errorMessage === 'string' ? { error: msg.errorMessage } : {}),
             ...(reasoning ? { reasoning } : {}),
@@ -449,6 +498,34 @@ function extractSessionMessages(
         : {}),
     });
   }
+
+  if (latestRunId && currentTurnId && !currentTurnRunId) {
+    for (const item of messages) {
+      if (item.turn_id === currentTurnId && !item.run_id) {
+        item.run_id = latestRunId;
+      }
+    }
+  }
+
+  const finalAssistantIndexByTurn = new Map<string, number>();
+  for (let i = 0; i < messages.length; i += 1) {
+    const item = messages[i]!;
+    if (item.role !== 'assistant' || !item.turn_id) continue;
+    const hasPayload = Boolean(item.text.trim() || item.error || item.stop_reason === 'aborted');
+    if (hasPayload && !item.tool_calls?.length) {
+      finalAssistantIndexByTurn.set(item.turn_id, i);
+    }
+  }
+  for (let i = 0; i < messages.length; i += 1) {
+    const item = messages[i]!;
+    if (item.role !== 'assistant') continue;
+    if (item.turn_id) {
+      item.phase = finalAssistantIndexByTurn.get(item.turn_id) === i ? 'final' : 'progress';
+    } else {
+      item.phase = item.tool_calls?.length ? 'progress' : 'final';
+    }
+  }
+
   return messages;
 }
 
@@ -1973,10 +2050,10 @@ export class BuiltinAgentSessionEngine {
         session.setActiveToolsByName(params.initialActiveToolNames);
       }
 
-      if (params.executionMode) {
+      if (params.mode === 'prompt' || params.executionMode) {
         sessionManager.appendCustomEntry(EXECUTION_MODE_TURN_ENTRY_TYPE, {
           run_id: slot.state.run_id,
-          execution_mode: params.executionMode,
+          ...(params.executionMode ? { execution_mode: params.executionMode } : {}),
         });
       }
       if (slot.goalExtension && params.goal) {

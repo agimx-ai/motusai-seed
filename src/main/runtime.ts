@@ -6109,6 +6109,7 @@ export class SeedRuntime {
   }
 
   private collectObsidianToolMeta(): Record<string, ObsidianBridgeToolMeta> {
+    const locale = resolveSeedLocale(this.store.languagePreference());
     const map: Record<string, ObsidianBridgeToolMeta> = {
       ask_user: {
         display_name: { en_US: 'Ask User', zh_Hans: '向用户提问' },
@@ -6127,7 +6128,18 @@ export class SeedRuntime {
           : undefined;
       map[toolName] = {
         ...(displayName ? { display_name: displayName } : {}),
-        ...(plugin.package_id ? { provider_plugin: { id: plugin.package_id, name: plugin.name } } : {}),
+        ...(plugin.package_id
+          ? {
+              provider_plugin: {
+                plugin_id: plugin.package_id,
+                name: plugin.name
+                  ? resolveSeedLocalizedText(plugin.name, locale, plugin.package_id)
+                  : plugin.package_id,
+                ...(plugin.icon_data_url ? { icon_data_url: plugin.icon_data_url } : {}),
+                ...(plugin.icon_dark_data_url ? { icon_dark_data_url: plugin.icon_dark_data_url } : {}),
+              },
+            }
+          : {}),
       };
     }
     return map;

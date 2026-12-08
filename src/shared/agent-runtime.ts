@@ -163,8 +163,10 @@ export type BuiltinAgentSessionMessage = {
   created_at: string;
   images?: Array<{ mime_type: string; data: string }>;
   run_id?: string;
+  turn_id?: string;
   execution_mode?: BuiltinAgentExecutionMode;
-  phase?: 'final';
+  phase?: 'progress' | 'final';
+  completed_at?: string;
   stop_reason?: string;
   error?: string;
   reasoning?: string;

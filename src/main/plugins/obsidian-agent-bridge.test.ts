@@ -106,13 +106,22 @@ describe('ObsidianAgentBridge', () => {
               context_id: operation.context_id,
               session_id: operation.session_id || 'conv-1',
               messages: [
-                { id: 'm1', role: 'user', text: 'Read todo', created_at: '2026-12-03T10:00:00.000Z' },
+                {
+                  id: 'm1',
+                  role: 'user',
+                  text: 'Read todo',
+                  created_at: '2026-12-03T10:00:00.000Z',
+                  turn_id: 'turn-1',
+                  run_id: 'run-1',
+                },
                 {
                   id: 'm2',
                   role: 'assistant',
                   text: '',
                   created_at: '2026-12-03T10:00:01.000Z',
-                  phase: 'final',
+                  completed_at: '2026-12-03T10:00:01.500Z',
+                  phase: 'progress',
+                  turn_id: 'turn-1',
                   run_id: 'run-1',
                   tool_calls: [{ id: 'tc-1', name: 'files_read', input: { path: 'notes/todo.md' } }],
                 },
@@ -121,6 +130,9 @@ describe('ObsidianAgentBridge', () => {
                   role: 'tool',
                   text: '- finish report',
                   created_at: '2026-12-03T10:00:02.000Z',
+                  turn_id: 'turn-1',
+                  run_id: 'run-1',
+                  phase: 'progress',
                   tool_name: 'files_read',
                   tool_call_id: 'tc-1',
                 },
@@ -171,7 +183,11 @@ describe('ObsidianAgentBridge', () => {
       listToolMeta: () => ({
         files_read: {
           display_name: { en_US: 'Read File', zh_Hans: '读取文件' },
-          provider_plugin: { id: 'builtin.files', name: { en_US: 'Files', zh_Hans: '文件' } },
+          provider_plugin: {
+            plugin_id: 'builtin.files',
+            name: '文件',
+            icon_data_url: 'data:image/svg+xml;base64,PHN2Zy8+',
+          },
         },
       }),
       publishEvent: (workspaceId, event, transient) => {
@@ -256,14 +272,29 @@ describe('ObsidianAgentBridge', () => {
       run: { running: false, run_id: null },
       question: { id: 'q-1', question: 'Proceed?', options: [{ label: 'Yes' }], allow_custom: true },
     });
-    expect((snapshot.body as { transcript: unknown[] }).transcript[2]).toMatchObject({
+    const transcript = (snapshot.body as { transcript: Array<Record<string, unknown>> }).transcript;
+    expect(transcript).toHaveLength(2);
+    expect(transcript[0]).toMatchObject({
+      role: 'user',
+      turn_id: 'turn-1',
+      run_id: 'run-1',
+    });
+    expect(transcript[1]).toMatchObject({
       role: 'tool',
+      turn_id: 'turn-1',
+      run_id: 'run-1',
+      phase: 'progress',
       tool: {
         id: 'tc-1',
         name: 'files_read',
         display_name: { en_US: 'Read File', zh_Hans: '读取文件' },
         arguments: { path: 'notes/todo.md' },
         result: '- finish report',
+        provider_plugin: {
+          plugin_id: 'builtin.files',
+          name: '文件',
+          icon_data_url: 'data:image/svg+xml;base64,PHN2Zy8+',
+        },
       },
     });
 
@@ -553,5 +584,221 @@ describe('ObsidianAgentBridge', () => {
 
     expect(published.some((p) => p.event.type === 'tool.completed')).toBe(false);
     expect(published.some((p) => p.event.type === 'execution-mode.changed')).toBe(true);
+  });
+
+  it('groups transcript turns with progress/final phases, omits empty tool-call assistant rows, and forwards tool errors', async () => {
+    const { vault } = setupHarness();
+    const calls: BuiltinAgentOperation[] = [];
+    const published: Array<{ workspaceId: string; event: Record<string, unknown>; transient?: boolean }> = [];
+    const customBridge = new ObsidianAgentBridge({
+      agentRuntime: {
+        call: vi.fn(async (op: BuiltinAgentOperation) => {
+          calls.push(op);
+          if (op.type === 'sessions.open') {
+            return { context_id: op.context_id, session_id: 'conv-exec', profile: 'general' };
+          }
+          if (op.type === 'sessions.get') {
+            return {
+              context_id: op.context_id,
+              session_id: op.session_id || 'conv-exec',
+              messages: [
+                {
+                  id: 'u1',
+                  role: 'user',
+                  text: '看看我的 AGENTS.md',
+                  created_at: '2026-12-08T09:51:00.000Z',
+                  turn_id: 'turn-1',
+                  run_id: 'run-exec-1',
+                  execution_mode: 'agent',
+                },
+                {
+                  id: 'a-empty',
+                  role: 'assistant',
+                  text: '',
+                  created_at: '2026-12-08T09:51:01.000Z',
+                  completed_at: '2026-12-08T09:51:02.000Z',
+                  turn_id: 'turn-1',
+                  run_id: 'run-exec-1',
+                  phase: 'progress',
+                  tool_calls: [{ id: 'tc-find', name: 'find_files', input: { pattern: '**/AGENTS.md' } }],
+                },
+                {
+                  id: 't-find',
+                  role: 'tool',
+                  text: '[]',
+                  created_at: '2026-12-08T09:51:03.000Z',
+                  turn_id: 'turn-1',
+                  run_id: 'run-exec-1',
+                  phase: 'progress',
+                  tool_name: 'find_files',
+                  tool_call_id: 'tc-find',
+                  tool_is_error: false,
+                },
+                {
+                  id: 'a-prog',
+                  role: 'assistant',
+                  text: '我先列出根目录确认位置。',
+                  created_at: '2026-12-08T09:51:04.000Z',
+                  completed_at: '2026-12-08T09:51:05.000Z',
+                  turn_id: 'turn-1',
+                  run_id: 'run-exec-1',
+                  phase: 'progress',
+                  tool_calls: [{ id: 'tc-ls', name: 'list_directory', input: { path: '' } }],
+                },
+                {
+                  id: 't-ls',
+                  role: 'tool',
+                  text: 'Permission denied',
+                  created_at: '2026-12-08T09:51:06.000Z',
+                  turn_id: 'turn-1',
+                  run_id: 'run-exec-1',
+                  phase: 'progress',
+                  tool_name: 'list_directory',
+                  tool_call_id: 'tc-ls',
+                  tool_is_error: true,
+                },
+                {
+                  id: 'a-ask',
+                  role: 'assistant',
+                  text: '',
+                  created_at: '2026-12-08T09:51:07.000Z',
+                  turn_id: 'turn-1',
+                  run_id: 'run-exec-1',
+                  phase: 'progress',
+                  tool_calls: [{ id: 'tc-ask', name: 'ask_user', input: { question: '确认目录？' } }],
+                },
+                {
+                  id: 't-ask',
+                  role: 'tool',
+                  text: 'User answered: 根目录',
+                  created_at: '2026-12-08T09:51:08.000Z',
+                  turn_id: 'turn-1',
+                  run_id: 'run-exec-1',
+                  phase: 'progress',
+                  tool_name: 'ask_user',
+                  tool_call_id: 'tc-ask',
+                },
+                {
+                  id: 'a-wm',
+                  role: 'assistant',
+                  text: '',
+                  created_at: '2026-12-08T09:51:08.500Z',
+                  turn_id: 'turn-1',
+                  run_id: 'run-exec-1',
+                  phase: 'progress',
+                  tool_calls: [{ id: 'tc-wm', name: 'request_work_mode', input: { reason: '读文件' } }],
+                },
+                {
+                  id: 't-wm',
+                  role: 'tool',
+                  text: 'approved',
+                  created_at: '2026-12-08T09:51:09.000Z',
+                  turn_id: 'turn-1',
+                  run_id: 'run-exec-1',
+                  phase: 'progress',
+                  tool_name: 'request_work_mode',
+                  tool_call_id: 'tc-wm',
+                },
+                {
+                  id: 'a-final',
+                  role: 'assistant',
+                  text: '已检查 AGENTS.md。',
+                  created_at: '2026-12-08T09:51:10.000Z',
+                  completed_at: '2026-12-08T09:51:12.000Z',
+                  turn_id: 'turn-1',
+                  run_id: 'run-exec-1',
+                  phase: 'final',
+                },
+              ],
+            };
+          }
+          throw new Error(`Unexpected op: ${op.type}`);
+        }),
+      },
+      userDataPath: vault,
+      listToolMeta: () => ({}),
+      publishEvent: (workspaceId, event, transient) => {
+        published.push({ workspaceId, event, transient });
+      },
+    });
+
+    try {
+      await customBridge.handleRequest({
+        kind: 'http',
+        method: 'POST',
+        path: '/workspaces',
+        auth_id: 'auth-1',
+        body: { id: 'vault-exec', path: vault },
+      });
+
+      const snap = await customBridge.handleRequest({
+        kind: 'http',
+        method: 'GET',
+        path: '/workspaces/vault-exec/conversations/conv-exec/state',
+        auth_id: 'auth-1',
+      });
+      expect(snap.status).toBe(200);
+      const transcript = (snap.body as { transcript: Array<Record<string, unknown>> }).transcript;
+
+      // Empty tool-call assistant bubbles & request_work_mode are dropped; ask_user is retained.
+      expect(transcript.map((item) => item.role)).toEqual(['user', 'tool', 'assistant', 'tool', 'tool', 'assistant']);
+      expect(transcript.every((item) => item.turn_id === 'turn-1' && item.run_id === 'run-exec-1')).toBe(true);
+      expect(transcript[2]).toMatchObject({
+        role: 'assistant',
+        phase: 'progress',
+        text: '我先列出根目录确认位置。',
+      });
+      expect(transcript[3]).toMatchObject({
+        role: 'tool',
+        phase: 'progress',
+        error: true,
+        tool: { id: 'tc-ls', name: 'list_directory' },
+      });
+      expect(transcript[4]).toMatchObject({
+        role: 'tool',
+        phase: 'progress',
+        tool: { id: 'tc-ask', name: 'ask_user' },
+      });
+      expect(transcript[5]).toMatchObject({
+        role: 'assistant',
+        phase: 'final',
+        text: '已检查 AGENTS.md。',
+        completed_at: '2026-12-08T09:51:12.000Z',
+      });
+
+      // Live SSE: empty assistant.message must NOT emit assistant.completed; failed tool sets tool.error=true
+      customBridge.handleRunEvent(OBSIDIAN_BRIDGE_OWNER_ID, 'vault-exec', 'conv-exec', 'run-live', {
+        cursor: 1,
+        run_id: 'run-live',
+        session_id: 'conv-exec',
+        type: 'run.started',
+        created_at: '2026-12-08T09:52:00.000Z',
+        payload: {},
+      });
+      customBridge.handleRunEvent(OBSIDIAN_BRIDGE_OWNER_ID, 'vault-exec', 'conv-exec', 'run-live', {
+        cursor: 2,
+        run_id: 'run-live',
+        session_id: 'conv-exec',
+        type: 'assistant.message',
+        created_at: '2026-12-08T09:52:01.000Z',
+        payload: { text: '', stop_reason: 'toolUse' },
+      });
+      customBridge.handleRunEvent(OBSIDIAN_BRIDGE_OWNER_ID, 'vault-exec', 'conv-exec', 'run-live', {
+        cursor: 3,
+        run_id: 'run-live',
+        session_id: 'conv-exec',
+        type: 'tool.completed',
+        created_at: '2026-12-08T09:52:02.000Z',
+        payload: { tool_call_id: 'tc-err', tool_name: 'read_file', result_text: 'not found', is_error: true },
+      });
+
+      expect(published.some((p) => p.event.type === 'assistant.completed')).toBe(false);
+      expect(published.at(-1)?.event).toMatchObject({
+        type: 'tool.completed',
+        tool: { id: 'tc-err', name: 'read_file', error: true, result: 'not found' },
+      });
+    } finally {
+      customBridge.dispose();
+    }
   });
 });
