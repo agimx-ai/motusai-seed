@@ -530,4 +530,3 @@ export default function App() {
     expect(minified.artifacts!.bundleJs.length).toBeLessThan(unminified.artifacts!.bundleJs.length);
   });
 });
-
