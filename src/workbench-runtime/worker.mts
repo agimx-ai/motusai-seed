@@ -1414,6 +1414,47 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
       }
       return updated;
     }
+    case 'cloud.publish_channels': {
+      return await invokeHost('seed.workbench.cloud', {
+        method: 'list_publish_channels',
+        arguments: {},
+      });
+    }
+    case 'cloud.channel_publications': {
+      const appId = assertAppId(operation.appId);
+      const manifest = await readWorkbenchManifest(rootDir);
+      const entry = manifest.apps.find((item) => item.id === appId);
+      if (!entry?.cloud) {
+        return { publications: [] };
+      }
+      return await invokeHost('seed.workbench.cloud', {
+        method: 'list_channel_publications',
+        arguments: {
+          workbenchId: entry.cloud.workbenchId,
+        },
+      });
+    }
+    case 'cloud.update_channel_publication': {
+      const appId = assertAppId(operation.appId);
+      const manifest = await readWorkbenchManifest(rootDir);
+      const entry = manifest.apps.find((item) => item.id === appId);
+      if (!entry?.cloud) {
+        throw Object.assign(new Error('请先将工作台发布到企业云端，再配置渠道发布。'), {
+          code: 'not_published_to_cloud',
+        });
+      }
+      return await invokeHost('seed.workbench.cloud', {
+        method: 'update_channel_publication',
+        arguments: {
+          workbenchId: entry.cloud.workbenchId,
+          channel: operation.channel,
+          visibility: operation.visibility,
+          ...(operation.dataAccess ? { data_access: operation.dataAccess } : {}),
+          ...(Array.isArray(operation.departmentIds) ? { department_ids: operation.departmentIds } : {}),
+          ...(Array.isArray(operation.userIds) ? { user_ids: operation.userIds } : {}),
+        },
+      });
+    }
     case 'cloud.open_shared':
     case 'cloud.fork': {
       const detail = (

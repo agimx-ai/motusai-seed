@@ -34,8 +34,21 @@ function setupWorkbenchBridge(options?: {
   owned?: Array<Record<string, unknown>>;
   sharedWithMe?: Array<Record<string, unknown>>;
   hasLocalChanges?: boolean;
+  publishChannels?: Array<{
+    id: string;
+    name: string;
+    icon_url?: string;
+  }>;
+  channelPublications?: Array<{
+    channel: string;
+    visibility: 'off' | 'org' | 'custom';
+    data_access: 'read' | 'read_write';
+    department_ids: string[];
+    user_ids: string[];
+  }>;
+  directory?: Record<string, unknown>;
 }) {
-  const workbenchCall = vi.fn(async (op: { type: string }) => {
+  const workbenchCall = vi.fn(async (op: { type: string; [key: string]: unknown }) => {
     if (op.type === 'cloud.available') return { available: true };
     if (op.type === 'cloud.list') {
       return {
@@ -83,6 +96,57 @@ function setupWorkbenchBridge(options?: {
         published: true,
         hasLocalChanges: options?.hasLocalChanges ?? false,
       };
+    }
+    if (op.type === 'cloud.publish_channels') {
+      return { channels: options?.publishChannels ?? [] };
+    }
+    if (op.type === 'cloud.channel_publications') {
+      return { publications: options?.channelPublications ?? [] };
+    }
+    if (op.type === 'cloud.update_channel_publication') {
+      const nextPub = {
+        channel: op.channel,
+        visibility: op.visibility,
+        data_access: op.dataAccess ?? 'read',
+        department_ids: op.departmentIds ?? [],
+        user_ids: op.userIds ?? [],
+        updated_at: '2026-12-08T12:00:00.000Z',
+      };
+      return {
+        publication: nextPub,
+        publications: [nextPub],
+      };
+    }
+    if (op.type === 'cloud.directory') {
+      return (
+        options?.directory ?? {
+          organization_name: '测试企业',
+          current_user_id: 'u-self',
+          departments: [
+            {
+              name: '研发部',
+              members: [
+                {
+                  id: 'u-1',
+                  username: 'alice',
+                  display_name: '张三',
+                  department: '研发部',
+                  role: 'member',
+                },
+              ],
+            },
+          ],
+          unassigned_members: [
+            {
+              id: 'u-self',
+              username: 'owner',
+              display_name: '我',
+              department: '',
+              role: 'admin',
+            },
+          ],
+        }
+      );
     }
     if (op.type === 'cloud.fork') {
       return { appId: 'copied-app-1' };
@@ -502,6 +566,7 @@ describe('WorkbenchCloudModal link copy', () => {
     } = {};
     const workbenchCall = vi.fn(async (op: { type: string; appId?: string }) => {
       if (op.type === 'cloud.available') return { available: true };
+      if (op.type === 'cloud.publish_channels') return { channels: [] };
       if (op.type === 'cloud.list') {
         return {
           owned: [
@@ -577,6 +642,7 @@ describe('WorkbenchCloudModal link copy', () => {
       />,
     );
 
+    // Switch immediately to clean app before slow response for SAMPLE_APP resolves
     rerender(
       <WorkbenchCloudModal
         open={true}
@@ -586,9 +652,11 @@ describe('WorkbenchCloudModal link copy', () => {
       />,
     );
 
+    // Should NOT flash SAMPLE_APP's dirty strip on cleanApp while loading
     expect(screen.queryByText('本地有新修改，可同步到云端')).toBeNull();
     expect(await screen.findByText('v4 · 已是最新')).toBeTruthy();
 
+    // Even if slow stale response resolves as dirty afterward, cleanApp must remain clean
     slowFirstDeferred.resolve?.({ published: true, hasLocalChanges: true, headSeq: 1 });
     await waitFor(() => {
       expect(screen.getByText('v4 · 已是最新')).toBeTruthy();
@@ -645,6 +713,7 @@ describe('WorkbenchCloudModal link copy', () => {
     const ownedList: Array<Record<string, unknown>> = [];
     const workbenchCall = vi.fn(async (op: { type: string; appId?: string; recreate?: boolean }) => {
       if (op.type === 'cloud.available') return { available: true };
+      if (op.type === 'cloud.publish_channels') return { channels: [] };
       if (op.type === 'cloud.list') {
         return {
           owned: ownedList,
@@ -687,6 +756,7 @@ describe('WorkbenchCloudModal link copy', () => {
         };
       }
       if (op.type === 'cloud.shares') return { shares: [] };
+      if (op.type === 'cloud.channel_publications') return { publications: [] };
       if (op.type === 'cloud.local_status') return { published: true, hasLocalChanges: false, headSeq: 1 };
       return {};
     });
@@ -714,5 +784,117 @@ describe('WorkbenchCloudModal link copy', () => {
     expect(
       workbenchCall.mock.calls.filter(([call]) => (call as { type: string }).type === 'cloud.publish'),
     ).toHaveLength(1);
+  });
+});
+
+describe('WorkbenchCloudModal external publish channels', () => {
+  beforeEach(() => {
+    if (!Element.prototype.scrollIntoView) {
+      Element.prototype.scrollIntoView = vi.fn();
+    }
+    if (!HTMLElement.prototype.hasPointerCapture) {
+      HTMLElement.prototype.hasPointerCapture = vi.fn(() => false);
+    }
+    if (!HTMLElement.prototype.releasePointerCapture) {
+      HTMLElement.prototype.releasePointerCapture = vi.fn();
+    }
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
+
+  it('renders enabled channels in one card with official icons when safe and fallback otherwise', async () => {
+    const validIcon = 'data:image/svg+xml;base64,PHN2Zy8+';
+    setupWorkbenchBridge({
+      publishChannels: [
+        { id: 'dingtalk', name: '钉钉', icon_url: validIcon },
+        { id: 'wecom', name: '企业微信', icon_url: 'javascript:alert(1)' },
+      ],
+      channelPublications: [
+        {
+          channel: 'dingtalk',
+          visibility: 'org',
+          data_access: 'read_write',
+          department_ids: [],
+          user_ids: [],
+        },
+      ],
+    });
+
+    render(
+      <WorkbenchCloudModal
+        open={true}
+        onClose={vi.fn()}
+        activeApp={SAMPLE_APP}
+        onCloudChanged={vi.fn(async () => {})}
+      />,
+    );
+
+    expect(await screen.findByText('外部工作台')).toBeTruthy();
+    const dingtalkText = screen.getByText('钉钉');
+    const wecomText = screen.getByText('企业微信');
+    const dingtalkRow = dingtalkText.closest('[data-channel-row="dingtalk"]') as HTMLElement | null;
+    const wecomRow = wecomText.closest('[data-channel-row="wecom"]') as HTMLElement | null;
+    expect(dingtalkRow).toBeTruthy();
+    expect(wecomRow).toBeTruthy();
+    expect(dingtalkRow?.parentElement).toBe(wecomRow?.parentElement);
+    expect(dingtalkRow?.querySelector('img')?.getAttribute('src')).toBe(validIcon);
+    expect(wecomRow?.querySelector('img')).toBeNull();
+    expect(screen.queryByText('钉钉工作台')).toBeNull();
+    expect(screen.queryByText('企业微信工作台')).toBeNull();
+    expect(screen.queryByText(/推送工作台消息/)).toBeNull();
+    expect(screen.queryByText('企业工作台起始页')).toBeNull();
+
+    // DingTalk is published (org + read_write), so permission selector is shown for DingTalk
+    expect(screen.getByRole('combobox', { name: '钉钉访问权限' })).toBeTruthy();
+    // WeCom defaults to off, so its permission selector stays hidden until enabled
+    expect(screen.queryByRole('combobox', { name: '企业微信访问权限' })).toBeNull();
+  });
+
+  it('updates a channel scope independently without touching web share', async () => {
+    const successSpy = vi.spyOn(toast, 'success').mockImplementation(() => '');
+    const { workbenchCall } = setupWorkbenchBridge({
+      publishChannels: [
+        { id: 'dingtalk', name: '钉钉' },
+        { id: 'wecom', name: '企业微信' },
+      ],
+    });
+
+    render(
+      <WorkbenchCloudModal
+        open={true}
+        onClose={vi.fn()}
+        activeApp={SAMPLE_APP}
+        onCloudChanged={vi.fn(async () => {})}
+      />,
+    );
+
+    const dingtalkScope = await screen.findByRole('combobox', { name: '钉钉可见范围' });
+    fireEvent.click(dingtalkScope);
+    const customOption = await screen.findByRole('option', { name: '指定范围' });
+    fireEvent.click(customOption);
+
+    const selfButton = await screen.findByRole('button', { name: /^我/ });
+    expect((selfButton as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.click(selfButton);
+    fireEvent.click(screen.getByRole('button', { name: '确定' }));
+
+    await waitFor(() => {
+      expect(workbenchCall).toHaveBeenCalledWith({
+        type: 'cloud.update_channel_publication',
+        appId: 'app-channel-1',
+        channel: 'dingtalk',
+        visibility: 'custom',
+        dataAccess: 'read',
+        departmentIds: [],
+        userIds: ['u-self'],
+      });
+    });
+
+    expect(workbenchCall.mock.calls.some(([arg]) => (arg as { type?: string }).type === 'cloud.web_share')).toBe(false);
+    expect(successSpy).toHaveBeenCalledWith('已更新钉钉可见范围（1 项）');
+    expect(screen.queryByRole('combobox', { name: '企业微信访问权限' })).toBeNull();
   });
 });

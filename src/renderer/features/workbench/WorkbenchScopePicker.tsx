@@ -26,6 +26,7 @@ type WorkbenchScopePickerProps = {
   loading: boolean;
   initialDepartments: string[];
   initialUserIds: string[];
+  allowSelectSelf?: boolean;
   saving: boolean;
   onCancel: () => void;
   onConfirm: (selection: { departments: string[]; userIds: string[] }) => void;
@@ -82,6 +83,7 @@ export function WorkbenchScopePicker({
   loading,
   initialDepartments,
   initialUserIds,
+  allowSelectSelf = false,
   saving,
   onCancel,
   onConfirm,
@@ -173,7 +175,7 @@ export function WorkbenchScopePicker({
   };
 
   const toggleUser = (member: OrgDirectoryMember) => {
-    if (member.id === directory?.current_user_id) return;
+    if (!allowSelectSelf && member.id === directory?.current_user_id) return;
     if (member.department && deptSet.has(member.department)) return;
     setSelectedUserIds((prev) =>
       prev.includes(member.id) ? prev.filter((id) => id !== member.id) : [...prev, member.id],
@@ -222,20 +224,21 @@ export function WorkbenchScopePicker({
               {/* Top-level unassigned members (matches reference screenshot top rows) */}
               {filteredUnassigned.map((member) => {
                 const isSelf = member.id === directory.current_user_id;
-                const checked = isSelf || userSet.has(member.id);
+                const lockSelf = !allowSelectSelf && isSelf;
+                const checked = lockSelf || userSet.has(member.id);
                 return (
                   <button
                     key={member.id}
                     type="button"
-                    disabled={isSelf}
+                    disabled={lockSelf}
                     onClick={() => toggleUser(member)}
                     className={`flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors ${
-                      checked && !isSelf
+                      checked && !lockSelf
                         ? 'bg-accent text-accent-foreground'
                         : 'text-foreground hover:bg-muted/80'
-                    } ${isSelf ? 'cursor-default opacity-75' : 'cursor-pointer'}`}
+                    } ${lockSelf ? 'cursor-default opacity-75' : 'cursor-pointer'}`}
                   >
-                    <CheckboxBox checked={checked} disabled={isSelf} />
+                    <CheckboxBox checked={checked} disabled={lockSelf} />
                     <span
                       className={`grid h-5 w-5 shrink-0 place-items-center rounded-[5px] text-[10px] font-semibold ${avatarTone(member.id)}`}
                     >
@@ -300,9 +303,10 @@ export function WorkbenchScopePicker({
                       <div className="space-y-0.5 pl-6">
                         {dept.members.map((member) => {
                           const isSelf = member.id === directory.current_user_id;
+                          const lockSelf = !allowSelectSelf && isSelf;
                           const inherited = isDeptChecked;
-                          const checked = isSelf || inherited || userSet.has(member.id);
-                          const disabled = isSelf || inherited;
+                          const checked = lockSelf || inherited || userSet.has(member.id);
+                          const disabled = lockSelf || inherited;
                           return (
                             <button
                               key={member.id}

@@ -163,6 +163,17 @@ export type WorkbenchRuntimeOperation =
       webShareMode?: 'off' | 'org' | 'public';
       webDataAccess?: 'read' | 'read_write';
     }
+  | { type: 'cloud.publish_channels' }
+  | { type: 'cloud.channel_publications'; appId: string }
+  | {
+      type: 'cloud.update_channel_publication';
+      appId: string;
+      channel: string;
+      visibility: 'off' | 'org' | 'custom';
+      dataAccess?: 'read' | 'read_write';
+      departmentIds?: string[];
+      userIds?: string[];
+    }
   | { type: 'cloud.open_shared'; workbenchId: string }
   | { type: 'cloud.fork'; workbenchId: string; title?: string; dataMode?: 'shared' | 'isolated' }
   | { type: 'cloud.sync_status'; appId: string }

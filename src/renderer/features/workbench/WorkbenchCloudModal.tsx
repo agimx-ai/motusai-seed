@@ -11,6 +11,7 @@ import {
   CopyPlus,
   Eye,
   Globe,
+  LayoutGrid,
   Loader2,
   Lock,
   RefreshCw,
@@ -95,6 +96,34 @@ type ShareRule = {
 type ScopeMode = 'private' | 'org' | 'custom';
 type WebShareMode = 'off' | 'org' | 'public';
 type WebDataAccess = 'read' | 'read_write';
+
+type PublishChannelInfo = {
+  id: string;
+  name: string;
+  icon_url?: string;
+};
+
+function isSafeChannelIconUrl(raw?: string): boolean {
+  if (typeof raw !== 'string') return false;
+  const trimmed = raw.trim();
+  return (
+    /^data:image\/(svg\+xml|png|webp|jpeg)(;base64|;utf8)?,/i.test(trimmed) ||
+    /^https?:\/\//i.test(trimmed)
+  );
+}
+
+type ChannelVisibility = 'off' | 'org' | 'custom';
+
+type ChannelPublication = {
+  channel: string;
+  visibility: ChannelVisibility;
+  data_access: WebDataAccess;
+  department_ids: string[];
+  user_ids: string[];
+  updated_at?: string | null;
+};
+
+type ScopePickerTarget = { kind: 'share' } | { kind: 'channel'; channel: PublishChannelInfo };
 
 type WorkbenchCloudModalProps = {
   open: boolean;
@@ -254,9 +283,13 @@ export function WorkbenchCloudModal({
   const [scopeMode, setScopeMode] = useState<ScopeMode>('private');
   const [sharePreset, setSharePreset] = useState<SharePreset>('collaborate_fork');
   const [savingShare, setSavingShare] = useState(false);
-  const [pickerOpen, setPickerOpen] = useState(false);
+  const [pickerTarget, setPickerTarget] = useState<ScopePickerTarget | null>(null);
   const [directory, setDirectory] = useState<OrgDirectory | null>(null);
   const [loadingDirectory, setLoadingDirectory] = useState(false);
+
+  const [publishChannels, setPublishChannels] = useState<PublishChannelInfo[]>([]);
+  const [channelPubs, setChannelPubs] = useState<Record<string, ChannelPublication>>({});
+  const [savingChannelId, setSavingChannelId] = useState<string | null>(null);
 
   const [webShareMode, setWebShareMode] = useState<WebShareMode>('off');
   const [webDataAccess, setWebDataAccess] = useState<WebDataAccess>('read');
@@ -304,12 +337,18 @@ export function WorkbenchCloudModal({
       setCloudAvailable(Boolean(avail?.available));
       if (!avail?.available) return;
 
-      const listRes = await window.motusSeed.workbenchCall<{
-        owned: CloudWorkbenchSummary[];
-        shared_with_me: CloudWorkbenchSummary[];
-        web_origin?: string;
-      }>({ type: 'cloud.list' });
+      const [listRes, channelsRes] = await Promise.all([
+        window.motusSeed.workbenchCall<{
+          owned: CloudWorkbenchSummary[];
+          shared_with_me: CloudWorkbenchSummary[];
+          web_origin?: string;
+        }>({ type: 'cloud.list' }),
+        window.motusSeed
+          .workbenchCall<{ channels?: PublishChannelInfo[] }>({ type: 'cloud.publish_channels' })
+          .catch(() => ({ channels: [] as PublishChannelInfo[] })),
+      ]);
       if (reqSeq !== loadSeqRef.current) return;
+      setPublishChannels(Array.isArray(channelsRes?.channels) ? channelsRes.channels : []);
       setCloudConnected(true);
       if (typeof listRes?.web_origin === 'string' && listRes.web_origin.trim()) {
         setWebOrigin(listRes.web_origin.trim().replace(/\/+$/, ''));
@@ -341,7 +380,7 @@ export function WorkbenchCloudModal({
         setWebShareMode(derivedMode);
         setWebDataAccess(derivedAccess);
 
-        const [shareRes, localStatusRes] = await Promise.all([
+        const [shareRes, localStatusRes, channelPubsRes] = await Promise.all([
           window.motusSeed.workbenchCall<{ shares: ShareRule[] }>({
             type: 'cloud.shares',
             appId: currentApp.id,
@@ -352,8 +391,21 @@ export function WorkbenchCloudModal({
               appId: currentApp.id,
             })
             .catch(() => null),
+          window.motusSeed
+            .workbenchCall<{ publications?: ChannelPublication[] }>({
+              type: 'cloud.channel_publications',
+              appId: currentApp.id,
+            })
+            .catch(() => ({ publications: [] as ChannelPublication[] })),
         ]);
         if (reqSeq !== loadSeqRef.current) return;
+        const pubMap: Record<string, ChannelPublication> = {};
+        for (const pub of Array.isArray(channelPubsRes?.publications) ? channelPubsRes.publications : []) {
+          if (pub?.channel) {
+            pubMap[pub.channel] = pub;
+          }
+        }
+        setChannelPubs(pubMap);
         const resolvedHeadSeq =
           typeof currentOwned.head_seq === 'number'
             ? currentOwned.head_seq
@@ -387,6 +439,7 @@ export function WorkbenchCloudModal({
       } else {
         setCloudMissing(false);
         setShares([]);
+        setChannelPubs({});
         setHasLocalChanges(false);
         setLocalStatusChecked(false);
         setRemoteHeadSeq(null);
@@ -414,8 +467,8 @@ export function WorkbenchCloudModal({
     }
   }, []);
 
-  const openScopePicker = useCallback(async () => {
-    setPickerOpen(true);
+  const openScopePicker = useCallback(async (target: ScopePickerTarget = { kind: 'share' }) => {
+    setPickerTarget(target);
     setLoadingDirectory(true);
     try {
       const res = await window.motusSeed.workbenchCall<OrgDirectory>({ type: 'cloud.directory' });
@@ -435,7 +488,8 @@ export function WorkbenchCloudModal({
     if (!open) return;
     setTab(activeApp ? 'publish' : 'shared');
     setShowCommitInput(false);
-    setPickerOpen(false);
+    setPickerTarget(null);
+    setChannelPubs({});
     setHasLocalChanges(
       Boolean(
         activeApp?.cloud &&
@@ -465,16 +519,16 @@ export function WorkbenchCloudModal({
     if (!open) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return;
-      if (pickerOpen) {
+      if (pickerTarget !== null) {
         event.preventDefault();
-        setPickerOpen(false);
+        setPickerTarget(null);
       } else {
         onClose();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, pickerOpen, onClose]);
+  }, [open, pickerTarget, onClose]);
 
   const buildClientShareLink = (workbenchId: string): string => `motusai-seed://workbench/${workbenchId}`;
 
@@ -657,7 +711,7 @@ export function WorkbenchCloudModal({
         permission: mapped.permission,
         dataAccess: mapped.dataAccess,
       });
-      setPickerOpen(false);
+      setPickerTarget(null);
       toast.success(
         targets.length > 0
           ? t('workbench.cloud.toastScopeUpdated', {
@@ -700,6 +754,94 @@ export function WorkbenchCloudModal({
       toast.error(userFacingErrorMessage(error));
     } finally {
       setSavingWebShare(false);
+    }
+  };
+
+  const applyChannelPublication = async (
+    channel: PublishChannelInfo,
+    next: {
+      visibility: ChannelVisibility;
+      dataAccess: WebDataAccess;
+      departmentIds?: string[];
+      userIds?: string[];
+    },
+    options?: { toastKind?: 'scope' | 'permission' },
+  ) => {
+    if (!activeApp?.cloud) return;
+    setSavingChannelId(channel.id);
+    try {
+      const res = await window.motusSeed.workbenchCall<{
+        publication?: ChannelPublication;
+        publications?: ChannelPublication[];
+      }>({
+        type: 'cloud.update_channel_publication',
+        appId: activeApp.id,
+        channel: channel.id,
+        visibility: next.visibility,
+        dataAccess: next.dataAccess,
+        ...(next.visibility === 'custom'
+          ? {
+              departmentIds: next.departmentIds ?? [],
+              userIds: next.userIds ?? [],
+            }
+          : {}),
+      });
+      if (Array.isArray(res?.publications)) {
+        const nextMap: Record<string, ChannelPublication> = {};
+        for (const pub of res.publications) {
+          if (pub?.channel) nextMap[pub.channel] = pub;
+        }
+        setChannelPubs(nextMap);
+      } else if (res?.publication) {
+        setChannelPubs((prev) => ({ ...prev, [channel.id]: res.publication! }));
+      }
+      if (pickerTarget?.kind === 'channel' && pickerTarget.channel.id === channel.id) {
+        setPickerTarget(null);
+      }
+
+      if (options?.toastKind === 'permission') {
+        toast.success(
+          t('workbench.cloud.toastChannelPermissionUpdated', {
+            name: channel.name,
+            defaultValue: `${channel.name}工作台权限已更新`,
+          }),
+        );
+      } else {
+        const effectiveVisibility = res?.publication?.visibility ?? next.visibility;
+        if (effectiveVisibility === 'off') {
+          toast.success(
+            next.visibility === 'custom'
+              ? t('workbench.cloud.toastChannelScopeCleared', {
+                  name: channel.name,
+                  defaultValue: `未选择任何成员或部门，已从${channel.name}下架`,
+                })
+              : t('workbench.cloud.toastChannelOff', {
+                  name: channel.name,
+                  defaultValue: `已取消发布到${channel.name}`,
+                }),
+          );
+        } else if (effectiveVisibility === 'org') {
+          toast.success(
+            t('workbench.cloud.toastChannelOrg', {
+              name: channel.name,
+              defaultValue: `已发布到${channel.name}（企业全员可见）`,
+            }),
+          );
+        } else {
+          const totalCount = (next.departmentIds?.length ?? 0) + (next.userIds?.length ?? 0);
+          toast.success(
+            t('workbench.cloud.toastChannelCustom', {
+              name: channel.name,
+              count: totalCount,
+              defaultValue: `已更新${channel.name}可见范围（${totalCount} 项）`,
+            }),
+          );
+        }
+      }
+    } catch (error) {
+      toast.error(userFacingErrorMessage(error));
+    } finally {
+      setSavingChannelId(null);
     }
   };
 
@@ -793,6 +935,7 @@ export function WorkbenchCloudModal({
     }
   };
 
+  const pickerOpen = pickerTarget !== null;
   const activeWidth = pickerOpen ? PICKER_POPOVER_WIDTH : Math.max(POPOVER_WIDTH, 348);
   const effectiveTab = activeApp ? tab : 'shared';
 
@@ -818,21 +961,33 @@ export function WorkbenchCloudModal({
       width={activeWidth}
       onClose={onClose}
       ariaLabel={
-        pickerOpen
-          ? t('workbench.cloud.ariaSelectScope', '选择可查看范围')
-          : activeApp
-            ? t('workbench.cloud.ariaPublishAndShare', '发布与分享')
-            : t('workbench.cloud.ariaTeamShare', '团队分享')
+        pickerTarget?.kind === 'channel'
+          ? t('workbench.cloud.ariaSelectChannelScope', {
+              name: pickerTarget.channel.name,
+              defaultValue: `选择${pickerTarget.channel.name}可见范围`,
+            })
+          : pickerOpen
+            ? t('workbench.cloud.ariaSelectScope', '选择可查看范围')
+            : activeApp
+              ? t('workbench.cloud.ariaPublishAndShare', '发布与分享')
+              : t('workbench.cloud.ariaTeamShare', '团队分享')
       }
       headerLeft={
         pickerOpen ? (
           <button
             type="button"
-            onClick={() => setPickerOpen(false)}
+            onClick={() => setPickerTarget(null)}
             className="inline-flex cursor-pointer items-center gap-1 rounded-md px-1 py-0.5 text-[13px] font-semibold text-foreground transition-colors hover:bg-black/[0.05] dark:hover:bg-white/[0.08]"
           >
             <ChevronLeft size={15} />
-            <span>{t('workbench.cloud.selectScopeTitle', '选择可查看范围')}</span>
+            <span>
+              {pickerTarget?.kind === 'channel'
+                ? t('workbench.cloud.channelSelectScopeTitle', {
+                    name: pickerTarget.channel.name,
+                    defaultValue: `选择${pickerTarget.channel.name}可见范围`,
+                  })
+                : t('workbench.cloud.selectScopeTitle', '选择可查看范围')}
+            </span>
           </button>
         ) : (
           <div className="flex items-center gap-3 text-[13px]">
@@ -895,16 +1050,38 @@ export function WorkbenchCloudModal({
         <WorkbenchScopePicker
           directory={directory}
           loading={loadingDirectory}
-          initialDepartments={customDepartments}
-          initialUserIds={customUserIds}
-          saving={savingShare}
+          allowSelectSelf={pickerTarget?.kind === 'channel'}
+          initialDepartments={
+            pickerTarget?.kind === 'channel'
+              ? (channelPubs[pickerTarget.channel.id]?.department_ids ?? [])
+              : customDepartments
+          }
+          initialUserIds={
+            pickerTarget?.kind === 'channel'
+              ? (channelPubs[pickerTarget.channel.id]?.user_ids ?? [])
+              : customUserIds
+          }
+          saving={pickerTarget?.kind === 'channel' ? savingChannelId === pickerTarget.channel.id : savingShare}
           onCancel={() => {
-            setPickerOpen(false);
-            if (customDepartments.length === 0 && customUserIds.length === 0) {
+            if (pickerTarget?.kind === 'share' && customDepartments.length === 0 && customUserIds.length === 0) {
               setScopeMode(shares.some((s) => s.target_type === 'org') ? 'org' : 'private');
             }
+            setPickerTarget(null);
           }}
-          onConfirm={(sel) => void applyCustomSelection(sel)}
+          onConfirm={(sel) => {
+            if (pickerTarget?.kind === 'channel') {
+              const targetChannel = pickerTarget.channel;
+              const existingAccess = channelPubs[targetChannel.id]?.data_access ?? 'read';
+              void applyChannelPublication(targetChannel, {
+                visibility: 'custom',
+                dataAccess: existingAccess,
+                departmentIds: sel.departments,
+                userIds: sel.userIds,
+              });
+              return;
+            }
+            void applyCustomSelection(sel);
+          }}
         />
       ) : (
         /* Scrollable Compact Grouped Cards */
@@ -1463,6 +1640,150 @@ export function WorkbenchCloudModal({
                     </>
                   )}
                 </LiquidGlassSection>
+
+                {publishChannels.length > 0 && (
+                  <>
+                    <div className="px-1 pt-0.5 text-[11px] text-muted-foreground">
+                      {t('workbench.cloud.externalWorkbenchesSection', '外部工作台')}
+                    </div>
+
+                    <LiquidGlassSection divided padded={false}>
+                      {publishChannels.map((ch) => {
+                        const pub = channelPubs[ch.id];
+                        const visibility: ChannelVisibility = pub?.visibility ?? 'off';
+                        const dataAccess: WebDataAccess = pub?.data_access ?? 'read';
+                        const depts = pub?.department_ids ?? [];
+                        const uids = pub?.user_ids ?? [];
+                        const savingThis = savingChannelId === ch.id;
+
+                        return (
+                          <div key={ch.id} className="px-3 py-2.5" data-channel-row={ch.id}>
+                            <div className="flex items-center justify-between gap-2">
+                              <div className="flex items-center gap-2 text-[12px] text-foreground">
+                                {isSafeChannelIconUrl(ch.icon_url) ? (
+                                  <img src={ch.icon_url} alt="" className="size-4 shrink-0 object-contain" />
+                                ) : (
+                                  <LayoutGrid size={14} className="shrink-0 text-muted-foreground" />
+                                )}
+                                <span>{ch.name}</span>
+                              </div>
+                              <Select
+                                disabled={savingThis}
+                                value={visibility}
+                                onValueChange={(val) => {
+                                  const nextVis = val as ChannelVisibility;
+                                  if (nextVis === 'custom') {
+                                    void openScopePicker({ kind: 'channel', channel: ch });
+                                    return;
+                                  }
+                                  void applyChannelPublication(ch, {
+                                    visibility: nextVis,
+                                    dataAccess,
+                                  });
+                                }}
+                              >
+                                <SelectTrigger
+                                  size="sm"
+                                  aria-label={t('workbench.cloud.channelScopeAria', {
+                                    name: ch.name,
+                                    defaultValue: `${ch.name}可见范围`,
+                                  })}
+                                  className="h-7 w-auto gap-1 border-transparent bg-transparent px-1.5 text-xs text-muted-foreground shadow-none hover:bg-accent hover:text-foreground dark:bg-transparent"
+                                >
+                                  <SelectValue />
+                                </SelectTrigger>
+                                <SelectContent align="end" className={SHARE_SELECT_CONTENT_CLASS}>
+                                  <SelectItem value="off">{t('workbench.cloud.channelOff', '未发布')}</SelectItem>
+                                  <SelectItem value="org">{t('workbench.cloud.channelOrg', '企业全员')}</SelectItem>
+                                  <SelectItem value="custom">
+                                    {t('workbench.cloud.channelCustom', '指定范围')}
+                                  </SelectItem>
+                                </SelectContent>
+                              </Select>
+                            </div>
+
+                            {visibility === 'custom' && (
+                              <button
+                                type="button"
+                                disabled={savingThis}
+                                onClick={() => void openScopePicker({ kind: 'channel', channel: ch })}
+                                className="mt-2 flex w-full items-center justify-between rounded-lg bg-muted/60 px-2.5 py-1.5 text-[11px] text-foreground transition-colors hover:bg-muted disabled:opacity-60"
+                              >
+                                <span className="inline-flex min-w-0 items-center gap-1.5 truncate">
+                                  <Users size={12} className="shrink-0 text-muted-foreground" />
+                                  <span className="truncate">
+                                    {depts.length === 0 && uids.length === 0
+                                      ? t('workbench.cloud.pickMembersOrDepts', '点击勾选部门或成员')
+                                      : [
+                                          depts.length > 0
+                                            ? t('workbench.cloud.deptCount', {
+                                                count: depts.length,
+                                                defaultValue: `${depts.length} 个部门`,
+                                              })
+                                            : '',
+                                          uids.length > 0
+                                            ? t('workbench.cloud.memberCount', {
+                                                count: uids.length,
+                                                defaultValue: `${uids.length} 位成员`,
+                                              })
+                                            : '',
+                                        ]
+                                          .filter(Boolean)
+                                          .join('、')}
+                                  </span>
+                                </span>
+                                <span className="inline-flex shrink-0 items-center gap-0.5 font-medium text-primary">
+                                  <span>{t('workbench.cloud.adjust', '调整')}</span>
+                                  <ChevronRight size={12} />
+                                </span>
+                              </button>
+                            )}
+
+                            {visibility !== 'off' && (
+                              <div className="mt-1.5 flex items-center justify-between gap-2 pl-[24px]">
+                                <span className="text-[11.5px] text-muted-foreground">
+                                  {t('workbench.cloud.channelPermission', '访问权限')}
+                                </span>
+                                <Select
+                                  disabled={savingThis}
+                                  value={dataAccess}
+                                  onValueChange={(val) => {
+                                    void applyChannelPublication(
+                                      ch,
+                                      {
+                                        visibility,
+                                        dataAccess: val as WebDataAccess,
+                                        ...(visibility === 'custom'
+                                          ? { departmentIds: depts, userIds: uids }
+                                          : {}),
+                                      },
+                                      { toastKind: 'permission' },
+                                    );
+                                  }}
+                                >
+                                  <SelectTrigger
+                                    size="sm"
+                                    aria-label={t('workbench.cloud.channelPermissionAria', {
+                                      name: ch.name,
+                                      defaultValue: `${ch.name}访问权限`,
+                                    })}
+                                    className="h-7 w-auto gap-1 border-transparent bg-transparent px-1.5 text-xs text-muted-foreground shadow-none hover:bg-accent hover:text-foreground dark:bg-transparent"
+                                  >
+                                    <SelectValue />
+                                  </SelectTrigger>
+                                  <SelectContent align="end" className={SHARE_SELECT_CONTENT_CLASS}>
+                                    <SelectItem value="read">{presetLabels.preview_only}</SelectItem>
+                                    <SelectItem value="read_write">{presetLabels.collaborate}</SelectItem>
+                                  </SelectContent>
+                                </Select>
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </LiquidGlassSection>
+                  </>
+                )}
               </>
             )
           ) : (
