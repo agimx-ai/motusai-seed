@@ -640,4 +640,79 @@ describe('WorkbenchCloudModal link copy', () => {
     });
     expect(successSpy).toHaveBeenCalledWith('已解除旧的云端关联，本地工作台已保留');
   });
+
+  it('transitions directly to published state on a single recreate click even before activeApp prop updates', async () => {
+    const ownedList: Array<Record<string, unknown>> = [];
+    const workbenchCall = vi.fn(async (op: { type: string; appId?: string; recreate?: boolean }) => {
+      if (op.type === 'cloud.available') return { available: true };
+      if (op.type === 'cloud.list') {
+        return {
+          owned: ownedList,
+          shared_with_me: [],
+          web_origin: 'http://127.0.0.1:43281',
+        };
+      }
+      if (op.type === 'cloud.publish' && op.recreate) {
+        ownedList.push({
+          id: 'wb-recreated-1',
+          slug: 'wb-recreated-1',
+          title: '番茄时钟',
+          description: '',
+          owner_username: 'owner',
+          owner_display_name: 'Owner',
+          data_space_id: 'ds-recreated-1',
+          head_seq: 1,
+          is_fork: false,
+          upstream_title: null,
+          ahead_count: 0,
+          behind_count: 0,
+          fork_count: 0,
+          share_count: 0,
+          data_record_count: 0,
+          web_share_mode: 'off',
+          web_data_access: 'read',
+          updated_at: '2026-12-08T14:26:00.000Z',
+        });
+        return {
+          mode: 'created',
+          cloud: {
+            workbenchId: 'wb-recreated-1',
+            dataSpaceId: 'ds-recreated-1',
+            role: 'owner',
+            permission: 'owner',
+            dataAccess: 'read_write',
+            headSeq: 1,
+            isFork: false,
+          },
+        };
+      }
+      if (op.type === 'cloud.shares') return { shares: [] };
+      if (op.type === 'cloud.local_status') return { published: true, hasLocalChanges: false, headSeq: 1 };
+      return {};
+    });
+
+    Object.defineProperty(window, 'motusSeed', {
+      configurable: true,
+      value: { workbenchCall },
+    });
+
+    render(
+      <WorkbenchCloudModal
+        open={true}
+        onClose={vi.fn()}
+        activeApp={SAMPLE_APP}
+        onCloudChanged={vi.fn(async () => {})}
+      />,
+    );
+
+    const republishBtn = await screen.findByRole('button', { name: '重新发布到企业云端' });
+    fireEvent.click(republishBtn);
+
+    expect(await screen.findByText('已发布到企业云端')).toBeTruthy();
+    expect(await screen.findByText('v1 · 已是最新')).toBeTruthy();
+    expect(screen.queryByText('云端工作台已不存在')).toBeNull();
+    expect(
+      workbenchCall.mock.calls.filter(([call]) => (call as { type: string }).type === 'cloud.publish'),
+    ).toHaveLength(1);
+  });
 });

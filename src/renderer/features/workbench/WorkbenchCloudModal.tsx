@@ -245,6 +245,8 @@ export function WorkbenchCloudModal({
   const [localStatusChecked, setLocalStatusChecked] = useState(false);
   const [remoteHeadSeq, setRemoteHeadSeq] = useState<number | null>(null);
   const loadSeqRef = useRef(0);
+  const activeAppRef = useRef(activeApp);
+  activeAppRef.current = activeApp;
   const [showCommitInput, setShowCommitInput] = useState(false);
   const [commitMessage, setCommitMessage] = useState('');
 
@@ -281,8 +283,17 @@ export function WorkbenchCloudModal({
     return presetLabels.preview_only;
   };
 
-  const loadCloudState = useCallback(async (options?: { silent?: boolean }) => {
+  const loadCloudState = useCallback(async (options?: {
+    silent?: boolean;
+    workbenchId?: string;
+    forceOwner?: boolean;
+  }) => {
     const reqSeq = ++loadSeqRef.current;
+    const currentApp = activeAppRef.current;
+    const targetWorkbenchId = options?.workbenchId ?? currentApp?.cloud?.workbenchId;
+    const isTargetOwner = Boolean(
+      currentApp && targetWorkbenchId && (options?.forceOwner || currentApp.cloud?.role === 'owner'),
+    );
     const silent = options?.silent === true;
     if (!silent) setLoading(true);
     try {
@@ -306,8 +317,8 @@ export function WorkbenchCloudModal({
       const ownedList = Array.isArray(listRes?.owned) ? listRes.owned : [];
       setSharedWithMe(Array.isArray(listRes?.shared_with_me) ? listRes.shared_with_me : []);
 
-      if (activeApp?.cloud && activeApp.cloud.role === 'owner') {
-        const currentOwned = ownedList.find((w) => w.id === activeApp.cloud?.workbenchId);
+      if (isTargetOwner && currentApp && targetWorkbenchId) {
+        const currentOwned = ownedList.find((w) => w.id === targetWorkbenchId);
         if (!currentOwned) {
           setCloudMissing(true);
           setShares([]);
@@ -317,7 +328,7 @@ export function WorkbenchCloudModal({
           setScopeMode('private');
           setWebShareMode('off');
           setWebDataAccess('read');
-          workbenchSidebar.setAppCloudDirty(activeApp.id, false);
+          workbenchSidebar.setAppCloudDirty(currentApp.id, false);
           return;
         }
         setCloudMissing(false);
@@ -333,12 +344,12 @@ export function WorkbenchCloudModal({
         const [shareRes, localStatusRes] = await Promise.all([
           window.motusSeed.workbenchCall<{ shares: ShareRule[] }>({
             type: 'cloud.shares',
-            appId: activeApp.id,
+            appId: currentApp.id,
           }),
           window.motusSeed
             .workbenchCall<{ published?: boolean; hasLocalChanges?: boolean; headSeq?: number }>({
               type: 'cloud.local_status',
-              appId: activeApp.id,
+              appId: currentApp.id,
             })
             .catch(() => null),
         ]);
@@ -353,7 +364,7 @@ export function WorkbenchCloudModal({
         if (localStatusRes && typeof localStatusRes.hasLocalChanges === 'boolean') {
           setHasLocalChanges(localStatusRes.hasLocalChanges);
           setLocalStatusChecked(true);
-          workbenchSidebar.setAppCloudDirty(activeApp.id, localStatusRes.hasLocalChanges);
+          workbenchSidebar.setAppCloudDirty(currentApp.id, localStatusRes.hasLocalChanges);
         } else {
           setHasLocalChanges(false);
           setLocalStatusChecked(false);
@@ -388,20 +399,20 @@ export function WorkbenchCloudModal({
       const msg = userFacingErrorMessage(error);
       if (/not connected|not_connected|尚未连接/i.test(msg)) {
         setCloudConnected(false);
-      } else if (activeApp?.cloud && activeApp.cloud.role === 'owner' && isCloudWorkbenchMissingError(msg)) {
+      } else if (isTargetOwner && currentApp && isCloudWorkbenchMissingError(msg)) {
         setCloudMissing(true);
         setShares([]);
         setHasLocalChanges(false);
         setLocalStatusChecked(false);
         setRemoteHeadSeq(null);
-        workbenchSidebar.setAppCloudDirty(activeApp.id, false);
+        workbenchSidebar.setAppCloudDirty(currentApp.id, false);
       } else if (!silent) {
         toast.error(msg);
       }
     } finally {
       if (!silent && reqSeq === loadSeqRef.current) setLoading(false);
     }
-  }, [activeApp]);
+  }, []);
 
   const openScopePicker = useCallback(async () => {
     setPickerOpen(true);
@@ -522,7 +533,7 @@ export function WorkbenchCloudModal({
       const res = await window.motusSeed.workbenchCall<{
         mode: 'created' | 'committed';
         notified_forks?: number;
-        cloud?: { headSeq?: number };
+        cloud?: { workbenchId?: string; headSeq?: number };
       }>({
         type: 'cloud.publish',
         appId: activeApp.id,
@@ -560,7 +571,10 @@ export function WorkbenchCloudModal({
             : t('workbench.cloud.toastUpdated', '已同步最新版本到云端'),
       );
       await onCloudChanged();
-      await loadCloudState();
+      await loadCloudState({
+        workbenchId: res?.cloud?.workbenchId,
+        forceOwner: true,
+      });
     } catch (error) {
       toast.error(userFacingErrorMessage(error));
     } finally {
