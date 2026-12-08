@@ -4,9 +4,14 @@ import { extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type { SeedLocalizedText } from '@motus-ai/seed-sdk';
 import {
   DUAL_MODEL_VIRTUAL_PROFILE_ID,
+  type BuiltinAgentExecutionMode,
+  type BuiltinAgentExecutionModeTransition,
+  type BuiltinAgentGoalRequest,
+  type BuiltinAgentGoalState,
   type BuiltinAgentModelSummary,
   type BuiltinAgentOperation,
   type BuiltinAgentPendingQuestion,
+  type BuiltinAgentPendingWorkModeRequest,
   type BuiltinAgentQuestionResponseItem,
   type BuiltinAgentRunEvent,
   type BuiltinAgentRunState,
@@ -18,6 +23,7 @@ import {
 
 export const OBSIDIAN_BRIDGE_OWNER_ID = 'local.obsidian';
 export const OBSIDIAN_BRIDGE_PROTOCOL_VERSION = 2;
+export const OBSIDIAN_BRIDGE_PREVIEW_ANNOTATIONS_VERSION = 3;
 
 const MAX_CONTEXT_FILES_BYTES = 64 * 1024;
 const MAX_ATTACHMENT_BODY_BYTES = 32 * 1024 * 1024;
@@ -82,12 +88,14 @@ type ActiveRunInfo = {
   workspaceId: string;
   conversationId: string;
   authorizationId: string;
+  executionMode: BuiltinAgentExecutionMode;
   steeringMessages: string[];
   accumulatedText: string;
   assistantCreatedAt?: string;
   assistantStopReason?: string;
   assistantError?: string;
   pendingQuestion?: BuiltinAgentPendingQuestion | null;
+  pendingWorkModeRequest?: { id: string; reason: string } | null;
   toolArgsByCallId: Map<string, Record<string, unknown>>;
 };
 
@@ -261,6 +269,37 @@ function mapPendingQuestionToObsidian(question: BuiltinAgentPendingQuestion | un
     })),
     allow_custom: first.allow_other !== false || !first.options?.length,
   };
+}
+
+function normalizeObsidianGoalRequest(goal: unknown, resume: unknown): BuiltinAgentGoalRequest | undefined {
+  if (resume !== undefined && typeof resume !== 'boolean') {
+    throw new BridgeError(400, 'invalid_request', 'resume_goal must be a boolean.');
+  }
+  if (goal !== undefined && typeof goal !== 'boolean') {
+    throw new BridgeError(400, 'invalid_request', 'goal must be a boolean.');
+  }
+  if (goal === true && resume === true) {
+    throw new BridgeError(400, 'invalid_request', 'Cannot start and resume a Goal together.');
+  }
+  if (resume === true) return { kind: 'resume' };
+  return goal ? { kind: 'start' } : undefined;
+}
+
+function normalizeObsidianExecutionMode(
+  value: unknown,
+  goal?: BuiltinAgentGoalRequest,
+): BuiltinAgentExecutionMode {
+  if (value !== undefined && value !== 'chat' && value !== 'agent' && value !== 'goal') {
+    throw new BridgeError(400, 'invalid_request', 'Execution mode must be chat, agent or goal.');
+  }
+  if (goal && value !== undefined && value !== 'goal') {
+    throw new BridgeError(400, 'invalid_request', 'Goal requests require goal execution mode.');
+  }
+  const mode = value ?? (goal ? 'goal' : 'agent');
+  if (mode === 'goal' && !goal) {
+    throw new BridgeError(400, 'invalid_request', 'Goal execution mode requires goal or resume_goal.');
+  }
+  return mode;
 }
 
 function toObsidianModelProfile(model: BuiltinAgentModelSummary) {
@@ -586,7 +625,20 @@ export class ObsidianAgentBridge {
         }
 
         if (method === 'POST' && parts[4] === 'goal' && parts[5] === 'cancel' && parts.length === 6) {
-          return { status: 200, body: { goal: null } };
+          const result = await this.deps.agentRuntime.call<{ goal: BuiltinAgentGoalState | null }>({
+            type: 'sessions.cancel_goal',
+            owner_id: OBSIDIAN_BRIDGE_OWNER_ID,
+            context_id: workspace.id,
+            session_id: conversationId,
+          });
+          if (result.goal) {
+            this.deps.publishEvent(workspace.id, {
+              type: 'goal.changed',
+              conversation_id: conversationId,
+              goal: result.goal,
+            });
+          }
+          return { status: 200, body: { goal: result.goal ?? null } };
         }
 
         if (method === 'POST' && parts[4] === 'questions' && parts[5] && parts[6] === 'answer' && parts.length === 7) {
@@ -600,11 +652,7 @@ export class ObsidianAgentBridge {
           parts[6] === 'respond' &&
           parts.length === 7
         ) {
-          return this.failure(
-            400,
-            'invalid_request',
-            'Work mode request is no longer pending or belongs to another local client.',
-          );
+          return await this.respondConversationWorkModeRequest(workspace, conversationId, parts[5], body, authId);
         }
 
         if (method === 'POST' && parts[4] === 'approvals' && parts[5] && parts[6] === 'respond' && parts.length === 7) {
@@ -644,6 +692,7 @@ export class ObsidianAgentBridge {
         workspaceId: contextId,
         conversationId: sessionId,
         authorizationId: '',
+        executionMode: 'agent',
         steeringMessages: [],
         accumulatedText: '',
         toolArgsByCallId: new Map(),
@@ -704,6 +753,13 @@ export class ObsidianAgentBridge {
           typeof event.payload.completed_at === 'string' ? event.payload.completed_at : event.created_at;
         const stopReason = typeof event.payload.stop_reason === 'string' ? event.payload.stop_reason : undefined;
         const errorText = typeof event.payload.error === 'string' ? event.payload.error : undefined;
+        const payloadMode =
+          event.payload.execution_mode === 'chat' ||
+          event.payload.execution_mode === 'agent' ||
+          event.payload.execution_mode === 'goal'
+            ? event.payload.execution_mode
+            : undefined;
+        const executionMode = payloadMode ?? run?.executionMode ?? 'agent';
         if (run) {
           run.assistantStopReason = stopReason;
           run.assistantError = errorText;
@@ -715,7 +771,7 @@ export class ObsidianAgentBridge {
           text: fullText,
           created_at: createdAt,
           completed_at: completedAt,
-          execution_mode: 'agent',
+          execution_mode: executionMode,
           ...(stopReason === 'aborted' ? { stop_reason: 'aborted' as const } : {}),
           ...(errorText ? { error: errorText } : {}),
         });
@@ -724,6 +780,7 @@ export class ObsidianAgentBridge {
       case 'tool.started': {
         const callId = typeof event.payload.tool_call_id === 'string' ? event.payload.tool_call_id : '';
         const toolName = typeof event.payload.tool_name === 'string' ? event.payload.tool_name : '';
+        if (toolName === 'ask_user' || toolName === 'request_work_mode') break;
         const args =
           event.payload.input && typeof event.payload.input === 'object' && !Array.isArray(event.payload.input)
             ? (event.payload.input as Record<string, unknown>)
@@ -747,6 +804,7 @@ export class ObsidianAgentBridge {
       case 'tool.completed': {
         const callId = typeof event.payload.tool_call_id === 'string' ? event.payload.tool_call_id : '';
         const toolName = typeof event.payload.tool_name === 'string' ? event.payload.tool_name : '';
+        if (toolName === 'ask_user' || toolName === 'request_work_mode') break;
         const args = (callId ? run?.toolArgsByCallId.get(callId) : undefined) ?? {};
         const resultText =
           typeof event.payload.result_text === 'string'
@@ -801,6 +859,53 @@ export class ObsidianAgentBridge {
         });
         break;
       }
+      case 'work_mode.requested': {
+        const rawReq = event.payload.request as { id?: unknown; reason?: unknown } | undefined;
+        const mapped =
+          rawReq && typeof rawReq.id === 'string' && rawReq.id && typeof rawReq.reason === 'string'
+            ? { id: rawReq.id, reason: rawReq.reason }
+            : null;
+        if (run) run.pendingWorkModeRequest = mapped;
+        this.deps.publishEvent(contextId, {
+          type: 'execution-mode-request.changed',
+          conversation_id: sessionId,
+          run_id: runId,
+          request: mapped,
+        });
+        break;
+      }
+      case 'work_mode.responded': {
+        if (run) run.pendingWorkModeRequest = null;
+        this.deps.publishEvent(contextId, {
+          type: 'execution-mode-request.changed',
+          conversation_id: sessionId,
+          run_id: runId,
+          request: null,
+        });
+        break;
+      }
+      case 'execution_mode.changed': {
+        const transitionId = typeof event.payload.transition_id === 'string' ? event.payload.transition_id : '';
+        if (run) run.executionMode = 'agent';
+        this.deps.publishEvent(contextId, {
+          type: 'execution-mode.changed',
+          conversation_id: sessionId,
+          run_id: runId,
+          transition_id: transitionId,
+          execution_mode: 'agent',
+        });
+        break;
+      }
+      case 'goal.changed': {
+        if (event.payload.goal) {
+          this.deps.publishEvent(contextId, {
+            type: 'goal.changed',
+            conversation_id: sessionId,
+            goal: event.payload.goal,
+          });
+        }
+        break;
+      }
       case 'queue.updated': {
         const steering = Array.isArray(event.payload.steering)
           ? event.payload.steering.filter((item): item is string => typeof item === 'string')
@@ -838,6 +943,15 @@ export class ObsidianAgentBridge {
             question: null,
           });
         }
+        if (run?.pendingWorkModeRequest) {
+          run.pendingWorkModeRequest = null;
+          this.deps.publishEvent(contextId, {
+            type: 'execution-mode-request.changed',
+            conversation_id: sessionId,
+            run_id: runId,
+            request: null,
+          });
+        }
         if (run && !run.assistantStopReason && !run.assistantError) {
           this.deps.publishEvent(contextId, {
             type: 'assistant.completed',
@@ -846,7 +960,7 @@ export class ObsidianAgentBridge {
             text: run.accumulatedText,
             created_at: run.assistantCreatedAt || event.created_at,
             completed_at: event.created_at,
-            execution_mode: 'agent',
+            execution_mode: run.executionMode || 'agent',
             stop_reason: 'aborted',
           });
         }
@@ -872,6 +986,15 @@ export class ObsidianAgentBridge {
             question: null,
           });
         }
+        if (run?.pendingWorkModeRequest) {
+          run.pendingWorkModeRequest = null;
+          this.deps.publishEvent(contextId, {
+            type: 'execution-mode-request.changed',
+            conversation_id: sessionId,
+            run_id: runId,
+            request: null,
+          });
+        }
         if (!run?.assistantError) {
           this.deps.publishEvent(contextId, {
             type: 'assistant.completed',
@@ -880,7 +1003,7 @@ export class ObsidianAgentBridge {
             text: run?.accumulatedText || '',
             created_at: run?.assistantCreatedAt || event.created_at,
             completed_at: event.created_at,
-            execution_mode: 'agent',
+            execution_mode: run?.executionMode || 'agent',
             error: errorMessage,
           });
         }
@@ -900,6 +1023,15 @@ export class ObsidianAgentBridge {
             conversation_id: sessionId,
             run_id: runId,
             question: null,
+          });
+        }
+        if (run?.pendingWorkModeRequest) {
+          run.pendingWorkModeRequest = null;
+          this.deps.publishEvent(contextId, {
+            type: 'execution-mode-request.changed',
+            conversation_id: sessionId,
+            run_id: runId,
+            request: null,
           });
         }
         this.deps.publishEvent(contextId, {
@@ -1055,6 +1187,7 @@ export class ObsidianAgentBridge {
           role: 'user',
           text: msg.text,
           created_at: msg.created_at,
+          ...(msg.execution_mode ? { execution_mode: msg.execution_mode } : {}),
         });
       } else if (msg.role === 'assistant') {
         for (const call of msg.tool_calls || []) {
@@ -1069,12 +1202,13 @@ export class ObsidianAgentBridge {
           text: msg.text,
           created_at: msg.created_at,
           ...(msg.run_id ? { run_id: msg.run_id } : {}),
-          execution_mode: 'agent',
+          execution_mode: msg.execution_mode ?? 'agent',
           ...(msg.phase ? { phase: msg.phase } : {}),
           ...(msg.stop_reason === 'aborted' ? { stop_reason: 'aborted' } : {}),
           ...(msg.error ? { error: msg.error } : {}),
         });
       } else if (msg.role === 'tool') {
+        if (msg.tool_name === 'ask_user' || msg.tool_name === 'request_work_mode') continue;
         const callId = msg.tool_call_id || msg.id;
         const toolName = msg.tool_name || 'tool';
         const meta = toolMeta[toolName];
@@ -1106,6 +1240,8 @@ export class ObsidianAgentBridge {
       messages: BuiltinAgentSessionMessage[];
       run?: BuiltinAgentRunState;
       pending_question?: BuiltinAgentPendingQuestion;
+      goal?: BuiltinAgentGoalState | null;
+      execution_mode_transition?: BuiltinAgentExecutionModeTransition | null;
     }>({
       type: 'sessions.get',
       owner_id: OBSIDIAN_BRIDGE_OWNER_ID,
@@ -1118,6 +1254,8 @@ export class ObsidianAgentBridge {
         ? this.activeRuns.get(session.run.run_id)
         : undefined;
     const rawQuestion = session.run?.pending_question ?? session.pending_question ?? activeRun?.pendingQuestion ?? null;
+    const rawWorkModeRequest: BuiltinAgentPendingWorkModeRequest | { id: string; reason: string } | null =
+      session.run?.pending_work_mode_request ?? activeRun?.pendingWorkModeRequest ?? null;
 
     return {
       conversation_id: session.session_id,
@@ -1125,16 +1263,18 @@ export class ObsidianAgentBridge {
       run:
         session.run?.status === 'running'
           ? { running: true, run_id: session.run.run_id, started_at: session.run.started_at }
-          : { running: false },
+          : { running: false, run_id: null },
       steering_messages: activeRun ? [...activeRun.steeringMessages] : [],
       question: mapPendingQuestionToObsidian(rawQuestion),
-      execution_mode_request: null,
-      execution_mode_transition: null,
+      execution_mode_request: rawWorkModeRequest
+        ? { id: rawWorkModeRequest.id, reason: rawWorkModeRequest.reason }
+        : null,
+      execution_mode_transition: session.execution_mode_transition ?? null,
       capability_approval: null,
-      goal: null,
+      goal: session.goal ?? null,
       next_prompt: null,
-      execution_modes: ['chat', 'agent'],
-      preview_annotations_version: OBSIDIAN_BRIDGE_PROTOCOL_VERSION,
+      execution_modes: ['chat', 'agent', 'goal'],
+      preview_annotations_version: OBSIDIAN_BRIDGE_PREVIEW_ANNOTATIONS_VERSION,
     };
   }
 
@@ -1247,16 +1387,8 @@ export class ObsidianAgentBridge {
     body: Record<string, unknown>,
     authorizationId: string,
   ): Promise<ObsidianBridgeResponse> {
-    const rawExecutionMode = body.execution_mode === undefined ? 'agent' : body.execution_mode;
-    if (rawExecutionMode !== 'chat' && rawExecutionMode !== 'agent') {
-      throw new BridgeError(
-        400,
-        'invalid_request',
-        rawExecutionMode === 'goal'
-          ? 'Goal execution mode is not supported by the built-in agent runtime.'
-          : 'Execution mode must be chat or agent.',
-      );
-    }
+    const goal = normalizeObsidianGoalRequest(body.goal, body.resume_goal);
+    const executionMode = normalizeObsidianExecutionMode(body.execution_mode, goal);
 
     const questionMode = body.question_mode === undefined ? 'interactive' : body.question_mode;
     if (questionMode !== 'interactive' && questionMode !== 'conversation') {
@@ -1264,6 +1396,9 @@ export class ObsidianAgentBridge {
     }
 
     const text = typeof body.text === 'string' ? body.text : '';
+    if (goal?.kind === 'start' && !text.trim()) {
+      throw new BridgeError(400, 'invalid_request', 'Goal objective must contain 1–20000 characters.');
+    }
     const attachments = normalizeAttachmentsInput(body.attachments);
     const annotations = normalizeAndFormatAnnotations(body.annotations);
     if (!text.trim() && attachments.length === 0 && annotations.count === 0) {
@@ -1306,7 +1441,9 @@ export class ObsidianAgentBridge {
       thinking: modelSelection.thinking_level,
       ...(skillIds.length ? { skill_ids: skillIds } : {}),
       ...(convertedAttachments.length ? { attachments: convertedAttachments } : {}),
-      tool_policy: rawExecutionMode === 'chat' ? 'chat' : 'default',
+      tool_policy: executionMode === 'chat' ? 'chat' : 'default',
+      execution_mode: executionMode,
+      ...(goal ? { goal } : {}),
       question_mode: questionMode,
       ...(appendPrompts ? { append_system_prompt: appendPrompts } : {}),
       cwd: workspace.path,
@@ -1317,6 +1454,7 @@ export class ObsidianAgentBridge {
       workspaceId: workspace.id,
       conversationId,
       authorizationId,
+      executionMode,
       steeringMessages: [],
       accumulatedText: '',
       toolArgsByCallId: new Map(),
@@ -1330,6 +1468,69 @@ export class ObsidianAgentBridge {
         conversation_id: submitted.session_id,
       },
     };
+  }
+
+  private async respondConversationWorkModeRequest(
+    workspace: ObsidianWorkspace,
+    conversationId: string,
+    requestId: string,
+    body: Record<string, unknown>,
+    authorizationId: string,
+  ): Promise<ObsidianBridgeResponse> {
+    if (typeof body.allowed !== 'boolean') {
+      throw new BridgeError(400, 'invalid_request', 'Allowed must be a boolean.');
+    }
+
+    const activeRunId = this.activeRunBySession.get(this.sessionKey(workspace.id, conversationId));
+    const activeRun = activeRunId ? this.activeRuns.get(activeRunId) : undefined;
+    if (activeRun && activeRun.authorizationId && activeRun.authorizationId !== authorizationId) {
+      throw new BridgeError(
+        400,
+        'invalid_request',
+        'Work mode request is no longer pending or belongs to another local client.',
+      );
+    }
+
+    let targetRunId = activeRun?.pendingWorkModeRequest?.id === requestId ? activeRun.runId : '';
+    if (!targetRunId) {
+      const session = await this.deps.agentRuntime.call<{ run?: BuiltinAgentRunState }>({
+        type: 'sessions.get',
+        owner_id: OBSIDIAN_BRIDGE_OWNER_ID,
+        context_id: workspace.id,
+        session_id: conversationId,
+      });
+      if (
+        session.run?.status === 'running' &&
+        session.run.pending_work_mode_request?.id === requestId
+      ) {
+        targetRunId = session.run.run_id;
+      }
+    }
+
+    if (!targetRunId) {
+      throw new BridgeError(
+        400,
+        'invalid_request',
+        'Work mode request is no longer pending or belongs to another local client.',
+      );
+    }
+
+    await this.deps.agentRuntime.call({
+      type: 'runs.respond_work_mode',
+      owner_id: OBSIDIAN_BRIDGE_OWNER_ID,
+      run_id: targetRunId,
+      request_id: requestId,
+      allowed: body.allowed,
+    });
+
+    if (activeRun && activeRun.runId === targetRunId) {
+      activeRun.pendingWorkModeRequest = null;
+      if (body.allowed) {
+        activeRun.executionMode = 'agent';
+      }
+    }
+
+    return { status: 200, body: { responded: true } };
   }
 
   private async answerConversationQuestion(
@@ -1396,6 +1597,7 @@ export class ObsidianAgentBridge {
         workspaceId: workspace.id,
         conversationId,
         authorizationId: '',
+        executionMode: session.run?.execution_mode ?? 'agent',
         steeringMessages: [],
         accumulatedText: '',
         toolArgsByCallId: new Map(),

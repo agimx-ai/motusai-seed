@@ -1339,8 +1339,8 @@ export class SeedPluginHost {
               sidecars: [],
               permissions: [],
               consumes: [
-                { capability: 'enterprise_data', methods: ['get_catalog', 'query_dataset'] },
-                { capability: 'business_cloud', methods: ['get_catalog', 'query_dataset'] },
+                { capability: 'enterprise_data', methods: ['get_catalog', 'query_dataset', 'read_dataset_asset'] },
+                { capability: 'business_cloud', methods: ['get_catalog', 'query_dataset', 'read_dataset_asset'] },
                 {
                   capability: 'workbench_cloud',
                   methods: [

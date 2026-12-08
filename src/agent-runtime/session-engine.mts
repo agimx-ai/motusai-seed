@@ -17,7 +17,12 @@ import {
   DUAL_MODEL_VIRTUAL_MODEL_ID,
   DUAL_MODEL_VIRTUAL_PROFILE_ID,
   DUAL_MODEL_VIRTUAL_PROVIDER,
+  type BuiltinAgentExecutionMode,
+  type BuiltinAgentExecutionModeTransition,
+  type BuiltinAgentGoalRequest,
+  type BuiltinAgentGoalState,
   type BuiltinAgentPendingQuestion,
+  type BuiltinAgentPendingWorkModeRequest,
   type BuiltinAgentProfileId,
   type BuiltinAgentQuestionAnswer,
   type BuiltinAgentQuestionMode,
@@ -30,15 +35,30 @@ import {
   type WorkbenchBuildAttachment,
   type WorkbenchBuildMode,
 } from '../shared/agent-runtime.js';
+import {
+  extractLatestGoalState,
+  GoalExtension,
+  persistCancelledGoal,
+} from './goal-extension.mjs';
 import type { BuiltinMemoryStore } from './memory-store.mjs';
 import { resolveBuiltinModel } from './model-runtime.mjs';
 import { isModelProfileConfigured, resolveDefaultProfile, type BrainConfig } from './model-settings.mjs';
 import { getProfilePolicy, resolveEffectiveToolPolicy } from './profiles.mjs';
 import {
   buildSeedAgentTools,
+  filterToolsByPolicy,
+  resolveToolName,
   type DynamicAgentToolDescriptor,
   type DynamicAgentToolInvoker,
 } from './seed-tools.mjs';
+import {
+  buildWorkModeRequestTool,
+  CHAT_MODE_UPGRADE_GUIDANCE,
+  EXECUTION_MODE_TRANSITION_ENTRY_TYPE,
+  EXECUTION_MODE_TURN_ENTRY_TYPE,
+  extractLatestExecutionModeTransition,
+  WORK_MODE_REQUEST_TOOL_NAME,
+} from './work-mode-request.mjs';
 import {
   buildInteractiveQuestionTool,
   buildPresentPlanFallbackQuestions,
@@ -98,11 +118,20 @@ type RunRuntimeSlot = {
   abortController: AbortController;
   session?: AgentSession;
   supportsImageInput?: boolean;
+  executionMode?: BuiltinAgentExecutionMode;
+  workActiveToolNames?: string[];
+  goalExtension?: GoalExtension;
+  goalState?: BuiltinAgentGoalState | null;
   pendingSteers?: PendingSteerEntry[];
   earlySteers?: PendingSteerEntry[];
   pendingQuestion?: {
     question: BuiltinAgentPendingQuestion;
     resolve(answer: BuiltinAgentQuestionAnswer): void;
+    reject(error: Error): void;
+  };
+  pendingWorkModeRequest?: {
+    request: BuiltinAgentPendingWorkModeRequest;
+    resolve(allowed: boolean): void;
     reject(error: Error): void;
   };
 };
@@ -335,7 +364,25 @@ function extractSessionMessages(
   const entries =
     typeof sessionManager.getBranch === 'function' ? sessionManager.getBranch() : sessionManager.getEntries();
   const messages: BuiltinAgentSessionMessage[] = [];
+  let activeExecutionMode: BuiltinAgentExecutionMode | undefined;
   for (const entry of entries) {
+    if (entry.type === 'custom') {
+      if (entry.customType === EXECUTION_MODE_TURN_ENTRY_TYPE && entry.data && typeof entry.data === 'object') {
+        const mode = (entry.data as { execution_mode?: unknown }).execution_mode;
+        if (mode === 'chat' || mode === 'agent' || mode === 'goal') {
+          activeExecutionMode = mode;
+        }
+      } else if (
+        entry.customType === EXECUTION_MODE_TRANSITION_ENTRY_TYPE &&
+        entry.data &&
+        typeof entry.data === 'object'
+      ) {
+        if ((entry.data as { execution_mode?: unknown }).execution_mode === 'agent') {
+          activeExecutionMode = 'agent';
+        }
+      }
+      continue;
+    }
     if (entry.type !== 'message') continue;
     const msg = entry.message as {
       role?: unknown;
@@ -386,6 +433,9 @@ function extractSessionMessages(
       role: msg.role,
       text,
       created_at: entry.timestamp,
+      ...(activeExecutionMode && (msg.role === 'user' || msg.role === 'assistant')
+        ? { execution_mode: activeExecutionMode }
+        : {}),
       ...(images.length ? { images } : {}),
       ...(msg.role === 'assistant'
         ? {
@@ -1150,13 +1200,16 @@ export class BuiltinAgentSessionEngine {
     messages: BuiltinAgentSessionMessage[];
     run?: BuiltinAgentRunState;
     pending_question?: BuiltinAgentPendingQuestion;
+    goal?: BuiltinAgentGoalState | null;
+    execution_mode_transition?: BuiltinAgentExecutionModeTransition | null;
   }> {
     const record = this.requireContext(input.owner_id, input.context_id);
     const sessionId = input.session_id || record.active_session_id;
     const manager = await this.openSessionManager(record, sessionId);
-    const activeRun = [...this.runs.values()]
+    const activeSlot = [...this.runs.values()]
       .filter((slot) => slot.state.owner_id === input.owner_id && slot.state.session_id === sessionId)
-      .at(-1)?.state;
+      .at(-1);
+    const activeRun = activeSlot?.state;
     let resumedPendingQuestion: BuiltinAgentPendingQuestion | undefined;
     if (activeRun?.status !== 'running') {
       const dangling = extractDanglingPendingQuestion(manager, sessionId);
@@ -1172,12 +1225,25 @@ export class BuiltinAgentSessionEngine {
         resumedPendingQuestion = dangling.question;
       }
     }
+    let goal: BuiltinAgentGoalState | null = null;
+    if (activeRun?.status === 'running' && activeSlot?.goalState !== undefined) {
+      goal = activeSlot.goalState ? structuredClone(activeSlot.goalState) : null;
+    } else {
+      const persistedGoal = extractLatestGoalState(manager);
+      goal =
+        persistedGoal?.status === 'running'
+          ? { ...persistedGoal, status: 'paused', reason: 'interrupted' }
+          : persistedGoal;
+    }
+    const executionModeTransition = extractLatestExecutionModeTransition(manager);
     return {
       context_id: record.context_id,
       session_id: sessionId,
       messages: extractSessionMessages(manager, activeRun?.run_id),
       ...(activeRun ? { run: activeRun } : {}),
       ...(resumedPendingQuestion ? { pending_question: resumedPendingQuestion } : {}),
+      goal,
+      execution_mode_transition: executionModeTransition,
     };
   }
 
@@ -1466,6 +1532,8 @@ export class BuiltinAgentSessionEngine {
       skill_ids?: string[];
       event_id?: string;
       tool_policy?: BuiltinAgentToolPolicy;
+      execution_mode?: BuiltinAgentExecutionMode;
+      goal?: BuiltinAgentGoalRequest;
       build_mode?: WorkbenchBuildMode;
       question_mode?: BuiltinAgentQuestionMode;
       append_system_prompt?: string;
@@ -1481,6 +1549,7 @@ export class BuiltinAgentSessionEngine {
     appendPrompts: string[];
     turnContextBlock: string;
     customTools: ToolDefinition[];
+    initialActiveToolNames?: string[];
     buildMode: WorkbenchBuildMode;
   }> {
     const modelRuntime = await this.getModelRuntime();
@@ -1513,6 +1582,11 @@ export class BuiltinAgentSessionEngine {
     };
 
     const cwd = input.cwd || record.cwd;
+    const isInteractiveChatUpgrade =
+      input.profile === 'general' &&
+      input.execution_mode === 'chat' &&
+      input.question_mode !== 'conversation';
+    let chatAllowedToolNames: Set<string> | null = null;
     let customTools: ToolDefinition[] = [];
     let workbenchContextBlock = '';
     let turnContextBlock = '';
@@ -1574,6 +1648,13 @@ export class BuiltinAgentSessionEngine {
           workbenchContextBlock = `Active Target App ID: ${targetAppId}`;
         }
       }
+    } else if (isInteractiveChatUpgrade && this.invokeDynamicTool) {
+      const descriptors = await this.listDynamicTools();
+      customTools = buildSeedAgentTools(descriptors, 'default', this.invokeDynamicTool, {
+        supportsImageInput,
+        cwd,
+      });
+      chatAllowedToolNames = new Set(filterToolsByPolicy(descriptors, 'chat').map(resolveToolName));
     } else if (effectiveToolPolicy !== 'none' && this.invokeDynamicTool) {
       const descriptors = await this.listDynamicTools();
       customTools = buildSeedAgentTools(descriptors, effectiveToolPolicy, this.invokeDynamicTool, {
@@ -1611,12 +1692,14 @@ export class BuiltinAgentSessionEngine {
       status: 'running',
       started_at: new Date().toISOString(),
       ...(input.event_id ? { event_id: input.event_id } : {}),
+      ...(input.execution_mode ? { execution_mode: input.execution_mode } : {}),
     };
     const slot: RunRuntimeSlot = {
       state,
       events: [],
       waiters: new Set(),
       abortController: new AbortController(),
+      ...(input.execution_mode ? { executionMode: input.execution_mode } : {}),
     };
     const buildMode: WorkbenchBuildMode =
       input.profile === 'workbench-build' && input.build_mode === 'plan'
@@ -1639,11 +1722,39 @@ export class BuiltinAgentSessionEngine {
         );
       }
     }
+    if (input.goal) {
+      const goalExtension = new GoalExtension((goalState) => {
+        slot.goalState = goalState;
+        slot.state = { ...slot.state, goal: goalState };
+        this.pushRunEvent(slot, 'goal.changed', { goal: goalState });
+        this.onRunChanged(slot.state.owner_id, { ...slot.state });
+      });
+      slot.goalExtension = goalExtension;
+      customTools.push(goalExtension.tool);
+    }
+    let initialActiveToolNames: string[] | undefined;
+    if (isInteractiveChatUpgrade) {
+      customTools.push(
+        buildWorkModeRequestTool((toolCallId, reason, signal) =>
+          this.requestRunWorkMode(slot, toolCallId, reason, signal),
+        ),
+      );
+      const chatSet = chatAllowedToolNames ?? new Set<string>();
+      initialActiveToolNames = customTools
+        .map((tool) => tool.name)
+        .filter((name) => chatSet.has(name) || name === 'ask_user' || name === WORK_MODE_REQUEST_TOOL_NAME);
+      slot.workActiveToolNames = customTools
+        .map((tool) => tool.name)
+        .filter((name) => name !== WORK_MODE_REQUEST_TOOL_NAME);
+    }
     this.runs.set(runId, slot);
     if (input.event_id) {
       this.eventIds.set(`${input.owner_id}\0${record.context_id}\0${input.event_id}`, runId);
     }
-    this.pushRunEvent(slot, 'run.started', { profile: input.profile, tool_count: customTools.length });
+    this.pushRunEvent(slot, 'run.started', {
+      profile: input.profile,
+      tool_count: initialActiveToolNames ? initialActiveToolNames.length : customTools.length,
+    });
     this.onRunChanged(input.owner_id, { ...state });
     void this.persist();
 
@@ -1658,6 +1769,9 @@ export class BuiltinAgentSessionEngine {
     if (workbenchContextBlock) {
       appendPrompts.push(workbenchContextBlock);
     }
+    if (isInteractiveChatUpgrade) {
+      appendPrompts.push(CHAT_MODE_UPGRADE_GUIDANCE);
+    }
     if (input.append_system_prompt?.trim()) {
       appendPrompts.push(input.append_system_prompt.trim());
     }
@@ -1671,6 +1785,7 @@ export class BuiltinAgentSessionEngine {
       appendPrompts,
       turnContextBlock,
       customTools,
+      ...(initialActiveToolNames ? { initialActiveToolNames } : {}),
       buildMode,
     };
   }
@@ -1687,6 +1802,8 @@ export class BuiltinAgentSessionEngine {
     attachments?: WorkbenchBuildAttachment[] | unknown[];
     event_id?: string;
     tool_policy?: BuiltinAgentToolPolicy;
+    execution_mode?: BuiltinAgentExecutionMode;
+    goal?: BuiltinAgentGoalRequest;
     build_mode?: WorkbenchBuildMode;
     question_mode?: BuiltinAgentQuestionMode;
     append_system_prompt?: string;
@@ -1706,6 +1823,34 @@ export class BuiltinAgentSessionEngine {
       }
     }
 
+    if (input.goal || input.execution_mode) {
+      const manager = await this.openSessionManager(record, input.session_id);
+      const existingGoal = extractLatestGoalState(manager);
+      if (!input.goal && existingGoal && !['completed', 'cancelled'].includes(existingGoal.status)) {
+        throw Object.assign(new Error('Resume or cancel the current Goal before changing execution mode.'), {
+          code: 'invalid_request',
+        });
+      }
+      if (input.goal?.kind === 'start') {
+        if (existingGoal && !['completed', 'cancelled'].includes(existingGoal.status)) {
+          throw Object.assign(new Error('Resume or cancel the current Goal before starting another.'), {
+            code: 'invalid_request',
+          });
+        }
+        if (!input.text.trim() || input.text.length > 20_000) {
+          throw Object.assign(new Error('Goal objective must contain 1–20000 characters.'), {
+            code: 'invalid_request',
+          });
+        }
+      } else if (input.goal?.kind === 'resume') {
+        if (!existingGoal || !['paused', 'blocked'].includes(existingGoal.status)) {
+          throw Object.assign(new Error('No paused Goal is available to resume.'), {
+            code: 'invalid_request',
+          });
+        }
+      }
+    }
+
     const rawAttachments = Array.isArray(input.attachments) ? input.attachments : [];
     const previewPayload = buildPromptAttachmentsPayload(input.text, rawAttachments, '');
 
@@ -1718,6 +1863,8 @@ export class BuiltinAgentSessionEngine {
       skill_ids: input.skill_ids,
       event_id: input.event_id,
       tool_policy: input.tool_policy,
+      execution_mode: input.execution_mode,
+      goal: input.goal,
       build_mode: input.build_mode,
       question_mode: input.question_mode,
       append_system_prompt: input.append_system_prompt,
@@ -1742,6 +1889,10 @@ export class BuiltinAgentSessionEngine {
       staticSystemPrompt: prepared.staticSystemPrompt,
       appendSystemPrompt: prepared.appendPrompts,
       customTools: prepared.customTools,
+      initialActiveToolNames: prepared.initialActiveToolNames,
+      executionMode: input.execution_mode,
+      goal: input.goal,
+      goalObjective: input.text,
       buildMode: prepared.buildMode,
     });
 
@@ -1766,6 +1917,10 @@ export class BuiltinAgentSessionEngine {
       staticSystemPrompt: string;
       appendSystemPrompt: string[];
       customTools: ToolDefinition[];
+      initialActiveToolNames?: string[];
+      executionMode?: BuiltinAgentExecutionMode;
+      goal?: BuiltinAgentGoalRequest;
+      goalObjective?: string;
       buildMode?: WorkbenchBuildMode;
     },
   ): Promise<void> {
@@ -1785,6 +1940,7 @@ export class BuiltinAgentSessionEngine {
             supportsImageInput: () => slot.supportsImageInput !== false,
           }),
           createWorkbenchPlanExtension({ mode: buildMode, allToolNames }),
+          ...(slot.goalExtension ? [slot.goalExtension.factory] : []),
         ],
         noExtensions: true,
         noSkills: true,
@@ -1809,8 +1965,26 @@ export class BuiltinAgentSessionEngine {
         settingsManager,
       });
 
+      await session.bindExtensions({});
+
       if (buildMode !== 'direct') {
         session.setActiveToolsByName(getWorkbenchPlanToolNames(allToolNames));
+      } else if (params.initialActiveToolNames) {
+        session.setActiveToolsByName(params.initialActiveToolNames);
+      }
+
+      if (params.executionMode) {
+        sessionManager.appendCustomEntry(EXECUTION_MODE_TURN_ENTRY_TYPE, {
+          run_id: slot.state.run_id,
+          execution_mode: params.executionMode,
+        });
+      }
+      if (slot.goalExtension && params.goal) {
+        if (params.goal.kind === 'start') {
+          slot.goalExtension.start(params.goalObjective ?? params.text);
+        } else {
+          slot.goalExtension.resume();
+        }
       }
 
       slot.session = session;
@@ -1916,6 +2090,7 @@ export class BuiltinAgentSessionEngine {
             text: extractMessageText(event.message),
             created_at: createdAt,
             completed_at: completedAt,
+            ...(slot.executionMode ? { execution_mode: slot.executionMode } : {}),
             ...(typeof msgMeta.stopReason === 'string' ? { stop_reason: msgMeta.stopReason } : {}),
             ...(typeof msgMeta.errorMessage === 'string' ? { error: msgMeta.errorMessage } : {}),
           });
@@ -1971,6 +2146,7 @@ export class BuiltinAgentSessionEngine {
       slot.abortController.signal.removeEventListener('abort', onAbort);
 
       if (slot.abortController.signal.aborted) {
+        slot.goalExtension?.pause('user_paused');
         slot.state = { ...slot.state, status: 'cancelled', completed_at: new Date().toISOString() };
         this.pushRunEvent(slot, 'run.cancelled', {});
       } else {
@@ -1978,6 +2154,7 @@ export class BuiltinAgentSessionEngine {
           .filter((msg) => msg.role === 'assistant')
           .at(-1);
         if (lastAssistant?.stop_reason === 'error' || lastAssistant?.error) {
+          slot.goalExtension?.pause('model_error');
           const errText = lastAssistant.error || 'Model request failed.';
           slot.state = { ...slot.state, status: 'failed', completed_at: new Date().toISOString(), error: errText };
           this.pushRunEvent(slot, 'run.failed', { error: errText });
@@ -1996,9 +2173,11 @@ export class BuiltinAgentSessionEngine {
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       if (slot.abortController.signal.aborted) {
+        slot.goalExtension?.pause('user_paused');
         slot.state = { ...slot.state, status: 'cancelled', completed_at: new Date().toISOString() };
         this.pushRunEvent(slot, 'run.cancelled', {});
       } else {
+        slot.goalExtension?.pause('model_error');
         slot.state = { ...slot.state, status: 'failed', completed_at: new Date().toISOString(), error: message };
         this.pushRunEvent(slot, 'run.failed', { error: message });
       }
@@ -2012,6 +2191,12 @@ export class BuiltinAgentSessionEngine {
         slot.pendingQuestion = undefined;
         slot.state = { ...slot.state, pending_question: undefined };
         pending.reject(new Error('Agent run ended before question was answered.'));
+      }
+      if (slot.pendingWorkModeRequest) {
+        const pending = slot.pendingWorkModeRequest;
+        slot.pendingWorkModeRequest = undefined;
+        slot.state = { ...slot.state, pending_work_mode_request: undefined };
+        pending.reject(new Error('Agent run ended before work mode request was answered.'));
       }
       this.onRunChanged(slot.state.owner_id, { ...slot.state });
       for (const wake of slot.waiters) wake();
@@ -2354,6 +2539,157 @@ export class BuiltinAgentSessionEngine {
     return { ok: true, resumed_run_id: prepared.slot.state.run_id };
   }
 
+  private requestRunWorkMode(
+    slot: RunRuntimeSlot,
+    toolCallId: string,
+    reason: string,
+    signal?: AbortSignal,
+  ): Promise<boolean> {
+    if (slot.abortController.signal.aborted || signal?.aborted) {
+      return Promise.reject(new Error('Agent run cancelled.'));
+    }
+    if (slot.pendingWorkModeRequest) {
+      return Promise.reject(new Error('Another work mode request is already pending for this run.'));
+    }
+    const request: BuiltinAgentPendingWorkModeRequest = {
+      id: toolCallId,
+      reason,
+      run_id: slot.state.run_id,
+      created_at: new Date().toISOString(),
+    };
+    return new Promise<boolean>((resolve, reject) => {
+      const cleanup = () => {
+        slot.abortController.signal.removeEventListener('abort', onAbort);
+        signal?.removeEventListener('abort', onAbort);
+      };
+      const onAbort = () => {
+        cleanup();
+        if (slot.pendingWorkModeRequest?.request.id === request.id) {
+          slot.pendingWorkModeRequest = undefined;
+          slot.state = { ...slot.state, pending_work_mode_request: undefined };
+          this.onRunChanged(slot.state.owner_id, { ...slot.state });
+          for (const wake of slot.waiters) wake();
+        }
+        reject(new Error('Agent run cancelled.'));
+      };
+      slot.pendingWorkModeRequest = {
+        request,
+        resolve: (allowed) => {
+          cleanup();
+          resolve(allowed);
+        },
+        reject: (err) => {
+          cleanup();
+          reject(err);
+        },
+      };
+      slot.abortController.signal.addEventListener('abort', onAbort, { once: true });
+      signal?.addEventListener('abort', onAbort, { once: true });
+
+      slot.state = { ...slot.state, pending_work_mode_request: request };
+      this.pushRunEvent(slot, 'work_mode.requested', { request: { id: request.id, reason: request.reason } });
+      this.onRunChanged(slot.state.owner_id, { ...slot.state });
+      for (const wake of slot.waiters) wake();
+    });
+  }
+
+  async respondWorkModeRequest(input: {
+    owner_id: string;
+    run_id: string;
+    request_id: string;
+    allowed: boolean;
+  }): Promise<{ ok: true }> {
+    const slot = this.runs.get(input.run_id);
+    if (!slot || slot.state.owner_id !== input.owner_id) {
+      throw Object.assign(new Error(`Agent run not found: ${input.run_id}`), { code: 'agent_run_not_found' });
+    }
+    if (slot.state.status !== 'running' || slot.pendingWorkModeRequest?.request.id !== input.request_id) {
+      throw Object.assign(
+        new Error('Work mode request is no longer pending or belongs to another local client.'),
+        { code: 'invalid_request' },
+      );
+    }
+    const pending = slot.pendingWorkModeRequest;
+    if (input.allowed) {
+      if (slot.workActiveToolNames?.length) {
+        slot.session?.setActiveToolsByName(slot.workActiveToolNames);
+      }
+      const messages = slot.session?.messages ?? [];
+      const lastUser = [...messages].reverse().find((msg) => msg.role === 'user');
+      const userTimestamp =
+        lastUser && typeof (lastUser as { timestamp?: unknown }).timestamp === 'number'
+          ? (lastUser as { timestamp: number }).timestamp
+          : Date.now();
+      const transitionId = slot.session
+        ? slot.session.sessionManager.appendCustomEntry(EXECUTION_MODE_TRANSITION_ENTRY_TYPE, {
+            run_id: slot.state.run_id,
+            user_timestamp: userTimestamp,
+            execution_mode: 'agent',
+          })
+        : randomUUID();
+      slot.executionMode = 'agent';
+      slot.state = { ...slot.state, execution_mode: 'agent' };
+      this.pushRunEvent(slot, 'execution_mode.changed', {
+        transition_id: transitionId,
+        user_timestamp: userTimestamp,
+        execution_mode: 'agent',
+      });
+    }
+    slot.pendingWorkModeRequest = undefined;
+    slot.state = { ...slot.state, pending_work_mode_request: undefined };
+    this.pushRunEvent(slot, 'work_mode.responded', {
+      request_id: input.request_id,
+      allowed: input.allowed,
+    });
+    this.onRunChanged(slot.state.owner_id, { ...slot.state });
+    for (const wake of slot.waiters) wake();
+    pending.resolve(input.allowed);
+    return { ok: true };
+  }
+
+  async cancelGoal(input: {
+    owner_id: string;
+    context_id: string;
+    session_id?: string;
+  }): Promise<{ goal: BuiltinAgentGoalState | null }> {
+    const record = this.requireContext(input.owner_id, input.context_id);
+    const sessionId = input.session_id || record.active_session_id;
+    const activeSlot = [...this.runs.values()]
+      .filter(
+        (slot) =>
+          slot.state.owner_id === input.owner_id &&
+          slot.state.context_id === input.context_id &&
+          slot.state.session_id === sessionId &&
+          slot.state.status === 'running',
+      )
+      .at(-1);
+
+    if (activeSlot) {
+      if (activeSlot.goalExtension) {
+        activeSlot.goalExtension.cancel();
+      }
+      if (activeSlot.pendingQuestion) {
+        const pending = activeSlot.pendingQuestion;
+        activeSlot.pendingQuestion = undefined;
+        activeSlot.state = { ...activeSlot.state, pending_question: undefined };
+        pending.reject(new Error('Agent run cancelled.'));
+      }
+      if (activeSlot.pendingWorkModeRequest) {
+        const pending = activeSlot.pendingWorkModeRequest;
+        activeSlot.pendingWorkModeRequest = undefined;
+        activeSlot.state = { ...activeSlot.state, pending_work_mode_request: undefined };
+        pending.reject(new Error('Agent run cancelled.'));
+      }
+      activeSlot.abortController.abort(new Error('Agent run cancelled.'));
+      await this.waitForRun(input.owner_id, activeSlot.state.run_id, 5_000).catch(() => undefined);
+    }
+
+    const manager = await this.openSessionManager(record, sessionId);
+    const persisted = persistCancelledGoal(manager);
+    const finalGoal = persisted ?? activeSlot?.goalExtension?.current() ?? null;
+    return { goal: finalGoal };
+  }
+
   async cancelRun(ownerId: string, runId: string): Promise<BuiltinAgentRunState> {
     const slot = this.runs.get(runId);
     if (slot) {
@@ -2361,10 +2697,17 @@ export class BuiltinAgentSessionEngine {
         throw Object.assign(new Error(`Agent run not found: ${runId}`), { code: 'agent_run_not_found' });
       }
       if (slot.state.status === 'running') {
+        slot.goalExtension?.pause('user_paused');
         if (slot.pendingQuestion) {
           const pending = slot.pendingQuestion;
           slot.pendingQuestion = undefined;
           slot.state = { ...slot.state, pending_question: undefined };
+          pending.reject(new Error('Agent run cancelled.'));
+        }
+        if (slot.pendingWorkModeRequest) {
+          const pending = slot.pendingWorkModeRequest;
+          slot.pendingWorkModeRequest = undefined;
+          slot.state = { ...slot.state, pending_work_mode_request: undefined };
           pending.reject(new Error('Agent run cancelled.'));
         }
         slot.abortController.abort(new Error('Agent run cancelled.'));
@@ -2442,10 +2785,17 @@ export class BuiltinAgentSessionEngine {
 
   async shutdown(): Promise<void> {
     for (const slot of this.runs.values()) {
+      slot.goalExtension?.pause('interrupted');
       if (slot.pendingQuestion) {
         const pending = slot.pendingQuestion;
         slot.pendingQuestion = undefined;
         slot.state = { ...slot.state, pending_question: undefined };
+        pending.reject(new Error('Agent runtime stopping.'));
+      }
+      if (slot.pendingWorkModeRequest) {
+        const pending = slot.pendingWorkModeRequest;
+        slot.pendingWorkModeRequest = undefined;
+        slot.state = { ...slot.state, pending_work_mode_request: undefined };
         pending.reject(new Error('Agent runtime stopping.'));
       }
       if (slot.state.status === 'running') slot.abortController.abort(new Error('Agent runtime stopping.'));

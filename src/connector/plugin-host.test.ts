@@ -477,6 +477,58 @@ describe('class-only service lifecycle', () => {
 
     expect(activities.mock.calls.map(([event]) => event.phase)).toEqual(['started', 'completed']);
   });
+
+  it('allows builtin.workbench to invoke enterprise_data.read_dataset_asset without agent.tool annotation', async () => {
+    const plugin = await fixture('enterprise', undefined, [
+      {
+        id: 'enterprise_data',
+        version: 1,
+        methods: [
+          {
+            name: 'read_dataset_asset',
+            risk: 'read',
+            inputSchema: {
+              type: 'object',
+              properties: {
+                datasetId: { type: 'string' },
+                recordId: { type: ['string', 'number'] },
+                field: { type: 'string' },
+              },
+              required: ['datasetId', 'recordId', 'field'],
+            },
+          },
+        ],
+      },
+    ]);
+    const { host } = runtime();
+    await host.start([plugin]);
+
+    await expect(
+      host.invokeConsumedByPackage(
+        'builtin.workbench',
+        {
+          provider_plugin_id: plugin.package_id,
+          capability: 'enterprise_data',
+          method: 'read_dataset_asset',
+          arguments: { datasetId: 'cst_resumes', recordId: 'rec-1', field: 'attachment_ref' },
+        },
+        ['builtin.workbench'],
+      ),
+    ).resolves.toEqual({ datasetId: 'cst_resumes', recordId: 'rec-1', field: 'attachment_ref' });
+
+    await expect(
+      host.invokeConsumedByPackage(
+        'builtin.workbench',
+        {
+          provider_plugin_id: plugin.package_id,
+          capability: 'enterprise_data',
+          method: 'read_dataset_asset',
+          arguments: { datasetId: 'cst_resumes', recordId: 42, field: 'attachment_ref' },
+        },
+        ['builtin.workbench'],
+      ),
+    ).resolves.toEqual({ datasetId: 'cst_resumes', recordId: 42, field: 'attachment_ref' });
+  });
 });
 
 describe('code-registered public contracts', () => {

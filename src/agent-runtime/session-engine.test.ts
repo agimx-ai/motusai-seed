@@ -1317,4 +1317,338 @@ describe('builtin agent session-engine multimodal behavior', () => {
       await rm(userDataRoot, { recursive: true, force: true }).catch(() => undefined);
     }
   });
+
+  it('upgrades chat mode to work mode mid-turn when request_work_mode is approved', async () => {
+    const dataPath = await mkdtemp(join(tmpdir(), 'seed-session-workmode-'));
+    try {
+      const config = normalizeBrainConfig(
+        {
+          default_profile_id: 'oai',
+          profiles: [{ id: 'oai', provider: 'openai', model: 'gpt-4o', api_key: 'sk-oai' }],
+        },
+        [],
+      );
+      const memory = new BuiltinMemoryStore(join(dataPath, 'memory', 'state.json'));
+      await memory.initialize('manual');
+      const skills = new BuiltinSkillRegistry(dataPath);
+      await skills.initialize();
+      const modelRuntime = await createBuiltinModelRuntime({ config, dataPath, cloudModels: [] });
+
+      const descriptors = [
+        {
+          provider_plugin_id: 'builtin.files',
+          capability_id: 'files',
+          method: 'read_file',
+          tool_name: 'read_file',
+          description: 'Read local file',
+          risk: 'read' as const,
+          input_schema: { type: 'object', properties: { path: { type: 'string' } }, required: ['path'] },
+        },
+        {
+          provider_plugin_id: 'com.motusai.seed.web',
+          capability_id: 'web',
+          method: 'search',
+          tool_name: 'web_search',
+          description: 'Web search',
+          risk: 'read' as const,
+          annotations: { 'agent.chat_tool': true },
+          input_schema: { type: 'object', properties: { q: { type: 'string' } }, required: ['q'] },
+        },
+      ];
+      const invoker = vi.fn(async (call) => ({ path: call.arguments.path, content: '项目索引正文' }));
+      const runEvents: Array<{ type: string; payload: Record<string, unknown> }> = [];
+      const engine = new BuiltinAgentSessionEngine(
+        dataPath,
+        () => config,
+        async () => modelRuntime,
+        memory,
+        skills,
+        vi.fn(),
+        async () => descriptors,
+        invoker,
+        undefined,
+        (_ownerId, _ctxId, _sessId, _runId, event) => {
+          runEvents.push({ type: event.type, payload: event.payload });
+        },
+      );
+      await engine.initialize();
+
+      const opened = await engine.openSession({
+        owner_id: 'local.obsidian',
+        profile: 'general',
+        context_id: 'vault-chat',
+        cwd: dataPath,
+      });
+
+      const extractDeclaredToolNames = (messages: readonly unknown[]): string[] => {
+        const declared = new Set<string>();
+        for (const msg of messages) {
+          if (!msg || typeof msg !== 'object') continue;
+          const record = msg as {
+            role?: unknown;
+            toolsAdded?: Array<{ name?: unknown }>;
+            toolsRemoved?: Array<{ name?: unknown }>;
+          };
+          if (record.role !== 'system') continue;
+          for (const added of record.toolsAdded ?? []) {
+            if (typeof added?.name === 'string') declared.add(added.name);
+          }
+          for (const removed of record.toolsRemoved ?? []) {
+            if (typeof removed?.name === 'string') declared.delete(removed.name);
+          }
+        }
+        return [...declared];
+      };
+
+      const seenToolsPerTurn: string[][] = [];
+      let turn = 0;
+      const streamSpy = vi.spyOn(modelRuntime, 'streamSimple').mockImplementation((model, context) => {
+        turn += 1;
+        seenToolsPerTurn.push(extractDeclaredToolNames(context.messages));
+        const stream = createAssistantMessageEventStream();
+        queueMicrotask(() => {
+          const isFirst = turn === 1;
+          const isSecond = turn === 2;
+          const finalMsg = {
+            role: 'assistant' as const,
+            content: isFirst
+              ? [
+                  {
+                    type: 'toolCall' as const,
+                    id: 'tc-wm-1',
+                    name: 'request_work_mode',
+                    arguments: { reason: '读取并检查项目目录索引文件' },
+                  },
+                ]
+              : isSecond
+                ? [
+                    {
+                      type: 'toolCall' as const,
+                      id: 'tc-read-1',
+                      name: 'read_file',
+                      arguments: { path: 'index.md' },
+                    },
+                  ]
+                : [{ type: 'text' as const, text: '已读取 index.md：项目索引正文。' }],
+            api: model.api,
+            provider: model.provider,
+            model: model.id,
+            usage: {
+              input: 5,
+              output: 10,
+              cacheRead: 0,
+              cacheWrite: 0,
+              totalTokens: 15,
+              cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+            },
+            stopReason: isFirst || isSecond ? ('toolUse' as const) : ('stop' as const),
+            timestamp: Date.now(),
+          };
+          stream.push({ type: 'start', partial: finalMsg as never });
+          stream.push({
+            type: 'done',
+            reason: isFirst || isSecond ? 'toolUse' : 'stop',
+            message: finalMsg as never,
+          });
+          stream.end();
+        });
+        return stream;
+      });
+
+      const submitted = await engine.submitMessage({
+        owner_id: 'local.obsidian',
+        profile: 'general',
+        context_id: 'vault-chat',
+        session_id: opened.session_id,
+        text: '帮我读取项目索引并补充目录',
+        execution_mode: 'chat',
+        tool_policy: 'chat',
+        question_mode: 'interactive',
+        cwd: dataPath,
+      });
+
+      // Wait until work_mode.requested arrives
+      for (let i = 0; i < 40; i += 1) {
+        if (runEvents.some((e) => e.type === 'work_mode.requested')) break;
+        await new Promise((r) => setTimeout(r, 10));
+      }
+
+      const runState = engine.getRun('local.obsidian', submitted.run_id);
+      expect(runState.pending_work_mode_request).toMatchObject({
+        id: 'tc-wm-1',
+        reason: '读取并检查项目目录索引文件',
+      });
+
+      await engine.respondWorkModeRequest({
+        owner_id: 'local.obsidian',
+        run_id: submitted.run_id,
+        request_id: 'tc-wm-1',
+        allowed: true,
+      });
+
+      const finished = await engine.waitForRun('local.obsidian', submitted.run_id, 5_000);
+      expect(finished.status).toBe('completed');
+      expect(finished.execution_mode).toBe('agent');
+
+      // Turn 1 (chat): web_search + ask_user + request_work_mode (NO read_file)
+      expect(seenToolsPerTurn[0]).toContain('web_search');
+      expect(seenToolsPerTurn[0]).toContain('request_work_mode');
+      expect(seenToolsPerTurn[0]).not.toContain('read_file');
+
+      // Turn 2 (upgraded to agent): read_file unlocked, request_work_mode deactivated
+      expect(seenToolsPerTurn[1]).toContain('read_file');
+      expect(seenToolsPerTurn[1]).not.toContain('request_work_mode');
+      expect(invoker).toHaveBeenCalledTimes(1);
+
+      expect(runEvents.some((e) => e.type === 'execution_mode.changed')).toBe(true);
+      expect(runEvents.some((e) => e.type === 'work_mode.responded')).toBe(true);
+
+      const snapshot = await engine.getSession({
+        owner_id: 'local.obsidian',
+        context_id: 'vault-chat',
+        session_id: opened.session_id,
+      });
+      expect(snapshot.execution_mode_transition).toMatchObject({
+        run_id: submitted.run_id,
+        execution_mode: 'agent',
+      });
+
+      streamSpy.mockRestore();
+      await engine.shutdown();
+    } finally {
+      await rm(dataPath, { recursive: true, force: true }).catch(() => undefined);
+    }
+  });
+
+  it('runs, pauses, resumes, and cancels Goal execution mode via session-engine', async () => {
+    const dataPath = await mkdtemp(join(tmpdir(), 'seed-session-goal-'));
+    try {
+      const config = normalizeBrainConfig(
+        {
+          default_profile_id: 'oai',
+          profiles: [{ id: 'oai', provider: 'openai', model: 'gpt-4o', api_key: 'sk-oai' }],
+        },
+        [],
+      );
+      const memory = new BuiltinMemoryStore(join(dataPath, 'memory', 'state.json'));
+      await memory.initialize('manual');
+      const skills = new BuiltinSkillRegistry(dataPath);
+      await skills.initialize();
+      const modelRuntime = await createBuiltinModelRuntime({ config, dataPath, cloudModels: [] });
+      const runEvents: Array<{ type: string; payload: Record<string, unknown> }> = [];
+
+      const engine = new BuiltinAgentSessionEngine(
+        dataPath,
+        () => config,
+        async () => modelRuntime,
+        memory,
+        skills,
+        vi.fn(),
+        async () => [],
+        undefined,
+        undefined,
+        (_ownerId, _ctxId, _sessId, _runId, event) => {
+          runEvents.push({ type: event.type, payload: event.payload });
+        },
+      );
+      await engine.initialize();
+
+      const opened = await engine.openSession({
+        owner_id: 'local.obsidian',
+        profile: 'general',
+        context_id: 'vault-goal',
+        cwd: dataPath,
+      });
+
+      let turn = 0;
+      const streamSpy = vi.spyOn(modelRuntime, 'streamSimple').mockImplementation((model) => {
+        turn += 1;
+        const stream = createAssistantMessageEventStream();
+        queueMicrotask(() => {
+          const finalMsg = {
+            role: 'assistant' as const,
+            content:
+              turn === 1
+                ? [
+                    {
+                      type: 'toolCall' as const,
+                      id: 'tc-g-1',
+                      name: 'update_goal_progress',
+                      arguments: {
+                        acceptance_criteria: ['输出结构化结论'],
+                        checks: [],
+                        status: 'running',
+                        detail: '',
+                      },
+                    },
+                  ]
+                : turn === 2
+                  ? [
+                      {
+                        type: 'toolCall' as const,
+                        id: 'tc-g-2',
+                        name: 'update_goal_progress',
+                        arguments: {
+                          checks: [{ index: 0, status: 'passed', evidence: '已输出结论' }],
+                          status: 'completed',
+                          detail: '完成',
+                        },
+                      },
+                    ]
+                  : [{ type: 'text' as const, text: 'Goal 已完成。' }],
+            api: model.api,
+            provider: model.provider,
+            model: model.id,
+            usage: {
+              input: 4,
+              output: 8,
+              cacheRead: 0,
+              cacheWrite: 0,
+              totalTokens: 12,
+              cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+            },
+            stopReason: turn <= 2 ? ('toolUse' as const) : ('stop' as const),
+            timestamp: Date.now(),
+          };
+          stream.push({ type: 'start', partial: finalMsg as never });
+          stream.push({
+            type: 'done',
+            reason: turn <= 2 ? 'toolUse' : 'stop',
+            message: finalMsg as never,
+          });
+          stream.end();
+        });
+        return stream;
+      });
+
+      const submitted = await engine.submitMessage({
+        owner_id: 'local.obsidian',
+        profile: 'general',
+        context_id: 'vault-goal',
+        session_id: opened.session_id,
+        text: '完成项目分析目标',
+        execution_mode: 'goal',
+        goal: { kind: 'start' },
+        tool_policy: 'default',
+        cwd: dataPath,
+      });
+
+      const finished = await engine.waitForRun('local.obsidian', submitted.run_id, 5_000);
+      expect(finished.status).toBe('completed');
+      expect(runEvents.some((e) => e.type === 'goal.changed')).toBe(true);
+
+      const state = await engine.getSession({
+        owner_id: 'local.obsidian',
+        context_id: 'vault-goal',
+        session_id: opened.session_id,
+      });
+      expect(state.goal?.status).toBe('completed');
+      expect(state.goal?.objective).toBe('完成项目分析目标');
+
+      streamSpy.mockRestore();
+      await engine.shutdown();
+    } finally {
+      await rm(dataPath, { recursive: true, force: true }).catch(() => undefined);
+    }
+  });
 });

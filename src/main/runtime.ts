@@ -6113,6 +6113,12 @@ export class SeedRuntime {
       ask_user: {
         display_name: { en_US: 'Ask User', zh_Hans: '向用户提问' },
       },
+      update_goal_progress: {
+        display_name: { en_US: 'Update Goal Progress', zh_Hans: '更新目标进度' },
+      },
+      request_work_mode: {
+        display_name: { en_US: 'Request Work Mode', zh_Hans: '申请工作模式' },
+      },
     };
     for (const { plugin, method, toolName } of this.listAuthorizedAgentToolEntries()) {
       const displayName =

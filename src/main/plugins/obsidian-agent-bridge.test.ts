@@ -140,6 +140,23 @@ describe('ObsidianAgentBridge', () => {
             return { ok: true, queued: true };
           case 'runs.cancel':
             return { run_id: operation.run_id, status: 'cancelled' };
+          case 'sessions.cancel_goal':
+            return {
+              goal: {
+                id: 'goal-1',
+                objective: 'Complete report',
+                boundaries: [],
+                criteria: [{ description: 'Step 1', status: 'pending', evidence: '' }],
+                status: 'cancelled',
+                reason: 'user_cancelled',
+                detail: '',
+                turns: 1,
+                continuations: 0,
+                updated_at: '2026-12-03T10:02:00.000Z',
+              },
+            };
+          case 'runs.respond_work_mode':
+            return { ok: true };
           case 'runs.answer_question':
             return { ok: true, resumed_run_id: 'run-43' };
           default:
@@ -234,8 +251,9 @@ describe('ObsidianAgentBridge', () => {
     expect(snapshot.status).toBe(200);
     expect(snapshot.body).toMatchObject({
       conversation_id: 'conv-1',
-      execution_modes: ['chat', 'agent'],
-      preview_annotations_version: 2,
+      execution_modes: ['chat', 'agent', 'goal'],
+      preview_annotations_version: 3,
+      run: { running: false, run_id: null },
       question: { id: 'q-1', question: 'Proceed?', options: [{ label: 'Yes' }], allow_custom: true },
     });
     expect((snapshot.body as { transcript: unknown[] }).transcript[2]).toMatchObject({
@@ -301,14 +319,46 @@ describe('ObsidianAgentBridge', () => {
     expect((submitCall as { append_system_prompt?: string }).append_system_prompt).toContain('Follow vault rules.');
     expect((submitCall as { append_system_prompt?: string }).append_system_prompt).toContain('Preview Annotations');
 
-    const goalRejected = await bridge.handleRequest({
+    const goalStarted = await bridge.handleRequest({
       kind: 'http',
       method: 'POST',
       path: '/workspaces/vault-1/conversations/conv-1/messages',
       auth_id: 'auth-1',
       body: { text: 'Run goal', execution_mode: 'goal', goal: true },
     });
-    expect(goalRejected.status).toBe(400);
+    expect(goalStarted.status).toBe(202);
+    expect(calls.at(-1)).toMatchObject({
+      type: 'messages.submit',
+      execution_mode: 'goal',
+      goal: { kind: 'start' },
+      tool_policy: 'default',
+    });
+
+    for (const badBody of [
+      { text: 'Missing flag', execution_mode: 'goal' },
+      { text: 'Mismatch', execution_mode: 'chat', goal: true },
+      { text: '', execution_mode: 'goal', goal: true },
+    ]) {
+      const rejected = await bridge.handleRequest({
+        kind: 'http',
+        method: 'POST',
+        path: '/workspaces/vault-1/conversations/conv-1/messages',
+        auth_id: 'auth-1',
+        body: badBody,
+      });
+      expect(rejected.status).toBe(400);
+    }
+
+    const cancelledGoal = await bridge.handleRequest({
+      kind: 'http',
+      method: 'POST',
+      path: '/workspaces/vault-1/conversations/conv-1/goal/cancel',
+      auth_id: 'auth-1',
+      body: {},
+    });
+    expect(cancelledGoal.status).toBe(200);
+    expect(cancelledGoal.body).toMatchObject({ goal: { status: 'cancelled', reason: 'user_cancelled' } });
+    expect(published.some((item) => item.event.type === 'goal.changed')).toBe(true);
 
     const answered = await bridge.handleRequest({
       kind: 'http',
@@ -405,5 +455,103 @@ describe('ObsidianAgentBridge', () => {
     });
     expect(published[4]!.transient).toBe(true);
     expect(published[5]!.event).toMatchObject({ type: 'assistant.completed', text: 'Done', execution_mode: 'agent' });
+  });
+
+  it('handles work_mode.requested, execution-mode-requests respond, and suppresses interactive tool cards', async () => {
+    const { bridge, vault, calls, published } = setupHarness();
+    await bridge.handleRequest({
+      kind: 'http',
+      method: 'POST',
+      path: '/workspaces',
+      auth_id: 'auth-1',
+      body: { id: 'vault-1', path: vault },
+    });
+
+    await bridge.handleRequest({
+      kind: 'http',
+      method: 'POST',
+      path: '/workspaces/vault-1/conversations/conv-1/messages',
+      auth_id: 'auth-1',
+      body: { text: 'Check project index', execution_mode: 'chat' },
+    });
+
+    const ts = '2026-12-03T10:05:00.000Z';
+    bridge.handleRunEvent(OBSIDIAN_BRIDGE_OWNER_ID, 'vault-1', 'conv-1', 'run-42', {
+      cursor: 1,
+      run_id: 'run-42',
+      session_id: 'conv-1',
+      type: 'tool.started',
+      created_at: ts,
+      payload: { tool_call_id: 'wm-1', tool_name: 'request_work_mode', input: { reason: '读取目录' } },
+    });
+    bridge.handleRunEvent(OBSIDIAN_BRIDGE_OWNER_ID, 'vault-1', 'conv-1', 'run-42', {
+      cursor: 2,
+      run_id: 'run-42',
+      session_id: 'conv-1',
+      type: 'work_mode.requested',
+      created_at: ts,
+      payload: { request: { id: 'wm-1', reason: '读取目录' } },
+    });
+
+    expect(published.some((p) => p.event.type === 'tool.started')).toBe(false);
+    expect(published.at(-1)?.event).toEqual({
+      type: 'execution-mode-request.changed',
+      conversation_id: 'conv-1',
+      run_id: 'run-42',
+      request: { id: 'wm-1', reason: '读取目录' },
+    });
+
+    const wrongClient = await bridge.handleRequest({
+      kind: 'http',
+      method: 'POST',
+      path: '/workspaces/vault-1/conversations/conv-1/execution-mode-requests/wm-1/respond',
+      auth_id: 'auth-other',
+      body: { allowed: true },
+    });
+    expect(wrongClient.status).toBe(400);
+
+    const approved = await bridge.handleRequest({
+      kind: 'http',
+      method: 'POST',
+      path: '/workspaces/vault-1/conversations/conv-1/execution-mode-requests/wm-1/respond',
+      auth_id: 'auth-1',
+      body: { allowed: true },
+    });
+    expect(approved).toEqual({ status: 200, body: { responded: true } });
+    expect(calls.at(-1)).toEqual({
+      type: 'runs.respond_work_mode',
+      owner_id: OBSIDIAN_BRIDGE_OWNER_ID,
+      run_id: 'run-42',
+      request_id: 'wm-1',
+      allowed: true,
+    });
+
+    bridge.handleRunEvent(OBSIDIAN_BRIDGE_OWNER_ID, 'vault-1', 'conv-1', 'run-42', {
+      cursor: 3,
+      run_id: 'run-42',
+      session_id: 'conv-1',
+      type: 'execution_mode.changed',
+      created_at: ts,
+      payload: { transition_id: 'tr-1', execution_mode: 'agent' },
+    });
+    bridge.handleRunEvent(OBSIDIAN_BRIDGE_OWNER_ID, 'vault-1', 'conv-1', 'run-42', {
+      cursor: 4,
+      run_id: 'run-42',
+      session_id: 'conv-1',
+      type: 'work_mode.responded',
+      created_at: ts,
+      payload: { request_id: 'wm-1', allowed: true },
+    });
+    bridge.handleRunEvent(OBSIDIAN_BRIDGE_OWNER_ID, 'vault-1', 'conv-1', 'run-42', {
+      cursor: 5,
+      run_id: 'run-42',
+      session_id: 'conv-1',
+      type: 'tool.completed',
+      created_at: ts,
+      payload: { tool_call_id: 'wm-1', tool_name: 'request_work_mode', result_text: 'ok', is_error: false },
+    });
+
+    expect(published.some((p) => p.event.type === 'tool.completed')).toBe(false);
+    expect(published.some((p) => p.event.type === 'execution-mode.changed')).toBe(true);
   });
 });

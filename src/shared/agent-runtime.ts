@@ -34,6 +34,45 @@ export type BuiltinAgentDualModelConfig = {
 };
 
 export type BuiltinAgentToolPolicy = 'default' | 'all' | 'read_only' | 'attachments_only' | 'chat' | 'none';
+export type BuiltinAgentExecutionMode = 'chat' | 'agent' | 'goal';
+export type BuiltinAgentGoalRequest = { kind: 'start' } | { kind: 'resume' };
+export type BuiltinAgentGoalCriterion = {
+  description: string;
+  status: 'pending' | 'passed' | 'failed';
+  evidence: string;
+};
+export type BuiltinAgentGoalState = {
+  id: string;
+  objective: string;
+  boundaries: string[];
+  criteria: BuiltinAgentGoalCriterion[];
+  status: 'running' | 'paused' | 'blocked' | 'completed' | 'cancelled';
+  reason:
+    | 'user_paused'
+    | 'user_cancelled'
+    | 'interrupted'
+    | 'model_error'
+    | 'limit_reached'
+    | 'no_progress'
+    | 'blocked'
+    | null;
+  detail: string;
+  turns: number;
+  continuations: number;
+  updated_at: string;
+};
+export type BuiltinAgentPendingWorkModeRequest = {
+  id: string;
+  reason: string;
+  run_id: string;
+  created_at: string;
+};
+export type BuiltinAgentExecutionModeTransition = {
+  id: string;
+  run_id: string;
+  user_timestamp: number;
+  execution_mode: 'agent';
+};
 export type BuiltinAgentQuestionMode = 'interactive' | 'conversation';
 export type BuiltinAgentSessionControl = 'manual' | 'agent';
 export type BuiltinAgentMemoryMode = 'manual' | 'read_only' | 'off';
@@ -124,6 +163,7 @@ export type BuiltinAgentSessionMessage = {
   created_at: string;
   images?: Array<{ mime_type: string; data: string }>;
   run_id?: string;
+  execution_mode?: BuiltinAgentExecutionMode;
   phase?: 'final';
   stop_reason?: string;
   error?: string;
@@ -255,7 +295,10 @@ export type BuiltinAgentRunState = {
   summary?: string;
   error?: string;
   event_id?: string;
+  execution_mode?: BuiltinAgentExecutionMode;
   pending_question?: BuiltinAgentPendingQuestion;
+  pending_work_mode_request?: BuiltinAgentPendingWorkModeRequest;
+  goal?: BuiltinAgentGoalState | null;
 };
 
 export type BuiltinAgentRunEvent = {
@@ -273,6 +316,10 @@ export type BuiltinAgentRunEvent = {
     | 'tool.completed'
     | 'question.asked'
     | 'question.answered'
+    | 'work_mode.requested'
+    | 'work_mode.responded'
+    | 'execution_mode.changed'
+    | 'goal.changed'
     | 'queue.updated'
     | 'steering.delivered'
     | 'run.completed'
@@ -415,6 +462,8 @@ export type BuiltinAgentOperation =
       attachments?: WorkbenchBuildAttachment[] | unknown[];
       event_id?: string;
       tool_policy?: BuiltinAgentToolPolicy;
+      execution_mode?: BuiltinAgentExecutionMode;
+      goal?: BuiltinAgentGoalRequest;
       mode?: 'chat' | 'task';
       build_mode?: WorkbenchBuildMode;
       question_mode?: BuiltinAgentQuestionMode;
@@ -461,6 +510,19 @@ export type BuiltinAgentOperation =
       skipped?: boolean;
       model?: string;
       thinking?: string;
+    }
+  | {
+      type: 'runs.respond_work_mode';
+      owner_id: string;
+      run_id: string;
+      request_id: string;
+      allowed: boolean;
+    }
+  | {
+      type: 'sessions.cancel_goal';
+      owner_id: string;
+      context_id: string;
+      session_id?: string;
     }
   | {
       type: 'workbench.generate_object';
