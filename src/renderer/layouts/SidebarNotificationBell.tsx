@@ -83,6 +83,7 @@ export function SidebarNotificationBell({
         bottom: rect.bottom,
         width: rect.width,
         height: rect.height,
+        element: buttonRef.current,
       });
     }
     setOpen((prev) => !prev);

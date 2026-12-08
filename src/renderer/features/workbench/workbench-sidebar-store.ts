@@ -21,6 +21,7 @@ export type WorkbenchPopoverAnchor = {
   bottom: number;
   width: number;
   height: number;
+  element?: HTMLElement | null;
 };
 
 export type WorkbenchSidebarAction =

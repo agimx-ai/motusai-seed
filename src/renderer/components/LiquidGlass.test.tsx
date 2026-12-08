@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   buildGlassPopoverPath,
@@ -25,8 +25,10 @@ if (typeof globalThis.ResizeObserver === 'undefined') {
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   document.documentElement.classList.remove('dark');
   document.documentElement.removeAttribute('data-theme');
+  delete document.documentElement.dataset.reducedMotion;
 });
 
 describe('LiquidGlass single-path geometry helpers', () => {
@@ -128,7 +130,7 @@ describe('LiquidGlass client component suite', () => {
 
   it('renders unified single-path Liquid Glass shell and handles backdrop click + Escape', () => {
     const onClose = vi.fn();
-    const { container } = render(
+    const { baseElement, container } = render(
       <LiquidGlassPopover
         open
         anchor={{ top: 10, left: 1000, right: 1080, bottom: 42, width: 80, height: 32 }}
@@ -139,18 +141,21 @@ describe('LiquidGlass client component suite', () => {
       </LiquidGlassPopover>,
     );
 
+    expect(container.firstChild).toBeNull();
     const dialog = screen.getByRole('dialog', { name: 'Cloud Panel' });
     expect(dialog).toBeTruthy();
+    expect(dialog.parentElement).toBe(document.body);
+    expect(dialog.className).toContain('[-webkit-app-region:no-drag]');
     expect(screen.getByText('Cloud Panel')).toBeTruthy();
     expect(screen.getByText('Body Content')).toBeTruthy();
 
-    expect(container.querySelector('[data-slot="liquid-glass-caret"]')).toBeNull();
-    const shell = container.querySelector('[data-slot="liquid-glass-popover-shell"]') as SVGElement;
+    expect(baseElement.querySelector('[data-slot="liquid-glass-caret"]')).toBeNull();
+    const shell = baseElement.querySelector('[data-slot="liquid-glass-popover-shell"]') as SVGElement;
     expect(shell).toBeTruthy();
     const shellPaths = shell.querySelectorAll('path');
     expect(shellPaths.length).toBeGreaterThanOrEqual(3);
     expect(shellPaths[0].getAttribute('d')).toContain('C ');
-    const glassBackdrop = container.querySelector('[data-slot="liquid-glass-backdrop"]') as HTMLElement;
+    const glassBackdrop = baseElement.querySelector('[data-slot="liquid-glass-backdrop"]') as HTMLElement;
     expect(glassBackdrop).toBeTruthy();
     expect(glassBackdrop.style.clipPath).toContain('path(');
     expect(glassBackdrop.style.clipPath).not.toContain('url(');
@@ -162,16 +167,26 @@ describe('LiquidGlass client component suite', () => {
     fireEvent.keyDown(window, { key: 'Escape' });
     expect(onClose).toHaveBeenCalledTimes(1);
 
-    const backdrop = container.querySelector('[aria-hidden="true"]') as HTMLElement;
-    fireEvent.click(backdrop);
-    expect(onClose).toHaveBeenCalledTimes(2);
+    expect(baseElement.querySelector('[data-slot="liquid-glass-popover-backdrop"]')).toBeNull();
+    const outsideTarget = document.createElement('button');
+    document.body.appendChild(outsideTarget);
+    const outsideClick = vi.fn();
+    outsideTarget.addEventListener('click', outsideClick);
+    try {
+      fireEvent.pointerDown(outsideTarget);
+      fireEvent.click(outsideTarget);
+      expect(onClose).toHaveBeenCalledTimes(2);
+      expect(outsideClick).toHaveBeenCalledTimes(1);
+    } finally {
+      outsideTarget.remove();
+    }
   });
 
   it('clamps popover width and left position safely on narrow viewports and supports showCaret=false', () => {
     const origWidth = window.innerWidth;
     Object.defineProperty(window, 'innerWidth', { value: 360, configurable: true });
     try {
-      const { container } = render(
+      const { baseElement } = render(
         <LiquidGlassPopover
           open
           showCaret={false}
@@ -192,7 +207,7 @@ describe('LiquidGlass client component suite', () => {
       expect(leftPx + activeWidth).toBeLessThanOrEqual(360 - 12);
       expect(dialog.style.top).toBe('50px');
 
-      const shell = container.querySelector('[data-slot="liquid-glass-popover-shell"]') as SVGElement;
+      const shell = baseElement.querySelector('[data-slot="liquid-glass-popover-shell"]') as SVGElement;
       expect(shell.querySelector('path')?.getAttribute('d')).not.toContain('C ');
     } finally {
       Object.defineProperty(window, 'innerWidth', { value: origWidth, configurable: true });
@@ -310,5 +325,332 @@ describe('LiquidGlass client component suite', () => {
     const darkLauncher = getLiquidGlassFloatingStyle('dark', 'launcher', { accentRing: true });
     expect(String(darkLauncher.background)).toContain('36, 38, 44, 0.86');
     expect(String(darkLauncher.boxShadow)).toContain('rgba(10, 132, 255, 0.65)');
+  });
+
+  it('animates width in place with all glass layers, right edge, and caret X locked per frame', async () => {
+    vi.useFakeTimers();
+    const origWidth = window.innerWidth;
+    Object.defineProperty(window, 'innerWidth', { value: 1200, configurable: true });
+    const anchor = { top: 8, left: 1090, right: 1170, bottom: 38, width: 80, height: 30 };
+    const anchorCenterX = anchor.left + anchor.width / 2;
+
+    try {
+      const { baseElement, rerender } = render(
+        <LiquidGlassPopover open width={348} anchor={anchor} ariaLabel="Cloud Share" onClose={vi.fn()}>
+          <div>Compact Panel</div>
+        </LiquidGlassPopover>,
+      );
+
+      const assertFrameInSync = (expectedMinW: number, expectedMaxW: number) => {
+        const dialog = screen.getByRole('dialog', { name: 'Cloud Share' });
+        const glassBackdrop = baseElement.querySelector('[data-slot="liquid-glass-backdrop"]') as HTMLElement;
+        const shell = baseElement.querySelector('[data-slot="liquid-glass-popover-shell"]') as SVGElement;
+
+        expect(dialog.className).not.toContain('transition-[width,left]');
+        const w = parseFloat(dialog.style.width);
+        const left = parseFloat(dialog.style.left);
+        const originX = parseFloat(dialog.style.transformOrigin);
+
+        expect(w).toBeGreaterThanOrEqual(expectedMinW);
+        expect(w).toBeLessThanOrEqual(expectedMaxW);
+        expect(glassBackdrop.style.width).toBe(`${w}px`);
+        expect(shell.getAttribute('width')).toBe(String(w));
+        expect(left + w).toBe(1200 - 16);
+        expect(left + originX).toBe(anchorCenterX);
+        return w;
+      };
+
+      expect(assertFrameInSync(348, 348)).toBe(348);
+
+      // Expand 348 -> 540 while open
+      rerender(
+        <LiquidGlassPopover open width={540} anchor={anchor} ariaLabel="Cloud Share" onClose={vi.fn()}>
+          <div>Expanded Picker</div>
+        </LiquidGlassPopover>,
+      );
+      expect(assertFrameInSync(348, 348)).toBe(348);
+
+      // Mid-transition frames stay strictly synchronized
+      act(() => {
+        vi.advanceTimersByTime(64);
+      });
+      const midExpandW = assertFrameInSync(349, 539);
+      expect(midExpandW).toBeGreaterThan(348);
+      expect(midExpandW).toBeLessThan(540);
+
+      // Finish expansion
+      act(() => {
+        vi.advanceTimersByTime(160);
+      });
+      expect(assertFrameInSync(540, 540)).toBe(540);
+
+      // Collapse 540 -> 348 while open
+      rerender(
+        <LiquidGlassPopover open width={348} anchor={anchor} ariaLabel="Cloud Share" onClose={vi.fn()}>
+          <div>Compact Panel</div>
+        </LiquidGlassPopover>,
+      );
+      expect(assertFrameInSync(540, 540)).toBe(540);
+
+      act(() => {
+        vi.advanceTimersByTime(64);
+      });
+      const midCollapseW = assertFrameInSync(349, 539);
+      expect(midCollapseW).toBeGreaterThan(348);
+      expect(midCollapseW).toBeLessThan(540);
+
+      act(() => {
+        vi.advanceTimersByTime(160);
+      });
+      expect(assertFrameInSync(348, 348)).toBe(348);
+
+      // With reduced motion enabled, width snaps immediately (wait a microtask for MutationObserver)
+      await act(async () => {
+        document.documentElement.dataset.reducedMotion = 'true';
+        await Promise.resolve();
+      });
+      rerender(
+        <LiquidGlassPopover open width={540} anchor={anchor} ariaLabel="Cloud Share" onClose={vi.fn()}>
+          <div>Expanded Picker</div>
+        </LiquidGlassPopover>,
+      );
+      expect(assertFrameInSync(540, 540)).toBe(540);
+    } finally {
+      Object.defineProperty(window, 'innerWidth', { value: origWidth, configurable: true });
+    }
+  });
+
+  it('closes on capture pointerdown outside dialog while ignoring dialog, trigger element, and radix poppers', () => {
+    const onClose = vi.fn();
+    const triggerBtn = document.createElement('button');
+    triggerBtn.textContent = 'Trigger Anchor';
+    document.body.appendChild(triggerBtn);
+    const iframe = document.createElement('iframe');
+    iframe.tabIndex = 0;
+    document.body.appendChild(iframe);
+
+    try {
+      render(
+        <div>
+          <button type="button" style={{ zIndex: 70 }}>
+            Header Nav Action
+          </button>
+          <div data-radix-popper-content-wrapper="">
+            <div role="listbox">
+              <div role="option">Select Option</div>
+            </div>
+          </div>
+          <LiquidGlassPopover
+            open
+            title="Cloud Panel"
+            anchor={{ top: 10, left: 1000, right: 1080, bottom: 42, width: 80, height: 32, element: triggerBtn }}
+            onClose={onClose}
+          >
+            <button type="button">Inside Button</button>
+          </LiquidGlassPopover>
+        </div>,
+      );
+
+      fireEvent.pointerDown(screen.getByText('Inside Button'));
+      expect(onClose).toHaveBeenCalledTimes(0);
+
+      fireEvent.pointerDown(triggerBtn);
+      expect(onClose).toHaveBeenCalledTimes(0);
+
+      fireEvent.pointerDown(screen.getByText('Select Option'));
+      expect(onClose).toHaveBeenCalledTimes(0);
+
+      // Window blur to another desktop window (activeElement is NOT iframe) keeps popover open
+      fireEvent.blur(window);
+      expect(onClose).toHaveBeenCalledTimes(0);
+
+      // Clicking inside an OOPIF iframe moves focus into the iframe and blurs host window -> closes popover
+      iframe.focus();
+      expect(document.activeElement).toBe(iframe);
+      fireEvent.blur(window);
+      expect(onClose).toHaveBeenCalledTimes(1);
+
+      fireEvent.pointerDown(screen.getByText('Header Nav Action'));
+      expect(onClose).toHaveBeenCalledTimes(2);
+    } finally {
+      triggerBtn.remove();
+      iframe.remove();
+    }
+  });
+
+  it('tracks live anchor elements across window resize without flipping the caret to the left edge', () => {
+    const origWidth = window.innerWidth;
+    let currentVw = 1000;
+    Object.defineProperty(window, 'innerWidth', {
+      get: () => currentVw,
+      configurable: true,
+    });
+
+    const btn = document.createElement('button');
+    document.body.appendChild(btn);
+    btn.getBoundingClientRect = () => {
+      const right = currentVw - 24;
+      const left = right - 84;
+      return {
+        top: 8,
+        left,
+        right,
+        bottom: 36,
+        width: 84,
+        height: 28,
+        x: left,
+        y: 8,
+        toJSON: () => ({}),
+      } as DOMRect;
+    };
+
+    try {
+      const initialRect = btn.getBoundingClientRect();
+      render(
+        <LiquidGlassPopover
+          open
+          width={348}
+          closeOnResize={false}
+          anchor={{
+            top: initialRect.top,
+            left: initialRect.left,
+            right: initialRect.right,
+            bottom: initialRect.bottom,
+            width: initialRect.width,
+            height: initialRect.height,
+            element: btn,
+          }}
+          ariaLabel="Team Share"
+          onClose={vi.fn()}
+        >
+          <div>Team Share Body</div>
+        </LiquidGlassPopover>,
+      );
+
+      const assertCaretTracksButton = () => {
+        const dialog = screen.getByRole('dialog', { name: 'Team Share' });
+        const left = parseFloat(dialog.style.left);
+        const originX = parseFloat(dialog.style.transformOrigin);
+        const btnRect = btn.getBoundingClientRect();
+        const btnCenter = Math.round(btnRect.left + btnRect.width / 2);
+        expect(left + originX).toBe(btnCenter);
+      };
+
+      assertCaretTracksButton();
+
+      act(() => {
+        currentVw = 1480;
+        window.dispatchEvent(new Event('resize'));
+      });
+      assertCaretTracksButton();
+
+      act(() => {
+        currentVw = 960;
+        window.dispatchEvent(new Event('resize'));
+      });
+      assertCaretTracksButton();
+    } finally {
+      btn.remove();
+      Object.defineProperty(window, 'innerWidth', { value: origWidth, configurable: true });
+    }
+  });
+
+  it('preserves right-edge caret offset on window resize even for static anchors without a live element', () => {
+    const origWidth = window.innerWidth;
+    let currentVw = 1000;
+    Object.defineProperty(window, 'innerWidth', {
+      get: () => currentVw,
+      configurable: true,
+    });
+
+    try {
+      render(
+        <LiquidGlassPopover
+          open
+          width={348}
+          closeOnResize={false}
+          anchor={{ top: 8, left: 880, right: 960, bottom: 38, width: 80, height: 30 }}
+          ariaLabel="Static Right Anchor"
+          onClose={vi.fn()}
+        >
+          <div>Body</div>
+        </LiquidGlassPopover>,
+      );
+
+      const dialog = screen.getByRole('dialog', { name: 'Static Right Anchor' });
+      // Initial: left = 1000 - 348 - 16 = 636; anchor center = 920 -> caretX = 920 - 636 = 284
+      expect(dialog.style.left).toBe('636px');
+      expect(dialog.style.transformOrigin).toBe('284px 0px');
+
+      act(() => {
+        currentVw = 1480;
+        window.dispatchEvent(new Event('resize'));
+      });
+      // After resize: left = 1480 - 348 - 16 = 1116; caretX stays at 284px rather than clamping to minX!
+      expect(dialog.style.left).toBe('1116px');
+      expect(dialog.style.transformOrigin).toBe('284px 0px');
+    } finally {
+      Object.defineProperty(window, 'innerWidth', { value: origWidth, configurable: true });
+    }
+  });
+
+  it('closes automatically when window resizes (maximize/drag) or page hides while keeping caret anchored during exit', () => {
+    const origWidth = window.innerWidth;
+    const origHiddenDesc = Object.getOwnPropertyDescriptor(document, 'hidden');
+    let currentVw = 1000;
+    let isHidden = false;
+    Object.defineProperty(window, 'innerWidth', {
+      get: () => currentVw,
+      configurable: true,
+    });
+    Object.defineProperty(document, 'hidden', {
+      get: () => isHidden,
+      configurable: true,
+    });
+
+    try {
+      const onClose = vi.fn();
+      render(
+        <LiquidGlassPopover
+          open
+          width={348}
+          anchor={{ top: 8, left: 880, right: 960, bottom: 38, width: 80, height: 30 }}
+          ariaLabel="Auto Close On Resize"
+          onClose={onClose}
+        >
+          <div>Body</div>
+        </LiquidGlassPopover>,
+      );
+
+      // Same-dimension resize event does not dismiss
+      act(() => {
+        window.dispatchEvent(new Event('resize'));
+      });
+      expect(onClose).toHaveBeenCalledTimes(0);
+
+      // Visibility hide (e.g. window minimize) dismisses immediately
+      act(() => {
+        isHidden = true;
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+      expect(onClose).toHaveBeenCalledTimes(1);
+
+      // Real dimension change (e.g. maximize button / double-click titlebar) dismisses and updates layout position
+      act(() => {
+        currentVw = 1480;
+        window.dispatchEvent(new Event('resize'));
+      });
+      expect(onClose).toHaveBeenCalledTimes(2);
+      const dialog = screen.getByRole('dialog', { name: 'Auto Close On Resize' });
+      expect(dialog.style.left).toBe('1116px');
+      expect(dialog.style.transformOrigin).toBe('284px 0px');
+    } finally {
+      Object.defineProperty(window, 'innerWidth', { value: origWidth, configurable: true });
+      if (origHiddenDesc) {
+        Object.defineProperty(document, 'hidden', origHiddenDesc);
+      } else {
+        delete (document as unknown as { hidden?: boolean }).hidden;
+      }
+    }
   });
 });

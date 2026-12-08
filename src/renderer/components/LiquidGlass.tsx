@@ -20,6 +20,7 @@ import {
   type MouseEventHandler,
   type ReactNode,
 } from 'react';
+import { createPortal } from 'react-dom';
 import { cn, useReducedMotion } from '@motus-ai/seed-sdk/react';
 
 export const CARET_WIDTH = 38;
@@ -104,6 +105,7 @@ export type LiquidGlassAnchor = {
   bottom: number;
   width: number;
   height: number;
+  element?: HTMLElement | null;
 };
 
 export type LiquidGlassVariant = 'panel' | 'card' | 'pill' | 'subtle';
@@ -313,6 +315,7 @@ export type LiquidGlassPopoverProps = {
   width?: number;
   radius?: number;
   closeOnEscape?: boolean;
+  closeOnResize?: boolean;
   title?: ReactNode;
   headerLeft?: ReactNode;
   headerRight?: ReactNode;
@@ -336,6 +339,7 @@ export function LiquidGlassPopover({
   width = 360,
   radius = DEFAULT_POPOVER_RADIUS,
   closeOnEscape = true,
+  closeOnResize = true,
   title,
   headerLeft,
   headerRight,
@@ -355,6 +359,7 @@ export function LiquidGlassPopover({
   const reducedMotion = useReducedMotion();
   const resolvedAppearance = useResolvedGlassAppearance();
   const contentRef = useRef<HTMLDivElement | null>(null);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
   const lastAnchorRef = useRef<LiquidGlassAnchor | null>(null);
   if (open && anchor) {
     lastAnchorRef.current = anchor;
@@ -362,17 +367,114 @@ export function LiquidGlassPopover({
   const effectiveAnchor = open ? anchor : (anchor ?? lastAnchorRef.current);
 
   const [bodyHeight, setBodyHeight] = useState<number>(200);
-  const [, setViewportWidth] = useState<number>(() =>
-    typeof window !== 'undefined' ? window.innerWidth : 1200,
-  );
+  const [, setLayoutTick] = useState<number>(0);
   const viewportWidth = typeof window !== 'undefined' ? window.innerWidth : 1200;
+
+  const rawAnchorKey = effectiveAnchor
+    ? `${effectiveAnchor.left}:${effectiveAnchor.right}:${effectiveAnchor.top}:${effectiveAnchor.bottom}`
+    : '';
+  const captureToken = open ? rawAnchorKey : '';
+  const anchorSnapshotRef = useRef<{ token: string; viewportWidth: number }>({
+    token: captureToken,
+    viewportWidth,
+  });
+  if (anchorSnapshotRef.current.token !== captureToken) {
+    anchorSnapshotRef.current = { token: captureToken, viewportWidth };
+  }
+
+  let resolvedAnchor: LiquidGlassAnchor | null = effectiveAnchor ?? null;
+  if (effectiveAnchor) {
+    const liveEl = effectiveAnchor.element;
+    let usedLiveRect = false;
+    if (liveEl && liveEl.isConnected) {
+      const liveRect = liveEl.getBoundingClientRect();
+      if (liveRect.width > 0 || liveRect.height > 0) {
+        resolvedAnchor = {
+          top: liveRect.top,
+          left: liveRect.left,
+          right: liveRect.right,
+          bottom: liveRect.bottom,
+          width: liveRect.width,
+          height: liveRect.height,
+          element: liveEl,
+        };
+        usedLiveRect = true;
+      }
+    }
+    if (!usedLiveRect && align === 'right') {
+      const deltaX = viewportWidth - anchorSnapshotRef.current.viewportWidth;
+      if (deltaX !== 0) {
+        resolvedAnchor = {
+          ...effectiveAnchor,
+          left: effectiveAnchor.left + deltaX,
+          right: effectiveAnchor.right + deltaX,
+        };
+      }
+    }
+  }
+
+  const targetWidth = Math.min(width, Math.max(280, viewportWidth - 24));
+  const anchorKey = resolvedAnchor
+    ? `${resolvedAnchor.left}:${resolvedAnchor.right}:${resolvedAnchor.top}:${resolvedAnchor.bottom}`
+    : '';
+
+  const [animatedWidth, setAnimatedWidth] = useState<number>(targetWidth);
+  const currentWidthRef = useRef<number>(targetWidth);
+  const prevGeomRef = useRef<{
+    open: boolean;
+    align: LiquidGlassPopoverProps['align'];
+    viewportWidth: number;
+    anchorKey: string;
+  }>({
+    open: false,
+    align,
+    viewportWidth,
+    anchorKey,
+  });
+
+  const shouldSnapWidth =
+    !open ||
+    !prevGeomRef.current.open ||
+    reducedMotion ||
+    prevGeomRef.current.align !== align ||
+    prevGeomRef.current.viewportWidth !== viewportWidth ||
+    prevGeomRef.current.anchorKey !== anchorKey ||
+    typeof requestAnimationFrame === 'undefined';
+
+  const activeWidth = shouldSnapWidth ? targetWidth : animatedWidth;
 
   useEffect(() => {
     if (!open || typeof window === 'undefined') return;
-    const handleResize = () => setViewportWidth(window.innerWidth);
+    const openedW = window.innerWidth;
+    const openedH = window.innerHeight;
+    const syncLayout = () => setLayoutTick((tick) => tick + 1);
+    const handleResize = () => {
+      syncLayout();
+      if (closeOnResize && (window.innerWidth !== openedW || window.innerHeight !== openedH)) {
+        onClose();
+      }
+    };
+    const handleVisibilityChange = () => {
+      if (document.hidden) {
+        onClose();
+      }
+    };
     window.addEventListener('resize', handleResize);
-    return () => window.removeEventListener('resize', handleResize);
-  }, [open]);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    const parentEl = effectiveAnchor?.element?.parentElement;
+    const headerEl = effectiveAnchor?.element?.closest('header');
+    let observer: ResizeObserver | undefined;
+    if (typeof ResizeObserver !== 'undefined' && (parentEl || headerEl)) {
+      observer = new ResizeObserver(syncLayout);
+      if (parentEl) observer.observe(parentEl);
+      if (headerEl && headerEl !== parentEl) observer.observe(headerEl);
+    }
+    return () => {
+      window.removeEventListener('resize', handleResize);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      observer?.disconnect();
+    };
+  }, [closeOnResize, effectiveAnchor?.element, onClose, open]);
 
   useEffect(() => {
     if (!open || !closeOnEscape || typeof window === 'undefined') return;
@@ -385,6 +487,85 @@ export function LiquidGlassPopover({
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [closeOnEscape, onClose, open]);
+
+  useEffect(() => {
+    if (!open || typeof window === 'undefined') return;
+    const handlePointerDown = (event: PointerEvent) => {
+      const target = event.target;
+      if (target instanceof Node && dialogRef.current?.contains(target)) return;
+      if (target instanceof Node && effectiveAnchor?.element?.contains(target)) return;
+      if (
+        target instanceof Element &&
+        target.closest(
+          '[data-radix-popper-content-wrapper], [role="listbox"], [role="menu"], [data-slot="select-content"], [data-slot="dropdown-menu-content"], [data-sonner-toaster]',
+        )
+      ) {
+        return;
+      }
+      onClose();
+    };
+    const handleWindowBlur = () => {
+      if (document.activeElement?.tagName === 'IFRAME') {
+        onClose();
+      }
+    };
+    window.addEventListener('pointerdown', handlePointerDown, true);
+    window.addEventListener('blur', handleWindowBlur);
+    return () => {
+      window.removeEventListener('pointerdown', handlePointerDown, true);
+      window.removeEventListener('blur', handleWindowBlur);
+    };
+  }, [effectiveAnchor?.element, onClose, open]);
+
+  useLayoutEffect(() => {
+    currentWidthRef.current = activeWidth;
+  }, [activeWidth]);
+
+  useLayoutEffect(() => {
+    prevGeomRef.current = { open, align, viewportWidth, anchorKey };
+  }, [open, align, viewportWidth, anchorKey]);
+
+  useLayoutEffect(() => {
+    if (shouldSnapWidth) {
+      currentWidthRef.current = targetWidth;
+      setAnimatedWidth((prev) => (prev === targetWidth ? prev : targetWidth));
+      return;
+    }
+
+    const from = currentWidthRef.current;
+    const delta = targetWidth - from;
+    if (Math.abs(delta) < 0.5) {
+      currentWidthRef.current = targetWidth;
+      setAnimatedWidth((prev) => (prev === targetWidth ? prev : targetWidth));
+      return;
+    }
+
+    const durationMs = 180;
+    const startTime = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    let rafId = 0;
+    let cancelled = false;
+
+    const tick = (now: number) => {
+      if (cancelled) return;
+      const elapsed = Math.max(0, now - startTime);
+      const t = Math.min(1, elapsed / durationMs);
+      const eased = 1 - Math.pow(1 - t, 3);
+      const nextWidth = t >= 1 ? targetWidth : Math.round(from + delta * eased);
+      currentWidthRef.current = nextWidth;
+      setAnimatedWidth((prev) => (prev === nextWidth ? prev : nextWidth));
+      if (t < 1) {
+        rafId = requestAnimationFrame(tick);
+      }
+    };
+
+    rafId = requestAnimationFrame(tick);
+    return () => {
+      cancelled = true;
+      if (typeof cancelAnimationFrame !== 'undefined' && rafId) {
+        cancelAnimationFrame(rafId);
+      }
+    };
+  }, [shouldSnapWidth, targetWidth]);
 
   useLayoutEffect(() => {
     if (!open) return;
@@ -399,24 +580,31 @@ export function LiquidGlassPopover({
     const observer = new ResizeObserver(measure);
     observer.observe(node);
     return () => observer.disconnect();
-  }, [open, width]);
+  }, [open]);
 
-  const activeWidth = Math.min(width, Math.max(280, viewportWidth - 24));
+  useLayoutEffect(() => {
+    if (!open) return;
+    const node = contentRef.current;
+    if (!node) return;
+    const next = Math.max(48, Math.round(node.offsetHeight || node.getBoundingClientRect().height || 200));
+    setBodyHeight((prev) => (prev === next ? prev : next));
+  }, [open, activeWidth]);
+
   const caretH = showCaret ? CARET_HEIGHT : 0;
-  const topPx = effectiveAnchor
-    ? Math.round(effectiveAnchor.bottom + (showCaret ? 2 : 8))
+  const topPx = resolvedAnchor
+    ? Math.round(resolvedAnchor.bottom + (showCaret ? 2 : 8))
     : showCaret
       ? 44
       : 52;
   const desiredLeft =
-    align === 'center' && effectiveAnchor
-      ? Math.round(effectiveAnchor.left + effectiveAnchor.width / 2 - activeWidth / 2)
-      : align === 'anchor' && effectiveAnchor
-        ? Math.round(effectiveAnchor.right - activeWidth)
+    align === 'center' && resolvedAnchor
+      ? Math.round(resolvedAnchor.left + resolvedAnchor.width / 2 - activeWidth / 2)
+      : align === 'anchor' && resolvedAnchor
+        ? Math.round(resolvedAnchor.right - activeWidth)
         : viewportWidth - activeWidth - 16;
   const leftPx = Math.max(12, Math.min(viewportWidth - activeWidth - 12, desiredLeft));
-  const rawCaretX = effectiveAnchor
-    ? Math.round(effectiveAnchor.left + effectiveAnchor.width / 2 - leftPx)
+  const rawCaretX = resolvedAnchor
+    ? Math.round(resolvedAnchor.left + resolvedAnchor.width / 2 - leftPx)
     : activeWidth - 48;
   const caretX = showCaret ? clampPopoverCaretX(rawCaretX, activeWidth, radius) : null;
   const totalHeight = bodyHeight + caretH;
@@ -448,13 +636,11 @@ export function LiquidGlassPopover({
         exit: { opacity: 0, transition: { duration: 0.1, ease: [0.4, 0, 1, 1] as const } },
       };
 
-  return (
-    <>
-      {open && <div className="fixed inset-0 z-40" onClick={onClose} aria-hidden="true" />}
-
-      <AnimatePresence>
+  const popoverContent = (
+    <AnimatePresence>
         {open && (
           <motion.div
+            ref={dialogRef}
             key="liquid-glass-popover"
             role="dialog"
             aria-label={label}
@@ -476,7 +662,7 @@ export function LiquidGlassPopover({
               width: activeWidth,
               transformOrigin: `${transformOriginX}px 0px`,
             }}
-            className="fixed z-50 transition-[width,left] duration-150"
+            className="fixed z-50 [-webkit-app-region:no-drag]"
           >
             {/* Shared SVG defs: single-path exterior drop shadow filter */}
             <svg width="0" height="0" aria-hidden="true" focusable="false" className="pointer-events-none absolute">
@@ -635,8 +821,9 @@ export function LiquidGlassPopover({
           </motion.div>
         )}
       </AnimatePresence>
-    </>
   );
+
+  return typeof document !== 'undefined' ? createPortal(popoverContent, document.body) : popoverContent;
 }
 
 /**

@@ -16,9 +16,23 @@ import { formatShortcutTooltip, useKeyboardShortcuts } from '../hooks/use-keyboa
 import { useSeedI18n } from '../i18n';
 import type { View } from '../lib/display';
 import type { PluginHeaderNavigation } from '../features/plugins/plugin-navigation';
-import { workbenchSidebar } from '../features/workbench/workbench-sidebar-store';
+import { workbenchSidebar, type WorkbenchPopoverAnchor } from '../features/workbench/workbench-sidebar-store';
 import { HeaderActionButton, HeaderRefreshButton } from '../components/HeaderActionButton';
 import { WorkbenchAssistantIcon } from '../features/workbench/WorkbenchAssistantIcon';
+
+function snapshotPopoverAnchor(el: HTMLElement | null | undefined): WorkbenchPopoverAnchor | undefined {
+  if (!el) return undefined;
+  const rect = el.getBoundingClientRect();
+  return {
+    top: rect.top,
+    left: rect.left,
+    right: rect.right,
+    bottom: rect.bottom,
+    width: rect.width,
+    height: rect.height,
+    element: el,
+  };
+}
 
 type AppHeaderProps = {
   sidebarCollapsed: boolean;
@@ -161,21 +175,10 @@ export function AppHeader({
         <DropdownMenuItem
           icon={<Palette size={14} strokeWidth={1.8} aria-hidden="true" />}
           onSelect={() => {
-            const rect = moreMenuAnchorRef.current?.getBoundingClientRect();
+            const anchor = snapshotPopoverAnchor(moreMenuAnchorRef.current);
             workbenchSidebar.dispatchAction({
               type: 'workbench-theme',
-              ...(rect
-                ? {
-                    anchor: {
-                      top: rect.top,
-                      left: rect.left,
-                      right: rect.right,
-                      bottom: rect.bottom,
-                      width: rect.width,
-                      height: rect.height,
-                    },
-                  }
-                : {}),
+              ...(anchor ? { anchor } : {}),
             });
           }}
         >
@@ -287,17 +290,9 @@ export function AppHeader({
                   : 'h-7 gap-1.5 px-2 text-xs text-muted-foreground hover:text-foreground'
             }
             onClick={(event) => {
-              const rect = event.currentTarget.getBoundingClientRect();
               workbenchSidebar.dispatchAction({
                 type: 'cloud',
-                anchor: {
-                  top: rect.top,
-                  left: rect.left,
-                  right: rect.right,
-                  bottom: rect.bottom,
-                  width: rect.width,
-                  height: rect.height,
-                },
+                anchor: snapshotPopoverAnchor(event.currentTarget),
               });
             }}
           >
@@ -334,17 +329,9 @@ export function AppHeader({
             aria-label={t('workbench.header.teamShare', '团队分享')}
             className="h-7 gap-1.5 px-2 text-xs text-muted-foreground hover:text-foreground"
             onClick={(event) => {
-              const rect = event.currentTarget.getBoundingClientRect();
               workbenchSidebar.dispatchAction({
                 type: 'cloud',
-                anchor: {
-                  top: rect.top,
-                  left: rect.left,
-                  right: rect.right,
-                  bottom: rect.bottom,
-                  width: rect.width,
-                  height: rect.height,
-                },
+                anchor: snapshotPopoverAnchor(event.currentTarget),
               });
             }}
           >
@@ -365,17 +352,9 @@ export function AppHeader({
               compact
               aria-label={t('workbench.history')}
               onClick={(event) => {
-                const rect = event.currentTarget.getBoundingClientRect();
                 workbenchSidebar.dispatchAction({
                   type: 'history',
-                  anchor: {
-                    top: rect.top,
-                    left: rect.left,
-                    right: rect.right,
-                    bottom: rect.bottom,
-                    width: rect.width,
-                    height: rect.height,
-                  },
+                  anchor: snapshotPopoverAnchor(event.currentTarget),
                 });
               }}
             >
