@@ -18,7 +18,11 @@ import {
   revertWorkbenchAppCode,
 } from './git-engine.mjs';
 import { WorkbenchSqliteManager } from './sqlite-engine.mjs';
-import { readTextFiles } from './text-files.mjs';
+import {
+  collectCloudDirtyAppIds,
+  resolveWorkbenchCloudLocalStatus,
+} from './cloud-sync-status.mjs';
+import { computeWorkbenchTreeHash, readTextFiles } from './text-files.mjs';
 
 const tempDirs: string[] = [];
 
@@ -324,5 +328,166 @@ describe('workbench runtime engines (sqlite, git, cache_policy)', () => {
       'src/helper.ts',
     ]);
     expect(collected['assets/icon.svg']).toBe('<svg viewBox="0 0 10 10" />');
+  });
+
+  it('computes deterministic tree hashes independent of key order and path prefix slashes', () => {
+    const h1 = computeWorkbenchTreeHash({
+      'src/App.tsx': 'export default function App() {}',
+      'meta.json': '{"id":"demo"}',
+    });
+    const h2 = computeWorkbenchTreeHash({
+      '/meta.json': '{"id":"demo"}',
+      'src\\App.tsx': 'export default function App() {}',
+    });
+    const h3 = computeWorkbenchTreeHash({
+      'src/App.tsx': 'export default function App() { return null; }',
+      'meta.json': '{"id":"demo"}',
+    });
+    expect(h1).toHaveLength(64);
+    expect(h1).toBe(h2);
+    expect(h3).not.toBe(h1);
+  });
+
+  it('tracks cloud local sync status, backfills legacy publishedTreeHash once, and collects dirty owner apps', async () => {
+    const root = await makeTempDir('seed-wb-cloud-sync-');
+    await bootstrapWorkbench({ rootDir: root });
+
+    const legacyAppId = 'legacy-cloud';
+    const cleanAppId = 'clean-cloud';
+    const sharedAppId = 'shared-cloud';
+    for (const appId of [legacyAppId, cleanAppId, sharedAppId]) {
+      const appDir = join(root, 'apps', appId);
+      await mkdir(appDir, { recursive: true });
+      await writeFile(join(appDir, 'App.tsx'), `export default function App() { return "${appId}"; }\n`, 'utf8');
+      await writeFile(join(appDir, 'meta.json'), JSON.stringify({ id: appId, name: appId }), 'utf8');
+    }
+
+    const legacyHash = computeWorkbenchTreeHash(await readTextFiles(join(root, 'apps', legacyAppId)));
+    const cleanHash = computeWorkbenchTreeHash(await readTextFiles(join(root, 'apps', cleanAppId)));
+
+    await writeWorkbenchManifest(root, {
+      schemaVersion: 1,
+      workbenchApiVersion: 1,
+      activeAppId: legacyAppId,
+      apps: [
+        {
+          id: legacyAppId,
+          name: 'Legacy Cloud',
+          description: '',
+          icon: 'layout-grid',
+          pinned: false,
+          order: 0,
+          updatedAt: '2026-12-08T00:00:00Z',
+          cloud: {
+            workbenchId: 'wb-legacy',
+            dataSpaceId: 'ds-legacy',
+            role: 'owner',
+            permission: 'owner',
+            dataAccess: 'read_write',
+            headSeq: 2,
+            isFork: false,
+          },
+        },
+        {
+          id: cleanAppId,
+          name: 'Clean Cloud',
+          description: '',
+          icon: 'layout-grid',
+          pinned: false,
+          order: 1,
+          updatedAt: '2026-12-08T00:00:00Z',
+          cloud: {
+            workbenchId: 'wb-clean',
+            dataSpaceId: 'ds-clean',
+            role: 'owner',
+            permission: 'owner',
+            dataAccess: 'read_write',
+            headSeq: 4,
+            isFork: false,
+            publishedTreeHash: cleanHash,
+          },
+        },
+        {
+          id: sharedAppId,
+          name: 'Shared Cloud',
+          description: '',
+          icon: 'layout-grid',
+          pinned: false,
+          order: 2,
+          updatedAt: '2026-12-08T00:00:00Z',
+          cloud: {
+            workbenchId: 'wb-shared',
+            dataSpaceId: 'ds-shared',
+            role: 'shared',
+            permission: 'view_only',
+            dataAccess: 'read',
+            headSeq: 1,
+            isFork: false,
+            publishedTreeHash: 'outdated-hash-ignored-for-shared',
+          },
+        },
+      ],
+    });
+
+    // Unpublished app
+    expect(await resolveWorkbenchCloudLocalStatus({ rootDir: root, appId: 'missing-app' })).toEqual({
+      published: false,
+      hasLocalChanges: false,
+    });
+
+    // Clean owner app matches publishedTreeHash without calling remote fetch
+    let remoteCalls = 0;
+    const cleanStatus = await resolveWorkbenchCloudLocalStatus({
+      rootDir: root,
+      appId: cleanAppId,
+      fetchRemoteWorkbench: async () => {
+        remoteCalls += 1;
+        return null;
+      },
+    });
+    expect(cleanStatus).toMatchObject({ published: true, hasLocalChanges: false, headSeq: 4 });
+    expect(remoteCalls).toBe(0);
+
+    // Legacy app without publishedTreeHash: backfills once from remote head_commit.tree_hash
+    const legacyFirst = await resolveWorkbenchCloudLocalStatus({
+      rootDir: root,
+      appId: legacyAppId,
+      fetchRemoteWorkbench: async () => {
+        remoteCalls += 1;
+        return {
+          workbench: { head_seq: 3 },
+          head_commit: { tree_hash: legacyHash },
+        };
+      },
+    });
+    expect(legacyFirst).toMatchObject({
+      published: true,
+      hasLocalChanges: false,
+      publishedTreeHash: legacyHash,
+      headSeq: 3,
+    });
+    expect(remoteCalls).toBe(1);
+
+    // Persisted in manifest; second check does not hit remote again
+    const persistedManifest = await readWorkbenchManifest(root);
+    expect(persistedManifest.apps[0]?.cloud?.publishedTreeHash).toBe(legacyHash);
+    expect(persistedManifest.apps[0]?.cloud?.headSeq).toBe(3);
+
+    const legacySecond = await resolveWorkbenchCloudLocalStatus({
+      rootDir: root,
+      appId: legacyAppId,
+      fetchRemoteWorkbench: async () => {
+        remoteCalls += 1;
+        return null;
+      },
+    });
+    expect(legacySecond.hasLocalChanges).toBe(false);
+    expect(remoteCalls).toBe(1);
+
+    // Modifying local file marks owner app dirty in both resolve & collectCloudDirtyAppIds (ignores shared role)
+    await writeFile(join(root, 'apps', cleanAppId, 'App.tsx'), 'export default function App() { return "edited"; }\n', 'utf8');
+    const dirtyStatus = await resolveWorkbenchCloudLocalStatus({ rootDir: root, appId: cleanAppId });
+    expect(dirtyStatus.hasLocalChanges).toBe(true);
+    expect(await collectCloudDirtyAppIds(root, persistedManifest)).toEqual([cleanAppId]);
   });
 });

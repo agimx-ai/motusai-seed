@@ -55,7 +55,12 @@ import type {
   WorkbenchVerifyPublishResponse,
 } from '../shared/workbench.js';
 import { DatasetCachePolicyEnforcer } from './cache-policy.mjs';
-import { readTextFiles } from './text-files.mjs';
+import {
+  collectCloudDirtyAppIds,
+  resolveWorkbenchCloudLocalStatus,
+  type RemoteWorkbenchHeadInfo,
+} from './cloud-sync-status.mjs';
+import { computeWorkbenchTreeHash, readTextFiles } from './text-files.mjs';
 import {
   commitWorkbenchApp,
   diffWorkbenchApp,
@@ -341,6 +346,7 @@ async function buildSnapshot(): Promise<WorkbenchSnapshot> {
     manifest.apps.map(async (entry) => ((await isUnbuiltBlankApp(rootDir, entry.id)) ? entry.id : null)),
   );
   const unbuiltAppIds = unbuiltFlags.filter((id): id is string => Boolean(id));
+  const cloudDirtyAppIds = await collectCloudDirtyAppIds(rootDir, manifest);
   return {
     ready: true,
     rootDir,
@@ -351,6 +357,7 @@ async function buildSnapshot(): Promise<WorkbenchSnapshot> {
     ),
     lastRuntimeErrors: Object.fromEntries(lastRuntimeErrors.entries()),
     unbuiltAppIds,
+    cloudDirtyAppIds,
   };
 }
 
@@ -1211,6 +1218,7 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
 
       const appDir = join(rootDir, 'apps', appId);
       const files = await readTextFiles(appDir);
+      const localTreeHash = computeWorkbenchTreeHash(files);
       const webBundle = await compileCloudWebBundle(appId);
       let referencedDatasets: string[] = [];
       if (files['meta.json']) {
@@ -1260,6 +1268,7 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
           upstreamWorkbenchId: created.workbench.upstream_workbench_id ?? null,
           upstreamTitle: created.workbench.upstream_title ?? null,
           upstreamAlive: created.workbench.upstream_alive,
+          publishedTreeHash: localTreeHash,
           ...(created.web_url ? { webUrl: created.web_url } : {}),
         };
         manifest.apps = manifest.apps.map((item) =>
@@ -1286,6 +1295,7 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
       const updatedBinding: WorkbenchCloudBinding = {
         ...entry.cloud,
         headSeq: pushed.commit.seq,
+        publishedTreeHash: localTreeHash,
         ...(pushed.web_url ? { webUrl: pushed.web_url } : {}),
       };
       manifest.apps = manifest.apps.map((item) =>
@@ -1293,6 +1303,18 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
       );
       await writeWorkbenchManifest(rootDir, manifest);
       return { mode: 'committed', cloud: updatedBinding, ...pushed };
+    }
+    case 'cloud.local_status': {
+      const appId = assertAppId(operation.appId);
+      return await resolveWorkbenchCloudLocalStatus({
+        rootDir,
+        appId,
+        fetchRemoteWorkbench: async (workbenchId) =>
+          (await invokeHost('seed.workbench.cloud', {
+            method: 'get_workbench',
+            arguments: { workbenchId },
+          })) as RemoteWorkbenchHeadInfo,
+      });
     }
     case 'cloud.shares': {
       const appId = assertAppId(operation.appId);
@@ -1486,6 +1508,7 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
             : `sync(${localAppId}): 拉取云端分享预览 #${detail.workbench.head_seq}`,
       });
 
+      const syncedFiles = await readTextFiles(join(rootDir, 'apps', localAppId));
       const updatedManifest = await readWorkbenchManifest(rootDir);
       const binding: WorkbenchCloudBinding = {
         workbenchId: detail.workbench.id,
@@ -1504,6 +1527,7 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
         upstreamWorkbenchId: detail.workbench.upstream_workbench_id ?? null,
         upstreamTitle: detail.workbench.upstream_title ?? null,
         upstreamAlive: detail.workbench.upstream_alive,
+        publishedTreeHash: computeWorkbenchTreeHash(syncedFiles),
         ...(detail.web_url ? { webUrl: detail.web_url } : {}),
       };
       updatedManifest.apps = updatedManifest.apps.map((item) =>

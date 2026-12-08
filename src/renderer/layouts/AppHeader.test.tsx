@@ -738,4 +738,90 @@ describe('workbench header actions', () => {
     expect(activityHeading.parentElement).toBe(activityHeader);
     expect(activityBtn.parentElement).toBe(activityHeader);
   });
+
+  it('links header cloud button to 发布更新 when owner workbench has unsynced local changes and reverts to 已发布 when synced', async () => {
+    window.motusWindow = { platform: 'darwin' } as any;
+    window.motusSeed = { snapshot: async () => ({ locale: 'zh-CN', languagePreference: 'zh-CN' }), subscribe: () => () => {} } as any;
+    workbenchSidebar.resetForTest({
+      loaded: true,
+      activeAppId: 'app-owner',
+      creatingNew: false,
+      editMode: false,
+      cloudDirtyAppIds: [],
+      apps: [
+        {
+          id: 'app-owner',
+          name: '渠道填报工作台',
+          description: '',
+          icon: 'layout-grid',
+          pinned: false,
+          order: 0,
+          updatedAt: '2026-12-08T00:00:00Z',
+          cloud: {
+            workbenchId: 'wb-owner',
+            dataSpaceId: 'ds-owner',
+            role: 'owner',
+            permission: 'owner',
+            dataAccess: 'read_write',
+            headSeq: 3,
+            isFork: false,
+          },
+        },
+        {
+          id: 'app-shared',
+          name: '同事分享的工作台',
+          description: '',
+          icon: 'layout-grid',
+          pinned: false,
+          order: 1,
+          updatedAt: '2026-12-08T00:00:00Z',
+          cloud: {
+            workbenchId: 'wb-shared',
+            dataSpaceId: 'ds-shared',
+            role: 'shared',
+            permission: 'view_only',
+            dataAccess: 'read',
+            headSeq: 1,
+            isFork: false,
+          },
+        },
+      ],
+    });
+
+    render(
+      <SeedI18nProvider>
+        <AppHeader
+          sidebarCollapsed={false}
+          view="workbench"
+          refreshing={false}
+          onBackToPlugins={vi.fn()}
+          onRefreshPlugins={vi.fn()}
+          onEditProfile={vi.fn()}
+          onAddCredits={vi.fn()}
+        />
+      </SeedI18nProvider>,
+    );
+
+    expect(await screen.findByRole('button', { name: '已发布' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: '发布更新' })).toBeNull();
+
+    act(() => {
+      workbenchSidebar.setAppCloudDirty('app-owner', true);
+    });
+    const updateBtn = await screen.findByRole('button', { name: '发布更新' });
+    expect(updateBtn.className).toContain('text-[#007aff]');
+
+    act(() => {
+      workbenchSidebar.setAppCloudDirty('app-owner', false);
+    });
+    expect(await screen.findByRole('button', { name: '已发布' })).toBeTruthy();
+
+    // Shared (non-owner) workbench stays 已发布 even if listed in cloudDirtyAppIds
+    act(() => {
+      workbenchSidebar.setAppCloudDirty('app-shared', true);
+      workbenchSidebar.dispatchAction({ type: 'select', appId: 'app-shared' });
+    });
+    expect(await screen.findByRole('button', { name: '已发布' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: '发布更新' })).toBeNull();
+  });
 });

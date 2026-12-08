@@ -1065,6 +1065,7 @@
       "updateNotePlaceholder": "更新说明（可选，回车直接发布）",
       "publish": "发布",
       "publishedBadge": "已发布到企业云端",
+      "upToDate": "已是最新",
       "teamShareSection": "Seed 团队分享",
       "whoCanView": "谁可查看",
       "scopePrivate": "仅自己",
@@ -1161,8 +1162,10 @@
       "editWorkbench": "编辑工作台",
       "edit": "编辑",
       "publishedTooltip": "已发布到企业云端 · 点击管理分享与更新",
+      "publishUpdateTooltip": "本地有新修改待同步到企业云端 · 点击发布更新",
       "publishTooltip": "发布到企业云端与团队协作",
       "published": "已发布",
+      "publishUpdate": "发布更新",
       "publish": "发布",
       "teamShareTooltip": "查看团队分享的工作台",
       "teamShare": "团队分享"

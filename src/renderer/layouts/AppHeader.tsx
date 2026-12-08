@@ -1,4 +1,4 @@
-import { Check, ChevronLeft, ChevronRight, Cloud, Download, History, MoreHorizontal, Palette, Pencil, Pin, PinOff, Plus, RotateCw, Square, Trash2, Users, icons } from 'lucide-react';
+import { Check, ChevronLeft, ChevronRight, Cloud, CloudUpload, Download, History, MoreHorizontal, Palette, Pencil, Pin, PinOff, Plus, RotateCw, Square, Trash2, Users, icons } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Fragment, useRef, useSyncExternalStore, type ReactNode, type Ref } from 'react';
 import type { SeedCatalogPlugin, SeedInstalledPlugin } from '../../shared/contracts';
@@ -110,6 +110,11 @@ export function AppHeader({
     </div>
   );
   const isWorkbenchPublished = Boolean(activeWorkbenchApp?.cloud);
+  const hasWorkbenchCloudUpdates = Boolean(
+    activeWorkbenchApp?.cloud &&
+      activeWorkbenchApp.cloud.role === 'owner' &&
+      workbenchState.cloudDirtyAppIds.includes(activeWorkbenchApp.id),
+  );
   const isWorkbenchClarifying = Boolean(
     activeWorkbenchApp && workbenchState.clarifyingAppIds.includes(activeWorkbenchApp.id),
   );
@@ -256,9 +261,11 @@ export function AppHeader({
         <Tooltip
           side="bottom"
           content={
-            isWorkbenchPublished
-              ? t('workbench.header.publishedTooltip', '已发布到企业云端 · 点击管理分享与更新')
-              : t('workbench.header.publishTooltip', '发布到企业云端与团队协作')
+            hasWorkbenchCloudUpdates
+              ? t('workbench.header.publishUpdateTooltip', '本地有新修改待同步到企业云端 · 点击发布更新')
+              : isWorkbenchPublished
+                ? t('workbench.header.publishedTooltip', '已发布到企业云端 · 点击管理分享与更新')
+                : t('workbench.header.publishTooltip', '发布到企业云端与团队协作')
           }
         >
           <Button
@@ -266,14 +273,18 @@ export function AppHeader({
             variant="ghost"
             size="xs"
             aria-label={
-              isWorkbenchPublished
-                ? t('workbench.header.published', '已发布')
-                : t('workbench.header.publish', '发布')
+              hasWorkbenchCloudUpdates
+                ? t('workbench.header.publishUpdate', '发布更新')
+                : isWorkbenchPublished
+                  ? t('workbench.header.published', '已发布')
+                  : t('workbench.header.publish', '发布')
             }
             className={
-              isWorkbenchPublished
-                ? 'h-7 gap-1.5 rounded-[8px] border border-black/[0.08] bg-white px-2.5 text-xs font-medium text-foreground shadow-[0_1px_2px_rgba(10,10,12,0.04)] hover:bg-white/90 dark:border-white/[0.12] dark:bg-white/[0.08] dark:hover:bg-white/[0.14]'
-                : 'h-7 gap-1.5 px-2 text-xs text-muted-foreground hover:text-foreground'
+              hasWorkbenchCloudUpdates
+                ? 'h-7 gap-1.5 rounded-[8px] border border-[#007aff]/25 bg-[#007aff]/[0.08] px-2.5 text-xs font-medium text-[#007aff] shadow-[0_1px_2px_rgba(10,10,12,0.04)] hover:bg-[#007aff]/[0.13] hover:text-[#007aff] dark:border-[#0a84ff]/30 dark:bg-[#0a84ff]/[0.14] dark:text-[#0a84ff] dark:hover:bg-[#0a84ff]/[0.20] dark:hover:text-[#0a84ff]'
+                : isWorkbenchPublished
+                  ? 'h-7 gap-1.5 rounded-[8px] border border-black/[0.08] bg-white px-2.5 text-xs font-medium text-foreground shadow-[0_1px_2px_rgba(10,10,12,0.04)] hover:bg-white/90 dark:border-white/[0.12] dark:bg-white/[0.08] dark:hover:bg-white/[0.14]'
+                  : 'h-7 gap-1.5 px-2 text-xs text-muted-foreground hover:text-foreground'
             }
             onClick={(event) => {
               const rect = event.currentTarget.getBoundingClientRect();
@@ -290,16 +301,27 @@ export function AppHeader({
               });
             }}
           >
-            <Cloud
-              size={16}
-              strokeWidth={isWorkbenchPublished ? 1.9 : 1.8}
-              className={isWorkbenchPublished ? 'text-[#007aff] dark:text-[#0a84ff]' : undefined}
-              aria-hidden="true"
-            />
+            {hasWorkbenchCloudUpdates ? (
+              <CloudUpload
+                size={15}
+                strokeWidth={1.9}
+                className="text-[#007aff] dark:text-[#0a84ff]"
+                aria-hidden="true"
+              />
+            ) : (
+              <Cloud
+                size={16}
+                strokeWidth={isWorkbenchPublished ? 1.9 : 1.8}
+                className={isWorkbenchPublished ? 'text-[#007aff] dark:text-[#0a84ff]' : undefined}
+                aria-hidden="true"
+              />
+            )}
             <span>
-              {isWorkbenchPublished
-                ? t('workbench.header.published', '已发布')
-                : t('workbench.header.publish', '发布')}
+              {hasWorkbenchCloudUpdates
+                ? t('workbench.header.publishUpdate', '发布更新')
+                : isWorkbenchPublished
+                  ? t('workbench.header.published', '已发布')
+                  : t('workbench.header.publish', '发布')}
             </span>
           </Button>
         </Tooltip>

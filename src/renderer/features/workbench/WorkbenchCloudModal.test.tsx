@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { seedI18nResources } from '../../i18n/resources';
 import { pluginSidebar } from '../plugins/plugin-sidebar';
 import { WorkbenchCloudModal, parseWorkbenchIdFromInput } from './WorkbenchCloudModal';
+import { workbenchSidebar } from './workbench-sidebar-store';
 
 const SAMPLE_APP: WorkbenchManifestAppEntry = {
   id: 'app-channel-1',
@@ -31,6 +32,7 @@ const SAMPLE_APP: WorkbenchManifestAppEntry = {
 
 function setupWorkbenchBridge(options?: {
   sharedWithMe?: Array<Record<string, unknown>>;
+  hasLocalChanges?: boolean;
 }) {
   const workbenchCall = vi.fn(async (op: { type: string }) => {
     if (op.type === 'cloud.available') return { available: true };
@@ -75,6 +77,12 @@ function setupWorkbenchBridge(options?: {
         ],
       };
     }
+    if (op.type === 'cloud.local_status') {
+      return {
+        published: true,
+        hasLocalChanges: options?.hasLocalChanges ?? false,
+      };
+    }
     if (op.type === 'cloud.fork') {
       return { appId: 'copied-app-1' };
     }
@@ -90,12 +98,14 @@ function setupWorkbenchBridge(options?: {
 
 describe('WorkbenchCloudModal link copy', () => {
   beforeEach(() => {
+    workbenchSidebar.resetForTest();
     setupWorkbenchBridge();
     vi.restoreAllMocks();
   });
 
   afterEach(() => {
     cleanup();
+    workbenchSidebar.resetForTest();
     vi.unstubAllGlobals();
   });
 
@@ -415,6 +425,7 @@ describe('WorkbenchCloudModal link copy', () => {
   });
 
   it('renders publish update as a compact lightweight button matching strip height', async () => {
+    setupWorkbenchBridge({ hasLocalChanges: true });
     render(
       <WorkbenchCloudModal
         open={true}
@@ -438,5 +449,150 @@ describe('WorkbenchCloudModal link copy', () => {
     expect(noteRow.className).toContain('items-center');
     expect(publishButton.className).toContain('h-7');
     expect(publishButton.className).toContain('text-[#007aff]');
+  });
+
+  it('hides the publish update bar when local files already match cloud HEAD', async () => {
+    setupWorkbenchBridge({ hasLocalChanges: false });
+    render(
+      <WorkbenchCloudModal
+        open={true}
+        onClose={vi.fn()}
+        activeApp={SAMPLE_APP}
+        onCloudChanged={vi.fn(async () => {})}
+      />,
+    );
+
+    expect(await screen.findByText('已发布到企业云端')).toBeTruthy();
+    expect(await screen.findByText('v1 · 已是最新')).toBeTruthy();
+    expect(screen.queryByText('本地有新修改，可同步到云端')).toBeNull();
+    expect(screen.queryByRole('button', { name: '发布更新' })).toBeNull();
+  });
+
+  it('shows the publish update bar when an upstream merge commit is pending publish', async () => {
+    setupWorkbenchBridge({ hasLocalChanges: false });
+    render(
+      <WorkbenchCloudModal
+        open={true}
+        onClose={vi.fn()}
+        activeApp={SAMPLE_APP}
+        pendingAdoptedUpstreamCommitId="upstream-commit-1"
+        onCloudChanged={vi.fn(async () => {})}
+      />,
+    );
+
+    expect(await screen.findByText('已合并原工作台更新，待发布')).toBeTruthy();
+    expect(screen.getByRole('button', { name: '发布更新' })).toBeTruthy();
+  });
+
+  it('prefers remote head_seq, syncs sidebar dirty state, and ignores stale responses when switching apps', async () => {
+    const cleanApp: WorkbenchManifestAppEntry = {
+      ...SAMPLE_APP,
+      id: 'app-clean-2',
+      name: '干净工作台',
+      cloud: {
+        ...SAMPLE_APP.cloud!,
+        workbenchId: 'wb-clean-2',
+        headSeq: 1,
+      },
+    };
+
+    const slowFirstDeferred: {
+      resolve?: (val: { published: boolean; hasLocalChanges: boolean; headSeq: number }) => void;
+    } = {};
+    const workbenchCall = vi.fn(async (op: { type: string; appId?: string }) => {
+      if (op.type === 'cloud.available') return { available: true };
+      if (op.type === 'cloud.list') {
+        return {
+          owned: [
+            {
+              id: 'wb-123',
+              slug: 'wb-123',
+              title: '渠道填报工作台',
+              description: '',
+              owner_username: 'owner',
+              owner_display_name: 'Owner',
+              data_space_id: 'ds-123',
+              head_seq: 1,
+              is_fork: false,
+              upstream_title: null,
+              ahead_count: 0,
+              behind_count: 0,
+              fork_count: 0,
+              share_count: 1,
+              data_record_count: 0,
+              web_share_mode: 'off',
+              web_data_access: 'read',
+              updated_at: '2026-11-30T00:00:00.000Z',
+            },
+            {
+              id: 'wb-clean-2',
+              slug: 'wb-clean-2',
+              title: '干净工作台',
+              description: '',
+              owner_username: 'owner',
+              owner_display_name: 'Owner',
+              data_space_id: 'ds-2',
+              head_seq: 4,
+              is_fork: false,
+              upstream_title: null,
+              ahead_count: 0,
+              behind_count: 0,
+              fork_count: 0,
+              share_count: 0,
+              data_record_count: 0,
+              web_share_mode: 'off',
+              web_data_access: 'read',
+              updated_at: '2026-12-08T00:00:00.000Z',
+            },
+          ],
+          shared_with_me: [],
+          web_origin: 'http://127.0.0.1:43281',
+        };
+      }
+      if (op.type === 'cloud.shares') return { shares: [] };
+      if (op.type === 'cloud.local_status') {
+        if (op.appId === SAMPLE_APP.id) {
+          return await new Promise((resolve) => {
+            slowFirstDeferred.resolve = resolve;
+          });
+        }
+        return { published: true, hasLocalChanges: false, headSeq: 4 };
+      }
+      return {};
+    });
+
+    Object.defineProperty(window, 'motusSeed', {
+      configurable: true,
+      value: { workbenchCall },
+    });
+
+    workbenchSidebar.setAppCloudDirty(SAMPLE_APP.id, true);
+    const { rerender } = render(
+      <WorkbenchCloudModal
+        open={true}
+        onClose={vi.fn()}
+        activeApp={SAMPLE_APP}
+        onCloudChanged={vi.fn(async () => {})}
+      />,
+    );
+
+    rerender(
+      <WorkbenchCloudModal
+        open={true}
+        onClose={vi.fn()}
+        activeApp={cleanApp}
+        onCloudChanged={vi.fn(async () => {})}
+      />,
+    );
+
+    expect(screen.queryByText('本地有新修改，可同步到云端')).toBeNull();
+    expect(await screen.findByText('v4 · 已是最新')).toBeTruthy();
+
+    slowFirstDeferred.resolve?.({ published: true, hasLocalChanges: true, headSeq: 1 });
+    await waitFor(() => {
+      expect(screen.getByText('v4 · 已是最新')).toBeTruthy();
+      expect(screen.queryByRole('button', { name: '发布更新' })).toBeNull();
+    });
+    expect(workbenchSidebar.snapshot().cloudDirtyAppIds).not.toContain(cleanApp.id);
   });
 });

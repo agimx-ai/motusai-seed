@@ -50,6 +50,7 @@ export type WorkbenchSidebarState = {
   runningAppIds: readonly string[];
   clarifyingAppIds: readonly string[];
   pendingAskAppIds: readonly string[];
+  cloudDirtyAppIds: readonly string[];
   mountedAppIds: readonly string[];
   loaded: boolean;
 };
@@ -64,6 +65,7 @@ const EMPTY_STATE: WorkbenchSidebarState = {
   runningAppIds: [],
   clarifyingAppIds: [],
   pendingAskAppIds: [],
+  cloudDirtyAppIds: [],
   mountedAppIds: [],
   loaded: false,
 };
@@ -281,6 +283,10 @@ export const workbenchSidebar = {
       writePersistedEditingAppIds(editingAppIds);
     }
     const filteredMounted = state.mountedAppIds.filter((id) => existingIds.has(id));
+    const nextCloudDirtyAppIds =
+      snap.cloudDirtyAppIds !== undefined
+        ? [...snap.cloudDirtyAppIds]
+        : state.cloudDirtyAppIds.filter((id) => existingIds.has(id));
     state = {
       ...state,
       apps,
@@ -288,6 +294,7 @@ export const workbenchSidebar = {
       activeAppId,
       ...(filteredMounted.length !== state.mountedAppIds.length ? { mountedAppIds: filteredMounted } : {}),
       ...(snap.pendingAskAppIds !== undefined ? { pendingAskAppIds: [...snap.pendingAskAppIds] } : {}),
+      cloudDirtyAppIds: nextCloudDirtyAppIds,
       loaded: true,
     };
     emit();
@@ -572,6 +579,18 @@ export const workbenchSidebar = {
       emit();
     } else if (!pending && exists) {
       state = { ...state, pendingAskAppIds: state.pendingAskAppIds.filter((id) => id !== appId) };
+      emit();
+    }
+  },
+
+  setAppCloudDirty(appId: string, dirty: boolean): void {
+    if (!appId) return;
+    const exists = state.cloudDirtyAppIds.includes(appId);
+    if (dirty && !exists) {
+      state = { ...state, cloudDirtyAppIds: [...state.cloudDirtyAppIds, appId] };
+      emit();
+    } else if (!dirty && exists) {
+      state = { ...state, cloudDirtyAppIds: state.cloudDirtyAppIds.filter((id) => id !== appId) };
       emit();
     }
   },

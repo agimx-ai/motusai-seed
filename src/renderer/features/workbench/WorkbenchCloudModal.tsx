@@ -39,7 +39,7 @@ import { LiquidGlassPopover, LiquidGlassSection } from '../../components/LiquidG
 import { userFacingErrorMessage } from '../../lib/errors';
 import { pluginSidebar } from '../plugins/plugin-sidebar';
 import { WorkbenchScopePicker, type OrgDirectory } from './WorkbenchScopePicker';
-import type { WorkbenchPopoverAnchor } from './workbench-sidebar-store';
+import { workbenchSidebar, type WorkbenchPopoverAnchor } from './workbench-sidebar-store';
 
 function getNotificationsSlotSignature(): string {
   return pluginSidebar
@@ -234,6 +234,10 @@ export function WorkbenchCloudModal({
   const [cloudAvailable, setCloudAvailable] = useState(true);
   const [cloudConnected, setCloudConnected] = useState(true);
   const [publishing, setPublishing] = useState(false);
+  const [hasLocalChanges, setHasLocalChanges] = useState(false);
+  const [localStatusChecked, setLocalStatusChecked] = useState(false);
+  const [remoteHeadSeq, setRemoteHeadSeq] = useState<number | null>(null);
+  const loadSeqRef = useRef(0);
   const [showCommitInput, setShowCommitInput] = useState(false);
   const [commitMessage, setCommitMessage] = useState('');
 
@@ -256,6 +260,8 @@ export function WorkbenchCloudModal({
   const [pasteTarget, setPasteTarget] = useState('');
   const [openingByLink, setOpeningByLink] = useState(false);
 
+  const showPublishUpdateStrip = Boolean(pendingAdoptedUpstreamCommitId) || hasLocalChanges;
+
   const presetLabels: Record<SharePreset, string> = {
     preview_only: t('workbench.cloud.presetViewOnly', '仅查看'),
     collaborate: t('workbench.cloud.presetCollaborate', '可协作'),
@@ -269,12 +275,14 @@ export function WorkbenchCloudModal({
   };
 
   const loadCloudState = useCallback(async (options?: { silent?: boolean }) => {
+    const reqSeq = ++loadSeqRef.current;
     const silent = options?.silent === true;
     if (!silent) setLoading(true);
     try {
       const avail = await window.motusSeed.workbenchCall<{ available: boolean }>({
         type: 'cloud.available',
       });
+      if (reqSeq !== loadSeqRef.current) return;
       setCloudAvailable(Boolean(avail?.available));
       if (!avail?.available) return;
 
@@ -283,6 +291,7 @@ export function WorkbenchCloudModal({
         shared_with_me: CloudWorkbenchSummary[];
         web_origin?: string;
       }>({ type: 'cloud.list' });
+      if (reqSeq !== loadSeqRef.current) return;
       setCloudConnected(true);
       if (typeof listRes?.web_origin === 'string' && listRes.web_origin.trim()) {
         setWebOrigin(listRes.web_origin.trim().replace(/\/+$/, ''));
@@ -306,10 +315,34 @@ export function WorkbenchCloudModal({
           setWebDataAccess('read');
         }
 
-        const shareRes = await window.motusSeed.workbenchCall<{ shares: ShareRule[] }>({
-          type: 'cloud.shares',
-          appId: activeApp.id,
-        });
+        const [shareRes, localStatusRes] = await Promise.all([
+          window.motusSeed.workbenchCall<{ shares: ShareRule[] }>({
+            type: 'cloud.shares',
+            appId: activeApp.id,
+          }),
+          window.motusSeed
+            .workbenchCall<{ published?: boolean; hasLocalChanges?: boolean; headSeq?: number }>({
+              type: 'cloud.local_status',
+              appId: activeApp.id,
+            })
+            .catch(() => null),
+        ]);
+        if (reqSeq !== loadSeqRef.current) return;
+        const resolvedHeadSeq =
+          typeof currentOwned?.head_seq === 'number'
+            ? currentOwned.head_seq
+            : typeof localStatusRes?.headSeq === 'number'
+              ? localStatusRes.headSeq
+              : null;
+        setRemoteHeadSeq(resolvedHeadSeq);
+        if (localStatusRes && typeof localStatusRes.hasLocalChanges === 'boolean') {
+          setHasLocalChanges(localStatusRes.hasLocalChanges);
+          setLocalStatusChecked(true);
+          workbenchSidebar.setAppCloudDirty(activeApp.id, localStatusRes.hasLocalChanges);
+        } else {
+          setHasLocalChanges(false);
+          setLocalStatusChecked(false);
+        }
         const rules = (Array.isArray(shareRes?.shares) ? shareRes.shares : []).filter(
           (r) => r.target_type !== 'public',
         );
@@ -327,11 +360,15 @@ export function WorkbenchCloudModal({
         }
       } else {
         setShares([]);
+        setHasLocalChanges(false);
+        setLocalStatusChecked(false);
+        setRemoteHeadSeq(null);
         setScopeMode('private');
         setWebShareMode('off');
         setWebDataAccess('read');
       }
     } catch (error) {
+      if (reqSeq !== loadSeqRef.current) return;
       const msg = userFacingErrorMessage(error);
       if (/not connected|not_connected|尚未连接/i.test(msg)) {
         setCloudConnected(false);
@@ -339,7 +376,7 @@ export function WorkbenchCloudModal({
         toast.error(msg);
       }
     } finally {
-      if (!silent) setLoading(false);
+      if (!silent && reqSeq === loadSeqRef.current) setLoading(false);
     }
   }, [activeApp]);
 
@@ -365,6 +402,15 @@ export function WorkbenchCloudModal({
     setTab(activeApp ? 'publish' : 'shared');
     setShowCommitInput(false);
     setPickerOpen(false);
+    setHasLocalChanges(
+      Boolean(
+        activeApp?.cloud &&
+          activeApp.cloud.role === 'owner' &&
+          workbenchSidebar.snapshot().cloudDirtyAppIds.includes(activeApp.id),
+      ),
+    );
+    setLocalStatusChecked(false);
+    setRemoteHeadSeq(null);
     lastNotificationsSigRef.current = getNotificationsSlotSignature();
     void loadCloudState();
   }, [open, activeApp, loadCloudState]);
@@ -452,6 +498,7 @@ export function WorkbenchCloudModal({
       const res = await window.motusSeed.workbenchCall<{
         mode: 'created' | 'committed';
         notified_forks?: number;
+        cloud?: { headSeq?: number };
       }>({
         type: 'cloud.publish',
         appId: activeApp.id,
@@ -466,6 +513,12 @@ export function WorkbenchCloudModal({
       });
       setCommitMessage('');
       setShowCommitInput(false);
+      setHasLocalChanges(false);
+      setLocalStatusChecked(true);
+      if (typeof res?.cloud?.headSeq === 'number') {
+        setRemoteHeadSeq(res.cloud.headSeq);
+      }
+      workbenchSidebar.setAppCloudDirty(activeApp.id, false);
       if (pendingAdoptedUpstreamCommitId) onAdoptedCommitPushed?.();
       toast.success(
         res.mode === 'created'
@@ -894,63 +947,70 @@ export function WorkbenchCloudModal({
             ) : (
               /* Published State — Clean Translucent Frosted Sections */
               <>
-                {/* Card 1: Publish Status + Re-publish strip */}
+                {/* Card 1: Publish Status + Conditional Re-publish strip */}
                 <LiquidGlassSection padded={false} className="p-2.5">
-                  <div className="flex items-center justify-between gap-2 rounded-[9px] bg-black/[0.04] px-2.5 py-1.5 text-[12px] dark:bg-white/[0.06]">
-                    <span className="truncate text-foreground/85">
-                      {pendingAdoptedUpstreamCommitId
-                        ? t('workbench.cloud.pendingUpstreamSync', '已合并原工作台更新，待发布')
-                        : t('workbench.cloud.localChangesReady', '本地有新修改，可同步到云端')}
-                    </span>
-                    <button
-                      type="button"
-                      disabled={publishing}
-                      onClick={() => {
-                        if (showCommitInput) void handlePublishOrPush();
-                        else setShowCommitInput(true);
-                      }}
-                      className="inline-flex h-[22px] shrink-0 cursor-pointer items-center rounded-[6px] bg-white/90 px-2 text-[11.5px] font-medium leading-none text-[#007aff] shadow-[0_1px_1.5px_rgba(10,10,12,0.06)] transition-colors hover:bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#007aff]/30 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-white/[0.12] dark:text-[#0a84ff] dark:hover:bg-white/[0.18]"
-                    >
-                      {publishing
-                        ? t('workbench.cloud.publishing', '发布中…')
-                        : t('workbench.cloud.publishUpdate', '发布更新')}
-                    </button>
-                  </div>
+                  {showPublishUpdateStrip && (
+                    <>
+                      <div className="flex items-center justify-between gap-2 rounded-[9px] bg-black/[0.04] px-2.5 py-1.5 text-[12px] dark:bg-white/[0.06]">
+                        <span className="truncate text-foreground/85">
+                          {pendingAdoptedUpstreamCommitId
+                            ? t('workbench.cloud.pendingUpstreamSync', '已合并原工作台更新，待发布')
+                            : t('workbench.cloud.localChangesReady', '本地有新修改，可同步到云端')}
+                        </span>
+                        <button
+                          type="button"
+                          disabled={publishing}
+                          onClick={() => {
+                            if (showCommitInput) void handlePublishOrPush();
+                            else setShowCommitInput(true);
+                          }}
+                          className="inline-flex h-[22px] shrink-0 cursor-pointer items-center rounded-[6px] bg-white/90 px-2 text-[11.5px] font-medium leading-none text-[#007aff] shadow-[0_1px_1.5px_rgba(10,10,12,0.06)] transition-colors hover:bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#007aff]/30 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-white/[0.12] dark:text-[#0a84ff] dark:hover:bg-white/[0.18]"
+                        >
+                          {publishing
+                            ? t('workbench.cloud.publishing', '发布中…')
+                            : t('workbench.cloud.publishUpdate', '发布更新')}
+                        </button>
+                      </div>
 
-                  {showCommitInput && (
-                    <div className="mt-2 flex items-center gap-1.5 px-0.5">
-                      <Input
-                        type="text"
-                        size="xs"
-                        autoFocus
-                        value={commitMessage}
-                        onChange={(e) => setCommitMessage(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter') void handlePublishOrPush();
-                        }}
-                        placeholder={t('workbench.cloud.updateNotePlaceholder', '更新说明（可选，回车直接发布）')}
-                        className="min-w-0 flex-1"
-                      />
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="xs"
-                        disabled={publishing}
-                        onClick={() => void handlePublishOrPush()}
-                        className="h-7 shrink-0 rounded-md border-input bg-background px-2.5 text-xs font-medium text-[#007aff] shadow-xs hover:bg-accent hover:text-[#007aff] dark:border-white/[0.14] dark:bg-white/[0.10] dark:text-[#0a84ff] dark:hover:bg-white/[0.16] dark:hover:text-[#0a84ff]"
-                      >
-                        {t('workbench.cloud.publish', '发布')}
-                      </Button>
-                    </div>
+                      {showCommitInput && (
+                        <div className="mt-2 flex items-center gap-1.5 px-0.5">
+                          <Input
+                            type="text"
+                            size="xs"
+                            autoFocus
+                            value={commitMessage}
+                            onChange={(e) => setCommitMessage(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') void handlePublishOrPush();
+                            }}
+                            placeholder={t('workbench.cloud.updateNotePlaceholder', '更新说明（可选，回车直接发布）')}
+                            className="min-w-0 flex-1"
+                          />
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="xs"
+                            disabled={publishing}
+                            onClick={() => void handlePublishOrPush()}
+                            className="h-7 shrink-0 rounded-md border-input bg-background px-2.5 text-xs font-medium text-[#007aff] shadow-xs hover:bg-accent hover:text-[#007aff] dark:border-white/[0.14] dark:bg-white/[0.10] dark:text-[#0a84ff] dark:hover:bg-white/[0.16] dark:hover:text-[#0a84ff]"
+                          >
+                            {t('workbench.cloud.publish', '发布')}
+                          </Button>
+                        </div>
+                      )}
+                    </>
                   )}
 
-                  <div className="mt-2 flex items-center justify-between px-1 py-1 text-[12px]">
+                  <div className={`${showPublishUpdateStrip ? 'mt-2 ' : ''}flex items-center justify-between px-1 py-1 text-[12px]`}>
                     <div className="flex items-center gap-2 font-medium text-foreground">
                       <Cloud size={14} className="text-muted-foreground" />
                       <span>{t('workbench.cloud.publishedBadge', '已发布到企业云端')}</span>
                     </div>
                     <span className="font-mono text-[11px] text-muted-foreground">
-                      v{activeApp.cloud.headSeq}
+                      v{remoteHeadSeq ?? activeApp.cloud.headSeq}
+                      {!showPublishUpdateStrip && localStatusChecked
+                        ? ` · ${t('workbench.cloud.upToDate', '已是最新')}`
+                        : ''}
                     </span>
                   </div>
                 </LiquidGlassSection>

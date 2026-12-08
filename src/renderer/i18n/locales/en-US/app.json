@@ -1065,6 +1065,7 @@
       "updateNotePlaceholder": "Update note (optional, press Enter to publish)",
       "publish": "Publish",
       "publishedBadge": "Published to enterprise cloud",
+      "upToDate": "Up to date",
       "teamShareSection": "Seed Team Share",
       "whoCanView": "Who can access",
       "scopePrivate": "Only me",
@@ -1161,8 +1162,10 @@
       "editWorkbench": "Edit workbench",
       "edit": "Edit",
       "publishedTooltip": "Published to enterprise cloud · Manage sharing & updates",
+      "publishUpdateTooltip": "Local changes ready to sync · Click to publish update",
       "publishTooltip": "Publish to enterprise cloud for team collaboration",
       "published": "Published",
+      "publishUpdate": "Publish update",
       "publish": "Publish",
       "teamShareTooltip": "View workbenches shared by your team",
       "teamShare": "Team Share"

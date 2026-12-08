@@ -1813,6 +1813,7 @@ export function WorkbenchPage({
         .join('\n\n');
 
       setPendingAdoptedUpstreamCommitId(diff.sync_status.upstream_head_commit_id);
+      workbenchSidebar.setAppCloudDirty(activeApp.id, true);
       setEditMode(true);
       workbenchSidebar.setAppEditing(activeApp.id, true);
       workbenchSidebar.setEditMode(true);

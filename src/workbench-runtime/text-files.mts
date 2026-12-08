@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { readdir, readFile } from 'node:fs/promises';
 import { extname, join, relative } from 'node:path';
 
@@ -77,4 +78,20 @@ export async function readTextFiles(dir: string, base = dir): Promise<Record<str
     }
   }
   return out;
+}
+
+/**
+ * Computes a deterministic SHA-256 hash over relative file paths and contents, matching
+ * Seed Edge's canonical `computeTreeHash` format so local and cloud HEAD snapshots align.
+ */
+export function computeWorkbenchTreeHash(files: Record<string, string>): string {
+  const normalized: Record<string, string> = {};
+  for (const [rawPath, content] of Object.entries(files)) {
+    const clean = rawPath.replace(/\\/g, '/').replace(/^\/+/, '').trim();
+    if (!clean) continue;
+    normalized[clean] = content;
+  }
+  const sortedKeys = Object.keys(normalized).sort((a, b) => a.localeCompare(b));
+  const canonical = sortedKeys.map((key) => `${key}\0${normalized[key]}`).join('\n---\n');
+  return createHash('sha256').update(canonical).digest('hex');
 }

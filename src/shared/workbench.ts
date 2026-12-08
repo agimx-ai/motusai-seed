@@ -39,6 +39,7 @@ export type WorkbenchSnapshot = {
   lastRuntimeErrors: Record<string, WorkbenchRuntimeErrorReport>;
   unbuiltAppIds?: string[];
   pendingAskAppIds?: string[];
+  cloudDirtyAppIds?: string[];
 };
 
 export type WorkbenchAppInspection = {
@@ -135,6 +136,7 @@ export type WorkbenchRuntimeOperation =
       commitMessage?: string;
       adoptedUpstreamCommitId?: string;
     }
+  | { type: 'cloud.local_status'; appId: string }
   | { type: 'cloud.shares'; appId: string }
   | {
       type: 'cloud.share';
