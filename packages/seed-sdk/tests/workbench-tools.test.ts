@@ -486,4 +486,48 @@ export default function App() {
     expect(fail.result.ok).toBe(false);
     expect(fail.result.issues.some((i) => i.stage === 'typecheck' && i.message.includes('TS2305'))).toBe(true);
   });
+
+  it('produces a smaller bundle without inline sourcemaps when minify is true while preserving default sourcemap output', async () => {
+    const root = await makeTempDir('seed-wb-minify-');
+    await bootstrapWorkbench({ rootDir: root, catalog: sampleCatalog });
+    const appId = 'minify-app';
+    const generated = generateWorkbenchAppFiles({
+      id: appId,
+      name: 'Minify App',
+      template: 'blank',
+      datasets: [],
+      catalog: sampleCatalog,
+    });
+    const appDir = join(root, 'apps', appId);
+    await mkdir(appDir, { recursive: true });
+    for (const [rel, content] of Object.entries(generated.files)) {
+      const dest = join(appDir, rel);
+      await mkdir(dirname(dest), { recursive: true });
+      await writeFile(dest, content, 'utf8');
+    }
+
+    const unminified = await verifyWorkbenchApp({
+      workbenchRoot: root,
+      appId,
+      sourceDir: appDir,
+      catalog: sampleCatalog,
+      runTypecheck: false,
+    });
+    expect(unminified.result.ok).toBe(true);
+    expect(unminified.artifacts?.bundleJs).toContain('sourceMappingURL=data:');
+
+    const minified = await verifyWorkbenchApp({
+      workbenchRoot: root,
+      appId,
+      sourceDir: appDir,
+      catalog: sampleCatalog,
+      runTypecheck: false,
+      minify: true,
+    });
+    expect(minified.result.ok).toBe(true);
+    expect(minified.artifacts?.bundleJs).not.toContain('sourceMappingURL=data:');
+    expect(minified.result.bundleSize!).toBeLessThan(unminified.result.bundleSize!);
+    expect(minified.artifacts!.bundleJs.length).toBeLessThan(unminified.artifacts!.bundleJs.length);
+  });
 });
+

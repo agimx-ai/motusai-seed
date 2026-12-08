@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
-import { cp, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
-import { dirname, join, posix, relative, resolve, sep } from 'node:path';
+import { cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { dirname, join, posix, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   bootstrapWorkbench,
@@ -55,6 +55,7 @@ import type {
   WorkbenchVerifyPublishResponse,
 } from '../shared/workbench.js';
 import { DatasetCachePolicyEnforcer } from './cache-policy.mjs';
+import { readTextFiles } from './text-files.mjs';
 import {
   commitWorkbenchApp,
   diffWorkbenchApp,
@@ -198,22 +199,6 @@ function assertSafeRelativeFile(filePath: string): string {
   return normalized;
 }
 
-async function readTextFiles(dir: string, base = dir): Promise<Record<string, string>> {
-  const entries = await readdir(dir, { withFileTypes: true }).catch(() => []);
-  const out: Record<string, string> = {};
-  for (const entry of entries) {
-    if (entry.name.startsWith('.') || entry.name === 'node_modules' || entry.name === 'dist') continue;
-    if (/\.sqlite(?:-wal|-shm)?$/i.test(entry.name)) continue;
-    const full = join(dir, entry.name);
-    if (entry.isDirectory()) {
-      Object.assign(out, await readTextFiles(full, base));
-    } else if (entry.isFile()) {
-      out[relative(base, full).replace(/\\/g, '/')] = await readFile(full, 'utf8');
-    }
-  }
-  return out;
-}
-
 async function compileAndCachePublished(appId: string): Promise<WorkbenchPublishedBundle | null> {
   if (!startConfig) return null;
   const appDir = join(startConfig.rootDir, 'apps', appId);
@@ -238,6 +223,39 @@ async function compileAndCachePublished(appId: string): Promise<WorkbenchPublish
   };
   publishedBundles.set(appId, bundle);
   return bundle;
+}
+
+async function compileCloudWebBundle(
+  appId: string,
+): Promise<{ bundle_js: string; app_css: string; bundle_hash: string } | undefined> {
+  if (!startConfig) return undefined;
+  const appDir = join(startConfig.rootDir, 'apps', appId);
+  if (!fs.existsSync(join(appDir, 'App.tsx'))) return undefined;
+  const verified = await runVerifyWorkbenchApp({
+    workbenchRoot: startConfig.rootDir,
+    appId,
+    sourceDir: appDir,
+    catalog: currentCatalog,
+    runTypecheck: false,
+    tscBinaryPath: startConfig.tscBinaryPath,
+    allowLocalSqlite: true,
+    minify: true,
+  });
+  if (verified.result.ok && verified.artifacts) {
+    return {
+      bundle_js: verified.artifacts.bundleJs,
+      app_css: verified.artifacts.appCss,
+      bundle_hash: verified.artifacts.bundleHash,
+    };
+  }
+  const fallback = publishedBundles.get(appId) ?? (await compileAndCachePublished(appId));
+  return fallback
+    ? {
+        bundle_js: fallback.bundleJs,
+        app_css: fallback.appCss,
+        bundle_hash: fallback.bundleHash,
+      }
+    : undefined;
 }
 
 async function compileAndCacheStagingPreview(
@@ -1193,14 +1211,7 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
 
       const appDir = join(rootDir, 'apps', appId);
       const files = await readTextFiles(appDir);
-      const compiledBundle = publishedBundles.get(appId) ?? (await compileAndCachePublished(appId));
-      const webBundle = compiledBundle
-        ? {
-            bundle_js: compiledBundle.bundleJs,
-            app_css: compiledBundle.appCss,
-            bundle_hash: compiledBundle.bundleHash,
-          }
-        : undefined;
+      const webBundle = await compileCloudWebBundle(appId);
       let referencedDatasets: string[] = [];
       if (files['meta.json']) {
         try {

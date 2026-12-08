@@ -33,6 +33,7 @@ export type VerifyWorkbenchAppOptions = {
   baseUtilityClasses?: ReadonlySet<string>;
   nodeModulesDir?: string;
   fallbackDtsPath?: string;
+  minify?: boolean;
 };
 
 export type CompiledWorkbenchArtifacts = {
@@ -553,6 +554,7 @@ export async function verifyWorkbenchApp(options: VerifyWorkbenchAppOptions): Pr
         charset: 'utf8',
         outdir: 'out',
         write: false,
+        minify: Boolean(options.minify),
         ...(hasNodeModules ? { nodePaths: [options.nodeModulesDir!] } : {}),
         define: {
           'process.env.NODE_ENV': '"production"',
@@ -570,7 +572,7 @@ export async function verifyWorkbenchApp(options: VerifyWorkbenchAppOptions): Pr
           '.ttf': 'dataurl',
         },
         plugins: [workbenchHostExternalsPlugin(), forbidNodeBuiltinsPlugin(options.nodeModulesDir)],
-        sourcemap: hasNodeModules ? false : 'inline',
+        sourcemap: options.minify ? false : hasNodeModules ? false : 'inline',
       });
       const jsOut = built.outputFiles.find((file) => /\.(?:m?js)$/.test(file.path));
       const cssOut = built.outputFiles.find((file) => file.path.endsWith('.css'));

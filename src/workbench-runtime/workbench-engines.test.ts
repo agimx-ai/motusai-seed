@@ -18,6 +18,7 @@ import {
   revertWorkbenchAppCode,
 } from './git-engine.mjs';
 import { WorkbenchSqliteManager } from './sqlite-engine.mjs';
+import { readTextFiles } from './text-files.mjs';
 
 const tempDirs: string[] = [];
 
@@ -286,5 +287,42 @@ describe('workbench runtime engines (sqlite, git, cache_policy)', () => {
     expect(saved.folders).toHaveLength(2);
     expect(saved.folders?.[1]?.parentId).toBe('work');
     expect(saved.apps[0]?.folderId).toBe('finance');
+  });
+
+  it('collects UTF-8 source/text assets while skipping binary files, sqlite files, and build dirs', async () => {
+    const root = await makeTempDir('seed-wb-textfiles-');
+    await mkdir(join(root, 'src'), { recursive: true });
+    await mkdir(join(root, 'assets'), { recursive: true });
+    await mkdir(join(root, 'node_modules', 'pkg'), { recursive: true });
+    await mkdir(join(root, 'dist'), { recursive: true });
+    await mkdir(join(root, '.git'), { recursive: true });
+
+    await writeFile(join(root, 'App.tsx'), 'export default function App() { return null; }', 'utf8');
+    await writeFile(join(root, 'src', 'helper.ts'), 'export const x = 1;', 'utf8');
+    await writeFile(join(root, 'meta.json'), '{"id":"demo"}', 'utf8');
+    await writeFile(join(root, 'assets', 'icon.svg'), '<svg viewBox="0 0 10 10" />', 'utf8');
+    await writeFile(join(root, 'sample.csv'), 'a,b\n1,2\n', 'utf8');
+
+    // Should be skipped
+    await writeFile(join(root, 'assets', 'export.xlsx'), Buffer.from('not-really-text'));
+    await writeFile(join(root, 'assets', 'preview.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x00]));
+    await writeFile(join(root, 'assets', 'manual.pdf'), Buffer.from('%PDF-1.4'));
+    await writeFile(join(root, 'assets', 'archive.zip'), Buffer.from('PK\x03\x04'));
+    await writeFile(join(root, 'unknown.dat'), Buffer.from([0x41, 0x00, 0x42, 0x43]));
+    await writeFile(join(root, 'data.sqlite'), Buffer.from('SQLite format 3\x00'));
+    await writeFile(join(root, 'data.sqlite-wal'), Buffer.from('wal'));
+    await writeFile(join(root, 'node_modules', 'pkg', 'index.js'), 'module.exports = {};', 'utf8');
+    await writeFile(join(root, 'dist', 'bundle.js'), 'console.log(1);', 'utf8');
+    await writeFile(join(root, '.git', 'HEAD'), 'ref: refs/heads/main\n', 'utf8');
+
+    const collected = await readTextFiles(root);
+    expect(Object.keys(collected).sort()).toEqual([
+      'App.tsx',
+      'assets/icon.svg',
+      'meta.json',
+      'sample.csv',
+      'src/helper.ts',
+    ]);
+    expect(collected['assets/icon.svg']).toBe('<svg viewBox="0 0 10 10" />');
   });
 });
