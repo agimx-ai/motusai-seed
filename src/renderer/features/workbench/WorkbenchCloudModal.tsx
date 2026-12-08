@@ -5,6 +5,7 @@ import {
   ChevronRight,
   CircleHelp,
   Cloud,
+  CloudOff,
   CloudUpload,
   Copy,
   CopyPlus,
@@ -47,6 +48,10 @@ function getNotificationsSlotSignature(): string {
     .filter((entry) => entry.parent && 'host' in entry.parent && entry.parent.host === 'notifications')
     .map((entry) => `${entry.key}:${entry.badge ?? 0}:${entry.description ?? ''}`)
     .join('|');
+}
+
+function isCloudWorkbenchMissingError(message: string): boolean {
+  return /workbench_not_found|目标工作台不存在|Workbench does not exist/i.test(message);
 }
 
 export type CloudWorkbenchSummary = {
@@ -234,6 +239,8 @@ export function WorkbenchCloudModal({
   const [cloudAvailable, setCloudAvailable] = useState(true);
   const [cloudConnected, setCloudConnected] = useState(true);
   const [publishing, setPublishing] = useState(false);
+  const [unbinding, setUnbinding] = useState(false);
+  const [cloudMissing, setCloudMissing] = useState(false);
   const [hasLocalChanges, setHasLocalChanges] = useState(false);
   const [localStatusChecked, setLocalStatusChecked] = useState(false);
   const [remoteHeadSeq, setRemoteHeadSeq] = useState<number | null>(null);
@@ -301,19 +308,27 @@ export function WorkbenchCloudModal({
 
       if (activeApp?.cloud && activeApp.cloud.role === 'owner') {
         const currentOwned = ownedList.find((w) => w.id === activeApp.cloud?.workbenchId);
-        if (currentOwned) {
-          const derivedMode: WebShareMode =
-            currentOwned.web_share_mode ??
-            (currentOwned.public_access && currentOwned.public_access !== 'none' ? 'public' : 'off');
-          const derivedAccess: WebDataAccess =
-            currentOwned.web_data_access ??
-            (currentOwned.public_access === 'collaborate' ? 'read_write' : 'read');
-          setWebShareMode(derivedMode);
-          setWebDataAccess(derivedAccess);
-        } else {
+        if (!currentOwned) {
+          setCloudMissing(true);
+          setShares([]);
+          setHasLocalChanges(false);
+          setLocalStatusChecked(false);
+          setRemoteHeadSeq(null);
+          setScopeMode('private');
           setWebShareMode('off');
           setWebDataAccess('read');
+          workbenchSidebar.setAppCloudDirty(activeApp.id, false);
+          return;
         }
+        setCloudMissing(false);
+        const derivedMode: WebShareMode =
+          currentOwned.web_share_mode ??
+          (currentOwned.public_access && currentOwned.public_access !== 'none' ? 'public' : 'off');
+        const derivedAccess: WebDataAccess =
+          currentOwned.web_data_access ??
+          (currentOwned.public_access === 'collaborate' ? 'read_write' : 'read');
+        setWebShareMode(derivedMode);
+        setWebDataAccess(derivedAccess);
 
         const [shareRes, localStatusRes] = await Promise.all([
           window.motusSeed.workbenchCall<{ shares: ShareRule[] }>({
@@ -329,7 +344,7 @@ export function WorkbenchCloudModal({
         ]);
         if (reqSeq !== loadSeqRef.current) return;
         const resolvedHeadSeq =
-          typeof currentOwned?.head_seq === 'number'
+          typeof currentOwned.head_seq === 'number'
             ? currentOwned.head_seq
             : typeof localStatusRes?.headSeq === 'number'
               ? localStatusRes.headSeq
@@ -359,6 +374,7 @@ export function WorkbenchCloudModal({
           setSharePreset(toSharePreset(primary.permission, primary.data_access));
         }
       } else {
+        setCloudMissing(false);
         setShares([]);
         setHasLocalChanges(false);
         setLocalStatusChecked(false);
@@ -372,6 +388,13 @@ export function WorkbenchCloudModal({
       const msg = userFacingErrorMessage(error);
       if (/not connected|not_connected|尚未连接/i.test(msg)) {
         setCloudConnected(false);
+      } else if (activeApp?.cloud && activeApp.cloud.role === 'owner' && isCloudWorkbenchMissingError(msg)) {
+        setCloudMissing(true);
+        setShares([]);
+        setHasLocalChanges(false);
+        setLocalStatusChecked(false);
+        setRemoteHeadSeq(null);
+        workbenchSidebar.setAppCloudDirty(activeApp.id, false);
       } else if (!silent) {
         toast.error(msg);
       }
@@ -409,6 +432,7 @@ export function WorkbenchCloudModal({
           workbenchSidebar.snapshot().cloudDirtyAppIds.includes(activeApp.id),
       ),
     );
+    setCloudMissing(false);
     setLocalStatusChecked(false);
     setRemoteHeadSeq(null);
     lastNotificationsSigRef.current = getNotificationsSlotSignature();
@@ -491,7 +515,7 @@ export function WorkbenchCloudModal({
     }
   };
 
-  const handlePublishOrPush = async () => {
+  const handlePublishOrPush = async (options?: { recreate?: boolean }) => {
     if (!activeApp) return;
     setPublishing(true);
     try {
@@ -510,9 +534,11 @@ export function WorkbenchCloudModal({
         ...(pendingAdoptedUpstreamCommitId
           ? { adoptedUpstreamCommitId: pendingAdoptedUpstreamCommitId }
           : {}),
+        ...(options?.recreate ? { recreate: true } : {}),
       });
       setCommitMessage('');
       setShowCommitInput(false);
+      setCloudMissing(false);
       setHasLocalChanges(false);
       setLocalStatusChecked(true);
       if (typeof res?.cloud?.headSeq === 'number') {
@@ -539,6 +565,27 @@ export function WorkbenchCloudModal({
       toast.error(userFacingErrorMessage(error));
     } finally {
       setPublishing(false);
+    }
+  };
+
+  const handleUnbindCloud = async () => {
+    if (!activeApp) return;
+    setUnbinding(true);
+    try {
+      await window.motusSeed.workbenchCall({ type: 'cloud.unbind', appId: activeApp.id });
+      setCloudMissing(false);
+      setHasLocalChanges(false);
+      setLocalStatusChecked(false);
+      setRemoteHeadSeq(null);
+      workbenchSidebar.setAppCloudDirty(activeApp.id, false);
+      toast.success(
+        t('workbench.cloud.toastUnbound', '已解除旧的云端关联，本地工作台已保留'),
+      );
+      await onCloudChanged();
+    } catch (error) {
+      toast.error(userFacingErrorMessage(error));
+    } finally {
+      setUnbinding(false);
     }
   };
 
@@ -943,6 +990,46 @@ export function WorkbenchCloudModal({
                   {publishing ? <Loader2 size={14} className="animate-spin" /> : <CloudUpload size={14} />}
                   <span>{t('workbench.cloud.publishToCloud', '发布到企业云端')}</span>
                 </Button>
+              </div>
+            ) : cloudMissing ? (
+              /* Stale Local Cloud Binding — Remote Record Deleted or Switched Node/Account */
+              <div className="space-y-3 px-0.5 py-0.5">
+                <div className="flex items-start gap-2.5">
+                  <CloudOff size={16} className="mt-0.5 shrink-0 text-amber-500" />
+                  <div className="min-w-0">
+                    <div className="text-[13.5px] font-semibold text-foreground">
+                      {t('workbench.cloud.missingRemoteTitle', '云端工作台已不存在')}
+                    </div>
+                    <p className="mt-1 text-[11.5px] leading-relaxed text-muted-foreground">
+                      {t(
+                        'workbench.cloud.missingRemoteDesc',
+                        '原云端记录可能已被删除，或当前切换了企业账号 / 节点。你的本地工作台代码与数据完好无损，可重新发布或解除旧关联。',
+                      )}
+                    </p>
+                  </div>
+                </div>
+                <div className="space-y-1.5">
+                  <Button
+                    size="default"
+                    disabled={publishing || unbinding}
+                    onClick={() => void handlePublishOrPush({ recreate: true })}
+                    className="w-full"
+                  >
+                    {publishing ? <Loader2 size={14} className="animate-spin" /> : <CloudUpload size={14} />}
+                    <span>{t('workbench.cloud.republishToCloud', '重新发布到企业云端')}</span>
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="default"
+                    disabled={publishing || unbinding}
+                    onClick={() => void handleUnbindCloud()}
+                    className="w-full"
+                  >
+                    {unbinding ? <Loader2 size={14} className="animate-spin" /> : null}
+                    <span>{t('workbench.cloud.unbindCloud', '解除云端关联')}</span>
+                  </Button>
+                </div>
               </div>
             ) : (
               /* Published State — Clean Translucent Frosted Sections */

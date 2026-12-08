@@ -95,3 +95,24 @@ export async function resolveWorkbenchCloudLocalStatus(options: {
     headSeq,
   };
 }
+
+/**
+ * Removes the local cloud binding for a workbench without modifying its local source files or SQLite data.
+ */
+export async function unbindWorkbenchCloudBinding(
+  rootDir: string,
+  appId: string,
+): Promise<{ ok: boolean; appId: string; hadBinding: boolean }> {
+  const manifest = await readWorkbenchManifest(rootDir);
+  const entry = manifest.apps.find((item) => item.id === appId);
+  if (!entry?.cloud) {
+    return { ok: true, appId, hadBinding: false };
+  }
+  manifest.apps = manifest.apps.map((item) => {
+    if (item.id !== appId) return item;
+    const { cloud: _removed, ...rest } = item;
+    return rest;
+  });
+  await writeWorkbenchManifest(rootDir, manifest);
+  return { ok: true, appId, hadBinding: true };
+}

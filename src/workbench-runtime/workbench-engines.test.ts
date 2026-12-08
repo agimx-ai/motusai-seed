@@ -21,6 +21,7 @@ import { WorkbenchSqliteManager } from './sqlite-engine.mjs';
 import {
   collectCloudDirtyAppIds,
   resolveWorkbenchCloudLocalStatus,
+  unbindWorkbenchCloudBinding,
 } from './cloud-sync-status.mjs';
 import { computeWorkbenchTreeHash, readTextFiles } from './text-files.mjs';
 
@@ -489,5 +490,67 @@ describe('workbench runtime engines (sqlite, git, cache_policy)', () => {
     const dirtyStatus = await resolveWorkbenchCloudLocalStatus({ rootDir: root, appId: cleanAppId });
     expect(dirtyStatus.hasLocalChanges).toBe(true);
     expect(await collectCloudDirtyAppIds(root, persistedManifest)).toEqual([cleanAppId]);
+  });
+
+  it('unbinds stale cloud bindings cleanly while preserving local files and other apps', async () => {
+    const root = await makeTempDir('seed-wb-unbind-');
+    await bootstrapWorkbench({ rootDir: root });
+    await mkdir(join(root, 'apps', 'pomodoro'), { recursive: true });
+    await writeFile(join(root, 'apps', 'pomodoro', 'App.tsx'), 'export default function App() { return "ok"; }\n', 'utf8');
+
+    await writeWorkbenchManifest(root, {
+      schemaVersion: 1,
+      workbenchApiVersion: 1,
+      activeAppId: 'pomodoro',
+      apps: [
+        {
+          id: 'pomodoro',
+          name: '番茄时钟',
+          description: '',
+          icon: 'clock',
+          pinned: false,
+          order: 0,
+          updatedAt: '2026-12-08T00:00:00Z',
+          cloud: {
+            workbenchId: 'wb-stale',
+            dataSpaceId: 'ds-stale',
+            role: 'owner',
+            permission: 'owner',
+            dataAccess: 'read_write',
+            headSeq: 2,
+            isFork: false,
+          },
+        },
+        {
+          id: 'other-app',
+          name: 'Other',
+          description: '',
+          icon: 'layout-grid',
+          pinned: false,
+          order: 1,
+          updatedAt: '2026-12-08T00:00:00Z',
+          cloud: {
+            workbenchId: 'wb-keep',
+            dataSpaceId: 'ds-keep',
+            role: 'owner',
+            permission: 'owner',
+            dataAccess: 'read_write',
+            headSeq: 1,
+            isFork: false,
+          },
+        },
+      ],
+    });
+
+    const first = await unbindWorkbenchCloudBinding(root, 'pomodoro');
+    expect(first).toEqual({ ok: true, appId: 'pomodoro', hadBinding: true });
+
+    const manifestAfter = await readWorkbenchManifest(root);
+    expect(manifestAfter.apps.find((a) => a.id === 'pomodoro')?.cloud).toBeUndefined();
+    expect(manifestAfter.apps.find((a) => a.id === 'other-app')?.cloud?.workbenchId).toBe('wb-keep');
+    expect(existsSync(join(root, 'apps', 'pomodoro', 'App.tsx'))).toBe(true);
+
+    const second = await unbindWorkbenchCloudBinding(root, 'pomodoro');
+    expect(second).toEqual({ ok: true, appId: 'pomodoro', hadBinding: false });
   });
 });

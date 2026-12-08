@@ -58,6 +58,7 @@ import { DatasetCachePolicyEnforcer } from './cache-policy.mjs';
 import {
   collectCloudDirtyAppIds,
   resolveWorkbenchCloudLocalStatus,
+  unbindWorkbenchCloudBinding,
   type RemoteWorkbenchHeadInfo,
 } from './cloud-sync-status.mjs';
 import { computeWorkbenchTreeHash, readTextFiles } from './text-files.mjs';
@@ -1232,7 +1233,7 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
         }
       }
 
-      if (!entry.cloud) {
+      if (!entry.cloud || operation.recreate) {
         const created = (await invokeHost('seed.workbench.cloud', {
           method: 'create_workbench',
           arguments: {
@@ -1315,6 +1316,10 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
             arguments: { workbenchId },
           })) as RemoteWorkbenchHeadInfo,
       });
+    }
+    case 'cloud.unbind': {
+      const appId = assertAppId(operation.appId);
+      return await unbindWorkbenchCloudBinding(rootDir, appId);
     }
     case 'cloud.shares': {
       const appId = assertAppId(operation.appId);

@@ -31,6 +31,7 @@ const SAMPLE_APP: WorkbenchManifestAppEntry = {
 };
 
 function setupWorkbenchBridge(options?: {
+  owned?: Array<Record<string, unknown>>;
   sharedWithMe?: Array<Record<string, unknown>>;
   hasLocalChanges?: boolean;
 }) {
@@ -38,7 +39,7 @@ function setupWorkbenchBridge(options?: {
     if (op.type === 'cloud.available') return { available: true };
     if (op.type === 'cloud.list') {
       return {
-        owned: [
+        owned: options?.owned ?? [
           {
             id: 'wb-123',
             slug: 'wb-123',
@@ -594,5 +595,49 @@ describe('WorkbenchCloudModal link copy', () => {
       expect(screen.queryByRole('button', { name: '发布更新' })).toBeNull();
     });
     expect(workbenchSidebar.snapshot().cloudDirtyAppIds).not.toContain(cleanApp.id);
+  });
+
+  it('shows recovery actions instead of popping a 404 toast when the remote workbench is missing', async () => {
+    const onCloudChanged = vi.fn(async () => {});
+    const errorSpy = vi.spyOn(toast, 'error').mockImplementation(() => '');
+    const successSpy = vi.spyOn(toast, 'success').mockImplementation(() => '');
+    const { workbenchCall } = setupWorkbenchBridge({ owned: [] });
+
+    workbenchSidebar.setAppCloudDirty(SAMPLE_APP.id, true);
+    render(
+      <WorkbenchCloudModal
+        open={true}
+        onClose={vi.fn()}
+        activeApp={SAMPLE_APP}
+        onCloudChanged={onCloudChanged}
+      />,
+    );
+
+    expect(await screen.findByText('云端工作台已不存在')).toBeTruthy();
+    expect(errorSpy).not.toHaveBeenCalled();
+    expect(workbenchCall).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'cloud.shares' }));
+    expect(screen.queryByText('Seed 团队分享')).toBeNull();
+    expect(workbenchSidebar.snapshot().cloudDirtyAppIds).not.toContain(SAMPLE_APP.id);
+
+    fireEvent.click(screen.getByRole('button', { name: '重新发布到企业云端' }));
+    await waitFor(() => {
+      expect(workbenchCall).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: 'cloud.publish',
+          appId: SAMPLE_APP.id,
+          recreate: true,
+        }),
+      );
+    });
+    expect(onCloudChanged).toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: '解除云端关联' }));
+    await waitFor(() => {
+      expect(workbenchCall).toHaveBeenCalledWith({
+        type: 'cloud.unbind',
+        appId: SAMPLE_APP.id,
+      });
+    });
+    expect(successSpy).toHaveBeenCalledWith('已解除旧的云端关联，本地工作台已保留');
   });
 });

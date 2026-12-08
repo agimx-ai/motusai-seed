@@ -135,8 +135,10 @@ export type WorkbenchRuntimeOperation =
       appId: string;
       commitMessage?: string;
       adoptedUpstreamCommitId?: string;
+      recreate?: boolean;
     }
   | { type: 'cloud.local_status'; appId: string }
+  | { type: 'cloud.unbind'; appId: string }
   | { type: 'cloud.shares'; appId: string }
   | {
       type: 'cloud.share';
