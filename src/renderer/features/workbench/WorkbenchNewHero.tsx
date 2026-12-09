@@ -88,6 +88,7 @@ type WorkbenchNewHeroProps = {
   busy: boolean;
   resolvedTheme?: 'light' | 'dark';
   plugins?: readonly SeedInstalledPlugin[];
+  cloudAvailable?: boolean | null;
   voiceShortcutLabel?: string;
   voiceTriggerSeq?: number;
   onSubmitPrompt: (input: {
@@ -106,6 +107,7 @@ export function WorkbenchNewHero({
   busy,
   resolvedTheme = 'light',
   plugins,
+  cloudAvailable = true,
   voiceShortcutLabel,
   voiceTriggerSeq = 0,
   onSubmitPrompt,
@@ -812,6 +814,14 @@ export function WorkbenchNewHero({
           }
         />
         </div>
+        {cloudAvailable === false && (
+          <p className="mt-2.5 text-center text-[11px] text-muted-foreground/85">
+            {t(
+              'workbench.hero.statelessModeHint',
+              '当前未连接企业云端 Edge，新工作台仅支持无持久化页面看板；连接 Edge 后自动启用托管业务表与自动化。',
+            )}
+          </p>
+        )}
       </div>
 
       {/* Single-row horizontal workbench theme strip (only shown when workbench theme plugins are installed) */}

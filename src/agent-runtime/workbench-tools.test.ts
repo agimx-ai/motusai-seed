@@ -25,12 +25,15 @@ import {
 } from './workbench-tools.mjs';
 
 describe('workbench-build agent tools', () => {
-  it('registers all 11 dedicated workbench tools and forwards structured host operations', async () => {
+  it('registers all 16 dedicated workbench tools and forwards structured host operations', async () => {
     const invoke = vi.fn(async (operation: Record<string, unknown>) => ({ ok: true, echoed: operation.type }));
     const tools = buildWorkbenchBuildTools(invoke);
     expect(tools.map((tool) => tool.name)).toEqual([
       'workbench_create_app',
       'workbench_inspect',
+      'workbench_sync_collection',
+      'workbench_sync_action',
+      'workbench_sync_flow',
       'workbench_install_packages',
       'workbench_write_staging',
       'workbench_verify',
@@ -43,6 +46,90 @@ describe('workbench-build agent tools', () => {
       'workbench_preview_dataset',
       'workbench_inspect_page',
     ]);
+
+    const syncActionTool = tools.find((tool) => tool.name === 'workbench_sync_action')!;
+    await syncActionTool.execute(
+      'call-sync-action',
+      {
+        appId: 'quality-daily',
+        key: 'approve_po',
+        name: '审批通过',
+        steps: [{ op: 'update', collection: 'orders', id: '{{input.id}}', patch: { status: 'approved' } }],
+      },
+      undefined,
+      undefined,
+      {} as never,
+    );
+    expect(invoke).toHaveBeenCalledWith(
+      {
+        type: 'action.sync',
+        appId: 'quality-daily',
+        key: 'approve_po',
+        spec: {
+          name: '审批通过',
+          steps: [{ op: 'update', collection: 'orders', id: '{{input.id}}', patch: { status: 'approved' } }],
+        },
+      },
+      undefined,
+    );
+
+    const syncFlowTool = tools.find((tool) => tool.name === 'workbench_sync_flow')!;
+    await syncFlowTool.execute(
+      'call-sync-flow',
+      {
+        appId: 'quality-daily',
+        key: 'on_approve',
+        name: '审批通知',
+        trigger_kind: 'collection_hook',
+        trigger_config: { collection: 'orders', events: ['update'] },
+        steps: [{ action_key: 'org.notify' }],
+      },
+      undefined,
+      undefined,
+      {} as never,
+    );
+    expect(invoke).toHaveBeenLastCalledWith(
+      {
+        type: 'flow.sync',
+        appId: 'quality-daily',
+        key: 'on_approve',
+        spec: {
+          name: '审批通知',
+          trigger_kind: 'collection_hook',
+          trigger_config: { collection: 'orders', events: ['update'] },
+          steps: [{ action_key: 'org.notify' }],
+        },
+      },
+      undefined,
+    );
+
+    const syncTool = tools.find((tool) => tool.name === 'workbench_sync_collection')!;
+    await syncTool.execute(
+      'call-sync',
+      {
+        appId: 'quality-daily',
+        name: 'inspections',
+        display_name: '质检台账',
+        fields: [{ name: 'lot_no', type: 'string' }],
+        dry_run: true,
+      },
+      undefined,
+      undefined,
+      {} as never,
+    );
+    expect(invoke).toHaveBeenCalledWith(
+      {
+        type: 'collection.sync',
+        appId: 'quality-daily',
+        spec: {
+          name: 'inspections',
+          display_name: '质检台账',
+          fields: [{ name: 'lot_no', type: 'string' }],
+          dry_run: true,
+        },
+      },
+      undefined,
+    );
 
     const previewTool = tools.find((tool) => tool.name === 'workbench_preview_dataset')!;
     await previewTool.execute(
@@ -91,6 +178,20 @@ describe('workbench-build agent tools', () => {
         ddl: ['CREATE TABLE notes (id TEXT PRIMARY KEY, body TEXT)'],
         samples: { notes: [{ id: '1', body: 'ok', phone: '138****8000' }] },
         commits: [{ oid: 'abcdef1234567890', message: 'feat(quality-daily): init\n\nbody' }],
+        edgeCatalog: {
+          managed_collections: [
+            {
+              key: 'wb_aaaa1111.orders',
+              display_name: '采购订单',
+              scope: 'workbench',
+              owner_workbench_title: '工作台 A',
+              is_current_workbench: false,
+              read_only: false,
+              fields: [{ name: 'order_no', type: 'string' }],
+            },
+          ],
+          actions: [{ key: 'org.notify', name: '通知群' }],
+        },
         lastRuntimeError: {
           message: 'TypeError: Cannot read properties of undefined',
           stack: 'at App.tsx:12',
@@ -102,6 +203,9 @@ describe('workbench-build agent tools', () => {
     });
 
     expect(markdown).toContain('quality-daily (质量日报)');
+    expect(markdown).toContain('wb_aaaa1111.orders');
+    expect(markdown).toContain('来自工作台「工作台 A」');
+    expect(markdown).toContain('order_no:string');
     expect(markdown).toContain('CREATE TABLE notes');
     expect(markdown).toContain('138****8000');
     expect(markdown).toContain('abcdef1 feat(quality-daily): init');
@@ -588,7 +692,7 @@ describe('ask_user interactive question tool', () => {
     const names = tools.map((t) => t.name);
 
     expect(names).not.toContain('workbench_create_app');
-    expect(names).toHaveLength(12);
+    expect(names).toHaveLength(15);
 
     // Defaults to bound appId when appId param is omitted
     const writeTool = tools.find((t) => t.name === 'workbench_write_staging')!;
@@ -601,6 +705,8 @@ describe('ask_user interactive question tool', () => {
     invoke.mockClear();
     const restrictedTools = [
       { name: 'workbench_inspect', args: { appId: 'app-b' } },
+      { name: 'workbench_sync_action', args: { appId: 'app-b', key: 'a', name: 'A', steps: [{ op: 'delete', collection: 'c', id: '1' }] } },
+      { name: 'workbench_sync_flow', args: { appId: 'app-b', key: 'f', name: 'F', trigger_kind: 'cron', trigger_config: { expression: '0 9 * * *' }, steps: [{ action_key: 'x' }] } },
       { name: 'workbench_install_packages', args: { appId: 'app-b', packages: ['echarts'] } },
       { name: 'workbench_write_staging', args: { appId: 'app-b', files: { 'App.tsx': 'x' } } },
       { name: 'workbench_verify', args: { appId: 'app-b' } },
@@ -808,13 +914,13 @@ describe('ask_user interactive question tool', () => {
 
     await inspectTool.execute(
       'call-inspect-symbols',
-      { runtimeSymbols: ['DataTable', 'useDatasetQuery'] },
+      { runtimeSymbols: ['DataTable', 'useItems'] },
       undefined,
       undefined,
       {} as never,
     );
     expect(invoke).toHaveBeenLastCalledWith(
-      { type: 'app.inspect', appId: 'quality-daily', runtimeSymbols: ['DataTable', 'useDatasetQuery'] },
+      { type: 'app.inspect', appId: 'quality-daily', runtimeSymbols: ['DataTable', 'useItems'] },
       undefined,
     );
 
@@ -863,10 +969,10 @@ describe('ask_user interactive question tool', () => {
       expect.arrayContaining(['Combobox', 'ComboboxProps', 'ComboboxOption', 'BarChart', 'BarChartProps', 'ChartSeries']),
     );
 
-    const sdkLookup = extractRuntimeSymbolDeclarations(dtsFiles, ['useDatasetQuery']);
+    const sdkLookup = extractRuntimeSymbolDeclarations(dtsFiles, ['useItems', 'useItemMutation', 'useAction']);
     const sdkSymbols = sdkLookup.matched.find((item) => item.file === 'workbench-sdk.d.ts')!.symbols;
     expect(sdkSymbols).toEqual(
-      expect.arrayContaining(['useDatasetQuery', 'DatasetQuery', 'DatasetFilter', 'DatasetFilterOp']),
+      expect.arrayContaining(['useItems', 'useItemMutation', 'useAction', 'ItemsQuery', 'EdgeFilter']),
     );
 
     const compoundLookup = extractRuntimeSymbolDeclarations(dtsFiles, ['Select']);
@@ -884,7 +990,7 @@ describe('ask_user interactive question tool', () => {
 
     const cappedLookup = extractRuntimeSymbolDeclarations(
       dtsFiles,
-      ['DataTable', 'Combobox', 'BarChart', 'LineChart', 'PieChart', 'useDatasetQuery'],
+      ['DataTable', 'Combobox', 'BarChart', 'LineChart', 'PieChart', 'useItems'],
       400,
     );
     expect(cappedLookup.truncated).toBe(true);

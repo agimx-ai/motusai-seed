@@ -90,6 +90,7 @@ type PageInspectRpcError = {
 };
 
 const CAPABILITY_RPC_TYPES = new Set([
+  'edge.command',
   'dataset.query',
   'dataset.asset.read',
   'seed.invoke',
@@ -99,6 +100,13 @@ const CAPABILITY_RPC_TYPES = new Set([
 ]);
 
 function resolveRpcTarget(req: WorkbenchBridgeRequest): string | undefined {
+  if (req.type === 'edge.command' && req.command && typeof req.command === 'object') {
+    const cmd = req.command as { collection?: unknown; actionKey?: unknown; fileId?: unknown; type?: unknown };
+    if (typeof cmd.collection === 'string' && cmd.collection) return cmd.collection;
+    if (typeof cmd.actionKey === 'string' && cmd.actionKey) return cmd.actionKey;
+    if (typeof cmd.fileId === 'string' && cmd.fileId) return cmd.fileId;
+    if (typeof cmd.type === 'string') return cmd.type;
+  }
   if ('datasetId' in req && typeof req.datasetId === 'string') return req.datasetId;
   if ('table' in req && typeof req.table === 'string') return req.table;
   if ('key' in req && typeof req.key === 'string') return req.key;
@@ -487,6 +495,47 @@ export function WorkbenchSandboxFrame({
             let result: unknown;
             let transferables: Transferable[] = [];
             switch (req.type) {
+              case 'edge.command': {
+                const raw = await window.motusSeed.workbenchCall({
+                  type: 'edge.command',
+                  appId: currentAppId,
+                  command: req.command as Record<string, unknown>,
+                });
+                if (
+                  req.command?.type === 'files.read' &&
+                  raw &&
+                  typeof raw === 'object' &&
+                  typeof (raw as { data_base64?: unknown }).data_base64 === 'string'
+                ) {
+                  const wire = raw as {
+                    mime_type?: string;
+                    filename?: string;
+                    size?: number;
+                    data_base64: string;
+                  };
+                  const binary = wire.data_base64 ? atob(wire.data_base64) : '';
+                  const bytes = new Uint8Array(binary.length);
+                  for (let i = 0; i < binary.length; i += 1) {
+                    bytes[i] = binary.charCodeAt(i);
+                  }
+                  result = {
+                    mime_type:
+                      typeof wire.mime_type === 'string' && wire.mime_type
+                        ? wire.mime_type
+                        : 'application/octet-stream',
+                    filename: typeof wire.filename === 'string' && wire.filename ? wire.filename : 'file',
+                    size:
+                      typeof wire.size === 'number' && Number.isFinite(wire.size)
+                        ? wire.size
+                        : bytes.byteLength,
+                    data: bytes.buffer,
+                  };
+                  transferables = [bytes.buffer];
+                } else {
+                  result = raw;
+                }
+                break;
+              }
               case 'db.query':
                 result = await window.motusSeed.workbenchCall({
                   type: 'db.query',

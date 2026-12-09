@@ -594,7 +594,7 @@ export function buildWorkbenchBuildTools(
       name: 'workbench_inspect',
       label: 'Inspect Workbench App',
       description:
-        'Read current app metadata, source files (optionally filtered via `files`), SQLite DDL + masked sample rows, recent git commits, lastRuntimeError, `_runtime/data-catalog.md`, `_runtime/ui-catalog.md`, OR exact TypeScript definitions for specific `@workbench/ui` components / `@workbench/sdk` hooks via `runtimeSymbols` (fast on-demand lookup without loading app source files). Prefer passing `files` (e.g. ["App.tsx"]) when inspecting source or `runtimeSymbols` (e.g. ["DataTable", "Combobox", "useDatasetQuery"]) when verifying component Props or Hook signatures.',
+        'Read current app metadata, source files (optionally filtered via `files`), Edge Managed Collections & Actions catalog (`edgeCatalog`), recent git commits, lastRuntimeError, `_runtime/data-catalog.md`, `_runtime/ui-catalog.md`, OR exact TypeScript definitions for specific `@workbench/ui` components / `@workbench/sdk` hooks via `runtimeSymbols` (fast on-demand lookup without loading app source files). Prefer passing `files` (e.g. ["App.tsx"]) when inspecting source or `runtimeSymbols` (e.g. ["DataTable", "Combobox", "useItems"]) when verifying component Props or Hook signatures.',
       parameters: Type.Object({
         appId: Type.Optional(Type.String()),
         files: Type.Optional(Type.Array(Type.String({ description: 'Optional subset of relative file paths to return contents for (e.g. ["App.tsx"]).' }))),
@@ -602,7 +602,7 @@ export function buildWorkbenchBuildTools(
           Type.Array(
             Type.String({
               description:
-                'Optional list of @workbench/ui component or @workbench/sdk hook/type names (e.g. ["DataTable", "Combobox", "useDatasetQuery"]) to fetch exact _runtime/*.d.ts signatures on demand without loading app source files.',
+                'Optional list of @workbench/ui component or @workbench/sdk hook/type names (e.g. ["DataTable", "Combobox", "useItems"]) to fetch exact _runtime/*.d.ts signatures on demand without loading app source files.',
             }),
           ),
         ),
@@ -613,6 +613,142 @@ export function buildWorkbenchBuildTools(
         const scopedAppId = resolveScopedAppId(boundAppId, params.appId, false);
         return callTool(
           { ...params, ...(scopedAppId ? { appId: scopedAppId } : {}), type: 'app.inspect' },
+          signal,
+        );
+      },
+    }),
+    defineTool({
+      name: 'workbench_sync_collection',
+      label: 'Sync Managed Edge Collection Schema',
+      description:
+        'Create or evolve an Edge PostgreSQL Managed Collection (`app_data.*`) bound to this workbench. Supports `dry_run` preview and automatic non-destructive migrations (add nullable/default column, add index). Destructive changes (drop column, narrow type, drop not-null violation) return a `destructive_schema_change` diff — ALWAYS confirm with the user via `ask_user` BEFORE passing `confirm_destructive: true`.',
+      parameters: Type.Object({
+        appId: scopedAppIdParam,
+        name: Type.String({ description: 'Snake_case collection name, e.g. production_tasks.' }),
+        display_name: Type.String({ description: 'Human-readable table title.' }),
+        description: Type.Optional(Type.String()),
+        fields: Type.Array(
+          Type.Object({
+            name: Type.String(),
+            label: Type.Optional(Type.String()),
+            type: Type.Union([
+              Type.Literal('string'),
+              Type.Literal('text'),
+              Type.Literal('integer'),
+              Type.Literal('number'),
+              Type.Literal('decimal'),
+              Type.Literal('boolean'),
+              Type.Literal('date'),
+              Type.Literal('datetime'),
+              Type.Literal('enum'),
+              Type.Literal('json'),
+              Type.Literal('file'),
+              Type.Literal('user_ref'),
+              Type.Literal('relation'),
+            ]),
+            nullable: Type.Optional(Type.Boolean()),
+            is_unique: Type.Optional(Type.Boolean()),
+            is_indexed: Type.Optional(Type.Boolean()),
+            default_value: Type.Optional(Type.Any()),
+            enum_values: Type.Optional(Type.Union([Type.Array(Type.String()), Type.Null()])),
+            validation: Type.Optional(Type.Union([Type.Record(Type.String(), Type.Any()), Type.Null()])),
+            readonly_for_non_admin: Type.Optional(Type.Boolean()),
+          }),
+          { minItems: 1 },
+        ),
+        unique_keys: Type.Optional(Type.Array(Type.Array(Type.String()))),
+        enable_realtime: Type.Optional(Type.Boolean()),
+        enable_soft_delete: Type.Optional(Type.Boolean()),
+        dry_run: Type.Optional(Type.Boolean()),
+        confirm_destructive: Type.Optional(Type.Boolean()),
+      }),
+      execute: async (_id, params, signal) => {
+        const { appId, ...spec } = params;
+        return callTool(
+          { type: 'collection.sync', appId: resolveScopedAppId(boundAppId, appId), spec },
+          signal,
+        );
+      },
+    }),
+    defineTool({
+      name: 'workbench_sync_action',
+      label: 'Sync Workbench Transactional Action',
+      description:
+        'Create or update a transactional `collection_mutation` Edge Action scoped to this workbench (can mutate active `scope === "workbench"` collections, including cross-workbench tables, but cannot mutate `org.*` tables). Supports `{{input.xxx}}`, `{{prev.<step>.xxx}}`, and `{{user.id}}` template placeholders across multi-step create/update/delete/assert_eq operations, then call it from UI with `useAction(actionKey)`.',
+      parameters: Type.Object({
+        appId: scopedAppIdParam,
+        key: Type.String({ description: 'Snake_case action key, e.g. approve_purchase_order.' }),
+        name: Type.String({ description: 'Human-readable action label.' }),
+        description: Type.Optional(Type.String()),
+        input_schema: Type.Optional(
+          Type.Record(Type.String(), Type.Any(), {
+            description: 'Optional JSON Schema validating action input, e.g. { required: ["id"], properties: { id: { type: "string" } } }.',
+          }),
+        ),
+        steps: Type.Array(
+          Type.Object({
+            op: Type.Union([
+              Type.Literal('create'),
+              Type.Literal('update'),
+              Type.Literal('delete'),
+              Type.Literal('assert_eq'),
+            ]),
+            collection: Type.String({ description: 'Target managed collection key (e.g. wb_xxx.orders).' }),
+            id_template: Type.Optional(
+              Type.String({ description: 'Record ID template (supports {{input.id}}) for update/delete/assert_eq.' }),
+            ),
+            data: Type.Optional(Type.Record(Type.String(), Type.Any())),
+            patch: Type.Optional(Type.Record(Type.String(), Type.Any())),
+            field: Type.Optional(Type.String({ description: 'Field name to check for assert_eq.' })),
+            equals: Type.Optional(Type.Any({ description: 'Expected value for assert_eq.' })),
+            error_message: Type.Optional(Type.String({ description: 'Custom error message if assert_eq fails.' })),
+          }),
+          { minItems: 1, maxItems: 20 },
+        ),
+        enabled: Type.Optional(Type.Boolean()),
+      }),
+      execute: async (_id, params, signal) => {
+        const { appId, key, ...spec } = params;
+        return callTool(
+          { type: 'action.sync', appId: resolveScopedAppId(boundAppId, appId), key, spec },
+          signal,
+        );
+      },
+    }),
+    defineTool({
+      name: 'workbench_sync_flow',
+      label: 'Sync Workbench Automation Flow',
+      description:
+        'Create or update a workbench-scoped Edge Flow (`collection_hook` on table create/update/delete, or 5-field UTC `cron` schedule). Steps execute sequential authorized Actions (this workbench’s actions or org Actions allowed for the user).',
+      parameters: Type.Object({
+        appId: scopedAppIdParam,
+        key: Type.String({ description: 'Snake_case flow key, e.g. notify_on_approval.' }),
+        name: Type.String({ description: 'Human-readable flow name.' }),
+        description: Type.Optional(Type.String()),
+        trigger_kind: Type.Union([Type.Literal('collection_hook'), Type.Literal('cron')]),
+        trigger_config: Type.Record(Type.String(), Type.Any(), {
+          description:
+            'For collection_hook: { collection: "<full_collection_key>", events: ("create"|"update"|"delete")[], when_fields_changed?: string[], match?: Record<string, unknown> }. For cron: { cron: "0 9 * * 1-5" } (5-field UTC cron expression).',
+        }),
+        steps: Type.Array(
+          Type.Object({
+            id: Type.Optional(Type.String()),
+            action_key: Type.String({ description: 'Action key to invoke (e.g. wb_xxx.approve_po or org.notify_group).' }),
+            input_template: Type.Optional(
+              Type.Record(Type.String(), Type.Any(), {
+                description:
+                  'Template object rendered with {{trigger.item.<field>}}, {{trigger.previous_item.<field>}}, {{trigger.op}}, {{trigger.collection_key}}, and {{prev.<field>}}.',
+              }),
+            ),
+          }),
+          { minItems: 1, maxItems: 20 },
+        ),
+        enabled: Type.Optional(Type.Boolean()),
+      }),
+      execute: async (_id, params, signal) => {
+        const { appId, key, ...spec } = params;
+        return callTool(
+          { type: 'flow.sync', appId: resolveScopedAppId(boundAppId, appId), key, spec },
           signal,
         );
       },
@@ -659,7 +795,7 @@ export function buildWorkbenchBuildTools(
       name: 'workbench_verify',
       label: 'Verify & Compile Workbench App',
       description:
-        'Run meta validation, security/cache_policy static checks, TypeScript typecheck, esbuild bundling, Tailwind CSS build, and SQLite schema diff on staging before publishing.',
+        'Run meta validation, security/cache_policy static checks, TypeScript typecheck, esbuild bundling, and Tailwind CSS build on staging before publishing.',
       parameters: Type.Object({
         appId: scopedAppIdParam,
         runTypecheck: Type.Optional(Type.Boolean()),
@@ -679,7 +815,7 @@ export function buildWorkbenchBuildTools(
       name: 'workbench_publish',
       label: 'Publish Workbench App',
       description:
-        'Verify staging, back up SQLite on schema change, apply safe migrations, atomically publish the app, create a Git commit, and push HMR to the live sandbox iframe.',
+        'Verify staging, atomically publish the app, create a Git commit, and push HMR to the live sandbox iframe.',
       parameters: Type.Object({
         appId: scopedAppIdParam,
         commitMessage: Type.Optional(Type.String()),
@@ -724,7 +860,7 @@ export function buildWorkbenchBuildTools(
     defineTool({
       name: 'workbench_git_revert',
       label: 'Revert Workbench App Code',
-      description: 'Restore an app source tree to a previous commit OID while preserving local SQLite data.',
+      description: 'Restore an app source tree to a previous commit OID while preserving Edge Managed Collection data.',
       parameters: Type.Object({
         appId: scopedAppIdParam,
         oid: Type.String(),
@@ -741,7 +877,7 @@ export function buildWorkbenchBuildTools(
       name: 'workbench_preview_dataset',
       label: 'Preview Enterprise Dataset',
       description:
-        'Fetch a bounded read-only sample (up to 5 real rows) from an authorized enterprise dataset to inspect actual value formats, enums, date strings, and numeric units before writing useDatasetQuery UI code.',
+        'Fetch a bounded read-only sample (up to 5 real rows) from an authorized enterprise dataset to inspect actual value formats, enums, date strings, and numeric units before writing useItems UI code.',
       parameters: Type.Object({
         datasetId: Type.String({ description: 'Dataset ID from [Referenced live enterprise datasets] or _runtime/data-catalog.md.' }),
         limit: Type.Optional(Type.Number({ description: 'Sample rows to inspect (1-5, default 5).' })),
@@ -870,6 +1006,7 @@ export type WorkbenchLiveInspectionInput = {
     files: Record<string, string>;
     ddl: string[];
     samples: Record<string, Array<Record<string, unknown>>>;
+    edgeCatalog?: Record<string, unknown> | null;
     commits: Array<{ oid: string; message: string }>;
     lastRuntimeError?: { message: string; stack?: string; timestamp: string };
   } | null;
@@ -878,7 +1015,7 @@ export type WorkbenchLiveInspectionInput = {
 };
 
 const UI_CATALOG_LOOKUP_HINT =
-  '> 如需查阅组件完整 Props 或 SDK Hook 类型签名，可调用 `workbench_inspect({ runtimeSymbols: ["DataTable", "Combobox", "useDatasetQuery"] })` 按需读取 `_runtime/*.d.ts`。';
+  '> 如需查阅组件完整 Props 或 SDK Hook 类型签名，可调用 `workbench_inspect({ runtimeSymbols: ["DataTable", "Combobox", "useItems"] })` 按需读取 `_runtime/*.d.ts`。';
 
 /**
  * Formats `_runtime/ui-catalog.md` for LLM context injection with a progressive-disclosure
@@ -959,13 +1096,63 @@ function formatWorkbenchLiveTurnBody(inspection: WorkbenchLiveInspectionInput): 
     : Object.keys(inspection.app.files);
   parts.push(`- Active App Files: ${fileNames.join(', ') || '(none)'}`);
   if (inspection.app.ddl.length) {
-    parts.push(`### Current SQLite DDL\n\`\`\`sql\n${inspection.app.ddl.join('\n')}\n\`\`\``);
+    parts.push(`### Current Table Schema\n\`\`\`sql\n${inspection.app.ddl.join('\n')}\n\`\`\``);
   }
   const sampleKeys = Object.keys(inspection.app.samples);
   if (sampleKeys.length) {
     parts.push(
-      `### SQLite Masked Samples (up to 3 rows/table)\n\`\`\`json\n${JSON.stringify(inspection.app.samples, null, 2).slice(0, 3000)}\n\`\`\``,
+      `### Masked Samples (up to 3 rows/table)\n\`\`\`json\n${JSON.stringify(inspection.app.samples, null, 2).slice(0, 3000)}\n\`\`\``,
     );
+  }
+  if (inspection.app.edgeCatalog && typeof inspection.app.edgeCatalog === 'object') {
+    const managedCols = Array.isArray((inspection.app.edgeCatalog as { managed_collections?: unknown }).managed_collections)
+      ? ((inspection.app.edgeCatalog as {
+          managed_collections: Array<{
+            key?: string;
+            display_name?: string;
+            scope?: string;
+            owner_workbench_title?: string | null;
+            is_current_workbench?: boolean;
+            read_only?: boolean;
+            fields?: Array<{ name?: string; type?: string }>;
+          }>;
+        }).managed_collections)
+      : [];
+    const edgeActions = Array.isArray((inspection.app.edgeCatalog as { actions?: unknown }).actions)
+      ? ((inspection.app.edgeCatalog as { actions: Array<{ key?: string; name?: string }> }).actions)
+      : [];
+    if (managedCols.length > 0 || edgeActions.length > 0) {
+      const collectionLines = managedCols.length
+        ? managedCols.map((c) => {
+            const origin =
+              c.scope === 'org'
+                ? '企业共享'
+                : c.is_current_workbench
+                  ? '本工作台'
+                  : c.owner_workbench_title
+                    ? `来自工作台「${c.owner_workbench_title}」`
+                    : '其他工作台';
+            const mode = c.read_only ? 'read-only' : 'read-write';
+            const fieldSummary = Array.isArray(c.fields) && c.fields.length
+              ? ` | fields: ${c.fields
+                  .slice(0, 12)
+                  .map((f) => `${f.name}:${f.type}`)
+                  .join(', ')}${c.fields.length > 12 ? ` (+${c.fields.length - 12})` : ''}`
+              : '';
+            return `  - \`${c.key}\` (${c.display_name ?? c.key} · ${origin} · ${mode})${fieldSummary}`;
+          })
+        : ['  - (none yet — create via `workbench_sync_collection`)'];
+      parts.push(
+        [
+          '### Edge Managed Collections & Actions',
+          '- Collections:',
+          ...collectionLines,
+          edgeActions.length
+            ? `- Actions: ${edgeActions.map((a) => `${a.key} (${a.name ?? a.key})`).join(', ')}`
+            : '- Actions: (none)',
+        ].join('\n'),
+      );
+    }
   }
   if (inspection.app.commits.length) {
     parts.push(

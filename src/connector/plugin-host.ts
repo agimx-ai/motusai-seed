@@ -1339,7 +1339,10 @@ export class SeedPluginHost {
               sidecars: [],
               permissions: [],
               consumes: [
-                { capability: 'enterprise_data', methods: ['get_catalog', 'query_dataset', 'read_dataset_asset'] },
+                {
+                  capability: 'enterprise_data',
+                  methods: ['get_catalog', 'query_dataset', 'read_dataset_asset', 'list_actions', 'run_action'],
+                },
                 { capability: 'business_cloud', methods: ['get_catalog', 'query_dataset', 'read_dataset_asset'] },
                 {
                   capability: 'workbench_cloud',
@@ -1367,6 +1370,15 @@ export class SeedPluginHost {
                     'delete_data_space_record',
                     'list_notifications',
                     'mark_notification_read',
+                    'create_draft_workbench',
+                    'get_unified_catalog',
+                    'sync_collection_schema',
+                    'delete_collection',
+                    'edge_command',
+                    'upsert_workbench_action',
+                    'delete_workbench_action',
+                    'upsert_workbench_flow',
+                    'delete_workbench_flow',
                   ],
                 },
                 { match: { method_annotation: 'agent.tool', equals: true } },

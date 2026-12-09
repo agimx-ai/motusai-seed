@@ -1,6 +1,7 @@
 import {
   AlertTriangle,
   CopyPlus,
+  Database,
   Loader2,
   ShieldCheck,
   Sparkles,
@@ -324,6 +325,19 @@ export function WorkbenchPage({
   const [importing, setImporting] = useState(false);
   const [renameDraft, setRenameDraft] = useState<{ appId: string; name: string } | null>(null);
   const [renaming, setRenaming] = useState(false);
+  const [deleteConfirmDraft, setDeleteConfirmDraft] = useState<{
+    appId: string;
+    name: string;
+    dropManagedCollections: boolean;
+  } | null>(null);
+  const [deletingApp, setDeletingApp] = useState(false);
+  const [legacySqliteBanner, setLegacySqliteBanner] = useState<{
+    appId: string;
+    tables: Array<{ name: string; rowCount: number }>;
+    totalRows: number;
+  } | null>(null);
+  const [migratingLegacySqlite, setMigratingLegacySqlite] = useState(false);
+  const [cloudAvailable, setCloudAvailable] = useState<boolean | null>(null);
   const [themeOpen, setThemeOpen] = useState(false);
   const [themeAnchor, setThemeAnchor] = useState<WorkbenchPopoverAnchor | null>(null);
 
@@ -1212,66 +1226,84 @@ export function WorkbenchPage({
     }
   };
 
+  const executeDeleteApp = useCallback(
+    async (deletedId: string, deletedName: string, dropManagedCollections?: boolean) => {
+      const wasInitialBuild = initialBuild?.appId === deletedId;
+      try {
+        await window.motusSeed.workbenchCall({
+          type: 'app.delete',
+          appId: deletedId,
+          ...(dropManagedCollections !== undefined ? { dropManagedCollections } : {}),
+        });
+        delete bundleLoadSeqByAppRef.current[deletedId];
+        suppressedRestoreIdsRef.current.add(deletedId);
+        pendingRestoreIdsRef.current = pendingRestoreIdsRef.current.filter((id) => id !== deletedId);
+        const remainingAfterDelete = mountedAppIdsRef.current.filter((id) => id !== deletedId);
+        mountedAppIdsRef.current = remainingAfterDelete;
+        setMountedAppIds((prev) => prev.filter((id) => id !== deletedId));
+        persistRunningAppIds(remainingAfterDelete);
+        setBundlesByAppId((prev) => {
+          if (!(deletedId in prev)) return prev;
+          const next = { ...prev };
+          delete next[deletedId];
+          return next;
+        });
+        setFrameReloadNonceByAppId((prev) => {
+          if (!(deletedId in prev)) return prev;
+          const next = { ...prev };
+          delete next[deletedId];
+          return next;
+        });
+        setRuntimeErrorsByAppId((prev) => {
+          if (!(deletedId in prev)) return prev;
+          const next = { ...prev };
+          delete next[deletedId];
+          return next;
+        });
+        clearAppComposerState(deletedId);
+        workbenchSidebar.setAppClarifying(deletedId, false);
+        workbenchSidebar.setAppEditing(deletedId, false);
+        setEditViewports((prev) => {
+          if (!(deletedId in prev)) return prev;
+          const nextMap = { ...prev };
+          delete nextMap[deletedId];
+          writeStoredEditViewports(nextMap);
+          return nextMap;
+        });
+        setInitialBuild((prev) => (prev?.appId === deletedId ? null : prev));
+        if (wasInitialBuild) {
+          setEditMode(false);
+          workbenchSidebar.setEditMode(false);
+          setCreatingNew(true);
+          workbenchSidebar.setCreatingNew(true);
+        }
+        await refreshSnapshot();
+        toast.success(
+          t('workbench.actions.toastDeleted', {
+            name: deletedName,
+            defaultValue: `已删除微应用「${deletedName}」`,
+          }),
+        );
+      } catch (error) {
+        toast.error(userFacingErrorMessage(error));
+      }
+    },
+    [initialBuild?.appId, refreshSnapshot, t],
+  );
+
   const handleDeleteApp = useCallback(async () => {
     if (!activeApp) return;
-    if (!window.confirm(t('workbench.deleteConfirm', { name: activeApp.name }))) return;
-    const deletedId = activeApp.id;
-    const wasInitialBuild = initialBuild?.appId === deletedId;
-    try {
-      await window.motusSeed.workbenchCall({ type: 'app.delete', appId: deletedId });
-      delete bundleLoadSeqByAppRef.current[deletedId];
-      suppressedRestoreIdsRef.current.add(deletedId);
-      pendingRestoreIdsRef.current = pendingRestoreIdsRef.current.filter((id) => id !== deletedId);
-      const remainingAfterDelete = mountedAppIdsRef.current.filter((id) => id !== deletedId);
-      mountedAppIdsRef.current = remainingAfterDelete;
-      setMountedAppIds((prev) => prev.filter((id) => id !== deletedId));
-      persistRunningAppIds(remainingAfterDelete);
-      setBundlesByAppId((prev) => {
-        if (!(deletedId in prev)) return prev;
-        const next = { ...prev };
-        delete next[deletedId];
-        return next;
+    if (activeApp.cloud?.workbenchId && activeApp.cloud.role === 'owner') {
+      setDeleteConfirmDraft({
+        appId: activeApp.id,
+        name: activeApp.name,
+        dropManagedCollections: true,
       });
-      setFrameReloadNonceByAppId((prev) => {
-        if (!(deletedId in prev)) return prev;
-        const next = { ...prev };
-        delete next[deletedId];
-        return next;
-      });
-      setRuntimeErrorsByAppId((prev) => {
-        if (!(deletedId in prev)) return prev;
-        const next = { ...prev };
-        delete next[deletedId];
-        return next;
-      });
-      clearAppComposerState(deletedId);
-      workbenchSidebar.setAppClarifying(deletedId, false);
-      workbenchSidebar.setAppEditing(deletedId, false);
-      setEditViewports((prev) => {
-        if (!(deletedId in prev)) return prev;
-        const nextMap = { ...prev };
-        delete nextMap[deletedId];
-        writeStoredEditViewports(nextMap);
-        return nextMap;
-      });
-      setInitialBuild((prev) => (prev?.appId === deletedId ? null : prev));
-      if (wasInitialBuild) {
-        setEditMode(false);
-        workbenchSidebar.setEditMode(false);
-        setCreatingNew(true);
-        workbenchSidebar.setCreatingNew(true);
-      }
-      await refreshSnapshot();
-      toast.success(
-        t('workbench.actions.toastDeleted', {
-          name: activeApp.name,
-          defaultValue: `已删除微应用「${activeApp.name}」`,
-        }),
-      );
-    } catch (error) {
-      toast.error(userFacingErrorMessage(error));
+      return;
     }
-  }, [activeApp, initialBuild?.appId, refreshSnapshot, t]);
+    if (!window.confirm(t('workbench.deleteConfirm', { name: activeApp.name }))) return;
+    await executeDeleteApp(activeApp.id, activeApp.name, false);
+  }, [activeApp, executeDeleteApp, t]);
 
   const handleReloadApp = useCallback(
     async (targetAppId?: string) => {
@@ -2075,6 +2107,84 @@ export function WorkbenchPage({
   }, [persistRunningAppIds, renderMountedAppIds]);
 
   useEffect(() => {
+    if (!activeAppId || creatingNew) {
+      setLegacySqliteBanner(null);
+      return;
+    }
+    let cancelled = false;
+    void window.motusSeed
+      .workbenchCall<{
+        hasLegacySqlite?: boolean;
+        tables?: Array<{ name: string; rowCount: number }>;
+        totalRows?: number;
+      }>({
+        type: 'migration.inspect_legacy_sqlite',
+        appId: activeAppId,
+      })
+      .then((res) => {
+        if (cancelled) return;
+        if (res?.hasLegacySqlite && Array.isArray(res.tables) && res.tables.length > 0) {
+          setLegacySqliteBanner({
+            appId: activeAppId,
+            tables: res.tables.map((tbl) => ({ name: tbl.name, rowCount: Number(tbl.rowCount ?? 0) })),
+            totalRows: Number(res.totalRows ?? 0),
+          });
+        } else {
+          setLegacySqliteBanner(null);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setLegacySqliteBanner(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeAppId, creatingNew]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void window.motusSeed
+      .workbenchCall<{ available?: boolean }>({ type: 'cloud.available' })
+      .then((res) => {
+        if (!cancelled && typeof res?.available === 'boolean') {
+          setCloudAvailable(res.available);
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [creatingNew]);
+
+  const handleMigrateLegacySqlite = useCallback(async () => {
+    if (!legacySqliteBanner || migratingLegacySqlite) return;
+    setMigratingLegacySqlite(true);
+    try {
+      const res = await window.motusSeed.workbenchCall<{
+        migrated?: boolean;
+        tablesMigrated?: number;
+        rowsMigrated?: number;
+      }>({
+        type: 'migration.run_legacy_sqlite',
+        appId: legacySqliteBanner.appId,
+      });
+      setLegacySqliteBanner(null);
+      await refreshSnapshot();
+      toast.success(
+        t('workbench.migration.toastSuccess', {
+          tables: res?.tablesMigrated ?? legacySqliteBanner.tables.length,
+          rows: res?.rowsMigrated ?? legacySqliteBanner.totalRows,
+          defaultValue: `已将 ${res?.tablesMigrated ?? legacySqliteBanner.tables.length} 张本地旧表（${res?.rowsMigrated ?? legacySqliteBanner.totalRows} 条记录）迁移至 Edge 业务表`,
+        }),
+      );
+    } catch (error) {
+      toast.error(userFacingErrorMessage(error));
+    } finally {
+      setMigratingLegacySqlite(false);
+    }
+  }, [legacySqliteBanner, migratingLegacySqlite, refreshSnapshot, t]);
+
+  useEffect(() => {
     return () => {
       for (const timer of restoreTimersRef.current) {
         window.clearTimeout(timer);
@@ -2132,6 +2242,28 @@ export function WorkbenchPage({
 
   const sharedBanners = (
     <>
+      {legacySqliteBanner && activeApp && legacySqliteBanner.appId === activeApp.id && (
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-500/25 bg-amber-500/10 px-3.5 py-2 text-xs">
+          <div className="flex min-w-0 items-center gap-2 text-foreground">
+            <Database size={14} className="shrink-0 text-amber-600 dark:text-amber-400" />
+            <span className="truncate">
+              {t('workbench.migration.legacySqliteBanner', {
+                tables: legacySqliteBanner.tables.length,
+                rows: legacySqliteBanner.totalRows,
+                defaultValue: `检测到旧版工作台本地数据（${legacySqliteBanner.tables.length} 张表 · ${legacySqliteBanner.totalRows} 条记录），本地 SQLite 写入已停用，请一键迁移到 Edge 云端业务表。`,
+              })}
+            </span>
+          </div>
+          <Button
+            size="xs"
+            disabled={migratingLegacySqlite}
+            onClick={() => void handleMigrateLegacySqlite()}
+          >
+            {migratingLegacySqlite ? <Loader2 size={12} className="animate-spin" /> : null}
+            <span>{t('workbench.migration.migrateButton', '迁移到 Edge 业务表')}</span>
+          </Button>
+        </div>
+      )}
       {activeApp?.cloud?.role === 'shared' && (
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-muted/40 px-3.5 py-2 text-xs">
           <div className="flex min-w-0 items-center gap-2 text-foreground">
@@ -2320,6 +2452,7 @@ export function WorkbenchPage({
               busy={scaffolding}
               resolvedTheme={resolvedTheme}
               plugins={plugins}
+              cloudAvailable={cloudAvailable}
               voiceShortcutLabel={voiceShortcutLabel}
               voiceTriggerSeq={voiceTriggerSeq}
               onSubmitPrompt={(input) => void handleStartFromHero(input)}
@@ -2685,6 +2818,78 @@ export function WorkbenchPage({
               </Button>
             </div>
           </form>
+        </div>
+      )}
+
+      {/* Delete Cloud/Draft Workbench Confirmation Modal */}
+      {deleteConfirmDraft && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="w-full max-w-md rounded-2xl border border-border bg-card p-5 shadow-xl">
+            <div className="flex items-center justify-between">
+              <h3 className="m-0 text-sm font-semibold text-foreground">
+                {t('workbench.deleteConfirmTitle', '删除工作台')}
+              </h3>
+              <button
+                type="button"
+                onClick={() => !deletingApp && setDeleteConfirmDraft(null)}
+                className="rounded-md p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
+              >
+                <X size={15} />
+              </button>
+            </div>
+            <p className="mt-2 text-xs text-muted-foreground">
+              {t('workbench.deleteConfirm', { name: deleteConfirmDraft.name })}
+            </p>
+            <label className="mt-3 flex cursor-pointer items-center gap-2 rounded-lg border border-border bg-background px-3 py-2 text-xs text-foreground">
+              <input
+                type="checkbox"
+                checked={deleteConfirmDraft.dropManagedCollections}
+                disabled={deletingApp}
+                onChange={(e) =>
+                  setDeleteConfirmDraft((prev) =>
+                    prev ? { ...prev, dropManagedCollections: e.target.checked } : null,
+                  )
+                }
+                className="h-3.5 w-3.5 accent-primary"
+              />
+              <span>
+                {t('workbench.deleteDropCloudCheckbox', '同时清理 Edge 云端草稿与关联业务表')}
+              </span>
+            </label>
+            <div className="mt-4 flex justify-end gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={deletingApp}
+                onClick={() => setDeleteConfirmDraft(null)}
+              >
+                {t('workbench.actions.cancel', '取消')}
+              </Button>
+              <Button
+                type="button"
+                variant="destructive"
+                size="sm"
+                disabled={deletingApp}
+                onClick={() => {
+                  const target = deleteConfirmDraft;
+                  if (!target) return;
+                  setDeletingApp(true);
+                  void executeDeleteApp(target.appId, target.name, target.dropManagedCollections).finally(() => {
+                    setDeletingApp(false);
+                    setDeleteConfirmDraft(null);
+                  });
+                }}
+              >
+                {deletingApp ? <Loader2 size={12} className="animate-spin" /> : null}
+                <span>{t('workbench.actions.deleteConfirmButton', '确认删除')}</span>
+              </Button>
+            </div>
+          </div>
         </div>
       )}
 

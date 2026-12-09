@@ -4736,35 +4736,7 @@ export class SeedRuntime {
         });
       }
       const result = await this.workbenchRuntime.call(operation as WorkbenchRuntimeOperation);
-      const rawAppId = operation['appId'];
-      const opAppId = typeof rawAppId === 'string' ? rawAppId.trim() : '';
-      if (opAppId) {
-        if (operation.type === 'db.insert' || operation.type === 'db.update' || operation.type === 'db.delete') {
-          const table = operation['table'];
-          this.emit({
-            type: 'workbench.data_invalidated',
-            appId: opAppId,
-            scope: 'db',
-            ...(typeof table === 'string' && table ? { target: table } : {}),
-          });
-        } else if (operation.type === 'kv.set') {
-          const key = operation['key'];
-          this.emit({
-            type: 'workbench.data_invalidated',
-            appId: opAppId,
-            scope: 'kv',
-            ...(typeof key === 'string' && key ? { target: key } : {}),
-          });
-        } else if (operation.type === 'cloud.data.upsert' || operation.type === 'cloud.data.delete') {
-          const collection = operation['collection'];
-          this.emit({
-            type: 'workbench.data_invalidated',
-            appId: opAppId,
-            scope: 'cloud',
-            ...(typeof collection === 'string' && collection ? { target: collection } : {}),
-          });
-        }
-      }
+      this.emitWorkbenchDataInvalidation(operation);
       return result;
     }
     if (service === 'seed.agent.tools.list') {
@@ -5553,8 +5525,66 @@ export class SeedRuntime {
     }
   }
 
+  private emitWorkbenchDataInvalidation(operation: Record<string, unknown>): void {
+    const rawAppId = operation['appId'];
+    const opAppId = typeof rawAppId === 'string' ? rawAppId.trim() : '';
+    if (!opAppId) return;
+
+    const opType = operation['type'];
+    if (opType === 'db.insert' || opType === 'db.update' || opType === 'db.delete') {
+      const table = operation['table'];
+      this.emit({
+        type: 'workbench.data_invalidated',
+        appId: opAppId,
+        scope: 'db',
+        ...(typeof table === 'string' && table ? { target: table } : {}),
+      });
+      return;
+    }
+    if (opType === 'kv.set') {
+      const key = operation['key'];
+      this.emit({
+        type: 'workbench.data_invalidated',
+        appId: opAppId,
+        scope: 'kv',
+        ...(typeof key === 'string' && key ? { target: key } : {}),
+      });
+      return;
+    }
+    if (opType === 'cloud.data.upsert' || opType === 'cloud.data.delete') {
+      const collection = operation['collection'];
+      this.emit({
+        type: 'workbench.data_invalidated',
+        appId: opAppId,
+        scope: 'cloud',
+        ...(typeof collection === 'string' && collection ? { target: collection } : {}),
+      });
+      return;
+    }
+    if (opType === 'edge.command') {
+      const cmd = operation['command'];
+      if (!cmd || typeof cmd !== 'object') return;
+      const cmdType = (cmd as { type?: unknown }).type;
+      if (
+        cmdType === 'items.create' ||
+        cmdType === 'items.upsert_many' ||
+        cmdType === 'items.update' ||
+        cmdType === 'items.delete' ||
+        cmdType === 'actions.run'
+      ) {
+        // Emit 'all' so secondary tables mutated by collection_hook Flows also refresh in mounted sandboxes.
+        this.emit({
+          type: 'workbench.data_invalidated',
+          appId: opAppId,
+          scope: 'all',
+        });
+      }
+    }
+  }
+
   async workbenchCall<T = unknown>(operation: WorkbenchRuntimeOperation): Promise<T> {
     const result = await this.workbenchRuntime.call<T>(operation);
+    this.emitWorkbenchDataInvalidation(operation as Record<string, unknown>);
     this.cacheWorkbenchAppNames(result);
     if (operation.type === 'snapshot' && result && typeof result === 'object') {
       const pending = await this.agentRuntime

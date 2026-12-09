@@ -1306,4 +1306,103 @@ describe('WorkbenchSandboxFrame protocol sandbox', () => {
     expect(Buffer.from(transferredBuffer)).toEqual(samplePdf);
     expect(transferables).toEqual([transferredBuffer]);
   });
+
+  it('bridges unified edge.command RPCs including files.read binary transfer', async () => {
+    const sampleBytes = Buffer.from('hello-edge-file', 'utf8');
+    const workbenchCall = vi.fn(async (op: { type: string; command?: { type: string } }) => {
+      if (op.type === 'edge.command' && op.command?.type === 'files.read') {
+        return {
+          mime_type: 'text/plain',
+          filename: 'hello.txt',
+          size: sampleBytes.byteLength,
+          data_base64: sampleBytes.toString('base64'),
+        };
+      }
+      return { collection: 'orders', rows: [{ id: 'o1' }], total: 1, has_more: false };
+    });
+
+    Object.defineProperty(window, 'motusWindow', { configurable: true, value: { platform: 'darwin' } });
+    Object.defineProperty(window, 'motusSeed', {
+      configurable: true,
+      value: {
+        workbenchCall,
+        workbenchCopilotSync: vi.fn().mockResolvedValue(undefined),
+      },
+    });
+
+    const i18n = i18next.createInstance();
+    await i18n.init({
+      lng: 'zh-CN',
+      defaultNS: 'app',
+      fallbackLng: 'zh-CN',
+      resources: seedI18nResources,
+      interpolation: { escapeValue: false },
+    });
+
+    const { container } = render(
+      <I18nextProvider i18n={i18n}>
+        <TooltipProvider>
+          <WorkbenchSandboxFrame
+            appId="app-edge-cmd"
+            bundle={null}
+            resolvedTheme="light"
+            onRuntimeError={vi.fn()}
+            onRequestAutoFix={vi.fn()}
+            onRequestRollback={vi.fn()}
+          />
+        </TooltipProvider>
+      </I18nextProvider>,
+    );
+
+    const iframe = container.querySelector('iframe') as HTMLIFrameElement;
+    const postMessage = vi.fn();
+    const fakeContentWindow = { postMessage } as unknown as Window;
+    Object.defineProperty(iframe, 'contentWindow', { configurable: true, value: fakeContentWindow });
+
+    await act(async () => {
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          origin: SANDBOX_ORIGIN,
+          source: fakeContentWindow,
+          data: {
+            channel: 'seed-workbench:rpc-request',
+            requestId: 'rpc-edge-items',
+            request: { type: 'edge.command', command: { type: 'items.query', collection: 'orders', query: { page_size: 20 } } },
+          },
+        }),
+      );
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          origin: SANDBOX_ORIGIN,
+          source: fakeContentWindow,
+          data: {
+            channel: 'seed-workbench:rpc-request',
+            requestId: 'rpc-edge-file',
+            request: { type: 'edge.command', command: { type: 'files.read', fileId: 'file-1' } },
+          },
+        }),
+      );
+      await Promise.resolve();
+    });
+
+    await waitFor(() =>
+      expect(postMessage.mock.calls.some((call) => call[0]?.requestId === 'rpc-edge-file')).toBe(true),
+    );
+
+    const itemsReply = postMessage.mock.calls.find((call) => call[0]?.requestId === 'rpc-edge-items');
+    expect(itemsReply?.[0]).toMatchObject({
+      channel: 'seed-workbench:rpc-response',
+      requestId: 'rpc-edge-items',
+      ok: true,
+      result: { collection: 'orders', rows: [{ id: 'o1' }], total: 1 },
+    });
+
+    const fileReply = postMessage.mock.calls.find((call) => call[0]?.requestId === 'rpc-edge-file')!;
+    const [filePayload, origin, transferables] = fileReply;
+    expect(origin).toBe(SANDBOX_ORIGIN);
+    const buf = (filePayload as { result: { data: ArrayBuffer } }).result.data;
+    expect(buf).toBeInstanceOf(ArrayBuffer);
+    expect(Buffer.from(buf)).toEqual(sampleBytes);
+    expect(transferables).toEqual([buf]);
+  });
 });

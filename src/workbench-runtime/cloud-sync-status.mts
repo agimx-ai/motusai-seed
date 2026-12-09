@@ -46,7 +46,7 @@ export async function resolveWorkbenchCloudLocalStatus(options: {
   const { rootDir, appId, fetchRemoteWorkbench } = options;
   const manifest = await readWorkbenchManifest(rootDir);
   const entry = manifest.apps.find((item) => item.id === appId);
-  if (!entry?.cloud) {
+  if (!entry?.cloud || (entry.cloud.status === 'draft' && entry.cloud.headSeq === 0)) {
     return { published: false, hasLocalChanges: false };
   }
 

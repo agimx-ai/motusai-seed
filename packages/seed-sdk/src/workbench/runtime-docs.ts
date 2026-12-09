@@ -27,14 +27,14 @@ export const WORKBENCH_AGENTS_MD = `# MotusAI Seed 个人工作台微应用开�
 - \`_runtime/\`：平台托管契约（**严格只读**），包含 React / SDK / \`@workbench/ui\` 类型声明、UI 组件清单、已授权插件能力与企业数据集目录（\`data-catalog.md\`）。
 - \`workbench.json\`：工作台全局索引与云端绑定元数据（由平台管理）。
 - \`apps/<appId>/\`：独立微应用目录，每个应用自带独立版本库与本地存储：
-  - 源码文件：\`meta.json\`、\`schema.ts\`、\`App.tsx\`、\`i18n.ts\`、\`locales/*.json\`、模块化子组件 \`components/*.tsx\`，以及（仅当 \`cache_policy != no_store\` 时允许的）\`sync.ts\`。
-  - 独立仓库与数据：\`apps/<appId>/.git\`、\`.gitignore\`、\`data.sqlite\`（均由平台托管）。
+  - 源码文件：\`meta.json\`、\`App.tsx\`、\`i18n.ts\`、\`locales/*.json\`、模块化子组件 \`components/*.tsx\`。
+  - 独立版本库：\`apps/<appId>/.git\`、\`.gitignore\`。
 - \`.staging/<appId>/\`：预览暂存区，写入即触发实时 HMR 渲染，不污染应用 Git 历史。
-- \`.data-backups/<appId>/\`：表结构变更时自动生成的 SQLite 回滚快照，删除应用时随之一并清理。
 
 ## 开发与发布流程
 
 1. **增量写入暂存区**：仅在全局未绑定应用且需新建微应用时可调用 \`workbench_create_app\`；在具体工作台内构建或编辑时直接向当前应用的 \`.staging/<appId>/\` 增量写入（跨应用越界操作会在工具层被拦截）。
+2. **先建表再写页面（连入 Edge 时）**：若微应用需要持久化业务数据，先调用 \`workbench_sync_collection\` 在 Edge 声明或演进托管业务表，再通过 \`useItems\` / \`useItemMutation\` 读写；未连接 Edge 时工作台处于无持久化存储模式，仅能做纯前端页面看板或端侧实时工具。
 2. **分阶段渐进构建（2～3 步）**：禁止把整页逻辑堆进单个 \`App.tsx\`：
    - **第 1 阶段（首屏骨架）**：写入 \`meta.json\`、\`schema.ts\`、轻量 \`App.tsx\`（\`WorkbenchPage\` + 按需紧凑 \`PageHeader\`）及第 1 个核心业务模块（如 \`components/OverviewSection.tsx\`），其余 \`components/*.tsx\` 先放语义化占位（各模块均带 \`data-section\` 与中文 \`data-section-title\`），确保首屏秒级渲染。
    - **第 2～3 阶段（逐块替换）**：每次替换 1～2 个 \`components/*.tsx\` 为完整交互实现，保持 \`data-section\` 与 \`data-section-title\` 不变。
@@ -47,12 +47,12 @@ export const WORKBENCH_AGENTS_MD = `# MotusAI Seed 个人工作台微应用开�
   - 免安装内置库：\`react\`、\`react-dom\`、\`lucide-react\`、\`zod\`、\`i18next\`、\`react-i18next\`、\`@workbench/sdk\`、\`@workbench/ui\`；
   - 任意纯前端 npm 包（如 \`echarts\`、\`@dnd-kit/core\`、\`@xyflow/react\`、\`xlsx\`、\`dayjs\`、\`qrcode\`、\`three\`、\`leaflet\` 等）：在引入前先调用 \`workbench_install_packages\`（会自动写入 \`meta.json\` \`dependencies\` 并打包进浏览器产物，不依赖本机 Node/npm 也不执行安装脚本）；
   - 严禁引用 \`node:*\`、Node 服务端/原生模块或绕过沙盒访问本地系统。
-- **企业数据源只读**：业务数据集（\`useDatasetQuery\`）**永久只读**，严禁假设可写回或删除外部表；多表关联按 \`data-catalog.md\` 中的关系字段查询，避免 \`1:N\` 明细行重复累加主表汇总。
-- **企业文件与附件代理**：当 \`data-catalog.md\` 中字段标明支持附件资产时，**必须**通过 \`useDatasetAsset(datasetId, row[primaryKey], field)\` 或 \`fetchDatasetAsset\` 受控获取临时 \`blob:\` URL，并在页面中直接渲染（PDF 使用 \`<iframe src={url} className="w-full h-full border-0" />\`，图片使用 \`<img src={url} />\`，下载使用 \`<a href={url} download={filename} />\`）；**严禁**自行拼接 \`/assets/...\`、\`/core/assets/...\` 或直接请求外部文件站点 URL。
-- **状态存储分流**：
-  - 个人私有状态：写入本地 SQLite（\`schema.ts\` + \`useTableQuery\` / \`useTableMutation\` / \`useKvState\`）。
-  - 团队协作/共享状态：使用 \`useCloudCollection(collection)\` 写入 Edge 协作数据空间。
-- **严守 \`cache_policy\`**：标记为 \`no_store\` 的数据集仅允许通过 \`useDatasetQuery\` 实时查询展示，**严禁**落盘 \`data.sqlite\` 或出现在 \`sync.ts\` 中。
+- **单一存储与企业数据源边界（无本地数据库）**：
+  - 外部接入的企业数据集**永久只读**，严禁尝试写入或修改；多表关联按 \`data-catalog.md\` 中的关系字段查询，避免 \`1:N\` 明细行重复累加主表汇总。
+  - **Edge 是唯一的持久化业务存储来源**：所有可写业务数据必须使用 \`workbench_sync_collection\` 建立 Edge 托管表并通过 \`useItems\` / \`useItemMutation\` 读写（同一套代码在 Seed 桌面端、Web、钉钉与企业微信中自动实时同步）。\`useLocalPref\` 仅用于浏览器级界面筛选/排版偏好，严禁存业务数据。
+- **附件上传与资产读取**：托管附件上传使用 \`useFileUpload\`，文件与外部只读附件统一通过 \`useAsset\` 受控获取临时 \`blob:\` URL 并直接渲染（PDF 使用 \`<iframe src={url} />\`，图片使用 \`<img src={url} />\`，下载使用 \`<a href={url} download={filename} />\`）；**严禁**手工拼接路径请求。
+- **受控服务端动作（Actions）**：发送钉钉/企微通知、调用企业内部写接口或执行托管表原子事务，统一使用 \`useAction(actionKey)\`。
+- **端侧能力**：\`useSeedCapability\` 仅用于本机自动化/本地文件采集，采集产出的结构化数据应通过 \`useItemMutation().upsertMany()\` 写入 Edge 托管表。
 
 ## 布局与 UI 规范
 
@@ -236,27 +236,7 @@ declare module 'react-i18next' {
 `;
 
 export const WORKBENCH_SDK_DTS = `declare module '@workbench/sdk' {
-  export type TableQueryOptions = {
-    where?: Record<string, unknown>;
-    orderBy?: string;
-    desc?: boolean;
-    limit?: number;
-    enabled?: boolean;
-  };
-  export function useTableQuery<TRow extends Record<string, unknown> = Record<string, unknown>>(
-    table: string,
-    options?: TableQueryOptions,
-  ): { rows: TRow[]; loading: boolean; error: string | null; refetch: () => Promise<void> };
-  export function useTableMutation<TRow extends Record<string, unknown> = Record<string, unknown>>(
-    table: string,
-  ): {
-    insert: (row: Partial<TRow>) => Promise<{ row: TRow }>;
-    update: (id: string | number, patch: Partial<TRow>) => Promise<{ row: TRow }>;
-    remove: (id: string | number) => Promise<{ deleted: boolean }>;
-    busy: boolean;
-    error: string | null;
-  };
-  export type DatasetFilterOp =
+  export type EdgeFilterOp =
     | 'eq'
     | 'neq'
     | 'gt'
@@ -271,53 +251,104 @@ export const WORKBENCH_SDK_DTS = `declare module '@workbench/sdk' {
     | 'between'
     | 'is_null'
     | 'is_not_null';
-  export type DatasetFilter = {
+  export type EdgeFilter = {
     field: string;
-    op: DatasetFilterOp;
+    op: EdgeFilterOp;
     value?: unknown;
   };
-  export type DatasetQuery = {
+  export type ItemsQuery = {
     select?: string[];
-    filters?: DatasetFilter[];
+    filters?: EdgeFilter[];
     search?: { text: string; fields?: string[] };
     group_by?: string[];
     time_buckets?: Array<{ field: string; bucket: 'day' | 'week' | 'month' | 'quarter' | 'year'; as: string }>;
     metrics?: Array<{ as: string; fn: 'count' | 'count_distinct' | 'sum' | 'avg' | 'min' | 'max'; field?: string }>;
-    having?: DatasetFilter[];
-    sort?: Array<{ field: string; direction?: 'asc' | 'desc' }>;
+    aggregations?: Array<{ as: string; fn: 'count' | 'count_distinct' | 'sum' | 'avg' | 'min' | 'max'; field?: string }>;
+    having?: EdgeFilter[];
+    sort?: Array<{ field: string; dir?: 'asc' | 'desc'; direction?: 'asc' | 'desc' }>;
     page?: number;
     page_size?: number;
+    limit?: number;
+    cursor?: string;
+    include_total?: boolean;
+    include_deleted?: boolean;
     bypass_cache?: boolean;
   };
-  export function useDatasetQuery<TRow extends Record<string, unknown> = Record<string, unknown>>(
-    datasetId: string,
-    query?: DatasetQuery,
-    options?: { enabled?: boolean; refreshSeconds?: number },
-  ): {
-    data: { rows: TRow[]; total: number | null; has_more?: boolean; next_cursor?: string | null; page: number; page_size: number; fetched_at: string } | null;
+  export type ItemsQueryResult<TRow = Record<string, unknown>> = {
+    collection: string;
+    kind: 'managed_collection' | 'external_dataset';
+    read_only: boolean;
     rows: TRow[];
-    total: number;
+    total: number | null;
+    has_more: boolean;
+    next_cursor: string | null;
+    page: number;
+    page_size: number;
+    fetched_at: string;
+  };
+  export const edge: {
+    readItems<TRow = Record<string, unknown>>(collection: string, query?: ItemsQuery): Promise<ItemsQueryResult<TRow>>;
+    readItem<TRow = Record<string, unknown>>(collection: string, id: string): Promise<TRow>;
+    createItem<TRow = Record<string, unknown>>(collection: string, item: Record<string, unknown>): Promise<{ rows: TRow[]; inserted: number; updated: number }>;
+    upsertItems<TRow = Record<string, unknown>>(collection: string, items: Array<Record<string, unknown>>, upsertOn?: string[]): Promise<{ rows: TRow[]; inserted: number; updated: number }>;
+    updateItem<TRow = Record<string, unknown>>(collection: string, id: string, patch: Record<string, unknown>, expectedVersion?: number): Promise<TRow>;
+    deleteItem(collection: string, id: string, hard?: boolean): Promise<{ deleted: true; id: string }>;
+    actions: {
+      list(): Promise<{ actions: Array<Record<string, unknown>> }>;
+      run<TOut = unknown>(actionKey: string, input?: Record<string, unknown>): Promise<TOut>;
+    };
+  };
+  export function useItems<TRow extends object = Record<string, unknown>>(
+    collection: string,
+    query?: ItemsQuery,
+    options?: { enabled?: boolean; realtime?: boolean; refreshSeconds?: number },
+  ): {
+    data: ItemsQueryResult<TRow> | null;
+    rows: TRow[];
+    total: number | null;
+    hasMore: boolean;
+    nextCursor: string | null;
+    readOnly: boolean;
     loading: boolean;
     error: string | null;
     refetch: () => Promise<void>;
   };
-  export type DatasetAssetResult = {
-    blob: Blob;
-    url: string;
-    mimeType: string;
-    filename: string;
-    size: number;
-    revoke: () => void;
+  export function useItemMutation<TRow extends object = Record<string, unknown>>(
+    collection: string,
+  ): {
+    create: (item: Partial<TRow>) => Promise<TRow>;
+    upsertMany: (rows: Array<Partial<TRow>>, options?: { upsertOn?: string[] }) => Promise<{ rows: TRow[]; inserted: number; updated: number }>;
+    update: (id: string | number, patch: Partial<TRow>, expectedVersion?: number) => Promise<TRow>;
+    remove: (id: string | number, hard?: boolean) => Promise<{ deleted: boolean }>;
+    busy: boolean;
+    error: string | null;
   };
-  export function fetchDatasetAsset(
-    datasetId: string,
-    recordId: string | number,
-    field: string,
-  ): Promise<DatasetAssetResult>;
-  export function useDatasetAsset(
-    datasetId: string,
-    recordId: string | number | null | undefined,
-    field: string,
+  export function useAction<TInput extends object = Record<string, unknown>, TOutput = unknown>(
+    actionKey: string,
+  ): {
+    run: (input?: TInput) => Promise<TOutput>;
+    busy: boolean;
+    error: string | null;
+  };
+  export type UploadedFileMeta = {
+    id: string;
+    filename: string;
+    mime_type: string;
+    size_bytes: number;
+    sha256: string;
+    storage_driver: 'local' | 's3';
+    created_at: string;
+  };
+  export function useFileUpload(): {
+    upload: (file: File, meta?: { collection?: string; itemId?: string }) => Promise<UploadedFileMeta>;
+    busy: boolean;
+    error: string | null;
+  };
+  export type AssetRef =
+    | { kind: 'file'; fileId: string }
+    | { kind?: 'dataset'; datasetId: string; recordId: string | number; field: string };
+  export function useAsset(
+    ref: AssetRef | null | undefined,
     options?: { enabled?: boolean },
   ): {
     url: string | null;
@@ -329,30 +360,7 @@ export const WORKBENCH_SDK_DTS = `declare module '@workbench/sdk' {
     error: string | null;
     refetch: () => Promise<void>;
   };
-  export type CloudDataRecord<TData = Record<string, unknown>> = {
-    id: string;
-    collection: string;
-    record_key: string;
-    data: TData;
-    version: number;
-    space_revision: number;
-    updated_by_name?: string;
-    updated_at?: string;
-  };
-  export function useCloudCollection<TData extends Record<string, unknown> = Record<string, unknown>>(
-    collection: string,
-    options?: { enabled?: boolean; refreshSeconds?: number; limit?: number },
-  ): {
-    records: Array<CloudDataRecord<TData>>;
-    revision: number;
-    dataAccess: 'read' | 'read_write';
-    loading: boolean;
-    busy: boolean;
-    error: string | null;
-    refetch: () => Promise<void>;
-    upsert: (recordKey: string, data: TData, expectedVersion?: number) => Promise<{ record: CloudDataRecord<TData>; revision: number }>;
-    remove: (recordKey: string) => Promise<{ ok: boolean; revision: number }>;
-  };
+  export function useLocalPref<T>(key: string, initialValue: T): [T, (next: T) => void];
   export function useSeedCapability(): {
     invoke: <T = unknown>(capability: string, method: string, args?: Record<string, unknown>) => Promise<T>;
     busy: boolean;
@@ -366,7 +374,6 @@ export const WORKBENCH_SDK_DTS = `declare module '@workbench/sdk' {
     }) => Promise<{ object: T; raw_text: string }>;
     busy: boolean;
   };
-  export function useKvState<T>(key: string, initialValue: T): [T, (next: T) => void, boolean];
   export function useWorkbenchContext(key: string, value: unknown): void;
   export function useWorkbenchAction<
     TArgs extends Record<string, unknown> = Record<string, unknown>,

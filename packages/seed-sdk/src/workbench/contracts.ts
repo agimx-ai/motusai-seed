@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { EdgeCommand } from '../edge-sdk/types.js';
 
 export const WORKBENCH_API_VERSION = 1 as const;
 
@@ -193,11 +194,12 @@ export type DatasetAssetResult = {
 
 export const WorkbenchCloudBindingSchema = z.object({
   workbenchId: z.string().min(1),
-  dataSpaceId: z.string().min(1),
+  dataSpaceId: z.string().nullable().optional(),
+  status: z.enum(['draft', 'active', 'archived']).optional(),
   role: z.enum(['owner', 'shared']),
   permission: z.enum(['owner', 'view_only', 'allow_fork']),
   dataAccess: z.enum(['read', 'read_write']),
-  headSeq: z.number().int().min(0).default(1),
+  headSeq: z.number().int().min(0).default(0),
   isFork: z.boolean().default(false),
   upstreamWorkbenchId: z.string().nullable().optional(),
   upstreamTitle: z.string().nullable().optional(),
@@ -297,6 +299,7 @@ export const WorkbenchManifestAppEntrySchema = z.object({
   updatedAt: z.string().min(1),
   cloud: WorkbenchCloudBindingSchema.optional(),
   theme: WorkbenchThemeBindingSchema.optional(),
+  migratedToEdgeAt: z.string().optional(),
 });
 export type WorkbenchManifestAppEntry = z.infer<typeof WorkbenchManifestAppEntrySchema>;
 
@@ -393,6 +396,7 @@ export const WORKBENCH_ALLOWED_IMPORTS = [
 ] as const;
 
 export type WorkbenchBridgeRequest =
+  | { type: 'edge.command'; command: EdgeCommand }
   | { type: 'db.query'; table: string; where?: Record<string, unknown>; orderBy?: string; desc?: boolean; limit?: number }
   | { type: 'db.insert'; table: string; row: Record<string, unknown> }
   | { type: 'db.update'; table: string; id: string | number; patch: Record<string, unknown> }
@@ -426,6 +430,6 @@ export type WorkbenchCopilotStateSnapshot = {
 };
 
 export type WorkbenchDataInvalidationEvent = {
-  scope: 'db' | 'kv' | 'cloud' | 'all';
+  scope: 'collection' | 'db' | 'kv' | 'cloud' | 'all';
   target?: string;
 };

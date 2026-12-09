@@ -6,13 +6,21 @@ import {
   useUiLocale,
 } from '../react/i18n/index.js';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { createUnifiedEdgeClient } from '../edge-sdk/client.js';
+import { createBridgeTransport } from '../edge-sdk/transports.js';
 import type {
-  CloudDataListResult,
+  EdgeCommand,
+  EdgeFilter,
+  FilePayloadWire,
+  ItemsQuery,
+  ItemsQueryResult,
+  UploadedFileMeta,
+} from '../edge-sdk/types.js';
+import type {
   CloudDataRecord,
   DatasetAssetResult,
   DatasetAssetWireResult,
   DatasetQuery,
-  DatasetQueryResult,
   WorkbenchBridgeRequest,
   WorkbenchCopilotActionDescriptor,
   WorkbenchDataInvalidationEvent,
@@ -61,6 +69,16 @@ function scheduleCopilotSync(): void {
 
 const pendingBridgeRequests = new Map<string, { resolve(value: unknown): void; reject(error: Error): void }>();
 
+function emitLocalInvalidation(event: WorkbenchDataInvalidationEvent): void {
+  for (const listener of dataInvalidationListeners) {
+    try {
+      listener(event);
+    } catch {
+      // Ignore individual listener failures.
+    }
+  }
+}
+
 function ensureSandboxMessageListener(): void {
   if (messageBridgeInstalled || typeof window === 'undefined') return;
   messageBridgeInstalled = true;
@@ -94,17 +112,15 @@ function ensureSandboxMessageListener(): void {
 
     if (channel === 'seed-workbench:data-invalidated') {
       const scope =
-        data.scope === 'db' || data.scope === 'kv' || data.scope === 'cloud' || data.scope === 'all'
+        data.scope === 'collection' ||
+        data.scope === 'db' ||
+        data.scope === 'kv' ||
+        data.scope === 'cloud' ||
+        data.scope === 'all'
           ? data.scope
           : 'all';
       const target = typeof data.target === 'string' && data.target ? data.target : undefined;
-      for (const listener of dataInvalidationListeners) {
-        try {
-          listener({ scope, ...(target ? { target } : {}) });
-        } catch {
-          // Ignore individual listener failures.
-        }
-      }
+      emitLocalInvalidation({ scope, ...(target ? { target } : {}) });
       return;
     }
 
@@ -182,6 +198,40 @@ export function invokeWorkbenchBridge<T = unknown>(request: WorkbenchBridgeReque
   return transport(request) as Promise<T>;
 }
 
+/**
+ * Composable Directus-style Edge SDK client wired automatically to the active workbench host bridge.
+ */
+export const edge = createUnifiedEdgeClient(
+  createBridgeTransport(
+    (command: EdgeCommand) => invokeWorkbenchBridge({ type: 'edge.command', command }),
+    (target, onEvent) => {
+      ensureSandboxMessageListener();
+      const listener = (evt: WorkbenchDataInvalidationEvent) => {
+        if (evt.scope === 'all') {
+          onEvent({ type: 'all' });
+          return;
+        }
+        if (evt.scope === 'collection' || evt.scope === 'cloud' || evt.scope === 'db') {
+          if (
+            !target.collections ||
+            target.collections.length === 0 ||
+            !evt.target ||
+            target.collections.some(
+              (c) => c === evt.target || evt.target?.endsWith(`.${c}`) || c.endsWith(`.${evt.target}`),
+            )
+          ) {
+            onEvent({ type: 'collection.changed', collection_key: evt.target });
+          }
+        }
+      };
+      dataInvalidationListeners.add(listener);
+      return () => {
+        dataInvalidationListeners.delete(listener);
+      };
+    },
+  ),
+);
+
 export const toast = {
   info: (message: string) => void invokeWorkbenchBridge({ type: 'ui.toast', tone: 'info', message }).catch(() => undefined),
   success: (message: string) =>
@@ -192,54 +242,58 @@ export const toast = {
     void invokeWorkbenchBridge({ type: 'ui.toast', tone: 'error', message }).catch(() => undefined),
 };
 
-export type TableQueryOptions = {
-  where?: Record<string, unknown>;
-  orderBy?: string;
-  desc?: boolean;
-  limit?: number;
-  enabled?: boolean;
-};
+function matchesCollectionTarget(target: string | undefined, collection: string): boolean {
+  if (!target) return true;
+  if (target === collection) return true;
+  const targetShort = target.includes('.') ? target.slice(target.indexOf('.') + 1) : target;
+  const colShort = collection.includes('.') ? collection.slice(collection.indexOf('.') + 1) : collection;
+  return targetShort === colShort;
+}
 
-export function useTableQuery<TRow extends Record<string, unknown> = Record<string, unknown>>(
-  table: string,
-  options: TableQueryOptions = {},
+/**
+ * Primary read/query hook for BOTH read-only external enterprise datasets and read/write
+ * Edge Managed Collections.
+ */
+export function useItems<TRow extends object = Record<string, unknown>>(
+  collection: string,
+  query: ItemsQuery = {},
+  options: { enabled?: boolean; realtime?: boolean; refreshSeconds?: number } = {},
 ) {
-  const [rows, setRows] = useState<TRow[]>([]);
-  const [loading, setLoading] = useState(options.enabled !== false);
+  const [data, setData] = useState<ItemsQueryResult<TRow> | null>(null);
+  const [loading, setLoading] = useState(options.enabled !== false && Boolean(collection));
   const [error, setError] = useState<string | null>(null);
-  const key = JSON.stringify({ table, where: options.where, orderBy: options.orderBy, desc: options.desc, limit: options.limit });
+  const querySig = JSON.stringify({ collection, query });
   const versionRef = useRef(0);
 
   const refetch = useCallback(async () => {
-    if (options.enabled === false) return;
+    if (options.enabled === false || !collection) return;
     const version = ++versionRef.current;
     setLoading(true);
     setError(null);
     try {
-      const result = await invokeWorkbenchBridge<{ rows: TRow[] }>({
-        type: 'db.query',
-        table,
-        where: options.where,
-        orderBy: options.orderBy,
-        desc: options.desc,
-        limit: options.limit,
-      });
-      if (version === versionRef.current) setRows(Array.isArray(result?.rows) ? result.rows : []);
+      const result = await edge.readItems<TRow>(collection, query);
+      if (version === versionRef.current) setData(result);
     } catch (cause) {
-      if (version === versionRef.current) setError(cause instanceof Error ? cause.message : String(cause));
+      if (version === versionRef.current) {
+        setError(cause instanceof Error ? cause.message : String(cause));
+      }
     } finally {
       if (version === versionRef.current) setLoading(false);
     }
-  }, [key, options.enabled]);
+  }, [collection, options.enabled, querySig]);
 
   useEffect(() => {
     void refetch();
   }, [refetch]);
 
   useEffect(() => {
-    if (options.enabled === false) return;
+    if (options.enabled === false || options.realtime === false || !collection) return;
     const listener = (evt: WorkbenchDataInvalidationEvent) => {
-      if (evt.scope === 'all' || (evt.scope === 'db' && (!evt.target || evt.target === table))) {
+      if (
+        evt.scope === 'all' ||
+        ((evt.scope === 'collection' || evt.scope === 'cloud' || evt.scope === 'db') &&
+          matchesCollectionTarget(evt.target, collection))
+      ) {
         void refetch();
       }
     };
@@ -247,99 +301,159 @@ export function useTableQuery<TRow extends Record<string, unknown> = Record<stri
     return () => {
       dataInvalidationListeners.delete(listener);
     };
-  }, [options.enabled, refetch, table]);
-
-  return { rows, loading, error, refetch };
-}
-
-export function useTableMutation<TRow extends Record<string, unknown> = Record<string, unknown>>(table: string) {
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  const run = useCallback(async <T>(work: () => Promise<T>): Promise<T> => {
-    setBusy(true);
-    setError(null);
-    try {
-      return await work();
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
-      throw cause;
-    } finally {
-      setBusy(false);
-    }
-  }, []);
-
-  const insert = useCallback(
-    (row: Partial<TRow>) =>
-      run(() => invokeWorkbenchBridge<{ row: TRow }>({ type: 'db.insert', table, row: row as Record<string, unknown> })),
-    [run, table],
-  );
-  const update = useCallback(
-    (id: string | number, patch: Partial<TRow>) =>
-      run(() =>
-        invokeWorkbenchBridge<{ row: TRow }>({ type: 'db.update', table, id, patch: patch as Record<string, unknown> }),
-      ),
-    [run, table],
-  );
-  const remove = useCallback(
-    (id: string | number) => run(() => invokeWorkbenchBridge<{ deleted: boolean }>({ type: 'db.delete', table, id })),
-    [run, table],
-  );
-
-  return { insert, update, remove, busy, error };
-}
-
-export function useDatasetQuery<TRow extends Record<string, unknown> = Record<string, unknown>>(
-  datasetId: string,
-  query: Partial<DatasetQuery> = {},
-  options: { enabled?: boolean; refreshSeconds?: number } = {},
-) {
-  const [data, setData] = useState<DatasetQueryResult & { rows: TRow[] } | null>(null);
-  const [loading, setLoading] = useState(options.enabled !== false);
-  const [error, setError] = useState<string | null>(null);
-  const key = JSON.stringify({ datasetId, query });
-  const versionRef = useRef(0);
-
-  const refetch = useCallback(async () => {
-    if (options.enabled === false || !datasetId) return;
-    const version = ++versionRef.current;
-    setLoading(true);
-    setError(null);
-    try {
-      const result = await invokeWorkbenchBridge<DatasetQueryResult & { rows: TRow[] }>({
-        type: 'dataset.query',
-        datasetId,
-        query,
-      });
-      if (version === versionRef.current) setData(result);
-    } catch (cause) {
-      if (version === versionRef.current) setError(cause instanceof Error ? cause.message : String(cause));
-    } finally {
-      if (version === versionRef.current) setLoading(false);
-    }
-  }, [key, options.enabled]);
+  }, [collection, options.enabled, options.realtime, refetch]);
 
   useEffect(() => {
-    void refetch();
-  }, [refetch]);
-
-  useEffect(() => {
-    if (!options.refreshSeconds || options.refreshSeconds < 5 || options.enabled === false) return;
+    if (!options.refreshSeconds || options.refreshSeconds < 2 || options.enabled === false) return;
     const timer = setInterval(() => void refetch(), options.refreshSeconds * 1000);
     return () => clearInterval(timer);
-  }, [options.refreshSeconds, options.enabled, refetch]);
+  }, [options.enabled, options.refreshSeconds, refetch]);
 
   return {
     data,
     rows: data?.rows ?? [],
-    total: data?.total ?? 0,
+    total: data?.total ?? null,
+    hasMore: Boolean(data?.has_more),
+    nextCursor: data?.next_cursor ?? null,
+    readOnly: Boolean(data?.read_only),
     loading,
     error,
     refetch,
   };
 }
 
-function decodeWireAssetBytes(wire: DatasetAssetWireResult): ArrayBuffer {
+/**
+ * Primary mutation hook for Edge Managed Collections (auto-invalidates matching `useItems`).
+ */
+export function useItemMutation<TRow extends object = Record<string, unknown>>(
+  collection: string,
+) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const run = useCallback(
+    async <T>(work: () => Promise<T>): Promise<T> => {
+      setBusy(true);
+      setError(null);
+      try {
+        const res = await work();
+        emitLocalInvalidation({ scope: 'collection', target: collection });
+        return res;
+      } catch (cause) {
+        setError(cause instanceof Error ? cause.message : String(cause));
+        throw cause;
+      } finally {
+        setBusy(false);
+      }
+    },
+    [collection],
+  );
+
+  const create = useCallback(
+    (item: Partial<TRow>) =>
+      run(async () => {
+        const res = await edge.createItem<TRow>(collection, item as Record<string, unknown>);
+        return res.rows[0]!;
+      }),
+    [collection, run],
+  );
+
+  const upsertMany = useCallback(
+    (rows: Array<Partial<TRow>>, opts?: { upsertOn?: string[] }) =>
+      run(() => edge.upsertItems<TRow>(collection, rows as Array<Record<string, unknown>>, opts?.upsertOn)),
+    [collection, run],
+  );
+
+  const update = useCallback(
+    (id: string | number, patch: Partial<TRow>, expectedVersion?: number) =>
+      run(() => edge.updateItem<TRow>(collection, String(id), patch as Record<string, unknown>, expectedVersion)),
+    [collection, run],
+  );
+
+  const remove = useCallback(
+    (id: string | number, hard = false) =>
+      run(() => edge.deleteItem(collection, String(id), hard)),
+    [collection, run],
+  );
+
+  return { create, upsertMany, update, remove, busy, error };
+}
+
+/**
+ * Executes an Edge Action (`channel_notify`, `http_request`, `collection_mutation`, `webhook_service`).
+ */
+export function useAction<
+  TInput extends object = Record<string, unknown>,
+  TOutput = unknown,
+>(actionKey: string) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const run = useCallback(
+    async (input: TInput = {} as TInput): Promise<TOutput> => {
+      setBusy(true);
+      setError(null);
+      try {
+        const res = await edge.actions.run<TOutput>(actionKey, input as Record<string, unknown>);
+        emitLocalInvalidation({ scope: 'all' });
+        return res;
+      } catch (cause) {
+        setError(cause instanceof Error ? cause.message : String(cause));
+        throw cause;
+      } finally {
+        setBusy(false);
+      }
+    },
+    [actionKey],
+  );
+
+  return { run, busy, error };
+}
+
+function arrayBufferToBase64(buf: ArrayBuffer): string {
+  const bytes = new Uint8Array(buf);
+  let binary = '';
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  }
+  return btoa(binary);
+}
+
+/**
+ * Uploads binary attachments directly into Edge Managed File Storage (Local volume / S3).
+ */
+export function useFileUpload() {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const upload = useCallback(
+    async (file: File, meta?: { collection?: string; itemId?: string }): Promise<UploadedFileMeta> => {
+      setBusy(true);
+      setError(null);
+      try {
+        const ab = await file.arrayBuffer();
+        return await edge.files.upload({
+          filename: file.name || 'file.bin',
+          mimeType: file.type || 'application/octet-stream',
+          dataBase64: arrayBufferToBase64(ab),
+          ...(meta?.collection ? { collection: meta.collection } : {}),
+          ...(meta?.itemId ? { itemId: meta.itemId } : {}),
+        });
+      } catch (cause) {
+        setError(cause instanceof Error ? cause.message : String(cause));
+        throw cause;
+      } finally {
+        setBusy(false);
+      }
+    },
+    [],
+  );
+
+  return { upload, busy, error };
+}
+
+function decodeWireAssetBytes(wire: DatasetAssetWireResult | FilePayloadWire): ArrayBuffer {
   if (wire.data instanceof ArrayBuffer || Object.prototype.toString.call(wire.data) === '[object ArrayBuffer]') {
     return wire.data as ArrayBuffer;
   }
@@ -358,10 +472,6 @@ function decodeWireAssetBytes(wire: DatasetAssetWireResult): ArrayBuffer {
   throw new Error('Workbench bridge returned an empty asset payload.');
 }
 
-/**
- * Fetches an authorized enterprise dataset field asset as a Blob + Object URL.
- * Call `result.revoke()` once the Blob URL is no longer needed.
- */
 export async function fetchDatasetAsset(
   datasetId: string,
   recordId: string | number,
@@ -379,32 +489,19 @@ export async function fetchDatasetAsset(
   const url = URL.createObjectURL(blob);
   const filename = typeof wire.filename === 'string' && wire.filename ? wire.filename : field;
   const size = typeof wire.size === 'number' && Number.isFinite(wire.size) ? wire.size : blob.size;
-  return {
-    blob,
-    url,
-    mimeType,
-    filename,
-    size,
-    revoke: () => URL.revokeObjectURL(url),
-  };
+  return { blob, url, mimeType, filename, size, revoke: () => URL.revokeObjectURL(url) };
 }
 
-/**
- * React hook for securely loading an authorized enterprise dataset field asset as a Blob URL.
- * Automatically revokes created Object URLs on parameter change, refetch, or unmount.
- */
-export function useDatasetAsset(
-  datasetId: string,
-  recordId: string | number | null | undefined,
-  field: string,
-  options: { enabled?: boolean } = {},
-) {
-  const hasValidRecordId =
-    typeof recordId === 'number'
-      ? Number.isFinite(recordId)
-      : typeof recordId === 'string' && recordId.trim().length > 0;
-  const isEnabled = options.enabled !== false && Boolean(datasetId) && hasValidRecordId && Boolean(field);
+export type AssetRef =
+  | { kind: 'file'; fileId: string }
+  | { kind?: 'dataset'; datasetId: string; recordId: string | number; field: string };
 
+/**
+ * Loads either a Managed File (`{ kind: 'file', fileId }`) or an external read-only dataset asset.
+ */
+export function useAsset(ref: AssetRef | null | undefined, options: { enabled?: boolean } = {}) {
+  const refKey = ref ? JSON.stringify(ref) : '';
+  const isEnabled = options.enabled !== false && Boolean(ref);
   const [asset, setAsset] = useState<DatasetAssetResult | null>(null);
   const [loading, setLoading] = useState(isEnabled);
   const [error, setError] = useState<string | null>(null);
@@ -420,7 +517,7 @@ export function useDatasetAsset(
 
   const refetch = useCallback(async () => {
     const version = ++versionRef.current;
-    if (!isEnabled || recordId === null || recordId === undefined) {
+    if (!isEnabled || !ref) {
       revokeActiveUrl();
       setAsset(null);
       setLoading(false);
@@ -430,7 +527,23 @@ export function useDatasetAsset(
     setLoading(true);
     setError(null);
     try {
-      const next = await fetchDatasetAsset(datasetId, recordId, field);
+      let next: DatasetAssetResult;
+      if (ref.kind === 'file') {
+        const wire = await edge.files.read(ref.fileId);
+        const mimeType = wire.mime_type || 'application/octet-stream';
+        const blob = new Blob([decodeWireAssetBytes(wire)], { type: mimeType });
+        const url = URL.createObjectURL(blob);
+        next = {
+          blob,
+          url,
+          mimeType,
+          filename: wire.filename || 'file',
+          size: wire.size || blob.size,
+          revoke: () => URL.revokeObjectURL(url),
+        };
+      } else {
+        next = await fetchDatasetAsset(ref.datasetId, ref.recordId, ref.field);
+      }
       if (version !== versionRef.current) {
         next.revoke();
         return;
@@ -445,11 +558,9 @@ export function useDatasetAsset(
         setError(cause instanceof Error ? cause.message : String(cause));
       }
     } finally {
-      if (version === versionRef.current) {
-        setLoading(false);
-      }
+      if (version === versionRef.current) setLoading(false);
     }
-  }, [datasetId, field, isEnabled, recordId, revokeActiveUrl]);
+  }, [isEnabled, refKey, revokeActiveUrl]);
 
   useEffect(() => {
     void refetch();
@@ -471,115 +582,185 @@ export function useDatasetAsset(
   };
 }
 
-export function useCloudCollection<TData extends Record<string, unknown> = Record<string, unknown>>(
+/**
+ * Browser-local UI preference hook (pure UI filters/layout only; NEVER business persistence).
+ */
+export function useLocalPref<T>(key: string, initialValue: T): [T, (next: T) => void] {
+  const storageKey = `seed_wb_pref:${key}`;
+  const [value, setValue] = useState<T>(() => {
+    if (typeof window === 'undefined') return initialValue;
+    try {
+      const raw = window.localStorage.getItem(storageKey);
+      return raw !== null ? (JSON.parse(raw) as T) : initialValue;
+    } catch {
+      return initialValue;
+    }
+  });
+
+  const update = useCallback(
+    (next: T) => {
+      setValue(next);
+      if (typeof window !== 'undefined') {
+        try {
+          window.localStorage.setItem(storageKey, JSON.stringify(next));
+        } catch {
+          // Ignore storage quota errors for pure UI prefs.
+        }
+      }
+    },
+    [storageKey],
+  );
+
+  return [value, update];
+}
+
+// ============================================================================
+// Hidden Runtime-Only Aliases for Legacy Pre-Edge-Managed-Collections Code
+// NOT exposed in WORKBENCH_SDK_DTS or Agent prompts (0 SQLite dependencies).
+// ============================================================================
+
+export type TableQueryOptions = {
+  where?: Record<string, unknown>;
+  orderBy?: string;
+  desc?: boolean;
+  limit?: number;
+  enabled?: boolean;
+};
+
+/** @internal Legacy runtime alias — redirects to Edge Managed Collections via `useItems`. */
+export function useTableQuery<TRow extends object = Record<string, unknown>>(
+  table: string,
+  options: TableQueryOptions = {},
+) {
+  const filters: EdgeFilter[] | undefined = options.where
+    ? Object.entries(options.where).map(([field, value]) => ({ field, op: 'eq' as const, value }))
+    : undefined;
+  const res = useItems<TRow>(
+    table,
+    {
+      ...(filters ? { filters } : {}),
+      ...(options.orderBy ? { sort: [{ field: options.orderBy, dir: options.desc ? 'desc' : 'asc' }] } : {}),
+      ...(options.limit !== undefined ? { limit: options.limit } : {}),
+    },
+    { enabled: options.enabled },
+  );
+  return { rows: res.rows, loading: res.loading, error: res.error, refetch: res.refetch };
+}
+
+/** @internal Legacy runtime alias — redirects to Edge Managed Collections via `useItemMutation`. */
+export function useTableMutation<TRow extends object = Record<string, unknown>>(table: string) {
+  const mut = useItemMutation<TRow>(table);
+  return {
+    insert: async (row: Partial<TRow>) => ({ row: await mut.create(row) }),
+    update: async (id: string | number, patch: Partial<TRow>) => ({ row: await mut.update(id, patch) }),
+    remove: async (id: string | number) => {
+      const r = await mut.remove(id);
+      return { deleted: Boolean(r?.deleted) };
+    },
+    busy: mut.busy,
+    error: mut.error,
+  };
+}
+
+/** @internal Legacy runtime alias — redirects to `useItems`. */
+export function useDatasetQuery<TRow extends object = Record<string, unknown>>(
+  datasetId: string,
+  query: Partial<DatasetQuery> = {},
+  options: { enabled?: boolean; refreshSeconds?: number } = {},
+) {
+  const res = useItems<TRow>(datasetId, query as ItemsQuery, { ...options, realtime: false });
+  return {
+    data: res.data
+      ? {
+          dataset_id: res.data.collection,
+          rows: res.data.rows,
+          total: res.data.total,
+          has_more: res.data.has_more,
+          next_cursor: res.data.next_cursor,
+          page: res.data.page,
+          page_size: res.data.page_size,
+          cache_policy: { kind: 'no_store' as const },
+          fetched_at: res.data.fetched_at,
+          source: 'live' as const,
+        }
+      : null,
+    rows: res.rows,
+    total: res.total ?? 0,
+    loading: res.loading,
+    error: res.error,
+    refetch: res.refetch,
+  };
+}
+
+/** @internal Legacy runtime alias — redirects to `useAsset`. */
+export function useDatasetAsset(
+  datasetId: string,
+  recordId: string | number | null | undefined,
+  field: string,
+  options: { enabled?: boolean } = {},
+) {
+  const valid =
+    typeof recordId === 'number'
+      ? Number.isFinite(recordId)
+      : typeof recordId === 'string' && recordId.trim().length > 0;
+  return useAsset(
+    valid && datasetId && field ? { kind: 'dataset', datasetId, recordId: recordId!, field } : null,
+    options,
+  );
+}
+
+/** @internal Legacy runtime alias — redirects to `useItems` + `useItemMutation`. */
+export function useCloudCollection<TData extends object = Record<string, unknown>>(
   collection: string,
   options: { enabled?: boolean; refreshSeconds?: number; limit?: number } = {},
 ) {
-  const [records, setRecords] = useState<Array<CloudDataRecord<TData>>>([]);
-  const [revision, setRevision] = useState(0);
-  const [dataAccess, setDataAccess] = useState<'read' | 'read_write'>('read_write');
-  const [loading, setLoading] = useState(options.enabled !== false);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const versionRef = useRef(0);
-
-  const refetch = useCallback(async () => {
-    if (options.enabled === false || !collection) return;
-    const seq = ++versionRef.current;
-    setError(null);
-    try {
-      const result = await invokeWorkbenchBridge<CloudDataListResult<TData>>({
-        type: 'cloud.data.list',
+  const res = useItems<Record<string, unknown>>(
+    collection,
+    { ...(options.limit !== undefined ? { limit: options.limit } : {}) },
+    options,
+  );
+  const mut = useItemMutation<Record<string, unknown>>(collection);
+  const records: Array<CloudDataRecord<TData>> = res.rows.map((r) => ({
+    id: String(r.id ?? ''),
+    collection,
+    record_key: String(r.id ?? ''),
+    data: r as unknown as TData,
+    version: Number(r._version ?? 1),
+    space_revision: Number(r._version ?? 1),
+    updated_at: typeof r.updated_at === 'string' ? r.updated_at : undefined,
+  }));
+  return {
+    records,
+    revision: records.reduce((m, r) => Math.max(m, r.version), 0),
+    dataAccess: (res.readOnly ? 'read' : 'read_write') as 'read' | 'read_write',
+    loading: res.loading,
+    busy: mut.busy,
+    error: res.error ?? mut.error,
+    refetch: res.refetch,
+    upsert: async (recordKey: string, data: TData, expectedVersion?: number) => {
+      const up = await mut.upsertMany([{ ...data, id: recordKey }], { upsertOn: ['id'] });
+      const row = up.rows[0] ?? { ...data, id: recordKey };
+      const rec: CloudDataRecord<TData> = {
+        id: String(row.id ?? recordKey),
         collection,
-        ...(options.limit !== undefined ? { limit: options.limit } : {}),
-      });
-      if (seq === versionRef.current) {
-        setRecords(Array.isArray(result?.records) ? result.records : []);
-        setRevision(Number(result?.revision ?? 0));
-        if (result?.data_access === 'read' || result?.data_access === 'read_write') {
-          setDataAccess(result.data_access);
-        }
-      }
-    } catch (cause) {
-      if (seq === versionRef.current) {
-        setError(cause instanceof Error ? cause.message : String(cause));
-      }
-    } finally {
-      if (seq === versionRef.current) setLoading(false);
-    }
-  }, [collection, options.enabled, options.limit]);
-
-  useEffect(() => {
-    void refetch();
-  }, [refetch]);
-
-  useEffect(() => {
-    if (options.enabled === false || !collection) return;
-    const listener = (evt: WorkbenchDataInvalidationEvent) => {
-      if (evt.scope === 'all' || (evt.scope === 'cloud' && (!evt.target || evt.target === collection))) {
-        void refetch();
-      }
-    };
-    dataInvalidationListeners.add(listener);
-    return () => {
-      dataInvalidationListeners.delete(listener);
-    };
-  }, [collection, options.enabled, refetch]);
-
-  useEffect(() => {
-    const intervalSec = options.refreshSeconds ?? 5;
-    if (intervalSec < 2 || options.enabled === false) return;
-    const timer = setInterval(() => void refetch(), intervalSec * 1000);
-    return () => clearInterval(timer);
-  }, [options.refreshSeconds, options.enabled, refetch]);
-
-  const upsert = useCallback(
-    async (recordKey: string, data: TData, expectedVersion?: number) => {
-      setBusy(true);
-      setError(null);
-      try {
-        const res = await invokeWorkbenchBridge<{ record: CloudDataRecord<TData>; revision: number }>({
-          type: 'cloud.data.upsert',
-          collection,
-          recordKey,
-          data,
-          ...(expectedVersion !== undefined ? { expectedVersion } : {}),
-        });
-        await refetch();
-        return res;
-      } catch (cause) {
-        setError(cause instanceof Error ? cause.message : String(cause));
-        throw cause;
-      } finally {
-        setBusy(false);
-      }
+        record_key: String(row.id ?? recordKey),
+        data: row as unknown as TData,
+        version: Number(row._version ?? (expectedVersion ?? 0) + 1),
+        space_revision: Number(row._version ?? 1),
+      };
+      return { record: rec, revision: rec.version };
     },
-    [collection, refetch],
-  );
-
-  const remove = useCallback(
-    async (recordKey: string) => {
-      setBusy(true);
-      setError(null);
-      try {
-        const res = await invokeWorkbenchBridge<{ ok: boolean; revision: number }>({
-          type: 'cloud.data.delete',
-          collection,
-          recordKey,
-        });
-        await refetch();
-        return res;
-      } catch (cause) {
-        setError(cause instanceof Error ? cause.message : String(cause));
-        throw cause;
-      } finally {
-        setBusy(false);
-      }
+    remove: async (recordKey: string) => {
+      await mut.remove(recordKey);
+      return { ok: true, revision: 0 };
     },
-    [collection, refetch],
-  );
+  };
+}
 
-  return { records, revision, dataAccess, loading, busy, error, refetch, upsert, remove };
+/** @internal Legacy runtime alias — redirects to `useLocalPref`. */
+export function useKvState<T>(key: string, initialValue: T): [T, (next: T) => void, boolean] {
+  const [val, setVal] = useLocalPref<T>(key, initialValue);
+  return [val, setVal, true];
 }
 
 export function useSeedCapability() {
@@ -619,68 +800,6 @@ export function useWorkbenchAI() {
   return { generateObject, busy };
 }
 
-export function useKvState<T>(key: string, initialValue: T): [T, (next: T) => void, boolean] {
-  const initialValueRef = useRef(initialValue);
-  initialValueRef.current = initialValue;
-  const lastKeyRef = useRef(key);
-  const [value, setValue] = useState<T>(initialValue);
-  const [loaded, setLoaded] = useState(false);
-
-  const loadLatest = useCallback(() => {
-    let active = true;
-    if (lastKeyRef.current !== key) {
-      lastKeyRef.current = key;
-      setValue(initialValueRef.current);
-      setLoaded(false);
-    }
-    void invokeWorkbenchBridge<{ found: boolean; value: T }>({ type: 'kv.get', key })
-      .then((result) => {
-        if (!active) return;
-        setValue(result?.found ? result.value : initialValueRef.current);
-        setLoaded(true);
-      })
-      .catch(() => {
-        if (!active) return;
-        setValue(initialValueRef.current);
-        setLoaded(true);
-      });
-    return () => {
-      active = false;
-    };
-  }, [key]);
-
-  useEffect(() => loadLatest(), [loadLatest]);
-
-  useEffect(() => {
-    const listener = (evt: WorkbenchDataInvalidationEvent) => {
-      if (evt.scope === 'all' || (evt.scope === 'kv' && (!evt.target || evt.target === key))) {
-        void invokeWorkbenchBridge<{ found: boolean; value: T }>({ type: 'kv.get', key })
-          .then((result) => {
-            setValue(result?.found ? result.value : initialValueRef.current);
-          })
-          .catch(() => undefined);
-      }
-    };
-    dataInvalidationListeners.add(listener);
-    return () => {
-      dataInvalidationListeners.delete(listener);
-    };
-  }, [key]);
-
-  const update = useCallback(
-    (next: T) => {
-      setValue(next);
-      void invokeWorkbenchBridge({ type: 'kv.set', key, value: next }).catch(() => undefined);
-    },
-    [key],
-  );
-
-  return [value, update, loaded];
-}
-
-/**
- * Exposes lightweight read-only screen state from the micro-app to the runtime Business Copilot.
- */
 export function useWorkbenchContext(key: string, value: unknown): void {
   const serialized = (() => {
     try {
@@ -714,9 +833,6 @@ export type WorkbenchActionSpec<
   handler: (args: TArgs) => TResult | Promise<TResult>;
 };
 
-/**
- * Registers an in-app operational action so the runtime Business Copilot executes the exact same UI logic as humans.
- */
 export function useWorkbenchAction<
   TArgs extends Record<string, unknown> = Record<string, unknown>,
   TResult = unknown,
@@ -754,24 +870,15 @@ export function useWorkbenchAction<
 
 export type WorkbenchLocale = string;
 
-/**
- * Returns the active host UI locale (BCP-47, e.g. `zh-CN` / `en-US`).
- */
 export function getLocale(): WorkbenchLocale {
   return getUiLocale();
 }
 
-/**
- * Subscribes to live host locale changes inside the sandbox without reloading the micro-app.
- */
 export function onLocaleChange(listener: (locale: WorkbenchLocale) => void): () => void {
   ensureSandboxMessageListener();
   return onUiLocaleChange(listener);
 }
 
-/**
- * React hook returning the active host UI locale when components need raw locale notifications.
- */
 export function useLocale(): WorkbenchLocale {
   ensureSandboxMessageListener();
   return useUiLocale();

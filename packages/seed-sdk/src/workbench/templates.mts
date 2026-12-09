@@ -127,8 +127,8 @@ function dashboardTemplate(meta: WorkbenchAppMeta): Record<string, string> {
         defaultStatus: '正常',
       },
       dialog: {
-        title: '个人跟进备注',
-        description: '仅保存在本机 data.sqlite，不会覆盖工厂主数据',
+        title: '跟进备注',
+        description: '存储在 Seed Edge 托管业务表中，与网页及企微/钉钉端实时同步',
         cancel: '取消',
         save: '保存备注',
         keyLabel: '关联标识',
@@ -174,7 +174,7 @@ function dashboardTemplate(meta: WorkbenchAppMeta): Record<string, string> {
       },
       dialog: {
         title: 'Follow-up note',
-        description: 'Stored locally in data.sqlite without modifying factory source data',
+        description: 'Stored in Edge Managed Collections and synced across clients',
         cancel: 'Cancel',
         save: 'Save note',
         keyLabel: 'Reference key',
@@ -188,8 +188,8 @@ function dashboardTemplate(meta: WorkbenchAppMeta): Record<string, string> {
 import { RefreshCw, Plus } from 'lucide-react';
 import { I18nextProvider, useTranslation } from 'react-i18next';
 import {
-  ${primaryDataset ? 'useDatasetQuery, ' : ''}useTableMutation,
-  useTableQuery,
+  useItemMutation,
+  useItems,
   toast,
 } from '@workbench/sdk';
 import {
@@ -232,11 +232,11 @@ function DashboardContent() {
   const [draftNote, setDraftNote] = useState('');
   ${
     primaryDataset
-      ? `const dataset = useDatasetQuery<DisplayRow>(${JSON.stringify(primaryDataset)}, { page: 1, page_size: 50 });`
+      ? `const dataset = useItems<DisplayRow>(${JSON.stringify(primaryDataset)}, { page: 1, page_size: 50 });`
       : `const dataset = { rows: [] as DisplayRow[], total: 0, loading: false, error: null as string | null, refetch: async () => undefined };`
   }
-  const notes = useTableQuery<NoteRow>('notes', { orderBy: 'updated_at', desc: true, limit: 100 });
-  const noteMutation = useTableMutation<NoteRow>('notes');
+  const notes = useItems<NoteRow>('notes', { sort: [{ field: 'updated_at', dir: 'desc' }], limit: 100 });
+  const noteMutation = useItemMutation<NoteRow>('notes');
 
   const rows = useMemo(() => {
     const source: DisplayRow[] = dataset.rows.length
@@ -277,7 +277,7 @@ function DashboardContent() {
   const saveNote = async () => {
     const text = draftNote.trim();
     if (!text) return;
-    await noteMutation.insert({
+    await noteMutation.create({
       id: \`note-\${Date.now()}\`,
       external_key: selectedKey || \`item-\${Date.now()}\`,
       note: text,
@@ -502,7 +502,7 @@ function crudTableTemplate(meta: WorkbenchAppMeta): Record<string, string> {
   const appTsx = `import { useMemo, useState } from 'react';
 import { Plus, Trash2 } from 'lucide-react';
 import { I18nextProvider, useTranslation } from 'react-i18next';
-import { useTableMutation, useTableQuery, toast } from '@workbench/sdk';
+import { useItemMutation, useItems, toast } from '@workbench/sdk';
 import {
   Badge,
   Button,
@@ -543,8 +543,8 @@ function CrudTableContent() {
   const [status, setStatus] = useState('in_progress');
   const [remark, setRemark] = useState('');
 
-  const query = useTableQuery<RecordRow>('records', { orderBy: 'updated_at', desc: true, limit: 200 });
-  const mutation = useTableMutation<RecordRow>('records');
+  const query = useItems<RecordRow>('records', { sort: [{ field: 'updated_at', dir: 'desc' }], limit: 200 });
+  const mutation = useItemMutation<RecordRow>('records');
 
   const resolveStatusLabel = (raw: string) => {
     if (raw === 'completed' || raw === '已完成') return t('status.completed');
@@ -563,7 +563,7 @@ function CrudTableContent() {
 
   const createRecord = async () => {
     if (!title.trim()) return;
-    await mutation.insert({
+    await mutation.create({
       id: \`rec-\${Date.now()}\`,
       title: title.trim(),
       category: category === 'general' ? t('app.defaultCategory') : category,
@@ -743,7 +743,7 @@ function splitWorkspaceTemplate(meta: WorkbenchAppMeta): Record<string, string> 
   const appTsx = `import { useState } from 'react';
 import { Plus } from 'lucide-react';
 import { I18nextProvider, useTranslation } from 'react-i18next';
-import { useTableMutation, useTableQuery, toast } from '@workbench/sdk';
+import { useItemMutation, useItems, toast } from '@workbench/sdk';
 import {
   Button,
   EmptyState,
@@ -764,8 +764,8 @@ type WorkItem = { id: string; title: string; summary?: string; status: string; u
 
 function SplitWorkspaceContent() {
   const { t } = useTranslation();
-  const query = useTableQuery<WorkItem>('items', { orderBy: 'updated_at', desc: true, limit: 100 });
-  const mutation = useTableMutation<WorkItem>('items');
+  const query = useItems<WorkItem>('items', { sort: [{ field: 'updated_at', dir: 'desc' }], limit: 100 });
+  const mutation = useItemMutation<WorkItem>('items');
   const [selectedId, setSelectedId] = useState<string>('');
   const [newTitle, setNewTitle] = useState('');
   const [summaryDraft, setSummaryDraft] = useState('');
@@ -775,7 +775,7 @@ function SplitWorkspaceContent() {
   const addItem = async () => {
     if (!newTitle.trim()) return;
     const id = \`item-\${Date.now()}\`;
-    await mutation.insert({ id, title: newTitle.trim(), summary: '', status: 'open', updated_at: new Date().toISOString() });
+    await mutation.create({ id, title: newTitle.trim(), summary: '', status: 'open', updated_at: new Date().toISOString() });
     setNewTitle('');
     setSelectedId(id);
     await query.refetch();

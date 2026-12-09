@@ -50,6 +50,7 @@ export type WorkbenchAppInspection = {
   stagingFiles: Record<string, string>;
   ddl: string[];
   samples: Record<string, Array<Record<string, unknown>>>;
+  edgeCatalog?: Record<string, unknown> | null;
   commits: WorkbenchGitCommit[];
   lastRuntimeError?: WorkbenchRuntimeErrorReport;
 };
@@ -76,7 +77,7 @@ export type WorkbenchRuntimeOperation =
       capabilities?: string[];
       theme?: WorkbenchThemeBinding | null;
     }
-  | { type: 'app.delete'; appId: string }
+  | { type: 'app.delete'; appId: string; dropManagedCollections?: boolean }
   | {
       type: 'app.update';
       appId: string;
@@ -190,6 +191,15 @@ export type WorkbenchRuntimeOperation =
       expectedVersion?: number;
     }
   | { type: 'cloud.data.delete'; appId: string; collection: string; recordKey: string }
+  | { type: 'edge.command'; appId: string; command: Record<string, unknown> }
+  | { type: 'collection.sync'; appId: string; spec: Record<string, unknown> }
+  | { type: 'collection.delete'; appId: string; name: string }
+  | { type: 'action.sync'; appId: string; key: string; spec: Record<string, unknown> }
+  | { type: 'action.delete'; appId: string; key: string }
+  | { type: 'flow.sync'; appId: string; key: string; spec: Record<string, unknown> }
+  | { type: 'flow.delete'; appId: string; key: string }
+  | { type: 'migration.inspect_legacy_sqlite'; appId: string }
+  | { type: 'migration.run_legacy_sqlite'; appId: string }
   | { type: 'seedapp.inspect'; archivePath: string }
   | { type: 'seedapp.import'; archivePath: string; approvedDatasets: string[]; approvedCapabilities: string[] }
   | { type: 'seedapp.pack'; appId: string; outputFile: string };

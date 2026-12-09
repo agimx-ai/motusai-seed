@@ -62,7 +62,7 @@ export type CloudWorkbenchSummary = {
   description: string;
   owner_username: string;
   owner_display_name: string;
-  data_space_id: string;
+  data_space_id: string | null;
   head_seq: number;
   is_fork: boolean;
   upstream_title: string | null;
@@ -1140,7 +1140,7 @@ export function WorkbenchCloudModal({
                           description: activeApp.description,
                           owner_username: '',
                           owner_display_name: '',
-                          data_space_id: activeApp.cloud!.dataSpaceId,
+                          data_space_id: activeApp.cloud!.dataSpaceId ?? null,
                           head_seq: activeApp.cloud!.headSeq,
                           is_fork: false,
                           upstream_title: null,
@@ -1157,7 +1157,7 @@ export function WorkbenchCloudModal({
                   />
                 )}
               </div>
-            ) : !activeApp.cloud ? (
+            ) : !activeApp.cloud || (activeApp.cloud.status === 'draft' && activeApp.cloud.headSeq === 0) ? (
               /* Unpublished State — Direct Floating Layout on Liquid Glass */
               <div className="space-y-3 px-0.5 py-0.5">
                 <div className="flex items-start gap-2.5">
