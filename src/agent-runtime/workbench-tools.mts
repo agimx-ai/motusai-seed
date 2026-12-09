@@ -671,13 +671,34 @@ export function buildWorkbenchBuildTools(
       },
     }),
     defineTool({
+      name: 'workbench_get_flow',
+      label: 'Inspect Edge Flow Definition',
+      description:
+        'Read the latest Edge Flow definition (`steps_json`, `trigger_kind`, `trigger_config_json`, `input_schema_json`, `output_schema_json`, `editable`) for a workbench flow or authorized org flow. ALWAYS call this BEFORE modifying an existing workbench flow via `workbench_sync_flow` so manual visual edits made in Seed Edge Admin are never overwritten.',
+      parameters: Type.Object({
+        appId: scopedAppIdParam,
+        key: Type.String({
+          description:
+            'Flow key (e.g. `wb_xxxx.approve_order`, unprefixed slug `approve_order`, or `org.notify`).',
+        }),
+      }),
+      execute: async (_id, params, signal) =>
+        callTool(
+          { type: 'flow.get', appId: resolveScopedAppId(boundAppId, params.appId), key: params.key },
+          signal,
+        ),
+    }),
+    defineTool({
       name: 'workbench_sync_flow',
       label: 'Sync Workbench Backend Flow',
       description:
-        'Create or update a unified workbench-scoped Edge Flow (`api` callable synchronously via `useFlow(flowKey)` or AI tool, `collection_hook` on table create/update/delete, or 5-field UTC `cron`). IMPORTANT: Templates inside `mutate_steps`, `transform_template`, and `read_config.filter` MUST use double-curly Mustache placeholders like `{{input.amount}}`, `{{steps.calc.approved_amount}}`, `{{trigger.item.id}}` (NEVER `${...}` JS template syntax!). Returns `{ flow: { key: "wb_<shortId>.<key>", ... } }` — pass that returned full `flow.key` (or unprefixed slug if workbench-scoped) to `useFlow(flowKey)`. Non-admin builders cannot create privileged `http_request` or `channel_notify` nodes directly.',
+        'Create or update a unified workbench-scoped Edge Flow (`api` callable synchronously via `useFlow(flowKey)` or AI tool, `collection_hook` on table create/update/delete, or 5-field UTC `cron`). When modifying an existing workbench flow, call `workbench_get_flow` first to inspect its latest `steps_json` so visual edits are preserved. IMPORTANT: Templates inside `mutate_steps`, `transform_template`, and `read_config.filter` MUST use double-curly Mustache placeholders like `{{input.amount}}`, `{{steps.calc.approved_amount}}`, `{{trigger.item.id}}` (NEVER `${...}` JS template syntax!). Returns `{ flow: { key: "wb_<shortId>.<key>", ... } }` — pass that returned full `flow.key` (or unprefixed slug if workbench-scoped) to `useFlow(flowKey)`. Non-admin builders cannot create privileged `http_request` or `channel_notify` nodes directly.',
       parameters: Type.Object({
         appId: scopedAppIdParam,
-        key: Type.String({ description: 'Snake_case flow key, e.g. approve_purchase_order or calc_discount.' }),
+        key: Type.String({
+          description:
+            'Snake_case flow slug (e.g. approve_purchase_order or calc_discount) or current-workbench prefixed key (`wb_<shortId>.<slug>`).',
+        }),
         name: Type.String({ description: 'Human-readable flow name.' }),
         description: Type.Optional(Type.String()),
         trigger_kind: Type.Union([
@@ -694,6 +715,12 @@ export function buildWorkbenchBuildTools(
         input_schema: Type.Optional(
           Type.Record(Type.String(), Type.Any(), {
             description: 'Optional JSON Schema validating `api` Flow `input`, e.g. { required: ["id"], properties: { id: { type: "string" } } }.',
+          }),
+        ),
+        output_schema: Type.Optional(
+          Type.Record(Type.String(), Type.Any(), {
+            description:
+              'Optional JSON Schema describing the structured JSON payload returned by an `api` Flow so frontend `useFlow` consumers and AI assistants know exact output fields without guessing.',
           }),
         ),
         steps: Type.Array(
@@ -1108,6 +1135,28 @@ function formatWorkbenchLiveTurnBody(inspection: WorkbenchLiveInspectionInput): 
     );
   }
   if (inspection.app.edgeCatalog && typeof inspection.app.edgeCatalog === 'object') {
+    const formatCompactSchemaSummary = (schema?: unknown, maxFields = 8): string => {
+      if (!schema || typeof schema !== 'object' || Array.isArray(schema)) return '';
+      const props = (schema as { properties?: unknown }).properties;
+      if (!props || typeof props !== 'object' || Array.isArray(props)) return '';
+      const entries = Object.entries(props as Record<string, unknown>);
+      if (entries.length === 0) return '';
+      const req = new Set(
+        Array.isArray((schema as { required?: unknown }).required)
+          ? (schema as { required: unknown[] }).required.map(String)
+          : [],
+      );
+      const rendered = entries.slice(0, maxFields).map(([k, v]) => {
+        const typeStr =
+          v && typeof v === 'object' && typeof (v as { type?: unknown }).type === 'string'
+            ? (v as { type: string }).type
+            : 'any';
+        return `${k}${req.has(k) ? '*' : ''}:${typeStr}`;
+      });
+      const overflow = entries.length > maxFields ? ` (+${entries.length - maxFields})` : '';
+      return `{ ${rendered.join(', ')}${overflow} }`;
+    };
+
     const managedCols = Array.isArray((inspection.app.edgeCatalog as { managed_collections?: unknown }).managed_collections)
       ? ((inspection.app.edgeCatalog as {
           managed_collections: Array<{
@@ -1122,9 +1171,34 @@ function formatWorkbenchLiveTurnBody(inspection: WorkbenchLiveInspectionInput): 
         }).managed_collections)
       : [];
     const edgeFlows = Array.isArray((inspection.app.edgeCatalog as { flows?: unknown }).flows)
-      ? ((inspection.app.edgeCatalog as { flows: Array<{ key?: string; name?: string }> }).flows)
+      ? ((inspection.app.edgeCatalog as {
+          flows: Array<{
+            key?: string;
+            name?: string;
+            description?: string;
+            scope?: string;
+            expose_as_agent_tool?: boolean;
+            input_schema_json?: Record<string, unknown>;
+            input_schema?: Record<string, unknown>;
+            output_schema_json?: Record<string, unknown>;
+            output_schema?: Record<string, unknown>;
+          }>;
+        }).flows)
       : [];
-    if (managedCols.length > 0 || edgeFlows.length > 0) {
+    const edgeAutomations = Array.isArray((inspection.app.edgeCatalog as { automations?: unknown }).automations)
+      ? ((inspection.app.edgeCatalog as {
+          automations: Array<{
+            key?: string;
+            name?: string;
+            description?: string;
+            scope?: string;
+            trigger_kind?: string;
+            trigger_config_json?: Record<string, unknown>;
+            enabled?: boolean;
+          }>;
+        }).automations)
+      : [];
+    if (managedCols.length > 0 || edgeFlows.length > 0 || edgeAutomations.length > 0) {
       const collectionLines = managedCols.length
         ? managedCols.map((c) => {
             const origin =
@@ -1145,14 +1219,50 @@ function formatWorkbenchLiveTurnBody(inspection: WorkbenchLiveInspectionInput): 
             return `  - \`${c.key}\` (${c.display_name ?? c.key} · ${origin} · ${mode})${fieldSummary}`;
           })
         : ['  - (none yet — create via `workbench_sync_collection`)'];
+      const flowLines = edgeFlows.length
+        ? edgeFlows.map((f) => {
+            const origin = f.scope === 'org' ? '企业共享' : '工作台';
+            const agentTag = f.expose_as_agent_tool ? ' · AI工具' : '';
+            const rawDesc = typeof f.description === 'string' ? f.description.trim().replace(/\s+/g, ' ') : '';
+            const desc = rawDesc ? ` — ${rawDesc.slice(0, 120)}${rawDesc.length > 120 ? '…' : ''}` : '';
+            const inSummary = formatCompactSchemaSummary(f.input_schema_json ?? f.input_schema);
+            const outSummary = formatCompactSchemaSummary(f.output_schema_json ?? f.output_schema);
+            const contract = [
+              inSummary ? `in: ${inSummary}` : '',
+              outSummary ? `out: ${outSummary}` : '',
+            ]
+              .filter(Boolean)
+              .join(' | ');
+            return `  - \`${f.key}\` (${f.name ?? f.key} · ${origin}${agentTag})${desc}${contract ? ` | ${contract}` : ''}`;
+          })
+        : ['  - (none)'];
+      const automationLines = edgeAutomations.map((a) => {
+        const origin = a.scope === 'org' ? '企业共享' : '工作台';
+        const status = a.enabled === false ? 'disabled' : 'enabled';
+        const cfg = a.trigger_config_json && typeof a.trigger_config_json === 'object' ? a.trigger_config_json : {};
+        const triggerDetail =
+          a.trigger_kind === 'collection_hook'
+            ? `Hook on ${String(cfg.collection ?? '?')} [${Array.isArray(cfg.events) && cfg.events.length ? cfg.events.join(',') : 'all'}]`
+            : `Cron ${String(cfg.cron ?? '?')}`;
+        const rawDesc = typeof a.description === 'string' ? a.description.trim().replace(/\s+/g, ' ') : '';
+        const desc = rawDesc ? ` — ${rawDesc.slice(0, 120)}${rawDesc.length > 120 ? '…' : ''}` : '';
+        return `  - \`${a.key}\` (${a.name ?? a.key} · ${origin} · ${triggerDetail} · ${status})${desc}`;
+      });
       parts.push(
         [
           '### Edge Managed Collections & Flows',
           '- Collections:',
           ...collectionLines,
-          edgeFlows.length
-            ? `- API Flows: ${edgeFlows.map((f) => `${f.key} (${f.name ?? f.key})`).join(', ')}`
-            : '- API Flows: (none)',
+          '- API Flows:',
+          ...flowLines,
+          ...(automationLines.length
+            ? ['- Background Automations (Hooks & Cron):', ...automationLines]
+            : []),
+          ...(edgeFlows.length > 0 || edgeAutomations.length > 0
+            ? [
+                '  > 修改已有工作台业务流前，请先调用 `workbench_get_flow` 读取最新步骤定义，避免覆盖画布手工改动。',
+              ]
+            : []),
         ].join('\n'),
       );
     }

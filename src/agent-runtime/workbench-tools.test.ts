@@ -25,13 +25,14 @@ import {
 } from './workbench-tools.mjs';
 
 describe('workbench-build agent tools', () => {
-  it('registers all 15 dedicated workbench tools and forwards structured host operations', async () => {
+  it('registers all 16 dedicated workbench tools and forwards structured host operations', async () => {
     const invoke = vi.fn(async (operation: Record<string, unknown>) => ({ ok: true, echoed: operation.type }));
     const tools = buildWorkbenchBuildTools(invoke);
     expect(tools.map((tool) => tool.name)).toEqual([
       'workbench_create_app',
       'workbench_inspect',
       'workbench_sync_collection',
+      'workbench_get_flow',
       'workbench_sync_flow',
       'workbench_install_packages',
       'workbench_write_staging',
@@ -46,6 +47,23 @@ describe('workbench-build agent tools', () => {
       'workbench_inspect_page',
     ]);
 
+    const getFlowTool = tools.find((tool) => tool.name === 'workbench_get_flow')!;
+    await getFlowTool.execute(
+      'call-get-flow',
+      { appId: 'quality-daily', key: 'on_approve' },
+      undefined,
+      undefined,
+      {} as never,
+    );
+    expect(invoke).toHaveBeenLastCalledWith(
+      {
+        type: 'flow.get',
+        appId: 'quality-daily',
+        key: 'on_approve',
+      },
+      undefined,
+    );
+
     const syncFlowTool = tools.find((tool) => tool.name === 'workbench_sync_flow')!;
     await syncFlowTool.execute(
       'call-sync-flow',
@@ -55,6 +73,7 @@ describe('workbench-build agent tools', () => {
         name: '审批通知',
         trigger_kind: 'collection_hook',
         trigger_config: { collection: 'orders', events: ['update'] },
+        output_schema: { required: ['ok'], properties: { ok: { type: 'boolean' } } },
         steps: [{ kind: 'read_items', collection: 'orders' }],
       },
       undefined,
@@ -70,6 +89,7 @@ describe('workbench-build agent tools', () => {
           name: '审批通知',
           trigger_kind: 'collection_hook',
           trigger_config: { collection: 'orders', events: ['update'] },
+          output_schema: { required: ['ok'], properties: { ok: { type: 'boolean' } } },
           steps: [{ kind: 'read_items', collection: 'orders' }],
         },
       },
@@ -163,7 +183,44 @@ describe('workbench-build agent tools', () => {
               fields: [{ name: 'order_no', type: 'string' }],
             },
           ],
-          flows: [{ key: 'org.notify', name: '通知群', trigger_kind: 'api', expose_as_agent_tool: true }],
+          flows: [
+            {
+              key: 'org.notify',
+              name: '通知群',
+              description: '发送企微告警通知',
+              scope: 'org',
+              trigger_kind: 'api',
+              expose_as_agent_tool: true,
+              input_schema_json: {
+                required: ['message'],
+                properties: { message: { type: 'string' }, urgent: { type: 'boolean' } },
+              },
+              output_schema_json: {
+                required: ['sent'],
+                properties: { sent: { type: 'boolean' } },
+              },
+            },
+          ],
+          automations: [
+            {
+              key: 'wb_aaaa1111.on_order_change',
+              name: '订单变更通知',
+              description: '状态变更触发企微',
+              scope: 'workbench',
+              trigger_kind: 'collection_hook',
+              trigger_config_json: { collection: 'wb_aaaa1111.orders', events: ['update'] },
+              enabled: true,
+            },
+            {
+              key: 'wb_aaaa1111.daily_summary',
+              name: '每日汇总',
+              description: '',
+              scope: 'workbench',
+              trigger_kind: 'cron',
+              trigger_config_json: { cron: '0 9 * * *' },
+              enabled: false,
+            },
+          ],
         },
         lastRuntimeError: {
           message: 'TypeError: Cannot read properties of undefined',
@@ -179,6 +236,14 @@ describe('workbench-build agent tools', () => {
     expect(markdown).toContain('wb_aaaa1111.orders');
     expect(markdown).toContain('来自工作台「工作台 A」');
     expect(markdown).toContain('order_no:string');
+    expect(markdown).toContain('org.notify');
+    expect(markdown).toContain('发送企微告警通知');
+    expect(markdown).toContain('in: { message*:string, urgent:boolean }');
+    expect(markdown).toContain('out: { sent*:boolean }');
+    expect(markdown).toContain('wb_aaaa1111.on_order_change');
+    expect(markdown).toContain('Hook on wb_aaaa1111.orders [update]');
+    expect(markdown).toContain('Cron 0 9 * * * · disabled');
+    expect(markdown).toContain('workbench_get_flow');
     expect(markdown).toContain('CREATE TABLE notes');
     expect(markdown).toContain('138****8000');
     expect(markdown).toContain('abcdef1 feat(quality-daily): init');
@@ -665,7 +730,7 @@ describe('ask_user interactive question tool', () => {
     const names = tools.map((t) => t.name);
 
     expect(names).not.toContain('workbench_create_app');
-    expect(names).toHaveLength(14);
+    expect(names).toHaveLength(15);
 
     // Defaults to bound appId when appId param is omitted
     const writeTool = tools.find((t) => t.name === 'workbench_write_staging')!;
@@ -678,6 +743,7 @@ describe('ask_user interactive question tool', () => {
     invoke.mockClear();
     const restrictedTools = [
       { name: 'workbench_inspect', args: { appId: 'app-b' } },
+      { name: 'workbench_get_flow', args: { appId: 'app-b', key: 'f' } },
       { name: 'workbench_sync_flow', args: { appId: 'app-b', key: 'f', name: 'F', trigger_kind: 'cron', trigger_config: { expression: '0 9 * * *' }, steps: [{ kind: 'read_items', collection: 'orders' }] } },
       { name: 'workbench_install_packages', args: { appId: 'app-b', packages: ['echarts'] } },
       { name: 'workbench_write_staging', args: { appId: 'app-b', files: { 'App.tsx': 'x' } } },

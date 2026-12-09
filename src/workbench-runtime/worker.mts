@@ -1830,6 +1830,19 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
         },
       });
     }
+    case 'flow.get': {
+      const appId = assertAppId(operation.appId);
+      const manifest = await readWorkbenchManifest(rootDir);
+      const entry = manifest.apps.find((item) => item.id === appId);
+      const workbenchId = entry?.cloud?.workbenchId;
+      return await invokeHost('seed.workbench.cloud', {
+        method: 'get_flow',
+        arguments: {
+          key: operation.key,
+          ...(workbenchId ? { workbenchId } : {}),
+        },
+      });
+    }
     case 'flow.sync': {
       const appId = assertAppId(operation.appId);
       const workbenchId = await ensureDraftWorkbench(appId, { throwIfUnavailable: true });

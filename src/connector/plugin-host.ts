@@ -1375,6 +1375,7 @@ export class SeedPluginHost {
                     'sync_collection_schema',
                     'delete_collection',
                     'edge_command',
+                    'get_flow',
                     'upsert_workbench_flow',
                     'delete_workbench_flow',
                   ],
