@@ -380,12 +380,12 @@ export function useItemMutation<TRow extends object = Record<string, unknown>>(
 }
 
 /**
- * Executes an Edge Action (`channel_notify`, `http_request`, `collection_mutation`, `webhook_service`).
+ * Executes an Edge API Flow (`script`, `read_items`, `mutate_items`, `condition`, `transform`, `http_request`, `channel_notify`) and returns `{ run_id, status, output, duration_ms }`.
  */
-export function useAction<
+export function useFlow<
   TInput extends object = Record<string, unknown>,
   TOutput = unknown,
->(actionKey: string) {
+>(flowKey: string) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -394,9 +394,9 @@ export function useAction<
       setBusy(true);
       setError(null);
       try {
-        const res = await edge.actions.run<TOutput>(actionKey, input as Record<string, unknown>);
+        const res = await edge.flows.run<TOutput>(flowKey, input as Record<string, unknown>);
         emitLocalInvalidation({ scope: 'all' });
-        return res;
+        return res.output;
       } catch (cause) {
         setError(cause instanceof Error ? cause.message : String(cause));
         throw cause;
@@ -404,7 +404,7 @@ export function useAction<
         setBusy(false);
       }
     },
-    [actionKey],
+    [flowKey],
   );
 
   return { run, busy, error };

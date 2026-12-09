@@ -594,7 +594,7 @@ export function buildWorkbenchBuildTools(
       name: 'workbench_inspect',
       label: 'Inspect Workbench App',
       description:
-        'Read current app metadata, source files (optionally filtered via `files`), Edge Managed Collections & Actions catalog (`edgeCatalog`), recent git commits, lastRuntimeError, `_runtime/data-catalog.md`, `_runtime/ui-catalog.md`, OR exact TypeScript definitions for specific `@workbench/ui` components / `@workbench/sdk` hooks via `runtimeSymbols` (fast on-demand lookup without loading app source files). Prefer passing `files` (e.g. ["App.tsx"]) when inspecting source or `runtimeSymbols` (e.g. ["DataTable", "Combobox", "useItems"]) when verifying component Props or Hook signatures.',
+        'Read current app metadata, source files (optionally filtered via `files`), Edge Managed Collections & Flows catalog (`edgeCatalog`), recent git commits, lastRuntimeError, `_runtime/data-catalog.md`, `_runtime/ui-catalog.md`, OR exact TypeScript definitions for specific `@workbench/ui` components / `@workbench/sdk` hooks via `runtimeSymbols` (fast on-demand lookup without loading app source files). Prefer passing `files` (e.g. ["App.tsx"]) when inspecting source or `runtimeSymbols` (e.g. ["DataTable", "Combobox", "useItems", "useFlow"]) when verifying component Props or Hook signatures.',
       parameters: Type.Object({
         appId: Type.Optional(Type.String()),
         files: Type.Optional(Type.Array(Type.String({ description: 'Optional subset of relative file paths to return contents for (e.g. ["App.tsx"]).' }))),
@@ -671,78 +671,81 @@ export function buildWorkbenchBuildTools(
       },
     }),
     defineTool({
-      name: 'workbench_sync_action',
-      label: 'Sync Workbench Transactional Action',
-      description:
-        'Create or update a transactional `collection_mutation` Edge Action scoped to this workbench (can mutate active `scope === "workbench"` collections, including cross-workbench tables, but cannot mutate `org.*` tables). Supports `{{input.xxx}}`, `{{prev.<step>.xxx}}`, and `{{user.id}}` template placeholders across multi-step create/update/delete/assert_eq operations, then call it from UI with `useAction(actionKey)`.',
-      parameters: Type.Object({
-        appId: scopedAppIdParam,
-        key: Type.String({ description: 'Snake_case action key, e.g. approve_purchase_order.' }),
-        name: Type.String({ description: 'Human-readable action label.' }),
-        description: Type.Optional(Type.String()),
-        input_schema: Type.Optional(
-          Type.Record(Type.String(), Type.Any(), {
-            description: 'Optional JSON Schema validating action input, e.g. { required: ["id"], properties: { id: { type: "string" } } }.',
-          }),
-        ),
-        steps: Type.Array(
-          Type.Object({
-            op: Type.Union([
-              Type.Literal('create'),
-              Type.Literal('update'),
-              Type.Literal('delete'),
-              Type.Literal('assert_eq'),
-            ]),
-            collection: Type.String({ description: 'Target managed collection key (e.g. wb_xxx.orders).' }),
-            id_template: Type.Optional(
-              Type.String({ description: 'Record ID template (supports {{input.id}}) for update/delete/assert_eq.' }),
-            ),
-            data: Type.Optional(Type.Record(Type.String(), Type.Any())),
-            patch: Type.Optional(Type.Record(Type.String(), Type.Any())),
-            field: Type.Optional(Type.String({ description: 'Field name to check for assert_eq.' })),
-            equals: Type.Optional(Type.Any({ description: 'Expected value for assert_eq.' })),
-            error_message: Type.Optional(Type.String({ description: 'Custom error message if assert_eq fails.' })),
-          }),
-          { minItems: 1, maxItems: 20 },
-        ),
-        enabled: Type.Optional(Type.Boolean()),
-      }),
-      execute: async (_id, params, signal) => {
-        const { appId, key, ...spec } = params;
-        return callTool(
-          { type: 'action.sync', appId: resolveScopedAppId(boundAppId, appId), key, spec },
-          signal,
-        );
-      },
-    }),
-    defineTool({
       name: 'workbench_sync_flow',
-      label: 'Sync Workbench Automation Flow',
+      label: 'Sync Workbench Backend Flow',
       description:
-        'Create or update a workbench-scoped Edge Flow (`collection_hook` on table create/update/delete, or 5-field UTC `cron` schedule). Steps execute sequential authorized Actions (this workbench’s actions or org Actions allowed for the user).',
+        'Create or update a unified workbench-scoped Edge Flow (`api` callable synchronously via `useFlow(flowKey)` or AI tool, `collection_hook` on table create/update/delete, or 5-field UTC `cron`). IMPORTANT: Templates inside `mutate_steps`, `transform_template`, and `read_config.filter` MUST use double-curly Mustache placeholders like `{{input.amount}}`, `{{steps.calc.approved_amount}}`, `{{trigger.item.id}}` (NEVER `${...}` JS template syntax!). Returns `{ flow: { key: "wb_<shortId>.<key>", ... } }` — pass that returned full `flow.key` (or unprefixed slug if workbench-scoped) to `useFlow(flowKey)`. Non-admin builders cannot create privileged `http_request` or `channel_notify` nodes directly.',
       parameters: Type.Object({
         appId: scopedAppIdParam,
-        key: Type.String({ description: 'Snake_case flow key, e.g. notify_on_approval.' }),
+        key: Type.String({ description: 'Snake_case flow key, e.g. approve_purchase_order or calc_discount.' }),
         name: Type.String({ description: 'Human-readable flow name.' }),
         description: Type.Optional(Type.String()),
-        trigger_kind: Type.Union([Type.Literal('collection_hook'), Type.Literal('cron')]),
-        trigger_config: Type.Record(Type.String(), Type.Any(), {
-          description:
-            'For collection_hook: { collection: "<full_collection_key>", events: ("create"|"update"|"delete")[], when_fields_changed?: string[], match?: Record<string, unknown> }. For cron: { cron: "0 9 * * 1-5" } (5-field UTC cron expression).',
-        }),
+        trigger_kind: Type.Union([
+          Type.Literal('api'),
+          Type.Literal('collection_hook'),
+          Type.Literal('cron'),
+        ]),
+        trigger_config: Type.Optional(
+          Type.Record(Type.String(), Type.Any(), {
+            description:
+              'For api: {}. For collection_hook: { collection: "<full_collection_key>", events: ("create"|"update"|"delete")[], when_fields_changed?: string[], match?: Record<string, unknown> }. For cron: { cron: "0 9 * * 1-5" } (5-field UTC cron expression).',
+          }),
+        ),
+        input_schema: Type.Optional(
+          Type.Record(Type.String(), Type.Any(), {
+            description: 'Optional JSON Schema validating `api` Flow `input`, e.g. { required: ["id"], properties: { id: { type: "string" } } }.',
+          }),
+        ),
         steps: Type.Array(
           Type.Object({
-            id: Type.Optional(Type.String()),
-            action_key: Type.String({ description: 'Action key to invoke (e.g. wb_xxx.approve_po or org.notify_group).' }),
-            input_template: Type.Optional(
+            id: Type.Optional(Type.String({ description: 'Unique step id used in {{steps.<id>.<field>}} references and resolve/reject edges.' })),
+            name: Type.Optional(Type.String()),
+            kind: Type.Union([
+              Type.Literal('read_items'),
+              Type.Literal('mutate_items'),
+              Type.Literal('condition'),
+              Type.Literal('transform'),
+              Type.Literal('script'),
+            ]),
+            read_config: Type.Optional(
               Type.Record(Type.String(), Type.Any(), {
-                description:
-                  'Template object rendered with {{trigger.item.<field>}}, {{trigger.previous_item.<field>}}, {{trigger.op}}, {{trigger.collection_key}}, and {{prev.<field>}}.',
+                description: '{ source: "collection"|"dataset", target: "<collection_key>", filter?: Record<string, unknown>, limit?: number }',
               }),
             ),
+            mutate_steps: Type.Optional(
+              Type.Array(
+                Type.Record(Type.String(), Type.Any(), {
+                  description:
+                    'Each item MUST match one op: { op: "create", collection: "<col>", data: { field: "{{steps.calc.val}}" } } | { op: "update", collection: "<col>", id_template: "{{input.id}}", patch: {...} } | { op: "delete", collection: "<col>", id_template: "{{input.id}}" } | { op: "assert_eq", collection: "<col>", id_template: "{{input.id}}", field: "status", equals: "pending" }.',
+                }),
+                { minItems: 1 },
+              ),
+            ),
+            condition: Type.Optional(
+              Type.Record(Type.String(), Type.Any(), {
+                description: '{ mode: "all"|"any", rules: [{ field: "steps.calc.total", op: "gte", value: 1000 }] }',
+              }),
+            ),
+            transform_template: Type.Optional(
+              Type.Record(Type.String(), Type.Any(), {
+                description: 'Output object using Mustache placeholders, e.g. { ok: true, approved_amount: "{{steps.calc.approved_amount}}" }.',
+              }),
+            ),
+            script_config: Type.Optional(
+              Type.Object({
+                code: Type.String({
+                  description:
+                    'Async JS function body in isolated sandbox using ctx.input, ctx.trigger, ctx.steps, ctx.items.list/get/create/update/delete (note list returns { rows }), ctx.datasets.query, ctx.log. Return a JSON object referenced later as {{steps.<stepId>.<key>}}.',
+                }),
+                timeout_ms: Type.Optional(Type.Number()),
+              }),
+            ),
+            resolve: Type.Optional(Type.Union([Type.String(), Type.Null()])),
+            reject: Type.Optional(Type.Union([Type.String(), Type.Null()])),
           }),
-          { minItems: 1, maxItems: 20 },
+          { minItems: 1, maxItems: 50 },
         ),
+        expose_as_agent_tool: Type.Optional(Type.Boolean()),
         enabled: Type.Optional(Type.Boolean()),
       }),
       execute: async (_id, params, signal) => {
@@ -1118,10 +1121,10 @@ function formatWorkbenchLiveTurnBody(inspection: WorkbenchLiveInspectionInput): 
           }>;
         }).managed_collections)
       : [];
-    const edgeActions = Array.isArray((inspection.app.edgeCatalog as { actions?: unknown }).actions)
-      ? ((inspection.app.edgeCatalog as { actions: Array<{ key?: string; name?: string }> }).actions)
+    const edgeFlows = Array.isArray((inspection.app.edgeCatalog as { flows?: unknown }).flows)
+      ? ((inspection.app.edgeCatalog as { flows: Array<{ key?: string; name?: string }> }).flows)
       : [];
-    if (managedCols.length > 0 || edgeActions.length > 0) {
+    if (managedCols.length > 0 || edgeFlows.length > 0) {
       const collectionLines = managedCols.length
         ? managedCols.map((c) => {
             const origin =
@@ -1144,12 +1147,12 @@ function formatWorkbenchLiveTurnBody(inspection: WorkbenchLiveInspectionInput): 
         : ['  - (none yet — create via `workbench_sync_collection`)'];
       parts.push(
         [
-          '### Edge Managed Collections & Actions',
+          '### Edge Managed Collections & Flows',
           '- Collections:',
           ...collectionLines,
-          edgeActions.length
-            ? `- Actions: ${edgeActions.map((a) => `${a.key} (${a.name ?? a.key})`).join(', ')}`
-            : '- Actions: (none)',
+          edgeFlows.length
+            ? `- API Flows: ${edgeFlows.map((f) => `${f.key} (${f.name ?? f.key})`).join(', ')}`
+            : '- API Flows: (none)',
         ].join('\n'),
       );
     }

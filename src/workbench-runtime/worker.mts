@@ -1830,33 +1830,6 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
         },
       });
     }
-    case 'action.sync': {
-      const appId = assertAppId(operation.appId);
-      const workbenchId = await ensureDraftWorkbench(appId, { throwIfUnavailable: true });
-      return await invokeHost('seed.workbench.cloud', {
-        method: 'upsert_workbench_action',
-        arguments: {
-          workbenchId,
-          key: operation.key,
-          spec: operation.spec,
-        },
-      });
-    }
-    case 'action.delete': {
-      const appId = assertAppId(operation.appId);
-      const manifest = await readWorkbenchManifest(rootDir);
-      const entry = manifest.apps.find((item) => item.id === appId);
-      const workbenchId = entry?.cloud?.workbenchId;
-      if (!workbenchId) {
-        throw Object.assign(new Error('当前工作台尚未绑定云端草稿或已发布实例。'), {
-          code: 'edge_required_for_storage',
-        });
-      }
-      return await invokeHost('seed.workbench.cloud', {
-        method: 'delete_workbench_action',
-        arguments: { workbenchId, key: operation.key },
-      });
-    }
     case 'flow.sync': {
       const appId = assertAppId(operation.appId);
       const workbenchId = await ensureDraftWorkbench(appId, { throwIfUnavailable: true });

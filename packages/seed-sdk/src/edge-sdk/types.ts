@@ -156,8 +156,8 @@ export type EdgeCommand =
       expected_version?: number;
     }
   | { type: 'items.delete'; collection: string; id: string; hard?: boolean }
-  | { type: 'actions.list' }
-  | { type: 'actions.run'; actionKey: string; input?: Record<string, unknown> }
+  | { type: 'flows.list' }
+  | { type: 'flows.run'; flowKey: string; input?: Record<string, unknown> }
   | {
       type: 'files.upload';
       filename: string;

@@ -1341,7 +1341,7 @@ export class SeedPluginHost {
               consumes: [
                 {
                   capability: 'enterprise_data',
-                  methods: ['get_catalog', 'query_dataset', 'read_dataset_asset', 'list_actions', 'run_action'],
+                  methods: ['get_catalog', 'query_dataset', 'read_dataset_asset', 'list_flows', 'run_flow'],
                 },
                 { capability: 'business_cloud', methods: ['get_catalog', 'query_dataset', 'read_dataset_asset'] },
                 {
@@ -1375,8 +1375,6 @@ export class SeedPluginHost {
                     'sync_collection_schema',
                     'delete_collection',
                     'edge_command',
-                    'upsert_workbench_action',
-                    'delete_workbench_action',
                     'upsert_workbench_flow',
                     'delete_workbench_flow',
                   ],

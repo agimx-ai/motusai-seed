@@ -177,17 +177,22 @@ export function filesModule() {
   });
 }
 
-export function actionsModule() {
+export function flowsModule() {
   return (transport: EdgeTransport) => ({
-    actions: {
+    flows: {
       list: () =>
-        transport.request<{ actions: Array<Record<string, unknown>> }>({
-          type: 'actions.list',
+        transport.request<{ flows: Array<Record<string, unknown>> }>({
+          type: 'flows.list',
         }),
-      run: <TOut = unknown>(actionKey: string, input: Record<string, unknown> = {}) =>
-        transport.request<TOut>({
-          type: 'actions.run',
-          actionKey,
+      run: <TOut = unknown>(flowKey: string, input: Record<string, unknown> = {}) =>
+        transport.request<{
+          run_id: string;
+          status: 'succeeded';
+          output: TOut;
+          duration_ms: number | null;
+        }>({
+          type: 'flows.run',
+          flowKey,
           input,
         }),
     },
@@ -230,7 +235,7 @@ export function createUnifiedEdgeClient(transport?: EdgeTransport) {
   return createEdgeClient(transport)
     .with(itemsModule())
     .with(filesModule())
-    .with(actionsModule())
+    .with(flowsModule())
     .with(schemaModule())
     .with(realtimeModule());
 }

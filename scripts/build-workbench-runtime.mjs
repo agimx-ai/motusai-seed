@@ -110,7 +110,7 @@ const SHARED_ENTRIES = [
       'edge',
       'useItems',
       'useItemMutation',
-      'useAction',
+      'useFlow',
       'useFileUpload',
       'useAsset',
       'useLocalPref',

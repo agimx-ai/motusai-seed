@@ -194,8 +194,6 @@ export type WorkbenchRuntimeOperation =
   | { type: 'edge.command'; appId: string; command: Record<string, unknown> }
   | { type: 'collection.sync'; appId: string; spec: Record<string, unknown> }
   | { type: 'collection.delete'; appId: string; name: string }
-  | { type: 'action.sync'; appId: string; key: string; spec: Record<string, unknown> }
-  | { type: 'action.delete'; appId: string; key: string }
   | { type: 'flow.sync'; appId: string; key: string; spec: Record<string, unknown> }
   | { type: 'flow.delete'; appId: string; key: string }
   | { type: 'migration.inspect_legacy_sqlite'; appId: string }

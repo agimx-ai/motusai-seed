@@ -51,7 +51,7 @@ export const WORKBENCH_AGENTS_MD = `# MotusAI Seed 个人工作台微应用开�
   - 外部接入的企业数据集**永久只读**，严禁尝试写入或修改；多表关联按 \`data-catalog.md\` 中的关系字段查询，避免 \`1:N\` 明细行重复累加主表汇总。
   - **Edge 是唯一的持久化业务存储来源**：所有可写业务数据必须使用 \`workbench_sync_collection\` 建立 Edge 托管表并通过 \`useItems\` / \`useItemMutation\` 读写（同一套代码在 Seed 桌面端、Web、钉钉与企业微信中自动实时同步）。\`useLocalPref\` 仅用于浏览器级界面筛选/排版偏好，严禁存业务数据。
 - **附件上传与资产读取**：托管附件上传使用 \`useFileUpload\`，文件与外部只读附件统一通过 \`useAsset\` 受控获取临时 \`blob:\` URL 并直接渲染（PDF 使用 \`<iframe src={url} />\`，图片使用 \`<img src={url} />\`，下载使用 \`<a href={url} download={filename} />\`）；**严禁**手工拼接路径请求。
-- **受控服务端动作（Actions）**：发送钉钉/企微通知、调用企业内部写接口或执行托管表原子事务，统一使用 \`useAction(actionKey)\`。
+- **统一业务流与服务端脚本（Flows）**：发送钉钉/企微通知、调用企业内部写接口、执行跨表事务或沙箱 JS 后端计算，统一使用 \`useFlow<TInput, TOutput>(flowKey)\` 调用 \`api\` 类业务流（直接在前端拿回后端 \`output\`）。
 - **端侧能力**：\`useSeedCapability\` 仅用于本机自动化/本地文件采集，采集产出的结构化数据应通过 \`useItemMutation().upsertMany()\` 写入 Edge 托管表。
 
 ## 布局与 UI 规范
@@ -323,8 +323,8 @@ export const WORKBENCH_SDK_DTS = `declare module '@workbench/sdk' {
     busy: boolean;
     error: string | null;
   };
-  export function useAction<TInput extends object = Record<string, unknown>, TOutput = unknown>(
-    actionKey: string,
+  export function useFlow<TInput extends object = Record<string, unknown>, TOutput = unknown>(
+    flowKey: string,
   ): {
     run: (input?: TInput) => Promise<TOutput>;
     busy: boolean;

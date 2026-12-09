@@ -158,12 +158,12 @@ export function createHttpTransport(options: HttpTransportOptions): EdgeTranspor
           }`;
           return await callJson<T>(url, { method: 'DELETE' });
         }
-        case 'actions.list': {
+        case 'flows.list': {
           const qs = wbId ? `?workbench_id=${encodeURIComponent(wbId)}` : '';
-          return await callJson<T>(`/api/v1/actions${qs}`);
+          return await callJson<T>(`/api/v1/flows${qs}`);
         }
-        case 'actions.run': {
-          const url = `${webPrefix}/actions/${encodeURIComponent(command.actionKey)}/run`;
+        case 'flows.run': {
+          const url = `${webPrefix}/flows/${encodeURIComponent(command.flowKey)}/run`;
           return await callJson<T>(url, {
             method: 'POST',
             body: JSON.stringify({

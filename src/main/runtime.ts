@@ -5570,7 +5570,7 @@ export class SeedRuntime {
         cmdType === 'items.upsert_many' ||
         cmdType === 'items.update' ||
         cmdType === 'items.delete' ||
-        cmdType === 'actions.run'
+        cmdType === 'flows.run'
       ) {
         // Emit 'all' so secondary tables mutated by collection_hook Flows also refresh in mounted sandboxes.
         this.emit({
