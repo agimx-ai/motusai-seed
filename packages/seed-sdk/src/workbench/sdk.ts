@@ -6,8 +6,8 @@ import {
   useUiLocale,
 } from '../react/i18n/index.js';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { createUnifiedEdgeClient } from '../edge-sdk/client.js';
-import { createBridgeTransport } from '../edge-sdk/transports.js';
+import { createUnifiedEdgeClient } from '../edge/client.js';
+import { createBridgeTransport } from '../edge/transports.js';
 import type {
   EdgeCommand,
   EdgeFilter,
@@ -15,7 +15,7 @@ import type {
   ItemsQuery,
   ItemsQueryResult,
   UploadedFileMeta,
-} from '../edge-sdk/types.js';
+} from '../edge/types.js';
 import type {
   CloudDataRecord,
   DatasetAssetResult,

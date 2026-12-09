@@ -87,10 +87,10 @@
         "default": "./dist/workbench/tools.mjs"
       }
     },
-    "./edge-sdk": {
-      "types": "./dist/edge-sdk/index.d.ts",
-      "import": "./dist/edge-sdk/index.js",
-      "require": "./dist/edge-sdk/index.js"
+    "./edge": {
+      "types": "./dist/edge/index.d.ts",
+      "import": "./dist/edge/index.js",
+      "require": "./dist/edge/index.js"
     }
   },
   "scripts": {

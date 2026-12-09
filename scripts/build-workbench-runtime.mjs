@@ -22,7 +22,7 @@ function browserImportMapExternalsPlugin(specifiers) {
     '@motus-ai/seed-sdk/workbench': join(root, 'packages', 'seed-sdk', 'src', 'workbench', 'index.ts'),
     '@motus-ai/seed-sdk/workbench/ui': join(root, 'packages', 'seed-sdk', 'src', 'workbench', 'ui.tsx'),
     '@motus-ai/seed-sdk/workbench/contracts': join(root, 'packages', 'seed-sdk', 'src', 'workbench', 'contracts.ts'),
-    '@motus-ai/seed-sdk/edge-sdk': join(root, 'packages', 'seed-sdk', 'src', 'edge-sdk', 'index.ts'),
+    '@motus-ai/seed-sdk/edge': join(root, 'packages', 'seed-sdk', 'src', 'edge', 'index.ts'),
     '@motus-ai/seed-sdk/workbench/runtime-docs': join(
       root,
       'packages',

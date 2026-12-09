@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import type { EdgeCommand } from '../edge-sdk/types.js';
+import type { EdgeCommand } from '../edge/types.js';
 
 export const WORKBENCH_API_VERSION = 1 as const;
 

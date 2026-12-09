@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import { readFile, rename } from 'node:fs/promises';
 import { join } from 'node:path';
 import Database from 'better-sqlite3';
-import type { ManagedFieldSpec, ManagedFieldType, SyncCollectionInput } from '@motus-ai/seed-sdk/edge-sdk';
+import type { ManagedFieldSpec, ManagedFieldType, SyncCollectionInput } from '@motus-ai/seed-sdk/edge';
 
 const RESERVED_TABLES = new Set(['_kv', '_wb_kv', 'sqlite_sequence']);
 const RESERVED_SYSTEM_COLUMNS = new Set([
