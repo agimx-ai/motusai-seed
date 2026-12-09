@@ -766,7 +766,7 @@
       "data-dashboard": "数据看板",
       "data-dashboardDesc": "指标卡 + 柱状图 + 数据明细表，适合日报与监控面板",
       "crud-table": "台账管理",
-      "crud-tableDesc": "支持本地 SQLite 增删改查与状态筛选的轻量台账",
+      "crud-tableDesc": "托管业务记录，支持筛选、新建和行内更新",
       "split-workspace": "分栏工作区",
       "split-workspaceDesc": "左侧列表 + 右侧详情/编辑区，适合工单与笔记处理",
       "blank": "空白画布",
@@ -818,7 +818,7 @@
       "stop": "停止",
       "reset": "新建对话",
       "emptyTitle": "告诉 AI 你想构建什么",
-      "emptyHint": "支持增量改版、增删 SQLite 本地字段与实时热重载预览",
+      "emptyHint": "通过暂存校验、Edge 托管数据和即时热更新安全迭代",
       "thinking": "正在思考并规划修改…",
       "reasoningStreaming": "正在思考",
       "thinkingFor": "正在思考 {{duration}}",
@@ -835,7 +835,7 @@
       "suggestions": {
         "dashboard": "帮我把当前页面改造成带顶部统计卡片和筛选栏的数据看板",
         "filter": "加一个关键词搜索框和按状态筛选的切换标签",
-        "form": "加一个新增记录的弹窗表单并持久化到本地 SQLite"
+        "form": "添加弹窗表单，将新记录写入 Edge 托管业务表"
       }
     },
     "thinking": {
@@ -931,7 +931,7 @@
       "fieldsMore": " 等 {{count}} 个"
     },
     "deleteApp": "删除应用",
-    "deleteConfirm": "确定删除微应用「{{name}}」？本地源码与 SQLite 数据将被移除。",
+    "deleteConfirm": "确定删除微应用「{{name}}」？其本地文件将被移除。",
     "copilot": {
       "history": "最近对话",
       "historyEmpty": "暂无历史对话",
@@ -984,7 +984,8 @@
         "seedMono": "纯净素雅",
         "sageClarity": "清雅青翠",
         "slatePrecision": "精密分析"
-      }
+      },
+      "statelessModeHint": "当前未连接企业云端 Edge，新工作台仅支持无持久化页面看板；连接 Edge 后启用托管业务表与业务流。"
     },
     "modelCapabilities": {
       "textOnly": "仅文本",
@@ -1211,7 +1212,8 @@
       "close": "关闭",
       "cancel": "取消",
       "save": "保存",
-      "saving": "保存中…"
+      "saving": "保存中…",
+      "deleteConfirmButton": "确认删除"
     },
     "assistant": {
       "copilotTitle": "业务助手",
@@ -1347,6 +1349,13 @@
       "emptyPrompt": "请输入指令后再发送。",
       "buildFailed": "AI 构建运行失败。",
       "sandboxNotReady": "工作台沙箱尚未就绪，无法执行动作。"
+    },
+    "deleteConfirmTitle": "删除工作台",
+    "deleteDropCloudCheckbox": "同时删除 Edge 云端工作台及其托管业务表",
+    "migration": {
+      "legacySqliteBanner": "检测到旧版工作台本地数据（{{tables}} 张表 · {{rows}} 条记录），本地 SQLite 写入已停用，请迁移到 Edge 托管业务表。",
+      "migrateButton": "迁移到 Edge",
+      "toastSuccess": "已将 {{tables}} 张本地旧表（{{rows}} 条记录）迁移至 Edge 托管业务表"
     }
   },
   "startup": "正在启动…"

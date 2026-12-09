@@ -766,7 +766,7 @@
       "data-dashboard": "Data Dashboard",
       "data-dashboardDesc": "KPI cards, bar chart, and detail table for daily reports and monitoring",
       "crud-table": "CRUD Ledger",
-      "crud-tableDesc": "Local SQLite records with filtering, creation, and inline updates",
+      "crud-tableDesc": "Managed records with filtering, creation, and inline updates",
       "split-workspace": "Split Workspace",
       "split-workspaceDesc": "Master-detail split pane for tickets, records, and structured notes",
       "blank": "Blank Canvas",
@@ -818,7 +818,7 @@
       "stop": "Stop",
       "reset": "New chat",
       "emptyTitle": "What would you like to build?",
-      "emptyHint": "Iterates safely with staged verification, local SQLite, and instant HMR",
+      "emptyHint": "Iterates safely with staged verification, Edge-managed data, and instant HMR",
       "thinking": "Planning changes…",
       "reasoningStreaming": "Thinking",
       "thinkingFor": "Thinking for {{duration}}",
@@ -835,7 +835,7 @@
       "suggestions": {
         "dashboard": "Turn this app into a clean dashboard with KPI cards and a filter bar",
         "filter": "Add keyword search and status filter tabs",
-        "form": "Add a modal form to create records in local SQLite"
+        "form": "Add a modal form to create records in an Edge-managed collection"
       }
     },
     "thinking": {
@@ -931,7 +931,7 @@
       "fieldsMore": " ({{count}} total)"
     },
     "deleteApp": "Delete app",
-    "deleteConfirm": "Delete micro-app “{{name}}”? Its local source and SQLite data will be removed.",
+    "deleteConfirm": "Delete micro-app “{{name}}”? Its local files will be removed.",
     "copilot": {
       "history": "Recent chats",
       "historyEmpty": "No recent chats yet",
@@ -984,7 +984,8 @@
         "seedMono": "Monochrome",
         "sageClarity": "Sage Clarity",
         "slatePrecision": "Slate Precision"
-      }
+      },
+      "statelessModeHint": "Not connected to enterprise Edge. New workbenches can display pages without persistent storage. Connect Edge to enable managed data and flows."
     },
     "modelCapabilities": {
       "textOnly": "Text",
@@ -1211,7 +1212,8 @@
       "close": "Close",
       "cancel": "Cancel",
       "save": "Save",
-      "saving": "Saving…"
+      "saving": "Saving…",
+      "deleteConfirmButton": "Confirm deletion"
     },
     "assistant": {
       "copilotTitle": "Assistant",
@@ -1347,6 +1349,13 @@
       "emptyPrompt": "Enter a message before sending.",
       "buildFailed": "AI build run failed.",
       "sandboxNotReady": "Workbench sandbox is not ready yet."
+    },
+    "deleteConfirmTitle": "Delete workbench",
+    "deleteDropCloudCheckbox": "Also delete the Edge cloud workbench and its managed collections",
+    "migration": {
+      "legacySqliteBanner": "Legacy local data detected ({{tables}} tables · {{rows}} records). Local SQLite writes are disabled. Migrate this data to Edge-managed collections.",
+      "migrateButton": "Migrate to Edge",
+      "toastSuccess": "Migrated {{tables}} legacy tables ({{rows}} records) to Edge-managed collections"
     }
   },
   "startup": "Starting…"
