@@ -2535,6 +2535,7 @@ export function WorkbenchAssistantPanel({
           setMentionMatch(null);
         }}
         placement="top"
+        horizontalInsetClass={isFloatingCopilot ? 'left-2.5 right-2.5' : undefined}
       />
       {!isCopilot && (
         <WorkbenchSlashCommandPopover

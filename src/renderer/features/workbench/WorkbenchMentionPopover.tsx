@@ -20,6 +20,7 @@ type WorkbenchMentionPopoverProps = {
   onRefresh: () => void;
   onClose: () => void;
   placement?: 'top' | 'bottom';
+  horizontalInsetClass?: string;
 };
 
 export function WorkbenchMentionPopover({
@@ -34,6 +35,7 @@ export function WorkbenchMentionPopover({
   onRefresh,
   onClose,
   placement = 'bottom',
+  horizontalInsetClass = 'left-0 right-0',
 }: WorkbenchMentionPopoverProps) {
   const { t } = useTranslation();
   const rootRef = useRef<HTMLDivElement>(null);
@@ -71,8 +73,8 @@ export function WorkbenchMentionPopover({
 
   const positionClass =
     placement === 'top'
-      ? 'bottom-full left-0 right-0 mb-2'
-      : 'top-full left-0 right-0 mt-2';
+      ? `bottom-full ${horizontalInsetClass} mb-2`
+      : `top-full ${horizontalInsetClass} mt-2`;
 
   const groupHeaderText = catalog?.factoryName || t('workbench.mention.datasetsGroup');
 
