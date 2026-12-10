@@ -7,6 +7,7 @@ import {
   useCloudCollection,
   useDatasetQuery,
   useItems,
+  useTableMutation,
 } from '../src/workbench/sdk.js';
 
 describe('workbench SDK hooks resilience (stable refs, auth circuit breaker, dedup, visibility pause)', () => {
@@ -179,5 +180,67 @@ describe('workbench SDK hooks resilience (stable refs, auth circuit breaker, ded
       await vi.advanceTimersByTimeAsync(20);
     });
     expect(callCount).toBe(2);
+  });
+
+  it('keeps useTableMutation references stable and coalesces rapid sequential writes into a single collection refetch', async () => {
+    vi.useFakeTimers();
+    let queryCount = 0;
+    let insertCount = 0;
+
+    setWorkbenchBridgeTransport(async (request) => {
+      if (request.type === 'edge.command' && request.command.type === 'items.query') {
+        queryCount += 1;
+        return {
+          collection: 'role_scoring_configs',
+          kind: 'managed_collection',
+          read_only: false,
+          rows: [],
+          total: 0,
+          has_more: false,
+          next_cursor: null,
+          page: 1,
+          page_size: 20,
+          fetched_at: new Date().toISOString(),
+        };
+      }
+      if (request.type === 'edge.command' && request.command.type === 'items.create') {
+        insertCount += 1;
+        return {
+          collection: 'role_scoring_configs',
+          rows: [{ id: `cfg-${insertCount}` }],
+          inserted: 1,
+          updated: 0,
+        };
+      }
+      throw new Error(`Unexpected request: ${JSON.stringify(request)}`);
+    });
+
+    const queryHook = renderHook(() => useItems('role_scoring_configs'));
+    const mutHook = renderHook(() => useTableMutation<{ id: string }>('role_scoring_configs'));
+
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(queryCount).toBe(1);
+
+    const firstMut = mutHook.result.current;
+    mutHook.rerender();
+    expect(mutHook.result.current).toBe(firstMut);
+    expect(mutHook.result.current.insert).toBe(firstMut.insert);
+
+    await act(async () => {
+      for (let i = 0; i < 5; i++) {
+        await mutHook.result.current.insert({ id: `cfg-${i}` });
+      }
+    });
+    expect(insertCount).toBe(5);
+    expect(queryCount).toBe(1);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(60);
+    });
+    expect(queryCount).toBe(2);
+    expect(queryHook.result.current.error).toBeNull();
   });
 });

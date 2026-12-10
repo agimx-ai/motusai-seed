@@ -146,4 +146,42 @@ describe('createDraftWorkbenchCoordinator', () => {
     await expect(ensure('app-retry', { throwIfUnavailable: true })).resolves.toBe('wb-recovered');
     expect(createDraft).toHaveBeenCalledTimes(1);
   });
+
+  it('caches resolved workbenchId in memory across subsequent calls and clears on invalidate()', async () => {
+    let manifest = makeManifest(['app-cached']);
+    manifest.apps[0] = {
+      ...manifest.apps[0]!,
+      cloud: {
+        workbenchId: 'wb-1',
+        dataSpaceId: null,
+        status: 'draft',
+        role: 'owner',
+        permission: 'owner',
+        dataAccess: 'read_write',
+        headSeq: 0,
+        isFork: false,
+      },
+    };
+    const readManifest = vi.fn(async () => structuredClone(manifest));
+    const ensure = createDraftWorkbenchCoordinator({
+      readManifest,
+      writeManifest: async () => undefined,
+      readReferencedDatasets: async () => [],
+      isCloudAvailable: async () => true,
+      createDraft: vi.fn(),
+    });
+
+    await expect(ensure('app-cached')).resolves.toBe('wb-1');
+    await expect(ensure('app-cached')).resolves.toBe('wb-1');
+    await expect(ensure('app-cached')).resolves.toBe('wb-1');
+    expect(readManifest).toHaveBeenCalledTimes(1);
+
+    manifest.apps[0] = {
+      ...manifest.apps[0]!,
+      cloud: { ...manifest.apps[0]!.cloud!, workbenchId: 'wb-2' },
+    };
+    ensure.invalidate('app-cached');
+    await expect(ensure('app-cached')).resolves.toBe('wb-2');
+    expect(readManifest).toHaveBeenCalledTimes(2);
+  });
 });

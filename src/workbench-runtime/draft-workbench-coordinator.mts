@@ -23,16 +23,30 @@ export type DraftWorkbenchCoordinatorDeps = {
   deleteDraft?: (workbenchId: string) => Promise<void>;
 };
 
-export function createDraftWorkbenchCoordinator(deps: DraftWorkbenchCoordinatorDeps) {
+export type DraftWorkbenchCoordinator = ((
+  appId: string,
+  options?: { throwIfUnavailable?: boolean },
+) => Promise<string | null>) & {
+  invalidate: (appId?: string) => void;
+};
+
+export function createDraftWorkbenchCoordinator(deps: DraftWorkbenchCoordinatorDeps): DraftWorkbenchCoordinator {
   const pending = new Map<string, Promise<EnsureDraftWorkbenchOutcome>>();
+  const resolvedCache = new Map<string, string>();
 
   async function ensureInner(appId: string): Promise<EnsureDraftWorkbenchOutcome> {
+    const cachedWorkbenchId = resolvedCache.get(appId);
+    if (cachedWorkbenchId) {
+      return { kind: 'ok', workbenchId: cachedWorkbenchId };
+    }
     const manifest = await deps.readManifest();
     const entry = manifest.apps.find((item) => item.id === appId);
     if (!entry) {
+      resolvedCache.delete(appId);
       return { kind: 'app_not_found' };
     }
     if (entry.cloud?.workbenchId) {
+      resolvedCache.set(appId, entry.cloud.workbenchId);
       return { kind: 'ok', workbenchId: entry.cloud.workbenchId };
     }
     if (!(await deps.isCloudAvailable())) {
@@ -54,6 +68,7 @@ export function createDraftWorkbenchCoordinator(deps: DraftWorkbenchCoordinatorD
     const latestManifest = await deps.readManifest();
     const stillPresent = latestManifest.apps.some((item) => item.id === appId);
     if (!stillPresent) {
+      resolvedCache.delete(appId);
       // Local app was deleted while createDraft was in flight: clean up the newly created orphan draft.
       await deps.deleteDraft?.(created.workbenchId).catch(() => undefined);
       return { kind: 'app_not_found' };
@@ -74,13 +89,17 @@ export function createDraftWorkbenchCoordinator(deps: DraftWorkbenchCoordinatorD
       item.id === appId ? { ...item, cloud: draftBinding, updatedAt: new Date().toISOString() } : item,
     );
     await deps.writeManifest(latestManifest);
+    resolvedCache.set(appId, created.workbenchId);
     return { kind: 'ok', workbenchId: created.workbenchId };
   }
 
-  return async function ensureDraftWorkbench(
+  const ensureDraftWorkbench = async function ensureDraftWorkbench(
     appId: string,
     options?: { throwIfUnavailable?: boolean },
   ): Promise<string | null> {
+    const cached = resolvedCache.get(appId);
+    if (cached) return cached;
+
     let promise = pending.get(appId);
     if (!promise) {
       promise = ensureInner(appId).finally(() => {
@@ -108,5 +127,12 @@ export function createDraftWorkbenchCoordinator(deps: DraftWorkbenchCoordinatorD
       );
     }
     return null;
+  } as DraftWorkbenchCoordinator;
+
+  ensureDraftWorkbench.invalidate = (appId?: string) => {
+    if (appId) resolvedCache.delete(appId);
+    else resolvedCache.clear();
   };
+
+  return ensureDraftWorkbench;
 }

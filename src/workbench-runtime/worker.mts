@@ -483,7 +483,7 @@ async function persistPendingAdoptedUpstreamCommit(
     return { ...item, cloud: nextCloud };
   });
   if (changed) {
-    await writeWorkbenchManifest(rootDir, manifest);
+    await persistWorkbenchManifest(rootDir, manifest);
   }
 }
 
@@ -538,6 +538,14 @@ const ensureDraftWorkbench = createDraftWorkbenchCoordinator({
   },
 });
 
+async function persistWorkbenchManifest(
+  targetRootDir: string,
+  manifest: Parameters<typeof writeWorkbenchManifest>[1],
+): Promise<void> {
+  await writeWorkbenchManifest(targetRootDir, manifest);
+  ensureDraftWorkbench.invalidate();
+}
+
 async function startRuntime(config: WorkbenchRuntimeStartConfig): Promise<void> {
   startConfig = config;
   await bootstrapWorkbench({ rootDir: config.rootDir });
@@ -591,7 +599,7 @@ async function publishArtifacts(
     ? manifest.apps.map((item) => (item.id === appId ? nextEntry : item))
     : [...manifest.apps, nextEntry];
   manifest.activeAppId = appId;
-  await writeWorkbenchManifest(rootDir, manifest);
+  await persistWorkbenchManifest(rootDir, manifest);
 
   const commitOid = await commitWorkbenchApp({
     rootDir,
@@ -702,7 +710,7 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
           const entry = manifest.apps.find((item) => item.id === generated.meta.id);
           if (entry) {
             entry.theme = parsedTheme;
-            await writeWorkbenchManifest(rootDir, manifest);
+            await persistWorkbenchManifest(rootDir, manifest);
           }
         }
       }
@@ -745,7 +753,7 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
       const manifest = await readWorkbenchManifest(rootDir);
       manifest.apps = manifest.apps.filter((item) => item.id !== appId);
       if (manifest.activeAppId === appId) manifest.activeAppId = manifest.apps[0]?.id;
-      await writeWorkbenchManifest(rootDir, manifest);
+      await persistWorkbenchManifest(rootDir, manifest);
       return await buildSnapshot();
     }
     case 'app.update': {
@@ -810,7 +818,7 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
           }
         }
       }
-      await writeWorkbenchManifest(rootDir, manifest);
+      await persistWorkbenchManifest(rootDir, manifest);
       if (renamed && fs.existsSync(join(rootDir, 'apps', appId))) {
         await commitWorkbenchApp({ rootDir, appId, message: `chore(${appId}): rename workbench app` });
       }
@@ -855,7 +863,7 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
         updatedAt: new Date().toISOString(),
       };
       manifest.folders = [...folders, folder];
-      await writeWorkbenchManifest(rootDir, manifest);
+      await persistWorkbenchManifest(rootDir, manifest);
       return { folder, snapshot: await buildSnapshot() };
     }
     case 'folder.update': {
@@ -897,7 +905,7 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
       const treeErr = validateFolderTree(folders);
       if (treeErr) throw new Error(treeErr);
       manifest.folders = folders;
-      await writeWorkbenchManifest(rootDir, manifest);
+      await persistWorkbenchManifest(rootDir, manifest);
       return await buildSnapshot();
     }
     case 'folder.delete': {
@@ -915,7 +923,7 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
         delete manifest.folders;
       }
       manifest.apps = nextTree.apps;
-      await writeWorkbenchManifest(rootDir, manifest);
+      await persistWorkbenchManifest(rootDir, manifest);
       return await buildSnapshot();
     }
     case 'tree.reorder': {
@@ -977,7 +985,7 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
         delete manifest.folders;
       }
       manifest.apps = nextApps;
-      await writeWorkbenchManifest(rootDir, manifest);
+      await persistWorkbenchManifest(rootDir, manifest);
       return await buildSnapshot();
     }
     case 'app.select': {
@@ -987,7 +995,7 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
         throw Object.assign(new Error(`Workbench app not found: ${appId}`), { code: 'workbench_app_not_found' });
       }
       manifest.activeAppId = appId;
-      await writeWorkbenchManifest(rootDir, manifest);
+      await persistWorkbenchManifest(rootDir, manifest);
       if (!publishedBundles.has(appId)) {
         await compileAndCachePublished(appId);
       }
@@ -1616,7 +1624,7 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
         manifest.apps = manifest.apps.map((item) =>
           item.id === appId ? { ...item, cloud: cloudBinding, updatedAt: new Date().toISOString() } : item,
         );
-        await writeWorkbenchManifest(rootDir, manifest);
+        await persistWorkbenchManifest(rootDir, manifest);
         return { mode: 'created', cloud: cloudBinding, workbench: created.workbench };
       }
 
@@ -1647,7 +1655,7 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
       manifest.apps = manifest.apps.map((item) =>
         item.id === appId ? { ...item, cloud: updatedBinding, updatedAt: new Date().toISOString() } : item,
       );
-      await writeWorkbenchManifest(rootDir, manifest);
+      await persistWorkbenchManifest(rootDir, manifest);
       return { mode: 'committed', cloud: updatedBinding, ...pushed };
     }
     case 'cloud.local_status': {
@@ -1755,7 +1763,7 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
             ? { ...item, cloud: { ...item.cloud, webUrl: updated.web_url } }
             : item,
         );
-        await writeWorkbenchManifest(rootDir, manifest);
+        await persistWorkbenchManifest(rootDir, manifest);
       }
       return updated;
     }
@@ -1925,7 +1933,7 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
         item.id === localAppId ? { ...item, cloud: binding } : item,
       );
       updatedManifest.activeAppId = localAppId;
-      await writeWorkbenchManifest(rootDir, updatedManifest);
+      await persistWorkbenchManifest(rootDir, updatedManifest);
       return { appId: localAppId, cloud: binding, workbench: detail.workbench };
     }
     case 'cloud.refresh_access': {
@@ -1979,7 +1987,7 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
       freshManifest.apps = freshManifest.apps.map((item) =>
         item.id === appId ? { ...item, cloud: nextCloud } : item,
       );
-      await writeWorkbenchManifest(rootDir, freshManifest);
+      await persistWorkbenchManifest(rootDir, freshManifest);
       return { updated: true, cloud: nextCloud };
     }
     case 'cloud.sync_status': {
@@ -2400,7 +2408,7 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
         nextManifest.apps = nextManifest.apps.map((item) =>
           item.id === appId ? { ...item, migratedToEdgeAt: now, updatedAt: now } : item,
         );
-        await writeWorkbenchManifest(rootDir, nextManifest);
+        await persistWorkbenchManifest(rootDir, nextManifest);
       }
       return {
         ...migration,

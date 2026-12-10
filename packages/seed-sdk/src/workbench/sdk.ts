@@ -32,6 +32,7 @@ import {
 const EMPTY_ROWS: readonly never[] = Object.freeze([]);
 const EDGE_AUTH_PROBE_COOLDOWN_MS = 5_000;
 const EDGE_MAX_BACKOFF_MS = 60_000;
+const LOCAL_INVALIDATION_DEBOUNCE_MS = 50;
 
 export type WorkbenchBridgeTransport = (request: WorkbenchBridgeRequest) => Promise<unknown>;
 
@@ -39,6 +40,10 @@ let activeTransport: WorkbenchBridgeTransport | null = null;
 let edgeAuthBreaker: { message: string; openedAt: number } | null = null;
 const inFlightReadItems = new Map<string, Promise<ItemsQueryResult<unknown>>>();
 const sandboxVisibilityListeners = new Set<(visible: boolean) => void>();
+const pendingLocalInvalidations = new Map<
+  string,
+  { event: WorkbenchDataInvalidationEvent; timer: ReturnType<typeof setTimeout> }
+>();
 
 function readCurrentSandboxVisibility(): boolean {
   if (typeof window === 'undefined') return true;
@@ -74,6 +79,8 @@ function isDeterministicAuthError(cause: unknown): boolean {
 export function resetWorkbenchSdkRuntimeStateForTest(): void {
   edgeAuthBreaker = null;
   inFlightReadItems.clear();
+  for (const entry of pendingLocalInvalidations.values()) clearTimeout(entry.timer);
+  pendingLocalInvalidations.clear();
   currentSandboxVisible = readCurrentSandboxVisibility();
 }
 
@@ -126,6 +133,20 @@ function emitLocalInvalidation(event: WorkbenchDataInvalidationEvent): void {
       // Ignore individual listener failures.
     }
   }
+}
+
+function scheduleLocalInvalidation(
+  event: WorkbenchDataInvalidationEvent,
+  delayMs = LOCAL_INVALIDATION_DEBOUNCE_MS,
+): void {
+  const key = `${event.scope}:${event.target ?? '*'}`;
+  const prev = pendingLocalInvalidations.get(key);
+  if (prev) clearTimeout(prev.timer);
+  const timer = setTimeout(() => {
+    pendingLocalInvalidations.delete(key);
+    emitLocalInvalidation(event);
+  }, delayMs);
+  pendingLocalInvalidations.set(key, { event, timer });
 }
 
 function ensureSandboxMessageListener(): void {
@@ -523,7 +544,7 @@ export function useItemMutation<TRow extends object = Record<string, unknown>>(
       setError(null);
       try {
         const res = await work();
-        emitLocalInvalidation({ scope: 'collection', target: collection });
+        scheduleLocalInvalidation({ scope: 'collection', target: collection });
         return res;
       } catch (cause) {
         setError(cause instanceof Error ? cause.message : String(cause));
@@ -562,7 +583,10 @@ export function useItemMutation<TRow extends object = Record<string, unknown>>(
     [collection, run],
   );
 
-  return { create, upsertMany, update, remove, busy, error };
+  return useMemo(
+    () => ({ create, upsertMany, update, remove, busy, error }),
+    [create, upsertMany, update, remove, busy, error],
+  );
 }
 
 /**
@@ -836,16 +860,25 @@ export function useTableQuery<TRow extends object = Record<string, unknown>>(
 /** @internal Legacy runtime alias — redirects to Edge Managed Collections via `useItemMutation`. */
 export function useTableMutation<TRow extends object = Record<string, unknown>>(table: string) {
   const mut = useItemMutation<TRow>(table);
-  return {
-    insert: async (row: Partial<TRow>) => ({ row: await mut.create(row) }),
-    update: async (id: string | number, patch: Partial<TRow>) => ({ row: await mut.update(id, patch) }),
-    remove: async (id: string | number) => {
+  const insert = useCallback(
+    async (row: Partial<TRow>) => ({ row: await mut.create(row) }),
+    [mut.create],
+  );
+  const update = useCallback(
+    async (id: string | number, patch: Partial<TRow>) => ({ row: await mut.update(id, patch) }),
+    [mut.update],
+  );
+  const remove = useCallback(
+    async (id: string | number) => {
       const r = await mut.remove(id);
       return { deleted: Boolean(r?.deleted) };
     },
-    busy: mut.busy,
-    error: mut.error,
-  };
+    [mut.remove],
+  );
+  return useMemo(
+    () => ({ insert, update, remove, busy: mut.busy, error: mut.error }),
+    [insert, update, remove, mut.busy, mut.error],
+  );
 }
 
 /** @internal Legacy runtime alias — redirects to `useItems`. */
