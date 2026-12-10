@@ -18,6 +18,7 @@ import {
 const BUILTIN_WORKBENCH_TOOLS = [
   'workbench_create_app',
   'workbench_inspect',
+  'workbench_read_file',
   'workbench_inspect_page',
   'workbench_install_packages',
   'workbench_write_staging',
@@ -66,7 +67,19 @@ describe('workbench tool presentation & i18n', () => {
     expect(formatWorkbenchToolTitle('workbench_query_dataset', zh.t.bind(zh))).toBe('查询企业数据');
     expect(formatWorkbenchToolTitle('workbench_list_actions', zh.t.bind(zh))).toBe('查看页面可用操作');
     expect(formatWorkbenchToolTitle('workbench_query_dataset', en.t.bind(en))).toBe('Query enterprise data');
+    expect(formatWorkbenchToolTitle('workbench_read_file', zh.t.bind(zh))).toBe('读取源码文件');
+    expect(formatWorkbenchToolTitle('workbench_read_file', en.t.bind(en))).toBe('Read source file');
     expect(formatWorkbenchToolTitle('custom_erp_sync', zh.t.bind(zh))).toBe('custom_erp_sync');
+    expect(
+      summarizeWorkbenchToolOutcome(
+        'workbench_read_file',
+        { path: 'App.tsx', startLine: 1, endLine: 400 },
+        { path: 'App.tsx', startLine: 1, endLine: 400 },
+        false,
+        false,
+        zh.t.bind(zh),
+      ),
+    ).toMatchObject({ target: 'App.tsx', badge: 'L1-400', failed: false });
   });
 
   it('produces localized concise summaries for copilot tools in zh-CN and en-US', async () => {

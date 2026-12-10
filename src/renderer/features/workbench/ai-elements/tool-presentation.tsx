@@ -164,6 +164,7 @@ const GENERIC_TOOL_ICON_MAP: Record<string, () => ReactNode> = {
 const WORKBENCH_TOOL_TABLE: Record<string, ToolEntry> = {
   workbench_create_app: { labelKey: 'workbench.tools.createApp', iconKey: 'icon:sparkles', icon: () => <Sparkles size={12} /> },
   workbench_inspect: { labelKey: 'workbench.tools.inspect', iconKey: 'icon:search', icon: () => <Search size={12} /> },
+  workbench_read_file: { labelKey: 'workbench.tools.readFile', iconKey: 'icon:file-text', icon: () => <FileText size={12} /> },
   workbench_inspect_page: { labelKey: 'workbench.tools.inspectPage', iconKey: 'icon:eye', icon: () => <Eye size={12} /> },
   workbench_install_packages: { labelKey: 'workbench.tools.installPackages', iconKey: 'icon:package', icon: () => <Package size={12} /> },
   workbench_write_staging: { labelKey: 'workbench.tools.writeStaging', iconKey: 'icon:file-code', icon: () => <FileCode2 size={12} /> },
@@ -415,6 +416,30 @@ export function summarizeWorkbenchToolOutcome(
       ? String(t('workbench.tools.summary.issuesToFix', { count: issuesCount }))
       : String(t('workbench.tools.summary.waitingFix'));
     return makeOutcome('', badge, true);
+  }
+
+  if (toolName === 'workbench_read_file') {
+    const filePath =
+      (typeof out?.path === 'string' && out.path) || (typeof inp?.path === 'string' && inp.path) || '';
+    const startLine =
+      typeof out?.startLine === 'number'
+        ? out.startLine
+        : typeof inp?.startLine === 'number'
+          ? inp.startLine
+          : undefined;
+    const endLine =
+      typeof out?.endLine === 'number'
+        ? out.endLine
+        : typeof inp?.endLine === 'number'
+          ? inp.endLine
+          : undefined;
+    const badge =
+      startLine !== undefined && endLine !== undefined && endLine >= startLine
+        ? `L${startLine}-${endLine}`
+        : startLine !== undefined
+          ? `L${startLine}+`
+          : '';
+    return makeOutcome(filePath, badge);
   }
 
   if (toolName === 'workbench_inspect') {

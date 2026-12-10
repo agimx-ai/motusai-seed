@@ -55,6 +55,42 @@ function formatToolJson(value: unknown): string {
   return raw.length > 24_000 ? `${raw.slice(0, 24_000)}\n...[truncated]` : raw;
 }
 
+const INSPECT_MAX_JSON_CHARS = 48_000;
+const INSPECT_INLINE_FILE_LIMIT = 8_000;
+
+function formatInspectToolResult(value: unknown): string {
+  const raw = JSON.stringify(value, null, 2) ?? 'null';
+  if (raw.length <= INSPECT_MAX_JSON_CHARS || !value || typeof value !== 'object') {
+    return raw;
+  }
+
+  const clone: Record<string, unknown> = { ...(value as Record<string, unknown>) };
+  const rawApp = clone.app;
+  if (rawApp && typeof rawApp === 'object') {
+    const appClone: Record<string, unknown> = { ...(rawApp as Record<string, unknown>) };
+    const replaceOversizedFiles = (bucketKey: 'files' | 'stagingFiles', sourceHint: 'auto' | 'staging') => {
+      const bucket = appClone[bucketKey];
+      if (!bucket || typeof bucket !== 'object' || Array.isArray(bucket)) return;
+      const nextBucket: Record<string, string> = {};
+      for (const [rel, content] of Object.entries(bucket as Record<string, unknown>)) {
+        if (typeof content === 'string' && content.length > INSPECT_INLINE_FILE_LIMIT) {
+          const lineCount = content.replace(/\r\n/g, '\n').split('\n').length;
+          nextBucket[rel] =
+            `[Omitted from workbench_inspect (${content.length} chars, ${lineCount} lines). Call workbench_read_file({ path: ${JSON.stringify(rel)}, source: "${sourceHint}", startLine: 1, endLine: 400 }) to read completely without truncation.]`;
+        } else if (typeof content === 'string') {
+          nextBucket[rel] = content;
+        }
+      }
+      appClone[bucketKey] = nextBucket;
+    };
+    replaceOversizedFiles('files', 'auto');
+    replaceOversizedFiles('stagingFiles', 'staging');
+    clone.app = appClone;
+  }
+
+  return JSON.stringify(clone, null, 2) ?? raw;
+}
+
 function resolveScopedAppId(boundAppId: string, requested?: string, required = true): string {
   const candidate = requested?.trim() || '';
   if (boundAppId) {
@@ -594,10 +630,10 @@ export function buildWorkbenchBuildTools(
       name: 'workbench_inspect',
       label: 'Inspect Workbench App',
       description:
-        'Read current app metadata, source files (optionally filtered via `files`), Edge Managed Collections & Flows catalog (`edgeCatalog`), recent git commits, lastRuntimeError, `_runtime/data-catalog.md`, `_runtime/ui-catalog.md`, OR exact TypeScript definitions for specific `@workbench/ui` components / `@workbench/sdk` hooks via `runtimeSymbols` (fast on-demand lookup without loading app source files). Prefer passing `files` (e.g. ["App.tsx"]) when inspecting source or `runtimeSymbols` (e.g. ["DataTable", "Combobox", "useItems", "useFlow"]) when verifying component Props or Hook signatures.',
+        'Read current app metadata, `fileList` with per-file `fileStats` (line/char counts), Edge Managed Collections & Flows catalog (`edgeCatalog`), pending `upstreamSync` manifest if any, recent git commits, lastRuntimeError, `_runtime/data-catalog.md`, `_runtime/ui-catalog.md`, OR exact TypeScript definitions for specific `@workbench/ui` components / `@workbench/sdk` hooks via `runtimeSymbols` (fast on-demand lookup without loading app source files). Prefer `workbench_read_file` to read complete app source files (including large files like App.tsx and upstream merge snapshots) without truncation.',
       parameters: Type.Object({
         appId: Type.Optional(Type.String()),
-        files: Type.Optional(Type.Array(Type.String({ description: 'Optional subset of relative file paths to return contents for (e.g. ["App.tsx"]).' }))),
+        files: Type.Optional(Type.Array(Type.String({ description: 'Optional subset of relative small file paths to return contents for (e.g. ["meta.json"]). For large source files prefer workbench_read_file.' }))),
         runtimeSymbols: Type.Optional(
           Type.Array(
             Type.String({
@@ -631,7 +667,7 @@ export function buildWorkbenchBuildTools(
             ? (result.runtimeDeclarations as Record<string, unknown>)
             : null;
         return {
-          content: [{ type: 'text' as const, text: formatToolJson(result) }],
+          content: [{ type: 'text' as const, text: formatInspectToolResult(result) }],
           details: {
             ...(appObj?.appId
               ? { app: { appId: appObj.appId } }
@@ -653,6 +689,82 @@ export function buildWorkbenchBuildTools(
                   automationCount: Array.isArray(ec.automations) ? ec.automations.length : 0,
                 }
               : {}),
+          },
+        };
+      },
+    }),
+    defineTool({
+      name: 'workbench_read_file',
+      label: 'Read Workbench Source File',
+      description:
+        'Read a workbench source file completely with line numbers and explicit pagination (never silently truncated). Supports `source`: "auto" (staging if edited, else published), "staging", "published", "upstream" (upstream latest version during fork merge), and "upstream_base" (common ancestor during conflict merge).',
+      parameters: Type.Object({
+        appId: Type.Optional(Type.String()),
+        path: Type.String({
+          description: 'Relative file path inside the workbench app, e.g. "App.tsx" or "src/planning.js".',
+        }),
+        source: Type.Optional(
+          Type.Union([
+            Type.Literal('auto'),
+            Type.Literal('staging'),
+            Type.Literal('published'),
+            Type.Literal('upstream'),
+            Type.Literal('upstream_base'),
+          ]),
+        ),
+        startLine: Type.Optional(Type.Number({ description: '1-based start line (default 1).' })),
+        endLine: Type.Optional(
+          Type.Number({ description: '1-based inclusive end line (up to 800 lines per call).' }),
+        ),
+      }),
+      execute: async (_id, params, signal) => {
+        const scopedAppId = resolveScopedAppId(boundAppId, params.appId);
+        const res = (await invoke(
+          {
+            type: 'app.read_file',
+            appId: scopedAppId,
+            path: params.path,
+            ...(params.source ? { source: params.source } : {}),
+            ...(params.startLine !== undefined ? { startLine: params.startLine } : {}),
+            ...(params.endLine !== undefined ? { endLine: params.endLine } : {}),
+          },
+          signal,
+        )) as {
+          appId: string;
+          path: string;
+          source: string;
+          totalLines: number;
+          totalChars: number;
+          startLine: number;
+          endLine: number;
+          hasMore: boolean;
+          nextStartLine: number | null;
+          lines: string[];
+        };
+        const width = Math.max(2, String(Math.max(res.endLine, 1)).length);
+        const numbered = res.lines
+          .map((line, idx) => `${String(res.startLine + idx).padStart(width, ' ')} | ${line}`)
+          .join('\n');
+        const header = [
+          `File: ${res.path} (source: ${res.source}, lines ${res.startLine}-${res.endLine} of ${res.totalLines}, ${res.totalChars} chars)`,
+          ...(res.hasMore && res.nextStartLine !== null
+            ? [
+                `[More lines available: call workbench_read_file({ path: ${JSON.stringify(res.path)}, source: "${res.source}", startLine: ${res.nextStartLine} })]`,
+              ]
+            : []),
+        ].join('\n');
+        const text = numbered ? `${header}\n${numbered}` : `${header}\n[Empty slice]`;
+        return {
+          content: [{ type: 'text' as const, text }],
+          details: {
+            appId: res.appId,
+            path: res.path,
+            source: res.source,
+            startLine: res.startLine,
+            endLine: res.endLine,
+            totalLines: res.totalLines,
+            totalChars: res.totalChars,
+            hasMore: res.hasMore,
           },
         };
       },
@@ -854,10 +966,24 @@ export function buildWorkbenchBuildTools(
           description:
             'Map of relative file path (e.g. "App.tsx", "schema.ts", "components/MetricsSection.tsx") to full file contents.',
         }),
+        deleteFiles: Type.Optional(
+          Type.Array(
+            Type.String({
+              description: 'Optional relative file paths to delete from staging (cannot delete meta.json or App.tsx).',
+            }),
+          ),
+        ),
       }),
       execute: async (_id, params, signal) =>
         callTool(
-          { type: 'staging.write', appId: resolveScopedAppId(boundAppId, params.appId), files: params.files },
+          {
+            type: 'staging.write',
+            appId: resolveScopedAppId(boundAppId, params.appId),
+            files: params.files,
+            ...(Array.isArray(params.deleteFiles) && params.deleteFiles.length
+              ? { deleteFiles: params.deleteFiles }
+              : {}),
+          },
           signal,
         ),
     }),

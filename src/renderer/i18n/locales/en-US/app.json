@@ -857,6 +857,7 @@
     "tools": {
       "createApp": "Create workbench",
       "inspect": "Review current page",
+      "readFile": "Read source file",
       "inspectPage": "Inspect rendered page",
       "installPackages": "Install packages",
       "writeStaging": "Update page content",
@@ -1154,6 +1155,8 @@
       "bannerAllowCopy": "Copy allowed",
       "bannerUpstreamUpdates": "Original workbench “{{title}}” has {{count}} new updates — let AI review and merge them",
       "bannerMergeWithAi": "Merge with AI",
+      "bannerSyncUpdates": "Sync updates",
+      "toastUpstreamFastForwarded": "Synced {{count}} upstream file changes with no conflicts. Click Publish in the top-right to push to cloud.",
       "bannerDismiss": "Dismiss",
       "defaultOriginalTitle": "original workbench",
       "toastUpstreamDismissed": "Dismissed update notice from original workbench"

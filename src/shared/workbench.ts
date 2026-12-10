@@ -42,10 +42,27 @@ export type WorkbenchSnapshot = {
   cloudDirtyAppIds?: string[];
 };
 
+export type WorkbenchUpstreamSyncManifest = {
+  upstreamHeadCommitId: string | null;
+  upstreamTitle: string | null;
+  pendingCommits: Array<{ seq: number; author_name: string; message: string }>;
+  appliedFiles: string[];
+  deletedFiles: string[];
+  conflictFiles: Array<{
+    path: string;
+    upstream_status: string;
+    local_status: string;
+    reason: 'overlapping' | 'local_unpushed';
+  }>;
+  verifyIssues?: string[];
+  preparedAt: string;
+};
+
 export type WorkbenchAppInspection = {
   appId: string;
   meta: WorkbenchAppMeta | null;
   fileList?: string[];
+  fileStats?: Record<string, { lines: number; chars: number; staged?: boolean }>;
   files: Record<string, string>;
   stagingFiles: Record<string, string>;
   ddl: string[];
@@ -53,6 +70,7 @@ export type WorkbenchAppInspection = {
   edgeCatalog?: Record<string, unknown> | null;
   commits: WorkbenchGitCommit[];
   lastRuntimeError?: WorkbenchRuntimeErrorReport;
+  upstreamSync?: WorkbenchUpstreamSyncManifest | null;
 };
 
 export type WorkbenchRuntimeStartConfig = {
@@ -105,7 +123,15 @@ export type WorkbenchRuntimeOperation =
       includeUiCatalog?: boolean;
       includeManifestAll?: boolean;
     }
-  | { type: 'staging.write'; appId: string; files: Record<string, string> }
+  | {
+      type: 'app.read_file';
+      appId: string;
+      path: string;
+      source?: 'auto' | 'staging' | 'published' | 'upstream' | 'upstream_base';
+      startLine?: number;
+      endLine?: number;
+    }
+  | { type: 'staging.write'; appId: string; files: Record<string, string>; deleteFiles?: string[] }
   | { type: 'packages.install'; appId: string; packages: string[] }
   | { type: 'packages.remove'; appId: string; packages: string[] }
   | { type: 'app.verify'; appId: string; target?: 'staging' | 'published'; runTypecheck?: boolean }
@@ -181,6 +207,7 @@ export type WorkbenchRuntimeOperation =
   | { type: 'cloud.refresh_access'; appId: string }
   | { type: 'cloud.sync_status'; appId: string }
   | { type: 'cloud.upstream_diff'; appId: string }
+  | { type: 'cloud.prepare_upstream_sync'; appId: string }
   | { type: 'cloud.dismiss_sync'; appId: string; upstreamCommitId?: string }
   | { type: 'cloud.data.list'; appId: string; collection: string; sinceRevision?: number; limit?: number }
   | {

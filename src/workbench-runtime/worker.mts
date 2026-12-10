@@ -61,6 +61,12 @@ import {
   unbindWorkbenchCloudBinding,
   type RemoteWorkbenchHeadInfo,
 } from './cloud-sync-status.mjs';
+import { countTextFileStats, sliceFileLines } from './file-reader.mjs';
+import {
+  planUpstreamSync,
+  type UpstreamDiffPayload,
+  type WorkbenchUpstreamSyncManifest,
+} from './upstream-sync.mjs';
 import { computeWorkbenchTreeHash, readTextFiles } from './text-files.mjs';
 import {
   commitWorkbenchApp,
@@ -476,11 +482,12 @@ async function publishArtifacts(
     userIntent: options.userIntent,
   });
 
-  // Clean staging after successful publish
+  // Clean staging & temporary upstream sync snapshots after successful publish
   const stagingDir = join(rootDir, '.staging', appId);
   if (resolve(sourceDir) === resolve(stagingDir)) {
     await rm(stagingDir, { recursive: true, force: true });
   }
+  await rm(join(rootDir, '.upstream-sync', appId), { recursive: true, force: true });
 
   const bundle: WorkbenchPublishedBundle = {
     appId,
@@ -609,6 +616,7 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
       lastRuntimeErrors.delete(appId);
       await rm(join(rootDir, 'apps', appId), { recursive: true, force: true });
       await rm(join(rootDir, '.staging', appId), { recursive: true, force: true });
+      await rm(join(rootDir, '.upstream-sync', appId), { recursive: true, force: true });
       await rm(join(rootDir, '.data-backups', appId), { recursive: true, force: true });
       await cleanupAppPackages(rootDir, appId).catch(() => undefined);
       const manifest = await readWorkbenchManifest(rootDir);
@@ -936,15 +944,25 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
       const allFiles = await readTextFiles(appDir);
       const allStagingFiles = fs.existsSync(stagingDir) ? await readTextFiles(stagingDir) : {};
       const fileList = Array.from(new Set([...Object.keys(allFiles), ...Object.keys(allStagingFiles)])).sort();
-      const files = requestedFiles
-        ? Object.fromEntries(Object.entries(allFiles).filter(([rel]) => requestedFiles.has(rel)))
-        : allFiles;
-      const stagingFiles = Object.fromEntries(
-        Object.entries(allStagingFiles).filter(([rel, content]) => {
-          if (requestedFiles && !requestedFiles.has(rel)) return false;
-          return allFiles[rel] !== content;
+      const fileStats = Object.fromEntries(
+        fileList.map((rel) => {
+          const effectiveContent = rel in allStagingFiles ? (allStagingFiles[rel] ?? '') : (allFiles[rel] ?? '');
+          const stats = countTextFileStats(effectiveContent);
+          const staged = rel in allStagingFiles && allStagingFiles[rel] !== allFiles[rel];
+          return [rel, { ...stats, ...(staged ? { staged: true } : {}) }];
         }),
       );
+      const files = requestedFiles
+        ? Object.fromEntries(Object.entries(allFiles).filter(([rel]) => requestedFiles.has(rel)))
+        : {};
+      const stagingFiles = requestedFiles
+        ? Object.fromEntries(
+            Object.entries(allStagingFiles).filter(([rel, content]) => {
+              if (!requestedFiles.has(rel)) return false;
+              return allFiles[rel] !== content;
+            }),
+          )
+        : {};
       let meta = null;
       if (allFiles['meta.json']) {
         try {
@@ -974,11 +992,21 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
           };
         }
       }
+      let upstreamSync: WorkbenchUpstreamSyncManifest | null | undefined;
+      const upstreamManifestPath = join(rootDir, '.upstream-sync', appId, 'manifest.json');
+      if (fs.existsSync(upstreamManifestPath)) {
+        try {
+          upstreamSync = JSON.parse(await readFile(upstreamManifestPath, 'utf8')) as WorkbenchUpstreamSyncManifest;
+        } catch {
+          upstreamSync = undefined;
+        }
+      }
       const commits = await listWorkbenchCommits({ rootDir, appId, limit: 5 });
       const app: WorkbenchAppInspection = {
         appId,
         meta,
         fileList,
+        fileStats,
         files,
         stagingFiles,
         ddl: [],
@@ -986,6 +1014,7 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
         ...(edgeCatalog !== undefined ? { edgeCatalog } : {}),
         commits,
         ...(lastRuntimeErrors.get(appId) ? { lastRuntimeError: lastRuntimeErrors.get(appId) } : {}),
+        ...(upstreamSync !== undefined ? { upstreamSync } : {}),
       };
       return {
         manifest: scopedManifest,
@@ -993,6 +1022,75 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
         ...(catalogMd !== undefined ? { dataCatalogMd: catalogMd } : {}),
         ...(uiCatalogMd !== undefined ? { uiCatalogMd } : {}),
         ...(runtimeDeclarations ? { runtimeDeclarations } : {}),
+      };
+    }
+    case 'app.read_file': {
+      const appId = assertAppId(operation.appId);
+      const rel = assertSafeRelativeFile(operation.path);
+      const stagingBase = join(rootDir, '.staging', appId);
+      const publishedBase = join(rootDir, 'apps', appId);
+      const upstreamBase = join(rootDir, '.upstream-sync', appId, 'upstream');
+      const upstreamAncestorBase = join(rootDir, '.upstream-sync', appId, 'base');
+
+      const requestedSource = operation.source ?? 'auto';
+      let resolvedSource: 'staging' | 'published' | 'upstream' | 'upstream_base';
+      let baseDir: string;
+      if (requestedSource === 'auto') {
+        if (fs.existsSync(join(stagingBase, rel))) {
+          resolvedSource = 'staging';
+          baseDir = stagingBase;
+        } else {
+          resolvedSource = 'published';
+          baseDir = publishedBase;
+        }
+      } else if (requestedSource === 'staging') {
+        resolvedSource = 'staging';
+        baseDir = stagingBase;
+      } else if (requestedSource === 'published') {
+        resolvedSource = 'published';
+        baseDir = publishedBase;
+      } else if (requestedSource === 'upstream') {
+        resolvedSource = 'upstream';
+        baseDir = upstreamBase;
+      } else {
+        resolvedSource = 'upstream_base';
+        baseDir = upstreamAncestorBase;
+      }
+
+      const target = resolve(baseDir, rel);
+      if (!target.startsWith(resolve(baseDir) + sep)) {
+        throw Object.assign(new Error(`Path escapes target directory: ${operation.path}`), {
+          code: 'forbidden_file_path',
+        });
+      }
+      if (!fs.existsSync(target)) {
+        const availableSources = (
+          [
+            ['staging', join(stagingBase, rel)],
+            ['published', join(publishedBase, rel)],
+            ['upstream', join(upstreamBase, rel)],
+            ['upstream_base', join(upstreamAncestorBase, rel)],
+          ] as const
+        )
+          .filter(([, p]) => fs.existsSync(p))
+          .map(([name]) => name);
+        const hint = availableSources.length
+          ? ` (available in: ${availableSources.join(', ')})`
+          : '';
+        throw Object.assign(new Error(`File not found in ${resolvedSource}: ${rel}${hint}`), {
+          code: 'file_not_found',
+        });
+      }
+      const raw = await readFile(target, 'utf8');
+      const slice = sliceFileLines(raw, {
+        ...(operation.startLine !== undefined ? { startLine: operation.startLine } : {}),
+        ...(operation.endLine !== undefined ? { endLine: operation.endLine } : {}),
+      });
+      return {
+        appId,
+        path: rel,
+        source: resolvedSource,
+        ...slice,
       };
     }
     case 'staging.write': {
@@ -1014,6 +1112,23 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
         await writeFile(dest, nextContent, 'utf8');
         written.push(rel);
       }
+      const deleted: string[] = [];
+      if (Array.isArray(operation.deleteFiles)) {
+        for (const rawPath of operation.deleteFiles) {
+          const rel = assertSafeRelativeFile(rawPath);
+          if (rel === 'meta.json' || rel === 'App.tsx') {
+            throw Object.assign(new Error(`Cannot delete protected workbench file: ${rel}`), {
+              code: 'forbidden_file_path',
+            });
+          }
+          const dest = resolve(stagingDir, rel);
+          if (!dest.startsWith(resolve(stagingDir) + sep)) {
+            throw Object.assign(new Error(`Path escapes staging directory: ${rawPath}`), { code: 'forbidden_file_path' });
+          }
+          await rm(dest, { force: true });
+          deleted.push(rel);
+        }
+      }
       // Fast non-destructive staging preview compile (esbuild + Tailwind, <80ms, zero Git/SQLite writes)
       const { bundle: preview, issues: previewIssues } = await compileAndCacheStagingPreview(appId);
       if (preview) {
@@ -1022,6 +1137,7 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
       return {
         appId,
         written,
+        ...(deleted.length ? { deleted } : {}),
         previewReady: Boolean(preview),
         ...(preview ? { previewBundleHash: preview.bundleHash } : {}),
         ...(previewIssues.length ? { previewIssues } : {}),
@@ -1770,6 +1886,154 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
         method: 'get_upstream_diff',
         arguments: { workbenchId: entry.cloud.workbenchId },
       });
+    }
+    case 'cloud.prepare_upstream_sync': {
+      const appId = assertAppId(operation.appId);
+      const manifest = await readWorkbenchManifest(rootDir);
+      const entry = manifest.apps.find((item) => item.id === appId);
+      if (!entry?.cloud) {
+        throw Object.assign(new Error('当前工作台尚未绑定云端上游。'), { code: 'not_published_to_cloud' });
+      }
+      const diff = (await invokeHost('seed.workbench.cloud', {
+        method: 'get_upstream_diff',
+        arguments: { workbenchId: entry.cloud.workbenchId },
+      })) as UpstreamDiffPayload;
+
+      const appDir = join(rootDir, 'apps', appId);
+      const publishedFiles = await readTextFiles(appDir);
+      const existingStagingDir = join(rootDir, '.staging', appId);
+      const existingStagingFiles = fs.existsSync(existingStagingDir)
+        ? await readTextFiles(existingStagingDir)
+        : {};
+      const localDiskFiles: Record<string, string> = {
+        ...publishedFiles,
+        ...existingStagingFiles,
+      };
+
+      const plan = planUpstreamSync({
+        diff,
+        localDiskFiles,
+        localAppId: appId,
+        localAppName: entry.name,
+      });
+
+      const stagingDir = await ensureStaging(appId);
+      for (const [rawPath, content] of Object.entries(plan.autoApplyFiles)) {
+        const rel = assertSafeRelativeFile(rawPath);
+        const dest = resolve(stagingDir, rel);
+        if (!dest.startsWith(resolve(stagingDir) + sep)) {
+          throw Object.assign(new Error(`Path escapes staging directory: ${rawPath}`), {
+            code: 'forbidden_file_path',
+          });
+        }
+        await mkdir(dirname(dest), { recursive: true });
+        await writeFile(dest, content, 'utf8');
+      }
+      for (const rawPath of plan.autoDeleteFiles) {
+        const rel = assertSafeRelativeFile(rawPath);
+        if (rel === 'meta.json' || rel === 'App.tsx') continue;
+        const dest = resolve(stagingDir, rel);
+        if (!dest.startsWith(resolve(stagingDir) + sep)) {
+          throw Object.assign(new Error(`Path escapes staging directory: ${rawPath}`), {
+            code: 'forbidden_file_path',
+          });
+        }
+        await rm(dest, { force: true });
+      }
+
+      const appliedFiles = Object.keys(plan.autoApplyFiles).sort();
+      const deletedFiles = [...plan.autoDeleteFiles].sort();
+      let verifyIssues: string[] = [];
+
+      if (plan.conflictFiles.length === 0) {
+        const verified = await runVerifyWorkbenchApp({
+          workbenchRoot: rootDir,
+          appId,
+          sourceDir: stagingDir,
+          catalog: currentCatalog,
+          runTypecheck: false,
+          tscBinaryPath: startConfig.tscBinaryPath,
+          allowLocalSqlite: false,
+        });
+        if (verified.result.ok && verified.artifacts) {
+          const upstreamTitle = diff.sync_status.upstream_title || '原工作台';
+          const behindCount = diff.sync_status.behind_count || 1;
+          const published = await publishArtifacts(appId, stagingDir, verified.artifacts, {
+            commitMessage: `sync(${appId}): 合并上游「${upstreamTitle}」${behindCount} 项更新`,
+          });
+          return {
+            mode: 'fast_forward' as const,
+            published: true,
+            appliedFiles,
+            deletedFiles,
+            conflictFiles: [],
+            file_comparisons: diff.file_comparisons,
+            sync_status: diff.sync_status,
+            upstreamHeadCommitId: diff.sync_status.upstream_head_commit_id,
+            commitOid: published.commitOid,
+            bundleHash: published.bundleHash,
+          };
+        }
+        verifyIssues = verified.result.issues.map((issue) =>
+          issue.file ? `${issue.file}${issue.line ? `:${issue.line}` : ''}: ${issue.message}` : issue.message,
+        );
+      }
+
+      const upstreamSyncDir = join(rootDir, '.upstream-sync', appId);
+      const upstreamFilesDir = join(upstreamSyncDir, 'upstream');
+      const upstreamBaseDir = join(upstreamSyncDir, 'base');
+      await rm(upstreamSyncDir, { recursive: true, force: true });
+      await mkdir(upstreamFilesDir, { recursive: true });
+      await mkdir(upstreamBaseDir, { recursive: true });
+
+      for (const rawPath of plan.changedUpstreamPaths) {
+        const upstreamContent = diff.upstream_files?.[rawPath];
+        if (upstreamContent === undefined) continue;
+        const rel = assertSafeRelativeFile(rawPath);
+        const dest = resolve(upstreamFilesDir, rel);
+        if (!dest.startsWith(resolve(upstreamFilesDir) + sep)) continue;
+        await mkdir(dirname(dest), { recursive: true });
+        await writeFile(dest, upstreamContent, 'utf8');
+      }
+
+      for (const conflict of plan.conflictFiles) {
+        const baseContent = diff.base_files?.[conflict.path];
+        if (baseContent === undefined) continue;
+        const rel = assertSafeRelativeFile(conflict.path);
+        const dest = resolve(upstreamBaseDir, rel);
+        if (!dest.startsWith(resolve(upstreamBaseDir) + sep)) continue;
+        await mkdir(dirname(dest), { recursive: true });
+        await writeFile(dest, baseContent, 'utf8');
+      }
+
+      const syncManifest: WorkbenchUpstreamSyncManifest = {
+        upstreamHeadCommitId: diff.sync_status.upstream_head_commit_id,
+        upstreamTitle: diff.sync_status.upstream_title,
+        pendingCommits: diff.sync_status.pending_commits,
+        appliedFiles,
+        deletedFiles,
+        conflictFiles: plan.conflictFiles,
+        ...(verifyIssues.length ? { verifyIssues } : {}),
+        preparedAt: new Date().toISOString(),
+      };
+      await writeFile(join(upstreamSyncDir, 'manifest.json'), `${JSON.stringify(syncManifest, null, 2)}\n`, 'utf8');
+
+      const { bundle: preview } = await compileAndCacheStagingPreview(appId).catch(() => ({ bundle: null }));
+      if (preview) {
+        emit({ type: 'bundle.staging_preview', bundle: preview });
+      }
+
+      return {
+        mode: 'needs_ai_merge' as const,
+        published: false,
+        appliedFiles,
+        deletedFiles,
+        conflictFiles: plan.conflictFiles,
+        file_comparisons: diff.file_comparisons,
+        sync_status: diff.sync_status,
+        upstreamHeadCommitId: diff.sync_status.upstream_head_commit_id,
+        ...(verifyIssues.length ? { verifyIssues } : {}),
+      };
     }
     case 'cloud.dismiss_sync': {
       const appId = assertAppId(operation.appId);

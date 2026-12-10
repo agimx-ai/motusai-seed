@@ -899,7 +899,14 @@ export function WorkbenchPage({
           if (!isInitialScaffoldPublish) {
             scaffoldBundleHashRef.current = null;
             setLivePreviewMountedAppId(null);
-            revealBuildStage(event.bundle.appId);
+            const shouldRevealStage =
+              initialBuild?.appId === event.bundle.appId ||
+              workbenchSidebar.isAppEditing(event.bundle.appId) ||
+              workbenchSidebar.isAppRunningBuild(event.bundle.appId) ||
+              workbenchSidebar.snapshot().clarifyingAppIds.includes(event.bundle.appId);
+            if (shouldRevealStage) {
+              revealBuildStage(event.bundle.appId);
+            }
             setInitialBuild((prev) => (prev && prev.appId === event.bundle.appId ? null : prev));
           }
           void loadBundleForApp(event.bundle.appId, 'published');
@@ -1830,41 +1837,76 @@ export function WorkbenchPage({
     if (!activeApp?.cloud?.isFork || adoptingUpstream) return;
     setAdoptingUpstream(true);
     try {
-      const diff = await window.motusSeed.workbenchCall<{
-        sync_status: {
-          upstream_title: string | null;
-          behind_count: number;
-          upstream_head_commit_id: string | null;
-          pending_commits: Array<{ seq: number; author_name: string; message: string }>;
-        };
-        overlapping_files: string[];
+      const result = await window.motusSeed.workbenchCall<{
+        mode: 'fast_forward' | 'needs_ai_merge';
+        published: boolean;
+        appliedFiles: string[];
+        deletedFiles: string[];
+        conflictFiles: Array<{
+          path: string;
+          upstream_status: string;
+          local_status: string;
+          reason: 'overlapping' | 'local_unpushed';
+        }>;
         file_comparisons: Array<{
           path: string;
           upstream_status: string;
           local_status: string;
           overlapping: boolean;
         }>;
-        upstream_files: Record<string, string>;
-      }>({ type: 'cloud.upstream_diff', appId: activeApp.id });
+        sync_status: {
+          upstream_title: string | null;
+          behind_count: number;
+          upstream_head_commit_id: string | null;
+          pending_commits: Array<{ seq: number; author_name: string; message: string }>;
+        };
+        upstreamHeadCommitId: string | null;
+        verifyIssues?: string[];
+      }>({ type: 'cloud.prepare_upstream_sync', appId: activeApp.id });
 
-      const commitListText = diff.sync_status.pending_commits
+      setPendingAdoptedUpstreamCommitId(result.upstreamHeadCommitId);
+      workbenchSidebar.setAppCloudDirty(activeApp.id, true);
+
+      if (result.mode === 'fast_forward' && result.published) {
+        await refreshSnapshot();
+        setLivePreviewMountedAppId(null);
+        await loadBundleForApp(activeApp.id, 'published');
+        toast.success(
+          t('workbench.cloud.toastUpstreamFastForwarded', {
+            count: result.appliedFiles.length + result.deletedFiles.length,
+            defaultValue: `已无冲突同步原工作台的 ${result.appliedFiles.length + result.deletedFiles.length} 项文件变更，可在右上角点击发布同步到云端`,
+          }),
+        );
+        return;
+      }
+
+      const commitListText = result.sync_status.pending_commits
         .map((c) => `- #${c.seq} (${c.author_name || '原作者'}): ${c.message}`)
         .join('\n');
-      const changedUpstreamPaths = diff.file_comparisons
+      const changedUpstreamPaths = result.file_comparisons
         .filter((f) => f.upstream_status !== 'unchanged')
         .map(
           (f) =>
             `- ${f.path}（上游: ${f.upstream_status}，本地: ${f.local_status}${f.overlapping ? '，⚠️ 双方均有改动' : ''}）`,
         )
         .join('\n');
-      const upstreamSnippetBlocks = diff.file_comparisons
-        .filter((f) => f.upstream_status !== 'unchanged' && diff.upstream_files[f.path] !== undefined)
-        .slice(0, 6)
-        .map((f) => `### 上游最新文件：${f.path}\n\`\`\`\n${diff.upstream_files[f.path]!.slice(0, 6000)}\n\`\`\``)
-        .join('\n\n');
+      const conflictLines = result.conflictFiles
+        .map(
+          (f) =>
+            `- ${f.path}（${f.reason === 'local_unpushed' ? '本地有未发布修改' : '双方同时修改'}，上游: ${f.upstream_status}，本地: ${f.local_status}）`,
+        )
+        .join('\n');
+      const autoAppliedSummary =
+        result.appliedFiles.length > 0 || result.deletedFiles.length > 0
+          ? `系统已将 ${result.appliedFiles.length} 个无冲突更新文件写入 .staging${
+              result.deletedFiles.length > 0 ? `，并移除 ${result.deletedFiles.length} 个上游已删除文件` : ''
+            }。完整上游源码与共同祖先快照已就绪，可直接用 workbench_read_file 读取。`
+          : '完整上游源码与共同祖先快照已就绪，可直接用 workbench_read_file 读取（无截断）。';
+      const verifyIssueBlock =
+        result.verifyIssues && result.verifyIssues.length > 0
+          ? ['', '【自动校验发现的问题（需一并修复）】', ...result.verifyIssues.map((msg) => `- ${msg}`)]
+          : [];
 
-      setPendingAdoptedUpstreamCommitId(diff.sync_status.upstream_head_commit_id);
-      workbenchSidebar.setAppCloudDirty(activeApp.id, true);
       setEditMode(true);
       workbenchSidebar.setAppEditing(activeApp.id, true);
       workbenchSidebar.setEditMode(true);
@@ -1873,20 +1915,25 @@ export function WorkbenchPage({
         id: `adopt-upstream-${Date.now()}`,
         autoOpen: true,
         text: [
-          `上游工作台「${diff.sync_status.upstream_title || '原工作台'}」新增了 ${diff.sync_status.behind_count} 条提交。请不要粗暴覆盖我的本地代码，而是先调用 workbench_inspect 读取我当前微应用（${activeApp.id}）的现有实现，结合下方上游变更做语义化融合采纳：`,
+          `上游工作台「${result.sync_status.upstream_title || '原工作台'}」新增了 ${result.sync_status.behind_count} 条提交。请结合完整源码完成语义化融合（不要猜测或覆盖我的本地定制）：`,
+          '',
+          autoAppliedSummary,
           '',
           '【上游新增提交】',
           commitListText || '- （无详细提交摘要）',
           '',
-          '【三方文件差异总览】',
+          '【上游变更文件总览】',
           changedUpstreamPaths || '- （无文件差异）',
+          ...(conflictLines ? ['', '【需重点融合的文件】', conflictLines] : []),
+          ...verifyIssueBlock,
           '',
-          upstreamSnippetBlocks,
-          '',
-          '【执行要求】',
-          '1. 保留我在本地新增或定制的所有功能、文案与布局；',
-          '2. 将上游的新功能与修复自然融合进当前微应用（注意不要覆盖 meta.json 中的本地 app id）；',
-          '3. 写入 .staging 后通过 workbench_verify 和 workbench_publish 完成本地发布，并用中文简要告诉我采纳了哪些变更以及保留了哪些本地定制。',
+          '【执行步骤】',
+          '1. 对每个需融合或关联的文件，调用 workbench_read_file 完整读取：',
+          '   - 本地当前版本：workbench_read_file({ path, source: "staging", startLine, endLine })',
+          '   - 上游最新版本：workbench_read_file({ path, source: "upstream", startLine, endLine })',
+          '   - 共同祖先版本（如有）：workbench_read_file({ path, source: "upstream_base", startLine, endLine })',
+          '2. 保留我在本地新增或定制的所有功能、文案与布局，将上游的新功能与修复自然融合进当前微应用（注意保留 meta.json 中的本地 app id 与 name）；',
+          '3. 通过 workbench_write_staging 写入 .staging，调用 workbench_verify 和 workbench_publish 完成本地发布，并用中文简要说明采纳的变更与保留的本地定制。',
         ].join('\n'),
       });
     } catch (error) {
@@ -2307,7 +2354,10 @@ export function WorkbenchPage({
         </div>
       )}
 
-      {activeApp?.cloud?.isFork && syncStatus && syncStatus.behind_count > 0 && (
+      {activeApp?.cloud?.isFork &&
+        syncStatus &&
+        syncStatus.behind_count > 0 &&
+        !(pendingAdoptedUpstreamCommitId && syncStatus.upstream_head_commit_id === pendingAdoptedUpstreamCommitId) && (
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-muted/60 px-3.5 py-2 text-xs">
           <div className="flex min-w-0 items-center gap-2 text-foreground">
             <CopyPlus size={14} className="shrink-0 text-primary" />
@@ -2326,7 +2376,7 @@ export function WorkbenchPage({
               onClick={() => void handleAdoptUpstreamWithAgent()}
             >
               {adoptingUpstream ? <Loader2 size={12} className="animate-spin" /> : <Sparkles size={12} />}
-              <span>{t('workbench.cloud.bannerMergeWithAi', '让 AI 合并更新')}</span>
+              <span>{t('workbench.cloud.bannerSyncUpdates', '同步更新')}</span>
             </Button>
             <Button
               variant="outline"

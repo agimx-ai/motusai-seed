@@ -857,6 +857,7 @@
     "tools": {
       "createApp": "创建工作台",
       "inspect": "了解当前页面",
+      "readFile": "读取源码文件",
       "inspectPage": "查看渲染页面",
       "installPackages": "安装扩展库",
       "writeStaging": "调整页面内容",
@@ -1154,6 +1155,8 @@
       "bannerAllowCopy": "允许复制一份",
       "bannerUpstreamUpdates": "原工作台「{{title}}」有 {{count}} 项新更新，可让 AI 助手帮你查看并按需合并",
       "bannerMergeWithAi": "让 AI 合并更新",
+      "bannerSyncUpdates": "同步更新",
+      "toastUpstreamFastForwarded": "已无冲突同步原工作台的 {{count}} 项文件变更，可在右上角点击发布同步到云端",
       "bannerDismiss": "忽略",
       "defaultOriginalTitle": "原工作台",
       "toastUpstreamDismissed": "已忽略原工作台的本次更新提醒"

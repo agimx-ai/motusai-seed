@@ -25,12 +25,13 @@ import {
 } from './workbench-tools.mjs';
 
 describe('workbench-build agent tools', () => {
-  it('registers all 16 dedicated workbench tools and forwards structured host operations', async () => {
+  it('registers all 17 dedicated workbench tools and forwards structured host operations', async () => {
     const invoke = vi.fn(async (operation: Record<string, unknown>) => ({ ok: true, echoed: operation.type }));
     const tools = buildWorkbenchBuildTools(invoke);
     expect(tools.map((tool) => tool.name)).toEqual([
       'workbench_create_app',
       'workbench_inspect',
+      'workbench_read_file',
       'workbench_sync_collection',
       'workbench_get_flow',
       'workbench_sync_flow',
@@ -741,7 +742,7 @@ describe('ask_user interactive question tool', () => {
     const names = tools.map((t) => t.name);
 
     expect(names).not.toContain('workbench_create_app');
-    expect(names).toHaveLength(15);
+    expect(names).toHaveLength(16);
 
     // Defaults to bound appId when appId param is omitted
     const writeTool = tools.find((t) => t.name === 'workbench_write_staging')!;
@@ -1202,5 +1203,104 @@ describe('ask_user interactive question tool', () => {
       automationCount: 0,
     });
     expect(JSON.stringify(inspectRes.details)).not.toContain('export default function App');
+  });
+
+  it('reads large source files without 24k truncation via workbench_read_file and keeps workbench_inspect valid JSON', async () => {
+    const hugeLines = Array.from({ length: 700 }, (_, i) => `export const line_${i + 1} = "${'a'.repeat(50)}";`);
+    const hugeContent = hugeLines.join('\n');
+    expect(hugeContent.length).toBeGreaterThan(35_000);
+
+    const invoke = vi.fn(async (op: Record<string, unknown>) => {
+      if (op.type === 'app.read_file') {
+        return {
+          appId: 'epl-fork',
+          path: 'App.tsx',
+          source: 'upstream',
+          totalLines: 1400,
+          totalChars: 75_000,
+          startLine: 1,
+          endLine: 700,
+          hasMore: true,
+          nextStartLine: 701,
+          lines: hugeLines,
+        };
+      }
+      if (op.type === 'app.inspect') {
+        return {
+          app: {
+            appId: 'epl-fork',
+            fileList: ['App.tsx', 'meta.json'],
+            files: {
+              'meta.json': '{"id":"epl-fork"}',
+              'App.tsx': 'x'.repeat(50_000),
+            },
+            stagingFiles: {},
+          },
+        };
+      }
+      return { ok: true };
+    });
+
+    const tools = buildWorkbenchBuildTools(invoke, { appId: 'epl-fork' });
+    const readTool = tools.find((t) => t.name === 'workbench_read_file')!;
+    const readRes = await readTool.execute(
+      'call-read-huge',
+      { path: 'App.tsx', source: 'upstream', startLine: 1, endLine: 700 },
+      undefined,
+      undefined,
+      {} as never,
+    );
+
+    const textBlock = readRes.content[0];
+    const readText = textBlock && 'text' in textBlock ? textBlock.text : '';
+    expect(readText.length).toBeGreaterThan(35_000);
+    expect(readText).not.toContain('[truncated]');
+    expect(readText).toContain('File: App.tsx (source: upstream, lines 1-700 of 1400, 75000 chars)');
+    expect(readText).toContain('startLine: 701');
+    expect(readText).toContain('700 | export const line_700');
+    expect(readRes.details).toEqual({
+      appId: 'epl-fork',
+      path: 'App.tsx',
+      source: 'upstream',
+      startLine: 1,
+      endLine: 700,
+      totalLines: 1400,
+      totalChars: 75_000,
+      hasMore: true,
+    });
+
+    const inspectTool = tools.find((t) => t.name === 'workbench_inspect')!;
+    const inspectRes = await inspectTool.execute(
+      'call-inspect-oversize',
+      { files: ['App.tsx', 'meta.json'] },
+      undefined,
+      undefined,
+      {} as never,
+    );
+    const inspectBlock = inspectRes.content[0];
+    const inspectText = inspectBlock && 'text' in inspectBlock ? inspectBlock.text : '';
+    const parsedInspect = JSON.parse(inspectText) as {
+      app: { files: Record<string, string> };
+    };
+    expect(parsedInspect.app.files['meta.json']).toBe('{"id":"epl-fork"}');
+    expect(parsedInspect.app.files['App.tsx']).toContain('workbench_read_file');
+
+    const writeTool = tools.find((t) => t.name === 'workbench_write_staging')!;
+    await writeTool.execute(
+      'call-write-delete',
+      { files: { 'App.tsx': 'updated' }, deleteFiles: ['src/old.ts'] },
+      undefined,
+      undefined,
+      {} as never,
+    );
+    expect(invoke).toHaveBeenLastCalledWith(
+      {
+        type: 'staging.write',
+        appId: 'epl-fork',
+        files: { 'App.tsx': 'updated' },
+        deleteFiles: ['src/old.ts'],
+      },
+      undefined,
+    );
   });
 });
