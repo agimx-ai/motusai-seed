@@ -1,6 +1,6 @@
 {
   "name": "@motus-ai/seed-sdk",
-  "version": "0.3.38",
+  "version": "0.3.39",
   "description": "Public runtime, shared UI and development tools for MotusAI Seed plugins and workbench micro-apps",
   "repository": {
     "type": "git",
