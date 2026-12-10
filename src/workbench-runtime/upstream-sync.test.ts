@@ -167,4 +167,58 @@ describe('workbench upstream-sync planner', () => {
       },
     ]);
   });
+
+  it('classifies unpushed local files that already equal upstream target state as alreadySyncedFiles instead of conflicts', () => {
+    const upstreamMeta = JSON.stringify({
+      id: 'epl-planning',
+      name: 'EPL 排产',
+      datasets: ['epl_sap_snap_item', 'seed_epl_result_versions'],
+      dependencies: { xlsx: '^0.18.5' },
+    });
+    const localSyncedMeta = JSON.stringify({
+      id: 'epl-planning-fork',
+      name: 'EPL 排产 (Fork)',
+      dependencies: { xlsx: '^0.18.5' },
+      datasets: ['epl_sap_snap_item', 'seed_epl_result_versions'],
+    });
+    const diff = makeBaseDiff({
+      file_comparisons: [
+        { path: 'App.tsx', upstream_status: 'modified', local_status: 'unchanged', overlapping: false },
+        { path: 'components/NewCard.tsx', upstream_status: 'added', local_status: 'unchanged', overlapping: false },
+        { path: 'meta.json', upstream_status: 'modified', local_status: 'modified', overlapping: true },
+        { path: 'src/removed.ts', upstream_status: 'deleted', local_status: 'unchanged', overlapping: false },
+      ],
+      local_files: {
+        'App.tsx': 'old cloud app',
+        'meta.json': JSON.stringify({ id: 'epl-planning-fork', name: 'EPL 排产 (Fork)', datasets: ['epl_sap_snap_item'] }),
+        'src/removed.ts': 'still on cloud fork',
+      },
+      upstream_files: {
+        'App.tsx': 'synced upstream app v2',
+        'components/NewCard.tsx': 'export const NewCard = () => null;',
+        'meta.json': upstreamMeta,
+      },
+    });
+
+    const plan = planUpstreamSync({
+      diff,
+      localDiskFiles: {
+        'App.tsx': 'synced upstream app v2',
+        'components/NewCard.tsx': 'export const NewCard = () => null;',
+        'meta.json': localSyncedMeta,
+      },
+      localAppId: 'epl-planning-fork',
+      localAppName: 'EPL 排产 (Fork)',
+    });
+
+    expect(plan.conflictFiles).toEqual([]);
+    expect(plan.autoApplyFiles).toEqual({});
+    expect(plan.autoDeleteFiles).toEqual([]);
+    expect(plan.alreadySyncedFiles).toEqual([
+      'App.tsx',
+      'components/NewCard.tsx',
+      'meta.json',
+      'src/removed.ts',
+    ]);
+  });
 });

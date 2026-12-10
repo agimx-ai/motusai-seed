@@ -1157,6 +1157,7 @@
       "bannerMergeWithAi": "让 AI 合并更新",
       "bannerSyncUpdates": "同步更新",
       "toastUpstreamFastForwarded": "已无冲突同步原工作台的 {{count}} 项文件变更，可在右上角点击发布同步到云端",
+      "toastUpstreamAlreadySynced": "本地已包含原工作台的最新更新，可在右上角点击「发布更新」同步到云端",
       "bannerDismiss": "忽略",
       "defaultOriginalTitle": "原工作台",
       "toastUpstreamDismissed": "已忽略原工作台的本次更新提醒"

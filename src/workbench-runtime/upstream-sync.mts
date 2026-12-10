@@ -30,6 +30,7 @@ export type UpstreamSyncPlan = {
   autoApplyFiles: Record<string, string>;
   autoDeleteFiles: string[];
   conflictFiles: UpstreamSyncConflict[];
+  alreadySyncedFiles: string[];
   changedUpstreamPaths: string[];
 };
 
@@ -164,6 +165,7 @@ export function planUpstreamSync(input: {
   const autoApplyFiles: Record<string, string> = {};
   const autoDeleteFiles: string[] = [];
   const conflictFiles: UpstreamSyncConflict[] = [];
+  const alreadySyncedFiles: string[] = [];
   const changedUpstreamPaths: string[] = [];
 
   const sortedComparisons = [...diff.file_comparisons]
@@ -176,6 +178,13 @@ export function planUpstreamSync(input: {
 
     if (filePath === 'meta.json') {
       const diskNorm = normalizeMetaForUpstreamCompare(localDiskFiles['meta.json']);
+      const upstreamMeta = diff.upstream_files['meta.json'];
+      const upstreamNorm = normalizeMetaForUpstreamCompare(upstreamMeta);
+      if (upstreamNorm !== undefined && diskNorm === upstreamNorm) {
+        alreadySyncedFiles.push(filePath);
+        continue;
+      }
+
       const baseNorm = normalizeMetaForUpstreamCompare(diff.base_files?.['meta.json']);
       const cloudLocalNorm = normalizeMetaForUpstreamCompare(diff.local_files?.['meta.json']);
 
@@ -203,7 +212,6 @@ export function planUpstreamSync(input: {
         continue;
       }
 
-      const upstreamMeta = diff.upstream_files['meta.json'];
       if (upstreamMeta !== undefined) {
         autoApplyFiles['meta.json'] = mergeUpstreamMetaJson(
           localDiskFiles['meta.json'],
@@ -216,6 +224,20 @@ export function planUpstreamSync(input: {
     }
 
     const diskContent = filePath in localDiskFiles ? localDiskFiles[filePath] : undefined;
+    const upstreamContent = filePath in diff.upstream_files ? diff.upstream_files[filePath] : undefined;
+
+    // If local disk already matches the exact upstream target state (e.g. synced in an earlier pass
+    // awaiting cloud push), classify it as already synced instead of a local_unpushed conflict.
+    if (item.upstream_status === 'deleted') {
+      if (!(filePath in localDiskFiles)) {
+        alreadySyncedFiles.push(filePath);
+        continue;
+      }
+    } else if (upstreamContent !== undefined && diskContent === upstreamContent) {
+      alreadySyncedFiles.push(filePath);
+      continue;
+    }
+
     const cloudLocalContent =
       diff.local_files && filePath in diff.local_files ? diff.local_files[filePath] : undefined;
     const localDiskUnpushed = Boolean(diff.local_files) && diskContent !== cloudLocalContent;
@@ -247,7 +269,6 @@ export function planUpstreamSync(input: {
       continue;
     }
 
-    const upstreamContent = diff.upstream_files[filePath];
     if (upstreamContent !== undefined) {
       autoApplyFiles[filePath] = upstreamContent;
     }
@@ -257,6 +278,7 @@ export function planUpstreamSync(input: {
     autoApplyFiles,
     autoDeleteFiles,
     conflictFiles,
+    alreadySyncedFiles,
     changedUpstreamPaths,
   };
 }

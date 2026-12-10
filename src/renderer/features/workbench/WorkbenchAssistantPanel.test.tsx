@@ -3043,4 +3043,96 @@ describe('WorkbenchAssistantPanel dual-mode layout', () => {
 
     expect(screen.getByRole('button', { name: '默认模型: DeepSeek V4.1 Flash' })).toBeTruthy();
   });
+
+  it('does not let delayed initial workbenchBuildSession response wipe out a newly dispatched pendingPrompt message', async () => {
+    let resolveSession!: (val: unknown) => void;
+    const workbenchBuildSession = vi.fn(
+      () =>
+        new Promise((resolve) => {
+          resolveSession = resolve;
+        }),
+    );
+    const workbenchBuildSubmit = vi.fn(async () => ({
+      run_id: 'run-merge-sync-1',
+      session_id: 'sess-merge-sync-1',
+    }));
+    const workbenchBuildPoll = vi.fn(
+      () =>
+        new Promise((resolve) => {
+          setTimeout(() => {
+            resolve({
+              run: {
+                run_id: 'run-merge-sync-1',
+                context_id: 'workbench-build:app-pending-race',
+                session_id: 'sess-merge-sync-1',
+                owner_id: 'builtin.workbench',
+                profile: 'workbench-build' as const,
+                status: 'completed' as const,
+                started_at: new Date().toISOString(),
+              },
+              events: [],
+              next_cursor: 0,
+            });
+          }, 50);
+        }),
+    );
+    const onPendingPromptConsumed = vi.fn();
+
+    Object.defineProperty(window, 'motusSeed', {
+      configurable: true,
+      value: {
+        workbenchBuildSession,
+        workbenchBuildSubmit,
+        workbenchBuildPoll,
+        workbenchBuildCancel: vi.fn(async () => ({ ok: true as const })),
+        agentSettingsSnapshot: vi.fn(async () => ({
+          models: [],
+          custom_profiles: [],
+          memory: { mode: 'manual', revision: 0, entries: [] },
+          skills: [],
+        })),
+        subscribe: vi.fn(() => () => {}),
+      },
+    });
+
+    const i18n = i18next.createInstance();
+    await i18n.init({ lng: 'zh-CN', defaultNS: 'app', resources: seedI18nResources, initAsync: false });
+
+    render(
+      <I18nextProvider i18n={i18n}>
+        <WorkbenchAssistantPanel
+          appId="app-pending-race"
+          appName="合并竞态测试"
+          profile="workbench-build"
+          presentation="docked"
+          resolvedTheme="light"
+          open
+          onOpenChange={vi.fn()}
+          pendingPrompt={{
+            id: 'adopt-upstream-race-1',
+            autoOpen: true,
+            text: '融合上游冲突文件 App.tsx',
+          }}
+          onPendingPromptConsumed={onPendingPromptConsumed}
+        />
+      </I18nextProvider>,
+    );
+
+    await waitFor(() => {
+      expect(onPendingPromptConsumed).toHaveBeenCalledWith('adopt-upstream-race-1');
+      expect(workbenchBuildSubmit).toHaveBeenCalledTimes(1);
+    });
+    expect(screen.getByText('融合上游冲突文件 App.tsx')).toBeTruthy();
+
+    resolveSession({
+      context_id: 'workbench-build:app-pending-race',
+      session_id: 'sess-merge-sync-1',
+      messages: [],
+    });
+
+    await waitFor(() => {
+      expect(workbenchBuildSession).toHaveBeenCalledTimes(1);
+    });
+    expect(screen.getByText('融合上游冲突文件 App.tsx')).toBeTruthy();
+  });
 });

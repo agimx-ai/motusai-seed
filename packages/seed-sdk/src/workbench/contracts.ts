@@ -206,6 +206,7 @@ export const WorkbenchCloudBindingSchema = z.object({
   upstreamAlive: z.boolean().optional(),
   webUrl: z.string().optional(),
   publishedTreeHash: z.string().optional(),
+  pendingAdoptedUpstreamCommitId: z.string().nullable().optional(),
 });
 export type WorkbenchCloudBinding = z.infer<typeof WorkbenchCloudBindingSchema>;
 

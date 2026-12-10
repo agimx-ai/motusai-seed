@@ -582,6 +582,8 @@ export function WorkbenchPage({
     [updateActiveEditViewport],
   );
   const activeApp = snapshot?.manifest.apps.find((app) => app.id === activeAppId);
+  const effectivePendingAdoptedUpstreamCommitId =
+    pendingAdoptedUpstreamCommitId ?? activeApp?.cloud?.pendingAdoptedUpstreamCommitId ?? null;
   const runtimeError = activeAppId ? (runtimeErrorsByAppId[activeAppId] ?? null) : null;
   const activeInitialBuild =
     initialBuild && (initialBuild.appId === activeAppId || scaffoldingAppIdRef.current === initialBuild.appId)
@@ -1838,8 +1840,9 @@ export function WorkbenchPage({
     setAdoptingUpstream(true);
     try {
       const result = await window.motusSeed.workbenchCall<{
-        mode: 'fast_forward' | 'needs_ai_merge';
+        mode: 'fast_forward' | 'already_synced' | 'needs_ai_merge';
         published: boolean;
+        alreadySyncedFiles?: string[];
         appliedFiles: string[];
         deletedFiles: string[];
         conflictFiles: Array<{
@@ -1866,6 +1869,17 @@ export function WorkbenchPage({
 
       setPendingAdoptedUpstreamCommitId(result.upstreamHeadCommitId);
       workbenchSidebar.setAppCloudDirty(activeApp.id, true);
+
+      if (result.mode === 'already_synced') {
+        await refreshSnapshot();
+        toast.success(
+          t(
+            'workbench.cloud.toastUpstreamAlreadySynced',
+            '本地已包含原工作台的最新更新，可在右上角点击「发布更新」同步到云端',
+          ),
+        );
+        return;
+      }
 
       if (result.mode === 'fast_forward' && result.published) {
         await refreshSnapshot();
@@ -2357,7 +2371,10 @@ export function WorkbenchPage({
       {activeApp?.cloud?.isFork &&
         syncStatus &&
         syncStatus.behind_count > 0 &&
-        !(pendingAdoptedUpstreamCommitId && syncStatus.upstream_head_commit_id === pendingAdoptedUpstreamCommitId) && (
+        !(
+          effectivePendingAdoptedUpstreamCommitId &&
+          syncStatus.upstream_head_commit_id === effectivePendingAdoptedUpstreamCommitId
+        ) && (
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-muted/60 px-3.5 py-2 text-xs">
           <div className="flex min-w-0 items-center gap-2 text-foreground">
             <CopyPlus size={14} className="shrink-0 text-primary" />
@@ -2808,7 +2825,7 @@ export function WorkbenchPage({
         anchor={cloudAnchor}
         onClose={() => setCloudOpen(false)}
         activeApp={showHero ? undefined : activeApp}
-        pendingAdoptedUpstreamCommitId={showHero ? null : pendingAdoptedUpstreamCommitId}
+        pendingAdoptedUpstreamCommitId={showHero ? null : effectivePendingAdoptedUpstreamCommitId}
         onAdoptedCommitPushed={() => setPendingAdoptedUpstreamCommitId(null)}
         onCloudChanged={async (openedAppId) => {
           setCreatingNew(false);

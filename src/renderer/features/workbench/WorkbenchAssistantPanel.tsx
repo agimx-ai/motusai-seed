@@ -780,6 +780,8 @@ export function WorkbenchAssistantPanel({
     }
   }, [activeSelectionId, canvasSelections.length]);
 
+  const consumedPromptRef = useRef('');
+  const pendingPromptDispatchRef = useRef(false);
   const loadSessionHistory = useCallback(
     async (
       targetAppId: string,
@@ -792,8 +794,10 @@ export function WorkbenchAssistantPanel({
       if (
         !reset &&
         !sessionId &&
-        (statusRef.current === 'submitted' || statusRef.current === 'streaming') &&
-        transport.hasActiveRun(targetAppId, targetProfile)
+        (pendingPromptDispatchRef.current ||
+          statusRef.current === 'submitted' ||
+          statusRef.current === 'streaming' ||
+          transport.hasActiveRun(targetAppId, targetProfile))
       ) {
         return;
       }
@@ -805,7 +809,14 @@ export function WorkbenchAssistantPanel({
           ...(reset ? { reset: true } : {}),
         });
         if (appIdRef.current !== targetAppId || profileRef.current !== targetProfile) return;
-        if (!reset && !sessionId && transport.hasActiveRun(targetAppId, targetProfile)) {
+        if (
+          !reset &&
+          !sessionId &&
+          (pendingPromptDispatchRef.current ||
+            statusRef.current === 'submitted' ||
+            statusRef.current === 'streaming' ||
+            transport.hasActiveRun(targetAppId, targetProfile))
+        ) {
           return;
         }
         setActiveSessionId(session.session_id);
@@ -1079,12 +1090,12 @@ export function WorkbenchAssistantPanel({
   }, [syncAgentSettings]);
 
   // Consume external one-click prompts (e.g. from New Workbench hero, Auto-fix, or Adopt Upstream)
-  const consumedPromptRef = useRef('');
   useEffect(() => {
     if (!pendingPrompt || !appId || scaffolding || pendingPrompt.id === consumedPromptRef.current || status === 'submitted' || status === 'streaming') {
       return;
     }
     consumedPromptRef.current = pendingPrompt.id;
+    pendingPromptDispatchRef.current = true;
     if (pendingPrompt.model) {
       modelRef.current = pendingPrompt.model;
       setSelectedModel(pendingPrompt.model);
@@ -1118,18 +1129,22 @@ export function WorkbenchAssistantPanel({
       resolvedOutgoingBuildMode !== undefined,
     );
     const fileParts = attachmentsToFileUIParts(pendingPrompt.attachments);
-    void sendMessage(
-      { text: pendingPrompt.text, metadata: { createdAt: Date.now() }, ...(fileParts.length ? { files: fileParts } : {}) },
-      hasExtras
-        ? {
-            body: {
-              ...(pendingPrompt.attachments?.length ? { attachments: pendingPrompt.attachments } : {}),
-              ...(pendingPrompt.stylePrompt?.trim() ? { stylePrompt: pendingPrompt.stylePrompt.trim() } : {}),
-              ...(resolvedOutgoingBuildMode !== undefined ? { buildMode: resolvedOutgoingBuildMode } : {}),
-            },
-          }
-        : undefined,
-    );
+    void Promise.resolve(
+      sendMessage(
+        { text: pendingPrompt.text, metadata: { createdAt: Date.now() }, ...(fileParts.length ? { files: fileParts } : {}) },
+        hasExtras
+          ? {
+              body: {
+                ...(pendingPrompt.attachments?.length ? { attachments: pendingPrompt.attachments } : {}),
+                ...(pendingPrompt.stylePrompt?.trim() ? { stylePrompt: pendingPrompt.stylePrompt.trim() } : {}),
+                ...(resolvedOutgoingBuildMode !== undefined ? { buildMode: resolvedOutgoingBuildMode } : {}),
+              },
+            }
+          : undefined,
+      ),
+    ).finally(() => {
+      pendingPromptDispatchRef.current = false;
+    });
   }, [appId, clearError, onOpenChange, onPendingPromptConsumed, pendingPrompt, scaffolding, sendMessage, status]);
 
   const appendFiles = async (fileList: FileList | File[]) => {

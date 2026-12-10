@@ -1157,6 +1157,7 @@
       "bannerMergeWithAi": "Merge with AI",
       "bannerSyncUpdates": "Sync updates",
       "toastUpstreamFastForwarded": "Synced {{count}} upstream file changes with no conflicts. Click Publish in the top-right to push to cloud.",
+      "toastUpstreamAlreadySynced": "Local files already include the latest upstream updates. Click Publish in the top-right to sync to cloud.",
       "bannerDismiss": "Dismiss",
       "defaultOriginalTitle": "original workbench",
       "toastUpstreamDismissed": "Dismissed update notice from original workbench"

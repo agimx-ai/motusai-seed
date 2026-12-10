@@ -368,6 +368,33 @@ async function buildSnapshot(): Promise<WorkbenchSnapshot> {
   };
 }
 
+async function persistPendingAdoptedUpstreamCommit(
+  rootDir: string,
+  appId: string,
+  upstreamCommitId: string | null,
+): Promise<void> {
+  const manifest = await readWorkbenchManifest(rootDir);
+  let changed = false;
+  manifest.apps = manifest.apps.map((item) => {
+    if (item.id !== appId || !item.cloud) return item;
+    const nextCloud: WorkbenchCloudBinding = { ...item.cloud };
+    if (upstreamCommitId) {
+      if (nextCloud.pendingAdoptedUpstreamCommitId === upstreamCommitId) return item;
+      nextCloud.pendingAdoptedUpstreamCommitId = upstreamCommitId;
+    } else {
+      if (!('pendingAdoptedUpstreamCommitId' in nextCloud) || nextCloud.pendingAdoptedUpstreamCommitId == null) {
+        return item;
+      }
+      delete nextCloud.pendingAdoptedUpstreamCommitId;
+    }
+    changed = true;
+    return { ...item, cloud: nextCloud };
+  });
+  if (changed) {
+    await writeWorkbenchManifest(rootDir, manifest);
+  }
+}
+
 async function isCloudAvailable(): Promise<boolean> {
   try {
     const res = (await invokeHost('seed.workbench.cloud.available', {})) as { available?: boolean };
@@ -1494,6 +1521,8 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
         return { mode: 'created', cloud: cloudBinding, workbench: created.workbench };
       }
 
+      const effectiveAdoptedUpstreamCommitId =
+        operation.adoptedUpstreamCommitId ?? entry.cloud.pendingAdoptedUpstreamCommitId ?? undefined;
       const pushed = (await invokeHost('seed.workbench.cloud', {
         method: 'create_commit',
         arguments: {
@@ -1501,8 +1530,8 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
           message: operation.commitMessage || `同步本地版本到云端`,
           files,
           ...(webBundle ? { web_bundle: webBundle } : {}),
-          ...(operation.adoptedUpstreamCommitId
-            ? { adopted_upstream_commit_id: operation.adoptedUpstreamCommitId }
+          ...(effectiveAdoptedUpstreamCommitId
+            ? { adopted_upstream_commit_id: effectiveAdoptedUpstreamCommitId }
             : {}),
           referenced_datasets: referencedDatasets,
         },
@@ -1515,6 +1544,7 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
         publishedTreeHash: localTreeHash,
         ...(pushed.web_url ? { webUrl: pushed.web_url } : {}),
       };
+      delete updatedBinding.pendingAdoptedUpstreamCommitId;
       manifest.apps = manifest.apps.map((item) =>
         item.id === appId ? { ...item, cloud: updatedBinding, updatedAt: new Date().toISOString() } : item,
       );
@@ -1917,6 +1947,33 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
         localAppName: entry.name,
       });
 
+      if (
+        plan.conflictFiles.length === 0 &&
+        Object.keys(plan.autoApplyFiles).length === 0 &&
+        plan.autoDeleteFiles.length === 0
+      ) {
+        await rm(join(rootDir, '.upstream-sync', appId), { recursive: true, force: true });
+        if (fs.existsSync(existingStagingDir)) {
+          const stagingSameAsPublished =
+            computeWorkbenchTreeHash(existingStagingFiles) === computeWorkbenchTreeHash(publishedFiles);
+          if (stagingSameAsPublished) {
+            await rm(existingStagingDir, { recursive: true, force: true });
+          }
+        }
+        await persistPendingAdoptedUpstreamCommit(rootDir, appId, diff.sync_status.upstream_head_commit_id);
+        return {
+          mode: 'already_synced' as const,
+          published: true,
+          alreadySyncedFiles: plan.alreadySyncedFiles,
+          appliedFiles: [],
+          deletedFiles: [],
+          conflictFiles: [],
+          file_comparisons: diff.file_comparisons,
+          sync_status: diff.sync_status,
+          upstreamHeadCommitId: diff.sync_status.upstream_head_commit_id,
+        };
+      }
+
       const stagingDir = await ensureStaging(appId);
       for (const [rawPath, content] of Object.entries(plan.autoApplyFiles)) {
         const rel = assertSafeRelativeFile(rawPath);
@@ -1961,9 +2018,11 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
           const published = await publishArtifacts(appId, stagingDir, verified.artifacts, {
             commitMessage: `sync(${appId}): 合并上游「${upstreamTitle}」${behindCount} 项更新`,
           });
+          await persistPendingAdoptedUpstreamCommit(rootDir, appId, diff.sync_status.upstream_head_commit_id);
           return {
             mode: 'fast_forward' as const,
             published: true,
+            alreadySyncedFiles: plan.alreadySyncedFiles,
             appliedFiles,
             deletedFiles,
             conflictFiles: [],
@@ -2018,14 +2077,10 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
       };
       await writeFile(join(upstreamSyncDir, 'manifest.json'), `${JSON.stringify(syncManifest, null, 2)}\n`, 'utf8');
 
-      const { bundle: preview } = await compileAndCacheStagingPreview(appId).catch(() => ({ bundle: null }));
-      if (preview) {
-        emit({ type: 'bundle.staging_preview', bundle: preview });
-      }
-
       return {
         mode: 'needs_ai_merge' as const,
         published: false,
+        alreadySyncedFiles: plan.alreadySyncedFiles,
         appliedFiles,
         deletedFiles,
         conflictFiles: plan.conflictFiles,
@@ -2042,13 +2097,15 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
       if (!entry?.cloud) {
         throw Object.assign(new Error('当前工作台尚未绑定云端上游。'), { code: 'not_published_to_cloud' });
       }
-      return await invokeHost('seed.workbench.cloud', {
+      const res = await invokeHost('seed.workbench.cloud', {
         method: 'dismiss_sync',
         arguments: {
           workbenchId: entry.cloud.workbenchId,
           ...(operation.upstreamCommitId ? { upstream_commit_id: operation.upstreamCommitId } : {}),
         },
       });
+      await persistPendingAdoptedUpstreamCommit(rootDir, appId, null);
+      return res;
     }
     case 'cloud.data.list': {
       const appId = assertAppId(operation.appId);
