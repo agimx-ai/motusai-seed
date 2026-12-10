@@ -35,4 +35,3 @@ export const quietSuccessHostServices = new Set([
   'seed.plugin-settings',
   'seed.native.invoke',
 ])
-

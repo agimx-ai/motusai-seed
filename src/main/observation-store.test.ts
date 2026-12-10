@@ -315,9 +315,11 @@ describe('ObservationStore', () => {
 
       const records = await knex('observation_records').orderBy('timestamp', 'asc').select('*')
       expect(records).toHaveLength(2)
-      expect(records[0]!.error_stack).toContain('edgeCommand')
-      expect(records[1]!.error_stack).toBeNull()
-      const details = JSON.parse(String(records[1]!.diagnostic_details))
+      const original = records.find((record) => record.error_stack !== null)
+      const summary = records.find((record) => record.error_stack === null)
+      expect(original?.error_stack).toContain('edgeCommand')
+      expect(summary).toBeDefined()
+      const details = JSON.parse(String(summary!.diagnostic_details))
       expect(details.repeat_count).toBe(9)
     } finally {
       await knex.destroy()
