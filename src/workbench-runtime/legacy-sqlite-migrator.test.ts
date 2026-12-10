@@ -107,4 +107,31 @@ describe('legacy-sqlite-migrator', () => {
     const after = await inspectLegacySqlite(appDir);
     expect(after.hasLegacySqlite).toBe(false);
   });
+
+  it('splits large JSON rows by byte budget and sends oversized single rows alone', async () => {
+    const appDir = await makeTempAppDir();
+    const dbPath = join(appDir, 'data.sqlite');
+    const db = new Database(dbPath);
+    db.exec(`CREATE TABLE "big_rows" ("id" TEXT PRIMARY KEY, "payload" TEXT);`);
+    const insert = db.prepare(`INSERT INTO "big_rows" ("id", "payload") VALUES (?, ?)`);
+    insert.run('r1', 'a'.repeat(400));
+    insert.run('r2', 'b'.repeat(400));
+    insert.run('r3', 'c'.repeat(1200)); // exceeds maxBatchBytes=900 on its own
+    insert.run('r4', 'd'.repeat(200));
+    db.close();
+
+    const batches: string[][] = [];
+    const migrated = await migrateLegacySqliteToEdge({
+      appDir,
+      maxBatchBytes: 900,
+      syncCollection: async (spec) => ({ collection: { key: `wb_demo.${spec.name}` } }),
+      upsertItems: async (_collection, items) => {
+        batches.push(items.map((it) => String(it.id)));
+        return { inserted: items.length };
+      },
+    });
+
+    expect(migrated.rowsMigrated).toBe(4);
+    expect(batches).toEqual([['r1', 'r2'], ['r3'], ['r4']]);
+  });
 });

@@ -4,6 +4,9 @@ import { join } from 'node:path';
 import Database from 'better-sqlite3';
 import type { ManagedFieldSpec, ManagedFieldType, SyncCollectionInput } from '@motus-ai/seed-sdk/edge';
 
+const MAX_MIGRATION_BATCH_ROWS = 500;
+const MAX_MIGRATION_BATCH_BYTES = 4 * 1024 * 1024;
+
 const RESERVED_TABLES = new Set(['_kv', '_wb_kv', 'sqlite_sequence']);
 const RESERVED_SYSTEM_COLUMNS = new Set([
   'id',
@@ -182,12 +185,13 @@ export async function inspectLegacySqlite(appDir: string): Promise<LegacySqliteI
 
 /**
  * One-shot migrator from legacy local `data.sqlite` into Edge Managed Collections (`app_data.*`).
- * Streams rows in batches of 500 and renames `data.sqlite` (and WAL/SHM sidecars) to `*.migrated.bak`.
+ * Streams rows in byte- and count-bounded batches (up to 500 rows / 4 MiB default) and renames `data.sqlite` (and WAL/SHM sidecars) to `*.migrated.bak`.
  */
 export async function migrateLegacySqliteToEdge(options: {
   appDir: string;
   syncCollection: (spec: SyncCollectionInput) => Promise<{ collection?: { key?: string } } | Record<string, unknown>>;
   upsertItems: (collection: string, items: Array<Record<string, unknown>>) => Promise<unknown>;
+  maxBatchBytes?: number;
 }): Promise<LegacySqliteMigrationResult> {
   const inspection = await inspectLegacySqlite(options.appDir);
   if (!inspection.hasLegacySqlite) {
@@ -247,13 +251,36 @@ export async function migrateLegacySqliteToEdge(options: {
         return out;
       });
 
-      for (let i = 0; i < mappedRows.length; i += 500) {
-        const chunk = mappedRows.slice(i, i + 500);
-        if (chunk.length > 0) {
-          await options.upsertItems(targetRef, chunk);
-          rowsMigrated += chunk.length;
+      const maxBatchBytes =
+        typeof options.maxBatchBytes === 'number' && options.maxBatchBytes > 0
+          ? options.maxBatchBytes
+          : MAX_MIGRATION_BATCH_BYTES;
+      let batch: Array<Record<string, unknown>> = [];
+      let batchBytes = 2;
+      const flushBatch = async () => {
+        if (batch.length === 0) return;
+        const toSend = batch;
+        batch = [];
+        batchBytes = 2;
+        await options.upsertItems(targetRef, toSend);
+        rowsMigrated += toSend.length;
+      };
+
+      for (const row of mappedRows) {
+        const rowBytes = Buffer.byteLength(JSON.stringify(row), 'utf8') + 2;
+        if (
+          batch.length > 0 &&
+          (batch.length >= MAX_MIGRATION_BATCH_ROWS || batchBytes + rowBytes > maxBatchBytes)
+        ) {
+          await flushBatch();
+        }
+        batch.push(row);
+        batchBytes += rowBytes;
+        if (batchBytes >= maxBatchBytes) {
+          await flushBatch();
         }
       }
+      await flushBatch();
     }
   } finally {
     db.close();
