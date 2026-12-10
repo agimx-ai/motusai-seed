@@ -324,6 +324,7 @@ export type BuiltinAgentRunEvent = {
     | 'goal.changed'
     | 'queue.updated'
     | 'steering.delivered'
+    | 'session.title_changed'
     | 'run.completed'
     | 'run.failed'
     | 'run.cancelled';

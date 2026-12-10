@@ -32,6 +32,13 @@ const MAX_TEXT_ATTACHMENT_BYTES = 256 * 1024;
 const ATTACHMENT_LIFETIME_MS = 24 * 60 * 60 * 1_000;
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const WORKSPACE_ID_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/;
+const OBSIDIAN_WORKSPACE_TOOL_PROMPT = [
+  '当前工作目录由调用客户端注册，是本次任务的主要工作区。',
+  '只能调用当前会话真实提供的工具，不得根据提示词猜测或虚构工具名。',
+  '存在适用的专用工具时应优先使用，并遵循该工具的描述、参数和错误信息；专用工具不可用时应如实说明，不得用其他高权限工具绕过。',
+  '工作区文件和消息附件必须通过当前可用的对应工具读取后再基于内容回答；附件引用本身不包含文件正文。',
+  '向用户交付或引用工作区笔记/文件时，必须在答复正文中用标准 Markdown 链接 [说明](<工作区相对路径>) 引用真实存在的工作区相对路径（含空格或中文的路径用尖括号 <...> 包裹）；严禁输出 file://、obsidian:// 或本地绝对路径链接（会被安全过滤器拦截为 [blocked]）；未交付的中间文件无需列出，不得臆造路径。',
+].join(' ');
 
 export type ObsidianBridgeToolMeta = {
   display_name?: SeedLocalizedText;
@@ -507,7 +514,15 @@ export class ObsidianAgentBridge {
             context_id: workspace.id,
             query: String(query.query || ''),
           });
-          return { status: 200, body: res };
+          return {
+            status: 200,
+            body: {
+              results: (res.results || []).map((item) => ({
+                ...item,
+                title: item.title.trim() || 'New conversation',
+              })),
+            },
+          };
         }
 
         if (method === 'POST' && parts[2] === 'conversations' && parts.length === 3) {
@@ -940,6 +955,14 @@ export class ObsidianAgentBridge {
         }
         break;
       }
+      case 'session.title_changed': {
+        this.deps.publishEvent(contextId, {
+          type: 'conversation.title-changed',
+          conversation_id: sessionId,
+          run_id: runId,
+        });
+        break;
+      }
       case 'run.cancelled': {
         if (run?.pendingQuestion) {
           run.pendingQuestion = null;
@@ -1174,13 +1197,15 @@ export class ObsidianAgentBridge {
     });
     const currentId = result.active_session_id || workspace.conversationId;
     if (result.active_session_id) workspace.conversationId = result.active_session_id;
-    return (result.sessions || []).map((session) => ({
-      id: session.session_id,
-      title: session.title,
-      modified_at: session.updated_at,
-      message_count: session.message_count,
-      current: session.session_id === currentId,
-    }));
+    return (result.sessions || [])
+      .filter((session) => session.message_count > 0 || session.is_running || session.session_id === currentId)
+      .map((session) => ({
+        id: session.session_id,
+        title: session.title.trim() || 'New conversation',
+        modified_at: session.updated_at,
+        message_count: session.message_count,
+        current: session.session_id === currentId,
+      }));
   }
 
   private projectTranscript(messages: BuiltinAgentSessionMessage[]) {
@@ -1476,6 +1501,7 @@ export class ObsidianAgentBridge {
     }
 
     const appendPrompts = [
+      OBSIDIAN_WORKSPACE_TOOL_PROMPT,
       this.workspaceContextPrompts.get(workspace.id) || '',
       annotations.promptBlock,
     ]

@@ -36,6 +36,11 @@ import {
   type WorkbenchBuildMode,
 } from '../shared/agent-runtime.js';
 import {
+  conversationTitleEntryType,
+  ConversationTitleExtension,
+  type ConversationTitleEntry,
+} from './conversation-title-extension.mjs';
+import {
   extractLatestGoalState,
   GoalExtension,
   persistCancelledGoal,
@@ -252,6 +257,12 @@ function sanitizeSegment(value: string): string {
 
 function extractSummaryTitle(raw: string): string {
   const withoutAttachments = raw
+    .replace(/^(?:<skill name="[^"]+" location="[^"]+">\n[\s\S]*?\n<\/skill>\n*)+/g, '')
+    .replace(/<!--\s*motusai:selected-skills:[a-z0-9,-]+\s*-->\n*/g, '')
+    .replace(
+      /<!--\s*motusai:attachment-context:start\s*-->[\s\S]*?<!--\s*motusai:attachment-context:end\s*-->\n*/g,
+      '',
+    )
     .replace(/\n*<workbench_turn_state>[\s\S]*?<\/workbench_turn_state>\n*/g, '\n')
     .replace(/\n\n\[(Attached |Referenced ).*/s, '');
   const normalized = withoutAttachments.replace(/\s+/g, ' ').trim();
@@ -615,6 +626,7 @@ export class BuiltinAgentSessionEngine {
   private readonly resumedQuestions = new Map<string, ResumedQuestionRecord>();
   private readonly danglingAskCache = new Map<string, { mtimeMs: number; size: number; hasDangling: boolean }>();
   private readonly eventIds = new Map<string, string>();
+  private readonly activeTitleControllers = new Set<AbortController>();
   private persistQueue: Promise<void> = Promise.resolve();
 
   constructor(
@@ -816,9 +828,11 @@ export class BuiltinAgentSessionEngine {
     const filePath = record.session_files[sessionId];
     if (!filePath) return null;
     const isRunning = this.hasRunningRunForSession(record.owner_id, sessionId);
+    let fileMtimeIso = '';
     try {
       const info = await lstat(filePath);
       if (!info.isFile()) return null;
+      fileMtimeIso = info.mtime.toISOString();
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
         return {
@@ -854,7 +868,7 @@ export class BuiltinAgentSessionEngine {
         session_id: sessionId,
         title: explicitName || firstUserTitle,
         message_count: messageCount,
-        updated_at: updatedAt || record.updated_at,
+        updated_at: updatedAt || fileMtimeIso || record.updated_at,
         is_running: isRunning,
       };
     } catch {
@@ -967,12 +981,13 @@ export class BuiltinAgentSessionEngine {
         }
 
         const currentMeta = await this.inspectSessionMeta(existing, existing.active_session_id);
+        const maxRetained = existing.owner_id === 'local.obsidian' ? 200 : 20;
         if (currentMeta && currentMeta.message_count === 0 && !currentMeta.is_running) {
           if (input.cwd) existing.cwd = input.cwd;
           existing.skill_paths = input.skill_paths?.length ? [...input.skill_paths] : undefined;
           existing.updated_at = new Date().toISOString();
           await this.openSessionManager(existing, existing.active_session_id);
-          await this.pruneIdleSessions(existing);
+          await this.pruneIdleSessions(existing, maxRetained);
           await this.persist();
           return {
             context_id: existing.context_id,
@@ -987,7 +1002,7 @@ export class BuiltinAgentSessionEngine {
         existing.skill_paths = input.skill_paths?.length ? [...input.skill_paths] : undefined;
         existing.updated_at = new Date().toISOString();
         await this.openSessionManager(existing, nextSessionId);
-        await this.pruneIdleSessions(existing);
+        await this.pruneIdleSessions(existing, maxRetained);
         await this.persist();
         return { context_id: existing.context_id, session_id: nextSessionId, profile: existing.profile };
       }
@@ -1100,10 +1115,9 @@ export class BuiltinAgentSessionEngine {
         await this.persist();
       }
     }
-    if (!input.include_empty) {
-      const pruned = await this.pruneIdleSessions(record);
-      if (pruned) await this.persist();
-    }
+    const maxRetained = record.owner_id === 'local.obsidian' ? 200 : 20;
+    const pruned = await this.pruneIdleSessions(record, maxRetained);
+    if (pruned) await this.persist();
 
     const summaries: BuiltinAgentSessionSummary[] = [];
     for (const sessionId of Object.keys(record.session_files)) {
@@ -1961,12 +1975,22 @@ export class BuiltinAgentSessionEngine {
       prepared.turnContextBlock,
     );
 
+    const attachmentNames = rawAttachments
+      .map((item) =>
+        item && typeof item === 'object' && 'name' in item && typeof item.name === 'string'
+          ? item.name.trim()
+          : '',
+      )
+      .filter(Boolean);
+
     void this.executeRun(record, prepared.slot, {
       mode: 'prompt',
       modelRuntime: prepared.modelRuntime,
       model: prepared.model,
       cwd: prepared.cwd,
       text: effectiveText,
+      rawUserText: input.text,
+      attachmentNames,
       images: promptImages.length ? promptImages : undefined,
       thinkingLevel: input.thinking as ThinkingLevel | undefined,
       staticSystemPrompt: prepared.staticSystemPrompt,
@@ -1995,6 +2019,8 @@ export class BuiltinAgentSessionEngine {
       model: Model<Api>;
       cwd: string;
       text: string;
+      rawUserText?: string;
+      attachmentNames?: string[];
       images?: ImageContent[];
       thinkingLevel?: ThinkingLevel;
       staticSystemPrompt: string;
@@ -2008,12 +2034,44 @@ export class BuiltinAgentSessionEngine {
     },
   ): Promise<void> {
     let unsubscribe: (() => void) | undefined;
+    let titleExtension: ConversationTitleExtension | null = null;
     try {
       const sessionManager = await this.openSessionManager(record, slot.state.session_id);
       const settingsManager = SettingsManager.inMemory();
       const buildMode = params.buildMode ?? 'direct';
       const allToolNames = params.customTools.map((tool) => tool.name);
       slot.supportsImageInput = Array.isArray(params.model.input) && params.model.input.includes('image');
+      titleExtension =
+        record.profile === 'general' && params.mode === 'prompt'
+          ? new ConversationTitleExtension({
+              onTitleChanged: (_runId, title) => {
+                this.pushRunEvent(slot, 'session.title_changed', { title });
+              },
+              persistFinalTitle: async ({ fallbackTitle, title, entry }) => {
+                if (!record.session_files[slot.state.session_id]) return false;
+                try {
+                  const mgr = await this.openSessionManager(record, slot.state.session_id);
+                  if (title && mgr.getSessionName()?.trim() === fallbackTitle) {
+                    mgr.appendSessionInfo(title);
+                    mgr.appendCustomEntry(conversationTitleEntryType, entry as ConversationTitleEntry);
+                    return true;
+                  }
+                  if (!title) {
+                    mgr.appendCustomEntry(conversationTitleEntryType, entry as ConversationTitleEntry);
+                  }
+                } catch {
+                  // Ignore late persistence errors if session was deleted.
+                }
+                return false;
+              },
+              trackController: (controller) => {
+                this.activeTitleControllers.add(controller);
+                return () => {
+                  this.activeTitleControllers.delete(controller);
+                };
+              },
+            })
+          : null;
       const resourceLoader = new DefaultResourceLoader({
         cwd: params.cwd,
         agentDir: join(this.dataPath, 'pi-agent'),
@@ -2023,6 +2081,7 @@ export class BuiltinAgentSessionEngine {
             supportsImageInput: () => slot.supportsImageInput !== false,
           }),
           createWorkbenchPlanExtension({ mode: buildMode, allToolNames }),
+          ...(titleExtension ? [titleExtension.factory(params.modelRuntime)] : []),
           ...(slot.goalExtension ? [slot.goalExtension.factory] : []),
         ],
         noExtensions: true,
@@ -2049,6 +2108,7 @@ export class BuiltinAgentSessionEngine {
       });
 
       await session.bindExtensions({});
+      titleExtension?.begin(slot.state.run_id, params.rawUserText ?? params.text, params.attachmentNames ?? []);
 
       if (buildMode !== 'direct') {
         session.setActiveToolsByName(getWorkbenchPlanToolNames(allToolNames));
@@ -2265,6 +2325,7 @@ export class BuiltinAgentSessionEngine {
         this.pushRunEvent(slot, 'run.failed', { error: message });
       }
     } finally {
+      titleExtension?.detach();
       slot.session = undefined;
       slot.pendingSteers = undefined;
       slot.earlySteers = undefined;
@@ -2867,6 +2928,10 @@ export class BuiltinAgentSessionEngine {
   }
 
   async shutdown(): Promise<void> {
+    for (const controller of this.activeTitleControllers) {
+      controller.abort();
+    }
+    this.activeTitleControllers.clear();
     for (const slot of this.runs.values()) {
       slot.goalExtension?.pause('interrupted');
       if (slot.pendingQuestion) {

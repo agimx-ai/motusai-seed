@@ -1401,6 +1401,16 @@ describe('builtin agent session-engine multimodal behavior', () => {
       };
 
       const seenToolsPerTurn: string[][] = [];
+      const titleSpy = vi.spyOn(modelRuntime, 'completeSimple').mockResolvedValue({
+        role: 'assistant',
+        content: [{ type: 'text', text: '{"title":"项目索引读取"}' }],
+        api: 'openai-completions',
+        provider: 'openai',
+        model: 'gpt-4o',
+        usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 2, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+        stopReason: 'stop',
+        timestamp: Date.now(),
+      });
       let turn = 0;
       const streamSpy = vi.spyOn(modelRuntime, 'streamSimple').mockImplementation((model, context) => {
         turn += 1;
@@ -1514,6 +1524,7 @@ describe('builtin agent session-engine multimodal behavior', () => {
       });
 
       streamSpy.mockRestore();
+      titleSpy.mockRestore();
       await engine.shutdown();
     } finally {
       await rm(dataPath, { recursive: true, force: true }).catch(() => undefined);
@@ -1560,6 +1571,16 @@ describe('builtin agent session-engine multimodal behavior', () => {
         cwd: dataPath,
       });
 
+      const titleSpy = vi.spyOn(modelRuntime, 'completeSimple').mockResolvedValue({
+        role: 'assistant',
+        content: [{ type: 'text', text: '{"title":"项目分析目标"}' }],
+        api: 'openai-completions',
+        provider: 'openai',
+        model: 'gpt-4o',
+        usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 2, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+        stopReason: 'stop',
+        timestamp: Date.now(),
+      });
       let turn = 0;
       const streamSpy = vi.spyOn(modelRuntime, 'streamSimple').mockImplementation((model) => {
         turn += 1;
@@ -1653,6 +1674,7 @@ describe('builtin agent session-engine multimodal behavior', () => {
       expect(goalAssistants.at(-1)?.completed_at).toBeTruthy();
 
       streamSpy.mockRestore();
+      titleSpy.mockRestore();
       await engine.shutdown();
     } finally {
       await rm(dataPath, { recursive: true, force: true }).catch(() => undefined);

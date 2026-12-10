@@ -801,4 +801,140 @@ describe('ObsidianAgentBridge', () => {
       customBridge.dispose();
     }
   });
+
+  it('injects workspace Markdown link rules, relays auto-title events, and hides non-active empty sessions', async () => {
+    const vault = mkdtempSync(join(tmpdir(), 'seed-obsidian-links-'));
+    dirs.push(vault);
+    const calls: BuiltinAgentOperation[] = [];
+    const published: Array<{ workspaceId: string; event: Record<string, unknown> }> = [];
+    const bridge = new ObsidianAgentBridge({
+      agentRuntime: {
+        call: vi.fn(async (op: BuiltinAgentOperation) => {
+          calls.push(op);
+          if (op.type === 'sessions.open') {
+            return { context_id: op.context_id, session_id: 'conv-active', profile: 'general' };
+          }
+          if (op.type === 'models.list') {
+            return {
+              models: [
+                {
+                  id: 'openai/gpt-4o',
+                  provider: 'openai',
+                  model: 'gpt-4o',
+                  name: 'GPT-4o',
+                  is_default: true,
+                  thinking_levels: ['off'],
+                },
+              ],
+            };
+          }
+          if (op.type === 'messages.submit') {
+            return { run_id: 'run-links', session_id: op.session_id, status: 'running' };
+          }
+          if (op.type === 'sessions.list') {
+            return {
+              context_id: op.context_id,
+              active_session_id: 'conv-active',
+              sessions: [
+                {
+                  session_id: 'conv-active',
+                  title: '',
+                  message_count: 0,
+                  updated_at: '2026-12-10T08:43:00.000Z',
+                  is_active: true,
+                },
+                {
+                  session_id: 'conv-stale-empty',
+                  title: '',
+                  message_count: 0,
+                  updated_at: '2026-12-10T08:43:00.000Z',
+                  is_active: false,
+                },
+                {
+                  session_id: 'conv-real',
+                  title: '项目任务清单整理',
+                  message_count: 4,
+                  updated_at: '2026-12-10T08:40:00.000Z',
+                  is_active: false,
+                },
+              ],
+            };
+          }
+          throw new Error(`Unexpected op: ${op.type}`);
+        }),
+      },
+      userDataPath: vault,
+      listToolMeta: () => ({}),
+      publishEvent: (workspaceId, event) => {
+        published.push({ workspaceId, event });
+      },
+    });
+
+    try {
+      await bridge.handleRequest({
+        kind: 'http',
+        method: 'POST',
+        path: '/workspaces',
+        auth_id: 'auth-1',
+        body: { id: 'vault-links', path: vault },
+      });
+
+      const submitted = await bridge.handleRequest({
+        kind: 'http',
+        method: 'POST',
+        path: '/workspaces/vault-links/conversations/conv-active/messages',
+        auth_id: 'auth-1',
+        body: { text: '打开项目任务清单', execution_mode: 'agent' },
+      });
+      expect(submitted.status).toBe(202);
+      const submitOp = calls.find((op) => op.type === 'messages.submit') as
+        | Extract<BuiltinAgentOperation, { type: 'messages.submit' }>
+        | undefined;
+      expect(submitOp?.append_system_prompt).toContain('[说明](<工作区相对路径>)');
+      expect(submitOp?.append_system_prompt).toContain('file://');
+
+      const listRes = await bridge.handleRequest({
+        kind: 'http',
+        method: 'GET',
+        path: '/workspaces/vault-links/conversations',
+        auth_id: 'auth-1',
+      });
+      expect(listRes.status).toBe(200);
+      expect(listRes.body).toEqual([
+        {
+          id: 'conv-active',
+          title: 'New conversation',
+          modified_at: '2026-12-10T08:43:00.000Z',
+          message_count: 0,
+          current: true,
+        },
+        {
+          id: 'conv-real',
+          title: '项目任务清单整理',
+          modified_at: '2026-12-10T08:40:00.000Z',
+          message_count: 4,
+          current: false,
+        },
+      ]);
+
+      bridge.handleRunEvent(OBSIDIAN_BRIDGE_OWNER_ID, 'vault-links', 'conv-active', 'run-finished', {
+        cursor: 5,
+        run_id: 'run-finished',
+        session_id: 'conv-active',
+        type: 'session.title_changed',
+        created_at: '2026-12-10T08:44:00.000Z',
+        payload: { title: '项目任务清单整理' },
+      });
+      expect(published.at(-1)).toEqual({
+        workspaceId: 'vault-links',
+        event: {
+          type: 'conversation.title-changed',
+          conversation_id: 'conv-active',
+          run_id: 'run-finished',
+        },
+      });
+    } finally {
+      bridge.dispose();
+    }
+  });
 });
