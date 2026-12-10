@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { app, utilityProcess, type UtilityProcess } from 'electron';
 import type {
   WorkbenchBundleSource,
+  WorkbenchExternalDebugSession,
   WorkbenchPublishedBundle,
   WorkbenchRuntimeCommand,
   WorkbenchRuntimeEvent,
@@ -34,6 +35,7 @@ export class WorkbenchRuntimeManager {
     private readonly onBundlePublished: (bundle: WorkbenchPublishedBundle) => void,
     private readonly diagnostics?: ObservationStore,
     private readonly onBundlePreview?: (bundle: WorkbenchPublishedBundle) => void,
+    private readonly onExternalDebugChanged?: (appId: string, session: WorkbenchExternalDebugSession | null) => void,
   ) {}
 
   rootDir(): string {
@@ -115,6 +117,10 @@ export class WorkbenchRuntimeManager {
         if (message.type === 'bundle.staging_preview') {
           this.stagingBundles.set(message.bundle.appId, message.bundle);
           this.onBundlePreview?.(message.bundle);
+          return;
+        }
+        if (message.type === 'external_debug.changed') {
+          this.onExternalDebugChanged?.(message.appId, message.session);
           return;
         }
         if (message.type === 'host.invoke') {

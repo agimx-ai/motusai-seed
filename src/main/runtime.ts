@@ -87,7 +87,11 @@ import { ConnectorManager } from './system/connector-manager';
 import { AgentRuntimeManager } from './system/agent-runtime-manager';
 import { WorkbenchRuntimeManager } from './workbench/workbench-runtime-manager';
 import { WorkbenchLocalFileReader } from './workbench/workbench-attachments';
-import type { WorkbenchPublishedBundle, WorkbenchRuntimeOperation } from '../shared/workbench';
+import {
+  getExternalAgentIntegrationStatus,
+  setupCodexWorkbenchIntegration,
+} from './workbench/external-agent-setup';
+import type { WorkbenchPublishedBundle, WorkbenchSnapshot, WorkbenchRuntimeOperation } from '../shared/workbench';
 import { filterRetiredCatalogPlugins, filterRetiredRuntimePlugins } from './plugins/builtin-retired-plugins';
 import { BuiltinCapabilityRegistry } from './builtin-capabilities';
 import { migrateLegacyAgentHarness } from './plugins/legacy-agent-harness-migration';
@@ -1175,6 +1179,13 @@ export class SeedRuntime {
           },
         });
       },
+      (appId, session) => {
+        this.emit({
+          type: 'workbench.external_debug_changed',
+          appId,
+          session,
+        });
+      },
     );
     this.nativeHost = new NativePluginManager(
       buildConfig.appName,
@@ -1328,6 +1339,47 @@ export class SeedRuntime {
           stream_id: String(args.stream_id || ''),
         }),
     );
+    this.hostServices.set('seed.workbench.external_mcp', async (argumentsValue) => {
+      if (!this.store.workbenchMcpEnabled()) {
+        throw Object.assign(new Error('工作台本地 MCP 尚未启用，请在「设置 → 集成」中开启后重试。'), {
+          code: 'workbench_mcp_disabled',
+        });
+      }
+      const operation = z.object({ type: z.string().min(1).max(64) }).passthrough().parse(argumentsValue.operation);
+      const startedAt = performance.now();
+      this.diagnostics.record({
+        level: 'info',
+        source: 'main',
+        event: 'external_mcp.invoke',
+        operation: operation.type,
+        phase: 'started',
+        message: `External MCP invoked ${operation.type}.`,
+      });
+      try {
+        const res = await this.executeExternalWorkbenchMcpOperation(operation);
+        this.diagnostics.record({
+          level: 'info',
+          source: 'main',
+          event: 'external_mcp.invoke',
+          operation: operation.type,
+          phase: 'completed',
+          duration_ms: Math.round(performance.now() - startedAt),
+          message: `External MCP completed ${operation.type}.`,
+        });
+        return res;
+      } catch (error) {
+        this.diagnostics.record({
+          level: 'error',
+          source: 'main',
+          event: 'external_mcp.invoke',
+          operation: operation.type,
+          phase: 'failed',
+          duration_ms: Math.round(performance.now() - startedAt),
+          message: error instanceof Error ? error.message : String(error),
+        });
+        throw error;
+      }
+    });
   }
 
   async initialize() {
@@ -1703,6 +1755,10 @@ export class SeedRuntime {
           : plugin,
       ),
     });
+    this.connector.send({
+      type: 'workbench.mcp.configure',
+      enabled: this.store.workbenchMcpEnabled(),
+    });
     this.pluginServicesReady = ready;
     void ready.catch((error) => {
       this.reportPluginViewFailure('', error);
@@ -1752,6 +1808,7 @@ export class SeedRuntime {
       launchAtLogin: loginSettings.openAtLogin,
       preventSystemSleep: this.store.preventSystemSleep(),
       builtinTerminalEnabled: this.store.builtinTerminalEnabled(),
+      workbenchMcpEnabled: this.store.workbenchMcpEnabled(),
       autoUpdatePlugins: this.store.autoUpdatePlugins(),
       pluginDevelopmentEnabled: this.store.pluginDevelopmentEnabled(),
       systemNotificationsEnabled: this.store.systemNotificationsEnabled(),
@@ -2032,6 +2089,40 @@ export class SeedRuntime {
     );
     await this.publishSnapshot();
     return this.store.builtinTerminalEnabled();
+  }
+
+  async setWorkbenchMcpEnabled(enabled: boolean) {
+    await this.store.setWorkbenchMcpEnabled(enabled);
+    this.connector.send({ type: 'workbench.mcp.configure', enabled });
+    if (!enabled) {
+      await this.workbenchRuntime.call({ type: 'dev.close_workspace' }).catch(() => undefined);
+    }
+    await this.store.auditSystem(
+      'settings.workbench_mcp',
+      'allowed',
+      enabled ? '已开启工作台本地 MCP（供 Codex 等外部编程助手接入）。' : '已关闭工作台本地 MCP。',
+    );
+    await this.publishSnapshot();
+    return this.store.workbenchMcpEnabled();
+  }
+
+  async getExternalWorkbenchAgentStatus() {
+    return await getExternalAgentIntegrationStatus({
+      enabled: this.store.workbenchMcpEnabled(),
+    });
+  }
+
+  async setupCodexWorkbench() {
+    if (!this.store.workbenchMcpEnabled()) {
+      await this.setWorkbenchMcpEnabled(true);
+    }
+    const status = await setupCodexWorkbenchIntegration();
+    await this.store.auditSystem(
+      'workbench.external_codex_setup',
+      'allowed',
+      '已一键写入 Codex MCP 配置并同步 seed-workbench-dev 开发规范 Skill。',
+    );
+    return status;
   }
 
   private async publishDevelopmentStatus() {
@@ -4416,36 +4507,7 @@ export class SeedRuntime {
               .optional(),
           })
           .parse(operation);
-        const safeLimit = Math.min(5, Math.max(1, previewInput.limit ?? 5));
-        const rawResult = (await this.invokeWorkbenchHostService('seed.workbench.dataset.query', {
-          app_id: 'builtin.preview',
-          dataset_id: previewInput.datasetId,
-          query: {
-            ...(previewInput.select?.length ? { select: previewInput.select } : {}),
-            ...(previewInput.filters?.length ? { filters: previewInput.filters } : {}),
-            ...(previewInput.sort?.length ? { sort: previewInput.sort } : {}),
-            page: 1,
-            page_size: safeLimit,
-          },
-        })) as {
-          dataset_id?: string;
-          rows?: unknown[];
-          total?: number;
-          cache_policy?: unknown;
-          source?: unknown;
-          fetched_at?: string;
-        };
-        const rows = Array.isArray(rawResult?.rows) ? rawResult.rows.slice(0, 5) : [];
-        return {
-          dataset_id: rawResult?.dataset_id || previewInput.datasetId,
-          total: typeof rawResult?.total === 'number' ? rawResult.total : rows.length,
-          returned_rows: rows.length,
-          page_size: safeLimit,
-          ...(rawResult?.cache_policy ? { cache_policy: rawResult.cache_policy } : {}),
-          ...(rawResult?.source ? { source: rawResult.source } : {}),
-          ...(rawResult?.fetched_at ? { fetched_at: rawResult.fetched_at } : {}),
-          rows,
-        };
+        return await this.runWorkbenchDatasetPreview(previewInput);
       }
       if (operation.type === 'copilot.state.get') {
         const stateInput = z
@@ -4499,85 +4561,7 @@ export class SeedRuntime {
             selector: z.string().max(300).optional(),
           })
           .parse(operation);
-        const requestId = randomUUID();
-        let framePayload: WorkbenchPageInspectFramePayload | null = null;
-        try {
-          framePayload = (await new Promise<unknown>((resolve, reject) => {
-            const timer = setTimeout(() => {
-              if (this.pendingPageInspections.delete(requestId)) {
-                reject(new Error('读取工作台实时渲染页面超时，请确认工作台预览区已打开并加载完成。'));
-              }
-            }, 8_000);
-            this.pendingPageInspections.set(requestId, { resolve, reject, timer });
-            this.emit({
-              type: 'workbench.page_inspect_request',
-              requestId,
-              appId: inspectInput.appId,
-              ...(inspectInput.includeVisual ? { includeVisual: true } : {}),
-              ...(inspectInput.selector ? { selector: inspectInput.selector } : {}),
-            });
-          })) as WorkbenchPageInspectFramePayload;
-        } catch (error) {
-          return {
-            summary: {
-              available: false,
-              appId: inspectInput.appId,
-              reason: 'sandbox_not_open',
-              message: error instanceof Error ? error.message : String(error),
-            },
-          };
-        }
-
-        if (!framePayload?.snapshot || typeof framePayload.snapshot !== 'object') {
-          return {
-            summary: {
-              available: false,
-              appId: inspectInput.appId,
-              reason: 'sandbox_not_open',
-              message: '工作台实时渲染页面暂不可用或尚未挂载完成。',
-            },
-          };
-        }
-
-        let visual: WorkbenchPageInspectVisualMeta | undefined;
-        let screenshot: { data: string; mimeType: 'image/jpeg'; width: number; height: number } | undefined;
-        if (inspectInput.includeVisual) {
-          if (!framePayload.visualMirror || typeof framePayload.visualMirror.rootHtml !== 'string') {
-            visual = {
-              captured: false,
-              reason: 'frame_not_visible',
-              occludedByFloatingAssistant: Boolean(framePayload.occludedByFloatingAssistant),
-              message: 'Sandbox visual mirror was unavailable or exceeded size limit.',
-            };
-          } else {
-            try {
-              const baseCss = await this.readWorkbenchSandboxBaseCss();
-              const captured = await captureWorkbenchMirrorWithElectron(framePayload.visualMirror, { baseCss });
-              if (!captured) {
-                visual = { captured: false, reason: 'capture_empty', occludedByFloatingAssistant: false };
-              } else {
-                screenshot = captured;
-                visual = {
-                  captured: true,
-                  width: captured.width,
-                  height: captured.height,
-                  occludedByFloatingAssistant: false,
-                };
-              }
-            } catch {
-              visual = { captured: false, reason: 'window_unavailable', occludedByFloatingAssistant: false };
-            }
-          }
-        }
-
-        const summary = buildWorkbenchPageInspectSummary(framePayload, {
-          liveContext: this.workbenchCopilotState.get(inspectInput.appId)?.context ?? null,
-          visual,
-        });
-        return {
-          summary,
-          ...(screenshot ? { screenshot } : {}),
-        };
+        return await this.runWorkbenchPageInspect(inspectInput);
       }
       if (operation.type === 'dataset.query') {
         const safeAlias = z
@@ -5580,6 +5564,386 @@ export class SeedRuntime {
         });
       }
     }
+  }
+
+  private async runWorkbenchDatasetPreview(previewInput: {
+    datasetId: string;
+    limit?: number;
+    select?: string[];
+    filters?: Array<{ field: string; op: string; value?: unknown }>;
+    sort?: Array<{ field: string; direction?: 'asc' | 'desc' }>;
+  }) {
+    const safeLimit = Math.min(5, Math.max(1, previewInput.limit ?? 5));
+    const rawResult = (await this.invokeWorkbenchHostService('seed.workbench.dataset.query', {
+      app_id: 'builtin.preview',
+      dataset_id: previewInput.datasetId,
+      query: {
+        ...(previewInput.select?.length ? { select: previewInput.select } : {}),
+        ...(previewInput.filters?.length ? { filters: previewInput.filters } : {}),
+        ...(previewInput.sort?.length ? { sort: previewInput.sort } : {}),
+        page: 1,
+        page_size: safeLimit,
+      },
+    })) as {
+      dataset_id?: string;
+      rows?: unknown[];
+      total?: number;
+      cache_policy?: unknown;
+      source?: unknown;
+      fetched_at?: string;
+    };
+    const rows = Array.isArray(rawResult?.rows) ? rawResult.rows.slice(0, 5) : [];
+    return {
+      dataset_id: rawResult?.dataset_id || previewInput.datasetId,
+      total: typeof rawResult?.total === 'number' ? rawResult.total : rows.length,
+      returned_rows: rows.length,
+      page_size: safeLimit,
+      ...(rawResult?.cache_policy ? { cache_policy: rawResult.cache_policy } : {}),
+      ...(rawResult?.source ? { source: rawResult.source } : {}),
+      ...(rawResult?.fetched_at ? { fetched_at: rawResult.fetched_at } : {}),
+      rows,
+    };
+  }
+
+  private async runWorkbenchPageInspect(inspectInput: {
+    appId: string;
+    includeVisual?: boolean;
+    selector?: string;
+  }) {
+    const requestId = randomUUID();
+    let framePayload: WorkbenchPageInspectFramePayload | null = null;
+    try {
+      framePayload = (await new Promise<unknown>((resolve, reject) => {
+        const timer = setTimeout(() => {
+          if (this.pendingPageInspections.delete(requestId)) {
+            reject(new Error('读取工作台实时渲染页面超时，请确认工作台预览区已打开并加载完成。'));
+          }
+        }, 8_000);
+        this.pendingPageInspections.set(requestId, { resolve, reject, timer });
+        this.emit({
+          type: 'workbench.page_inspect_request',
+          requestId,
+          appId: inspectInput.appId,
+          ...(inspectInput.includeVisual ? { includeVisual: true } : {}),
+          ...(inspectInput.selector ? { selector: inspectInput.selector } : {}),
+        });
+      })) as WorkbenchPageInspectFramePayload;
+    } catch (error) {
+      return {
+        summary: {
+          available: false,
+          appId: inspectInput.appId,
+          reason: 'sandbox_not_open',
+          message: error instanceof Error ? error.message : String(error),
+        },
+      };
+    }
+
+    if (!framePayload?.snapshot || typeof framePayload.snapshot !== 'object') {
+      return {
+        summary: {
+          available: false,
+          appId: inspectInput.appId,
+          reason: 'sandbox_not_open',
+          message: '工作台实时渲染页面暂不可用或尚未挂载完成。',
+        },
+      };
+    }
+
+    let visual: WorkbenchPageInspectVisualMeta | undefined;
+    let screenshot: { data: string; mimeType: 'image/jpeg'; width: number; height: number } | undefined;
+    if (inspectInput.includeVisual) {
+      if (!framePayload.visualMirror || typeof framePayload.visualMirror.rootHtml !== 'string') {
+        visual = {
+          captured: false,
+          reason: 'frame_not_visible',
+          occludedByFloatingAssistant: Boolean(framePayload.occludedByFloatingAssistant),
+          message: 'Sandbox visual mirror was unavailable or exceeded size limit.',
+        };
+      } else {
+        try {
+          const baseCss = await this.readWorkbenchSandboxBaseCss();
+          const captured = await captureWorkbenchMirrorWithElectron(framePayload.visualMirror, { baseCss });
+          if (!captured) {
+            visual = { captured: false, reason: 'capture_empty', occludedByFloatingAssistant: false };
+          } else {
+            screenshot = captured;
+            visual = {
+              captured: true,
+              width: captured.width,
+              height: captured.height,
+              occludedByFloatingAssistant: false,
+            };
+          }
+        } catch {
+          visual = { captured: false, reason: 'window_unavailable', occludedByFloatingAssistant: false };
+        }
+      }
+    }
+
+    const summary = buildWorkbenchPageInspectSummary(framePayload, {
+      liveContext: this.workbenchCopilotState.get(inspectInput.appId)?.context ?? null,
+      visual,
+    });
+    return {
+      summary,
+      ...(screenshot ? { screenshot } : {}),
+    };
+  }
+
+  private async executeExternalWorkbenchMcpOperation(operation: Record<string, unknown> & { type: string }) {
+    if (operation.type === 'dev.list_apps') {
+      const snap = await this.workbenchRuntime.call<WorkbenchSnapshot>({ type: 'snapshot' });
+      return {
+        rootDir: snap.rootDir,
+        activeAppId: snap.manifest.activeAppId ?? null,
+        apps: snap.manifest.apps.map((entry) => ({
+          id: entry.id,
+          name: entry.name,
+          description: entry.description,
+          icon: entry.icon,
+          updatedAt: entry.updatedAt,
+          hasStaging: false,
+          cloud: entry.cloud
+            ? {
+                workbenchId: entry.cloud.workbenchId,
+                role: entry.cloud.role,
+                isFork: entry.cloud.isFork,
+                status: entry.cloud.status ?? 'active',
+              }
+            : null,
+        })),
+      };
+    }
+
+    const externalSourceSchema = z
+      .object({
+        id: z.string().min(1).max(120).optional(),
+        label: z.string().min(1).max(120).optional(),
+        transport: z.string().min(1).max(40).optional(),
+        version: z.string().min(1).max(64).optional(),
+      })
+      .optional();
+
+    if (operation.type === 'dev.create_and_open') {
+      const input = z
+        .object({
+          type: z.literal('dev.create_and_open'),
+          id: z.string().regex(/^[a-z][a-z0-9-]{1,47}$/),
+          name: z.string().min(1).max(80),
+          description: z.string().max(400).optional(),
+          icon: z.string().max(48).optional(),
+          template: z
+            .enum(['blank', 'crud-table', 'data-dashboard', 'split-workspace'])
+            .optional(),
+          datasets: z.array(z.string().min(1).max(128)).optional(),
+          capabilities: z.array(z.string().min(1).max(128)).optional(),
+          source: externalSourceSchema,
+        })
+        .parse(operation);
+      await this.workbenchRuntime.call({
+        type: 'app.create',
+        id: input.id,
+        name: input.name,
+        ...(input.description ? { description: input.description } : {}),
+        ...(input.icon ? { icon: input.icon } : {}),
+        ...(input.template ? { template: input.template } : {}),
+        ...(input.datasets ? { datasets: input.datasets } : {}),
+        ...(input.capabilities ? { capabilities: input.capabilities } : {}),
+      });
+      await this.workbenchRuntime.call({ type: 'app.select', appId: input.id });
+      const opened = await this.workbenchRuntime.call({
+        type: 'dev.open_workspace',
+        appId: input.id,
+        watch: true,
+        ...(input.source ? { source: input.source } : {}),
+      });
+      await this.requestNavigation({ destination: 'workbench', appId: input.id });
+      return opened;
+    }
+
+    if (operation.type === 'dev.open_workspace') {
+      const input = z
+        .object({
+          type: z.literal('dev.open_workspace'),
+          appId: z.string().min(1).max(64),
+          watch: z.boolean().optional(),
+          focus: z.boolean().optional(),
+          source: externalSourceSchema,
+        })
+        .parse(operation);
+      const opened = await this.workbenchRuntime.call({
+        type: 'dev.open_workspace',
+        appId: input.appId,
+        ...(input.watch !== undefined ? { watch: input.watch } : {}),
+        ...(input.source ? { source: input.source } : {}),
+      });
+      if (input.focus !== false) {
+        await this.workbenchRuntime.call({ type: 'app.select', appId: input.appId });
+        await this.requestNavigation({ destination: 'workbench', appId: input.appId });
+      }
+      return opened;
+    }
+
+    if (operation.type === 'dev.catalog') {
+      const input = z
+        .object({
+          type: z.literal('dev.catalog'),
+          appId: z.string().min(1).max(64).optional(),
+          keyword: z.string().max(120).optional(),
+        })
+        .parse(operation);
+      const [snap, inspect] = await Promise.all([
+        this.workbenchRuntime.call<WorkbenchSnapshot>({ type: 'snapshot' }),
+        this.workbenchRuntime.call<{ app?: { edgeCatalog?: Record<string, unknown> | null } | null }>({
+          type: 'app.inspect',
+          ...(input.appId ? { appId: input.appId, files: ['meta.json'] } : {}),
+          includeCatalog: false,
+          includeUiCatalog: false,
+        }),
+      ]);
+      const kw = input.keyword?.trim().toLowerCase() ?? '';
+      const allDatasets = snap.catalog?.datasets ?? [];
+      const matched = kw
+        ? allDatasets.filter(
+            (d) =>
+              d.dataset_id.toLowerCase().includes(kw) ||
+              d.display_name.toLowerCase().includes(kw) ||
+              d.description.toLowerCase().includes(kw),
+          )
+        : allDatasets;
+      const relations = snap.catalog?.relations ?? [];
+      const relevantIds = new Set(matched.map((d) => d.dataset_id));
+      const matchedRelations = kw
+        ? relations.filter((r) => relevantIds.has(r.from_dataset_id) || relevantIds.has(r.to_dataset_id))
+        : relations;
+      return {
+        catalogStatus: snap.catalog ? 'connected' : 'disconnected',
+        totalDatasets: allDatasets.length,
+        datasets: matched.slice(0, 60).map((d) => ({
+          dataset_id: d.dataset_id,
+          display_name: d.display_name,
+          description: d.description,
+          operations: d.operations,
+          cache_policy: d.cache_policy,
+          fields: matched.length <= 15 ? d.fields.map((f) => ({ name: f.name, type: f.type, label: f.label })) : d.fields.length,
+        })),
+        relations: matchedRelations.slice(0, 100),
+        edgeCatalog: inspect?.app?.edgeCatalog ?? null,
+      };
+    }
+
+    if (operation.type === 'dataset.preview') {
+      const previewInput = z
+        .object({
+          type: z.literal('dataset.preview'),
+          datasetId: z.string().regex(/^[a-zA-Z0-9._-]{1,128}$/),
+          limit: z.number().int().min(1).max(5).optional(),
+          select: z.array(z.string().min(1).max(64)).max(100).optional(),
+          filters: z
+            .array(
+              z.object({
+                field: z.string().min(1).max(64),
+                op: z.string().min(1).max(32),
+                value: z.unknown(),
+              }),
+            )
+            .max(32)
+            .optional(),
+          sort: z
+            .array(
+              z.object({
+                field: z.string().min(1).max(64),
+                direction: z.enum(['asc', 'desc']).optional(),
+              }),
+            )
+            .max(6)
+            .optional(),
+        })
+        .parse(operation);
+      return await this.runWorkbenchDatasetPreview(previewInput);
+    }
+
+    if (operation.type === 'page.inspect') {
+      const inspectInput = z
+        .object({
+          type: z.literal('page.inspect'),
+          appId: z.string().min(1).max(64),
+          includeVisual: z.boolean().optional(),
+          selector: z.string().max(300).optional(),
+        })
+        .parse(operation);
+      return await this.runWorkbenchPageInspect(inspectInput);
+    }
+
+    if (operation.type === 'collection.sync') {
+      const syncInput = z
+        .object({
+          type: z.literal('collection.sync'),
+          appId: z.string().min(1).max(64),
+          spec: z.record(z.string(), z.unknown()),
+        })
+        .parse(operation);
+      if (syncInput.spec.confirm_destructive === true) {
+        throw Object.assign(new Error('External MCP cannot bypass destructive schema change confirmation.'), {
+          code: 'destructive_schema_blocked',
+        });
+      }
+      const result = await this.workbenchRuntime.call({
+        type: 'collection.sync',
+        appId: syncInput.appId,
+        spec: { ...syncInput.spec, confirm_destructive: false },
+      });
+      this.emitWorkbenchDataInvalidation(operation);
+      return result;
+    }
+
+    if (operation.type === 'dev.preview_staging') {
+      const input = z
+        .object({
+          type: z.literal('dev.preview_staging'),
+          appId: z.string().min(1).max(64),
+          source: externalSourceSchema,
+        })
+        .parse(operation);
+      return await this.workbenchRuntime.call({
+        type: 'dev.preview_staging',
+        appId: input.appId,
+        ...(input.source ? { source: input.source } : {}),
+      });
+    }
+
+    if (operation.type === 'dev.close_workspace') {
+      const input = z
+        .object({
+          type: z.literal('dev.close_workspace'),
+          appId: z.string().min(1).max(64).optional(),
+        })
+        .parse(operation);
+      return await this.workbenchRuntime.call({
+        type: 'dev.close_workspace',
+        ...(input.appId ? { appId: input.appId } : {}),
+      });
+    }
+
+    const ALLOWED_FORWARDED_OPS = new Set([
+      'flow.get',
+      'flow.sync',
+      'packages.install',
+      'app.verify',
+      'app.publish',
+      'git.log',
+      'git.revert',
+    ]);
+    if (!ALLOWED_FORWARDED_OPS.has(operation.type)) {
+      throw Object.assign(new Error(`Unsupported external MCP workbench operation: ${operation.type}`), {
+        code: 'unsupported_operation',
+      });
+    }
+    const result = await this.workbenchRuntime.call(operation as WorkbenchRuntimeOperation);
+    this.emitWorkbenchDataInvalidation(operation);
+    this.cacheWorkbenchAppNames(result);
+    return result;
   }
 
   async workbenchCall<T = unknown>(operation: WorkbenchRuntimeOperation): Promise<T> {

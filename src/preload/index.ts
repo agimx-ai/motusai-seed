@@ -41,6 +41,9 @@ const ipcChannels = {
   launchAtLogin: 'seed:settings:launch-at-login',
   preventSystemSleep: 'seed:settings:prevent-system-sleep',
   builtinTerminalEnabled: 'seed:settings:builtin-terminal',
+  workbenchMcpEnabled: 'seed:settings:workbench-mcp-enabled',
+  externalWorkbenchStatus: 'seed:workbench:external-agent-status',
+  setupCodexWorkbench: 'seed:workbench:setup-codex',
   autoUpdatePlugins: 'seed:settings:auto-update-plugins',
   pluginDevelopmentEnabled: 'seed:settings:plugin-development-enabled',
   systemNotificationsEnabled: 'seed:settings:system-notifications',
@@ -145,6 +148,10 @@ const api: SeedApi = {
   setPreventSystemSleep: (enabled: boolean) => ipcRenderer.invoke(ipcChannels.preventSystemSleep, enabled),
   setBuiltinTerminalEnabled: (enabled: boolean) =>
     ipcRenderer.invoke(ipcChannels.builtinTerminalEnabled, enabled),
+  setWorkbenchMcpEnabled: (enabled: boolean) =>
+    ipcRenderer.invoke(ipcChannels.workbenchMcpEnabled, enabled),
+  getExternalWorkbenchAgentStatus: () => ipcRenderer.invoke(ipcChannels.externalWorkbenchStatus),
+  setupCodexWorkbench: () => ipcRenderer.invoke(ipcChannels.setupCodexWorkbench),
   setAutoUpdatePlugins: (enabled: boolean) => ipcRenderer.invoke(ipcChannels.autoUpdatePlugins, enabled),
   setPluginDevelopmentEnabled: (enabled: boolean) => ipcRenderer.invoke(ipcChannels.pluginDevelopmentEnabled, enabled),
   setSystemNotificationsEnabled: (enabled) => ipcRenderer.invoke(ipcChannels.systemNotificationsEnabled, enabled),

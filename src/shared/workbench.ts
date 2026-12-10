@@ -30,6 +30,22 @@ export type WorkbenchRuntimeErrorReport = {
   timestamp: string;
 };
 
+export type WorkbenchExternalDebugSource = {
+  id?: string;
+  label?: string;
+  transport?: string;
+  version?: string;
+};
+
+export type WorkbenchExternalDebugSession = {
+  appId: string;
+  source: WorkbenchExternalDebugSource;
+  watching: boolean;
+  startedAt: string;
+  lastUpdatedAt: string;
+  bundleHash?: string;
+};
+
 export type WorkbenchSnapshot = {
   ready: boolean;
   rootDir: string;
@@ -37,6 +53,8 @@ export type WorkbenchSnapshot = {
   catalog: DataCatalog | null;
   bundles: Record<string, { bundleHash: string; updatedAt: string }>;
   lastRuntimeErrors: Record<string, WorkbenchRuntimeErrorReport>;
+  externalDebugSessions?: Record<string, WorkbenchExternalDebugSession>;
+  stagedDraftAppIds?: string[];
   unbuiltAppIds?: string[];
   pendingAskAppIds?: string[];
   cloudDirtyAppIds?: string[];
@@ -229,7 +247,10 @@ export type WorkbenchRuntimeOperation =
   | { type: 'migration.run_legacy_sqlite'; appId: string }
   | { type: 'seedapp.inspect'; archivePath: string }
   | { type: 'seedapp.import'; archivePath: string; approvedDatasets: string[]; approvedCapabilities: string[] }
-  | { type: 'seedapp.pack'; appId: string; outputFile: string };
+  | { type: 'seedapp.pack'; appId: string; outputFile: string }
+  | { type: 'dev.open_workspace'; appId: string; watch?: boolean; source?: WorkbenchExternalDebugSource }
+  | { type: 'dev.preview_staging'; appId: string; source?: WorkbenchExternalDebugSource }
+  | { type: 'dev.close_workspace'; appId?: string };
 
 export type WorkbenchRuntimeCommand =
   | { type: 'start'; config: WorkbenchRuntimeStartConfig }
@@ -267,6 +288,11 @@ export type WorkbenchRuntimeEvent =
   | {
       type: 'bundle.staging_preview';
       bundle: WorkbenchPublishedBundle;
+    }
+  | {
+      type: 'external_debug.changed';
+      appId: string;
+      session: WorkbenchExternalDebugSession | null;
     }
   | {
       type: 'diagnostic';

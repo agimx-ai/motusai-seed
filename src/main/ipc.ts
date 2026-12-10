@@ -99,6 +99,11 @@ export function registerIpc(runtime: SeedRuntime) {
   handle(ipcChannels.builtinTerminalEnabled, (_event, enabled) =>
     runtime.setBuiltinTerminalEnabled(z.boolean().parse(enabled)),
   );
+  handle(ipcChannels.workbenchMcpEnabled, (_event, enabled) =>
+    runtime.setWorkbenchMcpEnabled(z.boolean().parse(enabled)),
+  );
+  handle(ipcChannels.externalWorkbenchStatus, () => runtime.getExternalWorkbenchAgentStatus());
+  handle(ipcChannels.setupCodexWorkbench, () => runtime.setupCodexWorkbench());
   handle(ipcChannels.autoUpdatePlugins, (_event, enabled) => runtime.setAutoUpdatePlugins(z.boolean().parse(enabled)));
   handle(ipcChannels.pluginDevelopmentEnabled, (_event, enabled) =>
     runtime.setPluginDevelopmentEnabled(z.boolean().parse(enabled)),

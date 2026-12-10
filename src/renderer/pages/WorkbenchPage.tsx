@@ -3,6 +3,7 @@ import {
   CopyPlus,
   Database,
   Loader2,
+  Plug,
   ShieldCheck,
   Sparkles,
   X,
@@ -20,9 +21,11 @@ import type {
 import type { WorkbenchAssistantProfile } from '../../shared/agent-runtime';
 import type { SeedInstalledPlugin, WorkbenchBuildAttachment } from '../../shared/contracts';
 import type {
+  WorkbenchExternalDebugSession,
   WorkbenchPublishedBundle,
   WorkbenchRuntimeErrorReport,
   WorkbenchSnapshot,
+  WorkbenchVerifyPublishResponse,
 } from '../../shared/workbench';
 import { getLiquidGlassFloatingStyle } from '../components/LiquidGlass';
 import { WorkbenchAssistantIcon } from '../features/workbench/WorkbenchAssistantIcon';
@@ -288,6 +291,20 @@ export function WorkbenchPage({
   const [frameReloadNonceByAppId, setFrameReloadNonceByAppId] = useState<Record<string, number>>({});
   const failedCapabilityAppIdsRef = useRef<Set<string>>(new Set());
   const [runtimeErrorsByAppId, setRuntimeErrorsByAppId] = useState<Record<string, WorkbenchRuntimeErrorReport>>({});
+  const [externalDebugSessions, setExternalDebugSessions] = useState<Record<string, WorkbenchExternalDebugSession>>({});
+  const externalDebugSessionsRef = useRef<Record<string, WorkbenchExternalDebugSession>>({});
+  const userBuilderOverrideByAppRef = useRef<Record<string, boolean>>({});
+  const [stoppingExternalDebug, setStoppingExternalDebug] = useState(false);
+  const [applyingDraft, setApplyingDraft] = useState(false);
+
+  const resolveExternalBuilderOpen = useCallback((targetAppId: string): boolean => {
+    if (!targetAppId) return true;
+    const override = userBuilderOverrideByAppRef.current[targetAppId];
+    if (override !== undefined) return override;
+    if (workbenchSidebar.isAppRunningBuild(targetAppId)) return true;
+    if (externalDebugSessionsRef.current[targetAppId]) return false;
+    return true;
+  }, []);
 
   const persistRunningAppIds = useCallback((mounted: readonly string[]) => {
     if (!mountedAppsHydratedRef.current) return;
@@ -631,6 +648,14 @@ export function WorkbenchPage({
           ? { ...next, manifest: { ...next.manifest, activeAppId: pendingSelectId } }
           : next;
       workbenchSidebar.syncFromSnapshot(resolvedSnapshot);
+      const nextExternalSessions = resolvedSnapshot.externalDebugSessions ?? {};
+      externalDebugSessionsRef.current = nextExternalSessions;
+      setExternalDebugSessions(nextExternalSessions);
+      for (const appId of Object.keys(userBuilderOverrideByAppRef.current)) {
+        if (!nextExternalSessions[appId]) {
+          delete userBuilderOverrideByAppRef.current[appId];
+        }
+      }
       const existingIds = new Set((resolvedSnapshot.manifest.apps ?? []).map((app) => app.id));
       pendingRestoreIdsRef.current = pendingRestoreIdsRef.current.filter((id) => existingIds.has(id));
       setMountedAppIds((prev) => {
@@ -732,7 +757,9 @@ export function WorkbenchPage({
             workbenchSidebar.setAppClarifying(firstAppId, false);
             setEditMode(true);
             workbenchSidebar.setEditMode(true);
-            setBuilderPanelOpen(true);
+            const openBuilder = resolveExternalBuilderOpen(firstAppId);
+            setBuilderPanelOpen(openBuilder);
+            workbenchSidebar.setBuilderPanelOpen(openBuilder);
           } else if (resolvedSnapshot.pendingAskAppIds !== undefined) {
             lastCheckedPendingAskAppRef.current = firstAppId;
           }
@@ -868,17 +895,22 @@ export function WorkbenchPage({
     void checkAndRestorePendingQuestionForApp(activeAppId, snapshot);
   }, [activeAppId, checkAndRestorePendingQuestionForApp, creatingNew, initialBuild, snapshot]);
 
-  const revealBuildStage = useCallback((targetAppId: string) => {
-    if (!targetAppId) return;
-    setInitialBuild((prev) =>
-      prev && prev.appId === targetAppId && !prev.stageRevealed ? { ...prev, stageRevealed: true } : prev,
-    );
-    workbenchSidebar.setAppClarifying(targetAppId, false);
-    workbenchSidebar.setAppEditing(targetAppId, true);
-    setEditMode(true);
-    workbenchSidebar.setEditMode(true);
-    setBuilderPanelOpen(true);
-  }, []);
+  const revealBuildStage = useCallback(
+    (targetAppId: string, options?: { openBuilderPanel?: boolean }) => {
+      if (!targetAppId) return;
+      setInitialBuild((prev) =>
+        prev && prev.appId === targetAppId && !prev.stageRevealed ? { ...prev, stageRevealed: true } : prev,
+      );
+      workbenchSidebar.setAppClarifying(targetAppId, false);
+      workbenchSidebar.setAppEditing(targetAppId, true);
+      setEditMode(true);
+      workbenchSidebar.setEditMode(true);
+      const shouldOpen = options?.openBuilderPanel ?? resolveExternalBuilderOpen(targetAppId);
+      setBuilderPanelOpen(shouldOpen);
+      workbenchSidebar.setBuilderPanelOpen(shouldOpen);
+    },
+    [resolveExternalBuilderOpen],
+  );
 
   // Listen to atomic HMR publish & non-destructive staged live-preview HMR events from Main process
   useEffect(() => {
@@ -926,6 +958,32 @@ export function WorkbenchPage({
           workbenchSidebar.isAppEditing(event.bundle.appId)
         ) {
           void loadBundleForApp(event.bundle.appId, 'staging');
+        }
+        return;
+      }
+      if (event.type === 'workbench.external_debug_changed') {
+        const wasActive = Boolean(externalDebugSessionsRef.current[event.appId]);
+        const nextMap = { ...externalDebugSessionsRef.current };
+        if (event.session) {
+          nextMap[event.appId] = event.session;
+        } else {
+          delete nextMap[event.appId];
+          delete userBuilderOverrideByAppRef.current[event.appId];
+        }
+        externalDebugSessionsRef.current = nextMap;
+        setExternalDebugSessions(nextMap);
+
+        if (
+          !wasActive &&
+          event.session &&
+          event.appId === activeAppId &&
+          userBuilderOverrideByAppRef.current[event.appId] === undefined &&
+          !workbenchSidebar.isAppRunningBuild(event.appId)
+        ) {
+          setBuilderPanelOpen(false);
+          workbenchSidebar.setBuilderPanelOpen(false);
+        } else if (!event.session && event.appId === activeAppId && !workbenchSidebar.isAppEditing(event.appId)) {
+          void loadBundleForApp(event.appId, 'published');
         }
       }
     });
@@ -1063,7 +1121,9 @@ export function WorkbenchPage({
         workbenchSidebar.setAppClarifying(appId, false);
         setEditMode(true);
         workbenchSidebar.setEditMode(true);
-        setBuilderPanelOpen(true);
+        const openBuilder = resolveExternalBuilderOpen(appId);
+        setBuilderPanelOpen(openBuilder);
+        workbenchSidebar.setBuilderPanelOpen(openBuilder);
       } else {
         setInitialBuild(null);
         setEditMode(false);
@@ -1427,8 +1487,12 @@ export function WorkbenchPage({
     }
     setEditMode(true);
     setBuilderPanelOpen(true);
+    workbenchSidebar.setBuilderPanelOpen(true);
     workbenchSidebar.setEditMode(true);
     if (activeAppId) {
+      if (externalDebugSessionsRef.current[activeAppId]) {
+        userBuilderOverrideByAppRef.current[activeAppId] = true;
+      }
       workbenchSidebar.setAppEditing(activeAppId, true);
       void loadBundleForApp(activeAppId, 'staging');
     }
@@ -1449,6 +1513,10 @@ export function WorkbenchPage({
     setCopilotOpen(false);
     workbenchSidebar.setEditMode(false);
     if (activeAppId) {
+      if (externalDebugSessionsRef.current[activeAppId]) {
+        delete userBuilderOverrideByAppRef.current[activeAppId];
+        void window.motusSeed?.workbenchCall({ type: 'dev.close_workspace', appId: activeAppId }).catch(() => undefined);
+      }
       workbenchSidebar.setAppEditing(activeAppId, false);
       void loadBundleForApp(activeAppId, 'published');
     }
@@ -1511,7 +1579,11 @@ export function WorkbenchPage({
       } else if (action.type === 'exit-edit') {
         exitEditMode();
       } else if (action.type === 'toggle-builder') {
-        setBuilderPanelOpen(workbenchSidebar.snapshot().builderPanelOpen);
+        const nextOpen = workbenchSidebar.snapshot().builderPanelOpen;
+        if (activeAppId && externalDebugSessionsRef.current[activeAppId]) {
+          userBuilderOverrideByAppRef.current[activeAppId] = nextOpen;
+        }
+        setBuilderPanelOpen(nextOpen);
       } else if (action.type === 'cloud') {
         if (action.anchor) setCloudAnchor(action.anchor);
         setHistoryOpen(false);
@@ -1596,7 +1668,13 @@ export function WorkbenchPage({
       if (matchesShortcut(eventLike, shortcutBindings.toggleAssistant)) {
         prevent?.();
         if (editMode || Boolean(activeInitialBuild)) {
-          setBuilderPanelOpen((prev) => !prev);
+          setBuilderPanelOpen((prev) => {
+            const next = !prev;
+            if (activeAppId && externalDebugSessionsRef.current[activeAppId]) {
+              userBuilderOverrideByAppRef.current[activeAppId] = next;
+            }
+            return next;
+          });
         } else {
           setCopilotOpen((prev) => !prev);
         }
@@ -1827,6 +1905,9 @@ export function WorkbenchPage({
     setEditMode(true);
     workbenchSidebar.setAppEditing(targetAppId, true);
     workbenchSidebar.setEditMode(true);
+    if (externalDebugSessionsRef.current[targetAppId]) {
+      userBuilderOverrideByAppRef.current[targetAppId] = true;
+    }
     setBuilderPanelOpen(true);
     setPendingPrompt({
       id: `autofix-${Date.now()}`,
@@ -1924,6 +2005,9 @@ export function WorkbenchPage({
       setEditMode(true);
       workbenchSidebar.setAppEditing(activeApp.id, true);
       workbenchSidebar.setEditMode(true);
+      if (externalDebugSessionsRef.current[activeApp.id]) {
+        userBuilderOverrideByAppRef.current[activeApp.id] = true;
+      }
       setBuilderPanelOpen(true);
       setPendingPrompt({
         id: `adopt-upstream-${Date.now()}`,
@@ -2264,6 +2348,75 @@ export function WorkbenchPage({
     }
   }, [legacySqliteBanner, migratingLegacySqlite, refreshSnapshot, t]);
 
+  const handleStopExternalDebug = useCallback(async () => {
+    if (!activeApp || !window.motusSeed) return;
+    setStoppingExternalDebug(true);
+    try {
+      await window.motusSeed.workbenchCall({ type: 'dev.close_workspace', appId: activeApp.id });
+      delete userBuilderOverrideByAppRef.current[activeApp.id];
+      if (!builderPanelOpen && !workbenchSidebar.isAppRunningBuild(activeApp.id)) {
+        setEditMode(false);
+        workbenchSidebar.setEditMode(false);
+        workbenchSidebar.setAppEditing(activeApp.id, false);
+      }
+      if (!workbenchSidebar.isAppEditing(activeApp.id)) {
+        await loadBundleForApp(activeApp.id, 'published');
+      }
+    } finally {
+      setStoppingExternalDebug(false);
+    }
+  }, [activeApp, builderPanelOpen, loadBundleForApp]);
+
+  const handleApplyStagingDraft = useCallback(async () => {
+    if (!activeApp || !window.motusSeed || applyingDraft) return;
+    setApplyingDraft(true);
+    try {
+      const res = await window.motusSeed.workbenchCall<WorkbenchVerifyPublishResponse>({
+        type: 'app.publish',
+        appId: activeApp.id,
+        commitMessage: 'chore: apply staging draft',
+      });
+      if (!res?.published) {
+        const detail =
+          res?.verify?.issues?.map((issue) => issue.message).filter(Boolean).join('；') ||
+          t('workbench.errors.publishFailed', '请先修复工作台校验问题');
+        toast.error(
+          t('workbench.externalDebug.applyDraftFailed', {
+            detail,
+            defaultValue: `草稿校验未通过：${detail}`,
+          }),
+        );
+        return;
+      }
+      delete userBuilderOverrideByAppRef.current[activeApp.id];
+      await refreshSnapshot();
+      if (!builderPanelOpen && !workbenchSidebar.isAppRunningBuild(activeApp.id)) {
+        setEditMode(false);
+        workbenchSidebar.setEditMode(false);
+        workbenchSidebar.setAppEditing(activeApp.id, false);
+      }
+      await loadBundleForApp(activeApp.id, 'published');
+      toast.success(t('workbench.externalDebug.applyDraftSuccess', '草稿已应用到本地工作台'));
+    } catch (error) {
+      toast.error(userFacingErrorMessage(error));
+    } finally {
+      setApplyingDraft(false);
+    }
+  }, [activeApp, applyingDraft, builderPanelOpen, loadBundleForApp, refreshSnapshot, t]);
+
+  const handleBuilderPanelOpenChange = useCallback(
+    (open: boolean) => {
+      const targetId = activeInitialBuild?.appId || activeAppId || '';
+      if (targetId && externalDebugSessionsRef.current[targetId]) {
+        userBuilderOverrideByAppRef.current[targetId] = open;
+      } else if (targetId) {
+        delete userBuilderOverrideByAppRef.current[targetId];
+      }
+      setBuilderPanelOpen(open);
+    },
+    [activeAppId, activeInitialBuild?.appId],
+  );
+
   useEffect(() => {
     return () => {
       for (const timer of restoreTimersRef.current) {
@@ -2320,8 +2473,91 @@ export function WorkbenchPage({
       livePreviewMountedAppId !== activeInitialBuild.appId,
   );
 
+  const activeExternalDebug = activeApp ? externalDebugSessions[activeApp.id] : undefined;
+  const externalDebugSourceLabel =
+    activeExternalDebug?.source.label?.trim() ||
+    activeExternalDebug?.source.id?.trim() ||
+    t('workbench.externalDebug.defaultSource', '外部工具');
+  const hasUnappliedStagingDraft = Boolean(
+    activeApp &&
+      !activeExternalDebug &&
+      snapshot?.stagedDraftAppIds?.includes(activeApp.id) &&
+      !activeInitialBuild &&
+      !workbenchSidebar.isAppRunningBuild(activeApp.id),
+  );
+
   const sharedBanners = (
     <>
+      {activeExternalDebug && activeApp && (
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-emerald-500/20 bg-emerald-500/[0.07] px-3.5 py-2 text-xs">
+          <div className="flex min-w-0 items-center gap-2 text-foreground">
+            <Plug
+              size={14}
+              className={`shrink-0 text-emerald-600 dark:text-emerald-400 ${activeExternalDebug.watching && !reducedMotion ? 'motion-safe:animate-pulse' : ''}`}
+              aria-hidden="true"
+            />
+            <span className="truncate font-medium">
+              {activeExternalDebug.watching
+                ? t('workbench.externalDebug.bannerWatching', {
+                    source: externalDebugSourceLabel,
+                    defaultValue: `${externalDebugSourceLabel} 正在调试草稿 · 实时热更新中`,
+                  })
+                : t('workbench.externalDebug.bannerPreviewing', {
+                    source: externalDebugSourceLabel,
+                    defaultValue: `${externalDebugSourceLabel} 正在预览草稿`,
+                  })}
+            </span>
+          </div>
+          <div className="flex shrink-0 items-center gap-2">
+            <Button
+              size="xs"
+              disabled={applyingDraft || stoppingExternalDebug}
+              onClick={() => void handleApplyStagingDraft()}
+            >
+              {applyingDraft ? <Loader2 size={12} className="animate-spin" /> : null}
+              <span>{t('workbench.externalDebug.applyDraft', '应用草稿')}</span>
+            </Button>
+            <button
+              type="button"
+              className="shrink-0 cursor-pointer rounded-sm px-1 py-1 text-xs font-medium text-danger transition-opacity hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-danger/30 disabled:cursor-default disabled:opacity-50"
+              disabled={stoppingExternalDebug || applyingDraft}
+              aria-busy={stoppingExternalDebug || undefined}
+              onClick={() => void handleStopExternalDebug()}
+            >
+              {t('workbench.externalDebug.stopButton', '结束调试')}
+            </button>
+          </div>
+        </div>
+      )}
+      {hasUnappliedStagingDraft && activeApp && (
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-500/25 bg-amber-500/[0.08] px-3.5 py-2 text-xs">
+          <div className="flex min-w-0 items-center gap-2 text-foreground">
+            <Plug size={14} className="shrink-0 text-amber-600 dark:text-amber-400" aria-hidden="true" />
+            <span className="truncate font-medium">
+              {t('workbench.externalDebug.unpublishedDraftBanner', '当前工作台有未应用的草稿修改，应用后退出编辑也会保留')}
+            </span>
+          </div>
+          <div className="flex shrink-0 items-center gap-2">
+            {!isEditStage && (
+              <Button
+                variant="outline"
+                size="xs"
+                onClick={() => enterEditMode()}
+              >
+                <span>{t('workbench.externalDebug.viewDraft', '查看草稿')}</span>
+              </Button>
+            )}
+            <Button
+              size="xs"
+              disabled={applyingDraft}
+              onClick={() => void handleApplyStagingDraft()}
+            >
+              {applyingDraft ? <Loader2 size={12} className="animate-spin" /> : null}
+              <span>{t('workbench.externalDebug.applyDraft', '应用草稿')}</span>
+            </Button>
+          </div>
+        </div>
+      )}
       {legacySqliteBanner && activeApp && legacySqliteBanner.appId === activeApp.id && (
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-500/25 bg-amber-500/10 px-3.5 py-2 text-xs">
           <div className="flex min-w-0 items-center gap-2 text-foreground">
@@ -2686,7 +2922,7 @@ export function WorkbenchPage({
                       presentation={isCenteredClarify ? 'centered' : 'docked'}
                       resolvedTheme={resolvedTheme}
                       open={isEditStage && showBuildRightPanel}
-                      onOpenChange={setBuilderPanelOpen}
+                      onOpenChange={handleBuilderPanelOpenChange}
                       canvasSelections={canvasSelections}
                       activeSelectionId={activeSelectionId}
                       onFocusSelection={handleFocusSelection}

@@ -1,0 +1,13 @@
+{
+  "name": "motusai-seed",
+  "version": "1.0.2",
+  "description": "在 Codex 中通过原生文件编辑与 Seed 本机 Streamable HTTP MCP 直接开发并实时预览 MotusAI Seed 工作台微应用。",
+  "skills": [
+    "skills/seed-workbench-dev"
+  ],
+  "mcpServers": {
+    "motusai_seed_workbench": {
+      "url": "http://127.0.0.1:43127/mcp/workbench"
+    }
+  }
+}

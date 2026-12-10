@@ -36,6 +36,7 @@ type StoredConfig = {
   encryptedPluginData?: string;
   preventSystemSleep: boolean;
   builtinTerminalEnabled: boolean;
+  workbenchMcpEnabled: boolean;
   autoUpdatePlugins: boolean;
   pluginDevelopmentEnabled: boolean;
   systemNotificationsEnabled: boolean;
@@ -130,6 +131,7 @@ type AuditRow = {
 const defaults = (): StoredConfig => ({
   preventSystemSleep: false,
   builtinTerminalEnabled: true,
+  workbenchMcpEnabled: false,
   autoUpdatePlugins: true,
   pluginDevelopmentEnabled: false,
   systemNotificationsEnabled: true,
@@ -436,6 +438,7 @@ export class SeedStore {
       encryptedPluginData: settings.get('encrypted_plugin_data'),
       preventSystemSleep: settings.get('prevent_system_sleep') === 'true',
       builtinTerminalEnabled: settings.get('builtin_terminal_enabled') !== 'false',
+      workbenchMcpEnabled: settings.get('workbench_mcp_enabled') === 'true',
       autoUpdatePlugins: settings.get('auto_update_plugins') !== 'false',
       pluginDevelopmentEnabled: settings.get('plugin_development_enabled') === 'true',
       systemNotificationsEnabled: settings.get('system_notifications_enabled') !== 'false',
@@ -533,6 +536,13 @@ export class SeedStore {
   async setBuiltinTerminalEnabled(enabled: boolean) {
     await this.setSetting('builtin_terminal_enabled', JSON.stringify(enabled));
     this.value.builtinTerminalEnabled = enabled;
+  }
+  workbenchMcpEnabled() {
+    return this.value.workbenchMcpEnabled;
+  }
+  async setWorkbenchMcpEnabled(enabled: boolean) {
+    await this.setSetting('workbench_mcp_enabled', JSON.stringify(enabled));
+    this.value.workbenchMcpEnabled = enabled;
   }
   pluginDevelopmentEnabled() {
     return this.value.pluginDevelopmentEnabled;

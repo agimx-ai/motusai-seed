@@ -260,7 +260,7 @@ describe('workbench header actions', () => {
 
     const exitEditBtn = await screen.findByRole('button', { name: '退出编辑' });
     expect(exitEditBtn.className).toContain('bg-white');
-    expect(exitEditBtn.className).toContain('text-[#007aff]');
+    expect(exitEditBtn.className).toContain('text-foreground');
 
     const moreBtn = await screen.findByRole('button', { name: '更多操作' });
     expect(screen.queryByRole('button', { name: '删除工作台微应用' })).toBeNull();

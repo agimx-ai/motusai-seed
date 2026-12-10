@@ -204,6 +204,10 @@ async function handleCommand(command: WorkerCommand) {
     obsidianBridgeLocalApi.publishEvent(command.workspace_id, command.event, command.transient);
     return;
   }
+  if (command.type === 'workbench.mcp.configure') {
+    localHttpGateway.setWorkbenchMcpEnabled(command.enabled);
+    return;
+  }
   if (command.type === 'configure') {
     configuration = command;
     try {

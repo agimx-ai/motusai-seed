@@ -88,6 +88,8 @@ export function AppHeader({
         ? activeWorkbenchApp?.name ?? ''
       : view === 'agent-settings'
         ? t('nav.agent')
+        : view === 'external-agent-settings'
+          ? t('nav.externalAgents')
         : view === 'plugins' || view === 'plugin-settings'
       ? t('nav.plugins')
       : view === 'activity'
@@ -234,7 +236,7 @@ export function AppHeader({
               type="button"
               variant="ghost"
               size="xs"
-              className="h-7 gap-1.5 rounded-[8px] border border-black/[0.10] bg-white px-2.5 text-xs font-medium text-[#007aff] shadow-[0_1px_2px_rgba(10,10,12,0.05)] hover:bg-white/90 hover:text-[#007aff] dark:border-white/[0.14] dark:bg-white/[0.10] dark:text-[#0a84ff] dark:hover:bg-white/[0.16] dark:hover:text-[#0a84ff]"
+              className="h-7 gap-1.5 rounded-[8px] border border-black/[0.10] bg-white px-2.5 text-xs font-medium text-foreground shadow-[0_1px_2px_rgba(10,10,12,0.05)] hover:bg-white/90 hover:text-foreground dark:border-white/[0.14] dark:bg-white/[0.10] dark:hover:bg-white/[0.16]"
               onClick={() => workbenchSidebar.dispatchAction({ type: 'exit-edit' })}
             >
               <Check size={14} strokeWidth={2} aria-hidden="true" />

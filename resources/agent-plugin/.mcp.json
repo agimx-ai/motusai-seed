@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "motusai_seed_workbench": {
+      "type": "http",
+      "url": "http://127.0.0.1:43127/mcp/workbench"
+    }
+  }
+}

@@ -45,6 +45,8 @@ import {
 } from '@motus-ai/seed-sdk/workbench/runtime-docs';
 import type {
   WorkbenchAppInspection,
+  WorkbenchExternalDebugSession,
+  WorkbenchExternalDebugSource,
   WorkbenchPublishedBundle,
   WorkbenchRuntimeCommand,
   WorkbenchRuntimeErrorReport,
@@ -62,6 +64,7 @@ import {
   type RemoteWorkbenchHeadInfo,
 } from './cloud-sync-status.mjs';
 import { countTextFileStats, sliceFileLines } from './file-reader.mjs';
+import { DevWorkspaceWatcher } from './dev-workspace-watcher.mjs';
 import {
   planUpstreamSync,
   type UpstreamDiffPayload,
@@ -118,6 +121,75 @@ let currentCatalog: DataCatalog | null = null;
 const publishedBundles = new Map<string, WorkbenchPublishedBundle>();
 const stagingPreviewBundles = new Map<string, WorkbenchPublishedBundle>();
 const lastRuntimeErrors = new Map<string, WorkbenchRuntimeErrorReport>();
+const devWorkspaceWatcher = new DevWorkspaceWatcher(250);
+const externalDebugSessions = new Map<string, WorkbenchExternalDebugSession>();
+const externalDebugIdleTimers = new Map<string, ReturnType<typeof setTimeout>>();
+const EXTERNAL_DEBUG_IDLE_TIMEOUT_MS = 15 * 60 * 1000;
+
+function resetExternalDebugIdleTimer(appId: string): void {
+  const prev = externalDebugIdleTimers.get(appId);
+  if (prev) clearTimeout(prev);
+  const timer = setTimeout(() => {
+    externalDebugIdleTimers.delete(appId);
+    devWorkspaceWatcher.unwatch(appId);
+    clearExternalDebugSession(appId);
+  }, EXTERNAL_DEBUG_IDLE_TIMEOUT_MS);
+  timer.unref?.();
+  externalDebugIdleTimers.set(appId, timer);
+}
+
+function upsertExternalDebugSession(options: {
+  appId: string;
+  source?: WorkbenchExternalDebugSource;
+  watching?: boolean;
+  bundleHash?: string;
+}): WorkbenchExternalDebugSession {
+  const existing = externalDebugSessions.get(options.appId);
+  const now = new Date().toISOString();
+  const nextSource: WorkbenchExternalDebugSource = options.source
+    ? {
+        ...(existing?.source ?? {}),
+        ...options.source,
+      }
+    : (existing?.source ?? {});
+  const next: WorkbenchExternalDebugSession = {
+    appId: options.appId,
+    source: nextSource,
+    watching: options.watching ?? existing?.watching ?? false,
+    startedAt: existing?.startedAt ?? now,
+    lastUpdatedAt: now,
+    ...(options.bundleHash
+      ? { bundleHash: options.bundleHash }
+      : existing?.bundleHash
+        ? { bundleHash: existing.bundleHash }
+        : {}),
+  };
+  externalDebugSessions.set(options.appId, next);
+  resetExternalDebugIdleTimer(options.appId);
+  emit({ type: 'external_debug.changed', appId: options.appId, session: next });
+  return next;
+}
+
+function clearExternalDebugSession(appId?: string): void {
+  if (appId) {
+    const timer = externalDebugIdleTimers.get(appId);
+    if (timer) {
+      clearTimeout(timer);
+      externalDebugIdleTimers.delete(appId);
+    }
+    if (!externalDebugSessions.delete(appId)) return;
+    emit({ type: 'external_debug.changed', appId, session: null });
+    return;
+  }
+  for (const timer of externalDebugIdleTimers.values()) {
+    clearTimeout(timer);
+  }
+  externalDebugIdleTimers.clear();
+  for (const id of [...externalDebugSessions.keys()]) {
+    externalDebugSessions.delete(id);
+    emit({ type: 'external_debug.changed', appId: id, session: null });
+  }
+}
 let cachedBaseUtilitiesPromise: Promise<ReadonlySet<string>> | null = null;
 
 function loadBaseUtilityClasses(workbenchRoot: string): Promise<ReadonlySet<string>> {
@@ -346,14 +418,30 @@ async function isUnbuiltBlankApp(rootDir: string, appId: string): Promise<boolea
   return isBlankScaffoldAppTsx(source);
 }
 
+async function hasUnpublishedStagingDiff(rootDir: string, appId: string): Promise<boolean> {
+  const stagingDir = join(rootDir, '.staging', appId);
+  if (!fs.existsSync(stagingDir)) return false;
+  const appDir = join(rootDir, 'apps', appId);
+  const [stagingFiles, appFiles] = await Promise.all([readTextFiles(stagingDir), readTextFiles(appDir)]);
+  const keys = new Set([...Object.keys(stagingFiles), ...Object.keys(appFiles)]);
+  for (const key of keys) {
+    if (stagingFiles[key] !== appFiles[key]) return true;
+  }
+  return false;
+}
+
 async function buildSnapshot(): Promise<WorkbenchSnapshot> {
   const rootDir = startConfig!.rootDir;
   const manifest = await readWorkbenchManifest(rootDir);
-  const unbuiltFlags = await Promise.all(
-    manifest.apps.map(async (entry) => ((await isUnbuiltBlankApp(rootDir, entry.id)) ? entry.id : null)),
-  );
+  const [unbuiltFlags, stagedFlags, cloudDirtyAppIds] = await Promise.all([
+    Promise.all(manifest.apps.map(async (entry) => ((await isUnbuiltBlankApp(rootDir, entry.id)) ? entry.id : null))),
+    Promise.all(
+      manifest.apps.map(async (entry) => ((await hasUnpublishedStagingDiff(rootDir, entry.id)) ? entry.id : null)),
+    ),
+    collectCloudDirtyAppIds(rootDir, manifest),
+  ]);
   const unbuiltAppIds = unbuiltFlags.filter((id): id is string => Boolean(id));
-  const cloudDirtyAppIds = await collectCloudDirtyAppIds(rootDir, manifest);
+  const stagedDraftAppIds = stagedFlags.filter((id): id is string => Boolean(id));
   return {
     ready: true,
     rootDir,
@@ -363,6 +451,8 @@ async function buildSnapshot(): Promise<WorkbenchSnapshot> {
       [...publishedBundles.entries()].map(([id, b]) => [id, { bundleHash: b.bundleHash, updatedAt: b.updatedAt }]),
     ),
     lastRuntimeErrors: Object.fromEntries(lastRuntimeErrors.entries()),
+    externalDebugSessions: Object.fromEntries(externalDebugSessions.entries()),
+    stagedDraftAppIds,
     unbuiltAppIds,
     cloudDirtyAppIds,
   };
@@ -509,6 +599,8 @@ async function publishArtifacts(
     userIntent: options.userIntent,
   });
 
+  devWorkspaceWatcher.unwatch(appId);
+  clearExternalDebugSession(appId);
   // Clean staging & temporary upstream sync snapshots after successful publish
   const stagingDir = join(rootDir, '.staging', appId);
   if (resolve(sourceDir) === resolve(stagingDir)) {
@@ -638,6 +730,8 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
           },
         }).catch(() => undefined);
       }
+      devWorkspaceWatcher.unwatch(appId);
+      clearExternalDebugSession(appId);
       publishedBundles.delete(appId);
       stagingPreviewBundles.delete(appId);
       lastRuntimeErrors.delete(appId);
@@ -2367,6 +2461,177 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
         outputFile: operation.outputFile,
       });
     }
+    case 'dev.open_workspace': {
+      const appId = assertAppId(operation.appId);
+      const manifest = await readWorkbenchManifest(rootDir);
+      const entry = manifest.apps.find((item) => item.id === appId);
+      if (!entry) {
+        throw Object.assign(new Error(`Workbench app not found: ${appId}`), { code: 'app_not_found' });
+      }
+      const runtimeDir = join(rootDir, '_runtime');
+      if (!fs.existsSync(join(runtimeDir, 'workbench-sdk.d.ts'))) {
+        await bootstrapWorkbench({ rootDir, catalog: currentCatalog });
+      }
+      const stagingDir = await ensureStaging(appId);
+      const tsconfigPath = join(runtimeDir, 'tsconfig.workbench.json');
+      const tsconfigContent = `${JSON.stringify(
+        {
+          compilerOptions: {
+            target: 'ES2022',
+            module: 'ESNext',
+            moduleResolution: 'Bundler',
+            jsx: 'react-jsx',
+            strict: true,
+            noEmit: true,
+            skipLibCheck: true,
+            baseUrl: '.',
+            paths: {
+              '@workbench/sdk': ['./workbench-sdk.d.ts'],
+              '@workbench/ui': ['./workbench-ui.d.ts'],
+              react: ['./workbench-react.d.ts'],
+              'react-dom': ['./workbench-react.d.ts'],
+            },
+          },
+          include: ['../.staging/**/*', './*.d.ts'],
+        },
+        null,
+        2,
+      )}\n`;
+      const existingTsconfig = await readFile(tsconfigPath, 'utf8').catch(() => null);
+      if (existingTsconfig !== tsconfigContent) {
+        await writeFile(tsconfigPath, tsconfigContent, 'utf8');
+      }
+
+      const enableWatch = operation.watch !== false;
+      if (enableWatch) {
+        devWorkspaceWatcher.watch(appId, stagingDir, (changedAppId) => {
+          void compileAndCacheStagingPreview(changedAppId)
+            .then(({ bundle }) => {
+              if (bundle) {
+                emit({ type: 'bundle.staging_preview', bundle });
+                upsertExternalDebugSession({
+                  appId: changedAppId,
+                  watching: true,
+                  bundleHash: bundle.bundleHash,
+                });
+              }
+            })
+            .catch(() => undefined);
+        });
+      }
+
+      const { bundle: preview, issues: previewIssues } = await compileAndCacheStagingPreview(appId).catch(() => ({
+        bundle: null,
+        issues: [],
+      }));
+      upsertExternalDebugSession({
+        appId,
+        source: operation.source,
+        watching: enableWatch,
+        bundleHash: preview?.bundleHash,
+      });
+      if (preview) {
+        emit({ type: 'bundle.staging_preview', bundle: preview });
+      }
+
+      const publishedDir = join(rootDir, 'apps', appId);
+      const publishedFiles = await readTextFiles(publishedDir);
+      const stagingFiles = await readTextFiles(stagingDir);
+      const fileList = Array.from(new Set([...Object.keys(publishedFiles), ...Object.keys(stagingFiles)])).sort();
+      const fileStats = Object.fromEntries(
+        fileList.map((rel) => {
+          const effectiveContent = rel in stagingFiles ? (stagingFiles[rel] ?? '') : (publishedFiles[rel] ?? '');
+          return [
+            rel,
+            {
+              ...countTextFileStats(effectiveContent),
+              staged: stagingFiles[rel] !== publishedFiles[rel],
+            },
+          ];
+        }),
+      );
+      let meta: Record<string, unknown> | null = null;
+      const metaRaw = stagingFiles['meta.json'] ?? publishedFiles['meta.json'];
+      if (metaRaw) {
+        try {
+          meta = JSON.parse(metaRaw) as Record<string, unknown>;
+        } catch {
+          meta = null;
+        }
+      }
+      let edgeCatalog: Record<string, unknown> | null | undefined;
+      if (await isCloudAvailable()) {
+        const rawCatalog = (await invokeHost('seed.workbench.cloud', {
+          method: 'get_unified_catalog',
+          arguments: entry.cloud?.workbenchId ? { workbenchId: entry.cloud.workbenchId } : {},
+        }).catch(() => null)) as Record<string, unknown> | null;
+        if (rawCatalog && typeof rawCatalog === 'object') {
+          edgeCatalog = {
+            managed_collections: Array.isArray(rawCatalog.managed_collections)
+              ? rawCatalog.managed_collections
+              : [],
+            flows: Array.isArray(rawCatalog.flows) ? rawCatalog.flows : [],
+            automations: Array.isArray(rawCatalog.automations) ? rawCatalog.automations : [],
+          };
+        }
+      }
+
+      return {
+        appId,
+        name: entry.name,
+        stagingDir,
+        publishedDir,
+        runtimeDir,
+        tsconfigPath,
+        agentsMdPath: join(rootDir, 'AGENTS.md'),
+        watching: enableWatch,
+        previewReady: Boolean(preview),
+        ...(previewIssues.length ? { previewIssues } : {}),
+        meta,
+        fileList,
+        fileStats,
+        ...(edgeCatalog !== undefined ? { edgeCatalog } : {}),
+        ...(lastRuntimeErrors.get(appId) ? { lastRuntimeError: lastRuntimeErrors.get(appId) } : {}),
+      };
+    }
+    case 'dev.preview_staging': {
+      const appId = assertAppId(operation.appId);
+      const manifest = await readWorkbenchManifest(rootDir);
+      if (!manifest.apps.some((item) => item.id === appId)) {
+        throw Object.assign(new Error(`Workbench app not found: ${appId}`), { code: 'app_not_found' });
+      }
+      await ensureStaging(appId);
+      const { bundle: preview, issues: previewIssues } = await compileAndCacheStagingPreview(appId);
+      upsertExternalDebugSession({
+        appId,
+        source: operation.source,
+        watching: devWorkspaceWatcher.listWatchedAppIds().includes(appId),
+        bundleHash: preview?.bundleHash,
+      });
+      if (preview) {
+        emit({ type: 'bundle.staging_preview', bundle: preview });
+      }
+      return {
+        appId,
+        previewReady: Boolean(preview),
+        ...(preview ? { previewBundleHash: preview.bundleHash } : {}),
+        ...(previewIssues.length ? { previewIssues } : {}),
+      };
+    }
+    case 'dev.close_workspace': {
+      if (operation.appId) {
+        const appId = assertAppId(operation.appId);
+        devWorkspaceWatcher.unwatch(appId);
+        clearExternalDebugSession(appId);
+      } else {
+        devWorkspaceWatcher.closeAll();
+        clearExternalDebugSession();
+      }
+      return {
+        ok: true,
+        watchedAppIds: devWorkspaceWatcher.listWatchedAppIds(),
+      };
+    }
   }
 }
 
@@ -2408,6 +2673,8 @@ async function handleCommand(command: WorkbenchRuntimeCommand) {
     return;
   }
   if (command.type === 'stop') {
+    devWorkspaceWatcher.closeAll();
+    clearExternalDebugSession();
     process.exit(0);
   }
 }

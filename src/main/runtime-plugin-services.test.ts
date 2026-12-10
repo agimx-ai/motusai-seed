@@ -295,6 +295,7 @@ describe('generic plugin SDK brokers', () => {
         audit: () => [],
         preventSystemSleep: () => false,
         builtinTerminalEnabled: () => false,
+        workbenchMcpEnabled: () => false,
         autoUpdatePlugins: () => true,
         pluginDevelopmentEnabled: () => false,
         systemNotificationsEnabled: () => true,

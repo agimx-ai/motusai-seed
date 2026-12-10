@@ -1,4 +1,4 @@
-import { ArrowLeft, Bell, Blocks, Bot, History, Keyboard, Settings } from 'lucide-react'
+import { ArrowLeft, Bell, Blocks, Bot, History, Keyboard, Plug, Settings } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { NavItem } from '../components/NavItem'
 import { UserAvatar } from '../components/UserAvatar'
@@ -46,6 +46,7 @@ export function SettingsNavigation({
     <nav className="grid gap-px" aria-label={t('nav.aiAndExtensions')}>
       <NavItem size="compact" tone="foreground" iconSpacing="compact" active={view === 'agent-settings'} icon={<Bot size={16} strokeWidth={1.8} />} label={t('nav.agent')} onClick={() => onNavigate('agent-settings')} />
       <NavItem size="compact" tone="foreground" iconSpacing="compact" active={view === 'plugin-settings'} icon={<Blocks size={16} strokeWidth={1.8} />} label={t('nav.plugins')} onClick={() => onNavigate('plugin-settings')} />
+      <NavItem size="compact" tone="foreground" iconSpacing="compact" active={view === 'external-agent-settings'} icon={<Plug size={16} strokeWidth={1.8} />} label={t('nav.externalAgents')} onClick={() => onNavigate('external-agent-settings')} />
     </nav>
   </>
 }

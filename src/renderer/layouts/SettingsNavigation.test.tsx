@@ -23,12 +23,12 @@ function renderNavigation(
 describe('Settings navigation categories', () => {
   it('matches the measured 30px rows with 1px gaps and preserves other sizing', () => {
     const html = renderNavigation('settings', 'zh-CN', { name: 'Smart David', avatar: null })
-    expect(html.match(/h-\[30px\]/g)).toHaveLength(6)
-    expect(html.match(/width="16" height="16"/g)).toHaveLength(7)
+    expect(html.match(/h-\[30px\]/g)).toHaveLength(7)
+    expect(html.match(/width="16" height="16"/g)).toHaveLength(8)
     expect(html).not.toContain('width="17"')
-    expect(html.match(/px-3 text-left text-\[14px\]/g)).toHaveLength(8)
+    expect(html.match(/px-3 text-left text-\[14px\]/g)).toHaveLength(9)
     expect(html.match(/grid gap-px/g)).toHaveLength(3)
-    expect(html.match(/gap-2 /g)).toHaveLength(8)
+    expect(html.match(/gap-2 /g)).toHaveLength(9)
     expect(html).not.toContain('gap-2.5')
     expect(html).toContain('mb-2 mt-5 px-1')
   })
@@ -37,9 +37,9 @@ describe('Settings navigation categories', () => {
     const html = renderNavigation('settings', 'zh-CN', { name: 'Smart David', avatar: null })
     expect(html.match(/text-\[14px\] font-medium text-muted-foreground/g)).toHaveLength(3)
     const groups = html.match(/<nav[^>]*>(.*?)<\/nav>/g)!.join('')
-    expect(groups.match(/text-\[14px\] font-normal/g)).toHaveLength(7)
+    expect(groups.match(/text-\[14px\] font-normal/g)).toHaveLength(8)
     expect(groups).not.toContain('text-muted-foreground')
-    expect(groups.match(/bg-transparent text-foreground/g)).toHaveLength(6)
+    expect(groups.match(/bg-transparent text-foreground/g)).toHaveLength(7)
   })
 
   it.each(['zh-CN', 'en-US'] as const)(
@@ -67,9 +67,11 @@ describe('Settings navigation categories', () => {
       expect(app).toContain('bg-[var(--sidebar-item-active)] text-foreground')
       expect(app).not.toContain(labels.plugins)
       expect(app).not.toContain(labels.agent)
+      expect(app).not.toContain(labels.externalAgents)
 
       expect(aiAndExtensions).toContain(labels.agent)
       expect(aiAndExtensions).toContain(labels.plugins)
+      expect(aiAndExtensions).toContain(labels.externalAgents)
       expect(aiAndExtensions).not.toContain(labels.notifications)
       expect(aiAndExtensions).not.toContain(labels.activity)
       expect(aiAndExtensions).not.toContain('bg-[var(--sidebar-item-active)] text-foreground')
@@ -85,7 +87,7 @@ describe('Settings navigation categories', () => {
     expect(profile).toContain('bg-[var(--sidebar-item-active)] text-foreground')
   })
 
-  it.each(['settings', 'notifications', 'shortcuts', 'usage', 'activity', 'agent-settings', 'plugin-settings'] as const)(
+  it.each(['settings', 'notifications', 'shortcuts', 'usage', 'activity', 'agent-settings', 'plugin-settings', 'external-agent-settings'] as const)(
     'keeps %s inside settings and selects one item',
     (view) => {
       expect(isSettingsView(view)).toBe(true)

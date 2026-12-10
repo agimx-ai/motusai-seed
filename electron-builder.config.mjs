@@ -58,6 +58,7 @@ export default {
   extraResources: [
     { from: appResources, to: 'app' },
     { from: 'dist/workbench-sandbox', to: 'dist/workbench-sandbox' },
+    { from: 'resources/agent-plugin/skills', to: 'agent-skills' },
     ...(process.platform === 'darwin'
       ? [
           { from: 'node_modules/audiotee/bin/audiotee', to: 'audio/audiotee' },

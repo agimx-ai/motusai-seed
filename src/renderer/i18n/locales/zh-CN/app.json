@@ -139,6 +139,21 @@
       "plannerModelDesc": "负责理解需求、拆解方案与架构决策，建议选用推理能力强的模型",
       "executorModel": "执行模型",
       "executorModelDesc": "负责编写代码、调试验证与落地实现，建议选用响应快、性价比高的模型"
+    },
+    "externalAgent": {
+      "title": "编程工具",
+      "mcpTitle": "允许编程工具连接工作台",
+      "copiedShort": "已复制",
+      "copyFailed": "复制失败，请手动复制配置",
+      "codexTitle": "一键配置 Codex",
+      "codexSetup": "一键配置 Codex",
+      "codexUpdate": "更新配置",
+      "codexReconfigure": "重新配置",
+      "codexSetupSuccess": "已完成 Codex MCP 与工作台开发 Skill 配置",
+      "manualTitle": "手动配置",
+      "manualDesc": "适用于 Claude Code、Cursor 等支持 Streamable HTTP MCP 的工具，将以下配置加入 .mcp.json",
+      "copyJson": "复制配置",
+      "copiedJson": "MCP 配置 JSON 已复制"
     }
   },
   "common": {
@@ -175,6 +190,7 @@
     "newWorkbench": "新工作台",
     "workbench": "工作台",
     "agent": "智能体",
+    "externalAgents": "集成",
     "plugins": "插件",
     "experience-tips": "技巧",
     "searchWorkbenchApps": "搜索工作台应用",
@@ -760,6 +776,17 @@
     "aiBuilder": "AI 构建助手",
     "hideAiBuilder": "收起构建助手",
     "showAiBuilder": "展开构建助手",
+    "externalDebug": {
+      "defaultSource": "外部工具",
+      "bannerWatching": "{{source}} 正在调试草稿 · 实时热更新中",
+      "bannerPreviewing": "{{source}} 正在预览草稿",
+      "stopButton": "结束调试",
+      "applyDraft": "应用草稿",
+      "applyDraftSuccess": "草稿已应用到本地工作台",
+      "applyDraftFailed": "草稿校验未通过：{{detail}}",
+      "unpublishedDraftBanner": "当前工作台有未应用的草稿修改，应用后退出编辑也会保留",
+      "viewDraft": "查看草稿"
+    },
     "emptyTitle": "还没有个人工作台微应用",
     "emptyDescription": "选择一个经过校验的模板快速起步，或导入外部生成的 .seedapp 应用包，也可以直接让内置 AI 为你构建。",
     "templates": {

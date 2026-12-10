@@ -31,6 +31,7 @@ import { SettingsPage } from './pages/SettingsPage';
 import { NotificationSettingsPage } from './pages/NotificationSettingsPage';
 import { ShortcutsPage } from './pages/ShortcutsPage';
 import { AgentSettingsPage } from './pages/AgentSettingsPage';
+import { ExternalAgentSettingsPage } from './pages/ExternalAgentSettingsPage';
 import { PluginSettingsPage } from './pages/PluginSettingsPage';
 import { UsagePage } from './pages/UsagePage';
 import { countAvailablePluginUpdates } from '../shared/plugin-updates';
@@ -649,6 +650,19 @@ export default function App() {
                   void run(
                     'builtin-terminal',
                     (api) => api.setBuiltinTerminalEnabled(!snapshot.builtinTerminalEnabled),
+                    t('notifications.settingUpdated'),
+                  )
+                }
+              />
+            )}
+            {view === 'external-agent-settings' && (
+              <ExternalAgentSettingsPage
+                workbenchMcpEnabled={Boolean(snapshot.workbenchMcpEnabled)}
+                workbenchMcpBusy={busy === 'workbench-mcp'}
+                onWorkbenchMcpChange={() =>
+                  void run(
+                    'workbench-mcp',
+                    (api) => api.setWorkbenchMcpEnabled(!snapshot.workbenchMcpEnabled),
                     t('notifications.settingUpdated'),
                   )
                 }

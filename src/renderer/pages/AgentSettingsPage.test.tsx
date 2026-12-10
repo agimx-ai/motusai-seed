@@ -70,6 +70,7 @@ describe('AgentSettingsPage', () => {
     const skillsHeading = page.getByText('已安装 Skills');
     expect(toolsHeading.compareDocumentPosition(memoryHeading) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(toolsHeading.compareDocumentPosition(skillsHeading) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(page.queryByText('编程工具')).toBeNull();
 
     const toggle = page.getByRole('switch', { name: '启用内置终端' });
     expect(toggle.getAttribute('aria-checked')).toBe('true');

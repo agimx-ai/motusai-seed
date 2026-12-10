@@ -387,6 +387,7 @@ export type SeedSnapshot = {
   launchAtLogin: boolean;
   preventSystemSleep: boolean;
   builtinTerminalEnabled: boolean;
+  workbenchMcpEnabled?: boolean;
   autoUpdatePlugins: boolean;
   pluginDevelopmentEnabled: boolean;
   systemNotificationsEnabled: boolean;
@@ -543,6 +544,11 @@ export type SeedEvent =
       bundle: { appId: string; bundleHash: string; appCss: string; updatedAt: string };
     }
   | {
+      type: 'workbench.external_debug_changed';
+      appId: string;
+      session: import('./workbench').WorkbenchExternalDebugSession | null;
+    }
+  | {
       type: 'workbench.copilot_action_request';
       requestId: string;
       appId: string;
@@ -612,6 +618,9 @@ export type SeedApi = {
   setLaunchAtLogin(enabled: boolean): Promise<boolean>;
   setPreventSystemSleep(enabled: boolean): Promise<boolean>;
   setBuiltinTerminalEnabled(enabled: boolean): Promise<boolean>;
+  setWorkbenchMcpEnabled(enabled: boolean): Promise<boolean>;
+  getExternalWorkbenchAgentStatus(): Promise<ExternalWorkbenchAgentStatus>;
+  setupCodexWorkbench(): Promise<ExternalWorkbenchAgentStatus>;
   setAutoUpdatePlugins(enabled: boolean): Promise<boolean>;
   setPluginDevelopmentEnabled(enabled: boolean): Promise<boolean>;
   setSystemNotificationsEnabled(enabled: boolean): Promise<boolean>;
@@ -769,6 +778,18 @@ export type SeedApi = {
   subscribe(listener: (event: SeedEvent) => void): () => void;
 };
 
+export type ExternalWorkbenchAgentStatus = {
+  enabled: boolean;
+  mcpUrl: string;
+  codexConfigured: boolean;
+  skillInstalled: boolean;
+  skillVersion: string | null;
+  bundledSkillVersion: string;
+  skillUpdateAvailable: boolean;
+  codexConfigPath: string;
+  skillInstallPaths: string[];
+};
+
 export type SeedWindowApi = {
   platform: NodeJS.Platform;
   getPathForFile(file: File): string;
@@ -813,6 +834,9 @@ export const ipcChannels = {
   launchAtLogin: 'seed:settings:launch-at-login',
   preventSystemSleep: 'seed:settings:prevent-system-sleep',
   builtinTerminalEnabled: 'seed:settings:builtin-terminal',
+  workbenchMcpEnabled: 'seed:settings:workbench-mcp-enabled',
+  externalWorkbenchStatus: 'seed:workbench:external-agent-status',
+  setupCodexWorkbench: 'seed:workbench:setup-codex',
   autoUpdatePlugins: 'seed:settings:auto-update-plugins',
   pluginDevelopmentEnabled: 'seed:settings:plugin-development-enabled',
   systemNotificationsEnabled: 'seed:settings:system-notifications',
@@ -980,6 +1004,7 @@ export type WorkerCommand =
     }
   | { type: 'local-gateway.event'; event: import('@motus-ai/seed-sdk').SeedLocalGatewayEvent }
   | { type: 'obsidian-bridge.event'; workspace_id: string; event: Record<string, unknown>; transient?: boolean }
+  | { type: 'workbench.mcp.configure'; enabled: boolean }
   | { type: 'shutdown' };
 
 export type WorkerEvent =

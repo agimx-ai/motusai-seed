@@ -12,6 +12,7 @@ import type { SeedPluginHost } from './plugin-host';
 import type { GlobalTaskActivityObserver } from './global-task-activity-observer';
 import type { DiagnosticTraceContext, HostDiagnosticEvent } from '../shared/diagnostic-trace';
 import { SeedLocalMcpServer } from './local-mcp-server';
+import { SeedWorkbenchMcpServer } from './workbench-mcp-server';
 import { seedLocalApiPort } from '../shared/local-api';
 import {
   experienceTipsBodyLimit,
@@ -104,6 +105,8 @@ export class SeedLocalHttpGateway {
   private readonly pluginStates = new Map<string, SeedLocalPluginRuntimeState>();
   private readonly builtinLocalApis = new Map<string, SeedLocalApiRegistration>();
   private mcp: SeedLocalMcpServer | null = null;
+  private workbenchMcp: SeedWorkbenchMcpServer | null = null;
+  private workbenchMcpEnabled = false;
 
   constructor(
     private readonly runtime: PluginHostServices,
@@ -111,11 +114,21 @@ export class SeedLocalHttpGateway {
     private readonly requestedPort = seedLocalApiPort,
     private readonly taskActivityObserver?: GlobalTaskActivityObserver,
     private readonly onDiagnostic?: (event: HostDiagnosticEvent) => void,
-  ) {}
+    initialWorkbenchMcpEnabled = false,
+  ) {
+    this.workbenchMcpEnabled = initialWorkbenchMcpEnabled;
+  }
+
+  setWorkbenchMcpEnabled(enabled: boolean) {
+    this.workbenchMcpEnabled = enabled;
+  }
 
   async start() {
     if (this.server) return;
     this.mcp = new SeedLocalMcpServer(this.pluginHost);
+    this.workbenchMcp = new SeedWorkbenchMcpServer((operation) =>
+      this.runtime.invoke_host('seed.workbench.external_mcp', { operation }),
+    );
     const server = createServer((request, response) => void this.handle(request, response));
     this.server = server;
     try {
@@ -126,8 +139,9 @@ export class SeedLocalHttpGateway {
     } catch (error) {
       this.server = null;
       server.close();
-      await this.mcp.close();
+      await Promise.all([this.mcp.close(), this.workbenchMcp.close()]);
       this.mcp = null;
+      this.workbenchMcp = null;
       if (error && typeof error === 'object' && (error as { code?: unknown }).code === 'EADDRINUSE') {
         throw new Error(`Seed 本地 API 固定端口 ${this.requestedPort} 已被占用，请关闭占用该端口的程序后重试。`);
       }
@@ -156,8 +170,9 @@ export class SeedLocalHttpGateway {
       });
     }
     this.listeningPort = 0;
-    await this.mcp?.close();
+    await Promise.all([this.mcp?.close(), this.workbenchMcp?.close()]);
     this.mcp = null;
+    this.workbenchMcp = null;
     this.pluginStates.clear();
     this.stateEvents = new SeedLocalEventStream<SeedLocalGatewayEvent>({ initialId: Date.now() * 1_000 });
   }
@@ -216,7 +231,7 @@ export class SeedLocalHttpGateway {
       const url = new URL(request.url || '/', 'http://127.0.0.1');
       if (url.pathname.startsWith(experienceTipsLocalPath + '/'))
         return await this.handleExperienceTips(request, response, url, origin);
-      if (url.pathname === '/mcp') {
+      if (url.pathname === '/mcp' || url.pathname === '/mcp/workbench') {
         const host = String(request.headers.host || '');
         if (host !== `127.0.0.1:${this.listeningPort}` && host !== `localhost:${this.listeningPort}`) {
           return await this.writeResponse(request, response, failure(403, 'host_forbidden', 'Invalid local host.'), '');
@@ -233,6 +248,15 @@ export class SeedLocalHttpGateway {
             '',
           );
         }
+        const isWorkbenchMcp = url.pathname === '/mcp/workbench';
+        if (isWorkbenchMcp && !this.workbenchMcpEnabled) {
+          return await this.writeResponse(
+            request,
+            response,
+            failure(403, 'workbench_mcp_disabled', 'Workbench local MCP is disabled in Seed settings.'),
+            origin,
+          );
+        }
         const method = String(request.method || 'GET').toUpperCase();
         if (!['GET', 'POST', 'DELETE'].includes(method)) {
           return await this.writeResponse(
@@ -245,13 +269,14 @@ export class SeedLocalHttpGateway {
         const body = method === 'POST' ? await requestBody(request, maxMcpBodyBytes) : undefined;
         const abort = new AbortController();
         response.once('close', () => abort.abort());
-        const mcpRequest = new Request(`http://127.0.0.1:${this.listeningPort}/mcp`, {
+        const mcpRequest = new Request(`http://127.0.0.1:${this.listeningPort}${url.pathname}`, {
           method,
           headers: requestHeaders(request),
           ...(body ? { body: new Uint8Array(body) } : {}),
           signal: abort.signal,
         });
-        return await this.writeResponse(request, response, await this.mcp!.handle(mcpRequest), origin);
+        const targetMcp = isWorkbenchMcp ? this.workbenchMcp! : this.mcp!;
+        return await this.writeResponse(request, response, await targetMcp.handle(mcpRequest), origin);
       }
       if (request.method === 'GET' && url.pathname === '/v1/status') {
         return await this.writeResponse(

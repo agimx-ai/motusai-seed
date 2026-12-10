@@ -1,3 +1,4 @@
+import { request as httpRequest } from 'node:http'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client'
 import type { SeedLocalApiRegistration } from '@motus-ai/seed-sdk'
@@ -601,4 +602,82 @@ describe('SeedLocalHttpGateway', () => {
     await reader.cancel().catch(() => undefined)
     bridgeApi.reset()
   })
+
+  it('mounts /mcp/workbench gated by workbenchMcpEnabled while leaving /mcp unaffected', async () => {
+    const invokeHost = vi.fn(async (_service: string, input: { operation?: Record<string, unknown> }) => {
+      if (input?.operation?.type === 'dev.list_apps') return { activeAppId: 'epl-plan', apps: [] }
+      return { ok: true, op: input?.operation }
+    })
+    const runtime = { configuration: () => null, invoke_host: invokeHost } as unknown as CapsRuntimeService
+    const host = {
+      localApi: () => undefined,
+      mcpTools: () => [],
+      invoke: vi.fn(),
+    } as unknown as SeedPluginHost
+
+    gateway = new SeedLocalHttpGateway(runtime, () => host, 0)
+    await gateway.start()
+
+    const endpoint = `http://127.0.0.1:${gateway.port()}/mcp/workbench`
+
+    // Disabled by default -> returns 403
+    const disabledRes = await fetch(endpoint, { method: 'POST', body: '{}' })
+    expect(disabledRes.status).toBe(403)
+    expect(await disabledRes.json()).toMatchObject({ error: { code: 'workbench_mcp_disabled' } })
+
+    // Foreign browser Origin rejected -> returns 403
+    gateway.setWorkbenchMcpEnabled(true)
+    const originRes = await fetch(endpoint, {
+      method: 'POST',
+      headers: { Origin: 'https://evil.example' },
+      body: '{}',
+    })
+    expect(originRes.status).toBe(403)
+
+    // Non-loopback Host rejected -> returns 403 (use node:http because Fetch forbids overriding Host)
+    const hostStatus = await new Promise<number>((resolve, reject) => {
+      const req = httpRequest(
+        {
+          hostname: '127.0.0.1',
+          port: gateway!.port(),
+          path: '/mcp/workbench',
+          method: 'POST',
+          headers: {
+            Host: 'evil.example:43127',
+            'Content-Type': 'application/json',
+          },
+        },
+        (res) => {
+          res.resume()
+          resolve(res.statusCode ?? 0)
+        },
+      )
+      req.on('error', reject)
+      req.end('{}')
+    })
+    expect(hostStatus).toBe(403)
+
+    // Existing /mcp continues returning empty tools independently
+    const legacyClient = new Client({ name: 'seed-test', version: '1.0.0' })
+    const wbClient = new Client({ name: 'codex-test', version: '1.0.0' })
+    try {
+      await legacyClient.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${gateway.port()}/mcp`)))
+      expect((await legacyClient.listTools()).tools).toEqual([])
+
+      await wbClient.connect(new StreamableHTTPClientTransport(new URL(endpoint)))
+      const tools = await wbClient.listTools()
+      expect(tools.tools.map((t) => t.name)).toContain('seed_workbench_close_workspace')
+      expect(tools.tools).toHaveLength(15)
+
+      const res = await wbClient.callTool({ name: 'seed_workbench_list', arguments: {} })
+      expect(res.isError).toBeFalsy()
+      expect(invokeHost).toHaveBeenCalledWith('seed.workbench.external_mcp', {
+        operation: { type: 'dev.list_apps' },
+      })
+    } finally {
+      await legacyClient.close().catch(() => undefined)
+      await wbClient.close().catch(() => undefined)
+    }
+  })
 })
+

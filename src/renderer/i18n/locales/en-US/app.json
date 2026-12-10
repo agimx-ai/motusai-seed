@@ -139,6 +139,21 @@
       "plannerModelDesc": "Handles requirements analysis and architectural planning. Choose a high-reasoning model",
       "executorModel": "Executor model",
       "executorModelDesc": "Implements edits, builds, and verification. Choose a faster, cost-effective model"
+    },
+    "externalAgent": {
+      "title": "Coding Tools",
+      "mcpTitle": "Allow coding tools to connect to Workbench",
+      "copiedShort": "Copied",
+      "copyFailed": "Failed to copy configuration",
+      "codexTitle": "Configure Codex",
+      "codexSetup": "Configure Codex",
+      "codexUpdate": "Update setup",
+      "codexReconfigure": "Reconfigure",
+      "codexSetupSuccess": "Codex MCP configuration and workbench skill installed",
+      "manualTitle": "Manual Configuration",
+      "manualDesc": "For Claude Code, Cursor, or other Streamable HTTP MCP clients, add this snippet to .mcp.json",
+      "copyJson": "Copy JSON",
+      "copiedJson": "MCP JSON config copied"
     }
   },
   "common": {
@@ -175,6 +190,7 @@
     "newWorkbench": "New Workbench",
     "workbench": "Workspace",
     "agent": "Agent",
+    "externalAgents": "Integrations",
     "plugins": "Plugins",
     "experience-tips": "Tips",
     "searchWorkbenchApps": "Search workspace apps",
@@ -760,6 +776,17 @@
     "aiBuilder": "AI Builder",
     "hideAiBuilder": "Hide builder",
     "showAiBuilder": "Show builder",
+    "externalDebug": {
+      "defaultSource": "External tool",
+      "bannerWatching": "{{source}} is debugging draft · Live HMR active",
+      "bannerPreviewing": "{{source}} is previewing draft",
+      "stopButton": "Stop debugging",
+      "applyDraft": "Apply draft",
+      "applyDraftSuccess": "Draft applied to local workbench",
+      "applyDraftFailed": "Draft verification failed: {{detail}}",
+      "unpublishedDraftBanner": "This workbench has unapplied draft changes. Apply them to keep changes outside edit mode",
+      "viewDraft": "View draft"
+    },
     "emptyTitle": "No workbench micro-apps yet",
     "emptyDescription": "Start from a verified template, import a .seedapp package, or ask the built-in AI to build one for you.",
     "templates": {
