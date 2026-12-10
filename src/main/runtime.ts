@@ -118,6 +118,10 @@ import { ScreenCaptureService } from './system/screen-capture-service';
 import { AudioService } from './audio/audio-service';
 import { SeedPluginSandboxSupervisor } from './plugins/plugin-sandbox-host';
 import { NativePluginManager } from './plugins/native-plugin-manager';
+import {
+  nativePluginSnapshotFingerprint,
+  PluginRuntimeSnapshotCache,
+} from './plugins/plugin-runtime-snapshot-cache';
 import { registerStaticPluginResources, SeedPluginViewHost } from './plugins/plugin-view-host';
 import { currentNativePluginRuntimeDefinition } from './plugins/native-plugin-runtime-definition';
 import { SeedStore } from './store';
@@ -148,7 +152,7 @@ import { PluginDevelopmentStatusWriter } from './plugins/plugin-development-stat
 import type { AudioStreamDelivery, PluginDevelopmentStatus } from '@motus-ai/seed-sdk';
 import { PluginDataCleaner } from './plugins/plugin-data-cleaner';
 import { pluginErrorBilling, pluginErrorParams } from '../shared/plugin-error';
-import { hostAudioOperation, type DiagnosticTraceContext } from '../shared/diagnostic-trace';
+import { hostAudioOperation, quietSuccessHostServices, type DiagnosticTraceContext } from '../shared/diagnostic-trace';
 import {
   HOSTED_TRANSCRIPTION_PLUGIN_ID,
   WORKBENCH_VOICE_OWNER_ID,
@@ -206,6 +210,17 @@ function isAbortError(error: unknown) {
   return error instanceof DOMException && error.name === 'AbortError';
 }
 
+export function shouldBlockSystemSleep(
+  enabled: boolean,
+  activeTasksCount: number,
+  audioState: import('./audio/audio-service').AudioState,
+  activeAgentRunsCount: number,
+): boolean {
+  if (!enabled) return false;
+  if (activeTasksCount > 0 || activeAgentRunsCount > 0) return true;
+  return audioState === 'starting' || audioState === 'recording' || audioState === 'stopping';
+}
+
 export class SeedRuntime {
   private resettingPluginData = false;
   private readonly pluginUninstallOperations = new Set<string>();
@@ -233,6 +248,7 @@ export class SeedRuntime {
   private mascotChangedAt = new Date().toISOString();
   private readonly activeTasks = new Set<string>();
   private readonly activeTaskIds = new Map<string, string>();
+  private readonly activeAgentRuns = new Set<string>();
   private readonly taskStartedAt = new Map<string, number>();
   private taskBatchHadFailure = false;
   private mascotResetTimer: ReturnType<typeof setTimeout> | null = null;
@@ -298,6 +314,7 @@ export class SeedRuntime {
     expiresAt: number;
     result: import('../shared/contracts').WorkbenchDatasetCatalogResult;
   } | null = null;
+  private readonly pluginSnapshotCache?: PluginRuntimeSnapshotCache;
   private readonly nativeHost: NativePluginManager;
   private readonly pluginViewHosts = new Map<string, SeedPluginViewHost>();
   private themeResourceDisposers?: Map<string, { generation: string; manifestDigest: string; dispose: () => void }>;
@@ -1026,6 +1043,7 @@ export class SeedRuntime {
     );
     this.audioService = new AudioService(
       () => {
+        this.syncPreventSystemSleep();
         this.trayStateChanged();
         void this.publishSnapshot();
       },
@@ -1115,6 +1133,9 @@ export class SeedRuntime {
       buildConfig.appName,
       (service, args) => this.invokeBuiltinAgentHostService(service, args),
       (ownerId, run) => {
+        if (run.status === 'running') this.activeAgentRuns.add(run.run_id);
+        else this.activeAgentRuns.delete(run.run_id);
+        this.syncPreventSystemSleep();
         if (!this.stopping) void this.workbenchNotifications.handleRunChanged(ownerId, run);
       },
       (event, error) => {
@@ -1187,6 +1208,7 @@ export class SeedRuntime {
         });
       },
     );
+    this.pluginSnapshotCache = new PluginRuntimeSnapshotCache(app.getPath('userData'));
     this.nativeHost = new NativePluginManager(
       buildConfig.appName,
       (packageId, service, args, assertActive, trace) =>
@@ -1195,6 +1217,18 @@ export class SeedRuntime {
         if (!snapshot) {
           void this.releasePluginWork(packageId, true).catch(() => undefined);
           this.pluginCapabilityCatalog.remove(packageId);
+        } else {
+          const activePlugin = this.runtimePlugins.find((plugin) => plugin.package_id === packageId);
+          if (activePlugin && activePlugin.source !== 'development') {
+            this.pluginSnapshotCache?.set(
+              packageId,
+              nativePluginSnapshotFingerprint(
+                activePlugin,
+                resolveSeedLocale(this.store?.languagePreference?.() ?? 'system'),
+              ),
+              snapshot,
+            );
+          }
         }
         this.connector.send({ type: 'native.runtime.updated', packageId, snapshot });
         if (snapshot)
@@ -1251,7 +1285,18 @@ export class SeedRuntime {
         }
         return snapshot;
       }
-      const snapshot = await this.nativeHost.start(plugin, { ...configuration, plugins: this.runtimePlugins });
+      const cachedSnapshot =
+        plugin.source !== 'development'
+          ? (this.pluginSnapshotCache?.get(
+              plugin.package_id,
+              nativePluginSnapshotFingerprint(plugin, configuration.locale),
+            ) ?? null)
+          : null;
+      const snapshot = await this.nativeHost.start(
+        plugin,
+        { ...configuration, plugins: this.runtimePlugins },
+        cachedSnapshot,
+      );
       if (plugin.api_version === 2 && configured) {
         this.pluginCapabilityCatalog.publish(configured, snapshot.capabilityDefinitions ?? []);
         void this.publishSnapshot().catch(() => undefined);
@@ -1608,7 +1653,7 @@ export class SeedRuntime {
     if (event.type === 'host.invoke') {
       const audioOperation = hostAudioOperation(event.service, event.arguments);
       const details = audioOperation ? { audio_operation: audioOperation } : undefined;
-      const logSuccess = audioOperation !== 'stream.next';
+      const logSuccess = audioOperation !== 'stream.next' && !quietSuccessHostServices.has(event.service);
       const trace = event.trace && {
         trace_id: event.trace.trace_id,
         span_id: randomUUID(),
@@ -1681,6 +1726,7 @@ export class SeedRuntime {
         this.activeTasks.add(event.requestId);
         this.activeTaskIds.set(event.requestId, event.taskId);
         this.taskStartedAt.set(event.requestId, Date.now());
+        this.syncPreventSystemSleep();
         if (startsBatch) {
           await this.setMascotState('running');
           this.scheduleMascotWorking();
@@ -1693,6 +1739,7 @@ export class SeedRuntime {
         this.activeTasks.delete(event.requestId);
         this.activeTaskIds.delete(event.requestId);
         this.taskStartedAt.delete(event.requestId);
+        this.syncPreventSystemSleep();
         if (this.activeTasks.size > 0) {
           await this.publishSnapshot();
         } else {
@@ -2013,7 +2060,9 @@ export class SeedRuntime {
     this.authStatus = { status: 'signed_out' };
     this.activeTasks.clear();
     this.activeTaskIds.clear();
+    this.activeAgentRuns.clear();
     this.taskStartedAt.clear();
+    this.syncPreventSystemSleep();
     this.taskBatchHadFailure = false;
     if (this.mascotResetTimer) clearTimeout(this.mascotResetTimer);
     this.mascotResetTimer = null;
@@ -2428,7 +2477,14 @@ export class SeedRuntime {
   }
 
   private syncPreventSystemSleep() {
-    if (this.store.preventSystemSleep()) {
+    const audioState = this.audioService?.snapshot().state ?? 'idle';
+    const shouldBlock = shouldBlockSystemSleep(
+      this.store.preventSystemSleep(),
+      this.activeTasks?.size ?? 0,
+      audioState,
+      this.activeAgentRuns?.size ?? 0,
+    );
+    if (shouldBlock) {
       if (this.powerSaveBlockerId === null || !powerSaveBlocker.isStarted(this.powerSaveBlockerId)) {
         this.powerSaveBlockerId = powerSaveBlocker.start('prevent-app-suspension');
       }
@@ -3623,6 +3679,14 @@ export class SeedRuntime {
       }
       this.pluginCapabilityCatalog.remove(previous.package_id);
     }
+    const validSnapshotFingerprints = new Map<string, string>();
+    const currentLocale = resolveSeedLocale(this.store?.languagePreference?.() ?? 'system');
+    for (const plugin of next) {
+      if (plugin.source !== 'development' && plugin.runtime_kind === 'native-host') {
+        validSnapshotFingerprints.set(plugin.package_id, nativePluginSnapshotFingerprint(plugin, currentLocale));
+      }
+    }
+    this.pluginSnapshotCache?.prune(validSnapshotFingerprints);
     for (const def of next) {
       if (this.builtinCapabilities.isBuiltin(def.package_id)) {
         this.pluginCapabilityCatalog.publish(def, this.builtinCapabilities.capabilityDefinitions(def.package_id));
@@ -3943,6 +4007,9 @@ export class SeedRuntime {
         .parse(Object.fromEntries(Object.entries(argumentsValue).filter(([key]) => key !== 'package_id')));
       if (JSON.stringify(event).length > 1_048_576) throw new Error('Plugin event exceeds size limit.');
       this.pluginViewHosts.get(packageId)?.sendEvent(event.name, event.data);
+      if (event.name === 'connection.changed') {
+        void this.workbenchRuntime.call({ type: 'edge.auth_reset' }).catch(() => undefined);
+      }
       return null;
     }
     if (service === 'seed.plugin-capabilities') {
@@ -6210,7 +6277,7 @@ export class SeedRuntime {
       }) as Promise<{ context_id: string; session_id: string }>,
       this.syncWorkbenchDataCatalogBestEffort(),
     ]);
-    return (await this.agentRuntime.call({
+    const result = (await this.agentRuntime.call({
       type: 'messages.submit',
       owner_id: 'builtin.workbench',
       profile,
@@ -6228,10 +6295,15 @@ export class SeedRuntime {
       session_id: string;
       status: import('../shared/agent-runtime').BuiltinAgentRunState['status'];
     };
+    if (result.status === 'running') {
+      this.activeAgentRuns.add(result.run_id);
+      this.syncPreventSystemSleep();
+    }
+    return result;
   }
 
   async workbenchBuildPoll(input: { runId: string; after?: number; waitMs?: number }) {
-    return (await this.agentRuntime.call({
+    const polled = (await this.agentRuntime.call({
       type: 'runs.events',
       owner_id: 'builtin.workbench',
       run_id: input.runId,
@@ -6242,14 +6314,21 @@ export class SeedRuntime {
       events: import('../shared/agent-runtime').BuiltinAgentRunEvent[];
       next_cursor: number;
     };
+    if (polled.run.status === 'running') this.activeAgentRuns.add(polled.run.run_id);
+    else this.activeAgentRuns.delete(polled.run.run_id);
+    this.syncPreventSystemSleep();
+    return polled;
   }
 
   async workbenchBuildCancel(runId: string) {
-    return (await this.agentRuntime.call({
+    const cancelled = (await this.agentRuntime.call({
       type: 'runs.cancel',
       owner_id: 'builtin.workbench',
       run_id: runId,
     })) as import('../shared/agent-runtime').BuiltinAgentRunState;
+    if (cancelled.status !== 'running') this.activeAgentRuns.delete(runId);
+    this.syncPreventSystemSleep();
+    return cancelled;
   }
 
   async workbenchBuildSteer(input: {

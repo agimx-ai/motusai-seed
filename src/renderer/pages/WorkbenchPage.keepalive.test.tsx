@@ -176,7 +176,7 @@ function setupKeepAliveBridge(initialCount: number) {
   };
 }
 
-describe('WorkbenchPage unbounded per-app iframe keep-alive', () => {
+describe('WorkbenchPage bounded per-app iframe keep-alive', () => {
   beforeEach(() => {
     frameRecords.clear();
     workbenchSidebar.resetForTest({ creatingNew: false });
@@ -188,7 +188,7 @@ describe('WorkbenchPage unbounded per-app iframe keep-alive', () => {
     workbenchSidebar.resetForTest();
   });
 
-  it('keeps every opened workbench iframe alive with no eviction cap, even across 9 workbenches and Hero transitions', async () => {
+  it('caps kept workbench iframes at MAX_MOUNTED_WORKBENCH_APPS across 9 switches and Hero transitions without remounting kept frames', async () => {
     setupKeepAliveBridge(9);
     const i18n = i18next.createInstance();
     void i18n.init({ lng: 'zh-CN', defaultNS: 'app', resources: seedI18nResources, initAsync: false });
@@ -203,7 +203,7 @@ describe('WorkbenchPage unbounded per-app iframe keep-alive', () => {
       expect(screen.getByTestId('mock-sandbox-app-1')).toBeTruthy();
     });
 
-    // Open app-2 through app-9 sequentially — all 9 must remain mounted with mountCount === 1
+    // Open app-2 through app-9 sequentially — only the most recent 2 (app-8 and app-9) remain mounted.
     for (let idx = 2; idx <= 9; idx++) {
       const targetId = `app-${idx}`;
       act(() => {
@@ -214,36 +214,38 @@ describe('WorkbenchPage unbounded per-app iframe keep-alive', () => {
       });
     }
 
-    for (let idx = 1; idx <= 9; idx++) {
-      const id = `app-${idx}`;
+    for (let idx = 1; idx <= 7; idx++) {
+      expect(screen.queryByTestId(`mock-sandbox-app-${idx}`)).toBeNull();
+    }
+    for (const id of ['app-8', 'app-9']) {
       const el = screen.getByTestId(`mock-sandbox-${id}`);
       const wrapper = container.querySelector(`[data-workbench-frame-app-id="${id}"]`);
-      expect(wrapper?.getAttribute('data-workbench-frame-active')).toBe(idx === 9 ? 'true' : 'false');
-      expect(el.getAttribute('data-active')).toBe(idx === 9 ? 'true' : 'false');
+      expect(wrapper?.getAttribute('data-workbench-frame-active')).toBe(id === 'app-9' ? 'true' : 'false');
+      expect(el.getAttribute('data-active')).toBe(id === 'app-9' ? 'true' : 'false');
       expect(frameRecords.get(id)?.mountCount).toBe(1);
       expect(frameRecords.get(id)?.unmountCount).toBe(0);
     }
 
-    // Enter New Workbench Hero -> existing 9 iframes stay mounted (all inactive), return to app-1 without remounting
+    // Enter New Workbench Hero -> kept 2 iframes stay mounted (all inactive), return to kept app-8 without remounting
     act(() => {
       workbenchSidebar.dispatchAction({ type: 'create' });
     });
     await waitFor(() => {
       expect(screen.getByTestId('mock-sandbox-app-9').getAttribute('data-active')).toBe('false');
     });
-    for (let idx = 1; idx <= 9; idx++) {
-      expect(frameRecords.get(`app-${idx}`)?.mountCount).toBe(1);
-      expect(frameRecords.get(`app-${idx}`)?.unmountCount).toBe(0);
+    for (const id of ['app-8', 'app-9']) {
+      expect(frameRecords.get(id)?.mountCount).toBe(1);
+      expect(frameRecords.get(id)?.unmountCount).toBe(0);
     }
 
     act(() => {
-      workbenchSidebar.dispatchAction({ type: 'select', appId: 'app-1' });
+      workbenchSidebar.dispatchAction({ type: 'select', appId: 'app-8' });
     });
     await waitFor(() => {
-      expect(screen.getByTestId('mock-sandbox-app-1').getAttribute('data-active')).toBe('true');
+      expect(screen.getByTestId('mock-sandbox-app-8').getAttribute('data-active')).toBe('true');
     });
-    expect(frameRecords.get('app-1')?.mountCount).toBe(1);
-    expect(frameRecords.get('app-1')?.unmountCount).toBe(0);
+    expect(frameRecords.get('app-8')?.mountCount).toBe(1);
+    expect(frameRecords.get('app-8')?.unmountCount).toBe(0);
   });
 
   it('unmounts only the deleted workbench frame while keeping all other opened workbenches alive', async () => {
@@ -746,5 +748,62 @@ describe('WorkbenchPage unbounded per-app iframe keep-alive', () => {
       expect(frameRecords.get('app-2')?.mountCount).toBe(2);
     });
     expect(frameRecords.get('app-1')?.mountCount).toBe(2);
+  });
+
+  it('evicts the least-recently-used unprotected workbench iframe beyond MAX_MOUNTED_WORKBENCH_APPS without reordering kept frames', async () => {
+    setupKeepAliveBridge(4);
+
+    const i18n = i18next.createInstance();
+    void i18n.init({ lng: 'zh-CN', defaultNS: 'app', resources: seedI18nResources, initAsync: false });
+
+    render(
+      <I18nextProvider i18n={i18n}>
+        <WorkbenchPage resolvedTheme="light" />
+      </I18nextProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('mock-sandbox-app-1')).toBeTruthy();
+    });
+
+    // Open app-2 -> both app-1 and app-2 stay mounted (limit 2).
+    act(() => {
+      workbenchSidebar.dispatchAction({ type: 'select', appId: 'app-2' });
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId('mock-sandbox-app-2').getAttribute('data-active')).toBe('true');
+    });
+    expect(workbenchSidebar.snapshot().mountedAppIds).toEqual(['app-1', 'app-2']);
+
+    // Touch app-1 again so app-2 becomes LRU, then open app-3 -> app-2 is evicted, app-1 stays mounted without remount.
+    act(() => {
+      workbenchSidebar.dispatchAction({ type: 'select', appId: 'app-1' });
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId('mock-sandbox-app-1').getAttribute('data-active')).toBe('true');
+    });
+    act(() => {
+      workbenchSidebar.dispatchAction({ type: 'select', appId: 'app-3' });
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId('mock-sandbox-app-3').getAttribute('data-active')).toBe('true');
+    });
+    expect(screen.queryByTestId('mock-sandbox-app-2')).toBeNull();
+    expect(screen.getByTestId('mock-sandbox-app-1')).toBeTruthy();
+    expect(frameRecords.get('app-1')?.mountCount).toBe(1);
+    expect(frameRecords.get('app-1')?.unmountCount).toBe(0);
+    expect(workbenchSidebar.snapshot().mountedAppIds).toEqual(['app-1', 'app-3']);
+
+    // Mark app-1 as editing (protected) and open app-4 -> protected app-1 and active app-4 stay, app-3 is evicted.
+    act(() => {
+      workbenchSidebar.setAppEditing('app-1', true);
+      workbenchSidebar.dispatchAction({ type: 'select', appId: 'app-4' });
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId('mock-sandbox-app-4').getAttribute('data-active')).toBe('true');
+    });
+    expect(screen.getByTestId('mock-sandbox-app-1')).toBeTruthy();
+    expect(screen.queryByTestId('mock-sandbox-app-3')).toBeNull();
+    expect(workbenchSidebar.snapshot().mountedAppIds).toEqual(['app-1', 'app-4']);
   });
 });

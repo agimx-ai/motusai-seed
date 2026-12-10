@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { utilityProcess, type UtilityProcess } from 'electron';
 import type { NativePluginRuntimeSnapshot, SeedPluginRuntimeDefinition, WorkerCommand } from '../../shared/contracts';
 import type { NativePluginCommand, NativePluginEvent, NativePluginOperation } from '../../shared/native-plugin-process';
-import { hostAudioOperation, type DiagnosticTraceContext, type HostDiagnosticEvent } from '../../shared/diagnostic-trace';
+import { hostAudioOperation, quietSuccessHostServices, type DiagnosticTraceContext, type HostDiagnosticEvent } from '../../shared/diagnostic-trace';
 import { pluginErrorBilling, pluginErrorParams } from '../../shared/plugin-error';
 
 type Configuration = Extract<WorkerCommand, { type: 'configure' }>;
@@ -13,14 +13,25 @@ type Slot = {
   ready: Promise<NativePluginRuntimeSnapshot>;
   resolveReady(snapshot: NativePluginRuntimeSnapshot): void;
   rejectReady(error: Error): void;
+  exited: Promise<void>;
+  resolveExited(): void;
   pending: Map<string, Pending>;
   tasks: Map<string, Extract<NativePluginEvent, { type: 'task.changed' }>>;
   cancelledBeforeCall: Map<string, NodeJS.Timeout>;
   cancellationTimers: Map<string, NodeJS.Timeout>;
   stopping: boolean;
+  idleReclaiming: boolean;
+  latestSnapshot: NativePluginRuntimeSnapshot | null;
   startedAt: number;
   retryCount: number;
 };
+
+const defaultIdleTimeoutMs = 10 * 60_000;
+
+/** 仅当插件既没有声明长连接也没有本地 HTTP 接口时，允许冷启动跳过或闲置回收。 */
+export function isLazyEligibleSnapshot(snapshot: NativePluginRuntimeSnapshot | null | undefined): boolean {
+  return Boolean(snapshot && snapshot.connections.length === 0 && !snapshot.localApi);
+}
 
 function remoteError(
   message: string,
@@ -38,11 +49,15 @@ function remoteError(
 /** One Electron utility process per native plugin. Only Main may own or restart these processes. */
 export class NativePluginManager {
   private readonly slots = new Map<string, Slot>();
+  private readonly spawning = new Map<string, Promise<NativePluginRuntimeSnapshot>>();
+  private readonly lazySnapshots = new Map<string, NativePluginRuntimeSnapshot>();
+  private readonly idleTimers = new Map<string, NodeJS.Timeout>();
   private readonly restarts = new Map<string, NodeJS.Timeout>();
   private readonly desired = new Map<
     string,
     { plugin: SeedPluginRuntimeDefinition; configuration: Configuration; retryCount: number }
   >();
+  private readonly idleTimeoutMs: number;
 
   constructor(
     private readonly serviceName: string,
@@ -58,9 +73,16 @@ export class NativePluginManager {
     private readonly onTask: (event: Extract<NativePluginEvent, { type: 'task.changed' }>) => void,
     private readonly onOutput: (packageId: string, stream: 'stdout' | 'stderr', chunk: string) => void,
     private readonly onDiagnostic?: (entry: HostDiagnosticEvent) => void,
-  ) {}
+    options: { idleTimeoutMs?: number } = {},
+  ) {
+    this.idleTimeoutMs = Math.max(0, options.idleTimeoutMs ?? defaultIdleTimeoutMs);
+  }
 
-  async start(plugin: SeedPluginRuntimeDefinition, configuration: Configuration) {
+  async start(
+    plugin: SeedPluginRuntimeDefinition,
+    configuration: Configuration,
+    cachedSnapshot?: NativePluginRuntimeSnapshot | null,
+  ) {
     if (plugin.runtime_kind !== 'native-host' || plugin.publisher_type !== 'official')
       throw new Error('Invalid native plugin runtime.');
     const packageId = plugin.package_id;
@@ -71,10 +93,78 @@ export class NativePluginManager {
       previous.configuration.locale === configuration.locale &&
       previous.configuration.pluginDataRoot === configuration.pluginDataRoot;
     if (unchanged && this.slots.has(packageId)) return await this.slots.get(packageId)!.ready;
+    if (unchanged && this.lazySnapshots.has(packageId)) return this.lazySnapshots.get(packageId)!;
     if (previous) await this.stop(packageId);
     const restricted: Configuration = { ...configuration, plugins: [plugin] };
     this.desired.set(packageId, { plugin, configuration: restricted, retryCount: 0 });
-    return await this.spawn(packageId);
+    if (cachedSnapshot && isLazyEligibleSnapshot(cachedSnapshot)) {
+      this.lazySnapshots.set(packageId, cachedSnapshot);
+      this.onSnapshot(packageId, cachedSnapshot);
+      return cachedSnapshot;
+    }
+    return await this.ensureSpawned(packageId);
+  }
+
+  private ensureSpawned(packageId: string): Promise<NativePluginRuntimeSnapshot> {
+    const activeSlot = this.slots.get(packageId);
+    if (activeSlot && !activeSlot.stopping && !activeSlot.idleReclaiming) return activeSlot.ready;
+    const inflight = this.spawning.get(packageId);
+    if (inflight) return inflight;
+    const tracked = this.spawn(packageId).finally(() => {
+      if (this.spawning.get(packageId) === tracked) this.spawning.delete(packageId);
+    });
+    void tracked.catch(() => undefined);
+    this.spawning.set(packageId, tracked);
+    return tracked;
+  }
+
+  private clearIdleTimer(packageId: string) {
+    const timer = this.idleTimers.get(packageId);
+    if (timer) {
+      clearTimeout(timer);
+      this.idleTimers.delete(packageId);
+    }
+  }
+
+  private scheduleIdleReclaim(packageId: string) {
+    this.clearIdleTimer(packageId);
+    if (this.idleTimeoutMs <= 0) return;
+    const slot = this.slots.get(packageId);
+    if (!slot || slot.stopping || slot.idleReclaiming) return;
+    if (slot.pending.size > 0 || slot.tasks.size > 0) return;
+    if (!isLazyEligibleSnapshot(slot.latestSnapshot)) return;
+    const timer = setTimeout(() => {
+      this.idleTimers.delete(packageId);
+      void this.reclaimIdle(packageId).catch(() => undefined);
+    }, this.idleTimeoutMs);
+    timer.unref?.();
+    this.idleTimers.set(packageId, timer);
+  }
+
+  private async reclaimIdle(packageId: string) {
+    const slot = this.slots.get(packageId);
+    if (!slot || slot.stopping || slot.idleReclaiming) return;
+    if (slot.pending.size > 0 || slot.tasks.size > 0) return;
+    if (!isLazyEligibleSnapshot(slot.latestSnapshot)) return;
+    this.lazySnapshots.set(packageId, slot.latestSnapshot!);
+    slot.idleReclaiming = true;
+    await new Promise<void>((resolve) => {
+      const finish = () => {
+        clearTimeout(timeout);
+        resolve();
+      };
+      const timeout = setTimeout(() => {
+        slot.child.kill();
+        finish();
+      }, 5_000);
+      timeout.unref?.();
+      void slot.exited.then(finish, finish);
+      try {
+        slot.child.postMessage({ type: 'stop' } satisfies NativePluginCommand);
+      } catch {
+        slot.child.kill();
+      }
+    });
   }
 
   private spawn(packageId: string): Promise<NativePluginRuntimeSnapshot> {
@@ -91,16 +181,24 @@ export class NativePluginManager {
       resolveReady = resolve;
       rejectReady = reject;
     });
+    let resolveExited!: () => void;
+    const exited = new Promise<void>((resolve) => {
+      resolveExited = resolve;
+    });
     const slot: Slot = {
       child,
       ready,
       resolveReady,
       rejectReady,
+      exited,
+      resolveExited,
       pending: new Map(),
       tasks: new Map(),
       cancelledBeforeCall: new Map(),
       cancellationTimers: new Map(),
       stopping: false,
+      idleReclaiming: false,
+      latestSnapshot: null,
       startedAt: Date.now(),
       retryCount: desired.retryCount,
     };
@@ -112,7 +210,9 @@ export class NativePluginManager {
     });
     child.on('exit', (code) => {
       if (this.slots.get(packageId) !== slot) return;
+      this.clearIdleTimer(packageId);
       this.slots.delete(packageId);
+      slot.resolveExited();
       const error = remoteError(`原生插件进程已退出（${code}）。`, 'native_plugin_process_gone');
       slot.rejectReady(error);
       for (const pending of slot.pending.values()) {
@@ -126,6 +226,7 @@ export class NativePluginManager {
       slot.cancellationTimers.clear();
       for (const task of slot.tasks.values()) this.onTask({ ...task, phase: 'failed' });
       slot.tasks.clear();
+      if (slot.idleReclaiming) return;
       this.onSnapshot(packageId, null);
       if (slot.stopping || !this.desired.has(packageId)) return;
       this.onFailure(packageId, 'native.process.gone', error);
@@ -136,7 +237,7 @@ export class NativePluginManager {
         packageId,
         setTimeout(() => {
           this.restarts.delete(packageId);
-          if (this.desired.has(packageId)) void this.spawn(packageId).catch(() => undefined);
+          if (this.desired.has(packageId)) void this.ensureSpawned(packageId).catch(() => undefined);
         }, delay),
       );
     });
@@ -153,17 +254,30 @@ export class NativePluginManager {
   private async handleEvent(packageId: string, slot: Slot, event: NativePluginEvent) {
     if (this.slots.get(packageId) !== slot) return;
     if (event.type === 'ready') {
+      slot.latestSnapshot = event.snapshot;
+      if (isLazyEligibleSnapshot(event.snapshot)) this.lazySnapshots.set(packageId, event.snapshot);
+      else this.lazySnapshots.delete(packageId);
       slot.resolveReady(event.snapshot);
       this.onSnapshot(packageId, event.snapshot);
+      this.scheduleIdleReclaim(packageId);
       return;
     }
     if (event.type === 'snapshot') {
-      if (!slot.stopping) this.onSnapshot(packageId, event.snapshot);
+      slot.latestSnapshot = event.snapshot;
+      if (isLazyEligibleSnapshot(event.snapshot)) this.lazySnapshots.set(packageId, event.snapshot);
+      else this.lazySnapshots.delete(packageId);
+      if (!slot.stopping && !slot.idleReclaiming) this.onSnapshot(packageId, event.snapshot);
+      this.scheduleIdleReclaim(packageId);
       return;
     }
     if (event.type === 'task.changed') {
-      if (event.phase === 'started') slot.tasks.set(event.requestId, event);
-      else slot.tasks.delete(event.requestId);
+      if (event.phase === 'started') {
+        slot.tasks.set(event.requestId, event);
+        this.clearIdleTimer(packageId);
+      } else {
+        slot.tasks.delete(event.requestId);
+        this.scheduleIdleReclaim(packageId);
+      }
       this.onTask(event);
       return;
     }
@@ -187,6 +301,7 @@ export class NativePluginManager {
       const cancellationTimer = slot.cancellationTimers.get(event.requestId);
       if (cancellationTimer) clearTimeout(cancellationTimer);
       slot.cancellationTimers.delete(event.requestId);
+      this.scheduleIdleReclaim(packageId);
       if (event.ok) pending.resolve(event.result);
       else
         pending.reject(
@@ -206,7 +321,7 @@ export class NativePluginManager {
       };
       const started = performance.now();
       const audioOperation = hostAudioOperation(event.service, event.arguments);
-      const logSuccess = audioOperation !== 'stream.next';
+      const logSuccess = audioOperation !== 'stream.next' && !quietSuccessHostServices.has(event.service);
       const trace: DiagnosticTraceContext = {
         trace_id: event.trace?.trace_id || randomUUID(),
         span_id: randomUUID(),
@@ -275,16 +390,26 @@ export class NativePluginManager {
   }
 
   async call(packageId: string, operation: NativePluginOperation, requestId: string = randomUUID()) {
-    const slot = this.slots.get(packageId);
+    this.clearIdleTimer(packageId);
+    let slot = this.slots.get(packageId);
+    if (slot?.idleReclaiming) {
+      await slot.exited;
+      slot = this.slots.get(packageId);
+    }
+    if (!slot && this.desired.has(packageId)) {
+      await this.ensureSpawned(packageId);
+      slot = this.slots.get(packageId);
+    }
     if (!slot || slot.stopping) throw remoteError('原生插件进程当前不可用', 'native_plugin_unavailable');
     await slot.ready;
-    if (this.slots.get(packageId) !== slot || slot.stopping) {
+    if (this.slots.get(packageId) !== slot || slot.stopping || slot.idleReclaiming) {
       throw remoteError('原生插件进程当前不可用', 'native_plugin_unavailable');
     }
     const queuedCancellation = slot.cancelledBeforeCall.get(requestId);
     if (queuedCancellation) {
       clearTimeout(queuedCancellation);
       slot.cancelledBeforeCall.delete(requestId);
+      this.scheduleIdleReclaim(packageId);
       throw remoteError('原生插件调用已取消。', 'invocation_cancelled');
     }
     if (slot.pending.has(requestId)) throw remoteError('重复的原生插件请求 ID。', 'duplicate_request_id');
@@ -303,6 +428,7 @@ export class NativePluginManager {
       } catch (error) {
         clearTimeout(timer);
         slot.pending.delete(requestId);
+        this.scheduleIdleReclaim(packageId);
         reject(error instanceof Error ? error : new Error(String(error)));
       }
     });
@@ -332,18 +458,26 @@ export class NativePluginManager {
   }
 
   async stop(packageId: string) {
+    this.clearIdleTimer(packageId);
     const timer = this.restarts.get(packageId);
     if (timer) {
       clearTimeout(timer);
       this.restarts.delete(packageId);
     }
     this.desired.delete(packageId);
+    this.lazySnapshots.delete(packageId);
     const slot = this.slots.get(packageId);
     if (!slot) {
       this.onSnapshot(packageId, null);
       return;
     }
     slot.stopping = true;
+    if (slot.idleReclaiming) {
+      slot.idleReclaiming = false;
+      await slot.exited;
+      this.onSnapshot(packageId, null);
+      return;
+    }
     await new Promise<void>((resolve) => {
       const timeout = setTimeout(() => {
         slot.child.kill();

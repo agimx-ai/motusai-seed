@@ -57,6 +57,7 @@ import type {
   WorkbenchVerifyPublishResponse,
 } from '../shared/workbench.js';
 import { DatasetCachePolicyEnforcer } from './cache-policy.mjs';
+import { EdgeCommandGuard } from './edge-command-guard.mjs';
 import {
   collectCloudDirtyAppIds,
   resolveWorkbenchCloudLocalStatus,
@@ -117,6 +118,7 @@ process.on('unhandledRejection', (reason) => {
 
 let startConfig: WorkbenchRuntimeStartConfig | null = null;
 const cacheEnforcer = new DatasetCachePolicyEnforcer();
+const edgeCommandGuard = new EdgeCommandGuard();
 let currentCatalog: DataCatalog | null = null;
 const publishedBundles = new Map<string, WorkbenchPublishedBundle>();
 const stagingPreviewBundles = new Map<string, WorkbenchPublishedBundle>();
@@ -1442,23 +1444,26 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
         op: value === null ? 'is_null' : 'eq',
         ...(value === null ? {} : { value }),
       }));
-      return await invokeHost('seed.workbench.cloud', {
-        method: 'edge_command',
-        arguments: {
-          ...(workbenchId ? { workbenchId } : {}),
-          command: {
-            type: 'items.query',
-            collection: operation.table,
-            query: {
-              ...(whereFilters.length ? { filters: whereFilters } : {}),
-              ...(operation.orderBy
-                ? { sort: [{ field: operation.orderBy, dir: operation.desc ? 'desc' : 'asc' }] }
-                : {}),
-              ...(operation.limit ? { page_size: operation.limit } : {}),
-            },
-          },
+      const command = {
+        type: 'items.query',
+        collection: operation.table,
+        query: {
+          ...(whereFilters.length ? { filters: whereFilters } : {}),
+          ...(operation.orderBy
+            ? { sort: [{ field: operation.orderBy, dir: operation.desc ? 'desc' : 'asc' }] }
+            : {}),
+          ...(operation.limit ? { page_size: operation.limit } : {}),
         },
-      });
+      };
+      return await edgeCommandGuard.run({ workbenchId, command }, () =>
+        invokeHost('seed.workbench.cloud', {
+          method: 'edge_command',
+          arguments: {
+            ...(workbenchId ? { workbenchId } : {}),
+            command,
+          },
+        }),
+      );
     }
     case 'db.insert': {
       const appId = assertAppId(operation.appId);
@@ -2270,13 +2275,19 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
       if (!workbenchId && (cmdType.startsWith('items.') || cmdType.startsWith('files.') || cmdType.startsWith('schema.'))) {
         workbenchId = (await ensureDraftWorkbench(appId).catch(() => null)) ?? undefined;
       }
-      return await invokeHost('seed.workbench.cloud', {
-        method: 'edge_command',
-        arguments: {
-          command: operation.command,
-          ...(workbenchId ? { workbenchId } : {}),
-        },
-      });
+      return await edgeCommandGuard.run({ workbenchId, command: operation.command }, () =>
+        invokeHost('seed.workbench.cloud', {
+          method: 'edge_command',
+          arguments: {
+            command: operation.command,
+            ...(workbenchId ? { workbenchId } : {}),
+          },
+        }),
+      );
+    }
+    case 'edge.auth_reset': {
+      edgeCommandGuard.resetAuthCircuit();
+      return { ok: true };
     }
     case 'collection.sync': {
       const appId = assertAppId(operation.appId);

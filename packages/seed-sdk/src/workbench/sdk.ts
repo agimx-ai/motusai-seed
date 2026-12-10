@@ -5,7 +5,7 @@ import {
   SEED_WORKBENCH_LOCALE_EVENT,
   useUiLocale,
 } from '../react/i18n/index.js';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createUnifiedEdgeClient } from '../edge/client.js';
 import { createBridgeTransport } from '../edge/transports.js';
 import type {
@@ -29,12 +29,58 @@ import {
   type WorkbenchDataInvalidationEvent,
 } from './contracts.js';
 
+const EMPTY_ROWS: readonly never[] = Object.freeze([]);
+const EDGE_AUTH_PROBE_COOLDOWN_MS = 5_000;
+const EDGE_MAX_BACKOFF_MS = 60_000;
+
 export type WorkbenchBridgeTransport = (request: WorkbenchBridgeRequest) => Promise<unknown>;
 
 let activeTransport: WorkbenchBridgeTransport | null = null;
+let edgeAuthBreaker: { message: string; openedAt: number } | null = null;
+const inFlightReadItems = new Map<string, Promise<ItemsQueryResult<unknown>>>();
+const sandboxVisibilityListeners = new Set<(visible: boolean) => void>();
+
+function readCurrentSandboxVisibility(): boolean {
+  if (typeof window === 'undefined') return true;
+  const hostVisible = (window as Window & { __seedWorkbenchVisible?: unknown }).__seedWorkbenchVisible !== false;
+  const docVisible = typeof document === 'undefined' || document.visibilityState !== 'hidden';
+  return hostVisible && docVisible;
+}
+
+let currentSandboxVisible = readCurrentSandboxVisibility();
+
+function notifySandboxVisibilityChange(): void {
+  const next = readCurrentSandboxVisibility();
+  if (next === currentSandboxVisible) return;
+  currentSandboxVisible = next;
+  for (const listener of sandboxVisibilityListeners) {
+    try {
+      listener(next);
+    } catch {
+      // Ignore listener failures.
+    }
+  }
+}
+
+function isDeterministicAuthError(cause: unknown): boolean {
+  if (cause && typeof cause === 'object') {
+    const code = (cause as { code?: unknown }).code;
+    if (code === 'unauthorized' || code === 'not_connected') return true;
+  }
+  const msg = cause instanceof Error ? cause.message : String(cause ?? '');
+  return /\b(?:unauthorized|not_connected)\b|session expired|not connected|未连接|会话已过期|请重新连接/i.test(msg);
+}
+
+export function resetWorkbenchSdkRuntimeStateForTest(): void {
+  edgeAuthBreaker = null;
+  inFlightReadItems.clear();
+  currentSandboxVisible = readCurrentSandboxVisibility();
+}
 
 export function setWorkbenchBridgeTransport(transport: WorkbenchBridgeTransport | null): void {
   activeTransport = transport;
+  edgeAuthBreaker = null;
+  inFlightReadItems.clear();
 }
 
 type RegisteredCopilotAction = {
@@ -85,6 +131,11 @@ function emitLocalInvalidation(event: WorkbenchDataInvalidationEvent): void {
 function ensureSandboxMessageListener(): void {
   if (messageBridgeInstalled || typeof window === 'undefined') return;
   messageBridgeInstalled = true;
+  currentSandboxVisible = readCurrentSandboxVisibility();
+  window.addEventListener('seed-workbench:visibility-change', notifySandboxVisibilityChange);
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', notifySandboxVisibilityChange);
+  }
   window.addEventListener('message', (event: MessageEvent) => {
     const data = event.data as Record<string, unknown> | undefined;
     if (!data || typeof data !== 'object') return;
@@ -294,6 +345,25 @@ function matchesCollectionTarget(target: string | undefined, collection: string)
   return targetShort === colShort;
 }
 
+function useSandboxVisible(): boolean {
+  const [visible, setVisible] = useState<boolean>(() => {
+    ensureSandboxMessageListener();
+    return readCurrentSandboxVisibility();
+  });
+
+  useEffect(() => {
+    ensureSandboxMessageListener();
+    const sync = (next: boolean) => setVisible(next);
+    setVisible(readCurrentSandboxVisibility());
+    sandboxVisibilityListeners.add(sync);
+    return () => {
+      sandboxVisibilityListeners.delete(sync);
+    };
+  }, []);
+
+  return visible;
+}
+
 /**
  * Primary read/query hook for BOTH read-only external enterprise datasets and read/write
  * Edge Managed Collections.
@@ -308,27 +378,67 @@ export function useItems<TRow extends object = Record<string, unknown>>(
   const [error, setError] = useState<string | null>(null);
   const querySig = JSON.stringify({ collection, query });
   const versionRef = useRef(0);
+  const failureCountRef = useRef(0);
+  const dirtyWhileHiddenRef = useRef(false);
+  const visible = useSandboxVisible();
 
-  const refetch = useCallback(async () => {
-    if (options.enabled === false || !collection) return;
-    const version = ++versionRef.current;
-    setLoading(true);
-    setError(null);
-    try {
-      const result = await edge.readItems<TRow>(collection, query);
-      if (version === versionRef.current) setData(result);
-    } catch (cause) {
-      if (version === versionRef.current) {
-        setError(cause instanceof Error ? cause.message : String(cause));
+  const executeFetch = useCallback(
+    async (trigger: 'effect' | 'interval' | 'invalidation' | 'manual' | 'visibility') => {
+      if (options.enabled === false || !collection) return;
+      if (edgeAuthBreaker) {
+        const allowProbe =
+          trigger === 'manual' ||
+          ((trigger === 'invalidation' || trigger === 'visibility') &&
+            Date.now() - edgeAuthBreaker.openedAt >= EDGE_AUTH_PROBE_COOLDOWN_MS);
+        if (!allowProbe) {
+          setError(edgeAuthBreaker.message);
+          setLoading(false);
+          return;
+        }
       }
-    } finally {
-      if (version === versionRef.current) setLoading(false);
-    }
-  }, [collection, options.enabled, querySig]);
+      const version = ++versionRef.current;
+      setLoading(true);
+      setError(null);
+      try {
+        let req = trigger === 'manual' ? undefined : inFlightReadItems.get(querySig);
+        if (!req) {
+          req = edge.readItems<unknown>(collection, query);
+          inFlightReadItems.set(querySig, req);
+          void req
+            .finally(() => {
+              if (inFlightReadItems.get(querySig) === req) {
+                inFlightReadItems.delete(querySig);
+              }
+            })
+            .catch(() => undefined);
+        }
+        const result = (await req) as ItemsQueryResult<TRow>;
+        failureCountRef.current = 0;
+        edgeAuthBreaker = null;
+        dirtyWhileHiddenRef.current = false;
+        if (version === versionRef.current) setData(result);
+      } catch (cause) {
+        const msg = cause instanceof Error ? cause.message : String(cause);
+        if (isDeterministicAuthError(cause)) {
+          edgeAuthBreaker = { message: msg, openedAt: Date.now() };
+        } else {
+          failureCountRef.current += 1;
+        }
+        if (version === versionRef.current) {
+          setError(msg);
+        }
+      } finally {
+        if (version === versionRef.current) setLoading(false);
+      }
+    },
+    [collection, options.enabled, querySig],
+  );
+
+  const refetch = useCallback(() => executeFetch('manual'), [executeFetch]);
 
   useEffect(() => {
-    void refetch();
-  }, [refetch]);
+    void executeFetch('effect');
+  }, [executeFetch]);
 
   useEffect(() => {
     if (options.enabled === false || options.realtime === false || !collection) return;
@@ -338,24 +448,56 @@ export function useItems<TRow extends object = Record<string, unknown>>(
         ((evt.scope === 'collection' || evt.scope === 'cloud' || evt.scope === 'db') &&
           matchesCollectionTarget(evt.target, collection))
       ) {
-        void refetch();
+        if (!readCurrentSandboxVisibility()) {
+          dirtyWhileHiddenRef.current = true;
+          return;
+        }
+        void executeFetch('invalidation');
       }
     };
     dataInvalidationListeners.add(listener);
     return () => {
       dataInvalidationListeners.delete(listener);
     };
-  }, [collection, options.enabled, options.realtime, refetch]);
+  }, [collection, options.enabled, options.realtime, executeFetch]);
+
+  const prevVisibleRef = useRef(visible);
+  useEffect(() => {
+    const wasVisible = prevVisibleRef.current;
+    prevVisibleRef.current = visible;
+    if (visible && !wasVisible && dirtyWhileHiddenRef.current) {
+      dirtyWhileHiddenRef.current = false;
+      void executeFetch('visibility');
+    }
+  }, [visible, executeFetch]);
 
   useEffect(() => {
-    if (!options.refreshSeconds || options.refreshSeconds < 2 || options.enabled === false) return;
-    const timer = setInterval(() => void refetch(), options.refreshSeconds * 1000);
-    return () => clearInterval(timer);
-  }, [options.enabled, options.refreshSeconds, refetch]);
+    if (!visible || !options.refreshSeconds || options.refreshSeconds < 2 || options.enabled === false) return;
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const scheduleNext = () => {
+      if (cancelled) return;
+      const baseMs = options.refreshSeconds! * 1000;
+      const delayMs =
+        failureCountRef.current > 0
+          ? Math.min(EDGE_MAX_BACKOFF_MS, baseMs * 2 ** Math.min(failureCountRef.current, 4))
+          : baseMs;
+      timer = setTimeout(() => {
+        void executeFetch('interval').finally(() => {
+          scheduleNext();
+        });
+      }, delayMs);
+    };
+    scheduleNext();
+    return () => {
+      cancelled = true;
+      if (timer !== null) clearTimeout(timer);
+    };
+  }, [visible, options.enabled, options.refreshSeconds, executeFetch]);
 
   return {
     data,
-    rows: data?.rows ?? [],
+    rows: (data?.rows ?? EMPTY_ROWS) as TRow[],
     total: data?.total ?? null,
     hasMore: Boolean(data?.has_more),
     nextCursor: data?.next_cursor ?? null,
@@ -713,21 +855,26 @@ export function useDatasetQuery<TRow extends object = Record<string, unknown>>(
   options: { enabled?: boolean; refreshSeconds?: number } = {},
 ) {
   const res = useItems<TRow>(datasetId, query as ItemsQuery, { ...options, realtime: false });
+  const data = useMemo(
+    () =>
+      res.data
+        ? {
+            dataset_id: res.data.collection,
+            rows: res.data.rows,
+            total: res.data.total,
+            has_more: res.data.has_more,
+            next_cursor: res.data.next_cursor,
+            page: res.data.page,
+            page_size: res.data.page_size,
+            cache_policy: { kind: 'no_store' as const },
+            fetched_at: res.data.fetched_at,
+            source: 'live' as const,
+          }
+        : null,
+    [res.data],
+  );
   return {
-    data: res.data
-      ? {
-          dataset_id: res.data.collection,
-          rows: res.data.rows,
-          total: res.data.total,
-          has_more: res.data.has_more,
-          next_cursor: res.data.next_cursor,
-          page: res.data.page,
-          page_size: res.data.page_size,
-          cache_policy: { kind: 'no_store' as const },
-          fetched_at: res.data.fetched_at,
-          source: 'live' as const,
-        }
-      : null,
+    data,
     rows: res.rows,
     total: res.total ?? 0,
     loading: res.loading,
@@ -764,18 +911,23 @@ export function useCloudCollection<TData extends object = Record<string, unknown
     options,
   );
   const mut = useItemMutation<Record<string, unknown>>(collection);
-  const records: Array<CloudDataRecord<TData>> = res.rows.map((r) => ({
-    id: String(r.id ?? ''),
-    collection,
-    record_key: String(r.id ?? ''),
-    data: r as unknown as TData,
-    version: Number(r._version ?? 1),
-    space_revision: Number(r._version ?? 1),
-    updated_at: typeof r.updated_at === 'string' ? r.updated_at : undefined,
-  }));
+  const records = useMemo<Array<CloudDataRecord<TData>>>(
+    () =>
+      res.rows.map((r) => ({
+        id: String(r.id ?? ''),
+        collection,
+        record_key: String(r.id ?? ''),
+        data: r as unknown as TData,
+        version: Number(r._version ?? 1),
+        space_revision: Number(r._version ?? 1),
+        updated_at: typeof r.updated_at === 'string' ? r.updated_at : undefined,
+      })),
+    [res.rows, collection],
+  );
+  const revision = useMemo(() => records.reduce((m, r) => Math.max(m, r.version), 0), [records]);
   return {
     records,
-    revision: records.reduce((m, r) => Math.max(m, r.version), 0),
+    revision,
     dataAccess: (res.readOnly ? 'read' : 'read_write') as 'read' | 'read_write',
     loading: res.loading,
     busy: mut.busy,

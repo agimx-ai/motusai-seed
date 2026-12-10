@@ -201,29 +201,45 @@ describe('ObservationStore', () => {
     } finally { await rm(directory, { recursive: true, force: true }) }
   })
 
-  it('preserves recent diagnostics and user activity above the former row limit', async () => {
+  it('trims excess technical diagnostics to maxTechnicalRows while preserving user activity and span ancestry', async () => {
     const directory = await mkdtemp(join(tmpdir(), 'seed-observations-'))
-    const observations = new ObservationStore(directory, 'MotusAI Seed')
+    const observations = new ObservationStore(directory, 'MotusAI Seed', {
+      diagnosticRetentionDays: 7,
+      maxTechnicalRows: 100,
+      pruneBatchSize: 5_000,
+    })
     const knex = createKnex({ client: 'better-sqlite3', connection: { filename: observations.databasePath }, useNullAsDefault: true })
     const event = { level: 'info' as const, source: 'main' as const, event: 'retention.test', message: 'Retention test' }
     try {
       const rows = knex('observation_records')
-      await rows.clone().insert({
-        id: 'user-activity', timestamp: '2000-01-01T00:00:00.000Z', source: 'system', operation: 'user.action',
-        category: 'system', risk: 'read', outcome: 'allowed', summary: 'User action', visibility: 'activity',
-      })
+      await rows.clone().insert([
+        {
+          id: 'user-activity', timestamp: '2000-01-01T00:00:00.000Z', source: 'system', operation: 'user.action',
+          category: 'system', risk: 'read', outcome: 'allowed', summary: 'User action', visibility: 'activity',
+          span_id: 'activity-child', parent_span_id: 'ancient-parent-span', trace_id: 'ancient-trace',
+        },
+        {
+          id: 'ancient-parent-row', timestamp: '2000-01-01T00:00:00.000Z', source: 'system', operation: 'host.invoke',
+          category: 'system', risk: 'read', outcome: 'allowed', summary: 'Ancient parent', visibility: 'technical',
+          span_id: 'ancient-parent-span', trace_id: 'ancient-trace',
+        },
+      ])
       await knex.raw(`
         WITH RECURSIVE fixture(n) AS (
           VALUES (1)
-          UNION ALL SELECT n + 1 FROM fixture WHERE n < 200100
+          UNION ALL SELECT n + 1 FROM fixture WHERE n < 800
         )
         INSERT INTO observation_records (id, timestamp, source, operation, category, risk, outcome, summary, visibility)
-        SELECT 'fixture-' || n, strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-7 days', printf('+%d seconds', n)),
+        SELECT 'fixture-' || n, strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-2 days', printf('+%d seconds', n)),
           'system', 'host.invoke', 'system', 'read', 'allowed', 'Retention fixture', 'technical' FROM fixture
       `)
       for (let index = 0; index < 500; index++) observations.record(event)
-      expect(await rows.clone().where({ visibility: 'technical' }).count({ total: '*' }).first()).toEqual({ total: 200600 })
+      await observations.flush()
+      expect(
+        await rows.clone().where({ visibility: 'technical' }).whereNot({ id: 'ancient-parent-row' }).count({ total: '*' }).first(),
+      ).toEqual({ total: 100 })
       expect(await rows.clone().where({ visibility: 'activity' }).pluck('id')).toEqual(['user-activity'])
+      expect(await rows.clone().where({ id: 'ancient-parent-row' }).pluck('id')).toEqual(['ancient-parent-row'])
     } finally {
       await knex.destroy()
       await observations.close()
@@ -231,7 +247,7 @@ describe('ObservationStore', () => {
     }
   }, 15_000)
 
-  it('expires only old diagnostics and preserves both activity history and retained span ancestry', async () => {
+  it('expires technical diagnostics older than 7 days while preserving activity history and retained span ancestry', async () => {
     const directory = await mkdtemp(join(tmpdir(), 'seed-observations-'))
     try {
       const first = new ObservationStore(directory, 'MotusAI Seed')
@@ -240,7 +256,7 @@ describe('ObservationStore', () => {
       await knex.schema.createTable('audit_entries', (table) => { table.text('id') })
       await knex('audit_entries').insert({ id: 'legacy-activity' })
       const now = new Date()
-      const old = { timestamp: new Date(now.getTime() - 366 * 86_400_000).toISOString(), source: 'system',
+      const old = { timestamp: new Date(now.getTime() - 8 * 86_400_000).toISOString(), source: 'system',
         operation: 'retention.test', category: 'system', risk: 'read', outcome: 'allowed', summary: 'Retention test' }
       const technical = { ...old, visibility: 'technical', trace_id: 'mixed-trace' }
       await knex('observation_records').insert([
@@ -249,7 +265,7 @@ describe('ObservationStore', () => {
         { ...technical, id: 'old-bridge-child', span_id: 'bridge-child', parent_span_id: 'bridge' },
         { ...old, id: 'visible-child', visibility: 'activity', parent_span_id: 'bridge-child', trace_id: 'mixed-trace' },
         { ...technical, id: 'old-parent-of-recent-diagnostic', span_id: 'old-parent' },
-        { ...technical, id: 'recent-diagnostic', timestamp: new Date(now.getTime() - 364 * 86_400_000).toISOString(),
+        { ...technical, id: 'recent-diagnostic', timestamp: new Date(now.getTime() - 6 * 86_400_000).toISOString(),
           parent_span_id: 'old-parent' },
         { ...technical, id: 'expired-sibling', parent_span_id: 'root' },
         { ...old, id: 'expired-standalone', visibility: 'technical' },
@@ -275,5 +291,91 @@ describe('ObservationStore', () => {
         } finally { await store.close() }
       } finally { await second.close() }
     } finally { await rm(directory, { recursive: true, force: true }) }
+  })
+
+  it('coalesces repeated identical errors within 60s window and writes repeat_count summary without redundant stack', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'seed-observations-'))
+    const observations = new ObservationStore(directory, 'MotusAI Seed', { errorThrottleWindowMs: 60_000 })
+    const knex = createKnex({ client: 'better-sqlite3', connection: { filename: observations.databasePath }, useNullAsDefault: true })
+    try {
+      for (let i = 0; i < 10; i++) {
+        observations.record({
+          level: 'error',
+          source: 'plugin-host',
+          plugin_id: 'com.motusai.seed.edge',
+          event: 'host.invoke',
+          operation: 'workbench_cloud.edge_command',
+          error_code: 'unauthorized',
+          error_name: 'Error',
+          error_stack: 'Error: unauthorized\n    at edgeCommand (service.ts:1:1)',
+          message: '请先连接 Seed Edge',
+        })
+      }
+      await observations.flush()
+
+      const records = await knex('observation_records').orderBy('timestamp', 'asc').select('*')
+      expect(records).toHaveLength(2)
+      expect(records[0]!.error_stack).toContain('edgeCommand')
+      expect(records[1]!.error_stack).toBeNull()
+      const details = JSON.parse(String(records[1]!.diagnostic_details))
+      expect(details.repeat_count).toBe(9)
+    } finally {
+      await knex.destroy()
+      await observations.close()
+      await rm(directory, { recursive: true, force: true })
+    }
+  })
+
+  it('still completes open started spans while stripping redundant error_stack on repeated failures', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'seed-observations-'))
+    const observations = new ObservationStore(directory, 'MotusAI Seed', { errorThrottleWindowMs: 60_000 })
+    const knex = createKnex({ client: 'better-sqlite3', connection: { filename: observations.databasePath }, useNullAsDefault: true })
+    try {
+      observations.record({
+        level: 'error',
+        source: 'connector',
+        plugin_id: 'com.motusai.seed.edge',
+        event: 'capability.execute',
+        operation: 'workbench_cloud.edge_command',
+        error_code: 'unauthorized',
+        error_stack: 'Error: stack-1',
+        message: 'unauthorized',
+        span_id: 'span-1',
+        phase: 'failed',
+      })
+      observations.record({
+        level: 'info',
+        source: 'connector',
+        plugin_id: 'com.motusai.seed.edge',
+        event: 'capability.execute',
+        operation: 'workbench_cloud.edge_command',
+        message: 'started',
+        span_id: 'span-2',
+        phase: 'started',
+      })
+      observations.record({
+        level: 'error',
+        source: 'connector',
+        plugin_id: 'com.motusai.seed.edge',
+        event: 'capability.execute',
+        operation: 'workbench_cloud.edge_command',
+        error_code: 'unauthorized',
+        error_stack: 'Error: stack-2',
+        message: 'unauthorized',
+        span_id: 'span-2',
+        phase: 'failed',
+      })
+      await observations.flush()
+
+      const records = await knex('observation_records').orderBy('id', 'asc').select('*')
+      expect(records).toHaveLength(2)
+      const second = records.find((row) => row.span_id === 'span-2')
+      expect(second?.outcome).toBe('failed')
+      expect(second?.error_stack).toBeNull()
+    } finally {
+      await knex.destroy()
+      await observations.close()
+      await rm(directory, { recursive: true, force: true })
+    }
   })
 })

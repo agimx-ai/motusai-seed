@@ -8,7 +8,7 @@ type Statement = {
 }
 type DatabaseConnection = {
   exec(sql: string): void
-  pragma(sql: string): unknown
+  pragma(sql: string, options?: { simple?: boolean }): unknown
   prepare(sql: string): Statement
   close(): void
 }
@@ -43,7 +43,29 @@ export type DiagnosticInput = Pick<DiagnosticRecord, 'level' | 'source' | 'event
   Partial<Pick<DiagnosticRecord, 'plugin_id' | 'plugin_version' | 'request_id' | 'operation' | 'trace_id' | 'span_id' | 'parent_span_id' | 'phase' | 'duration_ms' | 'error_code' | 'error_name' | 'error_stack' | 'details'>> &
   { evidence_origin?: 'host' | 'plugin' }
 
-const diagnosticRetentionDays = 365
+export type ObservationStoreOptions = {
+  diagnosticRetentionDays?: number
+  maxTechnicalRows?: number
+  pruneBatchSize?: number
+  errorThrottleWindowMs?: number
+}
+
+const defaultDiagnosticRetentionDays = 7
+const defaultMaxTechnicalRows = 50_000
+const defaultPruneBatchSize = 5_000
+const defaultErrorThrottleWindowMs = 60_000
+const maxThrottleKeys = 500
+const vacuumFreelistThresholdBytes = 32 * 1024 * 1024
+
+type ErrorThrottleEntry = {
+  key: string
+  input: DiagnosticInput
+  windowStartMs: number
+  lastSeenMs: number
+  suppressedCount: number
+  firstSuppressedAt: string | null
+  lastSuppressedAt: string | null
+}
 
 export function observationDatabaseFileName(appName: string) {
   const safeName = appName.trim().toLocaleLowerCase('en-US').replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '') || 'application'
@@ -67,14 +89,26 @@ export class ObservationStore {
   private readonly pendingWrites: Array<() => void> = []
   private readonly flushWaiters: Array<{ resolve(): void; reject(error: Error): void }> = []
   private readonly spanIds = new Map<string, { eventId: string; pluginId?: string }>()
+  private readonly errorThrottleMap = new Map<string, ErrorThrottleEntry>()
+  private readonly diagnosticRetentionDays: number
+  private readonly maxTechnicalRows: number
+  private readonly pruneBatchSize: number
+  private readonly errorThrottleWindowMs: number
   private insertsSincePrune = 0
   private retryTimer: NodeJS.Timeout | null = null
+  private errorThrottleTimer: NodeJS.Timeout | null = null
   private writeError: Error | null = null
 
-  constructor(userDataPath: string, appName: string) {
+  constructor(userDataPath: string, appName: string, options: ObservationStoreOptions = {}) {
+    this.diagnosticRetentionDays = options.diagnosticRetentionDays ?? defaultDiagnosticRetentionDays
+    this.maxTechnicalRows = options.maxTechnicalRows ?? defaultMaxTechnicalRows
+    this.pruneBatchSize = Math.max(1, options.pruneBatchSize ?? defaultPruneBatchSize)
+    this.errorThrottleWindowMs = Math.max(0, options.errorThrottleWindowMs ?? defaultErrorThrottleWindowMs)
     mkdirSync(userDataPath, { recursive: true, mode: 0o700 })
     this.databasePath = join(userDataPath, observationDatabaseFileName(appName))
     this.database = new Sqlite(this.databasePath)
+    // 对新建数据库提前开启 INCREMENTAL，后续增量清理即可释放空页，避免库文件长期只增不减。
+    this.database.pragma('auto_vacuum = INCREMENTAL')
     this.database.pragma('journal_mode = WAL')
     this.database.pragma('foreign_keys = ON')
     // A synchronous wait would deadlock Main while Knex owns a write transaction.
@@ -106,7 +140,7 @@ export class ObservationStore {
     this.database.prepare(`UPDATE observation_records SET outcome = 'interrupted', ended_at = ?,
       error_code = 'process_interrupted', error_message = 'The process exited before this call completed.'
       WHERE record_kind = 'span' AND outcome = 'running'`).run(new Date().toISOString())
-    this.prune()
+    this.prune(true)
     if (process.platform !== 'win32') chmodSync(this.databasePath, 0o600)
   }
 
@@ -125,30 +159,116 @@ export class ObservationStore {
     this.drain()
   }
 
-  /** Expire technical diagnostics without removing user activities or disconnecting retained spans. */
-  private prune() {
-    const cutoff = new Date(Date.now() - diagnosticRetentionDays * 86_400_000).toISOString()
-    this.database.prepare(`
-      WITH RECURSIVE expired(id, span_id, parent_span_id) AS MATERIALIZED (
-        SELECT id, span_id, parent_span_id FROM observation_records
-        WHERE visibility = 'technical' AND timestamp < ? AND outcome != 'running'
-        AND (trace_id IS NULL OR trace_id NOT IN (
-          SELECT trace_id FROM observation_records INDEXED BY observation_outcome_time_idx
-          WHERE outcome = 'running' AND trace_id IS NOT NULL
-        ))
-      ), retained_parents(span_id) AS (
-        SELECT expired.span_id FROM expired
-        JOIN observation_records AS child ON child.parent_span_id = expired.span_id
-        WHERE child.id NOT IN (SELECT id FROM expired)
-        UNION
-        SELECT expired.parent_span_id FROM expired
-        JOIN retained_parents ON expired.span_id = retained_parents.span_id
-        WHERE expired.parent_span_id IS NOT NULL
-      )
-      DELETE FROM observation_records
-      WHERE id IN (SELECT id FROM expired)
-      AND (span_id IS NULL OR span_id NOT IN (SELECT span_id FROM retained_parents))
-    `).run(cutoff)
+  private readPragmaNumber(name: string): number {
+    const result = this.database.pragma(name)
+    if (typeof result === 'number') return result
+    if (Array.isArray(result) && result.length > 0 && result[0] && typeof result[0] === 'object') {
+      const value = (result[0] as Record<string, unknown>)[name]
+      return typeof value === 'number' ? value : 0
+    }
+    return 0
+  }
+
+  /** Expire technical diagnostics and enforce row cap without removing user activities or retained span ancestry. */
+  private prune(drainAll = false) {
+    const cutoff = new Date(Date.now() - this.diagnosticRetentionDays * 86_400_000).toISOString()
+    let deletedTotal = 0
+    if (drainAll) {
+      deletedTotal += this.database.prepare(`
+        WITH RECURSIVE expired(id, span_id, parent_span_id) AS MATERIALIZED (
+          SELECT id, span_id, parent_span_id FROM observation_records
+          WHERE visibility = 'technical' AND timestamp < ? AND outcome != 'running'
+          AND (trace_id IS NULL OR trace_id NOT IN (
+            SELECT trace_id FROM observation_records INDEXED BY observation_outcome_time_idx
+            WHERE outcome = 'running' AND trace_id IS NOT NULL
+          ))
+        ), retained_parents(span_id) AS (
+          SELECT expired.span_id FROM expired
+          JOIN observation_records AS child ON child.parent_span_id = expired.span_id
+          WHERE child.id NOT IN (SELECT id FROM expired)
+          UNION
+          SELECT expired.parent_span_id FROM expired
+          JOIN retained_parents ON expired.span_id = retained_parents.span_id
+          WHERE expired.parent_span_id IS NOT NULL
+        )
+        DELETE FROM observation_records
+        WHERE id IN (SELECT id FROM expired)
+        AND (span_id IS NULL OR span_id NOT IN (SELECT span_id FROM retained_parents))
+      `).run(cutoff).changes
+    } else {
+      deletedTotal += this.database.prepare(`
+        WITH RECURSIVE expired(id, span_id, parent_span_id) AS MATERIALIZED (
+          SELECT id, span_id, parent_span_id FROM observation_records
+          WHERE visibility = 'technical' AND timestamp < ? AND outcome != 'running'
+          AND (trace_id IS NULL OR trace_id NOT IN (
+            SELECT trace_id FROM observation_records INDEXED BY observation_outcome_time_idx
+            WHERE outcome = 'running' AND trace_id IS NOT NULL
+          ))
+          ORDER BY timestamp ASC, id ASC
+          LIMIT ?
+        ), retained_parents(span_id) AS (
+          SELECT expired.span_id FROM expired
+          JOIN observation_records AS child ON child.parent_span_id = expired.span_id
+          WHERE child.id NOT IN (SELECT id FROM expired)
+          UNION
+          SELECT expired.parent_span_id FROM expired
+          JOIN retained_parents ON expired.span_id = retained_parents.span_id
+          WHERE expired.parent_span_id IS NOT NULL
+        )
+        DELETE FROM observation_records
+        WHERE id IN (SELECT id FROM expired)
+        AND (span_id IS NULL OR span_id NOT IN (SELECT span_id FROM retained_parents))
+      `).run(cutoff, this.pruneBatchSize).changes
+    }
+
+    if (this.maxTechnicalRows >= 0) {
+      const countRow = this.database
+        .prepare(`SELECT COUNT(*) AS total FROM observation_records WHERE visibility = 'technical'`)
+        .get()
+      const technicalTotal = typeof countRow?.total === 'number' ? countRow.total : 0
+      const excess = technicalTotal - this.maxTechnicalRows
+      if (excess > 0) {
+        const overflowLimit = drainAll ? excess : Math.min(excess, this.pruneBatchSize)
+        deletedTotal += this.database.prepare(`
+          WITH RECURSIVE overflow(id, span_id, parent_span_id) AS MATERIALIZED (
+            SELECT id, span_id, parent_span_id FROM observation_records
+            WHERE visibility = 'technical' AND outcome != 'running'
+            AND (trace_id IS NULL OR trace_id NOT IN (
+              SELECT trace_id FROM observation_records INDEXED BY observation_outcome_time_idx
+              WHERE outcome = 'running' AND trace_id IS NOT NULL
+            ))
+            ORDER BY timestamp ASC, id ASC
+            LIMIT ?
+          ), retained_parents(span_id) AS (
+            SELECT overflow.span_id FROM overflow
+            JOIN observation_records AS child ON child.parent_span_id = overflow.span_id
+            WHERE child.id NOT IN (SELECT id FROM overflow)
+            UNION
+            SELECT overflow.parent_span_id FROM overflow
+            JOIN retained_parents ON overflow.span_id = retained_parents.span_id
+            WHERE overflow.parent_span_id IS NOT NULL
+          )
+          DELETE FROM observation_records
+          WHERE id IN (SELECT id FROM overflow)
+          AND (span_id IS NULL OR span_id NOT IN (SELECT span_id FROM retained_parents))
+        `).run(overflowLimit).changes
+      }
+    }
+
+    if (drainAll) {
+      const freelistBytes = this.readPragmaNumber('freelist_count') * this.readPragmaNumber('page_size')
+      const autoVacuumMode = this.readPragmaNumber('auto_vacuum')
+      if (autoVacuumMode === 0 && (deletedTotal >= this.pruneBatchSize || freelistBytes >= vacuumFreelistThresholdBytes)) {
+        // 历史旧库一次性切换为 INCREMENTAL 并压缩回收磁盘页，仅在积压清理或空页较多时触发。
+        this.database.pragma('auto_vacuum = INCREMENTAL')
+        this.database.exec('VACUUM')
+      } else if (deletedTotal > 0 || freelistBytes >= vacuumFreelistThresholdBytes) {
+        if (autoVacuumMode === 2) this.database.pragma('incremental_vacuum(2000)')
+        this.database.pragma('wal_checkpoint(TRUNCATE)')
+      }
+    } else if (deletedTotal >= this.pruneBatchSize && this.readPragmaNumber('auto_vacuum') === 2) {
+      this.database.pragma('incremental_vacuum(500)')
+    }
   }
 
   private drain() {
@@ -174,6 +294,7 @@ export class ObservationStore {
   }
 
   async flush() {
+    this.flushErrorThrottleSummaries(true)
     if (!this.pendingWrites.length) {
       if (this.writeError) { const error = this.writeError; this.writeError = null; throw error }
       return
@@ -190,10 +311,65 @@ export class ObservationStore {
     })
   }
 
-  record(input: DiagnosticInput): DiagnosticRecord {
+  private errorThrottleKey(input: DiagnosticInput): string {
+    return `${input.plugin_id || ''}\0${input.operation || input.event}\0${input.error_code || ''}\0${input.message}`
+  }
+
+  private scheduleErrorThrottleTimer() {
+    if (this.errorThrottleTimer || this.errorThrottleWindowMs <= 0) return
+    const now = Date.now()
+    let earliestExpiry = Number.POSITIVE_INFINITY
+    for (const entry of this.errorThrottleMap.values()) {
+      const expiry = entry.windowStartMs + this.errorThrottleWindowMs
+      if (expiry < earliestExpiry) earliestExpiry = expiry
+    }
+    if (!Number.isFinite(earliestExpiry)) return
+    const delayMs = Math.max(10, earliestExpiry - now)
+    this.errorThrottleTimer = setTimeout(() => {
+      this.errorThrottleTimer = null
+      this.flushErrorThrottleSummaries(false)
+      this.scheduleErrorThrottleTimer()
+    }, delayMs)
+    this.errorThrottleTimer.unref?.()
+  }
+
+  private enqueueThrottleSummary(entry: ErrorThrottleEntry) {
+    const timestamp = entry.lastSuppressedAt || new Date().toISOString()
+    const details = {
+      ...(entry.input.details ?? {}),
+      repeat_count: entry.suppressedCount,
+      suppressed_window_ms: this.errorThrottleWindowMs,
+      ...(entry.firstSuppressedAt ? { first_suppressed_at: entry.firstSuppressedAt } : {}),
+      ...(entry.lastSuppressedAt ? { last_suppressed_at: entry.lastSuppressedAt } : {}),
+    }
+    this.enqueueEventRecord({
+      ...entry.input,
+      error_stack: undefined,
+      details,
+    }, timestamp)
+  }
+
+  private flushErrorThrottleSummaries(forceAll: boolean) {
+    const now = Date.now()
+    for (const [key, entry] of this.errorThrottleMap) {
+      const expired = now - entry.windowStartMs >= this.errorThrottleWindowMs
+      if (!forceAll && !expired) continue
+      if (entry.suppressedCount > 0) {
+        this.enqueueThrottleSummary(entry)
+        entry.suppressedCount = 0
+        entry.firstSuppressedAt = null
+        entry.lastSuppressedAt = null
+      }
+      if (expired) {
+        this.errorThrottleMap.delete(key)
+      }
+    }
+  }
+
+  private enqueueEventRecord(input: DiagnosticInput, timestamp = new Date().toISOString()): DiagnosticRecord {
     const event: DiagnosticRecord = {
       schema_version: 1, event_id: randomUUID(), session_id: this.sessionId,
-      timestamp: new Date().toISOString(), ...input,
+      timestamp, ...input,
     }
     const isSpan = Boolean(input.span_id && input.phase)
     const outcome = input.phase === 'started' ? 'running'
@@ -244,5 +420,68 @@ export class ObservationStore {
     return originalId ? { ...event, event_id: originalId } : event
   }
 
-  async close() { await this.flush(); if (this.retryTimer) clearTimeout(this.retryTimer); this.database.close() }
+  record(input: DiagnosticInput): DiagnosticRecord {
+    const isSpan = Boolean(input.span_id && input.phase)
+    const isError = input.phase === 'failed' || input.level === 'error' || input.level === 'fatal'
+    const hasOpenSpan = Boolean(isSpan && input.phase !== 'started' && input.span_id && this.spanIds.has(input.span_id))
+
+    if (isError && this.errorThrottleWindowMs > 0) {
+      const nowMs = Date.now()
+      const key = this.errorThrottleKey(input)
+      const existing = this.errorThrottleMap.get(key)
+      if (existing && nowMs - existing.windowStartMs < this.errorThrottleWindowMs) {
+        if (hasOpenSpan) {
+          // 已有 started 跨度时仍闭合该 span，但剥离重复的完整堆栈以消除写放大。
+          return this.enqueueEventRecord({ ...input, error_stack: undefined })
+        }
+        const nowIso = new Date(nowMs).toISOString()
+        existing.lastSeenMs = nowMs
+        existing.suppressedCount += 1
+        existing.firstSuppressedAt ??= nowIso
+        existing.lastSuppressedAt = nowIso
+        this.scheduleErrorThrottleTimer()
+        return {
+          schema_version: 1,
+          event_id: randomUUID(),
+          session_id: this.sessionId,
+          timestamp: nowIso,
+          ...input,
+        }
+      }
+      if (existing) {
+        if (existing.suppressedCount > 0) this.enqueueThrottleSummary(existing)
+        this.errorThrottleMap.delete(key)
+      }
+      if (this.errorThrottleMap.size >= maxThrottleKeys) {
+        const oldestKey = this.errorThrottleMap.keys().next().value
+        if (oldestKey !== undefined) {
+          const oldest = this.errorThrottleMap.get(oldestKey)
+          if (oldest && oldest.suppressedCount > 0) this.enqueueThrottleSummary(oldest)
+          this.errorThrottleMap.delete(oldestKey)
+        }
+      }
+      this.errorThrottleMap.set(key, {
+        key,
+        input,
+        windowStartMs: nowMs,
+        lastSeenMs: nowMs,
+        suppressedCount: 0,
+        firstSuppressedAt: null,
+        lastSuppressedAt: null,
+      })
+      this.scheduleErrorThrottleTimer()
+    }
+
+    return this.enqueueEventRecord(input)
+  }
+
+  async close() {
+    if (this.errorThrottleTimer) {
+      clearTimeout(this.errorThrottleTimer)
+      this.errorThrottleTimer = null
+    }
+    await this.flush()
+    if (this.retryTimer) clearTimeout(this.retryTimer)
+    this.database.close()
+  }
 }

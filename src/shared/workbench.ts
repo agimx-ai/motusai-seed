@@ -238,6 +238,7 @@ export type WorkbenchRuntimeOperation =
     }
   | { type: 'cloud.data.delete'; appId: string; collection: string; recordKey: string }
   | { type: 'edge.command'; appId: string; command: Record<string, unknown> }
+  | { type: 'edge.auth_reset' }
   | { type: 'collection.sync'; appId: string; spec: Record<string, unknown> }
   | { type: 'collection.delete'; appId: string; name: string }
   | { type: 'flow.get'; appId: string; key: string }

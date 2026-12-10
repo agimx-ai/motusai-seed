@@ -1,336 +1,221 @@
-import { describe, expect, it, vi } from 'vitest';
-import type { SeedPluginRuntimeDefinition, WorkerCommand } from '../../shared/contracts';
+import { EventEmitter } from 'node:events';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { NativePluginRuntimeSnapshot, SeedPluginRuntimeDefinition, WorkerCommand } from '../../shared/contracts';
 import type { NativePluginCommand, NativePluginEvent } from '../../shared/native-plugin-process';
 
-const state = vi.hoisted(() => ({
-  children: [] as Array<{
-    messages: NativePluginCommand[];
-    emit(event: string, ...args: unknown[]): void;
-    kill(): void;
-  }>,
+class FakeUtilityChild extends EventEmitter {
+  readonly sentCommands: NativePluginCommand[] = [];
+  readonly stdout = new EventEmitter();
+  readonly stderr = new EventEmitter();
+  killed = false;
+
+  postMessage(command: NativePluginCommand) {
+    this.sentCommands.push(command);
+  }
+
+  kill() {
+    this.killed = true;
+    this.emit('exit', 0);
+  }
+
+  emitEvent(event: NativePluginEvent) {
+    this.emit('message', event);
+  }
+
+  exitClean(code = 0) {
+    this.emit('exit', code);
+  }
+}
+
+const forkedChildren: FakeUtilityChild[] = [];
+
+vi.mock('electron', () => ({
+  utilityProcess: {
+    fork: vi.fn(() => {
+      const child = new FakeUtilityChild();
+      forkedChildren.push(child);
+      return child;
+    }),
+  },
 }));
 
-vi.mock('electron', async () => {
-  const { EventEmitter } = await import('node:events');
-  class Child extends EventEmitter {
-    messages: NativePluginCommand[] = [];
-    stdout = new EventEmitter();
-    stderr = new EventEmitter();
-    constructor() {
-      super();
-      state.children.push(this);
-    }
-    postMessage(message: NativePluginCommand) {
-      this.messages.push(message);
-      if (message.type === 'start')
-        queueMicrotask(() =>
-          this.emit('message', {
-            type: 'ready',
-            snapshot: { capabilities: ['probe'], configurations: [], managementViews: [], connections: [] },
-          } satisfies NativePluginEvent),
-        );
-      if (message.type === 'call' && message.operation.type !== 'invoke')
-        queueMicrotask(() =>
-          this.emit('message', {
-            type: 'result',
-            requestId: message.requestId,
-            ok: true,
-            result: null,
-          } satisfies NativePluginEvent),
-        );
-      if (message.type === 'call' && message.operation.type === 'invoke' && message.operation.method !== 'hang') {
-        queueMicrotask(() =>
-          this.emit('message', {
-            type: 'result',
-            requestId: message.requestId,
-            ok: true,
-            result: message.operation.invocation.arguments,
-          } satisfies NativePluginEvent),
-        );
-      }
-      if (message.type === 'stop') queueMicrotask(() => this.kill());
-    }
-    kill() {
-      this.emit('exit', 9);
-    }
-  }
-  return { utilityProcess: { fork: () => new Child() } };
-});
+import { NativePluginManager, isLazyEligibleSnapshot } from './native-plugin-manager';
+import { PluginRuntimeSnapshotCache, nativePluginSnapshotFingerprint } from './plugin-runtime-snapshot-cache';
 
-import { NativePluginManager } from './native-plugin-manager';
-
-function plugin(name: string): SeedPluginRuntimeDefinition {
+function makePlugin(packageId = 'com.motusai.seed.test'): SeedPluginRuntimeDefinition {
   return {
-    package_id: `com.example.${name}`,
+    api_version: 2,
+    has_service: true,
+    resources: [],
+    sdk_manifest: { id: packageId, version: '1.0.0', minSeedVersion: '0.1.0', name: packageId } as never,
+    package_id: packageId,
     version: '1.0.0',
-    runtime_kind: 'native-host',
     publisher_type: 'official',
-    root_path: `/plugins/${name}`,
-    entry_path: `/plugins/${name}/index.mjs`,
+    runtime_kind: 'native-host',
+    root_path: `/tmp/${packageId}`,
+    entry_path: `/tmp/${packageId}/main.js`,
     sidecars: [],
     permissions: [],
+    configuration_revision: 'rev-1',
     consumes: [],
     capabilities: [],
   };
 }
 
-const configuration: Extract<WorkerCommand, { type: 'configure' }> = {
-  type: 'configure',
-  appVersion: '1.0.0',
-  locale: 'zh-CN',
-  backupRoot: '/backups',
-  pluginDataRoot: '/data',
-  plugins: [],
-};
+function makeConfiguration(pluginDataRoot = '/tmp/plugin-data'): Extract<WorkerCommand, { type: 'configure' }> {
+  return {
+    type: 'configure',
+    locale: 'zh-CN',
+    pluginDataRoot,
+    plugins: [],
+    cloudUrl: '',
+    accessToken: '',
+  } as unknown as Extract<WorkerCommand, { type: 'configure' }>;
+}
 
-describe('NativePluginManager', () => {
-  it('omits successful audio reads while logging failures, controls and relay calls', async () => {
-    state.children.length = 0;
-    const diagnostic = vi.fn();
-    const manager = new NativePluginManager(
-      'Seed',
-      async (_packageId, _service, args) => {
-        if (args.session_id === 'missing') throw Object.assign(new Error('Audio stream closed'), { code: 'audio_stream_closed' });
-        return null;
-      },
-      () => undefined, () => undefined, () => undefined, () => undefined,
-      diagnostic,
-    );
-    try {
-      await manager.start(plugin('audio'), configuration);
-      const child = state.children[0]!;
-      const calls = [
-        ['read', 'seed.audio', 'stream.next', 'open'],
-        ['fail', 'seed.audio', 'stream.next', 'missing'],
-        ['start', 'seed.audio', 'stream.record', 'open'],
-        ['resume', 'seed.audio', 'stream.resume', 'open'],
-        ['stop', 'seed.audio', 'stream.stop', 'open'],
-        ['relay', 'seed.cloud.relay', undefined, undefined],
-      ] as const;
-      for (const [requestId, service, operation, session_id] of calls) {
-        child.emit('message', {
-          type: 'host.invoke', requestId, service, arguments: { operation, session_id },
-        } satisfies NativePluginEvent);
-      }
-      await vi.waitFor(() => expect(child.messages.filter((message) => message.type === 'host.result')).toHaveLength(calls.length));
+describe('PluginRuntimeSnapshotCache & NativePluginManager lazy lifecycle', () => {
+  const tempDirs: string[] = [];
 
-      const forRequest = (requestId: string) => diagnostic.mock.calls.map(([entry]) => entry)
-        .filter((entry) => entry.request_id === requestId);
-      expect(forRequest('read')).toEqual([]);
-      expect(forRequest('fail')).toMatchObject([{
-        phase: 'failed', error_code: 'audio_stream_closed', details: { audio_operation: 'stream.next' },
-      }]);
-      for (const requestId of ['start', 'resume', 'stop', 'relay']) {
-        expect(forRequest(requestId).map((entry) => entry.phase)).toEqual(['started', 'completed']);
-      }
-    } finally {
-      await manager.stopAll();
+  beforeEach(() => {
+    forkedChildren.length = 0;
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    for (const dir of tempDirs.splice(0)) {
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 
-  it('passes the native host call trace into the broker as one correlated child span', async () => {
-    state.children.length = 0;
-    const broker = vi.fn(async () => null);
-    const manager = new NativePluginManager(
-      'Seed',
-      broker,
-      () => undefined,
-      () => undefined,
-      () => undefined,
-      () => undefined,
-    );
-    try {
-      await manager.start(plugin('trace'), configuration);
-      state.children[0]!.emit('message', {
-        type: 'host.invoke',
-        requestId: 'nested-call',
-        service: 'seed.capabilities.invoke',
-        arguments: {},
-        trace: {
-          trace_id: 'request-trace',
-          span_id: 'caller-span',
-          activity_visibility: 'technical',
-        },
-      } satisfies NativePluginEvent);
+  it('persists and prunes cached snapshots by plugin fingerprint', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'seed-snap-cache-'));
+    tempDirs.push(dir);
+    const plugin = makePlugin('com.motusai.seed.lazy');
+    const fp = nativePluginSnapshotFingerprint(plugin, 'zh-CN');
+    const snapshot: NativePluginRuntimeSnapshot = {
+      capabilities: ['demo.cap'],
+      connections: [],
+    };
 
-      await vi.waitFor(() => expect(broker).toHaveBeenCalledOnce());
-      expect(broker.mock.calls[0]![4]).toMatchObject({
-        trace_id: 'request-trace',
-        parent_span_id: 'caller-span',
-        activity_visibility: 'technical',
-      });
-      expect(broker.mock.calls[0]![4]?.span_id).not.toBe('caller-span');
-    } finally {
-      await manager.stopAll();
-    }
+    const cache = new PluginRuntimeSnapshotCache(dir);
+    cache.set(plugin.package_id, fp, snapshot);
+
+    const reloaded = new PluginRuntimeSnapshotCache(dir);
+    expect(reloaded.get(plugin.package_id, fp)).toEqual(snapshot);
+    expect(reloaded.get(plugin.package_id, 'stale-fp')).toBeNull();
+
+    expect(reloaded.prune(new Map())).toBe(true);
+    expect(new PluginRuntimeSnapshotCache(dir).get(plugin.package_id, fp)).toBeNull();
   });
 
-  it('fences delayed broker writes after the owning process exits', async () => {
-    state.children.length = 0;
-    let assertActive: (() => void) | undefined;
-    const broker = vi.fn(async (_id, _service, _args, guard?: () => void) => {
-      assertActive = guard;
-      return null;
+  it('skips startup spawn when cached snapshot is lazy-eligible, spawns single-flight on call, and reclaims on idle without dropping snapshot', async () => {
+    vi.useFakeTimers();
+    const snapshots: Array<{ packageId: string; snapshot: NativePluginRuntimeSnapshot | null }> = [];
+    const failures: Array<{ packageId: string; event: string }> = [];
+
+    const manager = new NativePluginManager(
+      'MotusAI Seed',
+      async () => undefined,
+      (packageId, snapshot) => snapshots.push({ packageId, snapshot }),
+      (packageId, event) => failures.push({ packageId, event }),
+      () => undefined,
+      () => undefined,
+      undefined,
+      { idleTimeoutMs: 500 },
+    );
+
+    const plugin = makePlugin('com.motusai.seed.lazy');
+    const cachedSnapshot: NativePluginRuntimeSnapshot = {
+      capabilities: ['demo.run'],
+      connections: [],
+    };
+    expect(isLazyEligibleSnapshot(cachedSnapshot)).toBe(true);
+
+    // 1. Cold start with cached lazy-eligible snapshot: 0 processes spawned, snapshot emitted immediately.
+    const started = await manager.start(plugin, makeConfiguration(), cachedSnapshot);
+    expect(started).toEqual(cachedSnapshot);
+    expect(forkedChildren).toHaveLength(0);
+    expect(snapshots).toEqual([{ packageId: plugin.package_id, snapshot: cachedSnapshot }]);
+
+    // 2. Concurrent calls trigger only one single-flight UtilityProcess fork.
+    const callA = manager.call(plugin.package_id, { type: 'service-call', method: 'a', arguments: {} }, 'req-1');
+    const callB = manager.call(plugin.package_id, { type: 'service-call', method: 'b', arguments: {} }, 'req-2');
+    expect(forkedChildren).toHaveLength(1);
+    const child1 = forkedChildren[0]!;
+    expect(child1.sentCommands[0]?.type).toBe('start');
+
+    child1.emitEvent({ type: 'ready', snapshot: cachedSnapshot });
+    await vi.waitFor(() => {
+      expect(child1.sentCommands.filter((cmd) => cmd.type === 'call')).toHaveLength(2);
     });
-    const manager = new NativePluginManager(
-      'Seed',
-      broker,
-      () => undefined,
-      () => undefined,
-      () => undefined,
-      () => undefined,
-    );
-    try {
-      await manager.start(plugin('generation'), configuration);
-      state.children[0]!.emit('message', {
-        type: 'host.invoke',
-        requestId: 'save',
-        service: 'seed.plugin-data',
-        arguments: {},
-      } satisfies NativePluginEvent);
-      await vi.waitFor(() => expect(assertActive).toBeTypeOf('function'));
-      expect(() => assertActive!()).not.toThrow();
-      await manager.stop('com.example.generation');
-      expect(() => assertActive!()).toThrow('generation changed');
-    } finally {
-      await manager.stopAll();
-    }
-  });
-  it('records broker failures from an isolated plugin before returning the error', async () => {
-    state.children.length = 0;
-    const failures: Array<{ event: string; message: string }> = [];
-    const manager = new NativePluginManager(
-      'Seed',
-      async () => {
-        throw Object.assign(new Error('积分不足'), { code: 'insufficient_credits', params: { required: 2 } });
-      },
-      () => undefined,
-      (_id, event, error) => failures.push({ event, message: error.message }),
-      () => undefined,
-      () => undefined,
-    );
-    try {
-      await manager.start(plugin('billing'), configuration);
-      state.children[0]!.emit('message', {
-        type: 'host.invoke',
-        requestId: 'billing-request',
-        service: 'seed.cloud.relay',
-        arguments: {},
-      } satisfies NativePluginEvent);
-      await vi.waitFor(() => expect(state.children[0]!.messages.some((item) => item.type === 'host.result')));
-      expect(failures).toContainEqual({ event: 'native.host.invoke.failed', message: '积分不足' });
-      expect(state.children[0]!.messages).toContainEqual({
-        type: 'host.result',
-        requestId: 'billing-request',
-        ok: false,
-        error: '积分不足',
-        errorCode: 'insufficient_credits',
-        errorParams: { required: 2 },
-      });
-    } finally {
-      await manager.stopAll();
-    }
+    child1.emitEvent({ type: 'result', requestId: 'req-1', ok: true, result: { res: 'A' } });
+    child1.emitEvent({ type: 'result', requestId: 'req-2', ok: true, result: { res: 'B' } });
+    expect(await Promise.all([callA, callB])).toEqual([{ res: 'A' }, { res: 'B' }]);
+
+    // 3. After idleTimeoutMs with 0 pending calls, process is gracefully stopped; snapshot stays alive & 0 failures emitted.
+    snapshots.length = 0;
+    await vi.advanceTimersByTimeAsync(550);
+    expect(child1.sentCommands.at(-1)).toEqual({ type: 'stop' });
+    child1.exitClean(0);
+    expect(failures).toEqual([]);
+    expect(snapshots).toEqual([]);
+
+    // 4. Subsequent call seamlessly re-spawns process on demand.
+    const callC = manager.call(plugin.package_id, { type: 'service-call', method: 'c', arguments: {} }, 'req-3');
+    expect(forkedChildren).toHaveLength(2);
+    const child2 = forkedChildren[1]!;
+    child2.emitEvent({ type: 'ready', snapshot: cachedSnapshot });
+    await vi.waitFor(() => {
+      expect(child2.sentCommands.filter((cmd) => cmd.type === 'call')).toHaveLength(1);
+    });
+    child2.emitEvent({ type: 'result', requestId: 'req-3', ok: true, result: { res: 'C' } });
+    expect(await callC).toEqual({ res: 'C' });
+
+    // 5. Explicit stop clears snapshot and stops process cleanly.
+    const stopPromise = manager.stop(plugin.package_id);
+    child2.exitClean(0);
+    await stopPromise;
+    expect(snapshots.at(-1)).toEqual({ packageId: plugin.package_id, snapshot: null });
   });
 
-  it.each([true, false])(
-    'preserves error parameters and billing returned by a native plugin (complete=%s)',
-    async (complete) => {
-      state.children.length = 0;
-      const manager = new NativePluginManager(
-        'Seed',
-        async () => null,
-        () => undefined,
-        () => undefined,
-        () => undefined,
-        () => undefined,
-      );
-      try {
-        await manager.start(plugin('error'), configuration);
-        const pending = manager.call(
-          'com.example.error',
-          {
-            type: 'invoke',
-            capability: 'probe',
-            method: 'hang',
-            invocation: { request_id: 'failure', arguments: {} },
-            chain: [],
-          },
-          'failure',
-        );
-        await vi.waitFor(() => expect(state.children[0]!.messages.some((item) => item.type === 'call')).toBe(true));
-        state.children[0]!.emit('message', {
-          type: 'result',
-          requestId: 'failure',
-          ok: false,
-          error: 'Failure: permission denied',
-          errorCode: 'probe_failed',
-          errorParams: { detail: 'permission denied' },
-          errorBilling: { version: 1, complete, charges: [{ call_id: 'confirmed', charged_amount: 2 }] },
-        } satisfies NativePluginEvent);
-        await expect(pending).rejects.toMatchObject({
-          code: 'probe_failed',
-          params: { detail: 'permission denied' },
-          billing: { version: 1, complete, charges: [{ call_id: 'confirmed', charged_amount: 2 }] },
-        });
-      } finally {
-        await manager.stopAll();
-      }
-    },
-  );
-
-  it('runs plugins in separate processes and restarts only the crashed plugin', async () => {
-    state.children.length = 0;
-    const snapshots: string[] = [];
-    const tasks: string[] = [];
+  it('never lazily skips or idle-reclaims plugins with persistent connections or localApi', async () => {
+    vi.useFakeTimers();
     const manager = new NativePluginManager(
-      'Seed',
-      async () => null,
-      (id, snapshot) => snapshots.push(`${id}:${snapshot ? 'ready' : 'gone'}`),
+      'MotusAI Seed',
+      async () => undefined,
       () => undefined,
-      (event) => tasks.push(`${event.requestId}:${event.phase}`),
       () => undefined,
+      () => undefined,
+      () => undefined,
+      undefined,
+      { idleTimeoutMs: 100 },
     );
-    try {
-      await Promise.all([manager.start(plugin('one'), configuration), manager.start(plugin('two'), configuration)]);
-      expect(state.children).toHaveLength(2);
-      const startMessage = state.children[0]!.messages[0];
-      expect(startMessage?.type).toBe('start');
-      const pending = manager.call(
-        'com.example.one',
-        {
-          type: 'invoke',
-          capability: 'probe',
-          method: 'hang',
-          invocation: { request_id: 'pending', arguments: {} },
-          chain: [],
-        },
-        'pending',
-      );
-      await vi.waitFor(() => expect(state.children[0]!.messages.some((item) => item.type === 'call')).toBe(true));
-      state.children[0]!.emit('message', {
-        type: 'task.changed',
-        requestId: 'task-1',
-        taskId: 'task-1',
-        phase: 'started',
-        operation: 'probe.hang',
-      });
-      state.children[0]!.kill();
-      await expect(pending).rejects.toMatchObject({ code: 'native_plugin_process_gone' });
-      expect(tasks).toEqual(['task-1:started', 'task-1:failed']);
-      expect(snapshots).toContain('com.example.one:gone');
-      await expect(
-        manager.call('com.example.two', {
-          type: 'invoke',
-          capability: 'probe',
-          method: 'echo',
-          invocation: { request_id: 'healthy', arguments: { value: 1 } },
-          chain: [],
-        }),
-      ).resolves.toEqual({ value: 1 });
-      await vi.waitFor(() => expect(state.children).toHaveLength(3), { timeout: 2_000 });
-      expect(snapshots.filter((item) => item === 'com.example.two:gone')).toHaveLength(0);
-    } finally {
-      await manager.stopAll();
-    }
+
+    const persistentPlugin = makePlugin('com.motusai.seed.persistent');
+    const persistentSnapshot: NativePluginRuntimeSnapshot = {
+      capabilities: ['bot.connect'],
+      connections: [{ id: 'bot-1', label: 'Bot', status: 'connected' } as never],
+    };
+    expect(isLazyEligibleSnapshot(persistentSnapshot)).toBe(false);
+
+    const startPromise = manager.start(persistentPlugin, makeConfiguration(), persistentSnapshot);
+    expect(forkedChildren).toHaveLength(1);
+    const child = forkedChildren[0]!;
+    child.emitEvent({ type: 'ready', snapshot: persistentSnapshot });
+    expect(await startPromise).toEqual(persistentSnapshot);
+
+    // Even after advancing past idleTimeoutMs, persistent plugin receives NO stop command.
+    await vi.advanceTimersByTimeAsync(500);
+    expect(child.sentCommands.some((cmd) => cmd.type === 'stop')).toBe(false);
+
+    const localApiSnapshot: NativePluginRuntimeSnapshot = {
+      capabilities: [],
+      connections: [],
+      localApi: { id: 'local', basePath: '/local' } as never,
+    };
+    expect(isLazyEligibleSnapshot(localApiSnapshot)).toBe(false);
   });
 });

@@ -26,3 +26,13 @@ export type HostDiagnosticEvent = DiagnosticTraceContext & {
 export function hostAudioOperation(service: string, args: Record<string, unknown>): string | undefined {
   if (service === 'seed.audio' && typeof args.operation === 'string') return args.operation
 }
+
+/** 高频轮询、流式分片拉取或配置读取类宿主服务：成功调用不再逐次落盘技术审计日志，失败调用仍完整记录。 */
+export const quietSuccessHostServices = new Set([
+  'seed.native.local-api.read',
+  'seed.cloud.relay.stream.next',
+  'seed.managed-config',
+  'seed.plugin-settings',
+  'seed.native.invoke',
+])
+
