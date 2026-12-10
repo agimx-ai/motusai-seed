@@ -22,6 +22,37 @@ describe('WorkbenchPreviewStage toolbar copy and responsive controls', () => {
     vi.unstubAllGlobals();
   });
 
+  it('keeps toolbar status actionable outside edit mode and collapses after the status is removed', async () => {
+    const i18n = i18next.createInstance();
+    await i18n.init({ lng: 'zh-CN', defaultNS: 'app', resources: seedI18nResources });
+    const stop = vi.fn();
+    const stage = (showStatus: boolean) => (
+      <I18nextProvider i18n={i18n}>
+        <TooltipProvider>
+          <WorkbenchPreviewStage
+            editChrome={false}
+            device="desktop"
+            onDeviceChange={vi.fn()}
+            toolbarStatus={showStatus ? <button onClick={stop}>结束调试</button> : null}
+          >
+            <div>stage</div>
+          </WorkbenchPreviewStage>
+        </TooltipProvider>
+      </I18nextProvider>
+    );
+    const { container, rerender } = render(stage(true));
+    const toolbar = container.querySelector('[data-slot="workbench-stage-toolbar"]')!;
+    const stopButton = screen.getByRole('button', { name: '结束调试' });
+    expect(toolbar.getAttribute('data-state')).toBe('open');
+    expect(toolbar.contains(stopButton)).toBe(true);
+    expect(screen.queryByRole('group', { name: '预览设备' })).toBeNull();
+    fireEvent.click(stopButton);
+    expect(stop).toHaveBeenCalledOnce();
+    rerender(stage(false));
+    expect(toolbar.getAttribute('data-state')).toBe('closed');
+    expect(screen.queryByRole('button', { name: '结束调试' })).toBeNull();
+  });
+
   it('switches select button copy to exitSelectArea in selectMode and keeps device labels non-wrapping', async () => {
     Object.defineProperty(window, 'motusWindow', {
       configurable: true,

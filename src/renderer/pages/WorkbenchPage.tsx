@@ -2486,49 +2486,56 @@ export function WorkbenchPage({
       !workbenchSidebar.isAppRunningBuild(activeApp.id),
   );
 
-  const sharedBanners = (
-    <>
-      {activeExternalDebug && activeApp && (
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-emerald-500/20 bg-emerald-500/[0.07] px-3.5 py-2 text-xs">
-          <div className="flex min-w-0 items-center gap-2 text-foreground">
+  const externalDebugDescription = activeExternalDebug?.watching
+    ? t('workbench.externalDebug.bannerWatching', {
+        source: externalDebugSourceLabel,
+        defaultValue: `${externalDebugSourceLabel} 正在调试草稿 · 实时热更新中`,
+      })
+    : t('workbench.externalDebug.bannerPreviewing', {
+        source: externalDebugSourceLabel,
+        defaultValue: `${externalDebugSourceLabel} 正在预览草稿`,
+      });
+  const externalDebugToolbar = activeExternalDebug && activeApp ? (
+    <div className="flex h-7 min-w-0 max-w-full items-center gap-2 rounded-lg border border-border/75 bg-muted/45 px-2 text-[11.5px]">
+      <div className="flex min-w-0 items-center gap-1.5 text-muted-foreground">
+        <Tooltip content={externalDebugDescription} side="bottom">
+          <span className="inline-flex shrink-0" role="img" aria-label={externalDebugDescription}>
             <Plug
               size={14}
-              className={`shrink-0 text-emerald-600 dark:text-emerald-400 ${activeExternalDebug.watching && !reducedMotion ? 'motion-safe:animate-pulse' : ''}`}
+              className={`text-emerald-600 dark:text-emerald-400 ${activeExternalDebug.watching && !reducedMotion ? 'motion-safe:animate-pulse' : ''}`}
               aria-hidden="true"
             />
-            <span className="truncate font-medium">
-              {activeExternalDebug.watching
-                ? t('workbench.externalDebug.bannerWatching', {
-                    source: externalDebugSourceLabel,
-                    defaultValue: `${externalDebugSourceLabel} 正在调试草稿 · 实时热更新中`,
-                  })
-                : t('workbench.externalDebug.bannerPreviewing', {
-                    source: externalDebugSourceLabel,
-                    defaultValue: `${externalDebugSourceLabel} 正在预览草稿`,
-                  })}
-            </span>
-          </div>
-          <div className="flex shrink-0 items-center gap-2">
-            <Button
-              size="xs"
-              disabled={applyingDraft || stoppingExternalDebug}
-              onClick={() => void handleApplyStagingDraft()}
-            >
-              {applyingDraft ? <Loader2 size={12} className="animate-spin" /> : null}
-              <span>{t('workbench.externalDebug.applyDraft', '应用草稿')}</span>
-            </Button>
-            <button
-              type="button"
-              className="shrink-0 cursor-pointer rounded-sm px-1 py-1 text-xs font-medium text-danger transition-opacity hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-danger/30 disabled:cursor-default disabled:opacity-50"
-              disabled={stoppingExternalDebug || applyingDraft}
-              aria-busy={stoppingExternalDebug || undefined}
-              onClick={() => void handleStopExternalDebug()}
-            >
-              {t('workbench.externalDebug.stopButton', '结束调试')}
-            </button>
-          </div>
-        </div>
-      )}
+          </span>
+        </Tooltip>
+        <span className="hidden truncate font-medium @[460px]/debug-status:inline">
+          {externalDebugDescription}
+        </span>
+      </div>
+      <div className="flex shrink-0 items-center gap-2 whitespace-nowrap">
+        <button
+          type="button"
+          className="shrink-0 cursor-pointer rounded-sm text-[11.5px] text-foreground hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-foreground/20 disabled:cursor-default disabled:opacity-50"
+          disabled={applyingDraft || stoppingExternalDebug}
+          aria-busy={applyingDraft || undefined}
+          onClick={() => void handleApplyStagingDraft()}
+        >
+          {t('workbench.externalDebug.applyDraft', '应用草稿')}
+        </button>
+        <button
+          type="button"
+          className="shrink-0 cursor-pointer rounded-sm text-[11.5px] text-danger transition-opacity hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-danger/30 disabled:cursor-default disabled:opacity-50"
+          disabled={stoppingExternalDebug || applyingDraft}
+          aria-busy={stoppingExternalDebug || undefined}
+          onClick={() => void handleStopExternalDebug()}
+        >
+          {t('workbench.externalDebug.stopButton', '结束调试')}
+        </button>
+      </div>
+    </div>
+  ) : null;
+
+  const sharedBanners = (
+    <>
       {hasUnappliedStagingDraft && activeApp && (
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-500/25 bg-amber-500/[0.08] px-3.5 py-2 text-xs">
           <div className="flex min-w-0 items-center gap-2 text-foreground">
@@ -2823,6 +2830,7 @@ export function WorkbenchPage({
                   isEditStage && !showGeneratingCanvas ? handleToggleSelectMode : undefined
                 }
                 onScaleChange={setStageScale}
+                toolbarStatus={externalDebugToolbar}
                 banners={sharedBanners}
               >
                 {sandboxViewportContent}

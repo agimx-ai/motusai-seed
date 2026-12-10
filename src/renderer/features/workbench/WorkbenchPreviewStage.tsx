@@ -143,6 +143,7 @@ type WorkbenchPreviewStageProps = {
   selectionCount?: number;
   onToggleSelectMode?: () => void;
   onScaleChange?: (scale: number) => void;
+  toolbarStatus?: ReactNode;
   banners?: ReactNode;
   children: ReactNode;
 };
@@ -170,6 +171,7 @@ export function WorkbenchPreviewStage({
   selectionCount = 0,
   onToggleSelectMode,
   onScaleChange,
+  toolbarStatus,
   banners,
   children,
 }: WorkbenchPreviewStageProps) {
@@ -358,18 +360,19 @@ export function WorkbenchPreviewStage({
   const selectToggleAria = selectMode
     ? t('workbench.preview.exitSelectArea', '退出圈选')
     : t('workbench.canvas.selectElement');
+  const showToolbar = editChrome || Boolean(toolbarStatus);
 
   return (
     <div className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-[12px] border border-[var(--seed-canvas-border)] bg-[var(--seed-canvas-bg)] shadow-[var(--seed-canvas-shadow)]">
-      {/* Slim Studio Stage Toolbar (44px aligned with Builder Panel header; smoothly collapses outside edit mode) */}
+      {/* Keep active toolbar status accessible outside edit mode without changing viewport scaling. */}
       <div
         data-slot="workbench-stage-toolbar"
-        data-state={editChrome ? 'open' : 'closed'}
-        aria-hidden={!editChrome || undefined}
-        inert={!editChrome ? true : undefined}
+        data-state={showToolbar ? 'open' : 'closed'}
+        aria-hidden={!showToolbar || undefined}
+        inert={!showToolbar ? true : undefined}
         style={{
-          height: editChrome ? '44px' : '0px',
-          opacity: editChrome ? 1 : 0,
+          height: showToolbar ? '44px' : '0px',
+          opacity: showToolbar ? 1 : 0,
           transition: reducedMotion
             ? 'none'
             : 'height 300ms cubic-bezier(0.22, 1, 0.36, 1), opacity 200ms ease-out',
@@ -377,7 +380,7 @@ export function WorkbenchPreviewStage({
         className="@container shrink-0 overflow-hidden"
       >
       <div className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-black/[0.06] bg-[var(--seed-canvas-bg)] px-3 dark:border-white/[0.08]">
-        <div className="flex shrink-0 items-center gap-2">
+        <div hidden={!editChrome} className={editChrome ? 'flex shrink-0 items-center gap-2' : 'hidden'}>
           <div
             role="group"
             aria-label={t('workbench.preview.deviceAria', '预览设备')}
@@ -471,7 +474,9 @@ export function WorkbenchPreviewStage({
           )}
         </div>
 
-        <div className="flex min-w-0 items-center justify-end gap-1.5">
+        {toolbarStatus && <div className="@container/debug-status flex min-w-0 flex-1 items-center">{toolbarStatus}</div>}
+
+        <div hidden={!editChrome} className={editChrome ? 'flex min-w-0 shrink-0 items-center justify-end gap-1.5' : 'hidden'}>
           {selectMode && (
             <div className="hidden min-w-0 items-center rounded-full border border-[#007aff]/30 bg-[#007aff]/10 px-2.5 py-0.5 text-[11px] font-medium text-[#007aff] @[580px]:inline-flex dark:border-[#0a84ff]/35 dark:text-[#60a5fa]">
               <span className="truncate">{t('workbench.canvas.selectModeBanner')}</span>
