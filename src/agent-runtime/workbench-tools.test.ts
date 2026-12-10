@@ -182,6 +182,16 @@ describe('workbench-build agent tools', () => {
               read_only: false,
               fields: [{ name: 'order_no', type: 'string' }],
             },
+            {
+              key: 'wb_bbbb2222.planning_version',
+              display_name: '排产版本',
+              scope: 'workbench',
+              owner_workbench_title: '上游工作台',
+              is_current_workbench: true,
+              inherited_from_upstream: true,
+              read_only: false,
+              fields: [{ name: 'version_code', type: 'string' }],
+            },
           ],
           flows: [
             {
@@ -235,6 +245,7 @@ describe('workbench-build agent tools', () => {
     expect(markdown).toContain('quality-daily (质量日报)');
     expect(markdown).toContain('wb_aaaa1111.orders');
     expect(markdown).toContain('来自工作台「工作台 A」');
+    expect(markdown).toContain('共享继承自「上游工作台」（短表名直连，禁止同名建表覆盖）');
     expect(markdown).toContain('order_no:string');
     expect(markdown).toContain('org.notify');
     expect(markdown).toContain('发送企微告警通知');

@@ -1165,6 +1165,7 @@ function formatWorkbenchLiveTurnBody(inspection: WorkbenchLiveInspectionInput): 
             scope?: string;
             owner_workbench_title?: string | null;
             is_current_workbench?: boolean;
+            inherited_from_upstream?: boolean;
             read_only?: boolean;
             fields?: Array<{ name?: string; type?: string }>;
           }>;
@@ -1204,11 +1205,15 @@ function formatWorkbenchLiveTurnBody(inspection: WorkbenchLiveInspectionInput): 
             const origin =
               c.scope === 'org'
                 ? '企业共享'
-                : c.is_current_workbench
-                  ? '本工作台'
-                  : c.owner_workbench_title
-                    ? `来自工作台「${c.owner_workbench_title}」`
-                    : '其他工作台';
+                : c.inherited_from_upstream
+                  ? c.owner_workbench_title
+                    ? `共享继承自「${c.owner_workbench_title}」（短表名直连，禁止同名建表覆盖）`
+                    : '共享继承自上游工作台（短表名直连，禁止同名建表覆盖）'
+                  : c.is_current_workbench
+                    ? '本工作台'
+                    : c.owner_workbench_title
+                      ? `来自工作台「${c.owner_workbench_title}」`
+                      : '其他工作台';
             const mode = c.read_only ? 'read-only' : 'read-write';
             const fieldSummary = Array.isArray(c.fields) && c.fields.length
               ? ` | fields: ${c.fields
