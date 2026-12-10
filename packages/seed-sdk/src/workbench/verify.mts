@@ -218,6 +218,7 @@ async function resolveDefaultBaseUtilities(workbenchRoot: string): Promise<Reado
     cachedDefaultBaseUtilitiesPromise = (async () => {
       const resourcesPath = (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath;
       const candidatePaths = [
+        fileURLToPath(new URL('../workbench-sandbox/base-utilities.json', import.meta.url)),
         join(workbenchRoot, '..', 'dist', 'workbench-sandbox', 'base-utilities.json'),
         fileURLToPath(new URL('../../../../dist/workbench-sandbox/base-utilities.json', import.meta.url)),
         join(process.cwd(), 'dist', 'workbench-sandbox', 'base-utilities.json'),

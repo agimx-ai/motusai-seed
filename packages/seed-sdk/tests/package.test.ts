@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { cp, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { promisify } from 'node:util';
@@ -50,6 +50,11 @@ describe('published SDK boundary', () => {
     const files = metadata.files.map(file => file.path);
     expect(files).toContain('dist/tools/index.d.mts');
     expect(files).toContain('dist/tools/cli.mjs');
+    expect(files).toContain('dist/workbench-sandbox/runtime-manifest.json');
+    expect(files).toContain('dist/workbench-sandbox/workbench-sdk.js');
+    expect(files).toContain('dist/workbench-sandbox/workbench-ui.js');
+    expect(files).toContain('dist/workbench-sandbox/base.css');
+    expect(files).toContain('dist/workbench-sandbox/base-utilities.json');
     expect(files.some(path => /^(src|tests|tools|scripts)\//.test(path) || path.endsWith('.map'))).toBe(false);
     for (const file of files) {
       const target = join(published, file);
@@ -93,6 +98,21 @@ describe('published SDK boundary', () => {
       if(manifest.apiVersion !== 2) throw new Error('Invalid plugin contract');
       await packPlugin();
     `], { cwd: project });
+    await run(process.execPath, ['--input-type=module', '-e', `
+      import assert from 'node:assert/strict';
+      import { statSync } from 'node:fs';
+      import { createRequire } from 'node:module';
+      import { dirname, join } from 'node:path';
+      const require = createRequire(import.meta.url);
+      const manifestPath = require.resolve('@motus-ai/seed-sdk/workbench-sandbox/runtime-manifest.json');
+      const manifest = JSON.parse(await import('node:fs/promises').then(m => m.readFile(manifestPath, 'utf8')));
+      const names = Object.keys(manifest.files || {});
+      assert.equal(names.length, 11);
+      for (const name of names) {
+        assert.ok(statSync(join(dirname(manifestPath), name)).size > 0, name);
+      }
+    `], { cwd: project });
+    await expect(stat(join(published, 'dist/workbench-sandbox/workbench-sdk.js'))).resolves.toBeTruthy();
     expect(JSON.parse(await readFile(join(project, 'dist/manifest.json'), 'utf8')).apiVersion).toBe(2);
     await expect(build({
       stdin: {

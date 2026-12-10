@@ -91,11 +91,12 @@
       "types": "./dist/edge/index.d.ts",
       "import": "./dist/edge/index.js",
       "require": "./dist/edge/index.js"
-    }
+    },
+    "./workbench-sandbox/*": "./dist/workbench-sandbox/*"
   },
   "scripts": {
     "clean": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\"",
-    "build": "npm run clean && tsc -p tsconfig.json && node scripts/prepare-dist.mjs && node scripts/build-styles.mjs && node scripts/build-reader.mjs",
+    "build": "npm run clean && tsc -p tsconfig.json && node scripts/prepare-dist.mjs && node scripts/build-styles.mjs && node scripts/build-reader.mjs && node scripts/build-workbench-runtime.mjs",
     "check": "tsc -p tsconfig.json --noEmit",
     "prepack": "npm run build"
   },

@@ -1989,6 +1989,7 @@ import type { EdgeCommand } from '@motus-ai/seed-sdk/edge';
 | `@motus-ai/seed-sdk/workbench` | 工作台前端 SDK、桥接协议契约、UI 组件与文档常量 | 宿主 / 沙箱运行时 |
 | `@motus-ai/seed-sdk/workbench/contracts` | `WorkbenchAppMetaSchema`、`DataCatalogSchema`、`WorkbenchBridgeRequest`、`normalizeWorkbenchBadgePayload` 等契约、校验器与公共归一化函数 | 桌面端与 Web 端宿主 / 构建校验 |
 | `@motus-ai/seed-sdk/workbench/ui` | 面向工作台微应用的复合 UI 与图表组件集 | 宿主 / 沙箱运行时 |
+| `@motus-ai/seed-sdk/workbench-sandbox/*` | 预构建的浏览器 ESM 工作台沙箱运行时（`workbench-sdk.js`、`workbench-ui.js`、`base.css`、`runtime-manifest.json` 等） | 桌面端与 Web 端宿主静态托管 |
 | `@motus-ai/seed-sdk/workbench/runtime-docs` | `WORKBENCH_AGENTS_MD`、`WORKBENCH_SDK_DTS`、`WORKBENCH_UI_DTS`、`WORKBENCH_UI_CATALOG_MD` 等只读契约生成常量 | 工作区初始化与校验 |
 | `@motus-ai/seed-sdk/workbench/tools` | `bootstrapWorkbench`、`generateWorkbenchAppFiles`、`verifyWorkbenchApp`、`packWorkbenchApp`、`inspectSeedAppArchive`、`installWorkbenchPackages` | Node.js 工作台工具脚本 |
 | `@motus-ai/seed-sdk/edge` | `createEdgeClient`、`createUnifiedEdgeClient`、`itemsModule` / `filesModule` / `flowsModule` / `schemaModule` / `realtimeModule`、`createHttpTransport` / `createBridgeTransport` / `createCapabilityTransport` 与 `EdgeCommand` 等类型 | 插件后端 / 宿主 / 网页客户端 |
