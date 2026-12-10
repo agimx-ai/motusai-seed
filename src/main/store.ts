@@ -3,12 +3,9 @@ import { chmod, mkdir } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { safeStorage } from 'electron';
 import createKnex, { type Knex } from 'knex';
-import { activityCategory, activityRisk } from '../shared/activity';
 import type {
   AssistantCompletionNotificationMode,
-  AuditCategory,
   AuditEntry,
-  AuditMetadata,
   AuditOutcome,
   AuditPage,
   AuditQueryInput,
@@ -24,7 +21,7 @@ import type {
 } from '../shared/contracts';
 import type { CloudSessionCredential } from './cloud/cloud-auth';
 import type { PluginUpdateCheckpoint } from './plugins/plugin-updates';
-import { ObservationStore, observationDatabaseFileName } from './observation-store';
+import { ObservationStore, seedDatabaseFileName, type DiagnosticsCursor } from './observation-store';
 import type { PluginDataSnapshot } from '@motus-ai/seed-sdk';
 import { BUILTIN_AGENT_STORAGE_ID } from '../shared/agent-runtime';
 import { BUILTIN_FILES_PLUGIN_ID, BUILTIN_TERMINAL_PLUGIN_ID } from '../shared/builtin-capabilities';
@@ -89,45 +86,6 @@ type LocalClientRow = {
 type LegacyLocalClientRow = Omit<LocalClientRow, 'device_name'> & { plugin_id: string; device_name?: string | null };
 type LocalClientScopeRow = { auth_id: string; plugin_id: string; created_at: string };
 type LegacyLocalClientScopeRow = { authorization_id: string; plugin_id: string; created_at: string };
-type AuditRow = {
-  id: string;
-  timestamp: string;
-  source: AuditEntry['source'];
-  operation: string;
-  category: Exclude<AuditCategory, 'all'>;
-  capability: string | null;
-  method: string | null;
-  risk: NonNullable<AuditEntry['risk']>;
-  task_id: string | null;
-  run_id: string | null;
-  request_id: string | null;
-  approval_id: string | null;
-  error_code: string | null;
-  grant_id: string | null;
-  relative_path: string | null;
-  outcome: AuditOutcome;
-  summary: string;
-  metadata: string | null;
-  record_kind: 'activity' | 'span' | 'event';
-  visibility: 'activity' | 'technical';
-  trace_id: string | null;
-  span_id: string | null;
-  parent_span_id: string | null;
-  ended_at: string | null;
-  duration_ms: number | null;
-  level: string | null;
-  component: string | null;
-  plugin_id: string | null;
-  plugin_version: string | null;
-  event_name: string | null;
-  error_message: string | null;
-  error_name: string | null;
-  error_stack: string | null;
-  diagnostic_details: string | null;
-  session_id: string | null;
-  evidence_origin: 'host' | 'plugin';
-};
-
 const defaults = (): StoredConfig => ({
   preventSystemSleep: false,
   builtinTerminalEnabled: true,
@@ -143,119 +101,6 @@ const defaults = (): StoredConfig => ({
   themeBindings: { light: null, dark: null },
 });
 
-function toAuditRow(entry: AuditEntry): AuditRow {
-  return {
-    id: entry.id,
-    timestamp: entry.timestamp,
-    source: entry.source,
-    operation: entry.operation,
-    category: activityCategory(entry),
-    capability: entry.capability ?? null,
-    method: entry.method ?? null,
-    risk: activityRisk(entry),
-    task_id: entry.taskId ?? null,
-    run_id: entry.runId ?? null,
-    request_id: entry.requestId ?? null,
-    approval_id: entry.approvalId ?? null,
-    error_code: entry.errorCode ?? null,
-    grant_id: entry.grantId ?? null,
-    relative_path: entry.relativePath ?? null,
-    outcome: entry.outcome,
-    summary: entry.summary,
-    metadata: entry.metadata ? JSON.stringify(entry.metadata) : null,
-    record_kind: entry.recordKind || 'activity',
-    visibility: entry.visibility || 'activity',
-    trace_id: entry.traceId ?? null,
-    span_id: entry.spanId ?? null,
-    parent_span_id: entry.parentSpanId ?? null,
-    ended_at: entry.endedAt ?? null,
-    duration_ms: entry.durationMs ?? null,
-    level: entry.level ?? null,
-    component: entry.component ?? null,
-    plugin_id: entry.pluginId ?? null,
-    plugin_version: entry.pluginVersion ?? null,
-    event_name: entry.eventName ?? null,
-    error_message: entry.errorMessage ?? null,
-    error_name: entry.errorName ?? null,
-    error_stack: entry.errorStack ?? null,
-    diagnostic_details: entry.diagnosticDetails ? JSON.stringify(entry.diagnosticDetails) : null,
-    session_id: null,
-    evidence_origin: entry.evidenceOrigin || 'host',
-  };
-}
-
-function parseAuditMetadata(value: string | null): AuditMetadata | undefined {
-  if (!value) return undefined;
-  try {
-    const parsed = JSON.parse(value) as unknown;
-    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? (parsed as AuditMetadata) : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-function fromAuditRow(row: AuditRow): AuditEntry {
-  const metadata = parseAuditMetadata(row.metadata);
-  return {
-    id: row.id,
-    timestamp: row.timestamp,
-    source: row.source,
-    operation: row.operation,
-    risk: row.risk,
-    outcome: row.outcome,
-    summary: row.summary,
-    ...(row.capability ? { capability: row.capability } : {}),
-    ...(row.method ? { method: row.method } : {}),
-    ...(row.task_id ? { taskId: row.task_id } : {}),
-    ...(row.run_id ? { runId: row.run_id } : {}),
-    ...(row.request_id ? { requestId: row.request_id } : {}),
-    ...(row.approval_id ? { approvalId: row.approval_id } : {}),
-    ...(row.error_code ? { errorCode: row.error_code } : {}),
-    ...(row.grant_id ? { grantId: row.grant_id } : {}),
-    ...(row.relative_path ? { relativePath: row.relative_path } : {}),
-    ...(metadata ? { metadata } : {}),
-    recordKind: row.record_kind,
-    visibility: row.visibility,
-    ...(row.trace_id ? { traceId: row.trace_id } : {}),
-    ...(row.span_id ? { spanId: row.span_id } : {}),
-    ...(row.parent_span_id ? { parentSpanId: row.parent_span_id } : {}),
-    ...(row.ended_at ? { endedAt: row.ended_at } : {}),
-    ...(row.duration_ms !== null ? { durationMs: row.duration_ms } : {}),
-    ...(row.level ? { level: row.level as AuditEntry['level'] } : {}),
-    ...(row.component ? { component: row.component } : {}),
-    ...(row.plugin_id ? { pluginId: row.plugin_id } : {}),
-    ...(row.plugin_version ? { pluginVersion: row.plugin_version } : {}),
-    ...(row.error_name ? { errorName: row.error_name } : {}),
-    ...(row.error_stack ? { errorStack: row.error_stack } : {}),
-    ...(row.error_message ? { errorMessage: row.error_message } : {}),
-    ...(row.event_name ? { eventName: row.event_name } : {}),
-    evidenceOrigin: row.evidence_origin,
-    ...(row.diagnostic_details
-      ? { diagnosticDetails: JSON.parse(row.diagnostic_details) as AuditEntry['diagnosticDetails'] }
-      : {}),
-  };
-}
-
-function encodeAuditCursor(row: Pick<AuditRow, 'id' | 'timestamp'>) {
-  return Buffer.from(JSON.stringify([row.timestamp, row.id]), 'utf8').toString('base64url');
-}
-
-function decodeAuditCursor(cursor?: string) {
-  if (!cursor) return undefined;
-  try {
-    const value = JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8')) as unknown;
-    if (!Array.isArray(value) || value.length !== 2 || value.some((item) => typeof item !== 'string'))
-      throw new Error('invalid cursor');
-    return { timestamp: value[0] as string, id: value[1] as string };
-  } catch {
-    throw new Error('活动记录分页游标无效。');
-  }
-}
-
-function escapedLikePattern(value: string) {
-  return `%${value.replaceAll('\\', '\\\\').replaceAll('%', '\\%').replaceAll('_', '\\_')}%`;
-}
-
 export class SeedStore {
   readonly databasePath: string;
   readonly observations: ObservationStore;
@@ -263,9 +108,11 @@ export class SeedStore {
   private value: StoredConfig = defaults();
   private database: Knex | null = null;
   private recentAudit: AuditEntry[] = [];
+  private legacyObservationCleanup: Promise<void> = Promise.resolve();
+  private closed = false;
 
   constructor(userDataPath: string, appName: string, observations?: ObservationStore) {
-    this.databasePath = join(userDataPath, observationDatabaseFileName(appName));
+    this.databasePath = join(userDataPath, seedDatabaseFileName(appName));
     this.observations = observations || new ObservationStore(userDataPath, appName);
     this.ownsObservations = !observations;
   }
@@ -275,6 +122,9 @@ export class SeedStore {
     await this.initializeDatabase();
     await chmod(this.databasePath, 0o600);
     await this.loadCachedState();
+    if (!this.closed) {
+      this.legacyObservationCleanup = this.cleanupLegacyObservationTableIfNeeded();
+    }
   }
 
   private async initializeDatabase() {
@@ -468,14 +318,52 @@ export class SeedStore {
     else await table.insert({ key, value }).onConflict('key').merge({ value });
   }
   private async loadRecentAudit(limit = 50) {
-    const rows = await this.getDatabase()<AuditRow>('observation_records')
-      .select('*')
-      .where({ visibility: 'activity' })
-      .whereNull('parent_span_id')
-      .orderBy('timestamp', 'desc')
-      .orderBy('id', 'desc')
-      .limit(limit);
-    return rows.map(fromAuditRow);
+    return await this.observations.loadRecentAudit(limit);
+  }
+
+  private async readPragmaNumber(database: Knex, name: string): Promise<number> {
+    const rows = (await database.raw(`PRAGMA ${name}`)) as unknown;
+    if (typeof rows === 'number') return rows;
+    if (Array.isArray(rows) && rows.length > 0 && rows[0] && typeof rows[0] === 'object') {
+      const value = (rows[0] as Record<string, unknown>)[name];
+      return typeof value === 'number' ? value : 0;
+    }
+    return 0;
+  }
+
+  private async cleanupLegacyObservationTableIfNeeded(): Promise<void> {
+    try {
+      const migration = await this.observations.waitForLegacyMigration();
+      if (this.closed || !this.database) return;
+      if (migration.status === 'migrated') {
+        const migratedRecent = await this.loadRecentAudit();
+        if (!this.closed && migratedRecent.length) {
+          const seenIds = new Set(this.recentAudit.map((entry) => entry.id));
+          const merged = [...this.recentAudit, ...migratedRecent.filter((entry) => !seenIds.has(entry.id))];
+          merged.sort((left, right) => right.timestamp.localeCompare(left.timestamp) || right.id.localeCompare(left.id));
+          this.recentAudit = merged.slice(0, 50);
+        }
+      }
+      if (!migration.hadLegacyTable || migration.status === 'failed' || migration.status === 'none') return;
+      const database = this.database;
+      if (!(await database.schema.hasTable('observation_records'))) return;
+      await database.schema.dropTableIfExists('observation_records');
+      const freelistBytes =
+        (await this.readPragmaNumber(database, 'freelist_count')) *
+        (await this.readPragmaNumber(database, 'page_size'));
+      if (freelistBytes >= 16 * 1024 * 1024) {
+        if ((await this.readPragmaNumber(database, 'auto_vacuum')) === 0) {
+          await database.raw('PRAGMA auto_vacuum = INCREMENTAL');
+        }
+        await database.raw('VACUUM');
+      } else {
+        await database.raw('PRAGMA wal_checkpoint(TRUNCATE)');
+      }
+    } catch (error) {
+      if (this.closed) return;
+      const message = error instanceof Error ? error.message : String(error);
+      process.stderr.write(`Legacy observation table cleanup skipped: ${message}\n`);
+    }
   }
 
   async readCompanionDiscoveries(distributionId: string): Promise<string | undefined> {
@@ -1017,30 +905,7 @@ export class SeedStore {
     return [...this.recentAudit];
   }
   async addAudit(input: Omit<AuditEntry, 'id' | 'timestamp'>) {
-    if (input.requestId && !input.traceId) await this.observations.flush();
-    const related =
-      input.requestId && !input.traceId
-        ? await this.getDatabase()<AuditRow>('observation_records')
-            .select('trace_id', 'span_id')
-            .where({ request_id: input.requestId, record_kind: 'span' })
-            .orderBy('timestamp', 'desc')
-            .first()
-        : undefined;
-    const frameworkCallAudit = input.source === 'plugin' && input.operation.includes('.capability.');
-    const entry: AuditEntry = {
-      ...input,
-      id: randomUUID(),
-      timestamp: new Date().toISOString(),
-      ...(related?.trace_id && related.span_id
-        ? {
-            traceId: related.trace_id,
-            parentSpanId: related.span_id,
-            recordKind: 'event' as const,
-            visibility: frameworkCallAudit ? ('technical' as const) : ('activity' as const),
-          }
-        : {}),
-    };
-    await this.getDatabase()<AuditRow>('observation_records').insert(toAuditRow(entry));
+    const entry = await this.observations.addAudit(input);
     if (!entry.parentSpanId && entry.visibility !== 'technical')
       this.recentAudit = [entry, ...this.recentAudit].slice(0, 50);
   }
@@ -1061,218 +926,35 @@ export class SeedStore {
     });
   }
   async clearAudit() {
-    await this.observations.flush();
-    await this.getDatabase()<AuditRow>('observation_records').delete();
+    await this.observations.clearAudit();
     this.recentAudit = [];
   }
 
   async queryAudit(input: AuditQueryInput = {}): Promise<AuditPage> {
-    await this.observations.flush();
-    const database = this.getDatabase();
-    const limit = Math.min(Math.max(input.limit ?? 50, 1), 100);
-    const cursor = decodeAuditCursor(input.cursor);
-    const applyFilters = (builder: Knex.QueryBuilder<AuditRow, AuditRow[]>) => {
-      if (input.category && input.category !== 'all') builder.where('category', input.category);
-      if (input.status === 'attention') builder.whereIn('outcome', ['denied', 'failed', 'interrupted']);
-      if (input.risk && input.risk !== 'all') builder.where('risk', input.risk);
-      const query = input.query?.trim().toLocaleLowerCase();
-      if (query) {
-        const pattern = escapedLikePattern(query);
-        const fields: Array<keyof AuditRow> = [
-          'summary',
-          'operation',
-          'relative_path',
-          'capability',
-          'method',
-          'error_code',
-          'task_id',
-          'run_id',
-          'request_id',
-          'metadata',
-          'diagnostic_details',
-        ];
-        builder.where((scope) => {
-          for (const field of fields) scope.orWhereRaw(`lower(coalesce(??, '')) like ? escape '\\'`, [field, pattern]);
-        });
-      }
-      return builder;
-    };
-    const withoutVisibleAncestor = (builder: Knex.QueryBuilder<AuditRow, AuditRow[]>) =>
-      builder.whereRaw(`NOT EXISTS (
-        WITH RECURSIVE ancestors(span_id) AS (
-          SELECT observation_records.parent_span_id
-          UNION
-          SELECT parent.parent_span_id
-          FROM observation_records AS parent
-          JOIN ancestors ON parent.span_id = ancestors.span_id
-          WHERE ancestors.span_id IS NOT NULL
-        )
-        SELECT 1
-        FROM ancestors
-        JOIN observation_records AS ancestor ON ancestor.span_id = ancestors.span_id
-        WHERE ancestor.visibility = 'activity'
-      )`);
-    const countQuery = applyFilters(
-      withoutVisibleAncestor(database<AuditRow>('observation_records').where({ visibility: 'activity' })),
-    );
-    const [{ total: totalValue }] = await countQuery
-      .clone()
-      .clearSelect()
-      .clearOrder()
-      .count<{ total: number | string }>({ total: '*' });
-    // Count matching root activities across the full history, before applying the page cursor.
-    const dayExpression = "strftime('%Y-%m-%d', timestamp, 'localtime')";
-    const dayRows = (await countQuery
-      .clone()
-      .clearSelect()
-      .clearOrder()
-      .select(database.raw(`${dayExpression} as day`))
-      .count({ count: '*' })
-      .groupByRaw(dayExpression)) as unknown as Array<{ day: string; count: number | string }>;
-    const dayCounts = Object.fromEntries(dayRows.map((row) => [String(row.day), Number(row.count)]));
-    const rowsQuery = applyFilters(
-      withoutVisibleAncestor(database<AuditRow>('observation_records').select('*').where({ visibility: 'activity' })),
-    );
-    if (cursor)
-      rowsQuery.andWhere((scope) => {
-        scope
-          .where('timestamp', '<', cursor.timestamp)
-          .orWhere((sameTimestamp) =>
-            sameTimestamp.where('timestamp', cursor.timestamp).andWhere('id', '<', cursor.id),
-          );
-      });
-    const rows = await rowsQuery
-      .orderBy('timestamp', 'desc')
-      .orderBy('id', 'desc')
-      .limit(limit + 1);
-    const hasMore = rows.length > limit;
-    const pageRows = hasMore ? rows.slice(0, limit) : rows;
-    const last = pageRows.at(-1);
-    const traces = [...new Set(pageRows.map((row) => row.trace_id).filter((id): id is string => Boolean(id)))];
-    const traceRows = traces.length
-      ? await database<AuditRow>('observation_records')
-          .select('*')
-          .whereIn('trace_id', traces)
-          .whereNotIn(
-            'id',
-            pageRows.map((row) => row.id),
-          )
-          .whereNotNull('parent_span_id')
-          .orderBy('timestamp', 'asc')
-          .orderBy('id', 'asc')
-      : [];
-    const reached = new Set(pageRows.map((row) => row.span_id).filter((id): id is string => Boolean(id)));
-    const children: AuditRow[] = [];
-    let remaining = traceRows;
-    while (remaining.length) {
-      const next = remaining.filter((row) => row.parent_span_id && reached.has(row.parent_span_id));
-      if (!next.length) break;
-      children.push(...next);
-      for (const row of next) if (row.span_id) reached.add(row.span_id);
-      const included = new Set(next.map((row) => row.id));
-      remaining = remaining.filter((row) => !included.has(row.id));
-    }
-    return {
-      items: [...pageRows, ...children].map(fromAuditRow),
-      total: Number(totalValue),
-      dayCounts,
-      ...(hasMore && last ? { nextCursor: encodeAuditCursor(last) } : {}),
-    };
+    return await this.observations.queryAudit(input);
   }
 
   async queryUsage(): Promise<UsageSummary> {
-    await this.observations.flush();
-    const retentionDays = 365;
-    const cutoff = new Date(Date.now() - (retentionDays - 1) * 86_400_000);
-    cutoff.setHours(0, 0, 0, 0);
-    type UsageRow = {
-      date: string;
-      credits_charged: number | string | null;
-      paid_call_count: number | string | null;
-    };
-    type UsagePluginRow = {
-      plugin_id: string;
-      name_en_us: string | null;
-      name_zh_hans: string | null;
-      call_count: number | string | null;
-      credits_charged: number | string | null;
-    };
-    const rows = (await this.getDatabase().raw(
-      `
-      SELECT date(timestamp, 'localtime') AS date,
-        ROUND(SUM(CAST(COALESCE(json_extract(diagnostic_details, '$.credit_charged_amount'), 0) AS REAL)), 2) AS credits_charged,
-        SUM(CASE WHEN json_type(diagnostic_details, '$.credit_charged_amount') IN ('integer', 'real') THEN 1 ELSE 0 END) AS paid_call_count
-      FROM observation_records
-      WHERE timestamp >= ? AND evidence_origin = 'host'
-        AND (visibility = 'activity' OR event_name = 'credit.settled')
-      GROUP BY date(timestamp, 'localtime')
-      ORDER BY date ASC
-    `,
-      [cutoff.toISOString()],
-    )) as unknown as UsageRow[];
-    const plugins = (await this.getDatabase().raw(
-      `
-      SELECT plugin_id,
-        MAX(json_extract(diagnostic_details, '$.plugin_name_en_us')) AS name_en_us,
-        MAX(json_extract(diagnostic_details, '$.plugin_name_zh_hans')) AS name_zh_hans,
-        SUM(CASE WHEN (visibility = 'activity'
-          AND event_name IN ('capability.invoke', 'local_api.request'))
-          OR event_name = 'credit.settled' THEN 1 ELSE 0 END) AS call_count,
-        ROUND(SUM(CAST(COALESCE(json_extract(diagnostic_details, '$.credit_charged_amount'), 0) AS REAL)), 2) AS credits_charged
-      FROM observation_records
-      WHERE timestamp >= ? AND evidence_origin = 'host' AND outcome = 'allowed' AND plugin_id IS NOT NULL
-        AND ((visibility = 'activity' AND event_name IN ('capability.invoke', 'local_api.request'))
-          OR event_name = 'credit.settled')
-      GROUP BY plugin_id
-      HAVING call_count > 0
-      ORDER BY call_count DESC, credits_charged DESC, plugin_id ASC
-    `,
-      [cutoff.toISOString()],
-    )) as unknown as UsagePluginRow[];
-    return {
-      retentionDays,
-      days: rows.map((row) => ({
-        date: String(row.date),
-        creditsCharged: Number(row.credits_charged || 0),
-        paidCallCount: Number(row.paid_call_count || 0),
-      })),
-      plugins: plugins.map((row) => ({
-        pluginId: row.plugin_id,
-        ...(row.name_en_us ? { nameEnUs: row.name_en_us } : {}),
-        ...(row.name_zh_hans ? { nameZhHans: row.name_zh_hans } : {}),
-        callCount: Number(row.call_count || 0),
-        creditsCharged: Number(row.credits_charged || 0),
-      })),
-    };
+    return await this.observations.queryUsage();
   }
   async auditForDiagnostics(startAt: string, endAt: string) {
-    await this.observations.flush();
-    const database = this.getDatabase();
-    const [{ total }] = await database<AuditRow>('observation_records')
-      .whereBetween('timestamp', [startAt, endAt])
-      .count<{ total: number | string }>({ total: '*' });
+    const count = await this.observations.countAuditForDiagnostics(startAt, endAt);
+    const observations = this.observations;
     async function* entries() {
-      let cursor: Pick<AuditRow, 'timestamp' | 'id'> | null = null;
+      let cursor: DiagnosticsCursor | null = null;
       while (true) {
-        const query = database<AuditRow>('observation_records').select('*').whereBetween('timestamp', [startAt, endAt]);
-        if (cursor)
-          query.andWhere((scope) => {
-            scope
-              .where('timestamp', '<', cursor!.timestamp)
-              .orWhere((sameTimestamp) =>
-                sameTimestamp.where('timestamp', cursor!.timestamp).andWhere('id', '<', cursor!.id),
-              );
-          });
-        const rows = await query.orderBy('timestamp', 'desc').orderBy('id', 'desc').limit(500);
-        for (const row of rows) yield fromAuditRow(row);
-        if (rows.length < 500) return;
-        cursor = rows[rows.length - 1]!;
+        const page = await observations.fetchAuditForDiagnosticsPage(startAt, endAt, cursor, 500);
+        for (const entry of page.entries) yield entry;
+        if (!page.hasMore || !page.nextCursor) return;
+        cursor = page.nextCursor;
       }
     }
-    return { count: Number(total), entries: entries() };
+    return { count, entries: entries() };
   }
   async close() {
+    this.closed = true;
     await this.pluginStorageWrites.catch(() => undefined);
+    await this.legacyObservationCleanup.catch(() => undefined);
     const database = this.database;
     this.database = null;
     if (database) await database.destroy();

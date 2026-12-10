@@ -720,9 +720,10 @@ describe('SeedStore SQLite persistence', () => {
       });
     }
     const all = await store.queryAudit();
+    await store.observations.flush();
     const database = createKnex({
       client: 'better-sqlite3',
-      connection: { filename: store.databasePath },
+      connection: { filename: store.observations.databasePath },
       useNullAsDefault: true,
     });
     try {

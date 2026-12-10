@@ -1,18 +1,31 @@
 import { randomUUID } from 'node:crypto'
-import { chmodSync, mkdirSync } from 'node:fs'
+import { existsSync } from 'node:fs'
 import { join } from 'node:path'
+import { Worker } from 'node:worker_threads'
+import type {
+  AuditEntry,
+  AuditPage,
+  AuditQueryInput,
+  UsageSummary,
+} from '../shared/contracts'
+import {
+  observationDatabaseFileName,
+  seedDatabaseFileName,
+  type DiagnosticsCursor,
+  type LegacyMigrationResult,
+  type ObservationEngineOptions,
+  type ObservationWorkerData,
+  type ObservationWorkerIncomingMessage,
+  type ObservationWorkerResponse,
+  type PreparedRecordWrite,
+} from './observation-engine'
 
-type Statement = {
-  run(...values: unknown[]): { changes: number }
-  get(...values: unknown[]): Record<string, unknown> | undefined
+export {
+  observationDatabaseFileName,
+  seedDatabaseFileName,
+  type DiagnosticsCursor,
+  type LegacyMigrationResult,
 }
-type DatabaseConnection = {
-  exec(sql: string): void
-  pragma(sql: string, options?: { simple?: boolean }): unknown
-  prepare(sql: string): Statement
-  close(): void
-}
-const Sqlite = require('better-sqlite3') as new (path: string) => DatabaseConnection
 
 export type DiagnosticLevel = 'debug' | 'info' | 'warn' | 'error' | 'fatal'
 export type DiagnosticSource = 'main' | 'renderer' | 'connector' | 'plugin-host' | 'broker' | 'sidecar'
@@ -40,24 +53,37 @@ export type DiagnosticRecord = {
   details?: Record<string, string | number | boolean | null>
 }
 export type DiagnosticInput = Pick<DiagnosticRecord, 'level' | 'source' | 'event' | 'message'> &
-  Partial<Pick<DiagnosticRecord, 'plugin_id' | 'plugin_version' | 'request_id' | 'operation' | 'trace_id' | 'span_id' | 'parent_span_id' | 'phase' | 'duration_ms' | 'error_code' | 'error_name' | 'error_stack' | 'details'>> &
-  { evidence_origin?: 'host' | 'plugin' }
+  Partial<
+    Pick<
+      DiagnosticRecord,
+      | 'plugin_id'
+      | 'plugin_version'
+      | 'request_id'
+      | 'operation'
+      | 'trace_id'
+      | 'span_id'
+      | 'parent_span_id'
+      | 'phase'
+      | 'duration_ms'
+      | 'error_code'
+      | 'error_name'
+      | 'error_stack'
+      | 'details'
+    >
+  > & { evidence_origin?: 'host' | 'plugin' }
 
-export type ObservationStoreOptions = {
-  diagnosticRetentionDays?: number
-  maxTechnicalRows?: number
-  pruneBatchSize?: number
+export type ObservationStoreOptions = ObservationEngineOptions & {
   errorThrottleWindowMs?: number
-  startupBusyTimeoutMs?: number
+  maxOpenSpanIds?: number
 }
 
-const defaultDiagnosticRetentionDays = 7
-const defaultMaxTechnicalRows = 50_000
-const defaultPruneBatchSize = 5_000
 const defaultErrorThrottleWindowMs = 60_000
-const defaultStartupBusyTimeoutMs = 5_000
 const maxThrottleKeys = 500
-const vacuumFreelistThresholdBytes = 32 * 1024 * 1024
+const defaultMaxOpenSpanIds = 10_000
+const defaultRpcTimeoutMs = 30_000
+const historyRpcTimeoutMs = 120_000
+const closeRpcTimeoutMs = 5_000
+const maxWorkerRestarts = 3
 
 type ErrorThrottleEntry = {
   key: string
@@ -69,261 +95,306 @@ type ErrorThrottleEntry = {
   lastSuppressedAt: string | null
 }
 
-export function observationDatabaseFileName(appName: string) {
-  const safeName = appName.trim().toLocaleLowerCase('en-US').replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '') || 'application'
-  return `${safeName}.sqlite3`
+type PendingRequest = {
+  resolve: (value: unknown) => void
+  reject: (error: Error) => void
+  timer: NodeJS.Timeout | null
+}
+
+let cachedSourceWorkerBundle: string | null = null
+
+function createObservationWorker(workerData: ObservationWorkerData): Worker {
+  const compiledWorkerPath = join(__dirname, 'observation-worker.js')
+  if (existsSync(compiledWorkerPath)) {
+    return new Worker(compiledWorkerPath, { workerData })
+  }
+  const sourceWorkerPath = join(__dirname, 'observation-worker.ts')
+  if (!cachedSourceWorkerBundle) {
+    // Vitest imports TypeScript sources directly without emitting JS; bundle once into CJS for worker_threads.
+    const esbuild = require('esbuild') as typeof import('esbuild')
+    const built = esbuild.buildSync({
+      entryPoints: [sourceWorkerPath],
+      bundle: true,
+      platform: 'node',
+      format: 'cjs',
+      external: ['better-sqlite3'],
+      write: false,
+    })
+    const output = built.outputFiles[0]
+    if (!output) throw new Error('Failed to bundle observation-worker.ts for worker_threads.')
+    cachedSourceWorkerBundle = output.text
+  }
+  return new Worker(cachedSourceWorkerBundle, {
+    eval: true,
+    workerData: {
+      ...workerData,
+      sqliteModulePath: require.resolve('better-sqlite3'),
+    },
+  })
 }
 
 export function errorDetails(error: unknown): Pick<DiagnosticInput, 'message' | 'error_name' | 'error_stack'> {
-  if (error instanceof Error) return {
-    message: error.message,
-    error_name: error.name,
-    ...(error.stack ? { error_stack: error.stack } : {}),
+  if (error instanceof Error) {
+    return {
+      message: error.message,
+      error_name: error.name,
+      ...(error.stack ? { error_stack: error.stack } : {}),
+    }
   }
   return { message: String(error) }
 }
 
-/** The activity UI and diagnostic archive read this one SQLite table. Main owns every write. */
+/**
+ * Non-blocking Main-process facade for the standalone observations database (`*.observations.sqlite3`).
+ * All SQLite I/O, retention pruning, and compaction execute inside a dedicated `worker_threads` worker.
+ */
 export class ObservationStore {
   readonly sessionId = randomUUID()
   readonly databasePath: string
-  private readonly database: DatabaseConnection
-  private readonly pendingWrites: Array<() => void> = []
-  private readonly flushWaiters: Array<{ resolve(): void; reject(error: Error): void }> = []
+  readonly legacyDatabasePath: string
+  private readonly engineOptions: ObservationEngineOptions
   private readonly spanIds = new Map<string, { eventId: string; pluginId?: string }>()
   private readonly errorThrottleMap = new Map<string, ErrorThrottleEntry>()
-  private readonly diagnosticRetentionDays: number
-  private readonly maxTechnicalRows: number
-  private readonly pruneBatchSize: number
   private readonly errorThrottleWindowMs: number
-  private insertsSincePrune = 0
-  private retryTimer: NodeJS.Timeout | null = null
+  private readonly maxOpenSpanIds: number
+  private readonly pendingRequests = new Map<number, PendingRequest>()
+  private worker: Worker | null = null
+  private workerExitWaiter: Promise<void> = Promise.resolve()
+  private resolveWorkerExit: (() => void) | null = null
   private errorThrottleTimer: NodeJS.Timeout | null = null
-  private writeError: Error | null = null
+  private nextRequestId = 1
+  private restartCount = 0
+  private closed = false
+  private closePromise: Promise<void> | null = null
 
   constructor(userDataPath: string, appName: string, options: ObservationStoreOptions = {}) {
-    this.diagnosticRetentionDays = options.diagnosticRetentionDays ?? defaultDiagnosticRetentionDays
-    this.maxTechnicalRows = options.maxTechnicalRows ?? defaultMaxTechnicalRows
-    this.pruneBatchSize = Math.max(1, options.pruneBatchSize ?? defaultPruneBatchSize)
     this.errorThrottleWindowMs = Math.max(0, options.errorThrottleWindowMs ?? defaultErrorThrottleWindowMs)
-    const startupBusyTimeoutMs = Math.max(0, options.startupBusyTimeoutMs ?? defaultStartupBusyTimeoutMs)
-    mkdirSync(userDataPath, { recursive: true, mode: 0o700 })
-    this.databasePath = join(userDataPath, observationDatabaseFileName(appName))
-    this.database = new Sqlite(this.databasePath)
-    // 启动初始化阶段允许短暂等待（如更新重启交接或外部短锁），结束后立即归零以免运行时阻塞主线程 Knex 事务。
-    this.database.pragma(`busy_timeout = ${startupBusyTimeoutMs}`)
-    try {
-      if (this.readPragmaNumber('page_count') === 0) {
-        // 对新建数据库提前开启 INCREMENTAL，后续增量清理即可释放空页，避免库文件长期只增不减。
-        this.database.pragma('auto_vacuum = INCREMENTAL')
-      }
-      this.database.pragma('journal_mode = WAL')
-      this.database.pragma('foreign_keys = ON')
-      this.database.exec(`
-        CREATE TABLE IF NOT EXISTS observation_records (
-          id TEXT PRIMARY KEY, timestamp TEXT NOT NULL, ended_at TEXT,
-          source TEXT NOT NULL, operation TEXT NOT NULL, category TEXT NOT NULL,
-          capability TEXT, method TEXT, risk TEXT NOT NULL,
-          task_id TEXT, run_id TEXT, request_id TEXT, approval_id TEXT,
-          error_code TEXT, grant_id TEXT, relative_path TEXT,
-          outcome TEXT NOT NULL, summary TEXT NOT NULL, metadata TEXT,
-          record_kind TEXT NOT NULL DEFAULT 'activity', visibility TEXT NOT NULL DEFAULT 'activity',
-          trace_id TEXT, span_id TEXT, parent_span_id TEXT,
-          level TEXT, component TEXT, plugin_id TEXT, plugin_version TEXT,
-          duration_ms INTEGER, event_name TEXT, error_message TEXT, error_name TEXT, error_stack TEXT, diagnostic_details TEXT,
-          session_id TEXT, evidence_origin TEXT NOT NULL DEFAULT 'host'
-        );
-        CREATE INDEX IF NOT EXISTS observation_time_idx ON observation_records(timestamp DESC, id DESC);
-        CREATE INDEX IF NOT EXISTS observation_diagnostic_time_idx ON observation_records(timestamp)
-          WHERE visibility = 'technical';
-        CREATE INDEX IF NOT EXISTS observation_category_time_idx ON observation_records(category, timestamp DESC);
-        CREATE INDEX IF NOT EXISTS observation_outcome_time_idx ON observation_records(outcome, timestamp DESC);
-        CREATE INDEX IF NOT EXISTS observation_trace_idx ON observation_records(trace_id, timestamp, id);
-        CREATE INDEX IF NOT EXISTS observation_parent_idx ON observation_records(parent_span_id);
-        CREATE INDEX IF NOT EXISTS observation_request_idx ON observation_records(request_id);
-        CREATE UNIQUE INDEX IF NOT EXISTS observation_span_idx ON observation_records(span_id) WHERE span_id IS NOT NULL;
-      `)
-      this.database.prepare(`UPDATE observation_records SET outcome = 'interrupted', ended_at = ?,
-        error_code = 'process_interrupted', error_message = 'The process exited before this call completed.'
-        WHERE record_kind = 'span' AND outcome = 'running'`).run(new Date().toISOString())
-      try {
-        this.prune(true)
-      } catch (error) {
-        const message = error instanceof Error ? error.message : String(error)
-        process.stderr.write(`Observation startup prune skipped: ${message}\n`)
-      }
-    } finally {
-      // A synchronous wait would deadlock Main while Knex owns a write transaction.
-      this.database.pragma('busy_timeout = 0')
+    this.maxOpenSpanIds = Math.max(1, options.maxOpenSpanIds ?? defaultMaxOpenSpanIds)
+    this.engineOptions = {
+      ...(options.diagnosticRetentionDays !== undefined ? { diagnosticRetentionDays: options.diagnosticRetentionDays } : {}),
+      ...(options.maxTechnicalRows !== undefined ? { maxTechnicalRows: options.maxTechnicalRows } : {}),
+      ...(options.pruneBatchSize !== undefined ? { pruneBatchSize: options.pruneBatchSize } : {}),
+      ...(options.startupBusyTimeoutMs !== undefined ? { startupBusyTimeoutMs: options.startupBusyTimeoutMs } : {}),
     }
-    if (process.platform !== 'win32') chmodSync(this.databasePath, 0o600)
+    this.databasePath = join(userDataPath, observationDatabaseFileName(appName))
+    this.legacyDatabasePath = join(userDataPath, seedDatabaseFileName(appName))
+    this.startWorker()
   }
 
-  interruptOpenSpans(pluginId?: string, code = 'process_interrupted', message = 'The process exited before this call completed.') {
-    for (const [spanId, owner] of this.spanIds) if (!pluginId || owner.pluginId === pluginId) this.spanIds.delete(spanId)
-    this.enqueue(() => {
-      this.database.prepare(`UPDATE observation_records SET outcome = 'interrupted', ended_at = ?,
-        error_code = ?, error_message = ? WHERE record_kind = 'span' AND outcome = 'running'
-        AND (? IS NULL OR plugin_id = ?)`)
-        .run(new Date().toISOString(), code, message, pluginId || null, pluginId || null)
+  private startWorker() {
+    if (this.closed) return
+    const worker = createObservationWorker({
+      databasePath: this.databasePath,
+      legacyDatabasePath: this.legacyDatabasePath,
+      options: this.engineOptions,
+    })
+    this.worker = worker
+    this.workerExitWaiter = new Promise<void>((resolve) => {
+      this.resolveWorkerExit = resolve
+    })
+
+    worker.on('message', (raw: unknown) => {
+      if (!raw || typeof raw !== 'object') return
+      const response = raw as ObservationWorkerResponse
+      if (response.type !== 'response') return
+      const pending = this.pendingRequests.get(response.requestId)
+      if (!pending) return
+      this.pendingRequests.delete(response.requestId)
+      if (pending.timer) clearTimeout(pending.timer)
+      if (response.ok) {
+        pending.resolve(response.result)
+      } else {
+        const error = Object.assign(new Error(response.error || 'Observation worker request failed.'), {
+          ...(response.code ? { code: response.code } : {}),
+        })
+        pending.reject(error)
+      }
+    })
+
+    worker.on('error', (error) => {
+      const message = error instanceof Error ? error.stack || error.message : String(error)
+      process.stderr.write(`Observation worker error: ${message}\n`)
+      this.rejectPendingRequests(error instanceof Error ? error : new Error(String(error)))
+    })
+
+    worker.on('exit', (code) => {
+      if (this.worker === worker) {
+        this.worker = null
+      }
+      this.resolveWorkerExit?.()
+      this.resolveWorkerExit = null
+      if (!this.closed) {
+        this.rejectPendingRequests(new Error(`Observation worker exited unexpectedly with code ${code}.`))
+        if (this.restartCount < maxWorkerRestarts) {
+          this.restartCount += 1
+          process.stderr.write(
+            `Observation worker exited unexpectedly (code ${code}); restarting (${this.restartCount}/${maxWorkerRestarts}).\n`,
+          )
+          this.startWorker()
+        }
+      }
     })
   }
 
-  private enqueue(write: () => void) {
-    this.pendingWrites.push(write)
-    this.drain()
-  }
-
-  private readPragmaNumber(name: string): number {
-    const result = this.database.pragma(name)
-    if (typeof result === 'number') return result
-    if (Array.isArray(result) && result.length > 0 && result[0] && typeof result[0] === 'object') {
-      const value = (result[0] as Record<string, unknown>)[name]
-      return typeof value === 'number' ? value : 0
-    }
-    return 0
-  }
-
-  /** Expire technical diagnostics and enforce row cap without removing user activities or retained span ancestry. */
-  private prune(drainAll = false) {
-    const cutoff = new Date(Date.now() - this.diagnosticRetentionDays * 86_400_000).toISOString()
-    let deletedTotal = 0
-    if (drainAll) {
-      deletedTotal += this.database.prepare(`
-        WITH RECURSIVE expired(id, span_id, parent_span_id) AS MATERIALIZED (
-          SELECT id, span_id, parent_span_id FROM observation_records
-          WHERE visibility = 'technical' AND timestamp < ? AND outcome != 'running'
-          AND (trace_id IS NULL OR trace_id NOT IN (
-            SELECT trace_id FROM observation_records INDEXED BY observation_outcome_time_idx
-            WHERE outcome = 'running' AND trace_id IS NOT NULL
-          ))
-        ), retained_parents(span_id) AS (
-          SELECT expired.span_id FROM expired
-          JOIN observation_records AS child ON child.parent_span_id = expired.span_id
-          WHERE child.id NOT IN (SELECT id FROM expired)
-          UNION
-          SELECT expired.parent_span_id FROM expired
-          JOIN retained_parents ON expired.span_id = retained_parents.span_id
-          WHERE expired.parent_span_id IS NOT NULL
-        )
-        DELETE FROM observation_records
-        WHERE id IN (SELECT id FROM expired)
-        AND (span_id IS NULL OR span_id NOT IN (SELECT span_id FROM retained_parents))
-      `).run(cutoff).changes
-    } else {
-      deletedTotal += this.database.prepare(`
-        WITH RECURSIVE expired(id, span_id, parent_span_id) AS MATERIALIZED (
-          SELECT id, span_id, parent_span_id FROM observation_records
-          WHERE visibility = 'technical' AND timestamp < ? AND outcome != 'running'
-          AND (trace_id IS NULL OR trace_id NOT IN (
-            SELECT trace_id FROM observation_records INDEXED BY observation_outcome_time_idx
-            WHERE outcome = 'running' AND trace_id IS NOT NULL
-          ))
-          ORDER BY timestamp ASC, id ASC
-          LIMIT ?
-        ), retained_parents(span_id) AS (
-          SELECT expired.span_id FROM expired
-          JOIN observation_records AS child ON child.parent_span_id = expired.span_id
-          WHERE child.id NOT IN (SELECT id FROM expired)
-          UNION
-          SELECT expired.parent_span_id FROM expired
-          JOIN retained_parents ON expired.span_id = retained_parents.span_id
-          WHERE expired.parent_span_id IS NOT NULL
-        )
-        DELETE FROM observation_records
-        WHERE id IN (SELECT id FROM expired)
-        AND (span_id IS NULL OR span_id NOT IN (SELECT span_id FROM retained_parents))
-      `).run(cutoff, this.pruneBatchSize).changes
-    }
-
-    if (this.maxTechnicalRows >= 0) {
-      const countRow = this.database
-        .prepare(`SELECT COUNT(*) AS total FROM observation_records WHERE visibility = 'technical'`)
-        .get()
-      const technicalTotal = typeof countRow?.total === 'number' ? countRow.total : 0
-      const excess = technicalTotal - this.maxTechnicalRows
-      if (excess > 0) {
-        const overflowLimit = drainAll ? excess : Math.min(excess, this.pruneBatchSize)
-        deletedTotal += this.database.prepare(`
-          WITH RECURSIVE overflow(id, span_id, parent_span_id) AS MATERIALIZED (
-            SELECT id, span_id, parent_span_id FROM observation_records
-            WHERE visibility = 'technical' AND outcome != 'running'
-            AND (trace_id IS NULL OR trace_id NOT IN (
-              SELECT trace_id FROM observation_records INDEXED BY observation_outcome_time_idx
-              WHERE outcome = 'running' AND trace_id IS NOT NULL
-            ))
-            ORDER BY timestamp ASC, id ASC
-            LIMIT ?
-          ), retained_parents(span_id) AS (
-            SELECT overflow.span_id FROM overflow
-            JOIN observation_records AS child ON child.parent_span_id = overflow.span_id
-            WHERE child.id NOT IN (SELECT id FROM overflow)
-            UNION
-            SELECT overflow.parent_span_id FROM overflow
-            JOIN retained_parents ON overflow.span_id = retained_parents.span_id
-            WHERE overflow.parent_span_id IS NOT NULL
-          )
-          DELETE FROM observation_records
-          WHERE id IN (SELECT id FROM overflow)
-          AND (span_id IS NULL OR span_id NOT IN (SELECT span_id FROM retained_parents))
-        `).run(overflowLimit).changes
-      }
-    }
-
-    if (drainAll) {
-      const freelistBytes = this.readPragmaNumber('freelist_count') * this.readPragmaNumber('page_size')
-      const autoVacuumMode = this.readPragmaNumber('auto_vacuum')
-      if (autoVacuumMode === 0 && (deletedTotal >= this.pruneBatchSize || freelistBytes >= vacuumFreelistThresholdBytes)) {
-        // 历史旧库一次性切换为 INCREMENTAL 并压缩回收磁盘页，仅在积压清理或空页较多时触发。
-        this.database.pragma('auto_vacuum = INCREMENTAL')
-        this.database.exec('VACUUM')
-      } else if (deletedTotal > 0 || freelistBytes >= vacuumFreelistThresholdBytes) {
-        if (autoVacuumMode === 2) this.database.pragma('incremental_vacuum(2000)')
-        this.database.pragma('wal_checkpoint(TRUNCATE)')
-      }
-    } else if (deletedTotal >= this.pruneBatchSize && this.readPragmaNumber('auto_vacuum') === 2) {
-      this.database.pragma('incremental_vacuum(500)')
+  private rejectPendingRequests(error: Error) {
+    for (const [requestId, pending] of this.pendingRequests) {
+      this.pendingRequests.delete(requestId)
+      if (pending.timer) clearTimeout(pending.timer)
+      pending.reject(error)
     }
   }
 
-  private drain() {
-    while (this.pendingWrites.length) {
+  private ensureWorker(): Worker {
+    if (this.closed) throw new Error('Observation store is closed.')
+    if (!this.worker) this.startWorker()
+    if (!this.worker) throw new Error('Observation worker is unavailable.')
+    return this.worker
+  }
+
+  private postOneWay(message: ObservationWorkerIncomingMessage) {
+    if (this.closed) return
+    try {
+      this.ensureWorker().postMessage(message)
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error)
+      process.stderr.write(`Observation postMessage failed: ${detail}\n`)
+    }
+  }
+
+  private callWorker<T>(
+    createMessage: (requestId: number) => ObservationWorkerIncomingMessage,
+    timeoutMs = defaultRpcTimeoutMs,
+  ): Promise<T> {
+    const worker = this.ensureWorker()
+    const requestId = this.nextRequestId++
+    return new Promise<T>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        if (!this.pendingRequests.delete(requestId)) return
+        reject(new Error(`Observation storage request timed out after ${timeoutMs}ms.`))
+      }, timeoutMs)
+      timer.unref?.()
+      this.pendingRequests.set(requestId, {
+        resolve: resolve as (value: unknown) => void,
+        reject,
+        timer,
+      })
       try {
-        this.pendingWrites[0]!()
-        this.pendingWrites.shift()
+        worker.postMessage(createMessage(requestId))
       } catch (error) {
-        if (error && typeof error === 'object' && 'code' in error && error.code === 'SQLITE_BUSY') {
-          if (!this.retryTimer) this.retryTimer = setTimeout(() => { this.retryTimer = null; this.drain() }, 10)
-          return
-        }
-        this.pendingWrites.shift()
-        this.writeError = error instanceof Error ? error : new Error(String(error))
-        process.stderr.write(`Observation write failed: ${this.writeError.stack || this.writeError.message}\n`)
+        this.pendingRequests.delete(requestId)
+        clearTimeout(timer)
+        reject(error instanceof Error ? error : new Error(String(error)))
       }
-    }
-    if (this.flushWaiters.length) {
-      const error = this.writeError
-      this.writeError = null
-      for (const waiter of this.flushWaiters.splice(0)) error ? waiter.reject(error) : waiter.resolve()
-    }
+    })
+  }
+
+  interruptOpenSpans(
+    pluginId?: string,
+    code = 'process_interrupted',
+    message = 'The process exited before this call completed.',
+  ) {
+    for (const [spanId, owner] of this.spanIds) if (!pluginId || owner.pluginId === pluginId) this.spanIds.delete(spanId)
+    this.postOneWay({
+      type: 'interrupt_open_spans',
+      ...(pluginId ? { pluginId } : {}),
+      code,
+      message,
+    })
   }
 
   async flush() {
     this.flushErrorThrottleSummaries(true)
-    if (!this.pendingWrites.length) {
-      if (this.writeError) { const error = this.writeError; this.writeError = null; throw error }
-      return
-    }
-    await new Promise<void>((resolve, reject) => {
-      const waiter = { resolve: () => { clearTimeout(timer); resolve() },
-        reject: (error: Error) => { clearTimeout(timer); reject(error) } }
-      const timer = setTimeout(() => {
-        const index = this.flushWaiters.indexOf(waiter)
-        if (index >= 0) this.flushWaiters.splice(index, 1)
-        reject(new Error('Observation storage remained busy for 5 seconds.'))
-      }, 5_000)
-      this.flushWaiters.push(waiter)
-    })
+    if (this.closed) return
+    await this.callWorker<void>((requestId) => ({ type: 'flush', requestId }), defaultRpcTimeoutMs)
+  }
+
+  async waitForLegacyMigration(): Promise<LegacyMigrationResult> {
+    if (this.closed) return { status: 'failed', hadLegacyTable: false, copiedRows: 0, error: 'Observation store is closed.' }
+    return await this.callWorker<LegacyMigrationResult>(
+      (requestId) => ({ type: 'wait_legacy_migration', requestId }),
+      historyRpcTimeoutMs,
+    )
+  }
+
+  async loadRecentAudit(limit = 50): Promise<AuditEntry[]> {
+    return await this.callWorker<AuditEntry[]>((requestId) => ({
+      type: 'load_recent_audit',
+      requestId,
+      limit,
+    }))
+  }
+
+  async addAudit(input: Omit<AuditEntry, 'id' | 'timestamp'>): Promise<AuditEntry> {
+    return await this.callWorker<AuditEntry>((requestId) => ({
+      type: 'add_audit',
+      requestId,
+      input,
+    }))
+  }
+
+  async clearAudit(): Promise<void> {
+    this.flushErrorThrottleSummaries(true)
+    await this.callWorker<void>(
+      (requestId) => ({
+        type: 'clear_audit',
+        requestId,
+      }),
+      historyRpcTimeoutMs,
+    )
+  }
+
+  async queryAudit(input: AuditQueryInput = {}): Promise<AuditPage> {
+    this.flushErrorThrottleSummaries(true)
+    return await this.callWorker<AuditPage>(
+      (requestId) => ({
+        type: 'query_audit',
+        requestId,
+        input,
+      }),
+      historyRpcTimeoutMs,
+    )
+  }
+
+  async queryUsage(): Promise<UsageSummary> {
+    return await this.callWorker<UsageSummary>(
+      (requestId) => ({
+        type: 'query_usage',
+        requestId,
+      }),
+      historyRpcTimeoutMs,
+    )
+  }
+
+  async countAuditForDiagnostics(startAt: string, endAt: string): Promise<number> {
+    this.flushErrorThrottleSummaries(true)
+    return await this.callWorker<number>(
+      (requestId) => ({
+        type: 'count_diagnostics',
+        requestId,
+        startAt,
+        endAt,
+      }),
+      historyRpcTimeoutMs,
+    )
+  }
+
+  async fetchAuditForDiagnosticsPage(
+    startAt: string,
+    endAt: string,
+    cursor?: DiagnosticsCursor | null,
+    limit = 500,
+  ): Promise<{ entries: AuditEntry[]; nextCursor: DiagnosticsCursor | null; hasMore: boolean }> {
+    return await this.callWorker(
+      (requestId) => ({
+        type: 'fetch_diagnostics_page',
+        requestId,
+        startAt,
+        endAt,
+        cursor,
+        limit,
+      }),
+      historyRpcTimeoutMs,
+    )
   }
 
   private errorThrottleKey(input: DiagnosticInput): string {
@@ -331,7 +402,7 @@ export class ObservationStore {
   }
 
   private scheduleErrorThrottleTimer() {
-    if (this.errorThrottleTimer || this.errorThrottleWindowMs <= 0) return
+    if (this.closed || this.errorThrottleTimer || this.errorThrottleWindowMs <= 0) return
     const now = Date.now()
     let earliestExpiry = Number.POSITIVE_INFINITY
     for (const entry of this.errorThrottleMap.values()) {
@@ -357,11 +428,14 @@ export class ObservationStore {
       ...(entry.firstSuppressedAt ? { first_suppressed_at: entry.firstSuppressedAt } : {}),
       ...(entry.lastSuppressedAt ? { last_suppressed_at: entry.lastSuppressedAt } : {}),
     }
-    this.enqueueEventRecord({
-      ...entry.input,
-      error_stack: undefined,
-      details,
-    }, timestamp)
+    this.enqueueEventRecord(
+      {
+        ...entry.input,
+        error_stack: undefined,
+        details,
+      },
+      timestamp,
+    )
   }
 
   private flushErrorThrottleSummaries(forceAll: boolean) {
@@ -383,55 +457,93 @@ export class ObservationStore {
 
   private enqueueEventRecord(input: DiagnosticInput, timestamp = new Date().toISOString()): DiagnosticRecord {
     const event: DiagnosticRecord = {
-      schema_version: 1, event_id: randomUUID(), session_id: this.sessionId,
-      timestamp, ...input,
+      schema_version: 1,
+      event_id: randomUUID(),
+      session_id: this.sessionId,
+      timestamp,
+      ...input,
     }
     const isSpan = Boolean(input.span_id && input.phase)
-    const outcome = input.phase === 'started' ? 'running'
-      : input.phase === 'failed' || input.level === 'error' || input.level === 'fatal' ? 'failed' : 'allowed'
+    const outcome: PreparedRecordWrite['outcome'] =
+      input.phase === 'started'
+        ? 'running'
+        : input.phase === 'failed' || input.level === 'error' || input.level === 'fatal'
+          ? 'failed'
+          : 'allowed'
     const source = input.plugin_id ? 'plugin' : 'system'
-    const visibility = isSpan && ['capability.invoke', 'capability.execute', 'local_api.request'].includes(input.event)
-      && input.details?.activity_visibility !== 'technical' ? 'activity' : 'technical'
+    const visibility =
+      isSpan &&
+      ['capability.invoke', 'capability.execute', 'local_api.request'].includes(input.event) &&
+      input.details?.activity_visibility !== 'technical'
+        ? 'activity'
+        : 'technical'
     const category = input.plugin_id ? 'capabilities' : 'system'
-    const values = {
-      id: event.event_id, timestamp: event.timestamp, ended_at: input.phase && input.phase !== 'started' ? event.timestamp : null,
-      source, operation: input.operation || input.event, category, capability: null, method: null, risk: 'read',
-      task_id: null, run_id: null, request_id: input.request_id || null, approval_id: null,
-      error_code: input.error_code || null, grant_id: null, relative_path: null, outcome,
+    const diagnosticDetails = input.details ? JSON.stringify(input.details) : null
+    const values: Record<string, string | number | null> = {
+      id: event.event_id,
+      timestamp: event.timestamp,
+      ended_at: input.phase && input.phase !== 'started' ? event.timestamp : null,
+      source,
+      operation: input.operation || input.event,
+      category,
+      capability: null,
+      method: null,
+      risk: 'read',
+      task_id: null,
+      run_id: null,
+      request_id: input.request_id || null,
+      approval_id: null,
+      error_code: input.error_code || null,
+      grant_id: null,
+      relative_path: null,
+      outcome,
       summary: input.plugin_id ? `${input.plugin_id} · ${input.operation || input.event}` : input.message,
-      metadata: null, record_kind: isSpan ? 'span' : 'event', visibility,
-      trace_id: input.trace_id || null, span_id: input.span_id || null,
-      parent_span_id: input.parent_span_id || null, level: input.level,
-      component: input.source, plugin_id: input.plugin_id || null, plugin_version: input.plugin_version || null,
-      duration_ms: input.duration_ms ?? null, event_name: input.event, error_message: input.phase === 'failed' ? input.message : null,
+      metadata: null,
+      record_kind: isSpan ? 'span' : 'event',
+      visibility,
+      trace_id: input.trace_id || null,
+      span_id: input.span_id || null,
+      parent_span_id: input.parent_span_id || null,
+      level: input.level,
+      component: input.source,
+      plugin_id: input.plugin_id || null,
+      plugin_version: input.plugin_version || null,
+      duration_ms: input.duration_ms ?? null,
+      event_name: input.event,
+      error_message: input.phase === 'failed' ? input.message : null,
       error_name: input.error_name || null,
-      error_stack: input.error_stack || null, diagnostic_details: input.details ? JSON.stringify(input.details) : null,
-      session_id: this.sessionId, evidence_origin: input.evidence_origin || 'host',
+      error_stack: input.error_stack || null,
+      diagnostic_details: diagnosticDetails,
+      session_id: this.sessionId,
+      evidence_origin: input.evidence_origin || 'host',
     }
-    if (isSpan && input.phase === 'started') this.spanIds.set(input.span_id!, { eventId: event.event_id, pluginId: input.plugin_id })
+    if (isSpan && input.phase === 'started') {
+      if (this.spanIds.size >= this.maxOpenSpanIds && !this.spanIds.has(input.span_id!)) {
+        const oldestSpanId = this.spanIds.keys().next().value
+        if (oldestSpanId !== undefined) this.spanIds.delete(oldestSpanId)
+      }
+      this.spanIds.set(input.span_id!, { eventId: event.event_id, pluginId: input.plugin_id })
+    }
     const originalId = isSpan && input.phase !== 'started' ? this.spanIds.get(input.span_id!)?.eventId : undefined
-    this.enqueue(() => {
-      if (isSpan && input.phase !== 'started') {
-        const existing = this.database.prepare('SELECT id FROM observation_records WHERE span_id = ?').get(input.span_id!)
-        if (existing) {
-          this.database.prepare(`UPDATE observation_records SET ended_at = ?, outcome = ?, duration_ms = ?,
-            error_code = ?, error_message = ?, error_name = ?, error_stack = ?, diagnostic_details = ?, level = ?
-            WHERE span_id = ? AND outcome = 'running'`)
-            .run(event.timestamp, outcome, input.duration_ms ?? null, input.error_code || null,
-              input.phase === 'failed' ? input.message : null, input.error_name || null,
-              input.error_stack || null, values.diagnostic_details, input.level, input.span_id!)
-          this.spanIds.delete(input.span_id!)
-          return
-        }
-      }
-      const columns = Object.keys(values)
-      this.database.prepare(`INSERT INTO observation_records (${columns.join(', ')}) VALUES (${columns.map(() => '?').join(', ')})`)
-        .run(...Object.values(values))
-      if (++this.insertsSincePrune >= 500) {
-        this.insertsSincePrune = 0
-        this.prune()
-      }
-    })
+    if (isSpan && input.phase !== 'started' && input.span_id) {
+      this.spanIds.delete(input.span_id)
+    }
+
+    const payload: PreparedRecordWrite = {
+      values,
+      isSpanFinish: Boolean(isSpan && input.phase !== 'started'),
+      ...(input.span_id ? { spanId: input.span_id } : {}),
+      outcome,
+      durationMs: input.duration_ms ?? null,
+      errorCode: input.error_code || null,
+      errorMessage: input.phase === 'failed' ? input.message : null,
+      errorName: input.error_name || null,
+      errorStack: input.error_stack || null,
+      diagnosticDetails,
+      level: input.level,
+      timestamp: event.timestamp,
+    }
+    this.postOneWay({ type: 'record', payload })
     return originalId ? { ...event, event_id: originalId } : event
   }
 
@@ -490,13 +602,60 @@ export class ObservationStore {
     return this.enqueueEventRecord(input)
   }
 
-  async close() {
+  async close(): Promise<void> {
+    if (this.closePromise) return await this.closePromise
+    this.closePromise = this.performClose()
+    return await this.closePromise
+  }
+
+  private async performClose(): Promise<void> {
     if (this.errorThrottleTimer) {
       clearTimeout(this.errorThrottleTimer)
       this.errorThrottleTimer = null
     }
-    await this.flush()
-    if (this.retryTimer) clearTimeout(this.retryTimer)
-    this.database.close()
+    if (!this.closed) {
+      this.flushErrorThrottleSummaries(true)
+    }
+    const worker = this.worker
+    const exitWaiter = this.workerExitWaiter
+    this.closed = true
+    if (!worker) return
+
+    const requestId = this.nextRequestId++
+    const closeAck = new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.pendingRequests.delete(requestId)
+        reject(new Error('Observation worker close timed out.'))
+      }, closeRpcTimeoutMs)
+      timer.unref?.()
+      this.pendingRequests.set(requestId, {
+        resolve: () => resolve(),
+        reject,
+        timer,
+      })
+      try {
+        worker.postMessage({ type: 'close', requestId } satisfies ObservationWorkerIncomingMessage)
+      } catch (error) {
+        this.pendingRequests.delete(requestId)
+        clearTimeout(timer)
+        reject(error instanceof Error ? error : new Error(String(error)))
+      }
+    })
+
+    try {
+      await closeAck
+      await Promise.race([
+        exitWaiter,
+        new Promise<void>((resolve) => {
+          const timer = setTimeout(resolve, 1_000)
+          timer.unref?.()
+        }),
+      ])
+    } catch {
+      await worker.terminate().catch(() => undefined)
+    } finally {
+      this.rejectPendingRequests(new Error('Observation store closed.'))
+      if (this.worker === worker) this.worker = null
+    }
   }
 }
