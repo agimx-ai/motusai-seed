@@ -48,12 +48,14 @@ export type ObservationStoreOptions = {
   maxTechnicalRows?: number
   pruneBatchSize?: number
   errorThrottleWindowMs?: number
+  startupBusyTimeoutMs?: number
 }
 
 const defaultDiagnosticRetentionDays = 7
 const defaultMaxTechnicalRows = 50_000
 const defaultPruneBatchSize = 5_000
 const defaultErrorThrottleWindowMs = 60_000
+const defaultStartupBusyTimeoutMs = 5_000
 const maxThrottleKeys = 500
 const vacuumFreelistThresholdBytes = 32 * 1024 * 1024
 
@@ -104,43 +106,56 @@ export class ObservationStore {
     this.maxTechnicalRows = options.maxTechnicalRows ?? defaultMaxTechnicalRows
     this.pruneBatchSize = Math.max(1, options.pruneBatchSize ?? defaultPruneBatchSize)
     this.errorThrottleWindowMs = Math.max(0, options.errorThrottleWindowMs ?? defaultErrorThrottleWindowMs)
+    const startupBusyTimeoutMs = Math.max(0, options.startupBusyTimeoutMs ?? defaultStartupBusyTimeoutMs)
     mkdirSync(userDataPath, { recursive: true, mode: 0o700 })
     this.databasePath = join(userDataPath, observationDatabaseFileName(appName))
     this.database = new Sqlite(this.databasePath)
-    // 对新建数据库提前开启 INCREMENTAL，后续增量清理即可释放空页，避免库文件长期只增不减。
-    this.database.pragma('auto_vacuum = INCREMENTAL')
-    this.database.pragma('journal_mode = WAL')
-    this.database.pragma('foreign_keys = ON')
-    // A synchronous wait would deadlock Main while Knex owns a write transaction.
-    this.database.pragma('busy_timeout = 0')
-    this.database.exec(`
-      CREATE TABLE IF NOT EXISTS observation_records (
-        id TEXT PRIMARY KEY, timestamp TEXT NOT NULL, ended_at TEXT,
-        source TEXT NOT NULL, operation TEXT NOT NULL, category TEXT NOT NULL,
-        capability TEXT, method TEXT, risk TEXT NOT NULL,
-        task_id TEXT, run_id TEXT, request_id TEXT, approval_id TEXT,
-        error_code TEXT, grant_id TEXT, relative_path TEXT,
-        outcome TEXT NOT NULL, summary TEXT NOT NULL, metadata TEXT,
-        record_kind TEXT NOT NULL DEFAULT 'activity', visibility TEXT NOT NULL DEFAULT 'activity',
-        trace_id TEXT, span_id TEXT, parent_span_id TEXT,
-        level TEXT, component TEXT, plugin_id TEXT, plugin_version TEXT,
-        duration_ms INTEGER, event_name TEXT, error_message TEXT, error_name TEXT, error_stack TEXT, diagnostic_details TEXT,
-        session_id TEXT, evidence_origin TEXT NOT NULL DEFAULT 'host'
-      );
-      CREATE INDEX IF NOT EXISTS observation_time_idx ON observation_records(timestamp DESC, id DESC);
-      CREATE INDEX IF NOT EXISTS observation_diagnostic_time_idx ON observation_records(timestamp)
-        WHERE visibility = 'technical';
-      CREATE INDEX IF NOT EXISTS observation_category_time_idx ON observation_records(category, timestamp DESC);
-      CREATE INDEX IF NOT EXISTS observation_outcome_time_idx ON observation_records(outcome, timestamp DESC);
-      CREATE INDEX IF NOT EXISTS observation_trace_idx ON observation_records(trace_id, timestamp, id);
-      CREATE INDEX IF NOT EXISTS observation_parent_idx ON observation_records(parent_span_id);
-      CREATE INDEX IF NOT EXISTS observation_request_idx ON observation_records(request_id);
-      CREATE UNIQUE INDEX IF NOT EXISTS observation_span_idx ON observation_records(span_id) WHERE span_id IS NOT NULL;
-    `)
-    this.database.prepare(`UPDATE observation_records SET outcome = 'interrupted', ended_at = ?,
-      error_code = 'process_interrupted', error_message = 'The process exited before this call completed.'
-      WHERE record_kind = 'span' AND outcome = 'running'`).run(new Date().toISOString())
-    this.prune(true)
+    // 启动初始化阶段允许短暂等待（如更新重启交接或外部短锁），结束后立即归零以免运行时阻塞主线程 Knex 事务。
+    this.database.pragma(`busy_timeout = ${startupBusyTimeoutMs}`)
+    try {
+      if (this.readPragmaNumber('page_count') === 0) {
+        // 对新建数据库提前开启 INCREMENTAL，后续增量清理即可释放空页，避免库文件长期只增不减。
+        this.database.pragma('auto_vacuum = INCREMENTAL')
+      }
+      this.database.pragma('journal_mode = WAL')
+      this.database.pragma('foreign_keys = ON')
+      this.database.exec(`
+        CREATE TABLE IF NOT EXISTS observation_records (
+          id TEXT PRIMARY KEY, timestamp TEXT NOT NULL, ended_at TEXT,
+          source TEXT NOT NULL, operation TEXT NOT NULL, category TEXT NOT NULL,
+          capability TEXT, method TEXT, risk TEXT NOT NULL,
+          task_id TEXT, run_id TEXT, request_id TEXT, approval_id TEXT,
+          error_code TEXT, grant_id TEXT, relative_path TEXT,
+          outcome TEXT NOT NULL, summary TEXT NOT NULL, metadata TEXT,
+          record_kind TEXT NOT NULL DEFAULT 'activity', visibility TEXT NOT NULL DEFAULT 'activity',
+          trace_id TEXT, span_id TEXT, parent_span_id TEXT,
+          level TEXT, component TEXT, plugin_id TEXT, plugin_version TEXT,
+          duration_ms INTEGER, event_name TEXT, error_message TEXT, error_name TEXT, error_stack TEXT, diagnostic_details TEXT,
+          session_id TEXT, evidence_origin TEXT NOT NULL DEFAULT 'host'
+        );
+        CREATE INDEX IF NOT EXISTS observation_time_idx ON observation_records(timestamp DESC, id DESC);
+        CREATE INDEX IF NOT EXISTS observation_diagnostic_time_idx ON observation_records(timestamp)
+          WHERE visibility = 'technical';
+        CREATE INDEX IF NOT EXISTS observation_category_time_idx ON observation_records(category, timestamp DESC);
+        CREATE INDEX IF NOT EXISTS observation_outcome_time_idx ON observation_records(outcome, timestamp DESC);
+        CREATE INDEX IF NOT EXISTS observation_trace_idx ON observation_records(trace_id, timestamp, id);
+        CREATE INDEX IF NOT EXISTS observation_parent_idx ON observation_records(parent_span_id);
+        CREATE INDEX IF NOT EXISTS observation_request_idx ON observation_records(request_id);
+        CREATE UNIQUE INDEX IF NOT EXISTS observation_span_idx ON observation_records(span_id) WHERE span_id IS NOT NULL;
+      `)
+      this.database.prepare(`UPDATE observation_records SET outcome = 'interrupted', ended_at = ?,
+        error_code = 'process_interrupted', error_message = 'The process exited before this call completed.'
+        WHERE record_kind = 'span' AND outcome = 'running'`).run(new Date().toISOString())
+      try {
+        this.prune(true)
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error)
+        process.stderr.write(`Observation startup prune skipped: ${message}\n`)
+      }
+    } finally {
+      // A synchronous wait would deadlock Main while Knex owns a write transaction.
+      this.database.pragma('busy_timeout = 0')
+    }
     if (process.platform !== 'win32') chmodSync(this.databasePath, 0o600)
   }
 

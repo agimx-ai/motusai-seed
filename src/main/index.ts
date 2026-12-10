@@ -36,35 +36,12 @@ protocol.registerSchemesAsPrivileged([
   },
 ])
 const acquiredLock = app.requestSingleInstanceLock()
-if (!acquiredLock) app.quit()
-
-if (process.defaultApp && process.argv[1]) app.setAsDefaultProtocolClient(seedDeepLinkScheme, process.execPath, [resolve(process.argv[1])])
-else app.setAsDefaultProtocolClient(seedDeepLinkScheme)
-if (process.defaultApp && process.argv[1]) app.setAsDefaultProtocolClient(buildConfig.appId, process.execPath, [resolve(process.argv[1])])
-else app.setAsDefaultProtocolClient(buildConfig.appId)
-
 let mainWindow: BrowserWindow | null = null
 let flushMainWindowState: (() => void) | null = null
 let tray: Tray | null = null
 let quitting = false
 let runtime: SeedRuntime | null = null
-const diagnostics = new ObservationStore(app.getPath('userData'), buildConfig.appName)
-ipcMain.on('seed:diagnostic:renderer', (event, input: unknown) => {
-  if (event.sender !== mainWindow?.webContents || !input || typeof input !== 'object') return
-  const record = input as Record<string, unknown>
-  if (!['renderer.error', 'renderer.unhandled_rejection'].includes(String(record.event))) return
-  diagnostics.record({ level: 'error', source: 'renderer', event: String(record.event),
-    message: String(record.message || ''),
-    ...(typeof record.error_name === 'string' ? { error_name: record.error_name } : {}),
-    ...(typeof record.error_stack === 'string' ? { error_stack: record.error_stack } : {}),
-  })
-})
-process.on('uncaughtExceptionMonitor', (error) => diagnostics.record({ level: 'fatal', source: 'main', event: 'process.uncaught_exception', ...errorDetails(error) }))
-process.on('unhandledRejection', (reason) => {
-  diagnostics.record({ level: 'fatal', source: 'main', event: 'process.unhandled_rejection', ...errorDetails(reason) })
-  process.exitCode = 1
-  setImmediate(() => process.exit(1))
-})
+let diagnostics: ObservationStore | null = null
 let languagePreference: SeedLanguagePreference = 'system'
 let shutdownComplete = false
 let shutdownPromise: Promise<void> | null = null
@@ -200,7 +177,7 @@ function createWindow() {
     return { action: 'deny' }
   })
   window.webContents.on('render-process-gone', (_event, details) => {
-    diagnostics.record({ level: 'fatal', source: 'renderer', event: 'process.gone', message: details.reason, details: { exit_code: details.exitCode } })
+    diagnostics?.record({ level: 'fatal', source: 'renderer', event: 'process.gone', message: details.reason, details: { exit_code: details.exitCode } })
   })
   window.webContents.on('will-navigate', (event, url) => {
     const allowed = url.startsWith('file://') || Boolean(process.env.VITE_DEV_SERVER_URL && url.startsWith(process.env.VITE_DEV_SERVER_URL))
@@ -313,88 +290,116 @@ function setLanguagePreference(preference: SeedLanguagePreference) {
   if (tray) updateTrayMenu()
 }
 
-app.on('open-url', (event, url) => {
-  event.preventDefault()
-  handleDeepLink(url)
-})
+function bootPrimaryInstance() {
+  if (process.defaultApp && process.argv[1]) app.setAsDefaultProtocolClient(seedDeepLinkScheme, process.execPath, [resolve(process.argv[1])])
+  else app.setAsDefaultProtocolClient(seedDeepLinkScheme)
+  if (process.defaultApp && process.argv[1]) app.setAsDefaultProtocolClient(buildConfig.appId, process.execPath, [resolve(process.argv[1])])
+  else app.setAsDefaultProtocolClient(buildConfig.appId)
 
-app.on('second-instance', (_event, commandLine) => {
-  const pluginOAuthCallback = commandLine.find((value) => value.startsWith(`${buildConfig.appId}:/plugin/oauth/callback`))
-  if (pluginOAuthCallback) {
-    handleDeepLink(pluginOAuthCallback)
-    return
-  }
-  const oauthCallback = commandLine.find((value) => value.startsWith(`${buildConfig.appId}:/oauth/callback`))
-  if (oauthCallback) {
-    handleDeepLink(oauthCallback)
-    return
-  }
-  const request = seedDeepLinkFromArguments(commandLine)
-  if (request) {
-    handleNavigationRequest(request)
-    return
-  }
-  showMainWindow()
-})
-
-app.whenReady().then(async () => {
-  registerPluginViewProtocol(session.defaultSession)
-  registerWorkbenchSandboxProtocol(session.defaultSession, async (appId, source) => {
-    if (!runtime) return null
-    return await runtime.getWorkbenchBundle(appId, source)
+  const store = (diagnostics = new ObservationStore(app.getPath('userData'), buildConfig.appName))
+  ipcMain.on('seed:diagnostic:renderer', (event, input: unknown) => {
+    if (event.sender !== mainWindow?.webContents || !input || typeof input !== 'object') return
+    const record = input as Record<string, unknown>
+    if (!['renderer.error', 'renderer.unhandled_rejection'].includes(String(record.event))) return
+    store.record({ level: 'error', source: 'renderer', event: String(record.event),
+      message: String(record.message || ''),
+      ...(typeof record.error_name === 'string' ? { error_name: record.error_name } : {}),
+      ...(typeof record.error_stack === 'string' ? { error_stack: record.error_stack } : {}),
+    })
   })
-  session.defaultSession.webRequest.onHeadersReceived((details, callback) => {
-    if (!shouldApplyProductHostCsp(details.url, process.env.VITE_DEV_SERVER_URL)) {
-      callback({ responseHeaders: details.responseHeaders })
+  process.on('uncaughtExceptionMonitor', (error) => store.record({ level: 'fatal', source: 'main', event: 'process.uncaught_exception', ...errorDetails(error) }))
+  process.on('unhandledRejection', (reason) => {
+    store.record({ level: 'fatal', source: 'main', event: 'process.unhandled_rejection', ...errorDetails(reason) })
+    process.exitCode = 1
+    setImmediate(() => process.exit(1))
+  })
+
+  app.on('open-url', (event, url) => {
+    event.preventDefault()
+    handleDeepLink(url)
+  })
+
+  app.on('second-instance', (_event, commandLine) => {
+    const pluginOAuthCallback = commandLine.find((value) => value.startsWith(`${buildConfig.appId}:/plugin/oauth/callback`))
+    if (pluginOAuthCallback) {
+      handleDeepLink(pluginOAuthCallback)
       return
     }
-    callback({
-      responseHeaders: {
-        ...details.responseHeaders,
-        'Content-Security-Policy': [pluginHostContentSecurityPolicy('product', details, process.env.VITE_DEV_SERVER_URL)],
-      },
-    })
+    const oauthCallback = commandLine.find((value) => value.startsWith(`${buildConfig.appId}:/oauth/callback`))
+    if (oauthCallback) {
+      handleDeepLink(oauthCallback)
+      return
+    }
+    const request = seedDeepLinkFromArguments(commandLine)
+    if (request) {
+      handleNavigationRequest(request)
+      return
+    }
+    showMainWindow()
   })
-  session.defaultSession.setPermissionRequestHandler((_webContents, _permission, callback) => callback(false))
-  createApplicationMenu()
-  mainWindow = createWindow()
-  createTray()
-  runtime = new SeedRuntime(() => mainWindow, setLanguagePreference, () => { quitting = true }, updateTrayMenu, diagnostics)
-  registerIpc(runtime)
-  await runtime.initialize()
-  powerMonitor.on('resume', () => runtime?.resumeNetworkConnections())
-  if (pendingOAuthCallback) {
-    const callback = pendingOAuthCallback
-    pendingOAuthCallback = ''
-    runtime.handleOAuthCallback(callback)
-  }
-  if (pendingNavigation) {
-    const request = pendingNavigation
-    pendingNavigation = null
-    await runtime.requestNavigation(request)
-  }
-})
 
-app.on('before-quit', (event) => {
-  quitting = true
-  if (shutdownComplete) return
-  event.preventDefault()
-  flushMainWindowState?.()
-  mainWindow?.hide()
-  nativeTheme.off('updated', refreshTrayIcon)
-  tray?.destroy()
-  tray = null
-  shutdownPromise ??= (runtime?.stop() ?? Promise.resolve())
-    .catch((error) => console.error('Seed shutdown failed', error))
-    .finally(async () => {
-      try { await diagnostics.close() } catch (error) { console.error('Seed observation store close failed', error) }
-      shutdownComplete = true
-      app.quit()
+  app.whenReady().then(async () => {
+    registerPluginViewProtocol(session.defaultSession)
+    registerWorkbenchSandboxProtocol(session.defaultSession, async (appId, source) => {
+      if (!runtime) return null
+      return await runtime.getWorkbenchBundle(appId, source)
     })
-})
+    session.defaultSession.webRequest.onHeadersReceived((details, callback) => {
+      if (!shouldApplyProductHostCsp(details.url, process.env.VITE_DEV_SERVER_URL)) {
+        callback({ responseHeaders: details.responseHeaders })
+        return
+      }
+      callback({
+        responseHeaders: {
+          ...details.responseHeaders,
+          'Content-Security-Policy': [pluginHostContentSecurityPolicy('product', details, process.env.VITE_DEV_SERVER_URL)],
+        },
+      })
+    })
+    session.defaultSession.setPermissionRequestHandler((_webContents, _permission, callback) => callback(false))
+    createApplicationMenu()
+    mainWindow = createWindow()
+    createTray()
+    runtime = new SeedRuntime(() => mainWindow, setLanguagePreference, () => { quitting = true }, updateTrayMenu, store)
+    registerIpc(runtime)
+    await runtime.initialize()
+    powerMonitor.on('resume', () => runtime?.resumeNetworkConnections())
+    if (pendingOAuthCallback) {
+      const callback = pendingOAuthCallback
+      pendingOAuthCallback = ''
+      runtime.handleOAuthCallback(callback)
+    }
+    if (pendingNavigation) {
+      const request = pendingNavigation
+      pendingNavigation = null
+      await runtime.requestNavigation(request)
+    }
+  })
 
-app.on('activate', () => {
-  if (!mainWindow) mainWindow = createWindow()
-  mainWindow.show()
-  runtime?.handleMainWindowFocused()
-})
+  app.on('before-quit', (event) => {
+    quitting = true
+    if (shutdownComplete) return
+    event.preventDefault()
+    flushMainWindowState?.()
+    mainWindow?.hide()
+    nativeTheme.off('updated', refreshTrayIcon)
+    tray?.destroy()
+    tray = null
+    shutdownPromise ??= (runtime?.stop() ?? Promise.resolve())
+      .catch((error) => console.error('Seed shutdown failed', error))
+      .finally(async () => {
+        try { await store.close() } catch (error) { console.error('Seed observation store close failed', error) }
+        shutdownComplete = true
+        app.quit()
+      })
+  })
+
+  app.on('activate', () => {
+    if (!mainWindow) mainWindow = createWindow()
+    mainWindow.show()
+    runtime?.handleMainWindowFocused()
+  })
+}
+
+if (!acquiredLock) app.quit()
+else bootPrimaryInstance()

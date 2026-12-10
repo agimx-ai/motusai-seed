@@ -1,7 +1,8 @@
 import { mkdtemp, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { Worker } from 'node:worker_threads'
+import { describe, expect, it, vi } from 'vitest'
 import createKnex from 'knex'
 import { SeedStore } from './store'
 import { ObservationStore, errorDetails } from './observation-store'
@@ -377,6 +378,64 @@ describe('ObservationStore', () => {
     } finally {
       await knex.destroy()
       await observations.close()
+      await rm(directory, { recursive: true, force: true })
+    }
+  })
+
+  it('waits out transient startup database locks via startupBusyTimeoutMs and resets busy_timeout to 0 afterwards', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'seed-observations-'))
+    const seed = new ObservationStore(directory, 'MotusAI Seed')
+    const dbPath = seed.databasePath
+    await seed.close()
+
+    const workerCode = `
+      const { parentPort, workerData } = require('node:worker_threads');
+      const Sqlite = require('better-sqlite3');
+      const db = new Sqlite(workerData.dbPath);
+      db.exec('BEGIN EXCLUSIVE');
+      parentPort.postMessage('locked');
+      setTimeout(() => {
+        db.exec('COMMIT');
+        db.close();
+        parentPort.postMessage('released');
+      }, 150);
+    `
+    const worker = new Worker(workerCode, { eval: true, workerData: { dbPath } })
+    try {
+      await new Promise<void>((resolve, reject) => {
+        worker.once('message', (msg) => (msg === 'locked' ? resolve() : reject(new Error(String(msg)))))
+        worker.once('error', reject)
+      })
+
+      const store = new ObservationStore(directory, 'MotusAI Seed', { startupBusyTimeoutMs: 2_000 })
+      try {
+        const checker = (store as unknown as { database: { pragma(sql: string): Array<{ timeout?: number }> } }).database
+        expect(checker.pragma('busy_timeout')).toEqual([{ timeout: 0 }])
+      } finally {
+        await store.close()
+      }
+    } finally {
+      await worker.terminate()
+      await rm(directory, { recursive: true, force: true })
+    }
+  })
+
+  it('skips startup prune gracefully without crashing if startup prune hits SQLITE_BUSY', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'seed-observations-'))
+    const stderrSpy = vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
+    const pruneSpy = vi
+      .spyOn(ObservationStore.prototype as unknown as { prune: (drainAll?: boolean) => void }, 'prune')
+      .mockImplementation(() => {
+        throw Object.assign(new Error('database is locked'), { code: 'SQLITE_BUSY' })
+      })
+    try {
+      const store = new ObservationStore(directory, 'MotusAI Seed')
+      await store.close()
+      expect(pruneSpy).toHaveBeenCalledWith(true)
+      expect(stderrSpy).toHaveBeenCalledWith(expect.stringContaining('Observation startup prune skipped: database is locked'))
+    } finally {
+      pruneSpy.mockRestore()
+      stderrSpy.mockRestore()
       await rm(directory, { recursive: true, force: true })
     }
   })
