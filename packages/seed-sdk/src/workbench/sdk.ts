@@ -16,14 +16,17 @@ import type {
   ItemsQueryResult,
   UploadedFileMeta,
 } from '../edge/types.js';
-import type {
-  CloudDataRecord,
-  DatasetAssetResult,
-  DatasetAssetWireResult,
-  DatasetQuery,
-  WorkbenchBridgeRequest,
-  WorkbenchCopilotActionDescriptor,
-  WorkbenchDataInvalidationEvent,
+import {
+  normalizeWorkbenchBadgePayload,
+  type CloudDataRecord,
+  type DatasetAssetResult,
+  type DatasetAssetWireResult,
+  type DatasetQuery,
+  type WorkbenchBadgeInput,
+  type WorkbenchBadgeOptions,
+  type WorkbenchBridgeRequest,
+  type WorkbenchCopilotActionDescriptor,
+  type WorkbenchDataInvalidationEvent,
 } from './contracts.js';
 
 export type WorkbenchBridgeTransport = (request: WorkbenchBridgeRequest) => Promise<unknown>;
@@ -241,6 +244,47 @@ export const toast = {
   error: (message: string) =>
     void invokeWorkbenchBridge({ type: 'ui.toast', tone: 'error', message }).catch(() => undefined),
 };
+
+/**
+ * Set or update the badge displayed on this workbench's sidebar icon.
+ * Passing `0`, negative numbers, `null`, or `undefined` (without `dot: true`) clears the badge.
+ */
+export function setWorkbenchBadge(input: WorkbenchBadgeInput, options?: WorkbenchBadgeOptions): void {
+  const payload = normalizeWorkbenchBadgePayload(input, options);
+  void invokeWorkbenchBridge({
+    type: 'ui.badge',
+    count: payload.count,
+    dot: payload.dot,
+    tone: payload.tone,
+    autoClearOnFocus: payload.autoClearOnFocus,
+  }).catch(() => undefined);
+}
+
+/** Clear any active badge from this workbench's sidebar icon. */
+export function clearWorkbenchBadge(): void {
+  void invokeWorkbenchBridge({ type: 'ui.badge', count: 0, dot: false }).catch(() => undefined);
+}
+
+/** Declaratively synchronize this workbench's sidebar icon badge with React state and clear on unmount. */
+export function useWorkbenchBadge(input: WorkbenchBadgeInput, options?: WorkbenchBadgeOptions): void {
+  const { count, dot, tone, autoClearOnFocus } = normalizeWorkbenchBadgePayload(input, options);
+
+  useEffect(() => {
+    void invokeWorkbenchBridge({
+      type: 'ui.badge',
+      count,
+      dot,
+      tone,
+      autoClearOnFocus,
+    }).catch(() => undefined);
+  }, [count, dot, tone, autoClearOnFocus]);
+
+  useEffect(() => {
+    return () => {
+      clearWorkbenchBadge();
+    };
+  }, []);
+}
 
 function matchesCollectionTarget(target: string | undefined, collection: string): boolean {
   if (!target) return true;

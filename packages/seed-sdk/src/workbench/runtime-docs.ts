@@ -70,9 +70,10 @@ export const WORKBENCH_AGENTS_MD = `# MotusAI Seed 个人工作台微应用开�
 - **SDK 仅负责通知**：在 \`i18n.ts\` 中用 \`i18next.createInstance().use(initReactI18next).init({ lng: getLocale(), fallbackLng: 'zh-CN', ... })\` 初始化独立实例，并调用 \`@workbench/sdk\` 的 \`onLocaleChange((lng) => { void i18n.changeLanguage(lng); })\` 监听宿主语言切换，根节点包一层 \`<I18nextProvider i18n={i18n}>\`；宿主切换语言时微应用会在不重载沙箱的前提下实时响应。
 - **禁止硬编码三元文案**：严禁在业务组件中写死单语文案，更禁止写 \`locale === 'en-US' ? '...' : '...'\`；\`@workbench/ui\` 内置原语（\`Pagination\`、\`DatePicker\`、\`MonthPicker\`、\`Combobox\`、\`DataTable\`、\`SearchInput\`、\`Chart\`、\`StatusBadge\` 等）会自动跟随宿主语言。
 
-## 业务助手集成
+## 业务助手与宿主提醒集成
 
-- 对包含筛选、表单录入、批量填报、状态切换或草稿保存的工作台，从 \`@workbench/sdk\` 引入 \`useWorkbenchContext\` 与 \`useWorkbenchAction\` 暴露当前关键筛选/汇总上下文与标准操作，让运行态业务助手与页面共享同一套校验和状态刷新。
+- **上下文与动作暴露**：对包含筛选、表单录入、批量填报、状态切换或草稿保存的工作台，从 \`@workbench/sdk\` 引入 \`useWorkbenchContext\` 与 \`useWorkbenchAction\` 暴露当前关键筛选/汇总上下文与标准操作，让运行态业务助手与页面共享同一套校验和状态刷新。
+- **侧边栏图标角标**：支持后台保活的工作台（如倒计时到期、预警阈值触发、待办/未读新增），可通过 \`useWorkbenchBadge(count, options?)\` 或 \`setWorkbenchBadge\` / \`clearWorkbenchBadge\` 在工作台图标右上角展示持久未读角标（\`count > 9\` 自动显示 \`9+\`，\`{ dot: true }\` 显示纯圆点，默认蓝色，支持 \`tone: 'info' | 'warning' | 'danger'\` 与 \`autoClearOnFocus: true\` 切回自动清零），避免用户不在电脑前时错过瞬时 \`toast\`。
 `;
 
 export const WORKBENCH_REACT_DTS = `// Built-in ambient declarations for Workbench React 19 / JSX / lucide-react / zod typechecking.
@@ -394,6 +395,28 @@ export const WORKBENCH_SDK_DTS = `declare module '@workbench/sdk' {
     warning: (message: string) => void;
     error: (message: string) => void;
   };
+  /** Badge tone on the workbench sidebar icon. Defaults to 'info' (blue). */
+  export type WorkbenchBadgeTone = 'danger' | 'info' | 'warning';
+  export type WorkbenchBadgeOptions = {
+    tone?: WorkbenchBadgeTone;
+    autoClearOnFocus?: boolean;
+  };
+  export type WorkbenchBadgeInput =
+    | number
+    | null
+    | undefined
+    | {
+        count?: number | null;
+        dot?: boolean;
+        tone?: WorkbenchBadgeTone;
+        autoClearOnFocus?: boolean;
+      };
+  /** Set or update the badge on this workbench's sidebar icon (> 9 renders 9+, 0 or empty clears). */
+  export function setWorkbenchBadge(input: WorkbenchBadgeInput, options?: WorkbenchBadgeOptions): void;
+  /** Clear any active badge from this workbench's sidebar icon. */
+  export function clearWorkbenchBadge(): void;
+  /** Synchronize this workbench's sidebar icon badge with React state and clear on unmount. */
+  export function useWorkbenchBadge(input: WorkbenchBadgeInput, options?: WorkbenchBadgeOptions): void;
 }
 `;
 

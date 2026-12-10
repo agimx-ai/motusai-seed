@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { seedI18nResources } from '../../i18n/resources';
 import type { WorkbenchCanvasSelection } from './workbench-canvas-context';
 import { WorkbenchSandboxFrame } from './WorkbenchSandboxFrame';
+import { workbenchSidebar } from './workbench-sidebar-store';
 
 if (typeof globalThis.ResizeObserver === 'undefined') {
   globalThis.ResizeObserver = class ResizeObserver {
@@ -22,6 +23,7 @@ describe('WorkbenchSandboxFrame protocol sandbox', () => {
   afterEach(() => {
     cleanup();
     vi.unstubAllGlobals();
+    workbenchSidebar.resetForTest();
   });
 
   it('mounts dedicated sandbox protocol URL without overlays, rejects foreign origins, and bridges RPC via SANDBOX_ORIGIN', async () => {
@@ -1404,5 +1406,144 @@ describe('WorkbenchSandboxFrame protocol sandbox', () => {
     expect(buf).toBeInstanceOf(ArrayBuffer);
     expect(Buffer.from(buf)).toEqual(sampleBytes);
     expect(transferables).toEqual([buf]);
+  });
+
+  it('bridges ui.badge RPCs to workbenchSidebar, auto-clears on focus when opted in, and clears on unmount', async () => {
+    workbenchSidebar.resetForTest({
+      loaded: true,
+      apps: [
+        {
+          id: 'app-badge',
+          name: '番茄时钟',
+          description: '',
+          icon: 'timer',
+          pinned: false,
+          order: 0,
+          updatedAt: '2026-12-10T00:00:00Z',
+        },
+      ],
+      activeAppId: 'app-badge',
+      creatingNew: false,
+    });
+    Object.defineProperty(window, 'motusWindow', { configurable: true, value: { platform: 'darwin' } });
+    Object.defineProperty(window, 'motusSeed', {
+      configurable: true,
+      value: {
+        workbenchCall: vi.fn().mockResolvedValue({}),
+        workbenchCopilotSync: vi.fn().mockResolvedValue(undefined),
+      },
+    });
+
+    const i18n = i18next.createInstance();
+    await i18n.init({
+      lng: 'zh-CN',
+      defaultNS: 'app',
+      fallbackLng: 'zh-CN',
+      resources: seedI18nResources,
+      interpolation: { escapeValue: false },
+    });
+
+    const renderFrame = (active: boolean) => (
+      <I18nextProvider i18n={i18n}>
+        <TooltipProvider>
+          <WorkbenchSandboxFrame
+            appId="app-badge"
+            active={active}
+            bundle={null}
+            resolvedTheme="light"
+            onRuntimeError={vi.fn()}
+            onRequestAutoFix={vi.fn()}
+            onRequestRollback={vi.fn()}
+          />
+        </TooltipProvider>
+      </I18nextProvider>
+    );
+
+    const { container, rerender, unmount } = render(renderFrame(false));
+    const iframe = container.querySelector('iframe') as HTMLIFrameElement;
+    const postMessage = vi.fn();
+    const fakeContentWindow = { postMessage } as unknown as Window;
+    Object.defineProperty(iframe, 'contentWindow', { configurable: true, value: fakeContentWindow });
+
+    // Background app sets autoClearOnFocus badge
+    await act(async () => {
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          origin: SANDBOX_ORIGIN,
+          source: fakeContentWindow,
+          data: {
+            channel: 'seed-workbench:rpc-request',
+            requestId: 'rpc-badge-1',
+            request: { type: 'ui.badge', count: 12, tone: 'warning', autoClearOnFocus: true },
+          },
+        }),
+      );
+      await Promise.resolve();
+    });
+
+    await waitFor(() =>
+      expect(postMessage.mock.calls.some((call) => call[0]?.requestId === 'rpc-badge-1')).toBe(true),
+    );
+    expect(workbenchSidebar.snapshot().badgesByAppId['app-badge']).toEqual({
+      count: 12,
+      dot: false,
+      tone: 'warning',
+      autoClearOnFocus: true,
+    });
+
+    // Switching back to active auto-clears
+    rerender(renderFrame(true));
+    expect(workbenchSidebar.snapshot().badgesByAppId['app-badge']).toBeUndefined();
+
+    // Setting an autoClearOnFocus badge while active clears on window focus
+    await act(async () => {
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          origin: SANDBOX_ORIGIN,
+          source: fakeContentWindow,
+          data: {
+            channel: 'seed-workbench:rpc-request',
+            requestId: 'rpc-badge-2',
+            request: { type: 'ui.badge', count: 0, dot: true, tone: 'danger', autoClearOnFocus: true },
+          },
+        }),
+      );
+      await Promise.resolve();
+    });
+    expect(workbenchSidebar.snapshot().badgesByAppId['app-badge']).toEqual({
+      count: 0,
+      dot: true,
+      tone: 'danger',
+      autoClearOnFocus: true,
+    });
+    act(() => {
+      window.dispatchEvent(new Event('focus'));
+    });
+    expect(workbenchSidebar.snapshot().badgesByAppId['app-badge']).toBeUndefined();
+
+    // Sticky badge remains across active toggle & window focus, then clears on unmount
+    await act(async () => {
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          origin: SANDBOX_ORIGIN,
+          source: fakeContentWindow,
+          data: {
+            channel: 'seed-workbench:rpc-request',
+            requestId: 'rpc-badge-3',
+            request: { type: 'ui.badge', count: 5, tone: 'danger', autoClearOnFocus: false },
+          },
+        }),
+      );
+      await Promise.resolve();
+    });
+    rerender(renderFrame(false));
+    rerender(renderFrame(true));
+    act(() => {
+      window.dispatchEvent(new Event('focus'));
+    });
+    expect(workbenchSidebar.snapshot().badgesByAppId['app-badge']?.count).toBe(5);
+
+    unmount();
+    expect(workbenchSidebar.snapshot().badgesByAppId['app-badge']).toBeUndefined();
   });
 });

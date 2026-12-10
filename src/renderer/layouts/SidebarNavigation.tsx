@@ -527,6 +527,7 @@ export function SidebarNavigation({
             mountedAppIds={workbenchState.mountedAppIds}
             runningAppIds={workbenchState.runningAppIds}
             pendingAskAppIds={workbenchState.pendingAskAppIds}
+            badgesByAppId={workbenchState.badgesByAppId}
             collapsedFolderIds={collapsedFolderIds}
             newFolderDraft={newFolderDraft}
             dragItem={dragItem}

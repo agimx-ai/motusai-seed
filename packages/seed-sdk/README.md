@@ -1877,11 +1877,33 @@ npx seed-workbench pack my-app ./dist/my-app.seedapp
 1. 在目标目录先运行 `npx seed-workbench init`（或 `create <appId>`）。
 2. 初始化后会自动生成工作区根文档 `AGENTS.md` 与 `_runtime/` 目录（包含 `workbench-react.d.ts`、`workbench-sdk.d.ts`、`workbench-ui.d.ts`、`ui-catalog.md`、`data-catalog.md`）。**请先完整阅读 `AGENTS.md` 和 `_runtime/` 契约再修改代码**。
 3. **沙箱导入约束**：工作台微应用运行在 Seed 客户端的受控沙箱中，应用源码（`apps/<appId>/*.tsx`）应从沙箱预置模块导入：
-   - 运行时钩子与能力：`@workbench/sdk`（`useTableQuery`、`useTableMutation`、`useKvState`、`useDatasetQuery`、`useCloudCollection`、`useWorkbenchContext`、`useWorkbenchAction`、`toast`、`getLocale`、`onLocaleChange`）
+   - 运行时钩子与能力：`@workbench/sdk`（`useTableQuery`、`useTableMutation`、`useKvState`、`useDatasetQuery`、`useCloudCollection`、`useWorkbenchContext`、`useWorkbenchAction`、`useWorkbenchBadge`、`setWorkbenchBadge`、`clearWorkbenchBadge`、`toast`、`getLocale`、`onLocaleChange`）
    - 界面组件与图表：`@workbench/ui`（`WorkbenchPage`、`PageHeader`、`Button`、`Input`、`Select`、`Checkbox`、`Combobox`、`DatePicker`、`DataTable`、`Pagination`、`Dialog`、`AlertDialog`、`BarChart`、`LineChart`、`PieChart`、`StatusBadge` 等）
    - 其他预置库：`react`、`react-dom`、`lucide-react`、`zod`、`i18next`、`react-i18next`
    - **禁止**在微应用代码内直接导入 `@motus-ai/seed-sdk`、`node:*` 或 Node 原生包。
 4. 每次改动后运行 `npx seed-workbench verify <appId>`，确认退出码为 `0` 后再运行 `npx seed-workbench pack <appId>` 生成 `.seedapp`，即可直接在 Seed 客户端「工作台 → 导入 `.seedapp`」中加载。
+
+### 工作台侧边栏图标角标（`@workbench/sdk`）
+
+针对后台保活运行的工作台（例如倒计时结束、预警阈值触发或待办/未读新增），可以通过角标 API 在 Seed 客户端侧边栏的工作台图标右上角展示持久未读提示，避免用户离开电脑时错过瞬时 `toast`：
+
+```tsx
+import { useWorkbenchBadge, setWorkbenchBadge, clearWorkbenchBadge } from '@workbench/sdk';
+
+// 1. 声明式绑定 React 状态（组件卸载时自动清零）
+useWorkbenchBadge(unreadCount, { autoClearOnFocus: true });
+
+// 2. 命令式设置数字 / 纯圆点 / 警示色
+setWorkbenchBadge(12); // 显示 "9+"（默认蓝色）
+setWorkbenchBadge({ dot: true, tone: 'warning' });
+setWorkbenchBadge({ count: 3, tone: 'danger', autoClearOnFocus: true });
+clearWorkbenchBadge();
+```
+
+- **数字与圆点**：支持 `0..999`，超过 `9` 自动展示 `9+`；传入 `0`、负数、`null` 或 `undefined`（未设 `dot: true`）即清除角标。同时传入大于 `0` 的 `count` 与 `dot: true` 时优先显示数字。
+- **色调（`tone`）**：支持 `'info'`（蓝色，默认）、`'warning'`（琥珀色）与 `'danger'`（红色）。
+- **自动清除生命周期**：设 `autoClearOnFocus: true` 时，在用户切回该工作台或客户端窗口重新获得焦点时自动清零；当工作台停止运行或微应用卸载时，角标也会自动回收。
+- **文件夹折叠与 Web 端降级**：工作台所在文件夹折叠时，客户端自动汇总子项角标数量（上限 `9+`）并按 `danger > warning > info` 取最高优先级色调；在 Edge Web 播放器（无侧边栏）中自动映射为浏览器标签页标题提示（`(N) 标题` / `● 标题`）。
 
 ### Node.js 编程接口（`@motus-ai/seed-sdk/workbench/tools`）
 
@@ -1965,7 +1987,7 @@ import type { EdgeCommand } from '@motus-ai/seed-sdk/edge';
 | `@motus-ai/seed-sdk/tools` | 插件构建、开发同步、打包与工具类型 | 插件构建脚本 |
 | `@motus-ai/seed-sdk/theme.css` / `styles.css` | 主题变量 / 组件样式 | 独立页面预览 |
 | `@motus-ai/seed-sdk/workbench` | 工作台前端 SDK、桥接协议契约、UI 组件与文档常量 | 宿主 / 沙箱运行时 |
-| `@motus-ai/seed-sdk/workbench/contracts` | `WorkbenchAppMetaSchema`、`DataCatalogSchema`、模板/表结构/查询契约与 Zod Schema | 宿主与构建校验 |
+| `@motus-ai/seed-sdk/workbench/contracts` | `WorkbenchAppMetaSchema`、`DataCatalogSchema`、`WorkbenchBridgeRequest`、`normalizeWorkbenchBadgePayload` 等契约、校验器与公共归一化函数 | 桌面端与 Web 端宿主 / 构建校验 |
 | `@motus-ai/seed-sdk/workbench/ui` | 面向工作台微应用的复合 UI 与图表组件集 | 宿主 / 沙箱运行时 |
 | `@motus-ai/seed-sdk/workbench/runtime-docs` | `WORKBENCH_AGENTS_MD`、`WORKBENCH_SDK_DTS`、`WORKBENCH_UI_DTS`、`WORKBENCH_UI_CATALOG_MD` 等只读契约生成常量 | 工作区初始化与校验 |
 | `@motus-ai/seed-sdk/workbench/tools` | `bootstrapWorkbench`、`generateWorkbenchAppFiles`、`verifyWorkbenchApp`、`packWorkbenchApp`、`inspectSeedAppArchive`、`installWorkbenchPackages` | Node.js 工作台工具脚本 |

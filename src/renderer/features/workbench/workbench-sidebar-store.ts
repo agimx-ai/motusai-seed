@@ -1,6 +1,9 @@
-import type {
-  WorkbenchManifestAppEntry,
-  WorkbenchManifestFolderEntry,
+import {
+  normalizeWorkbenchBadgePayload,
+  type WorkbenchBadgeInput,
+  type WorkbenchBadgeTone,
+  type WorkbenchManifestAppEntry,
+  type WorkbenchManifestFolderEntry,
 } from '@motus-ai/seed-sdk/workbench/contracts';
 import type { WorkbenchAssistantProfile } from '../../../shared/agent-runtime';
 import type { WorkbenchSnapshot } from '../../../shared/workbench';
@@ -41,6 +44,13 @@ export type WorkbenchSidebarAction =
   | { type: 'stop'; appId?: string }
   | { type: 'delete' };
 
+export type WorkbenchAppBadge = {
+  count: number;
+  dot: boolean;
+  tone: WorkbenchBadgeTone;
+  autoClearOnFocus: boolean;
+};
+
 export type WorkbenchSidebarState = {
   apps: readonly WorkbenchManifestAppEntry[];
   folders: readonly WorkbenchManifestFolderEntry[];
@@ -53,6 +63,7 @@ export type WorkbenchSidebarState = {
   pendingAskAppIds: readonly string[];
   cloudDirtyAppIds: readonly string[];
   mountedAppIds: readonly string[];
+  badgesByAppId: Readonly<Record<string, WorkbenchAppBadge>>;
   loaded: boolean;
 };
 
@@ -68,6 +79,7 @@ const EMPTY_STATE: WorkbenchSidebarState = {
   pendingAskAppIds: [],
   cloudDirtyAppIds: [],
   mountedAppIds: [],
+  badgesByAppId: {},
   loaded: false,
 };
 
@@ -288,6 +300,12 @@ export const workbenchSidebar = {
       snap.cloudDirtyAppIds !== undefined
         ? [...snap.cloudDirtyAppIds]
         : state.cloudDirtyAppIds.filter((id) => existingIds.has(id));
+    let badgesChanged = false;
+    const nextBadges: Record<string, WorkbenchAppBadge> = {};
+    for (const [id, badge] of Object.entries(state.badgesByAppId)) {
+      if (existingIds.has(id)) nextBadges[id] = badge;
+      else badgesChanged = true;
+    }
     state = {
       ...state,
       apps,
@@ -296,6 +314,7 @@ export const workbenchSidebar = {
       ...(filteredMounted.length !== state.mountedAppIds.length ? { mountedAppIds: filteredMounted } : {}),
       ...(snap.pendingAskAppIds !== undefined ? { pendingAskAppIds: [...snap.pendingAskAppIds] } : {}),
       cloudDirtyAppIds: nextCloudDirtyAppIds,
+      ...(badgesChanged ? { badgesByAppId: nextBadges } : {}),
       loaded: true,
     };
     emit();
@@ -607,8 +626,66 @@ export const workbenchSidebar = {
     ) {
       return;
     }
-    state = { ...state, mountedAppIds: deduped };
+    const mountedSet = new Set(deduped);
+    let badgesChanged = false;
+    const nextBadges: Record<string, WorkbenchAppBadge> = { ...state.badgesByAppId };
+    for (const prevId of state.mountedAppIds) {
+      if (!mountedSet.has(prevId) && prevId in nextBadges) {
+        delete nextBadges[prevId];
+        badgesChanged = true;
+      }
+    }
+    state = {
+      ...state,
+      mountedAppIds: deduped,
+      ...(badgesChanged ? { badgesByAppId: nextBadges } : {}),
+    };
     emit();
+  },
+
+  setAppBadge(
+    appId: string,
+    input: WorkbenchBadgeInput,
+  ): void {
+    if (!appId) return;
+    const { count, dot, tone, autoClearOnFocus } = normalizeWorkbenchBadgePayload(input);
+    if (count === 0 && !dot) {
+      workbenchSidebar.clearAppBadge(appId);
+      return;
+    }
+    const prev = state.badgesByAppId[appId];
+    if (
+      prev &&
+      prev.count === count &&
+      prev.dot === dot &&
+      prev.tone === tone &&
+      prev.autoClearOnFocus === autoClearOnFocus
+    ) {
+      return;
+    }
+    state = {
+      ...state,
+      badgesByAppId: {
+        ...state.badgesByAppId,
+        [appId]: { count, dot, tone, autoClearOnFocus },
+      },
+    };
+    emit();
+  },
+
+  clearAppBadge(appId: string): void {
+    if (!appId || !(appId in state.badgesByAppId)) return;
+    const nextBadges = { ...state.badgesByAppId };
+    delete nextBadges[appId];
+    state = { ...state, badgesByAppId: nextBadges };
+    emit();
+  },
+
+  clearAppBadgeIfAutoClear(appId: string): void {
+    if (!appId) return;
+    if (state.badgesByAppId[appId]?.autoClearOnFocus) {
+      workbenchSidebar.clearAppBadge(appId);
+    }
   },
 
   readPersistedMountedAppIds(): string[] {

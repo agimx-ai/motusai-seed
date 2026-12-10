@@ -28,6 +28,7 @@ import {
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import type {
+  WorkbenchBadgeTone,
   WorkbenchManifestAppEntry,
   WorkbenchManifestFolderEntry,
 } from '@motus-ai/seed-sdk/workbench/contracts';
@@ -44,7 +45,94 @@ import {
 import { OverflowFadeLabel } from '../../components/OverflowFadeLabel';
 import { cx, type View } from '../../lib/display';
 import { isPointInSubmenuCone, type Point2D } from './submenu-safe-cone';
-import { workbenchSidebar } from './workbench-sidebar-store';
+import { workbenchSidebar, type WorkbenchAppBadge } from './workbench-sidebar-store';
+
+const EMPTY_BADGES: Readonly<Record<string, WorkbenchAppBadge>> = {};
+
+const WORKBENCH_BADGE_TONE_CLASS: Record<WorkbenchBadgeTone, string> = {
+  danger: 'bg-[#ff3b30] dark:bg-[#ff453a]',
+  warning: 'bg-[#ff9500] dark:bg-[#ff9f0a]',
+  info: 'bg-info',
+};
+
+const WORKBENCH_BADGE_TONE_PRIORITY: Record<WorkbenchBadgeTone, number> = {
+  danger: 3,
+  warning: 2,
+  info: 1,
+};
+
+// Match the opaque composite of --sidebar-item-active over --seed-shell-bg so the badge cutout stays seamless on selected/hovered rows.
+const WORKBENCH_BADGE_ACTIVE_RING_CLASS =
+  '[--workbench-badge-ring:color-mix(in_srgb,var(--seed-shell-bg)_94%,var(--foreground))] dark:[--workbench-badge-ring:color-mix(in_srgb,var(--seed-shell-bg)_92%,var(--foreground))]';
+
+const WORKBENCH_BADGE_HOVER_RING_CLASS =
+  'hover:[--workbench-badge-ring:color-mix(in_srgb,var(--seed-shell-bg)_94%,var(--foreground))] dark:hover:[--workbench-badge-ring:color-mix(in_srgb,var(--seed-shell-bg)_92%,var(--foreground))]';
+
+function WorkbenchIconBadge({ badge }: { badge: Pick<WorkbenchAppBadge, 'count' | 'dot' | 'tone'> }) {
+  const toneClass = WORKBENCH_BADGE_TONE_CLASS[badge.tone] ?? WORKBENCH_BADGE_TONE_CLASS.info;
+  if (badge.count <= 0) {
+    if (!badge.dot) return null;
+    return (
+      <span
+        aria-hidden="true"
+        data-workbench-badge="dot"
+        data-workbench-badge-tone={badge.tone}
+        className={cx(
+          'pointer-events-none absolute -right-0.5 -top-0.5 size-[7px] rounded-full ring-[1.5px] ring-[var(--workbench-badge-ring,var(--seed-shell-bg))]',
+          toneClass,
+        )}
+      />
+    );
+  }
+  const text = badge.count > 9 ? '9+' : String(badge.count);
+  return (
+    <span
+      aria-hidden="true"
+      data-workbench-badge={text}
+      data-workbench-badge-tone={badge.tone}
+      className={cx(
+        'pointer-events-none absolute -right-1.5 -top-1 grid h-[12px] min-w-[12px] place-items-center rounded-full px-[3px] text-[8px] font-semibold leading-none tabular-nums text-white ring-[1.5px] ring-[var(--workbench-badge-ring,var(--seed-shell-bg))]',
+        toneClass,
+      )}
+    >
+      {text}
+    </span>
+  );
+}
+
+function aggregateFolderBadge(
+  node: WorkbenchTreeFolderNode,
+  badgesByAppId: Readonly<Record<string, WorkbenchAppBadge>>,
+): Pick<WorkbenchAppBadge, 'count' | 'dot' | 'tone'> | null {
+  let count = 0;
+  let dot = false;
+  let tone: WorkbenchBadgeTone | null = null;
+
+  const merge = (entry: Pick<WorkbenchAppBadge, 'count' | 'dot' | 'tone'> | undefined) => {
+    if (!entry) return;
+    if (entry.count > 0) count += entry.count;
+    else if (entry.dot) dot = true;
+    else return;
+    if (!tone || WORKBENCH_BADGE_TONE_PRIORITY[entry.tone] > WORKBENCH_BADGE_TONE_PRIORITY[tone]) {
+      tone = entry.tone;
+    }
+  };
+
+  for (const app of node.apps) {
+    merge(badgesByAppId[app.id]);
+  }
+  for (const childFolder of node.childFolders) {
+    const childAgg = aggregateFolderBadge(childFolder, badgesByAppId);
+    if (childAgg) merge(childAgg);
+  }
+
+  if (count <= 0 && !dot) return null;
+  return {
+    count: Math.min(999, count),
+    dot: count > 0 ? false : dot,
+    tone: tone ?? 'danger',
+  };
+}
 
 type ContextMenuState =
   | { kind: 'app'; appId: string; x: number; y: number }
@@ -134,6 +222,7 @@ export type WorkbenchSidebarTreeProps = {
   mountedAppIds: readonly string[];
   runningAppIds: readonly string[];
   pendingAskAppIds: readonly string[];
+  badgesByAppId?: Readonly<Record<string, WorkbenchAppBadge>>;
   collapsedFolderIds: ReadonlySet<string>;
   newFolderDraft: { parentId: string | null } | null;
   dragItem: WorkbenchDragItem | null;
@@ -166,6 +255,7 @@ export function WorkbenchSidebarTree({
   mountedAppIds,
   runningAppIds,
   pendingAskAppIds,
+  badgesByAppId = EMPTY_BADGES,
   collapsedFolderIds,
   newFolderDraft,
   dragItem,
@@ -520,29 +610,42 @@ export function WorkbenchSidebarTree({
           className={cx(
             'group/app flex h-8 w-full min-w-0 items-center gap-2.5 rounded-[10px] px-3 text-left text-[13.5px] transition-colors focus-visible:outline-none',
             active
-              ? 'bg-[var(--sidebar-item-active)] font-medium text-foreground'
-              : 'text-foreground/82 hover:bg-[var(--sidebar-item-active)] hover:text-foreground dark:text-foreground/85',
+              ? cx('bg-[var(--sidebar-item-active)] font-medium text-foreground', WORKBENCH_BADGE_ACTIVE_RING_CLASS)
+              : cx(
+                  'text-foreground/82 hover:bg-[var(--sidebar-item-active)] hover:text-foreground dark:text-foreground/85',
+                  WORKBENCH_BADGE_HOVER_RING_CLASS,
+                ),
             activeDrag?.kind === 'app' && activeDrag.id === app.id && 'opacity-50',
           )}
         >
-          {running ? (
-            <Loader2 size={15} strokeWidth={2} aria-hidden="true" className="shrink-0 animate-spin text-primary" />
-          ) : (
-            <span
-              data-workbench-running-icon={isMounted ? 'true' : undefined}
-              title={isMounted ? t('workbench.header.running', '运行中') : undefined}
-              className={cx(
-                'inline-flex shrink-0 items-center transition-colors',
-                isMounted
-                  ? 'text-[#007aff] dark:text-[#0a84ff]'
-                  : active
-                    ? 'text-foreground'
-                    : 'text-foreground/55 group-hover/app:text-foreground/80',
-              )}
-            >
-              {renderAppIcon(app.icon)}
-            </span>
-          )}
+          {(() => {
+            const appBadge = badgesByAppId[app.id];
+            if (running) {
+              return (
+                <span className="relative inline-flex size-[18px] shrink-0 items-center justify-center">
+                  <Loader2 size={15} strokeWidth={2} aria-hidden="true" className="shrink-0 animate-spin text-primary" />
+                  {appBadge && <WorkbenchIconBadge badge={appBadge} />}
+                </span>
+              );
+            }
+            return (
+              <span
+                data-workbench-running-icon={isMounted ? 'true' : undefined}
+                title={isMounted ? t('workbench.header.running', '运行中') : undefined}
+                className={cx(
+                  'relative inline-flex size-[18px] shrink-0 items-center justify-center transition-colors',
+                  isMounted
+                    ? 'text-[#007aff] dark:text-[#0a84ff]'
+                    : active
+                      ? 'text-foreground'
+                      : 'text-foreground/55 group-hover/app:text-foreground/80',
+                )}
+              >
+                {renderAppIcon(app.icon)}
+                {appBadge && <WorkbenchIconBadge badge={appBadge} />}
+              </span>
+            );
+          })()}
           <OverflowFadeLabel text={app.name} className="flex-1" />
           {app.pinned && (
             <Pin
@@ -673,7 +776,10 @@ export function WorkbenchSidebarTree({
                 'group/folder flex h-8 w-full min-w-0 items-center gap-1.5 rounded-[10px] pr-2.5 text-left text-[13.5px] transition-colors focus-visible:outline-none',
                 showInside
                   ? 'bg-[#007aff]/12 text-foreground ring-1 ring-inset ring-[#007aff]/60 dark:bg-[#0a84ff]/15 dark:ring-[#0a84ff]/65'
-                  : 'text-foreground/82 hover:bg-[var(--sidebar-item-active)] hover:text-foreground dark:text-foreground/85',
+                  : cx(
+                      'text-foreground/82 hover:bg-[var(--sidebar-item-active)] hover:text-foreground dark:text-foreground/85',
+                      WORKBENCH_BADGE_HOVER_RING_CLASS,
+                    ),
                 activeDrag?.kind === 'folder' && activeDrag.id === folder.id && 'opacity-50',
               )}
             >
@@ -684,12 +790,16 @@ export function WorkbenchSidebarTree({
                   <ChevronRight size={13} strokeWidth={1.8} aria-hidden="true" />
                 )}
               </span>
-              <span className="inline-flex shrink-0 items-center text-foreground/55 group-hover/folder:text-foreground/80">
+              <span className="relative inline-flex size-[18px] shrink-0 items-center justify-center text-foreground/55 group-hover/folder:text-foreground/80">
                 {expanded ? (
                   <FolderOpen size={15} strokeWidth={1.8} aria-hidden="true" />
                 ) : (
                   <Folder size={15} strokeWidth={1.8} aria-hidden="true" />
                 )}
+                {!expanded && (() => {
+                  const folderBadge = aggregateFolderBadge(node, badgesByAppId);
+                  return folderBadge ? <WorkbenchIconBadge badge={folderBadge} /> : null;
+                })()}
               </span>
               <OverflowFadeLabel text={folder.name} className="flex-1" />
             </button>

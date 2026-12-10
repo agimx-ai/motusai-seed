@@ -396,6 +396,61 @@ export const WORKBENCH_ALLOWED_IMPORTS = [
   '@workbench/ui',
 ] as const;
 
+export type WorkbenchBadgeTone = 'danger' | 'info' | 'warning';
+
+export type WorkbenchBadgeOptions = {
+  tone?: WorkbenchBadgeTone;
+  autoClearOnFocus?: boolean;
+};
+
+export type WorkbenchBadgeInput =
+  | number
+  | null
+  | undefined
+  | {
+      count?: number | null;
+      dot?: boolean;
+      tone?: WorkbenchBadgeTone;
+      autoClearOnFocus?: boolean;
+    };
+
+export type NormalizedWorkbenchBadge = {
+  count: number;
+  dot: boolean;
+  tone: WorkbenchBadgeTone;
+  autoClearOnFocus: boolean;
+};
+
+/** Normalize a workbench badge tone, defaulting to `'info'` when omitted or invalid. */
+export function normalizeWorkbenchBadgeTone(raw?: unknown): WorkbenchBadgeTone {
+  return raw === 'info' || raw === 'warning' || raw === 'danger' ? raw : 'info';
+}
+
+/** Normalize raw badge input/options (or an inbound `ui.badge` request) to clamped host state. */
+export function normalizeWorkbenchBadgePayload(
+  input: WorkbenchBadgeInput,
+  options?: WorkbenchBadgeOptions,
+): NormalizedWorkbenchBadge {
+  const isObject = Boolean(input && typeof input === 'object');
+  const obj = isObject
+    ? (input as {
+        count?: number | null;
+        dot?: boolean;
+        tone?: WorkbenchBadgeTone;
+        autoClearOnFocus?: boolean;
+      })
+    : undefined;
+  const rawCount = isObject ? obj?.count : (input as number | null | undefined);
+  const count =
+    typeof rawCount === 'number' && Number.isFinite(rawCount) && rawCount > 0
+      ? Math.min(999, Math.floor(rawCount))
+      : 0;
+  const dot = count > 0 ? false : Boolean(obj?.dot);
+  const tone = normalizeWorkbenchBadgeTone(obj?.tone ?? options?.tone);
+  const autoClearOnFocus = Boolean(obj?.autoClearOnFocus ?? options?.autoClearOnFocus);
+  return { count, dot, tone, autoClearOnFocus };
+}
+
 export type WorkbenchBridgeRequest =
   | { type: 'edge.command'; command: EdgeCommand }
   | { type: 'db.query'; table: string; where?: Record<string, unknown>; orderBy?: string; desc?: boolean; limit?: number }
@@ -417,7 +472,8 @@ export type WorkbenchBridgeRequest =
   | { type: 'cloud.data.delete'; collection: string; recordKey: string }
   | { type: 'seed.invoke'; capability: string; method: string; args?: Record<string, unknown> }
   | { type: 'ai.generateObject'; prompt: string; systemPrompt?: string; jsonSchema: Record<string, unknown>; model?: string }
-  | { type: 'ui.toast'; tone: 'info' | 'success' | 'warning' | 'error'; message: string };
+  | { type: 'ui.toast'; tone: 'info' | 'success' | 'warning' | 'error'; message: string }
+  | { type: 'ui.badge'; count: number; dot?: boolean; tone?: WorkbenchBadgeTone; autoClearOnFocus?: boolean };
 
 export type WorkbenchCopilotActionDescriptor = {
   name: string;

@@ -13,6 +13,7 @@ import type {
   WorkbenchCanvasRect,
   WorkbenchCanvasSelection,
 } from './workbench-canvas-context';
+import { workbenchSidebar } from './workbench-sidebar-store';
 
 const SANDBOX_ORIGIN = 'seed-workbench://sandbox';
 const SANDBOX_URL = `${SANDBOX_ORIGIN}/index.html`;
@@ -679,6 +680,15 @@ export function WorkbenchSandboxFrame({
                 else toast.info(req.message);
                 result = { ok: true };
                 break;
+              case 'ui.badge':
+                workbenchSidebar.setAppBadge(currentAppId, {
+                  count: req.count,
+                  dot: req.dot,
+                  tone: req.tone,
+                  autoClearOnFocus: req.autoClearOnFocus,
+                });
+                result = { ok: true };
+                break;
               default:
                 throw new Error(`Unsupported workbench bridge request: ${(req as { type?: string }).type ?? 'unknown'}`);
             }
@@ -733,11 +743,31 @@ export function WorkbenchSandboxFrame({
   useEffect(() => {
     if (!appId) return;
     return () => {
+      workbenchSidebar.clearAppBadge(appId);
       if (typeof window.motusSeed?.workbenchCopilotSync === 'function') {
         void window.motusSeed.workbenchCopilotSync({ appId, actions: [], context: {} }).catch(() => undefined);
       }
     };
   }, [appId]);
+
+  const prevActiveRef = useRef(active);
+  useEffect(() => {
+    const wasActive = prevActiveRef.current;
+    prevActiveRef.current = active;
+    if (!appId) return;
+    if (active && !wasActive) {
+      workbenchSidebar.clearAppBadgeIfAutoClear(appId);
+    }
+  }, [active, appId]);
+
+  useEffect(() => {
+    if (!appId || !active) return;
+    const handleFocus = () => {
+      workbenchSidebar.clearAppBadgeIfAutoClear(appId);
+    };
+    window.addEventListener('focus', handleFocus);
+    return () => window.removeEventListener('focus', handleFocus);
+  }, [active, appId]);
 
   useEffect(() => {
     if (typeof window.motusSeed?.subscribe !== 'function') return;

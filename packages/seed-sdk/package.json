@@ -112,10 +112,10 @@
     "typescript": "7.0.2"
   },
   "peerDependencies": {
-    "lucide-react": "^0.468.0",
+    "lucide-react": ">=0.468.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
-    "react-i18next": "^17.0.12",
+    "react-i18next": "^17.0.12 || ^18.0.0",
     "streamdown": "^2.6.0"
   },
   "peerDependenciesMeta": {

@@ -452,4 +452,102 @@ describe('host-rendered plugin and workbench navigation', () => {
     expect(workbenchSidebar.snapshot().apps.find((a) => a.id === 'app-nested')?.name).toBe('对账工具');
     expect(workbenchSidebar.snapshot().apps.find((a) => a.id === 'app-nested')?.folderId).not.toBe('f-parent');
   });
+
+  it('renders top-right icon badges with 9+ cap, aggregates collapsed folder badges, and clears when stopped', () => {
+    workbenchSidebar.resetForTest({
+      loaded: true,
+      apps: [
+        {
+          id: 'app-timer',
+          name: '番茄时钟',
+          description: '',
+          icon: 'timer',
+          pinned: false,
+          order: 0,
+          updatedAt: '2026-12-10T00:00:00Z',
+        },
+        {
+          id: 'app-dot',
+          name: '轻量提醒',
+          description: '',
+          icon: 'bell',
+          pinned: false,
+          order: 1,
+          updatedAt: '2026-12-10T00:00:00Z',
+        },
+        {
+          id: 'app-child-1',
+          name: '库存预警',
+          description: '',
+          icon: 'gauge',
+          pinned: false,
+          folderId: 'f-ops',
+          order: 0,
+          updatedAt: '2026-12-10T00:00:00Z',
+        },
+        {
+          id: 'app-child-2',
+          name: '质检日报',
+          description: '',
+          icon: 'file-text',
+          pinned: false,
+          folderId: 'f-ops',
+          order: 1,
+          updatedAt: '2026-12-10T00:00:00Z',
+        },
+      ],
+      folders: [{ id: 'f-ops', name: '运营中心', parentId: null, order: 0, updatedAt: '2026-12-10T00:00:00Z' }],
+      activeAppId: 'app-timer',
+      creatingNew: false,
+      mountedAppIds: ['app-timer', 'app-dot', 'app-child-1', 'app-child-2'],
+    });
+    act(() => {
+      workbenchSidebar.setAppBadge('app-timer', { count: 3 });
+      workbenchSidebar.setAppBadge('app-dot', { dot: true, tone: 'warning' });
+      workbenchSidebar.setAppBadge('app-child-1', { count: 4, tone: 'info' });
+      workbenchSidebar.setAppBadge('app-child-2', { count: 8, tone: 'danger' });
+    });
+
+    const i18n = i18next.createInstance();
+    void i18n.init({ lng: 'zh-CN', defaultNS: 'app', resources: seedI18nResources, initAsync: false });
+    render(
+      <I18nextProvider i18n={i18n}>
+        <SidebarNavigation view="workbench" onNavigate={vi.fn()} onOpenPlugin={vi.fn()} />
+      </I18nextProvider>,
+    );
+
+    const timerBtn = screen.getByRole('button', { name: '番茄时钟' });
+    const timerBadge = timerBtn.querySelector('[data-workbench-badge="3"]');
+    expect(timerBadge).toBeTruthy();
+    expect(timerBadge?.getAttribute('data-workbench-badge-tone')).toBe('info');
+    expect(timerBadge?.className).toContain('bg-info');
+
+    const dotBtn = screen.getByRole('button', { name: '轻量提醒' });
+    const dotBadge = dotBtn.querySelector('[data-workbench-badge="dot"]');
+    expect(dotBadge).toBeTruthy();
+    expect(dotBadge?.getAttribute('data-workbench-badge-tone')).toBe('warning');
+
+    // Expanded folder shows child app badges and hides aggregate folder badge
+    const folderBtn = screen.getByRole('button', { name: /运营中心/ });
+    expect(folderBtn.querySelector('[data-workbench-badge]')).toBeNull();
+    expect(screen.getByRole('button', { name: '库存预警' }).querySelector('[data-workbench-badge="4"]')).toBeTruthy();
+    expect(screen.getByRole('button', { name: '质检日报' }).querySelector('[data-workbench-badge="8"]')).toBeTruthy();
+
+    // Collapsing folder aggregates 4 + 8 = 12 -> "9+" with highest priority tone ("danger")
+    fireEvent.click(folderBtn);
+    const folderBadge = folderBtn.querySelector('[data-workbench-badge="9+"]');
+    expect(folderBadge).toBeTruthy();
+    expect(folderBadge?.getAttribute('data-workbench-badge-tone')).toBe('danger');
+
+    // Expanding folder again hides aggregate badge and reveals child app badges
+    fireEvent.click(folderBtn);
+    expect(folderBtn.querySelector('[data-workbench-badge]')).toBeNull();
+    expect(screen.getByRole('button', { name: '库存预警' }).querySelector('[data-workbench-badge="4"]')).toBeTruthy();
+
+    // Stopping 'app-timer' clears its badge automatically
+    act(() => {
+      workbenchSidebar.setMountedAppIds(['app-dot', 'app-child-1', 'app-child-2']);
+    });
+    expect(screen.getByRole('button', { name: '番茄时钟' }).querySelector('[data-workbench-badge]')).toBeNull();
+  });
 });

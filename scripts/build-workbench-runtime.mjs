@@ -120,6 +120,9 @@ const SHARED_ENTRIES = [
       'onLocaleChange',
       'getLocale',
       'toast',
+      'setWorkbenchBadge',
+      'clearWorkbenchBadge',
+      'useWorkbenchBadge',
     ],
   },
   {
