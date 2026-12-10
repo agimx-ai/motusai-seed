@@ -2390,7 +2390,7 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
             method: 'edge_command',
             arguments: {
               workbenchId,
-              command: { type: 'items.upsert_many', collection, items },
+              command: { type: 'items.upsert_many', collection, items, upsert_on: ['id'] },
             },
           }),
       });

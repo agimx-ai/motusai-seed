@@ -70,7 +70,7 @@ describe('legacy-sqlite-migrator', () => {
     expect(inspected.tables).toHaveLength(1);
     expect(inspected.tables[0]!.name).toBe('tasks');
     expect(inspected.tables[0]!.fields.map((f) => `${f.name}:${f.type}`)).toEqual([
-      'title:string',
+      'title:text',
       'done:boolean',
       'meta:json',
     ]);
@@ -133,5 +133,75 @@ describe('legacy-sqlite-migrator', () => {
 
     expect(migrated.rowsMigrated).toBe(4);
     expect(batches).toEqual([['r1', 'r2'], ['r3'], ['r4']]);
+  });
+
+  it('extracts column type hints from schema.ts and maps SQLite text columns to unbounded text', async () => {
+    const appDir = await makeTempAppDir();
+    await writeFile(
+      join(appDir, 'schema.ts'),
+      `export const schema = {
+        tables: [
+          {
+            name: 'role_scoring_configs',
+            columns: [
+              { name: 'id', type: 'text', primaryKey: true },
+              { name: 'job_description', type: 'text' },
+              { name: 'rubric_json', type: 'json' },
+              { name: 'enabled', type: 'boolean', defaultValue: true },
+              { name: 'weight', type: 'integer' },
+            ],
+            indexes: [['job_description']],
+          },
+        ],
+      } as const;\n`,
+      'utf8',
+    );
+
+    const dbPath = join(appDir, 'data.sqlite');
+    const db = new Database(dbPath);
+    db.exec(`
+      CREATE TABLE "role_scoring_configs" (
+        "id" TEXT PRIMARY KEY,
+        "job_description" TEXT,
+        "rubric_json" TEXT,
+        "enabled" INTEGER,
+        "weight" INTEGER
+      );
+    `);
+    db.prepare(
+      `INSERT INTO "role_scoring_configs" ("id", "job_description", "rubric_json", "enabled", "weight") VALUES (?, ?, ?, ?, ?)`,
+    ).run('cfg-1', '长岗位描述：'.repeat(300), JSON.stringify({ maxScore: 100 }), 1, 10);
+    db.close();
+
+    const inspected = await inspectLegacySqlite(appDir);
+    expect(inspected.tables[0]!.fields.map((f) => `${f.name}:${f.type}`)).toEqual([
+      'job_description:text',
+      'rubric_json:json',
+      'enabled:boolean',
+      'weight:integer',
+    ]);
+
+    const syncedFields: unknown[] = [];
+    const sentItems: Array<Record<string, unknown>> = [];
+    const migrated = await migrateLegacySqliteToEdge({
+      appDir,
+      syncCollection: async (spec) => {
+        syncedFields.push(...spec.fields);
+        return { collection: { key: `wb_demo.${spec.name}` } };
+      },
+      upsertItems: async (_collection, items) => {
+        sentItems.push(...items);
+        return { inserted: items.length };
+      },
+    });
+
+    expect(migrated.rowsMigrated).toBe(1);
+    expect(sentItems[0]).toEqual({
+      id: 'cfg-1',
+      job_description: '长岗位描述：'.repeat(300),
+      rubric_json: { maxScore: 100 },
+      enabled: true,
+      weight: 10,
+    });
   });
 });

@@ -47,7 +47,7 @@ function mapSqliteType(rawType: string, schemaType?: string): ManagedFieldType {
     if (s === 'real') return 'number';
     if (s === 'boolean') return 'boolean';
     if (s === 'json') return 'json';
-    if (s === 'text') return 'string';
+    if (s === 'text' || s === 'string') return 'text';
   }
   const upper = rawType.toUpperCase();
   if (upper.includes('INT')) return 'integer';
@@ -55,7 +55,7 @@ function mapSqliteType(rawType: string, schemaType?: string): ManagedFieldType {
     return 'number';
   }
   if (upper.includes('BOOL')) return 'boolean';
-  return 'string';
+  return 'text';
 }
 
 function normalizeCollectionName(raw: string): string {
@@ -84,24 +84,86 @@ function normalizeFieldName(raw: string): string {
   return cleaned;
 }
 
+function extractBalancedBracketBlock(source: string, openIndex: number): string {
+  let depth = 0;
+  let quote: string | null = null;
+  for (let i = openIndex; i < source.length; i += 1) {
+    const ch = source[i]!;
+    if (quote) {
+      if (ch === '\\') {
+        i += 1;
+        continue;
+      }
+      if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === '\'' || ch === '"' || ch === '`') {
+      quote = ch;
+      continue;
+    }
+    if (ch === '[') depth += 1;
+    else if (ch === ']') {
+      depth -= 1;
+      if (depth === 0) return source.slice(openIndex + 1, i);
+    }
+  }
+  return '';
+}
+
+function parseSchemaTsHints(source: string): Map<string, Map<string, string>> {
+  const hints = new Map<string, Map<string, string>>();
+  const tableHeaderRe = /name\s*:\s*['"]([a-zA-Z0-9_]+)['"][\s\S]{0,200}?columns\s*:\s*\[/g;
+  let match: RegExpExecArray | null;
+  while ((match = tableHeaderRe.exec(source)) !== null) {
+    const tableName = match[1];
+    const openBracketIndex = match.index + match[0].length - 1;
+    const block = extractBalancedBracketBlock(source, openBracketIndex);
+    if (!tableName || !block) continue;
+    const colMap = new Map<string, string>();
+    const colEntryRe = /\{([^}]+)\}/g;
+    let colMatch: RegExpExecArray | null;
+    while ((colMatch = colEntryRe.exec(block)) !== null) {
+      const body = colMatch[1] ?? '';
+      const nameMatch = /\bname\s*:\s*['"]([a-zA-Z0-9_]+)['"]/.exec(body);
+      const typeMatch = /\btype\s*:\s*['"]([a-zA-Z0-9_]+)['"]/.exec(body);
+      if (nameMatch?.[1] && typeMatch?.[1]) {
+        colMap.set(nameMatch[1], typeMatch[1]);
+      }
+    }
+    if (colMap.size > 0) hints.set(tableName, colMap);
+  }
+  return hints;
+}
+
 async function readLegacySchemaHints(appDir: string): Promise<Map<string, Map<string, string>>> {
   const hints = new Map<string, Map<string, string>>();
   const schemaPath = join(appDir, 'schema.json');
-  if (!fs.existsSync(schemaPath)) return hints;
-  try {
-    const parsed = JSON.parse(await readFile(schemaPath, 'utf8')) as {
-      tables?: Array<{ name?: string; columns?: Array<{ name?: string; type?: string }> }>;
-    };
-    for (const table of parsed.tables ?? []) {
-      if (!table?.name) continue;
-      const colMap = new Map<string, string>();
-      for (const col of table.columns ?? []) {
-        if (col?.name && col?.type) colMap.set(col.name, col.type);
+  if (fs.existsSync(schemaPath)) {
+    try {
+      const parsed = JSON.parse(await readFile(schemaPath, 'utf8')) as {
+        tables?: Array<{ name?: string; columns?: Array<{ name?: string; type?: string }> }>;
+      };
+      for (const table of parsed.tables ?? []) {
+        if (!table?.name) continue;
+        const colMap = new Map<string, string>();
+        for (const col of table.columns ?? []) {
+          if (col?.name && col?.type) colMap.set(col.name, col.type);
+        }
+        hints.set(table.name, colMap);
       }
-      hints.set(table.name, colMap);
+    } catch {
+      // Ignore malformed optional schema.json
     }
-  } catch {
-    // Ignore malformed optional schema.json
+    return hints;
+  }
+
+  const schemaTsPath = join(appDir, 'schema.ts');
+  if (fs.existsSync(schemaTsPath)) {
+    try {
+      return parseSchemaTsHints(await readFile(schemaTsPath, 'utf8'));
+    } catch {
+      // Ignore unreadable optional schema.ts
+    }
   }
   return hints;
 }
