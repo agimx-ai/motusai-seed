@@ -955,13 +955,24 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
       }
       const activeManifestEntry = manifest.apps.find((item) => item.id === appId);
       let edgeCatalog: Record<string, unknown> | null | undefined;
-      if (await isCloudAvailable()) {
-        edgeCatalog = (await invokeHost('seed.workbench.cloud', {
+      if ((!requestedFiles || operation.includeCatalog) && (await isCloudAvailable())) {
+        const rawCatalog = (await invokeHost('seed.workbench.cloud', {
           method: 'get_unified_catalog',
           arguments: activeManifestEntry?.cloud?.workbenchId
             ? { workbenchId: activeManifestEntry.cloud.workbenchId }
             : {},
         }).catch(() => null)) as Record<string, unknown> | null;
+        if (rawCatalog && typeof rawCatalog === 'object') {
+          // Omit raw external `datasets` here so full-app inspect never duplicates 400KB+ schema payloads;
+          // enterprise datasets come from compacted `_runtime/data-catalog.md` and `workbench_preview_dataset`.
+          edgeCatalog = {
+            managed_collections: Array.isArray(rawCatalog.managed_collections)
+              ? rawCatalog.managed_collections
+              : [],
+            flows: Array.isArray(rawCatalog.flows) ? rawCatalog.flows : [],
+            automations: Array.isArray(rawCatalog.automations) ? rawCatalog.automations : [],
+          };
+        }
       }
       const commits = await listWorkbenchCommits({ rootDir, appId, limit: 5 });
       const app: WorkbenchAppInspection = {

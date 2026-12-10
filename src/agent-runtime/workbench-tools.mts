@@ -611,10 +611,50 @@ export function buildWorkbenchBuildTools(
       }),
       execute: async (_id, params, signal) => {
         const scopedAppId = resolveScopedAppId(boundAppId, params.appId, false);
-        return callTool(
+        const result = (await invoke(
           { ...params, ...(scopedAppId ? { appId: scopedAppId } : {}), type: 'app.inspect' },
           signal,
-        );
+        )) as Record<string, unknown> | null;
+        const appObj =
+          result && typeof result === 'object' && result.app && typeof result.app === 'object'
+            ? (result.app as Record<string, unknown>)
+            : null;
+        const ec =
+          appObj?.edgeCatalog && typeof appObj.edgeCatalog === 'object'
+            ? (appObj.edgeCatalog as Record<string, unknown>)
+            : null;
+        const runtimeDecl =
+          result &&
+          typeof result === 'object' &&
+          result.runtimeDeclarations &&
+          typeof result.runtimeDeclarations === 'object'
+            ? (result.runtimeDeclarations as Record<string, unknown>)
+            : null;
+        return {
+          content: [{ type: 'text' as const, text: formatToolJson(result) }],
+          details: {
+            ...(appObj?.appId
+              ? { app: { appId: appObj.appId } }
+              : scopedAppId
+                ? { app: { appId: scopedAppId } }
+                : {}),
+            ...(runtimeDecl && Array.isArray(runtimeDecl.requested)
+              ? { runtimeDeclarations: { requested: runtimeDecl.requested } }
+              : {}),
+            ...(Array.isArray(params.files) ? { files: params.files } : {}),
+            ...(Array.isArray(params.runtimeSymbols) ? { runtimeSymbols: params.runtimeSymbols } : {}),
+            ...(Array.isArray(appObj?.fileList) ? { fileCount: appObj.fileList.length } : {}),
+            ...(ec
+              ? {
+                  managedCollectionCount: Array.isArray(ec.managed_collections)
+                    ? ec.managed_collections.length
+                    : 0,
+                  flowCount: Array.isArray(ec.flows) ? ec.flows.length : 0,
+                  automationCount: Array.isArray(ec.automations) ? ec.automations.length : 0,
+                }
+              : {}),
+          },
+        };
       },
     }),
     defineTool({
@@ -982,11 +1022,96 @@ function summarizeDatasetBlock(block: string, level: 1 | 2): string {
   return headerAndMeta.join('\n');
 }
 
+function extractDatasetIdFromBlock(block: string): string | null {
+  const firstLine = block.split('\n', 1)[0] ?? '';
+  const match = firstLine.match(/`([^`]+)`/);
+  return match?.[1]?.trim() || null;
+}
+
+function summarizeDatasetOneLine(block: string): string {
+  const lines = block.split('\n');
+  const firstLine = (lines[0] ?? '').replace(/^##\s*/, '').trim();
+  const match = firstLine.match(/^(.+?)\s*\(\`([^`]+)\`\)\s*$/);
+  const displayName = match?.[1]?.trim() || firstLine;
+  const datasetId = match?.[2]?.trim() || extractDatasetIdFromBlock(block);
+
+  let shortDesc = '';
+  for (const rawLine of lines.slice(1, 5)) {
+    const t = rawLine.trim();
+    if (!t || /^-\s*(允许操作|留存策略|字段|Allowed|Cache|Fields)[:：（(]/i.test(t)) continue;
+    const stripped = t.replace(/^-\s*(?:描述|Description)[:：]\s*/i, '').trim();
+    if (stripped) {
+      shortDesc = stripped.length > 42 ? `${stripped.slice(0, 42)}…` : stripped;
+      break;
+    }
+  }
+
+  if (datasetId) {
+    return `- \`${datasetId}\` — ${displayName}${shortDesc && shortDesc !== displayName ? `（${shortDesc}）` : ''}`;
+  }
+  return `- ${firstLine}${shortDesc ? `（${shortDesc}）` : ''}`;
+}
+
+function compactRelationBlocksForContext(
+  relationBlocks: string[],
+  prioritySet: Set<string>,
+  maxChars = 4000,
+): string {
+  if (relationBlocks.length === 0) return '';
+  const combined = relationBlocks.join('\n\n');
+  if (combined.length <= maxChars) return combined;
+
+  const lines = combined.split('\n');
+  const headerLines: string[] = [];
+  const bulletLines: string[] = [];
+  for (const line of lines) {
+    if (/^\s*-\s+/.test(line)) {
+      bulletLines.push(line);
+    } else if (bulletLines.length === 0) {
+      headerLines.push(line);
+    }
+  }
+  if (bulletLines.length === 0) {
+    return combined.slice(0, maxChars);
+  }
+
+  const ordered =
+    prioritySet.size > 0
+      ? [
+          ...bulletLines.filter((line) =>
+            Array.from(prioritySet).some((id) => line.includes(`\`${id}.`) || line.includes(id)),
+          ),
+          ...bulletLines.filter(
+            (line) => !Array.from(prioritySet).some((id) => line.includes(`\`${id}.`) || line.includes(id)),
+          ),
+        ]
+      : bulletLines;
+
+  const out: string[] = [...headerLines];
+  let len = out.join('\n').length;
+  let kept = 0;
+  for (const line of ordered) {
+    if (len + line.length + 1 > maxChars && kept > 0) break;
+    out.push(line);
+    len += line.length + 1;
+    kept += 1;
+  }
+  const omitted = bulletLines.length - kept;
+  if (omitted > 0) {
+    out.push(`- ...（其余 ${omitted} 条跨表关联关系已省略，查询相关表后按 \`workbench_preview_dataset\` 核对）`);
+  }
+  return out.join('\n');
+}
+
 /**
  * Formats `_runtime/data-catalog.md` for LLM context injection without ever silently slicing off
  * trailing datasets or the Entity Relations section.
  */
-export function formatDataCatalogForContext(rawMarkdown: string, maxChars = 12000): string {
+export function formatDataCatalogForContext(
+  rawMarkdown: string,
+  maxChars = 12000,
+  options?: { priorityDatasetIds?: Iterable<string> },
+): string {
   const trimmed = rawMarkdown.trim();
   if (!trimmed) return '';
   if (trimmed.length <= maxChars) return trimmed;
@@ -1025,7 +1150,53 @@ export function formatDataCatalogForContext(rawMarkdown: string, maxChars = 1200
   if (level1.length <= maxChars * 2) {
     return level1;
   }
-  return buildOutput(2);
+  const level2 = buildOutput(2);
+  if (level2.length <= Math.max(maxChars, 16000)) {
+    return level2;
+  }
+
+  // Level 3: for large enterprise catalogs (e.g. 50-200+ datasets), expand only datasets bound to
+  // the current workbench (or prioritized by caller) and list all others as a 1-line index.
+  const prioritySet = new Set(
+    Array.from(options?.priorityDatasetIds ?? [], (id) => String(id).trim()).filter(Boolean),
+  );
+  const priorityBlocks: string[] = [];
+  const otherBlocks: string[] = [];
+  for (const block of datasetBlocks) {
+    const datasetId = extractDatasetIdFromBlock(block);
+    if (datasetId && prioritySet.has(datasetId)) {
+      priorityBlocks.push(block);
+    } else {
+      otherBlocks.push(block);
+    }
+  }
+
+  const parts: string[] = [];
+  if (preamble) parts.push(preamble);
+  if (priorityBlocks.length > 0) {
+    parts.push(
+      [
+        `### 当前工作台关联数据集详情（${priorityBlocks.length} 张）`,
+        ...priorityBlocks.map((block) => summarizeDatasetBlock(block, 1)),
+      ].join('\n\n'),
+    );
+  }
+  if (otherBlocks.length > 0) {
+    parts.push(
+      [
+        `### 其他可用企业数据集索引（共 ${otherBlocks.length} 张，按需调用 \`workbench_preview_dataset\` 查看字段与样本）`,
+        otherBlocks.map((block) => summarizeDatasetOneLine(block)).join('\n'),
+      ].join('\n'),
+    );
+  }
+  const compactRelations = compactRelationBlocksForContext(relationBlocks, prioritySet, 4000);
+  if (compactRelations) {
+    parts.push(compactRelations);
+  }
+  parts.push(
+    '> 企业数据目录较多，未绑定表已切换为单行索引；使用任意表前请调用 `workbench_preview_dataset`（limit 3-5）查看真实字段名与样本。',
+  );
+  return parts.filter(Boolean).join('\n\n');
 }
 
 export type WorkbenchLiveInspectionInput = {
@@ -1096,8 +1267,11 @@ export function formatWorkbenchStaticContext(inspection: WorkbenchLiveInspection
     parts.push(`- Installed Workbench Apps: ${appsList}`);
     parts.push(`- Active App ID: ${inspection.manifest?.activeAppId || '(none)'}`);
   }
+  const meta = readMetaSummary(inspection.app?.files);
   const formattedCatalog = inspection.dataCatalogMd
-    ? formatDataCatalogForContext(inspection.dataCatalogMd)
+    ? formatDataCatalogForContext(inspection.dataCatalogMd, 12000, {
+        priorityDatasetIds: meta?.datasets,
+      })
     : '';
   if (formattedCatalog) {
     parts.push(`### Authorized Data Catalog\n${formattedCatalog}`);
@@ -1716,8 +1890,11 @@ export function formatWorkbenchCopilotStaticContext(input: WorkbenchCopilotInspe
   if (appId) {
     parts.push(`- Active Target App ID: ${appId}`);
   }
+  const meta = readMetaSummary(input.app?.files);
   const formattedCatalog = input.dataCatalogMd
-    ? formatDataCatalogForContext(input.dataCatalogMd)
+    ? formatDataCatalogForContext(input.dataCatalogMd, 12000, {
+        priorityDatasetIds: meta?.datasets,
+      })
     : '';
   if (formattedCatalog) {
     parts.push(`### Authorized Data Catalog\n${formattedCatalog}`);

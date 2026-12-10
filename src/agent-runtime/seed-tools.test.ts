@@ -12,6 +12,7 @@ import {
   assertUniqueToolNames,
   buildSeedAgentTools,
   filterToolsByPolicy,
+  filterWorkbenchDynamicTools,
   type DynamicAgentToolDescriptor,
 } from './seed-tools.mjs';
 
@@ -66,6 +67,58 @@ describe('builtin agent dynamic seed tools', () => {
       'read_file',
       'write_file',
       'search',
+    ]);
+  });
+
+  it('scopes workbench dynamic tools to builtin capabilities, Edge/Cloud data tools, and explicit opt-ins', () => {
+    const mixed: DynamicAgentToolDescriptor[] = [
+      {
+        provider_plugin_id: BUILTIN_FILES_PLUGIN_ID,
+        capability_id: 'files',
+        method: 'read_file',
+        tool_name: 'read_file',
+        description: 'Read local file',
+        risk: 'read',
+      },
+      {
+        provider_plugin_id: 'org.partner.data-gateway',
+        capability_id: 'enterprise_data',
+        method: 'query_dataset',
+        tool_name: 'query_dataset',
+        description: 'Query enterprise dataset',
+        risk: 'read',
+      },
+      {
+        provider_plugin_id: 'org.partner.data-gateway',
+        capability_id: 'business_cloud',
+        method: 'get_catalog',
+        tool_name: 'get_catalog',
+        description: 'Get business catalog',
+        risk: 'read',
+      },
+      {
+        provider_plugin_id: 'org.partner.im',
+        capability_id: 'smart_tables',
+        method: 'edit_smart_tables',
+        tool_name: 'edit_smart_tables',
+        description: 'Unrelated large smart table schema tool',
+        risk: 'write',
+      },
+      {
+        provider_plugin_id: 'org.partner.custom',
+        capability_id: 'custom_cap',
+        method: 'wb_helper',
+        tool_name: 'wb_helper',
+        description: 'Opted-in workbench helper',
+        risk: 'read',
+        annotations: { 'agent.workbench_tool': true },
+      },
+    ];
+    expect(filterWorkbenchDynamicTools(mixed).map((d) => d.tool_name)).toEqual([
+      'read_file',
+      'query_dataset',
+      'get_catalog',
+      'wb_helper',
     ]);
   });
 

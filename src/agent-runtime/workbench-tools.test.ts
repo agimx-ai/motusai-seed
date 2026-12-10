@@ -1141,4 +1141,66 @@ describe('ask_user interactive question tool', () => {
       reason: 'model_unsupported',
     });
   });
+
+  it('uses level-3 1-line index for large enterprise catalogs while keeping bound datasets detailed and workbench_inspect details slim', async () => {
+    const sections = Array.from({ length: 144 }, (_, idx) => {
+      const id = idx < 8 ? `epl_sap_table_${idx}` : `other_dataset_${idx}`;
+      const fields = Array.from({ length: 18 }, (__, f) => `  - \`col_${idx}_${f}\`（字段${f}，\`string\`）`).join('\n');
+      return [
+        `## 企业表_${idx} (\`${id}\`)`,
+        `- 描述：企业第 ${idx} 张同步数据集`,
+        '- 允许操作：read, aggregate',
+        `- 字段清单：\n${fields}`,
+      ].join('\n');
+    });
+    const rels = Array.from({ length: 120 }, (_, idx) =>
+      idx === 0
+        ? '- `epl_sap_table_1.order_id` -> `epl_sap_table_0.id`（N:1 · 主表关联）'
+        : `- \`other_dataset_${idx}.ref_id\` -> \`other_dataset_${(idx + 1) % 140}.id\`（N:1 · 辅助关联）`,
+    ).join('\n');
+
+    const megaCatalog = [
+      '# 业务数据目录（Data Catalog）',
+      ...sections,
+      `## 数据集关联关系（Entity Relations）\n\n${rels}`,
+    ].join('\n\n');
+
+    expect(megaCatalog.length).toBeGreaterThan(80_000);
+    const compacted = formatDataCatalogForContext(megaCatalog, 12000, {
+      priorityDatasetIds: ['epl_sap_table_0', 'epl_sap_table_1'],
+    });
+
+    expect(compacted.length).toBeLessThan(24_000);
+    expect(compacted).toContain('### 当前工作台关联数据集详情（2 张）');
+    expect(compacted).toContain('`col_0_0`');
+    expect(compacted).toContain('`col_1_0`');
+    expect(compacted).toContain('### 其他可用企业数据集索引（共 142 张');
+    expect(compacted).toContain('`other_dataset_143` — 企业表_143');
+    expect(compacted).toContain('`epl_sap_table_1.order_id` -> `epl_sap_table_0.id`');
+
+    const invoke = vi.fn(async () => ({
+      manifest: { activeAppId: 'epl-fork', apps: [{ id: 'epl-fork', name: 'EPL' }] },
+      app: {
+        appId: 'epl-fork',
+        fileList: ['App.tsx', 'schema.ts'],
+        files: { 'App.tsx': 'export default function App() {}' },
+        edgeCatalog: {
+          managed_collections: [{ key: 'wb_12345678.planning_version' }],
+          flows: [],
+          automations: [],
+        },
+      },
+    }));
+    const buildTools = buildWorkbenchBuildTools(invoke, { appId: 'epl-fork' });
+    const inspectTool = buildTools.find((t) => t.name === 'workbench_inspect')!;
+    const inspectRes = await inspectTool.execute('call-slim', {}, undefined, undefined, {} as never);
+    expect(inspectRes.details).toEqual({
+      app: { appId: 'epl-fork' },
+      fileCount: 2,
+      managedCollectionCount: 1,
+      flowCount: 0,
+      automationCount: 0,
+    });
+    expect(JSON.stringify(inspectRes.details)).not.toContain('export default function App');
+  });
 });

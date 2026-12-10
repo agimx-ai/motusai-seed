@@ -47,6 +47,7 @@ import { getProfilePolicy, resolveEffectiveToolPolicy } from './profiles.mjs';
 import {
   buildSeedAgentTools,
   filterToolsByPolicy,
+  filterWorkbenchDynamicTools,
   resolveToolName,
   type DynamicAgentToolDescriptor,
   type DynamicAgentToolInvoker,
@@ -1746,10 +1747,15 @@ export class BuiltinAgentSessionEngine {
       this.invokeDynamicTool
     ) {
       const descriptors = await this.listDynamicTools();
-      const dynamicTools = buildSeedAgentTools(descriptors, effectiveToolPolicy, this.invokeDynamicTool, {
-        supportsImageInput,
-        cwd,
-      });
+      const dynamicTools = buildSeedAgentTools(
+        filterWorkbenchDynamicTools(descriptors),
+        effectiveToolPolicy,
+        this.invokeDynamicTool,
+        {
+          supportsImageInput,
+          cwd,
+        },
+      );
       const existingNames = new Set(customTools.map((tool) => tool.name));
       for (const tool of dynamicTools) {
         if (!existingNames.has(tool.name)) {

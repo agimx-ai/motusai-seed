@@ -11,6 +11,7 @@ import {
 } from '@earendil-works/pi-coding-agent';
 import type { TSchema } from 'typebox';
 import { resolveAgentToolName, type BuiltinAgentToolPolicy } from '../shared/agent-runtime.js';
+import { isBuiltinCapabilityPlugin } from '../shared/builtin-capabilities.js';
 import { ALLOWED_TOOL_IMAGE_MIME_TYPES } from './tool-image-references.mjs';
 
 export type DynamicAgentToolDescriptor = {
@@ -415,6 +416,28 @@ export function filterToolsByPolicy(
     return visible.filter((item) => item.risk === 'read' && item.annotations?.['agent.chat_tool'] === true);
   }
   return visible;
+}
+
+const WORKBENCH_DYNAMIC_CAPABILITIES = new Set([
+  'enterprise_data',
+  'business_cloud',
+  'workbench_cloud',
+]);
+
+/**
+ * Keeps only built-in core tools (files/terminal), Seed Edge/Cloud data & workbench
+ * capabilities, and tools explicitly opted in via `annotations['agent.workbench_tool']`.
+ * Prevents unrelated IM/mail/spreadsheet plugin schemas from bloating workbench context.
+ */
+export function filterWorkbenchDynamicTools(
+  descriptors: readonly DynamicAgentToolDescriptor[],
+): DynamicAgentToolDescriptor[] {
+  return descriptors.filter(
+    (item) =>
+      isBuiltinCapabilityPlugin(item.provider_plugin_id) ||
+      WORKBENCH_DYNAMIC_CAPABILITIES.has(item.capability_id) ||
+      item.annotations?.['agent.workbench_tool'] === true,
+  );
 }
 
 function formatToolOutputText(result: unknown): string {
