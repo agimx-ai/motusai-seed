@@ -680,4 +680,3 @@ describe('SeedLocalHttpGateway', () => {
     }
   })
 })
-
