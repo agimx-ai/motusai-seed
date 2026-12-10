@@ -1672,6 +1672,60 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
       await writeWorkbenchManifest(rootDir, updatedManifest);
       return { appId: localAppId, cloud: binding, workbench: detail.workbench };
     }
+    case 'cloud.refresh_access': {
+      const appId = assertAppId(operation.appId);
+      const manifest = await readWorkbenchManifest(rootDir);
+      const entry = manifest.apps.find((item) => item.id === appId);
+      if (!entry?.cloud || entry.cloud.role === 'owner') {
+        return { updated: false, cloud: entry?.cloud ?? null };
+      }
+      if (!(await isCloudAvailable())) {
+        return { updated: false, cloud: entry.cloud };
+      }
+      const detail = (await invokeHost('seed.workbench.cloud', {
+        method: 'get_workbench',
+        arguments: { workbenchId: entry.cloud.workbenchId },
+      })) as {
+        web_url?: string;
+        workbench?: {
+          access?: {
+            role?: 'owner' | 'shared';
+            permission?: 'owner' | 'view_only' | 'allow_fork';
+            data_access?: 'read' | 'read_write';
+          };
+        };
+      };
+      const access = detail?.workbench?.access;
+      const nextRole = access?.role ?? entry.cloud.role;
+      const nextPermission = access?.permission ?? entry.cloud.permission;
+      const nextDataAccess = access?.data_access ?? entry.cloud.dataAccess;
+      const nextWebUrl = detail?.web_url ?? entry.cloud.webUrl;
+      const changed =
+        nextRole !== entry.cloud.role ||
+        nextPermission !== entry.cloud.permission ||
+        nextDataAccess !== entry.cloud.dataAccess ||
+        nextWebUrl !== entry.cloud.webUrl;
+      if (!changed) {
+        return { updated: false, cloud: entry.cloud };
+      }
+      const freshManifest = await readWorkbenchManifest(rootDir);
+      const freshEntry = freshManifest.apps.find((item) => item.id === appId);
+      if (!freshEntry?.cloud) {
+        return { updated: false, cloud: null };
+      }
+      const nextCloud: WorkbenchCloudBinding = {
+        ...freshEntry.cloud,
+        role: nextRole,
+        permission: nextPermission,
+        dataAccess: nextDataAccess,
+        ...(nextWebUrl ? { webUrl: nextWebUrl } : {}),
+      };
+      freshManifest.apps = freshManifest.apps.map((item) =>
+        item.id === appId ? { ...item, cloud: nextCloud } : item,
+      );
+      await writeWorkbenchManifest(rootDir, freshManifest);
+      return { updated: true, cloud: nextCloud };
+    }
     case 'cloud.sync_status': {
       const appId = assertAppId(operation.appId);
       const manifest = await readWorkbenchManifest(rootDir);

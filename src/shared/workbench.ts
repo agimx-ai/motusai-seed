@@ -178,6 +178,7 @@ export type WorkbenchRuntimeOperation =
     }
   | { type: 'cloud.open_shared'; workbenchId: string }
   | { type: 'cloud.fork'; workbenchId: string; title?: string; dataMode?: 'shared' | 'isolated' }
+  | { type: 'cloud.refresh_access'; appId: string }
   | { type: 'cloud.sync_status'; appId: string }
   | { type: 'cloud.upstream_diff'; appId: string }
   | { type: 'cloud.dismiss_sync'; appId: string; upstreamCommitId?: string }

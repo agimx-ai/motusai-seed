@@ -959,6 +959,25 @@ export function WorkbenchPage({
     void refreshSyncStatus();
   }, [refreshSyncStatus]);
 
+  useEffect(() => {
+    if (!active || activeApp?.cloud?.role !== 'shared') return;
+    let cancelled = false;
+    void window.motusSeed
+      .workbenchCall<{ updated?: boolean }>({
+        type: 'cloud.refresh_access',
+        appId: activeApp.id,
+      })
+      .then((res) => {
+        if (!cancelled && res?.updated) {
+          void refreshSnapshot();
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [active, activeApp?.id, activeApp?.cloud?.role, activeApp?.cloud?.workbenchId, refreshSnapshot]);
+
   // Escape closes active comment capsule / select mode / modals / drawers / floating copilot
   useEffect(() => {
     if (!active) return;
