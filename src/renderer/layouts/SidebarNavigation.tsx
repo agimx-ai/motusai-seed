@@ -525,6 +525,7 @@ export function SidebarNavigation({
             sortMode={sortMode}
             searchActive={Boolean(searchQuery.trim())}
             mountedAppIds={workbenchState.mountedAppIds}
+            backgroundRunAppIds={workbenchState.backgroundRunAppIds}
             runningAppIds={workbenchState.runningAppIds}
             pendingAskAppIds={workbenchState.pendingAskAppIds}
             badgesByAppId={workbenchState.badgesByAppId}

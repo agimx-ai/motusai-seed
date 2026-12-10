@@ -9,7 +9,7 @@ import {
   X,
 } from 'lucide-react';
 import { AnimatePresence, LayoutGroup } from 'motion/react';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from '@motus-ai/seed-sdk';
 import { Button, Input, Tooltip, useReducedMotion } from '@motus-ai/seed-sdk/react';
@@ -268,32 +268,34 @@ function resolvePendingAskLayout(
   return snap.unbuiltAppIds?.includes(appId) ? 'centered' : 'docked';
 }
 
-/** 最多同时保活的后台工作台 iframe 数量；超出后按最近使用时间淘汰非受保护实例。 */
-export const MAX_MOUNTED_WORKBENCH_APPS = 2;
+/** 未开启后台运行的工作台切走后进入静音冻结宽限期，超时后自动卸载释放内存。 */
+export const WORKBENCH_IDLE_GRACE_MS = 60_000;
+/** 宽限期内同时保留的普通静音工作台上限，防止频繁连切导致内存激增。 */
+export const MAX_GRACE_SUSPENDED_APPS = 3;
 
 /**
- * 基于 LRU 顺序裁剪已挂载工作台列表，保持保留项原有 DOM 顺序不变以避免 iframe 重载。
- * 正在编辑、构建中、澄清草稿或当前激活的工作台受保护，不参与淘汰。
+ * 按最近使用时间裁剪超出宽限期上限的普通挂起工作台，保持保留项原有 DOM 顺序不变以避免 iframe 重载。
+ * 当前可见、显式开启后台运行或受保护的工作台不占用宽限期名额，也不参与淘汰。
  */
-export function enforceMountedAppLru(
+export function pruneGraceSuspendedApps(
   ids: readonly string[],
   activeId: string,
-  protectedIds: ReadonlySet<string>,
+  keptIds: ReadonlySet<string>,
   lastUsedOrder: ReadonlyMap<string, number>,
-  limit = MAX_MOUNTED_WORKBENCH_APPS,
+  maxGraceSuspended = MAX_GRACE_SUSPENDED_APPS,
 ): string[] {
   const deduped: string[] = [];
   for (const id of ids) {
     if (id && !deduped.includes(id)) deduped.push(id);
   }
-  if (deduped.length <= limit) return deduped;
-
   const evictable = deduped
-    .filter((id) => id !== activeId && !protectedIds.has(id))
+    .filter((id) => id !== activeId && !keptIds.has(id))
     .sort((a, b) => (lastUsedOrder.get(a) ?? 0) - (lastUsedOrder.get(b) ?? 0));
 
+  if (evictable.length <= maxGraceSuspended) return deduped;
+
   const next = [...deduped];
-  while (next.length > limit && evictable.length > 0) {
+  while (evictable.length > maxGraceSuspended) {
     const victim = evictable.shift()!;
     const idx = next.indexOf(victim);
     if (idx >= 0) next.splice(idx, 1);
@@ -310,6 +312,9 @@ export function WorkbenchPage({
 }: WorkbenchPageProps) {
   const { t } = useTranslation();
   const reducedMotion = useReducedMotion();
+  const sidebarState = useSyncExternalStore(workbenchSidebar.subscribe, workbenchSidebar.snapshot);
+  const backgroundRunAppIds = sidebarState.backgroundRunAppIds;
+  const backgroundRunSet = useMemo(() => new Set(backgroundRunAppIds), [backgroundRunAppIds]);
   const [snapshot, setSnapshot] = useState<WorkbenchSnapshot | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -323,6 +328,8 @@ export function WorkbenchPage({
   const pendingRestoreIdsRef = useRef<string[]>([]);
   const suppressedRestoreIdsRef = useRef<Set<string>>(new Set());
   const restoreTimersRef = useRef<number[]>([]);
+  const idleUnloadTimersRef = useRef<Map<string, number>>(new Map());
+  const currentVisibleAppIdRef = useRef('');
   const [frameReloadNonceByAppId, setFrameReloadNonceByAppId] = useState<Record<string, number>>({});
   const failedCapabilityAppIdsRef = useRef<Set<string>>(new Set());
   const [runtimeErrorsByAppId, setRuntimeErrorsByAppId] = useState<Record<string, WorkbenchRuntimeErrorReport>>({});
@@ -363,11 +370,35 @@ export function WorkbenchPage({
     return protectedSet;
   }, []);
 
+  const collectKeptAppIds = useCallback(
+    (ids: readonly string[]): Set<string> => {
+      const kept = collectProtectedAppIds(ids);
+      for (const id of workbenchSidebar.snapshot().backgroundRunAppIds) {
+        kept.add(id);
+      }
+      return kept;
+    },
+    [collectProtectedAppIds],
+  );
+
+  const clearIdleUnloadTimer = useCallback((id: string) => {
+    const timer = idleUnloadTimersRef.current.get(id);
+    if (timer !== undefined) {
+      window.clearTimeout(timer);
+      idleUnloadTimersRef.current.delete(id);
+    }
+  }, []);
+
   const persistRunningAppIds = useCallback((mounted: readonly string[]) => {
     if (!mountedAppsHydratedRef.current) return;
     const combined: string[] = [];
     for (const id of [...mounted, ...pendingRestoreIdsRef.current]) {
-      if (id && !suppressedRestoreIdsRef.current.has(id) && !combined.includes(id)) {
+      if (
+        id &&
+        workbenchSidebar.isAppBackgroundRun(id) &&
+        !suppressedRestoreIdsRef.current.has(id) &&
+        !combined.includes(id)
+      ) {
         combined.push(id);
       }
     }
@@ -826,20 +857,18 @@ export function WorkbenchPage({
         mountedAppsHydratedRef.current = true;
         const unbuiltSet = new Set(resolvedSnapshot.unbuiltAppIds ?? []);
         const clarifyingSet = new Set(workbenchSidebar.snapshot().clarifyingAppIds);
+        const restoredBgSet = new Set(workbenchSidebar.snapshot().backgroundRunAppIds);
         const savedIds = workbenchSidebar.readPersistedMountedAppIds();
         const validRestorableIds = savedIds.filter(
           (id) =>
             existingIds.has(id) &&
+            restoredBgSet.has(id) &&
             !unbuiltSet.has(id) &&
             !clarifyingSet.has(id) &&
             !suppressedRestoreIdsRef.current.has(id),
         );
         const alreadyMounted = new Set(mountedAppIdsRef.current);
-        const remainingSlots = Math.max(0, MAX_MOUNTED_WORKBENCH_APPS - mountedAppIdsRef.current.length);
-        const toRestore = validRestorableIds
-          .filter((id) => !alreadyMounted.has(id))
-          .slice(-remainingSlots || validRestorableIds.length)
-          .slice(0, MAX_MOUNTED_WORKBENCH_APPS);
+        const toRestore = validRestorableIds.filter((id) => !alreadyMounted.has(id));
         pendingRestoreIdsRef.current = [...toRestore];
         if (validRestorableIds.length !== savedIds.length) {
           persistRunningAppIds(mountedAppIdsRef.current);
@@ -852,10 +881,10 @@ export function WorkbenchPage({
             touchAppLastUsed(restoreId);
             setMountedAppIds((prev) => {
               const nextIds = prev.includes(restoreId) ? prev : [...prev, restoreId];
-              return enforceMountedAppLru(
+              return pruneGraceSuspendedApps(
                 nextIds,
-                activeAppIdRef.current,
-                collectProtectedAppIds(nextIds),
+                currentVisibleAppIdRef.current || activeAppIdRef.current,
+                collectKeptAppIds(nextIds),
                 lastUsedOrderRef.current,
               );
             });
@@ -1384,6 +1413,38 @@ export function WorkbenchPage({
     }
   };
 
+  const evictMountedApp = useCallback(
+    (id: string) => {
+      if (!id) return;
+      clearIdleUnloadTimer(id);
+      delete bundleLoadSeqByAppRef.current[id];
+      lastUsedOrderRef.current.delete(id);
+      const remaining = mountedAppIdsRef.current.filter((item) => item !== id);
+      mountedAppIdsRef.current = remaining;
+      setMountedAppIds((prev) => prev.filter((item) => item !== id));
+      persistRunningAppIds(remaining);
+      setBundlesByAppId((prev) => {
+        if (!(id in prev)) return prev;
+        const next = { ...prev };
+        delete next[id];
+        return next;
+      });
+      setRuntimeErrorsByAppId((prev) => {
+        if (!(id in prev)) return prev;
+        const next = { ...prev };
+        delete next[id];
+        return next;
+      });
+      setFrameReloadNonceByAppId((prev) => {
+        if (!(id in prev)) return prev;
+        const next = { ...prev };
+        delete next[id];
+        return next;
+      });
+    },
+    [clearIdleUnloadTimer, persistRunningAppIds],
+  );
+
   const executeDeleteApp = useCallback(
     async (deletedId: string, deletedName: string, dropManagedCollections?: boolean) => {
       const wasInitialBuild = initialBuild?.appId === deletedId;
@@ -1393,35 +1454,13 @@ export function WorkbenchPage({
           appId: deletedId,
           ...(dropManagedCollections !== undefined ? { dropManagedCollections } : {}),
         });
-        delete bundleLoadSeqByAppRef.current[deletedId];
-        lastUsedOrderRef.current.delete(deletedId);
         suppressedRestoreIdsRef.current.add(deletedId);
         pendingRestoreIdsRef.current = pendingRestoreIdsRef.current.filter((id) => id !== deletedId);
-        const remainingAfterDelete = mountedAppIdsRef.current.filter((id) => id !== deletedId);
-        mountedAppIdsRef.current = remainingAfterDelete;
-        setMountedAppIds((prev) => prev.filter((id) => id !== deletedId));
-        persistRunningAppIds(remainingAfterDelete);
-        setBundlesByAppId((prev) => {
-          if (!(deletedId in prev)) return prev;
-          const next = { ...prev };
-          delete next[deletedId];
-          return next;
-        });
-        setFrameReloadNonceByAppId((prev) => {
-          if (!(deletedId in prev)) return prev;
-          const next = { ...prev };
-          delete next[deletedId];
-          return next;
-        });
-        setRuntimeErrorsByAppId((prev) => {
-          if (!(deletedId in prev)) return prev;
-          const next = { ...prev };
-          delete next[deletedId];
-          return next;
-        });
+        evictMountedApp(deletedId);
         clearAppComposerState(deletedId);
         workbenchSidebar.setAppClarifying(deletedId, false);
         workbenchSidebar.setAppEditing(deletedId, false);
+        workbenchSidebar.setAppBackgroundRun(deletedId, false);
         setEditViewports((prev) => {
           if (!(deletedId in prev)) return prev;
           const nextMap = { ...prev };
@@ -1447,7 +1486,7 @@ export function WorkbenchPage({
         toast.error(userFacingErrorMessage(error));
       }
     },
-    [initialBuild?.appId, refreshSnapshot, t],
+    [evictMountedApp, initialBuild?.appId, refreshSnapshot, t],
   );
 
   const handleDeleteApp = useCallback(async () => {
@@ -1502,32 +1541,10 @@ export function WorkbenchPage({
       const id = targetAppId || activeAppId;
       if (!id) return;
       const appName = snapshot?.manifest.apps.find((app) => app.id === id)?.name || id;
-      delete bundleLoadSeqByAppRef.current[id];
-      lastUsedOrderRef.current.delete(id);
       suppressedRestoreIdsRef.current.add(id);
       pendingRestoreIdsRef.current = pendingRestoreIdsRef.current.filter((item) => item !== id);
       const remaining = mountedAppIdsRef.current.filter((item) => item !== id);
-      mountedAppIdsRef.current = remaining;
-      setMountedAppIds((prev) => prev.filter((item) => item !== id));
-      persistRunningAppIds(remaining);
-      setBundlesByAppId((prev) => {
-        if (!(id in prev)) return prev;
-        const next = { ...prev };
-        delete next[id];
-        return next;
-      });
-      setRuntimeErrorsByAppId((prev) => {
-        if (!(id in prev)) return prev;
-        const next = { ...prev };
-        delete next[id];
-        return next;
-      });
-      setFrameReloadNonceByAppId((prev) => {
-        if (!(id in prev)) return prev;
-        const next = { ...prev };
-        delete next[id];
-        return next;
-      });
+      evictMountedApp(id);
 
       if (id === activeAppId && !creatingNew) {
         if (remaining.length > 0) {
@@ -1549,7 +1566,39 @@ export function WorkbenchPage({
         }),
       );
     },
-    [activeAppId, creatingNew, handleSelectApp, persistRunningAppIds, snapshot?.manifest.apps, t],
+    [activeAppId, creatingNew, evictMountedApp, handleSelectApp, snapshot?.manifest.apps, t],
+  );
+
+  const handleToggleBackgroundRun = useCallback(
+    (targetAppId?: string) => {
+      const id = targetAppId || activeAppId;
+      if (!id) return;
+      const appName = snapshot?.manifest.apps.find((app) => app.id === id)?.name || id;
+      const enabled = workbenchSidebar.toggleAppBackgroundRun(id);
+      if (enabled) {
+        clearIdleUnloadTimer(id);
+        suppressedRestoreIdsRef.current.delete(id);
+        persistRunningAppIds(mountedAppIdsRef.current);
+        toast.success(
+          t('workbench.actions.toastBackgroundRunEnabled', {
+            name: appName,
+            defaultValue: `已开启「${appName}」后台运行`,
+          }),
+        );
+        return;
+      }
+      persistRunningAppIds(mountedAppIdsRef.current);
+      if (id !== currentVisibleAppIdRef.current && !collectProtectedAppIds([id]).has(id)) {
+        evictMountedApp(id);
+      }
+      toast.success(
+        t('workbench.actions.toastBackgroundRunDisabled', {
+          name: appName,
+          defaultValue: `已关闭「${appName}」后台运行`,
+        }),
+      );
+    },
+    [activeAppId, clearIdleUnloadTimer, collectProtectedAppIds, evictMountedApp, persistRunningAppIds, snapshot?.manifest.apps, t],
   );
 
   const enterEditMode = useCallback(() => {
@@ -1685,11 +1734,13 @@ export function WorkbenchPage({
         void handleReloadApp(action.appId);
       } else if (action.type === 'stop') {
         handleStopApp(action.appId);
+      } else if (action.type === 'toggle-background-run') {
+        handleToggleBackgroundRun(action.appId);
       } else if (action.type === 'delete') {
         void handleDeleteApp();
       }
     });
-  }, [activeApp, activeAppId, enterEditMode, exitEditMode, handleDeleteApp, handleExportSeedApp, handlePickAndInspectSeedApp, handleReloadApp, handleSelectApp, handleStopApp, handleTogglePinApp, openHistoryPopover]);
+  }, [activeApp, activeAppId, enterEditMode, exitEditMode, handleDeleteApp, handleExportSeedApp, handlePickAndInspectSeedApp, handleReloadApp, handleSelectApp, handleStopApp, handleToggleBackgroundRun, handleTogglePinApp, openHistoryPopover]);
 
   const isBuildProfile = editMode || Boolean(activeInitialBuild);
   const syncedBuilderPanelOpen = isBuildProfile && (builderPanelOpen || Boolean(pendingPrompt));
@@ -2327,38 +2378,67 @@ export function WorkbenchPage({
 
   const derivedApps = snapshot?.manifest.apps ?? [];
   const derivedShowHero = !activeInitialBuild && (creatingNew || derivedApps.length === 0);
-  const shouldMountActive = Boolean(!loading && !derivedShowHero && !derivedIsCenteredClarify && activeAppId);
+  const shouldMountActive = Boolean(active && !loading && !derivedShowHero && !derivedIsCenteredClarify && activeAppId);
+  const currentVisibleAppId = shouldMountActive ? activeAppId : '';
+  currentVisibleAppIdRef.current = currentVisibleAppId;
   const rawMountedAppIds =
     shouldMountActive && !mountedAppIds.includes(activeAppId) ? [...mountedAppIds, activeAppId] : mountedAppIds;
-  const renderMountedAppIds =
-    shouldMountActive && activeAppId
-      ? enforceMountedAppLru(
-          rawMountedAppIds,
-          activeAppId,
-          collectProtectedAppIds(rawMountedAppIds),
-          lastUsedOrderRef.current,
-        )
-      : rawMountedAppIds;
+  const keptMountedSet = useMemo(() => collectKeptAppIds(rawMountedAppIds), [backgroundRunAppIds, collectKeptAppIds, rawMountedAppIds]);
+  const renderMountedAppIds = pruneGraceSuspendedApps(
+    rawMountedAppIds,
+    currentVisibleAppId,
+    keptMountedSet,
+    lastUsedOrderRef.current,
+  );
   mountedAppIdsRef.current = renderMountedAppIds;
+  const reportedRunningAppIds = useMemo(
+    () => renderMountedAppIds.filter((id) => id === currentVisibleAppId || keptMountedSet.has(id)),
+    [currentVisibleAppId, keptMountedSet, renderMountedAppIds],
+  );
 
   useEffect(() => {
     if (!shouldMountActive || !activeAppId) return;
     touchAppLastUsed(activeAppId);
     setMountedAppIds((prev) => {
       const nextIds = prev.includes(activeAppId) ? prev : [...prev, activeAppId];
-      return enforceMountedAppLru(
+      return pruneGraceSuspendedApps(
         nextIds,
-        activeAppId,
-        collectProtectedAppIds(nextIds),
+        currentVisibleAppId || activeAppId,
+        collectKeptAppIds(nextIds),
         lastUsedOrderRef.current,
       );
     });
-  }, [shouldMountActive, activeAppId, touchAppLastUsed, collectProtectedAppIds]);
+  }, [shouldMountActive, activeAppId, currentVisibleAppId, backgroundRunAppIds, touchAppLastUsed, collectKeptAppIds]);
 
   useEffect(() => {
-    workbenchSidebar.setMountedAppIds(renderMountedAppIds);
+    if (!shouldMountActive || !activeAppId || bundlesByAppId[activeAppId]) return;
+    const source = workbenchSidebar.snapshot().editMode || workbenchSidebar.isAppEditing(activeAppId) ? 'staging' : 'published';
+    void loadBundleForApp(activeAppId, source, source === 'staging' ? { fallbackToPublished: true } : undefined);
+  }, [shouldMountActive, activeAppId, bundlesByAppId, loadBundleForApp]);
+
+  useEffect(() => {
+    const activeTimerSet = new Set(renderMountedAppIds);
+    for (const [id, timer] of idleUnloadTimersRef.current) {
+      if (!activeTimerSet.has(id) || id === currentVisibleAppId || keptMountedSet.has(id)) {
+        window.clearTimeout(timer);
+        idleUnloadTimersRef.current.delete(id);
+      }
+    }
+    for (const id of renderMountedAppIds) {
+      if (id === currentVisibleAppId || keptMountedSet.has(id)) continue;
+      if (idleUnloadTimersRef.current.has(id)) continue;
+      const timer = window.setTimeout(() => {
+        idleUnloadTimersRef.current.delete(id);
+        evictMountedApp(id);
+      }, WORKBENCH_IDLE_GRACE_MS);
+      idleUnloadTimersRef.current.set(id, timer);
+    }
+  }, [currentVisibleAppId, evictMountedApp, keptMountedSet, renderMountedAppIds]);
+
+  useEffect(() => {
+    workbenchSidebar.setMountedAppIds(reportedRunningAppIds);
     persistRunningAppIds(renderMountedAppIds);
-  }, [persistRunningAppIds, renderMountedAppIds]);
+  }, [persistRunningAppIds, renderMountedAppIds, reportedRunningAppIds]);
 
   useEffect(() => {
     if (!activeAppId || creatingNew) {
@@ -2513,6 +2593,10 @@ export function WorkbenchPage({
         window.clearTimeout(timer);
       }
       restoreTimersRef.current = [];
+      for (const timer of idleUnloadTimersRef.current.values()) {
+        window.clearTimeout(timer);
+      }
+      idleUnloadTimersRef.current.clear();
       pendingRestoreIdsRef.current = [];
       workbenchSidebar.setMountedAppIds([]);
     };
@@ -2783,6 +2867,7 @@ export function WorkbenchPage({
               key={`${mountedId}:${frameReloadNonceByAppId[mountedId] ?? 0}`}
               appId={mountedId}
               active={isFrameActive}
+              keepRunningInBackground={backgroundRunSet.has(mountedId)}
               bundle={bundlesByAppId[mountedId] ?? null}
               resolvedTheme={resolvedTheme}
               themeRevision={themeRevision}

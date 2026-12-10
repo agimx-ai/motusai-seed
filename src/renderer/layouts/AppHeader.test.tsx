@@ -559,13 +559,18 @@ describe('workbench header actions', () => {
     expect(onAction).toHaveBeenLastCalledWith({ type: 'reload', appId: 'app-1' });
 
     fireEvent.click(useMoreBtn);
+    fireEvent.click(await screen.findByRole('menuitem', { name: '允许后台运行' }));
+    expect(onAction).toHaveBeenLastCalledWith({ type: 'toggle-background-run', appId: 'app-1' });
+
+    fireEvent.click(useMoreBtn);
     const stopMenuItem = await screen.findByRole('menuitem', { name: '停止运行' });
     expect(stopMenuItem.className).toContain('text-destructive');
     fireEvent.click(stopMenuItem);
     expect(onAction).toHaveBeenLastCalledWith({ type: 'stop', appId: 'app-1' });
 
-    // When unmounted, Stop running hides while Reload remains
+    // When unmounted & background-run enabled, Disable background run and Reload remain while Stop running hides
     workbenchSidebar.setMountedAppIds([]);
+    workbenchSidebar.setAppBackgroundRun('app-1', true);
     rerender(
       <SeedI18nProvider>
         <AppHeader
@@ -581,6 +586,7 @@ describe('workbench header actions', () => {
     );
     fireEvent.click(await screen.findByRole('button', { name: '更多操作' }));
     expect(await screen.findByRole('menuitem', { name: '重新加载' })).toBeTruthy();
+    expect(await screen.findByRole('menuitem', { name: '关闭后台运行' })).toBeTruthy();
     expect(screen.queryByRole('menuitem', { name: '停止运行' })).toBeNull();
 
     dispose();

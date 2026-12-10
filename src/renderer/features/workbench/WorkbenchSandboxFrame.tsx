@@ -122,6 +122,7 @@ function resolveRpcTarget(req: WorkbenchBridgeRequest): string | undefined {
 type WorkbenchSandboxFrameProps = {
   appId: string;
   active?: boolean;
+  keepRunningInBackground?: boolean;
   bundle: WorkbenchPublishedBundle | null;
   resolvedTheme: 'light' | 'dark';
   themeRevision?: number;
@@ -154,6 +155,7 @@ type WorkbenchSandboxFrameProps = {
 export function WorkbenchSandboxFrame({
   appId,
   active = true,
+  keepRunningInBackground = false,
   bundle,
   resolvedTheme,
   themeRevision = 0,
@@ -887,13 +889,15 @@ export function WorkbenchSandboxFrame({
     });
   }, [sandboxReady, resolvedLocale]);
 
+  const effectiveSandboxVisible = active || Boolean(keepRunningInBackground);
+
   useEffect(() => {
     if (!sandboxReady) return;
     postToSandbox({
       channel: 'seed-workbench:visibility',
-      visible: active,
+      visible: effectiveSandboxVisible,
     });
-  }, [sandboxReady, active]);
+  }, [sandboxReady, effectiveSandboxVisible]);
 
   useEffect(() => {
     if (!sandboxReady) {

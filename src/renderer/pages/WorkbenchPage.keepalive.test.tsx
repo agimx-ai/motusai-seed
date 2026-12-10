@@ -24,6 +24,7 @@ type FrameRecord = {
   mountCount: number;
   unmountCount: number;
   active: boolean;
+  keepRunningInBackground: boolean;
   onRuntimeError: (error: { appId: string; message: string; stack?: string }) => void;
   onCapabilityRpcState?: (info: { appId: string; failed: boolean }) => void;
 };
@@ -40,6 +41,7 @@ vi.mock('../features/workbench/WorkbenchSandboxFrame', async () => {
     WorkbenchSandboxFrame: (props: {
       appId: string;
       active?: boolean;
+      keepRunningInBackground?: boolean;
       onRuntimeError: (error: { appId: string; message: string; stack?: string }) => void;
       onCapabilityRpcState?: (info: { appId: string; failed: boolean }) => void;
     }) => {
@@ -48,6 +50,7 @@ vi.mock('../features/workbench/WorkbenchSandboxFrame', async () => {
         if (existing) {
           existing.mountCount += 1;
           existing.active = Boolean(props.active);
+          existing.keepRunningInBackground = Boolean(props.keepRunningInBackground);
           existing.onRuntimeError = props.onRuntimeError;
           existing.onCapabilityRpcState = props.onCapabilityRpcState;
         } else {
@@ -55,6 +58,7 @@ vi.mock('../features/workbench/WorkbenchSandboxFrame', async () => {
             mountCount: 1,
             unmountCount: 0,
             active: Boolean(props.active),
+            keepRunningInBackground: Boolean(props.keepRunningInBackground),
             onRuntimeError: props.onRuntimeError,
             onCapabilityRpcState: props.onCapabilityRpcState,
           });
@@ -68,6 +72,7 @@ vi.mock('../features/workbench/WorkbenchSandboxFrame', async () => {
       const rec = frameRecords.get(props.appId);
       if (rec) {
         rec.active = Boolean(props.active);
+        rec.keepRunningInBackground = Boolean(props.keepRunningInBackground);
         rec.onRuntimeError = props.onRuntimeError;
         rec.onCapabilityRpcState = props.onCapabilityRpcState;
       }
@@ -76,6 +81,7 @@ vi.mock('../features/workbench/WorkbenchSandboxFrame', async () => {
         <div
           data-testid={`mock-sandbox-${props.appId}`}
           data-active={props.active ? 'true' : 'false'}
+          data-keep-running={props.keepRunningInBackground ? 'true' : 'false'}
         />
       );
     },
@@ -94,7 +100,7 @@ vi.mock('../features/workbench/WorkbenchHistoryPopover', () => ({
   WorkbenchHistoryPopover: () => null,
 }));
 
-import { WorkbenchPage } from './WorkbenchPage';
+import { MAX_GRACE_SUSPENDED_APPS, WORKBENCH_IDLE_GRACE_MS, WorkbenchPage } from './WorkbenchPage';
 
 function makeApps(count: number) {
   return Array.from({ length: count }, (_, idx) => ({
@@ -183,12 +189,13 @@ describe('WorkbenchPage bounded per-app iframe keep-alive', () => {
   });
 
   afterEach(() => {
+    vi.useRealTimers();
     cleanup();
     vi.restoreAllMocks();
     workbenchSidebar.resetForTest();
   });
 
-  it('caps kept workbench iframes at MAX_MOUNTED_WORKBENCH_APPS across 9 switches and Hero transitions without remounting kept frames', async () => {
+  it('caps grace-suspended workbench iframes at MAX_GRACE_SUSPENDED_APPS across 9 switches and Hero transitions without remounting kept frames', async () => {
     setupKeepAliveBridge(9);
     const i18n = i18next.createInstance();
     void i18n.init({ lng: 'zh-CN', defaultNS: 'app', resources: seedI18nResources, initAsync: false });
@@ -203,7 +210,7 @@ describe('WorkbenchPage bounded per-app iframe keep-alive', () => {
       expect(screen.getByTestId('mock-sandbox-app-1')).toBeTruthy();
     });
 
-    // Open app-2 through app-9 sequentially — only the most recent 2 (app-8 and app-9) remain mounted.
+    // Open app-2 through app-9 sequentially — active app-9 plus at most MAX_GRACE_SUSPENDED_APPS (3: app-6..app-8) stay mounted.
     for (let idx = 2; idx <= 9; idx++) {
       const targetId = `app-${idx}`;
       act(() => {
@@ -214,10 +221,11 @@ describe('WorkbenchPage bounded per-app iframe keep-alive', () => {
       });
     }
 
-    for (let idx = 1; idx <= 7; idx++) {
+    expect(MAX_GRACE_SUSPENDED_APPS).toBe(3);
+    for (let idx = 1; idx <= 5; idx++) {
       expect(screen.queryByTestId(`mock-sandbox-app-${idx}`)).toBeNull();
     }
-    for (const id of ['app-8', 'app-9']) {
+    for (const id of ['app-6', 'app-7', 'app-8', 'app-9']) {
       const el = screen.getByTestId(`mock-sandbox-${id}`);
       const wrapper = container.querySelector(`[data-workbench-frame-app-id="${id}"]`);
       expect(wrapper?.getAttribute('data-workbench-frame-active')).toBe(id === 'app-9' ? 'true' : 'false');
@@ -225,15 +233,17 @@ describe('WorkbenchPage bounded per-app iframe keep-alive', () => {
       expect(frameRecords.get(id)?.mountCount).toBe(1);
       expect(frameRecords.get(id)?.unmountCount).toBe(0);
     }
+    // Only the active frame reports running in sidebar when background run is disabled.
+    expect(workbenchSidebar.snapshot().mountedAppIds).toEqual(['app-9']);
 
-    // Enter New Workbench Hero -> kept 2 iframes stay mounted (all inactive), return to kept app-8 without remounting
+    // Enter New Workbench Hero -> most recent 3 (app-7, app-8, app-9) remain in grace window (all inactive), return to app-8 without remounting
     act(() => {
       workbenchSidebar.dispatchAction({ type: 'create' });
     });
     await waitFor(() => {
       expect(screen.getByTestId('mock-sandbox-app-9').getAttribute('data-active')).toBe('false');
     });
-    for (const id of ['app-8', 'app-9']) {
+    for (const id of ['app-7', 'app-8', 'app-9']) {
       expect(frameRecords.get(id)?.mountCount).toBe(1);
       expect(frameRecords.get(id)?.unmountCount).toBe(0);
     }
@@ -357,6 +367,7 @@ describe('WorkbenchPage bounded per-app iframe keep-alive', () => {
     });
 
     act(() => {
+      workbenchSidebar.dispatchAction({ type: 'toggle-background-run', appId: 'app-1' });
       workbenchSidebar.dispatchAction({ type: 'select', appId: 'app-2' });
     });
     await waitFor(() => {
@@ -521,7 +532,9 @@ describe('WorkbenchPage bounded per-app iframe keep-alive', () => {
         expect(screen.getByTestId('mock-sandbox-app-1')).toBeTruthy();
       });
 
+      // Session 1: explicitly enable background run only for app-1 (leave app-2 and app-3 off)
       act(() => {
+        workbenchSidebar.dispatchAction({ type: 'toggle-background-run', appId: 'app-1' });
         workbenchSidebar.dispatchAction({ type: 'select', appId: 'app-2' });
       });
       await waitFor(() => {
@@ -529,16 +542,16 @@ describe('WorkbenchPage bounded per-app iframe keep-alive', () => {
       });
 
       await waitFor(() => {
-        expect(workbenchSidebar.readPersistedMountedAppIds()).toEqual(['app-1', 'app-2']);
+        expect(workbenchSidebar.readPersistedMountedAppIds()).toEqual(['app-1']);
       });
 
-      // Quit Session 1 -> persisted running list must stay intact
+      // Quit Session 1 -> only background-enabled running app-1 is persisted
       session1.unmount();
-      expect(workbenchSidebar.readPersistedMountedAppIds()).toEqual(['app-1', 'app-2']);
+      expect(workbenchSidebar.readPersistedMountedAppIds()).toEqual(['app-1']);
       frameRecords.clear();
       workbenchCall.mockClear();
 
-      // Session 2: cold start on Hero screen -> app-1 & app-2 auto-restore staggered in background, app-3 stays unmounted
+      // Session 2: cold start on Hero screen -> only app-1 (explicit background run) auto-restores; app-2 and app-3 stay unmounted
       workbenchSidebar.resetForTest({ creatingNew: true }, { keepPersisted: true });
       const session2 = render(
         <I18nextProvider i18n={i18n}>
@@ -548,31 +561,31 @@ describe('WorkbenchPage bounded per-app iframe keep-alive', () => {
 
       await waitFor(() => {
         expect(screen.getByTestId('mock-sandbox-app-1').getAttribute('data-active')).toBe('false');
-        expect(screen.getByTestId('mock-sandbox-app-2').getAttribute('data-active')).toBe('false');
       });
+      expect(screen.queryByTestId('mock-sandbox-app-2')).toBeNull();
       expect(screen.queryByTestId('mock-sandbox-app-3')).toBeNull();
-      expect(workbenchSidebar.snapshot().mountedAppIds).toEqual(['app-1', 'app-2']);
+      expect(workbenchSidebar.snapshot().mountedAppIds).toEqual(['app-1']);
       expect(workbenchCall).toHaveBeenCalledWith({
         type: 'app.bundle',
         appId: 'app-1',
         source: 'published',
       });
-      expect(workbenchCall).toHaveBeenCalledWith({
+      expect(workbenchCall).not.toHaveBeenCalledWith({
         type: 'app.bundle',
         appId: 'app-2',
         source: 'published',
       });
 
-      // Explicitly stop app-2 -> removed from persisted list
+      // Explicitly stop app-1 -> removed from persisted list
       act(() => {
-        workbenchSidebar.dispatchAction({ type: 'stop', appId: 'app-2' });
+        workbenchSidebar.dispatchAction({ type: 'stop', appId: 'app-1' });
       });
       await waitFor(() => {
-        expect(screen.queryByTestId('mock-sandbox-app-2')).toBeNull();
+        expect(screen.queryByTestId('mock-sandbox-app-1')).toBeNull();
       });
-      expect(workbenchSidebar.readPersistedMountedAppIds()).toEqual(['app-1']);
+      expect(workbenchSidebar.readPersistedMountedAppIds()).toEqual([]);
 
-      // Session 3: restart again -> only app-1 auto-restores, stopped app-2 stays stopped
+      // Session 3: restart again -> stopped app-1 stays stopped
       session2.unmount();
       frameRecords.clear();
       workbenchSidebar.resetForTest({ creatingNew: true }, { keepPersisted: true });
@@ -582,10 +595,8 @@ describe('WorkbenchPage bounded per-app iframe keep-alive', () => {
         </I18nextProvider>,
       );
 
-      await waitFor(() => {
-        expect(screen.getByTestId('mock-sandbox-app-1').getAttribute('data-active')).toBe('false');
-      });
-      await new Promise((resolve) => setTimeout(resolve, 260));
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      expect(screen.queryByTestId('mock-sandbox-app-1')).toBeNull();
       expect(screen.queryByTestId('mock-sandbox-app-2')).toBeNull();
       expect(screen.queryByTestId('mock-sandbox-app-3')).toBeNull();
     } finally {
@@ -750,15 +761,15 @@ describe('WorkbenchPage bounded per-app iframe keep-alive', () => {
     expect(frameRecords.get('app-1')?.mountCount).toBe(2);
   });
 
-  it('evicts the least-recently-used unprotected workbench iframe beyond MAX_MOUNTED_WORKBENCH_APPS without reordering kept frames', async () => {
-    setupKeepAliveBridge(4);
+  it('suspends default apps silently for 60s before unloading while keeping explicitly background-enabled and protected apps alive', async () => {
+    const { workbenchCall } = setupKeepAliveBridge(4);
 
     const i18n = i18next.createInstance();
     void i18n.init({ lng: 'zh-CN', defaultNS: 'app', resources: seedI18nResources, initAsync: false });
 
-    render(
+    const { rerender } = render(
       <I18nextProvider i18n={i18n}>
-        <WorkbenchPage resolvedTheme="light" />
+        <WorkbenchPage resolvedTheme="light" active />
       </I18nextProvider>,
     );
 
@@ -766,44 +777,79 @@ describe('WorkbenchPage bounded per-app iframe keep-alive', () => {
       expect(screen.getByTestId('mock-sandbox-app-1')).toBeTruthy();
     });
 
-    // Open app-2 -> both app-1 and app-2 stay mounted (limit 2).
+    vi.useFakeTimers();
+
+    // Switch app-1 -> app-2 without background-run:
+    // app-1 is immediately removed from sidebar running list and frozen, but stays in DOM during 60s grace period.
     act(() => {
       workbenchSidebar.dispatchAction({ type: 'select', appId: 'app-2' });
     });
-    await waitFor(() => {
-      expect(screen.getByTestId('mock-sandbox-app-2').getAttribute('data-active')).toBe('true');
-    });
-    expect(workbenchSidebar.snapshot().mountedAppIds).toEqual(['app-1', 'app-2']);
+    expect(screen.getByTestId('mock-sandbox-app-2').getAttribute('data-active')).toBe('true');
+    expect(screen.getByTestId('mock-sandbox-app-1').getAttribute('data-active')).toBe('false');
+    expect(screen.getByTestId('mock-sandbox-app-1').getAttribute('data-keep-running')).toBe('false');
+    expect(workbenchSidebar.snapshot().mountedAppIds).toEqual(['app-2']);
 
-    // Touch app-1 again so app-2 becomes LRU, then open app-3 -> app-2 is evicted, app-1 stays mounted without remount.
+    // Returning within 60s reuses app-1 without remounting.
     act(() => {
+      vi.advanceTimersByTime(30_000);
       workbenchSidebar.dispatchAction({ type: 'select', appId: 'app-1' });
     });
-    await waitFor(() => {
-      expect(screen.getByTestId('mock-sandbox-app-1').getAttribute('data-active')).toBe('true');
-    });
+    expect(screen.getByTestId('mock-sandbox-app-1').getAttribute('data-active')).toBe('true');
+    expect(frameRecords.get('app-1')?.mountCount).toBe(1);
+    expect(frameRecords.get('app-1')?.unmountCount).toBe(0);
+
+    // Leave app-2 idle for 60s -> app-2 unmounts automatically. Enable background-run on app-1 and editing on app-3.
     act(() => {
+      workbenchSidebar.dispatchAction({ type: 'toggle-background-run', appId: 'app-1' });
+      workbenchSidebar.setAppEditing('app-3', true);
       workbenchSidebar.dispatchAction({ type: 'select', appId: 'app-3' });
     });
-    await waitFor(() => {
-      expect(screen.getByTestId('mock-sandbox-app-3').getAttribute('data-active')).toBe('true');
+    act(() => {
+      workbenchSidebar.dispatchAction({ type: 'select', appId: 'app-4' });
+    });
+    expect(screen.getByTestId('mock-sandbox-app-1').getAttribute('data-keep-running')).toBe('true');
+    expect(workbenchSidebar.snapshot().mountedAppIds).toEqual(['app-1', 'app-3', 'app-4']);
+
+    act(() => {
+      vi.advanceTimersByTime(WORKBENCH_IDLE_GRACE_MS);
     });
     expect(screen.queryByTestId('mock-sandbox-app-2')).toBeNull();
     expect(screen.getByTestId('mock-sandbox-app-1')).toBeTruthy();
-    expect(frameRecords.get('app-1')?.mountCount).toBe(1);
-    expect(frameRecords.get('app-1')?.unmountCount).toBe(0);
-    expect(workbenchSidebar.snapshot().mountedAppIds).toEqual(['app-1', 'app-3']);
+    expect(screen.getByTestId('mock-sandbox-app-3')).toBeTruthy();
+    expect(screen.getByTestId('mock-sandbox-app-4')).toBeTruthy();
 
-    // Mark app-1 as editing (protected) and open app-4 -> protected app-1 and active app-4 stay, app-3 is evicted.
+    // Disable background-run on app-1 while it is in background -> immediately evicts app-1.
     act(() => {
-      workbenchSidebar.setAppEditing('app-1', true);
-      workbenchSidebar.dispatchAction({ type: 'select', appId: 'app-4' });
+      workbenchSidebar.dispatchAction({ type: 'toggle-background-run', appId: 'app-1' });
     });
+    expect(screen.queryByTestId('mock-sandbox-app-1')).toBeNull();
+    expect(workbenchSidebar.snapshot().mountedAppIds).toEqual(['app-3', 'app-4']);
+
+    // When active becomes false for 60s on app-4 -> app-4 is evicted; returning reloads its bundle cleanly.
+    rerender(
+      <I18nextProvider i18n={i18n}>
+        <WorkbenchPage resolvedTheme="light" active={false} />
+      </I18nextProvider>,
+    );
+    act(() => {
+      vi.advanceTimersByTime(WORKBENCH_IDLE_GRACE_MS);
+    });
+    expect(screen.queryByTestId('mock-sandbox-app-4')).toBeNull();
+
+    vi.useRealTimers();
+    workbenchCall.mockClear();
+    rerender(
+      <I18nextProvider i18n={i18n}>
+        <WorkbenchPage resolvedTheme="light" active />
+      </I18nextProvider>,
+    );
     await waitFor(() => {
-      expect(screen.getByTestId('mock-sandbox-app-4').getAttribute('data-active')).toBe('true');
+      expect(screen.getByTestId('mock-sandbox-app-4')).toBeTruthy();
+      expect(workbenchCall).toHaveBeenCalledWith({
+        type: 'app.bundle',
+        appId: 'app-4',
+        source: 'published',
+      });
     });
-    expect(screen.getByTestId('mock-sandbox-app-1')).toBeTruthy();
-    expect(screen.queryByTestId('mock-sandbox-app-3')).toBeNull();
-    expect(workbenchSidebar.snapshot().mountedAppIds).toEqual(['app-1', 'app-4']);
   });
 });

@@ -42,6 +42,7 @@ export type WorkbenchSidebarAction =
   | { type: 'export-seedapp' }
   | { type: 'reload'; appId?: string }
   | { type: 'stop'; appId?: string }
+  | { type: 'toggle-background-run'; appId?: string }
   | { type: 'delete' };
 
 export type WorkbenchAppBadge = {
@@ -63,6 +64,7 @@ export type WorkbenchSidebarState = {
   pendingAskAppIds: readonly string[];
   cloudDirtyAppIds: readonly string[];
   mountedAppIds: readonly string[];
+  backgroundRunAppIds: readonly string[];
   badgesByAppId: Readonly<Record<string, WorkbenchAppBadge>>;
   loaded: boolean;
 };
@@ -79,13 +81,14 @@ const EMPTY_STATE: WorkbenchSidebarState = {
   pendingAskAppIds: [],
   cloudDirtyAppIds: [],
   mountedAppIds: [],
+  backgroundRunAppIds: [],
   badgesByAppId: {},
   loaded: false,
 };
 
-let state: WorkbenchSidebarState = EMPTY_STATE;
 const EDITING_APPS_STORAGE_KEY = 'motusai.workbench.editingApps.v1';
 const MOUNTED_APPS_STORAGE_KEY = 'motusai.workbench.mountedApps.v1';
+const BACKGROUND_RUN_APPS_STORAGE_KEY = 'motusai.workbench.backgroundRunApps.v1';
 const COLLAPSED_FOLDERS_STORAGE_KEY = 'motusai.workbench.collapsedFolders.v1';
 const SORT_MODE_STORAGE_KEY = 'motusai.workbench.sortMode.v1';
 
@@ -155,6 +158,10 @@ function writePersistedEditingAppIds(ids: ReadonlySet<string>): void {
 }
 
 const editingAppIds = readPersistedEditingAppIds();
+let state: WorkbenchSidebarState = {
+  ...EMPTY_STATE,
+  backgroundRunAppIds: readPersistedAppIdList(BACKGROUND_RUN_APPS_STORAGE_KEY),
+};
 const runningProfileKeys = new Set<string>();
 let runningPollTimer: ReturnType<typeof setInterval> | null = null;
 let pollingRunning = false;
@@ -296,6 +303,10 @@ export const workbenchSidebar = {
       writePersistedEditingAppIds(editingAppIds);
     }
     const filteredMounted = state.mountedAppIds.filter((id) => existingIds.has(id));
+    const filteredBackgroundRun = state.backgroundRunAppIds.filter((id) => existingIds.has(id));
+    if (filteredBackgroundRun.length !== state.backgroundRunAppIds.length) {
+      writePersistedAppIdList(BACKGROUND_RUN_APPS_STORAGE_KEY, filteredBackgroundRun);
+    }
     const nextCloudDirtyAppIds =
       snap.cloudDirtyAppIds !== undefined
         ? [...snap.cloudDirtyAppIds]
@@ -312,6 +323,9 @@ export const workbenchSidebar = {
       folders,
       activeAppId,
       ...(filteredMounted.length !== state.mountedAppIds.length ? { mountedAppIds: filteredMounted } : {}),
+      ...(filteredBackgroundRun.length !== state.backgroundRunAppIds.length
+        ? { backgroundRunAppIds: filteredBackgroundRun }
+        : {}),
       ...(snap.pendingAskAppIds !== undefined ? { pendingAskAppIds: [...snap.pendingAskAppIds] } : {}),
       cloudDirtyAppIds: nextCloudDirtyAppIds,
       ...(badgesChanged ? { badgesByAppId: nextBadges } : {}),
@@ -520,6 +534,29 @@ export const workbenchSidebar = {
 
   isAppRunningBuild(appId: string): boolean {
     return Boolean(appId && runningProfileKeys.has(runningKey('workbench-build', appId)));
+  },
+
+  isAppBackgroundRun(appId: string): boolean {
+    return Boolean(appId && state.backgroundRunAppIds.includes(appId));
+  },
+
+  setAppBackgroundRun(appId: string, enabled: boolean): void {
+    if (!appId) return;
+    const exists = state.backgroundRunAppIds.includes(appId);
+    if (enabled === exists) return;
+    const nextIds = enabled
+      ? [...state.backgroundRunAppIds, appId]
+      : state.backgroundRunAppIds.filter((id) => id !== appId);
+    writePersistedAppIdList(BACKGROUND_RUN_APPS_STORAGE_KEY, nextIds);
+    state = { ...state, backgroundRunAppIds: nextIds };
+    emit();
+  },
+
+  toggleAppBackgroundRun(appId: string): boolean {
+    if (!appId) return false;
+    const nextEnabled = !workbenchSidebar.isAppBackgroundRun(appId);
+    workbenchSidebar.setAppBackgroundRun(appId, nextEnabled);
+    return nextEnabled;
   },
 
   setAppEditing(appId: string, editing: boolean): void {
@@ -790,6 +827,7 @@ export const workbenchSidebar = {
       const storage = getEditingStorage();
       storage?.removeItem(EDITING_APPS_STORAGE_KEY);
       storage?.removeItem(MOUNTED_APPS_STORAGE_KEY);
+      storage?.removeItem(BACKGROUND_RUN_APPS_STORAGE_KEY);
       storage?.removeItem(COLLAPSED_FOLDERS_STORAGE_KEY);
       storage?.removeItem(SORT_MODE_STORAGE_KEY);
     }
@@ -798,7 +836,14 @@ export const workbenchSidebar = {
         if (appId) runningProfileKeys.add(runningKey('workbench-build', appId));
       }
     }
-    state = { ...EMPTY_STATE, ...next };
+    const persistedBg = options?.keepPersisted
+      ? readPersistedAppIdList(BACKGROUND_RUN_APPS_STORAGE_KEY)
+      : [];
+    state = {
+      ...EMPTY_STATE,
+      ...(persistedBg.length > 0 ? { backgroundRunAppIds: persistedBg } : {}),
+      ...next,
+    };
     pendingAction = null;
     emit();
   },

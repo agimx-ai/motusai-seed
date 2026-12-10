@@ -278,6 +278,16 @@ describe('host-rendered plugin and workbench navigation', () => {
     expect(wbAction).toHaveBeenLastCalledWith({ type: 'reload', appId: 'app-2' });
 
     fireEvent.contextMenu(buttons[1]!, { clientX: 120, clientY: 160 });
+    fireEvent.click(await screen.findByRole('menuitem', { name: '允许后台运行' }));
+    expect(wbAction).toHaveBeenLastCalledWith({ type: 'toggle-background-run', appId: 'app-2' });
+
+    act(() => {
+      workbenchSidebar.setAppBackgroundRun('app-2', true);
+    });
+    expect(buttons[1]?.querySelector('[data-workbench-bg-running="true"]')?.getAttribute('title')).toBe('后台运行中');
+
+    fireEvent.contextMenu(buttons[1]!, { clientX: 120, clientY: 160 });
+    expect(await screen.findByRole('menuitem', { name: '关闭后台运行' })).toBeTruthy();
     const stopItem = await screen.findByRole('menuitem', { name: '停止运行' });
     expect(stopItem.className).toContain('text-destructive');
     fireEvent.click(stopItem);

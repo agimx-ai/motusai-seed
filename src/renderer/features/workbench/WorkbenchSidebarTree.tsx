@@ -11,6 +11,7 @@ import {
   Pencil,
   Pin,
   Play,
+  Radio,
   RotateCw,
   Square,
   Trash2,
@@ -220,6 +221,7 @@ export type WorkbenchSidebarTreeProps = {
   sortMode: WorkbenchSortMode;
   searchActive: boolean;
   mountedAppIds: readonly string[];
+  backgroundRunAppIds?: readonly string[];
   runningAppIds: readonly string[];
   pendingAskAppIds: readonly string[];
   badgesByAppId?: Readonly<Record<string, WorkbenchAppBadge>>;
@@ -243,6 +245,8 @@ export type WorkbenchSidebarTreeProps = {
   onRootDropActiveChange: (active: boolean) => void;
 };
 
+const EMPTY_BACKGROUND_RUN_IDS: readonly string[] = [];
+
 export function WorkbenchSidebarTree({
   tree,
   folders,
@@ -253,6 +257,7 @@ export function WorkbenchSidebarTree({
   sortMode,
   searchActive,
   mountedAppIds,
+  backgroundRunAppIds = EMPTY_BACKGROUND_RUN_IDS,
   runningAppIds,
   pendingAskAppIds,
   badgesByAppId = EMPTY_BADGES,
@@ -628,10 +633,18 @@ export function WorkbenchSidebarTree({
                 </span>
               );
             }
+            const isBackgroundRun = isMounted && !active && backgroundRunAppIds.includes(app.id);
             return (
               <span
                 data-workbench-running-icon={isMounted ? 'true' : undefined}
-                title={isMounted ? t('workbench.header.running', '运行中') : undefined}
+                data-workbench-bg-running={isBackgroundRun ? 'true' : undefined}
+                title={
+                  isBackgroundRun
+                    ? t('workbench.header.runningInBackground', '后台运行中')
+                    : isMounted
+                      ? t('workbench.header.running', '运行中')
+                      : undefined
+                }
                 className={cx(
                   'relative inline-flex size-[18px] shrink-0 items-center justify-center transition-colors',
                   isMounted
@@ -912,18 +925,21 @@ export function WorkbenchSidebarTree({
               }}
               className="fixed z-[80] w-max max-w-[260px] rounded-xl border border-border bg-popover p-1 text-popover-foreground shadow-lg"
             >
-              {contextApp && (
+              {contextApp && (() => {
+                const closeStaleMoveSubmenu = () => {
+                  if (!moveSubmenuOpen) return;
+                  const subRect = submenuRef.current?.getBoundingClientRect();
+                  if (!subRect || subRect.width === 0) setMoveSubmenuOpen(false);
+                };
+                const isContextBackgroundRun = backgroundRunAppIds.includes(contextApp.id);
+                return (
                 <>
                   {mountedAppIds.includes(contextApp.id) ? (
                     <>
                       <button
                         type="button"
                         role="menuitem"
-                        onMouseEnter={() => {
-                          if (!moveSubmenuOpen) return;
-                          const subRect = submenuRef.current?.getBoundingClientRect();
-                          if (!subRect || subRect.width === 0) setMoveSubmenuOpen(false);
-                        }}
+                        onMouseEnter={closeStaleMoveSubmenu}
                         onClick={() => {
                           const targetId = contextApp.id;
                           setContextMenu(null);
@@ -937,11 +953,7 @@ export function WorkbenchSidebarTree({
                       <button
                         type="button"
                         role="menuitem"
-                        onMouseEnter={() => {
-                          if (!moveSubmenuOpen) return;
-                          const subRect = submenuRef.current?.getBoundingClientRect();
-                          if (!subRect || subRect.width === 0) setMoveSubmenuOpen(false);
-                        }}
+                        onMouseEnter={closeStaleMoveSubmenu}
                         onClick={() => {
                           const targetId = contextApp.id;
                           setContextMenu(null);
@@ -957,11 +969,7 @@ export function WorkbenchSidebarTree({
                     <button
                       type="button"
                       role="menuitem"
-                      onMouseEnter={() => {
-                        if (!moveSubmenuOpen) return;
-                        const subRect = submenuRef.current?.getBoundingClientRect();
-                        if (!subRect || subRect.width === 0) setMoveSubmenuOpen(false);
-                      }}
+                      onMouseEnter={closeStaleMoveSubmenu}
                       onClick={() => {
                         const targetId = contextApp.id;
                         setContextMenu(null);
@@ -973,6 +981,28 @@ export function WorkbenchSidebarTree({
                       <span>{t('workbench.header.open', '打开')}</span>
                     </button>
                   )}
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onMouseEnter={closeStaleMoveSubmenu}
+                    onClick={() => {
+                      const targetId = contextApp.id;
+                      setContextMenu(null);
+                      workbenchSidebar.dispatchAction({ type: 'toggle-background-run', appId: targetId });
+                    }}
+                    className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12.5px] whitespace-nowrap text-foreground transition-colors hover:bg-muted focus-visible:outline-none"
+                  >
+                    {isContextBackgroundRun ? (
+                      <Check size={13.5} strokeWidth={1.8} aria-hidden="true" className="shrink-0 text-primary" />
+                    ) : (
+                      <Radio size={13.5} strokeWidth={1.8} aria-hidden="true" className="shrink-0 text-muted-foreground" />
+                    )}
+                    <span>
+                      {isContextBackgroundRun
+                        ? t('workbench.header.disableBackgroundRun', '关闭后台运行')
+                        : t('workbench.header.enableBackgroundRun', '允许后台运行')}
+                    </span>
+                  </button>
                   {(folders.length > 0 || contextApp.folderId) && (
                     <>
                       <div className="my-1 h-px bg-border/80" role="separator" />
@@ -1011,7 +1041,8 @@ export function WorkbenchSidebarTree({
                     </>
                   )}
                 </>
-              )}
+                );
+              })()}
 
               {contextFolder && (
                 <>

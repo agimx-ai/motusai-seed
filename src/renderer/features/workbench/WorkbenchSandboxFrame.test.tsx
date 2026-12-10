@@ -847,6 +847,31 @@ describe('WorkbenchSandboxFrame protocol sandbox', () => {
         { channel: 'seed-workbench:select-mode', enabled: true },
         SANDBOX_ORIGIN,
       );
+
+      // Keeping background running keeps sandbox visible while inactive, without enabling foreground select mode
+      postMessage.mockClear();
+      rerender(
+        <WorkbenchSandboxFrame
+          appId="app-bg"
+          active={false}
+          keepRunningInBackground={true}
+          bundle={null}
+          resolvedTheme="light"
+          selectMode={true}
+          onElementSelected={onElementSelected}
+          onRuntimeError={vi.fn()}
+          onRequestAutoFix={vi.fn()}
+          onRequestRollback={vi.fn()}
+        />,
+      );
+      expect(postMessage).toHaveBeenCalledWith(
+        { channel: 'seed-workbench:select-mode', enabled: false },
+        SANDBOX_ORIGIN,
+      );
+      expect(postMessage).not.toHaveBeenCalledWith(
+        { channel: 'seed-workbench:visibility', visible: false },
+        SANDBOX_ORIGIN,
+      );
     } finally {
       window.removeEventListener('seed:workbench-shortcut-keydown', onShortcutKeyDown);
       floatingCard.remove();

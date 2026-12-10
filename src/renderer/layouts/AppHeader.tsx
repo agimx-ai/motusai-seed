@@ -1,4 +1,4 @@
-import { Check, ChevronLeft, ChevronRight, Cloud, CloudUpload, Download, History, MoreHorizontal, Palette, Pencil, Pin, PinOff, Plus, RotateCw, Square, Trash2, Users, icons } from 'lucide-react';
+import { Check, ChevronLeft, ChevronRight, Cloud, CloudUpload, Download, History, MoreHorizontal, Palette, Pencil, Pin, PinOff, Plus, Radio, RotateCw, Square, Trash2, Users, icons } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Fragment, useRef, useSyncExternalStore, type ReactNode, type Ref } from 'react';
 import type { SeedCatalogPlugin, SeedInstalledPlugin } from '../../shared/contracts';
@@ -137,6 +137,9 @@ export function AppHeader({
   const isWorkbenchMounted = Boolean(
     activeWorkbenchApp && workbenchState.mountedAppIds.includes(activeWorkbenchApp.id),
   );
+  const isWorkbenchBackgroundRun = Boolean(
+    activeWorkbenchApp && workbenchState.backgroundRunAppIds.includes(activeWorkbenchApp.id),
+  );
   const moreMenuAnchorRef = useRef<HTMLSpanElement | null>(null);
   const workbenchMoreMenu = activeWorkbenchApp ? (
     <DropdownMenuRoot>
@@ -161,6 +164,22 @@ export function AppHeader({
               onSelect={() => workbenchSidebar.dispatchAction({ type: 'reload', appId: activeWorkbenchApp.id })}
             >
               {t('workbench.header.reload', '重新加载')}
+            </DropdownMenuItem>
+            <DropdownMenuItem
+              icon={
+                isWorkbenchBackgroundRun ? (
+                  <Check size={14} strokeWidth={1.8} aria-hidden="true" />
+                ) : (
+                  <Radio size={14} strokeWidth={1.8} aria-hidden="true" />
+                )
+              }
+              onSelect={() =>
+                workbenchSidebar.dispatchAction({ type: 'toggle-background-run', appId: activeWorkbenchApp.id })
+              }
+            >
+              {isWorkbenchBackgroundRun
+                ? t('workbench.header.disableBackgroundRun', '关闭后台运行')
+                : t('workbench.header.enableBackgroundRun', '允许后台运行')}
             </DropdownMenuItem>
             {isWorkbenchMounted && (
               <DropdownMenuItem

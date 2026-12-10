@@ -62,7 +62,7 @@ export type PreparedRecordWrite = {
   timestamp: string
 }
 
-export type AuditRow = {
+type AuditRow = {
   id: string
   timestamp: string
   source: AuditEntry['source']
@@ -212,7 +212,7 @@ export function observationDatabaseFileName(appName: string) {
   return `${safeDatabasePrefix(appName)}.observations.sqlite3`
 }
 
-export function toAuditRow(entry: AuditEntry): AuditRow {
+function toAuditRow(entry: AuditEntry): AuditRow {
   return {
     id: entry.id,
     timestamp: entry.timestamp,
@@ -272,7 +272,7 @@ function parseDiagnosticDetails(value: string | null): AuditEntry['diagnosticDet
   }
 }
 
-export function fromAuditRow(row: AuditRow): AuditEntry {
+function fromAuditRow(row: AuditRow): AuditEntry {
   const metadata = parseAuditMetadata(row.metadata)
   const diagnosticDetails = parseDiagnosticDetails(row.diagnostic_details)
   return {
@@ -313,11 +313,11 @@ export function fromAuditRow(row: AuditRow): AuditEntry {
   }
 }
 
-export function encodeAuditCursor(row: Pick<AuditRow, 'id' | 'timestamp'>) {
+function encodeAuditCursor(row: Pick<AuditRow, 'id' | 'timestamp'>) {
   return Buffer.from(JSON.stringify([row.timestamp, row.id]), 'utf8').toString('base64url')
 }
 
-export function decodeAuditCursor(cursor?: string) {
+function decodeAuditCursor(cursor?: string) {
   if (!cursor) return undefined
   try {
     const value = JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8')) as unknown
@@ -329,7 +329,7 @@ export function decodeAuditCursor(cursor?: string) {
   }
 }
 
-export function escapedLikePattern(value: string) {
+function escapedLikePattern(value: string) {
   return `%${value.replaceAll('\\', '\\\\').replaceAll('%', '\\%').replaceAll('_', '\\_')}%`
 }
 
