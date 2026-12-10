@@ -36,6 +36,7 @@ function AnnouncementDeck({ announcements, locale }: { announcements: SeedAnnoun
   const titleId = useId();
   const descriptionId = useId();
   const dialog = useRef<HTMLDialogElement>(null);
+  const content = useRef<HTMLDivElement>(null);
   const images = useRef(new Map<string, Promise<Background>>());
   const background = displayed.url;
   const imageFailed = displayed.failed;
@@ -90,6 +91,7 @@ function AnnouncementDeck({ announcements, locale }: { announcements: SeedAnnoun
       setLoading(false);
       setReady(true);
       if (dialog.current) dialog.current.scrollTop = 0;
+      if (content.current) content.current.scrollTop = 0;
     });
     return () => {
       active = false;
@@ -175,7 +177,7 @@ function AnnouncementDeck({ announcements, locale }: { announcements: SeedAnnoun
           ? announcement.background_type
           : announcement.template
       }
-      className={`m-auto max-h-[calc(100dvh-104px)] max-w-none ${textMode ? 'overflow-y-auto' : 'overflow-hidden'} rounded-[24px] border-0 p-0 shadow-2xl ${videoMode || textMode ? 'bg-card text-foreground' : 'bg-[#f5f4ee] text-[#0a0a0c]'} outline-none [container-type:inline-size] backdrop:bg-black/25 backdrop:backdrop-blur-md ${textMode ? 'w-[min(820px,calc(100vw-64px))]' : imageAbove ? 'w-[min(820px,calc(100vw-64px),calc((100dvh-104px)*1.128))]' : 'w-[min(1000px,calc(100vw-64px),calc((100dvh-104px)*1.508))]'}`}
+      className={`m-auto max-h-[calc(100dvh-104px)] max-w-none overflow-hidden rounded-[24px] border-0 p-0 shadow-2xl ${videoMode || textMode ? 'bg-card text-foreground' : 'bg-[#f5f4ee] text-[#0a0a0c]'} outline-none [container-type:inline-size] backdrop:bg-black/25 backdrop:backdrop-blur-md ${textMode ? 'w-[min(600px,calc(100vw-64px))]' : imageAbove ? 'w-[min(820px,calc(100vw-64px),calc((100dvh-104px)*1.128))]' : 'w-[min(1000px,calc(100vw-64px),calc((100dvh-104px)*1.508))]'}`}
       onCancel={(event) => {
         event.preventDefault();
         void finish(false);
@@ -190,7 +192,7 @@ function AnnouncementDeck({ announcements, locale }: { announcements: SeedAnnoun
       }}
     >
       <div
-        className={`relative isolate flex flex-col overflow-hidden rounded-[inherit] ${textMode ? '' : imageAbove ? 'h-[min(88.6cqw,calc(100dvh-104px))] min-h-0' : 'min-h-[66.3cqw]'}`}
+        className={`relative isolate flex flex-col overflow-hidden rounded-[inherit] ${textMode ? 'max-h-[calc(100dvh-104px)]' : imageAbove ? 'h-[min(88.6cqw,calc(100dvh-104px))] min-h-0' : 'min-h-[66.3cqw]'}`}
       >
         {background && videoMode ? (
           <AnnouncementVideo
@@ -219,7 +221,7 @@ function AnnouncementDeck({ announcements, locale }: { announcements: SeedAnnoun
           />
         )}
         <header
-          className={`flex items-center justify-between gap-5 p-[27px] pl-8 ${videoMode ? 'pointer-events-none absolute inset-x-0 top-0 z-10' : imageAbove ? 'absolute inset-x-0 top-0' : ''}`}
+          className={`flex items-center justify-between gap-5 p-[27px] pl-8 ${textMode ? 'shrink-0' : videoMode ? 'pointer-events-none absolute inset-x-0 top-0 z-10' : imageAbove ? 'absolute inset-x-0 top-0' : ''}`}
         >
           <span
             className={`flex shrink-0 items-center gap-2 text-[17px] font-medium ${textMode ? 'text-foreground' : 'text-[#0a0a0c]'}`}
@@ -247,7 +249,7 @@ function AnnouncementDeck({ announcements, locale }: { announcements: SeedAnnoun
           <section
             className={
               textMode
-                ? 'px-8 pb-8 pt-2'
+                ? 'flex min-h-0 flex-col overflow-hidden'
                 : imageAbove
                   ? 'shrink-0 px-10 pb-4 pt-4 text-center'
                   : 'mt-auto px-[65px] pb-[90px] pt-12'
@@ -255,12 +257,20 @@ function AnnouncementDeck({ announcements, locale }: { announcements: SeedAnnoun
           >
             <h1
               id={titleId}
-              className={`break-words tracking-normal ${textMode ? 'text-2xl font-semibold leading-snug' : imageAbove ? 'mx-auto max-w-[680px] text-[clamp(28px,3.9cqw,32px)] font-semibold leading-[1.3]' : 'max-w-[580px] text-[clamp(34px,4.2cqw,42px)] font-medium leading-[1.25]'}`}
+              className={`break-words tracking-normal ${textMode ? 'shrink-0 px-8 pt-2 text-2xl font-semibold leading-snug' : imageAbove ? 'mx-auto max-w-[680px] text-[clamp(28px,3.9cqw,32px)] font-semibold leading-[1.3]' : 'max-w-[580px] text-[clamp(34px,4.2cqw,42px)] font-medium leading-[1.25]'}`}
             >
               {announcement.title[locale]}
             </h1>
             {textMode ? (
-              <div id={descriptionId} className="mt-4 min-w-0 break-words">
+              <div
+                ref={content}
+                id={descriptionId}
+                data-announcement-scroll=""
+                role="region"
+                aria-labelledby={titleId}
+                tabIndex={0}
+                className="mt-4 min-h-0 min-w-0 overflow-y-auto overscroll-contain break-words px-8"
+              >
                 <MarkdownContent>{announcement.description[locale]}</MarkdownContent>
               </div>
             ) : (
@@ -272,7 +282,8 @@ function AnnouncementDeck({ announcements, locale }: { announcements: SeedAnnoun
               </p>
             )}
             <div
-              className={`flex flex-wrap items-center gap-2 ${textMode ? 'mt-6 justify-center' : imageAbove ? 'mt-8 justify-center' : '-ml-[13px] mt-[42px]'}`}
+              data-announcement-actions={textMode ? '' : undefined}
+              className={`flex flex-wrap items-center gap-2 ${textMode ? 'shrink-0 justify-center px-8 pb-8 pt-6' : imageAbove ? 'mt-8 justify-center' : '-ml-[13px] mt-[42px]'}`}
             >
               {announcement.action && (
                 <Button
@@ -312,7 +323,7 @@ function AnnouncementDeck({ announcements, locale }: { announcements: SeedAnnoun
               </button>
             )}
             {error.id === announcement.id && error.message && (
-              <p role="alert" className="mt-3 text-sm text-red-700">
+              <p role="alert" className={`${textMode ? 'shrink-0 px-8 pb-6' : 'mt-3'} text-sm text-red-700`}>
                 {error.message}
               </p>
             )}

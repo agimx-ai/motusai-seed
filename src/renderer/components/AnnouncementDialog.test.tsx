@@ -55,8 +55,20 @@ describe('fixed announcement template', () => {
     await waitFor(() => expect(document.querySelector('dialog')?.open).toBe(true));
     const dialog = document.querySelector('dialog')!;
     expect(dialog.dataset.template).toBe('text');
-    expect(dialog.className).toContain('w-[min(820px,calc(100vw-64px))]');
-    expect(dialog.className).toContain('overflow-y-auto');
+    expect(dialog.className).toContain('w-[min(600px,calc(100vw-64px))]');
+    expect(dialog.className).toContain('overflow-hidden');
+    const scrollArea = dialog.querySelector('[data-announcement-scroll]')!;
+    expect(scrollArea.className).toContain('overflow-y-auto');
+    const close = screen.getByRole('button', { name: 'announcements.close' });
+    expect(scrollArea.contains(close)).toBe(false);
+    expect(close.closest('header')?.className).toContain('shrink-0');
+    expect(scrollArea.contains(screen.getByRole('heading', { level: 1 }))).toBe(false);
+    for (const name of ['了解更多', '知道了']) {
+      const button = screen.getByRole('button', { name });
+      expect(scrollArea.contains(button)).toBe(false);
+      expect(button.closest('[data-announcement-actions]')?.className).toContain('shrink-0');
+    }
+    expect(scrollArea.getAttribute('tabindex')).toBe('0');
     expect(screen.getByRole('heading', { name: '新功能', level: 2 })).toBeTruthy();
     expect(screen.getAllByRole('listitem')).toHaveLength(2);
     expect(screen.getByText('重点').getAttribute('data-streamdown')).toBe('strong');
@@ -163,6 +175,27 @@ describe('announcement navigation', () => {
     expect(screen.queryByRole('group', { name: 'announcements.navigation' })).toBeNull();
     view.rerender(<AnnouncementDialog announcements={[]} locale="en-US" />);
     expect(document.querySelector('dialog')).toBeNull();
+  });
+
+  it('resets text content scrolling on navigation and keeps closing available outside the scroll area', async () => {
+    const items = [announcement, second].map((item) => ({ ...item, background_type: 'text' as const }));
+    render(<AnnouncementDialog announcements={items} locale="en-US" />);
+    await waitFor(() => expect(document.querySelector('dialog')?.open).toBe(true));
+    const scrollArea = document.querySelector<HTMLElement>('[data-announcement-scroll]')!;
+    scrollArea.scrollTop = 400;
+    fireEvent.scroll(scrollArea);
+    expect(scrollArea.contains(next())).toBe(false);
+    fireEvent.click(next());
+    await waitFor(() => expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Second announcement'));
+    expect(scrollArea.scrollTop).toBe(0);
+    scrollArea.scrollTop = 300;
+    fireEvent.scroll(scrollArea);
+    fireEvent.click(screen.getByRole('button', { name: 'Learn more' }));
+    await waitFor(() => expect(window.motusSeed.activateAnnouncement).toHaveBeenCalledWith(second.id));
+    fireEvent.click(screen.getByRole('button', { name: 'Got it' }));
+    await waitFor(() => expect(window.motusSeed.dismissAnnouncement).toHaveBeenCalledWith(second.id));
+    fireEvent.click(screen.getByRole('button', { name: 'announcements.close' }));
+    await waitFor(() => expect(window.motusSeed.dismissAnnouncement).toHaveBeenCalledWith(second.id));
   });
 
   it('switches both templates in the same open dialog without marking either as read', async () => {

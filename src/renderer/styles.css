@@ -3,6 +3,12 @@
 @import '../../packages/seed-sdk/dist/styles.css';
 @source './**/*.{ts,tsx}';
 
+/* Keep the text announcement scrollbar clear of the dialog's rounded corners. */
+dialog[data-template='text'] [data-announcement-scroll]::-webkit-scrollbar-track {
+  margin-top: 24px;
+  margin-bottom: 24px;
+}
+
 @custom-variant seed-reduced-motion (&:where(:root[data-reduced-motion='true'] *));
 @custom-variant seed-full-motion (&:where(:root:not([data-reduced-motion='true']) *));
 
