@@ -59,7 +59,7 @@ export function SidebarEntryIcon({
       />
     );
   }
-  const key = name?.replace(/(^|-)([a-z])/g, (_match, _dash: string, letter: string) => letter.toUpperCase());
+  const key = name?.replace(/(^|-)([a-z0-9])/g, (_match, _dash: string, char: string) => char.toUpperCase());
   const Icon = key ? (icons[key as keyof typeof icons] ?? Circle) : Circle;
   return <Icon size={size} strokeWidth={1.8} aria-hidden="true" className="shrink-0" />;
 }

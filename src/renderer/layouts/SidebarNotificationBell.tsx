@@ -4,6 +4,7 @@ import { animate, AnimatePresence, motion, useMotionValue } from 'motion/react';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
+import type { SeedInstalledPlugin } from '../../shared/contracts';
 import { LiquidGlassPopover, LiquidGlassSection, type LiquidGlassAnchor } from '../components/LiquidGlass';
 import { notificationCountColors } from '../components/NavigationCount';
 import { pluginSidebar } from '../features/plugins/plugin-sidebar';
@@ -21,24 +22,39 @@ export function SidebarNotificationBell({
   pluginUpdateCount,
   experienceTipCount = 0,
   collapsed = false,
+  plugins,
+  debugOrganization = null,
   onShowPluginUpdates,
   onShowExperienceTips,
 }: {
   pluginUpdateCount: number;
   experienceTipCount?: number;
   collapsed?: boolean;
+  plugins?: readonly Pick<SeedInstalledPlugin, 'id' | 'organization' | 'name'>[];
+  debugOrganization?: { id: string; name: string } | null;
   onShowPluginUpdates: () => void;
   onShowExperienceTips: () => void;
 }) {
   const { t } = useTranslation();
   const sidebarEntries = useSyncExternalStore(pluginSidebar.subscribe, pluginSidebar.snapshot);
+  const pluginById = plugins ? new Map(plugins.map((plugin) => [plugin.id, plugin])) : null;
+  const distinctOrgIds = new Set(
+    (plugins ?? [])
+      .map((plugin) => plugin.organization?.id?.trim())
+      .filter((id): id is string => Boolean(id)),
+  );
   const pluginNotifications = sidebarEntries.filter(
     (entry) =>
       entry.parent &&
       'host' in entry.parent &&
       entry.parent.host === 'notifications' &&
-      (entry.badge ?? 0) > 0,
+      (entry.badge ?? 0) > 0 &&
+      (!pluginById || pluginById.has(entry.pluginId)),
   );
+  const titleCounts = new Map<string, number>();
+  for (const entry of pluginNotifications) {
+    titleCounts.set(entry.title, (titleCounts.get(entry.title) ?? 0) + 1);
+  }
   const pluginNotificationCount = pluginNotifications.reduce((sum, entry) => sum + (entry.badge ?? 0), 0);
   const count = pluginUpdateCount + experienceTipCount + pluginNotificationCount;
   const label = count > 0 ? t('nav.notificationsCount', { count }) : t('nav.notifications');
@@ -229,6 +245,11 @@ export function SidebarNotificationBell({
                 )}
                 {pluginNotifications.map((entry) => {
                   const itemCount = entry.badge ?? 0;
+                  const orgName = pluginById?.get(entry.pluginId)?.organization?.name?.trim() || '';
+                  const showOrgTag =
+                    Boolean(orgName) &&
+                    !debugOrganization &&
+                    (distinctOrgIds.size > 1 || (titleCounts.get(entry.title) ?? 0) > 1);
                   return (
                     <button
                       key={entry.key}
@@ -243,7 +264,18 @@ export function SidebarNotificationBell({
                         <SidebarEntryIcon name={entry.icon} sources={entry.iconSources} size={15} />
                       </span>
                       <span className="min-w-0 flex-1">
-                        <span className="block truncate text-[12.5px] font-medium text-foreground">{entry.title}</span>
+                        <span className="flex min-w-0 items-center gap-1.5">
+                          <span className="truncate text-[12.5px] font-medium text-foreground">{entry.title}</span>
+                          {showOrgTag && (
+                            <span
+                              data-slot="notification-org-badge"
+                              className="max-w-[72px] shrink-0 truncate rounded-md bg-black/[0.06] px-1.5 py-0.5 text-[10px] font-medium leading-none text-muted-foreground dark:bg-white/[0.1]"
+                              title={orgName}
+                            >
+                              {orgName}
+                            </span>
+                          )}
+                        </span>
                         {entry.description && (
                           <span className="block truncate text-[11px] text-muted-foreground">{entry.description}</span>
                         )}

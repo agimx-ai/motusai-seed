@@ -28,6 +28,7 @@ import {
   type DatasetQueryResult,
   type WorkbenchCloudBinding,
   type WorkbenchManifest,
+  type WorkbenchManifestAppEntry,
   type WorkbenchManifestFolderEntry,
   type WorkbenchThemeBinding,
 } from '@motus-ai/seed-sdk/workbench/contracts';
@@ -799,6 +800,24 @@ async function readAppDatasetProviders(targetRootDir: string, appId: string): Pr
   return {};
 }
 
+async function resolveCloudProviderForEntry(
+  entry?: Pick<WorkbenchManifestAppEntry, 'cloud' | 'organizationId'> | null,
+): Promise<string | undefined> {
+  if (entry?.cloud?.providerPluginId) {
+    return entry.cloud.providerPluginId;
+  }
+  const orgId = entry?.organizationId?.trim();
+  if (!orgId) return undefined;
+  try {
+    const res = (await invokeHost('seed.workbench.cloud.available', {})) as CloudAvailabilitySnapshot;
+    if (!res?.available) return undefined;
+    const providers = Array.isArray(res.providers) ? res.providers : [];
+    return providers.find((provider) => provider.organizationId === orgId)?.pluginId;
+  } catch {
+    return undefined;
+  }
+}
+
 async function resolvePreferredCloudProviderForApp(
   targetRootDir: string,
   appId: string,
@@ -807,12 +826,32 @@ async function resolvePreferredCloudProviderForApp(
     const res = (await invokeHost('seed.workbench.cloud.available', {})) as CloudAvailabilitySnapshot;
     if (!res?.available) return undefined;
     const providers = Array.isArray(res.providers) ? res.providers : [];
+    const manifest = await readWorkbenchManifest(targetRootDir).catch(() => null);
+    const entry = manifest?.apps.find((item) => item.id === appId) ?? null;
+    if (entry?.cloud?.providerPluginId) {
+      if (providers.length === 0 || providers.some((p) => p.pluginId === entry.cloud!.providerPluginId)) {
+        return entry.cloud.providerPluginId;
+      }
+    }
+    const entryOrgId = entry?.organizationId?.trim();
+    if (entryOrgId) {
+      const orgProvider = providers.find((p) => p.organizationId === entryOrgId);
+      if (orgProvider) {
+        return orgProvider.pluginId;
+      }
+    }
     const datasetProviderMap = await readAppDatasetProviders(targetRootDir, appId);
     const uniqueDatasetProviders = Array.from(new Set(Object.values(datasetProviderMap).filter(Boolean)));
     if (uniqueDatasetProviders.length === 1) {
       const candidate = uniqueDatasetProviders[0]!;
       if (providers.length === 0 || providers.some((p) => p.pluginId === candidate)) {
         return candidate;
+      }
+    }
+    if (activeScopeOrgId) {
+      const scopedProvider = providers.find((p) => p.organizationId === activeScopeOrgId);
+      if (scopedProvider) {
+        return scopedProvider.pluginId;
       }
     }
     return typeof res.activeProviderPluginId === 'string' && res.activeProviderPluginId.trim()
@@ -2113,7 +2152,7 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
       }
 
       const targetProviderId =
-        entry.cloud.providerPluginId ||
+        (await resolveCloudProviderForEntry(entry)) ||
         operation.providerPluginId ||
         (await resolveActiveCloudProviderId());
       const effectiveAdoptedUpstreamCommitId =
@@ -2161,7 +2200,8 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
     case 'cloud.local_status': {
       const appId = assertAppId(operation.appId);
       const manifest = await readWorkbenchManifest(rootDir);
-      const providerPluginId = manifest.apps.find((item) => item.id === appId)?.cloud?.providerPluginId;
+      const entry = manifest.apps.find((item) => item.id === appId);
+      const providerPluginId = await resolveCloudProviderForEntry(entry);
       return await resolveWorkbenchCloudLocalStatus({
         rootDir,
         appId,
@@ -2181,7 +2221,7 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
       return await invokeCloud(
         'list_shares',
         { workbenchId: entry.cloud.workbenchId },
-        entry.cloud.providerPluginId,
+        await resolveCloudProviderForEntry(entry),
       );
     }
     case 'cloud.share': {
@@ -2202,7 +2242,7 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
           permission: operation.permission,
           data_access: operation.dataAccess,
         },
-        entry.cloud.providerPluginId,
+        await resolveCloudProviderForEntry(entry),
       );
     }
     case 'cloud.revoke_share': {
@@ -2215,7 +2255,7 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
       return await invokeCloud(
         'delete_share',
         { workbenchId: entry.cloud.workbenchId, shareId: operation.shareId },
-        entry.cloud.providerPluginId,
+        await resolveCloudProviderForEntry(entry),
       );
     }
     case 'cloud.directory':
@@ -2240,7 +2280,7 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
           permission: operation.permission,
           data_access: operation.dataAccess,
         },
-        entry.cloud.providerPluginId,
+        await resolveCloudProviderForEntry(entry),
       );
     }
     case 'cloud.web_share': {
@@ -2259,7 +2299,7 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
           ...(operation.webShareMode ? { web_share_mode: operation.webShareMode } : {}),
           ...(operation.webDataAccess ? { web_data_access: operation.webDataAccess } : {}),
         },
-        entry.cloud.providerPluginId,
+        await resolveCloudProviderForEntry(entry),
       )) as { web_url?: string; workbench?: Record<string, unknown> };
       if (updated?.web_url && entry.cloud.webUrl !== updated.web_url) {
         manifest.apps = manifest.apps.map((item) =>
@@ -2286,7 +2326,7 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
         {
           workbenchId: entry.cloud.workbenchId,
         },
-        entry.cloud.providerPluginId,
+        await resolveCloudProviderForEntry(entry),
       );
     }
     case 'cloud.update_channel_publication': {
@@ -2308,7 +2348,7 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
           ...(Array.isArray(operation.departmentIds) ? { department_ids: operation.departmentIds } : {}),
           ...(Array.isArray(operation.userIds) ? { user_ids: operation.userIds } : {}),
         },
-        entry.cloud.providerPluginId,
+        await resolveCloudProviderForEntry(entry),
       );
     }
     case 'cloud.open_shared':
@@ -2469,7 +2509,7 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
       const detail = (await invokeCloud(
         'get_workbench',
         { workbenchId: entry.cloud.workbenchId },
-        entry.cloud.providerPluginId,
+        await resolveCloudProviderForEntry(entry),
       )) as {
         web_url?: string;
         workbench?: {
@@ -2531,7 +2571,7 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
       return await invokeCloud(
         'get_sync_status',
         { workbenchId: entry.cloud.workbenchId },
-        entry.cloud.providerPluginId,
+        await resolveCloudProviderForEntry(entry),
       );
     }
     case 'cloud.upstream_diff': {
@@ -2544,7 +2584,7 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
       return await invokeCloud(
         'get_upstream_diff',
         { workbenchId: entry.cloud.workbenchId },
-        entry.cloud.providerPluginId,
+        await resolveCloudProviderForEntry(entry),
       );
     }
     case 'cloud.prepare_upstream_sync': {
@@ -2557,7 +2597,7 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
       const diff = (await invokeCloud(
         'get_upstream_diff',
         { workbenchId: entry.cloud.workbenchId },
-        entry.cloud.providerPluginId,
+        await resolveCloudProviderForEntry(entry),
       )) as UpstreamDiffPayload;
 
       const appDir = join(rootDir, 'apps', appId);
@@ -2734,7 +2774,7 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
           workbenchId: entry.cloud.workbenchId,
           ...(operation.upstreamCommitId ? { upstream_commit_id: operation.upstreamCommitId } : {}),
         },
-        entry.cloud.providerPluginId,
+        await resolveCloudProviderForEntry(entry),
       );
       await persistPendingAdoptedUpstreamCommit(rootDir, appId, null);
       return res;
@@ -2757,7 +2797,7 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
           ...(operation.sinceRevision !== undefined ? { since_revision: operation.sinceRevision } : {}),
           ...(operation.limit !== undefined ? { limit: operation.limit } : {}),
         },
-        entry.cloud.providerPluginId,
+        await resolveCloudProviderForEntry(entry),
       );
     }
     case 'cloud.data.upsert': {
@@ -2779,7 +2819,7 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
           data: operation.data,
           ...(operation.expectedVersion !== undefined ? { expected_version: operation.expectedVersion } : {}),
         },
-        entry.cloud.providerPluginId,
+        await resolveCloudProviderForEntry(entry),
       );
     }
     case 'cloud.data.delete': {
@@ -2799,7 +2839,7 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
           collection: operation.collection,
           recordKey: operation.recordKey,
         },
-        entry.cloud.providerPluginId,
+        await resolveCloudProviderForEntry(entry),
       );
     }
     case 'edge.command': {
@@ -2813,7 +2853,7 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
         manifest = await readWorkbenchManifest(rootDir);
         entry = manifest.apps.find((item) => item.id === appId);
       }
-      const providerPluginId = entry?.cloud?.providerPluginId;
+      const providerPluginId = await resolveCloudProviderForEntry(entry);
       return await edgeCommandGuard.run({ workbenchId, command: operation.command }, () =>
         invokeCloud(
           'edge_command',
@@ -2833,7 +2873,9 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
       const appId = assertAppId(operation.appId);
       const workbenchId = await ensureDraftWorkbench(appId, { throwIfUnavailable: true });
       const manifest = await readWorkbenchManifest(rootDir);
-      const providerPluginId = manifest.apps.find((item) => item.id === appId)?.cloud?.providerPluginId;
+      const providerPluginId = await resolveCloudProviderForEntry(
+        manifest.apps.find((item) => item.id === appId),
+      );
       const spec = operation.spec ?? {};
       const name = String(spec.name ?? '').trim();
       return await invokeCloud(
@@ -2862,7 +2904,7 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
           workbenchId,
           name: operation.name,
         },
-        entry?.cloud?.providerPluginId,
+        await resolveCloudProviderForEntry(entry),
       );
     }
     case 'function.get': {
@@ -2876,7 +2918,7 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
           key: operation.key,
           ...(workbenchId ? { workbenchId } : {}),
         },
-        entry?.cloud?.providerPluginId,
+        await resolveCloudProviderForEntry(entry),
       )) as Record<string, unknown> | null;
       if (operation.summaryOnly && raw && typeof raw === 'object') {
         const ver =
@@ -2953,7 +2995,9 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
         }
       }
       const syncManifest = await readWorkbenchManifest(rootDir);
-      const syncProviderPluginId = syncManifest.apps.find((item) => item.id === appId)?.cloud?.providerPluginId;
+      const syncProviderPluginId = await resolveCloudProviderForEntry(
+        syncManifest.apps.find((item) => item.id === appId),
+      );
       const syncResult = (await invokeCloud(
         'upsert_workbench_function',
         {
@@ -2994,7 +3038,7 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
       const deleted = await invokeCloud(
         'delete_workbench_function',
         { workbenchId, key: operation.key },
-        entry.cloud?.providerPluginId,
+        await resolveCloudProviderForEntry(entry),
       );
       const slug = extractWorkbenchFunctionSlug(operation.key);
       if (slug) {
@@ -3010,7 +3054,7 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
       const manifest = await readWorkbenchManifest(rootDir);
       const entry = manifest.apps.find((item) => item.id === appId);
       const workbenchId = entry?.cloud?.workbenchId;
-      const providerPluginId = entry?.cloud?.providerPluginId;
+      const providerPluginId = await resolveCloudProviderForEntry(entry);
       const invokeRes = (await invokeCloud(
         'invoke_function',
         {
@@ -3071,7 +3115,7 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
           ...(workbenchId ? { workbenchId } : {}),
           ...(operation.limit !== undefined ? { limit: operation.limit } : {}),
         },
-        entry?.cloud?.providerPluginId,
+        await resolveCloudProviderForEntry(entry),
       );
     }
     case 'migration.inspect_legacy_sqlite': {
@@ -3088,7 +3132,9 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
       const appId = assertAppId(operation.appId);
       const workbenchId = await ensureDraftWorkbench(appId, { throwIfUnavailable: true });
       const migrationManifest = await readWorkbenchManifest(rootDir);
-      const migrationProviderPluginId = migrationManifest.apps.find((item) => item.id === appId)?.cloud?.providerPluginId;
+      const migrationProviderPluginId = await resolveCloudProviderForEntry(
+        migrationManifest.apps.find((item) => item.id === appId),
+      );
       const migration = await migrateLegacySqliteToEdge({
         appDir: join(rootDir, 'apps', appId),
         syncCollection: async (spec) =>
@@ -3196,7 +3242,9 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
             }
             if (workbenchId) {
               const importManifest = await readWorkbenchManifest(rootDir);
-              const importProviderPluginId = importManifest.apps.find((item) => item.id === inspected.meta!.id)?.cloud?.providerPluginId;
+              const importProviderPluginId = await resolveCloudProviderForEntry(
+                importManifest.apps.find((item) => item.id === inspected.meta!.id),
+              );
               for (const fnEnt of fnDirs) {
                 const slug = fnEnt.name;
                 try {
@@ -3257,7 +3305,7 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
         const hydrated = await hydrateMissingWorkbenchFunctions({
           appId,
           workbenchId: entry.cloud.workbenchId,
-          providerPluginId: entry.cloud.providerPluginId,
+          providerPluginId: await resolveCloudProviderForEntry(entry),
           existingFilePaths: new Set(Object.keys(diskFiles)),
           writeToStaging: false,
         }).catch(() => ({}));
@@ -3315,10 +3363,11 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
 
       let edgeCatalog: Record<string, unknown> | null | undefined;
       if (await isCloudAvailable()) {
+        const entryProviderId = await resolveCloudProviderForEntry(entry);
         const rawCatalog = (await invokeCloud(
           'get_unified_catalog',
           entry.cloud?.workbenchId ? { workbenchId: entry.cloud.workbenchId } : {},
-          entry.cloud?.providerPluginId,
+          entryProviderId,
         ).catch(() => null)) as Record<string, unknown> | null;
         if (rawCatalog && typeof rawCatalog === 'object') {
           const rawFns = Array.isArray(rawCatalog.functions) ? rawCatalog.functions : [];
@@ -3336,7 +3385,7 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
             await hydrateMissingWorkbenchFunctions({
               appId,
               workbenchId: entry.cloud.workbenchId,
-              providerPluginId: entry.cloud.providerPluginId,
+              providerPluginId: entryProviderId,
               existingFilePaths: new Set(Object.keys(initialStagingFiles)),
               catalogFunctions: rawFns,
               writeToStaging: true,

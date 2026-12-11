@@ -317,9 +317,19 @@ export function WorkbenchCloudModal({
       !(activeApp.cloud.status === 'draft' && activeApp.cloud.headSeq === 0) &&
       !cloudMissing,
   );
-  const boundProviderId = activeApp?.cloud?.providerPluginId ?? detectedBoundProviderId;
+  const orgMatchedProviderId = activeApp?.organizationId
+    ? (cloudProviders.find((provider) => provider.organizationId === activeApp.organizationId)
+        ?.pluginId ?? null)
+    : null;
+  const boundProviderId =
+    activeApp?.cloud?.providerPluginId ?? detectedBoundProviderId ?? orgMatchedProviderId;
   const isBoundPublishView = Boolean(
-    activeApp && tab === 'publish' && hasPublishedOrSharedBinding && boundProviderId,
+    activeApp &&
+      tab === 'publish' &&
+      boundProviderId &&
+      (hasPublishedOrSharedBinding ||
+        Boolean(activeApp.organizationId) ||
+        Boolean(activeApp.cloud?.providerPluginId)),
   );
   const displayedProviderId = isBoundPublishView ? boundProviderId : activeCloudProviderId;
   const displayedCloudProvider =
@@ -383,13 +393,19 @@ export function WorkbenchCloudModal({
       setCloudAvailable(Boolean(avail?.available));
       if (!avail?.available) return;
 
+      const orgMatchedInNext = currentApp?.organizationId
+        ? (nextProviders.find((p) => p.organizationId === currentApp.organizationId)?.pluginId ?? null)
+        : null;
       const knownBoundProviderId =
-        currentApp?.cloud?.providerPluginId ?? detectedBoundRef.current ?? null;
+        currentApp?.cloud?.providerPluginId ?? detectedBoundRef.current ?? orgMatchedInNext ?? null;
       const shouldUseBoundProvider =
         effectiveCurrentTab === 'publish' &&
-        hasActiveBinding &&
         Boolean(knownBoundProviderId) &&
-        (nextProviders.length === 0 || nextProviders.some((p) => p.pluginId === knownBoundProviderId));
+        (hasActiveBinding ||
+          Boolean(currentApp?.organizationId) ||
+          Boolean(currentApp?.cloud?.providerPluginId)) &&
+        (nextProviders.length === 0 ||
+          nextProviders.some((p) => p.pluginId === knownBoundProviderId));
       let targetProviderId = shouldUseBoundProvider
         ? knownBoundProviderId
         : selectedActiveProviderId;

@@ -433,6 +433,24 @@ export default function App() {
     />
   );
 
+  const routePlugin = view === 'plugin-view' ? plugins.find((plugin) => plugin.id === pluginRoute?.pluginId) : undefined;
+  const rawPluginPageTitle = currentNavigationEntry?.title ?? pluginRoute?.title;
+  const distinctInstalledOrgCount = new Set(
+    plugins.map((plugin) => plugin.organization?.id?.trim()).filter((id): id is string => Boolean(id)),
+  ).size;
+  const duplicateNavigationTitleCount = rawPluginPageTitle
+    ? navigationEntries.filter((entry) => entry.title === rawPluginPageTitle).length
+    : 0;
+  const routeOrgName = routePlugin?.organization?.name?.trim() || '';
+  const resolvedPluginPageTitle =
+    view === 'plugin-view' &&
+    !activeDebugOrganizationId &&
+    rawPluginPageTitle &&
+    routeOrgName &&
+    (distinctInstalledOrgCount > 1 || duplicateNavigationTitleCount > 1)
+      ? `${rawPluginPageTitle} · ${routeOrgName}`
+      : rawPluginPageTitle;
+
   return (
     <>
       <div
@@ -484,9 +502,9 @@ export default function App() {
           <AppHeader
             sidebarCollapsed={sidebarCollapsed}
             view={view}
-            selectedPlugin={view === 'plugin-view' ? plugins.find((plugin) => plugin.id === pluginRoute?.pluginId) : selectedPlugin}
+            selectedPlugin={view === 'plugin-view' ? routePlugin : selectedPlugin}
             pluginNavigation={pluginNavigation}
-            pageTitle={currentNavigationEntry?.title ?? pluginRoute?.title}
+            pageTitle={resolvedPluginPageTitle}
             refreshing={busy === 'plugin-catalog-refresh'}
             onBackToPlugins={backToPlugins}
             onRefreshPlugins={() => void refreshPlugins(true)}

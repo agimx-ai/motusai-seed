@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import i18next from 'i18next';
 import { I18nextProvider } from 'react-i18next';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { SeedInstalledPlugin } from '../../shared/contracts';
 import { pluginSidebar } from '../features/plugins/plugin-sidebar';
 import { seedI18nResources } from '../i18n/resources';
 import { SidebarNotificationBell } from './SidebarNotificationBell';
@@ -15,6 +16,8 @@ function renderBell(props: {
   pluginUpdateCount?: number;
   experienceTipCount?: number;
   collapsed?: boolean;
+  plugins?: readonly Pick<SeedInstalledPlugin, 'id' | 'organization' | 'name'>[];
+  debugOrganization?: { id: string; name: string } | null;
   onShowPluginUpdates?: () => void;
   onShowExperienceTips?: () => void;
 }) {
@@ -26,6 +29,8 @@ function renderBell(props: {
         pluginUpdateCount={props.pluginUpdateCount ?? 0}
         experienceTipCount={props.experienceTipCount ?? 0}
         collapsed={props.collapsed}
+        plugins={props.plugins}
+        debugOrganization={props.debugOrganization}
         onShowPluginUpdates={props.onShowPluginUpdates ?? vi.fn()}
         onShowExperienceTips={props.onShowExperienceTips ?? vi.fn()}
       />
@@ -162,6 +167,110 @@ describe('SidebarNotificationBell notification center popover', () => {
       });
     } finally {
       owner.dispose();
+    }
+  });
+
+  it('shows distinct organization badges and resolves numeric Lucide icons like share-2 across multi-org plugin instances', async () => {
+    const ownerAgimx = pluginSidebar.attach('com.motusai.seed.edge.org-agimx');
+    const ownerSinno = pluginSidebar.attach('com.motusai.seed.edge.org-sinno');
+    const onSelectAgimx = vi.fn();
+    const onSelectSinno = vi.fn();
+    ownerAgimx.api.register({
+      id: 'workbench-notifications',
+      title: '工作台通知',
+      description: '有 3 条工作台分享或更新',
+      icon: 'share-2',
+      badge: 3,
+      parent: { host: 'notifications' },
+      onSelect: onSelectAgimx,
+    });
+    ownerSinno.api.register({
+      id: 'workbench-notifications',
+      title: '工作台通知',
+      description: '有 1 条工作台分享或更新',
+      icon: 'share-2',
+      badge: 1,
+      parent: { host: 'notifications' },
+      onSelect: onSelectSinno,
+    });
+
+    try {
+      const plugins = [
+        {
+          id: 'com.motusai.seed.edge.org-agimx',
+          name: { zh_Hans: 'AGIMX 数据网关', en_US: 'AGIMX Data Gateway' },
+          organization: { id: 'agimx', name: 'AGIMX' },
+        },
+        {
+          id: 'com.motusai.seed.edge.org-sinno',
+          name: { zh_Hans: 'Sinno 数据网关', en_US: 'Sinno Data Gateway' },
+          organization: { id: 'sinno', name: 'Sinno' },
+        },
+      ];
+      renderBell({ plugins });
+
+      const bell = screen.getByRole('button', { name: '4 条通知' });
+      fireEvent.click(bell);
+
+      const dialog = await screen.findByRole('dialog', { name: '通知' });
+      const badges = dialog.querySelectorAll('[data-slot="notification-org-badge"]');
+      expect(Array.from(badges).map((node) => node.textContent)).toEqual(['AGIMX', 'Sinno']);
+      expect(dialog.querySelectorAll('svg.lucide-share2').length).toBeGreaterThanOrEqual(2);
+      expect(dialog.querySelector('svg.lucide-circle')).toBeNull();
+
+      fireEvent.click(screen.getByRole('button', { name: /Sinno/ }));
+      expect(onSelectSinno).toHaveBeenCalledOnce();
+      expect(onSelectAgimx).not.toHaveBeenCalled();
+    } finally {
+      ownerAgimx.dispose();
+      ownerSinno.dispose();
+    }
+  });
+
+  it('filters out non-visible org notifications and hides redundant org badge in single-org view', async () => {
+    const ownerAgimx = pluginSidebar.attach('com.motusai.seed.edge.org-agimx');
+    const ownerSinno = pluginSidebar.attach('com.motusai.seed.edge.org-sinno');
+    ownerAgimx.api.register({
+      id: 'workbench-notifications',
+      title: '工作台通知',
+      description: '有 3 条工作台分享或更新',
+      icon: 'share-2',
+      badge: 3,
+      parent: { host: 'notifications' },
+      onSelect: vi.fn(),
+    });
+    ownerSinno.api.register({
+      id: 'workbench-notifications',
+      title: '工作台通知',
+      description: '有 1 条工作台分享或更新',
+      icon: 'share-2',
+      badge: 1,
+      parent: { host: 'notifications' },
+      onSelect: vi.fn(),
+    });
+
+    try {
+      renderBell({
+        plugins: [
+          {
+            id: 'com.motusai.seed.edge.org-agimx',
+            name: { zh_Hans: 'AGIMX 数据网关', en_US: 'AGIMX Data Gateway' },
+            organization: { id: 'agimx', name: 'AGIMX' },
+          },
+        ],
+        debugOrganization: { id: 'agimx', name: 'AGIMX' },
+      });
+
+      const bell = screen.getByRole('button', { name: '3 条通知' });
+      fireEvent.click(bell);
+
+      const dialog = await screen.findByRole('dialog', { name: '通知' });
+      expect(dialog.querySelectorAll('[data-slot="notification-org-badge"]')).toHaveLength(0);
+      expect(screen.getByText('有 3 条工作台分享或更新')).toBeTruthy();
+      expect(screen.queryByText('有 1 条工作台分享或更新')).toBeNull();
+    } finally {
+      ownerAgimx.dispose();
+      ownerSinno.dispose();
     }
   });
 });

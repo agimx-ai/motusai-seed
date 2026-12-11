@@ -192,6 +192,8 @@ export function Sidebar({
               pluginUpdateCount={pluginUpdateCount}
               experienceTipCount={experienceTipCount}
               collapsed={collapsed}
+              plugins={snapshot.plugins}
+              debugOrganization={debugOrganization}
               onShowPluginUpdates={onShowPluginUpdates}
               onShowExperienceTips={() => navigate('experience-tips')}
             />
