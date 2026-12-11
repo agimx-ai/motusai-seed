@@ -46,6 +46,7 @@ export class AgentRuntimeManager {
       runId: string,
       event: BuiltinAgentRunEvent,
     ) => void = () => undefined,
+    private readonly onSkillsChanged: () => void = () => undefined,
   ) {}
 
   async start(config: BuiltinAgentRuntimeStartConfig): Promise<{ piVersion: string }> {
@@ -128,6 +129,10 @@ export class AgentRuntimeManager {
       this.onRunEvent(event.owner_id, event.context_id, event.session_id, event.run_id, event.event);
       return;
     }
+    if (event.type === 'skills.changed') {
+      this.onSkillsChanged();
+      return;
+    }
     if (event.type === 'diagnostic') {
       this.onFailure(
         event.event,
@@ -175,6 +180,9 @@ export class AgentRuntimeManager {
               error && typeof error === 'object' && 'code' in error && typeof error.code === 'string'
                 ? error.code
                 : 'host_service_failed',
+            ...(error && typeof error === 'object' && 'billing' in error
+              ? { errorBilling: (error as { billing?: unknown }).billing }
+              : {}),
           } satisfies BuiltinAgentRuntimeCommand);
         }
       }

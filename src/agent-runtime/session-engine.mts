@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { copyFile, lstat, mkdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { copyFile, lstat, mkdir, open, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type { ThinkingLevel } from '@earendil-works/pi-agent-core';
 import { contentText, type Api, type ImageContent, type Model, type ToolResultMessage } from '@earendil-works/pi-ai';
@@ -17,10 +17,12 @@ import {
   DUAL_MODEL_VIRTUAL_MODEL_ID,
   DUAL_MODEL_VIRTUAL_PROFILE_ID,
   DUAL_MODEL_VIRTUAL_PROVIDER,
+  type BuiltinAgentApprovalMode,
   type BuiltinAgentExecutionMode,
   type BuiltinAgentExecutionModeTransition,
   type BuiltinAgentGoalRequest,
   type BuiltinAgentGoalState,
+  type BuiltinAgentNextPrompt,
   type BuiltinAgentPendingQuestion,
   type BuiltinAgentPendingWorkModeRequest,
   type BuiltinAgentProfileId,
@@ -29,28 +31,61 @@ import {
   type BuiltinAgentQuestionResponseItem,
   type BuiltinAgentRunEvent,
   type BuiltinAgentRunState,
+  type BuiltinAgentSessionControl,
   type BuiltinAgentSessionMessage,
   type BuiltinAgentSessionSummary,
   type BuiltinAgentToolPolicy,
   type WorkbenchBuildAttachment,
   type WorkbenchBuildMode,
 } from '../shared/agent-runtime.js';
+import { askUserPrompt, buildGeneralAskUserTool, normalizeGeneralAskUserParams } from './ask-user.mjs';
+import { createAttachmentTool } from './attachment-tool.mjs';
+import {
+  AgentAttachmentStore,
+  attachmentContextEnd,
+  attachmentContextStart,
+  formatPromptAttachmentContextBlock,
+  type PromptAttachment,
+} from './attachments.mjs';
+import {
+  normalizePreviewAnnotations,
+  PreviewAnnotationExtension,
+  previewAnnotationMessageType,
+  type PreviewAnnotation,
+} from './preview-annotations.mjs';
+import {
+  CapabilityApprovalController,
+  type CapabilityApprovalInput,
+} from './capability-approval.mjs';
+import { createCompactionPolicyExtension } from './compaction-policy.mjs';
 import {
   conversationTitleEntryType,
   ConversationTitleExtension,
   type ConversationTitleEntry,
 } from './conversation-title-extension.mjs';
+import { createCurrentTimeTool, currentTimePrompt } from './current-time.mjs';
+import { TurnCreditSettlement } from './credit-settlement.mjs';
+import { DeferredCapabilityTools, deferredToolLoaderName, type DeferredToolMetadata } from './deferred-tools.mjs';
+import { ToolCreditReceipts } from './tool-credit-receipts.mjs';
 import {
   extractLatestGoalState,
   GoalExtension,
   persistCancelledGoal,
 } from './goal-extension.mjs';
+import { GlobalMemoryExtension } from './memory-extension.mjs';
 import type { BuiltinMemoryStore } from './memory-store.mjs';
 import { resolveBuiltinModel } from './model-runtime.mjs';
 import { isModelProfileConfigured, resolveDefaultProfile, type BrainConfig } from './model-settings.mjs';
+import {
+  extractPersistedNextPrompt,
+  nextPromptEntryType,
+  NextPromptExtension,
+  type NextPromptEntry,
+} from './next-prompt-extension.mjs';
 import { getProfilePolicy, resolveEffectiveToolPolicy } from './profiles.mjs';
 import {
   buildSeedAgentTools,
+  extractDeferredToolMetadata,
   filterToolsByPolicy,
   filterWorkbenchDynamicTools,
   resolveToolName,
@@ -84,6 +119,15 @@ import {
 } from './workbench-tools.mjs';
 import { createWorkbenchPlanExtension, getWorkbenchPlanToolNames } from './workbench-plan-extension.mjs';
 import type { BuiltinSkillRegistry } from './skill-registry.mjs';
+import { skillCatalogForSeed, validatePluginSkillPaths } from './skill-sources.mjs';
+import { createSkillResourceTool, createSkillTools, skillManagementPrompt } from './skill-tools.mjs';
+import {
+  newConversationEntryType,
+  normalizeSessionControl,
+  SessionControlExtension,
+  sessionControlToolName,
+  type SessionTransition,
+} from './session-control.mjs';
 import {
   buildToolImageReference,
   createToolImageReferencesExtension,
@@ -91,6 +135,9 @@ import {
   parseToolImageReference,
   TOOL_IMAGE_PROTOCOL,
 } from './tool-image-references.mjs';
+import { toolImagePreviews } from './tool-image-previews.mjs';
+
+const MODEL_SELECTION_ENTRY_TYPE = 'motusai.model-selection.v1';
 
 type ContextRecord = {
   context_id: string;
@@ -100,6 +147,7 @@ type ContextRecord = {
   cwd: string;
   session_files: Record<string, string>;
   legacy_sessions_imported?: boolean;
+  visibility?: 'private' | 'shared';
   skill_paths?: string[];
   appended_event_ids?: string[];
   updated_at: string;
@@ -128,6 +176,12 @@ type RunRuntimeSlot = {
   workActiveToolNames?: string[];
   goalExtension?: GoalExtension;
   goalState?: BuiltinAgentGoalState | null;
+  approvalController?: CapabilityApprovalController;
+  toolCreditReceipts?: ToolCreditReceipts;
+  deferredTools?: DeferredCapabilityTools;
+  deferredMetadata?: DeferredToolMetadata[];
+  sessionControl?: SessionControlExtension;
+  memoryExtension?: GlobalMemoryExtension;
   pendingSteers?: PendingSteerEntry[];
   earlySteers?: PendingSteerEntry[];
   pendingQuestion?: {
@@ -146,6 +200,7 @@ function buildPromptAttachmentsPayload(
   text: string,
   attachments: unknown[] | undefined,
   turnContextBlock: string,
+  includeWorkbenchToolsHint = true,
 ): { effectiveText: string; promptImages: ImageContent[] } {
   const rawAttachments = Array.isArray(attachments) ? attachments : [];
   const promptImages: ImageContent[] = [];
@@ -228,7 +283,9 @@ function buildPromptAttachmentsPayload(
       ? ` Source path(s): ${inlineImageDiskPaths.join(', ')}.`
       : '';
     attachmentSections.push(
-      `[Attached inline vision images: ${promptImages.length} image(s) already embedded directly in this message. Inspect them directly using vision — do NOT call workbench_list_local_file or workbench_read_local_file for them.${sourceNote}]`,
+      includeWorkbenchToolsHint
+        ? `[Attached inline vision images: ${promptImages.length} image(s) already embedded directly in this message. Inspect them directly using vision — do NOT call workbench_list_local_file or workbench_read_local_file for them.${sourceNote}]`
+        : `[Attached inline vision images: ${promptImages.length} image(s) already embedded directly in this message. Inspect them directly using vision.${sourceNote}]`,
     );
   }
   if (textAttachmentBlocks.length) {
@@ -236,7 +293,9 @@ function buildPromptAttachmentsPayload(
   }
   if (localFileLines.length) {
     attachmentSections.push(
-      `[Attached local files — read directly from disk via workbench_list_local_file / workbench_read_local_file or local tools]\n${localFileLines.join('\n')}`,
+      includeWorkbenchToolsHint
+        ? `[Attached local files — read directly from disk via workbench_list_local_file / workbench_read_local_file or local tools]\n${localFileLines.join('\n')}`
+        : `[Attached local files]\n${localFileLines.join('\n')}`,
     );
   }
   if (datasetMentionBlocks.length) {
@@ -255,14 +314,90 @@ function sanitizeSegment(value: string): string {
   return value.replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 96) || 'default';
 }
 
+function unescapeHtmlAttribute(value: string): string {
+  return value.replaceAll('&quot;', '"').replaceAll('&gt;', '>').replaceAll('&lt;', '<').replaceAll('&amp;', '&');
+}
+
+function extractSelectedSkillIds(text: string): string[] {
+  const match = /<!--\s*motusai:selected-skills:(\[[^\]]*\])\s*-->/.exec(text);
+  if (match) {
+    try {
+      const parsed = JSON.parse(match[1]!) as unknown;
+      if (Array.isArray(parsed)) {
+        return [...new Set(parsed.map(String).filter((id) => /^[a-z][a-z0-9-]{1,63}$/.test(id)))];
+      }
+    } catch {
+      // Fall through to comma-separated form below.
+    }
+  }
+  const legacyMatch = /<!--\s*motusai:selected-skills:([a-z0-9,-]+)\s*-->/.exec(text);
+  return legacyMatch
+    ? [...new Set(legacyMatch[1]!.split(',').filter((id) => /^[a-z][a-z0-9-]{1,63}$/.test(id)))]
+    : [];
+}
+
+function extractPromptAttachmentsFromText(text: string): PromptAttachment[] {
+  const start = text.indexOf(attachmentContextStart);
+  const end = text.indexOf(attachmentContextEnd, start + attachmentContextStart.length);
+  if (start < 0 || end < 0) return [];
+  const block = text.slice(start + attachmentContextStart.length, end);
+  return [...block.matchAll(/<attachment\s+([^>]+?)\s*\/>/g)].flatMap((match): PromptAttachment[] => {
+    const attrs = Object.fromEntries(
+      [...match[1]!.matchAll(/([a-z_]+)="([^"]*)"/g)].map((attr) => [
+        attr[1]!,
+        unescapeHtmlAttribute(attr[2]!),
+      ]),
+    );
+    const source = attrs.source;
+    const name = attrs.name || '';
+    const mimeType = attrs.type || '';
+    const size = Number(attrs.size);
+    if (!name || !mimeType || !Number.isSafeInteger(size) || size < 0) return [];
+    if ((source === 'workspace' || source === 'filesystem') && attrs.path) {
+      return [{ source, name, mime_type: mimeType, size, path: attrs.path }];
+    }
+    if (source === 'temporary' && attrs.attachment_id) {
+      return [{ source: 'temporary', name, mime_type: mimeType, size, attachment_id: attrs.attachment_id }];
+    }
+    return [];
+  });
+}
+
+function stripInjectedUserMarkers(raw: string): string {
+  let visible = raw;
+  const attStart = visible.indexOf(attachmentContextStart);
+  const attEnd = attStart >= 0 ? visible.indexOf(attachmentContextEnd, attStart + attachmentContextStart.length) : -1;
+  if (attStart >= 0 && attEnd >= 0) {
+    visible = `${visible.slice(0, attStart)}${visible.slice(attEnd + attachmentContextEnd.length)}`;
+  }
+  visible = visible.replace(/<!--\s*motusai:selected-skills:(?:\[[^\]]*\]|[a-z0-9,-]+)\s*-->/g, '');
+  const leadingSkill = /^(?:\s*<skill name="[^"]+" location="[^"]+">\n[\s\S]*?\n<\/skill>\n*)+/;
+  visible = visible.replace(leadingSkill, '').trim();
+  return visible;
+}
+
+function normalizePromptAttachmentsInput(raw: unknown): PromptAttachment[] {
+  if (!Array.isArray(raw)) return [];
+  const items: PromptAttachment[] = [];
+  for (const entry of raw) {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
+    const rec = entry as Record<string, unknown>;
+    const source = rec.source;
+    const name = typeof rec.name === 'string' ? rec.name.trim() : '';
+    const mimeType = typeof rec.mime_type === 'string' ? rec.mime_type.trim() : '';
+    const size = typeof rec.size === 'number' && Number.isFinite(rec.size) && rec.size >= 0 ? rec.size : 0;
+    if (!name || !mimeType) continue;
+    if (source === 'temporary' && typeof rec.attachment_id === 'string' && rec.attachment_id.trim()) {
+      items.push({ source: 'temporary', attachment_id: rec.attachment_id.trim(), name, mime_type: mimeType, size });
+    } else if ((source === 'workspace' || source === 'filesystem') && typeof rec.path === 'string' && rec.path.trim()) {
+      items.push({ source, path: rec.path.trim(), name, mime_type: mimeType, size });
+    }
+  }
+  return items;
+}
+
 function extractSummaryTitle(raw: string): string {
-  const withoutAttachments = raw
-    .replace(/^(?:<skill name="[^"]+" location="[^"]+">\n[\s\S]*?\n<\/skill>\n*)+/g, '')
-    .replace(/<!--\s*motusai:selected-skills:[a-z0-9,-]+\s*-->\n*/g, '')
-    .replace(
-      /<!--\s*motusai:attachment-context:start\s*-->[\s\S]*?<!--\s*motusai:attachment-context:end\s*-->\n*/g,
-      '',
-    )
+  const withoutAttachments = stripInjectedUserMarkers(raw)
     .replace(/\n*<workbench_turn_state>[\s\S]*?<\/workbench_turn_state>\n*/g, '\n')
     .replace(/\n\n\[(Attached |Referenced ).*/s, '');
   const normalized = withoutAttachments.replace(/\s+/g, ' ').trim();
@@ -277,10 +412,19 @@ function guessMimeType(filePath: string): string {
   if (ext === '.webp') return 'image/webp';
   if (ext === '.gif') return 'image/gif';
   if (ext === '.svg') return 'image/svg+xml';
+  if (ext === '.mp4') return 'video/mp4';
+  if (ext === '.mp3') return 'audio/mpeg';
+  if (ext === '.wav') return 'audio/wav';
+  if (ext === '.ogg') return 'audio/ogg';
+  if (ext === '.silk') return 'audio/silk';
   if (ext === '.pdf') return 'application/pdf';
   if (ext === '.json') return 'application/json';
   if (ext === '.md') return 'text/markdown; charset=utf-8';
-  if (ext === '.txt' || ext === '.csv' || ext === '.log') return 'text/plain; charset=utf-8';
+  if (ext === '.txt' || ext === '.log') return 'text/plain; charset=utf-8';
+  if (ext === '.csv') return 'text/csv; charset=utf-8';
+  if (ext === '.docx') return 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+  if (ext === '.xlsx') return 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+  if (ext === '.pptx') return 'application/vnd.openxmlformats-officedocument.presentationml.presentation';
   return 'application/octet-stream';
 }
 
@@ -391,8 +535,38 @@ function extractSessionMessages(
   let turnIndex = 0;
   let currentTurnId = '';
   let currentTurnRunId = '';
+  let lastUserMessageIndex = -1;
+  const turnUsage = new Map<
+    string,
+    {
+      input_tokens: number;
+      output_tokens: number;
+      cache_read_tokens: number;
+      cache_write_tokens: number;
+      total_tokens: number;
+    }
+  >();
+  const turnCredits = new Map<string, TurnCreditSettlement>();
+  const turnIdByUserTimestamp = new Map<number, string>();
 
   for (const entry of entries) {
+    if (entry.type === 'custom_message') {
+      if (
+        entry.customType === previewAnnotationMessageType &&
+        lastUserMessageIndex >= 0 &&
+        messages[lastUserMessageIndex]?.role === 'user'
+      ) {
+        try {
+          const details = (entry as { details?: { version?: number; annotations?: unknown } }).details;
+          if (details?.version === 1) {
+            messages[lastUserMessageIndex]!.annotations = normalizePreviewAnnotations(details.annotations);
+          }
+        } catch {
+          // Ignore malformed annotation metadata during transcript recovery.
+        }
+      }
+      continue;
+    }
     if (entry.type === 'custom') {
       if (entry.customType === EXECUTION_MODE_TURN_ENTRY_TYPE && entry.data && typeof entry.data === 'object') {
         const data = entry.data as { execution_mode?: unknown; mode?: unknown; run_id?: unknown };
@@ -431,6 +605,20 @@ function extractSessionMessages(
             }
           }
         }
+      } else if (entry.customType === 'motusai.next-prompt.v1' && entry.data && typeof entry.data === 'object') {
+        const data = entry.data as {
+          user_timestamp?: unknown;
+          billing?: { call_id?: string; charged_amount?: number };
+        };
+        const targetTurnId =
+          typeof data.user_timestamp === 'number'
+            ? turnIdByUserTimestamp.get(data.user_timestamp) || currentTurnId
+            : currentTurnId;
+        if (targetTurnId && data.billing) {
+          const settlement = turnCredits.get(targetTurnId) ?? new TurnCreditSettlement();
+          settlement.addAuxiliary(data.billing, entry.id);
+          turnCredits.set(targetTurnId, settlement);
+        }
       }
       continue;
     }
@@ -442,8 +630,20 @@ function extractSessionMessages(
       toolName?: unknown;
       toolCallId?: unknown;
       isError?: unknown;
+      usage?: {
+        input?: unknown;
+        output?: unknown;
+        cacheRead?: unknown;
+        cacheWrite?: unknown;
+        totalTokens?: unknown;
+      };
     };
     if (msg.role === 'toolResult') {
+      if (currentTurnId) {
+        const settlement = turnCredits.get(currentTurnId) ?? new TurnCreditSettlement();
+        settlement.add(entry.message);
+        turnCredits.set(currentTurnId, settlement);
+      }
       const toolCallId = typeof msg.toolCallId === 'string' ? msg.toolCallId : '';
       const rawContent = (msg as { content?: unknown }).content;
       const rawDetails = (msg as { details?: unknown }).details;
@@ -478,9 +678,37 @@ function extractSessionMessages(
       turnIndex += 1;
       currentTurnId = `turn-${turnIndex}`;
       currentTurnRunId = activeRunId;
+      const rawUserTs = (msg as { timestamp?: unknown }).timestamp;
+      if (typeof rawUserTs === 'number' && Number.isFinite(rawUserTs)) {
+        turnIdByUserTimestamp.set(rawUserTs, currentTurnId);
+      }
+    }
+    if (msg.role === 'assistant' && currentTurnId) {
+      const settlement = turnCredits.get(currentTurnId) ?? new TurnCreditSettlement();
+      settlement.add(entry.message);
+      turnCredits.set(currentTurnId, settlement);
+      if (msg.usage && typeof msg.usage === 'object') {
+        const prev = turnUsage.get(currentTurnId) ?? {
+          input_tokens: 0,
+          output_tokens: 0,
+          cache_read_tokens: 0,
+          cache_write_tokens: 0,
+          total_tokens: 0,
+        };
+        turnUsage.set(currentTurnId, {
+          input_tokens: prev.input_tokens + (typeof msg.usage.input === 'number' ? msg.usage.input : 0),
+          output_tokens: prev.output_tokens + (typeof msg.usage.output === 'number' ? msg.usage.output : 0),
+          cache_read_tokens: prev.cache_read_tokens + (typeof msg.usage.cacheRead === 'number' ? msg.usage.cacheRead : 0),
+          cache_write_tokens: prev.cache_write_tokens + (typeof msg.usage.cacheWrite === 'number' ? msg.usage.cacheWrite : 0),
+          total_tokens: prev.total_tokens + (typeof msg.usage.totalTokens === 'number' ? msg.usage.totalTokens : 0),
+        });
+      }
     }
     const images = msg.role === 'user' ? extractMessageImages(msg) : [];
-    const text = extractMessageText(msg);
+    const rawText = extractMessageText(msg);
+    const extractedSkillIds = msg.role === 'user' ? extractSelectedSkillIds(rawText) : [];
+    const extractedAttachments = msg.role === 'user' ? extractPromptAttachmentsFromText(rawText) : [];
+    const text = msg.role === 'user' ? stripInjectedUserMarkers(rawText) : rawText;
     const reasoning = msg.role === 'assistant' ? extractReasoningText(msg) : '';
     const isAborted = msg.role === 'assistant' && msg.stopReason === 'aborted';
     const toolCalls = msg.role === 'assistant' ? extractToolCalls(msg, isAborted) : [];
@@ -488,6 +716,9 @@ function extractSessionMessages(
       continue;
     }
     const createdAt = messageCreatedIso(msg, entry.timestamp);
+    if (msg.role === 'user') {
+      lastUserMessageIndex = messages.length;
+    }
     messages.push({
       id: entry.id,
       role: msg.role,
@@ -498,6 +729,8 @@ function extractSessionMessages(
       ...(activeExecutionMode && (msg.role === 'user' || msg.role === 'assistant')
         ? { execution_mode: activeExecutionMode }
         : {}),
+      ...(extractedSkillIds.length ? { skill_ids: extractedSkillIds } : {}),
+      ...(extractedAttachments.length ? { attachments: extractedAttachments } : {}),
       ...(images.length ? { images } : {}),
       ...(msg.role === 'assistant'
         ? {
@@ -532,7 +765,14 @@ function extractSessionMessages(
     const item = messages[i]!;
     if (item.role !== 'assistant') continue;
     if (item.turn_id) {
-      item.phase = finalAssistantIndexByTurn.get(item.turn_id) === i ? 'final' : 'progress';
+      const isFinal = finalAssistantIndexByTurn.get(item.turn_id) === i;
+      item.phase = isFinal ? 'final' : 'progress';
+      if (isFinal) {
+        const usage = turnUsage.get(item.turn_id);
+        if (usage && usage.total_tokens > 0) item.usage = usage;
+        const credits = turnCredits.get(item.turn_id)?.credits;
+        if (credits !== undefined) item.credits_charged = credits;
+      }
     } else {
       item.phase = item.tool_calls?.length ? 'progress' : 'final';
     }
@@ -548,6 +788,64 @@ type ResumedQuestionRecord = {
   tool_call_id: string;
   question: BuiltinAgentPendingQuestion;
 };
+
+type ResumedWorkModeRecord = {
+  owner_id: string;
+  context_id: string;
+  session_id: string;
+  tool_call_id: string;
+  request: BuiltinAgentPendingWorkModeRequest;
+};
+
+function extractDanglingWorkModeRequest(
+  sessionManager: SessionManager,
+  sessionId: string,
+): { toolCallId: string; request: BuiltinAgentPendingWorkModeRequest } | null {
+  const entries =
+    typeof sessionManager.getBranch === 'function' ? sessionManager.getBranch() : sessionManager.getEntries();
+  const answeredToolCallIds = new Set<string>();
+  let lastNonToolResultEntry: (typeof entries)[number] | undefined;
+
+  for (let i = entries.length - 1; i >= 0; i -= 1) {
+    const entry = entries[i]!;
+    if (entry.type !== 'message') continue;
+    const msg = entry.message as { role?: unknown; toolCallId?: unknown };
+    if (msg.role === 'toolResult') {
+      if (typeof msg.toolCallId === 'string' && msg.toolCallId) {
+        answeredToolCallIds.add(msg.toolCallId);
+      }
+      continue;
+    }
+    lastNonToolResultEntry = entry;
+    break;
+  }
+
+  if (!lastNonToolResultEntry || lastNonToolResultEntry.type !== 'message') return null;
+  const lastMsg = lastNonToolResultEntry.message as { role?: unknown; stopReason?: unknown };
+  if (lastMsg.role !== 'assistant') return null;
+  if (lastMsg.stopReason === 'error' || lastMsg.stopReason === 'aborted') return null;
+
+  for (const call of extractToolCalls(lastMsg)) {
+    if (answeredToolCallIds.has(call.id)) continue;
+    if (call.name !== WORK_MODE_REQUEST_TOOL_NAME) continue;
+    const rawReason =
+      call.input && typeof call.input === 'object' && !Array.isArray(call.input)
+        ? (call.input as { reason?: unknown }).reason
+        : undefined;
+    const reason =
+      typeof rawReason === 'string' && rawReason.trim() ? rawReason.trim() : '需要升级为工作模式以继续执行。';
+    return {
+      toolCallId: call.id,
+      request: {
+        id: call.id,
+        reason,
+        run_id: `resumed:${sessionId}:${call.id}`,
+        created_at: lastNonToolResultEntry.timestamp || new Date().toISOString(),
+      },
+    };
+  }
+  return null;
+}
 
 function extractDanglingPendingQuestion(
   sessionManager: SessionManager,
@@ -580,20 +878,44 @@ function extractDanglingPendingQuestion(
   for (const call of extractToolCalls(lastMsg)) {
     if (answeredToolCallIds.has(call.id)) continue;
     if (call.name === 'ask_user') {
-      const normalized = normalizeAskUserParams(call.input);
-      if (!normalized) continue;
-      return {
-        toolCallId: call.id,
-        question: {
-          kind: 'questions',
-          question_id: `resumed:${call.id}`,
-          run_id: `resumed:${sessionId}:${call.id}`,
-          tool_call_id: call.id,
-          ...(normalized.title ? { title: normalized.title } : {}),
-          questions: normalized.questions,
-          created_at: lastNonToolResultEntry.timestamp || new Date().toISOString(),
-        },
-      };
+      const workbenchNorm = normalizeAskUserParams(call.input);
+      if (workbenchNorm) {
+        return {
+          toolCallId: call.id,
+          question: {
+            kind: 'questions',
+            question_id: `resumed:${call.id}`,
+            run_id: `resumed:${sessionId}:${call.id}`,
+            tool_call_id: call.id,
+            ...(workbenchNorm.title ? { title: workbenchNorm.title } : {}),
+            questions: workbenchNorm.questions,
+            created_at: lastNonToolResultEntry.timestamp || new Date().toISOString(),
+          },
+        };
+      }
+      const generalNorm = normalizeGeneralAskUserParams(call.input);
+      if (generalNorm) {
+        return {
+          toolCallId: call.id,
+          question: {
+            kind: 'questions',
+            question_id: `resumed:${call.id}`,
+            run_id: `resumed:${sessionId}:${call.id}`,
+            tool_call_id: call.id,
+            questions: [
+              {
+                id: call.id,
+                question: generalNorm.question,
+                multi_select: false,
+                allow_other: generalNorm.allow_custom,
+                options: generalNorm.options,
+              },
+            ],
+            created_at: lastNonToolResultEntry.timestamp || new Date().toISOString(),
+          },
+        };
+      }
+      continue;
     }
     if (call.name === 'present_plan') {
       const normalized = normalizePresentPlanParams(call.input);
@@ -621,12 +943,15 @@ function extractDanglingPendingQuestion(
 export class BuiltinAgentSessionEngine {
   private readonly statePath: string;
   private readonly sessionsRoot: string;
+  private readonly attachmentStore: AgentAttachmentStore;
   private readonly contexts = new Map<string, ContextRecord>();
   private readonly runs = new Map<string, RunRuntimeSlot>();
   private readonly resumedQuestions = new Map<string, ResumedQuestionRecord>();
+  private readonly resumedWorkModeRequests = new Map<string, ResumedWorkModeRecord>();
   private readonly danglingAskCache = new Map<string, { mtimeMs: number; size: number; hasDangling: boolean }>();
   private readonly eventIds = new Map<string, string>();
   private readonly activeTitleControllers = new Set<AbortController>();
+  private readonly activeNextPromptControllers = new Map<string, AbortController>();
   private persistQueue: Promise<void> = Promise.resolve();
 
   constructor(
@@ -646,13 +971,19 @@ export class BuiltinAgentSessionEngine {
       runId: string,
       event: BuiltinAgentRunEvent,
     ) => void,
+    private readonly listPluginSkillPaths?: () => Promise<string[]>,
+    private readonly onSkillsChanged?: () => void,
   ) {
     this.statePath = join(dataPath, 'builtin-sessions-state.json');
     this.sessionsRoot = join(dataPath, 'sessions');
+    this.attachmentStore = new AgentAttachmentStore(dataPath, [
+      join(dirname(dataPath), 'builtin-agent', 'obsidian-attachments'),
+    ]);
   }
 
   async initialize(): Promise<void> {
     await mkdir(this.sessionsRoot, { recursive: true });
+    await this.attachmentStore.initialize().catch(() => undefined);
     try {
       const raw = await readFile(this.statePath, 'utf8');
       const parsed = JSON.parse(raw) as Partial<PersistedState>;
@@ -805,6 +1136,29 @@ export class BuiltinAgentSessionEngine {
     }
   }
 
+  private clearResumedWorkModeRequestsForSession(ownerId: string, contextId: string, sessionId?: string): void {
+    for (const [key, item] of this.resumedWorkModeRequests.entries()) {
+      if (item.owner_id !== ownerId || item.context_id !== contextId) continue;
+      if (sessionId && item.session_id !== sessionId) continue;
+      this.resumedWorkModeRequests.delete(key);
+    }
+  }
+
+  listContexts(ownerId: string): { contexts: Array<{ id: string; active: boolean }> } {
+    const contexts: Array<{ id: string; active: boolean }> = [];
+    for (const record of this.contexts.values()) {
+      if (record.owner_id !== ownerId) continue;
+      const active = [...this.runs.values()].some(
+        (slot) =>
+          slot.state.owner_id === ownerId &&
+          slot.state.context_id === record.context_id &&
+          slot.state.status === 'running',
+      );
+      contexts.push({ id: record.context_id, active });
+    }
+    return { contexts };
+  }
+
   private clearFinishedRunsForContext(ownerId: string, contextId: string, sessionId?: string): void {
     for (const [runId, slot] of this.runs.entries()) {
       if (slot.state.owner_id !== ownerId || slot.state.context_id !== contextId) continue;
@@ -941,15 +1295,22 @@ export class BuiltinAgentSessionEngine {
     reset?: boolean;
     create_new?: boolean;
     purge_previous?: boolean;
+    visibility?: string;
     skill_paths?: string[];
     cwd?: string;
   }): Promise<{ context_id: string; session_id: string; profile: BuiltinAgentProfileId }> {
+    const nextVisibility =
+      input.visibility === 'shared' ? 'shared' : input.visibility === 'private' ? 'private' : undefined;
     const key = this.contextKey(input.owner_id, input.context_id);
     const existing = this.contexts.get(key);
     if (existing) {
       let legacyDirty = false;
       if (existing.owner_id === 'local.obsidian' && !existing.legacy_sessions_imported) {
         legacyDirty = await this.importLegacyWorkspaceSessions(existing);
+      }
+      if (nextVisibility && existing.visibility !== nextVisibility) {
+        existing.visibility = nextVisibility;
+        legacyDirty = true;
       }
       if (input.create_new) {
         const nextSessionId = randomUUID();
@@ -1062,6 +1423,7 @@ export class BuiltinAgentSessionEngine {
       active_session_id: '',
       cwd: input.cwd || this.dataPath,
       session_files: {},
+      ...(nextVisibility ? { visibility: nextVisibility } : {}),
       ...(input.skill_paths?.length ? { skill_paths: [...input.skill_paths] } : {}),
       appended_event_ids: [],
       updated_at: new Date().toISOString(),
@@ -1238,6 +1600,16 @@ export class BuiltinAgentSessionEngine {
     return { results: matches };
   }
 
+  private cancelPendingNextPrompt(ownerId: string, contextId: string, sessionId?: string): void {
+    const prefix = sessionId ? `${ownerId}\0${contextId}\0${sessionId}` : `${ownerId}\0${contextId}\0`;
+    for (const [key, controller] of this.activeNextPromptControllers.entries()) {
+      if (sessionId ? key === prefix : key.startsWith(prefix)) {
+        controller.abort();
+        this.activeNextPromptControllers.delete(key);
+      }
+    }
+  }
+
   async deleteSession(input: {
     owner_id: string;
     context_id: string;
@@ -1256,8 +1628,10 @@ export class BuiltinAgentSessionEngine {
     }
     await this.removeSessionFile(filePath);
     delete record.session_files[input.session_id];
+    this.cancelPendingNextPrompt(input.owner_id, input.context_id, input.session_id);
     this.clearFinishedRunsForContext(input.owner_id, input.context_id, input.session_id);
     this.clearResumedQuestionsForSession(input.owner_id, input.context_id, input.session_id);
+    this.clearResumedWorkModeRequestsForSession(input.owner_id, input.context_id, input.session_id);
 
     if (record.active_session_id === input.session_id) {
       const candidates: Array<{ session_id: string; updated_at: string }> = [];
@@ -1292,8 +1666,12 @@ export class BuiltinAgentSessionEngine {
     messages: BuiltinAgentSessionMessage[];
     run?: BuiltinAgentRunState;
     pending_question?: BuiltinAgentPendingQuestion;
+    pending_work_mode_request?: BuiltinAgentPendingWorkModeRequest;
     goal?: BuiltinAgentGoalState | null;
     execution_mode_transition?: BuiltinAgentExecutionModeTransition | null;
+    next_prompt?: BuiltinAgentNextPrompt | null;
+    model_profile_id?: string;
+    thinking_level?: string;
   }> {
     const record = this.requireContext(input.owner_id, input.context_id);
     const sessionId = input.session_id || record.active_session_id;
@@ -1303,6 +1681,7 @@ export class BuiltinAgentSessionEngine {
       .at(-1);
     const activeRun = activeSlot?.state;
     let resumedPendingQuestion: BuiltinAgentPendingQuestion | undefined;
+    let resumedPendingWorkModeRequest: BuiltinAgentPendingWorkModeRequest | undefined;
     if (activeRun?.status !== 'running') {
       const dangling = extractDanglingPendingQuestion(manager, sessionId);
       this.clearResumedQuestionsForSession(input.owner_id, record.context_id, sessionId);
@@ -1316,6 +1695,18 @@ export class BuiltinAgentSessionEngine {
         });
         resumedPendingQuestion = dangling.question;
       }
+      const danglingWorkMode = extractDanglingWorkModeRequest(manager, sessionId);
+      this.clearResumedWorkModeRequestsForSession(input.owner_id, record.context_id, sessionId);
+      if (danglingWorkMode) {
+        this.resumedWorkModeRequests.set(danglingWorkMode.request.id, {
+          owner_id: input.owner_id,
+          context_id: record.context_id,
+          session_id: sessionId,
+          tool_call_id: danglingWorkMode.toolCallId,
+          request: danglingWorkMode.request,
+        });
+        resumedPendingWorkModeRequest = danglingWorkMode.request;
+      }
     }
     let goal: BuiltinAgentGoalState | null = null;
     if (activeRun?.status === 'running' && activeSlot?.goalState !== undefined) {
@@ -1328,15 +1719,97 @@ export class BuiltinAgentSessionEngine {
           : persistedGoal;
     }
     const executionModeTransition = extractLatestExecutionModeTransition(manager);
+    const branch = typeof manager.getBranch === 'function' ? manager.getBranch() : manager.getEntries();
+    let modelProfileId: string | undefined;
+    let thinkingLevel: string | undefined;
+    for (let i = branch.length - 1; i >= 0; i -= 1) {
+      const entry = branch[i]!;
+      if (
+        entry.type === 'custom' &&
+        entry.customType === MODEL_SELECTION_ENTRY_TYPE &&
+        entry.data &&
+        typeof entry.data === 'object'
+      ) {
+        const data = entry.data as { model_profile_id?: unknown; thinking_level?: unknown };
+        if (!modelProfileId && typeof data.model_profile_id === 'string' && data.model_profile_id.trim()) {
+          modelProfileId = data.model_profile_id.trim();
+        }
+        if (!thinkingLevel && typeof data.thinking_level === 'string' && data.thinking_level.trim()) {
+          thinkingLevel = data.thinking_level.trim();
+        }
+        if (modelProfileId && thinkingLevel) break;
+      }
+    }
+    if (!modelProfileId || !thinkingLevel) {
+      const ctx = manager.buildSessionContext();
+      if (!thinkingLevel && ctx.thinkingLevel) thinkingLevel = ctx.thinkingLevel;
+      if (!modelProfileId && ctx.model) {
+        if (ctx.model.provider === DUAL_MODEL_VIRTUAL_PROVIDER && ctx.model.modelId === DUAL_MODEL_VIRTUAL_MODEL_ID) {
+          modelProfileId = DUAL_MODEL_VIRTUAL_PROFILE_ID;
+        } else {
+          const matched = this.getConfig().model_profiles.find(
+            (item) =>
+              isModelProfileConfigured(item) &&
+              item.provider === ctx.model?.provider &&
+              item.model === ctx.model?.modelId,
+          );
+          modelProfileId = matched?.id;
+        }
+      }
+    }
+    const nextPrompt = extractPersistedNextPrompt(branch);
     return {
       context_id: record.context_id,
       session_id: sessionId,
       messages: extractSessionMessages(manager, activeRun?.run_id),
       ...(activeRun ? { run: activeRun } : {}),
       ...(resumedPendingQuestion ? { pending_question: resumedPendingQuestion } : {}),
+      ...(resumedPendingWorkModeRequest ? { pending_work_mode_request: resumedPendingWorkModeRequest } : {}),
       goal,
       execution_mode_transition: executionModeTransition,
+      next_prompt: nextPrompt,
+      ...(modelProfileId ? { model_profile_id: modelProfileId } : {}),
+      ...(thinkingLevel ? { thinking_level: thinkingLevel } : {}),
     };
+  }
+
+  async setSessionModelSelection(input: {
+    owner_id: string;
+    context_id: string;
+    session_id: string;
+    model?: string;
+    thinking?: string;
+  }): Promise<{ ok: true }> {
+    const record = this.requireContext(input.owner_id, input.context_id);
+    if (!record.session_files[input.session_id]) {
+      throw Object.assign(new Error(`Agent session not found: ${input.session_id}`), {
+        code: 'agent_session_not_found',
+      });
+    }
+    const manager = await this.openSessionManager(record, input.session_id);
+    this.cancelPendingNextPrompt(input.owner_id, input.context_id, input.session_id);
+    manager.appendCustomEntry(nextPromptEntryType, null);
+    const modelProfileId = input.model?.trim() || undefined;
+    const thinkingLevel = input.thinking?.trim() || undefined;
+    if (modelProfileId || thinkingLevel) {
+      manager.appendCustomEntry(MODEL_SELECTION_ENTRY_TYPE, {
+        ...(modelProfileId ? { model_profile_id: modelProfileId } : {}),
+        ...(thinkingLevel ? { thinking_level: thinkingLevel } : {}),
+      });
+    }
+    if (modelProfileId) {
+      try {
+        const modelRuntime = await this.getModelRuntime();
+        const { model } = this.resolveModelSelection(modelRuntime, modelProfileId, record.profile);
+        manager.appendModelChange(model.provider, model.id);
+      } catch {
+        // Custom entry preserves the requested profile id even if runtime models aren't loaded.
+      }
+    }
+    if (thinkingLevel) {
+      manager.appendThinkingLevelChange(thinkingLevel);
+    }
+    return { ok: true };
   }
 
   async listPendingQuestionContexts(input: {
@@ -1405,7 +1878,9 @@ export class BuiltinAgentSessionEngine {
     cwd?: string;
   }): Promise<{ context_id: string; session_id: string }> {
     const record = this.requireContext(input.owner_id, input.context_id);
+    this.cancelPendingNextPrompt(input.owner_id, input.context_id);
     this.clearResumedQuestionsForSession(input.owner_id, record.context_id);
+    this.clearResumedWorkModeRequestsForSession(input.owner_id, record.context_id);
     const sessionId = randomUUID();
     record.active_session_id = sessionId;
     if (input.cwd) record.cwd = input.cwd;
@@ -1496,34 +1971,99 @@ export class BuiltinAgentSessionEngine {
       };
     }
 
+    if (!isAbsolute(rawUri) && /^[a-z][a-z0-9+.-]*:/i.test(rawUri)) {
+      throw Object.assign(new Error('Invalid session resource URI.'), { code: 'invalid_resource_uri' });
+    }
     const rootPath = await realpath(record.cwd);
     const candidate = isAbsolute(rawUri) ? resolve(rawUri) : resolve(rootPath, rawUri);
     const targetPath = await realpath(candidate);
     const rel = relative(rootPath, targetPath);
-    if (rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)) {
-      throw Object.assign(new Error('Resource path is outside the session workspace.'), { code: 'resource_forbidden' });
+    const isInsideWorkspace = Boolean(rel && rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
+
+    if (!isInsideWorkspace) {
+      const hasConfirmedWorkspaceResource = (messages: readonly unknown[]): boolean =>
+        messages.some((message) => {
+          if (!message || typeof message !== 'object') return false;
+          const msg = message as { role?: unknown; isError?: unknown; details?: unknown };
+          if (msg.role !== 'toolResult' || msg.isError === true) return false;
+          const details = msg.details;
+          if (!details || typeof details !== 'object' || Array.isArray(details)) return false;
+          const resources = (details as { workspace_resources?: unknown }).workspace_resources;
+          if (!Array.isArray(resources)) return false;
+          return resources.some((resource) => {
+            if (!resource || typeof resource !== 'object') return false;
+            const rec = resource as { type?: unknown; path?: unknown; resolved_path?: unknown };
+            return (
+              rec.type === 'file' &&
+              typeof rec.path === 'string' &&
+              isAbsolute(rec.path) &&
+              resolve(rec.path) === candidate &&
+              typeof rec.resolved_path === 'string' &&
+              rec.resolved_path === targetPath
+            );
+          });
+        });
+
+      const activeSlot = Array.from(this.runs.values())
+        .filter(
+          (slot) =>
+            slot.state.owner_id === input.owner_id &&
+            slot.state.context_id === input.context_id &&
+            slot.state.session_id === input.session_id,
+        )
+        .at(-1);
+      const sessionFile = record.session_files[input.session_id];
+      let confirmed = activeSlot?.session?.messages ? hasConfirmedWorkspaceResource(activeSlot.session.messages) : false;
+      if (!confirmed && sessionFile) {
+        const manager = SessionManager.open(sessionFile, dirname(sessionFile));
+        const entries = typeof manager.getBranch === 'function' ? manager.getBranch() : manager.getEntries();
+        const branchMessages = entries.flatMap((entry) =>
+          entry.type === 'message' ? [entry.message as unknown] : [],
+        );
+        confirmed = hasConfirmedWorkspaceResource(branchMessages);
+      }
+      if (!confirmed) {
+        throw Object.assign(new Error('Resource path is outside the session workspace.'), {
+          code: 'resource_forbidden',
+        });
+      }
     }
-    const info = await lstat(targetPath);
-    if (!info.isFile() || info.size > 16 * 1024 * 1024) {
-      throw Object.assign(new Error('Session resource is unavailable or exceeds 16 MiB.'), {
-        code: 'resource_unavailable',
-      });
+
+    const MAX_RESOURCE_BYTES = 25 * 1024 * 1024;
+    const handle = await open(targetPath, 'r');
+    try {
+      const info = await handle.stat();
+      if (!info.isFile() || info.size > MAX_RESOURCE_BYTES) {
+        throw Object.assign(new Error('Session resource is unavailable or exceeds 25 MiB.'), {
+          code: 'resource_unavailable',
+        });
+      }
+      const buffer = Buffer.alloc(info.size + 1);
+      const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
+      if (bytesRead !== info.size) {
+        throw Object.assign(new Error('Resource changed while reading.'), {
+          code: 'resource_unavailable',
+        });
+      }
+      return {
+        data: buffer.subarray(0, bytesRead).toString('base64'),
+        mime_type: guessMimeType(targetPath),
+        size: bytesRead,
+        name: basename(targetPath),
+      };
+    } finally {
+      await handle.close();
     }
-    const buffer = await readFile(targetPath);
-    return {
-      data: buffer.toString('base64'),
-      mime_type: guessMimeType(targetPath),
-      size: buffer.byteLength,
-      name: basename(targetPath),
-    };
   }
 
   async deleteContext(input: { owner_id: string; context_id: string }): Promise<{ deleted: boolean }> {
     const key = this.contextKey(input.owner_id, input.context_id);
     const existing = this.contexts.get(key);
     const existed = this.contexts.delete(key);
+    this.cancelPendingNextPrompt(input.owner_id, input.context_id);
     this.clearFinishedRunsForContext(input.owner_id, input.context_id);
     this.clearResumedQuestionsForSession(input.owner_id, input.context_id);
+    this.clearResumedWorkModeRequestsForSession(input.owner_id, input.context_id);
     const sessionDir = existing
       ? this.sessionDirFor(existing)
       : join(this.sessionsRoot, sanitizeSegment(input.owner_id), sanitizeSegment(input.context_id));
@@ -1628,6 +2168,11 @@ export class BuiltinAgentSessionEngine {
       goal?: BuiltinAgentGoalRequest;
       build_mode?: WorkbenchBuildMode;
       question_mode?: BuiltinAgentQuestionMode;
+      approval_mode?: BuiltinAgentApprovalMode;
+      session_control?: BuiltinAgentSessionControl;
+      auth_id?: string;
+      annotations?: PreviewAnnotation[];
+      prompt_attachments?: PromptAttachment[];
       append_system_prompt?: string;
       cwd?: string;
       promptImagesCount?: number;
@@ -1639,6 +2184,9 @@ export class BuiltinAgentSessionEngine {
     cwd: string;
     staticSystemPrompt: string;
     appendPrompts: string[];
+    selectedSkillIds: string[];
+    selectedSkillPromptBlock: string;
+    attachmentContextBlock: string;
     turnContextBlock: string;
     customTools: ToolDefinition[];
     initialActiveToolNames?: string[];
@@ -1646,7 +2194,8 @@ export class BuiltinAgentSessionEngine {
   }> {
     const modelRuntime = await this.getModelRuntime();
     const { model } = this.resolveModelSelection(modelRuntime, input.model, input.profile);
-    const supportsImageInput = Array.isArray(model.input) && model.input.includes('image');
+    const modelInputModalities = Array.isArray(model.input) && model.input.length ? model.input : ['text'];
+    const supportsImageInput = modelInputModalities.includes('image');
     if ((input.promptImagesCount ?? 0) > 0 && !supportsImageInput) {
       throw Object.assign(
         new Error(
@@ -1655,13 +2204,33 @@ export class BuiltinAgentSessionEngine {
         { code: 'model_image_input_unsupported' },
       );
     }
-
-    const selectedSkills = [
-      ...(await this.skillRegistry.selectByIds(input.skill_ids ?? [])),
-      ...(await this.skillRegistry.loadFromPaths(record.skill_paths ?? [])),
-    ];
+    const selectedById = await this.skillRegistry.selectByIds(input.skill_ids ?? []);
+    const selectedFromPaths = await this.skillRegistry.loadFromPaths(record.skill_paths ?? []);
     const policy = getProfilePolicy(input.profile);
     const effectiveToolPolicy = resolveEffectiveToolPolicy(input.profile, input.tool_policy);
+    const allowedAttachmentPaths =
+      effectiveToolPolicy === 'attachments_only' && input.prompt_attachments?.length
+        ? new Set(
+            input.prompt_attachments
+              .filter((att): att is Exclude<PromptAttachment, { source: 'temporary' }> => att.source !== 'temporary')
+              .map((att) => att.path),
+          )
+        : undefined;
+
+    let bundledSkillPaths: string[] = [];
+    if ((input.profile === 'general' || input.profile === 'plugin-channel') && effectiveToolPolicy !== 'none') {
+      const rawPluginPaths = (await this.listPluginSkillPaths?.().catch(() => [])) ?? [];
+      const candidatePaths = [...rawPluginPaths, ...(record.skill_paths ?? [])];
+      for (const candidate of candidatePaths) {
+        try {
+          const validated = await validatePluginSkillPaths([candidate], 'skill_source');
+          bundledSkillPaths.push(...validated);
+        } catch {
+          // Skip invalid or missing skill paths without failing session startup.
+        }
+      }
+      bundledSkillPaths = [...new Set(bundledSkillPaths)];
+    }
 
     const extractWorkbenchAppId = (contextId: string): string => {
       for (const prefix of ['workbench-build:', 'workbench-copilot:', 'workbench:']) {
@@ -1682,6 +2251,42 @@ export class BuiltinAgentSessionEngine {
     let customTools: ToolDefinition[] = [];
     let workbenchContextBlock = '';
     let turnContextBlock = '';
+    let approvalController: CapabilityApprovalController | undefined;
+    let approvalSlot: RunRuntimeSlot | undefined;
+    const authId = input.auth_id?.trim() || '';
+    const approvalMode: BuiltinAgentApprovalMode = input.approval_mode ?? 'request_approval';
+    let approveDynamicTool:
+      | ((req: CapabilityApprovalInput) => Promise<import('@motus-ai/seed-sdk').SeedLocalClientCapabilityApproval>)
+      | undefined;
+    if (input.profile === 'general' && authId) {
+      approvalController = new CapabilityApprovalController((approval) => {
+        if (!approvalSlot) return;
+        approvalSlot.state = {
+          ...approvalSlot.state,
+          pending_capability_approval: approval,
+        };
+        this.pushRunEvent(approvalSlot, 'approval.changed', { approval });
+        this.onRunChanged(approvalSlot.state.owner_id, { ...approvalSlot.state });
+        for (const wake of approvalSlot.waiters) wake();
+      });
+      approveDynamicTool = (req) =>
+        approvalMode === 'full_access'
+          ? Promise.resolve(approvalController!.allow({ ...req, authorizationId: authId }))
+          : approvalController!.request({ ...req, authorizationId: authId });
+    }
+
+    const toolCreditReceipts = new ToolCreditReceipts();
+    const toolBuildOptions = {
+      supportsImageInput,
+      cwd,
+      ...(authId ? { authId } : {}),
+      sessionId: input.session_id,
+      ...(allowedAttachmentPaths ? { allowedAttachmentPaths } : {}),
+      ...(approveDynamicTool ? { approve: approveDynamicTool } : {}),
+      onErrorReceipt: toolCreditReceipts.capture,
+    };
+
+    let dynamicDescriptors: DynamicAgentToolDescriptor[] = [];
     if (input.profile === 'workbench-build' && this.invokeWorkbench) {
       const targetAppId = extractWorkbenchAppId(record.context_id);
       customTools = buildWorkbenchBuildTools(this.invokeWorkbench, {
@@ -1741,18 +2346,12 @@ export class BuiltinAgentSessionEngine {
         }
       }
     } else if (isInteractiveChatUpgrade && this.invokeDynamicTool) {
-      const descriptors = await this.listDynamicTools();
-      customTools = buildSeedAgentTools(descriptors, 'default', this.invokeDynamicTool, {
-        supportsImageInput,
-        cwd,
-      });
-      chatAllowedToolNames = new Set(filterToolsByPolicy(descriptors, 'chat').map(resolveToolName));
+      dynamicDescriptors = await this.listDynamicTools();
+      customTools = buildSeedAgentTools(dynamicDescriptors, 'default', this.invokeDynamicTool, toolBuildOptions);
+      chatAllowedToolNames = new Set(filterToolsByPolicy(dynamicDescriptors, 'chat').map(resolveToolName));
     } else if (effectiveToolPolicy !== 'none' && this.invokeDynamicTool) {
-      const descriptors = await this.listDynamicTools();
-      customTools = buildSeedAgentTools(descriptors, effectiveToolPolicy, this.invokeDynamicTool, {
-        supportsImageInput,
-        cwd,
-      });
+      dynamicDescriptors = await this.listDynamicTools();
+      customTools = buildSeedAgentTools(dynamicDescriptors, effectiveToolPolicy, this.invokeDynamicTool, toolBuildOptions);
     }
 
     if (
@@ -1779,6 +2378,18 @@ export class BuiltinAgentSessionEngine {
       }
     }
 
+    const deferredMetadata = !input.profile.startsWith('workbench-')
+      ? extractDeferredToolMetadata(dynamicDescriptors)
+      : [];
+    const deferredTools = deferredMetadata.length > 0 ? new DeferredCapabilityTools() : undefined;
+    const sessionControlMode = normalizeSessionControl(input.session_control);
+    const sessionControl =
+      !input.profile.startsWith('workbench-') &&
+      sessionControlMode === 'agent' &&
+      effectiveToolPolicy !== 'none'
+        ? new SessionControlExtension()
+        : undefined;
+
     const runId = randomUUID();
     const state: BuiltinAgentRunState = {
       run_id: runId,
@@ -1796,8 +2407,20 @@ export class BuiltinAgentSessionEngine {
       events: [],
       waiters: new Set(),
       abortController: new AbortController(),
+      ...(approvalController ? { approvalController } : {}),
+      toolCreditReceipts,
+      ...(deferredTools ? { deferredTools, deferredMetadata } : {}),
+      ...(sessionControl ? { sessionControl } : {}),
       ...(input.execution_mode ? { executionMode: input.execution_mode } : {}),
     };
+    if (sessionControl) {
+      customTools.push(sessionControl.tool);
+      if (isInteractiveChatUpgrade) {
+        chatAllowedToolNames ??= new Set();
+        chatAllowedToolNames.add(sessionControlToolName);
+      }
+    }
+    approvalSlot = slot;
     const buildMode: WorkbenchBuildMode =
       input.profile === 'workbench-build' && input.build_mode === 'plan'
         ? 'plan'
@@ -1808,7 +2431,7 @@ export class BuiltinAgentSessionEngine {
     if (
       policy.allowInteractiveQuestions &&
       input.question_mode !== 'conversation' &&
-      (input.profile === 'workbench-build' || input.profile === 'workbench-copilot' || input.profile === 'general')
+      (input.profile === 'workbench-build' || input.profile === 'workbench-copilot')
     ) {
       customTools.push(
         buildInteractiveQuestionTool((request, signal) => this.requestRunQuestion(slot, request, signal)),
@@ -1818,6 +2441,10 @@ export class BuiltinAgentSessionEngine {
           buildPresentPlanTool((request, signal) => this.requestRunQuestion(slot, request, signal)),
         );
       }
+    } else if (policy.allowInteractiveQuestions && input.question_mode !== 'conversation') {
+      customTools.push(
+        buildGeneralAskUserTool((request, signal) => this.requestRunQuestion(slot, request, signal)),
+      );
     }
     if (input.goal) {
       const goalExtension = new GoalExtension((goalState) => {
@@ -1829,6 +2456,87 @@ export class BuiltinAgentSessionEngine {
       slot.goalExtension = goalExtension;
       customTools.push(goalExtension.tool);
     }
+    if (policy.allowMemoryRead && effectiveToolPolicy !== 'none') {
+      const memoryEnabled = record.visibility !== 'shared';
+      const memoryExtension = new GlobalMemoryExtension({
+        store: this.memoryStore,
+        mode: () => this.memoryStore.getMode(),
+      });
+      slot.memoryExtension = memoryExtension;
+      if (memoryEnabled) {
+        const searchTool = memoryExtension.tools.find((tool) => tool.name === 'search_memories');
+        if (searchTool) {
+          customTools.push(searchTool);
+          if (isInteractiveChatUpgrade) {
+            chatAllowedToolNames ??= new Set();
+            chatAllowedToolNames.add(searchTool.name);
+          }
+        }
+        const canWriteMemory =
+          policy.allowMemoryWrite &&
+          effectiveToolPolicy !== 'chat' &&
+          effectiveToolPolicy !== 'read_only' &&
+          effectiveToolPolicy !== 'attachments_only';
+        if (canWriteMemory) {
+          for (const tool of memoryExtension.tools) {
+            if (tool.name !== 'search_memories') {
+              customTools.push(tool);
+            }
+          }
+        }
+      }
+    }
+    if ((input.profile === 'general' || input.profile === 'plugin-channel') && effectiveToolPolicy !== 'none') {
+      const timeTool = createCurrentTimeTool();
+      const readSkillTool = createSkillResourceTool(this.skillRegistry, bundledSkillPaths);
+      const canWriteSkills =
+        input.profile === 'general' &&
+        Boolean(approveDynamicTool) &&
+        effectiveToolPolicy !== 'chat' &&
+        effectiveToolPolicy !== 'read_only' &&
+        effectiveToolPolicy !== 'attachments_only';
+      const promptAttachmentsForSkills = normalizePromptAttachmentsInput(input.prompt_attachments);
+      const skillTools = createSkillTools(
+        this.skillRegistry,
+        canWriteSkills
+          ? {
+              approve: approveDynamicTool,
+              authorizationId: () => authId,
+              resolveAttachment: async (name) => {
+                const match = promptAttachmentsForSkills.find((item) => item.name === name);
+                if (!match) return undefined;
+                if (match.source === 'temporary') {
+                  return await this.attachmentStore.readRaw(match.attachment_id, authId);
+                }
+                return {
+                  kind: 'local',
+                  path: match.path,
+                  ...(match.source === 'workspace' ? { workspace: cwd } : {}),
+                };
+              },
+              onChanged: async () => {
+                this.onSkillsChanged?.();
+              },
+            }
+          : undefined,
+      );
+      const listSkillsTool = skillTools.find((tool) => tool.name === 'skills_list')!;
+      customTools.push(timeTool, readSkillTool, ...skillTools);
+      if (authId && input.profile === 'general') {
+        const attTool = createAttachmentTool(this.attachmentStore, () => authId);
+        customTools.push(attTool);
+        if (isInteractiveChatUpgrade) {
+          chatAllowedToolNames ??= new Set();
+          chatAllowedToolNames.add(attTool.name);
+        }
+      }
+      if (isInteractiveChatUpgrade) {
+        chatAllowedToolNames ??= new Set();
+        chatAllowedToolNames.add(timeTool.name);
+        chatAllowedToolNames.add(readSkillTool.name);
+        chatAllowedToolNames.add(listSkillsTool.name);
+      }
+    }
     let initialActiveToolNames: string[] | undefined;
     if (isInteractiveChatUpgrade) {
       customTools.push(
@@ -1836,7 +2544,8 @@ export class BuiltinAgentSessionEngine {
           this.requestRunWorkMode(slot, toolCallId, reason, signal),
         ),
       );
-      const chatSet = chatAllowedToolNames ?? new Set<string>();
+      chatAllowedToolNames ??= new Set();
+      const chatSet = chatAllowedToolNames;
       initialActiveToolNames = customTools
         .map((tool) => tool.name)
         .filter((name) => chatSet.has(name) || name === 'ask_user' || name === WORK_MODE_REQUEST_TOOL_NAME);
@@ -1856,12 +2565,37 @@ export class BuiltinAgentSessionEngine {
     void this.persist();
 
     const appendPrompts: string[] = [];
-    if (policy.allowMemoryRead && effectiveToolPolicy !== 'none') {
-      const memoryBlock = this.memoryStore.formatForSystemPrompt();
-      if (memoryBlock) appendPrompts.push(memoryBlock);
+    if (selectedFromPaths.length) {
+      appendPrompts.push(selectedFromPaths.map((skill) => `## Skill: ${skill.name}\n${skill.content}`).join('\n\n'));
     }
-    if (selectedSkills.length) {
-      appendPrompts.push(selectedSkills.map((skill) => `## Skill: ${skill.name}\n${skill.content}`).join('\n\n'));
+    if ((input.profile === 'general' || input.profile === 'plugin-channel') && effectiveToolPolicy !== 'none') {
+      appendPrompts.push(currentTimePrompt);
+      appendPrompts.push(skillManagementPrompt);
+      const catalogPrompt = skillCatalogForSeed(
+        [this.skillRegistry.rootPath(), ...bundledSkillPaths],
+        cwd,
+        join(this.dataPath, 'pi-agent'),
+      );
+      if (catalogPrompt.trim()) {
+        appendPrompts.push(catalogPrompt);
+      }
+    }
+    if (selectedById.length && input.profile !== 'general') {
+      appendPrompts.push(selectedById.map((skill) => `## Skill: ${skill.name}\n${skill.content}`).join('\n\n'));
+    }
+    const selectedSkillIds = input.profile === 'general' ? selectedById.map((skill) => skill.id) : [];
+    const selectedSkillPromptBlock =
+      selectedSkillIds.length > 0
+        ? [
+            `<!-- motusai:selected-skills:${JSON.stringify(selectedSkillIds)} -->`,
+            ...selectedById.map(
+              (skill) =>
+                `<skill name="${skill.name.replace(/"/g, '&quot;')}" location="${join(skill.directory, 'SKILL.md').replace(/"/g, '&quot;')}">\n${skill.content}\n</skill>`,
+            ),
+          ].join('\n\n')
+        : '';
+    if (policy.allowInteractiveQuestions && !input.profile.startsWith('workbench-')) {
+      appendPrompts.push(askUserPrompt);
     }
     if (workbenchContextBlock) {
       appendPrompts.push(workbenchContextBlock);
@@ -1873,6 +2607,18 @@ export class BuiltinAgentSessionEngine {
       appendPrompts.push(input.append_system_prompt.trim());
     }
 
+    const activeNamesForAttachments = new Set(
+      initialActiveToolNames ?? customTools.map((tool) => tool.name),
+    );
+    const attachmentContextBlock = input.prompt_attachments?.length
+      ? formatPromptAttachmentContextBlock(
+          input.prompt_attachments,
+          dynamicDescriptors,
+          modelInputModalities,
+          activeNamesForAttachments,
+        )
+      : '';
+
     return {
       slot,
       modelRuntime,
@@ -1880,6 +2626,9 @@ export class BuiltinAgentSessionEngine {
       cwd,
       staticSystemPrompt: policy.systemPromptPrefix,
       appendPrompts,
+      selectedSkillIds,
+      selectedSkillPromptBlock,
+      attachmentContextBlock,
       turnContextBlock,
       customTools,
       ...(initialActiveToolNames ? { initialActiveToolNames } : {}),
@@ -1903,10 +2652,21 @@ export class BuiltinAgentSessionEngine {
     goal?: BuiltinAgentGoalRequest;
     build_mode?: WorkbenchBuildMode;
     question_mode?: BuiltinAgentQuestionMode;
+    approval_mode?: BuiltinAgentApprovalMode;
+    session_control?: BuiltinAgentSessionControl;
+    auth_id?: string;
+    annotations?: unknown[];
+    prompt_attachments?: unknown[];
     append_system_prompt?: string;
     cwd?: string;
   }): Promise<{ run_id: string; session_id: string; status: BuiltinAgentRunState['status'] }> {
     const record = this.requireContext(input.owner_id, input.context_id);
+    const sessionControlMode = normalizeSessionControl(input.session_control);
+    if (input.event_id && sessionControlMode === 'agent') {
+      throw Object.assign(new Error('Background events require text and manual session control.'), {
+        code: 'invalid_request',
+      });
+    }
     if (input.event_id) {
       const idempotencyKey = `${input.owner_id}\0${input.context_id}\0${input.event_id}`;
       const existingRunId = this.eventIds.get(idempotencyKey);
@@ -1949,7 +2709,14 @@ export class BuiltinAgentSessionEngine {
     }
 
     const rawAttachments = Array.isArray(input.attachments) ? input.attachments : [];
-    const previewPayload = buildPromptAttachmentsPayload(input.text, rawAttachments, '');
+    const promptAttachments = normalizePromptAttachmentsInput(input.prompt_attachments);
+    const validatedAnnotations = normalizePreviewAnnotations(input.annotations);
+    const previewPayload = buildPromptAttachmentsPayload(
+      input.text,
+      rawAttachments,
+      '',
+      input.profile.startsWith('workbench-'),
+    );
 
     const prepared = await this.prepareSessionRun(record, {
       owner_id: input.owner_id,
@@ -1964,24 +2731,39 @@ export class BuiltinAgentSessionEngine {
       goal: input.goal,
       build_mode: input.build_mode,
       question_mode: input.question_mode,
+      approval_mode: input.approval_mode,
+      session_control: sessionControlMode,
+      auth_id: input.auth_id,
+      annotations: validatedAnnotations,
+      prompt_attachments: promptAttachments,
       append_system_prompt: input.append_system_prompt,
       cwd: input.cwd,
       promptImagesCount: previewPayload.promptImages.length,
     });
 
-    const { effectiveText, promptImages } = buildPromptAttachmentsPayload(
+    const { effectiveText: attachmentText, promptImages } = buildPromptAttachmentsPayload(
       input.text,
       rawAttachments,
       prepared.turnContextBlock,
+      input.profile.startsWith('workbench-'),
     );
+    const textWithPromptAttachments = prepared.attachmentContextBlock
+      ? `${attachmentText}\n\n${prepared.attachmentContextBlock}`
+      : attachmentText;
+    const effectiveText = prepared.selectedSkillPromptBlock
+      ? `${prepared.selectedSkillPromptBlock}\n\n${textWithPromptAttachments}`
+      : textWithPromptAttachments;
 
-    const attachmentNames = rawAttachments
-      .map((item) =>
-        item && typeof item === 'object' && 'name' in item && typeof item.name === 'string'
-          ? item.name.trim()
-          : '',
-      )
-      .filter(Boolean);
+    const attachmentNames = [
+      ...rawAttachments
+        .map((item) =>
+          item && typeof item === 'object' && 'name' in item && typeof item.name === 'string'
+            ? item.name.trim()
+            : '',
+        )
+        .filter(Boolean),
+      ...promptAttachments.map((item) => item.name),
+    ];
 
     void this.executeRun(record, prepared.slot, {
       mode: 'prompt',
@@ -1991,6 +2773,7 @@ export class BuiltinAgentSessionEngine {
       text: effectiveText,
       rawUserText: input.text,
       attachmentNames,
+      annotations: validatedAnnotations,
       images: promptImages.length ? promptImages : undefined,
       thinkingLevel: input.thinking as ThinkingLevel | undefined,
       staticSystemPrompt: prepared.staticSystemPrompt,
@@ -1998,6 +2781,7 @@ export class BuiltinAgentSessionEngine {
       customTools: prepared.customTools,
       initialActiveToolNames: prepared.initialActiveToolNames,
       executionMode: input.execution_mode,
+      sessionControl: sessionControlMode,
       goal: input.goal,
       goalObjective: input.text,
       buildMode: prepared.buildMode,
@@ -2021,6 +2805,7 @@ export class BuiltinAgentSessionEngine {
       text: string;
       rawUserText?: string;
       attachmentNames?: string[];
+      annotations?: PreviewAnnotation[];
       images?: ImageContent[];
       thinkingLevel?: ThinkingLevel;
       staticSystemPrompt: string;
@@ -2028,16 +2813,113 @@ export class BuiltinAgentSessionEngine {
       customTools: ToolDefinition[];
       initialActiveToolNames?: string[];
       executionMode?: BuiltinAgentExecutionMode;
+      sessionControl?: BuiltinAgentSessionControl;
       goal?: BuiltinAgentGoalRequest;
       goalObjective?: string;
       buildMode?: WorkbenchBuildMode;
     },
   ): Promise<void> {
-    let unsubscribe: (() => void) | undefined;
-    let titleExtension: ConversationTitleExtension | null = null;
     try {
+      const transition = await this.runPiSessionTurn(record, slot, params);
+      if (transition && !slot.abortController.signal.aborted) {
+        record.active_session_id = transition.session_id;
+        record.updated_at = new Date().toISOString();
+        const freshManager = await this.openSessionManager(record, transition.session_id);
+        freshManager.appendCustomEntry(newConversationEntryType, { started: true });
+        slot.state = { ...slot.state, session_id: transition.session_id };
+        await this.persist();
+        this.onRunChanged(slot.state.owner_id, { ...slot.state });
+        for (const wake of slot.waiters) wake();
+
+        const nextUserText =
+          transition.initial_message || 'The user opened a fresh conversation. Briefly confirm that it is ready.';
+        await this.runPiSessionTurn(record, slot, {
+          ...params,
+          mode: 'prompt',
+          text: nextUserText,
+          rawUserText: transition.initial_message || nextUserText,
+          attachmentNames: undefined,
+          annotations: undefined,
+          images: undefined,
+          sessionControl: 'manual',
+        });
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (slot.abortController.signal.aborted) {
+        slot.goalExtension?.pause('user_paused');
+        slot.state = { ...slot.state, status: 'cancelled', completed_at: new Date().toISOString() };
+        this.pushRunEvent(slot, 'run.cancelled', {});
+      } else {
+        slot.goalExtension?.pause('model_error');
+        slot.state = { ...slot.state, status: 'failed', completed_at: new Date().toISOString(), error: message };
+        this.pushRunEvent(slot, 'run.failed', { error: message });
+      }
+    } finally {
+      slot.deferredTools?.end();
+      slot.sessionControl?.end();
+      slot.memoryExtension?.end();
+      slot.approvalController?.cancel();
+      slot.session = undefined;
+      slot.pendingSteers = undefined;
+      slot.earlySteers = undefined;
+      if (slot.pendingQuestion) {
+        const pending = slot.pendingQuestion;
+        slot.pendingQuestion = undefined;
+        slot.state = { ...slot.state, pending_question: undefined };
+        pending.reject(new Error('Agent run ended before question was answered.'));
+      }
+      if (slot.pendingWorkModeRequest) {
+        const pending = slot.pendingWorkModeRequest;
+        slot.pendingWorkModeRequest = undefined;
+        slot.state = { ...slot.state, pending_work_mode_request: undefined };
+        pending.reject(new Error('Agent run ended before work mode request was answered.'));
+      }
+      this.onRunChanged(slot.state.owner_id, { ...slot.state });
+      for (const wake of slot.waiters) wake();
+      slot.waiters.clear();
+      void this.persist();
+    }
+  }
+
+  private async runPiSessionTurn(
+    record: ContextRecord,
+    slot: RunRuntimeSlot,
+    params: {
+      mode: 'prompt' | 'continue';
+      modelRuntime: ModelRuntime;
+      model: Model<Api>;
+      cwd: string;
+      text: string;
+      rawUserText?: string;
+      attachmentNames?: string[];
+      annotations?: PreviewAnnotation[];
+      images?: ImageContent[];
+      thinkingLevel?: ThinkingLevel;
+      staticSystemPrompt: string;
+      appendSystemPrompt: string[];
+      customTools: ToolDefinition[];
+      initialActiveToolNames?: string[];
+      executionMode?: BuiltinAgentExecutionMode;
+      sessionControl?: BuiltinAgentSessionControl;
+      goal?: BuiltinAgentGoalRequest;
+      goalObjective?: string;
+      buildMode?: WorkbenchBuildMode;
+    },
+  ): Promise<SessionTransition | undefined> {
+    let unsubscribe: (() => void) | undefined;
+    let onAbort: (() => void) | undefined;
+    let titleExtension: ConversationTitleExtension | null = null;
+    let nextPromptExtension: NextPromptExtension | null = null;
+    let previewAnnotationExtension: PreviewAnnotationExtension | null = null;
+    const nextPromptSessionKey = `${slot.state.owner_id}\0${slot.state.context_id}\0${slot.state.session_id}`;
+    try {
+      this.cancelPendingNextPrompt(slot.state.owner_id, slot.state.context_id, slot.state.session_id);
       const sessionManager = await this.openSessionManager(record, slot.state.session_id);
-      const settingsManager = SettingsManager.inMemory();
+      const settingsManager = SettingsManager.inMemory({
+        retry: { enabled: true, maxRetries: 5, baseDelayMs: 500 },
+        compaction: { enabled: true },
+      });
       const buildMode = params.buildMode ?? 'direct';
       const allToolNames = params.customTools.map((tool) => tool.name);
       slot.supportsImageInput = Array.isArray(params.model.input) && params.model.input.includes('image');
@@ -2072,6 +2954,33 @@ export class BuiltinAgentSessionEngine {
               },
             })
           : null;
+      nextPromptExtension =
+        record.profile === 'general' && params.mode === 'prompt' && params.executionMode !== 'goal'
+          ? new NextPromptExtension({
+              onChanged: (_runId, suggestion) => {
+                this.pushRunEvent(slot, 'next_prompt.changed', { next_prompt: suggestion });
+              },
+              persistEntry: async (_sessionId, entry) => {
+                if (!record.session_files[slot.state.session_id]) return;
+                try {
+                  const mgr = await this.openSessionManager(record, slot.state.session_id);
+                  mgr.appendCustomEntry(nextPromptEntryType, entry satisfies NextPromptEntry);
+                } catch {
+                  // Ignore late persistence errors if session was deleted.
+                }
+              },
+              trackController: (controller) => {
+                this.activeNextPromptControllers.set(nextPromptSessionKey, controller);
+                return () => {
+                  if (this.activeNextPromptControllers.get(nextPromptSessionKey) === controller) {
+                    this.activeNextPromptControllers.delete(nextPromptSessionKey);
+                  }
+                };
+              },
+            })
+          : null;
+      previewAnnotationExtension =
+        params.annotations?.length && params.mode === 'prompt' ? new PreviewAnnotationExtension() : null;
       const resourceLoader = new DefaultResourceLoader({
         cwd: params.cwd,
         agentDir: join(this.dataPath, 'pi-agent'),
@@ -2080,9 +2989,19 @@ export class BuiltinAgentSessionEngine {
           createToolImageReferencesExtension({
             supportsImageInput: () => slot.supportsImageInput !== false,
           }),
+          toolImagePreviews,
+          createCompactionPolicyExtension(settingsManager),
           createWorkbenchPlanExtension({ mode: buildMode, allToolNames }),
           ...(titleExtension ? [titleExtension.factory(params.modelRuntime)] : []),
+          ...(nextPromptExtension ? [nextPromptExtension.factory(params.modelRuntime)] : []),
+          ...(previewAnnotationExtension ? [previewAnnotationExtension.factory] : []),
           ...(slot.goalExtension ? [slot.goalExtension.factory] : []),
+          ...(slot.memoryExtension ? [slot.memoryExtension.factory] : []),
+          ...(slot.toolCreditReceipts ? [slot.toolCreditReceipts.factory] : []),
+          ...(slot.sessionControl ? [slot.sessionControl.factory] : []),
+          ...(slot.deferredTools
+            ? [slot.deferredTools.factory(() => slot.deferredMetadata ?? [])]
+            : []),
         ],
         noExtensions: true,
         noSkills: true,
@@ -2108,10 +3027,37 @@ export class BuiltinAgentSessionEngine {
       });
 
       await session.bindExtensions({});
-      titleExtension?.begin(slot.state.run_id, params.rawUserText ?? params.text, params.attachmentNames ?? []);
+      previewAnnotationExtension?.begin(params.annotations ?? []);
+      titleExtension?.begin(
+        slot.state.run_id,
+        params.rawUserText ?? params.text,
+        params.attachmentNames ?? [],
+        (params.annotations ?? []).map((ann) => ann.comment || ann.target.text || ann.file_name),
+      );
+      nextPromptExtension?.begin(
+        slot.state.run_id,
+        params.executionMode ?? 'agent',
+        params.rawUserText ?? params.text,
+      );
+      slot.sessionControl?.begin(params.sessionControl ?? 'manual');
+      if (slot.memoryExtension) {
+        const memoryEnabled = record.visibility !== 'shared';
+        const memoryToken = memoryEnabled ? await slot.memoryExtension.token() : undefined;
+        slot.memoryExtension.begin(
+          memoryToken,
+          params.rawUserText ?? params.text,
+          { kind: 'conversation', session_id: slot.state.session_id, run_id: slot.state.run_id },
+          memoryEnabled,
+        );
+      }
 
       if (buildMode !== 'direct') {
         session.setActiveToolsByName(getWorkbenchPlanToolNames(allToolNames));
+      } else if (slot.deferredTools) {
+        const baseAllowed = params.initialActiveToolNames
+          ? [...params.initialActiveToolNames, deferredToolLoaderName]
+          : [...params.customTools.map((tool) => tool.name), deferredToolLoaderName];
+        session.setActiveToolsByName(slot.deferredTools.begin(baseAllowed));
       } else if (params.initialActiveToolNames) {
         session.setActiveToolsByName(params.initialActiveToolNames);
       }
@@ -2134,7 +3080,7 @@ export class BuiltinAgentSessionEngine {
       slot.supportsImageInput = Array.isArray(params.model.input) && params.model.input.includes('image');
       let initialPromptConsumed = params.mode !== 'prompt';
 
-      const onAbort = () => {
+      onAbort = () => {
         void session.abort().catch(() => undefined);
       };
       slot.abortController.signal.addEventListener('abort', onAbort, { once: true });
@@ -2161,8 +3107,23 @@ export class BuiltinAgentSessionEngine {
         }
       };
 
+      let pendingErrorMessage: Record<string, unknown> | null = null;
       unsubscribe = session.subscribe((event: AgentSessionEvent) => {
-        if (event.type === 'agent_start') {
+        if (event.type === 'auto_retry_start') {
+          this.pushRunEvent(slot, 'run.retrying', {
+            attempt: event.attempt,
+            max_attempts: event.maxAttempts,
+            delay_ms: event.delayMs,
+            error: event.errorMessage,
+          });
+        } else if (event.type === 'auto_retry_end') {
+          if (event.success) {
+            pendingErrorMessage = null;
+          } else if (pendingErrorMessage) {
+            this.pushRunEvent(slot, 'assistant.message', pendingErrorMessage);
+            pendingErrorMessage = null;
+          }
+        } else if (event.type === 'agent_start') {
           if (slot.earlySteers?.length) {
             const early = slot.earlySteers.splice(0, slot.earlySteers.length);
             for (const entry of early) {
@@ -2229,14 +3190,20 @@ export class BuiltinAgentSessionEngine {
               ? new Date(msgMeta.timestamp).toISOString()
               : new Date().toISOString();
           const completedAt = new Date().toISOString();
-          this.pushRunEvent(slot, 'assistant.message', {
+          const assistantPayload = {
             text: extractMessageText(event.message),
             created_at: createdAt,
             completed_at: completedAt,
             ...(slot.executionMode ? { execution_mode: slot.executionMode } : {}),
             ...(typeof msgMeta.stopReason === 'string' ? { stop_reason: msgMeta.stopReason } : {}),
             ...(typeof msgMeta.errorMessage === 'string' ? { error: msgMeta.errorMessage } : {}),
-          });
+          };
+          if (msgMeta.stopReason === 'error' || (typeof msgMeta.errorMessage === 'string' && msgMeta.errorMessage)) {
+            pendingErrorMessage = assistantPayload;
+          } else {
+            pendingErrorMessage = null;
+            this.pushRunEvent(slot, 'assistant.message', assistantPayload);
+          }
         } else if (event.type === 'tool_execution_start') {
           flushToolDelta();
           this.pushRunEvent(slot, 'tool.started', {
@@ -2286,7 +3253,17 @@ export class BuiltinAgentSessionEngine {
       } else {
         await session.prompt(params.text, params.images?.length ? { images: params.images } : undefined);
       }
-      slot.abortController.signal.removeEventListener('abort', onAbort);
+      if (pendingErrorMessage) {
+        this.pushRunEvent(slot, 'assistant.message', pendingErrorMessage);
+        pendingErrorMessage = null;
+      }
+
+      const transition = !slot.abortController.signal.aborted ? slot.sessionControl?.pending() : undefined;
+      if (transition) {
+        nextPromptExtension?.stop();
+        session.dispose();
+        return transition;
+      }
 
       if (slot.abortController.signal.aborted) {
         slot.goalExtension?.pause('user_paused');
@@ -2313,39 +3290,16 @@ export class BuiltinAgentSessionEngine {
         }
       }
       session.dispose();
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      if (slot.abortController.signal.aborted) {
-        slot.goalExtension?.pause('user_paused');
-        slot.state = { ...slot.state, status: 'cancelled', completed_at: new Date().toISOString() };
-        this.pushRunEvent(slot, 'run.cancelled', {});
-      } else {
-        slot.goalExtension?.pause('model_error');
-        slot.state = { ...slot.state, status: 'failed', completed_at: new Date().toISOString(), error: message };
-        this.pushRunEvent(slot, 'run.failed', { error: message });
-      }
+      return undefined;
     } finally {
+      if (onAbort) slot.abortController.signal.removeEventListener('abort', onAbort);
       titleExtension?.detach();
+      nextPromptExtension?.detach();
+      previewAnnotationExtension?.clear();
+      slot.deferredTools?.end();
+      slot.sessionControl?.end();
       slot.session = undefined;
-      slot.pendingSteers = undefined;
-      slot.earlySteers = undefined;
       unsubscribe?.();
-      if (slot.pendingQuestion) {
-        const pending = slot.pendingQuestion;
-        slot.pendingQuestion = undefined;
-        slot.state = { ...slot.state, pending_question: undefined };
-        pending.reject(new Error('Agent run ended before question was answered.'));
-      }
-      if (slot.pendingWorkModeRequest) {
-        const pending = slot.pendingWorkModeRequest;
-        slot.pendingWorkModeRequest = undefined;
-        slot.state = { ...slot.state, pending_work_mode_request: undefined };
-        pending.reject(new Error('Agent run ended before work mode request was answered.'));
-      }
-      this.onRunChanged(slot.state.owner_id, { ...slot.state });
-      for (const wake of slot.waiters) wake();
-      slot.waiters.clear();
-      void this.persist();
     }
   }
 
@@ -2369,6 +3323,11 @@ export class BuiltinAgentSessionEngine {
     }
     if (slot.state.status !== 'running' || slot.abortController.signal.aborted) {
       throw Object.assign(new Error(`Agent run is not active: ${input.run_id}`), { code: 'agent_run_not_running' });
+    }
+    if (slot.pendingQuestion || slot.pendingWorkModeRequest || slot.approvalController?.current()) {
+      throw Object.assign(new Error('Finish the pending interaction before steering this conversation.'), {
+        code: 'invalid_request',
+      });
     }
     const { effectiveText, promptImages } = buildPromptAttachmentsPayload(input.text, input.attachments, '');
     if (promptImages.length > 0 && slot.supportsImageInput === false) {
@@ -2578,6 +3537,12 @@ export class BuiltinAgentSessionEngine {
       const pending = slot.pendingQuestion;
       slot.pendingQuestion = undefined;
       slot.state = { ...slot.state, pending_question: undefined };
+      const answerSummary = input.answers
+        .flatMap((entry) => [...entry.selected, ...(entry.other_text?.trim() ? [entry.other_text.trim()] : [])])
+        .join('\n');
+      if (answerSummary) {
+        slot.memoryExtension?.addUserAnswer(answerSummary);
+      }
       this.pushRunEvent(slot, 'question.answered', {
         question_id: input.question_id,
         answers: input.answers,
@@ -2737,57 +3702,222 @@ export class BuiltinAgentSessionEngine {
     });
   }
 
+  private findResumedWorkModeRequest(
+    ownerId: string,
+    runId: string,
+    requestId?: string,
+  ): ResumedWorkModeRecord | undefined {
+    if (requestId) {
+      const direct = this.resumedWorkModeRequests.get(requestId);
+      if (
+        direct &&
+        direct.owner_id === ownerId &&
+        (!runId || direct.request.run_id === runId || runId.startsWith('resumed:'))
+      ) {
+        return direct;
+      }
+    }
+    for (const item of this.resumedWorkModeRequests.values()) {
+      if (item.owner_id === ownerId && item.request.run_id === runId) {
+        return item;
+      }
+    }
+    return undefined;
+  }
+
   async respondWorkModeRequest(input: {
     owner_id: string;
     run_id: string;
     request_id: string;
+    allowed: boolean;
+  }): Promise<{ ok: true; resumed_run_id?: string }> {
+    const slot = this.runs.get(input.run_id);
+    if (slot) {
+      if (slot.state.owner_id !== input.owner_id) {
+        throw Object.assign(new Error(`Agent run not found: ${input.run_id}`), { code: 'agent_run_not_found' });
+      }
+      if (slot.state.status !== 'running' || slot.pendingWorkModeRequest?.request.id !== input.request_id) {
+        throw Object.assign(
+          new Error('Work mode request is no longer pending or belongs to another local client.'),
+          { code: 'invalid_request' },
+        );
+      }
+      const pending = slot.pendingWorkModeRequest;
+      if (input.allowed) {
+        if (slot.workActiveToolNames?.length) {
+          const nextActive = slot.deferredTools
+            ? slot.deferredTools.begin([...slot.workActiveToolNames, deferredToolLoaderName])
+            : slot.workActiveToolNames;
+          slot.session?.setActiveToolsByName(nextActive);
+        }
+        const messages = slot.session?.messages ?? [];
+        const lastUser = [...messages].reverse().find((msg) => msg.role === 'user');
+        const userTimestamp =
+          lastUser && typeof (lastUser as { timestamp?: unknown }).timestamp === 'number'
+            ? (lastUser as { timestamp: number }).timestamp
+            : Date.now();
+        const transitionId = slot.session
+          ? slot.session.sessionManager.appendCustomEntry(EXECUTION_MODE_TRANSITION_ENTRY_TYPE, {
+              run_id: slot.state.run_id,
+              user_timestamp: userTimestamp,
+              execution_mode: 'agent',
+            })
+          : randomUUID();
+        slot.executionMode = 'agent';
+        slot.state = { ...slot.state, execution_mode: 'agent' };
+        this.pushRunEvent(slot, 'execution_mode.changed', {
+          transition_id: transitionId,
+          user_timestamp: userTimestamp,
+          execution_mode: 'agent',
+        });
+      }
+      slot.pendingWorkModeRequest = undefined;
+      slot.state = { ...slot.state, pending_work_mode_request: undefined };
+      this.pushRunEvent(slot, 'work_mode.responded', {
+        request_id: input.request_id,
+        allowed: input.allowed,
+      });
+      this.onRunChanged(slot.state.owner_id, { ...slot.state });
+      for (const wake of slot.waiters) wake();
+      pending.resolve(input.allowed);
+      return { ok: true };
+    }
+
+    const resumed = this.findResumedWorkModeRequest(input.owner_id, input.run_id, input.request_id);
+    if (!resumed) {
+      throw Object.assign(
+        new Error('Work mode request is no longer pending or belongs to another local client.'),
+        { code: 'invalid_request' },
+      );
+    }
+    const record = this.requireContext(resumed.owner_id, resumed.context_id);
+    if (this.hasRunningRunForSession(resumed.owner_id, resumed.session_id)) {
+      throw Object.assign(new Error('Agent session already has an active run.'), { code: 'session_busy' });
+    }
+
+    const sessionManager = await this.openSessionManager(record, resumed.session_id);
+    const stillDangling = extractDanglingWorkModeRequest(sessionManager, resumed.session_id);
+    this.clearResumedWorkModeRequestsForSession(resumed.owner_id, resumed.context_id, resumed.session_id);
+    if (!stillDangling || stillDangling.toolCallId !== resumed.tool_call_id) {
+      throw Object.assign(
+        new Error('Work mode request is no longer pending or belongs to another local client.'),
+        { code: 'invalid_request' },
+      );
+    }
+
+    const toolResultMsg: ToolResultMessage = {
+      role: 'toolResult',
+      toolCallId: resumed.tool_call_id,
+      toolName: WORK_MODE_REQUEST_TOOL_NAME,
+      content: [
+        {
+          type: 'text',
+          text: input.allowed
+            ? 'Work mode approved. You can now use workspace file editing and action tools.'
+            : 'User declined work mode; remain in chat mode.',
+        },
+      ],
+      details: { allowed: input.allowed },
+      isError: false,
+      timestamp: Date.now(),
+    };
+    sessionManager.appendMessage(toolResultMsg);
+
+    const sessionCtx = sessionManager.buildSessionContext();
+    let modelIdToUse: string | undefined;
+    const branch = typeof sessionManager.getBranch === 'function' ? sessionManager.getBranch() : sessionManager.getEntries();
+    let lastUserTimestamp = Date.now();
+    for (let i = branch.length - 1; i >= 0; i -= 1) {
+      const entry = branch[i]!;
+      if (entry.type === 'message' && entry.message.role === 'user' && typeof entry.message.timestamp === 'number') {
+        lastUserTimestamp = entry.message.timestamp;
+        break;
+      }
+      if (
+        !modelIdToUse &&
+        entry.type === 'custom' &&
+        entry.customType === MODEL_SELECTION_ENTRY_TYPE &&
+        entry.data &&
+        typeof entry.data === 'object'
+      ) {
+        const data = entry.data as { model_profile_id?: unknown };
+        if (typeof data.model_profile_id === 'string' && data.model_profile_id.trim()) {
+          modelIdToUse = data.model_profile_id.trim();
+        }
+      }
+    }
+    if (!modelIdToUse && sessionCtx.model) {
+      const config = this.getConfig();
+      const matchedProfile = config.model_profiles.find(
+        (item) =>
+          isModelProfileConfigured(item) &&
+          item.provider === sessionCtx.model?.provider &&
+          item.model === sessionCtx.model?.modelId,
+      );
+      modelIdToUse = matchedProfile?.id;
+    }
+    const thinkingToUse =
+      sessionCtx.thinkingLevel && sessionCtx.thinkingLevel !== 'off' ? sessionCtx.thinkingLevel : undefined;
+
+    if (input.allowed) {
+      sessionManager.appendCustomEntry(EXECUTION_MODE_TRANSITION_ENTRY_TYPE, {
+        run_id: resumed.request.run_id,
+        user_timestamp: lastUserTimestamp,
+        execution_mode: 'agent',
+      });
+    }
+
+    const nextMode: BuiltinAgentExecutionMode = input.allowed ? 'agent' : 'chat';
+    const prepared = await this.prepareSessionRun(record, {
+      owner_id: resumed.owner_id,
+      profile: record.profile,
+      session_id: resumed.session_id,
+      model: modelIdToUse,
+      thinking: thinkingToUse,
+      tool_policy: input.allowed ? 'default' : 'chat',
+      execution_mode: nextMode,
+      question_mode: 'interactive',
+      cwd: record.cwd,
+    });
+
+    void this.executeRun(record, prepared.slot, {
+      mode: 'continue',
+      modelRuntime: prepared.modelRuntime,
+      model: prepared.model,
+      cwd: prepared.cwd,
+      text: '',
+      thinkingLevel: thinkingToUse as ThinkingLevel | undefined,
+      staticSystemPrompt: prepared.staticSystemPrompt,
+      appendSystemPrompt: prepared.appendPrompts,
+      customTools: prepared.customTools,
+      initialActiveToolNames: prepared.initialActiveToolNames,
+      executionMode: nextMode,
+      buildMode: prepared.buildMode,
+    });
+
+    return { ok: true, resumed_run_id: prepared.slot.state.run_id };
+  }
+
+  async respondCapabilityApproval(input: {
+    owner_id: string;
+    run_id: string;
+    approval_id: string;
+    auth_id: string;
     allowed: boolean;
   }): Promise<{ ok: true }> {
     const slot = this.runs.get(input.run_id);
     if (!slot || slot.state.owner_id !== input.owner_id) {
       throw Object.assign(new Error(`Agent run not found: ${input.run_id}`), { code: 'agent_run_not_found' });
     }
-    if (slot.state.status !== 'running' || slot.pendingWorkModeRequest?.request.id !== input.request_id) {
+    if (
+      slot.state.status !== 'running' ||
+      !slot.approvalController?.respond(input.approval_id, input.auth_id, input.allowed)
+    ) {
       throw Object.assign(
-        new Error('Work mode request is no longer pending or belongs to another local client.'),
+        new Error('Capability approval is no longer pending or belongs to another local client.'),
         { code: 'invalid_request' },
       );
     }
-    const pending = slot.pendingWorkModeRequest;
-    if (input.allowed) {
-      if (slot.workActiveToolNames?.length) {
-        slot.session?.setActiveToolsByName(slot.workActiveToolNames);
-      }
-      const messages = slot.session?.messages ?? [];
-      const lastUser = [...messages].reverse().find((msg) => msg.role === 'user');
-      const userTimestamp =
-        lastUser && typeof (lastUser as { timestamp?: unknown }).timestamp === 'number'
-          ? (lastUser as { timestamp: number }).timestamp
-          : Date.now();
-      const transitionId = slot.session
-        ? slot.session.sessionManager.appendCustomEntry(EXECUTION_MODE_TRANSITION_ENTRY_TYPE, {
-            run_id: slot.state.run_id,
-            user_timestamp: userTimestamp,
-            execution_mode: 'agent',
-          })
-        : randomUUID();
-      slot.executionMode = 'agent';
-      slot.state = { ...slot.state, execution_mode: 'agent' };
-      this.pushRunEvent(slot, 'execution_mode.changed', {
-        transition_id: transitionId,
-        user_timestamp: userTimestamp,
-        execution_mode: 'agent',
-      });
-    }
-    slot.pendingWorkModeRequest = undefined;
-    slot.state = { ...slot.state, pending_work_mode_request: undefined };
-    this.pushRunEvent(slot, 'work_mode.responded', {
-      request_id: input.request_id,
-      allowed: input.allowed,
-    });
-    this.onRunChanged(slot.state.owner_id, { ...slot.state });
-    for (const wake of slot.waiters) wake();
-    pending.resolve(input.allowed);
     return { ok: true };
   }
 
@@ -2854,6 +3984,7 @@ export class BuiltinAgentSessionEngine {
           slot.state = { ...slot.state, pending_work_mode_request: undefined };
           pending.reject(new Error('Agent run cancelled.'));
         }
+        slot.approvalController?.cancel('Agent run cancelled.');
         slot.abortController.abort(new Error('Agent run cancelled.'));
       }
       return { ...slot.state };
@@ -2884,6 +4015,39 @@ export class BuiltinAgentSessionEngine {
         profile: record.profile,
         status: 'cancelled',
         started_at: resumed.question.created_at,
+        completed_at: new Date().toISOString(),
+      };
+    }
+
+    const resumedWorkMode = this.findResumedWorkModeRequest(ownerId, runId);
+    if (resumedWorkMode) {
+      const record = this.requireContext(resumedWorkMode.owner_id, resumedWorkMode.context_id);
+      const sessionManager = await this.openSessionManager(record, resumedWorkMode.session_id);
+      const stillDangling = extractDanglingWorkModeRequest(sessionManager, resumedWorkMode.session_id);
+      this.clearResumedWorkModeRequestsForSession(
+        resumedWorkMode.owner_id,
+        resumedWorkMode.context_id,
+        resumedWorkMode.session_id,
+      );
+      if (stillDangling && stillDangling.toolCallId === resumedWorkMode.tool_call_id) {
+        const cancelResult: ToolResultMessage = {
+          role: 'toolResult',
+          toolCallId: resumedWorkMode.tool_call_id,
+          toolName: WORK_MODE_REQUEST_TOOL_NAME,
+          content: [{ type: 'text', text: 'Agent run cancelled.' }],
+          isError: true,
+          timestamp: Date.now(),
+        };
+        sessionManager.appendMessage(cancelResult);
+      }
+      return {
+        run_id: runId,
+        context_id: resumedWorkMode.context_id,
+        session_id: resumedWorkMode.session_id,
+        owner_id: resumedWorkMode.owner_id,
+        profile: record.profile,
+        status: 'cancelled',
+        started_at: resumedWorkMode.request.created_at,
         completed_at: new Date().toISOString(),
       };
     }
@@ -2932,6 +4096,10 @@ export class BuiltinAgentSessionEngine {
       controller.abort();
     }
     this.activeTitleControllers.clear();
+    for (const controller of this.activeNextPromptControllers.values()) {
+      controller.abort();
+    }
+    this.activeNextPromptControllers.clear();
     for (const slot of this.runs.values()) {
       slot.goalExtension?.pause('interrupted');
       if (slot.pendingQuestion) {
@@ -2946,6 +4114,7 @@ export class BuiltinAgentSessionEngine {
         slot.state = { ...slot.state, pending_work_mode_request: undefined };
         pending.reject(new Error('Agent runtime stopping.'));
       }
+      slot.approvalController?.cancel('Agent runtime stopping.');
       if (slot.state.status === 'running') slot.abortController.abort(new Error('Agent runtime stopping.'));
     }
     await this.persistQueue.catch(() => undefined);

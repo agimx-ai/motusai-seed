@@ -86,7 +86,7 @@ export function AgentSettingsPage({
     const unsubscribe =
       typeof window.motusSeed?.subscribe === 'function'
         ? window.motusSeed.subscribe((event) => {
-            if (event.type === 'org.models.changed') {
+            if (event.type === 'org.models.changed' || event.type === 'agent.skills.changed') {
               lastFocusRefreshAt = Date.now();
               void load();
             }

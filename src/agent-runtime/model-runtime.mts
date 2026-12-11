@@ -32,6 +32,7 @@ import {
   type BuiltinAgentModelProfile,
   type BuiltinAgentModelSummary,
 } from '../shared/agent-runtime.js';
+import { attachCreditSettlement } from './credit-settlement.mjs';
 import { isModelProfileConfigured, type BrainConfig } from './model-settings.mjs';
 import { WORKBENCH_WRITE_TOOL_NAMES } from './workbench-plan-extension.mjs';
 
@@ -97,7 +98,9 @@ function createSeedCloudProvider(
 ): Provider {
   const api = openAICompletionsApi();
   const byId = new Map(cloudModels.map((item) => [item.model_id, item]));
-  const createCloudFetch = (): typeof fetch => async (input, init) => {
+  const createCloudFetch =
+    (onSettlement?: (billing: unknown) => void): typeof fetch =>
+    async (input, init) => {
     const request = new Request(input, init);
     request.signal.throwIfAborted();
     const payload = JSON.parse(await request.text()) as Record<string, unknown>;
@@ -161,9 +164,11 @@ function createSeedCloudProvider(
             const next = (await call({ operation: 'stream.next', stream_id: streamId })) as {
               done?: boolean;
               chunk?: string;
+              billing?: unknown;
             };
             if (finished) return;
             if (next.done) {
+              onSettlement?.(next.billing);
               finished = true;
               request.signal.removeEventListener('abort', abort);
               controller.close();
@@ -229,7 +234,10 @@ function createSeedCloudProvider(
   const streams: ProviderStreams = {
     stream(model, context, options) {
       const inner = createAssistantMessageEventStream();
-      const customFetch = createCloudFetch();
+      let billing: unknown;
+      const customFetch = createCloudFetch((value) => {
+        billing = value;
+      });
       const upstream = api.stream(model as Model<'openai-completions'>, context, {
         ...options,
         apiKey: 'seed-cloud-relay',
@@ -237,30 +245,36 @@ function createSeedCloudProvider(
       } as Parameters<typeof api.stream>[2]);
       void (async () => {
         try {
-          for await (const event of upstream) inner.push(event);
+          for await (const event of upstream) {
+            if (event.type === 'done') attachCreditSettlement(event.message, billing);
+            if (event.type === 'error') attachCreditSettlement(event.error, billing);
+            inner.push(event);
+          }
           inner.end();
         } catch (error) {
+          const errorMessage = {
+            role: 'assistant' as const,
+            content: [],
+            api: model.api,
+            provider: model.provider,
+            model: model.id,
+            usage: {
+              input: 0,
+              output: 0,
+              cacheRead: 0,
+              cacheWrite: 0,
+              totalTokens: 0,
+              cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+            },
+            stopReason: (options?.signal?.aborted ? 'aborted' : 'error') as 'aborted' | 'error',
+            errorMessage: error instanceof Error ? error.message : String(error),
+            timestamp: Date.now(),
+          };
+          attachCreditSettlement(errorMessage, billing);
           inner.push({
             type: 'error',
             reason: options?.signal?.aborted ? 'aborted' : 'error',
-            error: {
-              role: 'assistant',
-              content: [],
-              api: model.api,
-              provider: model.provider,
-              model: model.id,
-              usage: {
-                input: 0,
-                output: 0,
-                cacheRead: 0,
-                cacheWrite: 0,
-                totalTokens: 0,
-                cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-              },
-              stopReason: options?.signal?.aborted ? 'aborted' : 'error',
-              errorMessage: error instanceof Error ? error.message : String(error),
-              timestamp: Date.now(),
-            },
+            error: errorMessage,
           });
           inner.end();
         }

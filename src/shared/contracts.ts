@@ -532,6 +532,7 @@ export type SeedEvent =
   | { type: 'obsidian.release.changed' }
   | { type: 'experience.review.changed' }
   | { type: 'org.models.changed' }
+  | { type: 'agent.skills.changed' }
   | { type: 'logs.upload.progress'; progress: TerminalLogUploadProgress | null }
   | { type: 'plugin.install.progress'; pluginId: string; progress: PluginInstallProgress }
   | { type: 'plugin.install.progress'; pluginId: string; operationId: string; progress: null }

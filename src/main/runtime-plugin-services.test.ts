@@ -491,4 +491,172 @@ describe('generic plugin SDK brokers', () => {
       }),
     ).rejects.toMatchObject({ code: 'agent_tool_unavailable' });
   });
+
+  it('verifies local client capability approvals for builtin.agent and forwards auth/session/approval context', async () => {
+    const { runtime } = fixture('native-host');
+    const { createHash, randomUUID } = await import('node:crypto');
+    const { canonicalSeedCapabilityApprovalPayload } = await import('@motus-ai/seed-sdk');
+    const { BUILTIN_AGENT_STORAGE_ID, LEGACY_AGENT_HARNESS_PLUGIN_ID } = await import('../shared/agent-runtime');
+
+    runtime.consumedLocalClientApprovalIds = new Map();
+    runtime.store = {
+      ...runtime.store,
+      hasLocalClientAuthorization: vi.fn(async (pluginId: string, authId: string) => {
+        return pluginId === LEGACY_AGENT_HARNESS_PLUGIN_ID && authId === 'obsidian-auth-1';
+      }),
+    };
+
+    const approvalId = randomUUID();
+    const argsSha = createHash('sha256')
+      .update(
+        canonicalSeedCapabilityApprovalPayload({
+          provider_plugin_id: 'com.example.one',
+          capability: 'files',
+          capability_version: 1,
+          method: 'write_file',
+          arguments: { path: 'a.md', content: 'x' },
+        }),
+      )
+      .digest('hex');
+
+    const verify = Reflect.get(runtime, 'verifyLocalClientCapabilityApproval').bind(runtime) as (
+      args: Record<string, unknown>,
+      consumer?: unknown,
+    ) => Promise<boolean>;
+    const payload = {
+      consumer_plugin_id: BUILTIN_AGENT_STORAGE_ID,
+      provider_plugin_id: 'com.example.one',
+      capability: 'files',
+      capability_version: 1,
+      method: 'write_file',
+      auth_id: 'obsidian-auth-1',
+      arguments_sha256: argsSha,
+      approval: {
+        kind: 'local_client_human_once',
+        id: approvalId,
+        auth_id: 'obsidian-auth-1',
+        provider_plugin_id: 'com.example.one',
+        capability: 'files',
+        capability_version: 1,
+        method: 'write_file',
+        arguments_sha256: argsSha,
+        approved_at: new Date().toISOString(),
+      },
+    };
+    await expect(verify(payload, undefined)).resolves.toBe(true);
+    await expect(verify(payload, undefined)).resolves.toBe(false);
+
+    runtime.pluginCapabilityCatalog = {
+      capabilities: vi.fn((plugin: { package_id: string }) =>
+        plugin.package_id === 'com.example.one'
+          ? [
+              {
+                id: 'terminal',
+                version: 1,
+                exposure: 'plugin',
+                methods: [
+                  {
+                    name: 'run_bash_command',
+                    risk: 'control',
+                    annotations: { 'agent.tool': true, 'agent.cancel_method': 'cancel' },
+                  },
+                  {
+                    name: 'cancel',
+                    risk: 'read',
+                    annotations: {},
+                  },
+                ],
+              },
+            ]
+          : [],
+      ),
+    } as unknown as PluginCapabilityCatalog;
+    vi.mocked(runtime.connector.invokePluginCapability).mockResolvedValueOnce({ cancelled: true });
+    await expect(
+      Reflect.get(runtime, 'invokeBuiltinAgentHostService').call(runtime, 'seed.agent.tools.invoke', {
+        provider_plugin_id: 'com.example.one',
+        capability: 'terminal',
+        method: 'cancel',
+        arguments: { request_id: 'req-1' },
+        auth_id: 'obsidian-auth-1',
+        session_id: 'conv-1',
+      }),
+    ).resolves.toEqual({ cancelled: true });
+    expect(runtime.connector.invokePluginCapability).toHaveBeenCalledWith(
+      BUILTIN_AGENT_STORAGE_ID,
+      expect.objectContaining({
+        capability: 'terminal',
+        method: 'cancel',
+        context: { auth_id: 'obsidian-auth-1', session_id: 'conv-1' },
+      }),
+      [BUILTIN_AGENT_STORAGE_ID],
+    );
+  });
+
+  it('supports plugin contexts.list and interactions.respond via seed.agent', async () => {
+    const { runtime, call } = fixture('native-host');
+    runtime.runtimePlugins[0].permissions = ['agent.sessions'];
+    const agentCall = vi.fn(async (op: Record<string, unknown>) => {
+      if (op.type === 'contexts.list') {
+        return { contexts: [{ id: 'room-1', active: true }] };
+      }
+      if (op.type === 'sessions.get') {
+        return {
+          context_id: 'room-1',
+          session_id: 'sess-1',
+          pending_question: {
+            question_id: 'q-1',
+            run_id: 'run-1',
+            created_at: new Date().toISOString(),
+            questions: [
+              {
+                id: 'item-1',
+                question: 'Choose target',
+                options: [{ label: 'Option A' }, { label: 'Option B' }],
+              },
+            ],
+          },
+        };
+      }
+      if (op.type === 'runs.answer_question') {
+        return { ok: true };
+      }
+      return {};
+    });
+    runtime.agentRuntime = { call: agentCall } as unknown as typeof runtime.agentRuntime;
+
+    await expect(call('one', 'seed.agent', { operation: 'contexts.list' })).resolves.toEqual({
+      contexts: [{ id: 'room-1', active: true }],
+    });
+
+    await expect(
+      call('one', 'seed.agent', {
+        operation: 'interactions.respond',
+        context_id: 'room-1',
+        session_id: 'sess-1',
+        interaction_id: 'q-1',
+        kind: 'question',
+        answer: 'Option A',
+      }),
+    ).resolves.toEqual({ responded: true });
+
+    expect(agentCall).toHaveBeenCalledWith({
+      type: 'runs.answer_question',
+      owner_id: 'com.example.one',
+      run_id: 'run-1',
+      question_id: 'q-1',
+      answers: [{ question_id: 'item-1', question: 'Choose target', selected: ['Option A'] }],
+    });
+
+    await expect(
+      call('one', 'seed.agent', {
+        operation: 'interactions.respond',
+        context_id: 'room-1',
+        session_id: 'sess-1',
+        interaction_id: 'wrong-id',
+        kind: 'question',
+        answer: 'Option A',
+      }),
+    ).rejects.toMatchObject({ code: 'invalid_request' });
+  });
 });

@@ -1,15 +1,46 @@
-import { randomUUID } from 'node:crypto';
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
-import { dirname } from 'node:path';
-import type { BuiltinAgentMemoryEntry, BuiltinAgentMemoryMode, BuiltinAgentMemoryView } from '../shared/agent-runtime.js';
+import { createHash, randomUUID } from 'node:crypto';
+import { mkdir, open, readFile, readdir, rename, rm, stat } from 'node:fs/promises';
+import { basename, dirname, join } from 'node:path';
+import type {
+  BuiltinAgentMemoryEntry,
+  BuiltinAgentMemoryMode,
+  BuiltinAgentMemoryView,
+} from '../shared/agent-runtime.js';
 
+export type MemoryCategory = BuiltinAgentMemoryEntry['category'];
+export type MemorySource = BuiltinAgentMemoryEntry['source'];
+export type MemoryToken = { generation: number };
+export type MemoryInput = {
+  id?: string;
+  expected_revision?: number;
+  content: string;
+  category?: MemoryCategory;
+  locked?: boolean;
+};
+export type MemoryOperation = {
+  token: MemoryToken;
+  operation_id: string;
+  source: MemorySource;
+  signal?: AbortSignal;
+};
+
+type MemoryReceipt = { id: string; digest: string; result: Record<string, unknown> };
 type MemoryFileState = {
   schema_version: 1;
   revision: number;
   generation: number;
   entries: BuiltinAgentMemoryEntry[];
-  receipts: Array<{ id: string; digest: string; result: Record<string, unknown> }>;
+  receipts: MemoryReceipt[];
 };
+
+const MAXIMUM_FILE_BYTES = 4 * 1024 * 1024;
+const MAXIMUM_ENTRIES = 1000;
+const MAXIMUM_CONTENT_LENGTH = 2000;
+const CATEGORIES = new Set<string>(['preference', 'fact', 'convention']);
+const UUID_PATTERN = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
+const ISO_DATE_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?(?:Z|[+-]\d{2}:\d{2})$/;
+const SECRET_PATTERN =
+  /-----BEGIN [\w ]*PRIVATE KEY-----|\b(?:sk|ghp|github_pat|xox[baprs])[-_][a-z0-9_-]{16,}|\beyJ[a-z0-9_-]+\.[a-z0-9_-]+\.[a-z0-9_-]+|(?:password|api[_ -]?key|access[_ -]?token|密码|验证码|密钥)\s*(?:[:：=]|\bis\b|是|为)\s*\S+/iu;
 
 const emptyState = (): MemoryFileState => ({
   schema_version: 1,
@@ -19,34 +50,134 @@ const emptyState = (): MemoryFileState => ({
   receipts: [],
 });
 
-const SECRET_PATTERN =
-  /-----BEGIN [\w ]*PRIVATE KEY-----|\b(?:sk|ghp|github_pat|xox[baprs])[-_][a-z0-9_-]{16,}|\beyJ[a-z0-9_-]+\.[a-z0-9_-]+\.[a-z0-9_-]+|(?:password|api[_ -]?key|access[_ -]?token|密码|验证码|密钥)\s*(?:[:：=]|\bis\b|是|为)\s*\S+/iu;
+const sha256 = (value: string) => createHash('sha256').update(value).digest('hex');
+const normalized = (value: string) => value.normalize('NFKC').toLocaleLowerCase().replace(/\s+/gu, ' ').trim();
+const isNonNegativeInt = (value: unknown) => Number.isSafeInteger(value) && Number(value) >= 0;
+const isIsoDate = (value: unknown): value is string =>
+  typeof value === 'string' && ISO_DATE_PATTERN.test(value) && Number.isFinite(Date.parse(value));
+
+function validateContent(value: unknown): string {
+  if (
+    typeof value !== 'string' ||
+    !value.trim() ||
+    value.length > MAXIMUM_CONTENT_LENGTH ||
+    /[\u0000-\u0008\u000b\u000c\u000e-\u001f]/u.test(value)
+  ) {
+    throw new Error('Memory content must contain 1–2000 characters of plain text.');
+  }
+  if (SECRET_PATTERN.test(value)) {
+    throw new Error('Secrets and credentials cannot be stored in global memory.');
+  }
+  return value.trim();
+}
+
+function validateSource(value: unknown): value is MemorySource {
+  if (!value || typeof value !== 'object') return false;
+  const source = value as MemorySource;
+  return (
+    ['conversation', 'management'].includes(source.kind) &&
+    (source.session_id === undefined || (typeof source.session_id === 'string' && source.session_id.length <= 128)) &&
+    (source.run_id === undefined || (typeof source.run_id === 'string' && source.run_id.length <= 128))
+  );
+}
+
+function validateState(value: unknown): MemoryFileState {
+  const state = value as MemoryFileState;
+  if (
+    !state ||
+    state.schema_version !== 1 ||
+    !isNonNegativeInt(state.revision) ||
+    !isNonNegativeInt(state.generation) ||
+    !Array.isArray(state.entries) ||
+    state.entries.length > MAXIMUM_ENTRIES ||
+    !Array.isArray(state.receipts) ||
+    state.receipts.length > 256
+  ) {
+    throw new Error('Invalid global memory state.');
+  }
+  const ids = new Set<string>();
+  for (const entry of state.entries) {
+    if (
+      !UUID_PATTERN.test(entry.id) ||
+      ids.has(entry.id) ||
+      !isNonNegativeInt(entry.revision) ||
+      entry.revision < 1 ||
+      !CATEGORIES.has(entry.category) ||
+      typeof entry.locked !== 'boolean' ||
+      !isIsoDate(entry.created_at) ||
+      !isIsoDate(entry.updated_at) ||
+      !validateSource(entry.source)
+    ) {
+      throw new Error('Invalid global memory entry.');
+    }
+    validateContent(entry.content);
+    ids.add(entry.id);
+  }
+  for (const receipt of state.receipts) {
+    if (
+      !/^[a-f0-9]{64}$/.test(receipt.id) ||
+      !/^[a-f0-9]{64}$/.test(receipt.digest) ||
+      !receipt.result ||
+      typeof receipt.result !== 'object' ||
+      Array.isArray(receipt.result)
+    ) {
+      throw new Error('Invalid global memory receipt.');
+    }
+  }
+  return {
+    ...state,
+    entries: state.entries.map(({ id, revision, content, category, locked, created_at, updated_at, source }) => ({
+      id,
+      revision,
+      content,
+      category,
+      locked,
+      created_at,
+      updated_at,
+      source,
+    })),
+  };
+}
 
 export class BuiltinMemoryStore {
   private state: MemoryFileState = emptyState();
   private mode: BuiltinAgentMemoryMode = 'manual';
-  private queue: Promise<void> = Promise.resolve();
+  private queue: Promise<unknown> = Promise.resolve();
+  private unavailable = false;
 
   constructor(private readonly filePath: string) {}
 
   async initialize(initialMode: BuiltinAgentMemoryMode = 'manual'): Promise<void> {
     this.mode = initialMode;
+    this.unavailable = false;
     await mkdir(dirname(this.filePath), { recursive: true });
     try {
-      const raw = await readFile(this.filePath, 'utf8');
-      const parsed = JSON.parse(raw) as Partial<MemoryFileState>;
-      if (parsed && parsed.schema_version === 1 && Array.isArray(parsed.entries)) {
-        this.state = {
-          schema_version: 1,
-          revision: Number.isSafeInteger(parsed.revision) ? Number(parsed.revision) : 0,
-          generation: Number.isSafeInteger(parsed.generation) ? Number(parsed.generation) : 0,
-          entries: parsed.entries,
-          receipts: Array.isArray(parsed.receipts) ? parsed.receipts : [],
-        };
+      if ((await stat(this.filePath)).size > MAXIMUM_FILE_BYTES) {
+        throw new Error('Global memory exceeds its storage limit.');
       }
+      const raw = await readFile(this.filePath, 'utf8');
+      this.state = validateState(JSON.parse(raw));
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-      this.state = emptyState();
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+        this.state = emptyState();
+      } else {
+        this.unavailable = true;
+      }
+    }
+    if (!this.unavailable) {
+      const directory = dirname(this.filePath);
+      const prefix = `${basename(this.filePath)}.`;
+      const files = await readdir(directory).catch(() => [] as string[]);
+      await Promise.all(
+        files
+          .filter(
+            (name) =>
+              name.startsWith(prefix) &&
+              name.endsWith('.tmp') &&
+              UUID_PATTERN.test(name.slice(prefix.length, -4)),
+          )
+          .map((name) => rm(join(directory, name), { force: true }).catch(() => undefined)),
+      );
     }
   }
 
@@ -58,6 +189,24 @@ export class BuiltinMemoryStore {
     return this.mode;
   }
 
+  status() {
+    return {
+      available: !this.unavailable,
+      revision: this.state.revision,
+      generation: this.state.generation,
+      count: this.state.entries.length,
+    };
+  }
+
+  token(): MemoryToken {
+    this.assertAvailable();
+    return { generation: this.state.generation };
+  }
+
+  async flush(): Promise<void> {
+    await this.queue;
+  }
+
   view(): BuiltinAgentMemoryView {
     return {
       mode: this.mode,
@@ -66,26 +215,228 @@ export class BuiltinMemoryStore {
     };
   }
 
+  list(): BuiltinAgentMemoryEntry[] {
+    this.assertAvailable();
+    return structuredClone(this.state.entries);
+  }
+
+  get(id: string): BuiltinAgentMemoryEntry | undefined {
+    this.assertAvailable();
+    const entry = this.state.entries.find((item) => item.id === id);
+    return entry ? structuredClone(entry) : undefined;
+  }
+
   formatForSystemPrompt(): string {
-    if (this.mode === 'off' || !this.state.entries.length) return '';
+    if (this.unavailable || this.mode === 'off' || !this.state.entries.length) return '';
     const lines = this.state.entries.map((entry) => `- [${entry.category}] ${entry.content}`);
     return `\n\n## Shared Memory\n${lines.join('\n')}`;
   }
 
-  private async persist(): Promise<void> {
-    await mkdir(dirname(this.filePath), { recursive: true });
+  search(query = '', limit = 20, offset = 0) {
+    this.assertAvailable();
+    if (
+      typeof query !== 'string' ||
+      query.length > 200 ||
+      !isNonNegativeInt(limit) ||
+      limit < 1 ||
+      limit > 100 ||
+      !isNonNegativeInt(offset)
+    ) {
+      throw new Error('Invalid memory search bounds.');
+    }
+    const needle = normalized(query);
+    const words = [
+      ...new Set([
+        needle,
+        ...Array.from(new Intl.Segmenter(undefined, { granularity: 'word' }).segment(needle))
+          .filter((part) => part.isWordLike)
+          .map((part) => part.segment),
+      ]),
+    ]
+      .filter(Boolean)
+      .slice(0, 24);
+    const scored = this.state.entries
+      .map((entry) => {
+        const text = normalized(entry.content);
+        return {
+          entry,
+          score: words.reduce((score, word, index) => score + (text.includes(word) ? (index === 0 ? 8 : 1) : 0), 0),
+        };
+      })
+      .filter((item) => !words.length || item.score > 0)
+      .sort(
+        (a, b) =>
+          b.score - a.score ||
+          b.entry.updated_at.localeCompare(a.entry.updated_at) ||
+          a.entry.id.localeCompare(b.entry.id),
+      );
+    return {
+      entries: structuredClone(scored.slice(offset, offset + limit).map((item) => item.entry)),
+      total: scored.length,
+      revision: this.state.revision,
+      next_offset: offset + limit < scored.length ? offset + limit : null,
+    };
+  }
+
+  recall(query: string, maximumCharacters = 4000) {
+    this.assertAvailable();
+    const common = this.state.entries
+      .filter((entry) => entry.category === 'preference' || entry.locked)
+      .sort((a, b) => Number(b.locked) - Number(a.locked) || b.updated_at.localeCompare(a.updated_at))
+      .slice(0, 6);
+    const relevant = query.trim() ? this.search(query.slice(0, 200), 10).entries : [];
+    const selected: BuiltinAgentMemoryEntry[] = [];
+    let length = 0;
+    for (const entry of [...common, ...relevant]) {
+      if (selected.some((item) => item.id === entry.id)) continue;
+      const size = JSON.stringify(entry.content).length + 100;
+      if (length + size > maximumCharacters) continue;
+      selected.push(entry);
+      length += size;
+    }
+    return { revision: this.state.revision, entries: structuredClone(selected) };
+  }
+
+  private assertAvailable() {
+    if (this.unavailable) {
+      throw new Error('Global memory is unavailable. Repair its saved state before writing; it has not been reset.');
+    }
+  }
+
+  private assertCurrent(operation: MemoryOperation) {
+    this.assertAvailable();
+    operation.signal?.throwIfAborted();
+    if (operation.token.generation !== this.state.generation) {
+      throw new Error(
+        'Global memory was deleted or cleared after this request began. Only a fresh explicit user request may save memory again.',
+      );
+    }
+  }
+
+  private receipt(method: string, input: unknown, operation: MemoryOperation) {
+    if (!operation.operation_id || operation.operation_id.length > 500 || !validateSource(operation.source)) {
+      throw new Error('Invalid memory operation context.');
+    }
+    const id = sha256(`${method}\0${operation.operation_id}`);
+    const digest = sha256(JSON.stringify(input));
+    const previous = this.state.receipts.find((item) => item.id === id);
+    if (previous && previous.digest !== digest) {
+      throw new Error('A memory operation cannot be reused with different arguments.');
+    }
+    return { id, digest, previous: previous?.result };
+  }
+
+  private async commitState(
+    nextBase: MemoryFileState,
+    receipt?: { id: string; digest: string; result: Record<string, unknown> },
+    signal?: AbortSignal,
+  ): Promise<void> {
+    const next: MemoryFileState = {
+      ...nextBase,
+      revision: nextBase.revision + 1,
+      receipts: receipt
+        ? [...nextBase.receipts, { id: receipt.id, digest: receipt.digest, result: receipt.result }].slice(-256)
+        : nextBase.receipts,
+    };
+    const body = JSON.stringify(next);
+    if (Buffer.byteLength(body) > MAXIMUM_FILE_BYTES) {
+      throw new Error('Global memory exceeds its storage limit.');
+    }
+    await mkdir(dirname(this.filePath), { recursive: true, mode: 0o700 });
     const tempPath = `${this.filePath}.${randomUUID()}.tmp`;
-    await writeFile(tempPath, `${JSON.stringify(this.state, null, 2)}\n`, 'utf8');
-    await rename(tempPath, this.filePath);
+    try {
+      const handle = await open(tempPath, 'wx', 0o600);
+      try {
+        await handle.writeFile(body, 'utf8');
+        await handle.sync();
+      } finally {
+        await handle.close();
+      }
+      signal?.throwIfAborted();
+      await rename(tempPath, this.filePath);
+      this.state = next;
+    } finally {
+      await rm(tempPath, { force: true }).catch(() => undefined);
+    }
   }
 
   private enqueue<T>(work: () => Promise<T>): Promise<T> {
     const next = this.queue.then(work, work);
-    this.queue = next.then(
-      () => undefined,
-      () => undefined,
-    );
+    this.queue = next.catch(() => undefined);
     return next;
+  }
+
+  async save(input: MemoryInput, operation: MemoryOperation): Promise<{ id: string; revision: number }> {
+    return await this.enqueue(async () => {
+      this.assertCurrent(operation);
+      const content = validateContent(input.content);
+      if (input.expected_revision !== undefined && !input.id) {
+        throw new Error('An entry ID is required when supplying a memory revision.');
+      }
+      if (input.category !== undefined && !CATEGORIES.has(input.category)) {
+        throw new Error('Invalid memory category.');
+      }
+      if (input.locked !== undefined && typeof input.locked !== 'boolean') {
+        throw new Error('Invalid memory lock.');
+      }
+      const receipt = this.receipt('save', input, operation);
+      if (receipt.previous) return receipt.previous as { id: string; revision: number };
+      const previous = input.id ? this.state.entries.find((entry) => entry.id === input.id) : undefined;
+      if (input.id && (!previous || input.expected_revision !== previous.revision)) {
+        throw new Error('Memory changed or was deleted. Read it again before editing.');
+      }
+      const duplicate =
+        !input.id && this.state.entries.find((entry) => normalized(entry.content) === normalized(content));
+      const now = new Date().toISOString();
+      const entry: BuiltinAgentMemoryEntry = duplicate || {
+        id: previous?.id || randomUUID(),
+        revision: (previous?.revision || 0) + 1,
+        content,
+        category: input.category || previous?.category || 'fact',
+        locked: input.locked ?? previous?.locked ?? false,
+        created_at: previous?.created_at || now,
+        updated_at: now,
+        source: structuredClone(operation.source),
+      };
+      const entries = duplicate
+        ? this.state.entries
+        : [...this.state.entries.filter((item) => item.id !== entry.id), entry];
+      if (entries.length > MAXIMUM_ENTRIES) {
+        throw new Error('Global memory is full. Remove obsolete entries before saving more.');
+      }
+      const result = { id: entry.id, revision: entry.revision };
+      await this.commitState(
+        { ...this.state, entries },
+        { id: receipt.id, digest: receipt.digest, result },
+        operation.signal,
+      );
+      return result;
+    });
+  }
+
+  async removeEntry(
+    input: { id: string; expected_revision: number },
+    operation: MemoryOperation,
+  ): Promise<{ removed: boolean }> {
+    return await this.enqueue(async () => {
+      this.assertAvailable();
+      operation.signal?.throwIfAborted();
+      const receipt = this.receipt('delete', input, operation);
+      if (receipt.previous) return receipt.previous as { removed: boolean };
+      const entry = this.state.entries.find((item) => item.id === input.id);
+      if (!entry || entry.revision !== input.expected_revision) {
+        throw new Error('Memory changed or was deleted. Read it again before deleting.');
+      }
+      const nextBase: MemoryFileState = {
+        ...this.state,
+        generation: this.state.generation + 1,
+        entries: this.state.entries.filter((item) => item.id !== input.id),
+        receipts: this.state.receipts.filter((item) => item.result.id !== input.id),
+      };
+      const result = { removed: true };
+      await this.commitState(nextBase, { id: receipt.id, digest: receipt.digest, result }, operation.signal);
+      return result;
+    });
   }
 
   async add(input: {
@@ -93,10 +444,9 @@ export class BuiltinMemoryStore {
     category?: BuiltinAgentMemoryEntry['category'];
     source: BuiltinAgentMemoryEntry['source'];
   }): Promise<BuiltinAgentMemoryEntry> {
-    const content = input.content.trim();
-    if (!content || content.length > 2000) throw new Error('Memory content must be 1-2000 characters.');
-    if (SECRET_PATTERN.test(content)) throw new Error('Secrets and credentials cannot be stored in shared memory.');
+    const content = validateContent(input.content);
     return await this.enqueue(async () => {
+      this.assertAvailable();
       const now = new Date().toISOString();
       const entry: BuiltinAgentMemoryEntry = {
         id: randomUUID(),
@@ -108,15 +458,20 @@ export class BuiltinMemoryStore {
         updated_at: now,
         source: input.source,
       };
-      this.state.entries.push(entry);
-      this.state.revision += 1;
-      await this.persist();
+      if (this.state.entries.length + 1 > MAXIMUM_ENTRIES) {
+        throw new Error('Global memory is full. Remove obsolete entries before saving more.');
+      }
+      await this.commitState({
+        ...this.state,
+        entries: [...this.state.entries, entry],
+      });
       return structuredClone(entry);
     });
   }
 
   async remove(id: string, expectedRevision: number): Promise<BuiltinAgentMemoryView> {
     return await this.enqueue(async () => {
+      this.assertAvailable();
       if (this.state.revision !== expectedRevision) {
         throw Object.assign(new Error('Shared memory revision conflict.'), { code: 'memory_revision_conflict' });
       }
@@ -124,22 +479,28 @@ export class BuiltinMemoryStore {
       if (next.length === this.state.entries.length) {
         throw Object.assign(new Error('Shared memory entry not found.'), { code: 'memory_not_found' });
       }
-      this.state.entries = next;
-      this.state.revision += 1;
-      await this.persist();
+      await this.commitState({
+        ...this.state,
+        generation: this.state.generation + 1,
+        entries: next,
+        receipts: this.state.receipts.filter((item) => item.result.id !== id),
+      });
       return this.view();
     });
   }
 
   async clear(expectedRevision: number): Promise<BuiltinAgentMemoryView> {
     return await this.enqueue(async () => {
+      this.assertAvailable();
       if (this.state.revision !== expectedRevision) {
         throw Object.assign(new Error('Shared memory revision conflict.'), { code: 'memory_revision_conflict' });
       }
-      this.state.entries = [];
-      this.state.revision += 1;
-      this.state.generation += 1;
-      await this.persist();
+      await this.commitState({
+        ...this.state,
+        generation: this.state.generation + 1,
+        entries: [],
+        receipts: [],
+      });
       return this.view();
     });
   }

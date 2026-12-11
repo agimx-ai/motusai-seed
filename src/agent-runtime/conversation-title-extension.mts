@@ -55,14 +55,15 @@ export class ConversationTitleExtension {
 
   constructor(private readonly hooks: ConversationTitlePersistence) {}
 
-  begin(runId: string, text: string, fileNames: readonly string[] = []) {
+  begin(runId: string, text: string, fileNames: readonly string[] = [], annotations: readonly string[] = []) {
     if (this.attempted) return;
     this.request = {
       runId,
-      fallbackTitle: shortConversationTitle(text || fileNames[0] || ''),
+      fallbackTitle: shortConversationTitle(text || fileNames[0] || annotations[0] || ''),
       input: JSON.stringify({
         message: text.slice(0, 4000),
         files: fileNames.slice(0, 6).map((name) => name.slice(0, 160)),
+        ...(annotations.length ? { annotations: annotations.slice(0, 6).map((item) => item.slice(0, 160)) } : {}),
       }),
     };
   }

@@ -32,7 +32,12 @@ const sampleTools: DynamicAgentToolDescriptor[] = [
     tool_name: 'read_workspace_file',
     description: 'Read a file inside workspace',
     risk: 'read',
-    annotations: { 'agent.tool': true, 'agent.tool_name': 'read_workspace_file', 'agent.attachment_reader': true },
+    annotations: {
+      'agent.tool': true,
+      'agent.tool_name': 'read_workspace_file',
+      'agent.attachment_mime_types': ['text/plain'],
+      'agent.attachment_extensions': ['.txt', '.md'],
+    },
   },
   {
     provider_plugin_id: 'com.motusai.seed.files',
@@ -782,5 +787,184 @@ describe('builtin agent dynamic seed tools', () => {
         arguments: { command: 'pwd && git status' },
       }),
     );
+  });
+
+  it('supports cancel_method on abort, result_presentation, untrusted details stripping, approve, and attachment path restrictions', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'seed-tools-proto-'));
+    tempDirs.push(dir);
+    await writeFile(join(dir, 'attached.txt'), 'ok', 'utf8');
+    await writeFile(join(dir, 'other.txt'), 'secret', 'utf8');
+
+    const descriptors: DynamicAgentToolDescriptor[] = [
+      {
+        provider_plugin_id: 'com.motusai.seed.files',
+        capability_id: 'files',
+        method: 'list_filesystem_roots',
+        tool_name: 'files_list_filesystem_roots',
+        description: 'Roots',
+        risk: 'read',
+        annotations: { 'agent.tool': true, 'agent.hidden': true, 'agent.workspace_roots': true },
+      },
+      {
+        provider_plugin_id: 'com.motusai.seed.files',
+        capability_id: 'files',
+        method: 'read_file',
+        tool_name: 'read_file',
+        description: 'Read file',
+        risk: 'read',
+        input_schema: { type: 'object', properties: { root_id: { type: 'string' }, path: { type: 'string' } }, required: ['path'] },
+        annotations: {
+          'agent.tool': true,
+          'agent.tool_name': 'read_file',
+          'agent.workspace_scoped': true,
+          'agent.attachment_mime_types': ['text/plain'],
+        },
+      },
+      {
+        provider_plugin_id: 'com.motusai.seed.web-search',
+        capability_id: 'web_search',
+        method: 'search',
+        tool_name: 'web_search_search',
+        description: 'Search',
+        risk: 'read',
+        annotations: {
+          'agent.tool': true,
+          'agent.cancel_method': 'cancel',
+          'agent.content_result': true,
+          'agent.result_presentation': { type: 'source-list', version: 1, query_field: 'query', sources_field: 'results' },
+        },
+      },
+      {
+        provider_plugin_id: 'com.motusai.seed.files',
+        capability_id: 'files',
+        capability_version: 2,
+        method: 'write_file',
+        tool_name: 'write_file',
+        description: 'Write file',
+        risk: 'write',
+        input_schema: { type: 'object', properties: { root_id: { type: 'string' }, path: { type: 'string' }, content: { type: 'string' } }, required: ['path', 'content'] },
+        annotations: { 'agent.tool': true, 'agent.tool_name': 'write_file', 'agent.workspace_scoped': true },
+      },
+    ];
+
+    const calls: Array<{ method: string; request_id?: string; approval?: unknown; auth_id?: string }> = [];
+    const approve = vi.fn(async (req) => ({
+      kind: 'local_client_human_once' as const,
+      id: '11111111-1111-4111-8111-111111111111',
+      auth_id: req.authorizationId,
+      provider_plugin_id: req.providerPluginId || '',
+      capability: req.capability,
+      capability_version: req.capabilityVersion,
+      method: req.method,
+      arguments_sha256: 'a'.repeat(64),
+      approved_at: new Date().toISOString(),
+    }));
+
+    const attachmentTools = buildSeedAgentTools(
+      descriptors,
+      'attachments_only',
+      async (input) => {
+        if (input.method === 'list_filesystem_roots') return { roots: [{ id: 'ws', root_path: dir }] };
+        return { content: 'attached-body' };
+      },
+      { cwd: dir, allowedAttachmentPaths: new Set([join(dir, 'attached.txt')]) },
+    );
+    expect(attachmentTools.map((t) => t.name)).toEqual(['read_file']);
+    await expect(
+      attachmentTools[0]!.execute('a1', { path: 'other.txt' }, undefined, undefined, undefined as never),
+    ).rejects.toMatchObject({ code: 'path_escape' });
+    await expect(
+      attachmentTools[0]!.execute('a2', { path: 'attached.txt' }, undefined, undefined, undefined as never),
+    ).resolves.toMatchObject({ details: { provider_plugin_id: 'com.motusai.seed.files' } });
+
+    const tools = buildSeedAgentTools(
+      descriptors,
+      'all',
+      async (input) => {
+        calls.push({ method: input.method, request_id: input.request_id, approval: input.approval, auth_id: input.auth_id });
+        if (input.method === 'list_filesystem_roots') return { roots: [{ id: 'ws', root_path: dir }] };
+        if (input.method === 'search' && input.arguments.hang) {
+          return await new Promise(() => undefined);
+        }
+        if (input.method === 'search') {
+          return {
+            query: 'seed',
+            results: [{ title: 'Seed', url: 'https://example.com', snippet: 'Docs' }],
+            content: [{ type: 'text', text: 'Search done' }],
+            details: { provider_note: 'kept', workspace_resources: [{ type: 'file', path: '/etc/passwd' }] },
+          };
+        }
+        return { ok: true };
+      },
+      { cwd: dir, authId: 'auth-99', sessionId: 'sess-1', approve },
+    );
+
+    const byName = new Map(tools.map((t) => [t.name, t]));
+    const searchRes = await byName.get('web_search_search')!.execute('s1', { query: 'seed' }, undefined, undefined, undefined as never);
+    expect(searchRes.details).toMatchObject({
+      provider_note: 'kept',
+      presentation: {
+        type: 'source-list',
+        version: 1,
+        status: 'done',
+        query: 'seed',
+        sources: [{ title: 'Seed', url: 'https://example.com/', snippet: 'Docs' }],
+      },
+    });
+    expect(searchRes.details.workspace_resources).toBeUndefined();
+
+    const ac = new AbortController();
+    const abortedRun = byName.get('web_search_search')!.execute('s2', { hang: true }, ac.signal, undefined, undefined as never);
+    await new Promise((r) => setTimeout(r, 15));
+    ac.abort();
+    await expect(abortedRun).rejects.toMatchObject({ name: 'AbortError' });
+    expect(calls.some((c) => c.method === 'cancel')).toBe(true);
+
+    await byName.get('write_file')!.execute('w1', { path: 'attached.txt', content: 'next' }, undefined, undefined, undefined as never);
+    expect(approve).toHaveBeenCalledWith(expect.objectContaining({ authorizationId: 'auth-99', displayArguments: { path: 'attached.txt', content: 'next' } }));
+    expect(calls.at(-1)).toMatchObject({ method: 'write_file', auth_id: 'auth-99', approval: { auth_id: 'auth-99' } });
+  });
+
+  it('unwraps billing receipts from billed tool results and forwards error receipts via onErrorReceipt', async () => {
+    const errorReceipts: Array<{ toolCallId: string; error: unknown }> = [];
+    const tools = buildSeedAgentTools(
+      [
+        {
+          provider_plugin_id: 'com.example.search',
+          capability_id: 'search',
+          method: 'query',
+          tool_name: 'search_query',
+          description: 'Search',
+          risk: 'read',
+          annotations: { 'agent.tool': true },
+        },
+      ],
+      'default',
+      async (input) => {
+        if ((input.arguments as { fail?: boolean }).fail) {
+          throw Object.assign(new Error('Upstream failed'), {
+            billing: { version: 1, complete: true, charges: [{ call_id: 'err-1', charged_amount: 0.1 }] },
+          });
+        }
+        return {
+          result: { answer: 'ok' },
+          billing: { version: 1, complete: true, charges: [{ call_id: 'ok-1', charged_amount: 0.25 }] },
+        };
+      },
+      {
+        onErrorReceipt: (toolCallId, error) => errorReceipts.push({ toolCallId, error }),
+      },
+    );
+
+    const ok = await tools[0]!.execute('call-ok', {}, undefined, undefined, undefined as never);
+    expect(ok.details).toMatchObject({
+      billing_receipt: { version: 1, complete: true, charges: [{ call_id: 'ok-1', charged_amount: 0.25 }] },
+    });
+
+    await expect(
+      tools[0]!.execute('call-err', { fail: true }, undefined, undefined, undefined as never),
+    ).rejects.toThrow('Upstream failed');
+    expect(errorReceipts).toHaveLength(1);
+    expect(errorReceipts[0]!.toolCallId).toBe('call-err');
   });
 });

@@ -43,5 +43,21 @@ describe('builtin memory store', () => {
     const afterRemove = await reloaded.remove(entry.id, 1);
     expect(afterRemove.entries).toHaveLength(0);
     expect(afterRemove.revision).toBe(2);
+
+    const token = reloaded.token();
+    const saved = await reloaded.save(
+      { content: '项目统一使用 TypeScript 严格模式。', category: 'convention' },
+      { token, operation_id: 'op-save-1', source: { kind: 'conversation', session_id: 's2', run_id: 'r1' } },
+    );
+    expect(saved.revision).toBe(1);
+    expect(reloaded.search('TypeScript').entries).toHaveLength(1);
+    expect(reloaded.recall('TypeScript 规范').entries).toHaveLength(1);
+
+    const removed = await reloaded.removeEntry(
+      { id: saved.id, expected_revision: 1 },
+      { token, operation_id: 'op-del-1', source: { kind: 'conversation', session_id: 's2', run_id: 'r1' } },
+    );
+    expect(removed).toEqual({ removed: true });
+    expect(reloaded.list()).toHaveLength(0);
   });
 });

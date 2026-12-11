@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, render } from '@testing-library/react';
+import { act, cleanup, render, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -166,5 +166,45 @@ describe('AgentSettingsPage', () => {
     });
     expect(await page.findByText('规划模型')).toBeTruthy();
     expect(page.getByText('执行模型')).toBeTruthy();
+  });
+
+  it('reloads skills when agent.skills.changed event arrives', async () => {
+    const listeners = new Set<(event: { type: string }) => void>();
+    let currentSkills: Array<{ id: string; name: string; description: string }> = [];
+    const agentSettingsSnapshot = vi.fn(async (): Promise<BuiltinAgentSettingsSnapshot> => ({
+      ...makeAgentSnapshot(),
+      skills: currentSkills,
+    }));
+    vi.stubGlobal('motusSeed', {
+      snapshot: async () => ({ locale: 'zh-CN' as SeedLocale, languagePreference: 'zh-CN' as SeedLocale }),
+      subscribe: (cb: (event: { type: string }) => void) => {
+        listeners.add(cb);
+        return () => {
+          listeners.delete(cb);
+        };
+      },
+      agentSettingsSnapshot,
+    });
+
+    const page = render(
+      <SeedI18nProvider>
+        <AgentSettingsPage builtinTerminalEnabled={true} onBuiltinTerminalChange={() => {}} />
+      </SeedI18nProvider>,
+    );
+
+    expect(await page.findByText('已安装 Skills')).toBeTruthy();
+    expect(agentSettingsSnapshot).toHaveBeenCalledTimes(1);
+
+    currentSkills = [{ id: 'daily-brief', name: 'daily-brief', description: 'Daily briefing skill' }];
+    act(() => {
+      for (const cb of listeners) {
+        cb({ type: 'agent.skills.changed' });
+      }
+    });
+
+    await waitFor(() => {
+      expect(page.getByText('daily-brief')).toBeTruthy();
+    });
+    expect(agentSettingsSnapshot).toHaveBeenCalledTimes(2);
   });
 });

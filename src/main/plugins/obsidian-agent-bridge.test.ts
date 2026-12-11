@@ -89,6 +89,8 @@ describe('ObsidianAgentBridge', () => {
             };
           case 'sessions.rename':
             return { session_id: operation.session_id, title: operation.title.trim() };
+          case 'sessions.set_model_selection':
+            return { ok: true };
           case 'sessions.search':
             return {
               results: [
@@ -333,7 +335,21 @@ describe('ObsidianAgentBridge', () => {
         text: 'Summarize',
         execution_mode: 'chat',
         attachments: [{ source: 'temporary', attachment_id: attachmentId, name: 'note.txt', mime_type: 'text/plain', size: 14 }],
-        annotations: [{ path: 'notes/todo.md', comment: 'Check line 1', target: { type: 'text', text: 'finish report' } }],
+        annotations: [
+          {
+            id: 'ann-1',
+            path: 'notes/todo.md',
+            file_name: 'todo.md',
+            file_mtime: 1700000000,
+            view_type: 'markdown',
+            comment: 'Check line 1',
+            target: {
+              type: 'text',
+              text: 'finish report',
+              source_range: { from: { line: 0, ch: 2 }, to: { line: 0, ch: 15 } },
+            },
+          },
+        ],
       },
     });
     expect(chatMsg).toEqual({ status: 202, body: { run_id: 'run-42', conversation_id: 'conv-1' } });
@@ -346,9 +362,22 @@ describe('ObsidianAgentBridge', () => {
       model: 'openai/o3',
       thinking: 'low',
       tool_policy: 'chat',
+      prompt_attachments: [
+        { source: 'temporary', attachment_id: attachmentId, name: 'note.txt', mime_type: 'text/plain', size: 14 },
+      ],
+      annotations: [
+        expect.objectContaining({
+          id: 'ann-1',
+          path: 'notes/todo.md',
+          target: expect.objectContaining({
+            type: 'text',
+            source_range: { from: { line: 0, ch: 2 }, to: { line: 0, ch: 15 } },
+          }),
+        }),
+      ],
     });
     expect((submitCall as { append_system_prompt?: string }).append_system_prompt).toContain('Follow vault rules.');
-    expect((submitCall as { append_system_prompt?: string }).append_system_prompt).toContain('Preview Annotations');
+    expect((submitCall as { append_system_prompt?: string }).append_system_prompt).not.toContain('Preview Annotations');
 
     const goalStarted = await bridge.handleRequest({
       kind: 'http',
@@ -932,6 +961,194 @@ describe('ObsidianAgentBridge', () => {
           conversation_id: 'conv-active',
           run_id: 'run-finished',
         },
+      });
+    } finally {
+      bridge.dispose();
+    }
+  });
+
+  it('forwards approval_mode, relays capability-approval.changed, and dispatches POST /approvals/:id/respond', async () => {
+    const vault = mkdtempSync(join(tmpdir(), 'seed-obsidian-approval-'));
+    dirs.push(vault);
+    const calls: BuiltinAgentOperation[] = [];
+    const published: Array<{ workspaceId: string; event: Record<string, unknown> }> = [];
+    const bridge = new ObsidianAgentBridge({
+      agentRuntime: {
+        call: vi.fn(async (op: BuiltinAgentOperation) => {
+          calls.push(op);
+          if (op.type === 'sessions.open') {
+            return { context_id: op.context_id, session_id: 'conv-1', profile: 'general' };
+          }
+          if (op.type === 'models.list') {
+            return {
+              models: [
+                {
+                  id: 'openai/gpt-4o',
+                  provider: 'openai',
+                  model: 'gpt-4o',
+                  name: 'GPT-4o',
+                  is_default: true,
+                  thinking_levels: ['off'],
+                },
+              ],
+            };
+          }
+          if (op.type === 'messages.submit') {
+            return { run_id: 'run-apr', session_id: op.session_id, status: 'running' };
+          }
+          if (op.type === 'runs.respond_approval') {
+            return { ok: true };
+          }
+          if (op.type === 'sessions.get') {
+            return {
+              context_id: op.context_id,
+              session_id: op.session_id || 'conv-1',
+              title: 'Approval Test',
+              messages: [],
+              run: {
+                run_id: 'run-apr',
+                context_id: op.context_id,
+                session_id: 'conv-1',
+                owner_id: OBSIDIAN_BRIDGE_OWNER_ID,
+                profile: 'general',
+                status: 'running',
+                started_at: '2026-12-10T09:00:00.000Z',
+                pending_capability_approval: {
+                  id: 'apr-1',
+                  provider_plugin_id: 'builtin.files',
+                  capability: 'files',
+                  capability_version: 1,
+                  capability_label: 'Files',
+                  method: 'write_file',
+                  method_label: 'write_file',
+                  risk: 'write',
+                  arguments: { path: 'a.md' },
+                },
+              },
+            };
+          }
+          throw new Error(`Unexpected op: ${op.type}`);
+        }),
+      },
+      userDataPath: vault,
+      listToolMeta: () => ({}),
+      publishEvent: (workspaceId, event) => {
+        published.push({ workspaceId, event });
+      },
+    });
+
+    try {
+      await bridge.handleRequest({
+        kind: 'http',
+        method: 'POST',
+        path: '/workspaces',
+        auth_id: 'auth-owner',
+        body: { id: 'vault-apr', path: vault },
+      });
+
+      const subRes = await bridge.handleRequest({
+        kind: 'http',
+        method: 'POST',
+        path: '/workspaces/vault-apr/conversations/conv-1/messages',
+        auth_id: 'auth-owner',
+        body: { text: 'Edit a.md', execution_mode: 'agent', approval_mode: 'request_approval' },
+      });
+      expect(subRes.status).toBe(202);
+      const submitOp = calls.find((op) => op.type === 'messages.submit') as Extract<
+        BuiltinAgentOperation,
+        { type: 'messages.submit' }
+      >;
+      expect(submitOp.approval_mode).toBe('request_approval');
+      expect(submitOp.auth_id).toBe('auth-owner');
+
+      bridge.handleRunEvent(OBSIDIAN_BRIDGE_OWNER_ID, 'vault-apr', 'conv-1', 'run-apr', {
+        cursor: 2,
+        run_id: 'run-apr',
+        session_id: 'conv-1',
+        type: 'approval.changed',
+        created_at: '2026-12-10T09:00:01.000Z',
+        payload: {
+          approval: {
+            id: 'apr-1',
+            provider_plugin_id: 'builtin.files',
+            capability: 'files',
+            capability_version: 1,
+            capability_label: 'Files',
+            method: 'write_file',
+            method_label: 'write_file',
+            risk: 'write',
+            arguments: { path: 'a.md' },
+          },
+        },
+      });
+      expect(published.at(-1)?.event).toMatchObject({
+        type: 'capability-approval.changed',
+        conversation_id: 'conv-1',
+        approval: { id: 'apr-1', method: 'write_file' },
+      });
+
+      const stateRes = await bridge.handleRequest({
+        kind: 'http',
+        method: 'GET',
+        path: '/workspaces/vault-apr/conversations/conv-1/state',
+        auth_id: 'auth-owner',
+      });
+      expect(stateRes.status).toBe(200);
+      expect((stateRes.body as { capability_approval: unknown }).capability_approval).toMatchObject({
+        id: 'apr-1',
+        method: 'write_file',
+      });
+
+      const steerBlocked = await bridge.handleRequest({
+        kind: 'http',
+        method: 'POST',
+        path: '/workspaces/vault-apr/conversations/conv-1/steer',
+        auth_id: 'auth-owner',
+        body: { run_id: 'run-apr', text: 'stop' },
+      });
+      expect(steerBlocked.status).toBe(409);
+
+      const wrongClient = await bridge.handleRequest({
+        kind: 'http',
+        method: 'POST',
+        path: '/workspaces/vault-apr/conversations/conv-1/approvals/apr-1/respond',
+        auth_id: 'auth-other',
+        body: { allowed: true },
+      });
+      expect(wrongClient.status).toBe(400);
+
+      const approved = await bridge.handleRequest({
+        kind: 'http',
+        method: 'POST',
+        path: '/workspaces/vault-apr/conversations/conv-1/approvals/apr-1/respond',
+        auth_id: 'auth-owner',
+        body: { allowed: true },
+      });
+      expect(approved.status).toBe(200);
+      expect(calls.at(-1)).toEqual({
+        type: 'runs.respond_approval',
+        owner_id: OBSIDIAN_BRIDGE_OWNER_ID,
+        run_id: 'run-apr',
+        approval_id: 'apr-1',
+        auth_id: 'auth-owner',
+        allowed: true,
+      });
+
+      bridge.handleRunEvent(OBSIDIAN_BRIDGE_OWNER_ID, 'vault-apr', 'conv-1', 'run-apr', {
+        cursor: 3,
+        run_id: 'run-apr',
+        session_id: 'conv-1',
+        type: 'run.retrying',
+        created_at: '2026-12-10T09:00:02.000Z',
+        payload: { attempt: 1, max_attempts: 5, delay_ms: 500, error: 'rate limit' },
+      });
+      expect(published.at(-1)?.event).toMatchObject({
+        type: 'run.retrying',
+        conversation_id: 'conv-1',
+        attempt: 1,
+        max_attempts: 5,
+        delay_ms: 500,
+        error: 'rate limit',
       });
     } finally {
       bridge.dispose();

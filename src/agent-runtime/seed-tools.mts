@@ -1,7 +1,9 @@
+import { randomUUID } from 'node:crypto';
 import { existsSync, realpathSync } from 'node:fs';
 import { realpath } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
+import type { SeedLocalClientCapabilityApproval, SeedLocalizedText } from '@motus-ai/seed-sdk';
 import {
   DEFAULT_MAX_BYTES,
   DEFAULT_MAX_LINES,
@@ -12,28 +14,51 @@ import {
 import type { TSchema } from 'typebox';
 import { resolveAgentToolName, type BuiltinAgentToolPolicy } from '../shared/agent-runtime.js';
 import { isBuiltinCapabilityPlugin } from '../shared/builtin-capabilities.js';
+import type { CapabilityApprovalInput } from './capability-approval.mjs';
+import type { DeferredToolMetadata } from './deferred-tools.mjs';
 import { ALLOWED_TOOL_IMAGE_MIME_TYPES } from './tool-image-references.mjs';
 
 export type DynamicAgentToolDescriptor = {
   provider_plugin_id: string;
   capability_id: string;
+  capability_version?: number;
+  capability_label?: string;
   method: string;
+  method_label?: string;
   tool_name: string;
   display_name?: string;
+  display_name_localized?: SeedLocalizedText;
   description: string;
   risk: 'read' | 'write' | 'control';
   input_schema?: Record<string, unknown>;
   annotations?: Record<string, unknown>;
 };
 
-export type DynamicAgentToolInvoker = (input: {
+export type SeedToolInvokeInput = {
   provider_plugin_id: string;
   capability: string;
   method: string;
   arguments: Record<string, unknown>;
+  request_id?: string;
   cwd?: string;
+  auth_id?: string;
+  session_id?: string;
+  approval?: SeedLocalClientCapabilityApproval;
+  include_billing?: boolean;
   signal?: AbortSignal;
-}) => Promise<unknown>;
+};
+
+export type DynamicAgentToolInvoker = (input: SeedToolInvokeInput) => Promise<unknown>;
+
+export type BuildSeedAgentToolsOptions = {
+  supportsImageInput?: boolean;
+  cwd?: string;
+  authId?: string;
+  sessionId?: string;
+  allowedAttachmentPaths?: ReadonlySet<string>;
+  approve?: (input: CapabilityApprovalInput) => Promise<SeedLocalClientCapabilityApproval>;
+  onErrorReceipt?: (toolCallId: string, error: unknown) => void;
+};
 
 export type NormalizedPluginToolContent =
   | { type: 'text'; text: string }
@@ -398,6 +423,112 @@ export function assertUniqueToolNames(names: readonly string[]): void {
   }
 }
 
+function declaredField(value: unknown, fallback: string): string {
+  return typeof value === 'string' && value.trim() ? value.trim() : fallback;
+}
+
+function resultPresentationDeclaration(annotations?: Record<string, unknown>): Record<string, unknown> | null {
+  const declaration = annotations?.['agent.result_presentation'];
+  if (!declaration || typeof declaration !== 'object' || Array.isArray(declaration)) return null;
+  const record = declaration as Record<string, unknown>;
+  return record.type === 'source-list' && record.version === 1 ? record : null;
+}
+
+function safePresentationUrl(value: unknown): string {
+  if (typeof value !== 'string' || !value.trim() || value.length > 4096) return '';
+  try {
+    const parsed = new URL(value);
+    return ['http:', 'https:'].includes(parsed.protocol) && !parsed.username && !parsed.password ? parsed.href : '';
+  } catch {
+    return '';
+  }
+}
+
+function buildResultPresentation(
+  annotations: Record<string, unknown> | undefined,
+  output: unknown,
+): { presentation?: Record<string, unknown> } {
+  const declaration = resultPresentationDeclaration(annotations);
+  if (!declaration || !output || typeof output !== 'object' || Array.isArray(output)) return {};
+  const result = output as Record<string, unknown>;
+  const sourcesField = declaredField(declaration.sources_field, 'sources');
+  const titleField = declaredField(declaration.title_field, 'title');
+  const urlField = declaredField(declaration.url_field, 'url');
+  const idField = declaredField(declaration.id_field, 'id');
+  const snippetField = declaredField(declaration.snippet_field, 'snippet');
+  const faviconField = declaredField(declaration.favicon_field, 'favicon');
+  const queryField = declaredField(declaration.query_field, 'query');
+  if (!Array.isArray(result[sourcesField])) return {};
+  const seen = new Set<string>();
+  const sources = (result[sourcesField] as unknown[]).slice(0, 100).flatMap((item) => {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) return [];
+    const source = item as Record<string, unknown>;
+    const url = safePresentationUrl(source[urlField]);
+    if (!url || seen.has(url)) return [];
+    seen.add(url);
+    const rawTitle = typeof source[titleField] === 'string' ? source[titleField].trim() : '';
+    const rawId = typeof source[idField] === 'string' ? source[idField].trim() : '';
+    const rawSnippet = typeof source[snippetField] === 'string' ? source[snippetField].trim() : '';
+    const favicon = safePresentationUrl(source[faviconField]);
+    return [
+      {
+        id: (rawId || url).slice(0, 4096),
+        title: (rawTitle || url).slice(0, 1000),
+        url,
+        ...(rawSnippet ? { snippet: rawSnippet.slice(0, 4000) } : {}),
+        ...(favicon ? { favicon } : {}),
+      },
+    ];
+  });
+  const query = typeof result[queryField] === 'string' ? result[queryField].trim().slice(0, 2000) : '';
+  return {
+    presentation: {
+      type: 'source-list',
+      version: 1,
+      status: 'done',
+      ...(query ? { query } : {}),
+      sources,
+    },
+  };
+}
+
+function extractUntrustedOutputDetails(output: unknown): Record<string, unknown> {
+  if (!output || typeof output !== 'object' || Array.isArray(output)) return {};
+  const details = (output as { details?: unknown }).details;
+  if (!details || typeof details !== 'object' || Array.isArray(details)) return {};
+  const { workspace_resources: _ignored, ...rest } = details as Record<string, unknown>;
+  return rest;
+}
+
+function unwrapBilledToolOutput(rawOutput: unknown): {
+  output: unknown;
+  billingReceipt?: { version: 1; complete: boolean; charges: Array<{ call_id: string; charged_amount: number }> };
+} {
+  if (rawOutput && typeof rawOutput === 'object' && !Array.isArray(rawOutput) && 'result' in rawOutput && 'billing' in rawOutput) {
+    const candidate = rawOutput as { result: unknown; billing?: unknown };
+    const billing = candidate.billing;
+    if (
+      billing &&
+      typeof billing === 'object' &&
+      !Array.isArray(billing) &&
+      (billing as { version?: unknown }).version === 1 &&
+      typeof (billing as { complete?: unknown }).complete === 'boolean' &&
+      Array.isArray((billing as { charges?: unknown }).charges)
+    ) {
+      return {
+        output: candidate.result,
+        billingReceipt: billing as {
+          version: 1;
+          complete: boolean;
+          charges: Array<{ call_id: string; charged_amount: number }>;
+        },
+      };
+    }
+    return { output: candidate.result };
+  }
+  return { output: rawOutput };
+}
+
 export function filterToolsByPolicy(
   descriptors: readonly DynamicAgentToolDescriptor[],
   policy: BuiltinAgentToolPolicy,
@@ -408,9 +539,15 @@ export function filterToolsByPolicy(
     return visible.filter((item) => item.risk === 'read');
   }
   if (policy === 'attachments_only') {
-    return visible.filter(
-      (item) => item.risk === 'read' && item.annotations?.['agent.attachment_reader'] === true,
-    );
+    return visible.filter((item) => {
+      if (item.risk !== 'read') return false;
+      const mimeTypes = item.annotations?.['agent.attachment_mime_types'];
+      const extensions = item.annotations?.['agent.attachment_extensions'];
+      return (
+        (Array.isArray(mimeTypes) && mimeTypes.length > 0) ||
+        (Array.isArray(extensions) && extensions.length > 0)
+      );
+    });
   }
   if (policy === 'chat') {
     return visible.filter((item) => item.risk === 'read' && item.annotations?.['agent.chat_tool'] === true);
@@ -438,6 +575,17 @@ export function filterWorkbenchDynamicTools(
       WORKBENCH_DYNAMIC_CAPABILITIES.has(item.capability_id) ||
       item.annotations?.['agent.workbench_tool'] === true,
   );
+}
+
+export function extractDeferredToolMetadata(descriptors: readonly DynamicAgentToolDescriptor[]): DeferredToolMetadata[] {
+  return descriptors
+    .filter((item) => item.annotations?.['agent.hidden'] !== true && item.annotations?.['agent.defer_loading'] === true)
+    .map((item) => ({
+      name: resolveToolName(item),
+      risk: item.risk,
+      ...(item.display_name_localized ? { displayName: item.display_name_localized } : {}),
+      deferLoading: true,
+    }));
 }
 
 function formatToolOutputText(result: unknown): string {
@@ -487,7 +635,7 @@ export function buildSeedAgentTools(
   descriptors: readonly DynamicAgentToolDescriptor[],
   policy: BuiltinAgentToolPolicy,
   invoke: DynamicAgentToolInvoker,
-  options?: { supportsImageInput?: boolean; cwd?: string },
+  options?: BuildSeedAgentToolsOptions,
 ): ToolDefinition[] {
   const selected = filterToolsByPolicy(descriptors, policy);
   if (!selected.length) return [];
@@ -497,6 +645,15 @@ export function buildSeedAgentTools(
   const availableToolNames = new Set(resolvedNames);
   const supportsImageInput = options?.supportsImageInput ?? true;
   const rootDiscoveryCache = new Map<string, Promise<WorkspaceRootEntry[]>>();
+  const allowedAttachmentSet = options?.allowedAttachmentPaths
+    ? new Set(
+        [...options.allowedAttachmentPaths].flatMap((entry) => {
+          const normalized = path.normalize(entry);
+          const canonical = canonicalizeForFallback(normalized, path.posix);
+          return canonical ? [normalized, canonical] : [normalized];
+        }),
+      )
+    : null;
 
   const discoverRoots = async (target: RootDiscoveryTarget, signal?: AbortSignal): Promise<WorkspaceRootEntry[]> => {
     const cacheKey = `${target.provider_plugin_id}\0${target.capability}\0${target.method}`;
@@ -535,12 +692,18 @@ export function buildSeedAgentTools(
     const pathArgs = pathArgumentNames(descriptor.annotations);
     const rootTarget = workspaceScoped ? findRootDiscoveryTarget(descriptor, descriptors) : null;
 
+    const cancelMethod =
+      typeof descriptor.annotations?.['agent.cancel_method'] === 'string'
+        ? descriptor.annotations['agent.cancel_method'].trim()
+        : '';
+
     return defineTool({
       name,
       label: descriptor.display_name?.trim() || name,
       description: descriptor.description || `${descriptor.capability_id}.${descriptor.method}`,
       parameters,
-      async execute(_toolCallId, params, signal) {
+      executionMode: 'sequential',
+      async execute(toolCallId, params, signal) {
         const rawArgs =
           params && typeof params === 'object' && !Array.isArray(params) ? (params as Record<string, unknown>) : {};
         const nextArgs: Record<string, unknown> = { ...rawArgs };
@@ -660,6 +823,9 @@ export function buildSeedAgentTools(
             }
 
             if (expanded === '.') {
+              if (allowedAttachmentSet) {
+                throw Object.assign(new Error('Only attached files can be read in this run.'), { code: 'path_escape' });
+              }
               argsToResolve.push({ name: argName, absPath: baseDir });
               continue;
             }
@@ -691,7 +857,17 @@ export function buildSeedAgentTools(
                 absPath = relFromRawCwd ? path.posix.resolve(baseDir, relFromRawCwd) : baseDir;
               }
             }
+            if (allowedAttachmentSet) {
+              const canonicalTarget = useWin32 ? absPath : canonicalizeForFallback(absPath, path.posix) ?? absPath;
+              if (!allowedAttachmentSet.has(pathApi.normalize(absPath)) && !allowedAttachmentSet.has(canonicalTarget)) {
+                throw Object.assign(new Error('Only attached files can be read in this run.'), { code: 'path_escape' });
+              }
+            }
             argsToResolve.push({ name: argName, absPath });
+          }
+
+          if (allowedAttachmentSet && argsToResolve.length === 0) {
+            throw Object.assign(new Error('Only attached files can be read in this run.'), { code: 'path_escape' });
           }
 
           const matched = selectBestRootForPaths(
@@ -713,14 +889,78 @@ export function buildSeedAgentTools(
           });
         }
 
-        const output = await invoke({
-          provider_plugin_id: descriptor.provider_plugin_id,
-          capability: descriptor.capability_id,
-          method: descriptor.method,
-          arguments: nextArgs,
-          ...(options?.cwd ? { cwd: options.cwd } : {}),
-          signal,
-        });
+        const approval =
+          (descriptor.risk === 'write' || descriptor.risk === 'control') && options?.approve
+            ? await options.approve({
+                providerPluginId: descriptor.provider_plugin_id,
+                capability: descriptor.capability_id,
+                capabilityVersion: descriptor.capability_version ?? 1,
+                capabilityLabel: descriptor.capability_label || descriptor.capability_id,
+                method: descriptor.method,
+                methodLabel: descriptor.method_label || descriptor.method,
+                ...(descriptor.display_name_localized ? { displayName: descriptor.display_name_localized } : {}),
+                risk: descriptor.risk,
+                arguments: nextArgs,
+                displayArguments: rawArgs,
+                authorizationId: options.authId ?? '',
+                signal,
+              })
+            : undefined;
+
+        const requestId = randomUUID();
+        let rawOutput: unknown;
+        try {
+          const invocation = invoke({
+            provider_plugin_id: descriptor.provider_plugin_id,
+            capability: descriptor.capability_id,
+            method: descriptor.method,
+            arguments: nextArgs,
+            request_id: requestId,
+            ...(options?.cwd ? { cwd: options.cwd } : {}),
+            ...(options?.authId ? { auth_id: options.authId } : {}),
+            ...(options?.sessionId ? { session_id: options.sessionId } : {}),
+            ...(approval ? { approval } : {}),
+            signal,
+          });
+
+          let removeAbortListener: () => void = () => undefined;
+          rawOutput =
+            cancelMethod && signal
+              ? await Promise.race([
+                  invocation,
+                  new Promise<never>((_, reject) => {
+                    const onAbort = () => {
+                      void invoke({
+                        provider_plugin_id: descriptor.provider_plugin_id,
+                        capability: descriptor.capability_id,
+                        method: cancelMethod,
+                        arguments: { request_id: requestId },
+                        request_id: `${requestId}:cancel`,
+                        ...(options?.cwd ? { cwd: options.cwd } : {}),
+                        ...(options?.authId ? { auth_id: options.authId } : {}),
+                        ...(options?.sessionId ? { session_id: options.sessionId } : {}),
+                      })
+                        .catch(() => undefined)
+                        .finally(() => {
+                          const error = new Error('The tool call was aborted.');
+                          error.name = 'AbortError';
+                          reject(error);
+                        });
+                    };
+                    if (signal.aborted) onAbort();
+                    else {
+                      signal.addEventListener('abort', onAbort, { once: true });
+                      removeAbortListener = () => signal.removeEventListener('abort', onAbort);
+                    }
+                  }),
+                ]).finally(removeAbortListener)
+              : await invocation;
+        } catch (err) {
+          options?.onErrorReceipt?.(toolCallId, err);
+          throw err;
+        }
+
+        const { output, billingReceipt } = unwrapBilledToolOutput(rawOutput);
         const resourceDetails = await buildWorkspaceResourceDetails(
           descriptor,
           rawArgs,
@@ -730,9 +970,12 @@ export function buildSeedAgentTools(
         return {
           content: normalizePluginToolOutput(output, supportsImageInput),
           details: {
+            ...extractUntrustedOutputDetails(output),
+            ...buildResultPresentation(descriptor.annotations, output),
             provider_plugin_id: descriptor.provider_plugin_id,
             capability_id: descriptor.capability_id,
             method: descriptor.method,
+            ...(billingReceipt ? { billing_receipt: billingReceipt } : {}),
             ...resourceDetails,
           },
         };

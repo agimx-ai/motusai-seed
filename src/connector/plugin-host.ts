@@ -1314,7 +1314,10 @@ export class SeedPluginHost {
             entry_path: '',
             sidecars: [],
             permissions: [],
-            consumes: [{ match: { method_annotation: 'agent.tool', equals: true } }],
+            consumes: [
+              { match: { method_annotation: 'agent.tool', equals: true } },
+              { match: { method_annotation: 'agent.skill_source', equals: true } },
+            ],
             capabilities: [],
           }
         : isBuiltinWorkbench

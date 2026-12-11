@@ -12,8 +12,10 @@ import {
   type BuiltinAgentSettingsSnapshot,
 } from '../shared/agent-runtime.js';
 import { BuiltinMemoryStore } from './memory-store.mjs';
+import { installSystemProxyTransport } from './http-transport.mjs';
 import {
   createBuiltinModelRuntime,
+  ensureProxyAwareFetch,
   listAvailableModels,
   type SeedCloudModel,
 } from './model-runtime.mjs';
@@ -72,6 +74,7 @@ let modelRuntime: ModelRuntime | null = null;
 let memoryStore: BuiltinMemoryStore | null = null;
 let skillRegistry: BuiltinSkillRegistry | null = null;
 let sessionEngine: BuiltinAgentSessionEngine | null = null;
+let closeHttpTransport: (() => Promise<void>) | null = null;
 
 async function readStoredSetting(settingId: string): Promise<unknown> {
   return await invokeHost('seed.agent.storage.get', {
@@ -139,6 +142,12 @@ function normalizeMemoryMode(value: unknown): BuiltinAgentMemoryMode {
 
 async function startRuntime(config: BuiltinAgentRuntimeStartConfig): Promise<void> {
   startConfig = config;
+  ensureProxyAwareFetch();
+  if (!closeHttpTransport) {
+    closeHttpTransport = installSystemProxyTransport(
+      (url) => invokeHost('seed.network.resolve-proxy', { url }) as Promise<{ proxy: string }>,
+    );
+  }
   await mkdir(config.dataPath, { recursive: true });
   const [customModels, hostedSelection, dualModelRouting, memorySetting, cloudModels] = await Promise.all([
     readStoredSetting('custom-conversation-models').catch(() => undefined),
@@ -177,7 +186,11 @@ async function startRuntime(config: BuiltinAgentRuntimeStartConfig): Promise<voi
         method: input.method,
         arguments: input.arguments,
         ...(input.cwd ? { cwd: input.cwd } : {}),
-        request_id: randomUUID(),
+        ...(input.auth_id ? { auth_id: input.auth_id } : {}),
+        ...(input.session_id ? { session_id: input.session_id } : {}),
+        ...(input.approval ? { approval: input.approval } : {}),
+        include_billing: true,
+        request_id: input.request_id || randomUUID(),
       });
     },
     async (operation, signal) => {
@@ -193,6 +206,11 @@ async function startRuntime(config: BuiltinAgentRuntimeStartConfig): Promise<voi
         run_id: runId,
         event,
       }),
+    async () => {
+      const value = await invokeHost('seed.agent.skills.plugin_paths', {});
+      return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [];
+    },
+    () => emit({ type: 'skills.changed' }),
   );
   await sessionEngine.initialize();
   emit({ type: 'ready', piVersion: PI_CODING_AGENT_VERSION });
@@ -304,6 +322,7 @@ async function executeOperation(operation: BuiltinAgentOperation, signal: AbortS
       return { skills: await skillRegistry.summaries() };
     case 'skills.remove':
       await skillRegistry.remove(operation.id);
+      emit({ type: 'skills.changed' });
       return { skills: await skillRegistry.summaries() };
     case 'memory.view':
       return memoryStore.view();
@@ -323,6 +342,8 @@ async function executeOperation(operation: BuiltinAgentOperation, signal: AbortS
       return await sessionEngine.listSessions(operation);
     case 'sessions.rename':
       return await sessionEngine.renameSession(operation);
+    case 'sessions.set_model_selection':
+      return await sessionEngine.setSessionModelSelection(operation);
     case 'sessions.search':
       return await sessionEngine.searchSessions(operation);
     case 'sessions.delete':
@@ -333,6 +354,8 @@ async function executeOperation(operation: BuiltinAgentOperation, signal: AbortS
       return await sessionEngine.listPendingQuestionContexts(operation);
     case 'sessions.read_resource':
       return await sessionEngine.readSessionResource(operation);
+    case 'contexts.list':
+      return sessionEngine.listContexts(operation.owner_id);
     case 'contexts.delete':
       return await sessionEngine.deleteContext(operation);
     case 'events.append':
@@ -353,6 +376,8 @@ async function executeOperation(operation: BuiltinAgentOperation, signal: AbortS
       return await sessionEngine.answerRunQuestion(operation);
     case 'runs.respond_work_mode':
       return await sessionEngine.respondWorkModeRequest(operation);
+    case 'runs.respond_approval':
+      return await sessionEngine.respondCapabilityApproval(operation);
     case 'sessions.cancel_goal':
       return await sessionEngine.cancelGoal(operation);
     case 'workbench.generate_object':
@@ -370,6 +395,7 @@ async function handleCommand(command: BuiltinAgentRuntimeCommand) {
       pending.reject(
         Object.assign(new Error(command.error || 'Host service failed.'), {
           code: command.errorCode || 'host_service_failed',
+          ...(command.errorBilling !== undefined ? { billing: command.errorBilling } : {}),
         }),
       );
     }
@@ -412,6 +438,8 @@ async function handleCommand(command: BuiltinAgentRuntimeCommand) {
   if (command.type === 'stop') {
     for (const controller of activeCalls.values()) controller.abort(new Error('Agent runtime stopping.'));
     await sessionEngine?.shutdown().catch(() => undefined);
+    await closeHttpTransport?.().catch(() => undefined);
+    closeHttpTransport = null;
     process.exit(0);
   }
 }

@@ -24,6 +24,9 @@ import {
   LEGACY_AGENT_HARNESS_PLUGIN_ID,
   resolveAgentToolName,
   type BuiltinAgentOperation,
+  type BuiltinAgentPendingQuestion,
+  type BuiltinAgentQuestionResponseItem,
+  type BuiltinAgentRunState,
 } from '../shared/agent-runtime';
 import {
   pluginConfigurationKey,
@@ -910,7 +913,10 @@ export class SeedRuntime {
           throw new Error('本地客户端的逐次审批凭据请求无效。');
         }
         const consumer = this.runtimePlugins.find((plugin) => plugin.package_id === consumerPluginId);
-        if (!consumer?.permissions.includes('local.client-capability-approval')) return { allowed: false };
+        const isBuiltinAgent = consumerPluginId === BUILTIN_AGENT_STORAGE_ID;
+        if (!isBuiltinAgent && !consumer?.permissions.includes('local.client-capability-approval')) {
+          return { allowed: false };
+        }
         return { allowed: await this.verifyLocalClientCapabilityApproval(argumentsValue, consumer) };
       },
     ],
@@ -1156,6 +1162,11 @@ export class SeedRuntime {
       (ownerId, contextId, sessionId, runId, event) => {
         if (!this.stopping) {
           this.obsidianBridge.handleRunEvent(ownerId, contextId, sessionId, runId, event);
+        }
+      },
+      () => {
+        if (!this.stopping) {
+          this.emit({ type: 'agent.skills.changed' });
         }
       },
     );
@@ -2089,9 +2100,13 @@ export class SeedRuntime {
 
   private async verifyLocalClientCapabilityApproval(
     argumentsValue: Record<string, unknown>,
-    consumer: SeedPluginRuntimeDefinition,
+    consumer?: SeedPluginRuntimeDefinition,
   ) {
-    if (consumer.publisher_type !== 'official' || consumer.runtime_kind !== 'native-host') return false;
+    const consumerPluginId = String(argumentsValue.consumer_plugin_id || '');
+    const isBuiltinAgent = consumerPluginId === BUILTIN_AGENT_STORAGE_ID;
+    if (!isBuiltinAgent && (!consumer || consumer.publisher_type !== 'official' || consumer.runtime_kind !== 'native-host')) {
+      return false;
+    }
     const approval = argumentsValue.approval;
     const now = Date.now();
     for (const [id, expiresAt] of this.consumedLocalClientApprovalIds) {
@@ -2099,8 +2114,12 @@ export class SeedRuntime {
     }
     if (!approval) return false;
     const valid = validateLocalClientCapabilityApproval(argumentsValue, this.consumedLocalClientApprovalIds, now);
-    if (!valid || !(await this.store.hasLocalClientAuthorization(consumer.package_id, valid.authorizationId)))
-      return false;
+    if (!valid) return false;
+    const authorized = isBuiltinAgent
+      ? (await this.store.hasLocalClientAuthorization(BUILTIN_AGENT_STORAGE_ID, valid.authorizationId)) ||
+        (await this.store.hasLocalClientAuthorization(LEGACY_AGENT_HARNESS_PLUGIN_ID, valid.authorizationId))
+      : await this.store.hasLocalClientAuthorization(consumer!.package_id, valid.authorizationId);
+    if (!authorized) return false;
     this.consumedLocalClientApprovalIds.set(valid.id, valid.expiresAt);
     return true;
   }
@@ -4441,6 +4460,8 @@ export class SeedRuntime {
           .parse(args);
         return await this.agentRuntime.call({ type: 'sessions.read_resource', owner_id: packageId, ...input });
       }
+      case 'contexts.list':
+        return await this.agentRuntime.call({ type: 'contexts.list', owner_id: packageId });
       case 'contexts.delete': {
         const input = z.object({ context_id: z.string().min(1).max(256) }).parse(args);
         return await this.agentRuntime.call({ type: 'contexts.delete', owner_id: packageId, ...input });
@@ -4507,6 +4528,59 @@ export class SeedRuntime {
           })
           .parse(args);
         return await this.agentRuntime.call({ type: 'runs.events', owner_id: packageId, ...input });
+      }
+      case 'interactions.respond': {
+        const input = z
+          .object({
+            context_id: z.string().min(1).max(256),
+            session_id: z.string().min(1).max(256),
+            interaction_id: z.string().min(1).max(256),
+            kind: z.literal('question'),
+            answer: z.string().trim().min(1).max(20_000),
+          })
+          .parse(args);
+        const session = await this.agentRuntime.call<{
+          run?: BuiltinAgentRunState;
+          pending_question?: BuiltinAgentPendingQuestion;
+        }>({
+          type: 'sessions.get',
+          owner_id: packageId,
+          context_id: input.context_id,
+          session_id: input.session_id,
+        });
+        const pendingQuestion = session.run?.pending_question ?? session.pending_question;
+        if (!pendingQuestion || pendingQuestion.question_id !== input.interaction_id) {
+          throw Object.assign(new Error('Agent interaction is no longer pending or belongs to another caller.'), {
+            code: 'invalid_request',
+          });
+        }
+        const item = pendingQuestion.questions[0];
+        const isListedOption = Boolean(item?.options?.some((option) => option.label === input.answer));
+        const responseItems: BuiltinAgentQuestionResponseItem[] = item
+          ? [
+              {
+                question_id: item.id,
+                question: item.question,
+                selected: isListedOption ? [input.answer] : [],
+                ...(!isListedOption ? { other_text: input.answer } : {}),
+              },
+            ]
+          : [
+              {
+                question_id: input.interaction_id,
+                question: '',
+                selected: [],
+                other_text: input.answer,
+              },
+            ];
+        await this.agentRuntime.call({
+          type: 'runs.answer_question',
+          owner_id: packageId,
+          run_id: pendingQuestion.run_id,
+          question_id: input.interaction_id,
+          answers: responseItems,
+        });
+        return { responded: true };
       }
       case 'runs.cancel': {
         const input = z.object({ run_id: z.string().min(1).max(256) }).parse(args);
@@ -4794,12 +4868,17 @@ export class SeedRuntime {
       const locale = resolveSeedLocale(this.store.languagePreference());
       return this.listAuthorizedAgentToolEntries({ includeHidden: true }).map(({ plugin, capability, method, toolName }) => {
         const displayName = resolveSeedLocalizedText(method.display_name, locale, '').trim();
+        const capabilityLabel = resolveSeedLocalizedText(capability.description, locale, capability.id).trim();
         return {
           provider_plugin_id: plugin.package_id,
           capability_id: capability.id,
+          capability_version: capability.version,
+          capability_label: capabilityLabel || capability.id,
           method: method.name,
+          method_label: method.name,
           tool_name: toolName,
           ...(displayName ? { display_name: displayName } : {}),
+          ...(method.display_name ? { display_name_localized: method.display_name } : {}),
           description: resolveSeedLocalizedText(method.description, locale, `${capability.id}.${method.name}`),
           risk: method.risk,
           ...(method.inputSchema ? { input_schema: method.inputSchema } : {}),
@@ -4815,28 +4894,41 @@ export class SeedRuntime {
           method: z.string().min(1),
           arguments: z.record(z.string(), z.unknown()).default({}),
           cwd: z.string().min(1).max(1024).optional(),
+          auth_id: z.string().min(1).max(256).optional(),
+          session_id: z.string().min(1).max(256).optional(),
+          approval: z.record(z.string(), z.unknown()).optional(),
+          include_billing: z.boolean().optional(),
           request_id: z.string().min(1).optional(),
         })
         .parse(argumentsValue);
       const plugin = this.runtimePlugins.find(
         (candidate) => candidate.package_id === input.provider_plugin_id && this.pluginIsAuthorized(candidate.package_id),
       );
-      const declared = plugin
+      const capability = plugin
         ? this.pluginCapabilityCatalog
             .capabilities(plugin)
-            .find((capability) => capability.id === input.capability && capability.exposure !== 'local')
-            ?.methods.find(
-              (method) =>
-                method.name === input.method &&
-                method.annotations?.['agent.tool'] === true &&
-                (!method.platforms || method.platforms.some((platform) => platform === process.platform)),
-            )
+            .find((candidate) => candidate.id === input.capability && candidate.exposure !== 'local')
         : undefined;
+      const declared = capability?.methods.find(
+        (method) =>
+          method.name === input.method &&
+          (!method.platforms || method.platforms.some((platform) => platform === process.platform)) &&
+          (method.annotations?.['agent.tool'] === true ||
+            capability.methods.some(
+              (parent) =>
+                parent.annotations?.['agent.tool'] === true &&
+                parent.annotations?.['agent.cancel_method'] === method.name,
+            )),
+      );
       if (!declared) {
         throw Object.assign(new Error(`Tool ${input.capability}.${input.method} is unavailable or not opted in.`), {
           code: 'agent_tool_unavailable',
         });
       }
+      const invocationContext: Record<string, unknown> = {};
+      if (input.cwd) invocationContext.cwd = input.cwd;
+      if (input.auth_id) invocationContext.auth_id = input.auth_id;
+      if (input.session_id) invocationContext.session_id = input.session_id;
       return await this.connector.invokePluginCapability(
         BUILTIN_AGENT_STORAGE_ID,
         {
@@ -4844,11 +4936,53 @@ export class SeedRuntime {
           capability: input.capability,
           method: input.method,
           arguments: input.arguments,
-          ...(input.cwd ? { context: { cwd: input.cwd } } : {}),
+          ...(Object.keys(invocationContext).length > 0 ? { context: invocationContext } : {}),
+          ...(input.approval ? { approval: input.approval as import('@motus-ai/seed-sdk').SeedLocalClientCapabilityApproval } : {}),
+          ...(input.include_billing === true ? { include_billing: true } : {}),
           request_id: input.request_id || randomUUID(),
         },
         [BUILTIN_AGENT_STORAGE_ID],
       );
+    }
+    if (service === 'seed.agent.skills.plugin_paths') {
+      const discovered: string[] = [];
+      for (const plugin of this.runtimePlugins) {
+        if (!this.pluginIsAuthorized(plugin.package_id)) continue;
+        for (const capability of this.pluginCapabilityCatalog.capabilities(plugin)) {
+          if (capability.exposure === 'local') continue;
+          for (const method of capability.methods) {
+            if (method.annotations?.['agent.skill_source'] !== true) continue;
+            if (method.platforms && !method.platforms.some((platform) => platform === process.platform)) continue;
+            try {
+              const result = (await this.connector.invokePluginCapability(
+                BUILTIN_AGENT_STORAGE_ID,
+                {
+                  provider_plugin_id: plugin.package_id,
+                  capability: capability.id,
+                  method: method.name,
+                  arguments: {},
+                  request_id: randomUUID(),
+                },
+                [BUILTIN_AGENT_STORAGE_ID],
+              )) as { paths?: unknown };
+              if (Array.isArray(result?.paths)) {
+                for (const item of result.paths) {
+                  if (typeof item === 'string' && item.trim()) discovered.push(item.trim());
+                }
+              }
+            } catch (error) {
+              this.diagnostics.record({
+                level: 'warn',
+                source: 'main',
+                event: 'agent_runtime.skill_source_failed',
+                plugin_id: plugin.package_id,
+                message: error instanceof Error ? error.message : String(error),
+              });
+            }
+          }
+        }
+      }
+      return [...new Set(discovered)];
     }
     if (service === 'seed.agent.storage.get') {
       const settingId = z.string().min(1).max(128).parse(argumentsValue.setting_id);
@@ -4863,8 +4997,11 @@ export class SeedRuntime {
       return null;
     }
     if (service === 'seed.network.resolve-proxy') {
-      const url = z.string().url().parse(argumentsValue.url);
-      const proxy = await session.defaultSession.resolveProxy(url);
+      const url = new URL(z.string().max(2048).parse(argumentsValue.url));
+      if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) {
+        throw new Error('Proxy resolution requires an HTTP(S) URL without credentials.');
+      }
+      const proxy = await session.defaultSession.resolveProxy(url.origin);
       return { proxy };
     }
     if (service === 'seed.cloud.models') {
@@ -6592,6 +6729,39 @@ export class SeedRuntime {
       },
       request_work_mode: {
         display_name: { en_US: 'Request Work Mode', zh_Hans: '申请工作模式' },
+      },
+      get_current_time: {
+        display_name: { en_US: 'Read Current Time', zh_Hans: '获取当前时间' },
+      },
+      attachment_read: {
+        display_name: { en_US: 'Read Temporary Attachment', zh_Hans: '读取临时附件' },
+      },
+      read_skill_resource: {
+        display_name: { en_US: 'Read Skill Resource', zh_Hans: '读取 Skill 资源' },
+      },
+      skills_list: {
+        display_name: { en_US: 'List Skills', zh_Hans: '列出 Skills' },
+      },
+      skills_install: {
+        display_name: { en_US: 'Install Skill', zh_Hans: '安装 Skill' },
+      },
+      skills_remove: {
+        display_name: { en_US: 'Remove Skill', zh_Hans: '卸载 Skill' },
+      },
+      search_memories: {
+        display_name: { en_US: 'Search Global Memories', zh_Hans: '查找全局记忆' },
+      },
+      save_memory: {
+        display_name: { en_US: 'Save Global Memory', zh_Hans: '保存全局记忆' },
+      },
+      delete_memory: {
+        display_name: { en_US: 'Delete Global Memory', zh_Hans: '删除全局记忆' },
+      },
+      load_plugin_tools: {
+        display_name: { en_US: 'Load Plugin Tools', zh_Hans: '加载插件工具' },
+      },
+      start_new_conversation: {
+        display_name: { en_US: 'Start New Conversation', zh_Hans: '开启新对话' },
       },
     };
     for (const { plugin, method, toolName } of this.listAuthorizedAgentToolEntries()) {

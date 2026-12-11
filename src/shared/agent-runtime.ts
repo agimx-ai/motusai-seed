@@ -34,7 +34,26 @@ export type BuiltinAgentDualModelConfig = {
 };
 
 export type BuiltinAgentToolPolicy = 'default' | 'all' | 'read_only' | 'attachments_only' | 'chat' | 'none';
+export type BuiltinAgentApprovalMode = 'request_approval' | 'full_access';
+
+export type BuiltinAgentNextPrompt = {
+  run_id: string;
+  prompt: string;
+  execution_mode: 'chat' | 'agent';
+};
 export type BuiltinAgentExecutionMode = 'chat' | 'agent' | 'goal';
+export type BuiltinAgentPendingCapabilityApproval = {
+  id: string;
+  provider_plugin_id?: string;
+  capability: string;
+  capability_version: number;
+  capability_label: string;
+  method: string;
+  method_label: string;
+  display_name?: { en_US: string; zh_Hans: string };
+  risk: 'write' | 'control';
+  arguments: Record<string, unknown>;
+};
 export type BuiltinAgentGoalRequest = { kind: 'start' } | { kind: 'resume' };
 export type BuiltinAgentGoalCriterion = {
   description: string;
@@ -176,6 +195,18 @@ export type BuiltinAgentSessionMessage = {
   tool_images?: Array<{ data: string; mime_type: string; uri: string }>;
   tool_details?: Record<string, unknown>;
   tool_calls?: Array<{ id: string; name: string; input?: unknown }>;
+  annotations?: unknown[];
+  attachments?: unknown[];
+  skill_ids?: string[];
+  goal_state?: BuiltinAgentGoalState | null;
+  credits_charged?: number;
+  usage?: {
+    input_tokens: number;
+    output_tokens: number;
+    cache_read_tokens: number;
+    cache_write_tokens: number;
+    total_tokens: number;
+  };
 };
 
 export type BuiltinAgentSessionSummary = {
@@ -300,6 +331,7 @@ export type BuiltinAgentRunState = {
   execution_mode?: BuiltinAgentExecutionMode;
   pending_question?: BuiltinAgentPendingQuestion;
   pending_work_mode_request?: BuiltinAgentPendingWorkModeRequest;
+  pending_capability_approval?: BuiltinAgentPendingCapabilityApproval | null;
   goal?: BuiltinAgentGoalState | null;
 };
 
@@ -320,11 +352,14 @@ export type BuiltinAgentRunEvent = {
     | 'question.answered'
     | 'work_mode.requested'
     | 'work_mode.responded'
+    | 'approval.changed'
     | 'execution_mode.changed'
     | 'goal.changed'
     | 'queue.updated'
     | 'steering.delivered'
     | 'session.title_changed'
+    | 'next_prompt.changed'
+    | 'run.retrying'
     | 'run.completed'
     | 'run.failed'
     | 'run.cancelled';
@@ -409,6 +444,14 @@ export type BuiltinAgentOperation =
       title: string;
     }
   | {
+      type: 'sessions.set_model_selection';
+      owner_id: string;
+      context_id: string;
+      session_id: string;
+      model?: string;
+      thinking?: string;
+    }
+  | {
       type: 'sessions.search';
       owner_id: string;
       context_id: string;
@@ -438,6 +481,7 @@ export type BuiltinAgentOperation =
       session_id: string;
       uri: string;
     }
+  | { type: 'contexts.list'; owner_id: string }
   | {
       type: 'contexts.delete';
       owner_id: string;
@@ -471,6 +515,10 @@ export type BuiltinAgentOperation =
       build_mode?: WorkbenchBuildMode;
       question_mode?: BuiltinAgentQuestionMode;
       session_control?: BuiltinAgentSessionControl;
+      approval_mode?: BuiltinAgentApprovalMode;
+      auth_id?: string;
+      annotations?: unknown[];
+      prompt_attachments?: unknown[];
       append_system_prompt?: string;
       cwd?: string;
     }
@@ -522,6 +570,14 @@ export type BuiltinAgentOperation =
       allowed: boolean;
     }
   | {
+      type: 'runs.respond_approval';
+      owner_id: string;
+      run_id: string;
+      approval_id: string;
+      auth_id: string;
+      allowed: boolean;
+    }
+  | {
       type: 'sessions.cancel_goal';
       owner_id: string;
       context_id: string;
@@ -554,6 +610,7 @@ export type BuiltinAgentRuntimeCommand =
       result?: unknown;
       error?: string;
       errorCode?: string;
+      errorBilling?: unknown;
     }
   | { type: 'stop' };
 
@@ -587,6 +644,7 @@ export type BuiltinAgentRuntimeEvent =
       run_id: string;
       event: BuiltinAgentRunEvent;
     }
+  | { type: 'skills.changed' }
   | {
       type: 'diagnostic';
       event: string;

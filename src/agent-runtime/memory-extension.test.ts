@@ -1,0 +1,103 @@
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { GlobalMemoryExtension, memoryContextType } from './memory-extension.mjs';
+import { BuiltinMemoryStore } from './memory-store.mjs';
+
+const tempDirs: string[] = [];
+
+afterEach(async () => {
+  while (tempDirs.length) {
+    await rm(tempDirs.pop()!, { recursive: true, force: true });
+  }
+});
+
+describe('global memory extension', () => {
+  it('verifies request_quote against current prompt, recalls entries cleanly, and disables all memory when shared', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'seed-memory-ext-'));
+    tempDirs.push(root);
+    const store = new BuiltinMemoryStore(join(root, 'memory', 'state.json'));
+    await store.initialize('manual');
+
+    const ext = new GlobalMemoryExtension({
+      store,
+      mode: () => store.getMode(),
+    });
+    const byName = new Map(ext.tools.map((t) => [t.name, t]));
+    const contextHandlers: Array<(event: any) => Promise<any>> = [];
+    const beforeStartHandlers: Array<(event: any) => Promise<any>> = [];
+    ext.factory({
+      on(event: string, fn: any) {
+        if (event === 'context') contextHandlers.push(fn);
+        if (event === 'before_agent_start') beforeStartHandlers.push(fn);
+      },
+    } as any);
+
+    ext.begin(await ext.token(), '以后请记住：我偏好简洁的中文表格总结。', {
+      kind: 'conversation',
+      session_id: 's1',
+      run_id: 'r1',
+    });
+
+    await expect(
+      byName.get('save_memory')!.execute(
+        'tc-1',
+        { content: '偏好中文表格', request_quote: '不在用户输入里的伪造引用', category: 'preference' },
+        undefined,
+        undefined,
+        undefined as never,
+      ),
+    ).rejects.toThrow(/explicit current user request/);
+
+    const saved = await byName.get('save_memory')!.execute(
+      'tc-2',
+      {
+        content: '偏好简洁的中文表格总结',
+        request_quote: '记住：我偏好简洁的中文表格总结',
+        category: 'preference',
+      },
+      undefined,
+      undefined,
+      undefined as never,
+    );
+    expect(saved.details).toMatchObject({ saved: true, revision: 1 });
+
+    const beforeRes = await beforeStartHandlers[0]!({ systemPrompt: 'BASE' });
+    expect(beforeRes.systemPrompt).toContain('Global memory mode: manual.');
+
+    const ctxRes = await contextHandlers[0]!({
+      messages: [{ role: 'user', content: '总结一下', timestamp: 1 }],
+    });
+    expect(ctxRes.messages[0]).toMatchObject({
+      role: 'custom',
+      customType: memoryContextType,
+    });
+    expect(ctxRes.messages[0].content).toContain('偏好简洁的中文表格总结');
+
+    // Shared context disables memory recall & search
+    ext.begin(undefined, 'hello', { kind: 'conversation', session_id: 's2', run_id: 'r2' }, false);
+    const sharedBefore = await beforeStartHandlers[0]!({ systemPrompt: 'BASE' });
+    expect(sharedBefore).toBeUndefined();
+    const sharedCtx = await contextHandlers[0]!({
+      messages: [{ role: 'user', content: 'hi', timestamp: 2 }],
+    });
+    expect(sharedCtx.messages).toHaveLength(1);
+    await expect(
+      byName.get('search_memories')!.execute('tc-3', {}, undefined, undefined, undefined as never),
+    ).rejects.toThrow(/disabled or unavailable/);
+  });
+
+  it('marks corrupt memory files unavailable instead of throwing or wiping existing data', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'seed-memory-corrupt-'));
+    tempDirs.push(root);
+    const file = join(root, 'memory', 'state.json');
+    await (await import('node:fs/promises')).mkdir(join(root, 'memory'), { recursive: true });
+    await writeFile(file, '{corrupt json', 'utf8');
+
+    const store = new BuiltinMemoryStore(file);
+    await store.initialize('manual');
+    expect(store.status().available).toBe(false);
+    expect(store.formatForSystemPrompt()).toBe('');
+  });
+});

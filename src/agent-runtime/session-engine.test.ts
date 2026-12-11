@@ -1,4 +1,4 @@
-import { access, mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
+import { access, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { createAssistantMessageEventStream, getSystemMessageText } from '@earendil-works/pi-ai';
@@ -1678,6 +1678,993 @@ describe('builtin agent session-engine multimodal behavior', () => {
       await engine.shutdown();
     } finally {
       await rm(dataPath, { recursive: true, force: true }).catch(() => undefined);
+    }
+  });
+
+  it('requires per-call client capability approval in request_approval mode and passes approval token to invoker', async () => {
+    const dataPath = await mkdtemp(join(tmpdir(), 'seed-session-approval-'));
+    try {
+      const config = normalizeBrainConfig(
+        {
+          default_profile_id: 'oai',
+          profiles: [{ id: 'oai', provider: 'openai', model: 'gpt-4o', api_key: 'sk-oai' }],
+        },
+        [],
+      );
+      const memory = new BuiltinMemoryStore(join(dataPath, 'memory', 'state.json'));
+      await memory.initialize('manual');
+      const skills = new BuiltinSkillRegistry(dataPath);
+      await skills.initialize();
+      const modelRuntime = await createBuiltinModelRuntime({ config, dataPath, cloudModels: [] });
+
+      const descriptors = [
+        {
+          provider_plugin_id: 'builtin.files',
+          capability_id: 'files',
+          capability_version: 1,
+          method: 'write_file',
+          tool_name: 'write_file',
+          description: 'Write file',
+          risk: 'write' as const,
+          input_schema: { type: 'object', properties: { path: { type: 'string' }, content: { type: 'string' } }, required: ['path', 'content'] },
+        },
+      ];
+      const invocations: Array<{ method: string; approval?: unknown; auth_id?: string }> = [];
+      const runEvents: Array<{ type: string; payload: Record<string, unknown> }> = [];
+      const engine = new BuiltinAgentSessionEngine(
+        dataPath,
+        () => config,
+        async () => modelRuntime,
+        memory,
+        skills,
+        vi.fn(),
+        async () => descriptors,
+        async (call) => {
+          invocations.push({ method: call.method, approval: call.approval, auth_id: call.auth_id });
+          return { ok: true };
+        },
+        undefined,
+        (_ownerId, _ctxId, _sessId, _runId, event) => {
+          runEvents.push({ type: event.type, payload: event.payload });
+        },
+      );
+      await engine.initialize();
+
+      const opened = await engine.openSession({
+        owner_id: 'local.obsidian',
+        profile: 'general',
+        context_id: 'vault-approval',
+        cwd: dataPath,
+      });
+
+      const titleSpy = vi.spyOn(modelRuntime, 'completeSimple').mockResolvedValue({
+        role: 'assistant',
+        content: [{ type: 'text', text: '{"title":"写入文件审批"}' }],
+        api: 'openai-completions',
+        provider: 'openai',
+        model: 'gpt-4o',
+        usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 2, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+        stopReason: 'stop',
+        timestamp: Date.now(),
+      });
+      let turn = 0;
+      const streamSpy = vi.spyOn(modelRuntime, 'streamSimple').mockImplementation((model) => {
+        turn += 1;
+        const stream = createAssistantMessageEventStream();
+        queueMicrotask(() => {
+          const finalMsg = {
+            role: 'assistant' as const,
+            content:
+              turn === 1
+                ? [{ type: 'toolCall' as const, id: 'tc-write-1', name: 'write_file', arguments: { path: 'a.md', content: 'hi' } }]
+                : [{ type: 'text' as const, text: '写入完成。' }],
+            api: model.api,
+            provider: model.provider,
+            model: model.id,
+            usage: { input: 5, output: 10, cacheRead: 0, cacheWrite: 0, totalTokens: 15, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+            stopReason: turn === 1 ? ('toolUse' as const) : ('stop' as const),
+            timestamp: Date.now(),
+          };
+          stream.push({ type: 'start', partial: finalMsg as never });
+          stream.push({ type: 'done', reason: turn === 1 ? 'toolUse' : 'stop', message: finalMsg as never });
+          stream.end();
+        });
+        return stream;
+      });
+
+      const submitted = await engine.submitMessage({
+        owner_id: 'local.obsidian',
+        profile: 'general',
+        context_id: 'vault-approval',
+        session_id: opened.session_id,
+        text: '写入 a.md',
+        execution_mode: 'agent',
+        approval_mode: 'request_approval',
+        auth_id: 'obsidian-auth-1',
+        tool_policy: 'default',
+        cwd: dataPath,
+      });
+
+      await vi.waitFor(() => {
+        expect(engine.getRun('local.obsidian', submitted.run_id).pending_capability_approval?.method).toBe('write_file');
+      });
+      expect(invocations).toHaveLength(0);
+      await expect(
+        engine.steerRun({ owner_id: 'local.obsidian', run_id: submitted.run_id, text: 'wait' }),
+      ).rejects.toMatchObject({ code: 'invalid_request' });
+
+      const approvalId = engine.getRun('local.obsidian', submitted.run_id).pending_capability_approval!.id;
+      await engine.respondCapabilityApproval({
+        owner_id: 'local.obsidian',
+        run_id: submitted.run_id,
+        approval_id: approvalId,
+        auth_id: 'obsidian-auth-1',
+        allowed: true,
+      });
+
+      const finished = await engine.waitForRun('local.obsidian', submitted.run_id, 5_000);
+      expect(finished.status).toBe('completed');
+      expect(invocations).toHaveLength(1);
+      expect(invocations[0]).toMatchObject({
+        method: 'write_file',
+        auth_id: 'obsidian-auth-1',
+        approval: { id: approvalId, auth_id: 'obsidian-auth-1', method: 'write_file' },
+      });
+      expect(runEvents.some((e) => e.type === 'approval.changed')).toBe(true);
+
+      streamSpy.mockRestore();
+      titleSpy.mockRestore();
+      await engine.shutdown();
+    } finally {
+      await rm(dataPath, { recursive: true, force: true }).catch(() => undefined);
+    }
+  });
+
+  it('wires memory tools and recall for private sessions while isolating visibility=shared contexts', async () => {
+    const dataPath = await mkdtemp(join(tmpdir(), 'seed-session-memory-'));
+    try {
+      const config = normalizeBrainConfig(
+        {
+          default_profile_id: 'oai',
+          profiles: [{ id: 'oai', provider: 'openai', model: 'gpt-4o', api_key: 'sk-oai' }],
+        },
+        [],
+      );
+      const memory = new BuiltinMemoryStore(join(dataPath, 'memory', 'state.json'));
+      await memory.initialize('manual');
+      await memory.add({ content: 'Private secret preference', category: 'preference', source: { kind: 'management' } });
+      const skills = new BuiltinSkillRegistry(dataPath);
+      await skills.initialize();
+      const modelRuntime = await createBuiltinModelRuntime({ config, dataPath, cloudModels: [] });
+
+      const engine = new BuiltinAgentSessionEngine(
+        dataPath,
+        () => config,
+        async () => modelRuntime,
+        memory,
+        skills,
+        vi.fn(),
+      );
+      await engine.initialize();
+
+      const privateCtx = await engine.openSession({
+        owner_id: 'local.obsidian',
+        profile: 'general',
+        context_id: 'vault-private',
+        visibility: 'private',
+        cwd: dataPath,
+      });
+      const sharedCtx = await engine.openSession({
+        owner_id: 'com.motusai.wecom',
+        profile: 'plugin-channel',
+        context_id: 'group-shared',
+        visibility: 'shared',
+        cwd: dataPath,
+      });
+
+      const titleSpy = vi.spyOn(modelRuntime, 'completeSimple').mockResolvedValue({
+        role: 'assistant',
+        content: [{ type: 'text', text: '{"title":"记忆隔离测试"}' }],
+        api: 'openai-completions',
+        provider: 'openai',
+        model: 'gpt-4o',
+        usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 2, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+        stopReason: 'stop',
+        timestamp: Date.now(),
+      });
+
+      const observedContexts: Array<{ serialized: string }> = [];
+      let callCount = 0;
+      const streamSpy = vi.spyOn(modelRuntime, 'streamSimple').mockImplementation((model, context) => {
+        callCount += 1;
+        observedContexts.push({ serialized: JSON.stringify(context.messages) });
+        const stream = createAssistantMessageEventStream();
+        queueMicrotask(() => {
+          const finalMsg = {
+            role: 'assistant' as const,
+            content:
+              callCount === 1
+                ? [
+                    {
+                      type: 'toolCall' as const,
+                      id: 'tc-mem-save',
+                      name: 'save_memory',
+                      arguments: {
+                        content: '用户希望报告使用条列式结构',
+                        request_quote: '记住：报告使用条列式结构',
+                        category: 'convention',
+                      },
+                    },
+                  ]
+                : [{ type: 'text' as const, text: '已处理。' }],
+            api: model.api,
+            provider: model.provider,
+            model: model.id,
+            usage: { input: 5, output: 10, cacheRead: 0, cacheWrite: 0, totalTokens: 15, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+            stopReason: callCount === 1 ? ('toolUse' as const) : ('stop' as const),
+            timestamp: Date.now(),
+          };
+          stream.push({ type: 'start', partial: finalMsg as never });
+          stream.push({ type: 'done', reason: callCount === 1 ? 'toolUse' : 'stop', message: finalMsg as never });
+          stream.end();
+        });
+        return stream;
+      });
+
+      const privateRun = await engine.submitMessage({
+        owner_id: 'local.obsidian',
+        profile: 'general',
+        context_id: 'vault-private',
+        session_id: privateCtx.session_id,
+        text: '记住：报告使用条列式结构',
+        cwd: dataPath,
+      });
+      await engine.waitForRun('local.obsidian', privateRun.run_id, 5_000);
+      expect(observedContexts[0]?.serialized).toContain('Private secret preference');
+      expect(observedContexts[0]?.serialized).toContain('save_memory');
+      expect(memory.list().some((e) => e.content === '用户希望报告使用条列式结构')).toBe(true);
+
+      callCount = 99;
+      observedContexts.length = 0;
+      const sharedRun = await engine.submitMessage({
+        owner_id: 'com.motusai.wecom',
+        profile: 'plugin-channel',
+        context_id: 'group-shared',
+        session_id: sharedCtx.session_id,
+        text: '大家好',
+        cwd: dataPath,
+      });
+      await engine.waitForRun('com.motusai.wecom', sharedRun.run_id, 5_000);
+      expect(observedContexts[0]?.serialized).not.toContain('Private secret preference');
+      expect(observedContexts[0]?.serialized).not.toContain('save_memory');
+      expect(observedContexts[0]?.serialized).not.toContain('search_memories');
+
+      streamSpy.mockRestore();
+      titleSpy.mockRestore();
+      await engine.shutdown();
+    } finally {
+      await rm(dataPath, { recursive: true, force: true }).catch(() => undefined);
+    }
+  });
+
+  it('injects available_skills catalog, plugin skill sources, read_skill_resource, and selected-skills wrapper', async () => {
+    const dataPath = await mkdtemp(join(tmpdir(), 'seed-session-skills-'));
+    try {
+      const config = normalizeBrainConfig(
+        {
+          default_profile_id: 'oai',
+          profiles: [{ id: 'oai', provider: 'openai', model: 'gpt-4o', api_key: 'sk-oai' }],
+        },
+        [],
+      );
+      const memory = new BuiltinMemoryStore(join(dataPath, 'memory', 'state.json'));
+      await memory.initialize('manual');
+      const skills = new BuiltinSkillRegistry(dataPath);
+      await skills.initialize();
+      await mkdir(join(skills.rootPath(), 'daily-summary'), { recursive: true });
+      await writeFile(
+        join(skills.rootPath(), 'daily-summary', 'SKILL.md'),
+        '---\nname: daily-summary\ndescription: Summarize daily notes\n---\n\n# Daily Summary\nUse bullet points.\n',
+        'utf8',
+      );
+      const pluginSkillDir = join(dataPath, 'ext-plugin', 'iq-protocol');
+      await mkdir(pluginSkillDir, { recursive: true });
+      const pluginSkillPath = join(pluginSkillDir, 'SKILL.md');
+      await writeFile(
+        pluginSkillPath,
+        '---\nname: iq-protocol\ndescription: Plugin bundled IQ skill\n---\n\n# IQ\nSecret bundled body\n',
+        'utf8',
+      );
+
+      const modelRuntime = await createBuiltinModelRuntime({ config, dataPath, cloudModels: [] });
+      const engine = new BuiltinAgentSessionEngine(
+        dataPath,
+        () => config,
+        async () => modelRuntime,
+        memory,
+        skills,
+        vi.fn(),
+        async () => [],
+        undefined,
+        undefined,
+        undefined,
+        async () => [pluginSkillPath],
+      );
+      await engine.initialize();
+
+      const opened = await engine.openSession({
+        owner_id: 'local.obsidian',
+        profile: 'general',
+        context_id: 'vault-skills',
+        cwd: dataPath,
+      });
+
+      const titleSpy = vi.spyOn(modelRuntime, 'completeSimple').mockResolvedValue({
+        role: 'assistant',
+        content: [{ type: 'text', text: '{"title":"技能读取测试"}' }],
+        api: 'openai-completions',
+        provider: 'openai',
+        model: 'gpt-4o',
+        usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 2, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+        stopReason: 'stop',
+        timestamp: Date.now(),
+      });
+
+      let turn = 0;
+      let observedSystem = '';
+      const observedMessagesPerTurn: string[] = [];
+      const streamSpy = vi.spyOn(modelRuntime, 'streamSimple').mockImplementation((model, context) => {
+        turn += 1;
+        if (turn === 1) {
+          const sysMsg = context.messages.find((m) => m.role === 'system');
+          observedSystem = sysMsg ? getSystemMessageText(sysMsg as Parameters<typeof getSystemMessageText>[0]) : '';
+        }
+        observedMessagesPerTurn.push(JSON.stringify(context.messages));
+        const stream = createAssistantMessageEventStream();
+        queueMicrotask(() => {
+          const finalMsg = {
+            role: 'assistant' as const,
+            content:
+              turn === 1
+                ? [
+                    {
+                      type: 'toolCall' as const,
+                      id: 'tc-skill-read',
+                      name: 'read_skill_resource',
+                      arguments: { path: pluginSkillPath },
+                    },
+                  ]
+                : [{ type: 'text' as const, text: '已读取 IQ 技能。' }],
+            api: model.api,
+            provider: model.provider,
+            model: model.id,
+            usage: { input: 5, output: 10, cacheRead: 0, cacheWrite: 0, totalTokens: 15, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+            stopReason: turn === 1 ? ('toolUse' as const) : ('stop' as const),
+            timestamp: Date.now(),
+          };
+          stream.push({ type: 'start', partial: finalMsg as never });
+          stream.push({ type: 'done', reason: turn === 1 ? 'toolUse' : 'stop', message: finalMsg as never });
+          stream.end();
+        });
+        return stream;
+      });
+
+      const run = await engine.submitMessage({
+        owner_id: 'local.obsidian',
+        profile: 'general',
+        context_id: 'vault-skills',
+        session_id: opened.session_id,
+        text: '按技能生成方案',
+        skill_ids: ['daily-summary'],
+        cwd: dataPath,
+      });
+
+      const finished = await engine.waitForRun('local.obsidian', run.run_id, 5_000);
+      expect(finished.status).toBe('completed');
+      expect(observedSystem).toContain('<available_skills>');
+      expect(observedSystem).toContain('iq-protocol');
+      expect(observedSystem).toContain('Use read_skill_resource to load');
+      expect(observedMessagesPerTurn[0]).toContain('motusai:selected-skills');
+      expect(observedMessagesPerTurn[1]).toContain('Secret bundled body');
+
+      streamSpy.mockRestore();
+      titleSpy.mockRestore();
+      await engine.shutdown();
+    } finally {
+      await rm(dataPath, { recursive: true, force: true }).catch(() => undefined);
+    }
+  });
+
+  it('supports general free-text ask_user, attachment_read temp attachments, and persisted v3 annotations in general sessions', async () => {
+    const dataPath = await mkdtemp(join(tmpdir(), 'seed-session-general-parity-'));
+    try {
+      const config = normalizeBrainConfig(
+        {
+          default_profile_id: 'ds-text',
+          profiles: [{ id: 'ds-text', provider: 'deepseek', model: 'deepseek-v4-pro', api_key: 'sk-ds' }],
+        },
+        [],
+      );
+      const memory = new BuiltinMemoryStore(join(dataPath, 'memory', 'state.json'));
+      await memory.initialize('manual');
+      const skills = new BuiltinSkillRegistry(dataPath);
+      await skills.initialize();
+      await mkdir(join(dataPath, 'attachments'), { recursive: true });
+      const attachmentId = '33333333-3333-4333-8333-333333333333';
+      await writeFile(join(dataPath, 'attachments', `${attachmentId}.bin`), 'Line A\nLine B', 'utf8');
+      await writeFile(
+        join(dataPath, 'attachments', `${attachmentId}.json`),
+        JSON.stringify({
+          id: attachmentId,
+          auth_id: 'auth-obs',
+          name: 'brief.txt',
+          mime_type: 'text/plain',
+          size: 13,
+          created_at: new Date().toISOString(),
+          expires_at: new Date(Date.now() + 60_000).toISOString(),
+        }),
+        'utf8',
+      );
+
+      const modelRuntime = await createBuiltinModelRuntime({ config, dataPath, cloudModels: [] });
+      const engine = new BuiltinAgentSessionEngine(
+        dataPath,
+        () => config,
+        async () => modelRuntime,
+        memory,
+        skills,
+        vi.fn(),
+      );
+      await engine.initialize();
+
+      const opened = await engine.openSession({
+        owner_id: 'local.obsidian',
+        profile: 'general',
+        context_id: 'vault-parity',
+        cwd: dataPath,
+      });
+
+      const titleSpy = vi.spyOn(modelRuntime, 'completeSimple').mockResolvedValue({
+        role: 'assistant',
+        content: [{ type: 'text', text: '{"title":"通用附件与标注"}' }],
+        api: 'openai-completions',
+        provider: 'openai',
+        model: 'deepseek-v4-pro',
+        usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 2, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+        stopReason: 'stop',
+        timestamp: Date.now(),
+      });
+
+      const observedContexts: string[] = [];
+      let turn = 0;
+      const streamSpy = vi.spyOn(modelRuntime, 'streamSimple').mockImplementation((model, context) => {
+        turn += 1;
+        observedContexts.push(JSON.stringify(context.messages));
+        const stream = createAssistantMessageEventStream();
+        queueMicrotask(() => {
+          const finalMsg = {
+            role: 'assistant' as const,
+            content:
+              turn === 1
+                ? [{ type: 'toolCall' as const, id: 'tc-att-1', name: 'attachment_read', arguments: { attachment_id: attachmentId } }]
+                : turn === 2
+                  ? [{ type: 'toolCall' as const, id: 'tc-ask-free', name: 'ask_user', arguments: { question: '请填写目标笔记名' } }]
+                  : [{ type: 'text' as const, text: '已结合附件与标注处理完成。' }],
+            api: model.api,
+            provider: model.provider,
+            model: model.id,
+            usage: { input: 5, output: 10, cacheRead: 0, cacheWrite: 0, totalTokens: 15, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+            stopReason: turn < 3 ? ('toolUse' as const) : ('stop' as const),
+            timestamp: Date.now(),
+          };
+          stream.push({ type: 'start', partial: finalMsg as never });
+          stream.push({ type: 'done', reason: turn < 3 ? 'toolUse' : 'stop', message: finalMsg as never });
+          stream.end();
+        });
+        return stream;
+      });
+
+      const submitted = await engine.submitMessage({
+        owner_id: 'local.obsidian',
+        profile: 'general',
+        context_id: 'vault-parity',
+        session_id: opened.session_id,
+        text: '请处理这两个文件',
+        auth_id: 'auth-obs',
+        prompt_attachments: [
+          { source: 'temporary', attachment_id: attachmentId, name: 'brief.txt', mime_type: 'text/plain', size: 13 },
+          { source: 'workspace', path: join(dataPath, 'pic.png'), name: 'pic.png', mime_type: 'image/png', size: 120 },
+        ],
+        annotations: [
+          {
+            id: 'ann-v3',
+            path: 'notes/plan.md',
+            file_name: 'plan.md',
+            file_mtime: 100,
+            view_type: 'markdown',
+            comment: 'Need update',
+            target: { type: 'text', text: 'target excerpt', source_range: { from: { line: 1, ch: 0 }, to: { line: 1, ch: 5 } } },
+          },
+        ],
+        cwd: dataPath,
+      });
+
+      await vi.waitFor(() => {
+        expect(engine.getRun('local.obsidian', submitted.run_id).pending_question).toBeTruthy();
+      });
+      const pendingQ = engine.getRun('local.obsidian', submitted.run_id).pending_question!;
+      expect(pendingQ.questions[0]?.options).toEqual([]);
+      await engine.answerRunQuestion({
+        owner_id: 'local.obsidian',
+        run_id: submitted.run_id,
+        question_id: pendingQ.question_id,
+        answers: [{ question_id: pendingQ.questions[0]!.id, question: '请填写目标笔记名', selected: [], other_text: 'final.md' }],
+      });
+
+      const finished = await engine.waitForRun('local.obsidian', submitted.run_id, 5_000);
+      expect(finished.status).toBe('completed');
+      expect(observedContexts[0]).not.toContain('workbench_list_local_file');
+      expect(observedContexts[0]).toContain('read_with=\\"attachment_read\\"');
+      expect(observedContexts[0]).toContain('read_with=\\"unavailable\\"');
+      expect(observedContexts[1]).toContain('Line A');
+
+      const state = await engine.getSession({
+        owner_id: 'local.obsidian',
+        context_id: 'vault-parity',
+        session_id: opened.session_id,
+      });
+      const userMsg = state.messages.find((m) => m.role === 'user');
+      expect(userMsg?.text).toBe('请处理这两个文件');
+      expect(userMsg?.attachments).toHaveLength(2);
+      expect(userMsg?.annotations).toMatchObject([
+        {
+          id: 'ann-v3',
+          path: 'notes/plan.md',
+          target: { type: 'text', source_range: { from: { line: 1, ch: 0 }, to: { line: 1, ch: 5 } } },
+        },
+      ]);
+
+      streamSpy.mockRestore();
+      titleSpy.mockRestore();
+      await engine.shutdown();
+    } finally {
+      await rm(dataPath, { recursive: true, force: true }).catch(() => undefined);
+    }
+  });
+
+  it('persists session model and thinking selection across restart and provides get_current_time in general runs', async () => {
+    const dataPath = await mkdtemp(join(tmpdir(), 'seed-session-model-time-'));
+    try {
+      const config = normalizeBrainConfig(
+        {
+          default_profile_id: 'oai-4o',
+          profiles: [
+            { id: 'oai-4o', provider: 'openai', model: 'gpt-4o', api_key: 'sk-1' },
+            { id: 'oai-o3', provider: 'openai', model: 'o3', api_key: 'sk-1' },
+          ],
+        },
+        [],
+      );
+      const memory = new BuiltinMemoryStore(join(dataPath, 'memory', 'state.json'));
+      await memory.initialize('manual');
+      const skills = new BuiltinSkillRegistry(dataPath);
+      await skills.initialize();
+      const modelRuntime = await createBuiltinModelRuntime({ config, dataPath, cloudModels: [] });
+
+      const engine = new BuiltinAgentSessionEngine(
+        dataPath,
+        () => config,
+        async () => modelRuntime,
+        memory,
+        skills,
+        vi.fn(),
+      );
+      await engine.initialize();
+      const opened = await engine.openSession({
+        owner_id: 'local.obsidian',
+        profile: 'general',
+        context_id: 'vault-model',
+        cwd: dataPath,
+      });
+
+      await engine.setSessionModelSelection({
+        owner_id: 'local.obsidian',
+        context_id: 'vault-model',
+        session_id: opened.session_id,
+        model: 'oai-o3',
+        thinking: 'high',
+      });
+
+      const titleSpy = vi.spyOn(modelRuntime, 'completeSimple').mockResolvedValue({
+        role: 'assistant',
+        content: [{ type: 'text', text: '{"title":"时间查询"}' }],
+        api: 'openai-completions',
+        provider: 'openai',
+        model: 'o3',
+        usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 2, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+        stopReason: 'stop',
+        timestamp: Date.now(),
+      });
+      let turn = 0;
+      const observedTimeOutputs: string[] = [];
+      const streamSpy = vi.spyOn(modelRuntime, 'streamSimple').mockImplementation((model, context) => {
+        turn += 1;
+        if (turn === 2) observedTimeOutputs.push(JSON.stringify(context.messages));
+        const stream = createAssistantMessageEventStream();
+        queueMicrotask(() => {
+          const finalMsg = {
+            role: 'assistant' as const,
+            content:
+              turn === 1
+                ? [{ type: 'toolCall' as const, id: 'tc-now', name: 'get_current_time', arguments: {} }]
+                : [{ type: 'text' as const, text: '现在是白天。' }],
+            api: model.api,
+            provider: model.provider,
+            model: model.id,
+            usage: { input: 5, output: 10, cacheRead: 0, cacheWrite: 0, totalTokens: 15, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+            stopReason: turn === 1 ? ('toolUse' as const) : ('stop' as const),
+            timestamp: Date.now(),
+          };
+          stream.push({ type: 'start', partial: finalMsg as never });
+          stream.push({ type: 'done', reason: turn === 1 ? 'toolUse' : 'stop', message: finalMsg as never });
+          stream.end();
+        });
+        return stream;
+      });
+
+      const run = await engine.submitMessage({
+        owner_id: 'local.obsidian',
+        profile: 'general',
+        context_id: 'vault-model',
+        session_id: opened.session_id,
+        text: '现在几点？',
+        model: 'oai-o3',
+        thinking: 'high',
+        cwd: dataPath,
+      });
+      await engine.waitForRun('local.obsidian', run.run_id, 5_000);
+      expect(observedTimeOutputs[0]).toContain('utc_offset');
+      streamSpy.mockRestore();
+      titleSpy.mockRestore();
+      await engine.shutdown();
+
+      // Simulate Seed restart with a fresh engine instance reading persisted JSONL
+      const engineAfterRestart = new BuiltinAgentSessionEngine(
+        dataPath,
+        () => config,
+        async () => modelRuntime,
+        memory,
+        skills,
+        vi.fn(),
+      );
+      await engineAfterRestart.initialize();
+      const restored = await engineAfterRestart.getSession({
+        owner_id: 'local.obsidian',
+        context_id: 'vault-model',
+        session_id: opened.session_id,
+      });
+      expect(restored.model_profile_id).toBe('oai-o3');
+      expect(restored.thinking_level).toBe('high');
+      await engineAfterRestart.shutdown();
+    } finally {
+      await rm(dataPath, { recursive: true, force: true }).catch(() => undefined);
+    }
+  });
+
+  it('lists owner contexts, switches sessions via session_control=agent, and recovers dangling work_mode requests', async () => {
+    const dataPath = await mkdtemp(join(tmpdir(), 'seed-session-ctrl-'));
+    try {
+      const config = normalizeBrainConfig(
+        {
+          default_profile_id: 'oai',
+          profiles: [{ id: 'oai', provider: 'openai', model: 'gpt-4o', api_key: 'sk-oai' }],
+        },
+        [],
+      );
+      const memory = new BuiltinMemoryStore(join(dataPath, 'memory', 'state.json'));
+      await memory.initialize('manual');
+      const skills = new BuiltinSkillRegistry(dataPath);
+      await skills.initialize();
+      const modelRuntime = await createBuiltinModelRuntime({ config, dataPath, cloudModels: [] });
+
+      const engine = new BuiltinAgentSessionEngine(
+        dataPath,
+        () => config,
+        async () => modelRuntime,
+        memory,
+        skills,
+        vi.fn(),
+      );
+      await engine.initialize();
+
+      const opened = await engine.openSession({
+        owner_id: 'com.motusai.wecom',
+        profile: 'plugin-channel',
+        context_id: 'channel-room-1',
+        cwd: dataPath,
+      });
+      await engine.openSession({
+        owner_id: 'local.obsidian',
+        profile: 'general',
+        context_id: 'other-owner-vault',
+        cwd: dataPath,
+      });
+
+      expect(engine.listContexts('com.motusai.wecom')).toEqual({
+        contexts: [{ id: 'channel-room-1', active: false }],
+      });
+
+      let turn = 0;
+      const streamSpy = vi.spyOn(modelRuntime, 'streamSimple').mockImplementation((model) => {
+        turn += 1;
+        const stream = createAssistantMessageEventStream();
+        queueMicrotask(() => {
+          const finalMsg =
+            turn === 1
+              ? {
+                  role: 'assistant' as const,
+                  content: [
+                    {
+                      type: 'toolCall' as const,
+                      id: 'tc-new-conv',
+                      name: 'start_new_conversation',
+                      arguments: { initial_message: 'Fresh task' },
+                    },
+                  ],
+                  api: model.api,
+                  provider: model.provider,
+                  model: model.id,
+                  usage: { input: 5, output: 5, cacheRead: 0, cacheWrite: 0, totalTokens: 10, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+                  stopReason: 'toolUse' as const,
+                  timestamp: Date.now(),
+                }
+              : turn === 2
+                ? {
+                    role: 'assistant' as const,
+                    content: [{ type: 'text' as const, text: 'Transition acknowledged.' }],
+                    api: model.api,
+                    provider: model.provider,
+                    model: model.id,
+                    usage: { input: 5, output: 5, cacheRead: 0, cacheWrite: 0, totalTokens: 10, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+                    stopReason: 'stop' as const,
+                    timestamp: Date.now(),
+                  }
+                : {
+                    role: 'assistant' as const,
+                    content: [{ type: 'text' as const, text: 'Handled in fresh session.' }],
+                    api: model.api,
+                    provider: model.provider,
+                    model: model.id,
+                    usage: { input: 5, output: 5, cacheRead: 0, cacheWrite: 0, totalTokens: 10, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+                    stopReason: 'stop' as const,
+                    timestamp: Date.now(),
+                  };
+          stream.push({ type: 'start', partial: finalMsg as never });
+          stream.push({ type: 'done', reason: finalMsg.stopReason, message: finalMsg as never });
+          stream.end();
+        });
+        return stream;
+      });
+
+      const submitted = await engine.submitMessage({
+        owner_id: 'com.motusai.wecom',
+        profile: 'plugin-channel',
+        context_id: 'channel-room-1',
+        session_id: opened.session_id,
+        text: '请开一个新对话并做 Fresh task',
+        session_control: 'agent',
+        cwd: dataPath,
+      });
+      const finished = await engine.waitForRun('com.motusai.wecom', submitted.run_id, 5_000);
+      expect(finished.status).toBe('completed');
+      expect(finished.session_id).not.toBe(opened.session_id);
+      const reopened = await engine.openSession({
+        owner_id: 'com.motusai.wecom',
+        profile: 'plugin-channel',
+        context_id: 'channel-room-1',
+      });
+      expect(reopened.session_id).toBe(finished.session_id);
+      const freshState = await engine.getSession({
+        owner_id: 'com.motusai.wecom',
+        context_id: 'channel-room-1',
+        session_id: finished.session_id,
+      });
+      expect(freshState.messages.some((m) => m.role === 'assistant' && m.text === 'Handled in fresh session.')).toBe(true);
+
+      // Simulate persisted dangling request_work_mode across restart
+      const obsidianSession = await engine.openSession({
+        owner_id: 'local.obsidian',
+        profile: 'general',
+        context_id: 'other-owner-vault',
+      });
+      const openSessionManager = Reflect.get(engine, 'openSessionManager').bind(engine) as (
+        record: unknown,
+        sessionId: string,
+      ) => Promise<SessionManager>;
+      const ctxRecord = Reflect.get(engine, 'requireContext').call(
+        engine,
+        'local.obsidian',
+        'other-owner-vault',
+      );
+      const sm = await openSessionManager(ctxRecord, obsidianSession.session_id);
+      sm.appendMessage({
+        role: 'user',
+        content: [{ type: 'text', text: 'Write file please' }],
+        timestamp: Date.now() - 1000,
+      } as never);
+      sm.appendMessage({
+        role: 'assistant',
+        content: [{ type: 'toolCall', id: 'wm-dangling-1', name: 'request_work_mode', arguments: { reason: 'Need write access' } }],
+        api: 'openai-completions',
+        provider: 'openai',
+        model: 'gpt-4o',
+        usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 2, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+        stopReason: 'toolUse',
+        timestamp: Date.now(),
+      } as never);
+      await engine.shutdown();
+
+      const engine2 = new BuiltinAgentSessionEngine(
+        dataPath,
+        () => config,
+        async () => modelRuntime,
+        memory,
+        skills,
+        vi.fn(),
+      );
+      await engine2.initialize();
+      const restoredObsidian = await engine2.getSession({
+        owner_id: 'local.obsidian',
+        context_id: 'other-owner-vault',
+        session_id: obsidianSession.session_id,
+      });
+      expect(restoredObsidian.pending_work_mode_request).toMatchObject({
+        id: 'wm-dangling-1',
+        reason: 'Need write access',
+      });
+      const resumedWork = await engine2.respondWorkModeRequest({
+        owner_id: 'local.obsidian',
+        run_id: restoredObsidian.pending_work_mode_request!.run_id,
+        request_id: 'wm-dangling-1',
+        allowed: true,
+      });
+      expect(resumedWork.ok).toBe(true);
+      expect(resumedWork.resumed_run_id).toBeTruthy();
+      const resumedDone = await engine2.waitForRun('local.obsidian', resumedWork.resumed_run_id!, 5_000);
+      expect(resumedDone.status).toBe('completed');
+      streamSpy.mockRestore();
+      await engine2.shutdown();
+    } finally {
+      await rm(dataPath, { recursive: true, force: true }).catch(() => undefined);
+    }
+  });
+
+  it('allows readSessionResource for confirmed out-of-workspace workspace_resources and blocks unconfirmed paths', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'seed-session-resource-'));
+    try {
+      const dataPath = join(root, 'data');
+      const workspaceDir = join(root, 'workspace');
+      const outsideDir = join(root, 'outside');
+      await mkdir(workspaceDir, { recursive: true });
+      await mkdir(outsideDir, { recursive: true });
+
+      const allowedFile = join(outsideDir, 'report.md');
+      const secretFile = join(outsideDir, 'secret.txt');
+      const erroredFile = join(outsideDir, 'failed.txt');
+      await writeFile(allowedFile, '# Confirmed Report', 'utf8');
+      await writeFile(secretFile, 'do-not-leak', 'utf8');
+      await writeFile(erroredFile, 'failed-write', 'utf8');
+
+      const config = normalizeBrainConfig(
+        {
+          default_profile_id: 'oai',
+          profiles: [{ id: 'oai', provider: 'openai', model: 'gpt-4o', api_key: 'sk-oai' }],
+        },
+        [],
+      );
+      const memory = new BuiltinMemoryStore(join(dataPath, 'memory', 'state.json'));
+      await memory.initialize('manual');
+      const skills = new BuiltinSkillRegistry(dataPath);
+      await skills.initialize();
+      const modelRuntime = await createBuiltinModelRuntime({ config, dataPath, cloudModels: [] });
+
+      const engine = new BuiltinAgentSessionEngine(
+        dataPath,
+        () => config,
+        async () => modelRuntime,
+        memory,
+        skills,
+        vi.fn(),
+      );
+      await engine.initialize();
+
+      const opened = await engine.openSession({
+        owner_id: 'com.motusai.wecom',
+        profile: 'plugin-channel',
+        context_id: 'channel-res-1',
+        cwd: workspaceDir,
+      });
+      const openSessionManager = Reflect.get(engine, 'openSessionManager').bind(engine) as (
+        record: unknown,
+        sessionId: string,
+      ) => Promise<SessionManager>;
+      const record = Reflect.get(engine, 'requireContext').call(engine, 'com.motusai.wecom', 'channel-res-1');
+      const sm = await openSessionManager(record, opened.session_id);
+      sm.appendMessage({
+        role: 'user',
+        content: [{ type: 'text', text: 'Generate report' }],
+        timestamp: Date.now() - 2000,
+      } as never);
+      sm.appendMessage({
+        role: 'assistant',
+        content: [
+          { type: 'toolCall', id: 'tc-ok', name: 'write_file', arguments: { path: allowedFile } },
+          { type: 'toolCall', id: 'tc-err', name: 'write_file', arguments: { path: erroredFile } },
+        ],
+        api: 'openai-completions',
+        provider: 'openai',
+        model: 'gpt-4o',
+        usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 2, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+        stopReason: 'toolUse',
+        timestamp: Date.now() - 1000,
+      } as never);
+      sm.appendMessage({
+        role: 'toolResult',
+        toolCallId: 'tc-ok',
+        toolName: 'write_file',
+        content: [{ type: 'text', text: 'ok' }],
+        details: {
+          workspace_resources: [
+            { type: 'file', path: allowedFile, resolved_path: await realpath(allowedFile) },
+          ],
+        },
+        isError: false,
+        timestamp: Date.now(),
+      } as never);
+      sm.appendMessage({
+        role: 'toolResult',
+        toolCallId: 'tc-err',
+        toolName: 'write_file',
+        content: [{ type: 'text', text: 'failed' }],
+        details: {
+          workspace_resources: [
+            { type: 'file', path: erroredFile, resolved_path: await realpath(erroredFile) },
+          ],
+        },
+        isError: true,
+        timestamp: Date.now(),
+      } as never);
+
+      const allowedRes = await engine.readSessionResource({
+        owner_id: 'com.motusai.wecom',
+        context_id: 'channel-res-1',
+        session_id: opened.session_id,
+        uri: allowedFile,
+      });
+      expect(Buffer.from(allowedRes.data, 'base64').toString('utf8')).toBe('# Confirmed Report');
+      expect(allowedRes.mime_type).toBe('text/markdown; charset=utf-8');
+
+      await expect(
+        engine.readSessionResource({
+          owner_id: 'com.motusai.wecom',
+          context_id: 'channel-res-1',
+          session_id: opened.session_id,
+          uri: secretFile,
+        }),
+      ).rejects.toMatchObject({ code: 'resource_forbidden' });
+
+      await expect(
+        engine.readSessionResource({
+          owner_id: 'com.motusai.wecom',
+          context_id: 'channel-res-1',
+          session_id: opened.session_id,
+          uri: erroredFile,
+        }),
+      ).rejects.toMatchObject({ code: 'resource_forbidden' });
+
+      await engine.shutdown();
+    } finally {
+      await rm(root, { recursive: true, force: true }).catch(() => undefined);
     }
   });
 });

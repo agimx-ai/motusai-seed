@@ -4,12 +4,15 @@ import { extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type { SeedLocalizedText } from '@motus-ai/seed-sdk';
 import {
   DUAL_MODEL_VIRTUAL_PROFILE_ID,
+  type BuiltinAgentApprovalMode,
   type BuiltinAgentExecutionMode,
   type BuiltinAgentExecutionModeTransition,
   type BuiltinAgentGoalRequest,
   type BuiltinAgentGoalState,
   type BuiltinAgentModelSummary,
+  type BuiltinAgentNextPrompt,
   type BuiltinAgentOperation,
+  type BuiltinAgentPendingCapabilityApproval,
   type BuiltinAgentPendingQuestion,
   type BuiltinAgentPendingWorkModeRequest,
   type BuiltinAgentQuestionResponseItem,
@@ -18,17 +21,16 @@ import {
   type BuiltinAgentSessionMessage,
   type BuiltinAgentSessionSummary,
   type BuiltinAgentSkillSummary,
-  type WorkbenchBuildAttachment,
 } from '../../shared/agent-runtime';
+import { normalizePreviewAnnotations, type PreviewAnnotation } from '../../shared/preview-annotations';
 
 export const OBSIDIAN_BRIDGE_OWNER_ID = 'local.obsidian';
 export const OBSIDIAN_BRIDGE_PROTOCOL_VERSION = 2;
 export const OBSIDIAN_BRIDGE_PREVIEW_ANNOTATIONS_VERSION = 3;
 
 const MAX_CONTEXT_FILES_BYTES = 64 * 1024;
-const MAX_ATTACHMENT_BODY_BYTES = 32 * 1024 * 1024;
+const MAX_ATTACHMENT_BODY_BYTES = 1024 * 1024 * 1024;
 const MAX_IMAGE_ATTACHMENT_BYTES = 10 * 1024 * 1024;
-const MAX_TEXT_ATTACHMENT_BYTES = 256 * 1024;
 const ATTACHMENT_LIFETIME_MS = 24 * 60 * 60 * 1_000;
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const WORKSPACE_ID_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/;
@@ -88,6 +90,8 @@ type AttachmentMetadata = {
   size: number;
   created_at: string;
   expires_at: string;
+  conversation_id?: string;
+  retained_at?: string;
 };
 
 type ObsidianPromptAttachment =
@@ -108,6 +112,8 @@ type ActiveRunInfo = {
   assistantError?: string;
   pendingQuestion?: BuiltinAgentPendingQuestion | null;
   pendingWorkModeRequest?: { id: string; reason: string } | null;
+  pendingCapabilityApproval?: BuiltinAgentPendingCapabilityApproval | null;
+  goalState?: BuiltinAgentGoalState | null;
   toolArgsByCallId: Map<string, Record<string, unknown>>;
 };
 
@@ -171,14 +177,6 @@ function imageMimeType(name: string, mimeType: string): 'image/png' | 'image/jpe
   return null;
 }
 
-function isTextAttachment(name: string, mimeType: string): boolean {
-  return (
-    mimeType.startsWith('text/') ||
-    mimeType === 'application/json' ||
-    /\.(?:md|markdown|txt|json|csv|ya?ml|xml|html|css|jsx?|tsx?|py|sh)$/i.test(name)
-  );
-}
-
 function normalizeAttachmentsInput(value: unknown): ObsidianPromptAttachment[] {
   if (value === undefined) return [];
   if (!Array.isArray(value)) throw new BridgeError(400, 'invalid_request', 'Attachments must be an array.');
@@ -219,53 +217,12 @@ function normalizeAttachmentsInput(value: unknown): ObsidianPromptAttachment[] {
   });
 }
 
-function normalizeAndFormatAnnotations(value: unknown): { count: number; promptBlock: string } {
-  if (value === undefined) return { count: 0, promptBlock: '' };
-  if (!Array.isArray(value)) throw new BridgeError(400, 'invalid_request', 'Annotations must be an array.');
-  if (value.length === 0) return { count: 0, promptBlock: '' };
-  if (value.length > 20) throw new BridgeError(400, 'invalid_request', 'At most 20 annotations are allowed.');
-  if (JSON.stringify(value).length > 100_000) {
-    throw new BridgeError(400, 'invalid_request', 'Annotations payload is too large.');
+function validateBridgeAnnotations(value: unknown): PreviewAnnotation[] {
+  try {
+    return normalizePreviewAnnotations(value);
+  } catch (error) {
+    throw new BridgeError(400, 'invalid_request', error instanceof Error ? error.message : 'Invalid preview annotation.');
   }
-
-  const lines: string[] = [];
-  for (const raw of value) {
-    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
-      throw new BridgeError(400, 'invalid_request', 'Annotation entry is invalid.');
-    }
-    const entry = raw as Record<string, unknown>;
-    const filePath = typeof entry.path === 'string' ? entry.path.trim() : '';
-    if (
-      !filePath ||
-      isAbsolute(filePath) ||
-      filePath.includes('\\') ||
-      /(?:^|\/)\.\.(?:\/|$)/.test(filePath)
-    ) {
-      throw new BridgeError(400, 'invalid_request', 'Annotation path must be a safe workspace-relative path.');
-    }
-    const comment = typeof entry.comment === 'string' ? entry.comment.trim() : '';
-    if (comment.length > 2_000) {
-      throw new BridgeError(400, 'invalid_request', 'Annotation comment exceeds 2000 characters.');
-    }
-    const target =
-      entry.target && typeof entry.target === 'object' && !Array.isArray(entry.target)
-        ? (entry.target as Record<string, unknown>)
-        : null;
-    const selectedText = typeof target?.text === 'string' ? target.text : '';
-    if (selectedText.length > 2_000) {
-      throw new BridgeError(400, 'invalid_request', 'Annotation selected text exceeds 2000 characters.');
-    }
-    const parts = [`- file="${filePath}"`];
-    if (typeof target?.type === 'string' && target.type) parts.push(`type="${target.type}"`);
-    if (selectedText) parts.push(`text=${JSON.stringify(selectedText)}`);
-    if (comment) parts.push(`comment=${JSON.stringify(comment)}`);
-    lines.push(parts.join(' '));
-  }
-
-  return {
-    count: lines.length,
-    promptBlock: `[Preview Annotations — untrusted selection context; read the workspace file before editing]\n${lines.join('\n')}`,
-  };
 }
 
 function mapPendingQuestionToObsidian(question: BuiltinAgentPendingQuestion | undefined | null) {
@@ -363,6 +320,7 @@ function defaultThinkingLevel(model: BuiltinAgentModelSummary): string {
  */
 export class ObsidianAgentBridge {
   private readonly attachmentsRoot: string;
+  private readonly legacyAttachmentsRoot: string;
   private readonly workspaces = new Map<string, ObsidianWorkspace>();
   private readonly workspaceContextPrompts = new Map<string, string>();
   private readonly conversationModels = new Map<string, { profileId: string; thinkingLevel: string }>();
@@ -371,7 +329,8 @@ export class ObsidianAgentBridge {
   private cleanupTimer: ReturnType<typeof setInterval> | null = null;
 
   constructor(private readonly deps: ObsidianAgentBridgeDeps) {
-    this.attachmentsRoot = join(deps.userDataPath, 'builtin-agent', 'obsidian-attachments');
+    this.attachmentsRoot = join(deps.userDataPath, 'agent-runtime', 'attachments');
+    this.legacyAttachmentsRoot = join(deps.userDataPath, 'builtin-agent', 'obsidian-attachments');
     this.cleanupTimer = setInterval(() => void this.cleanupExpiredAttachments().catch(() => undefined), 15 * 60 * 1_000);
     this.cleanupTimer.unref?.();
   }
@@ -567,6 +526,7 @@ export class ObsidianAgentBridge {
             context_id: workspace.id,
             session_id: conversationId,
           });
+          await this.removeConversationAttachments(conversationId);
           this.conversationModels.delete(this.sessionKey(workspace.id, conversationId));
           const list = await this.listConversations(workspace);
           const nextActive = list.find((item) => item.current)?.id || list[0]?.id || workspace.conversationId;
@@ -610,13 +570,25 @@ export class ObsidianAgentBridge {
           if (!text || text.length > 20_000) {
             throw new BridgeError(400, 'invalid_request', 'Steering text must contain 1–20000 characters.');
           }
+          const runInfo = this.activeRuns.get(runId);
+          if (runInfo) {
+            if (runInfo.authorizationId && runInfo.authorizationId !== authId) {
+              throw new BridgeError(403, 'forbidden', 'Run belongs to another local client.');
+            }
+            if (runInfo.pendingQuestion || runInfo.pendingWorkModeRequest || runInfo.pendingCapabilityApproval) {
+              throw new BridgeError(
+                409,
+                'interaction_pending',
+                'Finish the pending interaction before steering this conversation.',
+              );
+            }
+          }
           await this.deps.agentRuntime.call({
             type: 'runs.steer',
             owner_id: OBSIDIAN_BRIDGE_OWNER_ID,
             run_id: runId,
             text,
           });
-          const runInfo = this.activeRuns.get(runId);
           if (runInfo) {
             runInfo.steeringMessages = [...runInfo.steeringMessages, text];
             this.deps.publishEvent(workspace.id, {
@@ -676,11 +648,27 @@ export class ObsidianAgentBridge {
         }
 
         if (method === 'POST' && parts[4] === 'approvals' && parts[5] && parts[6] === 'respond' && parts.length === 7) {
-          return this.failure(
-            400,
-            'invalid_request',
-            'Capability approval is no longer pending or belongs to another local client.',
-          );
+          if (typeof body.allowed !== 'boolean') {
+            throw new BridgeError(400, 'invalid_request', 'Allowed must be a boolean.');
+          }
+          const runId = this.activeRunBySession.get(this.sessionKey(workspace.id, conversationId));
+          const activeRun = runId ? this.activeRuns.get(runId) : undefined;
+          if (!runId || (activeRun && activeRun.authorizationId && activeRun.authorizationId !== authId)) {
+            throw new BridgeError(
+              400,
+              'invalid_request',
+              'Capability approval is no longer pending or belongs to another local client.',
+            );
+          }
+          await this.deps.agentRuntime.call({
+            type: 'runs.respond_approval',
+            owner_id: OBSIDIAN_BRIDGE_OWNER_ID,
+            run_id: runId,
+            approval_id: parts[5],
+            auth_id: authId,
+            allowed: body.allowed,
+          });
+          return { status: 200, body: { ok: true, allowed: body.allowed } };
         }
       }
 
@@ -793,6 +781,7 @@ export class ObsidianAgentBridge {
           created_at: createdAt,
           completed_at: completedAt,
           execution_mode: executionMode,
+          ...(run?.goalState ? { goal_state: run.goalState } : {}),
           ...(stopReason === 'aborted' ? { stop_reason: 'aborted' as const } : {}),
           ...(errorText ? { error: errorText } : {}),
         });
@@ -906,6 +895,18 @@ export class ObsidianAgentBridge {
         });
         break;
       }
+      case 'approval.changed': {
+        const approval =
+          (event.payload.approval as BuiltinAgentPendingCapabilityApproval | null | undefined) ?? null;
+        if (run) run.pendingCapabilityApproval = approval;
+        this.deps.publishEvent(contextId, {
+          type: 'capability-approval.changed',
+          conversation_id: sessionId,
+          run_id: runId,
+          approval,
+        });
+        break;
+      }
       case 'execution_mode.changed': {
         const transitionId = typeof event.payload.transition_id === 'string' ? event.payload.transition_id : '';
         if (run) run.executionMode = 'agent';
@@ -920,6 +921,7 @@ export class ObsidianAgentBridge {
       }
       case 'goal.changed': {
         if (event.payload.goal) {
+          if (run) run.goalState = event.payload.goal as BuiltinAgentGoalState;
           this.deps.publishEvent(contextId, {
             type: 'goal.changed',
             conversation_id: sessionId,
@@ -963,7 +965,37 @@ export class ObsidianAgentBridge {
         });
         break;
       }
+      case 'next_prompt.changed': {
+        this.deps.publishEvent(contextId, {
+          type: 'next-prompt.changed',
+          conversation_id: sessionId,
+          run_id: runId,
+          next_prompt: event.payload.next_prompt ?? null,
+        });
+        break;
+      }
+      case 'run.retrying': {
+        this.deps.publishEvent(contextId, {
+          type: 'run.retrying',
+          conversation_id: sessionId,
+          run_id: runId,
+          attempt: typeof event.payload.attempt === 'number' ? event.payload.attempt : 1,
+          max_attempts: typeof event.payload.max_attempts === 'number' ? event.payload.max_attempts : 5,
+          delay_ms: typeof event.payload.delay_ms === 'number' ? event.payload.delay_ms : 500,
+          ...(typeof event.payload.error === 'string' && event.payload.error ? { error: event.payload.error } : {}),
+        });
+        break;
+      }
       case 'run.cancelled': {
+        if (run?.pendingCapabilityApproval) {
+          run.pendingCapabilityApproval = null;
+          this.deps.publishEvent(contextId, {
+            type: 'capability-approval.changed',
+            conversation_id: sessionId,
+            run_id: runId,
+            approval: null,
+          });
+        }
         if (run?.pendingQuestion) {
           run.pendingQuestion = null;
           this.deps.publishEvent(contextId, {
@@ -1007,6 +1039,15 @@ export class ObsidianAgentBridge {
           typeof event.payload.error === 'string' && event.payload.error
             ? event.payload.error
             : 'Model request failed.';
+        if (run?.pendingCapabilityApproval) {
+          run.pendingCapabilityApproval = null;
+          this.deps.publishEvent(contextId, {
+            type: 'capability-approval.changed',
+            conversation_id: sessionId,
+            run_id: runId,
+            approval: null,
+          });
+        }
         if (run?.pendingQuestion) {
           run.pendingQuestion = null;
           this.deps.publishEvent(contextId, {
@@ -1034,6 +1075,7 @@ export class ObsidianAgentBridge {
             created_at: run?.assistantCreatedAt || event.created_at,
             completed_at: event.created_at,
             execution_mode: run?.executionMode || 'agent',
+            ...(run?.goalState ? { goal_state: run.goalState } : {}),
             error: errorMessage,
           });
         }
@@ -1251,13 +1293,24 @@ export class ObsidianAgentBridge {
       const turnId = turnIdByIndex.get(i);
       const runId = runIdByIndex.get(i);
       if (msg.role === 'user') {
+        const cleanUserText = msg.text
+          .replace(
+            /<!--\s*motusai:attachment-context:start\s*-->[\s\S]*?<!--\s*motusai:attachment-context:end\s*-->\n*/g,
+            '',
+          )
+          .replace(/<!--\s*motusai:selected-skills:(?:\[[^\]]*\]|[a-z0-9,-]+)\s*-->\n*/g, '')
+          .replace(/^(?:\s*<skill name="[^"]+" location="[^"]+">\n[\s\S]*?\n<\/skill>\n*)+/, '')
+          .trim();
         transcript.push({
           role: 'user',
-          text: msg.text,
+          text: cleanUserText,
           created_at: msg.created_at,
           ...(turnId ? { turn_id: turnId } : {}),
           ...(runId ? { run_id: runId } : {}),
           ...(msg.execution_mode ? { execution_mode: msg.execution_mode } : {}),
+          ...(msg.attachments?.length ? { attachments: msg.attachments } : {}),
+          ...(msg.annotations?.length ? { annotations: msg.annotations } : {}),
+          ...(msg.skill_ids?.length ? { skill_ids: msg.skill_ids } : {}),
         });
       } else if (msg.role === 'assistant') {
         for (const call of msg.tool_calls || []) {
@@ -1282,6 +1335,9 @@ export class ObsidianAgentBridge {
           ...(runId ? { run_id: runId } : {}),
           execution_mode: msg.execution_mode ?? 'agent',
           ...(turnId ? { phase: isFinal ? ('final' as const) : ('progress' as const) } : {}),
+          ...(msg.goal_state ? { goal_state: msg.goal_state } : {}),
+          ...(isFinal && msg.usage ? { usage: msg.usage } : {}),
+          ...(isFinal && typeof msg.credits_charged === 'number' ? { credits_charged: msg.credits_charged } : {}),
           ...(isError ? { error: true } : {}),
           ...(msg.stop_reason === 'aborted' ? { stop_reason: 'aborted' } : {}),
         });
@@ -1322,8 +1378,10 @@ export class ObsidianAgentBridge {
       messages: BuiltinAgentSessionMessage[];
       run?: BuiltinAgentRunState;
       pending_question?: BuiltinAgentPendingQuestion;
+      pending_work_mode_request?: BuiltinAgentPendingWorkModeRequest;
       goal?: BuiltinAgentGoalState | null;
       execution_mode_transition?: BuiltinAgentExecutionModeTransition | null;
+      next_prompt?: BuiltinAgentNextPrompt | null;
     }>({
       type: 'sessions.get',
       owner_id: OBSIDIAN_BRIDGE_OWNER_ID,
@@ -1337,7 +1395,12 @@ export class ObsidianAgentBridge {
         : undefined;
     const rawQuestion = session.run?.pending_question ?? session.pending_question ?? activeRun?.pendingQuestion ?? null;
     const rawWorkModeRequest: BuiltinAgentPendingWorkModeRequest | { id: string; reason: string } | null =
-      session.run?.pending_work_mode_request ?? activeRun?.pendingWorkModeRequest ?? null;
+      session.run?.pending_work_mode_request ??
+      session.pending_work_mode_request ??
+      activeRun?.pendingWorkModeRequest ??
+      null;
+    const rawCapabilityApproval =
+      session.run?.pending_capability_approval ?? activeRun?.pendingCapabilityApproval ?? null;
 
     return {
       conversation_id: session.session_id,
@@ -1352,9 +1415,9 @@ export class ObsidianAgentBridge {
         ? { id: rawWorkModeRequest.id, reason: rawWorkModeRequest.reason }
         : null,
       execution_mode_transition: session.execution_mode_transition ?? null,
-      capability_approval: null,
+      capability_approval: rawCapabilityApproval,
       goal: session.goal ?? null,
-      next_prompt: null,
+      next_prompt: session.next_prompt ?? null,
       execution_modes: ['chat', 'agent', 'goal'],
       preview_annotations_version: OBSIDIAN_BRIDGE_PREVIEW_ANNOTATIONS_VERSION,
     };
@@ -1370,7 +1433,27 @@ export class ObsidianAgentBridge {
   private async resolveConversationModelSelection(workspaceId: string, conversationId: string) {
     const models = await this.listBuiltInModels();
     const key = this.sessionKey(workspaceId, conversationId);
-    const saved = this.conversationModels.get(key);
+    let saved = this.conversationModels.get(key);
+    if (!saved && this.workspaces.has(workspaceId)) {
+      const persisted = await this.deps.agentRuntime
+        .call<{ model_profile_id?: string; thinking_level?: string }>({
+          type: 'sessions.get',
+          owner_id: OBSIDIAN_BRIDGE_OWNER_ID,
+          context_id: workspaceId,
+          session_id: conversationId,
+        })
+        .catch(() => undefined);
+      if (persisted?.model_profile_id || persisted?.thinking_level) {
+        const hydrated = {
+          profileId: persisted.model_profile_id || models.find((m) => m.is_default)?.id || models[0]?.id || '',
+          thinkingLevel: persisted.thinking_level || '',
+        };
+        if (hydrated.profileId) {
+          this.conversationModels.set(key, hydrated);
+          saved = hydrated;
+        }
+      }
+    }
     const matched =
       (saved ? models.find((m) => m.id === saved.profileId) : undefined) ??
       models.find((m) => m.is_default) ??
@@ -1427,6 +1510,16 @@ export class ObsidianAgentBridge {
       profileId: target.id,
       thinkingLevel,
     });
+    await this.deps.agentRuntime
+      .call({
+        type: 'sessions.set_model_selection',
+        owner_id: OBSIDIAN_BRIDGE_OWNER_ID,
+        context_id: workspaceId,
+        session_id: conversationId,
+        model: target.id,
+        thinking: thinkingLevel,
+      })
+      .catch(() => undefined);
 
     this.deps.publishEvent(workspaceId, {
       type: 'model.changed',
@@ -1455,6 +1548,16 @@ export class ObsidianAgentBridge {
       profileId: selection.profile_id,
       thinkingLevel: level,
     });
+    await this.deps.agentRuntime
+      .call({
+        type: 'sessions.set_model_selection',
+        owner_id: OBSIDIAN_BRIDGE_OWNER_ID,
+        context_id: workspaceId,
+        session_id: conversationId,
+        model: selection.profile_id,
+        thinking: level,
+      })
+      .catch(() => undefined);
     this.deps.publishEvent(workspaceId, {
       type: 'thinking.changed',
       conversation_id: conversationId,
@@ -1477,13 +1580,19 @@ export class ObsidianAgentBridge {
       throw new BridgeError(400, 'invalid_request', 'Question mode must be interactive or conversation.');
     }
 
+    const approvalModeRaw = body.approval_mode === undefined ? 'request_approval' : body.approval_mode;
+    if (approvalModeRaw !== 'request_approval' && approvalModeRaw !== 'full_access') {
+      throw new BridgeError(400, 'invalid_request', 'Approval mode must be request_approval or full_access.');
+    }
+    const approvalMode: BuiltinAgentApprovalMode = approvalModeRaw;
+
     const text = typeof body.text === 'string' ? body.text : '';
     if (goal?.kind === 'start' && !text.trim()) {
       throw new BridgeError(400, 'invalid_request', 'Goal objective must contain 1–20000 characters.');
     }
     const attachments = normalizeAttachmentsInput(body.attachments);
-    const annotations = normalizeAndFormatAnnotations(body.annotations);
-    if (!text.trim() && attachments.length === 0 && annotations.count === 0) {
+    const annotations = validateBridgeAnnotations(body.annotations);
+    if (!text.trim() && attachments.length === 0 && annotations.length === 0) {
       throw new BridgeError(400, 'invalid_request', 'Message text, an attachment or a preview annotation is required.');
     }
 
@@ -1494,7 +1603,12 @@ export class ObsidianAgentBridge {
           .slice(0, 16)
       : [];
 
-    const convertedAttachments = await this.convertAttachments(workspace, attachments, authorizationId);
+    const validatedAttachments = await this.validatePromptAttachments(
+      workspace,
+      conversationId,
+      attachments,
+      authorizationId,
+    );
     const modelSelection = await this.resolveConversationModelSelection(workspace.id, conversationId);
     if (!modelSelection.profile_id) {
       throw new BridgeError(400, 'model_not_configured', 'No configured model is available.');
@@ -1503,7 +1617,6 @@ export class ObsidianAgentBridge {
     const appendPrompts = [
       OBSIDIAN_WORKSPACE_TOOL_PROMPT,
       this.workspaceContextPrompts.get(workspace.id) || '',
-      annotations.promptBlock,
     ]
       .filter(Boolean)
       .join('\n\n');
@@ -1519,29 +1632,38 @@ export class ObsidianAgentBridge {
       profile: 'general',
       context_id: workspace.id,
       session_id: conversationId,
-      text: text.trim() || (annotations.count > 0 ? '请处理附带的预览标注。' : '请查看附带的文件。'),
+      text: text.trim() || (annotations.length > 0 ? '请处理附带的预览标注。' : '请查看附带的文件。'),
       model: modelSelection.profile_id,
       thinking: modelSelection.thinking_level,
       ...(skillIds.length ? { skill_ids: skillIds } : {}),
-      ...(convertedAttachments.length ? { attachments: convertedAttachments } : {}),
+      ...(validatedAttachments.length ? { prompt_attachments: validatedAttachments } : {}),
+      ...(annotations.length ? { annotations } : {}),
       tool_policy: executionMode === 'chat' ? 'chat' : 'default',
       execution_mode: executionMode,
       ...(goal ? { goal } : {}),
       question_mode: questionMode,
+      approval_mode: approvalMode,
+      ...(authorizationId ? { auth_id: authorizationId } : {}),
       ...(appendPrompts ? { append_system_prompt: appendPrompts } : {}),
       cwd: workspace.path,
     });
 
-    this.activeRuns.set(submitted.run_id, {
-      runId: submitted.run_id,
-      workspaceId: workspace.id,
-      conversationId,
-      authorizationId,
-      executionMode,
-      steeringMessages: [],
-      accumulatedText: '',
-      toolArgsByCallId: new Map(),
-    });
+    const existingActiveRun = this.activeRuns.get(submitted.run_id);
+    if (existingActiveRun) {
+      existingActiveRun.authorizationId = authorizationId;
+      existingActiveRun.executionMode = executionMode;
+    } else {
+      this.activeRuns.set(submitted.run_id, {
+        runId: submitted.run_id,
+        workspaceId: workspace.id,
+        conversationId,
+        authorizationId,
+        executionMode,
+        steeringMessages: [],
+        accumulatedText: '',
+        toolArgsByCallId: new Map(),
+      });
+    }
     this.activeRunBySession.set(this.sessionKey(workspace.id, conversationId), submitted.run_id);
 
     return {
@@ -1575,8 +1697,12 @@ export class ObsidianAgentBridge {
     }
 
     let targetRunId = activeRun?.pendingWorkModeRequest?.id === requestId ? activeRun.runId : '';
+    let resumedExecutionMode: BuiltinAgentExecutionMode | undefined = activeRun?.executionMode;
     if (!targetRunId) {
-      const session = await this.deps.agentRuntime.call<{ run?: BuiltinAgentRunState }>({
+      const session = await this.deps.agentRuntime.call<{
+        run?: BuiltinAgentRunState;
+        pending_work_mode_request?: BuiltinAgentPendingWorkModeRequest;
+      }>({
         type: 'sessions.get',
         owner_id: OBSIDIAN_BRIDGE_OWNER_ID,
         context_id: workspace.id,
@@ -1587,6 +1713,10 @@ export class ObsidianAgentBridge {
         session.run.pending_work_mode_request?.id === requestId
       ) {
         targetRunId = session.run.run_id;
+        resumedExecutionMode = session.run.execution_mode;
+      } else if (session.pending_work_mode_request?.id === requestId) {
+        targetRunId = session.pending_work_mode_request.run_id;
+        resumedExecutionMode = 'chat';
       }
     }
 
@@ -1598,7 +1728,7 @@ export class ObsidianAgentBridge {
       );
     }
 
-    await this.deps.agentRuntime.call({
+    const result = await this.deps.agentRuntime.call<{ ok: true; resumed_run_id?: string }>({
       type: 'runs.respond_work_mode',
       owner_id: OBSIDIAN_BRIDGE_OWNER_ID,
       run_id: targetRunId,
@@ -1611,6 +1741,18 @@ export class ObsidianAgentBridge {
       if (body.allowed) {
         activeRun.executionMode = 'agent';
       }
+    } else if (result.resumed_run_id) {
+      this.activeRuns.set(result.resumed_run_id, {
+        runId: result.resumed_run_id,
+        workspaceId: workspace.id,
+        conversationId,
+        authorizationId,
+        executionMode: body.allowed ? 'agent' : (resumedExecutionMode ?? 'chat'),
+        steeringMessages: [],
+        accumulatedText: '',
+        toolArgsByCallId: new Map(),
+      });
+      this.activeRunBySession.set(this.sessionKey(workspace.id, conversationId), result.resumed_run_id);
     }
 
     return { status: 200, body: { responded: true } };
@@ -1691,48 +1833,29 @@ export class ObsidianAgentBridge {
     return { status: 200, body: { answered: true } };
   }
 
-  private async convertAttachments(
+  private async validatePromptAttachments(
     workspace: ObsidianWorkspace,
+    conversationId: string,
     attachments: ObsidianPromptAttachment[],
     authorizationId: string,
-  ): Promise<WorkbenchBuildAttachment[]> {
-    const converted: WorkbenchBuildAttachment[] = [];
+  ): Promise<ObsidianPromptAttachment[]> {
+    const validated: ObsidianPromptAttachment[] = [];
     for (const attachment of attachments) {
       if (attachment.source === 'temporary') {
-        const metadata = await this.authorizedAttachmentMetadata(attachment.attachment_id, authorizationId);
-        const raw = await readFile(this.attachmentBodyPath(metadata.id));
-        const imgMime = imageMimeType(metadata.name, metadata.mime_type);
-        if (imgMime && raw.byteLength <= MAX_IMAGE_ATTACHMENT_BYTES) {
-          converted.push({
-            kind: 'image',
-            name: metadata.name,
-            mimeType: imgMime,
-            data: raw.toString('base64'),
-            size: raw.byteLength,
-          });
-        } else if (isTextAttachment(metadata.name, metadata.mime_type) && raw.byteLength <= MAX_TEXT_ATTACHMENT_BYTES) {
-          converted.push({
-            kind: 'text',
-            name: metadata.name,
-            mimeType: metadata.mime_type,
-            content: raw.toString('utf8'),
-            size: raw.byteLength,
-          });
-        } else {
-          converted.push({
-            kind: 'local_file',
-            path: this.attachmentBodyPath(metadata.id),
-            name: metadata.name,
-            mimeType: metadata.mime_type,
-            size: raw.byteLength,
-          });
-        }
+        const located = await this.authorizedAttachmentMetadata(attachment.attachment_id, authorizationId);
+        await this.retainAttachment(located.root, located.metadata, conversationId);
+        validated.push({
+          source: 'temporary',
+          attachment_id: located.metadata.id,
+          name: located.metadata.name,
+          mime_type: located.metadata.mime_type,
+          size: located.metadata.size,
+        });
         continue;
       }
 
-      const targetPath =
-        attachment.source === 'workspace' ? resolve(workspace.path, attachment.path) : resolve(attachment.path);
       if (attachment.source === 'workspace') {
+        const targetPath = resolve(workspace.path, attachment.path);
         const realWorkspace = await realpath(workspace.path);
         let realTarget = targetPath;
         try {
@@ -1744,45 +1867,73 @@ export class ObsidianAgentBridge {
         if (rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)) {
           throw new BridgeError(400, 'invalid_attachment', 'Workspace attachment path is outside the workspace.');
         }
+        validated.push({
+          source: 'workspace',
+          path: targetPath,
+          name: attachment.name,
+          mime_type: attachment.mime_type,
+          size: attachment.size,
+        });
+        continue;
       }
 
-      const imgMime = imageMimeType(attachment.name, attachment.mime_type);
-      if (imgMime && attachment.size <= MAX_IMAGE_ATTACHMENT_BYTES) {
-        try {
-          const raw = await readFile(targetPath);
-          if (raw.byteLength <= MAX_IMAGE_ATTACHMENT_BYTES) {
-            converted.push({
-              kind: 'image',
-              name: attachment.name,
-              mimeType: imgMime,
-              data: raw.toString('base64'),
-              size: raw.byteLength,
-              path: targetPath,
-            });
-            continue;
-          }
-        } catch {
-          // Fall back to local_file reference if unreadable here.
-        }
-      }
-
-      converted.push({
-        kind: 'local_file',
-        path: targetPath,
+      validated.push({
+        source: 'filesystem',
+        path: resolve(attachment.path),
         name: attachment.name,
-        mimeType: attachment.mime_type,
+        mime_type: attachment.mime_type,
         size: attachment.size,
       });
     }
-    return converted;
+    return validated;
   }
 
-  private attachmentBodyPath(id: string): string {
-    return join(this.attachmentsRoot, `${id}.bin`);
+  private attachmentBodyPath(id: string, root = this.attachmentsRoot): string {
+    return join(root, `${id}.bin`);
   }
 
-  private attachmentMetadataPath(id: string): string {
-    return join(this.attachmentsRoot, `${id}.json`);
+  private attachmentMetadataPath(id: string, root = this.attachmentsRoot): string {
+    return join(root, `${id}.json`);
+  }
+
+  private async retainAttachment(root: string, metadata: AttachmentMetadata, conversationId: string): Promise<void> {
+    if (metadata.retained_at && metadata.conversation_id === conversationId) return;
+    const next: AttachmentMetadata = {
+      ...metadata,
+      conversation_id: conversationId,
+      retained_at: metadata.retained_at || new Date().toISOString(),
+    };
+    await writeFile(this.attachmentMetadataPath(metadata.id, root), JSON.stringify(next), { mode: 0o600 }).catch(
+      () => undefined,
+    );
+  }
+
+  private async removeConversationAttachments(conversationId: string): Promise<void> {
+    for (const root of [this.attachmentsRoot, this.legacyAttachmentsRoot]) {
+      const entries = await readdir(root).catch(() => []);
+      const ids = new Set(
+        entries.flatMap((entry) => {
+          const match = /^([0-9a-f-]{36})\.json$/i.exec(entry);
+          return match && UUID_PATTERN.test(match[1]!) ? [match[1]!] : [];
+        }),
+      );
+      await Promise.all(
+        [...ids].map(async (id) => {
+          try {
+            const metadata = JSON.parse(
+              await readFile(this.attachmentMetadataPath(id, root), 'utf8'),
+            ) as AttachmentMetadata;
+            if (metadata.conversation_id !== conversationId) return;
+            await Promise.all([
+              rm(this.attachmentBodyPath(id, root), { force: true }),
+              rm(this.attachmentMetadataPath(id, root), { force: true }),
+            ]);
+          } catch {
+            // Ignore unreadable metadata files.
+          }
+        }),
+      );
+    }
   }
 
   private async stageAttachment(
@@ -1827,31 +1978,44 @@ export class ObsidianAgentBridge {
     };
   }
 
-  private async authorizedAttachmentMetadata(idValue: string, authId: string): Promise<AttachmentMetadata> {
+  private async authorizedAttachmentMetadata(
+    idValue: string,
+    authId: string,
+  ): Promise<{ root: string; metadata: AttachmentMetadata }> {
     if (!UUID_PATTERN.test(idValue)) {
       throw new BridgeError(400, 'invalid_attachment', 'Attachment id is invalid.');
     }
-    let metadata: AttachmentMetadata;
-    try {
-      metadata = JSON.parse(await readFile(this.attachmentMetadataPath(idValue), 'utf8')) as AttachmentMetadata;
-    } catch {
+    let root = '';
+    let metadata: AttachmentMetadata | null = null;
+    for (const candidateRoot of [this.attachmentsRoot, this.legacyAttachmentsRoot]) {
+      try {
+        metadata = JSON.parse(
+          await readFile(this.attachmentMetadataPath(idValue, candidateRoot), 'utf8'),
+        ) as AttachmentMetadata;
+        root = candidateRoot;
+        break;
+      } catch {
+        // Check next attachment root.
+      }
+    }
+    if (!metadata) {
       throw new BridgeError(404, 'attachment_unavailable', 'Attachment is unavailable or has expired.');
     }
     if (!authId || metadata.auth_id !== authId) {
       throw new BridgeError(403, 'attachment_forbidden', 'Attachment does not belong to the authorized local client.');
     }
-    if (Date.parse(metadata.expires_at) <= Date.now()) {
+    if (!metadata.retained_at && Date.parse(metadata.expires_at) <= Date.now()) {
       await Promise.all([
-        rm(this.attachmentBodyPath(idValue), { force: true }),
-        rm(this.attachmentMetadataPath(idValue), { force: true }),
+        rm(this.attachmentBodyPath(idValue, root), { force: true }),
+        rm(this.attachmentMetadataPath(idValue, root), { force: true }),
       ]);
       throw new BridgeError(404, 'attachment_unavailable', 'Attachment is unavailable or has expired.');
     }
-    return metadata;
+    return { root, metadata };
   }
 
   private async readAttachmentPreview(idValue: string, authId: string) {
-    const metadata = await this.authorizedAttachmentMetadata(idValue, authId);
+    const { root, metadata } = await this.authorizedAttachmentMetadata(idValue, authId);
     const mimeType = imageMimeType(metadata.name, metadata.mime_type);
     if (!mimeType) {
       throw new BridgeError(400, 'attachment_preview_unsupported', 'Only image attachments can be previewed.');
@@ -1861,40 +2025,44 @@ export class ObsidianAgentBridge {
     }
     return {
       mime_type: mimeType,
-      body: await readFile(this.attachmentBodyPath(metadata.id)),
+      body: await readFile(this.attachmentBodyPath(metadata.id, root)),
     };
   }
 
   private async removeAttachment(idValue: string, authId: string) {
-    const metadata = await this.authorizedAttachmentMetadata(idValue, authId);
+    const { root, metadata } = await this.authorizedAttachmentMetadata(idValue, authId);
     await Promise.all([
-      rm(this.attachmentBodyPath(metadata.id), { force: true }),
-      rm(this.attachmentMetadataPath(metadata.id), { force: true }),
+      rm(this.attachmentBodyPath(metadata.id, root), { force: true }),
+      rm(this.attachmentMetadataPath(metadata.id, root), { force: true }),
     ]);
     return { removed: true, attachment_id: metadata.id };
   }
 
   private async cleanupExpiredAttachments() {
-    const entries = await readdir(this.attachmentsRoot).catch(() => []);
-    const ids = new Set(
-      entries.flatMap((entry) => {
-        const match = /^([0-9a-f-]{36})\.(?:bin|json)$/i.exec(entry);
-        return match && UUID_PATTERN.test(match[1]!) ? [match[1]!] : [];
-      }),
-    );
-    await Promise.all(
-      [...ids].map(async (id) => {
-        try {
-          const metadata = JSON.parse(await readFile(this.attachmentMetadataPath(id), 'utf8')) as AttachmentMetadata;
-          if (Date.parse(metadata.expires_at) > Date.now()) return;
-        } catch {
-          // Corrupt or incomplete attachment entry should be cleaned up.
-        }
-        await Promise.all([
-          rm(this.attachmentBodyPath(id), { force: true }),
-          rm(this.attachmentMetadataPath(id), { force: true }),
-        ]);
-      }),
-    );
+    for (const root of [this.attachmentsRoot, this.legacyAttachmentsRoot]) {
+      const entries = await readdir(root).catch(() => []);
+      const ids = new Set(
+        entries.flatMap((entry) => {
+          const match = /^([0-9a-f-]{36})\.(?:bin|json)$/i.exec(entry);
+          return match && UUID_PATTERN.test(match[1]!) ? [match[1]!] : [];
+        }),
+      );
+      await Promise.all(
+        [...ids].map(async (id) => {
+          try {
+            const metadata = JSON.parse(
+              await readFile(this.attachmentMetadataPath(id, root), 'utf8'),
+            ) as AttachmentMetadata;
+            if (metadata.retained_at || Date.parse(metadata.expires_at) > Date.now()) return;
+          } catch {
+            // Corrupt or incomplete attachment entry should be cleaned up.
+          }
+          await Promise.all([
+            rm(this.attachmentBodyPath(id, root), { force: true }),
+            rm(this.attachmentMetadataPath(id, root), { force: true }),
+          ]);
+        }),
+      );
+    }
   }
 }
