@@ -2,7 +2,6 @@ import { useCallback, useEffect, useReducer, useRef, useState, useSyncExternalSt
 import { useTranslation } from 'react-i18next';
 import { toast } from '@motus-ai/seed-sdk';
 import type { SeedCatalogPage } from '../shared/contracts';
-import { resolveSeedLocalizedText } from '../shared/plugin-manifest';
 import { AppHeader } from './layouts/AppHeader';
 import { DiagnosticPackageDialog, type DiagnosticPackageMode } from './components/DiagnosticPackageDialog';
 import { ProfileEditDialog } from './components/ProfileEditDialog';
@@ -21,7 +20,6 @@ import { useTheme } from './hooks/use-theme';
 import type { View } from './lib/display';
 import { initialHistory, navigationHistory } from './lib/navigation-history';
 import { ExperienceTipsPage } from './pages/ExperienceTipsPage';
-import { experienceTipsLocalScope } from '../shared/experience-tips';
 import { ActivityActions, ActivityPage } from './pages/ActivityPage';
 import { LoginPage } from './pages/LoginPage';
 import { WorkbenchPage } from './pages/WorkbenchPage';
@@ -180,7 +178,6 @@ export default function App() {
   });
   const pluginSearchRef = useRef<HTMLInputElement>(null);
   const handledNavigationId = useRef('');
-  const knownLocalClientScopes = useRef<Set<string> | null>(null);
   const notifiedLowDiskSession = useRef('');
   const isMac = window.motusWindow.platform === 'darwin';
 
@@ -265,29 +262,6 @@ export default function App() {
       window.clearTimeout(timer);
     };
   }, [pluginQuery, snapshot?.pluginDebugOrganizationId]);
-
-  useEffect(() => {
-    if (!snapshot) return;
-    const current = new Set(
-      snapshot.localClients.flatMap((client) => client.pluginIds.map((pluginId) => `${client.id}\u0000${pluginId}`)),
-    );
-    const previous = knownLocalClientScopes.current;
-    if (previous) {
-      for (const client of snapshot.localClients) {
-        for (const pluginId of client.pluginIds) {
-          if (pluginId === experienceTipsLocalScope) continue;
-          const key = `${client.id}\u0000${pluginId}`;
-          if (previous.has(key)) continue;
-          const plugin = snapshot.plugins.find((candidate) => candidate.id === pluginId);
-          const pluginName = plugin ? resolveSeedLocalizedText(plugin.name, locale) : pluginId;
-          toast.info(t('notifications.localClientUsingPlugin', { client: client.displayName, plugin: pluginName }), {
-            id: `local-client-using-${client.id}-${pluginId}`,
-          });
-        }
-      }
-    }
-    knownLocalClientScopes.current = current;
-  }, [locale, snapshot, t]);
 
   useEffect(() => {
     const audio = snapshot?.audio;
