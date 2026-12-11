@@ -931,40 +931,25 @@ export function WorkbenchSidebarTree({
                   const subRect = submenuRef.current?.getBoundingClientRect();
                   if (!subRect || subRect.width === 0) setMoveSubmenuOpen(false);
                 };
+                const isContextMounted = mountedAppIds.includes(contextApp.id);
                 const isContextBackgroundRun = backgroundRunAppIds.includes(contextApp.id);
                 return (
                 <>
-                  {mountedAppIds.includes(contextApp.id) ? (
-                    <>
-                      <button
-                        type="button"
-                        role="menuitem"
-                        onMouseEnter={closeStaleMoveSubmenu}
-                        onClick={() => {
-                          const targetId = contextApp.id;
-                          setContextMenu(null);
-                          workbenchSidebar.dispatchAction({ type: 'reload', appId: targetId });
-                        }}
-                        className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12.5px] whitespace-nowrap text-foreground transition-colors hover:bg-muted focus-visible:outline-none"
-                      >
-                        <RotateCw size={13.5} strokeWidth={1.8} aria-hidden="true" className="shrink-0 text-muted-foreground" />
-                        <span>{t('workbench.header.reload', '重新加载')}</span>
-                      </button>
-                      <button
-                        type="button"
-                        role="menuitem"
-                        onMouseEnter={closeStaleMoveSubmenu}
-                        onClick={() => {
-                          const targetId = contextApp.id;
-                          setContextMenu(null);
-                          workbenchSidebar.dispatchAction({ type: 'stop', appId: targetId });
-                        }}
-                        className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12.5px] whitespace-nowrap text-destructive transition-colors hover:bg-destructive/10 focus-visible:bg-destructive/10 focus-visible:outline-none"
-                      >
-                        <Square size={13.5} strokeWidth={1.8} aria-hidden="true" className="shrink-0" />
-                        <span>{t('workbench.header.stop', '停止运行')}</span>
-                      </button>
-                    </>
+                  {isContextMounted ? (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onMouseEnter={closeStaleMoveSubmenu}
+                      onClick={() => {
+                        const targetId = contextApp.id;
+                        setContextMenu(null);
+                        workbenchSidebar.dispatchAction({ type: 'reload', appId: targetId });
+                      }}
+                      className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12.5px] whitespace-nowrap text-foreground transition-colors hover:bg-muted focus-visible:outline-none"
+                    >
+                      <RotateCw size={13.5} strokeWidth={1.8} aria-hidden="true" className="shrink-0 text-muted-foreground" />
+                      <span>{t('workbench.header.reload', '重新加载')}</span>
+                    </button>
                   ) : (
                     <button
                       type="button"
@@ -981,28 +966,37 @@ export function WorkbenchSidebarTree({
                       <span>{t('workbench.header.open', '打开')}</span>
                     </button>
                   )}
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onMouseEnter={closeStaleMoveSubmenu}
-                    onClick={() => {
-                      const targetId = contextApp.id;
-                      setContextMenu(null);
-                      workbenchSidebar.dispatchAction({ type: 'toggle-background-run', appId: targetId });
-                    }}
-                    className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12.5px] whitespace-nowrap text-foreground transition-colors hover:bg-muted focus-visible:outline-none"
-                  >
-                    {isContextBackgroundRun ? (
-                      <Check size={13.5} strokeWidth={1.8} aria-hidden="true" className="shrink-0 text-primary" />
-                    ) : (
+                  {isContextBackgroundRun ? (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onMouseEnter={closeStaleMoveSubmenu}
+                      onClick={() => {
+                        const targetId = contextApp.id;
+                        setContextMenu(null);
+                        workbenchSidebar.dispatchAction({ type: 'stop', appId: targetId });
+                      }}
+                      className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12.5px] whitespace-nowrap text-destructive transition-colors hover:bg-destructive/10 focus-visible:bg-destructive/10 focus-visible:outline-none"
+                    >
+                      <Square size={13.5} strokeWidth={1.8} aria-hidden="true" className="shrink-0" />
+                      <span>{t('workbench.header.stop', '停止运行')}</span>
+                    </button>
+                  ) : isContextMounted ? (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onMouseEnter={closeStaleMoveSubmenu}
+                      onClick={() => {
+                        const targetId = contextApp.id;
+                        setContextMenu(null);
+                        workbenchSidebar.dispatchAction({ type: 'toggle-background-run', appId: targetId });
+                      }}
+                      className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12.5px] whitespace-nowrap text-foreground transition-colors hover:bg-muted focus-visible:outline-none"
+                    >
                       <Radio size={13.5} strokeWidth={1.8} aria-hidden="true" className="shrink-0 text-muted-foreground" />
-                    )}
-                    <span>
-                      {isContextBackgroundRun
-                        ? t('workbench.header.disableBackgroundRun', '关闭后台运行')
-                        : t('workbench.header.enableBackgroundRun', '允许后台运行')}
-                    </span>
-                  </button>
+                      <span>{t('workbench.header.enableBackgroundRun', '后台运行')}</span>
+                    </button>
+                  ) : null}
                   {(folders.length > 0 || contextApp.folderId) && (
                     <>
                       <div className="my-1 h-px bg-border/80" role="separator" />

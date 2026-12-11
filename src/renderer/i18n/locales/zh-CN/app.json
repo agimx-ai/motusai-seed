@@ -1200,7 +1200,7 @@
       "moreActions": "更多操作",
       "reload": "重新加载",
       "stop": "停止运行",
-      "enableBackgroundRun": "允许后台运行",
+      "enableBackgroundRun": "后台运行",
       "disableBackgroundRun": "关闭后台运行",
       "open": "打开",
       "running": "运行中",

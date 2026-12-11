@@ -136,9 +136,6 @@ export function AppHeader({
   const isWorkbenchClarifying = Boolean(
     activeWorkbenchApp && workbenchState.clarifyingAppIds.includes(activeWorkbenchApp.id),
   );
-  const isWorkbenchMounted = Boolean(
-    activeWorkbenchApp && workbenchState.mountedAppIds.includes(activeWorkbenchApp.id),
-  );
   const isWorkbenchBackgroundRun = Boolean(
     activeWorkbenchApp && workbenchState.backgroundRunAppIds.includes(activeWorkbenchApp.id),
   );
@@ -167,29 +164,22 @@ export function AppHeader({
             >
               {t('workbench.header.reload', '重新加载')}
             </DropdownMenuItem>
-            <DropdownMenuItem
-              icon={
-                isWorkbenchBackgroundRun ? (
-                  <Check size={14} strokeWidth={1.8} aria-hidden="true" />
-                ) : (
-                  <Radio size={14} strokeWidth={1.8} aria-hidden="true" />
-                )
-              }
-              onSelect={() =>
-                workbenchSidebar.dispatchAction({ type: 'toggle-background-run', appId: activeWorkbenchApp.id })
-              }
-            >
-              {isWorkbenchBackgroundRun
-                ? t('workbench.header.disableBackgroundRun', '关闭后台运行')
-                : t('workbench.header.enableBackgroundRun', '允许后台运行')}
-            </DropdownMenuItem>
-            {isWorkbenchMounted && (
+            {isWorkbenchBackgroundRun ? (
               <DropdownMenuItem
                 destructive
                 icon={<Square size={14} strokeWidth={1.8} aria-hidden="true" />}
                 onSelect={() => workbenchSidebar.dispatchAction({ type: 'stop', appId: activeWorkbenchApp.id })}
               >
                 {t('workbench.header.stop', '停止运行')}
+              </DropdownMenuItem>
+            ) : (
+              <DropdownMenuItem
+                icon={<Radio size={14} strokeWidth={1.8} aria-hidden="true" />}
+                onSelect={() =>
+                  workbenchSidebar.dispatchAction({ type: 'toggle-background-run', appId: activeWorkbenchApp.id })
+                }
+              >
+                {t('workbench.header.enableBackgroundRun', '后台运行')}
               </DropdownMenuItem>
             )}
             <DropdownMenuSeparator />

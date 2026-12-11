@@ -399,6 +399,7 @@ describe('WorkbenchPage bounded per-app iframe keep-alive', () => {
     expect(frameRecords.get('app-1')?.unmountCount).toBe(2);
     expect(screen.getByTestId('mock-sandbox-app-2').getAttribute('data-active')).toBe('true');
     expect(workbenchSidebar.snapshot().mountedAppIds).toEqual(['app-2']);
+    expect(workbenchSidebar.snapshot().backgroundRunAppIds).not.toContain('app-1');
 
     // Stop the last active app-2 -> unmounts cleanly and returns to Hero without auto-remounting
     act(() => {
@@ -584,6 +585,7 @@ describe('WorkbenchPage bounded per-app iframe keep-alive', () => {
         expect(screen.queryByTestId('mock-sandbox-app-1')).toBeNull();
       });
       expect(workbenchSidebar.readPersistedMountedAppIds()).toEqual([]);
+      expect(workbenchSidebar.snapshot().backgroundRunAppIds).toEqual([]);
 
       // Session 3: restart again -> stopped app-1 stays stopped
       session2.unmount();

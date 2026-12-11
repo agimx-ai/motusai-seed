@@ -278,7 +278,8 @@ describe('host-rendered plugin and workbench navigation', () => {
     expect(wbAction).toHaveBeenLastCalledWith({ type: 'reload', appId: 'app-2' });
 
     fireEvent.contextMenu(buttons[1]!, { clientX: 120, clientY: 160 });
-    fireEvent.click(await screen.findByRole('menuitem', { name: '允许后台运行' }));
+    expect(screen.queryByRole('menuitem', { name: '停止运行' })).toBeNull();
+    fireEvent.click(await screen.findByRole('menuitem', { name: '后台运行' }));
     expect(wbAction).toHaveBeenLastCalledWith({ type: 'toggle-background-run', appId: 'app-2' });
 
     act(() => {
@@ -287,11 +288,18 @@ describe('host-rendered plugin and workbench navigation', () => {
     expect(buttons[1]?.querySelector('[data-workbench-bg-running="true"]')?.getAttribute('title')).toBe('后台运行中');
 
     fireEvent.contextMenu(buttons[1]!, { clientX: 120, clientY: 160 });
-    expect(await screen.findByRole('menuitem', { name: '关闭后台运行' })).toBeTruthy();
+    expect(screen.queryByRole('menuitem', { name: '后台运行' })).toBeNull();
+    expect(screen.queryByRole('menuitem', { name: '关闭后台运行' })).toBeNull();
     const stopItem = await screen.findByRole('menuitem', { name: '停止运行' });
     expect(stopItem.className).toContain('text-destructive');
     fireEvent.click(stopItem);
     expect(wbAction).toHaveBeenLastCalledWith({ type: 'stop', appId: 'app-2' });
+
+    // Unmounted and not background-run shows Open only (neither 后台运行 nor 停止运行)
+    fireEvent.contextMenu(buttons[2]!, { clientX: 120, clientY: 180 });
+    expect(await screen.findByRole('menuitem', { name: '打开' })).toBeTruthy();
+    expect(screen.queryByRole('menuitem', { name: '后台运行' })).toBeNull();
+    expect(screen.queryByRole('menuitem', { name: '停止运行' })).toBeNull();
 
     // Stopping app-2 reverts its leading icon back to gray immediately
     act(() => {

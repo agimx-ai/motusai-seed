@@ -1544,6 +1544,9 @@ export function WorkbenchPage({
       suppressedRestoreIdsRef.current.add(id);
       pendingRestoreIdsRef.current = pendingRestoreIdsRef.current.filter((item) => item !== id);
       const remaining = mountedAppIdsRef.current.filter((item) => item !== id);
+      if (workbenchSidebar.isAppBackgroundRun(id)) {
+        workbenchSidebar.setAppBackgroundRun(id, false);
+      }
       evictMountedApp(id);
 
       if (id === activeAppId && !creatingNew) {
