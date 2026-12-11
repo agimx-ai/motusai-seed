@@ -82,7 +82,12 @@ function appendSentence(previous: string, nextRaw: string): string {
 }
 
 function validateTingwuRelayUrl(value: string, messages: WorkbenchVoiceMessages): URL {
-  const url = new URL(value);
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    throw new Error(messages.invalidRelayUrl);
+  }
   const local = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
   if (
     (url.protocol !== 'wss:' && !(local && url.protocol === 'ws:')) ||
@@ -90,6 +95,31 @@ function validateTingwuRelayUrl(value: string, messages: WorkbenchVoiceMessages)
     url.username ||
     url.password ||
     url.search ||
+    url.hash
+  ) {
+    throw new Error(messages.invalidRelayUrl);
+  }
+  return url;
+}
+
+function validateTingwuDirectUrl(value: string, messages: WorkbenchVoiceMessages): URL {
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    throw new Error(messages.invalidRelayUrl);
+  }
+  const testLocal =
+    process.env.NODE_ENV === 'test' &&
+    url.protocol === 'ws:' &&
+    ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname);
+  if (
+    (!testLocal &&
+      (url.protocol !== 'wss:' || !/^tingwu-realtime-[a-z0-9-]+\.aliyuncs\.com$/.test(url.host))) ||
+    url.pathname !== '/api/ws/v1' ||
+    !url.searchParams.get('mc') ||
+    url.username ||
+    url.password ||
     url.hash
   ) {
     throw new Error(messages.invalidRelayUrl);
@@ -309,13 +339,14 @@ async function openAndPumpTingwuWs(options: {
   });
   const response = ((created as { payload?: TingwuRelayResult } | undefined)?.payload ?? {}) as TingwuRelayResult;
   const { TaskId, MeetingJoinUrl, CloudRelayProtocol } = response.Data ?? {};
+  const hasRelayProtocol = CloudRelayProtocol !== undefined && CloudRelayProtocol !== null;
   if (
     response.Code !== '0' ||
     typeof TaskId !== 'string' ||
     !/^[A-Za-z0-9_-]{1,128}$/.test(TaskId) ||
     typeof MeetingJoinUrl !== 'string' ||
-    typeof CloudRelayProtocol !== 'string' ||
-    !/^tingwu\.[A-Za-z0-9_.-]{1,4090}$/.test(CloudRelayProtocol)
+    (hasRelayProtocol &&
+      (typeof CloudRelayProtocol !== 'string' || !/^tingwu\.[A-Za-z0-9_.-]{1,4090}$/.test(CloudRelayProtocol)))
   ) {
     throw new Error(messages.realtimeUnavailable);
   }
@@ -328,12 +359,9 @@ async function openAndPumpTingwuWs(options: {
   let transcript = '';
   let lastIntermediate = '';
   let completedSeen = false;
-
-  const socket = new WebSocket(validateTingwuRelayUrl(MeetingJoinUrl, messages), CloudRelayProtocol, {
-    handshakeTimeout: WS_CONNECT_TIMEOUT_MS,
-    maxPayload: 1024 * 1024,
-    perMessageDeflate: false,
-  });
+  let sentPcmBytes = 0;
+  let socket: WebSocket | undefined;
+  let onAbort: (() => void) | undefined;
 
   const stopRemoteTask = async () => {
     await creditBilling
@@ -352,100 +380,133 @@ async function openAndPumpTingwuWs(options: {
       .catch(() => undefined);
   };
 
-  const sendCommand = (name: string, payload: Record<string, unknown>) => {
-    if (socket.readyState !== WebSocket.OPEN) {
-      throw lifetime.signal.reason instanceof Error
-        ? lifetime.signal.reason
-        : new Error(messages.disconnected);
-    }
-    socket.send(
-      JSON.stringify({
-        header: {
-          name,
-          namespace: 'SpeechTranscriber',
-          appkey: 'default',
-          task_id: pushId,
-          message_id: randomUUID().replaceAll('-', ''),
+  const reportRemoteUsage = async () => {
+    if (hasRelayProtocol) return;
+    const normalizedBytes = Math.max(0, sentPcmBytes - (sentPcmBytes % 2));
+    await creditBilling
+      .relayControl({
+        plugin_id: HOSTED_TRANSCRIPTION_PLUGIN_ID,
+        plugin_version: pluginVersion,
+        capability_id: HOSTED_TRANSCRIPTION_CAPABILITY_ID,
+        method: HOSTED_TRANSCRIPTION_METHOD,
+        payload: {
+          action: 'ReportUsage',
+          task_id: TaskId,
+          pcm_bytes: normalizedBytes,
         },
-        payload,
-      }),
-    );
-  };
-
-  const onAbort = () => socket.terminate();
-  abort.addEventListener('abort', onAbort, { once: true });
-  socket.on('error', (error) => {
-    console.warn('[workbench-voice] Tingwu WS error:', error.message);
-    if (!lifetime.signal.aborted) {
-      lifetime.abort(new Error(messages.connectFailed));
-    }
-  });
-  socket.on('close', (code, reason) => {
-    if (completedSeen || lifetime.signal.aborted || signal?.aborted) return;
-    const detail = reason?.toString('utf8')?.trim();
-    if (code !== 1000) {
-      console.warn('[workbench-voice] Tingwu WS closed unexpectedly:', code, detail || '(no reason)');
-    }
-    lifetime.abort(new Error(code === 1013 ? messages.busy : messages.closed));
-  });
-  socket.on('message', (bytes, binary) => {
-    if (binary) return;
-    try {
-      const event = JSON.parse(bytes.toString()) as TingwuWsEvent;
-      const { name, status, status_text, status_message } = event.header ?? {};
-      if (name === 'TaskFailed' || (typeof status === 'number' && status !== 20000000)) {
-        const statusDetail =
-          (typeof status_text === 'string' && status_text.trim()) ||
-          (typeof status_message === 'string' && status_message.trim()) ||
-          '';
-        console.warn('[workbench-voice] Tingwu task failed:', status, statusDetail);
-        if (!lifetime.signal.aborted) {
-          lifetime.abort(
-            new Error(
-              statusDetail
-                ? formatVoiceMessage(messages.taskFailedWithDetail, statusDetail)
-                : messages.taskFailed,
-            ),
-          );
-        }
-        return;
-      }
-      if (name === 'TranscriptionStarted') {
-        events.emit(name);
-      } else if (name === 'TranscriptionCompleted') {
-        completedSeen = true;
-        events.emit(name);
-      }
-      const text = event.payload?.result;
-      if (typeof text !== 'string') return;
-      if (name === 'TranscriptionResultChanged') {
-        lastIntermediate = text.trim();
-      } else if (name === 'SentenceEnd') {
-        const index = event.payload?.index;
-        if (index !== undefined) {
-          if (sentences.has(index)) return;
-          sentences.add(index);
-        }
-        transcript = appendSentence(transcript, text);
-        lastIntermediate = '';
-      }
-    } catch {
-      if (!lifetime.signal.aborted) {
-        lifetime.abort(new Error(messages.parseFailed));
-      }
-    }
-  });
-
-  const sendPcm16Chunk = async (pcm16: Buffer) => {
-    for (let offset = 0; offset < pcm16.length; offset += TINGWU_PACKET_BYTES) {
-      const packet = pcm16.subarray(offset, Math.min(offset + TINGWU_PACKET_BYTES, pcm16.length));
-      await sendSocketPacketWithBackpressure(socket, packet, abort, lifetime.signal, signal, messages);
-    }
+      })
+      .catch(() => undefined);
   };
 
   try {
+    const activeSocket = hasRelayProtocol
+      ? new WebSocket(validateTingwuRelayUrl(MeetingJoinUrl, messages), CloudRelayProtocol as string, {
+          handshakeTimeout: WS_CONNECT_TIMEOUT_MS,
+          maxPayload: 1024 * 1024,
+          perMessageDeflate: false,
+        })
+      : new WebSocket(validateTingwuDirectUrl(MeetingJoinUrl, messages), [], {
+          headers: { 'X-NLS-Token': 'default' },
+          handshakeTimeout: WS_CONNECT_TIMEOUT_MS,
+          maxPayload: 1024 * 1024,
+          perMessageDeflate: false,
+        });
+    socket = activeSocket;
+
+    const sendCommand = (name: string, payload: Record<string, unknown>) => {
+      if (activeSocket.readyState !== WebSocket.OPEN) {
+        throw lifetime.signal.reason instanceof Error
+          ? lifetime.signal.reason
+          : new Error(messages.disconnected);
+      }
+      activeSocket.send(
+        JSON.stringify({
+          header: {
+            name,
+            namespace: 'SpeechTranscriber',
+            appkey: 'default',
+            task_id: pushId,
+            message_id: randomUUID().replaceAll('-', ''),
+          },
+          payload,
+        }),
+      );
+    };
+
+    onAbort = () => activeSocket.terminate();
+    abort.addEventListener('abort', onAbort, { once: true });
+    activeSocket.on('error', (error) => {
+      console.warn('[workbench-voice] Tingwu WS error:', error.message);
+      if (!lifetime.signal.aborted) {
+        lifetime.abort(new Error(messages.connectFailed));
+      }
+    });
+    activeSocket.on('close', (code, reason) => {
+      if (completedSeen || lifetime.signal.aborted || signal?.aborted) return;
+      const detail = reason?.toString('utf8')?.trim();
+      if (code !== 1000) {
+        console.warn('[workbench-voice] Tingwu WS closed unexpectedly:', code, detail || '(no reason)');
+      }
+      lifetime.abort(new Error(code === 1013 ? messages.busy : messages.closed));
+    });
+    activeSocket.on('message', (bytes, binary) => {
+      if (binary) return;
+      try {
+        const event = JSON.parse(bytes.toString()) as TingwuWsEvent;
+        const { name, status, status_text, status_message } = event.header ?? {};
+        if (name === 'TaskFailed' || (typeof status === 'number' && status !== 20000000)) {
+          const statusDetail =
+            (typeof status_text === 'string' && status_text.trim()) ||
+            (typeof status_message === 'string' && status_message.trim()) ||
+            '';
+          console.warn('[workbench-voice] Tingwu task failed:', status, statusDetail);
+          if (!lifetime.signal.aborted) {
+            lifetime.abort(
+              new Error(
+                statusDetail
+                  ? formatVoiceMessage(messages.taskFailedWithDetail, statusDetail)
+                  : messages.taskFailed,
+              ),
+            );
+          }
+          return;
+        }
+        if (name === 'TranscriptionStarted') {
+          events.emit(name);
+        } else if (name === 'TranscriptionCompleted') {
+          completedSeen = true;
+          events.emit(name);
+        }
+        const text = event.payload?.result;
+        if (typeof text !== 'string') return;
+        if (name === 'TranscriptionResultChanged') {
+          lastIntermediate = text.trim();
+        } else if (name === 'SentenceEnd') {
+          const index = event.payload?.index;
+          if (index !== undefined) {
+            if (sentences.has(index)) return;
+            sentences.add(index);
+          }
+          transcript = appendSentence(transcript, text);
+          lastIntermediate = '';
+        }
+      } catch {
+        if (!lifetime.signal.aborted) {
+          lifetime.abort(new Error(messages.parseFailed));
+        }
+      }
+    });
+
+    const sendPcm16Chunk = async (pcm16: Buffer) => {
+      for (let offset = 0; offset < pcm16.length; offset += TINGWU_PACKET_BYTES) {
+        const packet = pcm16.subarray(offset, Math.min(offset + TINGWU_PACKET_BYTES, pcm16.length));
+        await sendSocketPacketWithBackpressure(activeSocket, packet, abort, lifetime.signal, signal, messages);
+        sentPcmBytes += packet.length;
+      }
+    };
+
     await awaitOnceEvent(
-      socket,
+      activeSocket,
       'open',
       abort,
       WS_CONNECT_TIMEOUT_MS,
@@ -496,9 +557,9 @@ async function openAndPumpTingwuWs(options: {
   } catch (error) {
     throw unwrapVoiceAbortError(error, lifetime.signal, signal, messages);
   } finally {
-    abort.removeEventListener('abort', onAbort);
-    socket.terminate();
-    await stopRemoteTask();
+    if (onAbort) abort.removeEventListener('abort', onAbort);
+    socket?.terminate();
+    await Promise.all([stopRemoteTask(), reportRemoteUsage()]);
   }
 }
 

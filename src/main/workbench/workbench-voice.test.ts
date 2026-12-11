@@ -25,6 +25,7 @@ type MockWebSocketInstance = EventEmitter & {
 type MockSocketSession = {
   receivedBinary: Buffer[];
   receivedCommands: string[];
+  sockets: MockWebSocketInstance[];
   onConnect: (socket: MockWebSocketInstance) => void;
 };
 
@@ -74,7 +75,9 @@ function installMockTingwuHandler(
 ): MockSocketSession {
   const receivedBinary: Buffer[] = [];
   const receivedCommands: string[] = [];
+  const sockets: MockWebSocketInstance[] = [];
   const onConnect = (ws: MockWebSocketInstance) => {
+    sockets.push(ws);
     ws.readyState = 1;
     ws.on('client_binary', (buf: Buffer) => {
       receivedBinary.push(buf);
@@ -92,7 +95,7 @@ function installMockTingwuHandler(
     ws.emit('open');
   };
   wsMockState.activeHandler = onConnect;
-  return { receivedBinary, receivedCommands, onConnect };
+  return { receivedBinary, receivedCommands, sockets, onConnect };
 }
 
 describe('workbench voice transcription', () => {
@@ -248,8 +251,7 @@ describe('workbench voice transcription', () => {
           Code: '0',
           Data: {
             TaskId: 'task-stream-1',
-            MeetingJoinUrl: 'wss://cloud.example.com/api/v1/credits/relay/tingwu',
-            CloudRelayProtocol: 'tingwu.ticket-123',
+            MeetingJoinUrl: 'wss://tingwu-realtime-cn-beijing.aliyuncs.com/api/ws/v1?mc=fixture',
           },
         },
         billing: { state: 'settled' as const, call_id: '00000000-0000-4000-8000-000000000003', charged_amount: 1 },
@@ -296,9 +298,181 @@ describe('workbench voice transcription', () => {
     expect(text).toBe('把季度数据做成柱状图');
     expect(session.receivedCommands).toEqual(['StartTranscription', 'StopTranscription']);
     expect(session.receivedBinary.length).toBeGreaterThan(0);
+    expect(session.sockets[0]?.protocols).toEqual([]);
+    expect(session.sockets[0]?.options).toEqual(
+      expect.objectContaining({
+        headers: { 'X-NLS-Token': 'default' },
+      }),
+    );
+    const totalSentBytes = session.receivedBinary.reduce((sum, buf) => sum + buf.length, 0);
+    expect(totalSentBytes).toBeGreaterThan(0);
+    expect(totalSentBytes % 2).toBe(0);
     expect(relayControl).toHaveBeenCalledWith(
       expect.objectContaining({
         payload: expect.objectContaining({ operation: 'stop', body: { Input: { TaskId: 'task-stream-1' } } }),
+      }),
+    );
+    expect(relayControl).toHaveBeenCalledWith(
+      expect.objectContaining({
+        payload: {
+          action: 'ReportUsage',
+          task_id: 'task-stream-1',
+          pcm_bytes: totalSentBytes,
+        },
+      }),
+    );
+  });
+
+  it('rejects untrusted non-Tingwu join URLs while still stopping and reporting zero usage', async () => {
+    const relayControl = vi.fn(async ({ payload }: { payload: Record<string, unknown> }) =>
+      payload.transcription_protocol ? { payload: 'speech_transcriber_ws' } : { payload: { Code: '0' } },
+    );
+    const creditBilling: WorkbenchVoiceBillingClient = {
+      relayControl,
+      prepare: vi.fn(async () => ({
+        billable: true as const,
+        call_id: '00000000-0000-4000-8000-000000000006',
+        amount: 1,
+        charged_amount: null,
+        price_revision: 1,
+        state: 'prepared' as const,
+      })),
+      relay: vi.fn(async () => ({
+        payload: {
+          Code: '0',
+          Data: {
+            TaskId: 'task-invalid-url-1',
+            MeetingJoinUrl: 'wss://evil.example.com/api/ws/v1?mc=fixture',
+          },
+        },
+      })),
+      cancel: vi.fn(),
+    };
+
+    const pcm = Buffer.alloc(3200, 1);
+    const deliveries: AudioStreamDelivery[] = [
+      {
+        done: false,
+        chunks: [
+          {
+            source: 'microphone',
+            sequence: 0,
+            sample_offset: 0,
+            frames: 1600,
+            format: {
+              encoding: 'pcm_s16le',
+              sample_rate: 16_000,
+              channels: 1,
+              bits_per_sample: 16,
+              layout: 'interleaved',
+            },
+            data_base64: pcm.toString('base64'),
+          },
+        ],
+      },
+      { done: true, chunks: [] },
+    ];
+
+    await expect(
+      transcribeWorkbenchVoiceStream({
+        reader: { next: async () => deliveries.shift() ?? { done: true, chunks: [] } },
+        locale: 'zh-CN',
+        pluginVersion: '1.0.0',
+        creditBilling,
+      }),
+    ).rejects.toThrow('实时语音转写通道地址无效');
+
+    expect(relayControl).toHaveBeenCalledWith(
+      expect.objectContaining({
+        payload: expect.objectContaining({ operation: 'stop', body: { Input: { TaskId: 'task-invalid-url-1' } } }),
+      }),
+    );
+    expect(relayControl).toHaveBeenCalledWith(
+      expect.objectContaining({
+        payload: {
+          action: 'ReportUsage',
+          task_id: 'task-invalid-url-1',
+          pcm_bytes: 0,
+        },
+      }),
+    );
+  });
+
+  it('supports legacy CloudRelayProtocol Tingwu relay endpoint without ReportUsage', async () => {
+    const session = installMockTingwuHandler((ws, data, isBinary) => {
+      if (isBinary) return;
+      const msg = JSON.parse(String(data)) as { header?: { name?: string } };
+      if (msg.header?.name === 'StartTranscription') {
+        queueMicrotask(() =>
+          ws.emit(
+            'message',
+            Buffer.from(JSON.stringify({ header: { name: 'TranscriptionStarted', status: 20000000 } })),
+            false,
+          ),
+        );
+      } else if (msg.header?.name === 'StopTranscription') {
+        queueMicrotask(() => {
+          ws.emit(
+            'message',
+            Buffer.from(
+              JSON.stringify({
+                header: { name: 'SentenceEnd', status: 20000000 },
+                payload: { index: 0, result: '旧中继协议兼容测试' },
+              }),
+            ),
+            false,
+          );
+          ws.emit(
+            'message',
+            Buffer.from(JSON.stringify({ header: { name: 'TranscriptionCompleted', status: 20000000 } })),
+            false,
+          );
+        });
+      }
+    });
+
+    const relayControl = vi.fn(async ({ payload }: { payload: Record<string, unknown> }) => {
+      if (payload.transcription_protocol) return { payload: 'speech_transcriber_ws' };
+      return { payload: { Code: '0' } };
+    });
+
+    const creditBilling: WorkbenchVoiceBillingClient = {
+      relayControl,
+      prepare: vi.fn(async () => ({
+        billable: true as const,
+        call_id: '00000000-0000-4000-8000-000000000007',
+        amount: 1,
+        charged_amount: null,
+        price_revision: 1,
+        state: 'prepared' as const,
+      })),
+      relay: vi.fn(async () => ({
+        payload: {
+          Code: '0',
+          Data: {
+            TaskId: 'task-legacy-1',
+            MeetingJoinUrl: 'wss://cloud.example.com/api/v1/credits/relay/tingwu',
+            CloudRelayProtocol: 'tingwu.ticket-123',
+          },
+        },
+      })),
+      cancel: vi.fn(),
+    };
+
+    const text = await transcribeWorkbenchVoicePcm({
+      pcm: Buffer.alloc(3200, 1),
+      sampleRate: 16_000,
+      channels: 1,
+      locale: 'zh-CN',
+      pluginVersion: '1.0.0',
+      creditBilling,
+    });
+
+    expect(text).toBe('旧中继协议兼容测试');
+    expect(session.sockets[0]?.protocols).toBe('tingwu.ticket-123');
+    expect(relayControl).not.toHaveBeenCalledWith(
+      expect.objectContaining({
+        payload: expect.objectContaining({ action: 'ReportUsage' }),
       }),
     );
   });
@@ -354,8 +528,7 @@ describe('workbench voice transcription', () => {
           Code: '0',
           Data: {
             TaskId: 'task-fail-1',
-            MeetingJoinUrl: 'wss://cloud.example.com/api/v1/credits/relay/tingwu',
-            CloudRelayProtocol: 'tingwu.ticket-456',
+            MeetingJoinUrl: 'wss://tingwu-realtime-cn-beijing.aliyuncs.com/api/ws/v1?mc=fixture',
           },
         },
       })),
