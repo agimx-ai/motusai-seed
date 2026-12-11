@@ -19,6 +19,7 @@ type ZipArchiveInstance = {
   on(event: string, listener: (...args: unknown[]) => void): void;
   pipe(dest: NodeJS.WritableStream): void;
   file(source: string, data: { name: string }): void;
+  append(source: string | Buffer, data: { name: string }): void;
   finalize(): Promise<void> | void;
 };
 const archiverModule = require('archiver') as
@@ -67,13 +68,25 @@ async function walkPackableFiles(rootDir: string, current = rootDir): Promise<st
 export async function packWorkbenchApp(input: {
   sourceDir: string;
   outputFile: string;
+  extraFiles?: Record<string, string>;
 }): Promise<{ outputFile: string; files: string[]; meta: WorkbenchAppMeta }> {
   const rawMeta = await readFile(join(input.sourceDir, 'meta.json'), 'utf8');
   const meta = WorkbenchAppMetaSchema.parse(JSON.parse(rawMeta));
-  const files = await walkPackableFiles(input.sourceDir);
-  if (!files.includes('meta.json') || !files.includes('App.tsx')) {
+  const diskFiles = await walkPackableFiles(input.sourceDir);
+  if (!diskFiles.includes('meta.json') || !diskFiles.includes('App.tsx')) {
     throw new Error('App directory must contain meta.json and App.tsx.');
   }
+  const diskSet = new Set(diskFiles);
+  const resolvedExtras: Array<{ name: string; content: string }> = [];
+  if (input.extraFiles) {
+    for (const [rawRel, content] of Object.entries(input.extraFiles)) {
+      const normalized = posix.normalize(rawRel.replace(/\\/g, '/').replace(/^\/+/, ''));
+      if (!normalized || diskSet.has(normalized) || !isSafeArchivePath(normalized)) continue;
+      diskSet.add(normalized);
+      resolvedExtras.push({ name: normalized, content });
+    }
+  }
+  const files = [...diskSet].sort();
   await mkdir(dirname(input.outputFile), { recursive: true });
   await new Promise<void>((resolve, reject) => {
     const output = createWriteStream(input.outputFile);
@@ -82,8 +95,11 @@ export async function packWorkbenchApp(input: {
     output.on('error', reject);
     archive.on('error', reject);
     archive.pipe(output);
-    for (const rel of files) {
+    for (const rel of diskFiles) {
       archive.file(join(input.sourceDir, rel), { name: rel });
+    }
+    for (const extra of resolvedExtras) {
+      archive.append(extra.content, { name: extra.name });
     }
     void archive.finalize();
   });

@@ -458,6 +458,44 @@ async function readLocalFunctionDir(targetDir: string): Promise<{
   return { sourceFiles: collected, meta };
 }
 
+function buildMirroredFunctionMeta(input: {
+  slug: string;
+  spec?: Record<string, unknown>;
+  deployedFn?: Record<string, unknown> | null;
+  deployedVer?: Record<string, unknown> | null;
+}): Record<string, unknown> {
+  const { slug, spec = {}, deployedFn = null, deployedVer = null } = input;
+  return {
+    key: typeof deployedFn?.key === 'string' ? deployedFn.key : slug,
+    slug,
+    name: typeof deployedFn?.name === 'string' ? deployedFn.name : (spec.name ?? slug),
+    ...(typeof deployedFn?.description === 'string' || typeof spec.description === 'string'
+      ? { description: deployedFn?.description ?? spec.description }
+      : {}),
+    entry_file:
+      typeof deployedVer?.entry_file === 'string'
+        ? deployedVer.entry_file
+        : typeof spec.entry_file === 'string'
+          ? spec.entry_file
+          : 'index.ts',
+    execution_mode:
+      typeof deployedFn?.execution_mode === 'string'
+        ? deployedFn.execution_mode
+        : typeof spec.execution_mode === 'string'
+          ? spec.execution_mode
+          : 'sync',
+    concurrency_mode:
+      typeof deployedFn?.concurrency_mode === 'string'
+        ? deployedFn.concurrency_mode
+        : typeof spec.concurrency_mode === 'string'
+          ? spec.concurrency_mode
+          : 'unlimited',
+    expose_as_agent_tool: Boolean(deployedFn?.expose_as_agent_tool ?? spec.expose_as_agent_tool ?? false),
+    enabled: deployedFn?.enabled !== undefined ? Boolean(deployedFn.enabled) : spec.enabled !== false,
+    ...(typeof deployedFn?.current_version === 'number' ? { version: deployedFn.current_version } : {}),
+  };
+}
+
 async function mirrorFunctionToStaging(input: {
   appId: string;
   slug: string;
@@ -494,37 +532,88 @@ async function mirrorFunctionToStaging(input: {
     input.syncResult?.version && typeof input.syncResult.version === 'object'
       ? (input.syncResult.version as Record<string, unknown>)
       : null;
-  const functionMeta: Record<string, unknown> = {
-    key: typeof deployedFn?.key === 'string' ? deployedFn.key : input.slug,
+  const functionMeta = buildMirroredFunctionMeta({
     slug: input.slug,
-    name: typeof deployedFn?.name === 'string' ? deployedFn.name : (input.spec.name ?? input.slug),
-    ...(typeof deployedFn?.description === 'string' || typeof input.spec.description === 'string'
-      ? { description: deployedFn?.description ?? input.spec.description }
-      : {}),
-    entry_file:
-      typeof deployedVer?.entry_file === 'string'
-        ? deployedVer.entry_file
-        : typeof input.spec.entry_file === 'string'
-          ? input.spec.entry_file
-          : 'index.ts',
-    execution_mode:
-      typeof deployedFn?.execution_mode === 'string'
-        ? deployedFn.execution_mode
-        : typeof input.spec.execution_mode === 'string'
-          ? input.spec.execution_mode
-          : 'sync',
-    concurrency_mode:
-      typeof deployedFn?.concurrency_mode === 'string'
-        ? deployedFn.concurrency_mode
-        : typeof input.spec.concurrency_mode === 'string'
-          ? input.spec.concurrency_mode
-          : 'unlimited',
-    expose_as_agent_tool: Boolean(deployedFn?.expose_as_agent_tool ?? input.spec.expose_as_agent_tool ?? false),
-    enabled: deployedFn?.enabled !== undefined ? Boolean(deployedFn.enabled) : input.spec.enabled !== false,
-    ...(typeof deployedFn?.current_version === 'number' ? { version: deployedFn.current_version } : {}),
-  };
+    spec: input.spec,
+    deployedFn,
+    deployedVer,
+  });
   await writeFile(join(fnDir, 'function.json'), `${JSON.stringify(functionMeta, null, 2)}\n`, 'utf8');
   return `functions/${input.slug}`;
+}
+
+async function hydrateMissingWorkbenchFunctions(input: {
+  appId: string;
+  workbenchId: string;
+  existingFilePaths: ReadonlySet<string>;
+  catalogFunctions?: unknown[];
+  writeToStaging: boolean;
+}): Promise<Record<string, string>> {
+  let functionsList = input.catalogFunctions;
+  if (!functionsList) {
+    const rawCatalog = (await invokeHost('seed.workbench.cloud', {
+      method: 'get_unified_catalog',
+      arguments: { workbenchId: input.workbenchId },
+    }).catch(() => null)) as Record<string, unknown> | null;
+    functionsList = Array.isArray(rawCatalog?.functions) ? rawCatalog.functions : [];
+  }
+  const hydrated: Record<string, string> = {};
+  for (const item of functionsList) {
+    if (!item || typeof item !== 'object') continue;
+    const fnRec = item as Record<string, unknown>;
+    if (fnRec.scope !== 'workbench' || fnRec.owner_workbench_id !== input.workbenchId) continue;
+    const fnKey = typeof fnRec.key === 'string' ? fnRec.key.trim() : '';
+    const slug = extractWorkbenchFunctionSlug(fnKey);
+    if (!slug) continue;
+    const prefix = `functions/${slug}/`;
+    const alreadyLocal = [...input.existingFilePaths].some((rel) => rel.startsWith(prefix));
+    if (alreadyLocal) continue;
+
+    const detail = (await invokeHost('seed.workbench.cloud', {
+      method: 'get_function',
+      arguments: { key: fnKey, workbenchId: input.workbenchId },
+    }).catch(() => null)) as Record<string, unknown> | null;
+    if (!detail || typeof detail !== 'object') continue;
+    const deployedFn =
+      detail.function && typeof detail.function === 'object'
+        ? (detail.function as Record<string, unknown>)
+        : fnRec;
+    const deployedVer =
+      detail.version && typeof detail.version === 'object'
+        ? (detail.version as Record<string, unknown>)
+        : null;
+    const rawSources =
+      deployedVer?.source_files && typeof deployedVer.source_files === 'object'
+        ? (deployedVer.source_files as Record<string, unknown>)
+        : detail.source_files && typeof detail.source_files === 'object'
+          ? (detail.source_files as Record<string, unknown>)
+          : null;
+    if (!rawSources) continue;
+    const sourceFiles: Record<string, string> = {};
+    for (const [rawRel, code] of Object.entries(rawSources)) {
+      const rel = rawRel.replace(/\\/g, '/').replace(/^\/+/, '');
+      if (!rel || rel === 'function.json' || typeof code !== 'string') continue;
+      sourceFiles[rel] = code;
+    }
+    if (Object.keys(sourceFiles).length === 0) continue;
+
+    if (input.writeToStaging) {
+      await mirrorFunctionToStaging({
+        appId: input.appId,
+        slug,
+        spec: {},
+        sourceFiles,
+        syncResult: { function: deployedFn, version: deployedVer },
+      }).catch(() => undefined);
+    }
+
+    const functionMeta = buildMirroredFunctionMeta({ slug, deployedFn, deployedVer });
+    hydrated[`${prefix}function.json`] = `${JSON.stringify(functionMeta, null, 2)}\n`;
+    for (const [rel, code] of Object.entries(sourceFiles)) {
+      hydrated[`${prefix}${rel}`] = code;
+    }
+  }
+  return hydrated;
 }
 
 async function isUnbuiltBlankApp(rootDir: string, appId: string): Promise<boolean> {
@@ -2850,9 +2939,26 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
     }
     case 'seedapp.pack': {
       const appId = assertAppId(operation.appId);
+      const sourceDir = join(rootDir, 'apps', appId);
+      let extraFiles: Record<string, string> | undefined;
+      const manifest = await readWorkbenchManifest(rootDir).catch(() => null);
+      const entry = manifest?.apps.find((item) => item.id === appId);
+      if (entry?.cloud?.workbenchId && (await isCloudAvailable())) {
+        const diskFiles = await readTextFiles(sourceDir);
+        const hydrated = await hydrateMissingWorkbenchFunctions({
+          appId,
+          workbenchId: entry.cloud.workbenchId,
+          existingFilePaths: new Set(Object.keys(diskFiles)),
+          writeToStaging: false,
+        }).catch(() => ({}));
+        if (Object.keys(hydrated).length > 0) {
+          extraFiles = hydrated;
+        }
+      }
       return await packWorkbenchApp({
-        sourceDir: join(rootDir, 'apps', appId),
+        sourceDir,
         outputFile: operation.outputFile,
+        ...(extraFiles ? { extraFiles } : {}),
       });
     }
     case 'dev.open_workspace': {
@@ -2895,6 +3001,36 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
       const existingTsconfig = await readFile(tsconfigPath, 'utf8').catch(() => null);
       if (existingTsconfig !== tsconfigContent) {
         await writeFile(tsconfigPath, tsconfigContent, 'utf8');
+      }
+
+      let edgeCatalog: Record<string, unknown> | null | undefined;
+      if (await isCloudAvailable()) {
+        const rawCatalog = (await invokeHost('seed.workbench.cloud', {
+          method: 'get_unified_catalog',
+          arguments: entry.cloud?.workbenchId ? { workbenchId: entry.cloud.workbenchId } : {},
+        }).catch(() => null)) as Record<string, unknown> | null;
+        if (rawCatalog && typeof rawCatalog === 'object') {
+          const rawFns = Array.isArray(rawCatalog.functions) ? rawCatalog.functions : [];
+          edgeCatalog = {
+            managed_collections: Array.isArray(rawCatalog.managed_collections)
+              ? rawCatalog.managed_collections
+              : [],
+            functions: rawFns,
+            catalog_functions: Array.isArray(rawCatalog.catalog_functions)
+              ? rawCatalog.catalog_functions
+              : [],
+          };
+          if (entry.cloud?.workbenchId && rawFns.length > 0) {
+            const initialStagingFiles = await readTextFiles(stagingDir);
+            await hydrateMissingWorkbenchFunctions({
+              appId,
+              workbenchId: entry.cloud.workbenchId,
+              existingFilePaths: new Set(Object.keys(initialStagingFiles)),
+              catalogFunctions: rawFns,
+              writeToStaging: true,
+            }).catch(() => undefined);
+          }
+        }
       }
 
       const enableWatch = operation.watch !== false;
@@ -2952,24 +3088,6 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
           meta = JSON.parse(metaRaw) as Record<string, unknown>;
         } catch {
           meta = null;
-        }
-      }
-      let edgeCatalog: Record<string, unknown> | null | undefined;
-      if (await isCloudAvailable()) {
-        const rawCatalog = (await invokeHost('seed.workbench.cloud', {
-          method: 'get_unified_catalog',
-          arguments: entry.cloud?.workbenchId ? { workbenchId: entry.cloud.workbenchId } : {},
-        }).catch(() => null)) as Record<string, unknown> | null;
-        if (rawCatalog && typeof rawCatalog === 'object') {
-          edgeCatalog = {
-            managed_collections: Array.isArray(rawCatalog.managed_collections)
-              ? rawCatalog.managed_collections
-              : [],
-            functions: Array.isArray(rawCatalog.functions) ? rawCatalog.functions : [],
-            catalog_functions: Array.isArray(rawCatalog.catalog_functions)
-              ? rawCatalog.catalog_functions
-              : [],
-          };
         }
       }
 

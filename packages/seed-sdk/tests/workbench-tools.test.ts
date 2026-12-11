@@ -651,4 +651,57 @@ export default function App() { return <div>{String(Boolean(scheduler))}</div>; 
     expect(badFrontendImport.result.ok).toBe(false);
     expect(badFrontendImport.result.issues.some((i) => i.stage === 'bundle' && i.message.includes('Frontend modules cannot import Cloud Function files directly'))).toBe(true);
   });
+
+  it('packs hydrated extraFiles into .seedapp while preserving local files and rejecting unsafe paths', async () => {
+    const root = await makeTempDir('seed-wb-pack-extra-');
+    await bootstrapWorkbench({ rootDir: root, catalog: sampleCatalog });
+    const appId = 'hydrate-pack-app';
+    const generated = generateWorkbenchAppFiles({
+      id: appId,
+      name: 'Hydrate Pack App',
+      template: 'blank',
+      datasets: [],
+      catalog: sampleCatalog,
+    });
+    const appDir = join(root, 'apps', appId);
+    await mkdir(appDir, { recursive: true });
+    for (const [rel, content] of Object.entries(generated.files)) {
+      const dest = join(appDir, rel);
+      await mkdir(dirname(dest), { recursive: true });
+      await writeFile(dest, content, 'utf8');
+    }
+    await mkdir(join(appDir, 'functions', 'remote_fn'), { recursive: true });
+    await writeFile(join(appDir, 'functions', 'remote_fn', 'local_keep.ts'), 'export const keep = 1;\n', 'utf8');
+
+    const archivePath = join(root, 'hydrated.seedapp');
+    const packed = await packWorkbenchApp({
+      sourceDir: appDir,
+      outputFile: archivePath,
+      extraFiles: {
+        'functions/remote_fn/index.ts': `import { defineEdgeExtension } from '@motus-ai/edge-function-sdk';
+export default defineEdgeExtension({ endpoints: { ping: async () => ({ pong: true }) } });
+`,
+        'functions/remote_fn/function.json': JSON.stringify({ key: 'wb_x.remote_fn', slug: 'remote_fn', name: 'Remote' }),
+        'functions/remote_fn/local_keep.ts': 'SHOULD_NOT_OVERRIDE_DISK',
+        '../escape.ts': 'BAD',
+        'functions/remote_fn/bad.sqlite': 'BAD',
+      },
+    });
+    expect(packed.files).toContain('functions/remote_fn/index.ts');
+    expect(packed.files).toContain('functions/remote_fn/function.json');
+    expect(packed.files).toContain('functions/remote_fn/local_keep.ts');
+    expect(packed.files).not.toContain('../escape.ts');
+    expect(packed.files).not.toContain('functions/remote_fn/bad.sqlite');
+
+    const extractDir = join(root, 'extracted');
+    const inspected = await inspectSeedAppArchive({
+      archivePath,
+      extractDir,
+      workbenchRoot: root,
+      catalog: sampleCatalog,
+    });
+    expect(inspected.ok).toBe(true);
+    expect(await readFile(join(extractDir, 'functions', 'remote_fn', 'local_keep.ts'), 'utf8')).toBe('export const keep = 1;\n');
+    expect(await readFile(join(extractDir, 'functions', 'remote_fn', 'index.ts'), 'utf8')).toContain('defineEdgeExtension');
+  });
 });
