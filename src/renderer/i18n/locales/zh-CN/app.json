@@ -233,6 +233,7 @@
     "addCredits": "添加积分",
     "creditsUnavailable": "暂不可用",
     "logout": "退出登录",
+    "logoutConfirm": "确定要退出当前账号吗？",
     "loggingOut": "正在退出…",
     "update": "更新",
     "downloadNewVersion": "下载新版本",

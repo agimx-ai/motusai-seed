@@ -233,6 +233,7 @@
     "addCredits": "Add credits",
     "creditsUnavailable": "Unavailable",
     "logout": "Sign out",
+    "logoutConfirm": "Are you sure you want to sign out of the current account?",
     "loggingOut": "Signing out…",
     "update": "Update",
     "downloadNewVersion": "Download new version",

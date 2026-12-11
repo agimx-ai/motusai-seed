@@ -12,6 +12,7 @@ import { Tooltip, useReducedMotion } from '@motus-ai/seed-sdk/react';
 import { cx, isSettingsView, type View } from '../lib/display';
 import { SettingsNavigation } from './SettingsNavigation';
 import { SidebarNotificationBell } from './SidebarNotificationBell';
+import { ConfirmDialog } from '../components/ConfirmDialog';
 
 const accountMenuSurfaceClass =
   'seed-account-menu absolute bottom-[50px] left-3 right-3 origin-bottom overflow-hidden rounded-[12px] border p-1';
@@ -62,6 +63,7 @@ export function Sidebar({
   const { t } = useTranslation();
   const reducedMotion = useReducedMotion();
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
+  const [confirmingLogout, setConfirmingLogout] = useState(false);
   const [personalWallet, setPersonalWallet] = useState<{
     userId: string;
     available: number | null;
@@ -333,7 +335,10 @@ export function Sidebar({
                       type="button"
                       role="menuitem"
                       disabled={loggingOut}
-                      onClick={onLogout}
+                      onClick={() => {
+                        setAccountMenuOpen(false);
+                        setConfirmingLogout(true);
+                      }}
                     >
                       {loggingOut ? <LoaderCircle className="seed-full-motion:animate-spin" size={12} /> : <LogOut size={12} />}
                       {t(loggingOut ? 'nav.loggingOut' : 'nav.logout')}
@@ -373,6 +378,19 @@ export function Sidebar({
           </>
         )}
       </div>
+      <ConfirmDialog
+        open={confirmingLogout}
+        title={t('nav.logout')}
+        description={t('nav.logoutConfirm')}
+        confirmLabel={t(loggingOut ? 'nav.loggingOut' : 'nav.logout')}
+        cancelLabel={t('common.cancel')}
+        busy={loggingOut}
+        onConfirm={onLogout}
+        onCancel={() => {
+          setConfirmingLogout(false);
+          window.requestAnimationFrame(() => accountButtonRef.current?.focus());
+        }}
+      />
     </aside>
   );
 }
