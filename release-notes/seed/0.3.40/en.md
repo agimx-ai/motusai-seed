@@ -13,6 +13,11 @@ Improves workbench operation, cloud development, and agent sessions.
 - **Workbenches and organizations**: Improves enterprise data source selection, workbench management, and the organization debugging view.
 - **Runtime stability**: Improves activity record processing and workbench resource management.
 
+## Fixes
+
+- **Workbench voice**: Improves real-time voice connections and error handling.
+- **External clients**: Removes an unnecessary notification when an external client uses a plugin.
+
 ## Usage notes
 
 - **Background pages**: Workbenches without background operation enabled stop after being idle in the background. Enable background operation in the workbench menu when needed.
