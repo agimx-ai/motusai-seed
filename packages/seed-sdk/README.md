@@ -1882,7 +1882,7 @@ npx seed-workbench pack my-app ./dist/my-app.seedapp
      - 界面组件与图表：`@workbench/ui`（`WorkbenchPage`、`PageHeader`、`Button`、`Input`、`Select`、`Checkbox`、`Combobox`、`DatePicker`、`DataTable`、`Pagination`、`Dialog`、`AlertDialog`、`BarChart`、`LineChart`、`PieChart`、`StatusBadge` 等）
      - 其他预置库：`react`、`react-dom`、`lucide-react`、`zod`、`i18next`、`react-i18next`
      - **禁止**在前端使用已废弃的旧钩子（`useTableQuery`、`useTableMutation`、`useDatasetQuery`、`useCloudCollection`、`useKvState`），也禁止直接 `import` `functions/` 下文件、导入 `@motus-ai/seed-sdk`、`node:*` 或 Node 原生包。
-   - **服务端云函数（按需存在）**：`apps/<appId>/functions/<slug>/`（含 `index.ts`、子模块与可选 `function.json`）使用 `defineEdgeExtension`（导入自 `@motus-ai/edge-function-sdk`，在 Edge Worker+VM 隔离沙箱内执行 `endpoints` / `hooks` / `schedules`）；会被 `verifyWorkbenchApp` 统一做 TypeScript 严格检查，但**排除出**浏览器前端 Bundle 与 Tailwind CSS 扫描，前端统一通过 `useFunction(functionKey, action?)` 或 `edge.functions.invoke(...)` 调用。
+   - **服务端云函数（按需存在）**：`apps/<appId>/functions/<slug>/`（含 `index.ts`、子模块与可选 `function.json`）使用 `defineEdgeExtension`（导入自 `@motus-ai/edge-function-sdk`，在 Edge Worker+VM 隔离沙箱内执行 `endpoints` / `hooks` / `schedules`）；会被 `verifyWorkbenchApp` 统一做 TypeScript 严格检查，但**排除出**浏览器前端 Bundle 与 Tailwind CSS 扫描，前端统一通过 `useFunction(functionKey, action?)` 或 `edge.functions.invoke(...)` 调用。平台默认授予弹性算力（`300s` 超时 / `512 MB` 堆内存 / `10,000` 次数据调用）与默认开放的企业通知（`ctx.notify`）；外部 HTTP 请求（`ctx.http.fetch`）统一受 Edge 管理台「云函数 → 出网白名单」企业全局域名白名单管控（支持精确域名、`host:port` 与 `*.domain.com`，自动拦截云元数据地址）。
 4. 每次改动后运行 `npx seed-workbench verify <appId>`，确认退出码为 `0` 后再运行 `npx seed-workbench pack <appId>`（`packWorkbenchApp` 支持通过 `extraFiles` 合并云端水合的函数文件且本地文件优先），生成 `.seedapp` 后直接在 Seed 客户端「工作台 → 导入 `.seedapp`」中加载即可（联网状态下导入会自动同步随包携带的 `functions/<slug>/` 到 Edge）。
 
 ### 工作台侧边栏图标角标（`@workbench/sdk`）
@@ -1959,6 +1959,37 @@ const uploaded = await edge.files.upload({
   dataBase64,
   collection: 'orders',
   itemId: String(created.id ?? ''),
+});
+```
+
+#### 服务端云函数写法示例（`apps/<appId>/functions/<slug>/index.ts`）
+
+```ts
+import { defineEdgeExtension } from '@motus-ai/edge-function-sdk';
+
+export default defineEdgeExtension({
+  endpoints: {
+    // 异步长任务（同步/异步与并发模式由代码自主声明，默认享有平台 300s / 512 MB 弹性上限）
+    sync_erp: {
+      executionMode: 'async',
+      handler: async (ctx, input: { batchNo: string }) => {
+        ctx.progress(20, '拉取 ERP 订单...');
+        // ctx.http.fetch 统一校验 Edge「云函数 → 出网白名单」全局域名白名单
+        const erpRes = await ctx.http.fetch('https://api.erp.internal/orders', {
+          method: 'POST',
+          body: { batchNo: input.batchNo },
+        });
+        const rows = Array.isArray((erpRes.data as { items?: unknown[] })?.items)
+          ? ((erpRes.data as { items: Array<Record<string, unknown>> }).items)
+          : [];
+        await ctx.items.transaction((tx) => tx.upsertMany('orders', rows, ['order_no']));
+        // ctx.notify 默认开放，只要 Edge 已启用企微/钉钉通道即可直接发送
+        await ctx.notify.wecom({ message: `批次 ${input.batchNo} 已同步 ${rows.length} 条订单` });
+        ctx.progress(100, '同步完成');
+        return { synced: rows.length };
+      },
+    },
+  },
 });
 ```
 

@@ -74,7 +74,34 @@ export default defineEdgeExtension({
   - `ctx.items`：`query(col, q)`、`list(col, q)`、`queryAll(col, q)`（返回行数组）、`get(col, id)`、`create(col, item)`、`createMany(col, items)`、`upsertMany(col, items, ['unique_col'])`、`update(col, id, patch, expectedVersion?)`、`delete(col, id, hard?)`、`deleteWhere(col, filters)`，以及真实 PG 事务 `ctx.items.transaction(async (tx) => { await tx.upsertMany(col, rows, ['unique_col']); })`（`tx` 与 `ctx.items` 同签名）。
   - `ctx.datasets.query(id, query)` / `queryAll(id, query)`：只读访问企业数据集（`queryAll` 返回行数组）。
   - `ctx.excel.parse({ fileId | dataBase64, sheetName, maxRows })` / `ctx.excel.build(sheets)`：服务端解析与生成 `.xlsx`。
-  - `ctx.files.read/upload/delete`、`ctx.cache.get/set/del`、`ctx.http.fetch(url, init)`、`ctx.notify.wecom/dingtalk`、`ctx.progress(pct, message)`（同步触发进度事件）、`ctx.signal`（取消信号）、`ctx.log`、`ctx.secrets.get(key)`。
-- **并发与大算力配置**：
-  - 重型排产/批处理建议设为 `execution_mode: 'async'` 避免 HTTP 超时（前端 `useFunction` 自动轮询进度并支持 `cancel()`），并可开启 `concurrency_mode: 'single_flight'` 防止同一计算任务并发重入。
+  - `ctx.files.read/upload/delete`、`ctx.cache.get/set/del`、`ctx.http.fetch(url, init)`（受企业全局出网白名单约束）、`ctx.notify.wecom/dingtalk`（默认开放，企微/钉钉通道已启用即可直接发送）、`ctx.progress(pct, message)`（同步触发进度事件）、`ctx.signal`（取消信号）、`ctx.log`、`ctx.secrets.get(key)`。
+- **并发与运行保障（免后台配额/开关审批）**：
+  - 所有云函数默认直接享有平台弹性算力上限（默认 `300s` 超时、`512 MB` 堆内存、`10,000` 次数据调用），无需在 Edge 管理台逐个设置算力档位或开启 `http` / `notify` 开关；工作台重部署代码时也会自动保留已有的启停状态与 AI 工具暴露配置。
+  - 同步/异步与并发模式由代码和部署自主决定：重型排产/批处理建议设为 `executionMode: 'async'` 避免 HTTP 超时（前端 `useFunction` 自动轮询进度并支持 `cancel()`），并可开启 `concurrency_mode: 'single_flight'` 防止同一计算任务并发重入。
+  - **企业全局 HTTP 出网白名单**：`ctx.http.fetch` 统一校验 Edge 管理台「云函数 → 出网白名单」的全局域名规则（支持精确域名、`host:port` 与 `*.domain.com` 通配子域，自动硬拦截云元数据地址）。若返回 `function_http_blocked`，提示管理员在「云函数 → 出网白名单」添加对应域名即可，无需改动函数代码。
+  - **Edge 治理台只读/观测边界**：Edge 控制台仅提供运行日志观测、基本信息、加密密钥、企业调用权限、版本回滚、只读源码审计与 `.edgefn.zip` 导入导出（不提供在线代码编辑与易误触的后台试运行），所有代码修改与联调统一在工作区通过本 MCP 闭环完成。
   - 扩展包仅支持纯 TypeScript / 纯 JS 逻辑与主机提供的 `ctx.*` 能力，禁止 `node:*` 原生模块或数据库驱动直连。
+
+- **外部请求与通知示例（`ctx.http.fetch` + `ctx.notify`）**：
+
+```ts
+import { defineEdgeExtension } from '@motus-ai/edge-function-sdk';
+
+export default defineEdgeExtension({
+  endpoints: {
+    sync_and_notify: {
+      executionMode: 'async',
+      handler: async (ctx, input: { orderNo: string }) => {
+        ctx.progress(25, '请求外部 ERP 接口...');
+        const res = await ctx.http.fetch('https://api.erp.internal/orders/sync', {
+          method: 'POST',
+          body: { orderNo: input.orderNo },
+        });
+        await ctx.notify.wecom({ message: `订单 ${input.orderNo} 外部同步完成（HTTP ${res.status}）` });
+        ctx.progress(100, '完成');
+        return { ok: res.ok, status: res.status };
+      },
+    },
+  },
+});
+```

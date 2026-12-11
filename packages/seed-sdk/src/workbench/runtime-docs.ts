@@ -100,6 +100,7 @@ export default defineEdgeExtension({
   ],
 });
 \`\`\`
+- **运行保障与出网边界**：云函数默认享有平台弹性算力上限（\`300s\` / \`512 MB\` / \`10,000\` 次数据调用）且默认开放 \`ctx.notify\` 企微/钉钉通知，\`executionMode\`（\`sync\` / \`async\`）与 \`concurrency_mode\`（\`unlimited\` / \`single_flight\`）由源码及部署声明自主决定；外部 HTTP 请求（\`ctx.http.fetch\`）统一受 Edge 管理台「云函数 → 出网白名单」企业全局域名白名单管控（支持精确域名、\`host:port\` 与 \`*.domain.com\`）。
 - **端侧能力**：\`useSeedCapability\` 仅用于本机自动化/本地文件采集，采集产出的结构化数据应通过 \`useItemMutation().upsertMany()\` 写入 Edge 托管表。
 
 ## 布局与 UI 规范
@@ -601,6 +602,7 @@ declare module '@motus-ai/edge-function-sdk' {
       ) => Promise<{ data_base64: string; mime_type: string }>;
     };
     http: {
+      /** Outbound HTTP request governed by Edge's enterprise-wide HTTP domain whitelist. */
       fetch: (
         url: string,
         init?: {
@@ -613,6 +615,7 @@ declare module '@motus-ai/edge-function-sdk' {
       ) => Promise<{ ok: boolean; status: number; headers: Record<string, string>; data: unknown }>;
     };
     notify: {
+      /** Sends WeCom / DingTalk notifications directly when enterprise channels are configured. */
       wecom: (payload: { message: string; touser?: string }) => Promise<{ ok: boolean; msgid?: string | null }>;
       dingtalk: (payload: { message: string; userid_list?: string }) => Promise<{ ok: boolean; task_id?: number | null }>;
     };
