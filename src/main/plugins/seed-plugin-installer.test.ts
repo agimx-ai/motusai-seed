@@ -642,4 +642,150 @@ describe('Seed plugin installer', () => {
       readFile(join(userData, 'plugins/installed', instanceB, '1.0.0/manifest.json')),
     ).resolves.toBeInstanceOf(Buffer);
   });
+
+  it('migrates legacy unscoped plugin install to org-scoped instance ID while preserving legacy directory and record', async () => {
+    const userData = await mkdtemp(join(tmpdir(), 'seed-installer-migrate-new-'));
+    temporaryDirectories.push(userData);
+    const { installer } = createInstaller(userData);
+    const verified = {
+      manifest: resolvedManifest(),
+      packageSha256: 'a'.repeat(64),
+      files: packageFiles(manifestSource),
+    };
+    const legacyId = 'com.example.seed.clock';
+    const targetId = 'com.example.seed.clock.org-11111111-1111-4111-8111-111111111111';
+
+    await installer.install(verified, {
+      visibility: 'organization',
+      publisherType: 'official',
+      enabled: true,
+    });
+
+    const outcome = await installer.migrateLegacyPluginId(legacyId, targetId);
+    expect(outcome).toEqual({ migratedInstall: true });
+
+    const installed = await installer.listInstalled();
+    expect(installed.map((item) => ({ id: item.id, sourcePackageId: item.sourcePackageId, status: item.status }))).toEqual([
+      { id: legacyId, sourcePackageId: undefined, status: 'ready' },
+      { id: targetId, sourcePackageId: legacyId, status: 'ready' },
+    ]);
+    await expect(
+      readFile(join(userData, 'plugins/installed', legacyId, '1.0.0/manifest.json')),
+    ).resolves.toBeInstanceOf(Buffer);
+    await expect(
+      readFile(join(userData, 'plugins/installed', targetId, '1.0.0/manifest.json')),
+    ).resolves.toBeInstanceOf(Buffer);
+  });
+
+  it('keeps both existing target and legacy installations untouched when target is already installed', async () => {
+    const userData = await mkdtemp(join(tmpdir(), 'seed-installer-migrate-existing-'));
+    temporaryDirectories.push(userData);
+    const { installer } = createInstaller(userData);
+    const newerManifestSource = manifestSource.replace('"version": "1.0.0"', '"version": "1.1.0"');
+    const legacyId = 'com.example.seed.clock';
+    const targetId = 'com.example.seed.clock.org-11111111-1111-4111-8111-111111111111';
+
+    await installer.install(
+      {
+        manifest: resolvedManifest('1.0.0'),
+        packageSha256: 'a'.repeat(64),
+        files: packageFiles(manifestSource),
+      },
+      { visibility: 'organization', publisherType: 'official', enabled: true },
+    );
+    await installer.install(
+      {
+        manifest: resolvedManifest('1.1.0'),
+        packageSha256: 'b'.repeat(64),
+        files: packageFiles(newerManifestSource),
+      },
+      { instanceId: targetId, visibility: 'organization', publisherType: 'official', enabled: true },
+    );
+
+    const outcome = await installer.migrateLegacyPluginId(legacyId, targetId);
+    expect(outcome).toEqual({ migratedInstall: false });
+
+    const installed = await installer.listInstalled();
+    expect(installed.map((item) => ({ id: item.id, version: item.version }))).toEqual([
+      { id: legacyId, version: '1.0.0' },
+      { id: targetId, version: '1.1.0' },
+    ]);
+    await expect(
+      readFile(join(userData, 'plugins/installed', legacyId, '1.0.0/manifest.json')),
+    ).resolves.toBeInstanceOf(Buffer);
+    await expect(
+      readFile(join(userData, 'plugins/installed', targetId, '1.1.0/manifest.json')),
+    ).resolves.toBeInstanceOf(Buffer);
+  });
+
+  it('re-reads latest state before committing migrateLegacyPluginId so concurrent installs are preserved', async () => {
+    const userData = await mkdtemp(join(tmpdir(), 'seed-installer-migrate-race-'));
+    temporaryDirectories.push(userData);
+    let storedState: { plugins: Array<{ id: string; [key: string]: unknown }> } | undefined;
+    let injectOtherOnMigrateRead = false;
+    const installer = new SeedPluginInstaller(
+      userData,
+      'https://example.test',
+      {
+        read: async () => {
+          if (injectOtherOnMigrateRead && storedState) {
+            injectOtherOnMigrateRead = false;
+            storedState = {
+              ...storedState,
+              plugins: [
+                ...storedState.plugins,
+                {
+                  id: 'com.example.other',
+                  installation_id: 'other-1',
+                  active_version: '1.0.0',
+                  enabled: true,
+                  versions: [
+                    {
+                      version: '1.0.0',
+                      package_sha256: 'c'.repeat(64),
+                      manifest_sha256: 'd'.repeat(64),
+                      publisher_id: '',
+                      publisher_type: 'official',
+                      visibility: 'public',
+                      source: 'marketplace',
+                      installed_at: '2026-12-11T00:00:00.000Z',
+                    },
+                  ],
+                },
+              ],
+            };
+          }
+          return storedState;
+        },
+        write: async (nextState) => {
+          storedState = structuredClone(nextState) as typeof storedState;
+        },
+      },
+      '0.1.67',
+    );
+
+    const legacyId = 'com.example.seed.clock';
+    const targetId = 'com.example.seed.clock.org-11111111-1111-4111-8111-111111111111';
+    await installer.install(
+      {
+        manifest: resolvedManifest('1.0.0'),
+        packageSha256: 'a'.repeat(64),
+        files: packageFiles(manifestSource),
+      },
+      { visibility: 'organization', publisherType: 'official', enabled: true },
+    );
+
+    // Trigger concurrent state update between initial read and pre-write re-read
+    const originalReadState = Reflect.get(installer, 'readState').bind(installer) as () => Promise<unknown>;
+    let reads = 0;
+    Reflect.set(installer, 'readState', async () => {
+      reads += 1;
+      if (reads === 2) injectOtherOnMigrateRead = true;
+      return await originalReadState();
+    });
+
+    const outcome = await installer.migrateLegacyPluginId(legacyId, targetId);
+    expect(outcome).toEqual({ migratedInstall: true });
+    expect(storedState?.plugins.map((p) => p.id)).toEqual([legacyId, 'com.example.other', targetId]);
+  });
 });

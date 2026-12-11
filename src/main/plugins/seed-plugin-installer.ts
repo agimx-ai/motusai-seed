@@ -1,6 +1,8 @@
 import { createHash, randomUUID } from 'node:crypto';
 import {
   chmod,
+  copyFile,
+  lstat,
   mkdir,
   mkdtemp,
   readdir,
@@ -82,6 +84,24 @@ async function exists(path: string) {
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
     throw error;
+  }
+}
+
+async function copyDirectoryPreservingMode(sourceDir: string, destinationDir: string) {
+  await mkdir(destinationDir, { recursive: true, mode: 0o700 });
+  const entries = await readdir(sourceDir, { withFileTypes: true });
+  for (const entry of entries) {
+    const srcPath = join(sourceDir, entry.name);
+    const dstPath = join(destinationDir, entry.name);
+    const entryStat = await lstat(srcPath);
+    if (entryStat.isSymbolicLink()) continue;
+    if (entryStat.isDirectory()) {
+      await copyDirectoryPreservingMode(srcPath, dstPath);
+    } else if (entryStat.isFile()) {
+      await mkdir(dirname(dstPath), { recursive: true, mode: 0o700 });
+      await copyFile(srcPath, dstPath);
+      await chmod(dstPath, entryStat.mode & 0o777);
+    }
   }
 }
 
@@ -553,5 +573,82 @@ export class SeedPluginInstaller {
       }
     }
     if (changed) await this.writeState(state);
+  }
+
+  async migrateLegacyPluginId(
+    legacyId: string,
+    targetId: string,
+  ): Promise<{ migratedInstall: boolean }> {
+    const parsedLegacyId = installedPluginIdSchema.parse(legacyId);
+    const parsedTargetId = installedPluginIdSchema.parse(targetId);
+    if (parsedLegacyId === parsedTargetId) {
+      throw new Error('Legacy and target plugin IDs must be distinct.');
+    }
+
+    const state = await this.readState();
+    const legacyRecord = state.plugins.find((plugin) => plugin.id === parsedLegacyId);
+    if (!legacyRecord) {
+      return { migratedInstall: false };
+    }
+
+    const existingTarget = state.plugins.find((plugin) => plugin.id === parsedTargetId);
+    if (existingTarget) {
+      return { migratedInstall: false };
+    }
+
+    const legacyVersionDir = join(this.installedRoot, parsedLegacyId, legacyRecord.active_version);
+    if (!(await exists(legacyVersionDir))) {
+      throw new Error(`Legacy plugin installation directory is missing: ${legacyVersionDir}`);
+    }
+
+    await mkdir(this.stagingRoot, { recursive: true, mode: 0o700 });
+    await mkdir(this.installedRoot, { recursive: true, mode: 0o700 });
+
+    const staging = await mkdtemp(join(this.stagingRoot, 'migrate-'));
+    const targetPackageDir = join(this.installedRoot, parsedTargetId);
+    const targetVersionDir = join(targetPackageDir, legacyRecord.active_version);
+    const targetPackageExisted = await exists(targetPackageDir);
+    let movedToTarget = false;
+    try {
+      await copyDirectoryPreservingMode(legacyVersionDir, staging);
+      const latestState = await this.readState();
+      const latestLegacy = latestState.plugins.find((plugin) => plugin.id === parsedLegacyId);
+      const latestTarget = latestState.plugins.find((plugin) => plugin.id === parsedTargetId);
+      if (!latestLegacy || latestTarget || latestLegacy.active_version !== legacyRecord.active_version) {
+        return { migratedInstall: false };
+      }
+      await mkdir(targetPackageDir, { recursive: true, mode: 0o700 });
+      if (await exists(targetVersionDir)) {
+        await rm(targetVersionDir, { recursive: true, force: true });
+      }
+      await rename(staging, targetVersionDir);
+      movedToTarget = true;
+
+      const activeVersions = latestLegacy.versions.filter((v) => v.version === latestLegacy.active_version);
+      const versionsToKeep = activeVersions.length > 0 ? activeVersions : latestLegacy.versions;
+      const targetRecord = {
+        id: parsedTargetId,
+        installation_id: randomUUID(),
+        active_version: latestLegacy.active_version,
+        enabled: latestLegacy.enabled,
+        versions: versionsToKeep.map((v) => ({ ...v, visibility: 'organization' as const })),
+      };
+      const nextState: InstalledState = {
+        ...latestState,
+        plugins: [...latestState.plugins, targetRecord],
+      };
+      await this.writeState(nextState);
+    } catch (error) {
+      if (movedToTarget) {
+        await rm(targetPackageExisted ? targetVersionDir : targetPackageDir, { recursive: true, force: true }).catch(
+          () => undefined,
+        );
+      }
+      throw error;
+    } finally {
+      await rm(staging, { recursive: true, force: true }).catch(() => undefined);
+    }
+
+    return { migratedInstall: true };
   }
 }

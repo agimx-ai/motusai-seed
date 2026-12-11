@@ -290,6 +290,7 @@ export const WorkbenchManifestFolderEntrySchema = z.object({
   parentId: z.string().regex(WORKBENCH_FOLDER_ID_REGEX).nullable().optional(),
   order: z.number().int().min(0).default(0),
   updatedAt: z.string().min(1),
+  organizationId: z.string().min(1).max(128).optional(),
 });
 export type WorkbenchManifestFolderEntry = z.infer<typeof WorkbenchManifestFolderEntrySchema>;
 
@@ -302,6 +303,7 @@ export const WorkbenchManifestAppEntrySchema = z.object({
   folderId: z.string().regex(WORKBENCH_FOLDER_ID_REGEX).nullable().optional(),
   order: z.number().int().min(0).default(0),
   updatedAt: z.string().min(1),
+  organizationId: z.string().min(1).max(128).optional(),
   cloud: WorkbenchCloudBindingSchema.optional(),
   theme: WorkbenchThemeBindingSchema.optional(),
   migratedToEdgeAt: z.string().optional(),

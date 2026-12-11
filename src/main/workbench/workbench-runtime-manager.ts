@@ -53,9 +53,7 @@ export class WorkbenchRuntimeManager {
   }
 
   rootDir(): string {
-    return this.scopeOrgId
-      ? join(this.dataPath, 'workbench-orgs', sanitizeWorkbenchScopeSegment(this.scopeOrgId))
-      : join(this.dataPath, 'workbench');
+    return join(this.dataPath, 'workbench');
   }
 
   async setScope(orgId: string | null): Promise<boolean> {
@@ -64,10 +62,9 @@ export class WorkbenchRuntimeManager {
     if (next) sanitizeWorkbenchScopeSegment(next);
     if (next === this.scopeOrgId) return false;
     this.scopeOrgId = next;
-    this.bundles.clear();
-    this.stagingBundles.clear();
-    this.restartCount = 0;
-    await this.stopWorker();
+    if (this.child && this.readyPromise) {
+      await this.call({ type: 'scope.set', organizationId: next });
+    }
     return true;
   }
 
@@ -222,6 +219,7 @@ export class WorkbenchRuntimeManager {
         locale: this.getLocale(),
         appVersion: app.getVersion(),
         tscBinaryPath,
+        scopeOrgId: this.scopeOrgId,
       };
       this.post({ type: 'start', config: startConfig });
     });

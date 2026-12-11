@@ -22,34 +22,47 @@ function createFakeChild() {
     postMessage: ReturnType<typeof vi.fn>;
     kill: ReturnType<typeof vi.fn>;
   };
-  emitter.postMessage = vi.fn((command: { type?: string; requestId?: string; operation?: { type?: string } }) => {
-    if (command.type === 'start') {
-      queueMicrotask(() => emitter.emit('message', { type: 'ready' }));
-      return;
-    }
-    if (command.type === 'stop') {
-      queueMicrotask(() => emitter.emit('exit', 0));
-      return;
-    }
-    if (command.type === 'call' && command.requestId && command.operation?.type === 'app.bundle') {
-      queueMicrotask(() =>
-        emitter.emit('message', {
-          type: 'result',
-          requestId: command.requestId,
-          ok: true,
-          result: { appId: 'app-1', bundleHash: 'hash-1', entryHtml: '<div />' },
-        }),
-      );
-    }
-  });
+  emitter.postMessage = vi.fn(
+    (command: { type?: string; requestId?: string; operation?: { type?: string; organizationId?: string | null } }) => {
+      if (command.type === 'start') {
+        queueMicrotask(() => emitter.emit('message', { type: 'ready' }));
+        return;
+      }
+      if (command.type === 'stop') {
+        queueMicrotask(() => emitter.emit('exit', 0));
+        return;
+      }
+      if (command.type === 'call' && command.requestId && command.operation?.type === 'app.bundle') {
+        queueMicrotask(() =>
+          emitter.emit('message', {
+            type: 'result',
+            requestId: command.requestId,
+            ok: true,
+            result: { appId: 'app-1', bundleHash: 'hash-1', entryHtml: '<div />' },
+          }),
+        );
+        return;
+      }
+      if (command.type === 'call' && command.requestId && command.operation?.type === 'scope.set') {
+        queueMicrotask(() =>
+          emitter.emit('message', {
+            type: 'result',
+            requestId: command.requestId,
+            ok: true,
+            result: { ready: true, scopeOrgId: command.operation?.organizationId ?? null },
+          }),
+        );
+      }
+    },
+  );
   emitter.kill = vi.fn(() => {
     queueMicrotask(() => emitter.emit('exit', 1));
   });
   return emitter;
 }
 
-describe('WorkbenchRuntimeManager scope isolation', () => {
-  it('keeps default rootDir unchanged when scope is null and isolates per organization when set', async () => {
+describe('WorkbenchRuntimeManager unified workbench scoping', () => {
+  it('uses unified workbench rootDir, forwards live scope.set updates without restarting worker, and validates scope segments', async () => {
     forkMock.mockImplementation(() => createFakeChild());
     const dataPath = '/tmp/seed-user-data';
     const manager = new WorkbenchRuntimeManager(
@@ -67,36 +80,44 @@ describe('WorkbenchRuntimeManager scope isolation', () => {
     expect(defaultBundle).toMatchObject({ appId: 'app-1', bundleHash: 'hash-1' });
     expect(manager.getCachedBundle('app-1')).toBeDefined();
 
-    // Switch to Org A: rootDir moves to workbench-orgs/org-a, caches clear, previous worker stops cleanly
+    const child = forkMock.mock.results[0]?.value;
+    expect(child.postMessage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: 'start',
+        config: expect.objectContaining({ rootDir: join(dataPath, 'workbench'), scopeOrgId: null }),
+      }),
+    );
+
+    // Switch to Org A: rootDir remains unified <dataPath>/workbench and live worker receives scope.set
     const switched = await manager.setScope('org-a');
     expect(switched).toBe(true);
     expect(manager.getScope()).toBe('org-a');
-    expect(manager.rootDir()).toBe(join(dataPath, 'workbench-orgs', 'org-a'));
-    expect(manager.getCachedBundle('app-1')).toBeUndefined();
+    expect(manager.rootDir()).toBe(join(dataPath, 'workbench'));
+    expect(child.postMessage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: 'call',
+        operation: { type: 'scope.set', organizationId: 'org-a' },
+      }),
+    );
 
     // Same scope is a no-op
     expect(await manager.setScope('org-a')).toBe(false);
 
-    // Calling in Org A boots a new worker with Org A rootDir
-    await manager.getBundle('app-1', 'published');
-    const orgAChild = forkMock.mock.results[1]?.value;
-    expect(orgAChild.postMessage).toHaveBeenCalledWith(
-      expect.objectContaining({
-        type: 'start',
-        config: expect.objectContaining({ rootDir: join(dataPath, 'workbench-orgs', 'org-a') }),
-      }),
-    );
-
-    // Unsafe characters are sanitized cleanly without escaping workbench-orgs
-    await manager.setScope('org/../../bad');
-    expect(manager.rootDir()).toBe(join(dataPath, 'workbench-orgs', 'org_.._.._bad'));
+    // Worker process was not needlessly forked a second time
+    expect(forkMock).toHaveBeenCalledTimes(1);
 
     // Invalid empty/dot segments reject
     await expect(manager.setScope('..')).rejects.toThrow('Invalid workbench organization scope.');
 
-    // Switching back to null restores <dataPath>/workbench
+    // Switching back to null keeps unified rootDir and dispatches scope.set(null)
     await manager.setScope(null);
     expect(manager.getScope()).toBeNull();
     expect(manager.rootDir()).toBe(join(dataPath, 'workbench'));
+    expect(child.postMessage).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        type: 'call',
+        operation: { type: 'scope.set', organizationId: null },
+      }),
+    );
   });
 });

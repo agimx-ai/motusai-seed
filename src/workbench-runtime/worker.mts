@@ -37,6 +37,7 @@ import {
   deleteFolderReparenting,
   validateFolderTree,
 } from '../shared/workbench-tree.js';
+import { parseOrgPluginInstanceId } from '../shared/plugin-instance.js';
 import {
   extractRuntimeSymbolDeclarations,
   WORKBENCH_REACT_DTS,
@@ -642,9 +643,53 @@ async function hasUnpublishedStagingDiff(rootDir: string, appId: string): Promis
   return false;
 }
 
+let activeScopeOrgId: string | null = null;
+
+function inferAppOrganizationId(
+  meta: { datasetProviders?: Record<string, string> } | undefined,
+  cloud: WorkbenchCloudBinding | undefined,
+  fallbackScopeOrgId: string | null,
+): string | undefined {
+  if (cloud?.providerPluginId) {
+    const cloudOrgId = parseOrgPluginInstanceId(cloud.providerPluginId)?.organizationId;
+    if (cloudOrgId) return cloudOrgId;
+  }
+  const datasetProviderOrgs = new Set(
+    Object.values(meta?.datasetProviders ?? {})
+      .map((pluginId) => parseOrgPluginInstanceId(pluginId)?.organizationId)
+      .filter((orgId): orgId is string => Boolean(orgId)),
+  );
+  if (datasetProviderOrgs.size === 1) {
+    return Array.from(datasetProviderOrgs)[0];
+  }
+  return fallbackScopeOrgId ?? undefined;
+}
+
 async function buildSnapshot(): Promise<WorkbenchSnapshot> {
   const rootDir = startConfig!.rootDir;
-  const manifest = await readWorkbenchManifest(rootDir);
+  const fullManifest = await readWorkbenchManifest(rootDir);
+  const scopeOrgId = activeScopeOrgId;
+  const scopedApps = scopeOrgId
+    ? fullManifest.apps.filter((entry) => entry.organizationId === scopeOrgId)
+    : fullManifest.apps;
+  const visibleIds = new Set(scopedApps.map((entry) => entry.id));
+  const scopedFolders = scopeOrgId
+    ? (fullManifest.folders ?? []).filter((folder) => folder.organizationId === scopeOrgId)
+    : fullManifest.folders;
+  const scopedActiveAppId =
+    fullManifest.activeAppId && visibleIds.has(fullManifest.activeAppId)
+      ? fullManifest.activeAppId
+      : scopedApps[0]?.id;
+  const manifest: WorkbenchManifest = scopeOrgId
+    ? {
+        schemaVersion: fullManifest.schemaVersion,
+        workbenchApiVersion: fullManifest.workbenchApiVersion,
+        ...(scopedActiveAppId ? { activeAppId: scopedActiveAppId } : {}),
+        ...(scopedFolders && scopedFolders.length > 0 ? { folders: scopedFolders } : {}),
+        apps: scopedApps,
+      }
+    : fullManifest;
+
   const [unbuiltFlags, stagedFlags, cloudDirtyAppIds] = await Promise.all([
     Promise.all(manifest.apps.map(async (entry) => ((await isUnbuiltBlankApp(rootDir, entry.id)) ? entry.id : null))),
     Promise.all(
@@ -660,10 +705,16 @@ async function buildSnapshot(): Promise<WorkbenchSnapshot> {
     manifest,
     catalog: currentCatalog,
     bundles: Object.fromEntries(
-      [...publishedBundles.entries()].map(([id, b]) => [id, { bundleHash: b.bundleHash, updatedAt: b.updatedAt }]),
+      [...publishedBundles.entries()]
+        .filter(([id]) => !scopeOrgId || visibleIds.has(id))
+        .map(([id, b]) => [id, { bundleHash: b.bundleHash, updatedAt: b.updatedAt }]),
     ),
-    lastRuntimeErrors: Object.fromEntries(lastRuntimeErrors.entries()),
-    externalDebugSessions: Object.fromEntries(externalDebugSessions.entries()),
+    lastRuntimeErrors: Object.fromEntries(
+      [...lastRuntimeErrors.entries()].filter(([id]) => !scopeOrgId || visibleIds.has(id)),
+    ),
+    externalDebugSessions: Object.fromEntries(
+      [...externalDebugSessions.entries()].filter(([id]) => !scopeOrgId || visibleIds.has(id)),
+    ),
     stagedDraftAppIds,
     unbuiltAppIds,
     cloudDirtyAppIds,
@@ -783,7 +834,17 @@ async function isCloudAvailable(): Promise<boolean> {
 
 const ensureDraftWorkbench = createDraftWorkbenchCoordinator({
   readManifest: () => readWorkbenchManifest(startConfig!.rootDir),
-  writeManifest: (manifest) => writeWorkbenchManifest(startConfig!.rootDir, manifest),
+  writeManifest: async (manifest) => {
+    const normalized: WorkbenchManifest = {
+      ...manifest,
+      apps: manifest.apps.map((item) => {
+        if (item.organizationId || !item.cloud?.providerPluginId) return item;
+        const orgId = parseOrgPluginInstanceId(item.cloud.providerPluginId)?.organizationId;
+        return orgId ? { ...item, organizationId: orgId } : item;
+      }),
+    };
+    await writeWorkbenchManifest(startConfig!.rootDir, normalized);
+  },
   readReferencedDatasets: async (appId) => {
     const metaPath = join(startConfig!.rootDir, 'apps', appId, 'meta.json');
     if (!fs.existsSync(metaPath)) return [];
@@ -837,6 +898,7 @@ async function persistWorkbenchManifest(
 
 async function startRuntime(config: WorkbenchRuntimeStartConfig): Promise<void> {
   startConfig = config;
+  activeScopeOrgId = config.scopeOrgId?.trim() || null;
   await bootstrapWorkbench({ rootDir: config.rootDir });
   const manifest = await readWorkbenchManifest(config.rootDir);
   for (const entry of manifest.apps) {
@@ -871,6 +933,8 @@ async function publishArtifacts(
 
   const manifest: WorkbenchManifest = await readWorkbenchManifest(rootDir);
   const existingEntry = manifest.apps.find((item) => item.id === appId);
+  const organizationId =
+    existingEntry?.organizationId ?? inferAppOrganizationId(artifacts.meta, existingEntry?.cloud, activeScopeOrgId);
   const nextEntry = {
     id: artifacts.meta.id,
     name: artifacts.meta.name,
@@ -880,6 +944,7 @@ async function publishArtifacts(
     ...(existingEntry?.folderId ? { folderId: existingEntry.folderId } : {}),
     order: existingEntry?.order ?? manifest.apps.length,
     updatedAt: new Date().toISOString(),
+    ...(organizationId ? { organizationId } : {}),
     ...(existingEntry?.cloud ? { cloud: existingEntry.cloud } : {}),
     ...(existingEntry?.theme ? { theme: existingEntry.theme } : {}),
     ...(existingEntry?.migratedToEdgeAt ? { migratedToEdgeAt: existingEntry.migratedToEdgeAt } : {}),
@@ -947,6 +1012,10 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
       return { ok: true, rootDir };
     case 'snapshot':
       return await buildSnapshot();
+    case 'scope.set': {
+      activeScopeOrgId = operation.organizationId?.trim() || null;
+      return await buildSnapshot();
+    }
     case 'bootstrap': {
       if (operation.catalog !== undefined) {
         currentCatalog = operation.catalog;
@@ -1146,10 +1215,13 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
       const siblingOrder = folders
         .filter((folder) => (folder.parentId ?? null) === parentId)
         .reduce((max, folder) => Math.max(max, folder.order + 1), 0);
+      const parentFolder = parentId ? folders.find((folder) => folder.id === parentId) : undefined;
+      const folderOrgId = parentFolder?.organizationId ?? activeScopeOrgId ?? undefined;
       const folder: WorkbenchManifestFolderEntry = {
         id: folderId,
         name: trimmedName,
         ...(parentId ? { parentId } : {}),
+        ...(folderOrgId ? { organizationId: folderOrgId } : {}),
         order: siblingOrder,
         updatedAt: new Date().toISOString(),
       };
@@ -1922,9 +1994,14 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
         return { ok: false, cloud: null };
       }
       if (entry.cloud.providerPluginId !== providerPluginId) {
+        const providerOrgId = parseOrgPluginInstanceId(providerPluginId)?.organizationId;
         manifest.apps = manifest.apps.map((item) =>
           item.id === appId && item.cloud
-            ? { ...item, cloud: { ...item.cloud, providerPluginId } }
+            ? {
+                ...item,
+                ...(!item.organizationId && providerOrgId ? { organizationId: providerOrgId } : {}),
+                cloud: { ...item.cloud, providerPluginId },
+              }
             : item,
         );
         await persistWorkbenchManifest(rootDir, manifest);
@@ -2016,8 +2093,20 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
           ...(created.web_url ? { webUrl: created.web_url } : {}),
           ...(targetProviderId ? { providerPluginId: targetProviderId } : {}),
         };
+        const createdProviderOrgId = targetProviderId
+          ? parseOrgPluginInstanceId(targetProviderId)?.organizationId
+          : undefined;
         manifest.apps = manifest.apps.map((item) =>
-          item.id === appId ? { ...item, cloud: cloudBinding, updatedAt: new Date().toISOString() } : item,
+          item.id === appId
+            ? {
+                ...item,
+                ...(createdProviderOrgId && (!item.organizationId || switchingDraftProvider)
+                  ? { organizationId: createdProviderOrgId }
+                  : {}),
+                cloud: cloudBinding,
+                updatedAt: new Date().toISOString(),
+              }
+            : item,
         );
         await persistWorkbenchManifest(rootDir, manifest);
         return { mode: 'created', cloud: cloudBinding, workbench: created.workbench };
@@ -2053,8 +2142,18 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
         ...(targetProviderId ? { providerPluginId: targetProviderId } : {}),
       };
       delete updatedBinding.pendingAdoptedUpstreamCommitId;
+      const updatedProviderOrgId = targetProviderId
+        ? parseOrgPluginInstanceId(targetProviderId)?.organizationId
+        : undefined;
       manifest.apps = manifest.apps.map((item) =>
-        item.id === appId ? { ...item, cloud: updatedBinding, updatedAt: new Date().toISOString() } : item,
+        item.id === appId
+          ? {
+              ...item,
+              ...(!item.organizationId && updatedProviderOrgId ? { organizationId: updatedProviderOrgId } : {}),
+              cloud: updatedBinding,
+              updatedAt: new Date().toISOString(),
+            }
+          : item,
       );
       await persistWorkbenchManifest(rootDir, manifest);
       return { mode: 'committed', cloud: updatedBinding, ...pushed };
@@ -2341,8 +2440,17 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
         ...(detail.web_url ? { webUrl: detail.web_url } : {}),
         ...(targetProviderId ? { providerPluginId: targetProviderId } : {}),
       };
+      const sharedProviderOrgId = targetProviderId
+        ? parseOrgPluginInstanceId(targetProviderId)?.organizationId
+        : undefined;
       updatedManifest.apps = updatedManifest.apps.map((item) =>
-        item.id === localAppId ? { ...item, cloud: binding } : item,
+        item.id === localAppId
+          ? {
+              ...item,
+              ...(!item.organizationId && sharedProviderOrgId ? { organizationId: sharedProviderOrgId } : {}),
+              cloud: binding,
+            }
+          : item,
       );
       updatedManifest.activeAppId = localAppId;
       await persistWorkbenchManifest(rootDir, updatedManifest);

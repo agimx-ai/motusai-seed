@@ -1,3 +1,6 @@
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import type { SeedCatalogPlugin } from '../../shared/contracts'
 
@@ -636,14 +639,26 @@ describe('Runtime plugin catalog loading', () => {
     const orgB = '22222222-2222-4222-8222-222222222222'
     const runtime = setup()
     const setScope = vi.fn(async () => true)
-    const call = vi.fn(async () => ({
-      ready: true,
-      rootDir: `/tmp/wb/${Reflect.get(runtime, 'activeDebugOrganizationId') ?? 'default'}`,
-      manifest: { schemaVersion: 1, workbenchApiVersion: 1, activeAppId: '', apps: [] },
-      catalog: null,
-      bundles: {},
-      lastRuntimeErrors: {},
-    }))
+    const allApps = [
+      { id: 'app-default', name: 'Default App', description: '', icon: 'layout-grid', pinned: false, order: 0, updatedAt: '', organizationId: orgB },
+      { id: 'app-org-a', name: 'Org A App', description: '', icon: 'layout-grid', pinned: false, order: 1, updatedAt: '', organizationId: orgA },
+    ]
+    const call = vi.fn(async () => {
+      const currentScope = Reflect.get(runtime, 'activeDebugOrganizationId') as string | null
+      return {
+        ready: true,
+        rootDir: '/tmp/wb',
+        manifest: {
+          schemaVersion: 1,
+          workbenchApiVersion: 1,
+          activeAppId: 'app-default',
+          apps: currentScope ? allApps.filter((a) => a.organizationId === currentScope) : allApps,
+        },
+        catalog: null,
+        bundles: {},
+        lastRuntimeErrors: {},
+      }
+    })
     const copilotState = new Map([['app-1', { actions: [], context: { foo: 1 }, updatedAt: '2026-12-11T00:00:00Z' }]])
     const appNames = new Map([['app-1', '旧工作台']])
     Object.assign(runtime, {
@@ -661,7 +676,7 @@ describe('Runtime plugin catalog loading', () => {
         call: vi.fn(async () => ({
           context_ids: [
             'workbench-build:app-default',
-            `org:${orgA}:workbench-build:app-org-a`,
+            'workbench-build:app-org-a',
             `org:${orgB}:workbench-build:app-org-b`,
             `org:${orgA}:workbench-build:global`,
           ],
@@ -674,20 +689,20 @@ describe('Runtime plugin catalog loading', () => {
       profile?: 'workbench-build' | 'workbench-copilot',
     ) => string
 
-    // Default view keeps legacy context_id format and filters pending questions to default scope
+    // Default view shows all apps' pending questions and unified per-app context IDs
     expect(getContextId('app-1', 'workbench-build')).toBe('workbench-build:app-1')
     expect(getContextId(undefined, 'workbench-copilot')).toBe('workbench-copilot:global')
     const defaultSnap = await runtime.workbenchCall<{ pendingAskAppIds?: string[] }>({ type: 'snapshot' })
-    expect(defaultSnap.pendingAskAppIds).toEqual(['app-default'])
+    expect(defaultSnap.pendingAskAppIds).toEqual(['app-default', 'app-org-a'])
 
-    // Switching to Org A clears caches, sets runtime scope, and isolates assistant context IDs & pending questions
+    // Switching to Org A clears caches, sets runtime scope, filters pending questions by visible apps, and isolates global context
     await runtime.setPluginDebugOrganization(orgA)
     expect(setScope).toHaveBeenCalledWith(orgA)
     expect(Reflect.get(runtime, 'workbenchDatasetCatalogCache')).toBeNull()
     expect(copilotState.size).toBe(0)
     expect(appNames.size).toBe(0)
     expect(Reflect.get(runtime, 'workbenchTrayApps')).toEqual([])
-    expect(getContextId('app-1', 'workbench-build')).toBe(`org:${orgA}:workbench-build:app-1`)
+    expect(getContextId('app-1', 'workbench-build')).toBe('workbench-build:app-1')
     expect(getContextId(undefined, 'workbench-build')).toBe(`org:${orgA}:workbench-build:global`)
 
     const orgASnap = await runtime.workbenchCall<{ pendingAskAppIds?: string[] }>({ type: 'snapshot' })
@@ -696,6 +711,467 @@ describe('Runtime plugin catalog loading', () => {
     // Switching back to null restores default scope
     await runtime.setPluginDebugOrganization(null)
     expect(setScope).toHaveBeenLastCalledWith(null)
-    expect(getContextId('app-1', 'workbench-build')).toBe('workbench-build:app-1')
+    expect(getContextId(undefined, 'workbench-build')).toBe('workbench-build:global')
+  })
+
+  it('migrates legacy unscoped organization plugins during readInstalledEntitlements unless a debug organization is active', async () => {
+    const userData = await mkdtemp(join(tmpdir(), 'seed-runtime-org-migrate-'))
+    const legacyId = 'com.motusai.gateway'
+    const orgA = '11111111-1111-4111-8111-111111111111'
+    const targetId = `${legacyId}.org-${orgA}`
+
+    const fetchStub = vi.fn(async () =>
+      new Response(
+        JSON.stringify({
+          items: [
+            {
+              plugin_id: legacyId,
+              visibility: 'organization',
+              authorized: true,
+              organization: { id: orgA, name: 'Acme' },
+              managed_config: {
+                organization_id: orgA,
+                organization_name: 'Acme',
+                revision: 'rev-1',
+                values: { origin: 'https://acme.example.com' },
+              },
+            },
+          ],
+        }),
+        { status: 200 },
+      ),
+    )
+    vi.stubGlobal('fetch', fetchStub)
+    try {
+      await mkdir(join(userData, 'plugin-data', legacyId), { recursive: true })
+      await writeFile(join(userData, 'plugin-data', legacyId, 'state.json'), '{"v":1}\n')
+
+      let installedIds = [legacyId]
+      const migrateLegacyPluginId = vi.fn(async (_legacy: string, target: string) => {
+        if (!installedIds.includes(target)) installedIds = [...installedIds, target]
+        return { migratedInstall: true }
+      })
+      const configs: Record<string, unknown> = { [`${legacyId}:conn`]: { values: { origin: 'https://acme.example.com' } } }
+      const secrets: Record<string, Record<string, string>> = { [legacyId]: { token: 'tok-1' } }
+      const migratedMarkers = new Map<string, string>()
+
+      const runtime = setup()
+      const reloadPlugins = vi.fn(async () => {})
+      Object.assign(runtime, {
+        user: { id: 'u-1', displayName: 'User', role: 'user' },
+        activeDebugOrganizationId: null,
+        authorizedInstalledPluginIds: new Set<string>(),
+        pluginManagedEntitlements: new Map(),
+        appliedManagedSignatures: new Map(),
+        entitlementExpiresAt: 0,
+        installedPlugins: [],
+        currentDistribution: vi.fn(async () => ({
+          ver: 3,
+          dist_id: 'seed-desktop',
+          market_url: 'https://cloud.example.com/api/v2/catalog/seed-desktop/plugins',
+        })),
+        cloudAccessToken: vi.fn(async () => 'token-1'),
+        store: {
+          cloudSession: () => ({ accessToken: 'token-1' }),
+          legacyOrgPluginMigratedAt: vi.fn(async (pluginId: string) => migratedMarkers.get(pluginId)),
+          markLegacyOrgPluginMigrated: vi.fn(async (pluginId: string, timestamp: string) => {
+            migratedMarkers.set(pluginId, timestamp)
+          }),
+          pluginConfigurationEntries: (pluginId: string) =>
+            Object.entries(configs)
+              .filter(([k]) => k.startsWith(`${pluginId}:`))
+              .map(([k, value]) => ({ settingId: k.slice(pluginId.length + 1), value })),
+          pluginConfiguration: (key: string) => configs[key],
+          setPluginConfigurations: vi.fn(async (updates: Record<string, unknown>) => {
+            Object.assign(configs, updates)
+          }),
+          pluginSecretEntries: (pluginId: string) =>
+            Object.entries(secrets[pluginId] ?? {}).map(([key, value]) => ({ key, value })),
+          pluginSecret: (pluginId: string, key: string) => secrets[pluginId]?.[key],
+          setPluginSecret: vi.fn(async (pluginId: string, key: string, value: string) => {
+            secrets[pluginId] = { ...(secrets[pluginId] ?? {}), [key]: value }
+          }),
+          loadPluginData: vi.fn(async () => ({ revision: 0, data: null })),
+          savePluginData: vi.fn(async () => ({ revision: 1, data: null })),
+          copyLocalClientScopes: vi.fn(async () => 0),
+        },
+        pluginInstaller: {
+          root: join(userData, 'plugins'),
+          listInstalled: vi.fn(async () =>
+            installedIds.map((id) => ({ id, version: '1.0.0', visibility: 'organization' as const })),
+          ),
+          syncEntitlements: vi.fn(async () => {}),
+          migrateLegacyPluginId,
+        },
+        reloadPlugins,
+      })
+
+      const readEntitlements = Reflect.get(runtime, 'readInstalledEntitlements').bind(runtime) as () => Promise<void>
+
+      // When debug organization mode is active, legacy plugin must NOT be migrated
+      Reflect.set(runtime, 'activeDebugOrganizationId', orgA)
+      await readEntitlements()
+      expect(migrateLegacyPluginId).not.toHaveBeenCalled()
+      expect(installedIds).toEqual([legacyId])
+
+      // In default view, legacy plugin is migrated once, preserves legacy data, and triggers reload
+      Reflect.set(runtime, 'activeDebugOrganizationId', null)
+      reloadPlugins.mockClear()
+      await readEntitlements()
+      expect(migrateLegacyPluginId).toHaveBeenCalledTimes(1)
+      expect(migrateLegacyPluginId).toHaveBeenCalledWith(legacyId, targetId)
+      expect(installedIds).toEqual([legacyId, targetId])
+      expect(secrets[targetId]?.token).toBe('tok-1')
+      expect(secrets[legacyId]?.token).toBe('tok-1')
+      expect(configs[`${targetId}:conn`]).toEqual({ values: { origin: 'https://acme.example.com' } })
+      expect(migratedMarkers.has(legacyId)).toBe(true)
+      expect(reloadPlugins).toHaveBeenCalledOnce()
+
+      // Subsequent refreshes do not re-run migration
+      await readEntitlements()
+      expect(migrateLegacyPluginId).toHaveBeenCalledTimes(1)
+    } finally {
+      vi.unstubAllGlobals()
+      await rm(userData, { recursive: true, force: true })
+    }
+  })
+
+  it('deduplicates concurrent readInstalledEntitlements migrations and aborts state mutation if session ends mid-migration', async () => {
+    const userData = await mkdtemp(join(tmpdir(), 'seed-runtime-org-migrate-race-'))
+    const legacyId = 'com.motusai.gateway'
+    const orgA = '11111111-1111-4111-8111-111111111111'
+    const targetId = `${legacyId}.org-${orgA}`
+
+    const fetchStub = vi.fn(async () =>
+      new Response(
+        JSON.stringify({
+          items: [
+            {
+              plugin_id: legacyId,
+              visibility: 'organization',
+              authorized: true,
+              organization: { id: orgA, name: 'Acme' },
+              managed_config: {
+                organization_id: orgA,
+                organization_name: 'Acme',
+                revision: 'rev-1',
+                values: {},
+              },
+            },
+          ],
+        }),
+        { status: 200 },
+      ),
+    )
+    vi.stubGlobal('fetch', fetchStub)
+    try {
+      let resolveInstallMigration!: (val: { migratedInstall: boolean }) => void
+      const migrateLegacyPluginId = vi.fn(
+        () =>
+          new Promise<{ migratedInstall: boolean }>((resolve) => {
+            resolveInstallMigration = resolve
+          }),
+      )
+      let installedIds = [legacyId]
+      const migratedMarkers = new Map<string, string>()
+
+      const runtime = setup()
+      const reloadPlugins = vi.fn(async () => {})
+      const syncEntitlements = vi.fn(async () => {})
+      Object.assign(runtime, {
+        user: { id: 'u-1', displayName: 'User', role: 'user' },
+        activeDebugOrganizationId: null,
+        authorizedInstalledPluginIds: new Set<string>(),
+        pluginManagedEntitlements: new Map(),
+        appliedManagedSignatures: new Map(),
+        entitlementExpiresAt: 0,
+        installedPlugins: [],
+        currentDistribution: vi.fn(async () => ({
+          ver: 3,
+          dist_id: 'seed-desktop',
+          market_url: 'https://cloud.example.com/api/v2/catalog/seed-desktop/plugins',
+        })),
+        cloudAccessToken: vi.fn(async () => 'token-1'),
+        store: {
+          cloudSession: () => ({ accessToken: 'token-1' }),
+          legacyOrgPluginMigratedAt: vi.fn(async (pluginId: string) => migratedMarkers.get(pluginId)),
+          markLegacyOrgPluginMigrated: vi.fn(async (pluginId: string, timestamp: string) => {
+            migratedMarkers.set(pluginId, timestamp)
+          }),
+          pluginConfigurationEntries: () => [],
+          pluginConfiguration: () => undefined,
+          setPluginConfigurations: vi.fn(async () => {}),
+          pluginSecretEntries: () => [],
+          pluginSecret: () => undefined,
+          setPluginSecret: vi.fn(async () => {}),
+          loadPluginData: vi.fn(async () => ({ revision: 0, data: null })),
+          savePluginData: vi.fn(async () => ({ revision: 1, data: null })),
+          copyLocalClientScopes: vi.fn(async () => 0),
+        },
+        pluginInstaller: {
+          root: join(userData, 'plugins'),
+          listInstalled: vi.fn(async () =>
+            installedIds.map((id) => ({ id, version: '1.0.0', visibility: 'organization' as const })),
+          ),
+          syncEntitlements,
+          migrateLegacyPluginId,
+        },
+        reloadPlugins,
+      })
+
+      const readEntitlements = Reflect.get(runtime, 'readInstalledEntitlements').bind(runtime) as () => Promise<void>
+
+      // Two concurrent entitlement refreshes share the same in-flight migration
+      const call1 = readEntitlements()
+      const call2 = readEntitlements()
+      await vi.waitFor(() => {
+        expect(migrateLegacyPluginId).toHaveBeenCalledTimes(1)
+      })
+      installedIds = [legacyId, targetId]
+      resolveInstallMigration({ migratedInstall: true })
+      await Promise.all([call1, call2])
+      expect(migrateLegacyPluginId).toHaveBeenCalledTimes(1)
+
+      // Logout mid-migration aborts before committing authorizedInstalledPluginIds or reloading plugins
+      migratedMarkers.clear()
+      installedIds = [legacyId]
+      reloadPlugins.mockClear()
+      syncEntitlements.mockClear()
+      Reflect.set(runtime, 'authorizedInstalledPluginIds', new Set<string>())
+      const migrateSpy2 = vi.fn(
+        () =>
+          new Promise<{ migratedInstall: boolean }>((resolve) => {
+            resolveInstallMigration = resolve
+          }),
+      )
+      Reflect.get(runtime, 'pluginInstaller').migrateLegacyPluginId = migrateSpy2
+      const logoutCall = readEntitlements()
+      await vi.waitFor(() => {
+        expect(migrateSpy2).toHaveBeenCalledTimes(1)
+      })
+      // User logs out while migration is finishing
+      Reflect.set(runtime, 'user', null)
+      resolveInstallMigration({ migratedInstall: true })
+      await logoutCall
+      expect(syncEntitlements).not.toHaveBeenCalled()
+      expect((Reflect.get(runtime, 'authorizedInstalledPluginIds') as Set<string>).size).toBe(0)
+      expect(reloadPlugins).not.toHaveBeenCalled()
+    } finally {
+      vi.unstubAllGlobals()
+      await rm(userData, { recursive: true, force: true })
+    }
+  })
+
+  it('preserves pending legacy organization theme bindings before entitlements load and clears unauthorized ones afterward', async () => {
+    const legacyThemeId = 'com.motusai.theme.enterprise'
+    const runtime = setup()
+    let currentBindings = {
+      light: { pluginId: legacyThemeId, themeId: 'brand-light' },
+      dark: null,
+    }
+    const setThemeBindings = vi.fn(async (next: typeof currentBindings) => {
+      currentBindings = next
+    })
+
+    Object.assign(runtime, {
+      stopping: false,
+      resettingPluginData: false,
+      user: { id: 'u-1', displayName: 'User', role: 'user' },
+      activeDebugOrganizationId: null,
+      developmentPluginStates: {},
+      installedPlugins: [],
+      runtimePlugins: [],
+      authorizedInstalledPluginIds: new Set<string>(),
+      entitlementExpiresAt: 0,
+      pluginManagedEntitlements: new Map(),
+      appliedManagedSignatures: new Map(),
+      developmentPlugins: {
+        failures: new Map(),
+        pruneSnapshots: vi.fn(async () => {}),
+        refresh: vi.fn(async () => []),
+      },
+      pluginInstaller: {
+        pruneInactiveVersions: vi.fn(async () => {}),
+        listInstalled: vi.fn(async () => [
+          {
+            id: legacyThemeId,
+            visibility: 'organization' as const,
+            kind: 'theme' as const,
+            runtimeKind: 'theme' as const,
+            name: { en_US: 'Brand Theme', zh_Hans: '品牌主题' },
+            description: { en_US: 'Theme', zh_Hans: 'Theme' },
+            labels: ['design'],
+            version: '1.0.0',
+            publisher: 'motusai',
+            manifestDigest: 'digest-1',
+            capabilities: [],
+            permissions: [],
+            source: 'installed' as const,
+            publisherType: 'official' as const,
+            status: 'ready' as const,
+            enabled: true,
+          },
+        ]),
+        listRuntimePlugins: vi.fn(async () => []),
+        listInstalledThemeSources: vi.fn(async () => []),
+      },
+      publishDevelopmentStatus: vi.fn(async () => {}),
+      builtinCapabilities: { runtimeDefinitions: () => [], isBuiltin: () => false },
+      store: {
+        builtinTerminalEnabled: () => false,
+        languagePreference: () => 'zh-CN',
+        themeBindings: () => ({ ...currentBindings }),
+        setThemeBindings,
+      },
+      pluginViewHosts: new Map(),
+      pluginCapabilityCatalog: { capabilities: () => [], remove: vi.fn() },
+      pluginBrowserAuthorization: { cancelPlugin: vi.fn() },
+      nativeHost: { close: vi.fn(async () => {}) },
+      sandboxHost: { configure: vi.fn(async () => {}) },
+    })
+
+    const reloadSources = Reflect.get(runtime, 'reloadPluginSources').bind(runtime) as () => Promise<void>
+
+    // Before entitlements have loaded (entitlementExpiresAt === 0), preserve legacy org theme binding
+    await reloadSources()
+    expect(setThemeBindings).not.toHaveBeenCalled()
+    expect(currentBindings.light).toEqual({ pluginId: legacyThemeId, themeId: 'brand-light' })
+
+    // Once entitlements are fresh and legacy theme is still absent/unauthorized, clear stale binding
+    Reflect.set(runtime, 'entitlementExpiresAt', Date.now() + 60_000)
+    await reloadSources()
+    expect(setThemeBindings).toHaveBeenCalledWith({ light: null, dark: null })
+  })
+
+  it('migrates legacy workbenches to the primary company organization during readInstalledEntitlements', async () => {
+    const userData = await mkdtemp(join(tmpdir(), 'seed-runtime-wb-migrate-'))
+    const companyOrgId = 'ed8f512e-8aa9-4665-82e6-faa2ca9999a9'
+    const otherOrgId = 'a08ac4dc-f6c8-4346-b7de-c6c813be1cfb'
+    const singlePluginOrgId = '18f876e6-70a2-4743-b148-ef5c6d638da4'
+    const edgeId = 'com.motusai.seed.edge'
+    const iqId = 'com.motusai.seed.iq'
+
+    const fetchStub = vi.fn(async () =>
+      new Response(
+        JSON.stringify({
+          items: [
+            {
+              plugin_id: iqId,
+              visibility: 'organization',
+              authorized: true,
+              organization: { id: singlePluginOrgId, name: 'IQ Org' },
+              managed_config: {
+                organization_id: singlePluginOrgId,
+                organization_name: 'IQ Org',
+                revision: 'rev-1',
+                values: {},
+              },
+            },
+            {
+              plugin_id: edgeId,
+              visibility: 'organization',
+              authorized: true,
+              organization: { id: companyOrgId, name: 'AGIMX' },
+              managed_config: {
+                organization_id: companyOrgId,
+                organization_name: 'AGIMX',
+                revision: 'rev-2',
+                values: {},
+              },
+              organization_grants: [
+                {
+                  organization: { id: companyOrgId, name: 'AGIMX' },
+                  managed_config: {
+                    organization_id: companyOrgId,
+                    organization_name: 'AGIMX',
+                    revision: 'rev-2',
+                    values: {},
+                  },
+                },
+                {
+                  organization: { id: otherOrgId, name: 'Sinno' },
+                  managed_config: {
+                    organization_id: otherOrgId,
+                    organization_name: 'Sinno',
+                    revision: 'rev-3',
+                    values: {},
+                  },
+                },
+              ],
+            },
+          ],
+        }),
+        { status: 200 },
+      ),
+    )
+    vi.stubGlobal('fetch', fetchStub)
+    try {
+      await mkdir(join(userData, 'workbench', 'apps', 'app-1'), { recursive: true })
+      await writeFile(
+        join(userData, 'workbench', 'workbench.json'),
+        JSON.stringify({
+          schemaVersion: 1,
+          workbenchApiVersion: 1,
+          apps: [
+            {
+              id: 'app-1',
+              name: '历史工作台',
+              description: '',
+              icon: 'layout-grid',
+              pinned: false,
+              order: 0,
+              updatedAt: '2026-12-10T00:00:00.000Z',
+            },
+          ],
+        }),
+      )
+
+      let migratedAt: string | undefined
+      const runtime = setup()
+      Object.assign(runtime, {
+        user: { id: 'u-1', displayName: 'User', role: 'user' },
+        activeDebugOrganizationId: null,
+        authorizedInstalledPluginIds: new Set<string>(),
+        pluginManagedEntitlements: new Map(),
+        appliedManagedSignatures: new Map(),
+        entitlementExpiresAt: 0,
+        installedPlugins: [],
+        findEnterpriseConnectorPlugins: vi.fn((capId: string) =>
+          capId === 'workbench_cloud' ? [{ package_id: `${edgeId}.org-${companyOrgId}` }] : [],
+        ),
+        currentDistribution: vi.fn(async () => ({
+          ver: 3,
+          dist_id: 'seed-desktop',
+          market_url: 'https://cloud.example.com/api/v2/catalog/seed-desktop/plugins',
+        })),
+        cloudAccessToken: vi.fn(async () => 'token-1'),
+        store: {
+          cloudSession: () => ({ accessToken: 'token-1' }),
+          legacyWorkbenchOrgMigratedAt: vi.fn(async () => migratedAt),
+          markLegacyWorkbenchOrgMigrated: vi.fn(async (ts: string) => {
+            migratedAt = ts
+          }),
+        },
+        pluginInstaller: {
+          root: join(userData, 'plugins'),
+          listInstalled: vi.fn(async () => [
+            { id: `${iqId}.org-${singlePluginOrgId}`, version: '1.0.0', visibility: 'organization' as const },
+            { id: `${edgeId}.org-${companyOrgId}`, version: '0.1.6', visibility: 'organization' as const },
+          ]),
+          syncEntitlements: vi.fn(async () => {}),
+        },
+        reloadPlugins: vi.fn(async () => {}),
+      })
+
+      const readEntitlements = Reflect.get(runtime, 'readInstalledEntitlements').bind(runtime) as () => Promise<void>
+      await readEntitlements()
+
+      const updatedManifest = JSON.parse(await readFile(join(userData, 'workbench', 'workbench.json'), 'utf8'))
+      expect(updatedManifest.apps[0].organizationId).toBe(companyOrgId)
+      expect(migratedAt).toBeTruthy()
+    } finally {
+      vi.unstubAllGlobals()
+      await rm(userData, { recursive: true, force: true })
+    }
   })
 })

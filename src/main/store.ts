@@ -717,6 +717,24 @@ export class SeedStore {
   async markLegacyAgentHarnessMigrated(timestamp: string): Promise<void> {
     await this.setSetting('legacy_agent_harness_migrated_v1', timestamp);
   }
+  async legacyOrgPluginMigratedAt(pluginId: string): Promise<string | undefined> {
+    const row = await this.getDatabase()<SettingRow>('app_settings')
+      .where({ key: `legacy_org_plugin_migrated_v1:${pluginId}` })
+      .first('value');
+    return row?.value;
+  }
+  async markLegacyOrgPluginMigrated(pluginId: string, timestamp: string): Promise<void> {
+    await this.setSetting(`legacy_org_plugin_migrated_v1:${pluginId}`, timestamp);
+  }
+  async legacyWorkbenchOrgMigratedAt(): Promise<string | undefined> {
+    const row = await this.getDatabase()<SettingRow>('app_settings')
+      .where({ key: 'legacy_workbench_org_migrated_v1' })
+      .first('value');
+    return row?.value;
+  }
+  async markLegacyWorkbenchOrgMigrated(timestamp: string): Promise<void> {
+    await this.setSetting('legacy_workbench_org_migrated_v1', timestamp);
+  }
   async installedPluginState(): Promise<unknown | undefined> {
     const row = await this.getDatabase()<SettingRow>('app_settings').where({ key: 'installed_plugin_state' }).first();
     if (!row) return undefined;

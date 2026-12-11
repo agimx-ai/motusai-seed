@@ -96,11 +96,13 @@ export type WorkbenchRuntimeStartConfig = {
   locale: string;
   appVersion: string;
   tscBinaryPath?: string;
+  scopeOrgId?: string | null;
 };
 
 export type WorkbenchRuntimeOperation =
   | { type: 'health' }
   | { type: 'snapshot' }
+  | { type: 'scope.set'; organizationId: string | null }
   | { type: 'bootstrap'; seedCapabilitiesDts?: string; catalog?: DataCatalog | null }
   | {
       type: 'app.create';
