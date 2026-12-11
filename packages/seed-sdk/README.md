@@ -1863,10 +1863,10 @@ npx seed-workbench create my-app "设备巡检看板" data-dashboard
 # 3. （可选）导入企业数据集目录清单，同步到 _runtime/data-catalog.md
 npx seed-workbench pull-catalog ./data-catalog.json
 
-# 4. 校验微应用（Schema、允许的导入边界、TypeScript 类型检查与前端编译）
+# 4. 校验微应用（Schema、允许的导入边界、TypeScript 类型检查与前后端编译隔离；含 apps/<appId>/functions/**/*.ts）
 npx seed-workbench verify my-app
 
-# 5. 校验并打包为可导入 Seed 客户端的 .seedapp 文件
+# 5. 校验并打包为可导入 Seed 客户端的 .seedapp 文件（自动携带 functions/<slug>/ 云函数源码）
 npx seed-workbench pack my-app ./dist/my-app.seedapp
 ```
 
@@ -1874,14 +1874,16 @@ npx seed-workbench pack my-app ./dist/my-app.seedapp
 
 ### 面向 Codex / WorkBuddy 等外部 AI Agent 的标准开发规范
 
-1. 在目标目录先运行 `npx seed-workbench init`（或 `create <appId>`）。
+1. 在目标目录先运行 `npx seed-workbench init`（或 `create <appId>`）；若在连接本机 Seed 客户端时通过内置 MCP 开发，先调用 `seed_workbench_open_workspace` 自动水合 `.staging/<appId>`（含云端缺失的 `functions/<slug>/`）并生成 `_runtime/tsconfig.workbench.json`。
 2. 初始化后会自动生成工作区根文档 `AGENTS.md` 与 `_runtime/` 目录（包含 `workbench-react.d.ts`、`workbench-sdk.d.ts`、`workbench-ui.d.ts`、`ui-catalog.md`、`data-catalog.md`）。**请先完整阅读 `AGENTS.md` 和 `_runtime/` 契约再修改代码**。
-3. **沙箱导入约束**：工作台微应用运行在 Seed 客户端的受控沙箱中，应用源码（`apps/<appId>/*.tsx`）应从沙箱预置模块导入：
-   - 运行时钩子与能力：`@workbench/sdk`（`useTableQuery`、`useTableMutation`、`useKvState`、`useDatasetQuery`、`useCloudCollection`、`useWorkbenchContext`、`useWorkbenchAction`、`useWorkbenchBadge`、`setWorkbenchBadge`、`clearWorkbenchBadge`、`toast`、`getLocale`、`onLocaleChange`）
-   - 界面组件与图表：`@workbench/ui`（`WorkbenchPage`、`PageHeader`、`Button`、`Input`、`Select`、`Checkbox`、`Combobox`、`DatePicker`、`DataTable`、`Pagination`、`Dialog`、`AlertDialog`、`BarChart`、`LineChart`、`PieChart`、`StatusBadge` 等）
-   - 其他预置库：`react`、`react-dom`、`lucide-react`、`zod`、`i18next`、`react-i18next`
-   - **禁止**在微应用代码内直接导入 `@motus-ai/seed-sdk`、`node:*` 或 Node 原生包。
-4. 每次改动后运行 `npx seed-workbench verify <appId>`，确认退出码为 `0` 后再运行 `npx seed-workbench pack <appId>` 生成 `.seedapp`，即可直接在 Seed 客户端「工作台 → 导入 `.seedapp`」中加载。
+3. **沙箱导入约束**：
+   - 前端微应用代码（`apps/<appId>/*.tsx`、`components/*.tsx`）运行在受控浏览器沙箱中，应从预置模块导入：
+     - 统一数据与运行能力：`@workbench/sdk`（`useItems`、`useItemMutation`、`useFunction`、`useFileUpload`、`useAsset`、`useLocalPref`、`edge`、`useWorkbenchContext`、`useWorkbenchAction`、`useWorkbenchBadge`、`setWorkbenchBadge`、`clearWorkbenchBadge`、`toast`、`getLocale`、`onLocaleChange`、`useLocale`）
+     - 界面组件与图表：`@workbench/ui`（`WorkbenchPage`、`PageHeader`、`Button`、`Input`、`Select`、`Checkbox`、`Combobox`、`DatePicker`、`DataTable`、`Pagination`、`Dialog`、`AlertDialog`、`BarChart`、`LineChart`、`PieChart`、`StatusBadge` 等）
+     - 其他预置库：`react`、`react-dom`、`lucide-react`、`zod`、`i18next`、`react-i18next`
+     - **禁止**在前端使用已废弃的旧钩子（`useTableQuery`、`useTableMutation`、`useDatasetQuery`、`useCloudCollection`、`useKvState`），也禁止直接 `import` `functions/` 下文件、导入 `@motus-ai/seed-sdk`、`node:*` 或 Node 原生包。
+   - **服务端云函数（按需存在）**：`apps/<appId>/functions/<slug>/`（含 `index.ts`、子模块与可选 `function.json`）使用 `defineEdgeExtension`（导入自 `@motus-ai/edge-function-sdk`，在 Edge Worker+VM 隔离沙箱内执行 `endpoints` / `hooks` / `schedules`）；会被 `verifyWorkbenchApp` 统一做 TypeScript 严格检查，但**排除出**浏览器前端 Bundle 与 Tailwind CSS 扫描，前端统一通过 `useFunction(functionKey, action?)` 或 `edge.functions.invoke(...)` 调用。
+4. 每次改动后运行 `npx seed-workbench verify <appId>`，确认退出码为 `0` 后再运行 `npx seed-workbench pack <appId>`（`packWorkbenchApp` 支持通过 `extraFiles` 合并云端水合的函数文件且本地文件优先），生成 `.seedapp` 后直接在 Seed 客户端「工作台 → 导入 `.seedapp`」中加载即可（联网状态下导入会自动同步随包携带的 `functions/<slug>/` 到 Edge）。
 
 ### 工作台侧边栏图标角标（`@workbench/sdk`）
 
