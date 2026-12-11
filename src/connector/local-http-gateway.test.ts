@@ -666,8 +666,14 @@ describe('SeedLocalHttpGateway', () => {
 
       await wbClient.connect(new StreamableHTTPClientTransport(new URL(endpoint)))
       const tools = await wbClient.listTools()
-      expect(tools.tools.map((t) => t.name)).toContain('seed_workbench_close_workspace')
-      expect(tools.tools).toHaveLength(15)
+      expect(tools.tools.map((t) => t.name)).toEqual(expect.arrayContaining([
+        'seed_workbench_close_workspace',
+        'seed_workbench_get_function',
+        'seed_workbench_sync_function',
+        'seed_workbench_delete_function',
+        'seed_workbench_test_function',
+        'seed_workbench_list_function_runs',
+      ]))
 
       const res = await wbClient.callTool({ name: 'seed_workbench_list', arguments: {} })
       expect(res.isError).toBeFalsy()

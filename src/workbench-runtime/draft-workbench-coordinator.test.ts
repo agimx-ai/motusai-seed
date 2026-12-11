@@ -73,7 +73,7 @@ describe('createDraftWorkbenchCoordinator', () => {
     expect(createDraft).not.toHaveBeenCalled();
   });
 
-  it('rolls back orphan draft via deleteDraft if the app is deleted while createDraft is in flight', async () => {
+  it.each([undefined, 'provider-plugin'])('rolls back an orphan draft with provider %s if the app is deleted while creation is in flight', async (providerPluginId) => {
     let manifest = makeManifest(['app-race']);
     const deleteDraft = vi.fn(async () => undefined);
     const ensure = createDraftWorkbenchCoordinator({
@@ -86,13 +86,13 @@ describe('createDraftWorkbenchCoordinator', () => {
       createDraft: async () => {
         // Simulate app.delete removing app-race from manifest before createDraft finishes
         manifest = makeManifest([]);
-        return { workbenchId: 'orphan-wb-id', status: 'draft' };
+        return { workbenchId: 'orphan-wb-id', status: 'draft', providerPluginId };
       },
       deleteDraft,
     });
 
     await expect(ensure('app-race')).resolves.toBeNull();
-    expect(deleteDraft).toHaveBeenCalledWith('orphan-wb-id');
+    expect(deleteDraft).toHaveBeenCalledWith('orphan-wb-id', providerPluginId);
   });
 
   it('does not block different appIds against each other', async () => {
