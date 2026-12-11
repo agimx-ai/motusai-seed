@@ -599,40 +599,22 @@ export function PluginsPage({
               <div className="flex min-h-[52px] flex-wrap items-center justify-start gap-x-2 gap-y-3 px-2 py-2">
                 {installedPlugins.map((plugin) => {
                   const name = resolveSeedLocalizedText(plugin.name, locale);
-                  const isOrgPlugin = plugin.visibility === 'organization' && Boolean(plugin.organization);
-                  const orgSuffix = isOrgPlugin && plugin.organization ? ` · ${plugin.organization.name}` : '';
+                  const orgSuffix =
+                    plugin.visibility === 'organization' && plugin.organization ? ` · ${plugin.organization.name}` : '';
                   const label =
                     plugin.source === 'development'
                       ? `${name}${orgSuffix} (${t('plugins.localDevelopment')})`
                       : `${name}${orgSuffix}`;
                   return (
                     <Tooltip content={label} key={plugin.id}>
-                      {isOrgPlugin && plugin.organization ? (
-                        <button
-                          className="relative inline-flex h-9 max-w-[148px] items-center gap-1.5 rounded-[10px] border border-plugin-icon-border bg-card pr-2.5 text-left transition hover:-translate-y-0.5 hover:border-foreground/20"
-                          onClick={() => onSelectPlugin(plugin.id)}
-                          aria-label={label}
-                        >
-                          <span className="relative shrink-0">
-                            <span className="block [&>span]:h-[34px] [&>span]:w-[34px] [&>span]:rounded-[9px] [&>span]:border-0">
-                              <PluginMark plugin={plugin} />
-                            </span>
-                            <PluginDevMark plugin={plugin} overlay />
-                          </span>
-                          <span className="min-w-0 truncate text-[12px] font-medium text-foreground/85">
-                            {plugin.organization.name}
-                          </span>
-                        </button>
-                      ) : (
-                        <button
-                          className="relative rounded-xl transition hover:-translate-y-0.5"
-                          onClick={() => onSelectPlugin(plugin.id)}
-                          aria-label={label}
-                        >
-                          <PluginMark plugin={plugin} />
-                          <PluginDevMark plugin={plugin} overlay />
-                        </button>
-                      )}
+                      <button
+                        className="relative rounded-xl transition hover:-translate-y-0.5"
+                        onClick={() => onSelectPlugin(plugin.id)}
+                        aria-label={label}
+                      >
+                        <PluginMark plugin={plugin} />
+                        <PluginDevMark plugin={plugin} overlay />
+                      </button>
                     </Tooltip>
                   );
                 })}
