@@ -423,7 +423,7 @@ export function SidebarNavigation({
                   : 'text-muted-foreground/75 hover:bg-[var(--sidebar-item-active)] hover:text-foreground',
               )}
             >
-              <Search size={14} strokeWidth={1.75} aria-hidden="true" />
+              <Search size={13} strokeWidth={1.75} aria-hidden="true" />
             </button>
           </Tooltip>
           <Tooltip content={`${t('nav.sortWorkbenchApps')} · ${t(sortModeLabelKey)}`}>
@@ -438,7 +438,7 @@ export function SidebarNavigation({
                   : 'text-muted-foreground/75 hover:bg-[var(--sidebar-item-active)] hover:text-foreground',
               )}
             >
-              <SlidersHorizontal size={14} strokeWidth={1.75} aria-hidden="true" />
+              <SlidersHorizontal size={13} strokeWidth={1.75} aria-hidden="true" />
             </button>
           </Tooltip>
           <Tooltip content={t('nav.newWorkbenchFolder', '新建文件夹')}>
