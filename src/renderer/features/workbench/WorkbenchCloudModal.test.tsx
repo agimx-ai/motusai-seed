@@ -993,7 +993,7 @@ describe('WorkbenchCloudModal multi-org auto-binding and legacy backfill', () =>
       },
     };
 
-    render(
+    const { rerender } = render(
       <WorkbenchCloudModal
         open={true}
         onClose={vi.fn()}
@@ -1005,6 +1005,7 @@ describe('WorkbenchCloudModal multi-org auto-binding and legacy backfill', () =>
     const boundLabel = await screen.findByText('Sinno 数据网关');
     expect(boundLabel.getAttribute('data-slot')).toBe('cloud-bound-provider-label');
     expect(screen.queryByRole('combobox', { name: '企业云端' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '团队分享' })).toBeNull();
     expect(workbenchCall).toHaveBeenCalledWith({
       type: 'cloud.list',
       providerPluginId: 'com.motusai.seed.edge.org-sinno',
@@ -1020,7 +1021,14 @@ describe('WorkbenchCloudModal multi-org auto-binding and legacy backfill', () =>
     });
     fireEvent.click(screen.getByRole('button', { name: /选择可查看范围/ }));
 
-    fireEvent.click(screen.getByRole('button', { name: '团队分享' }));
+    rerender(
+      <WorkbenchCloudModal
+        open={true}
+        onClose={vi.fn()}
+        activeApp={undefined}
+        onCloudChanged={vi.fn(async () => {})}
+      />,
+    );
     const switcher = await screen.findByRole('combobox', { name: '企业云端' });
     expect(switcher.textContent).toContain('MotusAI Seed Edge');
     expect(workbenchCall).toHaveBeenCalledWith({
@@ -1179,7 +1187,7 @@ describe('WorkbenchCloudModal multi-org auto-binding and legacy backfill', () =>
       cloud: undefined,
     };
 
-    render(
+    const { rerender } = render(
       <WorkbenchCloudModal
         open={true}
         onClose={vi.fn()}
@@ -1191,6 +1199,7 @@ describe('WorkbenchCloudModal multi-org auto-binding and legacy backfill', () =>
     const boundLabel = await screen.findByText('AGIMX 数据网关');
     expect(boundLabel.getAttribute('data-slot')).toBe('cloud-bound-provider-label');
     expect(screen.queryByRole('combobox', { name: '企业云端' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '团队分享' })).toBeNull();
     expect(workbenchCall).toHaveBeenCalledWith({
       type: 'cloud.list',
       providerPluginId: 'com.motusai.seed.edge.org-agimx',
@@ -1207,7 +1216,14 @@ describe('WorkbenchCloudModal multi-org auto-binding and legacy backfill', () =>
       );
     });
 
-    fireEvent.click(screen.getByRole('button', { name: '团队分享' }));
+    rerender(
+      <WorkbenchCloudModal
+        open={true}
+        onClose={vi.fn()}
+        activeApp={undefined}
+        onCloudChanged={vi.fn(async () => {})}
+      />,
+    );
     const switcher = await screen.findByRole('combobox', { name: '企业云端' });
     expect(switcher.textContent).toContain('Sinno 数据网关');
     expect(workbenchCall).toHaveBeenCalledWith({

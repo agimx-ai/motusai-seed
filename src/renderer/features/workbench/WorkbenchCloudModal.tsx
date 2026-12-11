@@ -264,7 +264,6 @@ export function WorkbenchCloudModal({
   onAdoptedCommitPushed,
 }: WorkbenchCloudModalProps) {
   const { t } = useTranslation();
-  const [tab, setTab] = useState<'publish' | 'shared'>('publish');
   const [loading, setLoading] = useState(false);
   const [cloudAvailable, setCloudAvailable] = useState(true);
   const [cloudConnected, setCloudConnected] = useState(true);
@@ -281,8 +280,6 @@ export function WorkbenchCloudModal({
   const loadSeqRef = useRef(0);
   const activeAppRef = useRef(activeApp);
   activeAppRef.current = activeApp;
-  const tabRef = useRef<'publish' | 'shared'>(tab);
-  tabRef.current = tab;
   const detectedBoundRef = useRef(detectedBoundProviderId);
   detectedBoundRef.current = detectedBoundProviderId;
   const prevAppKeyRef = useRef('');
@@ -325,7 +322,6 @@ export function WorkbenchCloudModal({
     activeApp?.cloud?.providerPluginId ?? detectedBoundProviderId ?? orgMatchedProviderId;
   const isBoundPublishView = Boolean(
     activeApp &&
-      tab === 'publish' &&
       boundProviderId &&
       (hasPublishedOrSharedBinding ||
         Boolean(activeApp.organizationId) ||
@@ -356,12 +352,11 @@ export function WorkbenchCloudModal({
     silent?: boolean;
     workbenchId?: string;
     forceOwner?: boolean;
-    overrideTab?: 'publish' | 'shared';
     overrideProviderId?: string | null;
   }) => {
     const reqSeq = ++loadSeqRef.current;
     const currentApp = activeAppRef.current;
-    const effectiveCurrentTab = currentApp ? (options?.overrideTab ?? tabRef.current) : 'shared';
+    const isPublishMode = Boolean(currentApp);
     const targetWorkbenchId = options?.workbenchId ?? currentApp?.cloud?.workbenchId;
     const isTargetOwner = Boolean(
       currentApp && targetWorkbenchId && (options?.forceOwner || currentApp.cloud?.role === 'owner'),
@@ -399,7 +394,7 @@ export function WorkbenchCloudModal({
       const knownBoundProviderId =
         currentApp?.cloud?.providerPluginId ?? detectedBoundRef.current ?? orgMatchedInNext ?? null;
       const shouldUseBoundProvider =
-        effectiveCurrentTab === 'publish' &&
+        isPublishMode &&
         Boolean(knownBoundProviderId) &&
         (hasActiveBinding ||
           Boolean(currentApp?.organizationId) ||
@@ -434,7 +429,7 @@ export function WorkbenchCloudModal({
       let sharedList = Array.isArray(listRes?.shared_with_me) ? listRes.shared_with_me : [];
 
       if (
-        effectiveCurrentTab === 'publish' &&
+        isPublishMode &&
         hasActiveBinding &&
         currentApp &&
         targetWorkbenchId &&
@@ -641,18 +636,6 @@ export function WorkbenchCloudModal({
     [activeCloudProviderId, loadCloudState],
   );
 
-  const handleTabChange = useCallback(
-    (nextTab: 'publish' | 'shared') => {
-      if (nextTab === tabRef.current) return;
-      tabRef.current = nextTab;
-      setTab(nextTab);
-      if (cloudProviders.length > 1) {
-        void loadCloudState({ overrideTab: nextTab });
-      }
-    },
-    [cloudProviders.length, loadCloudState],
-  );
-
   const openScopePicker = useCallback(
     async (target: ScopePickerTarget = { kind: 'share' }) => {
       setPickerTarget(target);
@@ -689,9 +672,6 @@ export function WorkbenchCloudModal({
       detectedBoundRef.current = null;
       setDetectedBoundProviderId(null);
     }
-    const nextInitialTab: 'publish' | 'shared' = activeApp ? 'publish' : 'shared';
-    tabRef.current = nextInitialTab;
-    setTab(nextInitialTab);
     setShowCommitInput(false);
     setPickerTarget(null);
     setChannelPubs({});
@@ -706,7 +686,7 @@ export function WorkbenchCloudModal({
     setLocalStatusChecked(false);
     setRemoteHeadSeq(null);
     lastNotificationsSigRef.current = getNotificationsSlotSignature();
-    void loadCloudState({ overrideTab: nextInitialTab });
+    void loadCloudState();
   }, [open, activeApp, loadCloudState]);
 
   useEffect(() => {
@@ -1160,7 +1140,6 @@ export function WorkbenchCloudModal({
 
   const pickerOpen = pickerTarget !== null;
   const activeWidth = pickerOpen ? PICKER_POPOVER_WIDTH : Math.max(POPOVER_WIDTH, 348);
-  const effectiveTab = activeApp ? tab : 'shared';
 
   const isOwner = !activeApp?.cloud || activeApp.cloud.role === 'owner';
   const customDepartments = shares
@@ -1214,32 +1193,10 @@ export function WorkbenchCloudModal({
           </button>
         ) : (
           <div className="flex items-center gap-3 text-[13px]">
-            {activeApp && (
-              <button
-                type="button"
-                onClick={() => handleTabChange('publish')}
-                className={`cursor-pointer font-semibold transition-colors ${
-                  effectiveTab === 'publish' ? 'text-foreground' : 'font-normal text-muted-foreground hover:text-foreground'
-                }`}
-              >
-                {t('workbench.cloud.tabPublish', '发布')}
-              </button>
-            )}
             {activeApp ? (
-              <button
-                type="button"
-                onClick={() => handleTabChange('shared')}
-                className={`inline-flex cursor-pointer items-center gap-1 transition-colors ${
-                  effectiveTab === 'shared' ? 'font-semibold text-foreground' : 'text-muted-foreground hover:text-foreground'
-                }`}
-              >
-                <span>{t('workbench.cloud.tabTeamShare', '团队分享')}</span>
-                {sharedWithMe.length > 0 && (
-                  <span className="rounded-full bg-black/[0.06] px-1.5 text-[10px] font-medium text-foreground dark:bg-white/[0.12]">
-                    {sharedWithMe.length}
-                  </span>
-                )}
-              </button>
+              <span className="font-semibold text-foreground">
+                {t('workbench.cloud.tabPublish', '发布')}
+              </span>
             ) : (
               <span className="inline-flex items-center gap-1 font-semibold text-foreground">
                 <span>{t('workbench.cloud.tabTeamShare', '团队分享')}</span>
@@ -1374,7 +1331,7 @@ export function WorkbenchCloudModal({
                 })}
               </p>
             </div>
-          ) : effectiveTab === 'publish' && activeApp ? (
+          ) : activeApp ? (
             !isOwner ? (
               <div className="space-y-3 px-0.5 py-0.5">
                 <div className="flex items-start gap-2.5">
