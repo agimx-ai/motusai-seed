@@ -15,7 +15,7 @@ export function CardHeader({ className, ...props }: ComponentProps<'div'>) {
   return (
     <div
       data-slot="card-header"
-      className={cn('grid auto-rows-min grid-cols-[1fr_auto] items-start gap-1.5 px-5', className)}
+      className={cn('grid auto-rows-min has-data-[slot=card-action]:grid-cols-[1fr_auto] items-start gap-1.5 px-5', className)}
       {...props}
     />
   );

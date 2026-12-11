@@ -190,7 +190,7 @@ function buildWorkbenchMcpToolDefs(invokeWorkbench: WorkbenchMcpInvoker): McpToo
       name: 'seed_workbench_catalog',
       title: 'Get Enterprise Data & Edge Catalog',
       description:
-        'Retrieve the compact authorized enterprise Data Catalog (`dataCatalogMd` with Entity Relations) and Edge Managed Collections & Flows (`edgeCatalog`). Pass optional `keyword` to filter enterprise datasets.',
+        'Retrieve the compact authorized enterprise Data Catalog (`dataCatalogMd` with Entity Relations) and Edge Managed Collections & Cloud Functions (`edgeCatalog`). Pass optional `keyword` to filter enterprise datasets.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -320,10 +320,81 @@ function buildWorkbenchMcpToolDefs(invokeWorkbench: WorkbenchMcpInvoker): McpToo
       },
     },
     {
-      name: 'seed_workbench_get_flow',
-      title: 'Inspect Edge Flow Definition',
+      name: 'seed_workbench_get_function',
+      title: 'Inspect Edge Cloud Function',
       description:
-        'Read the latest Edge Flow definition (`steps_json`, `trigger_kind`, `input_schema_json`, `output_schema_json`, `editable`) before modifying an existing flow.',
+        'Read the latest TypeScript source files (`source_files`), `entry_file`, `manifest_json`, and `editable` flag for a Cloud Function before modifying it. Pass `summary_only: true` when you only need manifest & file line stats.',
+      inputSchema: {
+        type: 'object',
+        required: ['appId', 'key'],
+        properties: {
+          appId: { type: 'string' },
+          key: { type: 'string' },
+          summary_only: { type: 'boolean' },
+        },
+        additionalProperties: false,
+      },
+      readOnlyHint: true,
+      destructiveHint: false,
+      execute: async (args, signal) =>
+        textResult(
+          await invokeWorkbench(
+            {
+              type: 'function.get',
+              appId: args.appId,
+              key: args.key,
+              ...(typeof args.summary_only === 'boolean' ? { summaryOnly: args.summary_only } : {}),
+            },
+            signal,
+          ),
+        ),
+    },
+    {
+      name: 'seed_workbench_sync_function',
+      title: 'Deploy Workbench Cloud Function',
+      description:
+        'Compile and deploy a TypeScript Cloud Function extension bundle (`defineEdgeExtension` from `@motus-ai/edge-function-sdk`) for this workbench, and mirror deployed `.ts` files + `function.json` into `.staging/<appId>/functions/<slug>/` (automatically typechecked by `seed_workbench_verify`, ignored by browser bundle, and tracked by Git/`.seedapp`/Fork). Pass `source_files` OR write multi-file `.ts` modules under `.staging/<appId>/functions/<slug>/` and pass `source_dir` (defaults to `functions/<slug>`; `function.json` provides defaults and is excluded from `source_files`).',
+      inputSchema: {
+        type: 'object',
+        required: ['appId', 'key', 'name'],
+        properties: {
+          appId: { type: 'string' },
+          key: { type: 'string' },
+          name: { type: 'string' },
+          description: { type: 'string' },
+          entry_file: { type: 'string' },
+          source_files: { type: 'object', additionalProperties: { type: 'string' } },
+          source_dir: { type: 'string' },
+          execution_mode: { type: 'string', enum: ['sync', 'async'] },
+          concurrency_mode: { type: 'string', enum: ['unlimited', 'single_flight'] },
+          expose_as_agent_tool: { type: 'boolean' },
+          enabled: { type: 'boolean' },
+          changelog: { type: 'string' },
+        },
+        additionalProperties: false,
+      },
+      readOnlyHint: false,
+      destructiveHint: false,
+      execute: async (args, signal) => {
+        const { appId, key, source_dir, ...spec } = args;
+        return textResult(
+          await invokeWorkbench(
+            {
+              type: 'function.sync',
+              appId,
+              key,
+              spec,
+              ...(typeof source_dir === 'string' && source_dir ? { sourceDir: source_dir } : {}),
+            },
+            signal,
+          ),
+        );
+      },
+    },
+    {
+      name: 'seed_workbench_delete_function',
+      title: 'Delete Workbench Cloud Function',
+      description: 'Delete an owned workbench-scoped Cloud Function.',
       inputSchema: {
         type: 'object',
         required: ['appId', 'key'],
@@ -333,63 +404,77 @@ function buildWorkbenchMcpToolDefs(invokeWorkbench: WorkbenchMcpInvoker): McpToo
         },
         additionalProperties: false,
       },
-      readOnlyHint: true,
-      destructiveHint: false,
+      readOnlyHint: false,
+      destructiveHint: true,
       execute: async (args, signal) =>
-        textResult(await invokeWorkbench({ type: 'flow.get', appId: args.appId, key: args.key }, signal)),
+        textResult(await invokeWorkbench({ type: 'function.delete', appId: args.appId, key: args.key }, signal)),
     },
     {
-      name: 'seed_workbench_sync_flow',
-      title: 'Sync Workbench Backend Flow',
+      name: 'seed_workbench_test_function',
+      title: 'Test Workbench Cloud Function',
       description:
-        'Create or update a unified workbench-scoped Edge Flow (`api`, `collection_hook`, or `cron`). Templates inside `mutate_steps`, `transform_template`, and `read_config.filter` MUST use Mustache placeholders like `{{input.amount}}` or `{{steps.calc.total}}`.',
+        'Execute a Cloud Function endpoint (sync or async) and return run status, output, logs, metrics, and duration_ms. When wait !== false (default), automatically waits briefly for async runs to complete.',
       inputSchema: {
         type: 'object',
-        required: ['appId', 'key', 'name', 'trigger_kind', 'steps'],
+        required: ['appId', 'key'],
         properties: {
           appId: { type: 'string' },
           key: { type: 'string' },
-          name: { type: 'string' },
-          description: { type: 'string' },
-          trigger_kind: { type: 'string', enum: ['api', 'collection_hook', 'cron'] },
-          trigger_config: { type: 'object' },
-          input_schema: { type: 'object' },
-          output_schema: { type: 'object' },
-          steps: {
-            type: 'array',
-            minItems: 1,
-            maxItems: 50,
-            items: {
-              type: 'object',
-              required: ['kind'],
-              properties: {
-                id: { type: 'string' },
-                name: { type: 'string' },
-                kind: {
-                  type: 'string',
-                  enum: ['read_items', 'mutate_items', 'condition', 'transform', 'script'],
-                },
-                read_config: { type: 'object' },
-                mutate_steps: { type: 'array', items: { type: 'object' } },
-                condition: { type: 'object' },
-                transform_template: { type: 'object' },
-                script_config: { type: 'object' },
-                resolve: { type: ['string', 'null'] },
-                reject: { type: ['string', 'null'] },
-              },
-            },
-          },
-          expose_as_agent_tool: { type: 'boolean' },
-          enabled: { type: 'boolean' },
+          action: { type: 'string' },
+          input: { type: 'object' },
+          async: { type: 'boolean' },
+          lock_key: { type: 'string' },
+          wait: { type: 'boolean' },
         },
         additionalProperties: false,
       },
       readOnlyHint: false,
       destructiveHint: false,
-      execute: async (args, signal) => {
-        const { appId, key, ...spec } = args;
-        return textResult(await invokeWorkbench({ type: 'flow.sync', appId, key, spec }, signal));
+      execute: async (args, signal) =>
+        textResult(
+          await invokeWorkbench(
+            {
+              type: 'function.test',
+              appId: args.appId,
+              key: args.key,
+              ...(typeof args.action === 'string' ? { action: args.action } : {}),
+              ...(args.input ? { input: args.input } : {}),
+              ...(typeof args.async === 'boolean' ? { async: args.async } : {}),
+              ...(typeof args.lock_key === 'string' ? { lockKey: args.lock_key } : {}),
+              ...(typeof args.wait === 'boolean' ? { wait: args.wait } : {}),
+            },
+            signal,
+          ),
+        ),
+    },
+    {
+      name: 'seed_workbench_list_function_runs',
+      title: 'List Cloud Function Runs',
+      description: 'List recent execution runs and logs for a Cloud Function.',
+      inputSchema: {
+        type: 'object',
+        required: ['appId', 'key'],
+        properties: {
+          appId: { type: 'string' },
+          key: { type: 'string' },
+          limit: { type: 'number' },
+        },
+        additionalProperties: false,
       },
+      readOnlyHint: true,
+      destructiveHint: false,
+      execute: async (args, signal) =>
+        textResult(
+          await invokeWorkbench(
+            {
+              type: 'function.runs',
+              appId: args.appId,
+              key: args.key,
+              ...(typeof args.limit === 'number' ? { limit: args.limit } : {}),
+            },
+            signal,
+          ),
+        ),
     },
     {
       name: 'seed_workbench_install_packages',

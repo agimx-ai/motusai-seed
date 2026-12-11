@@ -158,18 +158,29 @@ export function createHttpTransport(options: HttpTransportOptions): EdgeTranspor
           }`;
           return await callJson<T>(url, { method: 'DELETE' });
         }
-        case 'flows.list': {
+        case 'functions.list': {
           const qs = wbId ? `?workbench_id=${encodeURIComponent(wbId)}` : '';
-          return await callJson<T>(`/api/v1/flows${qs}`);
+          return await callJson<T>(`/api/v1/functions${qs}`);
         }
-        case 'flows.run': {
-          const url = `${webPrefix}/flows/${encodeURIComponent(command.flowKey)}/run`;
+        case 'functions.invoke': {
+          const url = `${webPrefix}/functions/${encodeURIComponent(command.functionKey)}/invoke`;
           return await callJson<T>(url, {
             method: 'POST',
             body: JSON.stringify({
+              ...(command.action ? { action: command.action } : {}),
               input: command.input ?? {},
+              ...(command.async !== undefined ? { async: command.async } : {}),
+              ...(command.lockKey ? { lock_key: command.lockKey } : {}),
               ...(wbId && !options.webMode ? { workbench_id: wbId } : {}),
             }),
+          });
+        }
+        case 'functions.get_run': {
+          return await callJson<T>(`${webPrefix}/functions/runs/${encodeURIComponent(command.runId)}`);
+        }
+        case 'functions.cancel_run': {
+          return await callJson<T>(`${webPrefix}/functions/runs/${encodeURIComponent(command.runId)}/cancel`, {
+            method: 'POST',
           });
         }
         case 'files.upload': {

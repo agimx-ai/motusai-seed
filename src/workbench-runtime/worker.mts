@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
-import { cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
-import { dirname, join, posix, resolve, sep } from 'node:path';
+import { cp, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { dirname, join, posix, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   bootstrapWorkbench,
@@ -407,6 +407,124 @@ function isBlankScaffoldAppTsx(source: string): boolean {
     source.length < 500 &&
     /<WorkbenchPage>\s*<div className="min-h-full"\s*\/>\s*<\/WorkbenchPage>/.test(source)
   );
+}
+
+const FUNCTION_SYNC_ALLOWED_EXTS = /\.(?:[cm]?ts|[cm]?js|json)$/i;
+
+function extractWorkbenchFunctionSlug(key: string): string | null {
+  const trimmed = key.trim();
+  if (!trimmed || /^org\./i.test(trimmed)) return null;
+  const slug = /^wb_[a-z0-9]+\./i.test(trimmed) ? trimmed.slice(trimmed.indexOf('.') + 1) : trimmed;
+  if (!/^[a-z0-9][a-z0-9_-]{0,63}$/i.test(slug)) return null;
+  return slug;
+}
+
+async function readLocalFunctionDir(targetDir: string): Promise<{
+  sourceFiles: Record<string, string>;
+  meta: Record<string, unknown>;
+}> {
+  const collected: Record<string, string> = {};
+  let meta: Record<string, unknown> = {};
+  const walk = async (dir: string) => {
+    const entries = await readdir(dir, { withFileTypes: true });
+    for (const ent of entries) {
+      if (ent.name === 'node_modules' || ent.name === '.git' || ent.name.startsWith('.')) continue;
+      const fullPath = join(dir, ent.name);
+      if (ent.isDirectory()) {
+        await walk(fullPath);
+      } else if (ent.isFile() && FUNCTION_SYNC_ALLOWED_EXTS.test(ent.name)) {
+        const relPath = relative(targetDir, fullPath).split(sep).join('/');
+        if (relPath === 'function.json') {
+          try {
+            const parsed = JSON.parse(await readFile(fullPath, 'utf8'));
+            if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+              meta = parsed as Record<string, unknown>;
+            }
+          } catch {
+            // Ignore malformed local function.json when gathering files
+          }
+          continue;
+        }
+        if (Object.keys(collected).length >= 64) {
+          throw new Error(`云函数源码文件数量超过 64 个上限: ${targetDir}`);
+        }
+        collected[relPath] = await readFile(fullPath, 'utf8');
+      }
+    }
+  };
+  if (fs.existsSync(targetDir)) {
+    await walk(targetDir);
+  }
+  return { sourceFiles: collected, meta };
+}
+
+async function mirrorFunctionToStaging(input: {
+  appId: string;
+  slug: string;
+  spec: Record<string, unknown>;
+  sourceFiles: Record<string, string>;
+  syncResult: Record<string, unknown> | null;
+}): Promise<string> {
+  const stagingDir = await ensureStaging(input.appId);
+  const fnDir = join(stagingDir, 'functions', input.slug);
+  await mkdir(fnDir, { recursive: true });
+
+  const existingFiles = await readTextFiles(fnDir);
+  const nextPaths = new Set<string>(['function.json']);
+  for (const [rawRel, content] of Object.entries(input.sourceFiles)) {
+    const rel = rawRel.replace(/\\/g, '/').replace(/^\/+/, '');
+    if (!rel || rel === 'function.json') continue;
+    assertSafeRelativeFile(`functions/${input.slug}/${rel}`);
+    nextPaths.add(rel);
+    const dest = join(fnDir, rel);
+    await mkdir(dirname(dest), { recursive: true });
+    await writeFile(dest, content, 'utf8');
+  }
+  for (const oldRel of Object.keys(existingFiles)) {
+    if (!nextPaths.has(oldRel)) {
+      await rm(join(fnDir, oldRel), { force: true });
+    }
+  }
+
+  const deployedFn =
+    input.syncResult?.function && typeof input.syncResult.function === 'object'
+      ? (input.syncResult.function as Record<string, unknown>)
+      : null;
+  const deployedVer =
+    input.syncResult?.version && typeof input.syncResult.version === 'object'
+      ? (input.syncResult.version as Record<string, unknown>)
+      : null;
+  const functionMeta: Record<string, unknown> = {
+    key: typeof deployedFn?.key === 'string' ? deployedFn.key : input.slug,
+    slug: input.slug,
+    name: typeof deployedFn?.name === 'string' ? deployedFn.name : (input.spec.name ?? input.slug),
+    ...(typeof deployedFn?.description === 'string' || typeof input.spec.description === 'string'
+      ? { description: deployedFn?.description ?? input.spec.description }
+      : {}),
+    entry_file:
+      typeof deployedVer?.entry_file === 'string'
+        ? deployedVer.entry_file
+        : typeof input.spec.entry_file === 'string'
+          ? input.spec.entry_file
+          : 'index.ts',
+    execution_mode:
+      typeof deployedFn?.execution_mode === 'string'
+        ? deployedFn.execution_mode
+        : typeof input.spec.execution_mode === 'string'
+          ? input.spec.execution_mode
+          : 'sync',
+    concurrency_mode:
+      typeof deployedFn?.concurrency_mode === 'string'
+        ? deployedFn.concurrency_mode
+        : typeof input.spec.concurrency_mode === 'string'
+          ? input.spec.concurrency_mode
+          : 'unlimited',
+    expose_as_agent_tool: Boolean(deployedFn?.expose_as_agent_tool ?? input.spec.expose_as_agent_tool ?? false),
+    enabled: deployedFn?.enabled !== undefined ? Boolean(deployedFn.enabled) : input.spec.enabled !== false,
+    ...(typeof deployedFn?.current_version === 'number' ? { version: deployedFn.current_version } : {}),
+  };
+  await writeFile(join(fnDir, 'function.json'), `${JSON.stringify(functionMeta, null, 2)}\n`, 'utf8');
+  return `functions/${input.slug}`;
 }
 
 async function isUnbuiltBlankApp(rootDir: string, appId: string): Promise<boolean> {
@@ -1118,8 +1236,10 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
             managed_collections: Array.isArray(rawCatalog.managed_collections)
               ? rawCatalog.managed_collections
               : [],
-            flows: Array.isArray(rawCatalog.flows) ? rawCatalog.flows : [],
-            automations: Array.isArray(rawCatalog.automations) ? rawCatalog.automations : [],
+            functions: Array.isArray(rawCatalog.functions) ? rawCatalog.functions : [],
+            catalog_functions: Array.isArray(rawCatalog.catalog_functions)
+              ? rawCatalog.catalog_functions
+              : [],
           };
         }
       }
@@ -1226,9 +1346,17 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
     }
     case 'staging.write': {
       const appId = assertAppId(operation.appId);
+      const fileEntries = operation.files && typeof operation.files === 'object' ? Object.entries(operation.files) : [];
+      const editEntries = Array.isArray(operation.edits) ? operation.edits : [];
+      const deleteEntries = Array.isArray(operation.deleteFiles) ? operation.deleteFiles : [];
+      if (fileEntries.length === 0 && editEntries.length === 0 && deleteEntries.length === 0) {
+        throw Object.assign(new Error('workbench_write_staging requires at least one of files, edits, or deleteFiles.'), {
+          code: 'invalid_argument',
+        });
+      }
       const stagingDir = await ensureStaging(appId);
       const written: string[] = [];
-      for (const [rawPath, content] of Object.entries(operation.files)) {
+      for (const [rawPath, content] of fileEntries) {
         const rel = assertSafeRelativeFile(rawPath);
         const dest = resolve(stagingDir, rel);
         if (!dest.startsWith(resolve(stagingDir) + sep)) {
@@ -1243,9 +1371,35 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
         await writeFile(dest, nextContent, 'utf8');
         written.push(rel);
       }
+      for (const editSpec of editEntries) {
+        const rel = assertSafeRelativeFile(editSpec.path);
+        const dest = resolve(stagingDir, rel);
+        if (!dest.startsWith(resolve(stagingDir) + sep)) {
+          throw Object.assign(new Error(`Path escapes staging directory: ${editSpec.path}`), {
+            code: 'forbidden_file_path',
+          });
+        }
+        if (!editSpec.oldText) {
+          throw Object.assign(new Error(`Edit for ${rel} requires non-empty oldText.`), { code: 'invalid_argument' });
+        }
+        const current = await readFile(dest, 'utf8').catch(() => null);
+        if (current === null) {
+          throw Object.assign(new Error(`Target staging file does not exist for edit: ${rel}`), {
+            code: 'file_not_found',
+          });
+        }
+        if (!current.includes(editSpec.oldText)) {
+          throw Object.assign(new Error(`oldText not found in staging file ${rel}`), {
+            code: 'edit_target_not_found',
+          });
+        }
+        const nextContent = current.split(editSpec.oldText).join(editSpec.newText);
+        await writeFile(dest, nextContent, 'utf8');
+        if (!written.includes(rel)) written.push(rel);
+      }
       const deleted: string[] = [];
-      if (Array.isArray(operation.deleteFiles)) {
-        for (const rawPath of operation.deleteFiles) {
+      if (deleteEntries.length > 0) {
+        for (const rawPath of deleteEntries) {
           const rel = assertSafeRelativeFile(rawPath);
           if (rel === 'meta.json' || rel === 'App.tsx') {
             throw Object.assign(new Error(`Cannot delete protected workbench file: ${rel}`), {
@@ -2329,32 +2483,119 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
         },
       });
     }
-    case 'flow.get': {
+    case 'function.get': {
       const appId = assertAppId(operation.appId);
       const manifest = await readWorkbenchManifest(rootDir);
       const entry = manifest.apps.find((item) => item.id === appId);
       const workbenchId = entry?.cloud?.workbenchId;
-      return await invokeHost('seed.workbench.cloud', {
-        method: 'get_flow',
+      const raw = (await invokeHost('seed.workbench.cloud', {
+        method: 'get_function',
         arguments: {
           key: operation.key,
           ...(workbenchId ? { workbenchId } : {}),
         },
-      });
+      })) as Record<string, unknown> | null;
+      if (operation.summaryOnly && raw && typeof raw === 'object') {
+        const ver =
+          raw.version && typeof raw.version === 'object' ? (raw.version as Record<string, unknown>) : null;
+        const srcFiles =
+          ver?.source_files && typeof ver.source_files === 'object'
+            ? (ver.source_files as Record<string, unknown>)
+            : raw.source_files && typeof raw.source_files === 'object'
+              ? (raw.source_files as Record<string, unknown>)
+              : {};
+        const sourceStats = Object.fromEntries(
+          Object.entries(srcFiles).map(([path, code]) => [
+            path,
+            countTextFileStats(typeof code === 'string' ? code : ''),
+          ]),
+        );
+        const { source_files: _ignoredRootFiles, ...restRoot } = raw;
+        if (ver) {
+          const {
+            source_files: _ignoredVerFiles,
+            compiled_bundle: _ignoredBundle,
+            source_map: _ignoredMap,
+            ...restVer
+          } = ver;
+          return {
+            ...restRoot,
+            version: { ...restVer, source_stats: sourceStats },
+          };
+        }
+        return { ...restRoot, source_stats: sourceStats };
+      }
+      return raw;
     }
-    case 'flow.sync': {
+    case 'function.sync': {
       const appId = assertAppId(operation.appId);
       const workbenchId = await ensureDraftWorkbench(appId, { throwIfUnavailable: true });
-      return await invokeHost('seed.workbench.cloud', {
-        method: 'upsert_workbench_flow',
+      const spec = { ...(operation.spec ?? {}) } as Record<string, unknown>;
+      const slug = extractWorkbenchFunctionSlug(operation.key);
+      const existingFiles = spec.source_files;
+      const hasInlineFiles =
+        existingFiles &&
+        typeof existingFiles === 'object' &&
+        !Array.isArray(existingFiles) &&
+        Object.keys(existingFiles as Record<string, unknown>).length > 0;
+      if (!hasInlineFiles) {
+        const stagingDir = resolve(join(rootDir, '.staging', appId));
+        const keySlug = slug ?? (operation.key.includes('.') ? operation.key.slice(operation.key.indexOf('.') + 1) : operation.key);
+        const candidateRel = operation.sourceDir?.trim()
+          ? operation.sourceDir.trim()
+          : `functions/${keySlug}`;
+        const targetDir = resolve(stagingDir, candidateRel);
+        if (targetDir !== stagingDir && !targetDir.startsWith(stagingDir + sep)) {
+          throw new Error(`云函数源码目录必须位于当前工作台 staging 目录内: ${candidateRel}`);
+        }
+        const { sourceFiles, meta: localMeta } = await readLocalFunctionDir(targetDir);
+        if (Object.keys(sourceFiles).length === 0) {
+          throw new Error(
+            `未提供 source_files，且目录中未找到 .ts/.js 源码: ${candidateRel}`,
+          );
+        }
+        spec.source_files = sourceFiles;
+        for (const metaKey of [
+          'name',
+          'description',
+          'entry_file',
+          'execution_mode',
+          'concurrency_mode',
+          'expose_as_agent_tool',
+          'enabled',
+        ] as const) {
+          if (spec[metaKey] === undefined && localMeta[metaKey] !== undefined) {
+            spec[metaKey] = localMeta[metaKey];
+          }
+        }
+      }
+      const syncResult = (await invokeHost('seed.workbench.cloud', {
+        method: 'upsert_workbench_function',
         arguments: {
           workbenchId,
           key: operation.key,
-          spec: operation.spec,
+          spec,
         },
-      });
+      })) as Record<string, unknown> | null;
+      const syncedSourceFiles =
+        spec.source_files && typeof spec.source_files === 'object' && !Array.isArray(spec.source_files)
+          ? (spec.source_files as Record<string, string>)
+          : null;
+      let localDir: string | undefined;
+      if (slug && syncedSourceFiles) {
+        localDir = await mirrorFunctionToStaging({
+          appId,
+          slug,
+          spec,
+          sourceFiles: syncedSourceFiles,
+          syncResult,
+        }).catch(() => undefined);
+      }
+      return syncResult && typeof syncResult === 'object' && localDir
+        ? { ...syncResult, local_dir: localDir }
+        : syncResult;
     }
-    case 'flow.delete': {
+    case 'function.delete': {
       const appId = assertAppId(operation.appId);
       const manifest = await readWorkbenchManifest(rootDir);
       const entry = manifest.apps.find((item) => item.id === appId);
@@ -2364,9 +2605,82 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
           code: 'edge_required_for_storage',
         });
       }
-      return await invokeHost('seed.workbench.cloud', {
-        method: 'delete_workbench_flow',
+      const deleted = await invokeHost('seed.workbench.cloud', {
+        method: 'delete_workbench_function',
         arguments: { workbenchId, key: operation.key },
+      });
+      const slug = extractWorkbenchFunctionSlug(operation.key);
+      if (slug) {
+        const localFnStaging = join(rootDir, '.staging', appId, 'functions', slug);
+        if (fs.existsSync(localFnStaging)) {
+          await rm(localFnStaging, { recursive: true, force: true }).catch(() => undefined);
+        }
+      }
+      return deleted;
+    }
+    case 'function.test': {
+      const appId = assertAppId(operation.appId);
+      const manifest = await readWorkbenchManifest(rootDir);
+      const entry = manifest.apps.find((item) => item.id === appId);
+      const workbenchId = entry?.cloud?.workbenchId;
+      const invokeRes = (await invokeHost('seed.workbench.cloud', {
+        method: 'invoke_function',
+        arguments: {
+          key: operation.key,
+          ...(operation.action ? { action: operation.action } : {}),
+          input: operation.input ?? {},
+          ...(workbenchId ? { workbenchId } : {}),
+          ...(operation.async !== undefined ? { async: operation.async } : {}),
+          ...(operation.lockKey ? { lockKey: operation.lockKey } : {}),
+        },
+      })) as Record<string, unknown> | null;
+      if (
+        operation.wait !== false &&
+        invokeRes &&
+        invokeRes.status === 'running' &&
+        typeof invokeRes.run_id === 'string'
+      ) {
+        const runId = invokeRes.run_id;
+        const deadline = Date.now() + 25_000;
+        while (Date.now() < deadline) {
+          await new Promise((r) => setTimeout(r, 400));
+          const runEnvelope = (await invokeHost('seed.workbench.cloud', {
+            method: 'get_function_run',
+            arguments: { runId },
+          }).catch(() => null)) as { run?: Record<string, unknown> } | null;
+          const run = runEnvelope?.run;
+          if (run && run.status !== 'running') {
+            return {
+              run_id: run.id ?? runId,
+              status: run.status,
+              execution_mode: run.execution_mode ?? invokeRes.execution_mode ?? 'async',
+              function_key: invokeRes.function_key ?? operation.key,
+              action: run.entry_name ?? operation.action,
+              progress_pct: run.progress_pct,
+              progress_message: run.progress_message,
+              output: run.output_json,
+              logs: run.logs_json,
+              metrics: run.metrics_json,
+              ...(run.error_message ? { error_message: run.error_message } : {}),
+              duration_ms: run.duration_ms,
+            };
+          }
+        }
+      }
+      return invokeRes;
+    }
+    case 'function.runs': {
+      const appId = assertAppId(operation.appId);
+      const manifest = await readWorkbenchManifest(rootDir);
+      const entry = manifest.apps.find((item) => item.id === appId);
+      const workbenchId = entry?.cloud?.workbenchId;
+      return await invokeHost('seed.workbench.cloud', {
+        method: 'list_function_runs',
+        arguments: {
+          key: operation.key,
+          ...(workbenchId ? { workbenchId } : {}),
+          ...(operation.limit !== undefined ? { limit: operation.limit } : {}),
+        },
       });
     }
     case 'migration.inspect_legacy_sqlite': {
@@ -2466,9 +2780,70 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
         if (!verified.result.ok || !verified.artifacts) {
           throw new Error(`Imported app failed verification: ${verified.result.issues.map((i) => i.message).join('; ')}`);
         }
-        return await publishArtifacts(inspected.meta.id, stagingDir, verified.artifacts, {
+        const publishResult = await publishArtifacts(inspected.meta.id, stagingDir, verified.artifacts, {
           commitMessage: `feat(${inspected.meta.id}): import external .seedapp archive`,
         });
+        const syncedFunctions: string[] = [];
+        const functionSyncWarnings: string[] = [];
+        const functionsRoot = join(rootDir, 'apps', inspected.meta.id, 'functions');
+        if (fs.existsSync(functionsRoot) && (await isCloudAvailable())) {
+          const fnDirs = (await readdir(functionsRoot, { withFileTypes: true }).catch(() => [])).filter(
+            (ent) => ent.isDirectory() && /^[a-z0-9][a-z0-9_-]{0,63}$/i.test(ent.name),
+          );
+          if (fnDirs.length > 0) {
+            let workbenchId: string | null = null;
+            try {
+              workbenchId = await ensureDraftWorkbench(inspected.meta.id, { throwIfUnavailable: true });
+            } catch (err) {
+              functionSyncWarnings.push(
+                `Cloud draft workbench unavailable for function sync: ${err instanceof Error ? err.message : String(err)}`,
+              );
+            }
+            if (workbenchId) {
+              for (const fnEnt of fnDirs) {
+                const slug = fnEnt.name;
+                try {
+                  const { sourceFiles, meta: fnMeta } = await readLocalFunctionDir(join(functionsRoot, slug));
+                  if (Object.keys(sourceFiles).length === 0) continue;
+                  const key = typeof fnMeta.slug === 'string' ? fnMeta.slug : slug;
+                  await invokeHost('seed.workbench.cloud', {
+                    method: 'upsert_workbench_function',
+                    arguments: {
+                      workbenchId,
+                      key,
+                      spec: {
+                        name: typeof fnMeta.name === 'string' ? fnMeta.name : slug,
+                        ...(typeof fnMeta.description === 'string' ? { description: fnMeta.description } : {}),
+                        ...(typeof fnMeta.entry_file === 'string' ? { entry_file: fnMeta.entry_file } : {}),
+                        ...(fnMeta.execution_mode === 'sync' || fnMeta.execution_mode === 'async'
+                          ? { execution_mode: fnMeta.execution_mode }
+                          : {}),
+                        ...(fnMeta.concurrency_mode === 'unlimited' || fnMeta.concurrency_mode === 'single_flight'
+                          ? { concurrency_mode: fnMeta.concurrency_mode }
+                          : {}),
+                        ...(typeof fnMeta.expose_as_agent_tool === 'boolean'
+                          ? { expose_as_agent_tool: fnMeta.expose_as_agent_tool }
+                          : {}),
+                        ...(typeof fnMeta.enabled === 'boolean' ? { enabled: fnMeta.enabled } : {}),
+                        source_files: sourceFiles,
+                      },
+                    },
+                  });
+                  syncedFunctions.push(slug);
+                } catch (err) {
+                  functionSyncWarnings.push(
+                    `functions/${slug}: ${err instanceof Error ? err.message : String(err)}`,
+                  );
+                }
+              }
+            }
+          }
+        }
+        return {
+          ...publishResult,
+          ...(syncedFunctions.length ? { syncedFunctions } : {}),
+          ...(functionSyncWarnings.length ? { functionSyncWarnings } : {}),
+        };
       } finally {
         await rm(extractDir, { recursive: true, force: true });
       }
@@ -2506,6 +2881,7 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
             baseUrl: '.',
             paths: {
               '@workbench/sdk': ['./workbench-sdk.d.ts'],
+              '@motus-ai/edge-function-sdk': ['./workbench-sdk.d.ts'],
               '@workbench/ui': ['./workbench-ui.d.ts'],
               react: ['./workbench-react.d.ts'],
               'react-dom': ['./workbench-react.d.ts'],
@@ -2589,8 +2965,10 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
             managed_collections: Array.isArray(rawCatalog.managed_collections)
               ? rawCatalog.managed_collections
               : [],
-            flows: Array.isArray(rawCatalog.flows) ? rawCatalog.flows : [],
-            automations: Array.isArray(rawCatalog.automations) ? rawCatalog.automations : [],
+            functions: Array.isArray(rawCatalog.functions) ? rawCatalog.functions : [],
+            catalog_functions: Array.isArray(rawCatalog.catalog_functions)
+              ? rawCatalog.catalog_functions
+              : [],
           };
         }
       }

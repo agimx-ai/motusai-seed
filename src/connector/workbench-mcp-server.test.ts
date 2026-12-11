@@ -15,8 +15,11 @@ const EXPECTED_TOOLS = [
   'seed_workbench_catalog',
   'seed_workbench_preview_dataset',
   'seed_workbench_sync_collection',
-  'seed_workbench_get_flow',
-  'seed_workbench_sync_flow',
+  'seed_workbench_get_function',
+  'seed_workbench_sync_function',
+  'seed_workbench_delete_function',
+  'seed_workbench_test_function',
+  'seed_workbench_list_function_runs',
   'seed_workbench_install_packages',
   'seed_workbench_preview',
   'seed_workbench_verify',
@@ -68,10 +71,10 @@ describe('SeedWorkbenchMcpServer', () => {
     }
   });
 
-  it('registers all 14 seed_workbench_* tools and routes payloads cleanly', async () => {
+  it('registers all 18 seed_workbench_* tools and routes payloads cleanly', async () => {
     const invoke = vi.fn(async (op: Record<string, unknown>) => {
       if (op.type === 'dev.list_apps') return { activeAppId: 'demo', apps: [] };
-      if (op.type === 'flow.sync') return { ok: true, key: op.key };
+      if (op.type === 'function.sync') return { ok: true, key: op.key };
       return { ok: true, op };
     });
 

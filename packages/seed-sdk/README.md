@@ -1919,11 +1919,11 @@ import {
 
 ---
 
-## 🌐 Edge 统一数据与业务流客户端（`@motus-ai/seed-sdk/edge`）
+## 🌐 Edge 统一数据与云函数客户端（`@motus-ai/seed-sdk/edge`）
 
-`@motus-ai/seed-sdk/edge` 提供可插拔传输层的 Edge 数据平面、附件文件、业务流与 Schema 客户端，在浏览器网页端、外部渠道页面、沙箱微应用桥接和插件后端 Service 中保持同一套调用风格：
+`@motus-ai/seed-sdk/edge` 提供可插拔传输层的 Edge 数据平面、附件文件、云函数与 Schema 客户端，在浏览器网页端、外部渠道页面、沙箱微应用桥接和插件后端 Service 中保持同一套调用风格：
 
-- **可组合客户端**：`createEdgeClient()` 搭配 `itemsModule`、`filesModule`、`flowsModule`、`schemaModule`、`realtimeModule` 按需组合；或直接使用内置全模块的 `createUnifiedEdgeClient(transport)`。
+- **可组合客户端**：`createEdgeClient()` 搭配 `itemsModule`、`filesModule`、`functionsModule`、`schemaModule`、`realtimeModule` 按需组合；或直接使用内置全模块的 `createUnifiedEdgeClient(transport)`；同时导出 `defineEdgeExtension` / `defineEdgeFunction` 用于 Edge 云函数扩展包类型推导。
 - **可切换传输层**：`createHttpTransport`（直连 Edge HTTP API）、`createBridgeTransport`（微应用沙箱桥接）、`createCapabilityTransport`（通过 Seed Capability Host 转发）。
 
 ```ts
@@ -1944,9 +1944,10 @@ const edge = createUnifiedEdgeClient(
 const { rows } = await edge.readItems('orders', { limit: 20 });
 const created = await edge.collection('orders').create({ title: '采购单 A' });
 
-// 同步触发 API 业务流并接收结构化输出
-const run = await edge.flows.run<{ approved_amount: number }>('calc_quote', {
-  qty: 10,
+// 调用 Edge 云函数并接收同步或异步执行结果
+const run = await edge.functions.invoke<{ approved_amount: number }>('calc_quote', {
+  action: 'default',
+  input: { qty: 10 },
 });
 
 // 上传附件文件
@@ -1974,7 +1975,7 @@ import type { App, PluginManifest, CapabilityDefinition } from '@motus-ai/seed-s
 import type { WorkbenchAppMeta, DataCatalog } from '@motus-ai/seed-sdk/workbench/contracts';
 import { verifyWorkbenchApp, packWorkbenchApp } from '@motus-ai/seed-sdk/workbench/tools';
 
-// Edge 统一数据、附件、业务流与 Schema 客户端
+// Edge 统一数据、附件、云函数与 Schema 客户端
 import { createUnifiedEdgeClient, createHttpTransport } from '@motus-ai/seed-sdk/edge';
 import type { EdgeCommand } from '@motus-ai/seed-sdk/edge';
 ```
@@ -1992,7 +1993,7 @@ import type { EdgeCommand } from '@motus-ai/seed-sdk/edge';
 | `@motus-ai/seed-sdk/workbench-sandbox/*` | 预构建的浏览器 ESM 工作台沙箱运行时（`workbench-sdk.js`、`workbench-ui.js`、`base.css`、`runtime-manifest.json` 等） | 桌面端与 Web 端宿主静态托管 |
 | `@motus-ai/seed-sdk/workbench/runtime-docs` | `WORKBENCH_AGENTS_MD`、`WORKBENCH_SDK_DTS`、`WORKBENCH_UI_DTS`、`WORKBENCH_UI_CATALOG_MD` 等只读契约生成常量 | 工作区初始化与校验 |
 | `@motus-ai/seed-sdk/workbench/tools` | `bootstrapWorkbench`、`generateWorkbenchAppFiles`、`verifyWorkbenchApp`、`packWorkbenchApp`、`inspectSeedAppArchive`、`installWorkbenchPackages` | Node.js 工作台工具脚本 |
-| `@motus-ai/seed-sdk/edge` | `createEdgeClient`、`createUnifiedEdgeClient`、`itemsModule` / `filesModule` / `flowsModule` / `schemaModule` / `realtimeModule`、`createHttpTransport` / `createBridgeTransport` / `createCapabilityTransport` 与 `EdgeCommand` 等类型 | 插件后端 / 宿主 / 网页客户端 |
+| `@motus-ai/seed-sdk/edge` | `createEdgeClient`、`createUnifiedEdgeClient`、`itemsModule` / `filesModule` / `functionsModule` / `schemaModule` / `realtimeModule`、`defineEdgeExtension` / `defineEdgeFunction`、`createHttpTransport` / `createBridgeTransport` / `createCapabilityTransport` 与 `EdgeCommand` 等类型 | 插件后端 / 宿主 / 网页客户端 |
 | `seed-plugin` | 插件开发热同步与 `.seedpkg` 打包 CLI | 命令行 |
 | `seed-workbench` | 工作台初始化、模板生成、目录同步、校验与 `.seedapp` 打包 CLI | 命令行 |
 

@@ -590,34 +590,119 @@ export function useItemMutation<TRow extends object = Record<string, unknown>>(
 }
 
 /**
- * Executes an Edge API Flow (`script`, `read_items`, `mutate_items`, `condition`, `transform`, `http_request`, `channel_notify`) and returns `{ run_id, status, output, duration_ms }`.
+ * Executes an Edge Cloud Function (`endpoint` / `sync` or `async` background task)
+ * with automatic progress polling, cancellation, and post-commit cache invalidation.
  */
-export function useFlow<
+export function useFunction<
   TInput extends object = Record<string, unknown>,
   TOutput = unknown,
->(flowKey: string) {
+>(functionKey: string, defaultAction?: string) {
   const [busy, setBusy] = useState(false);
+  const [progress, setProgress] = useState(0);
+  const [progressMessage, setProgressMessage] = useState('');
+  const [runId, setRunId] = useState<string | null>(null);
+  const [data, setData] = useState<TOutput | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const mountedRef = useRef(true);
+  const activeRunIdRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  const cancel = useCallback(async () => {
+    const id = activeRunIdRef.current;
+    if (!id) return;
+    await edge.functions.cancelRun(id);
+  }, []);
 
   const run = useCallback(
-    async (input: TInput = {} as TInput): Promise<TOutput> => {
-      setBusy(true);
-      setError(null);
+    async (
+      input: TInput = {} as TInput,
+      opts?: { action?: string; async?: boolean; lockKey?: string; pollIntervalMs?: number },
+    ): Promise<TOutput> => {
+      if (mountedRef.current) {
+        setBusy(true);
+        setError(null);
+        setProgress(0);
+        setProgressMessage('');
+      }
       try {
-        const res = await edge.flows.run<TOutput>(flowKey, input as Record<string, unknown>);
-        emitLocalInvalidation({ scope: 'all' });
-        return res.output;
+        const res = await edge.functions.invoke<TOutput>(functionKey, {
+          action: opts?.action ?? defaultAction,
+          input: input as Record<string, unknown>,
+          async: opts?.async,
+          lockKey: opts?.lockKey,
+        });
+        if (!res || typeof res !== 'object') {
+          throw new Error('云函数调用未返回有效响应，请确认 Edge 插件已更新并正常连接。');
+        }
+        activeRunIdRef.current = res.run_id ?? null;
+        if (mountedRef.current) {
+          setRunId(res.run_id ?? null);
+          if (typeof res.progress_pct === 'number') setProgress(res.progress_pct);
+          if (typeof res.progress_message === 'string') setProgressMessage(res.progress_message);
+        }
+
+        if (res.status !== 'running') {
+          const out = (res.output ?? null) as TOutput;
+          if (mountedRef.current) {
+            setData(out);
+            setProgress(100);
+          }
+          emitLocalInvalidation({ scope: 'all' });
+          return out;
+        }
+
+        const pollMs = Math.max(250, opts?.pollIntervalMs ?? 800);
+        while (mountedRef.current) {
+          await new Promise((resolve) => setTimeout(resolve, pollMs));
+          if (!mountedRef.current) {
+            throw new Error('Function wait cancelled on unmount');
+          }
+          const detail = await edge.functions.getRun<TOutput>(res.run_id);
+          const runRecord = detail.run;
+          if (mountedRef.current) {
+            setProgress(runRecord.progress_pct ?? 0);
+            setProgressMessage(runRecord.progress_message ?? '');
+          }
+          if (runRecord.status === 'succeeded') {
+            const out = (runRecord.output_json ?? null) as TOutput;
+            if (mountedRef.current) {
+              setData(out);
+              setProgress(100);
+            }
+            emitLocalInvalidation({ scope: 'all' });
+            return out;
+          }
+          if (runRecord.status === 'failed' || runRecord.status === 'cancelled') {
+            const msg = runRecord.error_message || `Function ${runRecord.status}`;
+            throw new Error(msg);
+          }
+        }
+        throw new Error('Function wait cancelled on unmount');
       } catch (cause) {
-        setError(cause instanceof Error ? cause.message : String(cause));
+        if (mountedRef.current) {
+          setError(cause instanceof Error ? cause.message : String(cause));
+        }
         throw cause;
       } finally {
-        setBusy(false);
+        activeRunIdRef.current = null;
+        if (mountedRef.current) {
+          setBusy(false);
+        }
       }
     },
-    [flowKey],
+    [functionKey, defaultAction],
   );
 
-  return { run, busy, error };
+  return useMemo(
+    () => ({ run, cancel, busy, progress, progressMessage, runId, data, error }),
+    [run, cancel, busy, progress, progressMessage, runId, data, error],
+  );
 }
 
 function arrayBufferToBase64(buf: ArrayBuffer): string {

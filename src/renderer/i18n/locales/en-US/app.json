@@ -1013,7 +1013,7 @@
         "sageClarity": "Sage Clarity",
         "slatePrecision": "Slate Precision"
       },
-      "statelessModeHint": "Not connected to enterprise Edge. New workbenches can display pages without persistent storage. Connect Edge to enable managed data and flows."
+      "statelessModeHint": "Not connected to enterprise Edge. New workbenches can display pages without persistent storage. Connect Edge to enable managed data and cloud functions."
     },
     "modelCapabilities": {
       "textOnly": "Text",

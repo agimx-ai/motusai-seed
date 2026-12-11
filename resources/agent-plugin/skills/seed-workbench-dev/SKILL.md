@@ -1,6 +1,6 @@
 ---
 name: seed-workbench-dev
-version: "1.0.2"
+version: "1.2.0"
 description: 在 Codex 或其他外部编程助手中，通过原生文件编辑与 Seed 本机 MCP 直接开发、实时预览、视觉核验并发布 MotusAI Seed 工作台微应用。
 ---
 
@@ -12,7 +12,7 @@ description: 在 Codex 或其他外部编程助手中，通过原生文件编辑
 
 1. **原生文件工具直接读写代码**：不要让 MCP 返回整份文件源码快照。先调用 `seed_workbench_open_workspace`（或 `seed_workbench_create`）获取磁盘上的真实 `stagingDir` 与 `runtimeDir` 路径，随后直接用编程助手原生文件工具（`read_file`、`apply_patch`、`rg` 等）在 `stagingDir` 内读写代码。
 2. **保存即热更新（Live HMR）**：`seed_workbench_open_workspace` 会持续监听 `stagingDir`（250ms 防抖），每次保存文件都会自动触发 Seed 客户端预览窗实时热更新；需要同步获取编译结果时可调用 `seed_workbench_preview`。
-3. **Seed 持有企业认证与 Edge 后端**：所有企业数据源查询、Edge Managed Collections 建表/改表、Edge Flows 编排、npm 依赖安装、沙箱编译校验及页面视觉截图，均通过 `seed_workbench_*` MCP 工具完成。
+3. **Seed 持有企业认证与 Edge 后端**：所有企业数据源查询、Edge Managed Collections 建表/改表、Edge Cloud Functions 编译部署与测试、npm 依赖安装、沙箱编译校验及页面视觉截图，均通过 `seed_workbench_*` MCP 工具完成。
 
 ## 标准四步工作流
 
@@ -28,7 +28,7 @@ description: 在 Codex 或其他外部编程助手中，通过原生文件编辑
 - 企业数据集（Datasets）**严格只读**。
 - 若需要持久化可读写的自定义业务表或多步骤后端逻辑：
   1. 调用 `seed_workbench_sync_collection` 创建或演进 Edge PostgreSQL Managed Collections（`app_data.*`）。严禁编写本地 SQLite schema（`schema.ts` / `*.sqlite`）或使用已废弃的 `useTableQuery` / `useCloudCollection`。
-  2. 修改现有工作流前先调用 `seed_workbench_get_flow` 读取已有节点和连线，再调用 `seed_workbench_sync_flow` 更新或新建 `api`、`collection_hook`、`cron` 类型 Flow。
+  2. 复杂计算、跨表 PG 事务、Excel 导入导出、生命周期 Hook 或 Cron 定时任务使用 TypeScript 云函数扩展包：修改现有云函数前先调用 `seed_workbench_get_function` 读取源码；建议在 `stagingDir/functions/<slug>/index.ts`（支持多文件拆分与 `@motus-ai/edge-function-sdk` 类型提示）编写扩展代码，再调用 `seed_workbench_sync_function` 编译部署，并用 `seed_workbench_test_function` 与 `seed_workbench_list_function_runs` 联调验证日志与输出。
   - 详细后端契约参见：`references/edge-backend.md`。
 
 ### 三、按精确契约模块化编码

@@ -1,6 +1,6 @@
 # MotusAI Seed 工作台编程助手插件
 
-让 **Codex / Claude Code / Cursor** 直接依托 MotusAI Seed 桌面端的企业登录态、Edge 数据源、Managed Collections / Flows 与 esbuild + Tailwind 实时预览沙箱开发工作台微应用。
+让 **Codex / Claude Code / Cursor** 直接依托 MotusAI Seed 桌面端的企业登录态、Edge 数据源、Managed Collections / Cloud Functions 与 esbuild + Tailwind 实时预览沙箱开发工作台微应用。
 
 ## 推荐方式：Seed 客户端一键接入
 

@@ -50,7 +50,57 @@ export type VerifyWorkbenchOutput = {
 };
 
 const SOURCE_EXTENSIONS = new Set(['.ts', '.tsx', '.js', '.jsx', '.mjs']);
+const FUNCTION_CODE_EXTENSIONS = new Set(['.ts', '.tsx', '.js', '.jsx', '.mjs', '.mts', '.cts', '.cjs']);
 const ALLOWED_IMPORT_SET = new Set<string>(WORKBENCH_ALLOWED_IMPORTS);
+
+function isCloudFunctionSourcePath(relPath: string): boolean {
+  return relPath.replace(/\\/g, '/').startsWith('functions/');
+}
+
+function isAllowedCloudFunctionImport(
+  specifier: string,
+  declaredDependencies?: Record<string, string>,
+): boolean {
+  if (specifier.startsWith('./') || specifier.startsWith('../')) return true;
+  if (specifier === '@motus-ai/edge-function-sdk') return true;
+  if (!declaredDependencies) return false;
+  const root = extractPackageRootName(specifier);
+  return Boolean(root && Object.prototype.hasOwnProperty.call(declaredDependencies, root));
+}
+
+function realpathOrResolve(targetPath: string): string {
+  try {
+    return fs.realpathSync(targetPath);
+  } catch {
+    return resolve(targetPath);
+  }
+}
+
+function forbidFunctionImportsInFrontendPlugin(sourceDir: string): esbuild.Plugin {
+  const functionsRoot = join(realpathOrResolve(sourceDir), 'functions');
+  return {
+    name: 'forbid-function-imports-in-frontend',
+    setup(build) {
+      build.onResolve({ filter: /.*/ }, (args) => {
+        if (args.kind === 'entry-point') return null;
+        if (!args.path.startsWith('.') && !args.path.startsWith('/')) return null;
+        const baseDir = realpathOrResolve(args.resolveDir || sourceDir);
+        const resolved = resolve(baseDir, args.path);
+        const rel = relative(functionsRoot, resolved);
+        if (rel === '' || (!rel.startsWith('..') && !rel.startsWith('/'))) {
+          return {
+            errors: [
+              {
+                text: `Frontend modules cannot import Cloud Function files directly ("${args.path}"). Call them via useFunction() or edge.functions.invoke().`,
+              },
+            ],
+          };
+        }
+        return null;
+      });
+    },
+  };
+}
 
 const FORBIDDEN_PATTERNS: Array<{ pattern: RegExp; message: string }> = [
   { pattern: /\bfrom\s+['"]node:[^'"]+['"]/, message: 'Node built-in imports (node:*) are forbidden in workbench apps.' },
@@ -342,6 +392,7 @@ async function runTsTypecheck(
   issues: WorkbenchVerifyIssue[],
   nodeModulesDir?: string,
   fallbackDtsPath?: string,
+  extraEntryFiles: string[] = [],
 ): Promise<void> {
   const bin = tscBinaryPath || join(process.cwd(), 'node_modules', '.bin', process.platform === 'win32' ? 'tsc.cmd' : 'tsc');
   const runtimeDir = join(workbenchRoot, '_runtime');
@@ -363,6 +414,7 @@ async function runTsTypecheck(
     join(runtimeDir, 'workbench-ui.d.ts'),
     ...(fallbackDtsPath && fs.existsSync(fallbackDtsPath) ? [fallbackDtsPath] : []),
     join(sourceDir, 'App.tsx'),
+    ...extraEntryFiles.map((relPath) => join(sourceDir, relPath)),
   ];
   const nodeModulesLinkPath = join(sourceDir, 'node_modules');
   let createdLink = false;
@@ -440,6 +492,7 @@ export async function verifyWorkbenchApp(options: VerifyWorkbenchAppOptions): Pr
   // 2. Scan files for forbidden artifacts, non-whitelisted imports, and cache_policy violations
   const allFiles = await collectFiles(options.sourceDir);
   const sourceFiles: Array<{ path: string; content: string }> = [];
+  const functionTsFiles: string[] = [];
   const noStoreDatasets = new Set(
     (options.catalog?.datasets ?? [])
       .filter((dataset) => dataset.cache_policy.kind === 'no_store')
@@ -459,16 +512,25 @@ export async function verifyWorkbenchApp(options: VerifyWorkbenchAppOptions): Pr
       });
       continue;
     }
-    if (!SOURCE_EXTENSIONS.has(extname(relPath))) continue;
+    const isFunctionFile = isCloudFunctionSourcePath(relPath);
+    const ext = extname(relPath).toLowerCase();
+    const isCodeFile = isFunctionFile ? FUNCTION_CODE_EXTENSIONS.has(ext) : SOURCE_EXTENSIONS.has(ext);
+    if (!isCodeFile) continue;
     const content = await readFile(join(options.sourceDir, relPath), 'utf8');
-    sourceFiles.push({ path: relPath, content });
+    if (isFunctionFile) {
+      if (/\.(?:[cm]?ts)$/i.test(relPath) && !relPath.endsWith('.d.ts')) {
+        functionTsFiles.push(relPath);
+      }
+    } else {
+      sourceFiles.push({ path: relPath, content });
+    }
 
     for (const rule of FORBIDDEN_PATTERNS) {
       if (rule.pattern.test(content)) {
         issues.push({ stage: 'security', severity: 'error', file: relPath, message: rule.message });
       }
     }
-    if (/\bwindow\.(?:prompt|alert|confirm)\s*\(/.test(content)) {
+    if (!isFunctionFile && /\bwindow\.(?:prompt|alert|confirm)\s*\(/.test(content)) {
       issues.push({
         stage: 'security',
         severity: options.rejectBlockingDialogs ? 'error' : 'warning',
@@ -477,11 +539,16 @@ export async function verifyWorkbenchApp(options: VerifyWorkbenchAppOptions): Pr
       });
     }
     for (const imp of extractImports(content)) {
-      if (!isAllowedImport(imp.specifier, meta?.dependencies)) {
+      const allowed = isFunctionFile
+        ? isAllowedCloudFunctionImport(imp.specifier, meta?.dependencies)
+        : isAllowedImport(imp.specifier, meta?.dependencies);
+      if (!allowed) {
         const rootName = extractPackageRootName(imp.specifier);
-        const message = rootName
-          ? `Package "${rootName}" is not installed. Call workbench_install_packages to install it (or declare it in meta.json "dependencies") first.`
-          : `Import "${imp.specifier}" is not allowed in Workbench micro-apps.`;
+        const message = isFunctionFile
+          ? `Import "${imp.specifier}" is not allowed in Workbench Cloud Functions (use "@motus-ai/edge-function-sdk", relative modules, or declared pure-JS packages).`
+          : rootName
+            ? `Package "${rootName}" is not installed. Call workbench_install_packages to install it (or declare it in meta.json "dependencies") first.`
+            : `Import "${imp.specifier}" is not allowed in Workbench micro-apps.`;
         issues.push({
           stage: 'security',
           severity: 'error',
@@ -493,7 +560,7 @@ export async function verifyWorkbenchApp(options: VerifyWorkbenchAppOptions): Pr
     }
 
     // Enforce cache_policy = no_store statically in sync.ts and persistence calls
-    if (relPath === 'sync.ts') {
+    if (!isFunctionFile && relPath === 'sync.ts') {
       for (const datasetId of noStoreDatasets) {
         if (content.includes(datasetId)) {
           issues.push({
@@ -505,7 +572,7 @@ export async function verifyWorkbenchApp(options: VerifyWorkbenchAppOptions): Pr
         }
       }
     }
-    if (meta && noStoreDatasets.size > 0) {
+    if (!isFunctionFile && meta && noStoreDatasets.size > 0) {
       for (const datasetId of noStoreDatasets) {
         if (content.includes(datasetId) && /\b(?:db\.insert|useTableMutation)\b/.test(content) && relPath === 'sync.ts') {
           issues.push({
@@ -535,6 +602,7 @@ export async function verifyWorkbenchApp(options: VerifyWorkbenchAppOptions): Pr
       issues,
       options.nodeModulesDir,
       options.fallbackDtsPath,
+      functionTsFiles,
     );
   }
 
@@ -572,7 +640,11 @@ export async function verifyWorkbenchApp(options: VerifyWorkbenchAppOptions): Pr
           '.woff2': 'dataurl',
           '.ttf': 'dataurl',
         },
-        plugins: [workbenchHostExternalsPlugin(), forbidNodeBuiltinsPlugin(options.nodeModulesDir)],
+        plugins: [
+          workbenchHostExternalsPlugin(),
+          forbidFunctionImportsInFrontendPlugin(options.sourceDir),
+          forbidNodeBuiltinsPlugin(options.nodeModulesDir),
+        ],
         sourcemap: options.minify ? false : hasNodeModules ? false : 'inline',
       });
       const jsOut = built.outputFiles.find((file) => /\.(?:m?js)$/.test(file.path));

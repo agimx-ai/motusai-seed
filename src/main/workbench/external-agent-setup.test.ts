@@ -107,7 +107,7 @@ describe('external-agent-setup', () => {
       const skillContent = await fs.readFile(skillFile, 'utf8');
       const refContent = await fs.readFile(refFile, 'utf8');
       expect(skillContent).toContain('标准四步工作流');
-      expect(refContent).toContain('Mustache 语法');
+      expect(refContent).toContain('defineEdgeExtension');
     }
 
     // Detects outdated installed skill versions accurately

@@ -529,4 +529,126 @@ export default function App() {
     expect(minified.result.bundleSize!).toBeLessThan(unminified.result.bundleSize!);
     expect(minified.artifacts!.bundleJs.length).toBeLessThan(unminified.artifacts!.bundleJs.length);
   });
+
+  it('typechecks functions/**/*.ts cleanly without leaking into frontend bundle or CSS, rejects frontend->function imports, and round-trips functions in .seedapp', async () => {
+    const root = await makeTempDir('seed-wb-fns-');
+    await bootstrapWorkbench({ rootDir: root, catalog: sampleCatalog });
+    const appId = 'fn-unified-app';
+    const generated = generateWorkbenchAppFiles({
+      id: appId,
+      name: 'Unified Fn App',
+      template: 'blank',
+      datasets: [],
+      catalog: sampleCatalog,
+    });
+    const stagingDir = join(root, '.staging', appId);
+    await mkdir(stagingDir, { recursive: true });
+    for (const [rel, content] of Object.entries(generated.files)) {
+      const dest = join(stagingDir, rel);
+      await mkdir(dirname(dest), { recursive: true });
+      await writeFile(dest, content, 'utf8');
+    }
+    await mkdir(join(stagingDir, 'functions', 'scheduler'), { recursive: true });
+    await writeFile(
+      join(stagingDir, 'functions', 'scheduler', 'function.json'),
+      JSON.stringify({ key: 'wb_test.scheduler', slug: 'scheduler', name: '排产调度', execution_mode: 'async' }, null, 2),
+      'utf8',
+    );
+    await writeFile(
+      join(stagingDir, 'functions', 'scheduler', 'index.ts'),
+      `import { defineEdgeExtension } from '@motus-ai/edge-function-sdk';
+
+export default defineEdgeExtension({
+  endpoints: {
+    batch_import: {
+      executionMode: 'sync',
+      handler: async (ctx) => {
+        const markerBackendOnlyClass = 'bg-emerald-950/90';
+        ctx.progress(100, markerBackendOnlyClass);
+        return ctx.items.transaction((tx) => tx.upsertMany('orders', [], ['order_no']));
+      },
+    },
+  },
+  hooks: [
+    {
+      name: 'calc_totals',
+      collection: 'orders',
+      events: ['beforeCreate', 'beforeUpdate'],
+      handler: (ctx) => ({ patch: ctx.trigger.patch ?? {} }),
+    },
+  ],
+});
+`,
+      'utf8',
+    );
+
+    const verified = await verifyWorkbenchApp({
+      workbenchRoot: root,
+      appId,
+      sourceDir: stagingDir,
+      catalog: sampleCatalog,
+      runTypecheck: true,
+    });
+    expect(verified.result.issues).toEqual([]);
+    expect(verified.result.ok).toBe(true);
+    expect(verified.artifacts?.bundleJs).not.toContain('markerBackendOnlyClass');
+    expect(verified.artifacts?.appCss).not.toContain('emerald-950');
+
+    // .seedapp pack + inspect preserves functions/ files
+    const archivePath = join(root, 'fn-unified-app.seedapp');
+    const packed = await packWorkbenchApp({ sourceDir: stagingDir, outputFile: archivePath });
+    expect(packed.files).toContain('functions/scheduler/index.ts');
+    expect(packed.files).toContain('functions/scheduler/function.json');
+
+    const extractDir = join(root, 'extracted');
+    const inspected = await inspectSeedAppArchive({
+      archivePath,
+      extractDir,
+      workbenchRoot: root,
+      catalog: sampleCatalog,
+    });
+    expect(inspected.ok).toBe(true);
+    expect(inspected.files).toContain('functions/scheduler/index.ts');
+    expect(inspected.files).toContain('functions/scheduler/function.json');
+
+    // Invalid TS inside functions/ fails workbench_verify typecheck
+    await writeFile(
+      join(stagingDir, 'functions', 'scheduler', 'index.ts'),
+      `import { defineEdgeExtension } from '@motus-ai/edge-function-sdk';
+export default defineEdgeExtension({
+  endpoints: {
+    broken: async (ctx) => ctx.nonExistentProperty,
+  },
+});
+`,
+      'utf8',
+    );
+    const badFnVerify = await verifyWorkbenchApp({
+      workbenchRoot: root,
+      appId,
+      sourceDir: stagingDir,
+      catalog: sampleCatalog,
+      runTypecheck: true,
+    });
+    expect(badFnVerify.result.ok).toBe(false);
+    expect(badFnVerify.result.issues.some((i) => i.stage === 'typecheck' && i.file?.includes('scheduler'))).toBe(true);
+
+    // Frontend directly importing functions/ is rejected
+    await writeFile(
+      join(stagingDir, 'App.tsx'),
+      `import scheduler from './functions/scheduler/index';
+export default function App() { return <div>{String(Boolean(scheduler))}</div>; }
+`,
+      'utf8',
+    );
+    const badFrontendImport = await verifyWorkbenchApp({
+      workbenchRoot: root,
+      appId,
+      sourceDir: stagingDir,
+      catalog: sampleCatalog,
+      runTypecheck: false,
+    });
+    expect(badFrontendImport.result.ok).toBe(false);
+    expect(badFrontendImport.result.issues.some((i) => i.stage === 'bundle' && i.message.includes('Frontend modules cannot import Cloud Function files directly'))).toBe(true);
+  });
 });

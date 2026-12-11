@@ -27,7 +27,8 @@ export const WORKBENCH_AGENTS_MD = `# MotusAI Seed 个人工作台微应用开�
 - \`_runtime/\`：平台托管契约（**严格只读**），包含 React / SDK / \`@workbench/ui\` 类型声明、UI 组件清单、已授权插件能力与企业数据集目录（\`data-catalog.md\`）。
 - \`workbench.json\`：工作台全局索引与云端绑定元数据（由平台管理）。
 - \`apps/<appId>/\`：独立微应用目录，每个应用自带独立版本库与本地存储：
-  - 源码文件：\`meta.json\`、\`App.tsx\`、\`i18n.ts\`、\`locales/*.json\`、模块化子组件 \`components/*.tsx\`。
+  - 前端源码：\`meta.json\`、\`App.tsx\`、\`i18n.ts\`、\`locales/*.json\`、模块化子组件 \`components/*.tsx\`。
+  - 服务端云函数（按需存在）：\`functions/<slug>/\`（\`function.json\`、\`index.ts\` 及子模块），不参与浏览器前端打包，由 \`workbench_verify\` 统一做 TypeScript 类型检查，并随应用 Git 提交、\`.seedapp\` 与 Fork 同步流转。
   - 独立版本库：\`apps/<appId>/.git\`、\`.gitignore\`。
 - \`.staging/<appId>/\`：预览暂存区，写入即触发实时 HMR 渲染，不污染应用 Git 历史。
 
@@ -51,7 +52,54 @@ export const WORKBENCH_AGENTS_MD = `# MotusAI Seed 个人工作台微应用开�
   - 外部接入的企业数据集**永久只读**，严禁尝试写入或修改；多表关联按 \`data-catalog.md\` 中的关系字段查询，避免 \`1:N\` 明细行重复累加主表汇总。
   - **Edge 是唯一的持久化业务存储来源**：所有可写业务数据必须使用 \`workbench_sync_collection\` 建立 Edge 托管表并通过 \`useItems\` / \`useItemMutation\` 读写（同一套代码在 Seed 桌面端、Web、钉钉与企业微信中自动实时同步）。\`useLocalPref\` 仅用于浏览器级界面筛选/排版偏好，严禁存业务数据。
 - **附件上传与资产读取**：托管附件上传使用 \`useFileUpload\`，文件与外部只读附件统一通过 \`useAsset\` 受控获取临时 \`blob:\` URL 并直接渲染（PDF 使用 \`<iframe src={url} />\`，图片使用 \`<img src={url} />\`，下载使用 \`<a href={url} download={filename} />\`）；**严禁**手工拼接路径请求。
-- **统一业务流与服务端脚本（Flows）**：发送钉钉/企微通知、调用企业内部写接口、执行跨表事务或沙箱 JS 后端计算，统一使用 \`useFlow<TInput, TOutput>(flowKey)\` 调用 \`api\` 类业务流（直接在前端拿回后端 \`output\`）。
+- **云函数与服务端扩展（Cloud Functions）**：发送钉钉/企微通知、调用企业内部写接口、Excel 导入导出、执行 PG 跨表事务或独立沙箱计算（TypeScript 多文件包），部署后自动镜像到 \`.staging/<appId>/functions/<slug>/\`，前端统一使用 \`useFunction<TInput, TOut>(functionKey, action?)\` 或 \`edge.functions.invoke(...)\` 调用（**禁止**前端直接 \`import\` \`functions/\` 下文件）。标准写法骨架：
+
+\`\`\`ts
+import { defineEdgeExtension } from '@motus-ai/edge-function-sdk';
+
+export default defineEdgeExtension({
+  endpoints: {
+    batch_import: {
+      executionMode: 'sync',
+      handler: async (ctx) => {
+        const rows = (ctx.input as { rows?: Array<Record<string, unknown>> }).rows ?? [];
+        return ctx.items.transaction((tx) => tx.upsertMany('orders', rows, ['order_no']));
+      },
+    },
+    run_job: {
+      executionMode: 'async',
+      handler: async (ctx) => {
+        ctx.progress(20, '加载数据');
+        if (ctx.signal.aborted) return { aborted: true };
+        ctx.progress(100, '完成');
+        return { ok: true };
+      },
+    },
+  },
+  hooks: [
+    {
+      name: 'calc_totals',
+      collection: 'orders',
+      events: ['beforeCreate', 'beforeUpdate'],
+      handler: (ctx) => {
+        if (ctx.trigger.op === 'create') {
+          const items = (ctx.trigger.items ?? []).map((row) => ({
+            ...row,
+            total: Number(row.qty ?? 0) * Number(row.unit_price ?? 0),
+          }));
+          return { items };
+        }
+        const patch = ctx.trigger.patch ?? {};
+        const merged = { ...(ctx.trigger.previousItem ?? {}), ...(ctx.trigger.item ?? {}), ...patch };
+        if ('qty' in patch || 'unit_price' in patch || merged.total == null) {
+          return { patch: { ...patch, total: Number(merged.qty ?? 0) * Number(merged.unit_price ?? 0) } };
+        }
+        return { patch };
+      },
+    },
+  ],
+});
+\`\`\`
 - **端侧能力**：\`useSeedCapability\` 仅用于本机自动化/本地文件采集，采集产出的结构化数据应通过 \`useItemMutation().upsertMany()\` 写入 Edge 托管表。
 
 ## 布局与 UI 规范
@@ -294,9 +342,32 @@ export const WORKBENCH_SDK_DTS = `declare module '@workbench/sdk' {
     upsertItems<TRow = Record<string, unknown>>(collection: string, items: Array<Record<string, unknown>>, upsertOn?: string[]): Promise<{ rows: TRow[]; inserted: number; updated: number }>;
     updateItem<TRow = Record<string, unknown>>(collection: string, id: string, patch: Record<string, unknown>, expectedVersion?: number): Promise<TRow>;
     deleteItem(collection: string, id: string, hard?: boolean): Promise<{ deleted: true; id: string }>;
-    actions: {
-      list(): Promise<{ actions: Array<Record<string, unknown>> }>;
-      run<TOut = unknown>(actionKey: string, input?: Record<string, unknown>): Promise<TOut>;
+    functions: {
+      list(): Promise<{ functions: Array<Record<string, unknown>> }>;
+      invoke<TOut = unknown>(
+        functionKey: string,
+        options?: { action?: string; input?: Record<string, unknown>; async?: boolean; lockKey?: string },
+      ): Promise<{
+        run_id: string;
+        status: 'running' | 'succeeded';
+        execution_mode: 'sync' | 'async';
+        output?: TOut;
+        progress_pct?: number;
+        progress_message?: string;
+        duration_ms: number | null;
+      }>;
+      getRun<TOut = unknown>(runId: string): Promise<{
+        run: {
+          id: string;
+          status: 'running' | 'succeeded' | 'failed' | 'cancelled';
+          progress_pct: number;
+          progress_message: string;
+          output_json: TOut | null;
+          error_message: string | null;
+          duration_ms: number | null;
+        };
+      }>;
+      cancelRun(runId: string): Promise<{ run: Record<string, unknown> }>;
     };
   };
   export function useItems<TRow extends object = Record<string, unknown>>(
@@ -324,11 +395,20 @@ export const WORKBENCH_SDK_DTS = `declare module '@workbench/sdk' {
     busy: boolean;
     error: string | null;
   };
-  export function useFlow<TInput extends object = Record<string, unknown>, TOutput = unknown>(
-    flowKey: string,
+  export function useFunction<TInput extends object = Record<string, unknown>, TOutput = unknown>(
+    functionKey: string,
+    defaultAction?: string,
   ): {
-    run: (input?: TInput) => Promise<TOutput>;
+    run: (
+      input?: TInput,
+      options?: { action?: string; async?: boolean; lockKey?: string; pollIntervalMs?: number },
+    ) => Promise<TOutput>;
+    cancel: () => Promise<void>;
     busy: boolean;
+    progress: number;
+    progressMessage: string;
+    runId: string | null;
+    data: TOutput | null;
     error: string | null;
   };
   export type UploadedFileMeta = {
@@ -417,6 +497,184 @@ export const WORKBENCH_SDK_DTS = `declare module '@workbench/sdk' {
   export function clearWorkbenchBadge(): void;
   /** Synchronize this workbench's sidebar icon badge with React state and clear on unmount. */
   export function useWorkbenchBadge(input: WorkbenchBadgeInput, options?: WorkbenchBadgeOptions): void;
+}
+
+declare module '@motus-ai/edge-function-sdk' {
+  import type { EdgeFilter, ItemsQuery, ItemsQueryResult } from '@workbench/sdk';
+  export type EdgeFunctionItemsClient = {
+    query: <TRow = Record<string, unknown>>(collection: string, query?: ItemsQuery) => Promise<ItemsQueryResult<TRow>>;
+    list: <TRow = Record<string, unknown>>(collection: string, query?: ItemsQuery) => Promise<ItemsQueryResult<TRow>>;
+    queryAll: <TRow = Record<string, unknown>>(
+      collection: string,
+      query?: Omit<ItemsQuery, 'cursor' | 'page'>,
+    ) => Promise<TRow[]>;
+    get: <TRow = Record<string, unknown>>(collection: string, id: string) => Promise<{ item: TRow }>;
+    create: <TRow = Record<string, unknown>>(collection: string, item: Record<string, unknown>) => Promise<TRow>;
+    createMany: <TRow = Record<string, unknown>>(
+      collection: string,
+      items: Array<Record<string, unknown>>,
+    ) => Promise<{ inserted: number; rows: TRow[] }>;
+    upsertMany: <TRow = Record<string, unknown>>(
+      collection: string,
+      items: Array<Record<string, unknown>>,
+      upsertOn?: string[] | { upsert_on?: string[]; upsertOn?: string[] },
+    ) => Promise<{ inserted: number; updated: number; rows: TRow[] }>;
+    update: <TRow = Record<string, unknown>>(
+      collection: string,
+      id: string,
+      patch: Record<string, unknown>,
+      expectedVersion?: number,
+    ) => Promise<{ item: TRow }>;
+    delete: (collection: string, id: string, hard?: boolean) => Promise<{ deleted: true; id: string }>;
+    deleteWhere: (
+      collection: string,
+      filters: EdgeFilter[],
+      opts?: { hard?: boolean; allowAll?: boolean },
+    ) => Promise<{ deleted: number; ids: string[] }>;
+  };
+  export type EdgeFunctionContext<TIn = Record<string, unknown>> = {
+    runId: string;
+    functionKey: string;
+    action: string;
+    triggerKind: 'endpoint' | 'hook' | 'schedule';
+    input: TIn;
+    /** Event details (beforeCreate: { items }, beforeUpdate: { patch, previousItem, item }, after*: { item, previousItem }). */
+    trigger: {
+      event?: string;
+      op?: 'create' | 'update' | 'delete';
+      collection?: string;
+      items?: Array<Record<string, unknown>>;
+      item?: Record<string, unknown>;
+      previousItem?: Record<string, unknown> | null;
+      itemId?: string;
+      patch?: Record<string, unknown>;
+      schedule?: string;
+      cron?: string;
+      scheduled_at?: string;
+    };
+    user: {
+      id: string;
+      username: string;
+      display_name: string | null;
+      department: string;
+      role: string;
+    } | null;
+    signal: AbortSignal;
+    log: {
+      info: (...args: unknown[]) => void;
+      warn: (...args: unknown[]) => void;
+      error: (...args: unknown[]) => void;
+    };
+    progress: (pct: number, message?: string) => void;
+    items: EdgeFunctionItemsClient & {
+      transaction: <T>(fn: (tx: EdgeFunctionItemsClient) => Promise<T>) => Promise<T>;
+    };
+    datasets: {
+      query: <TRow = Record<string, unknown>>(datasetIdOrKey: string, query?: ItemsQuery) => Promise<ItemsQueryResult<TRow>>;
+      queryAll: <TRow = Record<string, unknown>>(
+        datasetIdOrKey: string,
+        query?: Omit<ItemsQuery, 'cursor' | 'page'>,
+      ) => Promise<TRow[]>;
+    };
+    files: {
+      read: (fileId: string) => Promise<{ filename: string; mime_type: string; size_bytes: number; data_base64: string }>;
+      upload: (input: {
+        filename: string;
+        mime_type?: string;
+        data_base64: string;
+        collection?: string;
+        item_id?: string;
+      }) => Promise<{ id: string; filename: string; mime_type: string; size_bytes: number }>;
+      delete: (fileId: string) => Promise<{ deleted: true; id: string }>;
+    };
+    excel: {
+      parse: (input: {
+        fileId?: string;
+        dataBase64?: string;
+        sheetName?: string;
+        maxRows?: number;
+      }) => Promise<{
+        sheets: Array<{ name: string; columns: string[]; rows: Array<Record<string, unknown>> }>;
+      }>;
+      build: (
+        sheets: Array<{ name?: string; columns?: string[]; rows?: Array<Record<string, unknown>> }>,
+      ) => Promise<{ data_base64: string; mime_type: string }>;
+    };
+    http: {
+      fetch: (
+        url: string,
+        init?: {
+          method?: string;
+          headers?: Record<string, string>;
+          body?: unknown;
+          timeoutMs?: number;
+          signHmac?: boolean;
+        },
+      ) => Promise<{ ok: boolean; status: number; headers: Record<string, string>; data: unknown }>;
+    };
+    notify: {
+      wecom: (payload: { message: string; touser?: string }) => Promise<{ ok: boolean; msgid?: string | null }>;
+      dingtalk: (payload: { message: string; userid_list?: string }) => Promise<{ ok: boolean; task_id?: number | null }>;
+    };
+    cache: {
+      get: <T = unknown>(key: string) => Promise<T | null>;
+      set: (key: string, value: unknown, ttlSeconds?: number) => Promise<void>;
+      del: (key: string) => Promise<void>;
+    };
+    secrets: {
+      get: (key: string) => Promise<string | undefined>;
+    };
+  };
+  export type EdgeExtensionHookDef = {
+    name?: string;
+    collection: string;
+    events: Array<'beforeCreate' | 'afterCreate' | 'beforeUpdate' | 'afterUpdate' | 'beforeDelete' | 'afterDelete'>;
+    whenFieldsChanged?: string[];
+    when_fields_changed?: string[];
+    match?: Record<string, unknown>;
+    handler: (ctx: EdgeFunctionContext, trigger?: EdgeFunctionContext['trigger']) => Promise<unknown> | unknown;
+  };
+  export type EdgeExtensionDefinition = {
+    endpoints?: Record<
+      string,
+      | ((ctx: EdgeFunctionContext) => Promise<unknown> | unknown)
+      | {
+          description?: string;
+          executionMode?: 'sync' | 'async';
+          execution_mode?: 'sync' | 'async';
+          inputSchema?: Record<string, unknown>;
+          input_schema?: Record<string, unknown>;
+          outputSchema?: Record<string, unknown>;
+          output_schema?: Record<string, unknown>;
+          handler: (ctx: EdgeFunctionContext) => Promise<unknown> | unknown;
+        }
+    >;
+    hooks?: EdgeExtensionHookDef[] | Record<string, EdgeExtensionHookDef>;
+    schedules?: Record<
+      string,
+      {
+        cron: string;
+        description?: string;
+        input?: Record<string, unknown>;
+        handler: (ctx: EdgeFunctionContext) => Promise<unknown> | unknown;
+      }
+    >;
+  };
+  export function defineEdgeExtension<T extends EdgeExtensionDefinition>(spec: T): T;
+  export function defineEdgeFunction<TIn = Record<string, unknown>, TOut = unknown>(
+    spec:
+      | ((ctx: EdgeFunctionContext<TIn>) => Promise<TOut> | TOut)
+      | {
+          description?: string;
+          executionMode?: 'sync' | 'async';
+          execution_mode?: 'sync' | 'async';
+          inputSchema?: Record<string, unknown>;
+          input_schema?: Record<string, unknown>;
+          outputSchema?: Record<string, unknown>;
+          output_schema?: Record<string, unknown>;
+          handler: (ctx: EdgeFunctionContext<TIn>) => Promise<TOut> | TOut;
+        },
+  ): typeof spec;
 }
 `;
 

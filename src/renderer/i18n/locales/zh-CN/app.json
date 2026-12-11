@@ -1013,7 +1013,7 @@
         "sageClarity": "清雅青翠",
         "slatePrecision": "精密分析"
       },
-      "statelessModeHint": "当前未连接企业云端 Edge，新工作台仅支持无持久化页面看板；连接 Edge 后启用托管业务表与业务流。"
+      "statelessModeHint": "当前未连接企业云端 Edge，新工作台仅支持无持久化页面看板；连接 Edge 后启用托管业务表与云函数。"
     },
     "modelCapabilities": {
       "textOnly": "仅文本",

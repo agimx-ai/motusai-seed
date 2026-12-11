@@ -11,11 +11,11 @@
 - **`useItemMutation<TRow>(collection)`**
   - 返回 `{ create, update, remove, upsertMany, busy, error }`。
   - 仅适用于 Edge Managed Collections（可写集合名）；切勿对只读企业数据集发起写入。
-- **`edge`**：Directus 风格的命令式客户端，适合在点击事件、表单提交或异步逻辑中使用（如 `edge.items(col).readByQuery(...)`、`edge.items(col).createOne(...)`、`edge.flows.trigger(...)`）。
+- **`edge`**：Directus 风格的命令式客户端，适合在点击事件、表单提交或异步逻辑中使用（如 `edge.items(col).list(...)`、`edge.items(col).create(...)`、`edge.functions.invoke(...)`）。
 
-## 二、后端 Flow、文件上传与安全资源
+## 二、云函数调用、文件上传与安全资源
 
-- **`useFlow<TInput, TOutput>(flowKey)`**：在界面中同步触发 `api` 类型 Flow，返回 `{ trigger, running, data, error }`。
+- **`useFunction<TInput, TOutput>(functionKey, action?)`**：调用 Edge 云函数端点，返回 `{ run, cancel, busy, progress, progressMessage, runId, data, error }`（同时支持同步结果与异步任务进度轮询及取消）。
 - **`useFileUpload()`**：上传文件到 Edge 托管存储（`upload(file)` 返回文件描述与访问标识）。
 - **`useAsset(assetRef, { enabled })` / `fetchDatasetAsset(...)`**：安全获取带短期鉴权的本地 `blob:` 地址，用于展示图片、PDF 或触发附件下载。
 

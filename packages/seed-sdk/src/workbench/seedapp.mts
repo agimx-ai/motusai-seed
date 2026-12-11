@@ -32,7 +32,7 @@ const createZipArchive = (): ZipArchiveInstance => {
 const rawUnzipper = require('unzipper') as typeof unzipperType | { default?: typeof unzipperType };
 const unzipper = ('Open' in rawUnzipper ? rawUnzipper : rawUnzipper.default!) as typeof unzipperType;
 
-const ALLOWED_ARCHIVE_EXTENSIONS = new Set(['.json', '.ts', '.tsx', '.js', '.jsx', '.css', '.md']);
+const ALLOWED_ARCHIVE_EXTENSIONS = new Set(['.json', '.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.css', '.md']);
 const MAX_ARCHIVE_FILES = 100;
 const MAX_ARCHIVE_BYTES = 5 * 1024 * 1024;
 

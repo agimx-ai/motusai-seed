@@ -25,7 +25,7 @@ import {
 } from './workbench-tools.mjs';
 
 describe('workbench-build agent tools', () => {
-  it('registers all 17 dedicated workbench tools and forwards structured host operations', async () => {
+  it('registers all 20 dedicated workbench tools and forwards structured host operations', async () => {
     const invoke = vi.fn(async (operation: Record<string, unknown>) => ({ ok: true, echoed: operation.type }));
     const tools = buildWorkbenchBuildTools(invoke);
     expect(tools.map((tool) => tool.name)).toEqual([
@@ -33,8 +33,11 @@ describe('workbench-build agent tools', () => {
       'workbench_inspect',
       'workbench_read_file',
       'workbench_sync_collection',
-      'workbench_get_flow',
-      'workbench_sync_flow',
+      'workbench_get_function',
+      'workbench_sync_function',
+      'workbench_delete_function',
+      'workbench_test_function',
+      'workbench_list_function_runs',
       'workbench_install_packages',
       'workbench_write_staging',
       'workbench_verify',
@@ -48,9 +51,9 @@ describe('workbench-build agent tools', () => {
       'workbench_inspect_page',
     ]);
 
-    const getFlowTool = tools.find((tool) => tool.name === 'workbench_get_flow')!;
-    await getFlowTool.execute(
-      'call-get-flow',
+    const getFnTool = tools.find((tool) => tool.name === 'workbench_get_function')!;
+    await getFnTool.execute(
+      'call-get-fn',
       { appId: 'quality-daily', key: 'on_approve' },
       undefined,
       undefined,
@@ -58,24 +61,23 @@ describe('workbench-build agent tools', () => {
     );
     expect(invoke).toHaveBeenLastCalledWith(
       {
-        type: 'flow.get',
+        type: 'function.get',
         appId: 'quality-daily',
         key: 'on_approve',
       },
       undefined,
     );
 
-    const syncFlowTool = tools.find((tool) => tool.name === 'workbench_sync_flow')!;
-    await syncFlowTool.execute(
-      'call-sync-flow',
+    const syncFnTool = tools.find((tool) => tool.name === 'workbench_sync_function')!;
+    await syncFnTool.execute(
+      'call-sync-fn',
       {
         appId: 'quality-daily',
         key: 'on_approve',
         name: '审批通知',
-        trigger_kind: 'collection_hook',
-        trigger_config: { collection: 'orders', events: ['update'] },
-        output_schema: { required: ['ok'], properties: { ok: { type: 'boolean' } } },
-        steps: [{ kind: 'read_items', collection: 'orders' }],
+        entry_file: 'index.ts',
+        source_files: { 'index.ts': 'export default {}' },
+        execution_mode: 'sync',
       },
       undefined,
       undefined,
@@ -83,19 +85,105 @@ describe('workbench-build agent tools', () => {
     );
     expect(invoke).toHaveBeenLastCalledWith(
       {
-        type: 'flow.sync',
+        type: 'function.sync',
         appId: 'quality-daily',
         key: 'on_approve',
         spec: {
           name: '审批通知',
-          trigger_kind: 'collection_hook',
-          trigger_config: { collection: 'orders', events: ['update'] },
-          output_schema: { required: ['ok'], properties: { ok: { type: 'boolean' } } },
-          steps: [{ kind: 'read_items', collection: 'orders' }],
+          entry_file: 'index.ts',
+          source_files: { 'index.ts': 'export default {}' },
+          execution_mode: 'sync',
         },
       },
       undefined,
     );
+
+    const writeEditsTool = tools.find((tool) => tool.name === 'workbench_write_staging')!;
+    await writeEditsTool.execute(
+      'call-edits',
+      {
+        appId: 'quality-daily',
+        edits: [{ path: 'components/OverviewSection.tsx', oldText: 'React.ReactNode', newText: 'ReactNode' }],
+      },
+      undefined,
+      undefined,
+      {} as never,
+    );
+    expect(invoke).toHaveBeenLastCalledWith(
+      {
+        type: 'staging.write',
+        appId: 'quality-daily',
+        edits: [{ path: 'components/OverviewSection.tsx', oldText: 'React.ReactNode', newText: 'ReactNode' }],
+      },
+      undefined,
+    );
+
+    const compactInvoke = vi.fn(async (op: Record<string, unknown>) => {
+      if (op.type === 'function.sync') {
+        return {
+          function: { id: 'fn-1', key: 'wb_x.sched', name: 'S', current_version: 2, manifest_json: { endpoints: {} } },
+          version: {
+            id: 'v-2',
+            version: 2,
+            entry_file: 'index.ts',
+            bundle_sha256: 'abc',
+            source_files: { 'index.ts': 'huge '.repeat(3000) },
+          },
+          local_dir: 'functions/sched',
+        };
+      }
+      if (op.type === 'function.runs') {
+        return {
+          runs: Array.from({ length: 8 }, (_, idx) => ({
+            id: `run-${idx}`,
+            version: 2,
+            trigger_kind: 'endpoint',
+            entry_name: 'batch',
+            execution_mode: 'sync',
+            status: 'succeeded',
+            progress_pct: 100,
+            progress_message: 'ok',
+            duration_ms: 10,
+            output_json: { big: 'z'.repeat(800) },
+            logs_json: Array.from({ length: 15 }, (__v, j) => ({ level: 'info', message: `line-${j}` })),
+          })),
+        };
+      }
+      return { ok: true };
+    });
+    const compactTools = buildWorkbenchBuildTools(compactInvoke, { appId: 'quality-daily' });
+    const compactSyncFnTool = compactTools.find((t) => t.name === 'workbench_sync_function')!;
+    expect(compactSyncFnTool.description).toContain('defineEdgeExtension');
+    expect(compactSyncFnTool.description).toContain('previousItem');
+    const compactSyncRes = await compactSyncFnTool.execute(
+      'c-sync',
+      { key: 'sched', name: 'S', source_files: { 'index.ts': 'x' } },
+      undefined,
+      undefined,
+      {} as never,
+    );
+    expect((compactSyncRes.content[0] as { text: string }).text).not.toContain('huge huge');
+    expect((compactSyncRes.details as { local_dir?: string }).local_dir).toBe('functions/sched');
+
+    const getFnSummaryTool = tools.find((tool) => tool.name === 'workbench_get_function')!;
+    await getFnSummaryTool.execute(
+      'call-get-fn',
+      { appId: 'quality-daily', key: 'sched', summary_only: true },
+      undefined,
+      undefined,
+      {} as never,
+    );
+    expect(invoke).toHaveBeenLastCalledWith(
+      { type: 'function.get', appId: 'quality-daily', key: 'sched', summaryOnly: true },
+      undefined,
+    );
+
+    const compactRunsRes = await compactTools
+      .find((t) => t.name === 'workbench_list_function_runs')!
+      .execute('c-runs', { key: 'sched' }, undefined, undefined, {} as never);
+    expect((compactRunsRes.details as { runs: Array<{ logs: unknown[]; output: string }> }).runs).toHaveLength(5);
+    expect((compactRunsRes.details as { runs: Array<{ logs: unknown[]; output: string }> }).runs[0]!.logs).toHaveLength(10);
+    expect(String((compactRunsRes.details as { runs: Array<{ output: string }> }).runs[0]!.output)).toContain('chars)');
 
     const syncTool = tools.find((tool) => tool.name === 'workbench_sync_collection')!;
     await syncTool.execute(
@@ -194,42 +282,46 @@ describe('workbench-build agent tools', () => {
               fields: [{ name: 'version_code', type: 'string' }],
             },
           ],
-          flows: [
+          functions: [
             {
               key: 'org.notify',
               name: '通知群',
               description: '发送企微告警通知',
               scope: 'org',
-              trigger_kind: 'api',
+              execution_mode: 'sync',
               expose_as_agent_tool: true,
-              input_schema_json: {
-                required: ['message'],
-                properties: { message: { type: 'string' }, urgent: { type: 'boolean' } },
-              },
-              output_schema_json: {
-                required: ['sent'],
-                properties: { sent: { type: 'boolean' } },
+              manifest_json: {
+                endpoints: {
+                  default: {
+                    execution_mode: 'sync',
+                    input_schema: {
+                      required: ['message'],
+                      properties: { message: { type: 'string' }, urgent: { type: 'boolean' } },
+                    },
+                    output_schema: {
+                      required: ['sent'],
+                      properties: { sent: { type: 'boolean' } },
+                    },
+                  },
+                },
+                hooks: [],
+                schedules: {},
               },
             },
           ],
-          automations: [
+          catalog_functions: [
             {
-              key: 'wb_aaaa1111.on_order_change',
-              name: '订单变更通知',
-              description: '状态变更触发企微',
+              key: 'wb_aaaa1111.order_ext',
+              name: '订单扩展包',
+              description: '状态变更触发企微与每日汇总',
               scope: 'workbench',
-              trigger_kind: 'collection_hook',
-              trigger_config_json: { collection: 'wb_aaaa1111.orders', events: ['update'] },
+              execution_mode: 'async',
               enabled: true,
-            },
-            {
-              key: 'wb_aaaa1111.daily_summary',
-              name: '每日汇总',
-              description: '',
-              scope: 'workbench',
-              trigger_kind: 'cron',
-              trigger_config_json: { cron: '0 9 * * *' },
-              enabled: false,
+              manifest_json: {
+                endpoints: {},
+                hooks: [{ name: 'on_order_change', collection: 'wb_aaaa1111.orders', events: ['update'] }],
+                schedules: { daily_summary: { cron: '0 9 * * *' } },
+              },
             },
           ],
         },
@@ -250,12 +342,12 @@ describe('workbench-build agent tools', () => {
     expect(markdown).toContain('order_no:string');
     expect(markdown).toContain('org.notify');
     expect(markdown).toContain('发送企微告警通知');
-    expect(markdown).toContain('in: { message*:string, urgent:boolean }');
-    expect(markdown).toContain('out: { sent*:boolean }');
-    expect(markdown).toContain('wb_aaaa1111.on_order_change');
-    expect(markdown).toContain('Hook on wb_aaaa1111.orders [update]');
-    expect(markdown).toContain('Cron 0 9 * * * · disabled');
-    expect(markdown).toContain('workbench_get_flow');
+    expect(markdown).toContain('ep:default(sync in:{ message*:string, urgent:boolean } out:{ sent*:boolean })');
+    expect(markdown).toContain('wb_aaaa1111.order_ext');
+    expect(markdown).toContain('hook:wb_aaaa1111.orders[update]');
+    expect(markdown).toContain('cron:daily_summary(0 9 * * *)');
+    expect(markdown).toContain('workbench_get_function');
+    expect(markdown).toContain('workbench_test_function');
     expect(markdown).toContain('CREATE TABLE notes');
     expect(markdown).toContain('138****8000');
     expect(markdown).toContain('abcdef1 feat(quality-daily): init');
@@ -742,7 +834,7 @@ describe('ask_user interactive question tool', () => {
     const names = tools.map((t) => t.name);
 
     expect(names).not.toContain('workbench_create_app');
-    expect(names).toHaveLength(16);
+    expect(names).toHaveLength(19);
 
     // Defaults to bound appId when appId param is omitted
     const writeTool = tools.find((t) => t.name === 'workbench_write_staging')!;
@@ -755,10 +847,13 @@ describe('ask_user interactive question tool', () => {
     invoke.mockClear();
     const restrictedTools = [
       { name: 'workbench_inspect', args: { appId: 'app-b' } },
-      { name: 'workbench_get_flow', args: { appId: 'app-b', key: 'f' } },
-      { name: 'workbench_sync_flow', args: { appId: 'app-b', key: 'f', name: 'F', trigger_kind: 'cron', trigger_config: { expression: '0 9 * * *' }, steps: [{ kind: 'read_items', collection: 'orders' }] } },
+      { name: 'workbench_get_function', args: { appId: 'app-b', key: 'f' } },
+      { name: 'workbench_sync_function', args: { appId: 'app-b', key: 'f', name: 'F', source_files: { 'index.ts': 'export default {}' } } },
+      { name: 'workbench_delete_function', args: { appId: 'app-b', key: 'f' } },
+      { name: 'workbench_test_function', args: { appId: 'app-b', key: 'f', input: {} } },
+      { name: 'workbench_list_function_runs', args: { appId: 'app-b', key: 'f' } },
       { name: 'workbench_install_packages', args: { appId: 'app-b', packages: ['echarts'] } },
-      { name: 'workbench_write_staging', args: { appId: 'app-b', files: { 'App.tsx': 'x' } } },
+      { name: 'workbench_write_staging', args: { appId: 'app-b', edits: [{ path: 'App.tsx', oldText: 'a', newText: 'b' }] } },
       { name: 'workbench_verify', args: { appId: 'app-b' } },
       { name: 'workbench_publish', args: { appId: 'app-b' } },
       { name: 'workbench_git_revert', args: { appId: 'app-b', oid: 'abc123' } },
@@ -1019,10 +1114,10 @@ describe('ask_user interactive question tool', () => {
       expect.arrayContaining(['Combobox', 'ComboboxProps', 'ComboboxOption', 'BarChart', 'BarChartProps', 'ChartSeries']),
     );
 
-    const sdkLookup = extractRuntimeSymbolDeclarations(dtsFiles, ['useItems', 'useItemMutation', 'useFlow']);
+    const sdkLookup = extractRuntimeSymbolDeclarations(dtsFiles, ['useItems', 'useItemMutation', 'useFunction']);
     const sdkSymbols = sdkLookup.matched.find((item) => item.file === 'workbench-sdk.d.ts')!.symbols;
     expect(sdkSymbols).toEqual(
-      expect.arrayContaining(['useItems', 'useItemMutation', 'useFlow', 'ItemsQuery', 'EdgeFilter']),
+      expect.arrayContaining(['useItems', 'useItemMutation', 'useFunction', 'ItemsQuery', 'EdgeFilter']),
     );
 
     const compoundLookup = extractRuntimeSymbolDeclarations(dtsFiles, ['Select']);
@@ -1187,8 +1282,8 @@ describe('ask_user interactive question tool', () => {
         files: { 'App.tsx': 'export default function App() {}' },
         edgeCatalog: {
           managed_collections: [{ key: 'wb_12345678.planning_version' }],
-          flows: [],
-          automations: [],
+          functions: [],
+          catalog_functions: [],
         },
       },
     }));
@@ -1199,8 +1294,8 @@ describe('ask_user interactive question tool', () => {
       app: { appId: 'epl-fork' },
       fileCount: 2,
       managedCollectionCount: 1,
-      flowCount: 0,
-      automationCount: 0,
+      functionCount: 0,
+      catalogFunctionCount: 0,
     });
     expect(JSON.stringify(inspectRes.details)).not.toContain('export default function App');
   });

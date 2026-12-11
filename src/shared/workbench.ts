@@ -149,7 +149,13 @@ export type WorkbenchRuntimeOperation =
       startLine?: number;
       endLine?: number;
     }
-  | { type: 'staging.write'; appId: string; files: Record<string, string>; deleteFiles?: string[] }
+  | {
+      type: 'staging.write';
+      appId: string;
+      files?: Record<string, string>;
+      edits?: Array<{ path: string; oldText: string; newText: string }>;
+      deleteFiles?: string[];
+    }
   | { type: 'packages.install'; appId: string; packages: string[] }
   | { type: 'packages.remove'; appId: string; packages: string[] }
   | { type: 'app.verify'; appId: string; target?: 'staging' | 'published'; runTypecheck?: boolean }
@@ -241,9 +247,20 @@ export type WorkbenchRuntimeOperation =
   | { type: 'edge.auth_reset' }
   | { type: 'collection.sync'; appId: string; spec: Record<string, unknown> }
   | { type: 'collection.delete'; appId: string; name: string }
-  | { type: 'flow.get'; appId: string; key: string }
-  | { type: 'flow.sync'; appId: string; key: string; spec: Record<string, unknown> }
-  | { type: 'flow.delete'; appId: string; key: string }
+  | { type: 'function.get'; appId: string; key: string; summaryOnly?: boolean }
+  | { type: 'function.sync'; appId: string; key: string; spec: Record<string, unknown>; sourceDir?: string }
+  | { type: 'function.delete'; appId: string; key: string }
+  | {
+      type: 'function.test';
+      appId: string;
+      key: string;
+      action?: string;
+      input?: Record<string, unknown>;
+      async?: boolean;
+      lockKey?: string;
+      wait?: boolean;
+    }
+  | { type: 'function.runs'; appId: string; key: string; limit?: number }
   | { type: 'migration.inspect_legacy_sqlite'; appId: string }
   | { type: 'migration.run_legacy_sqlite'; appId: string }
   | { type: 'seedapp.inspect'; archivePath: string }

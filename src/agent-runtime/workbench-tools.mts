@@ -630,7 +630,7 @@ export function buildWorkbenchBuildTools(
       name: 'workbench_inspect',
       label: 'Inspect Workbench App',
       description:
-        'Read current app metadata, `fileList` with per-file `fileStats` (line/char counts), Edge Managed Collections & Flows catalog (`edgeCatalog`), pending `upstreamSync` manifest if any, recent git commits, lastRuntimeError, `_runtime/data-catalog.md`, `_runtime/ui-catalog.md`, OR exact TypeScript definitions for specific `@workbench/ui` components / `@workbench/sdk` hooks via `runtimeSymbols` (fast on-demand lookup without loading app source files). Prefer `workbench_read_file` to read complete app source files (including large files like App.tsx and upstream merge snapshots) without truncation.',
+        'Read current app metadata, `fileList` with per-file `fileStats` (line/char counts), Edge Managed Collections & Cloud Functions catalog (`edgeCatalog`), pending `upstreamSync` manifest if any, recent git commits, lastRuntimeError, `_runtime/data-catalog.md`, `_runtime/ui-catalog.md`, OR exact TypeScript definitions for specific `@workbench/ui` components / `@workbench/sdk` hooks via `runtimeSymbols` (fast on-demand lookup without loading app source files). Prefer `workbench_read_file` to read complete app source files (including large files like App.tsx and upstream merge snapshots) without truncation.',
       parameters: Type.Object({
         appId: Type.Optional(Type.String()),
         files: Type.Optional(Type.Array(Type.String({ description: 'Optional subset of relative small file paths to return contents for (e.g. ["meta.json"]). For large source files prefer workbench_read_file.' }))),
@@ -685,8 +685,8 @@ export function buildWorkbenchBuildTools(
                   managedCollectionCount: Array.isArray(ec.managed_collections)
                     ? ec.managed_collections.length
                     : 0,
-                  flowCount: Array.isArray(ec.flows) ? ec.flows.length : 0,
-                  automationCount: Array.isArray(ec.automations) ? ec.automations.length : 0,
+                  functionCount: Array.isArray(ec.functions) ? ec.functions.length : 0,
+                  catalogFunctionCount: Array.isArray(ec.catalog_functions) ? ec.catalog_functions.length : 0,
                 }
               : {}),
           },
@@ -823,116 +823,239 @@ export function buildWorkbenchBuildTools(
       },
     }),
     defineTool({
-      name: 'workbench_get_flow',
-      label: 'Inspect Edge Flow Definition',
+      name: 'workbench_get_function',
+      label: 'Inspect Edge Cloud Function',
       description:
-        'Read the latest Edge Flow definition (`steps_json`, `trigger_kind`, `trigger_config_json`, `input_schema_json`, `output_schema_json`, `editable`) for a workbench flow or authorized org flow. ALWAYS call this BEFORE modifying an existing workbench flow via `workbench_sync_flow` so manual visual edits made in Seed Edge Admin are never overwritten.',
+        'Read the latest TypeScript source files (`source_files`), `entry_file`, `manifest_json`, and `editable` flag for a workbench cloud function or authorized org function. Pass `summary_only: true` when you only need manifest/endpoints/file line counts instead of full source code. NEVER call this on foreign (`其他工作台`) functions just to inspect `defineEdgeExtension` syntax — use the canonical skeleton in `workbench_sync_function` directly.',
       parameters: Type.Object({
         appId: scopedAppIdParam,
         key: Type.String({
           description:
-            'Flow key (e.g. `wb_xxxx.approve_order`, unprefixed slug `approve_order`, or `org.notify`).',
+            'Function key (e.g. `wb_xxxx.plan_scheduler`, unprefixed slug `plan_scheduler`, or `org.notify`).',
         }),
+        summary_only: Type.Optional(
+          Type.Boolean({
+            description: 'If true, omit full `source_files` content and return `source_stats` ({ lines, chars }) plus metadata/manifest.',
+          }),
+        ),
       }),
       execute: async (_id, params, signal) =>
         callTool(
-          { type: 'flow.get', appId: resolveScopedAppId(boundAppId, params.appId), key: params.key },
+          {
+            type: 'function.get',
+            appId: resolveScopedAppId(boundAppId, params.appId),
+            key: params.key,
+            ...(params.summary_only !== undefined ? { summaryOnly: params.summary_only } : {}),
+          },
           signal,
         ),
     }),
     defineTool({
-      name: 'workbench_sync_flow',
-      label: 'Sync Workbench Backend Flow',
+      name: 'workbench_sync_function',
+      label: 'Deploy Workbench Cloud Function',
       description:
-        'Create or update a unified workbench-scoped Edge Flow (`api` callable synchronously via `useFlow(flowKey)` or AI tool, `collection_hook` on table create/update/delete, or 5-field UTC `cron`). When modifying an existing workbench flow, call `workbench_get_flow` first to inspect its latest `steps_json` so visual edits are preserved. IMPORTANT: Templates inside `mutate_steps`, `transform_template`, and `read_config.filter` MUST use double-curly Mustache placeholders like `{{input.amount}}`, `{{steps.calc.approved_amount}}`, `{{trigger.item.id}}` (NEVER `${...}` JS template syntax!). Returns `{ flow: { key: "wb_<shortId>.<key>", ... } }` — pass that returned full `flow.key` (or unprefixed slug if workbench-scoped) to `useFlow(flowKey)`. Non-admin builders cannot create privileged `http_request` or `channel_notify` nodes directly.',
+        'Compile and deploy a Directus-style TypeScript Cloud Function extension (`endpoints`, `hooks`, `schedules`) via `@motus-ai/edge-function-sdk` (`defineEdgeExtension`), and mirror deployed source + `function.json` into `.staging/<appId>/functions/<slug>/` (typechecked by `workbench_verify` and persisted in Git/`.seedapp`/Fork). ' +
+        'Canonical skeleton:\n' +
+        '```ts\n' +
+        "import { defineEdgeExtension } from '@motus-ai/edge-function-sdk';\n" +
+        'export default defineEdgeExtension({\n' +
+        '  endpoints: {\n' +
+        "    batch_import: { executionMode: 'sync', handler: async (ctx) => ctx.items.transaction((tx) => tx.upsertMany('orders', (ctx.input as any).rows ?? [], ['order_no'])) },\n" +
+        "    run_job: { executionMode: 'async', handler: async (ctx) => { ctx.progress(50, '运行中'); if (ctx.signal.aborted) return { aborted: true }; ctx.progress(100, '完成'); return { ok: true }; } },\n" +
+        '  },\n' +
+        "  hooks: [{ name: 'calc', collection: 'orders', events: ['beforeCreate', 'beforeUpdate'], handler: (ctx) => {\n" +
+        "    if (ctx.trigger.op === 'create') return { items: (ctx.trigger.items ?? []).map((r) => ({ ...r, total: Number(r.qty ?? 0) * Number(r.unit_price ?? 0) })) };\n" +
+        "    const p = ctx.trigger.patch ?? {}; const m = { ...(ctx.trigger.previousItem ?? {}), ...(ctx.trigger.item ?? {}), ...p };\n" +
+        "    return ('qty' in p || 'unit_price' in p || m.total == null) ? { patch: { ...p, total: Number(m.qty ?? 0) * Number(m.unit_price ?? 0) } } : { patch: p };\n" +
+        '  }}],\n' +
+        '});\n' +
+        '```\n' +
+        'Also `ctx.datasets.query/queryAll`, `ctx.excel.parse/build`, `ctx.files`, `ctx.cache`, `ctx.http`, `ctx.notify`. Call `workbench_get_function` only before editing an existing function of THIS workbench. Pass `source_files` OR `source_dir`. Returns compact metadata & manifest summary.',
       parameters: Type.Object({
         appId: scopedAppIdParam,
         key: Type.String({
           description:
-            'Snake_case flow slug (e.g. approve_purchase_order or calc_discount) or current-workbench prefixed key (`wb_<shortId>.<slug>`).',
+            'Snake_case function slug (e.g. plan_scheduler or export_report) or current-workbench prefixed key (`wb_<shortId>.<slug>`).',
         }),
-        name: Type.String({ description: 'Human-readable flow name.' }),
+        name: Type.String({ description: 'Human-readable function display name.' }),
         description: Type.Optional(Type.String()),
-        trigger_kind: Type.Union([
-          Type.Literal('api'),
-          Type.Literal('collection_hook'),
-          Type.Literal('cron'),
-        ]),
-        trigger_config: Type.Optional(
-          Type.Record(Type.String(), Type.Any(), {
+        entry_file: Type.Optional(
+          Type.String({ description: 'Relative entry file in source_files (default "index.ts").' }),
+        ),
+        source_files: Type.Optional(
+          Type.Record(Type.String(), Type.String(), {
             description:
-              'For api: {}. For collection_hook: { collection: "<full_collection_key>", events: ("create"|"update"|"delete")[], when_fields_changed?: string[], match?: Record<string, unknown> }. For cron: { cron: "0 9 * * 1-5" } (5-field UTC cron expression).',
+              'Map of relative file paths to TypeScript/JS contents, e.g. { "index.ts": "import { defineEdgeExtension } from \'@motus-ai/edge-function-sdk\'; ..." }.',
           }),
         ),
-        input_schema: Type.Optional(
-          Type.Record(Type.String(), Type.Any(), {
-            description: 'Optional JSON Schema validating `api` Flow `input`, e.g. { required: ["id"], properties: { id: { type: "string" } } }.',
-          }),
-        ),
-        output_schema: Type.Optional(
-          Type.Record(Type.String(), Type.Any(), {
+        source_dir: Type.Optional(
+          Type.String({
             description:
-              'Optional JSON Schema describing the structured JSON payload returned by an `api` Flow so frontend `useFlow` consumers and AI assistants know exact output fields without guessing.',
+              'Optional staging subdirectory (relative to .staging/<appId>, defaults to `functions/<slug>`) when TypeScript files were written directly on disk.',
           }),
         ),
-        steps: Type.Array(
-          Type.Object({
-            id: Type.Optional(Type.String({ description: 'Unique step id used in {{steps.<id>.<field>}} references and resolve/reject edges.' })),
-            name: Type.Optional(Type.String()),
-            kind: Type.Union([
-              Type.Literal('read_items'),
-              Type.Literal('mutate_items'),
-              Type.Literal('condition'),
-              Type.Literal('transform'),
-              Type.Literal('script'),
-            ]),
-            read_config: Type.Optional(
-              Type.Record(Type.String(), Type.Any(), {
-                description: '{ source: "collection"|"dataset", target: "<collection_key>", filter?: Record<string, unknown>, limit?: number }',
-              }),
-            ),
-            mutate_steps: Type.Optional(
-              Type.Array(
-                Type.Record(Type.String(), Type.Any(), {
-                  description:
-                    'Each item MUST match one op: { op: "create", collection: "<col>", data: { field: "{{steps.calc.val}}" } } | { op: "update", collection: "<col>", id_template: "{{input.id}}", patch: {...} } | { op: "delete", collection: "<col>", id_template: "{{input.id}}" } | { op: "assert_eq", collection: "<col>", id_template: "{{input.id}}", field: "status", equals: "pending" }.',
-                }),
-                { minItems: 1 },
-              ),
-            ),
-            condition: Type.Optional(
-              Type.Record(Type.String(), Type.Any(), {
-                description: '{ mode: "all"|"any", rules: [{ field: "steps.calc.total", op: "gte", value: 1000 }] }',
-              }),
-            ),
-            transform_template: Type.Optional(
-              Type.Record(Type.String(), Type.Any(), {
-                description: 'Output object using Mustache placeholders, e.g. { ok: true, approved_amount: "{{steps.calc.approved_amount}}" }.',
-              }),
-            ),
-            script_config: Type.Optional(
-              Type.Object({
-                code: Type.String({
-                  description:
-                    'Async JS function body in isolated sandbox using ctx.input, ctx.trigger, ctx.steps, ctx.items.list/get/create/update/delete (note list returns { rows }), ctx.datasets.query, ctx.log. Return a JSON object referenced later as {{steps.<stepId>.<key>}}.',
-                }),
-                timeout_ms: Type.Optional(Type.Number()),
-              }),
-            ),
-            resolve: Type.Optional(Type.Union([Type.String(), Type.Null()])),
-            reject: Type.Optional(Type.Union([Type.String(), Type.Null()])),
-          }),
-          { minItems: 1, maxItems: 50 },
+        execution_mode: Type.Optional(Type.Union([Type.Literal('sync'), Type.Literal('async')])),
+        concurrency_mode: Type.Optional(
+          Type.Union([Type.Literal('unlimited'), Type.Literal('single_flight')]),
         ),
         expose_as_agent_tool: Type.Optional(Type.Boolean()),
         enabled: Type.Optional(Type.Boolean()),
+        changelog: Type.Optional(Type.String()),
       }),
       execute: async (_id, params, signal) => {
-        const { appId, key, ...spec } = params;
-        return callTool(
-          { type: 'flow.sync', appId: resolveScopedAppId(boundAppId, appId), key, spec },
+        const { appId, key, source_dir, ...spec } = params;
+        const raw = (await invoke(
+          {
+            type: 'function.sync',
+            appId: resolveScopedAppId(boundAppId, appId),
+            key,
+            spec,
+            ...(source_dir ? { sourceDir: source_dir } : {}),
+          },
           signal,
-        );
+        )) as Record<string, unknown> | null;
+        if (!raw || typeof raw !== 'object') {
+          return { content: [{ type: 'text' as const, text: formatToolJson(raw) }], details: raw };
+        }
+        const fn = raw.function && typeof raw.function === 'object' ? (raw.function as Record<string, unknown>) : null;
+        const ver = raw.version && typeof raw.version === 'object' ? (raw.version as Record<string, unknown>) : null;
+        const compact = {
+          ...(fn
+            ? {
+                function: {
+                  id: fn.id,
+                  key: fn.key,
+                  name: fn.name,
+                  scope: fn.scope,
+                  execution_mode: fn.execution_mode,
+                  concurrency_mode: fn.concurrency_mode,
+                  current_version: fn.current_version,
+                  enabled: fn.enabled,
+                  manifest_json: fn.manifest_json,
+                },
+              }
+            : {}),
+          ...(ver
+            ? {
+                version: {
+                  id: ver.id,
+                  version: ver.version,
+                  entry_file: ver.entry_file,
+                  bundle_sha256: ver.bundle_sha256,
+                },
+              }
+            : {}),
+          ...(Array.isArray(raw.diagnostics) && raw.diagnostics.length ? { diagnostics: raw.diagnostics } : {}),
+          ...(typeof raw.local_dir === 'string' ? { local_dir: raw.local_dir } : {}),
+          ...(!fn && !ver ? raw : {}),
+        };
+        return { content: [{ type: 'text' as const, text: formatToolJson(compact) }], details: compact };
+      },
+    }),
+    defineTool({
+      name: 'workbench_delete_function',
+      label: 'Delete Workbench Cloud Function',
+      description: 'Delete an owned workbench-scoped Cloud Function.',
+      parameters: Type.Object({
+        appId: scopedAppIdParam,
+        key: Type.String({ description: 'Function key or slug to delete.' }),
+      }),
+      execute: async (_id, params, signal) =>
+        callTool(
+          { type: 'function.delete', appId: resolveScopedAppId(boundAppId, params.appId), key: params.key },
+          signal,
+        ),
+    }),
+    defineTool({
+      name: 'workbench_test_function',
+      label: 'Test Workbench Cloud Function',
+      description:
+        'Execute a Cloud Function endpoint and inspect `run_id`, `status`, `output`, `logs`, `metrics`, and `duration_ms`. When `wait` is omitted or `true` (default), automatically waits up to 25s for `async` endpoints to finish so no manual polling is needed.',
+      parameters: Type.Object({
+        appId: scopedAppIdParam,
+        key: Type.String({ description: 'Function key or workbench slug.' }),
+        action: Type.Optional(Type.String({ description: 'Endpoint name inside manifest.endpoints (defaults to default or sole endpoint).' })),
+        input: Type.Optional(Type.Record(Type.String(), Type.Any())),
+        async: Type.Optional(Type.Boolean()),
+        lock_key: Type.Optional(Type.String()),
+        wait: Type.Optional(Type.Boolean({ description: 'Wait briefly for async runs to settle before returning (default true).' })),
+      }),
+      execute: async (_id, params, signal) => {
+        const raw = (await invoke(
+          {
+            type: 'function.test',
+            appId: resolveScopedAppId(boundAppId, params.appId),
+            key: params.key,
+            ...(params.action ? { action: params.action } : {}),
+            ...(params.input ? { input: params.input } : {}),
+            ...(params.async !== undefined ? { async: params.async } : {}),
+            ...(params.lock_key ? { lockKey: params.lock_key } : {}),
+            ...(params.wait !== undefined ? { wait: params.wait } : {}),
+          },
+          signal,
+        )) as Record<string, unknown> | null;
+        if (raw && typeof raw === 'object' && Array.isArray(raw.logs) && raw.logs.length > 20) {
+          const compact = { ...raw, logs: raw.logs.slice(-20) };
+          return { content: [{ type: 'text' as const, text: formatToolJson(compact) }], details: compact };
+        }
+        return { content: [{ type: 'text' as const, text: formatToolJson(raw) }], details: raw };
+      },
+    }),
+    defineTool({
+      name: 'workbench_list_function_runs',
+      label: 'List Cloud Function Runs',
+      description: 'List recent execution runs, statuses, and compact log tails for a Cloud Function (default limit 5).',
+      parameters: Type.Object({
+        appId: scopedAppIdParam,
+        key: Type.String({ description: 'Function key or UUID.' }),
+        limit: Type.Optional(Type.Number()),
+      }),
+      execute: async (_id, params, signal) => {
+        const clampedLimit =
+          typeof params.limit === 'number' && Number.isFinite(params.limit)
+            ? Math.max(1, Math.min(20, Math.round(params.limit)))
+            : 5;
+        const raw = (await invoke(
+          {
+            type: 'function.runs',
+            appId: resolveScopedAppId(boundAppId, params.appId),
+            key: params.key,
+            limit: clampedLimit,
+          },
+          signal,
+        )) as { runs?: Array<Record<string, unknown>> } | null;
+        if (raw && typeof raw === 'object' && Array.isArray(raw.runs)) {
+          const compactRuns = raw.runs.slice(0, clampedLimit).map((r) => {
+            const rawLogs = Array.isArray(r.logs_json) ? r.logs_json : [];
+            const logsTail = rawLogs.slice(-10).map((entry) => {
+              if (!entry || typeof entry !== 'object') return entry;
+              const rec = entry as Record<string, unknown>;
+              const msg = typeof rec.message === 'string' && rec.message.length > 160 ? `${rec.message.slice(0, 160)}…` : rec.message;
+              return { ...rec, message: msg };
+            });
+            const outStr = r.output_json !== undefined && r.output_json !== null ? JSON.stringify(r.output_json) : '';
+            const outputSummary =
+              outStr.length > 600 ? `${outStr.slice(0, 600)}… (${outStr.length} chars)` : r.output_json;
+            return {
+              id: r.id,
+              version: r.version,
+              trigger_kind: r.trigger_kind,
+              entry_name: r.entry_name,
+              execution_mode: r.execution_mode,
+              status: r.status,
+              progress_pct: r.progress_pct,
+              progress_message: r.progress_message,
+              duration_ms: r.duration_ms,
+              ...(r.error_message ? { error_message: r.error_message } : {}),
+              output: outputSummary,
+              logs: logsTail,
+              ...(r.metrics_json ? { metrics: r.metrics_json } : {}),
+            };
+          });
+          const compact = { runs: compactRuns };
+          return { content: [{ type: 'text' as const, text: formatToolJson(compact) }], details: compact };
+        }
+        return { content: [{ type: 'text' as const, text: formatToolJson(raw) }], details: raw };
       },
     }),
     defineTool({
@@ -959,13 +1082,25 @@ export function buildWorkbenchBuildTools(
       name: 'workbench_write_staging',
       label: 'Write Workbench Staging Files',
       description:
-        'Write incremental source edits (App.tsx, schema.ts, meta.json, components/*.tsx) into the app staging directory. Automatically compiles and hot-reloads a live sandbox preview on every valid call (zero Git commits). For new apps, ALWAYS call this in 2-3 incremental stages (Stage 1: App.tsx shell + first real component + lightweight <section data-section="..."> stubs for remaining components/*.tsx; Stage 2+: replace stubs with full implementations) so the live UI grows piece by piece.',
+        'Write new files OR apply small targeted string-replacement `edits` inside the app staging directory (`App.tsx`, `meta.json`, `components/*.tsx`, `locales/*.json`). Prefer `edits` for tiny fixes (never call external `edit_file` on `.staging/*` paths!). Automatically compiles and hot-reloads the live sandbox preview on every valid call (zero Git commits).',
       parameters: Type.Object({
         appId: scopedAppIdParam,
-        files: Type.Record(Type.String(), Type.String(), {
-          description:
-            'Map of relative file path (e.g. "App.tsx", "schema.ts", "components/MetricsSection.tsx") to full file contents.',
-        }),
+        files: Type.Optional(
+          Type.Record(Type.String(), Type.String(), {
+            description:
+              'Map of relative file path (e.g. "App.tsx", "components/MetricsSection.tsx") to full file contents.',
+          }),
+        ),
+        edits: Type.Optional(
+          Type.Array(
+            Type.Object({
+              path: Type.String({ description: 'Relative staging file path, e.g. "components/OverviewSection.tsx".' }),
+              oldText: Type.String({ description: 'Exact substring currently in the staging file to replace.' }),
+              newText: Type.String({ description: 'Replacement text.' }),
+            }),
+            { minItems: 1 },
+          ),
+        ),
         deleteFiles: Type.Optional(
           Type.Array(
             Type.String({
@@ -979,7 +1114,8 @@ export function buildWorkbenchBuildTools(
           {
             type: 'staging.write',
             appId: resolveScopedAppId(boundAppId, params.appId),
-            files: params.files,
+            ...(params.files ? { files: params.files } : {}),
+            ...(Array.isArray(params.edits) && params.edits.length ? { edits: params.edits } : {}),
             ...(Array.isArray(params.deleteFiles) && params.deleteFiles.length
               ? { deleteFiles: params.deleteFiles }
               : {}),
@@ -1471,35 +1607,48 @@ function formatWorkbenchLiveTurnBody(inspection: WorkbenchLiveInspectionInput): 
           }>;
         }).managed_collections)
       : [];
-    const edgeFlows = Array.isArray((inspection.app.edgeCatalog as { flows?: unknown }).flows)
-      ? ((inspection.app.edgeCatalog as {
-          flows: Array<{
-            key?: string;
-            name?: string;
+    type CatalogFunctionItem = {
+      key?: string;
+      name?: string;
+      description?: string;
+      scope?: string;
+      owner_workbench_id?: string | null;
+      execution_mode?: string;
+      expose_as_agent_tool?: boolean;
+      enabled?: boolean;
+      manifest_json?: {
+        endpoints?: Record<
+          string,
+          {
             description?: string;
-            scope?: string;
-            expose_as_agent_tool?: boolean;
-            input_schema_json?: Record<string, unknown>;
+            execution_mode?: string;
             input_schema?: Record<string, unknown>;
-            output_schema_json?: Record<string, unknown>;
             output_schema?: Record<string, unknown>;
-          }>;
-        }).flows)
+          }
+        >;
+        hooks?: Array<{ name?: string; collection?: string; events?: string[] }>;
+        schedules?: Record<string, { cron?: string; description?: string }>;
+      };
+    };
+    const rawFns = Array.isArray((inspection.app.edgeCatalog as { functions?: unknown }).functions)
+      ? ((inspection.app.edgeCatalog as { functions: CatalogFunctionItem[] }).functions)
       : [];
-    const edgeAutomations = Array.isArray((inspection.app.edgeCatalog as { automations?: unknown }).automations)
-      ? ((inspection.app.edgeCatalog as {
-          automations: Array<{
-            key?: string;
-            name?: string;
-            description?: string;
-            scope?: string;
-            trigger_kind?: string;
-            trigger_config_json?: Record<string, unknown>;
-            enabled?: boolean;
-          }>;
-        }).automations)
+    const catalogFns = Array.isArray(
+      (inspection.app.edgeCatalog as { catalog_functions?: unknown }).catalog_functions,
+    )
+      ? ((inspection.app.edgeCatalog as { catalog_functions: CatalogFunctionItem[] }).catalog_functions)
       : [];
-    if (managedCols.length > 0 || edgeFlows.length > 0 || edgeAutomations.length > 0) {
+    const availableKeySet = new Set(rawFns.map((f) => f.key).filter(Boolean));
+    const currentWbPrefix = (() => {
+      const ownCol = managedCols.find((c) => c.is_current_workbench && typeof c.key === 'string' && c.key.includes('.'));
+      return ownCol?.key ? ownCol.key.slice(0, ownCol.key.indexOf('.') + 1) : '';
+    })();
+    const mergedFunctions = new Map<string, CatalogFunctionItem>();
+    for (const f of [...rawFns, ...catalogFns]) {
+      if (f.key && !mergedFunctions.has(f.key)) mergedFunctions.set(f.key, f);
+    }
+    const edgeFunctions = Array.from(mergedFunctions.values());
+    if (managedCols.length > 0 || edgeFunctions.length > 0) {
       const collectionLines = managedCols.length
         ? managedCols.map((c) => {
             const origin =
@@ -1524,48 +1673,49 @@ function formatWorkbenchLiveTurnBody(inspection: WorkbenchLiveInspectionInput): 
             return `  - \`${c.key}\` (${c.display_name ?? c.key} · ${origin} · ${mode})${fieldSummary}`;
           })
         : ['  - (none yet — create via `workbench_sync_collection`)'];
-      const flowLines = edgeFlows.length
-        ? edgeFlows.map((f) => {
-            const origin = f.scope === 'org' ? '企业共享' : '工作台';
+      const functionLines = edgeFunctions.length
+        ? edgeFunctions.map((f) => {
+            const belongsToCurrent =
+              f.scope === 'org'
+                ? true
+                : currentWbPrefix
+                  ? String(f.key ?? '').startsWith(currentWbPrefix)
+                  : availableKeySet.has(f.key);
+            const origin =
+              f.scope === 'org' ? '企业共享' : belongsToCurrent ? '本工作台' : '其他工作台';
             const agentTag = f.expose_as_agent_tool ? ' · AI工具' : '';
+            const status = f.enabled === false ? ' · disabled' : '';
             const rawDesc = typeof f.description === 'string' ? f.description.trim().replace(/\s+/g, ' ') : '';
             const desc = rawDesc ? ` — ${rawDesc.slice(0, 120)}${rawDesc.length > 120 ? '…' : ''}` : '';
-            const inSummary = formatCompactSchemaSummary(f.input_schema_json ?? f.input_schema);
-            const outSummary = formatCompactSchemaSummary(f.output_schema_json ?? f.output_schema);
-            const contract = [
-              inSummary ? `in: ${inSummary}` : '',
-              outSummary ? `out: ${outSummary}` : '',
-            ]
-              .filter(Boolean)
-              .join(' | ');
-            return `  - \`${f.key}\` (${f.name ?? f.key} · ${origin}${agentTag})${desc}${contract ? ` | ${contract}` : ''}`;
+            const manifest = f.manifest_json ?? {};
+            const endpointSummaries = Object.entries(manifest.endpoints ?? {}).map(([epName, ep]) => {
+              const inSummary = formatCompactSchemaSummary(ep.input_schema);
+              const outSummary = formatCompactSchemaSummary(ep.output_schema);
+              const io = [inSummary ? `in:${inSummary}` : '', outSummary ? `out:${outSummary}` : '']
+                .filter(Boolean)
+                .join(' ');
+              return `ep:${epName}(${ep.execution_mode ?? f.execution_mode ?? 'sync'}${io ? ` ${io}` : ''})`;
+            });
+            const hookSummaries = (manifest.hooks ?? []).map(
+              (h) => `hook:${h.collection ?? '?'}[${Array.isArray(h.events) ? h.events.join(',') : 'all'}]`,
+            );
+            const scheduleSummaries = Object.entries(manifest.schedules ?? {}).map(
+              ([sName, s]) => `cron:${sName}(${s.cron ?? '?'})`,
+            );
+            const manifestSummary = [...endpointSummaries, ...hookSummaries, ...scheduleSummaries].join(' | ');
+            return `  - \`${f.key}\` (${f.name ?? f.key} · ${origin}${agentTag}${status})${desc}${manifestSummary ? ` | ${manifestSummary}` : ''}`;
           })
-        : ['  - (none)'];
-      const automationLines = edgeAutomations.map((a) => {
-        const origin = a.scope === 'org' ? '企业共享' : '工作台';
-        const status = a.enabled === false ? 'disabled' : 'enabled';
-        const cfg = a.trigger_config_json && typeof a.trigger_config_json === 'object' ? a.trigger_config_json : {};
-        const triggerDetail =
-          a.trigger_kind === 'collection_hook'
-            ? `Hook on ${String(cfg.collection ?? '?')} [${Array.isArray(cfg.events) && cfg.events.length ? cfg.events.join(',') : 'all'}]`
-            : `Cron ${String(cfg.cron ?? '?')}`;
-        const rawDesc = typeof a.description === 'string' ? a.description.trim().replace(/\s+/g, ' ') : '';
-        const desc = rawDesc ? ` — ${rawDesc.slice(0, 120)}${rawDesc.length > 120 ? '…' : ''}` : '';
-        return `  - \`${a.key}\` (${a.name ?? a.key} · ${origin} · ${triggerDetail} · ${status})${desc}`;
-      });
+        : ['  - (none yet — deploy via `workbench_sync_function`)'];
       parts.push(
         [
-          '### Edge Managed Collections & Flows',
+          '### Edge Managed Collections & Cloud Functions',
           '- Collections:',
           ...collectionLines,
-          '- API Flows:',
-          ...flowLines,
-          ...(automationLines.length
-            ? ['- Background Automations (Hooks & Cron):', ...automationLines]
-            : []),
-          ...(edgeFlows.length > 0 || edgeAutomations.length > 0
+          '- Cloud Functions:',
+          ...functionLines,
+          ...(edgeFunctions.length > 0
             ? [
-                '  > 修改已有工作台业务流前，请先调用 `workbench_get_flow` 读取最新步骤定义，避免覆盖画布手工改动。',
+                '  > 修改已有工作台云函数前，请先调用 `workbench_get_function` 读取最新源码；部署后可用 `workbench_test_function` 直接试运行并查看日志。',
               ]
             : []),
         ].join('\n'),

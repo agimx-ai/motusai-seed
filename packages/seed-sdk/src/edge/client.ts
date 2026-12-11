@@ -1,5 +1,10 @@
 import type {
   EdgeCommand,
+  EdgeExtensionDefinition,
+  EdgeExtensionEndpointDef,
+  EdgeFunctionInvokeResult,
+  EdgeFunctionRunDetail,
+  EdgeFunctionSummary,
   EdgeRealtimeEvent,
   EdgeTransport,
   FilePayloadWire,
@@ -9,6 +14,16 @@ import type {
   UploadedFileMeta,
   UpsertManyResult,
 } from './types.js';
+
+export function defineEdgeExtension<T extends EdgeExtensionDefinition>(spec: T): T {
+  return spec;
+}
+
+export function defineEdgeFunction<TIn = Record<string, unknown>, TOut = unknown>(
+  spec: EdgeExtensionEndpointDef<TIn, TOut> | EdgeExtensionEndpointDef<TIn, TOut>['handler'],
+) {
+  return spec;
+}
 
 export type EdgeExtension<TOut> = (transport: EdgeTransport) => TOut;
 
@@ -177,23 +192,39 @@ export function filesModule() {
   });
 }
 
-export function flowsModule() {
+export function functionsModule() {
   return (transport: EdgeTransport) => ({
-    flows: {
+    functions: {
       list: () =>
-        transport.request<{ flows: Array<Record<string, unknown>> }>({
-          type: 'flows.list',
+        transport.request<{ functions: EdgeFunctionSummary[] }>({
+          type: 'functions.list',
         }),
-      run: <TOut = unknown>(flowKey: string, input: Record<string, unknown> = {}) =>
-        transport.request<{
-          run_id: string;
-          status: 'succeeded';
-          output: TOut;
-          duration_ms: number | null;
-        }>({
-          type: 'flows.run',
-          flowKey,
-          input,
+      invoke: <TOut = unknown>(
+        functionKey: string,
+        options: {
+          action?: string;
+          input?: Record<string, unknown>;
+          async?: boolean;
+          lockKey?: string;
+        } = {},
+      ) =>
+        transport.request<EdgeFunctionInvokeResult<TOut>>({
+          type: 'functions.invoke',
+          functionKey,
+          ...(options.action ? { action: options.action } : {}),
+          ...(options.input !== undefined ? { input: options.input } : {}),
+          ...(options.async !== undefined ? { async: options.async } : {}),
+          ...(options.lockKey ? { lockKey: options.lockKey } : {}),
+        }),
+      getRun: <TOut = unknown>(runId: string) =>
+        transport.request<{ run: EdgeFunctionRunDetail<TOut> }>({
+          type: 'functions.get_run',
+          runId,
+        }),
+      cancelRun: (runId: string) =>
+        transport.request<{ run: EdgeFunctionRunDetail }>({
+          type: 'functions.cancel_run',
+          runId,
         }),
     },
   });
@@ -235,7 +266,7 @@ export function createUnifiedEdgeClient(transport?: EdgeTransport) {
   return createEdgeClient(transport)
     .with(itemsModule())
     .with(filesModule())
-    .with(flowsModule())
+    .with(functionsModule())
     .with(schemaModule())
     .with(realtimeModule());
 }

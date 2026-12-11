@@ -102,8 +102,15 @@ const CAPABILITY_RPC_TYPES = new Set([
 
 function resolveRpcTarget(req: WorkbenchBridgeRequest): string | undefined {
   if (req.type === 'edge.command' && req.command && typeof req.command === 'object') {
-    const cmd = req.command as { collection?: unknown; actionKey?: unknown; fileId?: unknown; type?: unknown };
+    const cmd = req.command as {
+      collection?: unknown;
+      functionKey?: unknown;
+      actionKey?: unknown;
+      fileId?: unknown;
+      type?: unknown;
+    };
     if (typeof cmd.collection === 'string' && cmd.collection) return cmd.collection;
+    if (typeof cmd.functionKey === 'string' && cmd.functionKey) return cmd.functionKey;
     if (typeof cmd.actionKey === 'string' && cmd.actionKey) return cmd.actionKey;
     if (typeof cmd.fileId === 'string' && cmd.fileId) return cmd.fileId;
     if (typeof cmd.type === 'string') return cmd.type;

@@ -5739,12 +5739,12 @@ export class SeedRuntime {
       });
       return;
     }
-    if (opType === 'cloud.data.upsert' || opType === 'cloud.data.delete') {
+    if (opType === 'cloud.data.upsert' || opType === 'cloud.data.delete' || opType === 'function.test') {
       const collection = operation['collection'];
       this.emit({
         type: 'workbench.data_invalidated',
         appId: opAppId,
-        scope: 'cloud',
+        scope: opType === 'function.test' ? 'all' : 'cloud',
         ...(typeof collection === 'string' && collection ? { target: collection } : {}),
       });
       return;
@@ -5758,9 +5758,9 @@ export class SeedRuntime {
         cmdType === 'items.upsert_many' ||
         cmdType === 'items.update' ||
         cmdType === 'items.delete' ||
-        cmdType === 'flows.run'
+        cmdType === 'functions.invoke'
       ) {
-        // Emit 'all' so secondary tables mutated by collection_hook Flows also refresh in mounted sandboxes.
+        // Emit 'all' so secondary tables mutated by Cloud Functions / collection hooks also refresh in mounted sandboxes.
         this.emit({
           type: 'workbench.data_invalidated',
           appId: opAppId,
@@ -6131,8 +6131,11 @@ export class SeedRuntime {
     }
 
     const ALLOWED_FORWARDED_OPS = new Set([
-      'flow.get',
-      'flow.sync',
+      'function.get',
+      'function.sync',
+      'function.delete',
+      'function.test',
+      'function.runs',
       'packages.install',
       'app.verify',
       'app.publish',
