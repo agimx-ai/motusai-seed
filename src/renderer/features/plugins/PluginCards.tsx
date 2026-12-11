@@ -166,7 +166,15 @@ export function CatalogPluginCard({
   const updateAvailable = updating && installable;
   return (
     <ResourceCard
-      icon={installedPlugin ? <PluginMark plugin={installedPlugin} /> : <CatalogPluginMark plugin={plugin} />}
+      icon={
+        plugin.visibility === 'organization' && (plugin.iconUrl || plugin.iconDarkUrl) ? (
+          <CatalogPluginMark plugin={plugin} />
+        ) : installedPlugin ? (
+          <PluginMark plugin={installedPlugin} />
+        ) : (
+          <CatalogPluginMark plugin={plugin} />
+        )
+      }
       title={
         <>
           <span className="truncate">{resolveSeedLocalizedText(plugin.name, locale)}</span>

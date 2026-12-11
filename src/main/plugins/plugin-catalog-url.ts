@@ -6,3 +6,14 @@ export function pluginCatalogV2Url(marketUrl: string): URL {
   url.pathname = path;
   return url;
 }
+
+/** Resolves the staff-only endpoint returning all organizations for multi-org plugin catalog debugging. */
+export function pluginDebugOrganizationsV2Url(marketUrl: string): URL {
+  const url = pluginCatalogV2Url(marketUrl);
+  if (!/\/plugins$/.test(url.pathname)) {
+    throw new Error('插件市场地址格式异常，无法解析调试组织列表接口。');
+  }
+  url.pathname = url.pathname.replace(/\/plugins$/, '/debug-organizations');
+  url.search = '';
+  return url;
+}

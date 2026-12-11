@@ -18,6 +18,7 @@ import type {
   SeedInstalledPlugin,
   SeedPluginRuntimeDefinition,
 } from '../../shared/contracts';
+import { basePackageIdOf } from '../../shared/plugin-instance';
 import { seedPluginLabelsSchema, type SeedPluginLabel } from '../../shared/plugin-manifest';
 import { inspectPluginDirectory, directoryRuntimePlugin } from './plugin-directory';
 import { compareSeedVersions } from '../../shared/seed-version';
@@ -240,7 +241,7 @@ export class SeedPluginInstaller {
     options.onVerifying?.();
     return await verifySeedPackage(bytes, {
       expectedPackageSha256: version.packageSha256,
-      expectedPluginId: plugin.id,
+      expectedPluginId: plugin.sourcePackageId ?? basePackageIdOf(plugin.id),
       expectedVersion: version.version,
     });
   }
@@ -248,6 +249,7 @@ export class SeedPluginInstaller {
   async install(
     verified: VerifiedSeedPackage,
     options: {
+      instanceId?: string;
       publisherType?: 'official' | 'community';
       labels?: SeedPluginLabel[];
       visibility?: 'public' | 'organization';
@@ -258,10 +260,11 @@ export class SeedPluginInstaller {
     if (compareSeedVersions(this.currentSeedVersion, verified.manifest.minSeedVersion) < 0) {
       throw new Error(`此插件需要 Seed ${verified.manifest.minSeedVersion} 或更高版本，请先更新客户端。`);
     }
+    const installId = options.instanceId ? installedPluginIdSchema.parse(options.instanceId) : verified.manifest.id;
     await mkdir(this.stagingRoot, { recursive: true, mode: 0o700 });
     await mkdir(this.installedRoot, { recursive: true, mode: 0o700 });
     const staging = await mkdtemp(join(this.stagingRoot, 'install-'));
-    const finalDirectory = join(this.installedRoot, verified.manifest.id, verified.manifest.version);
+    const finalDirectory = join(this.installedRoot, installId, verified.manifest.version);
     try {
       for (const [archivePath, body] of verified.files) {
         const destination = resolve(staging, archivePath);
@@ -274,7 +277,7 @@ export class SeedPluginInstaller {
       }
       const state = await this.readState();
       if (await exists(finalDirectory)) {
-        const record = state.plugins.find((plugin) => plugin.id === verified.manifest.id);
+        const record = state.plugins.find((plugin) => plugin.id === installId);
         const current = record?.versions.find((version) => version.version === verified.manifest.version);
         if (current?.package_sha256 === verified.packageSha256 && record) {
           record.installation_id ??= record.versions[0]?.installed_at ?? randomUUID();
@@ -286,7 +289,7 @@ export class SeedPluginInstaller {
           if (options.labels) current.labels = seedPluginLabelsSchema.parse(options.labels);
           current.visibility = options.visibility || current.visibility;
           current.source = options.source || current.source;
-          const inactive = await this.stageInactiveVersions(verified.manifest.id, verified.manifest.version);
+          const inactive = await this.stageInactiveVersions(installId, verified.manifest.version);
           record.active_version = verified.manifest.version;
           record.enabled = options.enabled ?? record.enabled;
           record.versions = [current];
@@ -305,7 +308,7 @@ export class SeedPluginInstaller {
       await rename(staging, finalDirectory);
 
       const installedAt = new Date().toISOString();
-      const record = state.plugins.find((plugin) => plugin.id === verified.manifest.id);
+      const record = state.plugins.find((plugin) => plugin.id === installId);
       const version = {
         version: verified.manifest.version,
         package_sha256: verified.packageSha256,
@@ -317,7 +320,7 @@ export class SeedPluginInstaller {
         source: options.source || ('marketplace' as const),
         installed_at: installedAt,
       };
-      const inactive = await this.stageInactiveVersions(verified.manifest.id, verified.manifest.version);
+      const inactive = await this.stageInactiveVersions(installId, verified.manifest.version);
       if (record) {
         record.installation_id ??= record.versions[0]?.installed_at ?? randomUUID();
         record.versions = [version];
@@ -325,7 +328,7 @@ export class SeedPluginInstaller {
         record.enabled = options.enabled ?? record.enabled;
       } else {
         state.plugins.push({
-          id: verified.manifest.id,
+          id: installId,
           installation_id: randomUUID(),
           active_version: version.version,
           enabled: options.enabled ?? true,
@@ -422,7 +425,8 @@ export class SeedPluginInstaller {
             throw new Error(`此插件需要 Seed ${manifest.minSeedVersion} 或更高版本，请先更新客户端。`);
           }
           installed.push({
-            id: manifest.id,
+            id: pluginState.id,
+            ...(pluginState.id !== manifest.id ? { sourcePackageId: manifest.id } : {}),
             visibility: versionState.visibility,
             name: manifest.name,
             description: manifest.description || { en_US: 'Local capability plugin', zh_Hans: '本地能力插件' },
@@ -491,8 +495,11 @@ export class SeedPluginInstaller {
         if (compareSeedVersions(this.currentSeedVersion, manifest.minSeedVersion) < 0) continue;
         if (manifest.kind === 'theme' || manifest.runtime.kind === 'theme') continue;
         if (manifest.runtime.kind === 'native-host' && versionState.publisher_type !== 'official') continue;
+        const baseRuntime = directoryRuntimePlugin(inspected, versionState.publisher_type);
         plugins.push({
-          ...directoryRuntimePlugin(inspected, versionState.publisher_type),
+          ...baseRuntime,
+          package_id: pluginState.id,
+          sdk_manifest: { ...baseRuntime.sdk_manifest, id: pluginState.id },
           installation_id: pluginState.installation_id ?? pluginState.versions[0]?.installed_at,
         });
       } catch {
@@ -519,7 +526,7 @@ export class SeedPluginInstaller {
         if (manifest.kind !== 'theme' && manifest.runtime.kind !== 'theme') continue;
         if (!manifest.themes?.length) continue;
         sources.push({
-          pluginId: manifest.id,
+          pluginId: pluginState.id,
           manifestDigest,
           rootPath,
           resources: manifest.jsonManifest.resources.map((resource) => resource.path),
@@ -537,7 +544,7 @@ export class SeedPluginInstaller {
     const byId = new Map(items.map((item) => [item.plugin_id, item.visibility]));
     let changed = false;
     for (const plugin of state.plugins) {
-      const visibility = byId.get(plugin.id);
+      const visibility = byId.get(plugin.id) ?? byId.get(basePackageIdOf(plugin.id));
       if (!visibility) continue;
       const version = plugin.versions.find((item) => item.version === plugin.active_version);
       if (version && version.visibility !== visibility) {

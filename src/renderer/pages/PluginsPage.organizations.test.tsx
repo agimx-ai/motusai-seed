@@ -192,3 +192,56 @@ it('derives and deduplicates tags from the directory and updates them after refr
   expect(screen.queryByRole('option', { name: '生产力' })).toBeNull();
   expect(screen.getByRole('option', { name: '实用工具' })).toBeTruthy();
 });
+
+it('shows independent organization plugin instances side by side under All and filters each organization cleanly', () => {
+  const sinno = { id: '11111111-1111-4111-8111-111111111111', name: '中研' };
+  const vpn = { id: '22222222-2222-4222-8222-222222222222', name: '中研vpn' };
+  const edgeSinno: SeedCatalogPlugin = {
+    ...plugin('Sinno 数据网关', sinno),
+    id: `com.motusai.seed.edge.org-${sinno.id}`,
+    sourcePackageId: 'com.motusai.seed.edge',
+    description: { en_US: '中研网关简介', zh_Hans: '中研网关简介' },
+  };
+  const edgeVpn: SeedCatalogPlugin = {
+    ...plugin('MotusAI Seed Edge', vpn),
+    id: `com.motusai.seed.edge.org-${vpn.id}`,
+    sourcePackageId: 'com.motusai.seed.edge',
+    description: { en_US: '连接企业内网 Seed Edge', zh_Hans: '连接企业内网 Seed Edge' },
+  };
+
+  render(page([edgeSinno, edgeVpn], '', false, [w, a, sinno, vpn]));
+
+  expect(screen.getByRole('button', { name: '中研' })).toBeTruthy();
+  expect(screen.getByRole('button', { name: '中研vpn' })).toBeTruthy();
+  expect(screen.getByText('Sinno 数据网关')).toBeTruthy();
+  expect(screen.getByText('MotusAI Seed Edge')).toBeTruthy();
+
+  fireEvent.click(screen.getByRole('button', { name: '中研vpn' }));
+  expect(screen.getByText('MotusAI Seed Edge')).toBeTruthy();
+  expect(screen.getByText('连接企业内网 Seed Edge')).toBeTruthy();
+  expect(screen.queryByText('Sinno 数据网关')).toBeNull();
+
+  fireEvent.click(screen.getByRole('button', { name: '中研' }));
+  expect(screen.getByText('Sinno 数据网关')).toBeTruthy();
+  expect(screen.getByText('中研网关简介')).toBeTruthy();
+  expect(screen.queryByText('MotusAI Seed Edge')).toBeNull();
+});
+
+it('matches search queries against organization names and per-organization plugin names', () => {
+  const sinno = { id: '11111111-1111-4111-8111-111111111111', name: '中研' };
+  const vpn = { id: '22222222-2222-4222-8222-222222222222', name: '中研vpn' };
+  const edgeSinno: SeedCatalogPlugin = {
+    ...plugin('Sinno 数据网关', sinno),
+    id: `com.motusai.seed.edge.org-${sinno.id}`,
+    sourcePackageId: 'com.motusai.seed.edge',
+  };
+  const edgeVpn: SeedCatalogPlugin = {
+    ...plugin('中研 VPN 专属通道', vpn),
+    id: `com.motusai.seed.edge.org-${vpn.id}`,
+    sourcePackageId: 'com.motusai.seed.edge',
+  };
+
+  render(page([edgeSinno, edgeVpn], 'VPN 专属'));
+  expect(screen.getByText('中研 VPN 专属通道')).toBeTruthy();
+  expect(screen.queryByText('Sinno 数据网关')).toBeNull();
+});

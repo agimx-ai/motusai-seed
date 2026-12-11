@@ -110,6 +110,7 @@ export type WorkbenchRuntimeOperation =
       icon?: string;
       template?: WorkbenchTemplateId;
       datasets?: string[];
+      datasetProviders?: Record<string, string>;
       capabilities?: string[];
       theme?: WorkbenchThemeBinding | null;
     }
@@ -178,13 +179,16 @@ export type WorkbenchRuntimeOperation =
   | { type: 'db.delete'; appId: string; table: string; id: string | number }
   | { type: 'kv.get'; appId: string; key: string }
   | { type: 'kv.set'; appId: string; key: string; value: unknown }
-  | { type: 'dataset.query'; appId: string; datasetId: string; query?: Partial<DatasetQuery> }
-  | { type: 'dataset.asset.read'; appId: string; datasetId: string; recordId: string | number; field: string }
+  | { type: 'dataset.query'; appId: string; datasetId: string; providerPluginId?: string; query?: Partial<DatasetQuery> }
+  | { type: 'dataset.asset.read'; appId: string; datasetId: string; providerPluginId?: string; recordId: string | number; field: string }
   | { type: 'cloud.available' }
-  | { type: 'cloud.list' }
+  | { type: 'cloud.select_provider'; providerPluginId: string }
+  | { type: 'cloud.bind_provider'; appId: string; providerPluginId: string }
+  | { type: 'cloud.list'; providerPluginId?: string }
   | {
       type: 'cloud.publish';
       appId: string;
+      providerPluginId?: string;
       commitMessage?: string;
       adoptedUpstreamCommitId?: string;
       recreate?: boolean;
@@ -201,7 +205,7 @@ export type WorkbenchRuntimeOperation =
       dataAccess: 'read' | 'read_write';
     }
   | { type: 'cloud.revoke_share'; appId: string; shareId: string }
-  | { type: 'cloud.directory' }
+  | { type: 'cloud.directory'; providerPluginId?: string }
   | {
       type: 'cloud.sync_shares';
       appId: string;
@@ -215,7 +219,7 @@ export type WorkbenchRuntimeOperation =
       webShareMode?: 'off' | 'org' | 'public';
       webDataAccess?: 'read' | 'read_write';
     }
-  | { type: 'cloud.publish_channels' }
+  | { type: 'cloud.publish_channels'; providerPluginId?: string }
   | { type: 'cloud.channel_publications'; appId: string }
   | {
       type: 'cloud.update_channel_publication';
@@ -226,8 +230,8 @@ export type WorkbenchRuntimeOperation =
       departmentIds?: string[];
       userIds?: string[];
     }
-  | { type: 'cloud.open_shared'; workbenchId: string }
-  | { type: 'cloud.fork'; workbenchId: string; title?: string; dataMode?: 'shared' | 'isolated' }
+  | { type: 'cloud.open_shared'; workbenchId: string; providerPluginId?: string }
+  | { type: 'cloud.fork'; workbenchId: string; title?: string; dataMode?: 'shared' | 'isolated'; providerPluginId?: string }
   | { type: 'cloud.refresh_access'; appId: string }
   | { type: 'cloud.sync_status'; appId: string }
   | { type: 'cloud.upstream_diff'; appId: string }

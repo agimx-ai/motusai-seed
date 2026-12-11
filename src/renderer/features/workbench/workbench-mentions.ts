@@ -2,6 +2,8 @@ import type { TFunction } from 'i18next';
 import type {
   WorkbenchBuildAttachment,
   WorkbenchDatasetCatalogItem,
+  WorkbenchDatasetCatalogProvider,
+  WorkbenchDatasetCatalogResult,
 } from '../../../shared/contracts';
 
 export const MAX_WORKBENCH_DATASET_MENTIONS = 8;
@@ -25,14 +27,38 @@ export type ActiveMentionMatch = {
 export const MENTION_BOUNDARY_RE = /[\s,.;:!?(\[{'"，。！？、；：（【「『]/;
 const INLINE_DATASET_TOKEN_SOURCE = '@\\[([^\\]]+)\\]\\(dataset:([^\\s)]+)\\)';
 
-export function formatInlineDatasetToken(datasetId: string, displayName: string): string {
-  const safeId = datasetId.trim().replace(/[)\s]/g, '');
+export function formatInlineDatasetRef(datasetId: string, providerPluginId?: string): string {
+  const parsed = providerPluginId ? { datasetId, providerPluginId } : parseInlineDatasetRef(datasetId);
+  const safeId = parsed.datasetId.trim().replace(/[)\s@]/g, '');
+  const safeProvider = parsed.providerPluginId?.trim().replace(/[)\s@]/g, '');
+  return safeProvider ? `${safeId}@${safeProvider}` : safeId;
+}
+
+export function parseInlineDatasetRef(rawRef: string): { datasetId: string; providerPluginId?: string } {
+  const trimmed = rawRef.trim();
+  const sepIndex = trimmed.indexOf('@');
+  if (sepIndex > 0) {
+    const datasetId = trimmed.slice(0, sepIndex).trim();
+    const providerPluginId = trimmed.slice(sepIndex + 1).trim();
+    if (datasetId && providerPluginId) {
+      return { datasetId, providerPluginId };
+    }
+  }
+  return { datasetId: trimmed };
+}
+
+export function formatInlineDatasetToken(
+  datasetId: string,
+  displayName: string,
+  providerPluginId?: string,
+): string {
+  const safeRef = formatInlineDatasetRef(datasetId, providerPluginId);
   const safeLabel = (displayName || datasetId)
     .replace(/[\r\n]+/g, ' ')
     .replace(/\[/g, '(')
     .replace(/\]/g, ')')
     .trim();
-  return `@[${safeLabel || safeId}](dataset:${safeId})`;
+  return `@[${safeLabel || safeRef}](dataset:${safeRef})`;
 }
 
 export function parseInlineDatasetTokens(text: string): InlineTextSegment[] {
@@ -116,7 +142,8 @@ export function detectActiveMention(text: string, caretIndex: number): ActiveMen
 }
 
 /**
- * Filters datasets case-insensitively across display name, dataset_id, description, and field names/labels.
+ * Filters datasets case-insensitively across display name, dataset_id, description,
+ * provider display name / organization name, and field names/labels.
  */
 export function filterDatasetsByQuery(
   datasets: WorkbenchDatasetCatalogItem[],
@@ -128,10 +155,49 @@ export function filterDatasetsByQuery(
     if (item.displayName.toLowerCase().includes(q)) return true;
     if (item.datasetId.toLowerCase().includes(q)) return true;
     if (item.description.toLowerCase().includes(q)) return true;
+    if (item.providerName?.toLowerCase().includes(q)) return true;
+    if (item.providerOrganizationName?.toLowerCase().includes(q)) return true;
     return item.fields.some(
       (field) => field.name.toLowerCase().includes(q) || field.label.toLowerCase().includes(q),
     );
   });
+}
+
+export function resolveMentionProviders(
+  catalog: WorkbenchDatasetCatalogResult | null,
+): WorkbenchDatasetCatalogProvider[] {
+  if (!catalog) return [];
+  if (Array.isArray(catalog.providers) && catalog.providers.length > 0) {
+    return catalog.providers;
+  }
+  const map = new Map<string, WorkbenchDatasetCatalogProvider>();
+  for (const item of catalog.datasets ?? []) {
+    const key = item.providerPluginId || '__default__';
+    const existing = map.get(key);
+    if (existing) {
+      existing.datasetCount += 1;
+      continue;
+    }
+    map.set(key, {
+      pluginId: key,
+      displayName: item.providerName || item.factoryName || catalog.factoryName || key,
+      ...(item.providerOrganizationId ? { organizationId: item.providerOrganizationId } : {}),
+      ...(item.providerOrganizationName ? { organizationName: item.providerOrganizationName } : {}),
+      datasetCount: 1,
+    });
+  }
+  return Array.from(map.values());
+}
+
+export function filterDatasetsForMention(
+  datasets: WorkbenchDatasetCatalogItem[],
+  query: string,
+  providerPluginId?: string | null,
+): WorkbenchDatasetCatalogItem[] {
+  const scoped = providerPluginId
+    ? datasets.filter((item) => item.providerPluginId === providerPluginId)
+    : datasets;
+  return filterDatasetsByQuery(scoped, query);
 }
 
 export function datasetItemToAttachment(
@@ -141,6 +207,8 @@ export function datasetItemToAttachment(
     kind: 'dataset',
     datasetId: item.datasetId,
     displayName: item.displayName,
+    ...(item.providerPluginId ? { providerPluginId: item.providerPluginId } : {}),
+    ...(item.providerName ? { providerName: item.providerName } : {}),
     ...(item.description ? { description: item.description } : {}),
     ...(item.sourceKind ? { sourceKind: item.sourceKind } : {}),
     cachePolicy: item.cachePolicy,
@@ -209,8 +277,23 @@ export function formatDatasetTooltip(item: WorkbenchDatasetCatalogItem, t?: TFun
           }`
         : `字段: ${sampleFields}${item.fields.length > 5 ? ` 等 ${item.fields.length} 个` : ''}`)
     : '';
+  const providerLabel = item.providerName
+    ? item.providerOrganizationName &&
+      !item.providerName.toLocaleLowerCase().includes(item.providerOrganizationName.toLocaleLowerCase())
+      ? `${item.providerName} (${item.providerOrganizationName})`
+      : item.providerName
+    : '';
+  const providerSummary = providerLabel
+    ? t
+      ? t('workbench.mention.providerSourcePrefix', {
+          name: providerLabel,
+          defaultValue: `来源: ${providerLabel}`,
+        })
+      : `来源: ${providerLabel}`
+    : '';
   return [
     `${item.displayName} (${item.datasetId})`,
+    providerSummary,
     item.description || '',
     fieldSummary,
     relationSummary,

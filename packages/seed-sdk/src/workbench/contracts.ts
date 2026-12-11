@@ -207,6 +207,7 @@ export const WorkbenchCloudBindingSchema = z.object({
   webUrl: z.string().optional(),
   publishedTreeHash: z.string().optional(),
   pendingAdoptedUpstreamCommitId: z.string().nullable().optional(),
+  providerPluginId: z.string().min(1).max(128).optional(),
 });
 export type WorkbenchCloudBinding = z.infer<typeof WorkbenchCloudBindingSchema>;
 
@@ -256,6 +257,9 @@ export const WorkbenchAppMetaSchema = z.object({
   workbenchApiVersion: z.literal(WORKBENCH_API_VERSION).default(WORKBENCH_API_VERSION),
   minSeedVersion: z.string().regex(/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/).default('0.4.0'),
   datasets: z.array(z.string().regex(/^[a-z][a-z0-9_.-]{1,95}$/)).max(32).default([]),
+  datasetProviders: z
+    .record(z.string().regex(/^[a-z][a-z0-9_.-]{1,95}$/), z.string().min(1).max(128))
+    .optional(),
   capabilities: z.array(z.string().min(1).max(128)).max(32).default([]),
   dependencies: z
     .record(

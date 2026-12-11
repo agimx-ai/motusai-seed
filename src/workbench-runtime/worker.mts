@@ -545,16 +545,18 @@ async function mirrorFunctionToStaging(input: {
 async function hydrateMissingWorkbenchFunctions(input: {
   appId: string;
   workbenchId: string;
+  providerPluginId?: string;
   existingFilePaths: ReadonlySet<string>;
   catalogFunctions?: unknown[];
   writeToStaging: boolean;
 }): Promise<Record<string, string>> {
   let functionsList = input.catalogFunctions;
   if (!functionsList) {
-    const rawCatalog = (await invokeHost('seed.workbench.cloud', {
-      method: 'get_unified_catalog',
-      arguments: { workbenchId: input.workbenchId },
-    }).catch(() => null)) as Record<string, unknown> | null;
+    const rawCatalog = (await invokeCloud(
+      'get_unified_catalog',
+      { workbenchId: input.workbenchId },
+      input.providerPluginId,
+    ).catch(() => null)) as Record<string, unknown> | null;
     functionsList = Array.isArray(rawCatalog?.functions) ? rawCatalog.functions : [];
   }
   const hydrated: Record<string, string> = {};
@@ -569,10 +571,11 @@ async function hydrateMissingWorkbenchFunctions(input: {
     const alreadyLocal = [...input.existingFilePaths].some((rel) => rel.startsWith(prefix));
     if (alreadyLocal) continue;
 
-    const detail = (await invokeHost('seed.workbench.cloud', {
-      method: 'get_function',
-      arguments: { key: fnKey, workbenchId: input.workbenchId },
-    }).catch(() => null)) as Record<string, unknown> | null;
+    const detail = (await invokeCloud(
+      'get_function',
+      { key: fnKey, workbenchId: input.workbenchId },
+      input.providerPluginId,
+    ).catch(() => null)) as Record<string, unknown> | null;
     if (!detail || typeof detail !== 'object') continue;
     const deployedFn =
       detail.function && typeof detail.function === 'object'
@@ -694,6 +697,81 @@ async function persistPendingAdoptedUpstreamCommit(
   }
 }
 
+type CloudAvailabilitySnapshot = {
+  available?: boolean;
+  activeProviderPluginId?: string | null;
+  providers?: Array<{ pluginId: string; displayName?: string; organizationId?: string; organizationName?: string }>;
+};
+
+async function invokeCloud(
+  method: string,
+  argumentsObj: Record<string, unknown>,
+  providerPluginId?: string,
+): Promise<unknown> {
+  return await invokeHost('seed.workbench.cloud', {
+    method,
+    arguments: argumentsObj,
+    ...(providerPluginId ? { providerPluginId } : {}),
+  });
+}
+
+async function resolveActiveCloudProviderId(): Promise<string | undefined> {
+  try {
+    const res = (await invokeHost('seed.workbench.cloud.available', {})) as CloudAvailabilitySnapshot;
+    return res?.available && typeof res.activeProviderPluginId === 'string' && res.activeProviderPluginId.trim()
+      ? res.activeProviderPluginId.trim()
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+async function readAppDatasetProviders(targetRootDir: string, appId: string): Promise<Record<string, string>> {
+  for (const baseDir of [join(targetRootDir, '.staging', appId), join(targetRootDir, 'apps', appId)]) {
+    const metaPath = join(baseDir, 'meta.json');
+    if (!fs.existsSync(metaPath)) continue;
+    try {
+      const parsed = JSON.parse(await readFile(metaPath, 'utf8')) as { datasetProviders?: unknown };
+      if (parsed?.datasetProviders && typeof parsed.datasetProviders === 'object' && !Array.isArray(parsed.datasetProviders)) {
+        const result: Record<string, string> = {};
+        for (const [dsId, pluginId] of Object.entries(parsed.datasetProviders as Record<string, unknown>)) {
+          if (typeof dsId === 'string' && typeof pluginId === 'string' && dsId.trim() && pluginId.trim()) {
+            result[dsId.trim()] = pluginId.trim();
+          }
+        }
+        return result;
+      }
+    } catch {
+      // Ignore malformed meta.json
+    }
+  }
+  return {};
+}
+
+async function resolvePreferredCloudProviderForApp(
+  targetRootDir: string,
+  appId: string,
+): Promise<string | undefined> {
+  try {
+    const res = (await invokeHost('seed.workbench.cloud.available', {})) as CloudAvailabilitySnapshot;
+    if (!res?.available) return undefined;
+    const providers = Array.isArray(res.providers) ? res.providers : [];
+    const datasetProviderMap = await readAppDatasetProviders(targetRootDir, appId);
+    const uniqueDatasetProviders = Array.from(new Set(Object.values(datasetProviderMap).filter(Boolean)));
+    if (uniqueDatasetProviders.length === 1) {
+      const candidate = uniqueDatasetProviders[0]!;
+      if (providers.length === 0 || providers.some((p) => p.pluginId === candidate)) {
+        return candidate;
+      }
+    }
+    return typeof res.activeProviderPluginId === 'string' && res.activeProviderPluginId.trim()
+      ? res.activeProviderPluginId.trim()
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 async function isCloudAvailable(): Promise<boolean> {
   try {
     const res = (await invokeHost('seed.workbench.cloud.available', {})) as { available?: boolean };
@@ -720,28 +798,32 @@ const ensureDraftWorkbench = createDraftWorkbenchCoordinator({
   },
   isCloudAvailable,
   createDraft: async ({ appId, title, description, icon, referencedDatasets }) => {
-    const created = (await invokeHost('seed.workbench.cloud', {
-      method: 'create_draft_workbench',
-      arguments: {
+    const targetProviderId = await resolvePreferredCloudProviderForApp(startConfig!.rootDir, appId);
+    const created = (await invokeCloud(
+      'create_draft_workbench',
+      {
         title: title || appId,
         slug: appId,
         ...(description ? { description } : {}),
         ...(icon ? { icon } : {}),
         referenced_datasets: referencedDatasets,
       },
-    })) as { workbench?: { id: string; status?: 'draft' | 'active' | 'archived' }; web_url?: string };
+      targetProviderId,
+    )) as { workbench?: { id: string; status?: 'draft' | 'active' | 'archived' }; web_url?: string };
     if (!created?.workbench?.id) return null;
     return {
       workbenchId: created.workbench.id,
       status: created.workbench.status ?? 'draft',
       ...(created.web_url ? { webUrl: created.web_url } : {}),
+      ...(targetProviderId ? { providerPluginId: targetProviderId } : {}),
     };
   },
-  deleteDraft: async (workbenchId) => {
-    await invokeHost('seed.workbench.cloud', {
-      method: 'delete_workbench',
-      arguments: { workbenchId, dropManagedCollections: true },
-    });
+  deleteDraft: async (workbenchId, providerPluginId) => {
+    await invokeCloud(
+      'delete_workbench',
+      { workbenchId, dropManagedCollections: true },
+      providerPluginId,
+    );
   },
 });
 
@@ -885,6 +967,7 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
         icon: operation.icon,
         template: operation.template,
         datasets: operation.datasets,
+        ...(operation.datasetProviders ? { datasetProviders: operation.datasetProviders } : {}),
         capabilities: operation.capabilities,
         catalog: currentCatalog,
       });
@@ -939,13 +1022,14 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
         targetEntry?.cloud?.workbenchId &&
         targetEntry.cloud.role === 'owner'
       ) {
-        await invokeHost('seed.workbench.cloud', {
-          method: 'delete_workbench',
-          arguments: {
+        await invokeCloud(
+          'delete_workbench',
+          {
             workbenchId: targetEntry.cloud.workbenchId,
             dropManagedCollections: true,
           },
-        }).catch(() => undefined);
+          targetEntry.cloud.providerPluginId,
+        ).catch(() => undefined);
       }
       devWorkspaceWatcher.unwatch(appId);
       clearExternalDebugSession(appId);
@@ -1312,12 +1396,13 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
       const activeManifestEntry = manifest.apps.find((item) => item.id === appId);
       let edgeCatalog: Record<string, unknown> | null | undefined;
       if ((!requestedFiles || operation.includeCatalog) && (await isCloudAvailable())) {
-        const rawCatalog = (await invokeHost('seed.workbench.cloud', {
-          method: 'get_unified_catalog',
-          arguments: activeManifestEntry?.cloud?.workbenchId
+        const rawCatalog = (await invokeCloud(
+          'get_unified_catalog',
+          activeManifestEntry?.cloud?.workbenchId
             ? { workbenchId: activeManifestEntry.cloud.workbenchId }
             : {},
-        }).catch(() => null)) as Record<string, unknown> | null;
+          activeManifestEntry?.cloud?.providerPluginId,
+        ).catch(() => null)) as Record<string, unknown> | null;
         if (rawCatalog && typeof rawCatalog === 'object') {
           // Omit raw external `datasets` here so full-app inspect never duplicates 400KB+ schema payloads;
           // enterprise datasets come from compacted `_runtime/data-catalog.md` and `workbench_preview_dataset`.
@@ -1690,6 +1775,8 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
     case 'db.query': {
       const appId = assertAppId(operation.appId);
       const workbenchId = await ensureDraftWorkbench(appId, { throwIfUnavailable: true });
+      const manifest = await readWorkbenchManifest(rootDir);
+      const providerPluginId = manifest.apps.find((item) => item.id === appId)?.cloud?.providerPluginId;
       const whereFilters = Object.entries(operation.where ?? {}).map(([field, value]) => ({
         field,
         op: value === null ? 'is_null' : 'eq',
@@ -1707,21 +1794,24 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
         },
       };
       return await edgeCommandGuard.run({ workbenchId, command }, () =>
-        invokeHost('seed.workbench.cloud', {
-          method: 'edge_command',
-          arguments: {
+        invokeCloud(
+          'edge_command',
+          {
             ...(workbenchId ? { workbenchId } : {}),
             command,
           },
-        }),
+          providerPluginId,
+        ),
       );
     }
     case 'db.insert': {
       const appId = assertAppId(operation.appId);
       const workbenchId = await ensureDraftWorkbench(appId, { throwIfUnavailable: true });
-      const res = (await invokeHost('seed.workbench.cloud', {
-        method: 'edge_command',
-        arguments: {
+      const manifest = await readWorkbenchManifest(rootDir);
+      const providerPluginId = manifest.apps.find((item) => item.id === appId)?.cloud?.providerPluginId;
+      const res = (await invokeCloud(
+        'edge_command',
+        {
           ...(workbenchId ? { workbenchId } : {}),
           command: {
             type: 'items.create',
@@ -1729,15 +1819,18 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
             item: operation.row,
           },
         },
-      })) as { rows?: Array<Record<string, unknown>> };
+        providerPluginId,
+      )) as { rows?: Array<Record<string, unknown>> };
       return { row: res?.rows?.[0] ?? operation.row };
     }
     case 'db.update': {
       const appId = assertAppId(operation.appId);
       const workbenchId = await ensureDraftWorkbench(appId, { throwIfUnavailable: true });
-      const item = await invokeHost('seed.workbench.cloud', {
-        method: 'edge_command',
-        arguments: {
+      const manifest = await readWorkbenchManifest(rootDir);
+      const providerPluginId = manifest.apps.find((item) => item.id === appId)?.cloud?.providerPluginId;
+      const item = await invokeCloud(
+        'edge_command',
+        {
           ...(workbenchId ? { workbenchId } : {}),
           command: {
             type: 'items.update',
@@ -1746,15 +1839,18 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
             patch: operation.patch,
           },
         },
-      });
+        providerPluginId,
+      );
       return { row: item };
     }
     case 'db.delete': {
       const appId = assertAppId(operation.appId);
       const workbenchId = await ensureDraftWorkbench(appId, { throwIfUnavailable: true });
-      await invokeHost('seed.workbench.cloud', {
-        method: 'edge_command',
-        arguments: {
+      const manifest = await readWorkbenchManifest(rootDir);
+      const providerPluginId = manifest.apps.find((item) => item.id === appId)?.cloud?.providerPluginId;
+      await invokeCloud(
+        'edge_command',
+        {
           ...(workbenchId ? { workbenchId } : {}),
           command: {
             type: 'items.delete',
@@ -1762,7 +1858,8 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
             id: String(operation.id),
           },
         },
-      });
+        providerPluginId,
+      );
       return { deleted: true };
     }
     case 'kv.get':
@@ -1770,32 +1867,72 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
     case 'kv.set':
       return { ok: true };
     case 'dataset.query': {
+      const appId = assertAppId(operation.appId);
+      const manifest = await readWorkbenchManifest(rootDir);
+      const entry = manifest.apps.find((item) => item.id === appId);
+      const datasetProviders = await readAppDatasetProviders(rootDir, appId);
+      const explicitProviderId = operation.providerPluginId || datasetProviders[operation.datasetId];
+      const preferredProviderId = entry?.cloud?.providerPluginId;
+      const cacheKey = `${explicitProviderId || preferredProviderId || ''}:${operation.datasetId}`;
       const dataset = currentCatalog?.datasets.find((d) => d.dataset_id === operation.datasetId);
       const policy = dataset?.cache_policy ?? { kind: 'no_store' as const };
       const bypassCache = Boolean(operation.query?.bypass_cache);
       const { bypass_cache: _bypassCache, ...cacheableQuery } = operation.query ?? {};
       const queryKey = JSON.stringify(cacheableQuery);
-      const cached = bypassCache ? undefined : cacheEnforcer.get(operation.datasetId, queryKey, policy);
+      const cached = bypassCache ? undefined : cacheEnforcer.get(cacheKey, queryKey, policy);
       if (cached) return cached;
       const live = (await invokeHost('seed.workbench.dataset.query', {
-        app_id: assertAppId(operation.appId),
+        app_id: appId,
         dataset_id: operation.datasetId,
+        ...(explicitProviderId ? { provider_plugin_id: explicitProviderId } : {}),
+        ...(preferredProviderId ? { preferred_provider_plugin_id: preferredProviderId } : {}),
         query: operation.query ?? {},
       })) as DatasetQueryResult;
-      cacheEnforcer.set(operation.datasetId, queryKey, policy, live);
+      cacheEnforcer.set(cacheKey, queryKey, policy, live);
       return live;
     }
-    case 'dataset.asset.read':
+    case 'dataset.asset.read': {
+      const appId = assertAppId(operation.appId);
+      const manifest = await readWorkbenchManifest(rootDir);
+      const entry = manifest.apps.find((item) => item.id === appId);
+      const datasetProviders = await readAppDatasetProviders(rootDir, appId);
+      const explicitProviderId = operation.providerPluginId || datasetProviders[operation.datasetId];
+      const preferredProviderId = entry?.cloud?.providerPluginId;
       return await invokeHost('seed.workbench.dataset.asset.read', {
-        app_id: assertAppId(operation.appId),
+        app_id: appId,
         dataset_id: operation.datasetId,
+        ...(explicitProviderId ? { provider_plugin_id: explicitProviderId } : {}),
+        ...(preferredProviderId ? { preferred_provider_plugin_id: preferredProviderId } : {}),
         record_id: operation.recordId,
         field: operation.field,
       });
+    }
     case 'cloud.available':
       return await invokeHost('seed.workbench.cloud.available', {});
+    case 'cloud.select_provider':
+      return await invokeHost('seed.workbench.cloud.select_provider', {
+        providerPluginId: operation.providerPluginId,
+      });
+    case 'cloud.bind_provider': {
+      const appId = assertAppId(operation.appId);
+      const providerPluginId = operation.providerPluginId.trim();
+      const manifest = await readWorkbenchManifest(rootDir);
+      const entry = manifest.apps.find((item) => item.id === appId);
+      if (!entry?.cloud) {
+        return { ok: false, cloud: null };
+      }
+      if (entry.cloud.providerPluginId !== providerPluginId) {
+        manifest.apps = manifest.apps.map((item) =>
+          item.id === appId && item.cloud
+            ? { ...item, cloud: { ...item.cloud, providerPluginId } }
+            : item,
+        );
+        await persistWorkbenchManifest(rootDir, manifest);
+      }
+      return { ok: true, cloud: manifest.apps.find((item) => item.id === appId)?.cloud ?? null };
+    }
     case 'cloud.list':
-      return await invokeHost('seed.workbench.cloud', { method: 'list_workbenches', arguments: {} });
+      return await invokeCloud('list_workbenches', {}, operation.providerPluginId);
     case 'cloud.publish': {
       const appId = assertAppId(operation.appId);
       const manifest = await readWorkbenchManifest(rootDir);
@@ -1824,10 +1961,23 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
         }
       }
 
-      if (!entry.cloud || operation.recreate) {
-        const created = (await invokeHost('seed.workbench.cloud', {
-          method: 'create_workbench',
-          arguments: {
+      const switchingDraftProvider = Boolean(
+        entry.cloud &&
+          entry.cloud.status === 'draft' &&
+          entry.cloud.headSeq === 0 &&
+          operation.providerPluginId &&
+          entry.cloud.providerPluginId &&
+          operation.providerPluginId !== entry.cloud.providerPluginId,
+      );
+      if (!entry.cloud || operation.recreate || switchingDraftProvider) {
+        const targetProviderId =
+          operation.providerPluginId ||
+          (operation.recreate || switchingDraftProvider
+            ? await resolveActiveCloudProviderId()
+            : await resolvePreferredCloudProviderForApp(rootDir, appId));
+        const created = (await invokeCloud(
+          'create_workbench',
+          {
             title: entry.name,
             slug: appId,
             description: entry.description,
@@ -1837,7 +1987,8 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
             commit_message: operation.commitMessage || `发布工作台「${entry.name}」`,
             referenced_datasets: referencedDatasets,
           },
-        })) as {
+          targetProviderId,
+        )) as {
           web_url?: string;
           workbench: {
             id: string;
@@ -1863,6 +2014,7 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
           upstreamAlive: created.workbench.upstream_alive,
           publishedTreeHash: localTreeHash,
           ...(created.web_url ? { webUrl: created.web_url } : {}),
+          ...(targetProviderId ? { providerPluginId: targetProviderId } : {}),
         };
         manifest.apps = manifest.apps.map((item) =>
           item.id === appId ? { ...item, cloud: cloudBinding, updatedAt: new Date().toISOString() } : item,
@@ -1871,11 +2023,15 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
         return { mode: 'created', cloud: cloudBinding, workbench: created.workbench };
       }
 
+      const targetProviderId =
+        entry.cloud.providerPluginId ||
+        operation.providerPluginId ||
+        (await resolveActiveCloudProviderId());
       const effectiveAdoptedUpstreamCommitId =
         operation.adoptedUpstreamCommitId ?? entry.cloud.pendingAdoptedUpstreamCommitId ?? undefined;
-      const pushed = (await invokeHost('seed.workbench.cloud', {
-        method: 'create_commit',
-        arguments: {
+      const pushed = (await invokeCloud(
+        'create_commit',
+        {
           workbenchId: entry.cloud.workbenchId,
           message: operation.commitMessage || `同步本地版本到云端`,
           files,
@@ -1885,7 +2041,8 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
             : {}),
           referenced_datasets: referencedDatasets,
         },
-      })) as { commit: { id: string; seq: number; message: string }; notified_forks: number; web_url?: string };
+        targetProviderId,
+      )) as { commit: { id: string; seq: number; message: string }; notified_forks: number; web_url?: string };
 
       const updatedBinding: WorkbenchCloudBinding = {
         ...entry.cloud,
@@ -1893,6 +2050,7 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
         headSeq: pushed.commit.seq,
         publishedTreeHash: localTreeHash,
         ...(pushed.web_url ? { webUrl: pushed.web_url } : {}),
+        ...(targetProviderId ? { providerPluginId: targetProviderId } : {}),
       };
       delete updatedBinding.pendingAdoptedUpstreamCommitId;
       manifest.apps = manifest.apps.map((item) =>
@@ -1903,14 +2061,13 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
     }
     case 'cloud.local_status': {
       const appId = assertAppId(operation.appId);
+      const manifest = await readWorkbenchManifest(rootDir);
+      const providerPluginId = manifest.apps.find((item) => item.id === appId)?.cloud?.providerPluginId;
       return await resolveWorkbenchCloudLocalStatus({
         rootDir,
         appId,
         fetchRemoteWorkbench: async (workbenchId) =>
-          (await invokeHost('seed.workbench.cloud', {
-            method: 'get_workbench',
-            arguments: { workbenchId },
-          })) as RemoteWorkbenchHeadInfo,
+          (await invokeCloud('get_workbench', { workbenchId }, providerPluginId)) as RemoteWorkbenchHeadInfo,
       });
     }
     case 'cloud.unbind': {
@@ -1922,10 +2079,11 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
       const manifest = await readWorkbenchManifest(rootDir);
       const entry = manifest.apps.find((item) => item.id === appId);
       if (!entry?.cloud) return { shares: [] };
-      return await invokeHost('seed.workbench.cloud', {
-        method: 'list_shares',
-        arguments: { workbenchId: entry.cloud.workbenchId },
-      });
+      return await invokeCloud(
+        'list_shares',
+        { workbenchId: entry.cloud.workbenchId },
+        entry.cloud.providerPluginId,
+      );
     }
     case 'cloud.share': {
       const appId = assertAppId(operation.appId);
@@ -1936,16 +2094,17 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
           code: 'not_published_to_cloud',
         });
       }
-      return await invokeHost('seed.workbench.cloud', {
-        method: 'upsert_share',
-        arguments: {
+      return await invokeCloud(
+        'upsert_share',
+        {
           workbenchId: entry.cloud.workbenchId,
           target_type: operation.targetType,
           target_value: operation.targetValue,
           permission: operation.permission,
           data_access: operation.dataAccess,
         },
-      });
+        entry.cloud.providerPluginId,
+      );
     }
     case 'cloud.revoke_share': {
       const appId = assertAppId(operation.appId);
@@ -1954,13 +2113,14 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
       if (!entry?.cloud) {
         throw Object.assign(new Error('该工作台尚未绑定云端记录。'), { code: 'not_published_to_cloud' });
       }
-      return await invokeHost('seed.workbench.cloud', {
-        method: 'delete_share',
-        arguments: { workbenchId: entry.cloud.workbenchId, shareId: operation.shareId },
-      });
+      return await invokeCloud(
+        'delete_share',
+        { workbenchId: entry.cloud.workbenchId, shareId: operation.shareId },
+        entry.cloud.providerPluginId,
+      );
     }
     case 'cloud.directory':
-      return await invokeHost('seed.workbench.cloud', { method: 'get_org_directory', arguments: {} });
+      return await invokeCloud('get_org_directory', {}, operation.providerPluginId);
     case 'cloud.sync_shares': {
       const appId = assertAppId(operation.appId);
       const manifest = await readWorkbenchManifest(rootDir);
@@ -1970,9 +2130,9 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
           code: 'not_published_to_cloud',
         });
       }
-      return await invokeHost('seed.workbench.cloud', {
-        method: 'sync_shares',
-        arguments: {
+      return await invokeCloud(
+        'sync_shares',
+        {
           workbenchId: entry.cloud.workbenchId,
           targets: operation.targets.map((t) => ({
             target_type: t.targetType,
@@ -1981,7 +2141,8 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
           permission: operation.permission,
           data_access: operation.dataAccess,
         },
-      });
+        entry.cloud.providerPluginId,
+      );
     }
     case 'cloud.web_share': {
       const appId = assertAppId(operation.appId);
@@ -1992,14 +2153,15 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
           code: 'not_published_to_cloud',
         });
       }
-      const updated = (await invokeHost('seed.workbench.cloud', {
-        method: 'update_web_share',
-        arguments: {
+      const updated = (await invokeCloud(
+        'update_web_share',
+        {
           workbenchId: entry.cloud.workbenchId,
           ...(operation.webShareMode ? { web_share_mode: operation.webShareMode } : {}),
           ...(operation.webDataAccess ? { web_data_access: operation.webDataAccess } : {}),
         },
-      })) as { web_url?: string; workbench?: Record<string, unknown> };
+        entry.cloud.providerPluginId,
+      )) as { web_url?: string; workbench?: Record<string, unknown> };
       if (updated?.web_url && entry.cloud.webUrl !== updated.web_url) {
         manifest.apps = manifest.apps.map((item) =>
           item.id === appId && item.cloud
@@ -2011,10 +2173,7 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
       return updated;
     }
     case 'cloud.publish_channels': {
-      return await invokeHost('seed.workbench.cloud', {
-        method: 'list_publish_channels',
-        arguments: {},
-      });
+      return await invokeCloud('list_publish_channels', {}, operation.providerPluginId);
     }
     case 'cloud.channel_publications': {
       const appId = assertAppId(operation.appId);
@@ -2023,12 +2182,13 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
       if (!entry?.cloud) {
         return { publications: [] };
       }
-      return await invokeHost('seed.workbench.cloud', {
-        method: 'list_channel_publications',
-        arguments: {
+      return await invokeCloud(
+        'list_channel_publications',
+        {
           workbenchId: entry.cloud.workbenchId,
         },
-      });
+        entry.cloud.providerPluginId,
+      );
     }
     case 'cloud.update_channel_publication': {
       const appId = assertAppId(operation.appId);
@@ -2039,9 +2199,9 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
           code: 'not_published_to_cloud',
         });
       }
-      return await invokeHost('seed.workbench.cloud', {
-        method: 'update_channel_publication',
-        arguments: {
+      return await invokeCloud(
+        'update_channel_publication',
+        {
           workbenchId: entry.cloud.workbenchId,
           channel: operation.channel,
           visibility: operation.visibility,
@@ -2049,24 +2209,28 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
           ...(Array.isArray(operation.departmentIds) ? { department_ids: operation.departmentIds } : {}),
           ...(Array.isArray(operation.userIds) ? { user_ids: operation.userIds } : {}),
         },
-      });
+        entry.cloud.providerPluginId,
+      );
     }
     case 'cloud.open_shared':
     case 'cloud.fork': {
+      const targetProviderId = operation.providerPluginId || (await resolveActiveCloudProviderId());
       const detail = (
         operation.type === 'cloud.fork'
-          ? await invokeHost('seed.workbench.cloud', {
-              method: 'fork_workbench',
-              arguments: {
+          ? await invokeCloud(
+              'fork_workbench',
+              {
                 workbenchId: operation.workbenchId,
                 ...(operation.title ? { title: operation.title } : {}),
                 ...(operation.dataMode ? { data_mode: operation.dataMode } : {}),
               },
-            })
-          : await invokeHost('seed.workbench.cloud', {
-              method: 'get_workbench',
-              arguments: { workbenchId: operation.workbenchId },
-            })
+              targetProviderId,
+            )
+          : await invokeCloud(
+              'get_workbench',
+              { workbenchId: operation.workbenchId },
+              targetProviderId,
+            )
       ) as {
         web_url?: string;
         workbench: {
@@ -2096,7 +2260,11 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
       }
 
       const manifest = await readWorkbenchManifest(rootDir);
-      const existingByCloud = manifest.apps.find((item) => item.cloud?.workbenchId === detail.workbench.id);
+      const existingByCloud = manifest.apps.find(
+        (item) =>
+          item.cloud?.workbenchId === detail.workbench.id &&
+          (!item.cloud.providerPluginId || !targetProviderId || item.cloud.providerPluginId === targetProviderId),
+      );
       const rawSlug = detail.workbench.slug.toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '');
       const candidateBase = rawSlug && /^[a-z]/.test(rawSlug) ? rawSlug.slice(0, 34) : `cloud-${detail.workbench.id.slice(0, 8)}`;
       let localAppId = existingByCloud?.id ?? candidateBase;
@@ -2171,6 +2339,7 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
         upstreamAlive: detail.workbench.upstream_alive,
         publishedTreeHash: computeWorkbenchTreeHash(syncedFiles),
         ...(detail.web_url ? { webUrl: detail.web_url } : {}),
+        ...(targetProviderId ? { providerPluginId: targetProviderId } : {}),
       };
       updatedManifest.apps = updatedManifest.apps.map((item) =>
         item.id === localAppId ? { ...item, cloud: binding } : item,
@@ -2189,10 +2358,11 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
       if (!(await isCloudAvailable())) {
         return { updated: false, cloud: entry.cloud };
       }
-      const detail = (await invokeHost('seed.workbench.cloud', {
-        method: 'get_workbench',
-        arguments: { workbenchId: entry.cloud.workbenchId },
-      })) as {
+      const detail = (await invokeCloud(
+        'get_workbench',
+        { workbenchId: entry.cloud.workbenchId },
+        entry.cloud.providerPluginId,
+      )) as {
         web_url?: string;
         workbench?: {
           access?: {
@@ -2250,10 +2420,11 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
           pending_commits: [],
         };
       }
-      return await invokeHost('seed.workbench.cloud', {
-        method: 'get_sync_status',
-        arguments: { workbenchId: entry.cloud.workbenchId },
-      });
+      return await invokeCloud(
+        'get_sync_status',
+        { workbenchId: entry.cloud.workbenchId },
+        entry.cloud.providerPluginId,
+      );
     }
     case 'cloud.upstream_diff': {
       const appId = assertAppId(operation.appId);
@@ -2262,10 +2433,11 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
       if (!entry?.cloud) {
         throw Object.assign(new Error('当前工作台尚未绑定云端上游。'), { code: 'not_published_to_cloud' });
       }
-      return await invokeHost('seed.workbench.cloud', {
-        method: 'get_upstream_diff',
-        arguments: { workbenchId: entry.cloud.workbenchId },
-      });
+      return await invokeCloud(
+        'get_upstream_diff',
+        { workbenchId: entry.cloud.workbenchId },
+        entry.cloud.providerPluginId,
+      );
     }
     case 'cloud.prepare_upstream_sync': {
       const appId = assertAppId(operation.appId);
@@ -2274,10 +2446,11 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
       if (!entry?.cloud) {
         throw Object.assign(new Error('当前工作台尚未绑定云端上游。'), { code: 'not_published_to_cloud' });
       }
-      const diff = (await invokeHost('seed.workbench.cloud', {
-        method: 'get_upstream_diff',
-        arguments: { workbenchId: entry.cloud.workbenchId },
-      })) as UpstreamDiffPayload;
+      const diff = (await invokeCloud(
+        'get_upstream_diff',
+        { workbenchId: entry.cloud.workbenchId },
+        entry.cloud.providerPluginId,
+      )) as UpstreamDiffPayload;
 
       const appDir = join(rootDir, 'apps', appId);
       const publishedFiles = await readTextFiles(appDir);
@@ -2447,13 +2620,14 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
       if (!entry?.cloud) {
         throw Object.assign(new Error('当前工作台尚未绑定云端上游。'), { code: 'not_published_to_cloud' });
       }
-      const res = await invokeHost('seed.workbench.cloud', {
-        method: 'dismiss_sync',
-        arguments: {
+      const res = await invokeCloud(
+        'dismiss_sync',
+        {
           workbenchId: entry.cloud.workbenchId,
           ...(operation.upstreamCommitId ? { upstream_commit_id: operation.upstreamCommitId } : {}),
         },
-      });
+        entry.cloud.providerPluginId,
+      );
       await persistPendingAdoptedUpstreamCommit(rootDir, appId, null);
       return res;
     }
@@ -2467,15 +2641,16 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
           { code: 'data_space_not_bound' },
         );
       }
-      return await invokeHost('seed.workbench.cloud', {
-        method: 'list_data_space_records',
-        arguments: {
+      return await invokeCloud(
+        'list_data_space_records',
+        {
           spaceId: entry.cloud.dataSpaceId,
           collection: operation.collection,
           ...(operation.sinceRevision !== undefined ? { since_revision: operation.sinceRevision } : {}),
           ...(operation.limit !== undefined ? { limit: operation.limit } : {}),
         },
-      });
+        entry.cloud.providerPluginId,
+      );
     }
     case 'cloud.data.upsert': {
       const appId = assertAppId(operation.appId);
@@ -2487,16 +2662,17 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
           { code: 'data_space_not_bound' },
         );
       }
-      return await invokeHost('seed.workbench.cloud', {
-        method: 'upsert_data_space_record',
-        arguments: {
+      return await invokeCloud(
+        'upsert_data_space_record',
+        {
           spaceId: entry.cloud.dataSpaceId,
           collection: operation.collection,
           recordKey: operation.recordKey,
           data: operation.data,
           ...(operation.expectedVersion !== undefined ? { expected_version: operation.expectedVersion } : {}),
         },
-      });
+        entry.cloud.providerPluginId,
+      );
     }
     case 'cloud.data.delete': {
       const appId = assertAppId(operation.appId);
@@ -2508,32 +2684,37 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
           { code: 'data_space_not_bound' },
         );
       }
-      return await invokeHost('seed.workbench.cloud', {
-        method: 'delete_data_space_record',
-        arguments: {
+      return await invokeCloud(
+        'delete_data_space_record',
+        {
           spaceId: entry.cloud.dataSpaceId,
           collection: operation.collection,
           recordKey: operation.recordKey,
         },
-      });
+        entry.cloud.providerPluginId,
+      );
     }
     case 'edge.command': {
       const appId = assertAppId(operation.appId);
       const cmdType = typeof operation.command?.type === 'string' ? operation.command.type : '';
-      const manifest = await readWorkbenchManifest(rootDir);
-      const entry = manifest.apps.find((item) => item.id === appId);
+      let manifest = await readWorkbenchManifest(rootDir);
+      let entry = manifest.apps.find((item) => item.id === appId);
       let workbenchId = entry?.cloud?.workbenchId;
       if (!workbenchId && (cmdType.startsWith('items.') || cmdType.startsWith('files.') || cmdType.startsWith('schema.'))) {
         workbenchId = (await ensureDraftWorkbench(appId).catch(() => null)) ?? undefined;
+        manifest = await readWorkbenchManifest(rootDir);
+        entry = manifest.apps.find((item) => item.id === appId);
       }
+      const providerPluginId = entry?.cloud?.providerPluginId;
       return await edgeCommandGuard.run({ workbenchId, command: operation.command }, () =>
-        invokeHost('seed.workbench.cloud', {
-          method: 'edge_command',
-          arguments: {
+        invokeCloud(
+          'edge_command',
+          {
             command: operation.command,
             ...(workbenchId ? { workbenchId } : {}),
           },
-        }),
+          providerPluginId,
+        ),
       );
     }
     case 'edge.auth_reset': {
@@ -2543,16 +2724,19 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
     case 'collection.sync': {
       const appId = assertAppId(operation.appId);
       const workbenchId = await ensureDraftWorkbench(appId, { throwIfUnavailable: true });
+      const manifest = await readWorkbenchManifest(rootDir);
+      const providerPluginId = manifest.apps.find((item) => item.id === appId)?.cloud?.providerPluginId;
       const spec = operation.spec ?? {};
       const name = String(spec.name ?? '').trim();
-      return await invokeHost('seed.workbench.cloud', {
-        method: 'sync_collection_schema',
-        arguments: {
+      return await invokeCloud(
+        'sync_collection_schema',
+        {
           workbenchId,
           name,
           spec,
         },
-      });
+        providerPluginId,
+      );
     }
     case 'collection.delete': {
       const appId = assertAppId(operation.appId);
@@ -2564,26 +2748,28 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
           code: 'edge_required_for_storage',
         });
       }
-      return await invokeHost('seed.workbench.cloud', {
-        method: 'delete_collection',
-        arguments: {
+      return await invokeCloud(
+        'delete_collection',
+        {
           workbenchId,
           name: operation.name,
         },
-      });
+        entry?.cloud?.providerPluginId,
+      );
     }
     case 'function.get': {
       const appId = assertAppId(operation.appId);
       const manifest = await readWorkbenchManifest(rootDir);
       const entry = manifest.apps.find((item) => item.id === appId);
       const workbenchId = entry?.cloud?.workbenchId;
-      const raw = (await invokeHost('seed.workbench.cloud', {
-        method: 'get_function',
-        arguments: {
+      const raw = (await invokeCloud(
+        'get_function',
+        {
           key: operation.key,
           ...(workbenchId ? { workbenchId } : {}),
         },
-      })) as Record<string, unknown> | null;
+        entry?.cloud?.providerPluginId,
+      )) as Record<string, unknown> | null;
       if (operation.summaryOnly && raw && typeof raw === 'object') {
         const ver =
           raw.version && typeof raw.version === 'object' ? (raw.version as Record<string, unknown>) : null;
@@ -2658,14 +2844,17 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
           }
         }
       }
-      const syncResult = (await invokeHost('seed.workbench.cloud', {
-        method: 'upsert_workbench_function',
-        arguments: {
+      const syncManifest = await readWorkbenchManifest(rootDir);
+      const syncProviderPluginId = syncManifest.apps.find((item) => item.id === appId)?.cloud?.providerPluginId;
+      const syncResult = (await invokeCloud(
+        'upsert_workbench_function',
+        {
           workbenchId,
           key: operation.key,
           spec,
         },
-      })) as Record<string, unknown> | null;
+        syncProviderPluginId,
+      )) as Record<string, unknown> | null;
       const syncedSourceFiles =
         spec.source_files && typeof spec.source_files === 'object' && !Array.isArray(spec.source_files)
           ? (spec.source_files as Record<string, string>)
@@ -2694,10 +2883,11 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
           code: 'edge_required_for_storage',
         });
       }
-      const deleted = await invokeHost('seed.workbench.cloud', {
-        method: 'delete_workbench_function',
-        arguments: { workbenchId, key: operation.key },
-      });
+      const deleted = await invokeCloud(
+        'delete_workbench_function',
+        { workbenchId, key: operation.key },
+        entry.cloud?.providerPluginId,
+      );
       const slug = extractWorkbenchFunctionSlug(operation.key);
       if (slug) {
         const localFnStaging = join(rootDir, '.staging', appId, 'functions', slug);
@@ -2712,9 +2902,10 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
       const manifest = await readWorkbenchManifest(rootDir);
       const entry = manifest.apps.find((item) => item.id === appId);
       const workbenchId = entry?.cloud?.workbenchId;
-      const invokeRes = (await invokeHost('seed.workbench.cloud', {
-        method: 'invoke_function',
-        arguments: {
+      const providerPluginId = entry?.cloud?.providerPluginId;
+      const invokeRes = (await invokeCloud(
+        'invoke_function',
+        {
           key: operation.key,
           ...(operation.action ? { action: operation.action } : {}),
           input: operation.input ?? {},
@@ -2722,7 +2913,8 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
           ...(operation.async !== undefined ? { async: operation.async } : {}),
           ...(operation.lockKey ? { lockKey: operation.lockKey } : {}),
         },
-      })) as Record<string, unknown> | null;
+        providerPluginId,
+      )) as Record<string, unknown> | null;
       if (
         operation.wait !== false &&
         invokeRes &&
@@ -2733,10 +2925,11 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
         const deadline = Date.now() + 25_000;
         while (Date.now() < deadline) {
           await new Promise((r) => setTimeout(r, 400));
-          const runEnvelope = (await invokeHost('seed.workbench.cloud', {
-            method: 'get_function_run',
-            arguments: { runId },
-          }).catch(() => null)) as { run?: Record<string, unknown> } | null;
+          const runEnvelope = (await invokeCloud(
+            'get_function_run',
+            { runId },
+            providerPluginId,
+          ).catch(() => null)) as { run?: Record<string, unknown> } | null;
           const run = runEnvelope?.run;
           if (run && run.status !== 'running') {
             return {
@@ -2763,14 +2956,15 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
       const manifest = await readWorkbenchManifest(rootDir);
       const entry = manifest.apps.find((item) => item.id === appId);
       const workbenchId = entry?.cloud?.workbenchId;
-      return await invokeHost('seed.workbench.cloud', {
-        method: 'list_function_runs',
-        arguments: {
+      return await invokeCloud(
+        'list_function_runs',
+        {
           key: operation.key,
           ...(workbenchId ? { workbenchId } : {}),
           ...(operation.limit !== undefined ? { limit: operation.limit } : {}),
         },
-      });
+        entry?.cloud?.providerPluginId,
+      );
     }
     case 'migration.inspect_legacy_sqlite': {
       const appId = assertAppId(operation.appId);
@@ -2785,25 +2979,29 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
     case 'migration.run_legacy_sqlite': {
       const appId = assertAppId(operation.appId);
       const workbenchId = await ensureDraftWorkbench(appId, { throwIfUnavailable: true });
+      const migrationManifest = await readWorkbenchManifest(rootDir);
+      const migrationProviderPluginId = migrationManifest.apps.find((item) => item.id === appId)?.cloud?.providerPluginId;
       const migration = await migrateLegacySqliteToEdge({
         appDir: join(rootDir, 'apps', appId),
         syncCollection: async (spec) =>
-          (await invokeHost('seed.workbench.cloud', {
-            method: 'sync_collection_schema',
-            arguments: {
+          (await invokeCloud(
+            'sync_collection_schema',
+            {
               workbenchId,
               name: spec.name,
               spec,
             },
-          })) as { collection?: { key?: string } },
+            migrationProviderPluginId,
+          )) as { collection?: { key?: string } },
         upsertItems: async (collection, items) =>
-          await invokeHost('seed.workbench.cloud', {
-            method: 'edge_command',
-            arguments: {
+          await invokeCloud(
+            'edge_command',
+            {
               workbenchId,
               command: { type: 'items.upsert_many', collection, items, upsert_on: ['id'] },
             },
-          }),
+            migrationProviderPluginId,
+          ),
       });
       if (migration.migrated) {
         const nextManifest = await readWorkbenchManifest(rootDir);
@@ -2889,15 +3087,17 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
               );
             }
             if (workbenchId) {
+              const importManifest = await readWorkbenchManifest(rootDir);
+              const importProviderPluginId = importManifest.apps.find((item) => item.id === inspected.meta!.id)?.cloud?.providerPluginId;
               for (const fnEnt of fnDirs) {
                 const slug = fnEnt.name;
                 try {
                   const { sourceFiles, meta: fnMeta } = await readLocalFunctionDir(join(functionsRoot, slug));
                   if (Object.keys(sourceFiles).length === 0) continue;
                   const key = typeof fnMeta.slug === 'string' ? fnMeta.slug : slug;
-                  await invokeHost('seed.workbench.cloud', {
-                    method: 'upsert_workbench_function',
-                    arguments: {
+                  await invokeCloud(
+                    'upsert_workbench_function',
+                    {
                       workbenchId,
                       key,
                       spec: {
@@ -2917,7 +3117,8 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
                         source_files: sourceFiles,
                       },
                     },
-                  });
+                    importProviderPluginId,
+                  );
                   syncedFunctions.push(slug);
                 } catch (err) {
                   functionSyncWarnings.push(
@@ -2948,6 +3149,7 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
         const hydrated = await hydrateMissingWorkbenchFunctions({
           appId,
           workbenchId: entry.cloud.workbenchId,
+          providerPluginId: entry.cloud.providerPluginId,
           existingFilePaths: new Set(Object.keys(diskFiles)),
           writeToStaging: false,
         }).catch(() => ({}));
@@ -3005,10 +3207,11 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
 
       let edgeCatalog: Record<string, unknown> | null | undefined;
       if (await isCloudAvailable()) {
-        const rawCatalog = (await invokeHost('seed.workbench.cloud', {
-          method: 'get_unified_catalog',
-          arguments: entry.cloud?.workbenchId ? { workbenchId: entry.cloud.workbenchId } : {},
-        }).catch(() => null)) as Record<string, unknown> | null;
+        const rawCatalog = (await invokeCloud(
+          'get_unified_catalog',
+          entry.cloud?.workbenchId ? { workbenchId: entry.cloud.workbenchId } : {},
+          entry.cloud?.providerPluginId,
+        ).catch(() => null)) as Record<string, unknown> | null;
         if (rawCatalog && typeof rawCatalog === 'object') {
           const rawFns = Array.isArray(rawCatalog.functions) ? rawCatalog.functions : [];
           edgeCatalog = {
@@ -3025,6 +3228,7 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
             await hydrateMissingWorkbenchFunctions({
               appId,
               workbenchId: entry.cloud.workbenchId,
+              providerPluginId: entry.cloud.providerPluginId,
               existingFilePaths: new Set(Object.keys(initialStagingFiles)),
               catalogFunctions: rawFns,
               writeToStaging: true,

@@ -29,6 +29,8 @@ type SidebarProps = {
   onNavigate: (view: Exclude<View, 'plugin-view'>) => void;
   onOpenPlugin: (entry: PluginSidebarEntry) => void;
   onShowPluginUpdates: () => void;
+  debugOrganization?: { id: string; name: string } | null;
+  onExitDebugOrganization?: () => void;
   onLogout: () => void;
   onDownloadUpdate: () => void;
   onInstallUpdate: () => void;
@@ -49,6 +51,8 @@ export function Sidebar({
   onNavigate,
   onOpenPlugin,
   onShowPluginUpdates,
+  debugOrganization,
+  onExitDebugOrganization,
   onLogout,
   onDownloadUpdate,
   onInstallUpdate,
@@ -196,12 +200,19 @@ export function Sidebar({
           </div>
         </div>
         {isSettingsView(view) ? (
-          <SettingsNavigation view={view} user={{ name: displayName, avatar }} onNavigate={navigate} />
+          <SettingsNavigation
+            view={view}
+            user={{ name: displayName, avatar }}
+            showPlatformDebug={snapshot.user?.role === 'admin' || snapshot.user?.role === 'developer'}
+            onNavigate={navigate}
+          />
         ) : (
           <>
             <SidebarNavigation
               view={view}
               selectedKey={selectedNavigationKey}
+              debugOrganization={debugOrganization}
+              onExitDebugOrganization={onExitDebugOrganization}
               onNavigate={navigate}
               onOpenPlugin={onOpenPlugin}
             />

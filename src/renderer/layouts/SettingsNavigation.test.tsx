@@ -10,12 +10,13 @@ function renderNavigation(
   view: SettingsView,
   locale: SeedLocale,
   user?: { name?: string | null; avatar?: string | null },
+  showPlatformDebug = false,
 ) {
   const instance = i18next.createInstance()
   void instance.init({ resources: seedI18nResources, defaultNS: 'app', lng: locale, initAsync: false })
   return renderToStaticMarkup(
     <I18nextProvider i18n={instance}>
-      <SettingsNavigation view={view} user={user} onNavigate={() => {}} />
+      <SettingsNavigation view={view} user={user} showPlatformDebug={showPlatformDebug} onNavigate={() => {}} />
     </I18nextProvider>,
   )
 }
@@ -99,4 +100,24 @@ describe('Settings navigation categories', () => {
   it.each(['workbench', 'plugins', 'experience-tips'] as const)('keeps the main %s view outside settings', (view) => {
     expect(isSettingsView(view)).toBe(false)
   })
+
+  it.each(['zh-CN', 'en-US'] as const)(
+    'shows the Platform Debug group and Organization View item only when showPlatformDebug is true in %s',
+    (locale) => {
+      const labels = seedI18nResources[locale].app.nav
+      const escapeAttr = (value: string) => value.replace(/&/g, '&amp;')
+
+      const regularHtml = renderNavigation('settings', locale, { name: 'Normal User', avatar: null }, false)
+      expect(regularHtml).not.toContain(labels.platformDebug)
+      expect(regularHtml).not.toContain(labels.organizationDebug)
+
+      const staffHtml = renderNavigation('organization-debug-settings', locale, { name: 'Admin', avatar: null }, true)
+      expect(isSettingsView('organization-debug-settings')).toBe(true)
+      const platformDebug = staffHtml.match(
+        new RegExp(`<nav[^>]*aria-label="${escapeAttr(labels.platformDebug)}"[^>]*>(.*?)</nav>`),
+      )?.[1]
+      expect(platformDebug).toContain(labels.organizationDebug)
+      expect(platformDebug).toContain('bg-[var(--sidebar-item-active)] text-foreground')
+    },
+  )
 })

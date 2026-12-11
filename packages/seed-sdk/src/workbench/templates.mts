@@ -13,6 +13,7 @@ export type CreateAppTemplateInput = {
   icon?: string;
   template?: WorkbenchTemplateId;
   datasets?: string[];
+  datasetProviders?: Record<string, string>;
   capabilities?: string[];
   minSeedVersion?: string;
   refreshSeconds?: number;
@@ -914,6 +915,9 @@ export function generateWorkbenchAppFiles(input: CreateAppTemplateInput): Genera
     workbenchApiVersion: WORKBENCH_API_VERSION,
     minSeedVersion: input.minSeedVersion ?? '0.4.0',
     datasets: input.datasets ?? [],
+    ...(input.datasetProviders && Object.keys(input.datasetProviders).length
+      ? { datasetProviders: input.datasetProviders }
+      : {}),
     capabilities: input.capabilities ?? [],
     ...(input.refreshSeconds !== undefined ? { refreshSeconds: input.refreshSeconds } : {}),
   });

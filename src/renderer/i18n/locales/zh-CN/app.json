@@ -191,6 +191,8 @@
     "workbench": "工作台",
     "agent": "智能体",
     "externalAgents": "集成",
+    "platformDebug": "平台调试",
+    "organizationDebug": "组织视角",
     "plugins": "插件",
     "experience-tips": "技巧",
     "searchWorkbenchApps": "搜索工作台应用",
@@ -211,6 +213,8 @@
     "folderEmpty": "空文件夹",
     "emptyWorkbenchApps": "暂无工作台",
     "noMatchingWorkbenchApps": "没有匹配的工作台应用",
+    "debugOrgWorkspace": "组织工作台：{{name}}",
+    "exitDebugOrg": "退出",
     "activity": "活动记录",
     "settings": "设置",
     "usage": "积分用量",
@@ -943,6 +947,8 @@
     },
     "mention": {
       "datasetsGroup": "企业真实数据集",
+      "allProviders": "全部",
+      "providerSourcePrefix": "来源: {{name}}",
       "refresh": "刷新目录",
       "loading": "正在读取企业数据目录…",
       "noProviderTitle": "未检测到企业数据连接器",
@@ -1078,10 +1084,11 @@
       "tabPublish": "发布",
       "tabTeamShare": "团队分享",
       "refresh": "刷新",
+      "connectorTarget": "企业云端",
       "pluginDisabledTitle": "未启用企业云端插件",
-      "pluginDisabledDesc": "请先在「插件」中启用并登录 MotusAI Seed Edge",
-      "notConnectedTitle": "尚未登录 Seed Edge",
-      "notConnectedDesc": "请前往左侧「插件 → MotusAI Seed Edge」点击「登录并连接」完成授权",
+      "pluginDisabledDesc": "请先在「插件」中启用并登录企业连接器插件",
+      "notConnectedTitle": "尚未登录 {{name}}",
+      "notConnectedDesc": "请前往左侧「插件 → {{name}}」点击「登录并连接」完成授权",
       "sharedPreviewTitle": "正在使用同事分享的工作台",
       "sharedPreviewDesc": "当前数据与原工作台实时同步。如需按自己习惯调整界面，可复制一份归你所有，原工作台删除也不受影响",
       "copyAsMine": "复制为我的工作台",
@@ -1392,6 +1399,17 @@
       "migrateButton": "迁移到 Edge",
       "toastSuccess": "已将 {{tables}} 张本地旧表（{{rows}} 条记录）迁移至 Edge 托管业务表"
     }
+  },
+  "organizationDebug": {
+    "sectionTitle": "组织调试视角",
+    "currentOrgTitle": "当前组织",
+    "currentOrgDefaultDesc": "使用默认视角管理工作台与默认企业连接器，所有已安装组织插件保持独立运行",
+    "currentOrgActiveDesc": "已切换至「{{name}}」，本地工作台与默认企业连接器已隔离到该组织",
+    "defaultOption": "默认视角",
+    "isolationTitle": "隔离状态",
+    "isolationDesc": "本地工作台、构建会话与默认企业数据／云端发布连接器仅作用于「{{name}}」；各组织插件保持独立登录",
+    "exitButton": "退出调试",
+    "refresh": "刷新组织列表"
   },
   "startup": "正在启动…"
 }

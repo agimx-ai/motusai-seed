@@ -3,6 +3,7 @@ import {
   mountPluginViewSchema,
   pluginAuditRecordSchema,
   seedCatalogResponseSchema,
+  seedDebugOrganizationsResponseSchema,
   serverUrlSchema,
 } from './validation';
 
@@ -132,11 +133,42 @@ describe('seedCatalogResponseSchema', () => {
           ...response.items[0],
           visibility: 'organization',
           organization: { id: '091f5d72-686a-49e4-bd26-908524af83c3', name: 'Sinno' },
+          organizations: [
+            {
+              id: '091f5d72-686a-49e4-bd26-908524af83c3',
+              name: 'Sinno',
+              display_name: 'Sinno 数据网关',
+              description: null,
+              icon_url: '/api/v2/catalog/example/plugins/icon?org_id=1',
+              icon_dark_url: null,
+            },
+            {
+              id: '191f5d72-686a-49e4-bd26-908524af83c3',
+              name: 'Sinno VPN',
+              display_name: null,
+              description: 'VPN 通道',
+              icon_url: null,
+              icon_dark_url: null,
+            },
+          ],
         },
       ],
     };
     expect(seedCatalogResponseSchema.parse(enterprise).items[0]).toMatchObject({
       organization: { name: 'Sinno' },
+      organizations: [
+        {
+          id: '091f5d72-686a-49e4-bd26-908524af83c3',
+          name: 'Sinno',
+          displayName: 'Sinno 数据网关',
+          iconUrl: '/api/v2/catalog/example/plugins/icon?org_id=1',
+        },
+        {
+          id: '191f5d72-686a-49e4-bd26-908524af83c3',
+          name: 'Sinno VPN',
+          description: 'VPN 通道',
+        },
+      ],
     });
     expect(
       seedCatalogResponseSchema.safeParse({
@@ -144,5 +176,22 @@ describe('seedCatalogResponseSchema', () => {
         items: [{ ...enterprise.items[0], organization: null }],
       }).success,
     ).toBe(false);
+    expect(
+      seedDebugOrganizationsResponseSchema.parse({
+        items: [
+          {
+            id: '091f5d72-686a-49e4-bd26-908524af83c3',
+            name: '中研',
+            slug: 'sinno',
+            granted_plugin_count: 2,
+          },
+        ],
+      }).items[0],
+    ).toEqual({
+      id: '091f5d72-686a-49e4-bd26-908524af83c3',
+      name: '中研',
+      slug: 'sinno',
+      grantedPluginCount: 2,
+    });
   });
 });

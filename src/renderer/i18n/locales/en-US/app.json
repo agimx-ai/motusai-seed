@@ -191,6 +191,8 @@
     "workbench": "Workspace",
     "agent": "Agent",
     "externalAgents": "Integrations",
+    "platformDebug": "Platform Debug",
+    "organizationDebug": "Organization View",
     "plugins": "Plugins",
     "experience-tips": "Tips",
     "searchWorkbenchApps": "Search workspace apps",
@@ -211,6 +213,8 @@
     "folderEmpty": "Empty folder",
     "emptyWorkbenchApps": "No workbenches yet",
     "noMatchingWorkbenchApps": "No matching apps",
+    "debugOrgWorkspace": "Org workspace: {{name}}",
+    "exitDebugOrg": "Exit",
     "activity": "Activity log",
     "settings": "Settings",
     "usage": "Credit usage",
@@ -943,6 +947,8 @@
     },
     "mention": {
       "datasetsGroup": "Enterprise Live Datasets",
+      "allProviders": "All",
+      "providerSourcePrefix": "Source: {{name}}",
       "refresh": "Refresh",
       "loading": "Loading authorized enterprise datasets…",
       "noProviderTitle": "No enterprise data connector detected",
@@ -1078,10 +1084,11 @@
       "tabPublish": "Publish",
       "tabTeamShare": "Team Share",
       "refresh": "Refresh",
+      "connectorTarget": "Enterprise cloud",
       "pluginDisabledTitle": "Enterprise cloud plugin not enabled",
-      "pluginDisabledDesc": "Enable and sign in to MotusAI Seed Edge in Plugins first",
-      "notConnectedTitle": "Not signed in to Seed Edge",
-      "notConnectedDesc": "Go to Plugins → MotusAI Seed Edge and click Sign in & connect",
+      "pluginDisabledDesc": "Enable and sign in to an enterprise connector plugin in Plugins first",
+      "notConnectedTitle": "Not signed in to {{name}}",
+      "notConnectedDesc": "Go to Plugins → {{name}} and click Sign in & connect",
       "sharedPreviewTitle": "Using a colleague’s shared workbench",
       "sharedPreviewDesc": "Data stays synced in real time. To customize the interface for yourself, make a copy you own — deleting the original won’t affect yours",
       "copyAsMine": "Copy as my workbench",
@@ -1392,6 +1399,17 @@
       "migrateButton": "Migrate to Edge",
       "toastSuccess": "Migrated {{tables}} legacy tables ({{rows}} records) to Edge-managed collections"
     }
+  },
+  "organizationDebug": {
+    "sectionTitle": "Organization Debug View",
+    "currentOrgTitle": "Current organization",
+    "currentOrgDefaultDesc": "Use the default scope for workbenches and enterprise connectors; all installed organization plugins stay active independently",
+    "currentOrgActiveDesc": "Switched to “{{name}}”. Local workbenches and default enterprise connectors are isolated to this organization",
+    "defaultOption": "Default view",
+    "isolationTitle": "Isolation status",
+    "isolationDesc": "Local workbenches, build sessions, and default enterprise data/publish connectors are scoped to “{{name}}”; organization plugins keep independent logins",
+    "exitButton": "Exit debug",
+    "refresh": "Refresh organizations"
   },
   "startup": "Starting…"
 }

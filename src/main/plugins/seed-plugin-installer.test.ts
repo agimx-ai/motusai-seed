@@ -592,4 +592,54 @@ describe('Seed plugin installer', () => {
 
     await expect(installer.install(verified, { enabled: true })).rejects.toThrow('checksum mismatch');
   });
+
+  it('installs the same package as independent organization instances with isolated directories, runtime identities, and uninstalls', async () => {
+    const userData = await mkdtemp(join(tmpdir(), 'seed-installer-multi-org-test-'));
+    temporaryDirectories.push(userData);
+    const { installer } = createInstaller(userData);
+    const verified = {
+      manifest: resolvedManifest(),
+      packageSha256: 'a'.repeat(64),
+      files: packageFiles(manifestSource),
+    };
+    const instanceA = 'com.example.seed.clock.org-11111111-1111-4111-8111-111111111111';
+    const instanceB = 'com.example.seed.clock.org-22222222-2222-4222-8222-222222222222';
+
+    await installer.install(verified, {
+      instanceId: instanceA,
+      visibility: 'organization',
+      publisherType: 'official',
+      enabled: true,
+    });
+    await installer.install(verified, {
+      instanceId: instanceB,
+      visibility: 'organization',
+      publisherType: 'official',
+      enabled: true,
+    });
+
+    const installed = await installer.listInstalled();
+    expect(installed.map((item) => ({ id: item.id, sourcePackageId: item.sourcePackageId }))).toEqual([
+      { id: instanceA, sourcePackageId: 'com.example.seed.clock' },
+      { id: instanceB, sourcePackageId: 'com.example.seed.clock' },
+    ]);
+
+    const runtimes = await installer.listRuntimePlugins();
+    expect(runtimes.map((item) => ({ package_id: item.package_id, sdkId: item.sdk_manifest.id }))).toEqual([
+      { package_id: instanceA, sdkId: instanceA },
+      { package_id: instanceB, sdkId: instanceB },
+    ]);
+
+    await installer.syncEntitlements([{ plugin_id: 'com.example.seed.clock', visibility: 'organization' }]);
+    await installer.uninstall(instanceA);
+
+    const remaining = await installer.listInstalled();
+    expect(remaining.map((item) => item.id)).toEqual([instanceB]);
+    await expect(
+      readFile(join(userData, 'plugins/installed', instanceA, '1.0.0/manifest.json')),
+    ).rejects.toMatchObject({ code: 'ENOENT' });
+    await expect(
+      readFile(join(userData, 'plugins/installed', instanceB, '1.0.0/manifest.json')),
+    ).resolves.toBeInstanceOf(Buffer);
+  });
 });

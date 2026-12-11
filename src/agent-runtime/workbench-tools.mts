@@ -1212,6 +1212,11 @@ export function buildWorkbenchBuildTools(
         'Fetch a bounded read-only sample (up to 5 real rows) from an authorized enterprise dataset to inspect actual value formats, enums, date strings, and numeric units before writing useItems UI code.',
       parameters: Type.Object({
         datasetId: Type.String({ description: 'Dataset ID from [Referenced live enterprise datasets] or _runtime/data-catalog.md.' }),
+        providerPluginId: Type.Optional(
+          Type.String({
+            description: 'Optional enterprise connector plugin ID to disambiguate identical datasetId across organizations.',
+          }),
+        ),
         limit: Type.Optional(Type.Number({ description: 'Sample rows to inspect (1-5, default 5).' })),
         select: Type.Optional(Type.Array(Type.String(), { description: 'Optional subset of field names to project.' })),
         filters: Type.Optional(
@@ -1819,6 +1824,11 @@ export function buildWorkbenchCopilotTools(
       parameters: Type.Object({
         appId: Type.Optional(Type.String()),
         datasetId: Type.String({ description: 'Dataset ID from Authorized Data Catalog or @[dataset] mention.' }),
+        providerPluginId: Type.Optional(
+          Type.String({
+            description: 'Optional enterprise connector plugin ID to disambiguate identical datasetId across organizations.',
+          }),
+        ),
         limit: Type.Optional(Type.Number({ description: 'Sample rows to inspect (1-5, default 5).' })),
         select: Type.Optional(Type.Array(Type.String(), { description: 'Optional subset of field names to project.' })),
         filters: Type.Optional(
@@ -1850,6 +1860,11 @@ export function buildWorkbenchCopilotTools(
       parameters: Type.Object({
         appId: Type.Optional(Type.String()),
         datasetId: Type.String({ description: 'Dataset ID from Authorized Data Catalog or @[dataset] mention.' }),
+        providerPluginId: Type.Optional(
+          Type.String({
+            description: 'Optional enterprise connector plugin ID to disambiguate identical datasetId across organizations.',
+          }),
+        ),
         select: Type.Optional(Type.Array(Type.String({ description: 'Columns to project for detail queries.' }))),
         filters: Type.Optional(
           Type.Array(
@@ -1953,12 +1968,13 @@ export function buildWorkbenchCopilotTools(
         bypass_cache: Type.Optional(Type.Boolean({ description: 'Set true to bypass TTL cache and fetch live data.' })),
       }),
       execute: async (_id, params, signal) => {
-        const { appId, datasetId, ...query } = params;
+        const { appId, datasetId, providerPluginId, ...query } = params;
         return callTool(
           {
             type: 'dataset.query',
             appId: resolveAppId(appId) || 'builtin.copilot',
             datasetId,
+            ...(providerPluginId ? { providerPluginId } : {}),
             query,
           },
           signal,

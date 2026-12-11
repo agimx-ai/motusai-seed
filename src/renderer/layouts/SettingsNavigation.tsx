@@ -1,4 +1,4 @@
-import { ArrowLeft, Bell, Blocks, Bot, History, Keyboard, Plug, Settings } from 'lucide-react'
+import { ArrowLeft, Bell, Blocks, Bot, Building2, History, Keyboard, Plug, Settings } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { NavItem } from '../components/NavItem'
 import { UserAvatar } from '../components/UserAvatar'
@@ -7,10 +7,12 @@ import type { SettingsView } from '../lib/display'
 export function SettingsNavigation({
   view,
   user,
+  showPlatformDebug = false,
   onNavigate,
 }: {
   view: SettingsView
   user?: { name?: string | null; avatar?: string | null }
+  showPlatformDebug?: boolean
   onNavigate: (view: SettingsView | 'workbench') => void
 }) {
   const { t } = useTranslation()
@@ -48,5 +50,21 @@ export function SettingsNavigation({
       <NavItem size="compact" tone="foreground" iconSpacing="compact" active={view === 'plugin-settings'} icon={<Blocks size={16} strokeWidth={1.8} />} label={t('nav.plugins')} onClick={() => onNavigate('plugin-settings')} />
       <NavItem size="compact" tone="foreground" iconSpacing="compact" active={view === 'external-agent-settings'} icon={<Plug size={16} strokeWidth={1.8} />} label={t('nav.externalAgents')} onClick={() => onNavigate('external-agent-settings')} />
     </nav>
+    {showPlatformDebug && (
+      <>
+        <span className="mb-2 mt-5 px-1 text-[14px] font-medium text-muted-foreground">{t('nav.platformDebug')}</span>
+        <nav className="grid gap-px" aria-label={t('nav.platformDebug')}>
+          <NavItem
+            size="compact"
+            tone="foreground"
+            iconSpacing="compact"
+            active={view === 'organization-debug-settings'}
+            icon={<Building2 size={16} strokeWidth={1.8} />}
+            label={t('nav.organizationDebug')}
+            onClick={() => onNavigate('organization-debug-settings')}
+          />
+        </nav>
+      </>
+    )}
   </>
 }

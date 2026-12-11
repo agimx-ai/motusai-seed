@@ -44,8 +44,11 @@ import {
   MAX_WORKBENCH_DATASET_MENTIONS,
   datasetItemToAttachment,
   extractInlineDatasetIds,
-  filterDatasetsByQuery,
+  filterDatasetsForMention,
   formatDatasetTooltip,
+  formatInlineDatasetRef,
+  parseInlineDatasetRef,
+  resolveMentionProviders,
 } from './workbench-mentions';
 import { WorkbenchAttachmentTray } from './WorkbenchAttachmentTray';
 import { WorkbenchBuildModeToggle } from './WorkbenchBuildModeToggle';
@@ -128,12 +131,21 @@ export function WorkbenchNewHero({
   const selectedThinkingRef = useRef(selectedThinking);
   selectedThinkingRef.current = selectedThinking;
   const [attachments, setAttachments] = useState<WorkbenchAttachmentDraft[]>(initialDraft.attachments);
-  const [knownDatasetsById, setKnownDatasetsById] = useState<Record<string, WorkbenchDatasetCatalogItem>>(() =>
-    Object.fromEntries(initialDraft.selectedDatasets.map((d) => [d.datasetId, d])),
-  );
+  const [knownDatasetsById, setKnownDatasetsById] = useState<Record<string, WorkbenchDatasetCatalogItem>>(() => {
+    const map: Record<string, WorkbenchDatasetCatalogItem> = {};
+    for (const d of initialDraft.selectedDatasets) {
+      if (d.providerPluginId) {
+        map[formatInlineDatasetRef(d.datasetId, d.providerPluginId)] = d;
+      }
+      if (!map[d.datasetId]) map[d.datasetId] = d;
+    }
+    return map;
+  });
   const [mentionOpen, setMentionOpen] = useState(false);
   const [mentionMatch, setMentionMatch] = useState<PromptRichMentionMatch | null>(null);
+  const [mentionProviderId, setMentionProviderId] = useState<string | null>(null);
   const [mentionActiveIndex, setMentionActiveIndex] = useState(0);
+  const mentionWasOpenRef = useRef(false);
   const [slashActiveIndex, setSlashActiveIndex] = useState(0);
   const [slashDismissedQuery, setSlashDismissedQuery] = useState<string | null>(null);
   const [datasetCatalog, setDatasetCatalog] = useState<WorkbenchDatasetCatalogResult | null>(null);
@@ -253,14 +265,26 @@ export function WorkbenchNewHero({
   const selectedDatasets = useMemo(
     () =>
       referencedDatasetIds.flatMap((id) => {
-        const item = knownDatasetsById[id];
+        const item = knownDatasetsById[id] ?? knownDatasetsById[parseInlineDatasetRef(id).datasetId];
         return item ? [item] : [];
       }),
     [knownDatasetsById, referencedDatasetIds],
   );
+  const mentionProviders = useMemo(() => resolveMentionProviders(datasetCatalog), [datasetCatalog]);
+  const activeMentionProviderId =
+    mentionProviders.length > 1 &&
+    mentionProviderId &&
+    mentionProviders.some((provider) => provider.pluginId === mentionProviderId)
+      ? mentionProviderId
+      : null;
   const filteredDatasets = useMemo(
-    () => filterDatasetsByQuery(datasetCatalog?.datasets ?? [], mentionMatch?.query ?? ''),
-    [datasetCatalog?.datasets, mentionMatch?.query],
+    () =>
+      filterDatasetsForMention(
+        datasetCatalog?.datasets ?? [],
+        mentionMatch?.query ?? '',
+        activeMentionProviderId,
+      ),
+    [activeMentionProviderId, datasetCatalog?.datasets, mentionMatch?.query],
   );
   const slashMatch = useMemo(
     () => (!mentionOpen ? matchWorkbenchSlashQuery(prompt) : null),
@@ -300,7 +324,12 @@ export function WorkbenchNewHero({
         setKnownDatasetsById((prev) => {
           const next = { ...prev };
           for (const item of result.datasets) {
-            next[item.datasetId] = item;
+            if (item.providerPluginId) {
+              next[formatInlineDatasetRef(item.datasetId, item.providerPluginId)] = item;
+            }
+            if (!next[item.datasetId]) {
+              next[item.datasetId] = item;
+            }
           }
           return next;
         });
@@ -319,15 +348,21 @@ export function WorkbenchNewHero({
   const handleMentionMatch = useCallback(
     (match: PromptRichMentionMatch | null) => {
       if (match) {
+        const opening = !mentionWasOpenRef.current;
+        mentionWasOpenRef.current = true;
         setMentionMatch(match);
         setMentionActiveIndex(0);
         setMentionOpen(true);
-        if (!datasetCatalog && !datasetLoading) {
+        if ((opening || !datasetCatalog) && !datasetLoading) {
           void loadDatasetCatalog(false);
         }
       } else {
+        mentionWasOpenRef.current = false;
         setMentionMatch((prev) => {
-          if (prev) setMentionOpen(false);
+          if (prev) {
+            setMentionOpen(false);
+            setMentionProviderId(null);
+          }
           return null;
         });
       }
@@ -337,8 +372,12 @@ export function WorkbenchNewHero({
 
   const handleSelectDataset = useCallback(
     (item: WorkbenchDatasetCatalogItem) => {
+      const entityId =
+        mentionProviders.length > 1 && item.providerPluginId
+          ? formatInlineDatasetRef(item.datasetId, item.providerPluginId)
+          : item.datasetId;
       if (
-        !referencedDatasetIds.includes(item.datasetId) &&
+        !referencedDatasetIds.includes(entityId) &&
         referencedDatasetIds.length >= MAX_WORKBENCH_DATASET_MENTIONS
       ) {
         toast.warning(
@@ -346,22 +385,28 @@ export function WorkbenchNewHero({
         );
         return;
       }
-      setKnownDatasetsById((prev) => ({ ...prev, [item.datasetId]: item }));
+      setKnownDatasetsById((prev) => ({
+        ...prev,
+        [entityId]: item,
+        ...(!prev[item.datasetId] ? { [item.datasetId]: item } : {}),
+      }));
       editorRef.current?.insertInlineEntity(
-        { kind: 'dataset', id: item.datasetId, label: item.displayName },
+        { kind: 'dataset', id: entityId, label: item.displayName },
         mentionMatch,
       );
+      mentionWasOpenRef.current = false;
       setMentionMatch(null);
       setMentionOpen(false);
+      setMentionProviderId(null);
     },
-    [mentionMatch, referencedDatasetIds, t],
+    [mentionMatch, mentionProviders.length, referencedDatasetIds, t],
   );
 
   const getEntityTooltip = useCallback(
     (kind: 'dataset', id: string) => {
       if (kind !== 'dataset') return undefined;
-      const item = knownDatasetsById[id];
-      return item ? formatDatasetTooltip(item, t) : id;
+      const item = knownDatasetsById[id] ?? knownDatasetsById[parseInlineDatasetRef(id).datasetId];
+      return item ? formatDatasetTooltip(item, t) : parseInlineDatasetRef(id).datasetId;
     },
     [knownDatasetsById, t],
   );
@@ -658,8 +703,10 @@ export function WorkbenchNewHero({
             if (mentionOpen) {
               if (event.key === 'Escape') {
                 event.preventDefault();
+                mentionWasOpenRef.current = false;
                 setMentionOpen(false);
                 setMentionMatch(null);
+                setMentionProviderId(null);
                 return;
               }
               if (event.key === 'ArrowDown' && filteredDatasets.length > 0) {
@@ -790,13 +837,20 @@ export function WorkbenchNewHero({
                 catalog={datasetCatalog}
                 loading={datasetLoading}
                 selectedDatasetIds={selectedDatasetIds}
+                selectedProviderId={activeMentionProviderId}
+                onSelectedProviderChange={(next) => {
+                  setMentionProviderId(next);
+                  setMentionActiveIndex(0);
+                }}
                 activeIndex={mentionActiveIndex}
                 onActiveIndexChange={setMentionActiveIndex}
                 onSelect={handleSelectDataset}
                 onRefresh={() => void loadDatasetCatalog(true)}
                 onClose={() => {
+                  mentionWasOpenRef.current = false;
                   setMentionOpen(false);
                   setMentionMatch(null);
+                  setMentionProviderId(null);
                 }}
                 placement="bottom"
               />

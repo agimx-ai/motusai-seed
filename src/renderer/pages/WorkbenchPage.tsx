@@ -1901,9 +1901,15 @@ export function WorkbenchPage({
     });
 
     try {
-      const mentionedDatasets = (input.attachments ?? [])
-        .filter((item): item is Extract<WorkbenchBuildAttachment, { kind: 'dataset' }> => item.kind === 'dataset')
-        .map((item) => item.datasetId);
+      const mentionedDatasetAttachments = (input.attachments ?? []).filter(
+        (item): item is Extract<WorkbenchBuildAttachment, { kind: 'dataset' }> => item.kind === 'dataset',
+      );
+      const mentionedDatasets = mentionedDatasetAttachments.map((item) => item.datasetId);
+      const mentionedDatasetProviders = Object.fromEntries(
+        mentionedDatasetAttachments
+          .filter((item) => Boolean(item.providerPluginId))
+          .map((item) => [item.datasetId, item.providerPluginId!]),
+      );
       await window.motusSeed.workbenchCall({
         type: 'app.create',
         id: appId,
@@ -1911,6 +1917,9 @@ export function WorkbenchPage({
         description: '',
         template: 'blank',
         ...(mentionedDatasets.length > 0 ? { datasets: mentionedDatasets } : {}),
+        ...(Object.keys(mentionedDatasetProviders).length > 0
+          ? { datasetProviders: mentionedDatasetProviders }
+          : {}),
         ...(input.workbenchTheme && input.workbenchTheme.kind !== 'follow-app'
           ? { theme: input.workbenchTheme }
           : {}),

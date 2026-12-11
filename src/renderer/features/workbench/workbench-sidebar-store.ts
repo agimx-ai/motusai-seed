@@ -53,6 +53,7 @@ export type WorkbenchAppBadge = {
 };
 
 export type WorkbenchSidebarState = {
+  scopeKey: string;
   apps: readonly WorkbenchManifestAppEntry[];
   folders: readonly WorkbenchManifestFolderEntry[];
   activeAppId: string;
@@ -70,6 +71,7 @@ export type WorkbenchSidebarState = {
 };
 
 const EMPTY_STATE: WorkbenchSidebarState = {
+  scopeKey: 'default',
   apps: [],
   folders: [],
   activeAppId: '',
@@ -91,6 +93,13 @@ const MOUNTED_APPS_STORAGE_KEY = 'motusai.workbench.mountedApps.v1';
 const BACKGROUND_RUN_APPS_STORAGE_KEY = 'motusai.workbench.backgroundRunApps.v1';
 const COLLAPSED_FOLDERS_STORAGE_KEY = 'motusai.workbench.collapsedFolders.v1';
 const SORT_MODE_STORAGE_KEY = 'motusai.workbench.sortMode.v1';
+
+let currentScopeKey = 'default';
+let scopeGeneration = 0;
+
+function scopedStorageKey(baseKey: string): string {
+  return currentScopeKey === 'default' ? baseKey : `${baseKey}:${currentScopeKey}`;
+}
 
 function getEditingStorage(): Storage | null {
   try {
@@ -150,17 +159,17 @@ function writePersistedAppIdList(storageKey: string, ids: Iterable<string>): voi
 }
 
 function readPersistedEditingAppIds(): Set<string> {
-  return new Set(readPersistedAppIdList(EDITING_APPS_STORAGE_KEY));
+  return new Set(readPersistedAppIdList(scopedStorageKey(EDITING_APPS_STORAGE_KEY)));
 }
 
 function writePersistedEditingAppIds(ids: ReadonlySet<string>): void {
-  writePersistedAppIdList(EDITING_APPS_STORAGE_KEY, ids);
+  writePersistedAppIdList(scopedStorageKey(EDITING_APPS_STORAGE_KEY), ids);
 }
 
 const editingAppIds = readPersistedEditingAppIds();
 let state: WorkbenchSidebarState = {
   ...EMPTY_STATE,
-  backgroundRunAppIds: readPersistedAppIdList(BACKGROUND_RUN_APPS_STORAGE_KEY),
+  backgroundRunAppIds: readPersistedAppIdList(scopedStorageKey(BACKGROUND_RUN_APPS_STORAGE_KEY)),
 };
 const runningProfileKeys = new Set<string>();
 let runningPollTimer: ReturnType<typeof setInterval> | null = null;
@@ -305,7 +314,7 @@ export const workbenchSidebar = {
     const filteredMounted = state.mountedAppIds.filter((id) => existingIds.has(id));
     const filteredBackgroundRun = state.backgroundRunAppIds.filter((id) => existingIds.has(id));
     if (filteredBackgroundRun.length !== state.backgroundRunAppIds.length) {
-      writePersistedAppIdList(BACKGROUND_RUN_APPS_STORAGE_KEY, filteredBackgroundRun);
+      writePersistedAppIdList(scopedStorageKey(BACKGROUND_RUN_APPS_STORAGE_KEY), filteredBackgroundRun);
     }
     const nextCloudDirtyAppIds =
       snap.cloudDirtyAppIds !== undefined
@@ -335,16 +344,16 @@ export const workbenchSidebar = {
   },
 
   readCollapsedFolderIds(): string[] {
-    return readPersistedAppIdList(COLLAPSED_FOLDERS_STORAGE_KEY);
+    return readPersistedAppIdList(scopedStorageKey(COLLAPSED_FOLDERS_STORAGE_KEY));
   },
 
   writeCollapsedFolderIds(ids: Iterable<string>): void {
-    writePersistedAppIdList(COLLAPSED_FOLDERS_STORAGE_KEY, ids);
+    writePersistedAppIdList(scopedStorageKey(COLLAPSED_FOLDERS_STORAGE_KEY), ids);
   },
 
   readSortMode(): WorkbenchSortMode {
     const storage = getEditingStorage();
-    const raw = storage?.getItem(SORT_MODE_STORAGE_KEY);
+    const raw = storage?.getItem(scopedStorageKey(SORT_MODE_STORAGE_KEY));
     return raw === 'manual' || raw === 'name' || raw === 'recent' ? raw : 'recent';
   },
 
@@ -352,7 +361,7 @@ export const workbenchSidebar = {
     const storage = getEditingStorage();
     if (!storage) return;
     try {
-      storage.setItem(SORT_MODE_STORAGE_KEY, mode);
+      storage.setItem(scopedStorageKey(SORT_MODE_STORAGE_KEY), mode);
     } catch {
       // Ignore storage quota or sandbox restrictions.
     }
@@ -547,7 +556,7 @@ export const workbenchSidebar = {
     const nextIds = enabled
       ? [...state.backgroundRunAppIds, appId]
       : state.backgroundRunAppIds.filter((id) => id !== appId);
-    writePersistedAppIdList(BACKGROUND_RUN_APPS_STORAGE_KEY, nextIds);
+    writePersistedAppIdList(scopedStorageKey(BACKGROUND_RUN_APPS_STORAGE_KEY), nextIds);
     state = { ...state, backgroundRunAppIds: nextIds };
     emit();
   },
@@ -726,29 +735,60 @@ export const workbenchSidebar = {
   },
 
   readPersistedMountedAppIds(): string[] {
-    return readPersistedAppIdList(MOUNTED_APPS_STORAGE_KEY);
+    return readPersistedAppIdList(scopedStorageKey(MOUNTED_APPS_STORAGE_KEY));
   },
 
   writePersistedMountedAppIds(ids: readonly string[]): void {
-    writePersistedAppIdList(MOUNTED_APPS_STORAGE_KEY, ids);
+    writePersistedAppIdList(scopedStorageKey(MOUNTED_APPS_STORAGE_KEY), ids);
+  },
+
+  setScope(scopeKey: string): void {
+    const normalized = scopeKey.trim() || 'default';
+    if (normalized === currentScopeKey) return;
+    currentScopeKey = normalized;
+    scopeGeneration += 1;
+    refreshPromise = null;
+    runningProfileKeys.clear();
+    pollingRunning = false;
+    stopRunningPollTimer();
+    editingAppIds.clear();
+    for (const id of readPersistedEditingAppIds()) {
+      editingAppIds.add(id);
+    }
+    const persistedBg = readPersistedAppIdList(scopedStorageKey(BACKGROUND_RUN_APPS_STORAGE_KEY));
+    state = {
+      ...EMPTY_STATE,
+      scopeKey: currentScopeKey,
+      backgroundRunAppIds: persistedBg,
+    };
+    pendingAction = null;
+    emit();
+    if (typeof window !== 'undefined' && typeof window.motusSeed?.workbenchCall === 'function') {
+      void workbenchSidebar.refresh();
+    }
   },
 
   async refresh(): Promise<void> {
     if (typeof window === 'undefined' || typeof window.motusSeed?.workbenchCall !== 'function') return;
     if (refreshPromise) return refreshPromise;
+    const gen = scopeGeneration;
     refreshPromise = window.motusSeed
       .workbenchCall<WorkbenchSnapshot>({ type: 'snapshot' })
       .then((snap) => {
+        if (gen !== scopeGeneration) return;
         workbenchSidebar.syncFromSnapshot(snap);
       })
       .catch(() => {
+        if (gen !== scopeGeneration) return;
         if (!state.loaded) {
           state = { ...state, loaded: true };
           emit();
         }
       })
       .finally(() => {
-        refreshPromise = null;
+        if (gen === scopeGeneration) {
+          refreshPromise = null;
+        }
       });
     return refreshPromise;
   },
@@ -815,6 +855,10 @@ export const workbenchSidebar = {
 
   /** Reset store for deterministic unit tests. */
   resetForTest(next?: Partial<WorkbenchSidebarState>, options?: { keepPersisted?: boolean }): void {
+    const prevScopeKey = currentScopeKey;
+    currentScopeKey = 'default';
+    scopeGeneration += 1;
+    refreshPromise = null;
     runningProfileKeys.clear();
     pollingRunning = false;
     stopRunningPollTimer();
@@ -825,11 +869,19 @@ export const workbenchSidebar = {
       }
     } else {
       const storage = getEditingStorage();
-      storage?.removeItem(EDITING_APPS_STORAGE_KEY);
-      storage?.removeItem(MOUNTED_APPS_STORAGE_KEY);
-      storage?.removeItem(BACKGROUND_RUN_APPS_STORAGE_KEY);
-      storage?.removeItem(COLLAPSED_FOLDERS_STORAGE_KEY);
-      storage?.removeItem(SORT_MODE_STORAGE_KEY);
+      const baseKeys = [
+        EDITING_APPS_STORAGE_KEY,
+        MOUNTED_APPS_STORAGE_KEY,
+        BACKGROUND_RUN_APPS_STORAGE_KEY,
+        COLLAPSED_FOLDERS_STORAGE_KEY,
+        SORT_MODE_STORAGE_KEY,
+      ];
+      for (const baseKey of baseKeys) {
+        storage?.removeItem(baseKey);
+        if (prevScopeKey !== 'default') {
+          storage?.removeItem(`${baseKey}:${prevScopeKey}`);
+        }
+      }
     }
     if (next?.runningAppIds) {
       for (const appId of next.runningAppIds) {
@@ -837,7 +889,7 @@ export const workbenchSidebar = {
       }
     }
     const persistedBg = options?.keepPersisted
-      ? readPersistedAppIdList(BACKGROUND_RUN_APPS_STORAGE_KEY)
+      ? readPersistedAppIdList(scopedStorageKey(BACKGROUND_RUN_APPS_STORAGE_KEY))
       : [];
     state = {
       ...EMPTY_STATE,

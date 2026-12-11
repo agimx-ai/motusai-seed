@@ -268,7 +268,7 @@ function buildPromptAttachmentsPayload(
           : '';
       datasetMentionBlocks.push(
         [
-          `- dataset_id="${item.datasetId}" name="${safeName}" source="${item.sourceKind || 'enterprise'}" cache_policy="${cacheLabel}" operations=[${(item.operations ?? ['read']).join(',')}]`,
+          `- dataset_id="${item.datasetId}" name="${safeName}" source="${item.sourceKind || 'enterprise'}" cache_policy="${cacheLabel}" operations=[${(item.operations ?? ['read']).join(',')}]${item.providerPluginId ? ` provider_plugin_id="${item.providerPluginId}"` : ''}${item.providerName ? ` provider="${item.providerName.replace(/"/g, "'")}"` : ''}`,
           ...(item.description ? [`  description: ${item.description}`] : []),
           ...(fieldSummary ? [`  fields: ${fieldSummary}`] : []),
           ...(relationSummary ? [`  relations: ${relationSummary}`] : []),

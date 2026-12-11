@@ -19,8 +19,13 @@ export type DraftWorkbenchCoordinatorDeps = {
     description?: string;
     icon?: string;
     referencedDatasets: string[];
-  }) => Promise<{ workbenchId: string; status: 'draft' | 'active' | 'archived'; webUrl?: string } | null>;
-  deleteDraft?: (workbenchId: string) => Promise<void>;
+  }) => Promise<{
+    workbenchId: string;
+    status: 'draft' | 'active' | 'archived';
+    webUrl?: string;
+    providerPluginId?: string;
+  } | null>;
+  deleteDraft?: (workbenchId: string, providerPluginId?: string) => Promise<void>;
 };
 
 export type DraftWorkbenchCoordinator = ((
@@ -70,7 +75,7 @@ export function createDraftWorkbenchCoordinator(deps: DraftWorkbenchCoordinatorD
     if (!stillPresent) {
       resolvedCache.delete(appId);
       // Local app was deleted while createDraft was in flight: clean up the newly created orphan draft.
-      await deps.deleteDraft?.(created.workbenchId).catch(() => undefined);
+      await deps.deleteDraft?.(created.workbenchId, created.providerPluginId).catch(() => undefined);
       return { kind: 'app_not_found' };
     }
 
@@ -84,6 +89,7 @@ export function createDraftWorkbenchCoordinator(deps: DraftWorkbenchCoordinatorD
       headSeq: 0,
       isFork: false,
       ...(created.webUrl ? { webUrl: created.webUrl } : {}),
+      ...(created.providerPluginId ? { providerPluginId: created.providerPluginId } : {}),
     };
     latestManifest.apps = latestManifest.apps.map((item) =>
       item.id === appId ? { ...item, cloud: draftBinding, updatedAt: new Date().toISOString() } : item,

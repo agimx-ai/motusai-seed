@@ -32,6 +32,21 @@ export type WorkbenchDatasetRelation = {
   description?: string;
 };
 
+export type WorkbenchDatasetCatalogProvider = {
+  pluginId: string;
+  displayName: string;
+  organizationId?: string;
+  organizationName?: string;
+  datasetCount: number;
+};
+
+export type WorkbenchCloudProviderInfo = {
+  pluginId: string;
+  displayName: string;
+  organizationId?: string;
+  organizationName?: string;
+};
+
 export type WorkbenchDatasetCatalogItem = {
   datasetId: string;
   displayName: string;
@@ -55,12 +70,15 @@ export type WorkbenchDatasetCatalogItem = {
   maxPageSize?: number;
   providerPluginId: string;
   providerName?: string;
+  providerOrganizationId?: string;
+  providerOrganizationName?: string;
   factoryName?: string;
 };
 
 export type WorkbenchDatasetCatalogResult = {
   status: 'ready' | 'no_provider' | 'disconnected' | 'error';
   datasets: WorkbenchDatasetCatalogItem[];
+  providers?: WorkbenchDatasetCatalogProvider[];
   relations?: WorkbenchDatasetRelation[];
   fetchedAt?: string;
   factoryName?: string;
@@ -356,6 +374,13 @@ export type SeedAgentToolMeta = {
   pluginId?: string;
 };
 
+export type SeedDebugCatalogOrganization = {
+  id: string;
+  name: string;
+  slug?: string;
+  grantedPluginCount?: number;
+};
+
 export type SeedSnapshot = {
   announcements?: import('./announcements').SeedAnnouncement[];
   companionDiscoveries?: import('./companion-discoveries').CompanionDiscovery[];
@@ -377,6 +402,8 @@ export type SeedSnapshot = {
   agentToolMeta?: Record<string, SeedAgentToolMeta>;
   installedPluginsStatus: 'loading' | 'ready' | 'error';
   catalogPlugins: SeedCatalogPlugin[];
+  catalogOrganizations?: SeedDebugCatalogOrganization[];
+  pluginDebugOrganizationId?: string | null;
   pluginCatalogStatus: 'loading' | 'ready' | 'error';
   pluginCatalogError?: string;
   pluginUpdates?: { running: boolean; result?: PluginUpdateResult };
@@ -426,8 +453,10 @@ export type LocalClientAuthorization = {
 
 export type SeedInstalledPlugin = {
   id: string;
+  sourcePackageId?: string;
   kind?: SeedPluginKind;
   visibility: 'public' | 'organization';
+  organization?: { id: string; name: string } | null;
   name: SeedLocalizedText;
   description: SeedLocalizedText;
   labels: SeedPluginLabel[];
@@ -448,11 +477,24 @@ export type SeedInstalledPlugin = {
   installedAt?: string;
 };
 
+export type SeedCatalogPluginOrganization = {
+  id: string;
+  name: string;
+  displayName?: string;
+  description?: string;
+  pluginName?: SeedLocalizedText;
+  pluginDescription?: SeedLocalizedText;
+  iconUrl?: string;
+  iconDarkUrl?: string;
+};
+
 export type SeedCatalogPlugin = {
   id: string;
+  sourcePackageId?: string;
   kind?: SeedPluginKind;
   visibility: 'public' | 'organization';
   organization: { id: string; name: string } | null;
+  organizations?: SeedCatalogPluginOrganization[];
   name: SeedLocalizedText;
   description: SeedLocalizedText;
   readme?: SeedLocalizedText;
@@ -647,6 +689,7 @@ export type SeedApi = {
   refreshPluginCatalog(): Promise<SeedCatalogPlugin[]>;
   loadMorePluginCatalog(): Promise<SeedCatalogPlugin[]>;
   searchPluginCatalog(query: string, cursor?: string): Promise<SeedCatalogPage>;
+  setPluginDebugOrganization(organizationId: string | null): Promise<void>;
   installPlugin(pluginId: string, version: string): Promise<boolean>;
   updateAllPlugins(): Promise<void>;
   cancelPluginInstall(pluginId: string): Promise<boolean>;
@@ -859,6 +902,7 @@ export const ipcChannels = {
   refreshPluginCatalog: 'seed:plugins:refresh-catalog',
   loadMorePluginCatalog: 'seed:plugins:load-more-catalog',
   searchPluginCatalog: 'seed:plugins:search-catalog',
+  setPluginDebugOrganization: 'seed:plugins:set-debug-organization',
   installPlugin: 'seed:plugins:install',
   updateAllPlugins: 'seed:plugins:update-all',
   cancelPluginInstall: 'seed:plugins:cancel-install',

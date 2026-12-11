@@ -71,11 +71,15 @@ function SidebarNavigationLabel({ title }: { title: string }) {
 export function SidebarNavigation({
   view,
   selectedKey,
+  debugOrganization,
+  onExitDebugOrganization,
   onNavigate,
   onOpenPlugin,
 }: {
   view: View;
   selectedKey?: string;
+  debugOrganization?: { id: string; name: string } | null;
+  onExitDebugOrganization?: () => void;
   onNavigate(view: Exclude<View, 'plugin-view'>): void;
   onOpenPlugin(entry: PluginSidebarEntry): void;
 }) {
@@ -97,6 +101,14 @@ export function SidebarNavigation({
   useEffect(() => {
     if (searchOpen) searchInputRef.current?.focus();
   }, [searchOpen]);
+
+  useEffect(() => {
+    setSortMode(workbenchSidebar.readSortMode());
+    setCollapsedFolderIds(new Set(workbenchSidebar.readCollapsedFolderIds()));
+    setSearchQuery('');
+    setSearchOpen(false);
+    setNewFolderDraft(null);
+  }, [workbenchState.scopeKey]);
 
   useEffect(() => {
     if (view !== 'plugin-view' || !selectedKey) return;
@@ -451,6 +463,27 @@ export function SidebarNavigation({
           </Tooltip>
         </div>
       </div>
+
+      {/* Active Debug Organization Indicator */}
+      {debugOrganization && (
+        <div
+          data-slot="workbench-debug-org-banner"
+          className="mb-1.5 flex shrink-0 items-center justify-between gap-1.5 rounded-lg border border-border/70 bg-[var(--sidebar-item-active)] px-2.5 py-1 text-[11px] text-foreground"
+        >
+          <span className="min-w-0 truncate font-medium" title={debugOrganization.name}>
+            {t('nav.debugOrgWorkspace', { name: debugOrganization.name })}
+          </span>
+          {onExitDebugOrganization && (
+            <button
+              type="button"
+              onClick={onExitDebugOrganization}
+              className="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground transition-colors hover:bg-background/60 hover:text-foreground focus-visible:outline-none"
+            >
+              {t('nav.exitDebugOrg')}
+            </button>
+          )}
+        </div>
+      )}
 
       {/* Inline Search Input */}
       {searchOpen && (

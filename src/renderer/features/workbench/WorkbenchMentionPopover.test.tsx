@@ -128,4 +128,183 @@ describe('WorkbenchMentionPopover', () => {
     fireEvent.pointerDown(document.body);
     expect(onClose).toHaveBeenCalledTimes(1);
   });
+
+  it('shows branded provider display name for single connector and supports multi-provider grouping and filtering', async () => {
+    const i18n = await createTestI18n();
+    const onActiveIndexChange = vi.fn();
+    const onSelect = vi.fn();
+    const onRefresh = vi.fn();
+    const onClose = vi.fn();
+
+    const singleProviderCatalog: WorkbenchDatasetCatalogResult = {
+      status: 'ready',
+      factoryName: 'MotusAI Seed Edge',
+      providers: [
+        {
+          pluginId: 'com.motusai.seed.edge.org-sinno',
+          displayName: 'Sinno 数据网关',
+          organizationId: 'sinno',
+          organizationName: 'Sinno',
+          datasetCount: 1,
+        },
+      ],
+      datasets: [
+        {
+          datasetId: 'erp_bom',
+          displayName: 'ERP BOM信息',
+          description: 'BOM 明细',
+          cachePolicy: { kind: 'no_store' },
+          operations: ['read'],
+          providerPluginId: 'com.motusai.seed.edge.org-sinno',
+          providerName: 'Sinno 数据网关',
+          providerOrganizationName: 'Sinno',
+          fields: [{ name: 'id', label: '主键', type: 'string' }],
+        },
+      ],
+    };
+
+    const view = render(
+      <I18nextProvider i18n={i18n}>
+        <TooltipProvider>
+          <WorkbenchMentionPopover
+            open={false}
+            query=""
+            catalog={singleProviderCatalog}
+            loading={false}
+            selectedDatasetIds={new Set()}
+            activeIndex={0}
+            onActiveIndexChange={onActiveIndexChange}
+            onSelect={onSelect}
+            onRefresh={onRefresh}
+            onClose={onClose}
+          />
+        </TooltipProvider>
+      </I18nextProvider>,
+    );
+
+    expect(document.querySelector('[data-slot="mention-popover-panel"]')).toBeNull();
+
+    view.rerender(
+      <I18nextProvider i18n={i18n}>
+        <TooltipProvider>
+          <WorkbenchMentionPopover
+            open={true}
+            query=""
+            catalog={singleProviderCatalog}
+            loading={false}
+            selectedDatasetIds={new Set()}
+            activeIndex={0}
+            onActiveIndexChange={onActiveIndexChange}
+            onSelect={onSelect}
+            onRefresh={onRefresh}
+            onClose={onClose}
+          />
+        </TooltipProvider>
+      </I18nextProvider>,
+    );
+
+    const panel = document.querySelector('[data-slot="mention-popover-panel"]') as HTMLElement;
+    expect(panel.textContent).toContain('Sinno 数据网关');
+    expect(panel.textContent).not.toContain('MotusAI Seed Edge');
+    expect(document.querySelector('[data-slot="mention-provider-tabs"]')).toBeNull();
+
+    const multiProviderCatalog: WorkbenchDatasetCatalogResult = {
+      status: 'ready',
+      factoryName: 'MotusAI Seed Edge',
+      providers: [
+        {
+          pluginId: 'com.motusai.seed.edge.org-agimx',
+          displayName: 'MotusAI Seed Edge',
+          organizationId: 'agimx',
+          organizationName: 'Agimx',
+          datasetCount: 1,
+        },
+        {
+          pluginId: 'com.motusai.seed.edge.org-sinno',
+          displayName: 'Sinno 数据网关',
+          organizationId: 'sinno',
+          organizationName: 'Sinno',
+          datasetCount: 1,
+        },
+      ],
+      datasets: [
+        {
+          datasetId: 'sales_order',
+          displayName: 'B2B销售数据',
+          description: 'Agimx 销售',
+          cachePolicy: { kind: 'no_store' },
+          operations: ['read'],
+          providerPluginId: 'com.motusai.seed.edge.org-agimx',
+          providerName: 'MotusAI Seed Edge',
+          providerOrganizationName: 'Agimx',
+          fields: [{ name: 'id', label: '主键', type: 'string' }],
+        },
+        {
+          datasetId: 'sales_order',
+          displayName: 'ERP BOM信息',
+          description: 'Sinno BOM',
+          cachePolicy: { kind: 'no_store' },
+          operations: ['read'],
+          providerPluginId: 'com.motusai.seed.edge.org-sinno',
+          providerName: 'Sinno 数据网关',
+          providerOrganizationName: 'Sinno',
+          fields: [{ name: 'id', label: '主键', type: 'string' }],
+        },
+      ],
+    };
+
+    view.rerender(
+      <I18nextProvider i18n={i18n}>
+        <TooltipProvider>
+          <WorkbenchMentionPopover
+            open={true}
+            query=""
+            catalog={multiProviderCatalog}
+            loading={false}
+            selectedDatasetIds={new Set()}
+            activeIndex={0}
+            onActiveIndexChange={onActiveIndexChange}
+            onSelect={onSelect}
+            onRefresh={onRefresh}
+            onClose={onClose}
+          />
+        </TooltipProvider>
+      </I18nextProvider>,
+    );
+
+    expect(document.querySelector('[data-slot="mention-provider-tabs"]')).not.toBeNull();
+    expect(document.querySelectorAll('[data-slot="mention-provider-group-header"]')).toHaveLength(2);
+    expect(screen.getAllByRole('option')).toHaveLength(2);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Sinno 数据网关' }));
+    expect(document.querySelectorAll('[data-slot="mention-provider-group-header"]')).toHaveLength(0);
+    const sinnoOptions = screen.getAllByRole('option');
+    expect(sinnoOptions).toHaveLength(1);
+    expect(sinnoOptions[0]?.textContent).toContain('ERP BOM信息');
+
+    // Switch back to All and verify scoped selection only marks the exact provider option with identical datasetId
+    fireEvent.click(screen.getByRole('button', { name: '全部' }));
+    view.rerender(
+      <I18nextProvider i18n={i18n}>
+        <TooltipProvider>
+          <WorkbenchMentionPopover
+            open={true}
+            query=""
+            catalog={multiProviderCatalog}
+            loading={false}
+            selectedDatasetIds={new Set(['sales_order@com.motusai.seed.edge.org-sinno'])}
+            activeIndex={0}
+            onActiveIndexChange={onActiveIndexChange}
+            onSelect={onSelect}
+            onRefresh={onRefresh}
+            onClose={onClose}
+          />
+        </TooltipProvider>
+      </I18nextProvider>,
+    );
+    const allOptions = screen.getAllByRole('option');
+    expect(allOptions).toHaveLength(2);
+    expect(allOptions[0]?.getAttribute('aria-selected')).toBe('false');
+    expect(allOptions[1]?.getAttribute('aria-selected')).toBe('true');
+  });
 });

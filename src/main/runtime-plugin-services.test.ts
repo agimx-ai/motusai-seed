@@ -141,6 +141,37 @@ describe('generic plugin SDK brokers', () => {
 
       runtime.installedPlugins = [{ id: 'com.example.one', source: 'development' }];
       await expect(call('one', 'seed.managed-config', { operation: 'read' })).resolves.toBeNull();
+
+      // Bare development plugins stay unmanaged even when a debug organization is active
+      runtime.user = { id: 'u-admin', role: 'admin' };
+      runtime.activeDebugOrganizationId = '11111111-1111-4111-8111-111111111111';
+      await expect(call('one', 'seed.managed-config', { operation: 'read' })).resolves.toBeNull();
+
+      // Organization-scoped derived development instances receive their own organization's managed_config
+      const scopedDevId = 'com.example.one.org-11111111-1111-4111-8111-111111111111';
+      runtime.runtimePlugins.push({
+        ...runtime.runtimePlugins[0],
+        package_id: scopedDevId,
+      });
+      runtime.installedPlugins = [{ id: scopedDevId, source: 'development' }];
+      runtime.pluginManagedEntitlements.set(scopedDevId, {
+        organizationId: '11111111-1111-4111-8111-111111111111',
+        organizationName: 'Plant A',
+        revision: 'rev-1',
+        signature: '11111111-1111-4111-8111-111111111111:rev-1',
+        values: { origin: 'https://edge.a.internal', allowCustomOrigin: false },
+      });
+      const callScoped = () =>
+        runtime.invokePluginBroker(scopedDevId, 'seed.managed-config', { operation: 'read' });
+      await expect(callScoped()).resolves.toEqual({
+        organizationId: '11111111-1111-4111-8111-111111111111',
+        organizationName: 'Plant A',
+        revision: 'rev-1',
+        values: { origin: 'https://edge.a.internal', allowCustomOrigin: false },
+      });
+
+      runtime.user = undefined;
+      runtime.activeDebugOrganizationId = null;
       runtime.installedPlugins = [];
 
       runtime.pluginIsAuthorized.mockReturnValue(false);
@@ -658,5 +689,174 @@ describe('generic plugin SDK brokers', () => {
         answer: 'Option A',
       }),
     ).rejects.toMatchObject({ code: 'invalid_request' });
+  });
+
+  it('routes colliding dataset queries and workbench_cloud operations strictly to the intended org connector', async () => {
+    const agimxId = 'com.motusai.seed.edge.org-agimx';
+    const sinnoId = 'com.motusai.seed.edge.org-sinno';
+    const invokePluginCapability = vi.fn(async (_caller: string, payload: Record<string, unknown>) => {
+      if (payload.method === 'get_catalog') {
+        const isSinno = payload.provider_plugin_id === sinnoId;
+        return {
+          schema_version: 1,
+          factory_name: 'MotusAI Seed Edge',
+          generated_at: '2026-12-11T00:00:00.000Z',
+          datasets: [
+            {
+              dataset_id: 'sales_order',
+              display_name: isSinno ? '中研销售' : 'Agimx 销售',
+              description: '',
+              fields: [{ name: 'id', label: 'ID', type: 'string' }],
+              operations: ['read'],
+              cache_policy: { kind: 'no_store' },
+            },
+            ...(isSinno
+              ? [
+                  {
+                    dataset_id: 'sinno_bom',
+                    display_name: '中研BOM',
+                    description: '',
+                    fields: [{ name: 'id', label: 'ID', type: 'string' }],
+                    operations: ['read'],
+                    cache_policy: { kind: 'no_store' },
+                  },
+                ]
+              : []),
+          ],
+          relations: isSinno
+            ? [
+                {
+                  from_dataset_id: 'sales_order',
+                  from_field: 'id',
+                  to_dataset_id: 'sinno_bom',
+                  to_field: 'id',
+                  cardinality: 'one_to_many',
+                  label: 'Sinno 关联',
+                },
+              ]
+            : [],
+        };
+      }
+      return {
+        dataset_id: (payload.arguments as { datasetId?: string } | undefined)?.datasetId ?? 'sales_order',
+        rows: [{ provider: payload.provider_plugin_id }],
+        total: 1,
+        has_more: false,
+      };
+    });
+
+    const runtime = Object.assign(Object.create(SeedRuntime.prototype), {
+      runtimePlugins: [
+        { package_id: agimxId, api_version: 2, name: { en_US: 'MotusAI Seed Edge', zh_Hans: 'MotusAI Seed Edge' } },
+        { package_id: sinnoId, api_version: 2, name: { en_US: 'MotusAI Seed Edge', zh_Hans: 'MotusAI Seed Edge' } },
+      ],
+      installedPlugins: [
+        {
+          id: agimxId,
+          visibility: 'organization',
+          organization: { id: 'agimx', name: 'Agimx' },
+          name: { en_US: 'MotusAI Seed Edge', zh_Hans: 'MotusAI Seed Edge' },
+        },
+        {
+          id: sinnoId,
+          visibility: 'organization',
+          organization: { id: 'sinno', name: 'Sinno' },
+          name: { en_US: 'Sinno 数据网关', zh_Hans: 'Sinno 数据网关' },
+        },
+      ],
+      pluginManagedEntitlements: new Map([
+        [agimxId, { organizationId: 'agimx', organizationName: 'Agimx', displayName: 'MotusAI Seed Edge' }],
+        [sinnoId, { organizationId: 'sinno', organizationName: 'Sinno', displayName: 'Sinno 数据网关' }],
+      ]),
+      debugCatalogOrganizations: [],
+      mentionedDatasetProviders: new Map(),
+      appDatasetProviders: new Map(),
+      workbenchDatasetCatalogCache: null,
+      activeWorkbenchCloudPluginId: null,
+      startupPluginsReady: Promise.resolve(),
+      waitForPluginServices: vi.fn(async () => undefined),
+      pluginIsAuthorized: vi.fn(() => true),
+      isPlatformStaff: () => false,
+      activeDebugOrganizationId: null,
+      pluginCapabilityCatalog: {
+        capabilities: () => [
+          { id: 'enterprise_data', methods: [{ name: 'get_catalog' }, { name: 'query_dataset' }] },
+          { id: 'workbench_cloud', methods: [{ name: 'list_workbenches' }] },
+        ],
+      },
+      connector: { invokePluginCapability },
+      workbenchRuntime: { call: vi.fn(async () => undefined) },
+      store: { languagePreference: () => 'zh-CN' },
+      diagnostics: { record: vi.fn() },
+    });
+
+    const catalog = await runtime.workbenchListDatasets({ refresh: true });
+    expect(catalog.datasets.map((d: { providerPluginId: string; datasetId: string }) => `${d.providerPluginId}:${d.datasetId}`)).toEqual([
+      `${agimxId}:sales_order`,
+      `${sinnoId}:sales_order`,
+      `${sinnoId}:sinno_bom`,
+    ]);
+    // Per-provider relation isolation: Agimx's sales_order must NOT inherit Sinno's sales_order -> sinno_bom relation
+    const agimxSales = catalog.datasets.find((d: { providerPluginId: string; datasetId: string }) => d.providerPluginId === agimxId);
+    const sinnoSales = catalog.datasets.find((d: { providerPluginId: string; datasetId: string }) => d.providerPluginId === sinnoId && d.datasetId === 'sales_order');
+    expect(agimxSales.relations).toBeUndefined();
+    expect(sinnoSales.relations).toHaveLength(1);
+
+    const invokeWorkbenchHost = Reflect.get(SeedRuntime.prototype, 'invokeWorkbenchHostService').bind(runtime);
+    // 1. Explicit provider_plugin_id selects Sinno even though Agimx is first
+    await invokeWorkbenchHost('seed.workbench.dataset.query', {
+      dataset_id: 'sales_order',
+      provider_plugin_id: sinnoId,
+      query: {},
+    });
+    expect(invokePluginCapability).toHaveBeenLastCalledWith(
+      'builtin.workbench',
+      expect.objectContaining({ provider_plugin_id: sinnoId, capability: 'enterprise_data', method: 'query_dataset' }),
+      ['builtin.workbench'],
+    );
+
+    // 2. preferred_provider_plugin_id disambiguates when explicit ID is absent
+    await invokeWorkbenchHost('seed.workbench.dataset.query', {
+      dataset_id: 'sales_order',
+      preferred_provider_plugin_id: sinnoId,
+      query: {},
+    });
+    expect(invokePluginCapability).toHaveBeenLastCalledWith(
+      'builtin.workbench',
+      expect.objectContaining({ provider_plugin_id: sinnoId, capability: 'enterprise_data', method: 'query_dataset' }),
+      ['builtin.workbench'],
+    );
+
+    // 3. Mention tracker disambiguates subsequent queries when neither explicit nor preferred hint is set
+    runtime.mentionedDatasetProviders.set('sales_order', sinnoId);
+    await invokeWorkbenchHost('seed.workbench.dataset.query', {
+      dataset_id: 'sales_order',
+      query: {},
+    });
+    expect(invokePluginCapability).toHaveBeenLastCalledWith(
+      'builtin.workbench',
+      expect.objectContaining({ provider_plugin_id: sinnoId, capability: 'enterprise_data', method: 'query_dataset' }),
+      ['builtin.workbench'],
+    );
+
+    // 4. Explicit workbench_cloud providerPluginId routes cleanly and never falls back to another org when missing
+    await invokeWorkbenchHost('seed.workbench.cloud', {
+      method: 'list_workbenches',
+      providerPluginId: sinnoId,
+      arguments: {},
+    });
+    expect(invokePluginCapability).toHaveBeenLastCalledWith(
+      'builtin.workbench',
+      expect.objectContaining({ provider_plugin_id: sinnoId, capability: 'workbench_cloud', method: 'list_workbenches' }),
+      ['builtin.workbench'],
+    );
+
+    await expect(
+      invokeWorkbenchHost('seed.workbench.cloud', {
+        method: 'list_workbenches',
+        providerPluginId: 'com.motusai.seed.edge.org-missing',
+        arguments: {},
+      }),
+    ).rejects.toMatchObject({ code: 'workbench_cloud_unavailable' });
   });
 });

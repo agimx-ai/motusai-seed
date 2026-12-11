@@ -37,6 +37,7 @@ import {
   Tooltip,
 } from '@motus-ai/seed-sdk/react';
 import type { WorkbenchManifestAppEntry } from '@motus-ai/seed-sdk/workbench/contracts';
+import type { WorkbenchCloudProviderInfo } from '../../../shared/contracts';
 import { LiquidGlassPopover, LiquidGlassSection } from '../../components/LiquidGlass';
 import { userFacingErrorMessage } from '../../lib/errors';
 import { pluginSidebar } from '../plugins/plugin-sidebar';
@@ -267,6 +268,10 @@ export function WorkbenchCloudModal({
   const [loading, setLoading] = useState(false);
   const [cloudAvailable, setCloudAvailable] = useState(true);
   const [cloudConnected, setCloudConnected] = useState(true);
+  const [cloudProviders, setCloudProviders] = useState<WorkbenchCloudProviderInfo[]>([]);
+  const [activeCloudProviderId, setActiveCloudProviderId] = useState<string | null>(null);
+  const [detectedBoundProviderId, setDetectedBoundProviderId] = useState<string | null>(null);
+  const [switchingCloudProvider, setSwitchingCloudProvider] = useState(false);
   const [publishing, setPublishing] = useState(false);
   const [unbinding, setUnbinding] = useState(false);
   const [cloudMissing, setCloudMissing] = useState(false);
@@ -276,6 +281,11 @@ export function WorkbenchCloudModal({
   const loadSeqRef = useRef(0);
   const activeAppRef = useRef(activeApp);
   activeAppRef.current = activeApp;
+  const tabRef = useRef<'publish' | 'shared'>(tab);
+  tabRef.current = tab;
+  const detectedBoundRef = useRef(detectedBoundProviderId);
+  detectedBoundRef.current = detectedBoundProviderId;
+  const prevAppKeyRef = useRef('');
   const [showCommitInput, setShowCommitInput] = useState(false);
   const [commitMessage, setCommitMessage] = useState('');
 
@@ -302,6 +312,22 @@ export function WorkbenchCloudModal({
   const [pasteTarget, setPasteTarget] = useState('');
   const [openingByLink, setOpeningByLink] = useState(false);
 
+  const hasPublishedOrSharedBinding = Boolean(
+    activeApp?.cloud &&
+      !(activeApp.cloud.status === 'draft' && activeApp.cloud.headSeq === 0) &&
+      !cloudMissing,
+  );
+  const boundProviderId = activeApp?.cloud?.providerPluginId ?? detectedBoundProviderId;
+  const isBoundPublishView = Boolean(
+    activeApp && tab === 'publish' && hasPublishedOrSharedBinding && boundProviderId,
+  );
+  const displayedProviderId = isBoundPublishView ? boundProviderId : activeCloudProviderId;
+  const displayedCloudProvider =
+    cloudProviders.find((provider) => provider.pluginId === displayedProviderId) ??
+    cloudProviders[0] ??
+    null;
+  const activeCloudProviderName = displayedCloudProvider?.displayName || 'MotusAI Seed Edge';
+
   const showPublishUpdateStrip = Boolean(pendingAdoptedUpstreamCommitId) || hasLocalChanges;
 
   const presetLabels: Record<SharePreset, string> = {
@@ -320,41 +346,151 @@ export function WorkbenchCloudModal({
     silent?: boolean;
     workbenchId?: string;
     forceOwner?: boolean;
+    overrideTab?: 'publish' | 'shared';
+    overrideProviderId?: string | null;
   }) => {
     const reqSeq = ++loadSeqRef.current;
     const currentApp = activeAppRef.current;
+    const effectiveCurrentTab = currentApp ? (options?.overrideTab ?? tabRef.current) : 'shared';
     const targetWorkbenchId = options?.workbenchId ?? currentApp?.cloud?.workbenchId;
     const isTargetOwner = Boolean(
       currentApp && targetWorkbenchId && (options?.forceOwner || currentApp.cloud?.role === 'owner'),
     );
+    const hasActiveBinding = Boolean(
+      currentApp &&
+        targetWorkbenchId &&
+        !(currentApp.cloud?.status === 'draft' && currentApp.cloud?.headSeq === 0),
+    );
     const silent = options?.silent === true;
     if (!silent) setLoading(true);
     try {
-      const avail = await window.motusSeed.workbenchCall<{ available: boolean }>({
+      const avail = await window.motusSeed.workbenchCall<{
+        available: boolean;
+        activeProviderPluginId?: string | null;
+        providers?: WorkbenchCloudProviderInfo[];
+      }>({
         type: 'cloud.available',
       });
       if (reqSeq !== loadSeqRef.current) return;
+      const nextProviders = Array.isArray(avail?.providers) ? avail.providers : [];
+      setCloudProviders(nextProviders);
+      const selectedActiveProviderId =
+        options?.overrideProviderId ??
+        avail?.activeProviderPluginId ??
+        nextProviders[0]?.pluginId ??
+        null;
+      setActiveCloudProviderId(selectedActiveProviderId);
       setCloudAvailable(Boolean(avail?.available));
       if (!avail?.available) return;
 
-      const [listRes, channelsRes] = await Promise.all([
-        window.motusSeed.workbenchCall<{
-          owned: CloudWorkbenchSummary[];
-          shared_with_me: CloudWorkbenchSummary[];
-          web_origin?: string;
-        }>({ type: 'cloud.list' }),
-        window.motusSeed
-          .workbenchCall<{ channels?: PublishChannelInfo[] }>({ type: 'cloud.publish_channels' })
-          .catch(() => ({ channels: [] as PublishChannelInfo[] })),
-      ]);
+      const knownBoundProviderId =
+        currentApp?.cloud?.providerPluginId ?? detectedBoundRef.current ?? null;
+      const shouldUseBoundProvider =
+        effectiveCurrentTab === 'publish' &&
+        hasActiveBinding &&
+        Boolean(knownBoundProviderId) &&
+        (nextProviders.length === 0 || nextProviders.some((p) => p.pluginId === knownBoundProviderId));
+      let targetProviderId = shouldUseBoundProvider
+        ? knownBoundProviderId
+        : selectedActiveProviderId;
+
+      const listWithChannels = async (providerId: string | null) => {
+        const providerArg = providerId ? { providerPluginId: providerId } : {};
+        return await Promise.all([
+          window.motusSeed.workbenchCall<{
+            owned: CloudWorkbenchSummary[];
+            shared_with_me: CloudWorkbenchSummary[];
+            web_origin?: string;
+          }>({ type: 'cloud.list', ...providerArg }),
+          window.motusSeed
+            .workbenchCall<{ channels?: PublishChannelInfo[] }>({
+              type: 'cloud.publish_channels',
+              ...providerArg,
+            })
+            .catch(() => ({ channels: [] as PublishChannelInfo[] })),
+        ]);
+      };
+
+      let [listRes, channelsRes] = await listWithChannels(targetProviderId);
       if (reqSeq !== loadSeqRef.current) return;
+
+      let ownedList = Array.isArray(listRes?.owned) ? listRes.owned : [];
+      let sharedList = Array.isArray(listRes?.shared_with_me) ? listRes.shared_with_me : [];
+
+      if (
+        effectiveCurrentTab === 'publish' &&
+        hasActiveBinding &&
+        currentApp &&
+        targetWorkbenchId &&
+        !currentApp.cloud?.providerPluginId &&
+        nextProviders.length > 1
+      ) {
+        const matchedInitial = isTargetOwner
+          ? ownedList.some((w) => w.id === targetWorkbenchId)
+          : sharedList.some((w) => w.id === targetWorkbenchId);
+        if (!matchedInitial) {
+          for (const candidate of nextProviders) {
+            if (candidate.pluginId === targetProviderId) continue;
+            try {
+              const candListRes = await window.motusSeed.workbenchCall<{
+                owned: CloudWorkbenchSummary[];
+                shared_with_me: CloudWorkbenchSummary[];
+                web_origin?: string;
+              }>({ type: 'cloud.list', providerPluginId: candidate.pluginId });
+              if (reqSeq !== loadSeqRef.current) return;
+              const candOwned = Array.isArray(candListRes?.owned) ? candListRes.owned : [];
+              const candShared = Array.isArray(candListRes?.shared_with_me)
+                ? candListRes.shared_with_me
+                : [];
+              const found = isTargetOwner
+                ? candOwned.some((w) => w.id === targetWorkbenchId)
+                : candShared.some((w) => w.id === targetWorkbenchId);
+              if (found) {
+                targetProviderId = candidate.pluginId;
+                detectedBoundRef.current = candidate.pluginId;
+                setDetectedBoundProviderId(candidate.pluginId);
+                listRes = candListRes;
+                ownedList = candOwned;
+                sharedList = candShared;
+                channelsRes = await window.motusSeed
+                  .workbenchCall<{ channels?: PublishChannelInfo[] }>({
+                    type: 'cloud.publish_channels',
+                    providerPluginId: candidate.pluginId,
+                  })
+                  .catch(() => ({ channels: [] as PublishChannelInfo[] }));
+                if (reqSeq !== loadSeqRef.current) return;
+                void window.motusSeed
+                  .workbenchCall({
+                    type: 'cloud.bind_provider',
+                    appId: currentApp.id,
+                    providerPluginId: candidate.pluginId,
+                  })
+                  .catch(() => undefined);
+                break;
+              }
+            } catch {
+              // Ignore disconnected/unavailable fallback provider while probing
+            }
+          }
+        } else if (targetProviderId && !detectedBoundRef.current) {
+          detectedBoundRef.current = targetProviderId;
+          setDetectedBoundProviderId(targetProviderId);
+          void window.motusSeed
+            .workbenchCall({
+              type: 'cloud.bind_provider',
+              appId: currentApp.id,
+              providerPluginId: targetProviderId,
+            })
+            .catch(() => undefined);
+        }
+      }
+
       setPublishChannels(Array.isArray(channelsRes?.channels) ? channelsRes.channels : []);
       setCloudConnected(true);
       if (typeof listRes?.web_origin === 'string' && listRes.web_origin.trim()) {
         setWebOrigin(listRes.web_origin.trim().replace(/\/+$/, ''));
       }
-      const ownedList = Array.isArray(listRes?.owned) ? listRes.owned : [];
-      setSharedWithMe(Array.isArray(listRes?.shared_with_me) ? listRes.shared_with_me : []);
+      setSharedWithMe(sharedList);
 
       if (isTargetOwner && currentApp && targetWorkbenchId) {
         const currentOwned = ownedList.find((w) => w.id === targetWorkbenchId);
@@ -467,26 +603,79 @@ export function WorkbenchCloudModal({
     }
   }, []);
 
-  const openScopePicker = useCallback(async (target: ScopePickerTarget = { kind: 'share' }) => {
-    setPickerTarget(target);
-    setLoadingDirectory(true);
-    try {
-      const res = await window.motusSeed.workbenchCall<OrgDirectory>({ type: 'cloud.directory' });
-      if (res && typeof res === 'object') {
-        setDirectory(res);
+  const handleSelectCloudProvider = useCallback(
+    async (providerPluginId: string) => {
+      if (!providerPluginId || providerPluginId === activeCloudProviderId) return;
+      setSwitchingCloudProvider(true);
+      try {
+        await window.motusSeed.workbenchCall({
+          type: 'cloud.select_provider',
+          providerPluginId,
+        });
+        setActiveCloudProviderId(providerPluginId);
+        setPickerTarget(null);
+        setDirectory(null);
+        await loadCloudState({ overrideProviderId: providerPluginId });
+      } catch (error) {
+        toast.error(userFacingErrorMessage(error));
+      } finally {
+        setSwitchingCloudProvider(false);
       }
-    } catch (error) {
-      toast.error(userFacingErrorMessage(error));
-    } finally {
-      setLoadingDirectory(false);
-    }
-  }, []);
+    },
+    [activeCloudProviderId, loadCloudState],
+  );
+
+  const handleTabChange = useCallback(
+    (nextTab: 'publish' | 'shared') => {
+      if (nextTab === tabRef.current) return;
+      tabRef.current = nextTab;
+      setTab(nextTab);
+      if (cloudProviders.length > 1) {
+        void loadCloudState({ overrideTab: nextTab });
+      }
+    },
+    [cloudProviders.length, loadCloudState],
+  );
+
+  const openScopePicker = useCallback(
+    async (target: ScopePickerTarget = { kind: 'share' }) => {
+      setPickerTarget(target);
+      setLoadingDirectory(true);
+      try {
+        const res = await window.motusSeed.workbenchCall<OrgDirectory>({
+          type: 'cloud.directory',
+          ...(displayedProviderId ? { providerPluginId: displayedProviderId } : {}),
+        });
+        if (res && typeof res === 'object') {
+          setDirectory(res);
+        }
+      } catch (error) {
+        toast.error(userFacingErrorMessage(error));
+      } finally {
+        setLoadingDirectory(false);
+      }
+    },
+    [displayedProviderId],
+  );
 
   const lastNotificationsSigRef = useRef('');
 
   useEffect(() => {
-    if (!open) return;
-    setTab(activeApp ? 'publish' : 'shared');
+    if (!open) {
+      prevAppKeyRef.current = '';
+      detectedBoundRef.current = null;
+      setDetectedBoundProviderId(null);
+      return;
+    }
+    const nextAppKey = `${activeApp?.id ?? ''}:${activeApp?.cloud?.workbenchId ?? ''}`;
+    if (prevAppKeyRef.current !== nextAppKey) {
+      prevAppKeyRef.current = nextAppKey;
+      detectedBoundRef.current = null;
+      setDetectedBoundProviderId(null);
+    }
+    const nextInitialTab: 'publish' | 'shared' = activeApp ? 'publish' : 'shared';
+    tabRef.current = nextInitialTab;
+    setTab(nextInitialTab);
     setShowCommitInput(false);
     setPickerTarget(null);
     setChannelPubs({});
@@ -501,7 +690,7 @@ export function WorkbenchCloudModal({
     setLocalStatusChecked(false);
     setRemoteHeadSeq(null);
     lastNotificationsSigRef.current = getNotificationsSlotSignature();
-    void loadCloudState();
+    void loadCloudState({ overrideTab: nextInitialTab });
   }, [open, activeApp, loadCloudState]);
 
   useEffect(() => {
@@ -583,14 +772,16 @@ export function WorkbenchCloudModal({
   const handlePublishOrPush = async (options?: { recreate?: boolean }) => {
     if (!activeApp) return;
     setPublishing(true);
+    const targetPublishProviderId = displayedProviderId;
     try {
       const res = await window.motusSeed.workbenchCall<{
         mode: 'created' | 'committed';
         notified_forks?: number;
-        cloud?: { workbenchId?: string; headSeq?: number };
+        cloud?: { workbenchId?: string; headSeq?: number; providerPluginId?: string };
       }>({
         type: 'cloud.publish',
         appId: activeApp.id,
+        ...(targetPublishProviderId ? { providerPluginId: targetPublishProviderId } : {}),
         commitMessage:
           commitMessage.trim() ||
           (pendingAdoptedUpstreamCommitId
@@ -601,6 +792,11 @@ export function WorkbenchCloudModal({
           : {}),
         ...(options?.recreate ? { recreate: true } : {}),
       });
+      const persistedProviderId = res?.cloud?.providerPluginId ?? targetPublishProviderId ?? null;
+      if (persistedProviderId) {
+        detectedBoundRef.current = persistedProviderId;
+        setDetectedBoundProviderId(persistedProviderId);
+      }
       setCommitMessage('');
       setShowCommitInput(false);
       setCloudMissing(false);
@@ -628,6 +824,7 @@ export function WorkbenchCloudModal({
       await loadCloudState({
         workbenchId: res?.cloud?.workbenchId,
         forceOwner: true,
+        overrideProviderId: persistedProviderId,
       });
     } catch (error) {
       toast.error(userFacingErrorMessage(error));
@@ -641,6 +838,8 @@ export function WorkbenchCloudModal({
     setUnbinding(true);
     try {
       await window.motusSeed.workbenchCall({ type: 'cloud.unbind', appId: activeApp.id });
+      detectedBoundRef.current = null;
+      setDetectedBoundProviderId(null);
       setCloudMissing(false);
       setHasLocalChanges(false);
       setLocalStatusChecked(false);
@@ -866,6 +1065,7 @@ export function WorkbenchCloudModal({
       const res = await window.motusSeed.workbenchCall<{ appId: string }>({
         type: 'cloud.open_shared',
         workbenchId: wb.id,
+        ...(activeCloudProviderId ? { providerPluginId: activeCloudProviderId } : {}),
       });
       toast.success(
         t('workbench.cloud.toastOpenedNamed', {
@@ -882,13 +1082,19 @@ export function WorkbenchCloudModal({
     }
   };
 
-  const handleFork = async (wb: CloudWorkbenchSummary, dataMode: CopyDataMode) => {
+  const handleFork = async (
+    wb: CloudWorkbenchSummary,
+    dataMode: CopyDataMode,
+    providerPluginId?: string,
+  ) => {
     setBusyWorkbenchId(wb.id);
+    const resolvedProviderId = providerPluginId ?? activeCloudProviderId;
     try {
       const res = await window.motusSeed.workbenchCall<{ appId: string }>({
         type: 'cloud.fork',
         workbenchId: wb.id,
         dataMode,
+        ...(resolvedProviderId ? { providerPluginId: resolvedProviderId } : {}),
       });
       toast.success(
         dataMode === 'isolated'
@@ -923,6 +1129,7 @@ export function WorkbenchCloudModal({
       const res = await window.motusSeed.workbenchCall<{ appId: string }>({
         type: 'cloud.open_shared',
         workbenchId,
+        ...(activeCloudProviderId ? { providerPluginId: activeCloudProviderId } : {}),
       });
       toast.success(t('workbench.cloud.toastOpened', '已打开工作台'));
       setPasteTarget('');
@@ -994,7 +1201,7 @@ export function WorkbenchCloudModal({
             {activeApp && (
               <button
                 type="button"
-                onClick={() => setTab('publish')}
+                onClick={() => handleTabChange('publish')}
                 className={`cursor-pointer font-semibold transition-colors ${
                   effectiveTab === 'publish' ? 'text-foreground' : 'font-normal text-muted-foreground hover:text-foreground'
                 }`}
@@ -1005,7 +1212,7 @@ export function WorkbenchCloudModal({
             {activeApp ? (
               <button
                 type="button"
-                onClick={() => setTab('shared')}
+                onClick={() => handleTabChange('shared')}
                 className={`inline-flex cursor-pointer items-center gap-1 transition-colors ${
                   effectiveTab === 'shared' ? 'font-semibold text-foreground' : 'text-muted-foreground hover:text-foreground'
                 }`}
@@ -1086,6 +1293,45 @@ export function WorkbenchCloudModal({
       ) : (
         /* Scrollable Compact Grouped Cards */
         <div className="max-h-[74vh] space-y-2.5 overflow-y-auto p-3.5 text-xs">
+          {cloudAvailable && cloudProviders.length > 1 && (
+            <LiquidGlassSection padded={false} className="px-3 py-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-[12px] text-foreground">
+                  <Cloud size={14} className="shrink-0 text-muted-foreground" />
+                  <span>{t('workbench.cloud.connectorTarget', '企业云端')}</span>
+                </div>
+                {isBoundPublishView ? (
+                  <span
+                    data-slot="cloud-bound-provider-label"
+                    className="max-w-[180px] truncate px-1.5 py-1 text-xs font-medium text-foreground"
+                  >
+                    {activeCloudProviderName}
+                  </span>
+                ) : (
+                  <Select
+                    disabled={loading || switchingCloudProvider || publishing}
+                    value={activeCloudProviderId ?? cloudProviders[0]?.pluginId ?? ''}
+                    onValueChange={(val) => void handleSelectCloudProvider(val)}
+                  >
+                    <SelectTrigger
+                      size="sm"
+                      aria-label={t('workbench.cloud.connectorTarget', '企业云端')}
+                      className="h-7 w-auto max-w-[180px] gap-1 border-transparent bg-transparent px-1.5 text-xs text-muted-foreground shadow-none hover:bg-accent hover:text-foreground dark:bg-transparent"
+                    >
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent align="end">
+                      {cloudProviders.map((provider) => (
+                        <SelectItem key={provider.pluginId} value={provider.pluginId}>
+                          {provider.displayName}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                )}
+              </div>
+            </LiquidGlassSection>
+          )}
           {!cloudAvailable ? (
             <div className="px-2 py-3 text-center">
               <Cloud size={20} className="mx-auto text-muted-foreground" />
@@ -1093,17 +1339,23 @@ export function WorkbenchCloudModal({
                 {t('workbench.cloud.pluginDisabledTitle', '未启用企业云端插件')}
               </div>
               <p className="mt-1 text-[12px] leading-relaxed text-muted-foreground">
-                {t('workbench.cloud.pluginDisabledDesc', '请先在「插件」中启用并登录 MotusAI Seed Edge')}
+                {t('workbench.cloud.pluginDisabledDesc', '请先在「插件」中启用并登录企业连接器插件')}
               </p>
             </div>
           ) : !cloudConnected ? (
             <div className="px-2 py-3 text-center">
               <Cloud size={20} className="mx-auto text-muted-foreground" />
               <div className="mt-1.5 text-[13px] font-semibold text-foreground">
-                {t('workbench.cloud.notConnectedTitle', '尚未登录 Seed Edge')}
+                {t('workbench.cloud.notConnectedTitle', {
+                  name: activeCloudProviderName,
+                  defaultValue: `尚未登录 ${activeCloudProviderName}`,
+                })}
               </div>
               <p className="mt-1 text-[12px] leading-relaxed text-muted-foreground">
-                {t('workbench.cloud.notConnectedDesc', '请前往左侧「插件 → MotusAI Seed Edge」点击「登录并连接」完成授权')}
+                {t('workbench.cloud.notConnectedDesc', {
+                  name: activeCloudProviderName,
+                  defaultValue: `请前往左侧「插件 → ${activeCloudProviderName}」点击「登录并连接」完成授权`,
+                })}
               </p>
             </div>
           ) : effectiveTab === 'publish' && activeApp ? (
@@ -1152,6 +1404,7 @@ export function WorkbenchCloudModal({
                           updated_at: activeApp.updatedAt,
                         },
                         mode,
+                        boundProviderId ?? displayedProviderId ?? undefined,
                       )
                     }
                   />

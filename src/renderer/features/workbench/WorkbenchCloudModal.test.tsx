@@ -898,3 +898,226 @@ describe('WorkbenchCloudModal external publish channels', () => {
     expect(screen.queryByRole('combobox', { name: '企业微信访问权限' })).toBeNull();
   });
 });
+
+describe('WorkbenchCloudModal multi-org auto-binding and legacy backfill', () => {
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
+
+  it('auto-matches the bound organization connector on Publish tab while keeping Team Share switchable', async () => {
+    const providers = [
+      {
+        pluginId: 'com.motusai.seed.edge.org-agimx',
+        displayName: 'MotusAI Seed Edge',
+        organizationId: 'agimx',
+        organizationName: 'Agimx',
+      },
+      {
+        pluginId: 'com.motusai.seed.edge.org-sinno',
+        displayName: 'Sinno 数据网关',
+        organizationId: 'sinno',
+        organizationName: 'Sinno',
+      },
+    ];
+
+    const workbenchCall = vi.fn(async (op: { type: string; [key: string]: unknown }) => {
+      if (op.type === 'cloud.available') {
+        return {
+          available: true,
+          activeProviderPluginId: 'com.motusai.seed.edge.org-agimx',
+          providers,
+        };
+      }
+      if (op.type === 'cloud.list') {
+        if (op.providerPluginId === 'com.motusai.seed.edge.org-sinno') {
+          return {
+            owned: [
+              {
+                id: 'wb-sinno-1',
+                slug: 'sinno-reconcile',
+                title: '中研销货对账协作台',
+                description: '',
+                owner_username: 'owner',
+                owner_display_name: 'Owner',
+                data_space_id: 'ds-sinno-1',
+                head_seq: 3,
+                is_fork: false,
+                upstream_title: null,
+                ahead_count: 0,
+                behind_count: 0,
+                fork_count: 0,
+                share_count: 1,
+                data_record_count: 0,
+                web_share_mode: 'off',
+                web_data_access: 'read',
+                updated_at: '2026-12-11T00:00:00.000Z',
+              },
+            ],
+            shared_with_me: [],
+            web_origin: 'http://127.0.0.1:43281',
+          };
+        }
+        return { owned: [], shared_with_me: [], web_origin: 'http://127.0.0.1:43281' };
+      }
+      if (op.type === 'cloud.publish_channels') return { channels: [] };
+      if (op.type === 'cloud.shares') return { shares: [] };
+      if (op.type === 'cloud.local_status') return { published: true, hasLocalChanges: false, headSeq: 3 };
+      if (op.type === 'cloud.channel_publications') return { publications: [] };
+      if (op.type === 'cloud.directory') {
+        return {
+          organization_name: 'Sinno',
+          departments: [],
+          unassigned_members: [],
+          current_user_id: 'u-self',
+        };
+      }
+      return {};
+    });
+
+    Object.defineProperty(window, 'motusSeed', {
+      configurable: true,
+      value: { workbenchCall },
+    });
+
+    const sinnoBoundApp: WorkbenchManifestAppEntry = {
+      ...SAMPLE_APP,
+      id: 'sinno-reconcile',
+      name: '中研销货对账协作台',
+      cloud: {
+        ...SAMPLE_APP.cloud!,
+        workbenchId: 'wb-sinno-1',
+        dataSpaceId: 'ds-sinno-1',
+        headSeq: 3,
+        providerPluginId: 'com.motusai.seed.edge.org-sinno',
+      },
+    };
+
+    render(
+      <WorkbenchCloudModal
+        open={true}
+        onClose={vi.fn()}
+        activeApp={sinnoBoundApp}
+        onCloudChanged={vi.fn(async () => {})}
+      />,
+    );
+
+    const boundLabel = await screen.findByText('Sinno 数据网关');
+    expect(boundLabel.getAttribute('data-slot')).toBe('cloud-bound-provider-label');
+    expect(screen.queryByRole('combobox', { name: '企业云端' })).toBeNull();
+    expect(workbenchCall).toHaveBeenCalledWith({
+      type: 'cloud.list',
+      providerPluginId: 'com.motusai.seed.edge.org-sinno',
+    });
+
+    fireEvent.click(screen.getAllByRole('combobox')[0]!);
+    fireEvent.click(await screen.findByRole('option', { name: '指定范围' }));
+    await waitFor(() => {
+      expect(workbenchCall).toHaveBeenCalledWith({
+        type: 'cloud.directory',
+        providerPluginId: 'com.motusai.seed.edge.org-sinno',
+      });
+    });
+    fireEvent.click(screen.getByRole('button', { name: /选择可查看范围/ }));
+
+    fireEvent.click(screen.getByRole('button', { name: '团队分享' }));
+    const switcher = await screen.findByRole('combobox', { name: '企业云端' });
+    expect(switcher.textContent).toContain('MotusAI Seed Edge');
+    expect(workbenchCall).toHaveBeenCalledWith({
+      type: 'cloud.list',
+      providerPluginId: 'com.motusai.seed.edge.org-agimx',
+    });
+  });
+
+  it('auto-discovers and backfills providerPluginId for legacy bound workbenches without false missing state', async () => {
+    const providers = [
+      { pluginId: 'com.motusai.seed.edge.org-agimx', displayName: 'MotusAI Seed Edge' },
+      { pluginId: 'com.motusai.seed.edge.org-sinno', displayName: 'Sinno 数据网关' },
+    ];
+
+    const workbenchCall = vi.fn(async (op: { type: string; [key: string]: unknown }) => {
+      if (op.type === 'cloud.available') {
+        return {
+          available: true,
+          activeProviderPluginId: 'com.motusai.seed.edge.org-agimx',
+          providers,
+        };
+      }
+      if (op.type === 'cloud.list') {
+        if (op.providerPluginId === 'com.motusai.seed.edge.org-sinno') {
+          return {
+            owned: [
+              {
+                id: 'wb-legacy-sinno',
+                slug: 'sinno-legacy',
+                title: '中研销货对账协作台 (Fork)',
+                description: '',
+                owner_username: 'owner',
+                owner_display_name: 'Owner',
+                data_space_id: 'ds-legacy-sinno',
+                head_seq: 2,
+                is_fork: true,
+                upstream_title: '中研销货对账协作台',
+                ahead_count: 0,
+                behind_count: 0,
+                fork_count: 0,
+                share_count: 0,
+                data_record_count: 0,
+                web_share_mode: 'off',
+                web_data_access: 'read',
+                updated_at: '2026-12-11T00:00:00.000Z',
+              },
+            ],
+            shared_with_me: [],
+            web_origin: 'http://127.0.0.1:43281',
+          };
+        }
+        return { owned: [], shared_with_me: [], web_origin: 'http://127.0.0.1:43281' };
+      }
+      if (op.type === 'cloud.bind_provider') return { ok: true };
+      if (op.type === 'cloud.publish_channels') return { channels: [] };
+      if (op.type === 'cloud.shares') return { shares: [] };
+      if (op.type === 'cloud.local_status') return { published: true, hasLocalChanges: false, headSeq: 2 };
+      if (op.type === 'cloud.channel_publications') return { publications: [] };
+      return {};
+    });
+
+    Object.defineProperty(window, 'motusSeed', {
+      configurable: true,
+      value: { workbenchCall },
+    });
+
+    const legacyApp: WorkbenchManifestAppEntry = {
+      ...SAMPLE_APP,
+      id: 'sinno-legacy',
+      name: '中研销货对账协作台 (Fork)',
+      cloud: {
+        workbenchId: 'wb-legacy-sinno',
+        dataSpaceId: 'ds-legacy-sinno',
+        role: 'owner',
+        permission: 'owner',
+        dataAccess: 'read_write',
+        headSeq: 2,
+        isFork: true,
+      },
+    };
+
+    render(
+      <WorkbenchCloudModal
+        open={true}
+        onClose={vi.fn()}
+        activeApp={legacyApp}
+        onCloudChanged={vi.fn(async () => {})}
+      />,
+    );
+
+    expect(await screen.findByText('已发布到企业云端')).toBeTruthy();
+    expect(screen.queryByText('云端工作台已不存在')).toBeNull();
+    expect(screen.getByText('Sinno 数据网关').getAttribute('data-slot')).toBe('cloud-bound-provider-label');
+    expect(workbenchCall).toHaveBeenCalledWith({
+      type: 'cloud.bind_provider',
+      appId: 'sinno-legacy',
+      providerPluginId: 'com.motusai.seed.edge.org-sinno',
+    });
+  });
+});

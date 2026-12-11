@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { SeedCatalogPlugin } from '../../shared/contracts'
 
-vi.mock('electron', () => ({ app: {}, BrowserWindow: class {}, powerSaveBlocker: {}, shell: {}, ipcMain: {}, session: {} }))
+vi.mock('electron', () => ({ app: { getVersion: () => '0.3.39', getLoginItemSettings: () => ({ openAtLogin: false }), getPreferredSystemLanguages: () => ['zh-CN'], getLocale: () => 'zh-CN' }, BrowserWindow: class {}, powerSaveBlocker: {}, shell: {}, ipcMain: {}, session: {} }))
 vi.mock('../app/updater', () => ({ SeedUpdater: class {} }))
 import { SeedRuntime } from '../runtime'
 
@@ -275,5 +275,427 @@ describe('Runtime plugin catalog loading', () => {
     Reflect.set(runtime, 'readInstalledEntitlements', vi.fn(async () => { throw new Error('Routine renewal failed') }))
     await expect(refreshInstalled()).rejects.toThrow('Routine renewal failed')
     expect(Reflect.get(runtime, 'installedPluginsStatus')).toBe('ready')
+  })
+
+  it('loads all debug organizations for staff, keeps catalog and entitlements multi-org when switching debug scope, and blocks regular users', async () => {
+    const orgA = '11111111-1111-4111-8111-111111111111'
+    const orgB = '22222222-2222-4222-8222-222222222222'
+    const instanceA = `com.motusai.gateway.org-${orgA}`
+    const instanceB = `com.motusai.gateway.org-${orgB}`
+    const fetchCalls: Array<{ url: string; method: string; body?: string }> = []
+    const fetchStub = vi.fn(async (input: string | URL, init?: RequestInit) => {
+      const url = input.toString()
+      const method = init?.method ?? 'GET'
+      const body = typeof init?.body === 'string' ? init.body : undefined
+      fetchCalls.push({ url, method, body })
+      if (url.endsWith('/debug-organizations')) {
+        return new Response(
+          JSON.stringify({
+            items: [
+              { id: orgA, name: 'AGIMX', slug: 'agimx', granted_plugin_count: 1 },
+              { id: orgB, name: '中研', slug: 'sinno', granted_plugin_count: 1 },
+            ],
+          }),
+          { status: 200 },
+        )
+      }
+      if (url.includes('/plugins?')) {
+        return new Response(
+          JSON.stringify({
+            items: [
+              {
+                plugin_id: 'com.motusai.gateway',
+                kind: 'plugin',
+                visibility: 'organization',
+                organization: { id: orgA, name: 'AGIMX' },
+                organizations: [
+                  {
+                    id: orgA,
+                    name: 'AGIMX',
+                    display_name: null,
+                    description: null,
+                    plugin_name: { en_US: 'MotusAI Gateway', zh_Hans: 'MotusAI Gateway' },
+                    plugin_description: { en_US: 'Default desc', zh_Hans: '默认简介' },
+                  },
+                  {
+                    id: orgB,
+                    name: '中研',
+                    display_name: 'Sinno 数据网关',
+                    description: '中研定制简介',
+                    plugin_name: { en_US: 'Sinno 数据网关', zh_Hans: 'Sinno 数据网关' },
+                    plugin_description: { en_US: '中研定制简介', zh_Hans: '中研定制简介' },
+                  },
+                ],
+                name: { en_US: 'MotusAI Gateway', zh_Hans: 'MotusAI Gateway' },
+                description: { en_US: 'Default desc', zh_Hans: '默认简介' },
+                labels: ['utilities'],
+                publisher_id: 'motusai',
+                publisher_type: 'official',
+                latest_version: '1.0.0',
+                package_sha256: 'a'.repeat(64),
+                package_size: 10,
+                api_version: '2',
+                min_seed_version: '0.3.0',
+                runtime_kind: 'native-host',
+                permissions: [],
+                capabilities: [],
+                compatible: true,
+                published_at: '2026-12-11T00:00:00.000Z',
+                icon_url: null,
+                icon_dark_url: null,
+                download_url: 'https://cloud.example.com/dl.seedpkg',
+                platform: process.platform === 'win32' || process.platform === 'linux' ? process.platform : 'darwin',
+                architecture: process.arch === 'x64' ? 'x64' : 'arm64',
+              },
+            ],
+            next_cursor: null,
+          }),
+          { status: 200 },
+        )
+      }
+      if (url.endsWith('/entitlements')) {
+        return new Response(
+          JSON.stringify({
+            items: [
+              {
+                plugin_id: 'com.motusai.gateway',
+                visibility: 'organization',
+                authorized: true,
+                organization: { id: orgA, name: 'AGIMX' },
+                managed_config: {
+                  organization_id: orgA,
+                  organization_name: 'AGIMX',
+                  revision: 'rev-a',
+                  values: { origin: 'https://agimx.example.com' },
+                },
+                organization_grants: [
+                  {
+                    organization: { id: orgA, name: 'AGIMX' },
+                    managed_config: {
+                      organization_id: orgA,
+                      organization_name: 'AGIMX',
+                      revision: 'rev-a',
+                      values: { origin: 'https://agimx.example.com' },
+                    },
+                  },
+                  {
+                    organization: { id: orgB, name: '中研' },
+                    branding: { display_name: 'Sinno 数据网关', description: '中研定制简介' },
+                    managed_config: {
+                      organization_id: orgB,
+                      organization_name: '中研',
+                      revision: 'rev-b',
+                      values: { origin: 'https://sinno.example.com' },
+                    },
+                  },
+                ],
+              },
+            ],
+          }),
+          { status: 200 },
+        )
+      }
+      throw new Error(`Unexpected URL: ${url}`)
+    })
+    vi.stubGlobal('fetch', fetchStub)
+    try {
+      const runtime = setup()
+      const reloadPlugins = vi.fn(async () => {})
+      Object.assign(runtime, {
+        user: { id: 'u-admin', displayName: 'Admin', role: 'admin' },
+        debugCatalogOrganizations: [],
+        activeDebugOrganizationId: null,
+        authorizedInstalledPluginIds: new Set(),
+        pluginManagedEntitlements: new Map(),
+        appliedManagedSignatures: new Map(),
+        entitlementExpiresAt: 0,
+        remotePluginCatalogNextCursor: null,
+        remotePluginCatalogRevision: '',
+        installedPlugins: [],
+        distribution: {
+          ver: 3,
+          dist_id: 'seed-desktop',
+          market_url: 'https://cloud.example.com/api/v2/catalog/seed-desktop/plugins',
+        },
+        currentDistribution: vi.fn(async () => ({
+          ver: 3,
+          dist_id: 'seed-desktop',
+          market_url: 'https://cloud.example.com/api/v2/catalog/seed-desktop/plugins',
+        })),
+        cloudAccessToken: vi.fn(async () => 'token-1'),
+        store: { cloudSession: () => ({ accessToken: 'token-1' }) },
+        pluginInstaller: {
+          listInstalled: vi.fn(async () => [{ id: instanceA, version: '1.0.0', visibility: 'organization' }]),
+          syncEntitlements: vi.fn(async () => {}),
+        },
+        updatePluginsAfterStartup: vi.fn(),
+        reloadPlugins,
+      })
+      Reflect.deleteProperty(runtime, 'fetchPluginCatalog')
+      Reflect.deleteProperty(runtime, 'refreshInstalledEntitlements')
+
+      await runtime.refreshPluginCatalog()
+      expect(Reflect.get(runtime, 'debugCatalogOrganizations')).toHaveLength(2)
+      const catalog = Reflect.get(runtime, 'remotePluginCatalog') as SeedCatalogPlugin[]
+      expect(
+        catalog.map((item) => ({
+          id: item.id,
+          source: item.sourcePackageId,
+          org: item.organization?.name,
+          name: item.name.zh_Hans,
+        })),
+      ).toEqual([
+        { id: instanceA, source: 'com.motusai.gateway', org: 'AGIMX', name: 'MotusAI Gateway' },
+        { id: instanceB, source: 'com.motusai.gateway', org: '中研', name: 'Sinno 数据网关' },
+      ])
+      expect(fetchCalls.some((c) => c.url.endsWith('/debug-organizations'))).toBe(true)
+      const entCall = fetchCalls.filter((c) => c.url.endsWith('/entitlements')).pop()
+      expect(JSON.parse(entCall?.body ?? '{}')).toEqual({
+        plugin_ids: ['com.motusai.gateway'],
+        include_managed_config: true,
+      })
+      const authorized = Reflect.get(runtime, 'authorizedInstalledPluginIds') as Set<string>
+      expect(authorized.has(instanceA)).toBe(true)
+      expect(authorized.has(instanceB)).toBe(true)
+      expect(authorized.has('com.motusai.gateway')).toBe(false)
+
+      // Switching debug organization only scopes workbench/connectors without refetching catalog or reloading plugins
+      fetchCalls.length = 0
+      reloadPlugins.mockClear()
+      await runtime.setPluginDebugOrganization(orgB)
+      expect(Reflect.get(runtime, 'activeDebugOrganizationId')).toBe(orgB)
+      expect(fetchCalls).toEqual([])
+      expect(reloadPlugins).not.toHaveBeenCalled()
+
+      await runtime.setPluginDebugOrganization(null)
+      expect(Reflect.get(runtime, 'activeDebugOrganizationId')).toBeNull()
+
+      // Regular users cannot query debug-organizations or set a debug organization
+      Reflect.set(runtime, 'user', { id: 'u-normal', displayName: 'User', role: 'user' })
+      fetchCalls.length = 0
+      await runtime.refreshPluginCatalog()
+      expect(fetchCalls.some((c) => c.url.endsWith('/debug-organizations'))).toBe(false)
+      expect(Reflect.get(runtime, 'debugCatalogOrganizations')).toEqual([])
+      await expect(runtime.setPluginDebugOrganization(orgB)).rejects.toThrow('管理员或开发者')
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('expands authorized development plugins into per-organization instances, hides legacy bare org installs, and scopes enterprise connectors by debug org', async () => {
+    const orgA = '11111111-1111-4111-8111-111111111111'
+    const orgB = '22222222-2222-4222-8222-222222222222'
+    const baseId = 'com.motusai.seed.edge'
+    const instanceA = `${baseId}.org-${orgA}`
+    const instanceB = `${baseId}.org-${orgB}`
+
+    const runtime = setup()
+    Object.assign(runtime, {
+      stopping: false,
+      resettingPluginData: false,
+      user: { id: 'u-admin', displayName: 'Admin', role: 'admin' },
+      activeDebugOrganizationId: null,
+      developmentPluginStates: {},
+      installedPlugins: [],
+      runtimePlugins: [],
+      authorizedInstalledPluginIds: new Set([instanceA, instanceB]),
+      entitlementExpiresAt: Date.now() + 60_000,
+      pluginManagedEntitlements: new Map([
+        [
+          instanceA,
+          {
+            organizationId: orgA,
+            organizationName: '中研',
+            revision: 'rev-a',
+            signature: `${orgA}:rev-a`,
+            values: { origin: 'https://sinno.example.com' },
+            displayName: 'Sinno 数据网关',
+          },
+        ],
+        [
+          instanceB,
+          {
+            organizationId: orgB,
+            organizationName: 'AGIMX',
+            revision: 'rev-b',
+            signature: `${orgB}:rev-b`,
+            values: { origin: 'https://agimx.example.com' },
+          },
+        ],
+      ]),
+      appliedManagedSignatures: new Map(),
+      developmentPlugins: {
+        failures: new Map(),
+        pruneSnapshots: vi.fn(async () => {}),
+        refresh: vi.fn(async () => [
+          {
+            installed: {
+              id: baseId,
+              visibility: 'public',
+              name: { en_US: 'MotusAI Seed Edge', zh_Hans: 'MotusAI Seed Edge' },
+              description: { en_US: 'Edge', zh_Hans: 'Edge' },
+              labels: ['utilities'],
+              version: '0.1.5',
+              publisher: 'motusai',
+              manifestDigest: 'digest-1',
+              capabilities: [],
+              permissions: [],
+              source: 'development',
+              publisherType: 'official',
+              status: 'ready',
+              enabled: true,
+            },
+            runtime: {
+              package_id: baseId,
+              version: '0.1.5',
+              api_version: 2,
+              runtime_kind: 'native-host',
+              publisher_type: 'official',
+              has_service: true,
+              permissions: [],
+              sdk_manifest: { id: baseId, version: '0.1.5' },
+            },
+          },
+        ]),
+      },
+      pluginInstaller: {
+        pruneInactiveVersions: vi.fn(async () => {}),
+        // Legacy bare org installation record should be excluded (A2)
+        listInstalled: vi.fn(async () => [
+          {
+            id: baseId,
+            visibility: 'organization',
+            name: { en_US: 'Legacy', zh_Hans: 'Legacy' },
+            description: { en_US: 'Legacy', zh_Hans: 'Legacy' },
+            labels: ['utilities'],
+            version: '0.1.4',
+            publisher: 'motusai',
+            manifestDigest: 'digest-old',
+            capabilities: [],
+            permissions: [],
+            source: 'installed',
+            publisherType: 'official',
+            status: 'ready',
+            enabled: true,
+          },
+        ]),
+        listRuntimePlugins: vi.fn(async () => []),
+        listInstalledThemeSources: vi.fn(async () => []),
+      },
+      publishDevelopmentStatus: vi.fn(async () => {}),
+      builtinCapabilities: { runtimeDefinitions: () => [], isBuiltin: () => false },
+      store: { builtinTerminalEnabled: () => false, languagePreference: () => 'zh-CN' },
+      pluginViewHosts: new Map(),
+      pluginCapabilityCatalog: {
+        capabilities: (plugin: { package_id: string }) =>
+          plugin.package_id.startsWith(baseId) ? [{ id: 'enterprise_data' }] : [],
+        remove: vi.fn(),
+      },
+      pluginBrowserAuthorization: { cancelPlugin: vi.fn() },
+      nativeHost: { close: vi.fn(async () => {}) },
+      sandboxHost: { configure: vi.fn(async () => {}) },
+    })
+
+    const reloadSources = Reflect.get(runtime, 'reloadPluginSources').bind(runtime) as () => Promise<void>
+    await reloadSources()
+
+    const installedList = Reflect.get(runtime, 'installedPlugins') as Array<{
+      id: string
+      sourcePackageId?: string
+      organization?: { id: string; name: string } | null
+      name: { zh_Hans: string }
+    }>
+    expect(
+      installedList.map((item) => ({
+        id: item.id,
+        source: item.sourcePackageId,
+        org: item.organization?.name,
+        name: item.name.zh_Hans,
+      })),
+    ).toEqual([
+      { id: instanceA, source: baseId, org: '中研', name: 'Sinno 数据网关' },
+      { id: instanceB, source: baseId, org: 'AGIMX', name: 'MotusAI Seed Edge' },
+    ])
+
+    const runtimes = Reflect.get(runtime, 'runtimePlugins') as Array<{ package_id: string }>
+    expect(runtimes.map((item) => item.package_id)).toEqual([instanceA, instanceB])
+
+    const findConnectors = Reflect.get(runtime, 'findEnterpriseConnectorPlugins').bind(runtime) as (
+      capabilityId?: string,
+    ) => Array<{ package_id: string }>
+    // Default view sees all authorized org connectors
+    expect(findConnectors('enterprise_data').map((item) => item.package_id)).toEqual([instanceA, instanceB])
+
+    // Selecting a debug organization scopes enterprise connectors to that org only
+    Reflect.set(runtime, 'activeDebugOrganizationId', orgB)
+    expect(findConnectors('enterprise_data').map((item) => item.package_id)).toEqual([instanceB])
+  })
+
+  it('isolates workbench scope, agent contexts, pendingAskAppIds, and caches when switching debug organization', async () => {
+    const orgA = '11111111-1111-4111-8111-111111111111'
+    const orgB = '22222222-2222-4222-8222-222222222222'
+    const runtime = setup()
+    const setScope = vi.fn(async () => true)
+    const call = vi.fn(async () => ({
+      ready: true,
+      rootDir: `/tmp/wb/${Reflect.get(runtime, 'activeDebugOrganizationId') ?? 'default'}`,
+      manifest: { schemaVersion: 1, workbenchApiVersion: 1, activeAppId: '', apps: [] },
+      catalog: null,
+      bundles: {},
+      lastRuntimeErrors: {},
+    }))
+    const copilotState = new Map([['app-1', { actions: [], context: { foo: 1 }, updatedAt: '2026-12-11T00:00:00Z' }]])
+    const appNames = new Map([['app-1', '旧工作台']])
+    Object.assign(runtime, {
+      user: { id: 'u-admin', displayName: 'Admin', role: 'admin' },
+      activeDebugOrganizationId: null,
+      refreshPluginCatalog: vi.fn(async () => []),
+      workbenchDatasetCatalogCache: { result: { status: 'ready', datasets: [] }, expiresAt: Date.now() + 60_000 },
+      workbenchCopilotState: copilotState,
+      workbenchAppNames: appNames,
+      workbenchTrayApps: [{ id: 'app-1', name: '旧工作台', pinned: false, order: 0, updatedAt: '' }],
+      trayStateChanged: vi.fn(),
+      emitWorkbenchDataInvalidation: vi.fn(),
+      workbenchRuntime: { setScope, call },
+      agentRuntime: {
+        call: vi.fn(async () => ({
+          context_ids: [
+            'workbench-build:app-default',
+            `org:${orgA}:workbench-build:app-org-a`,
+            `org:${orgB}:workbench-build:app-org-b`,
+            `org:${orgA}:workbench-build:global`,
+          ],
+        })),
+      },
+    })
+
+    const getContextId = Reflect.get(runtime, 'workbenchAssistantContextId').bind(runtime) as (
+      appId?: string,
+      profile?: 'workbench-build' | 'workbench-copilot',
+    ) => string
+
+    // Default view keeps legacy context_id format and filters pending questions to default scope
+    expect(getContextId('app-1', 'workbench-build')).toBe('workbench-build:app-1')
+    expect(getContextId(undefined, 'workbench-copilot')).toBe('workbench-copilot:global')
+    const defaultSnap = await runtime.workbenchCall<{ pendingAskAppIds?: string[] }>({ type: 'snapshot' })
+    expect(defaultSnap.pendingAskAppIds).toEqual(['app-default'])
+
+    // Switching to Org A clears caches, sets runtime scope, and isolates assistant context IDs & pending questions
+    await runtime.setPluginDebugOrganization(orgA)
+    expect(setScope).toHaveBeenCalledWith(orgA)
+    expect(Reflect.get(runtime, 'workbenchDatasetCatalogCache')).toBeNull()
+    expect(copilotState.size).toBe(0)
+    expect(appNames.size).toBe(0)
+    expect(Reflect.get(runtime, 'workbenchTrayApps')).toEqual([])
+    expect(getContextId('app-1', 'workbench-build')).toBe(`org:${orgA}:workbench-build:app-1`)
+    expect(getContextId(undefined, 'workbench-build')).toBe(`org:${orgA}:workbench-build:global`)
+
+    const orgASnap = await runtime.workbenchCall<{ pendingAskAppIds?: string[] }>({ type: 'snapshot' })
+    expect(orgASnap.pendingAskAppIds).toEqual(['app-org-a'])
+
+    // Switching back to null restores default scope
+    await runtime.setPluginDebugOrganization(null)
+    expect(setScope).toHaveBeenLastCalledWith(null)
+    expect(getContextId('app-1', 'workbench-build')).toBe('workbench-build:app-1')
   })
 })

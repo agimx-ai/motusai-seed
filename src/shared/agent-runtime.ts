@@ -259,6 +259,8 @@ export type WorkbenchBuildAttachment =
       kind: 'dataset';
       datasetId: string;
       displayName: string;
+      providerPluginId?: string;
+      providerName?: string;
       description?: string;
       sourceKind?: 'sql_db' | 'rest_api' | 'wecom_smartsheet' | 'excel_import' | 'materialized';
       cachePolicy?: { kind: 'no_store' | 'ttl' | 'allow_local'; ttl_seconds?: number };

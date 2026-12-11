@@ -55,6 +55,8 @@ function searchableText(value: SeedLocalizedText) {
   return `${value.en_US} ${value.zh_Hans}`;
 }
 
+type PluginSourceFilter = 'all' | 'public' | `organization:${string}`;
+
 type PluginsPageProps = {
   appName: string;
   plugins: SeedInstalledPlugin[];
@@ -140,7 +142,7 @@ export function PluginsPage({
     | { kind: 'install'; plugin: SeedCatalogPlugin; version: string; updating: boolean; currentVersion?: string }
     | { kind: 'uninstall'; plugin: SeedInstalledPlugin }
   >();
-  const [sourceFilter, setSourceFilter] = useState<'all' | 'public' | `organization:${string}`>('all');
+  const [sourceFilter, setSourceFilter] = useState<PluginSourceFilter>('all');
   const [labelFilter, setLabelFilter] = useState('all');
   // Use the full directory metadata, independently of keyword search pages.
   const availableLabels = Array.from(new Set(catalogLabels ?? catalogPlugins.flatMap((plugin) => plugin.labels)));
@@ -162,6 +164,7 @@ export function PluginsPage({
         plugin.publisher,
         searchableText(plugin.description),
         ...plugin.labels.map((label) => t(`plugins.labels.${label}`)),
+        ...(plugin.organization ? [plugin.organization.name] : []),
       ]
         .join(' ')
         .toLocaleLowerCase()
@@ -307,11 +310,14 @@ export function PluginsPage({
                 <h2 className="m-0 text-[20px] font-medium">{resolveSeedLocalizedText(selectedPlugin.name, locale)}</h2>
                 {selectedPlugin.publisherType === 'official' && <OfficialMark appName={appName} />}
                 {selectedInstalledPlugin && pluginMcpTools(selectedInstalledPlugin).length > 0 && <McpMark />}
-                {selectedCatalogPlugin?.visibility === 'organization' && selectedCatalogPlugin.organization && (
-                  <span className="max-w-[140px] truncate rounded-full bg-info-soft px-2 py-0.5 text-[10px] font-medium text-info">
-                    {t('plugins.organizationName', { name: selectedCatalogPlugin.organization.name })}
-                  </span>
-                )}
+                {(() => {
+                  const organization = selectedCatalogPlugin?.organization ?? selectedInstalledPlugin?.organization;
+                  return selectedPlugin.visibility === 'organization' && organization ? (
+                    <span className="max-w-[140px] truncate rounded-full bg-info-soft px-2 py-0.5 text-[10px] font-medium text-info">
+                      {t('plugins.organizationName', { name: organization.name })}
+                    </span>
+                  ) : null;
+                })()}
                 <PluginDevMark plugin={selectedInstalledPlugin} />
                 {selectedVersion && (
                   <span className="rounded-md bg-muted px-1.5 py-0.5 text-[10px] tabular-nums text-muted-foreground">
@@ -512,6 +518,7 @@ export function PluginsPage({
             selectedInstalledPlugin?.kind !== 'theme' &&
             selectedInstalledPlugin?.status === 'ready' && (
               <PluginViewSurface
+                key={selectedInstalledPlugin.id}
                 revision={selectedInstalledPlugin.manifestDigest}
                 pluginId={selectedInstalledPlugin.id}
                 target={settingsTarget}
@@ -592,17 +599,40 @@ export function PluginsPage({
               <div className="flex min-h-[52px] flex-wrap items-center justify-start gap-x-2 gap-y-3 px-2 py-2">
                 {installedPlugins.map((plugin) => {
                   const name = resolveSeedLocalizedText(plugin.name, locale);
-                  const label = plugin.source === 'development' ? `${name} (${t('plugins.localDevelopment')})` : name;
+                  const isOrgPlugin = plugin.visibility === 'organization' && Boolean(plugin.organization);
+                  const orgSuffix = isOrgPlugin && plugin.organization ? ` · ${plugin.organization.name}` : '';
+                  const label =
+                    plugin.source === 'development'
+                      ? `${name}${orgSuffix} (${t('plugins.localDevelopment')})`
+                      : `${name}${orgSuffix}`;
                   return (
                     <Tooltip content={label} key={plugin.id}>
-                      <button
-                        className="relative rounded-xl transition hover:-translate-y-0.5"
-                        onClick={() => onSelectPlugin(plugin.id)}
-                        aria-label={label}
-                      >
-                        <PluginMark plugin={plugin} />
-                        <PluginDevMark plugin={plugin} overlay />
-                      </button>
+                      {isOrgPlugin && plugin.organization ? (
+                        <button
+                          className="relative inline-flex h-9 max-w-[148px] items-center gap-1.5 rounded-[10px] border border-plugin-icon-border bg-card pr-2.5 text-left transition hover:-translate-y-0.5 hover:border-foreground/20"
+                          onClick={() => onSelectPlugin(plugin.id)}
+                          aria-label={label}
+                        >
+                          <span className="relative shrink-0">
+                            <span className="block [&>span]:h-[34px] [&>span]:w-[34px] [&>span]:rounded-[9px] [&>span]:border-0">
+                              <PluginMark plugin={plugin} />
+                            </span>
+                            <PluginDevMark plugin={plugin} overlay />
+                          </span>
+                          <span className="min-w-0 truncate text-[12px] font-medium text-foreground/85">
+                            {plugin.organization.name}
+                          </span>
+                        </button>
+                      ) : (
+                        <button
+                          className="relative rounded-xl transition hover:-translate-y-0.5"
+                          onClick={() => onSelectPlugin(plugin.id)}
+                          aria-label={label}
+                        >
+                          <PluginMark plugin={plugin} />
+                          <PluginDevMark plugin={plugin} overlay />
+                        </button>
+                      )}
                     </Tooltip>
                   );
                 })}

@@ -7,8 +7,10 @@ import {
   extractInlineDatasetIds,
   filterDatasetsByQuery,
   formatInlineDatasetPlainText,
+  formatInlineDatasetRef,
   formatInlineDatasetToken,
   hasInlineDatasetToken,
+  parseInlineDatasetRef,
   parseInlineDatasetTokens,
   stripInlineDatasetTokens,
 } from './workbench-mentions';
@@ -130,6 +132,37 @@ describe('workbench @ mention helpers', () => {
         label: '对应物料库存',
       }),
     ]);
+    expect(workbenchAttachmentSchema.parse(attachment)).toEqual(attachment);
+  });
+
+  it('encodes/parses org-scoped inline dataset refs and preserves provider metadata on attachments', () => {
+    const scopedRef = formatInlineDatasetRef('sales_order', 'com.motusai.seed.edge.org-sinno');
+    expect(scopedRef).toBe('sales_order@com.motusai.seed.edge.org-sinno');
+    expect(parseInlineDatasetRef(scopedRef)).toEqual({
+      datasetId: 'sales_order',
+      providerPluginId: 'com.motusai.seed.edge.org-sinno',
+    });
+    expect(parseInlineDatasetRef('sales_order')).toEqual({ datasetId: 'sales_order' });
+
+    const token = formatInlineDatasetToken('sales_order', '中研销售', 'com.motusai.seed.edge.org-sinno');
+    expect(token).toBe('@[中研销售](dataset:sales_order@com.motusai.seed.edge.org-sinno)');
+    expect(extractInlineDatasetIds(token)).toEqual([scopedRef]);
+    // Idempotent when called with an already-scoped datasetId (e.g. from PromptRichEditor renderText/serializeParagraph)
+    expect(formatInlineDatasetToken(scopedRef, '中研销售')).toBe(token);
+
+    const attachment = datasetItemToAttachment({
+      ...SAMPLE_DATASETS[0]!,
+      datasetId: 'sales_order',
+      displayName: '中研销售',
+      providerPluginId: 'com.motusai.seed.edge.org-sinno',
+      providerName: 'Sinno 数据网关',
+    });
+    expect(attachment).toMatchObject({
+      kind: 'dataset',
+      datasetId: 'sales_order',
+      providerPluginId: 'com.motusai.seed.edge.org-sinno',
+      providerName: 'Sinno 数据网关',
+    });
     expect(workbenchAttachmentSchema.parse(attachment)).toEqual(attachment);
   });
 });

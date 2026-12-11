@@ -200,12 +200,34 @@ const catalogThemeVariantSchema = z.object({
   workbench: catalogWorkbenchStyleDescriptorSchema.optional(),
 });
 
+const seedCatalogOrganizationGrantSchema = z
+  .object({
+    id: z.string().uuid(),
+    name: z.string().min(1).max(120),
+    display_name: z.string().min(1).max(120).nullable().optional(),
+    description: z.string().min(1).max(500).nullable().optional(),
+    plugin_name: seedLocalizedTextSchema(100).optional(),
+    plugin_description: seedLocalizedTextSchema(500).optional(),
+    icon_url: z.string().min(1).max(512).nullable().optional(),
+    icon_dark_url: z.string().min(1).max(512).nullable().optional(),
+  })
+  .transform(({ display_name, description, plugin_name, plugin_description, icon_url, icon_dark_url, ...org }) => ({
+    ...org,
+    ...(display_name ? { displayName: display_name } : {}),
+    ...(description ? { description } : {}),
+    ...(plugin_name ? { pluginName: plugin_name } : {}),
+    ...(plugin_description ? { pluginDescription: plugin_description } : {}),
+    ...(icon_url ? { iconUrl: icon_url } : {}),
+    ...(icon_dark_url ? { iconDarkUrl: icon_dark_url } : {}),
+  }));
+
 const seedCatalogPluginWireSchema = z
   .object({
     plugin_id: z.string(),
     kind: z.enum(['plugin', 'theme']).optional().default('plugin'),
     visibility: z.enum(['public', 'organization']),
     organization: z.object({ id: z.string().uuid(), name: z.string().min(1).max(120) }).nullable(),
+    organizations: z.array(seedCatalogOrganizationGrantSchema).min(1).optional(),
     name: seedLocalizedTextSchema(100),
     description: seedLocalizedTextSchema(500),
     readme: seedLocalizedTextSchema(5 * 1024 * 1024).optional(),
@@ -300,6 +322,22 @@ export const seedCatalogResponseSchema = z
   })
   .strict();
 
+export const seedDebugOrganizationsResponseSchema = z.object({
+  items: z.array(
+    z
+      .object({
+        id: z.string().uuid(),
+        name: z.string().min(1).max(120),
+        slug: z.string().min(1).max(120),
+        granted_plugin_count: z.number().int().nonnegative(),
+      })
+      .transform(({ granted_plugin_count, ...item }) => ({
+        ...item,
+        grantedPluginCount: granted_plugin_count,
+      })),
+  ),
+});
+
 export const pluginIdSchema = z.string().regex(/^[a-z][a-z0-9-]*(?:\.[a-z0-9-]+)+$/);
 
 export const mountPluginViewSchema = z
@@ -352,6 +390,8 @@ export const workbenchAttachmentSchema = z.discriminatedUnion('kind', [
       kind: z.literal('dataset'),
       datasetId: z.string().regex(/^[a-zA-Z0-9._-]{1,128}$/),
       displayName: z.string().min(1).max(200),
+      providerPluginId: z.string().min(1).max(128).optional(),
+      providerName: z.string().max(200).optional(),
       description: z.string().max(1_000).optional(),
       sourceKind: z
         .enum(['sql_db', 'rest_api', 'wecom_smartsheet', 'excel_import', 'materialized'])

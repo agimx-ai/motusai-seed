@@ -39,6 +39,7 @@ import {
   SeedAppNavigationTarget,
   SeedCatalogPage,
   SeedCatalogPlugin,
+  SeedDebugCatalogOrganization,
   SeedDistribution,
   SeedDistributionEvent,
   SeedEvent,
@@ -63,7 +64,7 @@ import { openPluginPath } from './plugins/plugin-path-opening';
 import { fetchMcpSetupPrompt } from './system/mcp-setup-prompt';
 import { invokePluginSettings } from './plugins/plugin-settings';
 import { pluginUserProfile } from './plugins/plugin-user-profile';
-import { pluginCatalogV2Url } from './plugins/plugin-catalog-url';
+import { pluginCatalogV2Url, pluginDebugOrganizationsV2Url } from './plugins/plugin-catalog-url';
 import { PluginCapabilityCatalog } from './plugins/plugin-capability-catalog';
 import { PluginEventBroker } from './plugins/plugin-event-broker';
 import { PluginCloudResourceBroker } from './plugins/plugin-cloud-resources';
@@ -83,8 +84,14 @@ import {
   type ExperienceTipResult,
   type ExperienceTipSource,
 } from '../shared/experience-tips';
-import { pluginAuditRecordSchema, seedCatalogResponseSchema, serverUrlSchema } from '../shared/validation';
+import {
+  pluginAuditRecordSchema,
+  seedCatalogResponseSchema,
+  seedDebugOrganizationsResponseSchema,
+  serverUrlSchema,
+} from '../shared/validation';
 import { resolveSeedLocalizedText, type SeedLocalizedText } from '../shared/plugin-manifest';
+import { basePackageIdOf, formatOrgPluginInstanceId, parseOrgPluginInstanceId } from '../shared/plugin-instance';
 import { isBuiltinCapabilityPlugin } from '../shared/builtin-capabilities';
 import { ConnectorManager } from './system/connector-manager';
 import { AgentRuntimeManager } from './system/agent-runtime-manager';
@@ -164,6 +171,26 @@ import {
 
 const entitlementManagedValueSchema = z.union([z.string(), z.number().finite(), z.boolean()]);
 
+const entitlementBrandingSchema = z.object({
+  display_name: z.string().optional(),
+  description: z.string().optional(),
+  icon_url: z.string().optional(),
+  icon_dark_url: z.string().optional(),
+});
+
+const entitlementManagedConfigSchema = z.object({
+  organization_id: z.string(),
+  organization_name: z.string(),
+  revision: z.string(),
+  values: z.record(z.string(), entitlementManagedValueSchema),
+});
+
+const entitlementOrganizationGrantSchema = z.object({
+  organization: z.object({ id: z.string(), name: z.string() }),
+  branding: entitlementBrandingSchema.optional(),
+  managed_config: entitlementManagedConfigSchema,
+});
+
 const entitlementResponseSchema = z
   .object({
     items: z.array(
@@ -172,22 +199,9 @@ const entitlementResponseSchema = z
         visibility: z.enum(['public', 'organization']),
         authorized: z.boolean(),
         organization: z.object({ id: z.string(), name: z.string() }).optional(),
-        branding: z
-          .object({
-            display_name: z.string().optional(),
-            description: z.string().optional(),
-            icon_url: z.string().optional(),
-            icon_dark_url: z.string().optional(),
-          })
-          .optional(),
-        managed_config: z
-          .object({
-            organization_id: z.string(),
-            organization_name: z.string(),
-            revision: z.string(),
-            values: z.record(z.string(), entitlementManagedValueSchema),
-          })
-          .optional(),
+        branding: entitlementBrandingSchema.optional(),
+        managed_config: entitlementManagedConfigSchema.optional(),
+        organization_grants: z.array(entitlementOrganizationGrantSchema).optional(),
       }),
     ),
   })
@@ -258,6 +272,8 @@ export class SeedRuntime {
   private mascotWorkTimer: ReturnType<typeof setTimeout> | null = null;
   private powerSaveBlockerId: number | null = null;
   private remotePluginCatalog: SeedCatalogPlugin[] = [];
+  private debugCatalogOrganizations: SeedDebugCatalogOrganization[] = [];
+  private activeDebugOrganizationId: string | null = null;
   private pluginCatalogStatus: SeedSnapshot['pluginCatalogStatus'] = 'loading';
   private pluginCatalogError: string | undefined;
   private installedPluginsStatus: SeedSnapshot['installedPluginsStatus'] = 'loading';
@@ -317,6 +333,9 @@ export class SeedRuntime {
     expiresAt: number;
     result: import('../shared/contracts').WorkbenchDatasetCatalogResult;
   } | null = null;
+  private activeWorkbenchCloudPluginId: string | null = null;
+  private readonly mentionedDatasetProviders = new Map<string, string>();
+  private readonly appDatasetProviders = new Map<string, string>();
   private readonly pluginSnapshotCache?: PluginRuntimeSnapshotCache;
   private readonly nativeHost: NativePluginManager;
   private readonly pluginViewHosts = new Map<string, SeedPluginViewHost>();
@@ -1856,6 +1875,10 @@ export class SeedRuntime {
       agentToolMeta: this.collectAgentToolMeta(),
       installedPluginsStatus: this.installedPluginsStatus,
       catalogPlugins: this.remotePluginCatalog,
+      ...(this.isPlatformStaff() && (this.debugCatalogOrganizations?.length ?? 0) > 0
+        ? { catalogOrganizations: this.debugCatalogOrganizations }
+        : {}),
+      ...(this.isPlatformStaff() ? { pluginDebugOrganizationId: this.activeDebugOrganizationId ?? null } : {}),
       pluginCatalogStatus: this.pluginCatalogStatus,
       pluginUpdates: this.pluginUpdates?.snapshot(),
       ...(this.pluginCatalogError ? { pluginCatalogError: this.pluginCatalogError } : {}),
@@ -2060,6 +2083,9 @@ export class SeedRuntime {
     this.appliedManagedSignatures.clear();
     this.entitlementExpiresAt = 0;
     this.remotePluginCatalog = [];
+    this.debugCatalogOrganizations = [];
+    this.activeDebugOrganizationId = null;
+    await this.syncWorkbenchScope();
     this.remotePluginCatalogNextCursor = null;
     this.startupPluginsReady = Promise.resolve();
     this.pluginCatalogStatus = 'loading';
@@ -2800,6 +2826,9 @@ export class SeedRuntime {
     this.authorizedInstalledPluginIds.clear();
     this.pluginManagedEntitlements.clear();
     this.appliedManagedSignatures.clear();
+    this.debugCatalogOrganizations = [];
+    this.activeDebugOrganizationId = null;
+    await this.syncWorkbenchScope();
     this.remotePluginCatalog = this.remotePluginCatalog.filter((plugin) => plugin.visibility === 'public');
     for (const [id, plugin] of this.verifiedCatalogPlugins) {
       if (plugin.visibility === 'organization') this.verifiedCatalogPlugins.delete(id);
@@ -2842,6 +2871,16 @@ export class SeedRuntime {
       return;
     }
     const installed = await this.pluginInstaller.listInstalled();
+    const devEntries = this.developmentPlugins
+      ? await this.developmentPlugins.refresh().catch(() => [])
+      : [];
+    const devBaseIdSet = new Set(devEntries.map((entry) => basePackageIdOf(entry.installed.id)));
+    for (const plugin of this.installedPlugins ?? []) {
+      if (plugin.source === 'development') devBaseIdSet.add(basePackageIdOf(plugin.id));
+    }
+    const requestPluginIds = Array.from(
+      new Set([...installed.map((plugin) => basePackageIdOf(plugin.id)), ...devBaseIdSet]),
+    );
     const endpoint = new URL(distribution.market_url);
     endpoint.pathname = endpoint.pathname.replace(/\/plugins$/, '/entitlements');
     const accessToken = await this.cloudAccessToken();
@@ -2853,7 +2892,7 @@ export class SeedRuntime {
         Authorization: `Bearer ${accessToken}`,
       },
       body: JSON.stringify({
-        plugin_ids: installed.map((plugin) => plugin.id),
+        plugin_ids: requestPluginIds,
         include_managed_config: true,
       }),
       redirect: 'error',
@@ -2862,56 +2901,125 @@ export class SeedRuntime {
     const result = entitlementResponseSchema.parse(await response.json());
     if (!this.user || this.store.cloudSession()?.accessToken !== accessToken) return;
     const previousSignatures = new Map(
-      [...this.pluginManagedEntitlements.entries()].map(([id, entry]) => [id, entry.signature]),
+      [...(this.pluginManagedEntitlements?.entries() ?? [])].map(([id, entry]) => [id, entry.signature]),
     );
+    const nextAuthorized = new Set<string>();
+    const expandedEntitlements: Array<{
+      plugin_id: string;
+      visibility: 'public' | 'organization';
+      authorized: boolean;
+      managed_config?: { organization_id: string; revision: string };
+    }> = [];
+    const nextManaged = new Map<string, CachedManagedEntitlement>();
+    for (const item of result.items) {
+      if (item.visibility === 'public') {
+        expandedEntitlements.push({
+          plugin_id: item.plugin_id,
+          visibility: 'public',
+          authorized: item.authorized,
+        });
+        if (item.authorized) nextAuthorized.add(item.plugin_id);
+        continue;
+      }
+      if (!item.authorized) {
+        expandedEntitlements.push({
+          plugin_id: item.plugin_id,
+          visibility: 'organization',
+          authorized: false,
+        });
+        continue;
+      }
+      const grants = item.organization_grants?.length
+        ? item.organization_grants
+        : item.managed_config
+          ? [
+              {
+                organization: item.organization ?? {
+                  id: item.managed_config.organization_id,
+                  name: item.managed_config.organization_name,
+                },
+                ...(item.branding ? { branding: item.branding } : {}),
+                managed_config: item.managed_config,
+              },
+            ]
+          : [];
+      for (const grant of grants) {
+        const instanceId = formatOrgPluginInstanceId(item.plugin_id, grant.managed_config.organization_id);
+        nextAuthorized.add(instanceId);
+        expandedEntitlements.push({
+          plugin_id: instanceId,
+          visibility: 'organization',
+          authorized: true,
+          managed_config: {
+            organization_id: grant.managed_config.organization_id,
+            revision: grant.managed_config.revision,
+          },
+        });
+        const previous = this.pluginManagedEntitlements?.get(instanceId);
+        const nextIconUrl = grant.branding?.icon_url ? this.trustedCatalogUrl(grant.branding.icon_url) : undefined;
+        const nextIconDarkUrl = grant.branding?.icon_dark_url
+          ? this.trustedCatalogUrl(grant.branding.icon_dark_url)
+          : undefined;
+        const iconDataUrl = nextIconUrl
+          ? previous?.iconUrl === nextIconUrl && previous.iconDataUrl
+            ? previous.iconDataUrl
+            : await this.privateCatalogIcon(nextIconUrl, accessToken)
+          : undefined;
+        const iconDarkDataUrl = nextIconDarkUrl
+          ? previous?.iconDarkUrl === nextIconDarkUrl && previous.iconDarkDataUrl
+            ? previous.iconDarkDataUrl
+            : await this.privateCatalogIcon(nextIconDarkUrl, accessToken)
+          : undefined;
+        if (!this.user || this.store.cloudSession()?.accessToken !== accessToken) return;
+        nextManaged.set(instanceId, {
+          organizationId: grant.managed_config.organization_id,
+          organizationName: grant.managed_config.organization_name,
+          revision: grant.managed_config.revision,
+          signature: managedConfigSignature(grant.managed_config),
+          values: { ...grant.managed_config.values },
+          ...(grant.branding?.display_name ? { displayName: grant.branding.display_name } : {}),
+          ...(grant.branding?.description ? { description: grant.branding.description } : {}),
+          ...(nextIconUrl ? { iconUrl: nextIconUrl } : {}),
+          ...(nextIconDarkUrl ? { iconDarkUrl: nextIconDarkUrl } : {}),
+          ...(iconDataUrl ? { iconDataUrl } : {}),
+          ...(iconDarkDataUrl ? { iconDarkDataUrl } : {}),
+        });
+      }
+    }
     const runtimeChanged = entitlementRefreshChangesRuntime(
       installed,
       this.authorizedInstalledPluginIds,
-      result.items,
+      expandedEntitlements,
       Date.now() >= this.entitlementExpiresAt,
       previousSignatures,
     );
+    const activeKnownIds = Array.from(
+      new Set([
+        ...installed.map((plugin) => plugin.id),
+        ...(this.installedPlugins ?? []).map((plugin) => plugin.id),
+        ...nextManaged.keys(),
+      ]),
+    );
+    const effectiveManagedChanged = activeKnownIds.some((pluginId) => {
+      const prevEffective = this.appliedManagedSignatures?.get(pluginId) ?? '';
+      const isDev =
+        (this.installedPlugins ?? []).some((plugin) => plugin.id === pluginId && plugin.source === 'development') ||
+        devBaseIdSet.has(basePackageIdOf(pluginId));
+      const nextEffective =
+        this.shouldApplyManagedConfigToPlugin(pluginId, isDev) && nextAuthorized.has(pluginId)
+          ? (nextManaged.get(pluginId)?.signature ?? '')
+          : '';
+      return prevEffective !== nextEffective;
+    });
+    const shouldReload = runtimeChanged || effectiveManagedChanged;
     await this.pluginInstaller.syncEntitlements(result.items);
     this.authorizedInstalledPluginIds.clear();
-    const nextManaged = new Map<string, CachedManagedEntitlement>();
-    for (const item of result.items) {
-      if (item.authorized) this.authorizedInstalledPluginIds.add(item.plugin_id);
-      if (!item.authorized || !item.managed_config) continue;
-      const previous = this.pluginManagedEntitlements.get(item.plugin_id);
-      const nextIconUrl = item.branding?.icon_url ? this.trustedCatalogUrl(item.branding.icon_url) : undefined;
-      const nextIconDarkUrl = item.branding?.icon_dark_url
-        ? this.trustedCatalogUrl(item.branding.icon_dark_url)
-        : undefined;
-      const iconDataUrl = nextIconUrl
-        ? previous?.iconUrl === nextIconUrl && previous.iconDataUrl
-          ? previous.iconDataUrl
-          : await this.privateCatalogIcon(nextIconUrl, accessToken)
-        : undefined;
-      const iconDarkDataUrl = nextIconDarkUrl
-        ? previous?.iconDarkUrl === nextIconDarkUrl && previous.iconDarkDataUrl
-          ? previous.iconDarkDataUrl
-          : await this.privateCatalogIcon(nextIconDarkUrl, accessToken)
-        : undefined;
-      if (!this.user || this.store.cloudSession()?.accessToken !== accessToken) return;
-      nextManaged.set(item.plugin_id, {
-        organizationId: item.managed_config.organization_id,
-        organizationName: item.managed_config.organization_name,
-        revision: item.managed_config.revision,
-        signature: managedConfigSignature(item.managed_config),
-        values: { ...item.managed_config.values },
-        ...(item.branding?.display_name ? { displayName: item.branding.display_name } : {}),
-        ...(item.branding?.description ? { description: item.branding.description } : {}),
-        ...(nextIconUrl ? { iconUrl: nextIconUrl } : {}),
-        ...(nextIconDarkUrl ? { iconDarkUrl: nextIconDarkUrl } : {}),
-        ...(iconDataUrl ? { iconDataUrl } : {}),
-        ...(iconDarkDataUrl ? { iconDarkDataUrl } : {}),
-      });
-    }
+    for (const id of nextAuthorized) this.authorizedInstalledPluginIds.add(id);
     this.pluginManagedEntitlements.clear();
     for (const [id, entry] of nextManaged) this.pluginManagedEntitlements.set(id, entry);
     this.entitlementExpiresAt = Date.now() + 5 * 60_000;
     // A routine renewal must not restart plugins or abort their active Cloud streams.
-    if (runtimeChanged) {
+    if (shouldReload) {
       await this.reloadPlugins();
     }
   }
@@ -3125,6 +3233,60 @@ export class SeedRuntime {
     await shell.openExternal(new URL('/credits', this.seedCloudUrl).toString());
   }
 
+  private shouldApplyManagedConfigToPlugin(packageId: string, isDevelopment: boolean): boolean {
+    return !isDevelopment || Boolean(parseOrgPluginInstanceId(packageId));
+  }
+
+  private applyManagedPluginBranding(
+    plugin: SeedInstalledPlugin,
+    managed: CachedManagedEntitlement | undefined,
+  ): SeedInstalledPlugin {
+    if (!managed) return plugin;
+    const hasCustomIcon = Boolean(managed.iconDataUrl || managed.iconDarkDataUrl);
+    return {
+      ...plugin,
+      organization: { id: managed.organizationId, name: managed.organizationName },
+      ...(managed.displayName ? { name: { en_US: managed.displayName, zh_Hans: managed.displayName } } : {}),
+      ...(managed.description
+        ? { description: { en_US: managed.description, zh_Hans: managed.description } }
+        : {}),
+      iconDataUrl: managed.iconDataUrl ?? plugin.iconDataUrl,
+      iconDarkDataUrl: managed.iconDarkDataUrl ?? (hasCustomIcon ? undefined : plugin.iconDarkDataUrl),
+    };
+  }
+
+  private isPlatformStaff(): boolean {
+    return this.user?.role === 'admin' || this.user?.role === 'developer';
+  }
+
+  private async readDebugCatalogOrganizations(): Promise<void> {
+    if (!this.isPlatformStaff()) {
+      const scopeChanged = Boolean(this.activeDebugOrganizationId);
+      this.debugCatalogOrganizations = [];
+      this.activeDebugOrganizationId = null;
+      if (scopeChanged) await this.syncWorkbenchScope();
+      return;
+    }
+    const distribution = await this.currentDistribution();
+    if (!distribution.market_url || !this.user) return;
+    const accessToken = await this.cloudAccessToken();
+    const response = await fetch(pluginDebugOrganizationsV2Url(distribution.market_url), {
+      headers: { Accept: 'application/json', Authorization: `Bearer ${accessToken}` },
+      redirect: 'error',
+    });
+    if (!response.ok) return;
+    const parsed = seedDebugOrganizationsResponseSchema.parse(await response.json());
+    if (!this.user || this.store.cloudSession()?.accessToken !== accessToken) return;
+    this.debugCatalogOrganizations = parsed.items;
+    if (
+      this.activeDebugOrganizationId &&
+      !parsed.items.some((org) => org.id === this.activeDebugOrganizationId)
+    ) {
+      this.activeDebugOrganizationId = null;
+      await this.syncWorkbenchScope();
+    }
+  }
+
   private async fetchPluginCatalog(search = '', cursor?: string): Promise<SeedCatalogPage> {
     const distribution = await this.currentDistribution();
     if (!distribution.market_url) throw new Error('客户端尚未配置插件市场。');
@@ -3146,31 +3308,95 @@ export class SeedRuntime {
     const body = await response.json().catch(() => null);
     if (!response.ok) throw new Error(`无法读取 Seed Cloud 插件目录（${response.status}）。`);
     const parsed = seedCatalogResponseSchema.parse(body);
-    const items = await Promise.all(
-      parsed.items.map(async (plugin) => ({
-        ...plugin,
-        ...(plugin.iconUrl
-          ? {
-              iconUrl:
-                plugin.visibility === 'organization'
-                  ? await this.privateCatalogIcon(plugin.iconUrl, accessToken)
-                  : this.trustedCatalogUrl(plugin.iconUrl),
+    const items = (
+      await Promise.all(
+        parsed.items.map(async (plugin) => {
+          const iconUrlCache = new Map<string, Promise<string | undefined>>();
+          const resolvePrivateIcon = (rawUrl: string) => {
+            let pending = iconUrlCache.get(rawUrl);
+            if (!pending) {
+              pending = this.privateCatalogIcon(rawUrl, accessToken);
+              iconUrlCache.set(rawUrl, pending);
             }
-          : {}),
-        ...(plugin.iconDarkUrl
-          ? {
-              iconDarkUrl:
-                plugin.visibility === 'organization'
-                  ? await this.privateCatalogIcon(plugin.iconDarkUrl, accessToken)
-                  : this.trustedCatalogUrl(plugin.iconDarkUrl),
-            }
-          : {}),
-        versions: plugin.versions.map((version) => ({
-          ...version,
-          downloadUrl: this.trustedCatalogUrl(version.downloadUrl),
-        })),
-      })),
-    );
+            return pending;
+          };
+          const rawIconUrl = plugin.iconUrl;
+          const rawIconDarkUrl = plugin.iconDarkUrl;
+          const iconUrl = rawIconUrl
+            ? plugin.visibility === 'organization'
+              ? await resolvePrivateIcon(rawIconUrl)
+              : this.trustedCatalogUrl(rawIconUrl)
+            : undefined;
+          const iconDarkUrl = rawIconDarkUrl
+            ? plugin.visibility === 'organization'
+              ? await resolvePrivateIcon(rawIconDarkUrl)
+              : this.trustedCatalogUrl(rawIconDarkUrl)
+            : undefined;
+          const resolvedVersions = plugin.versions.map((version) => ({
+            ...version,
+            downloadUrl: this.trustedCatalogUrl(version.downloadUrl),
+          }));
+
+          if (plugin.visibility !== 'organization') {
+            return [
+              {
+                ...plugin,
+                ...(iconUrl ? { iconUrl } : {}),
+                ...(iconDarkUrl ? { iconDarkUrl } : {}),
+                versions: resolvedVersions,
+              },
+            ];
+          }
+
+          const orgGrants = plugin.organizations?.length
+            ? plugin.organizations
+            : plugin.organization
+              ? [{ id: plugin.organization.id, name: plugin.organization.name }]
+              : [];
+          if (!orgGrants.length) {
+            return [
+              {
+                ...plugin,
+                ...(iconUrl ? { iconUrl } : {}),
+                ...(iconDarkUrl ? { iconDarkUrl } : {}),
+                versions: resolvedVersions,
+              },
+            ];
+          }
+
+          return await Promise.all(
+            orgGrants.map(async (org) => {
+              const orgIconUrl = org.iconUrl ? await resolvePrivateIcon(org.iconUrl) : iconUrl;
+              const orgIconDarkUrl = org.iconDarkUrl
+                ? await resolvePrivateIcon(org.iconDarkUrl)
+                : org.iconUrl
+                  ? undefined
+                  : iconDarkUrl;
+              const { organizations: _organizations, ...basePlugin } = plugin;
+              return {
+                ...basePlugin,
+                id: formatOrgPluginInstanceId(plugin.id, org.id),
+                sourcePackageId: plugin.id,
+                organization: { id: org.id, name: org.name },
+                name: org.pluginName
+                  ? org.pluginName
+                  : org.displayName
+                    ? { en_US: org.displayName, zh_Hans: org.displayName }
+                    : plugin.name,
+                description: org.pluginDescription
+                  ? org.pluginDescription
+                  : org.description
+                    ? { en_US: org.description, zh_Hans: org.description }
+                    : plugin.description,
+                ...(orgIconUrl ? { iconUrl: orgIconUrl } : {}),
+                ...(orgIconDarkUrl ? { iconDarkUrl: orgIconDarkUrl } : {}),
+                versions: resolvedVersions,
+              };
+            }),
+          );
+        }),
+      )
+    ).flat();
     const visibleItems = filterRetiredCatalogPlugins(items);
     for (const plugin of visibleItems) this.verifiedCatalogPlugins.set(plugin.id, plugin);
     return { items: visibleItems, ...(parsed.next_cursor ? { nextCursor: parsed.next_cursor } : {}) };
@@ -3192,6 +3418,14 @@ export class SeedRuntime {
   }
 
   private async readPluginCatalog(options: { refreshEntitlements?: boolean }) {
+    if (this.isPlatformStaff()) {
+      await this.readDebugCatalogOrganizations().catch(() => undefined);
+    } else {
+      const scopeChanged = Boolean(this.activeDebugOrganizationId);
+      this.debugCatalogOrganizations = [];
+      this.activeDebugOrganizationId = null;
+      if (scopeChanged) await this.syncWorkbenchScope();
+    }
     const items: SeedCatalogPlugin[] = [];
     const visited = new Set<string>();
     let cursor: string | undefined;
@@ -3214,6 +3448,18 @@ export class SeedRuntime {
     this.pluginCatalogStatus = 'ready';
     this.updatePluginsAfterStartup();
     return this.remotePluginCatalog;
+  }
+
+  async setPluginDebugOrganization(organizationId: string | null) {
+    const nextId = organizationId?.trim() || null;
+    if (nextId && !this.isPlatformStaff()) {
+      throw new Error('仅平台管理员或开发者支持切换组织调试视角。');
+    }
+    if (nextId === (this.activeDebugOrganizationId ?? null)) return;
+    this.activeDebugOrganizationId = nextId;
+    this.workbenchDatasetCatalogCache = null;
+    await this.syncWorkbenchScope();
+    await this.publishSnapshot();
   }
 
   private updatePluginsAfterStartup() {
@@ -3297,8 +3543,10 @@ export class SeedRuntime {
             emitProgress({ version, phase: 'verifying', cancelable: false });
           },
         });
+        const targetPluginId = plugin.id || pluginId;
         emitProgress({ version, phase: 'installing', cancelable: false });
         await this.pluginInstaller.install(verified, {
+          instanceId: targetPluginId,
           publisherType: plugin.publisherType,
           labels: plugin.labels,
           visibility: plugin.visibility,
@@ -3308,7 +3556,7 @@ export class SeedRuntime {
         await this.refreshInstalledEntitlements();
         if (
           pluginInstallNeedsReload(
-            verified.manifest.id,
+            targetPluginId,
             verified.manifest.version,
             this.installedPlugins,
             this.runtimePlugins,
@@ -3318,10 +3566,10 @@ export class SeedRuntime {
         }
         await this.waitForPluginServices();
         const installed = (await this.pluginInstaller.listInstalled()).find(
-          (candidate) => candidate.id === verified.manifest.id,
+          (candidate) => candidate.id === targetPluginId,
         );
-        const active = this.installedPlugins.find((candidate) => candidate.id === verified.manifest.id);
-        const runtime = this.runtimePlugins.find((candidate) => candidate.package_id === verified.manifest.id);
+        const active = this.installedPlugins.find((candidate) => candidate.id === targetPluginId);
+        const runtime = this.runtimePlugins.find((candidate) => candidate.package_id === targetPluginId);
         if (!installed) throw new Error('插件安装后未通过本地文件完整性校验。');
         if (installed.status === 'incompatible')
           throw new Error(installed.incompatibilityReason || '插件格式与当前客户端不兼容。');
@@ -3434,6 +3682,9 @@ export class SeedRuntime {
       async () => [
         ...new Set([
           ...(await this.pluginInstaller.installedPluginIds()),
+          ...(this.installedPlugins ?? [])
+            .filter((plugin) => plugin.source === 'development')
+            .map((plugin) => plugin.id),
           ...(this.developmentPlugins
             ? (await this.developmentPlugins.refresh()).map((entry) => entry.installed.id)
             : []),
@@ -3491,9 +3742,47 @@ export class SeedRuntime {
 
   private async reloadPluginSources() {
     if (this.stopping || this.resettingPluginData) return;
-    const developmentCandidates = (await this.developmentPlugins?.refresh()) ?? [];
+    const rawDevelopmentCandidates = (await this.developmentPlugins?.refresh()) ?? [];
+    const developmentCandidates = rawDevelopmentCandidates.flatMap((entry) => {
+      const baseId = entry.installed.id;
+      const matchedOrgEntries = [...(this.pluginManagedEntitlements?.entries() ?? [])].filter(
+        ([instanceId]) =>
+          parseOrgPluginInstanceId(instanceId)?.packageId === baseId &&
+          this.authorizedInstalledPluginIds.has(instanceId),
+      );
+      if (!matchedOrgEntries.length) return [entry];
+      return matchedOrgEntries.map(([instanceId, managed]) => ({
+        ...entry,
+        installed: {
+          ...entry.installed,
+          id: instanceId,
+          sourcePackageId: baseId,
+          visibility: 'organization' as const,
+          organization: { id: managed.organizationId, name: managed.organizationName },
+        },
+        ...(entry.runtime
+          ? {
+              runtime: {
+                ...entry.runtime,
+                package_id: instanceId,
+                sdk_manifest: { ...entry.runtime.sdk_manifest, id: instanceId },
+              },
+            }
+          : {}),
+        ...(entry.themeSource
+          ? {
+              themeSource: {
+                ...entry.themeSource,
+                pluginId: instanceId,
+              },
+            }
+          : {}),
+      }));
+    });
     await this.pluginInstaller.pruneInactiveVersions();
-    const installed = await this.pluginInstaller.listInstalled();
+    const installed = (await this.pluginInstaller.listInstalled()).filter(
+      (plugin) => plugin.visibility !== 'organization' || Boolean(parseOrgPluginInstanceId(plugin.id)),
+    );
     const development = selectDevelopmentOverrides(developmentCandidates, installed);
     for (const id of Object.keys(this.developmentPluginStates)) {
       if (
@@ -3503,7 +3792,8 @@ export class SeedRuntime {
         delete this.developmentPluginStates[id];
     }
     for (const entry of developmentCandidates) {
-      if (this.developmentPlugins?.failures.has(entry.installed.id)) continue;
+      const failureKey = entry.installed.sourcePackageId ?? entry.installed.id;
+      if (this.developmentPlugins?.failures.has(failureKey)) continue;
       const selected = development.includes(entry);
       const previous = this.developmentPluginStates[entry.installed.id];
       if (!selected || previous?.manifestDigest !== entry.installed.manifestDigest) {
@@ -3573,25 +3863,25 @@ export class SeedRuntime {
       ...installed
         .filter((plugin) => !developmentIds.has(plugin.id))
         .map((plugin) => {
-          const managed = plugin.status === 'ready' ? this.pluginManagedEntitlements.get(plugin.id) : undefined;
-          if (!managed) return withThemeUrls(plugin);
-          const hasCustomIcon = Boolean(managed.iconDataUrl || managed.iconDarkDataUrl);
-          return withThemeUrls({
-            ...plugin,
-            ...(managed.displayName ? { name: { en_US: managed.displayName, zh_Hans: managed.displayName } } : {}),
-            ...(managed.description
-              ? { description: { en_US: managed.description, zh_Hans: managed.description } }
-              : {}),
-            iconDataUrl: managed.iconDataUrl ?? plugin.iconDataUrl,
-            iconDarkDataUrl: managed.iconDarkDataUrl ?? (hasCustomIcon ? undefined : plugin.iconDarkDataUrl),
-          });
+          const managed =
+            plugin.status === 'ready' && this.shouldApplyManagedConfigToPlugin(plugin.id, false)
+              ? this.pluginManagedEntitlements.get(plugin.id)
+              : undefined;
+          return withThemeUrls(this.applyManagedPluginBranding(plugin, managed));
         }),
-      ...development.map((entry) => withThemeUrls(entry.installed)),
+      ...development.map((entry) => {
+        const managed =
+          entry.installed.status === 'ready' && this.shouldApplyManagedConfigToPlugin(entry.installed.id, true)
+            ? this.pluginManagedEntitlements.get(entry.installed.id)
+            : undefined;
+        return withThemeUrls(this.applyManagedPluginBranding(entry.installed, managed));
+      }),
     ];
 
     let themeDevelopmentStatusUpdated = false;
     for (const entry of development) {
-      if (!entry.themeSource || entry.runtime || this.developmentPlugins?.failures.has(entry.installed.id)) {
+      const failureKey = entry.installed.sourcePackageId ?? entry.installed.id;
+      if (!entry.themeSource || entry.runtime || this.developmentPlugins?.failures.has(failureKey)) {
         continue;
       }
       const currentState = this.developmentPluginStates[entry.installed.id];
@@ -3639,7 +3929,9 @@ export class SeedRuntime {
     }
 
     const managedSignatureFor = (packageId: string) =>
-      developmentIds.has(packageId) ? '' : (this.pluginManagedEntitlements.get(packageId)?.signature ?? '');
+      this.shouldApplyManagedConfigToPlugin(packageId, developmentIds.has(packageId))
+        ? (this.pluginManagedEntitlements.get(packageId)?.signature ?? '')
+        : '';
     const sourceIdentity = (plugin: SeedPluginRuntimeDefinition) => {
       const { configuration_revision: _configurationRevision, ...source } = plugin;
       return JSON.stringify(source);
@@ -3753,7 +4045,9 @@ export class SeedRuntime {
       const isDevelopment = this.installedPlugins.some(
         (candidate) => candidate.id === plugin.package_id && candidate.source === 'development',
       );
-      const managed = isDevelopment ? undefined : this.pluginManagedEntitlements.get(plugin.package_id);
+      const managed = this.shouldApplyManagedConfigToPlugin(plugin.package_id, isDevelopment)
+        ? this.pluginManagedEntitlements.get(plugin.package_id)
+        : undefined;
       host = new SeedPluginViewHost(
         plugin,
         {
@@ -3983,7 +4277,7 @@ export class SeedRuntime {
       const isDevelopment = this.installedPlugins.some(
         (candidate) => candidate.id === packageId && candidate.source === 'development',
       );
-      if (isDevelopment) return null;
+      if (!this.shouldApplyManagedConfigToPlugin(packageId, isDevelopment)) return null;
       const managed = this.pluginManagedEntitlements.get(packageId);
       if (!managed) return null;
       return {
@@ -4625,6 +4919,7 @@ export class SeedRuntime {
           .object({
             type: z.literal('dataset.preview'),
             datasetId: z.string().regex(/^[a-zA-Z0-9._-]{1,128}$/),
+            providerPluginId: z.string().min(1).max(128).optional(),
             limit: z.number().int().min(1).max(20).optional(),
             select: z.array(z.string().min(1).max(64)).max(100).optional(),
             filters: z
@@ -4733,6 +5028,7 @@ export class SeedRuntime {
           type: z.literal('dataset.query'),
           appId: z.string().min(1).max(64).optional(),
           datasetId: z.string().regex(/^[a-zA-Z0-9._-]{1,128}$/),
+          providerPluginId: z.string().min(1).max(128).optional(),
           query: z
             .object({
               select: z.array(z.string().min(1).max(64)).max(100).optional(),
@@ -4803,6 +5099,7 @@ export class SeedRuntime {
         return await this.invokeWorkbenchHostService('seed.workbench.dataset.query', {
           app_id: queryInput.appId || 'builtin.copilot',
           dataset_id: queryInput.datasetId,
+          ...(queryInput.providerPluginId ? { provider_plugin_id: queryInput.providerPluginId } : {}),
           query: {
             ...queryInput.query,
             page: queryInput.query?.page ?? 1,
@@ -4815,6 +5112,7 @@ export class SeedRuntime {
           type: z.literal('dataset.asset.read'),
           appId: z.string().min(1).max(64).optional(),
           datasetId: z.string().regex(/^[a-zA-Z0-9._-]{1,128}$/),
+          providerPluginId: z.string().min(1).max(128).optional(),
           recordId: z.union([
             z.string().trim().min(1).max(256),
             z.number().refine((v) => Number.isFinite(v)),
@@ -4832,6 +5130,7 @@ export class SeedRuntime {
         return await this.invokeWorkbenchHostService('seed.workbench.dataset.asset.read', {
           app_id: parsedAsset.data.appId || 'builtin.copilot',
           dataset_id: parsedAsset.data.datasetId,
+          ...(parsedAsset.data.providerPluginId ? { provider_plugin_id: parsedAsset.data.providerPluginId } : {}),
           record_id: parsedAsset.data.recordId,
           field: parsedAsset.data.field,
         });
@@ -5081,36 +5380,129 @@ export class SeedRuntime {
   }
 
   private findEnterpriseConnectorPlugins(capabilityId = 'enterprise_data'): SeedPluginRuntimeDefinition[] {
+    const scopeOrgId = this.activeWorkbenchScopeId();
     return this.runtimePlugins.filter(
       (plugin) =>
         this.pluginIsAuthorized(plugin.package_id) &&
+        (!scopeOrgId || parseOrgPluginInstanceId(plugin.package_id)?.organizationId === scopeOrgId) &&
         this.pluginCapabilityCatalog
           .capabilities(plugin)
           .some((cap) => cap.id === capabilityId || (capabilityId === 'enterprise_data' && cap.id === 'business_cloud')),
     );
   }
 
+  private resolveEnterpriseConnectorMetas(
+    plugins: SeedPluginRuntimeDefinition[],
+    locale: import('../shared/contracts').SeedLocale,
+  ): Array<{
+    pluginId: string;
+    displayName: string;
+    organizationId?: string;
+    organizationName?: string;
+  }> {
+    const raw = plugins.map((plugin) => {
+      const managed = this.pluginManagedEntitlements?.get(plugin.package_id);
+      const installed = this.installedPlugins?.find((item) => item.id === plugin.package_id);
+      const parsedOrgId = parseOrgPluginInstanceId(plugin.package_id)?.organizationId;
+      const organizationId = managed?.organizationId ?? installed?.organization?.id ?? parsedOrgId;
+      const organizationName =
+        managed?.organizationName ??
+        installed?.organization?.name ??
+        this.debugCatalogOrganizations?.find((org) => org.id === organizationId)?.name;
+      const baseDisplayName =
+        managed?.displayName?.trim() ||
+        (installed ? resolveSeedLocalizedText(installed.name, locale, '').trim() : '') ||
+        resolveSeedLocalizedText(plugin.name, locale, '').trim() ||
+        plugin.package_id;
+      return {
+        pluginId: plugin.package_id,
+        baseDisplayName,
+        ...(organizationId ? { organizationId } : {}),
+        ...(organizationName ? { organizationName } : {}),
+      };
+    });
+
+    const nameCounts = new Map<string, number>();
+    for (const item of raw) {
+      const key = item.baseDisplayName.toLocaleLowerCase();
+      nameCounts.set(key, (nameCounts.get(key) ?? 0) + 1);
+    }
+
+    return raw.map((item) => {
+      const duplicated = (nameCounts.get(item.baseDisplayName.toLocaleLowerCase()) ?? 0) > 1;
+      const displayName =
+        duplicated &&
+        item.organizationName &&
+        !item.baseDisplayName.toLocaleLowerCase().includes(item.organizationName.toLocaleLowerCase())
+          ? `${item.baseDisplayName} · ${item.organizationName}`
+          : item.baseDisplayName;
+      return {
+        pluginId: item.pluginId,
+        displayName,
+        ...(item.organizationId ? { organizationId: item.organizationId } : {}),
+        ...(item.organizationName ? { organizationName: item.organizationName } : {}),
+      };
+    });
+  }
+
   private findEnterpriseConnectorPlugin(
     capabilityId = 'enterprise_data',
     datasetId?: string,
+    options?: { providerPluginId?: string; preferredProviderPluginId?: string; appId?: string },
   ): SeedPluginRuntimeDefinition | undefined {
-    if (datasetId && capabilityId === 'enterprise_data') {
-      const matchedProviderId = this.workbenchDatasetCatalogCache?.result.datasets.find(
-        (d) => d.datasetId === datasetId,
-      )?.providerPluginId;
-      if (matchedProviderId) {
-        const matched = this.runtimePlugins.find(
-          (plugin) =>
-            plugin.package_id === matchedProviderId &&
-            this.pluginIsAuthorized(plugin.package_id) &&
-            this.pluginCapabilityCatalog
-              .capabilities(plugin)
-              .some((cap) => cap.id === 'enterprise_data' || cap.id === 'business_cloud'),
-        );
+    const candidates = this.findEnterpriseConnectorPlugins(capabilityId);
+    if (capabilityId === 'workbench_cloud') {
+      if (options?.providerPluginId) {
+        return candidates.find((plugin) => plugin.package_id === options.providerPluginId);
+      }
+      if (this.activeWorkbenchCloudPluginId) {
+        const selected = candidates.find((plugin) => plugin.package_id === this.activeWorkbenchCloudPluginId);
+        if (selected) return selected;
+      }
+      return candidates[0];
+    }
+
+    const findCandidate = (pluginId?: string) =>
+      pluginId ? candidates.find((plugin) => plugin.package_id === pluginId) : undefined;
+    const providerOwnsDataset = (providerId: string) => {
+      const dsList = this.workbenchDatasetCatalogCache?.result.datasets;
+      if (!dsList?.length || !datasetId) return true;
+      return dsList.some((d) => d.datasetId === datasetId && d.providerPluginId === providerId);
+    };
+
+    if (options?.providerPluginId) {
+      return findCandidate(options.providerPluginId);
+    }
+
+    if (options?.appId && datasetId) {
+      const appHint = this.appDatasetProviders?.get(`${options.appId}:${datasetId}`);
+      if (appHint && providerOwnsDataset(appHint)) {
+        const matched = findCandidate(appHint);
         if (matched) return matched;
       }
     }
-    return this.findEnterpriseConnectorPlugins(capabilityId)[0];
+
+    if (options?.preferredProviderPluginId && datasetId && providerOwnsDataset(options.preferredProviderPluginId)) {
+      const matched = findCandidate(options.preferredProviderPluginId);
+      if (matched) return matched;
+    }
+
+    if (datasetId) {
+      const mentionHint = this.mentionedDatasetProviders?.get(datasetId);
+      if (mentionHint && providerOwnsDataset(mentionHint)) {
+        const matched = findCandidate(mentionHint);
+        if (matched) return matched;
+      }
+      const catalogMatch = this.workbenchDatasetCatalogCache?.result.datasets.find(
+        (d) => d.datasetId === datasetId,
+      )?.providerPluginId;
+      if (catalogMatch) {
+        const matched = findCandidate(catalogMatch);
+        if (matched) return matched;
+      }
+    }
+
+    return candidates[0];
   }
 
   private async waitForWorkbenchPluginsReady(timeoutMs = 8_000): Promise<void> {
@@ -5144,10 +5536,17 @@ export class SeedRuntime {
       return { status: 'no_provider', datasets: [] };
     }
 
+    const providerMetas = this.resolveEnterpriseConnectorMetas(providers, locale);
+    const providerMetaById = new Map(providerMetas.map((meta) => [meta.pluginId, meta]));
     const datasets: import('../shared/contracts').WorkbenchDatasetCatalogItem[] = [];
+    const seenDatasetKeys = new Set<string>();
     const seenDatasetIds = new Set<string>();
+    const succeededProviders: import('../shared/contracts').WorkbenchDatasetCatalogProvider[] = [];
     const rawCatalogDatasets: NonNullable<import('../shared/workbench').WorkbenchSnapshot['catalog']>['datasets'] = [];
-    const rawRelations: import('../shared/contracts').WorkbenchDatasetRelation[] = [];
+    const providerRelations: Array<{
+      providerPluginId: string;
+      rel: import('../shared/contracts').WorkbenchDatasetRelation;
+    }> = [];
     const seenRelationKeys = new Set<string>();
     let factoryId: string | undefined;
     let factoryName: string | undefined;
@@ -5160,7 +5559,8 @@ export class SeedRuntime {
         .capabilities(plugin)
         .find((item) => item.id === 'enterprise_data' || item.id === 'business_cloud');
       if (!cap) continue;
-      const providerName = resolveSeedLocalizedText(plugin.name, locale) || plugin.package_id;
+      const meta = providerMetaById.get(plugin.package_id);
+      const providerName = meta?.displayName || resolveSeedLocalizedText(plugin.name, locale) || plugin.package_id;
 
       try {
         const catalogRaw = (await this.connector.invokePluginCapability(
@@ -5190,12 +5590,17 @@ export class SeedRuntime {
           typeof catalogRaw.factory_name === 'string' && catalogRaw.factory_name.trim()
             ? catalogRaw.factory_name.trim()
             : undefined;
+        let providerDatasetCount = 0;
         for (const rawItem of list) {
           if (!rawItem || typeof rawItem !== 'object') continue;
           const ds = rawItem as Record<string, unknown>;
           const datasetId = typeof ds.dataset_id === 'string' ? ds.dataset_id.trim() : '';
-          if (!datasetId || seenDatasetIds.has(datasetId)) continue;
+          const datasetKey = `${plugin.package_id}:${datasetId}`;
+          if (!datasetId || seenDatasetKeys.has(datasetKey)) continue;
+          seenDatasetKeys.add(datasetKey);
+          const isFirstGlobalDatasetId = !seenDatasetIds.has(datasetId);
           seenDatasetIds.add(datasetId);
+          providerDatasetCount += 1;
 
           const rawCache =
             ds.cache_policy && typeof ds.cache_policy === 'object'
@@ -5283,10 +5688,12 @@ export class SeedRuntime {
             ...(maxPageSize ? { maxPageSize } : {}),
             providerPluginId: plugin.package_id,
             providerName,
+            ...(meta?.organizationId ? { providerOrganizationId: meta.organizationId } : {}),
+            ...(meta?.organizationName ? { providerOrganizationName: meta.organizationName } : {}),
             ...(pluginFactoryName ? { factoryName: pluginFactoryName } : {}),
           });
 
-          if (fields.length > 0) {
+          if (fields.length > 0 && isFirstGlobalDatasetId) {
             rawCatalogDatasets.push({
               dataset_id: datasetId,
               display_name: displayName,
@@ -5321,6 +5728,14 @@ export class SeedRuntime {
           }
         }
 
+        succeededProviders.push({
+          pluginId: plugin.package_id,
+          displayName: providerName,
+          ...(meta?.organizationId ? { organizationId: meta.organizationId } : {}),
+          ...(meta?.organizationName ? { organizationName: meta.organizationName } : {}),
+          datasetCount: providerDatasetCount,
+        });
+
         const relList = Array.isArray(catalogRaw.relations) ? catalogRaw.relations : [];
         for (const rawRel of relList) {
           if (!rawRel || typeof rawRel !== 'object') continue;
@@ -5330,24 +5745,27 @@ export class SeedRuntime {
           const toDatasetId = typeof rel.to_dataset_id === 'string' ? rel.to_dataset_id.trim() : '';
           const toField = typeof rel.to_field === 'string' ? rel.to_field.trim() : '';
           if (!fromDatasetId || !fromField || !toDatasetId || !toField) continue;
-          const relKey = `${fromDatasetId}.${fromField}->${toDatasetId}.${toField}`;
+          const relKey = `${plugin.package_id}:${fromDatasetId}.${fromField}->${toDatasetId}.${toField}`;
           if (seenRelationKeys.has(relKey)) continue;
           seenRelationKeys.add(relKey);
           const cardinality: import('../shared/contracts').WorkbenchDatasetRelation['cardinality'] =
             rel.cardinality === 'one_to_many' || rel.cardinality === 'one_to_one'
               ? rel.cardinality
               : 'many_to_one';
-          rawRelations.push({
-            ...(typeof rel.id === 'string' && rel.id.trim() ? { id: rel.id.trim() } : {}),
-            from_dataset_id: fromDatasetId,
-            from_field: fromField,
-            to_dataset_id: toDatasetId,
-            to_field: toField,
-            cardinality,
-            label: typeof rel.label === 'string' ? rel.label.trim() : '',
-            ...(typeof rel.description === 'string' && rel.description.trim()
-              ? { description: rel.description.trim() }
-              : {}),
+          providerRelations.push({
+            providerPluginId: plugin.package_id,
+            rel: {
+              ...(typeof rel.id === 'string' && rel.id.trim() ? { id: rel.id.trim() } : {}),
+              from_dataset_id: fromDatasetId,
+              from_field: fromField,
+              to_dataset_id: toDatasetId,
+              to_field: toField,
+              cardinality,
+              label: typeof rel.label === 'string' ? rel.label.trim() : '',
+              ...(typeof rel.description === 'string' && rel.description.trim()
+                ? { description: rel.description.trim() }
+                : {}),
+            },
           });
         }
       } catch (err) {
@@ -5379,14 +5797,21 @@ export class SeedRuntime {
       };
     }
 
-    const authorizedRelations = rawRelations.filter(
-      (rel) => seenDatasetIds.has(rel.from_dataset_id) && seenDatasetIds.has(rel.to_dataset_id),
+    const authorizedProviderRelations = providerRelations.filter(
+      (entry) =>
+        seenDatasetKeys.has(`${entry.providerPluginId}:${entry.rel.from_dataset_id}`) &&
+        seenDatasetKeys.has(`${entry.providerPluginId}:${entry.rel.to_dataset_id}`),
     );
-    if (authorizedRelations.length > 0) {
+    const authorizedRelations = authorizedProviderRelations.map((entry) => entry.rel);
+    if (authorizedProviderRelations.length > 0) {
       for (const item of datasets) {
-        const matched = authorizedRelations.filter(
-          (rel) => rel.from_dataset_id === item.datasetId || rel.to_dataset_id === item.datasetId,
-        );
+        const matched = authorizedProviderRelations
+          .filter(
+            (entry) =>
+              entry.providerPluginId === item.providerPluginId &&
+              (entry.rel.from_dataset_id === item.datasetId || entry.rel.to_dataset_id === item.datasetId),
+          )
+          .map((entry) => entry.rel);
         if (matched.length > 0) {
           item.relations = matched;
         }
@@ -5411,9 +5836,14 @@ export class SeedRuntime {
       })
       .catch(() => undefined);
 
+    const activeProviders =
+      succeededProviders.some((item) => item.datasetCount > 0)
+        ? succeededProviders.filter((item) => item.datasetCount > 0)
+        : succeededProviders;
     const result: import('../shared/contracts').WorkbenchDatasetCatalogResult = {
       status: 'ready',
       datasets,
+      ...(activeProviders.length > 0 ? { providers: activeProviders } : {}),
       ...(authorizedRelations.length > 0 ? { relations: authorizedRelations } : {}),
       fetchedAt,
       ...(factoryName ? { factoryName } : {}),
@@ -5457,7 +5887,23 @@ export class SeedRuntime {
       if (!resolvedDatasetId) {
         throw Object.assign(new Error('缺少有效的数据集 ID（datasetId）。'), { code: 'invalid_arguments' });
       }
-      const plugin = this.findEnterpriseConnectorPlugin('enterprise_data', resolvedDatasetId);
+      const requestedProviderId =
+        (typeof args.providerPluginId === 'string' && args.providerPluginId.trim()) ||
+        (typeof args.provider_plugin_id === 'string' && args.provider_plugin_id.trim()) ||
+        undefined;
+      const preferredProviderId =
+        (typeof args.preferredProviderPluginId === 'string' && args.preferredProviderPluginId.trim()) ||
+        (typeof args.preferred_provider_plugin_id === 'string' && args.preferred_provider_plugin_id.trim()) ||
+        undefined;
+      const appIdHint =
+        (typeof args.appId === 'string' && args.appId.trim()) ||
+        (typeof args.app_id === 'string' && args.app_id.trim()) ||
+        undefined;
+      const plugin = this.findEnterpriseConnectorPlugin('enterprise_data', resolvedDatasetId, {
+        providerPluginId: requestedProviderId,
+        preferredProviderPluginId: preferredProviderId,
+        appId: appIdHint,
+      });
       if (!plugin) {
         throw Object.assign(
           new Error('未安装或未启用企业业务云连接器插件（enterprise_data），无法查询企业数据集。'),
@@ -5606,7 +6052,23 @@ export class SeedRuntime {
           code: 'invalid_arguments',
         });
       }
-      const plugin = this.findEnterpriseConnectorPlugin('enterprise_data', resolvedDatasetId);
+      const requestedProviderId =
+        (typeof args.providerPluginId === 'string' && args.providerPluginId.trim()) ||
+        (typeof args.provider_plugin_id === 'string' && args.provider_plugin_id.trim()) ||
+        undefined;
+      const preferredProviderId =
+        (typeof args.preferredProviderPluginId === 'string' && args.preferredProviderPluginId.trim()) ||
+        (typeof args.preferred_provider_plugin_id === 'string' && args.preferred_provider_plugin_id.trim()) ||
+        undefined;
+      const appIdHint =
+        (typeof args.appId === 'string' && args.appId.trim()) ||
+        (typeof args.app_id === 'string' && args.app_id.trim()) ||
+        undefined;
+      const plugin = this.findEnterpriseConnectorPlugin('enterprise_data', resolvedDatasetId, {
+        providerPluginId: requestedProviderId,
+        preferredProviderPluginId: preferredProviderId,
+        appId: appIdHint,
+      });
       if (!plugin) {
         throw Object.assign(
           new Error('未安装或未启用企业业务云连接器插件（enterprise_data），无法读取企业数据集附件。'),
@@ -5653,6 +6115,9 @@ export class SeedRuntime {
     }
 
     if (service === 'seed.workbench.cloud.available') {
+      const locale = resolveSeedLocale(this.store?.languagePreference?.());
+      const cloudPlugins = this.findEnterpriseConnectorPlugins('workbench_cloud');
+      const providers = this.resolveEnterpriseConnectorMetas(cloudPlugins, locale);
       const plugin = this.findEnterpriseConnectorPlugin('workbench_cloud');
       const hasCap = Boolean(
         plugin &&
@@ -5660,11 +6125,42 @@ export class SeedRuntime {
             .capabilities(plugin)
             .some((item) => item.id === 'workbench_cloud'),
       );
-      return { available: hasCap };
+      return {
+        available: hasCap,
+        activeProviderPluginId: hasCap && plugin ? plugin.package_id : null,
+        providers,
+      };
+    }
+
+    if (service === 'seed.workbench.cloud.select_provider') {
+      const locale = resolveSeedLocale(this.store?.languagePreference?.());
+      const requestedPluginId =
+        typeof args.providerPluginId === 'string' ? args.providerPluginId.trim() : '';
+      const cloudPlugins = this.findEnterpriseConnectorPlugins('workbench_cloud');
+      const matched = cloudPlugins.find((item) => item.package_id === requestedPluginId);
+      if (!matched) {
+        throw Object.assign(
+          new Error('未找到可用的目标企业云端连接器插件。'),
+          { code: 'workbench_cloud_unavailable' },
+        );
+      }
+      this.activeWorkbenchCloudPluginId = matched.package_id;
+      const providers = this.resolveEnterpriseConnectorMetas(cloudPlugins, locale);
+      return {
+        available: true,
+        activeProviderPluginId: matched.package_id,
+        providers,
+      };
     }
 
     if (service === 'seed.workbench.cloud') {
-      const plugin = this.findEnterpriseConnectorPlugin('workbench_cloud');
+      const requestedProviderId =
+        (typeof args.providerPluginId === 'string' && args.providerPluginId.trim()) ||
+        (typeof args.provider_plugin_id === 'string' && args.provider_plugin_id.trim()) ||
+        undefined;
+      const plugin = this.findEnterpriseConnectorPlugin('workbench_cloud', undefined, {
+        providerPluginId: requestedProviderId,
+      });
       const cap = plugin
         ? this.pluginCapabilityCatalog
             .capabilities(plugin)
@@ -5672,7 +6168,11 @@ export class SeedRuntime {
         : undefined;
       if (!plugin || !cap) {
         throw Object.assign(
-          new Error('未安装或未启用支持云端工作台（workbench_cloud）的企业连接器插件。'),
+          new Error(
+            requestedProviderId
+              ? `绑定的企业云端连接器插件（${requestedProviderId}）当前未启用或不可用。`
+              : '未安装或未启用支持云端工作台（workbench_cloud）的企业连接器插件。',
+          ),
           { code: 'workbench_cloud_unavailable' },
         );
       }
@@ -5772,6 +6272,7 @@ export class SeedRuntime {
 
   private async runWorkbenchDatasetPreview(previewInput: {
     datasetId: string;
+    providerPluginId?: string;
     limit?: number;
     select?: string[];
     filters?: Array<{ field: string; op: string; value?: unknown }>;
@@ -5781,6 +6282,7 @@ export class SeedRuntime {
     const rawResult = (await this.invokeWorkbenchHostService('seed.workbench.dataset.query', {
       app_id: 'builtin.preview',
       dataset_id: previewInput.datasetId,
+      ...(previewInput.providerPluginId ? { provider_plugin_id: previewInput.providerPluginId } : {}),
       query: {
         ...(previewInput.select?.length ? { select: previewInput.select } : {}),
         ...(previewInput.filters?.length ? { filters: previewInput.filters } : {}),
@@ -6042,6 +6544,7 @@ export class SeedRuntime {
         .object({
           type: z.literal('dataset.preview'),
           datasetId: z.string().regex(/^[a-zA-Z0-9._-]{1,128}$/),
+          providerPluginId: z.string().min(1).max(128).optional(),
           limit: z.number().int().min(1).max(5).optional(),
           select: z.array(z.string().min(1).max(64)).max(100).optional(),
           filters: z
@@ -6165,10 +6668,11 @@ export class SeedRuntime {
           profile: 'workbench-build',
         })
         .catch(() => null);
+      const pendingPrefix = `${this.workbenchAssistantScopePrefix()}workbench-build:`;
       const pendingAskAppIds = Array.from(
         new Set(
           (pending?.context_ids ?? [])
-            .map((id) => (id.startsWith('workbench-build:') ? id.slice('workbench-build:'.length).trim() : ''))
+            .map((id) => (id.startsWith(pendingPrefix) ? id.slice(pendingPrefix.length).trim() : ''))
             .filter((appId) => Boolean(appId) && appId !== 'global'),
         ),
       );
@@ -6257,11 +6761,35 @@ export class SeedRuntime {
     })) as { data: string; mime_type: string; size: number; name: string };
   }
 
+  private activeWorkbenchScopeId(): string | null {
+    return this.isPlatformStaff() ? (this.activeDebugOrganizationId ?? null) : null;
+  }
+
+  private workbenchAssistantScopePrefix(): string {
+    const scopeId = this.activeWorkbenchScopeId();
+    return scopeId ? `org:${scopeId}:` : '';
+  }
+
+  private async syncWorkbenchScope(): Promise<void> {
+    const nextScope = this.activeWorkbenchScopeId();
+    this.workbenchDatasetCatalogCache = null;
+    this.activeWorkbenchCloudPluginId = null;
+    this.mentionedDatasetProviders?.clear?.();
+    this.appDatasetProviders?.clear?.();
+    this.workbenchCopilotState?.clear?.();
+    this.workbenchAppNames?.clear?.();
+    if (Array.isArray(this.workbenchTrayApps)) {
+      this.workbenchTrayApps = [];
+    }
+    await this.workbenchRuntime?.setScope?.(nextScope);
+  }
+
   private workbenchAssistantContextId(
     appId?: string,
     profile: import('../shared/agent-runtime').WorkbenchAssistantProfile = 'workbench-build',
   ): string {
-    return appId?.trim() ? `${profile}:${appId.trim()}` : `${profile}:global`;
+    const base = appId?.trim() ? `${profile}:${appId.trim()}` : `${profile}:global`;
+    return `${this.workbenchAssistantScopePrefix()}${base}`;
   }
 
   workbenchCopilotSync(input: {
@@ -6404,6 +6932,16 @@ export class SeedRuntime {
     attachments?: import('../shared/contracts').WorkbenchBuildAttachment[];
     stylePrompt?: string;
   }) {
+    if (Array.isArray(input.attachments)) {
+      for (const att of input.attachments) {
+        if (att?.kind === 'dataset' && att.datasetId && att.providerPluginId) {
+          this.mentionedDatasetProviders?.set(att.datasetId, att.providerPluginId);
+          if (input.appId?.trim()) {
+            this.appDatasetProviders?.set(`${input.appId.trim()}:${att.datasetId}`, att.providerPluginId);
+          }
+        }
+      }
+    }
     const profile = input.profile ?? 'workbench-build';
     const contextId = this.workbenchAssistantContextId(input.appId, profile);
     const [opened] = await Promise.all([
@@ -6476,6 +7014,13 @@ export class SeedRuntime {
     text: string;
     attachments?: import('../shared/agent-runtime').WorkbenchBuildAttachment[];
   }) {
+    if (Array.isArray(input.attachments)) {
+      for (const att of input.attachments) {
+        if (att?.kind === 'dataset' && att.datasetId && att.providerPluginId) {
+          this.mentionedDatasetProviders?.set(att.datasetId, att.providerPluginId);
+        }
+      }
+    }
     return (await this.agentRuntime.call({
       type: 'runs.steer',
       owner_id: 'builtin.workbench',

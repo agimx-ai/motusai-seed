@@ -19,12 +19,22 @@ type PendingCall = {
   timeout: NodeJS.Timeout;
 };
 
+function sanitizeWorkbenchScopeSegment(orgId: string): string {
+  const safe = orgId.trim().replace(/[^a-zA-Z0-9._-]/g, '_');
+  if (!safe || safe === '.' || safe === '..') {
+    throw new Error('Invalid workbench organization scope.');
+  }
+  return safe;
+}
+
 export class WorkbenchRuntimeManager {
   private child: UtilityProcess | null = null;
   private readyPromise: Promise<void> | null = null;
   private readonly pending = new Map<string, PendingCall>();
   private readonly bundles = new Map<string, WorkbenchPublishedBundle>();
   private readonly stagingBundles = new Map<string, WorkbenchPublishedBundle>();
+  private readonly expectedExitChildren = new WeakSet<UtilityProcess>();
+  private scopeOrgId: string | null = null;
   private stopping = false;
   private restartCount = 0;
 
@@ -38,8 +48,27 @@ export class WorkbenchRuntimeManager {
     private readonly onExternalDebugChanged?: (appId: string, session: WorkbenchExternalDebugSession | null) => void,
   ) {}
 
+  getScope(): string | null {
+    return this.scopeOrgId;
+  }
+
   rootDir(): string {
-    return join(this.dataPath, 'workbench');
+    return this.scopeOrgId
+      ? join(this.dataPath, 'workbench-orgs', sanitizeWorkbenchScopeSegment(this.scopeOrgId))
+      : join(this.dataPath, 'workbench');
+  }
+
+  async setScope(orgId: string | null): Promise<boolean> {
+    if (this.stopping) return false;
+    const next = orgId?.trim() || null;
+    if (next) sanitizeWorkbenchScopeSegment(next);
+    if (next === this.scopeOrgId) return false;
+    this.scopeOrgId = next;
+    this.bundles.clear();
+    this.stagingBundles.clear();
+    this.restartCount = 0;
+    await this.stopWorker();
+    return true;
   }
 
   getCachedBundle(appId: string): WorkbenchPublishedBundle | undefined {
@@ -171,7 +200,7 @@ export class WorkbenchRuntimeManager {
           clearTimeout(entry.timeout);
           entry.reject(exitError);
         }
-        if (!this.stopping && code !== 0 && this.restartCount < 3) {
+        if (!this.stopping && !this.expectedExitChildren.has(child) && code !== 0 && this.restartCount < 3) {
           this.restartCount += 1;
           this.diagnostics?.record({
             level: 'warn',
@@ -244,6 +273,10 @@ export class WorkbenchRuntimeManager {
 
   async stop(): Promise<void> {
     this.stopping = true;
+    await this.stopWorker();
+  }
+
+  private async stopWorker(): Promise<void> {
     const child = this.child;
     this.child = null;
     this.readyPromise = null;
@@ -253,6 +286,7 @@ export class WorkbenchRuntimeManager {
       entry.reject(new Error('Workbench runtime stopped.'));
     }
     if (!child) return;
+    this.expectedExitChildren.add(child);
     await new Promise<void>((resolve) => {
       const timer = setTimeout(() => {
         try {
