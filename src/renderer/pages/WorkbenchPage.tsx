@@ -12,7 +12,16 @@ import { AnimatePresence, LayoutGroup } from 'motion/react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from '@motus-ai/seed-sdk';
-import { Button, Input, Tooltip, useReducedMotion } from '@motus-ai/seed-sdk/react';
+import {
+  Button,
+  DialogContent,
+  DialogDescription,
+  DialogRoot,
+  DialogTitle,
+  Input,
+  Tooltip,
+  useReducedMotion,
+} from '@motus-ai/seed-sdk/react';
 import type {
   SeedAppImportInspection,
   WorkbenchGitCommit,
@@ -3412,26 +3421,32 @@ export function WorkbenchPage({
 
       {/* Zero-Trust .seedapp Import Review Modal */}
       {importDraft && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
-          role="dialog"
-          aria-modal="true"
+        <DialogRoot
+          open={active}
+          onOpenChange={(open) => {
+            if (!open) setImportDraft(null);
+          }}
         >
-          <div className="max-h-[85vh] w-full max-w-lg overflow-y-auto rounded-2xl border border-border bg-card p-5 shadow-xl">
+          <DialogContent hideClose className="block max-h-[85vh] overflow-y-auto rounded-2xl bg-card p-5 shadow-xl">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <ShieldCheck size={16} className="text-primary" />
-                <h3 className="m-0 text-sm font-semibold text-foreground">{t('workbench.importModal.title')}</h3>
+                <DialogTitle className="m-0 text-sm font-semibold text-foreground">
+                  {t('workbench.importModal.title')}
+                </DialogTitle>
               </div>
               <button
                 type="button"
+                aria-label={t('workbench.importModal.cancel')}
                 onClick={() => setImportDraft(null)}
                 className="rounded-md p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
               >
                 <X size={15} />
               </button>
             </div>
-            <p className="mt-2 text-xs text-muted-foreground">{t('workbench.importModal.description')}</p>
+            <DialogDescription className="mt-2 text-xs text-muted-foreground">
+              {t('workbench.importModal.description')}
+            </DialogDescription>
 
             {importDraft.inspection.meta && (
               <div className="mt-3 rounded-lg border border-border bg-background p-3 text-xs">
@@ -3517,8 +3532,8 @@ export function WorkbenchPage({
                 {importing ? t('workbench.importModal.importing') : t('workbench.importModal.confirm')}
               </Button>
             </div>
-          </div>
-        </div>
+          </DialogContent>
+        </DialogRoot>
       )}
 
       <WorkbenchHistoryPopover

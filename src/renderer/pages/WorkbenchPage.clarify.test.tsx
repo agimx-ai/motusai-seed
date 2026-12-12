@@ -1121,6 +1121,50 @@ describe('WorkbenchPage two-stage clarify-to-build flow', () => {
     }
   });
 
+  it('portals import review outside the workbench and dismisses it without importing', async () => {
+    const { workbenchCall } = setupWorkbenchBridge();
+    const baseCall = workbenchCall.getMockImplementation()!;
+    workbenchCall.mockImplementation(async (req) => {
+      if (req.type === 'seedapp.inspect') {
+        return {
+          ok: true,
+          meta: { id: 'review-app', name: '待审核工作台' },
+          requestedDatasets: [],
+          requestedCapabilities: [],
+          files: ['App.tsx'],
+          rejectedFiles: [],
+          issues: [],
+        } as unknown as Awaited<ReturnType<typeof baseCall>>;
+      }
+      return baseCall(req);
+    });
+    (window.motusSeed as unknown as Record<string, unknown>).workbenchPickSeedAppFile =
+      vi.fn(async () => '/tmp/review.seedapp');
+    workbenchSidebar.setCreatingNew(false);
+    const i18n = i18next.createInstance();
+    void i18n.init({ lng: 'zh-CN', defaultNS: 'app', resources: seedI18nResources, initAsync: false });
+    const page = (active: boolean) => (
+      <I18nextProvider i18n={i18n}>
+        <WorkbenchPage resolvedTheme="light" active={active} />
+      </I18nextProvider>
+    );
+    const { container, rerender } = render(page(true));
+    await waitFor(() => expect(screen.getByTestId('mock-sandbox-frame')).toBeTruthy());
+    workbenchSidebar.dispatchAction({ type: 'import' });
+    const dialog = await screen.findByRole('dialog', { name: 'Zero-Trust 导入审核 (.seedapp)' });
+    expect(document.body.contains(dialog)).toBe(true);
+    expect(container.contains(dialog)).toBe(false);
+    await waitFor(() => expect(dialog.contains(document.activeElement)).toBe(true));
+
+    rerender(page(false));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    rerender(page(true));
+    await screen.findByRole('dialog');
+    fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(workbenchCall).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'seedapp.import' }));
+  });
+
   it('exports the active workbench as a .seedapp archive via save dialog and skips pack when canceled', async () => {
     const apps = [
       {
