@@ -4,7 +4,6 @@ import {
   Database,
   Loader2,
   Plug,
-  ShieldCheck,
   Sparkles,
   X,
 } from 'lucide-react';
@@ -12,16 +11,7 @@ import { AnimatePresence, LayoutGroup } from 'motion/react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from '@motus-ai/seed-sdk';
-import {
-  Button,
-  DialogContent,
-  DialogDescription,
-  DialogRoot,
-  DialogTitle,
-  Input,
-  Tooltip,
-  useReducedMotion,
-} from '@motus-ai/seed-sdk/react';
+import { Button, Input, Tooltip, useReducedMotion } from '@motus-ai/seed-sdk/react';
 import type {
   SeedAppImportInspection,
   WorkbenchGitCommit,
@@ -44,6 +34,7 @@ import {
   type WorkbenchPendingPrompt,
 } from '../features/workbench/WorkbenchAssistantPanel';
 import { WorkbenchCloudModal } from '../features/workbench/WorkbenchCloudModal';
+import { WorkbenchImportDialog } from '../features/workbench/WorkbenchImportDialog';
 import { WorkbenchHistoryPopover } from '../features/workbench/WorkbenchHistoryPopover';
 import { WorkbenchThemePopover } from '../features/workbench/WorkbenchThemePopover';
 import { WorkbenchGeneratingCanvas } from '../features/workbench/WorkbenchGeneratingCanvas';
@@ -3419,121 +3410,14 @@ export function WorkbenchPage({
         </div>
       )}
 
-      {/* Zero-Trust .seedapp Import Review Modal */}
       {importDraft && (
-        <DialogRoot
+        <WorkbenchImportDialog
           open={active}
-          onOpenChange={(open) => {
-            if (!open) setImportDraft(null);
-          }}
-        >
-          <DialogContent hideClose className="block max-h-[85vh] overflow-y-auto rounded-2xl bg-card p-5 shadow-xl">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <ShieldCheck size={16} className="text-primary" />
-                <DialogTitle className="m-0 text-sm font-semibold text-foreground">
-                  {t('workbench.importModal.title')}
-                </DialogTitle>
-              </div>
-              <button
-                type="button"
-                aria-label={t('workbench.importModal.cancel')}
-                onClick={() => setImportDraft(null)}
-                className="rounded-md p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
-              >
-                <X size={15} />
-              </button>
-            </div>
-            <DialogDescription className="mt-2 text-xs text-muted-foreground">
-              {t('workbench.importModal.description')}
-            </DialogDescription>
-
-            {importDraft.inspection.meta && (
-              <div className="mt-3 rounded-lg border border-border bg-background p-3 text-xs">
-                <div className="font-semibold text-foreground">{importDraft.inspection.meta.name}</div>
-                <div className="mt-0.5 font-mono text-[11px] text-muted-foreground">
-                  {importDraft.inspection.meta.id}
-                </div>
-              </div>
-            )}
-
-            <div className="mt-3 grid gap-2.5 text-xs">
-              <div>
-                <div className="font-medium text-foreground">{t('workbench.importModal.requestedDatasets')}</div>
-                <div className="mt-1 flex flex-wrap gap-1">
-                  {importDraft.inspection.requestedDatasets.length ? (
-                    importDraft.inspection.requestedDatasets.map((ds) => (
-                      <span key={ds} className="rounded-md bg-muted px-2 py-0.5 font-mono text-[11px]">
-                        {ds}
-                      </span>
-                    ))
-                  ) : (
-                    <span className="text-muted-foreground">{t('workbench.importModal.none')}</span>
-                  )}
-                </div>
-              </div>
-
-              <div>
-                <div className="font-medium text-foreground">{t('workbench.importModal.requestedCapabilities')}</div>
-                <div className="mt-1 flex flex-wrap gap-1">
-                  {importDraft.inspection.requestedCapabilities.length ? (
-                    importDraft.inspection.requestedCapabilities.map((cap) => (
-                      <span key={cap} className="rounded-md bg-muted px-2 py-0.5 font-mono text-[11px]">
-                        {cap}
-                      </span>
-                    ))
-                  ) : (
-                    <span className="text-muted-foreground">{t('workbench.importModal.none')}</span>
-                  )}
-                </div>
-              </div>
-
-              <div>
-                <div className="font-medium text-foreground">{t('workbench.importModal.acceptedFiles')}</div>
-                <div className="mt-1 font-mono text-[11px] text-muted-foreground">
-                  {importDraft.inspection.files.join(', ') || t('workbench.importModal.none')}
-                </div>
-              </div>
-
-              {importDraft.inspection.rejectedFiles.length > 0 && (
-                <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-2.5">
-                  <div className="font-medium text-amber-600 dark:text-amber-400">
-                    {t('workbench.importModal.rejectedFiles')}
-                  </div>
-                  <div className="mt-1 font-mono text-[11px]">
-                    {importDraft.inspection.rejectedFiles.join(', ')}
-                  </div>
-                </div>
-              )}
-
-              {importDraft.inspection.issues.length > 0 && (
-                <div className="rounded-lg border border-danger/30 bg-danger/10 p-2.5">
-                  <div className="font-medium text-danger">{t('workbench.importModal.issues')}</div>
-                  <ul className="mt-1 list-disc space-y-1 pl-4 text-[11px] text-danger">
-                    {importDraft.inspection.issues.map((issue, idx) => (
-                      <li key={idx}>
-                        [{issue.stage}] {issue.message}
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-            </div>
-
-            <div className="mt-5 flex justify-end gap-2">
-              <Button variant="outline" size="sm" onClick={() => setImportDraft(null)}>
-                {t('workbench.importModal.cancel')}
-              </Button>
-              <Button
-                size="sm"
-                disabled={!importDraft.inspection.ok || importing}
-                onClick={() => void handleConfirmImport()}
-              >
-                {importing ? t('workbench.importModal.importing') : t('workbench.importModal.confirm')}
-              </Button>
-            </div>
-          </DialogContent>
-        </DialogRoot>
+          inspection={importDraft.inspection}
+          importing={importing}
+          onCancel={() => setImportDraft(null)}
+          onConfirm={() => void handleConfirmImport()}
+        />
       )}
 
       <WorkbenchHistoryPopover

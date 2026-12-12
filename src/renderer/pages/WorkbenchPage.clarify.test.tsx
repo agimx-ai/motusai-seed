@@ -1151,7 +1151,7 @@ describe('WorkbenchPage two-stage clarify-to-build flow', () => {
     const { container, rerender } = render(page(true));
     await waitFor(() => expect(screen.getByTestId('mock-sandbox-frame')).toBeTruthy());
     workbenchSidebar.dispatchAction({ type: 'import' });
-    const dialog = await screen.findByRole('dialog', { name: 'Zero-Trust 导入审核 (.seedapp)' });
+    const dialog = await screen.findByRole('dialog', { name: '导入工作台' });
     expect(document.body.contains(dialog)).toBe(true);
     expect(container.contains(dialog)).toBe(false);
     await waitFor(() => expect(dialog.contains(document.activeElement)).toBe(true));

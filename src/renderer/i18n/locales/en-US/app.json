@@ -817,16 +817,18 @@
       "creating": "Creating…"
     },
     "importModal": {
-      "title": "Zero-Trust Import Review (.seedapp)",
-      "description": "Static security and cache policy checks completed. Review the requested permissions before importing:",
-      "requestedDatasets": "Requested enterprise datasets",
-      "requestedCapabilities": "Requested local plugin capabilities",
-      "acceptedFiles": "Verified source files",
-      "rejectedFiles": "Stripped non-source files",
-      "issues": "Verification issues",
-      "none": "None",
+      "title": "Import workbench",
+      "fallbackName": "Workbench file",
+      "noPermissions": "No enterprise data or local plugin permissions requested.",
+      "permissions": "This workbench requests the following access",
+      "requestedDatasets": "Enterprise datasets",
+      "requestedCapabilities": "Local plugin capabilities",
+      "unavailableTitle": "Unable to import",
+      "unavailableDescription": "Ask the provider for a new workbench file, then try again.",
+      "close": "Close",
       "cancel": "Cancel",
-      "confirm": "Approve & import",
+      "confirm": "Import",
+      "approve": "Allow & import",
       "importing": "Importing…"
     },
     "historyDrawer": {

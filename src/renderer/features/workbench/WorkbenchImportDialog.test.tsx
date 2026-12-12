@@ -1,0 +1,92 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import i18next from 'i18next';
+import { I18nextProvider } from 'react-i18next';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { SeedAppImportInspection } from '@motus-ai/seed-sdk/workbench/contracts';
+import { seedI18nResources } from '../../i18n/resources';
+import { WorkbenchImportDialog } from './WorkbenchImportDialog';
+
+afterEach(cleanup);
+
+function fixture(overrides: Partial<SeedAppImportInspection> = {}, locale = 'zh-CN') {
+  const inspection: SeedAppImportInspection = {
+    ok: true,
+    meta: {
+      id: 'review-app', name: 'AI 交互式预排产沙盘', description: '', icon: 'calendar',
+      template: 'blank', workbenchApiVersion: 1, minSeedVersion: '0.4.0', datasets: [], capabilities: [],
+    },
+    requestedDatasets: [], requestedCapabilities: [], files: ['App.tsx'], rejectedFiles: ['notes.txt'], issues: [],
+    ...overrides,
+  };
+  const i18n = i18next.createInstance();
+  void i18n.init({ lng: locale, defaultNS: 'app', resources: seedI18nResources, initAsync: false });
+  const onConfirm = vi.fn();
+  const onCancel = vi.fn();
+  const page = (importing = false) => (
+    <I18nextProvider i18n={i18n}>
+      <WorkbenchImportDialog open inspection={inspection} importing={importing} onConfirm={onConfirm} onCancel={onCancel} />
+    </I18nextProvider>
+  );
+  return { ...render(page()), page, onConfirm, onCancel };
+}
+
+describe('WorkbenchImportDialog', () => {
+  it('shows a compact confirmation without internal details and allows importing a valid file', () => {
+    const { onConfirm } = fixture();
+    const dialog = screen.getByRole('dialog', { name: '导入工作台' });
+    expect(screen.getByText('AI 交互式预排产沙盘')).toBeTruthy();
+    expect(screen.getByText('未申请企业数据或本地插件权限。')).toBeTruthy();
+    expect(dialog.textContent).not.toMatch(/review-app|App.tsx|notes.txt|查看详情|Zero-Trust/);
+    const confirm = screen.getByRole('button', { name: '导入' });
+    expect(document.activeElement).toBe(confirm);
+    fireEvent.click(confirm);
+    expect(onConfirm).toHaveBeenCalledOnce();
+  });
+
+  it('shows requested access before authorization and omits empty permission groups', () => {
+    fixture({ requestedDatasets: ['生产订单', '产线资源'] });
+    expect(screen.getByText('生产订单、产线资源')).toBeTruthy();
+    expect(screen.getByText('企业数据集')).toBeTruthy();
+    expect(screen.queryByText('本地插件能力')).toBeNull();
+    expect(screen.queryByText('未申请企业数据或本地插件权限。')).toBeNull();
+    expect(screen.getByRole('button', { name: '授权并导入' })).toBeTruthy();
+  });
+
+  it('shows local plugin permissions when requested', () => {
+    fixture({ requestedCapabilities: ['排产结果回写'] });
+    expect(screen.getByText('排产结果回写')).toBeTruthy();
+    expect(screen.getByText('本地插件能力')).toBeTruthy();
+    expect(screen.getByRole('button', { name: '授权并导入' })).toBeTruthy();
+  });
+
+  it('blocks invalid imports with actionable copy even when metadata is unavailable', () => {
+    const { onConfirm, onCancel } = fixture({
+      ok: false, meta: undefined,
+      issues: [{ stage: 'security', severity: 'error', message: 'Internal verifier detail' }],
+    });
+    expect(screen.getByText('工作台文件')).toBeTruthy();
+    expect(screen.getByText('暂时无法导入')).toBeTruthy();
+    expect(screen.getByText('请联系提供者获取新的工作台文件后重试。')).toBeTruthy();
+    expect(screen.queryByText('Internal verifier detail')).toBeNull();
+    expect(screen.queryByText('未申请企业数据或本地插件权限。')).toBeNull();
+    const confirm = screen.getByRole('button', { name: '导入' }) as HTMLButtonElement;
+    expect(confirm.disabled).toBe(true);
+    fireEvent.click(confirm);
+    expect(onConfirm).not.toHaveBeenCalled();
+    const cancel = screen.getByRole('button', { name: '取消' });
+    expect(document.activeElement).toBe(cancel);
+    fireEvent.click(cancel);
+    expect(onCancel).toHaveBeenCalledOnce();
+  });
+
+  it('prevents duplicate submission while importing and supports English', () => {
+    const { rerender, page, onConfirm } = fixture({}, 'en-US');
+    expect(screen.getByRole('dialog', { name: 'Import workbench' })).toBeTruthy();
+    rerender(page(true));
+    const confirm = screen.getByRole('button', { name: 'Importing…' }) as HTMLButtonElement;
+    expect(confirm.disabled).toBe(true);
+    fireEvent.click(confirm);
+    expect(onConfirm).not.toHaveBeenCalled();
+  });
+});

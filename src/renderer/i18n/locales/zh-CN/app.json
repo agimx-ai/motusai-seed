@@ -817,16 +817,18 @@
       "creating": "正在创建…"
     },
     "importModal": {
-      "title": "Zero-Trust 导入审核 (.seedapp)",
-      "description": "导入前已自动完成沙箱静态安全与数据策略校验。请确认该微应用请求的权限范围：",
-      "requestedDatasets": "申请访问的企业数据集",
-      "requestedCapabilities": "申请调用的本地插件能力",
-      "acceptedFiles": "通过校验的源码文件",
-      "rejectedFiles": "已拦截并丢弃的非源码文件",
-      "issues": "校验问题",
-      "none": "无",
+      "title": "导入工作台",
+      "fallbackName": "工作台文件",
+      "noPermissions": "未申请企业数据或本地插件权限。",
+      "permissions": "此工作台需要以下访问权限",
+      "requestedDatasets": "企业数据集",
+      "requestedCapabilities": "本地插件能力",
+      "unavailableTitle": "暂时无法导入",
+      "unavailableDescription": "请联系提供者获取新的工作台文件后重试。",
+      "close": "关闭",
       "cancel": "取消",
-      "confirm": "确认授权并导入",
+      "confirm": "导入",
+      "approve": "授权并导入",
       "importing": "正在导入…"
     },
     "historyDrawer": {
