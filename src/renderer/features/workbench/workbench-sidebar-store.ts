@@ -2,6 +2,7 @@ import {
   normalizeWorkbenchBadgePayload,
   type WorkbenchBadgeInput,
   type WorkbenchBadgeTone,
+  type WorkbenchCopilotConfig,
   type WorkbenchManifestAppEntry,
   type WorkbenchManifestFolderEntry,
 } from '@motus-ai/seed-sdk/workbench/contracts';
@@ -67,6 +68,7 @@ export type WorkbenchSidebarState = {
   mountedAppIds: readonly string[];
   backgroundRunAppIds: readonly string[];
   badgesByAppId: Readonly<Record<string, WorkbenchAppBadge>>;
+  copilotConfigsByAppId: Readonly<Record<string, WorkbenchCopilotConfig>>;
   loaded: boolean;
 };
 
@@ -85,6 +87,7 @@ const EMPTY_STATE: WorkbenchSidebarState = {
   mountedAppIds: [],
   backgroundRunAppIds: [],
   badgesByAppId: {},
+  copilotConfigsByAppId: {},
   loaded: false,
 };
 
@@ -732,6 +735,34 @@ export const workbenchSidebar = {
     if (state.badgesByAppId[appId]?.autoClearOnFocus) {
       workbenchSidebar.clearAppBadge(appId);
     }
+  },
+
+  setAppCopilotConfig(appId: string, config: WorkbenchCopilotConfig | null): void {
+    if (!appId) return;
+    if (!config) {
+      workbenchSidebar.clearAppCopilotConfig(appId);
+      return;
+    }
+    const prev = state.copilotConfigsByAppId[appId];
+    if (prev && JSON.stringify(prev) === JSON.stringify(config)) {
+      return;
+    }
+    state = {
+      ...state,
+      copilotConfigsByAppId: {
+        ...state.copilotConfigsByAppId,
+        [appId]: config,
+      },
+    };
+    emit();
+  },
+
+  clearAppCopilotConfig(appId: string): void {
+    if (!appId || !(appId in state.copilotConfigsByAppId)) return;
+    const next = { ...state.copilotConfigsByAppId };
+    delete next[appId];
+    state = { ...state, copilotConfigsByAppId: next };
+    emit();
   },
 
   readPersistedMountedAppIds(): string[] {

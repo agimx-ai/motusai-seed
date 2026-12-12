@@ -7,6 +7,7 @@ import { seedI18nResources } from '../../i18n/resources';
 import type { WorkbenchCanvasSelection } from './workbench-canvas-context';
 import { readAssistantThinking, resetWorkbenchComposerStoreForTest } from './workbench-composer-store';
 import { clearAppNextStepSuggestions } from './workbench-next-suggestion';
+import { workbenchSidebar } from './workbench-sidebar-store';
 import { formatCalendarTime } from './ai-elements/Message';
 import {
   clampCopilotDragPosition,
@@ -3134,5 +3135,214 @@ describe('WorkbenchAssistantPanel dual-mode layout', () => {
       expect(workbenchBuildSession).toHaveBeenCalledTimes(1);
     });
     expect(screen.getByText('融合上游冲突文件 App.tsx')).toBeTruthy();
+  });
+
+  it('renders custom copilot identity, starter prompts, and action presentation cards for workbench-copilot', async () => {
+    workbenchSidebar.resetForTest({
+      loaded: true,
+      activeAppId: 'app-copilot-custom',
+      creatingNew: false,
+    });
+    workbenchSidebar.setAppCopilotConfig('app-copilot-custom', {
+      name: '预排产策略助理',
+      icon: 'sparkles',
+      badge: '六维联审',
+      placeholder: '输入排产策略或约束调整…',
+      starterPrompts: [
+        { label: '消设备硬冲突', prompt: '先消除 12-17 热收缩炉超载冲突' },
+      ],
+    });
+
+    const workbenchBuildSubmit = vi.fn(async () => ({ run_id: 'run-starter-1' }));
+    const workbenchBuildSession = vi.fn(async () => ({
+      context_id: 'workbench-copilot:app-copilot-custom',
+      session_id: 'sess-copilot-custom',
+      messages: [] as Array<Record<string, unknown>>,
+    }));
+    const workbenchCopilotInvokeAction = vi.fn(async () => ({
+      ok: true,
+      summary: '已撤回本轮排产',
+    }));
+
+    Object.defineProperty(window, 'motusSeed', {
+      configurable: true,
+      value: {
+        workbenchBuildSession,
+        workbenchBuildSubmit,
+        workbenchBuildPoll: vi.fn(async () => ({ status: 'completed', messages: [] })),
+        workbenchCopilotInvokeAction,
+        agentSettingsSnapshot: vi.fn(async () => ({
+          models: [],
+          custom_profiles: [],
+          default_model_profile_id: '',
+          memory: { mode: 'manual', revision: 0, entries: [] },
+          skills: [],
+        })),
+        subscribe: vi.fn(() => () => {}),
+      },
+    });
+
+    const i18n = i18next.createInstance();
+    await i18n.init({ lng: 'zh-CN', defaultNS: 'app', resources: seedI18nResources, initAsync: false });
+
+    const view = render(
+      <I18nextProvider i18n={i18n}>
+        <WorkbenchAssistantPanel
+          appId="app-copilot-custom"
+          appName="AI 交互式预排产沙盘"
+          profile="workbench-copilot"
+          presentation="docked"
+          resolvedTheme="light"
+          open
+          onOpenChange={vi.fn()}
+        />
+      </I18nextProvider>,
+    );
+
+    const aside = await screen.findByRole('complementary', { name: '预排产策略助理' });
+    expect(aside.querySelector('svg.lucide-sparkles')).not.toBeNull();
+    expect(screen.getByText('预排产策略助理')).toBeTruthy();
+    expect(screen.getByText('六维联审').getAttribute('data-slot')).toBe('workbench-copilot-badge');
+    expect(screen.getByRole('textbox', { name: '输入排产策略或约束调整…' })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: '消设备硬冲突' }));
+    await waitFor(() => {
+      expect(workbenchBuildSubmit).toHaveBeenCalledWith(
+        expect.objectContaining({
+          text: '先消除 12-17 热收缩炉超载冲突',
+          profile: 'workbench-copilot',
+        }),
+      );
+    });
+
+    // Clearing config restores default identity immediately
+    act(() => {
+      workbenchSidebar.clearAppCopilotConfig('app-copilot-custom');
+    });
+    expect(await screen.findByText('业务助手')).toBeTruthy();
+    expect(screen.queryByText('六维联审')).toBeNull();
+    view.unmount();
+
+    // Completed tool call with `presentation` renders inline delta & quick-action card
+    workbenchBuildSession.mockResolvedValueOnce({
+      context_id: 'workbench-copilot:app-copilot-custom',
+      session_id: 'sess-copilot-pres',
+      messages: [
+        { id: 'u1', role: 'user', text: '消除设备冲突', created_at: '2026-12-12T08:00:00Z' },
+        {
+          id: 'a1',
+          role: 'assistant',
+          text: '',
+          tool_calls: [{ id: 'tc-pres-1', name: 'workbench_invoke_action', input: { action: 'presched.run' } }],
+          created_at: '2026-12-12T08:00:01Z',
+        },
+        {
+          id: 't1',
+          role: 'tool',
+          tool_name: 'workbench_invoke_action',
+          tool_call_id: 'tc-pres-1',
+          tool_is_error: false,
+          text: JSON.stringify({
+            ok: true,
+            summary: '已消除 12-17 热收缩炉超载冲突',
+            presentation: {
+              metrics: [{ label: '设备硬冲突', before: 1, after: 0, polarity: 'lower-is-better' }],
+              actions: [{ label: '撤回本轮', action: 'presched.undo_or_reset', args: { action: 'undo' } }],
+            },
+          }),
+          created_at: '2026-12-12T08:00:02Z',
+        },
+        {
+          id: 'a2',
+          role: 'assistant',
+          text: '已完成冲突消除。',
+          created_at: '2026-12-12T08:00:03Z',
+        },
+      ],
+    });
+
+    const cardView = render(
+      <I18nextProvider i18n={i18n}>
+        <WorkbenchAssistantPanel
+          appId="app-copilot-custom"
+          appName="AI 交互式预排产沙盘"
+          profile="workbench-copilot"
+          presentation="docked"
+          resolvedTheme="light"
+          open
+          onOpenChange={vi.fn()}
+        />
+      </I18nextProvider>,
+    );
+
+    expect(await screen.findByText('设备硬冲突')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '撤回本轮' }));
+    await waitFor(() => {
+      expect(workbenchCopilotInvokeAction).toHaveBeenCalledWith({
+        appId: 'app-copilot-custom',
+        action: 'presched.undo_or_reset',
+        args: { action: 'undo' },
+      });
+    });
+    cardView.unmount();
+
+    // Floating mode collapses ModelPicker label to icon-only when custom copilot name + badge exist under narrow width
+    Object.defineProperty(window, 'motusSeed', {
+      configurable: true,
+      value: {
+        workbenchBuildSession,
+        workbenchBuildSubmit,
+        workbenchBuildPoll: vi.fn(async () => ({ status: 'completed', messages: [] })),
+        workbenchCopilotInvokeAction,
+        agentSettingsSnapshot: vi.fn(async () => ({
+          models: [
+            {
+              id: 'gpt-6-luna',
+              name: 'GPT-6 Luna',
+              provider: 'openai',
+              is_default: true,
+              thinking_levels: ['off', 'medium', 'high'],
+              input_modalities: ['text', 'image'],
+            },
+          ],
+          custom_profiles: [],
+          default_model_profile_id: 'gpt-6-luna',
+          memory: { mode: 'manual', revision: 0, entries: [] },
+          skills: [],
+        })),
+        subscribe: vi.fn(() => () => {}),
+      },
+    });
+    act(() => {
+      workbenchSidebar.setAppCopilotConfig('app-copilot-custom', {
+        name: '预排产策略助理',
+        icon: 'sparkles',
+        badge: '六维联审',
+      });
+    });
+    const floatingView = render(
+      <I18nextProvider i18n={i18n}>
+        <WorkbenchAssistantPanel
+          appId="app-copilot-custom"
+          appName="AI 交互式预排产沙盘"
+          profile="workbench-copilot"
+          presentation="floating"
+          resolvedTheme="light"
+          open
+          onOpenChange={vi.fn()}
+        />
+      </I18nextProvider>,
+    );
+    const titleSpan = await screen.findByTitle('预排产策略助理');
+    expect(titleSpan.textContent).toBe('预排产策略助理');
+    expect(screen.getByText('六维联审')).toBeTruthy();
+    await waitFor(() => {
+      const picker = screen.getByRole('button', { name: /默认模型.*GPT-6 Luna/ });
+      expect(picker.getAttribute('data-icon-only')).toBe('true');
+    });
+    expect(screen.queryByText('GPT-6 Luna')).toBeNull();
+    floatingView.unmount();
+
+    workbenchSidebar.resetForTest();
   });
 });

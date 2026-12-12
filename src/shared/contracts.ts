@@ -6,6 +6,7 @@ import type {
   SeedPluginKind,
   SeedResolvedThemeVariant,
 } from '@motus-ai/seed-sdk';
+import type { WorkbenchCopilotConfig } from '@motus-ai/seed-sdk/workbench/contracts';
 import type { SeedConsumedCapability, SeedPluginLabel } from './plugin-manifest';
 import type { SeedLocalizedText } from './plugin-manifest';
 import type { DiagnosticTraceContext } from './diagnostic-trace';
@@ -791,7 +792,13 @@ export type SeedApi = {
     appId: string;
     actions: Array<{ name: string; description: string; parameters?: Record<string, unknown> }>;
     context: Record<string, unknown>;
+    copilot?: WorkbenchCopilotConfig | null;
   }): Promise<{ ok: true }>;
+  workbenchCopilotInvokeAction(input: {
+    appId: string;
+    action: string;
+    args?: Record<string, unknown>;
+  }): Promise<unknown>;
   workbenchCopilotActionResult(input: {
     requestId: string;
     ok: boolean;
@@ -930,6 +937,7 @@ export const ipcChannels = {
   workbenchBuildSteer: 'seed:workbench:build-steer',
   workbenchBuildAnswerQuestion: 'seed:workbench:build-answer-question',
   workbenchCopilotSync: 'seed:workbench:copilot-sync',
+  workbenchCopilotInvokeAction: 'seed:workbench:copilot-action-invoke',
   workbenchCopilotActionResult: 'seed:workbench:copilot-action-result',
   workbenchPageInspectResult: 'seed:workbench:page-inspect-result',
   workbenchRunAI: 'seed:workbench:run-ai',

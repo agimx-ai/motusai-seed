@@ -27,7 +27,7 @@ import type {
   WorkbenchVerifyPublishResponse,
 } from '../../shared/workbench';
 import { getLiquidGlassFloatingStyle } from '../components/LiquidGlass';
-import { WorkbenchAssistantIcon } from '../features/workbench/WorkbenchAssistantIcon';
+import { WorkbenchCopilotAvatar } from '../features/workbench/WorkbenchAssistantIcon';
 import {
   WorkbenchAssistantPanel,
   type CopilotCorner,
@@ -3023,25 +3023,48 @@ export function WorkbenchPage({
                 {sandboxViewportContent}
               </WorkbenchPreviewStage>
 
-              {!isCenteredClarify && !isEditStage && copilotDocked && !copilotOpen && (
-                <div className={`pointer-events-auto absolute ${copilotCornerPosClass} z-30`}>
-                  <Tooltip
-                    content={t('workbench.actions.expandCopilot', '展开业务助手')}
-                    shortcut={formatShortcutTooltip(shortcutBindings.toggleAssistant)}
-                    side={isCopilotLeftCorner ? 'right' : 'left'}
-                  >
-                    <button
-                      type="button"
-                      onClick={() => setCopilotOpen(true)}
-                      aria-label={t('workbench.actions.openCopilotAria', '打开工作台业务助手')}
-                      style={getLiquidGlassFloatingStyle(resolvedTheme === 'dark' ? 'dark' : 'light', 'launcher')}
-                      className="grid h-10 w-10 cursor-pointer place-items-center rounded-full text-foreground transition-[transform,background-color] hover:scale-[1.04] hover:bg-black/[0.04] dark:hover:bg-white/[0.08]"
+              {!isCenteredClarify && !isEditStage && copilotDocked && !copilotOpen && (() => {
+                const activeCopilotConfig = activeAppId
+                  ? (sidebarState.copilotConfigsByAppId[activeAppId] ?? null)
+                  : null;
+                return (
+                  <div className={`pointer-events-auto absolute ${copilotCornerPosClass} z-30`}>
+                    <Tooltip
+                      content={
+                        activeCopilotConfig?.name
+                          ? t('workbench.actions.expandNamedCopilot', {
+                              name: activeCopilotConfig.name,
+                              defaultValue: `展开${activeCopilotConfig.name}`,
+                            })
+                          : t('workbench.actions.expandCopilot', '展开业务助手')
+                      }
+                      shortcut={formatShortcutTooltip(shortcutBindings.toggleAssistant)}
+                      side={isCopilotLeftCorner ? 'right' : 'left'}
                     >
-                      <WorkbenchAssistantIcon className="h-[19px] w-[19px] text-foreground" />
-                    </button>
-                  </Tooltip>
-                </div>
-              )}
+                      <button
+                        type="button"
+                        onClick={() => setCopilotOpen(true)}
+                        aria-label={
+                          activeCopilotConfig?.name
+                            ? t('workbench.actions.openNamedCopilotAria', {
+                                name: activeCopilotConfig.name,
+                                defaultValue: `打开${activeCopilotConfig.name}`,
+                              })
+                            : t('workbench.actions.openCopilotAria', '打开工作台业务助手')
+                        }
+                        style={getLiquidGlassFloatingStyle(resolvedTheme === 'dark' ? 'dark' : 'light', 'launcher')}
+                        className="grid h-10 w-10 cursor-pointer place-items-center rounded-full text-foreground transition-[transform,background-color] hover:scale-[1.04] hover:bg-black/[0.04] dark:hover:bg-white/[0.08]"
+                      >
+                        <WorkbenchCopilotAvatar
+                          icon={activeCopilotConfig?.icon}
+                          size={18}
+                          className="h-[19px] w-[19px] text-foreground"
+                        />
+                      </button>
+                    </Tooltip>
+                  </div>
+                );
+              })()}
             </div>
 
             <div

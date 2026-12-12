@@ -100,6 +100,7 @@ import {
   extractLatestExecutionModeTransition,
   WORK_MODE_REQUEST_TOOL_NAME,
 } from './work-mode-request.mjs';
+import type { WorkbenchCopilotConfig } from '@motus-ai/seed-sdk/workbench/contracts';
 import {
   buildInteractiveQuestionTool,
   buildPresentPlanFallbackQuestions,
@@ -2330,6 +2331,7 @@ export class BuiltinAgentSessionEngine {
             ? (this.invokeWorkbench({ type: 'copilot.state.get', appId: targetAppId }).catch(() => null) as Promise<{
                 actions?: Array<{ name: string; description: string; parameters?: Record<string, unknown> }>;
                 context?: Record<string, unknown>;
+                copilot?: WorkbenchCopilotConfig | null;
               } | null>)
             : Promise.resolve(null),
         ]);
@@ -4086,8 +4088,7 @@ export class BuiltinAgentSessionEngine {
       { signal: input.signal },
     );
     const rawText = contentText(response.content).trim();
-    const cleaned = rawText.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
-    const parsed = JSON.parse(cleaned) as unknown;
+    const parsed = parseGeneratedJsonObject(rawText, input.json_schema);
     return { object: parsed, raw_text: rawText };
   }
 
@@ -4119,4 +4120,81 @@ export class BuiltinAgentSessionEngine {
     }
     await this.persistQueue.catch(() => undefined);
   }
+}
+
+function extractBalancedJsonSlice(text: string): string | null {
+  for (let start = 0; start < text.length; start += 1) {
+    const opener = text[start];
+    if (opener !== '{' && opener !== '[') continue;
+    const stack: string[] = [opener === '{' ? '}' : ']'];
+    let inString = false;
+    let escaped = false;
+    for (let i = start + 1; i < text.length; i += 1) {
+      const ch = text[i];
+      if (inString) {
+        if (escaped) escaped = false;
+        else if (ch === '\\') escaped = true;
+        else if (ch === '"') inString = false;
+        continue;
+      }
+      if (ch === '"') {
+        inString = true;
+      } else if (ch === '{' || ch === '[') {
+        stack.push(ch === '{' ? '}' : ']');
+      } else if (ch === '}' || ch === ']') {
+        if (ch !== stack[stack.length - 1]) break;
+        stack.pop();
+        if (stack.length === 0) {
+          return text.slice(start, i + 1);
+        }
+      }
+    }
+  }
+  return null;
+}
+
+function singleStringPropertyKey(jsonSchema?: Record<string, unknown>): string | null {
+  if (!jsonSchema || jsonSchema.type !== 'object') return null;
+  const props = jsonSchema.properties;
+  if (!props || typeof props !== 'object' || Array.isArray(props)) return null;
+  const entries = Object.entries(props as Record<string, unknown>);
+  if (entries.length !== 1) return null;
+  const [key, fieldSchema] = entries[0];
+  if (!fieldSchema || typeof fieldSchema !== 'object' || Array.isArray(fieldSchema)) return null;
+  return (fieldSchema as { type?: unknown }).type === 'string' ? key : null;
+}
+
+export function parseGeneratedJsonObject(rawText: string, jsonSchema?: Record<string, unknown>): unknown {
+  const cleaned = rawText.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
+  let primaryError: unknown;
+  try {
+    return JSON.parse(cleaned) as unknown;
+  } catch (err) {
+    primaryError = err;
+  }
+
+  const fenceMatch = rawText.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  if (fenceMatch?.[1]) {
+    try {
+      return JSON.parse(fenceMatch[1].trim()) as unknown;
+    } catch {
+      // Fall through to balanced slice extraction.
+    }
+  }
+
+  const balanced = extractBalancedJsonSlice(cleaned);
+  if (balanced) {
+    try {
+      return JSON.parse(balanced) as unknown;
+    } catch {
+      // Fall through to single-string-field schema fallback.
+    }
+  }
+
+  const fallbackKey = singleStringPropertyKey(jsonSchema);
+  if (fallbackKey && cleaned) {
+    return { [fallbackKey]: cleaned };
+  }
+
+  throw primaryError instanceof Error ? primaryError : new Error('Failed to parse generated JSON.');
 }

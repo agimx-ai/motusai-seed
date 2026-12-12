@@ -2,7 +2,11 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from '@motus-ai/seed-sdk';
 import { useReducedMotion } from '@motus-ai/seed-sdk/react';
-import type { WorkbenchBridgeRequest, WorkbenchThemeBinding } from '@motus-ai/seed-sdk/workbench/contracts';
+import {
+  normalizeWorkbenchCopilotConfig,
+  type WorkbenchBridgeRequest,
+  type WorkbenchThemeBinding,
+} from '@motus-ai/seed-sdk/workbench/contracts';
 import type { SeedInstalledPlugin } from '../../../shared/contracts';
 import type { WorkbenchPublishedBundle } from '../../../shared/workbench';
 import { useKeyboardShortcuts } from '../../hooks/use-keyboard-shortcuts';
@@ -336,7 +340,10 @@ export function WorkbenchSandboxFrame({
 
       if (channel === 'seed-workbench:copilot-sync') {
         const targetAppId = latestAppId.current;
-        if (!targetAppId || typeof window.motusSeed?.workbenchCopilotSync !== 'function') return;
+        if (!targetAppId) return;
+        const copilot = normalizeWorkbenchCopilotConfig(data.copilot);
+        workbenchSidebar.setAppCopilotConfig(targetAppId, copilot);
+        if (typeof window.motusSeed?.workbenchCopilotSync !== 'function') return;
         const actions = Array.isArray(data.actions)
           ? (data.actions as Array<{ name: string; description: string; parameters?: Record<string, unknown> }>)
           : [];
@@ -344,7 +351,14 @@ export function WorkbenchSandboxFrame({
           data.context && typeof data.context === 'object' && !Array.isArray(data.context)
             ? (data.context as Record<string, unknown>)
             : {};
-        void window.motusSeed.workbenchCopilotSync({ appId: targetAppId, actions, context }).catch(() => undefined);
+        void window.motusSeed
+          .workbenchCopilotSync({
+            appId: targetAppId,
+            actions,
+            context,
+            ...(data.copilot !== undefined ? { copilot } : {}),
+          })
+          .catch(() => undefined);
         return;
       }
 
@@ -753,6 +767,7 @@ export function WorkbenchSandboxFrame({
     if (!appId) return;
     return () => {
       workbenchSidebar.clearAppBadge(appId);
+      workbenchSidebar.clearAppCopilotConfig(appId);
       if (typeof window.motusSeed?.workbenchCopilotSync === 'function') {
         void window.motusSeed.workbenchCopilotSync({ appId, actions: [], context: {} }).catch(() => undefined);
       }

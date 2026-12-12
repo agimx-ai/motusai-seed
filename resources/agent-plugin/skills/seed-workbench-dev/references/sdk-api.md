@@ -22,8 +22,35 @@
 ## 三、界面偏好、业务助手集成与宿主能力
 
 - **`useLocalPref<T>(key, initialValue)`**：返回 `[value, setValue]`，仅用于保存轻量浏览器界面偏好（如显示列、当前 Tab、布局模式）。**严禁将业务单据或核心业务数据存在这里。**
+- **`useWorkbenchCopilot(config)`**：为宿主原生业务助手（Copilot）定制专属领域身份、快捷策略指令与实时领域规则（禁止在页面内自建右栏/悬浮聊天气泡）。
+  - 参数：`{ name?, icon?, badge?, placeholder?, instructions?, starterPrompts?: Array<{ label, prompt }> }`（`instructions` 上限 `8,000` 字；`starterPrompts[].prompt` 必须写纯业务自然语言，严禁包含内部动作名或参数）。
 - **`useWorkbenchContext(key, value)`**（固定 2 个参数，无返回值）：将当前页面筛选条件、选中项或关键汇总实时暴露给 Seed 业务助手（Copilot）。
-- **`useWorkbenchAction(spec, handler, deps)`**：向业务助手注册可执行的结构化界面动作（`useWorkbenchAction({ name, description, parameters }, handler, deps)`），让 AI 能像用户一样直接操作页面。
+- **`useWorkbenchAction({ name, description, parameters?, handler })`**：向业务助手注册可执行的结构化界面动作，让 AI 能像用户一样直接操作页面。
+  - 返回值除 `{ ok, summary?, data? }` 外，还支持可选 **`presentation: { title?, summary?, metrics?, actions? }`**，用于在原生气泡内直接渲染指标变化 Delta 胶囊（`metrics: Array<{ label, before?, after, unit?, polarity?: 'lower-is-better' | 'higher-is-better' | 'neutral' }>`）与零延迟直连快捷按钮（`actions: Array<{ label, action, args?, variant?: 'primary' | 'secondary' | 'destructive' }>`）。
+  - `presentation.title` 与 AI 回复应面向业务用户，严禁暴露内部动作名、英文策略枚举或原始参数结构。
+  ```tsx
+  useWorkbenchCopilot({
+    name: '排产策略助理',
+    icon: 'sparkles',
+    badge: '规则联审',
+    placeholder: '输入排产要求，如“先消设备冲突”…',
+    instructions: rulesMd + '\n回复请使用通俗中文业务语言，严禁暴露内部动作名或英文枚举。',
+    starterPrompts: [{ label: '消硬冲突', prompt: '先把当前的设备和模具硬冲突消掉，急单别动。' }],
+  });
+  useWorkbenchAction({
+    name: 'presched.resolve_conflicts',
+    description: '消除设备与模具硬冲突并返回指标对比',
+    handler: () => ({
+      ok: true,
+      summary: '已消除设备和模具硬冲突。',
+      presentation: {
+        title: '设备与模具硬冲突消除',
+        metrics: [{ label: '设备硬冲突', before: 1, after: 0, polarity: 'lower-is-better' }],
+        actions: [{ label: '撤回本轮', action: 'presched.undo', variant: 'secondary' }],
+      },
+    }),
+  });
+  ```
 - **`toast`**：轻量消息提示 `{ info, success, warning, error }`。
 - **`useWorkbenchBadge(input, options?)` / `setWorkbenchBadge` / `clearWorkbenchBadge`**：控制左侧边栏工作台图标上的持久角标（支持 `{ dot: true }`、数字计数、`tone: 'info' | 'warning' | 'danger'`、`autoClearOnFocus`）。
 - **多语言（i18n）**：`getLocale()`、`onLocaleChange(cb)`、`useLocale()`。

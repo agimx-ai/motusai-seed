@@ -18,6 +18,10 @@ import {
   type WorkbenchPageInspectFramePayload,
   type WorkbenchPageInspectVisualMeta,
 } from './workbench/workbench-page-inspect';
+import {
+  normalizeWorkbenchCopilotConfig,
+  type WorkbenchCopilotConfig,
+} from '@motus-ai/seed-sdk/workbench/contracts';
 import { buildConfig } from '../shared/build-config.generated';
 import {
   BUILTIN_AGENT_STORAGE_ID,
@@ -386,6 +390,7 @@ export class SeedRuntime {
     {
       actions: Array<{ name: string; description: string; parameters?: Record<string, unknown> }>;
       context: Record<string, unknown>;
+      copilot: WorkbenchCopilotConfig | null;
       updatedAt: string;
     }
   >();
@@ -5070,6 +5075,7 @@ export class SeedRuntime {
           state ?? {
             actions: [],
             context: {},
+            copilot: null,
             updatedAt: null,
           }
         );
@@ -5083,23 +5089,7 @@ export class SeedRuntime {
             args: z.record(z.string(), z.unknown()).optional(),
           })
           .parse(operation);
-        const requestId = randomUUID();
-        const result = await new Promise<unknown>((resolve, reject) => {
-          const timer = setTimeout(() => {
-            if (this.pendingCopilotActions.delete(requestId)) {
-              reject(new Error(`执行工作台动作「${invokeInput.action}」超时，请确认工作台页面已打开并已加载完成。`));
-            }
-          }, 25_000);
-          this.pendingCopilotActions.set(requestId, { resolve, reject, timer });
-          this.emit({
-            type: 'workbench.copilot_action_request',
-            requestId,
-            appId: invokeInput.appId,
-            action: invokeInput.action,
-            args: invokeInput.args ?? {},
-          });
-        });
-        return result;
+        return await this.invokeWorkbenchCopilotAction(invokeInput);
       }
       if (operation.type === 'page.inspect') {
         const inspectInput = z
@@ -6919,13 +6909,38 @@ export class SeedRuntime {
     appId: string;
     actions: Array<{ name: string; description: string; parameters?: Record<string, unknown> }>;
     context: Record<string, unknown>;
+    copilot?: WorkbenchCopilotConfig | null;
   }): { ok: true } {
     this.workbenchCopilotState.set(input.appId, {
       actions: input.actions,
       context: input.context,
+      copilot: input.copilot ? normalizeWorkbenchCopilotConfig(input.copilot) : null,
       updatedAt: new Date().toISOString(),
     });
     return { ok: true };
+  }
+
+  async invokeWorkbenchCopilotAction(input: {
+    appId: string;
+    action: string;
+    args?: Record<string, unknown>;
+  }): Promise<unknown> {
+    const requestId = randomUUID();
+    return await new Promise<unknown>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        if (this.pendingCopilotActions.delete(requestId)) {
+          reject(new Error(`执行工作台动作「${input.action}」超时，请确认工作台页面已打开并已加载完成。`));
+        }
+      }, 25_000);
+      this.pendingCopilotActions.set(requestId, { resolve, reject, timer });
+      this.emit({
+        type: 'workbench.copilot_action_request',
+        requestId,
+        appId: input.appId,
+        action: input.action,
+        args: input.args ?? {},
+      });
+    });
   }
 
   workbenchCopilotActionResult(input: {
@@ -7332,16 +7347,27 @@ export class SeedRuntime {
     return { ok: true };
   }
 
+  private agentToolProviderPriority(pluginId: string): number {
+    if (this.activeWorkbenchCloudPluginId && pluginId === this.activeWorkbenchCloudPluginId) return 3;
+    const scopeOrgId = this.activeWorkbenchScopeId?.();
+    const parsedOrgId = parseOrgPluginInstanceId(pluginId)?.organizationId;
+    if (scopeOrgId && parsedOrgId === scopeOrgId) return 2;
+    if (parsedOrgId) return 1;
+    return 0;
+  }
+
   private listAuthorizedAgentToolEntries(options?: { includeHidden?: boolean }) {
     const includeHidden = options?.includeHidden === true;
-    const entries: Array<{
+    type AgentToolEntry = {
       plugin: SeedPluginRuntimeDefinition;
       capability: ReturnType<PluginCapabilityCatalog['capabilities']>[number];
       method: ReturnType<PluginCapabilityCatalog['capabilities']>[number]['methods'][number];
       toolName: string;
-    }> = [];
+    };
+    const byToolName = new Map<string, { entry: AgentToolEntry; priority: number }>();
     for (const plugin of this.runtimePlugins ?? []) {
       if (!this.pluginIsAuthorized(plugin.package_id)) continue;
+      const priority = this.agentToolProviderPriority(plugin.package_id);
       for (const capability of this.pluginCapabilityCatalog.capabilities(plugin)) {
         if (capability.exposure === 'local') continue;
         for (const method of capability.methods) {
@@ -7354,11 +7380,17 @@ export class SeedRuntime {
             annotations: method.annotations,
           });
           if (!toolName) continue;
-          entries.push({ plugin, capability, method, toolName });
+          const existing = byToolName.get(toolName);
+          if (!existing || priority > existing.priority) {
+            byToolName.set(toolName, {
+              entry: { plugin, capability, method, toolName },
+              priority,
+            });
+          }
         }
       }
     }
-    return entries;
+    return Array.from(byToolName.values(), (item) => item.entry);
   }
 
   private collectAgentToolDisplayNames(): Record<string, SeedLocalizedText> {

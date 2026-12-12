@@ -859,4 +859,60 @@ describe('generic plugin SDK brokers', () => {
       }),
     ).rejects.toMatchObject({ code: 'workbench_cloud_unavailable' });
   });
+
+  it('deduplicates agent tool entries across multi-org plugin instances and prefers the active cloud provider', async () => {
+    const orgAId = 'com.motusai.seed.edge.org-11111111-1111-4111-8111-111111111111';
+    const orgBId = 'com.motusai.seed.edge.org-22222222-2222-4222-8222-222222222222';
+    const sharedCapabilities = [
+      {
+        id: 'enterprise_data',
+        version: '1.0.0',
+        exposure: 'agent',
+        description: { en_US: 'Enterprise Catalog', zh_Hans: '企业数据目录' },
+        methods: [
+          {
+            name: 'catalog',
+            risk: 'read',
+            display_name: { en_US: 'Catalog', zh_Hans: '数据目录' },
+            description: { en_US: 'List datasets', zh_Hans: '读取目录' },
+            annotations: { 'agent.tool': true, 'agent.tool_name': 'seed_edge_catalog' },
+          },
+        ],
+      },
+    ];
+    const runtime = Object.assign(Object.create(SeedRuntime.prototype), {
+      runtimePlugins: [
+        { package_id: orgAId, api_version: 2, runtime_kind: 'sandboxed-web', has_service: true, permissions: [] },
+        { package_id: orgBId, api_version: 2, runtime_kind: 'sandboxed-web', has_service: true, permissions: [] },
+      ],
+      pluginCapabilityCatalog: { capabilities: () => sharedCapabilities },
+      pluginIsAuthorized: () => true,
+      isPlatformStaff: () => false,
+      activeDebugOrganizationId: null,
+      activeWorkbenchCloudPluginId: null,
+      store: { languagePreference: () => 'zh-CN' },
+    });
+
+    const invokeBuiltIn = Reflect.get(SeedRuntime.prototype, 'invokeBuiltinAgentHostService').bind(runtime);
+    const defaultList = (await invokeBuiltIn('seed.agent.tools.list', {})) as Array<{
+      tool_name: string;
+      provider_plugin_id: string;
+    }>;
+    expect(defaultList).toHaveLength(1);
+    expect(defaultList[0]).toMatchObject({
+      tool_name: 'seed_edge_catalog',
+      provider_plugin_id: orgAId,
+    });
+
+    runtime.activeWorkbenchCloudPluginId = orgBId;
+    const preferredList = (await invokeBuiltIn('seed.agent.tools.list', {})) as Array<{
+      tool_name: string;
+      provider_plugin_id: string;
+    }>;
+    expect(preferredList).toHaveLength(1);
+    expect(preferredList[0]).toMatchObject({
+      tool_name: 'seed_edge_catalog',
+      provider_plugin_id: orgBId,
+    });
+  });
 });

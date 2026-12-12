@@ -7,7 +7,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { BuiltinMemoryStore } from './memory-store.mjs';
 import { createBuiltinModelRuntime } from './model-runtime.mjs';
 import { normalizeBrainConfig } from './model-settings.mjs';
-import { BuiltinAgentSessionEngine } from './session-engine.mjs';
+import { BuiltinAgentSessionEngine, parseGeneratedJsonObject } from './session-engine.mjs';
 import { BuiltinSkillRegistry } from './skill-registry.mjs';
 
 describe('builtin agent session-engine multimodal behavior', () => {
@@ -2666,5 +2666,38 @@ describe('builtin agent session-engine multimodal behavior', () => {
     } finally {
       await rm(root, { recursive: true, force: true }).catch(() => undefined);
     }
+  });
+
+  it('parses valid, fenced, embedded JSON and falls back cleanly for single-string-field schemas', () => {
+    const singleSchema = {
+      type: 'object',
+      additionalProperties: false,
+      required: ['suggestion'],
+      properties: { suggestion: { type: 'string' } },
+    };
+
+    expect(parseGeneratedJsonObject('{"suggestion":"查看变更详情"}', singleSchema)).toEqual({
+      suggestion: '查看变更详情',
+    });
+
+    expect(parseGeneratedJsonObject('```json\n{"suggestion":"导出排产计划"}\n```', singleSchema)).toEqual({
+      suggestion: '导出排产计划',
+    });
+
+    expect(
+      parseGeneratedJsonObject('好的，建议下一步：\n{"suggestion":"先把第1天缺料单顺延到明日"}\n以上', singleSchema),
+    ).toEqual({
+      suggestion: '先把第1天缺料单顺延到明日',
+    });
+
+    expect(parseGeneratedJsonObject('我先检查一下余下的缺料清单', singleSchema)).toEqual({
+      suggestion: '我先检查一下余下的缺料清单',
+    });
+
+    const multiFieldSchema = {
+      type: 'object',
+      properties: { title: { type: 'string' }, count: { type: 'number' } },
+    };
+    expect(() => parseGeneratedJsonObject('我先检查一下余下的缺料清单', multiFieldSchema)).toThrow();
   });
 });

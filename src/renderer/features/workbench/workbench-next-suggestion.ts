@@ -121,7 +121,7 @@ export function buildNextStepSuggestionRequest(input: {
     'Rules:',
     '- Write from the user’s first-person perspective as a direct, actionable follow-up instruction they can press Tab to accept and send immediately.',
     '- Match the user’s language (use Simplified Chinese if the user wrote Chinese; concise ≤ 32 Chinese characters or ≤ 14 English words).',
-    '- Output plain instruction text inside JSON field `suggestion` with NO quotes, numbering, bullet prefixes, or explanation.',
+    '- Output ONLY a valid JSON object {"suggestion": "..."} with NO prose before or after, NO markdown fences, and NO quotes, numbering, or bullet prefixes inside the value.',
     '- Do NOT repeat what was already completed; propose the most logical next step based on the user’s last question and assistant’s final reply.',
     '- Return an empty string "" if no natural follow-up suggestion is needed.',
   ].join('\n');

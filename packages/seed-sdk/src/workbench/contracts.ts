@@ -481,6 +481,90 @@ export type WorkbenchBridgeRequest =
   | { type: 'ui.toast'; tone: 'info' | 'success' | 'warning' | 'error'; message: string }
   | { type: 'ui.badge'; count: number; dot?: boolean; tone?: WorkbenchBadgeTone; autoClearOnFocus?: boolean };
 
+export type WorkbenchCopilotStarterPrompt = {
+  label: string;
+  prompt: string;
+};
+
+export type WorkbenchCopilotConfig = {
+  name?: string;
+  icon?: string;
+  badge?: string;
+  placeholder?: string;
+  instructions?: string;
+  starterPrompts?: WorkbenchCopilotStarterPrompt[];
+};
+
+export type WorkbenchActionMetricPolarity = 'lower-is-better' | 'higher-is-better' | 'neutral';
+
+export type WorkbenchActionMetricDelta = {
+  label: string;
+  before?: number | string;
+  after: number | string;
+  unit?: string;
+  polarity?: WorkbenchActionMetricPolarity;
+};
+
+export type WorkbenchActionButtonVariant = 'primary' | 'secondary' | 'destructive';
+
+export type WorkbenchActionQuickAction = {
+  label: string;
+  action: string;
+  args?: Record<string, unknown>;
+  variant?: WorkbenchActionButtonVariant;
+};
+
+export type WorkbenchActionPresentation = {
+  title?: string;
+  summary?: string;
+  metrics?: WorkbenchActionMetricDelta[];
+  actions?: WorkbenchActionQuickAction[];
+};
+
+export type WorkbenchActionResult<TData = unknown> = {
+  ok: boolean;
+  summary?: string;
+  data?: TData;
+  presentation?: WorkbenchActionPresentation;
+};
+
+export const WORKBENCH_COPILOT_MAX_INSTRUCTIONS_CHARS = 8_000;
+
+export function normalizeWorkbenchCopilotConfig(raw: unknown): WorkbenchCopilotConfig | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const obj = raw as Record<string, unknown>;
+  const name = typeof obj.name === 'string' ? obj.name.trim().slice(0, 40) : '';
+  const rawIcon = typeof obj.icon === 'string' ? obj.icon.trim().toLowerCase().slice(0, 48) : '';
+  const icon = /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(rawIcon) ? rawIcon : '';
+  const badge = typeof obj.badge === 'string' ? obj.badge.trim().slice(0, 24) : '';
+  const placeholder = typeof obj.placeholder === 'string' ? obj.placeholder.trim().slice(0, 160) : '';
+  const instructions =
+    typeof obj.instructions === 'string'
+      ? obj.instructions.trim().slice(0, WORKBENCH_COPILOT_MAX_INSTRUCTIONS_CHARS)
+      : '';
+  const starterPrompts: WorkbenchCopilotStarterPrompt[] = [];
+  if (Array.isArray(obj.starterPrompts)) {
+    for (const item of obj.starterPrompts) {
+      if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+      const rec = item as Record<string, unknown>;
+      const label = typeof rec.label === 'string' ? rec.label.trim().slice(0, 40) : '';
+      const prompt = typeof rec.prompt === 'string' ? rec.prompt.trim().slice(0, 1_000) : '';
+      if (!label || !prompt) continue;
+      starterPrompts.push({ label, prompt });
+      if (starterPrompts.length >= 8) break;
+    }
+  }
+  const normalized: WorkbenchCopilotConfig = {
+    ...(name ? { name } : {}),
+    ...(icon ? { icon } : {}),
+    ...(badge ? { badge } : {}),
+    ...(placeholder ? { placeholder } : {}),
+    ...(instructions ? { instructions } : {}),
+    ...(starterPrompts.length > 0 ? { starterPrompts } : {}),
+  };
+  return Object.keys(normalized).length > 0 ? normalized : null;
+}
+
 export type WorkbenchCopilotActionDescriptor = {
   name: string;
   description: string;
@@ -490,6 +574,7 @@ export type WorkbenchCopilotActionDescriptor = {
 export type WorkbenchCopilotStateSnapshot = {
   actions: WorkbenchCopilotActionDescriptor[];
   context: Record<string, unknown>;
+  copilot?: WorkbenchCopilotConfig | null;
 };
 
 export type WorkbenchDataInvalidationEvent = {

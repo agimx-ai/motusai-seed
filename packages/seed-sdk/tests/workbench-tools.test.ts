@@ -5,7 +5,12 @@ import { dirname, join } from 'node:path';
 import { ZipArchive } from 'archiver';
 import { createWriteStream } from 'node:fs';
 import { afterEach, describe, expect, it } from 'vitest';
-import { WORKBENCH_TEMPLATE_IDS, type DataCatalog } from '../src/workbench/contracts.js';
+import {
+  WORKBENCH_COPILOT_MAX_INSTRUCTIONS_CHARS,
+  WORKBENCH_TEMPLATE_IDS,
+  normalizeWorkbenchCopilotConfig,
+  type DataCatalog,
+} from '../src/workbench/contracts.js';
 import {
   bootstrapWorkbench,
   generateWorkbenchAppFiles,
@@ -768,5 +773,96 @@ export default defineEdgeExtension({ endpoints: { ping: async () => ({ pong: tru
     expect(inspected.ok).toBe(true);
     expect(await readFile(join(extractDir, 'functions', 'remote_fn', 'local_keep.ts'), 'utf8')).toBe('export const keep = 1;\n');
     expect(await readFile(join(extractDir, 'functions', 'remote_fn', 'index.ts'), 'utf8')).toContain('defineEdgeExtension');
+  });
+
+  it('validates and bounds WorkbenchCopilotConfig and typechecks useWorkbenchCopilot + action presentation', async () => {
+    expect(normalizeWorkbenchCopilotConfig(null)).toBeNull();
+    expect(normalizeWorkbenchCopilotConfig({})).toBeNull();
+    expect(
+      normalizeWorkbenchCopilotConfig({
+        name: `  ${'策略助手'.repeat(20)}  `,
+        icon: 'INVALID ICON!',
+        badge: '  六维联审标签超过长度测试测试测试测试  ',
+        placeholder: '  按规则重排…  ',
+        instructions: 'A'.repeat(WORKBENCH_COPILOT_MAX_INSTRUCTIONS_CHARS + 50),
+        starterPrompts: [
+          { label: '', prompt: 'ignored' },
+          ...Array.from({ length: 10 }, (_, idx) => ({
+            label: `策略-${idx + 1}`,
+            prompt: `执行策略 ${idx + 1}`,
+          })),
+        ],
+      }),
+    ).toEqual({
+      name: '策略助手'.repeat(10),
+      badge: '六维联审标签超过长度测试测试测试测试'.slice(0, 24),
+      placeholder: '按规则重排…',
+      instructions: 'A'.repeat(WORKBENCH_COPILOT_MAX_INSTRUCTIONS_CHARS),
+      starterPrompts: Array.from({ length: 8 }, (_, idx) => ({
+        label: `策略-${idx + 1}`,
+        prompt: `执行策略 ${idx + 1}`,
+      })),
+    });
+
+    const validNormalized = normalizeWorkbenchCopilotConfig({ icon: 'Sparkles', name: '排产助理' });
+    expect(validNormalized).toEqual({ icon: 'sparkles', name: '排产助理' });
+
+    const root = await makeTempDir('seed-wb-copilot-sdk-');
+    await bootstrapWorkbench({ rootDir: root, catalog: sampleCatalog });
+    const appId = 'copilot-sdk-app';
+    const generated = generateWorkbenchAppFiles({
+      id: appId,
+      name: 'Copilot SDK App',
+      template: 'blank',
+      datasets: [],
+      catalog: sampleCatalog,
+    });
+    const stagingDir = join(root, '.staging', appId);
+    await mkdir(stagingDir, { recursive: true });
+    for (const [rel, content] of Object.entries(generated.files)) {
+      const dest = join(stagingDir, rel);
+      await mkdir(dirname(dest), { recursive: true });
+      await writeFile(dest, content, 'utf8');
+    }
+
+    await writeFile(
+      join(stagingDir, 'App.tsx'),
+      `import { useWorkbenchAction, useWorkbenchCopilot } from '@workbench/sdk';
+export default function App() {
+  useWorkbenchCopilot({
+    name: '预排产策略助理',
+    icon: 'sparkles',
+    badge: '六维联审',
+    placeholder: '输入排产调整指令…',
+    instructions: '优先保留已锁定工单，并检查设备与包材约束。',
+    starterPrompts: [{ label: '消冲突', prompt: '先消除设备硬冲突' }],
+  });
+  useWorkbenchAction<{ target: string }>({
+    name: 'presched.run_strategy',
+    description: 'Run strategy',
+    handler: async ({ target }) => ({
+      ok: true,
+      summary: \`已优化 \${target}\`,
+      presentation: {
+        metrics: [{ label: '设备硬冲突', before: 1, after: 0, polarity: 'lower-is-better' }],
+        actions: [{ label: '撤回本轮', action: 'presched.undo', args: { target }, variant: 'secondary' }],
+      },
+    }),
+  });
+  return <div>ok</div>;
+}
+`,
+      'utf8',
+    );
+
+    const verified = await verifyWorkbenchApp({
+      workbenchRoot: root,
+      appId,
+      sourceDir: stagingDir,
+      catalog: sampleCatalog,
+      runTypecheck: true,
+    });
+    expect(verified.result.ok).toBe(true);
+    expect(verified.result.issues).toEqual([]);
   });
 });

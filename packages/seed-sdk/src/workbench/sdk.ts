@@ -18,6 +18,7 @@ import type {
 } from '../edge/types.js';
 import {
   normalizeWorkbenchBadgePayload,
+  normalizeWorkbenchCopilotConfig,
   type CloudDataRecord,
   type DatasetAssetResult,
   type DatasetAssetWireResult,
@@ -26,6 +27,7 @@ import {
   type WorkbenchBadgeOptions,
   type WorkbenchBridgeRequest,
   type WorkbenchCopilotActionDescriptor,
+  type WorkbenchCopilotConfig,
   type WorkbenchDataInvalidationEvent,
 } from './contracts.js';
 
@@ -81,6 +83,7 @@ export function resetWorkbenchSdkRuntimeStateForTest(): void {
   inFlightReadItems.clear();
   for (const entry of pendingLocalInvalidations.values()) clearTimeout(entry.timer);
   pendingLocalInvalidations.clear();
+  registeredCopilotConfig = null;
   currentSandboxVisible = readCurrentSandboxVisibility();
 }
 
@@ -97,6 +100,7 @@ type RegisteredCopilotAction = {
 
 const registeredActions = new Map<string, RegisteredCopilotAction>();
 const registeredContexts = new Map<string, unknown>();
+let registeredCopilotConfig: WorkbenchCopilotConfig | null = null;
 const dataInvalidationListeners = new Set<(event: WorkbenchDataInvalidationEvent) => void>();
 let copilotSyncTimer: ReturnType<typeof setTimeout> | null = null;
 let messageBridgeInstalled = false;
@@ -111,6 +115,7 @@ function emitCopilotSyncNow(): void {
     channel: 'seed-workbench:copilot-sync',
     actions: Array.from(registeredActions.values()).map((entry) => entry.descriptor),
     context: Object.fromEntries(registeredContexts.entries()),
+    copilot: registeredCopilotConfig,
   });
 }
 
@@ -1180,6 +1185,28 @@ export function useWorkbenchAction<
       scheduleCopilotSync();
     };
   }, [spec.name, spec.description, paramsKey]);
+}
+
+export function useWorkbenchCopilot(config: WorkbenchCopilotConfig | null | undefined): void {
+  const normalized = normalizeWorkbenchCopilotConfig(config);
+  const serialized = (() => {
+    if (!normalized) return 'null';
+    try {
+      return JSON.stringify(normalized);
+    } catch {
+      return 'null';
+    }
+  })();
+
+  useEffect(() => {
+    ensureSandboxMessageListener();
+    registeredCopilotConfig = serialized === 'null' ? null : (JSON.parse(serialized) as WorkbenchCopilotConfig);
+    scheduleCopilotSync();
+    return () => {
+      registeredCopilotConfig = null;
+      scheduleCopilotSync();
+    };
+  }, [serialized]);
 }
 
 export type WorkbenchLocale = string;

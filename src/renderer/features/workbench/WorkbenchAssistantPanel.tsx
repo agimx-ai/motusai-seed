@@ -29,6 +29,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type ClipboardEvent,
   type DragEvent,
   type SubmitEvent,
@@ -42,7 +43,7 @@ import {
   resolvePreferredThinkingLevel,
   useReducedMotion,
 } from '@motus-ai/seed-sdk/react';
-import { WorkbenchAssistantIcon } from './WorkbenchAssistantIcon';
+import { WorkbenchAssistantIcon, WorkbenchCopilotAvatar } from './WorkbenchAssistantIcon';
 import {
   DUAL_MODEL_VIRTUAL_PROFILE_ID,
   DUAL_MODEL_VIRTUAL_PROVIDER,
@@ -103,6 +104,11 @@ import {
   WorkbenchExportFileCard,
   type ExportedFileCardData,
 } from './WorkbenchExportFileCard';
+import {
+  extractActionPresentation,
+  WorkbenchActionPresentationCard,
+  type ExtractedActionPresentation,
+} from './WorkbenchActionPresentationCard';
 import { WorkbenchMentionPopover } from './WorkbenchMentionPopover';
 import { WorkbenchBuildModeToggle } from './WorkbenchBuildModeToggle';
 import { WorkbenchSlashCommandPopover } from './WorkbenchSlashCommandPopover';
@@ -327,6 +333,11 @@ export function WorkbenchAssistantPanel({
   tRef.current = t;
   const reducedMotion = useReducedMotion();
   const { bindings: shortcutBindings } = useKeyboardShortcuts();
+  const sidebarState = useSyncExternalStore(workbenchSidebar.subscribe, workbenchSidebar.snapshot);
+  const copilotConfig =
+    isCopilot && appId ? (sidebarState.copilotConfigsByAppId[appId] ?? null) : null;
+  const copilotTitle = copilotConfig?.name || t('workbench.assistant.copilotTitle', '业务助手');
+  const copilotAriaLabel = copilotConfig?.name || t('workbench.assistant.copilotAria', '工作台业务助手');
   const initialDraft = useMemo(() => (scopeKey ? readComposerDraft(scopeKey) : { text: '', selectedDatasets: [], attachments: [] }), []);
   const initialModel = useMemo(() => (appId ? readAssistantModel(profile, appId) : ''), []);
   const initialThinking = useMemo(() => (appId ? readAssistantThinking(profile, appId) : ''), []);
@@ -1839,7 +1850,7 @@ export function WorkbenchAssistantPanel({
 
   const hasText = input.trim().length > 0;
   const placeholder = isCopilot
-    ? t('workbench.canvas.copilotPlaceholder')
+    ? copilotConfig?.placeholder || t('workbench.canvas.copilotPlaceholder')
     : canvasSelections.length === 1
       ? t('workbench.canvas.placeholderSelected', { label: canvasSelections[0]!.label })
       : canvasSelections.length > 1
@@ -1868,7 +1879,10 @@ export function WorkbenchAssistantPanel({
       : isDockedCopilot
         ? 360
         : copilotCardSize.width;
-  const copilotModelIconOnly = isCopilot && effectiveCopilotHeaderWidth < COPILOT_HEADER_ICON_ONLY_THRESHOLD;
+  const hasCustomCopilotIdentity = Boolean(copilotConfig?.name?.trim() || copilotConfig?.badge?.trim());
+  const copilotModelIconOnly =
+    isCopilot &&
+    effectiveCopilotHeaderWidth < (hasCustomCopilotIdentity ? 480 : COPILOT_HEADER_ICON_ONLY_THRESHOLD);
 
   const headerModelAndReset = (
     <>
@@ -2035,6 +2049,35 @@ export function WorkbenchAssistantPanel({
                       : 'contents'
                   }
                 >
+                  {isCopilot &&
+                    copilotConfig?.starterPrompts &&
+                    copilotConfig.starterPrompts.length > 0 &&
+                    messages.length === 0 &&
+                    !busy &&
+                    !pendingQuestion && (
+                      <div
+                        data-slot="workbench-copilot-starters"
+                        className="flex flex-col gap-2 py-1"
+                      >
+                        <div className="text-[11.5px] font-medium text-muted-foreground">
+                          {t('workbench.assistant.starterPromptsLabel', '常用指令')}
+                        </div>
+                        <div className="flex flex-wrap gap-1.5">
+                          {copilotConfig.starterPrompts.map((starter, idx) => (
+                            <button
+                              key={`${starter.label}-${idx}`}
+                              type="button"
+                              onClick={() => handleSubmitText(starter.prompt)}
+                              title={starter.prompt}
+                              className="inline-flex max-w-full cursor-pointer items-center rounded-lg border border-black/[0.08] bg-black/[0.03] px-2.5 py-1.5 text-left text-[11.5px] font-medium text-foreground transition-colors hover:bg-black/[0.06] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/30 dark:border-white/[0.12] dark:bg-white/[0.06] dark:hover:bg-white/[0.12]"
+                            >
+                              <span className="truncate">{starter.label}</span>
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
                   {messages.map((message, messageIndex) => {
                     const isLast = messageIndex === messages.length - 1;
                     const isStreamingThisMessage = busy && isLast && message.role === 'assistant';
@@ -2130,6 +2173,7 @@ export function WorkbenchAssistantPanel({
                       | { kind: 'question'; id: string; part: DynamicToolUIPart }
                       | { kind: 'plan'; id: string; part: DynamicToolUIPart }
                       | { kind: 'export-file'; id: string; data: ExportedFileCardData }
+                      | { kind: 'action-presentation'; id: string; data: ExtractedActionPresentation }
                       | { kind: 'text'; id: string; text: string; streaming: boolean };
                     const segments: RenderSegment[] = [];
 
@@ -2184,6 +2228,14 @@ export function WorkbenchAssistantPanel({
                               kind: 'export-file',
                               id: `export-${part.toolCallId || partIndex}`,
                               data: exported,
+                            });
+                          }
+                          const presentation = extractActionPresentation(part);
+                          if (presentation) {
+                            segments.push({
+                              kind: 'action-presentation',
+                              id: `action-pres-${part.toolCallId || partIndex}`,
+                              data: presentation,
                             });
                           }
                         }
@@ -2266,6 +2318,9 @@ export function WorkbenchAssistantPanel({
                             }
                             if (seg.kind === 'export-file') {
                               return <WorkbenchExportFileCard key={seg.id} data={seg.data} />;
+                            }
+                            if (seg.kind === 'action-presentation') {
+                              return <WorkbenchActionPresentationCard key={seg.id} data={seg.data} appId={appId} />;
                             }
                             return (
                               <MessageResponse key={seg.id} streaming={seg.streaming} loadToolImage={loadToolImage}>
@@ -2844,11 +2899,24 @@ export function WorkbenchAssistantPanel({
               : 'flex shrink-0 cursor-grab touch-none items-center justify-between gap-2 border-b border-black/[0.06] px-3.5 py-2.5 select-none active:cursor-grabbing dark:border-white/[0.08]'
           }
         >
-          <div className="flex shrink-0 items-center gap-2">
-            <WorkbenchAssistantIcon className="h-[15px] w-[15px] shrink-0 text-foreground" />
-            <span className="whitespace-nowrap text-[13px] font-medium text-foreground">
-              {t('workbench.assistant.copilotTitle', '业务助手')}
+          <div className="flex min-w-0 flex-1 items-center gap-2">
+            <WorkbenchCopilotAvatar
+              icon={copilotConfig?.icon}
+              size={15}
+              className="h-[15px] w-[15px] shrink-0 text-foreground"
+            />
+            <span className="truncate text-[13px] font-medium text-foreground" title={copilotTitle}>
+              {copilotTitle}
             </span>
+            {copilotConfig?.badge && (
+              <span
+                data-slot="workbench-copilot-badge"
+                className="max-w-[76px] shrink-0 truncate rounded-md bg-black/[0.06] px-1.5 py-0.5 text-[10px] font-medium leading-none text-muted-foreground dark:bg-white/[0.1]"
+                title={copilotConfig.badge}
+              >
+                {copilotConfig.badge}
+              </span>
+            )}
             {busy && !pendingQuestion && (
               <Loader2 size={12} className="shrink-0 animate-spin text-emerald-600 dark:text-emerald-400" />
             )}
@@ -2972,7 +3040,7 @@ export function WorkbenchAssistantPanel({
     if (isDockedCopilot) {
       return (
         <aside
-          aria-label={t('workbench.assistant.copilotAria', '工作台业务助手')}
+          aria-label={copilotAriaLabel}
           data-presentation="docked"
           {...panelDragProps}
           className="relative flex h-full min-h-0 w-full flex-col overflow-hidden rounded-[12px] border border-[var(--seed-canvas-border)] bg-[var(--seed-canvas-bg)] shadow-[var(--seed-canvas-shadow)]"
@@ -3074,7 +3142,7 @@ export function WorkbenchAssistantPanel({
             {open ? (
               <motion.aside
                 key="workbench-copilot-card"
-                aria-label={t('workbench.assistant.copilotAria', '工作台业务助手')}
+                aria-label={copilotAriaLabel}
                 data-presentation="floating"
                 {...panelDragProps}
                 initial={reducedMotion ? false : { opacity: 0, scale: 0.97 }}
@@ -3115,7 +3183,12 @@ export function WorkbenchAssistantPanel({
                   content={
                     busy
                       ? t('workbench.assistant.copilotBusy', '业务助手处理中')
-                      : t('workbench.assistant.copilotLauncherTooltip', '工作台业务助手（可拖拽靠角）')
+                      : copilotConfig?.name
+                        ? t('workbench.assistant.copilotNamedLauncherTooltip', {
+                            name: copilotConfig.name,
+                            defaultValue: `${copilotConfig.name}（可拖拽靠角）`,
+                          })
+                        : t('workbench.assistant.copilotLauncherTooltip', '工作台业务助手（可拖拽靠角）')
                   }
                   shortcut={formatShortcutTooltip(shortcutBindings.toggleAssistant)}
                   side={isLeftCorner ? 'right' : 'left'}
@@ -3129,7 +3202,14 @@ export function WorkbenchAssistantPanel({
                       if (suppressLauncherClickRef.current) return;
                       onOpenChange(true);
                     }}
-                    aria-label={t('workbench.actions.openCopilotAria', '打开工作台业务助手')}
+                    aria-label={
+                      copilotConfig?.name
+                        ? t('workbench.actions.openNamedCopilotAria', {
+                            name: copilotConfig.name,
+                            defaultValue: `打开${copilotConfig.name}`,
+                          })
+                        : t('workbench.actions.openCopilotAria', '打开工作台业务助手')
+                    }
                     className={`grid h-full w-full touch-none select-none place-items-center text-foreground transition-colors hover:bg-black/[0.04] dark:hover:bg-white/[0.08] ${
                       dragState ? 'cursor-grabbing' : 'cursor-pointer'
                     }`}
@@ -3137,7 +3217,11 @@ export function WorkbenchAssistantPanel({
                     {busy ? (
                       <Loader2 size={16} className="animate-spin text-foreground" />
                     ) : (
-                      <WorkbenchAssistantIcon className="h-[19px] w-[19px] text-foreground" />
+                      <WorkbenchCopilotAvatar
+                        icon={copilotConfig?.icon}
+                        size={18}
+                        className="h-[19px] w-[19px] text-foreground"
+                      />
                     )}
                   </button>
                 </Tooltip>

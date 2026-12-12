@@ -9,6 +9,7 @@ import {
   workbenchAttachmentSchema,
 } from '../shared/validation';
 import { experienceTipLikeSchema, experienceTipReadSchema, experienceTipRemovalSchema, experienceTipSourceSchema } from '../shared/experience-tips';
+import { WORKBENCH_COPILOT_MAX_INSTRUCTIONS_CHARS } from '@motus-ai/seed-sdk/workbench/contracts';
 import { ipcChannels } from '../shared/contracts';
 import { macOsPrivacySettingsUrl } from '../shared/os-file-permission';
 import type { SeedRuntime } from './runtime';
@@ -369,6 +370,30 @@ export function registerIpc(runtime: SeedRuntime) {
     return runtime.workbenchBuildAnswerQuestion(parsed);
   });
   handle(ipcChannels.workbenchCopilotSync, (_event, input) => {
+    const copilotConfigSchema = z
+      .object({
+        name: z.string().max(40).optional(),
+        icon: z
+          .string()
+          .max(48)
+          .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/)
+          .optional(),
+        badge: z.string().max(24).optional(),
+        placeholder: z.string().max(160).optional(),
+        instructions: z.string().max(WORKBENCH_COPILOT_MAX_INSTRUCTIONS_CHARS).optional(),
+        starterPrompts: z
+          .array(
+            z
+              .object({
+                label: z.string().min(1).max(40),
+                prompt: z.string().min(1).max(1_000),
+              })
+              .strict(),
+          )
+          .max(8)
+          .optional(),
+      })
+      .strict();
     const parsed = z
       .object({
         appId: z.string().min(1).max(64),
@@ -384,10 +409,22 @@ export function registerIpc(runtime: SeedRuntime) {
           )
           .max(64),
         context: z.record(z.string(), z.unknown()),
+        copilot: copilotConfigSchema.nullable().optional(),
       })
       .strict()
       .parse(input);
     return runtime.workbenchCopilotSync(parsed);
+  });
+  handle(ipcChannels.workbenchCopilotInvokeAction, (_event, input) => {
+    const parsed = z
+      .object({
+        appId: z.string().min(1).max(64),
+        action: z.string().min(1).max(128),
+        args: z.record(z.string(), z.unknown()).optional(),
+      })
+      .strict()
+      .parse(input);
+    return runtime.invokeWorkbenchCopilotAction(parsed);
   });
   handle(ipcChannels.workbenchCopilotActionResult, (_event, input) => {
     const parsed = z

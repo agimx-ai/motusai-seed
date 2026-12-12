@@ -1571,4 +1571,102 @@ describe('WorkbenchSandboxFrame protocol sandbox', () => {
     unmount();
     expect(workbenchSidebar.snapshot().badgesByAppId['app-badge']).toBeUndefined();
   });
+
+  it('syncs normalized useWorkbenchCopilot config into workbenchSidebar and IPC without breaking plain sync calls', async () => {
+    workbenchSidebar.resetForTest({
+      loaded: true,
+      apps: [
+        {
+          id: 'app-copilot-sync',
+          name: '排产沙盘',
+          description: '',
+          icon: 'layout-grid',
+          pinned: false,
+          order: 0,
+          updatedAt: '2026-12-12T00:00:00Z',
+        },
+      ],
+      activeAppId: 'app-copilot-sync',
+      creatingNew: false,
+    });
+    const workbenchCopilotSync = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(window, 'motusWindow', { configurable: true, value: { platform: 'darwin' } });
+    Object.defineProperty(window, 'motusSeed', {
+      configurable: true,
+      value: {
+        workbenchCall: vi.fn().mockResolvedValue({}),
+        workbenchCopilotSync,
+      },
+    });
+
+    const i18n = i18next.createInstance();
+    await i18n.init({
+      lng: 'zh-CN',
+      defaultNS: 'app',
+      fallbackLng: 'zh-CN',
+      resources: seedI18nResources,
+      interpolation: { escapeValue: false },
+    });
+
+    const { container, unmount } = render(
+      <I18nextProvider i18n={i18n}>
+        <TooltipProvider>
+          <WorkbenchSandboxFrame
+            appId="app-copilot-sync"
+            active={true}
+            bundle={null}
+            resolvedTheme="light"
+            onRuntimeError={vi.fn()}
+            onRequestAutoFix={vi.fn()}
+            onRequestRollback={vi.fn()}
+          />
+        </TooltipProvider>
+      </I18nextProvider>,
+    );
+    const iframe = container.querySelector('iframe') as HTMLIFrameElement;
+    const fakeContentWindow = { postMessage: vi.fn() } as unknown as Window;
+    Object.defineProperty(iframe, 'contentWindow', { configurable: true, value: fakeContentWindow });
+
+    await act(async () => {
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          origin: SANDBOX_ORIGIN,
+          source: fakeContentWindow,
+          data: {
+            channel: 'seed-workbench:copilot-sync',
+            actions: [{ name: 'presched.run', description: 'Run' }],
+            context: { lockCount: 3 },
+            copilot: {
+              name: '预排产策略助理',
+              icon: 'Sparkles',
+              badge: '六维联审',
+              starterPrompts: [{ label: '消冲突', prompt: '先消除设备硬冲突' }],
+            },
+          },
+        }),
+      );
+      await Promise.resolve();
+    });
+
+    expect(workbenchSidebar.snapshot().copilotConfigsByAppId['app-copilot-sync']).toEqual({
+      name: '预排产策略助理',
+      icon: 'sparkles',
+      badge: '六维联审',
+      starterPrompts: [{ label: '消冲突', prompt: '先消除设备硬冲突' }],
+    });
+    expect(workbenchCopilotSync).toHaveBeenCalledWith({
+      appId: 'app-copilot-sync',
+      actions: [{ name: 'presched.run', description: 'Run' }],
+      context: { lockCount: 3 },
+      copilot: {
+        name: '预排产策略助理',
+        icon: 'sparkles',
+        badge: '六维联审',
+        starterPrompts: [{ label: '消冲突', prompt: '先消除设备硬冲突' }],
+      },
+    });
+
+    unmount();
+    expect(workbenchSidebar.snapshot().copilotConfigsByAppId['app-copilot-sync']).toBeUndefined();
+  });
 });

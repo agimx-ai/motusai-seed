@@ -1398,4 +1398,35 @@ describe('ask_user interactive question tool', () => {
       undefined,
     );
   });
+
+  it('injects custom copilot persona and bounded domain instructions from copilotState.copilot', () => {
+    const oversizedInstructions = `保留热收缩炉已锁工单。${'X'.repeat(9_000)}TAIL_SHOULD_TRUNCATE`;
+    const md = formatWorkbenchCopilotContext({
+      appId: 'app-presched',
+      manifest: { apps: [{ id: 'app-presched', name: '预排产沙盘' }] },
+      app: { appId: 'app-presched', files: { 'meta.json': '{}' }, ddl: [] },
+      copilotState: {
+        actions: [{ name: 'sample.run', description: 'Run sample action' }],
+        context: {},
+        copilot: {
+          name: '预排产策略助理',
+          badge: '六维联审',
+          instructions: oversizedInstructions,
+        },
+      },
+    });
+    expect(md).toContain('never expose internal action IDs, tool names, enum identifiers, or raw parameter keys');
+    expect(md).toContain('- Custom Copilot Persona: 预排产策略助理 [六维联审]');
+    expect(md).toContain('### Workbench Copilot Domain Instructions');
+    expect(md).toContain('保留热收缩炉已锁工单。');
+    expect(md).toContain('read-only enterprise dataset, and destructive confirmation rules remain strictly enforced');
+    expect(md).not.toContain('TAIL_SHOULD_TRUNCATE');
+
+    const plainMd = formatWorkbenchCopilotContext({
+      appId: 'app-presched',
+      copilotState: { actions: [], context: {}, copilot: null },
+    });
+    expect(plainMd).not.toContain('Custom Copilot Persona');
+    expect(plainMd).not.toContain('Workbench Copilot Domain Instructions');
+  });
 });

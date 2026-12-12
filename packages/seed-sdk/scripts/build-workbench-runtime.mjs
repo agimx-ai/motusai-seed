@@ -114,6 +114,7 @@ const SHARED_ENTRIES = [
       'useAsset',
       'useLocalPref',
       'useDatasetQuery',
+      'useWorkbenchCopilot',
       'useWorkbenchAction',
       'useWorkbenchContext',
       'onLocaleChange',

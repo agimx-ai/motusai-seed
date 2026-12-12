@@ -1878,7 +1878,7 @@ npx seed-workbench pack my-app ./dist/my-app.seedapp
 2. 初始化后会自动生成工作区根文档 `AGENTS.md` 与 `_runtime/` 目录（包含 `workbench-react.d.ts`、`workbench-sdk.d.ts`、`workbench-ui.d.ts`、`ui-catalog.md`、`data-catalog.md`）。**请先完整阅读 `AGENTS.md` 和 `_runtime/` 契约再修改代码**。
 3. **沙箱导入约束**：
    - 前端微应用代码（`apps/<appId>/*.tsx`、`components/*.tsx`）运行在受控浏览器沙箱中，应从预置模块导入：
-     - 统一数据与运行能力：`@workbench/sdk`（`useItems`、`useItemMutation`、`useFunction`、`useFileUpload`、`useAsset`、`useLocalPref`、`edge`、`useWorkbenchContext`、`useWorkbenchAction`、`useWorkbenchBadge`、`setWorkbenchBadge`、`clearWorkbenchBadge`、`toast`、`getLocale`、`onLocaleChange`、`useLocale`）
+     - 统一数据与运行能力：`@workbench/sdk`（`useItems`、`useItemMutation`、`useFunction`、`useFileUpload`、`useAsset`、`useLocalPref`、`edge`、`useWorkbenchCopilot`、`useWorkbenchContext`、`useWorkbenchAction`、`useWorkbenchBadge`、`setWorkbenchBadge`、`clearWorkbenchBadge`、`toast`、`getLocale`、`onLocaleChange`、`useLocale`）
      - 界面组件与图表：`@workbench/ui`（`WorkbenchPage`、`PageHeader`、`Button`、`Input`、`Select`、`Checkbox`、`Combobox`、`DatePicker`、`DataTable`、`Pagination`、`Dialog`、`AlertDialog`、`BarChart`、`LineChart`、`PieChart`、`StatusBadge` 等）
      - 其他预置库：`react`、`react-dom`、`lucide-react`、`zod`、`i18next`、`react-i18next`
      - **禁止**在前端使用已废弃的旧钩子（`useTableQuery`、`useTableMutation`、`useDatasetQuery`、`useCloudCollection`、`useKvState`），也禁止直接 `import` `functions/` 下文件、导入 `@motus-ai/seed-sdk`、`node:*` 或 Node 原生包。
@@ -1906,6 +1906,73 @@ clearWorkbenchBadge();
 - **色调（`tone`）**：支持 `'info'`（蓝色，默认）、`'warning'`（琥珀色）与 `'danger'`（红色）。
 - **自动清除生命周期**：设 `autoClearOnFocus: true` 时，在用户切回该工作台或客户端窗口重新获得焦点时自动清零；当工作台停止运行或微应用卸载时，角标也会自动回收。
 - **文件夹折叠与 Web 端降级**：工作台所在文件夹折叠时，客户端自动汇总子项角标数量（上限 `9+`）并按 `danger > warning > info` 取最高优先级色调；在 Edge Web 播放器（无侧边栏）中自动映射为浏览器标签页标题提示（`(N) 标题` / `● 标题`）。
+
+### 自定义工作台专属业务助手（`useWorkbenchCopilot` 与 `presentation` 结构化卡片）
+
+工作台**禁止自行渲染右栏或悬浮聊天气泡**。通过 `@workbench/sdk` 的 `useWorkbenchCopilot`、`useWorkbenchContext` 与 `useWorkbenchAction`，可直接把宿主原生业务助手（悬浮球 / 右侧停靠栏）升级为当前工作台的专属领域助理，并在工具执行后内嵌渲染指标变化芯片与零延迟快捷操作按钮：
+
+```tsx
+import { useWorkbenchAction, useWorkbenchContext, useWorkbenchCopilot } from '@workbench/sdk';
+
+// 1. 声明专属 Copilot 身份、领域规则（上限 8,000 字）与常用业务指令芯片
+useWorkbenchCopilot({
+  name: '排产策略助理',
+  icon: 'sparkles', // 支持常用 Lucide kebab-case 图标名
+  badge: '约束联审',
+  placeholder: '输入排产调整要求，如“先消设备冲突，重点客户不动”…',
+  instructions: [
+    rulesMarkdown,
+    '回复必须使用通俗中文业务语言；严禁在回复中输出内部动作名、英文策略枚举或参数字段名。',
+  ].join('\n\n'),
+  // starterPrompts.prompt 必须写真实业务用户口语，不要写动作名或技术参数
+  starterPrompts: [
+    { label: '优先消硬冲突', prompt: '先把当前的设备与模具硬冲突消掉，急单尽量不动。' },
+    { label: '缺料单顺延重排', prompt: '把缺料订单顺延到预计到料日，重点客户保持原排期。' },
+  ],
+});
+
+// 2. 暴露当前实时画面状态（供助手判断与引用）
+useWorkbenchContext('schedule_state', {
+  totalOrders: audit.totalOrders,
+  hardConflicts: audit.hardConflicts,
+  changedCount: audit.changedCount,
+});
+
+// 3. 注册动作，并通过可选 presentation 返回内嵌 Delta 卡片与直连按钮
+useWorkbenchAction<{ protectCustomers?: string[] }>({
+  name: 'schedule.resolve_conflicts',
+  description: '自动消除当前排产中的设备与模具硬冲突并返回指标对比',
+  parameters: {
+    type: 'object',
+    properties: { protectCustomers: { type: 'array', items: { type: 'string' } } },
+  },
+  handler: (args) => {
+    const result = runConflictSolver(args.protectCustomers);
+    return {
+      ok: true,
+      summary: `已消除设备与模具硬冲突，调整 ${result.changed} 条排程。`,
+      presentation: {
+        title: '设备与模具硬冲突消除', // 使用面向用户的业务中文标题
+        summary: `累计变更 ${result.changed} 条排程 · 硬门禁已通过`,
+        metrics: [
+          { label: '设备硬冲突', before: result.beforeEquip, after: result.afterEquip, polarity: 'lower-is-better' },
+          { label: '换线次数', before: result.beforeSwap, after: result.afterSwap, polarity: 'lower-is-better' },
+        ],
+        actions: [
+          { label: '高亮查看变更', action: 'schedule.filter_changed', variant: 'secondary' },
+          { label: '撤回本轮', action: 'schedule.undo', variant: 'secondary' },
+          { label: '去审核提交', action: 'schedule.open_review', variant: 'primary' },
+        ],
+      },
+    };
+  },
+});
+```
+
+- **设计准则**：
+  - `starterPrompts` 芯片的 `prompt` 与 `presentation.title` 应使用终端用户可读的纯业务语言，避免包含内部动作 ID、函数名或英文枚举值。
+  - `metrics` 的 `polarity` 支持 `'lower-is-better'`（下降变绿、上升变红）、`'higher-is-better'` 与 `'neutral'`。
+  - `actions` 点击后不经过 LLM 往返，直接零延迟触发对应已注册的 `useWorkbenchAction`（支持 `'primary' | 'secondary' | 'destructive'` 样式）。
 
 ### Node.js 编程接口（`@motus-ai/seed-sdk/workbench/tools`）
 

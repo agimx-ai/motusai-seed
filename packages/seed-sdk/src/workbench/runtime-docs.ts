@@ -121,7 +121,33 @@ export default defineEdgeExtension({
 
 ## 业务助手与宿主提醒集成
 
-- **上下文与动作暴露**：对包含筛选、表单录入、批量填报、状态切换或草稿保存的工作台，从 \`@workbench/sdk\` 引入 \`useWorkbenchContext\` 与 \`useWorkbenchAction\` 暴露当前关键筛选/汇总上下文与标准操作，让运行态业务助手与页面共享同一套校验和状态刷新。
+- **上下文与动作暴露**：对包含筛选、表单录入、批量填报、状态切换或草稿保存的工作台，从 \`@workbench/sdk\` 引入 \`useWorkbenchContext\`、\`useWorkbenchAction\` 与 \`useWorkbenchCopilot\`：通过 \`useWorkbenchCopilot({ name, icon, badge, placeholder, instructions, starterPrompts })\` 为宿主原生业务助手定制专属身份、快捷策略指令与实时领域规则（**禁止另外自建悬浮或右侧聊天栏**）；\`useWorkbenchAction\` 返回对象支持可选 \`presentation: { title, summary, metrics, actions }\`，让业务助手在回复中直接渲染指标变化芯片与零延迟快捷操作按钮。
+- **用户体验规范**：\`starterPrompts\` 的 \`prompt\` 必须写用户真实自然语言，\`presentation.title\` 与助手回复须使用面向用户的产品/业务语言（严禁向用户暴露内部 \`action\` 名称、英文枚举代码或参数字段）。
+- **最小示例**：
+  \`\`\`tsx
+  useWorkbenchCopilot({
+    name: '策略助理',
+    icon: 'sparkles',
+    badge: '规则校验',
+    placeholder: '描述你想调整的条件或规则…',
+    instructions: rulesMd + '\\n回复请使用通俗中文业务语言，严禁暴露内部动作名与参数字段。',
+    starterPrompts: [{ label: '一键消冲突', prompt: '帮我先消除当前排产硬冲突，急单尽量不动。' }],
+  });
+  useWorkbenchContext('view_state', { changedCount, hardConflicts });
+  useWorkbenchAction({
+    name: 'view.resolve_conflicts',
+    description: '消除硬冲突并返回指标对比',
+    handler: () => ({
+      ok: true,
+      summary: '已完成冲突消除。',
+      presentation: {
+        title: '硬冲突消除结果',
+        metrics: [{ label: '硬冲突', before: 2, after: 0, polarity: 'lower-is-better' }],
+        actions: [{ label: '撤回本轮', action: 'view.undo', variant: 'secondary' }],
+      },
+    }),
+  });
+  \`\`\`
 - **侧边栏图标角标**：支持后台保活的工作台（如倒计时到期、预警阈值触发、待办/未读新增），可通过 \`useWorkbenchBadge(count, options?)\` 或 \`setWorkbenchBadge\` / \`clearWorkbenchBadge\` 在工作台图标右上角展示持久未读角标（\`count > 9\` 自动显示 \`9+\`，\`{ dot: true }\` 显示纯圆点，默认蓝色，支持 \`tone: 'info' | 'warning' | 'danger'\` 与 \`autoClearOnFocus: true\` 切回自动清零），避免用户不在电脑前时错过瞬时 \`toast\`。
 `;
 
@@ -570,10 +596,50 @@ export const WORKBENCH_SDK_DTS = `declare module '@workbench/sdk' {
     }) => Promise<{ object: T; raw_text: string }>;
     busy: boolean;
   };
+  export type WorkbenchCopilotStarterPrompt = {
+    label: string;
+    prompt: string;
+  };
+  export type WorkbenchCopilotConfig = {
+    name?: string;
+    icon?: string;
+    badge?: string;
+    placeholder?: string;
+    instructions?: string;
+    starterPrompts?: WorkbenchCopilotStarterPrompt[];
+  };
+  export type WorkbenchActionMetricPolarity = 'lower-is-better' | 'higher-is-better' | 'neutral';
+  export type WorkbenchActionMetricDelta = {
+    label: string;
+    before?: number | string;
+    after: number | string;
+    unit?: string;
+    polarity?: WorkbenchActionMetricPolarity;
+  };
+  export type WorkbenchActionButtonVariant = 'primary' | 'secondary' | 'destructive';
+  export type WorkbenchActionQuickAction = {
+    label: string;
+    action: string;
+    args?: Record<string, unknown>;
+    variant?: WorkbenchActionButtonVariant;
+  };
+  export type WorkbenchActionPresentation = {
+    title?: string;
+    summary?: string;
+    metrics?: WorkbenchActionMetricDelta[];
+    actions?: WorkbenchActionQuickAction[];
+  };
+  export type WorkbenchActionResult<TData = unknown> = {
+    ok: boolean;
+    summary?: string;
+    data?: TData;
+    presentation?: WorkbenchActionPresentation;
+  };
+  export function useWorkbenchCopilot(config: WorkbenchCopilotConfig | null | undefined): void;
   export function useWorkbenchContext(key: string, value: unknown): void;
   export function useWorkbenchAction<
     TArgs extends Record<string, unknown> = Record<string, unknown>,
-    TResult = unknown,
+    TResult = WorkbenchActionResult | unknown,
   >(spec: {
     name: string;
     description: string;

@@ -1,6 +1,6 @@
 ---
 name: seed-workbench-dev
-version: "1.2.0"
+version: "1.3.0"
 description: 在 Codex 或其他外部编程助手中，通过原生文件编辑与 Seed 本机 MCP 直接开发、实时预览、视觉核验并发布 MotusAI Seed 工作台微应用。
 ---
 

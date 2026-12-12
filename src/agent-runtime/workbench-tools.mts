@@ -1,6 +1,10 @@
 import { defineTool, type ToolDefinition } from '@earendil-works/pi-coding-agent';
 import { Type } from 'typebox';
 import {
+  WORKBENCH_COPILOT_MAX_INSTRUCTIONS_CHARS,
+  type WorkbenchCopilotConfig,
+} from '@motus-ai/seed-sdk/workbench/contracts';
+import {
   PRESENT_PLAN_APPROVE_VALUE,
   PRESENT_PLAN_DECISION_QUESTION_ID,
   PRESENT_PLAN_REVISE_VALUE,
@@ -2169,6 +2173,7 @@ export type WorkbenchCopilotInspectionInput = {
   copilotState?: {
     actions?: Array<{ name: string; description: string; parameters?: Record<string, unknown> }>;
     context?: Record<string, unknown>;
+    copilot?: WorkbenchCopilotConfig | null;
   } | null;
   dataCatalogMd?: string;
 };
@@ -2208,7 +2213,7 @@ function formatWorkbenchCopilotTurnBody(input: WorkbenchCopilotInspectionInput):
   }
   if (input.copilotState?.actions?.length) {
     parts.push(
-      `### Registered UI Actions\n${input.copilotState.actions
+      `### Registered UI Actions\n- When replying to the user after calling any registered UI action, summarize outcomes in plain user-facing language; never expose internal action IDs, tool names, enum identifiers, or raw parameter keys.\n${input.copilotState.actions
         .map(
           (a) =>
             `- \`${a.name}\`: ${a.description}${a.parameters ? ` | params: ${JSON.stringify(a.parameters)}` : ''}`,
@@ -2226,9 +2231,24 @@ function formatWorkbenchCopilotTurnBody(input: WorkbenchCopilotInspectionInput):
   if (input.app?.ddl?.length) {
     parts.push(`### Local SQLite DDL\n\`\`\`sql\n${input.app.ddl.join('\n')}\n\`\`\``);
   }
+  const customCopilot = input.copilotState?.copilot ?? null;
+  if (customCopilot?.name || customCopilot?.badge) {
+    const personaParts = [customCopilot.name, customCopilot.badge ? `[${customCopilot.badge}]` : ''].filter(Boolean);
+    parts.push(`- Custom Copilot Persona: ${personaParts.join(' ')}`);
+  }
   const appAgentsSection = formatAppAgentsSection(input.app?.files);
   if (appAgentsSection) {
     parts.push(appAgentsSection);
+  }
+  const customInstructions = customCopilot?.instructions?.trim().slice(0, WORKBENCH_COPILOT_MAX_INSTRUCTIONS_CHARS);
+  if (customInstructions) {
+    parts.push(
+      [
+        '### Workbench Copilot Domain Instructions',
+        '> Live domain instructions injected by the active workbench via `useWorkbenchCopilot` (platform security, sandbox, read-only enterprise dataset, and destructive confirmation rules remain strictly enforced):',
+        customInstructions,
+      ].join('\n'),
+    );
   }
   return parts.join('\n\n');
 }
