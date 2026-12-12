@@ -398,6 +398,8 @@ async function runTsTypecheck(
   const runtimeDir = join(workbenchRoot, '_runtime');
   const args = [
     '--noEmit',
+    '--pretty',
+    'false',
     '--strict',
     '--skipLibCheck',
     '--resolveJsonModule',
@@ -431,7 +433,9 @@ async function runTsTypecheck(
   } catch (error) {
     const err = error as { stdout?: string; stderr?: string; code?: string | number; message?: string };
     if (err.code === 'ENOENT') return;
-    const output = `${err.stdout ?? ''}\n${err.stderr ?? ''}`.trim();
+    const output = `${err.stdout ?? ''}\n${err.stderr ?? ''}`
+      .replace(/\x1b\[[0-9;]*m/g, '')
+      .trim();
     const lines = output.split(/\r?\n/).filter(Boolean);
     let matched = 0;
     for (const line of lines) {

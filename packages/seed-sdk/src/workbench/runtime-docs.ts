@@ -132,7 +132,12 @@ declare namespace JSX {
     key?: string | number | null;
   }
   interface IntrinsicElements {
-    [elemName: string]: any;
+    input: import('react').InputHTMLAttributes<HTMLInputElement>;
+    select: import('react').SelectHTMLAttributes<HTMLSelectElement>;
+    textarea: import('react').TextareaHTMLAttributes<HTMLTextAreaElement>;
+    button: import('react').ButtonHTMLAttributes<HTMLButtonElement>;
+    form: import('react').FormHTMLAttributes<HTMLFormElement>;
+    [elemName: string]: import('react').HTMLAttributes<any>;
   }
   interface ElementAttributesProperty {
     props: {};
@@ -147,20 +152,129 @@ declare module 'react' {
   export type ReactElement<P = any> = any;
   export type FC<P = {}> = (props: P) => ReactNode;
   export type CSSProperties = Record<string, string | number | undefined>;
-  export type ChangeEvent<T = Element> = { target: T & { value: string; checked?: boolean }; currentTarget: T };
-  export type FormEvent<T = Element> = { preventDefault(): void; stopPropagation(): void; currentTarget: T };
-  export type KeyboardEvent<T = Element> = { key: string; shiftKey: boolean; metaKey: boolean; ctrlKey: boolean; preventDefault(): void; currentTarget: T };
-  export type MouseEvent<T = Element> = { preventDefault(): void; stopPropagation(): void; currentTarget: T };
+  export type SyntheticEvent<T = Element> = {
+    preventDefault(): void;
+    stopPropagation(): void;
+    currentTarget: T;
+    target: any;
+    nativeEvent: any;
+    bubbles: boolean;
+    cancelable: boolean;
+    defaultPrevented: boolean;
+    timeStamp: number;
+    type: string;
+    [key: string]: any;
+  };
+  export type ChangeEvent<T = Element> = SyntheticEvent<T> & {
+    target: T & { value: string; checked?: boolean; files?: FileList | null; name?: string };
+    currentTarget: T;
+  };
+  export type FormEvent<T = Element> = SyntheticEvent<T>;
+  export type KeyboardEvent<T = Element> = SyntheticEvent<T> & {
+    key: string;
+    code: string;
+    altKey: boolean;
+    ctrlKey: boolean;
+    metaKey: boolean;
+    shiftKey: boolean;
+    repeat: boolean;
+  };
+  export type MouseEvent<T = Element> = SyntheticEvent<T> & {
+    clientX: number;
+    clientY: number;
+    pageX: number;
+    pageY: number;
+    screenX: number;
+    screenY: number;
+    button: number;
+    buttons: number;
+    altKey: boolean;
+    ctrlKey: boolean;
+    metaKey: boolean;
+    shiftKey: boolean;
+    relatedTarget: EventTarget | null;
+  };
+  export type DragEvent<T = Element> = MouseEvent<T> & {
+    dataTransfer: DataTransfer;
+  };
+  export type FocusEvent<T = Element> = SyntheticEvent<T> & {
+    relatedTarget: EventTarget | null;
+  };
+  export type PointerEvent<T = Element> = MouseEvent<T> & {
+    pointerId: number;
+    pointerType: string;
+    isPrimary: boolean;
+  };
+  export type WheelEvent<T = Element> = MouseEvent<T> & {
+    deltaX: number;
+    deltaY: number;
+    deltaZ: number;
+    deltaMode: number;
+  };
+  export type TouchEvent<T = Element> = SyntheticEvent<T> & {
+    touches: any;
+    targetTouches: any;
+    changedTouches: any;
+  };
+  export type ClipboardEvent<T = Element> = SyntheticEvent<T> & {
+    clipboardData: DataTransfer;
+  };
+  export type UIEvent<T = Element> = SyntheticEvent<T> & {
+    detail: number;
+  };
+  export type EventHandler<E> = (event: E) => void;
   export type HTMLAttributes<T = any> = {
+    key?: string | number | null;
+    ref?: any;
     className?: string;
     style?: CSSProperties;
     id?: string;
     title?: string;
     children?: ReactNode;
-    onClick?: (event: MouseEvent<T>) => void;
-    onSubmit?: (event: FormEvent<T>) => void;
-    onKeyDown?: (event: KeyboardEvent<T>) => void;
+    onClick?: EventHandler<MouseEvent<T>>;
+    onDoubleClick?: EventHandler<MouseEvent<T>>;
+    onContextMenu?: EventHandler<MouseEvent<T>>;
+    onMouseDown?: EventHandler<MouseEvent<T>>;
+    onMouseUp?: EventHandler<MouseEvent<T>>;
+    onMouseEnter?: EventHandler<MouseEvent<T>>;
+    onMouseLeave?: EventHandler<MouseEvent<T>>;
+    onMouseMove?: EventHandler<MouseEvent<T>>;
+    onMouseOver?: EventHandler<MouseEvent<T>>;
+    onMouseOut?: EventHandler<MouseEvent<T>>;
+    onDrag?: EventHandler<DragEvent<T>>;
+    onDragStart?: EventHandler<DragEvent<T>>;
+    onDragEnd?: EventHandler<DragEvent<T>>;
+    onDragEnter?: EventHandler<DragEvent<T>>;
+    onDragLeave?: EventHandler<DragEvent<T>>;
+    onDragOver?: EventHandler<DragEvent<T>>;
+    onDrop?: EventHandler<DragEvent<T>>;
+    onKeyDown?: EventHandler<KeyboardEvent<T>>;
+    onKeyUp?: EventHandler<KeyboardEvent<T>>;
+    onKeyPress?: EventHandler<KeyboardEvent<T>>;
+    onFocus?: EventHandler<FocusEvent<T>>;
+    onBlur?: EventHandler<FocusEvent<T>>;
+    onChange?: EventHandler<FormEvent<T>>;
+    onInput?: EventHandler<FormEvent<T>>;
+    onSubmit?: EventHandler<FormEvent<T>>;
+    onReset?: EventHandler<FormEvent<T>>;
+    onScroll?: EventHandler<UIEvent<T>>;
+    onWheel?: EventHandler<WheelEvent<T>>;
+    onPointerDown?: EventHandler<PointerEvent<T>>;
+    onPointerMove?: EventHandler<PointerEvent<T>>;
+    onPointerUp?: EventHandler<PointerEvent<T>>;
+    onPointerCancel?: EventHandler<PointerEvent<T>>;
+    onTouchStart?: EventHandler<TouchEvent<T>>;
+    onTouchMove?: EventHandler<TouchEvent<T>>;
+    onTouchEnd?: EventHandler<TouchEvent<T>>;
+    onCopy?: EventHandler<ClipboardEvent<T>>;
+    onCut?: EventHandler<ClipboardEvent<T>>;
+    onPaste?: EventHandler<ClipboardEvent<T>>;
     [key: string]: any;
+  };
+  export type FormHTMLAttributes<T = any> = HTMLAttributes<T> & {
+    action?: string;
+    method?: string;
+    noValidate?: boolean;
   };
   export type ButtonHTMLAttributes<T = any> = HTMLAttributes<T> & {
     type?: 'button' | 'submit' | 'reset';

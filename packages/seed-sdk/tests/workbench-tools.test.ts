@@ -485,6 +485,71 @@ export default function App() {
     });
     expect(fail.result.ok).toBe(false);
     expect(fail.result.issues.some((i) => i.stage === 'typecheck' && i.message.includes('TS2305'))).toBe(true);
+    expect(fail.result.issues.every((i) => !/\x1b\[/.test(i.message))).toBe(true);
+  });
+
+  it('infers contextual types for inline JSX DOM event handlers under strict runTypecheck', async () => {
+    const root = await makeTempDir('seed-wb-dom-events-');
+    await bootstrapWorkbench({ rootDir: root, catalog: sampleCatalog });
+    const appId = 'dom-events-app';
+    const generated = generateWorkbenchAppFiles({
+      id: appId,
+      name: 'DOM Events App',
+      template: 'blank',
+      datasets: [],
+      catalog: sampleCatalog,
+    });
+    const stagingDir = join(root, '.staging', appId);
+    await mkdir(stagingDir, { recursive: true });
+    for (const [rel, content] of Object.entries(generated.files)) {
+      const dest = join(stagingDir, rel);
+      await mkdir(dirname(dest), { recursive: true });
+      await writeFile(dest, content, 'utf8');
+    }
+
+    await writeFile(
+      join(stagingDir, 'App.tsx'),
+      `import { useState } from 'react';
+export default function App() {
+  const [text, setText] = useState('');
+  return (
+    <div
+      draggable
+      onDragStart={(e) => {
+        e.dataTransfer.setData('text/plain', 'card-1');
+      }}
+      onDragOver={(e) => {
+        e.preventDefault();
+      }}
+      onDrop={(e) => {
+        e.preventDefault();
+        setText(e.dataTransfer.getData('text/plain'));
+      }}
+      onMouseEnter={(e) => {
+        void e.clientX;
+      }}
+      onMouseMove={(e) => {
+        void e.clientY;
+      }}
+    >
+      <div onClick={(e) => e.stopPropagation()}>{text}</div>
+      <input value={text} onChange={(e) => setText(e.target.value)} />
+    </div>
+  );
+}
+`,
+      'utf8',
+    );
+
+    const verified = await verifyWorkbenchApp({
+      workbenchRoot: root,
+      appId,
+      sourceDir: stagingDir,
+      catalog: sampleCatalog,
+      runTypecheck: true,
+    });
+    expect(verified.result.ok).toBe(true);
+    expect(verified.result.issues).toEqual([]);
   });
 
   it('produces a smaller bundle without inline sourcemaps when minify is true while preserving default sourcemap output', async () => {
