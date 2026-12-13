@@ -599,10 +599,12 @@ export function Sidebar({
                   />
                   {activeOrganization ? (
                     <span className="min-w-0">
-                      <strong className="block truncate text-[12.5px] font-normal leading-4">{displayName}</strong>
+                      <strong className="block truncate text-[12px] font-normal leading-[14px]">
+                        {displayName}
+                      </strong>
                       <span
                         data-slot="sidebar-active-org-name"
-                        className="block truncate text-[10.5px] leading-3.5 text-muted-foreground"
+                        className="block truncate text-[9.5px] leading-[12px] text-muted-foreground/75"
                         title={activeOrganization.name}
                       >
                         {activeOrganization.name}
