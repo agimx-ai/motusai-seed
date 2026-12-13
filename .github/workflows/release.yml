@@ -85,7 +85,9 @@ jobs:
             echo "channel=stable" >> "$GITHUB_OUTPUT"
           fi
 
+      # Temporarily disabled: new website repo no longer carries shared release tooling yet.
       - name: Check out shared release tooling
+        if: false
         uses: actions/checkout@v5
         with:
           repository: agimx-ai/motusai-seed-website
@@ -94,7 +96,9 @@ jobs:
           path: .release-tooling
           persist-credentials: false
 
+      # Temporarily disabled: new website repo no longer carries shared release tooling yet.
       - name: Require bilingual release notes
+        if: false
         env:
           RELEASE_VERSION: ${{ steps.release.outputs.version }}
           RELEASE_NOTES_OUTPUT: website-release-notes
@@ -107,7 +111,17 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          assets=(website-release-notes/RELEASE_NOTES.md website-release-notes/website-release-notes.json)
+          assets=()
+          notes_args=()
+          if [ -s website-release-notes/RELEASE_NOTES.md ]; then
+            assets+=(website-release-notes/RELEASE_NOTES.md)
+            notes_args=(--notes-file website-release-notes/RELEASE_NOTES.md)
+          elif [ -s "release-notes/seed/${RELEASE_VERSION}/zh-CN.md" ]; then
+            notes_args=(--notes-file "release-notes/seed/${RELEASE_VERSION}/zh-CN.md")
+          fi
+          if [ -s website-release-notes/website-release-notes.json ]; then
+            assets+=(website-release-notes/website-release-notes.json)
+          fi
           if gh release view "$RELEASE_VERSION" --json isDraft --jq '.isDraft' >/dev/null 2>&1; then
             draft="$(gh release view "$RELEASE_VERSION" --json isDraft --jq '.isDraft')"
             if [ "$draft" != true ]; then
@@ -116,13 +130,18 @@ jobs:
             fi
             gh release edit "$RELEASE_VERSION" \
               --title "MotusAI Seed $RELEASE_VERSION" \
-              --notes-file website-release-notes/RELEASE_NOTES.md
-            gh release upload "$RELEASE_VERSION" "${assets[@]}" --clobber
+              "${notes_args[@]}"
+            if [ "${#assets[@]}" -gt 0 ]; then
+              gh release upload "$RELEASE_VERSION" "${assets[@]}" --clobber
+            fi
           else
+            if [ "${#notes_args[@]}" -eq 0 ]; then
+              notes_args=(--generate-notes)
+            fi
             gh release create "$RELEASE_VERSION" "${assets[@]}" \
               --draft \
               --title "MotusAI Seed $RELEASE_VERSION" \
-              --notes-file website-release-notes/RELEASE_NOTES.md \
+              "${notes_args[@]}" \
               --verify-tag
           fi
 
@@ -400,8 +419,9 @@ jobs:
             linux_metadata=beta-linux.yml
           fi
           expected=(
-            RELEASE_NOTES.md
-            website-release-notes.json
+            # Temporarily disabled while shared website release tooling is disabled.
+            # RELEASE_NOTES.md
+            # website-release-notes.json
             "motus-ai-seed-sdk-${RELEASE_VERSION}.tgz"
             "$mac_metadata"
             "MotusAI-Seed-${RELEASE_VERSION}-mac-arm64.dmg"
@@ -451,8 +471,10 @@ jobs:
             --latest='${{ needs.metadata.outputs.prerelease == 'false' }}'
           echo "tag=$RELEASE_VERSION" >> "$GITHUB_OUTPUT"
 
+  # Temporarily disabled: new website repo no longer has scripts/release/notify.mjs yet.
   notify-website:
     name: Notify website after publication
+    if: false
     needs: publish
     runs-on: ubuntu-24.04
     steps:
