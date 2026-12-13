@@ -135,6 +135,9 @@ function aggregateFolderBadge(
   };
 }
 
+const TREE_INDENT_BASE = 12;
+const TREE_INDENT_STEP = 16;
+
 type ContextMenuState =
   | { kind: 'app'; appId: string; x: number; y: number }
   | { kind: 'folder'; folderId: string; x: number; y: number };
@@ -183,10 +186,12 @@ function InlineFolderEditor({
 
   return (
     <div
-      className="flex h-8 min-w-0 items-center gap-2 rounded-[10px] bg-[var(--sidebar-item-active)] pr-2"
-      style={{ paddingInlineStart: 12 + depth * 12 }}
+      className="flex h-8 min-w-0 items-center gap-2.5 rounded-[10px] bg-[var(--sidebar-item-active)] pr-3"
+      style={{ paddingInlineStart: TREE_INDENT_BASE + depth * TREE_INDENT_STEP }}
     >
-      <Folder size={15} strokeWidth={1.8} aria-hidden="true" className="shrink-0 text-foreground/65" />
+      <span className="inline-flex size-[18px] shrink-0 items-center justify-center text-foreground/65">
+        <Folder size={15} strokeWidth={1.8} aria-hidden="true" />
+      </span>
       <input
         ref={inputRef}
         type="text"
@@ -611,7 +616,7 @@ export function WorkbenchSidebarTree({
             });
           }}
           aria-current={active ? 'page' : undefined}
-          style={depth > 0 ? { paddingInlineStart: 12 + depth * 12 } : undefined}
+          style={depth > 0 ? { paddingInlineStart: TREE_INDENT_BASE + depth * TREE_INDENT_STEP } : undefined}
           className={cx(
             'group/app flex h-8 w-full min-w-0 items-center gap-2.5 rounded-[10px] px-3 text-left text-[13.5px] transition-colors focus-visible:outline-none',
             active
@@ -784,9 +789,9 @@ export function WorkbenchSidebarTree({
                 });
               }}
               aria-expanded={expanded}
-              style={{ paddingInlineStart: 12 + depth * 12 }}
+              style={{ paddingInlineStart: TREE_INDENT_BASE + depth * TREE_INDENT_STEP }}
               className={cx(
-                'group/folder flex h-8 w-full min-w-0 items-center gap-1.5 rounded-[10px] pr-2.5 text-left text-[13.5px] transition-colors focus-visible:outline-none',
+                'group/folder flex h-8 w-full min-w-0 items-center gap-2.5 rounded-[10px] pr-3 text-left text-[13.5px] transition-colors focus-visible:outline-none',
                 showInside
                   ? 'bg-[#007aff]/12 text-foreground ring-1 ring-inset ring-[#007aff]/60 dark:bg-[#0a84ff]/15 dark:ring-[#0a84ff]/65'
                   : cx(
@@ -796,19 +801,21 @@ export function WorkbenchSidebarTree({
                 activeDrag?.kind === 'folder' && activeDrag.id === folder.id && 'opacity-50',
               )}
             >
-              <span className="inline-flex w-3.5 shrink-0 items-center justify-center text-foreground/45 group-hover/folder:text-foreground/75">
-                {expanded ? (
-                  <ChevronDown size={13} strokeWidth={1.8} aria-hidden="true" />
-                ) : (
-                  <ChevronRight size={13} strokeWidth={1.8} aria-hidden="true" />
-                )}
-              </span>
-              <span className="relative inline-flex size-[18px] shrink-0 items-center justify-center text-foreground/55 group-hover/folder:text-foreground/80">
-                {expanded ? (
-                  <FolderOpen size={15} strokeWidth={1.8} aria-hidden="true" />
-                ) : (
-                  <Folder size={15} strokeWidth={1.8} aria-hidden="true" />
-                )}
+              <span className="relative inline-flex size-[18px] shrink-0 items-center justify-center">
+                <span className="inline-flex items-center justify-center text-foreground/55 group-hover/folder:hidden group-focus-visible/folder:hidden">
+                  {expanded ? (
+                    <FolderOpen size={15} strokeWidth={1.8} aria-hidden="true" />
+                  ) : (
+                    <Folder size={15} strokeWidth={1.8} aria-hidden="true" />
+                  )}
+                </span>
+                <span className="hidden items-center justify-center text-foreground/75 group-hover/folder:inline-flex group-focus-visible/folder:inline-flex">
+                  {expanded ? (
+                    <ChevronDown size={14} strokeWidth={1.9} aria-hidden="true" />
+                  ) : (
+                    <ChevronRight size={14} strokeWidth={1.9} aria-hidden="true" />
+                  )}
+                </span>
                 {!expanded && (() => {
                   const folderBadge = aggregateFolderBadge(node, badgesByAppId);
                   return folderBadge ? <WorkbenchIconBadge badge={folderBadge} /> : null;
@@ -843,7 +850,7 @@ export function WorkbenchSidebarTree({
             {showEmptyHint && (
               <li
                 className="flex h-7 items-center text-[12px] text-muted-foreground/60 select-none"
-                style={{ paddingInlineStart: 12 + (depth + 1) * 12 + 18 }}
+                style={{ paddingInlineStart: TREE_INDENT_BASE + (depth + 1) * TREE_INDENT_STEP }}
               >
                 {t('nav.folderEmpty', '空文件夹')}
               </li>
