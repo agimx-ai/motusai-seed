@@ -297,7 +297,7 @@
   },
   "obsidianPlugin": {
     "title": "Obsidian 插件",
-    "summary": "应用到所有已登记仓库",
+    "summary": "在 Obsidian 中与 AI 对话、引用笔记并处理任务。安装或更新会应用到本机 Obsidian 仓库列表中的所有仓库。",
     "button": {
       "current": "最新版",
       "noVaults": "检查仓库",

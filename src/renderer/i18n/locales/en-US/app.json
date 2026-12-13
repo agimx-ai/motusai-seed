@@ -297,7 +297,7 @@
   },
   "obsidianPlugin": {
     "title": "Obsidian plugin",
-    "summary": "Applies to all registered vaults",
+    "summary": "Chat with AI, reference notes, and work on tasks in Obsidian. Installations and updates apply to all vaults in Obsidian's vault list on this device.",
     "button": {
       "current": "Up to date",
       "noVaults": "Check vaults",

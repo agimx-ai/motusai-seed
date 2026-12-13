@@ -61,7 +61,7 @@ describe('Plugin list loading states', () => {
       },
     });
     expect(html).toContain('v0.1.86');
-    expect(html).toContain('应用到所有已登记仓库');
+    expect(html).toContain('在 Obsidian 中与 AI 对话、引用笔记并处理任务。安装或更新会应用到本机 Obsidian 仓库列表中的所有仓库。');
     expect(html).toContain('写入失败，请检查仓库权限后重试。');
     expect(html).not.toContain('部分仓库需要');
   });
