@@ -616,8 +616,8 @@ describe('ask_user interactive question tool', () => {
           question: '你想聚焦哪个方向？',
           options: [
             { label: '   ' },
-            { label: '选项一' },
-            { label: '选项二' },
+            '选项一',
+            { label: '选项二', description: '这段说明不应保留' },
             { label: '   ' },
             { label: '选项三' },
             { label: '选项四' },
@@ -666,7 +666,15 @@ describe('ask_user interactive question tool', () => {
       })),
     }));
     const tool = buildInteractiveQuestionTool(askUser);
-    expect((tool.parameters as { properties: { questions: { items: { properties: { options: { maxItems?: number } } } } } }).properties.questions.items.properties.options.maxItems).toBe(3);
+    const optionSchema = (
+      tool.parameters as {
+        properties: {
+          questions: { items: { properties: { options: { maxItems?: number; items: { properties: Record<string, unknown> } } } } };
+        };
+      }
+    ).properties.questions.items.properties.options;
+    expect(optionSchema.maxItems).toBe(3);
+    expect(optionSchema.items.properties.description).toBeUndefined();
 
     await tool.execute(
       'tc-ask-cap',

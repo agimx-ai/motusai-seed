@@ -11,8 +11,7 @@ const GeneralAskUserParameters = Type.Object({
   options: Type.Optional(
     Type.Array(
       Type.Object({
-        label: Type.String(),
-        description: Type.Optional(Type.String()),
+        label: Type.String({ description: 'Concise single-line option text.' }),
       }),
       { maxItems: 8 },
     ),
@@ -22,7 +21,7 @@ const GeneralAskUserParameters = Type.Object({
 
 export function normalizeGeneralAskUserParams(input: unknown): {
   question: string;
-  options: Array<{ label: string; description?: string }>;
+  options: Array<{ label: string }>;
   allow_custom: boolean;
 } | null {
   if (!input || typeof input !== 'object' || Array.isArray(input)) return null;
@@ -30,12 +29,13 @@ export function normalizeGeneralAskUserParams(input: unknown): {
   if (typeof raw.question !== 'string' || !raw.question.trim()) return null;
   const options = Array.isArray(raw.options)
     ? raw.options
-        .filter((opt): opt is { label: unknown; description?: unknown } => Boolean(opt && typeof opt === 'object'))
         .map((opt) => ({
-          label: typeof opt.label === 'string' ? opt.label.trim() : '',
-          ...(typeof opt.description === 'string' && opt.description.trim()
-            ? { description: opt.description.trim() }
-            : {}),
+          label:
+            typeof opt === 'string'
+              ? opt.trim()
+              : opt && typeof opt === 'object' && typeof (opt as { label?: unknown }).label === 'string'
+                ? ((opt as { label: string }).label).trim()
+                : '',
         }))
         .filter((opt) => opt.label.length > 0)
         .slice(0, 8)
@@ -50,7 +50,7 @@ export function normalizeGeneralAskUserParams(input: unknown): {
 
 export function formatGeneralAskUserAnswer(
   question: string,
-  options: Array<{ label: string; description?: string }>,
+  options: Array<{ label: string }>,
   answer: BuiltinAgentQuestionAnswer,
 ): { text: string; details: { question: string; options: string[]; answer: string } } {
   const first = answer.answers[0];

@@ -271,7 +271,7 @@ export function WorkbenchQuestionCard({
                       aria-pressed={active}
                       onClick={() => toggleOption(currentItem.id, opt.label, multi)}
                       className={cn(
-                        'flex w-full cursor-pointer items-start gap-2.5 rounded-[11px] px-2.5 py-2 text-left transition-colors disabled:opacity-55',
+                        'flex w-full cursor-pointer items-center gap-2.5 rounded-[11px] px-2.5 py-2 text-left transition-colors disabled:opacity-55',
                         active
                           ? 'bg-[#007aff]/[0.08] text-foreground dark:bg-[#0a84ff]/[0.14]'
                           : 'text-foreground/85 hover:bg-black/[0.04] dark:hover:bg-white/[0.06]',
@@ -280,7 +280,7 @@ export function WorkbenchQuestionCard({
                       <span
                         aria-hidden="true"
                         className={cn(
-                          'mt-0.5 grid size-5 shrink-0 place-items-center rounded-[6px] text-[10.5px] font-medium tabular-nums transition-colors',
+                          'grid size-5 shrink-0 place-items-center rounded-[6px] text-[10.5px] font-medium tabular-nums transition-colors',
                           active
                             ? 'bg-[#007aff] text-white dark:bg-[#0a84ff]'
                             : 'bg-black/[0.045] text-muted-foreground/80 dark:bg-white/[0.07]',
@@ -294,14 +294,7 @@ export function WorkbenchQuestionCard({
                           '•'
                         )}
                       </span>
-                      <span className="min-w-0 flex-1">
-                        <span className="block text-[13px] leading-snug font-medium">{opt.label}</span>
-                        {opt.description && (
-                          <span className="mt-0.5 block text-[11.5px] leading-snug text-muted-foreground">
-                            {opt.description}
-                          </span>
-                        )}
-                      </span>
+                      <span className="min-w-0 flex-1 text-[13px] leading-snug font-medium">{opt.label}</span>
                     </button>
                   );
                 })}

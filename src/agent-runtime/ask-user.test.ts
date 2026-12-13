@@ -31,10 +31,18 @@ describe('general ask_user tool', () => {
 
     const eight = normalizeGeneralAskUserParams({
       question: 'Pick one',
-      options: Array.from({ length: 8 }, (_, idx) => ({ label: `Choice ${idx + 1}` })),
+      options: [
+        'Choice 1',
+        ...Array.from({ length: 7 }, (_, idx) => ({
+          label: `Choice ${idx + 2}`,
+          description: `Extra explanation ${idx + 2}`,
+        })),
+      ],
       allow_custom: false,
     });
     expect(eight?.options).toHaveLength(8);
+    expect(eight?.options[0]).toEqual({ label: 'Choice 1' });
+    expect(eight?.options[1]).toEqual({ label: 'Choice 2' });
     expect(eight?.allow_custom).toBe(false);
   });
 });

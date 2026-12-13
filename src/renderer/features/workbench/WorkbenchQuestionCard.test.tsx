@@ -71,7 +71,9 @@ describe('WorkbenchQuestionCard', () => {
     expect(screen.queryByText('需要你确认以下问题')).toBeNull();
     expect(document.querySelector('[data-slot="question-stepper"]')).toBeNull();
     expect(screen.getByText('你好！你希望我帮你做什么？')).toBeTruthy();
-    expect(screen.getByRole('button', { name: /搭建业务工作台/ })).toBeTruthy();
+    expect(screen.getByRole('button', { name: '搭建业务工作台' })).toBeTruthy();
+    expect(screen.queryByText('例如库存、渠道填报、生产进度或销售分析')).toBeNull();
+    expect(screen.queryByText('做待办清单、进度看板或任务跟踪')).toBeNull();
     expect(screen.getByRole('button', { name: '确认' })).toBeTruthy();
   });
 

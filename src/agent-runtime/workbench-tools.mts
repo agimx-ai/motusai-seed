@@ -215,7 +215,7 @@ export function normalizeAskUserParams(raw: unknown): {
       question?: unknown;
       multi_select?: unknown;
       allow_other?: unknown;
-      options?: Array<{ label?: unknown; description?: unknown }>;
+      options?: Array<string | { label?: unknown; description?: unknown }>;
     }>;
   };
   const title = typeof params.title === 'string' && params.title.trim() ? params.title.trim() : undefined;
@@ -228,10 +228,12 @@ export function normalizeAskUserParams(raw: unknown): {
     const rawOptions = Array.isArray(item.options) ? item.options : [];
     const options = rawOptions
       .map((opt) => ({
-        label: typeof opt?.label === 'string' ? opt.label.trim() : '',
-        ...(typeof opt?.description === 'string' && opt.description.trim()
-          ? { description: opt.description.trim() }
-          : {}),
+        label:
+          typeof opt === 'string'
+            ? opt.trim()
+            : opt && typeof opt === 'object' && typeof opt.label === 'string'
+              ? opt.label.trim()
+              : '',
       }))
       .filter((opt) => Boolean(opt.label))
       .slice(0, 3);
@@ -286,8 +288,7 @@ export function buildInteractiveQuestionTool(askUser: InteractiveQuestionHandler
           ),
           options: Type.Array(
             Type.Object({
-              label: Type.String({ description: 'Concise option label; put recommended choice first.' }),
-              description: Type.Optional(Type.String({ description: 'Optional brief explanation of this choice.' })),
+              label: Type.String({ description: 'Concise single-line option text; put recommended choice first.' }),
             }),
             { minItems: 2, maxItems: 3 },
           ),
