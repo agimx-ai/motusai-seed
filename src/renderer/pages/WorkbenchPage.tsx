@@ -444,7 +444,6 @@ export function WorkbenchPage({
     totalRows: number;
   } | null>(null);
   const [migratingLegacySqlite, setMigratingLegacySqlite] = useState(false);
-  const [cloudAvailable, setCloudAvailable] = useState<boolean | null>(null);
   const [themeOpen, setThemeOpen] = useState(false);
   const [themeAnchor, setThemeAnchor] = useState<WorkbenchPopoverAnchor | null>(null);
 
@@ -2489,30 +2488,6 @@ export function WorkbenchPage({
     };
   }, [activeAppId, creatingNew]);
 
-  const pluginsAvailabilityKey = useMemo(
-    () =>
-      (plugins ?? [])
-        .map((plugin) => `${plugin.id}:${plugin.enabled ? '1' : '0'}:${plugin.status ?? ''}`)
-        .sort()
-        .join('|'),
-    [plugins],
-  );
-
-  useEffect(() => {
-    let cancelled = false;
-    void window.motusSeed
-      .workbenchCall<{ available?: boolean }>({ type: 'cloud.available' })
-      .then((res) => {
-        if (!cancelled && typeof res?.available === 'boolean') {
-          setCloudAvailable(res.available);
-        }
-      })
-      .catch(() => undefined);
-    return () => {
-      cancelled = true;
-    };
-  }, [creatingNew, activeOrganizationName, pluginsAvailabilityKey]);
-
   const handleMigrateLegacySqlite = useCallback(async () => {
     if (!legacySqliteBanner || migratingLegacySqlite) return;
     setMigratingLegacySqlite(true);
@@ -2979,7 +2954,6 @@ export function WorkbenchPage({
               busy={scaffolding}
               resolvedTheme={resolvedTheme}
               plugins={plugins}
-              cloudAvailable={cloudAvailable}
               voiceShortcutLabel={voiceShortcutLabel}
               voiceTriggerSeq={voiceTriggerSeq}
               onSubmitPrompt={(input) => void handleStartFromHero(input)}
