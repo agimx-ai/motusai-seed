@@ -42,6 +42,11 @@ describe('LiquidGlass single-path geometry helpers', () => {
     expect(clampPopoverCaretX(10, width, radius)).toBe(minExpected);
     expect(clampPopoverCaretX(width + 50, width, radius)).toBe(maxExpected);
     expect(clampPopoverCaretX(200, width, radius)).toBe(200);
+
+    // Compact right-edge caret geometry (radius=12, caretWidth=16, edgeClearance=0 -> maxX = width - 20).
+    expect(clampPopoverCaretX(324, 344, 12, 16, 0)).toBe(324);
+    expect(clampPopoverCaretX(340, 344, 12, 16, 0)).toBe(324);
+    expect(clampPopoverCaretX(5, 344, 12, 16, 0)).toBe(20);
   });
 
   it('builds a single continuous SVG path with C1 caret when caretX is set and pure rect when null', () => {
@@ -49,6 +54,11 @@ describe('LiquidGlass single-path geometry helpers', () => {
     expect(withCaret.startsWith(`M 22 ${CARET_HEIGHT}`)).toBe(true);
     expect(withCaret).toContain('C ');
     expect(withCaret.endsWith('Z')).toBe(true);
+
+    const compactCaret = buildGlassPopoverPath(344, 220, 12, 324, 16, 7, 0);
+    expect(compactCaret.startsWith('M 12 7')).toBe(true);
+    expect(compactCaret).toContain(', 324 0');
+    expect(compactCaret).toContain('332 7');
 
     const withoutCaret = buildGlassPopoverPath(360, 220, 22, null);
     expect(withoutCaret.startsWith('M 22 0')).toBe(true);
@@ -276,6 +286,28 @@ describe('LiquidGlass client component suite', () => {
       // Desired left = 104 - 130 = -26px -> clamped to 12px; caret tracks anchor center 104 - 12 = 92px.
       expect(clampedCentered.style.left).toBe('12px');
       expect(clampedCentered.style.transformOrigin).toBe('92px 0px');
+
+      // Right-edge compact caret aligned dead-center under a far-right trigger button (12px from viewport right).
+      rerender(
+        <LiquidGlassPopover
+          open
+          width={344}
+          radius={12}
+          caretWidth={16}
+          caretHeight={7}
+          caretEdgeClearance={0}
+          viewportEdgeInset={6}
+          anchor={{ top: 8, left: 1160, right: 1188, bottom: 36, width: 28, height: 28 }}
+          ariaLabel="Compact Edge Caret"
+          onClose={vi.fn()}
+        >
+          <div>Edge Caret Content</div>
+        </LiquidGlassPopover>,
+      );
+      const compactEdge = screen.getByRole('dialog', { name: 'Compact Edge Caret' });
+      // anchor center = 1174px; left = 1200 - 344 - 6 = 850px; rawCaretX = 1174 - 850 = 324px (no clamping).
+      expect(compactEdge.style.left).toBe('850px');
+      expect(compactEdge.style.transformOrigin).toBe('324px 0px');
     } finally {
       Object.defineProperty(window, 'innerWidth', { value: origWidth, configurable: true });
     }

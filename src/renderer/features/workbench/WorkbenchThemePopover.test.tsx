@@ -98,4 +98,21 @@ describe('WorkbenchThemePopover', () => {
     expect(onClose).toHaveBeenCalledTimes(1);
     expect(onBrowseThemes).toHaveBeenCalledTimes(1);
   });
+
+  it('points the top caret dead-center at the far-right more button instead of adjacent header buttons', () => {
+    const origWidth = window.innerWidth;
+    Object.defineProperty(window, 'innerWidth', { value: 1200, configurable: true });
+    try {
+      // Far-right "..." button in edit mode: 28px wide, right edge 12px from viewport right -> center 1174px.
+      renderPopover({
+        anchor: { top: 8, left: 1160, right: 1188, bottom: 36, width: 28, height: 28 },
+      });
+      const dialog = screen.getByRole('dialog', { name: '主题' });
+      // Popover left = 1200 - 344 - 6 = 850px -> caretX = 1174 - 850 = 324px (dead-center under "...").
+      expect(dialog.style.left).toBe('850px');
+      expect(dialog.style.transformOrigin).toBe('324px 0px');
+    } finally {
+      Object.defineProperty(window, 'innerWidth', { value: origWidth, configurable: true });
+    }
+  });
 });

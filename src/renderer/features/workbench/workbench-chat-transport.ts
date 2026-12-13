@@ -737,9 +737,13 @@ export class ElectronWorkbenchChatTransport implements ChatTransport<WorkbenchUI
                   const phase: WorkbenchCanvasAiPhase =
                     HUMAN_WAIT_TOOL_NAMES.has(toolName) || toolName === 'workbench_inspect_page'
                       ? 'idle'
-                      : toolName === 'workbench_write_staging' || toolName === 'workbench_create_app'
+                      : toolName === 'workbench_write_staging' ||
+                          toolName === 'workbench_create_app' ||
+                          toolName === 'workbench_sync_collection' ||
+                          toolName === 'workbench_sync_function' ||
+                          toolName === 'workbench_delete_function'
                         ? 'edit'
-                        : toolName === 'workbench_verify'
+                        : toolName === 'workbench_verify' || toolName === 'workbench_test_function'
                           ? 'verify'
                           : toolName === 'workbench_publish' || toolName === 'workbench_git_revert'
                             ? 'publish'

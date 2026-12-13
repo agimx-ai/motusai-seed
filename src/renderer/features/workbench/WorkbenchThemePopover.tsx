@@ -85,6 +85,11 @@ export function WorkbenchThemePopover({
       anchor={anchor}
       align="right"
       width={344}
+      radius={12}
+      caretWidth={16}
+      caretHeight={7}
+      caretEdgeClearance={0}
+      viewportEdgeInset={6}
       onClose={onClose}
       ariaLabel={t('workbench.header.workbenchThemeTitle', '主题')}
       headerLeft={

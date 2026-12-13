@@ -36,10 +36,12 @@ export function clampPopoverCaretX(
   width: number,
   radius: number,
   caretWidth: number = CARET_WIDTH,
+  edgeClearance: number = 6,
 ): number {
   const half = caretWidth / 2;
-  const minX = radius + half + 6;
-  const maxX = Math.max(minX, width - radius - half - 6);
+  const clearance = Math.max(0, edgeClearance);
+  const minX = radius + half + clearance;
+  const maxX = Math.max(minX, width - radius - half - clearance);
   return Math.max(minX, Math.min(maxX, Math.round(desiredX)));
 }
 
@@ -54,6 +56,7 @@ export function buildGlassPopoverPath(
   caretX: number | null,
   caretWidth: number = CARET_WIDTH,
   caretHeight: number = CARET_HEIGHT,
+  caretEdgeClearance: number = 6,
 ): string {
   const w = Math.max(40, width);
   const bh = Math.max(40, bodyHeight);
@@ -77,7 +80,7 @@ export function buildGlassPopoverPath(
   const ch = caretHeight;
   const totalH = bh + ch;
   const half = caretWidth / 2;
-  const cx = clampPopoverCaretX(caretX, w, r, caretWidth);
+  const cx = clampPopoverCaretX(caretX, w, r, caretWidth, caretEdgeClearance);
   const leftStart = cx - half;
   const rightEnd = cx + half;
 
@@ -312,6 +315,10 @@ export type LiquidGlassPopoverProps = {
   anchor?: LiquidGlassAnchor | null;
   align?: 'right' | 'anchor' | 'center';
   showCaret?: boolean;
+  caretWidth?: number;
+  caretHeight?: number;
+  caretEdgeClearance?: number;
+  viewportEdgeInset?: number;
   width?: number;
   radius?: number;
   closeOnEscape?: boolean;
@@ -336,6 +343,10 @@ export function LiquidGlassPopover({
   anchor,
   align = 'right',
   showCaret = true,
+  caretWidth = CARET_WIDTH,
+  caretHeight = CARET_HEIGHT,
+  caretEdgeClearance = 6,
+  viewportEdgeInset = 16,
   width = 360,
   radius = DEFAULT_POPOVER_RADIUS,
   closeOnEscape = true,
@@ -590,7 +601,11 @@ export function LiquidGlassPopover({
     setBodyHeight((prev) => (prev === next ? prev : next));
   }, [open, activeWidth]);
 
-  const caretH = showCaret ? CARET_HEIGHT : 0;
+  const effectiveCaretWidth = Math.max(8, caretWidth);
+  const effectiveCaretHeight = Math.max(4, caretHeight);
+  const caretH = showCaret ? effectiveCaretHeight : 0;
+  const effectiveEdgeInset = Math.max(4, viewportEdgeInset);
+  const minViewportClamp = Math.min(12, effectiveEdgeInset);
   const topPx = resolvedAnchor
     ? Math.round(resolvedAnchor.bottom + (showCaret ? 2 : 8))
     : showCaret
@@ -601,18 +616,29 @@ export function LiquidGlassPopover({
       ? Math.round(resolvedAnchor.left + resolvedAnchor.width / 2 - activeWidth / 2)
       : align === 'anchor' && resolvedAnchor
         ? Math.round(resolvedAnchor.right - activeWidth)
-        : viewportWidth - activeWidth - 16;
-  const leftPx = Math.max(12, Math.min(viewportWidth - activeWidth - 12, desiredLeft));
+        : viewportWidth - activeWidth - effectiveEdgeInset;
+  const leftPx = Math.max(minViewportClamp, Math.min(viewportWidth - activeWidth - minViewportClamp, desiredLeft));
   const rawCaretX = resolvedAnchor
     ? Math.round(resolvedAnchor.left + resolvedAnchor.width / 2 - leftPx)
     : activeWidth - 48;
-  const caretX = showCaret ? clampPopoverCaretX(rawCaretX, activeWidth, radius) : null;
+  const caretX = showCaret
+    ? clampPopoverCaretX(rawCaretX, activeWidth, radius, effectiveCaretWidth, caretEdgeClearance)
+    : null;
   const totalHeight = bodyHeight + caretH;
   const transformOriginX = caretX ?? Math.max(24, activeWidth - 36);
 
   const path = useMemo(
-    () => buildGlassPopoverPath(activeWidth, bodyHeight, radius, caretX),
-    [activeWidth, bodyHeight, radius, caretX],
+    () =>
+      buildGlassPopoverPath(
+        activeWidth,
+        bodyHeight,
+        radius,
+        caretX,
+        effectiveCaretWidth,
+        effectiveCaretHeight,
+        caretEdgeClearance,
+      ),
+    [activeWidth, bodyHeight, radius, caretX, effectiveCaretWidth, effectiveCaretHeight, caretEdgeClearance],
   );
 
   const hasHeader = title !== undefined || headerLeft !== undefined || headerRight !== undefined;

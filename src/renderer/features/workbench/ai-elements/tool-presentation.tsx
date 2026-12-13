@@ -3,6 +3,7 @@ import {
   Archive,
   BookOpen,
   Camera,
+  CloudUpload,
   Compass,
   Database,
   Eye,
@@ -22,6 +23,7 @@ import {
   Mail,
   MousePointerClick,
   Package,
+  Play,
   Rocket,
   Search,
   Send,
@@ -30,6 +32,7 @@ import {
   Table2,
   TableProperties,
   Terminal,
+  Trash2,
   Wrench,
 } from 'lucide-react';
 import { createContext, useContext, useMemo, type ReactNode } from 'react';
@@ -187,6 +190,12 @@ const WORKBENCH_TOOL_TABLE: Record<string, ToolEntry> = {
   ask_user: { labelKey: 'workbench.tools.askUser', iconKey: 'icon:help-circle', icon: () => <HelpCircle size={12} /> },
   present_plan: { labelKey: 'workbench.tools.presentPlan', iconKey: 'icon:compass', icon: () => <Compass size={12} /> },
   workbench_update_steps: { labelKey: 'workbench.tools.updateSteps', iconKey: 'icon:list-checks', icon: () => <ListChecks size={12} /> },
+  workbench_sync_collection: { labelKey: 'workbench.tools.syncCollection', iconKey: 'icon:table-properties', icon: () => <TableProperties size={12} /> },
+  workbench_get_function: { labelKey: 'workbench.tools.getFunction', iconKey: 'icon:file-code', icon: () => <FileCode2 size={12} /> },
+  workbench_sync_function: { labelKey: 'workbench.tools.syncFunction', iconKey: 'icon:cloud-upload', icon: () => <CloudUpload size={12} /> },
+  workbench_delete_function: { labelKey: 'workbench.tools.deleteFunction', iconKey: 'icon:trash', icon: () => <Trash2 size={12} /> },
+  workbench_test_function: { labelKey: 'workbench.tools.testFunction', iconKey: 'icon:play', icon: () => <Play size={12} /> },
+  workbench_list_function_runs: { labelKey: 'workbench.tools.listFunctionRuns', iconKey: 'icon:history', icon: () => <History size={12} /> },
 };
 
 function renderPluginBrandIcon(icons?: { light?: string; dark?: string }): ReactNode {
@@ -323,6 +332,24 @@ export function summarizeWorkbenchToolOutcome(
       target = inp.table;
     } else if (
       (toolName === 'workbench_read_kv' || toolName === 'workbench_write_kv') &&
+      typeof inp?.key === 'string'
+    ) {
+      target = inp.key;
+    } else if (toolName === 'workbench_sync_collection') {
+      target =
+        (typeof inp?.display_name === 'string' && inp.display_name) ||
+        (typeof inp?.name === 'string' && inp.name) ||
+        '';
+    } else if (toolName === 'workbench_sync_function') {
+      target =
+        (typeof inp?.name === 'string' && inp.name) ||
+        (typeof inp?.key === 'string' && inp.key) ||
+        '';
+    } else if (
+      (toolName === 'workbench_get_function' ||
+        toolName === 'workbench_delete_function' ||
+        toolName === 'workbench_test_function' ||
+        toolName === 'workbench_list_function_runs') &&
       typeof inp?.key === 'string'
     ) {
       target = inp.key;
@@ -544,6 +571,67 @@ export function summarizeWorkbenchToolOutcome(
 
   if (toolName === 'workbench_read_kv' || toolName === 'workbench_write_kv') {
     return makeOutcome(typeof inp?.key === 'string' ? inp.key : '', '');
+  }
+
+  if (toolName === 'workbench_sync_collection') {
+    const col = asRecord(out?.collection);
+    const target =
+      (typeof col?.display_name === 'string' && col.display_name) ||
+      (typeof col?.name === 'string' && col.name) ||
+      (typeof inp?.display_name === 'string' && inp.display_name) ||
+      (typeof inp?.name === 'string' && inp.name) ||
+      '';
+    return makeOutcome(target, '');
+  }
+
+  if (toolName === 'workbench_get_function') {
+    const fn = asRecord(out?.function);
+    const target =
+      (typeof fn?.name === 'string' && fn.name) ||
+      (typeof out?.name === 'string' && out.name) ||
+      (typeof inp?.key === 'string' && inp.key) ||
+      '';
+    return makeOutcome(target, '');
+  }
+
+  if (toolName === 'workbench_sync_function') {
+    const fn = asRecord(out?.function);
+    const ver = asRecord(out?.version);
+    const target =
+      (typeof fn?.name === 'string' && fn.name) ||
+      (typeof inp?.name === 'string' && inp.name) ||
+      (typeof inp?.key === 'string' && inp.key) ||
+      '';
+    const badge = developerMode && typeof ver?.version === 'number' ? `v${ver.version}` : '';
+    return makeOutcome(target, badge);
+  }
+
+  if (toolName === 'workbench_delete_function') {
+    return makeOutcome(typeof inp?.key === 'string' ? inp.key : '', '');
+  }
+
+  if (toolName === 'workbench_test_function') {
+    const key = typeof inp?.key === 'string' ? inp.key : '';
+    const action = typeof inp?.action === 'string' ? inp.action : '';
+    const target = key ? (action ? `${key}.${action}` : key) : '';
+    if (out?.status === 'failed' || out?.status === 'error' || out?.ok === false) {
+      return makeOutcome(target, String(t('workbench.tools.summary.verifyFailed')), true);
+    }
+    const badge =
+      developerMode && typeof out?.duration_ms === 'number'
+        ? `${out.duration_ms}ms`
+        : out?.status === 'succeeded' || out?.ok === true
+          ? String(t('workbench.tools.summary.verifiedOk'))
+          : '';
+    return makeOutcome(target, badge);
+  }
+
+  if (toolName === 'workbench_list_function_runs') {
+    const target = typeof inp?.key === 'string' ? inp.key : '';
+    const badge = Array.isArray(out?.runs)
+      ? String(t('workbench.tools.summary.runsCount', { count: out.runs.length }))
+      : '';
+    return makeOutcome(target, badge);
   }
 
   if (toolName === 'workbench_export_file') {

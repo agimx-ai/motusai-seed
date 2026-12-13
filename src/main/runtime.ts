@@ -177,6 +177,36 @@ import {
 
 const entitlementManagedValueSchema = z.union([z.string(), z.number().finite(), z.boolean()]);
 
+const BUILTIN_RUNTIME_AGENT_TOOL_DISPLAY_NAMES: Record<string, SeedLocalizedText> = {
+  ask_user: { en_US: 'Ask User', zh_Hans: '向用户提问' },
+  update_goal_progress: { en_US: 'Update Goal Progress', zh_Hans: '更新目标进度' },
+  request_work_mode: { en_US: 'Request Work Mode', zh_Hans: '申请工作模式' },
+  get_current_time: { en_US: 'Read Current Time', zh_Hans: '获取当前时间' },
+  attachment_read: { en_US: 'Read Temporary Attachment', zh_Hans: '读取临时附件' },
+  read_skill_resource: { en_US: 'Read Skill Resource', zh_Hans: '读取 Skill 资源' },
+  skills_list: { en_US: 'List Skills', zh_Hans: '列出 Skills' },
+  skills_install: { en_US: 'Install Skill', zh_Hans: '安装 Skill' },
+  skills_remove: { en_US: 'Remove Skill', zh_Hans: '卸载 Skill' },
+  search_memories: { en_US: 'Search Global Memories', zh_Hans: '查找全局记忆' },
+  save_memory: { en_US: 'Save Global Memory', zh_Hans: '保存全局记忆' },
+  delete_memory: { en_US: 'Delete Global Memory', zh_Hans: '删除全局记忆' },
+  load_plugin_tools: { en_US: 'Load Plugin Tools', zh_Hans: '加载插件工具' },
+  start_new_conversation: { en_US: 'Start New Conversation', zh_Hans: '开启新对话' },
+};
+
+const BUILTIN_RUNTIME_AGENT_TOOL_ICONS: Record<string, string> = {
+  get_current_time: 'compass',
+  attachment_read: 'file-text',
+  read_skill_resource: 'book-open',
+  skills_list: 'book-open',
+  skills_install: 'book-open',
+  skills_remove: 'book-open',
+  search_memories: 'search',
+  save_memory: 'book-open',
+  delete_memory: 'book-open',
+  load_plugin_tools: 'layers',
+};
+
 const entitlementBrandingSchema = z.object({
   display_name: z.string().optional(),
   description: z.string().optional(),
@@ -7494,7 +7524,7 @@ export class SeedRuntime {
   }
 
   private collectAgentToolDisplayNames(): Record<string, SeedLocalizedText> {
-    const map: Record<string, SeedLocalizedText> = {};
+    const map: Record<string, SeedLocalizedText> = { ...BUILTIN_RUNTIME_AGENT_TOOL_DISPLAY_NAMES };
     for (const { method, toolName } of this.listAuthorizedAgentToolEntries()) {
       if (method.display_name && (method.display_name.en_US?.trim() || method.display_name.zh_Hans?.trim())) {
         map[toolName] = method.display_name;
@@ -7505,6 +7535,9 @@ export class SeedRuntime {
 
   private collectAgentToolMeta(): Record<string, SeedAgentToolMeta> {
     const map: Record<string, SeedAgentToolMeta> = {};
+    for (const [toolName, icon] of Object.entries(BUILTIN_RUNTIME_AGENT_TOOL_ICONS)) {
+      map[toolName] = { icon };
+    }
     for (const { plugin, method, toolName } of this.listAuthorizedAgentToolEntries()) {
       const icon =
         typeof method.annotations?.['agent.tool_icon'] === 'string'
@@ -7523,50 +7556,10 @@ export class SeedRuntime {
 
   private collectObsidianToolMeta(): Record<string, ObsidianBridgeToolMeta> {
     const locale = resolveSeedLocale(this.store.languagePreference());
-    const map: Record<string, ObsidianBridgeToolMeta> = {
-      ask_user: {
-        display_name: { en_US: 'Ask User', zh_Hans: '向用户提问' },
-      },
-      update_goal_progress: {
-        display_name: { en_US: 'Update Goal Progress', zh_Hans: '更新目标进度' },
-      },
-      request_work_mode: {
-        display_name: { en_US: 'Request Work Mode', zh_Hans: '申请工作模式' },
-      },
-      get_current_time: {
-        display_name: { en_US: 'Read Current Time', zh_Hans: '获取当前时间' },
-      },
-      attachment_read: {
-        display_name: { en_US: 'Read Temporary Attachment', zh_Hans: '读取临时附件' },
-      },
-      read_skill_resource: {
-        display_name: { en_US: 'Read Skill Resource', zh_Hans: '读取 Skill 资源' },
-      },
-      skills_list: {
-        display_name: { en_US: 'List Skills', zh_Hans: '列出 Skills' },
-      },
-      skills_install: {
-        display_name: { en_US: 'Install Skill', zh_Hans: '安装 Skill' },
-      },
-      skills_remove: {
-        display_name: { en_US: 'Remove Skill', zh_Hans: '卸载 Skill' },
-      },
-      search_memories: {
-        display_name: { en_US: 'Search Global Memories', zh_Hans: '查找全局记忆' },
-      },
-      save_memory: {
-        display_name: { en_US: 'Save Global Memory', zh_Hans: '保存全局记忆' },
-      },
-      delete_memory: {
-        display_name: { en_US: 'Delete Global Memory', zh_Hans: '删除全局记忆' },
-      },
-      load_plugin_tools: {
-        display_name: { en_US: 'Load Plugin Tools', zh_Hans: '加载插件工具' },
-      },
-      start_new_conversation: {
-        display_name: { en_US: 'Start New Conversation', zh_Hans: '开启新对话' },
-      },
-    };
+    const map: Record<string, ObsidianBridgeToolMeta> = {};
+    for (const [toolName, displayName] of Object.entries(BUILTIN_RUNTIME_AGENT_TOOL_DISPLAY_NAMES)) {
+      map[toolName] = { display_name: displayName };
+    }
     for (const { plugin, method, toolName } of this.listAuthorizedAgentToolEntries()) {
       const displayName =
         method.display_name && (method.display_name.en_US?.trim() || method.display_name.zh_Hans?.trim())

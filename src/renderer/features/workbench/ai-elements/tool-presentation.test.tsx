@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import i18next from 'i18next';
 import { I18nextProvider } from 'react-i18next';
@@ -38,6 +40,14 @@ const BUILTIN_WORKBENCH_TOOLS = [
   'workbench_read_kv',
   'workbench_write_kv',
   'workbench_export_file',
+  'workbench_sync_collection',
+  'workbench_get_function',
+  'workbench_sync_function',
+  'workbench_delete_function',
+  'workbench_test_function',
+  'workbench_list_function_runs',
+  'workbench_update_steps',
+  'present_plan',
   'ask_user',
 ] as const;
 
@@ -80,6 +90,107 @@ describe('workbench tool presentation & i18n', () => {
         zh.t.bind(zh),
       ),
     ).toMatchObject({ target: 'App.tsx', badge: 'L1-400', failed: false });
+  });
+
+  it('keeps every tool registered in workbench-tools.mts localized in both zh-CN and en-US', async () => {
+    const zh = i18next.createInstance();
+    await zh.init({ lng: 'zh-CN', defaultNS: 'app', resources: seedI18nResources, initAsync: false });
+    const en = i18next.createInstance();
+    await en.init({ lng: 'en-US', defaultNS: 'app', resources: seedI18nResources, initAsync: false });
+
+    const workbenchToolsSource = readFileSync(
+      resolve(process.cwd(), 'src/agent-runtime/workbench-tools.mts'),
+      'utf8',
+    );
+    const definedNames = new Set<string>();
+    for (const match of workbenchToolsSource.matchAll(
+      /defineTool\(\{\s*name:\s*(?:'([a-z0-9_]+)'|"([a-z0-9_]+)"|(WORKBENCH_UPDATE_STEPS_TOOL_NAME))/g,
+    )) {
+      definedNames.add(match[1] || match[2] || 'workbench_update_steps');
+    }
+
+    expect(definedNames.size).toBeGreaterThanOrEqual(30);
+    for (const toolName of definedNames) {
+      const pres = getWorkbenchToolPresentation(toolName);
+      expect(pres.labelKey, `Missing labelKey for ${toolName}`).toBeTruthy();
+
+      const zhTitle = formatWorkbenchToolTitle(toolName, zh.t.bind(zh));
+      const enTitle = formatWorkbenchToolTitle(toolName, en.t.bind(en));
+      expect(zhTitle, `Unlocalized zh-CN title for ${toolName}`).not.toBe(toolName);
+      expect(zhTitle).not.toBe(pres.labelKey);
+      expect(enTitle, `Unlocalized en-US title for ${toolName}`).not.toBe(toolName);
+      expect(enTitle).not.toBe(pres.labelKey);
+    }
+  });
+
+  it('localizes and summarizes Edge collection & cloud function workbench tools cleanly', async () => {
+    const zh = i18next.createInstance();
+    await zh.init({ lng: 'zh-CN', defaultNS: 'app', resources: seedI18nResources, initAsync: false });
+    const en = i18next.createInstance();
+    await en.init({ lng: 'en-US', defaultNS: 'app', resources: seedI18nResources, initAsync: false });
+
+    expect(formatWorkbenchToolTitle('workbench_sync_collection', zh.t.bind(zh))).toBe('同步云端业务表');
+    expect(formatWorkbenchToolTitle('workbench_sync_function', zh.t.bind(zh))).toBe('部署云函数');
+    expect(formatWorkbenchToolTitle('workbench_test_function', zh.t.bind(zh))).toBe('试运行云函数');
+    expect(formatWorkbenchToolTitle('workbench_get_function', en.t.bind(en))).toBe('Read cloud function');
+    expect(formatWorkbenchToolTitle('workbench_delete_function', en.t.bind(en))).toBe('Delete cloud function');
+    expect(formatWorkbenchToolTitle('workbench_list_function_runs', en.t.bind(en))).toBe('View function runs');
+
+    expect(
+      summarizeWorkbenchToolOutcome(
+        'workbench_sync_collection',
+        { name: 'monthly_archive', display_name: '月报归档明细' },
+        { collection: { name: 'monthly_archive', display_name: '月报归档明细' } },
+        false,
+        false,
+        zh.t.bind(zh),
+      ),
+    ).toMatchObject({ target: '月报归档明细', badge: '', failed: false });
+
+    expect(
+      summarizeWorkbenchToolOutcome(
+        'workbench_sync_function',
+        { key: 'export_monthly', name: '导出月报 Excel' },
+        { function: { key: 'wb_1.export_monthly', name: '导出月报 Excel' }, version: { version: 3 } },
+        false,
+        false,
+        zh.t.bind(zh),
+        { developerMode: true },
+      ),
+    ).toMatchObject({ target: '导出月报 Excel', badge: 'v3', failed: false });
+
+    expect(
+      summarizeWorkbenchToolOutcome(
+        'workbench_test_function',
+        { key: 'export_monthly', action: 'run' },
+        { status: 'succeeded', duration_ms: 145 },
+        false,
+        false,
+        zh.t.bind(zh),
+      ),
+    ).toMatchObject({ target: 'export_monthly.run', badge: '已通过', failed: false });
+
+    expect(
+      summarizeWorkbenchToolOutcome(
+        'workbench_test_function',
+        { key: 'export_monthly' },
+        { status: 'failed' },
+        false,
+        false,
+        zh.t.bind(zh),
+      ),
+    ).toMatchObject({ target: 'export_monthly', badge: '未通过', failed: true });
+
+    expect(
+      summarizeWorkbenchToolOutcome(
+        'workbench_list_function_runs',
+        { key: 'export_monthly' },
+        { runs: [{ id: '1' }, { id: '2' }] },
+        false,
+        false,
+        en.t.bind(en),
+      ),
+    ).toMatchObject({ target: 'export_monthly', badge: '2 runs', failed: false });
   });
 
   it('produces localized concise summaries for copilot tools in zh-CN and en-US', async () => {
