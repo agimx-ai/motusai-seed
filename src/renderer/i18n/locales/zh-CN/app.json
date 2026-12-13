@@ -192,6 +192,8 @@
     "agent": "智能体",
     "externalAgents": "集成",
     "switchOrganization": "切换组织",
+    "searchOrganization": "搜索组织…",
+    "noMatchingOrganizations": "未找到匹配的组织",
     "organizationSwitched": "已切换至「{{name}}」",
     "switchingOrganization": "正在切换至「{{name}}」…",
     "plugins": "插件",

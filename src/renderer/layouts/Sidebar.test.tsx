@@ -62,7 +62,12 @@ describe('Sidebar logout confirmation', () => {
 });
 
 describe('Sidebar organization switcher in account menu', () => {
-  it('shows active organization name and lets platform staff switch organizations from the avatar menu', async () => {
+  function mountAdminSidebar(
+    organizations = [
+      { id: 'org-agimx', name: 'AGIMX', slug: 'agimx', grantedPluginCount: 2 },
+      { id: 'org-sinno', name: 'Sinno VPN', slug: 'sinno', grantedPluginCount: 1 },
+    ],
+  ) {
     const i18n = i18next.createInstance();
     void i18n.init({ lng: 'zh-CN', defaultNS: 'app', resources: seedI18nResources, initAsync: false });
     Object.defineProperty(window, 'motusWindow', { configurable: true, value: { platform: 'darwin' } });
@@ -85,10 +90,7 @@ describe('Sidebar organization switcher in account menu', () => {
             update: { status: 'idle' },
           } as SeedSnapshot}
           activeOrganization={{ id: 'org-agimx', name: 'AGIMX' }}
-          organizations={[
-            { id: 'org-agimx', name: 'AGIMX', slug: 'agimx', grantedPluginCount: 2 },
-            { id: 'org-sinno', name: 'Sinno VPN', slug: 'sinno', grantedPluginCount: 1 },
-          ]}
+          organizations={organizations}
           onSelectOrganization={onSelectOrganization}
           onNavigate={vi.fn()}
           onOpenPlugin={vi.fn()}
@@ -101,11 +103,23 @@ describe('Sidebar organization switcher in account menu', () => {
         />
       </I18nextProvider>,
     );
+    return { onSelectOrganization };
+  }
+
+  it('shows compact switcher trigger and expands organization submenu on hover', async () => {
+    const { onSelectOrganization } = mountAdminSidebar();
 
     expect(screen.getByText('AGIMX').getAttribute('data-slot')).toBe('sidebar-active-org-name');
     fireEvent.click(screen.getByRole('button', { name: /Yeuolir/ }));
 
-    expect(screen.getByText('切换组织')).toBeTruthy();
+    const trigger = screen.getByRole('menuitem', { name: /切换组织/ });
+    expect(trigger).toBeTruthy();
+    expect(screen.queryByRole('menuitemradio')).toBeNull();
+
+    fireEvent.mouseEnter(trigger);
+
+    const submenu = document.getElementById('account-org-submenu');
+    expect(submenu).toBeTruthy();
     const agimxItem = screen.getByRole('menuitemradio', { name: 'AGIMX' });
     const sinnoItem = screen.getByRole('menuitemradio', { name: 'Sinno VPN' });
     expect(agimxItem.getAttribute('aria-checked')).toBe('true');
@@ -113,7 +127,64 @@ describe('Sidebar organization switcher in account menu', () => {
 
     fireEvent.click(sinnoItem);
     expect(onSelectOrganization).toHaveBeenCalledWith('org-sinno');
-    await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+    await waitFor(() => {
+      expect(document.getElementById('account-org-submenu')).toBeNull();
+      expect(screen.queryByRole('menu')).toBeNull();
+    });
+  });
+
+  it('supports click toggle, closes submenu when hovering another menuitem, and handles Escape in two steps', () => {
+    mountAdminSidebar();
+
+    fireEvent.click(screen.getByRole('button', { name: /Yeuolir/ }));
+    const trigger = screen.getByRole('menuitem', { name: /切换组织/ });
+
+    // Click toggles submenu open and closed
+    fireEvent.click(trigger);
+    expect(document.getElementById('account-org-submenu')).toBeTruthy();
+    fireEvent.click(trigger);
+    expect(document.getElementById('account-org-submenu')).toBeNull();
+
+    // Hovering Settings closes open submenu immediately
+    fireEvent.mouseEnter(trigger);
+    expect(document.getElementById('account-org-submenu')).toBeTruthy();
+    fireEvent.mouseEnter(screen.getByRole('menuitem', { name: '设置' }));
+    expect(document.getElementById('account-org-submenu')).toBeNull();
+    expect(document.getElementById('account-menu')).toBeTruthy();
+
+    // First Escape closes submenu only; second Escape closes main account menu
+    fireEvent.mouseEnter(trigger);
+    expect(document.getElementById('account-org-submenu')).toBeTruthy();
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(document.getElementById('account-org-submenu')).toBeNull();
+    expect(document.getElementById('account-menu')).toBeTruthy();
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(document.getElementById('account-menu')).toBeNull();
+  });
+
+  it('shows search filter in organization submenu when there are 8 or more organizations', () => {
+    const manyOrgs = [
+      { id: 'org-agimx', name: 'AGIMX', slug: 'agimx', grantedPluginCount: 2 },
+      { id: 'org-sinno', name: 'Sinno', slug: 'sinno', grantedPluginCount: 1 },
+      { id: 'org-sinno-vpn', name: 'Sinno VPN', slug: 'sinno-vpn', grantedPluginCount: 1 },
+      { id: 'org-aisol', name: '爱索尔', slug: 'aisol', grantedPluginCount: 1 },
+      { id: 'org-aisol-vpn', name: '爱索尔 VPN', slug: 'aisol-vpn', grantedPluginCount: 1 },
+      { id: 'org-wuxi', name: '药明生物', slug: 'wuxi', grantedPluginCount: 1 },
+      { id: 'org-alpha', name: 'Alpha Mfg', slug: 'alpha', grantedPluginCount: 1 },
+      { id: 'org-beta', name: 'Beta Tech', slug: 'beta', grantedPluginCount: 1 },
+    ];
+    mountAdminSidebar(manyOrgs);
+
+    fireEvent.click(screen.getByRole('button', { name: /Yeuolir/ }));
+    fireEvent.mouseEnter(screen.getByRole('menuitem', { name: /切换组织/ }));
+
+    const searchInput = screen.getByRole('searchbox', { name: '搜索组织…' });
+    fireEvent.change(searchInput, { target: { value: 'vpn' } });
+    expect(screen.getAllByRole('menuitemradio').map((el) => el.textContent)).toEqual(['Sinno VPN', '爱索尔 VPN']);
+
+    fireEvent.change(searchInput, { target: { value: '不存在的组织' } });
+    expect(screen.queryByRole('menuitemradio')).toBeNull();
+    expect(screen.getByText('未找到匹配的组织')).toBeTruthy();
   });
 
   it('hides the organization switcher for regular users while still showing their organization subtitle if present', () => {
@@ -155,5 +226,6 @@ describe('Sidebar organization switcher in account menu', () => {
     fireEvent.click(screen.getByRole('button', { name: /Regular User/ }));
     expect(screen.queryByText('切换组织')).toBeNull();
     expect(screen.queryByRole('menuitemradio')).toBeNull();
+    expect(document.getElementById('account-org-submenu')).toBeNull();
   });
 });

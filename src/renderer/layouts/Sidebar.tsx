@@ -1,5 +1,6 @@
-import { Building2, Check, ChevronRight, LoaderCircle, LogOut, Settings, X } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { Building2, Check, ChevronRight, LoaderCircle, LogOut, Search, Settings, X } from 'lucide-react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import type { SeedDebugCatalogOrganization, SeedSnapshot } from '../../shared/contracts';
 import { SidebarNavigation } from './SidebarNavigation';
@@ -67,6 +68,9 @@ export function Sidebar({
   const { t } = useTranslation();
   const reducedMotion = useReducedMotion();
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
+  const [orgSubmenuOpen, setOrgSubmenuOpen] = useState(false);
+  const [orgSearch, setOrgSearch] = useState('');
+  const [orgSubmenuPos, setOrgSubmenuPos] = useState<{ left: number; bottom: number } | null>(null);
   const [confirmingLogout, setConfirmingLogout] = useState(false);
   const [personalWallet, setPersonalWallet] = useState<{
     userId: string;
@@ -77,6 +81,50 @@ export function Sidebar({
   const [dismissedLowCredits, setDismissedLowCredits] = useState<{ userId: string; balance: number } | null>(null);
   const accountButtonRef = useRef<HTMLButtonElement>(null);
   const accountMenuRef = useRef<HTMLDivElement>(null);
+  const orgTriggerRef = useRef<HTMLButtonElement>(null);
+  const orgSubmenuRef = useRef<HTMLDivElement>(null);
+  const orgCloseTimerRef = useRef<number | null>(null);
+
+  const showOrgSwitcher =
+    (snapshot.user?.role === 'admin' || snapshot.user?.role === 'developer') &&
+    Boolean(organizations && organizations.length > 0 && onSelectOrganization);
+
+  const clearOrgCloseTimer = () => {
+    if (orgCloseTimerRef.current !== null) {
+      window.clearTimeout(orgCloseTimerRef.current);
+      orgCloseTimerRef.current = null;
+    }
+  };
+
+  const openOrgSubmenu = () => {
+    clearOrgCloseTimer();
+    setOrgSubmenuOpen(true);
+  };
+
+  const scheduleCloseOrgSubmenu = () => {
+    clearOrgCloseTimer();
+    orgCloseTimerRef.current = window.setTimeout(() => {
+      orgCloseTimerRef.current = null;
+      setOrgSubmenuOpen(false);
+    }, 140);
+  };
+
+  const closeOrgSubmenuImmediately = () => {
+    clearOrgCloseTimer();
+    setOrgSubmenuOpen(false);
+  };
+
+  useEffect(() => {
+    return () => clearOrgCloseTimer();
+  }, []);
+
+  useEffect(() => {
+    if (!accountMenuOpen) {
+      clearOrgCloseTimer();
+      setOrgSubmenuOpen(false);
+      setOrgSearch('');
+    }
+  }, [accountMenuOpen]);
 
   useEffect(() => {
     if (collapsed) setAccountMenuOpen(false);
@@ -134,11 +182,21 @@ export function Sidebar({
 
     const closeOnOutsidePress = (event: PointerEvent) => {
       const target = event.target as Node;
-      if (!accountButtonRef.current?.contains(target) && !accountMenuRef.current?.contains(target))
+      if (
+        !accountButtonRef.current?.contains(target) &&
+        !accountMenuRef.current?.contains(target) &&
+        !orgSubmenuRef.current?.contains(target)
+      )
         setAccountMenuOpen(false);
     };
     const closeOnEscape = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return;
+      if (orgSubmenuOpen) {
+        clearOrgCloseTimer();
+        setOrgSubmenuOpen(false);
+        orgTriggerRef.current?.focus();
+        return;
+      }
       setAccountMenuOpen(false);
       accountButtonRef.current?.focus();
     };
@@ -152,12 +210,39 @@ export function Sidebar({
       document.removeEventListener('keydown', closeOnEscape);
       window.removeEventListener('blur', closeOnWindowBlur);
     };
-  }, [accountMenuOpen]);
+  }, [accountMenuOpen, orgSubmenuOpen]);
+
+  useLayoutEffect(() => {
+    if (!accountMenuOpen || !orgSubmenuOpen || !showOrgSwitcher) {
+      setOrgSubmenuPos(null);
+      return;
+    }
+    const updatePosition = () => {
+      const rect = accountMenuRef.current?.getBoundingClientRect();
+      if (!rect) return;
+      const submenuWidth = 200;
+      const left = Math.min(rect.right + 6, Math.max(12, window.innerWidth - submenuWidth - 12));
+      const bottom = Math.max(12, window.innerHeight - rect.bottom);
+      setOrgSubmenuPos({ left, bottom });
+    };
+    updatePosition();
+    window.addEventListener('resize', updatePosition);
+    return () => window.removeEventListener('resize', updatePosition);
+  }, [accountMenuOpen, orgSubmenuOpen, showOrgSwitcher]);
 
   const navigate = (nextView: Exclude<View, 'plugin-view'>) => {
     setAccountMenuOpen(false);
     onNavigate(nextView);
   };
+  const showOrgSearch = (organizations?.length ?? 0) >= 8;
+  const normalizedOrgQuery = orgSearch.trim().toLowerCase();
+  const filteredOrganizations = normalizedOrgQuery
+    ? (organizations ?? []).filter(
+        (org) =>
+          org.name.toLowerCase().includes(normalizedOrgQuery) ||
+          Boolean(org.slug?.toLowerCase().includes(normalizedOrgQuery)),
+      )
+    : (organizations ?? []);
   const appName = t('common.appName');
   const displayName = snapshot.user ? snapshot.user.displayName : appName;
   const avatar = snapshot.user?.avatarDataUrl;
@@ -272,7 +357,10 @@ export function Sidebar({
                   className={`${accountMenuSurfaceClass} seed-full-motion:animate-[rise_.12s_ease-out_both]`}
                   role="menu"
                 >
-                  <div className="border-b border-[var(--sidebar-menu-divider)] pb-1">
+                  <div
+                    className="border-b border-[var(--sidebar-menu-divider)] pb-1"
+                    onMouseEnter={closeOrgSubmenuImmediately}
+                  >
                     <button
                       className="flex h-8 w-full items-center gap-2 rounded-lg px-2 text-left text-[11px] text-foreground transition-colors hover:bg-[var(--sidebar-item-active)] focus-visible:bg-[var(--sidebar-item-active)] focus-visible:outline-none"
                       type="button"
@@ -288,7 +376,10 @@ export function Sidebar({
                       <span className="truncate">{displayName}</span>
                     </button>
                   </div>
-                  <div className="my-1.5 rounded-[10px] bg-muted/60 px-2.5 py-2">
+                  <div
+                    className="my-1.5 rounded-[10px] bg-muted/60 px-2.5 py-2"
+                    onMouseEnter={closeOrgSubmenuImmediately}
+                  >
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-[11px] text-muted-foreground">{t('nav.creditBalance')}</span>
                       <button
@@ -322,50 +413,64 @@ export function Sidebar({
                       </button>
                     </div>
                   </div>
-                  {(snapshot.user?.role === 'admin' || snapshot.user?.role === 'developer') &&
-                    organizations &&
-                    organizations.length > 0 &&
-                    onSelectOrganization && (
-                      <div className="my-1 border-t border-[var(--sidebar-menu-divider)] pt-1.5">
-                        <div className="flex items-center justify-between px-2 pb-1 text-[11px] font-medium text-muted-foreground">
-                          <span>{t('nav.switchOrganization')}</span>
-                          {switchingOrganization && <LoaderCircle size={11} className="animate-spin" />}
-                        </div>
-                        <div className="max-h-[168px] space-y-0.5 overflow-y-auto" role="group" aria-label={t('nav.switchOrganization')}>
-                          {organizations.map((org) => {
-                            const selected = org.id === activeOrganization?.id;
-                            return (
-                              <button
-                                key={org.id}
-                                type="button"
-                                role="menuitemradio"
-                                aria-checked={selected}
-                                disabled={switchingOrganization}
-                                className={cx(
-                                  'flex h-7 w-full items-center gap-2 rounded-lg px-2 text-left text-[12px] transition-colors focus-visible:outline-none disabled:opacity-50',
-                                  selected
-                                    ? 'bg-[var(--sidebar-item-active)] font-medium text-foreground'
-                                    : 'text-foreground hover:bg-[var(--sidebar-item-active)]',
-                                )}
-                                onClick={() => {
-                                  setAccountMenuOpen(false);
-                                  if (!selected) onSelectOrganization(org.id);
-                                }}
-                              >
-                                <Building2 size={12} className="shrink-0 text-muted-foreground" aria-hidden="true" />
-                                <span className="min-w-0 flex-1 truncate">{org.name}</span>
-                                {selected && <Check size={12} className="shrink-0 text-primary" aria-hidden="true" />}
-                              </button>
-                            );
-                          })}
-                        </div>
-                      </div>
-                    )}
+                  {showOrgSwitcher && (
+                    <div className="mt-1 border-t border-[var(--sidebar-menu-divider)] pt-1">
+                      <button
+                        ref={orgTriggerRef}
+                        type="button"
+                        role="menuitem"
+                        aria-haspopup="menu"
+                        aria-expanded={orgSubmenuOpen}
+                        aria-controls={orgSubmenuOpen ? 'account-org-submenu' : undefined}
+                        className={cx(
+                          'flex h-8 w-full items-center gap-2 rounded-lg px-2 text-left text-[12px] text-foreground transition-colors hover:bg-[var(--sidebar-item-active)] focus-visible:bg-[var(--sidebar-item-active)] focus-visible:outline-none',
+                          orgSubmenuOpen && 'bg-[var(--sidebar-item-active)]',
+                        )}
+                        onMouseEnter={openOrgSubmenu}
+                        onMouseLeave={scheduleCloseOrgSubmenu}
+                        onClick={() => {
+                          clearOrgCloseTimer();
+                          setOrgSubmenuOpen((open) => !open);
+                        }}
+                        onKeyDown={(event) => {
+                          if (event.key !== 'ArrowRight') return;
+                          event.preventDefault();
+                          openOrgSubmenu();
+                          window.requestAnimationFrame(() => {
+                            const submenu = orgSubmenuRef.current;
+                            if (!submenu) return;
+                            const target =
+                              submenu.querySelector<HTMLInputElement>('input[type="search"]') ??
+                              submenu.querySelector<HTMLButtonElement>('[role="menuitemradio"][aria-checked="true"]') ??
+                              submenu.querySelector<HTMLButtonElement>('[role="menuitemradio"]');
+                            target?.focus();
+                          });
+                        }}
+                      >
+                        <Building2 size={12} className="shrink-0 text-muted-foreground" aria-hidden="true" />
+                        <span className="min-w-0 flex-1 truncate">{t('nav.switchOrganization')}</span>
+                        {activeOrganization?.name && (
+                          <span
+                            className="max-w-[76px] truncate text-[11px] text-muted-foreground"
+                            title={activeOrganization.name}
+                          >
+                            {activeOrganization.name}
+                          </span>
+                        )}
+                        {switchingOrganization ? (
+                          <LoaderCircle size={12} className="shrink-0 animate-spin text-muted-foreground" aria-hidden="true" />
+                        ) : (
+                          <ChevronRight size={12} className="shrink-0 text-muted-foreground" aria-hidden="true" />
+                        )}
+                      </button>
+                    </div>
+                  )}
                   <div className="py-0.5">
                     <button
                       type="button"
                       role="menuitem"
                       className="flex h-8 w-full items-center gap-2 rounded-lg px-2 text-left text-[12px] text-foreground transition hover:bg-[var(--sidebar-item-active)]"
+                      onMouseEnter={closeOrgSubmenuImmediately}
                       onClick={() => navigate('settings')}
                     >
                       <Settings size={12} />
@@ -376,6 +481,7 @@ export function Sidebar({
                       type="button"
                       role="menuitem"
                       disabled={loggingOut}
+                      onMouseEnter={closeOrgSubmenuImmediately}
                       onClick={() => {
                         setAccountMenuOpen(false);
                         setConfirmingLogout(true);
@@ -387,6 +493,93 @@ export function Sidebar({
                   </div>
                 </div>
               )}
+              {accountMenuOpen &&
+                orgSubmenuOpen &&
+                showOrgSwitcher &&
+                typeof document !== 'undefined' &&
+                createPortal(
+                  <div
+                    ref={orgSubmenuRef}
+                    id="account-org-submenu"
+                    role="menu"
+                    aria-label={t('nav.switchOrganization')}
+                    className="seed-account-menu fixed z-[80] w-[200px] max-w-[calc(100vw-24px)] rounded-[12px] border p-1 text-foreground seed-full-motion:animate-[rise_.1s_ease-out_both]"
+                    style={
+                      orgSubmenuPos
+                        ? { left: orgSubmenuPos.left, bottom: orgSubmenuPos.bottom }
+                        : { left: -9999, bottom: 12 }
+                    }
+                    onMouseEnter={openOrgSubmenu}
+                    onMouseLeave={scheduleCloseOrgSubmenu}
+                    onKeyDown={(event) => {
+                      if (event.key !== 'ArrowLeft') return;
+                      event.preventDefault();
+                      closeOrgSubmenuImmediately();
+                      orgTriggerRef.current?.focus();
+                    }}
+                  >
+                    <div aria-hidden="true" className="absolute -left-3 top-0 bottom-0 w-3" />
+                    {showOrgSearch && (
+                      <div className="mb-1 border-b border-[var(--sidebar-menu-divider)] pb-1">
+                        <div className="relative flex items-center">
+                          <Search
+                            size={11}
+                            className="pointer-events-none absolute left-2 text-muted-foreground"
+                            aria-hidden="true"
+                          />
+                          <input
+                            type="search"
+                            value={orgSearch}
+                            onChange={(event) => setOrgSearch(event.target.value)}
+                            placeholder={t('nav.searchOrganization')}
+                            aria-label={t('nav.searchOrganization')}
+                            className="h-7 w-full rounded-lg bg-muted/50 pr-2 pl-6 text-[11px] text-foreground placeholder:text-muted-foreground focus:bg-muted/80 focus:outline-none"
+                          />
+                        </div>
+                      </div>
+                    )}
+                    <div
+                      className="max-h-[min(280px,calc(100vh-110px))] space-y-0.5 overflow-y-auto"
+                      role="group"
+                      aria-label={t('nav.switchOrganization')}
+                    >
+                      {filteredOrganizations.length === 0 ? (
+                        <div className="px-2 py-2.5 text-center text-[11px] text-muted-foreground">
+                          {t('nav.noMatchingOrganizations')}
+                        </div>
+                      ) : (
+                        filteredOrganizations.map((org) => {
+                          const selected = org.id === activeOrganization?.id;
+                          return (
+                            <button
+                              key={org.id}
+                              type="button"
+                              role="menuitemradio"
+                              aria-checked={selected}
+                              disabled={switchingOrganization}
+                              className={cx(
+                                'flex h-7 w-full items-center gap-2 rounded-lg px-2 text-left text-[12px] transition-colors focus-visible:outline-none disabled:opacity-50',
+                                selected
+                                  ? 'bg-[var(--sidebar-item-active)] font-medium text-foreground'
+                                  : 'text-foreground hover:bg-[var(--sidebar-item-active)]',
+                              )}
+                              onClick={() => {
+                                closeOrgSubmenuImmediately();
+                                setAccountMenuOpen(false);
+                                if (!selected) onSelectOrganization?.(org.id);
+                              }}
+                            >
+                              <Building2 size={12} className="shrink-0 text-muted-foreground" aria-hidden="true" />
+                              <span className="min-w-0 flex-1 truncate">{org.name}</span>
+                              {selected && <Check size={12} className="shrink-0 text-primary" aria-hidden="true" />}
+                            </button>
+                          );
+                        })
+                      )}
+                    </div>
+                  </div>,
+                  document.body,
+                )}
               <div className="grid h-11 grid-cols-[minmax(0,1fr)_auto] items-center gap-2 px-2">
                 <button
                   ref={accountButtonRef}

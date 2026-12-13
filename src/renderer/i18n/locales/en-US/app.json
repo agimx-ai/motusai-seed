@@ -192,6 +192,8 @@
     "agent": "Agent",
     "externalAgents": "Integrations",
     "switchOrganization": "Switch Organization",
+    "searchOrganization": "Search organizations…",
+    "noMatchingOrganizations": "No matching organizations",
     "organizationSwitched": "Switched to “{{name}}”",
     "switchingOrganization": "Switching to “{{name}}”…",
     "plugins": "Plugins",
