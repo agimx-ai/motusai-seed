@@ -336,19 +336,15 @@ describe('ElectronWorkbenchChatTransport', () => {
 
     const uiMessages = sessionMessagesToUIMessages(history);
     expect(uiMessages).toHaveLength(2);
-    // Total = 109s (1m 49s) + 173s (2m 53s) = 282s (4m 42s)
+    // Single-turn unified elapsed active duration: 10:00:00 -> 10:04:42 = 282s (4m 42s)
     expect(uiMessages[1]?.metadata).toEqual({
       startedAt: Date.parse('2026-12-03T10:00:00Z'),
       completedAt: Date.parse('2026-12-03T10:04:42Z'),
       durationMs: 282_000,
-      chainDurations: {
-        'tc-1': 109_000,
-        'tc-2': 173_000,
-      },
     });
   });
 
-  it('tracks independent per-chain durations and excludes human wait across live multi-segment streams', async () => {
+  it('tracks unified single-turn duration and excludes human wait across live multi-segment streams', async () => {
     const startIso = '2026-12-03T10:00:00.000Z';
     const seg1ToolEndIso = '2026-12-03T10:01:40.000Z';
     const seg1TextEndIso = '2026-12-03T10:01:49.000Z';
@@ -454,34 +450,39 @@ describe('ElectronWorkbenchChatTransport', () => {
     });
 
     const chunks = await readAllChunks(stream);
-    const midMetadataChunk = chunks.find(
+    const pausedChunk = chunks.find(
       (chunk) =>
         chunk.type === 'message-metadata' &&
-        Boolean((chunk as { messageMetadata?: WorkbenchMessageMetadata }).messageMetadata?.chainDurations),
+        typeof (chunk as { messageMetadata?: WorkbenchMessageMetadata }).messageMetadata?.pausedAt === 'number',
+    ) as { messageMetadata?: WorkbenchMessageMetadata } | undefined;
+    expect(pausedChunk?.messageMetadata).toEqual({
+      startedAt: Date.parse(startIso),
+      pausedAt: Date.parse(askPauseIso),
+    });
+
+    const resumedChunk = chunks.find(
+      (chunk) =>
+        chunk.type === 'message-metadata' &&
+        Boolean((chunk as { messageMetadata?: WorkbenchMessageMetadata }).messageMetadata?.pausedMs) &&
+        (chunk as { messageMetadata?: WorkbenchMessageMetadata }).messageMetadata?.pausedAt === null,
     ) as { messageMetadata?: WorkbenchMessageMetadata } | undefined;
 
-    expect(midMetadataChunk?.messageMetadata).toEqual({
+    expect(resumedChunk?.messageMetadata).toEqual({
       startedAt: Date.parse(startIso),
-      chainDurations: {
-        'tc-1': 109_000,
-      },
-      activeChainStartedAt: Date.parse(askResumeIso),
+      pausedMs: 60_000,
+      pausedAt: null,
     });
 
     const finishChunk = chunks.at(-1) as { type: string; messageMetadata?: WorkbenchMessageMetadata };
     expect(finishChunk.type).toBe('finish');
     // Wait time = 60s (10:01:55 -> 10:02:55) excluded:
     // total active = 342s - 60s = 282s
-    // seg 1 = 10:01:49 - 10:00:00 = 109s (1m 49s)
-    // seg 2 = 10:05:42 - 10:02:55 = 167s (2m 47s)
     expect(finishChunk.messageMetadata).toEqual({
       startedAt: Date.parse(startIso),
       completedAt: Date.parse(endIso),
       durationMs: 282_000,
-      chainDurations: {
-        'tc-1': 109_000,
-        'tc-2': 167_000,
-      },
+      pausedMs: 60_000,
+      pausedAt: null,
     });
   });
 
@@ -1269,7 +1270,7 @@ describe('ElectronWorkbenchChatTransport', () => {
     ]);
   });
 
-  it('forwards buildMode to workbenchBuildSubmit and splits chains on present_plan', async () => {
+  it('forwards buildMode to workbenchBuildSubmit and tracks unified duration across present_plan', async () => {
     const startIso = '2026-04-01T10:00:00.000Z';
     const planIso = '2026-04-01T10:00:20.000Z';
     const planEndIso = '2026-04-01T10:00:21.000Z';
@@ -1377,9 +1378,12 @@ describe('ElectronWorkbenchChatTransport', () => {
       'undefined:done',
     ]);
     const finish = chunks.at(-1) as { type: string; messageMetadata?: WorkbenchMessageMetadata };
-    expect(finish.messageMetadata?.chainDurations).toEqual({
-      'tc-read': 20_000,
-      'tc-write': 30_000,
+    expect(finish.type).toBe('finish');
+    expect(finish.messageMetadata).toEqual({
+      startedAt: Date.parse(startIso),
+      completedAt: Date.parse(execIso),
+      durationMs: 50_000,
+      pausedAt: null,
     });
   });
 });

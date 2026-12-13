@@ -2742,7 +2742,7 @@ describe('WorkbenchAssistantPanel dual-mode layout', () => {
     }
   });
 
-  it('renders independent non-cumulative durations on multi-segment persisted assistant replies', async () => {
+  it('merges mid-turn narrative chatter and multi-step tool calls into one unified timeline and step checklist per turn', async () => {
     Object.defineProperty(window, 'motusSeed', {
       configurable: true,
       value: {
@@ -2751,6 +2751,40 @@ describe('WorkbenchAssistantPanel dual-mode layout', () => {
           session_id: 'sess-multi-dur',
           messages: [
             { id: 'u1', role: 'user', text: '帮我写一个番茄时钟', created_at: '2026-12-03T10:00:00Z' },
+            {
+              id: 'a0',
+              role: 'assistant',
+              text: '',
+              tool_calls: [
+                {
+                  id: 'step-1',
+                  name: 'workbench_update_steps',
+                  input: {
+                    steps: [
+                      { title: '搭建页面骨架', status: 'in_progress' },
+                      { title: '校验并发布', status: 'pending' },
+                    ],
+                  },
+                },
+              ],
+              created_at: '2026-12-03T10:00:05Z',
+            },
+            {
+              id: 'ts-1',
+              role: 'tool',
+              tool_name: 'workbench_update_steps',
+              tool_call_id: 'step-1',
+              tool_is_error: false,
+              text: JSON.stringify({
+                steps: [
+                  { title: '搭建页面骨架', status: 'in_progress' },
+                  { title: '校验并发布', status: 'pending' },
+                ],
+                completed: 0,
+                total: 2,
+              }),
+              created_at: '2026-12-03T10:00:06Z',
+            },
             {
               id: 'a1',
               role: 'assistant',
@@ -2777,7 +2811,19 @@ describe('WorkbenchAssistantPanel dual-mode layout', () => {
               id: 'a3',
               role: 'assistant',
               text: '',
-              tool_calls: [{ id: 'tc-2', name: 'workbench_verify', input: { appId: 'app-multi-dur' } }],
+              tool_calls: [
+                { id: 'tc-2', name: 'workbench_verify', input: { appId: 'app-multi-dur' } },
+                {
+                  id: 'step-2',
+                  name: 'workbench_update_steps',
+                  input: {
+                    steps: [
+                      { title: '搭建页面骨架', status: 'done' },
+                      { title: '校验并发布', status: 'done' },
+                    ],
+                  },
+                },
+              ],
               created_at: '2026-12-03T10:02:00Z',
             },
             {
@@ -2788,6 +2834,22 @@ describe('WorkbenchAssistantPanel dual-mode layout', () => {
               tool_is_error: false,
               text: '{"ok":true}',
               created_at: '2026-12-03T10:04:30Z',
+            },
+            {
+              id: 'ts-2',
+              role: 'tool',
+              tool_name: 'workbench_update_steps',
+              tool_call_id: 'step-2',
+              tool_is_error: false,
+              text: JSON.stringify({
+                steps: [
+                  { title: '搭建页面骨架', status: 'done' },
+                  { title: '校验并发布', status: 'done' },
+                ],
+                completed: 2,
+                total: 2,
+              }),
+              created_at: '2026-12-03T10:04:35Z',
             },
             {
               id: 'a4',
@@ -2816,7 +2878,7 @@ describe('WorkbenchAssistantPanel dual-mode layout', () => {
     const i18n = i18next.createInstance();
     void i18n.init({ lng: 'zh-CN', defaultNS: 'app', resources: seedI18nResources, initAsync: false });
 
-    render(
+    const { container } = render(
       <I18nextProvider i18n={i18n}>
         <WorkbenchAssistantPanel
           appId="app-multi-dur"
@@ -2830,14 +2892,97 @@ describe('WorkbenchAssistantPanel dual-mode layout', () => {
     );
 
     await waitFor(() => {
-      expect(screen.getByText(/明白，我来搭建番茄时钟/)).toBeTruthy();
       expect(screen.getByText(/番茄时钟已经完成并发布/)).toBeTruthy();
     });
 
-    expect(screen.getByRole('button', { name: '用时 1m 49s' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: '用时 2m 53s' })).toBeTruthy();
-    expect(screen.queryByRole('button', { name: /已完成 .* 个步骤/ })).toBeNull();
-    expect(screen.queryByRole('button', { name: '用时 4m 42s' })).toBeNull();
+    // Unified single-turn duration & single latest step checklist (2/2) with zero spinning loaders
+    const totalButton = screen.getByRole('button', { name: '用时 4m 42s' });
+    expect(totalButton).toBeTruthy();
+    expect(screen.queryByRole('button', { name: '用时 1m 49s' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '用时 2m 53s' })).toBeNull();
+    expect(screen.getAllByTestId('workbench-steps-card')).toHaveLength(1);
+    expect(screen.getByTestId('workbench-steps-toggle').textContent).toContain('2/2 步');
+    expect(container.querySelectorAll('.animate-spin')).toHaveLength(0);
+
+    // Mid-turn narrative chatter is tucked inside the collapsed chain and revealed upon expansion
+    expect(screen.queryByText(/明白，我来搭建番茄时钟/)).toBeNull();
+    fireEvent.click(totalButton);
+    expect(screen.getByText(/明白，我来搭建番茄时钟/)).toBeTruthy();
+  });
+
+  it('folds pre-ask_user narrative text into the process timeline instead of rendering it as final reply', async () => {
+    Object.defineProperty(window, 'motusSeed', {
+      configurable: true,
+      value: {
+        workbenchBuildSession: vi.fn(async () => ({
+          context_id: 'workbench-build:app-pre-ask',
+          session_id: 'sess-pre-ask',
+          messages: [
+            { id: 'u1', role: 'user', text: '做个看板', created_at: '2026-12-03T10:00:00Z' },
+            {
+              id: 'a1',
+              role: 'assistant',
+              text: '我先向你确认两个数据口径问题。',
+              tool_calls: [{ id: 'ask-1', name: 'ask_user', input: { questions: [] } }],
+              created_at: '2026-12-03T10:00:05Z',
+            },
+            {
+              id: 't1',
+              role: 'tool',
+              tool_name: 'ask_user',
+              tool_call_id: 'ask-1',
+              tool_is_error: false,
+              text: JSON.stringify({ status: 'answered', answers: [{ question: '口径', answer: '按月' }] }),
+              created_at: '2026-12-03T10:01:05Z',
+            },
+            {
+              id: 'a2',
+              role: 'assistant',
+              text: '收到，已记录你的确认。',
+              created_at: '2026-12-03T10:01:10Z',
+            },
+          ],
+          run: null,
+        })),
+        agentSettingsSnapshot: vi.fn(async () => ({
+          models: [],
+          custom_profiles: [],
+          default_model_profile_id: '',
+          memory: { mode: 'manual', revision: 0, entries: [] },
+          skills: [],
+        })),
+        workbenchListDatasets: vi.fn(async () => ({ status: 'ready', datasets: [] })),
+        subscribe: vi.fn(() => () => {}),
+        workbenchVoiceStart: vi.fn(async () => ({ sessionId: 'v-1' })),
+        workbenchVoiceStop: vi.fn(async () => ({ text: '', durationMs: 0 })),
+        workbenchVoiceCancel: vi.fn(async () => ({ ok: true as const })),
+      },
+    });
+
+    const i18n = i18next.createInstance();
+    void i18n.init({ lng: 'zh-CN', defaultNS: 'app', resources: seedI18nResources, initAsync: false });
+
+    render(
+      <I18nextProvider i18n={i18n}>
+        <WorkbenchAssistantPanel
+          appId="app-pre-ask"
+          appName="销售看板"
+          profile="workbench-build"
+          resolvedTheme="light"
+          open
+          onOpenChange={vi.fn()}
+        />
+      </I18nextProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('收到，已记录你的确认。')).toBeTruthy();
+    });
+
+    // Narrative text before ask_user is folded inside the collapsed timeline, NOT visible outside
+    expect(screen.queryByText('我先向你确认两个数据口径问题。')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '用时 10s' }));
+    expect(screen.getByText('我先向你确认两个数据口径问题。')).toBeTruthy();
   });
 
   it('preserves pendingPrompt model and thinking level when agentSettingsSnapshot resolves after consumption', async () => {

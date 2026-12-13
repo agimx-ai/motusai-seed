@@ -94,9 +94,11 @@ export function formatElapsedDuration(durationMs: number): string {
 
 export type ChainOfThoughtStep =
   | { kind: 'reasoning'; id: string; text: string; streaming: boolean }
+  | { kind: 'note'; id: string; text: string }
   | { kind: 'tool'; id: string; part: DynamicToolUIPart };
 
 export type GroupedChainStep =
+  | { kind: 'note'; id: string; text: string }
   | { kind: 'tool'; id: string; part: DynamicToolUIPart }
   | {
       kind: 'tool-group';
@@ -109,7 +111,7 @@ export type GroupedChainStep =
 /**
  * Merges consecutive tool calls with the same tool and target into a single grouped row,
  * optionally collapsing noise tools (such as incremental page writes) into one clean row,
- * and omitting internal reasoning steps from the persisted timeline.
+ * preserving mid-turn narrative notes in chronological order and omitting internal reasoning steps.
  */
 export function groupChainOfThoughtSteps(
   steps: ChainOfThoughtStep[],
@@ -120,6 +122,10 @@ export function groupChainOfThoughtSteps(
   const grouped: GroupedChainStep[] = [];
   for (const step of steps) {
     if (step.kind === 'reasoning') continue;
+    if (step.kind === 'note') {
+      grouped.push(step);
+      continue;
+    }
     const prev = grouped.at(-1);
     if (collapseTools?.has(step.part.toolName) && prev && prev.kind === 'tool' && prev.part.toolName === step.part.toolName) {
       grouped[grouped.length - 1] = {
@@ -188,15 +194,21 @@ function StepDetailsDrawer({ part }: { part: DynamicToolUIPart }) {
 export function ChainOfThought({
   steps,
   isStreaming = false,
+  isPaused = false,
   startedAt,
   durationMs,
+  pausedMs = 0,
+  pausedAt = null,
   datasetDisplayNames,
   initialPlanSteps,
 }: {
   steps: ChainOfThoughtStep[];
   isStreaming?: boolean;
+  isPaused?: boolean;
   startedAt?: number;
   durationMs?: number;
+  pausedMs?: number;
+  pausedAt?: number | null;
   datasetDisplayNames?: Record<string, string>;
   initialPlanSteps?: readonly string[];
 }) {
@@ -212,14 +224,19 @@ export function ChainOfThought({
   const [expandedGroupId, setExpandedGroupId] = useState<string | null>(null);
   const fallbackStartRef = useRef<number | undefined>(isStreaming ? Date.now() : undefined);
   const wasStreamingRef = useRef(isStreaming);
-  const [now, setNow] = useState(() => Date.now());
+  const [now, setNow] = useState(() => (typeof pausedAt === 'number' ? pausedAt : Date.now()));
   const [capturedDurationMs, setCapturedDurationMs] = useState<number | undefined>(undefined);
+  const effectivelyPaused = isStreaming && (isPaused || typeof pausedAt === 'number');
 
   useEffect(() => {
     if (isStreaming) {
       wasStreamingRef.current = true;
       if (fallbackStartRef.current === undefined) {
         fallbackStartRef.current = startedAt ?? Date.now();
+      }
+      if (effectivelyPaused) {
+        setNow(typeof pausedAt === 'number' ? pausedAt : Date.now());
+        return undefined;
       }
       setNow(Date.now());
       const timer = window.setInterval(() => setNow(Date.now()), 1000);
@@ -234,11 +251,12 @@ export function ChainOfThought({
       (startedAt !== undefined || fallbackStartRef.current !== undefined)
     ) {
       const start = startedAt ?? fallbackStartRef.current!;
-      setCapturedDurationMs((prev) => prev ?? Math.max(1000, Date.now() - start));
+      const stopAt = typeof pausedAt === 'number' ? pausedAt : Date.now();
+      setCapturedDurationMs((prev) => prev ?? Math.max(1000, stopAt - start - pausedMs));
     }
     wasStreamingRef.current = false;
     return undefined;
-  }, [durationMs, isStreaming, startedAt]);
+  }, [durationMs, effectivelyPaused, isStreaming, pausedAt, pausedMs, startedAt]);
 
   if (!steps.length) return null;
 
@@ -246,6 +264,7 @@ export function ChainOfThought({
     ? steps
     : steps.filter((s) => !(s.kind === 'tool' && s.part.toolName === UPDATE_STEPS_TOOL_NAME));
   const toolSteps = visibleSteps.filter((s) => s.kind === 'tool');
+  const noteSteps = visibleSteps.filter((s) => s.kind === 'note');
   const reportedPlanSteps = extractLatestPlanSteps(steps);
 
   const lastCompletedToolStep = [...toolSteps]
@@ -272,10 +291,10 @@ export function ChainOfThought({
         : [];
 
   // Pure thinking leaves no trace once completed.
-  if (!isStreaming && toolSteps.length === 0 && planSteps.length === 0) return null;
+  if (!isStreaming && toolSteps.length === 0 && noteSteps.length === 0 && planSteps.length === 0) return null;
 
   const resolveStepOutcome = (part: DynamicToolUIPart) => {
-    const running = part.state === 'input-streaming' || part.state === 'input-available';
+    const running = isStreaming && (part.state === 'input-streaming' || part.state === 'input-available');
     const isError = part.state === 'output-error';
     const output = part.state === 'output-available' ? part.output : undefined;
     return {
@@ -292,15 +311,18 @@ export function ChainOfThought({
     collapseTools: developerMode ? undefined : BUSINESS_COLLAPSE_TOOLS,
   });
 
-  const activeStep = developerMode ? steps.at(-1) : visibleSteps.at(-1);
+  const activeSource = developerMode ? steps : visibleSteps;
+  const activeStep = [...activeSource].reverse().find((s) => s.kind !== 'note');
+  const groupedToolCount = groupedSteps.filter((s) => s.kind !== 'note').length;
   const effectiveDurationMs = durationMs ?? capturedDurationMs;
   const liveStart = startedAt ?? fallbackStartRef.current;
-  const liveElapsedMs = liveStart !== undefined ? Math.max(1000, now - liveStart) : undefined;
+  const effectiveNow = effectivelyPaused && typeof pausedAt === 'number' ? pausedAt : now;
+  const liveElapsedMs = liveStart !== undefined ? Math.max(1000, effectiveNow - liveStart - pausedMs) : undefined;
 
   let headerLabel =
     effectiveDurationMs !== undefined
       ? t('workbench.builder.workedFor', { duration: formatElapsedDuration(effectiveDurationMs) })
-      : t('workbench.builder.stepsCompleted', { count: groupedSteps.length });
+      : t('workbench.builder.stepsCompleted', { count: groupedToolCount || groupedSteps.length });
 
   let streamingIcon: ReactNode = <Sparkles size={12} className="text-muted-foreground" />;
   let streamingMotionKey = 'reasoning';
@@ -327,8 +349,9 @@ export function ChainOfThought({
     }
   }
 
-  const canExpand = toolSteps.length > 0;
+  const canExpand = toolSteps.length > 0 || noteSteps.length > 0;
   const activeToolStreaming = isStreaming && activeStep?.kind === 'tool';
+  const activelyStreamingHeader = isStreaming && !effectivelyPaused;
   const completedStepCount = planSteps.filter((s) => s.status === 'done' || s.status === 'skipped').length;
   const allStepsComplete = planSteps.length > 0 && completedStepCount === planSteps.length;
   const progressRatio = planSteps.length > 0 ? completedStepCount / planSteps.length : 0;
@@ -374,7 +397,7 @@ export function ChainOfThought({
   }
 
   const headerTextNode =
-    isStreaming && !reducedMotion ? (
+    activelyStreamingHeader && !reducedMotion ? (
       <AnimatePresence mode="wait" initial={false}>
         <motion.span
           key={streamingMotionKey}
@@ -404,7 +427,7 @@ export function ChainOfThought({
     <span
       data-slot="chain-header-streaming-icon"
       className={
-        reducedMotion
+        reducedMotion || effectivelyPaused
           ? 'inline-flex shrink-0 items-center justify-center text-muted-foreground'
           : 'inline-flex shrink-0 items-center justify-center text-muted-foreground animate-pulse'
       }
@@ -473,7 +496,15 @@ export function ChainOfThought({
                 strokeDasharray={ringCircumference}
                 strokeDashoffset={ringOffset}
                 strokeLinecap="round"
-                className={allStepsComplete ? 'stroke-foreground/75' : 'stroke-[#007aff] dark:stroke-[#0a84ff]'}
+                className={
+                  allStepsComplete
+                    ? 'stroke-foreground/75'
+                    : isStreaming && !effectivelyPaused
+                      ? 'stroke-[#007aff] dark:stroke-[#0a84ff]'
+                      : hasTerminalToolError
+                        ? 'stroke-amber-500/80'
+                        : 'stroke-muted-foreground/55'
+                }
               />
             </svg>
             <span className="tabular-nums">
@@ -492,40 +523,61 @@ export function ChainOfThought({
           className="mt-1.5 rounded-[14px] border border-border/75 bg-card/80 px-3.5 py-2.5"
         >
           <ul className="space-y-1.5">
-            {planSteps.map((item, idx) => (
-              <li
-                key={`${idx}-${item.title}`}
-                data-step-status={item.status}
-                className="flex items-start gap-2 text-[12px] leading-snug"
-              >
-                <span className="mt-[2px] inline-flex shrink-0 items-center justify-center">
-                  {item.status === 'done' ? (
-                    <CheckCircle2 size={14} className="text-muted-foreground/75" />
-                  ) : item.status === 'in_progress' ? (
-                    <Loader2 size={14} className="animate-spin text-[#007aff] dark:text-[#0a84ff]" />
-                  ) : item.status === 'failed' ? (
-                    <AlertCircle size={14} className="text-destructive" />
-                  ) : (
-                    <Circle size={14} className="text-muted-foreground/45" />
-                  )}
-                </span>
-                <span
-                  className={
-                    item.status === 'in_progress'
-                      ? 'min-w-0 flex-1 font-medium text-foreground'
-                      : item.status === 'done'
-                        ? 'min-w-0 flex-1 text-foreground/70'
-                        : item.status === 'skipped'
-                          ? 'min-w-0 flex-1 text-muted-foreground line-through'
-                          : item.status === 'failed'
-                            ? 'min-w-0 flex-1 text-destructive'
-                            : 'min-w-0 flex-1 text-muted-foreground'
-                  }
+            {planSteps.map((item, idx) => {
+              const isActiveRunning = isStreaming && !effectivelyPaused && item.status === 'in_progress';
+              const isPausedStep = effectivelyPaused && item.status === 'in_progress';
+              const isInterrupted = !isStreaming && item.status === 'in_progress';
+              const displayStatus = isInterrupted ? 'interrupted' : item.status;
+              return (
+                <li
+                  key={`${idx}-${item.title}`}
+                  data-step-status={displayStatus}
+                  className="flex items-start gap-2 text-[12px] leading-snug"
                 >
-                  {item.title}
-                </span>
-              </li>
-            ))}
+                  <span className="mt-[2px] inline-flex shrink-0 items-center justify-center">
+                    {item.status === 'done' ? (
+                      <CheckCircle2 size={14} className="text-muted-foreground/75" />
+                    ) : isActiveRunning ? (
+                      <Loader2
+                        size={14}
+                        className={
+                          reducedMotion
+                            ? 'text-[#007aff] dark:text-[#0a84ff]'
+                            : 'animate-spin text-[#007aff] dark:text-[#0a84ff]'
+                        }
+                      />
+                    ) : isPausedStep ? (
+                      <Loader2 size={14} className="text-[#007aff] dark:text-[#0a84ff]" />
+                    ) : isInterrupted ? (
+                      hasTerminalToolError ? (
+                        <AlertCircle size={14} className="text-amber-500" />
+                      ) : (
+                        <Circle size={14} className="text-muted-foreground/55" />
+                      )
+                    ) : item.status === 'failed' ? (
+                      <AlertCircle size={14} className="text-destructive" />
+                    ) : (
+                      <Circle size={14} className="text-muted-foreground/45" />
+                    )}
+                  </span>
+                  <span
+                    className={
+                      isActiveRunning || isPausedStep
+                        ? 'min-w-0 flex-1 font-medium text-foreground'
+                        : item.status === 'done'
+                          ? 'min-w-0 flex-1 text-foreground/70'
+                          : item.status === 'skipped'
+                            ? 'min-w-0 flex-1 text-muted-foreground line-through'
+                            : item.status === 'failed'
+                              ? 'min-w-0 flex-1 text-destructive'
+                              : 'min-w-0 flex-1 text-muted-foreground'
+                    }
+                  >
+                    {item.title}
+                  </span>
+                </li>
+              );
+            })}
           </ul>
         </div>
       )}
@@ -558,6 +610,17 @@ export function ChainOfThought({
       {open && canExpand && (
         <div className="mt-1.5 ml-1.5 space-y-1.5 border-l border-border/75 pl-3">
           {groupedSteps.map((step) => {
+            if (step.kind === 'note') {
+              return (
+                <div
+                  key={step.id}
+                  data-slot="chain-note-step"
+                  className="py-0.5 text-[11.5px] leading-relaxed text-muted-foreground/90 whitespace-pre-wrap break-words"
+                >
+                  {step.text}
+                </div>
+              );
+            }
             if (step.kind === 'tool-group') {
               const groupOpen = expandedGroupId === step.id;
               const meta = getWorkbenchToolPresentation(step.toolName, pluginToolMeta);

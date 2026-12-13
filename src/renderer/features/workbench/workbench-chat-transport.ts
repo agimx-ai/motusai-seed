@@ -15,10 +15,10 @@ export type WorkbenchMessageMetadata = {
   startedAt?: number;
   completedAt?: number;
   durationMs?: number;
-  /** Per-ChainOfThought-segment active elapsed durations (ms), keyed by the segment's first non-ask toolCallId. */
-  chainDurations?: Record<string, number>;
-  /** Start timestamp (ms) of the currently streaming ChainOfThought segment in multi-segment responses. */
-  activeChainStartedAt?: number;
+  /** Accumulated human-wait pause duration (ms) excluded from active elapsed time during live streaming. */
+  pausedMs?: number;
+  /** Epoch timestamp (ms) when active waiting on ask_user/present_plan began (`null` once resumed). */
+  pausedAt?: number | null;
 };
 
 export type WorkbenchUIMessage = UIMessage<WorkbenchMessageMetadata>;
@@ -110,48 +110,26 @@ export function sessionMessagesToUIMessages(messages: BuiltinAgentSessionMessage
   let prevTimestampMs: number | undefined;
   let activeDurationMs = 0;
   const pendingHumanWaitCallIds = new Set<string>();
-  let completedChains: Array<{ key: string; durationMs: number }> = [];
-  let currentChainKey: string | null = null;
-  let currentChainDurationMs = 0;
-  const toolCallToChainKey = new Map<string, string>();
-
-  const closeCurrentChain = () => {
-    if (currentChainKey !== null) {
-      completedChains.push({
-        key: currentChainKey,
-        durationMs: Math.max(1000, currentChainDurationMs),
-      });
-      currentChainKey = null;
-    }
-    currentChainDurationMs = 0;
-  };
 
   const finalizeAssistantMetadata = () => {
     if (!currentAssistant) return;
-    closeCurrentChain();
-    const chainDurations =
-      completedChains.length > 1
-        ? Object.fromEntries(completedChains.map((item) => [item.key, Math.max(1000, item.durationMs)]))
-        : undefined;
     if (currentStartMs !== undefined && currentEndMs !== undefined && currentEndMs >= currentStartMs) {
       currentAssistant.metadata = {
         startedAt: currentStartMs,
         completedAt: currentEndMs,
         durationMs: Math.max(1000, activeDurationMs),
-        ...(chainDurations ? { chainDurations } : {}),
       };
     } else if (currentEndMs !== undefined || currentStartMs !== undefined) {
       currentAssistant.metadata = {
         ...(currentStartMs !== undefined ? { startedAt: currentStartMs } : {}),
         ...(currentEndMs !== undefined ? { completedAt: currentEndMs } : {}),
-        ...(chainDurations ? { chainDurations } : {}),
       };
     }
   };
 
   const trackAssistantTimestamp = (
     createdAt?: string,
-    options?: { isHumanWaitResume?: boolean; targetChainKey?: string },
+    options?: { isHumanWaitResume?: boolean },
   ) => {
     const ts = parseTimestamp(createdAt);
     if (ts === undefined) return;
@@ -161,12 +139,6 @@ export function sessionMessagesToUIMessages(messages: BuiltinAgentSessionMessage
       const gapMs = ts - prevTimestampMs;
       if (!options?.isHumanWaitResume && gapMs <= MAX_ACTIVE_STEP_GAP_MS) {
         activeDurationMs += gapMs;
-        const completed =
-          options?.targetChainKey && options.targetChainKey !== currentChainKey
-            ? completedChains.find((item) => item.key === options.targetChainKey)
-            : undefined;
-        if (completed) completed.durationMs += gapMs;
-        else currentChainDurationMs += gapMs;
       }
       prevTimestampMs = ts;
     } else if (prevTimestampMs === undefined) {
@@ -181,10 +153,6 @@ export function sessionMessagesToUIMessages(messages: BuiltinAgentSessionMessage
       currentEndMs = parseTimestamp(createdAt);
       prevTimestampMs = lastUserTimestamp;
       activeDurationMs = 0;
-      completedChains = [];
-      currentChainKey = null;
-      currentChainDurationMs = 0;
-      toolCallToChainKey.clear();
       result.push(currentAssistant);
     }
     trackAssistantTimestamp(createdAt);
@@ -200,10 +168,6 @@ export function sessionMessagesToUIMessages(messages: BuiltinAgentSessionMessage
       prevTimestampMs = undefined;
       activeDurationMs = 0;
       pendingHumanWaitCallIds.clear();
-      completedChains = [];
-      currentChainKey = null;
-      currentChainDurationMs = 0;
-      toolCallToChainKey.clear();
       lastUserTimestamp = parseTimestamp(msg.created_at);
       const text = msg.text.trim();
       const imageParts = (msg.images ?? []).map((img) => ({
@@ -226,18 +190,13 @@ export function sessionMessagesToUIMessages(messages: BuiltinAgentSessionMessage
       if (msg.reasoning?.trim()) {
         target.parts.push({ type: 'reasoning', text: msg.reasoning.trim(), state: 'done' });
       }
+      if (msg.text.trim()) {
+        target.parts.push({ type: 'text', text: msg.text });
+      }
       if (msg.tool_calls?.length) {
         for (const call of msg.tool_calls) {
-          if (HUMAN_WAIT_TOOL_NAMES.has(call.name)) {
-            closeCurrentChain();
-            if (call.id) {
-              pendingHumanWaitCallIds.add(call.id);
-            }
-          } else if (call.id) {
-            if (currentChainKey === null) {
-              currentChainKey = call.id;
-            }
-            toolCallToChainKey.set(call.id, currentChainKey);
+          if (HUMAN_WAIT_TOOL_NAMES.has(call.name) && call.id) {
+            pendingHumanWaitCallIds.add(call.id);
           }
           const part: DynamicToolUIPart = {
             type: 'dynamic-tool',
@@ -250,16 +209,11 @@ export function sessionMessagesToUIMessages(messages: BuiltinAgentSessionMessage
           toolPartByCallId.set(call.id, { message: target, index, part });
         }
       }
-      if (msg.text.trim()) {
-        target.parts.push({ type: 'text', text: msg.text });
-        closeCurrentChain();
-      }
       if (msg.error?.trim()) {
         target.parts.push({
           type: 'text',
           text: `> **Error**: ${userFacingErrorMessage(msg.error)}`,
         });
-        closeCurrentChain();
       }
       continue;
     }
@@ -269,8 +223,7 @@ export function sessionMessagesToUIMessages(messages: BuiltinAgentSessionMessage
       const tracked = msg.tool_call_id ? toolPartByCallId.get(msg.tool_call_id) : undefined;
       if (tracked) {
         const isHumanWaitResume = Boolean(msg.tool_call_id && pendingHumanWaitCallIds.delete(msg.tool_call_id));
-        const targetChainKey = msg.tool_call_id ? toolCallToChainKey.get(msg.tool_call_id) : undefined;
-        trackAssistantTimestamp(msg.created_at, { isHumanWaitResume, targetChainKey });
+        trackAssistantTimestamp(msg.created_at, { isHumanWaitResume });
         const updated: DynamicToolUIPart = msg.tool_is_error
           ? {
               type: 'dynamic-tool',
@@ -293,12 +246,6 @@ export function sessionMessagesToUIMessages(messages: BuiltinAgentSessionMessage
       } else {
         const target = ensureAssistant(`assistant-tool-${msg.id}`, msg.created_at);
         const toolCallId = msg.tool_call_id || `call-${msg.id}`;
-        if (!HUMAN_WAIT_TOOL_NAMES.has(msg.tool_name || 'workbench_tool') && currentChainKey === null) {
-          currentChainKey = toolCallId;
-        }
-        if (currentChainKey !== null) {
-          toolCallToChainKey.set(toolCallId, currentChainKey);
-        }
         const part: DynamicToolUIPart = msg.tool_is_error
           ? {
               type: 'dynamic-tool',
@@ -525,14 +472,6 @@ export class ElectronWorkbenchChatTransport implements ChatTransport<WorkbenchUI
         let lastQuestionId: string | null = null;
         let questionPausedAt: number | null = null;
         let accumulatedHumanWaitMs = 0;
-        const chainDurations: Record<string, number> = {};
-        let currentChainKey: string | null = null;
-        let currentChainStartMs = startedAt;
-        let currentChainHumanWaitMs = 0;
-        let chainClosedByBoundary = false;
-        let lastBoundaryEndMs = startedAt;
-        let activeTextHasNonWhitespace = false;
-        let lastTextEventMs: number | null = null;
         const streamingToolArgs = new Map<string, string>();
         let lastEmittedFilesKey = '';
 
@@ -545,22 +484,13 @@ export class ElectronWorkbenchChatTransport implements ChatTransport<WorkbenchUI
           }
         };
 
-        const finalizeOpenChain = (endMs: number) => {
-          if (currentChainKey !== null) {
-            chainDurations[currentChainKey] = Math.max(1000, endMs - currentChainStartMs - currentChainHumanWaitMs);
-            currentChainKey = null;
-          }
-          currentChainHumanWaitMs = 0;
-        };
-
-        const emitMultiChainMetadata = (activeChainStart?: number) => {
-          if (Object.keys(chainDurations).length === 0) return;
+        const emitTimingMetadata = (pausedAt: number | null) => {
           safeEnqueue({
             type: 'message-metadata',
             messageMetadata: {
               startedAt,
-              chainDurations: { ...chainDurations },
-              ...(activeChainStart !== undefined ? { activeChainStartedAt: activeChainStart } : {}),
+              ...(accumulatedHumanWaitMs > 0 ? { pausedMs: accumulatedHumanWaitMs } : {}),
+              pausedAt,
             } satisfies WorkbenchMessageMetadata,
           });
         };
@@ -569,28 +499,15 @@ export class ElectronWorkbenchChatTransport implements ChatTransport<WorkbenchUI
           if (questionPausedAt === null) return;
           const waitDelta = Math.max(0, resumedAt - questionPausedAt);
           accumulatedHumanWaitMs += waitDelta;
-          if (chainClosedByBoundary) {
-            lastBoundaryEndMs = Math.max(lastBoundaryEndMs, resumedAt);
-            currentChainStartMs = Math.max(currentChainStartMs, resumedAt);
-          } else {
-            currentChainHumanWaitMs += waitDelta;
-          }
           questionPausedAt = null;
+          emitTimingMetadata(null);
         };
 
-        const closeText = (endMs?: number) => {
+        const closeText = () => {
           if (activeTextId) {
-            if (activeTextHasNonWhitespace) {
-              const boundaryMs = endMs ?? lastTextEventMs ?? Date.now();
-              finalizeOpenChain(boundaryMs);
-              chainClosedByBoundary = true;
-              lastBoundaryEndMs = boundaryMs;
-            }
             safeEnqueue({ type: 'text-end', id: activeTextId });
             activeTextId = null;
           }
-          activeTextHasNonWhitespace = false;
-          lastTextEventMs = null;
         };
 
         const closeReasoning = () => {
@@ -633,13 +550,13 @@ export class ElectronWorkbenchChatTransport implements ChatTransport<WorkbenchUI
               if (serverStart !== undefined) {
                 startedAt = serverStart;
                 syncedServerStart = true;
-                if (Object.keys(chainDurations).length === 0 && !chainClosedByBoundary) {
-                  currentChainStartMs = serverStart;
-                  lastBoundaryEndMs = serverStart;
-                }
                 safeEnqueue({
                   type: 'message-metadata',
-                  messageMetadata: { startedAt } satisfies WorkbenchMessageMetadata,
+                  messageMetadata: {
+                    startedAt,
+                    ...(accumulatedHumanWaitMs > 0 ? { pausedMs: accumulatedHumanWaitMs } : {}),
+                    ...(questionPausedAt !== null ? { pausedAt: questionPausedAt } : {}),
+                  } satisfies WorkbenchMessageMetadata,
                 });
               }
             }
@@ -650,12 +567,6 @@ export class ElectronWorkbenchChatTransport implements ChatTransport<WorkbenchUI
                   const delta = typeof evt.payload.delta === 'string' ? evt.payload.delta : '';
                   if (!delta) break;
                   closeText();
-                  if (chainClosedByBoundary) {
-                    chainClosedByBoundary = false;
-                    currentChainStartMs = lastBoundaryEndMs;
-                    currentChainHumanWaitMs = 0;
-                    emitMultiChainMetadata(currentChainStartMs);
-                  }
                   if (!activeReasoningId) {
                     activeReasoningId = `reasoning-${++partCounter}`;
                     safeEnqueue({ type: 'reasoning-start', id: activeReasoningId });
@@ -668,10 +579,6 @@ export class ElectronWorkbenchChatTransport implements ChatTransport<WorkbenchUI
                   const delta = typeof evt.payload.delta === 'string' ? evt.payload.delta : '';
                   if (!delta) break;
                   closeReasoning();
-                  if (delta.trim().length > 0) {
-                    activeTextHasNonWhitespace = true;
-                  }
-                  lastTextEventMs = parseTimestamp(evt.created_at) ?? Date.now();
                   if (!activeTextId) {
                     activeTextId = `text-${++partCounter}`;
                     safeEnqueue({ type: 'text-start', id: activeTextId });
@@ -712,20 +619,6 @@ export class ElectronWorkbenchChatTransport implements ChatTransport<WorkbenchUI
                   closeText();
                   const toolCallId = String(evt.payload.tool_call_id || `tool-${++partCounter}`);
                   const toolName = String(evt.payload.tool_name || 'workbench_tool');
-                  const evtMs = parseTimestamp(evt.created_at) ?? Date.now();
-                  if (HUMAN_WAIT_TOOL_NAMES.has(toolName)) {
-                    finalizeOpenChain(evtMs);
-                    chainClosedByBoundary = true;
-                    lastBoundaryEndMs = evtMs;
-                  } else if (chainClosedByBoundary) {
-                    chainClosedByBoundary = false;
-                    currentChainStartMs = lastBoundaryEndMs;
-                    currentChainHumanWaitMs = 0;
-                    currentChainKey = toolCallId;
-                    emitMultiChainMetadata(currentChainStartMs);
-                  } else if (currentChainKey === null) {
-                    currentChainKey = toolCallId;
-                  }
                   const inputObj =
                     evt.payload.input && typeof evt.payload.input === 'object'
                       ? (evt.payload.input as Record<string, unknown>)
@@ -818,6 +711,7 @@ export class ElectronWorkbenchChatTransport implements ChatTransport<WorkbenchUI
                   closeText();
                   if (questionPausedAt === null) {
                     questionPausedAt = parseTimestamp(evt.created_at) ?? Date.now();
+                    emitTimingMetadata(questionPausedAt);
                   }
                   const question = evt.payload.question as BuiltinAgentPendingQuestion | undefined;
                   if (question?.question_id) {
@@ -876,7 +770,10 @@ export class ElectronWorkbenchChatTransport implements ChatTransport<WorkbenchUI
             const serverPending =
               polled.run.status === 'running' ? (polled.run.pending_question ?? null) : null;
             if (serverPending && serverPending.question_id !== lastQuestionId) {
-              if (questionPausedAt === null) questionPausedAt = Date.now();
+              if (questionPausedAt === null) {
+                questionPausedAt = Date.now();
+                emitTimingMetadata(questionPausedAt);
+              }
               lastQuestionId = serverPending.question_id;
               onPendingQuestionChange?.(appId, profile, serverPending);
               onAgentActivity?.({ appId, phase: 'idle' });
@@ -896,8 +793,7 @@ export class ElectronWorkbenchChatTransport implements ChatTransport<WorkbenchUI
               resumeHumanWait(runEndMs);
               completedOnServer = true;
               closeReasoning();
-              closeText(runEndMs);
-              finalizeOpenChain(runEndMs);
+              closeText();
               if (polled.run.status === 'failed' && polled.run.error && !polled.events.some((e) => e.type === 'run.failed')) {
                 safeEnqueue({ type: 'error', errorText: userFacingErrorMessage(polled.run.error) });
               }
@@ -906,7 +802,6 @@ export class ElectronWorkbenchChatTransport implements ChatTransport<WorkbenchUI
                 stepOpen = false;
               }
               const durationMs = Math.max(1000, runEndMs - runStartMs - accumulatedHumanWaitMs);
-              const hasMultiChains = Object.keys(chainDurations).length > 1;
               safeEnqueue({
                 type: 'finish',
                 finishReason: polled.run.status === 'cancelled' ? 'stop' : polled.run.status === 'failed' ? 'error' : 'stop',
@@ -914,7 +809,8 @@ export class ElectronWorkbenchChatTransport implements ChatTransport<WorkbenchUI
                   startedAt: runStartMs,
                   completedAt: runEndMs,
                   durationMs,
-                  ...(hasMultiChains ? { chainDurations: { ...chainDurations } } : {}),
+                  pausedAt: null,
+                  ...(accumulatedHumanWaitMs > 0 ? { pausedMs: accumulatedHumanWaitMs } : {}),
                 } satisfies WorkbenchMessageMetadata,
               });
               onAgentActivity?.({

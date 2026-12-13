@@ -524,12 +524,29 @@ function messageCreatedIso(msg: unknown, fallbackTimestamp: string): string {
   return fallbackTimestamp;
 }
 
+function collectDeletedContextEntryIds(entries: readonly unknown[]): Set<string> {
+  const edits = new Map<string, unknown>();
+  for (const raw of entries) {
+    if (!raw || typeof raw !== 'object') continue;
+    const entry = raw as { type?: unknown; targetId?: unknown; replacement?: unknown };
+    if (entry.type === 'context_edit' && typeof entry.targetId === 'string' && entry.targetId) {
+      edits.set(entry.targetId, entry.replacement);
+    }
+  }
+  const deleted = new Set<string>();
+  for (const [targetId, replacement] of edits) {
+    if (replacement === null) deleted.add(targetId);
+  }
+  return deleted;
+}
+
 function extractSessionMessages(
   sessionManager: SessionManager,
   latestRunId?: string,
 ): BuiltinAgentSessionMessage[] {
   const entries =
     typeof sessionManager.getBranch === 'function' ? sessionManager.getBranch() : sessionManager.getEntries();
+  const deletedEntryIds = collectDeletedContextEntryIds(entries);
   const messages: BuiltinAgentSessionMessage[] = [];
   let activeExecutionMode: BuiltinAgentExecutionMode | undefined;
   let activeRunId = '';
@@ -658,6 +675,7 @@ function extractSessionMessages(
         rawDetails && typeof rawDetails === 'object' && !Array.isArray(rawDetails)
           ? (rawDetails as Record<string, unknown>)
           : undefined;
+      if (deletedEntryIds.has(entry.id)) continue;
       messages.push({
         id: entry.id,
         role: 'tool',
@@ -675,7 +693,8 @@ function extractSessionMessages(
       continue;
     }
     if (msg.role !== 'user' && msg.role !== 'assistant' && msg.role !== 'system') continue;
-    if (msg.role === 'user') {
+    const isDeleted = deletedEntryIds.has(entry.id);
+    if (!isDeleted && msg.role === 'user') {
       turnIndex += 1;
       currentTurnId = `turn-${turnIndex}`;
       currentTurnRunId = activeRunId;
@@ -705,6 +724,7 @@ function extractSessionMessages(
         });
       }
     }
+    if (isDeleted) continue;
     const images = msg.role === 'user' ? extractMessageImages(msg) : [];
     const rawText = extractMessageText(msg);
     const extractedSkillIds = msg.role === 'user' ? extractSelectedSkillIds(rawText) : [];
@@ -804,12 +824,14 @@ function extractDanglingWorkModeRequest(
 ): { toolCallId: string; request: BuiltinAgentPendingWorkModeRequest } | null {
   const entries =
     typeof sessionManager.getBranch === 'function' ? sessionManager.getBranch() : sessionManager.getEntries();
+  const deletedEntryIds = collectDeletedContextEntryIds(entries);
   const answeredToolCallIds = new Set<string>();
   let lastNonToolResultEntry: (typeof entries)[number] | undefined;
 
   for (let i = entries.length - 1; i >= 0; i -= 1) {
     const entry = entries[i]!;
     if (entry.type !== 'message') continue;
+    if (deletedEntryIds.has(entry.id)) continue;
     const msg = entry.message as { role?: unknown; toolCallId?: unknown };
     if (msg.role === 'toolResult') {
       if (typeof msg.toolCallId === 'string' && msg.toolCallId) {
@@ -854,12 +876,14 @@ function extractDanglingPendingQuestion(
 ): { question: BuiltinAgentPendingQuestion; toolCallId: string } | null {
   const entries =
     typeof sessionManager.getBranch === 'function' ? sessionManager.getBranch() : sessionManager.getEntries();
+  const deletedEntryIds = collectDeletedContextEntryIds(entries);
   const answeredToolCallIds = new Set<string>();
   let lastNonToolResultEntry: (typeof entries)[number] | undefined;
 
   for (let i = entries.length - 1; i >= 0; i -= 1) {
     const entry = entries[i]!;
     if (entry.type !== 'message') continue;
+    if (deletedEntryIds.has(entry.id)) continue;
     const msg = entry.message as { role?: unknown; toolCallId?: unknown };
     if (msg.role === 'toolResult') {
       if (typeof msg.toolCallId === 'string' && msg.toolCallId) {

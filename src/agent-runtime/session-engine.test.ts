@@ -2700,4 +2700,102 @@ describe('builtin agent session-engine multimodal behavior', () => {
     };
     expect(() => parseGeneratedJsonObject('我先检查一下余下的缺料清单', multiFieldSchema)).toThrow();
   });
+
+  it('omits tombstoned assistant error entries removed via context_edit (replacement: null) from getSession', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'seed-session-context-edit-'));
+    try {
+      const dataPath = join(root, 'data');
+      const workspaceDir = join(root, 'workspace');
+      await mkdir(workspaceDir, { recursive: true });
+
+      const config = normalizeBrainConfig(
+        {
+          default_profile_id: 'oai',
+          profiles: [{ id: 'oai', provider: 'openai', model: 'gpt-4o', api_key: 'sk-oai' }],
+        },
+        [],
+      );
+      const memory = new BuiltinMemoryStore(join(dataPath, 'memory', 'state.json'));
+      await memory.initialize('manual');
+      const skills = new BuiltinSkillRegistry(dataPath);
+      await skills.initialize();
+      const modelRuntime = await createBuiltinModelRuntime({ config, dataPath, cloudModels: [] });
+
+      const engine = new BuiltinAgentSessionEngine(
+        dataPath,
+        () => config,
+        async () => modelRuntime,
+        memory,
+        skills,
+        vi.fn(),
+      );
+      await engine.initialize();
+
+      const opened = await engine.openSession({
+        owner_id: 'builtin.workbench',
+        profile: 'workbench-build',
+        context_id: 'workbench-build:app-retry',
+        cwd: workspaceDir,
+      });
+      const openSessionManager = Reflect.get(engine, 'openSessionManager').bind(engine) as (
+        record: unknown,
+        sessionId: string,
+      ) => Promise<SessionManager>;
+      const record = Reflect.get(engine, 'requireContext').call(
+        engine,
+        'builtin.workbench',
+        'workbench-build:app-retry',
+      );
+      const sm = await openSessionManager(record, opened.session_id);
+      const ghostUserEntryId = sm.appendMessage({
+        role: 'user',
+        content: [{ type: 'text', text: '被删除的用户消息' }],
+        timestamp: Date.now() - 6000,
+      } as never);
+      sm.appendContextEdit(ghostUserEntryId, null);
+      sm.appendMessage({
+        role: 'user',
+        content: [{ type: 'text', text: '加个导出功能' }],
+        timestamp: Date.now() - 5000,
+      } as never);
+      const errorEntryId = sm.appendMessage({
+        role: 'assistant',
+        content: [],
+        api: 'openai-completions',
+        provider: 'openai',
+        model: 'gpt-4o',
+        usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+        stopReason: 'error',
+        errorMessage: 'Connection error.: fetch failed (host_service_failed)',
+        timestamp: Date.now() - 4000,
+      } as never);
+      sm.appendContextEdit(errorEntryId, null);
+      sm.appendMessage({
+        role: 'assistant',
+        content: [{ type: 'text', text: '已完成导出功能。' }],
+        api: 'openai-completions',
+        provider: 'openai',
+        model: 'gpt-4o',
+        usage: { input: 10, output: 12, cacheRead: 0, cacheWrite: 0, totalTokens: 22, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+        stopReason: 'stop',
+        timestamp: Date.now() - 1000,
+      } as never);
+
+      const session = await engine.getSession({
+        owner_id: 'builtin.workbench',
+        context_id: 'workbench-build:app-retry',
+        session_id: opened.session_id,
+      });
+      expect(
+        session.messages.map((m) => ({ role: m.role, text: m.text, error: m.error, turn_id: m.turn_id })),
+      ).toEqual([
+        { role: 'user', text: '加个导出功能', error: undefined, turn_id: 'turn-1' },
+        { role: 'assistant', text: '已完成导出功能。', error: undefined, turn_id: 'turn-1' },
+      ]);
+
+      await engine.shutdown();
+    } finally {
+      await rm(root, { recursive: true, force: true }).catch(() => undefined);
+    }
+  });
 });

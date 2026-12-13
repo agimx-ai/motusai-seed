@@ -135,4 +135,85 @@ describe('ChainOfThought live step checklist', () => {
     expect(screen.getByTestId('workbench-steps-card').textContent).toContain('搭建页面');
     expect(screen.queryByText(/更新执行步骤/)).toBeNull();
   });
+
+  it('stops spinning in_progress steps once streaming has ended and renders mid-turn note steps in timeline', () => {
+    const steps: ChainOfThoughtStep[] = [
+      {
+        kind: 'tool',
+        id: 't1',
+        part: makeStepsToolPart('c1', [
+          { title: '确认口径', status: 'done' },
+          { title: '部署云函数', status: 'in_progress' },
+        ]),
+      },
+      { kind: 'tool', id: 't2', part: makeWriteToolPart('c2') },
+      { kind: 'note', id: 'n1', text: '云函数已同步完成，继续更新界面。' },
+      { kind: 'tool', id: 't3', part: makeWriteToolPart('c3') },
+    ];
+
+    const { container } = render(
+      <SeedI18nProvider>
+        <ChainOfThought steps={steps} isStreaming={false} durationMs={15_000} />
+      </SeedI18nProvider>,
+    );
+
+    const card = screen.getByTestId('workbench-steps-card');
+    const items = card.querySelectorAll('li');
+    expect(items[0]?.getAttribute('data-step-status')).toBe('done');
+    expect(items[1]?.getAttribute('data-step-status')).toBe('interrupted');
+    expect(card.querySelectorAll('.animate-spin')).toHaveLength(0);
+
+    // Mid-turn note appears inside the expanded timeline in chronological position
+    expect(screen.queryByText('云函数已同步完成，继续更新界面。')).toBeNull();
+    fireEvent.click(screen.getByText('用时 15s'));
+    expect(screen.getByText('云函数已同步完成，继续更新界面。')).toBeTruthy();
+    expect(container.querySelector('[data-slot="chain-note-step"]')).toBeTruthy();
+
+    // Interrupted ring must not remain active blue
+    const progressRing = container.querySelector('[data-testid="workbench-steps-toggle"] circle:nth-of-type(2)');
+    expect(progressRing?.getAttribute('class')).toContain('stroke-muted-foreground/55');
+  });
+
+  it('freezes live thinking timer and pauses step spinners while waiting on ask_user/present_plan, and ignores notes in step counts', () => {
+    const startedAt = Date.parse('2026-12-13T10:00:00Z');
+    const pausedAt = Date.parse('2026-12-13T10:00:12Z');
+    const steps: ChainOfThoughtStep[] = [
+      {
+        kind: 'tool',
+        id: 't1',
+        part: makeStepsToolPart('c1', [
+          { title: '确认需求', status: 'in_progress' },
+          { title: '构建页面', status: 'pending' },
+        ]),
+      },
+      { kind: 'tool', id: 't2', part: makeWriteToolPart('c2') },
+      { kind: 'note', id: 'n1', text: '先向你确认口径。' },
+      { kind: 'reasoning', id: 'r1', text: 'Waiting for user', streaming: true },
+    ];
+
+    const { container, rerender } = render(
+      <SeedI18nProvider>
+        <ChainOfThought steps={steps} isStreaming={true} isPaused={true} startedAt={startedAt} pausedAt={pausedAt} />
+      </SeedI18nProvider>,
+    );
+
+    expect(screen.getByText(/正在思考 12s/)).toBeTruthy();
+    expect(container.querySelectorAll('.animate-spin')).toHaveLength(0);
+
+    // Transitioning out of paused live stream freezes captured duration at 12s (excluding wait)
+    rerender(
+      <SeedI18nProvider>
+        <ChainOfThought steps={steps} isStreaming={false} startedAt={startedAt} pausedAt={pausedAt} />
+      </SeedI18nProvider>,
+    );
+    expect(screen.getByRole('button', { name: '用时 12s' })).toBeTruthy();
+
+    // Persisted message without stored durationMs counts only real tool steps (1 write), excluding mid-turn note
+    rerender(
+      <SeedI18nProvider>
+        <ChainOfThought key="persisted-no-duration" steps={steps} isStreaming={false} />
+      </SeedI18nProvider>,
+    );
+    expect(screen.getByRole('button', { name: '已完成 1 个步骤' })).toBeTruthy();
+  });
 });

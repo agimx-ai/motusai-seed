@@ -2175,35 +2175,60 @@ export function WorkbenchAssistantPanel({
                       );
                     }
 
-                    type RenderSegment =
-                      | { kind: 'chain'; id: string; steps: ChainOfThoughtStep[]; streaming: boolean }
+                    type InteractionCard =
                       | { kind: 'question'; id: string; part: DynamicToolUIPart }
-                      | { kind: 'plan'; id: string; part: DynamicToolUIPart }
+                      | { kind: 'plan'; id: string; part: DynamicToolUIPart };
+                    type ArtifactCard =
                       | { kind: 'export-file'; id: string; data: ExportedFileCardData }
-                      | { kind: 'action-presentation'; id: string; data: ExtractedActionPresentation }
-                      | { kind: 'text'; id: string; text: string; streaming: boolean };
-                    const segments: RenderSegment[] = [];
+                      | { kind: 'action-presentation'; id: string; data: ExtractedActionPresentation };
+                    type FinalTextSegment = { id: string; text: string; streaming: boolean };
+
+                    let lastProcessPartIndex = -1;
+                    message.parts.forEach((part, partIndex) => {
+                      if (part.type === 'reasoning' || part.type === 'dynamic-tool') {
+                        lastProcessPartIndex = partIndex;
+                      }
+                    });
+
+                    const interactionCards: InteractionCard[] = [];
+                    const chainSteps: ChainOfThoughtStep[] = [];
+                    const artifactCards: ArtifactCard[] = [];
+                    const finalTextParts: FinalTextSegment[] = [];
+                    let initialPlanSteps: string[] | undefined;
 
                     message.parts.forEach((part, partIndex) => {
                       const isLastPart = partIndex === message.parts.length - 1;
                       if (part.type === 'dynamic-tool' && part.toolName === 'present_plan') {
                         if (part.state !== 'input-streaming' && part.state !== 'input-available') {
-                          segments.push({
+                          interactionCards.push({
                             kind: 'plan',
                             id: part.toolCallId || `plan-${partIndex}`,
                             part,
                           });
+                          if (part.state === 'output-available') {
+                            const planInput = part.input as { steps?: unknown } | undefined;
+                            const planOutput = part.output as { status?: unknown; approved?: unknown } | undefined;
+                            if (
+                              (planOutput?.status === 'approved' || planOutput?.approved === true) &&
+                              Array.isArray(planInput?.steps)
+                            ) {
+                              const filtered = planInput.steps.filter(
+                                (item): item is string => typeof item === 'string' && item.trim().length > 0,
+                              );
+                              if (filtered.length > 0) initialPlanSteps = filtered;
+                            }
+                          }
                         }
                       } else if (part.type === 'dynamic-tool' && part.toolName === 'ask_user') {
                         if (part.state !== 'input-streaming' && part.state !== 'input-available') {
-                          segments.push({
+                          interactionCards.push({
                             kind: 'question',
                             id: part.toolCallId || `q-${partIndex}`,
                             part,
                           });
                         }
                       } else if (part.type === 'reasoning' || part.type === 'dynamic-tool') {
-                        const step: ChainOfThoughtStep =
+                        chainSteps.push(
                           part.type === 'reasoning'
                             ? {
                                 kind: 'reasoning',
@@ -2215,23 +2240,12 @@ export function WorkbenchAssistantPanel({
                                 kind: 'tool',
                                 id: part.toolCallId || `t-${partIndex}`,
                                 part,
-                              };
-                        const prev = segments.at(-1);
-                        if (prev && prev.kind === 'chain') {
-                          prev.steps.push(step);
-                          if (isStreamingThisMessage && isLastPart) prev.streaming = true;
-                        } else {
-                          segments.push({
-                            kind: 'chain',
-                            id: `chain-${partIndex}`,
-                            steps: [step],
-                            streaming: isStreamingThisMessage && isLastPart,
-                          });
-                        }
+                              },
+                        );
                         if (part.type === 'dynamic-tool') {
                           const exported = extractExportedFileResult(part);
                           if (exported) {
-                            segments.push({
+                            artifactCards.push({
                               kind: 'export-file',
                               id: `export-${part.toolCallId || partIndex}`,
                               data: exported,
@@ -2239,7 +2253,7 @@ export function WorkbenchAssistantPanel({
                           }
                           const presentation = extractActionPresentation(part);
                           if (presentation) {
-                            segments.push({
+                            artifactCards.push({
                               kind: 'action-presentation',
                               id: `action-pres-${part.toolCallId || partIndex}`,
                               data: presentation,
@@ -2247,26 +2261,33 @@ export function WorkbenchAssistantPanel({
                           }
                         }
                       } else if (part.type === 'text' && part.text.trim()) {
-                        segments.push({
-                          kind: 'text',
-                          id: `text-${partIndex}`,
-                          text: part.text,
-                          streaming: isStreamingThisMessage && isLastPart,
-                        });
+                        if (partIndex < lastProcessPartIndex) {
+                          chainSteps.push({
+                            kind: 'note',
+                            id: `note-${partIndex}`,
+                            text: part.text.trim(),
+                          });
+                        } else {
+                          finalTextParts.push({
+                            id: `text-${partIndex}`,
+                            text: part.text,
+                            streaming: isStreamingThisMessage && isLastPart,
+                          });
+                        }
                       }
                     });
 
-                    if (!segments.length) return null;
+                    const hasChainContent = chainSteps.length > 0;
+                    if (!interactionCards.length && !hasChainContent && !artifactCards.length && !finalTextParts.length) {
+                      return null;
+                    }
 
-                    const visibleChainSegments = segments.filter(
-                      (s): s is Extract<RenderSegment, { kind: 'chain' }> =>
-                        s.kind === 'chain' && (s.streaming || s.steps.some((step) => step.kind === 'tool')),
-                    );
-                    const lastChainId = visibleChainSegments.at(-1)?.id;
-                    const isMultiChain = visibleChainSegments.length > 1;
-                    const assistantCopyText = segments
-                      .filter((seg): seg is Extract<RenderSegment, { kind: 'text' }> => seg.kind === 'text')
-                      .map((seg) => seg.text.trim())
+                    const chainStreaming = isStreamingThisMessage && finalTextParts.length === 0;
+                    const assistantCopyText = (
+                      finalTextParts.length > 0
+                        ? finalTextParts.map((seg) => seg.text.trim())
+                        : message.parts.map((part) => (part.type === 'text' ? part.text.trim() : ''))
+                    )
                       .filter(Boolean)
                       .join('\n\n');
                     const isLatestAssistant = messageIndex === lastAssistantIndex;
@@ -2274,67 +2295,38 @@ export function WorkbenchAssistantPanel({
                     return (
                       <Message key={message.id} from="assistant">
                         <MessageContent from="assistant">
-                          {segments.map((seg, segIndex) => {
-                            if (seg.kind === 'chain') {
-                              const prevSeg = segIndex > 0 ? segments[segIndex - 1] : undefined;
-                              let initialPlanSteps: string[] | undefined;
-                              if (prevSeg?.kind === 'plan' && prevSeg.part.state === 'output-available') {
-                                const planInput = prevSeg.part.input as { steps?: unknown } | undefined;
-                                const planOutput = prevSeg.part.output as { status?: unknown; approved?: unknown } | undefined;
-                                if (planOutput?.status === 'approved' || planOutput?.approved === true) {
-                                  if (Array.isArray(planInput?.steps)) {
-                                    const filtered = planInput.steps.filter(
-                                      (item): item is string => typeof item === 'string' && item.trim().length > 0,
-                                    );
-                                    if (filtered.length > 0) initialPlanSteps = filtered;
-                                  }
-                                }
-                              }
-                              const firstToolId = seg.steps.find(
-                                (s): s is Extract<ChainOfThoughtStep, { kind: 'tool' }> => s.kind === 'tool',
-                              )?.part.toolCallId;
-                              const perChainDurationMs = firstToolId
-                                ? message.metadata?.chainDurations?.[firstToolId]
-                                : undefined;
-                              const chainDurationMs =
-                                perChainDurationMs ??
-                                (!isMultiChain && seg.id === lastChainId ? message.metadata?.durationMs : undefined);
-                              const chainStartedAt =
-                                seg.id === lastChainId
-                                  ? isMultiChain
-                                    ? (message.metadata?.activeChainStartedAt ?? message.metadata?.startedAt)
-                                    : message.metadata?.startedAt
-                                  : undefined;
-                              return (
-                                <ChainOfThought
-                                  key={seg.id}
-                                  steps={seg.steps}
-                                  isStreaming={seg.streaming}
-                                  startedAt={chainStartedAt}
-                                  durationMs={chainDurationMs}
-                                  datasetDisplayNames={datasetDisplayNames}
-                                  initialPlanSteps={initialPlanSteps}
-                                />
-                              );
-                            }
-                            if (seg.kind === 'question') {
-                              return <WorkbenchAnsweredQuestionSummary key={seg.id} part={seg.part} />;
-                            }
-                            if (seg.kind === 'plan') {
-                              return <WorkbenchAnsweredPlanSummary key={seg.id} part={seg.part} />;
-                            }
-                            if (seg.kind === 'export-file') {
-                              return <WorkbenchExportFileCard key={seg.id} data={seg.data} />;
-                            }
-                            if (seg.kind === 'action-presentation') {
-                              return <WorkbenchActionPresentationCard key={seg.id} data={seg.data} appId={appId} />;
-                            }
-                            return (
-                              <MessageResponse key={seg.id} streaming={seg.streaming} loadToolImage={loadToolImage}>
-                                {seg.text}
-                              </MessageResponse>
-                            );
-                          })}
+                          {interactionCards.map((card) =>
+                            card.kind === 'question' ? (
+                              <WorkbenchAnsweredQuestionSummary key={card.id} part={card.part} />
+                            ) : (
+                              <WorkbenchAnsweredPlanSummary key={card.id} part={card.part} />
+                            ),
+                          )}
+                          {hasChainContent && (
+                            <ChainOfThought
+                              steps={chainSteps}
+                              isStreaming={chainStreaming}
+                              isPaused={isStreamingThisMessage && Boolean(pendingQuestion)}
+                              startedAt={message.metadata?.startedAt}
+                              durationMs={message.metadata?.durationMs}
+                              pausedMs={message.metadata?.pausedMs}
+                              pausedAt={message.metadata?.pausedAt}
+                              datasetDisplayNames={datasetDisplayNames}
+                              initialPlanSteps={initialPlanSteps}
+                            />
+                          )}
+                          {artifactCards.map((card) =>
+                            card.kind === 'export-file' ? (
+                              <WorkbenchExportFileCard key={card.id} data={card.data} />
+                            ) : (
+                              <WorkbenchActionPresentationCard key={card.id} data={card.data} appId={appId} />
+                            ),
+                          )}
+                          {finalTextParts.map((seg) => (
+                            <MessageResponse key={seg.id} streaming={seg.streaming} loadToolImage={loadToolImage}>
+                              {seg.text}
+                            </MessageResponse>
+                          ))}
                         </MessageContent>
                         {!isStreamingThisMessage && (
                           <MessageToolbar
