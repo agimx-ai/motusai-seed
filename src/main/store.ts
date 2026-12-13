@@ -43,7 +43,23 @@ type StoredConfig = {
   languagePreference: SeedLanguagePreference;
   themePreference: SeedThemePreference;
   themeBindings: SeedThemeBindings;
+  activeOrganizationSelection?: { userId: string; organizationId: string } | null;
 };
+
+function parseActiveOrganizationSelection(
+  raw: unknown,
+): { userId: string; organizationId: string } | null {
+  if (typeof raw !== 'string' || !raw.trim()) return null;
+  try {
+    const parsed = JSON.parse(raw) as { userId?: unknown; organizationId?: unknown } | null;
+    if (!parsed || typeof parsed !== 'object') return null;
+    const userId = typeof parsed.userId === 'string' ? parsed.userId.trim() : '';
+    const organizationId = typeof parsed.organizationId === 'string' ? parsed.organizationId.trim() : '';
+    return userId && organizationId ? { userId, organizationId } : null;
+  } catch {
+    return null;
+  }
+}
 
 const pluginIdPattern = /^[a-z][a-z0-9-]*(?:\.[a-z0-9-]+)+$/;
 const themeIdPattern = /^[a-z0-9][a-z0-9._-]{0,63}$/;
@@ -99,6 +115,7 @@ const defaults = (): StoredConfig => ({
   languagePreference: 'system',
   themePreference: 'system',
   themeBindings: { light: null, dark: null },
+  activeOrganizationSelection: null,
 });
 
 export class SeedStore {
@@ -304,6 +321,7 @@ export class SeedStore {
           ? (settings.get('theme_preference') as SeedThemePreference)
           : 'system',
       themeBindings: normalizeThemeBindings(settings.get('theme_bindings')),
+      activeOrganizationSelection: parseActiveOrganizationSelection(settings.get('active_organization_id')),
     };
     this.recentAudit = await this.loadRecentAudit();
   }
@@ -507,6 +525,24 @@ export class SeedStore {
     const normalized = normalizeThemeBindings(bindings);
     await this.setSetting('theme_bindings', JSON.stringify(normalized));
     this.value.themeBindings = normalized;
+  }
+  activeOrganizationId(userId?: string): string | null {
+    const selected = this.value.activeOrganizationSelection;
+    if (!selected) return null;
+    if (userId && selected.userId !== userId) return null;
+    return selected.organizationId;
+  }
+  async setActiveOrganizationId(userId: string, organizationId: string | null) {
+    const normalizedUserId = userId.trim();
+    const normalizedOrgId = organizationId?.trim() || null;
+    if (!normalizedUserId || !normalizedOrgId) {
+      await this.setSetting('active_organization_id', undefined);
+      this.value.activeOrganizationSelection = null;
+      return;
+    }
+    const next = { userId: normalizedUserId, organizationId: normalizedOrgId };
+    await this.setSetting('active_organization_id', JSON.stringify(next));
+    this.value.activeOrganizationSelection = next;
   }
   private decodePluginStorage<T>(encrypted: string | undefined): Record<string, T> {
     if (encrypted === undefined) return {};

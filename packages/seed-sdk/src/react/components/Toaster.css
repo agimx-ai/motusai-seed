@@ -121,3 +121,11 @@
   outline: none;
   box-shadow: none;
 }
+
+.seed-toast[data-sonner-toast][data-styled='true'][data-type='loading'] {
+  color: var(--muted-foreground);
+}
+
+.seed-toast[data-sonner-toast][data-styled='true'][data-type='loading'] [data-title] {
+  font-weight: 400;
+}

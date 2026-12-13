@@ -279,7 +279,9 @@ export class SeedRuntime {
   private powerSaveBlockerId: number | null = null;
   private remotePluginCatalog: SeedCatalogPlugin[] = [];
   private debugCatalogOrganizations: SeedDebugCatalogOrganization[] = [];
-  private activeDebugOrganizationId: string | null = null;
+  private activeOrganizationId: string | null = null;
+  private userOwnOrganizationId: string | null = null;
+  private userOwnOrganizationProbedForUserId: string | null = null;
   private pluginCatalogStatus: SeedSnapshot['pluginCatalogStatus'] = 'loading';
   private pluginCatalogError: string | undefined;
   private installedPluginsStatus: SeedSnapshot['installedPluginsStatus'] = 'loading';
@@ -341,9 +343,6 @@ export class SeedRuntime {
     expiresAt: number;
     result: import('../shared/contracts').WorkbenchDatasetCatalogResult;
   } | null = null;
-  private activeWorkbenchCloudPluginId: string | null = null;
-  private readonly mentionedDatasetProviders = new Map<string, string>();
-  private readonly appDatasetProviders = new Map<string, string>();
   private readonly pluginSnapshotCache?: PluginRuntimeSnapshotCache;
   private readonly nativeHost: NativePluginManager;
   private readonly pluginViewHosts = new Map<string, SeedPluginViewHost>();
@@ -1887,7 +1886,8 @@ export class SeedRuntime {
       ...(this.isPlatformStaff() && (this.debugCatalogOrganizations?.length ?? 0) > 0
         ? { catalogOrganizations: this.debugCatalogOrganizations }
         : {}),
-      ...(this.isPlatformStaff() ? { pluginDebugOrganizationId: this.activeDebugOrganizationId ?? null } : {}),
+      activeOrganizationId: this.activeOrganizationId ?? null,
+      activeOrganization: this.resolveActiveOrganization(),
       pluginCatalogStatus: this.pluginCatalogStatus,
       pluginUpdates: this.pluginUpdates?.snapshot(),
       ...(this.pluginCatalogError ? { pluginCatalogError: this.pluginCatalogError } : {}),
@@ -2093,7 +2093,9 @@ export class SeedRuntime {
     this.entitlementExpiresAt = 0;
     this.remotePluginCatalog = [];
     this.debugCatalogOrganizations = [];
-    this.activeDebugOrganizationId = null;
+    this.activeOrganizationId = null;
+    this.userOwnOrganizationId = null;
+    this.userOwnOrganizationProbedForUserId = null;
     await this.syncWorkbenchScope();
     this.remotePluginCatalogNextCursor = null;
     this.startupPluginsReady = Promise.resolve();
@@ -2836,7 +2838,9 @@ export class SeedRuntime {
     this.pluginManagedEntitlements.clear();
     this.appliedManagedSignatures.clear();
     this.debugCatalogOrganizations = [];
-    this.activeDebugOrganizationId = null;
+    this.activeOrganizationId = null;
+    this.userOwnOrganizationId = null;
+    this.userOwnOrganizationProbedForUserId = null;
     await this.syncWorkbenchScope();
     this.remotePluginCatalog = this.remotePluginCatalog.filter((plugin) => plugin.visibility === 'public');
     for (const [id, plugin] of this.verifiedCatalogPlugins) {
@@ -2873,6 +2877,208 @@ export class SeedRuntime {
     }
   }
 
+  private async fetchEntitlementsRaw(
+    marketUrl: string,
+    accessToken: string,
+    pluginIds: string[],
+    debugOrgId?: string | null,
+  ) {
+    const endpoint = new URL(marketUrl);
+    endpoint.pathname = endpoint.pathname.replace(/\/plugins$/, '/entitlements');
+    const response = await fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        Accept: 'application/json',
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${accessToken}`,
+      },
+      body: JSON.stringify({
+        plugin_ids: pluginIds,
+        include_managed_config: true,
+        ...(debugOrgId ? { debug_org_id: debugOrgId } : {}),
+      }),
+      redirect: 'error',
+    });
+    if (!response.ok) throw new Error(`无法确认插件使用权限（${response.status}）。`);
+    return entitlementResponseSchema.parse(await response.json());
+  }
+
+  private async runLegacyOrgPluginMigrations(
+    installed: SeedInstalledPlugin[],
+    primaryOrgIdByPackageId: ReadonlyMap<string, string>,
+  ): Promise<boolean> {
+    let migratedAny = false;
+    if (
+      typeof this.pluginInstaller.migrateLegacyPluginId === 'function' &&
+      typeof this.store.legacyOrgPluginMigratedAt === 'function' &&
+      typeof this.store.pluginConfigurationEntries === 'function'
+    ) {
+      const inFlight = (this.legacyOrgMigrationsInFlight ??= new Map());
+      const userDataPath = this.pluginInstaller.root ? dirname(this.pluginInstaller.root) : app.getPath('userData');
+      for (const plugin of installed) {
+        if (parseOrgPluginInstanceId(plugin.id)) continue;
+        const primaryOrgId = primaryOrgIdByPackageId.get(plugin.id);
+        if (!primaryOrgId) continue;
+        const targetId = formatOrgPluginInstanceId(plugin.id, primaryOrgId);
+        try {
+          let work = inFlight.get(plugin.id);
+          if (!work) {
+            work = migrateLegacyOrgPlugin({
+              userDataPath,
+              legacyId: plugin.id,
+              targetId,
+              installer: this.pluginInstaller,
+              store: this.store,
+            }).finally(() => {
+              if (inFlight.get(plugin.id) === work) {
+                inFlight.delete(plugin.id);
+              }
+            });
+            inFlight.set(plugin.id, work);
+          }
+          const migrated = await work;
+          if (migrated.migrated) migratedAny = true;
+        } catch (error) {
+          console.warn(`[plugin-migration] Failed migrating legacy org plugin ${plugin.id} -> ${targetId}:`, error);
+        }
+      }
+    }
+    return migratedAny;
+  }
+
+  private async runLegacyWorkbenchOrgMigration(targetOrgId: string | null): Promise<void> {
+    if (!targetOrgId || typeof this.store.legacyWorkbenchOrgMigratedAt !== 'function') return;
+    if (!this.pluginInstaller?.root && typeof app?.getPath !== 'function') return;
+    const userDataPath = this.pluginInstaller?.root ? dirname(this.pluginInstaller.root) : app.getPath('userData');
+    try {
+      if (!this.legacyWorkbenchMigrationInFlight) {
+        this.legacyWorkbenchMigrationInFlight = migrateLegacyWorkbenchesToOrg({
+          userDataPath,
+          organizationId: targetOrgId,
+          store: this.store,
+        }).finally(() => {
+          this.legacyWorkbenchMigrationInFlight = null;
+        });
+      }
+      await this.legacyWorkbenchMigrationInFlight;
+    } catch (error) {
+      console.warn(`[workbench-migration] Failed migrating legacy workbenches to org ${targetOrgId}:`, error);
+    }
+  }
+
+  private async resolveStaffActiveOrganizationBeforeCatalog(): Promise<void> {
+    if (!this.isPlatformStaff() || !this.user) return;
+    const distribution = await this.currentDistribution();
+    const availableOrgs = this.debugCatalogOrganizations ?? [];
+    const availableIds = new Set(availableOrgs.map((org) => org.id));
+    const savedRaw =
+      typeof this.store.activeOrganizationId === 'function'
+        ? this.store.activeOrganizationId(this.user.id)
+        : null;
+    const savedOrgId = savedRaw && availableIds.has(savedRaw) ? savedRaw : null;
+
+    const hasExplicitMembershipInfo = availableOrgs.some((org) => typeof org.isMember === 'boolean');
+    const memberOrgs = availableOrgs.filter((org) => org.isMember === true);
+    const memberOrgIds = new Set(memberOrgs.map((org) => org.id));
+
+    const installed = await this.pluginInstaller.listInstalled().catch(() => [] as SeedInstalledPlugin[]);
+    const hasUnmigratedBarePlugin =
+      typeof this.store.legacyOrgPluginMigratedAt === 'function' &&
+      installed.some((plugin) => !parseOrgPluginInstanceId(plugin.id));
+    const workbenchMigratedAt =
+      typeof this.store.legacyWorkbenchOrgMigratedAt === 'function'
+        ? await this.store.legacyWorkbenchOrgMigratedAt().catch(() => 'checked')
+        : 'skipped';
+
+    if (hasExplicitMembershipInfo && memberOrgs.length === 0) {
+      // Zero-org staff must never migrate unscoped legacy workbenches/plugins into a client organization.
+      this.userOwnOrganizationId = null;
+      this.userOwnOrganizationProbedForUserId = this.user.id;
+    } else {
+      const needsOwnOrgProbe =
+        this.userOwnOrganizationProbedForUserId !== this.user.id &&
+        (!savedOrgId || hasUnmigratedBarePlugin || !workbenchMigratedAt);
+
+      if (needsOwnOrgProbe && distribution.market_url) {
+        try {
+          const accessToken = await this.cloudAccessToken();
+          const requestIds = Array.from(new Set(installed.map((plugin) => basePackageIdOf(plugin.id))));
+          const probeResult = await this.fetchEntitlementsRaw(distribution.market_url, accessToken, requestIds);
+          if (!this.user || this.store.cloudSession()?.accessToken !== accessToken) return;
+          const connectorBaseIds = new Set<string>();
+          for (const plugin of this.runtimePlugins ?? []) {
+            const caps = this.pluginCapabilityCatalog?.capabilities?.(plugin) ?? [];
+            if (caps.some((cap) => cap.id === 'workbench_cloud')) {
+              connectorBaseIds.add(basePackageIdOf(plugin.package_id));
+            }
+          }
+          if (typeof this.findEnterpriseConnectorPlugins === 'function') {
+            try {
+              for (const plugin of this.findEnterpriseConnectorPlugins('workbench_cloud') ?? []) {
+                connectorBaseIds.add(basePackageIdOf(plugin.package_id));
+              }
+            } catch {
+              // Ignore stubbed capability lookup errors during cold boot
+            }
+          }
+          const primaryOrgIdByPackageId = new Map<string, string>();
+          let workbenchCloudOrgId: string | null = null;
+          let multiGrantOrgId: string | null = null;
+          let firstOwnOrgId: string | null = null;
+          for (const item of probeResult.items) {
+            if (item.visibility !== 'organization' || !item.authorized) continue;
+            const grants = item.organization_grants?.length
+              ? item.organization_grants
+              : item.managed_config
+                ? [{ organization: item.organization, managed_config: item.managed_config }]
+                : [];
+            const matchedGrant = hasExplicitMembershipInfo
+              ? grants.find((grant) => memberOrgIds.has(grant.managed_config.organization_id))
+              : grants[0];
+            const grantOrgId =
+              matchedGrant?.managed_config.organization_id ??
+              (!hasExplicitMembershipInfo ? (item.organization?.id ?? null) : null);
+            if (!grantOrgId) continue;
+            if (!workbenchCloudOrgId && connectorBaseIds.has(item.plugin_id)) {
+              workbenchCloudOrgId = grantOrgId;
+            }
+            if (!multiGrantOrgId && (item.organization_grants?.length ?? 0) > 1) {
+              multiGrantOrgId = grantOrgId;
+            }
+            if (!firstOwnOrgId) firstOwnOrgId = grantOrgId;
+            if (!primaryOrgIdByPackageId.has(item.plugin_id)) {
+              primaryOrgIdByPackageId.set(item.plugin_id, grantOrgId);
+            }
+          }
+          const resolvedOwnOrgId =
+            workbenchCloudOrgId ?? multiGrantOrgId ?? firstOwnOrgId ?? (hasExplicitMembershipInfo ? (memberOrgs[0]?.id ?? null) : null);
+          this.userOwnOrganizationId = resolvedOwnOrgId;
+          this.userOwnOrganizationProbedForUserId = this.user.id;
+          if (resolvedOwnOrgId) {
+            await this.runLegacyOrgPluginMigrations(installed, primaryOrgIdByPackageId);
+            await this.runLegacyWorkbenchOrgMigration(resolvedOwnOrgId);
+          }
+        } catch {
+          // Best-effort probe; keep saved/first organization fallback below if offline or transient error.
+        }
+      }
+    }
+
+    const currentIfAvailable =
+      this.activeOrganizationId && availableIds.has(this.activeOrganizationId) ? this.activeOrganizationId : null;
+    const ownIfAvailable =
+      this.userOwnOrganizationId && availableIds.has(this.userOwnOrganizationId) ? this.userOwnOrganizationId : null;
+    const nextOrgId = currentIfAvailable ?? savedOrgId ?? ownIfAvailable ?? availableOrgs[0]?.id ?? null;
+    const orgChanged = nextOrgId !== (this.activeOrganizationId ?? null);
+    this.activeOrganizationId = nextOrgId;
+    if (!currentIfAvailable && nextOrgId && nextOrgId !== savedOrgId && typeof this.store.setActiveOrganizationId === 'function') {
+      await this.store.setActiveOrganizationId(this.user.id, nextOrgId);
+    }
+    if (orgChanged) {
+      await this.syncWorkbenchScope();
+    }
+  }
+
   private async readInstalledEntitlements() {
     const distribution = await this.currentDistribution();
     if (!distribution.market_url || !this.user) {
@@ -2890,24 +3096,14 @@ export class SeedRuntime {
     const requestPluginIds = Array.from(
       new Set([...installed.map((plugin) => basePackageIdOf(plugin.id)), ...devBaseIdSet]),
     );
-    const endpoint = new URL(distribution.market_url);
-    endpoint.pathname = endpoint.pathname.replace(/\/plugins$/, '/entitlements');
+    const staffDebugOrgId = this.isPlatformStaff() ? this.activeOrganizationId : null;
     const accessToken = await this.cloudAccessToken();
-    const response = await fetch(endpoint, {
-      method: 'POST',
-      headers: {
-        Accept: 'application/json',
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${accessToken}`,
-      },
-      body: JSON.stringify({
-        plugin_ids: requestPluginIds,
-        include_managed_config: true,
-      }),
-      redirect: 'error',
-    });
-    if (!response.ok) throw new Error(`无法确认插件使用权限（${response.status}）。`);
-    const result = entitlementResponseSchema.parse(await response.json());
+    const result = await this.fetchEntitlementsRaw(
+      distribution.market_url,
+      accessToken,
+      requestPluginIds,
+      staffDebugOrgId,
+    );
     if (!this.user || this.store.cloudSession()?.accessToken !== accessToken) return;
     const previousSignatures = new Map(
       [...(this.pluginManagedEntitlements?.entries() ?? [])].map(([id, entry]) => [id, entry.signature]),
@@ -2921,7 +3117,7 @@ export class SeedRuntime {
     }> = [];
     const nextManaged = new Map<string, CachedManagedEntitlement>();
     const primaryOrgIdByPackageId = new Map<string, string>();
-    const grantCountsByPackageId = new Map<string, number>();
+    let detectedNonStaffOrgId: string | null = null;
     for (const item of result.items) {
       if (item.visibility === 'public') {
         expandedEntitlements.push({
@@ -2955,10 +3151,13 @@ export class SeedRuntime {
             ]
           : [];
       for (const grant of grants) {
+        if (staffDebugOrgId && grant.managed_config.organization_id !== staffDebugOrgId) continue;
+        if (!this.isPlatformStaff() && !detectedNonStaffOrgId) {
+          detectedNonStaffOrgId = grant.managed_config.organization_id;
+        }
         const instanceId = formatOrgPluginInstanceId(item.plugin_id, grant.managed_config.organization_id);
         if (!primaryOrgIdByPackageId.has(item.plugin_id)) {
           primaryOrgIdByPackageId.set(item.plugin_id, grant.managed_config.organization_id);
-          grantCountsByPackageId.set(item.plugin_id, grants.length);
         }
         nextAuthorized.add(instanceId);
         expandedEntitlements.push({
@@ -3002,95 +3201,19 @@ export class SeedRuntime {
       }
     }
     let migratedAny = false;
-    if (
-      !this.activeDebugOrganizationId &&
-      typeof this.pluginInstaller.migrateLegacyPluginId === 'function' &&
-      typeof this.store.legacyOrgPluginMigratedAt === 'function' &&
-      typeof this.store.pluginConfigurationEntries === 'function'
-    ) {
-      const inFlight = (this.legacyOrgMigrationsInFlight ??= new Map());
-      const userDataPath = this.pluginInstaller.root ? dirname(this.pluginInstaller.root) : app.getPath('userData');
-      for (const plugin of installed) {
-        if (parseOrgPluginInstanceId(plugin.id)) continue;
-        const primaryOrgId = primaryOrgIdByPackageId.get(plugin.id);
-        if (!primaryOrgId) continue;
-        const targetId = formatOrgPluginInstanceId(plugin.id, primaryOrgId);
-        try {
-          let work = inFlight.get(plugin.id);
-          if (!work) {
-            work = migrateLegacyOrgPlugin({
-              userDataPath,
-              legacyId: plugin.id,
-              targetId,
-              installer: this.pluginInstaller,
-              store: this.store,
-            }).finally(() => {
-              if (inFlight.get(plugin.id) === work) {
-                inFlight.delete(plugin.id);
-              }
-            });
-            inFlight.set(plugin.id, work);
-          }
-          const migrated = await work;
-          if (migrated.migrated) migratedAny = true;
-        } catch (error) {
-          console.warn(`[plugin-migration] Failed migrating legacy org plugin ${plugin.id} -> ${targetId}:`, error);
-        }
+    if (!this.isPlatformStaff()) {
+      this.userOwnOrganizationId = detectedNonStaffOrgId;
+      const scopeChanged = (this.activeOrganizationId ?? null) !== detectedNonStaffOrgId;
+      this.activeOrganizationId = detectedNonStaffOrgId;
+      migratedAny = await this.runLegacyOrgPluginMigrations(installed, primaryOrgIdByPackageId);
+      if (detectedNonStaffOrgId) {
+        await this.runLegacyWorkbenchOrgMigration(detectedNonStaffOrgId);
       }
-    }
-    if (!this.user || this.store.cloudSession()?.accessToken !== accessToken) return;
-    if (
-      !this.activeDebugOrganizationId &&
-      typeof this.store.legacyWorkbenchOrgMigratedAt === 'function' &&
-      primaryOrgIdByPackageId.size > 0
-    ) {
-      const resolvePrimaryCompanyOrgId = (): string | undefined => {
-        if (typeof this.findEnterpriseConnectorPlugins === 'function') {
-          for (const capId of ['workbench_cloud', 'enterprise_data'] as const) {
-            for (const connector of this.findEnterpriseConnectorPlugins(capId)) {
-              const matched = primaryOrgIdByPackageId.get(basePackageIdOf(connector.package_id));
-              if (matched) return matched;
-            }
-          }
-        }
-        const orgVotes = new Map<string, number>();
-        const orgMaxGrants = new Map<string, number>();
-        for (const [pkgId, orgId] of primaryOrgIdByPackageId) {
-          orgVotes.set(orgId, (orgVotes.get(orgId) ?? 0) + 1);
-          orgMaxGrants.set(orgId, Math.max(orgMaxGrants.get(orgId) ?? 0, grantCountsByPackageId.get(pkgId) ?? 0));
-        }
-        let bestOrgId: string | undefined;
-        let bestVotes = -1;
-        let bestGrants = -1;
-        for (const [orgId, votes] of orgVotes) {
-          const grantsCount = orgMaxGrants.get(orgId) ?? 0;
-          if (votes > bestVotes || (votes === bestVotes && grantsCount > bestGrants)) {
-            bestOrgId = orgId;
-            bestVotes = votes;
-            bestGrants = grantsCount;
-          }
-        }
-        return bestOrgId;
-      };
-
-      const primaryCompanyOrgId = resolvePrimaryCompanyOrgId();
-      if (primaryCompanyOrgId) {
-        const userDataPath = this.pluginInstaller?.root ? dirname(this.pluginInstaller.root) : app.getPath('userData');
-        try {
-          if (!this.legacyWorkbenchMigrationInFlight) {
-            this.legacyWorkbenchMigrationInFlight = migrateLegacyWorkbenchesToOrg({
-              userDataPath,
-              organizationId: primaryCompanyOrgId,
-              store: this.store,
-            }).finally(() => {
-              this.legacyWorkbenchMigrationInFlight = null;
-            });
-          }
-          await this.legacyWorkbenchMigrationInFlight;
-        } catch (error) {
-          console.warn(`[workbench-migration] Failed migrating legacy workbenches to org ${primaryCompanyOrgId}:`, error);
-        }
+      if (scopeChanged) {
+        await this.syncWorkbenchScope();
       }
+    } else if (!staffDebugOrgId) {
+      migratedAny = await this.runLegacyOrgPluginMigrations(installed, primaryOrgIdByPackageId);
     }
     if (!this.user || this.store.cloudSession()?.accessToken !== accessToken) return;
     const effectiveInstalled = migratedAny ? await this.pluginInstaller.listInstalled() : installed;
@@ -3367,12 +3490,32 @@ export class SeedRuntime {
     return this.user?.role === 'admin' || this.user?.role === 'developer';
   }
 
+  private resolveActiveOrganization(): { id: string; name: string } | null {
+    const activeId = this.activeOrganizationId?.trim();
+    if (!activeId) return null;
+    const debugMatch = this.debugCatalogOrganizations?.find((org) => org.id === activeId);
+    if (debugMatch) return { id: debugMatch.id, name: debugMatch.name };
+    for (const managed of this.pluginManagedEntitlements?.values() ?? []) {
+      if (managed.organizationId === activeId && managed.organizationName?.trim()) {
+        return { id: activeId, name: managed.organizationName.trim() };
+      }
+    }
+    for (const installed of this.installedPlugins ?? []) {
+      if (installed.organization?.id === activeId && installed.organization.name?.trim()) {
+        return { id: activeId, name: installed.organization.name.trim() };
+      }
+    }
+    for (const item of this.remotePluginCatalog ?? []) {
+      if (item.organization?.id === activeId && item.organization.name?.trim()) {
+        return { id: activeId, name: item.organization.name.trim() };
+      }
+    }
+    return { id: activeId, name: activeId };
+  }
+
   private async readDebugCatalogOrganizations(): Promise<void> {
     if (!this.isPlatformStaff()) {
-      const scopeChanged = Boolean(this.activeDebugOrganizationId);
       this.debugCatalogOrganizations = [];
-      this.activeDebugOrganizationId = null;
-      if (scopeChanged) await this.syncWorkbenchScope();
       return;
     }
     const distribution = await this.currentDistribution();
@@ -3386,13 +3529,6 @@ export class SeedRuntime {
     const parsed = seedDebugOrganizationsResponseSchema.parse(await response.json());
     if (!this.user || this.store.cloudSession()?.accessToken !== accessToken) return;
     this.debugCatalogOrganizations = parsed.items;
-    if (
-      this.activeDebugOrganizationId &&
-      !parsed.items.some((org) => org.id === this.activeDebugOrganizationId)
-    ) {
-      this.activeDebugOrganizationId = null;
-      await this.syncWorkbenchScope();
-    }
   }
 
   private async fetchPluginCatalog(search = '', cursor?: string): Promise<SeedCatalogPage> {
@@ -3406,6 +3542,9 @@ export class SeedRuntime {
     if (search.trim()) query.set('query', search.trim());
     query.set('client_version', app.getVersion());
     if (cursor) query.set('cursor', cursor);
+    if (this.isPlatformStaff() && this.activeOrganizationId) {
+      query.set('debug_org_id', this.activeOrganizationId);
+    }
     const catalogUrl = pluginCatalogV2Url(distribution.market_url);
     for (const [key, value] of query) catalogUrl.searchParams.set(key, value);
     const accessToken = await this.cloudAccessToken();
@@ -3528,11 +3667,9 @@ export class SeedRuntime {
   private async readPluginCatalog(options: { refreshEntitlements?: boolean }) {
     if (this.isPlatformStaff()) {
       await this.readDebugCatalogOrganizations().catch(() => undefined);
+      await this.resolveStaffActiveOrganizationBeforeCatalog();
     } else {
-      const scopeChanged = Boolean(this.activeDebugOrganizationId);
       this.debugCatalogOrganizations = [];
-      this.activeDebugOrganizationId = null;
-      if (scopeChanged) await this.syncWorkbenchScope();
     }
     const items: SeedCatalogPlugin[] = [];
     const visited = new Set<string>();
@@ -3558,16 +3695,41 @@ export class SeedRuntime {
     return this.remotePluginCatalog;
   }
 
-  async setPluginDebugOrganization(organizationId: string | null) {
-    const nextId = organizationId?.trim() || null;
-    if (nextId && !this.isPlatformStaff()) {
-      throw new Error('仅平台管理员或开发者支持切换组织调试视角。');
+  async setActiveOrganization(organizationId: string) {
+    const nextId = organizationId.trim();
+    if (!this.isPlatformStaff()) {
+      throw new Error('仅平台管理员或开发者支持切换当前组织。');
     }
-    if (nextId === (this.activeDebugOrganizationId ?? null)) return;
-    this.activeDebugOrganizationId = nextId;
+    if (!nextId) {
+      throw new Error('请选择有效的目标组织。');
+    }
+    if (!this.debugCatalogOrganizations.some((org) => org.id === nextId)) {
+      await this.readDebugCatalogOrganizations().catch(() => undefined);
+    }
+    if (!this.debugCatalogOrganizations.some((org) => org.id === nextId)) {
+      throw new Error('所选组织不存在或暂无权限访问。');
+    }
+    if (nextId === (this.activeOrganizationId ?? null)) return;
+    const previousOrgId = this.activeOrganizationId ?? null;
+    this.activeOrganizationId = nextId;
     this.workbenchDatasetCatalogCache = null;
+    this.workbenchNotifications?.clear?.();
     await this.syncWorkbenchScope();
-    await this.publishSnapshot();
+    try {
+      await this.refreshPluginCatalog({ refreshEntitlements: true });
+    } catch (error) {
+      this.activeOrganizationId = previousOrgId;
+      this.workbenchDatasetCatalogCache = null;
+      await this.syncWorkbenchScope().catch(() => undefined);
+      await this.publishSnapshot().catch(() => undefined);
+      throw error;
+    }
+    if (this.user && typeof this.store.setActiveOrganizationId === 'function') {
+      await this.store.setActiveOrganizationId(this.user.id, nextId);
+    }
+    if (typeof this.syncWorkbenchDataCatalogBestEffort === 'function') {
+      await this.syncWorkbenchDataCatalogBestEffort(2000);
+    }
   }
 
   private updatePluginsAfterStartup() {
@@ -5484,14 +5646,19 @@ export class SeedRuntime {
 
   private findEnterpriseConnectorPlugins(capabilityId = 'enterprise_data'): SeedPluginRuntimeDefinition[] {
     const scopeOrgId = this.activeWorkbenchScopeId();
-    return this.runtimePlugins.filter(
-      (plugin) =>
+    return this.runtimePlugins.filter((plugin) => {
+      const pluginOrgId =
+        this.pluginManagedEntitlements?.get(plugin.package_id)?.organizationId ??
+        this.installedPlugins?.find((item) => item.id === plugin.package_id)?.organization?.id ??
+        parseOrgPluginInstanceId(plugin.package_id)?.organizationId;
+      return (
         this.pluginIsAuthorized(plugin.package_id) &&
-        (!scopeOrgId || parseOrgPluginInstanceId(plugin.package_id)?.organizationId === scopeOrgId) &&
+        (!scopeOrgId || pluginOrgId === scopeOrgId) &&
         this.pluginCapabilityCatalog
           .capabilities(plugin)
-          .some((cap) => cap.id === capabilityId || (capabilityId === 'enterprise_data' && cap.id === 'business_cloud')),
-    );
+          .some((cap) => cap.id === capabilityId || (capabilityId === 'enterprise_data' && cap.id === 'business_cloud'))
+      );
+    });
   }
 
   private resolveEnterpriseConnectorMetas(
@@ -5550,61 +5717,13 @@ export class SeedRuntime {
 
   private findEnterpriseConnectorPlugin(
     capabilityId = 'enterprise_data',
-    datasetId?: string,
+    _datasetId?: string,
     options?: { providerPluginId?: string; preferredProviderPluginId?: string; appId?: string },
   ): SeedPluginRuntimeDefinition | undefined {
     const candidates = this.findEnterpriseConnectorPlugins(capabilityId);
-    if (capabilityId === 'workbench_cloud') {
-      if (options?.providerPluginId) {
-        return candidates.find((plugin) => plugin.package_id === options.providerPluginId);
-      }
-      if (this.activeWorkbenchCloudPluginId) {
-        const selected = candidates.find((plugin) => plugin.package_id === this.activeWorkbenchCloudPluginId);
-        if (selected) return selected;
-      }
-      return candidates[0];
-    }
-
-    const findCandidate = (pluginId?: string) =>
-      pluginId ? candidates.find((plugin) => plugin.package_id === pluginId) : undefined;
-    const providerOwnsDataset = (providerId: string) => {
-      const dsList = this.workbenchDatasetCatalogCache?.result.datasets;
-      if (!dsList?.length || !datasetId) return true;
-      return dsList.some((d) => d.datasetId === datasetId && d.providerPluginId === providerId);
-    };
-
     if (options?.providerPluginId) {
-      return findCandidate(options.providerPluginId);
+      return candidates.find((plugin) => plugin.package_id === options.providerPluginId);
     }
-
-    if (options?.appId && datasetId) {
-      const appHint = this.appDatasetProviders?.get(`${options.appId}:${datasetId}`);
-      if (appHint && providerOwnsDataset(appHint)) {
-        const matched = findCandidate(appHint);
-        if (matched) return matched;
-      }
-    }
-
-    if (options?.preferredProviderPluginId && datasetId && providerOwnsDataset(options.preferredProviderPluginId)) {
-      const matched = findCandidate(options.preferredProviderPluginId);
-      if (matched) return matched;
-    }
-
-    if (datasetId) {
-      const mentionHint = this.mentionedDatasetProviders?.get(datasetId);
-      if (mentionHint && providerOwnsDataset(mentionHint)) {
-        const matched = findCandidate(mentionHint);
-        if (matched) return matched;
-      }
-      const catalogMatch = this.workbenchDatasetCatalogCache?.result.datasets.find(
-        (d) => d.datasetId === datasetId,
-      )?.providerPluginId;
-      if (catalogMatch) {
-        const matched = findCandidate(catalogMatch);
-        if (matched) return matched;
-      }
-    }
-
     return candidates[0];
   }
 
@@ -5959,6 +6078,9 @@ export class SeedRuntime {
   }
 
   private async syncWorkbenchDataCatalogBestEffort(timeoutMs = 3500): Promise<void> {
+    if (!Array.isArray(this.runtimePlugins) || !this.pluginCapabilityCatalog) {
+      return;
+    }
     if (this.workbenchDatasetCatalogCache && this.workbenchDatasetCatalogCache.expiresAt > Date.now()) {
       return;
     }
@@ -6243,11 +6365,10 @@ export class SeedRuntime {
       const matched = cloudPlugins.find((item) => item.package_id === requestedPluginId);
       if (!matched) {
         throw Object.assign(
-          new Error('未找到可用的目标企业云端连接器插件。'),
+          new Error('当前组织未安装或未启用目标企业云端连接器插件。'),
           { code: 'workbench_cloud_unavailable' },
         );
       }
-      this.activeWorkbenchCloudPluginId = matched.package_id;
       const providers = this.resolveEnterpriseConnectorMetas(cloudPlugins, locale);
       return {
         available: true,
@@ -6874,7 +6995,7 @@ export class SeedRuntime {
   }
 
   private activeWorkbenchScopeId(): string | null {
-    return this.isPlatformStaff() ? (this.activeDebugOrganizationId ?? null) : null;
+    return this.activeOrganizationId ?? null;
   }
 
   private workbenchAssistantScopePrefix(): string {
@@ -6885,9 +7006,6 @@ export class SeedRuntime {
   private async syncWorkbenchScope(): Promise<void> {
     const nextScope = this.activeWorkbenchScopeId();
     this.workbenchDatasetCatalogCache = null;
-    this.activeWorkbenchCloudPluginId = null;
-    this.mentionedDatasetProviders?.clear?.();
-    this.appDatasetProviders?.clear?.();
     this.workbenchCopilotState?.clear?.();
     this.workbenchAppNames?.clear?.();
     if (Array.isArray(this.workbenchTrayApps)) {
@@ -7070,16 +7188,6 @@ export class SeedRuntime {
     attachments?: import('../shared/contracts').WorkbenchBuildAttachment[];
     stylePrompt?: string;
   }) {
-    if (Array.isArray(input.attachments)) {
-      for (const att of input.attachments) {
-        if (att?.kind === 'dataset' && att.datasetId && att.providerPluginId) {
-          this.mentionedDatasetProviders?.set(att.datasetId, att.providerPluginId);
-          if (input.appId?.trim()) {
-            this.appDatasetProviders?.set(`${input.appId.trim()}:${att.datasetId}`, att.providerPluginId);
-          }
-        }
-      }
-    }
     const profile = input.profile ?? 'workbench-build';
     const contextId = this.workbenchAssistantContextId(input.appId, profile);
     const [opened] = await Promise.all([
@@ -7152,13 +7260,6 @@ export class SeedRuntime {
     text: string;
     attachments?: import('../shared/agent-runtime').WorkbenchBuildAttachment[];
   }) {
-    if (Array.isArray(input.attachments)) {
-      for (const att of input.attachments) {
-        if (att?.kind === 'dataset' && att.datasetId && att.providerPluginId) {
-          this.mentionedDatasetProviders?.set(att.datasetId, att.providerPluginId);
-        }
-      }
-    }
     return (await this.agentRuntime.call({
       type: 'runs.steer',
       owner_id: 'builtin.workbench',
@@ -7348,7 +7449,6 @@ export class SeedRuntime {
   }
 
   private agentToolProviderPriority(pluginId: string): number {
-    if (this.activeWorkbenchCloudPluginId && pluginId === this.activeWorkbenchCloudPluginId) return 3;
     const scopeOrgId = this.activeWorkbenchScopeId?.();
     const parsedOrgId = parseOrgPluginInstanceId(pluginId)?.organizationId;
     if (scopeOrgId && parsedOrgId === scopeOrgId) return 2;

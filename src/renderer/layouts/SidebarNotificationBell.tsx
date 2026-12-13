@@ -23,7 +23,6 @@ export function SidebarNotificationBell({
   experienceTipCount = 0,
   collapsed = false,
   plugins,
-  debugOrganization = null,
   onShowPluginUpdates,
   onShowExperienceTips,
 }: {
@@ -31,7 +30,6 @@ export function SidebarNotificationBell({
   experienceTipCount?: number;
   collapsed?: boolean;
   plugins?: readonly Pick<SeedInstalledPlugin, 'id' | 'organization' | 'name'>[];
-  debugOrganization?: { id: string; name: string } | null;
   onShowPluginUpdates: () => void;
   onShowExperienceTips: () => void;
 }) {
@@ -248,7 +246,6 @@ export function SidebarNotificationBell({
                   const orgName = pluginById?.get(entry.pluginId)?.organization?.name?.trim() || '';
                   const showOrgTag =
                     Boolean(orgName) &&
-                    !debugOrganization &&
                     (distinctOrgIds.size > 1 || (titleCounts.get(entry.title) ?? 0) > 1);
                   return (
                     <button

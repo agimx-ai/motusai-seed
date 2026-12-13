@@ -17,7 +17,6 @@ function renderBell(props: {
   experienceTipCount?: number;
   collapsed?: boolean;
   plugins?: readonly Pick<SeedInstalledPlugin, 'id' | 'organization' | 'name'>[];
-  debugOrganization?: { id: string; name: string } | null;
   onShowPluginUpdates?: () => void;
   onShowExperienceTips?: () => void;
 }) {
@@ -30,7 +29,6 @@ function renderBell(props: {
         experienceTipCount={props.experienceTipCount ?? 0}
         collapsed={props.collapsed}
         plugins={props.plugins}
-        debugOrganization={props.debugOrganization}
         onShowPluginUpdates={props.onShowPluginUpdates ?? vi.fn()}
         onShowExperienceTips={props.onShowExperienceTips ?? vi.fn()}
       />
@@ -258,7 +256,6 @@ describe('SidebarNotificationBell notification center popover', () => {
             organization: { id: 'agimx', name: 'AGIMX' },
           },
         ],
-        debugOrganization: { id: 'agimx', name: 'AGIMX' },
       });
 
       const bell = screen.getByRole('button', { name: '3 条通知' });

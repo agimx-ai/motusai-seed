@@ -162,8 +162,8 @@ export function registerIpc(runtime: SeedRuntime) {
   handle(ipcChannels.searchPluginCatalog, (_event, query, cursor) =>
     runtime.searchPluginCatalog(z.string().max(500).parse(query), z.string().max(1_000).optional().parse(cursor)),
   );
-  handle(ipcChannels.setPluginDebugOrganization, (_event, organizationId) =>
-    runtime.setPluginDebugOrganization(z.string().uuid().nullable().parse(organizationId)),
+  handle(ipcChannels.setActiveOrganization, (_event, organizationId) =>
+    runtime.setActiveOrganization(z.string().uuid().parse(organizationId)),
   );
   handle(ipcChannels.installPlugin, (_event, pluginId, version) => {
     const input = installPluginSchema.parse({ pluginId, version });

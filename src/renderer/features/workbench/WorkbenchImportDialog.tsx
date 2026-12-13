@@ -14,12 +14,14 @@ export function WorkbenchImportDialog({
   open,
   inspection,
   importing,
+  targetOrganizationName,
   onCancel,
   onConfirm,
 }: {
   open: boolean;
   inspection: SeedAppImportInspection;
   importing: boolean;
+  targetOrganizationName?: string | null;
   onCancel: () => void;
   onConfirm: () => void;
 }) {
@@ -66,8 +68,21 @@ export function WorkbenchImportDialog({
           <span className="grid size-[38px] shrink-0 place-items-center rounded-[10px] bg-muted text-muted-foreground">
             <AppIcon size={20} strokeWidth={1.65} aria-hidden="true" />
           </span>
-          <div className="min-w-0 break-words text-[15px] font-semibold leading-[23px] tracking-[-0.2px]">
-            {inspection.meta?.name || t('workbench.importModal.fallbackName')}
+          <div className="min-w-0">
+            <div className="break-words text-[15px] font-semibold leading-[23px] tracking-[-0.2px]">
+              {inspection.meta?.name || t('workbench.importModal.fallbackName')}
+            </div>
+            {targetOrganizationName && (
+              <div
+                data-slot="import-target-organization"
+                className="mt-0.5 text-xs leading-[18px] text-muted-foreground"
+              >
+                {t('workbench.importModal.targetOrganization', {
+                  name: targetOrganizationName,
+                  defaultValue: `将导入至组织：${targetOrganizationName}`,
+                })}
+              </div>
+            )}
           </div>
         </div>
 

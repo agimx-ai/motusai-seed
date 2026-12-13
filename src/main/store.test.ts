@@ -1027,4 +1027,26 @@ describe('SeedStore SQLite persistence', () => {
       await reopened.close();
     }
   });
+
+  it('persists active organization selection scoped to userId across restart', async () => {
+    const directory = await temporaryDirectory();
+    const store = new SeedStore(directory, 'MotusAI Seed');
+    await store.load();
+    expect(store.activeOrganizationId('user-1')).toBeNull();
+    await store.setActiveOrganizationId('user-1', '11111111-1111-4111-8111-111111111111');
+    expect(store.activeOrganizationId('user-1')).toBe('11111111-1111-4111-8111-111111111111');
+    expect(store.activeOrganizationId('user-2')).toBeNull();
+    await store.close();
+
+    const reopened = new SeedStore(directory, 'MotusAI Seed');
+    await reopened.load();
+    try {
+      expect(reopened.activeOrganizationId('user-1')).toBe('11111111-1111-4111-8111-111111111111');
+      expect(reopened.activeOrganizationId('user-2')).toBeNull();
+      await reopened.setActiveOrganizationId('user-1', null);
+      expect(reopened.activeOrganizationId('user-1')).toBeNull();
+    } finally {
+      await reopened.close();
+    }
+  });
 });

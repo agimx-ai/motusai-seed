@@ -68,6 +68,7 @@ import {
 } from './cloud-sync-status.mjs';
 import { countTextFileStats, sliceFileLines } from './file-reader.mjs';
 import { DevWorkspaceWatcher } from './dev-workspace-watcher.mjs';
+import { resolveScopedAppIdForCreateOrImport, selectSameOrgManifestEntry } from './scoped-app-id.js';
 import {
   planUpstreamSync,
   type UpstreamDiffPayload,
@@ -829,23 +830,14 @@ async function resolvePreferredCloudProviderForApp(
     const manifest = await readWorkbenchManifest(targetRootDir).catch(() => null);
     const entry = manifest?.apps.find((item) => item.id === appId) ?? null;
     if (entry?.cloud?.providerPluginId) {
-      if (providers.length === 0 || providers.some((p) => p.pluginId === entry.cloud!.providerPluginId)) {
-        return entry.cloud.providerPluginId;
-      }
+      const exactMatch = providers.find((p) => p.pluginId === entry.cloud!.providerPluginId);
+      if (exactMatch) return exactMatch.pluginId;
     }
     const entryOrgId = entry?.organizationId?.trim();
     if (entryOrgId) {
       const orgProvider = providers.find((p) => p.organizationId === entryOrgId);
       if (orgProvider) {
         return orgProvider.pluginId;
-      }
-    }
-    const datasetProviderMap = await readAppDatasetProviders(targetRootDir, appId);
-    const uniqueDatasetProviders = Array.from(new Set(Object.values(datasetProviderMap).filter(Boolean)));
-    if (uniqueDatasetProviders.length === 1) {
-      const candidate = uniqueDatasetProviders[0]!;
-      if (providers.length === 0 || providers.some((p) => p.pluginId === candidate)) {
-        return candidate;
       }
     }
     if (activeScopeOrgId) {
@@ -951,9 +943,24 @@ async function publishArtifacts(
   appId: string,
   sourceDir: string,
   artifacts: CompiledWorkbenchArtifacts,
-  options: { commitMessage?: string; sessionId?: string; userIntent?: string; allowDestructiveSchema?: boolean },
+  options: {
+    commitMessage?: string;
+    sessionId?: string;
+    userIntent?: string;
+    allowDestructiveSchema?: boolean;
+    organizationIdOverride?: string;
+  },
 ): Promise<WorkbenchVerifyPublishResponse> {
   const rootDir = startConfig!.rootDir;
+  const manifest: WorkbenchManifest = await readWorkbenchManifest(rootDir);
+  const existingEntry = manifest.apps.find((item) => item.id === appId);
+  const sameOrgExisting = selectSameOrgManifestEntry(existingEntry, options.organizationIdOverride);
+  if (existingEntry && !sameOrgExisting) {
+    throw Object.assign(
+      new Error(`Workbench app "${appId}" belongs to a different organization and cannot be overwritten across orgs.`),
+      { code: 'cross_org_app_id_conflict' },
+    );
+  }
   // Atomically sync source files into apps/<appId> without touching legacy data.sqlite
   const appDir = join(rootDir, 'apps', appId);
   await mkdir(appDir, { recursive: true });
@@ -970,25 +977,25 @@ async function publishArtifacts(
     await writeFile(dest, content, 'utf8');
   }
 
-  const manifest: WorkbenchManifest = await readWorkbenchManifest(rootDir);
-  const existingEntry = manifest.apps.find((item) => item.id === appId);
   const organizationId =
-    existingEntry?.organizationId ?? inferAppOrganizationId(artifacts.meta, existingEntry?.cloud, activeScopeOrgId);
+    options.organizationIdOverride?.trim() ||
+    sameOrgExisting?.organizationId ||
+    inferAppOrganizationId(artifacts.meta, sameOrgExisting?.cloud, activeScopeOrgId);
   const nextEntry = {
     id: artifacts.meta.id,
     name: artifacts.meta.name,
     description: artifacts.meta.description,
     icon: artifacts.meta.icon,
-    pinned: existingEntry?.pinned ?? false,
-    ...(existingEntry?.folderId ? { folderId: existingEntry.folderId } : {}),
-    order: existingEntry?.order ?? manifest.apps.length,
+    pinned: sameOrgExisting?.pinned ?? false,
+    ...(sameOrgExisting?.folderId ? { folderId: sameOrgExisting.folderId } : {}),
+    order: sameOrgExisting?.order ?? manifest.apps.length,
     updatedAt: new Date().toISOString(),
     ...(organizationId ? { organizationId } : {}),
-    ...(existingEntry?.cloud ? { cloud: existingEntry.cloud } : {}),
-    ...(existingEntry?.theme ? { theme: existingEntry.theme } : {}),
-    ...(existingEntry?.migratedToEdgeAt ? { migratedToEdgeAt: existingEntry.migratedToEdgeAt } : {}),
+    ...(sameOrgExisting?.cloud ? { cloud: sameOrgExisting.cloud } : {}),
+    ...(sameOrgExisting?.theme ? { theme: sameOrgExisting.theme } : {}),
+    ...(sameOrgExisting?.migratedToEdgeAt ? { migratedToEdgeAt: sameOrgExisting.migratedToEdgeAt } : {}),
   };
-  manifest.apps = existingEntry
+  manifest.apps = existingEntry && sameOrgExisting
     ? manifest.apps.map((item) => (item.id === appId ? nextEntry : item))
     : [...manifest.apps, nextEntry];
   manifest.activeAppId = appId;
@@ -1068,8 +1075,15 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
       return await buildSnapshot();
     }
     case 'app.create': {
+      const currentManifest = await readWorkbenchManifest(rootDir);
+      const scopedAppId = resolveScopedAppIdForCreateOrImport(
+        operation.id,
+        currentManifest.apps,
+        activeScopeOrgId,
+        'create',
+      );
       const generated = generateWorkbenchAppFiles({
-        id: operation.id,
+        id: scopedAppId,
         name: operation.name,
         description: operation.description,
         icon: operation.icon,
@@ -1100,6 +1114,7 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
       }
       const published = await publishArtifacts(generated.meta.id, stagingDir, verified.artifacts, {
         commitMessage: `feat(${generated.meta.id}): scaffold ${generated.meta.template} app`,
+        ...(activeScopeOrgId ? { organizationIdOverride: activeScopeOrgId } : {}),
       });
       if (operation.theme !== undefined && operation.theme !== null) {
         const parsedTheme: WorkbenchThemeBinding = WorkbenchThemeBindingSchema.parse(operation.theme);
@@ -2402,7 +2417,8 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
       const existingByCloud = manifest.apps.find(
         (item) =>
           item.cloud?.workbenchId === detail.workbench.id &&
-          (!item.cloud.providerPluginId || !targetProviderId || item.cloud.providerPluginId === targetProviderId),
+          (!item.cloud.providerPluginId || !targetProviderId || item.cloud.providerPluginId === targetProviderId) &&
+          (!activeScopeOrgId || !item.organizationId || item.organizationId === activeScopeOrgId),
       );
       const rawSlug = detail.workbench.slug.toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '');
       const candidateBase = rawSlug && /^[a-z]/.test(rawSlug) ? rawSlug.slice(0, 34) : `cloud-${detail.workbench.id.slice(0, 8)}`;
@@ -2455,6 +2471,7 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
           operation.type === 'cloud.fork'
             ? `fork(${localAppId}): 从「${detail.workbench.upstream_title || detail.workbench.title}」派生`
             : `sync(${localAppId}): 拉取云端分享预览 #${detail.workbench.head_seq}`,
+        ...(activeScopeOrgId ? { organizationIdOverride: activeScopeOrgId } : {}),
       });
 
       const syncedFiles = await readTextFiles(join(rootDir, 'apps', localAppId));
@@ -3207,12 +3224,25 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
             code: 'seedapp_approval_required',
           });
         }
-        const stagingDir = join(rootDir, '.staging', inspected.meta.id);
+        const currentManifest = await readWorkbenchManifest(rootDir);
+        const targetAppId = resolveScopedAppIdForCreateOrImport(
+          inspected.meta.id,
+          currentManifest.apps,
+          activeScopeOrgId,
+          'import',
+        );
+        const stagingDir = join(rootDir, '.staging', targetAppId);
         await rm(stagingDir, { recursive: true, force: true });
         await cp(extractDir, stagingDir, { recursive: true });
+        if (targetAppId !== inspected.meta.id) {
+          const metaPath = join(stagingDir, 'meta.json');
+          const rawMeta = JSON.parse(await readFile(metaPath, 'utf8')) as Record<string, unknown>;
+          rawMeta.id = targetAppId;
+          await writeFile(metaPath, `${JSON.stringify(rawMeta, null, 2)}\n`, 'utf8');
+        }
         const verified = await runVerifyWorkbenchApp({
           workbenchRoot: rootDir,
-          appId: inspected.meta.id,
+          appId: targetAppId,
           sourceDir: stagingDir,
           catalog: currentCatalog,
           runTypecheck: true,
@@ -3221,12 +3251,13 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
         if (!verified.result.ok || !verified.artifacts) {
           throw new Error(`Imported app failed verification: ${verified.result.issues.map((i) => i.message).join('; ')}`);
         }
-        const publishResult = await publishArtifacts(inspected.meta.id, stagingDir, verified.artifacts, {
-          commitMessage: `feat(${inspected.meta.id}): import external .seedapp archive`,
+        const publishResult = await publishArtifacts(targetAppId, stagingDir, verified.artifacts, {
+          commitMessage: `feat(${targetAppId}): import external .seedapp archive`,
+          ...(activeScopeOrgId ? { organizationIdOverride: activeScopeOrgId } : {}),
         });
         const syncedFunctions: string[] = [];
         const functionSyncWarnings: string[] = [];
-        const functionsRoot = join(rootDir, 'apps', inspected.meta.id, 'functions');
+        const functionsRoot = join(rootDir, 'apps', targetAppId, 'functions');
         if (fs.existsSync(functionsRoot) && (await isCloudAvailable())) {
           const fnDirs = (await readdir(functionsRoot, { withFileTypes: true }).catch(() => [])).filter(
             (ent) => ent.isDirectory() && /^[a-z0-9][a-z0-9_-]{0,63}$/i.test(ent.name),
@@ -3234,7 +3265,7 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
           if (fnDirs.length > 0) {
             let workbenchId: string | null = null;
             try {
-              workbenchId = await ensureDraftWorkbench(inspected.meta.id, { throwIfUnavailable: true });
+              workbenchId = await ensureDraftWorkbench(targetAppId, { throwIfUnavailable: true });
             } catch (err) {
               functionSyncWarnings.push(
                 `Cloud draft workbench unavailable for function sync: ${err instanceof Error ? err.message : String(err)}`,
@@ -3243,7 +3274,7 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
             if (workbenchId) {
               const importManifest = await readWorkbenchManifest(rootDir);
               const importProviderPluginId = await resolveCloudProviderForEntry(
-                importManifest.apps.find((item) => item.id === inspected.meta!.id),
+                importManifest.apps.find((item) => item.id === targetAppId),
               );
               for (const fnEnt of fnDirs) {
                 const slug = fnEnt.name;

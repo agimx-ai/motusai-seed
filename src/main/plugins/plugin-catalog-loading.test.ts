@@ -280,7 +280,7 @@ describe('Runtime plugin catalog loading', () => {
     expect(Reflect.get(runtime, 'installedPluginsStatus')).toBe('ready')
   })
 
-  it('loads all debug organizations for staff, keeps catalog and entitlements multi-org when switching debug scope, and blocks regular users', async () => {
+  it('loads organizations for staff, locks into a single active organization with debug_org_id scoping, switches cleanly, and blocks regular users', async () => {
     const orgA = '11111111-1111-4111-8111-111111111111'
     const orgB = '22222222-2222-4222-8222-222222222222'
     const instanceA = `com.motusai.gateway.org-${orgA}`
@@ -295,14 +295,33 @@ describe('Runtime plugin catalog loading', () => {
         return new Response(
           JSON.stringify({
             items: [
-              { id: orgA, name: 'AGIMX', slug: 'agimx', granted_plugin_count: 1 },
               { id: orgB, name: '中研', slug: 'sinno', granted_plugin_count: 1 },
+              { id: orgA, name: 'AGIMX', slug: 'agimx', granted_plugin_count: 1 },
             ],
           }),
           { status: 200 },
         )
       }
       if (url.includes('/plugins?')) {
+        const parsed = new URL(url)
+        const debugOrgId = parsed.searchParams.get('debug_org_id')
+        const targetOrg = debugOrgId === orgB
+          ? {
+              id: orgB,
+              name: '中研',
+              display_name: 'Sinno 数据网关',
+              description: '中研定制简介',
+              plugin_name: { en_US: 'Sinno 数据网关', zh_Hans: 'Sinno 数据网关' },
+              plugin_description: { en_US: '中研定制简介', zh_Hans: '中研定制简介' },
+            }
+          : {
+              id: orgA,
+              name: 'AGIMX',
+              display_name: null,
+              description: null,
+              plugin_name: { en_US: 'MotusAI Gateway', zh_Hans: 'MotusAI Gateway' },
+              plugin_description: { en_US: 'Default desc', zh_Hans: '默认简介' },
+            }
         return new Response(
           JSON.stringify({
             items: [
@@ -310,27 +329,10 @@ describe('Runtime plugin catalog loading', () => {
                 plugin_id: 'com.motusai.gateway',
                 kind: 'plugin',
                 visibility: 'organization',
-                organization: { id: orgA, name: 'AGIMX' },
-                organizations: [
-                  {
-                    id: orgA,
-                    name: 'AGIMX',
-                    display_name: null,
-                    description: null,
-                    plugin_name: { en_US: 'MotusAI Gateway', zh_Hans: 'MotusAI Gateway' },
-                    plugin_description: { en_US: 'Default desc', zh_Hans: '默认简介' },
-                  },
-                  {
-                    id: orgB,
-                    name: '中研',
-                    display_name: 'Sinno 数据网关',
-                    description: '中研定制简介',
-                    plugin_name: { en_US: 'Sinno 数据网关', zh_Hans: 'Sinno 数据网关' },
-                    plugin_description: { en_US: '中研定制简介', zh_Hans: '中研定制简介' },
-                  },
-                ],
-                name: { en_US: 'MotusAI Gateway', zh_Hans: 'MotusAI Gateway' },
-                description: { en_US: 'Default desc', zh_Hans: '默认简介' },
+                organization: { id: targetOrg.id, name: targetOrg.name },
+                organizations: [targetOrg],
+                name: targetOrg.plugin_name,
+                description: targetOrg.plugin_description,
                 labels: ['utilities'],
                 publisher_id: 'motusai',
                 publisher_type: 'official',
@@ -357,6 +359,29 @@ describe('Runtime plugin catalog loading', () => {
         )
       }
       if (url.endsWith('/entitlements')) {
+        const parsedBody = body ? (JSON.parse(body) as { debug_org_id?: string }) : {}
+        const targetOrg = parsedBody.debug_org_id === orgB
+          ? {
+              id: orgB,
+              name: '中研',
+              branding: { display_name: 'Sinno 数据网关', description: '中研定制简介' },
+              managed_config: {
+                organization_id: orgB,
+                organization_name: '中研',
+                revision: 'rev-b',
+                values: { origin: 'https://sinno.example.com' },
+              },
+            }
+          : {
+              id: orgA,
+              name: 'AGIMX',
+              managed_config: {
+                organization_id: orgA,
+                organization_name: 'AGIMX',
+                revision: 'rev-a',
+                values: { origin: 'https://agimx.example.com' },
+              },
+            }
         return new Response(
           JSON.stringify({
             items: [
@@ -364,32 +389,13 @@ describe('Runtime plugin catalog loading', () => {
                 plugin_id: 'com.motusai.gateway',
                 visibility: 'organization',
                 authorized: true,
-                organization: { id: orgA, name: 'AGIMX' },
-                managed_config: {
-                  organization_id: orgA,
-                  organization_name: 'AGIMX',
-                  revision: 'rev-a',
-                  values: { origin: 'https://agimx.example.com' },
-                },
+                organization: { id: targetOrg.id, name: targetOrg.name },
+                managed_config: targetOrg.managed_config,
                 organization_grants: [
                   {
-                    organization: { id: orgA, name: 'AGIMX' },
-                    managed_config: {
-                      organization_id: orgA,
-                      organization_name: 'AGIMX',
-                      revision: 'rev-a',
-                      values: { origin: 'https://agimx.example.com' },
-                    },
-                  },
-                  {
-                    organization: { id: orgB, name: '中研' },
-                    branding: { display_name: 'Sinno 数据网关', description: '中研定制简介' },
-                    managed_config: {
-                      organization_id: orgB,
-                      organization_name: '中研',
-                      revision: 'rev-b',
-                      values: { origin: 'https://sinno.example.com' },
-                    },
+                    organization: { id: targetOrg.id, name: targetOrg.name },
+                    ...('branding' in targetOrg && targetOrg.branding ? { branding: targetOrg.branding } : {}),
+                    managed_config: targetOrg.managed_config,
                   },
                 ],
               },
@@ -404,10 +410,15 @@ describe('Runtime plugin catalog loading', () => {
     try {
       const runtime = setup()
       const reloadPlugins = vi.fn(async () => {})
+      let savedOrgId: string | null = null
+      const setActiveOrganizationId = vi.fn(async (_userId: string, orgId: string | null) => {
+        savedOrgId = orgId
+      })
+      const setScope = vi.fn(async () => true)
       Object.assign(runtime, {
         user: { id: 'u-admin', displayName: 'Admin', role: 'admin' },
         debugCatalogOrganizations: [],
-        activeDebugOrganizationId: null,
+        activeOrganizationId: null,
         authorizedInstalledPluginIds: new Set(),
         pluginManagedEntitlements: new Map(),
         appliedManagedSignatures: new Map(),
@@ -415,6 +426,10 @@ describe('Runtime plugin catalog loading', () => {
         remotePluginCatalogNextCursor: null,
         remotePluginCatalogRevision: '',
         installedPlugins: [],
+        workbenchRuntime: {
+          setScope,
+          call: vi.fn(async () => ({ manifest: { apps: [] } })),
+        },
         distribution: {
           ver: 3,
           dist_id: 'seed-desktop',
@@ -426,9 +441,19 @@ describe('Runtime plugin catalog loading', () => {
           market_url: 'https://cloud.example.com/api/v2/catalog/seed-desktop/plugins',
         })),
         cloudAccessToken: vi.fn(async () => 'token-1'),
-        store: { cloudSession: () => ({ accessToken: 'token-1' }) },
+        store: {
+          cloudSession: () => ({ accessToken: 'token-1' }),
+          activeOrganizationId: () => savedOrgId,
+          setActiveOrganizationId,
+          legacyOrgPluginMigratedAt: vi.fn(async () => '2026-12-10T00:00:00.000Z'),
+          legacyWorkbenchOrgMigratedAt: vi.fn(async () => '2026-12-10T00:00:00.000Z'),
+          markLegacyWorkbenchOrgMigrated: vi.fn(async () => {}),
+        },
         pluginInstaller: {
-          listInstalled: vi.fn(async () => [{ id: instanceA, version: '1.0.0', visibility: 'organization' }]),
+          listInstalled: vi.fn(async () => [
+            { id: instanceA, version: '1.0.0', visibility: 'organization' },
+            { id: instanceB, version: '1.0.0', visibility: 'organization' },
+          ]),
           syncEntitlements: vi.fn(async () => {}),
         },
         updatePluginsAfterStartup: vi.fn(),
@@ -439,6 +464,8 @@ describe('Runtime plugin catalog loading', () => {
 
       await runtime.refreshPluginCatalog()
       expect(Reflect.get(runtime, 'debugCatalogOrganizations')).toHaveLength(2)
+      expect(Reflect.get(runtime, 'activeOrganizationId')).toBe(orgA)
+      expect(savedOrgId).toBe(orgA)
       const catalog = Reflect.get(runtime, 'remotePluginCatalog') as SeedCatalogPlugin[]
       expect(
         catalog.map((item) => ({
@@ -449,43 +476,47 @@ describe('Runtime plugin catalog loading', () => {
         })),
       ).toEqual([
         { id: instanceA, source: 'com.motusai.gateway', org: 'AGIMX', name: 'MotusAI Gateway' },
-        { id: instanceB, source: 'com.motusai.gateway', org: '中研', name: 'Sinno 数据网关' },
       ])
       expect(fetchCalls.some((c) => c.url.endsWith('/debug-organizations'))).toBe(true)
+      expect(fetchCalls.some((c) => c.url.includes(`/plugins?`) && c.url.includes(`debug_org_id=${orgA}`))).toBe(true)
       const entCall = fetchCalls.filter((c) => c.url.endsWith('/entitlements')).pop()
       expect(JSON.parse(entCall?.body ?? '{}')).toEqual({
         plugin_ids: ['com.motusai.gateway'],
         include_managed_config: true,
+        debug_org_id: orgA,
       })
       const authorized = Reflect.get(runtime, 'authorizedInstalledPluginIds') as Set<string>
       expect(authorized.has(instanceA)).toBe(true)
-      expect(authorized.has(instanceB)).toBe(true)
+      expect(authorized.has(instanceB)).toBe(false)
       expect(authorized.has('com.motusai.gateway')).toBe(false)
 
-      // Switching debug organization only scopes workbench/connectors without refetching catalog or reloading plugins
+      // Switching active organization scopes catalog, entitlements, workbench, and plugins to orgB
       fetchCalls.length = 0
       reloadPlugins.mockClear()
-      await runtime.setPluginDebugOrganization(orgB)
-      expect(Reflect.get(runtime, 'activeDebugOrganizationId')).toBe(orgB)
-      expect(fetchCalls).toEqual([])
-      expect(reloadPlugins).not.toHaveBeenCalled()
+      await runtime.setActiveOrganization(orgB)
+      expect(Reflect.get(runtime, 'activeOrganizationId')).toBe(orgB)
+      expect(savedOrgId).toBe(orgB)
+      expect(setScope).toHaveBeenCalledWith(orgB)
+      expect(fetchCalls.some((c) => c.url.includes(`debug_org_id=${orgB}`))).toBe(true)
+      expect(reloadPlugins).toHaveBeenCalledOnce()
+      const switchedAuthorized = Reflect.get(runtime, 'authorizedInstalledPluginIds') as Set<string>
+      expect(switchedAuthorized.has(instanceB)).toBe(true)
+      expect(switchedAuthorized.has(instanceA)).toBe(false)
 
-      await runtime.setPluginDebugOrganization(null)
-      expect(Reflect.get(runtime, 'activeDebugOrganizationId')).toBeNull()
-
-      // Regular users cannot query debug-organizations or set a debug organization
+      // Regular users cannot query debug-organizations or switch active organization
       Reflect.set(runtime, 'user', { id: 'u-normal', displayName: 'User', role: 'user' })
+      Reflect.set(runtime, 'activeOrganizationId', null)
       fetchCalls.length = 0
       await runtime.refreshPluginCatalog()
       expect(fetchCalls.some((c) => c.url.endsWith('/debug-organizations'))).toBe(false)
       expect(Reflect.get(runtime, 'debugCatalogOrganizations')).toEqual([])
-      await expect(runtime.setPluginDebugOrganization(orgB)).rejects.toThrow('管理员或开发者')
+      await expect(runtime.setActiveOrganization(orgB)).rejects.toThrow('管理员或开发者')
     } finally {
       vi.unstubAllGlobals()
     }
   })
 
-  it('expands authorized development plugins into per-organization instances, hides legacy bare org installs, and scopes enterprise connectors by debug org', async () => {
+  it('expands authorized development plugins into per-organization instances, hides legacy bare org installs, and scopes enterprise connectors by active org', async () => {
     const orgA = '11111111-1111-4111-8111-111111111111'
     const orgB = '22222222-2222-4222-8222-222222222222'
     const baseId = 'com.motusai.seed.edge'
@@ -497,7 +528,7 @@ describe('Runtime plugin catalog loading', () => {
       stopping: false,
       resettingPluginData: false,
       user: { id: 'u-admin', displayName: 'Admin', role: 'admin' },
-      activeDebugOrganizationId: null,
+      activeOrganizationId: orgA,
       developmentPluginStates: {},
       installedPlugins: [],
       runtimePlugins: [],
@@ -626,15 +657,15 @@ describe('Runtime plugin catalog loading', () => {
     const findConnectors = Reflect.get(runtime, 'findEnterpriseConnectorPlugins').bind(runtime) as (
       capabilityId?: string,
     ) => Array<{ package_id: string }>
-    // Default view sees all authorized org connectors
-    expect(findConnectors('enterprise_data').map((item) => item.package_id)).toEqual([instanceA, instanceB])
+    // Enterprise connectors are strictly scoped to the active organization
+    expect(findConnectors('enterprise_data').map((item) => item.package_id)).toEqual([instanceA])
 
-    // Selecting a debug organization scopes enterprise connectors to that org only
-    Reflect.set(runtime, 'activeDebugOrganizationId', orgB)
+    // Switching active organization scopes enterprise connectors to that org only
+    Reflect.set(runtime, 'activeOrganizationId', orgB)
     expect(findConnectors('enterprise_data').map((item) => item.package_id)).toEqual([instanceB])
   })
 
-  it('isolates workbench scope, agent contexts, pendingAskAppIds, and caches when switching debug organization', async () => {
+  it('isolates workbench scope, agent contexts, pendingAskAppIds, and caches when switching active organization', async () => {
     const orgA = '11111111-1111-4111-8111-111111111111'
     const orgB = '22222222-2222-4222-8222-222222222222'
     const runtime = setup()
@@ -644,7 +675,7 @@ describe('Runtime plugin catalog loading', () => {
       { id: 'app-org-a', name: 'Org A App', description: '', icon: 'layout-grid', pinned: false, order: 1, updatedAt: '', organizationId: orgA },
     ]
     const call = vi.fn(async () => {
-      const currentScope = Reflect.get(runtime, 'activeDebugOrganizationId') as string | null
+      const currentScope = Reflect.get(runtime, 'activeOrganizationId') as string | null
       return {
         ready: true,
         rootDir: '/tmp/wb',
@@ -663,8 +694,15 @@ describe('Runtime plugin catalog loading', () => {
     const appNames = new Map([['app-1', '旧工作台']])
     Object.assign(runtime, {
       user: { id: 'u-admin', displayName: 'Admin', role: 'admin' },
-      activeDebugOrganizationId: null,
+      debugCatalogOrganizations: [
+        { id: orgA, name: 'AGIMX', slug: 'agimx', granted_plugin_count: 1 },
+        { id: orgB, name: 'Sinno', slug: 'sinno', granted_plugin_count: 1 },
+      ],
+      activeOrganizationId: orgB,
+      store: { setActiveOrganizationId: vi.fn(async () => {}) },
       refreshPluginCatalog: vi.fn(async () => []),
+      refreshInstalledEntitlements: vi.fn(async () => {}),
+      reloadPlugins: vi.fn(async () => {}),
       workbenchDatasetCatalogCache: { result: { status: 'ready', datasets: [] }, expiresAt: Date.now() + 60_000 },
       workbenchCopilotState: copilotState,
       workbenchAppNames: appNames,
@@ -689,14 +727,14 @@ describe('Runtime plugin catalog loading', () => {
       profile?: 'workbench-build' | 'workbench-copilot',
     ) => string
 
-    // Default view shows all apps' pending questions and unified per-app context IDs
+    // Initially locked in Org B: pendingAskAppIds and global context are scoped to Org B
     expect(getContextId('app-1', 'workbench-build')).toBe('workbench-build:app-1')
-    expect(getContextId(undefined, 'workbench-copilot')).toBe('workbench-copilot:global')
-    const defaultSnap = await runtime.workbenchCall<{ pendingAskAppIds?: string[] }>({ type: 'snapshot' })
-    expect(defaultSnap.pendingAskAppIds).toEqual(['app-default', 'app-org-a'])
+    expect(getContextId(undefined, 'workbench-copilot')).toBe(`org:${orgB}:workbench-copilot:global`)
+    const orgBSnap = await runtime.workbenchCall<{ pendingAskAppIds?: string[] }>({ type: 'snapshot' })
+    expect(orgBSnap.pendingAskAppIds).toEqual(['app-default'])
 
     // Switching to Org A clears caches, sets runtime scope, filters pending questions by visible apps, and isolates global context
-    await runtime.setPluginDebugOrganization(orgA)
+    await runtime.setActiveOrganization(orgA)
     expect(setScope).toHaveBeenCalledWith(orgA)
     expect(Reflect.get(runtime, 'workbenchDatasetCatalogCache')).toBeNull()
     expect(copilotState.size).toBe(0)
@@ -708,13 +746,13 @@ describe('Runtime plugin catalog loading', () => {
     const orgASnap = await runtime.workbenchCall<{ pendingAskAppIds?: string[] }>({ type: 'snapshot' })
     expect(orgASnap.pendingAskAppIds).toEqual(['app-org-a'])
 
-    // Switching back to null restores default scope
-    await runtime.setPluginDebugOrganization(null)
-    expect(setScope).toHaveBeenLastCalledWith(null)
-    expect(getContextId(undefined, 'workbench-build')).toBe('workbench-build:global')
+    // Switching back to Org B restores Org B scope
+    await runtime.setActiveOrganization(orgB)
+    expect(setScope).toHaveBeenLastCalledWith(orgB)
+    expect(getContextId(undefined, 'workbench-build')).toBe(`org:${orgB}:workbench-build:global`)
   })
 
-  it('migrates legacy unscoped organization plugins during readInstalledEntitlements unless a debug organization is active', async () => {
+  it('migrates legacy unscoped organization plugins once during readInstalledEntitlements', async () => {
     const userData = await mkdtemp(join(tmpdir(), 'seed-runtime-org-migrate-'))
     const legacyId = 'com.motusai.gateway'
     const orgA = '11111111-1111-4111-8111-111111111111'
@@ -759,7 +797,7 @@ describe('Runtime plugin catalog loading', () => {
       const reloadPlugins = vi.fn(async () => {})
       Object.assign(runtime, {
         user: { id: 'u-1', displayName: 'User', role: 'user' },
-        activeDebugOrganizationId: null,
+        activeOrganizationId: null,
         authorizedInstalledPluginIds: new Set<string>(),
         pluginManagedEntitlements: new Map(),
         appliedManagedSignatures: new Map(),
@@ -808,14 +846,7 @@ describe('Runtime plugin catalog loading', () => {
 
       const readEntitlements = Reflect.get(runtime, 'readInstalledEntitlements').bind(runtime) as () => Promise<void>
 
-      // When debug organization mode is active, legacy plugin must NOT be migrated
-      Reflect.set(runtime, 'activeDebugOrganizationId', orgA)
-      await readEntitlements()
-      expect(migrateLegacyPluginId).not.toHaveBeenCalled()
-      expect(installedIds).toEqual([legacyId])
-
-      // In default view, legacy plugin is migrated once, preserves legacy data, and triggers reload
-      Reflect.set(runtime, 'activeDebugOrganizationId', null)
+      // Legacy plugin is migrated once, preserves legacy data, and triggers reload
       reloadPlugins.mockClear()
       await readEntitlements()
       expect(migrateLegacyPluginId).toHaveBeenCalledTimes(1)
@@ -880,7 +911,7 @@ describe('Runtime plugin catalog loading', () => {
       const syncEntitlements = vi.fn(async () => {})
       Object.assign(runtime, {
         user: { id: 'u-1', displayName: 'User', role: 'user' },
-        activeDebugOrganizationId: null,
+        activeOrganizationId: null,
         authorizedInstalledPluginIds: new Set<string>(),
         pluginManagedEntitlements: new Map(),
         appliedManagedSignatures: new Map(),
@@ -977,7 +1008,7 @@ describe('Runtime plugin catalog loading', () => {
       stopping: false,
       resettingPluginData: false,
       user: { id: 'u-1', displayName: 'User', role: 'user' },
-      activeDebugOrganizationId: null,
+      activeOrganizationId: null,
       developmentPluginStates: {},
       installedPlugins: [],
       runtimePlugins: [],
@@ -1043,8 +1074,9 @@ describe('Runtime plugin catalog loading', () => {
     expect(setThemeBindings).toHaveBeenCalledWith({ light: null, dark: null })
   })
 
-  it('migrates legacy workbenches to the primary company organization during readInstalledEntitlements', async () => {
+  it('migrates legacy workbenches to userOwnOrganizationId (not client orgs) before locking staff single active organization', async () => {
     const userData = await mkdtemp(join(tmpdir(), 'seed-runtime-wb-migrate-'))
+    const alphaClientOrgId = '00000000-0000-4000-8000-000000000001'
     const companyOrgId = 'ed8f512e-8aa9-4665-82e6-faa2ca9999a9'
     const otherOrgId = 'a08ac4dc-f6c8-4346-b7de-c6c813be1cfb'
     const singlePluginOrgId = '18f876e6-70a2-4743-b148-ef5c6d638da4'
@@ -1127,10 +1159,19 @@ describe('Runtime plugin catalog loading', () => {
       )
 
       let migratedAt: string | undefined
+      let savedOrgId: string | null = null
+      const setActiveOrganizationId = vi.fn(async (_userId: string, orgId: string | null) => {
+        savedOrgId = orgId
+      })
       const runtime = setup()
       Object.assign(runtime, {
-        user: { id: 'u-1', displayName: 'User', role: 'user' },
-        activeDebugOrganizationId: null,
+        user: { id: 'u-staff', displayName: 'Staff', role: 'developer' },
+        debugCatalogOrganizations: [
+          { id: alphaClientOrgId, name: 'Acme', slug: 'acme', granted_plugin_count: 1 },
+          { id: otherOrgId, name: 'Sinno', slug: 'sinno', granted_plugin_count: 1 },
+          { id: companyOrgId, name: 'AGIMX', slug: 'agimx', granted_plugin_count: 1 },
+        ],
+        activeOrganizationId: null,
         authorizedInstalledPluginIds: new Set<string>(),
         pluginManagedEntitlements: new Map(),
         appliedManagedSignatures: new Map(),
@@ -1147,6 +1188,9 @@ describe('Runtime plugin catalog loading', () => {
         cloudAccessToken: vi.fn(async () => 'token-1'),
         store: {
           cloudSession: () => ({ accessToken: 'token-1' }),
+          activeOrganizationId: () => savedOrgId,
+          setActiveOrganizationId,
+          legacyOrgPluginMigratedAt: vi.fn(async () => '2026-12-10T00:00:00.000Z'),
           legacyWorkbenchOrgMigratedAt: vi.fn(async () => migratedAt),
           markLegacyWorkbenchOrgMigrated: vi.fn(async (ts: string) => {
             migratedAt = ts
@@ -1163,15 +1207,307 @@ describe('Runtime plugin catalog loading', () => {
         reloadPlugins: vi.fn(async () => {}),
       })
 
-      const readEntitlements = Reflect.get(runtime, 'readInstalledEntitlements').bind(runtime) as () => Promise<void>
-      await readEntitlements()
+      const resolveBeforeCatalog = Reflect.get(runtime, 'resolveStaffActiveOrganizationBeforeCatalog').bind(
+        runtime,
+      ) as () => Promise<void>
+      await resolveBeforeCatalog()
 
       const updatedManifest = JSON.parse(await readFile(join(userData, 'workbench', 'workbench.json'), 'utf8'))
       expect(updatedManifest.apps[0].organizationId).toBe(companyOrgId)
       expect(migratedAt).toBeTruthy()
+      expect(Reflect.get(runtime, 'activeOrganizationId')).toBe(companyOrgId)
+      expect(savedOrgId).toBe(companyOrgId)
     } finally {
       vi.unstubAllGlobals()
       await rm(userData, { recursive: true, force: true })
+    }
+  })
+
+  it('skips legacy migration for 0-org staff when isMember is false everywhere and honors isMember true when present', async () => {
+    const userData = await mkdtemp(join(tmpdir(), 'seed-runtime-wb-zero-org-'))
+    const clientOrgId = '00000000-0000-4000-8000-000000000001'
+    const ownOrgId = 'ed8f512e-8aa9-4665-82e6-faa2ca9999a9'
+    const edgeId = 'com.motusai.seed.edge'
+
+    const fetchStub = vi.fn(async () =>
+      new Response(
+        JSON.stringify({
+          items: [
+            {
+              plugin_id: edgeId,
+              visibility: 'organization',
+              authorized: true,
+              organization: { id: clientOrgId, name: 'Client A' },
+              managed_config: {
+                organization_id: clientOrgId,
+                organization_name: 'Client A',
+                revision: 'rev-1',
+                values: {},
+              },
+              organization_grants: [
+                {
+                  organization: { id: clientOrgId, name: 'Client A' },
+                  managed_config: {
+                    organization_id: clientOrgId,
+                    organization_name: 'Client A',
+                    revision: 'rev-1',
+                    values: {},
+                  },
+                },
+                {
+                  organization: { id: ownOrgId, name: 'Own Org' },
+                  managed_config: {
+                    organization_id: ownOrgId,
+                    organization_name: 'Own Org',
+                    revision: 'rev-2',
+                    values: {},
+                  },
+                },
+              ],
+            },
+          ],
+        }),
+        { status: 200 },
+      ),
+    )
+    vi.stubGlobal('fetch', fetchStub)
+    try {
+      await mkdir(join(userData, 'workbench', 'apps', 'app-1'), { recursive: true })
+      await writeFile(
+        join(userData, 'workbench', 'workbench.json'),
+        JSON.stringify({
+          schemaVersion: 1,
+          workbenchApiVersion: 1,
+          apps: [
+            {
+              id: 'app-1',
+              name: '历史工作台',
+              description: '',
+              icon: 'layout-grid',
+              pinned: false,
+              order: 0,
+              updatedAt: '2026-12-10T00:00:00.000Z',
+            },
+          ],
+        }),
+      )
+
+      let migratedAt: string | undefined
+      let savedOrgId: string | null = null
+      const zeroOrgRuntime = setup()
+      Object.assign(zeroOrgRuntime, {
+        user: { id: 'u-zero', displayName: 'Zero Org Staff', role: 'developer' },
+        debugCatalogOrganizations: [
+          { id: clientOrgId, name: 'Client A', slug: 'client-a', grantedPluginCount: 1, isMember: false },
+          { id: ownOrgId, name: 'Own Org', slug: 'own-org', grantedPluginCount: 1, isMember: false },
+        ],
+        activeOrganizationId: null,
+        authorizedInstalledPluginIds: new Set<string>(),
+        pluginManagedEntitlements: new Map(),
+        appliedManagedSignatures: new Map(),
+        entitlementExpiresAt: 0,
+        installedPlugins: [],
+        currentDistribution: vi.fn(async () => ({
+          ver: 3,
+          dist_id: 'seed-desktop',
+          market_url: 'https://cloud.example.com/api/v2/catalog/seed-desktop/plugins',
+        })),
+        cloudAccessToken: vi.fn(async () => 'token-1'),
+        store: {
+          cloudSession: () => ({ accessToken: 'token-1' }),
+          activeOrganizationId: () => savedOrgId,
+          setActiveOrganizationId: vi.fn(async (_u: string, orgId: string | null) => {
+            savedOrgId = orgId
+          }),
+          legacyOrgPluginMigratedAt: vi.fn(async () => undefined),
+          legacyWorkbenchOrgMigratedAt: vi.fn(async () => migratedAt),
+          markLegacyWorkbenchOrgMigrated: vi.fn(async (ts: string) => {
+            migratedAt = ts
+          }),
+        },
+        pluginInstaller: {
+          root: join(userData, 'plugins'),
+          listInstalled: vi.fn(async () => [{ id: edgeId, version: '0.1.6', visibility: 'organization' as const }]),
+          syncEntitlements: vi.fn(async () => {}),
+        },
+        reloadPlugins: vi.fn(async () => {}),
+      })
+
+      await (Reflect.get(zeroOrgRuntime, 'resolveStaffActiveOrganizationBeforeCatalog').bind(
+        zeroOrgRuntime,
+      ) as () => Promise<void>)()
+
+      const manifestAfterZeroOrg = JSON.parse(await readFile(join(userData, 'workbench', 'workbench.json'), 'utf8'))
+      expect(manifestAfterZeroOrg.apps[0].organizationId).toBeUndefined()
+      expect(migratedAt).toBeUndefined()
+      expect(fetchStub).not.toHaveBeenCalled()
+      expect(Reflect.get(zeroOrgRuntime, 'activeOrganizationId')).toBe(clientOrgId)
+
+      // Now simulate a staff account that IS a real member of ownOrgId even though clientOrgId has earlier grants
+      savedOrgId = null
+      const memberRuntime = setup()
+      Object.assign(memberRuntime, {
+        user: { id: 'u-member', displayName: 'Member Staff', role: 'admin' },
+        debugCatalogOrganizations: [
+          { id: clientOrgId, name: 'Client A', slug: 'client-a', grantedPluginCount: 1, isMember: false },
+          { id: ownOrgId, name: 'Own Org', slug: 'own-org', grantedPluginCount: 1, isMember: true },
+        ],
+        activeOrganizationId: null,
+        authorizedInstalledPluginIds: new Set<string>(),
+        pluginManagedEntitlements: new Map(),
+        appliedManagedSignatures: new Map(),
+        entitlementExpiresAt: 0,
+        installedPlugins: [],
+        currentDistribution: vi.fn(async () => ({
+          ver: 3,
+          dist_id: 'seed-desktop',
+          market_url: 'https://cloud.example.com/api/v2/catalog/seed-desktop/plugins',
+        })),
+        cloudAccessToken: vi.fn(async () => 'token-1'),
+        store: {
+          cloudSession: () => ({ accessToken: 'token-1' }),
+          activeOrganizationId: () => savedOrgId,
+          setActiveOrganizationId: vi.fn(async (_u: string, orgId: string | null) => {
+            savedOrgId = orgId
+          }),
+          legacyOrgPluginMigratedAt: vi.fn(async () => '2026-12-10T00:00:00.000Z'),
+          legacyWorkbenchOrgMigratedAt: vi.fn(async () => migratedAt),
+          markLegacyWorkbenchOrgMigrated: vi.fn(async (ts: string) => {
+            migratedAt = ts
+          }),
+        },
+        pluginInstaller: {
+          root: join(userData, 'plugins'),
+          listInstalled: vi.fn(async () => [{ id: `${edgeId}.org-${ownOrgId}`, version: '0.1.6', visibility: 'organization' as const }]),
+          syncEntitlements: vi.fn(async () => {}),
+        },
+        reloadPlugins: vi.fn(async () => {}),
+      })
+
+      await (Reflect.get(memberRuntime, 'resolveStaffActiveOrganizationBeforeCatalog').bind(
+        memberRuntime,
+      ) as () => Promise<void>)()
+
+      const manifestAfterMember = JSON.parse(await readFile(join(userData, 'workbench', 'workbench.json'), 'utf8'))
+      expect(manifestAfterMember.apps[0].organizationId).toBe(ownOrgId)
+      expect(Reflect.get(memberRuntime, 'activeOrganizationId')).toBe(ownOrgId)
+      expect(savedOrgId).toBe(ownOrgId)
+    } finally {
+      vi.unstubAllGlobals()
+      await rm(userData, { recursive: true, force: true })
+    }
+  })
+
+  it('rolls back activeOrganizationId, workbench scope, and persistence when setActiveOrganization fails', async () => {
+    const orgA = '11111111-1111-4111-8111-111111111111'
+    const orgB = '22222222-2222-4222-8222-222222222222'
+    const runtime = setup()
+    const setScope = vi.fn(async () => true)
+    const setActiveOrganizationId = vi.fn(async () => {})
+    const publishSnapshot = vi.fn(async () => {})
+    Object.assign(runtime, {
+      user: { id: 'u-admin', displayName: 'Admin', role: 'admin' },
+      debugCatalogOrganizations: [
+        { id: orgA, name: 'AGIMX', slug: 'agimx', grantedPluginCount: 1 },
+        { id: orgB, name: 'Sinno', slug: 'sinno', grantedPluginCount: 1 },
+      ],
+      activeOrganizationId: orgA,
+      store: { setActiveOrganizationId },
+      workbenchRuntime: { setScope, call: vi.fn(async () => ({ manifest: { apps: [] } })) },
+      publishSnapshot,
+      refreshPluginCatalog: vi.fn(async () => {
+        throw new Error('Network unavailable')
+      }),
+    })
+
+    await expect(runtime.setActiveOrganization(orgB)).rejects.toThrow('Network unavailable')
+    expect(Reflect.get(runtime, 'activeOrganizationId')).toBe(orgA)
+    expect(setActiveOrganizationId).not.toHaveBeenCalled()
+    expect(setScope).toHaveBeenNthCalledWith(1, orgB)
+    expect(setScope).toHaveBeenLastCalledWith(orgA)
+    expect(publishSnapshot).toHaveBeenCalled()
+  })
+
+  it('does not persist target org early when /debug-organizations succeeds but /plugins fails during setActiveOrganization', async () => {
+    const orgA = '11111111-1111-4111-8111-111111111111'
+    const orgB = '22222222-2222-4222-8222-222222222222'
+    const fetchStub = vi.fn(async (input: string | URL) => {
+      const url = input.toString()
+      if (url.endsWith('/debug-organizations')) {
+        return new Response(
+          JSON.stringify({
+            items: [
+              { id: orgA, name: 'AGIMX', slug: 'agimx', granted_plugin_count: 1, is_member: true },
+              { id: orgB, name: 'Sinno', slug: 'sinno', granted_plugin_count: 1, is_member: false },
+            ],
+          }),
+          { status: 200 },
+        )
+      }
+      if (url.includes('/plugins?')) {
+        return new Response('Internal Server Error', { status: 500 })
+      }
+      throw new Error(`Unexpected URL: ${url}`)
+    })
+    vi.stubGlobal('fetch', fetchStub)
+    try {
+      const runtime = setup()
+      let savedOrgId: string | null = orgA
+      const setActiveOrganizationId = vi.fn(async (_userId: string, orgId: string | null) => {
+        savedOrgId = orgId
+      })
+      const setScope = vi.fn(async () => true)
+      const publishSnapshot = vi.fn(async () => {})
+      Object.assign(runtime, {
+        user: { id: 'u-admin', displayName: 'Admin', role: 'admin' },
+        debugCatalogOrganizations: [
+          { id: orgA, name: 'AGIMX', slug: 'agimx', grantedPluginCount: 1, isMember: true },
+          { id: orgB, name: 'Sinno', slug: 'sinno', grantedPluginCount: 1, isMember: false },
+        ],
+        activeOrganizationId: orgA,
+        authorizedInstalledPluginIds: new Set(),
+        pluginManagedEntitlements: new Map(),
+        appliedManagedSignatures: new Map(),
+        entitlementExpiresAt: 0,
+        remotePluginCatalogNextCursor: null,
+        remotePluginCatalogRevision: '',
+        installedPlugins: [],
+        distribution: {
+          ver: 3,
+          dist_id: 'seed-desktop',
+          market_url: 'https://cloud.example.com/api/v2/catalog/seed-desktop/plugins',
+        },
+        currentDistribution: vi.fn(async () => ({
+          ver: 3,
+          dist_id: 'seed-desktop',
+          market_url: 'https://cloud.example.com/api/v2/catalog/seed-desktop/plugins',
+        })),
+        cloudAccessToken: vi.fn(async () => 'token-1'),
+        store: {
+          cloudSession: () => ({ accessToken: 'token-1' }),
+          activeOrganizationId: () => savedOrgId,
+          setActiveOrganizationId,
+          legacyOrgPluginMigratedAt: vi.fn(async () => '2026-12-10T00:00:00.000Z'),
+          legacyWorkbenchOrgMigratedAt: vi.fn(async () => '2026-12-10T00:00:00.000Z'),
+        },
+        pluginInstaller: {
+          listInstalled: vi.fn(async () => []),
+          syncEntitlements: vi.fn(async () => {}),
+        },
+        workbenchRuntime: { setScope, call: vi.fn(async () => ({ manifest: { apps: [] } })) },
+        publishSnapshot,
+      })
+      Reflect.deleteProperty(runtime, 'fetchPluginCatalog')
+      Reflect.deleteProperty(runtime, 'refreshInstalledEntitlements')
+
+      await expect(runtime.setActiveOrganization(orgB)).rejects.toThrow()
+      expect(Reflect.get(runtime, 'activeOrganizationId')).toBe(orgA)
+      expect(savedOrgId).toBe(orgA)
+      expect(setActiveOrganizationId).not.toHaveBeenCalledWith('u-admin', orgB)
+      expect(setScope).toHaveBeenNthCalledWith(1, orgB)
+      expect(setScope).toHaveBeenLastCalledWith(orgA)
+    } finally {
+      vi.unstubAllGlobals()
     }
   })
 })

@@ -330,10 +330,12 @@ export const seedDebugOrganizationsResponseSchema = z.object({
         name: z.string().min(1).max(120),
         slug: z.string().min(1).max(120),
         granted_plugin_count: z.number().int().nonnegative(),
+        is_member: z.boolean().optional(),
       })
-      .transform(({ granted_plugin_count, ...item }) => ({
+      .transform(({ granted_plugin_count, is_member, ...item }) => ({
         ...item,
         grantedPluginCount: granted_plugin_count,
+        ...(is_member !== undefined ? { isMember: is_member } : {}),
       })),
   ),
 });

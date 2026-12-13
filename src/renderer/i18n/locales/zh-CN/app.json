@@ -191,8 +191,9 @@
     "workbench": "工作台",
     "agent": "智能体",
     "externalAgents": "集成",
-    "platformDebug": "平台调试",
-    "organizationDebug": "组织视角",
+    "switchOrganization": "切换组织",
+    "organizationSwitched": "已切换至「{{name}}」",
+    "switchingOrganization": "正在切换至「{{name}}」…",
     "plugins": "插件",
     "experience-tips": "技巧",
     "searchWorkbenchApps": "搜索工作台应用",
@@ -213,8 +214,6 @@
     "folderEmpty": "空文件夹",
     "emptyWorkbenchApps": "暂无工作台",
     "noMatchingWorkbenchApps": "没有匹配的工作台应用",
-    "debugOrgWorkspace": "组织工作台：{{name}}",
-    "exitDebugOrg": "退出",
     "activity": "活动记录",
     "settings": "设置",
     "usage": "积分用量",
@@ -819,6 +818,7 @@
     "importModal": {
       "title": "导入工作台",
       "fallbackName": "工作台文件",
+      "targetOrganization": "将导入至组织：{{name}}",
       "noPermissions": "未申请企业数据或本地插件权限。",
       "permissions": "此工作台需要以下访问权限",
       "requestedDatasets": "企业数据集",
@@ -1406,17 +1406,6 @@
       "migrateButton": "迁移到 Edge",
       "toastSuccess": "已将 {{tables}} 张本地旧表（{{rows}} 条记录）迁移至 Edge 托管业务表"
     }
-  },
-  "organizationDebug": {
-    "sectionTitle": "组织调试视角",
-    "currentOrgTitle": "当前组织",
-    "currentOrgDefaultDesc": "使用默认视角管理工作台与默认企业连接器，所有已安装组织插件保持独立运行",
-    "currentOrgActiveDesc": "已切换至「{{name}}」，本地工作台与默认企业连接器已隔离到该组织",
-    "defaultOption": "默认视角",
-    "isolationTitle": "隔离状态",
-    "isolationDesc": "本地工作台、构建会话与默认企业数据／云端发布连接器仅作用于「{{name}}」；各组织插件保持独立登录",
-    "exitButton": "退出调试",
-    "refresh": "刷新组织列表"
   },
   "startup": "正在启动…"
 }

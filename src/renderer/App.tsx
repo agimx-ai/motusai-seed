@@ -18,7 +18,8 @@ import { useExperienceTipCounts } from './hooks/use-experience-tip-counts';
 import { useReducedMotionPreference } from './hooks/use-reduced-motion';
 import { useTheme } from './hooks/use-theme';
 import type { View } from './lib/display';
-import { initialHistory, navigationHistory } from './lib/navigation-history';
+import { initialHistory, navigationHistory, type AppPage } from './lib/navigation-history';
+import { parseOrgPluginInstanceId } from '../shared/plugin-instance';
 import { ExperienceTipsPage } from './pages/ExperienceTipsPage';
 import { ActivityActions, ActivityPage } from './pages/ActivityPage';
 import { LoginPage } from './pages/LoginPage';
@@ -30,7 +31,6 @@ import { NotificationSettingsPage } from './pages/NotificationSettingsPage';
 import { ShortcutsPage } from './pages/ShortcutsPage';
 import { AgentSettingsPage } from './pages/AgentSettingsPage';
 import { ExternalAgentSettingsPage } from './pages/ExternalAgentSettingsPage';
-import { OrganizationDebugSettingsPage } from './pages/OrganizationDebugSettingsPage';
 import { PluginSettingsPage } from './pages/PluginSettingsPage';
 import { UsagePage } from './pages/UsagePage';
 import { countAvailablePluginUpdates } from '../shared/plugin-updates';
@@ -117,20 +117,26 @@ export default function App() {
     navigationUser.current = user;
   }, [snapshot]);
 
-  const isPlatformStaffSnapshot = snapshot?.user?.role === 'admin' || snapshot?.user?.role === 'developer';
-  const workbenchScopeKey =
-    isPlatformStaffSnapshot && snapshot?.pluginDebugOrganizationId
-      ? `org:${snapshot.pluginDebugOrganizationId}`
-      : 'default';
+  const activeOrganizationIdSnapshot = snapshot?.activeOrganizationId ?? null;
+  const workbenchScopeKey = activeOrganizationIdSnapshot ? `org:${activeOrganizationIdSnapshot}` : 'default';
+  const previousActiveOrgIdRef = useRef<string | null | undefined>(undefined);
   useEffect(() => {
     workbenchSidebar.setScope(workbenchScopeKey);
   }, [workbenchScopeKey]);
   useEffect(() => {
-    if (snapshot?.user && !isPlatformStaffSnapshot && view === 'organization-debug-settings') {
-      dispatchHistory({ type: 'remove', matches: (entry) => entry.view === 'organization-debug-settings' });
-      dispatchHistory({ type: 'open', page: { view: 'settings' } });
+    const previousOrgId = previousActiveOrgIdRef.current;
+    previousActiveOrgIdRef.current = activeOrganizationIdSnapshot;
+    if (previousOrgId === undefined || previousOrgId === activeOrganizationIdSnapshot) return;
+    const isStaleOrgPluginPage = (entry: AppPage) => {
+      if (entry.view !== 'plugins' || !entry.pluginId) return false;
+      const parsed = parseOrgPluginInstanceId(entry.pluginId);
+      return Boolean(parsed && parsed.organizationId !== activeOrganizationIdSnapshot);
+    };
+    if (isStaleOrgPluginPage(page)) {
+      dispatchHistory({ type: 'open', page: { view: 'plugins', query: '' } });
     }
-  }, [isPlatformStaffSnapshot, snapshot?.user, view]);
+    dispatchHistory({ type: 'remove', matches: isStaleOrgPluginPage });
+  }, [activeOrganizationIdSnapshot, page]);
 
   usePluginFrontends(snapshot);
   useEffect(() => pluginSidebar.onOpen((route) => {
@@ -261,7 +267,7 @@ export default function App() {
       active = false;
       window.clearTimeout(timer);
     };
-  }, [pluginQuery, snapshot?.pluginDebugOrganizationId]);
+  }, [pluginQuery, snapshot?.activeOrganizationId]);
 
   useEffect(() => {
     const audio = snapshot?.audio;
@@ -342,13 +348,14 @@ export default function App() {
     };
   });
   const isPlatformStaff = snapshot.user?.role === 'admin' || snapshot.user?.role === 'developer';
-  const activeDebugOrganizationId = isPlatformStaff ? (snapshot.pluginDebugOrganizationId ?? null) : null;
-  const activeDebugOrganization = activeDebugOrganizationId
-    ? (snapshot.catalogOrganizations?.find((org) => org.id === activeDebugOrganizationId) ?? {
-        id: activeDebugOrganizationId,
-        name: activeDebugOrganizationId,
-      })
-    : null;
+  const activeOrganization =
+    snapshot.activeOrganization ??
+    (snapshot.activeOrganizationId
+      ? (snapshot.catalogOrganizations?.find((org) => org.id === snapshot.activeOrganizationId) ?? {
+          id: snapshot.activeOrganizationId,
+          name: snapshot.activeOrganizationId,
+        })
+      : null);
   const searchQuery = pluginQuery.trim();
   const currentSearch = pluginSearchResults?.query === searchQuery ? pluginSearchResults : undefined;
   const catalogPlugins = searchQuery ? (currentSearch?.page.items ?? []) : (snapshot.catalogPlugins ?? []);
@@ -434,22 +441,7 @@ export default function App() {
   );
 
   const routePlugin = view === 'plugin-view' ? plugins.find((plugin) => plugin.id === pluginRoute?.pluginId) : undefined;
-  const rawPluginPageTitle = currentNavigationEntry?.title ?? pluginRoute?.title;
-  const distinctInstalledOrgCount = new Set(
-    plugins.map((plugin) => plugin.organization?.id?.trim()).filter((id): id is string => Boolean(id)),
-  ).size;
-  const duplicateNavigationTitleCount = rawPluginPageTitle
-    ? navigationEntries.filter((entry) => entry.title === rawPluginPageTitle).length
-    : 0;
-  const routeOrgName = routePlugin?.organization?.name?.trim() || '';
-  const resolvedPluginPageTitle =
-    view === 'plugin-view' &&
-    !activeDebugOrganizationId &&
-    rawPluginPageTitle &&
-    routeOrgName &&
-    (distinctInstalledOrgCount > 1 || duplicateNavigationTitleCount > 1)
-      ? `${rawPluginPageTitle} · ${routeOrgName}`
-      : rawPluginPageTitle;
+  const resolvedPluginPageTitle = currentNavigationEntry?.title ?? pluginRoute?.title;
 
   return (
     <>
@@ -477,12 +469,27 @@ export default function App() {
           onNavigate={navigate}
           onOpenPlugin={(entry) => pluginSidebar.open(entry.key)}
           onShowPluginUpdates={() => dispatchHistory({ type: 'open', page: { view: 'plugins', query: '' } })}
-          debugOrganization={activeDebugOrganization}
-          onExitDebugOrganization={
-            isPlatformStaff
-              ? () => void run('plugin-debug-org', (api) => api.setPluginDebugOrganization(null))
-              : undefined
-          }
+          activeOrganization={activeOrganization}
+          organizations={isPlatformStaff ? snapshot.catalogOrganizations : undefined}
+          switchingOrganization={busy === 'switch-organization'}
+          onSelectOrganization={(organizationId) => {
+            if (busy === 'switch-organization') return;
+            const targetOrg = snapshot.catalogOrganizations?.find((org) => org.id === organizationId);
+            const targetName = targetOrg?.name ?? organizationId;
+            void run(
+              'switch-organization',
+              async (api) => {
+                await api.setActiveOrganization(organizationId);
+                workbenchSidebar.setScope(`org:${organizationId}`);
+                await workbenchSidebar.refresh();
+              },
+              targetOrg ? t('nav.organizationSwitched', { name: targetOrg.name }) : t('notifications.settingUpdated'),
+              {
+                loadingMessage: t('nav.switchingOrganization', { name: targetName }),
+                toastId: 'seed-switch-organization',
+              },
+            );
+          }}
           onLogout={() => void run('logout', (api) => api.logout())}
           onDownloadUpdate={() => void run('update-download', (api) => api.downloadUpdate())}
           onInstallUpdate={() => void run('update-install', (api) => api.installUpdate())}
@@ -556,6 +563,7 @@ export default function App() {
                     resolvedTheme={resolvedTheme}
                     themeRevision={themeRevision}
                     plugins={plugins}
+                    activeOrganizationName={activeOrganization?.name ?? null}
                     onOpenWorkbenchThemes={() => {
                       setFocusThemesSectionSeq((seq) => seq + 1);
                       dispatchHistory({ type: 'open', page: { view: 'plugins', query: '' } });
@@ -688,22 +696,6 @@ export default function App() {
                     t('notifications.settingUpdated'),
                   )
                 }
-              />
-            )}
-            {view === 'organization-debug-settings' && isPlatformStaff && (
-              <OrganizationDebugSettingsPage
-                organizations={snapshot.catalogOrganizations ?? []}
-                activeOrganizationId={activeDebugOrganizationId}
-                busy={busy === 'plugin-debug-org'}
-                refreshing={busy === 'plugin-catalog-refresh' || snapshot.pluginCatalogStatus === 'loading'}
-                onSelectOrganization={(organizationId) =>
-                  void run(
-                    'plugin-debug-org',
-                    (api) => api.setPluginDebugOrganization(organizationId),
-                    t('notifications.settingUpdated'),
-                  )
-                }
-                onRefreshOrganizations={() => void refreshPlugins(false)}
               />
             )}
             {view === 'plugin-settings' && (

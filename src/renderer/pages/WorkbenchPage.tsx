@@ -75,6 +75,7 @@ type WorkbenchPageProps = {
   resolvedTheme: 'light' | 'dark';
   themeRevision?: number;
   plugins?: readonly SeedInstalledPlugin[];
+  activeOrganizationName?: string | null;
   onOpenWorkbenchThemes?: () => void;
   active?: boolean;
 };
@@ -307,6 +308,7 @@ export function WorkbenchPage({
   resolvedTheme,
   themeRevision = 0,
   plugins,
+  activeOrganizationName = null,
   onOpenWorkbenchThemes,
   active = true,
 }: WorkbenchPageProps) {
@@ -2487,6 +2489,15 @@ export function WorkbenchPage({
     };
   }, [activeAppId, creatingNew]);
 
+  const pluginsAvailabilityKey = useMemo(
+    () =>
+      (plugins ?? [])
+        .map((plugin) => `${plugin.id}:${plugin.enabled ? '1' : '0'}:${plugin.status ?? ''}`)
+        .sort()
+        .join('|'),
+    [plugins],
+  );
+
   useEffect(() => {
     let cancelled = false;
     void window.motusSeed
@@ -2500,7 +2511,7 @@ export function WorkbenchPage({
     return () => {
       cancelled = true;
     };
-  }, [creatingNew]);
+  }, [creatingNew, activeOrganizationName, pluginsAvailabilityKey]);
 
   const handleMigrateLegacySqlite = useCallback(async () => {
     if (!legacySqliteBanner || migratingLegacySqlite) return;
@@ -3438,6 +3449,7 @@ export function WorkbenchPage({
           open={active}
           inspection={importDraft.inspection}
           importing={importing}
+          targetOrganizationName={activeOrganizationName}
           onCancel={() => setImportDraft(null)}
           onConfirm={() => void handleConfirmImport()}
         />

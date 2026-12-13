@@ -380,6 +380,7 @@ export type SeedDebugCatalogOrganization = {
   name: string;
   slug?: string;
   grantedPluginCount?: number;
+  isMember?: boolean;
 };
 
 export type SeedSnapshot = {
@@ -404,7 +405,8 @@ export type SeedSnapshot = {
   installedPluginsStatus: 'loading' | 'ready' | 'error';
   catalogPlugins: SeedCatalogPlugin[];
   catalogOrganizations?: SeedDebugCatalogOrganization[];
-  pluginDebugOrganizationId?: string | null;
+  activeOrganizationId?: string | null;
+  activeOrganization?: { id: string; name: string } | null;
   pluginCatalogStatus: 'loading' | 'ready' | 'error';
   pluginCatalogError?: string;
   pluginUpdates?: { running: boolean; result?: PluginUpdateResult };
@@ -690,7 +692,7 @@ export type SeedApi = {
   refreshPluginCatalog(): Promise<SeedCatalogPlugin[]>;
   loadMorePluginCatalog(): Promise<SeedCatalogPlugin[]>;
   searchPluginCatalog(query: string, cursor?: string): Promise<SeedCatalogPage>;
-  setPluginDebugOrganization(organizationId: string | null): Promise<void>;
+  setActiveOrganization(organizationId: string): Promise<void>;
   installPlugin(pluginId: string, version: string): Promise<boolean>;
   updateAllPlugins(): Promise<void>;
   cancelPluginInstall(pluginId: string): Promise<boolean>;
@@ -909,7 +911,7 @@ export const ipcChannels = {
   refreshPluginCatalog: 'seed:plugins:refresh-catalog',
   loadMorePluginCatalog: 'seed:plugins:load-more-catalog',
   searchPluginCatalog: 'seed:plugins:search-catalog',
-  setPluginDebugOrganization: 'seed:plugins:set-debug-organization',
+  setActiveOrganization: 'seed:organization:set-active',
   installPlugin: 'seed:plugins:install',
   updateAllPlugins: 'seed:plugins:update-all',
   cancelPluginInstall: 'seed:plugins:cancel-install',

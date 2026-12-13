@@ -1,7 +1,7 @@
-import { ChevronRight, LoaderCircle, LogOut, Settings, X } from 'lucide-react';
+import { Building2, Check, ChevronRight, LoaderCircle, LogOut, Settings, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import type { SeedSnapshot } from '../../shared/contracts';
+import type { SeedDebugCatalogOrganization, SeedSnapshot } from '../../shared/contracts';
 import { SidebarNavigation } from './SidebarNavigation';
 import { SidebarQuickActions } from './SidebarQuickActions';
 import type { PluginSidebarEntry } from '../features/plugins/plugin-sidebar';
@@ -30,8 +30,10 @@ type SidebarProps = {
   onNavigate: (view: Exclude<View, 'plugin-view'>) => void;
   onOpenPlugin: (entry: PluginSidebarEntry) => void;
   onShowPluginUpdates: () => void;
-  debugOrganization?: { id: string; name: string } | null;
-  onExitDebugOrganization?: () => void;
+  activeOrganization?: { id: string; name: string } | null;
+  organizations?: SeedDebugCatalogOrganization[];
+  switchingOrganization?: boolean;
+  onSelectOrganization?: (organizationId: string) => void;
   onLogout: () => void;
   onDownloadUpdate: () => void;
   onInstallUpdate: () => void;
@@ -52,8 +54,10 @@ export function Sidebar({
   onNavigate,
   onOpenPlugin,
   onShowPluginUpdates,
-  debugOrganization,
-  onExitDebugOrganization,
+  activeOrganization,
+  organizations,
+  switchingOrganization = false,
+  onSelectOrganization,
   onLogout,
   onDownloadUpdate,
   onInstallUpdate,
@@ -193,7 +197,6 @@ export function Sidebar({
               experienceTipCount={experienceTipCount}
               collapsed={collapsed}
               plugins={snapshot.plugins}
-              debugOrganization={debugOrganization}
               onShowPluginUpdates={onShowPluginUpdates}
               onShowExperienceTips={() => navigate('experience-tips')}
             />
@@ -207,7 +210,6 @@ export function Sidebar({
           <SettingsNavigation
             view={view}
             user={{ name: displayName, avatar }}
-            showPlatformDebug={snapshot.user?.role === 'admin' || snapshot.user?.role === 'developer'}
             onNavigate={navigate}
           />
         ) : (
@@ -215,8 +217,6 @@ export function Sidebar({
             <SidebarNavigation
               view={view}
               selectedKey={selectedNavigationKey}
-              debugOrganization={debugOrganization}
-              onExitDebugOrganization={onExitDebugOrganization}
               onNavigate={navigate}
               onOpenPlugin={onOpenPlugin}
             />
@@ -322,6 +322,45 @@ export function Sidebar({
                       </button>
                     </div>
                   </div>
+                  {(snapshot.user?.role === 'admin' || snapshot.user?.role === 'developer') &&
+                    organizations &&
+                    organizations.length > 0 &&
+                    onSelectOrganization && (
+                      <div className="my-1 border-t border-[var(--sidebar-menu-divider)] pt-1.5">
+                        <div className="flex items-center justify-between px-2 pb-1 text-[11px] font-medium text-muted-foreground">
+                          <span>{t('nav.switchOrganization')}</span>
+                          {switchingOrganization && <LoaderCircle size={11} className="animate-spin" />}
+                        </div>
+                        <div className="max-h-[168px] space-y-0.5 overflow-y-auto" role="group" aria-label={t('nav.switchOrganization')}>
+                          {organizations.map((org) => {
+                            const selected = org.id === activeOrganization?.id;
+                            return (
+                              <button
+                                key={org.id}
+                                type="button"
+                                role="menuitemradio"
+                                aria-checked={selected}
+                                disabled={switchingOrganization}
+                                className={cx(
+                                  'flex h-7 w-full items-center gap-2 rounded-lg px-2 text-left text-[12px] transition-colors focus-visible:outline-none disabled:opacity-50',
+                                  selected
+                                    ? 'bg-[var(--sidebar-item-active)] font-medium text-foreground'
+                                    : 'text-foreground hover:bg-[var(--sidebar-item-active)]',
+                                )}
+                                onClick={() => {
+                                  setAccountMenuOpen(false);
+                                  if (!selected) onSelectOrganization(org.id);
+                                }}
+                              >
+                                <Building2 size={12} className="shrink-0 text-muted-foreground" aria-hidden="true" />
+                                <span className="min-w-0 flex-1 truncate">{org.name}</span>
+                                {selected && <Check size={12} className="shrink-0 text-primary" aria-hidden="true" />}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
                   <div className="py-0.5">
                     <button
                       type="button"
@@ -365,7 +404,20 @@ export function Sidebar({
                     imageUrl={avatar}
                     name={displayName}
                   />
-                  <strong className="block truncate text-[13px] font-normal">{displayName}</strong>
+                  {activeOrganization ? (
+                    <span className="min-w-0">
+                      <strong className="block truncate text-[12.5px] font-normal leading-4">{displayName}</strong>
+                      <span
+                        data-slot="sidebar-active-org-name"
+                        className="block truncate text-[10.5px] leading-3.5 text-muted-foreground"
+                        title={activeOrganization.name}
+                      >
+                        {activeOrganization.name}
+                      </span>
+                    </span>
+                  ) : (
+                    <strong className="block truncate text-[13px] font-normal">{displayName}</strong>
+                  )}
                 </button>
                 <UpdateControl
                   snapshot={snapshot}

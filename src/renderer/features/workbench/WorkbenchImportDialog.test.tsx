@@ -9,7 +9,11 @@ import { WorkbenchImportDialog } from './WorkbenchImportDialog';
 
 afterEach(cleanup);
 
-function fixture(overrides: Partial<SeedAppImportInspection> = {}, locale = 'zh-CN') {
+function fixture(
+  overrides: Partial<SeedAppImportInspection> = {},
+  locale = 'zh-CN',
+  targetOrganizationName?: string | null,
+) {
   const inspection: SeedAppImportInspection = {
     ok: true,
     meta: {
@@ -25,7 +29,14 @@ function fixture(overrides: Partial<SeedAppImportInspection> = {}, locale = 'zh-
   const onCancel = vi.fn();
   const page = (importing = false) => (
     <I18nextProvider i18n={i18n}>
-      <WorkbenchImportDialog open inspection={inspection} importing={importing} onConfirm={onConfirm} onCancel={onCancel} />
+      <WorkbenchImportDialog
+        open
+        inspection={inspection}
+        importing={importing}
+        targetOrganizationName={targetOrganizationName}
+        onConfirm={onConfirm}
+        onCancel={onCancel}
+      />
     </I18nextProvider>
   );
   return { ...render(page()), page, onConfirm, onCancel };
@@ -88,5 +99,11 @@ describe('WorkbenchImportDialog', () => {
     expect(confirm.disabled).toBe(true);
     fireEvent.click(confirm);
     expect(onConfirm).not.toHaveBeenCalled();
+  });
+
+  it('shows the active target organization banner when importing inside an organization workspace', () => {
+    fixture({}, 'zh-CN', 'Sinno VPN');
+    const orgNode = screen.getByText('将导入至组织：Sinno VPN');
+    expect(orgNode.getAttribute('data-slot')).toBe('import-target-organization');
   });
 });

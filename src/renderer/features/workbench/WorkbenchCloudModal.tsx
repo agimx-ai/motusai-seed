@@ -270,7 +270,6 @@ export function WorkbenchCloudModal({
   const [cloudProviders, setCloudProviders] = useState<WorkbenchCloudProviderInfo[]>([]);
   const [activeCloudProviderId, setActiveCloudProviderId] = useState<string | null>(null);
   const [detectedBoundProviderId, setDetectedBoundProviderId] = useState<string | null>(null);
-  const [switchingCloudProvider, setSwitchingCloudProvider] = useState(false);
   const [publishing, setPublishing] = useState(false);
   const [unbinding, setUnbinding] = useState(false);
   const [cloudMissing, setCloudMissing] = useState(false);
@@ -352,7 +351,6 @@ export function WorkbenchCloudModal({
     silent?: boolean;
     workbenchId?: string;
     forceOwner?: boolean;
-    overrideProviderId?: string | null;
   }) => {
     const reqSeq = ++loadSeqRef.current;
     const currentApp = activeAppRef.current;
@@ -380,7 +378,6 @@ export function WorkbenchCloudModal({
       const nextProviders = Array.isArray(avail?.providers) ? avail.providers : [];
       setCloudProviders(nextProviders);
       const selectedActiveProviderId =
-        options?.overrideProviderId ??
         avail?.activeProviderPluginId ??
         nextProviders[0]?.pluginId ??
         null;
@@ -614,28 +611,6 @@ export function WorkbenchCloudModal({
     }
   }, []);
 
-  const handleSelectCloudProvider = useCallback(
-    async (providerPluginId: string) => {
-      if (!providerPluginId || providerPluginId === activeCloudProviderId) return;
-      setSwitchingCloudProvider(true);
-      try {
-        await window.motusSeed.workbenchCall({
-          type: 'cloud.select_provider',
-          providerPluginId,
-        });
-        setActiveCloudProviderId(providerPluginId);
-        setPickerTarget(null);
-        setDirectory(null);
-        await loadCloudState({ overrideProviderId: providerPluginId });
-      } catch (error) {
-        toast.error(userFacingErrorMessage(error));
-      } finally {
-        setSwitchingCloudProvider(false);
-      }
-    },
-    [activeCloudProviderId, loadCloudState],
-  );
-
   const openScopePicker = useCallback(
     async (target: ScopePickerTarget = { kind: 'share' }) => {
       setPickerTarget(target);
@@ -820,7 +795,6 @@ export function WorkbenchCloudModal({
       await loadCloudState({
         workbenchId: res?.cloud?.workbenchId,
         forceOwner: true,
-        overrideProviderId: persistedProviderId,
       });
     } catch (error) {
       toast.error(userFacingErrorMessage(error));
@@ -1266,45 +1240,6 @@ export function WorkbenchCloudModal({
       ) : (
         /* Scrollable Compact Grouped Cards */
         <div className="max-h-[74vh] space-y-2.5 overflow-y-auto p-3.5 text-xs">
-          {cloudAvailable && cloudProviders.length > 1 && (
-            <LiquidGlassSection padded={false} className="px-3 py-1.5">
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2 text-[12px] text-foreground">
-                  <Cloud size={14} className="shrink-0 text-muted-foreground" />
-                  <span>{t('workbench.cloud.connectorTarget', '企业云端')}</span>
-                </div>
-                {isBoundPublishView ? (
-                  <span
-                    data-slot="cloud-bound-provider-label"
-                    className="max-w-[180px] truncate px-1.5 py-1 text-xs font-medium text-foreground"
-                  >
-                    {activeCloudProviderName}
-                  </span>
-                ) : (
-                  <Select
-                    disabled={loading || switchingCloudProvider || publishing}
-                    value={activeCloudProviderId ?? cloudProviders[0]?.pluginId ?? ''}
-                    onValueChange={(val) => void handleSelectCloudProvider(val)}
-                  >
-                    <SelectTrigger
-                      size="sm"
-                      aria-label={t('workbench.cloud.connectorTarget', '企业云端')}
-                      className="h-7 w-auto max-w-[180px] gap-1 border-transparent bg-transparent px-1.5 text-xs text-muted-foreground shadow-none hover:bg-accent hover:text-foreground dark:bg-transparent"
-                    >
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent align="end">
-                      {cloudProviders.map((provider) => (
-                        <SelectItem key={provider.pluginId} value={provider.pluginId}>
-                          {provider.displayName}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                )}
-              </div>
-            </LiquidGlassSection>
-          )}
           {!cloudAvailable ? (
             <div className="px-2 py-3 text-center">
               <Cloud size={20} className="mx-auto text-muted-foreground" />

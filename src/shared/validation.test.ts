@@ -185,13 +185,29 @@ describe('seedCatalogResponseSchema', () => {
             slug: 'sinno',
             granted_plugin_count: 2,
           },
+          {
+            id: 'ed8f512e-8aa9-4665-82e6-faa2ca9999a9',
+            name: 'AGIMX',
+            slug: 'agimx',
+            granted_plugin_count: 3,
+            is_member: true,
+          },
         ],
-      }).items[0],
-    ).toEqual({
-      id: '091f5d72-686a-49e4-bd26-908524af83c3',
-      name: '中研',
-      slug: 'sinno',
-      grantedPluginCount: 2,
-    });
+      }).items,
+    ).toEqual([
+      {
+        id: '091f5d72-686a-49e4-bd26-908524af83c3',
+        name: '中研',
+        slug: 'sinno',
+        grantedPluginCount: 2,
+      },
+      {
+        id: 'ed8f512e-8aa9-4665-82e6-faa2ca9999a9',
+        name: 'AGIMX',
+        slug: 'agimx',
+        grantedPluginCount: 3,
+        isMember: true,
+      },
+    ]);
   });
 });

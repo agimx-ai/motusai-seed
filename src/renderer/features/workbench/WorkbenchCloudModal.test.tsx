@@ -1002,8 +1002,7 @@ describe('WorkbenchCloudModal multi-org auto-binding and legacy backfill', () =>
       />,
     );
 
-    const boundLabel = await screen.findByText('Sinno 数据网关');
-    expect(boundLabel.getAttribute('data-slot')).toBe('cloud-bound-provider-label');
+    await screen.findByText('发布');
     expect(screen.queryByRole('combobox', { name: '企业云端' })).toBeNull();
     expect(screen.queryByRole('button', { name: '团队分享' })).toBeNull();
     expect(workbenchCall).toHaveBeenCalledWith({
@@ -1029,12 +1028,13 @@ describe('WorkbenchCloudModal multi-org auto-binding and legacy backfill', () =>
         onCloudChanged={vi.fn(async () => {})}
       />,
     );
-    const switcher = await screen.findByRole('combobox', { name: '企业云端' });
-    expect(switcher.textContent).toContain('MotusAI Seed Edge');
-    expect(workbenchCall).toHaveBeenCalledWith({
-      type: 'cloud.list',
-      providerPluginId: 'com.motusai.seed.edge.org-agimx',
+    await waitFor(() => {
+      expect(workbenchCall).toHaveBeenCalledWith({
+        type: 'cloud.list',
+        providerPluginId: 'com.motusai.seed.edge.org-agimx',
+      });
     });
+    expect(screen.queryByRole('combobox', { name: '企业云端' })).toBeNull();
   });
 
   it('auto-discovers and backfills providerPluginId for legacy bound workbenches without false missing state', async () => {
@@ -1121,7 +1121,7 @@ describe('WorkbenchCloudModal multi-org auto-binding and legacy backfill', () =>
 
     expect(await screen.findByText('已发布到企业云端')).toBeTruthy();
     expect(screen.queryByText('云端工作台已不存在')).toBeNull();
-    expect(screen.getByText('Sinno 数据网关').getAttribute('data-slot')).toBe('cloud-bound-provider-label');
+    expect(screen.queryByRole('combobox', { name: '企业云端' })).toBeNull();
     expect(workbenchCall).toHaveBeenCalledWith({
       type: 'cloud.bind_provider',
       appId: 'sinno-legacy',
@@ -1196,8 +1196,7 @@ describe('WorkbenchCloudModal multi-org auto-binding and legacy backfill', () =>
       />,
     );
 
-    const boundLabel = await screen.findByText('AGIMX 数据网关');
-    expect(boundLabel.getAttribute('data-slot')).toBe('cloud-bound-provider-label');
+    await screen.findByRole('button', { name: '发布到企业云端' });
     expect(screen.queryByRole('combobox', { name: '企业云端' })).toBeNull();
     expect(screen.queryByRole('button', { name: '团队分享' })).toBeNull();
     expect(workbenchCall).toHaveBeenCalledWith({
@@ -1224,83 +1223,16 @@ describe('WorkbenchCloudModal multi-org auto-binding and legacy backfill', () =>
         onCloudChanged={vi.fn(async () => {})}
       />,
     );
-    const switcher = await screen.findByRole('combobox', { name: '企业云端' });
-    expect(switcher.textContent).toContain('Sinno 数据网关');
-    expect(workbenchCall).toHaveBeenCalledWith({
-      type: 'cloud.list',
-      providerPluginId: 'com.motusai.seed.edge.org-sinno',
+    await waitFor(() => {
+      expect(workbenchCall).toHaveBeenCalledWith({
+        type: 'cloud.list',
+        providerPluginId: 'com.motusai.seed.edge.org-sinno',
+      });
     });
-  });
-
-  it('locks cloud draft (status=draft, headSeq=0) workbenches to their bound organization connector on Publish tab', async () => {
-    const providers = [
-      {
-        pluginId: 'com.motusai.seed.edge.org-agimx',
-        displayName: 'AGIMX 数据网关',
-        organizationId: 'agimx',
-        organizationName: 'AGIMX',
-      },
-      {
-        pluginId: 'com.motusai.seed.edge.org-sinno',
-        displayName: 'Sinno 数据网关',
-        organizationId: 'sinno',
-        organizationName: 'Sinno',
-      },
-    ];
-
-    const workbenchCall = vi.fn(async (op: { type: string; [key: string]: unknown }) => {
-      if (op.type === 'cloud.available') {
-        return {
-          available: true,
-          activeProviderPluginId: 'com.motusai.seed.edge.org-sinno',
-          providers,
-        };
-      }
-      if (op.type === 'cloud.list') {
-        return { owned: [], shared_with_me: [], web_origin: 'http://127.0.0.1:43281' };
-      }
-      if (op.type === 'cloud.publish_channels') return { channels: [] };
-      return {};
-    });
-
-    Object.defineProperty(window, 'motusSeed', {
-      configurable: true,
-      value: { workbenchCall },
-    });
-
-    const draftApp: WorkbenchManifestAppEntry = {
-      ...SAMPLE_APP,
-      id: 'agimx-draft-1',
-      name: 'AGIMX 草稿工作台',
-      organizationId: 'agimx',
-      cloud: {
-        workbenchId: 'wb-agimx-draft',
-        dataSpaceId: 'ds-agimx-draft',
-        status: 'draft',
-        role: 'owner',
-        permission: 'owner',
-        dataAccess: 'read_write',
-        headSeq: 0,
-        isFork: false,
-        providerPluginId: 'com.motusai.seed.edge.org-agimx',
-      },
-    };
-
-    render(
-      <WorkbenchCloudModal
-        open={true}
-        onClose={vi.fn()}
-        activeApp={draftApp}
-        onCloudChanged={vi.fn(async () => {})}
-      />,
-    );
-
-    const boundLabel = await screen.findByText('AGIMX 数据网关');
-    expect(boundLabel.getAttribute('data-slot')).toBe('cloud-bound-provider-label');
     expect(screen.queryByRole('combobox', { name: '企业云端' })).toBeNull();
   });
 
-  it('locks legacy org-migrated shared workbenches without providerPluginId and routes fork to the org connector', async () => {
+  it('routes cloud draft (status=draft, headSeq=0) and legacy org-bound workbenches cleanly without rendering a connector dropdown', async () => {
     const providers = [
       {
         pluginId: 'com.motusai.seed.edge.org-agimx',
@@ -1308,19 +1240,13 @@ describe('WorkbenchCloudModal multi-org auto-binding and legacy backfill', () =>
         organizationId: 'agimx',
         organizationName: 'AGIMX',
       },
-      {
-        pluginId: 'com.motusai.seed.edge.org-sinno',
-        displayName: 'Sinno 数据网关',
-        organizationId: 'sinno',
-        organizationName: 'Sinno',
-      },
     ];
 
     const workbenchCall = vi.fn(async (op: { type: string; [key: string]: unknown }) => {
       if (op.type === 'cloud.available') {
         return {
           available: true,
-          activeProviderPluginId: 'com.motusai.seed.edge.org-sinno',
+          activeProviderPluginId: 'com.motusai.seed.edge.org-agimx',
           providers,
         };
       }
@@ -1363,8 +1289,7 @@ describe('WorkbenchCloudModal multi-org auto-binding and legacy backfill', () =>
       />,
     );
 
-    const boundLabel = await screen.findByText('AGIMX 数据网关');
-    expect(boundLabel.getAttribute('data-slot')).toBe('cloud-bound-provider-label');
+    await screen.findByRole('button', { name: '复制为我的工作台' });
     expect(screen.queryByRole('combobox', { name: '企业云端' })).toBeNull();
 
     fireEvent.click(screen.getByRole('button', { name: '复制为我的工作台' }));
@@ -1378,62 +1303,5 @@ describe('WorkbenchCloudModal multi-org auto-binding and legacy backfill', () =>
         providerPluginId: 'com.motusai.seed.edge.org-agimx',
       });
     });
-  });
-
-  it('keeps the cloud connector dropdown selectable for truly unscoped personal unpublished workbenches', async () => {
-    const providers = [
-      {
-        pluginId: 'com.motusai.seed.edge.org-agimx',
-        displayName: 'AGIMX 数据网关',
-        organizationId: 'agimx',
-        organizationName: 'AGIMX',
-      },
-      {
-        pluginId: 'com.motusai.seed.edge.org-sinno',
-        displayName: 'Sinno 数据网关',
-        organizationId: 'sinno',
-        organizationName: 'Sinno',
-      },
-    ];
-
-    const workbenchCall = vi.fn(async (op: { type: string; [key: string]: unknown }) => {
-      if (op.type === 'cloud.available') {
-        return {
-          available: true,
-          activeProviderPluginId: 'com.motusai.seed.edge.org-agimx',
-          providers,
-        };
-      }
-      if (op.type === 'cloud.list') {
-        return { owned: [], shared_with_me: [], web_origin: 'http://127.0.0.1:43281' };
-      }
-      if (op.type === 'cloud.publish_channels') return { channels: [] };
-      return {};
-    });
-
-    Object.defineProperty(window, 'motusSeed', {
-      configurable: true,
-      value: { workbenchCall },
-    });
-
-    const unscopedApp: WorkbenchManifestAppEntry = {
-      ...SAMPLE_APP,
-      id: 'personal-local-1',
-      name: '个人本地工作台',
-      organizationId: undefined,
-      cloud: undefined,
-    };
-
-    render(
-      <WorkbenchCloudModal
-        open={true}
-        onClose={vi.fn()}
-        activeApp={unscopedApp}
-        onCloudChanged={vi.fn(async () => {})}
-      />,
-    );
-
-    const switcher = await screen.findByRole('combobox', { name: '企业云端' });
-    expect(switcher.textContent).toContain('AGIMX 数据网关');
   });
 });

@@ -90,8 +90,6 @@ export function AppHeader({
         ? t('nav.agent')
         : view === 'external-agent-settings'
           ? t('nav.externalAgents')
-        : view === 'organization-debug-settings'
-          ? t('nav.organizationDebug')
         : view === 'plugins' || view === 'plugin-settings'
       ? t('nav.plugins')
       : view === 'activity'

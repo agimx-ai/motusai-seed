@@ -72,17 +72,36 @@ export function useSeed() {
     })
   }, [refresh])
 
-  const run = useCallback(async <T,>(name: string, action: (bridge: SeedApi) => Promise<T>, successMessage?: string) => {
+  const run = useCallback(async <T,>(
+    name: string,
+    action: (bridge: SeedApi) => Promise<T>,
+    successMessage?: string,
+    options?: { loadingMessage?: string; toastId?: string },
+  ) => {
     setBusy(name)
+    const loadingToastId = options?.loadingMessage ? (options.toastId ?? `seed-${name}`) : undefined
+    if (loadingToastId && options?.loadingMessage) {
+      toast.loading(options.loadingMessage, { id: loadingToastId, duration: Infinity })
+    }
     try {
       const bridge = api()
       if (!bridge) throw new Error(t('errors.appUnavailable'))
       const result = await action(bridge)
       await refresh()
-      if (successMessage && result !== false) toast.success(successMessage, { id: `seed-${name}-success` })
+      if (successMessage && result !== false) {
+        toast.success(successMessage, {
+          id: options?.toastId ?? loadingToastId ?? `seed-${name}-success`,
+          duration: 4_000,
+        })
+      } else if (loadingToastId) {
+        toast.dismiss(loadingToastId)
+      }
       return result
     } catch (reason) {
-      toast.error(userFacingErrorMessage(reason), { id: `seed-${name}-error` })
+      toast.error(userFacingErrorMessage(reason), {
+        id: options?.toastId ?? loadingToastId ?? `seed-${name}-error`,
+        duration: 4_000,
+      })
       return undefined
     } finally {
       setBusy('')
