@@ -38,6 +38,7 @@ import {
 import { useTranslation } from 'react-i18next';
 import { toast } from '@motus-ai/seed-sdk';
 import {
+  cn,
   ModelPicker,
   Tooltip,
   resolvePreferredThinkingLevel,
@@ -1847,6 +1848,7 @@ export function WorkbenchAssistantPanel({
           ? t('workbench.assistant.copilotWorking', '业务助手正在处理…')
           : t('workbench.canvas.cursorThinking')
         : '');
+  const showFloatingLiveStep = !isCopilot && !pendingQuestion && busy && Boolean(liveStepLabel);
 
   const hasText = input.trim().length > 0;
   const placeholder = isCopilot
@@ -2041,7 +2043,12 @@ export function WorkbenchAssistantPanel({
   const conversationBody = (
 
             <Conversation stickKey={stickKey}>
-              <ConversationContent className={isCenteredBuild ? 'overflow-y-scroll px-6 pt-6 pr-3 pb-4' : undefined}>
+              <ConversationContent
+                className={cn(
+                  isCenteredBuild && 'overflow-y-scroll px-6 pt-6 pr-3 pb-4',
+                  showFloatingLiveStep && 'pb-11',
+                )}
+              >
                 <div
                   className={
                     isCenteredBuild
@@ -2392,7 +2399,21 @@ export function WorkbenchAssistantPanel({
                 )}
                 </div>
               </ConversationContent>
-              <ConversationScrollButton label={t('workbench.builder.scrollToBottom')} />
+              <ConversationScrollButton
+                label={t('workbench.builder.scrollToBottom')}
+                className={showFloatingLiveStep ? 'bottom-11' : undefined}
+              />
+              {showFloatingLiveStep && (
+                <div
+                  data-slot="workbench-live-step-pill"
+                  className="pointer-events-none absolute inset-x-0 bottom-2 z-20 flex justify-center px-3"
+                >
+                  <div className="inline-flex max-w-full items-center gap-2 rounded-full border border-[#007aff]/25 bg-[color-mix(in_srgb,var(--background)_84%,#007aff_16%)] px-3 py-1 text-[11.5px] font-medium text-foreground shadow-sm backdrop-blur-md dark:border-[#0a84ff]/30 dark:bg-[color-mix(in_srgb,var(--background)_82%,#0a84ff_18%)]">
+                    <span className="h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-[#007aff] dark:bg-[#0a84ff]" />
+                    <span className="truncate">{liveStepLabel}</span>
+                  </div>
+                </div>
+              )}
             </Conversation>
   );
 
@@ -3331,15 +3352,6 @@ export function WorkbenchAssistantPanel({
                 exit={reducedMotion ? undefined : { opacity: 0, y: 4 }}
                 transition={{ duration: reducedMotion ? 0 : 0.14, ease: 'easeOut' }}
               >
-                {busy && liveStepLabel && (
-                  <div className="mb-2 flex justify-center">
-                    <div className="inline-flex max-w-full items-center gap-2 rounded-full border border-[#007aff]/20 bg-[#007aff]/[0.06] px-3 py-1 text-[11.5px] font-medium text-foreground dark:border-[#0a84ff]/25 dark:bg-[#0a84ff]/10">
-                      <span className="h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-[#007aff] dark:bg-[#0a84ff]" />
-                      <span className="truncate">{liveStepLabel}</span>
-                    </div>
-                  </div>
-                )}
-
                 {renderMessageQueueBar('mb-2')}
 
                 <PromptComposer

@@ -114,7 +114,13 @@ export function ConversationEmptyState({
   );
 }
 
-export function ConversationScrollButton({ label = 'Scroll to bottom' }: { label?: string }) {
+export function ConversationScrollButton({
+  label = 'Scroll to bottom',
+  className,
+}: {
+  label?: string;
+  className?: string;
+}) {
   const ctx = useContext(ConversationContext);
   if (!ctx || ctx.isAtBottom) return null;
   return (
@@ -122,7 +128,10 @@ export function ConversationScrollButton({ label = 'Scroll to bottom' }: { label
       type="button"
       onClick={() => ctx.scrollToBottom('smooth')}
       aria-label={label}
-      className="absolute bottom-3 left-1/2 z-10 grid h-7 w-7 -translate-x-1/2 place-items-center rounded-full border border-border bg-card text-foreground shadow-md transition-opacity hover:bg-muted"
+      className={cn(
+        'absolute bottom-3 left-1/2 z-10 grid h-7 w-7 -translate-x-1/2 place-items-center rounded-full border border-border bg-card text-foreground shadow-md transition-opacity hover:bg-muted',
+        className,
+      )}
     >
       <ArrowDown size={13} />
     </button>

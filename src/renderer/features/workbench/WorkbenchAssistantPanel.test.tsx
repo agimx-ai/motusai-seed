@@ -3345,4 +3345,94 @@ describe('WorkbenchAssistantPanel dual-mode layout', () => {
 
     workbenchSidebar.resetForTest();
   });
+
+  it('floats the live step status pill over the scrollable conversation with pointer-events-none', async () => {
+    const i18n = i18next.createInstance();
+    await i18n.init({ lng: 'zh-CN', defaultNS: 'app', resources: seedI18nResources, initAsync: false });
+    const workbenchBuildSession = vi.fn().mockResolvedValue({
+      context_id: 'workbench-build:app-floating-pill',
+      session_id: 'sess-floating-pill',
+      messages: [
+        { id: 'u-1', role: 'user', text: '优化趋势图', created_at: '2026-12-13T10:00:00.000Z' },
+        { id: 'a-1', role: 'assistant', text: '正在处理…', created_at: '2026-12-13T10:00:01.000Z' },
+      ],
+      run: {
+        run_id: 'run-floating-pill',
+        context_id: 'workbench-build:app-floating-pill',
+        session_id: 'sess-floating-pill',
+        owner_id: 'builtin.workbench',
+        profile: 'workbench-build',
+        status: 'running',
+        started_at: '2026-12-13T10:00:00.000Z',
+      },
+    });
+    const workbenchBuildPoll = vi.fn().mockResolvedValue({
+      run: {
+        run_id: 'run-floating-pill',
+        context_id: 'workbench-build:app-floating-pill',
+        session_id: 'sess-floating-pill',
+        owner_id: 'builtin.workbench',
+        profile: 'workbench-build',
+        status: 'running',
+        started_at: '2026-12-13T10:00:00.000Z',
+      },
+      messages: [
+        { id: 'u-1', role: 'user', text: '优化趋势图', created_at: '2026-12-13T10:00:00.000Z' },
+        { id: 'a-1', role: 'assistant', text: '正在处理…', created_at: '2026-12-13T10:00:01.000Z' },
+      ],
+    });
+    Object.defineProperty(window, 'motusSeed', {
+      configurable: true,
+      value: {
+        workbenchBuildSession,
+        workbenchBuildPoll,
+        agentSettingsSnapshot: vi.fn(async () => ({
+          models: [
+            {
+              id: 'gpt-6-luna',
+              name: 'GPT-6 Luna',
+              provider: 'openai',
+              is_default: true,
+              thinking_levels: ['off', 'medium', 'high'],
+              input_modalities: ['text'],
+            },
+          ],
+          custom_profiles: [],
+          default_model_profile_id: 'gpt-6-luna',
+          memory: { mode: 'manual', revision: 0, entries: [] },
+          skills: [],
+        })),
+        subscribe: vi.fn(() => () => {}),
+      },
+    });
+
+    const view = render(
+      <I18nextProvider i18n={i18n}>
+        <WorkbenchAssistantPanel
+          appId="app-floating-pill"
+          appName="测试看板"
+          profile="workbench-build"
+          resolvedTheme="dark"
+          open
+          aiActivity={{
+            active: true,
+            phase: 'edit',
+            label: 'AI · 正在编辑 components/TrendSection.tsx…',
+            seq: 1,
+          }}
+          onOpenChange={vi.fn()}
+        />
+      </I18nextProvider>,
+    );
+
+    await waitFor(() => {
+      const pillWrapper = document.querySelector('[data-slot="workbench-live-step-pill"]');
+      expect(pillWrapper).toBeTruthy();
+      expect(pillWrapper?.textContent).toContain('AI · 正在编辑 components/TrendSection.tsx…');
+      expect(pillWrapper?.className).toContain('absolute');
+      expect(pillWrapper?.className).toContain('pointer-events-none');
+    });
+
+    view.unmount();
+  });
 });
