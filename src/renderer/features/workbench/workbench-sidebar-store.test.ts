@@ -251,4 +251,147 @@ describe('workbenchSidebar profile-isolated running state', () => {
       vi.unstubAllGlobals();
     }
   });
+
+  it('persists badges per organization across unmount/reload, prunes deleted apps, and merges cloud badges with autoClearOnFocus', async () => {
+    const map = new Map<string, string>();
+    vi.stubGlobal('localStorage', {
+      get length() {
+        return map.size;
+      },
+      clear: () => map.clear(),
+      getItem: (key: string) => (map.has(key) ? map.get(key)! : null),
+      key: (index: number) => Array.from(map.keys())[index] ?? null,
+      removeItem: (key: string) => {
+        map.delete(key);
+      },
+      setItem: (key: string, value: string) => {
+        map.set(key, String(value));
+      },
+    } satisfies Storage);
+
+    try {
+      const workbenchCall = vi.fn(async (op: { type: string }) => {
+        if (op.type === 'cloud.badges.list') {
+          return { entries: [] };
+        }
+        if (op.type === 'snapshot') {
+          return {
+            ready: true,
+            rootDir: '/tmp/wb',
+            manifest: { schemaVersion: 1, workbenchApiVersion: 1, activeAppId: 'app-local', apps: [] },
+            catalog: null,
+            bundles: {},
+            lastRuntimeErrors: {},
+            pendingAskAppIds: [],
+          };
+        }
+        return { ok: true };
+      });
+      let emitHostEvent: ((event: unknown) => void) | null = null;
+      const subscribe = vi.fn((listener: (event: unknown) => void) => {
+        emitHostEvent = listener;
+        return () => {
+          if (emitHostEvent === listener) emitHostEvent = null;
+        };
+      });
+      Object.defineProperty(window, 'motusSeed', {
+        configurable: true,
+        value: { workbenchCall, subscribe },
+      });
+
+      const unsub = workbenchSidebar.subscribe(() => undefined);
+
+      // Unmounting frame keeps local badge and writes to scoped localStorage
+      workbenchSidebar.setMountedAppIds(['app-local']);
+      workbenchSidebar.setAppBadge('app-local', { count: 4, tone: 'warning' });
+      workbenchSidebar.setMountedAppIds([]);
+      expect(workbenchSidebar.snapshot().badgesByAppId['app-local']?.count).toBe(4);
+      expect(JSON.parse(localStorage.getItem('motusai.workbench.badges.v1') ?? '{}')['app-local']?.count).toBe(4);
+
+      // Switching org isolates badges and restores them on switch back
+      workbenchSidebar.setScope('org:org-x');
+      expect(workbenchSidebar.snapshot().badgesByAppId).toEqual({});
+      workbenchSidebar.setScope('default');
+      expect(workbenchSidebar.snapshot().badgesByAppId['app-local']?.count).toBe(4);
+
+      // Resetting with keepPersisted simulates cold client restart
+      workbenchSidebar.resetForTest(undefined, { keepPersisted: true });
+      expect(workbenchSidebar.snapshot().badgesByAppId['app-local']?.count).toBe(4);
+
+      // Cloud badge arrives BEFORE manifest snapshot loads -> queued and applied once snapshot lands
+      expect(emitHostEvent).toBeTruthy();
+      emitHostEvent!({
+        type: 'workbench.badges.changed',
+        mode: 'snapshot',
+        providerPluginId: 'provider.mock',
+        badges: [
+          {
+            workbench_id: 'wb-cloud-1',
+            count: 7,
+            dot: false,
+            tone: 'danger',
+            auto_clear_on_focus: true,
+            updated_at: '2026-12-14T10:00:00Z',
+          },
+        ],
+      });
+
+      workbenchSidebar.syncFromSnapshot({
+        ready: true,
+        rootDir: '/tmp/wb',
+        manifest: {
+          schemaVersion: 1,
+          workbenchApiVersion: 1,
+          activeAppId: 'app-cloud',
+          apps: [
+            {
+              id: 'app-cloud',
+              name: '云端审批台',
+              icon: 'blocks',
+              description: '',
+              updatedAt: '2026-12-14T00:00:00Z',
+              order: 0,
+              pinned: false,
+              cloud: {
+                workbenchId: 'wb-cloud-1',
+                role: 'shared',
+                permission: 'view_only',
+                dataAccess: 'read',
+                headSeq: 1,
+                isFork: false,
+                providerPluginId: 'provider.mock',
+              },
+            },
+          ],
+        },
+        catalog: null,
+        bundles: {},
+        lastRuntimeErrors: {},
+      });
+
+      // Deleted 'app-local' is pruned from state & localStorage; 'app-cloud' receives cloud badge
+      expect(workbenchSidebar.snapshot().badgesByAppId['app-local']).toBeUndefined();
+      expect(JSON.parse(localStorage.getItem('motusai.workbench.badges.v1') ?? '{}')['app-local']).toBeUndefined();
+      expect(workbenchSidebar.snapshot().badgesByAppId['app-cloud']).toMatchObject({
+        count: 7,
+        tone: 'danger',
+        autoClearOnFocus: true,
+        source: 'cloud',
+        updatedAt: '2026-12-14T10:00:00Z',
+      });
+
+      // autoClearOnFocus clears badge and calls cloud.badges.clear
+      workbenchSidebar.clearAppBadgeIfAutoClear('app-cloud');
+      expect(workbenchSidebar.snapshot().badgesByAppId['app-cloud']).toBeUndefined();
+      expect(workbenchCall).toHaveBeenCalledWith({
+        type: 'cloud.badges.clear',
+        workbenchId: 'wb-cloud-1',
+        providerPluginId: 'provider.mock',
+      });
+
+      unsub();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });

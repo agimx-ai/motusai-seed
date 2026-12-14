@@ -1606,4 +1606,150 @@ describe('Runtime plugin catalog loading', () => {
       vi.unstubAllGlobals()
     }
   })
+
+  it('bridges workbench.badges.changed events and cloud.badges.list/clear generically via workbench_cloud providers', async () => {
+    const runtime = setup()
+    const emit = vi.fn()
+    const invokePluginCapability = vi.fn(async (_caller: string, invocation: { method: string; arguments: Record<string, unknown> }) => {
+      if (invocation.method === 'list_badges') {
+        return {
+          badges: [
+            {
+              workbench_id: 'wb-edge-1',
+              count: 4,
+              dot: false,
+              tone: 'danger',
+              auto_clear_on_focus: true,
+              updated_at: '2026-12-14T11:00:00.000Z',
+            },
+          ],
+        }
+      }
+      if (invocation.method === 'clear_badge') {
+        return {
+          badge: {
+            workbench_id: invocation.arguments.workbenchId,
+            count: 0,
+            dot: false,
+            tone: 'danger',
+            auto_clear_on_focus: false,
+            updated_at: '2026-12-14T11:01:00.000Z',
+          },
+        }
+      }
+      return null
+    })
+
+    const providerPlugin = { package_id: 'org.connector.custom-cloud', api_version: 2 }
+    const roguePlugin = { package_id: 'org.untrusted.other', api_version: 2 }
+
+    Object.assign(runtime, {
+      emit,
+      runtimePlugins: [providerPlugin, roguePlugin],
+      pluginViewHosts: new Map(),
+      connector: { invokePluginCapability },
+      workbenchRuntime: { call: vi.fn(async () => null) },
+      pluginCapabilityCatalog: {
+        capabilities: (plugin: { package_id: string }) =>
+          plugin.package_id === providerPlugin.package_id
+            ? [{ id: 'workbench_cloud', methods: [{ name: 'list_badges' }, { name: 'clear_badge' }] }]
+            : [],
+      },
+      findEnterpriseConnectorPlugins: vi.fn(() => [providerPlugin]),
+      findEnterpriseConnectorPlugin: vi.fn((_cap: string, _cfg?: unknown, opts?: { providerPluginId?: string }) =>
+        !opts?.providerPluginId || opts.providerPluginId === providerPlugin.package_id ? providerPlugin : undefined,
+      ),
+    })
+
+    const invokeBroker = Reflect.get(runtime, 'invokePluginBroker').bind(runtime) as (
+      packageId: string,
+      service: string,
+      args: Record<string, unknown>,
+    ) => Promise<unknown>
+
+    // Non-provider plugin cannot inject workbench.badges.changed
+    await invokeBroker(roguePlugin.package_id, 'seed.plugin-event', {
+      name: 'workbench.badges.changed',
+      data: {
+        mode: 'delta',
+        badges: [
+          {
+            workbench_id: 'wb-spoof',
+            count: 99,
+            dot: false,
+            tone: 'danger',
+            auto_clear_on_focus: false,
+            updated_at: '2026-12-14T11:00:00.000Z',
+          },
+        ],
+      },
+    })
+    expect(emit).not.toHaveBeenCalled()
+
+    // Authorized workbench_cloud provider emits delta event to renderer
+    await invokeBroker(providerPlugin.package_id, 'seed.plugin-event', {
+      name: 'workbench.badges.changed',
+      data: {
+        mode: 'delta',
+        badges: [
+          {
+            workbench_id: 'wb-edge-1',
+            count: 3,
+            dot: false,
+            tone: 'warning',
+            auto_clear_on_focus: false,
+            updated_at: '2026-12-14T11:00:30.000Z',
+          },
+        ],
+      },
+    })
+    expect(emit).toHaveBeenCalledWith({
+      type: 'workbench.badges.changed',
+      mode: 'delta',
+      providerPluginId: providerPlugin.package_id,
+      badges: [
+        {
+          workbench_id: 'wb-edge-1',
+          count: 3,
+          dot: false,
+          tone: 'warning',
+          auto_clear_on_focus: false,
+          updated_at: '2026-12-14T11:00:30.000Z',
+        },
+      ],
+    })
+
+    // cloud.badges.list pulls snapshots generically and emits snapshot event
+    const listRes = await runtime.workbenchCall<{ entries: Array<{ providerPluginId: string; badges: unknown[] }> }>({
+      type: 'cloud.badges.list',
+    })
+    expect(listRes.entries).toHaveLength(1)
+    expect(listRes.entries[0]!.providerPluginId).toBe(providerPlugin.package_id)
+    expect(emit).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        type: 'workbench.badges.changed',
+        mode: 'snapshot',
+        providerPluginId: providerPlugin.package_id,
+      }),
+    )
+
+    // cloud.badges.clear forwards clear_badge through workbench_cloud capability
+    const clearRes = await runtime.workbenchCall<{ ok: boolean }>({
+      type: 'cloud.badges.clear',
+      workbenchId: 'wb-edge-1',
+      providerPluginId: providerPlugin.package_id,
+    })
+    expect(clearRes.ok).toBe(true)
+    expect(invokePluginCapability).toHaveBeenCalledWith(
+      'builtin.workbench',
+      expect.objectContaining({
+        provider_plugin_id: providerPlugin.package_id,
+        capability: 'workbench_cloud',
+        method: 'clear_badge',
+        arguments: { workbenchId: 'wb-edge-1' },
+      }),
+      ['builtin.workbench'],
+    )
+  })
 })
+

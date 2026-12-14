@@ -1882,17 +1882,17 @@ npx seed-workbench pack my-app ./dist/my-app.seedapp
      - 界面组件与图表：`@workbench/ui`（`WorkbenchPage`、`PageHeader`、`Button`、`Input`、`Select`、`Checkbox`、`Combobox`、`DatePicker`、`DataTable`、`Pagination`、`Dialog`、`AlertDialog`、`BarChart`、`LineChart`、`PieChart`、`StatusBadge` 等）
      - 其他预置库：`react`、`react-dom`、`lucide-react`、`zod`、`i18next`、`react-i18next`
      - **禁止**在前端使用已废弃的旧钩子（`useTableQuery`、`useTableMutation`、`useDatasetQuery`、`useCloudCollection`、`useKvState`），也禁止直接 `import` `functions/` 下文件、导入 `@motus-ai/seed-sdk`、`node:*` 或 Node 原生包。
-   - **服务端云函数（按需存在）**：`apps/<appId>/functions/<slug>/`（含 `index.ts`、子模块与可选 `function.json`）使用 `defineEdgeExtension`（导入自 `@motus-ai/edge-function-sdk`，在 Edge Worker+VM 隔离沙箱内执行 `endpoints` / `hooks` / `schedules`）；会被 `verifyWorkbenchApp` 统一做 TypeScript 严格检查，但**排除出**浏览器前端 Bundle 与 Tailwind CSS 扫描，前端统一通过 `useFunction(functionKey, action?)` 或 `edge.functions.invoke(...)` 调用。平台默认授予弹性算力（`300s` 超时 / `512 MB` 堆内存 / `10,000` 次数据调用）与默认开放的企业通知（`ctx.notify`）；外部 HTTP 请求（`ctx.http.fetch`）统一受 Edge 管理台「云函数 → 出网白名单」企业全局域名白名单管控（支持精确域名、`host:port` 与 `*.domain.com`，自动拦截云元数据地址）。
+   - **服务端云函数（按需存在）**：`apps/<appId>/functions/<slug>/`（含 `index.ts`、子模块与可选 `function.json`）使用 `defineEdgeExtension`（导入自 `@motus-ai/edge-function-sdk`，在 Edge Worker+VM 隔离沙箱内执行 `endpoints` / `hooks` / `schedules`）；会被 `verifyWorkbenchApp` 统一做 TypeScript 严格检查，但**排除出**浏览器前端 Bundle 与 Tailwind CSS 扫描，前端统一通过 `useFunction(functionKey, action?)` 或 `edge.functions.invoke(...)` 调用。平台默认授予弹性算力（`300s` 超时 / `512 MB` 堆内存 / `10,000` 次数据调用）与默认开放的企业通知（`ctx.notify`）、侧边栏角标推送（`ctx.badge`）；外部 HTTP 请求（`ctx.http.fetch`）统一受 Edge 管理台「云函数 → 出网白名单」企业全局域名白名单管控（支持精确域名、`host:port` 与 `*.domain.com`，自动拦截云元数据地址）。
 4. 每次改动后运行 `npx seed-workbench verify <appId>`，确认退出码为 `0` 后再运行 `npx seed-workbench pack <appId>`（`packWorkbenchApp` 支持通过 `extraFiles` 合并云端水合的函数文件且本地文件优先），生成 `.seedapp` 后直接在 Seed 客户端「工作台 → 导入 `.seedapp`」中加载即可（联网状态下导入会自动同步随包携带的 `functions/<slug>/` 到 Edge）。
 
-### 工作台侧边栏图标角标（`@workbench/sdk`）
+### 工作台侧边栏图标角标（前端 `@workbench/sdk` + 服务端 `ctx.badge`）
 
-针对后台保活运行的工作台（例如倒计时结束、预警阈值触发或待办/未读新增），可以通过角标 API 在 Seed 客户端侧边栏的工作台图标右上角展示持久未读提示，避免用户离开电脑时错过瞬时 `toast`：
+工作台可通过前端 `@workbench/sdk`（打开或后台保活时实时更新）或 Edge 云函数 `ctx.badge`（**无需打开工作台或开启后台运行**，通过服务端定时任务 / 数据钩子直推）在 Seed 客户端侧边栏图标右上角展示持久未读提示，避免用户切换工作台、关闭页签或离开电脑时错过瞬时 `toast`：
 
 ```tsx
 import { useWorkbenchBadge, setWorkbenchBadge, clearWorkbenchBadge } from '@workbench/sdk';
 
-// 1. 声明式绑定 React 状态（组件卸载时自动清零）
+// 1. 声明式绑定 React 状态（前端主动传 0/null 或 clearWorkbenchBadge 才会清除）
 useWorkbenchBadge(unreadCount, { autoClearOnFocus: true });
 
 // 2. 命令式设置数字 / 纯圆点 / 警示色
@@ -1902,9 +1902,55 @@ setWorkbenchBadge({ count: 3, tone: 'danger', autoClearOnFocus: true });
 clearWorkbenchBadge();
 ```
 
-- **数字与圆点**：支持 `0..999`，超过 `9` 自动展示 `9+`；传入 `0`、负数、`null` 或 `undefined`（未设 `dot: true`）即清除角标。同时传入大于 `0` 的 `count` 与 `dot: true` 时优先显示数字。
+若工作台平时关闭且未开启「后台运行」，推荐在 Edge 云函数的 `schedules` 或 `hooks` 中调用 `ctx.badge.set` / `ctx.badge.clear`，服务端会持久化角标并通过 `/api/v1/realtime/ws` 实时推送给有权限的在线客户端（离线期间的变更也会在下次上线时全量同步）：
+
+```ts
+import { defineEdgeExtension } from '@motus-ai/edge-function-sdk';
+
+export default defineEdgeExtension({
+  schedules: {
+    check_overdue_approvals: {
+      cron: '*/15 * * * *',
+      description: '每 15 分钟统计超时未审批单据并推送侧边栏角标',
+      handler: async (ctx) => {
+        const pending = await ctx.items.queryAll('approvals', {
+          filters: [{ field: 'status', op: 'eq', value: 'pending' }],
+        });
+        if (pending.length > 0) {
+          // 省略 userIds 时广播给全部有权限查看该工作台的成员；工作台级云函数自动绑定所属 workbenchId
+          await ctx.badge.set({
+            count: pending.length,
+            tone: 'danger',
+            autoClearOnFocus: true,
+          });
+        } else {
+          await ctx.badge.clear();
+        }
+        return { pending: pending.length };
+      },
+    },
+  },
+  hooks: [
+    {
+      name: 'notify_assignee_badge',
+      collection: 'approvals',
+      events: ['afterCreate'],
+      handler: async (ctx) => {
+        const assigneeId = String(ctx.trigger.item?.assignee_user_id ?? '');
+        if (assigneeId) {
+          // 定向仅推给指定 Edge 用户 ID，其余成员不受影响
+          await ctx.badge.set({ dot: true, tone: 'warning', autoClearOnFocus: true, userIds: [assigneeId] });
+        }
+      },
+    },
+  ],
+});
+```
+
+- **数字与圆点**：支持 `0..999`（服务端最高支持 `9999`），超过 `9` 在客户端展示为 `9+`；传入 `0`、负数、`null` 或 `undefined`（未设 `dot: true`）即清除角标。同时传入大于 `0` 的 `count` 与 `dot: true` 时优先显示数字。
 - **色调（`tone`）**：支持 `'info'`（蓝色，默认）、`'warning'`（琥珀色）与 `'danger'`（红色）。
-- **自动清除生命周期**：设 `autoClearOnFocus: true` 时，在用户切回该工作台或客户端窗口重新获得焦点时自动清零；当工作台停止运行或微应用卸载时，角标也会自动回收。
+- **持久化与清除语义**：客户端会按当前组织维度持久化最后一次角标状态——**切换工作台或卸载微应用（即使未开启后台运行）都会保留现有角标**，仅在删除工作台、主动调用 `clearWorkbenchBadge()` / `ctx.badge.clear()` 或传 `0` 时清除；设 `autoClearOnFocus: true` 时，用户点开/聚焦该工作台后会自动清零（云端来源的角标还会同步写回服务端，仅清除当前用户已读状态而不影响其他成员）。
+- **作用域隔离**：工作台级（`scope: 'workbench'`）云函数默认作用于所属工作台且禁止指定其他 `workbenchId`；组织级（`scope: 'org'`）云函数可通过 `workbenchId` 指定目标工作台。
 - **文件夹折叠与 Web 端降级**：工作台所在文件夹折叠时，客户端自动汇总子项角标数量（上限 `9+`）并按 `danger > warning > info` 取最高优先级色调；在 Edge Web 播放器（无侧边栏）中自动映射为浏览器标签页标题提示（`(N) 标题` / `● 标题`）。
 
 ### 自定义工作台专属业务助手（`useWorkbenchCopilot` 与 `presentation` 结构化卡片）

@@ -3835,6 +3835,9 @@ export class SeedRuntime {
     if (typeof this.syncWorkbenchDataCatalogBestEffort === 'function') {
       await this.syncWorkbenchDataCatalogBestEffort(2000);
     }
+    if (typeof this.syncWorkbenchBadgesBestEffort === 'function') {
+      void this.syncWorkbenchBadgesBestEffort();
+    }
   }
 
   private updatePluginsAfterStartup() {
@@ -4706,7 +4709,35 @@ export class SeedRuntime {
       if (JSON.stringify(event).length > 1_048_576) throw new Error('Plugin event exceeds size limit.');
       this.pluginViewHosts.get(packageId)?.sendEvent(event.name, event.data);
       if (event.name === 'connection.changed') {
-        void this.workbenchRuntime.call({ type: 'edge.auth_reset' }).catch(() => undefined);
+        void this.workbenchRuntime?.call?.({ type: 'edge.auth_reset' }).catch(() => undefined);
+        if (this.findEnterpriseConnectorPlugins('workbench_cloud').some((plugin) => plugin.package_id === packageId)) {
+          void this.syncWorkbenchBadgesBestEffort(packageId);
+        }
+      }
+      if (event.name === 'workbench.badges.changed') {
+        if (!this.findEnterpriseConnectorPlugins('workbench_cloud').some((plugin) => plugin.package_id === packageId)) {
+          return null;
+        }
+        const badgeItemSchema = z.object({
+          workbench_id: z.string().min(1),
+          count: z.number().int().min(0).max(9999),
+          dot: z.boolean(),
+          tone: z.enum(['danger', 'warning', 'info', 'neutral']),
+          auto_clear_on_focus: z.boolean(),
+          updated_at: z.string().min(1),
+        });
+        const parsed = z
+          .object({
+            mode: z.enum(['snapshot', 'delta']),
+            badges: z.array(badgeItemSchema).max(500),
+          })
+          .parse(event.data);
+        this.emit({
+          type: 'workbench.badges.changed',
+          mode: parsed.mode,
+          providerPluginId: packageId,
+          badges: parsed.badges,
+        });
       }
       return null;
     }
@@ -4720,6 +4751,13 @@ export class SeedRuntime {
       void this.publishSnapshot().catch(() => undefined);
       // Sandboxed registrations are code-owned too. Refresh the authoritative router on publication or withdrawal.
       if (plugin.runtime_kind === 'sandboxed-web') this.configureWorker();
+      if (
+        this.pluginCapabilityCatalog
+          .capabilities(plugin)
+          .some((cap) => cap.id === 'workbench_cloud')
+      ) {
+        void this.syncWorkbenchBadgesBestEffort(packageId);
+      }
       return null;
     }
     if (service === 'seed.local.relay.prepare' || service === 'seed.local.relay') {
@@ -6985,7 +7023,94 @@ export class SeedRuntime {
     return result;
   }
 
+  private async syncWorkbenchBadgesBestEffort(providerPluginId?: string): Promise<{
+    entries: Array<{ providerPluginId: string; badges: import('../shared/contracts').WorkbenchCloudBadgeItem[] }>;
+  }> {
+    const entries: Array<{
+      providerPluginId: string;
+      badges: import('../shared/contracts').WorkbenchCloudBadgeItem[];
+    }> = [];
+    if (typeof this.findEnterpriseConnectorPlugins !== 'function' || !this.connector) {
+      return { entries };
+    }
+    const requestedId = providerPluginId?.trim();
+    const providers = this.findEnterpriseConnectorPlugins('workbench_cloud').filter(
+      (plugin) => !requestedId || plugin.package_id === requestedId,
+    );
+    const badgeSchema = z.object({
+      workbench_id: z.string().min(1),
+      count: z.number().int().min(0).max(9999),
+      dot: z.boolean(),
+      tone: z.enum(['danger', 'warning', 'info', 'neutral']),
+      auto_clear_on_focus: z.boolean(),
+      updated_at: z.string().min(1),
+    });
+
+    for (const plugin of providers) {
+      const cap = this.pluginCapabilityCatalog
+        ?.capabilities(plugin)
+        .find((item) => item.id === 'workbench_cloud');
+      if (!cap?.methods.some((method) => method.name === 'list_badges')) continue;
+      try {
+        const res = await this.connector.invokePluginCapability(
+          'builtin.workbench',
+          {
+            provider_plugin_id: plugin.package_id,
+            capability: 'workbench_cloud',
+            method: 'list_badges',
+            arguments: {},
+            request_id: randomUUID(),
+          },
+          ['builtin.workbench'],
+        );
+        const parsed = z.object({ badges: z.array(badgeSchema).max(500) }).safeParse(res);
+        if (!parsed.success) continue;
+        entries.push({ providerPluginId: plugin.package_id, badges: parsed.data.badges });
+        this.emit?.({
+          type: 'workbench.badges.changed',
+          mode: 'snapshot',
+          providerPluginId: plugin.package_id,
+          badges: parsed.data.badges,
+        });
+      } catch {
+        // Best-effort sync; ignore offline/unconfigured cloud connectors
+      }
+    }
+    return { entries };
+  }
+
   async workbenchCall<T = unknown>(operation: WorkbenchRuntimeOperation): Promise<T> {
+    if (operation.type === 'cloud.badges.list') {
+      return (await this.syncWorkbenchBadgesBestEffort(operation.providerPluginId)) as T;
+    }
+    if (operation.type === 'cloud.badges.clear') {
+      const requestedProviderId = operation.providerPluginId?.trim() || undefined;
+      const plugin = this.findEnterpriseConnectorPlugin('workbench_cloud', undefined, {
+        providerPluginId: requestedProviderId,
+      });
+      const cap = plugin
+        ? this.pluginCapabilityCatalog.capabilities(plugin).find((item) => item.id === 'workbench_cloud')
+        : undefined;
+      if (!plugin || !cap?.methods.some((method) => method.name === 'clear_badge') || !this.connector) {
+        return { ok: false } as T;
+      }
+      try {
+        const result = await this.connector.invokePluginCapability(
+          'builtin.workbench',
+          {
+            provider_plugin_id: plugin.package_id,
+            capability: 'workbench_cloud',
+            method: 'clear_badge',
+            arguments: { workbenchId: operation.workbenchId },
+            request_id: randomUUID(),
+          },
+          ['builtin.workbench'],
+        );
+        return { ok: true, result } as T;
+      } catch {
+        return { ok: false } as T;
+      }
+    }
     const result = await this.workbenchRuntime.call<T>(operation);
     this.emitWorkbenchDataInvalidation(operation as Record<string, unknown>);
     this.cacheWorkbenchAppNames(result);

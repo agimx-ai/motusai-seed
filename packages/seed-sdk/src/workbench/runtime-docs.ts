@@ -97,10 +97,31 @@ export default defineEdgeExtension({
         return { patch };
       },
     },
+    {
+      name: 'after_order_badge',
+      collection: 'orders',
+      events: ['afterCreate'],
+      handler: async (ctx) => {
+        // 即使工作台未打开或未开启后台运行，云函数也可实时推送侧边栏角标
+        await ctx.badge.set({ dot: true, tone: 'info', autoClearOnFocus: true });
+      },
+    },
   ],
+  schedules: {
+    daily_pending_check: {
+      cron: '0 9 * * 1-5',
+      description: '工作日 09:00 检查待办并更新工作台侧边栏角标',
+      handler: async (ctx) => {
+        const pending = await ctx.items.queryAll('orders', { filters: [{ field: 'status', op: 'eq', value: 'pending' }] });
+        if (pending.length > 0) await ctx.badge.set({ count: pending.length, tone: 'warning', autoClearOnFocus: true });
+        else await ctx.badge.clear();
+        return { count: pending.length };
+      },
+    },
+  },
 });
 \`\`\`
-- **运行保障与出网边界**：云函数默认享有平台弹性算力上限（\`300s\` / \`512 MB\` / \`10,000\` 次数据调用）且默认开放 \`ctx.notify\` 企微/钉钉通知，\`executionMode\`（\`sync\` / \`async\`）与 \`concurrency_mode\`（\`unlimited\` / \`single_flight\`）由源码及部署声明自主决定；外部 HTTP 请求（\`ctx.http.fetch\`）统一受 Edge 管理台「云函数 → 出网白名单」企业全局域名白名单管控（支持精确域名、\`host:port\` 与 \`*.domain.com\`）。
+- **运行保障与出网边界**：云函数默认享有平台弹性算力上限（\`300s\` / \`512 MB\` / \`10,000\` 次数据调用）且默认开放 \`ctx.notify\` 企微/钉钉通知与 \`ctx.badge\` 侧边栏角标推送（定时任务或数据钩子无需打开工作台即可更新未读角标），\`executionMode\`（\`sync\` / \`async\`）与 \`concurrency_mode\`（\`unlimited\` / \`single_flight\`）由源码及部署声明自主决定；外部 HTTP 请求（\`ctx.http.fetch\`）统一受 Edge 管理台「云函数 → 出网白名单」企业全局域名白名单管控（支持精确域名、\`host:port\` 与 \`*.domain.com\`）。
 - **端侧能力**：\`useSeedCapability\` 仅用于本机自动化/本地文件采集，采集产出的结构化数据应通过 \`useItemMutation().upsertMany()\` 写入 Edge 托管表。
 
 ## 布局与 UI 规范
@@ -148,7 +169,10 @@ export default defineEdgeExtension({
     }),
   });
   \`\`\`
-- **侧边栏图标角标**：支持后台保活的工作台（如倒计时到期、预警阈值触发、待办/未读新增），可通过 \`useWorkbenchBadge(count, options?)\` 或 \`setWorkbenchBadge\` / \`clearWorkbenchBadge\` 在工作台图标右上角展示持久未读角标（\`count > 9\` 自动显示 \`9+\`，\`{ dot: true }\` 显示纯圆点，默认蓝色，支持 \`tone: 'info' | 'warning' | 'danger'\` 与 \`autoClearOnFocus: true\` 切回自动清零），避免用户不在电脑前时错过瞬时 \`toast\`。
+- **侧边栏图标角标（前端持久化 + 云函数实时推送）**：
+  - 客户端默认按组织持久化最后一次角标状态（切换走或未开后台运行也不会丢失），仅在显式清零、删除工作台或设 \`autoClearOnFocus: true\` 后聚焦工作台时清除；
+  - 前台打开时使用 \`useWorkbenchBadge(count, options?)\` / \`setWorkbenchBadge\` / \`clearWorkbenchBadge\`（\`count > 9\` 显示 \`9+\`，\`{ dot: true }\` 显示圆点，\`tone: 'info' | 'warning' | 'danger'\`）；
+  - **推荐做法**：对于关闭页签、不开启后台运行仍需即时提醒的待办/审批/定时巡检场景，直接在 Edge 云函数 \`schedules\` 或 \`hooks\` 中调用 \`ctx.badge.set({ count, tone, autoClearOnFocus, userIds? })\` / \`ctx.badge.clear({ userIds? })\`，服务端会持久化并经实时通道直接点亮客户端角标（\`autoClearOnFocus: true\` 点击进入工作台后仅清理当前用户已读状态）。
 `;
 
 export const WORKBENCH_REACT_DTS = `// Built-in ambient declarations for Workbench React 19 / JSX / lucide-react / zod typechecking.
@@ -798,6 +822,35 @@ declare module '@motus-ai/edge-function-sdk' {
       /** Sends WeCom / DingTalk notifications directly when enterprise channels are configured. */
       wecom: (payload: { message: string; touser?: string }) => Promise<{ ok: boolean; msgid?: string | null }>;
       dingtalk: (payload: { message: string; userid_list?: string }) => Promise<{ ok: boolean; task_id?: number | null }>;
+    };
+    badge: {
+      /** Updates the Seed client sidebar badge for the workbench (pushed in real time even when closed). */
+      set: (payload: {
+        count?: number;
+        dot?: boolean;
+        tone?: 'danger' | 'warning' | 'info' | 'neutral';
+        autoClearOnFocus?: boolean;
+        /** Required only for org-scoped functions invoked outside a workbench; workbench-scoped functions default to owner workbench. */
+        workbenchId?: string;
+        /** Optional target user IDs; omit to broadcast to all authorized members of the workbench. */
+        userIds?: string[];
+      }) => Promise<{
+        workbench_id: string;
+        count: number;
+        dot: boolean;
+        tone: 'danger' | 'warning' | 'info' | 'neutral';
+        auto_clear_on_focus: boolean;
+        updated_at: string;
+      }>;
+      /** Clears the sidebar badge for the target workbench (or specified users). */
+      clear: (payload?: { workbenchId?: string; userIds?: string[] }) => Promise<{
+        workbench_id: string;
+        count: number;
+        dot: boolean;
+        tone: 'danger' | 'warning' | 'info' | 'neutral';
+        auto_clear_on_focus: boolean;
+        updated_at: string;
+      }>;
     };
     cache: {
       get: <T = unknown>(key: string) => Promise<T | null>;

@@ -571,6 +571,15 @@ export type PluginUpdateResult = {
   error?: string;
 };
 
+export type WorkbenchCloudBadgeItem = {
+  workbench_id: string;
+  count: number;
+  dot: boolean;
+  tone: 'danger' | 'warning' | 'info' | 'neutral';
+  auto_clear_on_focus: boolean;
+  updated_at: string;
+};
+
 export type SeedEvent =
   | { type: 'snapshot.changed'; snapshot: SeedSnapshot }
   | { type: 'experience.articles.changed' }
@@ -613,6 +622,12 @@ export type SeedEvent =
       appId: string;
       scope: 'db' | 'kv' | 'cloud' | 'all';
       target?: string;
+    }
+  | {
+      type: 'workbench.badges.changed';
+      mode: 'snapshot' | 'delta';
+      providerPluginId?: string;
+      badges: WorkbenchCloudBadgeItem[];
     }
   | {
       type: 'workbench.run_started';

@@ -1385,6 +1385,8 @@ export class SeedPluginHost {
                     'get_function_run',
                     'cancel_function_run',
                     'list_function_runs',
+                    'list_badges',
+                    'clear_badge',
                   ],
                 },
                 { match: { method_annotation: 'agent.tool', equals: true } },

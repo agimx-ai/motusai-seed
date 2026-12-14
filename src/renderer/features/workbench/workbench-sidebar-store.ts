@@ -1,5 +1,6 @@
 import {
   normalizeWorkbenchBadgePayload,
+  normalizeWorkbenchBadgeTone,
   type WorkbenchBadgeInput,
   type WorkbenchBadgeTone,
   type WorkbenchCopilotConfig,
@@ -7,6 +8,7 @@ import {
   type WorkbenchManifestFolderEntry,
 } from '@motus-ai/seed-sdk/workbench/contracts';
 import type { WorkbenchAssistantProfile } from '../../../shared/agent-runtime';
+import type { WorkbenchCloudBadgeItem } from '../../../shared/contracts';
 import type { WorkbenchSnapshot } from '../../../shared/workbench';
 import {
   deleteFolderReparenting,
@@ -46,11 +48,15 @@ export type WorkbenchSidebarAction =
   | { type: 'toggle-background-run'; appId?: string }
   | { type: 'delete' };
 
+export type WorkbenchAppBadgeSource = 'local' | 'cloud';
+
 export type WorkbenchAppBadge = {
   count: number;
   dot: boolean;
   tone: WorkbenchBadgeTone;
   autoClearOnFocus: boolean;
+  source?: WorkbenchAppBadgeSource;
+  updatedAt?: string;
 };
 
 export type WorkbenchSidebarState = {
@@ -94,6 +100,7 @@ const EMPTY_STATE: WorkbenchSidebarState = {
 const EDITING_APPS_STORAGE_KEY = 'motusai.workbench.editingApps.v1';
 const MOUNTED_APPS_STORAGE_KEY = 'motusai.workbench.mountedApps.v1';
 const BACKGROUND_RUN_APPS_STORAGE_KEY = 'motusai.workbench.backgroundRunApps.v1';
+const BADGES_STORAGE_KEY = 'motusai.workbench.badges.v1';
 const COLLAPSED_FOLDERS_STORAGE_KEY = 'motusai.workbench.collapsedFolders.v1';
 const SORT_MODE_STORAGE_KEY = 'motusai.workbench.sortMode.v1';
 
@@ -169,10 +176,170 @@ function writePersistedEditingAppIds(ids: ReadonlySet<string>): void {
   writePersistedAppIdList(scopedStorageKey(EDITING_APPS_STORAGE_KEY), ids);
 }
 
+function readPersistedBadges(): Record<string, WorkbenchAppBadge> {
+  const storage = getEditingStorage();
+  if (!storage) return {};
+  try {
+    const raw = storage.getItem(scopedStorageKey(BADGES_STORAGE_KEY));
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    const out: Record<string, WorkbenchAppBadge> = {};
+    for (const [appId, entry] of Object.entries(parsed as Record<string, unknown>)) {
+      const trimmedId = appId.trim();
+      if (!trimmedId || !entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
+      const obj = entry as Record<string, unknown>;
+      const normalized = normalizeWorkbenchBadgePayload({
+        count: typeof obj.count === 'number' ? obj.count : undefined,
+        dot: typeof obj.dot === 'boolean' ? obj.dot : undefined,
+        tone: typeof obj.tone === 'string' ? normalizeWorkbenchBadgeTone(obj.tone) : undefined,
+        autoClearOnFocus: typeof obj.autoClearOnFocus === 'boolean' ? obj.autoClearOnFocus : undefined,
+      });
+      if (normalized.count === 0 && !normalized.dot) continue;
+      const source: WorkbenchAppBadgeSource = obj.source === 'cloud' ? 'cloud' : 'local';
+      const updatedAt =
+        typeof obj.updatedAt === 'string' && obj.updatedAt.trim() && !Number.isNaN(Date.parse(obj.updatedAt))
+          ? obj.updatedAt.trim()
+          : undefined;
+      out[trimmedId] = {
+        ...normalized,
+        source,
+        ...(updatedAt ? { updatedAt } : {}),
+      };
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+function writePersistedBadges(badges: Readonly<Record<string, WorkbenchAppBadge>>): void {
+  const storage = getEditingStorage();
+  if (!storage) return;
+  const key = scopedStorageKey(BADGES_STORAGE_KEY);
+  try {
+    if (Object.keys(badges).length === 0) {
+      storage.removeItem(key);
+    } else {
+      storage.setItem(key, JSON.stringify(badges));
+    }
+  } catch {
+    // Ignore storage quota or sandbox restrictions.
+  }
+}
+
+function parseBadgeTimestamp(iso?: string): number {
+  if (!iso) return 0;
+  const ts = Date.parse(iso);
+  return Number.isFinite(ts) ? ts : 0;
+}
+
+const cloudBadgesByProvider = new Map<string, Map<string, WorkbenchCloudBadgeItem>>();
+
+function mergeCloudBadgesIntoMap(
+  currentBadges: Readonly<Record<string, WorkbenchAppBadge>>,
+  apps: readonly WorkbenchManifestAppEntry[],
+  mode: 'snapshot' | 'delta',
+  providerPluginId: string | undefined,
+  remoteBadges: readonly WorkbenchCloudBadgeItem[],
+): { nextBadges: Record<string, WorkbenchAppBadge>; changed: boolean } {
+  const providerKey = providerPluginId?.trim() || '*';
+  let changed = false;
+  const nextBadges: Record<string, WorkbenchAppBadge> = { ...currentBadges };
+  const remoteByWorkbenchId = new Map<string, WorkbenchCloudBadgeItem>();
+  for (const item of remoteBadges) {
+    if (item && typeof item.workbench_id === 'string' && item.workbench_id.trim()) {
+      remoteByWorkbenchId.set(item.workbench_id.trim(), item);
+    }
+  }
+
+  for (const app of apps) {
+    const cloudWbId = app.cloud?.workbenchId?.trim();
+    if (!cloudWbId) continue;
+    const appProvider = app.cloud?.providerPluginId?.trim();
+    if (providerKey !== '*' && appProvider && appProvider !== providerKey) continue;
+
+    const remote = remoteByWorkbenchId.get(cloudWbId);
+    const existing = nextBadges[app.id];
+    if (!remote) {
+      if (mode === 'snapshot' && existing?.source === 'cloud') {
+        delete nextBadges[app.id];
+        changed = true;
+      }
+      continue;
+    }
+
+    const remoteNormalized = normalizeWorkbenchBadgePayload({
+      count: remote.count,
+      dot: remote.dot,
+      tone: normalizeWorkbenchBadgeTone(remote.tone),
+      autoClearOnFocus: remote.auto_clear_on_focus,
+    });
+    const remoteTs = parseBadgeTimestamp(remote.updated_at);
+    const existingTs = parseBadgeTimestamp(existing?.updatedAt);
+    const canOverwrite =
+      !existing || existing.source === 'cloud' || (remoteTs > 0 && remoteTs >= existingTs);
+    if (!canOverwrite) continue;
+
+    if (remoteNormalized.count === 0 && !remoteNormalized.dot) {
+      if (app.id in nextBadges) {
+        delete nextBadges[app.id];
+        changed = true;
+      }
+      continue;
+    }
+
+    if (
+      existing &&
+      existing.count === remoteNormalized.count &&
+      existing.dot === remoteNormalized.dot &&
+      existing.tone === remoteNormalized.tone &&
+      existing.autoClearOnFocus === remoteNormalized.autoClearOnFocus &&
+      existing.source === 'cloud' &&
+      existing.updatedAt === remote.updated_at
+    ) {
+      continue;
+    }
+
+    nextBadges[app.id] = {
+      ...remoteNormalized,
+      source: 'cloud',
+      updatedAt: remote.updated_at,
+    };
+    changed = true;
+  }
+
+  return { nextBadges, changed };
+}
+
+function requestCloudBadgesSync(): void {
+  if (
+    typeof window === 'undefined' ||
+    typeof window.motusSeed?.subscribe !== 'function' ||
+    typeof window.motusSeed?.workbenchCall !== 'function'
+  ) {
+    return;
+  }
+  const gen = scopeGeneration;
+  void window.motusSeed
+    .workbenchCall<{ entries?: Array<{ providerPluginId?: string; badges?: WorkbenchCloudBadgeItem[] }> }>({
+      type: 'cloud.badges.list',
+    })
+    .then((res) => {
+      if (gen !== scopeGeneration || !res || !Array.isArray(res.entries)) return;
+      for (const entry of res.entries) {
+        if (!Array.isArray(entry?.badges)) continue;
+        workbenchSidebar.applyCloudBadges('snapshot', entry.badges, entry.providerPluginId);
+      }
+    })
+    .catch(() => undefined);
+}
+
 const editingAppIds = readPersistedEditingAppIds();
 let state: WorkbenchSidebarState = {
   ...EMPTY_STATE,
   backgroundRunAppIds: readPersistedAppIdList(scopedStorageKey(BACKGROUND_RUN_APPS_STORAGE_KEY)),
+  badgesByAppId: readPersistedBadges(),
 };
 const runningProfileKeys = new Set<string>();
 let runningPollTimer: ReturnType<typeof setInterval> | null = null;
@@ -258,6 +425,10 @@ function ensureHostSubscription() {
   if (subscribedToHost || typeof window === 'undefined' || typeof window.motusSeed?.subscribe !== 'function') return;
   subscribedToHost = true;
   window.motusSeed.subscribe((event) => {
+    if (event.type === 'workbench.badges.changed') {
+      workbenchSidebar.applyCloudBadges(event.mode, event.badges, event.providerPluginId);
+      return;
+    }
     if (event.type === 'workbench.run_started') {
       workbenchSidebar.setAppRunning(event.appId, true, event.profile);
       return;
@@ -280,6 +451,7 @@ function ensureHostSubscription() {
       }
     }
   });
+  requestCloudBadgesSync();
 }
 
 export const workbenchSidebar = {
@@ -324,10 +496,24 @@ export const workbenchSidebar = {
         ? [...snap.cloudDirtyAppIds]
         : state.cloudDirtyAppIds.filter((id) => existingIds.has(id));
     let badgesChanged = false;
-    const nextBadges: Record<string, WorkbenchAppBadge> = {};
+    let nextBadges: Record<string, WorkbenchAppBadge> = {};
     for (const [id, badge] of Object.entries(state.badgesByAppId)) {
       if (existingIds.has(id)) nextBadges[id] = badge;
       else badgesChanged = true;
+    }
+    for (const [providerKey, badgeMap] of cloudBadgesByProvider.entries()) {
+      const merged = mergeCloudBadgesIntoMap(
+        nextBadges,
+        apps,
+        'snapshot',
+        providerKey === '*' ? undefined : providerKey,
+        Array.from(badgeMap.values()),
+      );
+      nextBadges = merged.nextBadges;
+      if (merged.changed) badgesChanged = true;
+    }
+    if (badgesChanged) {
+      writePersistedBadges(nextBadges);
     }
     state = {
       ...state,
@@ -675,19 +861,9 @@ export const workbenchSidebar = {
     ) {
       return;
     }
-    const mountedSet = new Set(deduped);
-    let badgesChanged = false;
-    const nextBadges: Record<string, WorkbenchAppBadge> = { ...state.badgesByAppId };
-    for (const prevId of state.mountedAppIds) {
-      if (!mountedSet.has(prevId) && prevId in nextBadges) {
-        delete nextBadges[prevId];
-        badgesChanged = true;
-      }
-    }
     state = {
       ...state,
       mountedAppIds: deduped,
-      ...(badgesChanged ? { badgesByAppId: nextBadges } : {}),
     };
     emit();
   },
@@ -695,6 +871,7 @@ export const workbenchSidebar = {
   setAppBadge(
     appId: string,
     input: WorkbenchBadgeInput,
+    meta?: { source?: WorkbenchAppBadgeSource; updatedAt?: string },
   ): void {
     if (!appId) return;
     const { count, dot, tone, autoClearOnFocus } = normalizeWorkbenchBadgePayload(input);
@@ -702,22 +879,28 @@ export const workbenchSidebar = {
       workbenchSidebar.clearAppBadge(appId);
       return;
     }
+    const source: WorkbenchAppBadgeSource = meta?.source ?? 'local';
     const prev = state.badgesByAppId[appId];
     if (
       prev &&
       prev.count === count &&
       prev.dot === dot &&
       prev.tone === tone &&
-      prev.autoClearOnFocus === autoClearOnFocus
+      prev.autoClearOnFocus === autoClearOnFocus &&
+      (prev.source ?? 'local') === source &&
+      (!meta?.updatedAt || prev.updatedAt === meta.updatedAt)
     ) {
       return;
     }
+    const updatedAt = meta?.updatedAt ?? new Date().toISOString();
+    const nextBadges: Record<string, WorkbenchAppBadge> = {
+      ...state.badgesByAppId,
+      [appId]: { count, dot, tone, autoClearOnFocus, source, updatedAt },
+    };
+    writePersistedBadges(nextBadges);
     state = {
       ...state,
-      badgesByAppId: {
-        ...state.badgesByAppId,
-        [appId]: { count, dot, tone, autoClearOnFocus },
-      },
+      badgesByAppId: nextBadges,
     };
     emit();
   },
@@ -726,15 +909,64 @@ export const workbenchSidebar = {
     if (!appId || !(appId in state.badgesByAppId)) return;
     const nextBadges = { ...state.badgesByAppId };
     delete nextBadges[appId];
+    writePersistedBadges(nextBadges);
     state = { ...state, badgesByAppId: nextBadges };
     emit();
   },
 
   clearAppBadgeIfAutoClear(appId: string): void {
     if (!appId) return;
-    if (state.badgesByAppId[appId]?.autoClearOnFocus) {
-      workbenchSidebar.clearAppBadge(appId);
+    const current = state.badgesByAppId[appId];
+    if (!current?.autoClearOnFocus) return;
+    workbenchSidebar.clearAppBadge(appId);
+    if (current.source === 'cloud') {
+      const app = state.apps.find((candidate) => candidate.id === appId);
+      const cloudWbId = app?.cloud?.workbenchId?.trim();
+      if (cloudWbId && typeof window !== 'undefined' && typeof window.motusSeed?.workbenchCall === 'function') {
+        void window.motusSeed
+          .workbenchCall({
+            type: 'cloud.badges.clear',
+            workbenchId: cloudWbId,
+            ...(app?.cloud?.providerPluginId ? { providerPluginId: app.cloud.providerPluginId } : {}),
+          })
+          .catch(() => undefined);
+      }
     }
+  },
+
+  applyCloudBadges(
+    mode: 'snapshot' | 'delta',
+    badges: readonly WorkbenchCloudBadgeItem[],
+    providerPluginId?: string,
+  ): void {
+    const providerKey = providerPluginId?.trim() || '*';
+    const existingMap = cloudBadgesByProvider.get(providerKey) ?? new Map<string, WorkbenchCloudBadgeItem>();
+    const nextMap = mode === 'snapshot' ? new Map<string, WorkbenchCloudBadgeItem>() : new Map(existingMap);
+    for (const item of badges) {
+      if (!item || typeof item.workbench_id !== 'string' || !item.workbench_id.trim()) continue;
+      const wbId = item.workbench_id.trim();
+      if (item.count > 0 || item.dot) {
+        nextMap.set(wbId, item);
+      } else {
+        nextMap.delete(wbId);
+      }
+    }
+    cloudBadgesByProvider.set(providerKey, nextMap);
+
+    const { nextBadges, changed } = mergeCloudBadgesIntoMap(
+      state.badgesByAppId,
+      state.apps,
+      mode,
+      providerPluginId,
+      badges,
+    );
+    if (!changed) return;
+    writePersistedBadges(nextBadges);
+    state = {
+      ...state,
+      badgesByAppId: nextBadges,
+    };
+    emit();
   },
 
   setAppCopilotConfig(appId: string, config: WorkbenchCopilotConfig | null): void {
@@ -780,6 +1012,7 @@ export const workbenchSidebar = {
     scopeGeneration += 1;
     refreshPromise = null;
     runningProfileKeys.clear();
+    cloudBadgesByProvider.clear();
     pollingRunning = false;
     stopRunningPollTimer();
     editingAppIds.clear();
@@ -787,15 +1020,18 @@ export const workbenchSidebar = {
       editingAppIds.add(id);
     }
     const persistedBg = readPersistedAppIdList(scopedStorageKey(BACKGROUND_RUN_APPS_STORAGE_KEY));
+    const persistedBadges = readPersistedBadges();
     state = {
       ...EMPTY_STATE,
       scopeKey: currentScopeKey,
       backgroundRunAppIds: persistedBg,
+      badgesByAppId: persistedBadges,
     };
     pendingAction = null;
     emit();
     if (typeof window !== 'undefined' && typeof window.motusSeed?.workbenchCall === 'function') {
       void workbenchSidebar.refresh();
+      requestCloudBadgesSync();
     }
   },
 
@@ -891,6 +1127,7 @@ export const workbenchSidebar = {
     scopeGeneration += 1;
     refreshPromise = null;
     runningProfileKeys.clear();
+    cloudBadgesByProvider.clear();
     pollingRunning = false;
     stopRunningPollTimer();
     editingAppIds.clear();
@@ -904,6 +1141,7 @@ export const workbenchSidebar = {
         EDITING_APPS_STORAGE_KEY,
         MOUNTED_APPS_STORAGE_KEY,
         BACKGROUND_RUN_APPS_STORAGE_KEY,
+        BADGES_STORAGE_KEY,
         COLLAPSED_FOLDERS_STORAGE_KEY,
         SORT_MODE_STORAGE_KEY,
       ];
@@ -922,9 +1160,11 @@ export const workbenchSidebar = {
     const persistedBg = options?.keepPersisted
       ? readPersistedAppIdList(scopedStorageKey(BACKGROUND_RUN_APPS_STORAGE_KEY))
       : [];
+    const persistedBadges = options?.keepPersisted ? readPersistedBadges() : {};
     state = {
       ...EMPTY_STATE,
       ...(persistedBg.length > 0 ? { backgroundRunAppIds: persistedBg } : {}),
+      ...(Object.keys(persistedBadges).length > 0 ? { badgesByAppId: persistedBadges } : {}),
       ...next,
     };
     pendingAction = null;

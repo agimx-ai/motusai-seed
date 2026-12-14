@@ -766,7 +766,6 @@ export function WorkbenchSandboxFrame({
   useEffect(() => {
     if (!appId) return;
     return () => {
-      workbenchSidebar.clearAppBadge(appId);
       workbenchSidebar.clearAppCopilotConfig(appId);
       if (typeof window.motusSeed?.workbenchCopilotSync === 'function') {
         void window.motusSeed.workbenchCopilotSync({ appId, actions: [], context: {} }).catch(() => undefined);

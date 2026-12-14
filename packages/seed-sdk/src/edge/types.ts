@@ -351,6 +351,31 @@ export type EdgeFunctionContext<TIn = Record<string, unknown>> = {
     wecom: (payload: { message: string; touser?: string }) => Promise<{ ok: boolean; msgid?: string | null }>;
     dingtalk: (payload: { message: string; userid_list?: string }) => Promise<{ ok: boolean; task_id?: number | null }>;
   };
+  badge: {
+    set: (payload: {
+      count?: number;
+      dot?: boolean;
+      tone?: 'danger' | 'warning' | 'info' | 'neutral';
+      autoClearOnFocus?: boolean;
+      workbenchId?: string;
+      userIds?: string[];
+    }) => Promise<{
+      workbench_id: string;
+      count: number;
+      dot: boolean;
+      tone: 'danger' | 'warning' | 'info' | 'neutral';
+      auto_clear_on_focus: boolean;
+      updated_at: string;
+    }>;
+    clear: (payload?: { workbenchId?: string; userIds?: string[] }) => Promise<{
+      workbench_id: string;
+      count: number;
+      dot: boolean;
+      tone: 'danger' | 'warning' | 'info' | 'neutral';
+      auto_clear_on_focus: boolean;
+      updated_at: string;
+    }>;
+  };
   cache: {
     get: <T = unknown>(key: string) => Promise<T | null>;
     set: (key: string, value: unknown, ttlSeconds?: number) => Promise<void>;

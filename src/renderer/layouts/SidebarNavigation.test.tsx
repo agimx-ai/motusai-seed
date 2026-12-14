@@ -562,9 +562,15 @@ describe('host-rendered plugin and workbench navigation', () => {
     expect(folderBtn.querySelector('[data-workbench-badge]')).toBeNull();
     expect(screen.getByRole('button', { name: '库存预警' }).querySelector('[data-workbench-badge="4"]')).toBeTruthy();
 
-    // Stopping 'app-timer' clears its badge automatically
+    // Stopping/unmounting 'app-timer' keeps its persisted badge
     act(() => {
       workbenchSidebar.setMountedAppIds(['app-dot', 'app-child-1', 'app-child-2']);
+    });
+    expect(screen.getByRole('button', { name: '番茄时钟' }).querySelector('[data-workbench-badge="3"]')).toBeTruthy();
+
+    // Explicitly clearing 'app-timer' badge removes it
+    act(() => {
+      workbenchSidebar.clearAppBadge('app-timer');
     });
     expect(screen.getByRole('button', { name: '番茄时钟' }).querySelector('[data-workbench-badge]')).toBeNull();
   });

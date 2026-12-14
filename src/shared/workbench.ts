@@ -187,6 +187,8 @@ export type WorkbenchRuntimeOperation =
   | { type: 'cloud.select_provider'; providerPluginId: string }
   | { type: 'cloud.bind_provider'; appId: string; providerPluginId: string }
   | { type: 'cloud.list'; providerPluginId?: string }
+  | { type: 'cloud.badges.list'; providerPluginId?: string }
+  | { type: 'cloud.badges.clear'; workbenchId: string; providerPluginId?: string }
   | {
       type: 'cloud.publish';
       appId: string;
