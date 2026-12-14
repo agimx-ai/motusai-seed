@@ -86,6 +86,10 @@ describe('SeedWorkbenchMcpServer', () => {
     await client.connect(new StreamableHTTPClientTransport(new URL(srv.url)));
     cleanups.push(() => client.close());
 
+    const instructions = client.getInstructions();
+    expect(instructions).toContain('https://motusseed.com/llms.txt');
+    expect(instructions).toContain('runtimeDir');
+
     const listed = await client.listTools();
     expect(listed.tools.map((t) => t.name)).toEqual(EXPECTED_TOOLS);
 

@@ -661,6 +661,12 @@ function buildWorkbenchMcpToolDefs(invokeWorkbench: WorkbenchMcpInvoker): McpToo
   ];
 }
 
+const WORKBENCH_MCP_INSTRUCTIONS = [
+  'MotusAI Seed Workbench MCP server for developing, previewing, verifying, and locally publishing Seed Workbench micro-apps.',
+  'Always treat local stagingDir and runtimeDir files (workbench-sdk.d.ts, workbench-ui.d.ts, data-catalog.md) as the source of truth for exact APIs and schemas.',
+  'For architecture guides, plugins, workbench patterns, and Seed Edge documentation, read https://motusseed.com/llms.txt (or https://motusseed.com/llms-workbench.txt and https://motusseed.com/llms-edge.txt).',
+].join('\n');
+
 /**
  * Streamable HTTP MCP endpoint (`/mcp/workbench`) exposing MotusAI Seed Workbench
  * workspace, Edge backend, live HMR preview, visual inspection, and local publish tools
@@ -673,7 +679,7 @@ export class SeedWorkbenchMcpServer {
   private readonly handler = createMcpHandler(() => {
     const server = new McpServer(
       { name: 'MotusAI Seed Workbench', version: '1.0.0' },
-      { capabilities: { tools: {} } },
+      { capabilities: { tools: {} }, instructions: WORKBENCH_MCP_INSTRUCTIONS },
     );
     for (const tool of buildWorkbenchMcpToolDefs(this.invokeWorkbench)) {
       server.registerTool(
