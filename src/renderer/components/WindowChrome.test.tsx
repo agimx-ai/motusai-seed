@@ -113,12 +113,7 @@ describe('WindowChrome', () => {
     expect(dialog.textContent).toContain('版本 0.3.43 · Windows x64');
 
     expect(within(dialog).queryByRole('button', { name: '通用设置' })).toBeNull();
-    expect(within(dialog).getAllByRole('button')).toHaveLength(1);
-    fireEvent.click(within(dialog).getByRole('button', { name: /关闭|close/i }));
-    expect(screen.queryByRole('dialog')).toBeNull();
-
-    fireEvent.click(screen.getByRole('menuitem', { name: '关于(A)' }));
-    expect(await screen.findByRole('dialog')).toBeTruthy();
+    expect(within(dialog).queryAllByRole('button')).toHaveLength(0);
     fireEvent.keyDown(document, { key: 'Escape' });
     expect(screen.queryByRole('dialog')).toBeNull();
 

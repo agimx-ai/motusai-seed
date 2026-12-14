@@ -291,8 +291,8 @@ export function WindowChrome({ shellMenu }: { shellMenu?: WindowChromeShellMenu 
       </div>
 
       <DialogRoot open={aboutOpen} onOpenChange={setAboutOpen}>
-        <DialogContent className="max-w-[300px] gap-0 p-5">
-          <div className="flex items-center gap-3.5 pr-8">
+        <DialogContent hideClose className="max-w-[268px] gap-0 p-5">
+          <div className="flex items-center gap-3.5">
             <AppLogo />
             <div className="min-w-0">
               <DialogTitle className="text-[15px]">
