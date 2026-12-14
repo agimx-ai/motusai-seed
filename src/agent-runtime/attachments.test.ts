@@ -2,6 +2,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { builtinFilesCapability } from '../main/builtin-capabilities/files-capability.js';
 import { createAttachmentTool } from './attachment-tool.mjs';
 import { AgentAttachmentStore, formatPromptAttachmentContextBlock } from './attachments.mjs';
 import type { DynamicAgentToolDescriptor } from './seed-tools.mjs';
@@ -121,5 +122,133 @@ describe('agent attachments and attachment_read tool', () => {
     const storeWithFallback = new AgentAttachmentStore(root, [legacyDir]);
     const legacyRes = await storeWithFallback.read({ attachment_id: legacyId }, 'auth-1');
     expect(legacyRes.content).toEqual([{ type: 'text', text: 'legacy ok' }]);
+  });
+
+  it('treats Obsidian .base/.canvas/.excalidraw and text files as readable with octet-stream mime and supports chat work-mode hint', async () => {
+    const readFileMethod = builtinFilesCapability.methods.find((method) => method.name === 'read_file')!;
+    const readImageMethod = builtinFilesCapability.methods.find((method) => method.name === 'read_image')!;
+    const descriptors: DynamicAgentToolDescriptor[] = [
+      {
+        provider_plugin_id: 'builtin.files',
+        capability_id: 'files',
+        method: readFileMethod.name,
+        tool_name: 'read_file',
+        description: 'Read file',
+        risk: 'read',
+        annotations: readFileMethod.annotations,
+      },
+      {
+        provider_plugin_id: 'builtin.files',
+        capability_id: 'files',
+        method: readImageMethod.name,
+        tool_name: 'read_image',
+        description: 'Read image',
+        risk: 'read',
+        annotations: readImageMethod.annotations,
+      },
+    ];
+
+    const workBlock = formatPromptAttachmentContextBlock(
+      [
+        {
+          source: 'workspace',
+          path: '50 待产准备/待产包清单.base',
+          name: '待产包清单.base',
+          mime_type: 'application/octet-stream',
+          size: 512,
+        },
+        {
+          source: 'workspace',
+          path: 'boards/board.canvas',
+          name: 'board.canvas',
+          mime_type: 'application/octet-stream',
+          size: 256,
+        },
+        {
+          source: 'filesystem',
+          path: '/tmp/sketch.excalidraw',
+          name: 'sketch.excalidraw',
+          mime_type: 'application/octet-stream',
+          size: 1024,
+        },
+      ],
+      descriptors,
+      ['text'],
+      new Set(['read_file', 'read_image']),
+    );
+    expect(workBlock).toContain('path="50 待产准备/待产包清单.base" read_with="read_file" />');
+    expect(workBlock).toContain('path="boards/board.canvas" read_with="read_file" />');
+    expect(workBlock).toContain('path="/tmp/sketch.excalidraw" read_with="read_file" />');
+    expect(workBlock).not.toContain('requires_work_mode="true" />');
+
+    const chatBlock = formatPromptAttachmentContextBlock(
+      [
+        {
+          source: 'workspace',
+          path: '50 待产准备/待产包清单.base',
+          name: '待产包清单.base',
+          mime_type: 'application/octet-stream',
+          size: 512,
+        },
+        {
+          source: 'workspace',
+          path: 'docs/photo.png',
+          name: 'photo.png',
+          mime_type: 'image/png',
+          size: 100,
+        },
+      ],
+      descriptors,
+      ['text'],
+      new Set(['attachment_read']),
+      new Set(['attachment_read', 'read_file', 'read_image']),
+    );
+    expect(chatBlock).toContain('path="50 待产准备/待产包清单.base" read_with="read_file" requires_work_mode="true"');
+    expect(chatBlock).toContain('path="docs/photo.png" read_with="unavailable"');
+    expect(chatBlock).toContain('If requires_work_mode="true", call request_work_mode first');
+
+    const root = await mkdtemp(join(tmpdir(), 'seed-base-att-'));
+    tempDirs.push(root);
+    const store = new AgentAttachmentStore(root);
+    await store.initialize();
+    const baseAttachmentId = '33333333-3333-4333-8333-333333333333';
+    const baseBody = 'filters:\n  and:\n    - file.inFolder("50 待产准备")\n';
+    await writeFile(join(root, 'attachments', `${baseAttachmentId}.bin`), baseBody, 'utf8');
+    await writeFile(
+      join(root, 'attachments', `${baseAttachmentId}.json`),
+      JSON.stringify({
+        id: baseAttachmentId,
+        auth_id: 'auth-1',
+        name: '待产包清单.base',
+        mime_type: 'application/octet-stream',
+        size: Buffer.byteLength(baseBody),
+        created_at: new Date().toISOString(),
+        expires_at: new Date(Date.now() + 60_000).toISOString(),
+      }),
+      'utf8',
+    );
+    const tempBlock = formatPromptAttachmentContextBlock(
+      [
+        {
+          source: 'temporary',
+          attachment_id: baseAttachmentId,
+          name: '待产包清单.base',
+          mime_type: 'application/octet-stream',
+          size: Buffer.byteLength(baseBody),
+        },
+      ],
+      descriptors,
+      ['text'],
+      new Set(['attachment_read']),
+    );
+    expect(tempBlock).toContain(`attachment_id="${baseAttachmentId}" read_with="attachment_read"`);
+    const tempRead = await createAttachmentTool(store, () => 'auth-1').execute(
+      'tc-base',
+      { attachment_id: baseAttachmentId },
+      undefined,
+      undefined,
+      undefined as never,
+    );
+    expect(tempRead.content).toEqual([{ type: 'text', text: baseBody }]);
   });
 });

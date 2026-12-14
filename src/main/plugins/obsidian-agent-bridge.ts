@@ -634,7 +634,7 @@ export class ObsidianAgentBridge {
         }
 
         if (method === 'POST' && parts[4] === 'questions' && parts[5] && parts[6] === 'answer' && parts.length === 7) {
-          return await this.answerConversationQuestion(workspace, conversationId, parts[5], body);
+          return await this.answerConversationQuestion(workspace, conversationId, parts[5], body, authId);
         }
 
         if (
@@ -1734,6 +1734,7 @@ export class ObsidianAgentBridge {
       run_id: targetRunId,
       request_id: requestId,
       allowed: body.allowed,
+      ...(authorizationId ? { auth_id: authorizationId } : {}),
     });
 
     if (activeRun && activeRun.runId === targetRunId) {
@@ -1763,6 +1764,7 @@ export class ObsidianAgentBridge {
     conversationId: string,
     questionId: string,
     body: Record<string, unknown>,
+    authorizationId: string,
   ): Promise<ObsidianBridgeResponse> {
     const answerText = typeof body.answer === 'string' ? body.answer.trim() : '';
     if (!answerText) {
@@ -1814,6 +1816,7 @@ export class ObsidianAgentBridge {
       answers: responseItems,
       ...(modelSelection.profile_id ? { model: modelSelection.profile_id } : {}),
       ...(modelSelection.thinking_level ? { thinking: modelSelection.thinking_level } : {}),
+      ...(authorizationId ? { auth_id: authorizationId } : {}),
     });
 
     if (result.resumed_run_id) {
@@ -1821,7 +1824,7 @@ export class ObsidianAgentBridge {
         runId: result.resumed_run_id,
         workspaceId: workspace.id,
         conversationId,
-        authorizationId: '',
+        authorizationId,
         executionMode: session.run?.execution_mode ?? 'agent',
         steeringMessages: [],
         accumulatedText: '',

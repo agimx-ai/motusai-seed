@@ -2642,6 +2642,7 @@ export class BuiltinAgentSessionEngine {
           dynamicDescriptors,
           modelInputModalities,
           activeNamesForAttachments,
+          slot.workActiveToolNames ? new Set(slot.workActiveToolNames) : undefined,
         )
       : '';
 
@@ -3549,6 +3550,7 @@ export class BuiltinAgentSessionEngine {
     skipped?: boolean;
     model?: string;
     thinking?: string;
+    auth_id?: string;
   }): Promise<{ ok: true; resumed_run_id?: string }> {
     const slot = this.runs.get(input.run_id);
     if (slot) {
@@ -3655,6 +3657,7 @@ export class BuiltinAgentSessionEngine {
       model: modelIdToUse,
       thinking: thinkingToUse,
       ...(resumeBuildMode ? { build_mode: resumeBuildMode } : {}),
+      ...(input.auth_id ? { auth_id: input.auth_id } : {}),
       cwd: record.cwd,
     });
 
@@ -3756,6 +3759,7 @@ export class BuiltinAgentSessionEngine {
     run_id: string;
     request_id: string;
     allowed: boolean;
+    auth_id?: string;
   }): Promise<{ ok: true; resumed_run_id?: string }> {
     const slot = this.runs.get(input.run_id);
     if (slot) {
@@ -3903,6 +3907,7 @@ export class BuiltinAgentSessionEngine {
       tool_policy: input.allowed ? 'default' : 'chat',
       execution_mode: nextMode,
       question_mode: 'interactive',
+      ...(input.auth_id ? { auth_id: input.auth_id } : {}),
       cwd: record.cwd,
     });
 

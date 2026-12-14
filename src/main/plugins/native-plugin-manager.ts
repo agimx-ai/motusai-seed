@@ -315,6 +315,17 @@ export class NativePluginManager {
       return;
     }
     if (event.type === 'host.invoke') {
+      if (event.service === 'seed.plugin-capabilities' && (slot.stopping || slot.idleReclaiming)) {
+        if (this.slots.get(packageId) === slot) {
+          slot.child.postMessage({
+            type: 'host.result',
+            requestId: event.requestId,
+            ok: true,
+            result: null,
+          } satisfies NativePluginCommand);
+        }
+        return;
+      }
       const assertActive = () => {
         if (this.slots.get(packageId) !== slot)
           throw remoteError('Plugin runtime generation changed.', 'plugin_runtime_stopped');

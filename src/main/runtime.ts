@@ -1380,39 +1380,7 @@ export class SeedRuntime {
       await this.nativeHost.stop(packageId);
       return null;
     });
-    this.hostServices.set('seed.native.invoke', async (args) => {
-      const invocation = args.invocation as import('@motus-ai/seed-sdk').SeedInvocation;
-      const packageId = String(args.package_id || '');
-      if (this.builtinCapabilities.isBuiltin(packageId)) {
-        const active = this.runtimePlugins.find((candidate) => candidate.package_id === packageId);
-        if (!active) throw new Error(`内置能力提供方当前不可用：${packageId}`);
-        return await this.builtinCapabilities.invoke(
-          packageId,
-          String(args.capability || ''),
-          String(args.method || ''),
-          invocation,
-          () => {
-            if (this.stopping || !this.runtimePlugins.includes(active)) {
-              throw new Error(`内置能力提供方已停用：${packageId}`);
-            }
-          },
-        );
-      }
-      return await this.nativeHost.call(
-        packageId,
-        {
-          type: 'invoke',
-          capability: String(args.capability || ''),
-          method: String(args.method || ''),
-          invocation,
-          chain: Array.isArray(args.chain) ? args.chain.filter((x): x is string => typeof x === 'string') : [],
-          invocation_scope_id: typeof args.invocation_scope_id === 'string' ? args.invocation_scope_id : undefined,
-          trace: args.trace as import('../shared/diagnostic-trace').DiagnosticTraceContext | undefined,
-          include_billing: args.include_billing === true,
-        },
-        invocation.request_id,
-      );
-    });
+    this.hostServices.set('seed.native.invoke', (args) => this.invokeNativeHostCapability(args));
     this.hostServices.set('seed.native.cancel', async (args) => {
       const packageId = String(args.package_id || '');
       const requestId = String(args.request_id || '');
@@ -2189,6 +2157,54 @@ export class SeedRuntime {
     if (!authorized) return false;
     this.consumedLocalClientApprovalIds.set(valid.id, valid.expiresAt);
     return true;
+  }
+
+  private async invokeNativeHostCapability(args: Record<string, unknown>): Promise<unknown> {
+    const invocation = args.invocation as import('@motus-ai/seed-sdk').SeedInvocation;
+    const packageId = String(args.package_id || '');
+    const includeBilling = args.include_billing === true;
+    if (this.builtinCapabilities.isBuiltin(packageId)) {
+      const active = this.runtimePlugins.find((candidate) => candidate.package_id === packageId);
+      if (!active) throw new Error(`内置能力提供方当前不可用：${packageId}`);
+      const emptyReceipt: import('@motus-ai/seed-sdk').SeedBillingReceipt = {
+        version: 1,
+        complete: true,
+        charges: [],
+      };
+      try {
+        const result = await this.builtinCapabilities.invoke(
+          packageId,
+          String(args.capability || ''),
+          String(args.method || ''),
+          invocation,
+          () => {
+            if (this.stopping || !this.runtimePlugins.includes(active)) {
+              throw new Error(`内置能力提供方已停用：${packageId}`);
+            }
+          },
+        );
+        return includeBilling ? { result, billing: emptyReceipt } : result;
+      } catch (error) {
+        if (includeBilling) {
+          throw Object.assign(error instanceof Error ? error : new Error(String(error)), { billing: emptyReceipt });
+        }
+        throw error;
+      }
+    }
+    return await this.nativeHost.call(
+      packageId,
+      {
+        type: 'invoke',
+        capability: String(args.capability || ''),
+        method: String(args.method || ''),
+        invocation,
+        chain: Array.isArray(args.chain) ? args.chain.filter((x): x is string => typeof x === 'string') : [],
+        invocation_scope_id: typeof args.invocation_scope_id === 'string' ? args.invocation_scope_id : undefined,
+        trace: args.trace as import('../shared/diagnostic-trace').DiagnosticTraceContext | undefined,
+        include_billing: includeBilling,
+      },
+      invocation.request_id,
+    );
   }
 
   async setLaunchAtLogin(enabled: boolean) {

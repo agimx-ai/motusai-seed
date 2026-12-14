@@ -563,6 +563,7 @@ export type BuiltinAgentOperation =
       skipped?: boolean;
       model?: string;
       thinking?: string;
+      auth_id?: string;
     }
   | {
       type: 'runs.respond_work_mode';
@@ -570,6 +571,7 @@ export type BuiltinAgentOperation =
       run_id: string;
       request_id: string;
       allowed: boolean;
+      auth_id?: string;
     }
   | {
       type: 'runs.respond_approval';

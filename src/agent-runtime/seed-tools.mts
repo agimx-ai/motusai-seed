@@ -280,12 +280,13 @@ function findRootDiscoveryTarget(
 }
 
 function normalizeDiscoveredRoots(raw: unknown): WorkspaceRootEntry[] {
-  const items = Array.isArray(raw)
-    ? raw
-    : raw && typeof raw === 'object' && Array.isArray((raw as { roots?: unknown }).roots)
-      ? (raw as { roots: unknown[] }).roots
-      : raw && typeof raw === 'object' && Array.isArray((raw as { items?: unknown }).items)
-        ? (raw as { items: unknown[] }).items
+  const unwrapped = unwrapBilledToolOutput(raw).output;
+  const items = Array.isArray(unwrapped)
+    ? unwrapped
+    : unwrapped && typeof unwrapped === 'object' && Array.isArray((unwrapped as { roots?: unknown }).roots)
+      ? (unwrapped as { roots: unknown[] }).roots
+      : unwrapped && typeof unwrapped === 'object' && Array.isArray((unwrapped as { items?: unknown }).items)
+        ? (unwrapped as { items: unknown[] }).items
         : [];
   const normalized: WorkspaceRootEntry[] = [];
   for (const item of items) {
@@ -665,10 +666,12 @@ export function buildSeedAgentTools(
         method: target.method,
         arguments: {},
         ...(options?.cwd ? { cwd: options.cwd } : {}),
+        ...(options?.authId ? { auth_id: options.authId } : {}),
+        ...(options?.sessionId ? { session_id: options.sessionId } : {}),
         signal,
       })
         .then((raw) => {
-          const parsed = normalizeDiscoveredRoots(raw);
+          const parsed = normalizeDiscoveredRoots(unwrapBilledToolOutput(raw).output);
           if (parsed.length === 0) {
             rootDiscoveryCache.delete(cacheKey);
           }

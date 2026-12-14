@@ -115,10 +115,11 @@ describe('PluginRuntimeSnapshotCache & NativePluginManager lazy lifecycle', () =
     vi.useFakeTimers();
     const snapshots: Array<{ packageId: string; snapshot: NativePluginRuntimeSnapshot | null }> = [];
     const failures: Array<{ packageId: string; event: string }> = [];
+    const invokeBroker = vi.fn(async () => undefined);
 
     const manager = new NativePluginManager(
       'MotusAI Seed',
-      async () => undefined,
+      invokeBroker,
       (packageId, snapshot) => snapshots.push({ packageId, snapshot }),
       (packageId, event) => failures.push({ packageId, event }),
       () => undefined,
@@ -159,6 +160,22 @@ describe('PluginRuntimeSnapshotCache & NativePluginManager lazy lifecycle', () =
     snapshots.length = 0;
     await vi.advanceTimersByTimeAsync(550);
     expect(child1.sentCommands.at(-1)).toEqual({ type: 'stop' });
+    // Even if the stopping worker tears down capabilities in reverse order and emits seed.plugin-capabilities, host ignores it.
+    child1.emitEvent({
+      type: 'host.invoke',
+      requestId: 'stop-caps-1',
+      service: 'seed.plugin-capabilities',
+      arguments: { definitions: [] },
+    });
+    await vi.waitFor(() => {
+      expect(child1.sentCommands.at(-1)).toEqual({
+        type: 'host.result',
+        requestId: 'stop-caps-1',
+        ok: true,
+        result: null,
+      });
+    });
+    expect(invokeBroker).not.toHaveBeenCalled();
     child1.exitClean(0);
     expect(failures).toEqual([]);
     expect(snapshots).toEqual([]);

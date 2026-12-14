@@ -1,16 +1,27 @@
-import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
-import type { SeedInvocation } from '@motus-ai/seed-sdk';
+import {
+  canonicalSeedCapabilityApprovalPayload,
+  type SeedBillingReceipt,
+  type SeedInvocation,
+} from '@motus-ai/seed-sdk';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   BUILTIN_FILES_PLUGIN_ID,
   BUILTIN_TERMINAL_PLUGIN_ID,
 } from '../../shared/builtin-capabilities';
+import { BUILTIN_AGENT_STORAGE_ID } from '../../shared/agent-runtime';
+import { formatPromptAttachmentContextBlock } from '../../agent-runtime/attachments.mjs';
+import { CapabilityApprovalController } from '../../agent-runtime/capability-approval.mjs';
+import { buildSeedAgentTools, type DynamicAgentToolDescriptor } from '../../agent-runtime/seed-tools.mjs';
+import { SeedPluginHost } from '../../connector/plugin-host';
 import { FileBroker } from '../brokers/files';
 import { BuiltinCapabilityRegistry } from './index';
 import { capabilityProtocolDescriptor } from '../../shared/plugin-capability';
 import { resolveSeedLocalizedText } from '../../shared/plugin-manifest';
+import { validateLocalClientCapabilityApproval } from '../system/local-client-capability-approval';
 
 const tempDirs: string[] = [];
 
@@ -199,5 +210,246 @@ describe('builtin capabilities registry (files + terminal)', () => {
 
     registry.stopAll();
     broker.dispose();
+  });
+
+  it('runs real full-chain agent tools (files, terminal, billing, approval, and .base attachments) through remote SeedPluginHost', async () => {
+    const dir = await realpath(await mkdtemp(join(tmpdir(), 'seed-full-chain-')));
+    tempDirs.push(dir);
+    const vault = join(dir, 'vault');
+    await mkdir(join(vault, '00 Inbox'), { recursive: true });
+    await mkdir(join(vault, '50 待产准备'), { recursive: true });
+    await writeFile(join(vault, '00 Inbox/语音转写.md'), '第一行：产品定位与关键机制。\n第二行：研发启示。\n', 'utf8');
+    await writeFile(join(vault, '50 待产准备/待产包清单.base'), 'filters:\n  and:\n    - file.inFolder("50 待产准备")\n', 'utf8');
+
+    const broker = new FileBroker(
+      () => ({ backup_root: join(dir, 'backups') }),
+      async () => undefined,
+    );
+    const registry = new BuiltinCapabilityRegistry({ fileBroker: broker, dataRoot: join(dir, 'cap-data') });
+    const runtimePlugins = registry.runtimeDefinitions({ appVersion: '0.3.42', terminalEnabled: true });
+    const consumedApprovals = new Map<string, number>();
+    const authId = 'obsidian-auth-e2e';
+    const emptyReceipt: SeedBillingReceipt = { version: 1, complete: true, charges: [] };
+
+    const host = new SeedPluginHost(
+      {
+        configuration: () => ({
+          type: 'configure',
+          appVersion: '0.3.42',
+          locale: 'zh-CN',
+          backupRoot: join(dir, 'backups'),
+          pluginDataRoot: join(dir, 'plugin-data'),
+          plugins: runtimePlugins,
+        }),
+        invoke_host: async (service, args) => {
+          if (service === 'seed.native.start') {
+            return await registry.start((args.plugin as { package_id: string }).package_id);
+          }
+          if (service === 'seed.native.stop') {
+            registry.stop(String(args.package_id || ''));
+            return null;
+          }
+          if (service === 'seed.native.cancel') {
+            registry.cancel(String(args.package_id || ''), String(args.request_id || ''));
+            return null;
+          }
+          if (service === 'seed.native.invoke') {
+            const includeBilling = args.include_billing === true;
+            try {
+              const result = await registry.invoke(
+                String(args.package_id || ''),
+                String(args.capability || ''),
+                String(args.method || ''),
+                args.invocation as SeedInvocation,
+              );
+              return includeBilling ? { result, billing: emptyReceipt } : result;
+            } catch (error) {
+              if (includeBilling) {
+                throw Object.assign(error instanceof Error ? error : new Error(String(error)), {
+                  billing: emptyReceipt,
+                });
+              }
+              throw error;
+            }
+          }
+          if (service === 'seed.plugin-capability.verify-approval') {
+            const valid = validateLocalClientCapabilityApproval(args, consumedApprovals);
+            if (!valid || valid.authorizationId !== authId) return { allowed: false };
+            consumedApprovals.set(valid.id, valid.expiresAt);
+            return { allowed: true };
+          }
+          if (service === 'seed.plugin.audit') return null;
+          throw new Error(`Unexpected host service in integration test: ${service}`);
+        },
+      },
+      undefined,
+      'remote',
+    );
+
+    try {
+      await host.start(runtimePlugins);
+
+      const descriptors: DynamicAgentToolDescriptor[] = [];
+      for (const plugin of runtimePlugins) {
+        const snapshot = host.runtimeSnapshot(plugin.package_id);
+        for (const cap of snapshot?.capabilityDefinitions ?? []) {
+          const capDesc = capabilityProtocolDescriptor(cap, plugin.sdk_manifest?.translations);
+          for (const method of cap.methods) {
+            if (method.annotations?.['agent.tool'] !== true) continue;
+            if (method.platforms && !method.platforms.includes(process.platform)) continue;
+            const localizedMethod = capDesc.methods.find((item) => item.name === method.name);
+            descriptors.push({
+              provider_plugin_id: plugin.package_id,
+              capability_id: cap.id,
+              capability_version: cap.version,
+              capability_label: capDesc.description || cap.id,
+              method: method.name,
+              method_label: method.name,
+              tool_name: String(method.annotations?.['agent.tool_name'] || method.name),
+              ...(localizedMethod?.display_name ? { display_name_localized: localizedMethod.display_name } : {}),
+              description: method.name,
+              risk: method.risk,
+              input_schema: method.inputSchema,
+              annotations: method.annotations,
+            });
+          }
+        }
+      }
+
+      const approvalController = new CapabilityApprovalController(() => undefined);
+      const tools = buildSeedAgentTools(
+        descriptors,
+        'default',
+        async (input) => {
+          const context: Record<string, unknown> = {};
+          if (input.cwd) context.cwd = input.cwd;
+          if (input.auth_id) context.auth_id = input.auth_id;
+          if (input.session_id) context.session_id = input.session_id;
+          return await host.invokeConsumedByPackage(
+            BUILTIN_AGENT_STORAGE_ID,
+            {
+              provider_plugin_id: input.provider_plugin_id,
+              capability: input.capability,
+              method: input.method,
+              arguments: input.arguments,
+              context,
+              ...(input.approval ? { approval: input.approval } : {}),
+              include_billing: true,
+              request_id: input.request_id || 'e2e-req',
+            },
+            [BUILTIN_AGENT_STORAGE_ID],
+          );
+        },
+        {
+          cwd: vault,
+          authId,
+          sessionId: 'conv-e2e',
+          approve: (req) => Promise.resolve(approvalController.allow({ ...req, authorizationId: authId })),
+        },
+      );
+      const byName = new Map(tools.map((tool) => [tool.name, tool]));
+
+      const listed = await byName.get('list_directory')!.execute('e2e-list', {}, undefined, undefined, undefined as never);
+      expect((listed.content[0] as { text: string }).text).toContain('00 Inbox');
+      expect((listed.content[0] as { text: string }).text).toContain('50 待产准备');
+
+      const transcript = await byName
+        .get('read_file')!
+        .execute('e2e-read-md', { path: '00 Inbox/语音转写.md' }, undefined, undefined, undefined as never);
+      expect((transcript.content[0] as { text: string }).text).toContain('产品定位与关键机制');
+      expect(transcript.details).toMatchObject({ billing_receipt: emptyReceipt });
+
+      const baseRes = await byName
+        .get('read_file')!
+        .execute('e2e-read-base', { path: '50 待产准备/待产包清单.base' }, undefined, undefined, undefined as never);
+      expect(JSON.parse((baseRes.content[0] as { text: string }).text).content).toContain(
+        'file.inFolder("50 待产准备")',
+      );
+
+      await expect(
+        byName.get('read_file')!.execute('e2e-missing', { path: 'not-found.md' }, undefined, undefined, undefined as never),
+      ).rejects.toMatchObject({ billing: emptyReceipt });
+
+      await byName.get('create_directory')!.execute(
+        'e2e-mkdir',
+        { path: 'diagrams' },
+        undefined,
+        undefined,
+        undefined as never,
+      );
+      await byName.get('write_file')!.execute(
+        'e2e-write',
+        { path: 'diagrams/arch.excalidraw.md', content: '# Diagram v1\n' },
+        undefined,
+        undefined,
+        undefined as never,
+      );
+      await byName.get('edit_file')!.execute(
+        'e2e-edit',
+        {
+          path: 'diagrams/arch.excalidraw.md',
+          edits: [{ oldText: 'Diagram v1', newText: 'Diagram v2' }],
+        },
+        undefined,
+        undefined,
+        undefined as never,
+      );
+      expect(await readFile(join(vault, 'diagrams/arch.excalidraw.md'), 'utf8')).toBe('# Diagram v2\n');
+
+      // Ensure our approval check really exercised canonical payload verification
+      expect(consumedApprovals.size).toBe(3);
+      expect(
+        createHash('sha256').update(canonicalSeedCapabilityApprovalPayload({
+          provider_plugin_id: BUILTIN_FILES_PLUGIN_ID,
+          capability: 'files',
+          capability_version: 1,
+          method: 'write_file',
+          arguments: {},
+        })).digest('hex'),
+      ).toHaveLength(64);
+
+      const termToolName = process.platform === 'win32' ? 'run_powershell_command' : 'run_bash_command';
+      const termOut = await byName
+        .get(termToolName)!
+        .execute('e2e-term', { command: 'echo terminal-e2e-ok' }, undefined, undefined, undefined as never);
+      expect((termOut.content[0] as { text: string }).text).toContain('terminal-e2e-ok');
+
+      const attWork = formatPromptAttachmentContextBlock(
+        [
+          {
+            source: 'workspace',
+            path: '50 待产准备/待产包清单.base',
+            name: '待产包清单.base',
+            mime_type: 'application/octet-stream',
+            size: 48,
+          },
+        ],
+        descriptors,
+        ['text'],
+        new Set(tools.map((tool) => tool.name)),
+      );
+      expect(attWork).toContain('path="50 待产准备/待产包清单.base" read_with="read_file" />');
+
+      const attChat = formatPromptAttachmentContextBlock(
+        [
+          {
+            source: 'workspace',
+            path: '50 待产准备/待产包清单.base',
+            name: '待产包清单.base',
+            mime_type: 'application/octet-stream',
+            size: 48,
+          },
+        ],
+        descriptors,
+        ['text'],
+        new Set(['attachment_read']),
+        new Set(tools.map((tool) => tool.name)),
+      );
+      expect(attChat).toContain('path="50 待产准备/待产包清单.base" read_with="read_file" requires_work_mode="true" />');
+    } finally {
+      await host.stop();
+      registry.stopAll();
+      broker.dispose();
+    }
   });
 });

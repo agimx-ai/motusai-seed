@@ -5,7 +5,7 @@ import type { DynamicAgentToolDescriptor } from './seed-tools.mjs';
 export const attachmentContextStart = '<!-- motusai:attachment-context:start -->';
 export const attachmentContextEnd = '<!-- motusai:attachment-context:end -->';
 export const attachmentContextInstructions =
-  'Attachment references are exact. For ordinary reading, use an available tool listed in read_with with the supplied path or attachment_id. If read_with is unavailable, explain that no installed capability can read this attachment type. Never guess, search for, or reconstruct an attachment path.';
+  'Attachment references are exact. For ordinary reading, use an available tool listed in read_with with the supplied path or attachment_id. If requires_work_mode="true", call request_work_mode first to unlock that tool before reading the attachment. If read_with is unavailable, explain that no installed capability can read this attachment type. Never guess, search for, or reconstruct an attachment path.';
 
 export type PromptAttachment =
   | { source: 'workspace'; name: string; mime_type: string; size: number; path: string }
@@ -28,10 +28,22 @@ const TEXT_BYTE_LIMIT = 4 * 1024 * 1024;
 const IMAGE_BYTE_LIMIT = 10 * 1024 * 1024;
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
+const TEXT_ATTACHMENT_MIME_TYPES = new Set([
+  'application/json',
+  'application/xml',
+  'application/yaml',
+  'application/x-yaml',
+]);
+
+const TEXT_ATTACHMENT_EXTENSION_PATTERN =
+  /\.(?:md|markdown|txt|json|jsonl|csv|tsv|ya?ml|xml|html|css|jsx?|tsx?|py|sh|base|canvas|excalidraw|toml|ini|cfg|conf|log|sql|svg|rst|org|tex|vue|svelte|scss|less|go|rs|java|kt|swift|rb|php|c|h|cpp|hpp|cs|r|mjs|cjs|mts|cts|bat|ps1|zsh|bash|env|gitignore|editorconfig)$/i;
+
 function isTextAttachment(metadata: Pick<AttachmentMetadata, 'name' | 'mime_type'>): boolean {
+  const mimeType = metadata.mime_type.toLocaleLowerCase();
   return (
-    metadata.mime_type.startsWith('text/') ||
-    /\.(?:md|markdown|txt|json|csv|ya?ml|xml|html|css|jsx?|tsx?|py|sh)$/i.test(metadata.name)
+    mimeType.startsWith('text/') ||
+    TEXT_ATTACHMENT_MIME_TYPES.has(mimeType) ||
+    TEXT_ATTACHMENT_EXTENSION_PATTERN.test(metadata.name)
   );
 }
 
@@ -114,6 +126,7 @@ export function formatPromptAttachmentContextBlock(
   descriptors: readonly DynamicAgentToolDescriptor[],
   modelInputModalities: readonly string[],
   activeToolNames: ReadonlySet<string>,
+  workModeToolNames?: ReadonlySet<string>,
 ): string {
   if (!attachments.length) return '';
   const entries = attachments.map((item) => {
@@ -125,7 +138,16 @@ export function formatPromptAttachmentContextBlock(
       return `<attachment source="temporary" name="${escapeAttribute(item.name)}" type="${escapeAttribute(item.mime_type)}" size="${item.size}" attachment_id="${escapeAttribute(item.attachment_id)}" read_with="${canReadTemp ? 'attachment_read' : 'unavailable'}" />`;
     }
     const readers = resolveAttachmentReaders(item, descriptors, modelInputModalities, activeToolNames);
-    return `<attachment source="${item.source}" name="${escapeAttribute(item.name)}" type="${escapeAttribute(item.mime_type)}" size="${item.size}" path="${escapeAttribute(item.path)}" read_with="${readers.join(',') || 'unavailable'}" />`;
+    if (readers.length > 0) {
+      return `<attachment source="${item.source}" name="${escapeAttribute(item.name)}" type="${escapeAttribute(item.mime_type)}" size="${item.size}" path="${escapeAttribute(item.path)}" read_with="${readers.join(',')}" />`;
+    }
+    const workReaders = workModeToolNames
+      ? resolveAttachmentReaders(item, descriptors, modelInputModalities, workModeToolNames)
+      : [];
+    if (workReaders.length > 0) {
+      return `<attachment source="${item.source}" name="${escapeAttribute(item.name)}" type="${escapeAttribute(item.mime_type)}" size="${item.size}" path="${escapeAttribute(item.path)}" read_with="${workReaders.join(',')}" requires_work_mode="true" />`;
+    }
+    return `<attachment source="${item.source}" name="${escapeAttribute(item.name)}" type="${escapeAttribute(item.mime_type)}" size="${item.size}" path="${escapeAttribute(item.path)}" read_with="unavailable" />`;
   });
   return [attachmentContextStart, attachmentContextInstructions, ...entries, attachmentContextEnd].join('\n');
 }

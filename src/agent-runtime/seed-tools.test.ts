@@ -967,4 +967,91 @@ describe('builtin agent dynamic seed tools', () => {
     expect(errorReceipts).toHaveLength(1);
     expect(errorReceipts[0]!.toolCallId).toBe('call-err');
   });
+
+  it('unwraps billed list_filesystem_roots responses so workspace-scoped tools resolve roots in Electron runs', async () => {
+    const descriptors: DynamicAgentToolDescriptor[] = [
+      {
+        provider_plugin_id: BUILTIN_FILES_PLUGIN_ID,
+        capability_id: 'files',
+        method: 'list_filesystem_roots',
+        tool_name: 'list_filesystem_roots',
+        description: 'List roots',
+        risk: 'read',
+        annotations: {
+          'agent.tool': true,
+          'agent.hidden': true,
+          'agent.workspace_roots': true,
+        },
+        input_schema: { type: 'object', additionalProperties: false },
+      },
+      {
+        provider_plugin_id: BUILTIN_FILES_PLUGIN_ID,
+        capability_id: 'files',
+        method: 'read_file',
+        tool_name: 'read_file',
+        description: 'Read file',
+        risk: 'read',
+        annotations: {
+          'agent.tool': true,
+          'agent.workspace_scoped': true,
+          'agent.root_method': 'list_filesystem_roots',
+        },
+        input_schema: {
+          type: 'object',
+          properties: { root_id: { type: 'string' }, path: { type: 'string' } },
+          required: ['root_id', 'path'],
+          additionalProperties: false,
+        },
+      },
+    ];
+
+    const invoker = vi.fn(async ({ method }: { method: string }) => {
+      if (method === 'list_filesystem_roots') {
+        return {
+          result: {
+            roots: [{ id: 'vault-root', display_path: '/Users/alice/Vault', permissions: ['read', 'write'] }],
+          },
+          billing: { version: 1, complete: true, charges: [] },
+        };
+      }
+      return {
+        result: { text: '# Excalidraw note\n', path: 'diagrams/architecture.excalidraw.md' },
+        billing: { version: 1, complete: true, charges: [{ call_id: 'rf-1', charged_amount: 0 }] },
+      };
+    });
+
+    const tools = buildSeedAgentTools(descriptors, 'default', invoker, {
+      cwd: '/Users/alice/Vault',
+      authId: 'auth-obsidian-1',
+      sessionId: 'conv-1',
+    });
+
+    const res = await tools[0]!.execute(
+      'read-1',
+      { path: 'diagrams/architecture.excalidraw.md' },
+      undefined,
+      undefined,
+      undefined as never,
+    );
+    expect(invoker).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({
+        method: 'list_filesystem_roots',
+        cwd: '/Users/alice/Vault',
+        auth_id: 'auth-obsidian-1',
+        session_id: 'conv-1',
+      }),
+    );
+    expect(invoker).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({
+        method: 'read_file',
+        arguments: { root_id: 'vault-root', path: 'diagrams/architecture.excalidraw.md' },
+      }),
+    );
+    expect((res.content[0] as { text: string }).text).toContain('# Excalidraw note');
+    expect(res.details).toMatchObject({
+      billing_receipt: { version: 1, complete: true, charges: [{ call_id: 'rf-1', charged_amount: 0 }] },
+    });
+  });
 });

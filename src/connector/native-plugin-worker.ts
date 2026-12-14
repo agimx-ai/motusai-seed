@@ -17,6 +17,7 @@ const emit = (event: NativePluginEvent) => parentPort!.postMessage(event);
 let configuration: Extract<WorkerCommand, { type: 'configure' }> | null = null;
 let host: SeedPluginHost | null = null;
 let started = false;
+let stopping = false;
 const pendingHost = new Map<string, { resolve(value: unknown): void; reject(error: Error): void }>();
 const active = new Map<string, AbortController>();
 const responseStreams = new Map<string, ReadableStreamDefaultReader<Uint8Array>>();
@@ -130,6 +131,7 @@ async function handle(command: NativePluginCommand) {
       observer,
       'local',
       (packageId, snapshot) => {
+        if (stopping) return;
         if (packageId === command.plugin.package_id && command.plugin.api_version === 2) {
           const definitions = snapshot.capabilityDefinitions ?? [];
           const next = JSON.stringify(definitions);
@@ -182,6 +184,7 @@ async function handle(command: NativePluginCommand) {
     return;
   }
   if (command.type === 'stop') {
+    stopping = true;
     for (const controller of active.values()) controller.abort(new Error('Plugin stopped.'));
     try {
       await waitForSettlement(

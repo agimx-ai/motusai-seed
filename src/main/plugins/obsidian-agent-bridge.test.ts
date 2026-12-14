@@ -584,6 +584,7 @@ describe('ObsidianAgentBridge', () => {
       run_id: 'run-42',
       request_id: 'wm-1',
       allowed: true,
+      auth_id: 'auth-1',
     });
 
     bridge.handleRunEvent(OBSIDIAN_BRIDGE_OWNER_ID, 'vault-1', 'conv-1', 'run-42', {

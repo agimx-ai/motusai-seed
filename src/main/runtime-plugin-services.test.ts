@@ -841,4 +841,68 @@ describe('generic plugin SDK brokers', () => {
       provider_plugin_id: orgBId,
     });
   });
+
+  it('wraps built-in seed.native.invoke responses and errors with billing receipt when include_billing is true', async () => {
+    const { runtime } = fixture('native-host');
+    const { BUILTIN_FILES_PLUGIN_ID } = await import('../shared/builtin-capabilities');
+    const { BuiltinCapabilityRegistry } = await import('./builtin-capabilities');
+
+    const builtinFilesDef = {
+      package_id: BUILTIN_FILES_PLUGIN_ID,
+      api_version: 2,
+      runtime_kind: 'native-host',
+      has_service: true,
+      permissions: [],
+    };
+    runtime.runtimePlugins.push(builtinFilesDef);
+    runtime.stopping = false;
+    runtime.builtinCapabilities = {
+      isBuiltin: (id: string) => id === BUILTIN_FILES_PLUGIN_ID,
+      invoke: vi
+        .fn()
+        .mockResolvedValueOnce([{ id: 'filesystem-0', display_path: '/' }])
+        .mockResolvedValueOnce([{ id: 'filesystem-0', display_path: '/' }])
+        .mockRejectedValueOnce(Object.assign(new Error('No such file'), { code: 'file_not_found' })),
+    } as unknown as InstanceType<typeof BuiltinCapabilityRegistry>;
+
+    const invokeNativeHost = Reflect.get(runtime, 'invokeNativeHostCapability').bind(runtime) as (
+      args: Record<string, unknown>,
+    ) => Promise<unknown>;
+
+    await expect(
+      invokeNativeHost({
+        package_id: BUILTIN_FILES_PLUGIN_ID,
+        capability: 'files',
+        method: 'list_filesystem_roots',
+        invocation: { request_id: 'r-1', arguments: {} },
+        include_billing: true,
+      }),
+    ).resolves.toEqual({
+      result: [{ id: 'filesystem-0', display_path: '/' }],
+      billing: { version: 1, complete: true, charges: [] },
+    });
+
+    await expect(
+      invokeNativeHost({
+        package_id: BUILTIN_FILES_PLUGIN_ID,
+        capability: 'files',
+        method: 'list_filesystem_roots',
+        invocation: { request_id: 'r-2', arguments: {} },
+        include_billing: false,
+      }),
+    ).resolves.toEqual([{ id: 'filesystem-0', display_path: '/' }]);
+
+    await expect(
+      invokeNativeHost({
+        package_id: BUILTIN_FILES_PLUGIN_ID,
+        capability: 'files',
+        method: 'read_file',
+        invocation: { request_id: 'r-3', arguments: { root_id: 'filesystem-0', path: 'missing.md' } },
+        include_billing: true,
+      }),
+    ).rejects.toMatchObject({
+      code: 'file_not_found',
+      billing: { version: 1, complete: true, charges: [] },
+    });
+  });
 });
