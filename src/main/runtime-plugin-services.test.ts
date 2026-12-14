@@ -33,7 +33,7 @@ function fixture(kind = 'sandboxed-web') {
     sandboxTasks: new Map(),
     connector: { queryPluginCapabilities: vi.fn(async () => []), invokePluginCapability: vi.fn() },
     handleWorkerEvent: vi.fn(async () => undefined),
-    pluginCapabilityCatalog: { publish: vi.fn() },
+    pluginCapabilityCatalog: { publish: vi.fn(), capabilities: vi.fn(() => []) },
     pluginEvents: { reconcile: vi.fn(), closePlugin: vi.fn() },
     cloudResources: { invoke: vi.fn(), closePlugin: vi.fn(), reset: vi.fn() },
     audioService: { releasePlugin: vi.fn() },

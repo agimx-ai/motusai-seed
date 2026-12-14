@@ -1433,7 +1433,7 @@ describe('WorkbenchSandboxFrame protocol sandbox', () => {
     expect(transferables).toEqual([buf]);
   });
 
-  it('bridges ui.badge RPCs to workbenchSidebar, auto-clears on focus when opted in, and clears on unmount', async () => {
+  it('bridges ui.badge RPCs, auto-clears on focus when opted in, and retains sticky badges on unmount', async () => {
     workbenchSidebar.resetForTest({
       loaded: true,
       apps: [
@@ -1514,6 +1514,8 @@ describe('WorkbenchSandboxFrame protocol sandbox', () => {
       dot: false,
       tone: 'warning',
       autoClearOnFocus: true,
+      source: 'local',
+      updatedAt: expect.any(String),
     });
 
     // Switching back to active auto-clears
@@ -1540,13 +1542,15 @@ describe('WorkbenchSandboxFrame protocol sandbox', () => {
       dot: true,
       tone: 'danger',
       autoClearOnFocus: true,
+      source: 'local',
+      updatedAt: expect.any(String),
     });
     act(() => {
       window.dispatchEvent(new Event('focus'));
     });
     expect(workbenchSidebar.snapshot().badgesByAppId['app-badge']).toBeUndefined();
 
-    // Sticky badge remains across active toggle & window focus, then clears on unmount
+    // Sticky badge remains across active toggle, window focus, and unmount
     await act(async () => {
       window.dispatchEvent(
         new MessageEvent('message', {
@@ -1569,7 +1573,7 @@ describe('WorkbenchSandboxFrame protocol sandbox', () => {
     expect(workbenchSidebar.snapshot().badgesByAppId['app-badge']?.count).toBe(5);
 
     unmount();
-    expect(workbenchSidebar.snapshot().badgesByAppId['app-badge']).toBeUndefined();
+    expect(workbenchSidebar.snapshot().badgesByAppId['app-badge']?.count).toBe(5);
   });
 
   it('syncs normalized useWorkbenchCopilot config into workbenchSidebar and IPC without breaking plain sync calls', async () => {
