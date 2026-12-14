@@ -1028,23 +1028,32 @@ describe('SeedStore SQLite persistence', () => {
     }
   });
 
-  it('persists active organization selection scoped to userId across restart', async () => {
+  it('persists active organization selection and name scoped to userId across restart', async () => {
     const directory = await temporaryDirectory();
     const store = new SeedStore(directory, 'MotusAI Seed');
     await store.load();
     expect(store.activeOrganizationId('user-1')).toBeNull();
-    await store.setActiveOrganizationId('user-1', '11111111-1111-4111-8111-111111111111');
+    expect(store.activeOrganizationName('user-1')).toBeNull();
+    await store.setActiveOrganizationId('user-1', '11111111-1111-4111-8111-111111111111', 'AGIMX');
     expect(store.activeOrganizationId('user-1')).toBe('11111111-1111-4111-8111-111111111111');
+    expect(store.activeOrganizationName('user-1')).toBe('AGIMX');
     expect(store.activeOrganizationId('user-2')).toBeNull();
+    expect(store.activeOrganizationName('user-2')).toBeNull();
     await store.close();
 
     const reopened = new SeedStore(directory, 'MotusAI Seed');
     await reopened.load();
     try {
       expect(reopened.activeOrganizationId('user-1')).toBe('11111111-1111-4111-8111-111111111111');
+      expect(reopened.activeOrganizationName('user-1')).toBe('AGIMX');
       expect(reopened.activeOrganizationId('user-2')).toBeNull();
+      // Updating ID without explicit name preserves clean fallback (null instead of stale name)
+      await reopened.setActiveOrganizationId('user-1', '22222222-2222-4222-8222-222222222222');
+      expect(reopened.activeOrganizationId('user-1')).toBe('22222222-2222-4222-8222-222222222222');
+      expect(reopened.activeOrganizationName('user-1')).toBeNull();
       await reopened.setActiveOrganizationId('user-1', null);
       expect(reopened.activeOrganizationId('user-1')).toBeNull();
+      expect(reopened.activeOrganizationName('user-1')).toBeNull();
     } finally {
       await reopened.close();
     }

@@ -1503,6 +1503,7 @@ export class SeedRuntime {
     if (storedCloudSession && Date.parse(storedCloudSession.refreshExpiresAt) > Date.now()) {
       this.user = storedCloudSession.user;
       this.authStatus = { status: 'signed_in' };
+      await this.restoreActiveOrganizationScope(storedCloudSession.user.id);
       this.watchCloudAccountEvents();
     } else if (storedCloudSession) {
       await this.store.clearCloudSession();
@@ -1546,10 +1547,12 @@ export class SeedRuntime {
         .catch(() => undefined)
         .finally(resolveStartupPluginsReady);
     }
-    void this.workbenchRuntime
-      .call({ type: 'snapshot' })
-      .then((snapshot) => this.cacheWorkbenchAppNames(snapshot))
-      .catch(() => undefined);
+    if (this.shouldWarmWorkbenchSnapshotAtStartup()) {
+      void this.workbenchRuntime
+        .call({ type: 'snapshot' })
+        .then((snapshot) => this.cacheWorkbenchAppNames(snapshot))
+        .catch(() => undefined);
+    }
   }
 
   private async refreshStartupCloudState(
@@ -3117,8 +3120,19 @@ export class SeedRuntime {
     const nextOrgId = currentIfAvailable ?? savedOrgId ?? ownIfAvailable ?? availableOrgs[0]?.id ?? null;
     const orgChanged = nextOrgId !== (this.activeOrganizationId ?? null);
     this.activeOrganizationId = nextOrgId;
-    if (!currentIfAvailable && nextOrgId && nextOrgId !== savedOrgId && typeof this.store.setActiveOrganizationId === 'function') {
-      await this.store.setActiveOrganizationId(this.user.id, nextOrgId);
+    const resolvedOrgName =
+      availableOrgs.find((org) => org.id === nextOrgId)?.name?.trim() || null;
+    const savedOrgName =
+      typeof this.store.activeOrganizationName === 'function'
+        ? this.store.activeOrganizationName(this.user.id)
+        : null;
+    if (
+      nextOrgId &&
+      typeof this.store.setActiveOrganizationId === 'function' &&
+      ((!currentIfAvailable && nextOrgId !== savedOrgId) ||
+        (nextOrgId === savedOrgId && Boolean(resolvedOrgName) && resolvedOrgName !== savedOrgName))
+    ) {
+      await this.store.setActiveOrganizationId(this.user.id, nextOrgId, resolvedOrgName);
     }
     if (orgChanged) {
       await this.syncWorkbenchScope();
@@ -3164,6 +3178,7 @@ export class SeedRuntime {
     const nextManaged = new Map<string, CachedManagedEntitlement>();
     const primaryOrgIdByPackageId = new Map<string, string>();
     let detectedNonStaffOrgId: string | null = null;
+    let detectedNonStaffOrgName: string | null = null;
     for (const item of result.items) {
       if (item.visibility === 'public') {
         expandedEntitlements.push({
@@ -3200,6 +3215,10 @@ export class SeedRuntime {
         if (staffDebugOrgId && grant.managed_config.organization_id !== staffDebugOrgId) continue;
         if (!this.isPlatformStaff() && !detectedNonStaffOrgId) {
           detectedNonStaffOrgId = grant.managed_config.organization_id;
+          detectedNonStaffOrgName =
+            grant.managed_config.organization_name?.trim() ||
+            grant.organization?.name?.trim() ||
+            null;
         }
         const instanceId = formatOrgPluginInstanceId(item.plugin_id, grant.managed_config.organization_id);
         if (!primaryOrgIdByPackageId.has(item.plugin_id)) {
@@ -3251,6 +3270,17 @@ export class SeedRuntime {
       this.userOwnOrganizationId = detectedNonStaffOrgId;
       const scopeChanged = (this.activeOrganizationId ?? null) !== detectedNonStaffOrgId;
       this.activeOrganizationId = detectedNonStaffOrgId;
+      if (typeof this.store.setActiveOrganizationId === 'function') {
+        const resolvedOrg = detectedNonStaffOrgId ? this.resolveActiveOrganization() : null;
+        const resolvedOrgName =
+          detectedNonStaffOrgName ||
+          (resolvedOrg && resolvedOrg.name !== resolvedOrg.id ? resolvedOrg.name : null);
+        await this.store.setActiveOrganizationId(
+          this.user.id,
+          detectedNonStaffOrgId,
+          resolvedOrgName,
+        );
+      }
       migratedAny = await this.runLegacyOrgPluginMigrations(installed, primaryOrgIdByPackageId);
       if (detectedNonStaffOrgId) {
         await this.runLegacyWorkbenchOrgMigration(detectedNonStaffOrgId);
@@ -3536,6 +3566,20 @@ export class SeedRuntime {
     return this.user?.role === 'admin' || this.user?.role === 'developer';
   }
 
+  private async restoreActiveOrganizationScope(userId: string): Promise<void> {
+    const savedOrgId =
+      typeof this.store.activeOrganizationId === 'function'
+        ? this.store.activeOrganizationId(userId)
+        : null;
+    if (!savedOrgId) return;
+    this.activeOrganizationId = savedOrgId;
+    await this.syncWorkbenchScope();
+  }
+
+  private shouldWarmWorkbenchSnapshotAtStartup(): boolean {
+    return !(this.user && !this.activeOrganizationId && this.installedPluginsStatus === 'loading');
+  }
+
   private resolveActiveOrganization(): { id: string; name: string } | null {
     const activeId = this.activeOrganizationId?.trim();
     if (!activeId) return null;
@@ -3556,6 +3600,15 @@ export class SeedRuntime {
         return { id: activeId, name: item.organization.name.trim() };
       }
     }
+    const savedOrgId =
+      typeof this.store?.activeOrganizationId === 'function'
+        ? this.store.activeOrganizationId(this.user?.id)
+        : null;
+    const savedOrgName =
+      savedOrgId === activeId && typeof this.store?.activeOrganizationName === 'function'
+        ? this.store.activeOrganizationName(this.user?.id)
+        : null;
+    if (savedOrgName) return { id: activeId, name: savedOrgName };
     return { id: activeId, name: activeId };
   }
 
@@ -3771,7 +3824,10 @@ export class SeedRuntime {
       throw error;
     }
     if (this.user && typeof this.store.setActiveOrganizationId === 'function') {
-      await this.store.setActiveOrganizationId(this.user.id, nextId);
+      const resolvedOrg = this.resolveActiveOrganization();
+      const resolvedOrgName =
+        resolvedOrg && resolvedOrg.name !== resolvedOrg.id ? resolvedOrg.name : null;
+      await this.store.setActiveOrganizationId(this.user.id, nextId, resolvedOrgName);
     }
     if (typeof this.syncWorkbenchDataCatalogBestEffort === 'function') {
       await this.syncWorkbenchDataCatalogBestEffort(2000);

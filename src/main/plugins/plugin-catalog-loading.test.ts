@@ -1510,4 +1510,100 @@ describe('Runtime plugin catalog loading', () => {
       vi.unstubAllGlobals()
     }
   })
+
+  it('restores saved organization scope and name before initial snapshot and skips unscoped warmup while signed-in org is loading', async () => {
+    const orgA = '11111111-1111-4111-8111-111111111111'
+    const runtime = setup()
+    const setScope = vi.fn(async () => true)
+    Object.assign(runtime, {
+      user: { id: 'u-1', displayName: 'User', role: 'user' },
+      activeOrganizationId: null,
+      installedPluginsStatus: 'loading',
+      workbenchCopilotState: new Map(),
+      workbenchAppNames: new Map(),
+      workbenchTrayApps: [],
+      workbenchRuntime: { setScope },
+      store: {
+        activeOrganizationId: vi.fn((uid?: string) => (uid === 'u-1' ? orgA : null)),
+        activeOrganizationName: vi.fn((uid?: string) => (uid === 'u-1' ? 'AGIMX' : null)),
+      },
+    })
+
+    const shouldWarmBefore = Reflect.get(runtime, 'shouldWarmWorkbenchSnapshotAtStartup').call(runtime)
+    expect(shouldWarmBefore).toBe(false)
+
+    await Reflect.get(runtime, 'restoreActiveOrganizationScope').call(runtime, 'u-1')
+    expect(Reflect.get(runtime, 'activeOrganizationId')).toBe(orgA)
+    expect(setScope).toHaveBeenCalledWith(orgA)
+    expect(Reflect.get(runtime, 'resolveActiveOrganization').call(runtime)).toEqual({
+      id: orgA,
+      name: 'AGIMX',
+    })
+    expect(Reflect.get(runtime, 'shouldWarmWorkbenchSnapshotAtStartup').call(runtime)).toBe(true)
+  })
+
+  it('persists detected organization id and name for regular enterprise users during readInstalledEntitlements', async () => {
+    const orgA = '11111111-1111-4111-8111-111111111111'
+    const fetchStub = vi.fn(async () =>
+      new Response(
+        JSON.stringify({
+          items: [
+            {
+              plugin_id: 'com.motusai.edge',
+              visibility: 'organization',
+              authorized: true,
+              organization: { id: orgA, name: 'AGIMX' },
+              managed_config: {
+                organization_id: orgA,
+                organization_name: 'AGIMX',
+                revision: 'rev-1',
+                values: {},
+              },
+            },
+          ],
+        }),
+        { status: 200 },
+      ),
+    )
+    vi.stubGlobal('fetch', fetchStub)
+    try {
+      const runtime = setup()
+      const setActiveOrganizationId = vi.fn(async () => {})
+      const setScope = vi.fn(async () => true)
+      Object.assign(runtime, {
+        user: { id: 'u-regular', displayName: 'Regular User', role: 'user' },
+        activeOrganizationId: null,
+        authorizedInstalledPluginIds: new Set<string>(),
+        pluginManagedEntitlements: new Map(),
+        appliedManagedSignatures: new Map(),
+        entitlementExpiresAt: 0,
+        installedPlugins: [],
+        currentDistribution: vi.fn(async () => ({
+          ver: 3,
+          dist_id: 'seed-desktop',
+          market_url: 'https://cloud.example.com/api/v2/catalog/seed-desktop/plugins',
+        })),
+        cloudAccessToken: vi.fn(async () => 'token-1'),
+        store: {
+          cloudSession: () => ({ accessToken: 'token-1' }),
+          setActiveOrganizationId,
+          legacyOrgPluginMigratedAt: vi.fn(async () => '2026-12-10T00:00:00.000Z'),
+          legacyWorkbenchOrgMigratedAt: vi.fn(async () => '2026-12-10T00:00:00.000Z'),
+        },
+        pluginInstaller: {
+          listInstalled: vi.fn(async () => []),
+          syncEntitlements: vi.fn(async () => {}),
+        },
+        workbenchRuntime: { setScope },
+        reloadPlugins: vi.fn(async () => {}),
+      })
+
+      await Reflect.get(runtime, 'readInstalledEntitlements').call(runtime)
+      expect(Reflect.get(runtime, 'activeOrganizationId')).toBe(orgA)
+      expect(setActiveOrganizationId).toHaveBeenCalledWith('u-regular', orgA, 'AGIMX')
+      expect(setScope).toHaveBeenCalledWith(orgA)
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
 })

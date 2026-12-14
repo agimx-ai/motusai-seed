@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useReducer, useRef, useState, useSyncExternalStore } from 'react';
+import { Loader2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { toast } from '@motus-ai/seed-sdk';
 import type { SeedCatalogPage } from '../shared/contracts';
@@ -118,11 +119,18 @@ export default function App() {
   }, [snapshot]);
 
   const activeOrganizationIdSnapshot = snapshot?.activeOrganizationId ?? null;
+  const workbenchOrgResolving = Boolean(
+    snapshot?.user &&
+      !activeOrganizationIdSnapshot &&
+      snapshot.installedPluginsStatus === 'loading' &&
+      snapshot.pluginCatalogStatus !== 'error',
+  );
   const workbenchScopeKey = activeOrganizationIdSnapshot ? `org:${activeOrganizationIdSnapshot}` : 'default';
   const previousActiveOrgIdRef = useRef<string | null | undefined>(undefined);
   useEffect(() => {
+    if (workbenchOrgResolving) return;
     workbenchSidebar.setScope(workbenchScopeKey);
-  }, [workbenchScopeKey]);
+  }, [workbenchOrgResolving, workbenchScopeKey]);
   useEffect(() => {
     const previousOrgId = previousActiveOrgIdRef.current;
     previousActiveOrgIdRef.current = activeOrganizationIdSnapshot;
@@ -539,7 +547,15 @@ export default function App() {
             }
           />
           <div className="seed-inset-canvas relative flex min-h-0 min-w-0 flex-col overflow-hidden rounded-[12px] border border-[var(--seed-canvas-border)] bg-[var(--seed-canvas-bg)] shadow-[var(--seed-canvas-shadow)]">
-            {workbenchMounted && (
+            {view === 'workbench' && workbenchOrgResolving && (
+              <main
+                data-slot="workbench-org-resolving"
+                className="relative z-10 grid h-full min-h-0 min-w-0 place-content-center bg-[var(--seed-canvas-bg)]"
+              >
+                <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" aria-label={t('common.loading', '加载中…')} />
+              </main>
+            )}
+            {workbenchMounted && !workbenchOrgResolving && (
               <div
                 data-slot="workbench-view-host"
                 data-state={view === 'workbench' ? 'active' : 'hidden'}

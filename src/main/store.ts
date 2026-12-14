@@ -43,19 +43,29 @@ type StoredConfig = {
   languagePreference: SeedLanguagePreference;
   themePreference: SeedThemePreference;
   themeBindings: SeedThemeBindings;
-  activeOrganizationSelection?: { userId: string; organizationId: string } | null;
+  activeOrganizationSelection?: { userId: string; organizationId: string; organizationName?: string } | null;
 };
 
 function parseActiveOrganizationSelection(
   raw: unknown,
-): { userId: string; organizationId: string } | null {
+): { userId: string; organizationId: string; organizationName?: string } | null {
   if (typeof raw !== 'string' || !raw.trim()) return null;
   try {
-    const parsed = JSON.parse(raw) as { userId?: unknown; organizationId?: unknown } | null;
+    const parsed = JSON.parse(raw) as {
+      userId?: unknown;
+      organizationId?: unknown;
+      organizationName?: unknown;
+    } | null;
     if (!parsed || typeof parsed !== 'object') return null;
     const userId = typeof parsed.userId === 'string' ? parsed.userId.trim() : '';
     const organizationId = typeof parsed.organizationId === 'string' ? parsed.organizationId.trim() : '';
-    return userId && organizationId ? { userId, organizationId } : null;
+    const organizationName =
+      typeof parsed.organizationName === 'string' && parsed.organizationName.trim()
+        ? parsed.organizationName.trim()
+        : undefined;
+    return userId && organizationId
+      ? { userId, organizationId, ...(organizationName ? { organizationName } : {}) }
+      : null;
   } catch {
     return null;
   }
@@ -532,15 +542,26 @@ export class SeedStore {
     if (userId && selected.userId !== userId) return null;
     return selected.organizationId;
   }
-  async setActiveOrganizationId(userId: string, organizationId: string | null) {
+  activeOrganizationName(userId?: string): string | null {
+    const selected = this.value.activeOrganizationSelection;
+    if (!selected) return null;
+    if (userId && selected.userId !== userId) return null;
+    return selected.organizationName?.trim() || null;
+  }
+  async setActiveOrganizationId(userId: string, organizationId: string | null, organizationName?: string | null) {
     const normalizedUserId = userId.trim();
     const normalizedOrgId = organizationId?.trim() || null;
+    const normalizedOrgName = organizationName?.trim() || undefined;
     if (!normalizedUserId || !normalizedOrgId) {
       await this.setSetting('active_organization_id', undefined);
       this.value.activeOrganizationSelection = null;
       return;
     }
-    const next = { userId: normalizedUserId, organizationId: normalizedOrgId };
+    const next = {
+      userId: normalizedUserId,
+      organizationId: normalizedOrgId,
+      ...(normalizedOrgName ? { organizationName: normalizedOrgName } : {}),
+    };
     await this.setSetting('active_organization_id', JSON.stringify(next));
     this.value.activeOrganizationSelection = next;
   }
