@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import i18next from 'i18next';
 import { I18nextProvider } from 'react-i18next';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -160,6 +161,24 @@ describe('Sidebar organization switcher in account menu', () => {
     expect(document.getElementById('account-menu')).toBeTruthy();
     fireEvent.keyDown(document, { key: 'Escape' });
     expect(document.getElementById('account-menu')).toBeNull();
+  });
+
+  it('uses the shared tooltip for both active organization labels without native title hints', async () => {
+    mountAdminSidebar();
+    const user = userEvent.setup();
+    const subtitle = screen.getByText('AGIMX');
+    expect(subtitle.hasAttribute('title')).toBe(false);
+    await user.hover(subtitle);
+    expect((await screen.findByRole('tooltip')).closest('[data-slot="tooltip-content"]')?.className).toContain('seed-tooltip-content');
+    await user.unhover(subtitle);
+
+    await user.click(screen.getByRole('button', { name: /Yeuolir/ }));
+    const trigger = screen.getByRole('menuitem', { name: /切换组织/ });
+    const menuOrganization = within(trigger).getByText('AGIMX');
+    expect(menuOrganization.hasAttribute('title')).toBe(false);
+    await user.hover(menuOrganization);
+    expect((await screen.findByRole('tooltip')).closest('[data-slot="tooltip-content"]')?.className).toContain('seed-tooltip-content');
+    expect(document.getElementById('account-org-submenu')).toBeTruthy();
   });
 
   it('shows search filter in organization submenu when there are 8 or more organizations', () => {

@@ -450,12 +450,11 @@ export function Sidebar({
                         <Building2 size={12} className="shrink-0 text-muted-foreground" aria-hidden="true" />
                         <span className="min-w-0 flex-1 truncate">{t('nav.switchOrganization')}</span>
                         {activeOrganization?.name && (
-                          <span
-                            className="max-w-[76px] truncate text-[11px] text-muted-foreground"
-                            title={activeOrganization.name}
-                          >
-                            {activeOrganization.name}
-                          </span>
+                          <Tooltip content={activeOrganization.name}>
+                            <span className="max-w-[76px] truncate text-[11px] text-muted-foreground">
+                              {activeOrganization.name}
+                            </span>
+                          </Tooltip>
                         )}
                         {switchingOrganization ? (
                           <LoaderCircle size={12} className="shrink-0 animate-spin text-muted-foreground" aria-hidden="true" />
@@ -602,13 +601,14 @@ export function Sidebar({
                       <strong className="block truncate text-[12px] font-normal leading-[14px]">
                         {displayName}
                       </strong>
-                      <span
-                        data-slot="sidebar-active-org-name"
-                        className="block truncate text-[9.5px] leading-[12px] text-muted-foreground/75"
-                        title={activeOrganization.name}
-                      >
-                        {activeOrganization.name}
-                      </span>
+                      <Tooltip content={activeOrganization.name}>
+                        <span
+                          data-slot="sidebar-active-org-name"
+                          className="block truncate text-[9.5px] leading-[12px] text-muted-foreground/75"
+                        >
+                          {activeOrganization.name}
+                        </span>
+                      </Tooltip>
                     </span>
                   ) : (
                     <strong className="block truncate text-[13px] font-normal">{displayName}</strong>
