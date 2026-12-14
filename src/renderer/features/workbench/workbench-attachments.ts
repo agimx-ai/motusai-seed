@@ -178,12 +178,25 @@ const TEXT_EXTENSIONS = new Set([
   '.log',
 ]);
 
-function resolveLocalFilePath(file: File): string {
+export function resolveLocalFilePath(file: File): string {
   try {
     return window.motusWindow?.getPathForFile?.(file) || '';
   } catch {
     return '';
   }
+}
+
+export function isSeedAppFile(file: Pick<File, 'name'>): boolean {
+  return file.name.trim().toLowerCase().endsWith('.seedapp');
+}
+
+export function findSeedAppFileInList(files: FileList | readonly File[] | null | undefined): File | null {
+  for (const file of Array.from(files ?? [])) {
+    if (isSeedAppFile(file)) {
+      return file;
+    }
+  }
+  return null;
 }
 
 function getFileExtension(name: string): string {

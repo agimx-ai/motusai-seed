@@ -13,6 +13,7 @@ import {
   X,
   icons,
 } from 'lucide-react';
+import { toast } from '@motus-ai/seed-sdk';
 import { ThemedIcon, Tooltip } from '@motus-ai/seed-sdk/react';
 import {
   useCallback,
@@ -22,11 +23,17 @@ import {
   useState,
   useSyncExternalStore,
   type CSSProperties,
+  type DragEvent,
   type ReactNode,
 } from 'react';
 import { useTranslation } from 'react-i18next';
 import { cx, type View } from '../lib/display';
 import { pluginSidebar, type PluginSidebarEntry } from '../features/plugins/plugin-sidebar';
+import {
+  findSeedAppFileInList,
+  isFileDragEvent,
+  resolveLocalFilePath,
+} from '../features/workbench/workbench-attachments';
 import { workbenchSidebar } from '../features/workbench/workbench-sidebar-store';
 import { WorkbenchSidebarTree } from '../features/workbench/WorkbenchSidebarTree';
 import {
@@ -94,7 +101,25 @@ export function SidebarNavigation({
   const [newFolderDraft, setNewFolderDraft] = useState<{ parentId: string | null } | null>(null);
   const [dragItem, setDragItem] = useState<WorkbenchDragItem | null>(null);
   const [rootDropActive, setRootDropActive] = useState(false);
+  const [fileDropActive, setFileDropActive] = useState(false);
   const searchInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (workbenchLoading) {
+      setFileDropActive(false);
+    }
+  }, [workbenchLoading]);
+
+  useEffect(() => {
+    if (!fileDropActive) return;
+    const clearFileDrop = () => setFileDropActive(false);
+    window.addEventListener('dragend', clearFileDrop);
+    window.addEventListener('blur', clearFileDrop);
+    return () => {
+      window.removeEventListener('dragend', clearFileDrop);
+      window.removeEventListener('blur', clearFileDrop);
+    };
+  }, [fileDropActive]);
 
   useEffect(() => {
     if (searchOpen) searchInputRef.current?.focus();
@@ -197,6 +222,54 @@ export function SidebarNavigation({
       ((dragItem.kind === 'app' && workbenchState.apps.find((a) => a.id === dragItem.id)?.folderId) ||
         (dragItem.kind === 'folder' && workbenchState.folders.find((f) => f.id === dragItem.id)?.parentId)),
   );
+
+  const isExternalFileDrag = (event: DragEvent<HTMLElement>) =>
+    !dragItem && !workbenchLoading && isFileDragEvent(event.dataTransfer);
+
+  const handleWorkbenchSectionDragEnter = (event: DragEvent<HTMLElement>) => {
+    if (!isExternalFileDrag(event)) return;
+    event.preventDefault();
+    setFileDropActive(true);
+  };
+
+  const handleWorkbenchSectionDragOver = (event: DragEvent<HTMLElement>) => {
+    if (!isExternalFileDrag(event)) return;
+    event.preventDefault();
+    if (event.dataTransfer) {
+      event.dataTransfer.dropEffect = 'copy';
+    }
+    setFileDropActive(true);
+  };
+
+  const handleWorkbenchSectionDragLeave = (event: DragEvent<HTMLElement>) => {
+    if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+      setFileDropActive(false);
+    }
+  };
+
+  const handleWorkbenchSectionDrop = (event: DragEvent<HTMLElement>) => {
+    if (!isExternalFileDrag(event)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    setFileDropActive(false);
+    const seedAppFile = findSeedAppFileInList(event.dataTransfer?.files);
+    if (!seedAppFile) {
+      toast.warning(t('nav.importWorkbenchAppDropInvalid'));
+      return;
+    }
+    const archivePath = resolveLocalFilePath(seedAppFile);
+    if (!archivePath) {
+      toast.error(
+        t('workbench.attachment.missingLocalPath', {
+          name: seedAppFile.name,
+          defaultValue: `未能获取「${seedAppFile.name}」的本地文件路径，请从本地磁盘拖入或选择该文件。`,
+        }),
+      );
+      return;
+    }
+    onNavigate('workbench');
+    workbenchSidebar.dispatchAction({ type: 'import', archivePath });
+  };
 
   const node = (
     key: string,
@@ -368,219 +441,242 @@ export function SidebarNavigation({
         {topLevelPluginEntries.map((entry) => pluginNode(entry, 0))}
       </ul>
 
-      {/* Workbench Apps Section Header: Workspace + Search / Sort / New Folder / Import icons */}
+      {/* Workbench Apps Section: Header + Search + Scrollable List (also accepts external .seedapp drops) */}
       <div
-        onDragOver={(event) => {
-          if (!canDropToRoot) return;
-          event.preventDefault();
-          setRootDropActive(true);
-        }}
-        onDragLeave={(event) => {
-          if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
-            setRootDropActive(false);
-          }
-        }}
-        onDrop={(event) => {
-          if (!dragItem || !canDropToRoot) return;
-          const result = computeWorkbenchDropReorder({
-            folders: workbenchState.folders,
-            apps: workbenchState.apps,
-            dragged: dragItem,
-            target: { kind: 'root' },
-            sortMode,
-            locale: i18n.language,
-          });
-          if (!result) return;
-          event.preventDefault();
-          handleReorderTree(result);
-          setRootDropActive(false);
-          setDragItem(null);
-        }}
-        className={cx(
-          'mt-5 mb-1.5 flex shrink-0 items-center justify-between rounded-lg px-3 transition-colors',
-          canDropToRoot && rootDropActive && 'bg-[#007aff]/10 text-[#007aff] dark:bg-[#0a84ff]/15 dark:text-[#0a84ff]',
-        )}
+        data-slot="workbench-sidebar-dropzone"
+        onDragEnter={handleWorkbenchSectionDragEnter}
+        onDragOver={handleWorkbenchSectionDragOver}
+        onDragLeave={handleWorkbenchSectionDragLeave}
+        onDrop={handleWorkbenchSectionDrop}
+        className="relative mt-5 flex min-h-0 flex-1 flex-col"
       >
-        <span className="truncate text-[12px] font-medium text-muted-foreground">{t('nav.workbench')}</span>
-        <div className="flex shrink-0 items-center gap-0.5">
-          <Tooltip content={t('nav.searchWorkbenchApps')}>
-            <button
-              type="button"
-              disabled={workbenchLoading}
-              aria-label={t('nav.searchWorkbenchApps')}
-              aria-pressed={searchOpen}
-              onClick={() => {
-                setSearchOpen((prev) => {
-                  if (prev) setSearchQuery('');
-                  return !prev;
-                });
-              }}
-              className={cx(
-                'grid h-6 w-6 place-items-center rounded-md transition-colors focus-visible:outline-none disabled:pointer-events-none disabled:opacity-40',
-                searchOpen
-                  ? 'bg-[var(--sidebar-item-active)] text-foreground'
-                  : 'text-muted-foreground/75 hover:bg-[var(--sidebar-item-active)] hover:text-foreground',
-              )}
-            >
-              <Search size={13} strokeWidth={1.75} aria-hidden="true" />
-            </button>
-          </Tooltip>
-          <Tooltip content={`${t('nav.sortWorkbenchApps')} · ${t(sortModeLabelKey)}`}>
-            <button
-              type="button"
-              disabled={workbenchLoading}
-              aria-label={t('nav.sortWorkbenchApps')}
-              onClick={handleCycleSortMode}
-              className={cx(
-                'grid h-6 w-6 place-items-center rounded-md transition-colors focus-visible:outline-none disabled:pointer-events-none disabled:opacity-40',
-                sortMode !== 'recent'
-                  ? 'bg-[var(--sidebar-item-active)] text-foreground'
-                  : 'text-muted-foreground/75 hover:bg-[var(--sidebar-item-active)] hover:text-foreground',
-              )}
-            >
-              <SlidersHorizontal size={13} strokeWidth={1.75} aria-hidden="true" />
-            </button>
-          </Tooltip>
-          <Tooltip content={t('nav.newWorkbenchFolder', '新建文件夹')}>
-            <button
-              type="button"
-              disabled={workbenchLoading}
-              aria-label={t('nav.newWorkbenchFolder', '新建文件夹')}
-              onClick={() => setNewFolderDraft({ parentId: null })}
-              className="grid h-6 w-6 place-items-center rounded-md text-muted-foreground/75 transition-colors hover:bg-[var(--sidebar-item-active)] hover:text-foreground focus-visible:outline-none disabled:pointer-events-none disabled:opacity-40"
-            >
-              <FolderPlus size={14} strokeWidth={1.75} aria-hidden="true" />
-            </button>
-          </Tooltip>
-          <Tooltip content={t('nav.importWorkbenchApp')}>
-            <button
-              type="button"
-              disabled={workbenchLoading}
-              aria-label={t('nav.importWorkbenchApp')}
-              onClick={handleImportWorkbench}
-              className="grid h-6 w-6 place-items-center rounded-md text-muted-foreground/75 transition-colors hover:bg-[var(--sidebar-item-active)] hover:text-foreground focus-visible:outline-none disabled:pointer-events-none disabled:opacity-40"
-            >
-              <Import size={14} strokeWidth={1.75} aria-hidden="true" />
-            </button>
-          </Tooltip>
-        </div>
-      </div>
-
-      {/* Inline Search Input */}
-      {searchOpen && !workbenchLoading && (
-        <div className="mb-2 shrink-0 px-1">
-          <div className="flex items-center gap-1.5 rounded-lg border border-border bg-background/80 px-2 py-1">
-            <Search size={12} className="shrink-0 text-muted-foreground" aria-hidden="true" />
-            <input
-              ref={searchInputRef}
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Escape') {
-                  setSearchQuery('');
-                  setSearchOpen(false);
-                }
-              }}
-              placeholder={t('nav.searchWorkbenchApps')}
-              className="min-w-0 flex-1 bg-transparent text-[12px] text-foreground placeholder:text-muted-foreground focus:outline-none"
-            />
-            {searchQuery && (
+        {fileDropActive && !workbenchLoading && (
+          <div
+            data-slot="workbench-sidebar-drop-overlay"
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 z-20 flex flex-col items-center justify-center gap-1.5 rounded-xl border-2 border-dashed border-[#007aff]/50 bg-background/85 px-3 text-center backdrop-blur-[2px] dark:border-[#0a84ff]/55"
+          >
+            <div className="flex h-9 w-9 items-center justify-center rounded-full border border-[#007aff]/25 bg-[#007aff]/10 text-[#007aff] dark:border-[#0a84ff]/30 dark:text-[#4da3ff]">
+              <Import size={16} strokeWidth={1.8} aria-hidden="true" />
+            </div>
+            <p className="m-0 text-[12.5px] font-medium text-foreground">{t('nav.importWorkbenchAppDropTitle')}</p>
+            <p className="m-0 text-[11px] text-muted-foreground">{t('nav.importWorkbenchAppDropHint')}</p>
+          </div>
+        )}
+        {/* Workbench Apps Section Header: Workspace + Search / Sort / New Folder / Import icons */}
+        <div
+          onDragOver={(event) => {
+            if (!canDropToRoot) return;
+            event.preventDefault();
+            setRootDropActive(true);
+          }}
+          onDragLeave={(event) => {
+            if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+              setRootDropActive(false);
+            }
+          }}
+          onDrop={(event) => {
+            if (!dragItem || !canDropToRoot) return;
+            const result = computeWorkbenchDropReorder({
+              folders: workbenchState.folders,
+              apps: workbenchState.apps,
+              dragged: dragItem,
+              target: { kind: 'root' },
+              sortMode,
+              locale: i18n.language,
+            });
+            if (!result) return;
+            event.preventDefault();
+            handleReorderTree(result);
+            setRootDropActive(false);
+            setDragItem(null);
+          }}
+          className={cx(
+            'mb-1.5 flex shrink-0 items-center justify-between rounded-lg px-3 transition-colors',
+            canDropToRoot && rootDropActive && 'bg-[#007aff]/10 text-[#007aff] dark:bg-[#0a84ff]/15 dark:text-[#0a84ff]',
+          )}
+        >
+          <span className="truncate text-[12px] font-medium text-muted-foreground">{t('nav.workbench')}</span>
+          <div className="flex shrink-0 items-center gap-0.5">
+            <Tooltip content={t('nav.searchWorkbenchApps')}>
               <button
                 type="button"
-                onClick={() => setSearchQuery('')}
-                className="text-muted-foreground hover:text-foreground"
-                aria-label="Clear"
+                disabled={workbenchLoading}
+                aria-label={t('nav.searchWorkbenchApps')}
+                aria-pressed={searchOpen}
+                onClick={() => {
+                  setSearchOpen((prev) => {
+                    if (prev) setSearchQuery('');
+                    return !prev;
+                  });
+                }}
+                className={cx(
+                  'grid h-6 w-6 place-items-center rounded-md transition-colors focus-visible:outline-none disabled:pointer-events-none disabled:opacity-40',
+                  searchOpen
+                    ? 'bg-[var(--sidebar-item-active)] text-foreground'
+                    : 'text-muted-foreground/75 hover:bg-[var(--sidebar-item-active)] hover:text-foreground',
+                )}
               >
-                <X size={12} />
+                <Search size={13} strokeWidth={1.75} aria-hidden="true" />
               </button>
-            )}
+            </Tooltip>
+            <Tooltip content={`${t('nav.sortWorkbenchApps')} · ${t(sortModeLabelKey)}`}>
+              <button
+                type="button"
+                disabled={workbenchLoading}
+                aria-label={t('nav.sortWorkbenchApps')}
+                onClick={handleCycleSortMode}
+                className={cx(
+                  'grid h-6 w-6 place-items-center rounded-md transition-colors focus-visible:outline-none disabled:pointer-events-none disabled:opacity-40',
+                  sortMode !== 'recent'
+                    ? 'bg-[var(--sidebar-item-active)] text-foreground'
+                    : 'text-muted-foreground/75 hover:bg-[var(--sidebar-item-active)] hover:text-foreground',
+                )}
+              >
+                <SlidersHorizontal size={13} strokeWidth={1.75} aria-hidden="true" />
+              </button>
+            </Tooltip>
+            <Tooltip content={t('nav.newWorkbenchFolder', '新建文件夹')}>
+              <button
+                type="button"
+                disabled={workbenchLoading}
+                aria-label={t('nav.newWorkbenchFolder', '新建文件夹')}
+                onClick={() => setNewFolderDraft({ parentId: null })}
+                className="grid h-6 w-6 place-items-center rounded-md text-muted-foreground/75 transition-colors hover:bg-[var(--sidebar-item-active)] hover:text-foreground focus-visible:outline-none disabled:pointer-events-none disabled:opacity-40"
+              >
+                <FolderPlus size={14} strokeWidth={1.75} aria-hidden="true" />
+              </button>
+            </Tooltip>
+            <Tooltip content={t('nav.importWorkbenchApp')}>
+              <button
+                type="button"
+                disabled={workbenchLoading}
+                aria-label={t('nav.importWorkbenchApp')}
+                onClick={handleImportWorkbench}
+                className="grid h-6 w-6 place-items-center rounded-md text-muted-foreground/75 transition-colors hover:bg-[var(--sidebar-item-active)] hover:text-foreground focus-visible:outline-none disabled:pointer-events-none disabled:opacity-40"
+              >
+                <Import size={14} strokeWidth={1.75} aria-hidden="true" />
+              </button>
+            </Tooltip>
           </div>
         </div>
-      )}
 
-      {/* Workbench Micro-Apps List (independently scrollable below fixed nav & header) */}
-      <div
-        data-slot="workbench-apps-scroll"
-        className="min-h-0 flex-1 overflow-y-auto overscroll-contain pb-2"
-      >
-        {workbenchLoading || (!workbenchState.loaded && workbenchState.apps.length === 0) ? (
-          <div
-            role="status"
-            aria-busy="true"
-            aria-label={t('workbench.loading')}
-            data-slot="workbench-sidebar-skeleton"
-            className="grid gap-0.5"
-          >
-            {WORKBENCH_SIDEBAR_SKELETON_WIDTHS.map((widthClass, index) => (
-              <div
-                key={index}
-                aria-hidden="true"
-                className="flex h-8 items-center gap-2.5 rounded-[10px] px-3"
-              >
-                <span
-                  className="seed-skeleton-shimmer h-[15px] w-[15px] shrink-0 rounded-[4px]"
-                  style={{ '--seed-shimmer-delay': `${index * 65}ms` } as CSSProperties}
-                />
-                <span
-                  className={`seed-skeleton-shimmer h-3 rounded-full ${widthClass}`}
-                  style={{ '--seed-shimmer-delay': `${index * 65 + 35}ms` } as CSSProperties}
-                />
-              </div>
-            ))}
-          </div>
-        ) : hasVisibleTreeContent ? (
-          <WorkbenchSidebarTree
-            tree={workbenchTree}
-            folders={workbenchState.folders}
-            apps={workbenchState.apps}
-            activeAppId={workbenchState.activeAppId}
-            creatingNew={workbenchState.creatingNew}
-            view={view}
-            sortMode={sortMode}
-            searchActive={Boolean(searchQuery.trim())}
-            mountedAppIds={workbenchState.mountedAppIds}
-            backgroundRunAppIds={workbenchState.backgroundRunAppIds}
-            runningAppIds={workbenchState.runningAppIds}
-            pendingAskAppIds={workbenchState.pendingAskAppIds}
-            badgesByAppId={workbenchState.badgesByAppId}
-            collapsedFolderIds={collapsedFolderIds}
-            newFolderDraft={newFolderDraft}
-            dragItem={dragItem}
-            rootDropActive={rootDropActive}
-            renderAppIcon={(iconName) =>
-              iconName && iconName !== 'layout-grid' ? (
-                <SidebarEntryIcon name={iconName} size={15} />
-              ) : (
-                <LayoutGrid size={15} strokeWidth={1.8} aria-hidden="true" className="shrink-0" />
-              )
-            }
-            onSelectApp={handleSelectWorkbenchApp}
-            onToggleFolderCollapse={handleToggleFolderCollapse}
-            onExpandFolder={handleExpandFolder}
-            onCommitNewFolder={handleCommitNewFolder}
-            onCancelNewFolder={() => setNewFolderDraft(null)}
-            onStartNewSubfolder={(parentId) => setNewFolderDraft({ parentId })}
-            onRenameFolder={(folderId, name) => {
-              void workbenchSidebar.updateFolder(folderId, { name }).catch(() => undefined);
-            }}
-            onDeleteFolder={(folderId) => {
-              void workbenchSidebar.deleteFolder(folderId).catch(() => undefined);
-            }}
-            onMoveFolderToRoot={(folderId) => {
-              void workbenchSidebar.updateFolder(folderId, { parentId: null }).catch(() => undefined);
-            }}
-            onMoveAppToFolder={(appId, folderId) => {
-              void workbenchSidebar.moveAppToFolder(appId, folderId).catch(() => undefined);
-            }}
-            onReorder={handleReorderTree}
-            onDragItemChange={setDragItem}
-            onRootDropActiveChange={setRootDropActive}
-          />
-        ) : (
-          <div className="px-3 py-2 text-[12px] leading-relaxed text-muted-foreground/80">
-            {searchQuery.trim() ? t('nav.noMatchingWorkbenchApps') : t('nav.emptyWorkbenchApps')}
+        {/* Inline Search Input */}
+        {searchOpen && !workbenchLoading && (
+          <div className="mb-2 shrink-0 px-1">
+            <div className="flex items-center gap-1.5 rounded-lg border border-border bg-background/80 px-2 py-1">
+              <Search size={12} className="shrink-0 text-muted-foreground" aria-hidden="true" />
+              <input
+                ref={searchInputRef}
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') {
+                    setSearchQuery('');
+                    setSearchOpen(false);
+                  }
+                }}
+                placeholder={t('nav.searchWorkbenchApps')}
+                className="min-w-0 flex-1 bg-transparent text-[12px] text-foreground placeholder:text-muted-foreground focus:outline-none"
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery('')}
+                  className="text-muted-foreground hover:text-foreground"
+                  aria-label="Clear"
+                >
+                  <X size={12} />
+                </button>
+              )}
+            </div>
           </div>
         )}
+
+        {/* Workbench Micro-Apps List (independently scrollable below fixed nav & header) */}
+        <div
+          data-slot="workbench-apps-scroll"
+          className="min-h-0 flex-1 overflow-y-auto overscroll-contain pb-2"
+        >
+          {workbenchLoading || (!workbenchState.loaded && workbenchState.apps.length === 0) ? (
+            <div
+              role="status"
+              aria-busy="true"
+              aria-label={t('workbench.loading')}
+              data-slot="workbench-sidebar-skeleton"
+              className="grid gap-0.5"
+            >
+              {WORKBENCH_SIDEBAR_SKELETON_WIDTHS.map((widthClass, index) => (
+                <div
+                  key={index}
+                  aria-hidden="true"
+                  className="flex h-8 items-center gap-2.5 rounded-[10px] px-3"
+                >
+                  <span
+                    className="seed-skeleton-shimmer h-[15px] w-[15px] shrink-0 rounded-[4px]"
+                    style={{ '--seed-shimmer-delay': `${index * 65}ms` } as CSSProperties}
+                  />
+                  <span
+                    className={`seed-skeleton-shimmer h-3 rounded-full ${widthClass}`}
+                    style={{ '--seed-shimmer-delay': `${index * 65 + 35}ms` } as CSSProperties}
+                  />
+                </div>
+              ))}
+            </div>
+          ) : hasVisibleTreeContent ? (
+            <WorkbenchSidebarTree
+              tree={workbenchTree}
+              folders={workbenchState.folders}
+              apps={workbenchState.apps}
+              activeAppId={workbenchState.activeAppId}
+              creatingNew={workbenchState.creatingNew}
+              view={view}
+              sortMode={sortMode}
+              searchActive={Boolean(searchQuery.trim())}
+              mountedAppIds={workbenchState.mountedAppIds}
+              backgroundRunAppIds={workbenchState.backgroundRunAppIds}
+              runningAppIds={workbenchState.runningAppIds}
+              pendingAskAppIds={workbenchState.pendingAskAppIds}
+              badgesByAppId={workbenchState.badgesByAppId}
+              collapsedFolderIds={collapsedFolderIds}
+              newFolderDraft={newFolderDraft}
+              dragItem={dragItem}
+              rootDropActive={rootDropActive}
+              renderAppIcon={(iconName) =>
+                iconName && iconName !== 'layout-grid' ? (
+                  <SidebarEntryIcon name={iconName} size={15} />
+                ) : (
+                  <LayoutGrid size={15} strokeWidth={1.8} aria-hidden="true" className="shrink-0" />
+                )
+              }
+              onSelectApp={handleSelectWorkbenchApp}
+              onToggleFolderCollapse={handleToggleFolderCollapse}
+              onExpandFolder={handleExpandFolder}
+              onCommitNewFolder={handleCommitNewFolder}
+              onCancelNewFolder={() => setNewFolderDraft(null)}
+              onStartNewSubfolder={(parentId) => setNewFolderDraft({ parentId })}
+              onRenameFolder={(folderId, name) => {
+                void workbenchSidebar.updateFolder(folderId, { name }).catch(() => undefined);
+              }}
+              onDeleteFolder={(folderId) => {
+                void workbenchSidebar.deleteFolder(folderId).catch(() => undefined);
+              }}
+              onMoveFolderToRoot={(folderId) => {
+                void workbenchSidebar.updateFolder(folderId, { parentId: null }).catch(() => undefined);
+              }}
+              onMoveAppToFolder={(appId, folderId) => {
+                void workbenchSidebar.moveAppToFolder(appId, folderId).catch(() => undefined);
+              }}
+              onReorder={handleReorderTree}
+              onDragItemChange={setDragItem}
+              onRootDropActiveChange={setRootDropActive}
+            />
+          ) : (
+            <div className="px-3 py-2 text-[12px] leading-relaxed text-muted-foreground/80">
+              {searchQuery.trim() ? t('nav.noMatchingWorkbenchApps') : t('nav.emptyWorkbenchApps')}
+            </div>
+          )}
+        </div>
       </div>
     </nav>
   );

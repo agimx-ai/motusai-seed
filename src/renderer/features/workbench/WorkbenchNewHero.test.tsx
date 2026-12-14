@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { toast } from '@motus-ai/seed-sdk';
 import i18next from 'i18next';
 import type { ComponentProps } from 'react';
 import { I18nextProvider } from 'react-i18next';
@@ -7,6 +8,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { seedI18nResources } from '../../i18n/resources';
 import { resetWorkbenchComposerStoreForTest } from './workbench-composer-store';
 import { WorkbenchNewHero } from './WorkbenchNewHero';
+
+const originalMotusWindow = (window as { motusWindow?: unknown }).motusWindow;
 
 if (typeof Element !== 'undefined' && !Element.prototype.getClientRects) {
   Element.prototype.getClientRects = () =>
@@ -50,6 +53,7 @@ function renderHero(props: {
   voiceShortcutLabel?: string;
   voiceTriggerSeq?: number;
   onSubmitPrompt?: ComponentProps<typeof WorkbenchNewHero>['onSubmitPrompt'];
+  onImportSeedAppArchive?: ComponentProps<typeof WorkbenchNewHero>['onImportSeedAppArchive'];
 }) {
   const i18n = i18next.createInstance();
   void i18n.init({ lng: 'zh-CN', defaultNS: 'app', resources: seedI18nResources, initAsync: false });
@@ -64,6 +68,7 @@ function renderHero(props: {
           voiceShortcutLabel={props.voiceShortcutLabel}
           voiceTriggerSeq={props.voiceTriggerSeq}
           onSubmitPrompt={props.onSubmitPrompt ?? vi.fn()}
+          onImportSeedAppArchive={props.onImportSeedAppArchive}
         />
       </I18nextProvider>,
     ),
@@ -87,6 +92,12 @@ describe('WorkbenchNewHero voice input', () => {
 
   afterEach(() => {
     cleanup();
+    vi.restoreAllMocks();
+    if (originalMotusWindow === undefined) {
+      delete (window as { motusWindow?: unknown }).motusWindow;
+    } else {
+      Object.defineProperty(window, 'motusWindow', { configurable: true, value: originalMotusWindow });
+    }
   });
 
   it('renders voice input button, transcribes speech into the hero composer, and submits it', async () => {
@@ -389,5 +400,59 @@ describe('WorkbenchNewHero voice input', () => {
       expect(container.querySelector('[data-slot="workbench-drop-overlay"]')).toBeNull();
       expect(screen.getAllByText('budget.txt')).toHaveLength(1);
     });
+  });
+
+  it('routes dropped .seedapp packages to onImportSeedAppArchive without adding attachments', () => {
+    setupHeroBridge();
+    const getPathForFile = vi.fn(() => '/tmp/demo.seedapp');
+    Object.defineProperty(window, 'motusWindow', {
+      configurable: true,
+      value: { getPathForFile },
+    });
+    const onImportSeedAppArchive = vi.fn();
+    const { container } = renderHero({ onImportSeedAppArchive });
+
+    const dropzone = container.querySelector('[data-slot="workbench-hero-dropzone"]') as HTMLElement | null;
+    expect(dropzone).toBeTruthy();
+
+    fireEvent.dragEnter(dropzone!, {
+      dataTransfer: { types: ['Files'], files: [] },
+    });
+    const overlay = container.querySelector('[data-slot="workbench-drop-overlay"]');
+    expect(overlay).toBeTruthy();
+    expect(overlay?.textContent).toContain('松开添加参考附件，或导入 .seedapp 工作台');
+
+    const seedAppFile = new File(['zip-bytes'], 'demo.seedapp', { type: 'application/zip' });
+    fireEvent.drop(dropzone!, {
+      dataTransfer: { types: ['Files'], files: [seedAppFile] },
+    });
+
+    expect(container.querySelector('[data-slot="workbench-drop-overlay"]')).toBeNull();
+    expect(getPathForFile).toHaveBeenCalledWith(seedAppFile);
+    expect(onImportSeedAppArchive).toHaveBeenCalledWith('/tmp/demo.seedapp');
+    expect(screen.queryByText('demo.seedapp')).toBeNull();
+  });
+
+  it('shows an error toast and skips import when dropped .seedapp path cannot be resolved', () => {
+    setupHeroBridge();
+    const getPathForFile = vi.fn(() => '');
+    Object.defineProperty(window, 'motusWindow', {
+      configurable: true,
+      value: { getPathForFile },
+    });
+    const errorSpy = vi.spyOn(toast, 'error').mockImplementation(() => '');
+    const onImportSeedAppArchive = vi.fn();
+    const { container } = renderHero({ onImportSeedAppArchive });
+
+    const dropzone = container.querySelector('[data-slot="workbench-hero-dropzone"]') as HTMLElement | null;
+    const seedAppFile = new File(['zip-bytes'], 'missing.seedapp', { type: 'application/zip' });
+    fireEvent.drop(dropzone!, {
+      dataTransfer: { types: ['Files'], files: [seedAppFile] },
+    });
+
+    expect(getPathForFile).toHaveBeenCalledWith(seedAppFile);
+    expect(onImportSeedAppArchive).not.toHaveBeenCalled();
+    expect(errorSpy).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText('missing.seedapp')).toBeNull();
   });
 });

@@ -1282,19 +1282,29 @@ export function WorkbenchPage({
     [checkAndRestorePendingQuestionForApp, loadBundleForApp, refreshSnapshot, snapshot],
   );
 
-  const handlePickAndInspectSeedApp = useCallback(async () => {
+  const handleInspectSeedAppArchive = useCallback(async (archivePath: string) => {
+    const normalizedPath = archivePath.trim();
+    if (!normalizedPath) return;
     try {
-      const archivePath = await window.motusSeed.workbenchPickSeedAppFile();
-      if (!archivePath) return;
       const inspection = await window.motusSeed.workbenchCall<SeedAppImportInspection>({
         type: 'seedapp.inspect',
-        archivePath,
+        archivePath: normalizedPath,
       });
-      setImportDraft({ archivePath, inspection });
+      setImportDraft({ archivePath: normalizedPath, inspection });
     } catch (error) {
       toast.error(userFacingErrorMessage(error));
     }
   }, []);
+
+  const handlePickAndInspectSeedApp = useCallback(async () => {
+    try {
+      const archivePath = await window.motusSeed.workbenchPickSeedAppFile();
+      if (!archivePath) return;
+      await handleInspectSeedAppArchive(archivePath);
+    } catch (error) {
+      toast.error(userFacingErrorMessage(error));
+    }
+  }, [handleInspectSeedAppArchive]);
 
   const loadHistoryCommits = useCallback(
     async (targetAppId: string, options?: { clearPrevious?: boolean }) => {
@@ -1696,7 +1706,11 @@ export function WorkbenchPage({
         setCreatingNew(true);
         workbenchSidebar.setCreatingNew(true);
       } else if (action.type === 'import') {
-        void handlePickAndInspectSeedApp();
+        if (action.archivePath) {
+          void handleInspectSeedAppArchive(action.archivePath);
+        } else {
+          void handlePickAndInspectSeedApp();
+        }
       } else if (action.type === 'select') {
         void handleSelectApp(action.appId, action.assistantProfile);
       } else if (action.type === 'enter-edit') {
@@ -1744,7 +1758,7 @@ export function WorkbenchPage({
         void handleDeleteApp();
       }
     });
-  }, [activeApp, activeAppId, enterEditMode, exitEditMode, handleDeleteApp, handleExportSeedApp, handlePickAndInspectSeedApp, handleReloadApp, handleSelectApp, handleStopApp, handleToggleBackgroundRun, handleTogglePinApp, openHistoryPopover]);
+  }, [activeApp, activeAppId, enterEditMode, exitEditMode, handleDeleteApp, handleExportSeedApp, handleInspectSeedAppArchive, handlePickAndInspectSeedApp, handleReloadApp, handleSelectApp, handleStopApp, handleToggleBackgroundRun, handleTogglePinApp, openHistoryPopover]);
 
   const isBuildProfile = editMode || Boolean(activeInitialBuild);
   const syncedBuilderPanelOpen = isBuildProfile && (builderPanelOpen || Boolean(pendingPrompt));
@@ -2957,6 +2971,7 @@ export function WorkbenchPage({
               voiceShortcutLabel={voiceShortcutLabel}
               voiceTriggerSeq={voiceTriggerSeq}
               onSubmitPrompt={(input) => void handleStartFromHero(input)}
+              onImportSeedAppArchive={(archivePath) => void handleInspectSeedAppArchive(archivePath)}
             />
           </div>
         )}

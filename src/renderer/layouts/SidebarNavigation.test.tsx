@@ -2,17 +2,24 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import i18next from 'i18next';
 import { I18nextProvider } from 'react-i18next';
-import { createPluginResources } from '@motus-ai/seed-sdk';
+import { createPluginResources, toast } from '@motus-ai/seed-sdk';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { seedI18nResources } from '../i18n/resources';
 import { pluginSidebar } from '../features/plugins/plugin-sidebar';
-import { workbenchSidebar } from '../features/workbench/workbench-sidebar-store';
+import { workbenchSidebar, type WorkbenchSidebarAction } from '../features/workbench/workbench-sidebar-store';
 import { SidebarNavigation } from './SidebarNavigation';
 
+const originalMotusWindow = (window as { motusWindow?: unknown }).motusWindow;
 const dispose: Array<() => void> = [];
 afterEach(() => {
   cleanup();
   dispose.splice(0).forEach((release) => release());
+  vi.restoreAllMocks();
+  if (originalMotusWindow === undefined) {
+    delete (window as { motusWindow?: unknown }).motusWindow;
+  } else {
+    Object.defineProperty(window, 'motusWindow', { configurable: true, value: originalMotusWindow });
+  }
   workbenchSidebar.resetForTest();
 });
 function fixture() {
@@ -606,5 +613,93 @@ describe('host-rendered plugin and workbench navigation', () => {
     for (const label of ['搜索工作台应用', '切换排序方式', '新建文件夹', '导入 .seedapp']) {
       expect((screen.getByRole('button', { name: label }) as HTMLButtonElement).disabled).toBe(true);
     }
+  });
+
+  it('imports a dropped .seedapp file from the sidebar workbench dropzone without affecting internal reordering', () => {
+    workbenchSidebar.resetForTest({
+      loaded: true,
+      activeAppId: 'app-a',
+      creatingNew: false,
+      apps: [
+        {
+          id: 'app-a',
+          name: '根目录看板',
+          description: '',
+          icon: 'layout-grid',
+          pinned: false,
+          order: 0,
+          updatedAt: '2026-12-14T00:00:00Z',
+        },
+      ],
+      folders: [
+        {
+          id: 'f-parent',
+          name: '财务中心',
+          order: 0,
+          updatedAt: '2026-12-14T00:00:00Z',
+        },
+      ],
+    });
+
+    const getPathForFile = vi.fn(() => '/tmp/demo.seedapp');
+    Object.defineProperty(window, 'motusWindow', {
+      configurable: true,
+      value: { getPathForFile },
+    });
+    const actions: WorkbenchSidebarAction[] = [];
+    dispose.push(workbenchSidebar.onAction((action) => actions.push(action)));
+    const navigate = vi.fn();
+
+    const i18n = i18next.createInstance();
+    void i18n.init({ lng: 'zh-CN', defaultNS: 'app', resources: seedI18nResources, initAsync: false });
+    const { container } = render(
+      <I18nextProvider i18n={i18n}>
+        <SidebarNavigation view="plugins" onNavigate={navigate} onOpenPlugin={vi.fn()} />
+      </I18nextProvider>,
+    );
+
+    const dropzone = container.querySelector('[data-slot="workbench-sidebar-dropzone"]') as HTMLElement | null;
+    expect(dropzone).toBeTruthy();
+
+    // 1. Internal tree drag never triggers the external file drop overlay
+    const rootAppBtn = screen.getByRole('button', { name: /根目录看板/ });
+    const parentFolderBtn = screen.getByRole('button', { name: /财务中心/ });
+    fireEvent.dragStart(rootAppBtn);
+    fireEvent.dragOver(parentFolderBtn.parentElement!);
+    expect(container.querySelector('[data-slot="workbench-sidebar-drop-overlay"]')).toBeNull();
+    fireEvent.drop(parentFolderBtn.parentElement!);
+    fireEvent.dragEnd(rootAppBtn);
+    expect(workbenchSidebar.snapshot().apps.find((a) => a.id === 'app-a')?.folderId).toBe('f-parent');
+
+    // 2. Dropping a non-.seedapp file hides overlay, warns user, and does not dispatch import
+    const warnSpy = vi.spyOn(toast, 'warning').mockImplementation(() => '');
+    const txtFile = new File(['hello'], 'notes.txt', { type: 'text/plain' });
+    fireEvent.dragEnter(dropzone!, {
+      dataTransfer: { types: ['Files'], files: [] },
+    });
+    expect(container.querySelector('[data-slot="workbench-sidebar-drop-overlay"]')).toBeTruthy();
+
+    fireEvent.drop(dropzone!, {
+      dataTransfer: { types: ['Files'], files: [txtFile] },
+    });
+    expect(container.querySelector('[data-slot="workbench-sidebar-drop-overlay"]')).toBeNull();
+    expect(warnSpy).toHaveBeenCalledWith('请拖入 .seedapp 工作台应用包');
+    expect(navigate).not.toHaveBeenCalled();
+    expect(actions).toHaveLength(0);
+
+    // 3. Dropping a .seedapp file resolves path, navigates to workbench, and dispatches import with archivePath
+    const seedAppFile = new File(['zip-bytes'], 'demo.seedapp', { type: 'application/zip' });
+    fireEvent.dragOver(dropzone!, {
+      dataTransfer: { types: ['Files'], files: [] },
+    });
+    expect(container.querySelector('[data-slot="workbench-sidebar-drop-overlay"]')).toBeTruthy();
+
+    fireEvent.drop(dropzone!, {
+      dataTransfer: { types: ['Files'], files: [seedAppFile] },
+    });
+    expect(container.querySelector('[data-slot="workbench-sidebar-drop-overlay"]')).toBeNull();
+    expect(getPathForFile).toHaveBeenCalledWith(seedAppFile);
+    expect(navigate).toHaveBeenCalledWith('workbench');
+    expect(actions).toEqual([{ type: 'import', archivePath: '/tmp/demo.seedapp' }]);
   });
 });

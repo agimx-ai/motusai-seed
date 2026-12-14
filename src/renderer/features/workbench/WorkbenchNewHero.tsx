@@ -34,10 +34,12 @@ import {
   buildAgentThinkingLabels,
 } from '../../components/agent-model-picker';
 import {
+  findSeedAppFileInList,
   isFileDragEvent,
   modelSupportsImageInput,
   readWorkbenchAttachmentsFromFiles,
   resolveActiveAgentModel,
+  resolveLocalFilePath,
   type WorkbenchAttachmentDraft,
 } from './workbench-attachments';
 import {
@@ -103,6 +105,7 @@ type WorkbenchNewHeroProps = {
     model?: string;
     thinking?: string;
   }) => void;
+  onImportSeedAppArchive?: (archivePath: string) => void;
 };
 
 export function WorkbenchNewHero({
@@ -112,6 +115,7 @@ export function WorkbenchNewHero({
   voiceShortcutLabel,
   voiceTriggerSeq = 0,
   onSubmitPrompt,
+  onImportSeedAppArchive,
 }: WorkbenchNewHeroProps) {
   const { t, i18n } = useTranslation();
   const locale: SeedLocale = (i18n.resolvedLanguage || i18n.language || '').startsWith('en') ? 'en-US' : 'zh-CN';
@@ -552,9 +556,26 @@ export function WorkbenchNewHero({
     event.preventDefault();
     setDragActive(false);
     if (busy) return;
-    if (event.dataTransfer?.files?.length) {
-      void appendFiles(event.dataTransfer.files);
+    const files = event.dataTransfer?.files;
+    if (!files?.length) return;
+    if (onImportSeedAppArchive) {
+      const seedAppFile = findSeedAppFileInList(files);
+      if (seedAppFile) {
+        const archivePath = resolveLocalFilePath(seedAppFile);
+        if (!archivePath) {
+          toast.error(
+            t('workbench.attachment.missingLocalPath', {
+              name: seedAppFile.name,
+              defaultValue: `未能获取「${seedAppFile.name}」的本地文件路径，请从本地磁盘拖入或选择该文件。`,
+            }),
+          );
+          return;
+        }
+        onImportSeedAppArchive(archivePath);
+        return;
+      }
     }
+    void appendFiles(files);
   };
 
   useEffect(() => {
@@ -658,7 +679,9 @@ export function WorkbenchNewHero({
           <div className="flex h-11 w-11 items-center justify-center rounded-full border border-[#007aff]/25 bg-[#007aff]/10 text-[#007aff] dark:border-[#0a84ff]/30 dark:text-[#4da3ff]">
             <Upload size={20} />
           </div>
-          <p className="m-0 text-[14px] font-medium text-foreground">{t('workbench.hero.dropFiles')}</p>
+          <p className="m-0 text-[14px] font-medium text-foreground">
+            {onImportSeedAppArchive ? t('workbench.hero.dropFilesOrSeedApp') : t('workbench.hero.dropFiles')}
+          </p>
           <p className="m-0 max-w-[320px] text-[12px] text-muted-foreground">
             {supportsVision ? t('workbench.hero.attachFiles') : t('workbench.hero.attachTextFiles')}
           </p>
