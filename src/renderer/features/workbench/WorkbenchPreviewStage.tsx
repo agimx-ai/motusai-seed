@@ -363,7 +363,10 @@ export function WorkbenchPreviewStage({
   const showToolbar = editChrome || Boolean(toolbarStatus);
 
   return (
-    <div className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-[12px] border border-[var(--seed-canvas-border)] bg-[var(--seed-canvas-bg)] shadow-[var(--seed-canvas-shadow)]">
+    <div
+      data-slot="workbench-preview-stage"
+      className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-[12px] border border-[var(--seed-canvas-border)] bg-[var(--seed-canvas-bg)] shadow-[var(--seed-canvas-shadow)]"
+    >
       {/* Keep active toolbar status accessible outside edit mode without changing viewport scaling. */}
       <div
         data-slot="workbench-stage-toolbar"

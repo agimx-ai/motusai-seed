@@ -196,6 +196,7 @@ export default function App() {
   const handledNavigationId = useRef('');
   const notifiedLowDiskSession = useRef('');
   const isMac = window.motusWindow.platform === 'darwin';
+  const isWindows = window.motusWindow.platform === 'win32';
 
   useEffect(() => {
     if (resizingSidebar) return;
@@ -439,7 +440,7 @@ export default function App() {
   };
   const backToPlugins = () => dispatchHistory({ type: 'open', page: { view: 'plugins' } });
   const navigate = (view: Exclude<View, 'plugin-view'>) => dispatchHistory({ type: 'open', page: { view } });
-  const windowNavigation = (
+  const windowNavigation = isWindows ? null : (
     <WindowNavigation
       className={isMac
         ? 'absolute left-[84px] top-[8px] z-[70]'
@@ -452,6 +453,41 @@ export default function App() {
 
   const routePlugin = view === 'plugin-view' ? plugins.find((plugin) => plugin.id === pluginRoute?.pluginId) : undefined;
   const resolvedPluginPageTitle = currentNavigationEntry?.title ?? pluginRoute?.title;
+  const appHeader = (
+    <AppHeader
+      sidebarCollapsed={sidebarCollapsed}
+      view={view}
+      selectedPlugin={view === 'plugin-view' ? routePlugin : selectedPlugin}
+      pluginNavigation={pluginNavigation}
+      pageTitle={resolvedPluginPageTitle}
+      refreshing={busy === 'plugin-catalog-refresh'}
+      workbenchLoading={workbenchTransitioning}
+      onBackToPlugins={backToPlugins}
+      onRefreshPlugins={() => void refreshPlugins(true)}
+      onEditProfile={() => setProfileEditing(true)}
+      onAddCredits={() => void run('open-personal-wallet', (api) => api.openPersonalWallet())}
+      experienceTipsActionsRef={setExperienceTipsActions}
+      experienceArticle={experienceArticle}
+      activityActions={
+        view === 'activity' ? (
+          <ActivityActions
+            uploading={busy === 'upload-logs'}
+            exporting={busy === 'export-logs'}
+            uploadProgress={logUploadProgress}
+            onClear={() => void run('clear-audit', (api) => api.clearAudit(), t('notifications.activityCleared'))}
+            onOpenDiagnosticDialog={openDiagnosticDialog}
+            onUploadLogs={(range) =>
+              run('upload-logs', (api) => api.uploadLogs(range), t('notifications.logsUploaded'))
+            }
+            onExportLogs={(range) =>
+              run('export-logs', (api) => api.exportLogs(range), t('notifications.logsExported'))
+            }
+            onCancelUploadLogs={cancelLogUpload}
+          />
+        ) : undefined
+      }
+    />
+  );
 
   return (
     <>
@@ -465,7 +501,21 @@ export default function App() {
               : 'grid-template-columns 240ms cubic-bezier(0.22, 1, 0.36, 1)',
         }}
       >
-        <WindowChrome />
+        <WindowChrome
+          shellMenu={
+            isWindows
+              ? {
+                  sidebarCollapsed,
+                  onToggleSidebar: () => setSidebarCollapsed((collapsed) => !collapsed),
+                  appName: snapshot.appName,
+                  appVersion: snapshot.appVersion,
+                  architecture: snapshot.architecture,
+                  onNavigate: navigate,
+                  onOpenDiagnostic: openDiagnosticDialog,
+                }
+              : undefined
+          }
+        />
         <Sidebar
           collapsed={sidebarCollapsed}
           resizing={resizingSidebar}
@@ -509,7 +559,7 @@ export default function App() {
         />
         {!sidebarCollapsed && <SidebarResizeHandle width={sidebarWidth} onResize={setSidebarWidth} onDragChange={setResizingSidebar} />}
         <section
-          className={`seed-page-frame col-start-2 grid min-h-0 min-w-0 grid-rows-[44px_minmax(0,1fr)] pr-2 pb-2 ${sidebarCollapsed ? 'pl-2' : 'pl-0'}`}
+          className={`seed-page-frame col-start-2 grid min-h-0 min-w-0 ${isWindows ? 'grid-rows-[minmax(0,1fr)]' : 'grid-rows-[44px_minmax(0,1fr)]'} pr-2 pb-2 ${sidebarCollapsed ? 'pl-2' : 'pl-0'}`}
           style={{
             transition:
               resizingSidebar || reducedMotion
@@ -517,44 +567,13 @@ export default function App() {
                 : 'padding-left 240ms cubic-bezier(0.22, 1, 0.36, 1)',
           }}
         >
-          <AppHeader
-            sidebarCollapsed={sidebarCollapsed}
-            view={view}
-            selectedPlugin={view === 'plugin-view' ? routePlugin : selectedPlugin}
-            pluginNavigation={pluginNavigation}
-            pageTitle={resolvedPluginPageTitle}
-            refreshing={busy === 'plugin-catalog-refresh'}
-            workbenchLoading={workbenchTransitioning}
-            onBackToPlugins={backToPlugins}
-            onRefreshPlugins={() => void refreshPlugins(true)}
-            onEditProfile={() => setProfileEditing(true)}
-            onAddCredits={() => void run('open-personal-wallet', (api) => api.openPersonalWallet())}
-            experienceTipsActionsRef={setExperienceTipsActions}
-            experienceArticle={experienceArticle}
-            activityActions={
-              view === 'activity' ? (
-                <ActivityActions
-                  uploading={busy === 'upload-logs'}
-                  exporting={busy === 'export-logs'}
-                  uploadProgress={logUploadProgress}
-                  onClear={() => void run('clear-audit', (api) => api.clearAudit(), t('notifications.activityCleared'))}
-                  onOpenDiagnosticDialog={openDiagnosticDialog}
-                  onUploadLogs={(range) =>
-                    run('upload-logs', (api) => api.uploadLogs(range), t('notifications.logsUploaded'))
-                  }
-                  onExportLogs={(range) =>
-                    run('export-logs', (api) => api.exportLogs(range), t('notifications.logsExported'))
-                  }
-                  onCancelUploadLogs={cancelLogUpload}
-                />
-              ) : undefined
-            }
-          />
+          {!isWindows && appHeader}
           <div className="seed-inset-canvas relative flex min-h-0 min-w-0 flex-col overflow-hidden rounded-[12px] border border-[var(--seed-canvas-border)] bg-[var(--seed-canvas-bg)] shadow-[var(--seed-canvas-shadow)]">
+            {isWindows && appHeader}
             {view === 'workbench' && workbenchTransitioning && (
               <main
                 data-slot="workbench-org-resolving"
-                className="relative z-10 flex h-full min-h-0 min-w-0 flex-col bg-[var(--seed-canvas-bg)]"
+                className="relative z-10 flex flex-1 min-h-0 min-w-0 flex-col bg-[var(--seed-canvas-bg)]"
               >
                 <WorkbenchHomeSkeleton label={t('workbench.loading')} />
               </main>
@@ -568,7 +587,7 @@ export default function App() {
                 inert={view !== 'workbench' ? true : undefined}
                 className={
                   view === 'workbench'
-                    ? 'relative z-10 h-full min-h-0 min-w-0 overflow-hidden'
+                    ? 'relative z-10 flex flex-1 flex-col min-h-0 min-w-0 overflow-hidden'
                     : 'pointer-events-none opacity-0 [contain:strict] absolute inset-0 z-0 overflow-hidden'
                 }
               >
@@ -595,7 +614,7 @@ export default function App() {
             )}
             {view !== 'workbench' && (
               <main
-                className={`relative z-10 h-full min-h-0 min-w-0 overflow-auto bg-[var(--seed-canvas-bg)] px-8 max-[980px]:px-6 ${
+                className={`relative z-10 flex-1 min-h-0 min-w-0 overflow-auto bg-[var(--seed-canvas-bg)] px-8 max-[980px]:px-6 ${
                   view === 'plugin-view' ? 'py-5' : 'pt-0 pb-5'
                 }`}
               >

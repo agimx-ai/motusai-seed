@@ -247,4 +247,40 @@ describe('Sidebar organization switcher in account menu', () => {
     expect(screen.queryByRole('menuitemradio')).toBeNull();
     expect(document.getElementById('account-org-submenu')).toBeNull();
   });
+
+  it('omits the sidebar collapse button from the Windows brand row because it lives in the Windows titlebar', () => {
+    const i18n = i18next.createInstance();
+    void i18n.init({ lng: 'zh-CN', defaultNS: 'app', resources: seedI18nResources, initAsync: false });
+    Object.defineProperty(window, 'motusWindow', { configurable: true, value: { platform: 'win32' } });
+    Object.defineProperty(window, 'motusSeed', {
+      configurable: true,
+      value: { personalCreditWallet: vi.fn().mockResolvedValue({ available: 100, total: 100 }) },
+    });
+    render(
+      <I18nextProvider i18n={i18n}>
+        <Sidebar
+          collapsed={false}
+          width={260}
+          view="workbench"
+          loggingOut={false}
+          pluginUpdateCount={0}
+          snapshot={{
+            user: { id: 'u-win', displayName: 'Win User', role: 'user' },
+            platform: 'win32',
+            update: { status: 'idle' },
+          } as SeedSnapshot}
+          onNavigate={vi.fn()}
+          onOpenPlugin={vi.fn()}
+          onShowPluginUpdates={vi.fn()}
+          onLogout={vi.fn()}
+          onDownloadUpdate={vi.fn()}
+          onInstallUpdate={vi.fn()}
+          onOpenPersonalWallet={vi.fn()}
+          onToggle={vi.fn()}
+        />
+      </I18nextProvider>,
+    );
+
+    expect(screen.queryByRole('button', { name: '收起侧边栏' })).toBeNull();
+  });
 });

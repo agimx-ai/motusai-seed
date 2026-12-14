@@ -872,4 +872,74 @@ describe('workbench header actions', () => {
     expect(screen.queryByRole('button', { name: '团队分享' })).toBeNull();
     expect(screen.queryByRole('button', { name: '更多操作' })).toBeNull();
   });
+
+  it('uses card header classes on Windows without collapsed left-padding offset and preserves macOS classes', async () => {
+    window.motusWindow = { platform: 'win32' } as any;
+    window.motusSeed = { snapshot: async () => ({ locale: 'zh-CN', languagePreference: 'zh-CN' }), subscribe: () => () => {} } as any;
+    workbenchSidebar.resetForTest({
+      loaded: true,
+      activeAppId: undefined,
+      creatingNew: true,
+      editMode: false,
+      apps: [],
+    });
+
+    const { rerender } = render(
+      <SeedI18nProvider>
+        <AppHeader
+          sidebarCollapsed
+          view="workbench"
+          refreshing={false}
+          workbenchLoading
+          onBackToPlugins={vi.fn()}
+          onRefreshPlugins={vi.fn()}
+          onEditProfile={vi.fn()}
+          onAddCredits={vi.fn()}
+        />
+      </SeedI18nProvider>,
+    );
+
+    const winEmptyHeader = await screen.findByRole('banner');
+    expect(winEmptyHeader.className).toContain('seed-app-header--win-card');
+    expect(winEmptyHeader.className).toContain('seed-app-header--win-empty');
+    expect(winEmptyHeader.className).not.toContain('seed-app-header--window-navigation-collapsed');
+    expect(winEmptyHeader.className).not.toContain('seed-app-header--mac');
+
+    rerender(
+      <SeedI18nProvider>
+        <AppHeader
+          sidebarCollapsed
+          view="plugins"
+          refreshing={false}
+          onBackToPlugins={vi.fn()}
+          onRefreshPlugins={vi.fn()}
+          onEditProfile={vi.fn()}
+          onAddCredits={vi.fn()}
+        />
+      </SeedI18nProvider>,
+    );
+    const winPluginsHeader = screen.getByRole('banner');
+    expect(winPluginsHeader.className).toContain('seed-app-header--win-card');
+    expect(winPluginsHeader.className).not.toContain('seed-app-header--win-empty');
+
+    cleanup();
+    window.motusWindow = { platform: 'darwin' } as any;
+    render(
+      <SeedI18nProvider>
+        <AppHeader
+          sidebarCollapsed
+          view="plugins"
+          refreshing={false}
+          onBackToPlugins={vi.fn()}
+          onRefreshPlugins={vi.fn()}
+          onEditProfile={vi.fn()}
+          onAddCredits={vi.fn()}
+        />
+      </SeedI18nProvider>,
+    );
+    const macHeader = await screen.findByRole('banner');
+    expect(macHeader.className).toContain('seed-app-header--mac');
+    expect(macHeader.className).toContain('seed-app-header--sidebar-collapsed');
+    expect(macHeader.className).not.toContain('seed-app-header--win-card');
+  });
 });

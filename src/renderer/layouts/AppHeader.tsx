@@ -83,6 +83,7 @@ export function AppHeader({
     ...(navigation?.path ?? []),
   ];
   const isMac = window.motusWindow.platform === 'darwin';
+  const isWindows = window.motusWindow.platform === 'win32';
   const title =
     view === 'plugin-view'
       ? pageTitle ?? ''
@@ -415,9 +416,14 @@ export function AppHeader({
             ? profileActions
             : null;
 
+  const hasBreadcrumbNav = Boolean((view === 'plugins' && selectedPlugin) || (view === 'plugin-view' && navigation?.path.length));
+  const hasHeaderContent = Boolean(
+    article || hasBreadcrumbNav || title || (view === 'plugin-view' && navigation?.actions?.length) || actions,
+  );
+
   return (
     <header
-      className={`seed-app-header flex min-w-0 items-center justify-between${isMac ? ' seed-app-header--mac' : ''}${isMac && sidebarCollapsed ? ' seed-app-header--sidebar-collapsed' : ''}${!isMac && sidebarCollapsed ? ' seed-app-header--window-navigation-collapsed' : ''}`}
+      className={`seed-app-header flex min-w-0 items-center justify-between${isMac ? ' seed-app-header--mac' : ''}${isMac && sidebarCollapsed ? ' seed-app-header--sidebar-collapsed' : ''}${!isMac && !isWindows && sidebarCollapsed ? ' seed-app-header--window-navigation-collapsed' : ''}${isWindows ? ' seed-app-header--win-card' : ''}${isWindows && !hasHeaderContent ? ' seed-app-header--win-empty' : ''}`}
     >
       {article ? (
         <button

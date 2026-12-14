@@ -27,6 +27,7 @@ export function SidebarResizeHandle({ width, onResize, onDragChange }: {
 
   return (
     <div
+      data-slot="sidebar-resize-handle"
       role="separator"
       tabIndex={0}
       aria-label={t('nav.resizeSidebar')}

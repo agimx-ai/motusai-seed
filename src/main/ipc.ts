@@ -505,6 +505,10 @@ export function registerIpc(runtime: SeedRuntime) {
     await shell.openExternal(macOsPrivacySettingsUrl(parsed));
     return true;
   });
+  handle(ipcChannels.windowEditAction, (event, action) => {
+    const parsed = z.enum(['undo', 'redo', 'cut', 'copy', 'paste', 'selectAll']).parse(action);
+    event.sender[parsed]();
+  });
   handle(ipcChannels.windowMinimize, (event) => {
     BrowserWindow.fromWebContents(event.sender)?.minimize();
   });
@@ -514,6 +518,15 @@ export function registerIpc(runtime: SeedRuntime) {
     if (window.isMaximized()) window.unmaximize();
     else window.maximize();
     return window.isMaximized();
+  });
+  handle(ipcChannels.windowToggleFullScreen, (event) => {
+    const window = BrowserWindow.fromWebContents(event.sender);
+    if (!window) return false;
+    window.setFullScreen(!window.isFullScreen());
+    return window.isFullScreen();
+  });
+  handle(ipcChannels.windowToggleDevTools, (event) => {
+    event.sender.toggleDevTools();
   });
   handle(ipcChannels.windowClose, (event) => {
     BrowserWindow.fromWebContents(event.sender)?.close();

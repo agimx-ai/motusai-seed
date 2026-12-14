@@ -173,7 +173,32 @@
     "minimize": "最小化",
     "maximize": "最大化",
     "restore": "还原",
-    "close": "关闭"
+    "close": "关闭",
+    "menu": {
+      "label": "应用菜单",
+      "edit": "编辑(E)",
+      "undo": "撤销",
+      "redo": "重做",
+      "cut": "剪切",
+      "copy": "复制",
+      "paste": "粘贴",
+      "selectAll": "全选",
+      "window": "窗口(W)",
+      "toggleFullScreen": "切换全屏",
+      "toggleDevTools": "切换开发者工具",
+      "closeWindow": "关闭窗口",
+      "help": "帮助(H)",
+      "keyboardShortcuts": "键盘快捷键",
+      "activityLog": "活动记录",
+      "uploadDiagnosticPackage": "上传诊断包…",
+      "exportDiagnosticPackage": "导出本地诊断包…",
+      "about": "关于(A)"
+    },
+    "aboutDialog": {
+      "title": "关于 {{appName}}",
+      "version": "版本 {{version}}",
+      "openSettings": "通用设置"
+    }
   },
   "errors": {
     "appUnavailable": "应用未能正常启动，请退出并重新打开"

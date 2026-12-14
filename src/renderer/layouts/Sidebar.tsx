@@ -288,7 +288,7 @@ export function Sidebar({
               onShowExperienceTips={() => navigate('experience-tips')}
             />
             <SidebarQuickActions collapsed={collapsed} />
-            {window.motusWindow.platform !== 'darwin' && (
+            {window.motusWindow.platform !== 'darwin' && window.motusWindow.platform !== 'win32' && (
               <SidebarToggleButton className="h-6 w-6" collapsed={false} onToggle={onToggle} />
             )}
           </div>

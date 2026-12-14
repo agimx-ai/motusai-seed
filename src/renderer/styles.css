@@ -92,6 +92,17 @@ dialog[data-template='text'] [data-announcement-scroll]::-webkit-scrollbar-track
     box-shadow: none;
   }
 
+  .seed-window-chrome--shell {
+    position: relative;
+    inset: auto;
+    grid-column: 1 / -1;
+    grid-row: 1;
+    align-items: center;
+    background: var(--seed-shell-bg);
+    box-shadow: none;
+    pointer-events: auto;
+  }
+
   .seed-window-controls {
     display: flex;
     margin-left: auto;
@@ -500,8 +511,8 @@ dialog[data-template='text'] [data-announcement-scroll]::-webkit-scrollbar-track
   padding: 0;
 }
 
-.seed-inset-canvas:has(> main > [data-workbench-layout='framed']),
-.seed-inset-canvas:has(> [data-slot='workbench-view-host'][data-state='active'] > [data-workbench-layout='framed']) {
+:root:not([data-platform='win32']) .seed-inset-canvas:has(> main > [data-workbench-layout='framed']),
+:root:not([data-platform='win32']) .seed-inset-canvas:has(> [data-slot='workbench-view-host'][data-state='active'] > [data-workbench-layout='framed']) {
   border: 0;
   border-radius: 0;
   background: transparent;
@@ -517,8 +528,42 @@ dialog[data-template='text'] [data-announcement-scroll]::-webkit-scrollbar-track
   padding-left: 40px;
 }
 
+:root[data-platform='win32'] .seed-app-shell {
+  grid-template-rows: 36px minmax(0, 1fr);
+}
+
+:root[data-platform='win32'] .seed-page-frame {
+  grid-row: 2;
+}
+
+:root[data-platform='win32'] [data-slot='sidebar-resize-handle'] {
+  top: 0;
+  grid-row: 2 / 3;
+}
+
 :root[data-platform='win32'] .seed-app-header {
-  padding-right: 142px;
+  height: 44px;
+  flex-shrink: 0;
+  padding-inline: 16px;
+  border-bottom: 1px solid var(--seed-canvas-border);
+  background: var(--seed-canvas-bg);
+}
+
+:root[data-platform='win32'] .seed-app-header--win-empty {
+  display: none;
+}
+
+:root[data-platform='win32'] [data-workbench-layout='framed'] [data-slot='workbench-preview-stage'] {
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+:root[data-platform='win32'] [data-workbench-layout='framed'] [data-presentation='docked'] {
+  border: 0;
+  border-left: 1px solid var(--seed-canvas-border);
+  border-radius: 0;
+  box-shadow: none;
 }
 
 .seed-header-breadcrumbs {
@@ -562,7 +607,8 @@ dialog[data-template='text'] [data-announcement-scroll]::-webkit-scrollbar-track
 }
 
 :root[data-platform='win32'] .seed-sidebar {
-  padding-top: 12px;
+  grid-row: 2;
+  padding-top: 4px;
 }
 
 [data-reduced-motion='true'] .seed-app-header {

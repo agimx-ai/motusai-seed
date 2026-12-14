@@ -173,7 +173,32 @@
     "minimize": "Minimize",
     "maximize": "Maximize",
     "restore": "Restore",
-    "close": "Close"
+    "close": "Close",
+    "menu": {
+      "label": "Application menu",
+      "edit": "Edit",
+      "undo": "Undo",
+      "redo": "Redo",
+      "cut": "Cut",
+      "copy": "Copy",
+      "paste": "Paste",
+      "selectAll": "Select All",
+      "window": "Window",
+      "toggleFullScreen": "Toggle Full Screen",
+      "toggleDevTools": "Toggle Developer Tools",
+      "closeWindow": "Close Window",
+      "help": "Help",
+      "keyboardShortcuts": "Keyboard Shortcuts",
+      "activityLog": "Activity Log",
+      "uploadDiagnosticPackage": "Upload Diagnostic Package…",
+      "exportDiagnosticPackage": "Export Diagnostic ZIP…",
+      "about": "About"
+    },
+    "aboutDialog": {
+      "title": "About {{appName}}",
+      "version": "Version {{version}}",
+      "openSettings": "General Settings"
+    }
   },
   "errors": {
     "appUnavailable": "The app did not start correctly. Quit and reopen it"

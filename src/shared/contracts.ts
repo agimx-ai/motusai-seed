@@ -863,14 +863,19 @@ export type ExternalWorkbenchAgentStatus = {
   skillInstallPaths: string[];
 };
 
+export type SeedWindowEditAction = 'undo' | 'redo' | 'cut' | 'copy' | 'paste' | 'selectAll';
+
 export type SeedWindowApi = {
   platform: NodeJS.Platform;
   getPathForFile(file: File): string;
   copyText(text: string): Promise<void>;
   openSystemPrivacySettings(scope: 'files_and_folders' | 'full_disk_access'): Promise<boolean>;
   reportDiagnostic(input: { event: string; message: string; error_stack?: string; error_name?: string }): void;
+  editAction(action: SeedWindowEditAction): Promise<void>;
   minimize(): Promise<void>;
   toggleMaximize(): Promise<boolean>;
+  toggleFullScreen(): Promise<boolean>;
+  toggleDevTools(): Promise<void>;
   close(): Promise<void>;
   isMaximized(): Promise<boolean>;
   subscribeMaximized(listener: (maximized: boolean) => void): () => void;
@@ -968,10 +973,13 @@ export const ipcChannels = {
   workbenchVoiceStart: 'seed:workbench:voice-start',
   workbenchVoiceStop: 'seed:workbench:voice-stop',
   workbenchVoiceCancel: 'seed:workbench:voice-cancel',
+  windowEditAction: 'seed:window:edit-action',
   windowMinimize: 'seed:window:minimize',
   windowCopyText: 'seed:window:copy-text',
   windowOpenSystemPrivacySettings: 'seed:window:open-system-privacy-settings',
   windowToggleMaximize: 'seed:window:toggle-maximize',
+  windowToggleFullScreen: 'seed:window:toggle-fullscreen',
+  windowToggleDevTools: 'seed:window:toggle-devtools',
   windowClose: 'seed:window:close',
   windowIsMaximized: 'seed:window:is-maximized',
   windowMaximizedChanged: 'seed:window:maximized-changed',
