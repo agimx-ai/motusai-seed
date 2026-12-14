@@ -3318,4 +3318,168 @@ describe('builtin agent session-engine multimodal behavior', () => {
       await rm(dataPath, { recursive: true, force: true }).catch(() => undefined);
     }
   });
+
+  it('omits ask_user and request_work_mode when mode is task while keeping ask_user in default/chat mode', async () => {
+    const dataPath = await mkdtemp(join(tmpdir(), 'seed-session-task-mode-'));
+    try {
+      const config = normalizeBrainConfig(
+        {
+          default_profile_id: 'oai',
+          profiles: [{ id: 'oai', provider: 'openai', model: 'gpt-4o', api_key: 'sk-oai' }],
+        },
+        [],
+      );
+      const memory = new BuiltinMemoryStore(join(dataPath, 'memory', 'state.json'));
+      await memory.initialize('manual');
+      const skills = new BuiltinSkillRegistry(join(dataPath, 'skills'));
+      await skills.initialize();
+      const modelRuntime = await createBuiltinModelRuntime({ config, dataPath, cloudModels: [] });
+      const descriptors = [
+        {
+          provider_plugin_id: 'builtin.files',
+          capability_id: 'files',
+          method: 'read',
+          tool_name: 'read_file',
+          description: 'Read local file',
+          risk: 'read' as const,
+          input_schema: { type: 'object', properties: { path: { type: 'string' } }, required: ['path'] },
+        },
+        {
+          provider_plugin_id: 'com.motusai.seed.web-search',
+          capability_id: 'web',
+          method: 'search',
+          tool_name: 'web_search',
+          description: 'Web search',
+          risk: 'read' as const,
+          annotations: { 'agent.chat_tool': true },
+          input_schema: { type: 'object', properties: { q: { type: 'string' } }, required: ['q'] },
+        },
+      ];
+      const engine = new BuiltinAgentSessionEngine(
+        dataPath,
+        () => config,
+        async () => modelRuntime,
+        memory,
+        skills,
+        vi.fn(),
+        async () => descriptors,
+        vi.fn(async () => ({})),
+      );
+      await engine.initialize();
+
+      const extractDeclaredToolNames = (messages: readonly unknown[]): string[] => {
+        const declared = new Set<string>();
+        for (const msg of messages) {
+          if (!msg || typeof msg !== 'object') continue;
+          const record = msg as {
+            role?: unknown;
+            toolsAdded?: Array<{ name?: unknown }>;
+            toolsRemoved?: Array<{ name?: unknown }>;
+          };
+          if (record.role !== 'system') continue;
+          for (const added of record.toolsAdded ?? []) {
+            if (typeof added?.name === 'string') declared.add(added.name);
+          }
+          for (const removed of record.toolsRemoved ?? []) {
+            if (typeof removed?.name === 'string') declared.delete(removed.name);
+          }
+        }
+        return [...declared];
+      };
+
+      const seenTools: string[][] = [];
+      const titleSpy = vi.spyOn(modelRuntime, 'completeSimple').mockResolvedValue({
+        role: 'assistant',
+        content: [{ type: 'text', text: '{"title":"任务模式测试"}' }],
+        api: 'openai-completions',
+        provider: 'openai',
+        model: 'gpt-4o',
+        usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 2, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+        stopReason: 'stop',
+        timestamp: Date.now(),
+      });
+      const streamSpy = vi.spyOn(modelRuntime, 'streamSimple').mockImplementation((model, context) => {
+        seenTools.push(extractDeclaredToolNames(context.messages));
+        const stream = createAssistantMessageEventStream();
+        queueMicrotask(() => {
+          const finalMsg = {
+            role: 'assistant' as const,
+            content: [{ type: 'text' as const, text: '完成。' }],
+            api: model.api,
+            provider: model.provider,
+            model: model.id,
+            usage: { input: 5, output: 10, cacheRead: 0, cacheWrite: 0, totalTokens: 15, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+            stopReason: 'stop' as const,
+            timestamp: Date.now(),
+          };
+          stream.push({ type: 'start', partial: finalMsg as never });
+          stream.push({ type: 'done', reason: 'stop', message: finalMsg as never });
+          stream.end();
+        });
+        return stream;
+      });
+
+      const pluginSession = await engine.openSession({
+        owner_id: 'com.motusai.seed.iq-protocol-generator',
+        profile: 'plugin-channel',
+        context_id: 'com.motusai.seed.iq-protocol-generator',
+        cwd: dataPath,
+      });
+
+      const taskRun = await engine.submitMessage({
+        owner_id: 'com.motusai.seed.iq-protocol-generator',
+        profile: 'plugin-channel',
+        context_id: 'com.motusai.seed.iq-protocol-generator',
+        session_id: pluginSession.session_id,
+        text: '生成 IQ 草案',
+        tool_policy: 'all',
+        mode: 'task',
+        cwd: dataPath,
+      });
+      await engine.waitForRun('com.motusai.seed.iq-protocol-generator', taskRun.run_id, 5_000);
+      expect(seenTools[0]).not.toContain('ask_user');
+      expect(seenTools[0]).toContain('read_file');
+
+      const chatRun = await engine.submitMessage({
+        owner_id: 'com.motusai.seed.iq-protocol-generator',
+        profile: 'plugin-channel',
+        context_id: 'com.motusai.seed.iq-protocol-generator',
+        session_id: pluginSession.session_id,
+        text: '继续对话',
+        tool_policy: 'all',
+        mode: 'chat',
+        cwd: dataPath,
+      });
+      await engine.waitForRun('com.motusai.seed.iq-protocol-generator', chatRun.run_id, 5_000);
+      expect(seenTools[1]).toContain('ask_user');
+
+      const generalSession = await engine.openSession({
+        owner_id: 'local.general',
+        profile: 'general',
+        context_id: 'general-task',
+        cwd: dataPath,
+      });
+      const generalTaskRun = await engine.submitMessage({
+        owner_id: 'local.general',
+        profile: 'general',
+        context_id: 'general-task',
+        session_id: generalSession.session_id,
+        text: '执行单次任务',
+        execution_mode: 'chat',
+        tool_policy: 'chat',
+        question_mode: 'interactive',
+        mode: 'task',
+        cwd: dataPath,
+      });
+      await engine.waitForRun('local.general', generalTaskRun.run_id, 5_000);
+      expect(seenTools[2]).not.toContain('ask_user');
+      expect(seenTools[2]).not.toContain('request_work_mode');
+
+      streamSpy.mockRestore();
+      titleSpy.mockRestore();
+      await engine.shutdown();
+    } finally {
+      await rm(dataPath, { recursive: true, force: true }).catch(() => undefined);
+    }
+  });
 });

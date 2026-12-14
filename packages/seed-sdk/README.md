@@ -739,7 +739,7 @@ Manifest 为准，在发送请求、交付结果、建立订阅和分发提示�
 
 `seed.shell.open-url` 使用系统默认浏览器打开网页，要求插件声明 `shell.open-url` 权限。参数为 `{ url: string }`，成功返回 `{ opened: true }`。支持 HTTP（含内网站点）和 HTTPS，拒绝包含用户名／密码、控制字符及非网页协议的地址。
 
-`seed.shell.open-path` 要求 `shell.open-path` 权限，且路径必须在当前插件私有数据目录内。参数 `{ path: string, operation?: 'open' | 'open_with' }`；默认用系统关联应用打开，`open_with` 显示原生应用选择框再用所选应用打开文件。取消返回 `{ opened: false }`。下载缓存和文档资源由插件管理；宿主不解析文件业务或群聊信息。
+`seed.shell.open-path` 要求 `shell.open-path` 权限，且路径必须在当前插件私有数据目录内。参数 `{ path: string, operation?: 'open' | 'open_with' | 'reveal' }`；默认用系统关联应用打开，`open_with` 显示原生应用选择框再用所选应用打开文件，`reveal` 在系统文件管理器中定位并选中目标文件或目录。取消返回 `{ opened: false }`。下载缓存和文档资源由插件管理；宿主不解析文件业务或群聊信息。
 
 ### `mountPluginService` 详细说明
 

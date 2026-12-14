@@ -2,8 +2,8 @@ import { mkdtemp, mkdir, realpath, rm, symlink, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
-const mocks = vi.hoisted(() => ({ pick: vi.fn(), open: vi.fn(), execute: vi.fn() }));
-vi.mock('electron', () => ({ dialog: { showOpenDialog: mocks.pick }, shell: { openPath: mocks.open } }));
+const mocks = vi.hoisted(() => ({ pick: vi.fn(), open: vi.fn(), reveal: vi.fn(), execute: vi.fn() }));
+vi.mock('electron', () => ({ dialog: { showOpenDialog: mocks.pick }, shell: { openPath: mocks.open, showItemInFolder: mocks.reveal } }));
 vi.mock('node:child_process', () => ({ execFile: mocks.execute, spawn: vi.fn() }));
 import { openPluginPath } from './plugin-path-opening';
 
@@ -72,4 +72,19 @@ it.runIf(process.platform === 'darwin')('passes the selected application and a f
   await expect(openPluginPath(f.privateRoot, { path: f.file, operation: 'open_with' }, f.options)).resolves.toEqual({ opened: true });
   expect(mocks.execute).toHaveBeenCalledWith('/usr/bin/open', ['-a', await realpath(application), '--', await realpath(f.file)], expect.any(Function));
   expect(mocks.open).not.toHaveBeenCalled();
+});
+
+it('reveals private files in the file manager and rejects outside paths', async () => {
+  const f = await fixture();
+  await expect(openPluginPath(f.privateRoot, { path: f.file, operation: 'reveal' }, f.options)).resolves.toEqual({
+    opened: true,
+  });
+  expect(mocks.reveal).toHaveBeenCalledExactlyOnceWith(await realpath(f.file));
+  expect(mocks.open).not.toHaveBeenCalled();
+  const outside = join(f.root, 'outside.csv');
+  await writeFile(outside, 'secret');
+  await expect(
+    openPluginPath(f.privateRoot, { path: outside, operation: 'reveal' }, f.options),
+  ).rejects.toMatchObject({ code: 'broker_path_denied' });
+  expect(mocks.reveal).toHaveBeenCalledTimes(1);
 });

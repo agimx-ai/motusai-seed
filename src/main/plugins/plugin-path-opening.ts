@@ -7,7 +7,7 @@ import { z } from 'zod';
 
 const execute = promisify(execFile);
 const inputSchema = z
-  .object({ path: z.string().min(1).max(4096), operation: z.enum(['open', 'open_with']).default('open') })
+  .object({ path: z.string().min(1).max(4096), operation: z.enum(['open', 'open_with', 'reveal']).default('open') })
   .strict();
 
 /** OS file actions are confined to the invoking plugin's private files. */
@@ -34,6 +34,11 @@ export async function openPluginPath(
     return target;
   };
   let target = await resolvePath();
+  if (operation === 'reveal') {
+    shell.showItemInFolder(target);
+    options.assertActive();
+    return { opened: true };
+  }
   if (operation === 'open') {
     const error = await shell.openPath(target);
     if (error) throw Object.assign(new Error('Unable to open the file.'), { code: 'broker_open_path_failed' });

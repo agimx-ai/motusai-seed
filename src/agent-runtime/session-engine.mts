@@ -2190,6 +2190,7 @@ export class BuiltinAgentSessionEngine {
       thinking?: string;
       skill_ids?: string[];
       event_id?: string;
+      mode?: 'chat' | 'task';
       tool_policy?: BuiltinAgentToolPolicy;
       execution_mode?: BuiltinAgentExecutionMode;
       goal?: BuiltinAgentGoalRequest;
@@ -2273,6 +2274,7 @@ export class BuiltinAgentSessionEngine {
     const isInteractiveChatUpgrade =
       input.profile === 'general' &&
       input.execution_mode === 'chat' &&
+      input.mode !== 'task' &&
       input.question_mode !== 'conversation';
     let chatAllowedToolNames: Set<string> | null = null;
     let customTools: ToolDefinition[] = [];
@@ -2483,9 +2485,12 @@ export class BuiltinAgentSessionEngine {
     if (input.profile === 'workbench-build') {
       customTools.push(buildWorkbenchUpdateStepsTool());
     }
-    if (
+    const allowInteractiveQuestions =
       policy.allowInteractiveQuestions &&
-      input.question_mode !== 'conversation' &&
+      input.mode !== 'task' &&
+      input.question_mode !== 'conversation';
+    if (
+      allowInteractiveQuestions &&
       (input.profile === 'workbench-build' || input.profile === 'workbench-copilot')
     ) {
       customTools.push(
@@ -2496,7 +2501,7 @@ export class BuiltinAgentSessionEngine {
           buildPresentPlanTool((request, signal) => this.requestRunQuestion(slot, request, signal)),
         );
       }
-    } else if (policy.allowInteractiveQuestions && input.question_mode !== 'conversation') {
+    } else if (allowInteractiveQuestions) {
       customTools.push(
         buildGeneralAskUserTool((request, signal) => this.requestRunQuestion(slot, request, signal)),
       );
@@ -2703,6 +2708,7 @@ export class BuiltinAgentSessionEngine {
     skill_ids?: string[];
     attachments?: WorkbenchBuildAttachment[] | unknown[];
     event_id?: string;
+    mode?: 'chat' | 'task';
     tool_policy?: BuiltinAgentToolPolicy;
     execution_mode?: BuiltinAgentExecutionMode;
     goal?: BuiltinAgentGoalRequest;
@@ -2782,6 +2788,7 @@ export class BuiltinAgentSessionEngine {
       thinking: input.thinking,
       skill_ids: input.skill_ids,
       event_id: input.event_id,
+      mode: input.mode,
       tool_policy: input.tool_policy,
       execution_mode: input.execution_mode,
       goal: input.goal,
