@@ -42,4 +42,46 @@ describe('local relay identity and Cloud authority', () => {
     expect(client.localRelay).not.toHaveBeenCalled()
     expect(client.prepare).not.toHaveBeenCalled()
   })
+
+  it('normalizes organization-scoped plugin instance IDs to the base package ID for Cloud billing', async () => {
+    const orgPlugin = {
+      ...plugin,
+      package_id: 'com.motusai.seed.iq-protocol-generator.org-11111111-1111-4111-8111-111111111111',
+    } as SeedPluginRuntimeDefinition
+    const client = {
+      prepare: vi.fn().mockResolvedValue({ billable: true }),
+      localRelay: vi.fn().mockResolvedValue({ state: 'settled', charged_amount: 100 }),
+    }
+    const invocationId = randomUUID()
+    const callId = randomUUID()
+    const taskId = randomUUID()
+
+    await invokeLocalCreditRelay(client, orgPlugin, 'seed.local.relay.prepare', {
+      ...target,
+      invocation_id: invocationId,
+      plugin_version: '1.0.0',
+      arguments: { template: 'iq' },
+    })
+    expect(client.prepare).toHaveBeenCalledExactlyOnceWith({
+      ...target,
+      invocation_id: invocationId,
+      plugin_version: '1.0.0',
+      plugin_id: 'com.motusai.seed.iq-protocol-generator',
+      arguments_sha256: expect.stringMatching(/^[0-9a-f]{64}$/),
+    })
+
+    await invokeLocalCreditRelay(client, orgPlugin, 'seed.local.relay', {
+      ...target,
+      call_id: callId,
+      task_id: taskId,
+      outcome: 'succeeded',
+    })
+    expect(client.localRelay).toHaveBeenCalledExactlyOnceWith({
+      ...target,
+      call_id: callId,
+      task_id: taskId,
+      outcome: 'succeeded',
+      plugin_id: 'com.motusai.seed.iq-protocol-generator',
+    })
+  })
 })

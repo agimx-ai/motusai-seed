@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import type { PersonalCreditGrantPage, UsageRecordPage, UsageRecordsQueryInput, UsageSummary } from '../../shared/contracts';
 import { isCreditAmount } from '../../shared/credit-amount';
+import { basePackageIdOf } from '../../shared/plugin-instance';
 
 const invocationSchema = z.discriminatedUnion('billable', [
   z.object({ billable: z.literal(false) }),
@@ -309,7 +310,14 @@ export class CreditBillingClient {
   }
 
   prepare(input: BillingRequest) {
-    return this.request('/invocations', invocationSchema, { method: 'POST', body: JSON.stringify(input) });
+    const normalized: BillingRequest = {
+      ...input,
+      plugin_id: basePackageIdOf(input.plugin_id),
+      ...(input.source_plugin_ids
+        ? { source_plugin_ids: [...new Set(input.source_plugin_ids.map(basePackageIdOf))] }
+        : {}),
+    };
+    return this.request('/invocations', invocationSchema, { method: 'POST', body: JSON.stringify(normalized) });
   }
 
   status(callId: string) {
@@ -328,7 +336,10 @@ export class CreditBillingClient {
     task_id: string;
     outcome: 'started' | 'succeeded' | 'failed' | 'cancelled';
   }) {
-    return this.request('/local-relay', invocationSchema, { method: 'POST', body: JSON.stringify(input) });
+    return this.request('/local-relay', invocationSchema, {
+      method: 'POST',
+      body: JSON.stringify({ ...input, plugin_id: basePackageIdOf(input.plugin_id) }),
+    });
   }
 
   async relayControl(input: {
@@ -342,7 +353,7 @@ export class CreditBillingClient {
       return await this.request(
         '/relay/control',
         relaySchema,
-        { method: 'POST', body: serializeRelayRequest(input) },
+        { method: 'POST', body: serializeRelayRequest({ ...input, plugin_id: basePackageIdOf(input.plugin_id) }) },
         135_000,
       );
     } catch (error) {
@@ -366,7 +377,7 @@ export class CreditBillingClient {
     const result = await this.request(
       '/relay',
       relaySchema,
-      { method: 'POST', body: serializeRelayRequest(input) },
+      { method: 'POST', body: serializeRelayRequest({ ...input, plugin_id: basePackageIdOf(input.plugin_id) }) },
       135_000,
     );
     const settlement = await this.status(input.call_id).catch(() => undefined);
@@ -388,7 +399,7 @@ export class CreditBillingClient {
     method: string;
     payload: Record<string, unknown>;
   }) {
-    const body = serializeRelayRequest(input);
+    const body = serializeRelayRequest({ ...input, plugin_id: basePackageIdOf(input.plugin_id) });
     const controller = new AbortController();
     let token = await this.accessToken();
     const headerTimer = setTimeout(() => controller.abort(), 120_000);
@@ -506,7 +517,7 @@ export class CreditBillingClient {
   }
 
   models(input: { plugin_id: string; capability_id: string; method: string }) {
-    const params = new URLSearchParams(input);
+    const params = new URLSearchParams({ ...input, plugin_id: basePackageIdOf(input.plugin_id) });
     return this.request(`/relay/models?${params.toString()}`, relayModelsSchema, {}, 30_000);
   }
 

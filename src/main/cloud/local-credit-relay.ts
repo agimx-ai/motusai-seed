@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import { z } from 'zod'
 import type { SeedPluginRuntimeDefinition } from '../../shared/contracts'
+import { basePackageIdOf } from '../../shared/plugin-instance'
 import type { CreditBillingClient } from './credit-billing'
 
 /** Identity comes from the calling plugin; prices and confirmed settlement always come from Cloud. */
@@ -23,14 +24,14 @@ export async function invokeLocalCreditRelay(
     if (input.plugin_version !== plugin.version) {
       throw Object.assign(new Error('计费请求的插件版本未在当前客户端运行。'), { code: 'broker_permission_denied' })
     }
-    return client.prepare({ invocation_id: input.invocation_id, plugin_id: plugin.package_id,
+    return client.prepare({ invocation_id: input.invocation_id, plugin_id: basePackageIdOf(plugin.package_id),
       plugin_version: input.plugin_version, ...target,
       arguments_sha256: createHash('sha256').update(stableJson(input.arguments)).digest('hex') })
   }
   if (service !== 'seed.local.relay') throw new Error('Unknown local relay operation.')
   const input = z.object({ call_id: z.string().uuid(), task_id: z.string().uuid(),
     outcome: z.enum(['started', 'succeeded', 'failed', 'cancelled']) }).parse(argumentsValue)
-  return client.localRelay({ ...input, ...target, plugin_id: plugin.package_id })
+  return client.localRelay({ ...input, ...target, plugin_id: basePackageIdOf(plugin.package_id) })
 }
 
 function stableJson(value: unknown): string {

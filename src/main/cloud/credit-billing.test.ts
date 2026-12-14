@@ -511,3 +511,104 @@ describe('Cloud credit usage client endpoints', () => {
     });
   });
 });
+
+describe('organization-scoped plugin billing normalization', () => {
+  const basePluginId = 'com.motusai.seed.iq-protocol-generator';
+  const orgPluginId = `${basePluginId}.org-11111111-1111-4111-8111-111111111111`;
+  const otherOrgPluginId = `${basePluginId}.org-22222222-2222-4222-8222-222222222222`;
+  const callId = 'a9505c1e-9f5d-4658-a3e1-594a8bab2432';
+
+  it('normalizes outbound plugin_id and deduplicates source_plugin_ids across Cloud billing endpoints', async () => {
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json({ billable: true, call_id: callId, amount: 10, price_revision: 1, state: 'prepared' }))
+      .mockResolvedValueOnce(Response.json({ billable: true, call_id: callId, amount: 10, charged_amount: 10, price_revision: 1, state: 'settled' }))
+      .mockResolvedValueOnce(Response.json({ payload: { ok: true } }))
+      .mockResolvedValueOnce(Response.json({ payload: { value: 'ok' } }))
+      .mockResolvedValueOnce(Response.json({ billable: true, call_id: callId, amount: 1, charged_amount: 1, price_revision: 1, state: 'settled' }))
+      .mockResolvedValueOnce(Response.json([]));
+    vi.stubGlobal('fetch', fetchMock);
+    const client = new CreditBillingClient('https://cloud.example.com', async () => 'access-token');
+
+    await client.prepare({
+      invocation_id: 'b9505c1e-9f5d-4658-a3e1-594a8bab2432',
+      plugin_id: orgPluginId,
+      plugin_version: '0.3.8',
+      capability_id: 'hosted_models',
+      method: 'complete',
+      arguments_sha256: 'a'.repeat(64),
+      source_plugin_ids: [
+        orgPluginId,
+        otherOrgPluginId,
+        'com.example.caller.org-33333333-3333-4333-8333-333333333333',
+      ],
+    });
+    expect(JSON.parse(fetchMock.mock.calls[0]![1]!.body as string)).toMatchObject({
+      plugin_id: basePluginId,
+      source_plugin_ids: [basePluginId, 'com.example.caller'],
+    });
+
+    await client.localRelay({
+      call_id: callId,
+      plugin_id: orgPluginId,
+      capability_id: 'generate',
+      method: 'start',
+      task_id: 'c9505c1e-9f5d-4658-a3e1-594a8bab2432',
+      outcome: 'succeeded',
+    });
+    expect(JSON.parse(fetchMock.mock.calls[1]![1]!.body as string)).toMatchObject({ plugin_id: basePluginId });
+
+    await client.relayControl({
+      plugin_id: orgPluginId,
+      plugin_version: '0.3.8',
+      capability_id: 'audio',
+      method: 'transcribe',
+      payload: { action: 'Stop' },
+    });
+    expect(JSON.parse(fetchMock.mock.calls[2]![1]!.body as string)).toMatchObject({ plugin_id: basePluginId });
+
+    await client.relay({
+      call_id: callId,
+      plugin_id: orgPluginId,
+      capability_id: 'hosted_models',
+      method: 'complete',
+      payload: { messages: [] },
+    });
+    expect(JSON.parse(fetchMock.mock.calls[3]![1]!.body as string)).toMatchObject({ plugin_id: basePluginId });
+
+    await client.models({
+      plugin_id: orgPluginId,
+      capability_id: 'hosted_models',
+      method: 'complete',
+    });
+    expect(fetchMock.mock.calls[5]![0]).toBe(
+      `https://cloud.example.com/api/v1/credits/relay/models?plugin_id=${encodeURIComponent(basePluginId)}&capability_id=hosted_models&method=complete`,
+    );
+  });
+
+  it('sends base plugin_id for startRelayStream while isolating local stream ownership by org instance ID', async () => {
+    const fetchMock = vi.fn<typeof fetch>(
+      async () => new Response('data: {"ok":true}\n\n', { headers: { 'Content-Type': 'text/event-stream' } }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    const client = new CreditBillingClient('https://cloud.example.com', async () => 'access-token');
+    try {
+      const { stream_id } = await client.startRelayStream({
+        call_id: callId,
+        plugin_id: orgPluginId,
+        capability_id: 'hosted_models',
+        method: 'complete',
+        payload: { messages: [] },
+      });
+      expect(JSON.parse(fetchMock.mock.calls[0]![1]!.body as string)).toMatchObject({ plugin_id: basePluginId });
+      await expect(client.nextRelayStream(basePluginId, stream_id)).rejects.toThrow();
+      await expect(client.nextRelayStream(otherOrgPluginId, stream_id)).rejects.toThrow();
+      await expect(client.closeRelayStream(otherOrgPluginId, stream_id)).resolves.toEqual({ closed: false });
+      const first = await client.nextRelayStream(orgPluginId, stream_id);
+      expect(first).toEqual({ done: false, chunk: expect.any(String) });
+      await expect(client.closeRelayStream(orgPluginId, stream_id)).resolves.toEqual({ closed: true });
+    } finally {
+      await client.closeAllRelayStreams();
+    }
+  });
+});
