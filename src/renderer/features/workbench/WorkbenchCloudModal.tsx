@@ -131,6 +131,7 @@ type WorkbenchCloudModalProps = {
   anchor?: WorkbenchPopoverAnchor | null;
   onClose: () => void;
   activeApp: WorkbenchManifestAppEntry | undefined;
+  organizationName?: string | null;
   pendingAdoptedUpstreamCommitId?: string | null;
   onCloudChanged: (openedAppId?: string) => Promise<void>;
   onAdoptedCommitPushed?: () => void;
@@ -259,6 +260,7 @@ export function WorkbenchCloudModal({
   anchor,
   onClose,
   activeApp,
+  organizationName,
   pendingAdoptedUpstreamCommitId,
   onCloudChanged,
   onAdoptedCommitPushed,
@@ -1203,6 +1205,7 @@ export function WorkbenchCloudModal({
       {pickerOpen ? (
         <WorkbenchScopePicker
           directory={directory}
+          organizationName={organizationName}
           loading={loadingDirectory}
           allowSelectSelf={pickerTarget?.kind === 'channel'}
           initialDepartments={

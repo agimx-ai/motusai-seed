@@ -897,6 +897,47 @@ describe('WorkbenchCloudModal external publish channels', () => {
     expect(successSpy).toHaveBeenCalledWith('已更新钉钉可见范围（1 项）');
     expect(screen.queryByRole('combobox', { name: '企业微信访问权限' })).toBeNull();
   });
+
+  it('prefers active organizationName over Edge default factory name in scope picker and falls back when absent', async () => {
+    setupWorkbenchBridge({
+      publishChannels: [{ id: 'dingtalk', name: '钉钉' }],
+      directory: {
+        organization_name: 'MotusAI Seed Edge',
+        current_user_id: 'u-self',
+        departments: [],
+        unassigned_members: [],
+      },
+    });
+
+    const { rerender } = render(
+      <WorkbenchCloudModal
+        open={true}
+        onClose={vi.fn()}
+        activeApp={SAMPLE_APP}
+        organizationName="AGIMX"
+        onCloudChanged={vi.fn(async () => {})}
+      />,
+    );
+
+    const dingtalkScope = await screen.findByRole('combobox', { name: '钉钉可见范围' });
+    fireEvent.click(dingtalkScope);
+    fireEvent.click(await screen.findByRole('option', { name: '指定范围' }));
+
+    expect(await screen.findByText('AGIMX')).toBeTruthy();
+    expect(screen.queryByText('MotusAI Seed Edge')).toBeNull();
+
+    rerender(
+      <WorkbenchCloudModal
+        open={true}
+        onClose={vi.fn()}
+        activeApp={SAMPLE_APP}
+        organizationName={null}
+        onCloudChanged={vi.fn(async () => {})}
+      />,
+    );
+
+    expect(await screen.findByText('MotusAI Seed Edge')).toBeTruthy();
+  });
 });
 
 describe('WorkbenchCloudModal multi-org auto-binding and legacy backfill', () => {

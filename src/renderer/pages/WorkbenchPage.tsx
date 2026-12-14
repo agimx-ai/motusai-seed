@@ -3264,6 +3264,7 @@ export function WorkbenchPage({
         anchor={cloudAnchor}
         onClose={() => setCloudOpen(false)}
         activeApp={showHero ? undefined : activeApp}
+        organizationName={activeOrganizationName}
         pendingAdoptedUpstreamCommitId={showHero ? null : effectivePendingAdoptedUpstreamCommitId}
         onAdoptedCommitPushed={() => setPendingAdoptedUpstreamCommitId(null)}
         onCloudChanged={async (openedAppId) => {

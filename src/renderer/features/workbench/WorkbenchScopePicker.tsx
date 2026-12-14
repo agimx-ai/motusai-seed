@@ -23,6 +23,7 @@ export type OrgDirectory = {
 
 type WorkbenchScopePickerProps = {
   directory: OrgDirectory | null;
+  organizationName?: string | null;
   loading: boolean;
   initialDepartments: string[];
   initialUserIds: string[];
@@ -80,6 +81,7 @@ function CheckboxBox({
 
 export function WorkbenchScopePicker({
   directory,
+  organizationName,
   loading,
   initialDepartments,
   initialUserIds,
@@ -218,7 +220,9 @@ export function WorkbenchScopePicker({
                 <span className="grid h-5 w-5 shrink-0 place-items-center rounded-[5px] bg-blue-500 text-white">
                   <Building2 size={12} />
                 </span>
-                <span className="truncate text-[12px]">{directory.organization_name}</span>
+                <span className="truncate text-[12px]">
+                  {organizationName?.trim() || directory.organization_name}
+                </span>
               </div>
 
               {/* Top-level unassigned members (matches reference screenshot top rows) */}
