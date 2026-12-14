@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
-  Button,
   DialogContent,
   DialogDescription,
   DialogRoot,
@@ -292,8 +291,8 @@ export function WindowChrome({ shellMenu }: { shellMenu?: WindowChromeShellMenu 
       </div>
 
       <DialogRoot open={aboutOpen} onOpenChange={setAboutOpen}>
-        <DialogContent hideClose className="max-w-[360px] gap-0 p-5">
-          <div className="flex items-center gap-3.5">
+        <DialogContent className="max-w-[360px] gap-0 p-5">
+          <div className="flex items-center gap-3.5 pr-8">
             <AppLogo />
             <div className="min-w-0">
               <DialogTitle className="text-[15px]">
@@ -303,22 +302,6 @@ export function WindowChrome({ shellMenu }: { shellMenu?: WindowChromeShellMenu 
                 {`${t('window.aboutDialog.version', { version: shellMenu.appVersion })} · ${formatWindowsArchitecture(shellMenu.architecture)}`}
               </DialogDescription>
             </div>
-          </div>
-          <div className="mt-5 flex justify-end gap-2">
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => {
-                setAboutOpen(false);
-                shellMenu.onNavigate('settings');
-              }}
-            >
-              {t('window.aboutDialog.openSettings')}
-            </Button>
-            <Button type="button" size="sm" onClick={() => setAboutOpen(false)}>
-              {t('common.close')}
-            </Button>
           </div>
         </DialogContent>
       </DialogRoot>

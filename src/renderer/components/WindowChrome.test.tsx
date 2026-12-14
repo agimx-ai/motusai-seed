@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import i18next from 'i18next';
 import { I18nextProvider } from 'react-i18next';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -112,8 +112,15 @@ describe('WindowChrome', () => {
     expect(dialog.textContent).toContain('关于 MotusAI 小黑');
     expect(dialog.textContent).toContain('版本 0.3.43 · Windows x64');
 
-    fireEvent.click(screen.getByRole('button', { name: '通用设置' }));
-    expect(onNavigate).toHaveBeenCalledWith('settings');
+    expect(within(dialog).queryByRole('button', { name: '通用设置' })).toBeNull();
+    expect(within(dialog).getAllByRole('button')).toHaveLength(1);
+    fireEvent.click(within(dialog).getByRole('button', { name: /关闭|close/i }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+
+    fireEvent.click(screen.getByRole('menuitem', { name: '关于(A)' }));
+    expect(await screen.findByRole('dialog')).toBeTruthy();
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(screen.queryByRole('dialog')).toBeNull();
 
     fireEvent.click(screen.getByRole('button', { name: '最小化' }));
     expect(api.minimize).toHaveBeenCalledOnce();

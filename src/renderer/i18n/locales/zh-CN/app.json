@@ -196,8 +196,7 @@
     },
     "aboutDialog": {
       "title": "关于 {{appName}}",
-      "version": "版本 {{version}}",
-      "openSettings": "通用设置"
+      "version": "版本 {{version}}"
     }
   },
   "errors": {

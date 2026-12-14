@@ -196,8 +196,7 @@
     },
     "aboutDialog": {
       "title": "About {{appName}}",
-      "version": "Version {{version}}",
-      "openSettings": "General Settings"
+      "version": "Version {{version}}"
     }
   },
   "errors": {
