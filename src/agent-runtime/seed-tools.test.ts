@@ -11,8 +11,10 @@ import {
   adaptToolInputSchema,
   assertUniqueToolNames,
   buildSeedAgentTools,
+  extractWorkbenchCopilotDeferredToolMetadata,
   filterToolsByPolicy,
   filterWorkbenchDynamicTools,
+  isWorkbenchCoreDynamicTool,
   type DynamicAgentToolDescriptor,
 } from './seed-tools.mjs';
 
@@ -1053,5 +1055,125 @@ describe('builtin agent dynamic seed tools', () => {
     expect(res.details).toMatchObject({
       billing_receipt: { version: 1, complete: true, charges: [{ call_id: 'rf-1', charged_amount: 0 }] },
     });
+  });
+
+  it('keeps core workbench tools active and defers external plugin tools for workbench-copilot', () => {
+    const descriptors: DynamicAgentToolDescriptor[] = [
+      {
+        provider_plugin_id: 'builtin.files',
+        capability_id: 'files',
+        method: 'read_file',
+        tool_name: 'read_file',
+        description: 'Read local file',
+        risk: 'read',
+        annotations: { 'agent.tool': true },
+      },
+      {
+        provider_plugin_id: 'builtin.terminal',
+        capability_id: 'terminal',
+        method: 'run_bash_command',
+        tool_name: 'run_bash_command',
+        display_name_localized: { en_US: 'Run Bash command', zh_Hans: '执行 Bash 命令' },
+        description: 'Run bash command',
+        risk: 'control',
+        annotations: { 'agent.tool': true },
+      },
+      {
+        provider_plugin_id: 'org.partner.edge',
+        capability_id: 'enterprise_data',
+        method: 'query_dataset',
+        tool_name: 'query_dataset',
+        description: 'Query dataset',
+        risk: 'read',
+        annotations: { 'agent.tool': true },
+      },
+      {
+        provider_plugin_id: 'org.partner.custom',
+        capability_id: 'wb_ext',
+        method: 'helper',
+        tool_name: 'wb_helper',
+        description: 'Opted-in helper',
+        risk: 'read',
+        annotations: { 'agent.tool': true, 'agent.workbench_tool': true },
+      },
+      {
+        provider_plugin_id: 'org.partner.custom',
+        capability_id: 'wb_ext',
+        method: 'heavy_helper',
+        tool_name: 'wb_heavy_helper',
+        description: 'Explicitly deferred workbench helper',
+        risk: 'read',
+        annotations: { 'agent.tool': true, 'agent.workbench_tool': true, 'agent.defer_loading': true },
+      },
+      {
+        provider_plugin_id: 'com.motusai.seed.email',
+        capability_id: 'mail',
+        method: 'search',
+        tool_name: 'mail_search',
+        display_name: '搜索邮件',
+        description: 'Search emails',
+        risk: 'read',
+        annotations: { 'agent.tool': true },
+      },
+      {
+        provider_plugin_id: 'com.motusai.seed.email',
+        capability_id: 'mail',
+        method: 'send',
+        tool_name: 'mail_send',
+        display_name_localized: { en_US: 'Send Email', zh_Hans: '发送邮件' },
+        description: 'Send email',
+        risk: 'write',
+        annotations: { 'agent.tool': true },
+      },
+      {
+        provider_plugin_id: 'com.motusai.seed.terminal',
+        capability_id: 'terminal',
+        method: 'cancel',
+        tool_name: 'terminal_cancel',
+        description: 'Hidden tool',
+        risk: 'write',
+        annotations: { 'agent.tool': true, 'agent.hidden': true },
+      },
+    ];
+
+    expect(descriptors.filter(isWorkbenchCoreDynamicTool).map((d) => d.tool_name)).toEqual([
+      'read_file',
+      'run_bash_command',
+      'query_dataset',
+      'wb_helper',
+      'wb_heavy_helper',
+    ]);
+
+    expect(extractWorkbenchCopilotDeferredToolMetadata(descriptors, 'default')).toEqual([
+      {
+        name: 'run_bash_command',
+        risk: 'control',
+        displayName: { en_US: 'Run Bash command', zh_Hans: '执行 Bash 命令' },
+        deferLoading: true,
+      },
+      { name: 'wb_heavy_helper', risk: 'read', deferLoading: true },
+      {
+        name: 'mail_search',
+        risk: 'read',
+        displayName: { en_US: '搜索邮件', zh_Hans: '搜索邮件' },
+        deferLoading: true,
+      },
+      {
+        name: 'mail_send',
+        risk: 'write',
+        displayName: { en_US: 'Send Email', zh_Hans: '发送邮件' },
+        deferLoading: true,
+      },
+    ]);
+
+    expect(extractWorkbenchCopilotDeferredToolMetadata(descriptors, 'read_only')).toEqual([
+      { name: 'wb_heavy_helper', risk: 'read', deferLoading: true },
+      {
+        name: 'mail_search',
+        risk: 'read',
+        displayName: { en_US: '搜索邮件', zh_Hans: '搜索邮件' },
+        deferLoading: true,
+      },
+    ]);
   });
 });

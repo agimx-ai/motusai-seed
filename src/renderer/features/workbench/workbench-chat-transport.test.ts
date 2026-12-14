@@ -1386,4 +1386,120 @@ describe('ElectronWorkbenchChatTransport', () => {
       pausedAt: null,
     });
   });
+
+  it('forwards approval.changed events and pauses active elapsed timer during pending_capability_approval', async () => {
+    const sampleApproval = {
+      id: '2cc7ec41-e00a-41dd-8de7-21193f013ead',
+      provider_plugin_id: 'com.motusai.seed.email',
+      capability: 'email',
+      capability_version: 1,
+      capability_label: '企业邮箱',
+      method: 'send',
+      method_label: 'send',
+      display_name: { en_US: 'Send Email', zh_Hans: '发送邮件' },
+      risk: 'write' as const,
+      arguments: { to: 'lead@example.com' },
+    };
+    const startIso = '2026-12-14T00:00:00.000Z';
+    const pauseIso = '2026-12-14T00:00:05.000Z';
+    const resumeIso = '2026-12-14T00:01:05.000Z';
+    const endIso = '2026-12-14T00:01:15.000Z';
+
+    const api: WorkbenchChatTransportApi = {
+      workbenchBuildSubmit: vi.fn(async () => ({
+        run_id: 'run-app-1',
+        session_id: 'sess-app-1',
+        status: 'running' as const,
+      })),
+      workbenchBuildPoll: vi
+        .fn()
+        .mockResolvedValueOnce({
+          run: {
+            run_id: 'run-app-1',
+            context_id: 'workbench-copilot:app-1',
+            session_id: 'sess-app-1',
+            owner_id: 'builtin.workbench',
+            profile: 'workbench-copilot' as const,
+            status: 'running' as const,
+            started_at: startIso,
+            pending_capability_approval: sampleApproval,
+          },
+          events: [
+            {
+              cursor: 1,
+              run_id: 'run-app-1',
+              session_id: 'sess-app-1',
+              type: 'approval.changed' as const,
+              created_at: pauseIso,
+              payload: { approval: sampleApproval },
+            },
+          ],
+          next_cursor: 1,
+        })
+        .mockResolvedValueOnce({
+          run: {
+            run_id: 'run-app-1',
+            context_id: 'workbench-copilot:app-1',
+            session_id: 'sess-app-1',
+            owner_id: 'builtin.workbench',
+            profile: 'workbench-copilot' as const,
+            status: 'completed' as const,
+            started_at: startIso,
+            completed_at: endIso,
+            pending_capability_approval: null,
+          },
+          events: [
+            {
+              cursor: 2,
+              run_id: 'run-app-1',
+              session_id: 'sess-app-1',
+              type: 'approval.changed' as const,
+              created_at: resumeIso,
+              payload: { approval: null },
+            },
+            {
+              cursor: 3,
+              run_id: 'run-app-1',
+              session_id: 'sess-app-1',
+              type: 'assistant.delta' as const,
+              created_at: endIso,
+              payload: { delta: '已发送邮件。' },
+            },
+          ],
+          next_cursor: 3,
+        }),
+      workbenchBuildCancel: vi.fn(),
+      workbenchBuildSession: vi.fn(),
+    };
+
+    const approvals: Array<unknown> = [];
+    const transport = new ElectronWorkbenchChatTransport({
+      getAppId: () => 'app-1',
+      getProfile: () => 'workbench-copilot',
+      onPendingCapabilityApprovalChange: (_appId, _profile, pending) => {
+        approvals.push(pending);
+      },
+      api,
+    });
+
+    const stream = await transport.sendMessages({
+      trigger: 'submit-message',
+      chatId: 'workbench-copilot:app-1',
+      messageId: undefined,
+      abortSignal: undefined,
+      messages: [{ id: 'u-1', role: 'user', parts: [{ type: 'text', text: '发邮件通知厂长' }] }],
+    });
+
+    const chunks = await readAllChunks(stream);
+    expect(approvals).toEqual([{ runId: 'run-app-1', approval: sampleApproval }, null]);
+    const finish = chunks.at(-1) as { type: string; messageMetadata?: WorkbenchMessageMetadata };
+    expect(finish.type).toBe('finish');
+    expect(finish.messageMetadata).toEqual({
+      startedAt: Date.parse(startIso),
+      completedAt: Date.parse(endIso),
+      durationMs: 15_000,
+      pausedMs: 60_000,
+      pausedAt: null,
+    });
+  });
 });

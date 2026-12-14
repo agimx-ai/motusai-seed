@@ -443,4 +443,37 @@ describe('WorkbenchNotifications', () => {
     expect(h.created).toHaveLength(3);
     expect(h.badgeCounts).toEqual([1, 2, 0]);
   });
+
+  it('dispatches deduplicated unfocused OS notification and badge for pending_capability_approval', async () => {
+    const h = makeHarness({ focused: false });
+    const approvalRun = makeRun({
+      run_id: 'run-approval-1',
+      profile: 'workbench-copilot',
+      context_id: 'workbench-copilot:app-1',
+      status: 'running',
+      completed_at: undefined,
+      pending_capability_approval: {
+        id: 'app-req-1',
+        provider_plugin_id: 'com.motusai.seed.email',
+        capability: 'email',
+        capability_version: 1,
+        capability_label: '企业邮箱',
+        method: 'send',
+        method_label: 'send',
+        display_name: { en_US: 'Send Email', zh_Hans: '发送邮件' },
+        risk: 'write',
+        arguments: { to: 'boss@example.com' },
+      },
+    });
+
+    await h.service.handleRunChanged('builtin.workbench', approvalRun);
+    await h.service.handleRunChanged('builtin.workbench', approvalRun);
+    expect(h.created).toHaveLength(1);
+    expect(h.created[0]!.options).toMatchObject({
+      title: 'App-app-1 · 业务助手等待你审批操作',
+      body: '企业邮箱 · 发送邮件',
+    });
+    expect(h.badgeCounts).toEqual([1]);
+    expect(h.getAttentionCount()).toBe(1);
+  });
 });

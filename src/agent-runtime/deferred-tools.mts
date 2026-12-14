@@ -31,16 +31,17 @@ export class DeferredCapabilityTools {
     return (pi) => {
       this.tools = new Map(metadata().filter((tool) => tool.deferLoading).map((tool) => [tool.name, tool]));
       const catalog = [...this.tools.values()]
-        .map((tool) => `${tool.name} [${tool.risk}]: ${tool.displayName?.en_US || tool.name}`)
+        .map((tool) => `${tool.name} [${tool.risk}]: ${tool.displayName?.en_US || tool.displayName?.zh_Hans || tool.name}`)
         .join('\n');
       pi.registerTool({
         name: deferredToolLoaderName,
         label: 'Load Plugin Tools',
         description:
-          'Load the parameter schemas of the installed plugin tools needed for this task. ' +
+          'Load the parameter schemas of the installed plugin or terminal tools needed for this task. ' +
           'Choose exact names from the catalog below. Load only the tools you need; their full schemas become ' +
-          'available for your next response. This does not execute an operation or grant permissions. ' +
-          'Tools outside the current mode or policy remain unavailable.\n' +
+          'available for your next response. Tools already declared directly in your active tool list (such as ' +
+          'workbench_* and file reading tools) are already active and can be called without loading. ' +
+          'This does not execute an operation or grant permissions. Tools outside the current mode or policy remain unavailable.\n' +
           catalog,
         parameters: Type.Object(
           {
@@ -58,21 +59,41 @@ export class DeferredCapabilityTools {
             throw new Error('Plugin tool loading is unavailable for this run.');
           }
           const registered = new Set(pi.getAllTools().map((tool) => tool.name));
+          const currentActive = new Set(pi.getActiveTools());
+          const toLoad: string[] = [];
+          const alreadyActive: string[] = [];
           for (const name of tool_names) {
-            if (!this.tools.has(name) || !this.allowed.has(name) || !registered.has(name)) {
+            if (name === deferredToolLoaderName || !this.allowed.has(name) || !registered.has(name)) {
               throw new Error(`Plugin tool is unavailable in the current mode or policy: ${name}`);
             }
+            if (!this.tools.has(name) || currentActive.has(name)) {
+              alreadyActive.push(name);
+              continue;
+            }
+            toLoad.push(name);
           }
           // Validate the entire selection before changing Pi's active tools.
-          pi.setActiveTools([...new Set([...pi.getActiveTools(), ...tool_names])]);
+          if (toLoad.length > 0) {
+            pi.setActiveTools([...new Set([...pi.getActiveTools(), ...toLoad])]);
+          }
+          const messages: string[] = [];
+          if (toLoad.length > 0) {
+            messages.push(`Loaded plugin tools: ${toLoad.join(', ')}. Use their declared schemas.`);
+          }
+          if (alreadyActive.length > 0) {
+            messages.push(`Already active and ready to call directly (no loading needed): ${alreadyActive.join(', ')}.`);
+          }
           return {
             content: [
               {
                 type: 'text',
-                text: `Loaded plugin tools: ${tool_names.join(', ')}. Use their declared schemas.`,
+                text: messages.join(' '),
               },
             ],
-            details: { loaded_tools: tool_names },
+            details: {
+              loaded_tools: toLoad,
+              ...(alreadyActive.length > 0 ? { already_active_tools: alreadyActive } : {}),
+            },
           };
         },
       });

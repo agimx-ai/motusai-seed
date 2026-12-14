@@ -790,6 +790,11 @@ export type SeedApi = {
     model?: string;
     thinking?: string;
   }): Promise<{ ok: true; resumed_run_id?: string }>;
+  workbenchBuildRespondCapabilityApproval(input: {
+    runId: string;
+    approvalId: string;
+    allowed: boolean;
+  }): Promise<{ ok: true }>;
   workbenchCopilotSync(input: {
     appId: string;
     actions: Array<{ name: string; description: string; parameters?: Record<string, unknown> }>;
@@ -938,6 +943,7 @@ export const ipcChannels = {
   workbenchBuildCancel: 'seed:workbench:build-cancel',
   workbenchBuildSteer: 'seed:workbench:build-steer',
   workbenchBuildAnswerQuestion: 'seed:workbench:build-answer-question',
+  workbenchBuildRespondCapabilityApproval: 'seed:workbench:build-respond-capability-approval',
   workbenchCopilotSync: 'seed:workbench:copilot-sync',
   workbenchCopilotInvokeAction: 'seed:workbench:copilot-action-invoke',
   workbenchCopilotActionResult: 'seed:workbench:copilot-action-result',

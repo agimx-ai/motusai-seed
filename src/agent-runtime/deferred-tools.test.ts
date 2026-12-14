@@ -49,5 +49,12 @@ describe('DeferredCapabilityTools', () => {
     const loaded = await registeredTool!.execute('tc-2', { tool_names: ['mail__search'] });
     expect(loaded.details).toEqual({ loaded_tools: ['mail__search'] });
     expect(activeTools).toEqual(['read_file', deferredToolLoaderName, 'mail__search']);
+
+    const alreadyActiveResult = await registeredTool!.execute('tc-3', { tool_names: ['read_file'] });
+    expect(alreadyActiveResult.details).toEqual({
+      loaded_tools: [],
+      already_active_tools: ['read_file'],
+    });
+    expect(activeTools).toEqual(['read_file', deferredToolLoaderName, 'mail__search']);
   });
 });

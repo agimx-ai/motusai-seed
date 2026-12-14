@@ -369,6 +369,17 @@ export function registerIpc(runtime: SeedRuntime) {
       .parse(input);
     return runtime.workbenchBuildAnswerQuestion(parsed);
   });
+  handle(ipcChannels.workbenchBuildRespondCapabilityApproval, (_event, input) => {
+    const parsed = z
+      .object({
+        runId: z.string().min(1).max(256),
+        approvalId: z.string().min(1).max(256),
+        allowed: z.boolean(),
+      })
+      .strict()
+      .parse(input);
+    return runtime.workbenchBuildRespondCapabilityApproval(parsed);
+  });
   handle(ipcChannels.workbenchCopilotSync, (_event, input) => {
     const copilotConfigSchema = z
       .object({

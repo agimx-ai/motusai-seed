@@ -1334,6 +1334,19 @@
       "skippedCompact": "Continuing with defaults",
       "cancelledCompact": "Confirmation cancelled"
     },
+    "approval": {
+      "defaultAria": "Plugin action approval needed",
+      "launcherTooltip": "Copilot is waiting for your approval",
+      "riskWrite": "Write",
+      "riskControl": "System Control",
+      "argumentsLabel": "Call arguments",
+      "expandArguments": "Show {{count}} more argument(s)",
+      "collapseArguments": "Show fewer arguments",
+      "deny": "Deny",
+      "allowOnce": "Allow once",
+      "submitting": "Submitting…",
+      "stopTooltip": "Stop current run"
+    },
     "scopePicker": {
       "searchPlaceholder": "Search people or departments",
       "loadingDirectory": "Loading directory…",

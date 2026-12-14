@@ -311,6 +311,51 @@ export class WorkbenchNotifications {
       const detail = question.title || question.questions[0]?.question;
       const body = formatSingleLine(detail, fallbackBody);
       this.show({ title, body, silent }, target, run.session_id);
+      return;
+    }
+
+    if (run.status === 'running' && run.pending_capability_approval) {
+      const approval = run.pending_capability_approval;
+      const prefs = this.deps.getPreferences();
+      const focused = this.deps.isWindowFocused();
+      if (!prefs.assistantQuestion || focused) return;
+
+      const dedupeKey = `approval:${approval.id}`;
+      if (!this.badgedQuestions.has(dedupeKey)) {
+        rememberBounded(this.badgedQuestions, dedupeKey);
+        this.incrementUnread();
+        this.deps.requestAttention?.();
+      }
+      if (this.notifiedQuestions.has(dedupeKey)) return;
+      if (!this.supported()) return;
+
+      rememberBounded(this.notifiedQuestions, dedupeKey);
+      const appName = await this.resolveAppNameBestEffort(appId);
+      if (this.cleared) return;
+
+      const locale = this.deps.getLocale();
+      const role = profileLabel(profile, locale);
+      const silent = prefs.sound === 'silent';
+      const title =
+        locale === 'en-US'
+          ? appName
+            ? `${appName} · ${role} needs approval`
+            : `${role} needs approval`
+          : appName
+            ? `${appName} · ${role}等待你审批操作`
+            : `${role}等待你审批操作`;
+      const localizedAction =
+        locale === 'en-US'
+          ? approval.display_name?.en_US || approval.method_label
+          : approval.display_name?.zh_Hans || approval.method_label;
+      const fallbackBody =
+        locale === 'en-US' ? 'Click to open the workspace and review' : '点击返回工作台确认授权';
+      const detail =
+        localizedAction && approval.capability_label
+          ? `${approval.capability_label} · ${localizedAction}`
+          : localizedAction || approval.capability_label;
+      const body = formatSingleLine(detail, fallbackBody);
+      this.show({ title, body, silent }, target, run.session_id);
     }
   }
 

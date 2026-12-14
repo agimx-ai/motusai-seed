@@ -86,6 +86,7 @@ import { getProfilePolicy, resolveEffectiveToolPolicy } from './profiles.mjs';
 import {
   buildSeedAgentTools,
   extractDeferredToolMetadata,
+  extractWorkbenchCopilotDeferredToolMetadata,
   filterToolsByPolicy,
   filterWorkbenchDynamicTools,
   resolveToolName,
@@ -1023,11 +1024,12 @@ export class BuiltinAgentSessionEngine {
             ? {
                 ...run,
                 pending_question: undefined,
+                pending_capability_approval: undefined,
                 status: 'failed',
                 completed_at: new Date().toISOString(),
                 error: 'Seed built-in agent restarted before the run completed.',
               }
-            : { ...run, pending_question: undefined };
+            : { ...run, pending_question: undefined, pending_capability_approval: undefined };
         this.runs.set(run.run_id, {
           state: normalized,
           events: [],
@@ -2283,7 +2285,7 @@ export class BuiltinAgentSessionEngine {
     let approveDynamicTool:
       | ((req: CapabilityApprovalInput) => Promise<import('@motus-ai/seed-sdk').SeedLocalClientCapabilityApproval>)
       | undefined;
-    if (input.profile === 'general' && authId) {
+    if ((input.profile === 'general' || input.profile === 'workbench-copilot') && authId) {
       approvalController = new CapabilityApprovalController((approval) => {
         if (!approvalSlot) return;
         approvalSlot.state = {
@@ -2380,8 +2382,9 @@ export class BuiltinAgentSessionEngine {
       customTools = buildSeedAgentTools(dynamicDescriptors, effectiveToolPolicy, this.invokeDynamicTool, toolBuildOptions);
     }
 
+    let addedDynamicToolNames: Set<string> | undefined;
     if (
-      (input.profile === 'workbench-build' || input.profile === 'workbench-copilot') &&
+      input.profile === 'workbench-build' &&
       effectiveToolPolicy !== 'none' &&
       this.invokeDynamicTool
     ) {
@@ -2402,11 +2405,37 @@ export class BuiltinAgentSessionEngine {
           existingNames.add(tool.name);
         }
       }
+    } else if (
+      input.profile === 'workbench-copilot' &&
+      effectiveToolPolicy !== 'none' &&
+      this.invokeDynamicTool
+    ) {
+      dynamicDescriptors = await this.listDynamicTools();
+      const dynamicTools = buildSeedAgentTools(
+        dynamicDescriptors,
+        effectiveToolPolicy,
+        this.invokeDynamicTool,
+        toolBuildOptions,
+      );
+      const existingNames = new Set(customTools.map((tool) => tool.name));
+      addedDynamicToolNames = new Set<string>();
+      for (const tool of dynamicTools) {
+        if (!existingNames.has(tool.name)) {
+          customTools.push(tool);
+          existingNames.add(tool.name);
+          addedDynamicToolNames.add(tool.name);
+        }
+      }
     }
 
-    const deferredMetadata = !input.profile.startsWith('workbench-')
-      ? extractDeferredToolMetadata(dynamicDescriptors)
-      : [];
+    const deferredMetadata =
+      input.profile === 'workbench-copilot'
+        ? extractWorkbenchCopilotDeferredToolMetadata(dynamicDescriptors, effectiveToolPolicy).filter((item) =>
+            addedDynamicToolNames?.has(item.name),
+          )
+        : !input.profile.startsWith('workbench-')
+          ? extractDeferredToolMetadata(dynamicDescriptors)
+          : [];
     const deferredTools = deferredMetadata.length > 0 ? new DeferredCapabilityTools() : undefined;
     const sessionControlMode = normalizeSessionControl(input.session_control);
     const sessionControl =
@@ -3657,6 +3686,7 @@ export class BuiltinAgentSessionEngine {
       model: modelIdToUse,
       thinking: thinkingToUse,
       ...(resumeBuildMode ? { build_mode: resumeBuildMode } : {}),
+      ...(record.profile === 'workbench-copilot' ? { approval_mode: 'request_approval' as const } : {}),
       ...(input.auth_id ? { auth_id: input.auth_id } : {}),
       cwd: record.cwd,
     });

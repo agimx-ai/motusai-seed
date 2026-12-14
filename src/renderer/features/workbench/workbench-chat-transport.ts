@@ -1,5 +1,6 @@
 import type { ChatTransport, DynamicToolUIPart, UIMessage, UIMessageChunk } from 'ai';
 import type {
+  BuiltinAgentPendingCapabilityApproval,
   BuiltinAgentPendingQuestion,
   BuiltinAgentRunEvent,
   BuiltinAgentSessionMessage,
@@ -42,6 +43,11 @@ export type WorkbenchSteeringEvent = {
   deliveredText?: string;
 };
 
+export type WorkbenchPendingCapabilityApproval = {
+  runId: string;
+  approval: BuiltinAgentPendingCapabilityApproval;
+};
+
 export type WorkbenchChatTransportApi = Pick<
   typeof window.motusSeed,
   'workbenchBuildSubmit' | 'workbenchBuildPoll' | 'workbenchBuildCancel' | 'workbenchBuildSession'
@@ -62,6 +68,11 @@ export type ElectronWorkbenchChatTransportOptions = {
     appId: string,
     profile: WorkbenchAssistantProfile,
     question: BuiltinAgentPendingQuestion | null,
+  ) => void;
+  onPendingCapabilityApprovalChange?: (
+    appId: string,
+    profile: WorkbenchAssistantProfile,
+    pending: WorkbenchPendingCapabilityApproval | null,
   ) => void;
   api?: WorkbenchChatTransportApi;
 };
@@ -294,6 +305,11 @@ export class ElectronWorkbenchChatTransport implements ChatTransport<WorkbenchUI
     profile: WorkbenchAssistantProfile,
     question: BuiltinAgentPendingQuestion | null,
   ) => void;
+  private readonly onPendingCapabilityApprovalChange?: (
+    appId: string,
+    profile: WorkbenchAssistantProfile,
+    pending: WorkbenchPendingCapabilityApproval | null,
+  ) => void;
   private readonly api: WorkbenchChatTransportApi;
   private readonly activeRunIds = new Map<string, string>();
   private readonly submittingKeys = new Set<string>();
@@ -310,6 +326,7 @@ export class ElectronWorkbenchChatTransport implements ChatTransport<WorkbenchUI
     this.onAgentActivity = options.onAgentActivity;
     this.onSteeringEvent = options.onSteeringEvent;
     this.onPendingQuestionChange = options.onPendingQuestionChange;
+    this.onPendingCapabilityApprovalChange = options.onPendingCapabilityApprovalChange;
     this.api = options.api ?? window.motusSeed;
   }
 
@@ -346,6 +363,7 @@ export class ElectronWorkbenchChatTransport implements ChatTransport<WorkbenchUI
     this.activeRunIds.delete(mapKey);
     await this.api.workbenchBuildCancel(runId).catch(() => undefined);
     this.onPendingQuestionChange?.(appId, profile, null);
+    this.onPendingCapabilityApprovalChange?.(appId, profile, null);
     this.onRunStatusChange?.(appId, false, profile);
     if (profile === 'workbench-build') {
       this.onAgentActivity?.({ appId, phase: 'idle' });
@@ -452,6 +470,7 @@ export class ElectronWorkbenchChatTransport implements ChatTransport<WorkbenchUI
     const onAgentActivity = isBuildProfile ? this.onAgentActivity : undefined;
     const onSteeringEvent = this.onSteeringEvent;
     const onPendingQuestionChange = this.onPendingQuestionChange;
+    const onPendingCapabilityApprovalChange = this.onPendingCapabilityApprovalChange;
     const translate = this.translate;
     let closed = false;
 
@@ -470,6 +489,7 @@ export class ElectronWorkbenchChatTransport implements ChatTransport<WorkbenchUI
         let startedAt = initialStartedAt ?? Date.now();
         let syncedServerStart = initialStartedAt !== undefined;
         let lastQuestionId: string | null = null;
+        let lastApprovalId: string | null = null;
         let questionPausedAt: number | null = null;
         let accumulatedHumanWaitMs = 0;
         const streamingToolArgs = new Map<string, string>();
@@ -722,10 +742,35 @@ export class ElectronWorkbenchChatTransport implements ChatTransport<WorkbenchUI
                   break;
                 }
                 case 'question.answered': {
-                  resumeHumanWait(parseTimestamp(evt.created_at) ?? Date.now());
                   lastQuestionId = null;
+                  if (lastApprovalId === null) {
+                    resumeHumanWait(parseTimestamp(evt.created_at) ?? Date.now());
+                    onAgentActivity?.({ appId, phase: 'thinking', ...(hintText ? { hintText } : {}) });
+                  }
                   onPendingQuestionChange?.(appId, profile, null);
-                  onAgentActivity?.({ appId, phase: 'thinking', ...(hintText ? { hintText } : {}) });
+                  break;
+                }
+                case 'approval.changed': {
+                  const approval =
+                    (evt.payload.approval as BuiltinAgentPendingCapabilityApproval | null | undefined) ?? null;
+                  if (approval?.id) {
+                    closeReasoning();
+                    closeText();
+                    if (questionPausedAt === null) {
+                      questionPausedAt = parseTimestamp(evt.created_at) ?? Date.now();
+                      emitTimingMetadata(questionPausedAt);
+                    }
+                    lastApprovalId = approval.id;
+                    onPendingCapabilityApprovalChange?.(appId, profile, { runId, approval });
+                    onAgentActivity?.({ appId, phase: 'idle' });
+                  } else if (lastApprovalId !== null) {
+                    lastApprovalId = null;
+                    if (lastQuestionId === null) {
+                      resumeHumanWait(parseTimestamp(evt.created_at) ?? Date.now());
+                      onAgentActivity?.({ appId, phase: 'thinking', ...(hintText ? { hintText } : {}) });
+                    }
+                    onPendingCapabilityApprovalChange?.(appId, profile, null);
+                  }
                   break;
                 }
                 case 'queue.updated': {
@@ -778,15 +823,39 @@ export class ElectronWorkbenchChatTransport implements ChatTransport<WorkbenchUI
               onPendingQuestionChange?.(appId, profile, serverPending);
               onAgentActivity?.({ appId, phase: 'idle' });
             } else if (!serverPending && lastQuestionId !== null) {
-              resumeHumanWait(Date.now());
               lastQuestionId = null;
+              if (lastApprovalId === null) {
+                resumeHumanWait(Date.now());
+              }
               onPendingQuestionChange?.(appId, profile, null);
+            }
+
+            const serverApproval =
+              polled.run.status === 'running' ? (polled.run.pending_capability_approval ?? null) : null;
+            if (serverApproval && serverApproval.id !== lastApprovalId) {
+              if (questionPausedAt === null) {
+                questionPausedAt = Date.now();
+                emitTimingMetadata(questionPausedAt);
+              }
+              lastApprovalId = serverApproval.id;
+              onPendingCapabilityApprovalChange?.(appId, profile, { runId, approval: serverApproval });
+              onAgentActivity?.({ appId, phase: 'idle' });
+            } else if (!serverApproval && lastApprovalId !== null) {
+              lastApprovalId = null;
+              if (lastQuestionId === null) {
+                resumeHumanWait(Date.now());
+              }
+              onPendingCapabilityApprovalChange?.(appId, profile, null);
             }
 
             if (polled.run.status !== 'running') {
               if (lastQuestionId !== null) {
                 lastQuestionId = null;
                 onPendingQuestionChange?.(appId, profile, null);
+              }
+              if (lastApprovalId !== null) {
+                lastApprovalId = null;
+                onPendingCapabilityApprovalChange?.(appId, profile, null);
               }
               const runStartMs = parseTimestamp(polled.run.started_at) ?? startedAt;
               const runEndMs = parseTimestamp(polled.run.completed_at) ?? Date.now();
@@ -822,6 +891,14 @@ export class ElectronWorkbenchChatTransport implements ChatTransport<WorkbenchUI
             }
           }
         } catch (error) {
+          if (lastQuestionId !== null) {
+            lastQuestionId = null;
+            onPendingQuestionChange?.(appId, profile, null);
+          }
+          if (lastApprovalId !== null) {
+            lastApprovalId = null;
+            onPendingCapabilityApprovalChange?.(appId, profile, null);
+          }
           if (!abortSignal?.aborted && !closed) {
             completedOnServer = true;
             closeReasoning();

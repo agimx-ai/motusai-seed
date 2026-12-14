@@ -1,5 +1,6 @@
 import { fetchMcpClients } from './system/mcp-clients';
 import type { McpClientEntry } from '../shared/mcp-clients';
+import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { copyFile, mkdir, readFile, rm, stat } from 'node:fs/promises';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
@@ -346,6 +347,7 @@ export class SeedRuntime {
   private localClients: LocalClientAuthorization[] = [];
   private navigationRequest: SeedSnapshot['navigationRequest'];
   private readonly consumedLocalClientApprovalIds = new Map<string, number>();
+  private readonly workbenchApprovalAuthId = `workbench-host:${randomUUID()}`;
   private readonly pluginInstaller: SeedPluginInstaller;
   private readonly pluginUpdates: PluginUpdates;
   private readonly systemNotifications: SystemNotifications;
@@ -2154,7 +2156,8 @@ export class SeedRuntime {
     const valid = validateLocalClientCapabilityApproval(argumentsValue, this.consumedLocalClientApprovalIds, now);
     if (!valid) return false;
     const authorized = isBuiltinAgent
-      ? (await this.store.hasLocalClientAuthorization(BUILTIN_AGENT_STORAGE_ID, valid.authorizationId)) ||
+      ? valid.authorizationId === this.workbenchApprovalAuthId ||
+        (await this.store.hasLocalClientAuthorization(BUILTIN_AGENT_STORAGE_ID, valid.authorizationId)) ||
         (await this.store.hasLocalClientAuthorization(LEGACY_AGENT_HARNESS_PLUGIN_ID, valid.authorizationId))
       : await this.store.hasLocalClientAuthorization(consumer!.package_id, valid.authorizationId);
     if (!authorized) return false;
@@ -7211,6 +7214,10 @@ export class SeedRuntime {
     return { ok: true };
   }
 
+  private workbenchAssistantCwd(profile: import('../shared/agent-runtime').WorkbenchAssistantProfile): string {
+    return profile === 'workbench-copilot' ? homedir() : this.workbenchRuntime.rootDir();
+  }
+
   async workbenchBuildSession(input: {
     appId?: string;
     profile?: import('../shared/agent-runtime').WorkbenchAssistantProfile;
@@ -7219,12 +7226,13 @@ export class SeedRuntime {
   }) {
     const profile = input.profile ?? 'workbench-build';
     const contextId = this.workbenchAssistantContextId(input.appId, profile);
+    const cwd = this.workbenchAssistantCwd(profile);
     const opened = (await this.agentRuntime.call({
       type: 'sessions.open',
       owner_id: 'builtin.workbench',
       profile,
       context_id: contextId,
-      cwd: this.workbenchRuntime.rootDir(),
+      cwd,
       ...(input.sessionId ? { session_id: input.sessionId } : {}),
       ...(input.reset ? { reset: true, ...(profile === 'workbench-build' ? { purge_previous: true } : {}) } : {}),
     })) as { context_id: string; session_id: string };
@@ -7292,13 +7300,14 @@ export class SeedRuntime {
   }) {
     const profile = input.profile ?? 'workbench-build';
     const contextId = this.workbenchAssistantContextId(input.appId, profile);
+    const cwd = this.workbenchAssistantCwd(profile);
     const [opened] = await Promise.all([
       this.agentRuntime.call({
         type: 'sessions.open',
         owner_id: 'builtin.workbench',
         profile,
         context_id: contextId,
-        cwd: this.workbenchRuntime.rootDir(),
+        cwd,
         ...(input.sessionId ? { session_id: input.sessionId } : {}),
       }) as Promise<{ context_id: string; session_id: string }>,
       this.syncWorkbenchDataCatalogBestEffort(),
@@ -7315,7 +7324,10 @@ export class SeedRuntime {
       ...(input.buildMode ? { build_mode: input.buildMode } : {}),
       ...(input.attachments?.length ? { attachments: input.attachments } : {}),
       ...(input.stylePrompt?.trim() ? { append_system_prompt: input.stylePrompt.trim() } : {}),
-      cwd: this.workbenchRuntime.rootDir(),
+      ...(profile === 'workbench-copilot'
+        ? { auth_id: this.workbenchApprovalAuthId, approval_mode: 'request_approval' as const }
+        : {}),
+      cwd,
     })) as {
       run_id: string;
       session_id: string;
@@ -7385,10 +7397,26 @@ export class SeedRuntime {
       run_id: input.runId,
       question_id: input.questionId,
       answers: input.answers,
+      auth_id: this.workbenchApprovalAuthId,
       ...(input.skipped ? { skipped: true } : {}),
       ...(input.model ? { model: input.model } : {}),
       ...(input.thinking ? { thinking: input.thinking } : {}),
     })) as { ok: true; resumed_run_id?: string };
+  }
+
+  async workbenchBuildRespondCapabilityApproval(input: {
+    runId: string;
+    approvalId: string;
+    allowed: boolean;
+  }): Promise<{ ok: true }> {
+    return (await this.agentRuntime.call({
+      type: 'runs.respond_approval',
+      owner_id: 'builtin.workbench',
+      run_id: input.runId,
+      approval_id: input.approvalId,
+      auth_id: this.workbenchApprovalAuthId,
+      allowed: input.allowed,
+    })) as { ok: true };
   }
 
   async workbenchRunAI(input: {

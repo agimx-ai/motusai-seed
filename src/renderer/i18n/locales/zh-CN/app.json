@@ -1334,6 +1334,19 @@
       "skippedCompact": "已按默认方案继续",
       "cancelledCompact": "已取消确认"
     },
+    "approval": {
+      "defaultAria": "需要确认插件操作权限",
+      "launcherTooltip": "业务助手等待你审批操作",
+      "riskWrite": "写入操作",
+      "riskControl": "系统控制",
+      "argumentsLabel": "本次调用参数",
+      "expandArguments": "展开查看其余 {{count}} 项参数",
+      "collapseArguments": "收起多余参数",
+      "deny": "拒绝",
+      "allowOnce": "允许一次",
+      "submitting": "处理中…",
+      "stopTooltip": "停止本次运行"
+    },
     "scopePicker": {
       "searchPlaceholder": "搜索成员或部门",
       "loadingDirectory": "加载企业通讯录…",

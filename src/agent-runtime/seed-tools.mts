@@ -13,7 +13,7 @@ import {
 } from '@earendil-works/pi-coding-agent';
 import type { TSchema } from 'typebox';
 import { resolveAgentToolName, type BuiltinAgentToolPolicy } from '../shared/agent-runtime.js';
-import { isBuiltinCapabilityPlugin } from '../shared/builtin-capabilities.js';
+import { BUILTIN_TERMINAL_PLUGIN_ID, isBuiltinCapabilityPlugin } from '../shared/builtin-capabilities.js';
 import type { CapabilityApprovalInput } from './capability-approval.mjs';
 import type { DeferredToolMetadata } from './deferred-tools.mjs';
 import { ALLOWED_TOOL_IMAGE_MIME_TYPES } from './tool-image-references.mjs';
@@ -563,6 +563,18 @@ const WORKBENCH_DYNAMIC_CAPABILITIES = new Set([
 ]);
 
 /**
+ * Returns true when a dynamic plugin tool belongs to built-in core tools (files/terminal),
+ * Seed Edge/Cloud workbench capabilities, or explicitly opts into workbench exposure.
+ */
+export function isWorkbenchCoreDynamicTool(item: DynamicAgentToolDescriptor): boolean {
+  return (
+    isBuiltinCapabilityPlugin(item.provider_plugin_id) ||
+    WORKBENCH_DYNAMIC_CAPABILITIES.has(item.capability_id) ||
+    item.annotations?.['agent.workbench_tool'] === true
+  );
+}
+
+/**
  * Keeps only built-in core tools (files/terminal), Seed Edge/Cloud data & workbench
  * capabilities, and tools explicitly opted in via `annotations['agent.workbench_tool']`.
  * Prevents unrelated IM/mail/spreadsheet plugin schemas from bloating workbench context.
@@ -570,12 +582,38 @@ const WORKBENCH_DYNAMIC_CAPABILITIES = new Set([
 export function filterWorkbenchDynamicTools(
   descriptors: readonly DynamicAgentToolDescriptor[],
 ): DynamicAgentToolDescriptor[] {
-  return descriptors.filter(
-    (item) =>
-      isBuiltinCapabilityPlugin(item.provider_plugin_id) ||
-      WORKBENCH_DYNAMIC_CAPABILITIES.has(item.capability_id) ||
-      item.annotations?.['agent.workbench_tool'] === true,
-  );
+  return descriptors.filter(isWorkbenchCoreDynamicTool);
+}
+
+/**
+ * Builds deferred-loading metadata for `workbench-copilot`: core workbench tools (except
+ * local terminal) remain active immediately, while terminal and external plugin tools
+ * (plus opted-in deferred tools) stay hidden behind `load_plugin_tools` until requested on demand.
+ */
+export function extractWorkbenchCopilotDeferredToolMetadata(
+  descriptors: readonly DynamicAgentToolDescriptor[],
+  policy: BuiltinAgentToolPolicy,
+): DeferredToolMetadata[] {
+  return filterToolsByPolicy(descriptors, policy)
+    .filter(
+      (item) =>
+        !isWorkbenchCoreDynamicTool(item) ||
+        item.provider_plugin_id === BUILTIN_TERMINAL_PLUGIN_ID ||
+        item.annotations?.['agent.defer_loading'] === true,
+    )
+    .map((item) => {
+      const displayName = item.display_name_localized
+        ? item.display_name_localized
+        : item.display_name?.trim()
+          ? { en_US: item.display_name.trim(), zh_Hans: item.display_name.trim() }
+          : undefined;
+      return {
+        name: resolveToolName(item),
+        risk: item.risk,
+        ...(displayName ? { displayName } : {}),
+        deferLoading: true,
+      };
+    });
 }
 
 export function extractDeferredToolMetadata(descriptors: readonly DynamicAgentToolDescriptor[]): DeferredToolMetadata[] {

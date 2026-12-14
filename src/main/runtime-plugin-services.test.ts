@@ -905,4 +905,68 @@ describe('generic plugin SDK brokers', () => {
       billing: { version: 1, complete: true, charges: [] },
     });
   });
+
+  it('accepts built-in workbench host one-time capability approval and rejects replays or forged authIds', async () => {
+    const { runtime } = fixture('native-host');
+    const { createHash, randomUUID } = await import('node:crypto');
+    const { canonicalSeedCapabilityApprovalPayload } = await import('@motus-ai/seed-sdk');
+    const { BUILTIN_AGENT_STORAGE_ID } = await import('../shared/agent-runtime');
+
+    runtime.consumedLocalClientApprovalIds = new Map();
+    runtime.store = {
+      ...runtime.store,
+      hasLocalClientAuthorization: vi.fn(async () => false),
+    };
+    const workbenchApprovalAuthId = `workbench-host:${randomUUID()}`;
+    runtime.workbenchApprovalAuthId = workbenchApprovalAuthId;
+
+    const wbApprovalId = randomUUID();
+    const wbArgsSha = createHash('sha256')
+      .update(
+        canonicalSeedCapabilityApprovalPayload({
+          provider_plugin_id: 'com.motusai.seed.email',
+          capability: 'email',
+          capability_version: 1,
+          method: 'send',
+          arguments: { to: 'lead@example.com' },
+        }),
+      )
+      .digest('hex');
+    const wbPayload = {
+      consumer_plugin_id: BUILTIN_AGENT_STORAGE_ID,
+      provider_plugin_id: 'com.motusai.seed.email',
+      capability: 'email',
+      capability_version: 1,
+      method: 'send',
+      auth_id: workbenchApprovalAuthId,
+      arguments_sha256: wbArgsSha,
+      approval: {
+        kind: 'local_client_human_once',
+        id: wbApprovalId,
+        auth_id: workbenchApprovalAuthId,
+        provider_plugin_id: 'com.motusai.seed.email',
+        capability: 'email',
+        capability_version: 1,
+        method: 'send',
+        arguments_sha256: wbArgsSha,
+        approved_at: new Date().toISOString(),
+      },
+    };
+    const verify = Reflect.get(runtime, 'verifyLocalClientCapabilityApproval').bind(runtime) as (
+      args: Record<string, unknown>,
+      consumer?: unknown,
+    ) => Promise<boolean>;
+    await expect(verify(wbPayload, undefined)).resolves.toBe(true);
+    await expect(verify(wbPayload, undefined)).resolves.toBe(false);
+    await expect(
+      verify(
+        {
+          ...wbPayload,
+          auth_id: 'workbench-host:forged',
+          approval: { ...wbPayload.approval, id: randomUUID(), auth_id: 'workbench-host:forged' },
+        },
+        undefined,
+      ),
+    ).resolves.toBe(false);
+  });
 });

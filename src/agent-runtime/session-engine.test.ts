@@ -2798,4 +2798,524 @@ describe('builtin agent session-engine multimodal behavior', () => {
       await rm(root, { recursive: true, force: true }).catch(() => undefined);
     }
   });
+
+  it('defers external plugin tools on workbench-copilot, enforces one-time approval, and excludes them on workbench-build', async () => {
+    const dataPath = await mkdtemp(join(tmpdir(), 'seed-wb-copilot-plugins-'));
+    try {
+      const config = normalizeBrainConfig(
+        {
+          default_profile_id: 'oai',
+          profiles: [{ id: 'oai', provider: 'openai', model: 'gpt-4o', api_key: 'sk-oai' }],
+        },
+        [],
+      );
+      const memory = new BuiltinMemoryStore(join(dataPath, 'memory', 'state.json'));
+      await memory.initialize('manual');
+      const skills = new BuiltinSkillRegistry(dataPath);
+      await skills.initialize();
+      const modelRuntime = await createBuiltinModelRuntime({ config, dataPath, cloudModels: [] });
+
+      const descriptors = [
+        {
+          provider_plugin_id: 'org.partner.edge',
+          capability_id: 'enterprise_data',
+          capability_version: 1,
+          capability_label: 'Edge 数据',
+          method: 'query_dataset',
+          method_label: 'query_dataset',
+          tool_name: 'query_dataset',
+          description: 'Query dataset',
+          risk: 'read' as const,
+          annotations: { 'agent.tool': true },
+          input_schema: { type: 'object', properties: { datasetId: { type: 'string' } } },
+        },
+        {
+          provider_plugin_id: 'com.motusai.seed.email',
+          capability_id: 'mail',
+          capability_version: 1,
+          capability_label: '企业邮箱',
+          method: 'search',
+          method_label: 'search',
+          tool_name: 'mail_search',
+          display_name: '搜索邮件',
+          description: 'Search emails',
+          risk: 'read' as const,
+          annotations: { 'agent.tool': true },
+          input_schema: { type: 'object', properties: { q: { type: 'string' } } },
+        },
+        {
+          provider_plugin_id: 'com.motusai.seed.email',
+          capability_id: 'mail',
+          capability_version: 1,
+          capability_label: '企业邮箱',
+          method: 'send',
+          method_label: 'send',
+          tool_name: 'mail_send',
+          display_name_localized: { en_US: 'Send Email', zh_Hans: '发送邮件' },
+          description: 'Send email',
+          risk: 'write' as const,
+          annotations: { 'agent.tool': true },
+          input_schema: { type: 'object', properties: { to: { type: 'string' } }, required: ['to'] },
+        },
+      ];
+
+      const invocations: Array<{ method: string; approval?: unknown; auth_id?: string }> = [];
+      const runEvents: Array<{ type: string; payload: Record<string, unknown> }> = [];
+      const invokeWorkbench = vi.fn(async (op: { type: string }) => {
+        if (op.type === 'app.inspect') {
+          return { manifest: { activeAppId: 'app-1', apps: [{ id: 'app-1', name: '排产看板' }] }, app: { appId: 'app-1', files: {} } };
+        }
+        if (op.type === 'copilot.state.get') {
+          return { actions: [], context: {}, copilot: null };
+        }
+        return {};
+      });
+
+      const engine = new BuiltinAgentSessionEngine(
+        dataPath,
+        () => config,
+        async () => modelRuntime,
+        memory,
+        skills,
+        vi.fn(),
+        async () => descriptors,
+        async (call) => {
+          invocations.push({ method: call.method, approval: call.approval, auth_id: call.auth_id });
+          return { ok: true, method: call.method };
+        },
+        invokeWorkbench,
+        (_ownerId, _ctxId, _sessId, _runId, event) => {
+          runEvents.push({ type: event.type, payload: event.payload });
+        },
+      );
+      await engine.initialize();
+
+      const copilotOpened = await engine.openSession({
+        owner_id: 'builtin.workbench',
+        profile: 'workbench-copilot',
+        context_id: 'workbench-copilot:app-1',
+        cwd: dataPath,
+      });
+      const buildOpened = await engine.openSession({
+        owner_id: 'builtin.workbench',
+        profile: 'workbench-build',
+        context_id: 'workbench-build:app-1',
+        cwd: dataPath,
+      });
+
+      const titleSpy = vi.spyOn(modelRuntime, 'completeSimple').mockResolvedValue({
+        role: 'assistant',
+        content: [{ type: 'text', text: '{"title":"跨插件发送邮件"}' }],
+        api: 'openai-completions',
+        provider: 'openai',
+        model: 'gpt-4o',
+        usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 2, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+        stopReason: 'stop',
+        timestamp: Date.now(),
+      });
+
+      const extractDeclaredToolNames = (messages: readonly unknown[]): string[] => {
+        const declared = new Set<string>();
+        for (const msg of messages) {
+          if (!msg || typeof msg !== 'object') continue;
+          const record = msg as {
+            role?: unknown;
+            toolsAdded?: Array<{ name?: unknown }>;
+            toolsRemoved?: Array<{ name?: unknown }>;
+          };
+          if (record.role !== 'system') continue;
+          for (const added of record.toolsAdded ?? []) {
+            if (typeof added?.name === 'string') declared.add(added.name);
+          }
+          for (const removed of record.toolsRemoved ?? []) {
+            if (typeof removed?.name === 'string') declared.delete(removed.name);
+          }
+        }
+        return [...declared];
+      };
+
+      const observedToolSets: string[][] = [];
+      let turn = 0;
+      const streamSpy = vi.spyOn(modelRuntime, 'streamSimple').mockImplementation((model, context) => {
+        turn += 1;
+        observedToolSets.push(extractDeclaredToolNames(context.messages));
+        const stream = createAssistantMessageEventStream();
+        queueMicrotask(() => {
+          let content: Array<Record<string, unknown>>;
+          let stopReason: 'toolUse' | 'stop' = 'toolUse';
+          if (turn === 1) {
+            content = [{ type: 'toolCall', id: 'tc-load', name: 'load_plugin_tools', arguments: { tool_names: ['mail_search', 'mail_send'] } }];
+          } else if (turn === 2) {
+            content = [{ type: 'toolCall', id: 'tc-search', name: 'mail_search', arguments: { q: '排产异常' } }];
+          } else if (turn === 3) {
+            content = [{ type: 'toolCall', id: 'tc-send', name: 'mail_send', arguments: { to: 'lead@example.com' } }];
+          } else {
+            content = [{ type: 'text', text: '邮件已发送。' }];
+            stopReason = 'stop';
+          }
+          const finalMsg = {
+            role: 'assistant' as const,
+            content,
+            api: model.api,
+            provider: model.provider,
+            model: model.id,
+            usage: { input: 5, output: 10, cacheRead: 0, cacheWrite: 0, totalTokens: 15, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+            stopReason,
+            timestamp: Date.now(),
+          };
+          stream.push({ type: 'start', partial: finalMsg as never });
+          stream.push({ type: 'done', reason: stopReason, message: finalMsg as never });
+          stream.end();
+        });
+        return stream;
+      });
+
+      const submitted = await engine.submitMessage({
+        owner_id: 'builtin.workbench',
+        profile: 'workbench-copilot',
+        context_id: copilotOpened.context_id,
+        session_id: copilotOpened.session_id,
+        text: '查下邮件并发送异常通知',
+        auth_id: 'workbench-host:test-1',
+        approval_mode: 'request_approval',
+        cwd: dataPath,
+      });
+
+      await vi.waitFor(() => {
+        expect(engine.getRun('builtin.workbench', submitted.run_id).pending_capability_approval?.method).toBe('send');
+      });
+
+      expect(observedToolSets[0]).toContain('query_dataset');
+      expect(observedToolSets[0]).toContain('load_plugin_tools');
+      expect(observedToolSets[0]).not.toContain('mail_search');
+      expect(observedToolSets[0]).not.toContain('mail_send');
+
+      expect(observedToolSets[1]).toContain('mail_search');
+      expect(observedToolSets[1]).toContain('mail_send');
+      expect(invocations.map((item) => item.method)).toEqual(['search']);
+
+      const pendingApproval = engine.getRun('builtin.workbench', submitted.run_id).pending_capability_approval!;
+      expect(pendingApproval.display_name).toEqual({ en_US: 'Send Email', zh_Hans: '发送邮件' });
+      await engine.respondCapabilityApproval({
+        owner_id: 'builtin.workbench',
+        run_id: submitted.run_id,
+        approval_id: pendingApproval.id,
+        auth_id: 'workbench-host:test-1',
+        allowed: true,
+      });
+
+      const finished = await engine.waitForRun('builtin.workbench', submitted.run_id, 5_000);
+      expect(finished.status).toBe('completed');
+      expect(invocations).toHaveLength(2);
+      expect(invocations[1]).toMatchObject({
+        method: 'send',
+        auth_id: 'workbench-host:test-1',
+        approval: { id: pendingApproval.id, auth_id: 'workbench-host:test-1', method: 'send' },
+      });
+      expect(runEvents.some((e) => e.type === 'approval.changed')).toBe(true);
+
+      // Verify deny path cancels write invocation and returns denial error to the model
+      turn = 0;
+      invocations.length = 0;
+      const denyToolMessages: unknown[] = [];
+      streamSpy.mockImplementation((model, context) => {
+        turn += 1;
+        const stream = createAssistantMessageEventStream();
+        queueMicrotask(() => {
+          let content: Array<Record<string, unknown>>;
+          let stopReason: 'toolUse' | 'stop' = 'toolUse';
+          if (turn === 1) {
+            content = [{ type: 'toolCall', id: 'tc-load-deny', name: 'load_plugin_tools', arguments: { tool_names: ['mail_send'] } }];
+          } else if (turn === 2) {
+            content = [{ type: 'toolCall', id: 'tc-send-deny', name: 'mail_send', arguments: { to: 'lead@example.com' } }];
+          } else {
+            denyToolMessages.push(...context.messages.filter((m) => m.role === 'toolResult'));
+            content = [{ type: 'text', text: '已取消发送邮件。' }];
+            stopReason = 'stop';
+          }
+          const finalMsg = {
+            role: 'assistant' as const,
+            content,
+            api: model.api,
+            provider: model.provider,
+            model: model.id,
+            usage: { input: 5, output: 10, cacheRead: 0, cacheWrite: 0, totalTokens: 15, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+            stopReason,
+            timestamp: Date.now(),
+          };
+          stream.push({ type: 'start', partial: finalMsg as never });
+          stream.push({ type: 'done', reason: stopReason, message: finalMsg as never });
+          stream.end();
+        });
+        return stream;
+      });
+
+      const denyRun = await engine.submitMessage({
+        owner_id: 'builtin.workbench',
+        profile: 'workbench-copilot',
+        context_id: copilotOpened.context_id,
+        session_id: copilotOpened.session_id,
+        text: '再次发一封邮件',
+        auth_id: 'workbench-host:test-1',
+        approval_mode: 'request_approval',
+        cwd: dataPath,
+      });
+
+      await vi.waitFor(() => {
+        expect(engine.getRun('builtin.workbench', denyRun.run_id).pending_capability_approval?.method).toBe('send');
+      });
+      const denyApprovalId = engine.getRun('builtin.workbench', denyRun.run_id).pending_capability_approval!.id;
+      await engine.respondCapabilityApproval({
+        owner_id: 'builtin.workbench',
+        run_id: denyRun.run_id,
+        approval_id: denyApprovalId,
+        auth_id: 'workbench-host:test-1',
+        allowed: false,
+      });
+      const denyFinished = await engine.waitForRun('builtin.workbench', denyRun.run_id, 5_000);
+      expect(denyFinished.status).toBe('completed');
+      expect(invocations).toHaveLength(0);
+      expect(JSON.stringify(denyToolMessages)).toContain('denied this capability call');
+
+      // Verify workbench-build still keeps strict whitelist without load_plugin_tools or external mail plugin
+      turn = 0;
+      observedToolSets.length = 0;
+      streamSpy.mockImplementation((model, context) => {
+        observedToolSets.push(extractDeclaredToolNames(context.messages));
+        const stream = createAssistantMessageEventStream();
+        queueMicrotask(() => {
+          const finalMsg = {
+            role: 'assistant' as const,
+            content: [{ type: 'text', text: '仅展示工作台核心工具。' }],
+            api: model.api,
+            provider: model.provider,
+            model: model.id,
+            usage: { input: 5, output: 10, cacheRead: 0, cacheWrite: 0, totalTokens: 15, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+            stopReason: 'stop' as const,
+            timestamp: Date.now(),
+          };
+          stream.push({ type: 'start', partial: finalMsg as never });
+          stream.push({ type: 'done', reason: 'stop', message: finalMsg as never });
+          stream.end();
+        });
+        return stream;
+      });
+
+      const buildRun = await engine.submitMessage({
+        owner_id: 'builtin.workbench',
+        profile: 'workbench-build',
+        context_id: buildOpened.context_id,
+        session_id: buildOpened.session_id,
+        text: '调整页面标题',
+        cwd: dataPath,
+      });
+      await engine.waitForRun('builtin.workbench', buildRun.run_id, 5_000);
+      expect(observedToolSets[0]).toContain('query_dataset');
+      expect(observedToolSets[0]).not.toContain('load_plugin_tools');
+      expect(observedToolSets[0]).not.toContain('mail_search');
+      expect(observedToolSets[0]).not.toContain('mail_send');
+
+      streamSpy.mockRestore();
+      titleSpy.mockRestore();
+      await engine.shutdown();
+    } finally {
+      await rm(dataPath, { recursive: true, force: true }).catch(() => undefined);
+    }
+  });
+
+  it('enforces one-time approval on resumed workbench-copilot runs after answering a question', async () => {
+    const dataPath = await mkdtemp(join(tmpdir(), 'seed-wb-copilot-resume-approval-'));
+    try {
+      const config = normalizeBrainConfig(
+        {
+          default_profile_id: 'oai',
+          profiles: [{ id: 'oai', provider: 'openai', model: 'gpt-4o', api_key: 'sk-oai' }],
+        },
+        [],
+      );
+      const memory = new BuiltinMemoryStore(join(dataPath, 'memory', 'state.json'));
+      await memory.initialize('off');
+      const skills = new BuiltinSkillRegistry(dataPath);
+      await skills.initialize();
+      const modelRuntime = await createBuiltinModelRuntime({ config, dataPath, cloudModels: [] });
+
+      const descriptors: DynamicAgentToolDescriptor[] = [
+        {
+          provider_plugin_id: 'builtin.terminal',
+          capability_id: 'terminal',
+          capability_version: 1,
+          capability_label: '终端',
+          method: 'run_bash_command',
+          method_label: 'run_bash_command',
+          tool_name: 'run_bash_command',
+          display_name_localized: { en_US: 'Run Bash command', zh_Hans: '执行 Bash 命令' },
+          description: 'Run bash command',
+          risk: 'control',
+          input_schema: { type: 'object', properties: { command: { type: 'string' } }, required: ['command'] },
+          annotations: { 'agent.tool': true },
+        },
+      ];
+
+      const invocations: Array<{ method: string; approval?: unknown; auth_id?: string }> = [];
+      const engine = new BuiltinAgentSessionEngine(
+        dataPath,
+        () => config,
+        async () => modelRuntime,
+        memory,
+        skills,
+        vi.fn(),
+        async () => descriptors,
+        async (call) => {
+          invocations.push({ method: call.method, approval: call.approval, auth_id: call.auth_id });
+          return { output: 'ok', exit_code: 0 };
+        },
+        vi.fn(async () => ({})),
+        vi.fn(),
+      );
+      await engine.initialize();
+
+      const opened = await engine.openSession({
+        owner_id: 'builtin.workbench',
+        profile: 'workbench-copilot',
+        context_id: 'workbench-copilot:app-1',
+        cwd: dataPath,
+      });
+
+      const stateRaw = await readFile(join(dataPath, 'builtin-sessions-state.json'), 'utf8');
+      const state = JSON.parse(stateRaw) as {
+        contexts: Array<{ context_id: string; session_files: Record<string, string> }>;
+      };
+      const sessionFile = state.contexts.find((c) => c.context_id === opened.context_id)?.session_files[opened.session_id];
+      expect(sessionFile).toBeTruthy();
+      const manager = SessionManager.open(sessionFile!, dirname(sessionFile!));
+      const baseTs = Date.now();
+      manager.appendMessage({
+        role: 'user',
+        content: [{ type: 'text', text: '帮我查系统信息' }],
+        timestamp: baseTs,
+      } as Parameters<SessionManager['appendMessage']>[0]);
+      manager.appendMessage({
+        role: 'assistant',
+        content: [
+          {
+            type: 'toolCall',
+            id: 'tc-ask-copilot',
+            name: 'ask_user',
+            arguments: {
+              questions: [{ id: 'q1', question: '确认要检查什么？', options: [{ label: '系统版本' }, { label: '磁盘空间' }] }],
+            },
+          },
+        ],
+        api: 'openai-responses',
+        provider: 'openai',
+        model: 'gpt-4o',
+        usage: { input: 5, output: 10, cacheRead: 0, cacheWrite: 0, totalTokens: 15, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+        stopReason: 'toolUse',
+        timestamp: baseTs + 10,
+      } as Parameters<SessionManager['appendMessage']>[0]);
+      await engine.shutdown();
+
+      const engine2 = new BuiltinAgentSessionEngine(
+        dataPath,
+        () => config,
+        async () => modelRuntime,
+        memory,
+        skills,
+        vi.fn(),
+        async () => descriptors,
+        async (call) => {
+          invocations.push({ method: call.method, approval: call.approval, auth_id: call.auth_id });
+          return { output: 'ok', exit_code: 0 };
+        },
+        vi.fn(async () => ({})),
+        vi.fn(),
+      );
+      await engine2.initialize();
+
+      const titleSpy2 = vi.spyOn(modelRuntime, 'completeSimple').mockResolvedValue({
+        role: 'assistant',
+        content: [{ type: 'text', text: '{"title":"恢复测试"}' }],
+        api: 'openai-completions',
+        provider: 'openai',
+        model: 'gpt-4o',
+        usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 2, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+        stopReason: 'stop',
+        timestamp: Date.now(),
+      });
+      let turn = 0;
+      const streamSpy2 = vi.spyOn(modelRuntime, 'streamSimple').mockImplementation((model) => {
+        turn += 1;
+        const stream = createAssistantMessageEventStream();
+        queueMicrotask(() => {
+          let content: Array<Record<string, unknown>>;
+          let stopReason: 'toolUse' | 'stop' = 'toolUse';
+          if (turn === 1) {
+            content = [{ type: 'toolCall', id: 'tc-load-bash', name: 'load_plugin_tools', arguments: { tool_names: ['run_bash_command'] } }];
+          } else if (turn === 2) {
+            content = [{ type: 'toolCall', id: 'tc-bash', name: 'run_bash_command', arguments: { command: 'sw_vers' } }];
+          } else {
+            content = [{ type: 'text', text: '已执行。' }];
+            stopReason = 'stop';
+          }
+          const finalMsg = {
+            role: 'assistant' as const,
+            content,
+            api: model.api,
+            provider: model.provider,
+            model: model.id,
+            usage: { input: 5, output: 10, cacheRead: 0, cacheWrite: 0, totalTokens: 15, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+            stopReason,
+            timestamp: Date.now(),
+          };
+          stream.push({ type: 'start', partial: finalMsg as never });
+          stream.push({ type: 'done', reason: stopReason, message: finalMsg as never });
+          stream.end();
+        });
+        return stream;
+      });
+
+      const resumedSession = await engine2.getSession({
+        owner_id: 'builtin.workbench',
+        context_id: opened.context_id,
+        session_id: opened.session_id,
+      });
+      const pendingQ = resumedSession.pending_question!;
+      const answered = await engine2.answerRunQuestion({
+        owner_id: 'builtin.workbench',
+        run_id: pendingQ.run_id,
+        question_id: pendingQ.question_id,
+        answers: [{ id: 'q1', answers: ['系统版本'] }],
+        auth_id: 'workbench-host:test-after',
+      });
+      expect(answered.resumed_run_id).toBeTruthy();
+
+      await vi.waitFor(() => {
+        expect(engine2.getRun('builtin.workbench', answered.resumed_run_id!).pending_capability_approval?.method).toBe(
+          'run_bash_command',
+        );
+      });
+      const approval = engine2.getRun('builtin.workbench', answered.resumed_run_id!).pending_capability_approval!;
+      await engine2.respondCapabilityApproval({
+        owner_id: 'builtin.workbench',
+        run_id: answered.resumed_run_id!,
+        approval_id: approval.id,
+        auth_id: 'workbench-host:test-after',
+        allowed: true,
+      });
+      const completed = await engine2.waitForRun('builtin.workbench', answered.resumed_run_id!, 5_000);
+      expect(completed.status).toBe('completed');
+      expect(invocations).toHaveLength(1);
+      expect(invocations[0]).toMatchObject({
+        method: 'run_bash_command',
+        auth_id: 'workbench-host:test-after',
+        approval: { id: approval.id, auth_id: 'workbench-host:test-after', method: 'run_bash_command' },
+      });
+
+      streamSpy2.mockRestore();
+      titleSpy2.mockRestore();
+      await engine2.shutdown();
+    } finally {
+      await rm(dataPath, { recursive: true, force: true }).catch(() => undefined);
+    }
+  });
 });

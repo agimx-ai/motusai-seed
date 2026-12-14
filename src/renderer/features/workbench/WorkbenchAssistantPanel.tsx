@@ -115,6 +115,7 @@ import { WorkbenchBuildModeToggle } from './WorkbenchBuildModeToggle';
 import { WorkbenchSlashCommandPopover } from './WorkbenchSlashCommandPopover';
 import { WorkbenchAnsweredPlanSummary, WorkbenchPlanCard, WorkbenchPlanDocument } from './WorkbenchPlanCard';
 import { WorkbenchAnsweredQuestionSummary, WorkbenchQuestionCard } from './WorkbenchQuestionCard';
+import { WorkbenchCapabilityApprovalCard } from './WorkbenchCapabilityApprovalCard';
 import {
   matchWorkbenchSlashQuery,
   parseWorkbenchSlashCommand,
@@ -150,6 +151,7 @@ import {
   ElectronWorkbenchChatTransport,
   sessionMessagesToUIMessages,
   type WorkbenchAgentActivityEvent,
+  type WorkbenchPendingCapabilityApproval,
   type WorkbenchUIMessage,
 } from './workbench-chat-transport';
 import {
@@ -386,6 +388,9 @@ export function WorkbenchAssistantPanel({
   const [dragActive, setDragActive] = useState(false);
   const [pendingQuestion, setPendingQuestion] = useState<BuiltinAgentPendingQuestion | null>(null);
   const [answeringQuestion, setAnsweringQuestion] = useState(false);
+  const [pendingCapabilityApproval, setPendingCapabilityApproval] =
+    useState<WorkbenchPendingCapabilityApproval | null>(null);
+  const [respondingApproval, setRespondingApproval] = useState(false);
   const [nextStepSuggestion, setNextStepSuggestion] = useState('');
   const [queuedMessages, setQueuedMessages] = useState<WorkbenchQueuedMessage[]>(() =>
     scopeKey ? loadQueuedMessages(scopeKey) : [],
@@ -564,6 +569,11 @@ export function WorkbenchAssistantPanel({
           }
           if (targetAppId === appIdRef.current && targetProfile === profileRef.current) {
             setPendingQuestion(question);
+          }
+        },
+        onPendingCapabilityApprovalChange: (targetAppId, targetProfile, pending) => {
+          if (targetAppId === appIdRef.current && targetProfile === profileRef.current) {
+            setPendingCapabilityApproval(pending);
           }
         },
       }),
@@ -888,6 +898,11 @@ export function WorkbenchAssistantPanel({
         setMessages(uiMessages);
         const resolvedPending = isRunning ? (session.run?.pending_question ?? null) : restoredPendingQuestion;
         setPendingQuestion(resolvedPending);
+        setPendingCapabilityApproval(
+          isRunning && session.run?.pending_capability_approval
+            ? { runId: session.run.run_id, approval: session.run.pending_capability_approval }
+            : null,
+        );
         if (targetProfile === 'workbench-build') {
           workbenchSidebar.setAppPendingAsk(targetAppId, Boolean(resolvedPending));
         }
@@ -909,6 +924,7 @@ export function WorkbenchAssistantPanel({
     setHistoryOpen(false);
     setHistorySessions([]);
     setPendingQuestion(null);
+    setPendingCapabilityApproval(null);
     if (isCopilot) {
       void voice.cancel();
     }
@@ -1224,7 +1240,7 @@ export function WorkbenchAssistantPanel({
     }
   };
 
-  const dragDisabled = scaffolding || Boolean(pendingQuestion);
+  const dragDisabled = scaffolding || Boolean(pendingQuestion || pendingCapabilityApproval);
 
   const handleDragEnter = (event: DragEvent<HTMLElement>) => {
     if (dragDisabled || !isFileDragEvent(event.dataTransfer)) return;
@@ -1258,10 +1274,10 @@ export function WorkbenchAssistantPanel({
   };
 
   useEffect(() => {
-    if (pendingQuestion || (isCopilot && !isDockedCopilot && !open)) {
+    if (pendingQuestion || pendingCapabilityApproval || (isCopilot && !isDockedCopilot && !open)) {
       setDragActive(false);
     }
-  }, [isCopilot, isDockedCopilot, open, pendingQuestion]);
+  }, [isCopilot, isDockedCopilot, open, pendingCapabilityApproval, pendingQuestion]);
 
   useEffect(() => {
     if (!dragActive) return;
@@ -1279,6 +1295,7 @@ export function WorkbenchAssistantPanel({
     setResetting(true);
     setHistoryOpen(false);
     setPendingQuestion(null);
+    setPendingCapabilityApproval(null);
     setPendingSteers([]);
     setDeliveredSteers([]);
     setQueuedMessages([]);
@@ -1333,6 +1350,7 @@ export function WorkbenchAssistantPanel({
     if (!isCopilot || busy || resetting || !appId) return;
     setHistoryOpen(false);
     setPendingQuestion(null);
+    setPendingCapabilityApproval(null);
     setPendingSteers([]);
     setDeliveredSteers([]);
     userStoppedRunRef.current = false;
@@ -1357,6 +1375,7 @@ export function WorkbenchAssistantPanel({
       if (res.deleted) {
         if (sessionId === activeSessionId || res.active_session_id !== activeSessionId) {
           setPendingQuestion(null);
+          setPendingCapabilityApproval(null);
           suggestionReqSeqRef.current += 1;
           setNextStepSuggestion('');
           clearError();
@@ -1423,6 +1442,23 @@ export function WorkbenchAssistantPanel({
 
   const handleSkipQuestion = async () => {
     await submitQuestionResponse([], true);
+  };
+
+  const handleRespondCapabilityApproval = async (allowed: boolean) => {
+    if (!pendingCapabilityApproval || respondingApproval) return;
+    setRespondingApproval(true);
+    try {
+      await window.motusSeed.workbenchBuildRespondCapabilityApproval({
+        runId: pendingCapabilityApproval.runId,
+        approvalId: pendingCapabilityApproval.approval.id,
+        allowed,
+      });
+      setPendingCapabilityApproval(null);
+    } catch (err) {
+      toast.error(userFacingErrorMessage(err));
+    } finally {
+      setRespondingApproval(false);
+    }
   };
 
   useEffect(() => {
@@ -1698,7 +1734,7 @@ export function WorkbenchAssistantPanel({
       scaffolding ||
       reconcilingSteers ||
       reconcilingSteersRef.current ||
-      Boolean(pendingQuestion) ||
+      Boolean(pendingQuestion || pendingCapabilityApproval) ||
       Boolean(error) ||
       userStoppedRunRef.current ||
       !appId ||
@@ -1710,12 +1746,23 @@ export function WorkbenchAssistantPanel({
     if (!nextItem) return;
     setQueuedMessages(rest);
     dispatchOutgoingItem(nextItem);
-  }, [appId, busy, dispatchOutgoingItem, error, pendingQuestion, queuedMessages, reconcilingSteers, scaffolding]);
+  }, [
+    appId,
+    busy,
+    dispatchOutgoingItem,
+    error,
+    pendingCapabilityApproval,
+    pendingQuestion,
+    queuedMessages,
+    reconcilingSteers,
+    scaffolding,
+  ]);
 
   const handleStopRun = () => {
     userStoppedRunRef.current = true;
     const currentPending = pendingQuestion;
     setPendingQuestion(null);
+    setPendingCapabilityApproval(null);
     if (appId && profile === 'workbench-build') {
       workbenchSidebar.setAppPendingAsk(appId, false);
     }
@@ -1760,7 +1807,7 @@ export function WorkbenchAssistantPanel({
 
   useEffect(() => {
     const reqSeq = ++suggestionReqSeqRef.current;
-    if (!open || !appId || busy || scaffolding || Boolean(pendingQuestion) || !lastConversationPair) {
+    if (!open || !appId || busy || scaffolding || Boolean(pendingQuestion || pendingCapabilityApproval) || !lastConversationPair) {
       setNextStepSuggestion('');
       return;
     }
@@ -1820,13 +1867,14 @@ export function WorkbenchAssistantPanel({
     return () => {
       window.clearTimeout(timer);
     };
-  }, [appId, busy, lastConversationPair, open, pendingQuestion, profile, scaffolding]);
+  }, [appId, busy, lastConversationPair, open, pendingCapabilityApproval, pendingQuestion, profile, scaffolding]);
 
   const activeGhostSuggestion =
     nextStepSuggestion &&
     !input &&
     !busy &&
     !pendingQuestion &&
+    !pendingCapabilityApproval &&
     !mentionOpen &&
     !isVoiceMode &&
     canvasSelections.length === 0
@@ -2306,7 +2354,7 @@ export function WorkbenchAssistantPanel({
                             <ChainOfThought
                               steps={chainSteps}
                               isStreaming={chainStreaming}
-                              isPaused={isStreamingThisMessage && Boolean(pendingQuestion)}
+                              isPaused={isStreamingThisMessage && Boolean(pendingQuestion || pendingCapabilityApproval)}
                               startedAt={message.metadata?.startedAt}
                               durationMs={message.metadata?.durationMs}
                               pausedMs={message.metadata?.pausedMs}
@@ -2931,7 +2979,15 @@ export function WorkbenchAssistantPanel({
               </span>
             )}
             {busy && !pendingQuestion && (
-              <Loader2 size={12} className="shrink-0 animate-spin text-emerald-600 dark:text-emerald-400" />
+              pendingCapabilityApproval ? (
+                <span
+                  aria-hidden="true"
+                  data-slot="workbench-copilot-approval-dot"
+                  className="h-2 w-2 shrink-0 rounded-full bg-amber-500"
+                />
+              ) : (
+                <Loader2 size={12} className="shrink-0 animate-spin text-emerald-600 dark:text-emerald-400" />
+              )
             )}
           </div>
           <div className="flex min-w-0 items-center gap-0.5">
@@ -2989,6 +3045,24 @@ export function WorkbenchAssistantPanel({
                     onStop={handleStopRun}
                   />
                 )}
+              </motion.div>
+            ) : pendingCapabilityApproval ? (
+              <motion.div
+                key={`copilot-approval-${pendingCapabilityApproval.approval.id}`}
+                initial={reducedMotion ? false : { opacity: 0, y: 10, scale: 0.99 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={reducedMotion ? undefined : { opacity: 0, y: 6, scale: 0.99 }}
+                transition={reducedMotion ? { duration: 0 } : { duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+                className={isDockedCopilot ? '' : 'px-3 py-2.5'}
+              >
+                <WorkbenchCapabilityApprovalCard
+                  approval={pendingCapabilityApproval.approval}
+                  compact
+                  submitting={respondingApproval}
+                  resolvedTheme={resolvedTheme}
+                  onRespond={(allowed) => void handleRespondCapabilityApproval(allowed)}
+                  onStop={handleStopRun}
+                />
               </motion.div>
             ) : (
               <motion.div
@@ -3194,14 +3268,16 @@ export function WorkbenchAssistantPanel({
               >
                 <Tooltip
                   content={
-                    busy
-                      ? t('workbench.assistant.copilotBusy', '业务助手处理中')
-                      : copilotConfig?.name
-                        ? t('workbench.assistant.copilotNamedLauncherTooltip', {
-                            name: copilotConfig.name,
-                            defaultValue: `${copilotConfig.name}（可拖拽靠角）`,
-                          })
-                        : t('workbench.assistant.copilotLauncherTooltip', '工作台业务助手（可拖拽靠角）')
+                    pendingCapabilityApproval
+                      ? t('workbench.approval.launcherTooltip', '业务助手等待你审批操作')
+                      : busy
+                        ? t('workbench.assistant.copilotBusy', '业务助手处理中')
+                        : copilotConfig?.name
+                          ? t('workbench.assistant.copilotNamedLauncherTooltip', {
+                              name: copilotConfig.name,
+                              defaultValue: `${copilotConfig.name}（可拖拽靠角）`,
+                            })
+                          : t('workbench.assistant.copilotLauncherTooltip', '工作台业务助手（可拖拽靠角）')
                   }
                   shortcut={formatShortcutTooltip(shortcutBindings.toggleAssistant)}
                   side={isLeftCorner ? 'right' : 'left'}
@@ -3227,7 +3303,7 @@ export function WorkbenchAssistantPanel({
                       dragState ? 'cursor-grabbing' : 'cursor-pointer'
                     }`}
                   >
-                    {busy ? (
+                    {busy && !pendingQuestion && !pendingCapabilityApproval ? (
                       <Loader2 size={16} className="animate-spin text-foreground" />
                     ) : (
                       <WorkbenchCopilotAvatar
@@ -3242,7 +3318,7 @@ export function WorkbenchAssistantPanel({
             )}
           </AnimatePresence>
         </motion.div>
-        {!open && busy && (
+        {!open && (busy || Boolean(pendingCapabilityApproval)) && (
           <div
             aria-hidden="true"
             style={{
@@ -3253,7 +3329,11 @@ export function WorkbenchAssistantPanel({
             }}
             className="pointer-events-none absolute z-50"
           >
-            <span className="absolute top-0.5 right-0.5 h-2 w-2 rounded-full bg-emerald-500 ring-2 ring-white/85 dark:ring-[#24262c]" />
+            <span
+              className={`absolute top-0.5 right-0.5 h-2 w-2 rounded-full ring-2 ring-white/85 dark:ring-[#24262c] ${
+                pendingCapabilityApproval ? 'bg-amber-500' : 'bg-emerald-500'
+              }`}
+            />
           </div>
         )}
       </div>

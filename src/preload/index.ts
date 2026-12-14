@@ -92,6 +92,7 @@ const ipcChannels = {
   workbenchBuildCancel: 'seed:workbench:build-cancel',
   workbenchBuildSteer: 'seed:workbench:build-steer',
   workbenchBuildAnswerQuestion: 'seed:workbench:build-answer-question',
+  workbenchBuildRespondCapabilityApproval: 'seed:workbench:build-respond-capability-approval',
   workbenchCopilotSync: 'seed:workbench:copilot-sync',
   workbenchCopilotInvokeAction: 'seed:workbench:copilot-action-invoke',
   workbenchCopilotActionResult: 'seed:workbench:copilot-action-result',
@@ -214,6 +215,8 @@ const api: SeedApi = {
   workbenchBuildCancel: (runId) => ipcRenderer.invoke(ipcChannels.workbenchBuildCancel, runId),
   workbenchBuildSteer: (input) => ipcRenderer.invoke(ipcChannels.workbenchBuildSteer, input),
   workbenchBuildAnswerQuestion: (input) => ipcRenderer.invoke(ipcChannels.workbenchBuildAnswerQuestion, input),
+  workbenchBuildRespondCapabilityApproval: (input) =>
+    ipcRenderer.invoke(ipcChannels.workbenchBuildRespondCapabilityApproval, input),
   workbenchCopilotSync: (input) => ipcRenderer.invoke(ipcChannels.workbenchCopilotSync, input),
   workbenchCopilotInvokeAction: (input) => ipcRenderer.invoke(ipcChannels.workbenchCopilotInvokeAction, input),
   workbenchCopilotActionResult: (input) => ipcRenderer.invoke(ipcChannels.workbenchCopilotActionResult, input),
