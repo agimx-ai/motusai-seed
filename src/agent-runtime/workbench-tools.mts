@@ -1214,9 +1214,12 @@ export function buildWorkbenchBuildTools(
       name: 'workbench_preview_dataset',
       label: 'Preview Enterprise Dataset',
       description:
-        'Fetch a bounded read-only sample (up to 5 real rows) from an authorized enterprise dataset to inspect actual value formats, enums, date strings, and numeric units before writing useItems UI code.',
+        'Fetch a bounded read-only sample (up to 5 real rows) from either an authorized enterprise dataset OR an Edge Managed Collection (`plg_*.*`, `wb_*.*`, `org.*`) to inspect actual value formats, enums, date strings, and numeric units before writing `useItems` UI code. Only declare external enterprise datasets in `meta.json` `datasets`; NEVER add `plg_*` / `wb_*` / `org.*` managed collection keys to `meta.json` `datasets`.',
       parameters: Type.Object({
-        datasetId: Type.String({ description: 'Dataset ID from [Referenced live enterprise datasets] or _runtime/data-catalog.md.' }),
+        datasetId: Type.String({
+          description:
+            'Dataset ID from [Referenced live enterprise datasets] / _runtime/data-catalog.md, or a Managed Collection key (`plg_*.*`, `wb_*.*`, `org.*`) from ### Edge Managed Collections & Cloud Functions.',
+        }),
         providerPluginId: Type.Optional(
           Type.String({
             description: 'Optional enterprise connector plugin ID to disambiguate identical datasetId across organizations.',
@@ -1242,8 +1245,41 @@ export function buildWorkbenchBuildTools(
           ),
         ),
       }),
-      execute: async (_id, params, signal) =>
-        callTool({ type: 'dataset.preview', ...params }, signal),
+      execute: async (_id, params, signal) => {
+        const ref = params.datasetId.trim();
+        const isManagedCollectionKey = /^(?:plg_[a-z0-9_]+|wb_[a-z0-9_]+|org)\.[a-z][a-z0-9_]{0,63}$/i.test(ref);
+        if (isManagedCollectionKey && boundAppId) {
+          const parsedLimit = Number(params.limit ?? 5);
+          const boundedLimit = Number.isFinite(parsedLimit)
+            ? Math.min(Math.max(Math.trunc(parsedLimit), 1), 5)
+            : 5;
+          return callTool(
+            {
+              type: 'edge.command',
+              appId: boundAppId,
+              command: {
+                type: 'items.query',
+                collection: ref,
+                query: {
+                  limit: boundedLimit,
+                  ...(params.select ? { select: params.select } : {}),
+                  ...(params.filters ? { filters: params.filters } : {}),
+                  ...(params.sort
+                    ? {
+                        sort: params.sort.map((s) => ({
+                          field: s.field,
+                          dir: s.direction === 'desc' ? 'desc' : 'asc',
+                        })),
+                      }
+                    : {}),
+                },
+              },
+            },
+            signal,
+          );
+        }
+        return callTool({ type: 'dataset.preview', ...params }, signal);
+      },
     }),
     buildWorkbenchPageInspectionTool(invoke, { supportsImageInput, boundAppId }),
   ];
@@ -1610,6 +1646,9 @@ function formatWorkbenchLiveTurnBody(inspection: WorkbenchLiveInspectionInput): 
             display_name?: string;
             scope?: string;
             owner_workbench_title?: string | null;
+            owner_plugin_id?: string | null;
+            owner_plugin_name?: string | null;
+            default_access?: string | null;
             is_current_workbench?: boolean;
             inherited_from_upstream?: boolean;
             read_only?: boolean;
@@ -1664,15 +1703,21 @@ function formatWorkbenchLiveTurnBody(inspection: WorkbenchLiveInspectionInput): 
             const origin =
               c.scope === 'org'
                 ? '企业共享'
-                : c.inherited_from_upstream
-                  ? c.owner_workbench_title
-                    ? `共享继承自「${c.owner_workbench_title}」（短表名直连，禁止同名建表覆盖）`
-                    : '共享继承自上游工作台（短表名直连，禁止同名建表覆盖）'
-                  : c.is_current_workbench
-                    ? '本工作台'
-                    : c.owner_workbench_title
-                      ? `来自工作台「${c.owner_workbench_title}」`
-                      : '其他工作台';
+                : c.scope === 'plugin'
+                  ? c.owner_plugin_name
+                    ? `来自插件「${c.owner_plugin_name}」（可跨工作台读写，禁止建同名表覆盖）`
+                    : c.owner_plugin_id
+                      ? `来自插件「${c.owner_plugin_id}」（可跨工作台读写，禁止建同名表覆盖）`
+                      : '来自插件（可跨工作台读写，禁止建同名表覆盖）'
+                  : c.inherited_from_upstream
+                    ? c.owner_workbench_title
+                      ? `共享继承自「${c.owner_workbench_title}」（短表名直连，禁止同名建表覆盖）`
+                      : '共享继承自上游工作台（短表名直连，禁止同名建表覆盖）'
+                    : c.is_current_workbench
+                      ? '本工作台'
+                      : c.owner_workbench_title
+                        ? `来自工作台「${c.owner_workbench_title}」`
+                        : '其他工作台';
             const mode = c.read_only ? 'read-only' : 'read-write';
             const fieldSummary = Array.isArray(c.fields) && c.fields.length
               ? ` | fields: ${c.fields

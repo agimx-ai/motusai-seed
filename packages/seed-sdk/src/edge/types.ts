@@ -105,6 +105,8 @@ export type ManagedFieldSpec = {
   readonly_for_non_admin?: boolean;
 };
 
+export type PluginCollectionDefaultAccess = 'org_rw' | 'org_read_owner_write' | 'owner_only';
+
 export type SyncCollectionInput = {
   name: string;
   display_name: string;
@@ -113,6 +115,8 @@ export type SyncCollectionInput = {
   unique_keys?: string[][];
   enable_realtime?: boolean;
   enable_soft_delete?: boolean;
+  default_access?: PluginCollectionDefaultAccess;
+  owner_plugin_name?: string;
   dry_run?: boolean;
   confirm_destructive?: boolean;
 };
@@ -461,7 +465,7 @@ export type EdgeCommand =
   | { type: 'files.delete'; fileId: string }
   | { type: 'schema.catalog' }
   | { type: 'schema.sync_collection'; spec: SyncCollectionInput }
-  | { type: 'schema.delete_collection'; name: string };
+  | { type: 'schema.delete_collection'; name: string; purge_data?: boolean };
 
 export type EdgeRealtimeEvent = {
   type: 'collection.changed' | 'all';

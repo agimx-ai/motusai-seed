@@ -252,19 +252,31 @@ export function createBridgeTransport(
   };
 }
 
+export type CapabilityTransportOptions = {
+  capability?: 'workbench_cloud' | 'enterprise_storage';
+  workbenchId?: string;
+};
+
 /**
  * Capability transport for Seed built-in agents or cross-plugin callers invoking
- * `com.motusai.seed.edge` through the Seed capability host.
+ * a Seed Edge provider capability (`workbench_cloud` or `enterprise_storage`) through the Seed capability host.
  */
 export function createCapabilityTransport(
   invokeCapability: (capability: string, method: string, args: Record<string, unknown>) => Promise<unknown>,
-  workbenchId?: string,
+  workbenchIdOrOptions?: string | CapabilityTransportOptions,
 ): EdgeTransport {
+  const opts: CapabilityTransportOptions =
+    typeof workbenchIdOrOptions === 'string'
+      ? { capability: 'workbench_cloud', workbenchId: workbenchIdOrOptions }
+      : workbenchIdOrOptions ?? {};
+  const capability = opts.capability ?? 'workbench_cloud';
+  const workbenchId = opts.workbenchId;
+
   return {
     async request<T = unknown>(command: EdgeCommand): Promise<T> {
-      return (await invokeCapability('workbench_cloud', 'edge_command', {
+      return (await invokeCapability(capability, 'edge_command', {
         command,
-        ...(workbenchId ? { workbenchId } : {}),
+        ...(capability === 'workbench_cloud' && workbenchId ? { workbenchId } : {}),
       })) as T;
     },
   };

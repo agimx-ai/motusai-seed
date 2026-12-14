@@ -2075,6 +2075,48 @@ const uploaded = await edge.files.upload({
 });
 ```
 
+#### 插件后端持久化与跨工作台复用（`enterprise_storage`）
+
+Seed 插件可在 `manifest.json` 中声明消费 `enterprise_storage`（`version: 1`）能力，通过 `createPluginEdgeClient(this.app.capabilities)` 在 Edge 为本插件创建独立命名空间托管表（`plg_<slug>_<hash6>.<table>`）。Edge 工作台微应用随后可在数据目录中看到这些插件表，并通过完整 key 直接复用读写，无需重建重复表。
+
+1. 插件 `manifest.json` 声明消费能力：
+
+```json
+{
+  "consumes": [
+    {
+      "capability": "enterprise_storage",
+      "methods": ["get_catalog", "list_collections", "sync_collection", "delete_collection", "edge_command"]
+    }
+  ]
+}
+```
+
+2. 插件后端 `src/service.ts` 建表并写入数据：
+
+```ts
+import { PluginService } from '@motus-ai/seed-sdk';
+import { createPluginEdgeClient } from '@motus-ai/seed-sdk/edge';
+
+export default class HrPluginService extends PluginService {
+  async ensureSchemaAndCreateCandidate(name: string) {
+    const edge = createPluginEdgeClient(this.app.capabilities);
+    await edge.collections.sync({
+      name: 'candidates',
+      display_name: '候选人台账',
+      default_access: 'org_read_owner_write',
+      fields: [
+        { name: 'name', label: '姓名', type: 'string' },
+        { name: 'stage', label: '阶段', type: 'string' },
+      ],
+    });
+    return await edge.collection('candidates').create({ name, stage: '初筛' });
+  }
+}
+```
+
+> 说明：`default_access` 支持 `'org_rw'`（默认，组织全员可读写）、`'org_read_owner_write'`（全员可读、仅创建人或管理员可改删）与 `'owner_only'`（仅创建人或管理员可读写）。一旦 Edge 管理员在管理后台为该表配置正式 RLS 策略，将以管理员策略为准。工作台微应用中可使用完整 key（例如 `useItems('plg_com_acme_hr_a1b2c3.candidates')`）直接跨场景复用该表数据。
+
 #### 服务端云函数写法示例（`apps/<appId>/functions/<slug>/index.ts`）
 
 ```ts
@@ -2139,7 +2181,7 @@ import type { EdgeCommand } from '@motus-ai/seed-sdk/edge';
 | `@motus-ai/seed-sdk/workbench-sandbox/*` | 预构建的浏览器 ESM 工作台沙箱运行时（`workbench-sdk.js`、`workbench-ui.js`、`base.css`、`runtime-manifest.json` 等） | 桌面端与 Web 端宿主静态托管 |
 | `@motus-ai/seed-sdk/workbench/runtime-docs` | `WORKBENCH_AGENTS_MD`、`WORKBENCH_SDK_DTS`、`WORKBENCH_UI_DTS`、`WORKBENCH_UI_CATALOG_MD` 等只读契约生成常量 | 工作区初始化与校验 |
 | `@motus-ai/seed-sdk/workbench/tools` | `bootstrapWorkbench`、`generateWorkbenchAppFiles`、`verifyWorkbenchApp`、`packWorkbenchApp`、`inspectSeedAppArchive`、`installWorkbenchPackages` | Node.js 工作台工具脚本 |
-| `@motus-ai/seed-sdk/edge` | `createEdgeClient`、`createUnifiedEdgeClient`、`itemsModule` / `filesModule` / `functionsModule` / `schemaModule` / `realtimeModule`、`defineEdgeExtension` / `defineEdgeFunction`、`createHttpTransport` / `createBridgeTransport` / `createCapabilityTransport` 与 `EdgeCommand` 等类型 | 插件后端 / 宿主 / 网页客户端 |
+| `@motus-ai/seed-sdk/edge` | `createEdgeClient`、`createUnifiedEdgeClient`、`createPluginEdgeClient`、`itemsModule` / `filesModule` / `functionsModule` / `schemaModule` / `realtimeModule`、`defineEdgeExtension` / `defineEdgeFunction`、`createHttpTransport` / `createBridgeTransport` / `createCapabilityTransport` 与 `EdgeCommand` 等类型 | 插件后端 / 宿主 / 网页客户端 |
 | `seed-plugin` | 插件开发热同步与 `.seedpkg` 打包 CLI | 命令行 |
 | `seed-workbench` | 工作台初始化、模板生成、目录同步、校验与 `.seedapp` 打包 CLI | 命令行 |
 

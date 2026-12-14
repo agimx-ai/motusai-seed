@@ -1,3 +1,4 @@
+import { createCapabilityTransport } from './transports.js';
 import type {
   EdgeCommand,
   EdgeExtensionDefinition,
@@ -242,10 +243,11 @@ export function schemaModule() {
           type: 'schema.sync_collection',
           spec,
         }),
-      deleteCollection: (name: string) =>
+      deleteCollection: (name: string, options?: { purgeData?: boolean }) =>
         transport.request<{ deleted: true; key: string }>({
           type: 'schema.delete_collection',
           name,
+          ...(options?.purgeData ? { purge_data: true } : {}),
         }),
     },
   });
@@ -272,3 +274,56 @@ export function createUnifiedEdgeClient(transport?: EdgeTransport) {
 }
 
 export type UnifiedEdgeClient = ReturnType<typeof createUnifiedEdgeClient>;
+
+export type PluginEdgeCapabilityService = {
+  invoke(invocation: {
+    capability: string;
+    method: string;
+    arguments: Record<string, unknown>;
+    provider_plugin_id?: string;
+  }): Promise<unknown>;
+};
+
+/**
+ * Convenience Edge client for Seed plugins consuming the `enterprise_storage` capability.
+ * All schema and short-name item operations are bound server-side to the calling plugin's ID.
+ */
+export function createPluginEdgeClient(
+  capabilities: PluginEdgeCapabilityService,
+  options?: { providerPluginId?: string },
+) {
+  const providerPluginId = options?.providerPluginId;
+  const invokeCapability = (
+    capability: string,
+    method: string,
+    args: Record<string, unknown>,
+  ) =>
+    capabilities.invoke({
+      capability,
+      method,
+      arguments: args,
+      ...(providerPluginId ? { provider_plugin_id: providerPluginId } : {}),
+    });
+
+  const unified = createUnifiedEdgeClient(
+    createCapabilityTransport(invokeCapability, { capability: 'enterprise_storage' }),
+  );
+
+  const listCollections = () =>
+    invokeCapability('enterprise_storage', 'list_collections', {}) as Promise<{
+      collections: Array<Record<string, unknown>>;
+    }>;
+
+  return {
+    ...unified,
+    collections: {
+      list: listCollections,
+      sync: (spec: SyncCollectionInput) => unified.schema.syncCollection(spec),
+      delete: (name: string, deleteOptions?: { purgeData?: boolean }) =>
+        unified.schema.deleteCollection(name, deleteOptions),
+    },
+    listCollections,
+  };
+}
+
+export type PluginEdgeClient = ReturnType<typeof createPluginEdgeClient>;

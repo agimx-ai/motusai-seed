@@ -281,6 +281,16 @@ describe('workbench-build agent tools', () => {
               read_only: false,
               fields: [{ name: 'version_code', type: 'string' }],
             },
+            {
+              key: 'plg_com_acme_hr_a1b2c3.candidates',
+              display_name: '候选人台账',
+              scope: 'plugin',
+              owner_plugin_id: 'com.acme.hr',
+              owner_plugin_name: '智能招聘助手',
+              default_access: 'org_read_owner_write',
+              read_only: false,
+              fields: [{ name: 'candidate_name', type: 'string' }],
+            },
           ],
           functions: [
             {
@@ -339,6 +349,8 @@ describe('workbench-build agent tools', () => {
     expect(markdown).toContain('wb_aaaa1111.orders');
     expect(markdown).toContain('来自工作台「工作台 A」');
     expect(markdown).toContain('共享继承自「上游工作台」（短表名直连，禁止同名建表覆盖）');
+    expect(markdown).toContain('plg_com_acme_hr_a1b2c3.candidates');
+    expect(markdown).toContain('来自插件「智能招聘助手」（可跨工作台读写，禁止建同名表覆盖）');
     expect(markdown).toContain('order_no:string');
     expect(markdown).toContain('org.notify');
     expect(markdown).toContain('发送企微告警通知');
@@ -1436,5 +1448,56 @@ describe('ask_user interactive question tool', () => {
     });
     expect(plainMd).not.toContain('Custom Copilot Persona');
     expect(plainMd).not.toContain('Workbench Copilot Domain Instructions');
+  });
+
+  it('routes workbench_preview_dataset to edge.command items.query for managed collection keys and clamps limit 1..5', async () => {
+    const invoke = vi.fn(async () => ({ rows: [{ id: '1', score: 96 }] }));
+    const tools = buildWorkbenchBuildTools(invoke, { appId: 'e2e-app' });
+    const previewTool = tools.find((t) => t.name === 'workbench_preview_dataset')!;
+
+    await previewTool.execute(
+      'call-preview-plg',
+      {
+        datasetId: 'plg_plugin_storage_pro_a3cff0.equipment_inspections',
+        limit: 20,
+        sort: [{ field: 'inspection_no', direction: 'desc' }],
+      },
+      undefined,
+      undefined,
+      {} as never,
+    );
+
+    expect(invoke).toHaveBeenLastCalledWith(
+      {
+        type: 'edge.command',
+        appId: 'e2e-app',
+        command: {
+          type: 'items.query',
+          collection: 'plg_plugin_storage_pro_a3cff0.equipment_inspections',
+          query: {
+            limit: 5,
+            sort: [{ field: 'inspection_no', dir: 'desc' }],
+          },
+        },
+      },
+      undefined,
+    );
+
+    await previewTool.execute(
+      'call-preview-ext',
+      { datasetId: 'mes.work_orders', limit: 3 },
+      undefined,
+      undefined,
+      {} as never,
+    );
+
+    expect(invoke).toHaveBeenLastCalledWith(
+      {
+        type: 'dataset.preview',
+        datasetId: 'mes.work_orders',
+        limit: 3,
+      },
+      undefined,
+    );
   });
 });

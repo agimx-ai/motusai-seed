@@ -1538,7 +1538,14 @@ export class SeedPluginHost {
             ? { activity_visibility: 'technical' as const }
             : {}),
           arguments: invocation.arguments,
-          context: { source: 'plugin', caller_plugin_id: consumer.package_id, value: invocation.context },
+          context: {
+            source: 'plugin',
+            caller_plugin_id: consumer.package_id,
+            ...(consumer.name
+              ? { caller_name_en_us: consumer.name.en_US, caller_name_zh_hans: consumer.name.zh_Hans }
+              : {}),
+            value: invocation.context,
+          },
           principal: { kind: 'plugin', plugin_id: consumer.package_id },
           signal: invocation.signal,
         }),
