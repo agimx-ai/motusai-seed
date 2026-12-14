@@ -291,4 +291,24 @@ describe('trusted frontend DOM mounting', () => {
     expect(state.unload).toHaveBeenCalledTimes(1);
     expect(error).not.toHaveBeenCalled();
   });
+
+  it('stops a background plugin without reconnecting on removal, while reconnecting on replacement', async () => {
+    const id = 'com.example.org-switch';
+    const { configuration, error } = fixture(id);
+    const release = retainPluginDom(id, error);
+    releases.push(release);
+    await vi.waitFor(() => expect(pluginSidebar.snapshot().some((entry) => entry.pluginId === id)).toBe(true));
+    expect(window.motusSeed.mountPluginView).toHaveBeenCalledTimes(1);
+
+    configuration.generation = 'replacement';
+    for (const listener of [...listeners]) listener({ token, type: 'stop', reason: 'replaced' });
+    await vi.waitFor(() => expect(window.motusSeed.mountPluginView).toHaveBeenCalledTimes(2));
+    expect(pluginSidebar.snapshot().some((entry) => entry.pluginId === id)).toBe(true);
+
+    for (const listener of [...listeners]) listener({ token, type: 'stop', reason: 'removed' });
+    await vi.waitFor(() => expect(pluginSidebar.snapshot().some((entry) => entry.pluginId === id)).toBe(false));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(window.motusSeed.mountPluginView).toHaveBeenCalledTimes(2);
+    expect(error).not.toHaveBeenCalled();
+  });
 });

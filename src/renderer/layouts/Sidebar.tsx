@@ -34,6 +34,7 @@ type SidebarProps = {
   activeOrganization?: { id: string; name: string } | null;
   organizations?: SeedDebugCatalogOrganization[];
   switchingOrganization?: boolean;
+  workbenchLoading?: boolean;
   onSelectOrganization?: (organizationId: string) => void;
   onLogout: () => void;
   onDownloadUpdate: () => void;
@@ -58,6 +59,7 @@ export function Sidebar({
   activeOrganization,
   organizations,
   switchingOrganization = false,
+  workbenchLoading = false,
   onSelectOrganization,
   onLogout,
   onDownloadUpdate,
@@ -302,6 +304,7 @@ export function Sidebar({
             <SidebarNavigation
               view={view}
               selectedKey={selectedNavigationKey}
+              workbenchLoading={workbenchLoading || switchingOrganization}
               onNavigate={navigate}
               onOpenPlugin={onOpenPlugin}
             />

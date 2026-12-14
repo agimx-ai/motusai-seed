@@ -1751,5 +1751,43 @@ describe('Runtime plugin catalog loading', () => {
       ['builtin.workbench'],
     )
   })
-})
 
+  it('waits for plugin services to finish starting before resolving setActiveOrganization and syncing dataset catalog', async () => {
+    const orgA = '11111111-1111-4111-8111-111111111111'
+    const orgB = '22222222-2222-4222-8222-222222222222'
+    const runtime = setup()
+    let finishServices!: () => void
+    const servicesReady = new Promise<void>((resolve) => {
+      finishServices = resolve
+    })
+    const syncCatalog = vi.fn(async () => {})
+    Object.assign(runtime, {
+      user: { id: 'u-admin', displayName: 'Admin', role: 'admin' },
+      debugCatalogOrganizations: [
+        { id: orgA, name: 'AGIMX', slug: 'agimx', grantedPluginCount: 1 },
+        { id: orgB, name: 'Sinno VPN', slug: 'sinno-vpn', grantedPluginCount: 1 },
+      ],
+      activeOrganizationId: orgA,
+      store: { setActiveOrganizationId: vi.fn(async () => {}) },
+      workbenchRuntime: { setScope: vi.fn(async () => true) },
+      pluginReloadWork: Promise.resolve(),
+      pluginServicesReady: servicesReady,
+      refreshPluginCatalog: vi.fn(async () => {}),
+      syncWorkbenchDataCatalogBestEffort: syncCatalog,
+    })
+
+    let settled = false
+    const pending = runtime.setActiveOrganization(orgB).then(() => {
+      settled = true
+    })
+
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    expect(settled).toBe(false)
+    expect(syncCatalog).not.toHaveBeenCalled()
+
+    finishServices()
+    await pending
+    expect(settled).toBe(true)
+    expect(syncCatalog).toHaveBeenCalledOnce()
+  })
+})

@@ -463,4 +463,34 @@ describe('one runtime with distinct plugin sources', () => {
     expect(invokePluginCapability).toHaveBeenCalledTimes(1);
     expect(result).toMatchObject({ dataset_id: 'oms.inventory', rows: [{ id: 1 }], total: 1 });
   });
+
+  it('destroys replaced vs removed plugin views with distinct reasons and aborts removed background preparations', async () => {
+    const h = fixture();
+    const prepOne = new AbortController();
+    const prepTwo = new AbortController();
+    const owner = {} as any;
+    h.runtime.pluginViewPreparations = new Map([
+      [
+        owner,
+        new Map([
+          ['tok-one', { pluginId: h.one.package_id, controller: prepOne }],
+          ['tok-two', { pluginId: h.two.package_id, controller: prepTwo }],
+        ]),
+      ],
+    ]);
+    h.runtime.authorizedInstalledPluginIds = new Set([h.one.package_id]);
+    h.setDevelopment([
+      {
+        installed: { id: h.one.package_id, version: h.one.version, source: 'development' },
+        runtime: { ...h.one, source: 'development', configuration_revision: 'replaced-revision' },
+      },
+    ]);
+
+    await h.runtime.reloadPlugins();
+
+    expect(h.destroyOne).toHaveBeenCalledExactlyOnceWith('replaced');
+    expect(h.destroyTwo).toHaveBeenCalledExactlyOnceWith('removed');
+    expect(prepOne.signal.aborted).toBe(false);
+    expect(prepTwo.signal.aborted).toBe(true);
+  });
 });

@@ -84,7 +84,7 @@ class PluginDomHost {
       this.releaseEvents = window.motusSeed.onPluginViewEvent((event) => {
         if (this.stopped || event.token !== this.token) return;
         if (event.type === 'message') void peer.receive(event.message);
-        else if (event.type === 'stop') this.withdraw();
+        else if (event.type === 'stop') this.withdraw(event.reason !== 'removed');
         else void this.controller?.setAppearance(event.appearance).catch((error) => sdk.toast.error(userFacingErrorMessage(error)));
       });
       if (configuration.styleUrl) {
@@ -214,11 +214,12 @@ class PluginDomHost {
     void this.controller?.hide().catch((error) => sdk.toast.error(userFacingErrorMessage(error)));
   }
 
-  private withdraw() {
+  private withdraw(reconnect = true) {
     const lease = this.lease;
     const background = this.backgroundLease;
-    lease?.loading(true);
+    if (reconnect) lease?.loading(true);
     void this.stop().then(() => {
+      if (!reconnect) return;
       lease?.withdrawn();
       background?.withdrawn();
     });

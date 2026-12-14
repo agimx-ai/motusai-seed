@@ -41,6 +41,7 @@ type AppHeaderProps = {
   pluginNavigation?: PluginHeaderNavigation;
   pageTitle?: string;
   refreshing: boolean;
+  workbenchLoading?: boolean;
   onBackToPlugins: () => void;
   onRefreshPlugins: () => void;
   onEditProfile: () => void;
@@ -57,6 +58,7 @@ export function AppHeader({
   pluginNavigation,
   pageTitle,
   refreshing,
+  workbenchLoading = false,
   onBackToPlugins,
   onRefreshPlugins,
   onEditProfile,
@@ -70,7 +72,7 @@ export function AppHeader({
   const { bindings: shortcutBindings } = useKeyboardShortcuts();
   const workbenchState = useSyncExternalStore(workbenchSidebar.subscribe, workbenchSidebar.snapshot);
   const activeWorkbenchApp =
-    view === 'workbench' && !workbenchState.creatingNew
+    view === 'workbench' && !workbenchLoading && !workbenchState.creatingNew
       ? workbenchState.apps.find((app) => app.id === workbenchState.activeAppId)
       : undefined;
   const navigation = pluginNavigation?.pluginId === selectedPlugin?.id ? pluginNavigation : undefined;
@@ -232,7 +234,7 @@ export function AppHeader({
       </DropdownMenuContent>
     </DropdownMenuRoot>
   ) : null;
-  const workbenchActions = (
+  const workbenchActions = workbenchLoading ? null : (
     <div className="flex shrink-0 items-center gap-1.5 [-webkit-app-region:no-drag]">
       {activeWorkbenchApp && (
         workbenchState.editMode ? (
@@ -398,9 +400,11 @@ export function AppHeader({
   );
   const actions =
     view === 'workbench'
-      ? isWorkbenchClarifying
-        ? <div className="flex shrink-0 items-center gap-1.5 [-webkit-app-region:no-drag]">{workbenchMoreMenu}</div>
-        : workbenchActions
+      ? workbenchLoading
+        ? null
+        : isWorkbenchClarifying
+          ? <div className="flex shrink-0 items-center gap-1.5 [-webkit-app-region:no-drag]">{workbenchMoreMenu}</div>
+          : workbenchActions
       : view === 'plugins' && !selectedPlugin
       ? refreshButton
       : view === 'activity'

@@ -71,11 +71,13 @@ function SidebarNavigationLabel({ title }: { title: string }) {
 export function SidebarNavigation({
   view,
   selectedKey,
+  workbenchLoading = false,
   onNavigate,
   onOpenPlugin,
 }: {
   view: View;
   selectedKey?: string;
+  workbenchLoading?: boolean;
   onNavigate(view: Exclude<View, 'plugin-view'>): void;
   onOpenPlugin(entry: PluginSidebarEntry): void;
 }) {
@@ -404,6 +406,7 @@ export function SidebarNavigation({
           <Tooltip content={t('nav.searchWorkbenchApps')}>
             <button
               type="button"
+              disabled={workbenchLoading}
               aria-label={t('nav.searchWorkbenchApps')}
               aria-pressed={searchOpen}
               onClick={() => {
@@ -413,7 +416,7 @@ export function SidebarNavigation({
                 });
               }}
               className={cx(
-                'grid h-6 w-6 place-items-center rounded-md transition-colors focus-visible:outline-none',
+                'grid h-6 w-6 place-items-center rounded-md transition-colors focus-visible:outline-none disabled:pointer-events-none disabled:opacity-40',
                 searchOpen
                   ? 'bg-[var(--sidebar-item-active)] text-foreground'
                   : 'text-muted-foreground/75 hover:bg-[var(--sidebar-item-active)] hover:text-foreground',
@@ -425,10 +428,11 @@ export function SidebarNavigation({
           <Tooltip content={`${t('nav.sortWorkbenchApps')} · ${t(sortModeLabelKey)}`}>
             <button
               type="button"
+              disabled={workbenchLoading}
               aria-label={t('nav.sortWorkbenchApps')}
               onClick={handleCycleSortMode}
               className={cx(
-                'grid h-6 w-6 place-items-center rounded-md transition-colors focus-visible:outline-none',
+                'grid h-6 w-6 place-items-center rounded-md transition-colors focus-visible:outline-none disabled:pointer-events-none disabled:opacity-40',
                 sortMode !== 'recent'
                   ? 'bg-[var(--sidebar-item-active)] text-foreground'
                   : 'text-muted-foreground/75 hover:bg-[var(--sidebar-item-active)] hover:text-foreground',
@@ -440,9 +444,10 @@ export function SidebarNavigation({
           <Tooltip content={t('nav.newWorkbenchFolder', '新建文件夹')}>
             <button
               type="button"
+              disabled={workbenchLoading}
               aria-label={t('nav.newWorkbenchFolder', '新建文件夹')}
               onClick={() => setNewFolderDraft({ parentId: null })}
-              className="grid h-6 w-6 place-items-center rounded-md text-muted-foreground/75 transition-colors hover:bg-[var(--sidebar-item-active)] hover:text-foreground focus-visible:outline-none"
+              className="grid h-6 w-6 place-items-center rounded-md text-muted-foreground/75 transition-colors hover:bg-[var(--sidebar-item-active)] hover:text-foreground focus-visible:outline-none disabled:pointer-events-none disabled:opacity-40"
             >
               <FolderPlus size={14} strokeWidth={1.75} aria-hidden="true" />
             </button>
@@ -450,9 +455,10 @@ export function SidebarNavigation({
           <Tooltip content={t('nav.importWorkbenchApp')}>
             <button
               type="button"
+              disabled={workbenchLoading}
               aria-label={t('nav.importWorkbenchApp')}
               onClick={handleImportWorkbench}
-              className="grid h-6 w-6 place-items-center rounded-md text-muted-foreground/75 transition-colors hover:bg-[var(--sidebar-item-active)] hover:text-foreground focus-visible:outline-none"
+              className="grid h-6 w-6 place-items-center rounded-md text-muted-foreground/75 transition-colors hover:bg-[var(--sidebar-item-active)] hover:text-foreground focus-visible:outline-none disabled:pointer-events-none disabled:opacity-40"
             >
               <Import size={14} strokeWidth={1.75} aria-hidden="true" />
             </button>
@@ -461,7 +467,7 @@ export function SidebarNavigation({
       </div>
 
       {/* Inline Search Input */}
-      {searchOpen && (
+      {searchOpen && !workbenchLoading && (
         <div className="mb-2 shrink-0 px-1">
           <div className="flex items-center gap-1.5 rounded-lg border border-border bg-background/80 px-2 py-1">
             <Search size={12} className="shrink-0 text-muted-foreground" aria-hidden="true" />
@@ -497,7 +503,7 @@ export function SidebarNavigation({
         data-slot="workbench-apps-scroll"
         className="min-h-0 flex-1 overflow-y-auto overscroll-contain pb-2"
       >
-        {!workbenchState.loaded && workbenchState.apps.length === 0 ? (
+        {workbenchLoading || (!workbenchState.loaded && workbenchState.apps.length === 0) ? (
           <div
             role="status"
             aria-busy="true"

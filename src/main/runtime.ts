@@ -379,7 +379,10 @@ export class SeedRuntime {
   private readonly nativeHost: NativePluginManager;
   private readonly pluginViewHosts = new Map<string, SeedPluginViewHost>();
   private themeResourceDisposers?: Map<string, { generation: string; manifestDigest: string; dispose: () => void }>;
-  private readonly pluginViewPreparations = new Map<BrowserWindow, Map<string, AbortController>>();
+  private readonly pluginViewPreparations = new Map<
+    BrowserWindow,
+    Map<string, { pluginId: string; controller: AbortController }>
+  >();
   private readonly pluginViewMounts = new Map<
     BrowserWindow,
     {
@@ -3832,6 +3835,9 @@ export class SeedRuntime {
         resolvedOrg && resolvedOrg.name !== resolvedOrg.id ? resolvedOrg.name : null;
       await this.store.setActiveOrganizationId(this.user.id, nextId, resolvedOrgName);
     }
+    if (typeof this.waitForPluginServices === 'function') {
+      await this.waitForPluginServices();
+    }
     if (typeof this.syncWorkbenchDataCatalogBestEffort === 'function') {
       await this.syncWorkbenchDataCatalogBestEffort(2000);
     }
@@ -4363,7 +4369,15 @@ export class SeedRuntime {
       )
         continue;
       this.pluginViewHosts.delete(id);
-      await host.destroy();
+      await host.destroy(current ? 'replaced' : 'removed');
+    }
+    if (this.pluginViewPreparations) {
+      const nextIds = new Set(next.map((plugin) => plugin.package_id));
+      for (const requests of this.pluginViewPreparations.values()) {
+        for (const entry of requests.values()) {
+          if (!nextIds.has(entry.pluginId)) entry.controller.abort();
+        }
+      }
     }
     for (const previous of changed) {
       await this.releasePluginWork(previous.package_id);
@@ -4510,9 +4524,10 @@ export class SeedRuntime {
   private async preparePluginView(owner: BrowserWindow, input: { pluginId: string; token: string }) {
     let requests = this.pluginViewPreparations.get(owner);
     if (!requests) this.pluginViewPreparations.set(owner, (requests = new Map()));
-    requests.get(input.token)?.abort();
+    requests.get(input.token)?.controller.abort();
     const controller = new AbortController();
-    requests.set(input.token, controller);
+    const entry = { pluginId: input.pluginId, controller };
+    requests.set(input.token, entry);
     let cancel!: () => void;
     const cancelled = new Promise<void>((resolve) => {
       cancel = resolve;
@@ -4536,7 +4551,7 @@ export class SeedRuntime {
       return this.ensurePluginView(plugin).mount(owner, input.token, false);
     } finally {
       controller.signal.removeEventListener('abort', cancel);
-      if (requests.get(input.token) === controller) requests.delete(input.token);
+      if (requests.get(input.token) === entry) requests.delete(input.token);
       if (!requests.size) this.pluginViewPreparations.delete(owner);
     }
   }
@@ -4588,7 +4603,7 @@ export class SeedRuntime {
   }
 
   unmountPluginView(owner: BrowserWindow, token: string, release = false) {
-    if (release) this.pluginViewPreparations.get(owner)?.get(token)?.abort();
+    if (release) this.pluginViewPreparations.get(owner)?.get(token)?.controller.abort();
     const request = this.pluginViewMounts.get(owner);
     if (request?.token === token) {
       this.pluginViewMounts.delete(owner);
@@ -4599,7 +4614,7 @@ export class SeedRuntime {
       const host = [...this.pluginViewHosts.values()].find((candidate) => candidate.owns(owner, token));
       if (host) {
         this.pluginViewHosts.delete(host.plugin.package_id);
-        return host.destroy();
+        return host.destroy('removed');
       }
     }
   }
@@ -7815,7 +7830,7 @@ export class SeedRuntime {
     void this.workbenchVoiceCancel().catch(() => undefined);
     this.cloudResources.reset();
     for (const requests of this.pluginViewPreparations.values())
-      for (const controller of requests.values()) controller.abort();
+      for (const entry of requests.values()) entry.controller.abort();
     this.pluginViewPreparations.clear();
     for (const request of this.pluginViewMounts.values()) request.controller.abort();
     this.systemNotifications.clear();
@@ -7836,7 +7851,7 @@ export class SeedRuntime {
     this.pluginViewMounts.clear();
     for (const current of this.themeResourceDisposers?.values() ?? []) current.dispose();
     this.themeResourceDisposers?.clear();
-    await Promise.allSettled([...this.pluginViewHosts.values()].map((host) => host.destroy()));
+    await Promise.allSettled([...this.pluginViewHosts.values()].map((host) => host.destroy('removed')));
     this.pluginViewHosts.clear();
     if (this.entitlementTimer) clearInterval(this.entitlementTimer);
     this.entitlementTimer = null;

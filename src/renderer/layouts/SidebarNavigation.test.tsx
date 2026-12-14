@@ -574,4 +574,37 @@ describe('host-rendered plugin and workbench navigation', () => {
     });
     expect(screen.getByRole('button', { name: '番茄时钟' }).querySelector('[data-workbench-badge]')).toBeNull();
   });
+
+  it('shows shimmer skeleton rows and disables workbench toolbar actions while switching organizations', () => {
+    workbenchSidebar.resetForTest({
+      loaded: true,
+      apps: [
+        {
+          id: 'app-existing',
+          name: '旧组织沙盘',
+          description: '',
+          icon: 'layout-grid',
+          pinned: false,
+          order: 0,
+          updatedAt: '2026-12-14T00:00:00Z',
+        },
+      ],
+      activeAppId: 'app-existing',
+      creatingNew: false,
+    });
+
+    const i18n = i18next.createInstance();
+    void i18n.init({ lng: 'zh-CN', defaultNS: 'app', resources: seedI18nResources, initAsync: false });
+    const { container } = render(
+      <I18nextProvider i18n={i18n}>
+        <SidebarNavigation view="workbench" workbenchLoading onNavigate={vi.fn()} onOpenPlugin={vi.fn()} />
+      </I18nextProvider>,
+    );
+
+    expect(container.querySelector('[data-slot="workbench-sidebar-skeleton"]')).not.toBeNull();
+    expect(screen.queryByText('旧组织沙盘')).toBeNull();
+    for (const label of ['搜索工作台应用', '切换排序方式', '新建文件夹', '导入 .seedapp']) {
+      expect((screen.getByRole('button', { name: label }) as HTMLButtonElement).disabled).toBe(true);
+    }
+  });
 });

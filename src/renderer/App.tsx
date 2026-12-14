@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useReducer, useRef, useState, useSyncExternalStore } from 'react';
-import { Loader2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { toast } from '@motus-ai/seed-sdk';
 import type { SeedCatalogPage } from '../shared/contracts';
@@ -25,6 +24,7 @@ import { ExperienceTipsPage } from './pages/ExperienceTipsPage';
 import { ActivityActions, ActivityPage } from './pages/ActivityPage';
 import { LoginPage } from './pages/LoginPage';
 import { WorkbenchPage } from './pages/WorkbenchPage';
+import { WorkbenchHomeSkeleton } from './features/workbench/WorkbenchHomeSkeleton';
 import { PluginToolDisplayNamesProvider } from './features/workbench/ai-elements/tool-presentation';
 import { PluginsPage } from './pages/PluginsPage';
 import { SettingsPage } from './pages/SettingsPage';
@@ -125,12 +125,14 @@ export default function App() {
       snapshot.installedPluginsStatus === 'loading' &&
       snapshot.pluginCatalogStatus !== 'error',
   );
+  const switchingOrganization = busy === 'switch-organization';
+  const workbenchTransitioning = workbenchOrgResolving || switchingOrganization;
   const workbenchScopeKey = activeOrganizationIdSnapshot ? `org:${activeOrganizationIdSnapshot}` : 'default';
   const previousActiveOrgIdRef = useRef<string | null | undefined>(undefined);
   useEffect(() => {
-    if (workbenchOrgResolving) return;
+    if (workbenchTransitioning) return;
     workbenchSidebar.setScope(workbenchScopeKey);
-  }, [workbenchOrgResolving, workbenchScopeKey]);
+  }, [workbenchTransitioning, workbenchScopeKey]);
   useEffect(() => {
     const previousOrgId = previousActiveOrgIdRef.current;
     previousActiveOrgIdRef.current = activeOrganizationIdSnapshot;
@@ -479,9 +481,10 @@ export default function App() {
           onShowPluginUpdates={() => dispatchHistory({ type: 'open', page: { view: 'plugins', query: '' } })}
           activeOrganization={activeOrganization}
           organizations={isPlatformStaff ? snapshot.catalogOrganizations : undefined}
-          switchingOrganization={busy === 'switch-organization'}
+          switchingOrganization={switchingOrganization}
+          workbenchLoading={workbenchTransitioning}
           onSelectOrganization={(organizationId) => {
-            if (busy === 'switch-organization') return;
+            if (switchingOrganization) return;
             const targetOrg = snapshot.catalogOrganizations?.find((org) => org.id === organizationId);
             const targetName = targetOrg?.name ?? organizationId;
             void run(
@@ -521,6 +524,7 @@ export default function App() {
             pluginNavigation={pluginNavigation}
             pageTitle={resolvedPluginPageTitle}
             refreshing={busy === 'plugin-catalog-refresh'}
+            workbenchLoading={workbenchTransitioning}
             onBackToPlugins={backToPlugins}
             onRefreshPlugins={() => void refreshPlugins(true)}
             onEditProfile={() => setProfileEditing(true)}
@@ -547,15 +551,15 @@ export default function App() {
             }
           />
           <div className="seed-inset-canvas relative flex min-h-0 min-w-0 flex-col overflow-hidden rounded-[12px] border border-[var(--seed-canvas-border)] bg-[var(--seed-canvas-bg)] shadow-[var(--seed-canvas-shadow)]">
-            {view === 'workbench' && workbenchOrgResolving && (
+            {view === 'workbench' && workbenchTransitioning && (
               <main
                 data-slot="workbench-org-resolving"
-                className="relative z-10 grid h-full min-h-0 min-w-0 place-content-center bg-[var(--seed-canvas-bg)]"
+                className="relative z-10 flex h-full min-h-0 min-w-0 flex-col bg-[var(--seed-canvas-bg)]"
               >
-                <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" aria-label={t('common.loading', '加载中…')} />
+                <WorkbenchHomeSkeleton label={t('workbench.loading')} />
               </main>
             )}
-            {workbenchMounted && !workbenchOrgResolving && (
+            {workbenchMounted && !workbenchTransitioning && (
               <div
                 data-slot="workbench-view-host"
                 data-state={view === 'workbench' ? 'active' : 'hidden'}

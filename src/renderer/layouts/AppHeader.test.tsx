@@ -828,4 +828,48 @@ describe('workbench header actions', () => {
     expect(await screen.findByRole('button', { name: '已发布' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: '发布更新' })).toBeNull();
   });
+
+  it('hides stale workbench title and actions while workbench organization transition is loading', async () => {
+    window.motusWindow = { platform: 'darwin' } as any;
+    window.motusSeed = { snapshot: async () => ({ locale: 'zh-CN', languagePreference: 'zh-CN' }), subscribe: () => () => {} } as any;
+    workbenchSidebar.resetForTest({
+      loaded: true,
+      activeAppId: 'app-1',
+      creatingNew: false,
+      editMode: false,
+      mountedAppIds: ['app-1'],
+      apps: [
+        {
+          id: 'app-1',
+          name: '旧组织沙盘',
+          description: '',
+          icon: 'layout-grid',
+          pinned: false,
+          order: 0,
+          updatedAt: '2026-12-14T00:00:00Z',
+        },
+      ],
+    });
+
+    render(
+      <SeedI18nProvider>
+        <AppHeader
+          sidebarCollapsed={false}
+          view="workbench"
+          refreshing={false}
+          workbenchLoading
+          onBackToPlugins={vi.fn()}
+          onRefreshPlugins={vi.fn()}
+          onEditProfile={vi.fn()}
+          onAddCredits={vi.fn()}
+        />
+      </SeedI18nProvider>,
+    );
+
+    expect(screen.queryByText('旧组织沙盘')).toBeNull();
+    expect(screen.queryByRole('button', { name: '编辑' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '发布' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '团队分享' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '更多操作' })).toBeNull();
+  });
 });

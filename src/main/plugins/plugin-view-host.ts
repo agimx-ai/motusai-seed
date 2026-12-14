@@ -5,7 +5,7 @@ import { dialog, type BrowserWindow, type OpenDialogOptions, type Session } from
 import { z } from 'zod';
 import { PluginRpcPeer, type PluginDataSnapshot, type RpcMessage, type SeedPluginManagedConfig } from '@motus-ai/seed-sdk';
 import { ipcChannels, type SeedPluginRuntimeDefinition } from '../../shared/contracts';
-import type { PluginViewConfiguration, PluginViewEvent } from '../../shared/plugin-view';
+import type { PluginViewConfiguration, PluginViewEvent, PluginViewStopReason } from '../../shared/plugin-view';
 
 export type PluginViewServices = {
   loadData(packageId: string): Promise<PluginDataSnapshot>;
@@ -266,7 +266,7 @@ export class SeedPluginViewHost {
     event:
       | Omit<Extract<PluginViewEvent, { type: 'message' }>, 'token'>
       | Omit<Extract<PluginViewEvent, { type: 'appearance' }>, 'token'>
-      | { type: 'stop' },
+      | Omit<Extract<PluginViewEvent, { type: 'stop' }>, 'token'>,
   ) {
     if (this.owner && this.token && !this.owner.isDestroyed())
       this.owner.webContents.send(ipcChannels.pluginViewEvent, { token: this.token, ...event });
@@ -293,10 +293,10 @@ export class SeedPluginViewHost {
     if (this.active) this.send({ type: 'appearance', appearance });
   }
 
-  async destroy(): Promise<void> {
+  async destroy(reason: PluginViewStopReason = 'replaced'): Promise<void> {
     if (this.stopped) return;
     this.stopped = true;
-    this.send({ type: 'stop' });
+    this.send({ type: 'stop', reason });
     this.mounted = false;
     this.rpc?.close();
     this.releaseResources?.();
