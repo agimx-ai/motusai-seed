@@ -85,25 +85,6 @@ jobs:
             echo "channel=stable" >> "$GITHUB_OUTPUT"
           fi
 
-      # Temporarily disabled: new website repo no longer carries shared release tooling yet.
-      - name: Check out shared release tooling
-        if: false
-        uses: actions/checkout@v5
-        with:
-          repository: agimx-ai/motusai-seed-website
-          ref: main
-          token: ${{ secrets.WEBSITE_SYNC_TOKEN }}
-          path: .release-tooling
-          persist-credentials: false
-
-      # Temporarily disabled: new website repo no longer carries shared release tooling yet.
-      - name: Require bilingual release notes
-        if: false
-        env:
-          RELEASE_VERSION: ${{ steps.release.outputs.version }}
-          RELEASE_NOTES_OUTPUT: website-release-notes
-        run: node .release-tooling/scripts/release/source.mjs .
-
       - name: Create or resume draft Release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -111,17 +92,6 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          assets=()
-          notes_args=()
-          if [ -s website-release-notes/RELEASE_NOTES.md ]; then
-            assets+=(website-release-notes/RELEASE_NOTES.md)
-            notes_args=(--notes-file website-release-notes/RELEASE_NOTES.md)
-          elif [ -s "release-notes/seed/${RELEASE_VERSION}/zh-CN.md" ]; then
-            notes_args=(--notes-file "release-notes/seed/${RELEASE_VERSION}/zh-CN.md")
-          fi
-          if [ -s website-release-notes/website-release-notes.json ]; then
-            assets+=(website-release-notes/website-release-notes.json)
-          fi
           if gh release view "$RELEASE_VERSION" --json isDraft --jq '.isDraft' >/dev/null 2>&1; then
             draft="$(gh release view "$RELEASE_VERSION" --json isDraft --jq '.isDraft')"
             if [ "$draft" != true ]; then
@@ -129,19 +99,12 @@ jobs:
               exit 1
             fi
             gh release edit "$RELEASE_VERSION" \
-              --title "MotusAI Seed $RELEASE_VERSION" \
-              "${notes_args[@]}"
-            if [ "${#assets[@]}" -gt 0 ]; then
-              gh release upload "$RELEASE_VERSION" "${assets[@]}" --clobber
-            fi
+              --title "MotusAI Seed $RELEASE_VERSION"
           else
-            if [ "${#notes_args[@]}" -eq 0 ]; then
-              notes_args=(--generate-notes)
-            fi
-            gh release create "$RELEASE_VERSION" "${assets[@]}" \
+            gh release create "$RELEASE_VERSION" \
               --draft \
               --title "MotusAI Seed $RELEASE_VERSION" \
-              "${notes_args[@]}" \
+              --generate-notes \
               --verify-tag
           fi
 
@@ -419,9 +382,6 @@ jobs:
             linux_metadata=beta-linux.yml
           fi
           expected=(
-            # Temporarily disabled while shared website release tooling is disabled.
-            # RELEASE_NOTES.md
-            # website-release-notes.json
             "motus-ai-seed-sdk-${RELEASE_VERSION}.tgz"
             "$mac_metadata"
             "MotusAI-Seed-${RELEASE_VERSION}-mac-arm64.dmg"
@@ -470,28 +430,3 @@ jobs:
             --prerelease='${{ needs.metadata.outputs.prerelease }}' \
             --latest='${{ needs.metadata.outputs.prerelease == 'false' }}'
           echo "tag=$RELEASE_VERSION" >> "$GITHUB_OUTPUT"
-
-  # Temporarily disabled: new website repo no longer has scripts/release/notify.mjs yet.
-  notify-website:
-    name: Notify website after publication
-    if: false
-    needs: publish
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          repository: agimx-ai/motusai-seed-website
-          ref: main
-          token: ${{ secrets.WEBSITE_SYNC_TOKEN }}
-          persist-credentials: false
-
-      - uses: actions/setup-node@v5
-        with:
-          node-version: 22
-
-      - name: Notify website
-        env:
-          WEBSITE_SYNC_TOKEN: ${{ secrets.WEBSITE_SYNC_TOKEN }}
-          RELEASE_REPOSITORY: ${{ github.repository }}
-          RELEASE_TAG: ${{ needs.publish.outputs.tag }}
-        run: node scripts/release/notify.mjs

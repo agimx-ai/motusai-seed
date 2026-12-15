@@ -76,6 +76,13 @@ export function registerIpc(runtime: SeedRuntime) {
   handle(ipcChannels.cancelSignIn, () => runtime.cancelSignIn());
   handle(ipcChannels.logout, () => runtime.logout());
   handle(ipcChannels.openWebsite, () => runtime.openWebsite());
+  handle(ipcChannels.dismissWhatsNew, (_event, version) =>
+    runtime.dismissWhatsNew(z.string().max(64).optional().parse(version)),
+  );
+  handle(ipcChannels.readChangelog, () => runtime.readChangelog());
+  handle(ipcChannels.openChangelogUrl, (_event, url) =>
+    runtime.openChangelogUrl(z.string().max(2000).optional().parse(url)),
+  );
   handle(ipcChannels.openPersonalWallet, () => runtime.openPersonalWallet());
   handle(ipcChannels.readProfile, () => runtime.readProfile());
   handle(ipcChannels.updateProfile, (_event, input) =>

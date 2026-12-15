@@ -680,6 +680,7 @@
     "downloadNewVersion": "Download new version",
     "downloadingUpdate": "Downloading {{percent}}%",
     "restartToUpdate": "Restart to update",
+    "releaseNotes": "Release notes",
     "shortcuts": "Keyboard shortcuts",
     "shortcutsDescription": "View and customize keyboard shortcuts for Workbench and voice input",
     "shortcutsSearchPlaceholder": "Search shortcuts",
@@ -1508,6 +1509,23 @@
       "migrateButton": "Migrate to Edge",
       "toastSuccess": "Migrated {{tables}} legacy tables ({{rows}} records) to Edge-managed collections"
     }
+  },
+  "whatsNew": {
+    "updatedTitle": "Updated to v{{version}}",
+    "sinceVersion": "Changes since v{{version}}",
+    "historyTitle": "Release notes",
+    "currentVersionSubtitle": "Current version v{{version}}",
+    "badgeAdded": "New",
+    "badgeImproved": "Improved",
+    "badgeFixed": "Fixed",
+    "badgeChanged": "Changed",
+    "details": "Details",
+    "viewFull": "View full changelog",
+    "gotIt": "Got it",
+    "close": "Close",
+    "loadError": "Unable to load release notes. Check your connection and try again.",
+    "retry": "Retry",
+    "empty": "No release notes available."
   },
   "startup": "Starting…"
 }

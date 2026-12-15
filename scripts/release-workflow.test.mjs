@@ -74,7 +74,10 @@ test('client and SDK release gates run before drafting and publish the same SDK 
   assert.ok(publish.steps[npm].run.includes('gh release download'));
   assert.ok(publish.steps[npm].run.includes('sdk-release/motus-ai-seed-sdk-${RELEASE_VERSION}.tgz'));
   assert.equal(publish.steps[github].id, 'publication');
-  assert.equal(workflow.jobs['notify-website'].needs, 'publish');
+  assert.equal(workflow.jobs['notify-website'], undefined);
+  const rawWorkflow = await readFile(new URL('../.github/workflows/release.yml', import.meta.url), 'utf8');
+  assert.equal(rawWorkflow.includes('motusai-seed-website'), false);
+  assert.equal(rawWorkflow.includes('release-notes/'), false);
 });
 
 test('Linux production packaging uses the locked Electron runtime and never publishes directly', async () => {

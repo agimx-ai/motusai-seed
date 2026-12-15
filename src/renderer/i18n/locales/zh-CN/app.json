@@ -680,6 +680,7 @@
     "downloadNewVersion": "下载新版本",
     "downloadingUpdate": "下载中 {{percent}}%",
     "restartToUpdate": "重启更新",
+    "releaseNotes": "更新日志",
     "shortcuts": "键盘快捷键",
     "shortcutsDescription": "查看并更改工作台与语音输入的键盘快捷键",
     "shortcutsSearchPlaceholder": "搜索快捷键",
@@ -1508,6 +1509,23 @@
       "migrateButton": "迁移到 Edge",
       "toastSuccess": "已将 {{tables}} 张本地旧表（{{rows}} 条记录）迁移至 Edge 托管业务表"
     }
+  },
+  "whatsNew": {
+    "updatedTitle": "已更新到 v{{version}}",
+    "sinceVersion": "自 v{{version}} 以来的更新",
+    "historyTitle": "更新日志",
+    "currentVersionSubtitle": "当前版本 v{{version}}",
+    "badgeAdded": "新增",
+    "badgeImproved": "改进",
+    "badgeFixed": "修复",
+    "badgeChanged": "变更",
+    "details": "详情",
+    "viewFull": "查看完整更新内容",
+    "gotIt": "知道了",
+    "close": "关闭",
+    "loadError": "暂无法获取更新日志，请检查网络连接后重试。",
+    "retry": "重试",
+    "empty": "暂无可展示的版本更新记录。"
   },
   "startup": "正在启动…"
 }

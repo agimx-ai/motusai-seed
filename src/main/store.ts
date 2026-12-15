@@ -44,6 +44,7 @@ type StoredConfig = {
   themePreference: SeedThemePreference;
   themeBindings: SeedThemeBindings;
   activeOrganizationSelection?: { userId: string; organizationId: string; organizationName?: string } | null;
+  lastSeenChangelogVersion: string | null;
 };
 
 function parseActiveOrganizationSelection(
@@ -126,6 +127,7 @@ const defaults = (): StoredConfig => ({
   themePreference: 'system',
   themeBindings: { light: null, dark: null },
   activeOrganizationSelection: null,
+  lastSeenChangelogVersion: null,
 });
 
 export class SeedStore {
@@ -332,6 +334,7 @@ export class SeedStore {
           : 'system',
       themeBindings: normalizeThemeBindings(settings.get('theme_bindings')),
       activeOrganizationSelection: parseActiveOrganizationSelection(settings.get('active_organization_id')),
+      lastSeenChangelogVersion: settings.get('last_seen_changelog_version')?.trim() || null,
     };
     this.recentAudit = await this.loadRecentAudit();
   }
@@ -535,6 +538,14 @@ export class SeedStore {
     const normalized = normalizeThemeBindings(bindings);
     await this.setSetting('theme_bindings', JSON.stringify(normalized));
     this.value.themeBindings = normalized;
+  }
+  lastSeenChangelogVersion(): string | null {
+    return this.value.lastSeenChangelogVersion;
+  }
+  async setLastSeenChangelogVersion(version: string) {
+    const normalized = version.trim() || null;
+    await this.setSetting('last_seen_changelog_version', normalized ?? undefined);
+    this.value.lastSeenChangelogVersion = normalized;
   }
   activeOrganizationId(userId?: string): string | null {
     const selected = this.value.activeOrganizationSelection;

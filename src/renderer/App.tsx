@@ -6,6 +6,7 @@ import { AppHeader } from './layouts/AppHeader';
 import { DiagnosticPackageDialog, type DiagnosticPackageMode } from './components/DiagnosticPackageDialog';
 import { ProfileEditDialog } from './components/ProfileEditDialog';
 import { AnnouncementDialog } from './components/AnnouncementDialog';
+import { WhatsNewDialog } from './components/WhatsNewDialog';
 import { Sidebar } from './layouts/Sidebar';
 import { AppLogo } from './components/AppBrand';
 import { ShimmerIcon } from './components/Shimmer';
@@ -80,6 +81,7 @@ export default function App() {
   const selectedPluginId = page.view === 'plugins' ? page.pluginId ?? '' : '';
   const pluginSettingsTarget = page.view === 'plugins' ? page.settingsTarget : undefined;
   const [profileEditing, setProfileEditing] = useState(false);
+  const [changelogOpen, setChangelogOpen] = useState(false);
   const [diagnosticDialog, setDiagnosticDialog] = useState<{ open: boolean; mode: DiagnosticPackageMode }>({
     open: false,
     mode: 'upload',
@@ -805,6 +807,7 @@ export default function App() {
                 }
                 onDownloadUpdate={() => void run('update-download', (api) => api.downloadUpdate())}
                 onInstallUpdate={() => void run('update-install', (api) => api.installUpdate())}
+                onOpenChangelog={() => setChangelogOpen(true)}
               />
             )}
             {view === 'notifications' && (
@@ -833,7 +836,20 @@ export default function App() {
       {globalToaster}
       {diagnosticPackageDialog}
       {profileEditing && <ProfileEditDialog user={snapshot.user} onClose={() => setProfileEditing(false)} />}
-      {!!snapshot.announcements?.length && !profileEditing && (
+      {!profileEditing && (Boolean(snapshot.whatsNew) || changelogOpen) && (
+        <WhatsNewDialog
+          open
+          mode={snapshot.whatsNew && !changelogOpen ? 'upgrade' : 'history'}
+          whatsNew={snapshot.whatsNew}
+          currentVersion={snapshot.appVersion}
+          locale={locale}
+          onClose={() => setChangelogOpen(false)}
+          onDismissUpgrade={(version) => void window.motusSeed?.dismissWhatsNew?.(version)}
+          onReadChangelog={() => window.motusSeed.readChangelog()}
+          onOpenUrl={(url) => void window.motusSeed?.openChangelogUrl?.(url)}
+        />
+      )}
+      {!!snapshot.announcements?.length && !profileEditing && !snapshot.whatsNew && !changelogOpen && (
         <AnnouncementDialog announcements={snapshot.announcements} locale={locale} />
       )}
     </>

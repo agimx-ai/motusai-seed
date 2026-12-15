@@ -1,3 +1,4 @@
+import type { SeedChangelogFeed, SeedWhatsNewState } from './changelog';
 import type { ObsidianPluginBatchResult, ObsidianPluginStatus } from './obsidian-plugin';
 import type { ExperienceTipArticle, ExperienceTipCounts, ExperienceTipEngagement, ExperienceTipLike, ExperienceTipPage, ExperienceTipRead, ExperienceTipRemoval, ExperienceTipSource } from './experience-tips';
 import type {
@@ -385,6 +386,7 @@ export type SeedDebugCatalogOrganization = {
 
 export type SeedSnapshot = {
   announcements?: import('./announcements').SeedAnnouncement[];
+  whatsNew?: SeedWhatsNewState | null;
   companionDiscoveries?: import('./companion-discoveries').CompanionDiscovery[];
   mcpClients?: (import('./mcp-clients').McpClientEntry | string)[];
   appName: string;
@@ -673,6 +675,9 @@ export type SeedApi = {
   cancelSignIn(): Promise<void>;
   logout(): Promise<void>;
   openWebsite(): Promise<void>;
+  dismissWhatsNew(version?: string): Promise<void>;
+  readChangelog(): Promise<SeedChangelogFeed>;
+  openChangelogUrl(url?: string): Promise<void>;
   openPersonalWallet(): Promise<void>;
   readProfile(): Promise<TerminalUserProfile>;
   updateProfile(input: UpdateProfileInput): Promise<TerminalUserProfile>;
@@ -906,6 +911,9 @@ export const ipcChannels = {
   cancelSignIn: 'seed:account:cancel-sign-in',
   logout: 'seed:account:logout',
   openWebsite: 'seed:distribution:open-website',
+  dismissWhatsNew: 'seed:changelog:dismiss',
+  readChangelog: 'seed:changelog:read',
+  openChangelogUrl: 'seed:changelog:open-url',
   openPersonalWallet: 'seed:credits:open-personal-wallet',
   readProfile: 'seed:account:read-profile',
   updateProfile: 'seed:account:update-profile',

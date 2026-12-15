@@ -35,6 +35,7 @@ type SettingsPageProps = {
   onCheckForUpdates: () => void;
   onDownloadUpdate: () => void;
   onInstallUpdate: () => void;
+  onOpenChangelog?: () => void;
 };
 
 function formatRuntimePlatform(platform: NodeJS.Platform, architecture: NodeJS.Architecture) {
@@ -59,6 +60,7 @@ export function SettingsPage({
   onCheckForUpdates,
   onDownloadUpdate,
   onInstallUpdate,
+  onOpenChangelog,
 }: SettingsPageProps) {
   const { t } = useTranslation();
   const { languagePreference, locale, setLanguagePreference } = useSeedI18n();
@@ -299,7 +301,16 @@ export function SettingsPage({
           <SettingsRow
             title={t('settings.version')}
             description={`${t('common.appName')} ${snapshot.appVersion} · ${formatRuntimePlatform(snapshot.platform, snapshot.architecture)} · ${updateDescription}`}
-            action={updateButton}
+            action={
+              <div className="flex items-center gap-2">
+                {onOpenChangelog && (
+                  <Button type="button" variant="outline" size="sm" onClick={onOpenChangelog}>
+                    {t('settings.releaseNotes', '更新日志')}
+                  </Button>
+                )}
+                {updateButton}
+              </div>
+            }
           />
         </div>
       </section>

@@ -160,6 +160,7 @@ import { SeedDistributionEvents } from './cloud/distribution-events';
 import { ObsidianPluginInstaller } from './system/obsidian-plugin-installer';
 import { registeredObsidianVaultPaths } from './system/obsidian-desktop';
 import { AnnouncementInbox } from './cloud/announcements';
+import { ChangelogInbox, validateChangelogExternalUrl } from './cloud/changelog';
 import { CompanionDiscoveryFeed } from './cloud/companion-discoveries';
 import { authorizationEndpointPermission, PluginBrowserAuthorization } from './plugins/plugin-browser-authorization';
 import { entitlementRefreshChangesRuntime, managedConfigSignature, pluginInstallNeedsReload } from './plugins/entitlement-refresh';
@@ -404,6 +405,7 @@ export class SeedRuntime {
   private readonly updater: SeedUpdater;
   private readonly distributionEvents: SeedDistributionEvents;
   private readonly announcements: AnnouncementInbox;
+  private readonly changelog: ChangelogInbox;
   private readonly companionDiscoveries: CompanionDiscoveryFeed;
   private mcpClients: (McpClientEntry | string)[] | undefined;
   private mcpClientsRequest = 0;
@@ -1169,6 +1171,14 @@ export class SeedRuntime {
         void this.publishSnapshot();
       },
     });
+    this.changelog = new ChangelogInbox({
+      websiteUrl: process.env.MOTUSAI_WEBSITE_URL?.trim() || officialWebsiteUrl,
+      lastSeenVersion: () => this.store.lastSeenChangelogVersion(),
+      setLastSeenVersion: (version) => this.store.setLastSeenChangelogVersion(version),
+      changed: () => {
+        void this.publishSnapshot();
+      },
+    });
     this.connector = new ConnectorManager(
       buildConfig.appName,
       (event) => void this.handleWorkerEvent(event),
@@ -1539,6 +1549,7 @@ export class SeedRuntime {
     void this.currentDistribution().catch(() => undefined);
     void this.companionDiscoveries.refresh();
     void this.refreshMcpClients();
+    void this.changelog.checkOnStartup(app.getVersion());
     this.startupStatus = 'ready';
     await this.publishSnapshot();
     let resolveStartupPluginsReady!: () => void;
@@ -1877,6 +1888,7 @@ export class SeedRuntime {
       auth: this.authStatus,
       ...(this.user ? { user: this.user } : {}),
       announcements: this.user ? this.announcements.snapshot() : [],
+      whatsNew: this.user ? this.changelog.snapshot() : null,
       companionDiscoveries: this.companionDiscoveries.snapshot(),
       mcpClients: this.mcpClients,
       plugins: filterRetiredCatalogPlugins(this.installedPlugins)
@@ -3466,6 +3478,18 @@ export class SeedRuntime {
 
   async openWebsite() {
     await shell.openExternal(officialWebsiteUrl);
+  }
+
+  dismissWhatsNew(version?: string) {
+    return this.changelog.dismiss(version);
+  }
+
+  readChangelog() {
+    return this.changelog.readAll();
+  }
+
+  async openChangelogUrl(url?: string) {
+    await shell.openExternal(validateChangelogExternalUrl(url, this.changelog.getOrigin()));
   }
 
   private requestExperienceTip(request: ExperienceTipCloudRequest): Promise<ExperienceTipResult> {
