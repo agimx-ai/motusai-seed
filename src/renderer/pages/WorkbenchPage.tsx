@@ -14,6 +14,7 @@ import { toast } from '@motus-ai/seed-sdk';
 import { Button, Input, Tooltip, useReducedMotion } from '@motus-ai/seed-sdk/react';
 import type {
   SeedAppImportInspection,
+  WorkbenchAppMeta,
   WorkbenchGitCommit,
   WorkbenchThemeBinding,
 } from '@motus-ai/seed-sdk/workbench/contracts';
@@ -35,6 +36,7 @@ import {
 } from '../features/workbench/WorkbenchAssistantPanel';
 import { WorkbenchCloudModal } from '../features/workbench/WorkbenchCloudModal';
 import { WorkbenchImportDialog } from '../features/workbench/WorkbenchImportDialog';
+import { WorkbenchPropertiesDialog } from '../features/workbench/WorkbenchPropertiesDialog';
 import { WorkbenchHistoryPopover } from '../features/workbench/WorkbenchHistoryPopover';
 import { WorkbenchThemePopover } from '../features/workbench/WorkbenchThemePopover';
 import { WorkbenchGeneratingCanvas } from '../features/workbench/WorkbenchGeneratingCanvas';
@@ -457,10 +459,17 @@ export function WorkbenchPage({
   const historyRequestSeqRef = useRef(0);
   const [cloudOpen, setCloudOpen] = useState(false);
   const [cloudAnchor, setCloudAnchor] = useState<WorkbenchPopoverAnchor | null>(null);
+  const [propertiesOpen, setPropertiesOpen] = useState(false);
+  const [propertiesMeta, setPropertiesMeta] = useState<WorkbenchAppMeta | null>(null);
+  const [propertiesMetaLoading, setPropertiesMetaLoading] = useState(false);
+  const [propertiesCloudRefreshing, setPropertiesCloudRefreshing] = useState(false);
   const [syncStatus, setSyncStatus] = useState<{
     is_fork: boolean;
     upstream_alive: boolean;
     upstream_title: string | null;
+    upstream_owner_display_name?: string | null;
+    upstream_owner_username?: string | null;
+    forked_from_commit_seq?: number | null;
     ahead_count: number;
     behind_count: number;
     upstream_head_commit_id: string | null;
@@ -1099,6 +1108,8 @@ export function WorkbenchPage({
     activeRunTargetRef.current = null;
     setSyncStatus(null);
     setPendingAdoptedUpstreamCommitId(null);
+    setPropertiesOpen(false);
+    setPropertiesMeta(null);
   }, [activeAppId]);
 
   const refreshSyncStatus = useCallback(async () => {
@@ -1111,6 +1122,9 @@ export function WorkbenchPage({
         is_fork: boolean;
         upstream_alive: boolean;
         upstream_title: string | null;
+        upstream_owner_display_name?: string | null;
+        upstream_owner_username?: string | null;
+        forked_from_commit_seq?: number | null;
         ahead_count: number;
         behind_count: number;
         upstream_head_commit_id: string | null;
@@ -1145,6 +1159,60 @@ export function WorkbenchPage({
     };
   }, [active, activeApp?.id, activeApp?.cloud?.role, activeApp?.cloud?.workbenchId, refreshSnapshot]);
 
+  useEffect(() => {
+    if (!propertiesOpen || !activeApp?.id || !window.motusSeed) {
+      return;
+    }
+    let cancelled = false;
+    const targetAppId = activeApp.id;
+    const hasCloud = Boolean(activeApp.cloud);
+    const isFork = Boolean(activeApp.cloud?.isFork);
+    setPropertiesMetaLoading(true);
+    void window.motusSeed
+      .workbenchCall<{ app?: { meta?: WorkbenchAppMeta | null } | null }>({
+        type: 'app.inspect',
+        appId: targetAppId,
+        files: [],
+      })
+      .then((res) => {
+        if (!cancelled) {
+          setPropertiesMeta(res?.app?.meta ?? null);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setPropertiesMeta(null);
+      })
+      .finally(() => {
+        if (!cancelled) setPropertiesMetaLoading(false);
+      });
+
+    if (hasCloud) {
+      setPropertiesCloudRefreshing(true);
+      void window.motusSeed
+        .workbenchCall<{ updated?: boolean }>({
+          type: 'cloud.refresh_access',
+          appId: targetAppId,
+          includeOwner: true,
+        })
+        .then((res) => {
+          if (!cancelled && res?.updated) {
+            void refreshSnapshot();
+          }
+        })
+        .catch(() => undefined)
+        .finally(() => {
+          if (!cancelled) setPropertiesCloudRefreshing(false);
+        });
+      if (isFork) {
+        void refreshSyncStatus();
+      }
+    }
+
+    return () => {
+      cancelled = true;
+    };
+  }, [propertiesOpen, activeApp?.id, Boolean(activeApp?.cloud), Boolean(activeApp?.cloud?.isFork)]);
+
   // Escape closes active comment capsule / select mode / modals / drawers / floating copilot
   useEffect(() => {
     if (!active) return;
@@ -1153,6 +1221,7 @@ export function WorkbenchPage({
       if (activeSelectionId) setActiveSelectionId(null);
       else if (selectMode) setSelectMode(false);
       else if (renameDraft) setRenameDraft(null);
+      else if (propertiesOpen) setPropertiesOpen(false);
       else if (themeOpen) setThemeOpen(false);
       else if (cloudOpen) setCloudOpen(false);
       else if (importDraft) setImportDraft(null);
@@ -1161,7 +1230,7 @@ export function WorkbenchPage({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [active, activeSelectionId, cloudOpen, copilotOpen, editMode, historyOpen, importDraft, initialBuild, renameDraft, selectMode, themeOpen]);
+  }, [active, activeSelectionId, cloudOpen, copilotOpen, editMode, historyOpen, importDraft, initialBuild, propertiesOpen, renameDraft, selectMode, themeOpen]);
 
   const handleSelectApp = useCallback(
     async (appId: string, assistantProfile?: WorkbenchAssistantProfile) => {
@@ -1748,6 +1817,11 @@ export function WorkbenchPage({
         void handleTogglePinApp();
       } else if (action.type === 'export-seedapp') {
         void handleExportSeedApp();
+      } else if (action.type === 'properties') {
+        setHistoryOpen(false);
+        setThemeOpen(false);
+        setCloudOpen(false);
+        setPropertiesOpen(true);
       } else if (action.type === 'reload') {
         void handleReloadApp(action.appId);
       } else if (action.type === 'stop') {
@@ -2773,29 +2847,38 @@ export function WorkbenchPage({
           </Button>
         </div>
       )}
-      {activeApp?.cloud?.role === 'shared' && (
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-muted/40 px-3.5 py-2 text-xs">
-          <div className="flex min-w-0 items-center gap-2 text-foreground">
-            <CopyPlus size={14} className="shrink-0 text-muted-foreground" />
-            <span className="truncate">
-              {t('workbench.cloud.bannerShared', {
-                permission:
-                  activeApp.cloud.permission === 'allow_fork'
-                    ? t('workbench.cloud.bannerAllowCopy', '允许复制一份')
-                    : t('workbench.cloud.presetViewOnly', '仅查看'),
-                defaultValue: `正在使用同事分享的工作台（${
-                  activeApp.cloud.permission === 'allow_fork' ? '允许复制一份' : '仅查看'
-                } · 协作数据实时同步）`,
-              })}
-            </span>
+      {activeApp?.cloud?.role === 'shared' && (() => {
+        const sharedPermissionText =
+          activeApp.cloud.permission === 'allow_fork'
+            ? t('workbench.cloud.bannerAllowCopy', '允许复制一份')
+            : t('workbench.cloud.presetViewOnly', '仅查看');
+        const sharedOwnerName =
+          activeApp.cloud.ownerDisplayName?.trim() || activeApp.cloud.ownerUsername?.trim();
+        return (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-muted/40 px-3.5 py-2 text-xs">
+            <div className="flex min-w-0 items-center gap-2 text-foreground">
+              <CopyPlus size={14} className="shrink-0 text-muted-foreground" />
+              <span className="truncate">
+                {sharedOwnerName
+                  ? t('workbench.cloud.bannerSharedBy', {
+                      owner: sharedOwnerName,
+                      permission: sharedPermissionText,
+                      defaultValue: `正在使用 ${sharedOwnerName} 分享的工作台（${sharedPermissionText} · 协作数据实时同步）`,
+                    })
+                  : t('workbench.cloud.bannerShared', {
+                      permission: sharedPermissionText,
+                      defaultValue: `正在使用同事分享的工作台（${sharedPermissionText} · 协作数据实时同步）`,
+                    })}
+              </span>
+            </div>
+            {activeApp.cloud.permission === 'allow_fork' && (
+              <Button size="xs" onClick={() => setCloudOpen(true)}>
+                {t('workbench.cloud.copyAsMine', '复制为我的工作台')}
+              </Button>
+            )}
           </div>
-          {activeApp.cloud.permission === 'allow_fork' && (
-            <Button size="xs" onClick={() => setCloudOpen(true)}>
-              {t('workbench.cloud.copyAsMine', '复制为我的工作台')}
-            </Button>
-          )}
-        </div>
-      )}
+        );
+      })()}
 
       {activeApp?.cloud?.isFork &&
         syncStatus &&
@@ -3444,6 +3527,23 @@ export function WorkbenchPage({
           onConfirm={() => void handleConfirmImport()}
         />
       )}
+
+      <WorkbenchPropertiesDialog
+        open={Boolean(propertiesOpen && active && !showHero && activeApp)}
+        onClose={() => setPropertiesOpen(false)}
+        app={showHero ? undefined : activeApp}
+        meta={propertiesMeta}
+        metaLoading={propertiesMetaLoading}
+        cloudRefreshing={propertiesCloudRefreshing}
+        organizationName={activeOrganizationName}
+        catalog={snapshot?.catalog}
+        plugins={plugins}
+        syncStatus={syncStatus}
+        onAdoptUpstream={() => {
+          setPropertiesOpen(false);
+          void handleAdoptUpstreamWithAgent();
+        }}
+      />
 
       <WorkbenchHistoryPopover
         open={historyOpen}

@@ -274,15 +274,21 @@ describe('workbench header actions', () => {
     const pinItem = screen.getByRole('menuitem', { name: '置顶' });
     const exportItem = screen.getByRole('menuitem', { name: '导出' });
     expect(screen.queryByRole('menuitem', { name: '导出 .seedapp' })).toBeNull();
+    const propertiesItem = screen.getByRole('menuitem', { name: '属性' });
     const deleteItem = screen.getByRole('menuitem', { name: '删除' });
     expect(renameItem).toBeTruthy();
     expect(workbenchThemeItem).toBeTruthy();
     expect(pinItem).toBeTruthy();
     expect(exportItem).toBeTruthy();
+    expect(propertiesItem).toBeTruthy();
     expect(deleteItem).toBeTruthy();
 
     fireEvent.click(exportItem);
     expect(onAction).toHaveBeenLastCalledWith({ type: 'export-seedapp' });
+
+    fireEvent.click(moreBtn);
+    fireEvent.click(await screen.findByRole('menuitem', { name: '属性' }));
+    expect(onAction).toHaveBeenLastCalledWith({ type: 'properties' });
 
     fireEvent.click(moreBtn);
     fireEvent.click(await screen.findByRole('menuitem', { name: '重命名' }));

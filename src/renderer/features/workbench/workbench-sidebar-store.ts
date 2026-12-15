@@ -43,6 +43,7 @@ export type WorkbenchSidebarAction =
   | { type: 'rename' }
   | { type: 'toggle-pin' }
   | { type: 'export-seedapp' }
+  | { type: 'properties' }
   | { type: 'reload'; appId?: string }
   | { type: 'stop'; appId?: string }
   | { type: 'toggle-background-run'; appId?: string }

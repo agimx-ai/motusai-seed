@@ -96,6 +96,47 @@ if (!parentPort) throw new Error('Workbench Runtime requires an Electron utility
 const emit = (event: WorkbenchRuntimeEvent) => parentPort.postMessage(event);
 const pendingHost = new Map<string, { resolve(value: unknown): void; reject(error: Error): void }>();
 
+function normalizeCloudOptionalText(value: unknown): string | null | undefined {
+  if (value === undefined) return undefined;
+  if (value === null) return null;
+  if (typeof value !== 'string') return undefined;
+  const trimmed = value.trim();
+  return trimmed || null;
+}
+
+function normalizeCloudOptionalSeq(value: unknown): number | null | undefined {
+  if (value === undefined) return undefined;
+  if (value === null) return null;
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) return undefined;
+  return Math.trunc(value);
+}
+
+type RemoteCloudProvenanceInput = {
+  owner_display_name?: unknown;
+  owner_username?: unknown;
+  upstream_owner_display_name?: unknown;
+  upstream_owner_username?: unknown;
+  forked_from_commit_seq?: unknown;
+  last_synced_upstream_seq?: unknown;
+};
+
+function extractCloudProvenance(wb: RemoteCloudProvenanceInput | null | undefined) {
+  const ownerDisplayName = normalizeCloudOptionalText(wb?.owner_display_name);
+  const ownerUsername = normalizeCloudOptionalText(wb?.owner_username);
+  const upstreamOwnerDisplayName = normalizeCloudOptionalText(wb?.upstream_owner_display_name);
+  const upstreamOwnerUsername = normalizeCloudOptionalText(wb?.upstream_owner_username);
+  const forkedFromCommitSeq = normalizeCloudOptionalSeq(wb?.forked_from_commit_seq);
+  const lastSyncedUpstreamSeq = normalizeCloudOptionalSeq(wb?.last_synced_upstream_seq);
+  return {
+    ...(ownerDisplayName !== undefined ? { ownerDisplayName } : {}),
+    ...(ownerUsername !== undefined ? { ownerUsername } : {}),
+    ...(upstreamOwnerDisplayName !== undefined ? { upstreamOwnerDisplayName } : {}),
+    ...(upstreamOwnerUsername !== undefined ? { upstreamOwnerUsername } : {}),
+    ...(forkedFromCommitSeq !== undefined ? { forkedFromCommitSeq } : {}),
+    ...(lastSyncedUpstreamSeq !== undefined ? { lastSyncedUpstreamSeq } : {}),
+  };
+}
+
 function invokeHost(service: string, args: Record<string, unknown>): Promise<unknown> {
   const requestId = randomUUID();
   return new Promise<unknown>((resolvePromise, rejectPromise) => {
@@ -2129,6 +2170,12 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
             upstream_workbench_id?: string | null;
             upstream_title?: string | null;
             upstream_alive?: boolean;
+            owner_display_name?: string | null;
+            owner_username?: string | null;
+            upstream_owner_display_name?: string | null;
+            upstream_owner_username?: string | null;
+            forked_from_commit_seq?: number | null;
+            last_synced_upstream_seq?: number | null;
           };
         };
         const cloudBinding: WorkbenchCloudBinding = {
@@ -2143,6 +2190,7 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
           upstreamWorkbenchId: created.workbench.upstream_workbench_id ?? null,
           upstreamTitle: created.workbench.upstream_title ?? null,
           upstreamAlive: created.workbench.upstream_alive,
+          ...extractCloudProvenance(created.workbench),
           publishedTreeHash: localTreeHash,
           ...(created.web_url ? { webUrl: created.web_url } : {}),
           ...(targetProviderId ? { providerPluginId: targetProviderId } : {}),
@@ -2399,6 +2447,12 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
           upstream_workbench_id?: string | null;
           upstream_title?: string | null;
           upstream_alive?: boolean;
+          owner_display_name?: string | null;
+          owner_username?: string | null;
+          upstream_owner_display_name?: string | null;
+          upstream_owner_username?: string | null;
+          forked_from_commit_seq?: number | null;
+          last_synced_upstream_seq?: number | null;
           access?: {
             role: 'owner' | 'shared';
             permission: 'owner' | 'view_only' | 'allow_fork';
@@ -2493,6 +2547,7 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
         upstreamWorkbenchId: detail.workbench.upstream_workbench_id ?? null,
         upstreamTitle: detail.workbench.upstream_title ?? null,
         upstreamAlive: detail.workbench.upstream_alive,
+        ...extractCloudProvenance(detail.workbench),
         publishedTreeHash: computeWorkbenchTreeHash(syncedFiles),
         ...(detail.web_url ? { webUrl: detail.web_url } : {}),
         ...(targetProviderId ? { providerPluginId: targetProviderId } : {}),
@@ -2517,7 +2572,7 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
       const appId = assertAppId(operation.appId);
       const manifest = await readWorkbenchManifest(rootDir);
       const entry = manifest.apps.find((item) => item.id === appId);
-      if (!entry?.cloud || entry.cloud.role === 'owner') {
+      if (!entry?.cloud || (!operation.includeOwner && entry.cloud.role === 'owner')) {
         return { updated: false, cloud: entry?.cloud ?? null };
       }
       if (!(await isCloudAvailable())) {
@@ -2530,6 +2585,17 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
       )) as {
         web_url?: string;
         workbench?: {
+          head_seq?: number;
+          is_fork?: boolean;
+          upstream_workbench_id?: string | null;
+          upstream_title?: string | null;
+          upstream_alive?: boolean;
+          owner_display_name?: string | null;
+          owner_username?: string | null;
+          upstream_owner_display_name?: string | null;
+          upstream_owner_username?: string | null;
+          forked_from_commit_seq?: number | null;
+          last_synced_upstream_seq?: number | null;
           access?: {
             role?: 'owner' | 'shared';
             permission?: 'owner' | 'view_only' | 'allow_fork';
@@ -2537,16 +2603,57 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
           };
         };
       };
-      const access = detail?.workbench?.access;
+      const wb = detail?.workbench;
+      const access = wb?.access;
       const nextRole = access?.role ?? entry.cloud.role;
       const nextPermission = access?.permission ?? entry.cloud.permission;
       const nextDataAccess = access?.data_access ?? entry.cloud.dataAccess;
       const nextWebUrl = detail?.web_url ?? entry.cloud.webUrl;
+      const nextHeadSeq = typeof wb?.head_seq === 'number' && Number.isFinite(wb.head_seq) ? wb.head_seq : entry.cloud.headSeq;
+      const nextIsFork = typeof wb?.is_fork === 'boolean' ? wb.is_fork : entry.cloud.isFork;
+      const nextUpstreamWorkbenchId =
+        wb?.upstream_workbench_id !== undefined ? wb.upstream_workbench_id : entry.cloud.upstreamWorkbenchId;
+      const nextUpstreamTitle =
+        wb?.upstream_title !== undefined ? wb.upstream_title : entry.cloud.upstreamTitle;
+      const nextUpstreamAlive =
+        wb?.upstream_alive !== undefined ? wb.upstream_alive : entry.cloud.upstreamAlive;
+      const provenance = extractCloudProvenance(wb);
+      const nextOwnerDisplayName =
+        provenance.ownerDisplayName !== undefined ? provenance.ownerDisplayName : entry.cloud.ownerDisplayName;
+      const nextOwnerUsername =
+        provenance.ownerUsername !== undefined ? provenance.ownerUsername : entry.cloud.ownerUsername;
+      const nextUpstreamOwnerDisplayName =
+        provenance.upstreamOwnerDisplayName !== undefined
+          ? provenance.upstreamOwnerDisplayName
+          : entry.cloud.upstreamOwnerDisplayName;
+      const nextUpstreamOwnerUsername =
+        provenance.upstreamOwnerUsername !== undefined
+          ? provenance.upstreamOwnerUsername
+          : entry.cloud.upstreamOwnerUsername;
+      const nextForkedFromCommitSeq =
+        provenance.forkedFromCommitSeq !== undefined
+          ? provenance.forkedFromCommitSeq
+          : entry.cloud.forkedFromCommitSeq;
+      const nextLastSyncedUpstreamSeq =
+        provenance.lastSyncedUpstreamSeq !== undefined
+          ? provenance.lastSyncedUpstreamSeq
+          : entry.cloud.lastSyncedUpstreamSeq;
       const changed =
         nextRole !== entry.cloud.role ||
         nextPermission !== entry.cloud.permission ||
         nextDataAccess !== entry.cloud.dataAccess ||
-        nextWebUrl !== entry.cloud.webUrl;
+        nextWebUrl !== entry.cloud.webUrl ||
+        nextHeadSeq !== entry.cloud.headSeq ||
+        nextIsFork !== entry.cloud.isFork ||
+        nextUpstreamWorkbenchId !== entry.cloud.upstreamWorkbenchId ||
+        nextUpstreamTitle !== entry.cloud.upstreamTitle ||
+        nextUpstreamAlive !== entry.cloud.upstreamAlive ||
+        nextOwnerDisplayName !== entry.cloud.ownerDisplayName ||
+        nextOwnerUsername !== entry.cloud.ownerUsername ||
+        nextUpstreamOwnerDisplayName !== entry.cloud.upstreamOwnerDisplayName ||
+        nextUpstreamOwnerUsername !== entry.cloud.upstreamOwnerUsername ||
+        nextForkedFromCommitSeq !== entry.cloud.forkedFromCommitSeq ||
+        nextLastSyncedUpstreamSeq !== entry.cloud.lastSyncedUpstreamSeq;
       if (!changed) {
         return { updated: false, cloud: entry.cloud };
       }
@@ -2560,6 +2667,19 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
         role: nextRole,
         permission: nextPermission,
         dataAccess: nextDataAccess,
+        headSeq: nextHeadSeq,
+        isFork: nextIsFork,
+        ...(nextUpstreamWorkbenchId !== undefined ? { upstreamWorkbenchId: nextUpstreamWorkbenchId } : {}),
+        ...(nextUpstreamTitle !== undefined ? { upstreamTitle: nextUpstreamTitle } : {}),
+        ...(nextUpstreamAlive !== undefined ? { upstreamAlive: nextUpstreamAlive } : {}),
+        ...(nextOwnerDisplayName !== undefined ? { ownerDisplayName: nextOwnerDisplayName } : {}),
+        ...(nextOwnerUsername !== undefined ? { ownerUsername: nextOwnerUsername } : {}),
+        ...(nextUpstreamOwnerDisplayName !== undefined
+          ? { upstreamOwnerDisplayName: nextUpstreamOwnerDisplayName }
+          : {}),
+        ...(nextUpstreamOwnerUsername !== undefined ? { upstreamOwnerUsername: nextUpstreamOwnerUsername } : {}),
+        ...(nextForkedFromCommitSeq !== undefined ? { forkedFromCommitSeq: nextForkedFromCommitSeq } : {}),
+        ...(nextLastSyncedUpstreamSeq !== undefined ? { lastSyncedUpstreamSeq: nextLastSyncedUpstreamSeq } : {}),
         ...(nextWebUrl ? { webUrl: nextWebUrl } : {}),
       };
       freshManifest.apps = freshManifest.apps.map((item) =>

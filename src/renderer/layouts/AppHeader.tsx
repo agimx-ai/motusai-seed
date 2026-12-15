@@ -1,4 +1,4 @@
-import { Check, ChevronLeft, ChevronRight, Cloud, CloudUpload, Download, History, MoreHorizontal, Palette, Pencil, Pin, PinOff, Plus, Radio, RotateCw, Square, Trash2, Users, icons } from 'lucide-react';
+import { Check, ChevronLeft, ChevronRight, Cloud, CloudUpload, Download, History, Info, MoreHorizontal, Palette, Pencil, Pin, PinOff, Plus, Radio, RotateCw, Square, Trash2, Users, icons } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Fragment, useRef, useSyncExternalStore, type ReactNode, type Ref } from 'react';
 import type { SeedCatalogPlugin, SeedInstalledPlugin } from '../../shared/contracts';
@@ -223,6 +223,12 @@ export function AppHeader({
           onSelect={() => workbenchSidebar.dispatchAction({ type: 'export-seedapp' })}
         >
           {t('workbench.header.exportSeedApp', '导出')}
+        </DropdownMenuItem>
+        <DropdownMenuItem
+          icon={<Info size={14} strokeWidth={1.8} aria-hidden="true" />}
+          onSelect={() => workbenchSidebar.dispatchAction({ type: 'properties' })}
+        >
+          {t('workbench.header.properties', '属性')}
         </DropdownMenuItem>
         <DropdownMenuSeparator />
         <DropdownMenuItem

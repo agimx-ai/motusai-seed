@@ -136,7 +136,12 @@ export const DropdownMenuContent = forwardRef<
         side={side}
         sideOffset={sideOffset}
         className={cn(
-          'z-50 min-w-[168px] rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-lg outline-none',
+          'z-50 min-w-[168px] rounded-[14px] p-1.5 text-popover-foreground outline-none',
+          'backdrop-blur-[24px] backdrop-saturate-[1.85] dark:backdrop-saturate-[1.75]',
+          'bg-[linear-gradient(180deg,rgba(255,255,255,0.88)_0%,rgba(250,252,255,0.80)_52%,rgba(255,255,255,0.86)_100%)]',
+          'dark:bg-[linear-gradient(180deg,rgba(36,38,44,0.88)_0%,rgba(26,28,34,0.80)_55%,rgba(32,34,40,0.86)_100%)]',
+          'shadow-[inset_0_1px_0_rgba(255,255,255,0.94),inset_0_0_0_1px_rgba(255,255,255,0.52),0_0_0_0.5px_rgba(15,23,42,0.11),0_14px_34px_-8px_rgba(15,23,42,0.16),0_4px_12px_-2px_rgba(15,23,42,0.06)]',
+          'dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.16),inset_0_0_0_1px_rgba(255,255,255,0.07),0_0_0_0.5px_rgba(255,255,255,0.18),0_18px_42px_-8px_rgba(0,0,0,0.52),0_4px_14px_-2px_rgba(0,0,0,0.30)]',
           className,
         )}
         {...props}
@@ -157,7 +162,13 @@ export function DropdownMenuLabel({ className, ...props }: ComponentProps<'div'>
 }
 
 export function DropdownMenuSeparator({ className, ...props }: ComponentProps<'div'>) {
-  return <div role="separator" className={cn('-mx-1 my-1 h-px bg-border', className)} {...props} />;
+  return (
+    <div
+      role="separator"
+      className={cn('mx-1.5 my-1 h-px bg-black/[0.08] dark:bg-white/[0.10]', className)}
+      {...props}
+    />
+  );
 }
 
 export function DropdownMenuItem({
@@ -195,11 +206,11 @@ export function DropdownMenuItem({
         }
       }}
       className={cn(
-        'flex min-h-8 w-full cursor-pointer items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-[13px] leading-5 transition-colors outline-none select-none',
+        'flex min-h-8 w-full cursor-pointer items-center gap-2 rounded-[9px] px-2.5 py-1.5 text-left text-[13px] leading-5 transition-colors outline-none select-none',
         'disabled:pointer-events-none disabled:opacity-50',
         destructive
           ? 'text-destructive hover:bg-destructive/10 focus-visible:bg-destructive/10'
-          : 'text-popover-foreground hover:bg-accent hover:text-accent-foreground focus-visible:bg-accent focus-visible:text-accent-foreground',
+          : 'text-popover-foreground hover:bg-black/[0.055] focus-visible:bg-black/[0.055] dark:hover:bg-white/[0.10] dark:focus-visible:bg-white/[0.10]',
         className,
       )}
       {...rest}
