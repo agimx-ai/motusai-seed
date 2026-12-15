@@ -1329,7 +1329,7 @@
       "upstreamWorkbenchLabel": "上游工作台",
       "upstreamDeletedTag": "上游已删除",
       "upstreamAuthorLabel": "上游作者",
-      "forkStatusLabel": "Fork 基线与状态",
+      "forkStatusLabel": "上游版本与状态",
       "forkedFromSeq": "基于上游 #{{seq}} 复制",
       "aheadBehind": "领先 {{ahead}} · 落后 {{behind}}",
       "syncUpdatesAction": "同步更新",

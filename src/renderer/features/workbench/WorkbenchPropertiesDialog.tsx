@@ -501,7 +501,7 @@ export function WorkbenchPropertiesDialog({
                     <span className="break-words">{upstreamAuthor}</span>
                   </PropertyRow>
                   {(forkedFromSeq !== null || syncStatus) && (
-                    <PropertyRow label={t('workbench.propertiesModal.forkStatusLabel', 'Fork 基线与状态')}>
+                    <PropertyRow label={t('workbench.propertiesModal.forkStatusLabel', '上游版本与状态')}>
                       <div className="flex flex-wrap items-center justify-end gap-1.5">
                         <span className="break-words">
                           {[
