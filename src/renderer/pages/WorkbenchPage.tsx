@@ -11,7 +11,7 @@ import { AnimatePresence, LayoutGroup } from 'motion/react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from '@motus-ai/seed-sdk';
-import { Button, Input, Tooltip, useReducedMotion } from '@motus-ai/seed-sdk/react';
+import { Button, DialogContent, DialogDescription, DialogRoot, DialogTitle, Input, Tooltip, useReducedMotion } from '@motus-ai/seed-sdk/react';
 import type {
   SeedAppImportInspection,
   WorkbenchAppMeta,
@@ -3444,97 +3444,98 @@ export function WorkbenchPage({
 
       {/* Rename Workbench App Modal */}
       {renameDraft && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
-          role="dialog"
-          aria-modal="true"
-          aria-label={t('workbench.actions.renameTitle', '重命名工作台名称')}
-          onClick={() => {
-            if (!renaming) setRenameDraft(null);
-          }}
-        >
-          <form
-            className="w-full max-w-sm rounded-2xl border border-border bg-card p-5 shadow-xl"
-            onClick={(event) => event.stopPropagation()}
-            onSubmit={(event) => {
-              event.preventDefault();
-              void handleConfirmRename();
-            }}
+        <DialogRoot open onOpenChange={(open) => { if (!open && !renaming) setRenameDraft(null); }}>
+          <DialogContent
+            hideClose
+            aria-describedby={undefined}
+            className="max-w-sm gap-0 rounded-2xl bg-card p-5 shadow-xl"
+            onEscapeKeyDown={(event) => { if (renaming) event.preventDefault(); }}
+            onPointerDownOutside={(event) => { if (renaming) event.preventDefault(); }}
+          >
+            <form
+              onSubmit={(event) => {
+                event.preventDefault();
+                void handleConfirmRename();
+              }}
+            >
+              <div className="flex items-center justify-between">
+                <DialogTitle className="m-0 text-sm font-semibold text-foreground">
+                  {t('workbench.actions.renameTitle', '重命名工作台名称')}
+                </DialogTitle>
+                <button
+                  type="button"
+                  disabled={renaming}
+                  onClick={() => setRenameDraft(null)}
+                  aria-label={t('workbench.actions.close', '关闭')}
+                  className="rounded-md p-1 text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"
+                >
+                  <X size={15} />
+                </button>
+              </div>
+              <div className="mt-3">
+                <Input
+                  type="text"
+                  autoFocus
+                  maxLength={80}
+                  disabled={renaming}
+                  value={renameDraft.name}
+                  onChange={(event) =>
+                    setRenameDraft((prev) => (prev ? { ...prev, name: event.target.value } : null))
+                  }
+                  placeholder={t('workbench.actions.renamePlaceholder', '输入工作台名称')}
+                />
+              </div>
+              <div className="mt-4 flex justify-end gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={renaming}
+                  onClick={() => setRenameDraft(null)}
+                >
+                  {t('workbench.actions.cancel', '取消')}
+                </Button>
+                <Button
+                  type="submit"
+                  size="sm"
+                  disabled={renaming || !renameDraft.name.trim()}
+                >
+                  {renaming
+                    ? t('workbench.actions.saving', '保存中…')
+                    : t('workbench.actions.save', '保存')}
+                </Button>
+              </div>
+            </form>
+          </DialogContent>
+        </DialogRoot>
+      )}
+
+      {/* Delete Cloud/Draft Workbench Confirmation Modal */}
+      {deleteConfirmDraft && (
+        <DialogRoot open onOpenChange={(open) => { if (!open && !deletingApp) setDeleteConfirmDraft(null); }}>
+          <DialogContent
+            hideClose
+            className="max-w-md gap-0 rounded-2xl bg-card p-5 shadow-xl"
+            onEscapeKeyDown={(event) => { if (deletingApp) event.preventDefault(); }}
+            onPointerDownOutside={(event) => event.preventDefault()}
           >
             <div className="flex items-center justify-between">
-              <h3 className="m-0 text-sm font-semibold text-foreground">
-                {t('workbench.actions.renameTitle', '重命名工作台名称')}
-              </h3>
+              <DialogTitle className="m-0 text-sm font-semibold text-foreground">
+                {t('workbench.deleteConfirmTitle', '删除工作台')}
+              </DialogTitle>
               <button
                 type="button"
-                disabled={renaming}
-                onClick={() => setRenameDraft(null)}
+                onClick={() => setDeleteConfirmDraft(null)}
+                disabled={deletingApp}
                 aria-label={t('workbench.actions.close', '关闭')}
                 className="rounded-md p-1 text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"
               >
                 <X size={15} />
               </button>
             </div>
-            <div className="mt-3">
-              <Input
-                type="text"
-                autoFocus
-                maxLength={80}
-                disabled={renaming}
-                value={renameDraft.name}
-                onChange={(event) =>
-                  setRenameDraft((prev) => (prev ? { ...prev, name: event.target.value } : null))
-                }
-                placeholder={t('workbench.actions.renamePlaceholder', '输入工作台名称')}
-              />
-            </div>
-            <div className="mt-4 flex justify-end gap-2">
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                disabled={renaming}
-                onClick={() => setRenameDraft(null)}
-              >
-                {t('workbench.actions.cancel', '取消')}
-              </Button>
-              <Button
-                type="submit"
-                size="sm"
-                disabled={renaming || !renameDraft.name.trim()}
-              >
-                {renaming
-                  ? t('workbench.actions.saving', '保存中…')
-                  : t('workbench.actions.save', '保存')}
-              </Button>
-            </div>
-          </form>
-        </div>
-      )}
-
-      {/* Delete Cloud/Draft Workbench Confirmation Modal */}
-      {deleteConfirmDraft && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
-          role="dialog"
-          aria-modal="true"
-        >
-          <div className="w-full max-w-md rounded-2xl border border-border bg-card p-5 shadow-xl">
-            <div className="flex items-center justify-between">
-              <h3 className="m-0 text-sm font-semibold text-foreground">
-                {t('workbench.deleteConfirmTitle', '删除工作台')}
-              </h3>
-              <button
-                type="button"
-                onClick={() => !deletingApp && setDeleteConfirmDraft(null)}
-                className="rounded-md p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
-              >
-                <X size={15} />
-              </button>
-            </div>
-            <p className="mt-2 text-xs text-muted-foreground">
+            <DialogDescription className="mt-2 text-xs text-muted-foreground">
               {t('workbench.deleteConfirm', { name: deleteConfirmDraft.name })}
-            </p>
+            </DialogDescription>
             <label className="mt-3 flex cursor-pointer items-center gap-2 rounded-lg border border-border bg-background px-3 py-2 text-xs text-foreground">
               <input
                 type="checkbox"
@@ -3580,8 +3581,8 @@ export function WorkbenchPage({
                 <span>{t('workbench.actions.deleteConfirmButton', '确认删除')}</span>
               </Button>
             </div>
-          </div>
-        </div>
+          </DialogContent>
+        </DialogRoot>
       )}
 
       {importDraft && (

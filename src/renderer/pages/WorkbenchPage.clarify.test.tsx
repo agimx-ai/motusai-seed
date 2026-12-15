@@ -83,6 +83,10 @@ vi.mock('../features/workbench/WorkbenchCloudModal', () => ({
   WorkbenchCloudModal: () => null,
 }));
 
+vi.mock('../features/workbench/WorkbenchPropertiesDialog', () => ({
+  WorkbenchPropertiesDialog: () => null,
+}));
+
 vi.mock('../features/workbench/WorkbenchHistoryPopover', () => ({
   WorkbenchHistoryPopover: () => null,
 }));

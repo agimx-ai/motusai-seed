@@ -96,6 +96,10 @@ vi.mock('../features/workbench/WorkbenchCloudModal', () => ({
   WorkbenchCloudModal: () => null,
 }));
 
+vi.mock('../features/workbench/WorkbenchPropertiesDialog', () => ({
+  WorkbenchPropertiesDialog: () => null,
+}));
+
 vi.mock('../features/workbench/WorkbenchHistoryPopover', () => ({
   WorkbenchHistoryPopover: () => null,
 }));
@@ -114,8 +118,11 @@ function makeApps(count: number) {
   }));
 }
 
-function setupKeepAliveBridge(initialCount: number) {
-  let apps = makeApps(initialCount);
+function setupKeepAliveBridge(initialCount: number, ownedCloud = false) {
+  let apps = makeApps(initialCount).map((app) => ({
+    ...app,
+    ...(ownedCloud ? { cloud: { workbenchId: 'cloud-1', role: 'owner' } } : {}),
+  }));
   let activeAppId = apps[0]?.id ?? '';
 
   const workbenchCall = vi.fn(async (req: { type: string; appId?: string }) => {
@@ -193,6 +200,55 @@ describe('WorkbenchPage bounded per-app iframe keep-alive', () => {
     cleanup();
     vi.restoreAllMocks();
     workbenchSidebar.resetForTest();
+  });
+
+  it.each(['rename', 'delete'] as const)('portals the %s dialog outside the workbench stacking context and dismisses safely with Escape', async (action) => {
+    const { workbenchCall } = setupKeepAliveBridge(1, true);
+    const i18n = i18next.createInstance();
+    void i18n.init({ lng: 'zh-CN', defaultNS: 'app', resources: seedI18nResources, initAsync: false });
+    const { container } = render(
+      <I18nextProvider i18n={i18n}>
+        <div style={{ position: 'relative', zIndex: 10 }}>
+          <WorkbenchPage resolvedTheme="light" />
+        </div>
+      </I18nextProvider>,
+    );
+    await waitFor(() => expect(screen.getByTestId('mock-sandbox-app-1')).toBeTruthy());
+    act(() => workbenchSidebar.dispatchAction({ type: action }));
+    const dialog = await screen.findByRole('dialog');
+    expect(container.contains(dialog)).toBe(false);
+    expect(dialog.parentElement).toBe(document.body);
+    expect(dialog.contains(document.activeElement)).toBe(true);
+    if (action === 'delete') expect(screen.getByRole<HTMLInputElement>('checkbox').checked).toBe(true);
+    fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(workbenchCall.mock.calls.some(([request]) => request.type === 'app.delete' || request.type === 'app.update')).toBe(false);
+  });
+
+  it('keeps the delete dialog open while deleting and passes the selected cloud cleanup option', async () => {
+    const { workbenchCall } = setupKeepAliveBridge(1, true);
+    const original = workbenchCall.getMockImplementation()!;
+    let finishDelete!: () => void;
+    const pendingDelete = new Promise<void>((resolve) => { finishDelete = resolve; });
+    workbenchCall.mockImplementation(async (request) => {
+      if (request.type === 'app.delete') await pendingDelete;
+      return original(request);
+    });
+    const i18n = i18next.createInstance();
+    void i18n.init({ lng: 'zh-CN', defaultNS: 'app', resources: seedI18nResources, initAsync: false });
+    render(<I18nextProvider i18n={i18n}><WorkbenchPage resolvedTheme="light" /></I18nextProvider>);
+    await waitFor(() => expect(screen.getByTestId('mock-sandbox-app-1')).toBeTruthy());
+    act(() => workbenchSidebar.dispatchAction({ type: 'delete' }));
+    await screen.findByRole('dialog');
+    fireEvent.click(screen.getByRole('checkbox'));
+    fireEvent.click(screen.getByRole('button', { name: '确认删除' }));
+    expect(workbenchCall).toHaveBeenCalledWith(expect.objectContaining({ type: 'app.delete', appId: 'app-1', dropManagedCollections: false }));
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: '取消' }).disabled).toBe(true);
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: '关闭' }).disabled).toBe(true);
+    fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+    expect(screen.getByRole('dialog')).toBeTruthy();
+    await act(async () => finishDelete());
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   });
 
   it('caps grace-suspended workbench iframes at MAX_GRACE_SUSPENDED_APPS across 9 switches and Hero transitions without remounting kept frames', async () => {
