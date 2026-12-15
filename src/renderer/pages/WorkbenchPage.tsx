@@ -1142,24 +1142,79 @@ export function WorkbenchPage({
     void refreshSyncStatus();
   }, [refreshSyncStatus]);
 
+  const lastSharedSyncAtRef = useRef<Record<string, number>>({});
+
+  const syncSharedWorkbench = useCallback(
+    async (
+      targetAppId: string,
+      options?: { notifyOnUpdate?: boolean; reloadFrame?: boolean },
+    ): Promise<{ updated?: boolean; codeUpdated?: boolean; headSeq?: number } | null> => {
+      if (!targetAppId || !window.motusSeed) return null;
+      lastSharedSyncAtRef.current[targetAppId] = Date.now();
+      try {
+        const res = await window.motusSeed.workbenchCall<{
+          updated?: boolean;
+          codeUpdated?: boolean;
+          headSeq?: number;
+        }>({
+          type: 'cloud.refresh_access',
+          appId: targetAppId,
+          syncCode: true,
+        });
+        if (res?.updated) {
+          await refreshSnapshot();
+        }
+        if (res?.codeUpdated) {
+          if (options?.reloadFrame !== false) {
+            setFrameReloadNonceByAppId((prev) => ({
+              ...prev,
+              [targetAppId]: (prev[targetAppId] ?? 0) + 1,
+            }));
+            await loadBundleForApp(targetAppId, 'published');
+          }
+          if (options?.notifyOnUpdate) {
+            const appName = snapshot?.manifest.apps.find((app) => app.id === targetAppId)?.name || targetAppId;
+            toast.success(
+              t('workbench.cloud.toastSharedUpdated', {
+                name: appName,
+                seq: res.headSeq ?? '',
+                defaultValue: `已自动同步「${appName}」的最新版本（#${res.headSeq ?? ''}）`,
+              }),
+            );
+          }
+        }
+        return res ?? null;
+      } catch {
+        return null;
+      }
+    },
+    [loadBundleForApp, refreshSnapshot, snapshot?.manifest.apps, t],
+  );
+
   useEffect(() => {
     if (!active || activeApp?.cloud?.role !== 'shared') return;
+    const targetAppId = activeApp.id;
     let cancelled = false;
-    void window.motusSeed
-      .workbenchCall<{ updated?: boolean }>({
-        type: 'cloud.refresh_access',
-        appId: activeApp.id,
-      })
-      .then((res) => {
-        if (!cancelled && res?.updated) {
-          void refreshSnapshot();
-        }
-      })
-      .catch(() => undefined);
+    void syncSharedWorkbench(targetAppId, { notifyOnUpdate: true, reloadFrame: true }).then((res) => {
+      if (cancelled) return res;
+      return res;
+    });
     return () => {
       cancelled = true;
     };
-  }, [active, activeApp?.id, activeApp?.cloud?.role, activeApp?.cloud?.workbenchId, refreshSnapshot]);
+  }, [active, activeApp?.id, activeApp?.cloud?.role, activeApp?.cloud?.workbenchId, syncSharedWorkbench]);
+
+  useEffect(() => {
+    if (!active || activeApp?.cloud?.role !== 'shared' || !activeApp?.id) return;
+    const targetAppId = activeApp.id;
+    const onFocus = () => {
+      const last = lastSharedSyncAtRef.current[targetAppId] ?? 0;
+      if (Date.now() - last < 5000) return;
+      void syncSharedWorkbench(targetAppId, { notifyOnUpdate: true, reloadFrame: true });
+    };
+    window.addEventListener('focus', onFocus);
+    return () => window.removeEventListener('focus', onFocus);
+  }, [active, activeApp?.id, activeApp?.cloud?.role, activeApp?.cloud?.workbenchId, syncSharedWorkbench]);
 
   useEffect(() => {
     if (!propertiesOpen || !activeApp?.id || !window.motusSeed) {
@@ -1195,6 +1250,7 @@ export function WorkbenchPage({
           type: 'cloud.refresh_access',
           appId: targetAppId,
           includeOwner: true,
+          syncCode: false,
         })
         .then((res) => {
           if (!cancelled && res?.updated) {
@@ -1448,6 +1504,10 @@ export function WorkbenchPage({
 
   const handleExportSeedApp = useCallback(async () => {
     if (!activeApp) return;
+    if (activeApp.cloud?.role === 'shared' && activeApp.cloud.permission === 'view_only') {
+      toast.info(t('workbench.cloud.exportForbiddenViewOnly', '该工作台仅支持查看，暂不支持导出应用包'));
+      return;
+    }
     try {
       const outputFile = await window.motusSeed.workbenchSaveSeedAppFile?.(`${activeApp.name || activeApp.id}.seedapp`);
       if (!outputFile) return;
@@ -1590,7 +1650,12 @@ export function WorkbenchPage({
       const id = targetAppId || activeAppId;
       if (!id) return;
       suppressedRestoreIdsRef.current.delete(id);
-      const appName = snapshot?.manifest.apps.find((app) => app.id === id)?.name || id;
+      const targetEntry = snapshot?.manifest.apps.find((app) => app.id === id);
+      const appName = targetEntry?.name || id;
+      const syncRes =
+        targetEntry?.cloud?.role === 'shared'
+          ? await syncSharedWorkbench(id, { notifyOnUpdate: false, reloadFrame: false })
+          : null;
       setRuntimeErrorsByAppId((prev) => {
         if (!(id in prev)) return prev;
         const next = { ...prev };
@@ -1608,14 +1673,24 @@ export function WorkbenchPage({
         id === activeAppId ? workbenchSidebar.snapshot().editMode : workbenchSidebar.isAppEditing(id);
       const source: 'published' | 'staging' = preferStaging ? 'staging' : 'published';
       await loadBundleForApp(id, source, source === 'staging' ? { fallbackToPublished: true } : undefined);
-      toast.success(
-        t('workbench.actions.toastReloaded', {
-          name: appName,
-          defaultValue: `已重新加载「${appName}」`,
-        }),
-      );
+      if (syncRes?.codeUpdated && syncRes.headSeq) {
+        toast.success(
+          t('workbench.actions.toastReloadedWithUpdate', {
+            name: appName,
+            seq: syncRes.headSeq,
+            defaultValue: `已更新至 #${syncRes.headSeq} 并重新加载「${appName}」`,
+          }),
+        );
+      } else {
+        toast.success(
+          t('workbench.actions.toastReloaded', {
+            name: appName,
+            defaultValue: `已重新加载「${appName}」`,
+          }),
+        );
+      }
     },
-    [activeAppId, creatingNew, loadBundleForApp, snapshot?.manifest.apps, t],
+    [activeAppId, creatingNew, loadBundleForApp, snapshot?.manifest.apps, syncSharedWorkbench, t],
   );
 
   const handleStopApp = useCallback(
@@ -1687,6 +1762,18 @@ export function WorkbenchPage({
   );
 
   const enterEditMode = useCallback(() => {
+    if (activeApp?.cloud?.role === 'shared') {
+      if (activeApp.cloud.permission === 'allow_fork') {
+        toast.info(t('workbench.cloud.editRequiresCopy', '该工作台由同事分享，请先复制为我的工作台后再编辑'));
+        setHistoryOpen(false);
+        setThemeOpen(false);
+        setPropertiesOpen(false);
+        setCloudOpen(true);
+      } else {
+        toast.info(t('workbench.cloud.editForbiddenShared', '该工作台由同事分享，暂不支持编辑'));
+      }
+      return;
+    }
     setBuilderExitMounted(false);
     if (copilotDocked && copilotOpen && !reducedMotion) {
       setCopilotExitMounted(true);
@@ -1702,7 +1789,7 @@ export function WorkbenchPage({
       workbenchSidebar.setAppEditing(activeAppId, true);
       void loadBundleForApp(activeAppId, 'staging');
     }
-  }, [activeAppId, copilotDocked, copilotOpen, loadBundleForApp, reducedMotion]);
+  }, [activeApp?.cloud?.permission, activeApp?.cloud?.role, activeAppId, copilotDocked, copilotOpen, loadBundleForApp, reducedMotion, t]);
 
   const exitEditMode = useCallback(() => {
     pendingAskCheckSeqRef.current += 1;
@@ -1727,6 +1814,12 @@ export function WorkbenchPage({
       void loadBundleForApp(activeAppId, 'published');
     }
   }, [activeAppId, builderPanelOpen, loadBundleForApp, reducedMotion]);
+
+  useEffect(() => {
+    if (editMode && activeApp?.cloud?.role === 'shared') {
+      exitEditMode();
+    }
+  }, [activeApp?.cloud?.role, editMode, exitEditMode]);
 
   const isEditStageActive = editMode || Boolean(activeInitialBuild);
 
@@ -2853,38 +2946,6 @@ export function WorkbenchPage({
           </Button>
         </div>
       )}
-      {activeApp?.cloud?.role === 'shared' && (() => {
-        const sharedPermissionText =
-          activeApp.cloud.permission === 'allow_fork'
-            ? t('workbench.cloud.bannerAllowCopy', '允许复制一份')
-            : t('workbench.cloud.presetViewOnly', '仅查看');
-        const sharedOwnerName =
-          activeApp.cloud.ownerDisplayName?.trim() || activeApp.cloud.ownerUsername?.trim();
-        return (
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-muted/40 px-3.5 py-2 text-xs">
-            <div className="flex min-w-0 items-center gap-2 text-foreground">
-              <CopyPlus size={14} className="shrink-0 text-muted-foreground" />
-              <span className="truncate">
-                {sharedOwnerName
-                  ? t('workbench.cloud.bannerSharedBy', {
-                      owner: sharedOwnerName,
-                      permission: sharedPermissionText,
-                      defaultValue: `正在使用 ${sharedOwnerName} 分享的工作台（${sharedPermissionText} · 协作数据实时同步）`,
-                    })
-                  : t('workbench.cloud.bannerShared', {
-                      permission: sharedPermissionText,
-                      defaultValue: `正在使用同事分享的工作台（${sharedPermissionText} · 协作数据实时同步）`,
-                    })}
-              </span>
-            </div>
-            {activeApp.cloud.permission === 'allow_fork' && (
-              <Button size="xs" onClick={() => setCloudOpen(true)}>
-                {t('workbench.cloud.copyAsMine', '复制为我的工作台')}
-              </Button>
-            )}
-          </div>
-        );
-      })()}
 
       {activeApp?.cloud?.isFork &&
         syncStatus &&

@@ -1128,6 +1128,7 @@
       "notConnectedTitle": "尚未登录 {{name}}",
       "notConnectedDesc": "请前往左侧「插件 → {{name}}」点击「登录并连接」完成授权",
       "sharedPreviewTitle": "正在使用同事分享的工作台",
+      "sharedPreviewTitleBy": "正在使用 {{owner}} 分享的工作台",
       "sharedPreviewDesc": "当前数据与原工作台实时同步。如需按自己习惯调整界面，可复制一份归你所有，原工作台删除也不受影响",
       "copyAsMine": "复制为我的工作台",
       "unpublishedDesc": "发布到企业云端后，即可分享给同事使用或复制，并支持多人实时协作数据",
@@ -1233,7 +1234,11 @@
       "toastUpstreamAlreadySynced": "本地已包含原工作台的最新更新，可在右上角点击「发布更新」同步到云端",
       "bannerDismiss": "忽略",
       "defaultOriginalTitle": "原工作台",
-      "toastUpstreamDismissed": "已忽略原工作台的本次更新提醒"
+      "toastUpstreamDismissed": "已忽略原工作台的本次更新提醒",
+      "editRequiresCopy": "该工作台由同事分享，请先复制为我的工作台后再编辑",
+      "editForbiddenShared": "该工作台由同事分享，暂不支持编辑",
+      "exportForbiddenViewOnly": "该工作台仅支持查看，暂不支持导出应用包",
+      "toastSharedUpdated": "已自动同步「{{name}}」的最新版本（#{{seq}}）"
     },
     "header": {
       "moreActions": "更多操作",
@@ -1265,6 +1270,9 @@
       "publishUpdateTooltip": "本地有新修改待同步到企业云端 · 点击发布更新",
       "publishTooltip": "发布到企业云端与团队协作",
       "published": "已发布",
+      "shared": "共享",
+      "sharedTooltip": "同事分享的工作台 · 点击查看或复制为我的工作台",
+      "sharedByTooltip": "由 {{owner}} 分享 · 点击查看或复制为我的工作台",
       "publishUpdate": "发布更新",
       "publish": "发布",
       "teamShareTooltip": "查看团队分享的工作台",
@@ -1280,6 +1288,7 @@
       "toastRenamed": "已重命名工作台",
       "toastDeleted": "已删除微应用「{{name}}」",
       "toastReloaded": "已重新加载「{{name}}」",
+      "toastReloadedWithUpdate": "已更新至 #{{seq}} 并重新加载「{{name}}」",
       "toastStopped": "已停止「{{name}}」运行",
       "toastBackgroundRunEnabled": "已开启「{{name}}」后台运行",
       "toastBackgroundRunDisabled": "已关闭「{{name}}」后台运行",

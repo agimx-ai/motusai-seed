@@ -1276,7 +1276,16 @@ export function WorkbenchCloudModal({
                   <Eye size={16} className="mt-0.5 shrink-0 text-muted-foreground" />
                   <div className="min-w-0">
                     <div className="text-[13.5px] font-semibold text-foreground">
-                      {t('workbench.cloud.sharedPreviewTitle', '正在使用同事分享的工作台')}
+                      {(() => {
+                        const sharedOwner =
+                          activeApp.cloud?.ownerDisplayName?.trim() || activeApp.cloud?.ownerUsername?.trim();
+                        return sharedOwner
+                          ? t('workbench.cloud.sharedPreviewTitleBy', {
+                              owner: sharedOwner,
+                              defaultValue: `正在使用 ${sharedOwner} 分享的工作台`,
+                            })
+                          : t('workbench.cloud.sharedPreviewTitle', '正在使用同事分享的工作台');
+                      })()}
                     </div>
                     <p className="mt-1 text-[12px] leading-relaxed text-muted-foreground">
                       {t(

@@ -129,6 +129,12 @@ export function AppHeader({
     </div>
   );
   const isWorkbenchPublished = Boolean(activeWorkbenchApp?.cloud);
+  const isWorkbenchShared = activeWorkbenchApp?.cloud?.role === 'shared';
+  const isWorkbenchViewOnlyShared = Boolean(
+    isWorkbenchShared && activeWorkbenchApp?.cloud?.permission === 'view_only',
+  );
+  const sharedWorkbenchOwner =
+    activeWorkbenchApp?.cloud?.ownerDisplayName?.trim() || activeWorkbenchApp?.cloud?.ownerUsername?.trim();
   const hasWorkbenchCloudUpdates = Boolean(
     activeWorkbenchApp?.cloud &&
       activeWorkbenchApp.cloud.role === 'owner' &&
@@ -218,12 +224,14 @@ export function AppHeader({
             ? t('workbench.header.unpin', '取消置顶')
             : t('workbench.header.pin', '置顶')}
         </DropdownMenuItem>
-        <DropdownMenuItem
-          icon={<Download size={14} strokeWidth={1.8} aria-hidden="true" />}
-          onSelect={() => workbenchSidebar.dispatchAction({ type: 'export-seedapp' })}
-        >
-          {t('workbench.header.exportSeedApp', '导出')}
-        </DropdownMenuItem>
+        {!isWorkbenchViewOnlyShared && (
+          <DropdownMenuItem
+            icon={<Download size={14} strokeWidth={1.8} aria-hidden="true" />}
+            onSelect={() => workbenchSidebar.dispatchAction({ type: 'export-seedapp' })}
+          >
+            {t('workbench.header.exportSeedApp', '导出')}
+          </DropdownMenuItem>
+        )}
         <DropdownMenuItem
           icon={<Info size={14} strokeWidth={1.8} aria-hidden="true" />}
           onSelect={() => workbenchSidebar.dispatchAction({ type: 'properties' })}
@@ -243,7 +251,7 @@ export function AppHeader({
   ) : null;
   const workbenchActions = workbenchLoading ? null : (
     <div className="flex shrink-0 items-center gap-1.5 [-webkit-app-region:no-drag]">
-      {activeWorkbenchApp && (
+      {activeWorkbenchApp && !isWorkbenchShared && (
         workbenchState.editMode ? (
           <Tooltip
             content={t('workbench.header.exitEdit', '退出编辑')}
@@ -286,9 +294,16 @@ export function AppHeader({
           content={
             hasWorkbenchCloudUpdates
               ? t('workbench.header.publishUpdateTooltip', '本地有新修改待同步到企业云端 · 点击发布更新')
-              : isWorkbenchPublished
-                ? t('workbench.header.publishedTooltip', '已发布到企业云端 · 点击管理分享与更新')
-                : t('workbench.header.publishTooltip', '发布到企业云端与团队协作')
+              : isWorkbenchShared
+                ? sharedWorkbenchOwner
+                  ? t('workbench.header.sharedByTooltip', {
+                      owner: sharedWorkbenchOwner,
+                      defaultValue: `由 ${sharedWorkbenchOwner} 分享 · 点击查看或复制为我的工作台`,
+                    })
+                  : t('workbench.header.sharedTooltip', '同事分享的工作台 · 点击查看或复制为我的工作台')
+                : isWorkbenchPublished
+                  ? t('workbench.header.publishedTooltip', '已发布到企业云端 · 点击管理分享与更新')
+                  : t('workbench.header.publishTooltip', '发布到企业云端与团队协作')
           }
         >
           <Button
@@ -298,9 +313,11 @@ export function AppHeader({
             aria-label={
               hasWorkbenchCloudUpdates
                 ? t('workbench.header.publishUpdate', '发布更新')
-                : isWorkbenchPublished
-                  ? t('workbench.header.published', '已发布')
-                  : t('workbench.header.publish', '发布')
+                : isWorkbenchShared
+                  ? t('workbench.header.shared', '共享')
+                  : isWorkbenchPublished
+                    ? t('workbench.header.published', '已发布')
+                    : t('workbench.header.publish', '发布')
             }
             className={
               hasWorkbenchCloudUpdates
@@ -323,6 +340,13 @@ export function AppHeader({
                 className="text-[#007aff] dark:text-[#0a84ff]"
                 aria-hidden="true"
               />
+            ) : isWorkbenchShared ? (
+              <Users
+                size={14}
+                strokeWidth={1.9}
+                className="text-[#007aff] dark:text-[#0a84ff]"
+                aria-hidden="true"
+              />
             ) : (
               <Cloud
                 size={16}
@@ -334,9 +358,11 @@ export function AppHeader({
             <span>
               {hasWorkbenchCloudUpdates
                 ? t('workbench.header.publishUpdate', '发布更新')
-                : isWorkbenchPublished
-                  ? t('workbench.header.published', '已发布')
-                  : t('workbench.header.publish', '发布')}
+                : isWorkbenchShared
+                  ? t('workbench.header.shared', '共享')
+                  : isWorkbenchPublished
+                    ? t('workbench.header.published', '已发布')
+                    : t('workbench.header.publish', '发布')}
             </span>
           </Button>
         </Tooltip>

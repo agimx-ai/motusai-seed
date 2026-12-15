@@ -69,6 +69,7 @@ import {
 import { countTextFileStats, sliceFileLines } from './file-reader.mjs';
 import { DevWorkspaceWatcher } from './dev-workspace-watcher.mjs';
 import { resolveScopedAppIdForCreateOrImport, selectSameOrgManifestEntry } from './scoped-app-id.js';
+import { shouldSyncSharedRemoteSnapshot } from './shared-sync-decision.mjs';
 import {
   planUpstreamSync,
   type UpstreamDiffPayload,
@@ -95,6 +96,7 @@ if (!parentPort) throw new Error('Workbench Runtime requires an Electron utility
 
 const emit = (event: WorkbenchRuntimeEvent) => parentPort.postMessage(event);
 const pendingHost = new Map<string, { resolve(value: unknown): void; reject(error: Error): void }>();
+const sharedRefreshInFlight = new Map<string, Promise<unknown>>();
 
 function normalizeCloudOptionalText(value: unknown): string | null | undefined {
   if (value === undefined) return undefined;
@@ -2573,120 +2575,220 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
       const manifest = await readWorkbenchManifest(rootDir);
       const entry = manifest.apps.find((item) => item.id === appId);
       if (!entry?.cloud || (!operation.includeOwner && entry.cloud.role === 'owner')) {
-        return { updated: false, cloud: entry?.cloud ?? null };
+        return { updated: false, codeUpdated: false, headSeq: entry?.cloud?.headSeq ?? 0, cloud: entry?.cloud ?? null };
       }
       if (!(await isCloudAvailable())) {
-        return { updated: false, cloud: entry.cloud };
+        return { updated: false, codeUpdated: false, headSeq: entry.cloud.headSeq, cloud: entry.cloud };
       }
-      const detail = (await invokeCloud(
-        'get_workbench',
-        { workbenchId: entry.cloud.workbenchId },
-        await resolveCloudProviderForEntry(entry),
-      )) as {
-        web_url?: string;
-        workbench?: {
-          head_seq?: number;
-          is_fork?: boolean;
-          upstream_workbench_id?: string | null;
-          upstream_title?: string | null;
-          upstream_alive?: boolean;
-          owner_display_name?: string | null;
-          owner_username?: string | null;
-          upstream_owner_display_name?: string | null;
-          upstream_owner_username?: string | null;
-          forked_from_commit_seq?: number | null;
-          last_synced_upstream_seq?: number | null;
-          access?: {
-            role?: 'owner' | 'shared';
-            permission?: 'owner' | 'view_only' | 'allow_fork';
-            data_access?: 'read' | 'read_write';
+
+      const existingInFlight = sharedRefreshInFlight.get(appId);
+      if (existingInFlight) {
+        return await existingInFlight;
+      }
+
+      const runRefresh = async () => {
+        const detail = (await invokeCloud(
+          'get_workbench',
+          { workbenchId: entry.cloud!.workbenchId },
+          await resolveCloudProviderForEntry(entry),
+        )) as {
+          web_url?: string;
+          workbench?: {
+            title?: string;
+            description?: string;
+            head_seq?: number;
+            is_fork?: boolean;
+            upstream_workbench_id?: string | null;
+            upstream_title?: string | null;
+            upstream_alive?: boolean;
+            owner_display_name?: string | null;
+            owner_username?: string | null;
+            upstream_owner_display_name?: string | null;
+            upstream_owner_username?: string | null;
+            forked_from_commit_seq?: number | null;
+            last_synced_upstream_seq?: number | null;
+            access?: {
+              role?: 'owner' | 'shared';
+              permission?: 'owner' | 'view_only' | 'allow_fork';
+              data_access?: 'read' | 'read_write';
+            };
           };
+          head_commit?: { files?: Record<string, string>; seq?: number } | null;
+        };
+        const wb = detail?.workbench;
+        const access = wb?.access;
+        const nextRole = access?.role ?? entry.cloud!.role;
+        const nextPermission = access?.permission ?? entry.cloud!.permission;
+        const nextDataAccess = access?.data_access ?? entry.cloud!.dataAccess;
+        const nextWebUrl = detail?.web_url ?? entry.cloud!.webUrl;
+        const remoteSeq =
+          typeof detail?.head_commit?.seq === 'number' && Number.isFinite(detail.head_commit.seq)
+            ? detail.head_commit.seq
+            : typeof wb?.head_seq === 'number' && Number.isFinite(wb.head_seq)
+              ? wb.head_seq
+              : entry.cloud!.headSeq;
+
+        let codeUpdated = false;
+        let nextPublishedTreeHash = entry.cloud!.publishedTreeHash;
+        const decision = shouldSyncSharedRemoteSnapshot({
+          role: nextRole,
+          syncCode: operation.syncCode,
+          localHeadSeq: entry.cloud!.headSeq,
+          localTreeHash: entry.cloud!.publishedTreeHash,
+          remoteSeq,
+          remoteFiles: detail?.head_commit?.files ?? {},
+          localAppId: appId,
+          title: wb?.title,
+          description: wb?.description,
+        });
+
+        if (decision.shouldSync) {
+          const stagingDir = join(rootDir, '.staging', appId);
+          await rm(stagingDir, { recursive: true, force: true });
+          await mkdir(stagingDir, { recursive: true });
+          try {
+            for (const [rel, content] of Object.entries(decision.normalizedFiles)) {
+              const safeRel = assertSafeRelativeFile(rel);
+              const dest = join(stagingDir, safeRel);
+              await mkdir(dirname(dest), { recursive: true });
+              await writeFile(dest, content, 'utf8');
+            }
+            const verified = await runVerifyWorkbenchApp({
+              workbenchRoot: rootDir,
+              appId,
+              sourceDir: stagingDir,
+              catalog: currentCatalog,
+              runTypecheck: false,
+              tscBinaryPath: startConfig?.tscBinaryPath,
+            });
+            if (verified.result.ok && verified.artifacts) {
+              const prePublishManifest = await readWorkbenchManifest(rootDir);
+              const prevActiveAppId = prePublishManifest.activeAppId;
+              await publishArtifacts(appId, stagingDir, verified.artifacts, {
+                commitMessage: `sync(${appId}): 自动同步云端分享 #${remoteSeq}`,
+                ...(activeScopeOrgId ? { organizationIdOverride: activeScopeOrgId } : {}),
+              });
+              if (prevActiveAppId && prevActiveAppId !== appId) {
+                const afterPublishManifest = await readWorkbenchManifest(rootDir);
+                if (afterPublishManifest.activeAppId === appId) {
+                  afterPublishManifest.activeAppId = prevActiveAppId;
+                  await persistWorkbenchManifest(rootDir, afterPublishManifest);
+                }
+              }
+              const syncedFiles = await readTextFiles(join(rootDir, 'apps', appId));
+              nextPublishedTreeHash = computeWorkbenchTreeHash(syncedFiles);
+              codeUpdated = true;
+            } else {
+              await rm(stagingDir, { recursive: true, force: true });
+            }
+          } catch {
+            await rm(stagingDir, { recursive: true, force: true }).catch(() => undefined);
+          }
+        }
+
+        // Only advance local headSeq for shared workbenches once code is actually synced;
+        // owner metadata refresh may record remoteSeq without overwriting local owner code.
+        const nextHeadSeq =
+          nextRole === 'shared' ? (codeUpdated ? remoteSeq : entry.cloud!.headSeq) : remoteSeq;
+        const nextIsFork = typeof wb?.is_fork === 'boolean' ? wb.is_fork : entry.cloud!.isFork;
+        const nextUpstreamWorkbenchId =
+          wb?.upstream_workbench_id !== undefined ? wb.upstream_workbench_id : entry.cloud!.upstreamWorkbenchId;
+        const nextUpstreamTitle =
+          wb?.upstream_title !== undefined ? wb.upstream_title : entry.cloud!.upstreamTitle;
+        const nextUpstreamAlive =
+          wb?.upstream_alive !== undefined ? wb.upstream_alive : entry.cloud!.upstreamAlive;
+        const provenance = extractCloudProvenance(wb);
+        const nextOwnerDisplayName =
+          provenance.ownerDisplayName !== undefined ? provenance.ownerDisplayName : entry.cloud!.ownerDisplayName;
+        const nextOwnerUsername =
+          provenance.ownerUsername !== undefined ? provenance.ownerUsername : entry.cloud!.ownerUsername;
+        const nextUpstreamOwnerDisplayName =
+          provenance.upstreamOwnerDisplayName !== undefined
+            ? provenance.upstreamOwnerDisplayName
+            : entry.cloud!.upstreamOwnerDisplayName;
+        const nextUpstreamOwnerUsername =
+          provenance.upstreamOwnerUsername !== undefined
+            ? provenance.upstreamOwnerUsername
+            : entry.cloud!.upstreamOwnerUsername;
+        const nextForkedFromCommitSeq =
+          provenance.forkedFromCommitSeq !== undefined
+            ? provenance.forkedFromCommitSeq
+            : entry.cloud!.forkedFromCommitSeq;
+        const nextLastSyncedUpstreamSeq =
+          provenance.lastSyncedUpstreamSeq !== undefined
+            ? provenance.lastSyncedUpstreamSeq
+            : entry.cloud!.lastSyncedUpstreamSeq;
+        const changed =
+          codeUpdated ||
+          nextRole !== entry.cloud!.role ||
+          nextPermission !== entry.cloud!.permission ||
+          nextDataAccess !== entry.cloud!.dataAccess ||
+          nextWebUrl !== entry.cloud!.webUrl ||
+          nextHeadSeq !== entry.cloud!.headSeq ||
+          nextPublishedTreeHash !== entry.cloud!.publishedTreeHash ||
+          nextIsFork !== entry.cloud!.isFork ||
+          nextUpstreamWorkbenchId !== entry.cloud!.upstreamWorkbenchId ||
+          nextUpstreamTitle !== entry.cloud!.upstreamTitle ||
+          nextUpstreamAlive !== entry.cloud!.upstreamAlive ||
+          nextOwnerDisplayName !== entry.cloud!.ownerDisplayName ||
+          nextOwnerUsername !== entry.cloud!.ownerUsername ||
+          nextUpstreamOwnerDisplayName !== entry.cloud!.upstreamOwnerDisplayName ||
+          nextUpstreamOwnerUsername !== entry.cloud!.upstreamOwnerUsername ||
+          nextForkedFromCommitSeq !== entry.cloud!.forkedFromCommitSeq ||
+          nextLastSyncedUpstreamSeq !== entry.cloud!.lastSyncedUpstreamSeq;
+        if (!changed) {
+          return {
+            updated: false,
+            codeUpdated: false,
+            headSeq: entry.cloud!.headSeq,
+            cloud: entry.cloud,
+          };
+        }
+        const freshManifest = await readWorkbenchManifest(rootDir);
+        const freshEntry = freshManifest.apps.find((item) => item.id === appId);
+        if (!freshEntry?.cloud) {
+          return { updated: false, codeUpdated: false, headSeq: 0, cloud: null };
+        }
+        const nextCloud: WorkbenchCloudBinding = {
+          ...freshEntry.cloud,
+          role: nextRole,
+          permission: nextPermission,
+          dataAccess: nextDataAccess,
+          headSeq: nextHeadSeq,
+          isFork: nextIsFork,
+          ...(nextPublishedTreeHash ? { publishedTreeHash: nextPublishedTreeHash } : {}),
+          ...(nextUpstreamWorkbenchId !== undefined ? { upstreamWorkbenchId: nextUpstreamWorkbenchId } : {}),
+          ...(nextUpstreamTitle !== undefined ? { upstreamTitle: nextUpstreamTitle } : {}),
+          ...(nextUpstreamAlive !== undefined ? { upstreamAlive: nextUpstreamAlive } : {}),
+          ...(nextOwnerDisplayName !== undefined ? { ownerDisplayName: nextOwnerDisplayName } : {}),
+          ...(nextOwnerUsername !== undefined ? { ownerUsername: nextOwnerUsername } : {}),
+          ...(nextUpstreamOwnerDisplayName !== undefined
+            ? { upstreamOwnerDisplayName: nextUpstreamOwnerDisplayName }
+            : {}),
+          ...(nextUpstreamOwnerUsername !== undefined ? { upstreamOwnerUsername: nextUpstreamOwnerUsername } : {}),
+          ...(nextForkedFromCommitSeq !== undefined ? { forkedFromCommitSeq: nextForkedFromCommitSeq } : {}),
+          ...(nextLastSyncedUpstreamSeq !== undefined ? { lastSyncedUpstreamSeq: nextLastSyncedUpstreamSeq } : {}),
+          ...(nextWebUrl ? { webUrl: nextWebUrl } : {}),
+        };
+        freshManifest.apps = freshManifest.apps.map((item) =>
+          item.id === appId ? { ...item, cloud: nextCloud } : item,
+        );
+        await persistWorkbenchManifest(rootDir, freshManifest);
+        return {
+          updated: true,
+          codeUpdated,
+          headSeq: nextHeadSeq,
+          cloud: nextCloud,
         };
       };
-      const wb = detail?.workbench;
-      const access = wb?.access;
-      const nextRole = access?.role ?? entry.cloud.role;
-      const nextPermission = access?.permission ?? entry.cloud.permission;
-      const nextDataAccess = access?.data_access ?? entry.cloud.dataAccess;
-      const nextWebUrl = detail?.web_url ?? entry.cloud.webUrl;
-      const nextHeadSeq = typeof wb?.head_seq === 'number' && Number.isFinite(wb.head_seq) ? wb.head_seq : entry.cloud.headSeq;
-      const nextIsFork = typeof wb?.is_fork === 'boolean' ? wb.is_fork : entry.cloud.isFork;
-      const nextUpstreamWorkbenchId =
-        wb?.upstream_workbench_id !== undefined ? wb.upstream_workbench_id : entry.cloud.upstreamWorkbenchId;
-      const nextUpstreamTitle =
-        wb?.upstream_title !== undefined ? wb.upstream_title : entry.cloud.upstreamTitle;
-      const nextUpstreamAlive =
-        wb?.upstream_alive !== undefined ? wb.upstream_alive : entry.cloud.upstreamAlive;
-      const provenance = extractCloudProvenance(wb);
-      const nextOwnerDisplayName =
-        provenance.ownerDisplayName !== undefined ? provenance.ownerDisplayName : entry.cloud.ownerDisplayName;
-      const nextOwnerUsername =
-        provenance.ownerUsername !== undefined ? provenance.ownerUsername : entry.cloud.ownerUsername;
-      const nextUpstreamOwnerDisplayName =
-        provenance.upstreamOwnerDisplayName !== undefined
-          ? provenance.upstreamOwnerDisplayName
-          : entry.cloud.upstreamOwnerDisplayName;
-      const nextUpstreamOwnerUsername =
-        provenance.upstreamOwnerUsername !== undefined
-          ? provenance.upstreamOwnerUsername
-          : entry.cloud.upstreamOwnerUsername;
-      const nextForkedFromCommitSeq =
-        provenance.forkedFromCommitSeq !== undefined
-          ? provenance.forkedFromCommitSeq
-          : entry.cloud.forkedFromCommitSeq;
-      const nextLastSyncedUpstreamSeq =
-        provenance.lastSyncedUpstreamSeq !== undefined
-          ? provenance.lastSyncedUpstreamSeq
-          : entry.cloud.lastSyncedUpstreamSeq;
-      const changed =
-        nextRole !== entry.cloud.role ||
-        nextPermission !== entry.cloud.permission ||
-        nextDataAccess !== entry.cloud.dataAccess ||
-        nextWebUrl !== entry.cloud.webUrl ||
-        nextHeadSeq !== entry.cloud.headSeq ||
-        nextIsFork !== entry.cloud.isFork ||
-        nextUpstreamWorkbenchId !== entry.cloud.upstreamWorkbenchId ||
-        nextUpstreamTitle !== entry.cloud.upstreamTitle ||
-        nextUpstreamAlive !== entry.cloud.upstreamAlive ||
-        nextOwnerDisplayName !== entry.cloud.ownerDisplayName ||
-        nextOwnerUsername !== entry.cloud.ownerUsername ||
-        nextUpstreamOwnerDisplayName !== entry.cloud.upstreamOwnerDisplayName ||
-        nextUpstreamOwnerUsername !== entry.cloud.upstreamOwnerUsername ||
-        nextForkedFromCommitSeq !== entry.cloud.forkedFromCommitSeq ||
-        nextLastSyncedUpstreamSeq !== entry.cloud.lastSyncedUpstreamSeq;
-      if (!changed) {
-        return { updated: false, cloud: entry.cloud };
-      }
-      const freshManifest = await readWorkbenchManifest(rootDir);
-      const freshEntry = freshManifest.apps.find((item) => item.id === appId);
-      if (!freshEntry?.cloud) {
-        return { updated: false, cloud: null };
-      }
-      const nextCloud: WorkbenchCloudBinding = {
-        ...freshEntry.cloud,
-        role: nextRole,
-        permission: nextPermission,
-        dataAccess: nextDataAccess,
-        headSeq: nextHeadSeq,
-        isFork: nextIsFork,
-        ...(nextUpstreamWorkbenchId !== undefined ? { upstreamWorkbenchId: nextUpstreamWorkbenchId } : {}),
-        ...(nextUpstreamTitle !== undefined ? { upstreamTitle: nextUpstreamTitle } : {}),
-        ...(nextUpstreamAlive !== undefined ? { upstreamAlive: nextUpstreamAlive } : {}),
-        ...(nextOwnerDisplayName !== undefined ? { ownerDisplayName: nextOwnerDisplayName } : {}),
-        ...(nextOwnerUsername !== undefined ? { ownerUsername: nextOwnerUsername } : {}),
-        ...(nextUpstreamOwnerDisplayName !== undefined
-          ? { upstreamOwnerDisplayName: nextUpstreamOwnerDisplayName }
-          : {}),
-        ...(nextUpstreamOwnerUsername !== undefined ? { upstreamOwnerUsername: nextUpstreamOwnerUsername } : {}),
-        ...(nextForkedFromCommitSeq !== undefined ? { forkedFromCommitSeq: nextForkedFromCommitSeq } : {}),
-        ...(nextLastSyncedUpstreamSeq !== undefined ? { lastSyncedUpstreamSeq: nextLastSyncedUpstreamSeq } : {}),
-        ...(nextWebUrl ? { webUrl: nextWebUrl } : {}),
-      };
-      freshManifest.apps = freshManifest.apps.map((item) =>
-        item.id === appId ? { ...item, cloud: nextCloud } : item,
-      );
-      await persistWorkbenchManifest(rootDir, freshManifest);
-      return { updated: true, cloud: nextCloud };
+
+      const task = runRefresh().finally(() => {
+        if (sharedRefreshInFlight.get(appId) === task) {
+          sharedRefreshInFlight.delete(appId);
+        }
+      });
+      sharedRefreshInFlight.set(appId, task);
+      return await task;
     }
     case 'cloud.sync_status': {
       const appId = assertAppId(operation.appId);

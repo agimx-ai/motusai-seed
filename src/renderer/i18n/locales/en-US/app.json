@@ -1128,6 +1128,7 @@
       "notConnectedTitle": "Not signed in to {{name}}",
       "notConnectedDesc": "Go to Plugins → {{name}} and click Sign in & connect",
       "sharedPreviewTitle": "Using a colleague’s shared workbench",
+      "sharedPreviewTitleBy": "Using {{owner}}’s shared workbench",
       "sharedPreviewDesc": "Data stays synced in real time. To customize the interface for yourself, make a copy you own — deleting the original won’t affect yours",
       "copyAsMine": "Copy as my workbench",
       "unpublishedDesc": "Publish to enterprise cloud to share with teammates or let them make copies with live collaborative data",
@@ -1233,7 +1234,11 @@
       "toastUpstreamAlreadySynced": "Local files already include the latest upstream updates. Click Publish in the top-right to sync to cloud.",
       "bannerDismiss": "Dismiss",
       "defaultOriginalTitle": "original workbench",
-      "toastUpstreamDismissed": "Dismissed update notice from original workbench"
+      "toastUpstreamDismissed": "Dismissed update notice from original workbench",
+      "editRequiresCopy": "This workbench is shared by a colleague. Copy it as your own workbench to edit.",
+      "editForbiddenShared": "This shared workbench does not support editing.",
+      "exportForbiddenViewOnly": "This view-only workbench does not support exporting.",
+      "toastSharedUpdated": "Synced “{{name}}” to the latest version (#{{seq}})"
     },
     "header": {
       "moreActions": "More actions",
@@ -1265,6 +1270,9 @@
       "publishUpdateTooltip": "Local changes ready to sync · Click to publish update",
       "publishTooltip": "Publish to enterprise cloud for team collaboration",
       "published": "Published",
+      "shared": "Shared",
+      "sharedTooltip": "Shared by a colleague · Click to view or copy as yours",
+      "sharedByTooltip": "Shared by {{owner}} · Click to view or copy as yours",
       "publishUpdate": "Publish update",
       "publish": "Publish",
       "teamShareTooltip": "View workbenches shared by your team",
@@ -1280,6 +1288,7 @@
       "toastRenamed": "Workbench renamed",
       "toastDeleted": "Deleted “{{name}}”",
       "toastReloaded": "Reloaded “{{name}}”",
+      "toastReloadedWithUpdate": "Updated “{{name}}” to #{{seq}} and reloaded",
       "toastStopped": "Stopped “{{name}}”",
       "toastBackgroundRunEnabled": "Background running enabled for “{{name}}”",
       "toastBackgroundRunDisabled": "Background running disabled for “{{name}}”",

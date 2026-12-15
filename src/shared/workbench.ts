@@ -236,7 +236,7 @@ export type WorkbenchRuntimeOperation =
     }
   | { type: 'cloud.open_shared'; workbenchId: string; providerPluginId?: string }
   | { type: 'cloud.fork'; workbenchId: string; title?: string; dataMode?: 'shared' | 'isolated'; providerPluginId?: string }
-  | { type: 'cloud.refresh_access'; appId: string; includeOwner?: boolean }
+  | { type: 'cloud.refresh_access'; appId: string; includeOwner?: boolean; syncCode?: boolean }
   | { type: 'cloud.sync_status'; appId: string }
   | { type: 'cloud.upstream_diff'; appId: string }
   | { type: 'cloud.prepare_upstream_sync'; appId: string }

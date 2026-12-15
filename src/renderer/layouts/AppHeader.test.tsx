@@ -826,13 +826,55 @@ describe('workbench header actions', () => {
     });
     expect(await screen.findByRole('button', { name: '已发布' })).toBeTruthy();
 
-    // Shared (non-owner) workbench stays 已发布 even if listed in cloudDirtyAppIds
+    // Shared (non-owner) workbench displays 共享 even if listed in cloudDirtyAppIds
     act(() => {
       workbenchSidebar.setAppCloudDirty('app-shared', true);
       workbenchSidebar.dispatchAction({ type: 'select', appId: 'app-shared' });
     });
-    expect(await screen.findByRole('button', { name: '已发布' })).toBeTruthy();
+    expect(await screen.findByRole('button', { name: '共享' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: '已发布' })).toBeNull();
     expect(screen.queryByRole('button', { name: '发布更新' })).toBeNull();
+    // Shared workbench hides edit button, and view_only hides Export in more menu
+    expect(screen.queryByRole('button', { name: '编辑' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '更多操作' }));
+    await screen.findByRole('menuitem', { name: '属性' });
+    expect(screen.queryByRole('menuitem', { name: '导出' })).toBeNull();
+    // Close menu before switching apps
+    fireEvent.click(screen.getByRole('button', { name: '更多操作' }));
+
+    // Shared workbench with allow_fork still hides edit button, but keeps Export
+    act(() => {
+      workbenchSidebar.resetForTest({
+        loaded: true,
+        activeAppId: 'app-shared-forkable',
+        creatingNew: false,
+        editMode: false,
+        apps: [
+          {
+            id: 'app-shared-forkable',
+            name: '允许复制的共享工作台',
+            description: '',
+            icon: 'layout-grid',
+            pinned: false,
+            order: 0,
+            updatedAt: '2026-12-08T00:00:00Z',
+            cloud: {
+              workbenchId: 'wb-shared-forkable',
+              dataSpaceId: 'ds-shared-forkable',
+              role: 'shared',
+              permission: 'allow_fork',
+              dataAccess: 'read_write',
+              headSeq: 2,
+              isFork: false,
+            },
+          },
+        ],
+      });
+    });
+    expect(await screen.findByRole('button', { name: '共享' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: '编辑' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '更多操作' }));
+    expect(await screen.findByRole('menuitem', { name: '导出' })).toBeTruthy();
   });
 
   it('hides stale workbench title and actions while workbench organization transition is loading', async () => {
