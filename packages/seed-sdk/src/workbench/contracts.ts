@@ -8,6 +8,7 @@ export type WorkbenchTemplateId = (typeof WORKBENCH_TEMPLATE_IDS)[number];
 
 export const WORKBENCH_APP_ID_REGEX = /^[a-z][a-z0-9-]{1,47}$/;
 export const WORKBENCH_FOLDER_ID_REGEX = /^[a-z0-9][a-z0-9_-]{0,63}$/;
+export const WORKBENCH_DATASET_ID_REGEX = /^[a-zA-Z0-9._-]{1,128}$/;
 export const WORKBENCH_MAX_FOLDER_DEPTH = 5;
 
 export const CachePolicyKindSchema = z.enum(['no_store', 'ttl', 'allow_local']);
@@ -56,7 +57,7 @@ export const DatasetOperationSchema = z.enum(['read', 'aggregate']);
 export type DatasetOperation = z.infer<typeof DatasetOperationSchema>;
 
 export const DatasetDescriptorSchema = z.object({
-  dataset_id: z.string().regex(/^[a-z][a-z0-9_.-]{1,95}$/),
+  dataset_id: z.string().regex(WORKBENCH_DATASET_ID_REGEX),
   display_name: z.string().min(1).max(120),
   description: z.string().max(600).default(''),
   primary_key: z.string().min(1).max(64).optional(),
@@ -73,9 +74,9 @@ export type DatasetRelationCardinality = z.infer<typeof DatasetRelationCardinali
 
 export const DatasetRelationSchema = z.object({
   id: z.string().min(1).max(128).optional(),
-  from_dataset_id: z.string().regex(/^[a-z][a-z0-9_.-]{1,95}$/),
+  from_dataset_id: z.string().regex(WORKBENCH_DATASET_ID_REGEX),
   from_field: z.string().regex(/^[a-zA-Z_][a-zA-Z0-9_]{0,63}$/),
-  to_dataset_id: z.string().regex(/^[a-z][a-z0-9_.-]{1,95}$/),
+  to_dataset_id: z.string().regex(WORKBENCH_DATASET_ID_REGEX),
   to_field: z.string().regex(/^[a-zA-Z_][a-zA-Z0-9_]{0,63}$/),
   cardinality: DatasetRelationCardinalitySchema.default('many_to_one'),
   label: z.string().max(160).default(''),
@@ -256,9 +257,9 @@ export const WorkbenchAppMetaSchema = z.object({
   template: z.enum(WORKBENCH_TEMPLATE_IDS).default('blank'),
   workbenchApiVersion: z.literal(WORKBENCH_API_VERSION).default(WORKBENCH_API_VERSION),
   minSeedVersion: z.string().regex(/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/).default('0.4.0'),
-  datasets: z.array(z.string().regex(/^[a-z][a-z0-9_.-]{1,95}$/)).max(32).default([]),
+  datasets: z.array(z.string().regex(WORKBENCH_DATASET_ID_REGEX)).max(32).default([]),
   datasetProviders: z
-    .record(z.string().regex(/^[a-z][a-z0-9_.-]{1,95}$/), z.string().min(1).max(128))
+    .record(z.string().regex(WORKBENCH_DATASET_ID_REGEX), z.string().min(1).max(128))
     .optional(),
   capabilities: z.array(z.string().min(1).max(128)).max(32).default([]),
   dependencies: z

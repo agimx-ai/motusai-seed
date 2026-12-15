@@ -6,8 +6,11 @@ import { ZipArchive } from 'archiver';
 import { createWriteStream } from 'node:fs';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
+  DatasetDescriptorSchema,
+  DatasetRelationSchema,
   WORKBENCH_COPILOT_MAX_INSTRUCTIONS_CHARS,
   WORKBENCH_TEMPLATE_IDS,
+  WorkbenchAppMetaSchema,
   normalizeWorkbenchCopilotConfig,
   type DataCatalog,
 } from '../src/workbench/contracts.js';
@@ -864,5 +867,63 @@ export default function App() {
     });
     expect(verified.result.ok).toBe(true);
     expect(verified.result.issues).toEqual([]);
+  });
+
+  it('accepts uppercase and mixed-case dataset IDs across contracts and templates', () => {
+    const descriptor = DatasetDescriptorSchema.parse({
+      dataset_id: 'AI_ERP_WH',
+      display_name: 'ERP 现存量明细表',
+      description: 'ERP inventory snapshot',
+      primary_key: 'id',
+      fields: [{ name: 'id', label: 'ID', type: 'string' }],
+      operations: ['read'],
+      cache_policy: { kind: 'no_store' },
+    });
+    expect(descriptor.dataset_id).toBe('AI_ERP_WH');
+
+    const relation = DatasetRelationSchema.parse({
+      from_dataset_id: 'AI_ERP_WH',
+      from_field: 'item_code',
+      to_dataset_id: 'Scm_View_CPInfo',
+      to_field: 'item_code',
+    });
+    expect(relation.from_dataset_id).toBe('AI_ERP_WH');
+    expect(relation.to_dataset_id).toBe('Scm_View_CPInfo');
+
+    const meta = WorkbenchAppMetaSchema.parse({
+      id: 'erp-inventory-export',
+      name: 'ERP 现存量导出',
+      datasets: ['AI_ERP_WH', 'Scm_View_CPInfo'],
+      datasetProviders: {
+        AI_ERP_WH: 'com.motusai.seed.edge',
+        Scm_View_CPInfo: 'com.motusai.seed.edge',
+      },
+    });
+    expect(meta.datasets).toEqual(['AI_ERP_WH', 'Scm_View_CPInfo']);
+
+    const generated = generateWorkbenchAppFiles({
+      id: 'erp-inventory-export',
+      name: 'ERP 现存量导出',
+      template: 'blank',
+      datasets: ['AI_ERP_WH'],
+      datasetProviders: { AI_ERP_WH: 'com.motusai.seed.edge' },
+      catalog: {
+        schema_version: 1,
+        generated_at: '2026-12-15T00:00:00Z',
+        datasets: [descriptor],
+      },
+    });
+    expect(generated.meta.datasets).toEqual(['AI_ERP_WH']);
+    expect(generated.meta.datasetProviders).toEqual({ AI_ERP_WH: 'com.motusai.seed.edge' });
+
+    for (const badId of ['', 'has space', 'bad/slash', '中文表名']) {
+      expect(() =>
+        WorkbenchAppMetaSchema.parse({
+          id: 'bad-ds',
+          name: 'Bad DS',
+          datasets: [badId],
+        }),
+      ).toThrow();
+    }
   });
 });

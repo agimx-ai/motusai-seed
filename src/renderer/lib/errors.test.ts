@@ -50,4 +50,33 @@ describe('userFacingErrorMessage', () => {
       userFacingErrorMessage('{"message":"上下文长度超出限制"}'),
     ).toBe('上下文长度超出限制')
   })
+
+  it('formats ZodError issue JSON arrays into readable messages', () => {
+    const zodIssues = JSON.stringify([
+      {
+        origin: 'string',
+        code: 'invalid_format',
+        format: 'regex',
+        pattern: '/^[a-z][a-z0-9_.-]{1,95}$/',
+        path: ['datasets', 0],
+        message: 'Invalid string: must match pattern /^[a-z][a-z0-9_.-]{1,95}$/',
+      },
+      {
+        code: 'invalid_key',
+        origin: 'record',
+        path: ['datasetProviders', 'AI_ERP_WH'],
+        message: 'Invalid key in record',
+      },
+      {
+        code: 'custom',
+        path: ['name'],
+        message: 'Required',
+      },
+    ])
+    expect(
+      userFacingErrorMessage(`Error invoking remote method 'seed:workbench:call': Error: ${zodIssues}`),
+    ).toBe(
+      '参数校验失败：datasets.0: Invalid string: must match pattern /^[a-z][a-z0-9_.-]{1,95}$/；datasetProviders.AI_ERP_WH: Invalid key in record 等',
+    )
+  })
 })
