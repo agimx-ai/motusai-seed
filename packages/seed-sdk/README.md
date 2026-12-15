@@ -444,7 +444,7 @@ export default class GreetingService extends PluginService {
 
 | 参数 | 类型 | 必填 | 说明 |
 | --- | --- | --- | --- |
-| `models` | `PickerModel[]` | 是 | 模型选项 |
+| `models` | `PickerModel[]` | 是 | 模型选项（推荐通过 `@motus-ai/seed-sdk/react` 的 `buildAgentPickerModels` 由 `SeedAgentModel[]` 映射生成） |
 | `value` / `defaultValue` | `string` | 否 | 当前选中或默认选中的模型 ID |
 | `onChange` | `(id: string) => void` | 否 | 选中模型变化 |
 | `onSelectionChange` | `(modelId: string, thinkingLevel: string) => void` | 否 | 同时提交模型与思考等级变化 |
@@ -454,6 +454,8 @@ export default class GreetingService extends PluginService {
 | `searchPlaceholder` / `emptyText` | `string` | 否 | 搜索占位符与空搜索提示 |
 | `disabled` / `loading` / `searchable` | `boolean` | 否 | 禁用、加载态与是否显示搜索 |
 | `size` | `'sm' \| 'md' \| 'form'` | 否 | 控件尺寸，默认 `'md'` |
+
+可用 `@motus-ai/seed-sdk` 的 `normalizeSeedAgentModel` / `normalizeSeedAgentModels` 校验并保留 `agent.models.list()` 返回的完整模型元数据（包含 `source`、`organization_name`、`billing_type`、`badge`、`display_*_multiplier_basis_points`、模态与能力参数、`default_thinking_level` 等），再通过 `buildAgentPickerModels(models, { locale })` 生成包含组织分组、标签、倍率与能力悬浮卡的 `PickerModel[]`。
 
 ---
 

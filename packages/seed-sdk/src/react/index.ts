@@ -134,6 +134,13 @@ export {
   type PickerModel,
   type PickerModelCapability,
 } from './components/ModelPicker';
+export {
+  DUAL_MODEL_VIRTUAL_PROVIDER,
+  buildAgentPickerModels,
+  getAgentModelCapabilityLabels,
+  type AgentModelCapabilityLabels,
+  type BuildAgentPickerModelsOptions,
+} from './components/agent-model-picker';
 export { AsyncCombobox, type AsyncComboboxOption, type AsyncComboboxProps } from './components/AsyncCombobox';
 export { DiscreteSlider } from './components/DiscreteSlider';
 export { ThemedIcon, isCurrentColorIcon } from './components/ThemedIcon';

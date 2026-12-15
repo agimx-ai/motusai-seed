@@ -23,6 +23,8 @@ export type {
 } from './audio.js';
 export {
   createAgentClient,
+  normalizeSeedAgentModel,
+  normalizeSeedAgentModels,
   type SeedAgentModel,
   type SeedAgentQuestionMode,
   type SeedAgentRunEvent,

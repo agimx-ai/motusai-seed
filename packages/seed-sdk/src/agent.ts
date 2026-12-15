@@ -2,11 +2,159 @@ export type SeedAgentModel = {
   id: string;
   name: string;
   provider: string;
+  model?: string;
   is_default: boolean;
   thinking_levels: string[];
+  default_thinking_level?: string;
+  input_modalities?: string[];
+  output_modalities?: string[];
+  supported_parameters?: string[];
+  context_window?: number;
+  max_output_tokens?: number;
+  reasoning_mandatory?: boolean;
   icon_data_url?: string;
   icon_dark_data_url?: string;
+  badge?: string;
+  display_original_multiplier_basis_points?: number;
+  display_discounted_multiplier_basis_points?: number;
+  source?: 'platform' | 'organization';
+  organization_id?: string;
+  organization_name?: string;
+  billing_type?: 'credits' | 'org_byok';
 };
+
+const VALID_THINKING_LEVELS = new Set(['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']);
+const VALID_ICON_DATA_URL = /^data:image\/(?:svg\+xml|png|webp|jpeg);base64,[A-Za-z0-9+/]+={0,2}$/;
+
+function trimmedString(value: unknown, maxLength: number): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const trimmed = value.trim();
+  return trimmed && trimmed.length <= maxLength ? trimmed : undefined;
+}
+
+function stringList(value: unknown, maxItems = 32, maxLength = 64): string[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of value) {
+    const normalized = trimmedString(item, maxLength);
+    if (!normalized || seen.has(normalized)) continue;
+    seen.add(normalized);
+    out.push(normalized);
+    if (out.length >= maxItems) break;
+  }
+  return out.length > 0 ? out : undefined;
+}
+
+function validIconDataUrl(value: unknown): string | undefined {
+  if (typeof value !== 'string' || value.length > 350_000) return undefined;
+  return VALID_ICON_DATA_URL.test(value) ? value : undefined;
+}
+
+/**
+ * Validates and normalizes a raw host `models.list` entry into a safe `SeedAgentModel`,
+ * omitting absent or invalid optional fields so minimal models remain compact.
+ */
+export function normalizeSeedAgentModel(raw: unknown): SeedAgentModel | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const item = raw as Record<string, unknown>;
+  const id = trimmedString(item.id, 200);
+  const name = trimmedString(item.name, 200);
+  if (!id || !name) return undefined;
+
+  const provider = trimmedString(item.provider, 128) ?? '';
+  const thinkingLevels: string[] = [];
+  if (Array.isArray(item.thinking_levels)) {
+    const seenLevels = new Set<string>();
+    for (const rawLevel of item.thinking_levels) {
+      if (typeof rawLevel !== 'string' || !VALID_THINKING_LEVELS.has(rawLevel) || seenLevels.has(rawLevel)) continue;
+      seenLevels.add(rawLevel);
+      thinkingLevels.push(rawLevel);
+    }
+  }
+
+  const normalized: SeedAgentModel = {
+    id,
+    name,
+    provider,
+    is_default: item.is_default === true,
+    thinking_levels: thinkingLevels,
+  };
+
+  const model = trimmedString(item.model, 200);
+  if (model) normalized.model = model;
+
+  if (typeof item.default_thinking_level === 'string' && VALID_THINKING_LEVELS.has(item.default_thinking_level)) {
+    normalized.default_thinking_level = item.default_thinking_level;
+  }
+
+  const inputModalities = stringList(item.input_modalities);
+  if (inputModalities) normalized.input_modalities = inputModalities;
+  const outputModalities = stringList(item.output_modalities);
+  if (outputModalities) normalized.output_modalities = outputModalities;
+  const supportedParameters = stringList(item.supported_parameters);
+  if (supportedParameters) normalized.supported_parameters = supportedParameters;
+
+  if (typeof item.context_window === 'number' && Number.isFinite(item.context_window) && item.context_window > 0) {
+    normalized.context_window = item.context_window;
+  }
+  if (typeof item.max_output_tokens === 'number' && Number.isFinite(item.max_output_tokens) && item.max_output_tokens > 0) {
+    normalized.max_output_tokens = item.max_output_tokens;
+  }
+  if (typeof item.reasoning_mandatory === 'boolean') {
+    normalized.reasoning_mandatory = item.reasoning_mandatory;
+  }
+
+  const iconDataUrl = validIconDataUrl(item.icon_data_url);
+  if (iconDataUrl) normalized.icon_data_url = iconDataUrl;
+  const iconDarkDataUrl = validIconDataUrl(item.icon_dark_data_url);
+  if (iconDarkDataUrl) normalized.icon_dark_data_url = iconDarkDataUrl;
+
+  const badge = trimmedString(item.badge, 80);
+  if (badge) normalized.badge = badge;
+
+  if (
+    typeof item.display_original_multiplier_basis_points === 'number' &&
+    Number.isFinite(item.display_original_multiplier_basis_points) &&
+    item.display_original_multiplier_basis_points >= 0
+  ) {
+    normalized.display_original_multiplier_basis_points = item.display_original_multiplier_basis_points;
+  }
+  if (
+    typeof item.display_discounted_multiplier_basis_points === 'number' &&
+    Number.isFinite(item.display_discounted_multiplier_basis_points) &&
+    item.display_discounted_multiplier_basis_points >= 0
+  ) {
+    normalized.display_discounted_multiplier_basis_points = item.display_discounted_multiplier_basis_points;
+  }
+
+  if (item.source === 'platform' || item.source === 'organization') {
+    normalized.source = item.source;
+  }
+  const organizationId = trimmedString(item.organization_id, 200);
+  if (organizationId) normalized.organization_id = organizationId;
+  const organizationName = trimmedString(item.organization_name, 200);
+  if (organizationName) normalized.organization_name = organizationName;
+  if (item.billing_type === 'credits' || item.billing_type === 'org_byok') {
+    normalized.billing_type = item.billing_type;
+  }
+
+  return normalized;
+}
+
+/**
+ * Validates and normalizes an array of raw `models.list` entries into `SeedAgentModel[]`,
+ * filtering out malformed items.
+ */
+export function normalizeSeedAgentModels(raw: unknown): SeedAgentModel[] {
+  if (!Array.isArray(raw)) return [];
+  const models: SeedAgentModel[] = [];
+  for (const item of raw) {
+    const normalized = normalizeSeedAgentModel(item);
+    if (normalized) models.push(normalized);
+  }
+  return models;
+}
 
 export type SeedAgentSkill = {
   id: string;

@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   ComponentProvider,
   ModelPicker,
+  buildAgentPickerModels as buildSdkAgentPickerModels,
   isPointInSafeTriangle,
   resolvePreferredThinkingLevel,
   type PickerModel,
@@ -798,5 +799,64 @@ describe('ModelPicker global component', () => {
     fireEvent.click(trigger);
     fireEvent.click(screen.getByRole('option', { name: /DeepSeek R1/ }));
     expect(onChange).toHaveBeenCalledWith('deepseek-r1');
+  });
+
+  it('builds organization groups, promo badges, multipliers, capabilities, and icon data URLs directly from SDK buildAgentPickerModels', () => {
+    const models = [
+      {
+        id: 'seed/org:1:ds-flash',
+        name: 'DeepSeek Flash',
+        provider: 'seed',
+        is_default: false,
+        thinking_levels: ['off', 'medium'],
+        source: 'organization' as const,
+        organization_name: 'AGIMX',
+        billing_type: 'org_byok' as const,
+        icon_data_url: 'data:image/svg+xml;base64,PHN2Zy8+',
+        icon_dark_data_url: 'data:image/png;base64,iVBORw0KGgo=',
+        input_modalities: ['text'],
+      },
+      {
+        id: 'seed/gpt-6-luna',
+        name: 'GPT-6 Luna',
+        provider: 'seed',
+        is_default: true,
+        thinking_levels: ['off', 'medium', 'high'],
+        source: 'platform' as const,
+        billing_type: 'credits' as const,
+        badge: '折扣',
+        display_original_multiplier_basis_points: 10_000,
+        display_discounted_multiplier_basis_points: 2_500,
+        input_modalities: ['text', 'image'],
+      },
+    ];
+
+    const zhPicker = buildSdkAgentPickerModels(models, { locale: 'zh-CN' });
+    expect(zhPicker.map((item) => [item.id, item.provider])).toEqual([
+      ['seed/org:1:ds-flash', 'AGIMX'],
+      ['seed/gpt-6-luna', '内置模型'],
+    ]);
+    expect(zhPicker[0]?.iconDataUrl).toBe('data:image/svg+xml;base64,PHN2Zy8+');
+    expect(zhPicker[0]?.iconDarkDataUrl).toBe('data:image/png;base64,iVBORw0KGgo=');
+
+    render(<ModelPicker models={zhPicker} value="seed/gpt-6-luna" onThinkingChange={vi.fn()} />);
+    fireEvent.click(screen.getByRole('button', { name: /模型: GPT-6 Luna/ }));
+    expect(screen.getByRole('group', { name: 'AGIMX' })).toBeTruthy();
+    expect(screen.getByRole('group', { name: '内置模型' })).toBeTruthy();
+
+    const lunaOption = screen.getByRole('option', { name: /GPT-6 Luna/ });
+    expect(lunaOption.querySelector('[data-slot="model-picker-inline-badge"]')?.textContent).toBe('折扣');
+    expect(lunaOption.querySelector('[data-slot="model-picker-trailing-meta"]')?.textContent).toBe('0.25x');
+
+    fireEvent.pointerMove(lunaOption);
+    const card = document.querySelector('[data-slot="model-picker-detail-card"]') as HTMLElement;
+    expect(card.textContent).toContain('1x0.25x 倍率');
+    expect(Array.from(card.querySelectorAll('[data-slot="model-picker-capability-tag"]')).map((el) => el.textContent)).toEqual([
+      '视觉',
+      '深度思考',
+    ]);
+
+    const enPicker = buildSdkAgentPickerModels(models, { locale: 'en-US' });
+    expect(enPicker.map((item) => item.provider)).toEqual(['AGIMX', 'Built-in models']);
   });
 });

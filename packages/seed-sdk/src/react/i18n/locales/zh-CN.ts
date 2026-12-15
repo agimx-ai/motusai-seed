@@ -93,6 +93,30 @@ export const zhCN = {
     ariaUnknown: '健康度未知',
     ariaScore: '健康度 {{score}}%',
   },
+  modelCapabilities: {
+    textOnly: '仅文本',
+    vision: '视觉',
+    file: '文件',
+    audio: '音频',
+    video: '视频',
+    imageOutput: '生图',
+    audioOutput: '语音输出',
+    videoOutput: '视频输出',
+    outputSuffix: '{{modality}} 输出',
+    thinking: '深度思考',
+    tools: '工具调用',
+    structuredOutput: '结构化输出',
+    webSearch: '联网搜索',
+    contextWindow: '{{size}} 上下文',
+    maxOutput: '{{size}} 输出',
+    customProvider: '自定义接口',
+    otherProvider: '其他',
+    builtinModels: '内置模型',
+    customModels: '自定义模型',
+    multiplier: '{{value}} 倍率',
+    orgModelIncluded: '组织模型 · 不限量',
+    dualModelShortName: '自动分模型',
+  },
 } as const;
 
 export type SeedUiTranslationMessages = {
@@ -126,4 +150,5 @@ export type SeedUiTranslationMessages = {
   chart: { [K in keyof typeof zhCN.chart]: string };
   statusBadge: { [K in keyof typeof zhCN.statusBadge]: string };
   healthBar: { [K in keyof typeof zhCN.healthBar]: string };
+  modelCapabilities: { [K in keyof typeof zhCN.modelCapabilities]: string };
 };
