@@ -1519,6 +1519,7 @@
     "badgeImproved": "Improved",
     "badgeFixed": "Fixed",
     "badgeChanged": "Changed",
+    "currentBadge": "Current",
     "details": "Details",
     "viewFull": "View full changelog",
     "gotIt": "Got it",

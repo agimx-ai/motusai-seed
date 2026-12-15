@@ -80,7 +80,7 @@ describe('WhatsNewDialog', () => {
     });
 
     expect(screen.getByText('已更新到 v0.3.44')).toBeTruthy();
-    expect(screen.getByText('自 v0.3.42 以来的更新')).toBeTruthy();
+    expect(screen.queryByText('自 v0.3.42 以来的更新')).toBeNull();
     expect(screen.getByText('v0.3.44')).toBeTruthy();
     expect(screen.getByText('v0.3.43')).toBeTruthy();
     expect(screen.getByText('新增')).toBeTruthy();
@@ -88,8 +88,7 @@ describe('WhatsNewDialog', () => {
     expect(screen.getByText('修复')).toBeTruthy();
     expect(screen.getByText('提示：请连接最新版本 Edge。')).toBeTruthy();
 
-    fireEvent.click(screen.getAllByRole('button', { name: /详情/ })[0]!);
-    expect(onOpenUrl).toHaveBeenCalledWith('https://motusseed.com/changelog#motusai-seed-0344');
+    expect(screen.queryByRole('button', { name: /详情/ })).toBeNull();
 
     fireEvent.click(screen.getByRole('button', { name: '查看完整更新内容' }));
     expect(onOpenUrl).toHaveBeenCalledWith('https://motusseed.com/changelog');
@@ -109,10 +108,11 @@ describe('WhatsNewDialog', () => {
       onOpenUrl,
     });
     expect(screen.getByText('Updated to v0.3.44')).toBeTruthy();
-    expect(screen.getByText('Changes since v0.3.42')).toBeTruthy();
+    expect(screen.queryByText('Changes since v0.3.42')).toBeNull();
     expect(screen.getByText('New')).toBeTruthy();
     expect(screen.getByText('Improved')).toBeTruthy();
     expect(screen.getByText('Fixed')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Details' })).toBeNull();
   });
 
   it('handles history loading error and retries cleanly', async () => {
@@ -141,8 +141,32 @@ describe('WhatsNewDialog', () => {
     fireEvent.click(screen.getByRole('button', { name: '重试' }));
 
     await waitFor(() => expect(screen.getByText('v0.3.44')).toBeTruthy());
-    const closeButtons = screen.getAllByRole('button', { name: '关闭' });
-    fireEvent.click(closeButtons[closeButtons.length - 1]!);
+    expect(screen.getByText('当前版本 v0.3.44')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '关闭' }));
     expect(onClose).toHaveBeenCalledOnce();
+  });
+
+  it('omits redundant version heading on single-version upgrade', () => {
+    const base = sampleWhatsNew();
+    const singleWhatsNew: SeedWhatsNewState = {
+      ...base,
+      previousVersion: '0.3.43',
+      releases: [base.releases[0]!],
+    };
+
+    renderWithLocale('zh-CN', {
+      open: true,
+      mode: 'upgrade',
+      whatsNew: singleWhatsNew,
+      currentVersion: '0.3.44',
+      onClose: vi.fn(),
+      onDismissUpgrade: vi.fn(),
+      onOpenUrl: vi.fn(),
+    });
+
+    expect(screen.getByText('已更新到 v0.3.44')).toBeTruthy();
+    expect(screen.queryByText('自 v0.3.43 以来的更新')).toBeNull();
+    expect(screen.queryByRole('heading', { name: 'v0.3.44' })).toBeNull();
+    expect(screen.getByText('新增')).toBeTruthy();
   });
 });
