@@ -59,6 +59,10 @@ test('client and SDK release gates run before drafting and publish the same SDK 
   assert.equal(sdk.needs, 'metadata');
   assert.equal(sdk.permissions['id-token'], undefined);
   assert.ok(sdk.steps.some((step) => step.run?.includes('npm pack --workspace @motus-ai/seed-sdk')));
+  const pack = sdk.steps.find((step) => step.name === 'Build and pack SDK').run;
+  assert.ok(pack.includes('response.status === 404'));
+  assert.ok(pack.includes('else throw new Error'));
+  assert.ok(pack.indexOf('diff -qr sdk-compare-built sdk-compare-published') < pack.indexOf('cp "sdk-published/'));
   assert.ok(!sdk.steps.some((step) => step.run?.includes('npm publish')));
   assert.ok(sdk.steps.some((step) => step.run?.includes('sdk-release/motus-ai-seed-sdk-${RELEASE_VERSION}.tgz')));
   const publish = workflow.jobs.publish;

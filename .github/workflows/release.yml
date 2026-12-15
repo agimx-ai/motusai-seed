@@ -127,9 +127,26 @@ jobs:
           sdk-only: 'true'
 
       - name: Build and pack SDK
+        env:
+          RELEASE_VERSION: ${{ needs.metadata.outputs.version }}
         run: |
+          set -euo pipefail
           mkdir -p sdk-release
           npm pack --workspace @motus-ai/seed-sdk --pack-destination sdk-release
+          exists="$(node --input-type=module -e '
+            const response = await fetch(`https://registry.npmjs.org/@motus-ai%2fseed-sdk/${encodeURIComponent(process.env.RELEASE_VERSION)}`, { signal: AbortSignal.timeout(30000) });
+            if (response.ok) console.log("true");
+            else if (response.status === 404) console.log("false");
+            else throw new Error(`Cannot check npm SDK version: HTTP ${response.status}`);
+          ')"
+          if [ "$exists" = true ]; then
+            mkdir -p sdk-published sdk-compare-built sdk-compare-published
+            npm pack "@motus-ai/seed-sdk@${RELEASE_VERSION}" --ignore-scripts --registry=https://registry.npmjs.org/ --pack-destination sdk-published
+            tar -xzf "sdk-release/motus-ai-seed-sdk-${RELEASE_VERSION}.tgz" -C sdk-compare-built
+            tar -xzf "sdk-published/motus-ai-seed-sdk-${RELEASE_VERSION}.tgz" -C sdk-compare-published
+            diff -qr sdk-compare-built sdk-compare-published
+            cp "sdk-published/motus-ai-seed-sdk-${RELEASE_VERSION}.tgz" "sdk-release/motus-ai-seed-sdk-${RELEASE_VERSION}.tgz"
+          fi
 
       - name: Upload SDK to draft Release
         env:
