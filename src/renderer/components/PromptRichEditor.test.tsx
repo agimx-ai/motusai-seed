@@ -2,7 +2,10 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { createRef } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { extractInlineDatasetIds } from '../features/workbench/workbench-mentions';
+import {
+  extractInlineDatasetIds,
+  formatInlineDatasetHtml,
+} from '../features/workbench/workbench-mentions';
 import {
   InlineDatasetBadge,
   PromptRichEditor,
@@ -200,21 +203,30 @@ describe('PromptRichEditor inline atomic entities', () => {
       '帮我做过 @[销售订单头](dataset:oms_sales_order_header) 哈哈哈\n关联 @[TC子件BOM明细](dataset:oms_bom_detail)',
     );
 
-    // Pasting HTML containing data-inline-entity (with plain fallback label) delegates to ProseMirror HTML parser
-    const htmlEvent = new Event('paste', { bubbles: true, cancelable: true });
-    Object.defineProperty(htmlEvent, 'clipboardData', {
-      value: {
-        files: [],
-        getData: (type: string) =>
-          type === 'text/plain'
-            ? '销售订单头'
-            : type === 'text/html'
-              ? '<span data-inline-entity="dataset" data-entity-id="oms_sales_order_header" data-entity-label="销售订单头">销售订单头</span>'
-              : '',
-      },
-    });
-    const notCancelled = pasteTarget.dispatchEvent(htmlEvent);
-    // In jsdom without full Chromium clipboardData transfer, returning false lets ProseMirror proceed (defaultPrevented remains false unless PM handles synchronously).
-    expect(typeof notCancelled).toBe('boolean');
+    // Pasting copied user message (text/plain displays @Label while text/html preserves dataset entity metadata)
+    onChange.mockClear();
+    cleanup();
+    render(<PromptRichEditor ref={editorRef} value="" onChange={onChange} />);
+    const htmlPasteTarget = screen.getByRole('textbox');
+    const copiedSource =
+      '@[SCM 灌装日报表](dataset:scm_filling_daily) 帮我查一下这个制令单号MO5905A159的日期和预开工日是什么时候';
+    const copiedHtml = formatInlineDatasetHtml(copiedSource)!;
+    const htmlClipboard = {
+      files: [],
+      getData: (type: string) =>
+        type === 'text/plain'
+          ? '@SCM 灌装日报表 帮我查一下这个制令单号MO5905A159的日期和预开工日是什么时候'
+          : type === 'text/html'
+            ? copiedHtml
+            : '',
+    };
+    fireEvent.paste(htmlPasteTarget, { clipboardData: htmlClipboard });
+
+    const pastedChip = htmlPasteTarget.querySelector(
+      '[data-inline-entity="dataset"][data-entity-id="scm_filling_daily"]',
+    );
+    expect(pastedChip).toBeTruthy();
+    expect(pastedChip?.getAttribute('data-entity-label')).toBe('SCM 灌装日报表');
+    expect(onChange).toHaveBeenCalledWith(copiedSource);
   });
 });

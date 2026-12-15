@@ -757,6 +757,40 @@ describe('workbench tool presentation & i18n', () => {
       }
     }
   });
+
+  it('passes optional copyHtml as second argument to motusWindow.copyText when provided', async () => {
+    const origMotusWindow = window.motusWindow;
+    const copyText = vi.fn(async () => undefined);
+    Object.defineProperty(window, 'motusWindow', {
+      configurable: true,
+      value: { ...(origMotusWindow ?? {}), copyText },
+    });
+
+    try {
+      const html = '<p><span data-inline-entity="dataset" data-entity-id="scm_daily" data-entity-label="SCM 灌装日报表">@SCM 灌装日报表</span> 查询</p>';
+      render(
+        <MessageToolbar
+          from="user"
+          timestamp={Date.now()}
+          copyText="@SCM 灌装日报表 查询"
+          copyHtml={html}
+          copyLabel="复制"
+          copiedLabel="已复制"
+        />,
+      );
+
+      fireEvent.click(screen.getByRole('button', { name: '复制' }));
+
+      await waitFor(() => {
+        expect(copyText).toHaveBeenCalledExactlyOnceWith('@SCM 灌装日报表 查询', html);
+      });
+    } finally {
+      Object.defineProperty(window, 'motusWindow', {
+        configurable: true,
+        value: origMotusWindow,
+      });
+    }
+  });
 });
 
 describe('WorkbenchAnsweredQuestionSummary', () => {

@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { describe, expect, it } from 'vitest';
 import type { WorkbenchDatasetCatalogItem } from '../../../shared/contracts';
 import { workbenchAttachmentSchema } from '../../../shared/validation';
@@ -6,10 +7,12 @@ import {
   detectActiveMention,
   extractInlineDatasetIds,
   filterDatasetsByQuery,
+  formatInlineDatasetHtml,
   formatInlineDatasetPlainText,
   formatInlineDatasetRef,
   formatInlineDatasetToken,
   hasInlineDatasetToken,
+  parseInlineDatasetHtml,
   parseInlineDatasetRef,
   parseInlineDatasetTokens,
   stripInlineDatasetTokens,
@@ -164,5 +167,26 @@ describe('workbench @ mention helpers', () => {
       providerName: 'Sinno 数据网关',
     });
     expect(workbenchAttachmentSchema.parse(attachment)).toEqual(attachment);
+  });
+
+  it('serializes and parses structured inline dataset HTML round-trips for clipboard copy/paste', () => {
+    expect(formatInlineDatasetHtml('纯文本不包含表引用')).toBeUndefined();
+    expect(parseInlineDatasetHtml('<p>普通段落</p>')).toBeNull();
+
+    const source =
+      '@[SCM 灌装日报表](dataset:scm_filling_daily) 帮我查一下 <MO5905A159>\n\n再对比 @[销售 & 出货](dataset:sales_out)';
+    const html = formatInlineDatasetHtml(source);
+    expect(html).toBeDefined();
+    expect(html).toContain('data-inline-entity="dataset"');
+    expect(html).toContain('data-entity-id="scm_filling_daily"');
+    expect(html).toContain('&lt;MO5905A159&gt;');
+    expect(html).toContain('&amp; 出货');
+    expect(parseInlineDatasetHtml(html!)).toBe(source);
+
+    // Chromium clipboard wrapper with empty <p><br></p> and pretty whitespace between blocks
+    const chromiumHtml = `<!--StartFragment-->\n<p><span data-inline-entity="dataset" data-entity-id="scm_filling_daily" data-entity-label="SCM 灌装日报表">@SCM 灌装日报表</span> 查询</p>\n<p><br></p>\n<p>第二段</p><!--EndFragment-->`;
+    expect(parseInlineDatasetHtml(chromiumHtml)).toBe(
+      '@[SCM 灌装日报表](dataset:scm_filling_daily) 查询\n\n第二段',
+    );
   });
 });

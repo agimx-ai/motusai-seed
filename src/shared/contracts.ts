@@ -873,7 +873,7 @@ export type SeedWindowEditAction = 'undo' | 'redo' | 'cut' | 'copy' | 'paste' | 
 export type SeedWindowApi = {
   platform: NodeJS.Platform;
   getPathForFile(file: File): string;
-  copyText(text: string): Promise<void>;
+  copyText(text: string, html?: string): Promise<void>;
   openSystemPrivacySettings(scope: 'files_and_folders' | 'full_disk_access'): Promise<boolean>;
   reportDiagnostic(input: { event: string; message: string; error_stack?: string; error_name?: string }): void;
   editAction(action: SeedWindowEditAction): Promise<void>;

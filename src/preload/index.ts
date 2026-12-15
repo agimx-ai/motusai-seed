@@ -245,7 +245,7 @@ const api: SeedApi = {
 const windowApi: SeedWindowApi = {
   platform: process.platform,
   getPathForFile: (file) => webUtils.getPathForFile(file),
-  copyText: (text) => ipcRenderer.invoke(ipcChannels.windowCopyText, text),
+  copyText: (text, html) => ipcRenderer.invoke(ipcChannels.windowCopyText, text, html),
   openSystemPrivacySettings: (scope) => ipcRenderer.invoke(ipcChannels.windowOpenSystemPrivacySettings, scope),
   reportDiagnostic: (input) => ipcRenderer.send('seed:diagnostic:renderer', input),
   editAction: (action) => ipcRenderer.invoke(ipcChannels.windowEditAction, action),

@@ -324,6 +324,7 @@ export function MessageToolbar({
   from,
   timestamp,
   copyText,
+  copyHtml,
   alwaysVisible = false,
   copyLabel,
   copiedLabel,
@@ -332,6 +333,7 @@ export function MessageToolbar({
   from: 'user' | 'assistant';
   timestamp?: number;
   copyText?: string;
+  copyHtml?: string;
   alwaysVisible?: boolean;
   copyLabel: string;
   copiedLabel: string;
@@ -356,9 +358,29 @@ export function MessageToolbar({
   const handleCopy = async () => {
     if (!trimmedCopy) return;
     const textToCopy = copyText ?? trimmedCopy;
+    const htmlToCopy = copyHtml?.trim() ? copyHtml : undefined;
     try {
       if (typeof window.motusWindow?.copyText === 'function') {
-        await window.motusWindow.copyText(textToCopy);
+        if (htmlToCopy) {
+          await window.motusWindow.copyText(textToCopy, htmlToCopy);
+        } else {
+          await window.motusWindow.copyText(textToCopy);
+        }
+      } else if (htmlToCopy && typeof navigator.clipboard?.write === 'function' && typeof ClipboardItem !== 'undefined') {
+        try {
+          await navigator.clipboard.write([
+            new ClipboardItem({
+              'text/plain': new Blob([textToCopy], { type: 'text/plain' }),
+              'text/html': new Blob([htmlToCopy], { type: 'text/html' }),
+            }),
+          ]);
+        } catch {
+          if (typeof navigator.clipboard?.writeText === 'function') {
+            await navigator.clipboard.writeText(textToCopy);
+          } else {
+            return;
+          }
+        }
       } else if (typeof navigator.clipboard?.writeText === 'function') {
         await navigator.clipboard.writeText(textToCopy);
       } else {

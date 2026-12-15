@@ -19,6 +19,7 @@ import {
 import {
   formatInlineDatasetToken,
   MENTION_BOUNDARY_RE,
+  parseInlineDatasetHtml,
   parseInlineDatasetTokens,
   type InlinePromptEntity,
 } from '../features/workbench/workbench-mentions';
@@ -342,16 +343,16 @@ export function InlineDatasetBadge({
       title={title}
       className={
         onDarkSurface
-          ? 'inline whitespace-nowrap rounded-[5px] px-0.5 font-medium text-white select-none'
-          : 'inline whitespace-nowrap rounded-[5px] px-0.5 font-medium text-[#007aff] select-none dark:text-[#0a84ff]'
+          ? 'inline whitespace-nowrap rounded-[5px] px-0.5 font-medium text-white'
+          : 'inline whitespace-nowrap rounded-[5px] px-0.5 font-medium text-[#007aff] dark:text-[#0a84ff]'
       }
     >
       <span
         aria-hidden="true"
         className={
           onDarkSurface
-            ? 'relative -top-[1px] mr-1 inline-grid size-[16px] align-middle shrink-0 place-items-center rounded-[4px] bg-white/22 text-white'
-            : 'relative -top-[1px] mr-1 inline-grid size-[16px] align-middle shrink-0 place-items-center rounded-[4px] bg-[#007aff] text-white dark:bg-[#0a84ff] dark:text-white'
+            ? 'relative -top-[1px] mr-1 inline-grid size-[16px] align-middle shrink-0 place-items-center rounded-[4px] bg-white/22 text-white select-none'
+            : 'relative -top-[1px] mr-1 inline-grid size-[16px] align-middle shrink-0 place-items-center rounded-[4px] bg-[#007aff] text-white select-none dark:bg-[#0a84ff] dark:text-white'
         }
       >
         <Database size={11} strokeWidth={2.1} />
@@ -413,47 +414,51 @@ export const PromptRichEditor = forwardRef<PromptRichEditorHandle, PromptRichEdi
           const html = event.clipboardData?.getData('text/html');
           const hasPlainEntityTokens =
             typeof plain === 'string' && parseInlineDatasetTokens(plain).some((seg) => seg.type === 'entity');
-          if (!hasPlainEntityTokens && typeof html === 'string' && html.includes('data-inline-entity')) {
+          const htmlTokens =
+            !hasPlainEntityTokens && typeof html === 'string' && html.includes('data-inline-entity')
+              ? parseInlineDatasetHtml(html)
+              : null;
+          const tokenizedText = htmlTokens ?? (typeof plain === 'string' ? plain : null);
+
+          if (tokenizedText === null) {
             return false;
           }
-          if (typeof plain === 'string') {
-            event.preventDefault();
-            const normalized = plain.replace(/\r\n?/g, '\n');
-            const lines = normalized.split('\n');
-            const tr = view.state.tr;
-            const { from, to } = view.state.selection;
-            tr.delete(from, to);
-            const hardBreakType = view.state.schema.nodes.hardBreak;
-            const inlineEntityType = view.state.schema.nodes.inlineEntity;
-            let cursor = from;
-            lines.forEach((line, idx) => {
-              if (idx > 0 && hardBreakType) {
-                const br = hardBreakType.create();
-                tr.insert(cursor, br);
-                cursor += br.nodeSize;
-              }
-              if (!line) return;
-              for (const seg of parseInlineDatasetTokens(line)) {
-                if (seg.type === 'text') {
-                  if (seg.text) {
-                    tr.insertText(seg.text, cursor);
-                    cursor += seg.text.length;
-                  }
-                } else if (inlineEntityType) {
-                  const entityNode = inlineEntityType.create({
-                    kind: seg.entity.kind,
-                    id: seg.entity.id,
-                    label: seg.entity.label,
-                  });
-                  tr.insert(cursor, entityNode);
-                  cursor += entityNode.nodeSize;
+
+          event.preventDefault();
+          const normalized = tokenizedText.replace(/\r\n?/g, '\n');
+          const lines = normalized.split('\n');
+          const tr = view.state.tr;
+          const { from, to } = view.state.selection;
+          tr.delete(from, to);
+          const hardBreakType = view.state.schema.nodes.hardBreak;
+          const inlineEntityType = view.state.schema.nodes.inlineEntity;
+          let cursor = from;
+          lines.forEach((line, idx) => {
+            if (idx > 0 && hardBreakType) {
+              const br = hardBreakType.create();
+              tr.insert(cursor, br);
+              cursor += br.nodeSize;
+            }
+            if (!line) return;
+            for (const seg of parseInlineDatasetTokens(line)) {
+              if (seg.type === 'text') {
+                if (seg.text) {
+                  tr.insertText(seg.text, cursor);
+                  cursor += seg.text.length;
                 }
+              } else if (inlineEntityType) {
+                const entityNode = inlineEntityType.create({
+                  kind: seg.entity.kind,
+                  id: seg.entity.id,
+                  label: seg.entity.label,
+                });
+                tr.insert(cursor, entityNode);
+                cursor += entityNode.nodeSize;
               }
-            });
-            view.dispatch(tr.scrollIntoView());
-            return true;
-          }
-          return false;
+            }
+          });
+          view.dispatch(tr.scrollIntoView());
+          return true;
         },
       }),
       [ariaLabel, className, dataSlot],

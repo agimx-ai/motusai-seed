@@ -92,6 +92,7 @@ import {
   extractInlineDatasetIds,
   filterDatasetsForMention,
   formatDatasetTooltip,
+  formatInlineDatasetHtml,
   formatInlineDatasetPlainText,
   formatInlineDatasetRef,
   hasInlineDatasetToken,
@@ -2215,6 +2216,7 @@ export function WorkbenchAssistantPanel({
                             from="user"
                             timestamp={message.metadata?.createdAt}
                             copyText={formatInlineDatasetPlainText(cleanedAttachments.text || rawText)}
+                            copyHtml={formatInlineDatasetHtml(cleanedAttachments.text || rawText)}
                             copyLabel={copyMessageLabel}
                             copiedLabel={copiedMessageLabel}
                             locale={activeLocale}

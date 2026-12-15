@@ -110,6 +110,129 @@ export function stripInlineDatasetTokens(text: string): string {
     .join('');
 }
 
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+export function formatInlineDatasetHtml(text: string): string | undefined {
+  if (!hasInlineDatasetToken(text)) return undefined;
+  const lines = text.replace(/\r\n?/g, '\n').split('\n');
+  return lines
+    .map((line) => {
+      const inner = parseInlineDatasetTokens(line)
+        .map((seg) =>
+          seg.type === 'entity'
+            ? `<span data-inline-entity="dataset" data-entity-id="${escapeHtml(seg.entity.id)}" data-entity-label="${escapeHtml(seg.entity.label)}" contenteditable="false">@${escapeHtml(seg.entity.label)}</span>`
+            : escapeHtml(seg.text),
+        )
+        .join('');
+      return `<p>${inner}</p>`;
+    })
+    .join('');
+}
+
+const HTML_BLOCK_TAGS = new Set(['P', 'DIV', 'LI', 'BLOCKQUOTE', 'PRE', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6']);
+
+export function parseInlineDatasetHtml(html: string): string | null {
+  if (!html || !html.includes('data-inline-entity') || typeof DOMParser === 'undefined') {
+    return null;
+  }
+
+  let fragment = html;
+  const startToken = '<!--StartFragment-->';
+  const endToken = '<!--EndFragment-->';
+  const startIdx = fragment.indexOf(startToken);
+  const endIdx = fragment.indexOf(endToken);
+  if (startIdx >= 0 && endIdx > startIdx) {
+    fragment = fragment.slice(startIdx + startToken.length, endIdx);
+  }
+
+  const doc = new DOMParser().parseFromString(fragment, 'text/html');
+  if (!doc?.body) return null;
+
+  let foundEntity = false;
+
+  const isOnlyEmptyLineBreak = (el: Element): boolean => {
+    const nonEmpty = Array.from(el.childNodes).filter(
+      (child) => !(child.nodeType === 3 && (child.textContent ?? '') === ''),
+    );
+    return nonEmpty.length === 1 && nonEmpty[0]!.nodeType === 1 && (nonEmpty[0] as Element).tagName === 'BR';
+  };
+
+  const serializeChildren = (container: Node): string => {
+    const childNodes = Array.from(container.childNodes);
+    const hasBlockChild = childNodes.some(
+      (child) => child.nodeType === 1 && HTML_BLOCK_TAGS.has((child as Element).tagName),
+    );
+
+    if (!hasBlockChild) {
+      let out = '';
+      for (const child of childNodes) {
+        out += serializeNode(child);
+      }
+      return out;
+    }
+
+    const blocks: string[] = [];
+    let inlineBuffer = '';
+    const flushInline = () => {
+      if (inlineBuffer.length > 0) {
+        blocks.push(inlineBuffer);
+        inlineBuffer = '';
+      }
+    };
+
+    for (const child of childNodes) {
+      if (child.nodeType === 1 && HTML_BLOCK_TAGS.has((child as Element).tagName)) {
+        flushInline();
+        blocks.push(serializeNode(child));
+      } else if (child.nodeType === 3) {
+        const text = (child.textContent ?? '').replace(/\r\n?/g, '\n');
+        // Ignore pretty-printed whitespace between sibling block elements.
+        if (/^\s*$/.test(text)) continue;
+        inlineBuffer += text;
+      } else {
+        inlineBuffer += serializeNode(child);
+      }
+    }
+    flushInline();
+    return blocks.join('\n');
+  };
+
+  const serializeNode = (node: Node): string => {
+    if (node.nodeType === 3) {
+      return (node.textContent ?? '').replace(/\r\n?/g, '\n');
+    }
+    if (node.nodeType !== 1) return '';
+    const el = node as Element;
+    if (el.hasAttribute('data-inline-entity')) {
+      const id = (el.getAttribute('data-entity-id') ?? '').trim();
+      const attrLabel = (el.getAttribute('data-entity-label') ?? '').trim();
+      const fallbackLabel = (el.textContent ?? '').trim().replace(/^@/, '').trim();
+      const label = attrLabel || fallbackLabel || id;
+      if (id) {
+        foundEntity = true;
+        return formatInlineDatasetToken(id, label);
+      }
+    }
+    if (el.tagName === 'BR') {
+      return '\n';
+    }
+    if (HTML_BLOCK_TAGS.has(el.tagName) && isOnlyEmptyLineBreak(el)) {
+      return '';
+    }
+    return serializeChildren(el);
+  };
+
+  const result = serializeChildren(doc.body);
+  return foundEntity ? result : null;
+}
+
 export function hasInlineDatasetToken(text: string): boolean {
   return new RegExp(INLINE_DATASET_TOKEN_SOURCE).test(text);
 }

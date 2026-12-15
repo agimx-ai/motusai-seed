@@ -1,4 +1,4 @@
-import { app, BrowserWindow, clipboard, ipcMain, shell } from 'electron';
+import { app, BrowserWindow, clipboard, ClipboardItem, ipcMain, shell } from 'electron';
 import { z } from 'zod';
 import {
   auditQuerySchema,
@@ -503,8 +503,19 @@ export function registerIpc(runtime: SeedRuntime) {
   handle(ipcChannels.resetOrphanedPluginData, (_event, ids) =>
     runtime.resetOrphanedPluginData(z.array(pluginIdSchema).max(500).parse(ids)),
   );
-  handle(ipcChannels.windowCopyText, (_event, text) => {
-    clipboard.writeText(z.string().max(10_000_000).parse(text));
+  handle(ipcChannels.windowCopyText, async (_event, text, html) => {
+    const parsedText = z.string().max(10_000_000).parse(text);
+    const parsedHtml = z.string().max(10_000_000).optional().parse(html);
+    if (parsedHtml && parsedHtml.trim().length > 0) {
+      await clipboard.write([
+        new ClipboardItem({
+          'text/plain': parsedText,
+          'text/html': parsedHtml,
+        }),
+      ]);
+      return;
+    }
+    await clipboard.writeText(parsedText);
   });
   handle(ipcChannels.windowOpenSystemPrivacySettings, async (_event, scope) => {
     const parsed = z.enum(['files_and_folders', 'full_disk_access']).parse(scope);
