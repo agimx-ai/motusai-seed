@@ -1263,6 +1263,8 @@
       "properties": "Properties",
       "delete": "Delete",
       "pinnedAria": "Pinned",
+      "sharedAria": "Shared by a colleague",
+      "sharedByAria": "Shared by {{owner}}",
       "exitEdit": "Done",
       "editWorkbench": "Edit workbench",
       "edit": "Edit",

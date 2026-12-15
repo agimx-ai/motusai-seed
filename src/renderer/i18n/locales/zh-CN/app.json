@@ -1263,6 +1263,8 @@
       "properties": "属性",
       "delete": "删除",
       "pinnedAria": "已置顶",
+      "sharedAria": "同事分享的工作台",
+      "sharedByAria": "由 {{owner}} 分享",
       "exitEdit": "退出编辑",
       "editWorkbench": "编辑工作台",
       "edit": "编辑",

@@ -15,6 +15,7 @@ import {
   RotateCw,
   Square,
   Trash2,
+  Users,
 } from 'lucide-react';
 import {
   useCallback,
@@ -665,14 +666,41 @@ export function WorkbenchSidebarTree({
             );
           })()}
           <OverflowFadeLabel text={app.name} className="flex-1" />
-          {app.pinned && (
-            <Pin
-              size={12}
-              strokeWidth={1.8}
-              aria-label={t('workbench.header.pinnedAria', '已置顶')}
-              className="shrink-0 text-muted-foreground/70"
-            />
-          )}
+          {(() => {
+            const isShared = app.cloud?.role === 'shared';
+            if (!isShared && !app.pinned) return null;
+            const sharedOwner = isShared
+              ? app.cloud?.ownerDisplayName?.trim() || app.cloud?.ownerUsername?.trim() || ''
+              : '';
+            const sharedLabel = sharedOwner
+              ? t('workbench.header.sharedByAria', {
+                  owner: sharedOwner,
+                  defaultValue: `由 ${sharedOwner} 分享`,
+                })
+              : t('workbench.header.sharedAria', '同事分享的工作台');
+            return (
+              <span className="inline-flex shrink-0 items-center gap-1.5">
+                {isShared && (
+                  <span
+                    data-workbench-shared-icon="true"
+                    title={sharedLabel}
+                    aria-label={sharedLabel}
+                    className="inline-flex shrink-0 items-center justify-center text-muted-foreground/65"
+                  >
+                    <Users size={12} strokeWidth={1.8} aria-hidden="true" />
+                  </span>
+                )}
+                {app.pinned && (
+                  <Pin
+                    size={12}
+                    strokeWidth={1.8}
+                    aria-label={t('workbench.header.pinnedAria', '已置顶')}
+                    className="shrink-0 text-muted-foreground/70"
+                  />
+                )}
+              </span>
+            );
+          })()}
         </button>
         {showAfter && (
           <div
