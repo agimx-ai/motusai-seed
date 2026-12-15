@@ -1501,7 +1501,7 @@
       "sandboxNotReady": "工作台沙箱尚未就绪，无法执行动作。"
     },
     "deleteConfirmTitle": "删除工作台",
-    "deleteDropCloudCheckbox": "同时删除 Edge 云端工作台及其托管业务表",
+    "deleteCloudConfirm": "确定删除工作台「{{name}}」？其本地文件、Edge 云端工作台及托管业务表将一并删除。",
     "migration": {
       "legacySqliteBanner": "检测到旧版工作台本地数据（{{tables}} 张表 · {{rows}} 条记录），本地 SQLite 写入已停用，请迁移到 Edge 托管业务表。",
       "migrateButton": "迁移到 Edge",

@@ -1501,7 +1501,7 @@
       "sandboxNotReady": "Workbench sandbox is not ready yet."
     },
     "deleteConfirmTitle": "Delete workbench",
-    "deleteDropCloudCheckbox": "Also delete the Edge cloud workbench and its managed collections",
+    "deleteCloudConfirm": "Delete workbench “{{name}}”? Its local files, Edge cloud workbench, and managed collections will all be deleted.",
     "migration": {
       "legacySqliteBanner": "Legacy local data detected ({{tables}} tables · {{rows}} records). Local SQLite writes are disabled. Migrate this data to Edge-managed collections.",
       "migrateButton": "Migrate to Edge",

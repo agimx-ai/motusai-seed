@@ -437,7 +437,6 @@ export function WorkbenchPage({
   const [deleteConfirmDraft, setDeleteConfirmDraft] = useState<{
     appId: string;
     name: string;
-    dropManagedCollections: boolean;
   } | null>(null);
   const [deletingApp, setDeletingApp] = useState(false);
   const [legacySqliteBanner, setLegacySqliteBanner] = useState<{
@@ -1637,7 +1636,6 @@ export function WorkbenchPage({
       setDeleteConfirmDraft({
         appId: activeApp.id,
         name: activeApp.name,
-        dropManagedCollections: true,
       });
       return;
     }
@@ -3534,24 +3532,8 @@ export function WorkbenchPage({
               </button>
             </div>
             <DialogDescription className="mt-2 text-xs text-muted-foreground">
-              {t('workbench.deleteConfirm', { name: deleteConfirmDraft.name })}
+              {t('workbench.deleteCloudConfirm', { name: deleteConfirmDraft.name })}
             </DialogDescription>
-            <label className="mt-3 flex cursor-pointer items-center gap-2 rounded-lg border border-border bg-background px-3 py-2 text-xs text-foreground">
-              <input
-                type="checkbox"
-                checked={deleteConfirmDraft.dropManagedCollections}
-                disabled={deletingApp}
-                onChange={(e) =>
-                  setDeleteConfirmDraft((prev) =>
-                    prev ? { ...prev, dropManagedCollections: e.target.checked } : null,
-                  )
-                }
-                className="h-3.5 w-3.5 accent-primary"
-              />
-              <span>
-                {t('workbench.deleteDropCloudCheckbox', '同时清理 Edge 云端草稿与关联业务表')}
-              </span>
-            </label>
             <div className="mt-4 flex justify-end gap-2">
               <Button
                 type="button"
@@ -3571,7 +3553,7 @@ export function WorkbenchPage({
                   const target = deleteConfirmDraft;
                   if (!target) return;
                   setDeletingApp(true);
-                  void executeDeleteApp(target.appId, target.name, target.dropManagedCollections).finally(() => {
+                  void executeDeleteApp(target.appId, target.name, true).finally(() => {
                     setDeletingApp(false);
                     setDeleteConfirmDraft(null);
                   });

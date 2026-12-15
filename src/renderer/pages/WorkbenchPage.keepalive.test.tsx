@@ -219,13 +219,16 @@ describe('WorkbenchPage bounded per-app iframe keep-alive', () => {
     expect(container.contains(dialog)).toBe(false);
     expect(dialog.parentElement).toBe(document.body);
     expect(dialog.contains(document.activeElement)).toBe(true);
-    if (action === 'delete') expect(screen.getByRole<HTMLInputElement>('checkbox').checked).toBe(true);
+    if (action === 'delete') {
+      expect(screen.queryByRole('checkbox')).toBeNull();
+      expect(dialog.textContent).toContain('Edge 云端工作台及托管业务表');
+    }
     fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(workbenchCall.mock.calls.some(([request]) => request.type === 'app.delete' || request.type === 'app.update')).toBe(false);
   });
 
-  it('keeps the delete dialog open while deleting and passes the selected cloud cleanup option', async () => {
+  it('keeps the delete dialog open while deleting and always includes cloud cleanup', async () => {
     const { workbenchCall } = setupKeepAliveBridge(1, true);
     const original = workbenchCall.getMockImplementation()!;
     let finishDelete!: () => void;
@@ -240,9 +243,9 @@ describe('WorkbenchPage bounded per-app iframe keep-alive', () => {
     await waitFor(() => expect(screen.getByTestId('mock-sandbox-app-1')).toBeTruthy());
     act(() => workbenchSidebar.dispatchAction({ type: 'delete' }));
     await screen.findByRole('dialog');
-    fireEvent.click(screen.getByRole('checkbox'));
+    expect(screen.queryByRole('checkbox')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: '确认删除' }));
-    expect(workbenchCall).toHaveBeenCalledWith(expect.objectContaining({ type: 'app.delete', appId: 'app-1', dropManagedCollections: false }));
+    expect(workbenchCall).toHaveBeenCalledWith(expect.objectContaining({ type: 'app.delete', appId: 'app-1', dropManagedCollections: true }));
     expect(screen.getByRole<HTMLButtonElement>('button', { name: '取消' }).disabled).toBe(true);
     expect(screen.getByRole<HTMLButtonElement>('button', { name: '关闭' }).disabled).toBe(true);
     fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
