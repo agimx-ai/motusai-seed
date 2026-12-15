@@ -563,10 +563,19 @@ const WORKBENCH_DYNAMIC_CAPABILITIES = new Set([
 ]);
 
 /**
+ * Returns true when a dynamic plugin tool explicitly opts out of workbench sessions
+ * via `annotations['agent.workbench_tool'] === false`.
+ */
+export function isWorkbenchExcludedDynamicTool(item: DynamicAgentToolDescriptor): boolean {
+  return item.annotations?.['agent.workbench_tool'] === false;
+}
+
+/**
  * Returns true when a dynamic plugin tool belongs to built-in core tools (files/terminal),
  * Seed Edge/Cloud workbench capabilities, or explicitly opts into workbench exposure.
  */
 export function isWorkbenchCoreDynamicTool(item: DynamicAgentToolDescriptor): boolean {
+  if (isWorkbenchExcludedDynamicTool(item)) return false;
   return (
     isBuiltinCapabilityPlugin(item.provider_plugin_id) ||
     WORKBENCH_DYNAMIC_CAPABILITIES.has(item.capability_id) ||
@@ -597,9 +606,10 @@ export function extractWorkbenchCopilotDeferredToolMetadata(
   return filterToolsByPolicy(descriptors, policy)
     .filter(
       (item) =>
-        !isWorkbenchCoreDynamicTool(item) ||
-        item.provider_plugin_id === BUILTIN_TERMINAL_PLUGIN_ID ||
-        item.annotations?.['agent.defer_loading'] === true,
+        !isWorkbenchExcludedDynamicTool(item) &&
+        (!isWorkbenchCoreDynamicTool(item) ||
+          item.provider_plugin_id === BUILTIN_TERMINAL_PLUGIN_ID ||
+          item.annotations?.['agent.defer_loading'] === true),
     )
     .map((item) => {
       const displayName = item.display_name_localized

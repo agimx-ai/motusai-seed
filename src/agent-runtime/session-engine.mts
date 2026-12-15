@@ -89,6 +89,7 @@ import {
   extractWorkbenchCopilotDeferredToolMetadata,
   filterToolsByPolicy,
   filterWorkbenchDynamicTools,
+  isWorkbenchExcludedDynamicTool,
   resolveToolName,
   type DynamicAgentToolDescriptor,
   type DynamicAgentToolInvoker,
@@ -2412,7 +2413,8 @@ export class BuiltinAgentSessionEngine {
       effectiveToolPolicy !== 'none' &&
       this.invokeDynamicTool
     ) {
-      dynamicDescriptors = await this.listDynamicTools();
+      const rawDynamicDescriptors = await this.listDynamicTools();
+      dynamicDescriptors = rawDynamicDescriptors.filter((item) => !isWorkbenchExcludedDynamicTool(item));
       const dynamicTools = buildSeedAgentTools(
         dynamicDescriptors,
         effectiveToolPolicy,

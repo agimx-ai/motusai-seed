@@ -15,6 +15,7 @@ import {
   filterToolsByPolicy,
   filterWorkbenchDynamicTools,
   isWorkbenchCoreDynamicTool,
+  isWorkbenchExcludedDynamicTool,
   type DynamicAgentToolDescriptor,
 } from './seed-tools.mjs';
 
@@ -1174,6 +1175,39 @@ describe('builtin agent dynamic seed tools', () => {
         displayName: { en_US: '搜索邮件', zh_Hans: '搜索邮件' },
         deferLoading: true,
       },
+    ]);
+  });
+
+  it('excludes dynamic tools annotated with agent.workbench_tool=false from workbench sessions while keeping them in general chat', () => {
+    const descriptors: DynamicAgentToolDescriptor[] = [
+      {
+        provider_plugin_id: 'org.partner.edge',
+        capability_id: 'enterprise_data',
+        method: 'query_dataset',
+        tool_name: 'edge_query_tool',
+        description: 'Duplicate edge query tool',
+        risk: 'read',
+        annotations: { 'agent.tool': true, 'agent.workbench_tool': false },
+      },
+      {
+        provider_plugin_id: 'org.partner.edge',
+        capability_id: 'enterprise_data',
+        method: 'invoke_function',
+        tool_name: 'edge_invoke_function',
+        description: 'Cloud function tool',
+        risk: 'write',
+        annotations: { 'agent.tool': true },
+      },
+    ];
+
+    expect(isWorkbenchExcludedDynamicTool(descriptors[0]!)).toBe(true);
+    expect(isWorkbenchExcludedDynamicTool(descriptors[1]!)).toBe(false);
+    expect(isWorkbenchCoreDynamicTool(descriptors[0]!)).toBe(false);
+    expect(filterWorkbenchDynamicTools(descriptors).map((d) => d.tool_name)).toEqual(['edge_invoke_function']);
+    expect(extractWorkbenchCopilotDeferredToolMetadata(descriptors, 'default')).toEqual([]);
+    expect(filterToolsByPolicy(descriptors, 'default').map((d) => d.tool_name)).toEqual([
+      'edge_query_tool',
+      'edge_invoke_function',
     ]);
   });
 });

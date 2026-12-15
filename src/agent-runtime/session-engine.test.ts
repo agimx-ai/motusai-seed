@@ -3482,4 +3482,304 @@ describe('builtin agent session-engine multimodal behavior', () => {
       await rm(dataPath, { recursive: true, force: true }).catch(() => undefined);
     }
   });
+
+  it('excludes agent.workbench_tool=false tools in workbench-build and workbench-copilot while exposing them with full schema in general chat', async () => {
+    const dataPath = await mkdtemp(join(tmpdir(), 'motusai-seed-workbench-exclude-'));
+    try {
+      const config = normalizeBrainConfig(
+        {
+          default_profile_id: 'oai',
+          profiles: [{ id: 'oai', provider: 'openai', model: 'gpt-4o', api_key: 'sk-oai' }],
+        },
+        [],
+      );
+
+      const memory = new BuiltinMemoryStore(join(dataPath, 'memory', 'state.json'));
+      await memory.initialize('manual');
+      const skills = new BuiltinSkillRegistry(dataPath);
+      await skills.initialize();
+      const modelRuntime = await createBuiltinModelRuntime({ config, dataPath, cloudModels: [] });
+
+      const querySchema = {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          datasetId: { type: 'string' },
+          query: {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              select: { type: 'array', items: { type: 'string' } },
+              filters: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  properties: {
+                    field: { type: 'string' },
+                    op: { type: 'string' },
+                    value: {},
+                  },
+                  required: ['field', 'op'],
+                },
+              },
+              search: {
+                type: 'object',
+                properties: {
+                  text: { type: 'string' },
+                },
+                required: ['text'],
+              },
+              limit: { type: 'integer' },
+            },
+          },
+        },
+        required: ['datasetId'],
+      };
+
+      const descriptors = [
+        {
+          provider_plugin_id: 'org.partner.edge',
+          capability_id: 'enterprise_data',
+          capability_version: 1,
+          capability_label: 'Edge 数据',
+          method: 'get_catalog',
+          method_label: 'get_catalog',
+          tool_name: 'seed_edge_catalog',
+          description: 'Get Edge catalog',
+          risk: 'read' as const,
+          annotations: { 'agent.tool': true, 'agent.tool_name': 'seed_edge_catalog', 'agent.workbench_tool': false },
+          input_schema: { type: 'object', additionalProperties: false, properties: {} },
+        },
+        {
+          provider_plugin_id: 'org.partner.edge',
+          capability_id: 'enterprise_data',
+          capability_version: 1,
+          capability_label: 'Edge 数据',
+          method: 'query_dataset',
+          method_label: 'query_dataset',
+          tool_name: 'seed_edge_query',
+          description: 'Query Edge dataset',
+          risk: 'read' as const,
+          annotations: { 'agent.tool': true, 'agent.tool_name': 'seed_edge_query' },
+          input_schema: querySchema,
+        },
+        {
+          provider_plugin_id: 'org.partner.edge',
+          capability_id: 'enterprise_data',
+          capability_version: 1,
+          capability_label: 'Edge 数据',
+          method: 'invoke_function',
+          method_label: 'invoke_function',
+          tool_name: 'seed_edge_invoke_function',
+          description: 'Invoke Edge cloud function',
+          risk: 'write' as const,
+          annotations: { 'agent.tool': true, 'agent.tool_name': 'seed_edge_invoke_function' },
+          input_schema: { type: 'object', properties: { functionKey: { type: 'string' } }, required: ['functionKey'] },
+        },
+      ];
+
+      const invokeWorkbench = vi.fn(async (op: { type: string }) => {
+        if (op.type === 'app.inspect') {
+          return {
+            manifest: { activeAppId: 'app-1', apps: [{ id: 'app-1', name: '灌装日报' }] },
+            app: { appId: 'app-1', files: {} },
+          };
+        }
+        if (op.type === 'copilot.state.get') {
+          return { actions: [], context: {}, copilot: null };
+        }
+        return {};
+      });
+
+      const engine = new BuiltinAgentSessionEngine(
+        dataPath,
+        () => config,
+        async () => modelRuntime,
+        memory,
+        skills,
+        vi.fn(),
+        async () => descriptors,
+        async () => ({ ok: true }),
+        invokeWorkbench,
+      );
+      await engine.initialize();
+
+      const extractDeclaredTools = (ctx: {
+        messages: readonly unknown[];
+        tools?: ReadonlyArray<{ name?: unknown; parameters?: unknown }>;
+      }): Map<string, Record<string, unknown>> => {
+        const declared = new Map<string, Record<string, unknown>>();
+        for (const msg of ctx.messages) {
+          if (!msg || typeof msg !== 'object') continue;
+          const record = msg as {
+            role?: unknown;
+            toolsAdded?: Array<{ name?: unknown; parameters?: unknown }>;
+            toolsRemoved?: Array<{ name?: unknown }>;
+          };
+          if (record.role !== 'system') continue;
+          for (const added of record.toolsAdded ?? []) {
+            if (typeof added?.name === 'string') {
+              declared.set(
+                added.name,
+                added.parameters && typeof added.parameters === 'object'
+                  ? (added.parameters as Record<string, unknown>)
+                  : {},
+              );
+            }
+          }
+          for (const removed of record.toolsRemoved ?? []) {
+            if (typeof removed?.name === 'string') declared.delete(removed.name);
+          }
+        }
+        for (const tool of ctx.tools ?? []) {
+          if (typeof tool?.name === 'string') {
+            declared.set(
+              tool.name,
+              tool.parameters && typeof tool.parameters === 'object'
+                ? (tool.parameters as Record<string, unknown>)
+                : {},
+            );
+          }
+        }
+        return declared;
+      };
+
+      const titleSpy = vi.spyOn(modelRuntime, 'completeSimple').mockResolvedValue({
+        role: 'assistant',
+        content: [{ type: 'text', text: '{"title":"工具可见性测试"}' }],
+        api: 'openai-completions',
+        provider: 'openai',
+        model: 'gpt-4o',
+        usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 2, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+        stopReason: 'stop',
+        timestamp: Date.now(),
+      });
+
+      const seenDeclaredByCall: Array<Map<string, Record<string, unknown>>> = [];
+      const streamSpy = vi.spyOn(modelRuntime, 'streamSimple').mockImplementation((model, context) => {
+        seenDeclaredByCall.push(extractDeclaredTools(context));
+        const stream = createAssistantMessageEventStream();
+        queueMicrotask(() => {
+          const finalMsg = {
+            role: 'assistant' as const,
+            content: [{ type: 'text' as const, text: '完成。' }],
+            api: model.api,
+            provider: model.provider,
+            model: model.id,
+            usage: { input: 5, output: 10, cacheRead: 0, cacheWrite: 0, totalTokens: 15, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+            stopReason: 'stop' as const,
+            timestamp: Date.now(),
+          };
+          stream.push({ type: 'start', partial: finalMsg as never });
+          stream.push({ type: 'done', reason: 'stop', message: finalMsg as never });
+          stream.end();
+        });
+        return stream;
+      });
+
+      // 1. workbench-build
+      const buildSession = await engine.openSession({
+        owner_id: 'builtin.workbench',
+        profile: 'workbench-build',
+        context_id: 'workbench-build:app-1',
+        cwd: dataPath,
+      });
+      const buildRun = await engine.submitMessage({
+        owner_id: 'builtin.workbench',
+        profile: 'workbench-build',
+        context_id: buildSession.context_id,
+        session_id: buildSession.session_id,
+        text: '调整工作台',
+        cwd: dataPath,
+      });
+      await engine.waitForRun('builtin.workbench', buildRun.run_id, 5_000);
+
+      // 2. workbench-copilot
+      const copilotSession = await engine.openSession({
+        owner_id: 'builtin.workbench',
+        profile: 'workbench-copilot',
+        context_id: 'workbench-copilot:app-1',
+        cwd: dataPath,
+      });
+      const copilotRun = await engine.submitMessage({
+        owner_id: 'builtin.workbench',
+        profile: 'workbench-copilot',
+        context_id: copilotSession.context_id,
+        session_id: copilotSession.session_id,
+        text: '查 MO5905A159',
+        cwd: dataPath,
+      });
+      await engine.waitForRun('builtin.workbench', copilotRun.run_id, 5_000);
+
+      // 3. general chat (work execution mode)
+      const generalSession = await engine.openSession({
+        owner_id: 'local.general',
+        profile: 'general',
+        context_id: 'general-chat-edge',
+        cwd: dataPath,
+      });
+      const generalRun = await engine.submitMessage({
+        owner_id: 'local.general',
+        profile: 'general',
+        context_id: generalSession.context_id,
+        session_id: generalSession.session_id,
+        text: '在对话里查询企业表 MO5905A159',
+        execution_mode: 'work',
+        tool_policy: 'default',
+        cwd: dataPath,
+      });
+      await engine.waitForRun('local.general', generalRun.run_id, 5_000);
+
+      expect(seenDeclaredByCall).toHaveLength(3);
+
+      const buildTools = seenDeclaredByCall[0]!;
+      expect(buildTools.has('workbench_preview_dataset')).toBe(true);
+      expect(buildTools.has('seed_edge_query')).toBe(true);
+      expect(buildTools.has('seed_edge_invoke_function')).toBe(true);
+      expect(buildTools.has('seed_edge_catalog')).toBe(false);
+      const buildEdgeQueryParams = buildTools.get('seed_edge_query') as {
+        properties?: {
+          query?: {
+            additionalProperties?: boolean;
+            properties?: Record<string, unknown>;
+          };
+        };
+      };
+      expect(buildEdgeQueryParams?.properties?.query?.additionalProperties).toBe(false);
+      expect(Object.keys(buildEdgeQueryParams?.properties?.query?.properties ?? {})).toEqual(
+        expect.arrayContaining(['select', 'filters', 'search', 'limit']),
+      );
+
+      const copilotTools = seenDeclaredByCall[1]!;
+      expect(copilotTools.has('workbench_query_dataset')).toBe(true);
+      expect(copilotTools.has('workbench_preview_dataset')).toBe(true);
+      expect(copilotTools.has('seed_edge_query')).toBe(true);
+      expect(copilotTools.has('seed_edge_invoke_function')).toBe(true);
+      expect(copilotTools.has('seed_edge_catalog')).toBe(false);
+
+      const generalTools = seenDeclaredByCall[2]!;
+      expect(generalTools.has('seed_edge_query')).toBe(true);
+      expect(generalTools.has('seed_edge_catalog')).toBe(true);
+      expect(generalTools.has('seed_edge_invoke_function')).toBe(true);
+
+      const edgeQueryParams = generalTools.get('seed_edge_query') as {
+        properties?: {
+          query?: {
+            additionalProperties?: boolean;
+            properties?: Record<string, unknown>;
+          };
+        };
+      };
+      expect(edgeQueryParams?.properties?.query?.additionalProperties).toBe(false);
+      expect(Object.keys(edgeQueryParams?.properties?.query?.properties ?? {})).toEqual(
+        expect.arrayContaining(['select', 'filters', 'search', 'limit']),
+      );
+
+      streamSpy.mockRestore();
+      titleSpy.mockRestore();
+      await engine.shutdown();
+    } finally {
+      await rm(dataPath, { recursive: true, force: true }).catch(() => undefined);
+    }
+  });
 });
