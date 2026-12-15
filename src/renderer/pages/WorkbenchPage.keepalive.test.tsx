@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { toast } from '@motus-ai/seed-sdk';
 import i18next from 'i18next';
 import { I18nextProvider } from 'react-i18next';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -912,5 +913,148 @@ describe('WorkbenchPage bounded per-app iframe keep-alive', () => {
         source: 'published',
       });
     });
+  });
+
+  it('does not request bundle or show Compiled bundle unavailable toast when deleting an active shared workbench', async () => {
+    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true);
+    const toastErrorSpy = vi.spyOn(toast, 'error');
+    const toastSuccessSpy = vi.spyOn(toast, 'success');
+
+    let apps = makeApps(2).map((app, index) => ({
+      ...app,
+      ...(index === 0
+        ? {
+            name: '简历分析',
+            cloud: {
+              workbenchId: 'cloud-shared-1',
+              dataSpaceId: 'ds-1',
+              role: 'shared' as const,
+              permission: 'allow_fork' as const,
+              dataAccess: 'read_write' as const,
+              headSeq: 2,
+              isFork: false,
+            },
+          }
+        : {}),
+    }));
+    let activeAppId = 'app-1';
+    let deleted = false;
+
+    const workbenchCall = vi.fn(async (req: { type: string; appId?: string }) => {
+      if (req.type === 'snapshot') {
+        if (deleted) {
+          // Simulate brief async gap before snapshot propagates back to renderer
+          await new Promise((resolve) => setTimeout(resolve, 25));
+        }
+        return {
+          manifest: { activeAppId, apps: [...apps] },
+          unbuiltAppIds: [],
+          pendingAskAppIds: [],
+          lastRuntimeErrors: {},
+        };
+      }
+      if (req.type === 'app.select') {
+        activeAppId = req.appId ?? activeAppId;
+        return { ok: true };
+      }
+      if (req.type === 'app.bundle') {
+        if (deleted && req.appId === 'app-1') {
+          throw Object.assign(new Error('Compiled bundle unavailable for app: app-1'), {
+            code: 'workbench_bundle_unavailable',
+          });
+        }
+        return {
+          appId: req.appId ?? '',
+          bundleHash: `hash-${req.appId}`,
+          js: '',
+          css: '',
+          source: 'published',
+        };
+      }
+      if (req.type === 'app.delete') {
+        deleted = true;
+        apps = apps.filter((item) => item.id !== req.appId);
+        activeAppId = apps[0]?.id ?? '';
+        return { ok: true };
+      }
+      return {};
+    });
+
+    Object.defineProperty(window, 'motusWindow', {
+      configurable: true,
+      value: { platform: 'darwin' },
+    });
+    Object.defineProperty(window, 'motusSeed', {
+      configurable: true,
+      value: {
+        workbenchCall,
+        subscribe: vi.fn(() => () => {}),
+        agentSettingsSnapshot: vi.fn(async () => ({
+          models: [],
+          custom_profiles: [],
+          default_model_profile_id: '',
+          memory: { mode: 'manual', revision: 0, entries: [] },
+          skills: [],
+        })),
+        shortcutsSnapshot: vi.fn(async () => ({
+          toggleEditMode: 'Mod+E',
+          toggleAssistant: 'Mod+J',
+        })),
+        workbenchVoiceStart: vi.fn(async () => ({ sessionId: 'v1' })),
+        workbenchVoiceStop: vi.fn(async () => ({ text: '', durationMs: 0 })),
+        workbenchVoiceCancel: vi.fn(async () => ({ ok: true as const })),
+      },
+    });
+
+    const i18n = i18next.createInstance();
+    void i18n.init({ lng: 'zh-CN', defaultNS: 'app', resources: seedI18nResources, initAsync: false });
+    render(
+      <I18nextProvider i18n={i18n}>
+        <WorkbenchPage resolvedTheme="light" />
+      </I18nextProvider>,
+    );
+
+    await waitFor(() => expect(screen.getByTestId('mock-sandbox-app-1')).toBeTruthy());
+    workbenchCall.mockClear();
+
+    act(() => {
+      workbenchSidebar.dispatchAction({ type: 'delete' });
+    });
+
+    await waitFor(() => expect(screen.getByTestId('mock-sandbox-app-2')).toBeTruthy());
+    expect(confirmSpy).toHaveBeenCalledOnce();
+    expect(workbenchCall).toHaveBeenCalledWith(expect.objectContaining({ type: 'app.delete', appId: 'app-1' }));
+    expect(workbenchCall).not.toHaveBeenCalledWith(
+      expect.objectContaining({ type: 'app.bundle', appId: 'app-1' }),
+    );
+    expect(toastErrorSpy).not.toHaveBeenCalled();
+    expect(toastSuccessSpy).toHaveBeenCalledWith('已删除微应用「简历分析」');
+  });
+
+  it('shows localized app name toast instead of raw Compiled bundle unavailable error for an existing unbuilt app', async () => {
+    const toastErrorSpy = vi.spyOn(toast, 'error');
+    const { workbenchCall } = setupKeepAliveBridge(1);
+    const original = workbenchCall.getMockImplementation()!;
+    workbenchCall.mockImplementation(async (request) => {
+      if (request.type === 'app.bundle') {
+        throw Object.assign(new Error('Compiled bundle unavailable for app: app-1'), {
+          code: 'workbench_bundle_unavailable',
+        });
+      }
+      return original(request);
+    });
+
+    const i18n = i18next.createInstance();
+    void i18n.init({ lng: 'zh-CN', defaultNS: 'app', resources: seedI18nResources, initAsync: false });
+    render(
+      <I18nextProvider i18n={i18n}>
+        <WorkbenchPage resolvedTheme="light" />
+      </I18nextProvider>,
+    );
+
+    await waitFor(() => expect(toastErrorSpy).toHaveBeenCalled());
+    const msg = String(toastErrorSpy.mock.calls[0]?.[0] ?? '');
+    expect(msg).toContain('工作台 1');
+    expect(msg).not.toContain('Compiled bundle unavailable');
   });
 });

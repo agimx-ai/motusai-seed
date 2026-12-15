@@ -320,10 +320,13 @@ export function WorkbenchPage({
   const backgroundRunAppIds = sidebarState.backgroundRunAppIds;
   const backgroundRunSet = useMemo(() => new Set(backgroundRunAppIds), [backgroundRunAppIds]);
   const [snapshot, setSnapshot] = useState<WorkbenchSnapshot | null>(null);
+  const snapshotRef = useRef(snapshot);
+  snapshotRef.current = snapshot;
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [bundlesByAppId, setBundlesByAppId] = useState<Record<string, WorkbenchPublishedBundle>>({});
   const bundleLoadSeqByAppRef = useRef<Record<string, number>>({});
+  const deletingAppIdsRef = useRef<Set<string>>(new Set());
   const [mountedAppIds, setMountedAppIds] = useState<string[]>([]);
   const mountedAppIdsRef = useRef<string[]>([]);
   const lastUsedOrderRef = useRef<Map<string, number>>(new Map());
@@ -907,6 +910,7 @@ export function WorkbenchPage({
           restoreTimersRef.current.push(timer);
         });
       }
+      snapshotRef.current = resolvedSnapshot;
       setSnapshot(resolvedSnapshot);
       return resolvedSnapshot;
     } catch (error) {
@@ -923,7 +927,7 @@ export function WorkbenchPage({
       source: 'published' | 'staging' = 'published',
       options?: { fallbackToPublished?: boolean },
     ): Promise<WorkbenchPublishedBundle | null> => {
-      if (!appId) {
+      if (!appId || deletingAppIdsRef.current.has(appId)) {
         return null;
       }
       const seq = (bundleLoadSeqByAppRef.current[appId] ?? 0) + 1;
@@ -934,7 +938,7 @@ export function WorkbenchPage({
           appId,
           source,
         });
-        if (bundleLoadSeqByAppRef.current[appId] !== seq) {
+        if (deletingAppIdsRef.current.has(appId) || bundleLoadSeqByAppRef.current[appId] !== seq) {
           return null;
         }
         if (!bundle) {
@@ -958,11 +962,30 @@ export function WorkbenchPage({
         });
         return resolved;
       } catch (error) {
-        if (bundleLoadSeqByAppRef.current[appId] !== seq) {
+        if (deletingAppIdsRef.current.has(appId) || bundleLoadSeqByAppRef.current[appId] !== seq) {
           return null;
         }
         if (source === 'staging' && options?.fallbackToPublished) {
           return await loadBundleForApp(appId, 'published');
+        }
+        const rawMsg = error instanceof Error ? error.message : String(error ?? '');
+        const errCode = error && typeof error === 'object' ? (error as { code?: unknown }).code : undefined;
+        const isBundleUnavailable =
+          errCode === 'workbench_bundle_unavailable' || /Compiled bundle unavailable for app:/i.test(rawMsg);
+        if (isBundleUnavailable) {
+          const existingApp = snapshotRef.current?.manifest.apps.find((app) => app.id === appId);
+          if (!existingApp) {
+            return null;
+          }
+          if (source !== 'staging') {
+            toast.error(
+              t('workbench.actions.toastBundleUnavailable', {
+                name: existingApp.name || appId,
+                defaultValue: `工作台「${existingApp.name || appId}」缺少可运行的构建产物，请进入编辑重新构建或删除`,
+              }),
+            );
+          }
+          return null;
         }
         if (source !== 'staging') {
           toast.error(userFacingErrorMessage(error));
@@ -970,7 +993,7 @@ export function WorkbenchPage({
         return null;
       }
     },
-    [],
+    [t],
   );
   loadBundleForAppRef.current = loadBundleForApp;
 
@@ -979,7 +1002,7 @@ export function WorkbenchPage({
   }, [refreshSnapshot]);
 
   useEffect(() => {
-    if (!activeAppId || creatingNew) {
+    if (!activeAppId || creatingNew || deletingAppIdsRef.current.has(activeAppId)) {
       return;
     }
     const snapErr = snapshot?.lastRuntimeErrors?.[activeAppId];
@@ -1589,6 +1612,8 @@ export function WorkbenchPage({
   const executeDeleteApp = useCallback(
     async (deletedId: string, deletedName: string, dropManagedCollections?: boolean) => {
       const wasInitialBuild = initialBuild?.appId === deletedId;
+      deletingAppIdsRef.current.add(deletedId);
+      delete bundleLoadSeqByAppRef.current[deletedId];
       try {
         await window.motusSeed.workbenchCall({
           type: 'app.delete',
@@ -1597,7 +1622,6 @@ export function WorkbenchPage({
         });
         suppressedRestoreIdsRef.current.add(deletedId);
         pendingRestoreIdsRef.current = pendingRestoreIdsRef.current.filter((id) => id !== deletedId);
-        evictMountedApp(deletedId);
         clearAppComposerState(deletedId);
         workbenchSidebar.setAppClarifying(deletedId, false);
         workbenchSidebar.setAppEditing(deletedId, false);
@@ -1617,6 +1641,7 @@ export function WorkbenchPage({
           workbenchSidebar.setCreatingNew(true);
         }
         await refreshSnapshot();
+        evictMountedApp(deletedId);
         toast.success(
           t('workbench.actions.toastDeleted', {
             name: deletedName,
@@ -1625,6 +1650,8 @@ export function WorkbenchPage({
         );
       } catch (error) {
         toast.error(userFacingErrorMessage(error));
+      } finally {
+        deletingAppIdsRef.current.delete(deletedId);
       }
     },
     [evictMountedApp, initialBuild?.appId, refreshSnapshot, t],
@@ -2609,7 +2636,7 @@ export function WorkbenchPage({
   }, [shouldMountActive, activeAppId, currentVisibleAppId, backgroundRunAppIds, touchAppLastUsed, collectKeptAppIds]);
 
   useEffect(() => {
-    if (!shouldMountActive || !activeAppId || bundlesByAppId[activeAppId]) return;
+    if (!shouldMountActive || !activeAppId || deletingAppIdsRef.current.has(activeAppId) || bundlesByAppId[activeAppId]) return;
     const source = workbenchSidebar.snapshot().editMode || workbenchSidebar.isAppEditing(activeAppId) ? 'staging' : 'published';
     void loadBundleForApp(activeAppId, source, source === 'staging' ? { fallbackToPublished: true } : undefined);
   }, [shouldMountActive, activeAppId, bundlesByAppId, loadBundleForApp]);

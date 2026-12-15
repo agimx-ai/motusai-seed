@@ -1289,6 +1289,7 @@
       "toastNameTooLong": "Workbench name cannot exceed 80 characters",
       "toastRenamed": "Workbench renamed",
       "toastDeleted": "Deleted “{{name}}”",
+      "toastBundleUnavailable": "Workbench “{{name}}” has no runnable build yet. Edit to rebuild or delete it.",
       "toastReloaded": "Reloaded “{{name}}”",
       "toastReloadedWithUpdate": "Updated “{{name}}” to #{{seq}} and reloaded",
       "toastStopped": "Stopped “{{name}}”",

@@ -710,6 +710,27 @@ function inferAppOrganizationId(
   return fallbackScopeOrgId ?? undefined;
 }
 
+async function pickNextActiveAppIdAfterDelete(
+  rootDir: string,
+  remainingApps: readonly WorkbenchManifestAppEntry[],
+  scopeOrgId: string | null,
+): Promise<string | undefined> {
+  const scoped = scopeOrgId
+    ? remainingApps.filter((item) => item.organizationId === scopeOrgId)
+    : remainingApps;
+  const pool = scoped.length > 0 ? scoped : remainingApps;
+  for (const candidate of pool) {
+    if (publishedBundles.has(candidate.id)) return candidate.id;
+    if (
+      fs.existsSync(join(rootDir, 'apps', candidate.id, 'App.tsx')) &&
+      !(await isUnbuiltBlankApp(rootDir, candidate.id))
+    ) {
+      return candidate.id;
+    }
+  }
+  return pool[0]?.id;
+}
+
 async function buildSnapshot(): Promise<WorkbenchSnapshot> {
   const rootDir = startConfig!.rootDir;
   const fullManifest = await readWorkbenchManifest(rootDir);
@@ -1209,7 +1230,9 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
       await cleanupAppPackages(rootDir, appId).catch(() => undefined);
       const manifest = await readWorkbenchManifest(rootDir);
       manifest.apps = manifest.apps.filter((item) => item.id !== appId);
-      if (manifest.activeAppId === appId) manifest.activeAppId = manifest.apps[0]?.id;
+      if (manifest.activeAppId === appId) {
+        manifest.activeAppId = await pickNextActiveAppIdAfterDelete(rootDir, manifest.apps, activeScopeOrgId);
+      }
       await persistWorkbenchManifest(rootDir, manifest);
       return await buildSnapshot();
     }

@@ -1289,6 +1289,7 @@
       "toastNameTooLong": "工作台名称不能超过 80 个字符",
       "toastRenamed": "已重命名工作台",
       "toastDeleted": "已删除微应用「{{name}}」",
+      "toastBundleUnavailable": "工作台「{{name}}」缺少可运行的构建产物，请进入编辑重新构建或删除",
       "toastReloaded": "已重新加载「{{name}}」",
       "toastReloadedWithUpdate": "已更新至 #{{seq}} 并重新加载「{{name}}」",
       "toastStopped": "已停止「{{name}}」运行",
