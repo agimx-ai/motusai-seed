@@ -1110,6 +1110,8 @@ export function WorkbenchPage({
     setPendingAdoptedUpstreamCommitId(null);
     setPropertiesOpen(false);
     setPropertiesMeta(null);
+    setPropertiesMetaLoading(false);
+    setPropertiesCloudRefreshing(false);
   }, [activeAppId]);
 
   const refreshSyncStatus = useCallback(async () => {
@@ -1821,6 +1823,10 @@ export function WorkbenchPage({
         setHistoryOpen(false);
         setThemeOpen(false);
         setCloudOpen(false);
+        setPropertiesMetaLoading(true);
+        if (activeApp?.cloud) {
+          setPropertiesCloudRefreshing(true);
+        }
         setPropertiesOpen(true);
       } else if (action.type === 'reload') {
         void handleReloadApp(action.appId);
@@ -3530,7 +3536,11 @@ export function WorkbenchPage({
 
       <WorkbenchPropertiesDialog
         open={Boolean(propertiesOpen && active && !showHero && activeApp)}
-        onClose={() => setPropertiesOpen(false)}
+        onClose={() => {
+          setPropertiesOpen(false);
+          setPropertiesMetaLoading(false);
+          setPropertiesCloudRefreshing(false);
+        }}
         app={showHero ? undefined : activeApp}
         meta={propertiesMeta}
         metaLoading={propertiesMetaLoading}

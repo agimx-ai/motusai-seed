@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type {
   DataCatalog,
   WorkbenchAppMeta,
@@ -11,6 +11,7 @@ import { SeedI18nProvider } from '../../i18n';
 import { WorkbenchPropertiesDialog } from './WorkbenchPropertiesDialog';
 
 afterEach(() => {
+  vi.useRealTimers();
   cleanup();
 });
 
@@ -268,5 +269,92 @@ describe('WorkbenchPropertiesDialog', () => {
     expect(screen.queryByText('归属与来源')).toBeNull();
     expect(screen.queryByText('上游血缘')).toBeNull();
     expect(screen.getByText('无外部数据集或插件依赖')).toBeTruthy();
+  });
+
+  it('shows shimmer skeleton for at least minSkeletonMs to prevent flicker on fast loads', async () => {
+    setupI18nEnv('zh-CN');
+    vi.useFakeTimers();
+
+    const sharedApp: WorkbenchManifestAppEntry = {
+      id: 'recruitment-workbench',
+      name: '招聘简历库',
+      description: '',
+      icon: 'briefcase',
+      pinned: false,
+      order: 0,
+      updatedAt: '2026-12-15T06:00:00.000Z',
+      cloud: {
+        workbenchId: '22b9be0e-ae24-4289-b9f8-20f7fd26775f',
+        dataSpaceId: 'ds-1',
+        role: 'shared',
+        permission: 'allow_fork',
+        dataAccess: 'read_write',
+        headSeq: 36,
+        isFork: false,
+        ownerDisplayName: 'Siting Chen',
+      },
+    };
+
+    const { rerender } = render(
+      <SeedI18nProvider>
+        <WorkbenchPropertiesDialog
+          open
+          onClose={vi.fn()}
+          app={sharedApp}
+          meta={null}
+          metaLoading
+          cloudRefreshing
+          organizationName="AGIMX"
+          catalog={SAMPLE_CATALOG}
+          plugins={SAMPLE_PLUGINS}
+        />
+      </SeedI18nProvider>,
+    );
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+
+    const skeleton = document.querySelector('[data-slot="workbench-properties-skeleton"]');
+    expect(skeleton).toBeTruthy();
+    expect(skeleton?.querySelector('.seed-skeleton-shimmer')).toBeTruthy();
+    expect(screen.queryByText('归属与来源')).toBeNull();
+
+    // Finish loading after 50ms — skeleton should still stay visible until 320ms
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(50);
+    });
+    rerender(
+      <SeedI18nProvider>
+        <WorkbenchPropertiesDialog
+          open
+          onClose={vi.fn()}
+          app={sharedApp}
+          meta={SAMPLE_META}
+          metaLoading={false}
+          cloudRefreshing={false}
+          organizationName="AGIMX"
+          catalog={SAMPLE_CATALOG}
+          plugins={SAMPLE_PLUGINS}
+        />
+      </SeedI18nProvider>,
+    );
+
+    expect(document.querySelector('[data-slot="workbench-properties-skeleton"]')).toBeTruthy();
+    expect(screen.queryByText('归属与来源')).toBeNull();
+
+    // Before 320ms total (50 + 250 = 300ms), skeleton remains visible
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(250);
+    });
+    expect(document.querySelector('[data-slot="workbench-properties-skeleton"]')).toBeTruthy();
+
+    // Past 320ms total (300 + 30 = 330ms), real content appears cleanly
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(30);
+    });
+    expect(document.querySelector('[data-slot="workbench-properties-skeleton"]')).toBeNull();
+    expect(screen.getByText('归属与来源')).toBeTruthy();
+    expect(screen.getByText('Siting Chen')).toBeTruthy();
   });
 });
