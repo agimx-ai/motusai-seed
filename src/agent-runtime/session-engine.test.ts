@@ -3319,6 +3319,296 @@ describe('builtin agent session-engine multimodal behavior', () => {
     }
   });
 
+  it('auto-approves write tools while guarding control tools under auto_write, auto-approves both under full_access, and preserves approval_mode across resume', async () => {
+    const dataPath = await mkdtemp(join(tmpdir(), 'seed-wb-copilot-3mode-'));
+    try {
+      const config = normalizeBrainConfig(
+        {
+          default_profile_id: 'oai',
+          profiles: [{ id: 'oai', provider: 'openai', model: 'gpt-4o', api_key: 'sk-oai' }],
+        },
+        [],
+      );
+      const memory = new BuiltinMemoryStore(join(dataPath, 'memory', 'state.json'));
+      await memory.initialize('off');
+      const skills = new BuiltinSkillRegistry(dataPath);
+      await skills.initialize();
+      const modelRuntime = await createBuiltinModelRuntime({ config, dataPath, cloudModels: [] });
+
+      const descriptors: DynamicAgentToolDescriptor[] = [
+        {
+          provider_plugin_id: 'com.acme.crm',
+          capability_id: 'crm_records',
+          capability_version: 1,
+          capability_label: 'CRM',
+          method: 'upsert_lead',
+          method_label: '更新线索',
+          tool_name: 'crm_upsert_lead',
+          display_name_localized: { en_US: 'Upsert lead', zh_Hans: '更新线索' },
+          description: 'Write CRM lead',
+          risk: 'write',
+          input_schema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] },
+          annotations: { 'agent.tool': true },
+        },
+        {
+          provider_plugin_id: 'builtin.terminal',
+          capability_id: 'terminal',
+          capability_version: 1,
+          capability_label: '终端',
+          method: 'run_bash_command',
+          method_label: 'run_bash_command',
+          tool_name: 'run_bash_command',
+          display_name_localized: { en_US: 'Run Bash command', zh_Hans: '执行 Bash 命令' },
+          description: 'Run bash command',
+          risk: 'control',
+          input_schema: { type: 'object', properties: { command: { type: 'string' } }, required: ['command'] },
+          annotations: { 'agent.tool': true },
+        },
+      ];
+
+      const invocations: Array<{ method: string; approval?: unknown }> = [];
+      const engine = new BuiltinAgentSessionEngine(
+        dataPath,
+        () => config,
+        async () => modelRuntime,
+        memory,
+        skills,
+        vi.fn(),
+        async () => descriptors,
+        async (call) => {
+          invocations.push({ method: call.method, approval: call.approval });
+          return { ok: true };
+        },
+        vi.fn(async () => ({})),
+        vi.fn(),
+      );
+      await engine.initialize();
+
+      const opened = await engine.openSession({
+        owner_id: 'builtin.workbench',
+        profile: 'workbench-copilot',
+        context_id: 'workbench-copilot:app-3mode',
+        cwd: dataPath,
+      });
+
+      const titleSpy = vi.spyOn(modelRuntime, 'completeSimple').mockResolvedValue({
+        role: 'assistant',
+        content: [{ type: 'text', text: '{"title":"三档授权测试"}' }],
+        api: 'openai-completions',
+        provider: 'openai',
+        model: 'gpt-4o',
+        usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 2, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+        stopReason: 'stop',
+        timestamp: Date.now(),
+      });
+
+      // 1) auto_write: write tool runs immediately without prompting; control tool pauses for approval
+      let turn = 0;
+      const streamSpy = vi.spyOn(modelRuntime, 'streamSimple').mockImplementation((model) => {
+        turn += 1;
+        const stream = createAssistantMessageEventStream();
+        queueMicrotask(() => {
+          let content: Array<Record<string, unknown>>;
+          let stopReason: 'toolUse' | 'stop' = 'toolUse';
+          if (turn === 1) {
+            content = [{ type: 'toolCall', id: 'tc-load', name: 'load_plugin_tools', arguments: { tool_names: ['crm_upsert_lead', 'run_bash_command'] } }];
+          } else if (turn === 2) {
+            content = [{ type: 'toolCall', id: 'tc-write', name: 'crm_upsert_lead', arguments: { id: 'lead-1' } }];
+          } else if (turn === 3) {
+            content = [{ type: 'toolCall', id: 'tc-ctrl', name: 'run_bash_command', arguments: { command: 'whoami' } }];
+          } else {
+            content = [{ type: 'text', text: '全部完成。' }];
+            stopReason = 'stop';
+          }
+          const finalMsg = {
+            role: 'assistant' as const,
+            content,
+            api: model.api,
+            provider: model.provider,
+            model: model.id,
+            usage: { input: 5, output: 10, cacheRead: 0, cacheWrite: 0, totalTokens: 15, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+            stopReason,
+            timestamp: Date.now(),
+          };
+          stream.push({ type: 'start', partial: finalMsg as never });
+          stream.push({ type: 'done', reason: stopReason, message: finalMsg as never });
+          stream.end();
+        });
+        return stream;
+      });
+
+      const autoWriteRun = await engine.submitMessage({
+        owner_id: 'builtin.workbench',
+        profile: 'workbench-copilot',
+        context_id: opened.context_id,
+        session_id: opened.session_id,
+        text: '先写线索再跑命令',
+        auth_id: 'workbench-host:test-3mode',
+        approval_mode: 'auto_write',
+        cwd: dataPath,
+      });
+
+      await vi.waitFor(() => {
+        expect(invocations).toHaveLength(1);
+        expect(invocations[0]?.method).toBe('upsert_lead');
+        expect(engine.getRun('builtin.workbench', autoWriteRun.run_id).pending_capability_approval?.method).toBe('run_bash_command');
+      });
+
+      const ctrlApproval = engine.getRun('builtin.workbench', autoWriteRun.run_id).pending_capability_approval!;
+      await engine.respondCapabilityApproval({
+        owner_id: 'builtin.workbench',
+        run_id: autoWriteRun.run_id,
+        approval_id: ctrlApproval.id,
+        auth_id: 'workbench-host:test-3mode',
+        allowed: true,
+      });
+      const autoWriteCompleted = await engine.waitForRun('builtin.workbench', autoWriteRun.run_id, 5_000);
+      expect(autoWriteCompleted.status).toBe('completed');
+      expect(invocations.map((entry) => entry.method)).toEqual(['upsert_lead', 'run_bash_command']);
+
+      // 2) full_access: both write and control run immediately without prompting
+      invocations.length = 0;
+      turn = 0;
+      const fullAccessRun = await engine.submitMessage({
+        owner_id: 'builtin.workbench',
+        profile: 'workbench-copilot',
+        context_id: opened.context_id,
+        session_id: opened.session_id,
+        text: '完全放行执行一次',
+        auth_id: 'workbench-host:test-3mode',
+        approval_mode: 'full_access',
+        cwd: dataPath,
+      });
+      const fullCompleted = await engine.waitForRun('builtin.workbench', fullAccessRun.run_id, 5_000);
+      expect(fullCompleted.status).toBe('completed');
+      expect(invocations.map((entry) => entry.method)).toEqual(['upsert_lead', 'run_bash_command']);
+
+      // 3) answerRunQuestion preserves explicit approval_mode='full_access' across resume
+      await engine.shutdown();
+      const engine2 = new BuiltinAgentSessionEngine(
+        dataPath,
+        () => config,
+        async () => modelRuntime,
+        memory,
+        skills,
+        vi.fn(),
+        async () => descriptors,
+        async (call) => {
+          invocations.push({ method: call.method, approval: call.approval });
+          return { ok: true };
+        },
+        vi.fn(async () => ({})),
+        vi.fn(),
+      );
+      await engine2.initialize();
+      const stateRaw = await readFile(join(dataPath, 'builtin-sessions-state.json'), 'utf8');
+      const state = JSON.parse(stateRaw) as {
+        contexts: Array<{ context_id: string; session_files: Record<string, string> }>;
+      };
+      const sessionFile = state.contexts.find((c) => c.context_id === opened.context_id)?.session_files[opened.session_id];
+      const manager = SessionManager.open(sessionFile!, dirname(sessionFile!));
+      const ts = Date.now();
+      manager.appendMessage({
+        role: 'assistant',
+        content: [
+          {
+            type: 'toolCall',
+            id: 'tc-ask-resume-mode',
+            name: 'ask_user',
+            arguments: { questions: [{ id: 'q1', question: '继续？', options: [{ label: '是' }, { label: '否' }] }] },
+          },
+        ],
+        api: 'openai-responses',
+        provider: 'openai',
+        model: 'gpt-4o',
+        usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 2, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+        stopReason: 'toolUse',
+        timestamp: ts,
+      } as Parameters<SessionManager['appendMessage']>[0]);
+      await engine2.shutdown();
+
+      const engine3 = new BuiltinAgentSessionEngine(
+        dataPath,
+        () => config,
+        async () => modelRuntime,
+        memory,
+        skills,
+        vi.fn(),
+        async () => descriptors,
+        async (call) => {
+          invocations.push({ method: call.method, approval: call.approval });
+          return { ok: true };
+        },
+        vi.fn(async () => ({})),
+        vi.fn(),
+      );
+      await engine3.initialize();
+      const titleSpy3 = vi.spyOn(modelRuntime, 'completeSimple').mockResolvedValue({
+        role: 'assistant',
+        content: [{ type: 'text', text: '{"title":"恢复放行"}' }],
+        api: 'openai-completions',
+        provider: 'openai',
+        model: 'gpt-4o',
+        usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 2, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+        stopReason: 'stop',
+        timestamp: Date.now(),
+      });
+      let resumeTurn = 0;
+      const streamSpy3 = vi.spyOn(modelRuntime, 'streamSimple').mockImplementation((model) => {
+        resumeTurn += 1;
+        const stream = createAssistantMessageEventStream();
+        queueMicrotask(() => {
+          const content =
+            resumeTurn === 1
+              ? [{ type: 'toolCall', id: 'tc-load-2', name: 'load_plugin_tools', arguments: { tool_names: ['run_bash_command'] } }]
+              : resumeTurn === 2
+                ? [{ type: 'toolCall', id: 'tc-ctrl-2', name: 'run_bash_command', arguments: { command: 'pwd' } }]
+                : [{ type: 'text', text: '恢复并执行完成' }];
+          const stopReason: 'toolUse' | 'stop' = resumeTurn <= 2 ? 'toolUse' : 'stop';
+          const finalMsg = {
+            role: 'assistant' as const,
+            content,
+            api: model.api,
+            provider: model.provider,
+            model: model.id,
+            usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 2, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+            stopReason,
+            timestamp: Date.now(),
+          };
+          stream.push({ type: 'start', partial: finalMsg as never });
+          stream.push({ type: 'done', reason: stopReason, message: finalMsg as never });
+          stream.end();
+        });
+        return stream;
+      });
+      invocations.length = 0;
+      const reopened = await engine3.getSession({
+        owner_id: 'builtin.workbench',
+        context_id: opened.context_id,
+        session_id: opened.session_id,
+      });
+      const answered = await engine3.answerRunQuestion({
+        owner_id: 'builtin.workbench',
+        run_id: reopened.pending_question!.run_id,
+        question_id: reopened.pending_question!.question_id,
+        answers: [{ id: 'q1', answers: ['是'] }],
+        auth_id: 'workbench-host:test-3mode',
+        approval_mode: 'full_access',
+      });
+      const resumedDone = await engine3.waitForRun('builtin.workbench', answered.resumed_run_id!, 5_000);
+      expect(resumedDone.status).toBe('completed');
+      expect(invocations.map((entry) => entry.method)).toEqual(['run_bash_command']);
+
+      streamSpy3.mockRestore();
+      titleSpy3.mockRestore();
+      streamSpy.mockRestore();
+      titleSpy.mockRestore();
+      await engine3.shutdown();
+    } finally {
+      await rm(dataPath, { recursive: true, force: true }).catch(() => undefined);
+    }
+  });
+
   it('omits ask_user and request_work_mode when mode is task while keeping ask_user in default/chat mode', async () => {
     const dataPath = await mkdtemp(join(tmpdir(), 'seed-session-task-mode-'));
     try {

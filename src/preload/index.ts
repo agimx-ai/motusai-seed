@@ -44,6 +44,7 @@ const ipcChannels = {
   launchAtLogin: 'seed:settings:launch-at-login',
   preventSystemSleep: 'seed:settings:prevent-system-sleep',
   builtinTerminalEnabled: 'seed:settings:builtin-terminal',
+  agentApprovalMode: 'seed:settings:agent-approval-mode',
   workbenchMcpEnabled: 'seed:settings:workbench-mcp-enabled',
   externalWorkbenchStatus: 'seed:workbench:external-agent-status',
   setupCodexWorkbench: 'seed:workbench:setup-codex',
@@ -160,6 +161,7 @@ const api: SeedApi = {
   setPreventSystemSleep: (enabled: boolean) => ipcRenderer.invoke(ipcChannels.preventSystemSleep, enabled),
   setBuiltinTerminalEnabled: (enabled: boolean) =>
     ipcRenderer.invoke(ipcChannels.builtinTerminalEnabled, enabled),
+  setAgentApprovalMode: (mode) => ipcRenderer.invoke(ipcChannels.agentApprovalMode, mode),
   setWorkbenchMcpEnabled: (enabled: boolean) =>
     ipcRenderer.invoke(ipcChannels.workbenchMcpEnabled, enabled),
   getExternalWorkbenchAgentStatus: () => ipcRenderer.invoke(ipcChannels.externalWorkbenchStatus),

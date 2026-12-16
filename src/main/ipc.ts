@@ -107,6 +107,9 @@ export function registerIpc(runtime: SeedRuntime) {
   handle(ipcChannels.builtinTerminalEnabled, (_event, enabled) =>
     runtime.setBuiltinTerminalEnabled(z.boolean().parse(enabled)),
   );
+  handle(ipcChannels.agentApprovalMode, (_event, mode) =>
+    runtime.setAgentApprovalMode(z.enum(['request_approval', 'auto_write', 'full_access']).parse(mode)),
+  );
   handle(ipcChannels.workbenchMcpEnabled, (_event, enabled) =>
     runtime.setWorkbenchMcpEnabled(z.boolean().parse(enabled)),
   );
@@ -319,6 +322,7 @@ export function registerIpc(runtime: SeedRuntime) {
         model: z.string().min(1).max(200).optional(),
         thinking: z.string().min(1).max(64).optional(),
         buildMode: z.enum(['direct', 'plan']).optional(),
+        approvalMode: z.enum(['request_approval', 'auto_write', 'full_access']).optional(),
         attachments: z.array(workbenchAttachmentSchema).max(64).optional(),
         stylePrompt: z.string().max(4_000).optional(),
       })
@@ -371,6 +375,7 @@ export function registerIpc(runtime: SeedRuntime) {
         skipped: z.boolean().optional(),
         model: z.string().min(1).max(200).optional(),
         thinking: z.string().min(1).max(64).optional(),
+        approvalMode: z.enum(['request_approval', 'auto_write', 'full_access']).optional(),
       })
       .strict()
       .parse(input);

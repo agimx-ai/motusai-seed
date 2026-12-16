@@ -2299,10 +2299,13 @@ export class BuiltinAgentSessionEngine {
         this.onRunChanged(approvalSlot.state.owner_id, { ...approvalSlot.state });
         for (const wake of approvalSlot.waiters) wake();
       });
-      approveDynamicTool = (req) =>
-        approvalMode === 'full_access'
+      approveDynamicTool = (req) => {
+        const autoApprove =
+          approvalMode === 'full_access' || (approvalMode === 'auto_write' && req.risk === 'write');
+        return autoApprove
           ? Promise.resolve(approvalController!.allow({ ...req, authorizationId: authId }))
           : approvalController!.request({ ...req, authorizationId: authId });
+      };
     }
 
     const toolCreditReceipts = new ToolCreditReceipts();
@@ -3589,6 +3592,7 @@ export class BuiltinAgentSessionEngine {
     model?: string;
     thinking?: string;
     auth_id?: string;
+    approval_mode?: BuiltinAgentApprovalMode;
   }): Promise<{ ok: true; resumed_run_id?: string }> {
     const slot = this.runs.get(input.run_id);
     if (slot) {
@@ -3695,7 +3699,9 @@ export class BuiltinAgentSessionEngine {
       model: modelIdToUse,
       thinking: thinkingToUse,
       ...(resumeBuildMode ? { build_mode: resumeBuildMode } : {}),
-      ...(record.profile === 'workbench-copilot' ? { approval_mode: 'request_approval' as const } : {}),
+      ...(record.profile === 'workbench-copilot'
+        ? { approval_mode: input.approval_mode ?? ('request_approval' as const) }
+        : {}),
       ...(input.auth_id ? { auth_id: input.auth_id } : {}),
       cwd: record.cwd,
     });

@@ -48,6 +48,7 @@ import { WorkbenchAssistantIcon, WorkbenchCopilotAvatar } from './WorkbenchAssis
 import {
   DUAL_MODEL_VIRTUAL_PROFILE_ID,
   DUAL_MODEL_VIRTUAL_PROVIDER,
+  type BuiltinAgentApprovalMode,
   type BuiltinAgentModelSummary,
   type BuiltinAgentPendingQuestion,
   type BuiltinAgentQuestionResponseItem,
@@ -117,6 +118,7 @@ import { WorkbenchSlashCommandPopover } from './WorkbenchSlashCommandPopover';
 import { WorkbenchAnsweredPlanSummary, WorkbenchPlanCard, WorkbenchPlanDocument } from './WorkbenchPlanCard';
 import { WorkbenchAnsweredQuestionSummary, WorkbenchQuestionCard } from './WorkbenchQuestionCard';
 import { WorkbenchCapabilityApprovalCard } from './WorkbenchCapabilityApprovalCard';
+import { WorkbenchApprovalModeSelector } from './WorkbenchApprovalModeSelector';
 import {
   matchWorkbenchSlashQuery,
   parseWorkbenchSlashCommand,
@@ -306,6 +308,7 @@ type WorkbenchAssistantPanelProps = {
   onRunFinished?: (profile: WorkbenchAssistantProfile) => void;
   voiceShortcutLabel?: string;
   voiceTriggerSeq?: number;
+  defaultApprovalMode?: BuiltinAgentApprovalMode;
   /** True while the initial app is being scaffolded/created before `appId` is ready to run chat. */
   scaffolding?: boolean;
 };
@@ -334,6 +337,7 @@ export function WorkbenchAssistantPanel({
   onRunFinished,
   voiceShortcutLabel,
   voiceTriggerSeq = 0,
+  defaultApprovalMode = 'request_approval',
   scaffolding = false,
 }: WorkbenchAssistantPanelProps) {
   const isCopilot = profile === 'workbench-copilot';
@@ -369,6 +373,8 @@ export function WorkbenchAssistantPanel({
   const [selectedThinking, setSelectedThinking] = useState(initialThinking);
   const [resetting, setResetting] = useState(false);
   const [activeSessionId, setActiveSessionId] = useState('');
+  const activeSessionIdRef = useRef(activeSessionId);
+  activeSessionIdRef.current = activeSessionId;
   const [historyOpen, setHistoryOpen] = useState(false);
   const [historyLoading, setHistoryLoading] = useState(false);
   const [historySessions, setHistorySessions] = useState<BuiltinAgentSessionSummary[]>([]);
@@ -403,6 +409,9 @@ export function WorkbenchAssistantPanel({
   const [pendingCapabilityApproval, setPendingCapabilityApproval] =
     useState<WorkbenchPendingCapabilityApproval | null>(null);
   const [respondingApproval, setRespondingApproval] = useState(false);
+  const [approvalOverridesBySession, setApprovalOverridesBySession] = useState<
+    Record<string, BuiltinAgentApprovalMode>
+  >({});
   const [nextStepSuggestion, setNextStepSuggestion] = useState('');
   const [queuedMessages, setQueuedMessages] = useState<WorkbenchQueuedMessage[]>(() =>
     scopeKey ? loadQueuedMessages(scopeKey) : [],
@@ -574,6 +583,24 @@ export function WorkbenchAssistantPanel({
   profileRef.current = profile;
   const buildModeRef = useRef<WorkbenchBuildMode>(buildMode);
   buildModeRef.current = buildMode;
+  const approvalScopeKey = isCopilot && appId ? `${appId}:${activeSessionId || 'current'}` : '';
+  const effectiveApprovalMode: BuiltinAgentApprovalMode =
+    (approvalScopeKey ? approvalOverridesBySession[approvalScopeKey] : undefined) ?? defaultApprovalMode;
+  const approvalModeRef = useRef<BuiltinAgentApprovalMode | undefined>(undefined);
+  approvalModeRef.current = isCopilot ? effectiveApprovalMode : undefined;
+  const handleSelectConversationApprovalMode = (nextMode: BuiltinAgentApprovalMode) => {
+    if (!approvalScopeKey) return;
+    setApprovalOverridesBySession((prev) => {
+      if (nextMode === defaultApprovalMode) {
+        if (!(approvalScopeKey in prev)) return prev;
+        const copy = { ...prev };
+        delete copy[approvalScopeKey];
+        return copy;
+      }
+      if (prev[approvalScopeKey] === nextMode) return prev;
+      return { ...prev, [approvalScopeKey]: nextMode };
+    });
+  };
   const modelRef = useRef(selectedModel);
   modelRef.current = selectedModel;
   const thinkingRef = useRef(selectedThinking);
@@ -591,6 +618,7 @@ export function WorkbenchAssistantPanel({
         getAppId: () => appIdRef.current,
         getProfile: () => profileRef.current,
         getBuildMode: () => (profileRef.current === 'workbench-build' ? buildModeRef.current : undefined),
+        getApprovalMode: () => (profileRef.current === 'workbench-copilot' ? approvalModeRef.current : undefined),
         getModel: () => modelRef.current || undefined,
         getThinking: () => thinkingRef.current || undefined,
         translate: (key, defaultValue) => tRef.current(key, defaultValue),
@@ -646,6 +674,10 @@ export function WorkbenchAssistantPanel({
         toast.error(userFacingErrorMessage(err));
       },
     });
+  const setMessagesRef = useRef(setMessages);
+  setMessagesRef.current = setMessages;
+  const resumeStreamRef = useRef(resumeStream);
+  resumeStreamRef.current = resumeStream;
 
   const busy = scaffolding || status === 'submitted' || status === 'streaming';
   const statusRef = useRef(status);
@@ -944,7 +976,21 @@ export function WorkbenchAssistantPanel({
         ) {
           return;
         }
-        setActiveSessionId(session.session_id);
+        const nextSessionId = session.session_id || '';
+        const prevSessionId = activeSessionIdRef.current;
+        if (targetProfile === 'workbench-copilot' && nextSessionId && !prevSessionId && !reset) {
+          const draftKey = `${targetAppId}:current`;
+          const targetKey = `${targetAppId}:${nextSessionId}`;
+          setApprovalOverridesBySession((prev) => {
+            if (!(draftKey in prev)) return prev;
+            const copy = { ...prev };
+            const draftMode = copy[draftKey]!;
+            delete copy[draftKey];
+            if (!(targetKey in copy)) copy[targetKey] = draftMode;
+            return copy;
+          });
+        }
+        setActiveSessionId(nextSessionId);
         const uiMessages = sessionMessagesToUIMessages(session.messages);
         const isRunning = !reset && session.run?.status === 'running';
         const restoredPendingQuestion = !reset && !isRunning ? (session.pending_question ?? null) : null;
@@ -953,7 +999,7 @@ export function WorkbenchAssistantPanel({
         if (isRunning && uiMessages.at(-1)?.role === 'assistant') {
           uiMessages.pop();
         }
-        setMessages(uiMessages);
+        setMessagesRef.current(uiMessages);
         const resolvedPending = isRunning ? (session.run?.pending_question ?? null) : restoredPendingQuestion;
         setPendingQuestion(resolvedPending);
         setPendingCapabilityApproval(
@@ -966,7 +1012,7 @@ export function WorkbenchAssistantPanel({
         }
         if (isRunning) {
           workbenchSidebar.setAppRunning(targetAppId, true, targetProfile);
-          void resumeStream();
+          void resumeStreamRef.current();
         } else {
           workbenchSidebar.setAppRunning(targetAppId, false, targetProfile);
         }
@@ -974,7 +1020,7 @@ export function WorkbenchAssistantPanel({
         // Ignore transient session load issues when no model is configured yet.
       }
     },
-    [resumeStream, setMessages, transport],
+    [transport],
   );
 
   useEffect(() => {
@@ -983,6 +1029,17 @@ export function WorkbenchAssistantPanel({
     setHistorySessions([]);
     setPendingQuestion(null);
     setPendingCapabilityApproval(null);
+    if (isCopilot && appId) {
+      const oldSessionKey = `${appId}:${activeSessionId || 'current'}`;
+      const fallbackDraftKey = `${appId}:current`;
+      setApprovalOverridesBySession((prev) => {
+        if (!(oldSessionKey in prev) && !(fallbackDraftKey in prev)) return prev;
+        const copy = { ...prev };
+        delete copy[oldSessionKey];
+        delete copy[fallbackDraftKey];
+        return copy;
+      });
+    }
     if (isCopilot) {
       void voice.cancel();
     }
@@ -1354,6 +1411,17 @@ export function WorkbenchAssistantPanel({
     setHistoryOpen(false);
     setPendingQuestion(null);
     setPendingCapabilityApproval(null);
+    if (isCopilot && appId) {
+      const oldSessionKey = `${appId}:${activeSessionId || 'current'}`;
+      const fallbackDraftKey = `${appId}:current`;
+      setApprovalOverridesBySession((prev) => {
+        if (!(oldSessionKey in prev) && !(fallbackDraftKey in prev)) return prev;
+        const copy = { ...prev };
+        delete copy[oldSessionKey];
+        delete copy[fallbackDraftKey];
+        return copy;
+      });
+    }
     setPendingSteers([]);
     setDeliveredSteers([]);
     setQueuedMessages([]);
@@ -1409,6 +1477,17 @@ export function WorkbenchAssistantPanel({
     setHistoryOpen(false);
     setPendingQuestion(null);
     setPendingCapabilityApproval(null);
+    if (isCopilot && appId) {
+      const oldSessionKey = `${appId}:${activeSessionId || 'current'}`;
+      const fallbackDraftKey = `${appId}:current`;
+      setApprovalOverridesBySession((prev) => {
+        if (!(oldSessionKey in prev) && !(fallbackDraftKey in prev)) return prev;
+        const copy = { ...prev };
+        delete copy[oldSessionKey];
+        delete copy[fallbackDraftKey];
+        return copy;
+      });
+    }
     setPendingSteers([]);
     setDeliveredSteers([]);
     userStoppedRunRef.current = false;
@@ -1464,6 +1543,9 @@ export function WorkbenchAssistantPanel({
         ...(skipped ? { skipped: true } : {}),
         ...(selectedModel ? { model: selectedModel } : {}),
         ...(selectedThinking ? { thinking: selectedThinking } : {}),
+        ...(targetProfile === 'workbench-copilot' && approvalModeRef.current
+          ? { approvalMode: approvalModeRef.current }
+          : {}),
       });
       setPendingQuestion(null);
       if (targetProfile === 'workbench-build') {
@@ -3186,6 +3268,14 @@ export function WorkbenchAssistantPanel({
                   onAttachClick={() => fileInputRef.current?.click()}
                   attachLabel={attachFilesLabel}
                   attachDisabled={scaffolding}
+                  leftActions={
+                    <WorkbenchApprovalModeSelector
+                      value={effectiveApprovalMode}
+                      defaultMode={defaultApprovalMode}
+                      disabled={scaffolding}
+                      onChange={handleSelectConversationApprovalMode}
+                    />
+                  }
                   rightActions={steerRightAction}
                   streaming={busy}
                   allowSubmitWhileStreaming

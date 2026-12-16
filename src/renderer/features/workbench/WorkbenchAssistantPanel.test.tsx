@@ -474,6 +474,7 @@ describe('WorkbenchAssistantPanel dual-mode layout', () => {
         questionId: 'q-ui-1',
         answers: [],
         skipped: true,
+        approvalMode: 'request_approval',
       }),
     );
   });
@@ -3669,5 +3670,108 @@ describe('WorkbenchAssistantPanel dual-mode layout', () => {
     } finally {
       globalThis.ResizeObserver = PrevResizeObserver;
     }
+  });
+
+  it('renders 3-tier conversation approval selector only for copilot, marks settings default, forwards mode on submit, and resets on new session', async () => {
+    const workbenchBuildSubmit = vi.fn(async () => ({ run_id: 'run-approval-1', session_id: 'sess-1', status: 'running' as const }));
+    let sessionSeq = 0;
+    setupMockBridge();
+    Object.assign(window.motusSeed, {
+      workbenchBuildSession: vi.fn(async (input?: { reset?: boolean }) => {
+        if (input?.reset || sessionSeq === 0) sessionSeq += 1;
+        return {
+          context_id: 'workbench-copilot:app-32n3d5a',
+          session_id: `sess-${sessionSeq}`,
+          messages: [],
+        };
+      }),
+      workbenchBuildSubmit,
+      workbenchBuildPoll: vi.fn(async () => ({
+        run: { run_id: 'run-approval-1', status: 'completed' as const },
+        events: [],
+        next_cursor: 1,
+      })),
+    });
+
+    const i18n = i18next.createInstance();
+    void i18n.init({ lng: 'zh-CN', defaultNS: 'app', resources: seedI18nResources, initAsync: false });
+
+    const buildView = render(
+      <I18nextProvider i18n={i18n}>
+        <WorkbenchAssistantPanel
+          appId="app-32n3d5a"
+          appName="渠道填报工作台"
+          profile="workbench-build"
+          resolvedTheme="light"
+          open={true}
+          defaultApprovalMode="auto_write"
+          onOpenChange={vi.fn()}
+        />
+      </I18nextProvider>,
+    );
+    expect(buildView.container.querySelector('[data-slot="workbench-approval-mode-trigger"]')).toBeNull();
+    buildView.unmount();
+
+    const view = render(
+      <I18nextProvider i18n={i18n}>
+        <WorkbenchAssistantPanel
+          appId="app-32n3d5a"
+          appName="渠道填报工作台"
+          profile="workbench-copilot"
+          presentation="docked"
+          resolvedTheme="light"
+          open={true}
+          defaultApprovalMode="auto_write"
+          onOpenChange={vi.fn()}
+        />
+      </I18nextProvider>,
+    );
+
+    const trigger = view.container.querySelector('[data-slot="workbench-approval-mode-trigger"]') as HTMLButtonElement;
+    expect(trigger).toBeTruthy();
+    expect(trigger.getAttribute('data-mode')).toBe('auto_write');
+
+    fireEvent.click(trigger);
+    await waitFor(() => {
+      expect(document.querySelector('[data-slot="workbench-approval-mode-popover"]')).toBeTruthy();
+    });
+
+    const popover = document.querySelector('[data-slot="workbench-approval-mode-popover"]') as HTMLElement;
+    expect(popover.textContent).toContain('当前会话');
+    expect(popover.textContent).toContain('来自设置');
+    const autoOption = popover.querySelector('[data-mode="auto_write"]') as HTMLElement;
+    expect(autoOption.querySelector('[data-slot="workbench-approval-from-settings"]')?.textContent).toBe('来自设置');
+
+    fireEvent.click(popover.querySelector('[data-mode="full_access"]') as HTMLElement);
+    await waitFor(() => {
+      expect(trigger.getAttribute('data-mode')).toBe('full_access');
+    });
+
+    const textbox = screen.getByRole('textbox');
+    pastePlainText(textbox, '批量处理全部单据');
+    fireEvent.click(screen.getByRole('button', { name: '发送' }));
+
+    await waitFor(() => {
+      expect(workbenchBuildSubmit).toHaveBeenCalledWith(
+        expect.objectContaining({
+          appId: 'app-32n3d5a',
+          profile: 'workbench-copilot',
+          approvalMode: 'full_access',
+          text: '批量处理全部单据',
+        }),
+      );
+    });
+
+    // Resetting session drops conversation override and returns to defaultApprovalMode
+    await waitFor(() => {
+      const resetBtn = screen.getByRole('button', { name: '新建对话' });
+      expect((resetBtn as HTMLButtonElement).disabled).toBe(false);
+    });
+    fireEvent.click(screen.getByRole('button', { name: '新建对话' }));
+    await waitFor(() => {
+      expect(trigger.getAttribute('data-mode')).toBe('auto_write');
+    });
+
+    view.unmount();
   });
 });

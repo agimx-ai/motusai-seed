@@ -18,7 +18,7 @@ import type {
   WorkbenchGitCommit,
   WorkbenchThemeBinding,
 } from '@motus-ai/seed-sdk/workbench/contracts';
-import type { WorkbenchAssistantProfile } from '../../shared/agent-runtime';
+import type { BuiltinAgentApprovalMode, WorkbenchAssistantProfile } from '../../shared/agent-runtime';
 import type { SeedInstalledPlugin, WorkbenchBuildAttachment } from '../../shared/contracts';
 import type {
   WorkbenchExternalDebugSession,
@@ -82,6 +82,7 @@ type WorkbenchPageProps = {
   themeRevision?: number;
   plugins?: readonly SeedInstalledPlugin[];
   activeOrganizationName?: string | null;
+  defaultApprovalMode?: BuiltinAgentApprovalMode;
   onOpenWorkbenchThemes?: () => void;
   active?: boolean;
 };
@@ -323,6 +324,7 @@ export function WorkbenchPage({
   themeRevision = 0,
   plugins,
   activeOrganizationName = null,
+  defaultApprovalMode = 'request_approval',
   onOpenWorkbenchThemes,
   active = true,
 }: WorkbenchPageProps) {
@@ -3501,6 +3503,7 @@ export function WorkbenchPage({
                         onRunFinished={handleAssistantRunFinished}
                         voiceShortcutLabel={voiceShortcutLabel}
                         voiceTriggerSeq={voiceTriggerSeq}
+                        defaultApprovalMode={defaultApprovalMode}
                         scaffolding={scaffolding}
                       />
                     </div>

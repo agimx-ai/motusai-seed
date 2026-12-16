@@ -1581,8 +1581,12 @@ export class ObsidianAgentBridge {
     }
 
     const approvalModeRaw = body.approval_mode === undefined ? 'request_approval' : body.approval_mode;
-    if (approvalModeRaw !== 'request_approval' && approvalModeRaw !== 'full_access') {
-      throw new BridgeError(400, 'invalid_request', 'Approval mode must be request_approval or full_access.');
+    if (
+      approvalModeRaw !== 'request_approval' &&
+      approvalModeRaw !== 'auto_write' &&
+      approvalModeRaw !== 'full_access'
+    ) {
+      throw new BridgeError(400, 'invalid_request', 'Approval mode must be request_approval, auto_write, or full_access.');
     }
     const approvalMode: BuiltinAgentApprovalMode = approvalModeRaw;
 

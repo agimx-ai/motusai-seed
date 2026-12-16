@@ -1916,6 +1916,8 @@ export class SeedRuntime {
       launchAtLogin: loginSettings.openAtLogin,
       preventSystemSleep: this.store.preventSystemSleep(),
       builtinTerminalEnabled: this.store.builtinTerminalEnabled(),
+      agentApprovalMode:
+        typeof this.store.agentApprovalMode === 'function' ? this.store.agentApprovalMode() : 'request_approval',
       workbenchMcpEnabled: this.store.workbenchMcpEnabled(),
       autoUpdatePlugins: this.store.autoUpdatePlugins(),
       pluginDevelopmentEnabled: this.store.pluginDevelopmentEnabled(),
@@ -2261,6 +2263,17 @@ export class SeedRuntime {
     );
     await this.publishSnapshot();
     return this.store.builtinTerminalEnabled();
+  }
+
+  async setAgentApprovalMode(mode: import('../shared/agent-runtime').BuiltinAgentApprovalMode) {
+    await this.store.setAgentApprovalMode(mode);
+    await this.store.auditSystem(
+      'settings.agent_approval_mode',
+      'allowed',
+      `已将业务助手默认操作权限设置为 ${mode}。`,
+    );
+    await this.publishSnapshot();
+    return this.store.agentApprovalMode();
   }
 
   async setWorkbenchMcpEnabled(enabled: boolean) {
@@ -7461,6 +7474,7 @@ export class SeedRuntime {
     model?: string;
     thinking?: string;
     buildMode?: import('../shared/agent-runtime').WorkbenchBuildMode;
+    approvalMode?: import('../shared/agent-runtime').BuiltinAgentApprovalMode;
     attachments?: import('../shared/contracts').WorkbenchBuildAttachment[];
     stylePrompt?: string;
   }) {
@@ -7491,7 +7505,14 @@ export class SeedRuntime {
       ...(input.attachments?.length ? { attachments: input.attachments } : {}),
       ...(input.stylePrompt?.trim() ? { append_system_prompt: input.stylePrompt.trim() } : {}),
       ...(profile === 'workbench-copilot'
-        ? { auth_id: this.workbenchApprovalAuthId, approval_mode: 'request_approval' as const }
+        ? {
+            auth_id: this.workbenchApprovalAuthId,
+            approval_mode:
+              input.approvalMode ??
+              (typeof this.store.agentApprovalMode === 'function'
+                ? this.store.agentApprovalMode()
+                : ('request_approval' as const)),
+          }
         : {}),
       cwd,
     })) as {
@@ -7556,6 +7577,7 @@ export class SeedRuntime {
     skipped?: boolean;
     model?: string;
     thinking?: string;
+    approvalMode?: import('../shared/agent-runtime').BuiltinAgentApprovalMode;
   }) {
     return (await this.agentRuntime.call({
       type: 'runs.answer_question',
@@ -7564,6 +7586,11 @@ export class SeedRuntime {
       question_id: input.questionId,
       answers: input.answers,
       auth_id: this.workbenchApprovalAuthId,
+      ...(input.approvalMode
+        ? { approval_mode: input.approvalMode }
+        : typeof this.store.agentApprovalMode === 'function'
+          ? { approval_mode: this.store.agentApprovalMode() }
+          : {}),
       ...(input.skipped ? { skipped: true } : {}),
       ...(input.model ? { model: input.model } : {}),
       ...(input.thinking ? { thinking: input.thinking } : {}),

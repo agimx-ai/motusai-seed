@@ -1,5 +1,6 @@
 import type { ChatTransport, DynamicToolUIPart, UIMessage, UIMessageChunk } from 'ai';
 import type {
+  BuiltinAgentApprovalMode,
   BuiltinAgentPendingCapabilityApproval,
   BuiltinAgentPendingQuestion,
   BuiltinAgentRunEvent,
@@ -57,6 +58,7 @@ export type ElectronWorkbenchChatTransportOptions = {
   getAppId: () => string;
   getProfile?: () => WorkbenchAssistantProfile;
   getBuildMode?: () => WorkbenchBuildMode | undefined;
+  getApprovalMode?: () => BuiltinAgentApprovalMode | undefined;
   getModel?: () => string | undefined;
   getThinking?: () => string | undefined;
   translate?: (key: string, defaultValue: string) => string;
@@ -293,6 +295,7 @@ export class ElectronWorkbenchChatTransport implements ChatTransport<WorkbenchUI
   private readonly getAppId: () => string;
   private readonly getProfile: () => WorkbenchAssistantProfile;
   private readonly getBuildMode?: () => WorkbenchBuildMode | undefined;
+  private readonly getApprovalMode?: () => BuiltinAgentApprovalMode | undefined;
   private readonly getModel?: () => string | undefined;
   private readonly getThinking?: () => string | undefined;
   private readonly translate?: (key: string, defaultValue: string) => string;
@@ -318,6 +321,7 @@ export class ElectronWorkbenchChatTransport implements ChatTransport<WorkbenchUI
     this.getAppId = options.getAppId;
     this.getProfile = options.getProfile ?? (() => 'workbench-build');
     this.getBuildMode = options.getBuildMode;
+    this.getApprovalMode = options.getApprovalMode;
     this.getModel = options.getModel;
     this.getThinking = options.getThinking;
     this.translate = options.translate;
@@ -410,6 +414,7 @@ export class ElectronWorkbenchChatTransport implements ChatTransport<WorkbenchUI
         ? bodyRecord.buildMode
         : undefined;
     const buildMode = bodyBuildMode ?? this.getBuildMode?.();
+    const approvalMode = profile === 'workbench-copilot' ? this.getApprovalMode?.() : undefined;
     this.submittingKeys.add(mapKey);
     let submitted: { run_id: string };
     try {
@@ -417,6 +422,7 @@ export class ElectronWorkbenchChatTransport implements ChatTransport<WorkbenchUI
         ...(appId ? { appId } : {}),
         ...(profile !== 'workbench-build' ? { profile } : {}),
         ...(buildMode && buildMode !== 'direct' ? { buildMode } : {}),
+        ...(approvalMode ? { approvalMode } : {}),
         text,
         ...(model ? { model } : {}),
         ...(thinking ? { thinking } : {}),

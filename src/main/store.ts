@@ -23,8 +23,12 @@ import type { CloudSessionCredential } from './cloud/cloud-auth';
 import type { PluginUpdateCheckpoint } from './plugins/plugin-updates';
 import { ObservationStore, seedDatabaseFileName, type DiagnosticsCursor } from './observation-store';
 import type { PluginDataSnapshot } from '@motus-ai/seed-sdk';
-import { BUILTIN_AGENT_STORAGE_ID } from '../shared/agent-runtime';
+import { BUILTIN_AGENT_STORAGE_ID, type BuiltinAgentApprovalMode } from '../shared/agent-runtime';
 import { BUILTIN_FILES_PLUGIN_ID, BUILTIN_TERMINAL_PLUGIN_ID } from '../shared/builtin-capabilities';
+
+function parseBuiltinAgentApprovalMode(raw: unknown): BuiltinAgentApprovalMode {
+  return raw === 'auto_write' || raw === 'full_access' ? raw : 'request_approval';
+}
 
 type StoredConfig = {
   encryptedCloudSession?: string;
@@ -33,6 +37,7 @@ type StoredConfig = {
   encryptedPluginData?: string;
   preventSystemSleep: boolean;
   builtinTerminalEnabled: boolean;
+  agentApprovalMode: BuiltinAgentApprovalMode;
   workbenchMcpEnabled: boolean;
   autoUpdatePlugins: boolean;
   pluginDevelopmentEnabled: boolean;
@@ -116,6 +121,7 @@ type LegacyLocalClientScopeRow = { authorization_id: string; plugin_id: string; 
 const defaults = (): StoredConfig => ({
   preventSystemSleep: false,
   builtinTerminalEnabled: true,
+  agentApprovalMode: 'request_approval',
   workbenchMcpEnabled: false,
   autoUpdatePlugins: true,
   pluginDevelopmentEnabled: false,
@@ -317,6 +323,7 @@ export class SeedStore {
       encryptedPluginData: settings.get('encrypted_plugin_data'),
       preventSystemSleep: settings.get('prevent_system_sleep') === 'true',
       builtinTerminalEnabled: settings.get('builtin_terminal_enabled') !== 'false',
+      agentApprovalMode: parseBuiltinAgentApprovalMode(settings.get('agent_approval_mode')),
       workbenchMcpEnabled: settings.get('workbench_mcp_enabled') === 'true',
       autoUpdatePlugins: settings.get('auto_update_plugins') !== 'false',
       pluginDevelopmentEnabled: settings.get('plugin_development_enabled') === 'true',
@@ -455,6 +462,14 @@ export class SeedStore {
   async setBuiltinTerminalEnabled(enabled: boolean) {
     await this.setSetting('builtin_terminal_enabled', JSON.stringify(enabled));
     this.value.builtinTerminalEnabled = enabled;
+  }
+  agentApprovalMode(): BuiltinAgentApprovalMode {
+    return this.value.agentApprovalMode;
+  }
+  async setAgentApprovalMode(mode: BuiltinAgentApprovalMode) {
+    const normalized = parseBuiltinAgentApprovalMode(mode);
+    await this.setSetting('agent_approval_mode', normalized);
+    this.value.agentApprovalMode = normalized;
   }
   workbenchMcpEnabled() {
     return this.value.workbenchMcpEnabled;

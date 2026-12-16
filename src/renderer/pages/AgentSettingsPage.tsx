@@ -18,6 +18,7 @@ import {
 } from '@motus-ai/seed-sdk/react';
 import {
   DUAL_MODEL_VIRTUAL_PROVIDER,
+  type BuiltinAgentApprovalMode,
   type BuiltinAgentCustomProviderId,
   type BuiltinAgentMemoryMode,
   type BuiltinAgentSettingsSnapshot,
@@ -42,11 +43,17 @@ export function AgentSettingsPage({
   builtinTerminalEnabled = true,
   builtinTerminalBusy = false,
   onBuiltinTerminalChange,
+  agentApprovalMode = 'request_approval',
+  agentApprovalModeBusy = false,
+  onAgentApprovalModeChange,
 }: {
   resolvedTheme?: 'light' | 'dark';
   builtinTerminalEnabled?: boolean;
   builtinTerminalBusy?: boolean;
   onBuiltinTerminalChange?: () => void;
+  agentApprovalMode?: BuiltinAgentApprovalMode;
+  agentApprovalModeBusy?: boolean;
+  onAgentApprovalModeChange?: (mode: BuiltinAgentApprovalMode) => void;
 }) {
   const { t } = useTranslation();
   const [snapshot, setSnapshot] = useState<BuiltinAgentSettingsSnapshot | null>(null);
@@ -506,6 +513,43 @@ export function AgentSettingsPage({
                 onCheckedChange={onBuiltinTerminalChange}
                 aria-label={t('settings.builtinTerminal')}
               />
+            }
+          />
+          <SettingsRow
+            title={t('agentSettings.copilotApprovalMode', '业务助手默认权限')}
+            description={`${
+              agentApprovalMode === 'full_access'
+                ? t('workbench.approval.modeFullAccessDesc', '所有操作直接执行，不再弹出确认')
+                : agentApprovalMode === 'auto_write'
+                  ? t('workbench.approval.modeAutoWriteDesc', '常规写入自动执行，系统控制仍需确认')
+                  : t('workbench.approval.modeRequestApprovalDesc', '写入与系统控制操作前先询问你')
+            } · ${t('agentSettings.copilotApprovalModeHint', '可在单个会话中随时切换覆盖')}`}
+            action={
+              <Tabs
+                value={agentApprovalMode}
+                onValueChange={(nextMode) => {
+                  if (agentApprovalModeBusy || !onAgentApprovalModeChange) return;
+                  if (nextMode === 'request_approval' || nextMode === 'auto_write' || nextMode === 'full_access') {
+                    onAgentApprovalModeChange(nextMode);
+                  }
+                }}
+              >
+                <TabsList
+                  size="sm"
+                  aria-label={t('agentSettings.copilotApprovalMode', '业务助手默认权限')}
+                  className={agentApprovalModeBusy || !onAgentApprovalModeChange ? 'pointer-events-none opacity-60' : undefined}
+                >
+                  <TabsTrigger value="request_approval" disabled={agentApprovalModeBusy || !onAgentApprovalModeChange}>
+                    {t('workbench.approval.modeRequestApproval', '请求确认')}
+                  </TabsTrigger>
+                  <TabsTrigger value="auto_write" disabled={agentApprovalModeBusy || !onAgentApprovalModeChange}>
+                    {t('workbench.approval.modeAutoWrite', '智能自动')}
+                  </TabsTrigger>
+                  <TabsTrigger value="full_access" disabled={agentApprovalModeBusy || !onAgentApprovalModeChange}>
+                    {t('workbench.approval.modeFullAccess', '完全放行')}
+                  </TabsTrigger>
+                </TabsList>
+              </Tabs>
             }
           />
         </div>

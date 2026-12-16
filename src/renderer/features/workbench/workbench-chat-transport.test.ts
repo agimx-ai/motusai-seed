@@ -1502,4 +1502,73 @@ describe('ElectronWorkbenchChatTransport', () => {
       pausedAt: null,
     });
   });
+
+  it('forwards approvalMode on workbenchBuildSubmit for workbench-copilot and omits it for workbench-build', async () => {
+    const submitSpy = vi.fn(async () => ({
+      run_id: 'run-mode-1',
+      session_id: 'sess-mode-1',
+      status: 'running' as const,
+    }));
+    const api = {
+      workbenchBuildSubmit: submitSpy,
+      workbenchBuildPoll: vi.fn(async () => ({
+        run: {
+          run_id: 'run-mode-1',
+          context_id: 'workbench-copilot:app-1',
+          session_id: 'sess-mode-1',
+          owner_id: 'builtin.workbench',
+          profile: 'workbench-copilot' as const,
+          status: 'completed' as const,
+          started_at: new Date().toISOString(),
+        },
+        events: [],
+        next_cursor: 0,
+      })),
+      workbenchBuildCancel: vi.fn(),
+      workbenchBuildSession: vi.fn(),
+    };
+
+    const copilotTransport = new ElectronWorkbenchChatTransport({
+      getAppId: () => 'app-1',
+      getProfile: () => 'workbench-copilot',
+      getApprovalMode: () => 'auto_write',
+      api,
+    });
+    await readAllChunks(
+      await copilotTransport.sendMessages({
+        trigger: 'submit-message',
+        chatId: 'workbench-copilot:app-1',
+        messageId: undefined,
+        abortSignal: undefined,
+        messages: [{ id: 'u-1', role: 'user', parts: [{ type: 'text', text: '批量写入记录' }] }],
+      }),
+    );
+    expect(submitSpy).toHaveBeenCalledWith({
+      appId: 'app-1',
+      profile: 'workbench-copilot',
+      approvalMode: 'auto_write',
+      text: '批量写入记录',
+    });
+
+    submitSpy.mockClear();
+    const buildTransport = new ElectronWorkbenchChatTransport({
+      getAppId: () => 'app-1',
+      getProfile: () => 'workbench-build',
+      getApprovalMode: () => 'full_access',
+      api,
+    });
+    await readAllChunks(
+      await buildTransport.sendMessages({
+        trigger: 'submit-message',
+        chatId: 'workbench-build:app-1',
+        messageId: undefined,
+        abortSignal: undefined,
+        messages: [{ id: 'u-2', role: 'user', parts: [{ type: 'text', text: '调整布局' }] }],
+      }),
+    );
+    expect(submitSpy).toHaveBeenCalledWith({
+      appId: 'app-1',
+      text: '调整布局',
+    });
+  });
 });

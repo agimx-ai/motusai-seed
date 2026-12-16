@@ -131,6 +131,8 @@
     "skillsTitle": "已安装 Skills",
     "noSkills": "暂未安装本地 Skill",
     "toolsTitle": "内置工具",
+    "copilotApprovalMode": "业务助手默认权限",
+    "copilotApprovalModeHint": "可在单个会话中随时切换覆盖",
     "remove": "移除",
     "dualModel": {
       "toggleTitle": "规划与执行分模型",
@@ -1427,7 +1429,17 @@
       "deny": "拒绝",
       "allowOnce": "允许一次",
       "submitting": "处理中…",
-      "stopTooltip": "停止本次运行"
+      "stopTooltip": "停止本次运行",
+      "thisConversation": "当前会话",
+      "thisConversationHint": "仅对当前会话生效；新建会话或重启客户端后将恢复 Agent 设置中的默认权限",
+      "fromSettings": "来自设置",
+      "triggerAria": "切换当前会话授权模式（当前：{{mode}}）",
+      "modeRequestApproval": "请求确认",
+      "modeRequestApprovalDesc": "写入与系统控制操作前先询问你",
+      "modeAutoWrite": "智能自动",
+      "modeAutoWriteDesc": "写入自动执行，系统控制仍需确认",
+      "modeFullAccess": "完全放行",
+      "modeFullAccessDesc": "所有操作直接执行，不再弹出确认"
     },
     "scopePicker": {
       "searchPlaceholder": "搜索成员或部门",

@@ -77,6 +77,7 @@ export type PromptComposerProps = {
   onAttachClick?: () => void;
   attachLabel?: string;
   attachDisabled?: boolean;
+  leftActions?: ReactNode;
   models?: PickerModel[];
   modelValue?: string;
   onModelChange?: (id: string) => void;
@@ -148,6 +149,7 @@ export function PromptComposer({
   onAttachClick,
   attachLabel,
   attachDisabled = false,
+  leftActions,
   models,
   modelValue,
   onModelChange,
@@ -224,6 +226,7 @@ export function PromptComposer({
   const [modelIconOnly, setModelIconOnly] = useState(false);
   const leftSlotRef = useRef<HTMLDivElement>(null);
   const attachBtnRef = useRef<HTMLButtonElement>(null);
+  const leftActionsRef = useRef<HTMLDivElement>(null);
   const modelMinWidthRef = useRef<number | null>(null);
   const isExpanded = expandable ? (expanded ?? innerExpanded) : false;
   const resolvedMaxHeight = maxHeight ?? (compact ? 160 : 220);
@@ -328,6 +331,7 @@ export function PromptComposer({
     onThinkingChange && activePickerModel && (activePickerModel.thinkingLevels?.length ?? 0) > 1,
   );
   const hasAttachAction = Boolean(onAttachClick);
+  const hasLeftActions = Boolean(leftActions);
   const modelDisplayKey = `${activePickerModel?.id ?? ''}:${activePickerModel?.name ?? ''}:${thinkingValue ?? ''}:${hasThinkingBadge ? '1' : '0'}:${modelPickerSize}:${compact ? '1' : '0'}`;
 
   useLayoutEffect(() => {
@@ -348,7 +352,10 @@ export function PromptComposer({
       const attachWidth = attachBtnRef.current
         ? attachBtnRef.current.getBoundingClientRect().width + 4
         : 0;
-      const availableForModel = Math.floor(slotWidth - attachWidth);
+      const leftActionsWidth = leftActionsRef.current
+        ? leftActionsRef.current.getBoundingClientRect().width + 4
+        : 0;
+      const availableForModel = Math.floor(slotWidth - attachWidth - leftActionsWidth);
 
       const triggerEl = leftSlotEl.querySelector<HTMLElement>('[data-slot="model-picker"] button');
       if (triggerEl && triggerEl.getAttribute('data-icon-only') !== 'true') {
@@ -379,7 +386,7 @@ export function PromptComposer({
     const ro = new ResizeObserver(measure);
     ro.observe(leftSlotEl);
     return () => ro.disconnect();
-  }, [hasAttachAction, hasModels, modelDisplayKey, modelIconOnly]);
+  }, [hasAttachAction, hasLeftActions, hasModels, modelDisplayKey, modelIconOnly]);
 
   const syncTextareaLayout = useCallback(() => {
     const el = resolvedEditorRef.current?.getElement() ?? null;
@@ -728,6 +735,11 @@ export function PromptComposer({
                 <Paperclip className="size-4" strokeWidth={1.85} />
               </button>
             </Tooltip>
+          )}
+          {leftActions && (
+            <div ref={leftActionsRef} className="flex shrink-0 items-center gap-1">
+              {leftActions}
+            </div>
           )}
           {models && models.length > 0 && (
             <ModelPicker

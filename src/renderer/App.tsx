@@ -159,10 +159,15 @@ export default function App() {
   }), []);
   useEffect(() => pluginSidebar.onOpenWorkbench(async (workbenchId) => {
     if (!window.motusSeed) return false;
-    const res = await window.motusSeed.workbenchCall<{ appId: string }>({
-      type: 'cloud.open_shared',
-      workbenchId,
-    });
+    let res: { appId: string } | undefined;
+    try {
+      res = await window.motusSeed.workbenchCall<{ appId: string }>({
+        type: 'cloud.open_shared',
+        workbenchId,
+      });
+    } catch (error) {
+      throw new Error(userFacingErrorMessage(error));
+    }
     if (!res?.appId) return false;
     await workbenchSidebar.refresh();
     dispatchHistory({ type: 'open', page: { view: 'workbench' } });
@@ -605,6 +610,7 @@ export default function App() {
                     themeRevision={themeRevision}
                     plugins={plugins}
                     activeOrganizationName={activeOrganization?.name ?? null}
+                    defaultApprovalMode={snapshot.agentApprovalMode ?? 'request_approval'}
                     onOpenWorkbenchThemes={() => {
                       setFocusThemesSectionSeq((seq) => seq + 1);
                       dispatchHistory({ type: 'open', page: { view: 'plugins', query: '' } });
@@ -721,6 +727,15 @@ export default function App() {
                   void run(
                     'builtin-terminal',
                     (api) => api.setBuiltinTerminalEnabled(!snapshot.builtinTerminalEnabled),
+                    t('notifications.settingUpdated'),
+                  )
+                }
+                agentApprovalMode={snapshot.agentApprovalMode ?? 'request_approval'}
+                agentApprovalModeBusy={busy === 'agent-approval-mode'}
+                onAgentApprovalModeChange={(mode) =>
+                  void run(
+                    'agent-approval-mode',
+                    (api) => api.setAgentApprovalMode(mode),
                     t('notifications.settingUpdated'),
                   )
                 }

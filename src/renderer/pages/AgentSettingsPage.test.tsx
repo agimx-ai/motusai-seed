@@ -207,4 +207,34 @@ describe('AgentSettingsPage', () => {
     });
     expect(agentSettingsSnapshot).toHaveBeenCalledTimes(2);
   });
+
+  it('renders copilot default approval mode tabs and invokes onAgentApprovalModeChange', async () => {
+    const user = userEvent.setup();
+    vi.stubGlobal('motusSeed', {
+      snapshot: async () => ({ locale: 'zh-CN' as SeedLocale, languagePreference: 'zh-CN' as SeedLocale }),
+      subscribe: () => () => {},
+      agentSettingsSnapshot: async () => makeAgentSnapshot(),
+    });
+    const onAgentApprovalModeChange = vi.fn();
+
+    const page = render(
+      <SeedI18nProvider>
+        <AgentSettingsPage
+          builtinTerminalEnabled={true}
+          onBuiltinTerminalChange={() => {}}
+          agentApprovalMode="request_approval"
+          onAgentApprovalModeChange={onAgentApprovalModeChange}
+        />
+      </SeedI18nProvider>,
+    );
+
+    expect(await page.findByText('业务助手默认权限')).toBeTruthy();
+    expect(page.getByText(/写入与系统控制操作前先询问你/)).toBeTruthy();
+
+    await user.click(page.getByRole('tab', { name: '智能自动' }));
+    expect(onAgentApprovalModeChange).toHaveBeenCalledWith('auto_write');
+
+    await user.click(page.getByRole('tab', { name: '完全放行' }));
+    expect(onAgentApprovalModeChange).toHaveBeenCalledWith('full_access');
+  });
 });

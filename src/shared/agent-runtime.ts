@@ -34,7 +34,7 @@ export type BuiltinAgentDualModelConfig = {
 };
 
 export type BuiltinAgentToolPolicy = 'default' | 'all' | 'read_only' | 'attachments_only' | 'chat' | 'none';
-export type BuiltinAgentApprovalMode = 'request_approval' | 'full_access';
+export type BuiltinAgentApprovalMode = 'request_approval' | 'auto_write' | 'full_access';
 
 export type BuiltinAgentNextPrompt = {
   run_id: string;
@@ -564,6 +564,7 @@ export type BuiltinAgentOperation =
       model?: string;
       thinking?: string;
       auth_id?: string;
+      approval_mode?: BuiltinAgentApprovalMode;
     }
   | {
       type: 'runs.respond_work_mode';

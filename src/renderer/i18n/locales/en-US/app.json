@@ -131,6 +131,8 @@
     "skillsTitle": "Installed Skills",
     "noSkills": "No local skills installed yet",
     "toolsTitle": "Built-in tools",
+    "copilotApprovalMode": "Default Copilot permission",
+    "copilotApprovalModeHint": "Can be overridden per conversation",
     "remove": "Remove",
     "dualModel": {
       "toggleTitle": "Split planning & execution models",
@@ -1427,7 +1429,17 @@
       "deny": "Deny",
       "allowOnce": "Allow once",
       "submitting": "Submitting…",
-      "stopTooltip": "Stop current run"
+      "stopTooltip": "Stop current run",
+      "thisConversation": "This Conversation",
+      "thisConversationHint": "Applies to this conversation only; new conversations or restarts use the default in Agent Settings.",
+      "fromSettings": "From settings",
+      "triggerAria": "Switch permission mode for this conversation (current: {{mode}})",
+      "modeRequestApproval": "Request Review",
+      "modeRequestApprovalDesc": "Ask before write & control actions",
+      "modeAutoWrite": "Auto",
+      "modeAutoWriteDesc": "Auto-run writes; confirm control",
+      "modeFullAccess": "Full Access",
+      "modeFullAccessDesc": "Run all actions without asking"
     },
     "scopePicker": {
       "searchPlaceholder": "Search people or departments",

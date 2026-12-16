@@ -419,6 +419,7 @@ export type SeedSnapshot = {
   launchAtLogin: boolean;
   preventSystemSleep: boolean;
   builtinTerminalEnabled: boolean;
+  agentApprovalMode?: import('./agent-runtime').BuiltinAgentApprovalMode;
   workbenchMcpEnabled?: boolean;
   autoUpdatePlugins: boolean;
   pluginDevelopmentEnabled: boolean;
@@ -684,6 +685,9 @@ export type SeedApi = {
   setLaunchAtLogin(enabled: boolean): Promise<boolean>;
   setPreventSystemSleep(enabled: boolean): Promise<boolean>;
   setBuiltinTerminalEnabled(enabled: boolean): Promise<boolean>;
+  setAgentApprovalMode(
+    mode: import('./agent-runtime').BuiltinAgentApprovalMode,
+  ): Promise<import('./agent-runtime').BuiltinAgentApprovalMode>;
   setWorkbenchMcpEnabled(enabled: boolean): Promise<boolean>;
   getExternalWorkbenchAgentStatus(): Promise<ExternalWorkbenchAgentStatus>;
   setupCodexWorkbench(): Promise<ExternalWorkbenchAgentStatus>;
@@ -784,6 +788,7 @@ export type SeedApi = {
     model?: string;
     thinking?: string;
     buildMode?: import('./agent-runtime').WorkbenchBuildMode;
+    approvalMode?: import('./agent-runtime').BuiltinAgentApprovalMode;
     attachments?: WorkbenchBuildAttachment[];
     stylePrompt?: string;
   }): Promise<{ run_id: string; session_id: string; status: import('./agent-runtime').BuiltinAgentRunState['status'] }>;
@@ -809,6 +814,7 @@ export type SeedApi = {
     skipped?: boolean;
     model?: string;
     thinking?: string;
+    approvalMode?: import('./agent-runtime').BuiltinAgentApprovalMode;
   }): Promise<{ ok: true; resumed_run_id?: string }>;
   workbenchBuildRespondCapabilityApproval(input: {
     runId: string;
@@ -920,6 +926,7 @@ export const ipcChannels = {
   launchAtLogin: 'seed:settings:launch-at-login',
   preventSystemSleep: 'seed:settings:prevent-system-sleep',
   builtinTerminalEnabled: 'seed:settings:builtin-terminal',
+  agentApprovalMode: 'seed:settings:agent-approval-mode',
   workbenchMcpEnabled: 'seed:settings:workbench-mcp-enabled',
   externalWorkbenchStatus: 'seed:workbench:external-agent-status',
   setupCodexWorkbench: 'seed:workbench:setup-codex',
