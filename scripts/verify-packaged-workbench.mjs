@@ -7,11 +7,11 @@ const resources = resolve(process.argv[2] || '');
 assert.ok(process.argv[2], 'Pass the packaged application resources directory.');
 const archive = join(resources, 'app.asar');
 const readArchiveFile = (file) => extractFile(archive, normalize(file));
-const protocol = readArchiveFile('dist/electron/main/workbench/workbench-sandbox-csp.js').toString('utf8');
+const sandboxDocument = readArchiveFile('dist/electron/shared/workbench-sandbox-document.js').toString('utf8');
 const runtimeFiles = new Set([
   'base.css',
   'base-utilities.json',
-  ...Array.from(protocol.matchAll(/seed-workbench:\/\/sandbox\/runtime\/([a-z0-9-]+\.js)/g), (match) => match[1]),
+  ...Array.from(sandboxDocument.matchAll(/seed-workbench:\/\/sandbox\/runtime\/([a-z0-9-]+\.js)/g), (match) => match[1]),
 ]);
 assert.ok(runtimeFiles.size > 2, 'No workbench browser dependencies found in the packaged import map.');
 for (const file of runtimeFiles) {
