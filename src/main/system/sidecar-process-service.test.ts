@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { SeedPluginRuntimeDefinition } from '../../shared/contracts'
 import type { FileBroker } from '../brokers/files'
-import { SidecarProcessService } from './sidecar-process-service'
+import { SidecarProcessService, sidecarBaseEnvironment } from './sidecar-process-service'
 
 const temporaryDirectories: string[] = []
 afterEach(async () => Promise.all(temporaryDirectories.splice(0).map((directory) => rm(directory, { recursive: true, force: true }))))
@@ -100,5 +100,33 @@ describe('Sidecar process service', () => {
     await service.stopPackage('com.example.target')
     await targetRejection
     await expect(otherRun).resolves.toMatchObject({ output: 'other\n', exit_code: 0 })
+  })
+
+  it('forwards standard Windows directory environment variables while omitting non-whitelisted secrets', () => {
+    const filtered = sidecarBaseEnvironment({
+      PATH: 'C:\\Windows\\System32',
+      USERPROFILE: 'C:\\Users\\stephen',
+      SystemRoot: 'C:\\Windows',
+      ProgramFiles: 'C:\\Program Files',
+      'ProgramFiles(x86)': 'C:\\Program Files (x86)',
+      ProgramW6432: 'C:\\Program Files',
+      LOCALAPPDATA: 'C:\\Users\\stephen\\AppData\\Local',
+      APPDATA: 'C:\\Users\\stephen\\AppData\\Roaming',
+      SystemDrive: 'C:',
+      OPENAI_API_KEY: 'sk-secret',
+      AWS_SECRET_ACCESS_KEY: 'aws-secret',
+      CUSTOM_SECRET: 'should-not-pass',
+    })
+    expect(filtered).toEqual({
+      PATH: 'C:\\Windows\\System32',
+      USERPROFILE: 'C:\\Users\\stephen',
+      SystemRoot: 'C:\\Windows',
+      ProgramFiles: 'C:\\Program Files',
+      'ProgramFiles(x86)': 'C:\\Program Files (x86)',
+      ProgramW6432: 'C:\\Program Files',
+      LOCALAPPDATA: 'C:\\Users\\stephen\\AppData\\Local',
+      APPDATA: 'C:\\Users\\stephen\\AppData\\Roaming',
+      SystemDrive: 'C:',
+    })
   })
 })

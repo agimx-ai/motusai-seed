@@ -69,9 +69,17 @@ function environment(value: unknown) {
   }))
 }
 
-function baseEnvironment() {
-  const allowed = ['PATH', 'HOME', 'USERPROFILE', 'TMPDIR', 'TMP', 'TEMP', 'LANG', 'LC_ALL', 'SystemRoot', 'WINDIR', 'COMSPEC', 'PATHEXT']
-  return Object.fromEntries(allowed.flatMap((key) => typeof process.env[key] === 'string' ? [[key, process.env[key]!]] : []))
+const allowedBaseEnvironmentKeys = [
+  'PATH', 'HOME', 'USERPROFILE', 'TMPDIR', 'TMP', 'TEMP', 'LANG', 'LC_ALL',
+  'SystemRoot', 'WINDIR', 'COMSPEC', 'PATHEXT',
+  'ProgramFiles', 'ProgramFiles(x86)', 'ProgramW6432',
+  'LOCALAPPDATA', 'APPDATA', 'SystemDrive', 'ALLUSERSPROFILE', 'PUBLIC', 'HOMEDRIVE', 'HOMEPATH',
+] as const
+
+export function sidecarBaseEnvironment(sourceEnv: NodeJS.ProcessEnv = process.env): Record<string, string> {
+  return Object.fromEntries(
+    allowedBaseEnvironmentKeys.flatMap((key) => (typeof sourceEnv[key] === 'string' ? [[key, sourceEnv[key]!]] : [])),
+  )
 }
 
 export class SidecarProcessService {
@@ -131,7 +139,7 @@ export class SidecarProcessService {
     if (this.pendingCancellations.delete(key)) throw codedError('sidecar_cancelled', 'Sidecar 操作已取消。')
     const child = spawn(executable, args, {
       cwd,
-      env: { ...baseEnvironment(), ...environment(input.env) },
+      env: { ...sidecarBaseEnvironment(), ...environment(input.env) },
       stdio: ['ignore', 'pipe', 'pipe'],
       detached: process.platform !== 'win32',
       windowsHide: true,
