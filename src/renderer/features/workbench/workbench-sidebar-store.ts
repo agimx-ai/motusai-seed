@@ -60,6 +60,12 @@ export type WorkbenchAppBadge = {
   updatedAt?: string;
 };
 
+export function isPublishedCloudWorkbench(
+  cloud?: WorkbenchManifestAppEntry['cloud'] | null,
+): cloud is NonNullable<WorkbenchManifestAppEntry['cloud']> {
+  return Boolean(cloud && !(cloud.status === 'draft' && cloud.headSeq === 0));
+}
+
 export type WorkbenchSidebarState = {
   scopeKey: string;
   apps: readonly WorkbenchManifestAppEntry[];
@@ -70,6 +76,7 @@ export type WorkbenchSidebarState = {
   builderPanelOpen: boolean;
   runningAppIds: readonly string[];
   clarifyingAppIds: readonly string[];
+  unbuiltAppIds: readonly string[];
   pendingAskAppIds: readonly string[];
   cloudDirtyAppIds: readonly string[];
   mountedAppIds: readonly string[];
@@ -89,6 +96,7 @@ const EMPTY_STATE: WorkbenchSidebarState = {
   builderPanelOpen: true,
   runningAppIds: [],
   clarifyingAppIds: [],
+  unbuiltAppIds: [],
   pendingAskAppIds: [],
   cloudDirtyAppIds: [],
   mountedAppIds: [],
@@ -476,6 +484,7 @@ export const workbenchSidebar = {
     const apps = snap.manifest.apps ?? [];
     const folders = snap.manifest.folders ?? [];
     const activeAppId = snap.manifest.activeAppId || apps[0]?.id || '';
+    const appsById = new Map(apps.map((app) => [app.id, app]));
     const existingIds = new Set(apps.map((app) => app.id));
     let pruned = false;
     for (const id of [...editingAppIds]) {
@@ -492,6 +501,20 @@ export const workbenchSidebar = {
     if (filteredBackgroundRun.length !== state.backgroundRunAppIds.length) {
       writePersistedAppIdList(scopedStorageKey(BACKGROUND_RUN_APPS_STORAGE_KEY), filteredBackgroundRun);
     }
+    const nextUnbuiltAppIds =
+      snap.unbuiltAppIds !== undefined
+        ? snap.unbuiltAppIds.filter((id) => {
+            const app = appsById.get(id);
+            return Boolean(app && app.cloud?.role !== 'shared' && !snap.externalDebugSessions?.[id]);
+          })
+        : state.unbuiltAppIds.filter((id) => existingIds.has(id) && !snap.externalDebugSessions?.[id]);
+    const unbuiltIdSet = snap.unbuiltAppIds !== undefined ? new Set(nextUnbuiltAppIds) : null;
+    const filteredClarifying = state.clarifyingAppIds.filter(
+      (id) => existingIds.has(id) && (unbuiltIdSet === null || unbuiltIdSet.has(id)),
+    );
+    const nextClarifyingAppIds = !state.loaded
+      ? Array.from(new Set([...filteredClarifying, ...nextUnbuiltAppIds]))
+      : filteredClarifying;
     const nextCloudDirtyAppIds =
       snap.cloudDirtyAppIds !== undefined
         ? [...snap.cloudDirtyAppIds]
@@ -521,6 +544,8 @@ export const workbenchSidebar = {
       apps,
       folders,
       activeAppId,
+      unbuiltAppIds: nextUnbuiltAppIds,
+      clarifyingAppIds: nextClarifyingAppIds,
       ...(filteredMounted.length !== state.mountedAppIds.length ? { mountedAppIds: filteredMounted } : {}),
       ...(filteredBackgroundRun.length !== state.backgroundRunAppIds.length
         ? { backgroundRunAppIds: filteredBackgroundRun }
@@ -1066,6 +1091,9 @@ export const workbenchSidebar = {
       state = { ...state, creatingNew: true, editMode: false };
       emit();
     } else if (action.type === 'select') {
+      const targetApp = state.apps.find((app) => app.id === action.appId);
+      const isCenteredUnbuilt =
+        state.unbuiltAppIds.includes(action.appId) && targetApp?.cloud?.role !== 'shared';
       if (action.assistantProfile === 'workbench-build') {
         workbenchSidebar.setAppEditing(action.appId, true);
       }
@@ -1077,12 +1105,21 @@ export const workbenchSidebar = {
             : editingAppIds.has(action.appId) ||
               runningProfileKeys.has(runningKey('workbench-build', action.appId)) ||
               state.clarifyingAppIds.includes(action.appId) ||
+              isCenteredUnbuilt ||
               state.pendingAskAppIds.includes(action.appId);
+      const nextClarifyingAppIds =
+        action.assistantProfile !== 'workbench-copilot' &&
+        isCenteredUnbuilt &&
+        action.appId !== state.activeAppId &&
+        !state.clarifyingAppIds.includes(action.appId)
+          ? [...state.clarifyingAppIds, action.appId]
+          : state.clarifyingAppIds;
       state = {
         ...state,
         creatingNew: false,
         activeAppId: action.appId,
         editMode: shouldEdit,
+        clarifyingAppIds: nextClarifyingAppIds,
         ...(shouldEdit ? { builderPanelOpen: true } : {}),
       };
       emit();

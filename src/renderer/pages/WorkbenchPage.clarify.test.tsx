@@ -1320,4 +1320,328 @@ describe('WorkbenchPage two-stage clarify-to-build flow', () => {
       });
     });
   });
+
+  it('restores an unbuilt text-only app into centered chat mode after restart even with persisted editing state, and expands cleanly on first code edit', async () => {
+    const memoryBacking = new Map<string, string>();
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => memoryBacking.get(key) ?? null,
+      setItem: (key: string, value: string) => {
+        memoryBacking.set(key, value);
+      },
+      removeItem: (key: string) => {
+        memoryBacking.delete(key);
+      },
+      clear: () => {
+        memoryBacking.clear();
+      },
+      key: (index: number) => [...memoryBacking.keys()][index] ?? null,
+      get length() {
+        return memoryBacking.size;
+      },
+    });
+    try {
+      const apps = [
+        {
+          id: 'app-nihao',
+          name: '你好',
+          description: '',
+          icon: 'layout-grid',
+          pinned: false,
+          order: 0,
+          updatedAt: '2026-12-16T01:10:00Z',
+          cloud: {
+            workbenchId: 'wb-draft-nihao',
+            dataSpaceId: 'ds-draft-nihao',
+            role: 'owner',
+            permission: 'owner',
+            dataAccess: 'read_write',
+            status: 'draft',
+            headSeq: 0,
+            isFork: false,
+          },
+        },
+      ];
+      let unbuiltIds = ['app-nihao'];
+      const { workbenchCall } = setupWorkbenchBridge();
+      const baseCall = workbenchCall.getMockImplementation()!;
+      workbenchCall.mockImplementation(async (req) => {
+        if (req.type === 'snapshot') {
+          return {
+            manifest: { activeAppId: 'app-nihao', apps: [...apps] },
+            unbuiltAppIds: [...unbuiltIds],
+            pendingAskAppIds: [],
+            lastRuntimeErrors: {},
+          } as Awaited<ReturnType<typeof baseCall>>;
+        }
+        return baseCall(req);
+      });
+
+      // Persist editing flag just like handleStartFromHero does before client restart
+      memoryBacking.set('motusai.workbench.editingApps.v1', JSON.stringify(['app-nihao']));
+      workbenchSidebar.resetForTest({ creatingNew: false }, { keepPersisted: true });
+
+      const i18n = i18next.createInstance();
+      void i18n.init({ lng: 'zh-CN', defaultNS: 'app', resources: seedI18nResources, initAsync: false });
+
+      const { container } = render(
+        <I18nextProvider i18n={i18n}>
+          <WorkbenchPage resolvedTheme="light" />
+        </I18nextProvider>,
+      );
+
+      await waitFor(() => {
+        const drawer = container.querySelector('[data-slot="workbench-builder-drawer"]');
+        const stagePane = container.querySelector('[data-slot="workbench-stage-pane"]');
+        const assistant = container.querySelector('aside[data-presentation]');
+        expect(assistant?.getAttribute('data-presentation')).toBe('centered');
+        expect(drawer?.getAttribute('data-state')).toBe('centered');
+        expect(stagePane?.getAttribute('data-state')).toBe('hidden');
+        expect(stagePane?.hasAttribute('inert')).toBe(true);
+        expect(workbenchSidebar.snapshot().clarifyingAppIds).toContain('app-nihao');
+        expect(workbenchSidebar.snapshot().mountedAppIds).not.toContain('app-nihao');
+      });
+
+      expect(assistantMountCount).toBe(1);
+      expect(sandboxMountCount).toBe(0);
+
+      // Once user asks to build and agent starts editing files, stage expands smoothly without remounting assistant
+      unbuiltIds = [];
+      latestAssistantProps!.onAgentActivity?.({
+        appId: 'app-nihao',
+        phase: 'edit',
+        files: ['App.tsx'],
+      });
+
+      await waitFor(() => {
+        const drawer = container.querySelector('[data-slot="workbench-builder-drawer"]');
+        const stagePane = container.querySelector('[data-slot="workbench-stage-pane"]');
+        const assistant = container.querySelector('aside[data-presentation]');
+        expect(assistant?.getAttribute('data-presentation')).toBe('docked');
+        expect(drawer?.getAttribute('data-state')).toBe('open');
+        expect(stagePane?.getAttribute('data-state')).toBe('open');
+        expect(stagePane?.hasAttribute('inert')).toBe(false);
+        expect(workbenchSidebar.snapshot().clarifyingAppIds).not.toContain('app-nihao');
+      });
+      expect(assistantMountCount).toBe(1);
+      cleanup();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('opens an unbuilt text-only app in centered mode when switching from a built app without leaking back', async () => {
+    const apps = [
+      {
+        id: 'app-kanban',
+        name: '个人任务看板',
+        description: '',
+        icon: 'layout-grid',
+        pinned: false,
+        order: 0,
+        updatedAt: '2026-12-01T08:00:00Z',
+      },
+      {
+        id: 'app-nihao',
+        name: '你好',
+        description: '',
+        icon: 'layout-grid',
+        pinned: false,
+        order: 1,
+        updatedAt: '2026-12-16T01:10:00Z',
+      },
+    ];
+    let currentAppId = 'app-kanban';
+    const { workbenchCall } = setupWorkbenchBridge();
+    const baseCall = workbenchCall.getMockImplementation()!;
+    workbenchCall.mockImplementation(async (req) => {
+      if (req.type === 'snapshot') {
+        return {
+          manifest: { activeAppId: currentAppId, apps: [...apps] },
+          unbuiltAppIds: ['app-nihao'],
+          pendingAskAppIds: [],
+          lastRuntimeErrors: {},
+        } as Awaited<ReturnType<typeof baseCall>>;
+      }
+      if (req.type === 'app.select') {
+        currentAppId = req.appId ?? currentAppId;
+        return { ok: true };
+      }
+      return baseCall(req);
+    });
+    workbenchSidebar.setCreatingNew(false);
+
+    const i18n = i18next.createInstance();
+    void i18n.init({ lng: 'zh-CN', defaultNS: 'app', resources: seedI18nResources, initAsync: false });
+
+    const { container } = render(
+      <I18nextProvider i18n={i18n}>
+        <WorkbenchPage resolvedTheme="light" />
+      </I18nextProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('mock-sandbox-frame')).toBeTruthy();
+    });
+
+    workbenchSidebar.dispatchAction({ type: 'select', appId: 'app-nihao' });
+    await waitFor(() => {
+      expect(currentAppId).toBe('app-nihao');
+      const drawer = container.querySelector('[data-slot="workbench-builder-drawer"]');
+      const stagePane = container.querySelector('[data-slot="workbench-stage-pane"]');
+      const assistant = container.querySelector('aside[data-presentation]');
+      expect(assistant?.getAttribute('data-presentation')).toBe('centered');
+      expect(drawer?.getAttribute('data-state')).toBe('centered');
+      expect(stagePane?.hasAttribute('inert')).toBe(true);
+      expect(workbenchSidebar.snapshot().clarifyingAppIds).toContain('app-nihao');
+    });
+
+    workbenchSidebar.dispatchAction({ type: 'select', appId: 'app-kanban' });
+    await waitFor(() => {
+      expect(currentAppId).toBe('app-kanban');
+      const drawer = container.querySelector('[data-slot="workbench-builder-drawer"]');
+      const stagePane = container.querySelector('[data-slot="workbench-stage-pane"]');
+      expect(drawer?.getAttribute('data-state')).toBe('closed');
+      expect(stagePane?.getAttribute('data-state')).toBe('open');
+      expect(stagePane?.hasAttribute('inert')).toBe(false);
+      expect(container.querySelector('aside[data-presentation="centered"]')).toBeNull();
+    });
+  });
+
+  it('prunes stale clarifyingAppIds once an unbuilt workbench finishes building in the background', async () => {
+    const apps = [
+      {
+        id: 'app-kanban',
+        name: '个人任务看板',
+        description: '',
+        icon: 'layout-grid',
+        pinned: false,
+        order: 0,
+        updatedAt: '2026-12-01T08:00:00Z',
+      },
+      {
+        id: 'app-nihao',
+        name: '你好',
+        description: '',
+        icon: 'layout-grid',
+        pinned: false,
+        order: 1,
+        updatedAt: '2026-12-16T01:10:00Z',
+      },
+    ];
+    let currentAppId = 'app-kanban';
+    let unbuiltAppIds = ['app-nihao'];
+    const { workbenchCall } = setupWorkbenchBridge();
+    const baseCall = workbenchCall.getMockImplementation()!;
+    workbenchCall.mockImplementation(async (req) => {
+      if (req.type === 'snapshot') {
+        return {
+          manifest: { activeAppId: currentAppId, apps: [...apps] },
+          unbuiltAppIds: [...unbuiltAppIds],
+          pendingAskAppIds: [],
+          lastRuntimeErrors: {},
+        } as Awaited<ReturnType<typeof baseCall>>;
+      }
+      if (req.type === 'app.select') {
+        currentAppId = req.appId ?? currentAppId;
+        return { ok: true };
+      }
+      return baseCall(req);
+    });
+    workbenchSidebar.setCreatingNew(false);
+
+    const i18n = i18next.createInstance();
+    void i18n.init({ lng: 'zh-CN', defaultNS: 'app', resources: seedI18nResources, initAsync: false });
+
+    const { container } = render(
+      <I18nextProvider i18n={i18n}>
+        <WorkbenchPage resolvedTheme="light" />
+      </I18nextProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('mock-sandbox-frame')).toBeTruthy();
+      expect(workbenchSidebar.snapshot().clarifyingAppIds).toContain('app-nihao');
+    });
+
+    // Background build finishes for app-nihao while user is viewing app-kanban
+    unbuiltAppIds = [];
+    workbenchSidebar.dispatchAction({ type: 'select', appId: 'app-nihao' });
+
+    await waitFor(() => {
+      expect(currentAppId).toBe('app-nihao');
+      const drawer = container.querySelector('[data-slot="workbench-builder-drawer"]');
+      const stagePane = container.querySelector('[data-slot="workbench-stage-pane"]');
+      expect(workbenchSidebar.snapshot().clarifyingAppIds).not.toContain('app-nihao');
+      expect(container.querySelector('aside[data-presentation="centered"]')).toBeNull();
+      expect(drawer?.getAttribute('data-state')).toBe('closed');
+      expect(stagePane?.getAttribute('data-state')).toBe('open');
+      expect(stagePane?.hasAttribute('inert')).toBe(false);
+    });
+  });
+
+  it('exits edit mode cleanly after stage reveals from a restarted centered app even before bundle_published', async () => {
+    const apps = [
+      {
+        id: 'app-nihao',
+        name: '你好',
+        description: '',
+        icon: 'layout-grid',
+        pinned: false,
+        order: 0,
+        updatedAt: '2026-12-16T01:10:00Z',
+      },
+    ];
+    let unbuiltAppIds = ['app-nihao'];
+    const { workbenchCall } = setupWorkbenchBridge();
+    const baseCall = workbenchCall.getMockImplementation()!;
+    workbenchCall.mockImplementation(async (req) => {
+      if (req.type === 'snapshot') {
+        return {
+          manifest: { activeAppId: 'app-nihao', apps: [...apps] },
+          unbuiltAppIds: [...unbuiltAppIds],
+          pendingAskAppIds: [],
+          lastRuntimeErrors: {},
+        } as Awaited<ReturnType<typeof baseCall>>;
+      }
+      return baseCall(req);
+    });
+    workbenchSidebar.setCreatingNew(false);
+
+    const i18n = i18next.createInstance();
+    void i18n.init({ lng: 'zh-CN', defaultNS: 'app', resources: seedI18nResources, initAsync: false });
+
+    const { container } = render(
+      <I18nextProvider i18n={i18n}>
+        <WorkbenchPage resolvedTheme="light" />
+      </I18nextProvider>,
+    );
+
+    await waitFor(() => {
+      expect(
+        container.querySelector('aside[data-presentation]')?.getAttribute('data-presentation'),
+      ).toBe('centered');
+    });
+
+    unbuiltAppIds = [];
+    latestAssistantProps!.onAgentActivity?.({
+      appId: 'app-nihao',
+      phase: 'edit',
+      files: ['App.tsx'],
+    });
+
+    await waitFor(() => {
+      expect(
+        container.querySelector('[data-slot="workbench-builder-drawer"]')?.getAttribute('data-state'),
+      ).toBe('open');
+    });
+
+    workbenchSidebar.dispatchAction({ type: 'exit-edit' });
+    await waitFor(() => {
+      expect(workbenchSidebar.snapshot().editMode).toBe(false);
+      expect(workbenchSidebar.snapshot().clarifyingAppIds).not.toContain('app-nihao');
+      expect(
+        container.querySelector('[data-slot="workbench-builder-drawer"]')?.getAttribute('data-state'),
+      ).toBe('closed');
+    });
+  });
 });

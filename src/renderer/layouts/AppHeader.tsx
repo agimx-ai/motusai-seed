@@ -16,7 +16,11 @@ import { formatShortcutTooltip, useKeyboardShortcuts } from '../hooks/use-keyboa
 import { useSeedI18n } from '../i18n';
 import type { View } from '../lib/display';
 import type { PluginHeaderNavigation } from '../features/plugins/plugin-navigation';
-import { workbenchSidebar, type WorkbenchPopoverAnchor } from '../features/workbench/workbench-sidebar-store';
+import {
+  isPublishedCloudWorkbench,
+  workbenchSidebar,
+  type WorkbenchPopoverAnchor,
+} from '../features/workbench/workbench-sidebar-store';
 import { HeaderActionButton, HeaderRefreshButton } from '../components/HeaderActionButton';
 import { WorkbenchAssistantIcon } from '../features/workbench/WorkbenchAssistantIcon';
 
@@ -128,7 +132,7 @@ export function AppHeader({
       {profileButton}
     </div>
   );
-  const isWorkbenchPublished = Boolean(activeWorkbenchApp?.cloud);
+  const isWorkbenchPublished = isPublishedCloudWorkbench(activeWorkbenchApp?.cloud);
   const isWorkbenchShared = activeWorkbenchApp?.cloud?.role === 'shared';
   const isWorkbenchViewOnlyShared = Boolean(
     isWorkbenchShared && activeWorkbenchApp?.cloud?.permission === 'view_only',
@@ -136,8 +140,8 @@ export function AppHeader({
   const sharedWorkbenchOwner =
     activeWorkbenchApp?.cloud?.ownerDisplayName?.trim() || activeWorkbenchApp?.cloud?.ownerUsername?.trim();
   const hasWorkbenchCloudUpdates = Boolean(
-    activeWorkbenchApp?.cloud &&
-      activeWorkbenchApp.cloud.role === 'owner' &&
+    isWorkbenchPublished &&
+      activeWorkbenchApp?.cloud?.role === 'owner' &&
       workbenchState.cloudDirtyAppIds.includes(activeWorkbenchApp.id),
   );
   const isWorkbenchClarifying = Boolean(

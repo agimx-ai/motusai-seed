@@ -25,6 +25,7 @@ import type {
 import type { SeedInstalledPlugin } from '../../../shared/contracts';
 import { resolveSeedLocalizedText } from '../../../shared/plugin-manifest';
 import { useSeedI18n } from '../../i18n';
+import { isPublishedCloudWorkbench } from './workbench-sidebar-store';
 
 export type WorkbenchPropertiesSyncStatus = {
   is_fork: boolean;
@@ -344,7 +345,7 @@ export function WorkbenchPropertiesDialog({
 
   if (!app) return null;
 
-  const cloud = app.cloud;
+  const cloud = isPublishedCloudWorkbench(app.cloud) ? app.cloud : undefined;
   const AppIcon = resolveAppIcon(meta?.icon || app.icon);
   const description = (meta?.description || app.description || '').trim();
   const showOwnershipSection = Boolean(cloud || organizationName?.trim());

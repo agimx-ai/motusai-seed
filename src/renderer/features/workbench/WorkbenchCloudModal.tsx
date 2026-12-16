@@ -42,7 +42,11 @@ import { LiquidGlassPopover, LiquidGlassSection } from '../../components/LiquidG
 import { userFacingErrorMessage } from '../../lib/errors';
 import { pluginSidebar } from '../plugins/plugin-sidebar';
 import { WorkbenchScopePicker, type OrgDirectory } from './WorkbenchScopePicker';
-import { workbenchSidebar, type WorkbenchPopoverAnchor } from './workbench-sidebar-store';
+import {
+  isPublishedCloudWorkbench,
+  workbenchSidebar,
+  type WorkbenchPopoverAnchor,
+} from './workbench-sidebar-store';
 
 function getNotificationsSlotSignature(): string {
   return pluginSidebar
@@ -311,9 +315,7 @@ export function WorkbenchCloudModal({
   const [openingByLink, setOpeningByLink] = useState(false);
 
   const hasPublishedOrSharedBinding = Boolean(
-    activeApp?.cloud &&
-      !(activeApp.cloud.status === 'draft' && activeApp.cloud.headSeq === 0) &&
-      !cloudMissing,
+    isPublishedCloudWorkbench(activeApp?.cloud) && !cloudMissing,
   );
   const orgMatchedProviderId = activeApp?.organizationId
     ? (cloudProviders.find((provider) => provider.organizationId === activeApp.organizationId)
@@ -364,7 +366,7 @@ export function WorkbenchCloudModal({
     const hasActiveBinding = Boolean(
       currentApp &&
         targetWorkbenchId &&
-        !(currentApp.cloud?.status === 'draft' && currentApp.cloud?.headSeq === 0),
+        (Boolean(options?.workbenchId) || isPublishedCloudWorkbench(currentApp.cloud)),
     );
     const silent = options?.silent === true;
     if (!silent) setLoading(true);
@@ -654,8 +656,8 @@ export function WorkbenchCloudModal({
     setChannelPubs({});
     setHasLocalChanges(
       Boolean(
-        activeApp?.cloud &&
-          activeApp.cloud.role === 'owner' &&
+        isPublishedCloudWorkbench(activeApp?.cloud) &&
+          activeApp?.cloud?.role === 'owner' &&
           workbenchSidebar.snapshot().cloudDirtyAppIds.includes(activeApp.id),
       ),
     );
@@ -1330,7 +1332,7 @@ export function WorkbenchCloudModal({
                   />
                 )}
               </div>
-            ) : !activeApp.cloud || (activeApp.cloud.status === 'draft' && activeApp.cloud.headSeq === 0) ? (
+            ) : !isPublishedCloudWorkbench(activeApp.cloud) ? (
               /* Unpublished State — Direct Floating Layout on Liquid Glass */
               <div className="space-y-3 px-0.5 py-0.5">
                 <div className="flex items-start gap-2.5">

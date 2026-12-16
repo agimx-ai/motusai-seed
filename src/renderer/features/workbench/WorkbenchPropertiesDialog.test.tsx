@@ -357,4 +357,54 @@ describe('WorkbenchPropertiesDialog', () => {
     expect(screen.getByText('归属与来源')).toBeTruthy();
     expect(screen.getByText('Siting Chen')).toBeTruthy();
   });
+
+  it('treats an unpublished cloud draft (status draft, headSeq 0) as local-only in properties', async () => {
+    setupI18nEnv('zh-CN');
+    const draftApp: WorkbenchManifestAppEntry = {
+      id: 'app-fp2xjl9',
+      name: '你好',
+      description: '',
+      icon: 'layout-grid',
+      pinned: false,
+      order: 0,
+      updatedAt: '2026-12-16T01:10:00Z',
+      cloud: {
+        workbenchId: 'd9d3458c-a1ef-4936-b0f6-1168b77ac99f',
+        dataSpaceId: 'ds-draft',
+        role: 'owner',
+        permission: 'owner',
+        dataAccess: 'read_write',
+        status: 'draft',
+        headSeq: 0,
+        isFork: false,
+      },
+    };
+
+    render(
+      <SeedI18nProvider>
+        <WorkbenchPropertiesDialog
+          open
+          onClose={vi.fn()}
+          app={draftApp}
+          meta={{
+            id: 'app-fp2xjl9',
+            name: '你好',
+            description: '',
+            icon: 'layout-grid',
+            template: 'blank',
+            workbenchApiVersion: 1,
+            minSeedVersion: '0.4.0',
+            datasets: [],
+            capabilities: [],
+          }}
+        />
+      </SeedI18nProvider>,
+    );
+
+    expect(await screen.findByText('仅本地')).toBeTruthy();
+    expect(screen.queryByText('#0')).toBeNull();
+    expect(screen.queryByText('所有者')).toBeNull();
+    expect(screen.queryByText('当前权限')).toBeNull();
+    expect(screen.getByText('app-fp2xjl9')).toBeTruthy();
+  });
 });

@@ -990,4 +990,88 @@ describe('workbench header actions', () => {
     expect(macHeader.className).toContain('seed-app-header--sidebar-collapsed');
     expect(macHeader.className).not.toContain('seed-app-header--win-card');
   });
+
+  it('shows 发布 rather than 已发布 for an unpublished draft cloud placeholder (status draft, headSeq 0)', async () => {
+    window.motusWindow = { platform: 'darwin' } as any;
+    window.motusSeed = { snapshot: async () => ({ locale: 'zh-CN', languagePreference: 'zh-CN' }), subscribe: () => () => {} } as any;
+    workbenchSidebar.resetForTest({
+      loaded: true,
+      activeAppId: 'app-draft',
+      creatingNew: false,
+      editMode: true,
+      cloudDirtyAppIds: ['app-draft'],
+      apps: [
+        {
+          id: 'app-draft',
+          name: '你好',
+          description: '',
+          icon: 'layout-grid',
+          pinned: false,
+          order: 0,
+          updatedAt: '2026-12-16T01:10:00Z',
+          cloud: {
+            workbenchId: 'wb-draft',
+            dataSpaceId: 'ds-draft',
+            role: 'owner',
+            permission: 'owner',
+            dataAccess: 'read_write',
+            status: 'draft',
+            headSeq: 0,
+            isFork: false,
+          },
+        },
+      ],
+    });
+
+    render(
+      <SeedI18nProvider>
+        <AppHeader
+          sidebarCollapsed={false}
+          view="workbench"
+          refreshing={false}
+          onBackToPlugins={vi.fn()}
+          onRefreshPlugins={vi.fn()}
+          onEditProfile={vi.fn()}
+          onAddCredits={vi.fn()}
+        />
+      </SeedI18nProvider>,
+    );
+
+    expect(await screen.findByRole('button', { name: '发布' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: '已发布' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '发布更新' })).toBeNull();
+
+    act(() => {
+      workbenchSidebar.resetForTest({
+        loaded: true,
+        activeAppId: 'app-draft',
+        creatingNew: false,
+        editMode: true,
+        cloudDirtyAppIds: [],
+        apps: [
+          {
+            id: 'app-draft',
+            name: '你好',
+            description: '',
+            icon: 'layout-grid',
+            pinned: false,
+            order: 0,
+            updatedAt: '2026-12-16T01:12:00Z',
+            cloud: {
+              workbenchId: 'wb-draft',
+              dataSpaceId: 'ds-draft',
+              role: 'owner',
+              permission: 'owner',
+              dataAccess: 'read_write',
+              status: 'active',
+              headSeq: 1,
+              isFork: false,
+            },
+          },
+        ],
+      });
+    });
+
+    expect(await screen.findByRole('button', { name: '已发布' })).toBeTruthy();
+  });
 });

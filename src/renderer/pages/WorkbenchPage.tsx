@@ -63,7 +63,11 @@ import {
   writeAssistantThinking,
 } from '../features/workbench/workbench-composer-store';
 import { stripInlineDatasetTokens } from '../features/workbench/workbench-mentions';
-import { workbenchSidebar, type WorkbenchPopoverAnchor } from '../features/workbench/workbench-sidebar-store';
+import {
+  isPublishedCloudWorkbench,
+  workbenchSidebar,
+  type WorkbenchPopoverAnchor,
+} from '../features/workbench/workbench-sidebar-store';
 import {
   formatShortcutTooltip,
   isShortcutRecordingActive,
@@ -271,6 +275,14 @@ function resolvePendingAskLayout(
   return snap.unbuiltAppIds?.includes(appId) ? 'centered' : 'docked';
 }
 
+function isCenteredUnbuiltApp(appId: string, snap: WorkbenchSnapshot | null): boolean {
+  if (!appId || !snap?.unbuiltAppIds?.includes(appId)) return false;
+  if (snap.externalDebugSessions?.[appId]) return false;
+  const entry = snap.manifest.apps.find((app) => app.id === appId);
+  if (entry?.cloud?.role === 'shared') return false;
+  return true;
+}
+
 /** 未开启后台运行的工作台切走后进入静音冻结宽限期，超时后自动卸载释放内存。 */
 export const WORKBENCH_IDLE_GRACE_MS = 60_000;
 /** 宽限期内同时保留的普通静音工作台上限，防止频繁连切导致内存激增。 */
@@ -429,6 +441,8 @@ export function WorkbenchPage({
     prompt: string;
     stageRevealed: boolean;
   } | null>(null);
+  const initialBuildRef = useRef(initialBuild);
+  initialBuildRef.current = initialBuild;
 
   const [importDraft, setImportDraft] = useState<{
     archivePath: string;
@@ -836,8 +850,11 @@ export function WorkbenchPage({
             resolvedSnapshot.pendingAskAppIds !== undefined
               ? resolvePendingAskLayout(firstAppId, resolvedSnapshot)
               : null;
-          if (initialLayout === 'centered') {
-            lastCheckedPendingAskAppRef.current = firstAppId;
+          const isUnbuiltCentered = isCenteredUnbuiltApp(firstAppId, resolvedSnapshot);
+          if (initialLayout === 'centered' || isUnbuiltCentered) {
+            if (resolvedSnapshot.pendingAskAppIds !== undefined) {
+              lastCheckedPendingAskAppRef.current = firstAppId;
+            }
             activeAppIdRef.current = firstAppId;
             setInitialBuild({ appId: firstAppId, prompt: '', stageRevealed: false });
             workbenchSidebar.setAppClarifying(firstAppId, true);
@@ -1029,9 +1046,12 @@ export function WorkbenchPage({
   const revealBuildStage = useCallback(
     (targetAppId: string, options?: { openBuilderPanel?: boolean }) => {
       if (!targetAppId) return;
-      setInitialBuild((prev) =>
-        prev && prev.appId === targetAppId && !prev.stageRevealed ? { ...prev, stageRevealed: true } : prev,
-      );
+      setInitialBuild((prev) => {
+        const next =
+          prev && prev.appId === targetAppId && !prev.stageRevealed ? { ...prev, stageRevealed: true } : prev;
+        initialBuildRef.current = next;
+        return next;
+      });
       workbenchSidebar.setAppClarifying(targetAppId, false);
       workbenchSidebar.setAppEditing(targetAppId, true);
       setEditMode(true);
@@ -1244,7 +1264,7 @@ export function WorkbenchPage({
     }
     let cancelled = false;
     const targetAppId = activeApp.id;
-    const hasCloud = Boolean(activeApp.cloud);
+    const hasCloud = isPublishedCloudWorkbench(activeApp.cloud);
     const isFork = Boolean(activeApp.cloud?.isFork);
     setPropertiesMetaLoading(true);
     void window.motusSeed
@@ -1291,7 +1311,7 @@ export function WorkbenchPage({
     return () => {
       cancelled = true;
     };
-  }, [propertiesOpen, activeApp?.id, Boolean(activeApp?.cloud), Boolean(activeApp?.cloud?.isFork)]);
+  }, [propertiesOpen, activeApp?.id, isPublishedCloudWorkbench(activeApp?.cloud), Boolean(activeApp?.cloud?.isFork)]);
 
   // Escape closes active comment capsule / select mode / modals / drawers / floating copilot
   useEffect(() => {
@@ -1319,6 +1339,12 @@ export function WorkbenchPage({
       const shouldRestoreEdit =
         workbenchSidebar.isAppEditing(appId) || workbenchSidebar.isAppRunningBuild(appId);
       const optimisticLayout = resolvePendingAskLayout(appId, snapshot);
+      const alreadyRevealedSameApp = Boolean(
+        initialBuildRef.current &&
+          initialBuildRef.current.appId === appId &&
+          initialBuildRef.current.stageRevealed,
+      );
+      const isUnbuiltCentered = !alreadyRevealedSameApp && isCenteredUnbuiltApp(appId, snapshot);
       pendingAskCheckSeqRef.current += 1;
       selectingAppIdRef.current = appId;
       lastCheckedPendingAskAppRef.current = appId;
@@ -1338,11 +1364,9 @@ export function WorkbenchPage({
         prev ? { ...prev, manifest: { ...prev.manifest, activeAppId: appId } } : prev,
       );
       if (assistantProfile === 'workbench-build') {
-        if (isClarifyingDraft || optimisticLayout === 'centered') {
+        if (isClarifyingDraft || isUnbuiltCentered || optimisticLayout === 'centered') {
           setInitialBuild({ appId, prompt: '', stageRevealed: false });
-          if (optimisticLayout === 'centered') {
-            workbenchSidebar.setAppClarifying(appId, true);
-          }
+          workbenchSidebar.setAppClarifying(appId, true);
         } else {
           setInitialBuild(null);
           workbenchSidebar.setAppClarifying(appId, false);
@@ -1357,11 +1381,9 @@ export function WorkbenchPage({
         setEditMode(false);
         workbenchSidebar.setEditMode(false);
         setCopilotOpen(true);
-      } else if (isClarifyingDraft || optimisticLayout === 'centered') {
+      } else if (isClarifyingDraft || isUnbuiltCentered || optimisticLayout === 'centered') {
         setInitialBuild({ appId, prompt: '', stageRevealed: false });
-        if (optimisticLayout === 'centered') {
-          workbenchSidebar.setAppClarifying(appId, true);
-        }
+        workbenchSidebar.setAppClarifying(appId, true);
         setEditMode(true);
         workbenchSidebar.setEditMode(true);
         setBuilderPanelOpen(true);
@@ -1382,12 +1404,26 @@ export function WorkbenchPage({
         await window.motusSeed.workbenchCall({ type: 'app.select', appId });
         const nextSnap = await refreshSnapshot();
         if (activeAppIdRef.current === appId && !workbenchSidebar.snapshot().creatingNew) {
+          const nextStillUnrevealed = !(
+            initialBuildRef.current?.appId === appId && initialBuildRef.current.stageRevealed
+          );
+          const nextIsUnbuiltCentered = nextStillUnrevealed && isCenteredUnbuiltApp(appId, nextSnap);
           if (assistantProfile === 'workbench-copilot') {
             setInitialBuild(null);
             workbenchSidebar.setAppClarifying(appId, false);
             setEditMode(false);
             workbenchSidebar.setEditMode(false);
             setCopilotOpen(true);
+          } else if (nextIsUnbuiltCentered) {
+            setInitialBuild((prev) =>
+              prev && prev.appId === appId && !prev.stageRevealed
+                ? prev
+                : { appId, prompt: '', stageRevealed: false },
+            );
+            workbenchSidebar.setAppClarifying(appId, true);
+            setEditMode(true);
+            workbenchSidebar.setEditMode(true);
+            setBuilderPanelOpen(true);
           } else if (nextSnap?.pendingAskAppIds !== undefined) {
             const nextLayout = resolvePendingAskLayout(appId, nextSnap);
             if (nextLayout === 'centered') {
@@ -1404,19 +1440,35 @@ export function WorkbenchPage({
               setBuilderPanelOpen(true);
             } else if (
               assistantProfile !== 'workbench-build' &&
-              optimisticLayout !== null &&
-              !workbenchSidebar.snapshot().clarifyingAppIds.includes(appId) &&
-              !workbenchSidebar.isAppEditing(appId) &&
-              !workbenchSidebar.isAppRunningBuild(appId)
+              (optimisticLayout !== null || isUnbuiltCentered) &&
+              !workbenchSidebar.snapshot().clarifyingAppIds.includes(appId)
             ) {
               setInitialBuild(null);
-              setEditMode(false);
-              workbenchSidebar.setEditMode(false);
+              if (!workbenchSidebar.isAppEditing(appId) && !workbenchSidebar.isAppRunningBuild(appId)) {
+                setEditMode(false);
+                workbenchSidebar.setEditMode(false);
+              }
+            } else if (assistantProfile === 'workbench-build' && isUnbuiltCentered) {
+              setInitialBuild(null);
             }
-          } else if (assistantProfile !== 'workbench-build') {
-            await checkAndRestorePendingQuestionForApp(appId, nextSnap);
+          } else {
+            if (isUnbuiltCentered && nextSnap?.unbuiltAppIds !== undefined) {
+              setInitialBuild((prev) => (prev?.appId === appId ? null : prev));
+              if (
+                assistantProfile !== 'workbench-build' &&
+                !workbenchSidebar.snapshot().clarifyingAppIds.includes(appId) &&
+                !workbenchSidebar.isAppEditing(appId) &&
+                !workbenchSidebar.isAppRunningBuild(appId)
+              ) {
+                setEditMode(false);
+                workbenchSidebar.setEditMode(false);
+              }
+            }
+            if (assistantProfile !== 'workbench-build') {
+              await checkAndRestorePendingQuestionForApp(appId, nextSnap);
+            }
           }
-          if (assistantProfile === 'workbench-build') {
+          if (assistantProfile === 'workbench-build' && !nextIsUnbuiltCentered) {
             void loadBundleForApp(appId, 'staging', { fallbackToPublished: true });
           }
         }
@@ -1831,6 +1883,12 @@ export function WorkbenchPage({
     setCopilotOpen(false);
     workbenchSidebar.setEditMode(false);
     if (activeAppId) {
+      setInitialBuild((prev) => {
+        const next = prev && prev.appId === activeAppId ? null : prev;
+        initialBuildRef.current = next;
+        return next;
+      });
+      workbenchSidebar.setAppClarifying(activeAppId, false);
       if (externalDebugSessionsRef.current[activeAppId]) {
         delete userBuilderOverrideByAppRef.current[activeAppId];
         void window.motusSeed?.workbenchCall({ type: 'dev.close_workspace', appId: activeAppId }).catch(() => undefined);
@@ -1942,7 +2000,7 @@ export function WorkbenchPage({
         setThemeOpen(false);
         setCloudOpen(false);
         setPropertiesMetaLoading(true);
-        if (activeApp?.cloud) {
+        if (isPublishedCloudWorkbench(activeApp?.cloud)) {
           setPropertiesCloudRefreshing(true);
         }
         setPropertiesOpen(true);
@@ -2141,6 +2199,9 @@ export function WorkbenchPage({
           : {}),
       });
       await refreshSnapshot();
+      if (initialBuildRef.current?.appId === appId && !initialBuildRef.current.stageRevealed) {
+        workbenchSidebar.setAppClarifying(appId, true);
+      }
       const initialBundle = await loadBundleForApp(appId);
       if (initialBundle?.bundleHash) {
         scaffoldBundleHashRef.current = { appId, hash: initialBundle.bundleHash };
