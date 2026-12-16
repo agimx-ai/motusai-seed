@@ -28,7 +28,43 @@ import { MAX_SEED_PLUGIN_PACKAGE_BYTES, verifySeedPackage, type VerifiedSeedPack
 
 const installedPluginIdSchema = z.string().regex(/^[a-z][a-z0-9-]*(?:\.[a-z0-9-]+)+$/);
 const installedVersionSchema = z.string().regex(/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/);
-type StagedInactiveVersions = { discard(): Promise<void>; restore(): Promise<void> };
+const TRANSIENT_LOCK_CODES = new Set(['EPERM', 'EBUSY', 'EACCES', 'ENOTEMPTY']);
+
+function isTransientLockError(error: unknown): boolean {
+  if (!error || typeof error !== 'object' || !('code' in error)) return false;
+  return TRANSIENT_LOCK_CODES.has(String((error as { code?: unknown }).code));
+}
+
+export async function removePathWithRetry(
+  targetPath: string,
+  options: {
+    bestEffort?: boolean;
+    retries?: number;
+    baseDelayMs?: number;
+    remove?: (target: string) => Promise<void>;
+  } = {},
+): Promise<boolean> {
+  const retries = options.retries ?? 5;
+  const baseDelayMs = options.baseDelayMs ?? 120;
+  const remover = options.remove ?? ((target: string) => rm(target, { recursive: true, force: true }));
+  for (let attempt = 0; attempt <= retries; attempt += 1) {
+    try {
+      await remover(targetPath);
+      return true;
+    } catch (error) {
+      if (error && typeof error === 'object' && 'code' in error && error.code === 'ENOENT') {
+        return true;
+      }
+      if (!isTransientLockError(error) || attempt >= retries) {
+        if (options.bestEffort && isTransientLockError(error)) return false;
+        throw error;
+      }
+      const delayMs = Math.min(1_000, baseDelayMs * (attempt + 1));
+      await new Promise((resolve) => setTimeout(resolve, delayMs));
+    }
+  }
+  return false;
+}
 
 const stateSchema = z
   .object({
@@ -175,63 +211,73 @@ export class SeedPluginInstaller {
     await this.stateStorage.write(state);
   }
 
-  private async stageInactiveVersions(pluginId: string, activeVersion: string): Promise<StagedInactiveVersions | null> {
+  private removeTargetPath = (targetPath: string) => rm(targetPath, { recursive: true, force: true });
+
+  private async removePathWithRetry(
+    targetPath: string,
+    options: { bestEffort?: boolean; retries?: number; baseDelayMs?: number } = {},
+  ): Promise<boolean> {
+    return await removePathWithRetry(targetPath, {
+      ...options,
+      remove: this.removeTargetPath,
+    });
+  }
+
+  private async cleanupInactiveVersions(pluginId: string, activeVersion: string): Promise<void> {
     const pluginRoot = join(this.installedRoot, pluginId);
     let installedNames: string[];
     try {
       installedNames = await readdir(pluginRoot);
     } catch (error) {
-      if (error && typeof error === 'object' && 'code' in error && error.code === 'ENOENT') return null;
+      if (error && typeof error === 'object' && 'code' in error && error.code === 'ENOENT') return;
       throw error;
     }
-    const inactiveNames = installedNames.filter((name) => name !== activeVersion);
-    if (!inactiveNames.length) return null;
-    const quarantine = await mkdtemp(join(this.stagingRoot, 'replace-'));
-    const moved: string[] = [];
-    try {
-      for (const name of inactiveNames) {
-        await rename(join(pluginRoot, name), join(quarantine, name));
-        moved.push(name);
-      }
-    } catch (error) {
-      for (const name of [...moved].reverse()) await rename(join(quarantine, name), join(pluginRoot, name));
-      await rm(quarantine, { recursive: true, force: true });
-      throw error;
+    for (const name of installedNames) {
+      if (name === activeVersion) continue;
+      await this.removePathWithRetry(join(pluginRoot, name), { bestEffort: true });
     }
-    return {
-      discard: async () => await rm(quarantine, { recursive: true, force: true }),
-      restore: async () => {
-        for (const name of [...moved].reverse()) await rename(join(quarantine, name), join(pluginRoot, name));
-        await rm(quarantine, { recursive: true, force: true });
-      },
-    };
   }
 
   async pruneInactiveVersions() {
-    await mkdir(this.stagingRoot, { recursive: true, mode: 0o700 });
     const state = await this.readState();
-    const staged: StagedInactiveVersions[] = [];
     let changed = false;
+    for (const plugin of state.plugins) {
+      const active = plugin.versions.find((version) => version.version === plugin.active_version);
+      if (!active) continue;
+      await this.cleanupInactiveVersions(plugin.id, plugin.active_version);
+      if (plugin.versions.length !== 1 || plugin.versions[0]?.version !== active.version) {
+        plugin.versions = [active];
+        changed = true;
+      }
+    }
+    if (changed) await this.writeState(state);
+
+    const activeIds = new Set(state.plugins.map((plugin) => plugin.id));
     try {
-      for (const plugin of state.plugins) {
-        const active = plugin.versions.find((version) => version.version === plugin.active_version);
-        if (!active) continue;
-        const inactive = await this.stageInactiveVersions(plugin.id, plugin.active_version);
-        if (inactive) {
-          staged.push(inactive);
-          changed = true;
-        }
-        if (plugin.versions.length !== 1 || plugin.versions[0]?.version !== active.version) {
-          plugin.versions = [active];
-          changed = true;
+      const installedDirs = await readdir(this.installedRoot);
+      for (const dirName of installedDirs) {
+        if (!activeIds.has(dirName)) {
+          await this.removePathWithRetry(join(this.installedRoot, dirName), { bestEffort: true });
         }
       }
-      if (changed) await this.writeState(state);
     } catch (error) {
-      for (const inactive of [...staged].reverse()) await inactive.restore();
-      throw error;
+      if (!(error && typeof error === 'object' && 'code' in error && error.code === 'ENOENT')) {
+        throw error;
+      }
     }
-    await Promise.all(staged.map((inactive) => inactive.discard()));
+
+    try {
+      const stagedEntries = await readdir(this.stagingRoot);
+      for (const entry of stagedEntries) {
+        if (entry.startsWith('replace-') || entry.startsWith('uninstall-')) {
+          await this.removePathWithRetry(join(this.stagingRoot, entry), { bestEffort: true });
+        }
+      }
+    } catch (error) {
+      if (!(error && typeof error === 'object' && 'code' in error && error.code === 'ENOENT')) {
+        throw error;
+      }
+    }
   }
 
   async downloadAndVerify(
@@ -275,6 +321,7 @@ export class SeedPluginInstaller {
       visibility?: 'public' | 'organization';
       source?: 'marketplace';
       enabled?: boolean;
+      deferInactiveCleanup?: boolean;
     } = {},
   ) {
     if (compareSeedVersions(this.currentSeedVersion, verified.manifest.minSeedVersion) < 0) {
@@ -296,11 +343,11 @@ export class SeedPluginInstaller {
           await chmod(destination, 0o700);
       }
       const state = await this.readState();
+      const existingRecord = state.plugins.find((plugin) => plugin.id === installId);
       if (await exists(finalDirectory)) {
-        const record = state.plugins.find((plugin) => plugin.id === installId);
-        const current = record?.versions.find((version) => version.version === verified.manifest.version);
-        if (current?.package_sha256 === verified.packageSha256 && record) {
-          record.installation_id ??= record.versions[0]?.installed_at ?? randomUUID();
+        const current = existingRecord?.versions.find((version) => version.version === verified.manifest.version);
+        if (current?.package_sha256 === verified.packageSha256 && existingRecord) {
+          existingRecord.installation_id ??= existingRecord.versions[0]?.installed_at ?? randomUUID();
           await inspectPluginDirectory(
             await realpath(finalDirectory),
             createHash('sha256').update(verified.files.get('manifest.json')!).digest('hex'),
@@ -309,20 +356,20 @@ export class SeedPluginInstaller {
           if (options.labels) current.labels = seedPluginLabelsSchema.parse(options.labels);
           current.visibility = options.visibility || current.visibility;
           current.source = options.source || current.source;
-          const inactive = await this.stageInactiveVersions(installId, verified.manifest.version);
-          record.active_version = verified.manifest.version;
-          record.enabled = options.enabled ?? record.enabled;
-          record.versions = [current];
-          try {
-            await this.writeState(state);
-          } catch (error) {
-            await inactive?.restore();
-            throw error;
+          existingRecord.active_version = verified.manifest.version;
+          existingRecord.enabled = options.enabled ?? existingRecord.enabled;
+          existingRecord.versions = [current];
+          await this.writeState(state);
+          if (!options.deferInactiveCleanup) {
+            await this.cleanupInactiveVersions(installId, verified.manifest.version);
           }
-          await inactive?.discard();
           return;
         }
-        throw new Error('同版本插件已经存在，但摘要不同。');
+        if (!existingRecord) {
+          await this.removePathWithRetry(finalDirectory);
+        } else {
+          throw new Error('同版本插件已经存在，但摘要不同。');
+        }
       }
       await mkdir(dirname(finalDirectory), { recursive: true, mode: 0o700 });
       await rename(staging, finalDirectory);
@@ -340,7 +387,6 @@ export class SeedPluginInstaller {
         source: options.source || ('marketplace' as const),
         installed_at: installedAt,
       };
-      const inactive = await this.stageInactiveVersions(installId, verified.manifest.version);
       if (record) {
         record.installation_id ??= record.versions[0]?.installed_at ?? randomUUID();
         record.versions = [version];
@@ -358,47 +404,31 @@ export class SeedPluginInstaller {
       try {
         await this.writeState(state);
       } catch (error) {
-        await inactive?.restore();
-        await rm(finalDirectory, { recursive: true, force: true });
+        await rm(finalDirectory, { recursive: true, force: true }).catch(() => undefined);
         throw error;
       }
-      await inactive?.discard();
+      if (!options.deferInactiveCleanup) {
+        await this.cleanupInactiveVersions(installId, verified.manifest.version);
+      }
     } finally {
       await rm(staging, { recursive: true, force: true });
     }
   }
 
-  async uninstall(pluginId: string) {
+  async uninstall(pluginId: string, options: { deferPackageRemoval?: boolean } = {}) {
     const id = installedPluginIdSchema.parse(pluginId);
     const state = await this.readState();
     const index = state.plugins.findIndex((plugin) => plugin.id === id);
     if (index < 0) throw new Error('插件尚未安装。');
 
-    await mkdir(this.stagingRoot, { recursive: true, mode: 0o700 });
-    const packageSource = join(this.installedRoot, id);
-    const quarantine = join(this.stagingRoot, `uninstall-${randomUUID()}`);
-    const packageQuarantine = join(quarantine, 'package');
-    const movedPackage = await exists(packageSource);
-    await mkdir(quarantine, { recursive: false, mode: 0o700 });
-    try {
-      if (movedPackage) await rename(packageSource, packageQuarantine);
-    } catch (error) {
-      if (await exists(packageQuarantine)) await rename(packageQuarantine, packageSource);
-      await rm(quarantine, { recursive: true, force: true });
-      throw error;
-    }
     const nextState: InstalledState = {
       ...state,
       plugins: state.plugins.filter((plugin) => plugin.id !== id),
     };
-    try {
-      await this.writeState(nextState);
-    } catch (error) {
-      if (movedPackage) await rename(packageQuarantine, packageSource);
-      await rm(quarantine, { recursive: true, force: true });
-      throw error;
+    await this.writeState(nextState);
+    if (!options.deferPackageRemoval) {
+      await this.removePathWithRetry(join(this.installedRoot, id), { bestEffort: true });
     }
-    await rm(quarantine, { recursive: true, force: true });
   }
 
   async installedPluginIds() {

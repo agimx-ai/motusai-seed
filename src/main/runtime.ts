@@ -3959,6 +3959,7 @@ export class SeedRuntime {
           labels: plugin.labels,
           visibility: plugin.visibility,
           source: 'marketplace',
+          deferInactiveCleanup: true,
         });
         emitProgress({ version, phase: 'activating', cancelable: false });
         await this.refreshInstalledEntitlements();
@@ -4062,7 +4063,7 @@ export class SeedRuntime {
       if (plugin.source === 'development')
         throw new Error('Remove the plugin directory to unload a development plugin.');
       this.pluginBrowserAuthorization.cancelPlugin(plugin.id);
-      await this.pluginInstaller.uninstall(plugin.id);
+      await this.pluginInstaller.uninstall(plugin.id, { deferPackageRemoval: true });
       await this.store.removePluginLocalClientAuthorizations(plugin.id);
       this.localClients = await this.store.localClients();
       await this.reloadPlugins();
@@ -4187,7 +4188,6 @@ export class SeedRuntime {
           : {}),
       }));
     });
-    await this.pluginInstaller.pruneInactiveVersions();
     const rawInstalled = await this.pluginInstaller.listInstalled();
     const installed = rawInstalled.filter(
       (plugin) => plugin.visibility !== 'organization' || Boolean(parseOrgPluginInstanceId(plugin.id)),
@@ -4414,6 +4414,7 @@ export class SeedRuntime {
       } else if (previous.runtime_kind === 'native-host') {
         await this.nativeHost.stop(previous.package_id);
       }
+      await this.sidecarProcessService?.stopPackage(previous.package_id);
       this.pluginCapabilityCatalog.remove(previous.package_id);
     }
     const validSnapshotFingerprints = new Map<string, string>();
@@ -4432,6 +4433,7 @@ export class SeedRuntime {
     this.runtimePlugins = next;
     await this.sandboxHost.configure(this.runtimePlugins, resolveSeedLocale(this.store.languagePreference()));
     await this.developmentPlugins?.pruneSnapshots();
+    await this.pluginInstaller.pruneInactiveVersions();
   }
 
   private pluginViewAppearance() {

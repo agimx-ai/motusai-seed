@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { normalizeJsonPluginManifest, seedPluginJsonManifestSchema } from '../../shared/plugin-json-manifest';
-import { responseBuffer, SeedPluginInstaller } from './seed-plugin-installer';
+import { responseBuffer, removePathWithRetry, SeedPluginInstaller } from './seed-plugin-installer';
 
 const temporaryDirectories: string[] = [];
 afterEach(async () => {
@@ -787,5 +787,81 @@ describe('Seed plugin installer', () => {
     const outcome = await installer.migrateLegacyPluginId(legacyId, targetId);
     expect(outcome).toEqual({ migratedInstall: true });
     expect(storedState?.plugins.map((p) => p.id)).toEqual([legacyId, 'com.example.other', targetId]);
+  });
+
+  it('defers old version and uninstalled package removal until pruneInactiveVersions', async () => {
+    const userData = await mkdtemp(join(tmpdir(), 'seed-installer-deferred-cleanup-'));
+    temporaryDirectories.push(userData);
+    const { installer, state } = createInstaller(userData);
+    const verified = (version: string, digest: string) => ({
+      manifest: resolvedManifest(version),
+      packageSha256: digest.repeat(64),
+      files: packageFiles(manifestSource.replace('"version": "1.0.0"', `"version": "${version}"`)),
+    });
+
+    await installer.install(verified('1.0.0', 'a'), { enabled: true });
+    await installer.install(verified('1.1.0', 'b'), { enabled: true, deferInactiveCleanup: true });
+
+    const oldManifest = join(userData, 'plugins/installed/com.example.seed.clock/1.0.0/manifest.json');
+    const newManifest = join(userData, 'plugins/installed/com.example.seed.clock/1.1.0/manifest.json');
+    expect(state().plugins[0]?.active_version).toBe('1.1.0');
+    await expect(readFile(oldManifest)).resolves.toBeInstanceOf(Buffer);
+    await expect(readFile(newManifest)).resolves.toBeInstanceOf(Buffer);
+
+    await installer.pruneInactiveVersions();
+    await expect(readFile(oldManifest)).rejects.toMatchObject({ code: 'ENOENT' });
+    await expect(readFile(newManifest)).resolves.toBeInstanceOf(Buffer);
+
+    await installer.uninstall('com.example.seed.clock', { deferPackageRemoval: true });
+    expect(state().plugins).toEqual([]);
+    await expect(readFile(newManifest)).resolves.toBeInstanceOf(Buffer);
+
+    const legacyStaging = join(userData, 'plugins/staging/replace-stale-dir');
+    await mkdir(legacyStaging, { recursive: true });
+    await installer.pruneInactiveVersions();
+    await expect(readFile(newManifest)).rejects.toMatchObject({ code: 'ENOENT' });
+    await expect(readFile(legacyStaging)).rejects.toMatchObject({ code: 'ENOENT' });
+  });
+
+  it('retries transient EPERM/EBUSY locks, survives persistent locks in best-effort mode, and replaces orphaned directories on reinstall', async () => {
+    let attempts = 0;
+    const removed = await removePathWithRetry('virtual-dir', {
+      retries: 3,
+      baseDelayMs: 1,
+      remove: async () => {
+        attempts += 1;
+        if (attempts < 3) {
+          throw Object.assign(new Error('locked'), { code: attempts === 1 ? 'EPERM' : 'EBUSY' });
+        }
+      },
+    });
+    expect(removed).toBe(true);
+    expect(attempts).toBe(3);
+
+    const stuck = await removePathWithRetry('virtual-locked', {
+      bestEffort: true,
+      retries: 2,
+      baseDelayMs: 1,
+      remove: async () => {
+        throw Object.assign(new Error('still locked'), { code: 'EPERM' });
+      },
+    });
+    expect(stuck).toBe(false);
+
+    const userData = await mkdtemp(join(tmpdir(), 'seed-installer-orphan-reinstall-'));
+    temporaryDirectories.push(userData);
+    const { installer, state } = createInstaller(userData);
+    const verified = (version: string, digest: string) => ({
+      manifest: resolvedManifest(version),
+      packageSha256: digest.repeat(64),
+      files: packageFiles(manifestSource.replace('"version": "1.0.0"', `"version": "${version}"`)),
+    });
+    await installer.install(verified('1.0.0', 'a'), { enabled: true });
+    await installer.uninstall('com.example.seed.clock', { deferPackageRemoval: true });
+    expect(state().plugins).toEqual([]);
+
+    // Reinstalling the exact same version with a different package digest while orphan dir remains should cleanly replace it.
+    await installer.install(verified('1.0.0', 'b'), { enabled: true });
+    expect(state().plugins[0]?.versions[0]?.package_sha256).toBe('b'.repeat(64));
   });
 });

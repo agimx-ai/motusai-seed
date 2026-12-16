@@ -20,17 +20,30 @@ function codedError(code: string, message: string) {
   return Object.assign(new Error(message), { code })
 }
 
-function terminateProcessTree(child: ChildProcess) {
-  if (child.exitCode !== null || !child.pid) return
+function terminateProcessTree(child: ChildProcess): Promise<void> {
+  if (child.exitCode !== null || !child.pid) return Promise.resolve()
   if (process.platform === 'win32') {
-    spawn('taskkill.exe', ['/pid', String(child.pid), '/t', '/f'], { stdio: 'ignore', windowsHide: true })
-    return
+    return new Promise((resolve) => {
+      let settled = false
+      const done = () => {
+        if (settled) return
+        settled = true
+        clearTimeout(timer)
+        resolve()
+      }
+      const killer = spawn('taskkill.exe', ['/pid', String(child.pid), '/t', '/f'], { stdio: 'ignore', windowsHide: true })
+      killer.once('close', done)
+      killer.once('error', done)
+      const timer = setTimeout(done, 4_000)
+      timer.unref()
+    })
   }
   try { process.kill(-child.pid, 'SIGTERM') } catch { child.kill('SIGTERM') }
   const pid = child.pid
   setTimeout(() => {
     try { process.kill(-pid, 'SIGKILL') } catch { /* Process already exited. */ }
   }, 1_000).unref()
+  return Promise.resolve()
 }
 
 function argumentsList(value: unknown) {
@@ -84,7 +97,7 @@ export class SidecarProcessService {
         return { cancelled: true }
       }
       active.cancelled = true
-      terminateProcessTree(active.child)
+      await terminateProcessTree(active.child)
       await active.finished
       return { cancelled: true }
     }
@@ -153,7 +166,7 @@ export class SidecarProcessService {
     this.active.set(key, active)
     const timer = setTimeout(() => {
       timedOut = true
-      terminateProcessTree(child)
+      void terminateProcessTree(child)
     }, timeoutMs)
     timer.unref()
     try {
@@ -184,10 +197,45 @@ export class SidecarProcessService {
     }
   }
 
+  async stopPackage(packageId: string): Promise<void> {
+    const prefix = `${packageId}\0`
+    for (const key of [...this.pendingCancellations]) {
+      if (key.startsWith(prefix)) this.pendingCancellations.delete(key)
+    }
+    const matching: Array<[string, ActiveProcess]> = []
+    for (const [key, active] of this.active.entries()) {
+      if (key.startsWith(prefix)) matching.push([key, active])
+    }
+    if (!matching.length) return
+    for (const [key, active] of matching) {
+      active.cancelled = true
+      this.active.delete(key)
+    }
+    await Promise.all(
+      matching.map(async ([, active]) => {
+        let timer: ReturnType<typeof setTimeout> | undefined
+        try {
+          await Promise.race([
+            Promise.all([terminateProcessTree(active.child), active.finished]),
+            new Promise<void>((resolve) => {
+              timer = setTimeout(resolve, 5_000)
+              timer.unref()
+            }),
+          ])
+        } finally {
+          if (timer) clearTimeout(timer)
+        }
+      }),
+    )
+  }
+
   async stop() {
     const active = [...this.active.values()]
-    for (const process of active) terminateProcessTree(process.child)
-    await Promise.all(active.map((process) => process.finished))
+    await Promise.all(active.map(async (process) => {
+      process.cancelled = true
+      await terminateProcessTree(process.child)
+      await process.finished
+    }))
     this.active.clear()
     this.pendingCancellations.clear()
   }

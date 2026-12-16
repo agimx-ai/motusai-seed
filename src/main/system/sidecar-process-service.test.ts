@@ -66,4 +66,39 @@ describe('Sidecar process service', () => {
     await expect(service.invoke('com.example.sidecar', { operation: 'cancel', request_id: 'run-cancel' })).resolves.toEqual({ cancelled: true })
     await rejection
   })
+
+  it.runIf(process.platform !== 'win32')('stopPackage terminates only active sidecars for the target plugin', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'seed-sidecar-stop-pkg-'))
+    temporaryDirectories.push(root)
+    const executable = join(root, 'sidecar')
+    await writeFile(executable, '#!/bin/sh\nsleep 0.3\necho "$1"\n')
+    await chmod(executable, 0o700)
+    const plugins: SeedPluginRuntimeDefinition[] = [
+      {
+        package_id: 'com.example.target', version: '1.0.0', publisher_type: 'official', runtime_kind: 'sandboxed-web',
+        root_path: root, entry_path: join(root, 'a.mjs'), sidecars: [{ id: 'tool', path: executable }],
+        permissions: ['process.sidecar'], consumes: [], capabilities: [],
+      },
+      {
+        package_id: 'com.example.other', version: '1.0.0', publisher_type: 'official', runtime_kind: 'sandboxed-web',
+        root_path: root, entry_path: join(root, 'b.mjs'), sidecars: [{ id: 'tool', path: executable }],
+        permissions: ['process.sidecar'], consumes: [], capabilities: [],
+      },
+    ]
+    const files = { resolveProcessDirectory: async () => root } as unknown as FileBroker
+    const service = new SidecarProcessService(() => plugins, files)
+
+    const targetRun = service.invoke('com.example.target', {
+      operation: 'run', request_id: 't-1', sidecar_id: 'tool', root_id: 'root-1', args: ['target'],
+    })
+    const targetRejection = expect(targetRun).rejects.toMatchObject({ code: 'sidecar_cancelled' })
+    const otherRun = service.invoke('com.example.other', {
+      operation: 'run', request_id: 'o-1', sidecar_id: 'tool', root_id: 'root-1', args: ['other'],
+    })
+
+    await new Promise((resolve) => setTimeout(resolve, 60))
+    await service.stopPackage('com.example.target')
+    await targetRejection
+    await expect(otherRun).resolves.toMatchObject({ output: 'other\n', exit_code: 0 })
+  })
 })
