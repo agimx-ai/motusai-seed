@@ -209,10 +209,35 @@ export function WorkbenchPreviewStage({
   const isManualZoom = effectiveZoom !== 'auto';
   const isHardwareBezel = effectiveDevice !== 'desktop';
   const isFramedViewport = isHardwareBezel || isManualZoom;
+  const needsDynamicScaling = isFramedViewport || allowDesktopAutoScale;
 
   useLayoutEffect(() => {
     const el = stageBodyRef.current;
     if (!el) return;
+
+    if (!needsDynamicScaling) {
+      if (settleTimerRef.current) {
+        clearTimeout(settleTimerRef.current);
+        settleTimerRef.current = null;
+      }
+      latestStageSizeRef.current = null;
+      if (frameRef.current) {
+        frameRef.current.style.width = '';
+        frameRef.current.style.height = '';
+      }
+      if (viewportRef.current) {
+        viewportRef.current.style.width = '100%';
+        viewportRef.current.style.height = '100%';
+        viewportRef.current.style.transform = '';
+        viewportRef.current.style.transformOrigin = '';
+        viewportRef.current.style.removeProperty('zoom');
+      }
+      if (zoomLabelRef.current) {
+        zoomLabelRef.current.textContent = '100%';
+      }
+      onScaleChangeRef.current?.(1);
+      return;
+    }
 
     const applyMetricsToDom = (nextMetrics: StageViewportMetrics, useGpuTransform: boolean) => {
       if (isHardwareBezel) {
@@ -341,7 +366,7 @@ export function WorkbenchPreviewStage({
         settleTimerRef.current = null;
       }
     };
-  }, [effectiveDevice, effectiveZoom, orientation, allowDesktopAutoScale, isHardwareBezel, isFramedViewport]);
+  }, [effectiveDevice, effectiveZoom, orientation, allowDesktopAutoScale, isHardwareBezel, isFramedViewport, needsDynamicScaling]);
 
   const activeStageSize = latestStageSizeRef.current ?? stageSize;
   const metrics = computeStageViewportMetrics(

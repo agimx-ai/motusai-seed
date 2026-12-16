@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('electron', () => ({
@@ -7,7 +8,12 @@ vi.mock('electron', () => ({
   },
 }));
 
-import { WORKBENCH_SANDBOX_CSP } from './workbench-sandbox-csp.js';
+import { WORKBENCH_SANDBOX_INDEX_HTML } from '../../shared/workbench-sandbox-document.js';
+import {
+  WORKBENCH_SANDBOX_CSP,
+  WORKBENCH_SANDBOX_IMPORTMAP_CSP_HASH,
+  WORKBENCH_SANDBOX_IMPORTMAP_JSON,
+} from './workbench-sandbox-csp.js';
 import {
   diffSectionFingerprints,
   getWorkbenchSandboxBootstrapJs,
@@ -67,6 +73,11 @@ describe('workbench-sandbox-host incremental mount diff', () => {
   it('includes bundleHash dedupe and staging-to-published seamless promotion in sandbox bootstrap and external-friendly CSP in HTML', () => {
     const html = getWorkbenchSandboxIndexHtml();
     const bootstrapJs = getWorkbenchSandboxBootstrapJs();
+    const expectedImportMapHash = `sha256-${createHash('sha256')
+      .update(WORKBENCH_SANDBOX_IMPORTMAP_JSON)
+      .digest('base64')}`;
+    expect(WORKBENCH_SANDBOX_IMPORTMAP_CSP_HASH).toBe(expectedImportMapHash);
+    expect(html).toBe(WORKBENCH_SANDBOX_INDEX_HTML);
     expect(html).toContain('<meta http-equiv="Content-Security-Policy"');
     expect(html).toContain('<meta name="referrer" content="no-referrer" />');
     expect(html).toContain('<script type="module" src="seed-workbench://sandbox/bootstrap.js"></script>');
@@ -96,6 +107,10 @@ describe('workbench-sandbox-host incremental mount diff', () => {
     const bootstrapJs = getWorkbenchSandboxBootstrapJs();
     expect(bootstrapJs).toContain('seed-workbench:page-inspect-request');
     expect(bootstrapJs).toContain('seed-workbench:page-inspect-result');
+    expect(bootstrapJs).toContain('seed-workbench:local-prefs-update');
+    expect(bootstrapJs).toContain('bridgedLocalStorage');
+    expect(bootstrapJs).not.toContain('seed-workbench:viewport-sync');
+    expect(bootstrapJs).not.toContain('seed-workbench:viewport-desync');
     expect(bootstrapJs).toContain('function serializeSandboxVisualMirror(');
     expect(bootstrapJs).not.toContain('function restoreInspectScroll(');
     expect(bootstrapJs).not.toContain('seed-workbench:page-inspect-complete');

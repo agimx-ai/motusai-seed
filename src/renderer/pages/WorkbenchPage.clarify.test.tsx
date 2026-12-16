@@ -1639,9 +1639,10 @@ describe('WorkbenchPage two-stage clarify-to-build flow', () => {
     await waitFor(() => {
       expect(workbenchSidebar.snapshot().editMode).toBe(false);
       expect(workbenchSidebar.snapshot().clarifyingAppIds).not.toContain('app-nihao');
-      expect(
-        container.querySelector('[data-slot="workbench-builder-drawer"]')?.getAttribute('data-state'),
-      ).toBe('closed');
+      const drawer = container.querySelector('[data-slot="workbench-builder-drawer"]') as HTMLElement | null;
+      const stagePane = container.querySelector('[data-slot="workbench-stage-pane"]') as HTMLElement | null;
+      expect(drawer?.getAttribute('data-state')).toBe('closed');
+      expect(stagePane?.style.transform).toBe('');
     });
   });
 });

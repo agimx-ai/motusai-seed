@@ -3580,4 +3580,94 @@ describe('WorkbenchAssistantPanel dual-mode layout', () => {
 
     view.unmount();
   });
+
+  it('anchors the floating copilot launcher via pure CSS corner insets without binding ResizeObserver when closed', async () => {
+    setupMockBridge();
+    const PrevResizeObserver = globalThis.ResizeObserver;
+    const observers: Array<{ callback: ResizeObserverCallback; targets: Element[] }> = [];
+    globalThis.ResizeObserver = class MockResizeObserver {
+      private record: { callback: ResizeObserverCallback; targets: Element[] };
+      constructor(callback: ResizeObserverCallback) {
+        this.record = { callback, targets: [] };
+        observers.push(this.record);
+      }
+      observe(target: Element) {
+        this.record.targets.push(target);
+      }
+      unobserve() {}
+      disconnect() {}
+    };
+
+    try {
+      const i18n = i18next.createInstance();
+      await i18n.init({ lng: 'zh-CN', defaultNS: 'app', resources: seedI18nResources, initAsync: false });
+
+      const view = render(
+        <I18nextProvider i18n={i18n}>
+          <WorkbenchAssistantPanel
+            appId="app-floating-resize"
+            appName="渠道经营看板"
+            profile="workbench-copilot"
+            presentation="floating"
+            resolvedTheme="light"
+            open={false}
+            copilotCorner="bottom-right"
+            onOpenChange={vi.fn()}
+          />
+        </I18nextProvider>,
+      );
+
+      const surface = view.container.querySelector('[data-slot="workbench-copilot-surface"]') as HTMLElement;
+      expect(surface).toBeTruthy();
+      const hostEl = surface.parentElement as HTMLElement;
+      // Closed floating launcher is positioned purely via CSS corner insets (0 JS ResizeObserver on host).
+      expect(observers.some((obs) => obs.targets.includes(hostEl))).toBe(false);
+      expect(surface.style.right).toBe('16px');
+      expect(surface.style.bottom).toBe('16px');
+      expect(surface.style.left).toBe('auto');
+      expect(surface.style.top).toBe('auto');
+      expect(surface.style.transform).not.toContain('translateX(');
+
+      view.rerender(
+        <I18nextProvider i18n={i18n}>
+          <WorkbenchAssistantPanel
+            appId="app-floating-resize"
+            appName="渠道经营看板"
+            profile="workbench-copilot"
+            presentation="floating"
+            resolvedTheme="light"
+            open={false}
+            copilotCorner="top-left"
+            onOpenChange={vi.fn()}
+          />
+        </I18nextProvider>,
+      );
+
+      expect(surface.style.left).toBe('16px');
+      expect(surface.style.top).toBe('16px');
+      expect(surface.style.right).toBe('auto');
+      expect(surface.style.bottom).toBe('auto');
+
+      // Opening attaches host ResizeObserver only while open to clamp card size cleanly.
+      view.rerender(
+        <I18nextProvider i18n={i18n}>
+          <WorkbenchAssistantPanel
+            appId="app-floating-resize"
+            appName="渠道经营看板"
+            profile="workbench-copilot"
+            presentation="floating"
+            resolvedTheme="light"
+            open={true}
+            copilotCorner="top-left"
+            onOpenChange={vi.fn()}
+          />
+        </I18nextProvider>,
+      );
+      expect(observers.some((obs) => obs.targets.includes(hostEl))).toBe(true);
+
+      view.unmount();
+    } finally {
+      globalThis.ResizeObserver = PrevResizeObserver;
+    }
+  });
 });

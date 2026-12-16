@@ -2,8 +2,9 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { app, type Session } from 'electron';
 import type { WorkbenchPublishedBundle } from '../../shared/workbench';
-import { WORKBENCH_DRAW_ENGINE_CSS, WORKBENCH_DRAW_ENGINE_SCRIPT } from './workbench-draw-engine.js';
-import { WORKBENCH_SANDBOX_CSP, WORKBENCH_SANDBOX_IMPORTMAP_JSON } from './workbench-sandbox-csp.js';
+import { WORKBENCH_SANDBOX_INDEX_HTML } from '../../shared/workbench-sandbox-document.js';
+import { WORKBENCH_DRAW_ENGINE_SCRIPT } from './workbench-draw-engine.js';
+import { WORKBENCH_SANDBOX_CSP } from './workbench-sandbox-csp.js';
 
 const ALLOWED_RUNTIME_FILES = new Set([
   'react.js',
@@ -50,339 +51,158 @@ export function diffSectionFingerprints(
 }
 
 export function getWorkbenchSandboxIndexHtml(): string {
-  return SANDBOX_INDEX_HTML;
+  return WORKBENCH_SANDBOX_INDEX_HTML;
 }
 
 export function getWorkbenchSandboxBootstrapJs(): string {
   return SANDBOX_BOOTSTRAP_JS;
 }
 
-const SANDBOX_INDEX_HTML = `<!doctype html>
-<html lang="zh-CN">
-<head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <meta http-equiv="Content-Security-Policy" content="${WORKBENCH_SANDBOX_CSP}" />
-  <meta name="referrer" content="no-referrer" />
-  <title>MotusAI Seed Workbench Sandbox</title>
-  <link rel="stylesheet" href="seed-workbench://sandbox/runtime/base.css" />
-  <style id="workbench-host-tokens"></style>
-  <style id="workbench-theme-css"></style>
-  <style id="workbench-app-css"></style>
-  <style id="seed-workbench-overlay-css">
-    :root {
-      --wb-select: #007aff;
-      --wb-select-fg: #ffffff;
-      --wb-scrollbar-idle: rgba(15, 23, 42, 0.18);
-      --wb-scrollbar: rgba(15, 23, 42, 0.26);
-      --wb-scrollbar-hover: rgba(15, 23, 42, 0.42);
-      --wb-scrollbar-active: rgba(15, 23, 42, 0.56);
-    }
-    :root.dark,
-    :root[data-theme='dark'] {
-      --wb-select: #0a84ff;
-      --wb-select-fg: #ffffff;
-      --wb-scrollbar-idle: rgba(255, 255, 255, 0.22);
-      --wb-scrollbar: rgba(255, 255, 255, 0.28);
-      --wb-scrollbar-hover: rgba(255, 255, 255, 0.42);
-      --wb-scrollbar-active: rgba(255, 255, 255, 0.56);
-    }
-    *::-webkit-scrollbar {
-      width: 12px;
-      height: 12px;
-    }
-    *::-webkit-scrollbar-button {
-      display: none;
-      width: 0;
-      height: 0;
-    }
-    *::-webkit-scrollbar-track,
-    *::-webkit-scrollbar-corner {
-      background: transparent;
-    }
-    *::-webkit-scrollbar-thumb {
-      min-width: 36px;
-      min-height: 36px;
-      border: 3px solid transparent;
-      border-radius: 999px;
-      background-color: var(--wb-scrollbar-idle);
-      background-clip: content-box;
-    }
-    *:hover::-webkit-scrollbar-thumb {
-      background-color: var(--wb-scrollbar);
-    }
-    *::-webkit-scrollbar-thumb:hover {
-      background-color: var(--wb-scrollbar-hover);
-    }
-    *::-webkit-scrollbar-thumb:active {
-      background-color: var(--wb-scrollbar-active);
-    }
-    #root {
-      padding-bottom: 84px;
-    }
-    #seed-workbench-overlay {
-      position: fixed;
-      inset: 0;
-      pointer-events: none;
-      z-index: 2147483640;
-      overflow: hidden;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-    }
-    html.wb-select-mode,
-    html.wb-select-mode * {
-      cursor: crosshair !important;
-      user-select: none !important;
-    }
-    .wb-ov-box {
-      position: fixed;
-      top: 0;
-      left: 0;
-      pointer-events: none;
-      border-radius: 8px;
-      opacity: 0;
-      box-sizing: border-box;
-      transition:
-        transform 110ms cubic-bezier(0.22, 1, 0.36, 1),
-        width 110ms cubic-bezier(0.22, 1, 0.36, 1),
-        height 110ms cubic-bezier(0.22, 1, 0.36, 1),
-        opacity 140ms ease;
-    }
-    #wb-hover-box {
-      border: 1.5px solid var(--wb-select, #007aff);
-      background: color-mix(in srgb, var(--wb-select, #007aff) 8%, transparent);
-    }
-    .wb-selected-item {
-      border: 2px solid var(--wb-select, #007aff);
-      background: color-mix(in srgb, var(--wb-select, #007aff) 6%, transparent);
-      box-shadow: 0 0 0 2px color-mix(in srgb, var(--wb-select, #007aff) 14%, transparent);
-    }
-    .wb-selected-item.wb-selected-active {
-      background: color-mix(in srgb, var(--wb-select, #007aff) 10%, transparent);
-      box-shadow: 0 0 0 4px color-mix(in srgb, var(--wb-select, #007aff) 24%, transparent);
-    }
-    .wb-corner-dot {
-      position: absolute;
-      width: 7px;
-      height: 7px;
-      border-radius: 999px;
-      background: #ffffff;
-      border: 1.5px solid var(--wb-select, #007aff);
-      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.18);
-    }
-    .wb-corner-dot.tl { top: -4px; left: -4px; }
-    .wb-corner-dot.tr { top: -4px; right: -4px; }
-    .wb-corner-dot.bl { bottom: -4px; left: -4px; }
-    .wb-corner-dot.br { bottom: -4px; right: -4px; }
-
-    #wb-marquee-box {
-      border: 1.5px dashed var(--wb-select, #007aff);
-      background: color-mix(in srgb, var(--wb-select, #007aff) 11%, transparent);
-      transition: none;
-    }
-    .wb-ov-tag {
-      position: absolute;
-      left: 0;
-      top: -24px;
-      display: inline-flex;
-      align-items: center;
-      gap: 4px;
-      max-width: 240px;
-      padding: 2px 8px;
-      border-radius: 6px;
-      background: var(--wb-select, #007aff);
-      color: var(--wb-select-fg, #ffffff);
-      font-size: 11px;
-      font-weight: 500;
-      line-height: 1.35;
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      box-shadow: 0 4px 12px rgba(0, 122, 255, 0.28);
-    }
-    .wb-ov-tag.inside-top {
-      top: 6px;
-      left: 6px;
-    }
-    .wb-ai-spotlight {
-      border: 1.5px solid color-mix(in srgb, var(--wb-cursor-color, var(--wb-select, #007aff)) 85%, transparent);
-      background: color-mix(in srgb, var(--wb-cursor-color, var(--wb-select, #007aff)) 7%, transparent);
-      box-shadow: 0 0 0 4px color-mix(in srgb, var(--wb-cursor-color, var(--wb-select, #007aff)) 15%, transparent);
-      overflow: hidden;
-      transition:
-        transform 520ms cubic-bezier(0.22, 1, 0.36, 1),
-        width 520ms cubic-bezier(0.22, 1, 0.36, 1),
-        height 520ms cubic-bezier(0.22, 1, 0.36, 1),
-        opacity 240ms ease,
-        border-color 240ms ease,
-        box-shadow 240ms ease;
-    }
-    .wb-ai-spotlight::after {
-      content: "";
-      position: absolute;
-      inset: 0;
-      background: linear-gradient(
-        110deg,
-        transparent 25%,
-        color-mix(in srgb, var(--wb-cursor-color, var(--wb-select, #007aff)) 20%, transparent) 50%,
-        transparent 75%
-      );
-      transform: translateX(-100%);
-      animation: wb-shimmer 1.7s ease-in-out infinite;
-    }
-    .wb-ai-spotlight.wb-done {
-      border-color: #10b981;
-      background: rgba(16, 185, 129, 0.08);
-      box-shadow: 0 0 0 5px rgba(16, 185, 129, 0.18);
-    }
-    .wb-ai-spotlight.wb-done::after {
-      animation: none;
-      opacity: 0;
-    }
-    @keyframes wb-shimmer {
-      0% { transform: translateX(-100%); }
-      100% { transform: translateX(100%); }
-    }
-    .wb-ai-cursor {
-      position: fixed;
-      top: 0;
-      left: 0;
-      opacity: 0;
-      pointer-events: none;
-      will-change: transform, opacity;
-      transition:
-        transform 640ms cubic-bezier(0.22, 1, 0.36, 1),
-        opacity 220ms ease;
-    }
-    .wb-ai-cursor-inner {
-      position: relative;
-      display: inline-flex;
-      align-items: flex-start;
-    }
-    .wb-ai-cursor svg {
-      width: 22px;
-      height: 22px;
-      filter: drop-shadow(0 3px 6px rgba(0, 0, 0, 0.24));
-      transform: translate(-2px, -2px);
-    }
-    .wb-ai-badge {
-      margin-left: 4px;
-      margin-top: 14px;
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-      max-width: 240px;
-      padding: 4px 10px;
-      border-radius: 999px;
-      background: var(--wb-cursor-color, var(--wb-select, #007aff));
-      color: var(--wb-select-fg, #ffffff);
-      font-size: 11.5px;
-      font-weight: 500;
-      line-height: 1.2;
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      box-shadow: 0 8px 22px -4px rgba(0, 0, 0, 0.26);
-      transition: background-color 220ms ease;
-    }
-    .wb-ai-badge.wb-done {
-      background: #10b981;
-      color: #ffffff;
-    }
-    .wb-ai-dot {
-      width: 6px;
-      height: 6px;
-      border-radius: 999px;
-      background: currentColor;
-      flex-shrink: 0;
-      animation: wb-pulse 1.2s ease-in-out infinite;
-    }
-    .wb-ai-badge.wb-done .wb-ai-dot {
-      animation: none;
-    }
-    @keyframes wb-pulse {
-      0%, 100% { opacity: 0.35; transform: scale(0.85); }
-      50% { opacity: 1; transform: scale(1.15); }
-    }
-    .wb-ai-ripple {
-      position: fixed;
-      top: 0;
-      left: 0;
-      width: 26px;
-      height: 26px;
-      margin-left: -13px;
-      margin-top: -13px;
-      border-radius: 999px;
-      border: 2px solid var(--wb-cursor-color, var(--wb-select, #007aff));
-      opacity: 0;
-      pointer-events: none;
-    }
-    .wb-ai-ripple.wb-ring {
-      animation: wb-ripple-ring 560ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
-    }
-    @keyframes wb-ripple-ring {
-      0% { opacity: 0.78; transform: translate(var(--rx), var(--ry)) scale(0.35); }
-      100% { opacity: 0; transform: translate(var(--rx), var(--ry)) scale(1.85); }
-    }
-    @keyframes wb-section-grow {
-      0% {
-        opacity: 0.25;
-        transform: translateY(10px);
-        box-shadow: 0 0 0 2px color-mix(in srgb, var(--wb-select, #007aff) 38%, transparent);
-      }
-      60% {
-        opacity: 1;
-        transform: translateY(0);
-        box-shadow: 0 0 0 3px color-mix(in srgb, var(--wb-select, #007aff) 18%, transparent);
-      }
-      100% {
-        opacity: 1;
-        transform: translateY(0);
-        box-shadow: 0 0 0 0 transparent;
-      }
-    }
-    .wb-section-enter {
-      border-radius: 12px;
-      animation: wb-section-grow 520ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
-    }
-    @media (prefers-reduced-motion: reduce) {
-      .wb-ov-box,
-      .wb-ai-spotlight,
-      .wb-ai-cursor {
-        transition-duration: 1ms !important;
-      }
-      .wb-ai-spotlight::after,
-      .wb-ai-dot,
-      .wb-ai-ripple.wb-ring,
-      .wb-section-enter {
-        animation: none !important;
-      }
-    }
-    ${WORKBENCH_DRAW_ENGINE_CSS}
-  </style>
-  <script type="importmap">${WORKBENCH_SANDBOX_IMPORTMAP_JSON}</script>
-</head>
-<body>
-  <div id="root"></div>
-  <div id="wb-draw-stage" aria-hidden="true">
-    <svg id="wb-draw-svg" xmlns="http://www.w3.org/2000/svg"></svg>
-    <div id="wb-draw-pens"></div>
-  </div>
-  <div id="seed-workbench-overlay" aria-hidden="true">
-    <div id="wb-ai-spotlights"></div>
-    <div id="wb-hover-box" class="wb-ov-box"><span id="wb-hover-tag" class="wb-ov-tag"></span></div>
-    <div id="wb-selected-boxes"></div>
-    <div id="wb-marquee-box" class="wb-ov-box"></div>
-    <div id="wb-ai-cursors"></div>
-  </div>
-  <script type="module" src="seed-workbench://sandbox/bootstrap.js"></script>
-</body>
-</html>
-`;
-
 const SANDBOX_BOOTSTRAP_JS = `
     import React from 'react';
     import { flushSync } from 'react-dom';
     import { createRoot } from 'react-dom/client';
+
+    let activeAppId = '';
+    const localPrefsStore = new Map();
+    let localPrefsFlushTimer = 0;
+
+    function createMemoryStorage(onMutate) {
+      const store = new Map();
+      return {
+        get length() {
+          return store.size;
+        },
+        clear() {
+          store.clear();
+          onMutate?.(store);
+        },
+        getItem(key) {
+          const normalizedKey = String(key);
+          return store.has(normalizedKey) ? store.get(normalizedKey) : null;
+        },
+        key(index) {
+          const i = Number(index);
+          if (!Number.isInteger(i) || i < 0 || i >= store.size) return null;
+          return Array.from(store.keys())[i] ?? null;
+        },
+        removeItem(key) {
+          store.delete(String(key));
+          onMutate?.(store);
+        },
+        setItem(key, value) {
+          store.set(String(key), String(value));
+          onMutate?.(store);
+        },
+        _replaceAll(entries) {
+          store.clear();
+          if (entries && typeof entries === 'object') {
+            for (const [k, v] of Object.entries(entries)) {
+              if (typeof k === 'string' && typeof v === 'string') {
+                store.set(k, v);
+              }
+            }
+          }
+        },
+        _snapshot() {
+          return Object.fromEntries(store.entries());
+        },
+      };
+    }
+
+    function scheduleLocalPrefsFlush() {
+      if (!activeAppId) return;
+      if (localPrefsFlushTimer) window.clearTimeout(localPrefsFlushTimer);
+      const targetAppId = activeAppId;
+      localPrefsFlushTimer = window.setTimeout(() => {
+        localPrefsFlushTimer = 0;
+        const entries = {};
+        let count = 0;
+        for (const [k, v] of localPrefsStore.entries()) {
+          if (count >= 100) break;
+          entries[k] = v;
+          count += 1;
+        }
+        window.parent.postMessage({
+          channel: 'seed-workbench:local-prefs-update',
+          appId: targetAppId,
+          entries,
+        }, '*');
+      }, 60);
+    }
+
+    const bridgedLocalStorage = {
+      get length() {
+        return localPrefsStore.size;
+      },
+      clear() {
+        localPrefsStore.clear();
+        scheduleLocalPrefsFlush();
+      },
+      getItem(key) {
+        const normalizedKey = String(key);
+        return localPrefsStore.has(normalizedKey) ? localPrefsStore.get(normalizedKey) : null;
+      },
+      key(index) {
+        const i = Number(index);
+        if (!Number.isInteger(i) || i < 0 || i >= localPrefsStore.size) return null;
+        return Array.from(localPrefsStore.keys())[i] ?? null;
+      },
+      removeItem(key) {
+        localPrefsStore.delete(String(key));
+        scheduleLocalPrefsFlush();
+      },
+      setItem(key, value) {
+        if (!localPrefsStore.has(String(key)) && localPrefsStore.size >= 100) return;
+        localPrefsStore.set(String(key), String(value));
+        scheduleLocalPrefsFlush();
+      },
+    };
+
+    function hydrateBridgedLocalPrefs(entries) {
+      if (localPrefsFlushTimer) {
+        window.clearTimeout(localPrefsFlushTimer);
+        localPrefsFlushTimer = 0;
+      }
+      localPrefsStore.clear();
+      if (entries && typeof entries === 'object') {
+        let count = 0;
+        for (const [k, v] of Object.entries(entries)) {
+          if (count >= 100) break;
+          if (typeof k === 'string' && typeof v === 'string') {
+            localPrefsStore.set(k, v);
+            count += 1;
+          }
+        }
+      }
+    }
+
+    let usesOpaqueStorageShim = false;
+    try {
+      void window.localStorage;
+    } catch {
+      usesOpaqueStorageShim = true;
+      try {
+        Object.defineProperty(window, 'localStorage', {
+          configurable: true,
+          value: bridgedLocalStorage,
+        });
+      } catch {
+        // Ignore if environment forbids redefining localStorage.
+      }
+    }
+    try {
+      void window.sessionStorage;
+    } catch {
+      try {
+        Object.defineProperty(window, 'sessionStorage', {
+          configurable: true,
+          value: createMemoryStorage(),
+        });
+      } catch {
+        // Ignore if environment forbids redefining sessionStorage.
+      }
+    }
 
     class WorkbenchErrorBoundary extends React.Component {
       constructor(props) {
@@ -448,7 +268,6 @@ const SANDBOX_BOOTSTRAP_JS = `
 
     const rootEl = document.getElementById('root');
     const root = createRoot(rootEl);
-    let activeAppId = '';
     let activeBundleHash = '';
     let activeBundleSource = 'published';
     let hostVisible = true;
@@ -2170,6 +1989,9 @@ const SANDBOX_BOOTSTRAP_JS = `
       } else if (data.channel === 'seed-workbench:visibility') {
         applyVisibility(data.visible);
       } else if (data.channel === 'seed-workbench:load') {
+        if (usesOpaqueStorageShim && (!activeAppId || activeAppId !== data.appId || data.localPrefs !== undefined)) {
+          hydrateBridgedLocalPrefs(data.localPrefs);
+        }
         void mountBundle(data.appId, data.bundleHash, data.appCss, data.source);
       } else if (data.channel === 'seed-workbench:select-mode') {
         setSelectMode(Boolean(data.enabled));
@@ -2284,7 +2106,7 @@ export function registerWorkbenchSandboxProtocol(
     if (parsed.hostname !== 'sandbox') return new Response('Not Found', { status: 404 });
 
     if (parsed.pathname === '/' || parsed.pathname === '/index.html') {
-      return new Response(SANDBOX_INDEX_HTML, {
+      return new Response(WORKBENCH_SANDBOX_INDEX_HTML, {
         status: 200,
         headers: {
           'Content-Type': 'text/html; charset=utf-8',

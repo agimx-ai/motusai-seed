@@ -9,6 +9,7 @@ import {
 } from '@motus-ai/seed-sdk/workbench/contracts';
 import type { SeedInstalledPlugin } from '../../../shared/contracts';
 import type { WorkbenchPublishedBundle } from '../../../shared/workbench';
+import { WORKBENCH_SANDBOX_INDEX_HTML } from '../../../shared/workbench-sandbox-document';
 import { useKeyboardShortcuts } from '../../hooks/use-keyboard-shortcuts';
 import { userFacingErrorMessage } from '../../lib/errors';
 import { WorkbenchCanvasCommentOverlay } from './WorkbenchCanvasCommentOverlay';
@@ -19,8 +20,48 @@ import type {
 } from './workbench-canvas-context';
 import { workbenchSidebar } from './workbench-sidebar-store';
 
-const SANDBOX_ORIGIN = 'seed-workbench://sandbox';
-const SANDBOX_URL = `${SANDBOX_ORIGIN}/index.html`;
+const SANDBOX_OPAQUE_ORIGIN = 'null';
+const SANDBOX_TARGET_ORIGIN = '*';
+const WORKBENCH_APP_PREFS_PREFIX = 'seed.workbench.appPrefs.v1:';
+const WORKBENCH_APP_PREFS_MAX_KEYS = 100;
+const WORKBENCH_APP_PREFS_MAX_BYTES = 64 * 1024;
+
+function sanitizeWorkbenchAppLocalPrefs(raw: unknown): Record<string, string> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const normalized: Record<string, string> = {};
+  let count = 0;
+  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (count >= WORKBENCH_APP_PREFS_MAX_KEYS) break;
+    if (typeof key === 'string' && typeof value === 'string') {
+      normalized[key] = value;
+      count += 1;
+    }
+  }
+  return normalized;
+}
+
+function readWorkbenchAppLocalPrefs(appId: string): Record<string, string> {
+  if (!appId || typeof window === 'undefined') return {};
+  try {
+    const raw = window.localStorage.getItem(`${WORKBENCH_APP_PREFS_PREFIX}${appId}`);
+    if (!raw) return {};
+    return sanitizeWorkbenchAppLocalPrefs(JSON.parse(raw));
+  } catch {
+    return {};
+  }
+}
+
+function writeWorkbenchAppLocalPrefs(appId: string, rawEntries: unknown): void {
+  if (!appId || typeof window === 'undefined') return;
+  try {
+    const entries = sanitizeWorkbenchAppLocalPrefs(rawEntries);
+    const serialized = JSON.stringify(entries);
+    if (serialized.length > WORKBENCH_APP_PREFS_MAX_BYTES) return;
+    window.localStorage.setItem(`${WORKBENCH_APP_PREFS_PREFIX}${appId}`, serialized);
+  } catch {
+    // Ignore localStorage quota/availability errors.
+  }
+}
 
 const workbenchThemeCssCache = new Map<string, string>();
 
@@ -311,14 +352,14 @@ export function WorkbenchSandboxFrame({
   const postToSandbox = (payload: Record<string, unknown>) => {
     const target = iframeRef.current?.contentWindow;
     if (!target) return;
-    target.postMessage(payload, SANDBOX_ORIGIN);
+    target.postMessage(payload, SANDBOX_TARGET_ORIGIN);
   };
 
   useEffect(() => {
     const handleMessage = (event: MessageEvent) => {
       const win = iframeRef.current?.contentWindow;
       if (!win || event.source !== win) return;
-      if (event.origin !== SANDBOX_ORIGIN) return;
+      if (event.origin !== SANDBOX_OPAQUE_ORIGIN) return;
       const data = event.data as Record<string, unknown> | null;
       if (!data || typeof data !== 'object') return;
       const channel = data.channel;
@@ -334,7 +375,7 @@ export function WorkbenchSandboxFrame({
         const source = data.source === 'staging' ? 'staging' : 'published';
         setIframeRevealed(true);
         callbacksRef.current.onBundleMounted?.({ appId: mountedAppId, bundleHash: mountedHash, source });
-        win.postMessage({ channel: 'seed-workbench:copilot-sync-request' }, SANDBOX_ORIGIN);
+        win.postMessage({ channel: 'seed-workbench:copilot-sync-request' }, SANDBOX_TARGET_ORIGIN);
         return;
       }
 
@@ -504,6 +545,14 @@ export function WorkbenchSandboxFrame({
                 })
               : new Event('pointerdown', { bubbles: true, cancelable: true });
           iframeEl.dispatchEvent(pointerDownEvent);
+        }
+        return;
+      }
+
+      if (channel === 'seed-workbench:local-prefs-update') {
+        const targetAppId = typeof data.appId === 'string' && data.appId ? data.appId : latestAppId.current;
+        if (targetAppId) {
+          writeWorkbenchAppLocalPrefs(targetAppId, data.entries);
         }
         return;
       }
@@ -721,13 +770,13 @@ export function WorkbenchSandboxFrame({
             if (transferables.length > 0) {
               win.postMessage(
                 { channel: 'seed-workbench:rpc-response', requestId, ok: true, result },
-                SANDBOX_ORIGIN,
+                SANDBOX_TARGET_ORIGIN,
                 transferables,
               );
             } else {
               win.postMessage(
                 { channel: 'seed-workbench:rpc-response', requestId, ok: true, result },
-                SANDBOX_ORIGIN,
+                SANDBOX_TARGET_ORIGIN,
               );
             }
           } catch (error) {
@@ -752,7 +801,7 @@ export function WorkbenchSandboxFrame({
                 ok: false,
                 error: errMessage,
               },
-              SANDBOX_ORIGIN,
+              SANDBOX_TARGET_ORIGIN,
             );
           }
         })();
@@ -815,7 +864,7 @@ export function WorkbenchSandboxFrame({
             name: event.action,
             args: event.args,
           },
-          SANDBOX_ORIGIN,
+          SANDBOX_TARGET_ORIGIN,
         );
         return;
       }
@@ -878,7 +927,7 @@ export function WorkbenchSandboxFrame({
             includeVisual: Boolean(event.includeVisual),
             ...(event.selector ? { selector: event.selector } : {}),
           },
-          SANDBOX_ORIGIN,
+          SANDBOX_TARGET_ORIGIN,
         );
         return;
       }
@@ -935,6 +984,7 @@ export function WorkbenchSandboxFrame({
       bundleHash: bundle.bundleHash,
       appCss: bundle.appCss,
       source: bundle.source ?? 'published',
+      localPrefs: readWorkbenchAppLocalPrefs(bundle.appId),
     });
   }, [sandboxReady, appId, bundle]);
 
@@ -1033,8 +1083,8 @@ export function WorkbenchSandboxFrame({
       <iframe
         ref={iframeRef}
         title={`Seed Workbench: ${appId}`}
-        src={SANDBOX_URL}
-        sandbox="allow-scripts allow-forms allow-downloads allow-popups allow-same-origin"
+        srcDoc={WORKBENCH_SANDBOX_INDEX_HTML}
+        sandbox="allow-scripts allow-forms allow-downloads allow-popups"
         className={iframeClassName}
       />
       {active && onActiveSelectionChange && onUpdateSelectionComment && onRemoveSelection && (

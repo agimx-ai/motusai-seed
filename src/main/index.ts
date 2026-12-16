@@ -19,6 +19,19 @@ import { attachMainWindowStatePersistence, loadMainWindowState, MIN_HEIGHT, MIN_
 
 if (process.platform !== 'darwin') process.title = buildConfig.appName
 app.setName(buildConfig.appName)
+// Keep opaque about:srcdoc workbench iframes in-process to avoid macOS resize/zoom OOPIF freezes
+// while preserving opaque 'null' origin isolation, strict CSP, and senderFrame IPC boundary.
+const existingDisabledFeatures = app.commandLine.getSwitchValue('disable-features')
+const mergedDisabledFeatures = Array.from(
+  new Set([
+    ...existingDisabledFeatures
+      .split(',')
+      .map((item) => item.trim())
+      .filter(Boolean),
+    'IsolateSandboxedIframes',
+  ]),
+).join(',')
+app.commandLine.appendSwitch('disable-features', mergedDisabledFeatures)
 if (process.platform === 'darwin') {
   // The app supplies its own fullscreen item; prevent AppKit from inserting another.
   systemPreferences.setUserDefault('NSFullScreenMenuItemEverywhere', 'boolean', false)

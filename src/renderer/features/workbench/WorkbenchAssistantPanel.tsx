@@ -20,7 +20,7 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import { AnimatePresence, motion } from 'motion/react';
+import { AnimatePresence, animate, motion, useMotionValue } from 'motion/react';
 import {
   Fragment,
   useCallback,
@@ -183,6 +183,17 @@ export const COPILOT_HEADER_ICON_ONLY_THRESHOLD = 396;
 
 export type CopilotCorner = 'bottom-right' | 'bottom-left' | 'top-right' | 'top-left';
 export type CopilotDockMode = 'floating' | 'docked';
+
+function computeCopilotCornerAnchorStyle(corner: CopilotCorner, inset = COPILOT_CORNER_INSET) {
+  const isLeft = corner === 'top-left' || corner === 'bottom-left';
+  const isTop = corner === 'top-left' || corner === 'top-right';
+  return {
+    top: isTop ? inset : 'auto',
+    bottom: isTop ? 'auto' : inset,
+    left: isLeft ? inset : 'auto',
+    right: isLeft ? 'auto' : inset,
+  } as const;
+}
 
 /**
  * Computes responsive pixel bounds for the floating copilot drawer so Motion can spring-morph
@@ -413,17 +424,23 @@ export function WorkbenchAssistantPanel({
   const floatingHostRef = useRef<HTMLDivElement>(null);
   const copilotHeaderRef = useRef<HTMLDivElement>(null);
   const [copilotHeaderWidth, setCopilotHeaderWidth] = useState<number | null>(null);
-  const [floatingHostSize, setFloatingHostSize] = useState(() =>
-    typeof window !== 'undefined'
-      ? { width: window.innerWidth, height: window.innerHeight }
-      : { width: 1280, height: 800 },
-  );
   const [localCorner, setLocalCorner] = useState<CopilotCorner>(copilotCorner);
   const effectiveCorner = onCopilotCornerChange ? copilotCorner : localCorner;
   const [dragState, setDragState] = useState<{
-    x: number;
-    y: number;
     previewCorner: CopilotCorner;
+  } | null>(null);
+  const surfaceMotionX = useMotionValue(0);
+  const surfaceMotionY = useMotionValue(0);
+  const activeSnapAnimRef = useRef<{
+    stopX: () => void;
+    stopY: () => void;
+  } | null>(null);
+  const pendingSnapRef = useRef<{
+    corner: CopilotCorner;
+    offsetX: number;
+    offsetY: number;
+    fallbackX: number;
+    fallbackY: number;
   } | null>(null);
   const pointerDragRef = useRef<{
     moved: boolean;
@@ -432,6 +449,8 @@ export function WorkbenchAssistantPanel({
     startClientY: number;
     originX: number;
     originY: number;
+    startSnappedX: number;
+    startSnappedY: number;
     surfaceWidth: number;
     surfaceHeight: number;
     containerWidth: number;
@@ -450,6 +469,9 @@ export function WorkbenchAssistantPanel({
   useEffect(() => {
     return () => {
       activeDragCleanupRef.current?.();
+      activeSnapAnimRef.current?.stopX();
+      activeSnapAnimRef.current?.stopY();
+      activeSnapAnimRef.current = null;
     };
   }, []);
 
@@ -457,13 +479,48 @@ export function WorkbenchAssistantPanel({
     setLocalCorner(copilotCorner);
   }, [copilotCorner]);
 
-  useEffect(() => {
-    if (!isFloatingCopilot || typeof window === 'undefined') return;
+  useLayoutEffect(() => {
+    if (!isFloatingCopilot) {
+      activeSnapAnimRef.current?.stopX();
+      activeSnapAnimRef.current?.stopY();
+      activeSnapAnimRef.current = null;
+      pendingSnapRef.current = null;
+      surfaceMotionX.set(0);
+      surfaceMotionY.set(0);
+      return;
+    }
+    if (dragState) return;
+    const pending = pendingSnapRef.current;
+    if (!pending) return;
+    pendingSnapRef.current = null;
+    activeSnapAnimRef.current?.stopX();
+    activeSnapAnimRef.current?.stopY();
+    activeSnapAnimRef.current = null;
+
+    const fromX = effectiveCorner === pending.corner ? pending.offsetX : pending.fallbackX;
+    const fromY = effectiveCorner === pending.corner ? pending.offsetY : pending.fallbackY;
+    if (reducedMotion || (Math.abs(fromX) < 0.5 && Math.abs(fromY) < 0.5)) {
+      surfaceMotionX.set(0);
+      surfaceMotionY.set(0);
+      return;
+    }
+    surfaceMotionX.set(fromX);
+    surfaceMotionY.set(fromY);
+    const snapTransition = { type: 'spring' as const, stiffness: 460, damping: 36, mass: 0.85 };
+    const ctrlX = animate(surfaceMotionX, 0, snapTransition);
+    const ctrlY = animate(surfaceMotionY, 0, snapTransition);
+    activeSnapAnimRef.current = {
+      stopX: () => ctrlX.stop(),
+      stopY: () => ctrlY.stop(),
+    };
+  }, [isFloatingCopilot, dragState, effectiveCorner, reducedMotion, surfaceMotionX, surfaceMotionY]);
+
+  useLayoutEffect(() => {
+    if (!isFloatingCopilot || !open || typeof window === 'undefined') return;
     const syncSizes = () => {
       const el = floatingHostRef.current;
       const hostW = el && el.clientWidth > 0 ? Math.round(el.clientWidth) : window.innerWidth;
       const hostH = el && el.clientHeight > 0 ? Math.round(el.clientHeight) : window.innerHeight;
-      setFloatingHostSize((prev) => (prev.width === hostW && prev.height === hostH ? prev : { width: hostW, height: hostH }));
       const nextCard = computeCopilotCardSize(hostW, hostH);
       setCopilotCardSize((prev) => (prev.width === nextCard.width && prev.height === nextCard.height ? prev : nextCard));
     };
@@ -479,7 +536,7 @@ export function WorkbenchAssistantPanel({
       window.removeEventListener('resize', syncSizes);
       observer?.disconnect();
     };
-  }, [isFloatingCopilot]);
+  }, [isFloatingCopilot, open]);
 
   useLayoutEffect(() => {
     if (!isCopilot || !open) {
@@ -2755,6 +2812,10 @@ export function WorkbenchAssistantPanel({
       }
     }
     activeDragCleanupRef.current?.();
+    activeSnapAnimRef.current?.stopX();
+    activeSnapAnimRef.current?.stopY();
+    activeSnapAnimRef.current = null;
+    pendingSnapRef.current = null;
     const captureEl = event.currentTarget;
     try {
       captureEl.setPointerCapture?.(event.pointerId);
@@ -2763,8 +2824,10 @@ export function WorkbenchAssistantPanel({
     }
 
     const el = floatingHostRef.current;
-    const containerWidth = el && el.clientWidth > 0 ? Math.round(el.clientWidth) : floatingHostSize.width;
-    const containerHeight = el && el.clientHeight > 0 ? Math.round(el.clientHeight) : floatingHostSize.height;
+    const fallbackW = typeof window !== 'undefined' ? window.innerWidth : 1280;
+    const fallbackH = typeof window !== 'undefined' ? window.innerHeight : 800;
+    const containerWidth = el && el.clientWidth > 0 ? Math.round(el.clientWidth) : fallbackW;
+    const containerHeight = el && el.clientHeight > 0 ? Math.round(el.clientHeight) : fallbackH;
     const surfaceWidth = open ? copilotCardSize.width : COPILOT_LAUNCHER_SIZE;
     const surfaceHeight = open ? copilotCardSize.height : COPILOT_LAUNCHER_SIZE;
     const startSnapped = computeCopilotCornerPosition(
@@ -2774,8 +2837,8 @@ export function WorkbenchAssistantPanel({
       surfaceWidth,
       surfaceHeight,
     );
-    const originX = dragState ? dragState.x : startSnapped.x;
-    const originY = dragState ? dragState.y : startSnapped.y;
+    const originX = startSnapped.x + surfaceMotionX.get();
+    const originY = startSnapped.y + surfaceMotionY.get();
     const now = performance.now();
 
     pointerDragRef.current = {
@@ -2785,6 +2848,8 @@ export function WorkbenchAssistantPanel({
       startClientY: event.clientY,
       originX,
       originY,
+      startSnappedX: startSnapped.x,
+      startSnappedY: startSnapped.y,
       surfaceWidth,
       surfaceHeight,
       containerWidth,
@@ -2845,7 +2910,9 @@ export function WorkbenchAssistantPanel({
         drag.vx,
         drag.vy,
       );
-      setDragState({ x: clamped.x, y: clamped.y, previewCorner });
+      surfaceMotionX.set(clamped.x - drag.startSnappedX);
+      surfaceMotionY.set(clamped.y - drag.startSnappedY);
+      setDragState((prev) => (prev?.previewCorner === previewCorner ? prev : { previewCorner }));
     };
 
     const handleFinish = (endEvent: PointerEvent) => {
@@ -2883,6 +2950,20 @@ export function WorkbenchAssistantPanel({
         drag.vx,
         drag.vy,
       );
+      const endSnapped = computeCopilotCornerPosition(
+        finalCorner,
+        drag.containerWidth,
+        drag.containerHeight,
+        drag.surfaceWidth,
+        drag.surfaceHeight,
+      );
+      pendingSnapRef.current = {
+        corner: finalCorner,
+        offsetX: clamped.x - endSnapped.x,
+        offsetY: clamped.y - endSnapped.y,
+        fallbackX: clamped.x - drag.startSnappedX,
+        fallbackY: clamped.y - drag.startSnappedY,
+      };
       setLocalCorner(finalCorner);
       onCopilotCornerChangeRef.current?.(finalCorner);
       setDragState(null);
@@ -2890,6 +2971,9 @@ export function WorkbenchAssistantPanel({
 
     const handleBlur = () => {
       cleanup();
+      pendingSnapRef.current = null;
+      surfaceMotionX.set(0);
+      surfaceMotionY.set(0);
       setDragState(null);
     };
 
@@ -3152,28 +3236,11 @@ export function WorkbenchAssistantPanel({
     const isTopCorner = effectiveCorner === 'top-left' || effectiveCorner === 'top-right';
     const cornerOrigin = `${isTopCorner ? 'top' : 'bottom'} ${isLeftCorner ? 'left' : 'right'}`;
     const cardAnchorClasses = `${isTopCorner ? 'top-0' : 'bottom-0'} ${isLeftCorner ? 'left-0' : 'right-0'}`;
-    const snappedPosition = computeCopilotCornerPosition(
-      effectiveCorner,
-      floatingHostSize.width,
-      floatingHostSize.height,
-      surfaceTargetWidth,
-      surfaceTargetHeight,
-    );
-    const surfaceX = dragState ? dragState.x : snappedPosition.x;
-    const surfaceY = dragState ? dragState.y : snappedPosition.y;
-    const previewPosition = dragState
-      ? computeCopilotCornerPosition(
-          dragState.previewCorner,
-          floatingHostSize.width,
-          floatingHostSize.height,
-          surfaceTargetWidth,
-          surfaceTargetHeight,
-        )
-      : null;
+    const cornerAnchorStyle = computeCopilotCornerAnchorStyle(effectiveCorner);
+    const previewAnchorStyle = dragState ? computeCopilotCornerAnchorStyle(dragState.previewCorner) : null;
 
-    const surfaceTransition = dragState
-      ? { duration: 0 }
-      : reducedMotion
+    const surfaceTransition =
+      dragState || reducedMotion
         ? { duration: 0 }
         : open
           ? { type: 'spring' as const, stiffness: 420, damping: 34, mass: 0.9 }
@@ -3188,18 +3255,18 @@ export function WorkbenchAssistantPanel({
             aria-hidden="true"
           />
         )}
-        {previewPosition && (
+        {previewAnchorStyle && (
           <div
             aria-hidden="true"
             data-slot="workbench-copilot-snap-preview"
             data-corner={dragState?.previewCorner}
             style={{
+              ...previewAnchorStyle,
               width: surfaceTargetWidth,
               height: surfaceTargetHeight,
               borderRadius: surfaceBorderRadius,
-              transform: `translate3d(${previewPosition.x}px, ${previewPosition.y}px, 0)`,
             }}
-            className="pointer-events-none absolute top-0 left-0 border-2 border-dashed border-[#007aff]/45 bg-[#007aff]/[0.06] transition-transform duration-150 ease-out dark:border-[#0a84ff]/50 dark:bg-[#0a84ff]/[0.08]"
+            className="pointer-events-none absolute border-2 border-dashed border-[#007aff]/45 bg-[#007aff]/[0.06] transition-all duration-150 ease-out dark:border-[#0a84ff]/50 dark:bg-[#0a84ff]/[0.08]"
           />
         )}
         <motion.div
@@ -3208,8 +3275,6 @@ export function WorkbenchAssistantPanel({
           data-corner={effectiveCorner}
           initial={false}
           animate={{
-            x: surfaceX,
-            y: surfaceY,
             width: surfaceTargetWidth,
             height: surfaceTargetHeight,
             borderRadius: surfaceBorderRadius,
@@ -3220,8 +3285,9 @@ export function WorkbenchAssistantPanel({
           transition={surfaceTransition}
           style={{
             position: 'absolute',
-            top: 0,
-            left: 0,
+            ...cornerAnchorStyle,
+            x: surfaceMotionX,
+            y: surfaceMotionY,
             transformOrigin: cornerOrigin,
             ...floatingSurfaceGlassStyle,
           }}
@@ -3321,11 +3387,13 @@ export function WorkbenchAssistantPanel({
           </AnimatePresence>
         </motion.div>
         {!open && (busy || Boolean(pendingCapabilityApproval)) && (
-          <div
+          <motion.div
             aria-hidden="true"
             style={{
-              left: surfaceX,
-              top: surfaceY,
+              position: 'absolute',
+              ...cornerAnchorStyle,
+              x: surfaceMotionX,
+              y: surfaceMotionY,
               width: COPILOT_LAUNCHER_SIZE,
               height: COPILOT_LAUNCHER_SIZE,
             }}
@@ -3336,7 +3404,7 @@ export function WorkbenchAssistantPanel({
                 pendingCapabilityApproval ? 'bg-amber-500' : 'bg-emerald-500'
               }`}
             />
-          </div>
+          </motion.div>
         )}
       </div>
     );

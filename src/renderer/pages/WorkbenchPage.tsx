@@ -3233,7 +3233,7 @@ export function WorkbenchPage({
               }
               style={{
                 opacity: isCenteredClarify ? 0 : 1,
-                transform: isCenteredClarify ? 'translate3d(-16px, 0, 0)' : 'translate3d(0, 0, 0)',
+                transform: isCenteredClarify ? 'translate3d(-16px, 0, 0)' : undefined,
                 transition: animateStagePane
                   ? 'opacity 240ms ease-out 60ms, transform 320ms cubic-bezier(0.22, 1, 0.36, 1)'
                   : 'none',

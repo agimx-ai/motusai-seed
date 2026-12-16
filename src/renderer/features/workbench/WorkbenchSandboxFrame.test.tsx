@@ -17,7 +17,8 @@ if (typeof globalThis.ResizeObserver === 'undefined') {
   };
 }
 
-const SANDBOX_ORIGIN = 'seed-workbench://sandbox';
+const SANDBOX_OPAQUE_ORIGIN = 'null';
+const SANDBOX_TARGET_ORIGIN = '*';
 
 describe('WorkbenchSandboxFrame protocol sandbox', () => {
   afterEach(() => {
@@ -26,7 +27,7 @@ describe('WorkbenchSandboxFrame protocol sandbox', () => {
     workbenchSidebar.resetForTest();
   });
 
-  it('mounts dedicated sandbox protocol URL without overlays, rejects foreign origins, and bridges RPC via SANDBOX_ORIGIN', async () => {
+  it('mounts srcDoc opaque sandbox without overlays, rejects non-opaque or foreign-source messages, and bridges RPC', async () => {
     const kvGet = vi.fn().mockResolvedValue({ ok: true, value: 'saved' });
     Object.defineProperty(window, 'motusSeed', {
       configurable: true,
@@ -53,18 +54,21 @@ describe('WorkbenchSandboxFrame protocol sandbox', () => {
 
     const iframe = container.querySelector('iframe') as HTMLIFrameElement;
     expect(iframe).not.toBeNull();
-    expect(iframe.getAttribute('src')).toBe('seed-workbench://sandbox/index.html');
-    expect(iframe.getAttribute('srcdoc')).toBeNull();
-    expect(iframe.getAttribute('sandbox')).toBe('allow-scripts allow-forms allow-downloads allow-popups allow-same-origin');
+    expect(iframe.getAttribute('src')).toBeNull();
+    const srcDoc = iframe.getAttribute('srcdoc') ?? '';
+    expect(srcDoc).toContain('<script type="importmap">');
+    expect(srcDoc).toContain('seed-workbench://sandbox/bootstrap.js');
+    expect(iframe.getAttribute('sandbox')).toBe('allow-scripts allow-forms allow-downloads allow-popups');
     expect(iframe.style.opacity).toBe('');
     expect(iframe.style.filter).toBe('');
     expect(iframe.style.transform).toBe('');
 
     const postMessage = vi.fn();
     const fakeContentWindow = { postMessage } as unknown as Window;
+    const otherWindow = { postMessage: vi.fn() } as unknown as Window;
     Object.defineProperty(iframe, 'contentWindow', { configurable: true, value: fakeContentWindow });
 
-    // Ignore messages from untrusted/foreign origins (including opaque null)
+    // Ignore messages from non-opaque origins or different Window sources
     act(() => {
       window.dispatchEvent(
         new MessageEvent('message', {
@@ -75,8 +79,15 @@ describe('WorkbenchSandboxFrame protocol sandbox', () => {
       );
       window.dispatchEvent(
         new MessageEvent('message', {
-          origin: 'null',
+          origin: 'seed-workbench://sandbox',
           source: fakeContentWindow,
+          data: { channel: 'seed-workbench:ready' },
+        }),
+      );
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          origin: SANDBOX_OPAQUE_ORIGIN,
+          source: otherWindow,
           data: { channel: 'seed-workbench:ready' },
         }),
       );
@@ -86,7 +97,7 @@ describe('WorkbenchSandboxFrame protocol sandbox', () => {
     act(() => {
       window.dispatchEvent(
         new MessageEvent('message', {
-          origin: SANDBOX_ORIGIN,
+          origin: SANDBOX_OPAQUE_ORIGIN,
           source: fakeContentWindow,
           data: { channel: 'seed-workbench:ready' },
         }),
@@ -94,16 +105,16 @@ describe('WorkbenchSandboxFrame protocol sandbox', () => {
     });
 
     const themeMsg = postMessage.mock.calls.find((call) => call[0]?.channel === 'seed-workbench:theme');
-    expect(themeMsg?.[1]).toBe(SANDBOX_ORIGIN);
+    expect(themeMsg?.[1]).toBe(SANDBOX_TARGET_ORIGIN);
 
     const localeMsg = postMessage.mock.calls.find((call) => call[0]?.channel === 'seed-workbench:locale');
     expect(localeMsg?.[0]).toEqual({ channel: 'seed-workbench:locale', locale: expect.any(String) });
-    expect(localeMsg?.[1]).toBe(SANDBOX_ORIGIN);
+    expect(localeMsg?.[1]).toBe(SANDBOX_TARGET_ORIGIN);
 
     act(() => {
       window.dispatchEvent(
         new MessageEvent('message', {
-          origin: SANDBOX_ORIGIN,
+          origin: SANDBOX_OPAQUE_ORIGIN,
           source: fakeContentWindow,
           data: {
             channel: 'seed-workbench:rpc-request',
@@ -123,7 +134,7 @@ describe('WorkbenchSandboxFrame protocol sandbox', () => {
           ok: true,
           result: { ok: true, value: 'saved' },
         },
-        SANDBOX_ORIGIN,
+        SANDBOX_TARGET_ORIGIN,
       ]);
     });
   });
@@ -208,7 +219,7 @@ describe('WorkbenchSandboxFrame protocol sandbox', () => {
     act(() => {
       window.dispatchEvent(
         new MessageEvent('message', {
-          origin: SANDBOX_ORIGIN,
+          origin: SANDBOX_OPAQUE_ORIGIN,
           source: fakeContentWindow,
           data: { channel: 'seed-workbench:ready' },
         }),
@@ -284,7 +295,8 @@ describe('WorkbenchSandboxFrame protocol sandbox', () => {
     expect(iframe.className).toContain('opacity-0');
     expect(iframe.className).toContain('bg-[var(--seed-canvas-bg)]');
     expect(iframe.style.opacity).toBe('');
-    expect(iframe.getAttribute('src')).toBe('seed-workbench://sandbox/index.html');
+    expect(iframe.getAttribute('src')).toBeNull();
+    expect(iframe.getAttribute('srcdoc')).toContain('seed-workbench://sandbox/bootstrap.js');
 
     const postMessage = vi.fn();
     const fakeContentWindow = { postMessage } as unknown as Window;
@@ -293,7 +305,7 @@ describe('WorkbenchSandboxFrame protocol sandbox', () => {
     act(() => {
       window.dispatchEvent(
         new MessageEvent('message', {
-          origin: SANDBOX_ORIGIN,
+          origin: SANDBOX_OPAQUE_ORIGIN,
           source: fakeContentWindow,
           data: { channel: 'seed-workbench:ready' },
         }),
@@ -303,17 +315,17 @@ describe('WorkbenchSandboxFrame protocol sandbox', () => {
     expect(iframe.className).toContain('opacity-0');
     expect(postMessage).toHaveBeenCalledWith(
       expect.objectContaining({ channel: 'seed-workbench:theme', theme: 'dark' }),
-      SANDBOX_ORIGIN,
+      SANDBOX_TARGET_ORIGIN,
     );
     expect(postMessage).toHaveBeenCalledWith(
       expect.objectContaining({ channel: 'seed-workbench:load', appId: 'app-kanban', bundleHash: 'hash-kanban-1' }),
-      SANDBOX_ORIGIN,
+      SANDBOX_TARGET_ORIGIN,
     );
 
     act(() => {
       window.dispatchEvent(
         new MessageEvent('message', {
-          origin: SANDBOX_ORIGIN,
+          origin: SANDBOX_OPAQUE_ORIGIN,
           source: fakeContentWindow,
           data: {
             channel: 'seed-workbench:mounted',
@@ -375,7 +387,7 @@ describe('WorkbenchSandboxFrame protocol sandbox', () => {
     act(() => {
       window.dispatchEvent(
         new MessageEvent('message', {
-          origin: SANDBOX_ORIGIN,
+          origin: SANDBOX_OPAQUE_ORIGIN,
           source: fakeContentWindow,
           data: {
             channel: 'seed-workbench:action',
@@ -481,7 +493,7 @@ describe('WorkbenchSandboxFrame protocol sandbox', () => {
       await act(async () => {
         window.dispatchEvent(
           new MessageEvent('message', {
-            origin: SANDBOX_ORIGIN,
+            origin: SANDBOX_OPAQUE_ORIGIN,
             source: fakeContentWindow,
             data: {
               channel: 'seed-workbench:rpc-request',
@@ -510,7 +522,7 @@ describe('WorkbenchSandboxFrame protocol sandbox', () => {
           includeVisual: false,
           selector: '#chart-panel',
         },
-        SANDBOX_ORIGIN,
+        SANDBOX_TARGET_ORIGIN,
       );
 
       // Sandbox posts inspection snapshot back
@@ -518,7 +530,7 @@ describe('WorkbenchSandboxFrame protocol sandbox', () => {
       act(() => {
         window.dispatchEvent(
           new MessageEvent('message', {
-            origin: SANDBOX_ORIGIN,
+            origin: SANDBOX_OPAQUE_ORIGIN,
             source: fakeContentWindow,
             data: {
               channel: 'seed-workbench:page-inspect-result',
@@ -575,7 +587,7 @@ describe('WorkbenchSandboxFrame protocol sandbox', () => {
           includeVisual: true,
           selector: '#bottom-chart',
         },
-        SANDBOX_ORIGIN,
+        SANDBOX_TARGET_ORIGIN,
       );
 
       const mockMirror = {
@@ -595,7 +607,7 @@ describe('WorkbenchSandboxFrame protocol sandbox', () => {
       act(() => {
         window.dispatchEvent(
           new MessageEvent('message', {
-            origin: SANDBOX_ORIGIN,
+            origin: SANDBOX_OPAQUE_ORIGIN,
             source: fakeContentWindow,
             data: {
               channel: 'seed-workbench:page-inspect-result',
@@ -693,7 +705,7 @@ describe('WorkbenchSandboxFrame protocol sandbox', () => {
       act(() => {
         window.dispatchEvent(
           new MessageEvent('message', {
-            origin: SANDBOX_ORIGIN,
+            origin: SANDBOX_OPAQUE_ORIGIN,
             source: fakeContentWindow,
             data: { channel: 'seed-workbench:ready' },
           }),
@@ -702,25 +714,25 @@ describe('WorkbenchSandboxFrame protocol sandbox', () => {
 
       expect(postMessage).toHaveBeenCalledWith(
         { channel: 'seed-workbench:visibility', visible: false },
-        SANDBOX_ORIGIN,
+        SANDBOX_TARGET_ORIGIN,
       );
       expect(postMessage).toHaveBeenCalledWith(
         { channel: 'seed-workbench:select-mode', enabled: false },
-        SANDBOX_ORIGIN,
+        SANDBOX_TARGET_ORIGIN,
       );
 
       // Foreground-only events must be suppressed while inactive
       act(() => {
         window.dispatchEvent(
           new MessageEvent('message', {
-            origin: SANDBOX_ORIGIN,
+            origin: SANDBOX_OPAQUE_ORIGIN,
             source: fakeContentWindow,
             data: { channel: 'seed-workbench:shortcut', key: 'e', metaKey: true },
           }),
         );
         window.dispatchEvent(
           new MessageEvent('message', {
-            origin: SANDBOX_ORIGIN,
+            origin: SANDBOX_OPAQUE_ORIGIN,
             source: fakeContentWindow,
             data: {
               channel: 'seed-workbench:element-selected',
@@ -736,7 +748,7 @@ describe('WorkbenchSandboxFrame protocol sandbox', () => {
       await act(async () => {
         window.dispatchEvent(
           new MessageEvent('message', {
-            origin: SANDBOX_ORIGIN,
+            origin: SANDBOX_OPAQUE_ORIGIN,
             source: fakeContentWindow,
             data: {
               channel: 'seed-workbench:rpc-request',
@@ -759,7 +771,7 @@ describe('WorkbenchSandboxFrame protocol sandbox', () => {
           ok: true,
           result: { ok: true, value: 'bg-value' },
         },
-        SANDBOX_ORIGIN,
+        SANDBOX_TARGET_ORIGIN,
       );
 
       // Background copilot action routes only to matching appId
@@ -781,7 +793,7 @@ describe('WorkbenchSandboxFrame protocol sandbox', () => {
       });
       expect(postMessage).not.toHaveBeenCalledWith(
         expect.objectContaining({ requestId: 'act-other' }),
-        SANDBOX_ORIGIN,
+        SANDBOX_TARGET_ORIGIN,
       );
       expect(postMessage).toHaveBeenCalledWith(
         {
@@ -790,7 +802,7 @@ describe('WorkbenchSandboxFrame protocol sandbox', () => {
           name: 'syncNow',
           args: { force: true },
         },
-        SANDBOX_ORIGIN,
+        SANDBOX_TARGET_ORIGIN,
       );
 
       // Background page_inspect_request does not falsely claim occlusion from active floating copilot
@@ -804,7 +816,7 @@ describe('WorkbenchSandboxFrame protocol sandbox', () => {
       act(() => {
         window.dispatchEvent(
           new MessageEvent('message', {
-            origin: SANDBOX_ORIGIN,
+            origin: SANDBOX_OPAQUE_ORIGIN,
             source: fakeContentWindow,
             data: {
               channel: 'seed-workbench:page-inspect-result',
@@ -841,11 +853,11 @@ describe('WorkbenchSandboxFrame protocol sandbox', () => {
       );
       expect(postMessage).toHaveBeenCalledWith(
         { channel: 'seed-workbench:visibility', visible: true },
-        SANDBOX_ORIGIN,
+        SANDBOX_TARGET_ORIGIN,
       );
       expect(postMessage).toHaveBeenCalledWith(
         { channel: 'seed-workbench:select-mode', enabled: true },
-        SANDBOX_ORIGIN,
+        SANDBOX_TARGET_ORIGIN,
       );
 
       // Keeping background running keeps sandbox visible while inactive, without enabling foreground select mode
@@ -866,11 +878,11 @@ describe('WorkbenchSandboxFrame protocol sandbox', () => {
       );
       expect(postMessage).toHaveBeenCalledWith(
         { channel: 'seed-workbench:select-mode', enabled: false },
-        SANDBOX_ORIGIN,
+        SANDBOX_TARGET_ORIGIN,
       );
       expect(postMessage).not.toHaveBeenCalledWith(
         { channel: 'seed-workbench:visibility', visible: false },
-        SANDBOX_ORIGIN,
+        SANDBOX_TARGET_ORIGIN,
       );
     } finally {
       window.removeEventListener('seed:workbench-shortcut-keydown', onShortcutKeyDown);
@@ -920,7 +932,7 @@ describe('WorkbenchSandboxFrame protocol sandbox', () => {
       act(() => {
         window.dispatchEvent(
           new MessageEvent('message', {
-            origin: SANDBOX_ORIGIN,
+            origin: SANDBOX_OPAQUE_ORIGIN,
             source: fakeContentWindow,
             data: { channel: 'seed-workbench:pointerdown' },
           }),
@@ -944,7 +956,7 @@ describe('WorkbenchSandboxFrame protocol sandbox', () => {
       act(() => {
         window.dispatchEvent(
           new MessageEvent('message', {
-            origin: SANDBOX_ORIGIN,
+            origin: SANDBOX_OPAQUE_ORIGIN,
             source: fakeContentWindow,
             data: { channel: 'seed-workbench:pointerdown' },
           }),
@@ -993,7 +1005,7 @@ describe('WorkbenchSandboxFrame protocol sandbox', () => {
     act(() => {
       window.dispatchEvent(
         new MessageEvent('message', {
-          origin: SANDBOX_ORIGIN,
+          origin: SANDBOX_OPAQUE_ORIGIN,
           source: fakeContentWindow,
           data: { channel: 'seed-workbench:ready' },
         }),
@@ -1103,7 +1115,7 @@ describe('WorkbenchSandboxFrame protocol sandbox', () => {
     act(() => {
       window.dispatchEvent(
         new MessageEvent('message', {
-          origin: SANDBOX_ORIGIN,
+          origin: SANDBOX_OPAQUE_ORIGIN,
           source: fakeContentWindow,
           data: { channel: 'seed-workbench:ready' },
         }),
@@ -1192,7 +1204,7 @@ describe('WorkbenchSandboxFrame protocol sandbox', () => {
     await act(async () => {
       window.dispatchEvent(
         new MessageEvent('message', {
-          origin: SANDBOX_ORIGIN,
+          origin: SANDBOX_OPAQUE_ORIGIN,
           source: fakeContentWindow,
           data: {
             channel: 'seed-workbench:rpc-request',
@@ -1220,7 +1232,7 @@ describe('WorkbenchSandboxFrame protocol sandbox', () => {
     await act(async () => {
       window.dispatchEvent(
         new MessageEvent('message', {
-          origin: SANDBOX_ORIGIN,
+          origin: SANDBOX_OPAQUE_ORIGIN,
           source: fakeContentWindow,
           data: {
             channel: 'seed-workbench:rpc-request',
@@ -1286,7 +1298,7 @@ describe('WorkbenchSandboxFrame protocol sandbox', () => {
     await act(async () => {
       window.dispatchEvent(
         new MessageEvent('message', {
-          origin: SANDBOX_ORIGIN,
+          origin: SANDBOX_OPAQUE_ORIGIN,
           source: fakeContentWindow,
           data: {
             channel: 'seed-workbench:rpc-request',
@@ -1317,7 +1329,7 @@ describe('WorkbenchSandboxFrame protocol sandbox', () => {
     );
     expect(assetReplyCall).toBeDefined();
     const [payload, targetOrigin, transferables] = assetReplyCall!;
-    expect(targetOrigin).toBe(SANDBOX_ORIGIN);
+    expect(targetOrigin).toBe(SANDBOX_TARGET_ORIGIN);
     expect(payload).toMatchObject({
       channel: 'seed-workbench:rpc-response',
       requestId: 'rpc-asset-1',
@@ -1389,7 +1401,7 @@ describe('WorkbenchSandboxFrame protocol sandbox', () => {
     await act(async () => {
       window.dispatchEvent(
         new MessageEvent('message', {
-          origin: SANDBOX_ORIGIN,
+          origin: SANDBOX_OPAQUE_ORIGIN,
           source: fakeContentWindow,
           data: {
             channel: 'seed-workbench:rpc-request',
@@ -1400,7 +1412,7 @@ describe('WorkbenchSandboxFrame protocol sandbox', () => {
       );
       window.dispatchEvent(
         new MessageEvent('message', {
-          origin: SANDBOX_ORIGIN,
+          origin: SANDBOX_OPAQUE_ORIGIN,
           source: fakeContentWindow,
           data: {
             channel: 'seed-workbench:rpc-request',
@@ -1426,7 +1438,7 @@ describe('WorkbenchSandboxFrame protocol sandbox', () => {
 
     const fileReply = postMessage.mock.calls.find((call) => call[0]?.requestId === 'rpc-edge-file')!;
     const [filePayload, origin, transferables] = fileReply;
-    expect(origin).toBe(SANDBOX_ORIGIN);
+    expect(origin).toBe(SANDBOX_TARGET_ORIGIN);
     const buf = (filePayload as { result: { data: ArrayBuffer } }).result.data;
     expect(buf).toBeInstanceOf(ArrayBuffer);
     expect(Buffer.from(buf)).toEqual(sampleBytes);
@@ -1494,7 +1506,7 @@ describe('WorkbenchSandboxFrame protocol sandbox', () => {
     await act(async () => {
       window.dispatchEvent(
         new MessageEvent('message', {
-          origin: SANDBOX_ORIGIN,
+          origin: SANDBOX_OPAQUE_ORIGIN,
           source: fakeContentWindow,
           data: {
             channel: 'seed-workbench:rpc-request',
@@ -1526,7 +1538,7 @@ describe('WorkbenchSandboxFrame protocol sandbox', () => {
     await act(async () => {
       window.dispatchEvent(
         new MessageEvent('message', {
-          origin: SANDBOX_ORIGIN,
+          origin: SANDBOX_OPAQUE_ORIGIN,
           source: fakeContentWindow,
           data: {
             channel: 'seed-workbench:rpc-request',
@@ -1554,7 +1566,7 @@ describe('WorkbenchSandboxFrame protocol sandbox', () => {
     await act(async () => {
       window.dispatchEvent(
         new MessageEvent('message', {
-          origin: SANDBOX_ORIGIN,
+          origin: SANDBOX_OPAQUE_ORIGIN,
           source: fakeContentWindow,
           data: {
             channel: 'seed-workbench:rpc-request',
@@ -1634,7 +1646,7 @@ describe('WorkbenchSandboxFrame protocol sandbox', () => {
     await act(async () => {
       window.dispatchEvent(
         new MessageEvent('message', {
-          origin: SANDBOX_ORIGIN,
+          origin: SANDBOX_OPAQUE_ORIGIN,
           source: fakeContentWindow,
           data: {
             channel: 'seed-workbench:copilot-sync',
@@ -1672,5 +1684,129 @@ describe('WorkbenchSandboxFrame protocol sandbox', () => {
 
     unmount();
     expect(workbenchSidebar.snapshot().copilotConfigsByAppId['app-copilot-sync']).toBeUndefined();
+  });
+
+  it('bridges per-app local preferences via opaque localPrefs updates and restores them on bundle load', async () => {
+    const store = new Map<string, string>();
+    const memoryStorage: Storage = {
+      get length() {
+        return store.size;
+      },
+      clear: () => store.clear(),
+      getItem: (k: string) => store.get(k) ?? null,
+      key: (i: number) => Array.from(store.keys())[i] ?? null,
+      removeItem: (k: string) => {
+        store.delete(k);
+      },
+      setItem: (k: string, v: string) => {
+        store.set(k, String(v));
+      },
+    };
+    vi.stubGlobal('localStorage', memoryStorage);
+    Object.defineProperty(window, 'localStorage', { configurable: true, value: memoryStorage });
+    Object.defineProperty(window, 'motusSeed', {
+      configurable: true,
+      value: {
+        workbenchCall: vi.fn().mockResolvedValue(undefined),
+        workbenchCopilotSync: vi.fn().mockResolvedValue(undefined),
+      },
+    });
+    Object.defineProperty(window, 'motusWindow', {
+      configurable: true,
+      value: { platform: 'darwin' },
+    });
+
+    const i18n = i18next.createInstance();
+    await i18n.init({ lng: 'zh-CN', defaultNS: 'app', resources: seedI18nResources });
+
+    localStorage.setItem(
+      'seed.workbench.appPrefs.v1:app-prefs-a',
+      JSON.stringify({ 'seed_wb_pref:period': '"month"' }),
+    );
+
+    const bundleA = {
+      appId: 'app-prefs-a',
+      bundleHash: 'hash-a',
+      bundleJs: '',
+      appCss: '',
+      manifest: {},
+    };
+    const view = render(
+      <I18nextProvider i18n={i18n}>
+        <TooltipProvider>
+          <WorkbenchSandboxFrame
+            appId="app-prefs-a"
+            active={true}
+            bundle={bundleA as any}
+            resolvedTheme="light"
+            onRuntimeError={vi.fn()}
+            onRequestAutoFix={vi.fn()}
+            onRequestRollback={vi.fn()}
+          />
+        </TooltipProvider>
+      </I18nextProvider>,
+    );
+
+    const iframe = view.container.querySelector('iframe') as HTMLIFrameElement;
+    const postMessage = vi.fn();
+    const fakeContentWindow = { postMessage } as unknown as Window;
+    Object.defineProperty(iframe, 'contentWindow', { configurable: true, value: fakeContentWindow });
+
+    act(() => {
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          origin: SANDBOX_OPAQUE_ORIGIN,
+          source: fakeContentWindow,
+          data: { channel: 'seed-workbench:ready' },
+        }),
+      );
+    });
+
+    const loadCall = postMessage.mock.calls.find((call) => call[0]?.channel === 'seed-workbench:load');
+    expect(loadCall?.[0]).toMatchObject({
+      channel: 'seed-workbench:load',
+      appId: 'app-prefs-a',
+      localPrefs: { 'seed_wb_pref:period': '"month"' },
+    });
+    expect(loadCall?.[1]).toBe(SANDBOX_TARGET_ORIGIN);
+
+    act(() => {
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          origin: SANDBOX_OPAQUE_ORIGIN,
+          source: fakeContentWindow,
+          data: {
+            channel: 'seed-workbench:local-prefs-update',
+            appId: 'app-prefs-a',
+            entries: { 'seed_wb_pref:period': '"week"', invalidNum: 123 },
+          },
+        }),
+      );
+    });
+
+    expect(JSON.parse(localStorage.getItem('seed.workbench.appPrefs.v1:app-prefs-a') ?? '{}')).toEqual({
+      'seed_wb_pref:period': '"week"',
+    });
+
+    act(() => {
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          origin: SANDBOX_OPAQUE_ORIGIN,
+          source: fakeContentWindow,
+          data: {
+            channel: 'seed-workbench:local-prefs-update',
+            appId: 'app-prefs-b',
+            entries: { 'seed_wb_pref:filter': '"active"' },
+          },
+        }),
+      );
+    });
+
+    expect(JSON.parse(localStorage.getItem('seed.workbench.appPrefs.v1:app-prefs-a') ?? '{}')).toEqual({
+      'seed_wb_pref:period': '"week"',
+    });
+    expect(JSON.parse(localStorage.getItem('seed.workbench.appPrefs.v1:app-prefs-b') ?? '{}')).toEqual({
+      'seed_wb_pref:filter': '"active"',
+    });
   });
 });
