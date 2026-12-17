@@ -77,6 +77,14 @@ import {
 } from './upstream-sync.mjs';
 import { computeWorkbenchTreeHash, readTextFiles } from './text-files.mjs';
 import {
+  hasDeclaredMetaDependencies,
+  hasInstalledAppNodeModules,
+  persistedBundlePath,
+  readPersistedBundleCache,
+  rekeyPersistedBundleCache,
+  writePersistedBundleCache,
+} from './bundle-cache.mjs';
+import {
   commitWorkbenchApp,
   diffWorkbenchApp,
   listWorkbenchCommits,
@@ -268,43 +276,109 @@ function loadBaseUtilityClasses(workbenchRoot: string): Promise<ReadonlySet<stri
   return cachedBaseUtilitiesPromise;
 }
 
+function createHostNpmFetch(): typeof globalThis.fetch {
+  return async (input, init) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+    const headersInit = init?.headers;
+    let accept: string | undefined;
+    if (headersInit && typeof headersInit === 'object' && !Array.isArray(headersInit)) {
+      if (headersInit instanceof Headers) {
+        accept = headersInit.get('accept') ?? undefined;
+      } else {
+        for (const [k, v] of Object.entries(headersInit as Record<string, string>)) {
+          if (k.toLowerCase() === 'accept') accept = v;
+        }
+      }
+    }
+    try {
+      const res = (await invokeHost('seed.workbench.npm_fetch', {
+        url,
+        ...(accept ? { accept } : {}),
+        timeoutMs: 45_000,
+      })) as {
+        status: number;
+        statusText?: string;
+        headers?: Record<string, string>;
+        bodyBase64?: string;
+      };
+      const body = Buffer.from(res.bodyBase64 ?? '', 'base64');
+      return new Response(body, {
+        status: res.status,
+        statusText: res.statusText ?? '',
+        headers: res.headers ?? {},
+      });
+    } catch (err) {
+      if ((err as { code?: string } | undefined)?.code === 'unsupported_workbench_host_service') {
+        return await globalThis.fetch(input, init);
+      }
+      throw err;
+    }
+  };
+}
+
+function toPrebuiltBundle(raw: unknown): VerifyWorkbenchAppOptions['prebuiltBundle'] | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const obj = raw as { bundle_js?: unknown; app_css?: unknown; bundle_hash?: unknown };
+  if (typeof obj.bundle_js !== 'string' || !obj.bundle_js.trim()) return undefined;
+  return {
+    bundleJs: obj.bundle_js,
+    appCss: typeof obj.app_css === 'string' ? obj.app_css : '',
+    ...(typeof obj.bundle_hash === 'string' && obj.bundle_hash.trim() ? { bundleHash: obj.bundle_hash.trim() } : {}),
+  };
+}
+
 async function prepareDependenciesForDir(
   workbenchRoot: string,
   appId: string,
   sourceDir: string,
-): Promise<{ nodeModulesDir?: string; fallbackDtsPath?: string }> {
+): Promise<{ nodeModulesDir?: string; fallbackDtsPath?: string; error?: string }> {
+  let entries: Array<[string, string]> = [];
   try {
     const rawMeta = await readFile(join(sourceDir, 'meta.json'), 'utf8');
     const parsed = JSON.parse(rawMeta) as { dependencies?: unknown };
     const deps = parsed?.dependencies;
     if (!deps || typeof deps !== 'object' || Array.isArray(deps)) return {};
-    const entries = Object.entries(deps).filter(
+    entries = Object.entries(deps).filter(
       (item): item is [string, string] => typeof item[0] === 'string' && typeof item[1] === 'string',
     );
-    if (entries.length === 0) return {};
+  } catch {
+    return {};
+  }
+  if (entries.length === 0) return {};
+  try {
     const ensured = await ensureAppDependencies({
       workbenchRoot,
       appId,
       dependencies: Object.fromEntries(entries),
+      fetchImpl: createHostNpmFetch(),
     });
     return {
       nodeModulesDir: ensured.nodeModulesDir,
       fallbackDtsPath: ensured.fallbackDtsPath,
     };
-  } catch {
-    return {};
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    reportDiagnostic('workbench_runtime.dependency_install_failed', err);
+    return {
+      error: `Failed to resolve workbench dependencies: ${msg}`,
+    };
   }
 }
 
 async function runVerifyWorkbenchApp(options: Omit<VerifyWorkbenchAppOptions, 'baseUtilityClasses'>) {
   const baseUtilityClasses = await loadBaseUtilityClasses(options.workbenchRoot);
+  const skipDependencyPrepare = Boolean(
+    options.prebuiltBundle && typeof options.prebuiltBundle.bundleJs === 'string' && options.prebuiltBundle.bundleJs.trim(),
+  );
   const resolvedDeps =
-    options.nodeModulesDir || options.fallbackDtsPath
+    skipDependencyPrepare || options.nodeModulesDir || options.fallbackDtsPath
       ? { nodeModulesDir: options.nodeModulesDir, fallbackDtsPath: options.fallbackDtsPath }
       : await prepareDependenciesForDir(options.workbenchRoot, options.appId, options.sourceDir);
   return verifyWorkbenchApp({
     ...options,
-    ...resolvedDeps,
+    ...(resolvedDeps.nodeModulesDir ? { nodeModulesDir: resolvedDeps.nodeModulesDir } : {}),
+    ...(resolvedDeps.fallbackDtsPath ? { fallbackDtsPath: resolvedDeps.fallbackDtsPath } : {}),
+    ...(resolvedDeps.error ? { dependencyError: resolvedDeps.error } : {}),
     baseUtilityClasses,
   });
 }
@@ -337,6 +411,13 @@ async function compileAndCachePublished(appId: string): Promise<WorkbenchPublish
   if (!startConfig) return null;
   const appDir = join(startConfig.rootDir, 'apps', appId);
   if (!fs.existsSync(join(appDir, 'App.tsx'))) return null;
+  const diskFiles = await readTextFiles(appDir);
+  const treeHash = computeWorkbenchTreeHash(diskFiles);
+  const persisted = await readPersistedBundleCache(startConfig.rootDir, appId, treeHash);
+  if (persisted) {
+    publishedBundles.set(appId, persisted);
+    return persisted;
+  }
   const verified = await runVerifyWorkbenchApp({
     workbenchRoot: startConfig.rootDir,
     appId,
@@ -356,6 +437,7 @@ async function compileAndCachePublished(appId: string): Promise<WorkbenchPublish
     source: 'published',
   };
   publishedBundles.set(appId, bundle);
+  await writePersistedBundleCache(startConfig.rootDir, appId, treeHash, bundle);
   return bundle;
 }
 
@@ -365,6 +447,21 @@ async function compileCloudWebBundle(
   if (!startConfig) return undefined;
   const appDir = join(startConfig.rootDir, 'apps', appId);
   if (!fs.existsSync(join(appDir, 'App.tsx'))) return undefined;
+  const diskFiles = await readTextFiles(appDir);
+  const diskTreeHash = computeWorkbenchTreeHash(diskFiles);
+  if (
+    hasDeclaredMetaDependencies(diskFiles['meta.json']) &&
+    !hasInstalledAppNodeModules(startConfig.rootDir, appId)
+  ) {
+    const cached = await readPersistedBundleCache(startConfig.rootDir, appId, diskTreeHash);
+    if (cached) {
+      return {
+        bundle_js: cached.bundleJs,
+        app_css: cached.appCss,
+        bundle_hash: cached.bundleHash,
+      };
+    }
+  }
   const verified = await runVerifyWorkbenchApp({
     workbenchRoot: startConfig.rootDir,
     appId,
@@ -390,6 +487,40 @@ async function compileCloudWebBundle(
         bundle_hash: fallback.bundleHash,
       }
     : undefined;
+}
+
+async function resolveExportPrebuiltBundle(
+  rootDir: string,
+  appId: string,
+  diskFiles: Record<string, string>,
+): Promise<VerifyWorkbenchAppOptions['prebuiltBundle'] | undefined> {
+  const diskTreeHash = computeWorkbenchTreeHash(diskFiles);
+  const cached = await readPersistedBundleCache(rootDir, appId, diskTreeHash);
+  const hasDependencies = hasDeclaredMetaDependencies(diskFiles['meta.json']);
+  const hasNodeModules = hasInstalledAppNodeModules(rootDir, appId);
+  if (hasDependencies && !hasNodeModules && cached) {
+    return {
+      bundleJs: cached.bundleJs,
+      appCss: cached.appCss,
+      bundleHash: cached.bundleHash,
+    };
+  }
+  const compiled = await compileCloudWebBundle(appId).catch(() => undefined);
+  if (compiled) {
+    return {
+      bundleJs: compiled.bundle_js,
+      appCss: compiled.app_css,
+      bundleHash: compiled.bundle_hash,
+    };
+  }
+  if (cached) {
+    return {
+      bundleJs: cached.bundleJs,
+      appCss: cached.appCss,
+      bundleHash: cached.bundleHash,
+    };
+  }
+  return undefined;
 }
 
 async function compileAndCacheStagingPreview(
@@ -1098,6 +1229,7 @@ async function publishArtifacts(
     source: 'published',
   };
   publishedBundles.set(appId, bundle);
+  await writePersistedBundleCache(rootDir, appId, computeWorkbenchTreeHash(nextFiles), bundle);
   stagingPreviewBundles.delete(appId);
   lastRuntimeErrors.delete(appId);
   emit({ type: 'bundle.published', bundle });
@@ -1234,6 +1366,7 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
       await rm(join(rootDir, '.staging', appId), { recursive: true, force: true });
       await rm(join(rootDir, '.upstream-sync', appId), { recursive: true, force: true });
       await rm(join(rootDir, '.data-backups', appId), { recursive: true, force: true });
+      await rm(persistedBundlePath(rootDir, appId), { force: true }).catch(() => undefined);
       await cleanupAppPackages(rootDir, appId).catch(() => undefined);
       const manifest = await readWorkbenchManifest(rootDir);
       manifest.apps = manifest.apps.filter((item) => item.id !== appId);
@@ -1260,14 +1393,21 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
           entry.name = trimmedName;
           renamed = true;
         }
-        for (const baseDir of [join(rootDir, 'apps', appId), join(rootDir, '.staging', appId)]) {
+        const publishedAppDir = join(rootDir, 'apps', appId);
+        for (const baseDir of [publishedAppDir, join(rootDir, '.staging', appId)]) {
           const metaPath = join(baseDir, 'meta.json');
           if (!fs.existsSync(metaPath)) continue;
           const metaRaw = await readFile(metaPath, 'utf8');
           const meta = JSON.parse(metaRaw) as Record<string, unknown>;
           if (meta.name !== trimmedName) {
+            const previousTreeHash =
+              baseDir === publishedAppDir ? computeWorkbenchTreeHash(await readTextFiles(baseDir)) : '';
             meta.name = trimmedName;
             await writeFile(metaPath, `${JSON.stringify(meta, null, 2)}\n`, 'utf8');
+            if (baseDir === publishedAppDir && previousTreeHash) {
+              const nextTreeHash = computeWorkbenchTreeHash(await readTextFiles(baseDir));
+              await rekeyPersistedBundleCache(rootDir, appId, previousTreeHash, nextTreeHash);
+            }
           }
         }
       }
@@ -1825,6 +1965,7 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
         appId,
         packages,
         existingDependencies: existingDeps,
+        fetchImpl: createHostNpmFetch(),
       });
       if (Object.keys(result.dependencies).length > 0) {
         metaJson.dependencies = result.dependencies;
@@ -1876,6 +2017,7 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
           workbenchRoot: rootDir,
           appId,
           dependencies: nextDeps,
+          fetchImpl: createHostNpmFetch(),
         });
       } else {
         delete metaJson.dependencies;
@@ -2520,8 +2662,14 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
             data_access: 'read' | 'read_write';
           };
         };
-        head_commit: { files: Record<string, string>; seq: number } | null;
+        head_commit: {
+          files: Record<string, string>;
+          seq: number;
+          web_bundle?: { bundle_js?: string; app_css?: string; bundle_hash?: string } | null;
+        } | null;
       };
+
+      const prebuiltBundle = toPrebuiltBundle(detail.head_commit?.web_bundle);
 
       const remoteFiles = detail.head_commit?.files ?? {};
       if (!Object.keys(remoteFiles).length) {
@@ -2572,6 +2720,7 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
         catalog: currentCatalog,
         runTypecheck: false,
         tscBinaryPath: startConfig.tscBinaryPath,
+        ...(prebuiltBundle ? { prebuiltBundle } : {}),
       });
       if (!verified.result.ok || !verified.artifacts) {
         await rm(stagingDir, { recursive: true, force: true });
@@ -2662,7 +2811,11 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
               data_access?: 'read' | 'read_write';
             };
           };
-          head_commit?: { files?: Record<string, string>; seq?: number } | null;
+          head_commit?: {
+            files?: Record<string, string>;
+            seq?: number;
+            web_bundle?: { bundle_js?: string; app_css?: string; bundle_hash?: string } | null;
+          } | null;
         };
         const wb = detail?.workbench;
         const access = wb?.access;
@@ -2702,6 +2855,7 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
               await mkdir(dirname(dest), { recursive: true });
               await writeFile(dest, content, 'utf8');
             }
+            const refreshPrebuiltBundle = toPrebuiltBundle(detail?.head_commit?.web_bundle);
             const verified = await runVerifyWorkbenchApp({
               workbenchRoot: rootDir,
               appId,
@@ -2709,6 +2863,7 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
               catalog: currentCatalog,
               runTypecheck: false,
               tscBinaryPath: startConfig?.tscBinaryPath,
+              ...(refreshPrebuiltBundle ? { prebuiltBundle: refreshPrebuiltBundle } : {}),
             });
             if (verified.result.ok && verified.artifacts) {
               const prePublishManifest = await readWorkbenchManifest(rootDir);
@@ -2810,16 +2965,19 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
           return { updated: false, codeUpdated: false, headSeq: 0, cloud: null };
         }
         if (!codeUpdated && sharedMetadataChanged) {
-          const sharedMetaPath = join(rootDir, 'apps', appId, 'meta.json');
+          const sharedAppDir = join(rootDir, 'apps', appId);
+          const sharedMetaPath = join(sharedAppDir, 'meta.json');
           if (fs.existsSync(sharedMetaPath)) {
             try {
+              const previousTreeHash = computeWorkbenchTreeHash(await readTextFiles(sharedAppDir));
               const parsed = JSON.parse(await readFile(sharedMetaPath, 'utf8')) as Record<string, unknown>;
               if (remoteTitle) parsed.name = remoteTitle;
               if (remoteDescription !== undefined) parsed.description = remoteDescription;
               if (remoteIcon) parsed.icon = remoteIcon;
               await writeFile(sharedMetaPath, `${JSON.stringify(parsed, null, 2)}\n`, 'utf8');
-              const syncedFiles = await readTextFiles(join(rootDir, 'apps', appId));
+              const syncedFiles = await readTextFiles(sharedAppDir);
               nextPublishedTreeHash = computeWorkbenchTreeHash(syncedFiles);
+              await rekeyPersistedBundleCache(rootDir, appId, previousTreeHash, nextPublishedTreeHash);
             } catch {
               // Ignore malformed meta.json on shared cache
             }
@@ -3505,9 +3663,11 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
           extractDir,
           workbenchRoot: rootDir,
           catalog: currentCatalog,
+          fetchImpl: createHostNpmFetch(),
         });
-        if (!inspected.ok || inspected.requestedDatasets.length === 0) {
-          return inspected;
+        const { prebuiltBundle: _omitPrebuiltBundle, ...publicInspection } = inspected;
+        if (!publicInspection.ok || publicInspection.requestedDatasets.length === 0) {
+          return publicInspection;
         }
         const resolvedMap = new Map<string, string>();
         for (const ds of currentCatalog?.datasets ?? []) {
@@ -3515,7 +3675,7 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
             resolvedMap.set(ds.dataset_id, ds.display_name.trim());
           }
         }
-        const hasUnresolved = inspected.requestedDatasets.some((id) => !resolvedMap.has(id));
+        const hasUnresolved = publicInspection.requestedDatasets.some((id) => !resolvedMap.has(id));
         if (hasUnresolved && (await isCloudAvailable())) {
           const providerId = await resolveActiveCloudProviderId();
           const rawCatalog = (await invokeCloud('get_unified_catalog', {}, providerId).catch(() => null)) as {
@@ -3536,15 +3696,15 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
           }
         }
         const datasetDisplayNames: Record<string, string> = {};
-        for (const id of inspected.requestedDatasets) {
+        for (const id of publicInspection.requestedDatasets) {
           const name = resolvedMap.get(id);
           if (name) {
             datasetDisplayNames[id] = name;
           }
         }
         return Object.keys(datasetDisplayNames).length > 0
-          ? { ...inspected, datasetDisplayNames }
-          : inspected;
+          ? { ...publicInspection, datasetDisplayNames }
+          : publicInspection;
       } finally {
         await rm(extractDir, { recursive: true, force: true });
       }
@@ -3557,6 +3717,7 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
           extractDir,
           workbenchRoot: rootDir,
           catalog: currentCatalog,
+          fetchImpl: createHostNpmFetch(),
         });
         if (!inspected.ok || !inspected.meta) {
           throw Object.assign(
@@ -3598,6 +3759,7 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
           // while still enforcing meta, static security, schema, and esbuild checks.
           runTypecheck: false,
           tscBinaryPath: startConfig.tscBinaryPath,
+          ...(inspected.prebuiltBundle ? { prebuiltBundle: inspected.prebuiltBundle } : {}),
         });
         if (!verified.result.ok || !verified.artifacts) {
           throw new Error(`Imported app failed verification: ${verified.result.issues.map((i) => i.message).join('; ')}`);
@@ -3679,11 +3841,11 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
     case 'seedapp.pack': {
       const appId = assertAppId(operation.appId);
       const sourceDir = join(rootDir, 'apps', appId);
+      const diskFiles = await readTextFiles(sourceDir);
       let extraFiles: Record<string, string> | undefined;
       const manifest = await readWorkbenchManifest(rootDir).catch(() => null);
       const entry = manifest?.apps.find((item) => item.id === appId);
       if (entry?.cloud?.workbenchId && (await isCloudAvailable())) {
-        const diskFiles = await readTextFiles(sourceDir);
         const hydrated = await hydrateMissingWorkbenchFunctions({
           appId,
           workbenchId: entry.cloud.workbenchId,
@@ -3695,10 +3857,12 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
           extraFiles = hydrated;
         }
       }
+      const prebuiltBundle = await resolveExportPrebuiltBundle(rootDir, appId, diskFiles);
       return await packWorkbenchApp({
         sourceDir,
         outputFile: operation.outputFile,
         ...(extraFiles ? { extraFiles } : {}),
+        ...(prebuiltBundle ? { prebuiltBundle } : {}),
       });
     }
     case 'dev.open_workspace': {

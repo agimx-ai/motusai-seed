@@ -35,6 +35,12 @@ export type VerifyWorkbenchAppOptions = {
   nodeModulesDir?: string;
   fallbackDtsPath?: string;
   minify?: boolean;
+  prebuiltBundle?: {
+    bundleJs: string;
+    appCss: string;
+    bundleHash?: string;
+  };
+  dependencyError?: string;
 };
 
 export type CompiledWorkbenchArtifacts = {
@@ -623,72 +629,97 @@ export async function verifyWorkbenchApp(options: VerifyWorkbenchAppOptions): Pr
     );
   }
 
-  // 5. Fast esbuild compilation (<30ms)
+  // 5. Fast esbuild compilation (<30ms), or reuse prebuilt web_bundle / report dependency resolution error
   let bundleJs = '';
   let bundleHash = '';
   let bundledCss = '';
+  let prebuiltAppCss: string | null = null;
+  const prebuiltBundleJs =
+    options.prebuiltBundle && typeof options.prebuiltBundle.bundleJs === 'string' && options.prebuiltBundle.bundleJs.trim()
+      ? options.prebuiltBundle.bundleJs
+      : '';
+
   if (allFiles.includes('App.tsx') && !issues.some((issue) => issue.severity === 'error')) {
-    try {
-      const hasNodeModules = Boolean(options.nodeModulesDir && fs.existsSync(options.nodeModulesDir));
-      const built = await esbuild.build({
-        entryPoints: [join(options.sourceDir, 'App.tsx')],
-        bundle: true,
-        format: 'esm',
-        platform: 'browser',
-        jsx: 'automatic',
-        target: 'es2022',
-        charset: 'utf8',
-        outdir: 'out',
-        write: false,
-        minify: Boolean(options.minify),
-        ...(hasNodeModules ? { nodePaths: [options.nodeModulesDir!] } : {}),
-        define: {
-          'process.env.NODE_ENV': '"production"',
-          global: 'globalThis',
-        },
-        loader: {
-          '.svg': 'dataurl',
-          '.png': 'dataurl',
-          '.jpg': 'dataurl',
-          '.jpeg': 'dataurl',
-          '.gif': 'dataurl',
-          '.webp': 'dataurl',
-          '.woff': 'dataurl',
-          '.woff2': 'dataurl',
-          '.ttf': 'dataurl',
-        },
-        plugins: [
-          workbenchHostExternalsPlugin(),
-          forbidFunctionImportsInFrontendPlugin(options.sourceDir),
-          forbidNodeBuiltinsPlugin(options.nodeModulesDir),
-        ],
-        sourcemap: options.minify ? false : hasNodeModules ? false : 'inline',
+    if (prebuiltBundleJs && !options.runTypecheck) {
+      bundleJs = prebuiltBundleJs;
+      prebuiltAppCss = typeof options.prebuiltBundle?.appCss === 'string' ? options.prebuiltBundle.appCss : '';
+      const rawHash = options.prebuiltBundle?.bundleHash?.trim();
+      bundleHash =
+        rawHash ||
+        createHash('sha256')
+          .update(`${bundleJs}\n${prebuiltAppCss}`)
+          .digest('hex')
+          .slice(0, 16);
+    } else if (options.dependencyError) {
+      issues.push({
+        stage: 'bundle',
+        severity: 'error',
+        file: 'meta.json',
+        message: options.dependencyError,
       });
-      const jsOut = built.outputFiles.find((file) => /\.(?:m?js)$/.test(file.path));
-      const cssOut = built.outputFiles.find((file) => file.path.endsWith('.css'));
-      bundleJs = jsOut?.text ?? '';
-      bundledCss = cssOut?.text ?? '';
-      bundleHash = createHash('sha256').update(bundleJs).digest('hex').slice(0, 16);
-    } catch (error) {
-      const esbuildErr = error as { errors?: Array<{ text: string; location?: { file?: string; line?: number; column?: number } }> };
-      if (Array.isArray(esbuildErr.errors) && esbuildErr.errors.length) {
-        for (const item of esbuildErr.errors) {
+    } else {
+      try {
+        const hasNodeModules = Boolean(options.nodeModulesDir && fs.existsSync(options.nodeModulesDir));
+        const built = await esbuild.build({
+          entryPoints: [join(options.sourceDir, 'App.tsx')],
+          bundle: true,
+          format: 'esm',
+          platform: 'browser',
+          jsx: 'automatic',
+          target: 'es2022',
+          charset: 'utf8',
+          outdir: 'out',
+          write: false,
+          minify: Boolean(options.minify),
+          ...(hasNodeModules ? { nodePaths: [options.nodeModulesDir!] } : {}),
+          define: {
+            'process.env.NODE_ENV': '"production"',
+            global: 'globalThis',
+          },
+          loader: {
+            '.svg': 'dataurl',
+            '.png': 'dataurl',
+            '.jpg': 'dataurl',
+            '.jpeg': 'dataurl',
+            '.gif': 'dataurl',
+            '.webp': 'dataurl',
+            '.woff': 'dataurl',
+            '.woff2': 'dataurl',
+            '.ttf': 'dataurl',
+          },
+          plugins: [
+            workbenchHostExternalsPlugin(),
+            forbidFunctionImportsInFrontendPlugin(options.sourceDir),
+            forbidNodeBuiltinsPlugin(options.nodeModulesDir),
+          ],
+          sourcemap: options.minify ? false : hasNodeModules ? false : 'inline',
+        });
+        const jsOut = built.outputFiles.find((file) => /\.(?:m?js)$/.test(file.path));
+        const cssOut = built.outputFiles.find((file) => file.path.endsWith('.css'));
+        bundleJs = jsOut?.text ?? '';
+        bundledCss = cssOut?.text ?? '';
+        bundleHash = createHash('sha256').update(bundleJs).digest('hex').slice(0, 16);
+      } catch (error) {
+        const esbuildErr = error as { errors?: Array<{ text: string; location?: { file?: string; line?: number; column?: number } }> };
+        if (Array.isArray(esbuildErr.errors) && esbuildErr.errors.length) {
+          for (const item of esbuildErr.errors) {
+            issues.push({
+              stage: 'bundle',
+              severity: 'error',
+              file: item.location?.file ? relative(options.sourceDir, item.location.file) : 'App.tsx',
+              line: item.location?.line,
+              column: item.location?.column,
+              message: item.text,
+            });
+          }
+        } else {
           issues.push({
             stage: 'bundle',
             severity: 'error',
-            file: item.location?.file ? relative(options.sourceDir, item.location.file) : 'App.tsx',
-            line: item.location?.line,
-            column: item.location?.column,
-            message: item.text,
+            file: 'App.tsx',
+            message: error instanceof Error ? error.message : String(error),
           });
         }
-      } else {
-        issues.push({
-          stage: 'bundle',
-          severity: 'error',
-          file: 'App.tsx',
-          message: error instanceof Error ? error.message : String(error),
-        });
       }
     }
   }
@@ -696,10 +727,14 @@ export async function verifyWorkbenchApp(options: VerifyWorkbenchAppOptions): Pr
   // 6. Tailwind CSS v4 incremental build (utilities-only delta on top of sandbox base.css + package CSS)
   let appCss = '';
   if (!issues.some((issue) => issue.severity === 'error')) {
-    const baseUtilityClasses =
-      options.baseUtilityClasses ?? (await resolveDefaultBaseUtilities(options.workbenchRoot));
-    const tailwindCss = await compileWorkbenchCss(sourceFiles, baseUtilityClasses);
-    appCss = [bundledCss, tailwindCss].filter(Boolean).join('\n');
+    if (prebuiltAppCss !== null) {
+      appCss = prebuiltAppCss;
+    } else {
+      const baseUtilityClasses =
+        options.baseUtilityClasses ?? (await resolveDefaultBaseUtilities(options.workbenchRoot));
+      const tailwindCss = await compileWorkbenchCss(sourceFiles, baseUtilityClasses);
+      appCss = [bundledCss, tailwindCss].filter(Boolean).join('\n');
+    }
   }
 
   const ok = Boolean(meta && bundleJs && !issues.some((issue) => issue.severity === 'error'));

@@ -10,11 +10,12 @@ vi.mock('electron', () => ({
   powerSaveBlocker: {},
   shell: { openExternal: vi.fn(async () => undefined) },
   ipcMain: {},
+  net: { fetch: vi.fn() },
   session: { defaultSession: { resolveProxy: vi.fn(async () => 'PROXY 127.0.0.1:7890') } },
 }));
 vi.mock('./app/updater', () => ({ SeedUpdater: class {} }));
 import { SeedRuntime } from './runtime';
-import { session, shell } from 'electron';
+import { net, session, shell } from 'electron';
 import type { PluginCapabilityCatalog } from './plugins/plugin-capability-catalog';
 
 beforeEach(() => vi.mocked(shell.openExternal).mockReset().mockResolvedValue(undefined));
@@ -1100,5 +1101,51 @@ describe('generic plugin SDK brokers', () => {
       rows: [{ id: 'row-1', mold_code: 'M-001' }],
       total: 1,
     });
+  });
+
+  it('proxies seed.workbench.npm_fetch via Electron net.fetch for allowlisted registries and blocks unsafe hosts', async () => {
+    vi.mocked(net.fetch).mockReset();
+    vi.mocked(net.fetch).mockResolvedValue(
+      new Response(JSON.stringify({ name: 'exceljs', 'dist-tags': { latest: '4.4.0' } }), {
+        status: 200,
+        statusText: 'OK',
+        headers: { 'content-type': 'application/json' },
+      }),
+    );
+
+    const runtime = Object.assign(Object.create(SeedRuntime.prototype), {
+      startupPluginsReady: Promise.resolve(),
+      waitForPluginServices: vi.fn(async () => undefined),
+    });
+    const invokeWorkbenchHost = Reflect.get(SeedRuntime.prototype, 'invokeWorkbenchHostService').bind(runtime);
+
+    const okRes = (await invokeWorkbenchHost('seed.workbench.npm_fetch', {
+      url: 'https://registry.npmmirror.com/exceljs',
+      accept: 'application/json',
+    })) as { status: number; bodyBase64: string };
+    expect(okRes.status).toBe(200);
+    expect(JSON.parse(Buffer.from(okRes.bodyBase64, 'base64').toString('utf8'))).toMatchObject({
+      name: 'exceljs',
+    });
+    expect(vi.mocked(net.fetch)).toHaveBeenCalledWith(
+      'https://registry.npmmirror.com/exceljs',
+      expect.objectContaining({ method: 'GET', redirect: 'follow' }),
+    );
+
+    await expect(
+      invokeWorkbenchHost('seed.workbench.npm_fetch', { url: 'http://registry.npmmirror.com/exceljs' }),
+    ).rejects.toMatchObject({ code: 'forbidden_npm_url' });
+
+    await expect(
+      invokeWorkbenchHost('seed.workbench.npm_fetch', { url: 'https://127.0.0.1/exceljs' }),
+    ).rejects.toMatchObject({ code: 'forbidden_npm_host' });
+
+    await expect(
+      invokeWorkbenchHost('seed.workbench.npm_fetch', { url: 'https://localhost/exceljs' }),
+    ).rejects.toMatchObject({ code: 'forbidden_npm_host' });
+
+    await expect(
+      invokeWorkbenchHost('seed.workbench.npm_fetch', { url: 'https://evil.example.com/exceljs.tgz' }),
+    ).rejects.toMatchObject({ code: 'forbidden_npm_host' });
   });
 });

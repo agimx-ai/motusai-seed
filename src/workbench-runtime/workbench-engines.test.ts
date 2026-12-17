@@ -1,11 +1,13 @@
 import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   bootstrapWorkbench,
+  inspectSeedAppArchive,
   mergeMetaDependencies,
+  packWorkbenchApp,
   readWorkbenchManifest,
   verifyWorkbenchApp,
   writeWorkbenchManifest,
@@ -597,5 +599,147 @@ describe('workbench runtime engines (sqlite, git, cache_policy)', () => {
       runTypecheck: false,
     });
     expect(legacyAllowed.result.ok).toBe(true);
+  });
+
+  it('reuses prebuiltBundle without node_modules when static checks pass, while still blocking undeclared imports and surfacing dependencyError', async () => {
+    const root = await makeTempDir('seed-wb-prebuilt-');
+    await bootstrapWorkbench({ rootDir: root });
+    const appDir = join(root, '.staging', 'app-prebuilt-deps');
+    await mkdir(appDir, { recursive: true });
+    await writeFile(
+      join(appDir, 'meta.json'),
+      JSON.stringify({
+        id: 'app-prebuilt-deps',
+        name: 'Prebuilt Deps',
+        dependencies: { exceljs: '4.4.0' },
+      }),
+      'utf8',
+    );
+    await writeFile(
+      join(appDir, 'App.tsx'),
+      `import ExcelJS from 'exceljs';\nexport default function App() { return <div>{String(Boolean(ExcelJS))}</div>; }\n`,
+      'utf8',
+    );
+
+    const prebuiltOk = await verifyWorkbenchApp({
+      workbenchRoot: root,
+      appId: 'app-prebuilt-deps',
+      sourceDir: appDir,
+      runTypecheck: false,
+      prebuiltBundle: {
+        bundleJs: 'console.log("exceljs-prebuilt");',
+        appCss: '.prebuilt{color:red}',
+        bundleHash: 'deadbeef12345678',
+      },
+    });
+    expect(prebuiltOk.result.ok).toBe(true);
+    expect(prebuiltOk.artifacts).toMatchObject({
+      bundleJs: 'console.log("exceljs-prebuilt");',
+      appCss: '.prebuilt{color:red}',
+      bundleHash: 'deadbeef12345678',
+    });
+
+    const depErrRes = await verifyWorkbenchApp({
+      workbenchRoot: root,
+      appId: 'app-prebuilt-deps',
+      sourceDir: appDir,
+      runTypecheck: false,
+      dependencyError: 'Failed to resolve workbench dependencies: network timeout',
+    });
+    expect(depErrRes.result.ok).toBe(false);
+    expect(depErrRes.result.issues).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          stage: 'bundle',
+          severity: 'error',
+          file: 'meta.json',
+          message: 'Failed to resolve workbench dependencies: network timeout',
+        }),
+      ]),
+    );
+
+    await writeFile(
+      join(appDir, 'App.tsx'),
+      `import evil from 'undeclared-evil-pkg';\nexport default function App() { return <div>{String(evil)}</div>; }\n`,
+      'utf8',
+    );
+    const unsafeBlocked = await verifyWorkbenchApp({
+      workbenchRoot: root,
+      appId: 'app-prebuilt-deps',
+      sourceDir: appDir,
+      runTypecheck: false,
+      prebuiltBundle: {
+        bundleJs: 'console.log("should-not-bypass");',
+        appCss: '',
+      },
+    });
+    expect(unsafeBlocked.result.ok).toBe(false);
+    expect(unsafeBlocked.result.issues[0]?.stage).toBe('security');
+  });
+
+  it('reuses prebuiltBundle across packWorkbenchApp -> inspectSeedAppArchive -> renamed verifyWorkbenchApp import flow offline', async () => {
+    const root = await makeTempDir('seed-wb-seedapp-rename-');
+    await bootstrapWorkbench({ rootDir: root });
+    const sourceAppDir = join(root, 'apps', 'excel-source');
+    await mkdir(sourceAppDir, { recursive: true });
+    await writeFile(
+      join(sourceAppDir, 'meta.json'),
+      JSON.stringify({
+        id: 'excel-source',
+        name: 'Excel Source',
+        dependencies: { exceljs: '4.4.0' },
+      }),
+      'utf8',
+    );
+    await writeFile(
+      join(sourceAppDir, 'App.tsx'),
+      `import ExcelJS from 'exceljs';\nexport default function App() { return <div>{String(Boolean(ExcelJS))}</div>; }\n`,
+      'utf8',
+    );
+
+    const archivePath = join(root, 'excel-source.seedapp');
+    const packed = await packWorkbenchApp({
+      sourceDir: sourceAppDir,
+      outputFile: archivePath,
+      prebuiltBundle: {
+        bundleJs: 'export default function App(){return "ok";}',
+        appCss: '.renamed-ok{display:block}',
+        bundleHash: 'feedface00112233',
+      },
+    });
+    expect(packed.hasPrebuiltBundle).toBe(true);
+
+    const extractDir = join(root, '.staging', '_import_test');
+    const inspected = await inspectSeedAppArchive({
+      archivePath,
+      extractDir,
+      workbenchRoot: root,
+      fetchImpl: async () => {
+        throw new Error('offline-should-not-fetch');
+      },
+    });
+    expect(inspected.ok).toBe(true);
+    expect(inspected.prebuiltBundle).toBeDefined();
+
+    // Simulate seedapp.import renaming targetAppId (org-scoped clone)
+    const renamedAppId = 'excel-source-org2';
+    const stagingDir = join(root, '.staging', renamedAppId);
+    await cp(extractDir, stagingDir, { recursive: true });
+    const rawMeta = JSON.parse(await readFile(join(stagingDir, 'meta.json'), 'utf8')) as Record<string, unknown>;
+    rawMeta.id = renamedAppId;
+    await writeFile(join(stagingDir, 'meta.json'), `${JSON.stringify(rawMeta, null, 2)}\n`, 'utf8');
+
+    const verified = await verifyWorkbenchApp({
+      workbenchRoot: root,
+      appId: renamedAppId,
+      sourceDir: stagingDir,
+      runTypecheck: false,
+      prebuiltBundle: inspected.prebuiltBundle,
+    });
+    expect(verified.result.ok).toBe(true);
+    expect(verified.artifacts?.meta.id).toBe(renamedAppId);
+    expect(verified.artifacts?.bundleJs).toBe('export default function App(){return "ok";}');
+    expect(verified.artifacts?.appCss).toBe('.renamed-ok{display:block}');
+    expect(verified.artifacts?.bundleHash).toBe('feedface00112233');
   });
 });

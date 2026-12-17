@@ -19,6 +19,31 @@ const TARBALL_TIMEOUT_MS = 45_000;
 const PACKAGE_FETCH_CONCURRENCY = 8;
 const STORE_SENTINEL = '.extracted-ok';
 
+const RETRYABLE_FS_CODES = new Set(['EPERM', 'EBUSY', 'EACCES', 'ENOTEMPTY']);
+const RENAME_BACKOFF_MS = [80, 160, 320, 640, 1000] as const;
+
+async function replaceDirectorySafely(srcDir: string, destDir: string): Promise<void> {
+  await rm(destDir, { recursive: true, force: true });
+  for (let attempt = 0; attempt <= RENAME_BACKOFF_MS.length; attempt++) {
+    try {
+      await rename(srcDir, destDir);
+      return;
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException | undefined)?.code;
+      if (!code || !RETRYABLE_FS_CODES.has(code)) {
+        throw err;
+      }
+      if (attempt < RENAME_BACKOFF_MS.length) {
+        await new Promise((r) => setTimeout(r, RENAME_BACKOFF_MS[attempt]));
+        continue;
+      }
+    }
+  }
+  await rm(destDir, { recursive: true, force: true }).catch(() => undefined);
+  await cp(srcDir, destDir, { recursive: true, force: true });
+  await rm(srcDir, { recursive: true, force: true }).catch(() => undefined);
+}
+
 async function runWithConcurrency<T, R>(
   items: readonly T[],
   concurrency: number,
@@ -862,10 +887,10 @@ export async function ensureAppDependencies(options: {
         await extractVerifiedNpmTarball(tarBytes, tmpDir, `${meta.name}@${meta.version}`);
         await writeFile(join(tmpDir, STORE_SENTINEL), meta.version, 'utf8');
         try {
-          await rename(tmpDir, storeDir);
-        } catch {
+          await replaceDirectorySafely(tmpDir, storeDir);
+        } catch (err) {
           if (!fs.existsSync(sentinel)) {
-            await cp(tmpDir, storeDir, { recursive: true });
+            throw err;
           }
         }
       } finally {
@@ -1026,8 +1051,7 @@ export async function ensureAppDependencies(options: {
       currentWave = nextWave;
     }
 
-    await rm(paths.nodeModulesDir, { recursive: true, force: true });
-    await rename(stagingModulesDir, paths.nodeModulesDir);
+    await replaceDirectorySafely(stagingModulesDir, paths.nodeModulesDir);
     await generateFallbackDeclarations(paths.nodeModulesDir, directDeps, paths.fallbackDtsPath);
 
     const lock: WorkbenchInstalledPackagesLock = {

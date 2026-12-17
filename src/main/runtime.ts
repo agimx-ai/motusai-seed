@@ -1,6 +1,7 @@
 import { fetchMcpClients } from './system/mcp-clients';
 import type { McpClientEntry } from '../shared/mcp-clients';
 import { homedir } from 'node:os';
+import { isIP } from 'node:net';
 import { dirname, join } from 'node:path';
 import { copyFile, mkdir, readFile, rm, stat } from 'node:fs/promises';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
@@ -6759,6 +6760,103 @@ export class SeedRuntime {
         },
         ['builtin.workbench'],
       );
+    }
+
+    if (service === 'seed.workbench.npm_fetch') {
+      const rawUrl = typeof args.url === 'string' ? args.url.trim() : '';
+      let parsed: URL;
+      try {
+        parsed = new URL(rawUrl);
+      } catch {
+        throw Object.assign(new Error(`Invalid npm fetch URL: ${rawUrl}`), { code: 'invalid_npm_url' });
+      }
+      if (parsed.protocol !== 'https:' || parsed.username || parsed.password) {
+        throw Object.assign(new Error(`Blocked unsafe npm fetch URL protocol or credentials: ${parsed.origin}`), {
+          code: 'forbidden_npm_url',
+        });
+      }
+      const hostname = parsed.hostname.toLowerCase();
+      if (!hostname || hostname === 'localhost' || isIP(hostname) !== 0) {
+        throw Object.assign(new Error(`Blocked non-public npm host: ${hostname}`), {
+          code: 'forbidden_npm_host',
+        });
+      }
+      const extraHosts = (process.env.MOTUSAI_WORKBENCH_NPM_REGISTRIES ?? '')
+        .split(/[\s,]+/)
+        .map((entry) => entry.trim())
+        .filter(Boolean)
+        .flatMap((entry) => {
+          try {
+            const u = new URL(entry);
+            return u.protocol === 'https:' ? [u.hostname.toLowerCase()] : [];
+          } catch {
+            return [];
+          }
+        });
+      const allowedHost =
+        hostname === 'registry.npmmirror.com' ||
+        hostname.endsWith('.npmmirror.com') ||
+        hostname === 'registry.npmjs.org' ||
+        hostname.endsWith('.npmjs.org') ||
+        extraHosts.includes(hostname);
+      if (!allowedHost) {
+        throw Object.assign(new Error(`Blocked unauthorized npm host: ${hostname}`), {
+          code: 'forbidden_npm_host',
+        });
+      }
+
+      const timeoutMs =
+        typeof args.timeoutMs === 'number' && Number.isFinite(args.timeoutMs)
+          ? Math.min(60_000, Math.max(1_000, Math.floor(args.timeoutMs)))
+          : 45_000;
+      const accept = typeof args.accept === 'string' && args.accept.trim() ? args.accept.trim() : undefined;
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), timeoutMs);
+      try {
+        const res = await net.fetch(parsed.toString(), {
+          method: 'GET',
+          redirect: 'follow',
+          ...(accept ? { headers: { accept } } : {}),
+          signal: controller.signal,
+        });
+        const finalHost = new URL(res.url || parsed.toString()).hostname.toLowerCase();
+        if (
+          !finalHost ||
+          finalHost === 'localhost' ||
+          isIP(finalHost) !== 0 ||
+          !(
+            finalHost === 'registry.npmmirror.com' ||
+            finalHost.endsWith('.npmmirror.com') ||
+            finalHost === 'registry.npmjs.org' ||
+            finalHost.endsWith('.npmjs.org') ||
+            finalHost.endsWith('.npm.taobao.org') ||
+            extraHosts.includes(finalHost)
+          )
+        ) {
+          throw Object.assign(new Error(`Blocked unsafe npm redirect target host: ${finalHost}`), {
+            code: 'forbidden_npm_host',
+          });
+        }
+        const MAX_NPM_RESPONSE_BYTES = 30 * 1024 * 1024;
+        const buf = Buffer.from(await res.arrayBuffer());
+        if (buf.byteLength > MAX_NPM_RESPONSE_BYTES) {
+          throw Object.assign(new Error(`npm artifact exceeds 30 MiB limit (${buf.byteLength} bytes).`), {
+            code: 'npm_artifact_too_large',
+          });
+        }
+        const headers: Record<string, string> = {};
+        res.headers.forEach((value, key) => {
+          headers[key] = value;
+        });
+        return {
+          status: res.status,
+          statusText: res.statusText,
+          headers,
+          bodyBase64: buf.toString('base64'),
+        };
+      } finally {
+        clearTimeout(timer);
+      }
     }
 
     throw Object.assign(new Error(`Unsupported workbench host service: ${service}`), {

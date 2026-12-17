@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { ZipArchive } from 'archiver';
 import { createWriteStream } from 'node:fs';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   DatasetDescriptorSchema,
   DatasetRelationSchema,
@@ -15,11 +15,13 @@ import {
   type DataCatalog,
 } from '../src/workbench/contracts.js';
 import {
+  SEEDAPP_PREBUILT_BUNDLE_FILE,
   bootstrapWorkbench,
   generateWorkbenchAppFiles,
   inspectSeedAppArchive,
   packWorkbenchApp,
   verifyWorkbenchApp,
+  type FetchLike,
 } from '../src/workbench/tools.mjs';
 
 const tempDirs: string[] = [];
@@ -925,5 +927,225 @@ export default function App() {
         }),
       ).toThrow();
     }
+  });
+
+  it('packs prebuiltBundle in .seedapp and reuses it completely offline without invoking fetchImpl', async () => {
+    const root = await makeTempDir('seed-app-prebuilt-offline-');
+    await bootstrapWorkbench({ rootDir: root });
+    const appDir = join(root, 'apps', 'excel-offline-app');
+    await mkdir(appDir, { recursive: true });
+    await writeFile(
+      join(appDir, 'meta.json'),
+      JSON.stringify({
+        id: 'excel-offline-app',
+        name: 'Excel Offline App',
+        dependencies: { exceljs: '4.4.0' },
+      }),
+      'utf8',
+    );
+    await writeFile(
+      join(appDir, 'App.tsx'),
+      `import ExcelJS from 'exceljs';\nexport default function App() { return <div>{String(Boolean(ExcelJS))}</div>; }\n`,
+      'utf8',
+    );
+
+    const archivePath = join(root, 'excel-offline-app.seedapp');
+    const packed = await packWorkbenchApp({
+      sourceDir: appDir,
+      outputFile: archivePath,
+      prebuiltBundle: {
+        bundleJs: 'export default function App(){return null;}',
+        appCss: '.offline-ok{color:green}',
+        bundleHash: 'abc12345deadbeef',
+      },
+    });
+    expect(packed.hasPrebuiltBundle).toBe(true);
+    expect(packed.files).not.toContain(SEEDAPP_PREBUILT_BUNDLE_FILE);
+    expect(packed.files).toEqual(['App.tsx', 'meta.json']);
+
+    const extractDir = join(root, 'extract-offline');
+    const offlineFetch = vi.fn<FetchLike>(async () => {
+      throw new Error('offline-no-network');
+    });
+    const inspected = await inspectSeedAppArchive({
+      archivePath,
+      extractDir,
+      workbenchRoot: root,
+      fetchImpl: offlineFetch,
+    });
+    expect(inspected.ok).toBe(true);
+    expect(offlineFetch).not.toHaveBeenCalled();
+    expect(inspected.prebuiltBundle).toEqual({
+      bundleJs: 'export default function App(){return null;}',
+      appCss: '.offline-ok{color:green}',
+      bundleHash: 'abc12345deadbeef',
+    });
+    expect(inspected.files).toEqual(['App.tsx', 'meta.json']);
+    expect(inspected.rejectedFiles).toEqual([]);
+    expect(existsSync(join(extractDir, SEEDAPP_PREBUILT_BUNDLE_FILE))).toBe(false);
+  });
+
+  it('drops tampered prebuiltBundle on sourceTreeHash mismatch and falls back to fetchImpl dependency resolution', async () => {
+    const root = await makeTempDir('seed-app-prebuilt-tamper-');
+    await bootstrapWorkbench({ rootDir: root });
+    const appDir = join(root, 'apps', 'tamper-app');
+    await mkdir(appDir, { recursive: true });
+    const metaJson = JSON.stringify({
+      id: 'tamper-app',
+      name: 'Tamper App',
+      dependencies: { exceljs: '4.4.0' },
+    });
+    await writeFile(join(appDir, 'meta.json'), metaJson, 'utf8');
+    await writeFile(
+      join(appDir, 'App.tsx'),
+      `import ExcelJS from 'exceljs';\nexport default function App() { return <div>{String(Boolean(ExcelJS))}</div>; }\n`,
+      'utf8',
+    );
+
+    // Craft an archive whose App.tsx differs from the sourceTreeHash recorded in .seedapp-bundle.json
+    const tamperedArchivePath = join(root, 'tampered.seedapp');
+    await new Promise<void>((resolve, reject) => {
+      const out = createWriteStream(tamperedArchivePath);
+      const zip = new ZipArchive({ zlib: { level: 9 } });
+      out.on('close', () => resolve());
+      out.on('error', reject);
+      zip.on('error', reject);
+      zip.pipe(out);
+      zip.append(metaJson, { name: 'meta.json' });
+      zip.append(
+        `import ExcelJS from 'exceljs';\nexport default function App() { return <div>MODIFIED {String(Boolean(ExcelJS))}</div>; }\n`,
+        { name: 'App.tsx' },
+      );
+      zip.append(
+        JSON.stringify({
+          version: 1,
+          bundleJs: 'console.log("stale");',
+          appCss: '',
+          bundleHash: 'stale001',
+          sourceTreeHash: '0000000000000000000000000000000000000000000000000000000000000000',
+        }),
+        { name: SEEDAPP_PREBUILT_BUNDLE_FILE },
+      );
+      void zip.finalize();
+    });
+
+    const spyFetch = vi.fn<FetchLike>(async () => {
+      throw new Error('fetch-invoked-for-fallback');
+    });
+    const inspected = await inspectSeedAppArchive({
+      archivePath: tamperedArchivePath,
+      extractDir: join(root, 'extract-tamper'),
+      workbenchRoot: root,
+      fetchImpl: spyFetch,
+    });
+    expect(inspected.ok).toBe(false);
+    expect(inspected.prebuiltBundle).toBeUndefined();
+    expect(spyFetch).toHaveBeenCalled();
+    expect(inspected.issues).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          stage: 'bundle',
+          severity: 'error',
+          file: 'meta.json',
+        }),
+      ]),
+    );
+  });
+
+  it('never bypasses static security checks even with a valid sourceTreeHash-matched prebuiltBundle', async () => {
+    const root = await makeTempDir('seed-app-prebuilt-security-');
+    await bootstrapWorkbench({ rootDir: root });
+    const appDir = join(root, 'apps', 'unsafe-prebuilt-app');
+    await mkdir(appDir, { recursive: true });
+    await writeFile(
+      join(appDir, 'meta.json'),
+      JSON.stringify({
+        id: 'unsafe-prebuilt-app',
+        name: 'Unsafe Prebuilt App',
+        dependencies: { exceljs: '4.4.0' },
+      }),
+      'utf8',
+    );
+    await writeFile(
+      join(appDir, 'App.tsx'),
+      `import evil from 'undeclared-pkg';\nexport default function App() { return <div>{String(evil)}</div>; }\n`,
+      'utf8',
+    );
+
+    const archivePath = join(root, 'unsafe-prebuilt.seedapp');
+    const packed = await packWorkbenchApp({
+      sourceDir: appDir,
+      outputFile: archivePath,
+      prebuiltBundle: {
+        bundleJs: 'console.log("should-not-pass");',
+        appCss: '',
+      },
+    });
+    expect(packed.hasPrebuiltBundle).toBe(true);
+
+    const inspected = await inspectSeedAppArchive({
+      archivePath,
+      extractDir: join(root, 'extract-unsafe'),
+      workbenchRoot: root,
+    });
+    expect(inspected.ok).toBe(false);
+    expect(inspected.prebuiltBundle).toBeUndefined();
+    expect(inspected.issues).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          stage: 'security',
+          severity: 'error',
+        }),
+      ]),
+    );
+  });
+
+  it('passes custom fetchImpl to ensureAppDependencies for legacy source-only .seedapp archives', async () => {
+    const root = await makeTempDir('seed-app-legacy-fetch-');
+    await bootstrapWorkbench({ rootDir: root });
+    const appDir = join(root, 'apps', 'legacy-deps-app');
+    await mkdir(appDir, { recursive: true });
+    await writeFile(
+      join(appDir, 'meta.json'),
+      JSON.stringify({
+        id: 'legacy-deps-app',
+        name: 'Legacy Deps App',
+        dependencies: { exceljs: '4.4.0' },
+      }),
+      'utf8',
+    );
+    await writeFile(
+      join(appDir, 'App.tsx'),
+      `import ExcelJS from 'exceljs';\nexport default function App() { return <div>{String(Boolean(ExcelJS))}</div>; }\n`,
+      'utf8',
+    );
+
+    const archivePath = join(root, 'legacy-deps.seedapp');
+    const packed = await packWorkbenchApp({
+      sourceDir: appDir,
+      outputFile: archivePath,
+    });
+    expect(packed.hasPrebuiltBundle).toBe(false);
+
+    const proxyFetch = vi.fn<FetchLike>(async () => {
+      throw new Error('custom-proxy-fetch-sentinel');
+    });
+    const inspected = await inspectSeedAppArchive({
+      archivePath,
+      extractDir: join(root, 'extract-legacy'),
+      workbenchRoot: root,
+      fetchImpl: proxyFetch,
+    });
+    expect(inspected.ok).toBe(false);
+    expect(proxyFetch).toHaveBeenCalled();
+    expect(inspected.issues).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          stage: 'bundle',
+          severity: 'error',
+          message: expect.stringContaining('custom-proxy-fetch-sentinel'),
+        }),
+      ]),
+    );
   });
 });

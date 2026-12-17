@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { createWriteStream } from 'node:fs';
 import { createRequire } from 'node:module';
 import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises';
@@ -11,8 +12,20 @@ import {
   type WorkbenchAppMeta,
   type WorkbenchVerifyIssue,
 } from './contracts.js';
-import { ensureAppDependencies } from './packages.mjs';
+import { ensureAppDependencies, type FetchLike } from './packages.mjs';
 import { verifyWorkbenchApp } from './verify.mjs';
+
+export const SEEDAPP_PREBUILT_BUNDLE_FILE = '.seedapp-bundle.json';
+
+export type SeedAppPrebuiltBundleInput = {
+  bundleJs: string;
+  appCss: string;
+  bundleHash?: string;
+};
+
+export type SeedAppArchiveInspectionResult = SeedAppImportInspection & {
+  prebuiltBundle?: SeedAppPrebuiltBundleInput;
+};
 
 const require = createRequire(import.meta.url);
 type ZipArchiveInstance = {
@@ -35,7 +48,51 @@ const unzipper = ('Open' in rawUnzipper ? rawUnzipper : rawUnzipper.default!) as
 
 const ALLOWED_ARCHIVE_EXTENSIONS = new Set(['.json', '.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.css', '.md']);
 const MAX_ARCHIVE_FILES = 100;
-const MAX_ARCHIVE_BYTES = 5 * 1024 * 1024;
+const MAX_SOURCE_BYTES = 5 * 1024 * 1024;
+const MAX_PREBUILT_BUNDLE_JS_BYTES = 8 * 1024 * 1024;
+const MAX_PREBUILT_BUNDLE_CSS_BYTES = 2 * 1024 * 1024;
+const MAX_PREBUILT_BUNDLE_FILE_BYTES = 12 * 1024 * 1024;
+const MAX_ARCHIVE_BYTES = 16 * 1024 * 1024;
+
+function computeArchiveSourceTreeHash(files: Record<string, string>): string {
+  const normalized: Record<string, string> = {};
+  for (const [rawPath, content] of Object.entries(files)) {
+    const clean = rawPath.replace(/\\/g, '/').replace(/^\/+/, '').trim();
+    if (!clean) continue;
+    normalized[clean] = content;
+  }
+  const sortedKeys = Object.keys(normalized).sort((a, b) => a.localeCompare(b));
+  const canonical = sortedKeys.map((key) => `${key}\0${normalized[key]}`).join('\n---\n');
+  return createHash('sha256').update(canonical).digest('hex');
+}
+
+function parsePrebuiltBundlePayload(
+  rawBuffer: Buffer,
+  expectedSourceTreeHash: string,
+): SeedAppPrebuiltBundleInput | undefined {
+  if (rawBuffer.byteLength > MAX_PREBUILT_BUNDLE_FILE_BYTES) return undefined;
+  try {
+    const parsed = JSON.parse(rawBuffer.toString('utf8')) as Record<string, unknown>;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return undefined;
+    if (parsed.version !== 1) return undefined;
+    if (typeof parsed.bundleJs !== 'string' || !parsed.bundleJs.trim()) return undefined;
+    if (typeof parsed.appCss !== 'string') return undefined;
+    if (Buffer.byteLength(parsed.bundleJs, 'utf8') > MAX_PREBUILT_BUNDLE_JS_BYTES) return undefined;
+    if (Buffer.byteLength(parsed.appCss, 'utf8') > MAX_PREBUILT_BUNDLE_CSS_BYTES) return undefined;
+    if (typeof parsed.sourceTreeHash !== 'string' || parsed.sourceTreeHash !== expectedSourceTreeHash) {
+      return undefined;
+    }
+    const bundleHash =
+      typeof parsed.bundleHash === 'string' && parsed.bundleHash.trim() ? parsed.bundleHash.trim() : undefined;
+    return {
+      bundleJs: parsed.bundleJs,
+      appCss: parsed.appCss,
+      ...(bundleHash ? { bundleHash } : {}),
+    };
+  } catch {
+    return undefined;
+  }
+}
 
 function isSafeArchivePath(entryPath: string): boolean {
   const normalized = posix.normalize(entryPath.replace(/\\/g, '/'));
@@ -69,7 +126,8 @@ export async function packWorkbenchApp(input: {
   sourceDir: string;
   outputFile: string;
   extraFiles?: Record<string, string>;
-}): Promise<{ outputFile: string; files: string[]; meta: WorkbenchAppMeta }> {
+  prebuiltBundle?: SeedAppPrebuiltBundleInput;
+}): Promise<{ outputFile: string; files: string[]; meta: WorkbenchAppMeta; hasPrebuiltBundle: boolean }> {
   const rawMeta = await readFile(join(input.sourceDir, 'meta.json'), 'utf8');
   const meta = WorkbenchAppMetaSchema.parse(JSON.parse(rawMeta));
   const diskFiles = await walkPackableFiles(input.sourceDir);
@@ -81,11 +139,56 @@ export async function packWorkbenchApp(input: {
   if (input.extraFiles) {
     for (const [rawRel, content] of Object.entries(input.extraFiles)) {
       const normalized = posix.normalize(rawRel.replace(/\\/g, '/').replace(/^\/+/, ''));
-      if (!normalized || diskSet.has(normalized) || !isSafeArchivePath(normalized)) continue;
+      if (
+        !normalized ||
+        normalized === SEEDAPP_PREBUILT_BUNDLE_FILE ||
+        diskSet.has(normalized) ||
+        !isSafeArchivePath(normalized)
+      ) {
+        continue;
+      }
       diskSet.add(normalized);
       resolvedExtras.push({ name: normalized, content });
     }
   }
+
+  let prebuiltPayload: string | undefined;
+  const candidate = input.prebuiltBundle;
+  if (
+    candidate &&
+    typeof candidate.bundleJs === 'string' &&
+    candidate.bundleJs.trim() &&
+    typeof candidate.appCss === 'string' &&
+    Buffer.byteLength(candidate.bundleJs, 'utf8') <= MAX_PREBUILT_BUNDLE_JS_BYTES &&
+    Buffer.byteLength(candidate.appCss, 'utf8') <= MAX_PREBUILT_BUNDLE_CSS_BYTES
+  ) {
+    const sourceMap: Record<string, string> = {};
+    for (const rel of diskFiles) {
+      sourceMap[rel] = await readFile(join(input.sourceDir, rel), 'utf8');
+    }
+    for (const extra of resolvedExtras) {
+      sourceMap[extra.name] = extra.content;
+    }
+    const sourceTreeHash = computeArchiveSourceTreeHash(sourceMap);
+    const bundleHash =
+      typeof candidate.bundleHash === 'string' && candidate.bundleHash.trim()
+        ? candidate.bundleHash.trim()
+        : createHash('sha256')
+            .update(`${candidate.bundleJs}\n${candidate.appCss}`)
+            .digest('hex')
+            .slice(0, 16);
+    const serialized = JSON.stringify({
+      version: 1,
+      bundleJs: candidate.bundleJs,
+      appCss: candidate.appCss,
+      bundleHash,
+      sourceTreeHash,
+    });
+    if (Buffer.byteLength(serialized, 'utf8') <= MAX_PREBUILT_BUNDLE_FILE_BYTES) {
+      prebuiltPayload = serialized;
+    }
+  }
+
   const files = [...diskSet].sort();
   await mkdir(dirname(input.outputFile), { recursive: true });
   await new Promise<void>((resolve, reject) => {
@@ -101,9 +204,17 @@ export async function packWorkbenchApp(input: {
     for (const extra of resolvedExtras) {
       archive.append(extra.content, { name: extra.name });
     }
+    if (prebuiltPayload !== undefined) {
+      archive.append(prebuiltPayload, { name: SEEDAPP_PREBUILT_BUNDLE_FILE });
+    }
     void archive.finalize();
   });
-  return { outputFile: input.outputFile, files, meta };
+  return {
+    outputFile: input.outputFile,
+    files,
+    meta,
+    hasPrebuiltBundle: prebuiltPayload !== undefined,
+  };
 }
 
 /**
@@ -116,10 +227,13 @@ export async function inspectSeedAppArchive(input: {
   extractDir: string;
   workbenchRoot: string;
   catalog?: DataCatalog | null;
-}): Promise<SeedAppImportInspection> {
+  fetchImpl?: FetchLike;
+}): Promise<SeedAppArchiveInspectionResult> {
   const issues: WorkbenchVerifyIssue[] = [];
   const acceptedFiles: string[] = [];
   const rejectedFiles: string[] = [];
+  const sourceContents: Record<string, string> = {};
+  let rawPrebuiltBundle: Buffer | undefined;
 
   const fileStat = await stat(input.archivePath);
   if (!fileStat.isFile() || fileStat.size > MAX_ARCHIVE_BYTES) {
@@ -129,17 +243,24 @@ export async function inspectSeedAppArchive(input: {
       rejectedFiles: [],
       requestedDatasets: [],
       requestedCapabilities: [],
-      issues: [{ stage: 'security', severity: 'error', message: 'Archive is missing or exceeds the 5 MiB limit.' }],
+      issues: [{ stage: 'security', severity: 'error', message: 'Archive is missing or exceeds the 16 MiB limit.' }],
     };
   }
 
   const directory = await unzipper.Open.file(input.archivePath);
-  let totalBytes = 0;
+  let totalSourceBytes = 0;
   await mkdir(input.extractDir, { recursive: true });
 
   for (const entry of directory.files) {
     if (entry.type !== 'File') continue;
     const rel = entry.path.replace(/\\/g, '/').replace(/^\.\//, '');
+    if (rel === SEEDAPP_PREBUILT_BUNDLE_FILE) {
+      const bundleBuf = await entry.buffer();
+      if (!rawPrebuiltBundle && bundleBuf.byteLength <= MAX_PREBUILT_BUNDLE_FILE_BYTES) {
+        rawPrebuiltBundle = bundleBuf;
+      }
+      continue;
+    }
     if (!isSafeArchivePath(rel)) {
       rejectedFiles.push(rel);
       continue;
@@ -149,14 +270,15 @@ export async function inspectSeedAppArchive(input: {
       break;
     }
     const content = await entry.buffer();
-    totalBytes += content.byteLength;
-    if (totalBytes > MAX_ARCHIVE_BYTES) {
-      issues.push({ stage: 'security', severity: 'error', message: 'Uncompressed archive exceeds 5 MiB.' });
+    totalSourceBytes += content.byteLength;
+    if (totalSourceBytes > MAX_SOURCE_BYTES) {
+      issues.push({ stage: 'security', severity: 'error', message: 'Uncompressed archive source exceeds 5 MiB.' });
       break;
     }
     const dest = join(input.extractDir, rel);
     await mkdir(dirname(dest), { recursive: true });
     await writeFile(dest, content);
+    sourceContents[rel] = content.toString('utf8');
     acceptedFiles.push(rel);
   }
 
@@ -183,14 +305,20 @@ export async function inspectSeedAppArchive(input: {
     });
   }
 
+  const extractedSourceTreeHash = computeArchiveSourceTreeHash(sourceContents);
+  const prebuiltBundle = rawPrebuiltBundle
+    ? parsePrebuiltBundlePayload(rawPrebuiltBundle, extractedSourceTreeHash)
+    : undefined;
+
   if (meta && !issues.some((issue) => issue.severity === 'error')) {
     let pkgPaths: { nodeModulesDir: string; fallbackDtsPath: string } | undefined;
-    if (meta.dependencies && Object.keys(meta.dependencies).length > 0) {
+    if (!prebuiltBundle && meta.dependencies && Object.keys(meta.dependencies).length > 0) {
       try {
         const ensured = await ensureAppDependencies({
           workbenchRoot: input.workbenchRoot,
           appId: meta.id,
           dependencies: meta.dependencies,
+          ...(input.fetchImpl ? { fetchImpl: input.fetchImpl } : {}),
         });
         pkgPaths = {
           nodeModulesDir: ensured.nodeModulesDir,
@@ -212,19 +340,25 @@ export async function inspectSeedAppArchive(input: {
         sourceDir: input.extractDir,
         catalog: input.catalog,
         runTypecheck: false,
-        ...(pkgPaths ? { nodeModulesDir: pkgPaths.nodeModulesDir, fallbackDtsPath: pkgPaths.fallbackDtsPath } : {}),
+        ...(prebuiltBundle
+          ? { prebuiltBundle }
+          : pkgPaths
+            ? { nodeModulesDir: pkgPaths.nodeModulesDir, fallbackDtsPath: pkgPaths.fallbackDtsPath }
+            : {}),
       });
       issues.push(...verified.result.issues);
     }
   }
 
+  const ok = Boolean(meta && !issues.some((issue) => issue.severity === 'error'));
   return {
-    ok: Boolean(meta && !issues.some((issue) => issue.severity === 'error')),
+    ok,
     ...(meta ? { meta } : {}),
     files: acceptedFiles.sort(),
     rejectedFiles: rejectedFiles.sort(),
     requestedDatasets: meta?.datasets ?? [],
     requestedCapabilities: meta?.capabilities ?? [],
+    ...(ok && prebuiltBundle ? { prebuiltBundle } : {}),
     issues,
   };
 }
