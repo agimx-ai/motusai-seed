@@ -107,7 +107,7 @@ function PropertyRow({
   children: ReactNode;
 }) {
   return (
-    <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 px-3.5 py-2.5 text-xs leading-[18px]">
+    <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 px-3.5 py-2 text-xs leading-[18px]">
       <span className="shrink-0 text-muted-foreground">{label}</span>
       <div className="min-w-0 max-w-full text-right text-foreground">{children}</div>
     </div>
@@ -170,7 +170,7 @@ function WorkbenchPropertiesSkeleton({
       </div>
       <div className="divide-y divide-border/50 overflow-hidden rounded-[12px] border border-border/60 bg-muted/40 dark:bg-white/[0.035]">
         {rows.map(([lw, vw], idx) => (
-          <div key={idx} className="flex items-center justify-between gap-4 px-3.5 py-2.5">
+          <div key={idx} className="flex items-center justify-between gap-4 px-3.5 py-2">
             <SkeletonBar className={`h-3 rounded-full ${lw}`} delayMs={nextDelay()} />
             <SkeletonBar className={`h-3.5 rounded-full ${vw}`} delayMs={nextDelay()} />
           </div>
@@ -185,7 +185,7 @@ function WorkbenchPropertiesSkeleton({
       aria-busy="true"
       aria-label={loadingLabel}
       data-slot="workbench-properties-skeleton"
-      className="space-y-4 select-none"
+      className="space-y-3.5 select-none"
     >
       {showOwnership &&
         renderSection([
@@ -427,19 +427,38 @@ export function WorkbenchPropertiesDialog({
     >
       <DialogContent
         hideClose
-        className="flex max-h-[min(560px,82vh)] max-w-[460px] flex-col gap-0 overflow-hidden rounded-[18px] bg-card p-0 shadow-2xl"
+        className="flex max-h-[min(620px,84vh)] max-w-[460px] flex-col gap-0 overflow-hidden rounded-[18px] bg-card p-0 shadow-2xl"
         onOpenAutoFocus={(event) => {
           event.preventDefault();
         }}
       >
-        <div className="flex shrink-0 items-center justify-between gap-3 border-b border-border/70 px-5 py-3.5">
-          <div className="flex min-w-0 flex-1 items-center gap-2.5">
-            <span className="grid size-8 shrink-0 place-items-center rounded-[9px] bg-muted/80 text-muted-foreground">
-              <AppIcon size={17} strokeWidth={1.65} aria-hidden="true" />
+        <div
+          className={`flex shrink-0 ${description ? 'items-start' : 'items-center'} justify-between gap-3 px-5 pt-5 pb-3`}
+        >
+          <div className={`flex min-w-0 flex-1 ${description ? 'items-start' : 'items-center'} gap-3`}>
+            <span className="grid size-9 shrink-0 place-items-center rounded-[10px] bg-muted/80 text-muted-foreground">
+              <AppIcon size={18} strokeWidth={1.65} aria-hidden="true" />
             </span>
-            <DialogTitle className="m-0 min-w-0 truncate text-[15px] font-semibold leading-5 tracking-[-0.2px] text-foreground">
-              {app.name}
-            </DialogTitle>
+            <div className="min-w-0 flex-1">
+              <DialogTitle
+                title={app.name}
+                className="m-0 min-w-0 truncate text-[15px] font-semibold leading-5 tracking-[-0.2px] text-foreground"
+              >
+                {app.name}
+              </DialogTitle>
+              {description ? (
+                <DialogDescription
+                  title={description}
+                  className="mt-0.5 line-clamp-2 break-words text-xs leading-[17px] text-muted-foreground"
+                >
+                  {description}
+                </DialogDescription>
+              ) : (
+                <DialogDescription className="sr-only">
+                  {t('workbench.propertiesModal.title', '工作台属性')}
+                </DialogDescription>
+              )}
+            </div>
           </div>
           <button
             type="button"
@@ -451,16 +470,7 @@ export function WorkbenchPropertiesDialog({
           </button>
         </div>
 
-        <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
-          {description ? (
-            <DialogDescription className="mb-3.5 px-1 break-words text-xs leading-[19px] text-muted-foreground">
-              {description}
-            </DialogDescription>
-          ) : (
-            <DialogDescription className="sr-only">
-              {t('workbench.propertiesModal.title', '工作台属性')}
-            </DialogDescription>
-          )}
+        <div className="min-h-0 flex-1 overflow-y-auto px-5 pt-2 pb-5">
           {showSkeleton ? (
             <WorkbenchPropertiesSkeleton
               showOwnership={showOwnershipSection}
@@ -468,7 +478,7 @@ export function WorkbenchPropertiesDialog({
               loadingLabel={t('workbench.propertiesModal.loadingDependencies', '正在读取运行依赖…')}
             />
           ) : (
-            <div className="space-y-4">
+            <div className="space-y-3.5">
               {showOwnershipSection && (
                 <PropertySection title={t('workbench.propertiesModal.sectionOwnership', '归属与来源')}>
                   {cloud && (
