@@ -4,6 +4,7 @@ import {
   type DataCatalog,
   type WorkbenchAppMeta,
   type WorkbenchTemplateId,
+  type WorkbenchThemeBinding,
 } from './contracts.js';
 
 export type CreateAppTemplateInput = {
@@ -17,6 +18,7 @@ export type CreateAppTemplateInput = {
   capabilities?: string[];
   minSeedVersion?: string;
   refreshSeconds?: number;
+  theme?: WorkbenchThemeBinding;
   catalog?: DataCatalog | null;
 };
 
@@ -920,6 +922,7 @@ export function generateWorkbenchAppFiles(input: CreateAppTemplateInput): Genera
       : {}),
     capabilities: input.capabilities ?? [],
     ...(input.refreshSeconds !== undefined ? { refreshSeconds: input.refreshSeconds } : {}),
+    ...(input.theme && input.theme.kind !== 'follow-app' ? { theme: input.theme } : {}),
   });
 
   if (input.catalog && meta.datasets.length) {

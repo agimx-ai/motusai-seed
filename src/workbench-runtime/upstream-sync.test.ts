@@ -221,4 +221,66 @@ describe('workbench upstream-sync planner', () => {
       'src/removed.ts',
     ]);
   });
+
+  it('ignores fork-local theme edits in upstream conflict detection and preserves fork theme during meta merge', () => {
+    const baseMeta = JSON.stringify({
+      id: 'epl-planning',
+      name: 'EPL 排产',
+      description: '旧描述',
+      datasets: ['ds_a'],
+      theme: { kind: 'plugin', pluginId: 'com.motusai.theme.studio', themeId: 'warm-paper' },
+    });
+    const forkLocalMeta = JSON.stringify({
+      id: 'epl-planning-fork',
+      name: 'EPL 排产 (Fork)',
+      description: '旧描述',
+      datasets: ['ds_a'],
+      theme: { kind: 'plugin', pluginId: 'com.motusai.theme.studio', themeId: 'tokyo-night' },
+    });
+    const upstreamMeta = JSON.stringify({
+      id: 'epl-planning',
+      name: 'EPL 排产',
+      description: '新描述',
+      datasets: ['ds_a', 'ds_b'],
+      theme: { kind: 'plugin', pluginId: 'com.motusai.theme.studio', themeId: 'sage-garden' },
+    });
+
+    expect(normalizeMetaForUpstreamCompare(baseMeta)).toBe(normalizeMetaForUpstreamCompare(forkLocalMeta));
+
+    const plan = planUpstreamSync({
+      diff: makeBaseDiff({
+        overlapping_files: ['meta.json'],
+        file_comparisons: [
+          { path: 'meta.json', upstream_status: 'modified', local_status: 'modified', overlapping: true },
+        ],
+        base_files: { 'meta.json': baseMeta },
+        local_files: { 'meta.json': forkLocalMeta },
+        upstream_files: { 'meta.json': upstreamMeta },
+      }),
+      localDiskFiles: { 'meta.json': forkLocalMeta },
+      localAppId: 'epl-planning-fork',
+      localAppName: 'EPL 排产 (Fork)',
+    });
+
+    expect(plan.conflictFiles).toEqual([]);
+    const mergedMeta = JSON.parse(plan.autoApplyFiles['meta.json']!) as Record<string, unknown>;
+    expect(mergedMeta.id).toBe('epl-planning-fork');
+    expect(mergedMeta.name).toBe('EPL 排产 (Fork)');
+    expect(mergedMeta.description).toBe('新描述');
+    expect(mergedMeta.datasets).toEqual(['ds_a', 'ds_b']);
+    expect(mergedMeta.theme).toEqual({
+      kind: 'plugin',
+      pluginId: 'com.motusai.theme.studio',
+      themeId: 'tokyo-night',
+    });
+
+    const explicitMerged = JSON.parse(
+      mergeUpstreamMetaJson(forkLocalMeta, upstreamMeta, 'epl-planning-fork', 'EPL 排产 (Fork)'),
+    ) as Record<string, unknown>;
+    expect(explicitMerged.theme).toEqual({
+      kind: 'plugin',
+      pluginId: 'com.motusai.theme.studio',
+      themeId: 'tokyo-night',
+    });
+  });
 });

@@ -27,7 +27,7 @@ export const WORKBENCH_AGENTS_MD = `# MotusAI Seed 个人工作台微应用开�
 - \`_runtime/\`：平台托管契约（**严格只读**），包含 React / SDK / \`@workbench/ui\` 类型声明、UI 组件清单、已授权插件能力与企业数据集目录（\`data-catalog.md\`）。
 - \`workbench.json\`：工作台全局索引与云端绑定元数据（由平台管理）。
 - \`apps/<appId>/\`：独立微应用目录，每个应用自带独立版本库与本地存储：
-  - 前端源码：\`meta.json\`、\`App.tsx\`、\`i18n.ts\`、\`locales/*.json\`、模块化子组件 \`components/*.tsx\`。
+  - 前端源码：\`meta.json\`、\`App.tsx\`、\`i18n.ts\`、\`locales/*.json\`、模块化子组件 \`components/*.tsx\`。其中 \`meta.json\` 的可选 \`theme\` 字段保存工作台主题插件引用（\`{ kind: 'plugin', pluginId, themeId }\`），由宿主在创建/切换主题时自动同步并随 \`.seedapp\`、云端发布/分享与 Fork 流转（不打包主题文件，未安装对应主题插件时自动回退跟随客户端默认主题）；编辑 \`meta.json\` 时不要手动删除或篡改 \`theme\` 字段（宿主写入暂存区时也会自动保留）。
   - 服务端云函数（按需存在）：\`functions/<slug>/\`（\`function.json\`、\`index.ts\` 及子模块），不参与浏览器前端打包，由 \`workbench_verify\` 统一做 TypeScript 类型检查，并随应用 Git 提交、\`.seedapp\` 与 Fork 同步流转。
   - 私有业务表结构（按需随 \`.seedapp\` 导出/导入，不含业务数据）：\`collections/<slug>.json\`，导入时自动在目标工作台建表或非破坏性增量同步。
   - 独立版本库：\`apps/<appId>/.git\`、\`.gitignore\`。

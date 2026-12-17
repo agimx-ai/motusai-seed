@@ -150,9 +150,10 @@ export async function packWorkbenchApp(input: {
   sourceDir: string;
   outputFile: string;
   extraFiles?: Record<string, string>;
+  overrideFiles?: Record<string, string>;
   prebuiltBundle?: SeedAppPrebuiltBundleInput;
 }): Promise<{ outputFile: string; files: string[]; meta: WorkbenchAppMeta; hasPrebuiltBundle: boolean }> {
-  const rawMeta = await readFile(join(input.sourceDir, 'meta.json'), 'utf8');
+  const rawMeta = input.overrideFiles?.['meta.json'] ?? (await readFile(join(input.sourceDir, 'meta.json'), 'utf8'));
   const meta = WorkbenchAppMetaSchema.parse(JSON.parse(rawMeta));
   const diskFiles = await walkPackableFiles(input.sourceDir);
   if (!diskFiles.includes('meta.json') || !diskFiles.includes('App.tsx')) {
@@ -188,7 +189,10 @@ export async function packWorkbenchApp(input: {
   ) {
     const sourceMap: Record<string, string> = {};
     for (const rel of diskFiles) {
-      sourceMap[rel] = await readFile(join(input.sourceDir, rel), 'utf8');
+      sourceMap[rel] =
+        input.overrideFiles && Object.prototype.hasOwnProperty.call(input.overrideFiles, rel)
+          ? input.overrideFiles[rel]!
+          : await readFile(join(input.sourceDir, rel), 'utf8');
     }
     for (const extra of resolvedExtras) {
       sourceMap[extra.name] = extra.content;
@@ -223,7 +227,11 @@ export async function packWorkbenchApp(input: {
     archive.on('error', reject);
     archive.pipe(output);
     for (const rel of diskFiles) {
-      archive.file(join(input.sourceDir, rel), { name: rel });
+      if (input.overrideFiles && Object.prototype.hasOwnProperty.call(input.overrideFiles, rel)) {
+        archive.append(input.overrideFiles[rel]!, { name: rel });
+      } else {
+        archive.file(join(input.sourceDir, rel), { name: rel });
+      }
     }
     for (const extra of resolvedExtras) {
       archive.append(extra.content, { name: extra.name });

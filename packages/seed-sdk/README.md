@@ -1837,6 +1837,7 @@ await buildTheme({
 - 若主题 CSS 引用本地字体或背景图片，请将资产文件纳入 `resources` 并使用相对路径引用（`url("../assets/...")`）。
 - 单份 CSS 限制 `1 MB`，包内全部 CSS 总计限制 `4 MB`；开发实时热重载同样使用 `npx seed-plugin dev`。
 - 每套主题款式可通过可选字段 `scope` 指定作用范围：`app`（默认，全局客户端外壳 + 工作台默认继承色板）或 `workbench`（仅注入工作台微应用沙盒，并可附带结构化 `workbench` 外观字段：`surface` / `density` / `radius` / `accentStyle` / `typography` / `chartColors`）。
+- 工作台选用的插件主题（`{ kind: "plugin", pluginId, themeId }`）会自动记录在工作台 `meta.json` 的可选 `theme` 字段中，随 `.seedapp` 导入导出与云端分享/Fork 流转；不会把主题插件或 CSS 打包进工作台，接收方已安装对应主题插件时自动生效，未安装时自动回退跟随客户端默认主题。
 
 ### 公开稳定 Theme Token
 
@@ -1885,7 +1886,7 @@ npx seed-workbench pack my-app ./dist/my-app.seedapp
      - 其他预置库：`react`、`react-dom`、`lucide-react`、`zod`、`i18next`、`react-i18next`
      - **禁止**在前端使用已废弃的旧钩子（`useTableQuery`、`useTableMutation`、`useDatasetQuery`、`useCloudCollection`、`useKvState`），也禁止直接 `import` `functions/` 下文件、导入 `@motus-ai/seed-sdk`、`node:*` 或 Node 原生包。
    - **服务端云函数（按需存在）**：`apps/<appId>/functions/<slug>/`（含 `index.ts`、子模块与可选 `function.json`）使用 `defineEdgeExtension`（导入自 `@motus-ai/edge-function-sdk`，在 Edge Worker+VM 隔离沙箱内执行 `endpoints` / `hooks` / `schedules`）；会被 `verifyWorkbenchApp` 统一做 TypeScript 严格检查，但**排除出**浏览器前端 Bundle 与 Tailwind CSS 扫描，前端统一通过 `useFunction(functionKey, action?)` 或 `edge.functions.invoke(...)` 调用。平台默认授予弹性算力（`300s` 超时 / `512 MB` 堆内存 / `10,000` 次数据调用）与默认开放的企业通知（`ctx.notify`）、侧边栏角标推送（`ctx.badge`）；外部 HTTP 请求（`ctx.http.fetch`）统一受 Edge 管理台「云函数 → 出网白名单」企业全局域名白名单管控（支持精确域名、`host:port` 与 `*.domain.com`，自动拦截云元数据地址）。
-4. 每次改动后运行 `npx seed-workbench verify <appId>`，确认退出码为 `0` 后再运行 `npx seed-workbench pack <appId>`（`packWorkbenchApp` 支持通过 `extraFiles` 合并云端水合的 `functions/<slug>/` 云函数及 `collections/<slug>.json` 私有表结构且本地文件优先，并支持通过 `prebuiltBundle` 附带绑定 `sourceTreeHash` 的 `.seedapp-bundle.json` 供离线零外网复用）。生成 `.seedapp` 后直接在 Seed 客户端「工作台 → 导入 `.seedapp`」或拖入侧边栏即可加载：`inspectSeedAppArchive` 支持透传系统代理 `fetchImpl` 并提取 `bundledCollections`，客户端导入弹窗会自动预检企业数据集可用性（`datasetStatuses`）与同组织冲突（默认另存为新副本，支持覆盖更新自有工作台，禁止覆盖他人分享的只读工作台），并在联网时自动建表/增量同步私有表结构、将硬编码的源工作台 `wb_<short8>.<slug>` 重写为可移植短名、清洗跨组织失效的 `datasetProviders` 以及同步 `functions/<slug>/` 到 Edge。
+4. 每次改动后运行 `npx seed-workbench verify <appId>`，确认退出码为 `0` 后再运行 `npx seed-workbench pack <appId>`（`packWorkbenchApp` 支持通过 `extraFiles` 合并云端水合的 `functions/<slug>/` 云函数及 `collections/<slug>.json` 私有表结构且本地文件优先，支持通过 `overrideFiles` 在不改写磁盘的情况下覆盖归档文件例如导出时同步 `meta.json` 中的 `theme` 主题绑定，并支持通过 `prebuiltBundle` 附带绑定 `sourceTreeHash` 的 `.seedapp-bundle.json` 供离线零外网复用）。生成 `.seedapp` 后直接在 Seed 客户端「工作台 → 导入 `.seedapp`」或拖入侧边栏即可加载：`inspectSeedAppArchive` 支持透传系统代理 `fetchImpl` 并提取 `bundledCollections`，客户端导入弹窗会自动预检企业数据集可用性（`datasetStatuses`）与同组织冲突（默认另存为新副本，支持覆盖更新自有工作台，禁止覆盖他人分享的只读工作台），并在联网时自动建表/增量同步私有表结构、将硬编码的源工作台 `wb_<short8>.<slug>` 重写为可移植短名、清洗跨组织失效的 `datasetProviders`、还原 `meta.json.theme`（未安装对应主题插件时静默回退跟随客户端默认主题）以及同步 `functions/<slug>/` 到 Edge；云端发布/分享与 Fork 同样通过 `meta.json.theme` 同步主题绑定。
 
 ### 工作台侧边栏图标角标（前端 `@workbench/sdk` + 服务端 `ctx.badge`）
 

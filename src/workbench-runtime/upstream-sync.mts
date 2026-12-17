@@ -73,6 +73,7 @@ export function normalizeMetaForUpstreamCompare(raw: string | undefined): string
     const clone = { ...(parsed as Record<string, unknown>) };
     delete clone.id;
     delete clone.name;
+    delete clone.theme;
     return JSON.stringify(sortJsonKeys(clone));
   } catch {
     return raw;
@@ -138,6 +139,9 @@ export function mergeUpstreamMetaJson(
     id: localAppId,
     name: resolvedName,
   };
+  if (Object.prototype.hasOwnProperty.call(localParsed, 'theme') && localParsed.theme !== undefined) {
+    merged.theme = localParsed.theme;
+  }
   if (hasDeps) {
     merged.dependencies = Object.fromEntries(
       Object.keys(mergedDeps)

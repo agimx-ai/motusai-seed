@@ -271,6 +271,19 @@ export const WORKBENCH_HOST_SHARED_PACKAGES = [
   '@motus-ai/workbench-sdk',
 ] as const;
 
+export const WorkbenchThemeBindingSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('follow-app') }).strict(),
+  z.object({ kind: z.literal('builtin'), styleId: z.string().regex(/^[a-z0-9][a-z0-9_-]{0,63}$/) }).strict(),
+  z
+    .object({
+      kind: z.literal('plugin'),
+      pluginId: z.string().regex(/^[a-z][a-z0-9-]*(?:\.[a-z0-9-]+)+$/),
+      themeId: z.string().regex(/^[a-z0-9][a-z0-9._-]{0,63}$/),
+    })
+    .strict(),
+]);
+export type WorkbenchThemeBinding = z.infer<typeof WorkbenchThemeBindingSchema>;
+
 export const WorkbenchAppMetaSchema = z.object({
   id: z.string().regex(WORKBENCH_APP_ID_REGEX, 'App id must be lowercase kebab-case (2-48 chars).'),
   name: z.string().trim().min(1).max(80),
@@ -291,21 +304,9 @@ export const WorkbenchAppMetaSchema = z.object({
     )
     .optional(),
   refreshSeconds: z.number().int().min(0).max(86_400).optional(),
+  theme: WorkbenchThemeBindingSchema.optional(),
 });
 export type WorkbenchAppMeta = z.infer<typeof WorkbenchAppMetaSchema>;
-
-export const WorkbenchThemeBindingSchema = z.discriminatedUnion('kind', [
-  z.object({ kind: z.literal('follow-app') }).strict(),
-  z.object({ kind: z.literal('builtin'), styleId: z.string().regex(/^[a-z0-9][a-z0-9_-]{0,63}$/) }).strict(),
-  z
-    .object({
-      kind: z.literal('plugin'),
-      pluginId: z.string().regex(/^[a-z][a-z0-9-]*(?:\.[a-z0-9-]+)+$/),
-      themeId: z.string().regex(/^[a-z0-9][a-z0-9._-]{0,63}$/),
-    })
-    .strict(),
-]);
-export type WorkbenchThemeBinding = z.infer<typeof WorkbenchThemeBindingSchema>;
 
 export const WorkbenchManifestFolderEntrySchema = z.object({
   id: z.string().regex(WORKBENCH_FOLDER_ID_REGEX),

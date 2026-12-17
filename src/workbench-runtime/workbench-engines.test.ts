@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   bootstrapWorkbench,
+  generateWorkbenchAppFiles,
   inspectSeedAppArchive,
   mergeMetaDependencies,
   packWorkbenchApp,
@@ -12,6 +13,8 @@ import {
   verifyWorkbenchApp,
   writeWorkbenchManifest,
 } from '@motus-ai/seed-sdk/workbench/tools';
+import type { WorkbenchThemeBinding } from '@motus-ai/seed-sdk/workbench/contracts';
+import { syncThemeInMetaJson } from './workbench-theme-sync.mjs';
 import { DatasetCachePolicyEnforcer } from './cache-policy.mjs';
 import {
   commitWorkbenchApp,
@@ -741,5 +744,67 @@ describe('workbench runtime engines (sqlite, git, cache_policy)', () => {
     expect(verified.artifacts?.bundleJs).toBe('export default function App(){return "ok";}');
     expect(verified.artifacts?.appCss).toBe('.renamed-ok{display:block}');
     expect(verified.artifacts?.bundleHash).toBe('feedface00112233');
+  });
+
+  it('persists theme in meta.json during scaffolding and overrideFiles pack without mutating disk or invalidating prebuiltBundle', async () => {
+    const root = await makeTempDir('wb-theme-');
+    await bootstrapWorkbench({ rootDir: root });
+    const expectedTheme: WorkbenchThemeBinding = {
+      kind: 'plugin',
+      pluginId: 'com.motusai.theme.studio',
+      themeId: 'tokyo-night',
+    };
+
+    const withTheme = generateWorkbenchAppFiles({
+      id: 'themed-app',
+      name: 'Themed App',
+      template: 'blank',
+      theme: expectedTheme,
+    });
+    expect(withTheme.meta.theme).toEqual(expectedTheme);
+    expect(JSON.parse(withTheme.files['meta.json']!).theme).toEqual(expectedTheme);
+
+    const followApp = generateWorkbenchAppFiles({
+      id: 'default-app',
+      name: 'Default App',
+      template: 'blank',
+      theme: { kind: 'follow-app' },
+    });
+    expect('theme' in (JSON.parse(followApp.files['meta.json']!) as Record<string, unknown>)).toBe(false);
+
+    // Simulate packing a legacy on-disk app whose meta.json does not yet carry theme, via overrideFiles
+    const legacyDir = join(root, 'apps', 'legacy-themed');
+    await mkdir(legacyDir, { recursive: true });
+    const originalMeta = `${JSON.stringify({ id: 'legacy-themed', name: 'Legacy App', workbenchApiVersion: 1 }, null, 2)}\n`;
+    await writeFile(join(legacyDir, 'meta.json'), originalMeta, 'utf8');
+    await writeFile(join(legacyDir, 'App.tsx'), 'export default function App() { return null; }\n', 'utf8');
+
+    const syncedMeta = syncThemeInMetaJson(originalMeta, expectedTheme);
+    expect(syncedMeta.changed).toBe(true);
+
+    const archivePath = join(root, 'legacy-themed.seedapp');
+    const packed = await packWorkbenchApp({
+      sourceDir: legacyDir,
+      outputFile: archivePath,
+      overrideFiles: { 'meta.json': syncedMeta.content },
+      prebuiltBundle: {
+        bundleJs: 'export default function App(){return "themed";}',
+        appCss: '.themed{color:red}',
+        bundleHash: '11223344aabbccdd',
+      },
+    });
+    expect(packed.meta.theme).toEqual(expectedTheme);
+    expect(packed.hasPrebuiltBundle).toBe(true);
+    expect(await readFile(join(legacyDir, 'meta.json'), 'utf8')).toBe(originalMeta);
+
+    const extractDir = join(root, 'extract-themed');
+    const inspected = await inspectSeedAppArchive({
+      archivePath,
+      extractDir,
+      workbenchRoot: root,
+    });
+    expect(inspected.ok).toBe(true);
+    expect(inspected.meta?.theme).toEqual(expectedTheme);
+    expect(inspected.prebuiltBundle?.bundleHash).toBe('11223344aabbccdd');
   });
 });

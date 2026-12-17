@@ -80,6 +80,13 @@ import {
 } from './upstream-sync.mjs';
 import { computeWorkbenchTreeHash, readTextFiles } from './text-files.mjs';
 import {
+  normalizePersistedWorkbenchTheme,
+  preserveMetaTheme,
+  resolvePublishedWorkbenchTheme,
+  syncThemeInMetaJson,
+  type WorkbenchThemePublishMode,
+} from './workbench-theme-sync.mjs';
+import {
   buildBundledCollectionFilesFromCatalog,
   extractBundledCollectionRewrites,
   formatImportedCopyName,
@@ -1448,6 +1455,7 @@ async function publishArtifacts(
     allowDestructiveSchema?: boolean;
     organizationIdOverride?: string;
     cloudBinding?: WorkbenchCloudBinding;
+    themeMode?: WorkbenchThemePublishMode;
   },
 ): Promise<WorkbenchVerifyPublishResponse> {
   const rootDir = startConfig!.rootDir;
@@ -1477,6 +1485,11 @@ async function publishArtifacts(
   }
 
   const resolvedCloud = options.cloudBinding ?? sameOrgExisting?.cloud;
+  const resolvedTheme = resolvePublishedWorkbenchTheme({
+    mode: options.themeMode ?? 'preserve-local',
+    existingTheme: sameOrgExisting?.theme,
+    metaTheme: artifacts.meta.theme,
+  });
   const organizationId =
     options.organizationIdOverride?.trim() ||
     sameOrgExisting?.organizationId ||
@@ -1492,7 +1505,7 @@ async function publishArtifacts(
     updatedAt: new Date().toISOString(),
     ...(organizationId ? { organizationId } : {}),
     ...(resolvedCloud ? { cloud: resolvedCloud } : {}),
-    ...(sameOrgExisting?.theme ? { theme: sameOrgExisting.theme } : {}),
+    ...(resolvedTheme ? { theme: resolvedTheme } : {}),
     ...(sameOrgExisting?.migratedToEdgeAt ? { migratedToEdgeAt: sameOrgExisting.migratedToEdgeAt } : {}),
   };
   manifest.apps = existingEntry && sameOrgExisting
@@ -1583,6 +1596,10 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
         activeScopeOrgId,
         'create',
       );
+      const initialTheme =
+        operation.theme !== undefined && operation.theme !== null
+          ? normalizePersistedWorkbenchTheme(WorkbenchThemeBindingSchema.parse(operation.theme))
+          : undefined;
       const generated = generateWorkbenchAppFiles({
         id: scopedAppId,
         name: operation.name,
@@ -1592,6 +1609,7 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
         datasets: operation.datasets,
         ...(operation.datasetProviders ? { datasetProviders: operation.datasetProviders } : {}),
         capabilities: operation.capabilities,
+        ...(initialTheme ? { theme: initialTheme } : {}),
         catalog: currentCatalog,
       });
       const stagingDir = join(rootDir, '.staging', generated.meta.id);
@@ -1617,17 +1635,6 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
         commitMessage: `feat(${generated.meta.id}): scaffold ${generated.meta.template} app`,
         ...(activeScopeOrgId ? { organizationIdOverride: activeScopeOrgId } : {}),
       });
-      if (operation.theme !== undefined && operation.theme !== null) {
-        const parsedTheme: WorkbenchThemeBinding = WorkbenchThemeBindingSchema.parse(operation.theme);
-        if (parsedTheme.kind !== 'follow-app') {
-          const manifest = await readWorkbenchManifest(rootDir);
-          const entry = manifest.apps.find((item) => item.id === generated.meta.id);
-          if (entry) {
-            entry.theme = parsedTheme;
-            await persistWorkbenchManifest(rootDir, manifest);
-          }
-        }
-      }
       // Silently pre-create a private draft workbench on Edge when connected so schema edits & CRUD work immediately.
       await ensureDraftWorkbench(generated.meta.id).catch(() => null);
       return {
@@ -1731,21 +1738,47 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
         }
         entry.order = operation.order;
       }
+      let themeMetaUpdated = false;
       if (operation.theme !== undefined) {
-        if (operation.theme === null) {
-          delete entry.theme;
+        const nextTheme: WorkbenchThemeBinding | undefined =
+          operation.theme === null
+            ? undefined
+            : normalizePersistedWorkbenchTheme(WorkbenchThemeBindingSchema.parse(operation.theme));
+        if (nextTheme) {
+          entry.theme = nextTheme;
         } else {
-          const parsedTheme: WorkbenchThemeBinding = WorkbenchThemeBindingSchema.parse(operation.theme);
-          if (parsedTheme.kind === 'follow-app') {
-            delete entry.theme;
-          } else {
-            entry.theme = parsedTheme;
+          delete entry.theme;
+        }
+        if (entry.cloud?.role !== 'shared') {
+          const publishedAppDir = join(rootDir, 'apps', appId);
+          for (const baseDir of [publishedAppDir, join(rootDir, '.staging', appId)]) {
+            const metaPath = join(baseDir, 'meta.json');
+            if (!fs.existsSync(metaPath)) continue;
+            const metaRaw = await readFile(metaPath, 'utf8');
+            const synced = syncThemeInMetaJson(metaRaw, nextTheme);
+            if (!synced.changed) continue;
+            const previousTreeHash =
+              baseDir === publishedAppDir ? computeWorkbenchTreeHash(await readTextFiles(baseDir)) : '';
+            await writeFile(metaPath, synced.content, 'utf8');
+            if (baseDir === publishedAppDir) {
+              themeMetaUpdated = true;
+              if (previousTreeHash) {
+                const nextTreeHash = computeWorkbenchTreeHash(await readTextFiles(baseDir));
+                await rekeyPersistedBundleCache(rootDir, appId, previousTreeHash, nextTreeHash);
+              }
+            }
           }
         }
       }
       await persistWorkbenchManifest(rootDir, manifest);
-      if (renamed && fs.existsSync(join(rootDir, 'apps', appId))) {
-        await commitWorkbenchApp({ rootDir, appId, message: `chore(${appId}): rename workbench app` });
+      if ((renamed || themeMetaUpdated) && fs.existsSync(join(rootDir, 'apps', appId))) {
+        const commitMessage =
+          renamed && themeMetaUpdated
+            ? `chore(${appId}): update workbench metadata`
+            : renamed
+              ? `chore(${appId}): rename workbench app`
+              : `chore(${appId}): update workbench theme`;
+        await commitWorkbenchApp({ rootDir, appId, message: commitMessage });
       }
       return await buildSnapshot();
     }
@@ -2296,7 +2329,7 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
         let nextContent = content;
         if (rel === 'meta.json') {
           const existingMeta = await readFile(dest, 'utf8').catch(() => null);
-          nextContent = mergeMetaDependencies(content, existingMeta);
+          nextContent = preserveMetaTheme(mergeMetaDependencies(content, existingMeta), existingMeta);
         }
         await mkdir(dirname(dest), { recursive: true });
         await writeFile(dest, nextContent, 'utf8');
@@ -2717,6 +2750,7 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
 
       const appDir = join(rootDir, 'apps', appId);
       const files = await readTextFiles(appDir);
+      const beforeTreeHash = computeWorkbenchTreeHash(files);
       if (files['meta.json']) {
         try {
           const parsedMeta = JSON.parse(files['meta.json']) as Record<string, unknown>;
@@ -2739,8 +2773,16 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
         } catch {
           // Keep original meta.json if invalid JSON
         }
+        const themeSynced = syncThemeInMetaJson(files['meta.json'], entry.theme);
+        if (themeSynced.changed) {
+          files['meta.json'] = themeSynced.content;
+        }
       }
       const localTreeHash = computeWorkbenchTreeHash(files);
+      if (localTreeHash !== beforeTreeHash && files['meta.json']) {
+        await writeFile(join(appDir, 'meta.json'), files['meta.json'], 'utf8');
+        await rekeyPersistedBundleCache(rootDir, appId, beforeTreeHash, localTreeHash);
+      }
       const webBundle = await compileCloudWebBundle(appId);
       let referencedDatasets: string[] = [];
       if (files['meta.json']) {
@@ -3184,6 +3226,7 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
             : `sync(${localAppId}): 拉取云端分享预览 #${detail.workbench.head_seq}`,
         ...(activeScopeOrgId ? { organizationIdOverride: activeScopeOrgId } : {}),
         cloudBinding: binding,
+        themeMode: operation.type === 'cloud.fork' ? 'prefer-meta' : 'replace-from-meta',
       });
 
       return { appId: localAppId, cloud: binding, workbench: detail.workbench };
@@ -3292,6 +3335,7 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
               await publishArtifacts(appId, stagingDir, verified.artifacts, {
                 commitMessage: `sync(${appId}): 自动同步云端分享 #${remoteSeq}`,
                 ...(activeScopeOrgId ? { organizationIdOverride: activeScopeOrgId } : {}),
+                themeMode: 'replace-from-meta',
               });
               if (prevActiveAppId && prevActiveAppId !== appId) {
                 const afterPublishManifest = await readWorkbenchManifest(rootDir);
@@ -4324,6 +4368,7 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
         const publishResult = await publishArtifacts(targetAppId, stagingDir, verified.artifacts, {
           commitMessage: `feat(${targetAppId}): import external .seedapp archive`,
           ...(activeScopeOrgId ? { organizationIdOverride: activeScopeOrgId } : {}),
+          themeMode: 'prefer-meta',
         });
 
         const syncedCollections: string[] = [];
@@ -4482,6 +4527,13 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
           extraFiles = combined;
         }
       }
+      let overrideFiles: Record<string, string> | undefined;
+      if (entry && diskFiles['meta.json']) {
+        const syncedMeta = syncThemeInMetaJson(diskFiles['meta.json'], entry.theme);
+        if (syncedMeta.changed) {
+          overrideFiles = { 'meta.json': syncedMeta.content };
+        }
+      }
       emitSeedAppProgress({ operation: 'pack', stage: 'bundling', percent: 55, appId });
       const prebuiltBundle = await resolveExportPrebuiltBundle(rootDir, appId, diskFiles);
       emitSeedAppProgress({ operation: 'pack', stage: 'packing', percent: 85, appId });
@@ -4489,6 +4541,7 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
         sourceDir,
         outputFile: operation.outputFile,
         ...(extraFiles ? { extraFiles } : {}),
+        ...(overrideFiles ? { overrideFiles } : {}),
         ...(prebuiltBundle ? { prebuiltBundle } : {}),
       });
       emitSeedAppProgress({ operation: 'pack', stage: 'done', percent: 100, appId });
