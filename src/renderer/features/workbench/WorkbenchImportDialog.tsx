@@ -1,5 +1,5 @@
 import { Blocks, Database, LayoutGrid, X, icons } from 'lucide-react';
-import { useRef } from 'react';
+import { useMemo, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   Button,
@@ -8,13 +8,33 @@ import {
   DialogRoot,
   DialogTitle,
 } from '@motus-ai/seed-sdk/react';
-import type { SeedAppImportInspection } from '@motus-ai/seed-sdk/workbench/contracts';
+import type { DataCatalog, SeedAppImportInspection } from '@motus-ai/seed-sdk/workbench/contracts';
+import type { SeedInstalledPlugin } from '../../../shared/contracts';
+import { resolveSeedLocalizedText } from '../../../shared/plugin-manifest';
+
+function resolveCapabilityPluginName(
+  capId: string,
+  plugins: readonly SeedInstalledPlugin[] | undefined,
+  locale: string,
+): string | undefined {
+  let fallbackMatch: SeedInstalledPlugin | undefined;
+  for (const plugin of plugins ?? []) {
+    if (!(plugin.capabilities ?? []).some((cap) => cap.id === capId)) continue;
+    if (plugin.enabled && plugin.status === 'ready') {
+      return resolveSeedLocalizedText(plugin.name, locale, plugin.id) || plugin.id;
+    }
+    if (!fallbackMatch) fallbackMatch = plugin;
+  }
+  return fallbackMatch ? resolveSeedLocalizedText(fallbackMatch.name, locale, fallbackMatch.id) || fallbackMatch.id : undefined;
+}
 
 export function WorkbenchImportDialog({
   open,
   inspection,
   importing,
   targetOrganizationName,
+  catalog,
+  plugins,
   onCancel,
   onConfirm,
 }: {
@@ -22,10 +42,13 @@ export function WorkbenchImportDialog({
   inspection: SeedAppImportInspection;
   importing: boolean;
   targetOrganizationName?: string | null;
+  catalog?: DataCatalog | null;
+  plugins?: readonly SeedInstalledPlugin[];
   onCancel: () => void;
   onConfirm: () => void;
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const locale = i18n.language;
   const confirmRef = useRef<HTMLButtonElement>(null);
   const cancelRef = useRef<HTMLButtonElement>(null);
   const hasPermissions = inspection.requestedDatasets.length > 0 || inspection.requestedCapabilities.length > 0;
@@ -34,6 +57,47 @@ export function WorkbenchImportDialog({
     (_match, _dash: string, char: string) => char.toUpperCase(),
   );
   const AppIcon = iconKey ? (icons[iconKey as keyof typeof icons] ?? LayoutGrid) : LayoutGrid;
+
+  const { datasetLabels, hasMappedDataset, capabilityLabels, hasMappedCapability } = useMemo(() => {
+    const catalogMap = new Map<string, string>();
+    for (const ds of catalog?.datasets ?? []) {
+      if (ds.dataset_id && ds.display_name?.trim()) {
+        catalogMap.set(ds.dataset_id, ds.display_name.trim());
+      }
+    }
+
+    let mappedDs = false;
+    const resolvedDatasets = inspection.requestedDatasets.map((dsId) => {
+      const displayName = inspection.datasetDisplayNames?.[dsId]?.trim() || catalogMap.get(dsId);
+      if (displayName && displayName !== dsId) {
+        mappedDs = true;
+        return displayName;
+      }
+      return dsId;
+    });
+
+    let mappedCap = false;
+    const seenCapLabels = new Set<string>();
+    const resolvedCapabilities: string[] = [];
+    for (const capId of inspection.requestedCapabilities) {
+      const pluginName = resolveCapabilityPluginName(capId, plugins, locale);
+      if (pluginName && pluginName !== capId) {
+        mappedCap = true;
+      }
+      const label = pluginName || capId;
+      if (!seenCapLabels.has(label)) {
+        seenCapLabels.add(label);
+        resolvedCapabilities.push(label);
+      }
+    }
+
+    return {
+      datasetLabels: resolvedDatasets,
+      hasMappedDataset: mappedDs,
+      capabilityLabels: resolvedCapabilities,
+      hasMappedCapability: mappedCap,
+    };
+  }, [catalog, inspection.datasetDisplayNames, inspection.requestedCapabilities, inspection.requestedDatasets, locale, plugins]);
 
   return (
     <DialogRoot
@@ -102,7 +166,12 @@ export function WorkbenchImportDialog({
               <div className="mt-3 flex items-start gap-[9px] text-xs leading-[18px]">
                 <Database size={15} className="mt-px shrink-0 text-muted-foreground" aria-hidden="true" />
                 <div className="min-w-0">
-                  <div className="break-words font-medium">{inspection.requestedDatasets.join(t('common.listSeparator'))}</div>
+                  <div
+                    className="break-words font-medium"
+                    title={hasMappedDataset ? inspection.requestedDatasets.join(t('common.listSeparator')) : undefined}
+                  >
+                    {datasetLabels.join(t('common.listSeparator'))}
+                  </div>
                   <div className="mt-0.5 text-[11px] text-muted-foreground">{t('workbench.importModal.requestedDatasets')}</div>
                 </div>
               </div>
@@ -111,7 +180,12 @@ export function WorkbenchImportDialog({
               <div className="mt-3 flex items-start gap-[9px] text-xs leading-[18px]">
                 <Blocks size={15} className="mt-px shrink-0 text-muted-foreground" aria-hidden="true" />
                 <div className="min-w-0">
-                  <div className="break-words font-medium">{inspection.requestedCapabilities.join(t('common.listSeparator'))}</div>
+                  <div
+                    className="break-words font-medium"
+                    title={hasMappedCapability ? inspection.requestedCapabilities.join(t('common.listSeparator')) : undefined}
+                  >
+                    {capabilityLabels.join(t('common.listSeparator'))}
+                  </div>
                   <div className="mt-0.5 text-[11px] text-muted-foreground">{t('workbench.importModal.requestedCapabilities')}</div>
                 </div>
               </div>

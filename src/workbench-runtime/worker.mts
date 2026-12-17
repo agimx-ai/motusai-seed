@@ -3435,12 +3435,51 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
     case 'seedapp.inspect': {
       const extractDir = join(rootDir, '.staging', `_inspect_${randomUUID()}`);
       try {
-        return await inspectSeedAppArchive({
+        const inspected = await inspectSeedAppArchive({
           archivePath: operation.archivePath,
           extractDir,
           workbenchRoot: rootDir,
           catalog: currentCatalog,
         });
+        if (!inspected.ok || inspected.requestedDatasets.length === 0) {
+          return inspected;
+        }
+        const resolvedMap = new Map<string, string>();
+        for (const ds of currentCatalog?.datasets ?? []) {
+          if (ds.dataset_id && ds.display_name?.trim()) {
+            resolvedMap.set(ds.dataset_id, ds.display_name.trim());
+          }
+        }
+        const hasUnresolved = inspected.requestedDatasets.some((id) => !resolvedMap.has(id));
+        if (hasUnresolved && (await isCloudAvailable())) {
+          const providerId = await resolveActiveCloudProviderId();
+          const rawCatalog = (await invokeCloud('get_unified_catalog', {}, providerId).catch(() => null)) as {
+            datasets?: Array<{ dataset_id?: unknown; display_name?: unknown }>;
+            managed_collections?: Array<{ key?: unknown; display_name?: unknown }>;
+          } | null;
+          if (rawCatalog && typeof rawCatalog === 'object') {
+            for (const ds of rawCatalog.datasets ?? []) {
+              if (typeof ds.dataset_id === 'string' && typeof ds.display_name === 'string' && ds.display_name.trim()) {
+                resolvedMap.set(ds.dataset_id, ds.display_name.trim());
+              }
+            }
+            for (const col of rawCatalog.managed_collections ?? []) {
+              if (typeof col.key === 'string' && typeof col.display_name === 'string' && col.display_name.trim()) {
+                resolvedMap.set(col.key, col.display_name.trim());
+              }
+            }
+          }
+        }
+        const datasetDisplayNames: Record<string, string> = {};
+        for (const id of inspected.requestedDatasets) {
+          const name = resolvedMap.get(id);
+          if (name) {
+            datasetDisplayNames[id] = name;
+          }
+        }
+        return Object.keys(datasetDisplayNames).length > 0
+          ? { ...inspected, datasetDisplayNames }
+          : inspected;
       } finally {
         await rm(extractDir, { recursive: true, force: true });
       }

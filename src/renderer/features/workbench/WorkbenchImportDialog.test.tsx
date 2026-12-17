@@ -3,7 +3,8 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import i18next from 'i18next';
 import { I18nextProvider } from 'react-i18next';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { SeedAppImportInspection } from '@motus-ai/seed-sdk/workbench/contracts';
+import type { DataCatalog, SeedAppImportInspection } from '@motus-ai/seed-sdk/workbench/contracts';
+import type { SeedInstalledPlugin } from '../../../shared/contracts';
 import { seedI18nResources } from '../../i18n/resources';
 import { WorkbenchImportDialog } from './WorkbenchImportDialog';
 
@@ -13,6 +14,10 @@ function fixture(
   overrides: Partial<SeedAppImportInspection> = {},
   locale = 'zh-CN',
   targetOrganizationName?: string | null,
+  extraProps: {
+    catalog?: DataCatalog | null;
+    plugins?: readonly SeedInstalledPlugin[];
+  } = {},
 ) {
   const inspection: SeedAppImportInspection = {
     ok: true,
@@ -34,6 +39,8 @@ function fixture(
         inspection={inspection}
         importing={importing}
         targetOrganizationName={targetOrganizationName}
+        catalog={extraProps.catalog}
+        plugins={extraProps.plugins}
         onConfirm={onConfirm}
         onCancel={onCancel}
       />
@@ -105,5 +112,73 @@ describe('WorkbenchImportDialog', () => {
     fixture({}, 'zh-CN', 'Sinno VPN');
     const orgNode = screen.getByText('将导入至组织：Sinno VPN');
     expect(orgNode.getAttribute('data-slot')).toBe('import-target-organization');
+  });
+
+  it('resolves table display names from inspection/catalog and deduplicates localized plugin names for capabilities', () => {
+    const plugins: SeedInstalledPlugin[] = [
+      {
+        id: 'com.epl.recruitment',
+        visibility: 'organization',
+        name: { zh_Hans: 'EPL 招聘工作台助手', en_US: 'EPL Recruitment Helper' },
+        description: { en_US: '', zh_Hans: '' },
+        labels: [],
+        version: '1.0.0',
+        publisher: 'EPL',
+        manifestDigest: 'sha256:abc',
+        capabilities: [
+          { id: 'epl_recruitment_requirements', version: 1, methods: [] },
+          { id: 'epl_recruitment_operations', version: 1, methods: [] },
+        ],
+        permissions: [],
+        source: 'installed',
+        publisherType: 'community',
+        status: 'ready',
+        enabled: true,
+      },
+    ];
+    const catalog = {
+      schema_version: 1,
+      generated_at: '2026-12-17T00:00:00Z',
+      datasets: [
+        {
+          dataset_id: 'erp.employees',
+          display_name: '员工花名册',
+          description: '',
+          fields: [{ name: 'id', label: 'ID', type: 'string', filterable: true, sortable: true, nullable: false, masked: false }],
+          operations: ['read'],
+          cache_policy: { kind: 'no_store' },
+          max_page_size: 100,
+        },
+      ],
+    } satisfies DataCatalog;
+
+    fixture(
+      {
+        requestedDatasets: ['plg_resume_collector_62b487.resumes', 'erp.employees', 'unknown.table'],
+        datasetDisplayNames: { 'plg_resume_collector_62b487.resumes': '简历记录' },
+        requestedCapabilities: ['epl_recruitment_requirements', 'epl_recruitment_operations', 'uninstalled_cap'],
+      },
+      'zh-CN',
+      null,
+      { catalog, plugins },
+    );
+
+    expect(screen.getByText('简历记录、员工花名册、unknown.table')).toBeTruthy();
+    expect(screen.getByText('EPL 招聘工作台助手、uninstalled_cap')).toBeTruthy();
+
+    cleanup();
+    fixture(
+      {
+        requestedDatasets: ['plg_resume_collector_62b487.resumes'],
+        datasetDisplayNames: { 'plg_resume_collector_62b487.resumes': 'Resume Records' },
+        requestedCapabilities: ['epl_recruitment_requirements', 'epl_recruitment_operations'],
+      },
+      'en-US',
+      null,
+      { catalog, plugins },
+    );
+
+    expect(screen.getByText('Resume Records')).toBeTruthy();
+    expect(screen.getByText('EPL Recruitment Helper')).toBeTruthy();
   });
 });

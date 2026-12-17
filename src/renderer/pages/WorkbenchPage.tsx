@@ -3664,6 +3664,8 @@ export function WorkbenchPage({
           inspection={importDraft.inspection}
           importing={importing}
           targetOrganizationName={activeOrganizationName}
+          catalog={snapshot?.catalog}
+          plugins={plugins}
           onCancel={() => setImportDraft(null)}
           onConfirm={() => void handleConfirmImport()}
         />

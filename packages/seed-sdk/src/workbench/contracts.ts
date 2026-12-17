@@ -393,6 +393,7 @@ export type SeedAppImportInspection = {
   rejectedFiles: string[];
   requestedDatasets: string[];
   requestedCapabilities: string[];
+  datasetDisplayNames?: Record<string, string>;
   issues: WorkbenchVerifyIssue[];
 };
 
