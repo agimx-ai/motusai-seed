@@ -13,7 +13,7 @@ import { textContextMenu } from './app/text-context-menu'
 import { buildMacApplicationMenuTemplate } from './app/application-menu'
 import { buildTrayMenuTemplate, resolveTrayIconAsset, type TrayIconAssetFileName } from './app/tray-menu'
 import { SeedRuntime } from './runtime'
-import { parseSeedDeepLink, seedDeepLinkFromArguments } from './app/deep-link'
+import { parseSeedAppFilePath, parseSeedDeepLink, seedAppNavigationFromArguments, seedDeepLinkFromArguments } from './app/deep-link'
 import { ObservationStore, errorDetails } from './observation-store'
 import { attachMainWindowStatePersistence, loadMainWindowState, MIN_HEIGHT, MIN_WIDTH } from './app/window-state'
 
@@ -58,7 +58,7 @@ let diagnostics: ObservationStore | null = null
 let languagePreference: SeedLanguagePreference = 'system'
 let shutdownComplete = false
 let shutdownPromise: Promise<void> | null = null
-let pendingNavigation = seedDeepLinkFromArguments(process.argv)
+let pendingNavigation = seedDeepLinkFromArguments(process.argv) ?? seedAppNavigationFromArguments(process.argv)
 let pendingOAuthCallback = process.argv.find((value) => value.startsWith(`${buildConfig.appId}:/oauth/callback`)) || ''
 
 function showMainWindow() {
@@ -73,6 +73,11 @@ function handleNavigationRequest(request: SeedAppNavigationTarget) {
   showMainWindow()
   if (runtime) void runtime.requestNavigation(request)
   else pendingNavigation = request
+}
+
+function handleSeedAppFile(filePath: string) {
+  const resolved = parseSeedAppFilePath(filePath)
+  if (resolved) handleNavigationRequest({ destination: 'workbench', importArchivePath: resolved })
 }
 
 function handleDeepLink(value: string) {
@@ -332,6 +337,11 @@ function bootPrimaryInstance() {
     handleDeepLink(url)
   })
 
+  app.on('open-file', (event, filePath) => {
+    event.preventDefault()
+    handleSeedAppFile(filePath)
+  })
+
   app.on('second-instance', (_event, commandLine) => {
     const pluginOAuthCallback = commandLine.find((value) => value.startsWith(`${buildConfig.appId}:/plugin/oauth/callback`))
     if (pluginOAuthCallback) {
@@ -346,6 +356,11 @@ function bootPrimaryInstance() {
     const request = seedDeepLinkFromArguments(commandLine)
     if (request) {
       handleNavigationRequest(request)
+      return
+    }
+    const seedAppRequest = seedAppNavigationFromArguments(commandLine)
+    if (seedAppRequest) {
+      handleNavigationRequest(seedAppRequest)
       return
     }
     showMainWindow()

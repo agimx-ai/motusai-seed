@@ -1,6 +1,15 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import { createSeedDeepLink } from '@motus-ai/seed-sdk'
-import { parseSeedDeepLink, seedDeepLinkFromArguments } from './deep-link'
+import {
+  parseSeedAppFilePath,
+  parseSeedDeepLink,
+  seedAppNavigationFromArguments,
+  seedDeepLinkFromArguments,
+} from './deep-link'
 
 describe('Seed deep links', () => {
   it('round-trips a registered navigation target through the public SDK', () => {
@@ -43,5 +52,58 @@ describe('Seed deep links', () => {
     expect(seedDeepLinkFromArguments(['MotusAI Seed', link])).toEqual({ destination: 'experience-tips', tipId })
     expect(parseSeedDeepLink(link + '&tipId=' + tipId)).toBeNull()
     expect(parseSeedDeepLink('motusai-seed://open/experience-tips?tipId=invalid')).toBeNull()
+  })
+})
+
+describe('.seedapp file opening', () => {
+  it('accepts regular .seedapp and .SEEDAPP files including file:// URLs', () => {
+    const tempDir = mkdtempSync(join(tmpdir(), 'seedapp-open-'))
+    try {
+      const appFile = join(tempDir, 'sales-board.seedapp')
+      const upperFile = join(tempDir, 'finance.SEEDAPP')
+      writeFileSync(appFile, 'zip-bytes')
+      writeFileSync(upperFile, 'zip-bytes')
+
+      expect(parseSeedAppFilePath(appFile)).toBe(resolve(appFile))
+      expect(parseSeedAppFilePath(upperFile)).toBe(resolve(upperFile))
+      expect(parseSeedAppFilePath(pathToFileURL(appFile).href)).toBe(resolve(appFile))
+      expect(
+        seedAppNavigationFromArguments(['/Applications/MotusAI Seed.app/Contents/MacOS/MotusAI Seed', '--flag', appFile]),
+      ).toEqual({
+        destination: 'workbench',
+        importArchivePath: resolve(appFile),
+      })
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true })
+    }
+  })
+
+  it('rejects directories, missing files, CLI flags, URLs, non-.seedapp files, and argv[0]', () => {
+    const tempDir = mkdtempSync(join(tmpdir(), 'seedapp-reject-'))
+    try {
+      const dirWithExt = join(tempDir, 'folder.seedapp')
+      const txtFile = join(tempDir, 'notes.txt')
+      const missingFile = join(tempDir, 'missing.seedapp')
+      const realFile = join(tempDir, 'app.seedapp')
+      mkdirSync(dirWithExt)
+      writeFileSync(txtFile, 'hello')
+      writeFileSync(realFile, 'zip')
+
+      expect(parseSeedAppFilePath(dirWithExt)).toBeNull()
+      expect(parseSeedAppFilePath(missingFile)).toBeNull()
+      expect(parseSeedAppFilePath(txtFile)).toBeNull()
+      expect(parseSeedAppFilePath('--file=foo.seedapp')).toBeNull()
+      expect(parseSeedAppFilePath('https://example.com/demo.seedapp')).toBeNull()
+      expect(parseSeedAppFilePath('   ')).toBeNull()
+
+      // argv[0] executable path should never be treated as an opened document
+      expect(seedAppNavigationFromArguments([realFile])).toBeNull()
+      expect(seedAppNavigationFromArguments(['MotusAI Seed', '--allow-file', realFile])).toEqual({
+        destination: 'workbench',
+        importArchivePath: resolve(realFile),
+      })
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true })
+    }
   })
 })

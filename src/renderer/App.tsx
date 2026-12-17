@@ -230,7 +230,8 @@ export default function App() {
     if (
       (request.destination === 'experience-tips' ||
         request.destination === 'shortcuts' ||
-        request.destination === 'activity') &&
+        request.destination === 'activity' ||
+        request.destination === 'workbench') &&
       !snapshot?.user
     ) {
       return;
@@ -241,7 +242,9 @@ export default function App() {
       if (!request.pluginId) window.setTimeout(() => pluginSearchRef.current?.focus(), 0);
     } else if (request.destination === 'workbench') {
       dispatchHistory({ type: 'open', page: { view: 'workbench' } });
-      if (request.create) {
+      if (request.importArchivePath) {
+        workbenchSidebar.dispatchAction({ type: 'import', archivePath: request.importArchivePath });
+      } else if (request.create) {
         workbenchSidebar.dispatchAction({ type: 'create' });
       } else if (request.appId) {
         workbenchSidebar.dispatchAction({

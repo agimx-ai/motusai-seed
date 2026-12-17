@@ -55,6 +55,17 @@ export default {
     { name: `${productName} sign-in`, schemes: [appId] },
     { name: `${productName} deep links`, schemes: ['motusai-seed'] },
   ],
+  fileAssociations: [
+    {
+      ext: 'seedapp',
+      name: process.platform === 'darwin' ? 'MotusAI Seed Workbench App' : 'MotusAISeed.WorkbenchApp',
+      description: 'MotusAI Seed Workbench App',
+      role: 'Editor',
+      rank: 'Owner',
+      mimeType: 'application/x-motusai-seedapp',
+      ...(process.platform === 'darwin' ? { icon: appIconIcns } : {}),
+    },
+  ],
   extraResources: [
     { from: appResources, to: 'app' },
     { from: 'dist/workbench-sandbox', to: 'dist/workbench-sandbox' },
@@ -76,6 +87,17 @@ export default {
     extraResources: [{ from: 'resources/macos', to: '.' }],
     extendInfo: {
       CFBundleDevelopmentRegion: 'en',
+      UTExportedTypeDeclarations: [
+        {
+          UTTypeIdentifier: 'com.motusai.seed.seedapp',
+          UTTypeDescription: 'MotusAI Seed Workbench App',
+          UTTypeConformsTo: ['public.zip-archive', 'public.data'],
+          UTTypeTagSpecification: {
+            'public.filename-extension': ['seedapp'],
+            'public.mime-type': ['application/x-motusai-seedapp'],
+          },
+        },
+      ],
       NSMicrophoneUsageDescription: `${productName} uses the microphone only when you start a recording from your connected MotusAI workspace.`,
       NSAudioCaptureUsageDescription: `${productName} captures system audio only when you explicitly select system audio or mixed audio for a recording.`,
       NSDesktopFolderUsageDescription: `${productName} needs access to your Desktop folder to read or process local files you attach or select.`,

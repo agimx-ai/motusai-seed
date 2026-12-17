@@ -102,6 +102,7 @@ export type SeedAppNavigationTarget =
       appId?: string;
       profile?: import('./agent-runtime').WorkbenchAssistantProfile;
       create?: boolean;
+      importArchivePath?: string;
     };
 export type MascotState = 'idle' | 'running' | 'working' | 'waiting' | 'review' | 'failed';
 

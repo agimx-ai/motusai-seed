@@ -1,3 +1,6 @@
+import { statSync } from 'node:fs'
+import { resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { seedDeepLinkScheme } from '@motus-ai/seed-sdk'
 import { z } from 'zod'
 import type { SeedAppNavigationTarget } from '../../shared/contracts'
@@ -44,4 +47,50 @@ export function parseSeedDeepLink(value: string): SeedAppNavigationTarget | null
 
 export function seedDeepLinkFromArguments(argumentsValue: string[]) {
   return argumentsValue.map(parseSeedDeepLink).find((request) => request !== null) ?? null
+}
+
+function defaultIsFile(filePath: string): boolean {
+  try {
+    return statSync(filePath).isFile()
+  } catch {
+    return false
+  }
+}
+
+export function parseSeedAppFilePath(
+  value: string,
+  options?: { isFile?: (filePath: string) => boolean },
+): string | null {
+  const trimmed = value.trim()
+  if (!trimmed || trimmed.startsWith('-')) return null
+
+  let candidate = trimmed
+  if (/^file:\/\//i.test(trimmed)) {
+    try {
+      candidate = fileURLToPath(trimmed)
+    } catch {
+      return null
+    }
+  } else if (/^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed)) {
+    return null
+  }
+
+  if (!/\.seedapp$/i.test(candidate)) return null
+
+  const resolvedPath = resolve(candidate)
+  const checkFile = options?.isFile ?? defaultIsFile
+  return checkFile(resolvedPath) ? resolvedPath : null
+}
+
+export function seedAppNavigationFromArguments(
+  argumentsValue: string[],
+  options?: { isFile?: (filePath: string) => boolean },
+): SeedAppNavigationTarget | null {
+  for (const arg of argumentsValue.slice(1)) {
+    const importArchivePath = parseSeedAppFilePath(arg, options)
+    if (importArchivePath) {
+      return { destination: 'workbench', importArchivePath }
+    }
+  }
+  return null
 }
