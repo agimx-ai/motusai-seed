@@ -71,12 +71,21 @@ export function createDraftWorkbenchCoordinator(deps: DraftWorkbenchCoordinatorD
     }
 
     const latestManifest = await deps.readManifest();
-    const stillPresent = latestManifest.apps.some((item) => item.id === appId);
-    if (!stillPresent) {
+    const latestEntry = latestManifest.apps.find((item) => item.id === appId);
+    if (!latestEntry) {
       resolvedCache.delete(appId);
       // Local app was deleted while createDraft was in flight: clean up the newly created orphan draft.
       await deps.deleteDraft?.(created.workbenchId, created.providerPluginId).catch(() => undefined);
       return { kind: 'app_not_found' };
+    }
+    if (latestEntry.cloud?.workbenchId) {
+      resolvedCache.set(appId, latestEntry.cloud.workbenchId);
+      // Another operation (e.g. cloud.fork / cloud.open_shared / cloud.publish) bound a cloud
+      // workbench while createDraft was in flight: keep that binding and clean up the orphan draft.
+      if (latestEntry.cloud.workbenchId !== created.workbenchId) {
+        await deps.deleteDraft?.(created.workbenchId, created.providerPluginId).catch(() => undefined);
+      }
+      return { kind: 'ok', workbenchId: latestEntry.cloud.workbenchId };
     }
 
     const draftBinding: WorkbenchCloudBinding = {

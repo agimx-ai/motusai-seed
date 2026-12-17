@@ -184,4 +184,45 @@ describe('createDraftWorkbenchCoordinator', () => {
     await expect(ensure('app-cached')).resolves.toBe('wb-2');
     expect(readManifest).toHaveBeenCalledTimes(2);
   });
+
+  it('preserves a cloud binding set in flight (e.g. cloud.fork) and deletes the orphan draft instead of overwriting', async () => {
+    let manifest = makeManifest(['app-fork-race']);
+    const deleteDraft = vi.fn(async () => undefined);
+    const writeManifest = vi.fn(async (next: WorkbenchManifest) => {
+      manifest = structuredClone(next);
+    });
+    const readManifest = vi.fn(async () => structuredClone(manifest));
+    const forkedCloud = {
+      workbenchId: 'wb-fork-real',
+      dataSpaceId: null,
+      status: 'active' as const,
+      role: 'owner' as const,
+      permission: 'owner' as const,
+      dataAccess: 'read_write' as const,
+      headSeq: 1,
+      isFork: true,
+    };
+
+    const ensure = createDraftWorkbenchCoordinator({
+      readManifest,
+      writeManifest,
+      readReferencedDatasets: async () => [],
+      isCloudAvailable: async () => true,
+      createDraft: async () => {
+        // Simulate cloud.fork writing the authoritative cloud binding while createDraft is in flight
+        manifest.apps[0] = { ...manifest.apps[0]!, cloud: forkedCloud };
+        return { workbenchId: 'orphan-draft-wb', status: 'draft', providerPluginId: 'edge-org' };
+      },
+      deleteDraft,
+    });
+
+    await expect(ensure('app-fork-race', { throwIfUnavailable: true })).resolves.toBe('wb-fork-real');
+    expect(manifest.apps[0]?.cloud).toEqual(forkedCloud);
+    expect(writeManifest).not.toHaveBeenCalled();
+    expect(deleteDraft).toHaveBeenCalledWith('orphan-draft-wb', 'edge-org');
+
+    // Subsequent calls hit the in-memory cache for the real forked workbench
+    await expect(ensure('app-fork-race')).resolves.toBe('wb-fork-real');
+    expect(readManifest).toHaveBeenCalledTimes(2);
+  });
 });

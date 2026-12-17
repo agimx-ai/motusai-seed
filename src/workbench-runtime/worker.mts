@@ -1013,6 +1013,7 @@ async function publishArtifacts(
     userIntent?: string;
     allowDestructiveSchema?: boolean;
     organizationIdOverride?: string;
+    cloudBinding?: WorkbenchCloudBinding;
   },
 ): Promise<WorkbenchVerifyPublishResponse> {
   const rootDir = startConfig!.rootDir;
@@ -1041,10 +1042,11 @@ async function publishArtifacts(
     await writeFile(dest, content, 'utf8');
   }
 
+  const resolvedCloud = options.cloudBinding ?? sameOrgExisting?.cloud;
   const organizationId =
     options.organizationIdOverride?.trim() ||
     sameOrgExisting?.organizationId ||
-    inferAppOrganizationId(artifacts.meta, sameOrgExisting?.cloud, activeScopeOrgId);
+    inferAppOrganizationId(artifacts.meta, resolvedCloud, activeScopeOrgId);
   const nextEntry = {
     id: artifacts.meta.id,
     name: artifacts.meta.name,
@@ -1055,7 +1057,7 @@ async function publishArtifacts(
     order: sameOrgExisting?.order ?? manifest.apps.length,
     updatedAt: new Date().toISOString(),
     ...(organizationId ? { organizationId } : {}),
-    ...(sameOrgExisting?.cloud ? { cloud: sameOrgExisting.cloud } : {}),
+    ...(resolvedCloud ? { cloud: resolvedCloud } : {}),
     ...(sameOrgExisting?.theme ? { theme: sameOrgExisting.theme } : {}),
     ...(sameOrgExisting?.migratedToEdgeAt ? { migratedToEdgeAt: sameOrgExisting.migratedToEdgeAt } : {}),
   };
@@ -2546,16 +2548,7 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
         );
       }
 
-      await publishArtifacts(localAppId, stagingDir, verified.artifacts, {
-        commitMessage:
-          operation.type === 'cloud.fork'
-            ? `fork(${localAppId}): 从「${detail.workbench.upstream_title || detail.workbench.title}」派生`
-            : `sync(${localAppId}): 拉取云端分享预览 #${detail.workbench.head_seq}`,
-        ...(activeScopeOrgId ? { organizationIdOverride: activeScopeOrgId } : {}),
-      });
-
-      const syncedFiles = await readTextFiles(join(rootDir, 'apps', localAppId));
-      const updatedManifest = await readWorkbenchManifest(rootDir);
+      const syncedFiles = await readTextFiles(stagingDir);
       const binding: WorkbenchCloudBinding = {
         workbenchId: detail.workbench.id,
         dataSpaceId: detail.workbench.data_space_id,
@@ -2578,20 +2571,18 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
         ...(detail.web_url ? { webUrl: detail.web_url } : {}),
         ...(targetProviderId ? { providerPluginId: targetProviderId } : {}),
       };
-      const sharedProviderOrgId = targetProviderId
-        ? parseOrgPluginInstanceId(targetProviderId)?.organizationId
-        : undefined;
-      updatedManifest.apps = updatedManifest.apps.map((item) =>
-        item.id === localAppId
-          ? {
-              ...item,
-              ...(!item.organizationId && sharedProviderOrgId ? { organizationId: sharedProviderOrgId } : {}),
-              cloud: binding,
-            }
-          : item,
-      );
-      updatedManifest.activeAppId = localAppId;
-      await persistWorkbenchManifest(rootDir, updatedManifest);
+
+      // Write cloud binding atomically with the manifest entry before emitting bundle.published
+      // so initial frontend edge.command calls never see an unbound app and create an orphan draft.
+      await publishArtifacts(localAppId, stagingDir, verified.artifacts, {
+        commitMessage:
+          operation.type === 'cloud.fork'
+            ? `fork(${localAppId}): 从「${detail.workbench.upstream_title || detail.workbench.title}」派生`
+            : `sync(${localAppId}): 拉取云端分享预览 #${detail.workbench.head_seq}`,
+        ...(activeScopeOrgId ? { organizationIdOverride: activeScopeOrgId } : {}),
+        cloudBinding: binding,
+      });
+
       return { appId: localAppId, cloud: binding, workbench: detail.workbench };
     }
     case 'cloud.refresh_access': {
