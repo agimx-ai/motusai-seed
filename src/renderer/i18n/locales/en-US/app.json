@@ -873,7 +873,22 @@
       "cancel": "Cancel",
       "confirm": "Import",
       "approve": "Allow & import",
-      "importing": "Importing…"
+      "importing": "Importing…",
+      "inspectingTitle": "Inspecting workbench package…",
+      "importingStatus": "Importing workbench…",
+      "stages": {
+        "extracting": "Extracting workbench archive…",
+        "checking_cloud": "Checking organization datasets and conflicts…",
+        "preparing": "Preparing files and table references…",
+        "verifying": "Verifying safety rules and runtime bundle…",
+        "writing": "Writing local workbench and Git history…",
+        "syncing_collections": "Syncing private table schemas…",
+        "syncing_functions": "Syncing cloud functions…",
+        "collecting": "Collecting source, private tables, and functions…",
+        "bundling": "Preparing offline runtime bundle…",
+        "packing": "Packing .seedapp archive…",
+        "done": "Finishing up…"
+      }
     },
     "historyDrawer": {
       "title": "Git History & Lossless Rollback",
@@ -1301,6 +1316,7 @@
       "toastPinned": "Workbench pinned",
       "toastUnpinned": "Workbench unpinned",
       "toastExported": "Exported \"{{name}}\"",
+      "exportingTitle": "Exporting “{{name}}”",
       "toastNameEmpty": "Workbench name cannot be empty",
       "toastNameTooLong": "Workbench name cannot exceed 80 characters",
       "toastRenamed": "Workbench renamed",

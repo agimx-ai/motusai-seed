@@ -873,7 +873,22 @@
       "cancel": "取消",
       "confirm": "导入",
       "approve": "授权并导入",
-      "importing": "正在导入…"
+      "importing": "正在导入…",
+      "inspectingTitle": "正在解析工作台文件…",
+      "importingStatus": "正在导入工作台…",
+      "stages": {
+        "extracting": "正在解压并读取应用包…",
+        "checking_cloud": "正在检查目标组织与业务表状态…",
+        "preparing": "正在准备工作台文件与表引用…",
+        "verifying": "正在校验安全规则与运行产物…",
+        "writing": "正在写入本地工作台与版本历史…",
+        "syncing_collections": "正在同步私有业务表结构…",
+        "syncing_functions": "正在同步云函数…",
+        "collecting": "正在收集源码、私有表结构与云函数…",
+        "bundling": "正在生成离线运行产物…",
+        "packing": "正在打包 .seedapp 应用包…",
+        "done": "即将完成…"
+      }
     },
     "historyDrawer": {
       "title": "Git 版本历史与无损回滚",
@@ -1301,6 +1316,7 @@
       "toastPinned": "已置顶工作台",
       "toastUnpinned": "已取消置顶",
       "toastExported": "已导出应用包「{{name}}」",
+      "exportingTitle": "正在导出「{{name}}」",
       "toastNameEmpty": "工作台名称不能为空",
       "toastNameTooLong": "工作台名称不能超过 80 个字符",
       "toastRenamed": "已重命名工作台",

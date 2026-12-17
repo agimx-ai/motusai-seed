@@ -17,6 +17,11 @@ function fixture(
   extraProps: {
     catalog?: DataCatalog | null;
     plugins?: readonly SeedInstalledPlugin[];
+    inspecting?: boolean;
+    inspection?: SeedAppImportInspection | null;
+    fileName?: string | null;
+    importing?: boolean;
+    progress?: Parameters<typeof WorkbenchImportDialog>[0]['progress'];
   } = {},
 ) {
   const inspection: SeedAppImportInspection = {
@@ -32,12 +37,15 @@ function fixture(
   void i18n.init({ lng: locale, defaultNS: 'app', resources: seedI18nResources, initAsync: false });
   const onConfirm = vi.fn();
   const onCancel = vi.fn();
-  const page = (importing = false) => (
+  const page = (importing = extraProps.importing ?? false) => (
     <I18nextProvider i18n={i18n}>
       <WorkbenchImportDialog
         open
-        inspection={inspection}
+        inspection={extraProps.inspection !== undefined ? extraProps.inspection : inspection}
+        inspecting={extraProps.inspecting}
+        fileName={extraProps.fileName}
         importing={importing}
+        progress={extraProps.progress}
         targetOrganizationName={targetOrganizationName}
         catalog={extraProps.catalog}
         plugins={extraProps.plugins}
@@ -282,5 +290,33 @@ describe('WorkbenchImportDialog', () => {
     expect(
       screen.getByText('Shared read-only workbenches cannot be overwritten; import as a new copy instead.'),
     ).toBeTruthy();
+  });
+
+  it('shows inline staged progress bars while inspecting and importing', () => {
+    fixture({}, 'zh-CN', null, {
+      inspecting: true,
+      inspection: null,
+      fileName: 'EPL 排产.seedapp',
+      progress: { operation: 'inspect', stage: 'extracting', percent: 25 },
+    });
+    expect(screen.getByText('EPL 排产')).toBeTruthy();
+    expect(screen.getByText('正在解压并读取应用包…')).toBeTruthy();
+    expect(screen.getByText('25%')).toBeTruthy();
+    expect(screen.getByRole('progressbar').getAttribute('aria-valuenow')).toBe('25');
+    expect((screen.getByRole('button', { name: '导入' }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole('button', { name: '关闭' }) as HTMLButtonElement).disabled).toBe(false);
+
+    cleanup();
+    fixture({}, 'zh-CN', null, {
+      importing: true,
+      progress: { operation: 'import', stage: 'syncing_collections', percent: 82, detail: '1/2' },
+    });
+    expect((screen.getByRole('button', { name: '正在导入…' }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByText(/正在同步私有业务表结构…/)).toBeTruthy();
+    expect(screen.getByText(/\(1\/2\)/)).toBeTruthy();
+    expect(screen.getByText('82%')).toBeTruthy();
+    expect(screen.getByRole('progressbar').getAttribute('aria-valuenow')).toBe('82');
+    expect((screen.getByRole('button', { name: '取消' }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole('button', { name: '关闭' }) as HTMLButtonElement).disabled).toBe(true);
   });
 });

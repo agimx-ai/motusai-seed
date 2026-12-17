@@ -24,6 +24,8 @@ import type {
   WorkbenchExternalDebugSession,
   WorkbenchPublishedBundle,
   WorkbenchRuntimeErrorReport,
+  WorkbenchSeedAppProgress,
+  WorkbenchSeedAppProgressStage,
   WorkbenchSnapshot,
   WorkbenchVerifyPublishResponse,
 } from '../../shared/workbench';
@@ -35,6 +37,7 @@ import {
   type WorkbenchPendingPrompt,
 } from '../features/workbench/WorkbenchAssistantPanel';
 import { WorkbenchCloudModal } from '../features/workbench/WorkbenchCloudModal';
+import { SeedAppProgressBar } from '../features/workbench/SeedAppProgressBar';
 import { WorkbenchImportDialog } from '../features/workbench/WorkbenchImportDialog';
 import { WorkbenchPropertiesDialog } from '../features/workbench/WorkbenchPropertiesDialog';
 import { WorkbenchHistoryPopover } from '../features/workbench/WorkbenchHistoryPopover';
@@ -448,9 +451,20 @@ export function WorkbenchPage({
 
   const [importDraft, setImportDraft] = useState<{
     archivePath: string;
-    inspection: SeedAppImportInspection;
+    fileName: string;
+    inspection: SeedAppImportInspection | null;
   } | null>(null);
+  const [inspectingSeedApp, setInspectingSeedApp] = useState(false);
   const [importing, setImporting] = useState(false);
+  const [importProgress, setImportProgress] = useState<WorkbenchSeedAppProgress | null>(null);
+  const [exportProgress, setExportProgress] = useState<{
+    appId: string;
+    appName: string;
+    stage: WorkbenchSeedAppProgressStage;
+    percent: number;
+    detail?: string;
+  } | null>(null);
+  const exportingSeedAppRef = useRef(false);
   const [renameDraft, setRenameDraft] = useState<{ appId: string; name: string } | null>(null);
   const [renaming, setRenaming] = useState(false);
   const [deleteConfirmDraft, setDeleteConfirmDraft] = useState<{
@@ -1115,6 +1129,23 @@ export function WorkbenchPage({
         }
         return;
       }
+      if (event.type === 'workbench.seedapp_progress') {
+        if (event.progress.operation === 'pack') {
+          setExportProgress((prev) =>
+            prev && (!event.progress.appId || prev.appId === event.progress.appId)
+              ? {
+                  ...prev,
+                  stage: event.progress.stage,
+                  percent: event.progress.percent,
+                  detail: event.progress.detail,
+                }
+              : prev,
+          );
+        } else {
+          setImportProgress(event.progress);
+        }
+        return;
+      }
       if (event.type === 'workbench.external_debug_changed') {
         const wasActive = Boolean(externalDebugSessionsRef.current[event.appId]);
         const nextMap = { ...externalDebugSessionsRef.current };
@@ -1506,14 +1537,22 @@ export function WorkbenchPage({
   const handleInspectSeedAppArchive = useCallback(async (archivePath: string) => {
     const normalizedPath = archivePath.trim();
     if (!normalizedPath) return;
+    const fileName = normalizedPath.split(/[\\/]/).pop() || '';
+    setImportDraft({ archivePath: normalizedPath, fileName, inspection: null });
+    setInspectingSeedApp(true);
+    setImportProgress({ operation: 'inspect', stage: 'extracting', percent: 15 });
     try {
       const inspection = await window.motusSeed.workbenchCall<SeedAppImportInspection>({
         type: 'seedapp.inspect',
         archivePath: normalizedPath,
       });
-      setImportDraft({ archivePath: normalizedPath, inspection });
+      setImportDraft({ archivePath: normalizedPath, fileName, inspection });
     } catch (error) {
+      setImportDraft(null);
       toast.error(userFacingErrorMessage(error));
+    } finally {
+      setInspectingSeedApp(false);
+      setImportProgress(null);
     }
   }, []);
 
@@ -1597,7 +1636,7 @@ export function WorkbenchPage({
   }, [activeApp, refreshSnapshot, t]);
 
   const handleExportSeedApp = useCallback(async () => {
-    if (!activeApp) return;
+    if (!activeApp || exportingSeedAppRef.current) return;
     if (activeApp.cloud?.role === 'shared' && activeApp.cloud.permission === 'view_only') {
       toast.info(t('workbench.cloud.exportForbiddenViewOnly', '该工作台仅支持查看，暂不支持导出应用包'));
       return;
@@ -1605,6 +1644,13 @@ export function WorkbenchPage({
     try {
       const outputFile = await window.motusSeed.workbenchSaveSeedAppFile?.(`${activeApp.name || activeApp.id}.seedapp`);
       if (!outputFile) return;
+      exportingSeedAppRef.current = true;
+      setExportProgress({
+        appId: activeApp.id,
+        appName: activeApp.name || activeApp.id,
+        stage: 'collecting',
+        percent: 12,
+      });
       await window.motusSeed.workbenchCall({
         type: 'seedapp.pack',
         appId: activeApp.id,
@@ -1618,6 +1664,9 @@ export function WorkbenchPage({
       );
     } catch (error) {
       toast.error(userFacingErrorMessage(error));
+    } finally {
+      exportingSeedAppRef.current = false;
+      setExportProgress(null);
     }
   }, [activeApp, t]);
 
@@ -2257,8 +2306,10 @@ export function WorkbenchPage({
   };
 
   const handleConfirmImport = async (options?: { conflictStrategy?: 'copy' | 'overwrite' }) => {
-    if (!importDraft || !importDraft.inspection.ok) return;
+    const inspection = importDraft?.inspection;
+    if (!importDraft || !inspection?.ok) return;
     setImporting(true);
+    setImportProgress({ operation: 'import', stage: 'extracting', percent: 10 });
     try {
       const result = await window.motusSeed.workbenchCall<{
         appId?: string;
@@ -2269,12 +2320,12 @@ export function WorkbenchPage({
       }>({
         type: 'seedapp.import',
         archivePath: importDraft.archivePath,
-        approvedDatasets: importDraft.inspection.requestedDatasets,
-        approvedCapabilities: importDraft.inspection.requestedCapabilities,
+        approvedDatasets: inspection.requestedDatasets,
+        approvedCapabilities: inspection.requestedCapabilities,
         ...(options?.conflictStrategy ? { conflictStrategy: options.conflictStrategy } : {}),
       });
-      const importedAppId = result.appId || result.verify?.appId || importDraft.inspection.meta?.id || '';
-      const importedName = importDraft.inspection.meta?.name || importedAppId;
+      const importedAppId = result.appId || result.verify?.appId || inspection.meta?.id || '';
+      const importedName = inspection.meta?.name || importedAppId;
       const syncWarnings = [...(result.collectionSyncWarnings ?? []), ...(result.functionSyncWarnings ?? [])];
       setImportDraft(null);
       setCreatingNew(false);
@@ -2301,6 +2352,7 @@ export function WorkbenchPage({
       toast.error(userFacingErrorMessage(error));
     } finally {
       setImporting(false);
+      setImportProgress(null);
     }
   };
 
@@ -3702,13 +3754,39 @@ export function WorkbenchPage({
         <WorkbenchImportDialog
           open={active}
           inspection={importDraft.inspection}
+          inspecting={inspectingSeedApp}
+          fileName={importDraft.fileName}
           importing={importing}
+          progress={importProgress}
           targetOrganizationName={activeOrganizationName}
           catalog={snapshot?.catalog}
           plugins={plugins}
-          onCancel={() => setImportDraft(null)}
+          onCancel={() => {
+            if (!importing) setImportDraft(null);
+          }}
           onConfirm={(options) => void handleConfirmImport(options)}
         />
+      )}
+
+      {exportProgress && active && (
+        <div
+          data-slot="workbench-export-progress"
+          role="status"
+          aria-live="polite"
+          className="fixed bottom-5 left-1/2 z-40 w-[min(360px,calc(100vw-32px))] -translate-x-1/2 rounded-[14px] border border-border/80 bg-card/95 px-4 py-3 shadow-lg backdrop-blur-md"
+        >
+          <div className="mb-2 truncate text-xs font-semibold text-foreground">
+            {t('workbench.actions.exportingTitle', {
+              name: exportProgress.appName,
+              defaultValue: `正在导出「${exportProgress.appName}」`,
+            })}
+          </div>
+          <SeedAppProgressBar
+            stage={exportProgress.stage}
+            percent={exportProgress.percent}
+            detail={exportProgress.detail}
+          />
+        </div>
       )}
 
       <WorkbenchPropertiesDialog

@@ -1291,6 +1291,12 @@ export class SeedRuntime {
           session,
         });
       },
+      (progress) => {
+        this.emit({
+          type: 'workbench.seedapp_progress',
+          progress,
+        });
+      },
     );
     this.pluginSnapshotCache = new PluginRuntimeSnapshotCache(app.getPath('userData'));
     this.nativeHost = new NativePluginManager(

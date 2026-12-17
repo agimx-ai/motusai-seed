@@ -609,6 +609,10 @@ export type SeedEvent =
       session: import('./workbench').WorkbenchExternalDebugSession | null;
     }
   | {
+      type: 'workbench.seedapp_progress';
+      progress: import('./workbench').WorkbenchSeedAppProgress;
+    }
+  | {
       type: 'workbench.copilot_action_request';
       requestId: string;
       appId: string;

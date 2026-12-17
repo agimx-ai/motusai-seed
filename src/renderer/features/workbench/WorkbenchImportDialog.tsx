@@ -16,6 +16,8 @@ import type {
 } from '@motus-ai/seed-sdk/workbench/contracts';
 import type { SeedInstalledPlugin } from '../../../shared/contracts';
 import { resolveSeedLocalizedText } from '../../../shared/plugin-manifest';
+import type { WorkbenchSeedAppProgress } from '../../../shared/workbench';
+import { SeedAppProgressBar } from './SeedAppProgressBar';
 
 type DatasetChipItem = {
   id: string;
@@ -60,7 +62,10 @@ function resolveCapabilityPlugin(
 export function WorkbenchImportDialog({
   open,
   inspection,
+  inspecting = false,
+  fileName,
   importing,
+  progress,
   targetOrganizationName,
   catalog,
   plugins,
@@ -68,8 +73,11 @@ export function WorkbenchImportDialog({
   onConfirm,
 }: {
   open: boolean;
-  inspection: SeedAppImportInspection;
+  inspection: SeedAppImportInspection | null;
+  inspecting?: boolean;
+  fileName?: string | null;
   importing: boolean;
+  progress?: WorkbenchSeedAppProgress | null;
   targetOrganizationName?: string | null;
   catalog?: DataCatalog | null;
   plugins?: readonly SeedInstalledPlugin[];
@@ -85,17 +93,21 @@ export function WorkbenchImportDialog({
     setConflictStrategy('copy');
   }, [inspection]);
 
-  const bundledCollections = inspection.bundledCollections ?? [];
+  const bundledCollections = inspection?.bundledCollections ?? [];
   const hasBundledCollections = bundledCollections.length > 0;
-  const hasPermissions = inspection.requestedDatasets.length > 0 || inspection.requestedCapabilities.length > 0;
-  const conflict = inspection.ok ? inspection.conflict : undefined;
-  const iconKey = inspection.meta?.icon?.replace(
+  const hasPermissions =
+    Boolean(inspection && (inspection.requestedDatasets.length > 0 || inspection.requestedCapabilities.length > 0));
+  const conflict = inspection?.ok ? inspection.conflict : undefined;
+  const iconKey = inspection?.meta?.icon?.replace(
     /(^|-)([a-z0-9])/g,
     (_match, _dash: string, char: string) => char.toUpperCase(),
   );
   const AppIcon = iconKey ? (icons[iconKey as keyof typeof icons] ?? LayoutGrid) : LayoutGrid;
 
   const { datasetItems, capabilityItems } = useMemo(() => {
+    if (!inspection) {
+      return { datasetItems: [] as DatasetChipItem[], capabilityItems: [] as CapabilityGroupItem[] };
+    }
     const catalogMap = new Map<string, string>();
     for (const ds of catalog?.datasets ?? []) {
       if (ds.dataset_id && ds.display_name?.trim()) {
@@ -142,15 +154,7 @@ export function WorkbenchImportDialog({
       datasetItems: resolvedDatasets,
       capabilityItems: Array.from(capabilityByKey.values()),
     };
-  }, [
-    catalog,
-    inspection.datasetDisplayNames,
-    inspection.datasetStatuses,
-    inspection.requestedCapabilities,
-    inspection.requestedDatasets,
-    locale,
-    plugins,
-  ]);
+  }, [catalog, inspection, locale, plugins]);
 
   const confirmLabel = importing
     ? t('workbench.importModal.importing')
@@ -162,11 +166,13 @@ export function WorkbenchImportDialog({
         ? t('workbench.importModal.approve')
         : t('workbench.importModal.confirm');
 
+  const isInspecting = Boolean(inspecting && !inspection);
+
   return (
     <DialogRoot
       open={open}
       onOpenChange={(next) => {
-        if (!next) onCancel();
+        if (!next && !importing) onCancel();
       }}
     >
       <DialogContent
@@ -174,7 +180,7 @@ export function WorkbenchImportDialog({
         className="flex max-h-[min(560px,82vh)] max-w-[460px] flex-col gap-0 overflow-hidden rounded-[18px] bg-card p-0 shadow-2xl"
         onOpenAutoFocus={(event) => {
           event.preventDefault();
-          (inspection.ok ? confirmRef : cancelRef).current?.focus();
+          (inspection?.ok && !isInspecting ? confirmRef : cancelRef).current?.focus();
         }}
       >
         <div className="flex shrink-0 items-center justify-between gap-3 border-b border-border/70 px-5 py-3.5">
@@ -183,9 +189,10 @@ export function WorkbenchImportDialog({
           </DialogTitle>
           <button
             type="button"
+            disabled={importing}
             aria-label={t('workbench.importModal.close')}
             onClick={onCancel}
-            className="-mr-1 grid size-7 shrink-0 place-items-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-foreground/20"
+            className="-mr-1 grid size-7 shrink-0 place-items-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-foreground/20 disabled:pointer-events-none disabled:opacity-45"
           >
             <X size={16} aria-hidden="true" />
           </button>
@@ -198,7 +205,9 @@ export function WorkbenchImportDialog({
             </span>
             <div className="min-w-0">
               <div className="break-words text-[15px] font-semibold leading-[22px] tracking-[-0.2px]">
-                {inspection.meta?.name || t('workbench.importModal.fallbackName')}
+                {inspection?.meta?.name ||
+                  (isInspecting && fileName ? fileName.replace(/\.seedapp$/i, '') : null) ||
+                  t('workbench.importModal.fallbackName')}
               </div>
               {targetOrganizationName && (
                 <div
@@ -214,7 +223,15 @@ export function WorkbenchImportDialog({
             </div>
           </div>
 
-          {!inspection.ok ? (
+          {isInspecting ? (
+            <div className="mt-4 rounded-[12px] border border-border/60 bg-muted/40 px-3.5 py-3 dark:bg-white/[0.035]">
+              <SeedAppProgressBar
+                stage={progress?.operation === 'inspect' ? progress.stage : 'extracting'}
+                percent={progress?.operation === 'inspect' ? progress.percent : 15}
+                detail={progress?.detail}
+              />
+            </div>
+          ) : !inspection?.ok ? (
             <div className="mt-4 rounded-[12px] border border-warning/30 bg-warning-soft px-3.5 py-3 text-xs leading-[19px]">
               <div className="mb-[3px] font-semibold text-foreground">{t('workbench.importModal.unavailableTitle')}</div>
               <DialogDescription className="text-xs leading-[19px]">
@@ -223,6 +240,16 @@ export function WorkbenchImportDialog({
             </div>
           ) : (
             <>
+              {importing && (
+                <div className="mt-4 rounded-[12px] border border-border/60 bg-muted/40 px-3.5 py-3 dark:bg-white/[0.035]">
+                  <SeedAppProgressBar
+                    stage={progress?.operation === 'import' ? progress.stage : 'preparing'}
+                    percent={progress?.operation === 'import' ? progress.percent : 10}
+                    detail={progress?.detail}
+                  />
+                </div>
+              )}
+
               {conflict && (
                 <section className="mt-4">
                   <div className="mb-2 flex items-start gap-2 rounded-[10px] border border-warning/30 bg-warning-soft px-3 py-2 text-xs leading-[18px] text-foreground">
@@ -242,6 +269,7 @@ export function WorkbenchImportDialog({
                     <button
                       type="button"
                       role="radio"
+                      disabled={importing}
                       aria-checked={conflictStrategy === 'copy'}
                       onClick={() => setConflictStrategy('copy')}
                       onKeyDown={(e) => {
@@ -250,7 +278,7 @@ export function WorkbenchImportDialog({
                           setConflictStrategy('overwrite');
                         }
                       }}
-                      className={`w-full rounded-[12px] border px-3.5 py-2.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-foreground/20 ${
+                      className={`w-full rounded-[12px] border px-3.5 py-2.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-foreground/20 disabled:cursor-not-allowed disabled:opacity-55 ${
                         conflictStrategy === 'copy'
                           ? 'border-foreground/50 bg-muted/60 dark:bg-white/[0.07]'
                           : 'border-border/60 bg-background hover:bg-muted/40 dark:bg-white/[0.02]'
@@ -278,7 +306,7 @@ export function WorkbenchImportDialog({
                       type="button"
                       role="radio"
                       aria-checked={conflictStrategy === 'overwrite'}
-                      disabled={!conflict.canOverwrite}
+                      disabled={importing || !conflict.canOverwrite}
                       onClick={() => {
                         if (conflict.canOverwrite) setConflictStrategy('overwrite');
                       }}
@@ -440,6 +468,7 @@ export function WorkbenchImportDialog({
             ref={cancelRef}
             variant="outline"
             size="sm"
+            disabled={importing}
             className="h-[33px] rounded-[9px] px-[15px]"
             onClick={onCancel}
           >
@@ -449,7 +478,7 @@ export function WorkbenchImportDialog({
             ref={confirmRef}
             size="sm"
             className="h-[33px] rounded-[9px] px-[15px]"
-            disabled={!inspection.ok || importing}
+            disabled={isInspecting || !inspection?.ok || importing}
             onClick={() => onConfirm(conflict ? { conflictStrategy } : undefined)}
           >
             {confirmLabel}

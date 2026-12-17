@@ -57,6 +57,7 @@ import type {
   WorkbenchRuntimeEvent,
   WorkbenchRuntimeOperation,
   WorkbenchRuntimeStartConfig,
+  WorkbenchSeedAppProgress,
   WorkbenchSnapshot,
   WorkbenchVerifyPublishResponse,
 } from '../shared/workbench.js';
@@ -173,6 +174,10 @@ function reportDiagnostic(event: string, error: unknown) {
     message: error instanceof Error ? error.message : String(error),
     ...(error instanceof Error ? { error_name: error.name, error_stack: error.stack } : {}),
   });
+}
+
+function emitSeedAppProgress(progress: WorkbenchSeedAppProgress) {
+  emit({ type: 'seedapp.progress', progress });
 }
 
 process.on('uncaughtExceptionMonitor', (error) => reportDiagnostic('workbench_runtime.uncaught_exception', error));
@@ -3669,6 +3674,7 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
     case 'seedapp.inspect': {
       const extractDir = join(rootDir, '.staging', `_inspect_${randomUUID()}`);
       try {
+        emitSeedAppProgress({ operation: 'inspect', stage: 'extracting', percent: 20 });
         const inspected = await inspectSeedAppArchive({
           archivePath: operation.archivePath,
           extractDir,
@@ -3678,9 +3684,11 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
         });
         const { prebuiltBundle: _omitPrebuiltBundle, ...publicInspection } = inspected;
         if (!publicInspection.ok || !publicInspection.meta) {
+          emitSeedAppProgress({ operation: 'inspect', stage: 'done', percent: 100 });
           return publicInspection;
         }
 
+        emitSeedAppProgress({ operation: 'inspect', stage: 'checking_cloud', percent: 70 });
         const currentManifest = await readWorkbenchManifest(rootDir).catch(() => null);
         const targetOrg = activeScopeOrgId?.trim() || null;
         const existingById = currentManifest?.apps.find((item) => item.id === publicInspection.meta?.id);
@@ -3747,6 +3755,7 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
           }
         }
 
+        emitSeedAppProgress({ operation: 'inspect', stage: 'done', percent: 100 });
         return {
           ...publicInspection,
           ...(conflict ? { conflict } : {}),
@@ -3760,6 +3769,7 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
     case 'seedapp.import': {
       const extractDir = join(rootDir, '.staging', `_import_${randomUUID()}`);
       try {
+        emitSeedAppProgress({ operation: 'import', stage: 'extracting', percent: 15 });
         const inspected = await inspectSeedAppArchive({
           archivePath: operation.archivePath,
           extractDir,
@@ -3801,6 +3811,7 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
           'import',
           strategy,
         );
+        emitSeedAppProgress({ operation: 'import', stage: 'preparing', percent: 35, appId: targetAppId });
         const stagingDir = join(rootDir, '.staging', targetAppId);
         await rm(stagingDir, { recursive: true, force: true });
         await cp(extractDir, stagingDir, { recursive: true });
@@ -3871,6 +3882,7 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
             }
           }
         }
+        emitSeedAppProgress({ operation: 'import', stage: 'verifying', percent: 55, appId: targetAppId });
         const verified = await runVerifyWorkbenchApp({
           workbenchRoot: rootDir,
           appId: targetAppId,
@@ -3885,6 +3897,7 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
         if (!verified.result.ok || !verified.artifacts) {
           throw new Error(`Imported app failed verification: ${verified.result.issues.map((i) => i.message).join('; ')}`);
         }
+        emitSeedAppProgress({ operation: 'import', stage: 'writing', percent: 72, appId: targetAppId });
         const publishResult = await publishArtifacts(targetAppId, stagingDir, verified.artifacts, {
           commitMessage: `feat(${targetAppId}): import external .seedapp archive`,
           ...(activeScopeOrgId ? { organizationIdOverride: activeScopeOrgId } : {}),
@@ -3921,7 +3934,17 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
             const importProviderPluginId = await resolveCloudProviderForEntry(
               importManifest.apps.find((item) => item.id === targetAppId),
             );
-            for (const colEnt of collectionFiles) {
+            for (const [colIdx, colEnt] of collectionFiles.entries()) {
+              emitSeedAppProgress({
+                operation: 'import',
+                stage: 'syncing_collections',
+                percent: Math.min(
+                  88,
+                  78 + Math.round(((colIdx + 1) / Math.max(1, collectionFiles.length)) * 10),
+                ),
+                appId: targetAppId,
+                detail: `${colIdx + 1}/${collectionFiles.length}`,
+              });
               const fallbackSlug = colEnt.name.replace(/\.json$/i, '');
               try {
                 const rawJson = await readFile(join(collectionsRoot, colEnt.name), 'utf8');
@@ -3943,7 +3966,14 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
                 );
               }
             }
-            for (const fnEnt of fnDirs) {
+            for (const [fnIdx, fnEnt] of fnDirs.entries()) {
+              emitSeedAppProgress({
+                operation: 'import',
+                stage: 'syncing_functions',
+                percent: Math.min(96, 88 + Math.round(((fnIdx + 1) / Math.max(1, fnDirs.length)) * 8)),
+                appId: targetAppId,
+                detail: `${fnIdx + 1}/${fnDirs.length}`,
+              });
               const slug = fnEnt.name;
               try {
                 const { sourceFiles, meta: fnMeta } = await readLocalFunctionDir(join(functionsRoot, slug));
@@ -3982,6 +4012,7 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
             }
           }
         }
+        emitSeedAppProgress({ operation: 'import', stage: 'done', percent: 100, appId: targetAppId });
         return {
           ...publishResult,
           appId: targetAppId,
@@ -3997,6 +4028,7 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
     case 'seedapp.pack': {
       const appId = assertAppId(operation.appId);
       const sourceDir = join(rootDir, 'apps', appId);
+      emitSeedAppProgress({ operation: 'pack', stage: 'collecting', percent: 20, appId });
       const diskFiles = await readTextFiles(sourceDir);
       let extraFiles: Record<string, string> | undefined;
       const manifest = await readWorkbenchManifest(rootDir).catch(() => null);
@@ -4027,13 +4059,17 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
           extraFiles = combined;
         }
       }
+      emitSeedAppProgress({ operation: 'pack', stage: 'bundling', percent: 55, appId });
       const prebuiltBundle = await resolveExportPrebuiltBundle(rootDir, appId, diskFiles);
-      return await packWorkbenchApp({
+      emitSeedAppProgress({ operation: 'pack', stage: 'packing', percent: 85, appId });
+      const packedResult = await packWorkbenchApp({
         sourceDir,
         outputFile: operation.outputFile,
         ...(extraFiles ? { extraFiles } : {}),
         ...(prebuiltBundle ? { prebuiltBundle } : {}),
       });
+      emitSeedAppProgress({ operation: 'pack', stage: 'done', percent: 100, appId });
+      return packedResult;
     }
     case 'dev.open_workspace': {
       const appId = assertAppId(operation.appId);

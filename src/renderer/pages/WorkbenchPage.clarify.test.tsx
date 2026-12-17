@@ -1245,6 +1245,82 @@ describe('WorkbenchPage two-stage clarify-to-build flow', () => {
     });
   });
 
+  it('shows floating export progress card while seedapp.pack is running and clears it on completion', async () => {
+    const { workbenchCall } = setupWorkbenchBridge();
+    const listeners = new Set<(event: { type: string; [key: string]: unknown }) => void>();
+    (window.motusSeed as unknown as Record<string, unknown>).subscribe = vi.fn(
+      (listener: (event: { type: string; [key: string]: unknown }) => void) => {
+        listeners.add(listener);
+        return () => listeners.delete(listener);
+      },
+    );
+    let resolvePack!: (value: { outputFile: string }) => void;
+    const baseCall = workbenchCall.getMockImplementation()!;
+    workbenchCall.mockImplementation(async (req) => {
+      if (req.type === 'seedapp.pack') {
+        return (await new Promise<{ outputFile: string }>((resolve) => {
+          resolvePack = resolve;
+        })) as Awaited<ReturnType<typeof baseCall>>;
+      }
+      return baseCall(req);
+    });
+    const workbenchSaveSeedAppFile = vi.fn<() => Promise<string | null>>().mockResolvedValue('/tmp/existing.seedapp');
+    (window.motusSeed as unknown as Record<string, unknown>).workbenchSaveSeedAppFile = workbenchSaveSeedAppFile;
+    workbenchSidebar.setCreatingNew(false);
+
+    const i18n = i18next.createInstance();
+    void i18n.init({ lng: 'zh-CN', defaultNS: 'app', resources: seedI18nResources, initAsync: false });
+    render(
+      <I18nextProvider i18n={i18n}>
+        <WorkbenchPage resolvedTheme="light" />
+      </I18nextProvider>,
+    );
+
+    await waitFor(() => {
+      expect(workbenchCall).toHaveBeenCalledWith({ type: 'snapshot' });
+      expect(workbenchCall).toHaveBeenCalledWith({
+        type: 'app.bundle',
+        appId: 'app-existing',
+        source: 'published',
+      });
+    });
+
+    workbenchSidebar.dispatchAction({ type: 'export-seedapp' });
+
+    await waitFor(() => {
+      expect(workbenchCall).toHaveBeenCalledWith({
+        type: 'seedapp.pack',
+        appId: 'app-existing',
+        outputFile: '/tmp/existing.seedapp',
+      });
+    });
+
+    const card = await waitFor(() => {
+      const el = document.querySelector('[data-slot="workbench-export-progress"]') as HTMLElement | null;
+      expect(el).toBeTruthy();
+      return el!;
+    });
+    expect(card.textContent).toContain('正在导出「已有工作台」');
+
+    for (const listener of listeners) {
+      listener({
+        type: 'workbench.seedapp_progress',
+        progress: { operation: 'pack', stage: 'packing', percent: 85 },
+      });
+    }
+
+    await waitFor(() => {
+      expect(card.textContent).toContain('正在打包 .seedapp 应用包…');
+      expect(card.textContent).toContain('85%');
+    });
+
+    resolvePack({ outputFile: '/tmp/existing.seedapp' });
+
+    await waitFor(() => {
+      expect(document.querySelector('[data-slot="workbench-export-progress"]')).toBeNull();
+    });
+  });
+
   it('falls back cleanly to published when staging app.bundle returns null without throwing', async () => {
     let currentAppId = 'app-a';
     const apps = [

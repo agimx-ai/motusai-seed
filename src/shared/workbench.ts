@@ -327,12 +327,37 @@ export type WorkbenchRuntimeEvent =
       session: WorkbenchExternalDebugSession | null;
     }
   | {
+      type: 'seedapp.progress';
+      progress: WorkbenchSeedAppProgress;
+    }
+  | {
       type: 'diagnostic';
       event: string;
       message: string;
       error_name?: string;
       error_stack?: string;
     };
+
+export type WorkbenchSeedAppProgressStage =
+  | 'extracting'
+  | 'verifying'
+  | 'checking_cloud'
+  | 'preparing'
+  | 'writing'
+  | 'syncing_collections'
+  | 'syncing_functions'
+  | 'collecting'
+  | 'bundling'
+  | 'packing'
+  | 'done';
+
+export type WorkbenchSeedAppProgress = {
+  operation: 'inspect' | 'import' | 'pack';
+  stage: WorkbenchSeedAppProgressStage;
+  percent: number;
+  appId?: string;
+  detail?: string;
+};
 
 export type WorkbenchVerifyPublishResponse = {
   verify: WorkbenchVerifyResult;

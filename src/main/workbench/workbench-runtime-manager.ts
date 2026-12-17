@@ -9,6 +9,7 @@ import type {
   WorkbenchRuntimeEvent,
   WorkbenchRuntimeOperation,
   WorkbenchRuntimeStartConfig,
+  WorkbenchSeedAppProgress,
 } from '../../shared/workbench';
 import type { DiagnosticTraceContext } from '../../shared/diagnostic-trace';
 import type { ObservationStore } from '../observation-store';
@@ -46,6 +47,7 @@ export class WorkbenchRuntimeManager {
     private readonly diagnostics?: ObservationStore,
     private readonly onBundlePreview?: (bundle: WorkbenchPublishedBundle) => void,
     private readonly onExternalDebugChanged?: (appId: string, session: WorkbenchExternalDebugSession | null) => void,
+    private readonly onSeedAppProgress?: (progress: WorkbenchSeedAppProgress) => void,
   ) {}
 
   getScope(): string | null {
@@ -147,6 +149,10 @@ export class WorkbenchRuntimeManager {
         }
         if (message.type === 'external_debug.changed') {
           this.onExternalDebugChanged?.(message.appId, message.session);
+          return;
+        }
+        if (message.type === 'seedapp.progress') {
+          this.onSeedAppProgress?.(message.progress);
           return;
         }
         if (message.type === 'host.invoke') {
