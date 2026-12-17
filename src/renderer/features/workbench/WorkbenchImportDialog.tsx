@@ -167,6 +167,10 @@ export function WorkbenchImportDialog({
         : t('workbench.importModal.confirm');
 
   const isInspecting = Boolean(inspecting && !inspection);
+  const headerTitle =
+    inspection?.meta?.name ||
+    (isInspecting && fileName ? fileName.replace(/\.seedapp$/i, '') : null) ||
+    t('workbench.importModal.fallbackName');
 
   return (
     <DialogRoot
@@ -184,9 +188,30 @@ export function WorkbenchImportDialog({
         }}
       >
         <div className="flex shrink-0 items-center justify-between gap-3 border-b border-border/70 px-5 py-3.5">
-          <DialogTitle className="m-0 text-[15px] font-semibold leading-5 tracking-[-0.2px] text-foreground">
-            {t('workbench.importModal.title')}
-          </DialogTitle>
+          <div className="flex min-w-0 flex-1 items-center gap-3">
+            <span className="grid size-9 shrink-0 place-items-center rounded-[10px] bg-muted/80 text-muted-foreground">
+              <AppIcon size={18} strokeWidth={1.65} aria-hidden="true" />
+            </span>
+            <div className="min-w-0 flex-1">
+              <DialogTitle
+                title={headerTitle}
+                className="m-0 min-w-0 truncate text-[15px] font-semibold leading-5 tracking-[-0.2px] text-foreground"
+              >
+                {headerTitle}
+              </DialogTitle>
+              {targetOrganizationName && (
+                <div
+                  data-slot="import-target-organization"
+                  className="mt-0.5 truncate text-xs leading-[17px] text-muted-foreground"
+                >
+                  {t('workbench.importModal.targetOrganization', {
+                    name: targetOrganizationName,
+                    defaultValue: `将导入至组织：${targetOrganizationName}`,
+                  })}
+                </div>
+              )}
+            </div>
+          </div>
           <button
             type="button"
             disabled={importing}
@@ -199,49 +224,28 @@ export function WorkbenchImportDialog({
         </div>
 
         <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
-          <div className="flex items-center gap-3">
-            <span className="grid size-[38px] shrink-0 place-items-center rounded-[10px] bg-muted text-muted-foreground">
-              <AppIcon size={20} strokeWidth={1.65} aria-hidden="true" />
-            </span>
-            <div className="min-w-0">
-              <div className="break-words text-[15px] font-semibold leading-[22px] tracking-[-0.2px]">
-                {inspection?.meta?.name ||
-                  (isInspecting && fileName ? fileName.replace(/\.seedapp$/i, '') : null) ||
-                  t('workbench.importModal.fallbackName')}
-              </div>
-              {targetOrganizationName && (
-                <div
-                  data-slot="import-target-organization"
-                  className="mt-0.5 text-xs leading-[18px] text-muted-foreground"
-                >
-                  {t('workbench.importModal.targetOrganization', {
-                    name: targetOrganizationName,
-                    defaultValue: `将导入至组织：${targetOrganizationName}`,
-                  })}
-                </div>
-              )}
-            </div>
-          </div>
-
           {isInspecting ? (
-            <div className="mt-4 rounded-[12px] border border-border/60 bg-muted/40 px-3.5 py-3 dark:bg-white/[0.035]">
-              <SeedAppProgressBar
-                stage={progress?.operation === 'inspect' ? progress.stage : 'extracting'}
-                percent={progress?.operation === 'inspect' ? progress.percent : 15}
-                detail={progress?.detail}
-              />
+            <div className="space-y-4">
+              <DialogDescription className="sr-only">{t('workbench.importModal.title')}</DialogDescription>
+              <div className="rounded-[12px] border border-border/60 bg-muted/40 px-3.5 py-3 dark:bg-white/[0.035]">
+                <SeedAppProgressBar
+                  stage={progress?.operation === 'inspect' ? progress.stage : 'extracting'}
+                  percent={progress?.operation === 'inspect' ? progress.percent : 15}
+                  detail={progress?.detail}
+                />
+              </div>
             </div>
           ) : !inspection?.ok ? (
-            <div className="mt-4 rounded-[12px] border border-warning/30 bg-warning-soft px-3.5 py-3 text-xs leading-[19px]">
+            <div className="rounded-[12px] border border-warning/30 bg-warning-soft px-3.5 py-3 text-xs leading-[19px]">
               <div className="mb-[3px] font-semibold text-foreground">{t('workbench.importModal.unavailableTitle')}</div>
               <DialogDescription className="text-xs leading-[19px]">
                 {t('workbench.importModal.unavailableDescription')}
               </DialogDescription>
             </div>
           ) : (
-            <>
+            <div className="space-y-4">
               {importing && (
-                <div className="mt-4 rounded-[12px] border border-border/60 bg-muted/40 px-3.5 py-3 dark:bg-white/[0.035]">
+                <div className="rounded-[12px] border border-border/60 bg-muted/40 px-3.5 py-3 dark:bg-white/[0.035]">
                   <SeedAppProgressBar
                     stage={progress?.operation === 'import' ? progress.stage : 'preparing'}
                     percent={progress?.operation === 'import' ? progress.percent : 10}
@@ -251,7 +255,7 @@ export function WorkbenchImportDialog({
               )}
 
               {conflict && (
-                <section className="mt-4">
+                <section>
                   <div className="mb-2 flex items-start gap-2 rounded-[10px] border border-warning/30 bg-warning-soft px-3 py-2 text-xs leading-[18px] text-foreground">
                     <AlertTriangle size={14} className="mt-0.5 shrink-0 text-warning" aria-hidden="true" />
                     <span className="min-w-0 break-words font-medium">
@@ -349,7 +353,7 @@ export function WorkbenchImportDialog({
               )}
 
               {hasBundledCollections && (
-                <section className="mt-4">
+                <section>
                   <div className="mb-1.5 px-1 text-[11px] font-medium text-muted-foreground">
                     {t('workbench.importModal.bundledCollections', '将同步的私有业务表')}
                   </div>
@@ -373,7 +377,7 @@ export function WorkbenchImportDialog({
               )}
 
               {hasPermissions ? (
-                <section className="mt-4">
+                <section>
                   <DialogDescription className="m-0 mb-1.5 px-1 text-[11px] font-medium text-muted-foreground">
                     {t('workbench.importModal.permissions')}
                   </DialogDescription>
@@ -455,11 +459,13 @@ export function WorkbenchImportDialog({
                   </div>
                 </section>
               ) : !hasBundledCollections ? (
-                <DialogDescription className="mt-4 text-xs leading-5 text-muted-foreground">
+                <DialogDescription className="text-xs leading-5 text-muted-foreground">
                   {t('workbench.importModal.noPermissions')}
                 </DialogDescription>
-              ) : null}
-            </>
+              ) : (
+                <DialogDescription className="sr-only">{t('workbench.importModal.title')}</DialogDescription>
+              )}
+            </div>
           )}
         </div>
 

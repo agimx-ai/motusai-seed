@@ -60,7 +60,8 @@ function fixture(
 describe('WorkbenchImportDialog', () => {
   it('shows a compact confirmation without internal details and allows importing a valid file', () => {
     const { onConfirm } = fixture();
-    const dialog = screen.getByRole('dialog', { name: '导入工作台' });
+    const dialog = screen.getByRole('dialog', { name: 'AI 交互式预排产沙盘' });
+    expect(screen.queryByText('导入工作台')).toBeNull();
     expect(screen.getByText('AI 交互式预排产沙盘')).toBeTruthy();
     expect(screen.getByText('未申请企业数据或本地插件权限。')).toBeTruthy();
     expect(dialog.textContent).not.toMatch(/review-app|App.tsx|notes.txt|查看详情|Zero-Trust/);
@@ -110,7 +111,8 @@ describe('WorkbenchImportDialog', () => {
 
   it('prevents duplicate submission while importing and supports English', () => {
     const { rerender, page, onConfirm } = fixture({}, 'en-US');
-    expect(screen.getByRole('dialog', { name: 'Import workbench' })).toBeTruthy();
+    expect(screen.getByRole('dialog', { name: 'AI 交互式预排产沙盘' })).toBeTruthy();
+    expect(screen.queryByText('Import workbench')).toBeNull();
     rerender(page(true));
     const confirm = screen.getByRole('button', { name: 'Importing…' }) as HTMLButtonElement;
     expect(confirm.disabled).toBe(true);
