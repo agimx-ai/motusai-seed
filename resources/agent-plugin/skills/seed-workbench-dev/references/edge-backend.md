@@ -72,7 +72,7 @@ export default defineEdgeExtension({
   - `schedules`：5 段 UTC Cron 定时任务（`{ cron: '0 9 * * 1-5', description, input, handler }`）。
 - **沙箱内置 `ctx` 能力（集合名均为第 1 个参数）**：
   - `ctx.items`：`query(col, q)`、`list(col, q)`、`queryAll(col, q)`（返回行数组）、`get(col, id)`、`create(col, item)`、`createMany(col, items)`、`upsertMany(col, items, ['unique_col'])`、`update(col, id, patch, expectedVersion?)`、`delete(col, id, hard?)`、`deleteWhere(col, filters)`，以及真实 PG 事务 `ctx.items.transaction(async (tx) => { await tx.upsertMany(col, rows, ['unique_col']); })`（`tx` 与 `ctx.items` 同签名）。
-  - `ctx.datasets.query(id, query)` / `queryAll(id, query)`：只读访问企业数据集（`queryAll` 返回行数组）。
+  - `ctx.datasets.query(id, query)` / `queryAll(id, query)`：只读访问企业数据集（`queryAll` 返回行数组；同源 SQL 数据集同样支持 `joins` 跨表关联与 `group_by`/`aggregations`，并严格执行 RLS 与脱敏策略）。
   - `ctx.excel.parse({ fileId | dataBase64, sheetName, maxRows })` / `ctx.excel.build(sheets)`：服务端解析与生成 `.xlsx`。
   - `ctx.files.read/upload/delete`、`ctx.cache.get/set/del`、`ctx.http.fetch(url, init)`（受企业全局出网白名单约束）、`ctx.notify.wecom/dingtalk`（默认开放，企微/钉钉通道已启用即可直接发送）、`ctx.progress(pct, message)`（同步触发进度事件）、`ctx.signal`（取消信号）、`ctx.log`、`ctx.secrets.get(key)`。
 - **并发与运行保障（免后台配额/开关审批）**：

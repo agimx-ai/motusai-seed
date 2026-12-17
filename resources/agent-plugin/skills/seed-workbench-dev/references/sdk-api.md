@@ -7,7 +7,7 @@
 - **`useItems<TRow>(collectionOrDatasetId, query?, options?)`**
   - 统一用于读取**只读企业数据集**（如 `epl_sap_*`）以及**可写 Edge Managed Collections**（如 `planning_version`，或跨工作台引用 `wb_<shortId>.<collection>`）。
   - 返回 `{ rows, total, page, pageSize, loading, error, refetch, ... }`。不要直接对 Hook 返回对象调用 `.filter()` / `.map()`，应使用 `rows`。
-  - 使用企业数据集时注意遵守其 `cache_policy`；若需按数据模型关系关联子表/主表，可用 `{ field: 'id', op: 'in', value: keys }` 批量查询（排序参数需写 `dir: 'asc' as const`）。
+  - 使用企业数据集时注意遵守其 `cache_policy`；同源 SQL 企业数据集现已原生支持受控跨表关联 **`joins`**（最多 3 张表，`{ dataset, as, type?: 'inner' | 'left', on: [{ left_field, right_field }], filters? }`，在 `select`/`filters`/`group_by`/`sort`/`metrics` 中通过 `alias.field` 引用关联列，自动继承 RLS 与脱敏约束）；跨异构数据源再退回按主键/外键 `{ field: 'id', op: 'in', value: keys }` 分批查询（排序参数需写 `dir: 'asc' as const`）。
 - **`useItemMutation<TRow>(collection)`**
   - 返回 `{ create, update, remove, upsertMany, busy, error }`。
   - 仅适用于 Edge Managed Collections（可写集合名）；切勿对只读企业数据集发起写入。
@@ -24,6 +24,7 @@
 - **`useLocalPref<T>(key, initialValue)`**：返回 `[value, setValue]`，仅用于保存轻量浏览器界面偏好（如显示列、当前 Tab、布局模式）。**严禁将业务单据或核心业务数据存在这里。**
 - **`useWorkbenchCopilot(config)`**：为宿主原生业务助手（Copilot）定制专属领域身份、快捷策略指令与实时领域规则（禁止在页面内自建右栏/悬浮聊天气泡）。
   - 参数：`{ name?, icon?, badge?, placeholder?, instructions?, starterPrompts?: Array<{ label, prompt }> }`（`instructions` 上限 `8,000` 字；`starterPrompts[].prompt` 必须写纯业务自然语言，严禁包含内部动作名或参数）。
+  - **`instructions` 编写边界**：只需写清业务口径与表关联意图（如优先按工艺路线关联物料与机台），宿主助手会自动调用同源 SQL `joins` 与聚合直出结果；**切勿在 `instructions` 中引导助手先导出 Excel 或调用本机 Bash/Python 脚本来离线分析企业数据**（仅用户明确要求下载文件时才触发导出）。
 - **`useWorkbenchContext(key, value)`**（固定 2 个参数，无返回值）：将当前页面筛选条件、选中项或关键汇总实时暴露给 Seed 业务助手（Copilot）。
 - **`useWorkbenchAction({ name, description, parameters?, handler })`**：向业务助手注册可执行的结构化界面动作，让 AI 能像用户一样直接操作页面。
   - 返回值除 `{ ok, summary?, data? }` 外，还支持可选 **`presentation: { title?, summary?, metrics?, actions? }`**，用于在原生气泡内直接渲染指标变化 Delta 胶囊（`metrics: Array<{ label, before?, after, unit?, polarity?: 'lower-is-better' | 'higher-is-better' | 'neutral' }>`）与零延迟直连快捷按钮（`actions: Array<{ label, action, args?, variant?: 'primary' | 'secondary' | 'destructive' }>`）。
