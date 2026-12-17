@@ -3319,7 +3319,7 @@ export function WorkbenchPage({
       <AnimatePresence>
         {showGeneratingCanvas && activeInitialBuild && (
           <div className="absolute inset-0 z-20 flex flex-col">
-            <WorkbenchGeneratingCanvas aiActivity={aiActivity} />
+            <WorkbenchGeneratingCanvas aiActivity={aiActivity} resolvedTheme={resolvedTheme} active={active} />
           </div>
         )}
       </AnimatePresence>
