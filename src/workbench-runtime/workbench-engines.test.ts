@@ -7,6 +7,7 @@ import {
   bootstrapWorkbench,
   mergeMetaDependencies,
   readWorkbenchManifest,
+  verifyWorkbenchApp,
   writeWorkbenchManifest,
 } from '@motus-ai/seed-sdk/workbench/tools';
 import { DatasetCachePolicyEnforcer } from './cache-policy.mjs';
@@ -552,5 +553,49 @@ describe('workbench runtime engines (sqlite, git, cache_policy)', () => {
 
     const second = await unbindWorkbenchCloudBinding(root, 'pomodoro');
     expect(second).toEqual({ ok: true, appId: 'pomodoro', hadBinding: false });
+  });
+
+  it('rejects managed collection keys in meta.json datasets only when rejectManagedCollectionsInMetaDatasets is enabled', async () => {
+    const root = await makeTempDir('seed-wb-verify-meta-');
+    await bootstrapWorkbench({ rootDir: root });
+    const appDir = join(root, '.staging', 'app-verify-meta');
+    await mkdir(appDir, { recursive: true });
+    await writeFile(
+      join(appDir, 'meta.json'),
+      JSON.stringify({
+        id: 'app-verify-meta',
+        name: 'Verify Meta',
+        datasets: ['org.ai_model_configs'],
+      }),
+      'utf8',
+    );
+    await writeFile(join(appDir, 'App.tsx'), 'export default function App() { return <div>ok</div>; }\n', 'utf8');
+
+    const rejected = await verifyWorkbenchApp({
+      workbenchRoot: root,
+      appId: 'app-verify-meta',
+      sourceDir: appDir,
+      runTypecheck: false,
+      rejectManagedCollectionsInMetaDatasets: true,
+    });
+    expect(rejected.result.ok).toBe(false);
+    expect(rejected.result.issues).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          stage: 'meta',
+          severity: 'error',
+          file: 'meta.json',
+          message: expect.stringContaining('org.ai_model_configs'),
+        }),
+      ]),
+    );
+
+    const legacyAllowed = await verifyWorkbenchApp({
+      workbenchRoot: root,
+      appId: 'app-verify-meta',
+      sourceDir: appDir,
+      runTypecheck: false,
+    });
+    expect(legacyAllowed.result.ok).toBe(true);
   });
 });

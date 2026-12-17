@@ -1,5 +1,5 @@
 import { Tooltip } from '@motus-ai/seed-sdk/react';
-import { Check, Database, Loader2, RefreshCw } from 'lucide-react';
+import { Check, Database, Loader2, RefreshCw, Table2 } from 'lucide-react';
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type {
@@ -283,8 +283,23 @@ export function WorkbenchMentionPopover({
                       : 'text-black/65 hover:bg-black/[0.04] hover:text-black/90 dark:text-white/65 dark:hover:bg-white/[0.06] dark:hover:text-white/90'
                   }`}
                 >
-                  <Database className="size-3.5 shrink-0 opacity-50" />
+                  {item.sourceKind === 'managed_collection' ? (
+                    <Table2
+                      data-slot="mention-item-icon-table"
+                      className="size-3.5 shrink-0 opacity-50"
+                    />
+                  ) : (
+                    <Database
+                      data-slot="mention-item-icon-database"
+                      className="size-3.5 shrink-0 opacity-50"
+                    />
+                  )}
                   <span className="min-w-0 flex-1 truncate">{item.displayName}</span>
+                  {item.sourceKind === 'managed_collection' && (
+                    <span className="shrink-0 rounded-full bg-black/[0.06] px-1.5 py-0.5 text-[10.5px] font-medium text-black/55 dark:bg-white/[0.1] dark:text-white/60">
+                      {t('workbench.mention.orgSharedBadge', '企业共享')}
+                    </span>
+                  )}
                   {isSelected && <Check className="size-3.5 shrink-0 opacity-65" />}
                 </button>
               </Fragment>

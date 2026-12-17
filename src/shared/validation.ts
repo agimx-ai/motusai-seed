@@ -396,8 +396,16 @@ export const workbenchAttachmentSchema = z.discriminatedUnion('kind', [
       providerName: z.string().max(200).optional(),
       description: z.string().max(1_000).optional(),
       sourceKind: z
-        .enum(['sql_db', 'rest_api', 'wecom_smartsheet', 'excel_import', 'materialized'])
+        .enum([
+          'sql_db',
+          'rest_api',
+          'wecom_smartsheet',
+          'excel_import',
+          'materialized',
+          'managed_collection',
+        ])
         .optional(),
+      collectionScope: z.enum(['org', 'plugin', 'workbench']).optional(),
       cachePolicy: z
         .object({
           kind: z.enum(['no_store', 'ttl', 'allow_local']),
@@ -406,6 +414,10 @@ export const workbenchAttachmentSchema = z.discriminatedUnion('kind', [
         .strict()
         .optional(),
       operations: z.array(z.enum(['read', 'aggregate'])).max(4).optional(),
+      managedOperations: z
+        .array(z.enum(['read', 'aggregate', 'create', 'update', 'delete']))
+        .max(8)
+        .optional(),
       fields: z
         .array(
           z

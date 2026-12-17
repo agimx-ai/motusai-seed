@@ -988,6 +988,7 @@
     },
     "mention": {
       "datasetsGroup": "企业真实数据集",
+      "orgSharedBadge": "企业共享",
       "allProviders": "全部",
       "providerSourcePrefix": "来源: {{name}}",
       "refresh": "刷新目录",

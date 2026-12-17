@@ -969,4 +969,136 @@ describe('generic plugin SDK brokers', () => {
       ),
     ).resolves.toBe(false);
   });
+
+  it('merges org-scoped managed collections into workbenchListDatasets and routes item queries via edge_command', async () => {
+    const pluginId = 'com.motusai.seed.edge.org-epl';
+    const invokePluginCapability = vi.fn(
+      async (_caller: string, req: { capability: string; method: string; arguments: Record<string, unknown> }) => {
+        if (req.capability === 'enterprise_data' && req.method === 'get_catalog') {
+          return {
+            factory_id: 'epl',
+            datasets: [
+              {
+                dataset_id: 'epl_sap_machine_list',
+                display_name: 'EPL SAP · 机台清单',
+                operations: ['read', 'aggregate'],
+                fields: [{ name: 'machine_no', label: '机台', type: 'string' }],
+                cache_policy: { kind: 'no_store' },
+              },
+            ],
+          };
+        }
+        if (req.capability === 'workbench_cloud' && req.method === 'get_unified_catalog') {
+          return {
+            managed_collections: [
+              {
+                key: 'org.mold_machine_maps',
+                display_name: '模具-机台适用表',
+                description: '企业共享模具映射表',
+                scope: 'org',
+                operations: ['read', 'aggregate', 'create', 'update', 'delete'],
+                fields: [{ name: 'mold_code', label: '模具编码', type: 'string' }],
+              },
+              {
+                key: 'wb_6a6af81b.epl_edge_version',
+                display_name: '排产版本',
+                scope: 'workbench',
+                operations: ['read'],
+                fields: [],
+              },
+            ],
+          };
+        }
+        if (req.capability === 'workbench_cloud' && req.method === 'edge_command') {
+          return {
+            collection: 'org.mold_machine_maps',
+            kind: 'managed_collection',
+            rows: [{ id: 'row-1', mold_code: 'M-001' }],
+            total: 1,
+            has_more: false,
+          };
+        }
+        return null;
+      },
+    );
+
+    const runtime = Object.assign(Object.create(SeedRuntime.prototype), {
+      runtimePlugins: [
+        {
+          package_id: pluginId,
+          api_version: 2,
+          runtime_kind: 'sandboxed-web',
+          has_service: true,
+          permissions: [],
+          name: { en_US: 'EPL 数据网关', zh_Hans: 'EPL 数据网关' },
+        },
+      ],
+      installedPlugins: [
+        {
+          id: pluginId,
+          visibility: 'organization',
+          organization: { id: 'epl', name: '爱索尔' },
+          name: { en_US: 'EPL 数据网关', zh_Hans: 'EPL 数据网关' },
+        },
+      ],
+      pluginManagedEntitlements: new Map([
+        [pluginId, { organizationId: 'epl', organizationName: '爱索尔', displayName: 'EPL 数据网关' }],
+      ]),
+      debugCatalogOrganizations: [],
+      workbenchDatasetCatalogCache: null,
+      startupPluginsReady: Promise.resolve(),
+      waitForPluginServices: vi.fn(async () => undefined),
+      pluginIsAuthorized: vi.fn(() => true),
+      isPlatformStaff: () => true,
+      activeOrganizationId: 'epl',
+      pluginCapabilityCatalog: {
+        capabilities: () => [
+          { id: 'enterprise_data', methods: [{ name: 'get_catalog' }, { name: 'query_dataset' }] },
+          {
+            id: 'workbench_cloud',
+            methods: [{ name: 'get_unified_catalog' }, { name: 'edge_command' }],
+          },
+        ],
+      },
+      connector: { invokePluginCapability },
+      workbenchRuntime: { call: vi.fn(async () => undefined) },
+      store: { languagePreference: () => 'zh-CN' },
+      diagnostics: { record: vi.fn() },
+    });
+
+    const catalog = await runtime.workbenchListDatasets({ refresh: true });
+    expect(catalog.datasets.map((d: { datasetId: string; sourceKind?: string }) => [d.datasetId, d.sourceKind])).toEqual([
+      ['epl_sap_machine_list', undefined],
+      ['org.mold_machine_maps', 'managed_collection'],
+    ]);
+    const orgCol = catalog.datasets.find((d: { datasetId: string }) => d.datasetId === 'org.mold_machine_maps');
+    expect(orgCol?.collectionScope).toBe('org');
+    expect(orgCol?.managedOperations).toEqual(['read', 'aggregate', 'create', 'update', 'delete']);
+
+    const invokeWorkbenchHost = Reflect.get(SeedRuntime.prototype, 'invokeWorkbenchHostService').bind(runtime);
+    const preview = await invokeWorkbenchHost('seed.workbench.dataset.query', {
+      dataset_id: 'org.mold_machine_maps',
+      query: { page: 1, page_size: 5 },
+    });
+    expect(invokePluginCapability).toHaveBeenLastCalledWith(
+      'builtin.workbench',
+      expect.objectContaining({
+        provider_plugin_id: pluginId,
+        capability: 'workbench_cloud',
+        method: 'edge_command',
+        arguments: expect.objectContaining({
+          command: expect.objectContaining({
+            type: 'items.query',
+            collection: 'org.mold_machine_maps',
+          }),
+        }),
+      }),
+      ['builtin.workbench'],
+    );
+    expect(preview).toMatchObject({
+      dataset_id: 'org.mold_machine_maps',
+      rows: [{ id: 'row-1', mold_code: 'M-001' }],
+      total: 1,
+    });
+  });
 });

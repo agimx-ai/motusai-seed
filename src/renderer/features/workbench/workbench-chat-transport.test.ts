@@ -895,6 +895,17 @@ describe('ElectronWorkbenchChatTransport', () => {
       '帮我把 @[TC组套主档](dataset:oms_bom_header) 和 @[TC子件BOM明细](dataset:oms_bom_detail) 关联起来',
     );
     expect(inlineParsed.attachedFileNames).toEqual([]);
+
+    const sharedParsed = parsePromptAttachmentsDisplay(
+      [
+        '关联模具表',
+        '',
+        '[Referenced enterprise shared collections (Edge Managed Collections) — read/write via useItems(key) & useItemMutation(key) from @workbench/sdk (NEVER useDatasetQuery; NEVER add org.*/plg_*/wb_* keys to meta.json datasets), and inspect samples with workbench_preview_dataset]',
+        '- collection_key="org.mold_machine_maps" name="模具-机台适用表" source="managed_collection" scope="org" cache_policy="no_store" operations=[read,aggregate,create,update,delete]',
+      ].join('\n'),
+    );
+    expect(sharedParsed.text).toBe('关联模具表');
+    expect(sharedParsed.attachedFileNames).toEqual(['模具-机台适用表']);
   });
 
   it('forwards workbench-copilot profile cleanly and suppresses canvas build draw overlays', async () => {

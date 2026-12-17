@@ -988,6 +988,7 @@
     },
     "mention": {
       "datasetsGroup": "Enterprise Live Datasets",
+      "orgSharedBadge": "Org shared",
       "allProviders": "All",
       "providerSourcePrefix": "Source: {{name}}",
       "refresh": "Refresh",

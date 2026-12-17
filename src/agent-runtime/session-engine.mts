@@ -199,7 +199,7 @@ type RunRuntimeSlot = {
   };
 };
 
-function buildPromptAttachmentsPayload(
+export function buildPromptAttachmentsPayload(
   text: string,
   attachments: unknown[] | undefined,
   turnContextBlock: string,
@@ -209,7 +209,8 @@ function buildPromptAttachmentsPayload(
   const promptImages: ImageContent[] = [];
   const textAttachmentBlocks: string[] = [];
   const localFileLines: string[] = [];
-  const datasetMentionBlocks: string[] = [];
+  const externalDatasetMentionBlocks: string[] = [];
+  const managedCollectionMentionBlocks: string[] = [];
   const inlineImageDiskPaths: string[] = [];
   for (const rawItem of rawAttachments) {
     if (!rawItem || typeof rawItem !== 'object') continue;
@@ -269,14 +270,21 @@ function buildPromptAttachmentsPayload(
               })
               .join('; ')
           : '';
-      datasetMentionBlocks.push(
-        [
-          `- dataset_id="${item.datasetId}" name="${safeName}" source="${item.sourceKind || 'enterprise'}" cache_policy="${cacheLabel}" operations=[${(item.operations ?? ['read']).join(',')}]${item.providerPluginId ? ` provider_plugin_id="${item.providerPluginId}"` : ''}${item.providerName ? ` provider="${item.providerName.replace(/"/g, "'")}"` : ''}`,
-          ...(item.description ? [`  description: ${item.description}`] : []),
-          ...(fieldSummary ? [`  fields: ${fieldSummary}`] : []),
-          ...(relationSummary ? [`  relations: ${relationSummary}`] : []),
-        ].join('\n'),
-      );
+      const isManagedCollection = item.sourceKind === 'managed_collection';
+      const opsList = isManagedCollection && Array.isArray(item.managedOperations) && item.managedOperations.length
+        ? item.managedOperations
+        : item.operations ?? ['read'];
+      const line = [
+        `- ${isManagedCollection ? 'collection_key' : 'dataset_id'}="${item.datasetId}" name="${safeName}" source="${item.sourceKind || 'enterprise'}"${isManagedCollection && item.collectionScope ? ` scope="${item.collectionScope}"` : ''} cache_policy="${cacheLabel}" operations=[${opsList.join(',')}]${item.providerPluginId ? ` provider_plugin_id="${item.providerPluginId}"` : ''}${item.providerName ? ` provider="${item.providerName.replace(/"/g, "'")}"` : ''}`,
+        ...(item.description ? [`  description: ${item.description}`] : []),
+        ...(fieldSummary ? [`  fields: ${fieldSummary}`] : []),
+        ...(relationSummary ? [`  relations: ${relationSummary}`] : []),
+      ].join('\n');
+      if (isManagedCollection) {
+        managedCollectionMentionBlocks.push(line);
+      } else {
+        externalDatasetMentionBlocks.push(line);
+      }
     }
   }
 
@@ -301,9 +309,14 @@ function buildPromptAttachmentsPayload(
         : `[Attached local files]\n${localFileLines.join('\n')}`,
     );
   }
-  if (datasetMentionBlocks.length) {
+  if (externalDatasetMentionBlocks.length) {
     attachmentSections.push(
-      `[Referenced live enterprise datasets — bind via useDatasetQuery, declare in meta.json datasets, and inspect samples with workbench_preview_dataset]\n${datasetMentionBlocks.join('\n')}`,
+      `[Referenced live enterprise datasets — bind via useDatasetQuery, declare in meta.json datasets, and inspect samples with workbench_preview_dataset]\n${externalDatasetMentionBlocks.join('\n')}`,
+    );
+  }
+  if (managedCollectionMentionBlocks.length) {
+    attachmentSections.push(
+      `[Referenced enterprise shared collections (Edge Managed Collections) — read/write via useItems(key) & useItemMutation(key) from @workbench/sdk (NEVER useDatasetQuery; NEVER add org.*/plg_*/wb_* keys to meta.json datasets), and inspect samples with workbench_preview_dataset]\n${managedCollectionMentionBlocks.join('\n')}`,
     );
   }
   if (turnContextBlock) {

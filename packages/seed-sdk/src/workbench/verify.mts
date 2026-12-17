@@ -30,6 +30,7 @@ export type VerifyWorkbenchAppOptions = {
   tscBinaryPath?: string;
   allowLocalSqlite?: boolean;
   rejectBlockingDialogs?: boolean;
+  rejectManagedCollectionsInMetaDatasets?: boolean;
   baseUtilityClasses?: ReadonlySet<string>;
   nodeModulesDir?: string;
   fallbackDtsPath?: string;
@@ -52,6 +53,7 @@ export type VerifyWorkbenchOutput = {
 const SOURCE_EXTENSIONS = new Set(['.ts', '.tsx', '.js', '.jsx', '.mjs']);
 const FUNCTION_CODE_EXTENSIONS = new Set(['.ts', '.tsx', '.js', '.jsx', '.mjs', '.mts', '.cts', '.cjs']);
 const ALLOWED_IMPORT_SET = new Set<string>(WORKBENCH_ALLOWED_IMPORTS);
+const MANAGED_COLLECTION_KEY_RE = /^(?:org|plg_[a-z0-9_]+|wb_[a-z0-9_]+)\.[a-z][a-z0-9_]{0,63}$/i;
 
 function isCloudFunctionSourcePath(relPath: string): boolean {
   return relPath.replace(/\\/g, '/').startsWith('functions/');
@@ -483,6 +485,17 @@ export async function verifyWorkbenchApp(options: VerifyWorkbenchAppOptions): Pr
         file: 'meta.json',
         message: `meta.json id "${meta.id}" does not match app directory "${options.appId}".`,
       });
+    }
+    if (options.rejectManagedCollectionsInMetaDatasets && Array.isArray(meta.datasets)) {
+      const invalidKeys = meta.datasets.filter((key) => MANAGED_COLLECTION_KEY_RE.test(key.trim()));
+      if (invalidKeys.length > 0) {
+        issues.push({
+          stage: 'meta',
+          severity: 'error',
+          file: 'meta.json',
+          message: `meta.json "datasets" must only declare external enterprise datasets; remove Edge Managed Collection key(s) (${invalidKeys.join(', ')}) and read/write them via useItems/useItemMutation from @workbench/sdk instead.`,
+        });
+      }
     }
   } catch (error) {
     issues.push({

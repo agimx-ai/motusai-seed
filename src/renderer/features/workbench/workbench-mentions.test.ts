@@ -2,6 +2,8 @@
 import { describe, expect, it } from 'vitest';
 import type { WorkbenchDatasetCatalogItem } from '../../../shared/contracts';
 import { workbenchAttachmentSchema } from '../../../shared/validation';
+import { buildPromptAttachmentsPayload } from '../../../agent-runtime/session-engine.mjs';
+import { parsePromptAttachmentsDisplay } from './workbench-attachments';
 import {
   datasetItemToAttachment,
   detectActiveMention,
@@ -188,5 +190,84 @@ describe('workbench @ mention helpers', () => {
     expect(parseInlineDatasetHtml(chromiumHtml)).toBe(
       '@[SCM 灌装日报表](dataset:scm_filling_daily) 查询\n\n第二段',
     );
+  });
+
+  it('validates org-shared managed collection attachments and formats prompt/display payload', () => {
+    const attachment = datasetItemToAttachment({
+      ...SAMPLE_DATASETS[0]!,
+      datasetId: 'org.mold_machine_maps',
+      displayName: '模具-机台适用表',
+      sourceKind: 'managed_collection',
+      collectionScope: 'org',
+      operations: ['read', 'aggregate'],
+      managedOperations: ['read', 'aggregate', 'create', 'update', 'delete'],
+      providerPluginId: 'com.motusai.seed.edge',
+      providerName: 'EPL 数据网关',
+    });
+
+    expect(workbenchAttachmentSchema.parse(attachment)).toEqual(attachment);
+
+    const payload = buildPromptAttachmentsPayload(
+      '按这张企业共享表查询并更新机台模具映射',
+      [attachment],
+      '',
+      true,
+    );
+    expect(payload.effectiveText).toContain(
+      '[Referenced enterprise shared collections (Edge Managed Collections) — read/write via useItems(key) & useItemMutation(key) from @workbench/sdk (NEVER useDatasetQuery; NEVER add org.*/plg_*/wb_* keys to meta.json datasets), and inspect samples with workbench_preview_dataset]',
+    );
+    expect(payload.effectiveText).toContain('collection_key="org.mold_machine_maps"');
+    expect(payload.effectiveText).toContain('operations=[read,aggregate,create,update,delete]');
+    expect(payload.effectiveText).not.toContain(
+      '[Referenced live enterprise datasets — bind via useDatasetQuery',
+    );
+
+    const parsed = parsePromptAttachmentsDisplay(payload.effectiveText);
+    expect(parsed.text).toBe('按这张企业共享表查询并更新机台模具映射');
+    expect(parsed.attachedFileNames).toEqual(['模具-机台适用表']);
+  });
+
+  it('ranks displayName/datasetId exact & prefix hits before description hits while keeping provider groups contiguous', () => {
+    const base = SAMPLE_DATASETS[0]!;
+    const datasets: WorkbenchDatasetCatalogItem[] = [
+      {
+        ...base,
+        providerPluginId: 'com.motusai.seed.edge.org-a',
+        datasetId: 'bom_notes',
+        displayName: 'BOM 物料关系',
+        description: '包含 AI 推理备注与字段',
+      },
+      {
+        ...base,
+        providerPluginId: 'com.motusai.seed.edge.org-b',
+        datasetId: 'org.b_ai_items',
+        displayName: 'AI 质检记录',
+        description: '企业 B 质检',
+      },
+      {
+        ...base,
+        providerPluginId: 'com.motusai.seed.edge.org-a',
+        datasetId: 'daily_ai_summary',
+        displayName: '每日 AI 汇总',
+        description: '摘要表',
+      },
+      {
+        ...base,
+        providerPluginId: 'com.motusai.seed.edge.org-a',
+        datasetId: 'org.ai_model_configs',
+        displayName: 'AI 模型配置',
+        description: '模型配置',
+        sourceKind: 'managed_collection',
+        collectionScope: 'org',
+      },
+    ];
+
+    const filtered = filterDatasetsByQuery(datasets, 'ai');
+    expect(filtered.map((d) => d.datasetId)).toEqual([
+      'org.ai_model_configs',
+      'daily_ai_summary',
+      'bom_notes',
+      'org.b_ai_items',
+    ]);
   });
 });

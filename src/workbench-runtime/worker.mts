@@ -309,6 +309,8 @@ async function runVerifyWorkbenchApp(options: Omit<VerifyWorkbenchAppOptions, 'b
   });
 }
 
+const MANAGED_COLLECTION_KEY_RE = /^(?:org|plg_[a-z0-9_]+|wb_[a-z0-9_]+)\.[a-z][a-z0-9_]{0,63}$/i;
+
 function assertAppId(appId: string): string {
   if (!WORKBENCH_APP_ID_REGEX.test(appId)) {
     throw Object.assign(new Error(`Invalid workbench appId: ${appId}`), { code: 'invalid_app_id' });
@@ -946,7 +948,10 @@ const ensureDraftWorkbench = createDraftWorkbenchCoordinator({
     try {
       const parsed = JSON.parse(await readFile(metaPath, 'utf8')) as { datasets?: unknown };
       return Array.isArray(parsed.datasets)
-        ? parsed.datasets.filter((item): item is string => typeof item === 'string')
+        ? parsed.datasets.filter(
+            (item): item is string =>
+              typeof item === 'string' && !MANAGED_COLLECTION_KEY_RE.test(item.trim()),
+          )
         : [];
     } catch {
       return [];
@@ -1893,6 +1898,7 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
         tscBinaryPath: startConfig.tscBinaryPath,
         allowLocalSqlite: targetDir === join(rootDir, 'apps', appId),
         rejectBlockingDialogs: targetDir === stagingDir,
+        rejectManagedCollectionsInMetaDatasets: targetDir === stagingDir,
       });
       return verified.result;
     }
@@ -1909,6 +1915,7 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
         tscBinaryPath: startConfig.tscBinaryPath,
         allowLocalSqlite: sourceDir === join(rootDir, 'apps', appId),
         rejectBlockingDialogs: sourceDir === stagingDir,
+        rejectManagedCollectionsInMetaDatasets: sourceDir === stagingDir,
       });
       if (!verified.result.ok || !verified.artifacts) {
         return { verify: verified.result, published: false } satisfies WorkbenchVerifyPublishResponse;
@@ -2154,7 +2161,10 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
         try {
           const parsed = JSON.parse(files['meta.json']) as { datasets?: unknown };
           if (Array.isArray(parsed.datasets)) {
-            referencedDatasets = parsed.datasets.filter((item): item is string => typeof item === 'string');
+            referencedDatasets = parsed.datasets.filter(
+              (item): item is string =>
+                typeof item === 'string' && !MANAGED_COLLECTION_KEY_RE.test(item.trim()),
+            );
           }
         } catch {
           // Ignore malformed meta

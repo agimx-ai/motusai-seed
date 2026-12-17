@@ -62,7 +62,7 @@ export function parsePromptAttachmentsDisplay(rawText: string): {
   });
 
   cleaned = cleaned.replace(
-    /\n*\[Attached reference files\]\n([\s\S]*?)(?=\n*\[(?:Attached workspace files|Referenced live enterprise datasets)|$)/,
+    /\n*\[Attached reference files\]\n([\s\S]*?)(?=\n*\[(?:Attached workspace files|Referenced live enterprise datasets|Referenced enterprise shared collections)|$)/,
     (_, block: string) => {
       const nameRe = /<attached_file name="([^"]*)">/g;
       let match: RegExpExecArray | null;
@@ -74,7 +74,7 @@ export function parsePromptAttachmentsDisplay(rawText: string): {
   );
 
   cleaned = cleaned.replace(
-    /\n*\[Attached local files[^\]]*\]\n([\s\S]*?)(?=\n*\[Referenced live enterprise datasets|$)/,
+    /\n*\[Attached local files[^\]]*\]\n([\s\S]*?)(?=\n*\[(?:Referenced live enterprise datasets|Referenced enterprise shared collections)|$)/,
     (_, block: string) => {
       const nameRe = /name="([^"]*)"/g;
       let match: RegExpExecArray | null;
@@ -86,7 +86,7 @@ export function parsePromptAttachmentsDisplay(rawText: string): {
   );
 
   cleaned = cleaned.replace(
-    /\n*\[Attached workspace files[^\]]*\]\n([\s\S]*?)(?=\n*\[Referenced live enterprise datasets|$)/,
+    /\n*\[Attached workspace files[^\]]*\]\n([\s\S]*?)(?=\n*\[(?:Referenced live enterprise datasets|Referenced enterprise shared collections)|$)/,
     (_, block: string) => {
       const nameRe = /name="([^"]*)"/g;
       let match: RegExpExecArray | null;
@@ -100,7 +100,21 @@ export function parsePromptAttachmentsDisplay(rawText: string): {
   const inlineDatasetMentionPresent = hasInlineDatasetToken(cleaned);
 
   cleaned = cleaned.replace(
-    /\n*\[Referenced live enterprise datasets[^\]]*\]\n([\s\S]*)$/,
+    /\n*\[Referenced live enterprise datasets[^\]]*\]\n([\s\S]*?)(?=\n*\[Referenced enterprise shared collections|$)/,
+    (_, block: string) => {
+      if (!inlineDatasetMentionPresent) {
+        const nameRe = /name="([^"]*)"/g;
+        let match: RegExpExecArray | null;
+        while ((match = nameRe.exec(block)) !== null) {
+          if (match[1]) attachedFileNames.push(match[1]);
+        }
+      }
+      return '';
+    },
+  );
+
+  cleaned = cleaned.replace(
+    /\n*\[Referenced enterprise shared collections[^\]]*\]\n([\s\S]*)$/,
     (_, block: string) => {
       if (!inlineDatasetMentionPresent) {
         const nameRe = /name="([^"]*)"/g;

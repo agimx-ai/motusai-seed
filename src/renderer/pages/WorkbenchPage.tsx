@@ -2198,9 +2198,12 @@ export function WorkbenchPage({
       const mentionedDatasetAttachments = (input.attachments ?? []).filter(
         (item): item is Extract<WorkbenchBuildAttachment, { kind: 'dataset' }> => item.kind === 'dataset',
       );
-      const mentionedDatasets = mentionedDatasetAttachments.map((item) => item.datasetId);
+      const mentionedExternalDatasets = mentionedDatasetAttachments.filter(
+        (item) => item.sourceKind !== 'managed_collection',
+      );
+      const mentionedDatasets = mentionedExternalDatasets.map((item) => item.datasetId);
       const mentionedDatasetProviders = Object.fromEntries(
-        mentionedDatasetAttachments
+        mentionedExternalDatasets
           .filter((item) => Boolean(item.providerPluginId))
           .map((item) => [item.datasetId, item.providerPluginId!]),
       );

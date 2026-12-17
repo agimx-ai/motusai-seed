@@ -264,9 +264,29 @@ export function detectActiveMention(text: string, caretIndex: number): ActiveMen
   return null;
 }
 
+function getDatasetMatchRank(item: WorkbenchDatasetCatalogItem, q: string): number {
+  const name = item.displayName.toLowerCase();
+  const id = item.datasetId.toLowerCase();
+  if (name === q || id === q) return 0;
+  if (name.startsWith(q) || id.startsWith(q)) return 1;
+  if (name.includes(q) || id.includes(q)) return 2;
+  if (
+    item.description.toLowerCase().includes(q) ||
+    item.providerName?.toLowerCase().includes(q) ||
+    item.providerOrganizationName?.toLowerCase().includes(q) ||
+    item.fields.some(
+      (field) => field.name.toLowerCase().includes(q) || field.label.toLowerCase().includes(q),
+    )
+  ) {
+    return 3;
+  }
+  return -1;
+}
+
 /**
  * Filters datasets case-insensitively across display name, dataset_id, description,
- * provider display name / organization name, and field names/labels.
+ * provider display name / organization name, and field names/labels, ranking exact/prefix
+ * displayName/datasetId hits ahead of description/field matches while keeping each provider group contiguous.
  */
 export function filterDatasetsByQuery(
   datasets: WorkbenchDatasetCatalogItem[],
@@ -274,16 +294,26 @@ export function filterDatasetsByQuery(
 ): WorkbenchDatasetCatalogItem[] {
   const q = query.trim().toLowerCase();
   if (!q) return datasets;
-  return datasets.filter((item) => {
-    if (item.displayName.toLowerCase().includes(q)) return true;
-    if (item.datasetId.toLowerCase().includes(q)) return true;
-    if (item.description.toLowerCase().includes(q)) return true;
-    if (item.providerName?.toLowerCase().includes(q)) return true;
-    if (item.providerOrganizationName?.toLowerCase().includes(q)) return true;
-    return item.fields.some(
-      (field) => field.name.toLowerCase().includes(q) || field.label.toLowerCase().includes(q),
-    );
+  const groups = new Map<string, Array<{ item: WorkbenchDatasetCatalogItem; rank: number; index: number }>>();
+  datasets.forEach((item, index) => {
+    const rank = getDatasetMatchRank(item, q);
+    if (rank < 0) return;
+    const providerKey = item.providerPluginId || '';
+    const bucket = groups.get(providerKey);
+    if (bucket) {
+      bucket.push({ item, rank, index });
+    } else {
+      groups.set(providerKey, [{ item, rank, index }]);
+    }
   });
+  const sorted: WorkbenchDatasetCatalogItem[] = [];
+  for (const bucket of groups.values()) {
+    bucket.sort((a, b) => a.rank - b.rank || a.index - b.index);
+    for (const entry of bucket) {
+      sorted.push(entry.item);
+    }
+  }
+  return sorted;
 }
 
 export function resolveMentionProviders(
@@ -334,6 +364,8 @@ export function datasetItemToAttachment(
     ...(item.providerName ? { providerName: item.providerName } : {}),
     ...(item.description ? { description: item.description } : {}),
     ...(item.sourceKind ? { sourceKind: item.sourceKind } : {}),
+    ...(item.collectionScope ? { collectionScope: item.collectionScope } : {}),
+    ...(item.managedOperations?.length ? { managedOperations: item.managedOperations } : {}),
     cachePolicy: item.cachePolicy,
     operations: item.operations,
     fields: item.fields.slice(0, 200).map((f) => ({

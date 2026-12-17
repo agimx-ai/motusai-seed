@@ -1508,7 +1508,35 @@ describe('ask_user interactive question tool', () => {
           collection: 'plg_plugin_storage_pro_a3cff0.equipment_inspections',
           query: {
             limit: 5,
+            include_total: true,
             sort: [{ field: 'inspection_no', dir: 'desc' }],
+          },
+        },
+      },
+      undefined,
+    );
+
+    await previewTool.execute(
+      'call-preview-org',
+      {
+        datasetId: 'org.mold_machine_maps',
+        limit: 3,
+      },
+      undefined,
+      undefined,
+      {} as never,
+    );
+
+    expect(invoke).toHaveBeenLastCalledWith(
+      {
+        type: 'edge.command',
+        appId: 'e2e-app',
+        command: {
+          type: 'items.query',
+          collection: 'org.mold_machine_maps',
+          query: {
+            limit: 3,
+            include_total: true,
           },
         },
       },

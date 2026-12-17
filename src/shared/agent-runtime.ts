@@ -262,7 +262,9 @@ export type WorkbenchBuildAttachment =
       providerPluginId?: string;
       providerName?: string;
       description?: string;
-      sourceKind?: 'sql_db' | 'rest_api' | 'wecom_smartsheet' | 'excel_import' | 'materialized';
+      sourceKind?: 'sql_db' | 'rest_api' | 'wecom_smartsheet' | 'excel_import' | 'materialized' | 'managed_collection';
+      collectionScope?: 'org' | 'plugin' | 'workbench';
+      managedOperations?: Array<'read' | 'aggregate' | 'create' | 'update' | 'delete'>;
       cachePolicy?: { kind: 'no_store' | 'ttl' | 'allow_local'; ttl_seconds?: number };
       operations?: Array<'read' | 'aggregate'>;
       fields?: WorkbenchDatasetAttachmentField[];

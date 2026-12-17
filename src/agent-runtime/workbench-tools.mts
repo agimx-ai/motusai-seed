@@ -1304,6 +1304,7 @@ export function buildWorkbenchBuildTools(
                 collection: ref,
                 query: {
                   limit: boundedLimit,
+                  include_total: true,
                   ...(params.select ? { select: params.select } : {}),
                   ...(params.filters ? { filters: params.filters } : {}),
                   ...(params.sort

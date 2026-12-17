@@ -50,7 +50,7 @@ export const WORKBENCH_AGENTS_MD = `# MotusAI Seed 个人工作台微应用开�
   - 严禁引用 \`node:*\`、Node 服务端/原生模块或绕过沙盒访问本地系统。
 - **单一存储与企业数据源边界（无本地数据库）**：
   - 外部接入的企业数据集**永久只读**，严禁尝试写入或修改；多表关联按 \`data-catalog.md\` 中的关系字段查询，避免 \`1:N\` 明细行重复累加主表汇总。
-  - **Edge 是唯一的持久化业务存储来源**：所有可写业务数据必须使用 \`workbench_sync_collection\` 建立 Edge 托管表并通过 \`useItems\` / \`useItemMutation\` 读写（同一套代码在 Seed 桌面端、Web、钉钉与企业微信中自动实时同步）。\`useLocalPref\` 仅用于浏览器级界面筛选/排版偏好，严禁存业务数据。
+  - **Edge 是唯一的持久化业务存储来源**：所有可写业务数据必须使用 \`workbench_sync_collection\` 建立 Edge 托管表并通过 \`useItems\` / \`useItemMutation\` 读写（同一套代码在 Seed 桌面端、Web、钉钉与企业微信中自动实时同步）。企业共享表（\`org.<table_name>\`）、插件业务表（\`plg_*.*\`）及其他工作台共享表（\`wb_*.*\`）统一通过完整 key 调用 \`useItems\` / \`useItemMutation\` 读写，且**严禁**写入 \`meta.json\` 的 \`datasets\`（\`meta.json.datasets\` 仅声明外部只读数据集，\`workbench_verify\` 会直接拦截报错）。\`useLocalPref\` 仅用于浏览器级界面筛选/排版偏好，严禁存业务数据。
 - **附件上传与资产读取**：托管附件上传使用 \`useFileUpload\`，文件与外部只读附件统一通过 \`useAsset\` 受控获取临时 \`blob:\` URL 并直接渲染（PDF 使用 \`<iframe src={url} />\`，图片使用 \`<img src={url} />\`，下载使用 \`<a href={url} download={filename} />\`）；**严禁**手工拼接路径请求。
 - **云函数与服务端扩展（Cloud Functions）**：发送钉钉/企微通知、调用企业内部写接口、Excel 导入导出、执行 PG 跨表事务或独立沙箱计算（TypeScript 多文件包），部署后自动镜像到 \`.staging/<appId>/functions/<slug>/\`，前端统一使用 \`useFunction<TInput, TOut>(functionKey, action?)\` 或 \`edge.functions.invoke(...)\` 调用（**禁止**前端直接 \`import\` \`functions/\` 下文件）。标准写法骨架：
 

@@ -307,4 +307,65 @@ describe('WorkbenchMentionPopover', () => {
     expect(allOptions[0]?.getAttribute('aria-selected')).toBe('false');
     expect(allOptions[1]?.getAttribute('aria-selected')).toBe('true');
   });
+
+  it('renders org-shared badge for managed_collection catalog items', async () => {
+    const i18n = await createTestI18n();
+    const orgCatalog: WorkbenchDatasetCatalogResult = {
+      status: 'ready',
+      factoryName: 'EPL 数据网关',
+      datasets: [
+        {
+          datasetId: 'org.mold_machine_maps',
+          displayName: '模具-机台适用表',
+          description: 'org.mold_machine_maps',
+          sourceKind: 'managed_collection',
+          collectionScope: 'org',
+          managedOperations: ['read', 'aggregate', 'create', 'update', 'delete'],
+          cachePolicy: { kind: 'no_store' },
+          operations: ['read', 'aggregate'],
+          providerPluginId: 'com.motusai.seed.edge.org-epl',
+          providerName: 'EPL 数据网关',
+          fields: [{ name: 'mold_code', label: '模具编码', type: 'string' }],
+        },
+        {
+          datasetId: 'epl_sap_machine_list',
+          displayName: 'EPL SAP · 机台清单',
+          description: '外部机台清单',
+          sourceKind: 'sql_db',
+          cachePolicy: { kind: 'no_store' },
+          operations: ['read'],
+          providerPluginId: 'com.motusai.seed.edge.org-epl',
+          providerName: 'EPL 数据网关',
+          fields: [{ name: 'machine_no', label: '机台号', type: 'string' }],
+        },
+      ],
+    };
+
+    render(
+      <I18nextProvider i18n={i18n}>
+        <TooltipProvider>
+          <WorkbenchMentionPopover
+            open={true}
+            query=""
+            catalog={orgCatalog}
+            loading={false}
+            selectedDatasetIds={new Set()}
+            activeIndex={0}
+            onActiveIndexChange={vi.fn()}
+            onSelect={vi.fn()}
+            onRefresh={vi.fn()}
+            onClose={vi.fn()}
+          />
+        </TooltipProvider>
+      </I18nextProvider>,
+    );
+
+    const options = screen.getAllByRole('option');
+    expect(options).toHaveLength(2);
+    expect(options[0]?.textContent).toContain('模具-机台适用表');
+    expect(options[0]?.textContent).toContain('企业共享');
+    expect(options[0]?.querySelector('[data-slot="mention-item-icon-table"]')).not.toBeNull();
+    expect(options[1]?.textContent).toContain('EPL SAP · 机台清单');
+    expect(options[1]?.querySelector('[data-slot="mention-item-icon-database"]')).not.toBeNull();
+  });
 });

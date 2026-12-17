@@ -6165,6 +6165,93 @@ export class SeedRuntime {
           }
         }
 
+        const workbenchCloudCap = this.pluginCapabilityCatalog
+          .capabilities(plugin)
+          .find((item) => item.id === 'workbench_cloud');
+        const supportsUnifiedCatalog = Boolean(
+          workbenchCloudCap?.methods?.some((method) => method.name === 'get_unified_catalog'),
+        );
+        if (supportsUnifiedCatalog) {
+          const unifiedRaw = (await this.connector
+            .invokePluginCapability(
+              'builtin.workbench',
+              {
+                provider_plugin_id: plugin.package_id,
+                capability: 'workbench_cloud',
+                method: 'get_unified_catalog',
+                arguments: {},
+                request_id: randomUUID(),
+              },
+              ['builtin.workbench'],
+            )
+            .catch(() => null)) as Record<string, unknown> | null;
+          const managedList = Array.isArray(unifiedRaw?.managed_collections)
+            ? unifiedRaw.managed_collections
+            : [];
+          for (const rawCol of managedList) {
+            if (!rawCol || typeof rawCol !== 'object') continue;
+            const col = rawCol as Record<string, unknown>;
+            if (col.scope !== 'org') continue;
+            const collectionKey = typeof col.key === 'string' ? col.key.trim() : '';
+            const datasetKey = `${plugin.package_id}:${collectionKey}`;
+            if (!collectionKey || seenDatasetKeys.has(datasetKey)) continue;
+            seenDatasetKeys.add(datasetKey);
+            seenDatasetIds.add(collectionKey);
+            providerDatasetCount += 1;
+
+            const managedOperations = Array.isArray(col.operations)
+              ? col.operations.filter(
+                  (op): op is 'read' | 'aggregate' | 'create' | 'update' | 'delete' =>
+                    op === 'read' || op === 'aggregate' || op === 'create' || op === 'update' || op === 'delete',
+                )
+              : (['read'] as Array<'read' | 'aggregate' | 'create' | 'update' | 'delete'>);
+            const operations: Array<'read' | 'aggregate'> = managedOperations.filter(
+              (op): op is 'read' | 'aggregate' => op === 'read' || op === 'aggregate',
+            );
+            if (operations.length === 0) operations.push('read');
+
+            const colFields = Array.isArray(col.fields)
+              ? col.fields
+                  .filter((f): f is Record<string, unknown> => Boolean(f && typeof f === 'object'))
+                  .map((f) => ({
+                    name: typeof f.name === 'string' ? f.name : '',
+                    label: typeof f.label === 'string' && f.label ? f.label : String(f.name || ''),
+                    type: typeof f.type === 'string' && f.type ? f.type : 'string',
+                    ...(typeof f.nullable === 'boolean' ? { nullable: f.nullable } : {}),
+                    ...(Array.isArray(f.enum_values)
+                      ? { enum_values: f.enum_values.filter((v): v is string => typeof v === 'string') }
+                      : {}),
+                    filterable: true,
+                    sortable: true,
+                  }))
+                  .filter((f) => Boolean(f.name))
+              : [];
+
+            const displayName =
+              typeof col.display_name === 'string' && col.display_name.trim()
+                ? col.display_name.trim()
+                : collectionKey;
+            const description = typeof col.description === 'string' ? col.description.trim() : '';
+
+            datasets.push({
+              datasetId: collectionKey,
+              displayName,
+              description,
+              sourceKind: 'managed_collection',
+              collectionScope: 'org',
+              managedOperations: managedOperations.length > 0 ? managedOperations : ['read'],
+              cachePolicy: { kind: 'no_store' },
+              operations,
+              fields: colFields,
+              providerPluginId: plugin.package_id,
+              providerName,
+              ...(meta?.organizationId ? { providerOrganizationId: meta.organizationId } : {}),
+              ...(meta?.organizationName ? { providerOrganizationName: meta.organizationName } : {}),
+              ...(pluginFactoryName ? { factoryName: pluginFactoryName } : {}),
+            });
+          }
+        }
+
         succeededProviders.push({
           pluginId: plugin.package_id,
           displayName: providerName,
@@ -6418,20 +6505,57 @@ export class SeedRuntime {
         ...(Array.isArray(rawQuery.having) && rawQuery.having.length > 0 ? { having: rawQuery.having } : {}),
       };
 
-      const rawResponse = (await this.connector.invokePluginCapability(
-        'builtin.workbench',
-        {
-          provider_plugin_id: plugin.package_id,
-          capability: cap.id,
-          method: 'query_dataset',
-          arguments: {
-            datasetId: resolvedDatasetId,
-            query: normalizedQuery,
-          },
-          request_id: randomUUID(),
-        },
-        ['builtin.workbench'],
-      )) as Record<string, unknown> | null;
+      const cachedItem = this.workbenchDatasetCatalogCache?.result?.datasets?.find(
+        (item) => item.providerPluginId === plugin.package_id && item.datasetId === resolvedDatasetId,
+      );
+      const isManagedCollectionRef =
+        cachedItem?.sourceKind === 'managed_collection' ||
+        /^(?:org|plg_[a-z0-9_]+|wb_[a-z0-9]+)\.[a-z][a-z0-9_]*$/i.test(resolvedDatasetId);
+      const workbenchCloudCap = this.pluginCapabilityCatalog
+        .capabilities(plugin)
+        .find((item) => item.id === 'workbench_cloud');
+      const supportsEdgeCommand = Boolean(
+        workbenchCloudCap?.methods?.some((method) => method.name === 'edge_command'),
+      );
+
+      const rawResponse = (
+        isManagedCollectionRef && supportsEdgeCommand
+          ? await this.connector.invokePluginCapability(
+              'builtin.workbench',
+              {
+                provider_plugin_id: plugin.package_id,
+                capability: 'workbench_cloud',
+                method: 'edge_command',
+                arguments: {
+                  command: {
+                    type: 'items.query',
+                    collection: resolvedDatasetId,
+                    query: {
+                      ...normalizedQuery,
+                      page,
+                      page_size: pageSize,
+                    },
+                  },
+                },
+                request_id: randomUUID(),
+              },
+              ['builtin.workbench'],
+            )
+          : await this.connector.invokePluginCapability(
+              'builtin.workbench',
+              {
+                provider_plugin_id: plugin.package_id,
+                capability: cap.id,
+                method: 'query_dataset',
+                arguments: {
+                  datasetId: resolvedDatasetId,
+                  query: normalizedQuery,
+                },
+                request_id: randomUUID(),
+              },
+              ['builtin.workbench'],
+            )
+      ) as Record<string, unknown> | null;
 
       const rows = Array.isArray(rawResponse?.rows)
         ? (rawResponse!.rows as Array<Record<string, unknown>>)
