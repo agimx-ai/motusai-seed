@@ -1148,4 +1148,58 @@ export default function App() {
       ]),
     );
   });
+
+  it('extracts bundled private collection summaries alongside prebuilt bundles during archive inspection', async () => {
+    const root = await makeTempDir('seed-app-collections-');
+    await bootstrapWorkbench({ rootDir: root });
+    const appDir = join(root, 'apps', 'orders-with-collections');
+    await mkdir(appDir, { recursive: true });
+    await writeFile(
+      join(appDir, 'meta.json'),
+      JSON.stringify({ id: 'orders-with-collections', name: '采购订单台' }),
+      'utf8',
+    );
+    await writeFile(
+      join(appDir, 'App.tsx'),
+      `export default function App() { return <div>Orders</div>; }\n`,
+      'utf8',
+    );
+
+    const archivePath = join(root, 'orders-with-collections.seedapp');
+    const packed = await packWorkbenchApp({
+      sourceDir: appDir,
+      outputFile: archivePath,
+      extraFiles: {
+        'collections/purchase_orders.json': JSON.stringify({
+          slug: 'purchase_orders',
+          display_name: '采购订单主表',
+          fields: [
+            { name: 'order_no', label: '订单号', type: 'string' },
+            { name: 'amount', label: '金额', type: 'decimal' },
+          ],
+        }),
+      },
+      prebuiltBundle: {
+        bundleJs: 'export default function App(){return null;}',
+        appCss: '',
+      },
+    });
+    expect(packed.files).toContain('collections/purchase_orders.json');
+    expect(packed.hasPrebuiltBundle).toBe(true);
+
+    const extractDir = join(root, 'extract-collections');
+    const inspected = await inspectSeedAppArchive({
+      archivePath,
+      extractDir,
+      workbenchRoot: root,
+    });
+    expect(inspected.ok).toBe(true);
+    expect(inspected.bundledCollections).toEqual([
+      {
+        slug: 'purchase_orders',
+        displayName: '采购订单主表',
+        fieldCount: 2,
+      },
+    ]);
+  });
 });

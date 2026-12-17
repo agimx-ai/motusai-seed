@@ -272,7 +272,13 @@ export type WorkbenchRuntimeOperation =
   | { type: 'migration.inspect_legacy_sqlite'; appId: string }
   | { type: 'migration.run_legacy_sqlite'; appId: string }
   | { type: 'seedapp.inspect'; archivePath: string }
-  | { type: 'seedapp.import'; archivePath: string; approvedDatasets: string[]; approvedCapabilities: string[] }
+  | {
+      type: 'seedapp.import';
+      archivePath: string;
+      approvedDatasets: string[];
+      approvedCapabilities: string[];
+      conflictStrategy?: 'copy' | 'overwrite';
+    }
   | { type: 'seedapp.pack'; appId: string; outputFile: string }
   | { type: 'dev.open_workspace'; appId: string; watch?: boolean; source?: WorkbenchExternalDebugSource }
   | { type: 'dev.preview_staging'; appId: string; source?: WorkbenchExternalDebugSource }

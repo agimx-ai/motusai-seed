@@ -2256,28 +2256,47 @@ export function WorkbenchPage({
     }
   };
 
-  const handleConfirmImport = async () => {
+  const handleConfirmImport = async (options?: { conflictStrategy?: 'copy' | 'overwrite' }) => {
     if (!importDraft || !importDraft.inspection.ok) return;
     setImporting(true);
     try {
-      const result = await window.motusSeed.workbenchCall<{ appId: string }>({
+      const result = await window.motusSeed.workbenchCall<{
+        appId?: string;
+        verify?: { appId?: string };
+        syncedCollections?: string[];
+        collectionSyncWarnings?: string[];
+        functionSyncWarnings?: string[];
+      }>({
         type: 'seedapp.import',
         archivePath: importDraft.archivePath,
         approvedDatasets: importDraft.inspection.requestedDatasets,
         approvedCapabilities: importDraft.inspection.requestedCapabilities,
+        ...(options?.conflictStrategy ? { conflictStrategy: options.conflictStrategy } : {}),
       });
+      const importedAppId = result.appId || result.verify?.appId || importDraft.inspection.meta?.id || '';
+      const importedName = importDraft.inspection.meta?.name || importedAppId;
+      const syncWarnings = [...(result.collectionSyncWarnings ?? []), ...(result.functionSyncWarnings ?? [])];
       setImportDraft(null);
       setCreatingNew(false);
       workbenchSidebar.setCreatingNew(false);
       await refreshSnapshot();
-      await loadBundleForApp(result.appId);
-      const importedName = importDraft.inspection.meta?.name || result.appId;
+      if (importedAppId) {
+        await loadBundleForApp(importedAppId);
+      }
       toast.success(
         t('workbench.actions.toastImported', {
           name: importedName,
           defaultValue: `已安全导入微应用「${importedName}」`,
         }),
       );
+      if (syncWarnings.length > 0) {
+        toast.warning(
+          t('workbench.actions.toastImportPartialSyncWarning', {
+            count: syncWarnings.length,
+            defaultValue: `微应用已导入，但有 ${syncWarnings.length} 项云端表结构或函数未完成自动同步，请确认云端服务连接后重试发布。`,
+          }),
+        );
+      }
     } catch (error) {
       toast.error(userFacingErrorMessage(error));
     } finally {
@@ -3688,7 +3707,7 @@ export function WorkbenchPage({
           catalog={snapshot?.catalog}
           plugins={plugins}
           onCancel={() => setImportDraft(null)}
-          onConfirm={() => void handleConfirmImport()}
+          onConfirm={(options) => void handleConfirmImport(options)}
         />
       )}
 

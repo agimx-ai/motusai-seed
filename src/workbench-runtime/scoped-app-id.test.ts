@@ -67,4 +67,55 @@ describe('cross-org workbench appId isolation helpers', () => {
     expect(selectSameOrgManifestEntry(existingAgimx, ORG_AGIMX)).toBe(existingAgimx);
     expect(selectSameOrgManifestEntry(existingAgimx, ORG_SINNO)).toBeUndefined();
   });
+
+  it('supports same-org copy vs overwrite conflict strategies and blocks overwriting shared workbenches', () => {
+    const ownedApp = makeApp({
+      id: 'app-sinno-presched',
+      organizationId: ORG_AGIMX,
+      cloud: {
+        workbenchId: 'wb-1',
+        role: 'owner',
+        permission: 'owner',
+        dataAccess: 'read_write',
+        headSeq: 2,
+        isFork: false,
+      },
+    });
+    const sharedApp = makeApp({
+      id: 'app-shared-view',
+      organizationId: ORG_AGIMX,
+      cloud: {
+        workbenchId: 'wb-2',
+        role: 'shared',
+        permission: 'view_only',
+        dataAccess: 'read',
+        headSeq: 1,
+        isFork: false,
+      },
+    });
+
+    // Explicit copy in the same org allocates a clean numeric suffix
+    expect(resolveScopedAppIdForCreateOrImport('app-sinno-presched', [ownedApp], ORG_AGIMX, 'import', 'copy')).toBe(
+      'app-sinno-presched-2',
+    );
+    expect(
+      resolveScopedAppIdForCreateOrImport(
+        'app-sinno-presched',
+        [ownedApp, makeApp({ id: 'app-sinno-presched-2', organizationId: ORG_AGIMX })],
+        ORG_AGIMX,
+        'import',
+        'copy',
+      ),
+    ).toBe('app-sinno-presched-3');
+
+    // Overwrite on owned same-org app keeps the original ID
+    expect(
+      resolveScopedAppIdForCreateOrImport('app-sinno-presched', [ownedApp], ORG_AGIMX, 'import', 'overwrite'),
+    ).toBe('app-sinno-presched');
+
+    // Shared read-only app never allows in-place overwrite even if requested
+    expect(resolveScopedAppIdForCreateOrImport('app-shared-view', [sharedApp], ORG_AGIMX, 'import', 'overwrite')).toBe(
+      'app-shared-view-2',
+    );
+  });
 });

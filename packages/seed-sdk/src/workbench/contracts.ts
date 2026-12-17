@@ -402,6 +402,23 @@ export type WorkbenchGitCommit = {
   hasSchemaBackup?: boolean;
 };
 
+export type SeedAppImportConflict = {
+  appId: string;
+  name: string;
+  role: 'owner' | 'shared';
+  canOverwrite: boolean;
+  hasCloudBinding: boolean;
+  updatedAt?: string;
+};
+
+export type SeedAppImportCollectionSummary = {
+  slug: string;
+  displayName: string;
+  fieldCount: number;
+};
+
+export type SeedAppImportDatasetStatus = 'ready' | 'missing' | 'unknown';
+
 export type SeedAppImportInspection = {
   ok: boolean;
   meta?: WorkbenchAppMeta;
@@ -410,6 +427,9 @@ export type SeedAppImportInspection = {
   requestedDatasets: string[];
   requestedCapabilities: string[];
   datasetDisplayNames?: Record<string, string>;
+  datasetStatuses?: Record<string, SeedAppImportDatasetStatus>;
+  bundledCollections?: SeedAppImportCollectionSummary[];
+  conflict?: SeedAppImportConflict;
   issues: WorkbenchVerifyIssue[];
 };
 

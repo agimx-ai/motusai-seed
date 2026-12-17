@@ -26,6 +26,8 @@ import {
   WorkbenchThemeBindingSchema,
   type DataCatalog,
   type DatasetQueryResult,
+  type SeedAppImportConflict,
+  type SeedAppImportDatasetStatus,
   type WorkbenchCloudBinding,
   type WorkbenchManifest,
   type WorkbenchManifestAppEntry,
@@ -76,6 +78,15 @@ import {
   type WorkbenchUpstreamSyncManifest,
 } from './upstream-sync.mjs';
 import { computeWorkbenchTreeHash, readTextFiles } from './text-files.mjs';
+import {
+  buildBundledCollectionFilesFromCatalog,
+  extractBundledCollectionRewrites,
+  formatImportedCopyName,
+  parseBundledCollectionSpec,
+  rewriteBundledCollectionRefsInDir,
+  rewriteBundledCollectionRefsInText,
+  sanitizeDatasetProvidersForOrg,
+} from './seedapp-collections.mjs';
 import {
   hasDeclaredMetaDependencies,
   hasInstalledAppNodeModules,
@@ -3666,45 +3677,82 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
           fetchImpl: createHostNpmFetch(),
         });
         const { prebuiltBundle: _omitPrebuiltBundle, ...publicInspection } = inspected;
-        if (!publicInspection.ok || publicInspection.requestedDatasets.length === 0) {
+        if (!publicInspection.ok || !publicInspection.meta) {
           return publicInspection;
         }
-        const resolvedMap = new Map<string, string>();
-        for (const ds of currentCatalog?.datasets ?? []) {
-          if (ds.dataset_id && ds.display_name?.trim()) {
-            resolvedMap.set(ds.dataset_id, ds.display_name.trim());
-          }
-        }
-        const hasUnresolved = publicInspection.requestedDatasets.some((id) => !resolvedMap.has(id));
-        if (hasUnresolved && (await isCloudAvailable())) {
-          const providerId = await resolveActiveCloudProviderId();
-          const rawCatalog = (await invokeCloud('get_unified_catalog', {}, providerId).catch(() => null)) as {
-            datasets?: Array<{ dataset_id?: unknown; display_name?: unknown }>;
-            managed_collections?: Array<{ key?: unknown; display_name?: unknown }>;
-          } | null;
-          if (rawCatalog && typeof rawCatalog === 'object') {
-            for (const ds of rawCatalog.datasets ?? []) {
-              if (typeof ds.dataset_id === 'string' && typeof ds.display_name === 'string' && ds.display_name.trim()) {
+
+        const currentManifest = await readWorkbenchManifest(rootDir).catch(() => null);
+        const targetOrg = activeScopeOrgId?.trim() || null;
+        const existingById = currentManifest?.apps.find((item) => item.id === publicInspection.meta?.id);
+        const sameOrgExisting =
+          existingById && (existingById.organizationId?.trim() || null) === targetOrg ? existingById : undefined;
+        const conflict: SeedAppImportConflict | undefined = sameOrgExisting
+          ? {
+              appId: sameOrgExisting.id,
+              name: sameOrgExisting.name,
+              role: sameOrgExisting.cloud?.role === 'shared' ? 'shared' : 'owner',
+              canOverwrite: sameOrgExisting.cloud?.role !== 'shared',
+              hasCloudBinding: Boolean(sameOrgExisting.cloud?.workbenchId),
+              ...(sameOrgExisting.updatedAt ? { updatedAt: sameOrgExisting.updatedAt } : {}),
+            }
+          : undefined;
+
+        const datasetDisplayNames: Record<string, string> = {};
+        const datasetStatuses: Record<string, SeedAppImportDatasetStatus> = {};
+        if (publicInspection.requestedDatasets.length > 0) {
+          const resolvedMap = new Map<string, string>();
+          const knownIds = new Set<string>();
+          for (const ds of currentCatalog?.datasets ?? []) {
+            if (ds.dataset_id) {
+              knownIds.add(ds.dataset_id);
+              if (ds.display_name?.trim()) {
                 resolvedMap.set(ds.dataset_id, ds.display_name.trim());
               }
             }
-            for (const col of rawCatalog.managed_collections ?? []) {
-              if (typeof col.key === 'string' && typeof col.display_name === 'string' && col.display_name.trim()) {
-                resolvedMap.set(col.key, col.display_name.trim());
+          }
+          let hasCloudCatalog = false;
+          if (await isCloudAvailable()) {
+            const providerId = await resolveActiveCloudProviderId();
+            const rawCatalog = (await invokeCloud('get_unified_catalog', {}, providerId).catch(() => null)) as {
+              datasets?: Array<{ dataset_id?: unknown; display_name?: unknown }>;
+              managed_collections?: Array<{ key?: unknown; display_name?: unknown }>;
+            } | null;
+            if (rawCatalog && typeof rawCatalog === 'object') {
+              hasCloudCatalog = true;
+              for (const ds of rawCatalog.datasets ?? []) {
+                if (typeof ds.dataset_id === 'string' && ds.dataset_id) {
+                  knownIds.add(ds.dataset_id);
+                  if (typeof ds.display_name === 'string' && ds.display_name.trim()) {
+                    resolvedMap.set(ds.dataset_id, ds.display_name.trim());
+                  }
+                }
+              }
+              for (const col of rawCatalog.managed_collections ?? []) {
+                if (typeof col.key === 'string' && col.key) {
+                  knownIds.add(col.key);
+                  if (typeof col.display_name === 'string' && col.display_name.trim()) {
+                    resolvedMap.set(col.key, col.display_name.trim());
+                  }
+                }
               }
             }
           }
-        }
-        const datasetDisplayNames: Record<string, string> = {};
-        for (const id of publicInspection.requestedDatasets) {
-          const name = resolvedMap.get(id);
-          if (name) {
-            datasetDisplayNames[id] = name;
+          const canVerifyPresence = hasCloudCatalog || Boolean(currentCatalog);
+          for (const id of publicInspection.requestedDatasets) {
+            const name = resolvedMap.get(id);
+            if (name) {
+              datasetDisplayNames[id] = name;
+            }
+            datasetStatuses[id] = knownIds.has(id) ? 'ready' : canVerifyPresence ? 'missing' : 'unknown';
           }
         }
-        return Object.keys(datasetDisplayNames).length > 0
-          ? { ...publicInspection, datasetDisplayNames }
-          : publicInspection;
+
+        return {
+          ...publicInspection,
+          ...(conflict ? { conflict } : {}),
+          ...(Object.keys(datasetDisplayNames).length > 0 ? { datasetDisplayNames } : {}),
+          ...(Object.keys(datasetStatuses).length > 0 ? { datasetStatuses } : {}),
+        };
       } finally {
         await rm(extractDir, { recursive: true, force: true });
       }
@@ -3735,20 +3783,93 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
           });
         }
         const currentManifest = await readWorkbenchManifest(rootDir);
+        const targetOrg = activeScopeOrgId?.trim() || null;
+        const existingById = currentManifest.apps.find((item) => item.id === inspected.meta!.id);
+        const sameOrgExisting =
+          existingById && (existingById.organizationId?.trim() || null) === targetOrg ? existingById : undefined;
+        if (operation.conflictStrategy === 'overwrite' && sameOrgExisting?.cloud?.role === 'shared') {
+          throw Object.assign(
+            new Error('Cannot overwrite a shared read-only workbench. Import it as a new copy instead.'),
+            { code: 'seedapp_overwrite_shared_forbidden' },
+          );
+        }
+        const strategy = operation.conflictStrategy ?? 'overwrite';
         const targetAppId = resolveScopedAppIdForCreateOrImport(
           inspected.meta.id,
           currentManifest.apps,
           activeScopeOrgId,
           'import',
+          strategy,
         );
         const stagingDir = join(rootDir, '.staging', targetAppId);
         await rm(stagingDir, { recursive: true, force: true });
         await cp(extractDir, stagingDir, { recursive: true });
-        if (targetAppId !== inspected.meta.id) {
+        {
           const metaPath = join(stagingDir, 'meta.json');
           const rawMeta = JSON.parse(await readFile(metaPath, 'utf8')) as Record<string, unknown>;
-          rawMeta.id = targetAppId;
-          await writeFile(metaPath, `${JSON.stringify(rawMeta, null, 2)}\n`, 'utf8');
+          let metaChanged = false;
+          if (targetAppId !== inspected.meta.id) {
+            rawMeta.id = targetAppId;
+            metaChanged = true;
+          }
+          if (
+            strategy === 'copy' &&
+            sameOrgExisting &&
+            typeof rawMeta.name === 'string' &&
+            rawMeta.name.trim() === sameOrgExisting.name.trim()
+          ) {
+            rawMeta.name = formatImportedCopyName(rawMeta.name, startConfig.locale);
+            metaChanged = true;
+          }
+          const sanitizedProviders = sanitizeDatasetProvidersForOrg(rawMeta.datasetProviders, activeScopeOrgId);
+          if (sanitizedProviders.changed) {
+            if (sanitizedProviders.next) {
+              rawMeta.datasetProviders = sanitizedProviders.next;
+            } else {
+              delete rawMeta.datasetProviders;
+            }
+            metaChanged = true;
+          }
+          if (metaChanged) {
+            await writeFile(metaPath, `${JSON.stringify(rawMeta, null, 2)}\n`, 'utf8');
+          }
+        }
+        let effectivePrebuiltBundle = inspected.prebuiltBundle;
+        const stagingCollectionsRoot = join(stagingDir, 'collections');
+        if (fs.existsSync(stagingCollectionsRoot)) {
+          const stagingCollectionEntries = (
+            await readdir(stagingCollectionsRoot, { withFileTypes: true }).catch(() => [])
+          ).filter((ent) => ent.isFile() && /^[a-z][a-z0-9_]{0,63}\.json$/i.test(ent.name));
+          const collectionTextMap: Record<string, string> = {};
+          for (const ent of stagingCollectionEntries) {
+            collectionTextMap[`collections/${ent.name}`] = await readFile(
+              join(stagingCollectionsRoot, ent.name),
+              'utf8',
+            );
+          }
+          const rewrites = extractBundledCollectionRewrites(collectionTextMap);
+          if (rewrites.length > 0) {
+            const rewritten = await rewriteBundledCollectionRefsInDir(stagingDir, rewrites);
+            if (rewritten && effectivePrebuiltBundle) {
+              const stagingMetaRaw = await readFile(join(stagingDir, 'meta.json'), 'utf8').catch(() => undefined);
+              if (
+                !hasDeclaredMetaDependencies(stagingMetaRaw) ||
+                hasInstalledAppNodeModules(rootDir, targetAppId)
+              ) {
+                effectivePrebuiltBundle = undefined;
+              } else {
+                const rewrittenJs = rewriteBundledCollectionRefsInText(
+                  effectivePrebuiltBundle.bundleJs,
+                  rewrites,
+                  { quotedOnly: true },
+                );
+                effectivePrebuiltBundle = {
+                  bundleJs: rewrittenJs.content,
+                  appCss: effectivePrebuiltBundle.appCss,
+                };
+              }
+            }
+          }
         }
         const verified = await runVerifyWorkbenchApp({
           workbenchRoot: rootDir,
@@ -3759,7 +3880,7 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
           // while still enforcing meta, static security, schema, and esbuild checks.
           runTypecheck: false,
           tscBinaryPath: startConfig.tscBinaryPath,
-          ...(inspected.prebuiltBundle ? { prebuiltBundle: inspected.prebuiltBundle } : {}),
+          ...(effectivePrebuiltBundle ? { prebuiltBundle: effectivePrebuiltBundle } : {}),
         });
         if (!verified.result.ok || !verified.artifacts) {
           throw new Error(`Imported app failed verification: ${verified.result.issues.map((i) => i.message).join('; ')}`);
@@ -3768,69 +3889,104 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
           commitMessage: `feat(${targetAppId}): import external .seedapp archive`,
           ...(activeScopeOrgId ? { organizationIdOverride: activeScopeOrgId } : {}),
         });
+
+        const syncedCollections: string[] = [];
+        const collectionSyncWarnings: string[] = [];
         const syncedFunctions: string[] = [];
         const functionSyncWarnings: string[] = [];
+        const collectionsRoot = join(rootDir, 'apps', targetAppId, 'collections');
         const functionsRoot = join(rootDir, 'apps', targetAppId, 'functions');
-        if (fs.existsSync(functionsRoot) && (await isCloudAvailable())) {
-          const fnDirs = (await readdir(functionsRoot, { withFileTypes: true }).catch(() => [])).filter(
-            (ent) => ent.isDirectory() && /^[a-z0-9][a-z0-9_-]{0,63}$/i.test(ent.name),
-          );
-          if (fnDirs.length > 0) {
-            let workbenchId: string | null = null;
-            try {
-              workbenchId = await ensureDraftWorkbench(targetAppId, { throwIfUnavailable: true });
-            } catch (err) {
-              functionSyncWarnings.push(
-                `Cloud draft workbench unavailable for function sync: ${err instanceof Error ? err.message : String(err)}`,
-              );
+        const collectionFiles = fs.existsSync(collectionsRoot)
+          ? (await readdir(collectionsRoot, { withFileTypes: true }).catch(() => []))
+              .filter((ent) => ent.isFile() && /^[a-z][a-z0-9_]{0,63}\.json$/i.test(ent.name))
+              .sort((a, b) => a.name.localeCompare(b.name))
+          : [];
+        const fnDirs = fs.existsSync(functionsRoot)
+          ? (await readdir(functionsRoot, { withFileTypes: true }).catch(() => [])).filter(
+              (ent) => ent.isDirectory() && /^[a-z0-9][a-z0-9_-]{0,63}$/i.test(ent.name),
+            )
+          : [];
+
+        if ((collectionFiles.length > 0 || fnDirs.length > 0) && (await isCloudAvailable())) {
+          let workbenchId: string | null = null;
+          try {
+            workbenchId = await ensureDraftWorkbench(targetAppId, { throwIfUnavailable: true });
+          } catch (err) {
+            const msg = `Cloud draft workbench unavailable: ${err instanceof Error ? err.message : String(err)}`;
+            if (collectionFiles.length > 0) collectionSyncWarnings.push(msg);
+            if (fnDirs.length > 0) functionSyncWarnings.push(msg);
+          }
+          if (workbenchId) {
+            const importManifest = await readWorkbenchManifest(rootDir);
+            const importProviderPluginId = await resolveCloudProviderForEntry(
+              importManifest.apps.find((item) => item.id === targetAppId),
+            );
+            for (const colEnt of collectionFiles) {
+              const fallbackSlug = colEnt.name.replace(/\.json$/i, '');
+              try {
+                const rawJson = await readFile(join(collectionsRoot, colEnt.name), 'utf8');
+                const parsed = parseBundledCollectionSpec(rawJson, fallbackSlug);
+                if (!parsed) continue;
+                await invokeCloud(
+                  'sync_collection_schema',
+                  {
+                    workbenchId,
+                    name: parsed.slug,
+                    spec: parsed.spec,
+                  },
+                  importProviderPluginId,
+                );
+                syncedCollections.push(parsed.slug);
+              } catch (err) {
+                collectionSyncWarnings.push(
+                  `collections/${colEnt.name}: ${err instanceof Error ? err.message : String(err)}`,
+                );
+              }
             }
-            if (workbenchId) {
-              const importManifest = await readWorkbenchManifest(rootDir);
-              const importProviderPluginId = await resolveCloudProviderForEntry(
-                importManifest.apps.find((item) => item.id === targetAppId),
-              );
-              for (const fnEnt of fnDirs) {
-                const slug = fnEnt.name;
-                try {
-                  const { sourceFiles, meta: fnMeta } = await readLocalFunctionDir(join(functionsRoot, slug));
-                  if (Object.keys(sourceFiles).length === 0) continue;
-                  const key = typeof fnMeta.slug === 'string' ? fnMeta.slug : slug;
-                  await invokeCloud(
-                    'upsert_workbench_function',
-                    {
-                      workbenchId,
-                      key,
-                      spec: {
-                        name: typeof fnMeta.name === 'string' ? fnMeta.name : slug,
-                        ...(typeof fnMeta.description === 'string' ? { description: fnMeta.description } : {}),
-                        ...(typeof fnMeta.entry_file === 'string' ? { entry_file: fnMeta.entry_file } : {}),
-                        ...(fnMeta.execution_mode === 'sync' || fnMeta.execution_mode === 'async'
-                          ? { execution_mode: fnMeta.execution_mode }
-                          : {}),
-                        ...(fnMeta.concurrency_mode === 'unlimited' || fnMeta.concurrency_mode === 'single_flight'
-                          ? { concurrency_mode: fnMeta.concurrency_mode }
-                          : {}),
-                        ...(typeof fnMeta.expose_as_agent_tool === 'boolean'
-                          ? { expose_as_agent_tool: fnMeta.expose_as_agent_tool }
-                          : {}),
-                        ...(typeof fnMeta.enabled === 'boolean' ? { enabled: fnMeta.enabled } : {}),
-                        source_files: sourceFiles,
-                      },
+            for (const fnEnt of fnDirs) {
+              const slug = fnEnt.name;
+              try {
+                const { sourceFiles, meta: fnMeta } = await readLocalFunctionDir(join(functionsRoot, slug));
+                if (Object.keys(sourceFiles).length === 0) continue;
+                const key = typeof fnMeta.slug === 'string' ? fnMeta.slug : slug;
+                await invokeCloud(
+                  'upsert_workbench_function',
+                  {
+                    workbenchId,
+                    key,
+                    spec: {
+                      name: typeof fnMeta.name === 'string' ? fnMeta.name : slug,
+                      ...(typeof fnMeta.description === 'string' ? { description: fnMeta.description } : {}),
+                      ...(typeof fnMeta.entry_file === 'string' ? { entry_file: fnMeta.entry_file } : {}),
+                      ...(fnMeta.execution_mode === 'sync' || fnMeta.execution_mode === 'async'
+                        ? { execution_mode: fnMeta.execution_mode }
+                        : {}),
+                      ...(fnMeta.concurrency_mode === 'unlimited' || fnMeta.concurrency_mode === 'single_flight'
+                        ? { concurrency_mode: fnMeta.concurrency_mode }
+                        : {}),
+                      ...(typeof fnMeta.expose_as_agent_tool === 'boolean'
+                        ? { expose_as_agent_tool: fnMeta.expose_as_agent_tool }
+                        : {}),
+                      ...(typeof fnMeta.enabled === 'boolean' ? { enabled: fnMeta.enabled } : {}),
+                      source_files: sourceFiles,
                     },
-                    importProviderPluginId,
-                  );
-                  syncedFunctions.push(slug);
-                } catch (err) {
-                  functionSyncWarnings.push(
-                    `functions/${slug}: ${err instanceof Error ? err.message : String(err)}`,
-                  );
-                }
+                  },
+                  importProviderPluginId,
+                );
+                syncedFunctions.push(slug);
+              } catch (err) {
+                functionSyncWarnings.push(
+                  `functions/${slug}: ${err instanceof Error ? err.message : String(err)}`,
+                );
               }
             }
           }
         }
         return {
           ...publishResult,
+          appId: targetAppId,
+          ...(syncedCollections.length ? { syncedCollections } : {}),
+          ...(collectionSyncWarnings.length ? { collectionSyncWarnings } : {}),
           ...(syncedFunctions.length ? { syncedFunctions } : {}),
           ...(functionSyncWarnings.length ? { functionSyncWarnings } : {}),
         };
@@ -3846,15 +4002,29 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
       const manifest = await readWorkbenchManifest(rootDir).catch(() => null);
       const entry = manifest?.apps.find((item) => item.id === appId);
       if (entry?.cloud?.workbenchId && (await isCloudAvailable())) {
-        const hydrated = await hydrateMissingWorkbenchFunctions({
+        const providerPluginId = await resolveCloudProviderForEntry(entry);
+        const existingSet = new Set(Object.keys(diskFiles));
+        const rawCatalog = (await invokeCloud(
+          'get_unified_catalog',
+          { workbenchId: entry.cloud.workbenchId },
+          providerPluginId,
+        ).catch(() => null)) as Record<string, unknown> | null;
+        const hydratedFns = await hydrateMissingWorkbenchFunctions({
           appId,
           workbenchId: entry.cloud.workbenchId,
-          providerPluginId: await resolveCloudProviderForEntry(entry),
-          existingFilePaths: new Set(Object.keys(diskFiles)),
+          providerPluginId,
+          existingFilePaths: existingSet,
+          ...(Array.isArray(rawCatalog?.functions) ? { catalogFunctions: rawCatalog.functions } : {}),
           writeToStaging: false,
         }).catch(() => ({}));
-        if (Object.keys(hydrated).length > 0) {
-          extraFiles = hydrated;
+        const hydratedCols = buildBundledCollectionFilesFromCatalog(
+          rawCatalog?.managed_collections,
+          entry.cloud.workbenchId,
+          existingSet,
+        );
+        const combined = { ...hydratedFns, ...hydratedCols };
+        if (Object.keys(combined).length > 0) {
+          extraFiles = combined;
         }
       }
       const prebuiltBundle = await resolveExportPrebuiltBundle(rootDir, appId, diskFiles);

@@ -3,22 +3,25 @@ import { WORKBENCH_APP_ID_REGEX, type WorkbenchManifestAppEntry } from '@motus-a
 /**
  * Resolves a collision-safe workbench appId when creating or importing an app
  * inside an active organization scope.
- * - Imports matching the exact same organization keep `requestedId` (in-place update).
- * - Cross-organization imports, create collisions, or invalid IDs receive a fresh
- *   org-scoped or numeric-suffixed ID conforming to `WORKBENCH_APP_ID_REGEX` (max 48 chars).
+ * - Imports matching the exact same organization keep `requestedId` (in-place update)
+ *   only when `conflictStrategy === 'overwrite'` and the existing entry is not a shared read-only view.
+ * - Same-org copy imports, cross-organization imports, create collisions, or invalid IDs receive
+ *   a fresh unique ID conforming to `WORKBENCH_APP_ID_REGEX` (max 48 chars).
  */
 export function resolveScopedAppIdForCreateOrImport(
   requestedId: string,
   manifestApps: readonly WorkbenchManifestAppEntry[],
   scopeOrgId: string | null,
   mode: 'create' | 'import',
+  conflictStrategy: 'overwrite' | 'copy' = 'overwrite',
 ): string {
   const existing = manifestApps.find((item) => item.id === requestedId);
   if (!existing) return requestedId;
 
   const existingOrg = existing.organizationId?.trim() || null;
   const targetOrg = scopeOrgId?.trim() || null;
-  if (mode === 'import' && existingOrg === targetOrg) {
+  const isSameOrg = existingOrg === targetOrg;
+  if (mode === 'import' && isSameOrg && conflictStrategy === 'overwrite' && existing.cloud?.role !== 'shared') {
     return requestedId;
   }
 
@@ -37,6 +40,14 @@ export function resolveScopedAppIdForCreateOrImport(
     const candidate = `${prefix}${suffix}`;
     return WORKBENCH_APP_ID_REGEX.test(candidate) ? candidate : null;
   };
+
+  // Same-org duplicate import (copy mode or read-only shared collision): prefer clean numeric suffixes (-2, -3, ...)
+  if (mode === 'import' && isSameOrg) {
+    for (let i = 2; i < 1000; i += 1) {
+      const candidate = withSuffix(`-${i}`);
+      if (candidate && !usedIds.has(candidate)) return candidate;
+    }
+  }
 
   if (targetOrg) {
     const shortOrg = targetOrg.toLowerCase().replace(/[^a-z0-9]+/g, '').slice(0, 6);

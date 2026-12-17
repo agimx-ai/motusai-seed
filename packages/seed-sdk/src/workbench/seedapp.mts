@@ -8,6 +8,7 @@ import {
   WORKBENCH_API_VERSION,
   WorkbenchAppMetaSchema,
   type DataCatalog,
+  type SeedAppImportCollectionSummary,
   type SeedAppImportInspection,
   type WorkbenchAppMeta,
   type WorkbenchVerifyIssue,
@@ -64,6 +65,29 @@ function computeArchiveSourceTreeHash(files: Record<string, string>): string {
   const sortedKeys = Object.keys(normalized).sort((a, b) => a.localeCompare(b));
   const canonical = sortedKeys.map((key) => `${key}\0${normalized[key]}`).join('\n---\n');
   return createHash('sha256').update(canonical).digest('hex');
+}
+
+function collectBundledCollections(sourceContents: Record<string, string>): SeedAppImportCollectionSummary[] {
+  const results: SeedAppImportCollectionSummary[] = [];
+  for (const [rel, raw] of Object.entries(sourceContents)) {
+    const match = /^collections\/([a-z][a-z0-9_]{0,63})\.json$/i.exec(rel);
+    if (!match) continue;
+    const slug = match[1]!;
+    try {
+      const parsed = JSON.parse(raw) as { display_name?: unknown; fields?: unknown };
+      if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.fields)) continue;
+      const displayName =
+        typeof parsed.display_name === 'string' && parsed.display_name.trim() ? parsed.display_name.trim() : slug;
+      results.push({
+        slug,
+        displayName,
+        fieldCount: parsed.fields.length,
+      });
+    } catch {
+      // Ignore malformed bundled collection descriptors
+    }
+  }
+  return results.sort((a, b) => a.slug.localeCompare(b.slug));
 }
 
 function parsePrebuiltBundlePayload(
@@ -350,6 +374,7 @@ export async function inspectSeedAppArchive(input: {
     }
   }
 
+  const bundledCollections = collectBundledCollections(sourceContents);
   const ok = Boolean(meta && !issues.some((issue) => issue.severity === 'error'));
   return {
     ok,
@@ -358,6 +383,7 @@ export async function inspectSeedAppArchive(input: {
     rejectedFiles: rejectedFiles.sort(),
     requestedDatasets: meta?.datasets ?? [],
     requestedCapabilities: meta?.capabilities ?? [],
+    ...(bundledCollections.length > 0 ? { bundledCollections } : {}),
     ...(ok && prebuiltBundle ? { prebuiltBundle } : {}),
     issues,
   };

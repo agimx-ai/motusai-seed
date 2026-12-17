@@ -6,6 +6,7 @@
 - 支持的字段类型：
   `string`、`text`、`integer`、`number`、`decimal`、`boolean`、`date`、`datetime`、`enum`、`json`、`file`、`user_ref`、`relation`。
 - 变更表结构前可先传 `dry_run: true` 预览迁移计划；出于安全保护，外部 MCP 会自动拦截 `confirm_destructive: true`（如确实需要删除字段或收窄字段类型，请提示用户在 Seed 客户端内确认操作）。
+- **私有表短名与 `.seedapp` 迁移**：当前工作台自建的私有业务表（`scope === 'workbench'`）在前端 `useItems` / `useItemMutation` 与云函数 `ctx.items` 中**优先使用短名**（如 `'orders'`），避免硬编码当前工作台的 `wb_<shortId>.` 前缀。导出 `.seedapp` 时会自动随包水合私有表 Schema（`collections/<slug>.json`，仅结构不含业务数据行）及预编译产物；导入时会自动在目标工作台建表/非破坏性增量同步，并将硬编码的源工作台前缀规范为短名。
 - **跨工作台数据互通**：在 `seed_workbench_catalog` 中可以看到当前用户有权限访问的其他工作台表（键名为 `wb_<shortId>.<collection>`），可直接在代码里通过 `useItems('wb_<shortId>.<collection>')` / `useItemMutation(...)` 读写，无需重复建表同步。
 
 ## 二、TypeScript 云函数扩展包：`seed_workbench_sync_function`

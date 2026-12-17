@@ -29,13 +29,14 @@ export const WORKBENCH_AGENTS_MD = `# MotusAI Seed 个人工作台微应用开�
 - \`apps/<appId>/\`：独立微应用目录，每个应用自带独立版本库与本地存储：
   - 前端源码：\`meta.json\`、\`App.tsx\`、\`i18n.ts\`、\`locales/*.json\`、模块化子组件 \`components/*.tsx\`。
   - 服务端云函数（按需存在）：\`functions/<slug>/\`（\`function.json\`、\`index.ts\` 及子模块），不参与浏览器前端打包，由 \`workbench_verify\` 统一做 TypeScript 类型检查，并随应用 Git 提交、\`.seedapp\` 与 Fork 同步流转。
+  - 私有业务表结构（按需随 \`.seedapp\` 导出/导入，不含业务数据）：\`collections/<slug>.json\`，导入时自动在目标工作台建表或非破坏性增量同步。
   - 独立版本库：\`apps/<appId>/.git\`、\`.gitignore\`。
 - \`.staging/<appId>/\`：预览暂存区，写入即触发实时 HMR 渲染，不污染应用 Git 历史。
 
 ## 开发与发布流程
 
 1. **增量写入暂存区**：仅在全局未绑定应用且需新建微应用时可调用 \`workbench_create_app\`；在具体工作台内构建或编辑时直接向当前应用的 \`.staging/<appId>/\` 增量写入（跨应用越界操作会在工具层被拦截）。
-2. **先建表再写页面（连入 Edge 时）**：若微应用需要持久化业务数据，先调用 \`workbench_sync_collection\` 在 Edge 声明或演进托管业务表，再通过 \`useItems\` / \`useItemMutation\` 读写；未连接 Edge 时工作台处于无持久化存储模式，仅能做纯前端页面看板或端侧实时工具。
+2. **先建表再写页面（连入 Edge 时）**：若微应用需要持久化业务数据，先调用 \`workbench_sync_collection\` 在 Edge 声明或演进托管业务表，再通过 \`useItems\` / \`useItemMutation\` 读写；**当前工作台自建的私有业务表在代码中优先使用短名**（如 \`'orders'\`、\`'team_tasks'\`），避免硬编码当前工作台的 \`wb_<short8>.\` 前缀，以保证 Fork、\`.seedapp\` 副本导入与跨组织迁移天然零串表；未连接 Edge 时工作台处于无持久化存储模式，仅能做纯前端页面看板或端侧实时工具。
 2. **分阶段渐进构建（2～3 步）**：禁止把整页逻辑堆进单个 \`App.tsx\`：
    - **第 1 阶段（首屏骨架）**：写入 \`meta.json\`、\`schema.ts\`、轻量 \`App.tsx\`（\`WorkbenchPage\` + 按需紧凑 \`PageHeader\`）及第 1 个核心业务模块（如 \`components/OverviewSection.tsx\`），其余 \`components/*.tsx\` 先放语义化占位（各模块均带 \`data-section\` 与中文 \`data-section-title\`），确保首屏秒级渲染。
    - **第 2～3 阶段（逐块替换）**：每次替换 1～2 个 \`components/*.tsx\` 为完整交互实现，保持 \`data-section\` 与 \`data-section-title\` 不变。
@@ -50,7 +51,7 @@ export const WORKBENCH_AGENTS_MD = `# MotusAI Seed 个人工作台微应用开�
   - 严禁引用 \`node:*\`、Node 服务端/原生模块或绕过沙盒访问本地系统。
 - **单一存储与企业数据源边界（无本地数据库）**：
   - 外部接入的企业数据集**永久只读**，严禁尝试写入或修改；多表关联按 \`data-catalog.md\` 中的关系字段查询，避免 \`1:N\` 明细行重复累加主表汇总。
-  - **Edge 是唯一的持久化业务存储来源**：所有可写业务数据必须使用 \`workbench_sync_collection\` 建立 Edge 托管表并通过 \`useItems\` / \`useItemMutation\` 读写（同一套代码在 Seed 桌面端、Web、钉钉与企业微信中自动实时同步）。企业共享表（\`org.<table_name>\`）、插件业务表（\`plg_*.*\`）及其他工作台共享表（\`wb_*.*\`）统一通过完整 key 调用 \`useItems\` / \`useItemMutation\` 读写，且**严禁**写入 \`meta.json\` 的 \`datasets\`（\`meta.json.datasets\` 仅声明外部只读数据集，\`workbench_verify\` 会直接拦截报错）。\`useLocalPref\` 仅用于浏览器级界面筛选/排版偏好，严禁存业务数据。
+  - **Edge 是唯一的持久化业务存储来源**：所有可写业务数据必须使用 \`workbench_sync_collection\` 建立 Edge 托管表并通过 \`useItems\` / \`useItemMutation\` 读写（同一套代码在 Seed 桌面端、Web、钉钉与企业微信中自动实时同步）。本工作台自建私有表优先传短名（如 \`'orders'\`）；企业共享表（\`org.<table_name>\`）、插件业务表（\`plg_*.*\`）及其他工作台共享表（\`wb_*.*\`）统一通过完整 key 调用 \`useItems\` / \`useItemMutation\` 读写，且**严禁**写入 \`meta.json\` 的 \`datasets\`（\`meta.json.datasets\` 仅声明外部只读数据集，\`workbench_verify\` 会直接拦截报错）。\`useLocalPref\` 仅用于浏览器级界面筛选/排版偏好，严禁存业务数据。
 - **附件上传与资产读取**：托管附件上传使用 \`useFileUpload\`，文件与外部只读附件统一通过 \`useAsset\` 受控获取临时 \`blob:\` URL 并直接渲染（PDF 使用 \`<iframe src={url} />\`，图片使用 \`<img src={url} />\`，下载使用 \`<a href={url} download={filename} />\`）；**严禁**手工拼接路径请求。
 - **云函数与服务端扩展（Cloud Functions）**：发送钉钉/企微通知、调用企业内部写接口、Excel 导入导出、执行 PG 跨表事务或独立沙箱计算（TypeScript 多文件包），部署后自动镜像到 \`.staging/<appId>/functions/<slug>/\`，前端统一使用 \`useFunction<TInput, TOut>(functionKey, action?)\` 或 \`edge.functions.invoke(...)\` 调用（**禁止**前端直接 \`import\` \`functions/\` 下文件）。标准写法骨架：
 

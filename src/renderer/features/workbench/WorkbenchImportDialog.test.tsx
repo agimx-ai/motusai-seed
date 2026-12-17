@@ -223,6 +223,64 @@ describe('WorkbenchImportDialog', () => {
 
     expect(screen.getByText('Resume Records')).toBeTruthy();
     expect(screen.getByText('EPL Recruitment Helper')).toBeTruthy();
-    expect(screen.getByText('Ready')).toBeTruthy();
+    expect(screen.getAllByText('Ready').length).toBeGreaterThanOrEqual(1);
+  });
+
+  it('defaults to copy on same-org conflict, supports overwrite, disables overwrite for shared, and shows bundled collections & dataset statuses', () => {
+    const { onConfirm } = fixture({
+      conflict: {
+        appId: 'review-app',
+        name: 'AI 交互式预排产沙盘',
+        role: 'owner',
+        canOverwrite: true,
+        hasCloudBinding: true,
+      },
+      bundledCollections: [{ slug: 'orders', displayName: '私有排产订单表', fieldCount: 6 }],
+      requestedDatasets: ['org.molds', 'org.missing_ds'],
+      datasetDisplayNames: { 'org.molds': '模具资源主表', 'org.missing_ds': '未同步企业表' },
+      datasetStatuses: { 'org.molds': 'ready', 'org.missing_ds': 'missing' },
+    });
+
+    expect(screen.getByText('当前组织已存在同名工作台「AI 交互式预排产沙盘」')).toBeTruthy();
+    expect(screen.getByText('将同步的私有业务表')).toBeTruthy();
+    expect(screen.getByText('私有排产订单表')).toBeTruthy();
+    expect(screen.getByText('6 个字段')).toBeTruthy();
+    expect(screen.getByText('已就绪')).toBeTruthy();
+    expect(screen.getByText('当前环境缺失')).toBeTruthy();
+
+    const copyRadio = screen.getByRole('radio', { name: /另存为新工作台/ });
+    const overwriteRadio = screen.getByRole('radio', { name: /覆盖更新现有工作台/ }) as HTMLButtonElement;
+    expect(copyRadio.getAttribute('aria-checked')).toBe('true');
+    expect(overwriteRadio.disabled).toBe(false);
+
+    // Default confirm imports as copy
+    fireEvent.click(screen.getByRole('button', { name: '导入为新工作台' }));
+    expect(onConfirm).toHaveBeenLastCalledWith({ conflictStrategy: 'copy' });
+
+    // Switch to overwrite
+    fireEvent.click(overwriteRadio);
+    expect(overwriteRadio.getAttribute('aria-checked')).toBe('true');
+    fireEvent.click(screen.getByRole('button', { name: '覆盖并导入' }));
+    expect(onConfirm).toHaveBeenLastCalledWith({ conflictStrategy: 'overwrite' });
+
+    // Shared read-only workbench disables overwrite
+    cleanup();
+    fixture(
+      {
+        conflict: {
+          appId: 'review-app',
+          name: 'Shared Board',
+          role: 'shared',
+          canOverwrite: false,
+          hasCloudBinding: true,
+        },
+      },
+      'en-US',
+    );
+    const enOverwrite = screen.getByRole('radio', { name: /Overwrite existing workbench/ }) as HTMLButtonElement;
+    expect(enOverwrite.disabled).toBe(true);
+    expect(
+      screen.getByText('Shared read-only workbenches cannot be overwritten; import as a new copy instead.'),
+    ).toBeTruthy();
   });
 });
