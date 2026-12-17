@@ -10,7 +10,7 @@ import type {
 export type WorkbenchMentionLocalAppEntry = WorkbenchManifest['apps'][number];
 
 export const MAX_WORKBENCH_DATASET_MENTIONS = 8;
-export const MAX_WORKBENCH_APP_MENTIONS = 3;
+export const MAX_WORKBENCH_APP_MENTIONS = 8;
 
 export type InlinePromptEntity = {
   kind: 'dataset' | 'workbench';

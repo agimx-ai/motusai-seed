@@ -5,6 +5,7 @@ import { workbenchAttachmentSchema } from '../../../shared/validation';
 import { buildPromptAttachmentsPayload } from '../../../agent-runtime/session-engine.mjs';
 import { parsePromptAttachmentsDisplay } from './workbench-attachments';
 import {
+  MAX_WORKBENCH_APP_MENTIONS,
   buildWorkbenchMentionCandidates,
   datasetItemToAttachment,
   deriveWorkbenchInitialAppName,
@@ -397,5 +398,6 @@ describe('workbench @ mention helpers', () => {
     expect(
       deriveWorkbenchInitialAppName('把 @[招聘简历库](workbench:local:app-454h3ko) 的数据分析看板'),
     ).toBe('招聘简历库 的数据分析看板');
+    expect(MAX_WORKBENCH_APP_MENTIONS).toBe(8);
   });
 });

@@ -7720,86 +7720,98 @@ export class SeedRuntime {
   ): Promise<import('../shared/agent-runtime').WorkbenchBuildAttachment[] | undefined> {
     if (!attachments?.length) return attachments;
     const includeSource = profile === 'workbench-build';
-    const next: import('../shared/agent-runtime').WorkbenchBuildAttachment[] = [];
+    const seenRefIds = new Set<string>();
     let workbenchRefCount = 0;
 
-    for (const item of attachments) {
-      if (item.kind !== 'workbench') {
-        next.push(item);
-        continue;
-      }
-      if (workbenchRefCount >= 3) continue;
-      if (currentAppId && item.source === 'local' && item.appId === currentAppId) continue;
-      workbenchRefCount += 1;
+    type InspectedWorkbenchResult = {
+      source: 'local' | 'cloud';
+      appId?: string;
+      cloudWorkbenchId?: string;
+      providerPluginId?: string;
+      name: string;
+      description?: string;
+      icon?: string;
+      permission: 'owner' | 'allow_fork' | 'view_only';
+      access: 'full_source' | 'data_and_api_only';
+      datasets?: string[];
+      fileList?: string[];
+      fileStats?: Record<string, { lines: number; chars: number }>;
+      agentsMd?: string;
+      managedCollections?: Array<{
+        key: string;
+        displayName?: string;
+        readOnly?: boolean;
+        fields?: Array<{ name: string; type: string }>;
+      }>;
+      cloudFunctions?: Array<{
+        key: string;
+        name?: string;
+        description?: string;
+        endpoints?: string[];
+      }>;
+    };
 
-      try {
-        const inspected = (await this.workbenchRuntime.call({
-          type: 'reference.inspect',
-          source: item.source,
-          ...(item.appId ? { appId: item.appId } : {}),
-          ...(item.cloudWorkbenchId ? { cloudWorkbenchId: item.cloudWorkbenchId } : {}),
-          ...(item.providerPluginId ? { providerPluginId: item.providerPluginId } : {}),
-          includeSource,
-        })) as {
-          source: 'local' | 'cloud';
-          appId?: string;
-          cloudWorkbenchId?: string;
-          providerPluginId?: string;
-          name: string;
-          description?: string;
-          icon?: string;
-          permission: 'owner' | 'allow_fork' | 'view_only';
-          access: 'full_source' | 'data_and_api_only';
-          datasets?: string[];
-          fileList?: string[];
-          fileStats?: Record<string, { lines: number; chars: number }>;
-          agentsMd?: string;
-          managedCollections?: Array<{
-            key: string;
-            displayName?: string;
-            readOnly?: boolean;
-            fields?: Array<{ name: string; type: string }>;
-          }>;
-          cloudFunctions?: Array<{
-            key: string;
-            name?: string;
-            description?: string;
-            endpoints?: string[];
-          }>;
-        };
+    const tasks = attachments.map(
+      async (item): Promise<import('../shared/agent-runtime').WorkbenchBuildAttachment | null> => {
+        if (item.kind !== 'workbench') {
+          return item;
+        }
+        if (seenRefIds.has(item.refId) || workbenchRefCount >= 8) {
+          return null;
+        }
+        if (currentAppId && item.source === 'local' && item.appId === currentAppId) {
+          return null;
+        }
+        seenRefIds.add(item.refId);
+        workbenchRefCount += 1;
 
-        const canExposeSource = includeSource && inspected.access === 'full_source';
-        next.push({
-          kind: 'workbench',
-          source: inspected.source,
-          refId: item.refId,
-          ...(inspected.appId ? { appId: inspected.appId } : {}),
-          ...(inspected.cloudWorkbenchId ? { cloudWorkbenchId: inspected.cloudWorkbenchId } : {}),
-          ...(inspected.providerPluginId ? { providerPluginId: inspected.providerPluginId } : {}),
-          name: inspected.name || item.name,
-          ...(inspected.description ? { description: inspected.description } : {}),
-          ...(inspected.icon ? { icon: inspected.icon } : {}),
-          permission: inspected.permission,
-          access: canExposeSource ? 'full_source' : 'data_and_api_only',
-          ...(inspected.datasets?.length ? { datasets: inspected.datasets } : {}),
-          ...(canExposeSource && inspected.fileList?.length ? { fileList: inspected.fileList } : {}),
-          ...(canExposeSource && inspected.fileStats ? { fileStats: inspected.fileStats } : {}),
-          ...(inspected.agentsMd ? { agentsMd: inspected.agentsMd } : {}),
-          ...(inspected.managedCollections?.length ? { managedCollections: inspected.managedCollections } : {}),
-          ...(inspected.cloudFunctions?.length ? { cloudFunctions: inspected.cloudFunctions } : {}),
-        });
-      } catch (err) {
-        this.diagnostics.record({
-          level: 'warn',
-          source: 'main',
-          event: 'workbench.reference_inspect_failed',
-          message: err instanceof Error ? err.message : String(err),
-          details: { refId: item.refId, source: item.source },
-        });
-      }
-    }
+        try {
+          const inspected = (await this.workbenchRuntime.call({
+            type: 'reference.inspect',
+            source: item.source,
+            ...(item.appId ? { appId: item.appId } : {}),
+            ...(item.cloudWorkbenchId ? { cloudWorkbenchId: item.cloudWorkbenchId } : {}),
+            ...(item.providerPluginId ? { providerPluginId: item.providerPluginId } : {}),
+            includeSource,
+          })) as InspectedWorkbenchResult;
 
-    return next.length > 0 ? next : undefined;
+          const canExposeSource = includeSource && inspected.access === 'full_source';
+          return {
+            kind: 'workbench',
+            source: inspected.source,
+            refId: item.refId,
+            ...(inspected.appId ? { appId: inspected.appId } : {}),
+            ...(inspected.cloudWorkbenchId ? { cloudWorkbenchId: inspected.cloudWorkbenchId } : {}),
+            ...(inspected.providerPluginId ? { providerPluginId: inspected.providerPluginId } : {}),
+            name: inspected.name || item.name,
+            ...(inspected.description ? { description: inspected.description } : {}),
+            ...(inspected.icon ? { icon: inspected.icon } : {}),
+            permission: inspected.permission,
+            access: canExposeSource ? 'full_source' : 'data_and_api_only',
+            ...(inspected.datasets?.length ? { datasets: inspected.datasets } : {}),
+            ...(canExposeSource && inspected.fileList?.length ? { fileList: inspected.fileList } : {}),
+            ...(canExposeSource && inspected.fileStats ? { fileStats: inspected.fileStats } : {}),
+            ...(inspected.agentsMd ? { agentsMd: inspected.agentsMd } : {}),
+            ...(inspected.managedCollections?.length ? { managedCollections: inspected.managedCollections } : {}),
+            ...(inspected.cloudFunctions?.length ? { cloudFunctions: inspected.cloudFunctions } : {}),
+          };
+        } catch (err) {
+          this.diagnostics.record({
+            level: 'warn',
+            source: 'main',
+            event: 'workbench.reference_inspect_failed',
+            message: err instanceof Error ? err.message : String(err),
+            details: { refId: item.refId, source: item.source },
+          });
+          return null;
+        }
+      },
+    );
+
+    const resolved = (await Promise.all(tasks)).filter(
+      (item): item is import('../shared/agent-runtime').WorkbenchBuildAttachment => item !== null,
+    );
+    return resolved.length > 0 ? resolved : undefined;
   }
 
   async workbenchBuildSubmit(input: {

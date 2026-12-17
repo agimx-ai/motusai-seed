@@ -4160,5 +4160,34 @@ describe('builtin agent session-engine multimodal behavior', () => {
     const copilotScopes = extractWorkbenchReferenceScopes(attachments, 'copilot');
     expect(copilotScopes.every((item) => item.access === 'data_and_api_only')).toBe(true);
     expect(extractReferencedDatasetIds(attachments)).toEqual(['epl_loadchart', 'fin_summary']);
+
+    // When > 3 workbenches are referenced simultaneously, compact per-workbench budgets kick in
+    const fiveWorkbenches = Array.from({ length: 5 }, (_, idx) => ({
+      kind: 'workbench',
+      source: 'local',
+      refId: `local:app-${idx}`,
+      appId: `app-${idx}`,
+      name: `工作台${idx}`,
+      permission: 'owner',
+      access: 'full_source',
+      agentsMd: idx === 0 ? 'A'.repeat(1200) : 'brief',
+      fileList: idx === 0 ? Array.from({ length: 25 }, (__, fIdx) => `src/File${fIdx}.tsx`) : ['App.tsx'],
+      managedCollections:
+        idx === 0
+          ? Array.from({ length: 12 }, (__, cIdx) => ({
+              key: `wb_0.col_${cIdx}`,
+              fields: [{ name: 'id', type: 'string' }],
+            }))
+          : [],
+    }));
+    const compactPayload = buildPromptAttachmentsPayload('融合5个模块', fiveWorkbenches, '', true, 'build');
+    expect(compactPayload.effectiveText).not.toContain('A'.repeat(650));
+    expect(compactPayload.effectiveText).toContain('A'.repeat(600));
+    expect(compactPayload.effectiveText).toContain('src/File14.tsx');
+    expect(compactPayload.effectiveText).not.toContain('src/File15.tsx');
+    expect(compactPayload.effectiveText).toContain('(+10 more)');
+    expect(compactPayload.effectiveText).toContain('wb_0.col_9');
+    expect(compactPayload.effectiveText).not.toContain('wb_0.col_10');
+    expect(compactPayload.effectiveText).toContain('(+2 more)');
   });
 });

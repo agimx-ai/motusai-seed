@@ -303,6 +303,17 @@ export function buildPromptAttachmentsPayload(
   const inlineImageDiskPaths: string[] = [];
   const effectiveRefMode: 'build' | 'copilot' | null =
     workbenchReferenceMode ?? (includeWorkbenchToolsHint ? 'build' : null);
+  const workbenchRefCount = rawAttachments.filter((rawItem) => {
+    if (!rawItem || typeof rawItem !== 'object') return false;
+    const wb = rawItem as { kind?: unknown; refId?: unknown };
+    return wb.kind === 'workbench' && typeof wb.refId === 'string' && wb.refId.trim().length > 0;
+  }).length;
+  const compactWorkbenchRefs = workbenchRefCount > 3;
+  const maxManagedCollections = compactWorkbenchRefs ? 10 : 20;
+  const maxCollectionFields = compactWorkbenchRefs ? 6 : 12;
+  const maxCloudFunctions = compactWorkbenchRefs ? 10 : 20;
+  const maxAgentsMdChars = compactWorkbenchRefs ? 600 : 2000;
+  const maxFileListEntries = compactWorkbenchRefs ? 15 : 40;
   for (const rawItem of rawAttachments) {
     if (!rawItem || typeof rawItem !== 'object') continue;
     const item = rawItem as Partial<WorkbenchBuildAttachment>;
@@ -400,22 +411,26 @@ export function buildPromptAttachmentsPayload(
       }
       if (Array.isArray(item.managedCollections) && item.managedCollections.length) {
         const colSummary = item.managedCollections
-          .slice(0, 20)
+          .slice(0, maxManagedCollections)
           .map((col) => {
             const fieldsStr =
               Array.isArray(col.fields) && col.fields.length
-                ? ` fields=[${col.fields.slice(0, 12).map((f) => `${f.name}:${f.type}`).join(', ')}]`
+                ? ` fields=[${col.fields.slice(0, maxCollectionFields).map((f) => `${f.name}:${f.type}`).join(', ')}]`
                 : '';
             const label = col.displayName ? ` (${col.displayName})` : '';
             const rw = col.readOnly ? 'readOnly' : 'rw';
             return `${col.key}${label} [${rw}]${fieldsStr}`;
           })
           .join('; ');
-        lines.push(`  managed_collections: ${colSummary}`);
+        const colOverflow =
+          item.managedCollections.length > maxManagedCollections
+            ? ` (+${item.managedCollections.length - maxManagedCollections} more)`
+            : '';
+        lines.push(`  managed_collections: ${colSummary}${colOverflow}`);
       }
       if (Array.isArray(item.cloudFunctions) && item.cloudFunctions.length) {
         const fnSummary = item.cloudFunctions
-          .slice(0, 20)
+          .slice(0, maxCloudFunctions)
           .map((fn) => {
             const eps = Array.isArray(fn.endpoints) && fn.endpoints.length ? ` endpoints=[${fn.endpoints.join(', ')}]` : '';
             const label = fn.name ? ` (${fn.name})` : '';
@@ -423,23 +438,30 @@ export function buildPromptAttachmentsPayload(
             return `${fn.key}${label}${eps}${desc}`;
           })
           .join('; ');
-        lines.push(`  cloud_functions: ${fnSummary}`);
+        const fnOverflow =
+          item.cloudFunctions.length > maxCloudFunctions
+            ? ` (+${item.cloudFunctions.length - maxCloudFunctions} more)`
+            : '';
+        lines.push(`  cloud_functions: ${fnSummary}${fnOverflow}`);
       }
       if (typeof item.agentsMd === 'string' && item.agentsMd.trim()) {
-        const trimmedAgentsMd = item.agentsMd.trim().slice(0, 2000);
+        const trimmedAgentsMd = item.agentsMd.trim().slice(0, maxAgentsMdChars);
         lines.push(`  AGENTS.md:\n${trimmedAgentsMd}`);
       }
       if (effectiveAccess === 'full_source') {
         if (Array.isArray(item.fileList) && item.fileList.length) {
           const stats = item.fileStats ?? {};
           const fileSummary = item.fileList
-            .slice(0, 40)
+            .slice(0, maxFileListEntries)
             .map((filePath) => {
               const st = stats[filePath];
               return st ? `${filePath} (${st.lines}L/${st.chars}c)` : filePath;
             })
             .join(', ');
-          const extraCount = item.fileList.length > 40 ? ` (+${item.fileList.length - 40} more)` : '';
+          const extraCount =
+            item.fileList.length > maxFileListEntries
+              ? ` (+${item.fileList.length - maxFileListEntries} more)`
+              : '';
           lines.push(`  file_list: ${fileSummary}${extraCount}`);
         }
         lines.push(
