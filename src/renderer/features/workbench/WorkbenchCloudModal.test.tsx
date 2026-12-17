@@ -1345,4 +1345,189 @@ describe('WorkbenchCloudModal multi-org auto-binding and legacy backfill', () =>
       });
     });
   });
+
+  it('shows spinners, sets aria-busy, and locks sibling actions while opening, forking, or opening by link', async () => {
+    const createDeferred = <T,>() => {
+      let resolve!: (value: T) => void;
+      const promise = new Promise<T>((res) => {
+        resolve = res;
+      });
+      return { promise, resolve };
+    };
+
+    let openDeferred = createDeferred<{ appId: string }>();
+    let forkDeferred = createDeferred<{ appId: string }>();
+    let linkDeferred = createDeferred<{ appId: string }>();
+
+    const workbenchCall = vi.fn(async (op: { type: string; workbenchId?: string }) => {
+      if (op.type === 'cloud.available') {
+        return {
+          available: true,
+          connected: true,
+          activeProviderPluginId: 'com.motusai.seed.edge.org-agimx',
+          providers: [
+            {
+              pluginId: 'com.motusai.seed.edge.org-agimx',
+              displayName: 'AGIMX 数据网关',
+              organizationId: 'agimx',
+              organizationName: 'AGIMX',
+            },
+          ],
+        };
+      }
+      if (op.type === 'cloud.list') {
+        return {
+          owned: [],
+          shared_with_me: [
+            {
+              id: 'wb-shared-1',
+              slug: 'wb-shared-1',
+              title: '面试工作台-V1.0',
+              description: '',
+              owner_username: 'chensiting',
+              owner_display_name: '陈思婷',
+              data_space_id: 'ds-1',
+              head_seq: 1,
+              is_fork: false,
+              upstream_title: null,
+              ahead_count: 0,
+              behind_count: 0,
+              fork_count: 0,
+              share_count: 1,
+              data_record_count: 0,
+              access: { role: 'shared', permission: 'allow_fork', data_access: 'read_write' },
+              updated_at: '2026-12-17T00:00:00.000Z',
+            },
+            {
+              id: 'wb-shared-2',
+              slug: 'wb-shared-2',
+              title: '生产排产',
+              description: '',
+              owner_username: 'luhao',
+              owner_display_name: '卢浩',
+              data_space_id: 'ds-2',
+              head_seq: 1,
+              is_fork: false,
+              upstream_title: null,
+              ahead_count: 0,
+              behind_count: 0,
+              fork_count: 0,
+              share_count: 1,
+              data_record_count: 0,
+              access: { role: 'shared', permission: 'allow_fork', data_access: 'read_write' },
+              updated_at: '2026-12-17T00:00:00.000Z',
+            },
+          ],
+          web_origin: 'http://127.0.0.1:43281',
+        };
+      }
+      if (op.type === 'cloud.open_shared' && op.workbenchId === 'wb-shared-1') {
+        return await openDeferred.promise;
+      }
+      if (op.type === 'cloud.open_shared' && op.workbenchId === 'wb-link-9') {
+        return await linkDeferred.promise;
+      }
+      if (op.type === 'cloud.fork') {
+        return await forkDeferred.promise;
+      }
+      return {};
+    });
+
+    Object.defineProperty(window, 'motusSeed', {
+      configurable: true,
+      value: { workbenchCall },
+    });
+    vi.spyOn(toast, 'success').mockImplementation(() => '');
+
+    render(
+      <WorkbenchCloudModal
+        open={true}
+        onClose={vi.fn()}
+        activeApp={undefined}
+        onCloudChanged={vi.fn(async () => {})}
+      />,
+    );
+
+    expect(await screen.findByText('面试工作台-V1.0')).toBeTruthy();
+
+    const getControls = () => {
+      const linkInput = screen.getByPlaceholderText('粘贴链接或编号') as HTMLInputElement;
+      const openBtns = screen.getAllByRole('button', { name: '打开' }) as HTMLButtonElement[];
+      const copyBtns = screen.getAllByRole('button', { name: '复制一份' }) as HTMLButtonElement[];
+      return {
+        linkInput,
+        linkOpenBtn: openBtns[0]!,
+        row1OpenBtn: openBtns[1]!,
+        row2OpenBtn: openBtns[2]!,
+        row1CopyBtn: copyBtns[0]!,
+        row2CopyBtn: copyBtns[1]!,
+      };
+    };
+
+    // 1) Row Open in-flight
+    fireEvent.click(getControls().row1OpenBtn);
+    await waitFor(() => {
+      const c = getControls();
+      expect(c.row1OpenBtn.getAttribute('aria-busy')).toBe('true');
+      expect(c.row1OpenBtn.querySelector('.animate-spin')).toBeTruthy();
+      expect(c.row1OpenBtn.disabled).toBe(true);
+      expect(c.row1CopyBtn.disabled).toBe(true);
+      expect(c.row1CopyBtn.getAttribute('aria-busy')).toBeNull();
+      expect(c.row2OpenBtn.disabled).toBe(true);
+      expect(c.row2OpenBtn.getAttribute('aria-busy')).toBeNull();
+      expect(c.linkInput.disabled).toBe(true);
+      expect(c.linkOpenBtn.disabled).toBe(true);
+    });
+    openDeferred.resolve({ appId: 'opened-1' });
+    await waitFor(() => {
+      const c = getControls();
+      expect(c.row1OpenBtn.disabled).toBe(false);
+      expect(c.row1OpenBtn.getAttribute('aria-busy')).toBeNull();
+      expect(c.row1OpenBtn.querySelector('.animate-spin')).toBeNull();
+      expect(c.row1CopyBtn.disabled).toBe(false);
+    });
+
+    // 2) Row Copy ("复制一份") in-flight
+    fireEvent.click(getControls().row1CopyBtn);
+    fireEvent.click(await screen.findByRole('menuitem', { name: /复制为独立工作台/ }));
+    await waitFor(() => {
+      const c = getControls();
+      expect(c.row1CopyBtn.getAttribute('aria-busy')).toBe('true');
+      expect(c.row1CopyBtn.querySelector('.animate-spin')).toBeTruthy();
+      expect(c.row1CopyBtn.disabled).toBe(true);
+      expect(c.row1OpenBtn.disabled).toBe(true);
+      expect(c.row1OpenBtn.getAttribute('aria-busy')).toBeNull();
+      expect(c.row2CopyBtn.disabled).toBe(true);
+    });
+    forkDeferred.resolve({ appId: 'forked-1' });
+    await waitFor(() => {
+      const c = getControls();
+      expect(c.row1CopyBtn.disabled).toBe(false);
+      expect(c.row1CopyBtn.getAttribute('aria-busy')).toBeNull();
+      expect(c.row1CopyBtn.querySelector('.animate-spin')).toBeNull();
+    });
+
+    // 3) Top Open-by-Link ("通过链接打开") in-flight
+    fireEvent.change(getControls().linkInput, {
+      target: { value: 'motusai-seed://workbench/wb-link-9' },
+    });
+    fireEvent.click(getControls().linkOpenBtn);
+    await waitFor(() => {
+      const c = getControls();
+      expect(c.linkOpenBtn.getAttribute('aria-busy')).toBe('true');
+      expect(c.linkOpenBtn.querySelector('.animate-spin')).toBeTruthy();
+      expect(c.linkOpenBtn.disabled).toBe(true);
+      expect(c.linkInput.disabled).toBe(true);
+      expect(c.row1OpenBtn.disabled).toBe(true);
+      expect(c.row1CopyBtn.disabled).toBe(true);
+    });
+    linkDeferred.resolve({ appId: 'opened-link-9' });
+    await waitFor(() => {
+      const c = getControls();
+      expect(c.linkOpenBtn.getAttribute('aria-busy')).toBeNull();
+      expect(c.linkOpenBtn.querySelector('.animate-spin')).toBeNull();
+      expect(c.linkInput.disabled).toBe(false);
+      expect(c.row1OpenBtn.disabled).toBe(false);
+    });
+  });
 });

@@ -200,6 +200,7 @@ function CopyWorkbenchMenuButton({
   size = 'xs',
   fullWidth = false,
   leadingIcon = false,
+  loading = false,
   disabled = false,
   isolatedTitle,
   isolatedDesc,
@@ -211,6 +212,7 @@ function CopyWorkbenchMenuButton({
   size?: 'xs' | 'default';
   fullWidth?: boolean;
   leadingIcon?: boolean;
+  loading?: boolean;
   disabled?: boolean;
   isolatedTitle: string;
   isolatedDesc: string;
@@ -224,12 +226,22 @@ function CopyWorkbenchMenuButton({
         <Button
           type="button"
           size={size}
-          disabled={disabled}
+          disabled={disabled || loading}
+          aria-busy={loading || undefined}
           className={fullWidth ? 'w-full' : 'shrink-0'}
         >
-          {leadingIcon && <CopyPlus size={13} />}
+          {leadingIcon &&
+            (loading ? (
+              <Loader2 size={13} className="animate-spin" aria-hidden="true" />
+            ) : (
+              <CopyPlus size={13} />
+            ))}
           <span>{label}</span>
-          <ChevronDown size={12} className="opacity-75" />
+          {!leadingIcon && loading ? (
+            <Loader2 size={12} className="animate-spin" aria-hidden="true" />
+          ) : (
+            <ChevronDown size={12} className="opacity-75" />
+          )}
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="z-[60] w-[264px] p-1">
@@ -309,10 +321,14 @@ export function WorkbenchCloudModal({
 
   const [webOrigin, setWebOrigin] = useState<string>('');
   const [sharedWithMe, setSharedWithMe] = useState<CloudWorkbenchSummary[]>([]);
-  const [busyWorkbenchId, setBusyWorkbenchId] = useState<string | null>(null);
+  const [busyAction, setBusyAction] = useState<{
+    workbenchId: string;
+    kind: 'open' | 'fork';
+  } | null>(null);
   const [copiedTarget, setCopiedTarget] = useState<'client' | 'web' | null>(null);
   const [pasteTarget, setPasteTarget] = useState('');
   const [openingByLink, setOpeningByLink] = useState(false);
+  const anySharedActionBusy = openingByLink || busyAction !== null;
 
   const hasPublishedOrSharedBinding = Boolean(
     isPublishedCloudWorkbench(activeApp?.cloud) && !cloudMissing,
@@ -1034,7 +1050,8 @@ export function WorkbenchCloudModal({
   };
 
   const handleOpenShared = async (wb: CloudWorkbenchSummary) => {
-    setBusyWorkbenchId(wb.id);
+    if (anySharedActionBusy) return;
+    setBusyAction({ workbenchId: wb.id, kind: 'open' });
     try {
       const res = await window.motusSeed.workbenchCall<{ appId: string }>({
         type: 'cloud.open_shared',
@@ -1052,7 +1069,7 @@ export function WorkbenchCloudModal({
     } catch (error) {
       toast.error(userFacingErrorMessage(error));
     } finally {
-      setBusyWorkbenchId(null);
+      setBusyAction(null);
     }
   };
 
@@ -1061,7 +1078,8 @@ export function WorkbenchCloudModal({
     dataMode: CopyDataMode,
     providerPluginId?: string,
   ) => {
-    setBusyWorkbenchId(wb.id);
+    if (anySharedActionBusy) return;
+    setBusyAction({ workbenchId: wb.id, kind: 'fork' });
     const resolvedProviderId = providerPluginId ?? activeCloudProviderId;
     try {
       const res = await window.motusSeed.workbenchCall<{ appId: string }>({
@@ -1086,11 +1104,12 @@ export function WorkbenchCloudModal({
     } catch (error) {
       toast.error(userFacingErrorMessage(error));
     } finally {
-      setBusyWorkbenchId(null);
+      setBusyAction(null);
     }
   };
 
   const handleOpenByLink = async () => {
+    if (anySharedActionBusy) return;
     const workbenchId = parseWorkbenchIdFromInput(pasteTarget);
     if (!workbenchId) {
       toast.error(t('workbench.cloud.toastInvalidLink', '请先粘贴有效的分享链接或工作台编号'), {
@@ -1303,7 +1322,11 @@ export function WorkbenchCloudModal({
                     size="default"
                     fullWidth
                     leadingIcon
-                    disabled={busyWorkbenchId === activeApp.cloud.workbenchId}
+                    loading={
+                      busyAction?.workbenchId === activeApp.cloud.workbenchId &&
+                      busyAction.kind === 'fork'
+                    }
+                    disabled={anySharedActionBusy}
                     {...copyMenuProps}
                     onSelectMode={(mode) =>
                       void handleFork(
@@ -1972,7 +1995,7 @@ export function WorkbenchCloudModal({
                   className="mt-1.5 flex gap-1.5"
                   onSubmit={(e) => {
                     e.preventDefault();
-                    if (!openingByLink && pasteTarget.trim()) {
+                    if (!anySharedActionBusy && pasteTarget.trim()) {
                       void handleOpenByLink();
                     }
                   }}
@@ -1980,6 +2003,7 @@ export function WorkbenchCloudModal({
                   <Input
                     type="text"
                     size="xs"
+                    disabled={anySharedActionBusy}
                     value={pasteTarget}
                     onChange={(e) => setPasteTarget(e.target.value)}
                     placeholder={t('workbench.cloud.linkPlaceholder', '粘贴链接或编号')}
@@ -1988,10 +2012,16 @@ export function WorkbenchCloudModal({
                   <Button
                     type="submit"
                     size="xs"
-                    disabled={openingByLink || !pasteTarget.trim()}
-                    className="shrink-0"
+                    disabled={anySharedActionBusy || !pasteTarget.trim()}
+                    aria-busy={openingByLink || undefined}
+                    className="relative shrink-0"
                   >
-                    {t('workbench.cloud.openAction', '打开')}
+                    <span className={openingByLink ? 'invisible' : undefined}>
+                      {t('workbench.cloud.openAction', '打开')}
+                    </span>
+                    {openingByLink && (
+                      <Loader2 size={12} className="absolute inset-0 m-auto animate-spin" aria-hidden="true" />
+                    )}
                   </Button>
                 </form>
               </LiquidGlassSection>
@@ -2002,36 +2032,54 @@ export function WorkbenchCloudModal({
                     {t('workbench.cloud.noSharedWorkbenches', '暂无同事分享给你的工作台')}
                   </div>
                 ) : (
-                  sharedWithMe.map((wb) => (
-                    <div key={wb.id} className="flex items-center justify-between gap-2 px-3 py-2.5">
-                      <div className="min-w-0 flex-1">
-                        <div className="truncate font-medium text-foreground">{wb.title}</div>
-                        <div className="mt-0.5 truncate text-[10px] text-muted-foreground">
-                          {wb.owner_display_name || wb.owner_username} ·{' '}
-                          {formatSharePresetLabel(wb.access?.permission, wb.access?.data_access)}
+                  sharedWithMe.map((wb) => {
+                    const isOpeningRow =
+                      busyAction?.workbenchId === wb.id && busyAction.kind === 'open';
+                    const isForkingRow =
+                      busyAction?.workbenchId === wb.id && busyAction.kind === 'fork';
+                    return (
+                      <div key={wb.id} className="flex items-center justify-between gap-2 px-3 py-2.5">
+                        <div className="min-w-0 flex-1">
+                          <div className="truncate font-medium text-foreground">{wb.title}</div>
+                          <div className="mt-0.5 truncate text-[10px] text-muted-foreground">
+                            {wb.owner_display_name || wb.owner_username} ·{' '}
+                            {formatSharePresetLabel(wb.access?.permission, wb.access?.data_access)}
+                          </div>
+                        </div>
+                        <div className="flex shrink-0 items-center gap-1">
+                          <Button
+                            variant="outline"
+                            size="xs"
+                            disabled={anySharedActionBusy}
+                            aria-busy={isOpeningRow || undefined}
+                            className="relative"
+                            onClick={() => void handleOpenShared(wb)}
+                          >
+                            <span className={isOpeningRow ? 'invisible' : undefined}>
+                              {t('workbench.cloud.openAction', '打开')}
+                            </span>
+                            {isOpeningRow && (
+                              <Loader2
+                                size={12}
+                                className="absolute inset-0 m-auto animate-spin"
+                                aria-hidden="true"
+                              />
+                            )}
+                          </Button>
+                          {wb.access?.permission === 'allow_fork' && (
+                            <CopyWorkbenchMenuButton
+                              label={t('workbench.cloud.copyAction', '复制一份')}
+                              size="xs"
+                              loading={isForkingRow}
+                              disabled={anySharedActionBusy}
+                              {...copyMenuProps}
+                              onSelectMode={(mode) => void handleFork(wb, mode)}
+                            />
+                          )}
                         </div>
                       </div>
-                      <div className="flex shrink-0 items-center gap-1">
-                        <Button
-                          variant="outline"
-                          size="xs"
-                          disabled={busyWorkbenchId === wb.id}
-                          onClick={() => void handleOpenShared(wb)}
-                        >
-                          {t('workbench.cloud.openAction', '打开')}
-                        </Button>
-                        {wb.access?.permission === 'allow_fork' && (
-                          <CopyWorkbenchMenuButton
-                            label={t('workbench.cloud.copyAction', '复制一份')}
-                            size="xs"
-                            disabled={busyWorkbenchId === wb.id}
-                            {...copyMenuProps}
-                            onSelectMode={(mode) => void handleFork(wb, mode)}
-                          />
-                        )}
-                      </div>
-                    </div>
-                  ))
+                    );
+                  })
                 )}
               </LiquidGlassSection>
             </>
