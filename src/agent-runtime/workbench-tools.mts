@@ -59,6 +59,48 @@ function formatToolJson(value: unknown): string {
   return raw.length > 24_000 ? `${raw.slice(0, 24_000)}\n...[truncated]` : raw;
 }
 
+const DATASET_QUERY_MAX_JSON_CHARS = 48_000;
+
+function formatDatasetQueryToolJson(value: unknown): string {
+  const compact = JSON.stringify(value) ?? 'null';
+  if (compact.length <= DATASET_QUERY_MAX_JSON_CHARS) {
+    return compact;
+  }
+  if (value && typeof value === 'object' && !Array.isArray(value)) {
+    const record = value as Record<string, unknown>;
+    if (Array.isArray(record.rows)) {
+      const allRows = record.rows;
+      let low = 0;
+      let high = allRows.length;
+      let bestJson = '';
+      while (low <= high) {
+        const mid = (low + high) >> 1;
+        const candidate = JSON.stringify({
+          ...record,
+          rows: allRows.slice(0, mid),
+          output_truncated: true,
+          returned_rows_in_output: mid,
+          omitted_rows_in_output: allRows.length - mid,
+          pagination_hint:
+            'Output size cap reached for this page; re-query with a smaller page_size (e.g. 100) and paginate via page=2, 3... or narrow select/group_by columns.',
+        });
+        if (candidate.length <= DATASET_QUERY_MAX_JSON_CHARS) {
+          bestJson = candidate;
+          low = mid + 1;
+        } else {
+          high = mid - 1;
+        }
+      }
+      if (bestJson) {
+        return bestJson;
+      }
+    }
+  }
+  return compact.length > DATASET_QUERY_MAX_JSON_CHARS
+    ? `${compact.slice(0, DATASET_QUERY_MAX_JSON_CHARS)}\n...[truncated]`
+    : compact;
+}
+
 const INSPECT_MAX_JSON_CHARS = 48_000;
 const INSPECT_INLINE_FILE_LIMIT = 8_000;
 
@@ -1906,7 +1948,7 @@ export function buildWorkbenchCopilotTools(
       name: 'workbench_query_dataset',
       label: 'Query Enterprise Dataset',
       description:
-        'Run read-only structured queries and aggregations (`select`, `filters`, `search`, `group_by`, `time_buckets`, `metrics` including `count_distinct`, `having`, `sort`, `page`, `page_size`, `bypass_cache`) against authorized enterprise datasets. Use `count_distinct` for distinct entity counts (e.g. unique SKUs/orders) instead of fetching all groups. NEVER treat a single page or `total: null` with `has_more: true` as the full count.',
+        'Run read-only structured queries, cross-dataset SQL joins (`joins`), and aggregations (`select`, `filters`, `search`, `joins`, `group_by`, `time_buckets`, `metrics` including `count_distinct`, `having`, `sort`, `page`, `page_size`, `bypass_cache`) against authorized enterprise datasets. Use `joins` (referencing joined columns as `alias.field`) when answering questions that span multiple tables in the same SQL data source, and use `count_distinct` for distinct entity counts instead of exporting raw rows. NEVER treat a single page or `total: null` with `has_more: true` as the full count.',
       parameters: Type.Object({
         appId: Type.Optional(Type.String()),
         datasetId: Type.String({ description: 'Dataset ID from Authorized Data Catalog or @[dataset] mention.' }),
@@ -1915,7 +1957,7 @@ export function buildWorkbenchCopilotTools(
             description: 'Optional enterprise connector plugin ID to disambiguate identical datasetId across organizations.',
           }),
         ),
-        select: Type.Optional(Type.Array(Type.String({ description: 'Columns to project for detail queries.' }))),
+        select: Type.Optional(Type.Array(Type.String({ description: 'Columns to project for detail queries (use `alias.field` for joined columns).' }))),
         filters: Type.Optional(
           Type.Array(
             Type.Object({
@@ -1950,6 +1992,31 @@ export function buildWorkbenchCopilotTools(
               fields: Type.Optional(Type.Array(Type.String())),
             },
             { description: 'Multi-field OR text search (e.g. match code OR name).' },
+          ),
+        ),
+        joins: Type.Optional(
+          Type.Array(
+            Type.Object({
+              dataset: Type.String({ description: 'Target dataset ID in the same SQL data source.' }),
+              as: Type.String({ description: 'ASCII join alias matching ^[a-zA-Z_][a-zA-Z0-9_]{0,63}$ (cannot be `base`).' }),
+              type: Type.Optional(
+                Type.Union([Type.Literal('inner'), Type.Literal('left')], {
+                  description:
+                    'Join type ("inner" or "left", default "inner"). Use "inner" for required relation filters; use "left" when enriching with an optional lookup/dimension table so unmatched primary rows are preserved.',
+                }),
+              ),
+              on: Type.Array(
+                Type.Object({
+                  left_field: Type.String({ description: 'Base field name or earlier join `alias.field`.' }),
+                  right_field: Type.String({ description: 'Joined dataset field name.' }),
+                }),
+              ),
+              filters: Type.Optional(Type.Array(Type.Record(Type.String(), Type.Any()))),
+            }),
+            {
+              description:
+                'Controlled cross-dataset SQL joins within the same SQL source (max 3). Reference joined columns via `alias.field`. Also use `joins` when a base table only stores comma/semicolon-concatenated composite text while a normalized child/routing/mapping table exists in the same SQL source.',
+            },
           ),
         ),
         group_by: Type.Optional(Type.Array(Type.String())),
@@ -2015,20 +2082,29 @@ export function buildWorkbenchCopilotTools(
         ),
         page: Type.Optional(Type.Number()),
         page_size: Type.Optional(Type.Number({ description: 'Rows per page (1-500, default 50; also capped by dataset max_page_size).' })),
+        limit: Type.Optional(Type.Number({ description: 'Alias for `page_size` (1-500). Prefer `page_size`.' })),
         bypass_cache: Type.Optional(Type.Boolean({ description: 'Set true to bypass TTL cache and fetch live data.' })),
       }),
       execute: async (_id, params, signal) => {
-        const { appId, datasetId, providerPluginId, ...query } = params;
-        return callTool(
+        const { appId, datasetId, providerPluginId, limit, page_size, ...query } = params;
+        const resolvedPageSize = page_size ?? limit;
+        const result = await invoke(
           {
             type: 'dataset.query',
             appId: resolveAppId(appId) || 'builtin.copilot',
             datasetId,
             ...(providerPluginId ? { providerPluginId } : {}),
-            query,
+            query: {
+              ...query,
+              ...(resolvedPageSize !== undefined ? { page_size: resolvedPageSize } : {}),
+            },
           },
           signal,
         );
+        return {
+          content: [{ type: 'text' as const, text: formatDatasetQueryToolJson(result) }],
+          details: result,
+        };
       },
     }),
     defineTool({
@@ -2101,7 +2177,7 @@ export function buildWorkbenchCopilotTools(
       name: 'workbench_export_file',
       label: 'Export Workbench File',
       description:
-        'Generate and save a local file directly in the user’s Downloads folder (`xlsx`, `csv`, `json`, `jsonl`, `docx`, `pptx`, `pdf`, `png`, `html`, `md`, `txt`) and render a clickable file card in chat. Prefer `datasetQuery` / `localTable` to export large enterprise datasets or local drafts cleanly in paginated batches, or pass `sheets` / `rows` / `markdown` for custom analysis reports, multi-sheet Excel workbooks, Word docs, PDFs, PNG snapshots, and slides (`---` slide breaks). The UI automatically renders a clickable file card — do NOT emit `file://` or `sandbox:` Markdown links in your reply.',
+        'ONLY call when the user explicitly requests exporting or generating a downloadable file (`xlsx`, `csv`, `json`, `jsonl`, `docx`, `pptx`, `pdf`, `png`, `html`, `md`, `txt`) in their Downloads folder. NEVER use this tool as an intermediate data-dump / offline parsing step to answer analytical questions (especially for `no_store` datasets) — answer questions directly via `workbench_query_dataset` (with `joins` and aggregations). Prefer `datasetQuery` / `localTable` when exporting, or pass `sheets` / `rows` / `markdown` (`---` slide breaks). The UI automatically renders a clickable file card — do NOT emit `file://` or `sandbox:` Markdown links in your reply.',
       parameters: Type.Object({
         appId: Type.Optional(Type.String()),
         format: Type.Union([
@@ -2140,6 +2216,7 @@ export function buildWorkbenchCopilotTools(
                   fields: Type.Optional(Type.Array(Type.String())),
                 }),
               ),
+              joins: Type.Optional(Type.Array(Type.Record(Type.String(), Type.Any()))),
               group_by: Type.Optional(Type.Array(Type.String())),
               time_buckets: Type.Optional(Type.Array(Type.Record(Type.String(), Type.Any()))),
               metrics: Type.Optional(Type.Array(Type.Record(Type.String(), Type.Any()))),

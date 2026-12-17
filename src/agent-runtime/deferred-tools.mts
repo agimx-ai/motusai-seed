@@ -30,6 +30,15 @@ export class DeferredCapabilityTools {
   factory(metadata: () => readonly DeferredToolMetadata[]): ExtensionFactory {
     return (pi) => {
       this.tools = new Map(metadata().filter((tool) => tool.deferLoading).map((tool) => [tool.name, tool]));
+      const deferredNames = [...this.tools.keys()];
+      const toolNameItemSchema =
+        deferredNames.length > 0
+          ? Type.Unsafe<string>({
+              type: 'string',
+              enum: deferredNames,
+              description: 'Exact deferred plugin/terminal tool name from this enum (never built-in workbench_* tools).',
+            })
+          : Type.String({ minLength: 1, maxLength: 64 });
       const catalog = [...this.tools.values()]
         .map((tool) => `${tool.name} [${tool.risk}]: ${tool.displayName?.en_US || tool.displayName?.zh_Hans || tool.name}`)
         .join('\n');
@@ -37,15 +46,13 @@ export class DeferredCapabilityTools {
         name: deferredToolLoaderName,
         label: 'Load Plugin Tools',
         description:
-          'Load the parameter schemas of the installed plugin or terminal tools needed for this task. ' +
-          'Choose exact names from the catalog below. Load only the tools you need; their full schemas become ' +
-          'available for your next response. Tools already declared directly in your active tool list (such as ' +
-          'workbench_* and file reading tools) are already active and can be called without loading. ' +
+          'ONLY call this tool for deferred plugin/terminal tools listed in the catalog below — NEVER pass already-active built-in tools (`workbench_*`, `read`, `list`, `workbench_preview_dataset`, `workbench_query_dataset`, `workbench_export_file`, etc.), which are ALREADY active from turn 1 and can be called directly without loading. ' +
+          'Load the parameter schemas of the installed plugin or terminal tools needed for this task, choosing exact names from the catalog below so their schemas become available on your next response. ' +
           'This does not execute an operation or grant permissions. Tools outside the current mode or policy remain unavailable.\n' +
           catalog,
         parameters: Type.Object(
           {
-            tool_names: Type.Array(Type.String({ minLength: 1, maxLength: 64 }), {
+            tool_names: Type.Array(toolNameItemSchema, {
               minItems: 1,
               maxItems: 8,
               uniqueItems: true,

@@ -244,4 +244,94 @@ describe('workbench pure-TS multi-format exporter', () => {
       ),
     ).rejects.toThrow(/^导出参数无效：filename:/);
   });
+
+  it('paginates via next_cursor without skipping rows when server caps page_size below 500', async () => {
+    const outDir = await makeTempDir('seed-export-cursor-');
+    const allRows = Array.from({ length: 550 }, (_, idx) => ({ id: idx + 1, code: `SKU-${idx + 1}` }));
+    const calls: Array<Record<string, unknown>> = [];
+
+    const queryDataset = vi.fn(async (_datasetId: string, query: Record<string, unknown>) => {
+      calls.push(query);
+      const serverMax = 200;
+      const requested = Number(query.page_size ?? 50);
+      const limit = Math.min(serverMax, requested);
+      let offset = 0;
+      if (typeof query.cursor === 'string' && query.cursor) {
+        const decoded = JSON.parse(Buffer.from(query.cursor, 'base64url').toString('utf8')) as { offset: number };
+        offset = decoded.offset;
+      } else {
+        const page = Number(query.page ?? 1);
+        offset = (page - 1) * limit;
+      }
+      const rows = allRows.slice(offset, offset + limit);
+      const hasMore = offset + rows.length < allRows.length;
+      return {
+        rows,
+        has_more: hasMore,
+        ...(hasMore
+          ? { next_cursor: Buffer.from(JSON.stringify({ offset: offset + rows.length }), 'utf8').toString('base64url') }
+          : {}),
+      };
+    });
+
+    const res = await exportWorkbenchFile(
+      {
+        format: 'json',
+        filename: '全量550.json',
+        datasetQuery: {
+          datasetId: 'epl_sap_snap_item',
+          joins: [
+            {
+              dataset: 'epl_sap_snap_routing',
+              as: 'routing',
+              on: [{ left_field: 'item', right_field: 'material' }],
+            },
+          ],
+          maxRows: 1000,
+        },
+      },
+      { outputDir: outDir, queryDataset },
+    );
+
+    expect(res.ok).toBe(true);
+    expect(res.rowCount).toBe(550);
+    expect(res.truncated).toBeFalsy();
+    const exported = JSON.parse(await readFile(res.filePath, 'utf8')) as Array<{ id: number }>;
+    expect(exported).toHaveLength(550);
+    expect(exported.map((r) => r.id)).toEqual(allRows.map((r) => r.id));
+    // Page 2+ use cursor instead of page so server max_page_size=200 does not jump offset by 500
+    expect(calls[1]).toHaveProperty('cursor');
+    expect(calls[1]).not.toHaveProperty('page');
+    expect(calls[0]).toHaveProperty('joins');
+  });
+
+  it('aligns page_size to server batch length when next_cursor is absent so page-based pagination loses zero rows', async () => {
+    const outDir = await makeTempDir('seed-export-nocursor-');
+    const allRows = Array.from({ length: 550 }, (_, idx) => ({ id: idx + 1 }));
+
+    const queryDataset = vi.fn(async (_datasetId: string, query: Record<string, unknown>) => {
+      const serverMax = 200;
+      const limit = Math.min(serverMax, Number(query.page_size ?? 50));
+      const page = Number(query.page ?? 1);
+      const offset = (page - 1) * limit;
+      const rows = allRows.slice(offset, offset + limit);
+      return {
+        rows,
+        has_more: offset + rows.length < allRows.length,
+      };
+    });
+
+    const res = await exportWorkbenchFile(
+      {
+        format: 'json',
+        filename: '自适应分页550.json',
+        datasetQuery: { datasetId: 'items.all', maxRows: 1000 },
+      },
+      { outputDir: outDir, queryDataset },
+    );
+
+    expect(res.rowCount).toBe(550);
+    const exported = JSON.parse(await readFile(res.filePath, 'utf8')) as Array<{ id: number }>;
+    expect(exported.map((r) => r.id)).toEqual(allRows.map((r) => r.id));
+  });
 });

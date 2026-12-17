@@ -5482,9 +5482,24 @@ export class SeedRuntime {
           'is_not_null',
         ]);
         const filterItemSchema = z.object({
-          field: z.string().min(1).max(64),
+          field: z.string().min(1).max(128),
           op: filterOpSchema,
           value: z.unknown().optional(),
+        });
+        const joinSpecSchema = z.object({
+          dataset: z.string().min(1).max(128),
+          as: safeAlias,
+          type: z.enum(['inner', 'left']).optional(),
+          on: z
+            .array(
+              z.object({
+                left_field: z.string().min(1).max(128),
+                right_field: z.string().min(1).max(128),
+              }),
+            )
+            .min(1)
+            .max(4),
+          filters: z.array(filterItemSchema).max(16).optional(),
         });
         const datasetQueryInputSchema = z.object({
           type: z.literal('dataset.query'),
@@ -5493,19 +5508,20 @@ export class SeedRuntime {
           providerPluginId: z.string().min(1).max(128).optional(),
           query: z
             .object({
-              select: z.array(z.string().min(1).max(64)).max(100).optional(),
+              select: z.array(z.string().min(1).max(128)).max(100).optional(),
               filters: z.array(filterItemSchema).max(32).optional(),
               search: z
                 .object({
                   text: z.string().min(1).max(200),
-                  fields: z.array(z.string().min(1).max(64)).max(24).optional(),
+                  fields: z.array(z.string().min(1).max(128)).max(24).optional(),
                 })
                 .optional(),
-              group_by: z.array(z.string().min(1).max(64)).max(16).optional(),
+              joins: z.array(joinSpecSchema).max(3).optional(),
+              group_by: z.array(z.string().min(1).max(128)).max(16).optional(),
               time_buckets: z
                 .array(
                   z.object({
-                    field: z.string().min(1).max(64),
+                    field: z.string().min(1).max(128),
                     bucket: z.enum(['day', 'week', 'month', 'quarter', 'year']),
                     as: safeAlias,
                   }),
@@ -5518,7 +5534,7 @@ export class SeedRuntime {
                     .object({
                       as: safeAlias,
                       fn: z.enum(['count', 'count_distinct', 'sum', 'avg', 'min', 'max']),
-                      field: z.string().min(1).max(64).optional(),
+                      field: z.string().min(1).max(128).optional(),
                     })
                     .superRefine((m, ctx) => {
                       if (m.fn !== 'count' && !m.field?.trim()) {
@@ -5536,7 +5552,7 @@ export class SeedRuntime {
               sort: z
                 .array(
                   z.object({
-                    field: z.string().min(1).max(64),
+                    field: z.string().min(1).max(128),
                     direction: z.enum(['asc', 'desc']).optional(),
                   }),
                 )
@@ -5544,6 +5560,7 @@ export class SeedRuntime {
                 .optional(),
               page: z.number().int().min(1).max(10_000).optional(),
               page_size: z.number().int().min(1).max(500).optional(),
+              limit: z.number().int().min(1).max(500).optional(),
               bypass_cache: z.boolean().optional(),
             })
             .optional(),
@@ -5557,14 +5574,15 @@ export class SeedRuntime {
           throw Object.assign(new Error(`dataset.query 参数无效：${detail}`), { code: 'invalid_arguments' });
         }
         const queryInput = parsedQuery.data;
-        const safePageSize = Math.min(500, Math.max(1, queryInput.query?.page_size ?? 50));
+        const { limit: rawLimit, ...restQuery } = queryInput.query ?? {};
+        const safePageSize = Math.min(500, Math.max(1, restQuery.page_size ?? rawLimit ?? 50));
         return await this.invokeWorkbenchHostService('seed.workbench.dataset.query', {
           app_id: queryInput.appId || 'builtin.copilot',
           dataset_id: queryInput.datasetId,
           ...(queryInput.providerPluginId ? { provider_plugin_id: queryInput.providerPluginId } : {}),
           query: {
-            ...queryInput.query,
-            page: queryInput.query?.page ?? 1,
+            ...restQuery,
+            page: restQuery.page ?? 1,
             page_size: safePageSize,
           },
         });
@@ -6384,6 +6402,7 @@ export class SeedRuntime {
         ...(normalizedSearch && typeof normalizedSearch.text === 'string' && normalizedSearch.text.trim()
           ? { search: normalizedSearch }
           : {}),
+        ...(Array.isArray(rawQuery.joins) && rawQuery.joins.length > 0 ? { joins: rawQuery.joins } : {}),
         ...(normalizedSort.length > 0 ? { sort: normalizedSort } : {}),
         limit: pageSize,
         ...(cursor ? { cursor } : {}),

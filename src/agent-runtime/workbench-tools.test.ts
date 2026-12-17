@@ -515,6 +515,38 @@ describe('workbench-copilot agent tools', () => {
       },
       undefined,
     );
+
+    const joinArgs = {
+      datasetId: 'epl_sap_snap_routing',
+      joins: [
+        {
+          dataset: 'epl_sap_snap_item',
+          as: 'item',
+          type: 'inner',
+          on: [
+            { left_field: 'material', right_field: 'item' },
+            { left_field: 'plant', right_field: 'plant' },
+          ],
+          filters: [{ field: 'tube_diameter', op: 'eq', value: 35 }],
+        },
+      ],
+      group_by: ['work_center'],
+      metrics: [{ as: 'sku_cnt', fn: 'count_distinct', field: 'material' }],
+    };
+    await queryDataset.execute('call-ds-join', joinArgs, undefined, undefined, {} as never);
+    expect(invoke).toHaveBeenLastCalledWith(
+      {
+        type: 'dataset.query',
+        appId: 'app-32n3d5a',
+        datasetId: 'epl_sap_snap_routing',
+        query: {
+          joins: joinArgs.joins,
+          group_by: ['work_center'],
+          metrics: [{ as: 'sku_cnt', fn: 'count_distinct', field: 'material' }],
+        },
+      },
+      undefined,
+    );
   });
 
   it('formats copilot runtime context with bound datasets, registered UI actions, and live context', () => {
@@ -1499,5 +1531,128 @@ describe('ask_user interactive question tool', () => {
       },
       undefined,
     );
+  });
+
+  it('normalizes limit alias to page_size on workbench_query_dataset and documents join types', async () => {
+    const invoke = vi.fn(async () => ({ rows: [], total: 0, has_more: false }));
+    const tools = buildWorkbenchCopilotTools(invoke, { appId: 'epl-planning' });
+    const queryTool = tools.find((t) => t.name === 'workbench_query_dataset')!;
+
+    const joinsProp = (queryTool.parameters as unknown as { properties: Record<string, { items?: { properties?: Record<string, { description?: string }> } }> }).properties.joins;
+    expect(joinsProp?.items?.properties?.type?.description).toContain('left');
+
+    await queryTool.execute(
+      'call-query-limit-alias',
+      {
+        datasetId: 'epl_sap_snap_routing',
+        joins: [
+          {
+            dataset: 'epl_sap_snap_item',
+            as: 'itm',
+            type: 'inner',
+            on: [{ left_field: 'item', right_field: 'item' }],
+          },
+        ],
+        limit: 500,
+      },
+      undefined,
+      undefined,
+      {} as never,
+    );
+
+    expect(invoke).toHaveBeenLastCalledWith(
+      {
+        type: 'dataset.query',
+        appId: 'epl-planning',
+        datasetId: 'epl_sap_snap_routing',
+        query: {
+          joins: [
+            {
+              dataset: 'epl_sap_snap_item',
+              as: 'itm',
+              type: 'inner',
+              on: [{ left_field: 'item', right_field: 'item' }],
+            },
+          ],
+          page_size: 500,
+        },
+      },
+      undefined,
+    );
+  });
+
+  it('serializes 250-row query results compactly without 24k truncation and safely caps >48k pages with valid JSON', async () => {
+    const rows250 = Array.from({ length: 250 }, (_, idx) => ({
+      plant: '3101',
+      resource_id: `MC_${String(idx).padStart(3, '0')}`,
+      'mc.mfg_proc': '0018',
+      'mc.sheet_name': 'Heading',
+      materials: String(idx + 1),
+      routing_rows: String((idx + 1) * 2),
+    }));
+    const invoke250 = vi.fn(async () => ({
+      dataset_id: 'epl_sap_snap_routing',
+      rows: rows250,
+      total: 250,
+      has_more: false,
+      page: 1,
+      page_size: 500,
+    }));
+    const tools250 = buildWorkbenchCopilotTools(invoke250, { appId: 'epl-planning' });
+    const query250 = tools250.find((t) => t.name === 'workbench_query_dataset')!;
+    const res250 = await query250.execute(
+      'call-250',
+      { datasetId: 'epl_sap_snap_routing', page_size: 500 },
+      undefined,
+      undefined,
+      {} as never,
+    );
+    const text250 = res250.content[0] && 'text' in res250.content[0] ? res250.content[0].text : '';
+    expect(text250).not.toContain('...[truncated]');
+    const parsed250 = JSON.parse(text250) as { rows: unknown[]; total: number; output_truncated?: boolean };
+    expect(parsed250.rows).toHaveLength(250);
+    expect(parsed250.total).toBe(250);
+    expect(parsed250.output_truncated).toBeUndefined();
+
+    const rows500Wide = Array.from({ length: 500 }, (_, idx) => ({
+      plant: '3101',
+      resource_id: `WIDE_${idx}`,
+      description: 'X'.repeat(160),
+    }));
+    const invoke500 = vi.fn(async () => ({
+      dataset_id: 'epl_sap_snap_routing',
+      rows: rows500Wide,
+      total: 500,
+      has_more: false,
+      page: 1,
+      page_size: 500,
+    }));
+    const tools500 = buildWorkbenchCopilotTools(invoke500, { appId: 'epl-planning' });
+    const query500 = tools500.find((t) => t.name === 'workbench_query_dataset')!;
+    const res500 = await query500.execute(
+      'call-500-wide',
+      { datasetId: 'epl_sap_snap_routing', page_size: 500 },
+      undefined,
+      undefined,
+      {} as never,
+    );
+    const text500 = res500.content[0] && 'text' in res500.content[0] ? res500.content[0].text : '';
+    expect(text500).not.toContain('...[truncated]');
+    expect(text500.length).toBeLessThanOrEqual(48_000);
+    const parsed500 = JSON.parse(text500) as {
+      rows: unknown[];
+      total: number;
+      has_more: boolean;
+      output_truncated: boolean;
+      returned_rows_in_output: number;
+      omitted_rows_in_output: number;
+      pagination_hint: string;
+    };
+    expect(parsed500.output_truncated).toBe(true);
+    expect(parsed500.total).toBe(500);
+    expect(parsed500.has_more).toBe(false);
+    expect(parsed500.rows).toHaveLength(parsed500.returned_rows_in_output);
+    expect(parsed500.returned_rows_in_output + parsed500.omitted_rows_in_output).toBe(500);
+    expect(parsed500.pagination_hint).toContain('page_size');
   });
 });

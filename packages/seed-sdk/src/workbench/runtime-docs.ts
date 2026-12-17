@@ -470,10 +470,22 @@ export const WORKBENCH_SDK_DTS = `declare module '@workbench/sdk' {
     op: EdgeFilterOp;
     value?: unknown;
   };
+  export type EdgeJoinOnCondition = {
+    left_field: string;
+    right_field: string;
+  };
+  export type EdgeJoinSpec = {
+    dataset: string;
+    as: string;
+    type?: 'inner' | 'left';
+    on: EdgeJoinOnCondition[];
+    filters?: EdgeFilter[];
+  };
   export type ItemsQuery = {
     select?: string[];
     filters?: EdgeFilter[];
     search?: { text: string; fields?: string[] };
+    joins?: EdgeJoinSpec[];
     group_by?: string[];
     time_buckets?: Array<{ field: string; bucket: 'day' | 'week' | 'month' | 'quarter' | 'year'; as: string }>;
     metrics?: Array<{ as: string; fn: 'count' | 'count_distinct' | 'sum' | 'avg' | 'min' | 'max'; field?: string }>;
@@ -1294,7 +1306,7 @@ export function formatDataCatalogMarkdown(catalog: DataCatalog | null): string {
 
   const relationSection = [
     '## 数据集关联关系（Entity Relations）',
-    '> 多表联动时请严格按下列关联键分别查询并按主键/关联字段使用 `in` 筛选或内存 Map 拼装；遇到 `1:N` / `N:1` 主从明细关系时，汇总主表金额/数量严禁按明细行重复累加。',
+    '> 同源 SQL 数据集多表联动或聚合时，优先在 `workbench_query_dataset`（或 `ctx.datasets.query`）中使用 `joins` 直接关联（按下列关联键构造 `on`，可选 `inner`/`left` 并以 `alias.field` 引用关联列）；仅在跨异构数据源无法 SQL JOIN 时，才按主键/关联字段分别使用 `in` 筛选或内存 Map 拼装。遇到 `1:N` / `N:1` 主从明细关系时，汇总主表金额/数量严禁按明细行重复累加。',
     '',
     ...relationLines,
   ].join('\n');

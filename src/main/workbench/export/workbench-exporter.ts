@@ -31,22 +31,23 @@ const HARD_MAX_DATASET_ROWS = 100_000;
 
 export const ExportDatasetQuerySchema = z.object({
   datasetId: z.string().regex(/^[a-zA-Z0-9._-]{1,128}$/),
-  select: z.array(z.string().min(1).max(64)).max(100).optional(),
+  select: z.array(z.string().min(1).max(128)).max(100).optional(),
   filters: z.array(z.record(z.string(), z.unknown())).max(32).optional(),
   search: z
     .object({
       text: z.string().min(1).max(200),
-      fields: z.array(z.string().min(1).max(64)).max(24).optional(),
+      fields: z.array(z.string().min(1).max(128)).max(24).optional(),
     })
     .optional(),
-  group_by: z.array(z.string().min(1).max(64)).max(16).optional(),
+  joins: z.array(z.record(z.string(), z.unknown())).max(3).optional(),
+  group_by: z.array(z.string().min(1).max(128)).max(16).optional(),
   time_buckets: z.array(z.record(z.string(), z.unknown())).max(4).optional(),
   metrics: z.array(z.record(z.string(), z.unknown())).max(24).optional(),
   having: z.array(z.record(z.string(), z.unknown())).max(16).optional(),
   sort: z
     .array(
       z.object({
-        field: z.string().min(1).max(64),
+        field: z.string().min(1).max(128),
         direction: z.enum(['asc', 'desc']).optional(),
       }),
     )
@@ -117,6 +118,7 @@ export type WorkbenchExportResult = {
 export type ExportDatasetPageResult = {
   rows: Array<Record<string, unknown>>;
   has_more?: boolean;
+  next_cursor?: string | null;
   total?: number | null;
 };
 
@@ -213,17 +215,27 @@ async function fetchPaginatedDatasetSheet(
   const maxRows = Math.min(HARD_MAX_DATASET_ROWS, spec.maxRows ?? DEFAULT_MAX_DATASET_ROWS);
   const collected: Array<Record<string, unknown>> = [];
   let page = 1;
+  let effectivePageSize = 500;
+  let cursor: string | undefined;
+  const seenCursors = new Set<string>();
   let truncated = false;
+  let iterations = 0;
 
   while (collected.length < maxRows) {
+    iterations += 1;
+    if (iterations > 1_000) {
+      truncated = true;
+      break;
+    }
     const remaining = maxRows - collected.length;
-    const pageSize = Math.min(500, Math.max(1, remaining));
+    const pageSize = Math.min(effectivePageSize, Math.max(1, remaining));
     const { datasetId, maxRows: _omit, ...restQuery } = spec;
-    const res = await queryDataset(datasetId, {
-      ...restQuery,
-      page,
-      page_size: pageSize,
-    });
+    const res = await queryDataset(
+      datasetId,
+      cursor
+        ? { ...restQuery, cursor, page_size: pageSize }
+        : { ...restQuery, page, page_size: pageSize },
+    );
     const batch = Array.isArray(res.rows) ? res.rows : [];
     if (batch.length === 0) break;
     collected.push(...batch.slice(0, remaining));
@@ -231,14 +243,36 @@ async function fetchPaginatedDatasetSheet(
       truncated = true;
       break;
     }
-    if (res.has_more === false || (res.has_more === undefined && batch.length < pageSize)) {
+    if (res.has_more === false) {
       break;
+    }
+    if (typeof res.next_cursor === 'string' && res.next_cursor) {
+      if (seenCursors.has(res.next_cursor)) {
+        truncated = true;
+        break;
+      }
+      seenCursors.add(res.next_cursor);
+      cursor = res.next_cursor;
+      if (batch.length < pageSize) {
+        effectivePageSize = Math.min(effectivePageSize, batch.length);
+      }
+      continue;
+    }
+    if (res.has_more === undefined && batch.length < pageSize) {
+      break;
+    }
+    if (res.has_more === true && batch.length < pageSize) {
+      // Server capped the effective page size (e.g. max_page_size = 200 < 500) without returning next_cursor;
+      // align subsequent page_size to batch.length so page-based offset stays contiguous without skipping rows.
+      if (page === 1) {
+        effectivePageSize = batch.length;
+      } else {
+        // Cannot safely align mid-stream without next_cursor if page 1 wasn't aligned
+        truncated = true;
+        break;
+      }
     }
     page += 1;
-    if (page > 1_000) {
-      truncated = true;
-      break;
-    }
   }
 
   return {

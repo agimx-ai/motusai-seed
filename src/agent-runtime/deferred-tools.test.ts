@@ -6,6 +6,7 @@ describe('DeferredCapabilityTools', () => {
     const controller = new DeferredCapabilityTools();
     let registeredTool: {
       name: string;
+      parameters: { properties: { tool_names: { items: { type?: string; enum?: string[] } } } };
       execute: (id: string, input: { tool_names: string[] }) => Promise<{ details: unknown }>;
     } | null = null;
     const handlers = new Map<string, () => void>();
@@ -35,6 +36,12 @@ describe('DeferredCapabilityTools', () => {
     } as never);
 
     handlers.get('session_start')?.();
+
+    expect(registeredTool!.parameters.properties.tool_names.items.type).toBe('string');
+    expect(registeredTool!.parameters.properties.tool_names.items.enum).toEqual([
+      'mail__send',
+      'mail__search',
+    ]);
 
     expect(controller.begin(['read_file', 'mail__search', deferredToolLoaderName])).toEqual([
       'read_file',
