@@ -134,4 +134,31 @@ describe('shared-sync-decision', () => {
 
     expect(decision.shouldSync).toBe(false);
   });
+
+  it('syncs and normalizes meta.json.name when shared workbench title changes without bumping head_seq', () => {
+    const prevNormalized = normalizeRemoteSharedFiles(BASE_REMOTE_FILES, {
+      localAppId: 'local-shared-app',
+      title: '旧排产名称',
+      description: '旧简介',
+    });
+    const localHash = computeWorkbenchTreeHash(prevNormalized);
+
+    const decision = shouldSyncSharedRemoteSnapshot({
+      role: 'shared',
+      syncCode: true,
+      localHeadSeq: 4,
+      localTreeHash: localHash,
+      remoteSeq: 4,
+      remoteFiles: BASE_REMOTE_FILES,
+      localAppId: 'local-shared-app',
+      title: '新排产名称',
+      description: '旧简介',
+    });
+
+    expect(decision.shouldSync).toBe(true);
+    expect(JSON.parse(decision.normalizedFiles['meta.json']!)).toMatchObject({
+      id: 'local-shared-app',
+      name: '新排产名称',
+    });
+  });
 });

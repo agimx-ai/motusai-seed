@@ -2154,6 +2154,29 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
 
       const appDir = join(rootDir, 'apps', appId);
       const files = await readTextFiles(appDir);
+      if (files['meta.json']) {
+        try {
+          const parsedMeta = JSON.parse(files['meta.json']) as Record<string, unknown>;
+          let metaPatched = false;
+          if (entry.name && parsedMeta.name !== entry.name) {
+            parsedMeta.name = entry.name;
+            metaPatched = true;
+          }
+          if (typeof entry.description === 'string' && parsedMeta.description !== entry.description) {
+            parsedMeta.description = entry.description;
+            metaPatched = true;
+          }
+          if (entry.icon && parsedMeta.icon !== entry.icon) {
+            parsedMeta.icon = entry.icon;
+            metaPatched = true;
+          }
+          if (metaPatched) {
+            files['meta.json'] = `${JSON.stringify(parsedMeta, null, 2)}\n`;
+          }
+        } catch {
+          // Keep original meta.json if invalid JSON
+        }
+      }
       const localTreeHash = computeWorkbenchTreeHash(files);
       const webBundle = await compileCloudWebBundle(appId);
       let referencedDatasets: string[] = [];
@@ -2621,6 +2644,7 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
           workbench?: {
             title?: string;
             description?: string;
+            icon?: string | null;
             head_seq?: number;
             is_fork?: boolean;
             upstream_workbench_id?: string | null;
@@ -2743,8 +2767,19 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
           provenance.lastSyncedUpstreamSeq !== undefined
             ? provenance.lastSyncedUpstreamSeq
             : entry.cloud!.lastSyncedUpstreamSeq;
+        const remoteTitle = typeof wb?.title === 'string' && wb.title.trim() ? wb.title.trim() : undefined;
+        const remoteDescription = typeof wb?.description === 'string' ? wb.description.trim() : undefined;
+        const remoteIcon = typeof wb?.icon === 'string' && wb.icon.trim() ? wb.icon.trim() : undefined;
+        const sharedMetadataChanged =
+          nextRole === 'shared' &&
+          Boolean(
+            (remoteTitle && remoteTitle !== entry.name) ||
+              (remoteDescription !== undefined && remoteDescription !== entry.description) ||
+              (remoteIcon && remoteIcon !== entry.icon),
+          );
         const changed =
           codeUpdated ||
+          sharedMetadataChanged ||
           nextRole !== entry.cloud!.role ||
           nextPermission !== entry.cloud!.permission ||
           nextDataAccess !== entry.cloud!.dataAccess ||
@@ -2774,6 +2809,22 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
         if (!freshEntry?.cloud) {
           return { updated: false, codeUpdated: false, headSeq: 0, cloud: null };
         }
+        if (!codeUpdated && sharedMetadataChanged) {
+          const sharedMetaPath = join(rootDir, 'apps', appId, 'meta.json');
+          if (fs.existsSync(sharedMetaPath)) {
+            try {
+              const parsed = JSON.parse(await readFile(sharedMetaPath, 'utf8')) as Record<string, unknown>;
+              if (remoteTitle) parsed.name = remoteTitle;
+              if (remoteDescription !== undefined) parsed.description = remoteDescription;
+              if (remoteIcon) parsed.icon = remoteIcon;
+              await writeFile(sharedMetaPath, `${JSON.stringify(parsed, null, 2)}\n`, 'utf8');
+              const syncedFiles = await readTextFiles(join(rootDir, 'apps', appId));
+              nextPublishedTreeHash = computeWorkbenchTreeHash(syncedFiles);
+            } catch {
+              // Ignore malformed meta.json on shared cache
+            }
+          }
+        }
         const nextCloud: WorkbenchCloudBinding = {
           ...freshEntry.cloud,
           role: nextRole,
@@ -2796,7 +2847,19 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
           ...(nextWebUrl ? { webUrl: nextWebUrl } : {}),
         };
         freshManifest.apps = freshManifest.apps.map((item) =>
-          item.id === appId ? { ...item, cloud: nextCloud } : item,
+          item.id === appId
+            ? {
+                ...item,
+                ...(nextRole === 'shared'
+                  ? {
+                      ...(remoteTitle ? { name: remoteTitle } : {}),
+                      ...(remoteDescription !== undefined ? { description: remoteDescription } : {}),
+                      ...(remoteIcon ? { icon: remoteIcon } : {}),
+                    }
+                  : {}),
+                cloud: nextCloud,
+              }
+            : item,
         );
         await persistWorkbenchManifest(rootDir, freshManifest);
         return {
