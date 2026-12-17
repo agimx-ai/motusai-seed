@@ -372,6 +372,16 @@ export function WorkbenchMentionPopover({
 
   const anyLoading = loading || workbenchesLoading;
   const datasetFlatOffset = visibleWorkbenches.length;
+  const hasAnySelectedVisible =
+    (showWorkbenchesSection &&
+      visibleWorkbenches.some((wb) =>
+        Boolean(selectedWorkbenchIds?.has(wb.refId) || (wb.appId && selectedWorkbenchIds?.has(wb.appId))),
+      )) ||
+    (showDatasetsSection &&
+      visibleDatasets.some((item) => {
+        const scopedRef = formatInlineDatasetRef(item.datasetId, item.providerPluginId);
+        return selectedDatasetIds.has(scopedRef) || selectedDatasetIds.has(item.datasetId);
+      }));
 
   return (
     <div
@@ -504,7 +514,7 @@ export function WorkbenchMentionPopover({
                     >
                       <LayoutGrid
                         data-slot="mention-item-icon-workbench"
-                        className="size-3.5 shrink-0 text-[#4f46e5] opacity-80 dark:text-[#818cf8]"
+                        className="size-3.5 shrink-0 opacity-55"
                       />
                       <span className="min-w-0 flex-1 truncate">{wb.name}</span>
                       {wb.ownerDisplayName && wb.permission !== 'owner' && (
@@ -512,16 +522,18 @@ export function WorkbenchMentionPopover({
                           {wb.ownerDisplayName}
                         </span>
                       )}
-                      <span
-                        className={`shrink-0 rounded-full px-1.5 py-0.5 text-[10.5px] font-medium ${
-                          mentionMode === 'build' && wb.permission === 'allow_fork'
-                            ? 'bg-indigo-500/10 text-indigo-600 dark:bg-indigo-400/15 dark:text-indigo-300'
-                            : 'bg-black/[0.06] text-black/55 dark:bg-white/[0.1] dark:text-white/60'
-                        }`}
-                      >
+                      <span className="shrink-0 rounded-full bg-black/[0.06] px-1.5 py-0.5 text-[10.5px] font-medium text-black/55 dark:bg-white/[0.1] dark:text-white/60">
                         {badgeLabel}
                       </span>
-                      {isSelected && <Check className="size-3.5 shrink-0 opacity-65" />}
+                      {hasAnySelectedVisible && (
+                        <span
+                          data-slot="mention-item-check-slot"
+                          className="grid size-4 shrink-0 place-items-center"
+                          aria-hidden="true"
+                        >
+                          {isSelected ? <Check className="size-3.5 text-foreground/75" /> : null}
+                        </span>
+                      )}
                     </button>
                   );
                 })}
@@ -531,7 +543,7 @@ export function WorkbenchMentionPopover({
                     data-slot="mention-view-all-workbenches"
                     onMouseDown={(e) => e.preventDefault()}
                     onClick={() => handleSelectTab('workbenches')}
-                    className="mt-0.5 flex h-7 w-full cursor-pointer items-center justify-between rounded-[8px] px-2.5 text-[11.5px] font-medium text-[#4f46e5] transition-colors hover:bg-indigo-500/[0.07] dark:text-[#818cf8] dark:hover:bg-indigo-400/10"
+                    className="mt-0.5 flex h-7 w-full cursor-pointer items-center justify-between rounded-[8px] px-2.5 text-[11.5px] font-medium text-black/55 transition-colors hover:bg-black/[0.04] hover:text-black/85 dark:text-white/55 dark:hover:bg-white/[0.06] dark:hover:text-white/85"
                   >
                     <span>
                       {t('workbench.mention.viewAllWorkbenches', {
@@ -539,7 +551,7 @@ export function WorkbenchMentionPopover({
                         defaultValue: `查看全部 ${totalFilteredWorkbenches} 个工作台`,
                       })}
                     </span>
-                    <ChevronRight size={13} className="shrink-0 opacity-80" />
+                    <ChevronRight size={13} className="shrink-0 opacity-70" />
                   </button>
                 )}
               </>
@@ -620,12 +632,12 @@ export function WorkbenchMentionPopover({
                         {item.sourceKind === 'managed_collection' ? (
                           <Table2
                             data-slot="mention-item-icon-table"
-                            className="size-3.5 shrink-0 opacity-50"
+                            className="size-3.5 shrink-0 opacity-55"
                           />
                         ) : (
                           <Database
                             data-slot="mention-item-icon-database"
-                            className="size-3.5 shrink-0 opacity-50"
+                            className="size-3.5 shrink-0 opacity-55"
                           />
                         )}
                         <span className="min-w-0 flex-1 truncate">{item.displayName}</span>
@@ -634,7 +646,15 @@ export function WorkbenchMentionPopover({
                             {t('workbench.mention.orgSharedBadge', '企业共享')}
                           </span>
                         )}
-                        {isSelected && <Check className="size-3.5 shrink-0 opacity-65" />}
+                        {hasAnySelectedVisible && (
+                          <span
+                            data-slot="mention-item-check-slot"
+                            className="grid size-4 shrink-0 place-items-center"
+                            aria-hidden="true"
+                          >
+                            {isSelected ? <Check className="size-3.5 text-foreground/75" /> : null}
+                          </span>
+                        )}
                       </button>
                     </Fragment>
                   );

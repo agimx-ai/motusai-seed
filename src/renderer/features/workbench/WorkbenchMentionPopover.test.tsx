@@ -477,4 +477,88 @@ describe('WorkbenchMentionPopover', () => {
     );
     expect(screen.getAllByRole('option')).toHaveLength(7);
   });
+
+  it('reserves a consistent trailing check-mark slot across all visible rows only when at least one item is selected', () => {
+    const i18n = i18next.createInstance();
+    void i18n.init({
+      lng: 'zh-CN',
+      fallbackLng: 'zh-CN',
+      resources: seedI18nResources,
+      defaultNS: 'app',
+    });
+    const workbenches: WorkbenchMentionCandidate[] = [
+      {
+        source: 'local',
+        refId: 'app-1',
+        appId: 'app-1',
+        name: '工作台 A',
+        description: '',
+        permission: 'owner',
+      },
+      {
+        source: 'local',
+        refId: 'app-2',
+        appId: 'app-2',
+        name: '工作台 B',
+        description: '',
+        permission: 'owner',
+      },
+    ];
+
+    const { container, rerender } = render(
+      <I18nextProvider i18n={i18n}>
+        <TooltipProvider>
+          <WorkbenchMentionPopover
+            open={true}
+            query=""
+            catalog={buildCatalog()}
+            loading={false}
+            selectedDatasetIds={new Set()}
+            workbenches={workbenches}
+            selectedWorkbenchIds={new Set()}
+            onSelectWorkbench={vi.fn()}
+            activeTab="all"
+            onActiveTabChange={vi.fn()}
+            activeIndex={0}
+            onActiveIndexChange={vi.fn()}
+            onSelect={vi.fn()}
+            onRefresh={vi.fn()}
+            onClose={vi.fn()}
+          />
+        </TooltipProvider>
+      </I18nextProvider>,
+    );
+
+    expect(container.querySelectorAll('[data-slot="mention-item-check-slot"]')).toHaveLength(0);
+
+    rerender(
+      <I18nextProvider i18n={i18n}>
+        <TooltipProvider>
+          <WorkbenchMentionPopover
+            open={true}
+            query=""
+            catalog={buildCatalog()}
+            loading={false}
+            selectedDatasetIds={new Set()}
+            workbenches={workbenches}
+            selectedWorkbenchIds={new Set(['app-2'])}
+            onSelectWorkbench={vi.fn()}
+            activeTab="all"
+            onActiveTabChange={vi.fn()}
+            activeIndex={0}
+            onActiveIndexChange={vi.fn()}
+            onSelect={vi.fn()}
+            onRefresh={vi.fn()}
+            onClose={vi.fn()}
+          />
+        </TooltipProvider>
+      </I18nextProvider>,
+    );
+
+    // 2 workbenches + 2 datasets all reserve the fixed check slot so badges align vertically
+    const slots = container.querySelectorAll('[data-slot="mention-item-check-slot"]');
+    expect(slots).toHaveLength(4);
+    expect(slots[0]?.querySelector('svg')).toBeNull();
+    expect(slots[1]?.querySelector('svg')).toBeTruthy();
+  });
 });
