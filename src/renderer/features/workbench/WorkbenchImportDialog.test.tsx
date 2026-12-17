@@ -64,17 +64,19 @@ describe('WorkbenchImportDialog', () => {
 
   it('shows requested access before authorization and omits empty permission groups', () => {
     fixture({ requestedDatasets: ['生产订单', '产线资源'] });
-    expect(screen.getByText('生产订单、产线资源')).toBeTruthy();
+    expect(screen.getByText('生产订单')).toBeTruthy();
+    expect(screen.getByText('产线资源')).toBeTruthy();
     expect(screen.getByText('企业数据集')).toBeTruthy();
     expect(screen.queryByText('本地插件能力')).toBeNull();
     expect(screen.queryByText('未申请企业数据或本地插件权限。')).toBeNull();
     expect(screen.getByRole('button', { name: '授权并导入' })).toBeTruthy();
   });
 
-  it('shows local plugin permissions when requested', () => {
+  it('shows local plugin permissions when requested without false missing badges before plugins load', () => {
     fixture({ requestedCapabilities: ['排产结果回写'] });
     expect(screen.getByText('排产结果回写')).toBeTruthy();
     expect(screen.getByText('本地插件能力')).toBeTruthy();
+    expect(screen.queryByText('本机未安装')).toBeNull();
     expect(screen.getByRole('button', { name: '授权并导入' })).toBeTruthy();
   });
 
@@ -114,7 +116,7 @@ describe('WorkbenchImportDialog', () => {
     expect(orgNode.getAttribute('data-slot')).toBe('import-target-organization');
   });
 
-  it('resolves table display names from inspection/catalog and deduplicates localized plugin names for capabilities', () => {
+  it('resolves table display chips from inspection/catalog and deduplicates localized plugin rows with status badges', () => {
     const plugins: SeedInstalledPlugin[] = [
       {
         id: 'com.epl.recruitment',
@@ -135,6 +137,22 @@ describe('WorkbenchImportDialog', () => {
         status: 'ready',
         enabled: true,
       },
+      {
+        id: 'com.motusai.disabled',
+        visibility: 'organization',
+        name: { zh_Hans: '未启用插件', en_US: 'Disabled Plugin' },
+        description: { en_US: '', zh_Hans: '' },
+        labels: [],
+        version: '1.0.0',
+        publisher: 'MotusAI',
+        manifestDigest: 'sha256:def',
+        capabilities: [{ id: 'disabled_cap', version: 1, methods: [] }],
+        permissions: [],
+        source: 'installed',
+        publisherType: 'community',
+        status: 'ready',
+        enabled: false,
+      },
     ];
     const catalog = {
       schema_version: 1,
@@ -154,17 +172,42 @@ describe('WorkbenchImportDialog', () => {
 
     fixture(
       {
-        requestedDatasets: ['plg_resume_collector_62b487.resumes', 'erp.employees', 'unknown.table'],
+        requestedDatasets: ['plg_resume_collector_62b487.resumes', 'erp.employees', 'erp.employees', 'unknown.table'],
         datasetDisplayNames: { 'plg_resume_collector_62b487.resumes': '简历记录' },
-        requestedCapabilities: ['epl_recruitment_requirements', 'epl_recruitment_operations', 'uninstalled_cap'],
+        requestedCapabilities: [
+          'epl_recruitment_requirements',
+          'epl_recruitment_operations',
+          'disabled_cap',
+          'uninstalled_cap',
+        ],
       },
       'zh-CN',
       null,
       { catalog, plugins },
     );
 
-    expect(screen.getByText('简历记录、员工花名册、unknown.table')).toBeTruthy();
-    expect(screen.getByText('EPL 招聘工作台助手、uninstalled_cap')).toBeTruthy();
+    const resumeChip = screen.getByText('简历记录').closest('[title]');
+    expect(resumeChip?.getAttribute('title')).toBe('plg_resume_collector_62b487.resumes');
+    expect(resumeChip?.tagName).toBe('SPAN');
+
+    const employeeNodes = screen.getAllByText('员工花名册');
+    expect(employeeNodes).toHaveLength(1);
+    const employeeChip = employeeNodes[0]?.closest('[title]');
+    expect(employeeChip?.getAttribute('title')).toBe('erp.employees');
+    expect(employeeChip?.tagName).toBe('SPAN');
+
+    const fallbackNode = screen.getByText('unknown.table').closest('code');
+    expect(fallbackNode).toBeTruthy();
+
+    const pluginLabel = screen.getByText('EPL 招聘工作台助手');
+    expect(pluginLabel.getAttribute('title')).toBe('epl_recruitment_requirements, epl_recruitment_operations');
+    expect(pluginLabel.tagName).toBe('SPAN');
+    expect(screen.getByText('未启用插件')).toBeTruthy();
+    expect(screen.getByText('uninstalled_cap').tagName).toBe('CODE');
+
+    expect(screen.getByText('已就绪')).toBeTruthy();
+    expect(screen.getByText('未启用')).toBeTruthy();
+    expect(screen.getByText('本机未安装')).toBeTruthy();
 
     cleanup();
     fixture(
@@ -180,5 +223,6 @@ describe('WorkbenchImportDialog', () => {
 
     expect(screen.getByText('Resume Records')).toBeTruthy();
     expect(screen.getByText('EPL Recruitment Helper')).toBeTruthy();
+    expect(screen.getByText('Ready')).toBeTruthy();
   });
 });

@@ -479,6 +479,7 @@ export function WorkbenchPage({
   const [cloudAnchor, setCloudAnchor] = useState<WorkbenchPopoverAnchor | null>(null);
   const [propertiesOpen, setPropertiesOpen] = useState(false);
   const [propertiesMeta, setPropertiesMeta] = useState<WorkbenchAppMeta | null>(null);
+  const [propertiesDatasetDisplayNames, setPropertiesDatasetDisplayNames] = useState<Record<string, string>>({});
   const [propertiesMetaLoading, setPropertiesMetaLoading] = useState(false);
   const [propertiesCloudRefreshing, setPropertiesCloudRefreshing] = useState(false);
   const [syncStatus, setSyncStatus] = useState<{
@@ -1270,18 +1271,35 @@ export function WorkbenchPage({
     const isFork = Boolean(activeApp.cloud?.isFork);
     setPropertiesMetaLoading(true);
     void window.motusSeed
-      .workbenchCall<{ app?: { meta?: WorkbenchAppMeta | null } | null }>({
+      .workbenchCall<{
+        app?: {
+          meta?: WorkbenchAppMeta | null;
+          edgeCatalog?: {
+            managed_collections?: Array<{ key?: unknown; display_name?: unknown }>;
+          } | null;
+        } | null;
+      }>({
         type: 'app.inspect',
         appId: targetAppId,
         files: [],
+        includeCatalog: true,
       })
       .then((res) => {
-        if (!cancelled) {
-          setPropertiesMeta(res?.app?.meta ?? null);
+        if (cancelled) return;
+        setPropertiesMeta(res?.app?.meta ?? null);
+        const displayNames: Record<string, string> = {};
+        for (const col of res?.app?.edgeCatalog?.managed_collections ?? []) {
+          if (typeof col?.key === 'string' && typeof col?.display_name === 'string' && col.display_name.trim()) {
+            displayNames[col.key] = col.display_name.trim();
+          }
         }
+        setPropertiesDatasetDisplayNames(displayNames);
       })
       .catch(() => {
-        if (!cancelled) setPropertiesMeta(null);
+        if (!cancelled) {
+          setPropertiesMeta(null);
+          setPropertiesDatasetDisplayNames({});
+        }
       })
       .finally(() => {
         if (!cancelled) setPropertiesMetaLoading(false);
@@ -3677,6 +3695,7 @@ export function WorkbenchPage({
           setPropertiesOpen(false);
           setPropertiesMetaLoading(false);
           setPropertiesCloudRefreshing(false);
+          setPropertiesDatasetDisplayNames({});
         }}
         app={showHero ? undefined : activeApp}
         meta={propertiesMeta}
@@ -3684,6 +3703,7 @@ export function WorkbenchPage({
         cloudRefreshing={propertiesCloudRefreshing}
         organizationName={activeOrganizationName}
         catalog={snapshot?.catalog}
+        datasetDisplayNames={propertiesDatasetDisplayNames}
         plugins={plugins}
         syncStatus={syncStatus}
         onAdoptUpstream={() => {

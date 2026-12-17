@@ -211,7 +211,7 @@ function WorkbenchPropertiesSkeleton({
         <div className="divide-y divide-border/50 overflow-hidden rounded-[12px] border border-border/60 bg-muted/40 dark:bg-white/[0.035]">
           <div className="px-3.5 py-2.5">
             <SkeletonBar className="mb-2 h-3 w-16 rounded-full" delayMs={nextDelay()} />
-            <div className="flex flex-wrap gap-1.5">
+            <div className="flex flex-col items-start gap-1.5">
               <SkeletonBar className="h-6 w-24 rounded-md" delayMs={nextDelay()} />
               <SkeletonBar className="h-6 w-20 rounded-md" delayMs={nextDelay()} />
               <SkeletonBar className="h-6 w-28 rounded-md" delayMs={nextDelay()} />
@@ -241,6 +241,7 @@ export function WorkbenchPropertiesDialog({
   minSkeletonMs = DEFAULT_MIN_SKELETON_MS,
   organizationName,
   catalog,
+  datasetDisplayNames,
   plugins,
   syncStatus,
   onAdoptUpstream,
@@ -254,6 +255,7 @@ export function WorkbenchPropertiesDialog({
   minSkeletonMs?: number;
   organizationName?: string | null;
   catalog?: DataCatalog | null;
+  datasetDisplayNames?: Record<string, string> | null;
   plugins?: readonly SeedInstalledPlugin[];
   syncStatus?: WorkbenchPropertiesSyncStatus | null;
   onAdoptUpstream?: () => void;
@@ -332,10 +334,19 @@ export function WorkbenchPropertiesDialog({
   const datasetMap = useMemo(() => {
     const map = new Map<string, string>();
     for (const ds of catalog?.datasets ?? []) {
-      map.set(ds.dataset_id, ds.display_name);
+      const displayName = ds.display_name?.trim();
+      if (ds.dataset_id && displayName) {
+        map.set(ds.dataset_id, displayName);
+      }
+    }
+    for (const [key, value] of Object.entries(datasetDisplayNames ?? {})) {
+      const displayName = value?.trim();
+      if (key && displayName) {
+        map.set(key, displayName);
+      }
     }
     return map;
-  }, [catalog]);
+  }, [catalog, datasetDisplayNames]);
 
   const datasets = useMemo(() => meta?.datasets ?? [], [meta]);
   const capabilityStates = useMemo(
@@ -586,10 +597,10 @@ export function WorkbenchPropertiesDialog({
                         <div className="mb-2 text-[11px] text-muted-foreground">
                           {t('workbench.propertiesModal.datasetsLabel', '引用数据集')}
                         </div>
-                        <div className="flex flex-wrap gap-1.5">
+                        <div className="flex flex-col items-start gap-1.5">
                           {datasets.map((dsId) => {
                             const displayName = datasetMap.get(dsId);
-                            return displayName ? (
+                            return displayName && displayName !== dsId ? (
                               <span
                                 key={dsId}
                                 title={dsId}

@@ -68,7 +68,7 @@ const SAMPLE_META: WorkbenchAppMeta = {
   template: 'blank',
   workbenchApiVersion: 1,
   minSeedVersion: '0.4.0',
-  datasets: ['cst_resumes', 'missing_external_ds'],
+  datasets: ['cst_resumes', 'plg_resume_collector_62b487.resumes', 'missing_external_ds'],
   capabilities: ['excel.export', 'mail.send', 'epl_recruitment_requirements'],
 };
 
@@ -111,6 +111,7 @@ describe('WorkbenchPropertiesDialog', () => {
           meta={SAMPLE_META}
           organizationName="AGIMX"
           catalog={SAMPLE_CATALOG}
+          datasetDisplayNames={{ 'plg_resume_collector_62b487.resumes': '简历记录' }}
           plugins={SAMPLE_PLUGINS}
         />
       </SeedI18nProvider>,
@@ -128,6 +129,10 @@ describe('WorkbenchPropertiesDialog', () => {
     // Datasets: matched name only (no raw ID alongside) + fallback raw ID when unmatched
     expect(screen.getByText('候选人简历表')).toBeTruthy();
     expect(screen.queryByText('cst_resumes')).toBeNull();
+    const managedChip = screen.getByText('简历记录').closest('[title]');
+    expect(managedChip?.getAttribute('title')).toBe('plg_resume_collector_62b487.resumes');
+    expect(managedChip?.tagName).toBe('SPAN');
+    expect(screen.queryByText('plg_resume_collector_62b487.resumes')).toBeNull();
     expect(screen.getByText('missing_external_ds')).toBeTruthy();
 
     // Capabilities 3 states: ready / disabled / missing + localized provider names
@@ -306,6 +311,7 @@ describe('WorkbenchPropertiesDialog', () => {
           cloudRefreshing
           organizationName="AGIMX"
           catalog={SAMPLE_CATALOG}
+          datasetDisplayNames={{ 'plg_resume_collector_62b487.resumes': '简历记录' }}
           plugins={SAMPLE_PLUGINS}
         />
       </SeedI18nProvider>,
@@ -335,6 +341,7 @@ describe('WorkbenchPropertiesDialog', () => {
           cloudRefreshing={false}
           organizationName="AGIMX"
           catalog={SAMPLE_CATALOG}
+          datasetDisplayNames={{ 'plg_resume_collector_62b487.resumes': '简历记录' }}
           plugins={SAMPLE_PLUGINS}
         />
       </SeedI18nProvider>,

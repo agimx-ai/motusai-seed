@@ -1588,12 +1588,13 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
       const activeManifestEntry = manifest.apps.find((item) => item.id === appId);
       let edgeCatalog: Record<string, unknown> | null | undefined;
       if ((!requestedFiles || operation.includeCatalog) && (await isCloudAvailable())) {
+        const providerId = activeManifestEntry?.cloud?.providerPluginId || (await resolveActiveCloudProviderId());
         const rawCatalog = (await invokeCloud(
           'get_unified_catalog',
           activeManifestEntry?.cloud?.workbenchId
             ? { workbenchId: activeManifestEntry.cloud.workbenchId }
             : {},
-          activeManifestEntry?.cloud?.providerPluginId,
+          providerId,
         ).catch(() => null)) as Record<string, unknown> | null;
         if (rawCatalog && typeof rawCatalog === 'object') {
           // Omit raw external `datasets` here so full-app inspect never duplicates 400KB+ schema payloads;
@@ -3529,7 +3530,9 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
           appId: targetAppId,
           sourceDir: stagingDir,
           catalog: currentCatalog,
-          runTypecheck: true,
+          // Keep import compatible with legacy .seedapp bundles (deprecated @workbench/sdk symbols and .js modules)
+          // while still enforcing meta, static security, schema, and esbuild checks.
+          runTypecheck: false,
           tscBinaryPath: startConfig.tscBinaryPath,
         });
         if (!verified.result.ok || !verified.artifacts) {
