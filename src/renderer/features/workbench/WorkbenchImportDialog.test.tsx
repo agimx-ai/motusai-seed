@@ -3,8 +3,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import i18next from 'i18next';
 import { I18nextProvider } from 'react-i18next';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { DataCatalog, SeedAppImportInspection } from '@motus-ai/seed-sdk/workbench/contracts';
-import type { SeedInstalledPlugin } from '../../../shared/contracts';
+import type { SeedAppImportInspection } from '@motus-ai/seed-sdk/workbench/contracts';
 import { seedI18nResources } from '../../i18n/resources';
 import { WorkbenchImportDialog } from './WorkbenchImportDialog';
 
@@ -15,8 +14,6 @@ function fixture(
   locale = 'zh-CN',
   targetOrganizationName?: string | null,
   extraProps: {
-    catalog?: DataCatalog | null;
-    plugins?: readonly SeedInstalledPlugin[];
     inspecting?: boolean;
     inspection?: SeedAppImportInspection | null;
     fileName?: string | null;
@@ -47,8 +44,6 @@ function fixture(
         importing={importing}
         progress={extraProps.progress}
         targetOrganizationName={targetOrganizationName}
-        catalog={extraProps.catalog}
-        plugins={extraProps.plugins}
         onConfirm={onConfirm}
         onCancel={onCancel}
       />
@@ -58,12 +53,12 @@ function fixture(
 }
 
 describe('WorkbenchImportDialog', () => {
-  it('shows a compact confirmation without internal details and allows importing a valid file', () => {
+  it('shows a minimal confirmation with fallback hint when description is empty and allows importing', () => {
     const { onConfirm } = fixture();
     const dialog = screen.getByRole('dialog', { name: 'AI 交互式预排产沙盘' });
     expect(screen.queryByText('导入工作台')).toBeNull();
     expect(screen.getByText('AI 交互式预排产沙盘')).toBeTruthy();
-    expect(screen.getByText('未申请企业数据或本地插件权限。')).toBeTruthy();
+    expect(screen.getByText('确认后将导入此工作台，完整信息与运行依赖可在「更多 → 属性」中查看。')).toBeTruthy();
     expect(dialog.textContent).not.toMatch(/review-app|App.tsx|notes.txt|查看详情|Zero-Trust/);
     const confirm = screen.getByRole('button', { name: '导入' });
     expect(document.activeElement).toBe(confirm);
@@ -71,22 +66,34 @@ describe('WorkbenchImportDialog', () => {
     expect(onConfirm).toHaveBeenCalledOnce();
   });
 
-  it('shows requested access before authorization and omits empty permission groups', () => {
-    fixture({ requestedDatasets: ['生产订单', '产线资源'] });
-    expect(screen.getByText('生产订单')).toBeTruthy();
-    expect(screen.getByText('产线资源')).toBeTruthy();
-    expect(screen.getByText('企业数据集')).toBeTruthy();
+  it('shows workbench description when present and omits dataset/plugin/bundled-table lists even when requested', () => {
+    fixture({
+      meta: {
+        id: 'recruitment-app',
+        name: '招聘简历库',
+        description: '团队招聘简历筛选与岗位管理工作台',
+        icon: 'file-text',
+        template: 'blank',
+        workbenchApiVersion: 1,
+        minSeedVersion: '0.4.0',
+        datasets: ['plg_resume_collector_62b487.resumes'],
+        capabilities: ['epl_recruitment_requirements'],
+      },
+      requestedDatasets: ['plg_resume_collector_62b487.resumes'],
+      datasetDisplayNames: { 'plg_resume_collector_62b487.resumes': '简历记录' },
+      requestedCapabilities: ['epl_recruitment_requirements'],
+      bundledCollections: [{ slug: 'orders', displayName: '私有排产订单表', fieldCount: 6 }],
+    });
+    expect(screen.getByText('团队招聘简历筛选与岗位管理工作台')).toBeTruthy();
+    expect(screen.queryByText('企业数据集')).toBeNull();
     expect(screen.queryByText('本地插件能力')).toBeNull();
-    expect(screen.queryByText('未申请企业数据或本地插件权限。')).toBeNull();
-    expect(screen.getByRole('button', { name: '授权并导入' })).toBeTruthy();
-  });
-
-  it('shows local plugin permissions when requested without false missing badges before plugins load', () => {
-    fixture({ requestedCapabilities: ['排产结果回写'] });
-    expect(screen.getByText('排产结果回写')).toBeTruthy();
-    expect(screen.getByText('本地插件能力')).toBeTruthy();
-    expect(screen.queryByText('本机未安装')).toBeNull();
-    expect(screen.getByRole('button', { name: '授权并导入' })).toBeTruthy();
+    expect(screen.queryByText('将同步的私有业务表')).toBeNull();
+    expect(screen.queryByText('plg_resume_collector_62b487.resumes')).toBeNull();
+    expect(screen.queryByText('简历记录')).toBeNull();
+    expect(screen.queryByText('epl_recruitment_requirements')).toBeNull();
+    expect(screen.queryByText('私有排产订单表')).toBeNull();
+    expect(screen.queryByRole('button', { name: '授权并导入' })).toBeNull();
+    expect(screen.getByRole('button', { name: '导入' })).toBeTruthy();
   });
 
   it('blocks invalid imports with actionable copy even when metadata is unavailable', () => {
@@ -98,7 +105,6 @@ describe('WorkbenchImportDialog', () => {
     expect(screen.getByText('暂时无法导入')).toBeTruthy();
     expect(screen.getByText('请联系提供者获取新的工作台文件后重试。')).toBeTruthy();
     expect(screen.queryByText('Internal verifier detail')).toBeNull();
-    expect(screen.queryByText('未申请企业数据或本地插件权限。')).toBeNull();
     const confirm = screen.getByRole('button', { name: '导入' }) as HTMLButtonElement;
     expect(confirm.disabled).toBe(true);
     fireEvent.click(confirm);
@@ -113,6 +119,10 @@ describe('WorkbenchImportDialog', () => {
     const { rerender, page, onConfirm } = fixture({}, 'en-US');
     expect(screen.getByRole('dialog', { name: 'AI 交互式预排产沙盘' })).toBeTruthy();
     expect(screen.queryByText('Import workbench')).toBeNull();
+    expect(
+      screen.getByText('Ready to import this workbench. View full details and runtime dependencies anytime in More → Properties.'),
+    ).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Import' })).toBeTruthy();
     rerender(page(true));
     const confirm = screen.getByRole('button', { name: 'Importing…' }) as HTMLButtonElement;
     expect(confirm.disabled).toBe(true);
@@ -126,117 +136,7 @@ describe('WorkbenchImportDialog', () => {
     expect(orgNode.getAttribute('data-slot')).toBe('import-target-organization');
   });
 
-  it('resolves table display chips from inspection/catalog and deduplicates localized plugin rows with status badges', () => {
-    const plugins: SeedInstalledPlugin[] = [
-      {
-        id: 'com.epl.recruitment',
-        visibility: 'organization',
-        name: { zh_Hans: 'EPL 招聘工作台助手', en_US: 'EPL Recruitment Helper' },
-        description: { en_US: '', zh_Hans: '' },
-        labels: [],
-        version: '1.0.0',
-        publisher: 'EPL',
-        manifestDigest: 'sha256:abc',
-        capabilities: [
-          { id: 'epl_recruitment_requirements', version: 1, methods: [] },
-          { id: 'epl_recruitment_operations', version: 1, methods: [] },
-        ],
-        permissions: [],
-        source: 'installed',
-        publisherType: 'community',
-        status: 'ready',
-        enabled: true,
-      },
-      {
-        id: 'com.motusai.disabled',
-        visibility: 'organization',
-        name: { zh_Hans: '未启用插件', en_US: 'Disabled Plugin' },
-        description: { en_US: '', zh_Hans: '' },
-        labels: [],
-        version: '1.0.0',
-        publisher: 'MotusAI',
-        manifestDigest: 'sha256:def',
-        capabilities: [{ id: 'disabled_cap', version: 1, methods: [] }],
-        permissions: [],
-        source: 'installed',
-        publisherType: 'community',
-        status: 'ready',
-        enabled: false,
-      },
-    ];
-    const catalog = {
-      schema_version: 1,
-      generated_at: '2026-12-17T00:00:00Z',
-      datasets: [
-        {
-          dataset_id: 'erp.employees',
-          display_name: '员工花名册',
-          description: '',
-          fields: [{ name: 'id', label: 'ID', type: 'string', filterable: true, sortable: true, nullable: false, masked: false }],
-          operations: ['read'],
-          cache_policy: { kind: 'no_store' },
-          max_page_size: 100,
-        },
-      ],
-    } satisfies DataCatalog;
-
-    fixture(
-      {
-        requestedDatasets: ['plg_resume_collector_62b487.resumes', 'erp.employees', 'erp.employees', 'unknown.table'],
-        datasetDisplayNames: { 'plg_resume_collector_62b487.resumes': '简历记录' },
-        requestedCapabilities: [
-          'epl_recruitment_requirements',
-          'epl_recruitment_operations',
-          'disabled_cap',
-          'uninstalled_cap',
-        ],
-      },
-      'zh-CN',
-      null,
-      { catalog, plugins },
-    );
-
-    const resumeChip = screen.getByText('简历记录').closest('[title]');
-    expect(resumeChip?.getAttribute('title')).toBe('plg_resume_collector_62b487.resumes');
-    expect(resumeChip?.tagName).toBe('SPAN');
-
-    const employeeNodes = screen.getAllByText('员工花名册');
-    expect(employeeNodes).toHaveLength(1);
-    const employeeChip = employeeNodes[0]?.closest('[title]');
-    expect(employeeChip?.getAttribute('title')).toBe('erp.employees');
-    expect(employeeChip?.tagName).toBe('SPAN');
-
-    const fallbackNode = screen.getByText('unknown.table').closest('code');
-    expect(fallbackNode).toBeTruthy();
-
-    const pluginLabel = screen.getByText('EPL 招聘工作台助手');
-    expect(pluginLabel.getAttribute('title')).toBe('epl_recruitment_requirements, epl_recruitment_operations');
-    expect(pluginLabel.tagName).toBe('SPAN');
-    expect(screen.getByText('未启用插件')).toBeTruthy();
-    expect(screen.getByText('uninstalled_cap').tagName).toBe('CODE');
-
-    expect(screen.getByText('已就绪')).toBeTruthy();
-    expect(screen.getByText('未启用')).toBeTruthy();
-    expect(screen.getByText('本机未安装')).toBeTruthy();
-
-    cleanup();
-    fixture(
-      {
-        requestedDatasets: ['plg_resume_collector_62b487.resumes'],
-        datasetDisplayNames: { 'plg_resume_collector_62b487.resumes': 'Resume Records' },
-        requestedCapabilities: ['epl_recruitment_requirements', 'epl_recruitment_operations'],
-      },
-      'en-US',
-      null,
-      { catalog, plugins },
-    );
-
-    expect(screen.getByText('Resume Records')).toBeTruthy();
-    expect(screen.getByText('EPL Recruitment Helper')).toBeTruthy();
-    expect(screen.getAllByText('Ready').length).toBeGreaterThanOrEqual(1);
-  });
-
-  it('defaults to copy on same-org conflict, supports overwrite, disables overwrite for shared, and shows bundled collections & dataset statuses', () => {
+  it('defaults to copy on same-org conflict, supports overwrite, and disables overwrite for shared workbenches', () => {
     const { onConfirm } = fixture({
       conflict: {
         appId: 'review-app',
@@ -245,19 +145,9 @@ describe('WorkbenchImportDialog', () => {
         canOverwrite: true,
         hasCloudBinding: true,
       },
-      bundledCollections: [{ slug: 'orders', displayName: '私有排产订单表', fieldCount: 6 }],
-      requestedDatasets: ['org.molds', 'org.missing_ds'],
-      datasetDisplayNames: { 'org.molds': '模具资源主表', 'org.missing_ds': '未同步企业表' },
-      datasetStatuses: { 'org.molds': 'ready', 'org.missing_ds': 'missing' },
     });
 
-    expect(screen.getByText('当前组织已存在同名工作台「AI 交互式预排产沙盘」')).toBeTruthy();
-    expect(screen.getByText('将同步的私有业务表')).toBeTruthy();
-    expect(screen.getByText('私有排产订单表')).toBeTruthy();
-    expect(screen.getByText('6 个字段')).toBeTruthy();
-    expect(screen.getByText('已就绪')).toBeTruthy();
-    expect(screen.getByText('当前环境缺失')).toBeTruthy();
-
+    expect(screen.queryByText('当前组织已存在同名工作台「AI 交互式预排产沙盘」')).toBeNull();
     const copyRadio = screen.getByRole('radio', { name: /另存为新工作台/ });
     const overwriteRadio = screen.getByRole('radio', { name: /覆盖更新现有工作台/ }) as HTMLButtonElement;
     expect(copyRadio.getAttribute('aria-checked')).toBe('true');

@@ -851,6 +851,7 @@
       "title": "导入工作台",
       "fallbackName": "工作台文件",
       "targetOrganization": "将导入至组织：{{name}}",
+      "readyDescription": "确认后将导入此工作台，完整信息与运行依赖可在「更多 → 属性」中查看。",
       "noPermissions": "未申请企业数据或本地插件权限。",
       "permissions": "此工作台需要以下访问权限",
       "requestedDatasets": "企业数据集",

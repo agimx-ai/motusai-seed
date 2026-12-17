@@ -851,6 +851,7 @@
       "title": "Import workbench",
       "fallbackName": "Workbench file",
       "targetOrganization": "Will import into: {{name}}",
+      "readyDescription": "Ready to import this workbench. View full details and runtime dependencies anytime in More → Properties.",
       "noPermissions": "No enterprise data or local plugin permissions requested.",
       "permissions": "This workbench requests the following access",
       "requestedDatasets": "Enterprise datasets",

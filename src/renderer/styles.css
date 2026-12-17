@@ -815,6 +815,52 @@ dialog[data-template='text'] [data-announcement-scroll]::-webkit-scrollbar-track
   }
 }
 
+.seed-progress-shimmer {
+  position: relative;
+  overflow: hidden;
+}
+
+.seed-progress-shimmer::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  transform: translateX(-100%);
+  background: linear-gradient(
+    105deg,
+    transparent 0%,
+    transparent 28%,
+    rgba(255, 255, 255, 0.36) 50%,
+    transparent 72%,
+    transparent 100%
+  );
+  animation: seedSkeletonShimmer 1.6s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  pointer-events: none;
+}
+
+:root.dark .seed-progress-shimmer::after,
+:root[data-theme='dark'] .seed-progress-shimmer::after {
+  background: linear-gradient(
+    105deg,
+    transparent 0%,
+    transparent 28%,
+    rgba(15, 23, 42, 0.22) 50%,
+    transparent 72%,
+    transparent 100%
+  );
+}
+
+:root[data-reduced-motion='true'] .seed-progress-shimmer::after {
+  animation: none;
+  opacity: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .seed-progress-shimmer::after {
+    animation: none;
+    opacity: 0;
+  }
+}
+
 .ProseMirror {
   outline: none;
 }

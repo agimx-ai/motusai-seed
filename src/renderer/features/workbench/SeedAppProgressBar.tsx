@@ -1,4 +1,3 @@
-import { Loader2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import type { WorkbenchSeedAppProgressStage } from '../../../shared/workbench';
 
@@ -30,16 +29,12 @@ export function SeedAppProgressBar({
   const { t } = useTranslation();
   const clampedPercent = Math.max(0, Math.min(100, Math.round(percent)));
   const stageLabel = t(`workbench.importModal.stages.${stage}`, STAGE_FALLBACKS[stage]);
+  const showShimmer = clampedPercent > 0 && clampedPercent < 100;
 
   return (
-    <div className={`space-y-2 ${className}`.trim()}>
+    <div className={`space-y-2.5 ${className}`.trim()}>
       <div className="flex items-center justify-between gap-2 text-xs">
         <div className="flex min-w-0 items-center gap-1.5 text-foreground">
-          <Loader2
-            size={13}
-            className="shrink-0 animate-spin text-muted-foreground motion-reduce:animate-none"
-            aria-hidden="true"
-          />
           <span className="truncate font-medium">{stageLabel}</span>
           {detail ? <span className="shrink-0 text-[11px] tabular-nums text-muted-foreground">({detail})</span> : null}
         </div>
@@ -53,10 +48,12 @@ export function SeedAppProgressBar({
         aria-valuenow={clampedPercent}
         aria-valuemin={0}
         aria-valuemax={100}
-        className="h-1.5 w-full overflow-hidden rounded-full bg-muted"
+        className="h-1 w-full overflow-hidden rounded-full bg-muted"
       >
         <div
-          className="h-full rounded-full bg-foreground transition-[width] duration-200 ease-out motion-reduce:transition-none"
+          className={`h-full rounded-full bg-foreground transition-[width] duration-300 ease-out motion-reduce:transition-none ${
+            showShimmer ? 'seed-progress-shimmer' : ''
+          }`.trim()}
           style={{ width: `${clampedPercent}%` }}
         />
       </div>

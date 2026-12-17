@@ -3759,8 +3759,6 @@ export function WorkbenchPage({
           importing={importing}
           progress={importProgress}
           targetOrganizationName={activeOrganizationName}
-          catalog={snapshot?.catalog}
-          plugins={plugins}
           onCancel={() => {
             if (!importing) setImportDraft(null);
           }}
