@@ -19,7 +19,7 @@ import {
   Trash2,
   Users,
 } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from '@motus-ai/seed-sdk';
 import {
@@ -651,6 +651,48 @@ export function WorkbenchCloudModal({
     },
     [displayedProviderId],
   );
+
+  const prefetchedDirectoryKeyRef = useRef('');
+
+  useEffect(() => {
+    if (!open) {
+      prefetchedDirectoryKeyRef.current = '';
+      setDirectory(null);
+      return;
+    }
+    if (!cloudAvailable || !cloudConnected || loadingDirectory) return;
+    const needsDeptLabel = shares.some(
+      (s) => s.target_type === 'department' && !s.target_display_name,
+    );
+    if (!needsDeptLabel) return;
+    const key = displayedProviderId ?? 'default';
+    if (prefetchedDirectoryKeyRef.current === key) return;
+    prefetchedDirectoryKeyRef.current = key;
+    let cancelled = false;
+    void window.motusSeed
+      .workbenchCall<OrgDirectory>({
+        type: 'cloud.directory',
+        ...(displayedProviderId ? { providerPluginId: displayedProviderId } : {}),
+      })
+      .then((res) => {
+        if (!cancelled && res && typeof res === 'object') {
+          setDirectory(res);
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [open, cloudAvailable, cloudConnected, directory, loadingDirectory, shares, displayedProviderId]);
+
+  const departmentLabelMap = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const dept of directory?.departments ?? []) {
+      if (dept.id) map.set(dept.id, dept.name);
+      map.set(dept.name, dept.name);
+    }
+    return map;
+  }, [directory]);
 
   const lastNotificationsSigRef = useRef('');
 
@@ -1671,8 +1713,15 @@ export function WorkbenchCloudModal({
                           <span>
                             {s.target_type === 'department'
                               ? t('workbench.cloud.departmentChip', {
-                                  name: s.target_value,
-                                  defaultValue: `部门 · ${s.target_value}`,
+                                  name:
+                                    s.target_display_name ||
+                                    departmentLabelMap.get(s.target_value) ||
+                                    s.target_value,
+                                  defaultValue: `部门 · ${
+                                    s.target_display_name ||
+                                    departmentLabelMap.get(s.target_value) ||
+                                    s.target_value
+                                  }`,
                                 })
                               : s.target_display_name || s.target_username || s.target_value}
                           </span>
