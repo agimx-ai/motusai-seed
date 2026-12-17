@@ -5,19 +5,27 @@ import { workbenchAttachmentSchema } from '../../../shared/validation';
 import { buildPromptAttachmentsPayload } from '../../../agent-runtime/session-engine.mjs';
 import { parsePromptAttachmentsDisplay } from './workbench-attachments';
 import {
+  buildWorkbenchMentionCandidates,
   datasetItemToAttachment,
+  deriveWorkbenchInitialAppName,
   detectActiveMention,
   extractInlineDatasetIds,
+  extractInlineWorkbenchRefIds,
   filterDatasetsByQuery,
   formatInlineDatasetHtml,
   formatInlineDatasetPlainText,
   formatInlineDatasetRef,
   formatInlineDatasetToken,
+  formatInlineEntityToken,
+  formatInlineWorkbenchToken,
   hasInlineDatasetToken,
   parseInlineDatasetHtml,
   parseInlineDatasetRef,
   parseInlineDatasetTokens,
+  parseInlinePromptTokens,
   stripInlineDatasetTokens,
+  stripInlinePromptTokens,
+  workbenchCandidateToAttachment,
 } from './workbench-mentions';
 
 const SAMPLE_DATASETS: WorkbenchDatasetCatalogItem[] = [
@@ -269,5 +277,125 @@ describe('workbench @ mention helpers', () => {
       'bom_notes',
       'org.b_ai_items',
     ]);
+  });
+
+  it('serializes, parses, round-trips HTML, and merges candidates for @workbench mentions alongside datasets', () => {
+    const wbToken = formatInlineWorkbenchToken('local:resume-lib', '招聘简历库');
+    const dsToken = formatInlineEntityToken('dataset', 'epl_loadchart', 'EPL 排产需求');
+    const combined = `把 ${wbToken} 和 ${dsToken} 融合成新应用`;
+
+    expect(extractInlineWorkbenchRefIds(combined)).toEqual(['local:resume-lib']);
+    expect(extractInlineDatasetIds(combined)).toEqual(['epl_loadchart']);
+    expect(formatInlineDatasetPlainText(combined)).toBe('把 @招聘简历库 和 @EPL 排产需求 融合成新应用');
+    expect(stripInlinePromptTokens(combined)).toBe('把 招聘简历库 和 EPL 排产需求 融合成新应用');
+
+    const segments = parseInlinePromptTokens(combined);
+    expect(segments).toEqual([
+      { type: 'text', text: '把 ' },
+      { type: 'entity', entity: { kind: 'workbench', id: 'local:resume-lib', label: '招聘简历库' } },
+      { type: 'text', text: ' 和 ' },
+      { type: 'entity', entity: { kind: 'dataset', id: 'epl_loadchart', label: 'EPL 排产需求' } },
+      { type: 'text', text: ' 融合成新应用' },
+    ]);
+
+    const html = formatInlineDatasetHtml(combined);
+    expect(html).toContain('data-inline-entity="workbench"');
+    expect(html).toContain('data-inline-entity="dataset"');
+    expect(parseInlineDatasetHtml(html!)).toBe(combined);
+
+    const candidates = buildWorkbenchMentionCandidates({
+      excludeAppId: 'current-app',
+      cloudProviderPluginId: 'com.motusai.seed.edge',
+      localApps: [
+        {
+          id: 'current-app',
+          name: '当前工作台',
+          description: '',
+          icon: 'layout-grid',
+          pinned: false,
+          order: 0,
+          updatedAt: '2026-12-01T00:00:00.000Z',
+        },
+        {
+          id: 'local-epl',
+          name: '本地排产',
+          description: '排产',
+          icon: 'calendar',
+          pinned: false,
+          order: 1,
+          updatedAt: '2026-12-01T00:00:00.000Z',
+          cloud: {
+            workbenchId: 'wb-cloud-1',
+            role: 'owner',
+            permission: 'owner',
+            dataAccess: 'read_write',
+            headSeq: 1,
+            isFork: false,
+          },
+        },
+      ],
+      cloudOwned: [
+        { id: 'wb-cloud-1', title: '本地排产', owner_display_name: '张三' },
+      ],
+      cloudShared: [
+        {
+          id: 'wb-shared-fork',
+          title: '简历分析',
+          owner_display_name: '李四',
+          access: { role: 'shared', permission: 'allow_fork' },
+        },
+        {
+          id: 'wb-shared-ro',
+          title: '财务管控台',
+          owner_display_name: '王五',
+          access: { role: 'shared', permission: 'view_only' },
+        },
+      ],
+    });
+
+    expect(candidates.map((c) => [c.refId, c.permission])).toEqual([
+      ['local:local-epl', 'owner'],
+      ['cloud:wb-shared-fork@com.motusai.seed.edge', 'allow_fork'],
+      ['cloud:wb-shared-ro@com.motusai.seed.edge', 'view_only'],
+    ]);
+
+    const att = workbenchCandidateToAttachment(candidates[1]!);
+    expect(workbenchAttachmentSchema.parse(att)).toMatchObject({
+      kind: 'workbench',
+      source: 'cloud',
+      cloudWorkbenchId: 'wb-shared-fork',
+      permission: 'allow_fork',
+    });
+
+    const payload = buildPromptAttachmentsPayload(
+      combined,
+      [{ ...att, access: 'full_source', managedCollections: [{ key: 'wb_abc.candidates', fields: [] }] }],
+      '',
+      true,
+      'build',
+    );
+    const cleanedDisplay = parsePromptAttachmentsDisplay(payload.effectiveText);
+    expect(cleanedDisplay.text).toBe(combined);
+    expect(cleanedDisplay.attachedFileNames).toEqual([]);
+
+    // Draft/empty cloud entries (head_seq: 0 / status: draft) are filtered out while real cloud workbenches stay
+    const filteredCandidates = buildWorkbenchMentionCandidates({
+      cloudOwned: [
+        { id: 'wb-real', title: '真实看板', head_seq: 3, status: 'active' },
+        { id: 'wb-empty-draft', title: '跨工作台测试临时应用', head_seq: 0, status: 'draft' },
+        { id: 'wb-archived', title: '归档旧应用', head_seq: 2, status: 'archived' },
+      ],
+    });
+    expect(filteredCandidates.map((c) => c.cloudWorkbenchId)).toEqual(['wb-real']);
+
+    // deriveWorkbenchInitialAppName extracts quoted app title or strips conversational lead-ins cleanly
+    expect(
+      deriveWorkbenchInitialAppName(
+        '把 @[招聘简历库](workbench:local:app-454h3ko) 和 @[简历分析工作台-V1215](workbench:cloud:bf349e80) 融合成一个「简历与分析联动总览」看板',
+      ),
+    ).toBe('简历与分析联动总览');
+    expect(
+      deriveWorkbenchInitialAppName('把 @[招聘简历库](workbench:local:app-454h3ko) 的数据分析看板'),
+    ).toBe('招聘简历库 的数据分析看板');
   });
 });

@@ -56,4 +56,20 @@ describe('builtin agent profiles', () => {
     expect(copilot.systemPromptPrefix).toContain('NEVER call `workbench_export_file` during normal data Q&A');
     expect(copilot.systemPromptPrefix).toContain('Do NOT load or invoke local Bash/terminal tools to export or post-process enterprise dataset rows');
   });
+
+  it('includes cross-workbench fusion data-ownership guardrails in workbench-build and cross-workbench call rules in workbench-copilot', () => {
+    const build = getProfilePolicy('workbench-build');
+    const copilot = getProfilePolicy('workbench-copilot');
+
+    expect(build.systemPromptPrefix).toContain('@workbench');
+    expect(build.systemPromptPrefix).toContain('full_source');
+    expect(build.systemPromptPrefix).toContain('data_and_api_only');
+    expect(build.systemPromptPrefix).toContain('MANDATORY Data-Ownership Guardrail');
+    expect(build.systemPromptPrefix).toContain('ask_user');
+
+    expect(copilot.systemPromptPrefix).toContain('9. Cross-Workbench Calls');
+    expect(copilot.systemPromptPrefix).toContain('workbench_query_dataset');
+    expect(copilot.systemPromptPrefix).toContain('wb_xxxx.<table>');
+    expect(copilot.systemPromptPrefix).toContain('seed_edge_invoke_function');
+  });
 });

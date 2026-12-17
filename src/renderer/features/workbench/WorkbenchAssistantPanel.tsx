@@ -88,18 +88,23 @@ import {
   type WorkbenchAttachmentDraft,
 } from './workbench-attachments';
 import {
+  MAX_WORKBENCH_APP_MENTIONS,
   MAX_WORKBENCH_DATASET_MENTIONS,
   datasetItemToAttachment,
   extractInlineDatasetIds,
+  extractInlineWorkbenchRefIds,
   filterDatasetsForMention,
   formatDatasetTooltip,
   formatInlineDatasetHtml,
   formatInlineDatasetPlainText,
   formatInlineDatasetRef,
+  formatWorkbenchTooltip,
   hasInlineDatasetToken,
   parseInlineDatasetRef,
   parseInlineDatasetTokens,
   resolveMentionProviders,
+  workbenchCandidateToAttachment,
+  type WorkbenchMentionCandidate,
 } from './workbench-mentions';
 import { WorkbenchAttachmentTray } from './WorkbenchAttachmentTray';
 import {
@@ -112,7 +117,11 @@ import {
   WorkbenchActionPresentationCard,
   type ExtractedActionPresentation,
 } from './WorkbenchActionPresentationCard';
-import { WorkbenchMentionPopover } from './WorkbenchMentionPopover';
+import {
+  WorkbenchMentionPopover,
+  computeVisibleMentionItems,
+  type WorkbenchMentionTab,
+} from './WorkbenchMentionPopover';
 import { WorkbenchBuildModeToggle } from './WorkbenchBuildModeToggle';
 import { WorkbenchSlashCommandPopover } from './WorkbenchSlashCommandPopover';
 import { WorkbenchAnsweredPlanSummary, WorkbenchPlanCard, WorkbenchPlanDocument } from './WorkbenchPlanCard';
@@ -311,6 +320,9 @@ type WorkbenchAssistantPanelProps = {
   defaultApprovalMode?: BuiltinAgentApprovalMode;
   /** True while the initial app is being scaffolded/created before `appId` is ready to run chat. */
   scaffolding?: boolean;
+  workbenches?: WorkbenchMentionCandidate[];
+  workbenchesLoading?: boolean;
+  onRefreshWorkbenches?: () => void;
 };
 
 export function WorkbenchAssistantPanel({
@@ -339,6 +351,9 @@ export function WorkbenchAssistantPanel({
   voiceTriggerSeq = 0,
   defaultApprovalMode = 'request_approval',
   scaffolding = false,
+  workbenches,
+  workbenchesLoading = false,
+  onRefreshWorkbenches,
 }: WorkbenchAssistantPanelProps) {
   const isCopilot = profile === 'workbench-copilot';
   const resolvedPresentation = presentation ?? (isCopilot ? 'floating' : 'docked');
@@ -396,7 +411,11 @@ export function WorkbenchAssistantPanel({
   const [mentionOpen, setMentionOpen] = useState(false);
   const [mentionMatch, setMentionMatch] = useState<PromptRichMentionMatch | null>(null);
   const [mentionProviderId, setMentionProviderId] = useState<string | null>(null);
+  const [mentionTab, setMentionTab] = useState<WorkbenchMentionTab>('all');
   const [mentionActiveIndex, setMentionActiveIndex] = useState(0);
+  const [knownWorkbenchesByRefId, setKnownWorkbenchesByRefId] = useState<
+    Record<string, WorkbenchMentionCandidate>
+  >({});
   const mentionWasOpenRef = useRef(false);
   const [slashActiveIndex, setSlashActiveIndex] = useState(0);
   const [slashDismissedQuery, setSlashDismissedQuery] = useState<string | null>(null);
@@ -723,6 +742,27 @@ export function WorkbenchAssistantPanel({
       }),
     [knownDatasetsById, referencedDatasetIds],
   );
+  useEffect(() => {
+    if (!workbenches?.length) return;
+    setKnownWorkbenchesByRefId((prev) => {
+      const next = { ...prev };
+      for (const wb of workbenches) {
+        next[wb.refId] = wb;
+        if (wb.appId) next[wb.appId] = wb;
+      }
+      return next;
+    });
+  }, [workbenches]);
+  const referencedWorkbenchIds = useMemo(() => extractInlineWorkbenchRefIds(input), [input]);
+  const selectedWorkbenchIds = useMemo(() => new Set(referencedWorkbenchIds), [referencedWorkbenchIds]);
+  const selectedWorkbenches = useMemo(
+    () =>
+      referencedWorkbenchIds.flatMap((refId) => {
+        const item = knownWorkbenchesByRefId[refId];
+        return item ? [item] : [];
+      }),
+    [knownWorkbenchesByRefId, referencedWorkbenchIds],
+  );
   const mentionProviders = useMemo(() => resolveMentionProviders(datasetCatalog), [datasetCatalog]);
   const activeMentionProviderId =
     mentionProviders.length > 1 &&
@@ -738,6 +778,16 @@ export function WorkbenchAssistantPanel({
         activeMentionProviderId,
       ),
     [activeMentionProviderId, datasetCatalog?.datasets, mentionMatch?.query],
+  );
+  const visibleMentionState = useMemo(
+    () =>
+      computeVisibleMentionItems({
+        activeTab: workbenches !== undefined ? mentionTab : 'datasets',
+        query: mentionMatch?.query ?? '',
+        workbenches,
+        datasets: datasetCatalog?.status === 'ready' ? filteredDatasets : [],
+      }),
+    [datasetCatalog?.status, filteredDatasets, mentionMatch?.query, mentionTab, workbenches],
   );
   const slashMatch = useMemo(
     () => (!isCopilot && !mentionOpen ? matchWorkbenchSlashQuery(input) : null),
@@ -853,6 +903,7 @@ export function WorkbenchAssistantPanel({
           if (prev) {
             setMentionOpen(false);
             setMentionProviderId(null);
+            setMentionTab('all');
           }
           return null;
         });
@@ -889,17 +940,53 @@ export function WorkbenchAssistantPanel({
       setMentionMatch(null);
       setMentionOpen(false);
       setMentionProviderId(null);
+      setMentionTab('all');
     },
     [mentionMatch, mentionProviders.length, referencedDatasetIds, t],
   );
 
+  const handleSelectWorkbench = useCallback(
+    (item: WorkbenchMentionCandidate) => {
+      if (
+        !referencedWorkbenchIds.includes(item.refId) &&
+        referencedWorkbenchIds.length >= MAX_WORKBENCH_APP_MENTIONS
+      ) {
+        toast.warning(
+          t('workbench.mention.maxWorkbenchesWarning', {
+            max: MAX_WORKBENCH_APP_MENTIONS,
+            defaultValue: `单次最多可同时引用 ${MAX_WORKBENCH_APP_MENTIONS} 个工作台`,
+          }),
+        );
+        return;
+      }
+      setKnownWorkbenchesByRefId((prev) => ({
+        ...prev,
+        [item.refId]: item,
+        ...(item.appId ? { [item.appId]: item } : {}),
+      }));
+      editorRef.current?.insertInlineEntity(
+        { kind: 'workbench', id: item.refId, label: item.name },
+        mentionMatch,
+      );
+      mentionWasOpenRef.current = false;
+      setMentionMatch(null);
+      setMentionOpen(false);
+      setMentionProviderId(null);
+      setMentionTab('all');
+    },
+    [mentionMatch, referencedWorkbenchIds, t],
+  );
+
   const getEntityTooltip = useCallback(
-    (kind: 'dataset', id: string) => {
-      if (kind !== 'dataset') return undefined;
+    (kind: 'dataset' | 'workbench', id: string) => {
+      if (kind === 'workbench') {
+        const wb = knownWorkbenchesByRefId[id];
+        return wb ? formatWorkbenchTooltip(wb, isCopilot ? 'copilot' : 'build', t) : id;
+      }
       const item = knownDatasetsById[id] ?? knownDatasetsById[parseInlineDatasetRef(id).datasetId];
       return item ? formatDatasetTooltip(item, t) : parseInlineDatasetRef(id).datasetId;
     },
-    [knownDatasetsById, t],
+    [isCopilot, knownDatasetsById, knownWorkbenchesByRefId, t],
   );
 
   const toolImageCacheRef = useRef(
@@ -1643,6 +1730,7 @@ export function WorkbenchAssistantPanel({
       !parsed.cleanText.trim() &&
       attachments.length === 0 &&
       selectedDatasets.length === 0 &&
+      selectedWorkbenches.length === 0 &&
       !hasCommentedSelections
     ) {
       handleSelectBuildMode(parsed.modeOverride);
@@ -1651,7 +1739,14 @@ export function WorkbenchAssistantPanel({
     }
     const effectiveBuildMode = !isCopilot ? (parsed.modeOverride ?? buildMode) : undefined;
     const trimmed = parsed.cleanText.trim();
-    if ((!trimmed && attachments.length === 0 && selectedDatasets.length === 0 && !hasCommentedSelections) || !appId) {
+    if (
+      (!trimmed &&
+        attachments.length === 0 &&
+        selectedDatasets.length === 0 &&
+        selectedWorkbenches.length === 0 &&
+        !hasCommentedSelections) ||
+      !appId
+    ) {
       return null;
     }
     if (imageBlockedByModel) {
@@ -1664,22 +1759,28 @@ export function WorkbenchAssistantPanel({
     }
     const rawPrompt =
       trimmed ||
-      (selectedDatasets.length > 0
+      (selectedWorkbenches.length > 0
         ? isCopilot
-          ? t('workbench.assistant.defaultPromptDatasetCopilot', '请结合我引用的企业数据集分析关键指标并回答。')
-          : t('workbench.assistant.defaultPromptDatasetBuilder', '请结合我引用的真实企业数据集来更新当前工作台。')
-        : attachments.length > 0
+          ? t('workbench.assistant.defaultPromptWorkbenchCopilot', '请结合我引用的工作台数据和能力分析并协助处理。')
+          : t('workbench.assistant.defaultPromptWorkbenchBuilder', '请参考并融合我引用的工作台来更新当前工作台。')
+        : selectedDatasets.length > 0
           ? isCopilot
-            ? t('workbench.assistant.defaultPromptAttachmentCopilot', '请读取我上传的文件内容，并在当前工作台中按需协助查数或填报。')
-            : t('workbench.assistant.defaultPromptAttachmentBuilder', '请参考我上传的附件来调整当前工作台。')
-          : '');
+            ? t('workbench.assistant.defaultPromptDatasetCopilot', '请结合我引用的企业数据集分析关键指标并回答。')
+            : t('workbench.assistant.defaultPromptDatasetBuilder', '请结合我引用的真实企业数据集来更新当前工作台。')
+          : attachments.length > 0
+            ? isCopilot
+              ? t('workbench.assistant.defaultPromptAttachmentCopilot', '请读取我上传的文件内容，并在当前工作台中按需协助查数或填报。')
+              : t('workbench.assistant.defaultPromptAttachmentBuilder', '请参考我上传的附件来调整当前工作台。')
+            : '');
     const encoded = isCopilot ? rawPrompt : encodePromptWithCanvasSelections(rawPrompt, canvasSelections);
     const outgoingAttachments: WorkbenchBuildAttachment[] = [
       ...attachments.map((item) => item.attachment),
       ...selectedDatasets.map(datasetItemToAttachment),
+      ...selectedWorkbenches.map(workbenchCandidateToAttachment),
     ];
     const previewText =
       trimmed ||
+      selectedWorkbenches[0]?.name ||
       selectedDatasets[0]?.displayName ||
       attachments[0]?.attachment.name ||
       rawPrompt;
@@ -1924,7 +2025,13 @@ export function WorkbenchAssistantPanel({
   };
 
   const canSendCurrentDraft =
-    Boolean(input.trim() || attachments.length > 0 || selectedDatasets.length > 0 || hasCommentedSelections) &&
+    Boolean(
+      input.trim() ||
+        attachments.length > 0 ||
+        selectedDatasets.length > 0 ||
+        selectedWorkbenches.length > 0 ||
+        hasCommentedSelections,
+    ) &&
     Boolean(appId) &&
     !imageBlockedByModel;
 
@@ -2341,9 +2448,10 @@ export function WorkbenchAssistantPanel({
                                 seg.type === 'entity' ? (
                                   <InlineDatasetBadge
                                     key={`${message.id}-ds-${idx}`}
+                                    kind={seg.entity.kind}
                                     id={seg.entity.id}
                                     label={seg.entity.label}
-                                    title={getEntityTooltip('dataset', seg.entity.id)}
+                                    title={getEntityTooltip(seg.entity.kind, seg.entity.id)}
                                   />
                                 ) : (
                                   <Fragment key={`${message.id}-txt-${idx}`}>{seg.text}</Fragment>
@@ -2740,29 +2848,35 @@ export function WorkbenchAssistantPanel({
 
   const handleComposerKeyDown = (event: KeyboardEvent) => {
     if (mentionOpen) {
+      const flatItems = visibleMentionState.flatItems;
       if (event.key === 'Escape') {
         event.preventDefault();
         mentionWasOpenRef.current = false;
         setMentionOpen(false);
         setMentionMatch(null);
         setMentionProviderId(null);
+        setMentionTab('all');
         return;
       }
-      if (event.key === 'ArrowDown' && filteredDatasets.length > 0) {
+      if (event.key === 'ArrowDown' && flatItems.length > 0) {
         event.preventDefault();
-        setMentionActiveIndex((prev) => (prev + 1) % filteredDatasets.length);
+        setMentionActiveIndex((prev) => (prev + 1) % flatItems.length);
         return;
       }
-      if (event.key === 'ArrowUp' && filteredDatasets.length > 0) {
+      if (event.key === 'ArrowUp' && flatItems.length > 0) {
         event.preventDefault();
-        setMentionActiveIndex((prev) => (prev - 1 + filteredDatasets.length) % filteredDatasets.length);
+        setMentionActiveIndex((prev) => (prev - 1 + flatItems.length) % flatItems.length);
         return;
       }
       if ((event.key === 'Enter' || event.key === 'Tab') && !event.shiftKey && !event.isComposing) {
-        const candidate = filteredDatasets[mentionActiveIndex];
+        const candidate = flatItems[mentionActiveIndex];
         if (candidate) {
           event.preventDefault();
-          handleSelectDataset(candidate);
+          if (candidate.kind === 'workbench') {
+            handleSelectWorkbench(candidate.item);
+          } else {
+            handleSelectDataset(candidate.item);
+          }
           return;
         }
       }
@@ -2850,15 +2964,29 @@ export function WorkbenchAssistantPanel({
           setMentionProviderId(next);
           setMentionActiveIndex(0);
         }}
+        workbenches={workbenches}
+        workbenchesLoading={workbenchesLoading}
+        selectedWorkbenchIds={selectedWorkbenchIds}
+        onSelectWorkbench={handleSelectWorkbench}
+        mentionMode={isCopilot ? 'copilot' : 'build'}
+        activeTab={mentionTab}
+        onActiveTabChange={(tab) => {
+          setMentionTab(tab);
+          setMentionActiveIndex(0);
+        }}
         activeIndex={mentionActiveIndex}
         onActiveIndexChange={setMentionActiveIndex}
         onSelect={handleSelectDataset}
-        onRefresh={() => void loadDatasetCatalog(true)}
+        onRefresh={() => {
+          void loadDatasetCatalog(true);
+          onRefreshWorkbenches?.();
+        }}
         onClose={() => {
           mentionWasOpenRef.current = false;
           setMentionOpen(false);
           setMentionMatch(null);
           setMentionProviderId(null);
+          setMentionTab('all');
         }}
         placement="top"
         horizontalInsetClass={isFloatingCopilot ? 'left-2.5 right-2.5' : undefined}
@@ -3281,7 +3409,7 @@ export function WorkbenchAssistantPanel({
                   allowSubmitWhileStreaming
                   onStop={handleStopRun}
                   submitDisabled={
-                    (!hasText && attachments.length === 0 && selectedDatasets.length === 0) ||
+                    (!hasText && attachments.length === 0 && selectedDatasets.length === 0 && selectedWorkbenches.length === 0) ||
                     !appId ||
                     imageBlockedByModel
                   }
@@ -3634,7 +3762,11 @@ export function WorkbenchAssistantPanel({
           allowSubmitWhileStreaming
           onStop={handleStopRun}
           submitDisabled={
-            (!hasText && attachments.length === 0 && selectedDatasets.length === 0 && !hasCommentedSelections) ||
+            (!hasText &&
+              attachments.length === 0 &&
+              selectedDatasets.length === 0 &&
+              selectedWorkbenches.length === 0 &&
+              !hasCommentedSelections) ||
             !appId ||
             imageBlockedByModel
           }

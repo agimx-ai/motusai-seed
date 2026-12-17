@@ -119,6 +119,7 @@ import {
   normalizePresentPlanParams,
   type InteractiveQuestionRequest,
   type WorkbenchHostInvoker,
+  type WorkbenchReferenceScopeEntry,
 } from './workbench-tools.mjs';
 import { createWorkbenchPlanExtension, getWorkbenchPlanToolNames } from './workbench-plan-extension.mjs';
 import type { BuiltinSkillRegistry } from './skill-registry.mjs';
@@ -185,6 +186,7 @@ type RunRuntimeSlot = {
   deferredMetadata?: DeferredToolMetadata[];
   sessionControl?: SessionControlExtension;
   memoryExtension?: GlobalMemoryExtension;
+  referencedWorkbenches?: WorkbenchReferenceScopeEntry[];
   pendingSteers?: PendingSteerEntry[];
   earlySteers?: PendingSteerEntry[];
   pendingQuestion?: {
@@ -199,11 +201,97 @@ type RunRuntimeSlot = {
   };
 };
 
+export function extractWorkbenchReferenceScopes(
+  attachments: unknown[] | undefined,
+  mode: 'build' | 'copilot',
+): WorkbenchReferenceScopeEntry[] {
+  if (!Array.isArray(attachments) || !attachments.length) return [];
+  const entries: WorkbenchReferenceScopeEntry[] = [];
+  const seen = new Set<string>();
+  for (const rawItem of attachments) {
+    if (!rawItem || typeof rawItem !== 'object') continue;
+    const item = rawItem as Partial<WorkbenchBuildAttachment>;
+    if (item.kind !== 'workbench') continue;
+    const refId = typeof item.refId === 'string' && item.refId.trim() ? item.refId.trim() : '';
+    const name = typeof item.name === 'string' && item.name.trim() ? item.name.trim() : refId;
+    if (!refId || seen.has(refId)) continue;
+    seen.add(refId);
+    const permission: 'owner' | 'allow_fork' | 'view_only' =
+      item.permission === 'owner' || item.permission === 'allow_fork' ? item.permission : 'view_only';
+    const access: 'full_source' | 'data_and_api_only' =
+      mode === 'build' &&
+      item.access === 'full_source' &&
+      (permission === 'owner' || permission === 'allow_fork')
+        ? 'full_source'
+        : 'data_and_api_only';
+    const datasets = Array.isArray(item.datasets)
+      ? item.datasets.filter((d): d is string => typeof d === 'string' && d.trim().length > 0).map((d) => d.trim())
+      : undefined;
+    const managedCollectionKeys = Array.isArray(item.managedCollections)
+      ? item.managedCollections
+          .map((c) => (c && typeof c.key === 'string' ? c.key.trim() : ''))
+          .filter(Boolean)
+      : undefined;
+    entries.push({
+      refId,
+      source: item.source === 'cloud' ? 'cloud' : 'local',
+      ...(typeof item.appId === 'string' && item.appId.trim() ? { appId: item.appId.trim() } : {}),
+      ...(typeof item.cloudWorkbenchId === 'string' && item.cloudWorkbenchId.trim()
+        ? { cloudWorkbenchId: item.cloudWorkbenchId.trim() }
+        : {}),
+      ...(typeof item.providerPluginId === 'string' && item.providerPluginId.trim()
+        ? { providerPluginId: item.providerPluginId.trim() }
+        : {}),
+      name,
+      permission,
+      access,
+      ...(datasets?.length ? { datasets } : {}),
+      ...(managedCollectionKeys?.length ? { managedCollectionKeys } : {}),
+    });
+  }
+  return entries;
+}
+
+export function extractReferencedDatasetIds(attachments: unknown[] | undefined): string[] {
+  if (!Array.isArray(attachments) || !attachments.length) return [];
+  const ids: string[] = [];
+  const seen = new Set<string>();
+  const addId = (raw: unknown) => {
+    const trimmed = typeof raw === 'string' ? raw.trim() : '';
+    if (!trimmed || seen.has(trimmed)) return;
+    seen.add(trimmed);
+    ids.push(trimmed);
+  };
+  for (const rawItem of attachments) {
+    if (!rawItem || typeof rawItem !== 'object') continue;
+    const item = rawItem as Partial<WorkbenchBuildAttachment>;
+    if (item.kind === 'dataset') {
+      addId(item.datasetId);
+    } else if (item.kind === 'workbench' && Array.isArray(item.datasets)) {
+      for (const dsId of item.datasets) addId(dsId);
+    }
+  }
+  return ids;
+}
+
+function mergeWorkbenchReferenceScopes(
+  target: WorkbenchReferenceScopeEntry[],
+  incoming: WorkbenchReferenceScopeEntry[],
+): void {
+  const existingKeys = new Set(target.map((item) => item.refId));
+  for (const entry of incoming) {
+    if (existingKeys.has(entry.refId)) continue;
+    existingKeys.add(entry.refId);
+    target.push(entry);
+  }
+}
+
 export function buildPromptAttachmentsPayload(
   text: string,
   attachments: unknown[] | undefined,
   turnContextBlock: string,
   includeWorkbenchToolsHint = true,
+  workbenchReferenceMode?: 'build' | 'copilot',
 ): { effectiveText: string; promptImages: ImageContent[] } {
   const rawAttachments = Array.isArray(attachments) ? attachments : [];
   const promptImages: ImageContent[] = [];
@@ -211,7 +299,10 @@ export function buildPromptAttachmentsPayload(
   const localFileLines: string[] = [];
   const externalDatasetMentionBlocks: string[] = [];
   const managedCollectionMentionBlocks: string[] = [];
+  const workbenchReferenceBlocks: string[] = [];
   const inlineImageDiskPaths: string[] = [];
+  const effectiveRefMode: 'build' | 'copilot' | null =
+    workbenchReferenceMode ?? (includeWorkbenchToolsHint ? 'build' : null);
   for (const rawItem of rawAttachments) {
     if (!rawItem || typeof rawItem !== 'object') continue;
     const item = rawItem as Partial<WorkbenchBuildAttachment>;
@@ -285,6 +376,81 @@ export function buildPromptAttachmentsPayload(
       } else {
         externalDatasetMentionBlocks.push(line);
       }
+    } else if (item.kind === 'workbench' && typeof item.refId === 'string' && item.refId.trim()) {
+      const refId = item.refId.trim();
+      const safeName = (typeof item.name === 'string' && item.name.trim() ? item.name.trim() : refId).replace(/"/g, "'");
+      const permission: 'owner' | 'allow_fork' | 'view_only' =
+        item.permission === 'owner' || item.permission === 'allow_fork' ? item.permission : 'view_only';
+      const effectiveAccess: 'full_source' | 'data_and_api_only' =
+        effectiveRefMode === 'build' &&
+        item.access === 'full_source' &&
+        (permission === 'owner' || permission === 'allow_fork')
+          ? 'full_source'
+          : 'data_and_api_only';
+      const toolTargetId =
+        item.source === 'cloud' ? item.cloudWorkbenchId || refId : item.appId || refId;
+      const lines: string[] = [
+        `- ref_id="${refId}"${effectiveRefMode === 'build' ? ` tool_app_id="${toolTargetId}"` : ''} name="${safeName}" source="${item.source || 'local'}" permission="${permission}" access="${effectiveAccess}"${item.appId ? ` app_id="${item.appId.replace(/"/g, "'")}"` : ''}${item.cloudWorkbenchId ? ` cloud_workbench_id="${item.cloudWorkbenchId.replace(/"/g, "'")}"` : ''}${item.providerPluginId ? ` provider_plugin_id="${item.providerPluginId.replace(/"/g, "'")}"` : ''}`,
+      ];
+      if (item.description?.trim()) {
+        lines.push(`  description: ${item.description.trim()}`);
+      }
+      if (Array.isArray(item.datasets) && item.datasets.length) {
+        lines.push(`  datasets: ${item.datasets.join(', ')}`);
+      }
+      if (Array.isArray(item.managedCollections) && item.managedCollections.length) {
+        const colSummary = item.managedCollections
+          .slice(0, 20)
+          .map((col) => {
+            const fieldsStr =
+              Array.isArray(col.fields) && col.fields.length
+                ? ` fields=[${col.fields.slice(0, 12).map((f) => `${f.name}:${f.type}`).join(', ')}]`
+                : '';
+            const label = col.displayName ? ` (${col.displayName})` : '';
+            const rw = col.readOnly ? 'readOnly' : 'rw';
+            return `${col.key}${label} [${rw}]${fieldsStr}`;
+          })
+          .join('; ');
+        lines.push(`  managed_collections: ${colSummary}`);
+      }
+      if (Array.isArray(item.cloudFunctions) && item.cloudFunctions.length) {
+        const fnSummary = item.cloudFunctions
+          .slice(0, 20)
+          .map((fn) => {
+            const eps = Array.isArray(fn.endpoints) && fn.endpoints.length ? ` endpoints=[${fn.endpoints.join(', ')}]` : '';
+            const label = fn.name ? ` (${fn.name})` : '';
+            const desc = fn.description ? ` — ${fn.description}` : '';
+            return `${fn.key}${label}${eps}${desc}`;
+          })
+          .join('; ');
+        lines.push(`  cloud_functions: ${fnSummary}`);
+      }
+      if (typeof item.agentsMd === 'string' && item.agentsMd.trim()) {
+        const trimmedAgentsMd = item.agentsMd.trim().slice(0, 2000);
+        lines.push(`  AGENTS.md:\n${trimmedAgentsMd}`);
+      }
+      if (effectiveAccess === 'full_source') {
+        if (Array.isArray(item.fileList) && item.fileList.length) {
+          const stats = item.fileStats ?? {};
+          const fileSummary = item.fileList
+            .slice(0, 40)
+            .map((filePath) => {
+              const st = stats[filePath];
+              return st ? `${filePath} (${st.lines}L/${st.chars}c)` : filePath;
+            })
+            .join(', ');
+          const extraCount = item.fileList.length > 40 ? ` (+${item.fileList.length - 40} more)` : '';
+          lines.push(`  file_list: ${fileSummary}${extraCount}`);
+        }
+        lines.push(
+          `  source_read_hint: Call workbench_read_file({ appId: "${toolTargetId}", path: "..." }), workbench_inspect({ appId: "${toolTargetId}", files: [...] }), or workbench_get_function({ appId: "${toolTargetId}", key: "..." }) to inspect source/functions read-only.`,
+        );
+      } else {
+        lines.push(
+          `  source_access: forbidden (${permission === 'view_only' ? 'view_only share' : 'copilot mode'}) — use ONLY its datasets, wb_xxxx.* managed collections, and Edge Cloud Function endpoints; NEVER attempt to read or inspect source files.`,
+        );
+      }
+      workbenchReferenceBlocks.push(lines.join('\n'));
     }
   }
 
@@ -318,6 +484,15 @@ export function buildPromptAttachmentsPayload(
     attachmentSections.push(
       `[Referenced enterprise shared collections (Edge Managed Collections) — read/write via useItems(key) & useItemMutation(key) from @workbench/sdk (NEVER useDatasetQuery; NEVER add org.*/plg_*/wb_* keys to meta.json datasets), and inspect samples with workbench_preview_dataset]\n${managedCollectionMentionBlocks.join('\n')}`,
     );
+  }
+  if (workbenchReferenceBlocks.length) {
+    const header =
+      effectiveRefMode === 'build'
+        ? '[Referenced workbenches — inspect full_source references read-only via workbench_read_file / workbench_inspect / workbench_get_function; NEVER modify referenced apps; strictly respect data_and_api_only boundaries]'
+        : effectiveRefMode === 'copilot'
+          ? '[Referenced workbenches (Skills / Data & API Capability Bundles) — answer user requests by querying their bound datasets AND Edge managed collections (`wb_xxxx.<table>` / `plg_xxxx.<table>`): use `workbench_query_dataset` (pass full `wb_xxxx.<table>` / `dataset_id`, `group_by`, `metrics`) for exact counts/aggregations/rankings, `workbench_preview_dataset` / `workbench_query_local_table` for quick detail rows, or invoke their Cloud Functions directly via `seed_edge_invoke_function` (when active in your toolset, NEVER via `load_plugin_tools`); omit `appId` when calling `workbench_*` data tools (or pass `providerPluginId` when shown) and NEVER read or modify source code]'
+          : '[Referenced workbenches]';
+    attachmentSections.push(`${header}\n${workbenchReferenceBlocks.join('\n')}`);
   }
   if (turnContextBlock) {
     attachmentSections.push(turnContextBlock);
@@ -2218,6 +2393,8 @@ export class BuiltinAgentSessionEngine {
       append_system_prompt?: string;
       cwd?: string;
       promptImagesCount?: number;
+      referencedWorkbenches?: WorkbenchReferenceScopeEntry[];
+      extraPriorityDatasetIds?: string[];
     },
   ): Promise<{
     slot: RunRuntimeSlot;
@@ -2333,11 +2510,13 @@ export class BuiltinAgentSessionEngine {
     };
 
     let dynamicDescriptors: DynamicAgentToolDescriptor[] = [];
+    const referencedWorkbenches = input.referencedWorkbenches ? [...input.referencedWorkbenches] : [];
     if (input.profile === 'workbench-build' && this.invokeWorkbench) {
       const targetAppId = extractWorkbenchAppId(record.context_id);
       customTools = buildWorkbenchBuildTools(this.invokeWorkbench, {
         supportsImageInput,
         ...(targetAppId ? { appId: targetAppId } : {}),
+        referencedWorkbenches,
       });
       try {
         const inspection = (await this.invokeWorkbench({
@@ -2346,7 +2525,11 @@ export class BuiltinAgentSessionEngine {
           includeCatalog: true,
           includeUiCatalog: true,
         })) as Parameters<typeof formatWorkbenchStaticContext>[0];
-        workbenchContextBlock = formatWorkbenchStaticContext(inspection);
+        workbenchContextBlock = formatWorkbenchStaticContext(inspection, {
+          ...(input.extraPriorityDatasetIds?.length
+            ? { extraPriorityDatasetIds: input.extraPriorityDatasetIds }
+            : {}),
+        });
         turnContextBlock = formatWorkbenchTurnState(inspection, 'build');
       } catch {
         // Proceed with tools even if workbench has not been initialized yet.
@@ -2359,6 +2542,7 @@ export class BuiltinAgentSessionEngine {
       customTools = buildWorkbenchCopilotTools(this.invokeWorkbench, {
         supportsImageInput,
         ...(targetAppId ? { appId: targetAppId } : {}),
+        referencedWorkbenches,
       });
       try {
         const [inspection, copilotState] = await Promise.all([
@@ -2385,7 +2569,11 @@ export class BuiltinAgentSessionEngine {
           ...inspection,
           copilotState,
         };
-        workbenchContextBlock = formatWorkbenchCopilotStaticContext(copilotInput);
+        workbenchContextBlock = formatWorkbenchCopilotStaticContext(copilotInput, {
+          ...(input.extraPriorityDatasetIds?.length
+            ? { extraPriorityDatasetIds: input.extraPriorityDatasetIds }
+            : {}),
+        });
         turnContextBlock = formatWorkbenchTurnState(copilotInput, 'copilot');
       } catch {
         if (targetAppId) {
@@ -2487,6 +2675,9 @@ export class BuiltinAgentSessionEngine {
       ...(deferredTools ? { deferredTools, deferredMetadata } : {}),
       ...(sessionControl ? { sessionControl } : {}),
       ...(input.execution_mode ? { executionMode: input.execution_mode } : {}),
+      ...(input.profile === 'workbench-build' || input.profile === 'workbench-copilot'
+        ? { referencedWorkbenches }
+        : {}),
     };
     if (sessionControl) {
       customTools.push(sessionControl.tool);
@@ -2789,6 +2980,16 @@ export class BuiltinAgentSessionEngine {
     }
 
     const rawAttachments = Array.isArray(input.attachments) ? input.attachments : [];
+    const workbenchReferenceMode =
+      input.profile === 'workbench-build'
+        ? 'build'
+        : input.profile === 'workbench-copilot'
+          ? 'copilot'
+          : undefined;
+    const referencedWorkbenches = workbenchReferenceMode
+      ? extractWorkbenchReferenceScopes(rawAttachments, workbenchReferenceMode)
+      : [];
+    const extraPriorityDatasetIds = extractReferencedDatasetIds(rawAttachments);
     const promptAttachments = normalizePromptAttachmentsInput(input.prompt_attachments);
     const validatedAnnotations = normalizePreviewAnnotations(input.annotations);
     const previewPayload = buildPromptAttachmentsPayload(
@@ -2796,6 +2997,7 @@ export class BuiltinAgentSessionEngine {
       rawAttachments,
       '',
       input.profile.startsWith('workbench-'),
+      workbenchReferenceMode,
     );
 
     const prepared = await this.prepareSessionRun(record, {
@@ -2820,6 +3022,8 @@ export class BuiltinAgentSessionEngine {
       append_system_prompt: input.append_system_prompt,
       cwd: input.cwd,
       promptImagesCount: previewPayload.promptImages.length,
+      ...(referencedWorkbenches.length ? { referencedWorkbenches } : {}),
+      ...(extraPriorityDatasetIds.length ? { extraPriorityDatasetIds } : {}),
     });
 
     const { effectiveText: attachmentText, promptImages } = buildPromptAttachmentsPayload(
@@ -2827,6 +3031,7 @@ export class BuiltinAgentSessionEngine {
       rawAttachments,
       prepared.turnContextBlock,
       input.profile.startsWith('workbench-'),
+      workbenchReferenceMode,
     );
     const textWithPromptAttachments = prepared.attachmentContextBlock
       ? `${attachmentText}\n\n${prepared.attachmentContextBlock}`
@@ -3410,7 +3615,25 @@ export class BuiltinAgentSessionEngine {
         code: 'invalid_request',
       });
     }
-    const { effectiveText, promptImages } = buildPromptAttachmentsPayload(input.text, input.attachments, '');
+    const steerRefMode =
+      slot.state.profile === 'workbench-build'
+        ? 'build'
+        : slot.state.profile === 'workbench-copilot'
+          ? 'copilot'
+          : undefined;
+    if ((steerRefMode === 'build' || steerRefMode === 'copilot') && slot.referencedWorkbenches) {
+      mergeWorkbenchReferenceScopes(
+        slot.referencedWorkbenches,
+        extractWorkbenchReferenceScopes(input.attachments, steerRefMode),
+      );
+    }
+    const { effectiveText, promptImages } = buildPromptAttachmentsPayload(
+      input.text,
+      input.attachments,
+      '',
+      slot.state.profile.startsWith('workbench-'),
+      steerRefMode,
+    );
     if (promptImages.length > 0 && slot.supportsImageInput === false) {
       throw Object.assign(
         new Error('当前所选模型不支持图片多模态输入，请切换支持视觉的模型，或移除图片附件后重试。'),

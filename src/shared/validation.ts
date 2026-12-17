@@ -460,4 +460,69 @@ export const workbenchAttachmentSchema = z.discriminatedUnion('kind', [
         .optional(),
     })
     .strict(),
+  z
+    .object({
+      kind: z.literal('workbench'),
+      source: z.enum(['local', 'cloud']),
+      refId: z.string().min(1).max(256),
+      appId: z.string().min(1).max(64).optional(),
+      cloudWorkbenchId: z.string().min(1).max(128).optional(),
+      providerPluginId: z.string().min(1).max(128).optional(),
+      name: z.string().min(1).max(200),
+      description: z.string().max(1_000).optional(),
+      icon: z.string().max(64).optional(),
+      permission: z.enum(['owner', 'allow_fork', 'view_only']).optional(),
+      access: z.enum(['full_source', 'data_and_api_only']).optional(),
+      datasets: z.array(z.string().min(1).max(128)).max(32).optional(),
+      fileList: z.array(z.string().min(1).max(256)).max(200).optional(),
+      fileStats: z
+        .record(
+          z.string().min(1).max(256),
+          z
+            .object({
+              lines: z.number().int().min(0),
+              chars: z.number().int().min(0),
+            })
+            .strict(),
+        )
+        .optional(),
+      agentsMd: z.string().max(12_000).optional(),
+      managedCollections: z
+        .array(
+          z
+            .object({
+              key: z.string().min(1).max(200),
+              displayName: z.string().max(200).optional(),
+              readOnly: z.boolean().optional(),
+              fields: z
+                .array(
+                  z
+                    .object({
+                      name: z.string().min(1).max(128),
+                      type: z.string().min(1).max(64),
+                    })
+                    .strict(),
+                )
+                .max(64)
+                .optional(),
+            })
+            .strict(),
+        )
+        .max(40)
+        .optional(),
+      cloudFunctions: z
+        .array(
+          z
+            .object({
+              key: z.string().min(1).max(200),
+              name: z.string().max(200).optional(),
+              description: z.string().max(500).optional(),
+              endpoints: z.array(z.string().max(200)).max(24).optional(),
+            })
+            .strict(),
+        )
+        .max(40)
+        .optional(),
+    })
+    .strict(),
 ]);

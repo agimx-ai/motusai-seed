@@ -277,6 +277,35 @@ export type WorkbenchBuildAttachment =
         label: string;
         description?: string;
       }>;
+    }
+  | {
+      kind: 'workbench';
+      source: 'local' | 'cloud';
+      refId: string;
+      appId?: string;
+      cloudWorkbenchId?: string;
+      providerPluginId?: string;
+      name: string;
+      description?: string;
+      icon?: string;
+      permission?: 'owner' | 'allow_fork' | 'view_only';
+      access?: 'full_source' | 'data_and_api_only';
+      datasets?: string[];
+      fileList?: string[];
+      fileStats?: Record<string, { lines: number; chars: number }>;
+      agentsMd?: string;
+      managedCollections?: Array<{
+        key: string;
+        displayName?: string;
+        readOnly?: boolean;
+        fields?: Array<{ name: string; type: string }>;
+      }>;
+      cloudFunctions?: Array<{
+        key: string;
+        name?: string;
+        description?: string;
+        endpoints?: string[];
+      }>;
     };
 
 export type BuiltinAgentRunStatus = 'running' | 'completed' | 'failed' | 'cancelled';

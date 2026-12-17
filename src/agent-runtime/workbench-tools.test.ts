@@ -17,6 +17,7 @@ import {
   formatDataCatalogForContext,
   formatUiCatalogForContext,
   formatWorkbenchCopilotContext,
+  formatWorkbenchCopilotStaticContext,
   formatWorkbenchLiveContext,
   formatWorkbenchStaticContext,
   formatWorkbenchTurnState,
@@ -1682,5 +1683,219 @@ describe('ask_user interactive question tool', () => {
     expect(parsed500.rows).toHaveLength(parsed500.returned_rows_in_output);
     expect(parsed500.returned_rows_in_output + parsed500.omitted_rows_in_output).toBe(500);
     expect(parsed500.pagination_hint).toContain('page_size');
+  });
+
+  it('allows read-only inspection only for whitelisted full_source references and blocks view_only & writes', async () => {
+    const invoke = vi.fn(async (operation: Record<string, unknown>) => {
+      if (operation.type === 'reference.read_file') {
+        return {
+          appId: operation.appId || operation.cloudWorkbenchId || 'ref',
+          path: operation.path,
+          source: 'reference',
+          totalLines: 10,
+          totalChars: 120,
+          startLine: 1,
+          endLine: 10,
+          hasMore: false,
+          nextStartLine: null,
+          lines: ['export function App() { return null; }'],
+        };
+      }
+      return { ok: true, echoed: operation.type };
+    });
+
+    const tools = buildWorkbenchBuildTools(invoke, {
+      appId: 'fusion-app',
+      referencedWorkbenches: [
+        {
+          refId: 'local:epl-plan',
+          source: 'local',
+          appId: 'epl-plan',
+          name: 'EPL 排产',
+          permission: 'owner',
+          access: 'full_source',
+        },
+        {
+          refId: 'cloud:wb-resume@com.motusai.seed.edge',
+          source: 'cloud',
+          cloudWorkbenchId: 'wb-resume',
+          providerPluginId: 'com.motusai.seed.edge',
+          name: '简历筛选库',
+          permission: 'allow_fork',
+          access: 'full_source',
+        },
+        {
+          refId: 'cloud:wb-readonly@com.motusai.seed.edge',
+          source: 'cloud',
+          cloudWorkbenchId: 'wb-readonly',
+          providerPluginId: 'com.motusai.seed.edge',
+          name: '仅可用财务表',
+          permission: 'view_only',
+          access: 'data_and_api_only',
+        },
+      ],
+    });
+
+    const inspectTool = tools.find((t) => t.name === 'workbench_inspect')!;
+    const readTool = tools.find((t) => t.name === 'workbench_read_file')!;
+    const getFnTool = tools.find((t) => t.name === 'workbench_get_function')!;
+    const writeTool = tools.find((t) => t.name === 'workbench_write_staging')!;
+
+    await inspectTool.execute('c-ins-local', { appId: 'epl-plan', files: ['meta.json'] }, undefined, undefined, {} as never);
+    expect(invoke).toHaveBeenLastCalledWith(
+      {
+        type: 'reference.inspect',
+        source: 'local',
+        appId: 'epl-plan',
+        includeSource: true,
+        files: ['meta.json'],
+      },
+      undefined,
+    );
+
+    await readTool.execute('c-read-cloud', { appId: 'wb-resume', path: 'App.tsx', startLine: 1 }, undefined, undefined, {} as never);
+    expect(invoke).toHaveBeenLastCalledWith(
+      {
+        type: 'reference.read_file',
+        source: 'cloud',
+        cloudWorkbenchId: 'wb-resume',
+        providerPluginId: 'com.motusai.seed.edge',
+        path: 'App.tsx',
+        startLine: 1,
+      },
+      undefined,
+    );
+
+    await getFnTool.execute('c-fn-cloud', { appId: 'wb-resume', key: 'wb_abc.sync' }, undefined, undefined, {} as never);
+    expect(invoke).toHaveBeenLastCalledWith(
+      {
+        type: 'function.get',
+        cloudWorkbenchId: 'wb-resume',
+        providerPluginId: 'com.motusai.seed.edge',
+        key: 'wb_abc.sync',
+      },
+      undefined,
+    );
+
+    await expect(
+      readTool.execute('c-read-viewonly', { appId: 'wb-readonly', path: 'App.tsx' }, undefined, undefined, {} as never),
+    ).rejects.toMatchObject({ code: 'reference_source_forbidden' });
+
+    await expect(
+      getFnTool.execute('c-fn-viewonly', { appId: 'wb-readonly', key: 'wb_ro.fn' }, undefined, undefined, {} as never),
+    ).rejects.toMatchObject({ code: 'reference_source_forbidden' });
+
+    await expect(
+      readTool.execute('c-read-unlisted', { appId: 'other-secret-app', path: 'App.tsx' }, undefined, undefined, {} as never),
+    ).rejects.toMatchObject({ code: 'workbench_app_scope_violation' });
+
+    await expect(
+      writeTool.execute(
+        'c-write-ref',
+        { appId: 'epl-plan', files: { 'App.tsx': 'export default function() {}' } },
+        undefined,
+        undefined,
+        {} as never,
+      ),
+    ).rejects.toMatchObject({ code: 'workbench_app_scope_violation' });
+
+    const catalogMd = [
+      '### dataset_a',
+      '- displayName: A',
+      ...Array.from({ length: 120 }, (_, i) => `- extra_${i}: padding`),
+      '### dataset_ref_extra',
+      '- displayName: RefExtra',
+    ].join('\n');
+    const copilotCtx = formatWorkbenchCopilotStaticContext(
+      { appId: 'fusion-app', dataCatalogMd: catalogMd },
+      { extraPriorityDatasetIds: ['dataset_ref_extra'] },
+    );
+    expect(copilotCtx).toContain('dataset_ref_extra');
+
+    const crossOrgInvoke = vi.fn(async (operation: Record<string, unknown>) => ({ ok: true, echoed: operation }));
+    const copilotCrossTools = buildWorkbenchCopilotTools(crossOrgInvoke, {
+      appId: 'current-app',
+      referencedWorkbenches: [
+        {
+          refId: 'local:app-454h3ko',
+          source: 'local',
+          appId: 'app-454h3ko',
+          providerPluginId: 'com.motusai.seed.edge.org-ed8f512e',
+          name: '招聘简历库',
+          permission: 'allow_fork',
+          access: 'data_and_api_only',
+          datasets: ['plg_resume_collector_62b487.resumes'],
+          managedCollectionKeys: ['wb_6c24225c.notes'],
+        },
+      ],
+    });
+    expect(copilotCrossTools).toHaveLength(12);
+
+    const previewCross = copilotCrossTools.find((t) => t.name === 'workbench_preview_dataset')!;
+    await previewCross.execute('c-prev-x', { datasetId: 'plg_resume_collector_62b487.resumes' }, undefined, undefined, {} as never);
+    expect(crossOrgInvoke).toHaveBeenLastCalledWith(
+      {
+        type: 'dataset.preview',
+        appId: 'current-app',
+        datasetId: 'plg_resume_collector_62b487.resumes',
+        providerPluginId: 'com.motusai.seed.edge.org-ed8f512e',
+      },
+      undefined,
+    );
+
+    const queryCross = copilotCrossTools.find((t) => t.name === 'workbench_query_dataset')!;
+    await queryCross.execute('c-qry-x', { datasetId: 'plg_resume_collector_62b487.resumes' }, undefined, undefined, {} as never);
+    expect(crossOrgInvoke).toHaveBeenLastCalledWith(
+      {
+        type: 'dataset.query',
+        appId: 'current-app',
+        datasetId: 'plg_resume_collector_62b487.resumes',
+        providerPluginId: 'com.motusai.seed.edge.org-ed8f512e',
+        query: {},
+      },
+      undefined,
+    );
+
+    const localTableCross = copilotCrossTools.find((t) => t.name === 'workbench_query_local_table')!;
+    await localTableCross.execute('c-tbl-x', { table: 'wb_6c24225c.notes' }, undefined, undefined, {} as never);
+    expect(crossOrgInvoke).toHaveBeenLastCalledWith(
+      {
+        type: 'db.query',
+        appId: 'current-app',
+        table: 'wb_6c24225c.notes',
+        providerPluginId: 'com.motusai.seed.edge.org-ed8f512e',
+      },
+      undefined,
+    );
+
+    // Passing whitelisted referenced appId to Copilot read-only data tools maps back to boundAppId + ref providerPluginId
+    await previewCross.execute(
+      'c-prev-ref-appid',
+      { appId: 'app-454h3ko', datasetId: 'plg_resume_collector_62b487.resumes', limit: 3 },
+      undefined,
+      undefined,
+      {} as never,
+    );
+    expect(crossOrgInvoke).toHaveBeenLastCalledWith(
+      {
+        type: 'dataset.preview',
+        appId: 'current-app',
+        datasetId: 'plg_resume_collector_62b487.resumes',
+        providerPluginId: 'com.motusai.seed.edge.org-ed8f512e',
+        limit: 3,
+      },
+      undefined,
+    );
+
+    // Passing unlisted foreign appId still throws workbench_app_scope_violation
+    await expect(
+      previewCross.execute(
+        'c-prev-unlisted',
+        { appId: 'unlisted-secret-app', datasetId: 'plg_resume_collector_62b487.resumes' },
+        undefined,
+        undefined,
+        {} as never,
+      ),
+    ).rejects.toMatchObject({ code: 'workbench_app_scope_violation' });
   });
 });

@@ -1,4 +1,5 @@
 import type { TFunction } from 'i18next';
+import type { WorkbenchManifest } from '@motus-ai/seed-sdk/workbench/contracts';
 import type {
   WorkbenchBuildAttachment,
   WorkbenchDatasetCatalogItem,
@@ -6,12 +7,44 @@ import type {
   WorkbenchDatasetCatalogResult,
 } from '../../../shared/contracts';
 
+export type WorkbenchMentionLocalAppEntry = WorkbenchManifest['apps'][number];
+
 export const MAX_WORKBENCH_DATASET_MENTIONS = 8;
+export const MAX_WORKBENCH_APP_MENTIONS = 3;
 
 export type InlinePromptEntity = {
-  kind: 'dataset';
+  kind: 'dataset' | 'workbench';
   id: string;
   label: string;
+};
+
+export type WorkbenchMentionCandidate = {
+  refId: string;
+  source: 'local' | 'cloud';
+  appId?: string;
+  cloudWorkbenchId?: string;
+  providerPluginId?: string;
+  name: string;
+  description?: string;
+  icon?: string;
+  permission: 'owner' | 'allow_fork' | 'view_only';
+  ownerDisplayName?: string;
+  isCloudOnly?: boolean;
+};
+
+export type CloudWorkbenchMentionSummary = {
+  id: string;
+  title: string;
+  description?: string;
+  owner_display_name?: string;
+  owner_username?: string;
+  head_seq?: number;
+  status?: 'active' | 'draft' | 'archived';
+  public_access?: 'none' | 'view_only' | 'collaborate';
+  access?: {
+    role?: 'owner' | 'shared';
+    permission?: 'owner' | 'view_only' | 'allow_fork';
+  };
 };
 
 export type InlineTextSegment =
@@ -25,7 +58,7 @@ export type ActiveMentionMatch = {
 };
 
 export const MENTION_BOUNDARY_RE = /[\s,.;:!?(\[{'"，。！？、；：（【「『]/;
-const INLINE_DATASET_TOKEN_SOURCE = '@\\[([^\\]]+)\\]\\(dataset:([^\\s)]+)\\)';
+const INLINE_ENTITY_TOKEN_SOURCE = '@\\[([^\\]]+)\\]\\((dataset|workbench):([^\\s)]+)\\)';
 
 export function formatInlineDatasetRef(datasetId: string, providerPluginId?: string): string {
   const parsed = providerPluginId ? { datasetId, providerPluginId } : parseInlineDatasetRef(datasetId);
@@ -47,23 +80,79 @@ export function parseInlineDatasetRef(rawRef: string): { datasetId: string; prov
   return { datasetId: trimmed };
 }
 
+function sanitizeInlineLabel(label: string, fallback: string): string {
+  const safeLabel = (label || fallback)
+    .replace(/[\r\n]+/g, ' ')
+    .replace(/\[/g, '(')
+    .replace(/\]/g, ')')
+    .trim();
+  return safeLabel || fallback;
+}
+
+export function formatInlineWorkbenchRef(
+  source: 'local' | 'cloud',
+  id: string,
+  providerPluginId?: string,
+): string {
+  const safeId = id.trim().replace(/[)\s@]/g, '');
+  if (source === 'local') {
+    return `local:${safeId}`;
+  }
+  const safeProvider = providerPluginId?.trim().replace(/[)\s@]/g, '');
+  return safeProvider ? `cloud:${safeId}@${safeProvider}` : `cloud:${safeId}`;
+}
+
+export function parseInlineWorkbenchRef(rawRef: string): {
+  source: 'local' | 'cloud';
+  id: string;
+  providerPluginId?: string;
+} {
+  const trimmed = rawRef.trim();
+  if (trimmed.startsWith('local:')) {
+    return { source: 'local', id: trimmed.slice('local:'.length).trim() };
+  }
+  if (trimmed.startsWith('cloud:')) {
+    const body = trimmed.slice('cloud:'.length).trim();
+    const sep = body.indexOf('@');
+    if (sep > 0) {
+      const id = body.slice(0, sep).trim();
+      const providerPluginId = body.slice(sep + 1).trim();
+      if (id && providerPluginId) {
+        return { source: 'cloud', id, providerPluginId };
+      }
+    }
+    return { source: 'cloud', id: body };
+  }
+  return { source: 'local', id: trimmed };
+}
+
 export function formatInlineDatasetToken(
   datasetId: string,
   displayName: string,
   providerPluginId?: string,
 ): string {
   const safeRef = formatInlineDatasetRef(datasetId, providerPluginId);
-  const safeLabel = (displayName || datasetId)
-    .replace(/[\r\n]+/g, ' ')
-    .replace(/\[/g, '(')
-    .replace(/\]/g, ')')
-    .trim();
-  return `@[${safeLabel || safeRef}](dataset:${safeRef})`;
+  return `@[${sanitizeInlineLabel(displayName, safeRef)}](dataset:${safeRef})`;
 }
 
-export function parseInlineDatasetTokens(text: string): InlineTextSegment[] {
+export function formatInlineWorkbenchToken(refId: string, name: string): string {
+  const safeRef = refId.trim().replace(/[)\s]/g, '');
+  return `@[${sanitizeInlineLabel(name, safeRef)}](workbench:${safeRef})`;
+}
+
+export function formatInlineEntityToken(
+  kind: InlinePromptEntity['kind'],
+  id: string,
+  label: string,
+): string {
+  return kind === 'workbench'
+    ? formatInlineWorkbenchToken(id, label)
+    : formatInlineDatasetToken(id, label);
+}
+
+export function parseInlinePromptTokens(text: string): InlineTextSegment[] {
   if (!text) return [];
-  const regex = new RegExp(INLINE_DATASET_TOKEN_SOURCE, 'g');
+  const regex = new RegExp(INLINE_ENTITY_TOKEN_SOURCE, 'g');
   const segments: InlineTextSegment[] = [];
   let cursor = 0;
   let match: RegExpExecArray | null;
@@ -72,9 +161,10 @@ export function parseInlineDatasetTokens(text: string): InlineTextSegment[] {
       segments.push({ type: 'text', text: text.slice(cursor, match.index) });
     }
     const label = match[1]?.trim() ?? '';
-    const id = match[2]?.trim() ?? '';
+    const kind = match[2] === 'workbench' ? 'workbench' : 'dataset';
+    const id = match[3]?.trim() ?? '';
     if (id && label) {
-      segments.push({ type: 'entity', entity: { kind: 'dataset', id, label } });
+      segments.push({ type: 'entity', entity: { kind, id, label } });
     } else {
       segments.push({ type: 'text', text: match[0] });
     }
@@ -86,11 +176,15 @@ export function parseInlineDatasetTokens(text: string): InlineTextSegment[] {
   return segments;
 }
 
+export function parseInlineDatasetTokens(text: string): InlineTextSegment[] {
+  return parseInlinePromptTokens(text);
+}
+
 export function extractInlineDatasetIds(text: string): string[] {
   const ids: string[] = [];
   const seen = new Set<string>();
-  for (const seg of parseInlineDatasetTokens(text)) {
-    if (seg.type !== 'entity') continue;
+  for (const seg of parseInlinePromptTokens(text)) {
+    if (seg.type !== 'entity' || seg.entity.kind !== 'dataset') continue;
     if (seen.has(seg.entity.id)) continue;
     seen.add(seg.entity.id);
     ids.push(seg.entity.id);
@@ -98,16 +192,32 @@ export function extractInlineDatasetIds(text: string): string[] {
   return ids;
 }
 
+export function extractInlineWorkbenchRefIds(text: string): string[] {
+  const ids: string[] = [];
+  const seen = new Set<string>();
+  for (const seg of parseInlinePromptTokens(text)) {
+    if (seg.type !== 'entity' || seg.entity.kind !== 'workbench') continue;
+    if (seen.has(seg.entity.id)) continue;
+    seen.add(seg.entity.id);
+    ids.push(seg.entity.id);
+  }
+  return ids;
+}
+
+export function stripInlinePromptTokens(text: string): string {
+  return parseInlinePromptTokens(text)
+    .map((seg) => (seg.type === 'entity' ? seg.entity.label : seg.text))
+    .join('');
+}
+
 export function formatInlineDatasetPlainText(text: string): string {
-  return parseInlineDatasetTokens(text)
+  return parseInlinePromptTokens(text)
     .map((seg) => (seg.type === 'entity' ? `@${seg.entity.label}` : seg.text))
     .join('');
 }
 
 export function stripInlineDatasetTokens(text: string): string {
-  return parseInlineDatasetTokens(text)
-    .map((seg) => (seg.type === 'entity' ? seg.entity.label : seg.text))
-    .join('');
+  return stripInlinePromptTokens(text);
 }
 
 function escapeHtml(value: string): string {
@@ -124,10 +234,10 @@ export function formatInlineDatasetHtml(text: string): string | undefined {
   const lines = text.replace(/\r\n?/g, '\n').split('\n');
   return lines
     .map((line) => {
-      const inner = parseInlineDatasetTokens(line)
+      const inner = parseInlinePromptTokens(line)
         .map((seg) =>
           seg.type === 'entity'
-            ? `<span data-inline-entity="dataset" data-entity-id="${escapeHtml(seg.entity.id)}" data-entity-label="${escapeHtml(seg.entity.label)}" contenteditable="false">@${escapeHtml(seg.entity.label)}</span>`
+            ? `<span data-inline-entity="${seg.entity.kind}" data-entity-id="${escapeHtml(seg.entity.id)}" data-entity-label="${escapeHtml(seg.entity.label)}" contenteditable="false">@${escapeHtml(seg.entity.label)}</span>`
             : escapeHtml(seg.text),
         )
         .join('');
@@ -211,13 +321,14 @@ export function parseInlineDatasetHtml(html: string): string | null {
     if (node.nodeType !== 1) return '';
     const el = node as Element;
     if (el.hasAttribute('data-inline-entity')) {
+      const kind = el.getAttribute('data-inline-entity') === 'workbench' ? 'workbench' : 'dataset';
       const id = (el.getAttribute('data-entity-id') ?? '').trim();
       const attrLabel = (el.getAttribute('data-entity-label') ?? '').trim();
       const fallbackLabel = (el.textContent ?? '').trim().replace(/^@/, '').trim();
       const label = attrLabel || fallbackLabel || id;
       if (id) {
         foundEntity = true;
-        return formatInlineDatasetToken(id, label);
+        return formatInlineEntityToken(kind, id, label);
       }
     }
     if (el.tagName === 'BR') {
@@ -234,7 +345,7 @@ export function parseInlineDatasetHtml(html: string): string | null {
 }
 
 export function hasInlineDatasetToken(text: string): boolean {
-  return new RegExp(INLINE_DATASET_TOKEN_SOURCE).test(text);
+  return new RegExp(INLINE_ENTITY_TOKEN_SOURCE).test(text);
 }
 
 /**
@@ -455,4 +566,212 @@ export function formatDatasetTooltip(item: WorkbenchDatasetCatalogItem, t?: TFun
   ]
     .filter(Boolean)
     .join('\n');
+}
+
+function getWorkbenchMatchRank(item: WorkbenchMentionCandidate, q: string): number {
+  const name = item.name.toLowerCase();
+  const ref = item.refId.toLowerCase();
+  const appId = item.appId?.toLowerCase() ?? '';
+  if (name === q || ref === q || appId === q) return 0;
+  if (name.startsWith(q) || appId.startsWith(q)) return 1;
+  if (name.includes(q) || appId.includes(q)) return 2;
+  if (
+    item.description?.toLowerCase().includes(q) ||
+    item.ownerDisplayName?.toLowerCase().includes(q)
+  ) {
+    return 3;
+  }
+  return -1;
+}
+
+export function buildWorkbenchMentionCandidates(input: {
+  localApps?: readonly WorkbenchMentionLocalAppEntry[];
+  cloudOwned?: readonly CloudWorkbenchMentionSummary[];
+  cloudShared?: readonly CloudWorkbenchMentionSummary[];
+  cloudProviderPluginId?: string | null;
+  excludeAppId?: string | null;
+}): WorkbenchMentionCandidate[] {
+  const localApps = input.localApps ?? [];
+  const cloudOwned = input.cloudOwned ?? [];
+  const cloudShared = input.cloudShared ?? [];
+  const excludeAppId = input.excludeAppId?.trim() || '';
+  const defaultProviderId = input.cloudProviderPluginId?.trim() || undefined;
+
+  const cloudMetaById = new Map<string, { item: CloudWorkbenchMentionSummary; isOwned: boolean }>();
+  for (const item of cloudOwned) {
+    if (item?.id) cloudMetaById.set(item.id, { item, isOwned: true });
+  }
+  for (const item of cloudShared) {
+    if (item?.id && !cloudMetaById.has(item.id)) {
+      cloudMetaById.set(item.id, { item, isOwned: false });
+    }
+  }
+
+  const boundCloudIds = new Set<string>();
+  const excludedEntry = excludeAppId
+    ? localApps.find((app) => app.id === excludeAppId)
+    : undefined;
+  if (excludedEntry?.cloud?.workbenchId) {
+    boundCloudIds.add(excludedEntry.cloud.workbenchId);
+  }
+
+  const candidates: WorkbenchMentionCandidate[] = [];
+  for (const app of localApps) {
+    if (!app?.id) continue;
+    if (app.cloud?.workbenchId) {
+      boundCloudIds.add(app.cloud.workbenchId);
+    }
+    if (excludeAppId && app.id === excludeAppId) continue;
+
+    const cloudMeta = app.cloud?.workbenchId ? cloudMetaById.get(app.cloud.workbenchId) : undefined;
+    const permission: 'owner' | 'allow_fork' | 'view_only' =
+      app.cloud?.role === 'shared'
+        ? app.cloud.permission === 'allow_fork'
+          ? 'allow_fork'
+          : 'view_only'
+        : 'owner';
+    const providerPluginId = app.cloud?.providerPluginId || defaultProviderId;
+    const refId = formatInlineWorkbenchRef('local', app.id);
+
+    candidates.push({
+      refId,
+      source: 'local',
+      appId: app.id,
+      ...(app.cloud?.workbenchId ? { cloudWorkbenchId: app.cloud.workbenchId } : {}),
+      ...(providerPluginId ? { providerPluginId } : {}),
+      name: app.name || cloudMeta?.item.title || app.id,
+      ...(app.description || cloudMeta?.item.description
+        ? { description: app.description || cloudMeta?.item.description }
+        : {}),
+      ...(app.icon ? { icon: app.icon } : {}),
+      permission,
+      ...(cloudMeta?.item.owner_display_name || cloudMeta?.item.owner_username
+        ? { ownerDisplayName: cloudMeta.item.owner_display_name || cloudMeta.item.owner_username }
+        : {}),
+      isCloudOnly: false,
+    });
+  }
+
+  const appendCloudCandidate = (item: CloudWorkbenchMentionSummary, isOwned: boolean) => {
+    if (!item?.id || boundCloudIds.has(item.id)) return;
+    if (
+      item.status === 'draft' ||
+      item.status === 'archived' ||
+      (typeof item.head_seq === 'number' && item.head_seq <= 0)
+    ) {
+      return;
+    }
+    boundCloudIds.add(item.id);
+    const permission: 'owner' | 'allow_fork' | 'view_only' =
+      isOwned || item.access?.role === 'owner' || item.access?.permission === 'owner'
+        ? 'owner'
+        : item.access?.permission === 'allow_fork' || item.public_access === 'collaborate'
+          ? 'allow_fork'
+          : 'view_only';
+    const refId = formatInlineWorkbenchRef('cloud', item.id, defaultProviderId);
+    candidates.push({
+      refId,
+      source: 'cloud',
+      cloudWorkbenchId: item.id,
+      ...(defaultProviderId ? { providerPluginId: defaultProviderId } : {}),
+      name: item.title || item.id,
+      ...(item.description ? { description: item.description } : {}),
+      permission,
+      ...(item.owner_display_name || item.owner_username
+        ? { ownerDisplayName: item.owner_display_name || item.owner_username }
+        : {}),
+      isCloudOnly: true,
+    });
+  };
+
+  for (const item of cloudOwned) appendCloudCandidate(item, true);
+  for (const item of cloudShared) appendCloudCandidate(item, false);
+
+  candidates.sort((a, b) => {
+    const score = (c: WorkbenchMentionCandidate) =>
+      c.permission === 'owner' ? (c.isCloudOnly ? 1 : 0) : c.permission === 'allow_fork' ? 2 : 3;
+    return score(a) - score(b);
+  });
+
+  return candidates;
+}
+
+export function filterWorkbenchesForMention(
+  items: WorkbenchMentionCandidate[],
+  query: string,
+): WorkbenchMentionCandidate[] {
+  const q = query.trim().toLowerCase();
+  if (!q) return items;
+  return items
+    .map((item, index) => ({ item, rank: getWorkbenchMatchRank(item, q), index }))
+    .filter((entry) => entry.rank >= 0)
+    .sort((a, b) => a.rank - b.rank || a.index - b.index)
+    .map((entry) => entry.item);
+}
+
+export function workbenchCandidateToAttachment(
+  item: WorkbenchMentionCandidate,
+): Extract<WorkbenchBuildAttachment, { kind: 'workbench' }> {
+  return {
+    kind: 'workbench',
+    source: item.source,
+    refId: item.refId,
+    ...(item.appId ? { appId: item.appId } : {}),
+    ...(item.cloudWorkbenchId ? { cloudWorkbenchId: item.cloudWorkbenchId } : {}),
+    ...(item.providerPluginId ? { providerPluginId: item.providerPluginId } : {}),
+    name: item.name,
+    ...(item.description ? { description: item.description } : {}),
+    ...(item.icon ? { icon: item.icon } : {}),
+    permission: item.permission,
+  };
+}
+
+export function formatWorkbenchTooltip(
+  item: WorkbenchMentionCandidate,
+  mode: 'build' | 'copilot',
+  t?: TFunction,
+): string {
+  const permLabel =
+    mode === 'copilot'
+      ? t?.('workbench.mention.badgeDataAndApi', '数据与能力') ?? '数据与能力'
+      : item.permission === 'owner'
+        ? t?.('workbench.mention.badgeOwner', '我的') ?? '我的'
+        : item.permission === 'allow_fork'
+          ? t?.('workbench.mention.badgeAllowFork', '可引用源码') ?? '可引用源码'
+          : t?.('workbench.mention.badgeViewOnly', '仅数据与能力') ?? '仅数据与能力';
+  const ownerLine = item.ownerDisplayName
+    ? t?.('workbench.mention.workbenchOwnerPrefix', {
+        name: item.ownerDisplayName,
+        defaultValue: `作者: ${item.ownerDisplayName}`,
+      }) ?? `作者: ${item.ownerDisplayName}`
+    : '';
+  return [
+    `${item.name} · ${permLabel}`,
+    ownerLine,
+    item.description || '',
+  ]
+    .filter(Boolean)
+    .join('\n');
+}
+
+export function deriveWorkbenchInitialAppName(prompt: string, fallback = '新微应用'): string {
+  const withoutTokens = stripInlinePromptTokens(prompt)
+    .replace(/^\/plan\s+/i, '')
+    .replace(/[\r\n]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const quotedTitle = withoutTokens.match(/「([^」]{2,18})」/)?.[1]?.trim();
+  if (quotedTitle) {
+    return quotedTitle;
+  }
+  let cleaned = withoutTokens;
+  const prefixRe =
+    /^(?:请|帮我|给我|帮忙|把|将|基于|参考|结合|融合|做一个|构建一个|创建一个|build\s+a\s+|create\s+a\s+)\s*/i;
+  for (let i = 0; i < 4; i += 1) {
+    const next = cleaned.replace(prefixRe, '').trim();
+    if (next === cleaned) break;
+    cleaned = next;
+  }
+  const short = cleaned.slice(0, 18).trim();
+  return short || fallback;
 }

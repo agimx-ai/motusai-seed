@@ -7,7 +7,13 @@ import { describe, expect, it, vi } from 'vitest';
 import { BuiltinMemoryStore } from './memory-store.mjs';
 import { createBuiltinModelRuntime } from './model-runtime.mjs';
 import { normalizeBrainConfig } from './model-settings.mjs';
-import { BuiltinAgentSessionEngine, parseGeneratedJsonObject } from './session-engine.mjs';
+import {
+  BuiltinAgentSessionEngine,
+  buildPromptAttachmentsPayload,
+  extractReferencedDatasetIds,
+  extractWorkbenchReferenceScopes,
+  parseGeneratedJsonObject,
+} from './session-engine.mjs';
 import { BuiltinSkillRegistry } from './skill-registry.mjs';
 
 describe('builtin agent session-engine multimodal behavior', () => {
@@ -4071,5 +4077,88 @@ describe('builtin agent session-engine multimodal behavior', () => {
     } finally {
       await rm(dataPath, { recursive: true, force: true }).catch(() => undefined);
     }
+  });
+
+  it('enforces full_source vs data_and_api_only workbench reference formatting across build and copilot modes', () => {
+    const attachments = [
+      {
+        kind: 'workbench',
+        source: 'local',
+        refId: 'local:epl-plan',
+        appId: 'epl-plan',
+        name: 'EPL 排产',
+        description: '排产工作台',
+        permission: 'owner',
+        access: 'full_source',
+        datasets: ['epl_loadchart'],
+        fileList: ['App.tsx', 'meta.json'],
+        fileStats: { 'App.tsx': { lines: 120, chars: 3400 } },
+        managedCollections: [
+          {
+            key: 'wb_epl.orders',
+            displayName: '排产明细',
+            readOnly: false,
+            fields: [{ name: 'order_no', type: 'string' }],
+          },
+        ],
+        cloudFunctions: [
+          {
+            key: 'wb_epl.run_plan',
+            name: '自动排产',
+            endpoints: ['run'],
+          },
+        ],
+      },
+      {
+        kind: 'workbench',
+        source: 'cloud',
+        refId: 'cloud:wb-ro',
+        cloudWorkbenchId: 'wb-ro',
+        name: '只读财报',
+        permission: 'view_only',
+        access: 'data_and_api_only',
+        datasets: ['fin_summary'],
+        fileList: ['Secret.tsx'],
+      },
+    ];
+
+    const buildPayload = buildPromptAttachmentsPayload('融合这两个', attachments, '', true, 'build');
+    expect(buildPayload.effectiveText).toContain('[Referenced workbenches');
+    expect(buildPayload.effectiveText).toContain('App.tsx (120L/3400c)');
+    expect(buildPayload.effectiveText).toContain('wb_epl.orders');
+    expect(buildPayload.effectiveText).toContain('wb_epl.run_plan');
+    expect(buildPayload.effectiveText).not.toContain('Secret.tsx');
+    expect(buildPayload.effectiveText).toContain('source_access: forbidden (view_only share)');
+
+    const copilotPayload = buildPromptAttachmentsPayload('查一下数据', attachments, '', true, 'copilot');
+    expect(copilotPayload.effectiveText).toContain('Skills / Data & API Capability Bundles');
+    expect(copilotPayload.effectiveText).not.toContain('App.tsx');
+    expect(copilotPayload.effectiveText).not.toContain('source_read_hint');
+    expect(copilotPayload.effectiveText).toContain('workbench_query_local_table');
+
+    const attachmentsWithProvider = [
+      {
+        ...attachments[0],
+        providerPluginId: 'com.motusai.seed.edge.org-ed8f512e',
+      },
+    ];
+    const copilotScopesWithProvider = extractWorkbenchReferenceScopes(attachmentsWithProvider, 'copilot');
+    expect(copilotScopesWithProvider).toEqual([
+      expect.objectContaining({
+        refId: 'local:epl-plan',
+        providerPluginId: 'com.motusai.seed.edge.org-ed8f512e',
+        datasets: ['epl_loadchart'],
+        managedCollectionKeys: ['wb_epl.orders'],
+        access: 'data_and_api_only',
+      }),
+    ]);
+    const providerPayload = buildPromptAttachmentsPayload('查数', attachmentsWithProvider, '', true, 'copilot');
+    expect(providerPayload.effectiveText).toContain('provider_plugin_id="com.motusai.seed.edge.org-ed8f512e"');
+    expect(providerPayload.effectiveText).toContain('workbench_query_dataset');
+    expect(providerPayload.effectiveText).toContain('omit `appId`');
+
+    const copilotScopes = extractWorkbenchReferenceScopes(attachments, 'copilot');
+    expect(copilotScopes.every((item) => item.access === 'data_and_api_only')).toBe(true);
+    expect(extractReferencedDatasetIds(attachments)).toEqual(['epl_loadchart', 'fin_summary']);
   });
 });

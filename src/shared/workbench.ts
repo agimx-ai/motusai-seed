@@ -175,7 +175,7 @@ export type WorkbenchRuntimeOperation =
   | { type: 'git.log'; appId?: string; limit?: number }
   | { type: 'git.diff'; appId: string; oid?: string }
   | { type: 'git.revert'; appId: string; oid: string; restoreData?: boolean }
-  | { type: 'db.query'; appId: string; table: string; where?: Record<string, unknown>; orderBy?: string; desc?: boolean; limit?: number }
+  | { type: 'db.query'; appId: string; table: string; providerPluginId?: string; where?: Record<string, unknown>; orderBy?: string; desc?: boolean; limit?: number }
   | { type: 'db.insert'; appId: string; table: string; row: Record<string, unknown> }
   | { type: 'db.update'; appId: string; table: string; id: string | number; patch: Record<string, unknown> }
   | { type: 'db.delete'; appId: string; table: string; id: string | number }
@@ -255,9 +255,28 @@ export type WorkbenchRuntimeOperation =
   | { type: 'edge.auth_reset' }
   | { type: 'collection.sync'; appId: string; spec: Record<string, unknown> }
   | { type: 'collection.delete'; appId: string; name: string }
-  | { type: 'function.get'; appId: string; key: string; summaryOnly?: boolean }
+  | { type: 'function.get'; appId?: string; cloudWorkbenchId?: string; providerPluginId?: string; key: string; summaryOnly?: boolean }
   | { type: 'function.sync'; appId: string; key: string; spec: Record<string, unknown>; sourceDir?: string }
   | { type: 'function.delete'; appId: string; key: string }
+  | {
+      type: 'reference.inspect';
+      source: 'local' | 'cloud';
+      appId?: string;
+      cloudWorkbenchId?: string;
+      providerPluginId?: string;
+      includeSource?: boolean;
+      files?: string[];
+    }
+  | {
+      type: 'reference.read_file';
+      source: 'local' | 'cloud';
+      appId?: string;
+      cloudWorkbenchId?: string;
+      providerPluginId?: string;
+      path: string;
+      startLine?: number;
+      endLine?: number;
+    }
   | {
       type: 'function.test';
       appId: string;

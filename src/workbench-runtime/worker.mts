@@ -839,6 +839,288 @@ async function hasUnpublishedStagingDiff(rootDir: string, appId: string): Promis
 
 let activeScopeOrgId: string | null = null;
 
+type ReferenceCloudCacheEntry = {
+  fetchedAt: number;
+  cloudWorkbenchId: string;
+  providerPluginId?: string;
+  name: string;
+  description?: string;
+  icon?: string;
+  permission: 'owner' | 'allow_fork' | 'view_only';
+  files: Record<string, string>;
+};
+
+const REFERENCE_CLOUD_CACHE_TTL_MS = 5 * 60 * 1000;
+const REFERENCE_CLOUD_CACHE_MAX_ENTRIES = 24;
+const referenceCloudSnapshotCache = new Map<string, ReferenceCloudCacheEntry>();
+
+function normalizeReferencePermission(
+  role?: string | null,
+  permission?: string | null,
+): 'owner' | 'allow_fork' | 'view_only' {
+  if (!role || role === 'owner' || permission === 'owner') return 'owner';
+  if (permission === 'allow_fork') return 'allow_fork';
+  return 'view_only';
+}
+
+function summarizeReferenceEdgeCatalog(
+  rawCatalog: Record<string, unknown> | null,
+  cloudWorkbenchId?: string,
+) {
+  const wbPrefix = cloudWorkbenchId ? `wb_${cloudWorkbenchId.replace(/[^a-zA-Z0-9]/g, '').slice(0, 8)}.` : '';
+  const rawCollections = Array.isArray(rawCatalog?.managed_collections) ? rawCatalog.managed_collections : [];
+  const managedCollections: Array<{
+    key: string;
+    displayName?: string;
+    readOnly?: boolean;
+    fields?: Array<{ name: string; type: string }>;
+  }> = [];
+  for (const col of rawCollections) {
+    if (!col || typeof col !== 'object') continue;
+    const rec = col as Record<string, unknown>;
+    const key = typeof rec.key === 'string' ? rec.key.trim() : '';
+    if (!key) continue;
+    const matchesOwner =
+      (cloudWorkbenchId && rec.owner_workbench_id === cloudWorkbenchId) ||
+      Boolean(rec.is_current_workbench) ||
+      (wbPrefix && key.startsWith(wbPrefix));
+    if (!matchesOwner) continue;
+    const rawFields = Array.isArray(rec.fields) ? rec.fields : [];
+    const fields = rawFields
+      .filter((f): f is Record<string, unknown> => Boolean(f && typeof f === 'object'))
+      .slice(0, 48)
+      .map((f) => ({
+        name: String(f.name ?? ''),
+        type: String(f.type ?? 'string'),
+      }))
+      .filter((f) => f.name);
+    managedCollections.push({
+      key,
+      ...(typeof rec.display_name === 'string' && rec.display_name.trim()
+        ? { displayName: rec.display_name.trim() }
+        : {}),
+      ...(typeof rec.read_only === 'boolean' ? { readOnly: rec.read_only } : {}),
+      ...(fields.length ? { fields } : {}),
+    });
+  }
+
+  const rawFunctions = [
+    ...(Array.isArray(rawCatalog?.functions) ? rawCatalog.functions : []),
+    ...(Array.isArray(rawCatalog?.catalog_functions) ? rawCatalog.catalog_functions : []),
+  ];
+  const seenFns = new Set<string>();
+  const cloudFunctions: Array<{
+    key: string;
+    name?: string;
+    description?: string;
+    endpoints?: string[];
+  }> = [];
+  for (const fn of rawFunctions) {
+    if (!fn || typeof fn !== 'object') continue;
+    const rec = fn as Record<string, unknown>;
+    const key = typeof rec.key === 'string' ? rec.key.trim() : '';
+    if (!key || seenFns.has(key)) continue;
+    const matchesOwner =
+      (cloudWorkbenchId && rec.owner_workbench_id === cloudWorkbenchId) ||
+      (wbPrefix && key.startsWith(wbPrefix));
+    if (!matchesOwner) continue;
+    seenFns.add(key);
+    const manifestJson =
+      rec.manifest_json && typeof rec.manifest_json === 'object'
+        ? (rec.manifest_json as { endpoints?: Record<string, unknown> })
+        : undefined;
+    const endpoints = manifestJson?.endpoints ? Object.keys(manifestJson.endpoints).slice(0, 24) : [];
+    cloudFunctions.push({
+      key,
+      ...(typeof rec.name === 'string' && rec.name.trim() ? { name: rec.name.trim() } : {}),
+      ...(typeof rec.description === 'string' && rec.description.trim()
+        ? { description: rec.description.trim().slice(0, 400) }
+        : {}),
+      ...(endpoints.length ? { endpoints } : {}),
+    });
+  }
+
+  return { managedCollections, cloudFunctions };
+}
+
+function parseReferenceDatasetsAndMeta(files: Record<string, string>) {
+  let datasets: string[] = [];
+  let description: string | undefined;
+  let icon: string | undefined;
+  if (files['meta.json']) {
+    try {
+      const meta = JSON.parse(files['meta.json']) as Record<string, unknown>;
+      if (Array.isArray(meta.datasets)) {
+        datasets = meta.datasets.filter((id): id is string => typeof id === 'string' && Boolean(id.trim())).slice(0, 32);
+      }
+      if (typeof meta.description === 'string' && meta.description.trim()) {
+        description = meta.description.trim();
+      }
+      if (typeof meta.icon === 'string' && meta.icon.trim()) {
+        icon = meta.icon.trim();
+      }
+    } catch {
+      // ignore invalid meta.json
+    }
+  }
+  const rawAgents = typeof files['AGENTS.md'] === 'string' ? files['AGENTS.md'].trim() : '';
+  const agentsMd = rawAgents ? rawAgents.slice(0, 12_000) : undefined;
+  return { datasets, description, icon, agentsMd };
+}
+
+async function resolveReferenceSnapshot(
+  rootDir: string,
+  operation: {
+    source: 'local' | 'cloud';
+    appId?: string;
+    cloudWorkbenchId?: string;
+    providerPluginId?: string;
+  },
+  forceCloudRefresh = false,
+): Promise<{
+  source: 'local' | 'cloud';
+  appId?: string;
+  cloudWorkbenchId?: string;
+  providerPluginId?: string;
+  name: string;
+  description?: string;
+  icon?: string;
+  permission: 'owner' | 'allow_fork' | 'view_only';
+  files: Record<string, string>;
+}> {
+  const manifest = await readWorkbenchManifest(rootDir);
+  let localEntry: WorkbenchManifestAppEntry | undefined;
+  if (operation.source === 'local') {
+    const appId = assertAppId(operation.appId ?? '');
+    localEntry = manifest.apps.find((item) => item.id === appId);
+    if (!localEntry) {
+      throw Object.assign(new Error(`Referenced workbench not found: ${appId}`), {
+        code: 'reference_workbench_not_found',
+      });
+    }
+    if (activeScopeOrgId && localEntry.organizationId && localEntry.organizationId !== activeScopeOrgId) {
+      throw Object.assign(new Error(`Cross-organization workbench reference denied: ${appId}`), {
+        code: 'reference_org_forbidden',
+      });
+    }
+  } else if (operation.cloudWorkbenchId) {
+    localEntry = manifest.apps.find(
+      (item) =>
+        item.cloud?.workbenchId === operation.cloudWorkbenchId &&
+        (!operation.providerPluginId ||
+          !item.cloud?.providerPluginId ||
+          item.cloud.providerPluginId === operation.providerPluginId) &&
+        (!activeScopeOrgId || !item.organizationId || item.organizationId === activeScopeOrgId),
+    );
+  }
+
+  if (localEntry) {
+    const publishedDir = join(rootDir, 'apps', localEntry.id);
+    const stagingDir = join(rootDir, '.staging', localEntry.id);
+    const publishedFiles = fs.existsSync(publishedDir) ? await readTextFiles(publishedDir) : {};
+    const files = Object.keys(publishedFiles).length > 0
+      ? publishedFiles
+      : fs.existsSync(stagingDir)
+        ? await readTextFiles(stagingDir)
+        : {};
+    const permission = localEntry.cloud
+      ? normalizeReferencePermission(localEntry.cloud.role, localEntry.cloud.permission)
+      : 'owner';
+    return {
+      source: 'local',
+      appId: localEntry.id,
+      ...(localEntry.cloud?.workbenchId ? { cloudWorkbenchId: localEntry.cloud.workbenchId } : {}),
+      ...(localEntry.cloud?.providerPluginId ? { providerPluginId: localEntry.cloud.providerPluginId } : {}),
+      name: localEntry.name,
+      ...(localEntry.description ? { description: localEntry.description } : {}),
+      ...(localEntry.icon ? { icon: localEntry.icon } : {}),
+      permission,
+      files,
+    };
+  }
+
+  const cloudWorkbenchId = typeof operation.cloudWorkbenchId === 'string' ? operation.cloudWorkbenchId.trim() : '';
+  if (!cloudWorkbenchId) {
+    throw Object.assign(new Error('Missing cloudWorkbenchId for cloud workbench reference.'), {
+      code: 'invalid_argument',
+    });
+  }
+  const providerPluginId = operation.providerPluginId || (await resolveActiveCloudProviderId());
+  const cacheKey = `${providerPluginId || ''}:${cloudWorkbenchId}`;
+  const cached = !forceCloudRefresh ? referenceCloudSnapshotCache.get(cacheKey) : undefined;
+  if (cached && Date.now() - cached.fetchedAt < REFERENCE_CLOUD_CACHE_TTL_MS) {
+    return {
+      source: 'cloud',
+      cloudWorkbenchId: cached.cloudWorkbenchId,
+      ...(cached.providerPluginId ? { providerPluginId: cached.providerPluginId } : {}),
+      name: cached.name,
+      ...(cached.description ? { description: cached.description } : {}),
+      ...(cached.icon ? { icon: cached.icon } : {}),
+      permission: cached.permission,
+      files: cached.files,
+    };
+  }
+
+  const detail = (await invokeCloud(
+    'get_workbench',
+    { workbenchId: cloudWorkbenchId },
+    providerPluginId,
+  )) as {
+    workbench?: {
+      id: string;
+      title?: string;
+      description?: string;
+      icon?: string | null;
+      access?: { role?: string; permission?: string };
+    };
+    head_commit?: { files?: Record<string, string> } | null;
+  };
+  if (!detail?.workbench) {
+    throw Object.assign(new Error(`Referenced cloud workbench not found: ${cloudWorkbenchId}`), {
+      code: 'reference_workbench_not_found',
+    });
+  }
+  const permission = normalizeReferencePermission(
+    detail.workbench.access?.role,
+    detail.workbench.access?.permission,
+  );
+  const files: Record<string, string> = {};
+  for (const [rawPath, content] of Object.entries(detail.head_commit?.files ?? {})) {
+    if (typeof content !== 'string') continue;
+    try {
+      const safePath = assertSafeRelativeFile(rawPath);
+      files[safePath] = content;
+    } catch {
+      // skip invalid file path entries
+    }
+  }
+  if (referenceCloudSnapshotCache.size >= REFERENCE_CLOUD_CACHE_MAX_ENTRIES) {
+    const oldestKey = referenceCloudSnapshotCache.keys().next().value;
+    if (oldestKey) referenceCloudSnapshotCache.delete(oldestKey);
+  }
+  const entry: ReferenceCloudCacheEntry = {
+    fetchedAt: Date.now(),
+    cloudWorkbenchId: detail.workbench.id || cloudWorkbenchId,
+    ...(providerPluginId ? { providerPluginId } : {}),
+    name: detail.workbench.title?.trim() || cloudWorkbenchId,
+    ...(detail.workbench.description?.trim() ? { description: detail.workbench.description.trim() } : {}),
+    ...(detail.workbench.icon?.trim() ? { icon: detail.workbench.icon.trim() } : {}),
+    permission,
+    files,
+  };
+  referenceCloudSnapshotCache.set(cacheKey, entry);
+  return {
+    source: 'cloud',
+    cloudWorkbenchId: entry.cloudWorkbenchId,
+    ...(entry.providerPluginId ? { providerPluginId: entry.providerPluginId } : {}),
+    name: entry.name,
+    ...(entry.description ? { description: entry.description } : {}),
+    ...(entry.icon ? { icon: entry.icon } : {}),
+    permission,
+    files,
+  };
+}
+
 function inferAppOrganizationId(
   meta: { datasetProviders?: Record<string, string> } | undefined,
   cloud: WorkbenchCloudBinding | undefined,
@@ -1874,6 +2156,125 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
         ...slice,
       };
     }
+    case 'reference.inspect': {
+      const snap = await resolveReferenceSnapshot(rootDir, {
+        source: operation.source,
+        appId: operation.appId,
+        cloudWorkbenchId: operation.cloudWorkbenchId,
+        providerPluginId: operation.providerPluginId,
+      });
+      const canReadSource =
+        operation.includeSource !== false &&
+        (snap.permission === 'owner' || snap.permission === 'allow_fork');
+      const access: 'full_source' | 'data_and_api_only' = canReadSource ? 'full_source' : 'data_and_api_only';
+      const parsedMeta = parseReferenceDatasetsAndMeta(snap.files);
+
+      let managedCollections: Array<{
+        key: string;
+        displayName?: string;
+        readOnly?: boolean;
+        fields?: Array<{ name: string; type: string }>;
+      }> = [];
+      let cloudFunctions: Array<{
+        key: string;
+        name?: string;
+        description?: string;
+        endpoints?: string[];
+      }> = [];
+
+      if (snap.cloudWorkbenchId && (await isCloudAvailable())) {
+        const providerId = snap.providerPluginId || (await resolveActiveCloudProviderId());
+        const rawCatalog = (await invokeCloud(
+          'get_unified_catalog',
+          { workbenchId: snap.cloudWorkbenchId },
+          providerId,
+        ).catch(() => null)) as Record<string, unknown> | null;
+        if (rawCatalog && typeof rawCatalog === 'object') {
+          const summarized = summarizeReferenceEdgeCatalog(rawCatalog, snap.cloudWorkbenchId);
+          managedCollections = summarized.managedCollections;
+          cloudFunctions = summarized.cloudFunctions;
+        }
+      }
+
+      if (!canReadSource) {
+        return {
+          source: snap.source,
+          ...(snap.appId ? { appId: snap.appId } : {}),
+          ...(snap.cloudWorkbenchId ? { cloudWorkbenchId: snap.cloudWorkbenchId } : {}),
+          ...(snap.providerPluginId ? { providerPluginId: snap.providerPluginId } : {}),
+          name: snap.name,
+          ...(snap.description || parsedMeta.description ? { description: snap.description || parsedMeta.description } : {}),
+          ...(snap.icon || parsedMeta.icon ? { icon: snap.icon || parsedMeta.icon } : {}),
+          permission: snap.permission,
+          access,
+          datasets: parsedMeta.datasets,
+          managedCollections,
+          cloudFunctions,
+          ...(parsedMeta.agentsMd ? { agentsMd: parsedMeta.agentsMd } : {}),
+        };
+      }
+
+      const fileList = Object.keys(snap.files).sort();
+      const fileStats = Object.fromEntries(
+        fileList.map((rel) => [rel, countTextFileStats(snap.files[rel] ?? '')]),
+      );
+      const requestedFiles = Array.isArray(operation.files)
+        ? new Set(operation.files.map((item) => item.trim()).filter(Boolean))
+        : null;
+      const files = requestedFiles
+        ? Object.fromEntries(Object.entries(snap.files).filter(([rel]) => requestedFiles.has(rel)))
+        : undefined;
+
+      return {
+        source: snap.source,
+        ...(snap.appId ? { appId: snap.appId } : {}),
+        ...(snap.cloudWorkbenchId ? { cloudWorkbenchId: snap.cloudWorkbenchId } : {}),
+        ...(snap.providerPluginId ? { providerPluginId: snap.providerPluginId } : {}),
+        name: snap.name,
+        ...(snap.description || parsedMeta.description ? { description: snap.description || parsedMeta.description } : {}),
+        ...(snap.icon || parsedMeta.icon ? { icon: snap.icon || parsedMeta.icon } : {}),
+        permission: snap.permission,
+        access,
+        datasets: parsedMeta.datasets,
+        managedCollections,
+        cloudFunctions,
+        ...(parsedMeta.agentsMd ? { agentsMd: parsedMeta.agentsMd } : {}),
+        fileList,
+        fileStats,
+        ...(files ? { files } : {}),
+      };
+    }
+    case 'reference.read_file': {
+      const rel = assertSafeRelativeFile(operation.path);
+      const snap = await resolveReferenceSnapshot(rootDir, {
+        source: operation.source,
+        appId: operation.appId,
+        cloudWorkbenchId: operation.cloudWorkbenchId,
+        providerPluginId: operation.providerPluginId,
+      });
+      if (snap.permission !== 'owner' && snap.permission !== 'allow_fork') {
+        throw Object.assign(
+          new Error(`Referenced workbench "${snap.name}" only grants view_only access; source code cannot be read.`),
+          { code: 'reference_source_forbidden' },
+        );
+      }
+      const raw = snap.files[rel];
+      if (typeof raw !== 'string') {
+        throw Object.assign(new Error(`File not found in referenced workbench ${snap.name}: ${rel}`), {
+          code: 'file_not_found',
+        });
+      }
+      const slice = sliceFileLines(raw, {
+        ...(operation.startLine !== undefined ? { startLine: operation.startLine } : {}),
+        ...(operation.endLine !== undefined ? { endLine: operation.endLine } : {}),
+      });
+      return {
+        appId: snap.appId ?? snap.cloudWorkbenchId ?? 'reference',
+        path: rel,
+        source: 'reference',
+        ...slice,
+      };
+    }
     case 'staging.write': {
       const appId = assertAppId(operation.appId);
       const fileEntries = operation.files && typeof operation.files === 'object' ? Object.entries(operation.files) : [];
@@ -2134,9 +2535,12 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
     }
     case 'db.query': {
       const appId = assertAppId(operation.appId);
-      const workbenchId = await ensureDraftWorkbench(appId, { throwIfUnavailable: true });
+      const isQualifiedCollection = /^(?:wb_[a-z0-9_]+|plg_[a-z0-9_]+|org)\./i.test(operation.table);
+      const workbenchId = await ensureDraftWorkbench(appId, { throwIfUnavailable: !isQualifiedCollection });
       const manifest = await readWorkbenchManifest(rootDir);
-      const providerPluginId = manifest.apps.find((item) => item.id === appId)?.cloud?.providerPluginId;
+      const providerPluginId =
+        operation.providerPluginId?.trim() ||
+        manifest.apps.find((item) => item.id === appId)?.cloud?.providerPluginId;
       const whereFilters = Object.entries(operation.where ?? {}).map(([field, value]) => ({
         field,
         op: value === null ? 'is_null' : 'eq',
@@ -2146,11 +2550,12 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
         type: 'items.query',
         collection: operation.table,
         query: {
+          include_total: true,
           ...(whereFilters.length ? { filters: whereFilters } : {}),
           ...(operation.orderBy
             ? { sort: [{ field: operation.orderBy, dir: operation.desc ? 'desc' : 'asc' }] }
             : {}),
-          ...(operation.limit ? { page_size: operation.limit } : {}),
+          ...(operation.limit ? { limit: operation.limit, page_size: operation.limit } : {}),
         },
       };
       return await edgeCommandGuard.run({ workbenchId, command }, () =>
@@ -3409,17 +3814,35 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
       );
     }
     case 'function.get': {
-      const appId = assertAppId(operation.appId);
-      const manifest = await readWorkbenchManifest(rootDir);
-      const entry = manifest.apps.find((item) => item.id === appId);
-      const workbenchId = entry?.cloud?.workbenchId;
+      let workbenchId = operation.cloudWorkbenchId?.trim() || undefined;
+      let providerId = operation.providerPluginId?.trim() || undefined;
+      if (workbenchId) {
+        const snap = await resolveReferenceSnapshot(rootDir, {
+          source: 'cloud',
+          cloudWorkbenchId: workbenchId,
+          providerPluginId: providerId,
+        });
+        if (snap.permission !== 'owner' && snap.permission !== 'allow_fork') {
+          throw Object.assign(
+            new Error(`Referenced workbench "${snap.name}" only grants view_only access; function source code cannot be read.`),
+            { code: 'reference_source_forbidden' },
+          );
+        }
+        providerId = snap.providerPluginId || providerId || (await resolveActiveCloudProviderId());
+      } else {
+        const appId = assertAppId(operation.appId ?? '');
+        const manifest = await readWorkbenchManifest(rootDir);
+        const entry = manifest.apps.find((item) => item.id === appId);
+        workbenchId = entry?.cloud?.workbenchId;
+        providerId = await resolveCloudProviderForEntry(entry);
+      }
       const raw = (await invokeCloud(
         'get_function',
         {
           key: operation.key,
           ...(workbenchId ? { workbenchId } : {}),
         },
-        await resolveCloudProviderForEntry(entry),
+        providerId,
       )) as Record<string, unknown> | null;
       if (operation.summaryOnly && raw && typeof raw === 'object') {
         const ver =

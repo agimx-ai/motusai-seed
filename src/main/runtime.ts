@@ -6517,7 +6517,7 @@ export class SeedRuntime {
       );
       const isManagedCollectionRef =
         cachedItem?.sourceKind === 'managed_collection' ||
-        /^(?:org|plg_[a-z0-9_]+|wb_[a-z0-9]+)\.[a-z][a-z0-9_]*$/i.test(resolvedDatasetId);
+        /^(?:org|plg_[a-z0-9_]+|wb_[a-z0-9_]+)\.[a-z][a-z0-9_]*$/i.test(resolvedDatasetId);
       const workbenchCloudCap = this.pluginCapabilityCatalog
         .capabilities(plugin)
         .find((item) => item.id === 'workbench_cloud');
@@ -7713,6 +7713,95 @@ export class SeedRuntime {
     };
   }
 
+  private async hydrateWorkbenchReferenceAttachments(
+    attachments: import('../shared/agent-runtime').WorkbenchBuildAttachment[] | undefined,
+    profile: import('../shared/agent-runtime').WorkbenchAssistantProfile,
+    currentAppId?: string,
+  ): Promise<import('../shared/agent-runtime').WorkbenchBuildAttachment[] | undefined> {
+    if (!attachments?.length) return attachments;
+    const includeSource = profile === 'workbench-build';
+    const next: import('../shared/agent-runtime').WorkbenchBuildAttachment[] = [];
+    let workbenchRefCount = 0;
+
+    for (const item of attachments) {
+      if (item.kind !== 'workbench') {
+        next.push(item);
+        continue;
+      }
+      if (workbenchRefCount >= 3) continue;
+      if (currentAppId && item.source === 'local' && item.appId === currentAppId) continue;
+      workbenchRefCount += 1;
+
+      try {
+        const inspected = (await this.workbenchRuntime.call({
+          type: 'reference.inspect',
+          source: item.source,
+          ...(item.appId ? { appId: item.appId } : {}),
+          ...(item.cloudWorkbenchId ? { cloudWorkbenchId: item.cloudWorkbenchId } : {}),
+          ...(item.providerPluginId ? { providerPluginId: item.providerPluginId } : {}),
+          includeSource,
+        })) as {
+          source: 'local' | 'cloud';
+          appId?: string;
+          cloudWorkbenchId?: string;
+          providerPluginId?: string;
+          name: string;
+          description?: string;
+          icon?: string;
+          permission: 'owner' | 'allow_fork' | 'view_only';
+          access: 'full_source' | 'data_and_api_only';
+          datasets?: string[];
+          fileList?: string[];
+          fileStats?: Record<string, { lines: number; chars: number }>;
+          agentsMd?: string;
+          managedCollections?: Array<{
+            key: string;
+            displayName?: string;
+            readOnly?: boolean;
+            fields?: Array<{ name: string; type: string }>;
+          }>;
+          cloudFunctions?: Array<{
+            key: string;
+            name?: string;
+            description?: string;
+            endpoints?: string[];
+          }>;
+        };
+
+        const canExposeSource = includeSource && inspected.access === 'full_source';
+        next.push({
+          kind: 'workbench',
+          source: inspected.source,
+          refId: item.refId,
+          ...(inspected.appId ? { appId: inspected.appId } : {}),
+          ...(inspected.cloudWorkbenchId ? { cloudWorkbenchId: inspected.cloudWorkbenchId } : {}),
+          ...(inspected.providerPluginId ? { providerPluginId: inspected.providerPluginId } : {}),
+          name: inspected.name || item.name,
+          ...(inspected.description ? { description: inspected.description } : {}),
+          ...(inspected.icon ? { icon: inspected.icon } : {}),
+          permission: inspected.permission,
+          access: canExposeSource ? 'full_source' : 'data_and_api_only',
+          ...(inspected.datasets?.length ? { datasets: inspected.datasets } : {}),
+          ...(canExposeSource && inspected.fileList?.length ? { fileList: inspected.fileList } : {}),
+          ...(canExposeSource && inspected.fileStats ? { fileStats: inspected.fileStats } : {}),
+          ...(inspected.agentsMd ? { agentsMd: inspected.agentsMd } : {}),
+          ...(inspected.managedCollections?.length ? { managedCollections: inspected.managedCollections } : {}),
+          ...(inspected.cloudFunctions?.length ? { cloudFunctions: inspected.cloudFunctions } : {}),
+        });
+      } catch (err) {
+        this.diagnostics.record({
+          level: 'warn',
+          source: 'main',
+          event: 'workbench.reference_inspect_failed',
+          message: err instanceof Error ? err.message : String(err),
+          details: { refId: item.refId, source: item.source },
+        });
+      }
+    }
+
+    return next.length > 0 ? next : undefined;
+  }
+
   async workbenchBuildSubmit(input: {
     appId?: string;
     profile?: import('../shared/agent-runtime').WorkbenchAssistantProfile;
@@ -7728,7 +7817,7 @@ export class SeedRuntime {
     const profile = input.profile ?? 'workbench-build';
     const contextId = this.workbenchAssistantContextId(input.appId, profile);
     const cwd = this.workbenchAssistantCwd(profile);
-    const [opened] = await Promise.all([
+    const [opened, hydratedAttachments] = await Promise.all([
       this.agentRuntime.call({
         type: 'sessions.open',
         owner_id: 'builtin.workbench',
@@ -7737,6 +7826,7 @@ export class SeedRuntime {
         cwd,
         ...(input.sessionId ? { session_id: input.sessionId } : {}),
       }) as Promise<{ context_id: string; session_id: string }>,
+      this.hydrateWorkbenchReferenceAttachments(input.attachments, profile, input.appId),
       this.syncWorkbenchDataCatalogBestEffort(),
     ]);
     const result = (await this.agentRuntime.call({
@@ -7749,7 +7839,7 @@ export class SeedRuntime {
       ...(input.model ? { model: input.model } : {}),
       ...(input.thinking ? { thinking: input.thinking } : {}),
       ...(input.buildMode ? { build_mode: input.buildMode } : {}),
-      ...(input.attachments?.length ? { attachments: input.attachments } : {}),
+      ...(hydratedAttachments?.length ? { attachments: hydratedAttachments } : {}),
       ...(input.stylePrompt?.trim() ? { append_system_prompt: input.stylePrompt.trim() } : {}),
       ...(profile === 'workbench-copilot'
         ? {
@@ -7808,12 +7898,16 @@ export class SeedRuntime {
     text: string;
     attachments?: import('../shared/agent-runtime').WorkbenchBuildAttachment[];
   }) {
+    const hydratedAttachments = await this.hydrateWorkbenchReferenceAttachments(
+      input.attachments,
+      'workbench-build',
+    );
     return (await this.agentRuntime.call({
       type: 'runs.steer',
       owner_id: 'builtin.workbench',
       run_id: input.runId,
       text: input.text,
-      ...(input.attachments?.length ? { attachments: input.attachments } : {}),
+      ...(hydratedAttachments?.length ? { attachments: hydratedAttachments } : {}),
     })) as { ok: true; queued: boolean };
   }
 

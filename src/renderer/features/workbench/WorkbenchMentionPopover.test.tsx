@@ -6,7 +6,8 @@ import { I18nextProvider } from 'react-i18next';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { WorkbenchDatasetCatalogResult } from '../../../shared/contracts';
 import { seedI18nResources } from '../../i18n/resources';
-import { WorkbenchMentionPopover } from './WorkbenchMentionPopover';
+import { WorkbenchMentionPopover, type WorkbenchMentionTab } from './WorkbenchMentionPopover';
+import type { WorkbenchMentionCandidate } from './workbench-mentions';
 
 function buildCatalog(): WorkbenchDatasetCatalogResult {
   return {
@@ -367,5 +368,113 @@ describe('WorkbenchMentionPopover', () => {
     expect(options[0]?.querySelector('[data-slot="mention-item-icon-table"]')).not.toBeNull();
     expect(options[1]?.textContent).toContain('EPL SAP · 机台清单');
     expect(options[1]?.querySelector('[data-slot="mention-item-icon-database"]')).not.toBeNull();
+  });
+
+  it('shows 全部/工作台/数据表 tabs, caps empty-query workbenches at 5 with View All toggle, and filters both sections', () => {
+    const i18n = i18next.createInstance();
+    void i18n.init({
+      lng: 'zh-CN',
+      fallbackLng: 'zh-CN',
+      resources: seedI18nResources,
+      defaultNS: 'app',
+    });
+
+    const workbenches: WorkbenchMentionCandidate[] = Array.from({ length: 7 }, (_, i) => ({
+      refId: `local:wb-${i + 1}`,
+      source: 'local',
+      appId: `wb-${i + 1}`,
+      name: `工作台 ${i + 1}`,
+      description: i === 6 ? '采购审批专属助手' : '业务应用',
+      permission: i % 3 === 0 ? 'owner' : i % 3 === 1 ? 'allow_fork' : 'view_only',
+    }));
+
+    const onTabChange = vi.fn();
+    const { rerender } = render(
+      <I18nextProvider i18n={i18n}>
+        <TooltipProvider>
+          <WorkbenchMentionPopover
+            open={true}
+            query=""
+            catalog={buildCatalog()}
+            loading={false}
+            selectedDatasetIds={new Set()}
+            workbenches={workbenches}
+            selectedWorkbenchIds={new Set()}
+            onSelectWorkbench={vi.fn()}
+            activeTab="all"
+            onActiveTabChange={onTabChange}
+            activeIndex={0}
+            onActiveIndexChange={vi.fn()}
+            onSelect={vi.fn()}
+            onRefresh={vi.fn()}
+            onClose={vi.fn()}
+          />
+        </TooltipProvider>
+      </I18nextProvider>,
+    );
+
+    expect(screen.getByRole('button', { name: '全部' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: '工作台' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: '数据表' })).toBeTruthy();
+
+    // Empty query in 'all' tab caps workbenches at 5 + shows View All + 2 datasets = 7 options
+    expect(screen.getAllByRole('option')).toHaveLength(7);
+    const viewAllBtn = screen.getByRole('button', { name: /查看全部 7 个工作台/ });
+    fireEvent.click(viewAllBtn);
+    expect(onTabChange).toHaveBeenCalledWith('workbenches');
+
+    // Searching filters workbenches without the 5-item cap
+    rerender(
+      <I18nextProvider i18n={i18n}>
+        <TooltipProvider>
+          <WorkbenchMentionPopover
+            open={true}
+            query="采购"
+            catalog={buildCatalog()}
+            loading={false}
+            selectedDatasetIds={new Set()}
+            workbenches={workbenches}
+            selectedWorkbenchIds={new Set()}
+            onSelectWorkbench={vi.fn()}
+            activeTab="all"
+            onActiveTabChange={onTabChange}
+            activeIndex={0}
+            onActiveIndexChange={vi.fn()}
+            onSelect={vi.fn()}
+            onRefresh={vi.fn()}
+            onClose={vi.fn()}
+          />
+        </TooltipProvider>
+      </I18nextProvider>,
+    );
+    expect(screen.getAllByRole('option').map((el) => el.textContent)).toEqual([
+      expect.stringContaining('工作台 7'),
+    ]);
+
+    // Workbenches tab renders all 7 workbenches
+    rerender(
+      <I18nextProvider i18n={i18n}>
+        <TooltipProvider>
+          <WorkbenchMentionPopover
+            open={true}
+            query=""
+            catalog={buildCatalog()}
+            loading={false}
+            selectedDatasetIds={new Set()}
+            workbenches={workbenches}
+            selectedWorkbenchIds={new Set()}
+            onSelectWorkbench={vi.fn()}
+            activeTab={'workbenches' as WorkbenchMentionTab}
+            onActiveTabChange={onTabChange}
+            activeIndex={0}
+            onActiveIndexChange={vi.fn()}
+            onSelect={vi.fn()}
+            onRefresh={vi.fn()}
+            onClose={vi.fn()}
+          />
+        </TooltipProvider>
+      </I18nextProvider>,
+    );
+    expect(screen.getAllByRole('option')).toHaveLength(7);
   });
 });

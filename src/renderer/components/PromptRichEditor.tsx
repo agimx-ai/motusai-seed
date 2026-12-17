@@ -8,7 +8,7 @@ import type { Node as ProseMirrorNode } from '@tiptap/pm/model';
 import type { EditorState as PmEditorState } from '@tiptap/pm/state';
 import type { EditorView } from '@tiptap/pm/view';
 import { EditorContent, useEditor } from '@tiptap/react';
-import { Database } from 'lucide-react';
+import { Database, LayoutGrid } from 'lucide-react';
 import {
   forwardRef,
   useCallback,
@@ -17,10 +17,10 @@ import {
   useRef,
 } from 'react';
 import {
-  formatInlineDatasetToken,
+  formatInlineEntityToken,
   MENTION_BOUNDARY_RE,
   parseInlineDatasetHtml,
-  parseInlineDatasetTokens,
+  parseInlinePromptTokens,
   type InlinePromptEntity,
 } from '../features/workbench/workbench-mentions';
 
@@ -83,6 +83,36 @@ function createDatabaseSvgElement(): SVGSVGElement {
   return svg;
 }
 
+function createWorkbenchSvgElement(): SVGSVGElement {
+  const svg = document.createElementNS(SVG_NS, 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('width', '11');
+  svg.setAttribute('height', '11');
+  svg.setAttribute('fill', 'none');
+  svg.setAttribute('stroke', 'currentColor');
+  svg.setAttribute('stroke-width', '2.1');
+  svg.setAttribute('stroke-linecap', 'round');
+  svg.setAttribute('stroke-linejoin', 'round');
+  svg.setAttribute('aria-hidden', 'true');
+
+  const rects: Array<[string, string]> = [
+    ['3', '3'],
+    ['14', '3'],
+    ['14', '14'],
+    ['3', '14'],
+  ];
+  for (const [x, y] of rects) {
+    const rect = document.createElementNS(SVG_NS, 'rect');
+    rect.setAttribute('width', '7');
+    rect.setAttribute('height', '7');
+    rect.setAttribute('x', x);
+    rect.setAttribute('y', y);
+    rect.setAttribute('rx', '1');
+    svg.appendChild(rect);
+  }
+  return svg;
+}
+
 function createInlineEntityExtension(
   getEntityTooltipRef: { current?: (kind: InlinePromptEntity['kind'], id: string) => string | undefined },
 ) {
@@ -107,7 +137,7 @@ function createInlineEntityExtension(
           tag: 'span[data-inline-entity]',
           getAttrs: (element) => {
             if (!(element instanceof HTMLElement)) return false;
-            const kind = element.getAttribute('data-inline-entity') === 'dataset' ? 'dataset' : 'dataset';
+            const kind = element.getAttribute('data-inline-entity') === 'workbench' ? 'workbench' : 'dataset';
             const id = element.getAttribute('data-entity-id') ?? '';
             const label = element.getAttribute('data-entity-label') ?? element.textContent ?? '';
             return id ? { kind, id, label } : false;
@@ -119,7 +149,7 @@ function createInlineEntityExtension(
     renderHTML({ HTMLAttributes }) {
       const id = typeof HTMLAttributes.id === 'string' ? HTMLAttributes.id : '';
       const label = typeof HTMLAttributes.label === 'string' ? HTMLAttributes.label : '';
-      const kind = HTMLAttributes.kind === 'dataset' ? 'dataset' : 'dataset';
+      const kind = HTMLAttributes.kind === 'workbench' ? 'workbench' : 'dataset';
       return [
         'span',
         mergeAttributes({
@@ -133,7 +163,8 @@ function createInlineEntityExtension(
     },
 
     renderText({ node }) {
-      return formatInlineDatasetToken(String(node.attrs.id ?? ''), String(node.attrs.label ?? ''));
+      const kind = node.attrs.kind === 'workbench' ? 'workbench' : 'dataset';
+      return formatInlineEntityToken(kind, String(node.attrs.id ?? ''), String(node.attrs.label ?? ''));
     },
 
     addKeyboardShortcuts() {
@@ -175,22 +206,32 @@ function createInlineEntityExtension(
         const dom = document.createElement('span');
         const badge = document.createElement('span');
         badge.setAttribute('aria-hidden', 'true');
-        badge.className =
-          'relative -top-[1px] mr-1 inline-grid size-[16px] align-middle shrink-0 place-items-center rounded-[4px] bg-[#007aff] text-white dark:bg-[#0a84ff] dark:text-white';
-        badge.appendChild(createDatabaseSvgElement());
 
         const labelEl = document.createElement('span');
         labelEl.setAttribute('data-slot', 'inline-entity-label');
 
         dom.setAttribute('contenteditable', 'false');
-        dom.className =
-          'inline whitespace-nowrap rounded-[5px] px-0.5 font-medium text-[#007aff] select-none dark:text-[#0a84ff]';
         dom.append(badge, labelEl);
 
+        let renderedKind: InlinePromptEntity['kind'] | null = null;
         const applyAttrs = (node: ProseMirrorNode) => {
-          const kind = node.attrs.kind === 'dataset' ? 'dataset' : 'dataset';
+          const kind: InlinePromptEntity['kind'] = node.attrs.kind === 'workbench' ? 'workbench' : 'dataset';
           const id = String(node.attrs.id ?? '');
           const label = String(node.attrs.label ?? '');
+          if (renderedKind !== kind) {
+            renderedKind = kind;
+            badge.replaceChildren(
+              kind === 'workbench' ? createWorkbenchSvgElement() : createDatabaseSvgElement(),
+            );
+            badge.className =
+              kind === 'workbench'
+                ? 'relative -top-[1px] mr-1 inline-grid size-[16px] align-middle shrink-0 place-items-center rounded-[4px] bg-[#6366f1] text-white dark:bg-[#818cf8] dark:text-slate-950'
+                : 'relative -top-[1px] mr-1 inline-grid size-[16px] align-middle shrink-0 place-items-center rounded-[4px] bg-[#007aff] text-white dark:bg-[#0a84ff] dark:text-white';
+            dom.className =
+              kind === 'workbench'
+                ? 'inline whitespace-nowrap rounded-[5px] px-0.5 font-medium text-[#4f46e5] select-none dark:text-[#818cf8]'
+                : 'inline whitespace-nowrap rounded-[5px] px-0.5 font-medium text-[#007aff] select-none dark:text-[#0a84ff]';
+          }
           dom.setAttribute('data-inline-entity', kind);
           dom.setAttribute('data-entity-id', id);
           dom.setAttribute('data-entity-label', label);
@@ -222,7 +263,7 @@ function createInlineEntityExtension(
 function parseValueToDoc(value: string): JSONContent {
   const lines = value.split(/\r?\n/);
   const content: JSONContent[] = lines.map((line) => {
-    const segments = parseInlineDatasetTokens(line);
+    const segments = parseInlinePromptTokens(line);
     const children: JSONContent[] = [];
     for (const seg of segments) {
       if (seg.type === 'text') {
@@ -253,7 +294,8 @@ function serializeParagraph(paragraph: ProseMirrorNode): string {
     } else if (child.type.name === 'hardBreak') {
       out += '\n';
     } else if (child.type.name === 'inlineEntity') {
-      out += formatInlineDatasetToken(String(child.attrs.id ?? ''), String(child.attrs.label ?? ''));
+      const kind = child.attrs.kind === 'workbench' ? 'workbench' : 'dataset';
+      out += formatInlineEntityToken(kind, String(child.attrs.id ?? ''), String(child.attrs.label ?? ''));
     }
   });
   return out;
@@ -325,26 +367,31 @@ function detectProseMirrorMention(state: PmEditorState): PromptRichMentionMatch 
 }
 
 export function InlineDatasetBadge({
+  kind = 'dataset',
   id,
   label,
   title,
   onDarkSurface = false,
 }: {
+  kind?: InlinePromptEntity['kind'];
   id?: string;
   label: string;
   title?: string;
   onDarkSurface?: boolean;
 }) {
+  const isWorkbench = kind === 'workbench';
   return (
     <span
-      data-inline-entity="dataset"
+      data-inline-entity={kind}
       data-entity-id={id}
       data-entity-label={label}
       title={title}
       className={
         onDarkSurface
           ? 'inline whitespace-nowrap rounded-[5px] px-0.5 font-medium text-white'
-          : 'inline whitespace-nowrap rounded-[5px] px-0.5 font-medium text-[#007aff] dark:text-[#0a84ff]'
+          : isWorkbench
+            ? 'inline whitespace-nowrap rounded-[5px] px-0.5 font-medium text-[#4f46e5] dark:text-[#818cf8]'
+            : 'inline whitespace-nowrap rounded-[5px] px-0.5 font-medium text-[#007aff] dark:text-[#0a84ff]'
       }
     >
       <span
@@ -352,10 +399,12 @@ export function InlineDatasetBadge({
         className={
           onDarkSurface
             ? 'relative -top-[1px] mr-1 inline-grid size-[16px] align-middle shrink-0 place-items-center rounded-[4px] bg-white/22 text-white select-none'
-            : 'relative -top-[1px] mr-1 inline-grid size-[16px] align-middle shrink-0 place-items-center rounded-[4px] bg-[#007aff] text-white select-none dark:bg-[#0a84ff] dark:text-white'
+            : isWorkbench
+              ? 'relative -top-[1px] mr-1 inline-grid size-[16px] align-middle shrink-0 place-items-center rounded-[4px] bg-[#6366f1] text-white select-none dark:bg-[#818cf8] dark:text-slate-950'
+              : 'relative -top-[1px] mr-1 inline-grid size-[16px] align-middle shrink-0 place-items-center rounded-[4px] bg-[#007aff] text-white select-none dark:bg-[#0a84ff] dark:text-white'
         }
       >
-        <Database size={11} strokeWidth={2.1} />
+        {isWorkbench ? <LayoutGrid size={11} strokeWidth={2.1} /> : <Database size={11} strokeWidth={2.1} />}
       </span>
       <span>{label}</span>
     </span>
@@ -413,7 +462,7 @@ export const PromptRichEditor = forwardRef<PromptRichEditorHandle, PromptRichEdi
           const plain = event.clipboardData?.getData('text/plain');
           const html = event.clipboardData?.getData('text/html');
           const hasPlainEntityTokens =
-            typeof plain === 'string' && parseInlineDatasetTokens(plain).some((seg) => seg.type === 'entity');
+            typeof plain === 'string' && parseInlinePromptTokens(plain).some((seg) => seg.type === 'entity');
           const htmlTokens =
             !hasPlainEntityTokens && typeof html === 'string' && html.includes('data-inline-entity')
               ? parseInlineDatasetHtml(html)
@@ -440,7 +489,7 @@ export const PromptRichEditor = forwardRef<PromptRichEditorHandle, PromptRichEdi
               cursor += br.nodeSize;
             }
             if (!line) return;
-            for (const seg of parseInlineDatasetTokens(line)) {
+            for (const seg of parseInlinePromptTokens(line)) {
               if (seg.type === 'text') {
                 if (seg.text) {
                   tr.insertText(seg.text, cursor);

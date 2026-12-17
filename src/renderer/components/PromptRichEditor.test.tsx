@@ -229,4 +229,35 @@ describe('PromptRichEditor inline atomic entities', () => {
     expect(pastedChip?.getAttribute('data-entity-label')).toBe('SCM 灌装日报表');
     expect(onChange).toHaveBeenCalledWith(copiedSource);
   });
+
+  it('renders and round-trips mixed @workbench (indigo) and @dataset (blue) inline chips', () => {
+    const onChange = vi.fn();
+    const mixedValue = '融合 @[招聘简历库](workbench:local:resume-lib) 与 @[排产表](dataset:epl_loadchart)';
+    const editorRef = createRef<PromptRichEditorHandle>();
+
+    render(<PromptRichEditor ref={editorRef} value={mixedValue} onChange={onChange} />);
+    const textbox = screen.getByRole('textbox');
+
+    const wbChip = textbox.querySelector('[data-inline-entity="workbench"][data-entity-id="local:resume-lib"]');
+    const dsChip = textbox.querySelector('[data-inline-entity="dataset"][data-entity-id="epl_loadchart"]');
+    expect(wbChip?.textContent).toBe('招聘简历库');
+    expect(dsChip?.textContent).toBe('排产表');
+
+    // Paste HTML with both workbench and dataset chips
+    cleanup();
+    onChange.mockClear();
+    render(<PromptRichEditor ref={editorRef} value="" onChange={onChange} />);
+    const htmlPasteTarget = screen.getByRole('textbox');
+    const htmlPayload = formatInlineDatasetHtml(mixedValue)!;
+    fireEvent.paste(htmlPasteTarget, {
+      clipboardData: {
+        files: [],
+        getData: (type: string) =>
+          type === 'text/html' ? htmlPayload : type === 'text/plain' ? '融合 @招聘简历库 与 @排产表' : '',
+      },
+    });
+    expect(htmlPasteTarget.querySelectorAll('[data-inline-entity="workbench"]')).toHaveLength(1);
+    expect(htmlPasteTarget.querySelectorAll('[data-inline-entity="dataset"]')).toHaveLength(1);
+    expect(onChange).toHaveBeenCalledWith(mixedValue);
+  });
 });

@@ -65,7 +65,11 @@ import {
   writeAssistantModel,
   writeAssistantThinking,
 } from '../features/workbench/workbench-composer-store';
-import { stripInlineDatasetTokens } from '../features/workbench/workbench-mentions';
+import {
+  buildWorkbenchMentionCandidates,
+  deriveWorkbenchInitialAppName,
+  type CloudWorkbenchMentionSummary,
+} from '../features/workbench/workbench-mentions';
 import {
   isPublishedCloudWorkbench,
   workbenchSidebar,
@@ -262,13 +266,7 @@ function beginPanelWidthDrag(
 }
 
 function deriveInitialAppName(prompt: string, fallback = '新微应用'): string {
-  const cleaned = stripInlineDatasetTokens(prompt)
-    .replace(/^\/plan\s+/i, '')
-    .replace(/^(请|帮我|给我|帮忙|做一个|构建一个|创建一个|build\s+a\s+|create\s+a\s+)/i, '')
-    .replace(/[\r\n]+/g, ' ')
-    .trim();
-  const short = cleaned.slice(0, 18).trim();
-  return short || fallback;
+  return deriveWorkbenchInitialAppName(prompt, fallback);
 }
 
 function resolvePendingAskLayout(
@@ -339,6 +337,13 @@ export function WorkbenchPage({
   const [snapshot, setSnapshot] = useState<WorkbenchSnapshot | null>(null);
   const snapshotRef = useRef(snapshot);
   snapshotRef.current = snapshot;
+  const [cloudMentionWorkbenches, setCloudMentionWorkbenches] = useState<{
+    owned: CloudWorkbenchMentionSummary[];
+    shared: CloudWorkbenchMentionSummary[];
+    providerPluginId?: string;
+    loading: boolean;
+  }>({ owned: [], shared: [], loading: false });
+  const cloudMentionSeqRef = useRef(0);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [bundlesByAppId, setBundlesByAppId] = useState<Record<string, WorkbenchPublishedBundle>>({});
@@ -730,6 +735,38 @@ export function WorkbenchPage({
     [updateActiveEditViewport],
   );
   const activeApp = snapshot?.manifest.apps.find((app) => app.id === activeAppId);
+  const heroWorkbenchCandidates = useMemo(
+    () =>
+      buildWorkbenchMentionCandidates({
+        localApps: snapshot?.manifest.apps ?? [],
+        cloudOwned: cloudMentionWorkbenches.owned,
+        cloudShared: cloudMentionWorkbenches.shared,
+        cloudProviderPluginId: cloudMentionWorkbenches.providerPluginId,
+      }),
+    [
+      cloudMentionWorkbenches.owned,
+      cloudMentionWorkbenches.providerPluginId,
+      cloudMentionWorkbenches.shared,
+      snapshot?.manifest.apps,
+    ],
+  );
+  const assistantWorkbenchCandidates = useMemo(
+    () =>
+      buildWorkbenchMentionCandidates({
+        localApps: snapshot?.manifest.apps ?? [],
+        cloudOwned: cloudMentionWorkbenches.owned,
+        cloudShared: cloudMentionWorkbenches.shared,
+        cloudProviderPluginId: cloudMentionWorkbenches.providerPluginId,
+        excludeAppId: activeAppId,
+      }),
+    [
+      activeAppId,
+      cloudMentionWorkbenches.owned,
+      cloudMentionWorkbenches.providerPluginId,
+      cloudMentionWorkbenches.shared,
+      snapshot?.manifest.apps,
+    ],
+  );
   const effectivePendingAdoptedUpstreamCommitId =
     pendingAdoptedUpstreamCommitId ?? activeApp?.cloud?.pendingAdoptedUpstreamCommitId ?? null;
   const runtimeError = activeAppId ? (runtimeErrorsByAppId[activeAppId] ?? null) : null;
@@ -954,6 +991,37 @@ export function WorkbenchPage({
       setLoading(false);
     }
   }, [persistRunningAppIds]);
+
+  const loadCloudMentionWorkbenches = useCallback(async () => {
+    const api = window.motusSeed?.workbenchCall;
+    if (typeof api !== 'function') return;
+    const seq = ++cloudMentionSeqRef.current;
+    setCloudMentionWorkbenches((prev) => ({ ...prev, loading: true }));
+    try {
+      const res = await api<{
+        owned?: CloudWorkbenchMentionSummary[];
+        shared_with_me?: CloudWorkbenchMentionSummary[];
+        provider_plugin_id?: string;
+      }>({ type: 'cloud.list' });
+      if (cloudMentionSeqRef.current !== seq) return;
+      setCloudMentionWorkbenches({
+        owned: Array.isArray(res?.owned) ? res.owned : [],
+        shared: Array.isArray(res?.shared_with_me) ? res.shared_with_me : [],
+        ...(typeof res?.provider_plugin_id === 'string' && res.provider_plugin_id
+          ? { providerPluginId: res.provider_plugin_id }
+          : {}),
+        loading: false,
+      });
+    } catch {
+      if (cloudMentionSeqRef.current !== seq) return;
+      setCloudMentionWorkbenches((prev) => ({ ...prev, loading: false }));
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!active) return;
+    void loadCloudMentionWorkbenches();
+  }, [active, loadCloudMentionWorkbenches]);
 
   const loadBundleForApp = useCallback(
     async (
@@ -3298,6 +3366,9 @@ export function WorkbenchPage({
               busy={scaffolding}
               resolvedTheme={resolvedTheme}
               plugins={plugins}
+              workbenches={heroWorkbenchCandidates}
+              workbenchesLoading={cloudMentionWorkbenches.loading}
+              onRefreshWorkbenches={() => void loadCloudMentionWorkbenches()}
               voiceShortcutLabel={voiceShortcutLabel}
               voiceTriggerSeq={voiceTriggerSeq}
               onSubmitPrompt={(input) => void handleStartFromHero(input)}
@@ -3485,6 +3556,9 @@ export function WorkbenchPage({
                       voiceShortcutLabel={voiceShortcutLabel}
                       voiceTriggerSeq={voiceTriggerSeq}
                       scaffolding={scaffolding}
+                      workbenches={assistantWorkbenchCandidates}
+                      workbenchesLoading={cloudMentionWorkbenches.loading}
+                      onRefreshWorkbenches={() => void loadCloudMentionWorkbenches()}
                     />
                   </div>
                 )}
@@ -3597,6 +3671,9 @@ export function WorkbenchPage({
                         voiceTriggerSeq={voiceTriggerSeq}
                         defaultApprovalMode={defaultApprovalMode}
                         scaffolding={scaffolding}
+                        workbenches={assistantWorkbenchCandidates}
+                        workbenchesLoading={cloudMentionWorkbenches.loading}
+                        onRefreshWorkbenches={() => void loadCloudMentionWorkbenches()}
                       />
                     </div>
                   )}

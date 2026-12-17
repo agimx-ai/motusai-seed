@@ -16,6 +16,34 @@ import {
 
 export type WorkbenchHostInvoker = (operation: Record<string, unknown>, signal?: AbortSignal) => Promise<unknown>;
 
+export type WorkbenchReferenceScopeEntry = {
+  refId: string;
+  source: 'local' | 'cloud';
+  appId?: string;
+  cloudWorkbenchId?: string;
+  providerPluginId?: string;
+  name: string;
+  permission: 'owner' | 'allow_fork' | 'view_only';
+  access: 'full_source' | 'data_and_api_only';
+  datasets?: string[];
+  managedCollectionKeys?: string[];
+};
+
+export function resolveReferencedProviderPluginId(
+  datasetOrTableKey: string,
+  references?: readonly WorkbenchReferenceScopeEntry[],
+): string | undefined {
+  const key = datasetOrTableKey.trim();
+  if (!key || !references?.length) return undefined;
+  for (const ref of references) {
+    if (!ref.providerPluginId) continue;
+    if (ref.datasets?.includes(key) || ref.managedCollectionKeys?.includes(key)) {
+      return ref.providerPluginId;
+    }
+  }
+  return undefined;
+}
+
 export type InteractiveQuestionRequest = {
   kind?: 'questions' | 'plan';
   title?: string;
@@ -152,6 +180,84 @@ function resolveScopedAppId(boundAppId: string, requested?: string, required = t
     throw Object.assign(new Error('Missing required workbench appId.'), { code: 'invalid_argument' });
   }
   return candidate;
+}
+
+type ReadableWorkbenchTarget =
+  | { kind: 'current'; appId: string }
+  | { kind: 'reference'; ref: WorkbenchReferenceScopeEntry };
+
+function findReferencedWorkbench(
+  candidate: string,
+  references: readonly WorkbenchReferenceScopeEntry[] | undefined,
+): WorkbenchReferenceScopeEntry | undefined {
+  if (!candidate || !references?.length) return undefined;
+  return references.find(
+    (ref) =>
+      ref.appId === candidate ||
+      ref.cloudWorkbenchId === candidate ||
+      ref.refId === candidate,
+  );
+}
+
+function resolveReadableReference(
+  boundAppId: string,
+  requested: string | undefined,
+  references: readonly WorkbenchReferenceScopeEntry[] | undefined,
+  required = true,
+): ReadableWorkbenchTarget {
+  const candidate = requested?.trim() || '';
+  if (boundAppId) {
+    if (!candidate || candidate === boundAppId) {
+      return { kind: 'current', appId: boundAppId };
+    }
+    const matched = findReferencedWorkbench(candidate, references);
+    if (!matched) {
+      throw Object.assign(
+        new Error(`Cross-app workbench access denied: session is locked to "${boundAppId}", cannot access "${candidate}".`),
+        { code: 'workbench_app_scope_violation' },
+      );
+    }
+    if (matched.access !== 'full_source') {
+      throw Object.assign(
+        new Error(`Referenced workbench "${matched.name}" only grants data_and_api_only access; source code cannot be read.`),
+        { code: 'reference_source_forbidden' },
+      );
+    }
+    return { kind: 'reference', ref: matched };
+  }
+  const matched = findReferencedWorkbench(candidate, references);
+  if (matched) {
+    if (matched.access !== 'full_source') {
+      throw Object.assign(
+        new Error(`Referenced workbench "${matched.name}" only grants data_and_api_only access; source code cannot be read.`),
+        { code: 'reference_source_forbidden' },
+      );
+    }
+    return { kind: 'reference', ref: matched };
+  }
+  return { kind: 'current', appId: resolveScopedAppId('', candidate, required) };
+}
+
+function resolveReadOnlyDataScope(
+  boundAppId: string,
+  requestedAppId: string | undefined,
+  references: readonly WorkbenchReferenceScopeEntry[] | undefined,
+): { appId: string; refProviderPluginId?: string } {
+  const candidate = requestedAppId?.trim() || '';
+  if (!boundAppId || !candidate || candidate === boundAppId) {
+    return { appId: resolveScopedAppId(boundAppId, requestedAppId, false) };
+  }
+  const matched = findReferencedWorkbench(candidate, references);
+  if (matched) {
+    return {
+      appId: boundAppId,
+      ...(matched.providerPluginId ? { refProviderPluginId: matched.providerPluginId } : {}),
+    };
+  }
+  throw Object.assign(
+    new Error(`Cross-app workbench access denied: session is locked to "${boundAppId}", cannot access "${candidate}".`),
+    { code: 'workbench_app_scope_violation' },
+  );
 }
 
 /**
@@ -631,10 +737,15 @@ function buildWorkbenchPageInspectionTool(
  */
 export function buildWorkbenchBuildTools(
   invoke: WorkbenchHostInvoker,
-  options?: { supportsImageInput?: boolean; appId?: string },
+  options?: {
+    supportsImageInput?: boolean;
+    appId?: string;
+    referencedWorkbenches?: WorkbenchReferenceScopeEntry[];
+  },
 ): ToolDefinition[] {
   const supportsImageInput = options?.supportsImageInput ?? true;
   const boundAppId = options?.appId?.trim() || '';
+  const referencedWorkbenches = options?.referencedWorkbenches;
   const scopedAppIdParam = boundAppId ? Type.Optional(Type.String()) : Type.String();
   const callTool = async (operation: Record<string, unknown>, signal?: AbortSignal) => {
     const result = await invoke(operation, signal);
@@ -693,7 +804,38 @@ export function buildWorkbenchBuildTools(
         includeUiCatalog: Type.Optional(Type.Boolean()),
       }),
       execute: async (_id, params, signal) => {
-        const scopedAppId = resolveScopedAppId(boundAppId, params.appId, false);
+        const target = resolveReadableReference(boundAppId, params.appId, referencedWorkbenches, false);
+        if (target.kind === 'reference') {
+          const { ref } = target;
+          const result = (await invoke(
+            {
+              type: 'reference.inspect',
+              source: ref.source,
+              ...(ref.appId ? { appId: ref.appId } : {}),
+              ...(ref.cloudWorkbenchId ? { cloudWorkbenchId: ref.cloudWorkbenchId } : {}),
+              ...(ref.providerPluginId ? { providerPluginId: ref.providerPluginId } : {}),
+              includeSource: true,
+              ...(Array.isArray(params.files) ? { files: params.files } : {}),
+            },
+            signal,
+          )) as Record<string, unknown> | null;
+          const details: Record<string, unknown> = {
+            reference: {
+              refId: ref.refId,
+              source: ref.source,
+              ...(ref.appId ? { appId: ref.appId } : {}),
+              ...(ref.cloudWorkbenchId ? { cloudWorkbenchId: ref.cloudWorkbenchId } : {}),
+              access: ref.access,
+            },
+            ...(Array.isArray(params.files) ? { files: params.files } : {}),
+            ...(Array.isArray(result?.fileList) ? { fileCount: result.fileList.length } : {}),
+          };
+          return {
+            content: [{ type: 'text' as const, text: formatInspectToolResult(result) }],
+            details,
+          };
+        }
+        const scopedAppId = target.appId;
         const result = (await invoke(
           { ...params, ...(scopedAppId ? { appId: scopedAppId } : {}), type: 'app.inspect' },
           signal,
@@ -713,30 +855,31 @@ export function buildWorkbenchBuildTools(
           typeof result.runtimeDeclarations === 'object'
             ? (result.runtimeDeclarations as Record<string, unknown>)
             : null;
+        const details: Record<string, unknown> = {
+          ...(appObj?.appId
+            ? { app: { appId: appObj.appId } }
+            : scopedAppId
+              ? { app: { appId: scopedAppId } }
+              : {}),
+          ...(runtimeDecl && Array.isArray(runtimeDecl.requested)
+            ? { runtimeDeclarations: { requested: runtimeDecl.requested } }
+            : {}),
+          ...(Array.isArray(params.files) ? { files: params.files } : {}),
+          ...(Array.isArray(params.runtimeSymbols) ? { runtimeSymbols: params.runtimeSymbols } : {}),
+          ...(Array.isArray(appObj?.fileList) ? { fileCount: appObj.fileList.length } : {}),
+          ...(ec
+            ? {
+                managedCollectionCount: Array.isArray(ec.managed_collections)
+                  ? ec.managed_collections.length
+                  : 0,
+                functionCount: Array.isArray(ec.functions) ? ec.functions.length : 0,
+                catalogFunctionCount: Array.isArray(ec.catalog_functions) ? ec.catalog_functions.length : 0,
+              }
+            : {}),
+        };
         return {
           content: [{ type: 'text' as const, text: formatInspectToolResult(result) }],
-          details: {
-            ...(appObj?.appId
-              ? { app: { appId: appObj.appId } }
-              : scopedAppId
-                ? { app: { appId: scopedAppId } }
-                : {}),
-            ...(runtimeDecl && Array.isArray(runtimeDecl.requested)
-              ? { runtimeDeclarations: { requested: runtimeDecl.requested } }
-              : {}),
-            ...(Array.isArray(params.files) ? { files: params.files } : {}),
-            ...(Array.isArray(params.runtimeSymbols) ? { runtimeSymbols: params.runtimeSymbols } : {}),
-            ...(Array.isArray(appObj?.fileList) ? { fileCount: appObj.fileList.length } : {}),
-            ...(ec
-              ? {
-                  managedCollectionCount: Array.isArray(ec.managed_collections)
-                    ? ec.managed_collections.length
-                    : 0,
-                  functionCount: Array.isArray(ec.functions) ? ec.functions.length : 0,
-                  catalogFunctionCount: Array.isArray(ec.catalog_functions) ? ec.catalog_functions.length : 0,
-                }
-              : {}),
-          },
+          details,
         };
       },
     }),
@@ -765,18 +908,28 @@ export function buildWorkbenchBuildTools(
         ),
       }),
       execute: async (_id, params, signal) => {
-        const scopedAppId = resolveScopedAppId(boundAppId, params.appId);
-        const res = (await invoke(
-          {
-            type: 'app.read_file',
-            appId: scopedAppId,
-            path: params.path,
-            ...(params.source ? { source: params.source } : {}),
-            ...(params.startLine !== undefined ? { startLine: params.startLine } : {}),
-            ...(params.endLine !== undefined ? { endLine: params.endLine } : {}),
-          },
-          signal,
-        )) as {
+        const target = resolveReadableReference(boundAppId, params.appId, referencedWorkbenches, true);
+        const op =
+          target.kind === 'reference'
+            ? {
+                type: 'reference.read_file',
+                source: target.ref.source,
+                ...(target.ref.appId ? { appId: target.ref.appId } : {}),
+                ...(target.ref.cloudWorkbenchId ? { cloudWorkbenchId: target.ref.cloudWorkbenchId } : {}),
+                ...(target.ref.providerPluginId ? { providerPluginId: target.ref.providerPluginId } : {}),
+                path: params.path,
+                ...(params.startLine !== undefined ? { startLine: params.startLine } : {}),
+                ...(params.endLine !== undefined ? { endLine: params.endLine } : {}),
+              }
+            : {
+                type: 'app.read_file',
+                appId: target.appId,
+                path: params.path,
+                ...(params.source ? { source: params.source } : {}),
+                ...(params.startLine !== undefined ? { startLine: params.startLine } : {}),
+                ...(params.endLine !== undefined ? { endLine: params.endLine } : {}),
+              };
+        const res = (await invoke(op, signal)) as {
           appId: string;
           path: string;
           source: string;
@@ -886,16 +1039,35 @@ export function buildWorkbenchBuildTools(
           }),
         ),
       }),
-      execute: async (_id, params, signal) =>
-        callTool(
+      execute: async (_id, params, signal) => {
+        const target = resolveReadableReference(boundAppId, params.appId, referencedWorkbenches, true);
+        if (target.kind === 'reference') {
+          const { ref } = target;
+          return callTool(
+            {
+              type: 'function.get',
+              ...(ref.source === 'cloud' && ref.cloudWorkbenchId
+                ? {
+                    cloudWorkbenchId: ref.cloudWorkbenchId,
+                    ...(ref.providerPluginId ? { providerPluginId: ref.providerPluginId } : {}),
+                  }
+                : { appId: ref.appId || ref.refId }),
+              key: params.key,
+              ...(params.summary_only !== undefined ? { summaryOnly: params.summary_only } : {}),
+            },
+            signal,
+          );
+        }
+        return callTool(
           {
             type: 'function.get',
-            appId: resolveScopedAppId(boundAppId, params.appId),
+            appId: target.appId,
             key: params.key,
             ...(params.summary_only !== undefined ? { summaryOnly: params.summary_only } : {}),
           },
           signal,
-        ),
+        );
+      },
     }),
     defineTool({
       name: 'workbench_sync_function',
@@ -1321,7 +1493,17 @@ export function buildWorkbenchBuildTools(
             signal,
           );
         }
-        return callTool({ type: 'dataset.preview', ...params }, signal);
+        const resolvedProvider =
+          params.providerPluginId?.trim() ||
+          resolveReferencedProviderPluginId(params.datasetId, referencedWorkbenches);
+        return callTool(
+          {
+            type: 'dataset.preview',
+            ...params,
+            ...(resolvedProvider ? { providerPluginId: resolvedProvider } : {}),
+          },
+          signal,
+        );
       },
     }),
     buildWorkbenchPageInspectionTool(invoke, { supportsImageInput, boundAppId }),
@@ -1605,11 +1787,29 @@ function readMetaSummary(files?: Record<string, string>): { description?: string
   }
 }
 
+function mergePriorityDatasetIds(
+  primary: readonly string[] | undefined,
+  extra: readonly string[] | undefined,
+): string[] | undefined {
+  const merged: string[] = [];
+  const seen = new Set<string>();
+  for (const id of [...(primary ?? []), ...(extra ?? [])]) {
+    const trimmed = typeof id === 'string' ? id.trim() : '';
+    if (!trimmed || seen.has(trimmed)) continue;
+    seen.add(trimmed);
+    merged.push(trimmed);
+  }
+  return merged.length > 0 ? merged : undefined;
+}
+
 /**
  * Formats session-stable context for `workbench-build` (placed in `appendSystemPrompt`
  * so Pi SDK's prefix cache stays valid across turns without re-emitting changing diffs).
  */
-export function formatWorkbenchStaticContext(inspection: WorkbenchLiveInspectionInput): string {
+export function formatWorkbenchStaticContext(
+  inspection: WorkbenchLiveInspectionInput,
+  options?: { extraPriorityDatasetIds?: string[] },
+): string {
   const parts: string[] = ['## Workbench Live Context'];
   if (inspection.app) {
     parts.push(`- Active Target App ID: ${inspection.app.appId}`);
@@ -1621,7 +1821,7 @@ export function formatWorkbenchStaticContext(inspection: WorkbenchLiveInspection
   const meta = readMetaSummary(inspection.app?.files);
   const formattedCatalog = inspection.dataCatalogMd
     ? formatDataCatalogForContext(inspection.dataCatalogMd, 12000, {
-        priorityDatasetIds: meta?.datasets,
+        priorityDatasetIds: mergePriorityDatasetIds(meta?.datasets, options?.extraPriorityDatasetIds),
       })
     : '';
   if (formattedCatalog) {
@@ -1863,10 +2063,15 @@ export function formatWorkbenchLiveContext(inspection: WorkbenchLiveInspectionIn
  */
 export function buildWorkbenchCopilotTools(
   invoke: WorkbenchHostInvoker,
-  options?: { supportsImageInput?: boolean; appId?: string },
+  options?: {
+    supportsImageInput?: boolean;
+    appId?: string;
+    referencedWorkbenches?: WorkbenchReferenceScopeEntry[];
+  },
 ): ToolDefinition[] {
   const supportsImageInput = options?.supportsImageInput ?? true;
   const boundAppId = options?.appId?.trim() || '';
+  const referencedWorkbenches = options?.referencedWorkbenches;
   const resolveAppId = (explicit?: string) => resolveScopedAppId(boundAppId, explicit, false);
   const callTool = async (operation: Record<string, unknown>, signal?: AbortSignal) => {
     const result = await invoke(operation, signal);
@@ -1942,8 +2147,22 @@ export function buildWorkbenchCopilotTools(
           ),
         ),
       }),
-      execute: async (_id, params, signal) =>
-        callTool({ type: 'dataset.preview', ...params, appId: resolveAppId(params.appId) }, signal),
+      execute: async (_id, params, signal) => {
+        const scope = resolveReadOnlyDataScope(boundAppId, params.appId, referencedWorkbenches);
+        const resolvedProvider =
+          params.providerPluginId?.trim() ||
+          scope.refProviderPluginId ||
+          resolveReferencedProviderPluginId(params.datasetId, referencedWorkbenches);
+        return callTool(
+          {
+            type: 'dataset.preview',
+            ...params,
+            ...(resolvedProvider ? { providerPluginId: resolvedProvider } : {}),
+            appId: scope.appId,
+          },
+          signal,
+        );
+      },
     }),
     defineTool({
       name: 'workbench_query_dataset',
@@ -2089,12 +2308,17 @@ export function buildWorkbenchCopilotTools(
       execute: async (_id, params, signal) => {
         const { appId, datasetId, providerPluginId, limit, page_size, ...query } = params;
         const resolvedPageSize = page_size ?? limit;
+        const scope = resolveReadOnlyDataScope(boundAppId, appId, referencedWorkbenches);
+        const resolvedProvider =
+          providerPluginId?.trim() ||
+          scope.refProviderPluginId ||
+          resolveReferencedProviderPluginId(datasetId, referencedWorkbenches);
         const result = await invoke(
           {
             type: 'dataset.query',
-            appId: resolveAppId(appId) || 'builtin.copilot',
+            appId: scope.appId || 'builtin.copilot',
             datasetId,
-            ...(providerPluginId ? { providerPluginId } : {}),
+            ...(resolvedProvider ? { providerPluginId: resolvedProvider } : {}),
             query: {
               ...query,
               ...(resolvedPageSize !== undefined ? { page_size: resolvedPageSize } : {}),
@@ -2120,8 +2344,21 @@ export function buildWorkbenchCopilotTools(
         desc: Type.Optional(Type.Boolean()),
         limit: Type.Optional(Type.Number()),
       }),
-      execute: async (_id, params, signal) =>
-        callTool({ type: 'db.query', ...params, appId: resolveAppId(params.appId) }, signal),
+      execute: async (_id, params, signal) => {
+        const scope = resolveReadOnlyDataScope(boundAppId, params.appId, referencedWorkbenches);
+        const resolvedProvider =
+          scope.refProviderPluginId ||
+          resolveReferencedProviderPluginId(params.table, referencedWorkbenches);
+        return callTool(
+          {
+            type: 'db.query',
+            ...params,
+            ...(resolvedProvider ? { providerPluginId: resolvedProvider } : {}),
+            appId: scope.appId,
+          },
+          signal,
+        );
+      },
     }),
     defineTool({
       name: 'workbench_mutate_local_table',
@@ -2305,7 +2542,10 @@ export type WorkbenchCopilotInspectionInput = {
 /**
  * Formats session-stable context for `workbench-copilot`.
  */
-export function formatWorkbenchCopilotStaticContext(input: WorkbenchCopilotInspectionInput): string {
+export function formatWorkbenchCopilotStaticContext(
+  input: WorkbenchCopilotInspectionInput,
+  options?: { extraPriorityDatasetIds?: string[] },
+): string {
   const parts: string[] = ['## Workbench Copilot Runtime Context'];
   const appId = input.appId || input.app?.appId || input.manifest?.activeAppId || '';
   if (appId) {
@@ -2314,7 +2554,7 @@ export function formatWorkbenchCopilotStaticContext(input: WorkbenchCopilotInspe
   const meta = readMetaSummary(input.app?.files);
   const formattedCatalog = input.dataCatalogMd
     ? formatDataCatalogForContext(input.dataCatalogMd, 12000, {
-        priorityDatasetIds: meta?.datasets,
+        priorityDatasetIds: mergePriorityDatasetIds(meta?.datasets, options?.extraPriorityDatasetIds),
       })
     : '';
   if (formattedCatalog) {
