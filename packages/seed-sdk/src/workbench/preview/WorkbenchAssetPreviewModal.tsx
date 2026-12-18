@@ -78,7 +78,7 @@ function actionVariantClass(variant?: PreviewAssetAction['variant']): string {
     case 'destructive':
       return 'bg-destructive text-destructive-foreground border-transparent hover:opacity-90';
     default:
-      return 'bg-background text-foreground border-border hover:bg-accent';
+      return 'border-border/75 bg-background text-foreground hover:bg-muted/70';
   }
 }
 
@@ -281,9 +281,21 @@ export function WorkbenchAssetPreviewModal({
     return [...base, ...activeMetadata];
   }, [resolved, activeMetadata, isZh, locale]);
 
+  const orderedActions = useMemo(() => {
+    if (activeActions.length <= 1) return activeActions;
+    const secondary = activeActions.filter((act) => act.variant !== 'primary');
+    const primary = activeActions.filter((act) => act.variant === 'primary');
+    return [...secondary, ...primary];
+  }, [activeActions]);
+
   if (!open || !session) return null;
 
   const showFilenameInSubtitle = Boolean(resolved && resolved.filename.trim() !== activeTitle.trim());
+  const showSpreadsheetInlineControls = activeFormat === 'spreadsheet';
+  const showFloatingViewerControls = Boolean(
+    !loading && !error && resolved && (activeFormat === 'pdf' || activeFormat === 'image' || activeFormat === 'docx'),
+  );
+  const showFooter = total > 1 || orderedActions.length > 0;
 
   const handleActionClick = async (actionId: string) => {
     if (!onInvokeAction || busyActionId) return;
@@ -309,21 +321,23 @@ export function WorkbenchAssetPreviewModal({
       }}
     >
       <div
-        className="flex h-[min(90vh,880px)] w-[min(95vw,1320px)] flex-col overflow-hidden rounded-2xl border border-border/80 bg-background text-foreground shadow-2xl"
+        className="flex h-[min(90vh,880px)] w-[min(95vw,1320px)] flex-col overflow-hidden rounded-[18px] border border-border/50 bg-card text-foreground shadow-2xl"
         style={{ width: 'min(95vw, 1320px)', height: 'min(90vh, 880px)' }}
       >
         {/* Top Toolbar */}
-        <header className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border bg-card/85 px-4 py-2.5">
+        <header className="flex shrink-0 flex-wrap items-center justify-between gap-3 bg-card px-4 py-2.5">
           {/* Left: File identity, title, badges, item index */}
           <div className="flex min-w-0 flex-1 items-center gap-2.5">
-            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-border/70 bg-muted/50">
+            <div className="grid size-8 shrink-0 place-items-center rounded-[9px] bg-muted/80">
               <FormatFileIcon format={activeFormat} className="h-4 w-4" />
             </div>
             <div className="min-w-0 flex-1">
               <div className="flex min-w-0 items-center gap-2">
-                <h2 className="truncate text-sm font-semibold text-foreground">{activeTitle}</h2>
+                <h2 className="truncate text-sm font-semibold leading-[18px] tracking-[-0.15px] text-foreground">
+                  {activeTitle}
+                </h2>
                 {total > 1 && (
-                  <span className="shrink-0 rounded-full border border-border bg-muted/60 px-2 py-0.5 font-mono text-[11px] text-muted-foreground">
+                  <span className="shrink-0 rounded-full bg-muted/80 px-2 py-0.5 font-mono text-[11px] tabular-nums text-muted-foreground">
                     {index + 1} / {total}
                   </span>
                 )}
@@ -337,7 +351,7 @@ export function WorkbenchAssetPreviewModal({
                 ))}
               </div>
               {(activeSubtitle || resolved) && (
-                <div className="flex items-center gap-2 truncate text-[11px] text-muted-foreground">
+                <div className="mt-0.5 flex items-center gap-1.5 truncate text-[11px] leading-[15px] text-muted-foreground">
                   {activeSubtitle && <span className="truncate">{activeSubtitle}</span>}
                   {activeSubtitle && resolved && <span>·</span>}
                   {resolved && (
@@ -352,44 +366,13 @@ export function WorkbenchAssetPreviewModal({
             </div>
           </div>
 
-          {/* Center: Format controls */}
-          <div className="flex items-center gap-2">
-            <PreviewFormatControls controller={controller} locale={locale} />
-          </div>
-
-          {/* Right: Business Actions, Metadata toggle, Download, Close */}
+          {/* Right: Inline spreadsheet filter (if active) + Window tools */}
           <div className="flex shrink-0 items-center gap-1.5">
-            {activeActions.map((act) => {
-              const busy = busyActionId === act.id;
-              return (
-                <button
-                  key={act.id}
-                  type="button"
-                  disabled={Boolean(act.disabled) || Boolean(busyActionId)}
-                  onClick={() => void handleActionClick(act.id)}
-                  className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-3 text-xs font-medium transition-colors disabled:pointer-events-none disabled:opacity-50 ${actionVariantClass(act.variant)}`}
-                >
-                  {busy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                  <span>{act.label}</span>
-                </button>
-              );
-            })}
-
-            {(resolvedMetadata.length > 0 || activeMetadata.length > 0) && (
-              <button
-                type="button"
-                onClick={() => setInfoOpen((prev) => !prev)}
-                title={isZh ? '附件信息' : 'Details'}
-                aria-label={isZh ? '附件信息' : 'Details'}
-                aria-pressed={infoOpen}
-                className={`inline-flex h-8 w-8 items-center justify-center rounded-lg border transition-colors ${
-                  infoOpen
-                    ? 'border-border bg-accent text-foreground'
-                    : 'border-border/80 bg-background text-muted-foreground hover:bg-accent hover:text-foreground'
-                }`}
-              >
-                <Info className="h-4 w-4" />
-              </button>
+            {showSpreadsheetInlineControls && (
+              <>
+                <PreviewFormatControls controller={controller} locale={locale} variant="inline" />
+                <span aria-hidden="true" className="mx-0.5 hidden h-4 w-px bg-border/60 sm:block" />
+              </>
             )}
 
             {activeAllowDownload && resolved && (
@@ -398,10 +381,27 @@ export function WorkbenchAssetPreviewModal({
                 onClick={() => triggerBlobDownload(resolved.data, resolved.filename, resolved.mimeType)}
                 title={isZh ? '下载附件' : 'Download'}
                 aria-label={isZh ? '下载附件' : 'Download'}
-                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border/80 bg-background px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-accent"
+                className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-[8px] px-2.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-foreground/20"
               >
                 <Download className="h-3.5 w-3.5" />
                 <span className="hidden sm:inline">{isZh ? '下载' : 'Download'}</span>
+              </button>
+            )}
+
+            {(resolvedMetadata.length > 0 || activeMetadata.length > 0) && (
+              <button
+                type="button"
+                onClick={() => setInfoOpen((prev) => !prev)}
+                title={isZh ? '附件信息' : 'Details'}
+                aria-label={isZh ? '附件信息' : 'Details'}
+                aria-pressed={infoOpen}
+                className={`grid size-7 cursor-pointer place-items-center rounded-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-foreground/20 ${
+                  infoOpen
+                    ? 'bg-muted text-foreground'
+                    : 'text-muted-foreground hover:bg-muted hover:text-foreground'
+                }`}
+              >
+                <Info className="h-4 w-4" />
               </button>
             )}
 
@@ -410,7 +410,7 @@ export function WorkbenchAssetPreviewModal({
               onClick={onClose}
               title={isZh ? '关闭 (Esc)' : 'Close (Esc)'}
               aria-label={isZh ? '关闭' : 'Close'}
-              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-transparent text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+              className="-mr-1 grid size-7 cursor-pointer place-items-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-foreground/20"
             >
               <X className="h-4 w-4" />
             </button>
@@ -437,41 +437,51 @@ export function WorkbenchAssetPreviewModal({
               controller={controller}
             />
 
-            {total > 1 && (
-              <>
-                <button
-                  type="button"
-                  disabled={index <= 0}
-                  onClick={() => navigateTo(index - 1)}
-                  aria-label={isZh ? '上一个附件' : 'Previous file'}
-                  className="absolute left-2 top-1/2 z-20 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-full border border-border/80 bg-background/90 text-foreground opacity-75 shadow-md backdrop-blur-sm transition-all hover:bg-background hover:opacity-100 disabled:pointer-events-none disabled:opacity-25"
-                >
-                  <ChevronLeft className="h-4 w-4" />
-                </button>
-                <button
-                  type="button"
-                  disabled={index >= total - 1}
-                  onClick={() => navigateTo(index + 1)}
-                  aria-label={isZh ? '下一个附件' : 'Next file'}
-                  className="absolute right-2 top-1/2 z-20 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-full border border-border/80 bg-background/90 text-foreground opacity-75 shadow-md backdrop-blur-sm transition-all hover:bg-background hover:opacity-100 disabled:pointer-events-none disabled:opacity-25"
-                >
-                  <ChevronRight className="h-4 w-4" />
-                </button>
-              </>
+            {showFloatingViewerControls && (
+              <div
+                data-slot="preview-floating-controls"
+                className="pointer-events-none absolute inset-x-0 bottom-4 z-20 flex justify-center px-4"
+              >
+                <div className="pointer-events-auto inline-flex items-center gap-0.5 rounded-full border border-border/80 bg-card/95 p-1 text-xs shadow-[0_1px_2px_rgba(0,0,0,0.04),0_2px_6px_-1px_rgba(0,0,0,0.06)] backdrop-blur-md dark:border-white/[0.12] dark:bg-card/90 dark:shadow-[0_2px_8px_rgba(0,0,0,0.35)]">
+                  <PreviewFormatControls controller={controller} locale={locale} variant="floating" />
+                </div>
+              </div>
+            )}
+
+            {total > 1 && index > 0 && (
+              <button
+                type="button"
+                onClick={() => navigateTo(index - 1)}
+                aria-label={isZh ? '上一个附件' : 'Previous file'}
+                className="absolute left-3 top-1/2 z-20 flex h-8 w-8 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full border border-border/80 bg-card/95 text-foreground opacity-85 shadow-[0_1px_2px_rgba(0,0,0,0.04),0_2px_6px_-1px_rgba(0,0,0,0.06)] backdrop-blur-sm transition-all hover:bg-card hover:opacity-100 dark:border-white/[0.12] dark:bg-card/90 dark:shadow-[0_2px_8px_rgba(0,0,0,0.35)]"
+              >
+                <ChevronLeft className="h-4 w-4" />
+              </button>
+            )}
+
+            {total > 1 && index < total - 1 && (
+              <button
+                type="button"
+                onClick={() => navigateTo(index + 1)}
+                aria-label={isZh ? '下一个附件' : 'Next file'}
+                className="absolute right-3 top-1/2 z-20 flex h-8 w-8 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full border border-border/80 bg-card/95 text-foreground opacity-85 shadow-[0_1px_2px_rgba(0,0,0,0.04),0_2px_6px_-1px_rgba(0,0,0,0.06)] backdrop-blur-sm transition-all hover:bg-card hover:opacity-100 dark:border-white/[0.12] dark:bg-card/90 dark:shadow-[0_2px_8px_rgba(0,0,0,0.35)]"
+              >
+                <ChevronRight className="h-4 w-4" />
+              </button>
             )}
           </div>
 
           {infoOpen && resolvedMetadata.length > 0 && (
             <aside
               data-slot="preview-metadata-panel"
-              className="w-72 shrink-0 overflow-y-auto border-l border-border bg-card/65 p-4"
+              className="w-72 shrink-0 overflow-y-auto border-l border-border/50 bg-card px-4 py-4"
             >
-              <div className="mb-3 text-xs font-semibold text-foreground">
+              <div className="mb-2 px-1 text-[11px] font-medium text-muted-foreground">
                 {isZh ? '附件详细信息' : 'Attachment Details'}
               </div>
-              <dl className="space-y-3 text-xs">
+              <dl className="divide-y divide-border/50 overflow-hidden rounded-[12px] border border-border/60 bg-muted/40 dark:bg-white/[0.035]">
                 {resolvedMetadata.map((entry, idx) => (
-                  <div key={idx} className="space-y-0.5">
+                  <div key={idx} className="space-y-0.5 px-3.5 py-2.5 text-xs">
                     <dt className="text-[11px] text-muted-foreground">{entry.label}</dt>
                     <dd title={entry.tooltip} className="break-words font-medium text-foreground">
                       {entry.value}
@@ -483,29 +493,52 @@ export function WorkbenchAssetPreviewModal({
           )}
         </div>
 
-        {/* Bottom multi-item strip */}
-        {total > 1 && (
-          <footer className="flex shrink-0 items-center gap-1.5 overflow-x-auto border-t border-border bg-card/75 px-4 py-2">
-            {items.map((item, idx) => {
-              const active = idx === index;
-              const name = item.title ?? item.filename ?? fallbackItemName(item, idx);
-              const fmt = detectPreviewFormat(item.mimeType, item.filename ?? name);
-              return (
-                <button
-                  key={item.id ?? `${idx}-${name}`}
-                  type="button"
-                  onClick={() => navigateTo(idx)}
-                  className={`inline-flex max-w-[200px] shrink-0 items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs transition-colors ${
-                    active
-                      ? 'border-primary/40 bg-primary/10 font-medium text-foreground'
-                      : 'border-border/70 bg-background text-muted-foreground hover:bg-accent hover:text-foreground'
-                  }`}
-                >
-                  <FormatFileIcon format={fmt} className="h-3.5 w-3.5 shrink-0" />
-                  <span className="truncate">{name}</span>
-                </button>
-              );
-            })}
+        {/* Bottom strip: multi-item switcher (left) + business actions (right) */}
+        {showFooter && (
+          <footer className="flex shrink-0 items-center justify-between gap-3 bg-card px-4 py-2">
+            <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+              {total > 1 &&
+                items.map((item, idx) => {
+                  const active = idx === index;
+                  const name = item.title ?? item.filename ?? fallbackItemName(item, idx);
+                  const fmt = detectPreviewFormat(item.mimeType, item.filename ?? name);
+                  return (
+                    <button
+                      key={item.id ?? `${idx}-${name}`}
+                      type="button"
+                      onClick={() => navigateTo(idx)}
+                      className={`inline-flex h-7 max-w-[200px] shrink-0 cursor-pointer items-center gap-1.5 rounded-[8px] px-2.5 text-xs transition-colors ${
+                        active
+                          ? 'bg-muted font-medium text-foreground'
+                          : 'bg-transparent text-muted-foreground hover:bg-muted/60 hover:text-foreground'
+                      }`}
+                    >
+                      <FormatFileIcon format={fmt} className="h-3.5 w-3.5 shrink-0" />
+                      <span className="truncate">{name}</span>
+                    </button>
+                  );
+                })}
+            </div>
+
+            {orderedActions.length > 0 && (
+              <div className="flex shrink-0 items-center gap-2">
+                {orderedActions.map((act) => {
+                  const busy = busyActionId === act.id;
+                  return (
+                    <button
+                      key={act.id}
+                      type="button"
+                      disabled={Boolean(act.disabled) || Boolean(busyActionId)}
+                      onClick={() => void handleActionClick(act.id)}
+                      className={`inline-flex h-[30px] cursor-pointer items-center gap-1.5 rounded-[8px] border px-3 text-xs font-medium transition-colors disabled:pointer-events-none disabled:opacity-50 ${actionVariantClass(act.variant)}`}
+                    >
+                      {busy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                      <span>{act.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
           </footer>
         )}
       </div>

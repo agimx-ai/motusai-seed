@@ -363,7 +363,7 @@ export function PdfViewer({
     <div
       ref={scrollContainerRef}
       data-slot="pdf-preview-scroll"
-      className="h-full w-full overflow-auto bg-muted/45 px-5 py-6 dark:bg-muted/20"
+      className="h-full w-full overflow-auto bg-muted/45 px-5 pt-6 pb-16 dark:bg-muted/20"
     >
       <div className="mx-auto flex flex-col items-center gap-5">
         {pageMetrics.map((metric) => {

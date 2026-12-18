@@ -11,7 +11,7 @@ export type DocxViewerProps = {
 const DOCX_SCOPED_CSS = `
   .seed-docx-host .docx-wrapper {
     background: transparent !important;
-    padding: 20px 24px !important;
+    padding: 20px 24px 64px !important;
     display: block !important;
     width: max-content !important;
     min-width: 100% !important;
@@ -104,7 +104,17 @@ export function DocxViewer({ data, zoom, locale }: DocxViewerProps) {
           trimXmlDeclaration: true,
           useBase64URL: true,
         });
-        if (!cancelled) setLoading(false);
+        if (cancelled) return;
+        const pageNodes = hostRef.current?.querySelectorAll<HTMLElement>('section.docx') ?? [];
+        for (const pageNode of pageNodes) {
+          const cs = window.getComputedStyle(pageNode);
+          const padTop = Number.parseFloat(cs.paddingTop) || 0;
+          const padLeft = Number.parseFloat(cs.paddingLeft) || 0;
+          if (padTop < 24 && padLeft < 24) {
+            pageNode.style.padding = '36px 44px';
+          }
+        }
+        setLoading(false);
       } catch (cause) {
         if (cancelled) return;
         setError(cause instanceof Error ? cause.message : String(cause));

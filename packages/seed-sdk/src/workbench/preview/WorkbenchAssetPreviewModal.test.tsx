@@ -168,6 +168,9 @@ describe('SDK WorkbenchAssetPreviewModal polish checks', () => {
       );
     });
 
+    // Item 0 (first): previous arrow is hidden, next arrow is shown
+    expect(document.querySelector('[aria-label="上一个附件"]')).toBeNull();
+
     // Switch to item 1 (DOCX with custom title !== filename) -> subtitle keeps filename, watermark uses light-paper
     const nextBtn = document.querySelector('[aria-label="下一个附件"]') as HTMLButtonElement | null;
     expect(nextBtn).toBeTruthy();
@@ -176,6 +179,9 @@ describe('SDK WorkbenchAssetPreviewModal polish checks', () => {
     });
 
     await waitForAssertion(() => {
+      // Middle item: both previous and next arrows are shown
+      expect(document.querySelector('[aria-label="上一个附件"]')).toBeTruthy();
+      expect(document.querySelector('[aria-label="下一个附件"]')).toBeTruthy();
       const panel = document.querySelector('[data-slot="preview-metadata-panel"]');
       expect(panel?.textContent).toContain('Word 文档 (.docx)');
       const ddDocx = Array.from(panel?.querySelectorAll('dd') ?? []).find(
@@ -192,7 +198,7 @@ describe('SDK WorkbenchAssetPreviewModal polish checks', () => {
 
     // Switch to PDF (item 2) -> light-paper surface
     act(() => {
-      nextBtn!.click();
+      (document.querySelector('[aria-label="下一个附件"]') as HTMLButtonElement | null)!.click();
     });
     await waitForAssertion(() => {
       expect(document.querySelector('[data-slot="preview-watermark"]')?.getAttribute('data-surface')).toBe(
@@ -200,12 +206,14 @@ describe('SDK WorkbenchAssetPreviewModal polish checks', () => {
       );
     });
 
-    // Switch to PNG (item 3) -> media surface
+    // Switch to PNG (item 3, last) -> media surface, next arrow is hidden
     act(() => {
-      nextBtn!.click();
+      (document.querySelector('[aria-label="下一个附件"]') as HTMLButtonElement | null)!.click();
     });
     await waitForAssertion(() => {
       expect(document.querySelector('[data-slot="preview-watermark"]')?.getAttribute('data-surface')).toBe('media');
+      expect(document.querySelector('[aria-label="上一个附件"]')).toBeTruthy();
+      expect(document.querySelector('[aria-label="下一个附件"]')).toBeNull();
     });
   });
 });

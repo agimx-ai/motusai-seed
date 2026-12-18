@@ -10,7 +10,7 @@ import {
   FileType2,
   Maximize2,
   Minimize2,
-  RotateCw,
+  RotateCwSquare,
   Search,
   ZoomIn,
   ZoomOut,
@@ -182,10 +182,12 @@ export function PreviewFormatControls({
   controller,
   locale,
   compact = false,
+  variant = 'inline',
 }: {
   controller: PreviewControllerState;
   locale?: string;
   compact?: boolean;
+  variant?: 'inline' | 'floating';
 }) {
   const isZh = (locale ?? 'zh-CN').toLowerCase().startsWith('zh');
   const [pageDraft, setPageDraft] = useState(String(controller.pdfPage));
@@ -195,6 +197,12 @@ export function PreviewFormatControls({
   }, [controller.pdfPage]);
 
   const { format } = controller;
+  const isFloating = variant === 'floating';
+  const groupClass = isFloating ? 'inline-flex items-center' : 'inline-flex items-center rounded-[9px] bg-muted/70 p-0.5';
+  const iconBtnClass = isFloating
+    ? 'grid size-7 cursor-pointer place-items-center rounded-full text-muted-foreground transition-colors hover:bg-muted/80 hover:text-foreground disabled:pointer-events-none disabled:opacity-40'
+    : 'cursor-pointer rounded-md p-1 text-muted-foreground transition-colors hover:bg-background hover:text-foreground disabled:pointer-events-none disabled:opacity-40';
+  const divider = isFloating ? <span aria-hidden="true" className="mx-1 h-3.5 w-px bg-border/70" /> : null;
 
   if (format === 'pdf') {
     const commitPage = () => {
@@ -210,17 +218,17 @@ export function PreviewFormatControls({
 
     return (
       <div className="flex flex-wrap items-center gap-1 text-xs">
-        <div className="inline-flex items-center rounded-lg border border-border/80 bg-muted/40 p-0.5">
+        <div className={groupClass}>
           <button
             type="button"
             disabled={controller.pdfPage <= 1}
             onClick={() => controller.setPdfPage(Math.max(1, controller.pdfPage - 1))}
             aria-label={isZh ? '上一页' : 'Previous page'}
-            className="rounded-md p-1 text-muted-foreground transition-colors hover:bg-background hover:text-foreground disabled:pointer-events-none disabled:opacity-40"
+            className={iconBtnClass}
           >
             <ChevronLeft className="h-3.5 w-3.5" />
           </button>
-          <div className="flex items-center gap-1 px-1.5 font-mono text-[11px]">
+          <div className="flex items-center gap-1 px-1.5 font-mono text-[11px] tabular-nums">
             <input
               type="text"
               inputMode="numeric"
@@ -233,7 +241,9 @@ export function PreviewFormatControls({
                   e.currentTarget.blur();
                 }
               }}
-              className="w-8 rounded bg-transparent text-center text-foreground outline-none focus:bg-background focus:ring-1 focus:ring-border"
+              className={`w-7 rounded bg-transparent text-center text-foreground outline-none focus:ring-1 focus:ring-border ${
+                isFloating ? 'focus:bg-muted/80' : 'focus:bg-background'
+              }`}
             />
             <span className="text-muted-foreground">/ {controller.pdfNumPages || '–'}</span>
           </div>
@@ -242,33 +252,37 @@ export function PreviewFormatControls({
             disabled={controller.pdfNumPages === 0 || controller.pdfPage >= controller.pdfNumPages}
             onClick={() => controller.setPdfPage(Math.min(controller.pdfNumPages, controller.pdfPage + 1))}
             aria-label={isZh ? '下一页' : 'Next page'}
-            className="rounded-md p-1 text-muted-foreground transition-colors hover:bg-background hover:text-foreground disabled:pointer-events-none disabled:opacity-40"
+            className={iconBtnClass}
           >
             <ChevronRight className="h-3.5 w-3.5" />
           </button>
         </div>
 
-        <div className="inline-flex items-center rounded-lg border border-border/80 bg-muted/40 p-0.5">
+        {divider}
+
+        <div className={groupClass}>
           <button
             type="button"
             onClick={controller.zoomOut}
             aria-label={isZh ? '缩小' : 'Zoom out'}
-            className="rounded-md p-1 text-muted-foreground transition-colors hover:bg-background hover:text-foreground"
+            className={iconBtnClass}
           >
             <ZoomOut className="h-3.5 w-3.5" />
           </button>
-          <span className="min-w-[44px] text-center font-mono text-[11px] text-foreground">
+          <span className="min-w-[44px] text-center font-mono text-[11px] tabular-nums text-foreground">
             {controller.zoomPercent}%
           </span>
           <button
             type="button"
             onClick={controller.zoomIn}
             aria-label={isZh ? '放大' : 'Zoom in'}
-            className="rounded-md p-1 text-muted-foreground transition-colors hover:bg-background hover:text-foreground"
+            className={iconBtnClass}
           >
             <ZoomIn className="h-3.5 w-3.5" />
           </button>
         </div>
+
+        {divider}
 
         <button
           type="button"
@@ -277,24 +291,36 @@ export function PreviewFormatControls({
           }}
           title={isZh ? '适应宽度' : 'Fit width'}
           aria-label={isZh ? '适应宽度' : 'Fit width'}
-          className={`inline-flex h-7 items-center gap-1 rounded-lg border px-2 text-[11px] transition-colors ${
+          className={`inline-flex h-7 cursor-pointer items-center gap-1 px-2.5 text-[11px] transition-colors ${
+            isFloating ? 'rounded-full' : 'rounded-[9px]'
+          } ${
             controller.pdfFitMode === 'width'
-              ? 'border-border bg-accent font-medium text-foreground'
-              : 'border-border/80 bg-muted/40 text-muted-foreground hover:text-foreground'
+              ? isFloating
+                ? 'bg-muted font-medium text-foreground'
+                : 'bg-accent font-medium text-foreground'
+              : isFloating
+                ? 'text-muted-foreground hover:bg-muted/80 hover:text-foreground'
+                : 'bg-muted/70 text-muted-foreground hover:bg-muted hover:text-foreground'
           }`}
         >
           {controller.pdfFitMode === 'width' ? <Minimize2 className="h-3 w-3" /> : <Maximize2 className="h-3 w-3" />}
           {!compact && <span>{isZh ? '适宽' : 'Fit'}</span>}
         </button>
 
+        {divider}
+
         <button
           type="button"
           onClick={controller.rotateRight}
           aria-label={isZh ? '旋转 90°' : 'Rotate 90°'}
           title={isZh ? '顺时针旋转 90°' : 'Rotate 90° clockwise'}
-          className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-border/80 bg-muted/40 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+          className={
+            isFloating
+              ? 'grid size-7 cursor-pointer place-items-center rounded-full text-muted-foreground transition-colors hover:bg-muted/80 hover:text-foreground'
+              : 'inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-[9px] bg-muted/70 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground'
+          }
         >
-          <RotateCw className="h-3.5 w-3.5" />
+          <RotateCwSquare className="h-3.5 w-3.5" />
         </button>
       </div>
     );
@@ -303,27 +329,29 @@ export function PreviewFormatControls({
   if (format === 'image') {
     return (
       <div className="flex flex-wrap items-center gap-1 text-xs">
-        <div className="inline-flex items-center rounded-lg border border-border/80 bg-muted/40 p-0.5">
+        <div className={groupClass}>
           <button
             type="button"
             onClick={controller.zoomOut}
             aria-label={isZh ? '缩小' : 'Zoom out'}
-            className="rounded-md p-1 text-muted-foreground transition-colors hover:bg-background hover:text-foreground"
+            className={iconBtnClass}
           >
             <ZoomOut className="h-3.5 w-3.5" />
           </button>
-          <span className="min-w-[44px] text-center font-mono text-[11px] text-foreground">
+          <span className="min-w-[44px] text-center font-mono text-[11px] tabular-nums text-foreground">
             {controller.imageFitMode === 'fit' ? (isZh ? '适应' : 'Fit') : `${controller.zoomPercent}%`}
           </span>
           <button
             type="button"
             onClick={controller.zoomIn}
             aria-label={isZh ? '放大' : 'Zoom in'}
-            className="rounded-md p-1 text-muted-foreground transition-colors hover:bg-background hover:text-foreground"
+            className={iconBtnClass}
           >
             <ZoomIn className="h-3.5 w-3.5" />
           </button>
         </div>
+
+        {divider}
 
         <button
           type="button"
@@ -335,7 +363,11 @@ export function PreviewFormatControls({
               controller.setImageFitMode('fit');
             }
           }}
-          className="inline-flex h-7 items-center rounded-lg border border-border/80 bg-muted/40 px-2 text-[11px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+          className={`inline-flex h-7 cursor-pointer items-center px-2.5 text-[11px] transition-colors ${
+            isFloating
+              ? 'rounded-full text-muted-foreground hover:bg-muted/80 hover:text-foreground'
+              : 'rounded-[9px] bg-muted/70 text-muted-foreground hover:bg-muted hover:text-foreground'
+          }`}
         >
           {controller.imageFitMode === 'fit'
             ? '1:1'
@@ -348,13 +380,20 @@ export function PreviewFormatControls({
                 : 'Fit'}
         </button>
 
+        {divider}
+
         <button
           type="button"
           onClick={controller.rotateRight}
           aria-label={isZh ? '旋转 90°' : 'Rotate 90°'}
-          className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-border/80 bg-muted/40 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+          title={isZh ? '顺时针旋转 90°' : 'Rotate 90° clockwise'}
+          className={
+            isFloating
+              ? 'grid size-7 cursor-pointer place-items-center rounded-full text-muted-foreground transition-colors hover:bg-muted/80 hover:text-foreground'
+              : 'inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-[9px] bg-muted/70 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground'
+          }
         >
-          <RotateCw className="h-3.5 w-3.5" />
+          <RotateCwSquare className="h-3.5 w-3.5" />
         </button>
       </div>
     );
@@ -362,19 +401,19 @@ export function PreviewFormatControls({
 
   if (format === 'docx') {
     return (
-      <div className="inline-flex items-center rounded-lg border border-border/80 bg-muted/40 p-0.5 text-xs">
+      <div className={`${groupClass} text-xs`}>
         <button
           type="button"
           onClick={controller.zoomOut}
           aria-label={isZh ? '缩小' : 'Zoom out'}
-          className="rounded-md p-1 text-muted-foreground transition-colors hover:bg-background hover:text-foreground"
+          className={iconBtnClass}
         >
           <ZoomOut className="h-3.5 w-3.5" />
         </button>
         <button
           type="button"
           onClick={controller.resetZoom}
-          className="min-w-[44px] text-center font-mono text-[11px] text-foreground hover:opacity-75"
+          className="min-w-[44px] cursor-pointer text-center font-mono text-[11px] tabular-nums text-foreground hover:opacity-75"
         >
           {controller.zoomPercent}%
         </button>
@@ -382,7 +421,7 @@ export function PreviewFormatControls({
           type="button"
           onClick={controller.zoomIn}
           aria-label={isZh ? '放大' : 'Zoom in'}
-          className="rounded-md p-1 text-muted-foreground transition-colors hover:bg-background hover:text-foreground"
+          className={iconBtnClass}
         >
           <ZoomIn className="h-3.5 w-3.5" />
         </button>
@@ -401,7 +440,7 @@ export function PreviewFormatControls({
           placeholder={
             compact ? (isZh ? '筛选…' : 'Filter…') : isZh ? '筛选单元格内容…' : 'Filter cells…'
           }
-          className={`h-7 rounded-lg border border-border bg-muted/40 pl-7 pr-2.5 text-xs text-foreground placeholder:text-muted-foreground focus:bg-background focus:outline-none focus:ring-1 focus:ring-border ${
+          className={`h-7 rounded-[9px] border border-border/60 bg-muted/50 pl-7 pr-2.5 text-xs text-foreground placeholder:text-muted-foreground focus:bg-background focus:outline-none focus:ring-1 focus:ring-border ${
             compact ? 'w-36 sm:w-44' : 'w-44'
           }`}
         />
