@@ -7,6 +7,7 @@ const { renderImage } = require("./icon-rendering.cjs");
 const directory = resolve(process.argv[2] || join(__dirname, "../resources/app"));
 const files = [
   ["app-icon.png", true],
+  ["seedapp-icon.png", true],
   ["app-icon.icon/Assets/Bloub-Light-1024.png", true],
   ["app-icon.icon/Assets/Bloub-Dark-1024.png", true],
   ["app-icon.icon/Assets/Background-Light-1024.png", false],

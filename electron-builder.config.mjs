@@ -14,6 +14,9 @@ const appResources = 'resources/app';
 const appIconPng = `${appResources}/app-icon.png`;
 const appIconIcns = `${appResources}/app-icon.icns`;
 const appIconComposer = `${appResources}/app-icon.icon`;
+const seedAppIconPng = `${appResources}/seedapp-icon.png`;
+const seedAppIconIcns = `${appResources}/seedapp-icon.icns`;
+const seedAppIconIco = `${appResources}/seedapp-icon.ico`;
 const dmgBackground = 'resources/dmg/background.png';
 
 if (updateChannel !== 'stable' && updateChannel !== 'beta')
@@ -32,11 +35,13 @@ try {
 } catch {
   throw new Error('MOTUSAI_SEED_CLOUD_URL must be a valid HTTP or HTTPS URL before packaging.');
 }
-if (!existsSync(resolve(import.meta.dirname, appIconPng))) {
-  throw new Error(`Missing generated icon asset: ${appIconPng}. Run npm run icons:generate.`);
+for (const asset of [appIconPng, seedAppIconPng, seedAppIconIco]) {
+  if (!existsSync(resolve(import.meta.dirname, asset))) {
+    throw new Error(`Missing generated icon asset: ${asset}. Run npm run icons:generate.`);
+  }
 }
 if (process.platform === 'darwin') {
-  for (const asset of [appIconIcns, appIconComposer, dmgBackground]) {
+  for (const asset of [appIconIcns, appIconComposer, seedAppIconIcns, dmgBackground]) {
     if (!existsSync(resolve(import.meta.dirname, asset))) {
       throw new Error(`Missing macOS packaging asset: ${asset}.`);
     }
@@ -54,17 +59,6 @@ export default {
   protocols: [
     { name: `${productName} sign-in`, schemes: [appId] },
     { name: `${productName} deep links`, schemes: ['motusai-seed'] },
-  ],
-  fileAssociations: [
-    {
-      ext: 'seedapp',
-      name: process.platform === 'darwin' ? 'MotusAI Seed Workbench App' : 'MotusAISeed.WorkbenchApp',
-      description: 'MotusAI Seed Workbench App',
-      role: 'Editor',
-      rank: 'Owner',
-      mimeType: 'application/x-motusai-seedapp',
-      ...(process.platform === 'darwin' ? { icon: appIconIcns } : {}),
-    },
   ],
   extraResources: [
     { from: appResources, to: 'app' },
@@ -84,14 +78,28 @@ export default {
     target: ['dmg', 'zip'],
     artifactName: 'MotusAI-Seed-${version}-mac-${arch}.${ext}',
     // Match Electron's lproj directory names so the Dock reads the same names.
-    extraResources: [{ from: 'resources/macos', to: '.' }],
+    extraResources: [
+      { from: 'resources/macos', to: '.' },
+      { from: seedAppIconIcns, to: 'seedapp-icon.icns' },
+    ],
     extendInfo: {
       CFBundleDevelopmentRegion: 'en',
+      CFBundleDocumentTypes: [
+        {
+          CFBundleTypeName: 'MotusAI Seed Workbench App',
+          CFBundleTypeRole: 'Editor',
+          LSHandlerRank: 'Owner',
+          CFBundleTypeIconFile: 'seedapp-icon.icns',
+          LSItemContentTypes: ['com.motusai.seed.seedapp'],
+          CFBundleTypeExtensions: ['seedapp'],
+        },
+      ],
       UTExportedTypeDeclarations: [
         {
           UTTypeIdentifier: 'com.motusai.seed.seedapp',
           UTTypeDescription: 'MotusAI Seed Workbench App',
-          UTTypeConformsTo: ['public.zip-archive', 'public.data'],
+          UTTypeIconFile: 'seedapp-icon.icns',
+          UTTypeConformsTo: ['public.data'],
           UTTypeTagSpecification: {
             'public.filename-extension': ['seedapp'],
             'public.mime-type': ['application/x-motusai-seedapp'],
@@ -116,7 +124,19 @@ export default {
       { x: 372, y: 128, type: 'link', path: '/Applications' },
     ],
   },
-  win: { icon: appIconPng, target: ['nsis'], artifactName: 'MotusAI-Seed-${version}-win-${arch}.${ext}' },
+  win: {
+    icon: appIconPng,
+    target: ['nsis'],
+    artifactName: 'MotusAI-Seed-${version}-win-${arch}.${ext}',
+    fileAssociations: [
+      {
+        ext: 'seedapp',
+        name: 'MotusAISeed.WorkbenchApp',
+        description: 'MotusAI Seed Workbench App',
+        icon: seedAppIconIco,
+      },
+    ],
+  },
   nsis: {
     oneClick: true,
     perMachine: false,
@@ -134,6 +154,13 @@ export default {
     maintainer: 'MotusAI <dzj@enrich.ltd>',
     target: ['AppImage', 'deb'],
     artifactName: 'MotusAI-Seed-${version}-linux-${arch}.${ext}',
+    fileAssociations: [
+      {
+        ext: 'seedapp',
+        name: 'MotusAI Seed Workbench App',
+        mimeType: 'application/x-motusai-seedapp',
+      },
+    ],
   },
   // DEB's ${arch} expands to amd64; keep the shared release target as linux-x64.
   deb: { artifactName: `MotusAI-Seed-\${version}-${releasePlatform}.\${ext}` },

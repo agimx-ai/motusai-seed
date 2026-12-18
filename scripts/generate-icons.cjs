@@ -51,6 +51,67 @@ function iconComposerLogoSvg(appearance) {
   return `<svg width="1024" height="1024" viewBox="0 0 1024 1024" xmlns="http://www.w3.org/2000/svg"><image href="${logoDataUrl}" x="${logoOffset}" y="${logoOffset}" width="${logoSize}" height="${logoSize}"/></svg>`;
 }
 
+function seedAppDocumentIconSvg() {
+  const logoSvg = staticLogoSvg("light");
+  const logoDataUrl = `data:image/svg+xml;base64,${Buffer.from(logoSvg).toString("base64")}`;
+  // Folded-corner sheet + centered Bloub emblem + bold bottom SEEDAPP badge for crisp Finder/Explorer clarity at 16px-1024px.
+  return `<svg width="1024" height="1024" viewBox="0 0 1024 1024" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="sheetGrad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="100%" stop-color="#F2F4EE"/>
+    </linearGradient>
+    <linearGradient id="foldGrad" x1="0" y1="1" x2="1" y2="0">
+      <stop offset="0%" stop-color="#DFE3DA"/>
+      <stop offset="100%" stop-color="#F7F8F5"/>
+    </linearGradient>
+    <filter id="sheetShadow" x="-15%" y="-10%" width="130%" height="130%">
+      <feDropShadow dx="0" dy="22" stdDeviation="24" flood-color="#0F172A" flood-opacity="0.16"/>
+    </filter>
+    <filter id="foldShadow" x="-25%" y="-25%" width="150%" height="150%">
+      <feDropShadow dx="-6" dy="8" stdDeviation="8" flood-color="#0F172A" flood-opacity="0.12"/>
+    </filter>
+  </defs>
+  <g filter="url(#sheetShadow)">
+    <path d="M 212 56 H 652 L 868 272 V 912 A 56 56 0 0 1 812 968 H 212 A 56 56 0 0 1 156 912 V 112 A 56 56 0 0 1 212 56 Z" fill="url(#sheetGrad)" stroke="#0F172A" stroke-opacity="0.12" stroke-width="6"/>
+  </g>
+  <path d="M 652 56 V 216 A 56 56 0 0 0 708 272 H 868 Z" fill="url(#foldGrad)" filter="url(#foldShadow)"/>
+  <image href="${logoDataUrl}" x="312" y="224" width="400" height="400"/>
+  <rect x="244" y="716" width="536" height="126" rx="32" fill="#111114"/>
+  <text x="512" y="803" text-anchor="middle" fill="#FFFFFF" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="74" font-weight="700" letter-spacing="6">SEEDAPP</text>
+</svg>`;
+}
+
+function encodeIco(sourceImage, sizes = [16, 24, 32, 48, 64, 128, 256]) {
+  const images = sizes.map((size) => {
+    const png = sourceImage.resize({ width: size, height: size, quality: "best" }).toPNG();
+    return { size, png };
+  });
+  const headerSize = 6;
+  const dirEntrySize = 16;
+  let offset = headerSize + dirEntrySize * images.length;
+  const totalBytes = offset + images.reduce((sum, entry) => sum + entry.png.length, 0);
+  const buffer = Buffer.alloc(totalBytes);
+  buffer.writeUInt16LE(0, 0); // reserved
+  buffer.writeUInt16LE(1, 2); // type = ICO
+  buffer.writeUInt16LE(images.length, 4);
+  for (let i = 0; i < images.length; i += 1) {
+    const { size, png } = images[i];
+    const entryOffset = headerSize + i * dirEntrySize;
+    buffer.writeUInt8(size >= 256 ? 0 : size, entryOffset);
+    buffer.writeUInt8(size >= 256 ? 0 : size, entryOffset + 1);
+    buffer.writeUInt8(0, entryOffset + 2);
+    buffer.writeUInt8(0, entryOffset + 3);
+    buffer.writeUInt16LE(1, entryOffset + 4);
+    buffer.writeUInt16LE(32, entryOffset + 6);
+    buffer.writeUInt32LE(png.length, entryOffset + 8);
+    buffer.writeUInt32LE(offset, entryOffset + 12);
+    png.copy(buffer, offset);
+    offset += png.length;
+  }
+  return buffer;
+}
+
 function trayTemplateSvg() {
   const lightSvg = staticLogoSvg("light");
   const eyeMatch = lightSvg.match(/<g\s+fill="[^"]+">([\s\S]*?)<\/g>\s*<\/svg>/i);
@@ -214,7 +275,14 @@ async function generate() {
       trayOpaqueSvg("dark"),
       true,
     );
+    const seedAppImage = await renderSvg(
+      window,
+      seedAppDocumentIconSvg(),
+      true,
+    );
     writeFileSync(join(appDirectory, "app-icon.png"), image.toPNG());
+    writeFileSync(join(appDirectory, "seedapp-icon.png"), seedAppImage.toPNG());
+    writeFileSync(join(appDirectory, "seedapp-icon.ico"), encodeIco(seedAppImage));
     rmSync(join(appDirectory, "tray-icon.png"), { force: true });
     writeFileSync(
       join(appDirectory, "tray-iconTemplate.png"),
@@ -248,7 +316,9 @@ async function generate() {
         join(tmpdir(), "motusai-seed-icon-"),
       );
       const iconsetDirectory = join(temporaryDirectory, "app-icon.iconset");
+      const seedAppIconsetDirectory = join(temporaryDirectory, "seedapp-icon.iconset");
       mkdirSync(iconsetDirectory);
+      mkdirSync(seedAppIconsetDirectory);
       try {
         writeIconset(image, iconsetDirectory);
         execFileSync(
@@ -259,6 +329,18 @@ async function generate() {
             "-o",
             join(appDirectory, "app-icon.icns"),
             iconsetDirectory,
+          ],
+          { stdio: "inherit" },
+        );
+        writeIconset(seedAppImage, seedAppIconsetDirectory);
+        execFileSync(
+          "/usr/bin/iconutil",
+          [
+            "-c",
+            "icns",
+            "-o",
+            join(appDirectory, "seedapp-icon.icns"),
+            seedAppIconsetDirectory,
           ],
           { stdio: "inherit" },
         );
