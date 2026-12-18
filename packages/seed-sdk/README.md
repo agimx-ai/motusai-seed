@@ -1881,8 +1881,8 @@ npx seed-workbench pack my-app ./dist/my-app.seedapp
 2. 初始化后会自动生成工作区根文档 `AGENTS.md` 与 `_runtime/` 目录（包含 `workbench-react.d.ts`、`workbench-sdk.d.ts`、`workbench-ui.d.ts`、`ui-catalog.md`、`data-catalog.md`）。**请先完整阅读 `AGENTS.md` 和 `_runtime/` 契约再修改代码**。
 3. **沙箱导入约束**：
    - 前端微应用代码（`apps/<appId>/*.tsx`、`components/*.tsx`）运行在受控浏览器沙箱中，应从预置模块导入：
-     - 统一数据与运行能力：`@workbench/sdk`（`useItems`、`useItemMutation`、`useFunction`、`useFileUpload`、`useAsset`、`useLocalPref`、`edge`、`useWorkbenchCopilot`、`useWorkbenchContext`、`useWorkbenchAction`、`useWorkbenchBadge`、`setWorkbenchBadge`、`clearWorkbenchBadge`、`toast`、`getLocale`、`onLocaleChange`、`useLocale`）
-     - 界面组件与图表：`@workbench/ui`（`WorkbenchPage`、`PageHeader`、`Button`、`Input`、`Select`、`Checkbox`、`Combobox`、`DatePicker`、`DataTable`、`Pagination`、`Dialog`、`AlertDialog`、`BarChart`、`LineChart`、`PieChart`、`StatusBadge` 等）
+     - 统一数据与运行能力：`@workbench/sdk`（`useItems`、`useItemMutation`、`useFunction`、`useFileUpload`、`useAsset`、`previewAsset`、`useLocalPref`、`edge`、`useWorkbenchCopilot`、`useWorkbenchContext`、`useWorkbenchAction`、`useWorkbenchBadge`、`setWorkbenchBadge`、`clearWorkbenchBadge`、`toast`、`getLocale`、`onLocaleChange`、`useLocale`）
+     - 界面组件与图表：`@workbench/ui`（`WorkbenchPage`、`PageHeader`、`Button`、`Input`、`Select`、`Checkbox`、`Combobox`、`DatePicker`、`DataTable`、`Pagination`、`Dialog`、`AlertDialog`、`BarChart`、`LineChart`、`PieChart`、`StatusBadge`、`AssetPreview` 等）
      - 其他预置库：`react`、`react-dom`、`lucide-react`、`zod`、`i18next`、`react-i18next`
      - **禁止**在前端使用已废弃的旧钩子（`useTableQuery`、`useTableMutation`、`useDatasetQuery`、`useCloudCollection`、`useKvState`），也禁止直接 `import` `functions/` 下文件、导入 `@motus-ai/seed-sdk`、`node:*` 或 Node 原生包。
    - **服务端云函数（按需存在）**：`apps/<appId>/functions/<slug>/`（含 `index.ts`、子模块与可选 `function.json`）使用 `defineEdgeExtension`（导入自 `@motus-ai/edge-function-sdk`，在 Edge Worker+VM 隔离沙箱内执行 `endpoints` / `hooks` / `schedules`）；会被 `verifyWorkbenchApp` 统一做 TypeScript 严格检查，但**排除出**浏览器前端 Bundle 与 Tailwind CSS 扫描，前端统一通过 `useFunction(functionKey, action?)` 或 `edge.functions.invoke(...)` 调用。平台默认授予弹性算力（`300s` 超时 / `512 MB` 堆内存 / `10,000` 次数据调用）与默认开放的企业通知（`ctx.notify`）、侧边栏角标推送（`ctx.badge`）；外部 HTTP 请求（`ctx.http.fetch`）统一受 Edge 管理台「云函数 → 出网白名单」企业全局域名白名单管控（支持精确域名、`host:port` 与 `*.domain.com`，自动拦截云元数据地址）。
@@ -2022,6 +2022,208 @@ useWorkbenchAction<{ protectCustomers?: string[] }>({
   - `starterPrompts` 芯片的 `prompt` 与 `presentation.title` 应使用终端用户可读的纯业务语言，避免包含内部动作 ID、函数名或英文枚举值。
   - `metrics` 的 `polarity` 支持 `'lower-is-better'`（下降变绿、上升变红）、`'higher-is-better'` 与 `'neutral'`。
   - `actions` 点击后不经过 LLM 往返，直接零延迟触发对应已注册的 `useWorkbenchAction`（支持 `'primary' | 'secondary' | 'destructive'` 样式）。
+
+### 工作台统一附件预览（`previewAsset` 与 `<AssetPreview />`）
+
+工作台微应用运行在无 `allow-same-origin` 的隔离沙箱内，浏览器内置 PDF 插件会拦截 `<iframe src="blob:null/..." />` 导致白屏；同时微应用也不应各自打包 `pdfjs-dist`、`xlsx` 或 `docx-preview` 等重型解析库。平台为此提供**离线内置、引擎按需分块加载、Seed 桌面端与 Edge Web 播放器同构一致**的统一附件预览体系：
+
+- **命令式全屏画廊弹窗**：`@workbench/sdk` 的 `previewAsset(input, options?)`（由宿主原生窗体承载，支持多附件切换、详情抽屉、禁止下载与审批回调）。
+- **页面内嵌容器组件**：`@workbench/ui` 的 `<AssetPreview source={...} />`（支持双栏/表单常驻预览、窄栏自动双行工具栏与一键全屏放大进 `previewAsset`）。
+- **禁止模式**：严禁再使用 `<iframe src={blobUrl} />` 预览 PDF，也不要为纯预览目的自行安装 `pdfjs-dist` / `xlsx` / `docx-preview`。
+
+#### 支持格式与核心能力
+
+| 格式类别 | 识别后缀 / MIME 示例 | 内置渲染能力 |
+| --- | --- | --- |
+| PDF 文档 | `.pdf` / `application/pdf` | HiDPI Canvas 懒渲染、页码跳转、缩放、适宽自适应（零横向溢出）、90° 旋转、内置 CJK CMap |
+| Word 文档 | `.docx`（旧 `.doc` 降级下载卡片） | `docx-preview` 分页还原、容器窄化自动缩放居中、零横向滚动条与尾端留白 |
+| 电子表格 | `.xlsx` / `.xls` / `.xlsm` / `.xlsb` / `.ods` / `.csv` / `.tsv` | 多工作表 Tab 切换、合并单元格、单元格关键字过滤、400 行渐进加载、UTF-8 / GB18030 智能解码 |
+| 图片 | `.png` / `.jpg` / `.jpeg` / `.webp` / `.gif` / `.svg` / `.bmp` / `.avif` | 滚轮缩放、抓手拖拽平移、`1:1` / 适应画布、90° 旋转、棋盘格底纹 |
+| 音视频 | `.mp3` / `.wav` / `.m4a` / `.mp4` / `.webm` / `.mov` | 原生播放器；设 `allowDownload: false` 时自动启用 `nodownload` 与右键禁令 |
+| 文档与代码 | `.md` / `.json` / 代码后缀 / `.txt` / `.log` | 安全纯 React Markdown 渲染（无 `dangerouslySetInnerHTML`）、JSON 自动格式化、行号与自动换行切换、受控复制 |
+| 水印与详情抽屉 | 全格式通用 | 分表面自适应水印（PDF/DOCX 白纸固定深色墨迹在暗黑模式清晰可见；图片带浅色描边；表格/文本跟随前景色），详情抽屉展示双语友好格式名及原始 MIME 悬停提示 |
+
+#### 示例 1：宿主全屏弹窗 + 多附件画廊 + 审批动作回写（`previewAsset`）
+
+支持同时传入三种来源（Edge 托管文件 `{ kind: 'file', fileId }`、只读企业数据集附件 `{ kind: 'dataset', datasetId, recordId, field }`、内存二进制 `{ kind: 'blob', blob, filename, mimeType }`）：
+
+```tsx
+import { previewAsset, toast } from '@workbench/sdk';
+
+async function openApprovalGallery(
+  fileId: string,
+  datasetRowId: string,
+  generatedXlsxBytes: Uint8Array,
+  onApprove: (itemId: string) => Promise<void>,
+  onReject: (itemId: string) => Promise<void>,
+) {
+  const handle = await previewAsset(
+    [
+      {
+        kind: 'file',
+        fileId,
+        id: 'att-1',
+        filename: '保密协议.pdf',
+        title: '保密协议.pdf',
+        subtitle: 'AGR-2026-0418 · 法务部',
+        badges: [{ label: '待审批', tone: 'warning' }],
+        metadata: [
+          { label: '单号', value: 'AGR-2026-0418' },
+          { label: '提交人', value: '林予安' },
+        ],
+        initialPage: 1,
+      },
+      {
+        kind: 'dataset',
+        datasetId: 'supplier_certificates',
+        recordId: datasetRowId,
+        field: 'license_attachment',
+        filename: '供应商准入说明.docx',
+        badges: [{ label: '企业数据集', tone: 'info' }],
+      },
+      {
+        kind: 'blob',
+        blob: generatedXlsxBytes,
+        filename: '项目报价单.xlsx',
+        mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        initialSheet: '报价总览',
+      },
+    ],
+    {
+      initialIndex: 0,
+      allowDownload: false, // 隐藏下载/复制按钮，仅允许在线审阅
+      watermark: '内部审阅 · 严禁外传',
+      actions: [
+        { id: 'approve', label: '审批通过', variant: 'primary' },
+        { id: 'reject', label: '退回修改', variant: 'secondary' },
+      ],
+      onAction: async (actionId, ctx) => {
+        const targetId = String(ctx.item.id ?? ctx.index);
+        if (actionId === 'approve') {
+          await onApprove(targetId);
+          toast.success(`${ctx.item.filename ?? '当前附件'} 已通过`);
+          await ctx.close(); // 主动关闭不会触发错误提示
+          return;
+        }
+        if (actionId === 'reject') {
+          await onReject(targetId);
+          if (ctx.index < 2) {
+            await ctx.setIndex(ctx.index + 1); // 跳转到下一份继续审阅
+          } else {
+            await ctx.close();
+          }
+        }
+      },
+      onIndexChange: (nextIndex) => {
+        console.log('switched to attachment index:', nextIndex);
+      },
+    },
+  );
+
+  // 可通过 handle.setIndex(1) / handle.close() 从外部控制，或等待弹窗关闭
+  await handle.closed;
+}
+```
+
+#### 示例 2：分栏常驻内嵌预览 + 一键全屏放大（`<AssetPreview />`）
+
+当容器宽度低于 `840px`（如双栏右侧或编辑态分栏）时，`<AssetPreview />` 顶部自动切换为双行紧凑工具栏；点击右上角放大按钮可无缝在 `previewAsset` 全屏窗中打开同一份附件与操作按钮：
+
+```tsx
+import { useState } from 'react';
+import {
+  AssetPreview,
+  SplitExplorer,
+  SplitExplorerItem,
+  SplitExplorerMain,
+  SplitExplorerSidebar,
+  StatusBadge,
+} from '@workbench/ui';
+import { toast, type PreviewAssetInput } from '@workbench/sdk';
+
+type DocRow = {
+  id: string;
+  filename: string;
+  code: string;
+  owner: string;
+  status: 'pending' | 'approved';
+  source: PreviewAssetInput;
+};
+
+export function AttachmentSplitReviewer({ initialRows }: { initialRows: DocRow[] }) {
+  const [rows, setRows] = useState(initialRows);
+  const [selectedId, setSelectedId] = useState(rows[0]?.id ?? '');
+  const active = rows.find((r) => r.id === selectedId) ?? rows[0];
+
+  const markApproved = async (id: string) => {
+    setRows((prev) => prev.map((r) => (r.id === id ? { ...r, status: 'approved' } : r)));
+    toast.success('已完成审阅确认');
+  };
+
+  return (
+    <SplitExplorer sidebarWidth="296px">
+      <SplitExplorerSidebar>
+        {rows.map((row) => (
+          <SplitExplorerItem
+            key={row.id}
+            active={row.id === active?.id}
+            onClick={() => setSelectedId(row.id)}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="truncate font-medium">{row.filename}</span>
+              <StatusBadge status={row.status === 'approved' ? 'success' : 'pending'} />
+            </div>
+            <div className="text-xs text-muted-foreground">
+              {row.code} · {row.owner}
+            </div>
+          </SplitExplorerItem>
+        ))}
+      </SplitExplorerSidebar>
+
+      <SplitExplorerMain>
+        {active && (
+          <AssetPreview
+            source={active.source}
+            title={active.filename}
+            subtitle={`${active.code} · ${active.owner}`}
+            badges={[
+              {
+                label: active.status === 'approved' ? '已通过' : '待审批',
+                tone: active.status === 'approved' ? 'success' : 'warning',
+              },
+            ]}
+            metadata={[
+              { label: '单号', value: active.code },
+              { label: '提交人', value: active.owner },
+            ]}
+            allowDownload={false}
+            watermark="内部审阅"
+            actions={[
+              {
+                id: 'approve',
+                label: '审批通过',
+                variant: 'primary',
+                disabled: active.status === 'approved',
+              },
+            ]}
+            onAction={async (actionId) => {
+              if (actionId === 'approve') await markApproved(active.id);
+            }}
+            showExpandButton
+            height={520}
+          />
+        )}
+      </SplitExplorerMain>
+    </SplitExplorer>
+  );
+}
+```
+
+#### 示例 3：文件上传后即时预览与 `useAsset` 使用边界
+
+- **`useFileUpload` 上传后直接预览**：上传返回的 `{ fileId, filename, mimeType }` 可直接构造成 `{ kind: 'file', fileId, filename, mimeType }` 传给 `previewAsset` 或 `<AssetPreview />`；若上传前需要先预览本地选中的 `File`，可直接传 `{ kind: 'blob', blob: file, filename: file.name, mimeType: file.type }`。
+- **`useAsset` 的定位**：仅用于小图缩略图（`<img src={url} />`）、下载按钮或需要自行解析二进制内容的特殊场景；文档/表格/音视频阅读一律优先使用 `previewAsset` 与 `<AssetPreview />`。
+- **限制与规范**：单次画廊最多 `100` 个条目（`PREVIEW_ASSET_MAX_ITEMS`），单个内存 `blob` 最大 `50 MB`（`PREVIEW_ASSET_MAX_BLOB_BYTES`）；每个条目最多 `12` 个徽章、`40` 条详情字段与 `8` 个动作按钮；重复调用 `previewAsset` 会平滑替换为最新会话。
 
 ### Node.js 编程接口（`@motus-ai/seed-sdk/workbench/tools`）
 

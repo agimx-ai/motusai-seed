@@ -37,6 +37,7 @@ description: 在 Codex 或其他外部编程助手中，通过原生文件编辑
 - 需要引入其他纯浏览器 npm 依赖（如 `echarts`、`xlsx`、`dayjs`、`@xyflow/react`、`@dnd-kit/core` 等）时，**必须先调用 `seed_workbench_install_packages({ appId, packages })`**，由 Seed 自动解析安装并写入 `meta.json`。禁止手改 `meta.json` 的 `dependencies` 猜测版本号，也不要在 `stagingDir` 内手动执行 `npm install`。
 - 严禁导入 `node:*`、Node 原生模块、调用 `require()`、读取 `process.env` 或访问 `window.motusSeed`。
 - 严禁使用浏览器阻塞弹窗（`alert`、`confirm`、`prompt` 在 Electron iframe 中会静默失效），请改用 `@workbench/ui` 的 `Dialog`、`AlertDialog` 或 `toast`。
+- **附件预览统一入口**：点击全屏弹窗、多附件画廊、防下载或审批动作回调请调用 `@workbench/sdk` 的 `previewAsset`；双栏常驻或表单内嵌预览请使用 `@workbench/ui` 的 `<AssetPreview />`（内置 PDF、Word `.docx`、Excel/CSV、图片、音视频、Markdown 与代码渲染）。**严禁使用 `<iframe src={blobUrl} />` 预览 PDF，也不要为纯预览安装 `pdfjs-dist`、`xlsx` 或 `docx-preview`。**
 - 界面可见文案应全部通过 `locales/*.json` 与 `react-i18next`（`useTranslation`）接入多语言。
 
 ### 四、编译校验、视觉核验与本地发布

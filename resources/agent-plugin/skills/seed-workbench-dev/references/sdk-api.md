@@ -16,8 +16,57 @@
 ## 二、云函数调用、文件上传与安全资源
 
 - **`useFunction<TInput, TOutput>(functionKey, action?)`**：调用 Edge 云函数端点，返回 `{ run, cancel, busy, progress, progressMessage, runId, data, error }`（同时支持同步结果与异步任务进度轮询及取消）。
-- **`useFileUpload()`**：上传文件到 Edge 托管存储（`upload(file)` 返回文件描述与访问标识）。
-- **`useAsset(assetRef, { enabled })` / `fetchDatasetAsset(...)`**：安全获取带短期鉴权的本地 `blob:` 地址，用于展示图片、PDF 或触发附件下载。
+- **`useFileUpload()`**：上传文件到 Edge 托管存储（`upload(file)` 返回文件描述与访问标识 `{ fileId, filename, mimeType, size }`）。
+- **`useAsset(assetRef, { enabled })` / `fetchDatasetAsset(...)`**：仅用于小图缩略图（`<img src={url} />`）、下载按钮或自定义二进制读取（**禁止用于 `<iframe src={blobUrl} />` 预览 PDF**）。
+- **`previewAsset(input, options?)`**：在宿主原生全屏弹窗中安全预览单个或多个附件，支持 PDF、`.docx`、`.xlsx`/`.xls`/`.csv`、图片、音视频、Markdown、JSON 与代码文本，微应用无需安装任何解析依赖。
+  - **支持 3 种输入来源（单次最多 `100` 项）**：
+    - 托管文件：`{ kind: 'file', fileId, ...meta }`
+    - 企业只读数据集附件：`{ kind?: 'dataset', datasetId, recordId, field, ...meta }`
+    - 本地/内存二进制：`{ kind: 'blob', blob, filename, mimeType?, ...meta }`（单个 `blob` 上限 `50 MB`）
+  - **可配置项（条目级与会话级均可设置）**：`title`、`subtitle`、`badges`（最多 12 项）、`metadata`（最多 40 项，系统自动追加带原始 MIME 悬停提示的双语友好格式名）、`allowDownload`（设为 `false` 时隐藏下载与复制控件并禁用媒体下载）、`watermark`（按 PDF/DOCX 白纸、图片与深浅主题自动适配墨迹）、`initialPage`、`initialSheet`、`actions`（最多 8 个）、`onAction(actionId, { index, item, close, setIndex })`、`onIndexChange`、`onClose`。
+  - **返回控制句柄 `PreviewAssetHandle`**：`{ sessionId, close(), setIndex(index), closed }`。
+  ```tsx
+  import { previewAsset, toast } from '@workbench/sdk';
+
+  const handle = await previewAsset(
+    [
+      {
+        kind: 'file',
+        fileId: 'file_01',
+        id: 'doc-1',
+        filename: '保密协议.pdf',
+        subtitle: 'AGR-2026-0418 · 法务部',
+        badges: [{ label: '待审批', tone: 'warning' }],
+        metadata: [{ label: '提交人', value: '林予安' }],
+        initialPage: 1,
+      },
+      {
+        kind: 'blob',
+        blob: xlsxBytes,
+        filename: '项目报价单.xlsx',
+        initialSheet: '报价总览',
+      },
+    ],
+    {
+      allowDownload: false,
+      watermark: '内部审阅 · 严禁外传',
+      actions: [
+        { id: 'approve', label: '审批通过', variant: 'primary' },
+        { id: 'reject', label: '退回修改', variant: 'secondary' },
+      ],
+      onAction: async (actionId, ctx) => {
+        if (actionId === 'approve') {
+          await submitApproval(ctx.item.id);
+          toast.success('已审批通过');
+          await ctx.close();
+        } else if (actionId === 'reject') {
+          await submitRejection(ctx.item.id);
+          await ctx.setIndex(1);
+        }
+      },
+    },
+  );
+  ```
 
 ## 三、界面偏好、业务助手集成与宿主能力
 

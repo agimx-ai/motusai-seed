@@ -17,3 +17,42 @@
 - **弹窗与二次确认**：使用 `@workbench/ui` 的 `Dialog` / `AlertDialog`，严禁调用 `window.alert()`、`window.confirm()` 或 `window.prompt()`。
 - **工具栏对齐**：同一行工具栏内的按钮、输入框、下拉框请保持一致尺寸档位（统一 `xs` `h-7`、`sm` `h-8` 或 `default` `h-9`）。
 - **图标规范**：仅从 `lucide-react` 导入真实存在的图标名（不确定时可查阅 `<runtimeDir>/workbench-react.d.ts`）。
+
+## 三、统一附件内嵌预览（`<AssetPreview />`）
+
+工作台沙箱内禁止用 `<iframe src={blobUrl} />` 预览 PDF（浏览器内置 PDF 查看器会被隔离沙箱拦截白屏）。若要在页面双栏右侧或表单详情内常驻预览附件，请直接使用 `@workbench/ui` 的 `<AssetPreview />`：
+
+- **内置全格式引擎**：离线按需加载渲染 PDF、Word（`.docx`）、Excel/CSV/TSV、图片、音视频、Markdown、JSON、代码与纯文本；无需工作台自行安装 `pdfjs-dist` / `xlsx` / `docx-preview`。
+- **自适应工具栏**：宽度 `< 840px` 自动切换为「标题+动作」+「控制栏」双行排布，`< 500px` 自动紧凑排版；开启 `showExpandButton`（默认 `true`）时，点击右上角放大按钮可无缝在 `@workbench/sdk` 的 `previewAsset` 全屏窗中打开同一附件。
+- **常用 Props**：`source`（`file` / `dataset` / `blob`）、`title`、`subtitle`、`badges`、`metadata`、`allowDownload`、`watermark`、`initialPage`、`initialSheet`、`actions`、`onAction`、`showExpandButton`、`height`、`className`。
+
+```tsx
+import { AssetPreview, SplitExplorer, SplitExplorerItem, SplitExplorerMain, SplitExplorerSidebar } from '@workbench/ui';
+import { type PreviewAssetInput } from '@workbench/sdk';
+
+<SplitExplorer sidebarWidth="296px">
+  <SplitExplorerSidebar>
+    {items.map((item) => (
+      <SplitExplorerItem key={item.id} active={item.id === active.id} onClick={() => setActiveId(item.id)}>
+        {item.filename}
+      </SplitExplorerItem>
+    ))}
+  </SplitExplorerSidebar>
+  <SplitExplorerMain>
+    <AssetPreview
+      source={active.source as PreviewAssetInput}
+      title={active.filename}
+      subtitle={`${active.code} · ${active.owner}`}
+      badges={[{ label: active.statusLabel, tone: 'warning' }]}
+      allowDownload={false}
+      watermark="内部审阅"
+      actions={[{ id: 'approve', label: '审批通过', variant: 'primary' }]}
+      onAction={async (actionId) => {
+        if (actionId === 'approve') await handleApprove(active.id);
+      }}
+      showExpandButton
+      height={520}
+    />
+  </SplitExplorerMain>
+</SplitExplorer>
+```
