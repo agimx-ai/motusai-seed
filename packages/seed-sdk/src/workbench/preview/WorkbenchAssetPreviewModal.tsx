@@ -313,17 +313,14 @@ export function WorkbenchAssetPreviewModal({
       aria-modal="true"
       aria-label={activeTitle || (isZh ? '附件预览' : 'Attachment Preview')}
       data-slot="workbench-asset-preview-modal"
-      className="fixed inset-0 z-[1200] flex items-center justify-center bg-black/55 p-3 backdrop-blur-[6px] sm:p-5 dark:bg-black/70"
+      className="fixed inset-0 z-[1200] flex items-center justify-center bg-black/55 p-12 backdrop-blur-[6px] sm:p-[52px] dark:bg-black/70"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) {
           onClose();
         }
       }}
     >
-      <div
-        className="flex h-[min(90vh,880px)] w-[min(95vw,1320px)] flex-col overflow-hidden rounded-[18px] border border-border/50 bg-card text-foreground shadow-2xl"
-        style={{ width: 'min(95vw, 1320px)', height: 'min(90vh, 880px)' }}
-      >
+      <div className="flex h-full max-h-[880px] w-full max-w-[1320px] flex-col overflow-hidden rounded-[18px] border border-border/50 bg-card text-foreground shadow-2xl">
         {/* Top Toolbar */}
         <header className="flex shrink-0 flex-wrap items-center justify-between gap-3 bg-card px-4 py-2.5">
           {/* Left: File identity, title, badges, item index */}
