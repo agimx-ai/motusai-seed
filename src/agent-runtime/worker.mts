@@ -237,6 +237,8 @@ async function executeOperation(operation: BuiltinAgentOperation, signal: AbortS
           model: profile.model,
           base_url: profile.base_url,
           has_api_key: Boolean(profile.api_key),
+          ...(profile.context_window !== undefined ? { context_window: profile.context_window } : {}),
+          ...(profile.max_output_tokens !== undefined ? { max_output_tokens: profile.max_output_tokens } : {}),
         }));
       const snapshot: BuiltinAgentSettingsSnapshot = {
         models: listAvailableModels(brainConfig, runtime, hostedModels),
@@ -261,6 +263,8 @@ async function executeOperation(operation: BuiltinAgentOperation, signal: AbortS
           model: entry.model.trim(),
           base_url: (entry.base_url ?? '').trim(),
           api_key: entry.api_key !== undefined ? entry.api_key.trim() : existing?.api_key || '',
+          ...(entry.context_window !== undefined ? { context_window: entry.context_window } : {}),
+          ...(entry.max_output_tokens !== undefined ? { max_output_tokens: entry.max_output_tokens } : {}),
         };
       });
       const defaultProfileId = operation.default_profile_id?.trim() || preferredDefaultId;

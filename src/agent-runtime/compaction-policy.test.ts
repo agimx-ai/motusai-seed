@@ -25,4 +25,69 @@ describe('compaction policy extension', () => {
     handlers.get('session_before_compact')?.(compactEvent);
     expect(compactEvent.preparation.settings.reserveTokens).toBe(defaultCompactionPolicy.summaryReserveTokens);
   });
+
+  it('circuit-breaks repeated threshold compaction failures while never blocking overflow or manual compactions', () => {
+    const settings = SettingsManager.inMemory({ compaction: { enabled: true } });
+    const handlers = new Map<string, (event: any, ctx?: any) => any>();
+    const pi = {
+      on(event: string, handler: (event: any, ctx?: any) => any) {
+        handlers.set(event, handler);
+      },
+    } as any;
+    let currentTime = 10_000;
+
+    createCompactionPolicyExtension(settings, {
+      ...defaultCompactionPolicy,
+      maxConsecutiveThresholdFailures: 2,
+      thresholdFailureCooldownMs: 300_000,
+      now: () => currentTime,
+    })(pi);
+
+    handlers.get('session_start')?.({}, { model: { contextWindow: 128_000 } });
+
+    // Aborted compaction does not count toward failure threshold
+    handlers.get('session_compact_failed')?.({ reason: 'threshold', aborted: true });
+    expect(handlers.get('session_before_compact')?.({
+      reason: 'threshold',
+      preparation: { settings: { reserveTokens: 16_384 } },
+    })).toBeUndefined();
+
+    // Two consecutive non-aborted threshold failures trigger cooldown
+    handlers.get('session_compact_failed')?.({ reason: 'threshold', aborted: false, errorMessage: 'length' });
+    expect(handlers.get('session_before_compact')?.({
+      reason: 'threshold',
+      preparation: { settings: { reserveTokens: 16_384 } },
+    })).toBeUndefined();
+
+    handlers.get('session_compact_failed')?.({ reason: 'threshold', aborted: false, errorMessage: 'length' });
+    expect(handlers.get('session_before_compact')?.({
+      reason: 'threshold',
+      preparation: { settings: { reserveTokens: 16_384 } },
+    })).toEqual({ cancel: true });
+
+    // Overflow and manual compactions remain allowed during cooldown
+    const overflowEvent = { reason: 'overflow', preparation: { settings: { reserveTokens: 16_384 } } };
+    expect(handlers.get('session_before_compact')?.(overflowEvent)).toBeUndefined();
+    expect(overflowEvent.preparation.settings.reserveTokens).toBe(defaultCompactionPolicy.summaryReserveTokens);
+
+    const manualEvent = { reason: 'manual', preparation: { settings: { reserveTokens: 16_384 } } };
+    expect(handlers.get('session_before_compact')?.(manualEvent)).toBeUndefined();
+
+    // After cooldown expires, one probe is allowed and re-opens circuit if it fails again
+    currentTime += 300_001;
+    const probeEvent = { reason: 'threshold', preparation: { settings: { reserveTokens: 16_384 } } };
+    expect(handlers.get('session_before_compact')?.(probeEvent)).toBeUndefined();
+    handlers.get('session_compact_failed')?.({ reason: 'threshold', aborted: false, errorMessage: 'length' });
+    expect(handlers.get('session_before_compact')?.({
+      reason: 'threshold',
+      preparation: { settings: { reserveTokens: 16_384 } },
+    })).toEqual({ cancel: true });
+
+    // Successful compaction or model switch resets failure tracking
+    handlers.get('session_compact')?.({});
+    expect(handlers.get('session_before_compact')?.({
+      reason: 'threshold',
+      preparation: { settings: { reserveTokens: 16_384 } },
+    })).toBeUndefined();
+  });
 });

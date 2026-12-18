@@ -49,9 +49,9 @@
   },
   "dependencies": {
     "@ai-sdk/react": "^4.0.188",
-    "@earendil-works/pi-agent-core": "^1.6.1",
-    "@earendil-works/pi-ai": "^1.6.1",
-    "@earendil-works/pi-coding-agent": "^1.6.1",
+    "@earendil-works/pi-agent-core": "^1.10.0",
+    "@earendil-works/pi-ai": "^1.10.0",
+    "@earendil-works/pi-coding-agent": "^1.10.0",
     "@lobehub/icons-static-svg": "1.102.0",
     "@modelcontextprotocol/server": "^2.0.0",
     "@motus-ai/seed-sdk": "file:packages/seed-sdk",

@@ -66,6 +66,8 @@ export function AgentSettingsPage({
   const [draftModel, setDraftModel] = useState('');
   const [draftBaseUrl, setDraftBaseUrl] = useState('');
   const [draftApiKey, setDraftApiKey] = useState('');
+  const [draftContextWindow, setDraftContextWindow] = useState('');
+  const [draftMaxOutputTokens, setDraftMaxOutputTokens] = useState('');
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -154,10 +156,24 @@ export function AgentSettingsPage({
     }
   };
 
+  const parseOptionalPositiveInt = (raw: string, min: number, max: number): number | null | undefined => {
+    const trimmed = raw.trim();
+    if (!trimmed) return undefined;
+    if (!/^\d+$/.test(trimmed)) return null;
+    const parsed = Number(trimmed);
+    return Number.isSafeInteger(parsed) && parsed >= min && parsed <= max ? parsed : null;
+  };
+
   const handleAddCustomModel = async () => {
     if (!snapshot) return;
     if (!draftModel.trim() || !draftApiKey.trim()) {
       toast.error(t('agentSettings.customModelIncomplete'));
+      return;
+    }
+    const parsedContextWindow = parseOptionalPositiveInt(draftContextWindow, 4_096, 10_000_000);
+    const parsedMaxOutputTokens = parseOptionalPositiveInt(draftMaxOutputTokens, 256, 1_000_000);
+    if (parsedContextWindow === null || parsedMaxOutputTokens === null) {
+      toast.error(t('agentSettings.customModelLimitsInvalid'));
       return;
     }
     setBusyAction('save-custom');
@@ -167,6 +183,8 @@ export function AgentSettingsPage({
         provider: item.provider,
         model: item.model,
         base_url: item.base_url,
+        ...(item.context_window !== undefined ? { context_window: item.context_window } : {}),
+        ...(item.max_output_tokens !== undefined ? { max_output_tokens: item.max_output_tokens } : {}),
       }));
       const nextId = `custom-${Date.now().toString(36)}`;
       await window.motusSeed.agentSaveCustomModels({
@@ -178,6 +196,8 @@ export function AgentSettingsPage({
             model: draftModel.trim(),
             base_url: draftBaseUrl.trim(),
             api_key: draftApiKey.trim(),
+            ...(parsedContextWindow !== undefined ? { context_window: parsedContextWindow } : {}),
+            ...(parsedMaxOutputTokens !== undefined ? { max_output_tokens: parsedMaxOutputTokens } : {}),
           },
         ],
         default_profile_id: snapshot.default_model_profile_id || nextId,
@@ -185,6 +205,8 @@ export function AgentSettingsPage({
       setDraftModel('');
       setDraftBaseUrl('');
       setDraftApiKey('');
+      setDraftContextWindow('');
+      setDraftMaxOutputTokens('');
       setAddingCustom(false);
       await load();
       toast.success(t('notifications.settingUpdated'));
@@ -206,6 +228,8 @@ export function AgentSettingsPage({
           provider: item.provider,
           model: item.model,
           base_url: item.base_url,
+          ...(item.context_window !== undefined ? { context_window: item.context_window } : {}),
+          ...(item.max_output_tokens !== undefined ? { max_output_tokens: item.max_output_tokens } : {}),
         }));
       await window.motusSeed.agentSaveCustomModels({
         profiles: remaining,
@@ -460,6 +484,26 @@ export function AgentSettingsPage({
                   onChange={(event) => setDraftBaseUrl(event.target.value)}
                 />
               </div>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <Input
+                  type="number"
+                  min={4096}
+                  max={10000000}
+                  className="h-9 text-[13px]"
+                  placeholder={t('agentSettings.contextWindowPlaceholder')}
+                  value={draftContextWindow}
+                  onChange={(event) => setDraftContextWindow(event.target.value)}
+                />
+                <Input
+                  type="number"
+                  min={256}
+                  max={1000000}
+                  className="h-9 text-[13px]"
+                  placeholder={t('agentSettings.maxOutputTokensPlaceholder')}
+                  value={draftMaxOutputTokens}
+                  onChange={(event) => setDraftMaxOutputTokens(event.target.value)}
+                />
+              </div>
               <div className="flex justify-end gap-2">
                 <Button variant="ghost" size="sm" onClick={() => setAddingCustom(false)}>
                   {t('common.cancel')}
@@ -475,11 +519,21 @@ export function AgentSettingsPage({
               </div>
             </div>
           )}
-          {(snapshot?.custom_profiles ?? []).map((profile) => (
+          {(snapshot?.custom_profiles ?? []).map((profile) => {
+            const limitParts = [
+              profile.context_window !== undefined
+                ? t('agentSettings.contextWindowSummary', { count: profile.context_window })
+                : null,
+              profile.max_output_tokens !== undefined
+                ? t('agentSettings.maxOutputTokensSummary', { count: profile.max_output_tokens })
+                : null,
+            ].filter(Boolean);
+            const description = [profile.base_url || t('agentSettings.customModelConfigured'), ...limitParts].join(' · ');
+            return (
             <SettingsRow
               key={profile.id}
               title={`${profile.model} (${profile.provider})`}
-              description={profile.base_url || t('agentSettings.customModelConfigured')}
+              description={description}
               action={
                 <Button
                   variant="ghost"
@@ -496,7 +550,8 @@ export function AgentSettingsPage({
                 </Button>
               }
             />
-          ))}
+            );
+          })}
         </div>
       </section>
 

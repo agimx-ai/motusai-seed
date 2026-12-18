@@ -637,6 +637,35 @@ export function extractDeferredToolMetadata(descriptors: readonly DynamicAgentTo
     }));
 }
 
+/**
+ * In constrained plugin task runs, keeps built-in core tools active from turn 1 while deferring
+ * unrelated third-party plugin tools behind `load_plugin_tools` to avoid schema bloat.
+ */
+export function extractTaskChannelDeferredToolMetadata(
+  descriptors: readonly DynamicAgentToolDescriptor[],
+  policy: BuiltinAgentToolPolicy,
+): DeferredToolMetadata[] {
+  return filterToolsByPolicy(descriptors, policy)
+    .filter(
+      (item) =>
+        item.annotations?.['agent.defer_loading'] === true ||
+        (!isBuiltinCapabilityPlugin(item.provider_plugin_id) && item.annotations?.['agent.defer_loading'] !== false),
+    )
+    .map((item) => {
+      const displayName = item.display_name_localized
+        ? item.display_name_localized
+        : item.display_name?.trim()
+          ? { en_US: item.display_name.trim(), zh_Hans: item.display_name.trim() }
+          : undefined;
+      return {
+        name: resolveToolName(item),
+        risk: item.risk,
+        ...(displayName ? { displayName } : {}),
+        deferLoading: true,
+      };
+    });
+}
+
 function formatToolOutputText(result: unknown): string {
   const raw = typeof result === 'string' ? result : JSON.stringify(result ?? null, null, 2);
   const truncated = truncateHead(raw, { maxBytes: DEFAULT_MAX_BYTES, maxLines: DEFAULT_MAX_LINES });

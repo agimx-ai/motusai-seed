@@ -45,4 +45,38 @@ describe('builtin agent model settings', () => {
     expect(syncHostedModels(config, [{ model_id: 'claude-opus-5' }], 'custom-1')).toBe(true);
     expect(config.default_model_profile_id).toBe('custom-1');
   });
+
+  it('normalizes valid optional context_window and max_output_tokens on custom profiles', () => {
+    const config = normalizeBrainConfig(
+      {
+        profiles: [
+          {
+            id: 'qwen-valid',
+            provider: 'dashscope',
+            model: 'qwen3.8-max',
+            api_key: 'sk-qwen',
+            context_window: 1_000_000,
+            max_output_tokens: 131_072,
+          },
+          {
+            id: 'qwen-invalid',
+            provider: 'dashscope',
+            model: 'qwen3.5-flash',
+            api_key: 'sk-qwen-2',
+            context_window: 100,
+            max_output_tokens: -1,
+          },
+        ],
+      },
+      [],
+    );
+
+    expect(config.model_profiles[0]).toMatchObject({
+      id: 'qwen-valid',
+      context_window: 1_000_000,
+      max_output_tokens: 131_072,
+    });
+    expect(config.model_profiles[1]?.context_window).toBeUndefined();
+    expect(config.model_profiles[1]?.max_output_tokens).toBeUndefined();
+  });
 });

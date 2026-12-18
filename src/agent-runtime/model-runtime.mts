@@ -21,6 +21,7 @@ import { deepseekProvider } from '@earendil-works/pi-ai/providers/deepseek';
 import { googleProvider } from '@earendil-works/pi-ai/providers/google';
 import { openaiProvider } from '@earendil-works/pi-ai/providers/openai';
 import { openrouterProvider } from '@earendil-works/pi-ai/providers/openrouter';
+import { qwenTokenPlanCnProvider } from '@earendil-works/pi-ai/providers/qwen-token-plan-cn';
 import { xiaomiProvider } from '@earendil-works/pi-ai/providers/xiaomi';
 import { ModelRuntime, type VirtualModelDefinition } from '@earendil-works/pi-coding-agent';
 import { EnvHttpProxyAgent, install, setGlobalDispatcher } from 'undici';
@@ -296,27 +297,98 @@ function createSeedCloudProvider(
   });
 }
 
+const QWEN_BASE_URL_PATTERN = /dashscope(?:-intl)?\.aliyuncs\.com|qianwenaiapi\.com|qwencloudapi\.com/i;
+const QWEN_SNAPSHOT_SUFFIX_PATTERN = /-(?:\d{4}(?:-\d{2}-\d{2})?|\d{2}-\d{2}|\d{8}|latest)$/i;
+const QWEN_HYBRID_THINKING_PATTERN = /^(?:qwen3|qwen4|qwq)/i;
+
+function isQwenCompatibleProfile(profile: BuiltinAgentModelProfile, baseUrl: string): boolean {
+  if (profile.provider === 'dashscope') return true;
+  if (QWEN_BASE_URL_PATTERN.test(baseUrl)) return true;
+  return profile.provider === 'openai-completions' && profile.model.trim().toLowerCase().startsWith('qwen');
+}
+
+function findModelInList(models: readonly Model<Api>[], modelId: string, allowQwenSnapshotMatch: boolean): Model<Api> | undefined {
+  const exact = models.find((item) => item.id === modelId);
+  if (exact) return exact;
+  const lower = modelId.toLowerCase();
+  const caseInsensitive = models.find((item) => item.id.toLowerCase() === lower);
+  if (caseInsensitive || !allowQwenSnapshotMatch) return caseInsensitive;
+  const stripped = lower.replace(QWEN_SNAPSHOT_SUFFIX_PATTERN, '');
+  if (!stripped || stripped === lower) return undefined;
+  return models.find((item) => item.id.toLowerCase() === stripped);
+}
+
+function findOpenRouterQwenModelMatch(modelId: string): Model<Api> | undefined {
+  const requested = modelId.trim().toLowerCase().replace(/^qwen\//, '');
+  if (!requested) return undefined;
+  const requestedBase = requested.replace(QWEN_SNAPSHOT_SUFFIX_PATTERN, '');
+  const candidates = openrouterProvider()
+    .getModels()
+    .filter((item) => item.id.toLowerCase().startsWith('qwen/') && !item.id.includes(':'));
+  const stripPrefix = (id: string) => id.toLowerCase().replace(/^qwen\//, '');
+  const matched =
+    candidates.find((item) => stripPrefix(item.id) === requested) ??
+    candidates.find((item) => stripPrefix(item.id) === requestedBase) ??
+    candidates.find((item) => stripPrefix(item.id).replace(QWEN_SNAPSHOT_SUFFIX_PATTERN, '') === requestedBase);
+  if (!matched) return undefined;
+  const { thinkingLevelMap: _ignoredThinkingLevelMap, ...rest } = matched;
+  return {
+    ...rest,
+    ...(rest.api === 'openai-completions'
+      ? { compat: { thinkingFormat: 'qwen' as const, supportsStore: false } }
+      : {}),
+  } as Model<Api>;
+}
+
+function findStaticModelMatch(profile: BuiltinAgentModelProfile, baseUrl: string): Model<Api> | undefined {
+  const modelId = profile.model.trim();
+  if (!modelId) return undefined;
+  const qwenCompatible = isQwenCompatibleProfile(profile, baseUrl);
+  const directModels = builtinStaticProvider(profile.provider)?.getModels() ?? [];
+  const directMatch = findModelInList(directModels, modelId, profile.provider === 'dashscope');
+  if (directMatch) return directMatch;
+  if (!qwenCompatible) return undefined;
+  return (
+    findModelInList(qwenTokenPlanCnProvider().getModels(), modelId, true) ??
+    findOpenRouterQwenModelMatch(modelId)
+  );
+}
+
+function applyProfileLimits<T extends Api>(model: Model<T>, profile: BuiltinAgentModelProfile): Model<T> {
+  if (!profile.context_window && !profile.max_output_tokens) return model;
+  return {
+    ...model,
+    ...(profile.context_window ? { contextWindow: profile.context_window } : {}),
+    ...(profile.max_output_tokens ? { maxTokens: profile.max_output_tokens } : {}),
+  };
+}
+
 function createOpenAICompatibleProvider(profile: BuiltinAgentModelProfile): Provider {
   const providerId = customProfileProviderId(profile);
   const api = openAICompletionsApi();
   const baseUrl = profile.base_url || 'https://api.openai.com/v1';
-  const staticMatch = builtinStaticProvider(profile.provider)
-    ?.getModels()
-    .find((item) => item.id === profile.model);
+  const qwenCompatible = isQwenCompatibleProfile(profile, baseUrl);
+  const staticMatch = findStaticModelMatch(profile, baseUrl);
   const input: ('text' | 'image')[] = staticMatch?.input?.length
     ? [...staticMatch.input]
     : ['text', 'image'];
+  const staticCompat =
+    staticMatch?.api === 'openai-completions' && staticMatch.compat ? { ...staticMatch.compat } : undefined;
+  const compat = staticCompat ?? (qwenCompatible ? { thinkingFormat: 'qwen' as const, supportsStore: false } : undefined);
+  const reasoning = staticMatch?.reasoning ?? (qwenCompatible && QWEN_HYBRID_THINKING_PATTERN.test(profile.model.trim()));
   const model: Model<'openai-completions'> = {
     id: profile.model,
     name: staticMatch?.name || profile.model,
     api: 'openai-completions',
     provider: providerId,
     baseUrl,
-    reasoning: staticMatch?.reasoning ?? false,
+    reasoning,
+    ...(staticMatch?.thinkingLevelMap ? { thinkingLevelMap: { ...staticMatch.thinkingLevelMap } } : {}),
+    ...(compat ? { compat } : {}),
     input,
     cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-    contextWindow: staticMatch?.contextWindow || 128_000,
-    maxTokens: staticMatch?.maxTokens || 16_384,
+    contextWindow: profile.context_window || staticMatch?.contextWindow || 128_000,
+    maxTokens: profile.max_output_tokens || staticMatch?.maxTokens || 16_384,
   };
   return createProvider({
     id: providerId,
@@ -331,7 +403,7 @@ function createOpenAICompatibleProvider(profile: BuiltinAgentModelProfile): Prov
 export function customProfileProviderId(profile: BuiltinAgentModelProfile): string {
   if (profile.provider === 'seed') return 'seed';
   if (profile.provider === 'openai-completions' || profile.provider === 'dashscope' || profile.base_url) {
-    return `custom-${profile.id}`;
+    return profile.id.startsWith('custom-') ? profile.id : `custom-${profile.id}`;
   }
   return profile.provider;
 }
@@ -490,6 +562,8 @@ function builtinStaticProvider(provider: BuiltinAgentModelProfile['provider']): 
       return openrouterProvider();
     case 'deepseek':
       return deepseekProvider();
+    case 'dashscope':
+      return qwenTokenPlanCnProvider();
     case 'xiaomi':
       return xiaomiProvider();
     default:
@@ -503,10 +577,10 @@ export function resolveBuiltinModel(
 ): Model<Api> | undefined {
   const providerId = customProfileProviderId(profile);
   const direct = runtime.getModel(providerId, profile.model);
-  if (direct) return direct;
+  if (direct) return applyProfileLimits(direct, profile);
   const staticProvider = builtinStaticProvider(profile.provider);
   const fallback = staticProvider?.getModels().find((item) => item.id === profile.model);
-  if (fallback) return fallback;
+  if (fallback) return applyProfileLimits(fallback, profile);
   return undefined;
 }
 

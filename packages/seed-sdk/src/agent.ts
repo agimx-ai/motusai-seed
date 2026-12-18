@@ -196,10 +196,14 @@ export type SeedAgentRunEvent = {
   type:
     | 'run.started'
     | 'assistant.started'
+    | 'assistant.reasoning'
     | 'assistant.delta'
     | 'assistant.message'
     | 'tool.started'
     | 'tool.completed'
+    | 'run.retrying'
+    | 'run.compacting'
+    | 'run.compacted'
     | 'run.completed'
     | 'run.failed'
     | 'run.cancelled';

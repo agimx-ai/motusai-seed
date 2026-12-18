@@ -11,6 +11,7 @@ import {
   adaptToolInputSchema,
   assertUniqueToolNames,
   buildSeedAgentTools,
+  extractTaskChannelDeferredToolMetadata,
   extractWorkbenchCopilotDeferredToolMetadata,
   filterToolsByPolicy,
   filterWorkbenchDynamicTools,
@@ -1208,6 +1209,48 @@ describe('builtin agent dynamic seed tools', () => {
     expect(filterToolsByPolicy(descriptors, 'default').map((d) => d.tool_name)).toEqual([
       'edge_query_tool',
       'edge_invoke_function',
+    ]);
+  });
+
+  it('defers third-party plugin tools in plugin-channel task mode while keeping built-in core tools active', () => {
+    const descriptors: DynamicAgentToolDescriptor[] = [
+      {
+        provider_plugin_id: BUILTIN_FILES_PLUGIN_ID,
+        capability_id: 'files',
+        method: 'read_file',
+        tool_name: 'read_file',
+        description: 'Read local file',
+        risk: 'read',
+        annotations: { 'agent.tool': true },
+      },
+      {
+        provider_plugin_id: 'com.motusai.seed.wecom-bot',
+        capability_id: 'wecom',
+        method: 'query_chats',
+        tool_name: 'query_wecom_chats',
+        display_name: '查询企微会话',
+        description: 'Query WeCom chats',
+        risk: 'read',
+        annotations: { 'agent.tool': true },
+      },
+      {
+        provider_plugin_id: 'com.motusai.seed.custom-helper',
+        capability_id: 'helper',
+        method: 'ping',
+        tool_name: 'custom_ping',
+        description: 'Explicitly eager plugin tool',
+        risk: 'read',
+        annotations: { 'agent.tool': true, 'agent.defer_loading': false },
+      },
+    ];
+
+    expect(extractTaskChannelDeferredToolMetadata(descriptors, 'all')).toEqual([
+      {
+        name: 'query_wecom_chats',
+        risk: 'read',
+        displayName: { en_US: '查询企微会话', zh_Hans: '查询企微会话' },
+        deferLoading: true,
+      },
     ]);
   });
 });

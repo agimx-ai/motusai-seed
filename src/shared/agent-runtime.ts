@@ -125,6 +125,8 @@ export type BuiltinAgentModelProfile = {
   api_key: string;
   base_url: string;
   model: string;
+  context_window?: number;
+  max_output_tokens?: number;
 };
 
 export type BuiltinAgentModelSummary = {
@@ -393,6 +395,8 @@ export type BuiltinAgentRunEvent = {
     | 'session.title_changed'
     | 'next_prompt.changed'
     | 'run.retrying'
+    | 'run.compacting'
+    | 'run.compacted'
     | 'run.completed'
     | 'run.failed'
     | 'run.cancelled';
@@ -408,6 +412,8 @@ export type BuiltinAgentSettingsSnapshot = {
     model: string;
     base_url: string;
     has_api_key: boolean;
+    context_window?: number;
+    max_output_tokens?: number;
   }>;
   default_model_profile_id: string;
   dual_model_routing?: BuiltinAgentDualModelConfig;
@@ -427,6 +433,8 @@ export type BuiltinAgentOperation =
         model: string;
         base_url?: string;
         api_key?: string;
+        context_window?: number;
+        max_output_tokens?: number;
       }>;
       default_profile_id?: string;
     }

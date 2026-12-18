@@ -237,4 +237,64 @@ describe('AgentSettingsPage', () => {
     await user.click(page.getByRole('tab', { name: '完全放行' }));
     expect(onAgentApprovalModeChange).toHaveBeenCalledWith('full_access');
   });
+
+  it('submits optional context_window and max_output_tokens when adding a custom model and preserves them on save', async () => {
+    const user = userEvent.setup();
+    const agentSaveCustomModels = vi.fn(async () => ({ models: [] }));
+    vi.stubGlobal('motusSeed', {
+      snapshot: async () => ({ locale: 'zh-CN' as SeedLocale, languagePreference: 'zh-CN' as SeedLocale }),
+      subscribe: () => () => {},
+      agentSettingsSnapshot: async (): Promise<BuiltinAgentSettingsSnapshot> => ({
+        ...makeAgentSnapshot(),
+        custom_profiles: [
+          {
+            id: 'existing-qwen',
+            provider: 'dashscope',
+            model: 'qwen3.8-max',
+            base_url: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+            has_api_key: true,
+            context_window: 1_000_000,
+            max_output_tokens: 131_072,
+          },
+        ],
+      }),
+      agentSaveCustomModels,
+    });
+
+    const page = render(
+      <SeedI18nProvider>
+        <AgentSettingsPage builtinTerminalEnabled={true} onBuiltinTerminalChange={() => {}} />
+      </SeedI18nProvider>,
+    );
+
+    expect(await page.findByText(/1000000 上下文 · 131072 最大输出/)).toBeTruthy();
+
+    await user.click(page.getByRole('button', { name: '添加自定义模型' }));
+    await user.type(page.getByPlaceholderText('模型名称（如 gpt-4.1-mini）'), 'qwen4-max');
+    await user.type(page.getByPlaceholderText('API Key（仅加密保存于本机）'), 'sk-qwen-test');
+    await user.type(page.getByPlaceholderText('上下文窗口 Tokens（可选，如 1000000）'), '1000000');
+    await user.type(page.getByPlaceholderText('最大输出 Tokens（可选，如 131072）'), '262144');
+    await user.click(page.getByRole('button', { name: '保存' }));
+
+    expect(agentSaveCustomModels).toHaveBeenCalledWith({
+      profiles: [
+        {
+          id: 'existing-qwen',
+          provider: 'dashscope',
+          model: 'qwen3.8-max',
+          base_url: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+          context_window: 1_000_000,
+          max_output_tokens: 131_072,
+        },
+        expect.objectContaining({
+          provider: 'openai',
+          model: 'qwen4-max',
+          api_key: 'sk-qwen-test',
+          context_window: 1_000_000,
+          max_output_tokens: 262_144,
+        }),
+      ],
+      default_profile_id: 'seed-default',
+    });
+  });
 });

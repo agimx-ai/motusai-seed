@@ -741,6 +741,8 @@ export type SeedApi = {
       model: string;
       base_url?: string;
       api_key?: string;
+      context_window?: number;
+      max_output_tokens?: number;
     }>;
     default_profile_id?: string;
   }): Promise<{ models: BuiltinAgentModelSummary[] }>;

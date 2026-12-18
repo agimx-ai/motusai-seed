@@ -50,6 +50,11 @@ function asObject(value: unknown): Record<string, unknown> {
   return value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
 }
 
+function positiveInt(value: unknown, min: number, max: number): number | undefined {
+  if (typeof value !== 'number' || !Number.isInteger(value)) return undefined;
+  return value >= min && value <= max ? value : undefined;
+}
+
 function normalizeCustomProfile(value: unknown, index: number): BuiltinAgentModelProfile | null {
   const input = asObject(value);
   const provider = (CUSTOM_PROVIDERS as readonly string[]).includes(String(input.provider || ''))
@@ -58,12 +63,16 @@ function normalizeCustomProfile(value: unknown, index: number): BuiltinAgentMode
   if (!provider) return null;
   const model = String(input.model || '').trim() || defaultModels[provider];
   const id = String(input.id || '').trim() || `model-${index + 1}`;
+  const contextWindow = positiveInt(input.context_window, 4_096, 10_000_000);
+  const maxOutputTokens = positiveInt(input.max_output_tokens, 256, 1_000_000);
   return {
     id,
     provider,
     api_key: String(input.api_key || '').trim(),
     base_url: (String(input.base_url || '').trim() || defaultBaseUrl(provider)).replace(/\/$/, ''),
     model,
+    ...(contextWindow !== undefined ? { context_window: contextWindow } : {}),
+    ...(maxOutputTokens !== undefined ? { max_output_tokens: maxOutputTokens } : {}),
   };
 }
 

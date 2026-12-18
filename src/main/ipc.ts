@@ -220,6 +220,8 @@ export function registerIpc(runtime: SeedRuntime) {
                 model: z.string().trim().min(1).max(200),
                 base_url: z.string().max(1024).optional(),
                 api_key: z.string().max(2048).optional(),
+                context_window: z.number().int().min(4_096).max(10_000_000).optional(),
+                max_output_tokens: z.number().int().min(256).max(1_000_000).optional(),
               })
               .strict(),
           )

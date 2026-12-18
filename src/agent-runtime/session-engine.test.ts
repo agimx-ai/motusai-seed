@@ -4190,4 +4190,180 @@ describe('builtin agent session-engine multimodal behavior', () => {
     expect(compactPayload.effectiveText).not.toContain('wb_0.col_10');
     expect(compactPayload.effectiveText).toContain('(+2 more)');
   });
+
+  it('forwards compaction events and marks run failed when length truncation cannot recover via overflow compaction', async () => {
+    const dataPath = await mkdtemp(join(tmpdir(), 'motusai-seed-compaction-fail-'));
+    try {
+      const config = normalizeBrainConfig(
+        {
+          default_profile_id: 'qwen-custom',
+          profiles: [
+            {
+              id: 'qwen-custom',
+              provider: 'openai-completions',
+              model: 'custom-small-model',
+              base_url: 'https://example.invalid/v1',
+              api_key: 'sk-test',
+              context_window: 128_000,
+              max_output_tokens: 16_384,
+            },
+          ],
+        },
+        [],
+      );
+      const memory = new BuiltinMemoryStore(join(dataPath, 'memory', 'state.json'));
+      await memory.initialize('manual');
+      const skills = new BuiltinSkillRegistry(dataPath);
+      await skills.initialize();
+      const modelRuntime = await createBuiltinModelRuntime({ config, dataPath, cloudModels: [] });
+
+      const engine = new BuiltinAgentSessionEngine(
+        dataPath,
+        () => config,
+        async () => modelRuntime,
+        memory,
+        skills,
+        vi.fn(),
+        async () => [],
+        vi.fn(async () => ({})),
+      );
+      await engine.initialize();
+
+      const titleSpy = vi.spyOn(modelRuntime, 'completeSimple').mockResolvedValue({
+        role: 'assistant',
+        content: [{ type: 'text', text: '{"title":"压缩测试"}' }],
+        api: 'openai-completions',
+        provider: 'custom-qwen-custom',
+        model: 'custom-small-model',
+        usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 2, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+        stopReason: 'stop',
+        timestamp: Date.now(),
+      });
+
+      let callIndex = 0;
+      const streamSpy = vi.spyOn(modelRuntime, 'streamSimple').mockImplementation((model) => {
+        const currentCall = ++callIndex;
+        const stream = createAssistantMessageEventStream();
+        queueMicrotask(() => {
+          if (currentCall === 1) {
+            // Main assistant turn hits length truncation with output < maxTokens (recoverableLength = true)
+            const truncatedMsg = {
+              role: 'assistant' as const,
+              content: [{ type: 'thinking' as const, thinking: 'Now' }],
+              api: model.api,
+              provider: model.provider,
+              model: model.id,
+              usage: { input: 100_000, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 100_001, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+              stopReason: 'length' as const,
+              timestamp: Date.now(),
+            };
+            stream.push({ type: 'start', partial: truncatedMsg as never });
+            stream.push({ type: 'done', reason: 'length', message: truncatedMsg as never });
+            stream.end();
+            return;
+          }
+          // Overflow compaction summarization call also fails with length stop
+          const summaryTruncated = {
+            role: 'assistant' as const,
+            content: [{ type: 'text' as const, text: 'partial summary' }],
+            api: model.api,
+            provider: model.provider,
+            model: model.id,
+            usage: { input: 100_000, output: 16_384, cacheRead: 0, cacheWrite: 0, totalTokens: 116_384, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+            stopReason: 'length' as const,
+            timestamp: Date.now(),
+          };
+          stream.push({ type: 'start', partial: summaryTruncated as never });
+          stream.push({ type: 'done', reason: 'length', message: summaryTruncated as never });
+          stream.end();
+        });
+        return stream;
+      });
+
+      const opened = await engine.openSession({
+        owner_id: 'com.motusai.seed.iq-protocol-generator',
+        profile: 'plugin-channel',
+        context_id: 'com.motusai.seed.iq-protocol-generator',
+        cwd: dataPath,
+      });
+
+      const openSessionManager = Reflect.get(engine, 'openSessionManager').bind(engine) as (
+        record: unknown,
+        sessionId: string,
+      ) => Promise<SessionManager>;
+      const record = Reflect.get(engine, 'requireContext').call(
+        engine,
+        'com.motusai.seed.iq-protocol-generator',
+        'com.motusai.seed.iq-protocol-generator',
+      );
+      const sm = await openSessionManager(record, opened.session_id);
+      sm.appendMessage({
+        role: 'user',
+        content: [{ type: 'text', text: '第一轮问题' }],
+        timestamp: Date.now() - 40_000,
+      } as never);
+      sm.appendMessage({
+        role: 'assistant',
+        content: [{ type: 'text', text: '第一轮回复' }],
+        api: 'openai-completions',
+        provider: 'custom-qwen-custom',
+        model: 'custom-small-model',
+        usage: { input: 500, output: 100, cacheRead: 0, cacheWrite: 0, totalTokens: 600, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+        stopReason: 'stop',
+        timestamp: Date.now() - 30_000,
+      } as never);
+      sm.appendMessage({
+        role: 'user',
+        content: [{ type: 'text', text: '第二轮长输入：' + 'X'.repeat(50_000) }],
+        timestamp: Date.now() - 20_000,
+      } as never);
+      sm.appendMessage({
+        role: 'assistant',
+        content: [{ type: 'text', text: '第二轮长回复：' + 'Y'.repeat(50_000) }],
+        api: 'openai-completions',
+        provider: 'custom-qwen-custom',
+        model: 'custom-small-model',
+        usage: { input: 1_500, output: 500, cacheRead: 0, cacheWrite: 0, totalTokens: 2_000, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+        stopReason: 'stop',
+        timestamp: Date.now() - 10_000,
+      } as never);
+
+      const submitted = await engine.submitMessage({
+        owner_id: 'com.motusai.seed.iq-protocol-generator',
+        profile: 'plugin-channel',
+        context_id: 'com.motusai.seed.iq-protocol-generator',
+        session_id: opened.session_id,
+        text: '测试超长截断',
+        mode: 'task',
+        cwd: dataPath,
+      });
+
+      const terminal = await engine.waitForRun('com.motusai.seed.iq-protocol-generator', submitted.run_id, 5_000);
+      expect(terminal.status).toBe('failed');
+      expect(terminal.error).toContain('Context overflow recovery failed');
+
+      const eventsPage = await engine.readRunEvents({
+        owner_id: 'com.motusai.seed.iq-protocol-generator',
+        run_id: submitted.run_id,
+        after: 0,
+      });
+      const eventTypes = eventsPage.events.map((event) => event.type);
+      expect(eventTypes).toContain('run.compacting');
+      expect(eventTypes).toContain('run.compacted');
+      expect(eventTypes).toContain('run.failed');
+      expect(eventTypes).not.toContain('run.completed');
+      const compactedEvent = eventsPage.events.find((event) => event.type === 'run.compacted');
+      expect(compactedEvent?.payload).toMatchObject({
+        reason: 'overflow',
+        ok: false,
+        aborted: false,
+      });
+
+      streamSpy.mockRestore();
+      titleSpy.mockRestore();
+      await engine.shutdown();
+    } finally {
+      await rm(dataPath, { recursive: true, force: true }).catch(() => undefined);
+    }
+  });
 });

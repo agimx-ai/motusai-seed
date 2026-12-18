@@ -86,6 +86,7 @@ import { getProfilePolicy, resolveEffectiveToolPolicy } from './profiles.mjs';
 import {
   buildSeedAgentTools,
   extractDeferredToolMetadata,
+  extractTaskChannelDeferredToolMetadata,
   extractWorkbenchCopilotDeferredToolMetadata,
   filterToolsByPolicy,
   filterWorkbenchDynamicTools,
@@ -2663,9 +2664,11 @@ export class BuiltinAgentSessionEngine {
         ? extractWorkbenchCopilotDeferredToolMetadata(dynamicDescriptors, effectiveToolPolicy).filter((item) =>
             addedDynamicToolNames?.has(item.name),
           )
-        : !input.profile.startsWith('workbench-')
-          ? extractDeferredToolMetadata(dynamicDescriptors)
-          : [];
+        : input.profile === 'plugin-channel' && input.mode === 'task'
+          ? extractTaskChannelDeferredToolMetadata(dynamicDescriptors, effectiveToolPolicy)
+          : !input.profile.startsWith('workbench-')
+            ? extractDeferredToolMetadata(dynamicDescriptors)
+            : [];
     const deferredTools = deferredMetadata.length > 0 ? new DeferredCapabilityTools() : undefined;
     const sessionControlMode = normalizeSessionControl(input.session_control);
     const sessionControl =
@@ -3416,8 +3419,30 @@ export class BuiltinAgentSessionEngine {
       };
 
       let pendingErrorMessage: Record<string, unknown> | null = null;
+      const compactionTracker: {
+        lastFailure: { reason: string; errorMessage: string } | null;
+        sawUnrecoveredLengthTruncation: boolean;
+      } = {
+        lastFailure: null,
+        sawUnrecoveredLengthTruncation: false,
+      };
       unsubscribe = session.subscribe((event: AgentSessionEvent) => {
-        if (event.type === 'auto_retry_start') {
+        if (event.type === 'compaction_start') {
+          this.pushRunEvent(slot, 'run.compacting', { reason: event.reason });
+        } else if (event.type === 'compaction_end') {
+          const ok = Boolean(event.result) && !event.errorMessage;
+          this.pushRunEvent(slot, 'run.compacted', {
+            reason: event.reason,
+            ok,
+            aborted: Boolean(event.aborted),
+            ...(event.errorMessage ? { error: event.errorMessage } : {}),
+          });
+          if (ok) {
+            compactionTracker.lastFailure = null;
+          } else if (!event.aborted && event.errorMessage) {
+            compactionTracker.lastFailure = { reason: event.reason, errorMessage: event.errorMessage };
+          }
+        } else if (event.type === 'auto_retry_start') {
           this.pushRunEvent(slot, 'run.retrying', {
             attempt: event.attempt,
             max_attempts: event.maxAttempts,
@@ -3506,6 +3531,12 @@ export class BuiltinAgentSessionEngine {
             ...(typeof msgMeta.stopReason === 'string' ? { stop_reason: msgMeta.stopReason } : {}),
             ...(typeof msgMeta.errorMessage === 'string' ? { error: msgMeta.errorMessage } : {}),
           };
+          if (msgMeta.stopReason === 'length') {
+            compactionTracker.sawUnrecoveredLengthTruncation = true;
+          } else if (msgMeta.stopReason !== 'error' && msgMeta.stopReason !== 'aborted') {
+            compactionTracker.sawUnrecoveredLengthTruncation = false;
+            compactionTracker.lastFailure = null;
+          }
           if (msgMeta.stopReason === 'error' || (typeof msgMeta.errorMessage === 'string' && msgMeta.errorMessage)) {
             pendingErrorMessage = assistantPayload;
           } else {
@@ -3584,6 +3615,16 @@ export class BuiltinAgentSessionEngine {
         if (lastAssistant?.stop_reason === 'error' || lastAssistant?.error) {
           slot.goalExtension?.pause('model_error');
           const errText = lastAssistant.error || 'Model request failed.';
+          slot.state = { ...slot.state, status: 'failed', completed_at: new Date().toISOString(), error: errText };
+          this.pushRunEvent(slot, 'run.failed', { error: errText });
+        } else if (
+          compactionTracker.lastFailure?.reason === 'overflow' ||
+          (compactionTracker.sawUnrecoveredLengthTruncation && !lastAssistant?.text?.trim())
+        ) {
+          slot.goalExtension?.pause('model_error');
+          const errText =
+            compactionTracker.lastFailure?.errorMessage ||
+            'Model response was truncated by token or context limits and could not recover.';
           slot.state = { ...slot.state, status: 'failed', completed_at: new Date().toISOString(), error: errText };
           this.pushRunEvent(slot, 'run.failed', { error: errText });
         } else {

@@ -9,7 +9,9 @@ import {
 import {
   buildDualModelVirtualDefinition,
   createBuiltinModelRuntime,
+  customProfileProviderId,
   listAvailableModels,
+  resolveBuiltinModel,
   type SeedCloudModel,
 } from './model-runtime.mjs';
 import { hostedProfileId, normalizeBrainConfig } from './model-settings.mjs';
@@ -258,6 +260,149 @@ describe('builtin agent model-runtime modalities', () => {
       } as any);
       expect(directWriteDecision.model.id).toBe('executor-cloud-model');
       expect(directWriteDecision.state).toEqual({ phase: 'executing' });
+    } finally {
+      await rm(dataPath, { recursive: true, force: true });
+    }
+  });
+
+  it('inherits Qwen catalog limits, compat, and thinking levels for dashscope and openai-completions Qwen profiles', async () => {
+    const dataPath = await mkdtemp(join(tmpdir(), 'seed-qwen-runtime-'));
+    try {
+      const config = normalizeBrainConfig(
+        {
+          default_profile_id: 'custom-mxpzs8np',
+          profiles: [
+            { id: 'custom-mxpzs8np', provider: 'dashscope', model: 'qwen3.8-max', api_key: 'sk-qwen' },
+            {
+              id: 'qwen-snapshot',
+              provider: 'openai-completions',
+              model: 'qwen3.8-max-0902',
+              base_url: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+              api_key: 'sk-qwen-2',
+            },
+            {
+              id: 'qwen-fallback',
+              provider: 'dashscope',
+              model: 'qwen3.5-flash',
+              api_key: 'sk-qwen-3',
+              context_window: 256_000,
+              max_output_tokens: 32_768,
+            },
+          ],
+        },
+        [],
+      );
+
+      expect(customProfileProviderId(config.model_profiles[0]!)).toBe('custom-mxpzs8np');
+      expect(customProfileProviderId(config.model_profiles[1]!)).toBe('custom-qwen-snapshot');
+
+      const runtime = await createBuiltinModelRuntime({
+        config,
+        dataPath,
+        cloudModels: [],
+      });
+
+      const listed = listAvailableModels(config, runtime, []);
+      const byId = new Map(listed.map((item) => [item.id, item]));
+
+      const qwen38Max = resolveBuiltinModel(runtime, config.model_profiles[0]!) as any;
+      expect(qwen38Max).toMatchObject({
+        id: 'qwen3.8-max',
+        provider: 'custom-mxpzs8np',
+        reasoning: true,
+        contextWindow: 1_000_000,
+        maxTokens: 131_072,
+        compat: expect.objectContaining({
+          thinkingFormat: 'qwen',
+          supportsStore: false,
+        }),
+      });
+      expect(byId.get('custom-mxpzs8np')?.thinking_levels).toContain('off');
+      expect(byId.get('custom-mxpzs8np')?.thinking_levels).toContain('low');
+      expect(byId.get('custom-mxpzs8np')?.context_window).toBe(1_000_000);
+      expect(byId.get('custom-mxpzs8np')?.max_output_tokens).toBe(131_072);
+
+      const qwenSnapshot = resolveBuiltinModel(runtime, config.model_profiles[1]!) as any;
+      expect(qwenSnapshot).toMatchObject({
+        id: 'qwen3.8-max-0902',
+        reasoning: true,
+        contextWindow: 1_000_000,
+        maxTokens: 131_072,
+        compat: expect.objectContaining({
+          thinkingFormat: 'qwen',
+          supportsStore: false,
+        }),
+      });
+
+      const qwenFallback = resolveBuiltinModel(runtime, config.model_profiles[2]!) as any;
+      expect(qwenFallback).toMatchObject({
+        id: 'qwen3.5-flash',
+        reasoning: true,
+        contextWindow: 256_000,
+        maxTokens: 32_768,
+        compat: {
+          thinkingFormat: 'qwen',
+          supportsStore: false,
+        },
+      });
+      expect(byId.get('qwen-fallback')?.context_window).toBe(256_000);
+      expect(byId.get('qwen-fallback')?.max_output_tokens).toBe(32_768);
+    } finally {
+      await rm(dataPath, { recursive: true, force: true });
+    }
+  });
+
+  it('resolves older Qwen and snapshot model names from static catalog metadata without leaking OpenRouter compat', async () => {
+    const dataPath = await mkdtemp(join(tmpdir(), 'motusai-seed-qwen-openrouter-fallback-'));
+    try {
+      const config = normalizeBrainConfig(
+        {
+          default_profile_id: 'qwen35-plus',
+          profiles: [
+            {
+              id: 'qwen35-plus',
+              provider: 'openai-completions',
+              model: 'qwen3.5-plus-2026-02-15',
+              base_url: 'https://llm.corp.internal/v1',
+              api_key: 'sk-qwen-35',
+            },
+            {
+              id: 'qwen-plus-classic',
+              provider: 'openai-completions',
+              model: 'qwen-plus',
+              base_url: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+              api_key: 'sk-qwen-plus',
+            },
+          ],
+        },
+        [],
+      );
+
+      const runtime = await createBuiltinModelRuntime({ config, dataPath, cloudModels: [] });
+
+      const qwen35 = resolveBuiltinModel(runtime, config.model_profiles[0]!) as any;
+      expect(qwen35).toMatchObject({
+        id: 'qwen3.5-plus-2026-02-15',
+        contextWindow: 1_000_000,
+        maxTokens: 65_536,
+        reasoning: true,
+        compat: {
+          thinkingFormat: 'qwen',
+          supportsStore: false,
+        },
+      });
+      expect(qwen35.thinkingLevelMap).toBeUndefined();
+
+      const qwenPlus = resolveBuiltinModel(runtime, config.model_profiles[1]!) as any;
+      expect(qwenPlus).toMatchObject({
+        id: 'qwen-plus',
+        contextWindow: 1_000_000,
+        maxTokens: 32_768,
+        compat: {
+          thinkingFormat: 'qwen',
+          supportsStore: false,
+        },
+      });
     } finally {
       await rm(dataPath, { recursive: true, force: true });
     }
