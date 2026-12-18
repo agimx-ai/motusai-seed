@@ -502,6 +502,156 @@ export function normalizeWorkbenchBadgePayload(
   return { count, dot, tone, autoClearOnFocus };
 }
 
+export const PREVIEW_ASSET_MAX_BLOB_BYTES = 50 * 1024 * 1024;
+export const PREVIEW_ASSET_MAX_ITEMS = 100;
+
+export type PreviewAssetBadgeTone = 'neutral' | 'info' | 'success' | 'warning' | 'danger';
+
+export type PreviewAssetBadge = {
+  label: string;
+  tone?: PreviewAssetBadgeTone;
+};
+
+export type PreviewAssetMetaItem = {
+  label: string;
+  value: string;
+};
+
+export type PreviewAssetActionVariant = 'primary' | 'secondary' | 'destructive';
+
+export type PreviewAssetAction = {
+  id: string;
+  label: string;
+  variant?: PreviewAssetActionVariant;
+  disabled?: boolean;
+};
+
+export type PreviewAssetItemMeta = {
+  id?: string;
+  filename?: string;
+  mimeType?: string;
+  title?: string;
+  subtitle?: string;
+  badges?: PreviewAssetBadge[];
+  metadata?: PreviewAssetMetaItem[];
+  allowDownload?: boolean;
+  watermark?: string;
+  initialPage?: number;
+  initialSheet?: string;
+  actions?: PreviewAssetAction[];
+};
+
+export type PreviewAssetInput =
+  | ({ kind: 'file'; fileId: string } & PreviewAssetItemMeta)
+  | ({ kind?: 'dataset'; datasetId: string; recordId: string | number; field: string } & PreviewAssetItemMeta)
+  | ({
+      kind: 'blob';
+      blob: Blob | File | ArrayBuffer | Uint8Array;
+      filename: string;
+      mimeType?: string;
+    } & PreviewAssetItemMeta);
+
+export type PreviewAssetWireItem =
+  | ({ kind: 'file'; fileId: string } & PreviewAssetItemMeta)
+  | ({ kind?: 'dataset'; datasetId: string; recordId: string | number; field: string } & PreviewAssetItemMeta)
+  | ({ kind: 'blob'; data: ArrayBuffer; filename: string; mimeType: string; size: number } & PreviewAssetItemMeta);
+
+export type PreviewAssetActionContext = {
+  index: number;
+  item: PreviewAssetInput;
+  close: () => Promise<void>;
+  setIndex: (index: number) => Promise<void>;
+};
+
+export type PreviewAssetOptions = {
+  initialIndex?: number;
+  title?: string;
+  subtitle?: string;
+  badges?: PreviewAssetBadge[];
+  metadata?: PreviewAssetMetaItem[];
+  allowDownload?: boolean;
+  watermark?: string;
+  initialPage?: number;
+  initialSheet?: string;
+  actions?: PreviewAssetAction[];
+  onAction?: (actionId: string, context: PreviewAssetActionContext) => void | Promise<void>;
+  onIndexChange?: (index: number) => void;
+  onClose?: () => void;
+};
+
+export type PreviewAssetHandle = {
+  sessionId: string;
+  close: () => Promise<void>;
+  setIndex: (index: number) => Promise<void>;
+  closed: Promise<void>;
+};
+
+export type WorkbenchPreviewHostEvent = {
+  channel: 'seed-workbench:preview-event';
+  sessionId: string;
+  event: 'action' | 'closed' | 'index_changed';
+  index: number;
+  actionId?: string;
+  callId?: string;
+};
+
+export function normalizePreviewBadges(raw: unknown): PreviewAssetBadge[] {
+  if (!Array.isArray(raw)) return [];
+  const out: PreviewAssetBadge[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const rec = item as Record<string, unknown>;
+    const label = typeof rec.label === 'string' ? rec.label.trim().slice(0, 48) : '';
+    if (!label) continue;
+    const tone =
+      rec.tone === 'info' || rec.tone === 'success' || rec.tone === 'warning' || rec.tone === 'danger'
+        ? rec.tone
+        : 'neutral';
+    out.push({ label, tone });
+    if (out.length >= 12) break;
+  }
+  return out;
+}
+
+export function normalizePreviewMetadata(raw: unknown): PreviewAssetMetaItem[] {
+  if (!Array.isArray(raw)) return [];
+  const out: PreviewAssetMetaItem[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const rec = item as Record<string, unknown>;
+    const label = typeof rec.label === 'string' ? rec.label.trim().slice(0, 64) : '';
+    const value = typeof rec.value === 'string' ? rec.value.trim().slice(0, 500) : '';
+    if (!label || !value) continue;
+    out.push({ label, value });
+    if (out.length >= 40) break;
+  }
+  return out;
+}
+
+export function normalizePreviewActions(raw: unknown): PreviewAssetAction[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const out: PreviewAssetAction[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const rec = item as Record<string, unknown>;
+    const id = typeof rec.id === 'string' ? rec.id.trim().slice(0, 64) : '';
+    const label = typeof rec.label === 'string' ? rec.label.trim().slice(0, 48) : '';
+    if (!id || !label || seen.has(id)) continue;
+    seen.add(id);
+    const variant =
+      rec.variant === 'primary' || rec.variant === 'destructive' ? rec.variant : 'secondary';
+    out.push({
+      id,
+      label,
+      variant,
+      ...(typeof rec.disabled === 'boolean' ? { disabled: rec.disabled } : {}),
+    });
+    if (out.length >= 8) break;
+  }
+  return out;
+}
+
 export type WorkbenchBridgeRequest =
   | { type: 'edge.command'; command: EdgeCommand }
   | { type: 'db.query'; table: string; where?: Record<string, unknown>; orderBy?: string; desc?: boolean; limit?: number }
@@ -524,7 +674,36 @@ export type WorkbenchBridgeRequest =
   | { type: 'seed.invoke'; capability: string; method: string; args?: Record<string, unknown> }
   | { type: 'ai.generateObject'; prompt: string; systemPrompt?: string; jsonSchema: Record<string, unknown>; model?: string }
   | { type: 'ui.toast'; tone: 'info' | 'success' | 'warning' | 'error'; message: string }
-  | { type: 'ui.badge'; count: number; dot?: boolean; tone?: WorkbenchBadgeTone; autoClearOnFocus?: boolean };
+  | { type: 'ui.badge'; count: number; dot?: boolean; tone?: WorkbenchBadgeTone; autoClearOnFocus?: boolean }
+  | {
+      type: 'ui.preview_asset';
+      sessionId: string;
+      items: PreviewAssetWireItem[];
+      initialIndex?: number;
+      title?: string;
+      subtitle?: string;
+      badges?: PreviewAssetBadge[];
+      metadata?: PreviewAssetMetaItem[];
+      allowDownload?: boolean;
+      watermark?: string;
+      initialPage?: number;
+      initialSheet?: string;
+      actions?: PreviewAssetAction[];
+      hasActionHandler?: boolean;
+    }
+  | {
+      type: 'ui.preview_asset.control';
+      sessionId: string;
+      action: 'close' | 'set_index';
+      index?: number;
+    }
+  | {
+      type: 'ui.preview_asset.action_result';
+      sessionId: string;
+      callId: string;
+      ok: boolean;
+      error?: string;
+    };
 
 export type WorkbenchCopilotStarterPrompt = {
   label: string;

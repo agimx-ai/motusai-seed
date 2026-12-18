@@ -52,7 +52,7 @@ export const WORKBENCH_AGENTS_MD = `# MotusAI Seed 个人工作台微应用开�
 - **单一存储与企业数据源边界（无本地数据库）**：
   - 外部接入的企业数据集**永久只读**，严禁尝试写入或修改；多表关联按 \`data-catalog.md\` 中的关系字段查询，避免 \`1:N\` 明细行重复累加主表汇总。
   - **Edge 是唯一的持久化业务存储来源**：所有可写业务数据必须使用 \`workbench_sync_collection\` 建立 Edge 托管表并通过 \`useItems\` / \`useItemMutation\` 读写（同一套代码在 Seed 桌面端、Web、钉钉与企业微信中自动实时同步）。本工作台自建私有表优先传短名（如 \`'orders'\`）；企业共享表（\`org.<table_name>\`）、插件业务表（\`plg_*.*\`）及其他工作台共享表（\`wb_*.*\`）统一通过完整 key 调用 \`useItems\` / \`useItemMutation\` 读写，且**严禁**写入 \`meta.json\` 的 \`datasets\`（\`meta.json.datasets\` 仅声明外部只读数据集，\`workbench_verify\` 会直接拦截报错）。\`useLocalPref\` 仅用于浏览器级界面筛选/排版偏好，严禁存业务数据。
-- **附件上传与资产读取**：托管附件上传使用 \`useFileUpload\`，文件与外部只读附件统一通过 \`useAsset\` 受控获取临时 \`blob:\` URL 并直接渲染（PDF 使用 \`<iframe src={url} />\`，图片使用 \`<img src={url} />\`，下载使用 \`<a href={url} download={filename} />\`）；**严禁**手工拼接路径请求。
+- **附件上传与统一预览**：托管附件上传使用 \`useFileUpload\`；**严禁使用 \`<iframe src={blobUrl} />\` 预览 PDF 或自行安装 \`pdfjs-dist\` / \`xlsx\`**（隔离沙箱会拦截 \`blob:null/...\` PDF 内置预览导致白屏）。点击弹窗、多附件画廊、审批动作、水印或权限控制预览统一调用 \`@workbench/sdk\` 的 \`previewAsset(items, options)\`；分栏左侧常驻或表单内嵌预览使用 \`@workbench/ui\` 的 \`<AssetPreview source={...} />\`（内置 PDF/Word/Excel/图片/音视频/Markdown/文本原生渲染及一键放大按钮）；\`useAsset\` 仅用于小图缩略图（\`<img src={url} />\`）、下载或自定义二进制读取，严禁手工拼接路径请求。
 - **云函数与服务端扩展（Cloud Functions）**：发送钉钉/企微通知、调用企业内部写接口、Excel 导入导出、执行 PG 跨表事务或独立沙箱计算（TypeScript 多文件包），部署后自动镜像到 \`.staging/<appId>/functions/<slug>/\`，前端统一使用 \`useFunction<TInput, TOut>(functionKey, action?)\` 或 \`edge.functions.invoke(...)\` 调用（**禁止**前端直接 \`import\` \`functions/\` 下文件）。标准写法骨架：
 
 \`\`\`ts
@@ -619,6 +619,65 @@ export const WORKBENCH_SDK_DTS = `declare module '@workbench/sdk' {
     error: string | null;
     refetch: () => Promise<void>;
   };
+  export type PreviewAssetBadgeTone = 'neutral' | 'info' | 'success' | 'warning' | 'danger';
+  export type PreviewAssetBadge = { label: string; tone?: PreviewAssetBadgeTone };
+  export type PreviewAssetMetaItem = { label: string; value: string };
+  export type PreviewAssetActionVariant = 'primary' | 'secondary' | 'destructive';
+  export type PreviewAssetAction = {
+    id: string;
+    label: string;
+    variant?: PreviewAssetActionVariant;
+    disabled?: boolean;
+  };
+  export type PreviewAssetItemMeta = {
+    id?: string;
+    filename?: string;
+    mimeType?: string;
+    title?: string;
+    subtitle?: string;
+    badges?: PreviewAssetBadge[];
+    metadata?: PreviewAssetMetaItem[];
+    allowDownload?: boolean;
+    watermark?: string;
+    initialPage?: number;
+    initialSheet?: string;
+    actions?: PreviewAssetAction[];
+  };
+  export type PreviewAssetInput =
+    | ({ kind: 'file'; fileId: string } & PreviewAssetItemMeta)
+    | ({ kind?: 'dataset'; datasetId: string; recordId: string | number; field: string } & PreviewAssetItemMeta)
+    | ({ kind: 'blob'; blob: Blob | File | ArrayBuffer | Uint8Array; filename: string; mimeType?: string } & PreviewAssetItemMeta);
+  export type PreviewAssetActionContext = {
+    index: number;
+    item: PreviewAssetInput;
+    close: () => Promise<void>;
+    setIndex: (index: number) => Promise<void>;
+  };
+  export type PreviewAssetOptions = {
+    initialIndex?: number;
+    title?: string;
+    subtitle?: string;
+    badges?: PreviewAssetBadge[];
+    metadata?: PreviewAssetMetaItem[];
+    allowDownload?: boolean;
+    watermark?: string;
+    initialPage?: number;
+    initialSheet?: string;
+    actions?: PreviewAssetAction[];
+    onAction?: (actionId: string, context: PreviewAssetActionContext) => void | Promise<void>;
+    onIndexChange?: (index: number) => void;
+    onClose?: () => void;
+  };
+  export type PreviewAssetHandle = {
+    sessionId: string;
+    close: () => Promise<void>;
+    setIndex: (index: number) => Promise<void>;
+    closed: Promise<void>;
+  };
+  export function previewAsset(
+    input: PreviewAssetInput | PreviewAssetInput[],
+    options?: PreviewAssetOptions,
+  ): Promise<PreviewAssetHandle>;
   export function useLocalPref<T>(key: string, initialValue: T): [T, (next: T) => void];
   export function useSeedCapability(): {
     invoke: <T = unknown>(capability: string, method: string, args?: Record<string, unknown>) => Promise<T>;
@@ -1185,6 +1244,25 @@ export const WORKBENCH_UI_DTS = `declare module '@workbench/ui' {
   export function KeyValueList(props: { items: Array<{ label: ReactNode; value: ReactNode }>; className?: string }): ReactNode;
   export function SimpleBarChart(props: { data: Array<{ label: string; value: number; tone?: 'primary' | 'warning' | 'destructive' | 'success' }>; unit?: string; className?: string }): ReactNode;
 
+  // Unified Attachment Inline Preview (supports file, dataset, blob across PDF/DOCX/XLSX/CSV/Image/Audio/Video/Markdown/JSON/Text)
+  export type AssetPreviewProps = {
+    source: import('@workbench/sdk').PreviewAssetInput | null | undefined;
+    title?: string;
+    subtitle?: string;
+    badges?: import('@workbench/sdk').PreviewAssetBadge[];
+    metadata?: import('@workbench/sdk').PreviewAssetMetaItem[];
+    allowDownload?: boolean;
+    watermark?: string;
+    initialPage?: number;
+    initialSheet?: string;
+    actions?: import('@workbench/sdk').PreviewAssetAction[];
+    onAction?: (actionId: string) => void | Promise<void>;
+    showExpandButton?: boolean;
+    height?: number | string;
+    className?: string;
+  };
+  export function AssetPreview(props: AssetPreviewProps): ReactNode;
+
   // Responsive SVG Charts (BarChart, LineChart / Area, PieChart / Donut)
   export type ChartSeries = { key: string; label: string; color?: string };
   export type BarChartProps<TDatum extends Record<string, unknown> = Record<string, unknown>> = {
@@ -1242,7 +1320,7 @@ export const WORKBENCH_UI_CATALOG_MD = `# @workbench/ui 组件目录（Studio Ad
 
 - **shadcn/ui 原语**：\`Button\`（\`default\`/\`outline\`/\`secondary\`/\`ghost\`/\`destructive\`/\`link\`）、\`Badge\`、\`Input\`、\`Textarea\`、\`Label\`、\`Checkbox\`（支持 \`indeterminate\` 与 \`label\`）、\`Combobox\`（可搜索单选 / \`multiple\` 多选）、\`DatePicker\`（\`YYYY-MM-DD\`）、\`MonthPicker\`（支持 \`valueFormat="YYYYMM"\` 与 \`YYYY-MM\`）、\`Select\` / \`SelectTrigger\` / \`SelectValue\` / \`SelectContent\` / \`SelectItem\`、\`DropdownMenu\`（支持声明式 \`items\` 与 \`destructive\`）、\`Switch\`、\`Tabs\` / \`TabsList\` / \`TabsTrigger\` / \`TabsContent\`、\`Card\` / \`CardHeader\` / \`CardTitle\` / \`CardDescription\` / \`CardContent\` / \`CardFooter\`、\`Dialog\`、\`AlertDialog\`（二次确认 / \`variant="destructive"\`）、\`Popover\`、\`Tooltip\`、\`Separator\`、\`Skeleton\`
 - **Studio Admin 复合组件**：\`PageHeader\`、\`MetricCard\`、\`DataTable\`（自带圆角外框与横向滚动容器 \`bordered=true\`，支持 \`sortable\` / \`stickyHeader\` / \`pagination\` / \`ColumnDef\`；请直接渲染 \`<DataTable />\`，禁止再套 \`<Card><CardContent className="p-0">\` 造成双层边框，需搭配 \`<CardHeader>\` 时使用 \`<Card padded={false}>\` + \`<DataTable bordered={false} />\`）、\`Pagination\`（统一紧凑分页条，支持每页条数切换、省略号页码、跳页及 \`summary\` 汇总槽位）、\`StatusBadge\`（白底描边克制胶囊）、\`SearchInput\`、\`FilterChipGroup\`、\`HealthBar\`、\`EmptyState\`、\`SplitExplorer\`（双栏 Master-Detail）、\`EditorWorkspace\` + \`FormSection\`
-- **工作台图表与布局**：\`BarChart\`（多系列分组 / \`stacked\` 堆叠柱状图）、\`LineChart\`（多系列折线 / \`area\` 渐变面积图）、\`PieChart\`（环形 \`donut\` / 饼图与图例）、\`SimpleBarChart\`、\`WorkbenchPage\`、\`Section\`、\`StatGrid\`、\`FilterBar\`、\`FormField\`、\`Alert\`、\`KeyValueList\`
+- **工作台图表与布局**：\`BarChart\`（多系列分组 / \`stacked\` 堆叠柱状图）、\`LineChart\`（多系列折线 / \`area\` 渐变面积图）、\`PieChart\`（环形 \`donut\` / 饼图与图例）、\`SimpleBarChart\`、\`AssetPreview\`（统一内嵌附件预览容器，原生支持 PDF / Word \`.docx\` / Excel & CSV / 图片 / 音视频 / Markdown / JSON / 文本，自带缩放、翻页、Sheet 切换、水印、下载开关及右上角全屏放大进 \`previewAsset\`；严禁再用 \`<iframe src={blobUrl} />\` 预览 PDF）、\`WorkbenchPage\`、\`Section\`、\`StatGrid\`、\`FilterBar\`、\`FormField\`、\`Alert\`、\`KeyValueList\`
 - **工具栏与控件一致性**：同一工具栏内的 \`SearchInput\`、\`SelectTrigger\`、\`FilterChipGroup\`、\`TabsList\`、\`Button\` 必须使用相同 \`size\`（表格工具栏统一推荐 \`size="sm"\`，与 32px 控件齐平），禁止额外覆写 \`rounded-*\` 或 \`h-*\`；搜索栏统一用 \`SearchInput\`（不要用裸 \`Input\`）；单选/多选筛选统一用 \`FilterChipGroup\` 或 \`Tabs\`（不要手写零散 \`<button>\`），且选项 \`label\` 必须渲染人类可读文案（禁止暴露原始枚举 key）。`;
 
 export function formatDataCatalogMarkdown(catalog: DataCatalog | null): string {

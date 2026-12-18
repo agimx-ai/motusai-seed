@@ -107,7 +107,11 @@ describe('published SDK boundary', () => {
       const manifestPath = require.resolve('@motus-ai/seed-sdk/workbench-sandbox/runtime-manifest.json');
       const manifest = JSON.parse(await import('node:fs/promises').then(m => m.readFile(manifestPath, 'utf8')));
       const names = Object.keys(manifest.files || {});
-      assert.equal(names.length, 11);
+      assert.ok(names.length >= 14, 'Expected runtime files + preview chunks + cmaps');
+      for (const required of ['base.css', 'workbench-sdk.js', 'workbench-ui.js', 'workbench-preview-pdf.js', 'workbench-preview-docx.js', 'workbench-preview-xlsx.js']) {
+        assert.ok(names.includes(required), required);
+      }
+      assert.ok(names.some((n) => n.startsWith('pdf-cmaps/') && n.endsWith('.bcmap')), 'pdf-cmaps/*.bcmap missing');
       for (const name of names) {
         assert.ok(statSync(join(dirname(manifestPath), name)).size > 0, name);
       }

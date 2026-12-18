@@ -7,6 +7,7 @@
 @import './markdown.css';
 @import './tour.css';
 @source './react/**/*.{ts,tsx}';
+@source './workbench/preview/**/*.{ts,tsx}';
 @source './dom.ts';
 @source './button-style.ts';
 

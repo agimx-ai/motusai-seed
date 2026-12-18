@@ -67,5 +67,10 @@ export function pluginHostContentSecurityPolicy(
       .filter(Boolean)
       .join(' ') || "'none'";
   const frameSrc = role === 'product' ? "'self' seed-workbench:" : "'none'";
-  return `default-src 'none'; script-src ${script}; style-src ${style}; img-src 'self' data:${role === 'product' ? ' seed-plugin: seed-workbench: http: https:' : ''}; ${role === 'product' ? "font-src 'self' seed-plugin: seed-workbench:; media-src 'self' http: https:; " : ''}connect-src ${connect}; object-src 'none'; frame-src ${frameSrc}; base-uri 'none'; form-action 'none'`;
+  const imgSrc = `'self' data:${role === 'product' ? ' blob: seed-plugin: seed-workbench: http: https:' : ''}`;
+  const productExtras =
+    role === 'product'
+      ? "font-src 'self' seed-plugin: seed-workbench:; media-src 'self' blob: http: https:; worker-src 'self' blob:; "
+      : '';
+  return `default-src 'none'; script-src ${script}; style-src ${style}; img-src ${imgSrc}; ${productExtras}connect-src ${connect}; object-src 'none'; frame-src ${frameSrc}; base-uri 'none'; form-action 'none'`;
 }

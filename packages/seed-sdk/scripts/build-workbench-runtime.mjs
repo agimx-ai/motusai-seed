@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
-import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
+import { cp, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { dirname, join, resolve } from 'node:path';
 import * as esbuild from 'esbuild';
 import { compile as compileTailwind } from '@tailwindcss/node';
 
@@ -16,9 +16,17 @@ const outDir = join(packageRoot, 'dist', 'workbench-sandbox');
  * Instead, we resolve exact externalized CJS deps to a tiny virtual module that performs a real
  * static ESM `import __ext from "<specifier>"` and exports it for CJS consumers.
  */
-function browserImportMapExternalsPlugin(specifiers) {
+function browserImportMapExternalsPlugin(specifiers, options = {}) {
   const set = new Set(specifiers);
   const cjsDefaultSpecifiers = new Set(['react', 'react/jsx-runtime', 'react-dom', 'react-dom/client']);
+  const shareSdkFromImportMap = Boolean(options.shareSdkFromImportMap);
+  const stubPreviewEngines = Boolean(options.stubPreviewEngines);
+  const stubEngineIds = new Set([
+    'pdfjs-dist',
+    'pdfjs-dist/build/pdf.worker.min.mjs',
+    'docx-preview',
+    '@e965/xlsx',
+  ]);
   const workbenchSourceEntries = {
     '@motus-ai/seed-sdk/workbench': join(packageRoot, 'src', 'workbench', 'index.ts'),
     '@motus-ai/seed-sdk/workbench/ui': join(packageRoot, 'src', 'workbench', 'ui.tsx'),
@@ -42,9 +50,20 @@ function browserImportMapExternalsPlugin(specifiers) {
         const resolved = workbenchSourceEntries[args.path];
         return resolved ? { path: resolved } : null;
       });
+      if (shareSdkFromImportMap) {
+        build.onResolve({ filter: /^(\.\.?\/)+sdk(\.js)?$/ }, (args) => {
+          if (args.importer.includes(join('src', 'workbench'))) {
+            return { path: '@workbench/sdk', external: true };
+          }
+          return null;
+        });
+      }
       build.onResolve({ filter: /.*/ }, (args) => {
-        if (args.namespace === 'importmap-shim') {
+        if (args.namespace === 'importmap-shim' || args.namespace === 'preview-engine-stub') {
           return { path: args.path, external: true };
+        }
+        if (stubPreviewEngines && stubEngineIds.has(args.path)) {
+          return { path: args.path, namespace: 'preview-engine-stub' };
         }
         if (set.has(args.path)) {
           if (args.kind === 'require-call') {
@@ -54,6 +73,10 @@ function browserImportMapExternalsPlugin(specifiers) {
         }
         return null;
       });
+      build.onLoad({ filter: /.*/, namespace: 'preview-engine-stub' }, (args) => ({
+        contents: `export default undefined; export const renderAsync = () => { throw new Error("Preview engine ${args.path} must load via lazy sandbox chunk."); };`,
+        loader: 'js',
+      }));
       build.onLoad({ filter: /.*/, namespace: 'importmap-shim' }, (args) => ({
         contents: cjsDefaultSpecifiers.has(args.path)
           ? `export * from ${JSON.stringify(args.path)};\nexport { default } from ${JSON.stringify(args.path)};\n`
@@ -123,14 +146,40 @@ const SHARED_ENTRIES = [
       'setWorkbenchBadge',
       'clearWorkbenchBadge',
       'useWorkbenchBadge',
+      'previewAsset',
     ],
   },
   {
     name: 'workbench-ui.js',
     entry: '@motus-ai/seed-sdk/workbench/ui',
     mode: 'esm-star',
-    exactExternal: ['react', 'react/jsx-runtime', 'react-dom', 'react-dom/client', 'lucide-react', 'i18next'],
-    requiredExports: ['WorkbenchPage', 'Button', 'Card', 'DataTable', 'BarChart', 'Dialog', 'Section'],
+    shareSdkFromImportMap: true,
+    stubPreviewEngines: true,
+    exactExternal: [
+      'react',
+      'react/jsx-runtime',
+      'react-dom',
+      'react-dom/client',
+      'lucide-react',
+      'i18next',
+      '@workbench/sdk',
+    ],
+    requiredExports: ['WorkbenchPage', 'Button', 'Card', 'DataTable', 'BarChart', 'Dialog', 'Section', 'AssetPreview'],
+  },
+];
+
+const PREVIEW_LAZY_CHUNKS = [
+  {
+    name: 'workbench-preview-pdf.js',
+    contents: `import * as pdfjs from 'pdfjs-dist';\nimport * as pdfjsWorker from 'pdfjs-dist/build/pdf.worker.min.mjs';\nexport { pdfjs, pdfjsWorker };\n`,
+  },
+  {
+    name: 'workbench-preview-docx.js',
+    contents: `export { renderAsync } from 'docx-preview';\n`,
+  },
+  {
+    name: 'workbench-preview-xlsx.js',
+    contents: `export * from '@e965/xlsx';\n`,
   },
 ];
 
@@ -285,7 +334,19 @@ async function main() {
         jsx: 'automatic',
         minify: true,
         metafile: true,
-        plugins: [browserImportMapExternalsPlugin(item.exactExternal)],
+        plugins: [
+          browserImportMapExternalsPlugin(item.exactExternal, {
+            shareSdkFromImportMap: item.shareSdkFromImportMap,
+            stubPreviewEngines: item.stubPreviewEngines,
+          }),
+        ],
+        ...(item.name === 'workbench-ui.js'
+          ? {
+              banner: {
+                js: 'globalThis.__seedWorkbenchSandboxBaseUrl = new URL(".", import.meta.url).href;',
+              },
+            }
+          : {}),
         outfile,
         define: { 'process.env.NODE_ENV': '"production"' },
       });
@@ -308,8 +369,38 @@ async function main() {
     }),
   );
 
+  await Promise.all(
+    PREVIEW_LAZY_CHUNKS.map(async (chunk) => {
+      await esbuild.build({
+        stdin: {
+          contents: chunk.contents,
+          resolveDir: packageRoot,
+          loader: 'js',
+        },
+        bundle: true,
+        format: 'esm',
+        platform: 'browser',
+        target: 'es2022',
+        minify: true,
+        outfile: join(outDir, chunk.name),
+        define: { 'process.env.NODE_ENV': '"production"' },
+      });
+    }),
+  );
+
+  // Copy offline pdfjs CJK CMaps for sandboxed PDF rendering
+  const pdfCmapsSrc = dirname(require.resolve('pdfjs-dist/package.json')) + '/cmaps';
+  const pdfCmapsDest = join(outDir, 'pdf-cmaps');
+  await rm(pdfCmapsDest, { recursive: true, force: true });
+  await mkdir(pdfCmapsDest, { recursive: true });
+  await cp(pdfCmapsSrc, pdfCmapsDest, { recursive: true });
+  const cmapFiles = (await readdir(pdfCmapsDest))
+    .filter((f) => f.endsWith('.bcmap'))
+    .map((f) => `pdf-cmaps/${f}`);
+
   const uiSources = [
     await readFile(join(packageRoot, 'src', 'workbench', 'ui.tsx'), 'utf8'),
+    ...(await readAllTsSources(join(packageRoot, 'src', 'workbench', 'preview'))),
     ...(await readAllTsSources(join(packageRoot, 'src', 'react', 'primitives'))),
     ...(await readAllTsSources(join(packageRoot, 'src', 'react', 'patterns'))),
   ].join('\n');
@@ -368,7 +459,12 @@ async function main() {
   await writeFile(join(outDir, 'base-utilities.json'), `${JSON.stringify(baseUtilities, null, 2)}\n`, 'utf8');
 
   const pkg = JSON.parse(await readFile(join(packageRoot, 'package.json'), 'utf8'));
-  const runtimeFiles = ['base.css', ...SHARED_ENTRIES.map((item) => item.name)].sort();
+  const runtimeFiles = [
+    'base.css',
+    ...SHARED_ENTRIES.map((item) => item.name),
+    ...PREVIEW_LAZY_CHUNKS.map((item) => item.name),
+    ...cmapFiles,
+  ].sort();
   const files = {};
   for (const name of runtimeFiles) {
     files[name] = await sha256File(join(outDir, name));

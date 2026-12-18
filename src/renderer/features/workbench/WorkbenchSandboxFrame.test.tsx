@@ -1809,4 +1809,129 @@ describe('WorkbenchSandboxFrame protocol sandbox', () => {
       'seed_wb_pref:filter': '"active"',
     });
   });
+
+  it('opens WorkbenchAssetPreviewModal for ui.preview_asset, runs action callbacks, and emits close events', async () => {
+    Object.defineProperty(window, 'motusSeed', {
+      configurable: true,
+      value: {
+        workbenchCall: vi.fn(),
+        workbenchCopilotSync: vi.fn().mockResolvedValue(undefined),
+      },
+    });
+    Object.defineProperty(window, 'motusWindow', {
+      configurable: true,
+      value: { platform: 'darwin' },
+    });
+
+    const { container } = render(
+      <WorkbenchSandboxFrame
+        appId="preview-demo"
+        bundle={null}
+        resolvedTheme="light"
+        onRuntimeError={vi.fn()}
+        onRequestAutoFix={vi.fn()}
+        onRequestRollback={vi.fn()}
+      />,
+    );
+
+    const iframe = container.querySelector('iframe') as HTMLIFrameElement;
+    const postMessage = vi.fn();
+    const fakeContentWindow = { postMessage } as unknown as Window;
+    Object.defineProperty(iframe, 'contentWindow', { configurable: true, value: fakeContentWindow });
+
+    const textBytes = new TextEncoder().encode('Hello Unified Preview\nLine 2').buffer;
+
+    act(() => {
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          origin: SANDBOX_OPAQUE_ORIGIN,
+          source: fakeContentWindow,
+          data: {
+            channel: 'seed-workbench:rpc-request',
+            requestId: 'req-open-1',
+            request: {
+              type: 'ui.preview_asset',
+              sessionId: 'prv-session-1',
+              items: [
+                {
+                  kind: 'blob',
+                  data: textBytes,
+                  filename: 'readme.txt',
+                  mimeType: 'text/plain',
+                  size: textBytes.byteLength,
+                  title: '合同文本预览',
+                },
+              ],
+              watermark: '内部机密',
+              allowDownload: false,
+              actions: [{ id: 'approve', label: '审批通过', variant: 'primary' }],
+              hasActionHandler: true,
+            },
+          },
+        }),
+      );
+    });
+
+    await waitFor(() => {
+      expect(document.body.textContent).toContain('合同文本预览');
+      expect(document.body.textContent).toContain('Hello Unified Preview');
+    });
+
+    // Download button must be hidden when allowDownload is false
+    expect(document.querySelector('[aria-label="下载附件"]')).toBeNull();
+
+    // Click action button -> sends preview-event action to sandbox -> responds with action_result
+    const approveBtn = Array.from(document.querySelectorAll('button')).find((b) => b.textContent?.includes('审批通过'));
+    expect(approveBtn).toBeTruthy();
+
+    act(() => {
+      fireEvent.click(approveBtn!);
+    });
+
+    await waitFor(() => {
+      const actionCall = postMessage.mock.calls.find(
+        (call) => call[0]?.channel === 'seed-workbench:preview-event' && call[0]?.event === 'action',
+      );
+      expect(actionCall).toBeTruthy();
+    });
+
+    const callId = postMessage.mock.calls.find(
+      (call) => call[0]?.channel === 'seed-workbench:preview-event' && call[0]?.event === 'action',
+    )?.[0]?.callId as string;
+
+    act(() => {
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          origin: SANDBOX_OPAQUE_ORIGIN,
+          source: fakeContentWindow,
+          data: {
+            channel: 'seed-workbench:rpc-request',
+            requestId: 'req-act-res-1',
+            request: {
+              type: 'ui.preview_asset.action_result',
+              sessionId: 'prv-session-1',
+              callId,
+              ok: true,
+            },
+          },
+        }),
+      );
+    });
+
+    // Close modal -> sends closed event to sandbox
+    const closeBtn = document.querySelector('[aria-label="关闭"]');
+    expect(closeBtn).toBeTruthy();
+    act(() => {
+      fireEvent.click(closeBtn!);
+    });
+
+    await waitFor(() => {
+      expect(document.querySelector('[data-slot="workbench-asset-preview-modal"]')).toBeNull();
+    });
+    expect(
+      postMessage.mock.calls.some(
+        (call) => call[0]?.channel === 'seed-workbench:preview-event' && call[0]?.event === 'closed',
+      ),
+    ).toBe(true);
+  });
 });

@@ -17,6 +17,9 @@ const ALLOWED_RUNTIME_FILES = new Set([
   'react-i18next.js',
   'workbench-sdk.js',
   'workbench-ui.js',
+  'workbench-preview-pdf.js',
+  'workbench-preview-docx.js',
+  'workbench-preview-xlsx.js',
   'base.css',
 ]);
 
@@ -2130,6 +2133,25 @@ export function registerWorkbenchSandboxProtocol(
 
     if (parsed.pathname.startsWith('/runtime/')) {
       const file = parsed.pathname.slice('/runtime/'.length);
+      if (file.startsWith('pdf-cmaps/')) {
+        const cmapName = file.slice('pdf-cmaps/'.length);
+        if (!/^[A-Za-z0-9._-]+\.bcmap$/.test(cmapName)) {
+          return new Response('Not Found', { status: 404 });
+        }
+        try {
+          const body = await readFile(join(sandboxRuntimeDir(), 'pdf-cmaps', cmapName));
+          return new Response(body, {
+            status: 200,
+            headers: {
+              'Content-Type': 'application/octet-stream',
+              'Access-Control-Allow-Origin': '*',
+              'Cache-Control': 'no-store',
+            },
+          });
+        } catch {
+          return new Response('Not Found', { status: 404 });
+        }
+      }
       if (!ALLOWED_RUNTIME_FILES.has(file)) return new Response('Not Found', { status: 404 });
       try {
         const body = await readFile(join(sandboxRuntimeDir(), file));

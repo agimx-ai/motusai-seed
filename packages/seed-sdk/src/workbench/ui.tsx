@@ -1,4 +1,39 @@
-import { Children, isValidElement, type ButtonHTMLAttributes, type ComponentProps, type ReactNode, type SelectHTMLAttributes } from 'react';
+import {
+  Children,
+  isValidElement,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ButtonHTMLAttributes,
+  type ComponentProps,
+  type ReactNode,
+  type SelectHTMLAttributes,
+} from 'react';
+import { Download, Loader2, Maximize2 } from 'lucide-react';
+import {
+  normalizePreviewActions,
+  normalizePreviewBadges,
+  type PreviewAssetAction,
+  type PreviewAssetBadge,
+  type PreviewAssetInput,
+  type PreviewAssetMetaItem,
+} from './contracts.js';
+import {
+  AssetPreviewCanvas,
+  FormatFileIcon,
+  hasPreviewFormatControls,
+  PreviewFormatControls,
+  usePreviewControllerState,
+} from './preview/AssetPreviewCanvas.js';
+import { detectPreviewFormat, formatFileSize, triggerBlobDownload } from './preview/detect.js';
+import {
+  configurePreviewEngineLoaders,
+  type DocxPreviewEngine,
+  type PdfJsEngine,
+  type XlsxEngine,
+} from './preview/engine-loaders.js';
+import { previewAsset, useAsset, useLocale, type AssetRef } from './sdk.js';
 import {
   AlertDialog,
   Badge as PrimitiveBadge,
@@ -761,6 +796,394 @@ export function SimpleBarChart({
           </div>
         );
       })}
+    </div>
+  );
+}
+
+export type AssetPreviewProps = {
+  source: PreviewAssetInput | null | undefined;
+  title?: string;
+  subtitle?: string;
+  badges?: PreviewAssetBadge[];
+  metadata?: PreviewAssetMetaItem[];
+  allowDownload?: boolean;
+  watermark?: string;
+  initialPage?: number;
+  initialSheet?: string;
+  actions?: PreviewAssetAction[];
+  onAction?: (actionId: string) => void | Promise<void>;
+  showExpandButton?: boolean;
+  height?: number | string;
+  className?: string;
+};
+
+let sandboxLoadersConfigured = false;
+let sandboxCMapBaseUrl: string | undefined;
+
+function ensureSandboxPreviewRuntimeConfigured(): string | undefined {
+  if (sandboxLoadersConfigured) return sandboxCMapBaseUrl;
+  sandboxLoadersConfigured = true;
+  try {
+    const baseUrl = (globalThis as { __seedWorkbenchSandboxBaseUrl?: unknown }).__seedWorkbenchSandboxBaseUrl;
+    if (typeof baseUrl === 'string' && baseUrl.length > 0) {
+      const pdfChunkUrl = new URL('./workbench-preview-pdf.js', baseUrl).href;
+      const docxChunkUrl = new URL('./workbench-preview-docx.js', baseUrl).href;
+      const xlsxChunkUrl = new URL('./workbench-preview-xlsx.js', baseUrl).href;
+      sandboxCMapBaseUrl = new URL('./pdf-cmaps/', baseUrl).href;
+      configurePreviewEngineLoaders({
+        loadPdf: async () =>
+          (await import(/* @vite-ignore */ pdfChunkUrl)) as { pdfjs: PdfJsEngine; pdfjsWorker?: unknown },
+        loadDocx: async () => (await import(/* @vite-ignore */ docxChunkUrl)) as DocxPreviewEngine,
+        loadXlsx: async () => (await import(/* @vite-ignore */ xlsxChunkUrl)) as XlsxEngine,
+      });
+    }
+  } catch {
+    // Non-sandbox bundled environments resolve dependencies directly.
+  }
+  return sandboxCMapBaseUrl;
+}
+
+function sourceCacheKey(source: PreviewAssetInput | null | undefined): string {
+  if (!source) return '';
+  if (source.kind === 'file') return `file:${source.fileId}`;
+  if (source.kind === 'blob') {
+    const size =
+      source.blob instanceof Blob
+        ? source.blob.size
+        : source.blob instanceof ArrayBuffer || source.blob instanceof Uint8Array
+          ? source.blob.byteLength
+          : 0;
+    return `blob:${source.filename}:${size}:${source.mimeType ?? ''}`;
+  }
+  return `dataset:${source.datasetId}:${source.recordId}:${source.field}`;
+}
+
+export function AssetPreview({
+  source,
+  title,
+  subtitle,
+  badges,
+  metadata,
+  allowDownload,
+  watermark,
+  initialPage,
+  initialSheet,
+  actions,
+  onAction,
+  showExpandButton = true,
+  height = 520,
+  className,
+}: AssetPreviewProps) {
+  const locale = useLocale();
+  const isZh = locale.toLowerCase().startsWith('zh');
+  const cMapUrl = ensureSandboxPreviewRuntimeConfigured();
+
+  const remoteAssetRef: AssetRef | null = useMemo(() => {
+    if (!source || source.kind === 'blob') return null;
+    if (source.kind === 'file') return { kind: 'file', fileId: source.fileId };
+    return { kind: 'dataset', datasetId: source.datasetId, recordId: source.recordId, field: source.field };
+  }, [source?.kind, (source as { fileId?: string })?.fileId, (source as { datasetId?: string })?.datasetId, (source as { recordId?: string | number })?.recordId, (source as { field?: string })?.field]);
+
+  const remoteAsset = useAsset(remoteAssetRef, { enabled: Boolean(remoteAssetRef) });
+
+  const [blobData, setBlobData] = useState<{
+    data: ArrayBuffer;
+    filename: string;
+    mimeType: string;
+    size: number;
+  } | null>(null);
+  const [blobError, setBlobError] = useState<string | null>(null);
+  const [blobLoading, setBlobLoading] = useState(false);
+  const [busyActionId, setBusyActionId] = useState<string | null>(null);
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  const [containerWidth, setContainerWidth] = useState(640);
+  const srcKey = sourceCacheKey(source);
+
+  useEffect(() => {
+    const el = rootRef.current;
+    if (!el) return;
+    const measure = () => {
+      const next = el.clientWidth;
+      if (next > 0) setContainerWidth(next);
+    };
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+
+  // Decode in-memory blob payload or remoteAsset.blob into ArrayBuffer
+  useEffect(() => {
+    let cancelled = false;
+    setBlobError(null);
+
+    if (!source) {
+      setBlobData(null);
+      setBlobLoading(false);
+      return;
+    }
+
+    if (source.kind === 'blob') {
+      setBlobLoading(true);
+      void (async () => {
+        try {
+          const raw = source.blob;
+          let buffer: ArrayBuffer;
+          let mimeType = source.mimeType ?? '';
+          if (raw instanceof Blob) {
+            buffer = await raw.arrayBuffer();
+            if (!mimeType && raw.type) mimeType = raw.type;
+          } else if (raw instanceof ArrayBuffer) {
+            buffer = raw.slice(0);
+          } else if (raw instanceof Uint8Array) {
+            buffer = new Uint8Array(raw).slice().buffer;
+          } else {
+            throw new Error('Unsupported binary source for AssetPreview.');
+          }
+          if (!cancelled) {
+            setBlobData({
+              data: buffer,
+              filename: source.filename || 'attachment.bin',
+              mimeType: mimeType || 'application/octet-stream',
+              size: buffer.byteLength,
+            });
+            setBlobLoading(false);
+          }
+        } catch (cause) {
+          if (!cancelled) {
+            setBlobError(cause instanceof Error ? cause.message : String(cause));
+            setBlobLoading(false);
+          }
+        }
+      })();
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    if (!remoteAsset.blob) {
+      setBlobData(null);
+      setBlobLoading(false);
+      return;
+    }
+
+    setBlobLoading(true);
+    void remoteAsset.blob
+      .arrayBuffer()
+      .then((buffer) => {
+        if (cancelled) return;
+        setBlobData({
+          data: buffer,
+          filename: remoteAsset.filename || source.filename || 'attachment',
+          mimeType: remoteAsset.mimeType || source.mimeType || 'application/octet-stream',
+          size: remoteAsset.size || buffer.byteLength,
+        });
+        setBlobLoading(false);
+      })
+      .catch((cause) => {
+        if (cancelled) return;
+        setBlobError(cause instanceof Error ? cause.message : String(cause));
+        setBlobLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [srcKey, source, remoteAsset.blob, remoteAsset.filename, remoteAsset.mimeType, remoteAsset.size]);
+
+  const effectiveFilename =
+    blobData?.filename ?? source?.filename ?? remoteAsset.filename ?? 'attachment';
+  const effectiveMimeType =
+    blobData?.mimeType ?? source?.mimeType ?? remoteAsset.mimeType ?? '';
+  const effectiveTitle = title ?? source?.title ?? effectiveFilename;
+  const effectiveSubtitle = subtitle ?? source?.subtitle;
+  const effectiveAllowDownload = allowDownload ?? source?.allowDownload ?? true;
+  const effectiveWatermark = watermark ?? source?.watermark;
+  const effectiveInitialPage = initialPage ?? source?.initialPage;
+  const effectiveInitialSheet = initialSheet ?? source?.initialSheet;
+  const effectiveBadges = useMemo(
+    () => normalizePreviewBadges(badges ?? source?.badges),
+    [badges, source?.badges],
+  );
+  const effectiveActions = useMemo(
+    () => normalizePreviewActions(actions ?? source?.actions),
+    [actions, source?.actions],
+  );
+
+  const format = detectPreviewFormat(effectiveMimeType, effectiveFilename);
+  const controller = usePreviewControllerState(format, effectiveInitialPage);
+  const controllerResetRef = useRef(controller.resetForItem);
+  controllerResetRef.current = controller.resetForItem;
+
+  useEffect(() => {
+    controllerResetRef.current(effectiveInitialPage);
+  }, [srcKey, effectiveInitialPage]);
+
+  const loading = Boolean(remoteAssetRef && remoteAsset.loading) || blobLoading;
+  const error = (remoteAssetRef ? remoteAsset.error : null) ?? blobError;
+
+  const resolvedHeight = typeof height === 'number' ? `${height}px` : height;
+
+  const handleActionClick = async (actionId: string) => {
+    if (!onAction || busyActionId) return;
+    setBusyActionId(actionId);
+    try {
+      await onAction(actionId);
+    } finally {
+      setBusyActionId(null);
+    }
+  };
+
+  const handleExpand = async () => {
+    if (!source) return;
+    await previewAsset(source, {
+      title: effectiveTitle,
+      subtitle: effectiveSubtitle,
+      badges: effectiveBadges,
+      metadata: metadata ?? source.metadata,
+      allowDownload: effectiveAllowDownload,
+      watermark: effectiveWatermark,
+      initialPage: effectiveInitialPage,
+      initialSheet: effectiveInitialSheet,
+      actions: effectiveActions,
+      ...(onAction
+        ? {
+            onAction: async (actionId) => {
+              await onAction(actionId);
+            },
+          }
+        : {}),
+    });
+  };
+
+  const showControls = Boolean(blobData && hasPreviewFormatControls(format));
+  const showSubToolbar = showControls && containerWidth < 840;
+  const compactControls = containerWidth < 500;
+
+  return (
+    <div
+      ref={rootRef}
+      data-slot="workbench-asset-preview"
+      className={cn(
+        'flex w-full flex-col overflow-hidden rounded-xl border border-border bg-card text-card-foreground shadow-xs',
+        className,
+      )}
+      style={{ height: resolvedHeight }}
+    >
+      {/* Inline Header Row 1 */}
+      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border bg-muted/25 px-3 py-2">
+        <div className="flex min-w-0 flex-1 items-center gap-2">
+          <FormatFileIcon format={format} className="h-4 w-4 shrink-0" />
+          <div className="min-w-0 flex-1">
+            <div className="flex min-w-0 items-center gap-1.5">
+              <span className="truncate text-xs font-semibold text-foreground">{effectiveTitle}</span>
+              {effectiveBadges.slice(0, 3).map((b, i) => (
+                <PrimitiveBadge
+                  key={i}
+                  variant={
+                    b.tone === 'danger'
+                      ? 'destructive'
+                      : b.tone === 'neutral'
+                        ? 'secondary'
+                        : 'outline'
+                  }
+                  className="shrink-0 text-[10px]"
+                >
+                  {b.label}
+                </PrimitiveBadge>
+              ))}
+            </div>
+            {(effectiveSubtitle || blobData) && (
+              <div className="truncate text-[11px] text-muted-foreground">
+                {effectiveSubtitle ? `${effectiveSubtitle}${blobData ? ' · ' : ''}` : ''}
+                {blobData ? formatFileSize(blobData.size) : ''}
+              </div>
+            )}
+          </div>
+        </div>
+
+        <div className="flex shrink-0 items-center gap-1.5">
+          {!showSubToolbar && showControls && <PreviewFormatControls controller={controller} locale={locale} />}
+
+          {effectiveActions.map((act) => {
+            const busy = busyActionId === act.id;
+            return (
+              <PrimitiveButton
+                key={act.id}
+                type="button"
+                size="xs"
+                variant={
+                  act.variant === 'primary'
+                    ? 'default'
+                    : act.variant === 'destructive'
+                      ? 'destructive'
+                      : 'outline'
+                }
+                disabled={Boolean(act.disabled) || Boolean(busyActionId)}
+                onClick={() => void handleActionClick(act.id)}
+              >
+                {busy && <Loader2 className="mr-1 h-3 w-3 animate-spin" />}
+                {act.label}
+              </PrimitiveButton>
+            );
+          })}
+
+          {effectiveAllowDownload && blobData && (
+            <PrimitiveButton
+              type="button"
+              size="icon-xs"
+              variant="outline"
+              aria-label={isZh ? '下载' : 'Download'}
+              title={isZh ? '下载附件' : 'Download'}
+              onClick={() => triggerBlobDownload(blobData.data, blobData.filename, blobData.mimeType)}
+            >
+              <Download className="h-3.5 w-3.5" />
+            </PrimitiveButton>
+          )}
+
+          {showExpandButton && source && (
+            <PrimitiveButton
+              type="button"
+              size="icon-xs"
+              variant="outline"
+              aria-label={isZh ? '放大预览' : 'Expand preview'}
+              title={isZh ? '在全屏窗口中预览' : 'Open fullscreen preview'}
+              onClick={() => void handleExpand()}
+            >
+              <Maximize2 className="h-3.5 w-3.5" />
+            </PrimitiveButton>
+          )}
+        </div>
+      </div>
+
+      {/* Inline Header Row 2 (slim viewer toolbar when narrow) */}
+      {showSubToolbar && (
+        <div
+          data-slot="workbench-asset-preview-controls"
+          className="flex shrink-0 items-center justify-between gap-2 border-b border-border/70 bg-muted/15 px-3 py-1.5"
+        >
+          <PreviewFormatControls controller={controller} locale={locale} compact={compactControls} />
+        </div>
+      )}
+
+      {/* Canvas */}
+      <AssetPreviewCanvas
+        data={blobData?.data ?? null}
+        mimeType={effectiveMimeType}
+        filename={effectiveFilename}
+        size={blobData?.size ?? 0}
+        loading={loading}
+        error={error}
+        onRetry={remoteAssetRef ? () => void remoteAsset.refetch() : undefined}
+        allowDownload={effectiveAllowDownload}
+        watermark={effectiveWatermark}
+        initialPage={effectiveInitialPage}
+        initialSheet={effectiveInitialSheet}
+        cMapUrl={cMapUrl}
+        locale={locale}
+        controller={controller}
+      />
     </div>
   );
 }

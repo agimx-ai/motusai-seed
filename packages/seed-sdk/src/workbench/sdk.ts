@@ -17,18 +17,31 @@ import type {
   UploadedFileMeta,
 } from '../edge/types.js';
 import {
+  normalizePreviewActions,
+  normalizePreviewBadges,
+  normalizePreviewMetadata,
   normalizeWorkbenchBadgePayload,
   normalizeWorkbenchCopilotConfig,
+  PREVIEW_ASSET_MAX_BLOB_BYTES,
+  PREVIEW_ASSET_MAX_ITEMS,
   type CloudDataRecord,
   type DatasetAssetResult,
   type DatasetAssetWireResult,
   type DatasetQuery,
+  type PreviewAssetAction,
+  type PreviewAssetBadge,
+  type PreviewAssetHandle,
+  type PreviewAssetInput,
+  type PreviewAssetMetaItem,
+  type PreviewAssetOptions,
+  type PreviewAssetWireItem,
   type WorkbenchBadgeInput,
   type WorkbenchBadgeOptions,
   type WorkbenchBridgeRequest,
   type WorkbenchCopilotActionDescriptor,
   type WorkbenchCopilotConfig,
   type WorkbenchDataInvalidationEvent,
+  type WorkbenchPreviewHostEvent,
 } from './contracts.js';
 
 const EMPTY_ROWS: readonly never[] = Object.freeze([]);
@@ -83,6 +96,10 @@ export function resetWorkbenchSdkRuntimeStateForTest(): void {
   inFlightReadItems.clear();
   for (const entry of pendingLocalInvalidations.values()) clearTimeout(entry.timer);
   pendingLocalInvalidations.clear();
+  for (const session of activePreviewSessions.values()) {
+    session.resolveClosed();
+  }
+  activePreviewSessions.clear();
   registeredCopilotConfig = null;
   currentSandboxVisible = readCurrentSandboxVisibility();
 }
@@ -104,6 +121,83 @@ let registeredCopilotConfig: WorkbenchCopilotConfig | null = null;
 const dataInvalidationListeners = new Set<(event: WorkbenchDataInvalidationEvent) => void>();
 let copilotSyncTimer: ReturnType<typeof setTimeout> | null = null;
 let messageBridgeInstalled = false;
+
+type ActivePreviewSession = {
+  sessionId: string;
+  items: PreviewAssetInput[];
+  options: PreviewAssetOptions;
+  currentIndex: number;
+  closed: Promise<void>;
+  resolveClosed: () => void;
+};
+
+const activePreviewSessions = new Map<string, ActivePreviewSession>();
+let previewSessionSeq = 0;
+
+function handlePreviewHostEvent(data: WorkbenchPreviewHostEvent): void {
+  const sessionId = typeof data.sessionId === 'string' ? data.sessionId : '';
+  const session = activePreviewSessions.get(sessionId);
+  if (!session) return;
+
+  const index =
+    typeof data.index === 'number' && Number.isFinite(data.index)
+      ? Math.max(0, Math.min(session.items.length - 1, Math.floor(data.index)))
+      : session.currentIndex;
+
+  if (data.event === 'index_changed') {
+    session.currentIndex = index;
+    try {
+      session.options.onIndexChange?.(index);
+    } catch {
+      // Ignore listener failure
+    }
+    return;
+  }
+
+  if (data.event === 'closed') {
+    activePreviewSessions.delete(sessionId);
+    try {
+      session.options.onClose?.();
+    } catch {
+      // Ignore listener failure
+    }
+    session.resolveClosed();
+    return;
+  }
+
+  if (data.event === 'action' && typeof data.callId === 'string' && typeof data.actionId === 'string') {
+    const callId = data.callId;
+    const actionId = data.actionId;
+    const item = session.items[index] ?? session.items[0]!;
+    const close = async () => {
+      await invokeWorkbenchBridge({ type: 'ui.preview_asset.control', sessionId, action: 'close' });
+    };
+    const setIndex = async (nextIndex: number) => {
+      await invokeWorkbenchBridge({ type: 'ui.preview_asset.control', sessionId, action: 'set_index', index: nextIndex });
+    };
+
+    Promise.resolve()
+      .then(() => session.options.onAction?.(actionId, { index, item, close, setIndex }))
+      .then(() =>
+        invokeWorkbenchBridge({
+          type: 'ui.preview_asset.action_result',
+          sessionId,
+          callId,
+          ok: true,
+        }),
+      )
+      .catch((cause) =>
+        invokeWorkbenchBridge({
+          type: 'ui.preview_asset.action_result',
+          sessionId,
+          callId,
+          ok: false,
+          error: cause instanceof Error ? cause.message : String(cause),
+        }),
+      )
+      .catch(() => undefined);
+  }
+}
 
 function postToHost(payload: Record<string, unknown>): void {
   if (typeof window === 'undefined' || !window.parent || window.parent === window) return;
@@ -159,6 +253,12 @@ function ensureSandboxMessageListener(): void {
   messageBridgeInstalled = true;
   currentSandboxVisible = readCurrentSandboxVisibility();
   window.addEventListener('seed-workbench:visibility-change', notifySandboxVisibilityChange);
+  window.addEventListener('seed-workbench:preview-event', (event: Event) => {
+    const detail = (event as CustomEvent<WorkbenchPreviewHostEvent>).detail;
+    if (detail && typeof detail === 'object' && detail.channel === 'seed-workbench:preview-event') {
+      handlePreviewHostEvent(detail);
+    }
+  });
   if (typeof document !== 'undefined') {
     document.addEventListener('visibilitychange', notifySandboxVisibilityChange);
   }
@@ -166,6 +266,11 @@ function ensureSandboxMessageListener(): void {
     const data = event.data as Record<string, unknown> | undefined;
     if (!data || typeof data !== 'object') return;
     const channel = data.channel;
+
+    if (channel === 'seed-workbench:preview-event' && !data.bridgeToken) {
+      handlePreviewHostEvent(data as unknown as WorkbenchPreviewHostEvent);
+      return;
+    }
 
     if (channel === 'seed-workbench:rpc-response' && typeof data.requestId === 'string') {
       const waiter = pendingBridgeRequests.get(data.requestId);
@@ -1223,4 +1328,181 @@ export function onLocaleChange(listener: (locale: WorkbenchLocale) => void): () 
 export function useLocale(): WorkbenchLocale {
   ensureSandboxMessageListener();
   return useUiLocale();
+}
+
+function sanitizePreviewMeta(item: PreviewAssetInput) {
+  const badges = item.badges ? normalizePreviewBadges(item.badges) : undefined;
+  const metadata = item.metadata ? normalizePreviewMetadata(item.metadata) : undefined;
+  const actions = item.actions ? normalizePreviewActions(item.actions) : undefined;
+  return {
+    ...(typeof item.id === 'string' && item.id.trim() ? { id: item.id.trim().slice(0, 128) } : {}),
+    ...(typeof item.filename === 'string' && item.filename.trim() ? { filename: item.filename.trim().slice(0, 260) } : {}),
+    ...(typeof item.mimeType === 'string' && item.mimeType.trim() ? { mimeType: item.mimeType.trim().slice(0, 128) } : {}),
+    ...(typeof item.title === 'string' && item.title.trim() ? { title: item.title.trim().slice(0, 160) } : {}),
+    ...(typeof item.subtitle === 'string' && item.subtitle.trim() ? { subtitle: item.subtitle.trim().slice(0, 240) } : {}),
+    ...(badges && badges.length > 0 ? { badges } : {}),
+    ...(metadata && metadata.length > 0 ? { metadata } : {}),
+    ...(typeof item.allowDownload === 'boolean' ? { allowDownload: item.allowDownload } : {}),
+    ...(typeof item.watermark === 'string' && item.watermark.trim() ? { watermark: item.watermark.trim().slice(0, 64) } : {}),
+    ...(typeof item.initialPage === 'number' && Number.isFinite(item.initialPage) && item.initialPage >= 1
+      ? { initialPage: Math.floor(item.initialPage) }
+      : {}),
+    ...(typeof item.initialSheet === 'string' && item.initialSheet.trim()
+      ? { initialSheet: item.initialSheet.trim().slice(0, 128) }
+      : {}),
+    ...(actions && actions.length > 0 ? { actions } : {}),
+  };
+}
+
+async function serializePreviewItem(item: PreviewAssetInput): Promise<PreviewAssetWireItem> {
+  const meta = sanitizePreviewMeta(item);
+  if (item.kind === 'file') {
+    const fileId = typeof item.fileId === 'string' ? item.fileId.trim() : '';
+    if (!fileId) throw new Error('previewAsset: file item requires a non-empty fileId.');
+    return { kind: 'file', fileId, ...meta };
+  }
+
+  if (item.kind === 'blob') {
+    const raw = item.blob;
+    const filename = (typeof item.filename === 'string' && item.filename.trim()) || 'attachment.bin';
+    let buffer: ArrayBuffer;
+    let detectedMime = typeof item.mimeType === 'string' ? item.mimeType.trim() : '';
+    if (raw instanceof Blob) {
+      if (raw.size > PREVIEW_ASSET_MAX_BLOB_BYTES) {
+        throw new Error(`previewAsset: "${filename}" exceeds 50 MB limit.`);
+      }
+      buffer = await raw.arrayBuffer();
+      if (!detectedMime && raw.type) detectedMime = raw.type;
+    } else if (raw instanceof ArrayBuffer) {
+      buffer = raw.slice(0);
+    } else if (raw instanceof Uint8Array) {
+      buffer = new Uint8Array(raw).slice().buffer;
+    } else {
+      throw new Error(`previewAsset: unsupported blob payload for "${filename}".`);
+    }
+    if (buffer.byteLength > PREVIEW_ASSET_MAX_BLOB_BYTES) {
+      throw new Error(`previewAsset: "${filename}" exceeds 50 MB limit.`);
+    }
+    return {
+      ...meta,
+      kind: 'blob',
+      data: buffer,
+      filename: filename.slice(0, 260),
+      mimeType: detectedMime || 'application/octet-stream',
+      size: buffer.byteLength,
+    };
+  }
+
+  const datasetId = typeof item.datasetId === 'string' ? item.datasetId.trim() : '';
+  const field = typeof item.field === 'string' ? item.field.trim() : '';
+  const recordId =
+    typeof item.recordId === 'number' || typeof item.recordId === 'string' ? item.recordId : '';
+  if (!datasetId || recordId === '' || !field) {
+    throw new Error('previewAsset: dataset item requires datasetId, recordId, and field.');
+  }
+  return {
+    kind: 'dataset',
+    datasetId,
+    recordId,
+    field,
+    ...meta,
+  };
+}
+
+/**
+ * Open the Seed host-level attachment preview modal for one or more attachments
+ * (`file`, `dataset`, or in-memory `blob`), supporting PDF/DOCX/XLSX/CSV/Image/Audio/Video/Markdown/JSON/Text,
+ * multi-item gallery switching, watermarks, download gating, metadata inspection, and custom action callbacks.
+ */
+export async function previewAsset(
+  input: PreviewAssetInput | PreviewAssetInput[],
+  options: PreviewAssetOptions = {},
+): Promise<PreviewAssetHandle> {
+  const rawItems = Array.isArray(input) ? input : [input];
+  if (rawItems.length === 0) {
+    throw new Error('previewAsset requires at least one attachment item.');
+  }
+  if (rawItems.length > PREVIEW_ASSET_MAX_ITEMS) {
+    throw new Error(`previewAsset supports at most ${PREVIEW_ASSET_MAX_ITEMS} items per session.`);
+  }
+
+  ensureSandboxMessageListener();
+  const wireItems = await Promise.all(rawItems.map((entry) => serializePreviewItem(entry)));
+  const sessionId = `prv-${Date.now()}-${++previewSessionSeq}`;
+  const initialIndex =
+    typeof options.initialIndex === 'number' && Number.isFinite(options.initialIndex)
+      ? Math.max(0, Math.min(wireItems.length - 1, Math.floor(options.initialIndex)))
+      : 0;
+
+  let resolveClosed!: () => void;
+  const closed = new Promise<void>((resolve) => {
+    resolveClosed = resolve;
+  });
+
+  const session: ActivePreviewSession = {
+    sessionId,
+    items: rawItems,
+    options,
+    currentIndex: initialIndex,
+    closed,
+    resolveClosed,
+  };
+  activePreviewSessions.set(sessionId, session);
+
+  const badges: PreviewAssetBadge[] | undefined = options.badges
+    ? normalizePreviewBadges(options.badges)
+    : undefined;
+  const metadata: PreviewAssetMetaItem[] | undefined = options.metadata
+    ? normalizePreviewMetadata(options.metadata)
+    : undefined;
+  const actions: PreviewAssetAction[] | undefined = options.actions
+    ? normalizePreviewActions(options.actions)
+    : undefined;
+
+  try {
+    await invokeWorkbenchBridge({
+      type: 'ui.preview_asset',
+      sessionId,
+      items: wireItems,
+      initialIndex,
+      ...(typeof options.title === 'string' && options.title.trim() ? { title: options.title.trim().slice(0, 160) } : {}),
+      ...(typeof options.subtitle === 'string' && options.subtitle.trim()
+        ? { subtitle: options.subtitle.trim().slice(0, 240) }
+        : {}),
+      ...(badges && badges.length > 0 ? { badges } : {}),
+      ...(metadata && metadata.length > 0 ? { metadata } : {}),
+      ...(typeof options.allowDownload === 'boolean' ? { allowDownload: options.allowDownload } : {}),
+      ...(typeof options.watermark === 'string' && options.watermark.trim()
+        ? { watermark: options.watermark.trim().slice(0, 64) }
+        : {}),
+      ...(typeof options.initialPage === 'number' && Number.isFinite(options.initialPage) && options.initialPage >= 1
+        ? { initialPage: Math.floor(options.initialPage) }
+        : {}),
+      ...(typeof options.initialSheet === 'string' && options.initialSheet.trim()
+        ? { initialSheet: options.initialSheet.trim().slice(0, 128) }
+        : {}),
+      ...(actions && actions.length > 0 ? { actions } : {}),
+      ...(typeof options.onAction === 'function' ? { hasActionHandler: true } : {}),
+    });
+  } catch (err) {
+    activePreviewSessions.delete(sessionId);
+    resolveClosed();
+    throw err;
+  }
+
+  return {
+    sessionId,
+    close: async () => {
+      await invokeWorkbenchBridge({ type: 'ui.preview_asset.control', sessionId, action: 'close' });
+    },
+    setIndex: async (nextIndex: number) => {
+      await invokeWorkbenchBridge({
+        type: 'ui.preview_asset.control',
+        sessionId,
+        action: 'set_index',
+        index: nextIndex,
+      });
+    },
+    closed,
+  };
 }

@@ -1,12 +1,18 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from '@motus-ai/seed-sdk';
 import { useReducedMotion } from '@motus-ai/seed-sdk/react';
 import {
   normalizeWorkbenchCopilotConfig,
+  type PreviewAssetWireItem,
   type WorkbenchBridgeRequest,
   type WorkbenchThemeBinding,
 } from '@motus-ai/seed-sdk/workbench/contracts';
+import {
+  WorkbenchAssetPreviewModal,
+  type ResolvedPreviewAsset,
+  type WorkbenchPreviewSession,
+} from '@motus-ai/seed-sdk/workbench/preview';
 import type { SeedInstalledPlugin } from '../../../shared/contracts';
 import type { WorkbenchPublishedBundle } from '../../../shared/workbench';
 import { WORKBENCH_SANDBOX_INDEX_HTML } from '../../../shared/workbench-sandbox-document';
@@ -25,6 +31,15 @@ const SANDBOX_TARGET_ORIGIN = '*';
 const WORKBENCH_APP_PREFS_PREFIX = 'seed.workbench.appPrefs.v1:';
 const WORKBENCH_APP_PREFS_MAX_KEYS = 100;
 const WORKBENCH_APP_PREFS_MAX_BYTES = 64 * 1024;
+
+function decodeBase64ToArrayBuffer(base64: string): ArrayBuffer {
+  const binary = base64 ? atob(base64) : '';
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes.buffer;
+}
 
 function sanitizeWorkbenchAppLocalPrefs(raw: unknown): Record<string, string> {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
@@ -242,6 +257,13 @@ export function WorkbenchSandboxFrame({
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const [sandboxReady, setSandboxReady] = useState(false);
   const [iframeRevealed, setIframeRevealed] = useState(false);
+  const [previewSession, setPreviewSession] = useState<(WorkbenchPreviewSession & { currentIndex: number }) | null>(null);
+  const previewSessionRef = useRef<(WorkbenchPreviewSession & { currentIndex: number }) | null>(null);
+  previewSessionRef.current = previewSession;
+  const pendingPreviewActionCallsRef = useRef(
+    new Map<string, { resolve: () => void; reject: (err: Error) => void; timer: number }>(),
+  );
+  const previewActionSeqRef = useRef(0);
 
   const selectedPluginVariant = useMemo(() => {
     if (workbenchTheme?.kind !== 'plugin' || !plugins?.length) return null;
@@ -586,11 +608,7 @@ export function WorkbenchSandboxFrame({
                     size?: number;
                     data_base64: string;
                   };
-                  const binary = wire.data_base64 ? atob(wire.data_base64) : '';
-                  const bytes = new Uint8Array(binary.length);
-                  for (let i = 0; i < binary.length; i += 1) {
-                    bytes[i] = binary.charCodeAt(i);
-                  }
+                  const buffer = decodeBase64ToArrayBuffer(wire.data_base64);
                   result = {
                     mime_type:
                       typeof wire.mime_type === 'string' && wire.mime_type
@@ -600,10 +618,10 @@ export function WorkbenchSandboxFrame({
                     size:
                       typeof wire.size === 'number' && Number.isFinite(wire.size)
                         ? wire.size
-                        : bytes.byteLength,
-                    data: bytes.buffer,
+                        : buffer.byteLength,
+                    data: buffer,
                   };
-                  transferables = [bytes.buffer];
+                  transferables = [buffer];
                 } else {
                   result = raw;
                 }
@@ -682,11 +700,7 @@ export function WorkbenchSandboxFrame({
                   data_base64?: string;
                 };
                 const base64 = typeof rawAsset?.data_base64 === 'string' ? rawAsset.data_base64 : '';
-                const binary = base64 ? atob(base64) : '';
-                const bytes = new Uint8Array(binary.length);
-                for (let i = 0; i < binary.length; i += 1) {
-                  bytes[i] = binary.charCodeAt(i);
-                }
+                const buffer = decodeBase64ToArrayBuffer(base64);
                 result = {
                   mime_type:
                     typeof rawAsset?.mime_type === 'string' && rawAsset.mime_type
@@ -696,10 +710,10 @@ export function WorkbenchSandboxFrame({
                   size:
                     typeof rawAsset?.size === 'number' && Number.isFinite(rawAsset.size)
                       ? rawAsset.size
-                      : bytes.byteLength,
-                  data: bytes.buffer,
+                      : buffer.byteLength,
+                  data: buffer,
                 };
-                transferables = [bytes.buffer];
+                transferables = [buffer];
                 break;
               }
               case 'cloud.data.list':
@@ -761,6 +775,92 @@ export function WorkbenchSandboxFrame({
                 });
                 result = { ok: true };
                 break;
+              case 'ui.preview_asset': {
+                const prev = previewSessionRef.current;
+                if (prev) {
+                  for (const pending of pendingPreviewActionCallsRef.current.values()) {
+                    window.clearTimeout(pending.timer);
+                    pending.reject(new Error('Preview session replaced.'));
+                  }
+                  pendingPreviewActionCallsRef.current.clear();
+                  win.postMessage(
+                    {
+                      channel: 'seed-workbench:preview-event',
+                      sessionId: prev.sessionId,
+                      event: 'closed',
+                      index: prev.currentIndex,
+                    },
+                    SANDBOX_TARGET_ORIGIN,
+                  );
+                }
+                const initialIdx =
+                  typeof req.initialIndex === 'number' && Number.isFinite(req.initialIndex)
+                    ? Math.max(0, Math.min(Math.max(0, req.items.length - 1), Math.floor(req.initialIndex)))
+                    : 0;
+                setPreviewSession({
+                  sessionId: req.sessionId,
+                  items: req.items,
+                  initialIndex: initialIdx,
+                  currentIndex: initialIdx,
+                  title: req.title,
+                  subtitle: req.subtitle,
+                  badges: req.badges,
+                  metadata: req.metadata,
+                  allowDownload: req.allowDownload,
+                  watermark: req.watermark,
+                  initialPage: req.initialPage,
+                  initialSheet: req.initialSheet,
+                  actions: req.actions,
+                  hasActionHandler: req.hasActionHandler,
+                });
+                result = { ok: true };
+                break;
+              }
+              case 'ui.preview_asset.control': {
+                const current = previewSessionRef.current;
+                if (current && current.sessionId === req.sessionId) {
+                  if (req.action === 'close') {
+                    for (const pending of pendingPreviewActionCallsRef.current.values()) {
+                      window.clearTimeout(pending.timer);
+                      pending.resolve();
+                    }
+                    pendingPreviewActionCallsRef.current.clear();
+                    setPreviewSession(null);
+                    win.postMessage(
+                      {
+                        channel: 'seed-workbench:preview-event',
+                        sessionId: current.sessionId,
+                        event: 'closed',
+                        index: current.currentIndex,
+                      },
+                      SANDBOX_TARGET_ORIGIN,
+                    );
+                  } else if (req.action === 'set_index' && typeof req.index === 'number') {
+                    const nextIdx = Math.max(
+                      0,
+                      Math.min(Math.max(0, current.items.length - 1), Math.floor(req.index)),
+                    );
+                    setPreviewSession((prev) =>
+                      prev && prev.sessionId === req.sessionId
+                        ? { ...prev, controlledIndex: nextIdx, currentIndex: nextIdx }
+                        : prev,
+                    );
+                  }
+                }
+                result = { ok: true };
+                break;
+              }
+              case 'ui.preview_asset.action_result': {
+                const pending = pendingPreviewActionCallsRef.current.get(req.callId);
+                if (pending) {
+                  window.clearTimeout(pending.timer);
+                  pendingPreviewActionCallsRef.current.delete(req.callId);
+                  if (req.ok) pending.resolve();
+                  else pending.reject(new Error(req.error || 'Action failed.'));
+                }
+                result = { ok: true };
+                break;
+              }
               default:
                 throw new Error(`Unsupported workbench bridge request: ${(req as { type?: string }).type ?? 'unknown'}`);
             }
@@ -1078,6 +1178,131 @@ export function WorkbenchSandboxFrame({
     .filter(Boolean)
     .join(' ');
 
+  const closePreviewSession = useCallback(() => {
+    const activeSession = previewSessionRef.current;
+    if (!activeSession) return;
+    for (const pending of pendingPreviewActionCallsRef.current.values()) {
+      window.clearTimeout(pending.timer);
+      pending.resolve();
+    }
+    pendingPreviewActionCallsRef.current.clear();
+    setPreviewSession(null);
+    postToSandbox({
+      channel: 'seed-workbench:preview-event',
+      sessionId: activeSession.sessionId,
+      event: 'closed',
+      index: activeSession.currentIndex,
+    });
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      for (const pending of pendingPreviewActionCallsRef.current.values()) {
+        window.clearTimeout(pending.timer);
+      }
+      pendingPreviewActionCallsRef.current.clear();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!active && previewSessionRef.current) {
+      closePreviewSession();
+    }
+  }, [active, closePreviewSession]);
+
+  useEffect(() => {
+    if (previewSessionRef.current) {
+      closePreviewSession();
+    }
+  }, [appId, closePreviewSession]);
+
+  const resolvePreviewAsset = useCallback(
+    async (item: PreviewAssetWireItem): Promise<ResolvedPreviewAsset> => {
+      const targetAppId = latestAppId.current;
+      if (item.kind === 'blob') {
+        return {
+          data: item.data,
+          mimeType: item.mimeType || 'application/octet-stream',
+          filename: item.filename || 'attachment.bin',
+          size: item.size,
+        };
+      }
+      if (item.kind === 'file') {
+        const raw = (await window.motusSeed.workbenchCall({
+          type: 'edge.command',
+          appId: targetAppId,
+          command: { type: 'files.read', fileId: item.fileId },
+        })) as { mime_type?: string; filename?: string; size?: number; data_base64?: string };
+        const buffer = decodeBase64ToArrayBuffer(typeof raw?.data_base64 === 'string' ? raw.data_base64 : '');
+        return {
+          data: buffer,
+          mimeType: typeof raw?.mime_type === 'string' && raw.mime_type ? raw.mime_type : item.mimeType || 'application/octet-stream',
+          filename: typeof raw?.filename === 'string' && raw.filename ? raw.filename : item.filename || `file-${item.fileId}`,
+          size: typeof raw?.size === 'number' && Number.isFinite(raw.size) ? raw.size : buffer.byteLength,
+        };
+      }
+      const rawAsset = (await window.motusSeed.workbenchCall({
+        type: 'dataset.asset.read',
+        appId: targetAppId,
+        datasetId: item.datasetId,
+        recordId: item.recordId,
+        field: item.field,
+      })) as { mime_type?: string; filename?: string; size?: number; data_base64?: string };
+      const buffer = decodeBase64ToArrayBuffer(typeof rawAsset?.data_base64 === 'string' ? rawAsset.data_base64 : '');
+      return {
+        data: buffer,
+        mimeType:
+          typeof rawAsset?.mime_type === 'string' && rawAsset.mime_type
+            ? rawAsset.mime_type
+            : item.mimeType || 'application/octet-stream',
+        filename:
+          typeof rawAsset?.filename === 'string' && rawAsset.filename ? rawAsset.filename : item.filename || item.field,
+        size: typeof rawAsset?.size === 'number' && Number.isFinite(rawAsset.size) ? rawAsset.size : buffer.byteLength,
+      };
+    },
+    [],
+  );
+
+  const handlePreviewIndexChange = useCallback((nextIndex: number) => {
+    const activeSession = previewSessionRef.current;
+    if (!activeSession) return;
+    setPreviewSession((prev) =>
+      prev && prev.sessionId === activeSession.sessionId ? { ...prev, currentIndex: nextIndex } : prev,
+    );
+    postToSandbox({
+      channel: 'seed-workbench:preview-event',
+      sessionId: activeSession.sessionId,
+      event: 'index_changed',
+      index: nextIndex,
+    });
+  }, []);
+
+  const handlePreviewInvokeAction = useCallback(async (actionId: string, itemIndex: number) => {
+    const activeSession = previewSessionRef.current;
+    if (!activeSession || !activeSession.hasActionHandler) return;
+    const callId = `prv-act-${Date.now()}-${++previewActionSeqRef.current}`;
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const timer = window.setTimeout(() => {
+          if (pendingPreviewActionCallsRef.current.delete(callId)) {
+            reject(new Error(tRef.current('workbench.errors.previewActionTimeout', '附件操作响应超时。')));
+          }
+        }, 60_000);
+        pendingPreviewActionCallsRef.current.set(callId, { resolve, reject, timer });
+        postToSandbox({
+          channel: 'seed-workbench:preview-event',
+          sessionId: activeSession.sessionId,
+          event: 'action',
+          actionId,
+          index: itemIndex,
+          callId,
+        });
+      });
+    } catch (err) {
+      toast.error(userFacingErrorMessage(err));
+    }
+  }, []);
+
   return (
     <div className="relative flex min-h-0 flex-1 flex-col bg-[var(--seed-canvas-bg)]">
       <iframe
@@ -1099,6 +1324,16 @@ export function WorkbenchSandboxFrame({
           onRemoveSelection={onRemoveSelection}
         />
       )}
+      <WorkbenchAssetPreviewModal
+        open={Boolean(previewSession)}
+        session={previewSession}
+        resolveAsset={resolvePreviewAsset}
+        onClose={closePreviewSession}
+        onIndexChange={handlePreviewIndexChange}
+        onInvokeAction={handlePreviewInvokeAction}
+        cMapUrl="seed-workbench://sandbox/runtime/pdf-cmaps/"
+        locale={resolvedLocale}
+      />
     </div>
   );
 }

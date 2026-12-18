@@ -22,8 +22,9 @@ const directives = (value: string) =>
 describe('product and isolated service host content security policy', () => {
   it('allows HTTP and HTTPS product images without granting scripts, connections, or service access', () => {
     const product = directives(pluginHostContentSecurityPolicy('product', response));
-    expect(product['media-src']).toEqual(["'self'", 'http:', 'https:']);
-    expect(product['img-src']).toEqual(["'self'", 'data:', 'seed-plugin:', 'seed-workbench:', 'http:', 'https:']);
+    expect(product['media-src']).toEqual(["'self'", 'blob:', 'http:', 'https:']);
+    expect(product['img-src']).toEqual(["'self'", 'data:', 'blob:', 'seed-plugin:', 'seed-workbench:', 'http:', 'https:']);
+    expect(product['worker-src']).toEqual(["'self'", 'blob:']);
     expect(product['script-src']).toEqual(["'self'", 'seed-plugin:', 'seed-workbench:', `'${WORKBENCH_SANDBOX_IMPORTMAP_CSP_HASH}'`]);
     expect(product['connect-src']).toEqual(['seed-plugin:', 'seed-workbench:']);
     const service = directives(pluginHostContentSecurityPolicy('service', response));
