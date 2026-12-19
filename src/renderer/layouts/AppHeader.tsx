@@ -53,6 +53,7 @@ type AppHeaderProps = {
   activityActions?: ReactNode;
   experienceTipsActionsRef?: Ref<HTMLDivElement>;
   experienceArticle?: { onBack: () => void };
+  meetingHeader?: { title: string; onBack: () => void };
 };
 
 export function AppHeader({
@@ -70,6 +71,7 @@ export function AppHeader({
   activityActions,
   experienceTipsActionsRef,
   experienceArticle,
+  meetingHeader,
 }: AppHeaderProps) {
   const { t } = useTranslation();
   const { locale } = useSeedI18n();
@@ -81,11 +83,14 @@ export function AppHeader({
       : undefined;
   const navigation = pluginNavigation?.pluginId === selectedPlugin?.id ? pluginNavigation : undefined;
   const article = view === 'experience-tips' ? experienceArticle : undefined;
-  const hasBreadcrumbRoot = view === 'plugins';
-  const breadcrumbs = [
-    { id: null, label: view === 'plugin-view' ? pageTitle ?? '' : selectedPlugin ? resolveSeedLocalizedText(selectedPlugin.name, locale) : '' },
-    ...(navigation?.path ?? []),
-  ];
+  const meetingDetail = view === 'meeting' ? meetingHeader : undefined;
+  const hasBreadcrumbRoot = view === 'plugins' || Boolean(meetingDetail);
+  const breadcrumbs = meetingDetail
+    ? [{ id: 'meeting-detail', label: meetingDetail.title }]
+    : [
+        { id: null, label: view === 'plugin-view' ? pageTitle ?? '' : selectedPlugin ? resolveSeedLocalizedText(selectedPlugin.name, locale) : '' },
+        ...(navigation?.path ?? []),
+      ];
   const isMac = window.motusWindow.platform === 'darwin';
   const isWindows = window.motusWindow.platform === 'win32';
   const title =
@@ -93,6 +98,8 @@ export function AppHeader({
       ? pageTitle ?? ''
       : view === 'workbench'
         ? activeWorkbenchApp?.name ?? ''
+      : view === 'meeting'
+        ? t('nav.meeting')
       : view === 'agent-settings'
         ? t('nav.agent')
         : view === 'external-agent-settings'
@@ -452,7 +459,11 @@ export function AppHeader({
             ? profileActions
             : null;
 
-  const hasBreadcrumbNav = Boolean((view === 'plugins' && selectedPlugin) || (view === 'plugin-view' && navigation?.path.length));
+  const hasBreadcrumbNav = Boolean(
+    (view === 'plugins' && selectedPlugin) ||
+      (view === 'plugin-view' && navigation?.path.length) ||
+      meetingDetail,
+  );
   const hasHeaderContent = Boolean(
     article || hasBreadcrumbNav || title || (view === 'plugin-view' && navigation?.actions?.length) || actions,
   );
@@ -471,16 +482,16 @@ export function AppHeader({
           <ChevronLeft size={16} aria-hidden="true" />
           {title}
         </button>
-      ) : (view === 'plugins' && selectedPlugin || view === 'plugin-view' && navigation?.path.length) ? (
+      ) : hasBreadcrumbNav ? (
         <nav
           className={`seed-header-breadcrumbs flex min-w-0 items-center whitespace-nowrap text-[13.5px] font-normal leading-none [-webkit-app-region:no-drag] ${hasBreadcrumbRoot ? 'gap-1' : 'gap-2'}`}
-          aria-label={t('plugins.breadcrumb')}
+          aria-label={meetingDetail ? t('nav.meeting') : t('plugins.breadcrumb')}
           aria-busy={navigation?.busy || undefined}
         >
           {hasBreadcrumbRoot && <button
             className="-mx-2 inline-flex h-8 shrink-0 items-center rounded-lg px-2 text-[14px] font-medium text-foreground transition"
             type="button"
-            onClick={onBackToPlugins}
+            onClick={meetingDetail ? meetingDetail.onBack : onBackToPlugins}
           >
             {title}
           </button>}

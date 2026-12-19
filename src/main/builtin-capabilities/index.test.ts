@@ -10,6 +10,7 @@ import {
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   BUILTIN_FILES_PLUGIN_ID,
+  BUILTIN_RECORDING_PLUGIN_ID,
   BUILTIN_TERMINAL_PLUGIN_ID,
 } from '../../shared/builtin-capabilities';
 import { BUILTIN_AGENT_STORAGE_ID } from '../../shared/agent-runtime';
@@ -45,16 +46,34 @@ describe('builtin capabilities registry (files + terminal)', () => {
     expect(withTerminal.map((d) => d.package_id)).toEqual([
       BUILTIN_FILES_PLUGIN_ID,
       BUILTIN_TERMINAL_PLUGIN_ID,
+      BUILTIN_RECORDING_PLUGIN_ID,
     ]);
 
     const withoutTerminal = registry.runtimeDefinitions({ appVersion: '0.3.26', terminalEnabled: false });
-    expect(withoutTerminal.map((d) => d.package_id)).toEqual([BUILTIN_FILES_PLUGIN_ID]);
+    expect(withoutTerminal.map((d) => d.package_id)).toEqual([
+      BUILTIN_FILES_PLUGIN_ID,
+      BUILTIN_RECORDING_PLUGIN_ID,
+    ]);
+
+    const recordingDef = withTerminal.find((d) => d.package_id === BUILTIN_RECORDING_PLUGIN_ID)!;
+    expect(recordingDef.consumes).toEqual([
+      { match: { method_annotation: 'meeting.exporter', equals: true } },
+    ]);
 
     const filesSnapshot = await registry.start(BUILTIN_FILES_PLUGIN_ID);
     expect(filesSnapshot.capabilities).toEqual(['files', 'file_bytes']);
 
     const termSnapshot = await registry.start(BUILTIN_TERMINAL_PLUGIN_ID);
     expect(termSnapshot.capabilities).toEqual(['terminal']);
+
+    const recordingSnapshot = await registry.start(BUILTIN_RECORDING_PLUGIN_ID);
+    expect(recordingSnapshot.capabilities).toEqual(['recording']);
+    const recordingCap = recordingSnapshot.capabilityDefinitions?.find((item) => item.id === 'recording');
+    expect(recordingCap?.events?.map((event) => event.name)).toEqual([
+      'meeting.completed',
+      'meeting.summarized',
+    ]);
+    expect(recordingCap?.methods.some((method) => method.name === 'get')).toBe(true);
 
     registry.stopAll();
     broker.dispose();

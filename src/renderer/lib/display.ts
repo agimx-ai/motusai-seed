@@ -1,4 +1,4 @@
-export type View = 'workbench' | 'plugins' | 'experience-tips' | 'settings' | 'notifications' | 'shortcuts' | 'usage' | 'activity' | 'plugin-settings' | 'agent-settings' | 'external-agent-settings' | 'plugin-view';
+export type View = 'workbench' | 'meeting' | 'plugins' | 'experience-tips' | 'settings' | 'notifications' | 'shortcuts' | 'usage' | 'activity' | 'plugin-settings' | 'agent-settings' | 'external-agent-settings' | 'plugin-view';
 
 export type SettingsView = Extract<View, 'settings' | 'notifications' | 'shortcuts' | 'usage' | 'activity' | 'plugin-settings' | 'agent-settings' | 'external-agent-settings'>;
 

@@ -50,11 +50,14 @@ function codedError(message: string, code: string) {
   return error;
 }
 
-function computeAudioLevel(pcm: ArrayBuffer, format?: AudioStreamFormat): number {
+function computeAudioLevel(pcm: ArrayBuffer | Buffer, format?: AudioStreamFormat): number {
+  const view =
+    pcm instanceof ArrayBuffer
+      ? new DataView(pcm)
+      : new DataView(pcm.buffer, pcm.byteOffset, pcm.byteLength);
   if (format?.encoding === 'pcm_f32le' && format.bits_per_sample === 32) {
     const sampleCount = Math.floor(pcm.byteLength / 4);
     if (sampleCount <= 0) return 0;
-    const view = new DataView(pcm);
     let sumSquares = 0;
     for (let i = 0; i < sampleCount; i += 1) {
       const sample = view.getFloat32(i * 4, true);
@@ -66,7 +69,6 @@ function computeAudioLevel(pcm: ArrayBuffer, format?: AudioStreamFormat): number
   }
   const sampleCount = Math.floor(pcm.byteLength / 2);
   if (sampleCount <= 0) return 0;
-  const view = new DataView(pcm);
   let sumSquares = 0;
   for (let i = 0; i < sampleCount; i += 1) {
     const sample = view.getInt16(i * 2, true) / 32_768;
@@ -121,6 +123,7 @@ export class AudioService {
   private readonly audioStreams = new Map<string, AudioStream>();
   private levelListener: ((info: { sessionId: string; packageId: string; level: number }) => void) | null = null;
   private lastLevelEmittedAt = 0;
+  private trackLevels = { microphone: { level: 0, at: 0 }, system: { level: 0, at: 0 } };
 
   constructor(
     private readonly stateChanged: (status: AudioStatus) => void = () => undefined,
@@ -167,20 +170,33 @@ export class AudioService {
     if (type === 'error' && (!this.inputsNeedRestart || this.recoveryTask)) this.fail(String(value.message || '音频采集失败。'));
   };
 
+  private resetTrackLevels() {
+    this.trackLevels.microphone.level = 0;
+    this.trackLevels.microphone.at = 0;
+    this.trackLevels.system.level = 0;
+    this.trackLevels.system.at = 0;
+    this.lastLevelEmittedAt = 0;
+  }
+
+  private emitLevel(source: 'microphone' | 'system', pcm: ArrayBuffer | Buffer, format?: AudioStreamFormat) {
+    if (this.state !== 'recording' || !this.levelListener || !this.sessionId || !pcm.byteLength) return;
+    const now = Date.now();
+    this.trackLevels[source] = { level: computeAudioLevel(pcm, format), at: now };
+    if (now - this.lastLevelEmittedAt < 33) return;
+    this.lastLevelEmittedAt = now;
+    const micRecent = now - this.trackLevels.microphone.at <= 250 ? this.trackLevels.microphone.level : 0;
+    const sysRecent = now - this.trackLevels.system.at <= 250 ? this.trackLevels.system.level : 0;
+    this.levelListener({
+      sessionId: this.sessionId,
+      packageId: this.ownerPackageId,
+      level: Math.max(micRecent, sysRecent),
+    });
+  }
+
   private handleChunk = (event: Electron.IpcMainEvent, sessionId: string, pcm: ArrayBuffer, format?: AudioStreamFormat) => {
     this.trustedSender(event);
     if (sessionId !== (this.inputSessionId || this.sessionId) || !pcm?.byteLength) return;
-    if (this.state === 'recording' && this.levelListener && this.sessionId) {
-      const now = Date.now();
-      if (now - this.lastLevelEmittedAt >= 33) {
-        this.lastLevelEmittedAt = now;
-        this.levelListener({
-          sessionId: this.sessionId,
-          packageId: this.ownerPackageId,
-          level: computeAudioLevel(pcm, format),
-        });
-      }
-    }
+    this.emitLevel('microphone', pcm, format);
     this.acceptPcm('microphone', Buffer.from(pcm), format);
   };
 
@@ -391,6 +407,7 @@ export class AudioService {
     void this.systemCapture?.stop().catch(() => undefined);
     this.systemCapture = null;
     this.mixer.clear();
+    this.resetTrackLevels();
     this.live = null;
     this.captureGeneration += 1;
     for (const pending of this.pendingEvents.values()) {
@@ -452,6 +469,7 @@ export class AudioService {
     this.pcmBytes = 0;
     this.segmentOffsetBytes = 0;
     this.pcmBaseOffsetBytes = 0;
+    this.resetTrackLevels();
     this.setState('starting');
     try {
       if (stream) {
@@ -528,7 +546,12 @@ export class AudioService {
     }
     if (this.source !== 'microphone') {
       const capture = new SystemAudioCapture(
-        (pcm, format) => { if (generation === this.inputGeneration) this.acceptPcm('system', pcm, format); },
+        (pcm, format) => {
+          if (generation === this.inputGeneration) {
+            this.emitLevel('system', pcm, format);
+            this.acceptPcm('system', pcm, format);
+          }
+        },
         (error) => { if (generation === this.inputGeneration) this.fail(error.message); },
         this.systemRecorderFactory,
         Boolean(this.live),
@@ -542,6 +565,7 @@ export class AudioService {
   private invalidateInputs() {
     this.inputGeneration += 1;
     this.resumeAfterSleep = false;
+    this.resetTrackLevels();
     const pending = this.pendingEvents.get('started');
     if (pending) {
       clearTimeout(pending.timer);
@@ -649,6 +673,7 @@ export class AudioService {
     }
     this.appendPcm(this.mixer.flush());
     this.mixer.clear();
+    this.resetTrackLevels();
     await this.segmentTask;
     this.pausedAt = Date.now();
     if (!this.live) await this.durableStore?.updateState(this.ownerPackageId, this.sessionId, 'paused');

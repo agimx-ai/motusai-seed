@@ -22,6 +22,8 @@ import {
   experienceTipsObsidianOrigin,
   type ExperienceTipResult,
 } from '../shared/experience-tips';
+import { LEGACY_AGENT_HARNESS_PLUGIN_ID } from '../shared/agent-runtime';
+import { LEGACY_RECORDING_PLUGIN_ID } from '../shared/builtin-capabilities';
 
 export { seedLocalApiPort } from '../shared/local-api';
 const maxBodyBytes = 1024 * 1024 * 1024;
@@ -231,6 +233,8 @@ export class SeedLocalHttpGateway {
       const url = new URL(request.url || '/', 'http://127.0.0.1');
       if (url.pathname.startsWith(experienceTipsLocalPath + '/'))
         return await this.handleExperienceTips(request, response, url, origin);
+      if (url.pathname.startsWith('/v1/meeting/'))
+        return await this.handleMeetingRoute(request, response, url, origin);
       if (url.pathname === '/mcp' || url.pathname === '/mcp/workbench') {
         const host = String(request.headers.host || '');
         if (host !== `127.0.0.1:${this.listeningPort}` && host !== `localhost:${this.listeningPort}`) {
@@ -516,6 +520,75 @@ export class SeedLocalHttpGateway {
         );
       else response.end();
     }
+  }
+
+  private async handleMeetingRoute(request: IncomingMessage, response: ServerResponse, url: URL, origin: string) {
+    const allowedOrigin = !origin || origin === 'app://obsidian.md';
+    if (!allowedOrigin) {
+      return this.writeResponse(
+        request,
+        response,
+        failure(403, 'origin_forbidden', 'This origin is not allowed to control meetings.'),
+        '',
+      );
+    }
+
+    const path = url.pathname.slice('/v1/meeting'.length);
+    const method = request.method === 'OPTIONS'
+      ? String(request.headers['access-control-request-method'] || '').toUpperCase()
+      : String(request.method || 'GET').toUpperCase();
+    const valid =
+      (method === 'GET' && path === '/status') ||
+      (method === 'POST' && (path === '/start' || path === '/stop'));
+    if (!valid) {
+      return this.writeResponse(request, response, failure(404, 'not_found', 'Meeting route was not found.'), origin);
+    }
+
+    if (request.method === 'OPTIONS') {
+      response.statusCode = 204;
+      applyCors(response, origin);
+      response.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type');
+      response.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+      response.setHeader('Access-Control-Max-Age', '600');
+      response.end();
+      return;
+    }
+
+    const authorization = String(request.headers.authorization || '');
+    const token = authorization.startsWith('Bearer ') ? authorization.slice(7) : '';
+    const verifiedHarness = await this.verify(LEGACY_AGENT_HARNESS_PLUGIN_ID, token);
+    const verifiedLegacy = verifiedHarness.authorized
+      ? verifiedHarness
+      : await this.verify(LEGACY_RECORDING_PLUGIN_ID, token);
+    if (!verifiedLegacy.authorized) {
+      return this.writeResponse(
+        request,
+        response,
+        failure(401, 'unauthorized', 'A valid authorized Obsidian or Seed token is required.'),
+        origin,
+      );
+    }
+
+    let body: Record<string, unknown> | undefined;
+    if (method === 'POST') {
+      const raw = await requestBody(request, 32 * 1024);
+      const text = raw?.toString('utf8') || '';
+      if (text) {
+        const parsed = JSON.parse(text);
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          body = parsed as Record<string, unknown>;
+        }
+      }
+    }
+
+    const result = (await this.runtime.invoke_host('seed.meeting.local-api', {
+      scope: 'meeting',
+      method,
+      path,
+      ...(body !== undefined ? { body } : {}),
+    })) as { status: number; body?: Record<string, unknown> };
+
+    return this.writeResponse(request, response, json(result.status, result.body ?? {}), origin);
   }
 
   private async handleExperienceTips(request: IncomingMessage, response: ServerResponse, url: URL, origin: string) {

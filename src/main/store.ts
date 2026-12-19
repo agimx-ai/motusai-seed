@@ -25,6 +25,7 @@ import { ObservationStore, seedDatabaseFileName, type DiagnosticsCursor } from '
 import type { PluginDataSnapshot } from '@motus-ai/seed-sdk';
 import { BUILTIN_AGENT_STORAGE_ID, type BuiltinAgentApprovalMode } from '../shared/agent-runtime';
 import { BUILTIN_FILES_PLUGIN_ID, BUILTIN_TERMINAL_PLUGIN_ID } from '../shared/builtin-capabilities';
+import type { MeetingSettings } from '../shared/meeting';
 
 function parseBuiltinAgentApprovalMode(raw: unknown): BuiltinAgentApprovalMode {
   return raw === 'auto_write' || raw === 'full_access' ? raw : 'request_approval';
@@ -50,7 +51,38 @@ type StoredConfig = {
   themeBindings: SeedThemeBindings;
   activeOrganizationSelection?: { userId: string; organizationId: string; organizationName?: string } | null;
   lastSeenChangelogVersion: string | null;
+  meetingSettings: MeetingSettings;
 };
+
+function defaultMeetingSettings(): MeetingSettings {
+  return {
+    preferredExportTarget: 'markdown',
+    defaultSource: ['darwin', 'win32'].includes(process.platform) ? 'mixed' : 'microphone',
+  };
+}
+
+function normalizeMeetingSettings(raw: unknown): MeetingSettings {
+  let parsed: unknown = raw;
+  if (typeof raw === 'string') {
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      parsed = null;
+    }
+  }
+  const fallback = defaultMeetingSettings();
+  if (!parsed || typeof parsed !== 'object') return fallback;
+  const record = parsed as Record<string, unknown>;
+  const source = record.defaultSource;
+  const preferredExportTarget =
+    typeof record.preferredExportTarget === 'string' && record.preferredExportTarget.trim()
+      ? record.preferredExportTarget.trim()
+      : fallback.preferredExportTarget;
+  return {
+    preferredExportTarget,
+    defaultSource: source === 'microphone' || source === 'system' || source === 'mixed' ? source : fallback.defaultSource,
+  };
+}
 
 function parseActiveOrganizationSelection(
   raw: unknown,
@@ -134,6 +166,7 @@ const defaults = (): StoredConfig => ({
   themeBindings: { light: null, dark: null },
   activeOrganizationSelection: null,
   lastSeenChangelogVersion: null,
+  meetingSettings: defaultMeetingSettings(),
 });
 
 export class SeedStore {
@@ -342,6 +375,7 @@ export class SeedStore {
       themeBindings: normalizeThemeBindings(settings.get('theme_bindings')),
       activeOrganizationSelection: parseActiveOrganizationSelection(settings.get('active_organization_id')),
       lastSeenChangelogVersion: settings.get('last_seen_changelog_version')?.trim() || null,
+      meetingSettings: normalizeMeetingSettings(settings.get('meeting_settings')),
     };
     this.recentAudit = await this.loadRecentAudit();
   }
@@ -491,6 +525,18 @@ export class SeedStore {
   async setAutoUpdatePlugins(enabled: boolean) {
     await this.setSetting('auto_update_plugins', JSON.stringify(enabled));
     this.value.autoUpdatePlugins = enabled;
+  }
+  meetingSettings(): MeetingSettings {
+    return { ...this.value.meetingSettings };
+  }
+  async setMeetingSettings(patch: Partial<MeetingSettings>): Promise<MeetingSettings> {
+    const next = normalizeMeetingSettings({
+      ...this.value.meetingSettings,
+      ...patch,
+    });
+    await this.setSetting('meeting_settings', JSON.stringify(next));
+    this.value.meetingSettings = next;
+    return { ...next };
   }
   systemNotificationsEnabled() {
     return this.value.systemNotificationsEnabled;

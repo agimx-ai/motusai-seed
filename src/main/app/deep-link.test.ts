@@ -53,6 +53,11 @@ describe('Seed deep links', () => {
     expect(parseSeedDeepLink(link + '&tipId=' + tipId)).toBeNull()
     expect(parseSeedDeepLink('motusai-seed://open/experience-tips?tipId=invalid')).toBeNull()
   })
+
+  it('opens built-in meeting workspace in ready state only', () => {
+    expect(parseSeedDeepLink('motusai-seed://open/meeting')).toEqual({ destination: 'meeting' })
+    expect(parseSeedDeepLink('motusai-seed://open/meeting?autoStart=1')).toBeNull()
+  })
 })
 
 describe('.seedapp file opening', () => {

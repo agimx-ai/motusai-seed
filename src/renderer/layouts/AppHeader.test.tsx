@@ -94,6 +94,27 @@ describe('product header breadcrumbs', () => {
     expect(screen.queryByText('Stale')).toBeNull();
     expect(screen.getByText('个人助理').getAttribute('aria-current')).toBe('page');
   });
+
+  it('renders native heading and breadcrumb with settings action for meeting views', async () => {
+    window.motusWindow = { platform: 'darwin' } as any;
+    window.motusSeed = { snapshot: async () => ({ locale: 'zh-CN', languagePreference: 'zh-CN' }), subscribe: () => () => {} } as any;
+    const { rerender } = render(<SeedI18nProvider><AppHeader
+      sidebarCollapsed={false} view="meeting"
+      refreshing={false} onBackToPlugins={vi.fn()} onRefreshPlugins={vi.fn()} onEditProfile={vi.fn()} onAddCredits={vi.fn()}
+    /></SeedI18nProvider>);
+    expect((await screen.findByRole('heading', { name: '面聊' })).textContent).toBe('面聊');
+
+    const onBack = vi.fn();
+    rerender(<SeedI18nProvider><AppHeader
+      sidebarCollapsed={false} view="meeting"
+      meetingHeader={{ title: '面聊记录 10:29', onBack }}
+      refreshing={false} onBackToPlugins={vi.fn()} onRefreshPlugins={vi.fn()} onEditProfile={vi.fn()} onAddCredits={vi.fn()}
+    /></SeedI18nProvider>);
+    const rootBtn = await screen.findByRole('button', { name: '面聊' });
+    expect(screen.getByText('面聊记录 10:29').getAttribute('aria-current')).toBe('page');
+    fireEvent.click(rootBtn);
+    expect(onBack).toHaveBeenCalledOnce();
+  });
 });
 
 describe('workbench header actions', () => {

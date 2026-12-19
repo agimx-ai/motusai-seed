@@ -506,6 +506,157 @@ export function registerIpc(runtime: SeedRuntime) {
   handle(ipcChannels.workbenchVoiceCancel, (_event, sessionId) =>
     runtime.workbenchVoiceCancel(z.string().min(1).max(128).optional().parse(sessionId)),
   );
+
+  handle(ipcChannels.meetingSnapshot, () => runtime.meetingSnapshot());
+  handle(ipcChannels.meetingList, (_event, query) =>
+    runtime.meetingList(z.string().max(200).optional().parse(query)),
+  );
+  handle(ipcChannels.meetingGet, (_event, id) => runtime.meetingGet(z.string().min(1).max(128).parse(id)));
+  handle(ipcChannels.meetingStart, (_event, input) => {
+    const parsed = z
+      .object({
+        source: z.enum(['microphone', 'system', 'mixed']).optional(),
+        title: z.string().max(200).optional(),
+        language: z.enum(['auto', 'zh', 'en']).optional(),
+        translation_language: z.enum(['', 'en', 'zh', 'ja', 'ko', 'fr', 'de', 'es']).optional(),
+        keep_audio: z.boolean().optional(),
+        origin: z.enum(['desktop', 'obsidian', 'import', 'agent']).optional(),
+      })
+      .strict()
+      .parse(input ?? {});
+    return runtime.meetingStart(parsed);
+  });
+  handle(ipcChannels.meetingImportAudio, (_event, input) => {
+    const parsed = z
+      .object({
+        filePath: z.string().max(1000).optional(),
+        language: z.enum(['auto', 'zh', 'en']).optional(),
+      })
+      .strict()
+      .parse(input ?? {});
+    return runtime.meetingImportAudio(parsed);
+  });
+  handle(ipcChannels.meetingPause, () => runtime.meetingPause());
+  handle(ipcChannels.meetingResume, () => runtime.meetingResume());
+  handle(ipcChannels.meetingStop, () => runtime.meetingStop());
+  handle(ipcChannels.meetingCancel, () => runtime.meetingCancel());
+  handle(ipcChannels.meetingSwitchSource, (_event, source) =>
+    runtime.meetingSwitchSource(z.enum(['microphone', 'system', 'mixed']).parse(source)),
+  );
+  handle(ipcChannels.meetingUpdate, (_event, input) => {
+    const parsed = z
+      .object({
+        id: z.string().min(1).max(128),
+        title: z.string().max(200).optional(),
+        language: z.enum(['auto', 'zh', 'en']).optional(),
+        translation_language: z.enum(['', 'en', 'zh', 'ja', 'ko', 'fr', 'de', 'es']).optional(),
+        keep_audio: z.boolean().optional(),
+        summary: z
+          .object({
+            title: z.string(),
+            overview: z.string(),
+            topics: z.array(
+              z.object({
+                heading: z.string(),
+                items: z.array(
+                  z.object({
+                    label: z.string(),
+                    detail: z.string(),
+                    segment_ids: z.array(z.string()).optional(),
+                  }),
+                ),
+              }),
+            ),
+            action_items: z.array(
+              z.object({
+                text: z.string(),
+                owner: z.string().optional(),
+                done: z.boolean().optional(),
+              }),
+            ),
+            generated_at: z.string(),
+          })
+          .nullable()
+          .optional(),
+      })
+      .strict()
+      .parse(input);
+    return runtime.meetingUpdate(parsed);
+  });
+  handle(ipcChannels.meetingDelete, (_event, id) => runtime.meetingDelete(z.string().min(1).max(128).parse(id)));
+  handle(ipcChannels.meetingRenameSpeaker, (_event, input) => {
+    const parsed = z
+      .object({
+        meetingId: z.string().min(1).max(128),
+        speakerIndex: z.number().int().min(1).max(100),
+        displayName: z.string().trim().min(1).max(80),
+        userId: z.string().min(1).max(128).nullable().optional(),
+      })
+      .strict()
+      .parse(input);
+    return runtime.meetingRenameSpeaker(parsed);
+  });
+  handle(ipcChannels.meetingRespondSuggestion, (_event, input) => {
+    const parsed = z
+      .object({
+        meetingId: z.string().min(1).max(128),
+        speakerIndex: z.number().int().min(1).max(100),
+        candidateUserId: z.string().min(1).max(128),
+        action: z.enum(['accept', 'dismiss']),
+      })
+      .strict()
+      .parse(input);
+    return runtime.meetingRespondSuggestion(parsed);
+  });
+  handle(ipcChannels.meetingSummarize, (_event, id) => runtime.meetingSummarize(z.string().min(1).max(128).parse(id)));
+  handle(ipcChannels.meetingListExporters, () => runtime.meetingListExporters());
+  handle(ipcChannels.meetingUpdateSettings, (_event, patch) => {
+    const parsed = z
+      .object({
+        preferredExportTarget: z.string().min(1).max(300).optional(),
+        defaultSource: z.enum(['microphone', 'system', 'mixed']).optional(),
+      })
+      .strict()
+      .parse(patch ?? {});
+    return runtime.meetingUpdateSettings(parsed);
+  });
+  handle(ipcChannels.meetingExportToPlugin, (_event, input) => {
+    const parsed = z
+      .object({
+        meetingId: z.string().min(1).max(128),
+        targetKey: z.string().min(1).max(300),
+      })
+      .strict()
+      .parse(input);
+    return runtime.meetingExportToPlugin(parsed);
+  });
+  handle(ipcChannels.meetingExportMarkdownFile, (_event, meetingId) =>
+    runtime.meetingExportMarkdownFile(z.string().min(1).max(128).parse(meetingId)),
+  );
+  handle(ipcChannels.meetingOpenExternalUrl, (_event, url) =>
+    runtime.meetingOpenExternalUrl(z.string().min(1).max(16384).parse(url)),
+  );
+  handle(ipcChannels.meetingRevealFile, (_event, filePath) =>
+    runtime.meetingRevealFile(z.string().min(1).max(1000).parse(filePath)),
+  );
+  handle(ipcChannels.meetingReadAudio, (_event, id) => runtime.meetingReadAudio(z.string().min(1).max(128).parse(id)));
+  handle(ipcChannels.meetingDeleteOwnVoiceprint, () => runtime.meetingDeleteOwnVoiceprint());
+  handle(ipcChannels.meetingSetOverlayMode, (_event, mode) =>
+    runtime.meetingSetOverlayMode(z.enum(['pill', 'ball']).parse(mode)),
+  );
+  handle(ipcChannels.meetingShowMainWindow, () => runtime.meetingShowMainWindow());
+
+  // Overlay window dedicated channels
+  handle('seed:meeting-overlay:get-state', () => runtime.meetingOverlayGetState());
+  handle('seed:meeting-overlay:start-ready', () => runtime.meetingOverlayStartReady());
+  handle('seed:meeting-overlay:pause', () => runtime.meetingPause());
+  handle('seed:meeting-overlay:resume', () => runtime.meetingResume());
+  handle('seed:meeting-overlay:stop', () => runtime.meetingStop());
+  handle('seed:meeting-overlay:set-mode', (_event, mode) =>
+    runtime.meetingSetOverlayMode(z.enum(['pill', 'ball']).parse(mode)),
+  );
+  handle('seed:meeting-overlay:open-main', () => runtime.meetingShowMainWindow());
+  handle('seed:meeting-overlay:dismiss-ready', () => runtime.meetingOverlayDismissReady());
   handle(ipcChannels.listOrphanedPluginData, () => runtime.listOrphanedPluginData());
   handle(ipcChannels.resetOrphanedPluginData, (_event, ids) =>
     runtime.resetOrphanedPluginData(z.array(pluginIdSchema).max(500).parse(ids)),
@@ -562,6 +713,18 @@ export function registerIpc(runtime: SeedRuntime) {
     for (const channel of Object.values(ipcChannels)) {
       if (channel !== ipcChannels.event && channel !== ipcChannels.windowMaximizedChanged)
         ipcMain.removeHandler(channel);
+    }
+    for (const overlayChannel of [
+      'seed:meeting-overlay:get-state',
+      'seed:meeting-overlay:start-ready',
+      'seed:meeting-overlay:pause',
+      'seed:meeting-overlay:resume',
+      'seed:meeting-overlay:stop',
+      'seed:meeting-overlay:set-mode',
+      'seed:meeting-overlay:open-main',
+      'seed:meeting-overlay:dismiss-ready',
+    ]) {
+      ipcMain.removeHandler(overlayChannel);
     }
   });
 }

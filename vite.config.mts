@@ -60,6 +60,7 @@ export default defineConfig(({ command }) => ({
         main: resolve(projectRoot, 'index.html'),
         pluginHost: resolve(projectRoot, 'src/renderer/hosts/plugin/index.html'),
         audioCapture: resolve(projectRoot, 'src/renderer/hosts/audio/index.html'),
+        meetingOverlay: resolve(projectRoot, 'src/renderer/hosts/meeting-overlay/index.html'),
       },
     },
   },

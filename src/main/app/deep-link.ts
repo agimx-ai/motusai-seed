@@ -24,6 +24,10 @@ const routes = new Map<string, SeedDeepLinkParser>([
     const tipId = tipIdSchema.safeParse(url.searchParams.get('tipId'))
     return tipId.success ? { destination: 'experience-tips', tipId: tipId.data } : null
   }],
+  ['/meeting', (url) => {
+    if (url.searchParams.size > 0) return null
+    return { destination: 'meeting' }
+  }],
 ])
 
 export function parseSeedDeepLink(value: string): SeedAppNavigationTarget | null {

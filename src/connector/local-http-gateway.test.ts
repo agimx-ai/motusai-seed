@@ -5,7 +5,9 @@ import type { SeedLocalApiRegistration } from '@motus-ai/seed-sdk'
 import type { CapsRuntimeService } from './caps'
 import { SeedLocalHttpGateway } from './local-http-gateway'
 import { ObsidianBridgeLocalApi } from './obsidian-bridge-local-api'
+import { MeetingLegacyRecordingLocalApi } from './meeting-local-api'
 import { LEGACY_AGENT_HARNESS_PLUGIN_ID } from '../shared/agent-runtime'
+import { LEGACY_RECORDING_PLUGIN_ID } from '../shared/builtin-capabilities'
 import type { SeedPluginHost } from './plugin-host'
 import { GlobalTaskActivityObserver } from './global-task-activity-observer'
 
@@ -684,5 +686,56 @@ describe('SeedLocalHttpGateway', () => {
       await legacyClient.close().catch(() => undefined)
       await wbClient.close().catch(() => undefined)
     }
+  })
+
+  it('routes authorized POST /v1/meeting/start and legacy com.motusai.seed.recording routes cleanly', async () => {
+    const invokeHost = vi.fn(async (service: string, input: Record<string, unknown>) => {
+      if (service === 'seed.local-client.verify') {
+        if (input.token === 'obs-token' && input.package_id === LEGACY_AGENT_HARNESS_PLUGIN_ID) {
+          return { authorized: true, auth_id: 'auth-obs' }
+        }
+        return { authorized: false }
+      }
+      if (service === 'seed.meeting.local-api') {
+        return {
+          status: 200,
+          body: { ok: true, scope: input.scope, path: input.path, source: (input.body as Record<string, unknown> | undefined)?.source },
+        }
+      }
+      return {}
+    })
+    const runtime = { configuration: () => null, invoke_host: invokeHost } as unknown as CapsRuntimeService
+    const host = {
+      localApi: () => undefined,
+      mcpTools: () => [],
+      invoke: vi.fn(),
+      withDiagnosticTrace: (_trace: unknown, fn: () => Promise<Response>) => fn(),
+    } as unknown as SeedPluginHost
+
+    gateway = new SeedLocalHttpGateway(runtime, () => host, 0)
+    const legacyApi = new MeetingLegacyRecordingLocalApi(runtime)
+    gateway.registerBuiltinLocalApi(LEGACY_RECORDING_PLUGIN_ID, legacyApi.registration())
+    await gateway.start()
+
+    const unauthorized = await fetch(`http://127.0.0.1:${gateway.port()}/v1/meeting/start`, {
+      method: 'POST',
+      headers: { Origin: origin, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ source: 'microphone' }),
+    })
+    expect(unauthorized.status).toBe(401)
+
+    const started = await fetch(`http://127.0.0.1:${gateway.port()}/v1/meeting/start`, {
+      method: 'POST',
+      headers: { Origin: origin, Authorization: 'Bearer obs-token', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ source: 'mixed', title: 'Sync' }),
+    })
+    expect(started.status).toBe(200)
+    await expect(started.json()).resolves.toMatchObject({ ok: true, scope: 'meeting', path: '/start', source: 'mixed' })
+
+    const legacyStatus = await fetch(`http://127.0.0.1:${gateway.port()}/v1/plugins/${LEGACY_RECORDING_PLUGIN_ID}/status`, {
+      headers: { Origin: origin },
+    })
+    expect(legacyStatus.status).toBe(200)
+    await expect(legacyStatus.json()).resolves.toMatchObject({ ok: true, scope: 'legacy-recording', path: '/status' })
   })
 })

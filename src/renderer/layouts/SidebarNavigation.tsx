@@ -8,6 +8,7 @@ import {
   FolderPlus,
   Import,
   LayoutGrid,
+  Mic,
   Search,
   SlidersHorizontal,
   X,
@@ -79,12 +80,14 @@ export function SidebarNavigation({
   view,
   selectedKey,
   workbenchLoading = false,
+  meetingLive = null,
   onNavigate,
   onOpenPlugin,
 }: {
   view: View;
   selectedKey?: string;
   workbenchLoading?: boolean;
+  meetingLive?: { status: 'recording' | 'paused'; durationMs: number } | null;
   onNavigate(view: Exclude<View, 'plugin-view'>): void;
   onOpenPlugin(entry: PluginSidebarEntry): void;
 }) {
@@ -434,6 +437,44 @@ export function SidebarNavigation({
               <CirclePlus size={16} strokeWidth={1.8} aria-hidden="true" className="shrink-0" />
             </span>
             <span className="truncate">{t('nav.newWorkbench')}</span>
+          </button>
+        </li>
+        <li className="min-w-0 list-none">
+          <button
+            type="button"
+            onClick={() => onNavigate('meeting')}
+            aria-current={view === 'meeting' ? 'page' : undefined}
+            className={cx(
+              'group/meeting flex h-8 w-full min-w-0 items-center gap-2.5 rounded-[10px] px-3 text-left text-[13.5px] transition-colors focus-visible:outline-none',
+              view === 'meeting'
+                ? 'bg-[var(--sidebar-item-active)] font-medium text-foreground'
+                : 'text-foreground/82 hover:bg-[var(--sidebar-item-active)] hover:text-foreground dark:text-foreground/85',
+            )}
+          >
+            <span
+              className={cx(
+                'inline-flex shrink-0 items-center transition-colors',
+                meetingLive
+                  ? 'text-blue-600 dark:text-blue-400'
+                  : view === 'meeting'
+                    ? 'text-foreground'
+                    : 'text-foreground/55 group-hover/meeting:text-foreground/80',
+              )}
+            >
+              <Mic size={16} strokeWidth={1.8} aria-hidden="true" className="shrink-0" />
+            </span>
+            <span className="flex-1 truncate">{t('nav.meeting')}</span>
+            {meetingLive && (
+              <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-blue-500/12 px-1.5 py-0.5 font-mono text-[10.5px] font-medium text-blue-600 dark:bg-blue-400/15 dark:text-blue-400">
+                <span
+                  className={cx(
+                    'h-1.5 w-1.5 rounded-full bg-blue-500',
+                    meetingLive.status === 'recording' && 'animate-pulse',
+                  )}
+                />
+                {`${String(Math.floor(meetingLive.durationMs / 60_000)).padStart(2, '0')}:${String(Math.floor((meetingLive.durationMs % 60_000) / 1000)).padStart(2, '0')}`}
+              </span>
+            )}
           </button>
         </li>
         {builtin('plugins', <Blocks size={16} strokeWidth={1.8} aria-hidden="true" />)}

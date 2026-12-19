@@ -62,7 +62,10 @@ let pendingNavigation = seedDeepLinkFromArguments(process.argv) ?? seedAppNaviga
 let pendingOAuthCallback = process.argv.find((value) => value.startsWith(`${buildConfig.appId}:/oauth/callback`)) || ''
 
 function showMainWindow() {
-  if ((!mainWindow || mainWindow.isDestroyed()) && app.isReady()) mainWindow = createWindow()
+  if ((!mainWindow || mainWindow.isDestroyed()) && app.isReady()) {
+    mainWindow = createWindow()
+    if (mainWindow) runtime?.attachMeetingMainWindow(mainWindow)
+  }
   if (!mainWindow) return
   if (mainWindow.isMinimized()) mainWindow.restore()
   mainWindow.show()
@@ -423,6 +426,7 @@ function bootPrimaryInstance() {
   })
 
   app.on('activate', () => {
+    if (runtime?.isMeetingOverlayHandlingPointer()) return
     if (!mainWindow) mainWindow = createWindow()
     mainWindow.show()
     runtime?.handleMainWindowFocused()

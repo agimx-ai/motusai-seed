@@ -4,10 +4,12 @@ import type { PluginHostServices } from './plugin-runtime';
 import { ConnectorCommandDispatcher } from './command-dispatcher';
 import { SeedLocalHttpGateway, seedLocalApiPort } from './local-http-gateway';
 import { ObsidianBridgeLocalApi } from './obsidian-bridge-local-api';
+import { MeetingLegacyRecordingLocalApi } from './meeting-local-api';
 import { SeedPluginHost } from './plugin-host';
 import { GlobalTaskActivityObserver } from './global-task-activity-observer';
 import { pluginErrorBilling, pluginErrorParams } from '../shared/plugin-error';
 import { LEGACY_AGENT_HARNESS_PLUGIN_ID } from '../shared/agent-runtime';
+import { LEGACY_RECORDING_PLUGIN_ID } from '../shared/builtin-capabilities';
 
 type ParentPort = {
   on(event: 'message', listener: (event: { data: unknown }) => void): void;
@@ -52,6 +54,8 @@ const localHttpGateway = new SeedLocalHttpGateway(
 );
 const obsidianBridgeLocalApi = new ObsidianBridgeLocalApi(runtimeService);
 localHttpGateway.registerBuiltinLocalApi(LEGACY_AGENT_HARNESS_PLUGIN_ID, obsidianBridgeLocalApi.registration());
+const meetingLegacyRecordingApi = new MeetingLegacyRecordingLocalApi(runtimeService);
+localHttpGateway.registerBuiltinLocalApi(LEGACY_RECORDING_PLUGIN_ID, meetingLegacyRecordingApi.registration());
 let pluginsReady: Promise<void> = Promise.resolve();
 
 function gatewayPluginStates(
@@ -71,6 +75,13 @@ function gatewayPluginStates(
   if (!states.some((item) => item.plugin_id === LEGACY_AGENT_HARNESS_PLUGIN_ID)) {
     states.push({
       plugin_id: LEGACY_AGENT_HARNESS_PLUGIN_ID,
+      version: 'builtin',
+      state: 'ready',
+    });
+  }
+  if (!states.some((item) => item.plugin_id === LEGACY_RECORDING_PLUGIN_ID)) {
+    states.push({
+      plugin_id: LEGACY_RECORDING_PLUGIN_ID,
       version: 'builtin',
       state: 'ready',
     });

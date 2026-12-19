@@ -1,4 +1,20 @@
 import type { SeedChangelogFeed, SeedWhatsNewState } from './changelog';
+import type {
+  MeetingDetail,
+  MeetingEvent,
+  MeetingExporterTarget,
+  MeetingLanguage,
+  MeetingLiveSnapshot,
+  MeetingOrigin,
+  MeetingOverlayMode,
+  MeetingOverlayState,
+  MeetingRecord,
+  MeetingSettings,
+  MeetingSource,
+  MeetingSummary,
+  MeetingTranslationLanguage,
+  MeetingVoiceprintState,
+} from './meeting';
 import type { ObsidianPluginBatchResult, ObsidianPluginStatus } from './obsidian-plugin';
 import type { ExperienceTipArticle, ExperienceTipCounts, ExperienceTipEngagement, ExperienceTipLike, ExperienceTipPage, ExperienceTipRead, ExperienceTipRemoval, ExperienceTipSource } from './experience-tips';
 import type {
@@ -93,6 +109,7 @@ export type WorkbenchDatasetCatalogResult = {
 export type AuthStatus = 'signed_out' | 'authorizing' | 'signed_in' | 'error';
 export type SeedAppNavigationTarget =
   | SeedNavigationTarget
+  | { destination: 'meeting'; meetingId?: string }
   | { destination: 'experience-tips'; tipId: string }
   | { destination: 'shortcuts' }
   | { destination: 'activity' }
@@ -646,7 +663,8 @@ export type SeedEvent =
       sessionId: string;
       runId: string;
     }
-  | { type: 'workbench.voice_level'; sessionId: string; level: number };
+  | { type: 'workbench.voice_level'; sessionId: string; level: number }
+  | MeetingEvent;
 
 export type PluginDataResetResult = {
   reset: string[];
@@ -868,6 +886,58 @@ export type SeedApi = {
   workbenchVoiceStart(): Promise<{ sessionId: string }>;
   workbenchVoiceStop(sessionId: string): Promise<{ text: string; durationMs: number }>;
   workbenchVoiceCancel(sessionId?: string): Promise<{ ok: true }>;
+  meetingSnapshot(): Promise<MeetingLiveSnapshot>;
+  meetingList(query?: string): Promise<MeetingRecord[]>;
+  meetingGet(id: string): Promise<MeetingDetail | null>;
+  meetingStart(input?: {
+    source?: MeetingSource;
+    title?: string;
+    language?: MeetingLanguage;
+    translation_language?: MeetingTranslationLanguage;
+    keep_audio?: boolean;
+    origin?: MeetingOrigin;
+  }): Promise<MeetingDetail>;
+  meetingImportAudio(input?: {
+    filePath?: string;
+    language?: MeetingLanguage;
+  }): Promise<MeetingDetail | null>;
+  meetingPause(): Promise<MeetingLiveSnapshot>;
+  meetingResume(): Promise<MeetingLiveSnapshot>;
+  meetingStop(): Promise<MeetingDetail | null>;
+  meetingCancel(): Promise<{ ok: true }>;
+  meetingSwitchSource(source: MeetingSource): Promise<MeetingLiveSnapshot>;
+  meetingUpdate(input: {
+    id: string;
+    title?: string;
+    language?: MeetingLanguage;
+    translation_language?: MeetingTranslationLanguage;
+    keep_audio?: boolean;
+    summary?: MeetingSummary | null;
+  }): Promise<MeetingDetail | null>;
+  meetingDelete(id: string): Promise<{ ok: true }>;
+  meetingRenameSpeaker(input: {
+    meetingId: string;
+    speakerIndex: number;
+    displayName: string;
+    userId?: string | null;
+  }): Promise<MeetingDetail | null>;
+  meetingRespondSuggestion(input: {
+    meetingId: string;
+    speakerIndex: number;
+    candidateUserId: string;
+    action: 'accept' | 'dismiss';
+  }): Promise<MeetingDetail | null>;
+  meetingSummarize(id: string): Promise<MeetingDetail | null>;
+  meetingListExporters(): Promise<MeetingExporterTarget[]>;
+  meetingUpdateSettings(patch: Partial<MeetingSettings>): Promise<MeetingSettings>;
+  meetingExportToPlugin(input: { meetingId: string; targetKey: string }): Promise<MeetingDetail | null>;
+  meetingExportMarkdownFile(meetingId: string): Promise<{ filePath: string } | null>;
+  meetingOpenExternalUrl(url: string): Promise<{ ok: true }>;
+  meetingRevealFile(filePath: string): Promise<{ ok: true }>;
+  meetingReadAudio(id: string): Promise<{ dataUrl: string } | null>;
+  meetingDeleteOwnVoiceprint(): Promise<MeetingVoiceprintState>;
+  meetingSetOverlayMode(mode: MeetingOverlayMode): Promise<MeetingOverlayState>;
+  meetingShowMainWindow(): Promise<void>;
   subscribe(listener: (event: SeedEvent) => void): () => void;
 };
 
@@ -997,6 +1067,31 @@ export const ipcChannels = {
   workbenchVoiceStart: 'seed:workbench:voice-start',
   workbenchVoiceStop: 'seed:workbench:voice-stop',
   workbenchVoiceCancel: 'seed:workbench:voice-cancel',
+  meetingSnapshot: 'seed:meeting:snapshot',
+  meetingList: 'seed:meeting:list',
+  meetingGet: 'seed:meeting:get',
+  meetingStart: 'seed:meeting:start',
+  meetingImportAudio: 'seed:meeting:import-audio',
+  meetingPause: 'seed:meeting:pause',
+  meetingResume: 'seed:meeting:resume',
+  meetingStop: 'seed:meeting:stop',
+  meetingCancel: 'seed:meeting:cancel',
+  meetingSwitchSource: 'seed:meeting:switch-source',
+  meetingUpdate: 'seed:meeting:update',
+  meetingDelete: 'seed:meeting:delete',
+  meetingRenameSpeaker: 'seed:meeting:rename-speaker',
+  meetingRespondSuggestion: 'seed:meeting:respond-suggestion',
+  meetingSummarize: 'seed:meeting:summarize',
+  meetingListExporters: 'seed:meeting:list-exporters',
+  meetingUpdateSettings: 'seed:meeting:update-settings',
+  meetingExportToPlugin: 'seed:meeting:export-to-plugin',
+  meetingExportMarkdownFile: 'seed:meeting:export-markdown-file',
+  meetingOpenExternalUrl: 'seed:meeting:open-external-url',
+  meetingRevealFile: 'seed:meeting:reveal-file',
+  meetingReadAudio: 'seed:meeting:read-audio',
+  meetingDeleteOwnVoiceprint: 'seed:meeting:delete-own-voiceprint',
+  meetingSetOverlayMode: 'seed:meeting:set-overlay-mode',
+  meetingShowMainWindow: 'seed:meeting:show-main-window',
   windowEditAction: 'seed:window:edit-action',
   windowMinimize: 'seed:window:minimize',
   windowCopyText: 'seed:window:copy-text',

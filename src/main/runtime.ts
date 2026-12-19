@@ -98,7 +98,28 @@ import {
 } from '../shared/validation';
 import { resolveSeedLocalizedText, type SeedLocalizedText } from '../shared/plugin-manifest';
 import { basePackageIdOf, formatOrgPluginInstanceId, parseOrgPluginInstanceId } from '../shared/plugin-instance';
-import { isBuiltinCapabilityPlugin } from '../shared/builtin-capabilities';
+import {
+  BUILTIN_RECORDING_PLUGIN_ID,
+  isBuiltinCapabilityPlugin,
+} from '../shared/builtin-capabilities';
+import type {
+  MeetingDetail,
+  MeetingExportPayload,
+  MeetingExportResult,
+  MeetingExporterTarget,
+  MeetingLanguage,
+  MeetingLiveSnapshot,
+  MeetingOverlayMode,
+  MeetingOverlayState,
+  MeetingOrigin,
+  MeetingRecord,
+  MeetingSettings,
+  MeetingSource,
+  MeetingSummary,
+  MeetingTranslationLanguage,
+  MeetingVoiceprintState,
+} from '../shared/meeting';
+import { MeetingManager, type MeetingLifecycleEventData } from './meeting/meeting-manager';
 import { ConnectorManager } from './system/connector-manager';
 import { AgentRuntimeManager } from './system/agent-runtime-manager';
 import { WorkbenchRuntimeManager } from './workbench/workbench-runtime-manager';
@@ -373,6 +394,7 @@ export class SeedRuntime {
   private readonly workbenchRuntime: WorkbenchRuntimeManager;
   private readonly workbenchLocalFiles = new WorkbenchLocalFileReader();
   private readonly workbenchExporter = new WorkbenchExportRunner();
+  private readonly meetingManager: MeetingManager;
   private workbenchDatasetCatalogCache: {
     expiresAt: number;
     result: import('../shared/contracts').WorkbenchDatasetCatalogResult;
@@ -712,6 +734,19 @@ export class SeedRuntime {
       'seed.obsidian-bridge.request',
       async (argumentsValue) => {
         return await this.obsidianBridge.handleRequest(argumentsValue as unknown as ObsidianBridgeRequest);
+      },
+    ],
+    [
+      'seed.meeting.local-api',
+      async (argumentsValue) => {
+        return await this.meetingManager.handleGatewayRequest(
+          argumentsValue as {
+            scope: 'meeting' | 'legacy-recording';
+            method: string;
+            path: string;
+            body?: Record<string, unknown>;
+          },
+        );
       },
     ],
     [
@@ -1125,6 +1160,8 @@ export class SeedRuntime {
     this.audioService.setLevelListener(({ sessionId, packageId, level }) => {
       if (packageId === WORKBENCH_VOICE_OWNER_ID) {
         this.emit({ type: 'workbench.voice_level', sessionId, level });
+      } else if (packageId === BUILTIN_RECORDING_PLUGIN_ID) {
+        this.meetingManager.handleAudioLevel(sessionId, level);
       }
     });
     this.sandboxHost = new SeedPluginSandboxSupervisor(
@@ -1140,6 +1177,7 @@ export class SeedRuntime {
         if (event === 'plugin.process.gone') {
           void this.releasePluginWork(packageId, true).catch(() => undefined);
           this.pluginCapabilityCatalog.remove(packageId);
+          this.meetingManager.notifyExportersChanged();
           this.configureWorker();
         }
         this.diagnostics.record({
@@ -1298,6 +1336,35 @@ export class SeedRuntime {
         });
       },
     );
+    this.meetingManager = new MeetingManager({
+      userDataPath: app.getPath('userData'),
+      store: this.store,
+      audioService: this.audioService,
+      creditBilling: this.creditBilling,
+      seedCloudUrl: this.seedCloudUrl,
+      getAccessToken: (rejectedToken) => this.cloudAccessToken(rejectedToken),
+      getCurrentUser: () =>
+        this.user ? { id: this.user.id, displayName: this.user.displayName || this.user.username || 'User' } : null,
+      getLocale: () => resolveSeedLocale(this.store.languagePreference()),
+      getTheme: () => this.pluginViewAppearance().theme,
+      resolveTranscriptionPluginVersion: () =>
+        this.resolveWorkbenchVoicePluginVersion('语音转写服务暂不可用，请检查账号登录或网络连接。'),
+      runAI: (input) => this.workbenchRunAI(input),
+      emitEvent: (event) => this.emit(event),
+      listExporters: () => this.listMeetingExporters(),
+      invokeExporter: (target, payload) => this.invokeMeetingExporter(target, payload),
+      publishPluginEvent: (eventName, data) => this.publishMeetingPluginEvent(eventName, data),
+      onCharge: (pluginId, amount) => {
+        this.recordRelayCharge(pluginId, amount);
+      },
+      onRequestMainWindowFocus: () => {
+        this.activateMainWindow();
+      },
+      onNavigateToMeeting: () => {
+        void this.requestNavigation({ destination: 'meeting' });
+      },
+    });
+    this.builtinCapabilities.setRecordingBridge(this.meetingManager);
     this.pluginSnapshotCache = new PluginRuntimeSnapshotCache(app.getPath('userData'));
     this.nativeHost = new NativePluginManager(
       buildConfig.appName,
@@ -1307,6 +1374,7 @@ export class SeedRuntime {
         if (!snapshot) {
           void this.releasePluginWork(packageId, true).catch(() => undefined);
           this.pluginCapabilityCatalog.remove(packageId);
+          this.meetingManager.notifyExportersChanged();
         } else {
           const activePlugin = this.runtimePlugins.find((plugin) => plugin.package_id === packageId);
           if (activePlugin && activePlugin.source !== 'development') {
@@ -1371,6 +1439,7 @@ export class SeedRuntime {
         const snapshot = await this.builtinCapabilities.start(plugin.package_id);
         if (configured) {
           this.pluginCapabilityCatalog.publish(configured, snapshot.capabilityDefinitions ?? []);
+          this.meetingManager.notifyExportersChanged();
           void this.publishSnapshot().catch(() => undefined);
         }
         return snapshot;
@@ -1389,6 +1458,7 @@ export class SeedRuntime {
       );
       if (plugin.api_version === 2 && configured) {
         this.pluginCapabilityCatalog.publish(configured, snapshot.capabilityDefinitions ?? []);
+        this.meetingManager.notifyExportersChanged();
         void this.publishSnapshot().catch(() => undefined);
       }
       return snapshot;
@@ -1508,6 +1578,11 @@ export class SeedRuntime {
       });
     }
     await this.companionDiscoveries.loadCache();
+    this.meetingManager.initialize();
+    const initialWin = this.window();
+    if (initialWin && !initialWin.isDestroyed()) {
+      this.meetingManager.attachMainWindow(initialWin);
+    }
     this.developmentStatus = new PluginDevelopmentStatusWriter(
       join(app.getPath('userData'), 'plugins/development'),
       app.getVersion(),
@@ -1527,6 +1602,7 @@ export class SeedRuntime {
       this.authStatus = { status: 'signed_in' };
       await this.restoreActiveOrganizationScope(storedCloudSession.user.id);
       this.watchCloudAccountEvents();
+      void this.meetingManager.refreshVoiceprintDirectory().catch(() => undefined);
     } else if (storedCloudSession) {
       await this.store.clearCloudSession();
     }
@@ -3879,6 +3955,7 @@ export class SeedRuntime {
         resolvedOrg && resolvedOrg.name !== resolvedOrg.id ? resolvedOrg.name : null;
       await this.store.setActiveOrganizationId(this.user.id, nextId, resolvedOrgName);
     }
+    void this.meetingManager.refreshVoiceprintDirectory().catch(() => undefined);
     if (typeof this.waitForPluginServices === 'function') {
       await this.waitForPluginServices();
     }
@@ -4436,6 +4513,7 @@ export class SeedRuntime {
       }
       await this.sidecarProcessService?.stopPackage(previous.package_id);
       this.pluginCapabilityCatalog.remove(previous.package_id);
+      this.meetingManager.notifyExportersChanged();
     }
     const validSnapshotFingerprints = new Map<string, string>();
     const currentLocale = resolveSeedLocale(this.store?.languagePreference?.() ?? 'system');
@@ -4451,6 +4529,7 @@ export class SeedRuntime {
       }
     }
     this.runtimePlugins = next;
+    this.meetingManager.notifyExportersChanged();
     await this.sandboxHost.configure(this.runtimePlugins, resolveSeedLocale(this.store.languagePreference()));
     await this.developmentPlugins?.pruneSnapshots();
     await this.pluginInstaller.pruneInactiveVersions();
@@ -4469,6 +4548,7 @@ export class SeedRuntime {
   private updatePluginViewAppearance() {
     const appearance = this.pluginViewAppearance();
     for (const host of this.pluginViewHosts.values()) host.setAppearance(appearance);
+    this.meetingManager.setAppearance(appearance);
   }
 
   private reportPluginViewFailure(id: string, error: unknown) {
@@ -4513,6 +4593,7 @@ export class SeedRuntime {
               candidate === current ? { ...candidate, configuration_revision: randomUUID() } : candidate,
             );
             this.pluginCapabilityCatalog.remove(id);
+            this.meetingManager.notifyExportersChanged();
             if (current.runtime_kind === 'sandboxed-web')
               await this.sandboxHost.configure(this.runtimePlugins, resolveSeedLocale(this.store.languagePreference()));
             await this.configureWorker();
@@ -4809,6 +4890,7 @@ export class SeedRuntime {
       if (!plugin) throw new Error('Code capability owner is not running.');
       this.pluginCapabilityCatalog.publish(plugin, argumentsValue.definitions);
       this.pluginEvents.reconcile();
+      this.meetingManager.notifyExportersChanged();
       void this.publishSnapshot().catch(() => undefined);
       // Sandboxed registrations are code-owned too. Refresh the authoritative router on publication or withdrawal.
       if (plugin.runtime_kind === 'sandboxed-web') this.configureWorker();
@@ -8124,6 +8206,240 @@ export class SeedRuntime {
     return { ok: true };
   }
 
+  attachMeetingMainWindow(win: BrowserWindow): void {
+    this.meetingManager.attachMainWindow(win);
+  }
+
+  meetingSnapshot(): MeetingLiveSnapshot {
+    return this.meetingManager.snapshot();
+  }
+
+  meetingList(query?: string): MeetingRecord[] {
+    return this.meetingManager.list(query);
+  }
+
+  meetingGet(id: string): MeetingDetail | null {
+    return this.meetingManager.get(id);
+  }
+
+  meetingStart(input: {
+    source?: MeetingSource;
+    title?: string;
+    language?: MeetingLanguage;
+    translation_language?: MeetingTranslationLanguage;
+    keep_audio?: boolean;
+    origin?: MeetingOrigin;
+  }): Promise<MeetingDetail> {
+    return this.meetingManager.start(input);
+  }
+
+  meetingImportAudio(input: { filePath?: string; language?: MeetingLanguage }): Promise<MeetingDetail | null> {
+    return this.meetingManager.importAudio(input);
+  }
+
+  meetingPause(): Promise<MeetingLiveSnapshot> {
+    return this.meetingManager.pause();
+  }
+
+  meetingResume(): Promise<MeetingLiveSnapshot> {
+    return this.meetingManager.resume();
+  }
+
+  meetingStop(): Promise<MeetingDetail | null> {
+    return this.meetingManager.stop();
+  }
+
+  meetingCancel(): Promise<{ ok: true }> {
+    return this.meetingManager.cancel();
+  }
+
+  meetingSwitchSource(source: MeetingSource): Promise<MeetingLiveSnapshot> {
+    return this.meetingManager.switchSource(source);
+  }
+
+  meetingUpdate(input: {
+    id: string;
+    title?: string;
+    language?: MeetingLanguage;
+    translation_language?: MeetingTranslationLanguage;
+    keep_audio?: boolean;
+    summary?: MeetingSummary | null;
+  }): Promise<MeetingDetail | null> {
+    return this.meetingManager.update(input);
+  }
+
+  meetingDelete(id: string): Promise<{ ok: true }> {
+    return this.meetingManager.delete(id);
+  }
+
+  meetingRenameSpeaker(input: {
+    meetingId: string;
+    speakerIndex: number;
+    displayName: string;
+    userId?: string | null;
+  }): Promise<MeetingDetail | null> {
+    return this.meetingManager.renameSpeaker(input);
+  }
+
+  meetingRespondSuggestion(input: {
+    meetingId: string;
+    speakerIndex: number;
+    candidateUserId: string;
+    action: 'accept' | 'dismiss';
+  }): Promise<MeetingDetail | null> {
+    return this.meetingManager.respondSuggestion(input);
+  }
+
+  meetingSummarize(id: string): Promise<MeetingDetail | null> {
+    return this.meetingManager.summarize(id);
+  }
+
+  private listMeetingExporters(): MeetingExporterTarget[] {
+    const locale = resolveSeedLocale(this.store.languagePreference());
+    const targets: MeetingExporterTarget[] = [];
+    for (const plugin of this.runtimePlugins ?? []) {
+      if (!this.pluginIsAuthorized(plugin.package_id)) continue;
+      if (plugin.package_id === BUILTIN_RECORDING_PLUGIN_ID) continue;
+      for (const capability of this.pluginCapabilityCatalog.capabilities(plugin)) {
+        if (capability.exposure === 'local') continue;
+        for (const method of capability.methods) {
+          if (method.annotations?.['meeting.exporter'] !== true) continue;
+          if (method.platforms && !method.platforms.some((platform) => platform === process.platform)) continue;
+          const rawProviderName = plugin.name ?? plugin.sdk_manifest?.name;
+          const providerName =
+            typeof rawProviderName === 'string'
+              ? rawProviderName.trim() || plugin.package_id
+              : resolveSeedLocalizedText(rawProviderName, locale, plugin.package_id);
+          const rawLabel = method.annotations['meeting.exporter_label'];
+          const label =
+            typeof rawLabel === 'string' && rawLabel.trim()
+              ? rawLabel.trim()
+              : resolveSeedLocalizedText(method.display_name, locale, providerName);
+          const description = method.description
+            ? resolveSeedLocalizedText(method.description, locale, '') || undefined
+            : undefined;
+          targets.push({
+            target_key: `${plugin.package_id}/${capability.id}/${method.name}`,
+            provider_plugin_id: plugin.package_id,
+            provider_name: providerName,
+            ...(plugin.icon_data_url ? { provider_icon_data_url: plugin.icon_data_url } : {}),
+            ...(plugin.icon_dark_data_url ? { provider_icon_dark_data_url: plugin.icon_dark_data_url } : {}),
+            capability: capability.id,
+            method: method.name,
+            label,
+            ...(description ? { description } : {}),
+            supports_auto: method.annotations['meeting.exporter_supports_auto'] !== false,
+          });
+        }
+      }
+    }
+    return targets.sort(
+      (left, right) =>
+        left.provider_name.localeCompare(right.provider_name) ||
+        left.label.localeCompare(right.label) ||
+        left.target_key.localeCompare(right.target_key),
+    );
+  }
+
+  private async invokeMeetingExporter(
+    target: MeetingExporterTarget,
+    payload: MeetingExportPayload,
+  ): Promise<MeetingExportResult> {
+    const result = await this.connector.invokePluginCapability(
+      BUILTIN_RECORDING_PLUGIN_ID,
+      {
+        provider_plugin_id: target.provider_plugin_id,
+        capability: target.capability,
+        method: target.method,
+        arguments: payload as unknown as Record<string, unknown>,
+        request_id: randomUUID(),
+      },
+      [BUILTIN_RECORDING_PLUGIN_ID],
+    );
+    return (result && typeof result === 'object' ? result : {}) as MeetingExportResult;
+  }
+
+  private async publishMeetingPluginEvent(
+    eventName: 'meeting.completed' | 'meeting.summarized',
+    data: MeetingLifecycleEventData,
+  ): Promise<void> {
+    try {
+      await this.pluginEvents.invoke(BUILTIN_RECORDING_PLUGIN_ID, {
+        operation: 'publish',
+        publication: {
+          capability: 'recording',
+          event: eventName,
+          version: 1,
+          data,
+        },
+      });
+    } catch (error) {
+      this.diagnostics.record({
+        level: 'warn',
+        source: 'main',
+        event: 'meeting.plugin_event_failed',
+        plugin_id: BUILTIN_RECORDING_PLUGIN_ID,
+        message: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+
+  meetingListExporters(): MeetingExporterTarget[] {
+    return this.meetingManager.listExporters();
+  }
+
+  meetingUpdateSettings(patch: Partial<MeetingSettings>): Promise<MeetingSettings> {
+    return this.meetingManager.updateSettings(patch);
+  }
+
+  meetingExportToPlugin(input: { meetingId: string; targetKey: string }): Promise<MeetingDetail | null> {
+    return this.meetingManager.exportToPlugin(input.meetingId, input.targetKey);
+  }
+
+  meetingExportMarkdownFile(meetingId: string): Promise<{ filePath: string } | null> {
+    return this.meetingManager.exportMarkdownFile(meetingId);
+  }
+
+  meetingOpenExternalUrl(url: string): Promise<{ ok: true }> {
+    return this.meetingManager.openExternalUrl(url);
+  }
+
+  meetingRevealFile(filePath: string): Promise<{ ok: true }> {
+    return this.meetingManager.revealFile(filePath);
+  }
+
+  meetingReadAudio(id: string): Promise<{ dataUrl: string } | null> {
+    return this.meetingManager.readAudio(id);
+  }
+
+  meetingDeleteOwnVoiceprint(): Promise<MeetingVoiceprintState> {
+    return this.meetingManager.deleteOwnVoiceprint();
+  }
+
+  meetingSetOverlayMode(mode: MeetingOverlayMode): MeetingOverlayState {
+    return this.meetingManager.setOverlayMode(mode);
+  }
+
+  meetingShowMainWindow(): void {
+    this.meetingManager.showMainWindow();
+  }
+
+  meetingOverlayGetState(): MeetingOverlayState {
+    return this.meetingManager.overlayWindow.getState();
+  }
+
+  async meetingOverlayStartReady(): Promise<MeetingDetail> {
+    return await this.meetingManager.start({ source: 'microphone', origin: 'desktop' });
+  }
+
+  meetingOverlayDismissReady(): void {
+    this.meetingManager.dismissOverlayReadyPrompt();
+  }
+
+  isMeetingOverlayHandlingPointer(): boolean {
+    return this.meetingManager.overlayWindow.isCursorInsideOverlay();
+  }
+
   private agentToolProviderPriority(pluginId: string): number {
     const scopeOrgId = this.activeWorkbenchScopeId?.();
     const parsedOrgId = parseOrgPluginInstanceId(pluginId)?.organizationId;
@@ -8232,6 +8548,7 @@ export class SeedRuntime {
 
   async stop() {
     this.stopping = true;
+    await this.meetingManager.destroy().catch(() => undefined);
     this.obsidianBridge.dispose();
     void this.workbenchVoiceCancel().catch(() => undefined);
     this.cloudResources.reset();

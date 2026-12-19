@@ -3,6 +3,7 @@ import type { CapabilityDefinition, SeedInvocation } from '@motus-ai/seed-sdk';
 import {
   BUILTIN_CAPABILITY_NAMES,
   BUILTIN_FILES_PLUGIN_ID,
+  BUILTIN_RECORDING_PLUGIN_ID,
   BUILTIN_TERMINAL_PLUGIN_ID,
   isBuiltinCapabilityPlugin,
 } from '../../shared/builtin-capabilities';
@@ -15,22 +16,34 @@ import {
   builtinFilesTranslations,
 } from './files-capability';
 import {
+  BuiltinRecordingService,
+  builtinRecordingCapability,
+  builtinRecordingTranslations,
+  type BuiltinRecordingBridge,
+} from './recording-capability';
+import {
   BuiltinTerminalService,
   builtinTerminalCapability,
   builtinTerminalTranslations,
 } from './terminal-capability';
 
 /**
- * Built-in core capability providers (`builtin.files`, `builtin.terminal`) hosted directly inside Seed
+ * Built-in core capability providers (`builtin.files`, `builtin.terminal`, `builtin.recording`) hosted directly inside Seed
  * rather than installed as separate plugin packages.
  */
 export class BuiltinCapabilityRegistry {
   private readonly filesService: BuiltinFilesService;
   private readonly terminalService: BuiltinTerminalService;
+  private readonly recordingService: BuiltinRecordingService;
 
   constructor(options: { fileBroker: FileBroker; dataRoot: string }) {
     this.filesService = new BuiltinFilesService(options.fileBroker);
     this.terminalService = new BuiltinTerminalService(join(options.dataRoot, 'terminal'));
+    this.recordingService = new BuiltinRecordingService();
+  }
+
+  setRecordingBridge(bridge: BuiltinRecordingBridge | null): void {
+    this.recordingService.setBridge(bridge);
   }
 
   isBuiltin(packageId: string): boolean {
@@ -43,6 +56,9 @@ export class BuiltinCapabilityRegistry {
     }
     if (packageId === BUILTIN_TERMINAL_PLUGIN_ID) {
       return [builtinTerminalCapability];
+    }
+    if (packageId === BUILTIN_RECORDING_PLUGIN_ID) {
+      return [builtinRecordingCapability];
     }
     return [];
   }
@@ -110,6 +126,35 @@ export class BuiltinCapabilityRegistry {
       });
     }
 
+    definitions.push({
+      api_version: 2,
+      has_service: true,
+      resources: [],
+      sdk_manifest: {
+        id: BUILTIN_RECORDING_PLUGIN_ID,
+        name: 'Meeting & Recording',
+        version: options.appVersion,
+        minAppVersion: '0.0.0',
+        description: 'Built-in live meeting transcription, voiceprint speaker hints, and pluggable export lifecycle.',
+        author: 'MotusAI',
+        translations: {
+          defaultLocale: 'en-US',
+          resources: builtinRecordingTranslations,
+        },
+      },
+      package_id: BUILTIN_RECORDING_PLUGIN_ID,
+      version: options.appVersion,
+      name: BUILTIN_CAPABILITY_NAMES[BUILTIN_RECORDING_PLUGIN_ID],
+      publisher_type: 'official',
+      runtime_kind: 'native-host',
+      root_path: '',
+      entry_path: '',
+      sidecars: [],
+      permissions: ['audio.capture', 'notifications.show'],
+      consumes: [{ match: { method_annotation: 'meeting.exporter', equals: true } }],
+      capabilities: [],
+    });
+
     return definitions;
   }
 
@@ -131,6 +176,14 @@ export class BuiltinCapabilityRegistry {
         connections: [],
       };
     }
+    if (packageId === BUILTIN_RECORDING_PLUGIN_ID) {
+      const capabilityDefinitions = this.capabilityDefinitions(BUILTIN_RECORDING_PLUGIN_ID);
+      return {
+        capabilities: capabilityDefinitions.map((item) => item.id),
+        capabilityDefinitions,
+        connections: [],
+      };
+    }
     throw new Error(`Unknown built-in capability provider: ${packageId}`);
   }
 
@@ -146,6 +199,9 @@ export class BuiltinCapabilityRegistry {
     }
     if (packageId === BUILTIN_TERMINAL_PLUGIN_ID) {
       return await this.terminalService.invoke(method, invocation);
+    }
+    if (packageId === BUILTIN_RECORDING_PLUGIN_ID) {
+      return await this.recordingService.invoke(method, invocation);
     }
     throw new Error(`Unknown built-in capability provider: ${packageId}`);
   }

@@ -25,6 +25,7 @@ import { ExperienceTipsPage } from './pages/ExperienceTipsPage';
 import { ActivityActions, ActivityPage } from './pages/ActivityPage';
 import { LoginPage } from './pages/LoginPage';
 import { WorkbenchPage } from './pages/WorkbenchPage';
+import { MeetingPage } from './pages/MeetingPage';
 import { WorkbenchHomeSkeleton } from './features/workbench/WorkbenchHomeSkeleton';
 import { PluginToolDisplayNamesProvider } from './features/workbench/ai-elements/tool-presentation';
 import { PluginsPage } from './pages/PluginsPage';
@@ -99,6 +100,12 @@ export default function App() {
   );
   const [experienceTipsActions, setExperienceTipsActions] = useState<HTMLDivElement | null>(null);
   const [experienceArticle, setExperienceArticle] = useState<{ onBack: () => void }>();
+  const [meetingHeader, setMeetingHeader] = useState<
+    { title: string; onBack: () => void } | undefined
+  >(undefined);
+  useEffect(() => {
+    if (view !== 'meeting') setMeetingHeader(undefined);
+  }, [view]);
   const navigateToTip = useCallback((tipId?: string) => {
     dispatchHistory(tipId ? { type: 'open', page: { view: 'experience-tips', tipId } } : { type: 'back-to-tips' });
   }, []);
@@ -202,8 +209,26 @@ export default function App() {
   const pluginSearchRef = useRef<HTMLInputElement>(null);
   const handledNavigationId = useRef('');
   const notifiedLowDiskSession = useRef('');
+  const [meetingLive, setMeetingLive] = useState<{ status: 'recording' | 'paused'; durationMs: number } | null>(null);
   const isMac = window.motusWindow.platform === 'darwin';
   const isWindows = window.motusWindow.platform === 'win32';
+
+  useEffect(() => {
+    const api = window.motusSeed;
+    if (!api) return;
+    const applySnap = (snap: { activeMeeting: { meeting: { status: string; duration_ms: number } } | null } | null) => {
+      const m = snap?.activeMeeting?.meeting;
+      if (m && (m.status === 'recording' || m.status === 'paused')) {
+        setMeetingLive({ status: m.status, durationMs: m.duration_ms });
+      } else {
+        setMeetingLive(null);
+      }
+    };
+    void api.meetingSnapshot().then(applySnap).catch(() => undefined);
+    return api.subscribe((event) => {
+      if (event.type === 'meeting.live') applySnap(event.snapshot);
+    });
+  }, []);
 
   useEffect(() => {
     if (resizingSidebar) return;
@@ -231,7 +256,8 @@ export default function App() {
       (request.destination === 'experience-tips' ||
         request.destination === 'shortcuts' ||
         request.destination === 'activity' ||
-        request.destination === 'workbench') &&
+        request.destination === 'workbench' ||
+        request.destination === 'meeting') &&
       !snapshot?.user
     ) {
       return;
@@ -240,6 +266,8 @@ export default function App() {
     if (request.destination === 'plugins') {
       dispatchHistory({ type: 'open', page: { view: 'plugins', pluginId: request.pluginId || undefined, query: request.query || '' } });
       if (!request.pluginId) window.setTimeout(() => pluginSearchRef.current?.focus(), 0);
+    } else if (request.destination === 'meeting') {
+      dispatchHistory({ type: 'open', page: { view: 'meeting' } });
     } else if (request.destination === 'workbench') {
       dispatchHistory({ type: 'open', page: { view: 'workbench' } });
       if (request.importArchivePath) {
@@ -478,6 +506,7 @@ export default function App() {
       onAddCredits={() => void run('open-personal-wallet', (api) => api.openPersonalWallet())}
       experienceTipsActionsRef={setExperienceTipsActions}
       experienceArticle={experienceArticle}
+      meetingHeader={meetingHeader}
       activityActions={
         view === 'activity' ? (
           <ActivityActions
@@ -543,6 +572,7 @@ export default function App() {
           organizations={isPlatformStaff ? snapshot.catalogOrganizations : undefined}
           switchingOrganization={switchingOrganization}
           workbenchLoading={workbenchTransitioning}
+          meetingLive={meetingLive}
           onSelectOrganization={(organizationId) => {
             if (switchingOrganization) return;
             const targetOrg = snapshot.catalogOrganizations?.find((org) => org.id === organizationId);
@@ -623,7 +653,20 @@ export default function App() {
                 </PluginToolDisplayNamesProvider>
               </div>
             )}
-            {view !== 'workbench' && (
+            {view === 'meeting' && (
+              <main className="relative z-10 flex flex-1 min-h-0 min-w-0 overflow-hidden bg-[var(--seed-canvas-bg)]">
+                <MeetingPage
+                  onHeaderChange={setMeetingHeader}
+                  onOpenPlugin={(pluginId) =>
+                    dispatchHistory({
+                      type: 'open',
+                      page: { view: 'plugins', ...(pluginId ? { pluginId } : {}), query: '' },
+                    })
+                  }
+                />
+              </main>
+            )}
+            {view !== 'workbench' && view !== 'meeting' && (
               <main
                 className={`relative z-10 flex-1 min-h-0 min-w-0 overflow-auto bg-[var(--seed-canvas-bg)] px-8 max-[980px]:px-6 ${
                   view === 'plugin-view' ? 'py-5' : 'pt-0 pb-5'

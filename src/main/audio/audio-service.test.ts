@@ -360,6 +360,30 @@ describe('AudioService segmented capture', () => {
     } finally { await service.destroy() }
   })
 
+  it('emits audio levels for system audio capture chunks', async () => {
+    setPlatform('darwin')
+    const format = { encoding: 'pcm_f32le', sampleRate: 48_000, channelsPerFrame: 1, bitsPerChannel: 32, isFloat: true }
+    const recorder = Object.assign(new EventEmitter(), {
+      start: async () => { recorder.emit('metadata', format) },
+      stop: async () => undefined,
+    })
+    const factory = vi.fn(async () => recorder)
+    const { service } = microphoneStream(factory as unknown as SystemAudioRecorderFactory)
+    const levels: Array<{ sessionId: string; packageId: string; level: number }> = []
+    service.setLevelListener((info) => levels.push(info))
+    const sessionId = randomUUID()
+    try {
+      await service.startLiveStream(sessionId, 'system', 'builtin.recording')
+      const pcm = Buffer.from(new Float32Array(256).fill(0.25).buffer)
+      recorder.emit('data', { data: pcm })
+      expect(levels.length).toBeGreaterThanOrEqual(1)
+      expect(levels[0]!.sessionId).toBe(sessionId)
+      expect(levels[0]!.packageId).toBe('builtin.recording')
+      expect(levels[0]!.level).toBeGreaterThan(0.5)
+      await service.invoke({ operation: 'stream.stop', session_id: sessionId }, 'builtin.recording')
+    } finally { await service.destroy() }
+  })
+
   it.each(['system', 'mixed'])('rejects %s capture on Linux without opening capture devices', async (source) => {
     setPlatform('linux')
     const factory = vi.fn()

@@ -54,7 +54,7 @@ export default {
   directories: { output: 'release' },
   electronDist: 'node_modules/electron/dist',
   asar: true,
-  asarUnpack: ['node_modules/@native-audio-node/**', 'node_modules/@esbuild/**'],
+  asarUnpack: ['node_modules/@native-audio-node/**', 'node_modules/@esbuild/**', 'node_modules/sherpa-onnx-node/**', 'node_modules/sherpa-onnx-*/**'],
   files: ['dist/renderer/**/*', 'dist/electron/**/*', 'package.json', '!node_modules/audiotee/**'],
   protocols: [
     { name: `${productName} sign-in`, schemes: [appId] },
@@ -64,6 +64,7 @@ export default {
     { from: appResources, to: 'app' },
     { from: 'dist/workbench-sandbox', to: 'dist/workbench-sandbox' },
     { from: 'resources/agent-plugin/skills', to: 'agent-skills' },
+    { from: 'resources/models/voiceprint', to: 'models/voiceprint' },
     ...(process.platform === 'darwin'
       ? [
           { from: 'node_modules/audiotee/bin/audiotee', to: 'audio/audiotee' },
