@@ -1,3 +1,16 @@
+/* Center toasts against the full viewport while a modal dialog is open or when opted in via .seed-toast-global. */
+body:has(
+    [data-slot='dialog-content']:not([data-state='closed']),
+    [data-slot='alert-dialog-content']:not([data-state='closed']),
+    [role='dialog'][aria-modal='true'],
+    [role='alertdialog'],
+    dialog[open]
+  )
+  [data-sonner-toaster],
+.seed-toast[data-sonner-toast].seed-toast-global {
+  --seed-toast-inset-left: 0px !important;
+}
+
 .seed-toast[data-sonner-toast][data-styled='true'] {
   gap: 0;
 }

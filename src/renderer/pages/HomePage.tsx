@@ -1,0 +1,804 @@
+import { AlertTriangle, Brain, Clock3 } from 'lucide-react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+} from 'react';
+import { createPortal } from 'react-dom';
+import { useTranslation } from 'react-i18next';
+import { toast } from '@motus-ai/seed-sdk';
+import { Tooltip } from '@motus-ai/seed-sdk/react';
+import type { SeedSnapshot } from '../../shared/contracts';
+import type {
+  HomeBriefingSnapshot,
+  HomeSignalAction,
+  HomeSignalCard,
+} from '../../shared/home-contracts';
+import { SeedlingMascot } from '../components/SeedlingMascot';
+import type { LiquidGlassAnchor } from '../components/LiquidGlass';
+import { AutomationsDrawer } from '../features/home/AutomationsDrawer';
+import {
+  HomeComposerBeamPill,
+  HomeInlineReplyCard,
+  useHomePersonalAgent,
+} from '../features/home/HomePersonalInline';
+import { HomeStackedCarousel } from '../features/home/HomeStackedCarousel';
+import { MemoryDrawer } from '../features/home/MemoryDrawer';
+import { useWorkbenchVoice } from '../features/workbench/use-workbench-voice';
+import {
+  isShortcutRecordingActive,
+  matchesShortcut,
+  useKeyboardShortcuts,
+} from '../hooks/use-keyboard-shortcuts';
+import { useReducedMotion } from '../hooks/use-reduced-motion';
+import { companionPresentation, type CompanionVisualState } from '../lib/companion';
+
+type HomeInteractionMode = 'idle' | 'voice' | 'typing' | 'thinking' | 'reply';
+
+const HOLD_THRESHOLD_MS = 220;
+
+function snapshotHeaderAnchor(el: HTMLElement | null | undefined): LiquidGlassAnchor | null {
+  if (!el) return null;
+  const rect = el.getBoundingClientRect();
+  return {
+    top: rect.top,
+    left: rect.left,
+    right: rect.right,
+    bottom: rect.bottom,
+    width: rect.width,
+    height: rect.height,
+    element: el,
+  };
+}
+
+function isInteractiveTarget(target: EventTarget | null): boolean {
+  const el = target as HTMLElement | null;
+  if (!el || typeof el.closest !== 'function') return false;
+  if (el.isContentEditable) return true;
+  const tag = el.tagName;
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
+  return Boolean(el.closest('button, a, [role="button"], [role="dialog"]'));
+}
+
+export function HomePage({
+  snapshot,
+  resolvedTheme,
+  actionsContainer,
+  onOpenWorkbench,
+  onOpenWorkmate,
+  onOpenMeeting,
+}: {
+  snapshot: SeedSnapshot;
+  resolvedTheme: 'light' | 'dark';
+  actionsContainer?: HTMLDivElement | null;
+  onOpenWorkbench: (appId?: string) => void;
+  onOpenWorkmate: (roomId?: string) => void;
+  onOpenMeeting: (meetingId?: string) => void;
+}) {
+  const { t } = useTranslation();
+  const reducedMotion = useReducedMotion();
+  const { bindings: shortcutBindings } = useKeyboardShortcuts(snapshot.platform);
+
+  const [briefing, setBriefing] = useState<HomeBriefingSnapshot | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [memoryOpen, setMemoryOpen] = useState(false);
+  const [memoryAnchor, setMemoryAnchor] = useState<LiquidGlassAnchor | null>(null);
+  const [automationsOpen, setAutomationsOpen] = useState(false);
+  const [automationsAnchor, setAutomationsAnchor] = useState<LiquidGlassAnchor | null>(null);
+  const [proposedMemoryCount, setProposedMemoryCount] = useState(0);
+  const [enabledAutomationCount, setEnabledAutomationCount] = useState(0);
+  const [busyCardId, setBusyCardId] = useState<string | null>(null);
+  const [expandedCardIds, setExpandedCardIds] = useState<Record<string, boolean>>({});
+
+  // Strictly mutually exclusive Today-only Personal Agent interaction mode
+  const [mode, setMode] = useState<HomeInteractionMode>('idle');
+  const [commandInput, setCommandInput] = useState('');
+  const [continueFollowUp, setContinueFollowUp] = useState(false);
+  const inputRef = useRef<HTMLInputElement | null>(null);
+
+  // Hold-to-talk vs tap-to-type gesture refs
+  const pressActiveRef = useRef(false);
+  const pressStartRef = useRef(0);
+  const holdTimerRef = useRef<number | null>(null);
+  const continueFollowUpRef = useRef(false);
+  continueFollowUpRef.current = continueFollowUp;
+
+  const loadBriefing = useCallback(async (silent = false) => {
+    if (!silent) setLoading(true);
+    try {
+      const [next, settingsSnap, autoSnap] = await Promise.all([
+        window.motusSeed.homeBriefing(),
+        window.motusSeed.agentSettingsSnapshot().catch(() => null),
+        window.motusSeed.homeAutomationsList().catch(() => null),
+      ]);
+      setBriefing(next);
+      if (settingsSnap?.memory) {
+        setProposedMemoryCount(
+          settingsSnap.memory.entries.filter((e) => e.status === 'proposed').length,
+        );
+      }
+      if (autoSnap?.tasks) {
+        setEnabledAutomationCount(autoSnap.tasks.filter((item) => item.enabled).length);
+      }
+    } catch {
+      // Keep last good state on transient error
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadBriefing(false);
+  }, [loadBriefing]);
+
+  // Live sync whenever Workmate receipts, scheduled tasks, or Personal Agent navigation happen
+  useEffect(() => {
+    return window.motusSeed.subscribe((event) => {
+      if (event.type === 'workmate.changed' || event.type === 'home.changed') {
+        void loadBriefing(true);
+      } else if (event.type === 'home.navigate') {
+        if (event.target.destination === 'workbench') {
+          onOpenWorkbench(event.target.appId);
+        } else if (event.target.destination === 'workmate') {
+          onOpenWorkmate(event.target.roomId);
+        } else if (event.target.destination === 'meeting') {
+          onOpenMeeting(event.target.meetingId);
+        }
+      }
+    });
+  }, [loadBriefing, onOpenMeeting, onOpenWorkbench, onOpenWorkmate]);
+
+  const personal = useHomePersonalAgent({
+    onOutcomeMutated: () => void loadBriefing(true),
+  });
+
+  const dispatchPersonalPrompt = useCallback(
+    (text: string, continueSession = false) => {
+      const clean = text.trim();
+      if (!clean) return;
+      setContinueFollowUp(false);
+      setCommandInput('');
+      setMode('thinking');
+      void personal.runPrompt(clean, continueSession);
+    },
+    [personal],
+  );
+
+  const voice = useWorkbenchVoice({
+    onTranscript: (text) => {
+      dispatchPersonalPrompt(text, continueFollowUpRef.current);
+    },
+  });
+
+  // Transition seamlessly from thinking pill -> inline reply card as soon as output/steps/approval/completion arrive
+  const latestTurn = personal.turns[personal.turns.length - 1];
+  useEffect(() => {
+    if (mode !== 'thinking') return;
+    if (
+      !personal.running ||
+      Boolean(latestTurn?.reply) ||
+      Boolean(latestTurn?.error) ||
+      Boolean(personal.pendingApproval) ||
+      Boolean(personal.pendingQuestion) ||
+      (latestTurn && latestTurn.steps.length > 0)
+    ) {
+      setMode('reply');
+    }
+  }, [
+    latestTurn,
+    mode,
+    personal.pendingApproval,
+    personal.pendingQuestion,
+    personal.running,
+  ]);
+
+  // If voice stopped with no speech or failed while in voice mode, return gracefully to previous view
+  const prevVoiceStateRef = useRef(voice.state);
+  useEffect(() => {
+    const prev = prevVoiceStateRef.current;
+    prevVoiceStateRef.current = voice.state;
+    if (
+      mode === 'voice' &&
+      (prev === 'starting' || prev === 'listening' || prev === 'transcribing') &&
+      voice.state === 'idle'
+    ) {
+      setMode(personal.turns.length > 0 && continueFollowUpRef.current ? 'reply' : 'idle');
+      setContinueFollowUp(false);
+    }
+  }, [mode, personal.turns.length, voice.state]);
+
+  const dismissToHome = useCallback(() => {
+    if (holdTimerRef.current) {
+      window.clearTimeout(holdTimerRef.current);
+      holdTimerRef.current = null;
+    }
+    pressActiveRef.current = false;
+    void voice.cancel();
+    personal.reset();
+    setCommandInput('');
+    setContinueFollowUp(false);
+    setMode('idle');
+  }, [personal, voice]);
+
+  const startVoiceMode = useCallback(
+    (asFollowUp = false) => {
+      if (voice.state !== 'idle') return;
+      if (!asFollowUp) {
+        personal.reset();
+      }
+      setContinueFollowUp(asFollowUp);
+      setMode('voice');
+      void voice.start();
+    },
+    [personal, voice],
+  );
+
+  const openTypingMode = useCallback(
+    (asFollowUp = false) => {
+      void voice.cancel();
+      if (!asFollowUp) {
+        personal.reset();
+      }
+      setContinueFollowUp(asFollowUp);
+      setCommandInput('');
+      setMode('typing');
+      window.setTimeout(() => inputRef.current?.focus(), 24);
+    },
+    [personal, voice],
+  );
+
+  const beginHoldOrTap = useCallback(
+    (asFollowUp = false) => {
+      if (pressActiveRef.current) return;
+      pressActiveRef.current = true;
+      pressStartRef.current = Date.now();
+      if (holdTimerRef.current) window.clearTimeout(holdTimerRef.current);
+      holdTimerRef.current = window.setTimeout(() => {
+        if (pressActiveRef.current) {
+          startVoiceMode(asFollowUp);
+        }
+      }, HOLD_THRESHOLD_MS);
+    },
+    [startVoiceMode],
+  );
+
+  const endHoldOrTap = useCallback(
+    (asFollowUp = false) => {
+      if (!pressActiveRef.current) return;
+      pressActiveRef.current = false;
+      if (holdTimerRef.current) {
+        window.clearTimeout(holdTimerRef.current);
+        holdTimerRef.current = null;
+      }
+      const elapsed = Date.now() - pressStartRef.current;
+      if (elapsed < HOLD_THRESHOLD_MS) {
+        openTypingMode(asFollowUp);
+      } else if (voice.state === 'listening') {
+        void voice.stop();
+      } else if (voice.state === 'starting') {
+        void voice.cancel();
+      }
+    },
+    [openTypingMode, voice],
+  );
+
+  // Clean up hold timer on unmount
+  useEffect(() => {
+    return () => {
+      if (holdTimerRef.current) window.clearTimeout(holdTimerRef.current);
+    };
+  }, []);
+
+  // Today-scoped keyboard interactions:
+  // - Esc: cleanly returns to Today briefing
+  // - Hold Space (>=220ms): voice dispatch; Tap Space (<220ms): inline typing pill
+  // - Configured voiceInput shortcut from Settings: toggles Today voice dispatch
+  // - Cmd/Ctrl+J: opens inline typing pill
+  useEffect(() => {
+    const drawersOpen = memoryOpen || automationsOpen;
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (drawersOpen || isShortcutRecordingActive()) return;
+
+      if (event.key === 'Escape') {
+        if (mode !== 'idle') {
+          event.preventDefault();
+          dismissToHome();
+        }
+        return;
+      }
+
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'j') {
+        event.preventDefault();
+        if (mode === 'typing') {
+          dismissToHome();
+        } else {
+          openTypingMode(mode === 'reply');
+        }
+        return;
+      }
+
+      if (
+        shortcutBindings.voiceInput &&
+        !event.repeat &&
+        matchesShortcut(event, shortcutBindings.voiceInput, snapshot.platform)
+      ) {
+        event.preventDefault();
+        if (voice.state === 'idle') {
+          startVoiceMode(mode === 'reply');
+        } else if (voice.state === 'listening') {
+          void voice.stop();
+        } else if (voice.state === 'starting') {
+          void voice.cancel();
+        }
+        return;
+      }
+
+      if (
+        event.code === 'Space' &&
+        !event.metaKey &&
+        !event.ctrlKey &&
+        !event.altKey &&
+        !event.shiftKey &&
+        !isInteractiveTarget(event.target)
+      ) {
+        event.preventDefault();
+        if (!event.repeat) {
+          beginHoldOrTap(mode === 'reply');
+        }
+      }
+    };
+
+    const onKeyUp = (event: KeyboardEvent) => {
+      if (drawersOpen || isShortcutRecordingActive()) return;
+      if (event.code === 'Space' && pressActiveRef.current) {
+        event.preventDefault();
+        endHoldOrTap(mode === 'reply');
+      }
+    };
+
+    const onBlur = () => {
+      if (pressActiveRef.current) {
+        pressActiveRef.current = false;
+        if (holdTimerRef.current) {
+          window.clearTimeout(holdTimerRef.current);
+          holdTimerRef.current = null;
+        }
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', onBlur);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', onBlur);
+    };
+  }, [
+    automationsOpen,
+    beginHoldOrTap,
+    dismissToHome,
+    endHoldOrTap,
+    memoryOpen,
+    mode,
+    openTypingMode,
+    shortcutBindings.voiceInput,
+    snapshot.platform,
+    startVoiceMode,
+    voice,
+  ]);
+
+  const handleTypingSubmit = (event: FormEvent) => {
+    event.preventDefault();
+    if (!commandInput.trim()) return;
+    dispatchPersonalPrompt(commandInput, continueFollowUp);
+  };
+
+  // Drive native Bloub BotEngine directly from interaction phase (zero artificial aura/shadow)
+  const companion = companionPresentation(snapshot);
+  const mascotState: CompanionVisualState = useMemo(() => {
+    if (mode === 'voice') {
+      return voice.state === 'transcribing' ? 'processing' : 'listening';
+    }
+    if (mode === 'typing') {
+      return 'listening';
+    }
+    if (mode === 'thinking' || (mode === 'reply' && personal.running)) {
+      return 'working';
+    }
+    if (briefing && briefing.counts.urgent > 0 && companion.state === 'idle') {
+      return 'waiting';
+    }
+    return companion.state;
+  }, [briefing, companion.state, mode, personal.running, voice.state]);
+
+  const greetingName =
+    snapshot.user?.displayName || snapshot.user?.username || briefing?.identity.display_name || '';
+
+  const heroSubtitle = useMemo(() => {
+    if (mode === 'voice') {
+      if (voice.state === 'transcribing') return '正在识别语音指令…';
+      return '小黑正在聆听你的语音指令，松手即执行…';
+    }
+    if (mode === 'typing') {
+      return '直接输入想交办的事，回车立刻执行。';
+    }
+    if (mode === 'thinking') {
+      return '正在调度你的工作台、搭子与定时任务…';
+    }
+    if (mode === 'reply') {
+      return personal.running
+        ? '小黑正在为你整理结果…'
+        : '已完成本次调度 · 按 Esc 返回。';
+    }
+    if (loading) return t('home.loadingBriefing');
+    return briefing?.summary || t('home.allClearDesc');
+  }, [briefing?.summary, loading, mode, personal.running, t, voice.state]);
+
+  const handleSignalAction = async (
+    card: HomeSignalCard,
+    action: HomeSignalAction,
+    optionId?: string,
+  ) => {
+    if (action.kind === 'open_workbench') {
+      const appId = card.deep_link?.appId ?? card.workbench_id;
+      void window.motusSeed.homeRecordEvent({
+        kind: 'workbench.opened',
+        pattern_key: `workbench.opened:${appId ?? card.workbench_name ?? card.id}`,
+        label: card.workbench_name || card.source_label || card.title,
+      });
+      onOpenWorkbench(appId);
+      return;
+    }
+
+    if (action.kind === 'open_workmate') {
+      onOpenWorkmate(card.room_id ?? card.deep_link?.roomId);
+      return;
+    }
+
+    if (action.kind === 'open_meeting') {
+      onOpenMeeting(card.deep_link?.meetingId);
+      return;
+    }
+
+    if (action.kind === 'open_assistant') {
+      dispatchPersonalPrompt(
+        `请结合「${card.title}」帮我深入分析影响并给出可执行动作。${card.summary ? `\n背景：${card.summary}` : ''}`,
+        false,
+      );
+      return;
+    }
+
+    if (
+      card.receipt_id &&
+      (action.kind === 'receipt_accept' ||
+        action.kind === 'receipt_defer' ||
+        action.kind === 'receipt_reject')
+    ) {
+      const status =
+        action.kind === 'receipt_accept'
+          ? 'accepted'
+          : action.kind === 'receipt_defer'
+            ? 'deferred'
+            : 'rejected';
+      setBusyCardId(card.id);
+      try {
+        await window.motusSeed.workmateDecideReceipt(card.receipt_id, { status });
+        toast.success(
+          status === 'accepted'
+            ? '已确认回执，已同步至搭子并下发执行'
+            : status === 'deferred'
+              ? '已标记暂缓处理，已同步至搭子'
+              : '已拒绝该回执，已同步至搭子',
+        );
+        await loadBriefing(true);
+      } catch (err) {
+        toast.error(err instanceof Error ? err.message : t('home.actionFailed'));
+      } finally {
+        setBusyCardId(null);
+      }
+      return;
+    }
+
+    setBusyCardId(card.id);
+    try {
+      await window.motusSeed.homeSignalAction({
+        signal_id: card.id,
+        source_kind: card.source_kind,
+        ...(card.provider_plugin_id ? { provider_plugin_id: card.provider_plugin_id } : {}),
+        action_id: action.id,
+        ...(optionId ? { option_id: optionId } : {}),
+        label: card.title,
+      });
+      toast.success(
+        action.id === 'dismiss' ? t('home.signalDismissed') : t('home.signalResolved'),
+      );
+      await loadBriefing(true);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : t('home.actionFailed'));
+    } finally {
+      setBusyCardId(null);
+    }
+  };
+
+  const cards = briefing?.cards ?? [];
+  const hasCollisions = Boolean(briefing && briefing.collisions.length > 0);
+  const hasProviderErrors = Boolean(briefing && briefing.provider_errors.length > 0);
+  const isQuietCenter = mode === 'idle' && cards.length === 0 && !hasCollisions && !hasProviderErrors;
+  const voiceStatusText =
+    voice.state === 'starting'
+      ? '正在启动麦克风…'
+      : voice.state === 'transcribing'
+        ? '正在识别语音…'
+        : '正在聆听，松开即可执行…';
+
+  const headerUtilityActions = (
+    <>
+      <Tooltip content="管理个人定时巡检与心跳任务" side="bottom">
+        <button
+          type="button"
+          aria-expanded={automationsOpen}
+          onClick={(event) => {
+            if (automationsOpen) {
+              setAutomationsOpen(false);
+            } else {
+              setMemoryOpen(false);
+              setAutomationsAnchor(snapshotHeaderAnchor(event.currentTarget));
+              setAutomationsOpen(true);
+            }
+          }}
+          className={`relative inline-flex h-7 items-center gap-1.5 rounded-[8px] px-2 text-xs transition-colors ${
+            automationsOpen
+              ? 'bg-black/[0.07] text-foreground dark:bg-white/[0.12]'
+              : 'text-muted-foreground hover:bg-black/[0.05] hover:text-foreground dark:hover:bg-white/[0.08]'
+          }`}
+        >
+          <Clock3 size={13.5} strokeWidth={1.8} />
+          <span>定时任务</span>
+          {enabledAutomationCount > 0 && (
+            <span className="rounded-full bg-foreground/10 px-1.5 py-0.2 font-mono text-[10px] font-medium text-foreground">
+              {enabledAutomationCount}
+            </span>
+          )}
+        </button>
+      </Tooltip>
+
+      <Tooltip content={t('home.memoryButton')} side="bottom">
+        <button
+          type="button"
+          aria-expanded={memoryOpen}
+          onClick={(event) => {
+            if (memoryOpen) {
+              setMemoryOpen(false);
+            } else {
+              setAutomationsOpen(false);
+              setMemoryAnchor(snapshotHeaderAnchor(event.currentTarget));
+              setMemoryOpen(true);
+            }
+          }}
+          className={`relative inline-flex h-7 items-center gap-1.5 rounded-[8px] px-2 text-xs transition-colors ${
+            memoryOpen
+              ? 'bg-black/[0.07] text-foreground dark:bg-white/[0.12]'
+              : 'text-muted-foreground hover:bg-black/[0.05] hover:text-foreground dark:hover:bg-white/[0.08]'
+          }`}
+        >
+          <Brain size={13.5} strokeWidth={1.8} />
+          <span>{t('home.memoryButton')}</span>
+          {proposedMemoryCount > 0 && (
+            <span
+              aria-label={`${proposedMemoryCount} 条待确认记忆`}
+              className="h-1.5 w-1.5 rounded-full bg-amber-500"
+            />
+          )}
+        </button>
+      </Tooltip>
+    </>
+  );
+
+  const isReplyMode = mode === 'reply';
+  const showBottomWhisper = mode === 'idle' || (isReplyMode && !personal.running);
+
+  return (
+    <div className="relative flex h-full min-h-0 min-w-0 flex-1 overflow-hidden">
+      {actionsContainer ? createPortal(headerUtilityActions, actionsContainer) : null}
+
+      {/* Borderless Calm Personal Agent Stage: single scroll container (locked viewport in reply mode so only the card body scrolls) */}
+      <div
+        className={`relative flex min-h-0 min-w-0 flex-1 flex-col ${
+          isReplyMode
+            ? 'h-full overflow-hidden'
+            : 'overflow-x-hidden overflow-y-auto [scrollbar-gutter:stable]'
+        }`}
+      >
+        {/* Breathing Optical Center when Quiet -> Smooth Spring Rise when Cards / Interaction Active */}
+        <div
+          className={`home-stage-inner mx-auto flex w-full max-w-[680px] flex-1 flex-col items-center px-6 max-[900px]:px-5 ${
+            isReplyMode ? 'is-reply-stage h-full min-h-0 pb-14' : 'pb-20'
+          } ${isQuietCenter ? 'is-quiet-center' : ''}`}
+        >
+          {/* Bloub Hero Anchor */}
+          <section className="flex shrink-0 flex-col items-center text-center">
+            <Tooltip content="按住说话，短按打字">
+              <div
+                onPointerDown={(e) => {
+                  if (e.button !== 0) return;
+                  beginHoldOrTap(mode === 'reply');
+                }}
+                onPointerUp={() => endHoldOrTap(mode === 'reply')}
+                onPointerLeave={() => {
+                  if (pressActiveRef.current && Date.now() - pressStartRef.current >= HOLD_THRESHOLD_MS) {
+                    endHoldOrTap(mode === 'reply');
+                  }
+                }}
+                className="mb-1 inline-flex cursor-pointer items-center justify-center transition-transform duration-200 hover:scale-[1.03] active:scale-[0.97] [&_.seedling-mascot-button]:[--bloub-size:128px]"
+              >
+                <SeedlingMascot
+                  state={mascotState}
+                  label={t('home.mascotLabel')}
+                  disableClickInteraction
+                />
+              </div>
+            </Tooltip>
+
+            <h1 className="m-0 text-[24px] font-semibold tracking-[-0.025em] text-foreground">
+              {greetingName
+                ? t('home.greetingWithName', { name: greetingName })
+                : t('home.greeting')}
+            </h1>
+
+            <p className="mt-1.5 min-h-[22px] max-w-lg text-[13.5px] leading-relaxed text-muted-foreground transition-opacity">
+              {heroSubtitle}
+            </p>
+          </section>
+
+          {/* MUTUALLY EXCLUSIVE LOWER SLOT: Idle Briefing Carousel vs Voice/Typing/Thinking Pill vs Inline Reply */}
+          <div
+            className={`home-stage-slot w-full ${
+              isReplyMode ? 'mt-4 flex min-h-0 flex-1 flex-col' : 'mt-6'
+            }`}
+          >
+            {mode === 'idle' && (
+              <div className="home-slot-panel-enter w-full space-y-5">
+                {briefing && briefing.provider_errors.length > 0 && (
+                  <div className="rounded-xl bg-amber-500/8 px-4 py-2.5 text-center text-[12.5px] text-amber-700 dark:text-amber-300">
+                    {t('home.providerErrorBanner', {
+                      names: briefing.provider_errors.map((e) => e.provider_name).join('、'),
+                    })}
+                  </div>
+                )}
+
+                {hasCollisions && briefing && (
+                  <section className="rounded-2xl border border-red-500/25 bg-red-500/[0.03] px-5 py-4">
+                    <div className="mb-2.5 flex items-center gap-2 text-[13px] font-medium text-red-600 dark:text-red-400">
+                      <AlertTriangle size={14} />
+                      <span>{t('home.collisionsTitle', { count: briefing.collisions.length })}</span>
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      {briefing.collisions.map((collision) => (
+                        <div
+                          key={collision.cross_key}
+                          className="rounded-lg border border-red-500/20 bg-background/90 px-2.5 py-1 text-[12px]"
+                        >
+                          <span className="font-mono font-medium text-foreground">
+                            {collision.cross_key}
+                          </span>
+                          <span className="mx-1.5 text-muted-foreground">·</span>
+                          <span className="text-muted-foreground">
+                            {collision.workbench_names.join(' × ')}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </section>
+                )}
+
+                {/* Expandable Stacked Card Carousel (renders empty whitespace when 0 cards) */}
+                {cards.length > 0 && (
+                  <HomeStackedCarousel
+                    cards={cards}
+                    busyCardId={busyCardId}
+                    expandedCardIds={expandedCardIds}
+                    onToggleCardDetail={(cardId) =>
+                      setExpandedCardIds((prev) => ({ ...prev, [cardId]: !prev[cardId] }))
+                    }
+                    onSignalAction={(card, action, optionId) =>
+                      void handleSignalAction(card, action, optionId)
+                    }
+                    resolvedTheme={resolvedTheme}
+                    keyboardNavEnabled={!memoryOpen && !automationsOpen}
+                  />
+                )}
+              </div>
+            )}
+
+            {(mode === 'voice' || mode === 'typing' || mode === 'thinking') && (
+              <div className="home-slot-panel-enter w-full">
+                <HomeComposerBeamPill
+                  mode={mode}
+                  resolvedTheme={resolvedTheme}
+                  reducedMotion={reducedMotion}
+                  voiceState={voice.state}
+                  levelRef={voice.levelRef}
+                  statusText={
+                    mode === 'thinking'
+                      ? '正在为你调度工作台与搭子…'
+                      : voiceStatusText
+                  }
+                  inputValue={commandInput}
+                  onInputChange={setCommandInput}
+                  onSubmitText={handleTypingSubmit}
+                  onDismiss={dismissToHome}
+                  inputRef={inputRef}
+                />
+              </div>
+            )}
+
+            {mode === 'reply' && (
+              <div className="home-slot-panel-enter flex min-h-0 w-full flex-1 flex-col">
+                <HomeInlineReplyCard
+                  turns={personal.turns}
+                  running={personal.running}
+                  resolvedTheme={resolvedTheme}
+                  pendingApproval={personal.pendingApproval}
+                  pendingQuestion={personal.pendingQuestion}
+                  busyAction={personal.busyAction}
+                  onStop={() => personal.stop()}
+                  onDismiss={dismissToHome}
+                  onResolveApproval={(allowed) => void personal.resolveApproval(allowed)}
+                  onAnswerQuestion={(qId, qText, opt) => void personal.answerQuestion(qId, qText, opt)}
+                />
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Unified Bottom-Anchored Shortcut Whisper (consistent across idle & reply follow-up) */}
+      <button
+        type="button"
+        title={isReplyMode ? '按住语音追问，短按打字追问' : '按住说话，短按打字'}
+        onPointerDown={(e) => {
+          if (e.button !== 0) return;
+          beginHoldOrTap(isReplyMode);
+        }}
+        onPointerUp={() => endHoldOrTap(isReplyMode)}
+        onPointerLeave={() => {
+          if (pressActiveRef.current && Date.now() - pressStartRef.current >= HOLD_THRESHOLD_MS) {
+            endHoldOrTap(isReplyMode);
+          }
+        }}
+        className={`absolute bottom-[16px] left-1/2 z-20 inline-flex -translate-x-1/2 items-center gap-1.5 whitespace-nowrap rounded-full bg-background/85 px-3 py-1 text-[11.5px] text-muted-foreground backdrop-blur-md transition-all duration-200 hover:bg-muted/80 hover:opacity-95 ${
+          showBottomWhisper ? 'cursor-pointer opacity-55' : 'pointer-events-none opacity-0'
+        }`}
+      >
+        <span>按住</span>
+        <kbd className="inline-flex items-center rounded-[5px] border border-border/80 bg-muted/70 px-1.5 py-[1.5px] font-mono text-[10.5px] text-muted-foreground">
+          Space
+        </kbd>
+        <span>{isReplyMode ? '语音追问 · 短按打字' : '说话 · 短按打字'}</span>
+      </button>
+
+      {/* Persistent Personal Automations Liquid Glass Popover (croner) */}
+      <AutomationsDrawer
+        open={automationsOpen}
+        anchor={automationsAnchor}
+        onClose={() => setAutomationsOpen(false)}
+        onChanged={() => void loadBriefing(true)}
+      />
+
+      {/* 4-Layer Personal Memory Liquid Glass Popover */}
+      <MemoryDrawer
+        open={memoryOpen}
+        anchor={memoryAnchor}
+        onClose={() => {
+          setMemoryOpen(false);
+          void loadBriefing(true);
+        }}
+      />
+    </div>
+  );
+}

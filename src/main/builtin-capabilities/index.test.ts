@@ -47,12 +47,14 @@ describe('builtin capabilities registry (files + terminal)', () => {
       BUILTIN_FILES_PLUGIN_ID,
       BUILTIN_TERMINAL_PLUGIN_ID,
       BUILTIN_RECORDING_PLUGIN_ID,
+      'builtin.home',
     ]);
 
     const withoutTerminal = registry.runtimeDefinitions({ appVersion: '0.3.26', terminalEnabled: false });
     expect(withoutTerminal.map((d) => d.package_id)).toEqual([
       BUILTIN_FILES_PLUGIN_ID,
       BUILTIN_RECORDING_PLUGIN_ID,
+      'builtin.home',
     ]);
 
     const recordingDef = withTerminal.find((d) => d.package_id === BUILTIN_RECORDING_PLUGIN_ID)!;

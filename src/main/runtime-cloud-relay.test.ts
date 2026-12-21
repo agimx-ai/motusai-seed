@@ -12,6 +12,7 @@ vi.mock('./app/updater', () => ({ SeedUpdater: class {} }));
 import { SeedRuntime } from './runtime';
 import { PluginCapabilityCatalog } from './plugins/plugin-capability-catalog';
 import { LEGACY_AGENT_HARNESS_PLUGIN_ID } from '../shared/agent-runtime';
+import { LEGACY_RECORDING_PLUGIN_ID } from '../shared/builtin-capabilities';
 
 function relayRuntime(creditBilling: Record<string, unknown>, permissions = ['cloud.relay']) {
   const plugin = {
@@ -255,5 +256,94 @@ describe('Runtime Cloud relay', () => {
     catalog.remove(plugin.package_id);
     await expect(broker('seed.cloud.relay', request)).rejects.toThrow();
     expect(relay).toHaveBeenCalledOnce();
+  });
+
+  it('ignores local development recording plugin version and prefers published catalog version', async () => {
+    const refreshPluginCatalog = vi.fn(async () => undefined);
+    const runtime = Object.assign(Object.create(SeedRuntime.prototype), {
+      retiredPluginPublishedVersions: new Map([[LEGACY_RECORDING_PLUGIN_ID, '0.3.10']]),
+      installedPlugins: [{ id: LEGACY_RECORDING_PLUGIN_ID, version: '0.3.11-dev.1', source: 'development' }],
+      remotePluginCatalog: [],
+      refreshPluginCatalog,
+    });
+    await expect(
+      Reflect.get(runtime, 'resolveWorkbenchVoicePluginVersion').call(runtime, 'unavailable'),
+    ).resolves.toBe('0.3.10');
+    expect(refreshPluginCatalog).not.toHaveBeenCalled();
+  });
+
+  it('falls back to app version when retired recording plugin is hidden from catalog', async () => {
+    const refreshPluginCatalog = vi.fn(async () => undefined);
+    const runtime = Object.assign(Object.create(SeedRuntime.prototype), {
+      retiredPluginPublishedVersions: new Map(),
+      installedPlugins: [{ id: LEGACY_RECORDING_PLUGIN_ID, version: '0.3.11', source: 'development' }],
+      remotePluginCatalog: [],
+      refreshPluginCatalog,
+    });
+    await expect(
+      Reflect.get(runtime, 'resolveWorkbenchVoicePluginVersion').call(runtime, 'unavailable'),
+    ).resolves.toBe('9.8.7');
+    expect(refreshPluginCatalog).toHaveBeenCalledOnce();
+  });
+
+  it('base64-encodes plain UTF-8 Edge SSE chunks and avoids double-encoding base64 chunks', async () => {
+    const streamId = crypto.randomUUID();
+    const rawSse = 'data: {"choices":[{"delta":{"content":"你好"}}]}\n\n';
+    const preEncoded = Buffer.from('data: [DONE]\n\n', 'utf8').toString('base64');
+    const invokePluginCapability = vi
+      .fn()
+      .mockResolvedValueOnce({ done: false, chunk: rawSse })
+      .mockResolvedValueOnce({ done: false, chunk: preEncoded, encoding: 'base64' })
+      .mockResolvedValueOnce({ done: true });
+    const edgeRelayStreams = new Map([[streamId, 'com.motusai.seed.edge']]);
+    const runtime = Object.assign(Object.create(SeedRuntime.prototype), {
+      edgeRelayStreams,
+      connector: { invokePluginCapability },
+    });
+    const invoke = () =>
+      Reflect.get(runtime, 'invokeBuiltinAgentHostService').call(runtime, 'seed.cloud.relay.stream.next', {
+        stream_id: streamId,
+      });
+
+    await expect(invoke()).resolves.toEqual({
+      done: false,
+      chunk: Buffer.from(rawSse, 'utf8').toString('base64'),
+    });
+    await expect(invoke()).resolves.toEqual({
+      done: false,
+      chunk: preEncoded,
+    });
+    await expect(invoke()).resolves.toEqual({ done: true });
+    expect(edgeRelayStreams.has(streamId)).toBe(false);
+  });
+
+  it('prefers retiredPluginPublishedVersions and skips development plugins for agent billing', async () => {
+    const streamId = crypto.randomUUID();
+    const prepare = vi.fn(async () => ({ billable: true, call_id: crypto.randomUUID() }));
+    const refreshPluginCatalog = vi.fn(async () => undefined);
+    const runtime = Object.assign(Object.create(SeedRuntime.prototype), {
+      retiredPluginPublishedVersions: new Map([[LEGACY_AGENT_HARNESS_PLUGIN_ID, '0.3.20']]),
+      installedPlugins: [{ id: LEGACY_AGENT_HARNESS_PLUGIN_ID, version: '0.3.99-dev.1', source: 'development' }],
+      remotePluginCatalog: [{ id: LEGACY_AGENT_HARNESS_PLUGIN_ID, latestVersion: '0.3.19' }],
+      refreshPluginCatalog,
+      billedRelayStreams: new Map(),
+      creditBilling: {
+        prepare,
+        startRelayStream: vi.fn(async () => ({ stream_id: streamId })),
+      },
+    });
+    await expect(
+      Reflect.get(runtime, 'invokeBuiltinAgentHostService').call(runtime, 'seed.cloud.relay.stream.start', {
+        model_id: 'fixture-model',
+        payload: { messages: [] },
+      }),
+    ).resolves.toEqual({ stream_id: streamId });
+    expect(prepare).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        plugin_id: LEGACY_AGENT_HARNESS_PLUGIN_ID,
+        plugin_version: '0.3.20',
+      }),
+    );
+    expect(refreshPluginCatalog).not.toHaveBeenCalled();
   });
 });

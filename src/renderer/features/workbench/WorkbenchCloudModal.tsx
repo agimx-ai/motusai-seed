@@ -14,6 +14,7 @@ import {
   LayoutGrid,
   Loader2,
   Lock,
+  MessagesSquare,
   RefreshCw,
   ShieldCheck,
   Trash2,
@@ -38,7 +39,9 @@ import {
 } from '@motus-ai/seed-sdk/react';
 import type { WorkbenchManifestAppEntry } from '@motus-ai/seed-sdk/workbench/contracts';
 import type { WorkbenchCloudProviderInfo } from '../../../shared/contracts';
+import type { WorkmatePublishMode, WorkmateShareCard } from '../../../shared/workmate-contracts';
 import { LiquidGlassPopover, LiquidGlassSection } from '../../components/LiquidGlass';
+import { copyTextToClipboard } from '../../lib/clipboard';
 import { userFacingErrorMessage } from '../../lib/errors';
 import { pluginSidebar } from '../plugins/plugin-sidebar';
 import { WorkbenchScopePicker, type OrgDirectory } from './WorkbenchScopePicker';
@@ -79,6 +82,7 @@ export type CloudWorkbenchSummary = {
   public_access?: 'none' | 'view_only' | 'collaborate';
   web_share_mode?: 'off' | 'org' | 'public';
   web_data_access?: 'read' | 'read_write';
+  workmate_mode?: WorkmatePublishMode;
   access?: {
     role: 'owner' | 'shared';
     permission: 'owner' | 'view_only' | 'allow_fork';
@@ -319,13 +323,17 @@ export function WorkbenchCloudModal({
   const [webDataAccess, setWebDataAccess] = useState<WebDataAccess>('read');
   const [savingWebShare, setSavingWebShare] = useState(false);
 
+  const [workmateMode, setWorkmateMode] = useState<WorkmatePublishMode>('off');
+  const [workmateShareCard, setWorkmateShareCard] = useState<WorkmateShareCard | null>(null);
+  const [savingWorkmateMode, setSavingWorkmateMode] = useState(false);
+
   const [webOrigin, setWebOrigin] = useState<string>('');
   const [sharedWithMe, setSharedWithMe] = useState<CloudWorkbenchSummary[]>([]);
   const [busyAction, setBusyAction] = useState<{
     workbenchId: string;
     kind: 'open' | 'fork';
   } | null>(null);
-  const [copiedTarget, setCopiedTarget] = useState<'client' | 'web' | null>(null);
+  const [copiedTarget, setCopiedTarget] = useState<'client' | 'web' | 'workmate' | null>(null);
   const [pasteTarget, setPasteTarget] = useState('');
   const [openingByLink, setOpeningByLink] = useState(false);
   const anySharedActionBusy = openingByLink || busyAction !== null;
@@ -543,6 +551,29 @@ export function WorkbenchCloudModal({
           (currentOwned.public_access === 'collaborate' ? 'read_write' : 'read');
         setWebShareMode(derivedMode);
         setWebDataAccess(derivedAccess);
+        const derivedWorkmateMode: WorkmatePublishMode =
+          currentOwned.workmate_mode === 'org' || currentOwned.workmate_mode === 'cross_org'
+            ? currentOwned.workmate_mode
+            : 'off';
+        setWorkmateMode(derivedWorkmateMode);
+        if (derivedWorkmateMode !== 'off') {
+          const copilotIcon = workbenchSidebar.snapshot().copilotConfigsByAppId[currentApp.id]?.icon?.trim();
+          const resolvedWorkbenchIcon =
+            copilotIcon || (currentApp.icon && currentApp.icon !== 'layout-grid' ? currentApp.icon : null);
+          void window.motusSeed
+            .workmateUpsertShareCard({
+              workbenchId: targetWorkbenchId,
+              workbenchTitle: currentOwned.title || currentApp.name,
+              workbenchIcon: resolvedWorkbenchIcon,
+              scope: derivedWorkmateMode,
+            })
+            .then((card) => {
+              if (reqSeq === loadSeqRef.current) setWorkmateShareCard(card);
+            })
+            .catch(() => undefined);
+        } else {
+          setWorkmateShareCard(null);
+        }
 
         const [shareRes, localStatusRes, channelPubsRes] = await Promise.all([
           window.motusSeed.workbenchCall<{ shares: ShareRule[] }>({
@@ -764,14 +795,6 @@ export function WorkbenchCloudModal({
     return '';
   };
 
-  const copyTextToClipboard = async (text: string): Promise<void> => {
-    if (typeof window.motusWindow?.copyText === 'function') {
-      await window.motusWindow.copyText(text);
-      return;
-    }
-    await navigator.clipboard.writeText(text);
-  };
-
   const handleCopyClientLink = async () => {
     if (!activeApp?.cloud?.workbenchId) return;
     const link = buildClientShareLink(activeApp.cloud.workbenchId);
@@ -986,6 +1009,53 @@ export function WorkbenchCloudModal({
     } finally {
       setSavingWebShare(false);
     }
+  };
+
+  const applyWorkmateModeChange = async (nextMode: WorkmatePublishMode) => {
+    if (!activeApp?.cloud) return;
+    setSavingWorkmateMode(true);
+    try {
+      await window.motusSeed
+        .workbenchCall({
+          type: 'cloud.workmate_mode',
+          appId: activeApp.id,
+          workmateMode: nextMode,
+        })
+        .catch(() => undefined);
+      const copilotIcon = workbenchSidebar.snapshot().copilotConfigsByAppId[activeApp.id]?.icon?.trim();
+      const resolvedWorkbenchIcon =
+        copilotIcon || (activeApp.icon && activeApp.icon !== 'layout-grid' ? activeApp.icon : null);
+      const card = await window.motusSeed.workmateUpsertShareCard({
+        workbenchId: activeApp.cloud.workbenchId,
+        workbenchTitle: activeApp.name,
+        workbenchIcon: resolvedWorkbenchIcon,
+        scope: nextMode,
+      });
+      setWorkmateShareCard(card);
+      toast.success(
+        nextMode === 'off'
+          ? '已关闭搭子协作'
+          : nextMode === 'org'
+            ? '已对内部搭子开放'
+            : '已对外部搭子开放',
+      );
+      await onCloudChanged();
+      await loadCloudState();
+    } catch (error) {
+      toast.error(userFacingErrorMessage(error));
+    } finally {
+      setSavingWorkmateMode(false);
+    }
+  };
+
+  const handleCopyWorkmateCode = async () => {
+    if (!workmateShareCard?.share_code) return;
+    await window.motusWindow.copyText(workmateShareCard.share_code);
+    setCopiedTarget('workmate');
+    toast.success('已复制搭子邀请码');
+    window.setTimeout(() => {
+      setCopiedTarget((cur) => (cur === 'workmate' ? null : cur));
+    }, 1800);
   };
 
   const applyChannelPublication = async (
@@ -1502,7 +1572,7 @@ export function WorkbenchCloudModal({
                               if (e.key === 'Enter') void handlePublishOrPush();
                             }}
                             placeholder={t('workbench.cloud.updateNotePlaceholder', '更新说明（可选，回车直接发布）')}
-                            className="min-w-0 flex-1"
+                            className="min-w-0 flex-1 focus-visible:border-input"
                           />
                           <Button
                             type="button"
@@ -1888,6 +1958,80 @@ export function WorkbenchCloudModal({
                   )}
                 </LiquidGlassSection>
 
+                {/* Section 2.5: 搭子（极简 3 态开关 + 邀请码/名片） */}
+                <div className="flex items-center gap-1.5 px-1 pt-0.5 text-[11px] text-muted-foreground">
+                  <span>{t('workbench.cloud.workmateSection', '搭子')}</span>
+                  {workmateMode === 'cross_org' && (
+                    <span className="rounded-full bg-blue-500/15 px-1.5 py-0.2 text-[10px] font-medium text-blue-600 dark:text-blue-400">
+                      {t('workbench.cloud.workmateCrossOrgBadge', '外部脱敏')}
+                    </span>
+                  )}
+                </div>
+
+                <LiquidGlassSection divided padded={false}>
+                  <div className="flex items-center justify-between gap-2 px-3 py-2.5">
+                    <div className="flex items-center gap-2 text-[12px] text-foreground">
+                      <MessagesSquare size={14} className="text-muted-foreground" />
+                      <span>{t('workbench.cloud.workmateModeLabel', '开放为搭子')}</span>
+                    </div>
+                    <Select
+                      disabled={savingWorkmateMode}
+                      value={workmateMode}
+                      onValueChange={(val) => {
+                        const nextMode = val as WorkmatePublishMode;
+                        setWorkmateMode(nextMode);
+                        void applyWorkmateModeChange(nextMode);
+                      }}
+                    >
+                      <SelectTrigger
+                        size="sm"
+                        className="h-7 w-auto gap-1 border-transparent bg-transparent px-1.5 text-xs text-muted-foreground shadow-none hover:bg-accent hover:text-foreground dark:bg-transparent"
+                      >
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent align="end" className={SHARE_SELECT_CONTENT_CLASS}>
+                        <SelectItem value="off">{t('workbench.cloud.workmateOff', '关闭')}</SelectItem>
+                        <SelectItem value="org">
+                          {t('workbench.cloud.workmateOrg', '仅内部可用')}
+                        </SelectItem>
+                        <SelectItem value="cross_org">
+                          {t('workbench.cloud.workmateCrossOrg', '允许外部协作')}
+                        </SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+
+                  {workmateMode !== 'off' && (
+                    <div className="px-3 py-2.5">
+                      <div className="flex items-center justify-between gap-2 rounded-[10px] bg-black/[0.04] px-2.5 py-1.5 dark:bg-white/[0.07]">
+                        <div className="min-w-0 flex-1">
+                          <div className="text-[10.5px] text-muted-foreground">
+                            {t('workbench.cloud.workmateShareCodeHint', '邀请码（发给同事或外部伙伴即可添加）')}
+                          </div>
+                          <div className="truncate font-mono text-[12px] font-medium text-foreground">
+                            {workmateShareCard?.share_code || t('workbench.cloud.workmateGeneratingCode', '正在生成邀请码…')}
+                          </div>
+                        </div>
+                        <Tooltip content={t('workbench.cloud.copyWorkmateCode', '复制邀请码')}>
+                          <button
+                            type="button"
+                            disabled={!workmateShareCard?.share_code}
+                            onClick={() => void handleCopyWorkmateCode()}
+                            className="shrink-0 rounded p-1 text-muted-foreground hover:bg-black/[0.05] hover:text-foreground disabled:opacity-40 dark:hover:bg-white/[0.08]"
+                            aria-label={t('workbench.cloud.copyWorkmateCode', '复制邀请码')}
+                          >
+                            {copiedTarget === 'workmate' ? (
+                              <Check size={13} className="text-emerald-600" />
+                            ) : (
+                              <Copy size={13} />
+                            )}
+                          </button>
+                        </Tooltip>
+                      </div>
+                    </div>
+                  )}
+                </LiquidGlassSection>
+
                 {publishChannels.length > 0 && (
                   <>
                     <div className="px-1 pt-0.5 text-[11px] text-muted-foreground">
@@ -2056,7 +2200,7 @@ export function WorkbenchCloudModal({
                     value={pasteTarget}
                     onChange={(e) => setPasteTarget(e.target.value)}
                     placeholder={t('workbench.cloud.linkPlaceholder', '粘贴链接或编号')}
-                    className="min-w-0 flex-1"
+                    className="min-w-0 flex-1 focus-visible:border-input"
                   />
                   <Button
                     type="submit"

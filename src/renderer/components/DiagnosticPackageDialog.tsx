@@ -12,6 +12,7 @@ import {
 } from '@motus-ai/seed-sdk/react';
 import type { TerminalLogUploadProgress, TerminalLogUploadRange } from '../../shared/contracts';
 import { ConfirmDialog } from './ConfirmDialog';
+import { copyTextToClipboard } from '../lib/clipboard';
 
 export type DiagnosticPackageMode = 'upload' | 'export';
 
@@ -78,11 +79,7 @@ export function DiagnosticPackageDialog({
   const handleCopyUploadId = async () => {
     if (!completedUploadId) return;
     try {
-      if (typeof window.motusWindow?.copyText === 'function') {
-        await window.motusWindow.copyText(completedUploadId);
-      } else {
-        await navigator.clipboard.writeText(completedUploadId);
-      }
+      await copyTextToClipboard(completedUploadId);
       setCopiedUploadId(true);
       setTimeout(() => setCopiedUploadId(false), 1800);
     } catch {

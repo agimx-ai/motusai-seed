@@ -5,6 +5,7 @@ export const LEGACY_AGENT_HARNESS_PLUGIN_ID = 'com.motusai.seed.agent-harness';
 
 export type BuiltinAgentProfileId =
   | 'general'
+  | 'personal'
   | 'plugin-channel'
   | 'workbench-build'
   | 'workbench-copilot'
@@ -160,15 +161,21 @@ export type BuiltinAgentSkillSummary = {
   description: string;
 };
 
+export type BuiltinAgentMemoryLayer = 'identity' | 'principle' | 'recent';
+export type BuiltinAgentMemoryStatus = 'proposed' | 'confirmed';
+
 export type BuiltinAgentMemoryEntry = {
   id: string;
   revision: number;
   content: string;
   category: 'preference' | 'fact' | 'convention';
+  layer?: BuiltinAgentMemoryLayer;
+  status?: BuiltinAgentMemoryStatus;
+  expires_at?: string | null;
   locked: boolean;
   created_at: string;
   updated_at: string;
-  source: { kind: 'conversation' | 'management'; session_id?: string; run_id?: string };
+  source: { kind: 'conversation' | 'management' | 'observer'; session_id?: string; run_id?: string; pattern_key?: string };
 };
 
 export type BuiltinAgentMemoryView = {
@@ -449,6 +456,18 @@ export type BuiltinAgentOperation =
   | { type: 'skills.remove'; id: string }
   | { type: 'memory.view' }
   | { type: 'memory.set_mode'; mode: BuiltinAgentMemoryMode }
+  | {
+      type: 'memory.upsert';
+      content: string;
+      category?: BuiltinAgentMemoryEntry['category'];
+      layer?: BuiltinAgentMemoryLayer;
+      status?: BuiltinAgentMemoryStatus;
+      locked?: boolean;
+      expires_at?: string | null;
+      source?: BuiltinAgentMemoryEntry['source'];
+    }
+  | { type: 'memory.confirm'; id: string; expected_revision: number }
+  | { type: 'memory.reject'; id: string; expected_revision: number }
   | { type: 'memory.remove'; id: string; expected_revision: number }
   | { type: 'memory.clear'; expected_revision: number }
   | {

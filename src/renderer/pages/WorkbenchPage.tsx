@@ -91,6 +91,14 @@ type WorkbenchPageProps = {
   activeOrganizationName?: string | null;
   defaultApprovalMode?: BuiltinAgentApprovalMode;
   onOpenWorkbenchThemes?: () => void;
+  onNavigateApp?: (input: {
+    target: 'home' | 'workbench' | 'meeting' | 'plugin';
+    appId?: string;
+    pluginId?: string;
+    view?: string;
+    params?: Record<string, unknown>;
+  }) => void;
+  onOpenAssistant?: (input: { prompt?: string; context?: Record<string, unknown> }) => void;
   active?: boolean;
 };
 
@@ -327,6 +335,8 @@ export function WorkbenchPage({
   activeOrganizationName = null,
   defaultApprovalMode = 'request_approval',
   onOpenWorkbenchThemes,
+  onNavigateApp,
+  onOpenAssistant,
   active = true,
 }: WorkbenchPageProps) {
   const { t } = useTranslation();
@@ -3303,6 +3313,8 @@ export function WorkbenchPage({
                 }
               }}
               onCapabilityRpcState={handleCapabilityRpcState}
+              onNavigateApp={onNavigateApp}
+              onOpenAssistant={onOpenAssistant}
               onRuntimeError={(err) =>
                 setRuntimeErrorsByAppId((prev) => ({
                   ...prev,
@@ -3525,7 +3537,7 @@ export function WorkbenchPage({
                       }
                     }}
                     title={t('workbench.actions.resizePanelTitle', '拖动调整面板宽度（双击恢复默认）')}
-                    className={`relative z-10 w-1 shrink-0 touch-none cursor-col-resize select-none outline-none before:absolute before:inset-y-0 before:-inset-x-1 after:pointer-events-none after:absolute after:inset-y-0 after:left-1/2 after:w-px after:-translate-x-1/2 after:transition-colors ${
+                    className={`relative z-10 w-1 shrink-0 touch-none cursor-col-resize select-none outline-none before:absolute before:inset-y-0 before:-inset-x-1 after:pointer-events-none after:absolute after:inset-y-3 after:left-1/2 after:w-px after:-translate-x-1/2 after:rounded-full after:transition-colors ${
                       resizingBuilderPanel
                         ? 'after:bg-input'
                         : 'hover:after:bg-input focus-visible:after:bg-input'
@@ -3635,7 +3647,7 @@ export function WorkbenchPage({
                         }
                       }}
                       title={t('workbench.actions.resizePanelTitle', '拖动调整面板宽度（双击恢复默认）')}
-                      className={`relative z-10 w-1 shrink-0 touch-none cursor-col-resize select-none outline-none before:absolute before:inset-y-0 before:-inset-x-1 after:pointer-events-none after:absolute after:inset-y-0 after:left-1/2 after:w-px after:-translate-x-1/2 after:transition-colors ${
+                      className={`relative z-10 w-1 shrink-0 touch-none cursor-col-resize select-none outline-none before:absolute before:inset-y-0 before:-inset-x-1 after:pointer-events-none after:absolute after:inset-y-3 after:left-1/2 after:w-px after:-translate-x-1/2 after:rounded-full after:transition-colors ${
                         resizingCopilotPanel
                           ? 'after:bg-input'
                           : 'hover:after:bg-input focus-visible:after:bg-input'
@@ -3683,7 +3695,7 @@ export function WorkbenchPage({
           </div>
 
       <WorkbenchCloudModal
-        open={cloudOpen}
+        open={active && cloudOpen}
         anchor={cloudAnchor}
         onClose={() => setCloudOpen(false)}
         activeApp={showHero ? undefined : activeApp}
@@ -3706,7 +3718,7 @@ export function WorkbenchPage({
           <DialogContent
             hideClose
             aria-describedby={undefined}
-            className="max-w-sm gap-0 rounded-2xl bg-card p-5 shadow-xl"
+            className="max-w-sm gap-0 bg-card p-5"
             onEscapeKeyDown={(event) => { if (renaming) event.preventDefault(); }}
             onPointerDownOutside={(event) => { if (renaming) event.preventDefault(); }}
           >
@@ -3748,6 +3760,7 @@ export function WorkbenchPage({
                   type="button"
                   variant="outline"
                   size="sm"
+                  className="h-[33px] rounded-[9px] px-[15px]"
                   disabled={renaming}
                   onClick={() => setRenameDraft(null)}
                 >
@@ -3756,6 +3769,7 @@ export function WorkbenchPage({
                 <Button
                   type="submit"
                   size="sm"
+                  className="h-[33px] rounded-[9px] px-[15px]"
                   disabled={renaming || !renameDraft.name.trim()}
                 >
                   {renaming
@@ -3773,7 +3787,7 @@ export function WorkbenchPage({
         <DialogRoot open onOpenChange={(open) => { if (!open && !deletingApp) setDeleteConfirmDraft(null); }}>
           <DialogContent
             hideClose
-            className="max-w-md gap-0 rounded-2xl bg-card p-5 shadow-xl"
+            className="max-w-md gap-0 bg-card p-5"
             onEscapeKeyDown={(event) => { if (deletingApp) event.preventDefault(); }}
             onPointerDownOutside={(event) => event.preventDefault()}
           >
@@ -3799,6 +3813,7 @@ export function WorkbenchPage({
                 type="button"
                 variant="outline"
                 size="sm"
+                className="h-[33px] rounded-[9px] px-[15px]"
                 disabled={deletingApp}
                 onClick={() => setDeleteConfirmDraft(null)}
               >
@@ -3808,6 +3823,7 @@ export function WorkbenchPage({
                 type="button"
                 variant="destructive"
                 size="sm"
+                className="h-[33px] rounded-[9px] px-[15px]"
                 disabled={deletingApp}
                 onClick={() => {
                   const target = deleteConfirmDraft;

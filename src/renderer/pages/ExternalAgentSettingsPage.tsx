@@ -6,6 +6,7 @@ import { Button, Switch } from '@motus-ai/seed-sdk/react';
 import type { ExternalWorkbenchAgentStatus } from '../../shared/contracts';
 import { seedLocalWorkbenchMcpUrl } from '../../shared/local-api';
 import { SettingsRow } from '../components/SettingsControls';
+import { copyTextToClipboard } from '../lib/clipboard';
 import { userFacingErrorMessage } from '../lib/errors';
 
 export function ExternalAgentSettingsPage({
@@ -67,24 +68,14 @@ export function ExternalAgentSettingsPage({
     2,
   );
 
-  const copyText = async (text: string) => {
-    if (typeof window.motusWindow?.copyText === 'function') {
-      await window.motusWindow.copyText(text);
-    } else if (navigator.clipboard?.writeText) {
-      await navigator.clipboard.writeText(text);
-    } else {
-      throw new Error(t('agentSettings.externalAgent.copyFailed'));
-    }
-  };
-
   const handleCopyJson = async () => {
     try {
-      await copyText(manualMcpJson);
+      await copyTextToClipboard(manualMcpJson);
       setCopiedJson(true);
       window.setTimeout(() => setCopiedJson(false), 1800);
       toast.success(t('agentSettings.externalAgent.copiedJson'));
-    } catch (reason) {
-      toast.error(userFacingErrorMessage(reason));
+    } catch {
+      toast.error(t('agentSettings.externalAgent.copyFailed'));
     }
   };
 

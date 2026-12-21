@@ -4,6 +4,7 @@ import {
   WORKBENCH_COPILOT_MAX_INSTRUCTIONS_CHARS,
   type WorkbenchCopilotConfig,
 } from '@motus-ai/seed-sdk/workbench/contracts';
+import { formatWorkbenchCopilotSharedContext } from '@motus-ai/seed-sdk/workbench-copilot';
 import {
   PRESENT_PLAN_APPROVE_VALUE,
   PRESENT_PLAN_DECISION_QUESTION_ID,
@@ -2564,57 +2565,40 @@ export function formatWorkbenchCopilotStaticContext(
 }
 
 function formatWorkbenchCopilotTurnBody(input: WorkbenchCopilotInspectionInput): string {
-  const parts: string[] = [];
   const appId = input.appId || input.app?.appId || input.manifest?.activeAppId || '';
   const appEntry = input.manifest?.apps?.find((a) => a.id === appId);
-  if (appId) {
-    parts.push(`- Active App: ${appEntry ? `${appEntry.name} (${appId})` : appId}`);
-  }
   const meta = readMetaSummary(input.app?.files);
-  if (meta?.description) parts.push(`- App Purpose: ${meta.description}`);
-  if (Array.isArray(meta?.datasets) && meta.datasets.length) {
-    parts.push(`- Bound Datasets: ${meta.datasets.join(', ')}`);
-  }
-  if (input.copilotState?.actions?.length) {
-    parts.push(
-      `### Registered UI Actions\n- When replying to the user after calling any registered UI action, summarize outcomes in plain user-facing language; never expose internal action IDs, tool names, enum identifiers, or raw parameter keys.\n${input.copilotState.actions
-        .map(
-          (a) =>
-            `- \`${a.name}\`: ${a.description}${a.parameters ? ` | params: ${JSON.stringify(a.parameters)}` : ''}`,
-        )
-        .join('\n')}`,
-    );
-  } else if (input.copilotState !== undefined) {
-    parts.push('### Registered UI Actions\n- (None registered; inspect DDL/KV or query datasets directly.)');
-  }
-  if (input.copilotState?.context && Object.keys(input.copilotState.context).length > 0) {
-    parts.push(
-      `### Live UI Context\n\`\`\`json\n${JSON.stringify(input.copilotState.context, null, 2).slice(0, 3000)}\n\`\`\``,
-    );
-  }
-  if (input.app?.ddl?.length) {
-    parts.push(`### Local SQLite DDL\n\`\`\`sql\n${input.app.ddl.join('\n')}\n\`\`\``);
-  }
   const customCopilot = input.copilotState?.copilot ?? null;
-  if (customCopilot?.name || customCopilot?.badge) {
-    const personaParts = [customCopilot.name, customCopilot.badge ? `[${customCopilot.badge}]` : ''].filter(Boolean);
-    parts.push(`- Custom Copilot Persona: ${personaParts.join(' ')}`);
+  const rawAgentsMd = input.app?.files?.['AGENTS.md']?.trim() || null;
+
+  const shared = formatWorkbenchCopilotSharedContext({
+    workbenchId: appId,
+    workbenchName: appEntry?.name || appId,
+    description: meta?.description,
+    mode: 'desktop',
+    boundDatasets: Array.isArray(meta?.datasets) ? meta.datasets : undefined,
+    registeredActions: input.copilotState?.actions,
+    liveUiContext: input.copilotState?.context,
+    ddl: input.app?.ddl,
+    agentsMd: rawAgentsMd,
+    copilotPersona: customCopilot
+      ? {
+          name: customCopilot.name,
+          badge: customCopilot.badge,
+          instructions: customCopilot.instructions?.trim().slice(0, WORKBENCH_COPILOT_MAX_INSTRUCTIONS_CHARS),
+        }
+      : null,
+  });
+
+  if (input.copilotState !== undefined && !input.copilotState?.actions?.length) {
+    return [
+      shared,
+      '### Registered UI Actions\n- (None registered; inspect DDL/KV or query datasets directly.)',
+    ]
+      .filter(Boolean)
+      .join('\n\n');
   }
-  const appAgentsSection = formatAppAgentsSection(input.app?.files);
-  if (appAgentsSection) {
-    parts.push(appAgentsSection);
-  }
-  const customInstructions = customCopilot?.instructions?.trim().slice(0, WORKBENCH_COPILOT_MAX_INSTRUCTIONS_CHARS);
-  if (customInstructions) {
-    parts.push(
-      [
-        '### Workbench Copilot Domain Instructions',
-        '> Live domain instructions injected by the active workbench via `useWorkbenchCopilot` (platform security, sandbox, read-only enterprise dataset, and destructive confirmation rules remain strictly enforced):',
-        customInstructions,
-      ].join('\n'),
-    );
-  }
-  return parts.join('\n\n');
+  return shared;
 }
 
 export function formatWorkbenchCopilotContext(input: WorkbenchCopilotInspectionInput): string {

@@ -18,9 +18,13 @@ describe('shared SDK notifications', () => {
     });
     const saved = (await screen.findByText('Plugin saved')).closest('[data-sonner-toast]') as HTMLElement;
     await screen.findByText('Client refreshed');
+    const toaster = document.querySelector('[data-sonner-toaster]') as HTMLElement;
+    expect(toaster).toBeTruthy();
+    expect(toaster.style.getPropertyValue('--seed-toast-inset-left')).toBe('224px');
     expect(document.querySelectorAll('[data-sonner-toaster]')).toHaveLength(1);
     expect(saved.getAttribute('data-type')).toBe('success');
     expect(saved.classList.contains('seed-toast')).toBe(true);
+    expect(saved.style.left).toBe('calc(50% + var(--seed-toast-inset-left, 0px) / 2)');
     expect(saved.style.minHeight).toBe('40px');
 
     act(() => {
@@ -34,6 +38,16 @@ describe('shared SDK notifications', () => {
     fireEvent.click(failed.querySelector('button[data-close-button]')!);
     await waitFor(() => expect(screen.queryByText('Plugin failed')).toBeNull());
     expect(screen.getByText('Client refreshed')).toBeTruthy();
+
+    act(() => {
+      toast.error('Global alert', {
+        id: 'shared-global',
+        className: 'seed-toast-global',
+        duration: Infinity,
+      });
+    });
+    const globalToast = (await screen.findByText('Global alert')).closest('[data-sonner-toast]') as HTMLElement;
+    expect(globalToast.classList.contains('seed-toast-global')).toBe(true);
   });
 
   it('routes rejected DOM control callbacks through the shared error presentation', async () => {

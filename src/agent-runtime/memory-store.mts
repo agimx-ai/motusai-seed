@@ -3,7 +3,9 @@ import { mkdir, open, readFile, readdir, rename, rm, stat } from 'node:fs/promis
 import { basename, dirname, join } from 'node:path';
 import type {
   BuiltinAgentMemoryEntry,
+  BuiltinAgentMemoryLayer,
   BuiltinAgentMemoryMode,
+  BuiltinAgentMemoryStatus,
   BuiltinAgentMemoryView,
 } from '../shared/agent-runtime.js';
 
@@ -37,6 +39,40 @@ const MAXIMUM_FILE_BYTES = 4 * 1024 * 1024;
 const MAXIMUM_ENTRIES = 1000;
 const MAXIMUM_CONTENT_LENGTH = 2000;
 const CATEGORIES = new Set<string>(['preference', 'fact', 'convention']);
+const LAYERS = new Set<string>(['identity', 'principle', 'recent']);
+const STATUSES = new Set<string>(['proposed', 'confirmed']);
+const DEFAULT_RECENT_TTL_MS = 7 * 86_400_000;
+
+function inferLayerFromCategory(category: MemoryCategory): BuiltinAgentMemoryLayer {
+  return category === 'fact' ? 'identity' : 'principle';
+}
+
+function normalizeEntry(entry: BuiltinAgentMemoryEntry): BuiltinAgentMemoryEntry {
+  const layer: BuiltinAgentMemoryLayer =
+    entry.layer && LAYERS.has(entry.layer) ? entry.layer : inferLayerFromCategory(entry.category);
+  const status: BuiltinAgentMemoryStatus =
+    entry.status && STATUSES.has(entry.status) ? entry.status : 'confirmed';
+  return {
+    id: entry.id,
+    revision: entry.revision,
+    content: entry.content,
+    category: entry.category,
+    layer,
+    status,
+    ...(entry.expires_at !== undefined ? { expires_at: entry.expires_at } : {}),
+    locked: entry.locked,
+    created_at: entry.created_at,
+    updated_at: entry.updated_at,
+    source: entry.source,
+  };
+}
+
+function isExpiredRecent(entry: BuiltinAgentMemoryEntry, nowMs: number): boolean {
+  if ((entry.layer ?? inferLayerFromCategory(entry.category)) !== 'recent') return false;
+  if (!entry.expires_at) return false;
+  const exp = Date.parse(entry.expires_at);
+  return Number.isFinite(exp) && exp <= nowMs;
+}
 const UUID_PATTERN = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 const ISO_DATE_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?(?:Z|[+-]\d{2}:\d{2})$/;
 const SECRET_PATTERN =
@@ -75,9 +111,10 @@ function validateSource(value: unknown): value is MemorySource {
   if (!value || typeof value !== 'object') return false;
   const source = value as MemorySource;
   return (
-    ['conversation', 'management'].includes(source.kind) &&
+    ['conversation', 'management', 'observer'].includes(source.kind) &&
     (source.session_id === undefined || (typeof source.session_id === 'string' && source.session_id.length <= 128)) &&
-    (source.run_id === undefined || (typeof source.run_id === 'string' && source.run_id.length <= 128))
+    (source.run_id === undefined || (typeof source.run_id === 'string' && source.run_id.length <= 128)) &&
+    (source.pattern_key === undefined || (typeof source.pattern_key === 'string' && source.pattern_key.length <= 160))
   );
 }
 
@@ -103,6 +140,9 @@ function validateState(value: unknown): MemoryFileState {
       !isNonNegativeInt(entry.revision) ||
       entry.revision < 1 ||
       !CATEGORIES.has(entry.category) ||
+      (entry.layer !== undefined && !LAYERS.has(entry.layer)) ||
+      (entry.status !== undefined && !STATUSES.has(entry.status)) ||
+      (entry.expires_at !== undefined && entry.expires_at !== null && !isIsoDate(entry.expires_at)) ||
       typeof entry.locked !== 'boolean' ||
       !isIsoDate(entry.created_at) ||
       !isIsoDate(entry.updated_at) ||
@@ -124,18 +164,12 @@ function validateState(value: unknown): MemoryFileState {
       throw new Error('Invalid global memory receipt.');
     }
   }
+  const nowMs = Date.now();
   return {
     ...state,
-    entries: state.entries.map(({ id, revision, content, category, locked, created_at, updated_at, source }) => ({
-      id,
-      revision,
-      content,
-      category,
-      locked,
-      created_at,
-      updated_at,
-      source,
-    })),
+    entries: state.entries
+      .map((entry) => normalizeEntry(entry))
+      .filter((entry) => !isExpiredRecent(entry, nowMs)),
   };
 }
 
@@ -208,27 +242,44 @@ export class BuiltinMemoryStore {
   }
 
   view(): BuiltinAgentMemoryView {
+    const nowMs = Date.now();
     return {
       mode: this.mode,
       revision: this.state.revision,
-      entries: structuredClone(this.state.entries),
+      entries: structuredClone(
+        this.state.entries
+          .map((entry) => normalizeEntry(entry))
+          .filter((entry) => !isExpiredRecent(entry, nowMs)),
+      ),
     };
   }
 
   list(): BuiltinAgentMemoryEntry[] {
     this.assertAvailable();
-    return structuredClone(this.state.entries);
+    const nowMs = Date.now();
+    return structuredClone(
+      this.state.entries
+        .map((entry) => normalizeEntry(entry))
+        .filter((entry) => !isExpiredRecent(entry, nowMs)),
+    );
   }
 
   get(id: string): BuiltinAgentMemoryEntry | undefined {
     this.assertAvailable();
     const entry = this.state.entries.find((item) => item.id === id);
-    return entry ? structuredClone(entry) : undefined;
+    if (!entry) return undefined;
+    const normalizedEntry = normalizeEntry(entry);
+    return isExpiredRecent(normalizedEntry, Date.now()) ? undefined : structuredClone(normalizedEntry);
   }
 
   formatForSystemPrompt(): string {
     if (this.unavailable || this.mode === 'off' || !this.state.entries.length) return '';
-    const lines = this.state.entries.map((entry) => `- [${entry.category}] ${entry.content}`);
+    const nowMs = Date.now();
+    const active = this.state.entries
+      .map((entry) => normalizeEntry(entry))
+      .filter((entry) => entry.status !== 'proposed' && !isExpiredRecent(entry, nowMs));
+    if (!active.length) return '';
+    const lines = active.map((entry) => `- [${entry.layer}/${entry.category}] ${entry.content}`);
     return `\n\n## Shared Memory\n${lines.join('\n')}`;
   }
 
@@ -467,6 +518,109 @@ export class BuiltinMemoryStore {
       });
       return structuredClone(entry);
     });
+  }
+
+  async upsertEntry(input: {
+    content: string;
+    category?: BuiltinAgentMemoryEntry['category'];
+    layer?: BuiltinAgentMemoryLayer;
+    status?: BuiltinAgentMemoryStatus;
+    locked?: boolean;
+    expires_at?: string | null;
+    source?: BuiltinAgentMemoryEntry['source'];
+  }): Promise<BuiltinAgentMemoryView> {
+    const content = validateContent(input.content);
+    const category = input.category && CATEGORIES.has(input.category) ? input.category : 'preference';
+    const layer: BuiltinAgentMemoryLayer =
+      input.layer && LAYERS.has(input.layer) ? input.layer : inferLayerFromCategory(category);
+    const source: BuiltinAgentMemoryEntry['source'] = input.source ?? { kind: 'management' };
+    const status: BuiltinAgentMemoryStatus =
+      input.status && STATUSES.has(input.status)
+        ? input.status
+        : source.kind === 'observer' && layer === 'principle'
+          ? 'proposed'
+          : 'confirmed';
+
+    return await this.enqueue(async () => {
+      this.assertAvailable();
+      const now = new Date();
+      const nowIso = now.toISOString();
+      const nowMs = now.getTime();
+      const liveEntries = this.state.entries
+        .map((entry) => normalizeEntry(entry))
+        .filter((entry) => !isExpiredRecent(entry, nowMs));
+
+      const duplicate = liveEntries.find(
+        (entry) =>
+          normalized(entry.content) === normalized(content) ||
+          (source.pattern_key && entry.source?.pattern_key === source.pattern_key),
+      );
+      if (duplicate) return this.view();
+
+      const expiresAt =
+        input.expires_at !== undefined
+          ? input.expires_at
+          : layer === 'recent'
+            ? new Date(nowMs + DEFAULT_RECENT_TTL_MS).toISOString()
+            : null;
+
+      const entry: BuiltinAgentMemoryEntry = {
+        id: randomUUID(),
+        revision: 1,
+        content,
+        category,
+        layer,
+        status,
+        expires_at: expiresAt,
+        locked: Boolean(input.locked),
+        created_at: nowIso,
+        updated_at: nowIso,
+        source,
+      };
+      if (liveEntries.length + 1 > MAXIMUM_ENTRIES) {
+        throw new Error('Global memory is full. Remove obsolete entries before saving more.');
+      }
+      await this.commitState({
+        ...this.state,
+        entries: [...liveEntries, entry],
+      });
+      return this.view();
+    });
+  }
+
+  async confirm(id: string, expectedRevision: number): Promise<BuiltinAgentMemoryView> {
+    return await this.enqueue(async () => {
+      this.assertAvailable();
+      if (this.state.revision !== expectedRevision) {
+        throw Object.assign(new Error('Shared memory revision conflict.'), { code: 'memory_revision_conflict' });
+      }
+      const nowIso = new Date().toISOString();
+      let found = false;
+      const next = this.state.entries.map((entry) => {
+        if (entry.id !== id) return entry;
+        found = true;
+        const norm = normalizeEntry(entry);
+        return {
+          ...norm,
+          status: 'confirmed' as const,
+          revision: norm.revision + 1,
+          updated_at: nowIso,
+        };
+      });
+      if (!found) {
+        throw Object.assign(new Error('Shared memory entry not found.'), { code: 'memory_not_found' });
+      }
+      await this.commitState({
+        ...this.state,
+        generation: this.state.generation + 1,
+        entries: next,
+      });
+      return this.view();
+    });
+  }
+
+  async reject(id: string, expectedRevision: number): Promise<BuiltinAgentMemoryView> {
+    return await this.remove(id, expectedRevision);
   }
 
   async remove(id: string, expectedRevision: number): Promise<BuiltinAgentMemoryView> {

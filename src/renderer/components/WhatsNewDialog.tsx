@@ -142,7 +142,7 @@ export function WhatsNewDialog({
     >
       <DialogContent
         hideClose
-        className="flex max-h-[min(600px,84vh)] max-w-[540px] flex-col gap-0 overflow-hidden rounded-[18px] bg-card p-0 shadow-2xl"
+        className="flex max-h-[min(600px,84vh)] max-w-[540px] flex-col gap-0 overflow-hidden rounded-[18px] bg-card p-0"
         {...(subtitle ? {} : { 'aria-describedby': undefined })}
         onOpenAutoFocus={(event) => {
           event.preventDefault();

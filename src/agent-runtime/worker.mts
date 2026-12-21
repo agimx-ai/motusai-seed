@@ -211,6 +211,10 @@ async function startRuntime(config: BuiltinAgentRuntimeStartConfig): Promise<voi
       return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [];
     },
     () => emit({ type: 'skills.changed' }),
+    async (action, args, signal) => {
+      signal?.throwIfAborted();
+      return await invokeHost('seed.personal.invoke', { action, args });
+    },
   );
   await sessionEngine.initialize();
   emit({ type: 'ready', piVersion: PI_CODING_AGENT_VERSION });
@@ -334,6 +338,20 @@ async function executeOperation(operation: BuiltinAgentOperation, signal: AbortS
       memoryStore.setMode(operation.mode);
       await writeStoredSetting('global-memory', { values: { mode: operation.mode } });
       return memoryStore.view();
+    case 'memory.upsert':
+      return await memoryStore.upsertEntry({
+        content: operation.content,
+        category: operation.category,
+        layer: operation.layer,
+        status: operation.status,
+        locked: operation.locked,
+        expires_at: operation.expires_at,
+        source: operation.source,
+      });
+    case 'memory.confirm':
+      return await memoryStore.confirm(operation.id, operation.expected_revision);
+    case 'memory.reject':
+      return await memoryStore.reject(operation.id, operation.expected_revision);
     case 'memory.remove':
       return await memoryStore.remove(operation.id, operation.expected_revision);
     case 'memory.clear':

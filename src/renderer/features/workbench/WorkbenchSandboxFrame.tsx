@@ -208,6 +208,14 @@ type WorkbenchSandboxFrameProps = {
   onActiveSelectionChange?: (id: string | null) => void;
   onUpdateSelectionComment?: (id: string, comment: string) => void;
   onRemoveSelection?: (id: string) => void;
+  onNavigateApp?: (input: {
+    target: 'home' | 'workbench' | 'meeting' | 'plugin';
+    appId?: string;
+    pluginId?: string;
+    view?: string;
+    params?: Record<string, unknown>;
+  }) => void;
+  onOpenAssistant?: (input: { prompt?: string; context?: Record<string, unknown> }) => void;
   onSelectionsRectsChange?: (updates: Array<{ id: string; rect: WorkbenchCanvasRect; visible: boolean }>) => void;
   onBundleMounted?: (info: { appId: string; bundleHash: string; source: 'published' | 'staging' }) => void;
   onCapabilityRpcState?: (info: { appId: string; failed: boolean }) => void;
@@ -244,6 +252,8 @@ export function WorkbenchSandboxFrame({
   onSelectionsRectsChange,
   onBundleMounted,
   onCapabilityRpcState,
+  onNavigateApp,
+  onOpenAssistant,
   onRuntimeError,
   onRequestAutoFix,
   onRequestRollback,
@@ -358,6 +368,8 @@ export function WorkbenchSandboxFrame({
     onSelectionsRectsChange,
     onBundleMounted,
     onCapabilityRpcState,
+    onNavigateApp,
+    onOpenAssistant,
   });
   callbacksRef.current = {
     onRuntimeError,
@@ -369,6 +381,8 @@ export function WorkbenchSandboxFrame({
     onSelectionsRectsChange,
     onBundleMounted,
     onCapabilityRpcState,
+    onNavigateApp,
+    onOpenAssistant,
   };
 
   const postToSandbox = (payload: Record<string, unknown>) => {
@@ -772,6 +786,23 @@ export function WorkbenchSandboxFrame({
                   dot: req.dot,
                   tone: req.tone,
                   autoClearOnFocus: req.autoClearOnFocus,
+                });
+                result = { ok: true };
+                break;
+              case 'ui.navigate_app':
+                callbacksRef.current.onNavigateApp?.({
+                  target: req.target,
+                  ...(req.appId ? { appId: req.appId } : {}),
+                  ...(req.pluginId ? { pluginId: req.pluginId } : {}),
+                  ...(req.view ? { view: req.view } : {}),
+                  ...(req.params ? { params: req.params } : {}),
+                });
+                result = { ok: true };
+                break;
+              case 'ui.open_assistant':
+                callbacksRef.current.onOpenAssistant?.({
+                  ...(req.prompt ? { prompt: req.prompt } : {}),
+                  ...(req.context ? { context: req.context } : {}),
                 });
                 result = { ok: true };
                 break;

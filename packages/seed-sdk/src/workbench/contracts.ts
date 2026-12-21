@@ -284,6 +284,25 @@ export const WorkbenchThemeBindingSchema = z.discriminatedUnion('kind', [
 ]);
 export type WorkbenchThemeBinding = z.infer<typeof WorkbenchThemeBindingSchema>;
 
+export const WORKBENCH_COPILOT_MAX_INSTRUCTIONS_CHARS = 8_000;
+
+export const WorkbenchAppMetaCopilotSchema = z.object({
+  name: z.string().trim().max(40).optional(),
+  icon: z.string().trim().max(48).optional(),
+  badge: z.string().trim().max(24).optional(),
+  placeholder: z.string().trim().max(160).optional(),
+  instructions: z.string().trim().max(WORKBENCH_COPILOT_MAX_INSTRUCTIONS_CHARS).optional(),
+  starterPrompts: z
+    .array(
+      z.object({
+        label: z.string().trim().min(1).max(60),
+        prompt: z.string().trim().min(1).max(300),
+      }),
+    )
+    .max(8)
+    .optional(),
+});
+
 export const WorkbenchAppMetaSchema = z.object({
   id: z.string().regex(WORKBENCH_APP_ID_REGEX, 'App id must be lowercase kebab-case (2-48 chars).'),
   name: z.string().trim().min(1).max(80),
@@ -305,6 +324,7 @@ export const WorkbenchAppMetaSchema = z.object({
     .optional(),
   refreshSeconds: z.number().int().min(0).max(86_400).optional(),
   theme: WorkbenchThemeBindingSchema.optional(),
+  copilot: WorkbenchAppMetaCopilotSchema.optional(),
 });
 export type WorkbenchAppMeta = z.infer<typeof WorkbenchAppMetaSchema>;
 
@@ -703,6 +723,19 @@ export type WorkbenchBridgeRequest =
       callId: string;
       ok: boolean;
       error?: string;
+    }
+  | {
+      type: 'ui.navigate_app';
+      target: 'home' | 'workbench' | 'meeting' | 'plugin';
+      appId?: string;
+      pluginId?: string;
+      view?: string;
+      params?: Record<string, unknown>;
+    }
+  | {
+      type: 'ui.open_assistant';
+      prompt?: string;
+      context?: Record<string, unknown>;
     };
 
 export type WorkbenchCopilotStarterPrompt = {
@@ -751,8 +784,6 @@ export type WorkbenchActionResult<TData = unknown> = {
   data?: TData;
   presentation?: WorkbenchActionPresentation;
 };
-
-export const WORKBENCH_COPILOT_MAX_INSTRUCTIONS_CHARS = 8_000;
 
 export function normalizeWorkbenchCopilotConfig(raw: unknown): WorkbenchCopilotConfig | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;

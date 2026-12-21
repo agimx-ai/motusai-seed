@@ -2,6 +2,7 @@ import { Check, Copy, Download, RotateCw } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ImagePreview, MarkdownContent, Tooltip, type MarkdownImage } from '@motus-ai/seed-sdk/react';
+import { copyTextToClipboard } from '../../../lib/clipboard';
 
 export type ToolImageResource = {
   data: string;
@@ -360,32 +361,7 @@ export function MessageToolbar({
     const textToCopy = copyText ?? trimmedCopy;
     const htmlToCopy = copyHtml?.trim() ? copyHtml : undefined;
     try {
-      if (typeof window.motusWindow?.copyText === 'function') {
-        if (htmlToCopy) {
-          await window.motusWindow.copyText(textToCopy, htmlToCopy);
-        } else {
-          await window.motusWindow.copyText(textToCopy);
-        }
-      } else if (htmlToCopy && typeof navigator.clipboard?.write === 'function' && typeof ClipboardItem !== 'undefined') {
-        try {
-          await navigator.clipboard.write([
-            new ClipboardItem({
-              'text/plain': new Blob([textToCopy], { type: 'text/plain' }),
-              'text/html': new Blob([htmlToCopy], { type: 'text/html' }),
-            }),
-          ]);
-        } catch {
-          if (typeof navigator.clipboard?.writeText === 'function') {
-            await navigator.clipboard.writeText(textToCopy);
-          } else {
-            return;
-          }
-        }
-      } else if (typeof navigator.clipboard?.writeText === 'function') {
-        await navigator.clipboard.writeText(textToCopy);
-      } else {
-        return;
-      }
+      await copyTextToClipboard(textToCopy, htmlToCopy);
       setCopied(true);
       if (timerRef.current !== null) window.clearTimeout(timerRef.current);
       timerRef.current = window.setTimeout(() => {

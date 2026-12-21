@@ -51,9 +51,12 @@ type AppHeaderProps = {
   onEditProfile: () => void;
   onAddCredits: () => void;
   activityActions?: ReactNode;
+  homeActionsRef?: Ref<HTMLDivElement>;
+  workmateActionsRef?: Ref<HTMLDivElement>;
   experienceTipsActionsRef?: Ref<HTMLDivElement>;
   experienceArticle?: { onBack: () => void };
   meetingHeader?: { title: string; onBack: () => void };
+  workmateHeader?: { title: string; scope?: 'internal' | 'cross_org' };
 };
 
 export function AppHeader({
@@ -69,9 +72,12 @@ export function AppHeader({
   onEditProfile,
   onAddCredits,
   activityActions,
+  homeActionsRef,
+  workmateActionsRef,
   experienceTipsActionsRef,
   experienceArticle,
   meetingHeader,
+  workmateHeader,
 }: AppHeaderProps) {
   const { t } = useTranslation();
   const { locale } = useSeedI18n();
@@ -84,18 +90,25 @@ export function AppHeader({
   const navigation = pluginNavigation?.pluginId === selectedPlugin?.id ? pluginNavigation : undefined;
   const article = view === 'experience-tips' ? experienceArticle : undefined;
   const meetingDetail = view === 'meeting' ? meetingHeader : undefined;
-  const hasBreadcrumbRoot = view === 'plugins' || Boolean(meetingDetail);
+  const workmateDetail = view === 'workmate' ? workmateHeader : undefined;
+  const hasBreadcrumbRoot = view === 'plugins' || Boolean(meetingDetail) || Boolean(workmateDetail);
   const breadcrumbs = meetingDetail
     ? [{ id: 'meeting-detail', label: meetingDetail.title }]
-    : [
-        { id: null, label: view === 'plugin-view' ? pageTitle ?? '' : selectedPlugin ? resolveSeedLocalizedText(selectedPlugin.name, locale) : '' },
-        ...(navigation?.path ?? []),
-      ];
+    : workmateDetail
+      ? [{ id: 'workmate-room', label: workmateDetail.title }]
+      : [
+          { id: null, label: view === 'plugin-view' ? pageTitle ?? '' : selectedPlugin ? resolveSeedLocalizedText(selectedPlugin.name, locale) : '' },
+          ...(navigation?.path ?? []),
+        ];
   const isMac = window.motusWindow.platform === 'darwin';
   const isWindows = window.motusWindow.platform === 'win32';
   const title =
     view === 'plugin-view'
       ? pageTitle ?? ''
+      : view === 'home'
+        ? t('nav.home')
+      : view === 'workmate'
+        ? t('nav.workmate')
       : view === 'workbench'
         ? activeWorkbenchApp?.name ?? ''
       : view === 'meeting'
@@ -449,6 +462,10 @@ export function AppHeader({
         : isWorkbenchClarifying
           ? <div className="flex shrink-0 items-center gap-1.5 [-webkit-app-region:no-drag]">{workbenchMoreMenu}</div>
           : workbenchActions
+      : view === 'home'
+        ? <div ref={homeActionsRef} className="flex shrink-0 items-center gap-1 [-webkit-app-region:no-drag] ms-auto ps-3" />
+      : view === 'workmate'
+        ? <div ref={workmateActionsRef} className="flex shrink-0 items-center gap-1 [-webkit-app-region:no-drag] ms-auto ps-3" />
       : view === 'plugins' && !selectedPlugin
       ? refreshButton
       : view === 'activity'
@@ -462,7 +479,8 @@ export function AppHeader({
   const hasBreadcrumbNav = Boolean(
     (view === 'plugins' && selectedPlugin) ||
       (view === 'plugin-view' && navigation?.path.length) ||
-      meetingDetail,
+      meetingDetail ||
+      workmateDetail,
   );
   const hasHeaderContent = Boolean(
     article || hasBreadcrumbNav || title || (view === 'plugin-view' && navigation?.actions?.length) || actions,
@@ -485,21 +503,42 @@ export function AppHeader({
       ) : hasBreadcrumbNav ? (
         <nav
           className={`seed-header-breadcrumbs flex min-w-0 items-center whitespace-nowrap text-[13.5px] font-normal leading-none [-webkit-app-region:no-drag] ${hasBreadcrumbRoot ? 'gap-1' : 'gap-2'}`}
-          aria-label={meetingDetail ? t('nav.meeting') : t('plugins.breadcrumb')}
+          aria-label={
+            meetingDetail
+              ? t('nav.meeting')
+              : workmateDetail
+                ? t('nav.workmate')
+                : t('plugins.breadcrumb')
+          }
           aria-busy={navigation?.busy || undefined}
         >
-          {hasBreadcrumbRoot && <button
-            className="-mx-2 inline-flex h-8 shrink-0 items-center rounded-lg px-2 text-[14px] font-medium text-foreground transition"
-            type="button"
-            onClick={meetingDetail ? meetingDetail.onBack : onBackToPlugins}
-          >
-            {title}
-          </button>}
+          {hasBreadcrumbRoot && (
+            workmateDetail ? (
+              <span className="inline-flex h-8 shrink-0 items-center text-[14px] font-medium text-foreground">
+                {title}
+              </span>
+            ) : (
+              <button
+                className="-mx-2 inline-flex h-8 shrink-0 items-center rounded-lg px-2 text-[14px] font-medium text-foreground transition"
+                type="button"
+                onClick={meetingDetail ? meetingDetail.onBack : onBackToPlugins}
+              >
+                {title}
+              </button>
+            )
+          )}
           {breadcrumbs.map((item, index) => (
             <Fragment key={item.id === null ? 'root' : `item:${item.id}`}>
-              {(hasBreadcrumbRoot || index > 0) && <ChevronRight size={15} className="min-w-0 text-muted-foreground" aria-hidden="true" />}
+              {(hasBreadcrumbRoot || index > 0) && <ChevronRight size={15} className="min-w-0 shrink-0 text-muted-foreground" aria-hidden="true" />}
               {index === breadcrumbs.length - 1 ? (
-                <span className="seed-header-breadcrumb seed-header-breadcrumb--tail min-w-0 truncate text-foreground" aria-current="page" title={item.label}>{item.label}</span>
+                <>
+                  <span className="seed-header-breadcrumb seed-header-breadcrumb--tail min-w-0 truncate text-foreground" aria-current="page" title={item.label}>{item.label}</span>
+                  {workmateDetail?.scope === 'cross_org' && (
+                    <span className="ms-1 inline-flex shrink-0 items-center rounded-full bg-blue-500/12 px-1.5 py-0.5 text-[10.5px] font-medium text-blue-700 dark:text-blue-300">
+                      外部
+                    </span>
+                  )}
+                </>
               ) : (
                 <button
                   type="button"

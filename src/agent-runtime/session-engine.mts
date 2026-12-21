@@ -40,6 +40,7 @@ import {
 } from '../shared/agent-runtime.js';
 import { askUserPrompt, buildGeneralAskUserTool, normalizeGeneralAskUserParams } from './ask-user.mjs';
 import { createAttachmentTool } from './attachment-tool.mjs';
+import { buildPersonalAgentTools, type PersonalHostInvoker } from './personal-tools.mjs';
 import {
   AgentAttachmentStore,
   attachmentContextEnd,
@@ -1211,6 +1212,7 @@ export class BuiltinAgentSessionEngine {
     ) => void,
     private readonly listPluginSkillPaths?: () => Promise<string[]>,
     private readonly onSkillsChanged?: () => void,
+    private readonly invokePersonal?: PersonalHostInvoker,
   ) {
     this.statePath = join(dataPath, 'builtin-sessions-state.json');
     this.sessionsRoot = join(dataPath, 'sessions');
@@ -2460,7 +2462,10 @@ export class BuiltinAgentSessionEngine {
         : undefined;
 
     let bundledSkillPaths: string[] = [];
-    if ((input.profile === 'general' || input.profile === 'plugin-channel') && effectiveToolPolicy !== 'none') {
+    if (
+      (input.profile === 'general' || input.profile === 'personal' || input.profile === 'plugin-channel') &&
+      effectiveToolPolicy !== 'none'
+    ) {
       const rawPluginPaths = (await this.listPluginSkillPaths?.().catch(() => [])) ?? [];
       const candidatePaths = [...rawPluginPaths, ...(record.skill_paths ?? [])];
       for (const candidate of candidatePaths) {
@@ -2501,7 +2506,7 @@ export class BuiltinAgentSessionEngine {
     let approveDynamicTool:
       | ((req: CapabilityApprovalInput) => Promise<import('@motus-ai/seed-sdk').SeedLocalClientCapabilityApproval>)
       | undefined;
-    if ((input.profile === 'general' || input.profile === 'workbench-copilot') && authId) {
+    if ((input.profile === 'general' || input.profile === 'personal' || input.profile === 'workbench-copilot') && authId) {
       approvalController = new CapabilityApprovalController((approval) => {
         if (!approvalSlot) return;
         approvalSlot.state = {
@@ -2601,6 +2606,29 @@ export class BuiltinAgentSessionEngine {
       } catch {
         if (targetAppId) {
           workbenchContextBlock = `Active Target App ID: ${targetAppId}`;
+        }
+      }
+    } else if (input.profile === 'personal') {
+      if (this.invokePersonal) {
+        customTools = buildPersonalAgentTools(this.invokePersonal, {
+          ...(authId ? { authId } : {}),
+          ...(approveDynamicTool ? { approve: approveDynamicTool } : {}),
+        });
+      }
+      if (effectiveToolPolicy !== 'none' && this.invokeDynamicTool) {
+        dynamicDescriptors = await this.listDynamicTools();
+        const dynamicTools = buildSeedAgentTools(
+          dynamicDescriptors,
+          effectiveToolPolicy,
+          this.invokeDynamicTool,
+          toolBuildOptions,
+        );
+        const existingNames = new Set(customTools.map((tool) => tool.name));
+        for (const tool of dynamicTools) {
+          if (!existingNames.has(tool.name)) {
+            customTools.push(tool);
+            existingNames.add(tool.name);
+          }
         }
       }
     } else if (isInteractiveChatUpgrade && this.invokeDynamicTool) {
@@ -2780,7 +2808,10 @@ export class BuiltinAgentSessionEngine {
         }
       }
     }
-    if ((input.profile === 'general' || input.profile === 'plugin-channel') && effectiveToolPolicy !== 'none') {
+    if (
+      (input.profile === 'general' || input.profile === 'personal' || input.profile === 'plugin-channel') &&
+      effectiveToolPolicy !== 'none'
+    ) {
       const timeTool = createCurrentTimeTool();
       const readSkillTool = createSkillResourceTool(this.skillRegistry, bundledSkillPaths);
       const canWriteSkills =
@@ -2862,7 +2893,10 @@ export class BuiltinAgentSessionEngine {
     if (selectedFromPaths.length) {
       appendPrompts.push(selectedFromPaths.map((skill) => `## Skill: ${skill.name}\n${skill.content}`).join('\n\n'));
     }
-    if ((input.profile === 'general' || input.profile === 'plugin-channel') && effectiveToolPolicy !== 'none') {
+    if (
+      (input.profile === 'general' || input.profile === 'personal' || input.profile === 'plugin-channel') &&
+      effectiveToolPolicy !== 'none'
+    ) {
       appendPrompts.push(currentTimePrompt);
       appendPrompts.push(skillManagementPrompt);
       const catalogPrompt = skillCatalogForSeed(
@@ -4452,17 +4486,85 @@ export class BuiltinAgentSessionEngine {
       .filter(Boolean)
       .join('\n\n');
 
+    const modelMaxTokens =
+      typeof model.maxTokens === 'number' && Number.isFinite(model.maxTokens) && model.maxTokens > 0
+        ? model.maxTokens
+        : 8192;
+    const initialMaxTokens = Math.min(modelMaxTokens, 8192);
+
+    const assertResponseOk = (res: { stopReason?: string; errorMessage?: string }) => {
+      if (res.stopReason === 'aborted') {
+        throw Object.assign(new Error(res.errorMessage?.trim() || 'AI 请求已取消。'), { code: 'aborted' });
+      }
+      if (res.stopReason === 'error') {
+        throw Object.assign(
+          new Error(res.errorMessage?.trim() || 'AI 模型调用失败，请检查模型配置或稍后重试。'),
+          { code: 'model_invocation_failed' },
+        );
+      }
+    };
+
     const response = await modelRuntime.completeSimple(
       model,
       {
         systemPrompt,
         messages: [{ role: 'user', content: input.prompt, timestamp: Date.now() }],
       },
-      { signal: input.signal },
+      { signal: input.signal, maxTokens: initialMaxTokens },
     );
+    assertResponseOk(response);
     const rawText = contentText(response.content).trim();
-    const parsed = parseGeneratedJsonObject(rawText, input.json_schema);
-    return { object: parsed, raw_text: rawText };
+    if (!rawText && response.errorMessage?.trim()) {
+      throw Object.assign(new Error(response.errorMessage.trim()), { code: 'model_invocation_failed' });
+    }
+    try {
+      const parsed = parseGeneratedJsonObject(
+        rawText,
+        response.stopReason === 'length' ? undefined : input.json_schema,
+      );
+      return { object: parsed, raw_text: rawText };
+    } catch (firstError) {
+      if (input.signal?.aborted) throw firstError;
+      const truncated = response.stopReason === 'length';
+      const retryMaxTokens = truncated ? Math.min(Math.max(modelMaxTokens, initialMaxTokens), 16384) : initialMaxTokens;
+      const retryInstruction = truncated
+        ? 'Your previous response was truncated before finishing the JSON object. Respond concisely with a complete, compact, valid JSON object matching the schema. Do not include commentary or markdown code fences.'
+        : 'Respond ONLY with valid JSON matching the JSON Schema. Do not include thinking tags, commentary, or markdown code fences.';
+      const retryResponse = await modelRuntime.completeSimple(
+        model,
+        {
+          systemPrompt,
+          messages: [
+            {
+              role: 'user',
+              content: `${input.prompt}\n\n---\n${retryInstruction}`,
+              timestamp: Date.now(),
+            },
+          ],
+        },
+        { signal: input.signal, maxTokens: retryMaxTokens },
+      );
+      assertResponseOk(retryResponse);
+      const retryRawText = contentText(retryResponse.content).trim();
+      if (!retryRawText && retryResponse.errorMessage?.trim()) {
+        throw Object.assign(new Error(retryResponse.errorMessage.trim()), { code: 'model_invocation_failed' });
+      }
+      try {
+        const parsed = parseGeneratedJsonObject(
+          retryRawText,
+          retryResponse.stopReason === 'length' ? undefined : input.json_schema,
+        );
+        return { object: parsed, raw_text: retryRawText };
+      } catch {
+        if (retryResponse.stopReason === 'length' || truncated) {
+          throw new Error('AI 生成内容过长被截断，未能输出完整 JSON，请重试。');
+        }
+        if (!retryRawText) {
+          throw new Error('AI 模型未返回内容，请检查当前默认模型或网络连接后重试。');
+        }
+        throw new Error('AI 返回的结构化内容格式无效，未能解析，请重试。');
+      }
+    }
   }
 
   async shutdown(): Promise<void> {
@@ -4537,8 +4639,16 @@ function singleStringPropertyKey(jsonSchema?: Record<string, unknown>): string |
   return (fieldSchema as { type?: unknown }).type === 'string' ? key : null;
 }
 
+function stripReasoningTags(text: string): string {
+  return text.replace(/<(think|thought)>[\s\S]*?<\/\1>/gi, '');
+}
+
 export function parseGeneratedJsonObject(rawText: string, jsonSchema?: Record<string, unknown>): unknown {
-  const cleaned = rawText.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
+  const stripped = stripReasoningTags(rawText);
+  const cleaned = stripped.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
+  if (!cleaned) {
+    throw new Error('AI 返回了空内容，未能生成有效 JSON。');
+  }
   let primaryError: unknown;
   try {
     return JSON.parse(cleaned) as unknown;
@@ -4546,7 +4656,7 @@ export function parseGeneratedJsonObject(rawText: string, jsonSchema?: Record<st
     primaryError = err;
   }
 
-  const fenceMatch = rawText.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  const fenceMatch = stripped.match(/```(?:json)?\s*([\s\S]*?)```/i);
   if (fenceMatch?.[1]) {
     try {
       return JSON.parse(fenceMatch[1].trim()) as unknown;
@@ -4569,5 +4679,8 @@ export function parseGeneratedJsonObject(rawText: string, jsonSchema?: Record<st
     return { [fallbackKey]: cleaned };
   }
 
+  if (primaryError instanceof SyntaxError) {
+    throw new Error('AI 返回的内容不是有效的 JSON 格式，请重试。');
+  }
   throw primaryError instanceof Error ? primaryError : new Error('Failed to parse generated JSON.');
 }

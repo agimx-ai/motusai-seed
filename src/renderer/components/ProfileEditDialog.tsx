@@ -183,10 +183,22 @@ export function ProfileEditDialog({ user, onClose }: Props) {
             <p className="m-0 text-[11px] text-muted-foreground">{t('profile.usernameHint')}</p>
           </div>
           <div className="flex justify-end gap-2 pt-2">
-            <Button variant="outline" size="sm" type="button" disabled={busy} onClick={onClose}>
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-[33px] rounded-[9px] px-[15px]"
+              type="button"
+              disabled={busy}
+              onClick={onClose}
+            >
               {t('common.cancel')}
             </Button>
-            <Button size="sm" type="submit" disabled={unchanged || busy || processingAvatar}>
+            <Button
+              size="sm"
+              className="h-[33px] rounded-[9px] px-[15px]"
+              type="submit"
+              disabled={unchanged || busy || processingAvatar}
+            >
               {(busy || processingAvatar) && <Loader2 size={13} className="animate-spin" />}
               <span>{t('profile.save')}</span>
             </Button>

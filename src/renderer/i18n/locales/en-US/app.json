@@ -220,6 +220,8 @@
     "overview": "Companion",
     "newWorkbench": "New Workbench",
     "workbench": "Workspace",
+    "home": "Hey",
+    "workmate": "Workmate",
     "meeting": "Meetings",
     "agent": "Agent",
     "externalAgents": "Integrations",
@@ -703,7 +705,7 @@
     "shortcutActions": {
       "voiceInput": {
         "title": "Workbench voice input",
-        "description": "Start or stop voice dictation into the composer in both Edit and Use modes"
+        "description": "Start or stop voice dictation in Workbench, or trigger voice dispatch on Hey"
       },
       "toggleEditMode": {
         "title": "Toggle Edit / Use mode",
@@ -1643,6 +1645,7 @@
       "speaking": "Listening…",
       "noTranscriptYet": "Waiting for speech…",
       "jumpToLatest": "Jump to latest",
+      "followPlayback": "Back to playing",
       "lowDiskWarning": "Low disk space detected. Original audio recording may be incomplete.",
       "speakerSuggestion": "Detected {{name}} may be Speaker {{index}}",
       "renameSpeaker": "Rename speaker",
@@ -1669,6 +1672,7 @@
     "export": {
       "copy": "Copy Notes",
       "copied": "Copied",
+      "copyFailed": "Failed to copy",
       "exportMarkdown": "Export Markdown",
       "exportedMarkdown": "Markdown file exported",
       "exportToTarget": "Export to {{target}}",
@@ -1683,6 +1687,78 @@
       "retry": "Retry Export",
       "synced": "Exported",
       "failed": "Failed"
+    }
+  },
+  "home": {
+    "mascotLabel": "Seed Active Assistant",
+    "greeting": "Hi, I'm Seed",
+    "greetingWithName": "Hi, {{name}}",
+    "loading": "Loading…",
+    "loadingBriefing": "Gathering today's workbench signals and local action items…",
+    "refresh": "Refresh",
+    "close": "Close",
+    "send": "Send",
+    "askPlaceholder": "Ask Seed what to focus on first today…",
+    "tierExecutive": "Executive View",
+    "tierManager": "Manager View",
+    "tierSpecialist": "Specialist View",
+    "allClearTitle": "All clear today",
+    "allClearDesc": "No cross-workbench conflicts or pending action items right now.",
+    "collisionsTitle": "{{count}} cross-workbench conflict(s) detected",
+    "providerErrorBanner": "Some signal providers are temporarily unavailable: {{names}}",
+    "recommended": "Recommended",
+    "noDispatcherHint": "No collaboration dispatcher plugin is installed yet.",
+    "dispatched": "Dispatched to Workmate",
+    "signalDismissed": "Signal dismissed",
+    "signalResolved": "Marked as resolved",
+    "actionFailed": "Action failed. Please try again.",
+    "chatToggle": "Chat",
+    "chatTitle": "Seed Assistant",
+    "chatEmpty": "Ask me to prioritize today's briefing, compare trade-offs, or draft a follow-up.",
+    "chatThinking": "Thinking…",
+    "chatFallback": "Got it. Review the active signal cards for next steps.",
+    "chatError": "Unable to reach the model right now. Check your model settings and retry.",
+    "memoryButton": "Memory",
+    "memoryTitle": "Transparent Memory",
+    "memorySubtitle": "3 layers: Identity / Principle / Recent. Observed suggestions require your confirmation.",
+    "memoryTabAll": "All",
+    "memoryTabIdentity": "Identity",
+    "memoryTabPrinciple": "Principle",
+    "memoryTabRecent": "Recent",
+    "memoryPendingSection": "Pending Suggestions ({{count}})",
+    "memoryConfirm": "Confirm",
+    "memoryReject": "Dismiss",
+    "memoryConfirmed": "Suggestion confirmed",
+    "memoryDismissed": "Suggestion dismissed",
+    "memoryDelete": "Delete memory",
+    "memoryEmpty": "No memory entries in this tab.",
+    "memoryStatusProposed": "Proposed",
+    "memoryLocked": "Locked",
+    "memoryExpires": "Expires: {{date}}",
+    "memoryConsolidate": "Consolidate",
+    "memoryConsolidating": "Scanning…",
+    "memoryConsolidatedFound": "Found {{count}} proposed principle(s)",
+    "memoryConsolidatedNone": "No new repeated habits detected",
+    "memoryConsolidateFailed": "Failed to consolidate behavior events",
+    "memoryInputPlaceholder": "Add a memory or working principle…",
+    "memoryAdd": "Add",
+    "memoryAdded": "Memory added",
+    "memoryAddFailed": "Failed to add memory",
+    "severity": {
+      "urgent": "Urgent",
+      "high": "High",
+      "normal": "Normal",
+      "info": "Info"
+    },
+    "mode": {
+      "decision": "Decision",
+      "execution": "Execution",
+      "action_queue": "Action"
+    },
+    "certainty": {
+      "verified": "Verified",
+      "computed": "Computed",
+      "estimated": "Estimated"
     }
   }
 }

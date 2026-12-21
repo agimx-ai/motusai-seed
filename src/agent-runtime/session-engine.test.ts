@@ -2704,7 +2704,57 @@ describe('builtin agent session-engine multimodal behavior', () => {
       type: 'object',
       properties: { title: { type: 'string' }, count: { type: 'number' } },
     };
-    expect(() => parseGeneratedJsonObject('我先检查一下余下的缺料清单', multiFieldSchema)).toThrow();
+    expect(() => parseGeneratedJsonObject('我先检查一下余下的缺料清单', multiFieldSchema)).toThrow(
+      'AI 返回的内容不是有效的 JSON 格式，请重试。',
+    );
+    expect(
+      parseGeneratedJsonObject('<think>先分析 {草稿} 结构</think>\n{"title":"周会","count":2}', multiFieldSchema),
+    ).toEqual({ title: '周会', count: 2 });
+    expect(() => parseGeneratedJsonObject('   <think>empty</think>  ', multiFieldSchema)).toThrow(
+      'AI 返回了空内容，未能生成有效 JSON。',
+    );
+  });
+
+  it('surfaces model errorMessage and retries once on truncated JSON in generateWorkbenchObject', async () => {
+    const schema = {
+      type: 'object',
+      properties: { title: { type: 'string' } },
+    };
+    const errorComplete = vi.fn(async () => ({
+      content: [],
+      stopReason: 'error',
+      errorMessage: '上游额度不足',
+    }));
+    const errorEngine = Object.assign(Object.create(BuiltinAgentSessionEngine.prototype), {
+      getModelRuntime: vi.fn(async () => ({ completeSimple: errorComplete })),
+      resolveModelSelection: vi.fn(() => ({ model: { id: 'test-model', maxTokens: 4096 }, profileId: 'p1' })),
+    });
+    await expect(
+      errorEngine.generateWorkbenchObject({ prompt: '总结', json_schema: schema }),
+    ).rejects.toThrow('上游额度不足');
+    expect(errorComplete).toHaveBeenCalledOnce();
+
+    const retryComplete = vi
+      .fn()
+      .mockResolvedValueOnce({
+        content: [{ type: 'text', text: '{"title":"截断' }],
+        stopReason: 'length',
+      })
+      .mockResolvedValueOnce({
+        content: [{ type: 'text', text: '{"title":"完整总结"}' }],
+        stopReason: 'stop',
+      });
+    const retryEngine = Object.assign(Object.create(BuiltinAgentSessionEngine.prototype), {
+      getModelRuntime: vi.fn(async () => ({ completeSimple: retryComplete })),
+      resolveModelSelection: vi.fn(() => ({ model: { id: 'test-model', maxTokens: 16384 }, profileId: 'p1' })),
+    });
+    await expect(retryEngine.generateWorkbenchObject({ prompt: '总结', json_schema: schema })).resolves.toEqual({
+      object: { title: '完整总结' },
+      raw_text: '{"title":"完整总结"}',
+    });
+    expect(retryComplete).toHaveBeenCalledTimes(2);
+    expect(retryComplete.mock.calls[0][2]).toMatchObject({ maxTokens: 8192 });
+    expect(retryComplete.mock.calls[1][2]).toMatchObject({ maxTokens: 16384 });
   });
 
   it('omits tombstoned assistant error entries removed via context_edit (replacement: null) from getSession', async () => {

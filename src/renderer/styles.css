@@ -1,6 +1,7 @@
 @import 'tailwindcss/theme.css' layer(theme);
 @import '../../packages/seed-sdk/src/theme.css';
 @import '../../packages/seed-sdk/dist/styles.css';
+@import './features/home/home-composer-beam.css';
 @source './**/*.{ts,tsx}';
 
 /* Keep the text announcement scrollbar clear of the dialog's rounded corners. */

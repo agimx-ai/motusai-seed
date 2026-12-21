@@ -489,11 +489,12 @@ export function WorkbenchNewHero({
   );
 
   const getEntityTooltip = useCallback(
-    (kind: 'dataset' | 'workbench', id: string) => {
+    (kind: 'dataset' | 'workbench' | 'user', id: string) => {
       if (kind === 'workbench') {
         const wb = knownWorkbenchesByRefId[id];
         return wb ? formatWorkbenchTooltip(wb, 'build', t) : id;
       }
+      if (kind === 'user') return id;
       const item = knownDatasetsById[id] ?? knownDatasetsById[parseInlineDatasetRef(id).datasetId];
       return item ? formatDatasetTooltip(item, t) : parseInlineDatasetRef(id).datasetId;
     },

@@ -8,9 +8,10 @@ import {
   FolderPlus,
   Import,
   LayoutGrid,
+  MessagesSquare,
   Mic,
   Search,
-  SlidersHorizontal,
+  Sparkles,
   X,
   icons,
 } from 'lucide-react';
@@ -105,7 +106,33 @@ export function SidebarNavigation({
   const [dragItem, setDragItem] = useState<WorkbenchDragItem | null>(null);
   const [rootDropActive, setRootDropActive] = useState(false);
   const [fileDropActive, setFileDropActive] = useState(false);
+  const [workmateBadgeCount, setWorkmateBadgeCount] = useState(0);
   const searchInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (!window.motusSeed?.workmateListRooms || !window.motusSeed?.subscribe) return;
+    let active = true;
+    const loadWorkmateBadge = async () => {
+      try {
+        const rooms = await window.motusSeed.workmateListRooms({ scope: 'all' });
+        if (!active || !Array.isArray(rooms)) return;
+        const total = rooms.reduce((acc, r) => acc + r.unread_count + r.pending_receipt_count, 0);
+        setWorkmateBadgeCount(total);
+      } catch {
+        // Ignore offline/signed-out badge failure
+      }
+    };
+    void loadWorkmateBadge();
+    const unsub = window.motusSeed.subscribe((event) => {
+      if (event.type === 'workmate.changed') {
+        void loadWorkmateBadge();
+      }
+    });
+    return () => {
+      active = false;
+      unsub();
+    };
+  }, []);
 
   useEffect(() => {
     if (workbenchLoading) {
@@ -187,13 +214,6 @@ export function SidebarNavigation({
       return next;
     });
   }, []);
-
-  const handleCycleSortMode = () => {
-    const next: WorkbenchSortMode =
-      sortMode === 'recent' ? 'name' : sortMode === 'name' ? 'manual' : 'recent';
-    setSortMode(next);
-    workbenchSidebar.writeSortMode(next);
-  };
 
   const handleCommitNewFolder = useCallback(
     (name: string, parentId: string | null) => {
@@ -401,8 +421,6 @@ export function SidebarNavigation({
   };
 
   const newWorkbenchActive = view === 'workbench' && workbenchState.creatingNew;
-  const sortModeLabelKey =
-    sortMode === 'recent' ? 'nav.sortByRecent' : sortMode === 'name' ? 'nav.sortByName' : 'nav.sortByManual';
   const hasVisibleTreeContent =
     workbenchTree.pinnedApps.length > 0 ||
     workbenchTree.rootFolders.length > 0 ||
@@ -414,16 +432,16 @@ export function SidebarNavigation({
       className="-mx-2 flex min-h-0 flex-1 flex-col overflow-hidden px-0.5 [&_svg.lucide-message-circle]:scale-95"
       aria-label={t('nav.mainNavigation')}
     >
-      {/* Primary Built-in Nav: New Workbench, Plugins & Tips */}
+      {/* Primary Built-in Nav: Today, Workmate, Meeting, Plugins & Tips */}
       <ul className="m-0 grid shrink-0 gap-0.5 p-0">
         <li className="min-w-0 list-none">
           <button
             type="button"
-            onClick={handleNewWorkbench}
-            aria-current={newWorkbenchActive ? 'page' : undefined}
+            onClick={() => onNavigate('home')}
+            aria-current={view === 'home' ? 'page' : undefined}
             className={cx(
-              'group/new flex h-8 w-full min-w-0 items-center gap-2.5 rounded-[10px] px-3 text-left text-[13.5px] transition-colors focus-visible:outline-none',
-              newWorkbenchActive
+              'group/home flex h-8 w-full min-w-0 items-center gap-2.5 rounded-[10px] px-3 text-left text-[13.5px] transition-colors focus-visible:outline-none',
+              view === 'home'
                 ? 'bg-[var(--sidebar-item-active)] font-medium text-foreground'
                 : 'text-foreground/82 hover:bg-[var(--sidebar-item-active)] hover:text-foreground dark:text-foreground/85',
             )}
@@ -431,12 +449,12 @@ export function SidebarNavigation({
             <span
               className={cx(
                 'inline-flex shrink-0 items-center transition-colors',
-                newWorkbenchActive ? 'text-foreground' : 'text-foreground/55 group-hover/new:text-foreground/80',
+                view === 'home' ? 'text-foreground' : 'text-foreground/55 group-hover/home:text-foreground/80',
               )}
             >
-              <CirclePlus size={16} strokeWidth={1.8} aria-hidden="true" className="shrink-0" />
+              <Sparkles size={16} strokeWidth={1.8} aria-hidden="true" className="shrink-0" />
             </span>
-            <span className="truncate">{t('nav.newWorkbench')}</span>
+            <span className="truncate">{t('nav.home')}</span>
           </button>
         </li>
         <li className="min-w-0 list-none">
@@ -473,6 +491,36 @@ export function SidebarNavigation({
                   )}
                 />
                 {`${String(Math.floor(meetingLive.durationMs / 60_000)).padStart(2, '0')}:${String(Math.floor((meetingLive.durationMs % 60_000) / 1000)).padStart(2, '0')}`}
+              </span>
+            )}
+          </button>
+        </li>
+        <li className="min-w-0 list-none">
+          <button
+            type="button"
+            onClick={() => onNavigate('workmate')}
+            aria-current={view === 'workmate' ? 'page' : undefined}
+            className={cx(
+              'group/workmate flex h-8 w-full min-w-0 items-center gap-2.5 rounded-[10px] px-3 text-left text-[13.5px] transition-colors focus-visible:outline-none',
+              view === 'workmate'
+                ? 'bg-[var(--sidebar-item-active)] font-medium text-foreground'
+                : 'text-foreground/82 hover:bg-[var(--sidebar-item-active)] hover:text-foreground dark:text-foreground/85',
+            )}
+          >
+            <span
+              className={cx(
+                'inline-flex shrink-0 items-center transition-colors',
+                view === 'workmate'
+                  ? 'text-foreground'
+                  : 'text-foreground/55 group-hover/workmate:text-foreground/80',
+              )}
+            >
+              <MessagesSquare size={16} strokeWidth={1.8} aria-hidden="true" className="shrink-0" />
+            </span>
+            <span className="flex-1 truncate">{t('nav.workmate')}</span>
+            {workmateBadgeCount > 0 && (
+              <span className="inline-flex min-w-[18px] shrink-0 items-center justify-center rounded-full bg-amber-500/18 px-1.5 py-0.5 text-[10.5px] font-semibold text-amber-700 dark:bg-amber-400/20 dark:text-amber-300">
+                {workmateBadgeCount > 99 ? '99+' : workmateBadgeCount}
               </span>
             )}
           </button>
@@ -539,6 +587,23 @@ export function SidebarNavigation({
         >
           <span className="truncate text-[12px] font-medium text-muted-foreground">{t('nav.workbench')}</span>
           <div className="flex shrink-0 items-center gap-0.5">
+            <Tooltip content={t('nav.newWorkbench')}>
+              <button
+                type="button"
+                disabled={workbenchLoading}
+                aria-label={t('nav.newWorkbench')}
+                aria-current={newWorkbenchActive ? 'page' : undefined}
+                onClick={handleNewWorkbench}
+                className={cx(
+                  'grid h-6 w-6 place-items-center rounded-md transition-colors focus-visible:outline-none disabled:pointer-events-none disabled:opacity-40',
+                  newWorkbenchActive
+                    ? 'bg-[var(--sidebar-item-active)] text-foreground'
+                    : 'text-muted-foreground/75 hover:bg-[var(--sidebar-item-active)] hover:text-foreground',
+                )}
+              >
+                <CirclePlus size={14} strokeWidth={1.75} aria-hidden="true" />
+              </button>
+            </Tooltip>
             <Tooltip content={t('nav.searchWorkbenchApps')}>
               <button
                 type="button"
@@ -559,22 +624,6 @@ export function SidebarNavigation({
                 )}
               >
                 <Search size={13} strokeWidth={1.75} aria-hidden="true" />
-              </button>
-            </Tooltip>
-            <Tooltip content={`${t('nav.sortWorkbenchApps')} · ${t(sortModeLabelKey)}`}>
-              <button
-                type="button"
-                disabled={workbenchLoading}
-                aria-label={t('nav.sortWorkbenchApps')}
-                onClick={handleCycleSortMode}
-                className={cx(
-                  'grid h-6 w-6 place-items-center rounded-md transition-colors focus-visible:outline-none disabled:pointer-events-none disabled:opacity-40',
-                  sortMode !== 'recent'
-                    ? 'bg-[var(--sidebar-item-active)] text-foreground'
-                    : 'text-muted-foreground/75 hover:bg-[var(--sidebar-item-active)] hover:text-foreground',
-                )}
-              >
-                <SlidersHorizontal size={13} strokeWidth={1.75} aria-hidden="true" />
               </button>
             </Tooltip>
             <Tooltip content={t('nav.newWorkbenchFolder', '新建文件夹')}>

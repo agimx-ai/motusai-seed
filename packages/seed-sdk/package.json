@@ -97,6 +97,11 @@
       "import": "./dist/edge/index.js",
       "require": "./dist/edge/index.js"
     },
+    "./workbench-copilot": {
+      "types": "./dist/workbench-copilot/index.d.ts",
+      "import": "./dist/workbench-copilot/index.js",
+      "require": "./dist/workbench-copilot/index.js"
+    },
     "./workbench-sandbox/*": "./dist/workbench-sandbox/*"
   },
   "scripts": {

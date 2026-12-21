@@ -31,11 +31,18 @@ describe('builtin agent profiles', () => {
     expect(resolveEffectiveToolPolicy('plugin-channel', 'attachments_only')).toBe('attachments_only');
     expect(listBuiltinAgentProfiles().map((item) => item.id)).toEqual([
       'general',
+      'personal',
       'plugin-channel',
       'workbench-build',
       'workbench-copilot',
       'workbench-run',
     ]);
+    const personal = getProfilePolicy('personal');
+    expect(personal.allowPluginTools).toBe(true);
+    expect(personal.allowMemoryRead).toBe(true);
+    expect(personal.allowMemoryWrite).toBe(true);
+    expect(personal.allowInteractiveQuestions).toBe(true);
+    expect(personal.allowSessionControl).toBe(false);
   });
 
   it('guides workbench-build and workbench-copilot to use Authorized Data Catalog even without @dataset mentions', () => {

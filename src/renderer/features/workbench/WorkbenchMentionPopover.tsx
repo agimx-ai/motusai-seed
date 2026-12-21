@@ -1,7 +1,15 @@
-import { Tooltip } from '@motus-ai/seed-sdk/react';
-import { Check, ChevronRight, Database, LayoutGrid, Loader2, RefreshCw, Table2 } from 'lucide-react';
-import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
+import { ChevronRight, Database, LayoutGrid, Loader2, Table2 } from 'lucide-react';
+import { Fragment, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import {
+  PromptMentionEmptyState,
+  PromptMentionHeader,
+  PromptMentionHeaderLabel,
+  PromptMentionOption,
+  PromptMentionPopoverShell,
+  PromptMentionSectionHeader,
+  PromptMentionTabPills,
+} from '../../components/PromptMentionPopover';
 import type {
   WorkbenchDatasetCatalogItem,
   WorkbenchDatasetCatalogResult,
@@ -119,8 +127,6 @@ export function WorkbenchMentionPopover({
   horizontalInsetClass = 'left-0 right-0',
 }: WorkbenchMentionPopoverProps) {
   const { t } = useTranslation();
-  const rootRef = useRef<HTMLDivElement>(null);
-  const listRef = useRef<HTMLDivElement>(null);
   const [internalProviderId, setInternalProviderId] = useState<string | null>(null);
   const [internalTab, setInternalTab] = useState<WorkbenchMentionTab>('all');
 
@@ -206,32 +212,6 @@ export function WorkbenchMentionPopover({
       ? `wb:${active.item.refId}`
       : `ds:${active.item.providerPluginId}:${active.item.datasetId}`;
   }, [activeIndex, flatItems]);
-
-  useEffect(() => {
-    if (!open) return;
-    const handlePointerDown = (event: PointerEvent) => {
-      if (!rootRef.current?.contains(event.target as Node)) {
-        onClose();
-      }
-    };
-    document.addEventListener('pointerdown', handlePointerDown);
-    return () => document.removeEventListener('pointerdown', handlePointerDown);
-  }, [open, onClose]);
-
-  useEffect(() => {
-    if (!open || !activeItemKey) return;
-    const option =
-      listRef.current?.querySelector<HTMLElement>(`[data-mention-index="${activeIndex}"]`) ??
-      listRef.current?.querySelector<HTMLElement>(`[data-dataset-index="${activeIndex}"]`);
-    option?.scrollIntoView?.({ block: 'nearest' });
-  }, [activeIndex, activeItemKey, open]);
-
-  if (!open) return null;
-
-  const positionClass =
-    placement === 'top'
-      ? `bottom-full ${horizontalInsetClass} mb-2`
-      : `top-full ${horizontalInsetClass} mt-2`;
 
   const groupHeaderText =
     providers[0]?.displayName || catalog?.factoryName || t('workbench.mention.datasetsGroup');
@@ -356,15 +336,11 @@ export function WorkbenchMentionPopover({
     }
     if (visibleDatasets.length === 0) {
       return (
-        <div
-          className={`text-[12px] text-black/45 dark:text-white/45 ${
-            compact ? 'px-2.5 py-2.5 text-left' : 'px-3 py-5 text-center text-[12.5px]'
-          }`}
-        >
+        <PromptMentionEmptyState compact={compact}>
           {query.trim()
             ? t('workbench.mention.noMatch', { query: query.trim() })
             : t('workbench.mention.emptyCatalog')}
-        </div>
+        </PromptMentionEmptyState>
       );
     }
     return null;
@@ -384,252 +360,162 @@ export function WorkbenchMentionPopover({
       }));
 
   return (
-    <div
-      ref={rootRef}
-      data-slot="mention-popover-panel"
-      role="listbox"
-      aria-label={t('workbench.mention.datasetsGroup')}
-      className={`absolute ${positionClass} z-50 overflow-hidden rounded-[16px] border border-black/[0.08] bg-white text-black/90 shadow-[var(--overlay-shadow)] dark:border-white/[0.08] dark:bg-[#1c1c1c] dark:text-white/90`}
+    <PromptMentionPopoverShell
+      open={open}
+      ariaLabel={t('workbench.mention.datasetsGroup')}
+      activeIndex={activeIndex}
+      activeScrollKey={activeItemKey}
+      onClose={onClose}
+      placement={placement}
+      horizontalInsetClass={horizontalInsetClass}
     >
-      <div
-        ref={listRef}
-        className="max-h-[280px] overflow-y-auto p-1.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+      <PromptMentionHeader
+        onRefresh={onRefresh}
+        refreshing={anyLoading}
+        refreshLabel={t('workbench.mention.refresh')}
       >
-        <div className="flex items-center justify-between gap-2 px-2 pt-1 pb-1.5">
-          {supportsWorkbenches ? (
-            <div
-              data-slot="mention-kind-tabs"
-              className="flex min-w-0 flex-1 items-center gap-1"
-            >
-              {(
-                [
-                  { id: 'all', label: t('workbench.mention.tabAll', '全部') },
-                  { id: 'workbenches', label: t('workbench.mention.tabWorkbenches', '工作台') },
-                  { id: 'datasets', label: t('workbench.mention.tabDatasets', '数据表') },
-                ] as const
-              ).map((tab) => {
-                const isTabActive = effectiveTab === tab.id;
-                return (
-                  <button
-                    key={tab.id}
-                    type="button"
-                    data-mention-tab={tab.id}
-                    aria-pressed={isTabActive}
-                    onMouseDown={(e) => e.preventDefault()}
-                    onClick={() => handleSelectTab(tab.id)}
-                    className={`h-6 shrink-0 cursor-pointer rounded-full px-2.5 text-[11px] font-medium transition-colors ${
-                      isTabActive
-                        ? 'bg-black/[0.09] text-black/90 dark:bg-white/[0.14] dark:text-white/95'
-                        : 'text-black/45 hover:bg-black/[0.05] hover:text-black/75 dark:text-white/45 dark:hover:bg-white/[0.07] dark:hover:text-white/80'
-                    }`}
-                  >
-                    {tab.label}
-                  </button>
-                );
-              })}
-            </div>
-          ) : hasMultipleProviders ? (
-            renderProviderFilterRow()
-          ) : (
-            <span className="min-w-0 truncate px-0.5 text-[11px] font-medium text-black/40 dark:text-white/40">
-              {groupHeaderText}
-            </span>
+        {supportsWorkbenches ? (
+          <PromptMentionTabPills
+            tabs={[
+              { id: 'all', label: t('workbench.mention.tabAll', '全部') },
+              { id: 'workbenches', label: t('workbench.mention.tabWorkbenches', '工作台') },
+              { id: 'datasets', label: t('workbench.mention.tabDatasets', '数据表') },
+            ]}
+            activeTab={effectiveTab}
+            onSelectTab={handleSelectTab}
+          />
+        ) : hasMultipleProviders ? (
+          renderProviderFilterRow()
+        ) : (
+          <PromptMentionHeaderLabel>{groupHeaderText}</PromptMentionHeaderLabel>
+        )}
+      </PromptMentionHeader>
+
+      {supportsWorkbenches && renderProviderFilterRow()}
+
+      {showWorkbenchesSection && (
+        <div data-slot="mention-workbench-section">
+          {effectiveTab === 'all' && (visibleWorkbenches.length > 0 || workbenchesLoading) && (
+            <PromptMentionSectionHeader
+              dataSlot="mention-workbench-group-header"
+              label={t('workbench.mention.workbenchesGroup', '工作台')}
+              count={totalFilteredWorkbenches}
+            />
           )}
-          <Tooltip content={t('workbench.mention.refresh')} side="top">
-            <button
-              type="button"
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={onRefresh}
-              disabled={anyLoading}
-              aria-label={t('workbench.mention.refresh')}
-              className="grid size-6 shrink-0 cursor-pointer place-items-center rounded-md text-black/40 transition-colors hover:bg-black/[0.05] hover:text-black/75 disabled:opacity-45 dark:text-white/40 dark:hover:bg-white/[0.07] dark:hover:text-white/80"
-            >
-              <RefreshCw size={12} className={anyLoading ? 'animate-spin' : ''} />
-            </button>
-          </Tooltip>
-        </div>
 
-        {supportsWorkbenches && renderProviderFilterRow()}
-
-        {showWorkbenchesSection && (
-          <div data-slot="mention-workbench-section">
-            {effectiveTab === 'all' && (visibleWorkbenches.length > 0 || workbenchesLoading) && (
-              <div
-                data-slot="mention-workbench-group-header"
-                className="flex items-center justify-between gap-2 px-2.5 pt-0.5 pb-1 text-[11px] font-medium text-black/40 dark:text-white/40"
-              >
-                <span className="min-w-0 truncate">
-                  {t('workbench.mention.workbenchesGroup', '工作台')}
-                </span>
-                {totalFilteredWorkbenches > 0 && (
-                  <span className="shrink-0 tabular-nums text-[10.5px] opacity-80">
-                    {totalFilteredWorkbenches}
-                  </span>
-                )}
-              </div>
-            )}
-
-            {workbenchesLoading && visibleWorkbenches.length === 0 ? (
-              <div className="flex items-center justify-center gap-2 py-4 text-[12px] text-black/45 dark:text-white/45">
-                <Loader2 size={14} className="animate-spin" />
-                <span>{t('workbench.mention.loadingWorkbenches', '正在读取可用工作台…')}</span>
-              </div>
-            ) : visibleWorkbenches.length === 0 ? (
-              effectiveTab === 'workbenches' ? (
-                <div className="px-3 py-5 text-center text-[12.5px] text-black/45 dark:text-white/45">
-                  {query.trim()
-                    ? t('workbench.mention.noWorkbenchesMatch', {
-                        query: query.trim(),
-                        defaultValue: `未找到匹配「${query.trim()}」的工作台`,
-                      })
-                    : t('workbench.mention.emptyWorkbenches', '暂无可引用的工作台')}
-                </div>
-              ) : null
-            ) : (
-              <>
-                {visibleWorkbenches.map((wb, wbIdx) => {
-                  const isSelected = Boolean(
-                    selectedWorkbenchIds?.has(wb.refId) ||
-                      (wb.appId && selectedWorkbenchIds?.has(wb.appId)),
-                  );
-                  const isActive = wbIdx === activeIndex;
-                  const badgeLabel = resolveWorkbenchBadgeLabel(wb);
-                  return (
-                    <button
-                      key={wb.refId}
-                      type="button"
-                      role="option"
-                      aria-selected={isSelected}
-                      data-mention-index={wbIdx}
-                      data-workbench-ref={wb.refId}
-                      title={formatWorkbenchTooltip(wb, mentionMode, t)}
-                      onMouseDown={(e) => e.preventDefault()}
-                      onMouseEnter={() => onActiveIndexChange(wbIdx)}
-                      onClick={() => onSelectWorkbench?.(wb)}
-                      className={`flex h-9 w-full cursor-pointer items-center gap-2 rounded-[10px] px-2.5 text-left text-[13px] font-medium transition-colors ${
-                        isActive
-                          ? 'bg-black/[0.05] text-black/90 dark:bg-white/[0.07] dark:text-white/90'
-                          : 'text-black/65 hover:bg-black/[0.04] hover:text-black/90 dark:text-white/65 dark:hover:bg-white/[0.06] dark:hover:text-white/90'
-                      }`}
-                    >
+          {workbenchesLoading && visibleWorkbenches.length === 0 ? (
+            <div className="flex items-center justify-center gap-2 py-4 text-[12px] text-black/45 dark:text-white/45">
+              <Loader2 size={14} className="animate-spin" />
+              <span>{t('workbench.mention.loadingWorkbenches', '正在读取可用工作台…')}</span>
+            </div>
+          ) : visibleWorkbenches.length === 0 ? (
+            effectiveTab === 'workbenches' ? (
+              <PromptMentionEmptyState>
+                {query.trim()
+                  ? t('workbench.mention.noWorkbenchesMatch', {
+                      query: query.trim(),
+                      defaultValue: `未找到匹配「${query.trim()}」的工作台`,
+                    })
+                  : t('workbench.mention.emptyWorkbenches', '暂无可引用的工作台')}
+              </PromptMentionEmptyState>
+            ) : null
+          ) : (
+            <>
+              {visibleWorkbenches.map((wb, wbIdx) => {
+                const isSelected = Boolean(
+                  selectedWorkbenchIds?.has(wb.refId) ||
+                    (wb.appId && selectedWorkbenchIds?.has(wb.appId)),
+                );
+                const isActive = wbIdx === activeIndex;
+                const badgeLabel = resolveWorkbenchBadgeLabel(wb);
+                return (
+                  <PromptMentionOption
+                    key={wb.refId}
+                    icon={
                       <LayoutGrid
                         data-slot="mention-item-icon-workbench"
                         className="size-3.5 shrink-0 opacity-55"
                       />
-                      <span className="min-w-0 flex-1 truncate">{wb.name}</span>
-                      {wb.ownerDisplayName && wb.permission !== 'owner' && (
-                        <span className="hidden max-w-[84px] shrink-0 truncate text-[11px] text-black/40 sm:inline dark:text-white/40">
-                          {wb.ownerDisplayName}
-                        </span>
-                      )}
-                      <span className="shrink-0 rounded-full bg-black/[0.06] px-1.5 py-0.5 text-[10.5px] font-medium text-black/55 dark:bg-white/[0.1] dark:text-white/60">
-                        {badgeLabel}
-                      </span>
-                      {hasAnySelectedVisible && (
-                        <span
-                          data-slot="mention-item-check-slot"
-                          className="grid size-4 shrink-0 place-items-center"
-                          aria-hidden="true"
-                        >
-                          {isSelected ? <Check className="size-3.5 text-foreground/75" /> : null}
-                        </span>
-                      )}
-                    </button>
-                  );
-                })}
-                {hasMoreWorkbenches && (
-                  <button
-                    type="button"
-                    data-slot="mention-view-all-workbenches"
-                    onMouseDown={(e) => e.preventDefault()}
-                    onClick={() => handleSelectTab('workbenches')}
-                    className="mt-0.5 flex h-7 w-full cursor-pointer items-center justify-between rounded-[8px] px-2.5 text-[11.5px] font-medium text-black/55 transition-colors hover:bg-black/[0.04] hover:text-black/85 dark:text-white/55 dark:hover:bg-white/[0.06] dark:hover:text-white/85"
-                  >
-                    <span>
-                      {t('workbench.mention.viewAllWorkbenches', {
-                        count: totalFilteredWorkbenches,
-                        defaultValue: `查看全部 ${totalFilteredWorkbenches} 个工作台`,
-                      })}
-                    </span>
-                    <ChevronRight size={13} className="shrink-0 opacity-70" />
-                  </button>
-                )}
-              </>
-            )}
-          </div>
-        )}
-
-        {showDatasetsSection && (
-          <div data-slot="mention-dataset-section">
-            {supportsWorkbenches &&
-              effectiveTab === 'all' &&
-              (visibleWorkbenches.length > 0 || visibleDatasets.length > 0) && (
-                <div
-                  data-slot="mention-dataset-group-header"
-                  className={`flex items-center justify-between gap-2 px-2.5 pb-1 text-[11px] font-medium text-black/40 dark:text-white/40 ${
-                    visibleWorkbenches.length > 0
-                      ? 'mt-1.5 border-t border-black/[0.06] pt-2 dark:border-white/[0.06]'
-                      : 'pt-0.5'
-                  }`}
+                    }
+                    label={wb.name}
+                    meta={wb.ownerDisplayName && wb.permission !== 'owner' ? wb.ownerDisplayName : undefined}
+                    badge={badgeLabel}
+                    title={formatWorkbenchTooltip(wb, mentionMode, t)}
+                    active={isActive}
+                    selected={isSelected}
+                    showCheckSlot={hasAnySelectedVisible}
+                    mentionIndex={wbIdx}
+                    workbenchRef={wb.refId}
+                    onHover={() => onActiveIndexChange(wbIdx)}
+                    onSelect={() => onSelectWorkbench?.(wb)}
+                  />
+                );
+              })}
+              {hasMoreWorkbenches && (
+                <button
+                  type="button"
+                  data-slot="mention-view-all-workbenches"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => handleSelectTab('workbenches')}
+                  className="mt-0.5 flex h-7 w-full cursor-pointer items-center justify-between rounded-[8px] px-2.5 text-[11.5px] font-medium text-black/55 transition-colors hover:bg-black/[0.04] hover:text-black/85 dark:text-white/55 dark:hover:bg-white/[0.06] dark:hover:text-white/85"
                 >
-                  <span className="min-w-0 truncate">{groupHeaderText}</span>
-                  {visibleDatasets.length > 0 && (
-                    <span className="shrink-0 tabular-nums text-[10.5px] opacity-80">
-                      {visibleDatasets.length}
-                    </span>
-                  )}
-                </div>
+                  <span>
+                    {t('workbench.mention.viewAllWorkbenches', {
+                      count: totalFilteredWorkbenches,
+                      defaultValue: `查看全部 ${totalFilteredWorkbenches} 个工作台`,
+                    })}
+                  </span>
+                  <ChevronRight size={13} className="shrink-0 opacity-70" />
+                </button>
               )}
+            </>
+          )}
+        </div>
+      )}
 
-            {visibleDatasets.length > 0
-              ? visibleDatasets.map((item, dsIdx) => {
-                  const flatIdx = datasetFlatOffset + dsIdx;
-                  const scopedRef = formatInlineDatasetRef(item.datasetId, item.providerPluginId);
-                  const isSelected =
-                    selectedDatasetIds.has(scopedRef) || selectedDatasetIds.has(item.datasetId);
-                  const isActive = flatIdx === activeIndex;
-                  const prevProviderId =
-                    dsIdx > 0 ? visibleDatasets[dsIdx - 1]?.providerPluginId : null;
-                  const showGroupTitle =
-                    showInlineProviderGroups && item.providerPluginId !== prevProviderId;
-                  const sectionProviderName =
-                    providerNameById.get(item.providerPluginId) ||
-                    item.providerName ||
-                    item.factoryName ||
-                    item.providerPluginId;
-                  const sectionCount = visibleCountByProvider.get(item.providerPluginId) ?? 0;
-                  return (
-                    <Fragment key={`${item.providerPluginId}:${item.datasetId}`}>
-                      {showGroupTitle && (
-                        <div
-                          data-slot="mention-provider-group-header"
-                          className={`flex items-center justify-between gap-2 px-2.5 pb-1 text-[11px] font-medium text-black/40 dark:text-white/40 ${
-                            dsIdx > 0 ? 'mt-1.5 border-t border-black/[0.06] pt-2 dark:border-white/[0.06]' : 'pt-0.5'
-                          }`}
-                        >
-                          <span className="min-w-0 truncate">{sectionProviderName}</span>
-                          <span className="shrink-0 tabular-nums text-[10.5px] opacity-80">
-                            {sectionCount}
-                          </span>
-                        </div>
-                      )}
-                      <button
-                        type="button"
-                        role="option"
-                        aria-selected={isSelected}
-                        data-mention-index={flatIdx}
-                        data-dataset-index={dsIdx}
-                        title={formatDatasetTooltip(item, t)}
-                        onMouseDown={(e) => e.preventDefault()}
-                        onMouseEnter={() => onActiveIndexChange(flatIdx)}
-                        onClick={() => onSelect(item)}
-                        className={`flex h-9 w-full cursor-pointer items-center gap-2 rounded-[10px] px-2.5 text-left text-[13px] font-medium transition-colors ${
-                          isActive
-                            ? 'bg-black/[0.05] text-black/90 dark:bg-white/[0.07] dark:text-white/90'
-                            : 'text-black/65 hover:bg-black/[0.04] hover:text-black/90 dark:text-white/65 dark:hover:bg-white/[0.06] dark:hover:text-white/90'
-                        }`}
-                      >
-                        {item.sourceKind === 'managed_collection' ? (
+      {showDatasetsSection && (
+        <div data-slot="mention-dataset-section">
+          {supportsWorkbenches &&
+            effectiveTab === 'all' &&
+            (visibleWorkbenches.length > 0 || visibleDatasets.length > 0) && (
+              <PromptMentionSectionHeader
+                dataSlot="mention-dataset-group-header"
+                label={groupHeaderText}
+                count={visibleDatasets.length}
+                withDivider={visibleWorkbenches.length > 0}
+              />
+            )}
+
+          {visibleDatasets.length > 0
+            ? visibleDatasets.map((item, dsIdx) => {
+                const flatIdx = datasetFlatOffset + dsIdx;
+                const scopedRef = formatInlineDatasetRef(item.datasetId, item.providerPluginId);
+                const isSelected =
+                  selectedDatasetIds.has(scopedRef) || selectedDatasetIds.has(item.datasetId);
+                const isActive = flatIdx === activeIndex;
+                const prevProviderId =
+                  dsIdx > 0 ? visibleDatasets[dsIdx - 1]?.providerPluginId : null;
+                const showGroupTitle =
+                  showInlineProviderGroups && item.providerPluginId !== prevProviderId;
+                const sectionProviderName =
+                  providerNameById.get(item.providerPluginId) ||
+                  item.providerName ||
+                  item.factoryName ||
+                  item.providerPluginId;
+                const sectionCount = visibleCountByProvider.get(item.providerPluginId) ?? 0;
+                return (
+                  <Fragment key={`${item.providerPluginId}:${item.datasetId}`}>
+                    {showGroupTitle && (
+                      <PromptMentionSectionHeader
+                        dataSlot="mention-provider-group-header"
+                        label={sectionProviderName}
+                        count={sectionCount}
+                        withDivider={dsIdx > 0}
+                      />
+                    )}
+                    <PromptMentionOption
+                      icon={
+                        item.sourceKind === 'managed_collection' ? (
                           <Table2
                             data-slot="mention-item-icon-table"
                             className="size-3.5 shrink-0 opacity-55"
@@ -639,32 +525,31 @@ export function WorkbenchMentionPopover({
                             data-slot="mention-item-icon-database"
                             className="size-3.5 shrink-0 opacity-55"
                           />
-                        )}
-                        <span className="min-w-0 flex-1 truncate">{item.displayName}</span>
-                        {item.sourceKind === 'managed_collection' && (
-                          <span className="shrink-0 rounded-full bg-black/[0.06] px-1.5 py-0.5 text-[10.5px] font-medium text-black/55 dark:bg-white/[0.1] dark:text-white/60">
-                            {t('workbench.mention.orgSharedBadge', '企业共享')}
-                          </span>
-                        )}
-                        {hasAnySelectedVisible && (
-                          <span
-                            data-slot="mention-item-check-slot"
-                            className="grid size-4 shrink-0 place-items-center"
-                            aria-hidden="true"
-                          >
-                            {isSelected ? <Check className="size-3.5 text-foreground/75" /> : null}
-                          </span>
-                        )}
-                      </button>
-                    </Fragment>
-                  );
-                })
-              : renderDatasetEmptyOrStatus(
-                  supportsWorkbenches && effectiveTab === 'all' && visibleWorkbenches.length > 0,
-                )}
-          </div>
-        )}
-      </div>
-    </div>
+                        )
+                      }
+                      label={item.displayName}
+                      badge={
+                        item.sourceKind === 'managed_collection'
+                          ? t('workbench.mention.orgSharedBadge', '企业共享')
+                          : undefined
+                      }
+                      title={formatDatasetTooltip(item, t)}
+                      active={isActive}
+                      selected={isSelected}
+                      showCheckSlot={hasAnySelectedVisible}
+                      mentionIndex={flatIdx}
+                      datasetIndex={dsIdx}
+                      onHover={() => onActiveIndexChange(flatIdx)}
+                      onSelect={() => onSelect(item)}
+                    />
+                  </Fragment>
+                );
+              })
+            : renderDatasetEmptyOrStatus(
+                supportsWorkbenches && effectiveTab === 'all' && visibleWorkbenches.length > 0,
+              )}
+        </div>
+      )}
+    </PromptMentionPopoverShell>
   );
 }

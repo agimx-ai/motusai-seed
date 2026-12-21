@@ -25,6 +25,7 @@ import type {
 import type { SeedInstalledPlugin } from '../../../shared/contracts';
 import { resolveSeedLocalizedText } from '../../../shared/plugin-manifest';
 import { useSeedI18n } from '../../i18n';
+import { copyTextToClipboard } from '../../lib/clipboard';
 import { isPublishedCloudWorkbench } from './workbench-sidebar-store';
 
 export type WorkbenchPropertiesSyncStatus = {
@@ -406,7 +407,7 @@ export function WorkbenchPropertiesDialog({
   const workbenchIdentifier = cloud?.workbenchId || app.id;
   const handleCopyId = async () => {
     try {
-      await navigator.clipboard.writeText(workbenchIdentifier);
+      await copyTextToClipboard(workbenchIdentifier);
       setCopiedId(true);
       toast.success(t('workbench.propertiesModal.copiedIdToast', '已复制工作台 ID'));
       if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
@@ -427,7 +428,7 @@ export function WorkbenchPropertiesDialog({
     >
       <DialogContent
         hideClose
-        className="flex max-h-[min(620px,84vh)] max-w-[460px] flex-col gap-0 overflow-hidden rounded-[18px] bg-card p-0 shadow-2xl"
+        className="flex max-h-[min(620px,84vh)] max-w-[460px] flex-col gap-0 overflow-hidden rounded-[18px] bg-card p-0"
         onOpenAutoFocus={(event) => {
           event.preventDefault();
         }}

@@ -60,4 +60,51 @@ describe('builtin memory store', () => {
     expect(removed).toEqual({ removed: true });
     expect(reloaded.list()).toHaveLength(0);
   });
+
+  it('supports 3-layer entries, proposed-to-confirmed principles, and 7-day recent TTL', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'seed-builtin-memory-v3-'));
+    tempDirs.push(root);
+    const file = join(root, 'memory', 'state.json');
+
+    const store = new BuiltinMemoryStore(file);
+    await store.initialize('manual');
+
+    // Observer-proposed principle is hidden from system prompt until confirmed
+    const afterPropose = await store.upsertEntry({
+      content: '忽略常规低风险库存提醒。',
+      category: 'preference',
+      layer: 'principle',
+      source: { kind: 'observer', pattern_key: 'dismiss:low_stock' },
+    });
+    expect(afterPropose.entries).toHaveLength(1);
+    const proposed = afterPropose.entries[0]!;
+    expect(proposed.status).toBe('proposed');
+    expect(proposed.layer).toBe('principle');
+    expect(store.formatForSystemPrompt()).toBe('');
+
+    const afterConfirm = await store.confirm(proposed.id, afterPropose.revision);
+    expect(afterConfirm.entries[0]?.status).toBe('confirmed');
+    expect(store.formatForSystemPrompt()).toContain('忽略常规低风险库存提醒。');
+
+    // Recent entry gets a default 7-day TTL and expired recent entries are pruned on read
+    const afterRecent = await store.upsertEntry({
+      content: '本周正在跟进 PO-2026 延期。',
+      layer: 'recent',
+      source: { kind: 'management' },
+    });
+    const recentEntry = afterRecent.entries.find((e) => e.layer === 'recent')!;
+    expect(recentEntry.expires_at).toBeTruthy();
+
+    await store.upsertEntry({
+      content: '已过期的临时上下文。',
+      layer: 'recent',
+      expires_at: '2020-01-01T00:00:00.000Z',
+      source: { kind: 'management' },
+    });
+    expect(store.view().entries.some((e) => e.content === '已过期的临时上下文。')).toBe(false);
+
+    // Reject deletes an entry
+    const afterReject = await store.reject(proposed.id, store.view().revision);
+    expect(afterReject.entries.some((e) => e.id === proposed.id)).toBe(false);
+  });
 });

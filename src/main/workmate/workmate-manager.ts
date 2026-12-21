@@ -1,0 +1,548 @@
+import { randomUUID } from 'node:crypto';
+import { mkdirSync } from 'node:fs';
+import { writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import Database from 'better-sqlite3';
+import { dialog } from 'electron';
+import type { SeedEvent } from '../../shared/contracts';
+import type {
+  WorkmateAttachment,
+  WorkmateDirectory,
+  WorkmateMention,
+  WorkmateMessage,
+  WorkmatePublishMode,
+  WorkmateReceipt,
+  WorkmateRoom,
+  WorkmateRoomDetail,
+  WorkmateRoomScope,
+  WorkmateShareCard,
+} from '../../shared/workmate-contracts';
+
+type WorkmateManagerOptions = {
+  userDataPath: string;
+  seedCloudUrl: string;
+  getAccessToken: (rejectedToken?: string) => Promise<string | undefined>;
+  getActiveOrgId: () => string | null;
+  emitEvent: (event: SeedEvent) => void;
+};
+
+/**
+ * Built-in Workmate IM client manager.
+ *
+ * - Persists rooms, ordered messages (by `seq`), and pending receipts in local SQLite (`workmate-cache.db`)
+ *   so client restarts and transient offline windows never lose history or cursor position.
+ * - Real-time updates reuse Seed's single global authenticated Cloud `/api/v1/ws` connection
+ *   via `watchCloudAccountEvents` (zero duplicate sockets).
+ */
+export class WorkmateManager {
+  private readonly db: Database.Database;
+
+  constructor(private readonly options: WorkmateManagerOptions) {
+    const dir = join(options.userDataPath, 'workmate');
+    mkdirSync(dir, { recursive: true });
+    this.db = new Database(join(dir, 'workmate-cache.db'));
+    this.db.pragma('journal_mode = WAL');
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS workmate_rooms_cache (
+        id TEXT PRIMARY KEY,
+        json TEXT NOT NULL,
+        last_seq INTEGER NOT NULL DEFAULT 0,
+        updated_at TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS workmate_messages_cache (
+        room_id TEXT NOT NULL,
+        seq INTEGER NOT NULL,
+        id TEXT NOT NULL,
+        json TEXT NOT NULL,
+        PRIMARY KEY (room_id, seq)
+      );
+      CREATE TABLE IF NOT EXISTS workmate_receipts_cache (
+        id TEXT PRIMARY KEY,
+        json TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+    `);
+  }
+
+  dispose(): void {
+    try {
+      this.db.close();
+    } catch {
+      // Ignore close error
+    }
+  }
+
+  private apiBase(): string {
+    return `${this.options.seedCloudUrl.replace(/\/+$/, '')}/api/v1`;
+  }
+
+  private async cloudFetch<T>(
+    path: string,
+    init?: { method?: string; body?: unknown },
+    retried = false,
+    rejectedToken?: string,
+  ): Promise<T> {
+    const token = await this.options.getAccessToken(rejectedToken);
+    if (!token) {
+      throw new Error('请先登录 MotusAI 账号后再使用工作搭子。');
+    }
+    const response = await fetch(`${this.apiBase()}${path}`, {
+      method: init?.method ?? 'GET',
+      headers: {
+        authorization: `Bearer ${token}`,
+        ...(init?.body !== undefined ? { 'content-type': 'application/json' } : {}),
+      },
+      ...(init?.body !== undefined ? { body: JSON.stringify(init.body) } : {}),
+    });
+
+    if (response.status === 401 && !retried) {
+      return await this.cloudFetch<T>(path, init, true, token);
+    }
+
+    if (!response.ok) {
+      let message = `请求失败 (${response.status})`;
+      try {
+        const errBody = (await response.json()) as { message?: string };
+        if (errBody?.message) message = errBody.message;
+      } catch {
+        // Ignore parse error
+      }
+      throw new Error(message);
+    }
+
+    return (await response.json()) as T;
+  }
+
+  private saveRoomsCache(rooms: WorkmateRoom[]): void {
+    const upsert = this.db.prepare(
+      `INSERT INTO workmate_rooms_cache (id, json, last_seq, updated_at)
+       VALUES (?, ?, ?, ?)
+       ON CONFLICT(id) DO UPDATE SET json = excluded.json, last_seq = excluded.last_seq, updated_at = excluded.updated_at`,
+    );
+    const tx = this.db.transaction((items: WorkmateRoom[]) => {
+      for (const room of items) {
+        upsert.run(room.id, JSON.stringify(room), room.last_seq, room.updated_at);
+      }
+    });
+    tx(rooms);
+  }
+
+  private readRoomsCache(): WorkmateRoom[] {
+    const rows = this.db
+      .prepare('SELECT json FROM workmate_rooms_cache ORDER BY updated_at DESC')
+      .all() as Array<{ json: string }>;
+    return rows
+      .map((r) => {
+        try {
+          return JSON.parse(r.json) as WorkmateRoom;
+        } catch {
+          return null;
+        }
+      })
+      .filter((r): r is WorkmateRoom => Boolean(r));
+  }
+
+  private saveMessagesCache(roomId: string, messages: WorkmateMessage[]): void {
+    if (messages.length === 0) return;
+    const upsert = this.db.prepare(
+      `INSERT INTO workmate_messages_cache (room_id, seq, id, json)
+       VALUES (?, ?, ?, ?)
+       ON CONFLICT(room_id, seq) DO UPDATE SET id = excluded.id, json = excluded.json`,
+    );
+    const tx = this.db.transaction((items: WorkmateMessage[]) => {
+      for (const msg of items) {
+        upsert.run(roomId, msg.seq, msg.id, JSON.stringify(msg));
+      }
+    });
+    tx(messages);
+  }
+
+  private readMessagesCache(roomId: string): { messages: WorkmateMessage[]; maxSeq: number } {
+    const rows = this.db
+      .prepare('SELECT seq, json FROM workmate_messages_cache WHERE room_id = ? ORDER BY seq ASC')
+      .all(roomId) as Array<{ seq: number; json: string }>;
+    let maxSeq = 0;
+    const messages: WorkmateMessage[] = [];
+    for (const row of rows) {
+      if (row.seq > maxSeq) maxSeq = row.seq;
+      try {
+        messages.push(JSON.parse(row.json) as WorkmateMessage);
+      } catch {
+        // Skip corrupt row
+      }
+    }
+    return { messages, maxSeq };
+  }
+
+  async upsertShareCard(input: {
+    orgId?: string;
+    workbenchId: string;
+    workbenchTitle: string;
+    workbenchIcon?: string | null;
+    scope: WorkmatePublishMode;
+  }): Promise<WorkmateShareCard | null> {
+    const orgId = input.orgId || this.options.getActiveOrgId();
+    if (!orgId) {
+      throw new Error('请先选择所属组织后再开放工作台搭子。');
+    }
+    const res = await this.cloudFetch<{ share_card: WorkmateShareCard | null }>(
+      `/workmate/workbenches/${encodeURIComponent(input.workbenchId)}/share-card`,
+      {
+        method: 'PUT',
+        body: {
+          org_id: orgId,
+          workbench_title: input.workbenchTitle,
+          ...(input.workbenchIcon !== undefined ? { workbench_icon: input.workbenchIcon } : {}),
+          scope: input.scope,
+        },
+      },
+    );
+    return res.share_card;
+  }
+
+  async resolveShareCard(code: string): Promise<WorkmateShareCard> {
+    const res = await this.cloudFetch<{ share_card: WorkmateShareCard }>(
+      `/workmate/share-cards/${encodeURIComponent(code.trim().toUpperCase())}`,
+    );
+    return res.share_card;
+  }
+
+  async getDirectory(): Promise<WorkmateDirectory> {
+    return await this.cloudFetch<WorkmateDirectory>('/workmate/directory');
+  }
+
+  async listRooms(opts?: { scope?: 'all' | WorkmateRoomScope; q?: string }): Promise<WorkmateRoom[]> {
+    const params = new URLSearchParams();
+    if (opts?.scope && opts.scope !== 'all') params.set('scope', opts.scope);
+    if (opts?.q?.trim()) params.set('q', opts.q.trim());
+    const qs = params.toString();
+    try {
+      const res = await this.cloudFetch<{ rooms: WorkmateRoom[] }>(
+        `/workmate/rooms${qs ? `?${qs}` : ''}`,
+      );
+      if (!opts?.scope || opts.scope === 'all') {
+        if (!opts?.q?.trim()) {
+          this.saveRoomsCache(res.rooms);
+        }
+      }
+      return res.rooms;
+    } catch {
+      const cached = this.readRoomsCache();
+      const q = opts?.q?.trim().toLowerCase() ?? '';
+      return cached.filter((room) => {
+        if (opts?.scope && opts.scope !== 'all' && room.scope !== opts.scope) return false;
+        if (!q) return true;
+        return (
+          room.title.toLowerCase().includes(q) ||
+          room.last_message_preview.toLowerCase().includes(q)
+        );
+      });
+    }
+  }
+
+  async createRoom(input: {
+    title?: string;
+    subtitle?: string;
+    memberUserIds?: string[];
+    shareCodes?: string[];
+  }): Promise<WorkmateRoomDetail> {
+    const orgId = this.options.getActiveOrgId();
+    const res = await this.cloudFetch<WorkmateRoomDetail>('/workmate/rooms', {
+      method: 'POST',
+      body: {
+        ...(input.title ? { title: input.title } : {}),
+        ...(input.subtitle ? { subtitle: input.subtitle } : {}),
+        ...(orgId ? { org_id: orgId } : {}),
+        ...(input.memberUserIds?.length ? { member_user_ids: input.memberUserIds } : {}),
+        ...(input.shareCodes?.length ? { share_codes: input.shareCodes } : {}),
+      },
+    });
+    this.saveRoomsCache([res.room]);
+    this.saveMessagesCache(res.room.id, res.messages);
+    return res;
+  }
+
+  async getRoomDetail(roomId: string): Promise<WorkmateRoomDetail> {
+    const cached = this.readMessagesCache(roomId);
+    const hasReceipts = cached.messages.some((m) => Boolean(m.receipt_id));
+    const afterSeq = hasReceipts ? 0 : cached.maxSeq;
+    try {
+      const res = await this.cloudFetch<WorkmateRoomDetail>(
+        `/workmate/rooms/${encodeURIComponent(roomId)}?after_seq=${afterSeq}`,
+      );
+      this.saveRoomsCache([res.room]);
+      this.saveMessagesCache(roomId, res.messages);
+      const merged = this.readMessagesCache(roomId).messages;
+      return { room: res.room, messages: merged };
+    } catch (err) {
+      const cachedRoom = this.readRoomsCache().find((r) => r.id === roomId);
+      if (cachedRoom) {
+        return { room: cachedRoom, messages: cached.messages };
+      }
+      throw err;
+    }
+  }
+
+  async renameRoom(roomId: string, title: string): Promise<WorkmateRoomDetail> {
+    const res = await this.cloudFetch<WorkmateRoomDetail>(
+      `/workmate/rooms/${encodeURIComponent(roomId)}`,
+      {
+        method: 'PATCH',
+        body: { title: title.trim() },
+      },
+    );
+    this.saveRoomsCache([res.room]);
+    this.saveMessagesCache(roomId, res.messages);
+    this.options.emitEvent({ type: 'workmate.changed', roomId });
+    return res;
+  }
+
+  async deleteRoom(roomId: string): Promise<{ action: 'deleted' | 'left'; room_id: string }> {
+    const res = await this.cloudFetch<{ action: 'deleted' | 'left'; room_id: string }>(
+      `/workmate/rooms/${encodeURIComponent(roomId)}`,
+      { method: 'DELETE' },
+    );
+    this.db.prepare('DELETE FROM workmate_rooms_cache WHERE id = ?').run(roomId);
+    this.db.prepare('DELETE FROM workmate_messages_cache WHERE room_id = ?').run(roomId);
+    this.options.emitEvent({ type: 'workmate.changed', roomId });
+    return res;
+  }
+
+  async addRoomMembers(
+    roomId: string,
+    input: { memberUserIds?: string[]; shareCodes?: string[] },
+  ): Promise<WorkmateRoomDetail> {
+    const res = await this.cloudFetch<WorkmateRoomDetail>(
+      `/workmate/rooms/${encodeURIComponent(roomId)}/members`,
+      {
+        method: 'POST',
+        body: {
+          ...(input.memberUserIds?.length ? { member_user_ids: input.memberUserIds } : {}),
+          ...(input.shareCodes?.length ? { share_codes: input.shareCodes } : {}),
+        },
+      },
+    );
+    this.saveRoomsCache([res.room]);
+    this.saveMessagesCache(roomId, res.messages);
+    return res;
+  }
+
+  async markRoomRead(roomId: string, seq?: number): Promise<{ last_read_seq: number }> {
+    const res = await this.cloudFetch<{ last_read_seq: number }>(
+      `/workmate/rooms/${encodeURIComponent(roomId)}/read`,
+      {
+        method: 'POST',
+        body: seq !== undefined ? { seq } : {},
+      },
+    );
+    const cachedRoom = this.readRoomsCache().find((r) => r.id === roomId);
+    if (cachedRoom) {
+      const nextReadSeq = Math.max(cachedRoom.last_read_seq, res.last_read_seq);
+      const nextUnread = Math.max(0, cachedRoom.last_seq - nextReadSeq);
+      if (nextReadSeq !== cachedRoom.last_read_seq || nextUnread !== cachedRoom.unread_count) {
+        this.saveRoomsCache([
+          {
+            ...cachedRoom,
+            last_read_seq: nextReadSeq,
+            unread_count: nextUnread,
+          },
+        ]);
+      }
+    }
+    this.options.emitEvent({ type: 'workmate.changed', roomId });
+    return res;
+  }
+
+  async uploadAttachment(
+    roomId: string,
+    input: { filename: string; mimeType: string; dataBase64: string },
+    retried = false,
+    rejectedToken?: string,
+  ): Promise<WorkmateAttachment> {
+    const token = await this.options.getAccessToken(rejectedToken);
+    if (!token) {
+      throw new Error('请先登录 MotusAI 账号后再上传附件。');
+    }
+    const buffer = Buffer.from(input.dataBase64, 'base64');
+    const form = new FormData();
+    const blob = new Blob([buffer], { type: input.mimeType || 'application/octet-stream' });
+    form.append('file', blob, input.filename || 'attachment');
+
+    const response = await fetch(
+      `${this.apiBase()}/workmate/rooms/${encodeURIComponent(roomId)}/attachments`,
+      {
+        method: 'POST',
+        headers: { authorization: `Bearer ${token}` },
+        body: form,
+      },
+    );
+    if (response.status === 401 && !retried) {
+      return await this.uploadAttachment(roomId, input, true, token);
+    }
+    if (!response.ok) {
+      let message = `上传失败 (${response.status})`;
+      try {
+        const errBody = (await response.json()) as { message?: string };
+        if (errBody?.message) message = errBody.message;
+      } catch {
+        // Ignore parse error
+      }
+      throw new Error(message);
+    }
+    const data = (await response.json()) as { attachment: WorkmateAttachment };
+    return data.attachment;
+  }
+
+  private async fetchAttachmentBuffer(
+    roomId: string,
+    attachmentId: string,
+    retried = false,
+    rejectedToken?: string,
+  ): Promise<{ mimeType: string; buffer: Buffer }> {
+    const token = await this.options.getAccessToken(rejectedToken);
+    if (!token) {
+      throw new Error('请先登录 MotusAI 账号后再读取附件。');
+    }
+    const response = await fetch(
+      `${this.apiBase()}/workmate/rooms/${encodeURIComponent(roomId)}/attachments/${encodeURIComponent(attachmentId)}`,
+      {
+        method: 'GET',
+        headers: { authorization: `Bearer ${token}` },
+      },
+    );
+    if (response.status === 401 && !retried) {
+      return await this.fetchAttachmentBuffer(roomId, attachmentId, true, token);
+    }
+    if (!response.ok) {
+      throw new Error(`读取附件失败 (${response.status})`);
+    }
+    const arrayBuffer = await response.arrayBuffer();
+    const mimeType = response.headers.get('content-type') || 'application/octet-stream';
+    return { mimeType, buffer: Buffer.from(arrayBuffer) };
+  }
+
+  async readAttachment(
+    roomId: string,
+    attachmentId: string,
+  ): Promise<{ mimeType: string; dataBase64: string }> {
+    const { mimeType, buffer } = await this.fetchAttachmentBuffer(roomId, attachmentId);
+    return { mimeType, dataBase64: buffer.toString('base64') };
+  }
+
+  async saveAttachment(
+    roomId: string,
+    attachmentId: string,
+    filename: string,
+  ): Promise<{ saved: boolean; filePath?: string }> {
+    const { buffer } = await this.fetchAttachmentBuffer(roomId, attachmentId);
+    const { canceled, filePath } = await dialog.showSaveDialog({
+      defaultPath: filename || 'attachment',
+    });
+    if (canceled || !filePath) {
+      return { saved: false };
+    }
+    await writeFile(filePath, buffer);
+    return { saved: true, filePath };
+  }
+
+  async sendMessage(
+    roomId: string,
+    input: {
+      body: string;
+      mentions?: WorkmateMention[];
+      attachmentIds?: string[];
+      clientMsgId?: string;
+    },
+  ): Promise<{ message: WorkmateMessage; deduplicated: boolean }> {
+    const clientMsgId = input.clientMsgId || randomUUID();
+    const res = await this.cloudFetch<{ message: WorkmateMessage; deduplicated: boolean }>(
+      `/workmate/rooms/${encodeURIComponent(roomId)}/messages`,
+      {
+        method: 'POST',
+        body: {
+          body: input.body,
+          client_msg_id: clientMsgId,
+          ...(input.mentions?.length ? { mentions: input.mentions } : {}),
+          ...(input.attachmentIds?.length ? { attachment_ids: input.attachmentIds } : {}),
+        },
+      },
+    );
+    this.saveMessagesCache(roomId, [res.message]);
+    return res;
+  }
+
+  async listPendingReceipts(): Promise<WorkmateReceipt[]> {
+    try {
+      const res = await this.cloudFetch<{ receipts: WorkmateReceipt[] }>(
+        '/workmate/receipts/pending',
+      );
+      const tx = this.db.transaction((items: WorkmateReceipt[]) => {
+        this.db.prepare('DELETE FROM workmate_receipts_cache').run();
+        const insert = this.db.prepare(
+          'INSERT INTO workmate_receipts_cache (id, json, updated_at) VALUES (?, ?, ?)',
+        );
+        for (const r of items) {
+          insert.run(r.id, JSON.stringify(r), r.updated_at);
+        }
+      });
+      tx(res.receipts);
+      return res.receipts;
+    } catch {
+      const rows = this.db
+        .prepare('SELECT json FROM workmate_receipts_cache ORDER BY updated_at DESC')
+        .all() as Array<{ json: string }>;
+      return rows
+        .map((r) => {
+          try {
+            return JSON.parse(r.json) as WorkmateReceipt;
+          } catch {
+            return null;
+          }
+        })
+        .filter((r): r is WorkmateReceipt => Boolean(r));
+    }
+  }
+
+  async decideReceipt(
+    receiptId: string,
+    input: { status: 'accepted' | 'deferred' | 'rejected'; note?: string },
+  ): Promise<{ receipt: WorkmateReceipt; message: WorkmateMessage }> {
+    const res = await this.cloudFetch<{ receipt: WorkmateReceipt; message: WorkmateMessage }>(
+      `/workmate/receipts/${encodeURIComponent(receiptId)}/decide`,
+      {
+        method: 'POST',
+        body: {
+          status: input.status,
+          ...(input.note !== undefined ? { note: input.note } : {}),
+        },
+      },
+    );
+    this.saveMessagesCache(res.receipt.room_id, [res.message]);
+    this.options.emitEvent({
+      type: 'workmate.changed',
+      roomId: res.receipt.room_id,
+      receiptId: res.receipt.id,
+    });
+    return res;
+  }
+
+  async revokeReceipt(
+    receiptId: string,
+    reason?: string,
+  ): Promise<{ receipt: WorkmateReceipt; message: WorkmateMessage }> {
+    const res = await this.cloudFetch<{ receipt: WorkmateReceipt; message: WorkmateMessage }>(
+      `/workmate/receipts/${encodeURIComponent(receiptId)}/revoke`,
+      {
+        method: 'POST',
+        body: reason !== undefined ? { reason } : {},
+      },
+    );
+    this.saveMessagesCache(res.receipt.room_id, [res.message]);
+    this.options.emitEvent({
+      type: 'workmate.changed',
+      roomId: res.receipt.room_id,
+      receiptId: res.receipt.id,
+    });
+    return res;
+  }
+}

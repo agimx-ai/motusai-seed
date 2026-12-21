@@ -8,15 +8,17 @@ export function SettingsNavigation({
   view,
   user,
   onNavigate,
+  onBack,
 }: {
   view: SettingsView
   user?: { name?: string | null; avatar?: string | null }
-  onNavigate: (view: SettingsView | 'workbench') => void
+  onNavigate: (view: SettingsView | 'home') => void
+  onBack?: () => void
 }) {
   const { t } = useTranslation()
   const profileLabel = user?.name?.trim() || t('nav.profile')
   return <>
-    <div className="mb-4"><NavItem iconSpacing="compact" active={false} icon={<ArrowLeft size={16} strokeWidth={1.8} />} label={t('nav.backToApp')} onClick={() => onNavigate('workbench')} /></div>
+    <div className="mb-4"><NavItem iconSpacing="compact" active={false} icon={<ArrowLeft size={16} strokeWidth={1.8} />} label={t('nav.backToApp')} onClick={() => (onBack ? onBack() : onNavigate('home'))} /></div>
     <span className="mb-2 px-1 text-[14px] font-medium text-muted-foreground">{t('nav.profile')}</span>
     <nav className="grid gap-px" aria-label={t('nav.profile')}>
       <NavItem

@@ -3,6 +3,7 @@ import type { CapabilityDefinition, SeedInvocation } from '@motus-ai/seed-sdk';
 import {
   BUILTIN_CAPABILITY_NAMES,
   BUILTIN_FILES_PLUGIN_ID,
+  BUILTIN_HOME_PLUGIN_ID,
   BUILTIN_RECORDING_PLUGIN_ID,
   BUILTIN_TERMINAL_PLUGIN_ID,
   isBuiltinCapabilityPlugin,
@@ -155,6 +156,35 @@ export class BuiltinCapabilityRegistry {
       capabilities: [],
     });
 
+    definitions.push({
+      api_version: 2,
+      has_service: false,
+      resources: [],
+      sdk_manifest: {
+        id: BUILTIN_HOME_PLUGIN_ID,
+        name: 'Today Home',
+        version: options.appVersion,
+        minAppVersion: '0.0.0',
+        description: 'Built-in active home briefing aggregator consuming generic signal and dispatch annotations.',
+        author: 'MotusAI',
+      },
+      package_id: BUILTIN_HOME_PLUGIN_ID,
+      version: options.appVersion,
+      name: BUILTIN_CAPABILITY_NAMES[BUILTIN_HOME_PLUGIN_ID],
+      publisher_type: 'official',
+      runtime_kind: 'native-host',
+      root_path: '',
+      entry_path: '',
+      sidecars: [],
+      permissions: [],
+      consumes: [
+        { match: { method_annotation: 'home.signal_provider', equals: true } },
+        { match: { method_annotation: 'home.signal_action', equals: true } },
+        { match: { method_annotation: 'home.dispatcher', equals: true } },
+      ],
+      capabilities: [],
+    });
+
     return definitions;
   }
 
@@ -184,6 +214,13 @@ export class BuiltinCapabilityRegistry {
         connections: [],
       };
     }
+    if (packageId === BUILTIN_HOME_PLUGIN_ID) {
+      return {
+        capabilities: [],
+        capabilityDefinitions: [],
+        connections: [],
+      };
+    }
     throw new Error(`Unknown built-in capability provider: ${packageId}`);
   }
 
@@ -202,6 +239,13 @@ export class BuiltinCapabilityRegistry {
     }
     if (packageId === BUILTIN_RECORDING_PLUGIN_ID) {
       return await this.recordingService.invoke(method, invocation);
+    }
+    if (packageId === BUILTIN_HOME_PLUGIN_ID) {
+      return {
+        capabilities: [],
+        capabilityDefinitions: [],
+        connections: [],
+      };
     }
     throw new Error(`Unknown built-in capability provider: ${packageId}`);
   }

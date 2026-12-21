@@ -423,7 +423,9 @@ describe('host-rendered plugin and workbench navigation', () => {
       </I18nextProvider>,
     );
 
-    // 4 header icons: Search, Sort, New folder, Import .seedapp
+    // 4 header icons: New Workbench, Search, New folder, Import .seedapp
+    expect(screen.getByRole('button', { name: '新工作台' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: '切换排序方式' })).toBeNull();
     expect(screen.getByRole('button', { name: '新建文件夹' })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: '导入 .seedapp' }));
     expect(wbAction).toHaveBeenCalledWith({ type: 'import' });
@@ -610,7 +612,8 @@ describe('host-rendered plugin and workbench navigation', () => {
 
     expect(container.querySelector('[data-slot="workbench-sidebar-skeleton"]')).not.toBeNull();
     expect(screen.queryByText('旧组织沙盘')).toBeNull();
-    for (const label of ['搜索工作台应用', '切换排序方式', '新建文件夹', '导入 .seedapp']) {
+    expect(screen.queryByRole('button', { name: '切换排序方式' })).toBeNull();
+    for (const label of ['新工作台', '搜索工作台应用', '新建文件夹', '导入 .seedapp']) {
       expect((screen.getByRole('button', { name: label }) as HTMLButtonElement).disabled).toBe(true);
     }
   });

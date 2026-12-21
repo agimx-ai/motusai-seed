@@ -24,6 +24,8 @@ import { parseOrgPluginInstanceId } from '../shared/plugin-instance';
 import { ExperienceTipsPage } from './pages/ExperienceTipsPage';
 import { ActivityActions, ActivityPage } from './pages/ActivityPage';
 import { LoginPage } from './pages/LoginPage';
+import { HomePage } from './pages/HomePage';
+import { WorkmatePage } from './pages/WorkmatePage';
 import { WorkbenchPage } from './pages/WorkbenchPage';
 import { MeetingPage } from './pages/MeetingPage';
 import { WorkbenchHomeSkeleton } from './features/workbench/WorkbenchHomeSkeleton';
@@ -98,13 +100,20 @@ export default function App() {
     },
     [busy],
   );
+  const [homeActions, setHomeActions] = useState<HTMLDivElement | null>(null);
+  const [workmateActions, setWorkmateActions] = useState<HTMLDivElement | null>(null);
   const [experienceTipsActions, setExperienceTipsActions] = useState<HTMLDivElement | null>(null);
   const [experienceArticle, setExperienceArticle] = useState<{ onBack: () => void }>();
   const [meetingHeader, setMeetingHeader] = useState<
     { title: string; onBack: () => void } | undefined
   >(undefined);
+  const [workmateHeader, setWorkmateHeader] = useState<
+    { title: string; scope?: 'internal' | 'cross_org' } | undefined
+  >(undefined);
+  const [workmateInitialRoomId, setWorkmateInitialRoomId] = useState<string | undefined>(undefined);
   useEffect(() => {
     if (view !== 'meeting') setMeetingHeader(undefined);
+    if (view !== 'workmate') setWorkmateHeader(undefined);
   }, [view]);
   const navigateToTip = useCallback((tipId?: string) => {
     dispatchHistory(tipId ? { type: 'open', page: { view: 'experience-tips', tipId } } : { type: 'back-to-tips' });
@@ -257,6 +266,7 @@ export default function App() {
         request.destination === 'shortcuts' ||
         request.destination === 'activity' ||
         request.destination === 'workbench' ||
+        request.destination === 'workmate' ||
         request.destination === 'meeting') &&
       !snapshot?.user
     ) {
@@ -268,6 +278,9 @@ export default function App() {
       if (!request.pluginId) window.setTimeout(() => pluginSearchRef.current?.focus(), 0);
     } else if (request.destination === 'meeting') {
       dispatchHistory({ type: 'open', page: { view: 'meeting' } });
+    } else if (request.destination === 'workmate') {
+      if (request.roomId) setWorkmateInitialRoomId(request.roomId);
+      dispatchHistory({ type: 'open', page: { view: 'workmate' } });
     } else if (request.destination === 'workbench') {
       dispatchHistory({ type: 'open', page: { view: 'workbench' } });
       if (request.importArchivePath) {
@@ -477,6 +490,18 @@ export default function App() {
     }
   };
   const backToPlugins = () => dispatchHistory({ type: 'open', page: { view: 'plugins' } });
+  const backFromSettings = () =>
+    dispatchHistory({
+      type: 'exit-settings',
+      available: (candidate) => {
+        if (candidate.view !== 'plugin-view') return true;
+        const route = candidate.pluginRoute;
+        const pluginReady = snapshot.plugins.some(
+          (plugin) => plugin.id === route.pluginId && plugin.enabled && plugin.status === 'ready',
+        );
+        return pluginReady && navigationEntries.some((entry) => entry.key === route.key);
+      },
+    });
   const navigate = (view: Exclude<View, 'plugin-view'>) => dispatchHistory({ type: 'open', page: { view } });
   const windowNavigation = isWindows ? null : (
     <WindowNavigation
@@ -504,9 +529,12 @@ export default function App() {
       onRefreshPlugins={() => void refreshPlugins(true)}
       onEditProfile={() => setProfileEditing(true)}
       onAddCredits={() => void run('open-personal-wallet', (api) => api.openPersonalWallet())}
+      homeActionsRef={setHomeActions}
+      workmateActionsRef={setWorkmateActions}
       experienceTipsActionsRef={setExperienceTipsActions}
       experienceArticle={experienceArticle}
       meetingHeader={meetingHeader}
+      workmateHeader={workmateHeader}
       activityActions={
         view === 'activity' ? (
           <ActivityActions
@@ -566,6 +594,7 @@ export default function App() {
           pluginUpdateCount={pluginUpdateCount + Number(obsidian.updateAvailable)}
           experienceTipCount={experienceTipCounts ? experienceTipCounts.articles + experienceTipCounts.my_submissions : undefined}
           onNavigate={navigate}
+          onBackFromSettings={backFromSettings}
           onOpenPlugin={(entry) => pluginSidebar.open(entry.key)}
           onShowPluginUpdates={() => dispatchHistory({ type: 'open', page: { view: 'plugins', query: '' } })}
           activeOrganization={activeOrganization}
@@ -648,10 +677,61 @@ export default function App() {
                       setFocusThemesSectionSeq((seq) => seq + 1);
                       dispatchHistory({ type: 'open', page: { view: 'plugins', query: '' } });
                     }}
+                    onNavigateApp={(input) => {
+                      if (input.target === 'home') {
+                        dispatchHistory({ type: 'open', page: { view: 'home' } });
+                      } else if (input.target === 'meeting') {
+                        dispatchHistory({ type: 'open', page: { view: 'meeting' } });
+                      } else if (input.target === 'plugin' && input.pluginId) {
+                        dispatchHistory({
+                          type: 'open',
+                          page: { view: 'plugins', pluginId: input.pluginId, query: '' },
+                        });
+                      } else if (input.target === 'workbench') {
+                        dispatchHistory({ type: 'open', page: { view: 'workbench' } });
+                        if (input.appId) {
+                          workbenchSidebar.dispatchAction({ type: 'select', appId: input.appId });
+                        }
+                      }
+                    }}
                     active={view === 'workbench'}
                   />
                 </PluginToolDisplayNamesProvider>
               </div>
+            )}
+            {view === 'home' && (
+              <main className="relative z-10 flex flex-1 min-h-0 min-w-0 overflow-hidden bg-[var(--seed-canvas-bg)]">
+                <HomePage
+                  snapshot={snapshot}
+                  resolvedTheme={resolvedTheme}
+                  actionsContainer={homeActions}
+                  onOpenWorkbench={(appId) => {
+                    dispatchHistory({ type: 'open', page: { view: 'workbench' } });
+                    if (appId) {
+                      workbenchSidebar.dispatchAction({ type: 'select', appId });
+                    }
+                  }}
+                  onOpenWorkmate={(roomId) => {
+                    if (roomId) setWorkmateInitialRoomId(roomId);
+                    dispatchHistory({ type: 'open', page: { view: 'workmate' } });
+                  }}
+                  onOpenMeeting={() => {
+                    dispatchHistory({ type: 'open', page: { view: 'meeting' } });
+                  }}
+                />
+              </main>
+            )}
+            {view === 'workmate' && (
+              <main className="relative z-10 flex flex-1 min-h-0 min-w-0 overflow-hidden bg-[var(--seed-canvas-bg)]">
+                <WorkmatePage
+                  snapshot={snapshot}
+                  resolvedTheme={resolvedTheme}
+                  actionsContainer={workmateActions}
+                  onHeaderChange={setWorkmateHeader}
+                  initialRoomId={workmateInitialRoomId}
+                  onClearInitialRoomId={() => setWorkmateInitialRoomId(undefined)}
+                />
+              </main>
             )}
             {view === 'meeting' && (
               <main className="relative z-10 flex flex-1 min-h-0 min-w-0 overflow-hidden bg-[var(--seed-canvas-bg)]">
@@ -666,7 +746,7 @@ export default function App() {
                 />
               </main>
             )}
-            {view !== 'workbench' && view !== 'meeting' && (
+            {view !== 'workbench' && view !== 'meeting' && view !== 'home' && view !== 'workmate' && (
               <main
                 className={`relative z-10 flex-1 min-h-0 min-w-0 overflow-auto bg-[var(--seed-canvas-bg)] px-8 max-[980px]:px-6 ${
                   view === 'plugin-view' ? 'py-5' : 'pt-0 pb-5'

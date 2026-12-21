@@ -1,11 +1,19 @@
 import { Pause, Play } from 'lucide-react';
-import { useEffect, useRef, useState, type RefObject } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
+  type RefObject,
+} from 'react';
 import WaveSurfer from 'wavesurfer.js';
 
-const BAR_WIDTH = 2.5;
-const BAR_GAP = 2.5;
+const BAR_WIDTH = 2;
+const BAR_GAP = 2;
 const BAR_STEP = BAR_WIDTH + BAR_GAP;
-const BAR_RADIUS = 2;
+const BAR_RADIUS = 999;
 const SAMPLE_MS = 65;
 const PLAYBACK_RATES = [1, 1.25, 1.5, 2] as const;
 
@@ -69,7 +77,7 @@ export function MeetingLiveWaveformCanvas({
   const lastSampleAtRef = useRef(0);
   const hydratedRef = useRef(false);
   const lastMeetingIdRef = useRef<string | null>(null);
-  const sizeRef = useRef({ width: 0, height: 38 });
+  const sizeRef = useRef({ width: 0, height: 28 });
   const [hydrateRevision, setHydrateRevision] = useState(0);
 
   useEffect(() => {
@@ -98,7 +106,7 @@ export function MeetingLiveWaveformCanvas({
       const rect = canvas.getBoundingClientRect();
       const dpr = Math.max(1, window.devicePixelRatio || 1);
       const width = Math.max(1, Math.round(rect.width));
-      const height = Math.max(1, Math.round(rect.height || 38));
+      const height = Math.max(1, Math.round(rect.height || 28));
       sizeRef.current = { width, height };
       canvas.width = Math.round(width * dpr);
       canvas.height = Math.round(height * dpr);
@@ -123,8 +131,8 @@ export function MeetingLiveWaveformCanvas({
     const renderFrame = (now: number) => {
       const { width, height } = sizeRef.current;
       const dark = isDarkMode();
-      const barColor = dark ? '#71717A' : '#64748B';
-      const cursorColor = dark ? '#60A5FA' : '#3B82F6';
+      const barColor = dark ? 'rgba(255, 255, 255, 0.72)' : 'rgba(24, 24, 27, 0.62)';
+      const cursorColor = dark ? '#F4F4F5' : '#18181B';
       const centerY = height / 2;
       const headX = width - 4;
       const maxBars = Math.ceil(headX / BAR_STEP) + 2;
@@ -191,20 +199,24 @@ export function MeetingLiveWaveformCanvas({
     };
   }, [active, paused, levelRef, meetingId, hydrateRevision]);
 
-  return <canvas ref={canvasRef} className="block h-[38px] w-full" aria-hidden="true" />;
+  return <canvas ref={canvasRef} className="block h-[28px] w-full" aria-hidden="true" />;
 }
+
+export type MeetingTimeUpdateSource = 'playback' | 'scrub' | 'seek';
 
 export type MeetingWaveformPlayerProps = {
   audioUrl: string;
   durationMs: number;
   seekRequest?: { ms: number; nonce: number } | null;
-  onTimeUpdate?: (ms: number) => void;
+  onTimeUpdate?: (ms: number, meta?: { source: MeetingTimeUpdateSource }) => void;
+  onPlayingChange?: (playing: boolean) => void;
+  onScrubStateChange?: (scrubbing: boolean) => void;
 };
 
 function waveThemeColors(dark: boolean) {
   return dark
-    ? { waveColor: '#3F3F46', progressColor: '#60A5FA', cursorColor: '#60A5FA' }
-    : { waveColor: '#CBD5E1', progressColor: '#3B82F6', cursorColor: '#2563EB' };
+    ? { waveColor: 'rgba(255, 255, 255, 0.22)', progressColor: '#F4F4F5', cursorColor: 'transparent' }
+    : { waveColor: 'rgba(24, 24, 27, 0.20)', progressColor: '#18181B', cursorColor: 'transparent' };
 }
 
 function dataUrlToBlob(dataUrl: string): Blob {
@@ -231,19 +243,38 @@ export function MeetingWaveformPlayer({
   durationMs,
   seekRequest,
   onTimeUpdate,
+  onPlayingChange,
+  onScrubStateChange,
 }: MeetingWaveformPlayerProps) {
   const containerRef = useRef<HTMLDivElement>(null);
+  const trackRef = useRef<HTMLDivElement>(null);
   const wsRef = useRef<WaveSurfer | null>(null);
   const onTimeUpdateRef = useRef(onTimeUpdate);
   onTimeUpdateRef.current = onTimeUpdate;
+  const onPlayingChangeRef = useRef(onPlayingChange);
+  onPlayingChangeRef.current = onPlayingChange;
+  const onScrubStateChangeRef = useRef(onScrubStateChange);
+  onScrubStateChangeRef.current = onScrubStateChange;
 
   const [ready, setReady] = useState(false);
   const [playing, setPlaying] = useState(false);
+  const [scrubbing, setScrubbing] = useState(false);
+  const [scrubRatio, setScrubRatio] = useState<number | null>(null);
+  const [hoverRatio, setHoverRatio] = useState<number | null>(null);
   const [currentMs, setCurrentMs] = useState(0);
   const [totalMs, setTotalMs] = useState(durationMs);
   const [rateIndex, setRateIndex] = useState(0);
   const rateIndexRef = useRef(0);
   rateIndexRef.current = rateIndex;
+  const totalMsRef = useRef(durationMs);
+  totalMsRef.current = totalMs;
+  const readyRef = useRef(false);
+  readyRef.current = ready;
+  const dragRef = useRef<{
+    pointerId: number;
+    wasPlaying: boolean;
+    lastRatio: number;
+  } | null>(null);
 
   useEffect(() => {
     setTotalMs(durationMs);
@@ -255,24 +286,30 @@ export function MeetingWaveformPlayer({
 
     const ws = WaveSurfer.create({
       container,
-      height: 36,
+      height: 24,
       barWidth: BAR_WIDTH,
       barGap: BAR_GAP,
       barRadius: BAR_RADIUS,
       normalize: true,
-      cursorWidth: 2,
-      dragToSeek: true,
+      cursorWidth: 0,
+      interact: false,
+      dragToSeek: false,
       ...waveThemeColors(isDarkMode()),
     });
     wsRef.current = ws;
     setReady(false);
     setPlaying(false);
+    setScrubbing(false);
+    setScrubRatio(null);
+    setHoverRatio(null);
     setCurrentMs(0);
 
     ws.on('ready', (durationSec) => {
       setReady(true);
       if (Number.isFinite(durationSec) && durationSec > 0) {
-        setTotalMs(Math.round(durationSec * 1000));
+        const ms = Math.round(durationSec * 1000);
+        setTotalMs(ms);
+        totalMsRef.current = ms;
       }
       ws.setPlaybackRate(PLAYBACK_RATES[rateIndexRef.current]!);
     });
@@ -281,18 +318,23 @@ export function MeetingWaveformPlayer({
     } catch {
       // Ignore malformed audio data URLs without crashing the meeting view.
     }
-    ws.on('play', () => setPlaying(true));
-    ws.on('pause', () => setPlaying(false));
-    ws.on('finish', () => setPlaying(false));
-    ws.on('timeupdate', (timeSec) => {
-      const ms = Math.round(timeSec * 1000);
-      setCurrentMs(ms);
-      onTimeUpdateRef.current?.(ms);
+    ws.on('play', () => {
+      setPlaying(true);
+      onPlayingChangeRef.current?.(true);
     });
-    ws.on('interaction', (timeSec) => {
+    ws.on('pause', () => {
+      setPlaying(false);
+      onPlayingChangeRef.current?.(false);
+    });
+    ws.on('finish', () => {
+      setPlaying(false);
+      onPlayingChangeRef.current?.(false);
+    });
+    ws.on('timeupdate', (timeSec) => {
+      if (dragRef.current) return;
       const ms = Math.round(timeSec * 1000);
       setCurrentMs(ms);
-      onTimeUpdateRef.current?.(ms);
+      onTimeUpdateRef.current?.(ms, { source: 'playback' });
     });
 
     const observer = new MutationObserver(() => {
@@ -305,6 +347,11 @@ export function MeetingWaveformPlayer({
 
     return () => {
       observer.disconnect();
+      if (dragRef.current) {
+        dragRef.current = null;
+        onScrubStateChangeRef.current?.(false);
+      }
+      onPlayingChangeRef.current?.(false);
       wsRef.current = null;
       ws.destroy();
     };
@@ -316,9 +363,117 @@ export function MeetingWaveformPlayer({
     const targetSec = Math.max(0, seekRequest.ms / 1000);
     ws.setTime(targetSec);
     setCurrentMs(seekRequest.ms);
-    onTimeUpdateRef.current?.(seekRequest.ms);
+    onTimeUpdateRef.current?.(seekRequest.ms, { source: 'seek' });
     void ws.play().catch(() => undefined);
   }, [seekRequest?.nonce]);
+
+  const computeRatioFromClientX = useCallback((clientX: number): number => {
+    const track = trackRef.current;
+    if (!track) return 0;
+    const rect = track.getBoundingClientRect();
+    if (rect.width <= 0) return 0;
+    return Math.min(1, Math.max(0, (clientX - rect.left) / rect.width));
+  }, []);
+
+  const previewScrubRatio = useCallback((ratio: number) => {
+    const clamped = Math.min(1, Math.max(0, ratio));
+    setScrubRatio(clamped);
+    wsRef.current?.getRenderer().renderProgress(clamped);
+    const ms = Math.round(clamped * totalMsRef.current);
+    setCurrentMs(ms);
+    onTimeUpdateRef.current?.(ms, { source: 'scrub' });
+    return ms;
+  }, []);
+
+  const finishDrag = useCallback(
+    (pointerId: number, commitRatio?: number, canceled = false) => {
+      const state = dragRef.current;
+      if (!state || state.pointerId !== pointerId) return;
+      const finalRatio = Math.min(1, Math.max(0, commitRatio ?? state.lastRatio));
+      dragRef.current = null;
+      setScrubbing(false);
+      setScrubRatio(null);
+      onScrubStateChangeRef.current?.(false);
+
+      const ws = wsRef.current;
+      if (!ws || !readyRef.current) return;
+      if (!canceled) {
+        ws.seekTo(finalRatio);
+        const ms = Math.round(finalRatio * totalMsRef.current);
+        setCurrentMs(ms);
+        onTimeUpdateRef.current?.(ms, { source: 'seek' });
+      }
+      if (state.wasPlaying && !canceled) {
+        void ws.play().catch(() => undefined);
+      }
+    },
+    [],
+  );
+
+  const handleTrackPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0 || !readyRef.current || !wsRef.current || dragRef.current) return;
+    event.preventDefault();
+    const ws = wsRef.current;
+    const wasPlaying = ws.isPlaying();
+    if (wasPlaying) {
+      ws.pause();
+    }
+    const ratio = computeRatioFromClientX(event.clientX);
+    dragRef.current = { pointerId: event.pointerId, wasPlaying, lastRatio: ratio };
+    event.currentTarget.setPointerCapture(event.pointerId);
+    setScrubbing(true);
+    setHoverRatio(ratio);
+    onScrubStateChangeRef.current?.(true);
+    previewScrubRatio(ratio);
+  };
+
+  const handleTrackPointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const ratio = computeRatioFromClientX(event.clientX);
+    setHoverRatio(ratio);
+    const state = dragRef.current;
+    if (!state || state.pointerId !== event.pointerId) return;
+    state.lastRatio = ratio;
+    previewScrubRatio(ratio);
+  };
+
+  const handleTrackPointerUp = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const state = dragRef.current;
+    if (!state || state.pointerId !== event.pointerId) return;
+    const ratio = computeRatioFromClientX(event.clientX);
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+    finishDrag(event.pointerId, ratio, false);
+  };
+
+  const handleTrackPointerCancel = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const state = dragRef.current;
+    if (!state || state.pointerId !== event.pointerId) return;
+    finishDrag(event.pointerId, state.lastRatio, true);
+  };
+
+  const handleTrackPointerLeave = () => {
+    if (!dragRef.current) {
+      setHoverRatio(null);
+    }
+  };
+
+  const handleTrackKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    const ws = wsRef.current;
+    if (!ws || !readyRef.current || totalMsRef.current <= 0) return;
+    const stepMs = event.shiftKey ? 10_000 : 5_000;
+    let targetMs: number | null = null;
+    if (event.key === 'ArrowLeft') targetMs = Math.max(0, currentMs - stepMs);
+    else if (event.key === 'ArrowRight') targetMs = Math.min(totalMsRef.current, currentMs + stepMs);
+    else if (event.key === 'Home') targetMs = 0;
+    else if (event.key === 'End') targetMs = totalMsRef.current;
+    if (targetMs === null) return;
+    event.preventDefault();
+    const ratio = targetMs / totalMsRef.current;
+    ws.seekTo(ratio);
+    setCurrentMs(targetMs);
+    onTimeUpdateRef.current?.(targetMs, { source: 'seek' });
+  };
 
   const togglePlay = () => {
     const ws = wsRef.current;
@@ -333,6 +488,12 @@ export function MeetingWaveformPlayer({
   };
 
   const rate = PLAYBACK_RATES[rateIndex]!;
+  const playbackRatio = totalMs > 0 ? Math.min(1, Math.max(0, currentMs / totalMs)) : 0;
+  const activeRatio = scrubRatio ?? playbackRatio;
+  const showPlayhead = ready && (playing || scrubbing || currentMs > 0);
+  const bubbleRatio = scrubbing ? activeRatio : hoverRatio;
+  const bubbleLeftPct = bubbleRatio !== null ? Math.min(94, Math.max(6, bubbleRatio * 100)) : 0;
+  const bubbleMs = bubbleRatio !== null ? Math.round(bubbleRatio * totalMs) : 0;
 
   return (
     <div className="flex items-center gap-3">
@@ -341,21 +502,79 @@ export function MeetingWaveformPlayer({
         onClick={togglePlay}
         disabled={!ready}
         aria-label={playing ? 'Pause playback' : 'Play recording'}
-        className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-blue-500/12 text-blue-600 transition-colors hover:bg-blue-500/20 disabled:opacity-45 dark:bg-blue-400/15 dark:text-blue-400"
+        className="flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full bg-foreground text-background transition-opacity hover:opacity-90 active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-40"
       >
-        {playing ? <Pause size={14} fill="currentColor" /> : <Play size={14} fill="currentColor" className="translate-x-[0.5px]" />}
+        {playing ? <Pause size={13} fill="currentColor" /> : <Play size={13} fill="currentColor" className="translate-x-[0.5px]" />}
       </button>
 
-      <span className="shrink-0 font-mono text-[12px] tabular-nums text-foreground/60">
-        {formatClock(currentMs)} / {formatClock(totalMs)}
+      <div
+        ref={trackRef}
+        role="slider"
+        tabIndex={ready ? 0 : -1}
+        aria-label="Audio playback position"
+        aria-valuemin={0}
+        aria-valuemax={Math.max(0, totalMs)}
+        aria-valuenow={Math.min(Math.max(0, currentMs), Math.max(0, totalMs))}
+        aria-valuetext={`${formatClock(currentMs)} / ${formatClock(totalMs)}`}
+        onPointerDown={handleTrackPointerDown}
+        onPointerMove={handleTrackPointerMove}
+        onPointerUp={handleTrackPointerUp}
+        onPointerCancel={handleTrackPointerCancel}
+        onLostPointerCapture={handleTrackPointerCancel}
+        onPointerLeave={handleTrackPointerLeave}
+        onKeyDown={handleTrackKeyDown}
+        className={`relative flex h-9 min-w-0 flex-1 select-none items-center touch-none rounded-md outline-none focus-visible:ring-2 focus-visible:ring-foreground/20 ${
+          ready ? (scrubbing ? 'cursor-grabbing' : 'cursor-pointer') : 'cursor-default opacity-60'
+        }`}
+      >
+        <div ref={containerRef} className="pointer-events-none w-full" />
+
+        {ready && hoverRatio !== null && !scrubbing && (
+          <span
+            aria-hidden="true"
+            style={{ left: `${hoverRatio * 100}%` }}
+            className="pointer-events-none absolute top-1/2 h-[24px] w-px -translate-x-1/2 -translate-y-1/2 rounded-full bg-foreground/30"
+          />
+        )}
+
+        {showPlayhead && (
+          <span
+            aria-hidden="true"
+            style={{ left: `${activeRatio * 100}%` }}
+            className="pointer-events-none absolute top-1/2 -translate-x-1/2 -translate-y-1/2"
+          >
+            <span className="block h-[26px] w-[1.5px] rounded-full bg-foreground" />
+            <span
+              className={`absolute top-1/2 left-1/2 size-[7px] -translate-x-1/2 -translate-y-1/2 rounded-full bg-foreground ring-2 ring-white/90 transition-transform dark:ring-zinc-900/90 ${
+                scrubbing ? 'scale-110' : 'scale-100'
+              }`}
+            />
+          </span>
+        )}
+
+        {ready && bubbleRatio !== null && (
+          <span
+            aria-hidden="true"
+            style={{ left: `${bubbleLeftPct}%` }}
+            className="pointer-events-none absolute -top-8 -translate-x-1/2 rounded-md bg-foreground px-1.5 py-0.5 font-mono text-[10.5px] font-medium tabular-nums text-background shadow-xs"
+          >
+            {formatClock(bubbleMs)}
+          </span>
+        )}
+      </div>
+
+      <span className="shrink-0 font-mono text-[11.5px] tabular-nums text-foreground/55">
+        <span className="text-foreground/85">{formatClock(currentMs)}</span>
+        <span className="mx-1 text-foreground/30">/</span>
+        <span>{formatClock(totalMs)}</span>
       </span>
 
-      <div ref={containerRef} className="min-w-0 flex-1 cursor-pointer" />
+      <span aria-hidden="true" className="h-3.5 w-px shrink-0 bg-border/70" />
 
       <button
         type="button"
         onClick={cycleRate}
-        className="inline-flex h-7 shrink-0 items-center justify-center rounded-md border border-black/[0.08] bg-white px-2 font-mono text-[11.5px] font-medium tabular-nums text-foreground/75 transition-colors hover:bg-black/[0.04] dark:border-white/[0.12] dark:bg-zinc-900 dark:hover:bg-white/[0.08]"
+        className="inline-flex h-7 min-w-[38px] shrink-0 cursor-pointer items-center justify-center rounded-full px-2 font-mono text-[11.5px] font-medium tabular-nums text-foreground/65 transition-colors hover:bg-black/[0.05] hover:text-foreground dark:hover:bg-white/[0.08]"
       >
         {rate}x
       </button>

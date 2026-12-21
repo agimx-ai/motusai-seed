@@ -472,6 +472,7 @@ export function Drawer({
       }}
     >
       <DialogContent
+        data-dialog-motion="drawer"
         className={cn(
           'top-0 right-0 bottom-0 left-auto flex h-full w-full max-w-md translate-x-0 translate-y-0 flex-col gap-0 rounded-none border-y-0 border-r-0 border-l p-0 shadow-2xl',
           className,

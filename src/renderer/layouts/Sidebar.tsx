@@ -29,6 +29,7 @@ type SidebarProps = {
   pluginUpdateCount: number;
   experienceTipCount?: number;
   onNavigate: (view: Exclude<View, 'plugin-view'>) => void;
+  onBackFromSettings?: () => void;
   onOpenPlugin: (entry: PluginSidebarEntry) => void;
   onShowPluginUpdates: () => void;
   activeOrganization?: { id: string; name: string } | null;
@@ -55,6 +56,7 @@ export function Sidebar({
   pluginUpdateCount,
   experienceTipCount,
   onNavigate,
+  onBackFromSettings,
   onOpenPlugin,
   onShowPluginUpdates,
   activeOrganization,
@@ -300,6 +302,7 @@ export function Sidebar({
             view={view}
             user={{ name: displayName, avatar }}
             onNavigate={navigate}
+            onBack={onBackFromSettings}
           />
         ) : (
           <>

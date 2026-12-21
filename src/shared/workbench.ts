@@ -196,6 +196,7 @@ export type WorkbenchRuntimeOperation =
       commitMessage?: string;
       adoptedUpstreamCommitId?: string;
       recreate?: boolean;
+      copilot?: import('@motus-ai/seed-sdk/workbench').WorkbenchCopilotConfig | null;
     }
   | { type: 'cloud.local_status'; appId: string }
   | { type: 'cloud.unbind'; appId: string }
@@ -222,6 +223,17 @@ export type WorkbenchRuntimeOperation =
       appId: string;
       webShareMode?: 'off' | 'org' | 'public';
       webDataAccess?: 'read' | 'read_write';
+    }
+  | {
+      type: 'cloud.workmate_mode';
+      appId: string;
+      workmateMode: 'off' | 'org' | 'cross_org';
+    }
+  | {
+      type: 'cloud.copilot_model';
+      appId: string;
+      copilotModelId: string | null;
+      copilotThinking?: string | null;
     }
   | { type: 'cloud.publish_channels'; providerPluginId?: string }
   | { type: 'cloud.channel_publications'; appId: string }

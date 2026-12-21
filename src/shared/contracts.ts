@@ -110,6 +110,7 @@ export type AuthStatus = 'signed_out' | 'authorizing' | 'signed_in' | 'error';
 export type SeedAppNavigationTarget =
   | SeedNavigationTarget
   | { destination: 'meeting'; meetingId?: string }
+  | { destination: 'workmate'; roomId?: string }
   | { destination: 'experience-tips'; tipId: string }
   | { destination: 'shortcuts' }
   | { destination: 'activity' }
@@ -609,6 +610,9 @@ export type SeedEvent =
   | { type: 'obsidian.release.changed' }
   | { type: 'experience.review.changed' }
   | { type: 'org.models.changed' }
+  | { type: 'workmate.changed'; roomId?: string; receiptId?: string }
+  | { type: 'home.changed' }
+  | { type: 'home.navigate'; target: SeedAppNavigationTarget }
   | { type: 'agent.skills.changed' }
   | { type: 'logs.upload.progress'; progress: TerminalLogUploadProgress | null }
   | { type: 'plugin.install.progress'; pluginId: string; progress: PluginInstallProgress }
@@ -765,6 +769,16 @@ export type SeedApi = {
     default_profile_id?: string;
   }): Promise<{ models: BuiltinAgentModelSummary[] }>;
   agentSetMemoryMode(mode: BuiltinAgentMemoryMode): Promise<BuiltinAgentMemoryView>;
+  agentUpsertMemory(input: {
+    content: string;
+    category?: 'preference' | 'fact' | 'convention';
+    layer?: 'identity' | 'principle' | 'recent';
+    status?: 'proposed' | 'confirmed';
+    locked?: boolean;
+    expires_at?: string | null;
+  }): Promise<BuiltinAgentMemoryView>;
+  agentConfirmMemory(id: string, expectedRevision: number): Promise<BuiltinAgentMemoryView>;
+  agentRejectMemory(id: string, expectedRevision: number): Promise<BuiltinAgentMemoryView>;
   agentRemoveMemory(id: string, expectedRevision: number): Promise<BuiltinAgentMemoryView>;
   agentClearMemory(expectedRevision: number): Promise<BuiltinAgentMemoryView>;
   agentRemoveSkill(id: string): Promise<{ skills: BuiltinAgentSkillSummary[] }>;
@@ -938,6 +952,123 @@ export type SeedApi = {
   meetingDeleteOwnVoiceprint(): Promise<MeetingVoiceprintState>;
   meetingSetOverlayMode(mode: MeetingOverlayMode): Promise<MeetingOverlayState>;
   meetingShowMainWindow(): Promise<void>;
+  homeBriefing(): Promise<import('./home-contracts').HomeBriefingSnapshot>;
+  homeSignalAction(input: import('./home-contracts').HomeSignalActionInput): Promise<{ ok: boolean }>;
+  homeRecordEvent(input: import('./home-contracts').HomeBehaviorEventInput): Promise<{ ok: boolean }>;
+  homeConsolidateMemory(): Promise<{ proposed_count: number; memory: BuiltinAgentMemoryView }>;
+  homePersonalRun(input: {
+    prompt: string;
+    sessionId?: string;
+    model?: string;
+    thinking?: string;
+  }): Promise<{
+    run_id: string;
+    session_id: string;
+    status: import('./agent-runtime').BuiltinAgentRunState['status'];
+  }>;
+  homePersonalPoll(input: {
+    runId: string;
+    after?: number;
+    waitMs?: number;
+  }): Promise<{
+    run: import('./agent-runtime').BuiltinAgentRunState;
+    events: import('./agent-runtime').BuiltinAgentRunEvent[];
+    next_cursor: number;
+  }>;
+  homePersonalCancel(runId: string): Promise<import('./agent-runtime').BuiltinAgentRunState>;
+  homePersonalAnswerQuestion(input: {
+    runId: string;
+    questionId: string;
+    answers: import('./agent-runtime').BuiltinAgentQuestionResponseItem[];
+    skipped?: boolean;
+    model?: string;
+    thinking?: string;
+  }): Promise<{ ok: true; resumed_run_id?: string }>;
+  homePersonalResolveApproval(input: {
+    runId: string;
+    approvalId: string;
+    allowed: boolean;
+  }): Promise<{ ok: true }>;
+  homeAutomationsList(): Promise<{
+    tasks: import('./home-contracts').PersonalAutomationTask[];
+    runs: import('./home-contracts').PersonalAutomationRun[];
+  }>;
+  homeAutomationsCreate(
+    input: import('./home-contracts').PersonalAutomationCreateInput,
+  ): Promise<import('./home-contracts').PersonalAutomationTask>;
+  homeAutomationsUpdate(
+    taskId: string,
+    patch: import('./home-contracts').PersonalAutomationUpdateInput,
+  ): Promise<import('./home-contracts').PersonalAutomationTask>;
+  homeAutomationsDelete(taskId: string): Promise<{ ok: true }>;
+  homeAutomationsRunNow(taskId: string): Promise<import('./home-contracts').PersonalAutomationRun>;
+  workmateUpsertShareCard(input: {
+    orgId?: string;
+    workbenchId: string;
+    workbenchTitle: string;
+    workbenchIcon?: string | null;
+    scope: import('./workmate-contracts').WorkmatePublishMode;
+  }): Promise<import('./workmate-contracts').WorkmateShareCard | null>;
+  workmateResolveShareCard(code: string): Promise<import('./workmate-contracts').WorkmateShareCard>;
+  workmateDirectory(): Promise<import('./workmate-contracts').WorkmateDirectory>;
+  workmateListRooms(input?: {
+    scope?: 'all' | import('./workmate-contracts').WorkmateRoomScope;
+    q?: string;
+  }): Promise<import('./workmate-contracts').WorkmateRoom[]>;
+  workmateCreateRoom(input: {
+    title?: string;
+    subtitle?: string;
+    memberUserIds?: string[];
+    shareCodes?: string[];
+  }): Promise<import('./workmate-contracts').WorkmateRoomDetail>;
+  workmateGetRoom(roomId: string): Promise<import('./workmate-contracts').WorkmateRoomDetail>;
+  workmateRenameRoom(
+    roomId: string,
+    title: string,
+  ): Promise<import('./workmate-contracts').WorkmateRoomDetail>;
+  workmateDeleteRoom(roomId: string): Promise<{ action: 'deleted' | 'left'; room_id: string }>;
+  workmateAddMembers(
+    roomId: string,
+    input: { memberUserIds?: string[]; shareCodes?: string[] },
+  ): Promise<import('./workmate-contracts').WorkmateRoomDetail>;
+  workmateMarkRead(roomId: string, seq?: number): Promise<{ last_read_seq: number }>;
+  workmateUploadAttachment(
+    roomId: string,
+    input: { filename: string; mimeType: string; dataBase64: string },
+  ): Promise<import('./workmate-contracts').WorkmateAttachment>;
+  workmateReadAttachment(
+    roomId: string,
+    attachmentId: string,
+  ): Promise<{ mimeType: string; dataBase64: string }>;
+  workmateSaveAttachment(
+    roomId: string,
+    attachmentId: string,
+    filename: string,
+  ): Promise<{ saved: boolean; filePath?: string }>;
+  workmateSendMessage(
+    roomId: string,
+    input: {
+      body: string;
+      mentions?: import('./workmate-contracts').WorkmateMention[];
+      attachmentIds?: string[];
+      clientMsgId?: string;
+    },
+  ): Promise<{ message: import('./workmate-contracts').WorkmateMessage; deduplicated: boolean }>;
+  workmatePendingReceipts(): Promise<import('./workmate-contracts').WorkmateReceipt[]>;
+  workmateDecideReceipt(
+    receiptId: string,
+    input: { status: 'accepted' | 'deferred' | 'rejected'; note?: string },
+  ): Promise<{
+    receipt: import('./workmate-contracts').WorkmateReceipt;
+    message: import('./workmate-contracts').WorkmateMessage;
+  }>;
+  workmateRevokeReceipt(
+    receiptId: string,
+    reason?: string,
+  ): Promise<{
+    receipt: import('./workmate-contracts').WorkmateReceipt;
+    message: import('./workmate-contracts').WorkmateMessage;
+  }>;
   subscribe(listener: (event: SeedEvent) => void): () => void;
 };
 
@@ -1040,6 +1171,9 @@ export const ipcChannels = {
   agentSaveDualModelRouting: 'seed:agent:save-dual-model-routing',
   agentSaveCustomModels: 'seed:agent:save-custom-models',
   agentSetMemoryMode: 'seed:agent:set-memory-mode',
+  agentUpsertMemory: 'seed:agent:upsert-memory',
+  agentConfirmMemory: 'seed:agent:confirm-memory',
+  agentRejectMemory: 'seed:agent:reject-memory',
   agentRemoveMemory: 'seed:agent:remove-memory',
   agentClearMemory: 'seed:agent:clear-memory',
   agentRemoveSkill: 'seed:agent:remove-skill',
@@ -1092,6 +1226,37 @@ export const ipcChannels = {
   meetingDeleteOwnVoiceprint: 'seed:meeting:delete-own-voiceprint',
   meetingSetOverlayMode: 'seed:meeting:set-overlay-mode',
   meetingShowMainWindow: 'seed:meeting:show-main-window',
+  homeBriefing: 'seed:home:briefing',
+  homeSignalAction: 'seed:home:signal-action',
+  homeRecordEvent: 'seed:home:record-event',
+  homeConsolidateMemory: 'seed:home:consolidate-memory',
+  homePersonalRun: 'seed:home:personal-run',
+  homePersonalPoll: 'seed:home:personal-poll',
+  homePersonalCancel: 'seed:home:personal-cancel',
+  homePersonalAnswerQuestion: 'seed:home:personal-answer-question',
+  homePersonalResolveApproval: 'seed:home:personal-resolve-approval',
+  homeAutomationsList: 'seed:home:automations-list',
+  homeAutomationsCreate: 'seed:home:automations-create',
+  homeAutomationsUpdate: 'seed:home:automations-update',
+  homeAutomationsDelete: 'seed:home:automations-delete',
+  homeAutomationsRunNow: 'seed:home:automations-run-now',
+  workmateUpsertShareCard: 'seed:workmate:upsert-share-card',
+  workmateResolveShareCard: 'seed:workmate:resolve-share-card',
+  workmateDirectory: 'seed:workmate:directory',
+  workmateListRooms: 'seed:workmate:list-rooms',
+  workmateCreateRoom: 'seed:workmate:create-room',
+  workmateGetRoom: 'seed:workmate:get-room',
+  workmateRenameRoom: 'seed:workmate:rename-room',
+  workmateDeleteRoom: 'seed:workmate:delete-room',
+  workmateAddMembers: 'seed:workmate:add-members',
+  workmateMarkRead: 'seed:workmate:mark-read',
+  workmateUploadAttachment: 'seed:workmate:upload-attachment',
+  workmateReadAttachment: 'seed:workmate:read-attachment',
+  workmateSaveAttachment: 'seed:workmate:save-attachment',
+  workmateSendMessage: 'seed:workmate:send-message',
+  workmatePendingReceipts: 'seed:workmate:pending-receipts',
+  workmateDecideReceipt: 'seed:workmate:decide-receipt',
+  workmateRevokeReceipt: 'seed:workmate:revoke-receipt',
   windowEditAction: 'seed:window:edit-action',
   windowMinimize: 'seed:window:minimize',
   windowCopyText: 'seed:window:copy-text',

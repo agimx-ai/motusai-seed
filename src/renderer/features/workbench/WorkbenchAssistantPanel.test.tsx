@@ -2030,10 +2030,12 @@ describe('WorkbenchAssistantPanel dual-mode layout', () => {
     const userMsgBubble = await screen.findByText('你好');
     const centeredInnerColumn = userMsgBubble.closest('.max-w-\\[clamp\\(560px\\,62cqi\\,740px\\)\\]');
     expect(centeredInnerColumn).not.toBeNull();
-    // Centered message column must not add inner px-6 inside max-w (px-6 belongs on the outer scroll content)
+    // Centered message column keeps px-2 inner inset while outer scroll content uses px-4 + symmetric scrollbar gutter
+    expect(centeredInnerColumn?.className).toContain('px-2');
     expect(centeredInnerColumn?.className).not.toContain('px-6');
-    const centeredScrollContainer = centeredInnerColumn?.parentElement;
-    expect(centeredScrollContainer?.className).toContain('px-6');
+    const centeredScrollContainer = centeredInnerColumn?.closest('.overflow-y-auto');
+    expect(centeredScrollContainer?.className).toContain('px-4');
+    expect(centeredScrollContainer?.className).toContain('[scrollbar-gutter:stable_both-edges]');
     expect(centeredScrollContainer?.className).not.toContain('px-3');
 
     centered.unmount();
@@ -2055,7 +2057,7 @@ describe('WorkbenchAssistantPanel dual-mode layout', () => {
     const dockedText = await screen.findByText('你好');
     const dockedScroll = dockedText.closest('.overflow-y-auto');
     expect(dockedScroll?.className).toContain('px-3');
-    const footerWrapper = docked.container.querySelector('aside > div:last-child');
+    const footerWrapper = docked.container.querySelector('[data-slot="conversation-footer"]');
     expect(footerWrapper?.className).toContain('px-3');
   });
 

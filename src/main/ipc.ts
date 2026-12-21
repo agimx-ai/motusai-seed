@@ -235,6 +235,34 @@ export function registerIpc(runtime: SeedRuntime) {
   handle(ipcChannels.agentSetMemoryMode, (_event, mode) =>
     runtime.callBuiltinAgent({ type: 'memory.set_mode', mode: z.enum(['manual', 'read_only', 'off']).parse(mode) }),
   );
+  handle(ipcChannels.agentUpsertMemory, (_event, input) => {
+    const parsed = z
+      .object({
+        content: z.string().min(1).max(2000),
+        category: z.enum(['preference', 'fact', 'convention']).optional(),
+        layer: z.enum(['identity', 'principle', 'recent']).optional(),
+        status: z.enum(['proposed', 'confirmed']).optional(),
+        locked: z.boolean().optional(),
+        expires_at: z.string().nullable().optional(),
+      })
+      .strict()
+      .parse(input);
+    return runtime.callBuiltinAgent({ type: 'memory.upsert', ...parsed, source: { kind: 'management' } });
+  });
+  handle(ipcChannels.agentConfirmMemory, (_event, id, expectedRevision) =>
+    runtime.callBuiltinAgent({
+      type: 'memory.confirm',
+      id: z.string().uuid().parse(id),
+      expected_revision: z.number().int().min(0).parse(expectedRevision),
+    }),
+  );
+  handle(ipcChannels.agentRejectMemory, (_event, id, expectedRevision) =>
+    runtime.callBuiltinAgent({
+      type: 'memory.reject',
+      id: z.string().uuid().parse(id),
+      expected_revision: z.number().int().min(0).parse(expectedRevision),
+    }),
+  );
   handle(ipcChannels.agentRemoveMemory, (_event, id, expectedRevision) =>
     runtime.callBuiltinAgent({
       type: 'memory.remove',
@@ -645,6 +673,266 @@ export function registerIpc(runtime: SeedRuntime) {
     runtime.meetingSetOverlayMode(z.enum(['pill', 'ball']).parse(mode)),
   );
   handle(ipcChannels.meetingShowMainWindow, () => runtime.meetingShowMainWindow());
+  handle(ipcChannels.homeBriefing, () => runtime.homeBriefing());
+  handle(ipcChannels.homeSignalAction, (_event, input) => {
+    const parsed = z
+      .object({
+        signal_id: z.string().min(1).max(240),
+        source_kind: z.enum(['provider', 'meeting', 'workmate', 'automation', 'local']),
+        provider_plugin_id: z.string().max(160).optional(),
+        action_id: z.string().min(1).max(80),
+        option_id: z.string().max(80).optional(),
+        note: z.string().max(2000).optional(),
+        label: z.string().max(160).optional(),
+      })
+      .strict()
+      .parse(input);
+    return runtime.homeSignalAction(parsed);
+  });
+  handle(ipcChannels.homePersonalRun, (_event, input) => {
+    const parsed = z
+      .object({
+        prompt: z.string().trim().min(1).max(20_000),
+        sessionId: z.string().max(160).optional(),
+        model: z.string().max(160).optional(),
+        thinking: z.string().max(32).optional(),
+      })
+      .strict()
+      .parse(input);
+    return runtime.homePersonalRun(parsed);
+  });
+  handle(ipcChannels.homePersonalPoll, (_event, input) => {
+    const parsed = z
+      .object({
+        runId: z.string().min(1).max(160),
+        after: z.number().int().min(0).optional(),
+        waitMs: z.number().int().min(0).max(30_000).optional(),
+      })
+      .strict()
+      .parse(input);
+    return runtime.homePersonalPoll(parsed);
+  });
+  handle(ipcChannels.homePersonalCancel, (_event, runId) =>
+    runtime.homePersonalCancel(z.string().min(1).max(160).parse(runId)),
+  );
+  handle(ipcChannels.homePersonalAnswerQuestion, (_event, input) => {
+    const parsed = z
+      .object({
+        runId: z.string().min(1).max(160),
+        questionId: z.string().min(1).max(160),
+        answers: z
+          .array(
+            z.object({
+              question_id: z.string().min(1).max(160),
+              question: z.string().max(1000),
+              selected: z.array(z.string().max(400)).max(20),
+              other: z.string().max(2000).optional(),
+            }),
+          )
+          .max(10),
+        skipped: z.boolean().optional(),
+        model: z.string().max(160).optional(),
+        thinking: z.string().max(32).optional(),
+      })
+      .strict()
+      .parse(input);
+    return runtime.homePersonalAnswerQuestion(parsed);
+  });
+  handle(ipcChannels.homePersonalResolveApproval, (_event, input) => {
+    const parsed = z
+      .object({
+        runId: z.string().min(1).max(160),
+        approvalId: z.string().min(1).max(160),
+        allowed: z.boolean(),
+      })
+      .strict()
+      .parse(input);
+    return runtime.homePersonalResolveApproval(parsed);
+  });
+  handle(ipcChannels.homeAutomationsList, () => runtime.homeAutomationsList());
+  handle(ipcChannels.homeAutomationsCreate, (_event, input) => {
+    const parsed = z
+      .object({
+        title: z.string().trim().min(1).max(120),
+        prompt: z.string().trim().min(1).max(4000),
+        kind: z.enum(['cron', 'once', 'heartbeat']),
+        cron_expr: z.string().max(120).nullable().optional(),
+        run_at: z.string().max(80).nullable().optional(),
+        enabled: z.boolean().optional(),
+      })
+      .strict()
+      .parse(input);
+    return runtime.homeAutomationsCreate(parsed);
+  });
+  handle(ipcChannels.homeAutomationsUpdate, (_event, taskId, patch) => {
+    const id = z.string().min(1).max(160).parse(taskId);
+    const parsed = z
+      .object({
+        title: z.string().trim().min(1).max(120).optional(),
+        prompt: z.string().trim().min(1).max(4000).optional(),
+        cron_expr: z.string().max(120).nullable().optional(),
+        run_at: z.string().max(80).nullable().optional(),
+        enabled: z.boolean().optional(),
+      })
+      .strict()
+      .parse(patch);
+    return runtime.homeAutomationsUpdate(id, parsed);
+  });
+  handle(ipcChannels.homeAutomationsDelete, (_event, taskId) =>
+    runtime.homeAutomationsDelete(z.string().min(1).max(160).parse(taskId)),
+  );
+  handle(ipcChannels.homeAutomationsRunNow, (_event, taskId) =>
+    runtime.homeAutomationsRunNow(z.string().min(1).max(160).parse(taskId)),
+  );
+  handle(ipcChannels.workmateUpsertShareCard, (_event, input) => {
+    const parsed = z
+      .object({
+        orgId: z.string().max(160).optional(),
+        workbenchId: z.string().min(1).max(160),
+        workbenchTitle: z.string().min(1).max(240),
+        workbenchIcon: z.string().trim().max(64).nullable().optional(),
+        scope: z.enum(['off', 'org', 'cross_org']),
+      })
+      .strict()
+      .parse(input);
+    return runtime.workmateUpsertShareCard(parsed);
+  });
+  handle(ipcChannels.workmateResolveShareCard, (_event, code) => {
+    const parsed = z.string().trim().min(4).max(32).safeParse(code);
+    if (!parsed.success) {
+      throw new Error('请输入完整的邀请码');
+    }
+    return runtime.workmateResolveShareCard(parsed.data);
+  });
+  handle(ipcChannels.workmateDirectory, () => runtime.workmateDirectory());
+  handle(ipcChannels.workmateListRooms, (_event, input) => {
+    const parsed = z
+      .object({
+        scope: z.enum(['all', 'internal', 'cross_org']).optional(),
+        q: z.string().max(120).optional(),
+      })
+      .optional()
+      .parse(input);
+    return runtime.workmateListRooms(parsed);
+  });
+  handle(ipcChannels.workmateCreateRoom, (_event, input) => {
+    const parsed = z
+      .object({
+        title: z.string().max(240).optional(),
+        subtitle: z.string().max(240).optional(),
+        memberUserIds: z.array(z.string().max(160)).max(50).optional(),
+        shareCodes: z.array(z.string().max(32)).max(20).optional(),
+      })
+      .strict()
+      .parse(input ?? {});
+    return runtime.workmateCreateRoom(parsed);
+  });
+  handle(ipcChannels.workmateGetRoom, (_event, roomId) =>
+    runtime.workmateGetRoom(z.string().min(1).max(160).parse(roomId)),
+  );
+  handle(ipcChannels.workmateRenameRoom, (_event, roomId, title) =>
+    runtime.workmateRenameRoom(
+      z.string().min(1).max(160).parse(roomId),
+      z.string().trim().min(1).max(80).parse(title),
+    ),
+  );
+  handle(ipcChannels.workmateDeleteRoom, (_event, roomId) =>
+    runtime.workmateDeleteRoom(z.string().min(1).max(160).parse(roomId)),
+  );
+  handle(ipcChannels.workmateAddMembers, (_event, roomId, input) => {
+    const parsed = z
+      .object({
+        memberUserIds: z.array(z.string().max(160)).max(50).optional(),
+        shareCodes: z.array(z.string().max(32)).max(20).optional(),
+      })
+      .strict()
+      .parse(input ?? {});
+    return runtime.workmateAddMembers(z.string().min(1).max(160).parse(roomId), parsed);
+  });
+  handle(ipcChannels.workmateMarkRead, (_event, roomId, seq) =>
+    runtime.workmateMarkRead(
+      z.string().min(1).max(160).parse(roomId),
+      z.number().int().min(0).optional().parse(seq),
+    ),
+  );
+  handle(ipcChannels.workmateUploadAttachment, (_event, roomId, input) => {
+    const parsed = z
+      .object({
+        filename: z.string().min(1).max(255),
+        mimeType: z.string().min(1).max(160),
+        dataBase64: z.string().min(1).max(22 * 1024 * 1024),
+      })
+      .strict()
+      .parse(input ?? {});
+    return runtime.workmateUploadAttachment(z.string().min(1).max(160).parse(roomId), parsed);
+  });
+  handle(ipcChannels.workmateReadAttachment, (_event, roomId, attachmentId) =>
+    runtime.workmateReadAttachment(
+      z.string().min(1).max(160).parse(roomId),
+      z.string().min(1).max(160).parse(attachmentId),
+    ),
+  );
+  handle(ipcChannels.workmateSaveAttachment, (_event, roomId, attachmentId, filename) =>
+    runtime.workmateSaveAttachment(
+      z.string().min(1).max(160).parse(roomId),
+      z.string().min(1).max(160).parse(attachmentId),
+      z.string().min(1).max(255).parse(filename),
+    ),
+  );
+  handle(ipcChannels.workmateSendMessage, (_event, roomId, input) => {
+    const parsed = z
+      .object({
+        body: z.string().trim().max(8000).default(''),
+        clientMsgId: z.string().max(120).optional(),
+        mentions: z
+          .array(
+            z.object({
+              kind: z.enum(['user', 'workbench']),
+              id: z.string().min(1).max(160),
+              label: z.string().min(1).max(200),
+            }),
+          )
+          .max(20)
+          .optional(),
+        attachmentIds: z.array(z.string().min(1).max(160)).max(6).optional(),
+      })
+      .strict()
+      .refine((v) => v.body.length > 0 || (v.attachmentIds?.length ?? 0) > 0, {
+        message: '消息内容或附件不能同时为空',
+      })
+      .parse(input ?? {});
+    return runtime.workmateSendMessage(z.string().min(1).max(160).parse(roomId), parsed);
+  });
+  handle(ipcChannels.workmatePendingReceipts, () => runtime.workmatePendingReceipts());
+  handle(ipcChannels.workmateDecideReceipt, (_event, receiptId, input) => {
+    const parsed = z
+      .object({
+        status: z.enum(['accepted', 'deferred', 'rejected']),
+        note: z.string().max(2000).optional(),
+      })
+      .strict()
+      .parse(input ?? {});
+    return runtime.workmateDecideReceipt(z.string().min(1).max(160).parse(receiptId), parsed);
+  });
+  handle(ipcChannels.workmateRevokeReceipt, (_event, receiptId, reason) =>
+    runtime.workmateRevokeReceipt(
+      z.string().min(1).max(160).parse(receiptId),
+      z.string().max(1000).optional().parse(reason),
+    ),
+  );
+  handle(ipcChannels.homeRecordEvent, (_event, input) => {
+    const parsed = z
+      .object({
+        kind: z.enum(['signal.dismissed', 'signal.resolved', 'signal.action', 'workbench.opened', 'home.chat_prompt']),
+        pattern_key: z.string().min(1).max(120),
+        label: z.string().min(1).max(120),
+        metadata: z.record(z.string(), z.unknown()).optional(),
+      })
+      .strict()
+      .parse(input);
+    return runtime.homeRecordEvent(parsed);
+  });
+  handle(ipcChannels.homeConsolidateMemory, () => runtime.homeConsolidateMemory());
 
   // Overlay window dedicated channels
   handle('seed:meeting-overlay:get-state', () => runtime.meetingOverlayGetState());

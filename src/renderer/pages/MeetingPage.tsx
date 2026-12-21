@@ -1,5 +1,6 @@
 import { toast } from '@motus-ai/seed-sdk';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useReducedMotion } from '@motus-ai/seed-sdk/react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { SeedEvent } from '../../shared/contracts';
 import type {
@@ -19,8 +20,13 @@ type MeetingPageProps = {
   onOpenPlugin?: (pluginId?: string) => void;
 };
 
+function computeSummaryWidth(containerWidth: number): number {
+  return Math.round(Math.min(560, Math.max(320, containerWidth * 0.46)));
+}
+
 export function MeetingPage({ onHeaderChange, onOpenPlugin }: MeetingPageProps = {}) {
   const { t } = useTranslation();
+  const reducedMotion = useReducedMotion();
   const [liveSnapshot, setLiveSnapshot] = useState<MeetingLiveSnapshot | null>(null);
   const [history, setHistory] = useState<MeetingRecord[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
@@ -28,7 +34,11 @@ export function MeetingPage({ onHeaderChange, onOpenPlugin }: MeetingPageProps =
   const [audioUrl, setAudioUrl] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [exportingTargetKey, setExportingTargetKey] = useState<string | null>(null);
-  const [rightCollapsed, setRightCollapsed] = useState(false);
+  const [summaryWidth, setSummaryWidth] = useState(440);
+  const [drawerEntered, setDrawerEntered] = useState(false);
+  const [drawerAnimating, setDrawerAnimating] = useState(false);
+  const splitContainerRef = useRef<HTMLDivElement>(null);
+  const prevDrawerVisibleRef = useRef(false);
   const audioLevelRef = useRef(0);
   const selectedIdRef = useRef<string | null>(null);
   selectedIdRef.current = selectedDetail?.meeting.id ?? null;
@@ -152,12 +162,57 @@ export function MeetingPage({ onHeaderChange, onOpenPlugin }: MeetingPageProps =
       (activeOrSelected.meeting.status === 'recording' || activeOrSelected.meeting.status === 'paused'),
   );
   const showSummaryPane = Boolean(activeOrSelected && !isLiveSession);
+  const drawerVisible = showSummaryPane && (reducedMotion || drawerEntered);
+
+  useLayoutEffect(() => {
+    const el = splitContainerRef.current;
+    if (!el || !activeOrSelected) return;
+    const sync = () => {
+      if (el.clientWidth > 0) {
+        setSummaryWidth(computeSummaryWidth(el.clientWidth));
+      }
+    };
+    sync();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(sync);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [Boolean(activeOrSelected)]);
 
   useEffect(() => {
-    if (showSummaryPane) {
-      setRightCollapsed(false);
+    if (!showSummaryPane) {
+      setDrawerEntered(false);
+      return;
     }
-  }, [activeOrSelected?.meeting.id, showSummaryPane]);
+    if (reducedMotion) {
+      setDrawerEntered(true);
+      return;
+    }
+    let raf1 = 0;
+    let raf2 = 0;
+    raf1 = window.requestAnimationFrame(() => {
+      raf2 = window.requestAnimationFrame(() => {
+        setDrawerEntered(true);
+      });
+    });
+    return () => {
+      if (raf1) window.cancelAnimationFrame(raf1);
+      if (raf2) window.cancelAnimationFrame(raf2);
+    };
+  }, [showSummaryPane, reducedMotion]);
+
+  useEffect(() => {
+    if (reducedMotion) {
+      prevDrawerVisibleRef.current = drawerVisible;
+      setDrawerAnimating(false);
+      return;
+    }
+    if (prevDrawerVisibleRef.current === drawerVisible) return;
+    prevDrawerVisibleRef.current = drawerVisible;
+    setDrawerAnimating(true);
+    const timer = window.setTimeout(() => setDrawerAnimating(false), 340);
+    return () => window.clearTimeout(timer);
+  }, [drawerVisible, reducedMotion]);
 
   useEffect(() => {
     if (activeOrSelected) {
@@ -198,9 +253,9 @@ export function MeetingPage({ onHeaderChange, onOpenPlugin }: MeetingPageProps =
   };
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col bg-[var(--seed-canvas-bg)]">
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-[var(--seed-canvas-bg)]">
       {!activeOrSelected ? (
-        <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden overflow-y-auto">
           <MeetingHomeBar
             busy={busy}
             hasActiveMeeting={hasActiveMeeting}
@@ -228,7 +283,7 @@ export function MeetingPage({ onHeaderChange, onOpenPlugin }: MeetingPageProps =
           />
         </div>
       ) : (
-        <div className="flex min-h-0 flex-1 overflow-hidden">
+        <div ref={splitContainerRef} className="flex min-h-0 flex-1 overflow-hidden">
           <MeetingRecorderPane
             detail={activeOrSelected}
             singlePane={!showSummaryPane}
@@ -318,65 +373,95 @@ export function MeetingPage({ onHeaderChange, onOpenPlugin }: MeetingPageProps =
             }}
           />
 
-          {showSummaryPane && (
-            <MeetingSummaryPane
-              detail={activeOrSelected}
-              summarizing={summarizing}
-              exporters={exporters}
-              exportingTargetKey={exportingTargetKey}
-              preferredExportTarget={settings.preferredExportTarget}
-              collapsed={rightCollapsed}
-              onToggleCollapse={() => setRightCollapsed((c) => !c)}
-              onUpdateSummary={(summary) => {
-                void window.motusSeed
-                  .meetingUpdate({ id: activeOrSelected.meeting.id, summary })
-                  .then((updated) => {
-                    if (updated) setSelectedDetail(updated);
-                  })
-                  .catch((err) => toast.error(userFacingErrorMessage(err)));
+          <div
+            data-slot="meeting-summary-drawer"
+            aria-hidden={!drawerVisible}
+            inert={!drawerVisible ? true : undefined}
+            className={
+              drawerVisible
+                ? 'flex h-full min-h-0 shrink-0 overflow-hidden'
+                : 'pointer-events-none flex h-full min-h-0 shrink-0 overflow-hidden'
+            }
+            style={{
+              width: drawerVisible ? `${summaryWidth}px` : '0px',
+              transition:
+                drawerAnimating && !reducedMotion
+                  ? 'width 300ms cubic-bezier(0.22, 1, 0.36, 1)'
+                  : 'none',
+            }}
+          >
+            <div
+              data-slot="meeting-summary-drawer-inner"
+              className="flex h-full min-h-0 shrink-0"
+              style={{
+                width: `${summaryWidth}px`,
+                opacity: drawerVisible ? 1 : 0,
+                transform: drawerVisible ? 'translate3d(0, 0, 0)' : 'translate3d(20px, 0, 0)',
+                transition:
+                  drawerAnimating && !reducedMotion
+                    ? 'transform 260ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms ease-out'
+                    : 'none',
               }}
-              onGenerateSummary={() => {
-                void window.motusSeed
-                  .meetingSummarize(activeOrSelected.meeting.id)
-                  .then((updated) => {
-                    if (updated) setSelectedDetail(updated);
-                  })
-                  .catch((err) => toast.error(userFacingErrorMessage(err)));
-              }}
-              onExportToPlugin={(targetKey) => {
-                const target = exporters.find((item) => item.target_key === targetKey);
-                setExportingTargetKey(targetKey);
-                void window.motusSeed
-                  .meetingExportToPlugin({ meetingId: activeOrSelected.meeting.id, targetKey })
-                  .then((updated) => {
-                    if (updated) setSelectedDetail(updated);
-                    toast.success(t('meeting.export.exportedTo', { target: target?.label ?? targetKey }));
-                  })
-                  .catch((err) => toast.error(userFacingErrorMessage(err)))
-                  .finally(() => setExportingTargetKey(null));
-              }}
-              onExportMarkdown={() => {
-                void window.motusSeed
-                  .meetingExportMarkdownFile(activeOrSelected.meeting.id)
-                  .then((result) => {
-                    if (result) toast.success(t('meeting.export.exportedMarkdown'));
-                  })
-                  .catch((err) => toast.error(userFacingErrorMessage(err)));
-              }}
-              onSelectExportTarget={(target) => {
-                void window.motusSeed
-                  .meetingUpdateSettings({ preferredExportTarget: target })
-                  .catch(() => undefined);
-              }}
-              onOpenExternalUrl={(url) => {
-                void window.motusSeed.meetingOpenExternalUrl(url).catch((err) => toast.error(userFacingErrorMessage(err)));
-              }}
-              onRevealFile={(path) => {
-                void window.motusSeed.meetingRevealFile(path).catch((err) => toast.error(userFacingErrorMessage(err)));
-              }}
-              onOpenPlugin={(pluginId) => onOpenPlugin?.(pluginId)}
-            />
-          )}
+            >
+              {showSummaryPane && (
+                <MeetingSummaryPane
+                  detail={activeOrSelected}
+                  summarizing={summarizing}
+                  exporters={exporters}
+                  exportingTargetKey={exportingTargetKey}
+                  preferredExportTarget={settings.preferredExportTarget}
+                  onUpdateSummary={(summary) => {
+                    void window.motusSeed
+                      .meetingUpdate({ id: activeOrSelected.meeting.id, summary })
+                      .then((updated) => {
+                        if (updated) setSelectedDetail(updated);
+                      })
+                      .catch((err) => toast.error(userFacingErrorMessage(err)));
+                  }}
+                  onGenerateSummary={() => {
+                    void window.motusSeed
+                      .meetingSummarize(activeOrSelected.meeting.id)
+                      .then((updated) => {
+                        if (updated) setSelectedDetail(updated);
+                      })
+                      .catch((err) => toast.error(userFacingErrorMessage(err)));
+                  }}
+                  onExportToPlugin={(targetKey) => {
+                    const target = exporters.find((item) => item.target_key === targetKey);
+                    setExportingTargetKey(targetKey);
+                    void window.motusSeed
+                      .meetingExportToPlugin({ meetingId: activeOrSelected.meeting.id, targetKey })
+                      .then((updated) => {
+                        if (updated) setSelectedDetail(updated);
+                        toast.success(t('meeting.export.exportedTo', { target: target?.label ?? targetKey }));
+                      })
+                      .catch((err) => toast.error(userFacingErrorMessage(err)))
+                      .finally(() => setExportingTargetKey(null));
+                  }}
+                  onExportMarkdown={() => {
+                    void window.motusSeed
+                      .meetingExportMarkdownFile(activeOrSelected.meeting.id)
+                      .then((result) => {
+                        if (result) toast.success(t('meeting.export.exportedMarkdown'));
+                      })
+                      .catch((err) => toast.error(userFacingErrorMessage(err)));
+                  }}
+                  onSelectExportTarget={(target) => {
+                    void window.motusSeed
+                      .meetingUpdateSettings({ preferredExportTarget: target })
+                      .catch(() => undefined);
+                  }}
+                  onOpenExternalUrl={(url) => {
+                    void window.motusSeed.meetingOpenExternalUrl(url).catch((err) => toast.error(userFacingErrorMessage(err)));
+                  }}
+                  onRevealFile={(path) => {
+                    void window.motusSeed.meetingRevealFile(path).catch((err) => toast.error(userFacingErrorMessage(err)));
+                  }}
+                  onOpenPlugin={(pluginId) => onOpenPlugin?.(pluginId)}
+                />
+              )}
+            </div>
+          </div>
         </div>
       )}
     </div>

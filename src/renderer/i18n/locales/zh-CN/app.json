@@ -220,6 +220,8 @@
     "overview": "伙伴",
     "newWorkbench": "新工作台",
     "workbench": "工作台",
+    "home": "小黑",
+    "workmate": "搭子",
     "meeting": "面聊",
     "agent": "智能体",
     "externalAgents": "集成",
@@ -703,7 +705,7 @@
     "shortcutActions": {
       "voiceInput": {
         "title": "工作台语音输入",
-        "description": "开始或结束语音识别并填入输入框（编辑态与使用态均可用）"
+        "description": "在工作台开始或结束语音识别，在「小黑」触发语音交办"
       },
       "toggleEditMode": {
         "title": "切换编辑 / 使用态",
@@ -1643,6 +1645,7 @@
       "speaking": "正在识别…",
       "noTranscriptYet": "等待语音输入…",
       "jumpToLatest": "回到最新位置",
+      "followPlayback": "回到播放位置",
       "lowDiskWarning": "磁盘剩余空间不足，原音音频可能无法完整保留。",
       "speakerSuggestion": "识别到 {{name}} 可能是说话人 {{index}}",
       "renameSpeaker": "修改说话人名称",
@@ -1669,6 +1672,7 @@
     "export": {
       "copy": "复制纪要",
       "copied": "已复制",
+      "copyFailed": "复制失败，请重试",
       "exportMarkdown": "导出 Markdown",
       "exportedMarkdown": "已导出 Markdown 文件",
       "exportToTarget": "转存到 {{target}}",
@@ -1683,6 +1687,78 @@
       "retry": "重试转存",
       "synced": "已转存",
       "failed": "转存失败"
+    }
+  },
+  "home": {
+    "mascotLabel": "小黑主动助手",
+    "greeting": "你好，我是小黑",
+    "greetingWithName": "你好，{{name}}",
+    "loading": "加载中…",
+    "loadingBriefing": "正在汇总今日工作台信号与本地待办…",
+    "refresh": "刷新",
+    "close": "关闭",
+    "send": "发送",
+    "askPlaceholder": "问问小黑今天最该先处理什么…",
+    "tierExecutive": "决策视角",
+    "tierManager": "管理视角",
+    "tierSpecialist": "执行视角",
+    "allClearTitle": "今日清朗，一切平稳",
+    "allClearDesc": "暂无跨工作台冲突或待处理事项，你可以直接打开工作台或和小黑聊聊。",
+    "collisionsTitle": "检测到 {{count}} 项跨工作台关联冲突",
+    "providerErrorBanner": "部分数据提供方暂时不可用：{{names}}",
+    "recommended": "推荐",
+    "noDispatcherHint": "暂未安装支持协同派发的插件。",
+    "dispatched": "已派发到搭子",
+    "signalDismissed": "已忽略该提醒",
+    "signalResolved": "已标记处理完成",
+    "actionFailed": "操作失败，请稍后重试",
+    "chatToggle": "对话",
+    "chatTitle": "小黑助手",
+    "chatEmpty": "可以基于当前简报让我帮你排优先级、分析取舍或起草协同消息。",
+    "chatThinking": "思考中…",
+    "chatFallback": "已收到你的问题，请结合当前信号卡片进一步确认。",
+    "chatError": "暂时无法连接模型，请稍后重试或检查模型设置。",
+    "memoryButton": "记忆",
+    "memoryTitle": "透明记忆",
+    "memorySubtitle": "三层分层存储：身份 / 原则 / 近期。观察建议须经你确认后才会生效。",
+    "memoryTabAll": "全部",
+    "memoryTabIdentity": "身份",
+    "memoryTabPrinciple": "原则",
+    "memoryTabRecent": "近期",
+    "memoryPendingSection": "待确认建议（{{count}}）",
+    "memoryConfirm": "确认生效",
+    "memoryReject": "忽略",
+    "memoryConfirmed": "已确认并写入生效记忆",
+    "memoryDismissed": "已忽略该建议",
+    "memoryDelete": "删除记忆",
+    "memoryEmpty": "当前分类暂无记忆条目。",
+    "memoryStatusProposed": "待确认",
+    "memoryLocked": "已锁定",
+    "memoryExpires": "到期：{{date}}",
+    "memoryConsolidate": "整理习惯",
+    "memoryConsolidating": "整理中…",
+    "memoryConsolidatedFound": "已整理出 {{count}} 条待确认建议",
+    "memoryConsolidatedNone": "暂未发现新的重复操作习惯",
+    "memoryConsolidateFailed": "整理失败，请稍后重试",
+    "memoryInputPlaceholder": "手动添加一条记忆或工作原则…",
+    "memoryAdd": "添加",
+    "memoryAdded": "已添加记忆",
+    "memoryAddFailed": "添加失败",
+    "severity": {
+      "urgent": "紧急",
+      "high": "高优先",
+      "normal": "普通",
+      "info": "提示"
+    },
+    "mode": {
+      "decision": "决策",
+      "execution": "跟进",
+      "action_queue": "待办"
+    },
+    "certainty": {
+      "verified": "已核实",
+      "computed": "系统推算",
+      "estimated": "估算"
     }
   }
 }

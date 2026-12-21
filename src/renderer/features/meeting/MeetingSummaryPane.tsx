@@ -1,3 +1,4 @@
+import { toast } from '@motus-ai/seed-sdk';
 import {
   AlertCircle,
   Check,
@@ -10,20 +11,40 @@ import {
   GitBranch,
   List,
   Loader2,
-  PanelRightClose,
-  PanelRightOpen,
   Plug,
   RefreshCw,
   Settings,
   Sparkles,
 } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { getLiquidGlassFloatingStyle, useResolvedGlassAppearance } from '../../components/LiquidGlass';
+import { copyTextToClipboard } from '../../lib/clipboard';
 import type {
   MeetingDetail,
   MeetingExporterTarget,
+  MeetingExportRecord,
   MeetingSummary,
 } from '../../../shared/meeting';
+
+export function resolveActiveExportTarget(
+  exportsList: MeetingExportRecord[],
+  availableExporters: MeetingExporterTarget[],
+  globalPreferred: string,
+): string {
+  const isUsable = (key: string) =>
+    key === 'markdown' || availableExporters.some((item) => item.target_key === key);
+
+  // exportsList is ordered by exported_at DESC from the store.
+  const latestSucceeded = exportsList.find((item) => item.status === 'succeeded' && isUsable(item.target_key));
+  if (latestSucceeded) return latestSucceeded.target_key;
+
+  const latestAttempt = exportsList.find((item) => isUsable(item.target_key));
+  if (latestAttempt) return latestAttempt.target_key;
+
+  if (globalPreferred && isUsable(globalPreferred)) return globalPreferred;
+  return 'markdown';
+}
 
 function formatClipboardTime(ms: number): string {
   const totalSec = Math.max(0, Math.floor(ms / 1000));
@@ -81,13 +102,11 @@ type MeetingSummaryPaneProps = {
   exporters: MeetingExporterTarget[];
   exportingTargetKey: string | null;
   preferredExportTarget: string;
-  collapsed: boolean;
-  onToggleCollapse: () => void;
   onUpdateSummary: (summary: MeetingSummary) => void;
   onGenerateSummary: () => void;
   onExportToPlugin: (targetKey: string) => void;
   onExportMarkdown: () => void;
-  onSelectExportTarget: (target: string) => void;
+  onSelectExportTarget?: (target: string) => void;
   onOpenExternalUrl: (url: string) => void;
   onRevealFile: (path: string) => void;
   onOpenPlugin: (pluginId?: string) => void;
@@ -99,24 +118,38 @@ export function MeetingSummaryPane({
   exporters,
   exportingTargetKey,
   preferredExportTarget,
-  collapsed,
-  onToggleCollapse,
   onUpdateSummary,
   onGenerateSummary,
   onExportToPlugin,
   onExportMarkdown,
-  onSelectExportTarget,
   onOpenExternalUrl,
   onRevealFile,
   onOpenPlugin,
 }: MeetingSummaryPaneProps) {
   const { t } = useTranslation();
+  const glassAppearance = useResolvedGlassAppearance();
+  const floatingGlassPillStyle = useMemo(
+    () => getLiquidGlassFloatingStyle(glassAppearance, 'pill'),
+    [glassAppearance],
+  );
+  const floatingGlassPanelStyle = useMemo(
+    () => getLiquidGlassFloatingStyle(glassAppearance, 'panel'),
+    [glassAppearance],
+  );
   const { meeting } = detail;
   const isGenerating = (summarizing || meeting.status === 'stopping') && !meeting.summary;
   const [viewMode, setViewMode] = useState<'tree' | 'outline'>('tree');
   const [copied, setCopied] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
+  const copyTimerRef = useRef<number | null>(null);
+
+  useEffect(() => () => {
+    if (copyTimerRef.current !== null) {
+      window.clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = null;
+    }
+  }, []);
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -137,12 +170,19 @@ export function MeetingSummaryPane({
   }, [menuOpen]);
 
   const handleCopy = async () => {
+    const text = buildCopyText(detail);
     try {
-      await navigator.clipboard.writeText(buildCopyText(detail));
+      await copyTextToClipboard(text);
       setCopied(true);
-      window.setTimeout(() => setCopied(false), 1500);
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+      copyTimerRef.current = window.setTimeout(() => {
+        copyTimerRef.current = null;
+        setCopied(false);
+      }, 1500);
     } catch {
-      // Ignore clipboard failures in restricted environments.
+      toast.error(t('meeting.export.copyFailed'));
     }
   };
 
@@ -160,36 +200,11 @@ export function MeetingSummaryPane({
     onUpdateSummary(nextSummary);
   };
 
-  if (collapsed) {
-    return (
-      <div className="flex w-11 shrink-0 flex-col items-center border-l border-black/[0.06] bg-white pt-4 dark:border-white/[0.08] dark:bg-[var(--seed-canvas-bg)]">
-        <button
-          type="button"
-          onClick={onToggleCollapse}
-          title={t('meeting.summary.expandPane')}
-          className="flex h-8 w-8 items-center justify-center rounded-lg text-foreground/60 hover:bg-black/[0.05] dark:hover:bg-white/[0.08]"
-        >
-          <PanelRightOpen size={16} />
-        </button>
-      </div>
-    );
-  }
-
   return (
-    <aside className="flex min-h-0 w-[46%] min-w-[320px] max-w-[560px] shrink-0 flex-col border-l border-black/[0.06] bg-white dark:border-white/[0.08] dark:bg-[var(--seed-canvas-bg)]">
+    <aside className="relative flex h-full min-h-0 w-full min-w-0 flex-1 flex-col border-l border-black/[0.06] bg-white dark:border-white/[0.08] dark:bg-[var(--seed-canvas-bg)]">
       {/* Header */}
       <div className="flex shrink-0 items-center justify-between gap-2 px-6 pt-4 pb-3">
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={onToggleCollapse}
-            title={t('meeting.summary.collapsePane')}
-            className="flex h-7 w-7 items-center justify-center rounded-lg text-foreground/55 transition-colors hover:bg-black/[0.05] dark:hover:bg-white/[0.08]"
-          >
-            <PanelRightClose size={15} />
-          </button>
-          <h2 className="text-[15.5px] font-semibold text-foreground">{t('meeting.summary.title')}</h2>
-        </div>
+        <h2 className="text-[15.5px] font-semibold text-foreground">{t('meeting.summary.title')}</h2>
 
         {/* Top-right segmented view toggle (Logic Tree <-> Outline List) & Regenerate */}
         <div className="flex items-center gap-1.5">
@@ -240,7 +255,7 @@ export function MeetingSummaryPane({
       </div>
 
       {/* Main Content */}
-      <div className="min-h-0 flex-1 overflow-y-auto px-6 pb-5">
+      <div className="min-h-0 flex-1 overflow-y-auto px-6 pb-24">
         <div className="grid gap-5">
           {isGenerating && (
             <div className="flex items-center gap-2.5 rounded-2xl border border-teal-500/20 bg-teal-500/[0.07] px-4 py-4 text-[13.5px] text-teal-700 dark:text-teal-300">
@@ -364,96 +379,104 @@ export function MeetingSummaryPane({
               )}
             </div>
           )}
+          {meeting.exports.length > 0 && (
+            <div className="border-t border-black/[0.06] pt-3.5 dark:border-white/[0.08]">
+              <div className="flex flex-wrap items-center gap-1.5">
+                {meeting.exports.map((record) => {
+                  const available = exporterByKey.has(record.target_key);
+                  const isBusy = exportingTargetKey === record.target_key;
+                  if (record.status === 'failed') {
+                    return (
+                      <div
+                        key={record.target_key}
+                        title={record.error_message ?? t('meeting.export.failed')}
+                        className="inline-flex items-center gap-1.5 rounded-full border border-rose-500/20 bg-rose-500/[0.07] px-2.5 py-1 text-[11.5px] text-rose-600 dark:text-rose-300"
+                      >
+                        <AlertCircle size={12} />
+                        <span>{record.target_label}</span>
+                        {available && (
+                          <button
+                            type="button"
+                            disabled={Boolean(exportingTargetKey)}
+                            onClick={() => onExportToPlugin(record.target_key)}
+                            title={t('meeting.export.retry')}
+                            className="ml-0.5 cursor-pointer rounded-full p-0.5 hover:bg-rose-500/15 disabled:opacity-50"
+                          >
+                            {isBusy ? <Loader2 size={11} className="animate-spin" /> : <RefreshCw size={11} />}
+                          </button>
+                        )}
+                      </div>
+                    );
+                  }
+                  return (
+                    <div
+                      key={record.target_key}
+                      className="inline-flex items-center gap-1.5 rounded-full bg-black/[0.035] px-2.5 py-1 text-[11.5px] text-foreground/75 dark:bg-white/[0.06]"
+                    >
+                      <CheckCircle2 size={12} className="text-emerald-600 dark:text-emerald-400" />
+                      <span>{record.target_label}</span>
+                      {record.external_url && (
+                        <button
+                          type="button"
+                          onClick={() => onOpenExternalUrl(record.external_url!)}
+                          title={t('meeting.export.openTarget')}
+                          className="cursor-pointer rounded-full p-0.5 text-foreground/45 transition-colors hover:bg-black/[0.06] hover:text-foreground dark:hover:bg-white/[0.1]"
+                        >
+                          <ExternalLink size={11} />
+                        </button>
+                      )}
+                      {record.local_path && (
+                        <button
+                          type="button"
+                          onClick={() => onRevealFile(record.local_path!)}
+                          title={t('meeting.export.revealFile')}
+                          className="cursor-pointer rounded-full p-0.5 text-foreground/45 transition-colors hover:bg-black/[0.06] hover:text-foreground dark:hover:bg-white/[0.1]"
+                        >
+                          <FolderSearch size={11} />
+                        </button>
+                      )}
+                      {available && (
+                        <button
+                          type="button"
+                          disabled={Boolean(exportingTargetKey)}
+                          onClick={() => onExportToPlugin(record.target_key)}
+                          title={t('meeting.export.resync')}
+                          className="cursor-pointer rounded-full p-0.5 text-foreground/45 transition-colors hover:bg-black/[0.06] hover:text-foreground disabled:opacity-40 dark:hover:bg-white/[0.1]"
+                        >
+                          {isBusy ? <Loader2 size={11} className="animate-spin" /> : <RefreshCw size={11} />}
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
         </div>
       </div>
 
-      {/* Footer Generic Export & Plugin Exporter Bar */}
-      <div className="shrink-0 border-t border-black/[0.06] bg-black/[0.015] px-6 py-3 dark:border-white/[0.08] dark:bg-white/[0.02]">
-        {meeting.exports.length > 0 && (
-          <div className="mb-2.5 flex flex-wrap items-center gap-1.5">
-            {meeting.exports.map((record) => {
-              const available = exporterByKey.has(record.target_key);
-              const isBusy = exportingTargetKey === record.target_key;
-              if (record.status === 'failed') {
-                return (
-                  <div
-                    key={record.target_key}
-                    title={record.error_message ?? t('meeting.export.failed')}
-                    className="inline-flex items-center gap-1 rounded-lg border border-rose-500/25 bg-rose-500/[0.07] px-2 py-1 text-[11.5px] text-rose-600 dark:text-rose-300"
-                  >
-                    <AlertCircle size={12} />
-                    <span>{record.target_label}</span>
-                    {available && (
-                      <button
-                        type="button"
-                        disabled={Boolean(exportingTargetKey)}
-                        onClick={() => onExportToPlugin(record.target_key)}
-                        title={t('meeting.export.retry')}
-                        className="ml-0.5 rounded p-0.5 hover:bg-rose-500/15 disabled:opacity-50"
-                      >
-                        {isBusy ? <Loader2 size={11} className="animate-spin" /> : <RefreshCw size={11} />}
-                      </button>
-                    )}
-                  </div>
-                );
-              }
-              return (
-                <div
-                  key={record.target_key}
-                  className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/25 bg-emerald-500/[0.07] px-2 py-1 text-[11.5px] text-emerald-700 dark:text-emerald-300"
-                >
-                  <CheckCircle2 size={12} />
-                  <span>{record.target_label}</span>
-                  {record.external_url && (
-                    <button
-                      type="button"
-                      onClick={() => onOpenExternalUrl(record.external_url!)}
-                      title={t('meeting.export.openTarget')}
-                      className="rounded p-0.5 hover:bg-emerald-500/15"
-                    >
-                      <ExternalLink size={11} />
-                    </button>
-                  )}
-                  {record.local_path && (
-                    <button
-                      type="button"
-                      onClick={() => onRevealFile(record.local_path!)}
-                      title={t('meeting.export.revealFile')}
-                      className="rounded p-0.5 hover:bg-emerald-500/15"
-                    >
-                      <FolderSearch size={11} />
-                    </button>
-                  )}
-                  {available && (
-                    <button
-                      type="button"
-                      disabled={Boolean(exportingTargetKey)}
-                      onClick={() => onExportToPlugin(record.target_key)}
-                      title={t('meeting.export.resync')}
-                      className="rounded p-0.5 opacity-75 hover:bg-emerald-500/15 hover:opacity-100 disabled:opacity-40"
-                    >
-                      {isBusy ? <Loader2 size={11} className="animate-spin" /> : <RefreshCw size={11} />}
-                    </button>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-        )}
-
-        <div className="flex items-center justify-between gap-2">
+      {/* Floating Liquid Glass Action Capsule matching the left waveform player */}
+      <div className="pointer-events-none absolute inset-x-0 bottom-4 z-20 px-6">
+        <div
+          style={floatingGlassPillStyle}
+          className="pointer-events-auto flex h-12 items-center justify-between gap-2 rounded-full px-2 text-foreground"
+        >
           <button
             type="button"
             onClick={() => void handleCopy()}
-            className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-xl border border-black/[0.08] bg-white px-3 text-[12px] font-medium text-foreground/80 transition-colors hover:bg-black/[0.03] dark:border-white/[0.1] dark:bg-zinc-900"
+            className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-full px-3 text-[12px] font-medium text-foreground/75 transition-colors hover:bg-black/[0.05] hover:text-foreground dark:hover:bg-white/[0.08]"
           >
             {copied ? <Check size={13} className="text-emerald-600 dark:text-emerald-400" /> : <Copy size={13} />}
             <span>{copied ? t('meeting.export.copied') : t('meeting.export.copy')}</span>
           </button>
 
           {(() => {
-            const selectedExporter = exporters.find((item) => item.target_key === preferredExportTarget) ?? null;
-            const activeTarget = selectedExporter ? selectedExporter.target_key : 'markdown';
+            const activeTarget = resolveActiveExportTarget(meeting.exports, exporters, preferredExportTarget);
+            const selectedExporter =
+              activeTarget === 'markdown'
+                ? null
+                : (exporters.find((item) => item.target_key === activeTarget) ?? null);
+            const markdownRec = exportRecordByKey.get('markdown');
             const primaryLabel = selectedExporter
               ? t('meeting.export.exportToTarget', { target: selectedExporter.label })
               : t('meeting.export.exportMarkdown');
@@ -461,7 +484,7 @@ export function MeetingSummaryPane({
 
             return (
               <div ref={menuRef} className="relative shrink-0">
-                <div className="inline-flex h-8 items-stretch overflow-hidden rounded-xl bg-foreground text-background shadow-xs">
+                <div className="inline-flex h-8 items-stretch overflow-hidden rounded-full bg-foreground text-background shadow-xs">
                   <button
                     type="button"
                     disabled={Boolean(exportingTargetKey)}
@@ -469,7 +492,7 @@ export function MeetingSummaryPane({
                       if (selectedExporter) onExportToPlugin(selectedExporter.target_key);
                       else onExportMarkdown();
                     }}
-                    className="inline-flex items-center gap-1.5 px-3 text-[12px] font-medium transition-opacity hover:opacity-90 disabled:opacity-60"
+                    className="inline-flex cursor-pointer items-center gap-1.5 px-3 text-[12px] font-medium transition-opacity hover:opacity-90 disabled:opacity-60"
                   >
                     {isPrimaryBusy ? (
                       <Loader2 size={13} className="animate-spin" />
@@ -486,14 +509,14 @@ export function MeetingSummaryPane({
                     )}
                     <span className="max-w-[160px] truncate">{primaryLabel}</span>
                   </button>
-                  <span aria-hidden="true" className="w-px self-stretch bg-background/20" />
+                  <span aria-hidden="true" className="my-1.5 w-px bg-background/20" />
                   <button
                     type="button"
                     disabled={Boolean(exportingTargetKey)}
                     onClick={() => setMenuOpen((open) => !open)}
                     aria-label={t('meeting.export.chooseTarget')}
                     aria-expanded={menuOpen}
-                    className="inline-flex items-center justify-center px-2 transition-colors hover:bg-white/10 disabled:opacity-60 dark:hover:bg-black/10"
+                    className="inline-flex cursor-pointer items-center justify-center px-2 transition-colors hover:bg-white/10 disabled:opacity-60 dark:hover:bg-black/10"
                   >
                     <ChevronDown
                       size={13}
@@ -503,22 +526,30 @@ export function MeetingSummaryPane({
                 </div>
 
                 {menuOpen && (
-                  <div className="absolute right-0 bottom-10 z-30 w-64 overflow-hidden rounded-xl border border-black/[0.08] bg-white p-1 shadow-lg dark:border-white/[0.1] dark:bg-zinc-900">
+                  <div
+                    style={floatingGlassPanelStyle}
+                    className="absolute right-0 bottom-12 z-30 w-64 rounded-2xl p-1.5 text-foreground"
+                  >
                     <button
                       type="button"
                       onClick={() => {
                         setMenuOpen(false);
-                        onSelectExportTarget('markdown');
                         onExportMarkdown();
                       }}
-                      className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-[12.5px] text-foreground transition-colors hover:bg-black/[0.04] dark:hover:bg-white/[0.06]"
+                      className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-[12.5px] text-foreground transition-colors hover:bg-black/[0.05] dark:hover:bg-white/[0.08]"
                     >
                       <div className="flex min-w-0 items-center gap-2">
                         <Download size={14} className="shrink-0 text-foreground/65" />
                         <span className="truncate font-medium">{t('meeting.export.exportMarkdown')}</span>
+                        {markdownRec?.status === 'succeeded' && (
+                          <span
+                            className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-500"
+                            title={t('meeting.export.synced')}
+                          />
+                        )}
                       </div>
                       {activeTarget === 'markdown' && (
-                        <Check size={14} className="shrink-0 text-blue-600 dark:text-blue-400" />
+                        <Check size={14} className="shrink-0 text-foreground" />
                       )}
                     </button>
 
@@ -531,10 +562,9 @@ export function MeetingSummaryPane({
                           type="button"
                           onClick={() => {
                             setMenuOpen(false);
-                            onSelectExportTarget(exporter.target_key);
                             onExportToPlugin(exporter.target_key);
                           }}
-                          className="group flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-[12.5px] text-foreground transition-colors hover:bg-black/[0.04] dark:hover:bg-white/[0.06]"
+                          className="group flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-[12.5px] text-foreground transition-colors hover:bg-black/[0.05] dark:hover:bg-white/[0.08]"
                         >
                           <div className="flex min-w-0 items-center gap-2">
                             {exporter.provider_icon_data_url ? (
@@ -583,7 +613,7 @@ export function MeetingSummaryPane({
                               <Settings size={12} />
                             </span>
                             {isSelected && (
-                              <Check size={14} className="shrink-0 text-blue-600 dark:text-blue-400" />
+                              <Check size={14} className="shrink-0 text-foreground" />
                             )}
                           </div>
                         </button>
@@ -597,7 +627,7 @@ export function MeetingSummaryPane({
                         setMenuOpen(false);
                         onOpenPlugin();
                       }}
-                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12px] text-foreground/65 transition-colors hover:bg-black/[0.04] hover:text-foreground dark:hover:bg-white/[0.06]"
+                      className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12px] text-foreground/65 transition-colors hover:bg-black/[0.05] hover:text-foreground dark:hover:bg-white/[0.08]"
                     >
                       <Plug size={12} />
                       <span>{t('meeting.export.browseMorePlugins')}</span>

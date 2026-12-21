@@ -1506,3 +1506,37 @@ export async function previewAsset(
     closed,
   };
 }
+
+export type WorkbenchNavigateAppInput = {
+  target: 'home' | 'workbench' | 'meeting' | 'plugin';
+  appId?: string;
+  pluginId?: string;
+  view?: string;
+  params?: Record<string, unknown>;
+};
+
+export type WorkbenchOpenAssistantInput = {
+  prompt?: string;
+  context?: Record<string, unknown>;
+};
+
+export async function navigateApp(input: WorkbenchNavigateAppInput): Promise<{ ok: boolean }> {
+  const res = await invokeWorkbenchBridge({
+    type: 'ui.navigate_app',
+    target: input.target,
+    ...(input.appId ? { appId: input.appId } : {}),
+    ...(input.pluginId ? { pluginId: input.pluginId } : {}),
+    ...(input.view ? { view: input.view } : {}),
+    ...(input.params ? { params: input.params } : {}),
+  });
+  return res && typeof res === 'object' ? (res as { ok: boolean }) : { ok: true };
+}
+
+export async function openAssistant(input: WorkbenchOpenAssistantInput = {}): Promise<{ ok: boolean }> {
+  const res = await invokeWorkbenchBridge({
+    type: 'ui.open_assistant',
+    ...(typeof input.prompt === 'string' && input.prompt.trim() ? { prompt: input.prompt } : {}),
+    ...(input.context ? { context: input.context } : {}),
+  });
+  return res && typeof res === 'object' ? (res as { ok: boolean }) : { ok: true };
+}

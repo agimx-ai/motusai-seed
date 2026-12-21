@@ -1,5 +1,5 @@
 import type { PluginSettingsTarget, PluginSidebarRoute } from '../features/plugins/plugin-sidebar';
-import type { View } from './display';
+import { isSettingsView, type View } from './display';
 
 export type AppPage = (
   | { view: 'plugin-view'; pluginRoute: PluginSidebarRoute }
@@ -10,11 +10,12 @@ export type AppPage = (
 
 type History = { pages: AppPage[]; index: number };
 
-export const initialHistory: History = { pages: [{ view: 'workbench' }], index: 0 };
+export const initialHistory: History = { pages: [{ view: 'home' }], index: 0 };
 
 type HistoryAction =
   | { type: 'open'; page: AppPage }
   | { type: 'back-to-tips' }
+  | { type: 'exit-settings'; available?: (page: AppPage) => boolean }
   | { type: 'step'; direction: -1 | 1; available: (page: AppPage) => boolean }
   | { type: 'search'; query: string }
   | { type: 'remove'; matches: (page: AppPage) => boolean }
@@ -63,13 +64,23 @@ export function navigationHistory(history: History, action: HistoryAction): Hist
       if (previous?.view === 'experience-tips' && !previous.tipId) return { pages, index: index - 1 };
       return navigationHistory(history, { type: 'open', page: { view: 'experience-tips' } });
     }
+    case 'exit-settings': {
+      const isAvailable = action.available ?? (() => true);
+      for (let i = index - 1; i >= 0; i -= 1) {
+        const candidate = pages[i]!;
+        if (!isSettingsView(candidate.view) && isAvailable(candidate)) {
+          return { pages, index: i };
+        }
+      }
+      return navigationHistory(history, { type: 'open', page: { view: 'home' } });
+    }
     case 'search':
       if (current.view !== 'plugins' || current.query === action.query) return history;
       return { index, pages: pages.map((page, i) => i === index ? { ...page, query: action.query } : page) };
     case 'remove': {
       if (!pages.some(action.matches)) return history;
       const before = pages.slice(0, index).filter((page) => !action.matches(page));
-      const active = action.matches(current) ? { view: 'workbench' as const, query: current.query } : current;
+      const active = action.matches(current) ? { view: 'home' as const, query: current.query } : current;
       return { pages: [...before, active, ...pages.slice(index + 1).filter((page) => !action.matches(page))], index: before.length };
     }
     case 'reset':

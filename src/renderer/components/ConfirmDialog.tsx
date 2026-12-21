@@ -70,7 +70,7 @@ export function ConfirmDialog({
             </span>
           ) : (
             <span
-              className="grid size-8 shrink-0 place-items-center rounded-lg bg-muted text-foreground"
+              className="grid size-9 shrink-0 place-items-center rounded-[10px] bg-muted/80 text-foreground"
               aria-hidden="true"
             >
               <ShieldCheck size={17} strokeWidth={1.8} />
@@ -84,23 +84,36 @@ export function ConfirmDialog({
           </div>
         </div>
         {children && (
-          <div className="mt-4 rounded-lg border border-border bg-muted/40 px-3.5 py-3 text-xs leading-5">{children}</div>
+          <div className="mt-4 rounded-[12px] border border-border/60 bg-muted/35 px-3.5 py-3 text-xs leading-5">{children}</div>
         )}
         <div className="mt-5 flex justify-end gap-2">
           {busy && onBusyAction ? (
-            <Button variant="destructive" size="sm" disabled={busyActionDisabled} onClick={onBusyAction}>
+            <Button
+              variant="destructive"
+              size="sm"
+              className="h-[33px] rounded-[9px] px-[15px]"
+              disabled={busyActionDisabled}
+              onClick={onBusyAction}
+            >
               {busyActionLabel || cancelLabel}
             </Button>
           ) : (
             <>
               {!hideCancel && (
-                <Button variant="outline" size="sm" disabled={busy} onClick={onCancel}>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="h-[33px] rounded-[9px] px-[15px]"
+                  disabled={busy}
+                  onClick={onCancel}
+                >
                   {cancelLabel}
                 </Button>
               )}
               <Button
                 variant={tone === 'danger' ? 'destructive' : 'default'}
                 size="sm"
+                className="h-[33px] rounded-[9px] px-[15px]"
                 disabled={busy || confirmDisabled}
                 onClick={onConfirm}
               >

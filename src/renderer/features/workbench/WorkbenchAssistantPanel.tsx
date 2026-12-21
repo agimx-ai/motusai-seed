@@ -32,6 +32,7 @@ import {
   useSyncExternalStore,
   type ClipboardEvent,
   type DragEvent,
+  type ReactNode,
   type SubmitEvent,
   type PointerEvent as ReactPointerEvent,
 } from 'react';
@@ -137,11 +138,13 @@ import {
   ChainOfThought,
   Conversation,
   ConversationContent,
+  ConversationFooter,
   ConversationScrollButton,
   Message,
   MessageContent,
   MessageResponse,
   MessageToolbar,
+  useConversationFooterHeight,
   type ChainOfThoughtStep,
 } from './ai-elements';
 import {
@@ -325,6 +328,22 @@ type WorkbenchAssistantPanelProps = {
   onRefreshWorkbenches?: () => void;
 };
 
+function FloatingLiveStepPill({ label }: { label: string }) {
+  const footerHeight = useConversationFooterHeight();
+  return (
+    <div
+      data-slot="workbench-live-step-pill"
+      style={footerHeight > 0 ? { bottom: `${footerHeight + 8}px` } : undefined}
+      className="pointer-events-none absolute inset-x-0 bottom-2 z-20 flex justify-center px-3"
+    >
+      <div className="inline-flex max-w-full items-center gap-2 rounded-full border border-[#007aff]/25 bg-[color-mix(in_srgb,var(--background)_84%,#007aff_16%)] px-3 py-1 text-[11.5px] font-medium text-foreground shadow-sm backdrop-blur-md dark:border-[#0a84ff]/30 dark:bg-[color-mix(in_srgb,var(--background)_82%,#0a84ff_18%)]">
+        <span className="h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-[#007aff] dark:bg-[#0a84ff]" />
+        <span className="truncate">{label}</span>
+      </div>
+    </div>
+  );
+}
+
 export function WorkbenchAssistantPanel({
   appId,
   appName,
@@ -370,8 +389,12 @@ export function WorkbenchAssistantPanel({
   const sidebarState = useSyncExternalStore(workbenchSidebar.subscribe, workbenchSidebar.snapshot);
   const copilotConfig =
     isCopilot && appId ? (sidebarState.copilotConfigsByAppId[appId] ?? null) : null;
-  const copilotTitle = copilotConfig?.name || t('workbench.assistant.copilotTitle', '业务助手');
-  const copilotAriaLabel = copilotConfig?.name || t('workbench.assistant.copilotAria', '工作台业务助手');
+  const copilotTitle =
+    copilotConfig?.name ||
+    (appId === 'seed-home' && appName ? appName : t('workbench.assistant.copilotTitle', '业务助手'));
+  const copilotAriaLabel =
+    copilotConfig?.name ||
+    (appId === 'seed-home' && appName ? appName : t('workbench.assistant.copilotAria', '工作台业务助手'));
   const initialDraft = useMemo(() => (scopeKey ? readComposerDraft(scopeKey) : { text: '', selectedDatasets: [], attachments: [] }), []);
   const initialModel = useMemo(() => (appId ? readAssistantModel(profile, appId) : ''), []);
   const initialThinking = useMemo(() => (appId ? readAssistantThinking(profile, appId) : ''), []);
@@ -978,11 +1001,12 @@ export function WorkbenchAssistantPanel({
   );
 
   const getEntityTooltip = useCallback(
-    (kind: 'dataset' | 'workbench', id: string) => {
+    (kind: 'dataset' | 'workbench' | 'user', id: string) => {
       if (kind === 'workbench') {
         const wb = knownWorkbenchesByRefId[id];
         return wb ? formatWorkbenchTooltip(wb, isCopilot ? 'copilot' : 'build', t) : id;
       }
+      if (kind === 'user') return id;
       const item = knownDatasetsById[id] ?? knownDatasetsById[parseInlineDatasetRef(id).datasetId];
       return item ? formatDatasetTooltip(item, t) : parseInlineDatasetRef(id).datasetId;
     },
@@ -1259,6 +1283,24 @@ export function WorkbenchAssistantPanel({
     saveQueuedMessages(scopeKey, queuedMessages);
   }, [hydratedScopeKey, queuedMessages, scopeKey]);
 
+  const syncCopilotModelToEdge = useCallback(
+    (modelSelectionId: string, thinkingLevel?: string) => {
+      if (profile !== 'workbench-copilot' || !appId || appId === 'seed-home') return;
+      if (typeof window.motusSeed?.workbenchCall !== 'function') return;
+      const matched = visibleModels.find((m) => m.id === modelSelectionId);
+      const resolvedModelKey = (matched?.model || modelSelectionId || '').trim() || null;
+      void window.motusSeed
+        .workbenchCall({
+          type: 'cloud.copilot_model',
+          appId,
+          copilotModelId: resolvedModelKey,
+          ...(thinkingLevel !== undefined ? { copilotThinking: thinkingLevel || null } : {}),
+        })
+        ?.catch(() => undefined);
+    },
+    [appId, profile, visibleModels],
+  );
+
   const handleSelectModel = useCallback(
     (nextValue: string) => {
       const normalized = nextValue === '__default__' ? '' : nextValue;
@@ -1267,19 +1309,21 @@ export function WorkbenchAssistantPanel({
       if (appId) {
         writeAssistantModel(profile, appId, normalized);
       }
+      syncCopilotModelToEdge(normalized, thinkingRef.current);
     },
-    [appId, profile],
+    [appId, profile, syncCopilotModelToEdge],
   );
 
   const handleSelectThinking = useCallback(
     (level: string) => {
       thinkingRef.current = level;
       setSelectedThinking(level);
+      syncCopilotModelToEdge(modelRef.current || activeModel?.id || '', level);
       if (appId) {
         writeAssistantThinking(profile, appId, level);
       }
     },
-    [appId, profile],
+    [activeModel?.id, appId, profile, syncCopilotModelToEdge],
   );
 
   const syncAgentSettings = useCallback((dualEnabledJustActivated = false) => {
@@ -2335,19 +2379,21 @@ export function WorkbenchAssistantPanel({
     }
   }
 
-  const conversationBody = (
-
-            <Conversation stickKey={stickKey}>
+  const renderConversationBody = (floatingFooter?: ReactNode) => (
+            <Conversation
+              resetKey={`${appId}:${profile}:${activeSessionId || 'current'}`}
+              stickKey={stickKey}
+            >
               <ConversationContent
                 className={cn(
-                  isCenteredBuild && 'overflow-y-scroll px-6 pt-6 pr-3 pb-4',
+                  isCenteredBuild && 'px-4 pt-6 pb-4 [scrollbar-gutter:stable_both-edges]',
                   showFloatingLiveStep && 'pb-11',
                 )}
               >
                 <div
                   className={
                     isCenteredBuild
-                      ? 'mx-auto flex w-full max-w-[clamp(560px,62cqi,740px)] flex-col gap-3.5'
+                      ? 'mx-auto flex w-full max-w-[clamp(560px,62cqi,740px)] flex-col gap-3.5 px-2'
                       : 'contents'
                   }
                 >
@@ -2690,19 +2736,11 @@ export function WorkbenchAssistantPanel({
               </ConversationContent>
               <ConversationScrollButton
                 label={t('workbench.builder.scrollToBottom')}
-                className={showFloatingLiveStep ? 'bottom-11' : undefined}
+                bottomOffset={showFloatingLiveStep ? 36 : 0}
+                className={showFloatingLiveStep && !floatingFooter ? 'bottom-11' : undefined}
               />
-              {showFloatingLiveStep && (
-                <div
-                  data-slot="workbench-live-step-pill"
-                  className="pointer-events-none absolute inset-x-0 bottom-2 z-20 flex justify-center px-3"
-                >
-                  <div className="inline-flex max-w-full items-center gap-2 rounded-full border border-[#007aff]/25 bg-[color-mix(in_srgb,var(--background)_84%,#007aff_16%)] px-3 py-1 text-[11.5px] font-medium text-foreground shadow-sm backdrop-blur-md dark:border-[#0a84ff]/30 dark:bg-[color-mix(in_srgb,var(--background)_82%,#0a84ff_18%)]">
-                    <span className="h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-[#007aff] dark:bg-[#0a84ff]" />
-                    <span className="truncate">{liveStepLabel}</span>
-                  </div>
-                </div>
-              )}
+              {showFloatingLiveStep && <FloatingLiveStepPill label={liveStepLabel} />}
+              {floatingFooter}
             </Conversation>
   );
 
@@ -3242,77 +3280,7 @@ export function WorkbenchAssistantPanel({
       </Tooltip>
     ) : null;
 
-    const copilotCardContent = (
-      <>
-        {/* Integrated Header */}
-        <div
-          ref={copilotHeaderRef}
-          draggable={!isDockedCopilot ? false : undefined}
-          onDragStart={!isDockedCopilot ? (event) => event.preventDefault() : undefined}
-          onPointerDown={!isDockedCopilot ? (event) => startSurfaceDrag(event, false) : undefined}
-          className={
-            isDockedCopilot
-              ? 'flex h-11 shrink-0 items-center justify-between gap-2 border-b border-black/[0.06] pr-2 pl-3.5 dark:border-white/[0.08]'
-              : 'flex shrink-0 cursor-grab touch-none items-center justify-between gap-2 border-b border-black/[0.06] px-3.5 py-2.5 select-none active:cursor-grabbing dark:border-white/[0.08]'
-          }
-        >
-          <div className="flex min-w-0 flex-1 items-center gap-2">
-            <WorkbenchCopilotAvatar
-              icon={copilotConfig?.icon}
-              size={15}
-              className="h-[15px] w-[15px] shrink-0 text-foreground"
-            />
-            <span className="truncate text-[13px] font-medium text-foreground" title={copilotTitle}>
-              {copilotTitle}
-            </span>
-            {copilotConfig?.badge && (
-              <span
-                data-slot="workbench-copilot-badge"
-                className="max-w-[76px] shrink-0 truncate rounded-md bg-black/[0.06] px-1.5 py-0.5 text-[10px] font-medium leading-none text-muted-foreground dark:bg-white/[0.1]"
-                title={copilotConfig.badge}
-              >
-                {copilotConfig.badge}
-              </span>
-            )}
-            {busy && !pendingQuestion && (
-              pendingCapabilityApproval ? (
-                <span
-                  aria-hidden="true"
-                  data-slot="workbench-copilot-approval-dot"
-                  className="h-2 w-2 shrink-0 rounded-full bg-amber-500"
-                />
-              ) : (
-                <Loader2 size={12} className="shrink-0 animate-spin text-emerald-600 dark:text-emerald-400" />
-              )
-            )}
-          </div>
-          <div className="flex min-w-0 items-center gap-0.5">
-            {headerModelAndReset}
-            {dockToggleButton}
-            <Tooltip content={t('workbench.assistant.collapse', '收起')} side="bottom">
-              <button
-                type="button"
-                onClick={() => onOpenChange(false)}
-                aria-label={t('workbench.assistant.collapse', '收起')}
-                className="grid h-7 w-7 shrink-0 cursor-pointer place-items-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-              >
-                <Minus size={15} />
-              </button>
-            </Tooltip>
-          </div>
-        </div>
-
-        {/* Scrollable Conversation Area */}
-        {conversationBody}
-
-        {/* Integrated Footer Slot: Question Card OR Composer (mutually exclusive) */}
-        <div
-          className={
-            isDockedCopilot
-              ? 'relative shrink-0 px-3 pt-2 pb-3'
-              : 'relative shrink-0 border-t border-black/[0.06] bg-white/[0.34] dark:border-white/[0.08] dark:bg-white/[0.03]'
-          }
-        >
+    const copilotFooterInner = (
           <AnimatePresence mode="wait" initial={false}>
             {pendingQuestion ? (
               <motion.div
@@ -3423,7 +3391,88 @@ export function WorkbenchAssistantPanel({
               </motion.div>
             )}
           </AnimatePresence>
+    );
+
+    const copilotCardContent = (
+      <>
+        {/* Integrated Header */}
+        <div
+          ref={copilotHeaderRef}
+          draggable={!isDockedCopilot ? false : undefined}
+          onDragStart={!isDockedCopilot ? (event) => event.preventDefault() : undefined}
+          onPointerDown={!isDockedCopilot ? (event) => startSurfaceDrag(event, false) : undefined}
+          className={
+            isDockedCopilot
+              ? 'flex h-11 shrink-0 items-center justify-between gap-2 border-b border-black/[0.06] pr-2 pl-3.5 dark:border-white/[0.08]'
+              : 'flex shrink-0 cursor-grab touch-none items-center justify-between gap-2 border-b border-black/[0.06] px-3.5 py-2.5 select-none active:cursor-grabbing dark:border-white/[0.08]'
+          }
+        >
+          <div className="flex min-w-0 flex-1 items-center gap-2">
+            <WorkbenchCopilotAvatar
+              icon={copilotConfig?.icon}
+              size={15}
+              className="h-[15px] w-[15px] shrink-0 text-foreground"
+            />
+            <span className="truncate text-[13px] font-medium text-foreground" title={copilotTitle}>
+              {copilotTitle}
+            </span>
+            {copilotConfig?.badge && (
+              <span
+                data-slot="workbench-copilot-badge"
+                className="max-w-[76px] shrink-0 truncate rounded-md bg-black/[0.06] px-1.5 py-0.5 text-[10px] font-medium leading-none text-muted-foreground dark:bg-white/[0.1]"
+                title={copilotConfig.badge}
+              >
+                {copilotConfig.badge}
+              </span>
+            )}
+            {busy && !pendingQuestion && (
+              pendingCapabilityApproval ? (
+                <span
+                  aria-hidden="true"
+                  data-slot="workbench-copilot-approval-dot"
+                  className="h-2 w-2 shrink-0 rounded-full bg-amber-500"
+                />
+              ) : (
+                <Loader2 size={12} className="shrink-0 animate-spin text-emerald-600 dark:text-emerald-400" />
+              )
+            )}
+          </div>
+          <div className="flex min-w-0 items-center gap-0.5">
+            {headerModelAndReset}
+            {dockToggleButton}
+            <Tooltip content={t('workbench.assistant.collapse', '收起')} side="bottom">
+              <button
+                type="button"
+                onClick={() => onOpenChange(false)}
+                aria-label={t('workbench.assistant.collapse', '收起')}
+                className="grid h-7 w-7 shrink-0 cursor-pointer place-items-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+              >
+                <Minus size={15} />
+              </button>
+            </Tooltip>
+          </div>
         </div>
+
+        {/* Scrollable Conversation Area */}
+        {isDockedCopilot
+          ? renderConversationBody(
+              <ConversationFooter
+                fadeColor="var(--seed-canvas-bg)"
+                className="px-3 pb-3"
+                cornerMaskTop={16}
+              >
+                {copilotFooterInner}
+              </ConversationFooter>,
+            )
+          : (
+              <>
+                {renderConversationBody()}
+                {/* Integrated Footer Slot: Question Card OR Composer (mutually exclusive) */}
+                <div className="relative shrink-0 border-t border-black/[0.06] bg-white/[0.34] dark:border-white/[0.08] dark:bg-white/[0.03]">
+                  {copilotFooterInner}
+                </div>
+              </>
+            )}
         {dropOverlay}
       </>
     );
@@ -3670,12 +3719,16 @@ export function WorkbenchAssistantPanel({
         </div>
       )}
 
-      {/* Persistent Scrollable Conversation & Thinking Stream */}
-      {conversationBody}
-
-      {/* Bottom Footer Slot: Question Card OR Composer (mutually exclusive) */}
-      <div className={isCenteredBuild ? 'shrink-0 px-6 pt-2 pb-5' : 'shrink-0 px-3 pt-2 pb-3'}>
-        <div className={isCenteredBuild ? 'mx-auto w-full max-w-[clamp(560px,62cqi,740px)]' : 'contents'}>
+      {/* Persistent Scrollable Conversation & Thinking Stream with Floating Rounded Composer */}
+      {renderConversationBody(
+        <ConversationFooter
+          fadeColor="var(--seed-canvas-bg)"
+          className={isCenteredBuild ? 'px-6 pb-5' : 'px-3 pb-3'}
+          innerClassName={
+            isCenteredBuild ? 'mx-auto w-full max-w-[clamp(560px,62cqi,740px)]' : 'w-full'
+          }
+          cornerMaskTop={isCenteredBuild ? 18 : 16}
+        >
           <AnimatePresence mode="wait" initial={false}>
             {pendingQuestion ? (
               <motion.div
@@ -3904,8 +3957,8 @@ export function WorkbenchAssistantPanel({
               </motion.div>
             )}
           </AnimatePresence>
-        </div>
-      </div>
+        </ConversationFooter>,
+      )}
     </motion.aside>
   );
 }

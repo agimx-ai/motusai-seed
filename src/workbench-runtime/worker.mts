@@ -2767,6 +2767,14 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
             parsedMeta.icon = entry.icon;
             metaPatched = true;
           }
+          if (operation.copilot && Object.keys(operation.copilot).length > 0) {
+            const nextCopilotJson = JSON.stringify(operation.copilot);
+            const prevCopilotJson = JSON.stringify(parsedMeta.copilot ?? null);
+            if (nextCopilotJson !== prevCopilotJson) {
+              parsedMeta.copilot = operation.copilot;
+              metaPatched = true;
+            }
+          }
           if (metaPatched) {
             files['meta.json'] = `${JSON.stringify(parsedMeta, null, 2)}\n`;
           }
@@ -3039,6 +3047,43 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
         await persistWorkbenchManifest(rootDir, manifest);
       }
       return updated;
+    }
+    case 'cloud.workmate_mode': {
+      const appId = assertAppId(operation.appId);
+      const manifest = await readWorkbenchManifest(rootDir);
+      const entry = manifest.apps.find((item) => item.id === appId);
+      if (!entry?.cloud) {
+        throw Object.assign(new Error('请先将工作台发布到企业云端，再开启工作搭子调用。'), {
+          code: 'not_published_to_cloud',
+        });
+      }
+      return await invokeCloud(
+        'update_workmate_publish',
+        {
+          workbenchId: entry.cloud.workbenchId,
+          workmate_mode: operation.workmateMode,
+        },
+        await resolveCloudProviderForEntry(entry),
+      );
+    }
+    case 'cloud.copilot_model': {
+      const appId = assertAppId(operation.appId);
+      const manifest = await readWorkbenchManifest(rootDir);
+      const entry = manifest.apps.find((item) => item.id === appId);
+      if (!entry?.cloud) {
+        return { skipped: true };
+      }
+      return await invokeCloud(
+        'update_copilot_model',
+        {
+          workbenchId: entry.cloud.workbenchId,
+          copilot_model_id: operation.copilotModelId,
+          ...(operation.copilotThinking !== undefined
+            ? { copilot_thinking: operation.copilotThinking }
+            : {}),
+        },
+        await resolveCloudProviderForEntry(entry),
+      );
     }
     case 'cloud.publish_channels': {
       return await invokeCloud('list_publish_channels', {}, operation.providerPluginId);

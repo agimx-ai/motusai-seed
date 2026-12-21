@@ -99,9 +99,22 @@ import {
 import { resolveSeedLocalizedText, type SeedLocalizedText } from '../shared/plugin-manifest';
 import { basePackageIdOf, formatOrgPluginInstanceId, parseOrgPluginInstanceId } from '../shared/plugin-instance';
 import {
+  BUILTIN_HOME_PLUGIN_ID,
   BUILTIN_RECORDING_PLUGIN_ID,
   isBuiltinCapabilityPlugin,
 } from '../shared/builtin-capabilities';
+import type {
+  HomeBehaviorEventInput,
+  HomeBriefingSnapshot,
+  HomeCollision,
+  HomeIdentity,
+  HomeSignalActionInput,
+  HomeSignalCard,
+} from '../shared/home-contracts';
+import { BehaviorObserver } from './home/behavior-observer';
+import { mergeHomeBriefingSources, type HomeProviderResult } from './home/home-aggregator';
+import { PersonalScheduler } from './home/personal-scheduler';
+import { WorkmateManager } from './workmate/workmate-manager';
 import type {
   MeetingDetail,
   MeetingExportPayload,
@@ -129,7 +142,11 @@ import {
   setupCodexWorkbenchIntegration,
 } from './workbench/external-agent-setup';
 import type { WorkbenchPublishedBundle, WorkbenchSnapshot, WorkbenchRuntimeOperation } from '../shared/workbench';
-import { filterRetiredCatalogPlugins, filterRetiredRuntimePlugins } from './plugins/builtin-retired-plugins';
+import {
+  filterRetiredCatalogPlugins,
+  filterRetiredRuntimePlugins,
+  isRetiredBuiltinPlugin,
+} from './plugins/builtin-retired-plugins';
 import { BuiltinCapabilityRegistry } from './builtin-capabilities';
 import { migrateLegacyAgentHarness } from './plugins/legacy-agent-harness-migration';
 import { migrateLegacyOrgPlugin } from './plugins/legacy-org-plugin-migration';
@@ -341,6 +358,7 @@ export class SeedRuntime {
   private installedPluginsStatus: SeedSnapshot['installedPluginsStatus'] = 'loading';
   private remotePluginCatalogNextCursor: string | null = null;
   private readonly verifiedCatalogPlugins = new Map<string, SeedCatalogPlugin>();
+  private readonly retiredPluginPublishedVersions = new Map<string, string>();
   private remotePluginCatalogRevision = '';
   private pluginCatalogRefreshQueue = Promise.resolve();
   private legacyOrgMigrationsInFlight = new Map<string, Promise<{ migrated: boolean }>>();
@@ -395,6 +413,8 @@ export class SeedRuntime {
   private readonly workbenchLocalFiles = new WorkbenchLocalFileReader();
   private readonly workbenchExporter = new WorkbenchExportRunner();
   private readonly meetingManager: MeetingManager;
+  private readonly workmateManager: WorkmateManager;
+  private readonly personalScheduler: PersonalScheduler;
   private workbenchDatasetCatalogCache: {
     expiresAt: number;
     result: import('../shared/contracts').WorkbenchDatasetCatalogResult;
@@ -437,6 +457,8 @@ export class SeedRuntime {
     this.cloudAccessToken(rejectedToken),
   );
   private readonly billedRelayStreams = new Map<string, string>();
+  private readonly edgeModelProviders = new Map<string, string>();
+  private readonly edgeRelayStreams = new Map<string, string>();
   private readonly capabilityCalls = new Map<string, AbortController>();
   private readonly sandboxCalls = new Map<string, AbortController>();
   private activeWorkbenchVoice: {
@@ -468,6 +490,10 @@ export class SeedRuntime {
   });
   private logUploadAbortController: AbortController | null = null;
   private logUploadPhase: TerminalLogUploadProgress['phase'] | null = null;
+  private readonly behaviorObserver = new BehaviorObserver(
+    join(app.getPath('userData'), 'home-behavior-events.json'),
+  );
+  private readonly dismissedLocalHomeSignalIds = new Set<string>();
   private readonly pluginInstallOperations = new Map<
     string,
     {
@@ -1177,7 +1203,7 @@ export class SeedRuntime {
         if (event === 'plugin.process.gone') {
           void this.releasePluginWork(packageId, true).catch(() => undefined);
           this.pluginCapabilityCatalog.remove(packageId);
-          this.meetingManager.notifyExportersChanged();
+          this.meetingManager?.notifyExportersChanged();
           this.configureWorker();
         }
         this.diagnostics.record({
@@ -1365,6 +1391,19 @@ export class SeedRuntime {
       },
     });
     this.builtinCapabilities.setRecordingBridge(this.meetingManager);
+    this.workmateManager = new WorkmateManager({
+      userDataPath: app.getPath('userData'),
+      seedCloudUrl: this.seedCloudUrl,
+      getAccessToken: (rejectedToken) => this.cloudAccessToken(rejectedToken),
+      getActiveOrgId: () => this.activeOrganizationId ?? null,
+      emitEvent: (event) => this.emit(event),
+    });
+    this.personalScheduler = new PersonalScheduler({
+      dbPath: join(app.getPath('userData'), 'home', 'personal-automations.db'),
+      executeTask: (task) => this.executePersonalScheduledTask(task),
+      onChanged: () => this.emit({ type: 'home.changed' }),
+    });
+    this.personalScheduler.start();
     this.pluginSnapshotCache = new PluginRuntimeSnapshotCache(app.getPath('userData'));
     this.nativeHost = new NativePluginManager(
       buildConfig.appName,
@@ -1374,7 +1413,7 @@ export class SeedRuntime {
         if (!snapshot) {
           void this.releasePluginWork(packageId, true).catch(() => undefined);
           this.pluginCapabilityCatalog.remove(packageId);
-          this.meetingManager.notifyExportersChanged();
+          this.meetingManager?.notifyExportersChanged();
         } else {
           const activePlugin = this.runtimePlugins.find((plugin) => plugin.package_id === packageId);
           if (activePlugin && activePlugin.source !== 'development') {
@@ -1439,7 +1478,7 @@ export class SeedRuntime {
         const snapshot = await this.builtinCapabilities.start(plugin.package_id);
         if (configured) {
           this.pluginCapabilityCatalog.publish(configured, snapshot.capabilityDefinitions ?? []);
-          this.meetingManager.notifyExportersChanged();
+          this.meetingManager?.notifyExportersChanged();
           void this.publishSnapshot().catch(() => undefined);
         }
         return snapshot;
@@ -1458,7 +1497,7 @@ export class SeedRuntime {
       );
       if (plugin.api_version === 2 && configured) {
         this.pluginCapabilityCatalog.publish(configured, snapshot.capabilityDefinitions ?? []);
-        this.meetingManager.notifyExportersChanged();
+        this.meetingManager?.notifyExportersChanged();
         void this.publishSnapshot().catch(() => undefined);
       }
       return snapshot;
@@ -1715,6 +1754,9 @@ export class SeedRuntime {
       if (this.user && (type === null || type === 'org.models.changed' || type === 'plugin.catalog.changed')) {
         void this.agentRuntime.call({ type: 'models.list' }).catch(() => undefined);
         this.emit({ type: 'org.models.changed' });
+      }
+      if (this.user && (type === null || type === 'workmate.changed')) {
+        this.emit({ type: 'workmate.changed' });
       }
     });
   }
@@ -3869,6 +3911,11 @@ export class SeedRuntime {
         }),
       )
     ).flat();
+    for (const plugin of items) {
+      if (isRetiredBuiltinPlugin(plugin.id) && plugin.latestVersion) {
+        this.retiredPluginPublishedVersions.set(plugin.id, plugin.latestVersion);
+      }
+    }
     const visibleItems = filterRetiredCatalogPlugins(items);
     for (const plugin of visibleItems) this.verifiedCatalogPlugins.set(plugin.id, plugin);
     return { items: visibleItems, ...(parsed.next_cursor ? { nextCursor: parsed.next_cursor } : {}) };
@@ -4513,7 +4560,7 @@ export class SeedRuntime {
       }
       await this.sidecarProcessService?.stopPackage(previous.package_id);
       this.pluginCapabilityCatalog.remove(previous.package_id);
-      this.meetingManager.notifyExportersChanged();
+      this.meetingManager?.notifyExportersChanged();
     }
     const validSnapshotFingerprints = new Map<string, string>();
     const currentLocale = resolveSeedLocale(this.store?.languagePreference?.() ?? 'system');
@@ -4593,7 +4640,7 @@ export class SeedRuntime {
               candidate === current ? { ...candidate, configuration_revision: randomUUID() } : candidate,
             );
             this.pluginCapabilityCatalog.remove(id);
-            this.meetingManager.notifyExportersChanged();
+            this.meetingManager?.notifyExportersChanged();
             if (current.runtime_kind === 'sandboxed-web')
               await this.sandboxHost.configure(this.runtimePlugins, resolveSeedLocale(this.store.languagePreference()));
             await this.configureWorker();
@@ -4854,6 +4901,8 @@ export class SeedRuntime {
         void this.workbenchRuntime?.call?.({ type: 'edge.auth_reset' }).catch(() => undefined);
         if (this.findEnterpriseConnectorPlugins('workbench_cloud').some((plugin) => plugin.package_id === packageId)) {
           void this.syncWorkbenchBadgesBestEffort(packageId);
+          void this.agentRuntime?.call?.({ type: 'models.list' }).catch(() => undefined);
+          this.emit({ type: 'org.models.changed' });
         }
       }
       if (event.name === 'workbench.badges.changed') {
@@ -4890,7 +4939,7 @@ export class SeedRuntime {
       if (!plugin) throw new Error('Code capability owner is not running.');
       this.pluginCapabilityCatalog.publish(plugin, argumentsValue.definitions);
       this.pluginEvents.reconcile();
-      this.meetingManager.notifyExportersChanged();
+      this.meetingManager?.notifyExportersChanged();
       void this.publishSnapshot().catch(() => undefined);
       // Sandboxed registrations are code-owned too. Refresh the authoritative router on publication or withdrawal.
       if (plugin.runtime_kind === 'sandboxed-web') this.configureWorker();
@@ -5812,6 +5861,14 @@ export class SeedRuntime {
         [BUILTIN_AGENT_STORAGE_ID],
       );
     }
+    if (service === 'seed.personal.invoke') {
+      const action = z.string().min(1).max(80).parse(argumentsValue.action);
+      const args =
+        argumentsValue.args && typeof argumentsValue.args === 'object' && !Array.isArray(argumentsValue.args)
+          ? (argumentsValue.args as Record<string, unknown>)
+          : {};
+      return await this.handlePersonalHostInvoke(action, args);
+    }
     if (service === 'seed.agent.skills.plugin_paths') {
       const discovered: string[] = [];
       for (const plugin of this.runtimePlugins) {
@@ -5873,15 +5930,86 @@ export class SeedRuntime {
       return { proxy };
     }
     if (service === 'seed.cloud.models') {
-      if (!this.user) return [];
-      return await this.creditBilling.models({
-        plugin_id: LEGACY_AGENT_HARNESS_PLUGIN_ID,
-        capability_id: 'hosted_models',
-        method: 'complete',
-      });
+      const cloudModels = this.user
+        ? await this.creditBilling
+            .models({
+              plugin_id: LEGACY_AGENT_HARNESS_PLUGIN_ID,
+              capability_id: 'hosted_models',
+              method: 'complete',
+            })
+            .catch(() => [])
+        : [];
+      const edgeModels: Array<Record<string, unknown>> = [];
+      const activeOrg = typeof this.resolveActiveOrganization === 'function' ? this.resolveActiveOrganization() : null;
+      const providers =
+        typeof this.findEnterpriseConnectorPlugins === 'function'
+          ? this.findEnterpriseConnectorPlugins('workbench_cloud')
+          : [];
+      this.edgeModelProviders?.clear();
+      for (const plugin of providers) {
+        const cap = this.pluginCapabilityCatalog
+          ?.capabilities(plugin)
+          .find((item) => item.id === 'workbench_cloud');
+        if (!cap?.methods.some((method) => method.name === 'list_org_models')) continue;
+        try {
+          const res = (await this.connector.invokePluginCapability(
+            'builtin.workbench',
+            {
+              provider_plugin_id: plugin.package_id,
+              capability: 'workbench_cloud',
+              method: 'list_org_models',
+              arguments: {},
+              request_id: randomUUID(),
+            },
+            ['builtin.workbench'],
+          )) as { models?: Array<Record<string, unknown>> } | null;
+          for (const model of Array.isArray(res?.models) ? res.models : []) {
+            const modelId = typeof model.model_id === 'string' ? model.model_id.trim() : '';
+            if (!modelId) continue;
+            this.edgeModelProviders?.set(modelId, plugin.package_id);
+            edgeModels.push({
+              ...model,
+              model_id: modelId,
+              source: 'organization',
+              billing_type: 'org_byok',
+              organization_id: activeOrg?.id ?? null,
+              organization_name: activeOrg?.name || (typeof model.provider_name === 'string' ? model.provider_name : 'Edge'),
+            });
+          }
+        } catch {
+          // Edge node may not be connected yet; fall back cleanly to Cloud models
+        }
+      }
+      return [...edgeModels, ...(Array.isArray(cloudModels) ? cloudModels : [])];
     }
     if (service === 'seed.cloud.relay.stream.next') {
       const streamId = z.string().uuid().parse(argumentsValue.stream_id);
+      const edgeProviderId = this.edgeRelayStreams?.get(streamId);
+      if (edgeProviderId) {
+        const edgeRes = (await this.connector.invokePluginCapability(
+          'builtin.workbench',
+          {
+            provider_plugin_id: edgeProviderId,
+            capability: 'workbench_cloud',
+            method: 'ai_stream_next',
+            arguments: { stream_id: streamId },
+            request_id: randomUUID(),
+          },
+          ['builtin.workbench'],
+        )) as { done: boolean; chunk?: string; encoding?: string };
+        if (edgeRes?.done) {
+          this.edgeRelayStreams?.delete(streamId);
+          return { done: true };
+        }
+        if (typeof edgeRes?.chunk === 'string') {
+          const base64Chunk =
+            edgeRes.encoding === 'base64'
+              ? edgeRes.chunk
+              : Buffer.from(edgeRes.chunk, 'utf8').toString('base64');
+          return { done: false, chunk: base64Chunk };
+        }
+        return edgeRes;
+      }
       const result = await this.creditBilling.nextRelayStream(LEGACY_AGENT_HARNESS_PLUGIN_ID, streamId);
       if (result.done) {
         const billingPluginId = this.billedRelayStreams.get(streamId);
@@ -5892,6 +6020,21 @@ export class SeedRuntime {
     }
     if (service === 'seed.cloud.relay.stream.close') {
       const streamId = z.string().uuid().parse(argumentsValue.stream_id);
+      const edgeProviderId = this.edgeRelayStreams?.get(streamId);
+      if (edgeProviderId) {
+        this.edgeRelayStreams?.delete(streamId);
+        return await this.connector.invokePluginCapability(
+          'builtin.workbench',
+          {
+            provider_plugin_id: edgeProviderId,
+            capability: 'workbench_cloud',
+            method: 'ai_stream_close',
+            arguments: { stream_id: streamId },
+            request_id: randomUUID(),
+          },
+          ['builtin.workbench'],
+        );
+      }
       this.billedRelayStreams.delete(streamId);
       return await this.creditBilling.closeRelayStream(LEGACY_AGENT_HARNESS_PLUGIN_ID, streamId);
     }
@@ -5902,17 +6045,45 @@ export class SeedRuntime {
           payload: z.record(z.string(), z.unknown()),
         })
         .parse(argumentsValue);
+      const requestedModelId = input.model_id ?? (typeof input.payload.model === 'string' ? input.payload.model : '');
+      let edgeProviderId = requestedModelId ? this.edgeModelProviders?.get(requestedModelId) : undefined;
+      if (!edgeProviderId && requestedModelId.startsWith('edge:') && typeof this.findEnterpriseConnectorPlugins === 'function') {
+        const fallbackProvider = this.findEnterpriseConnectorPlugins('workbench_cloud').find((plugin) =>
+          this.pluginCapabilityCatalog
+            ?.capabilities(plugin)
+            .find((item) => item.id === 'workbench_cloud')
+            ?.methods.some((method) => method.name === 'ai_stream_start'),
+        );
+        edgeProviderId = fallbackProvider?.package_id;
+      }
+      if (edgeProviderId) {
+        const started = (await this.connector.invokePluginCapability(
+          'builtin.workbench',
+          {
+            provider_plugin_id: edgeProviderId,
+            capability: 'workbench_cloud',
+            method: 'ai_stream_start',
+            arguments: { payload: input.payload },
+            request_id: randomUUID(),
+          },
+          ['builtin.workbench'],
+        )) as { stream_id: string };
+        const streamId = z.string().uuid().parse(started?.stream_id);
+        this.edgeRelayStreams?.set(streamId, edgeProviderId);
+        return { stream_id: streamId };
+      }
       const body = JSON.stringify(input.payload);
-      let billingPluginVersion =
-        this.installedPlugins.find((plugin) => plugin.id === LEGACY_AGENT_HARNESS_PLUGIN_ID)?.version ||
+      const lookupAgentBillingVersion = () =>
+        this.retiredPluginPublishedVersions?.get(LEGACY_AGENT_HARNESS_PLUGIN_ID) ||
+        this.installedPlugins.find(
+          (plugin) => plugin.id === LEGACY_AGENT_HARNESS_PLUGIN_ID && plugin.source !== 'development',
+        )?.version ||
         this.remotePluginCatalog.find((plugin) => plugin.id === LEGACY_AGENT_HARNESS_PLUGIN_ID)?.latestVersion ||
         '';
+      let billingPluginVersion = lookupAgentBillingVersion();
       if (!billingPluginVersion && this.remotePluginCatalog.length === 0) {
         await this.refreshPluginCatalog({ refreshEntitlements: false }).catch(() => undefined);
-        billingPluginVersion =
-          this.installedPlugins.find((plugin) => plugin.id === LEGACY_AGENT_HARNESS_PLUGIN_ID)?.version ||
-          this.remotePluginCatalog.find((plugin) => plugin.id === LEGACY_AGENT_HARNESS_PLUGIN_ID)?.latestVersion ||
-          '';
+        billingPluginVersion = lookupAgentBillingVersion();
       }
       if (!billingPluginVersion) billingPluginVersion = app.getVersion();
       const preparation = await this.creditBilling.prepare({
@@ -7494,7 +7665,14 @@ export class SeedRuntime {
         return { ok: false } as T;
       }
     }
-    const result = await this.workbenchRuntime.call<T>(operation);
+    const effectiveOperation: WorkbenchRuntimeOperation =
+      operation.type === 'cloud.publish' && operation.copilot === undefined
+        ? {
+            ...operation,
+            copilot: this.workbenchCopilotState?.get?.(operation.appId)?.copilot ?? undefined,
+          }
+        : operation;
+    const result = await this.workbenchRuntime.call<T>(effectiveOperation);
     this.emitWorkbenchDataInvalidation(operation as Record<string, unknown>);
     this.cacheWorkbenchAppNames(result);
     if (operation.type === 'snapshot' && result && typeof result === 'object') {
@@ -7923,6 +8101,7 @@ export class SeedRuntime {
       this.hydrateWorkbenchReferenceAttachments(input.attachments, profile, input.appId),
       this.syncWorkbenchDataCatalogBestEffort(),
     ]);
+    const extraSystemPrompt = input.stylePrompt?.trim() || '';
     const result = (await this.agentRuntime.call({
       type: 'messages.submit',
       owner_id: 'builtin.workbench',
@@ -7934,7 +8113,7 @@ export class SeedRuntime {
       ...(input.thinking ? { thinking: input.thinking } : {}),
       ...(input.buildMode ? { build_mode: input.buildMode } : {}),
       ...(hydratedAttachments?.length ? { attachments: hydratedAttachments } : {}),
-      ...(input.stylePrompt?.trim() ? { append_system_prompt: input.stylePrompt.trim() } : {}),
+      ...(extraSystemPrompt ? { append_system_prompt: extraSystemPrompt } : {}),
       ...(profile === 'workbench-copilot'
         ? {
             auth_id: this.workbenchApprovalAuthId,
@@ -8101,18 +8280,21 @@ export class SeedRuntime {
   }
 
   private async resolveWorkbenchVoicePluginVersion(serviceUnavailableMessage: string): Promise<string> {
-    let pluginVersion =
-      this.installedPlugins.find((plugin) => plugin.id === HOSTED_TRANSCRIPTION_PLUGIN_ID)?.version ||
+    const lookupVersion = () =>
+      this.retiredPluginPublishedVersions?.get(HOSTED_TRANSCRIPTION_PLUGIN_ID) ||
       this.remotePluginCatalog.find((plugin) => plugin.id === HOSTED_TRANSCRIPTION_PLUGIN_ID)?.latestVersion ||
+      this.installedPlugins.find(
+        (plugin) => plugin.id === HOSTED_TRANSCRIPTION_PLUGIN_ID && plugin.source !== 'development',
+      )?.version ||
       '';
+    let pluginVersion = lookupVersion();
     if (!pluginVersion) {
       await this.refreshPluginCatalog({ refreshEntitlements: false }).catch(() => undefined);
-      pluginVersion =
-        this.installedPlugins.find((plugin) => plugin.id === HOSTED_TRANSCRIPTION_PLUGIN_ID)?.version ||
-        this.remotePluginCatalog.find((plugin) => plugin.id === HOSTED_TRANSCRIPTION_PLUGIN_ID)?.latestVersion ||
-        '';
+      pluginVersion = lookupVersion();
     }
     if (!pluginVersion) {
+      const appVersion = typeof app.getVersion === 'function' ? app.getVersion() : '';
+      if (appVersion) return appVersion;
       throw new Error(serviceUnavailableMessage);
     }
     return pluginVersion;
@@ -8408,6 +8590,801 @@ export class SeedRuntime {
     return this.meetingManager.revealFile(filePath);
   }
 
+  private listAnnotatedHomeMethods(annotationKey: 'home.signal_provider' | 'home.dispatcher' | 'home.signal_action') {
+    const locale = resolveSeedLocale(this.store.languagePreference());
+    const matches: Array<{
+      target_key: string;
+      provider_plugin_id: string;
+      provider_name: string;
+      capability: string;
+      method: string;
+      label: string;
+    }> = [];
+    for (const plugin of this.runtimePlugins ?? []) {
+      if (!this.pluginIsAuthorized(plugin.package_id)) continue;
+      if (isBuiltinCapabilityPlugin(plugin.package_id)) continue;
+      for (const capability of this.pluginCapabilityCatalog.capabilities(plugin)) {
+        if (capability.exposure === 'local') continue;
+        for (const method of capability.methods) {
+          if (method.annotations?.[annotationKey] !== true) continue;
+          const rawProviderName = plugin.name ?? plugin.sdk_manifest?.name;
+          const providerName =
+            typeof rawProviderName === 'string'
+              ? rawProviderName.trim() || plugin.package_id
+              : resolveSeedLocalizedText(rawProviderName, locale, plugin.package_id);
+          const label = resolveSeedLocalizedText(method.display_name, locale, providerName);
+          matches.push({
+            target_key: `${plugin.package_id}/${capability.id}/${method.name}`,
+            provider_plugin_id: plugin.package_id,
+            provider_name: providerName,
+            capability: capability.id,
+            method: method.name,
+            label,
+          });
+        }
+      }
+    }
+    return matches;
+  }
+
+  async homeBriefing(): Promise<HomeBriefingSnapshot> {
+    const user = this.user;
+    const fallbackIdentity: HomeIdentity = {
+      display_name: user?.displayName?.trim() || user?.username?.trim() || '你',
+      role_tier: 'specialist',
+      source: 'local',
+    };
+
+    const providers = this.listAnnotatedHomeMethods('home.signal_provider');
+
+    const [providerResults, workmateReceipts] = await Promise.all([
+      Promise.all(
+        providers.map(async (provider): Promise<HomeProviderResult> => {
+          try {
+            const raw = await this.connector.invokePluginCapability(
+              BUILTIN_HOME_PLUGIN_ID,
+              {
+                provider_plugin_id: provider.provider_plugin_id,
+                capability: provider.capability,
+                method: provider.method,
+                arguments: {},
+                request_id: randomUUID(),
+              },
+              [BUILTIN_HOME_PLUGIN_ID],
+            );
+            const data = (raw && typeof raw === 'object' ? raw : {}) as {
+              identity?: Partial<HomeIdentity>;
+              cards?: HomeSignalCard[];
+              collisions?: HomeCollision[];
+            };
+            return {
+              provider_plugin_id: provider.provider_plugin_id,
+              provider_name: provider.provider_name,
+              identity: data.identity ?? null,
+              cards: Array.isArray(data.cards) ? data.cards : [],
+              collisions: Array.isArray(data.collisions) ? data.collisions : [],
+            };
+          } catch (err) {
+            return {
+              provider_plugin_id: provider.provider_plugin_id,
+              provider_name: provider.provider_name,
+              error: err instanceof Error ? err.message : String(err),
+            };
+          }
+        }),
+      ),
+      this.user ? this.workmateManager.listPendingReceipts().catch(() => []) : Promise.resolve([]),
+    ]);
+
+    const meetingSignals = this.meetingManager.listHomeSignals(10);
+    const automationSignals = this.personalScheduler.listActiveBriefingCards(10);
+    return mergeHomeBriefingSources({
+      fallbackIdentity,
+      providerResults,
+      meetingSignals,
+      automationSignals,
+      workmateReceipts,
+      dismissedLocalIds: this.dismissedLocalHomeSignalIds,
+      dispatchers: [],
+    });
+  }
+
+  private async buildPersonalContextPrompt(extraGuidance?: string): Promise<string> {
+    const [homeSnap, tasks] = await Promise.all([
+      this.homeBriefing().catch(() => null),
+      Promise.resolve(this.personalScheduler.listTasks()),
+    ]);
+    const lines: string[] = [];
+    if (homeSnap) {
+      const id = homeSnap.identity;
+      const roleBits = [
+        id.display_name,
+        id.org_name ? `组织：${id.org_name}` : '',
+        id.department ? `部门：${id.department}` : '',
+        id.position ? `岗位：${id.position}` : '',
+        `职责层级：${id.role_tier}`,
+      ]
+        .filter(Boolean)
+        .join(' · ');
+      lines.push(`## 用户身份 (IDENTITY)\n${roleBits}`);
+      if (id.responsibility_summary?.trim()) {
+        lines.push(`岗位职责：${id.responsibility_summary.trim()}`);
+      }
+      lines.push(`## 今日实时态势\n摘要：${homeSnap.summary}`);
+      if (homeSnap.collisions.length > 0) {
+        lines.push(
+          `跨工作台硬碰撞（${homeSnap.collisions.length}）：\n${homeSnap.collisions
+            .map((c) => `- ${c.cross_key}（涉及：${c.workbench_names.join(' × ')}）`)
+            .join('\n')}`,
+        );
+      }
+      if (homeSnap.cards.length > 0) {
+        lines.push(
+          `活跃事项卡片（${homeSnap.cards.length} 项）：\n${homeSnap.cards
+            .slice(0, 10)
+            .map((c) => `- [${c.severity}/${c.source_kind}] ${c.title}：${c.summary}`)
+            .join('\n')}`,
+        );
+      }
+    }
+    const enabledTasks = tasks.filter((t) => t.enabled);
+    if (enabledTasks.length > 0) {
+      lines.push(
+        `## 已启用的个人定时任务（${enabledTasks.length} 个）\n${enabledTasks
+          .slice(0, 10)
+          .map((t) => `- ${t.title}（${t.kind === 'once' ? t.run_at : t.cron_expr}，下次：${t.next_run_at ?? '待定'}）`)
+          .join('\n')}`,
+      );
+    }
+    if (extraGuidance?.trim()) {
+      lines.push(extraGuidance.trim());
+    }
+    return lines.join('\n\n');
+  }
+
+  private async handlePersonalHostInvoke(
+    action: string,
+    args: Record<string, unknown>,
+  ): Promise<unknown> {
+    if (action === 'home.briefing') {
+      return await this.homeBriefing();
+    }
+    if (action === 'workbench.list') {
+      const snap = (await this.workbenchCall({ type: 'snapshot' })) as {
+        manifest?: {
+          apps?: Array<{
+            id: string;
+            name: string;
+            description?: string;
+            cloud?: { workbenchId?: string; role?: string } | null;
+          }>;
+        };
+        apps?: Array<{
+          id: string;
+          name: string;
+          description?: string;
+          cloud?: { workbenchId?: string; role?: string } | null;
+        }>;
+      };
+      const apps = snap.manifest?.apps ?? snap.apps ?? [];
+      return {
+        workbenches: apps.map((a) => ({
+          app_id: a.id,
+          name: a.name,
+          description: a.description ?? '',
+          cloud_workbench_id: a.cloud?.workbenchId ?? null,
+          role: a.cloud?.role ?? 'local',
+        })),
+      };
+    }
+    if (action === 'workbench.query') {
+      const appId = String(args.app_id ?? '').trim();
+      const mode = String(args.mode ?? 'inspect').trim();
+      if (!appId) throw new Error('Missing app_id');
+      if (mode === 'inspect') {
+        const [res, schemaCatalog, fnList] = await Promise.all([
+          this.workbenchCall({
+            type: 'app.inspect',
+            appId,
+            files: ['meta.json', 'AGENTS.md'],
+            includeCatalog: true,
+            includeUiCatalog: false,
+          }) as Promise<Record<string, unknown>>,
+          this.workbenchCall({
+            type: 'edge.command',
+            appId,
+            command: { type: 'schema.catalog' },
+          }).catch(() => null),
+          this.workbenchCall({
+            type: 'edge.command',
+            appId,
+            command: { type: 'functions.list' },
+          }).catch(() => null),
+        ]);
+        return {
+          app: res.app ?? null,
+          managed_collections: schemaCatalog ?? null,
+          cloud_functions: fnList ?? null,
+          data_catalog_md:
+            typeof res.dataCatalogMd === 'string' ? res.dataCatalogMd.slice(0, 6000) : undefined,
+        };
+      }
+      if (mode === 'query_collection') {
+        const collection = String(args.collection ?? '').trim();
+        if (!collection) throw new Error('Missing collection key');
+        return await this.workbenchCall({
+          type: 'edge.command',
+          appId,
+          command: {
+            type: 'items.query',
+            collection,
+            query: {
+              ...(typeof args.search === 'string' && args.search.trim()
+                ? { search: { text: args.search.trim() } }
+                : {}),
+              ...(Array.isArray(args.filters) ? { filters: args.filters } : {}),
+              page: typeof args.page === 'number' ? args.page : 1,
+              page_size: Math.min(100, Math.max(1, typeof args.page_size === 'number' ? args.page_size : 30)),
+              include_total: true,
+            },
+          },
+        });
+      }
+      if (mode === 'query_dataset') {
+        const datasetId = String(args.dataset_id ?? '').trim();
+        if (!datasetId) throw new Error('Missing dataset_id');
+        return await this.workbenchCall({
+          type: 'dataset.query',
+          appId,
+          datasetId,
+          query: {
+            ...(typeof args.search === 'string' && args.search.trim()
+              ? { search: { text: args.search.trim() } }
+              : {}),
+            ...(Array.isArray(args.filters) ? { filters: args.filters } : {}),
+            page: typeof args.page === 'number' ? args.page : 1,
+            page_size: Math.min(100, Math.max(1, typeof args.page_size === 'number' ? args.page_size : 30)),
+          },
+        });
+      }
+      if (mode === 'invoke_function') {
+        const key = String(args.function_key ?? '').trim();
+        if (!key) throw new Error('Missing function_key');
+        return await this.workbenchCall({
+          type: 'edge.command',
+          appId,
+          command: {
+            type: 'functions.invoke',
+            key,
+            ...(typeof args.function_action === 'string' ? { action: args.function_action } : {}),
+            ...(args.function_input && typeof args.function_input === 'object'
+              ? { input: args.function_input }
+              : {}),
+          },
+        });
+      }
+      throw new Error(`Unsupported workbench.query mode: ${mode}`);
+    }
+    if (action === 'workbench.open') {
+      const appId = String(args.app_id ?? '').trim();
+      if (!appId) throw new Error('Missing app_id');
+      this.emit({ type: 'home.navigate', target: { destination: 'workbench', appId } });
+      return { ok: true, opened_app_id: appId };
+    }
+    if (action === 'workmate.rooms') {
+      const q = typeof args.q === 'string' ? args.q : undefined;
+      const [rooms, pendingReceipts] = await Promise.all([
+        this.workmateListRooms(q ? { q } : undefined).catch(() => []),
+        this.workmatePendingReceipts().catch(() => []),
+      ]);
+      return { rooms, pending_receipts: pendingReceipts };
+    }
+    if (action === 'workmate.room_detail') {
+      const roomId = String(args.room_id ?? '').trim();
+      if (!roomId) throw new Error('Missing room_id');
+      const limit = Math.min(50, Math.max(1, typeof args.limit === 'number' ? args.limit : 20));
+      const detail = await this.workmateGetRoom(roomId);
+      return {
+        room: detail.room,
+        messages: detail.messages.slice(-limit),
+      };
+    }
+    if (action === 'workmate.send_message') {
+      const roomId = String(args.room_id ?? '').trim();
+      const body = String(args.body ?? '').trim();
+      if (!roomId || !body) throw new Error('Missing room_id or body');
+      const mentionWbId =
+        typeof args.mention_workbench_id === 'string' && args.mention_workbench_id.trim()
+          ? args.mention_workbench_id.trim()
+          : '';
+      const mentionTitle =
+        typeof args.mention_workbench_title === 'string' && args.mention_workbench_title.trim()
+          ? args.mention_workbench_title.trim()
+          : '工作台';
+      const mentions = mentionWbId
+        ? [{ kind: 'workbench' as const, id: mentionWbId, label: mentionTitle }]
+        : undefined;
+      return await this.workmateSendMessage(roomId, { body, ...(mentions ? { mentions } : {}) });
+    }
+    if (action === 'workmate.decide_receipt') {
+      const receiptId = String(args.receipt_id ?? '').trim();
+      const status = String(args.status ?? '').trim();
+      if (!receiptId || !['accepted', 'deferred', 'rejected'].includes(status)) {
+        throw new Error('Invalid receipt_id or status');
+      }
+      return await this.workmateDecideReceipt(receiptId, {
+        status: status as 'accepted' | 'deferred' | 'rejected',
+        ...(typeof args.note === 'string' ? { note: args.note } : {}),
+      });
+    }
+    if (action === 'meeting.list') {
+      const limit = Math.min(30, Math.max(1, typeof args.limit === 'number' ? args.limit : 10));
+      const items = this.meetingManager.list().slice(0, limit);
+      return {
+        meetings: items.map((m) => ({
+          id: m.id,
+          title: m.title,
+          status: m.status,
+          created_at: m.created_at,
+          ended_at: m.ended_at,
+          summary_overview: m.summary?.overview ?? null,
+          action_items_count: m.summary?.action_items?.length ?? 0,
+        })),
+      };
+    }
+    if (action === 'meeting.read') {
+      const meetingId = String(args.meeting_id ?? '').trim();
+      if (!meetingId) throw new Error('Missing meeting_id');
+      const detail = this.meetingManager.get(meetingId);
+      if (!detail) throw new Error(`未找到面聊记录：${meetingId}`);
+      return {
+        id: detail.meeting.id,
+        title: detail.meeting.title,
+        status: detail.meeting.status,
+        created_at: detail.meeting.created_at,
+        summary: detail.meeting.summary ?? null,
+        segments: (detail.segments ?? []).slice(0, 80).map((s) => ({
+          speaker: s.speaker_name || `发言人 ${s.speaker_index + 1}`,
+          text: s.text,
+        })),
+      };
+    }
+    if (action === 'automation.list') {
+      return {
+        tasks: this.personalScheduler.listTasks(),
+        recent_runs: this.personalScheduler.listRuns(undefined, 15),
+      };
+    }
+    if (action === 'automation.create') {
+      return this.personalScheduler.createTask({
+        title: String(args.title ?? ''),
+        prompt: String(args.prompt ?? ''),
+        kind: (args.kind === 'once' || args.kind === 'heartbeat' ? args.kind : 'cron') as import('../shared/home-contracts').PersonalAutomationKind,
+        cron_expr: typeof args.cron_expr === 'string' ? args.cron_expr : null,
+        run_at: typeof args.run_at === 'string' ? args.run_at : null,
+      });
+    }
+    if (action === 'automation.update') {
+      const taskId = String(args.task_id ?? '').trim();
+      if (!taskId) throw new Error('Missing task_id');
+      return this.personalScheduler.updateTask(taskId, {
+        ...(typeof args.title === 'string' ? { title: args.title } : {}),
+        ...(typeof args.prompt === 'string' ? { prompt: args.prompt } : {}),
+        ...(typeof args.cron_expr === 'string' ? { cron_expr: args.cron_expr } : {}),
+        ...(typeof args.run_at === 'string' ? { run_at: args.run_at } : {}),
+        ...(typeof args.enabled === 'boolean' ? { enabled: args.enabled } : {}),
+      });
+    }
+    if (action === 'automation.delete') {
+      const taskId = String(args.task_id ?? '').trim();
+      if (!taskId) throw new Error('Missing task_id');
+      return this.personalScheduler.deleteTask(taskId);
+    }
+    throw new Error(`Unsupported personal host action: ${action}`);
+  }
+
+  private async executePersonalScheduledTask(
+    task: import('../shared/home-contracts').PersonalAutomationTask,
+  ): Promise<{ text: string }> {
+    const contextId = `${this.workbenchAssistantScopePrefix()}personal-auto:${task.id}`;
+    const cwd = app.getPath('userData');
+    const opened = (await this.agentRuntime.call({
+      type: 'sessions.open',
+      owner_id: 'builtin.personal',
+      profile: 'personal',
+      context_id: contextId,
+      create_new: true,
+      cwd,
+    })) as { context_id: string; session_id: string };
+
+    const extraPrompt = await this.buildPersonalContextPrompt(
+      [
+        `当前正在后台自动执行用户配置的个人定时任务：「${task.title}」（类型：${task.kind}）。`,
+        '如果巡检后确实没有任何异常、逾期或值得打扰用户的新信息，请仅回复 HEARTBEAT_OK。',
+        '如果有需要用户知晓或处理的事项，请用简洁清晰的 Markdown 输出核心结论与具体单据/行动建议。',
+      ].join('\n'),
+    );
+
+    const submitted = (await this.agentRuntime.call({
+      type: 'messages.submit',
+      owner_id: 'builtin.personal',
+      profile: 'personal',
+      context_id: opened.context_id,
+      session_id: opened.session_id,
+      mode: 'task',
+      text: task.prompt,
+      append_system_prompt: extraPrompt,
+      cwd,
+    })) as { run_id: string; status: string };
+
+    let cursor = 0;
+    let collected = '';
+    const deadline = Date.now() + 90_000;
+    while (Date.now() < deadline) {
+      const polled = (await this.agentRuntime.call({
+        type: 'runs.events',
+        owner_id: 'builtin.personal',
+        run_id: submitted.run_id,
+        after: cursor,
+        wait_ms: 4_000,
+      })) as {
+        run: import('../shared/agent-runtime').BuiltinAgentRunState;
+        events: import('../shared/agent-runtime').BuiltinAgentRunEvent[];
+        next_cursor: number;
+      };
+      cursor = polled.next_cursor;
+      for (const ev of polled.events) {
+        const payload = ev.payload ?? {};
+        if (ev.type === 'assistant.delta' && typeof payload.delta === 'string') {
+          collected += payload.delta;
+        } else if (ev.type === 'assistant.message' && typeof payload.text === 'string' && payload.text.trim()) {
+          collected = payload.text;
+        }
+      }
+      if (polled.run.status !== 'running') {
+        if (polled.run.status === 'failed') {
+          throw new Error(polled.run.error || '定时任务执行失败。');
+        }
+        break;
+      }
+    }
+
+    if (!collected.trim()) {
+      const history = (await this.agentRuntime.call({
+        type: 'sessions.get',
+        owner_id: 'builtin.personal',
+        context_id: opened.context_id,
+        session_id: opened.session_id,
+      })) as { messages?: Array<{ role: string; text?: string }> };
+      const lastAssistant = [...(history.messages ?? [])].reverse().find((m) => m.role === 'assistant');
+      if (lastAssistant?.text) collected = lastAssistant.text;
+    }
+
+    return { text: collected.trim() || 'HEARTBEAT_OK' };
+  }
+
+  async homePersonalRun(input: {
+    prompt: string;
+    sessionId?: string;
+    model?: string;
+    thinking?: string;
+  }) {
+    const contextId = `${this.workbenchAssistantScopePrefix()}personal:home`;
+    const cwd = app.getPath('userData');
+    const [opened, extraSystemPrompt] = await Promise.all([
+      this.agentRuntime.call({
+        type: 'sessions.open',
+        owner_id: 'builtin.personal',
+        profile: 'personal',
+        context_id: contextId,
+        ...(input.sessionId ? { session_id: input.sessionId } : { create_new: true }),
+        cwd,
+      }) as Promise<{ context_id: string; session_id: string }>,
+      this.buildPersonalContextPrompt(),
+    ]);
+
+    const result = (await this.agentRuntime.call({
+      type: 'messages.submit',
+      owner_id: 'builtin.personal',
+      profile: 'personal',
+      context_id: opened.context_id,
+      session_id: opened.session_id,
+      text: input.prompt,
+      ...(input.model ? { model: input.model } : {}),
+      ...(input.thinking ? { thinking: input.thinking } : {}),
+      ...(extraSystemPrompt ? { append_system_prompt: extraSystemPrompt } : {}),
+      auth_id: this.workbenchApprovalAuthId,
+      approval_mode:
+        typeof this.store.agentApprovalMode === 'function'
+          ? this.store.agentApprovalMode()
+          : ('request_approval' as const),
+      cwd,
+    })) as {
+      run_id: string;
+      session_id: string;
+      status: import('../shared/agent-runtime').BuiltinAgentRunState['status'];
+    };
+
+    if (result.status === 'running') {
+      this.activeAgentRuns.add(result.run_id);
+      this.syncPreventSystemSleep();
+    }
+    return result;
+  }
+
+  async homePersonalPoll(input: { runId: string; after?: number; waitMs?: number }) {
+    const polled = (await this.agentRuntime.call({
+      type: 'runs.events',
+      owner_id: 'builtin.personal',
+      run_id: input.runId,
+      ...(input.after !== undefined ? { after: input.after } : {}),
+      ...(input.waitMs !== undefined ? { wait_ms: input.waitMs } : {}),
+    })) as {
+      run: import('../shared/agent-runtime').BuiltinAgentRunState;
+      events: import('../shared/agent-runtime').BuiltinAgentRunEvent[];
+      next_cursor: number;
+    };
+    if (polled.run.status === 'running') this.activeAgentRuns.add(polled.run.run_id);
+    else this.activeAgentRuns.delete(polled.run.run_id);
+    this.syncPreventSystemSleep();
+    return polled;
+  }
+
+  async homePersonalCancel(runId: string) {
+    const cancelled = (await this.agentRuntime.call({
+      type: 'runs.cancel',
+      owner_id: 'builtin.personal',
+      run_id: runId,
+    })) as import('../shared/agent-runtime').BuiltinAgentRunState;
+    if (cancelled.status !== 'running') this.activeAgentRuns.delete(runId);
+    this.syncPreventSystemSleep();
+    return cancelled;
+  }
+
+  async homePersonalAnswerQuestion(input: {
+    runId: string;
+    questionId: string;
+    answers: import('../shared/agent-runtime').BuiltinAgentQuestionResponseItem[];
+    skipped?: boolean;
+    model?: string;
+    thinking?: string;
+  }) {
+    return (await this.agentRuntime.call({
+      type: 'runs.answer_question',
+      owner_id: 'builtin.personal',
+      run_id: input.runId,
+      question_id: input.questionId,
+      answers: input.answers,
+      auth_id: this.workbenchApprovalAuthId,
+      approval_mode:
+        typeof this.store.agentApprovalMode === 'function'
+          ? this.store.agentApprovalMode()
+          : ('request_approval' as const),
+      ...(input.skipped ? { skipped: true } : {}),
+      ...(input.model ? { model: input.model } : {}),
+      ...(input.thinking ? { thinking: input.thinking } : {}),
+    })) as { ok: true; resumed_run_id?: string };
+  }
+
+  async homePersonalResolveApproval(input: {
+    runId: string;
+    approvalId: string;
+    allowed: boolean;
+  }): Promise<{ ok: true }> {
+    return (await this.agentRuntime.call({
+      type: 'runs.respond_approval',
+      owner_id: 'builtin.personal',
+      run_id: input.runId,
+      approval_id: input.approvalId,
+      auth_id: this.workbenchApprovalAuthId,
+      allowed: input.allowed,
+    })) as { ok: true };
+  }
+
+  async homeAutomationsList() {
+    return {
+      tasks: this.personalScheduler.listTasks(),
+      runs: this.personalScheduler.listRuns(undefined, 20),
+    };
+  }
+
+  async homeAutomationsCreate(input: import('../shared/home-contracts').PersonalAutomationCreateInput) {
+    return this.personalScheduler.createTask(input);
+  }
+
+  async homeAutomationsUpdate(
+    taskId: string,
+    patch: import('../shared/home-contracts').PersonalAutomationUpdateInput,
+  ) {
+    return this.personalScheduler.updateTask(taskId, patch);
+  }
+
+  async homeAutomationsDelete(taskId: string) {
+    return this.personalScheduler.deleteTask(taskId);
+  }
+
+  async homeAutomationsRunNow(taskId: string) {
+    return await this.personalScheduler.runTaskNow(taskId);
+  }
+
+  async homeSignalAction(input: HomeSignalActionInput): Promise<{ ok: boolean }> {
+    if (input.source_kind === 'automation') {
+      if (input.action_id === 'dismiss' || input.action_id === 'resolve' || input.action_id === 'acknowledge') {
+        this.personalScheduler.dismissBriefingCard(input.signal_id);
+      }
+    } else if (input.source_kind === 'meeting' || input.source_kind === 'local') {
+      if (input.action_id === 'dismiss' || input.action_id === 'resolve' || input.action_id === 'acknowledge') {
+        this.dismissedLocalHomeSignalIds.add(input.signal_id);
+      }
+    } else if (input.provider_plugin_id) {
+      const actionMethod = this.listAnnotatedHomeMethods('home.signal_action').find(
+        (m) => m.provider_plugin_id === input.provider_plugin_id,
+      );
+      if (actionMethod) {
+        await this.connector.invokePluginCapability(
+          BUILTIN_HOME_PLUGIN_ID,
+          {
+            provider_plugin_id: actionMethod.provider_plugin_id,
+            capability: actionMethod.capability,
+            method: actionMethod.method,
+            arguments: {
+              signal_id: input.signal_id,
+              action_id: input.action_id,
+              ...(input.option_id ? { option_id: input.option_id } : {}),
+              ...(input.note ? { note: input.note } : {}),
+            },
+            request_id: randomUUID(),
+          },
+          [BUILTIN_HOME_PLUGIN_ID],
+        );
+      }
+    }
+
+    const kind =
+      input.action_id === 'dismiss'
+        ? 'signal.dismissed'
+        : input.action_id === 'resolve' || input.action_id === 'acknowledge'
+          ? 'signal.resolved'
+          : 'signal.action';
+    await this.behaviorObserver
+      .record({
+        kind,
+        pattern_key: `${kind}:${input.signal_id.slice(0, 64)}`,
+        label: input.label || input.signal_id,
+        metadata: { action_id: input.action_id, source_kind: input.source_kind },
+      })
+      .catch(() => undefined);
+    return { ok: true };
+  }
+
+  async workmateUpsertShareCard(input: {
+    orgId?: string;
+    workbenchId: string;
+    workbenchTitle: string;
+    workbenchIcon?: string | null;
+    scope: import('../shared/workmate-contracts').WorkmatePublishMode;
+  }) {
+    return await this.workmateManager.upsertShareCard(input);
+  }
+
+  async workmateResolveShareCard(code: string) {
+    return await this.workmateManager.resolveShareCard(code);
+  }
+
+  async workmateDirectory() {
+    return await this.workmateManager.getDirectory();
+  }
+
+  async workmateListRooms(input?: {
+    scope?: 'all' | import('../shared/workmate-contracts').WorkmateRoomScope;
+    q?: string;
+  }) {
+    return await this.workmateManager.listRooms(input);
+  }
+
+  async workmateCreateRoom(input: {
+    title?: string;
+    subtitle?: string;
+    memberUserIds?: string[];
+    shareCodes?: string[];
+  }) {
+    return await this.workmateManager.createRoom(input);
+  }
+
+  async workmateGetRoom(roomId: string) {
+    return await this.workmateManager.getRoomDetail(roomId);
+  }
+
+  async workmateRenameRoom(roomId: string, title: string) {
+    return await this.workmateManager.renameRoom(roomId, title);
+  }
+
+  async workmateDeleteRoom(roomId: string) {
+    return await this.workmateManager.deleteRoom(roomId);
+  }
+
+  async workmateAddMembers(
+    roomId: string,
+    input: { memberUserIds?: string[]; shareCodes?: string[] },
+  ) {
+    return await this.workmateManager.addRoomMembers(roomId, input);
+  }
+
+  async workmateMarkRead(roomId: string, seq?: number) {
+    return await this.workmateManager.markRoomRead(roomId, seq);
+  }
+
+  async workmateUploadAttachment(
+    roomId: string,
+    input: { filename: string; mimeType: string; dataBase64: string },
+  ) {
+    return await this.workmateManager.uploadAttachment(roomId, input);
+  }
+
+  async workmateReadAttachment(roomId: string, attachmentId: string) {
+    return await this.workmateManager.readAttachment(roomId, attachmentId);
+  }
+
+  async workmateSaveAttachment(roomId: string, attachmentId: string, filename: string) {
+    return await this.workmateManager.saveAttachment(roomId, attachmentId, filename);
+  }
+
+  async workmateSendMessage(
+    roomId: string,
+    input: {
+      body: string;
+      mentions?: import('../shared/workmate-contracts').WorkmateMention[];
+      attachmentIds?: string[];
+      clientMsgId?: string;
+    },
+  ) {
+    return await this.workmateManager.sendMessage(roomId, input);
+  }
+
+  async workmatePendingReceipts() {
+    return await this.workmateManager.listPendingReceipts();
+  }
+
+  async workmateDecideReceipt(
+    receiptId: string,
+    input: { status: 'accepted' | 'deferred' | 'rejected'; note?: string },
+  ) {
+    return await this.workmateManager.decideReceipt(receiptId, input);
+  }
+
+  async workmateRevokeReceipt(receiptId: string, reason?: string) {
+    return await this.workmateManager.revokeReceipt(receiptId, reason);
+  }
+
+  async homeRecordEvent(input: HomeBehaviorEventInput): Promise<{ ok: boolean }> {
+    await this.behaviorObserver.record(input).catch(() => undefined);
+    return { ok: true };
+  }
+
+  async homeConsolidateMemory(): Promise<{
+    proposed_count: number;
+    memory: import('../shared/agent-runtime').BuiltinAgentMemoryView;
+  }> {
+    const current = (await this.callBuiltinAgent({
+      type: 'memory.view',
+    })) as import('../shared/agent-runtime').BuiltinAgentMemoryView;
+    const candidates = await this.behaviorObserver.consolidate(current.entries);
+    let latest = current;
+    let proposedCount = 0;
+    for (const candidate of candidates) {
+      latest = (await this.callBuiltinAgent({
+        type: 'memory.upsert',
+        content: candidate.content,
+        category: candidate.category,
+        layer: candidate.layer,
+        status: 'proposed',
+        source: { kind: 'observer', pattern_key: candidate.pattern_key },
+      })) as import('../shared/agent-runtime').BuiltinAgentMemoryView;
+      proposedCount += 1;
+    }
+    return { proposed_count: proposedCount, memory: latest };
+  }
+
   meetingReadAudio(id: string): Promise<{ dataUrl: string } | null> {
     return this.meetingManager.readAudio(id);
   }
@@ -8549,6 +9526,8 @@ export class SeedRuntime {
   async stop() {
     this.stopping = true;
     await this.meetingManager.destroy().catch(() => undefined);
+    this.personalScheduler.dispose();
+    this.workmateManager.dispose();
     this.obsidianBridge.dispose();
     void this.workbenchVoiceCancel().catch(() => undefined);
     this.cloudResources.reset();
@@ -8602,6 +9581,8 @@ export class SeedRuntime {
     await this.nativeHost.stopAll();
     await this.creditBilling.closeAllRelayStreams();
     this.billedRelayStreams.clear();
+    this.edgeModelProviders.clear();
+    this.edgeRelayStreams.clear();
     await this.connector.stop();
     await this.sidecarProcessService.stop();
     await this.audioService.destroy();

@@ -143,13 +143,17 @@ const LIGHT_GLASS_LAUNCHER_SHADOW =
   '0 0 0 0.5px rgba(15, 23, 42, 0.10), 0 10px 24px -6px rgba(15, 23, 42, 0.14), 0 2px 6px -1px rgba(15, 23, 42, 0.06)';
 const DARK_GLASS_LAUNCHER_SHADOW =
   '0 0 0 0.5px rgba(255, 255, 255, 0.16), 0 12px 28px -6px rgba(0, 0, 0, 0.46), 0 2px 8px -1px rgba(0, 0, 0, 0.28)';
+const LIGHT_GLASS_PILL_SHADOW =
+  '0 0 0 0.5px rgba(15, 23, 42, 0.09), 0 4px 12px -4px rgba(15, 23, 42, 0.08), 0 1px 3px rgba(15, 23, 42, 0.05)';
+const DARK_GLASS_PILL_SHADOW =
+  '0 0 0 0.5px rgba(255, 255, 255, 0.16), 0 6px 16px -4px rgba(0, 0, 0, 0.36), 0 1px 4px rgba(0, 0, 0, 0.22)';
 
-export type LiquidGlassFloatingVariant = 'panel' | 'launcher';
+export type LiquidGlassFloatingVariant = 'panel' | 'launcher' | 'pill';
 
 /**
  * Returns optical Liquid Glass backdrop, gradient tint, specular inner rim, and contour shadow
- * styles tuned for persistent readable floating utility surfaces (`panel`) and compact morphing
- * triggers (`launcher`).
+ * styles tuned for persistent readable floating utility surfaces (`panel`), compact morphing
+ * triggers (`launcher`), and translucent floating control capsules (`pill`).
  */
 export function getLiquidGlassFloatingStyle(
   appearance: 'light' | 'dark',
@@ -157,15 +161,27 @@ export function getLiquidGlassFloatingStyle(
   options?: { accentRing?: boolean },
 ): CSSProperties {
   const isDark = appearance === 'dark';
+  const isPill = variant === 'pill';
   const backdropFilter = isDark ? 'blur(24px) saturate(1.75)' : 'blur(24px) saturate(1.85)';
-  const background = isDark
-    ? 'linear-gradient(180deg, rgba(36, 38, 44, 0.86) 0%, rgba(26, 28, 34, 0.78) 55%, rgba(32, 34, 40, 0.84) 100%)'
-    : 'linear-gradient(180deg, rgba(255, 255, 255, 0.86) 0%, rgba(250, 252, 255, 0.78) 52%, rgba(255, 255, 255, 0.84) 100%)';
-  const innerRim = isDark
-    ? 'inset 0 1px 0 rgba(255, 255, 255, 0.16), inset 0 0 0 1px rgba(255, 255, 255, 0.07)'
-    : 'inset 0 1px 0 rgba(255, 255, 255, 0.94), inset 0 0 0 1px rgba(255, 255, 255, 0.52)';
-  const exteriorShadow =
-    variant === 'launcher'
+  const background = isPill
+    ? isDark
+      ? 'linear-gradient(180deg, rgba(36, 38, 44, 0.78) 0%, rgba(26, 28, 34, 0.68) 55%, rgba(32, 34, 40, 0.74) 100%)'
+      : 'linear-gradient(180deg, rgba(255, 255, 255, 0.74) 0%, rgba(250, 252, 255, 0.62) 52%, rgba(255, 255, 255, 0.70) 100%)'
+    : isDark
+      ? 'linear-gradient(180deg, rgba(36, 38, 44, 0.86) 0%, rgba(26, 28, 34, 0.78) 55%, rgba(32, 34, 40, 0.84) 100%)'
+      : 'linear-gradient(180deg, rgba(255, 255, 255, 0.86) 0%, rgba(250, 252, 255, 0.78) 52%, rgba(255, 255, 255, 0.84) 100%)';
+  const innerRim = isPill
+    ? isDark
+      ? 'inset 0 1px 0 rgba(255, 255, 255, 0.22), inset 0 -1px 0 rgba(255, 255, 255, 0.06), inset 0 0 0 1px rgba(255, 255, 255, 0.10)'
+      : 'inset 0 1px 0 rgba(255, 255, 255, 0.96), inset 0 -1px 0 rgba(255, 255, 255, 0.45), inset 0 0 0 1px rgba(255, 255, 255, 0.56)'
+    : isDark
+      ? 'inset 0 1px 0 rgba(255, 255, 255, 0.16), inset 0 0 0 1px rgba(255, 255, 255, 0.07)'
+      : 'inset 0 1px 0 rgba(255, 255, 255, 0.94), inset 0 0 0 1px rgba(255, 255, 255, 0.52)';
+  const exteriorShadow = isPill
+    ? isDark
+      ? DARK_GLASS_PILL_SHADOW
+      : LIGHT_GLASS_PILL_SHADOW
+    : variant === 'launcher'
       ? isDark
         ? DARK_GLASS_LAUNCHER_SHADOW
         : LIGHT_GLASS_LAUNCHER_SHADOW
@@ -192,7 +208,7 @@ function readIsDarkDocument(): boolean {
   return root.classList.contains('dark') || root.getAttribute('data-theme') === 'dark';
 }
 
-function useResolvedGlassAppearance(explicit?: GlassAttributes['appearance']): 'light' | 'dark' {
+export function useResolvedGlassAppearance(explicit?: GlassAttributes['appearance']): 'light' | 'dark' {
   const [docDark, setDocDark] = useState<boolean>(readIsDarkDocument);
 
   useEffect(() => {

@@ -5,6 +5,7 @@ import {
   ChevronDown,
   Globe,
   Languages,
+  LocateFixed,
   Mic,
   MonitorSpeaker,
   Pause,
@@ -12,9 +13,14 @@ import {
   Square,
   X,
 } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
-import { MeetingLiveWaveformCanvas, MeetingWaveformPlayer } from './MeetingWaveform';
+import { getLiquidGlassFloatingStyle, useResolvedGlassAppearance } from '../../components/LiquidGlass';
+import {
+  MeetingLiveWaveformCanvas,
+  MeetingWaveformPlayer,
+  type MeetingTimeUpdateSource,
+} from './MeetingWaveform';
 import type {
   MeetingDetail,
   MeetingLanguage,
@@ -83,6 +89,11 @@ export function MeetingRecorderPane({
   onStop,
 }: MeetingRecorderPaneProps) {
   const { t } = useTranslation();
+  const glassAppearance = useResolvedGlassAppearance();
+  const floatingGlassPillStyle = useMemo(
+    () => getLiquidGlassFloatingStyle(glassAppearance, 'pill'),
+    [glassAppearance],
+  );
   const { meeting, segments, suggestions } = detail;
   const isRecording = meeting.status === 'recording';
   const isPaused = meeting.status === 'paused';
@@ -92,9 +103,14 @@ export function MeetingRecorderPane({
   const [editingSpeakerIndex, setEditingSpeakerIndex] = useState<number | null>(null);
   const [customSpeakerName, setCustomSpeakerName] = useState('');
   const [autoFollow, setAutoFollow] = useState(true);
+  const [followPlayback, setFollowPlayback] = useState(true);
+  const [isScrubbing, setIsScrubbing] = useState(false);
   const [seekRequest, setSeekRequest] = useState<{ ms: number; nonce: number } | null>(null);
   const [playbackMs, setPlaybackMs] = useState<number | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
+  const segmentRefs = useRef<Map<string, HTMLDivElement>>(new Map());
+  const programmaticScrollUntilRef = useRef(0);
+  const lastScrolledSegmentIdRef = useRef<string | null>(null);
 
   useEffect(() => {
     setTitleDraft(meeting.title);
@@ -103,12 +119,55 @@ export function MeetingRecorderPane({
   useEffect(() => {
     setSeekRequest(null);
     setPlaybackMs(null);
+    setFollowPlayback(true);
+    setIsScrubbing(false);
+    lastScrolledSegmentIdRef.current = null;
   }, [meeting.id]);
 
   useEffect(() => {
-    if (!autoFollow || !scrollRef.current) return;
+    if (!isLive || !autoFollow || !scrollRef.current) return;
     scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
-  }, [segments.length, partialText, autoFollow]);
+  }, [isLive, segments.length, partialText, autoFollow]);
+
+  const activeSegmentId = useMemo(() => {
+    if (isLive || !audioUrl || playbackMs === null || segments.length === 0) return null;
+    const direct = segments.find(
+      (seg) => playbackMs >= seg.start_ms && playbackMs <= Math.max(seg.end_ms, seg.start_ms + 1000),
+    );
+    if (direct) return direct.id;
+    let fallback: string | null = null;
+    for (const seg of segments) {
+      if (seg.start_ms <= playbackMs) {
+        fallback = seg.id;
+      } else {
+        break;
+      }
+    }
+    if (fallback) return fallback;
+    return playbackMs > 0 ? segments[0]!.id : null;
+  }, [isLive, audioUrl, playbackMs, segments]);
+
+  const scrollSegmentIntoView = useCallback((segmentId: string, behavior: ScrollBehavior) => {
+    const container = scrollRef.current;
+    const el = segmentRefs.current.get(segmentId);
+    if (!container || !el) return;
+    const containerRect = container.getBoundingClientRect();
+    const elRect = el.getBoundingClientRect();
+    const currentTop = elRect.top - containerRect.top + container.scrollTop;
+    const anchorOffset = Math.min(140, Math.round(container.clientHeight * 0.28));
+    const maxScroll = Math.max(0, container.scrollHeight - container.clientHeight);
+    const targetTop = Math.min(maxScroll, Math.max(0, currentTop - anchorOffset));
+    if (Math.abs(container.scrollTop - targetTop) < 4) return;
+    programmaticScrollUntilRef.current = Date.now() + (behavior === 'smooth' ? 500 : 80);
+    container.scrollTo({ top: targetTop, behavior });
+  }, []);
+
+  useEffect(() => {
+    if (isLive || !audioUrl || !followPlayback || !activeSegmentId) return;
+    if (lastScrolledSegmentIdRef.current === activeSegmentId && !isScrubbing) return;
+    lastScrolledSegmentIdRef.current = activeSegmentId;
+    scrollSegmentIntoView(activeSegmentId, isScrubbing ? 'auto' : 'smooth');
+  }, [isLive, audioUrl, followPlayback, activeSegmentId, isScrubbing, scrollSegmentIntoView]);
 
   const suggestionsBySpeaker = useMemo(() => {
     const map = new Map<number, MeetingSpeakerSuggestion>();
@@ -123,14 +182,52 @@ export function MeetingRecorderPane({
   const handleScroll = () => {
     const el = scrollRef.current;
     if (!el) return;
-    const distance = el.scrollHeight - el.scrollTop - el.clientHeight;
-    setAutoFollow(distance < 48);
+    if (isLive) {
+      const distance = el.scrollHeight - el.scrollTop - el.clientHeight;
+      setAutoFollow(distance < 48);
+    } else if (Date.now() > programmaticScrollUntilRef.current) {
+      setFollowPlayback((prev) => (prev ? false : prev));
+    }
   };
+
+  const handleManualScrollIntent = () => {
+    if (!isLive && followPlayback) {
+      programmaticScrollUntilRef.current = 0;
+      setFollowPlayback(false);
+    }
+  };
+
+  const handleTimeUpdate = useCallback((ms: number, meta?: { source: MeetingTimeUpdateSource }) => {
+    setPlaybackMs(ms);
+    if (meta?.source === 'scrub' || meta?.source === 'seek') {
+      setFollowPlayback(true);
+      lastScrolledSegmentIdRef.current = null;
+    }
+  }, []);
+
+  const handleSeekSegment = useCallback(
+    (segId: string, startMs: number) => {
+      if (isLive || !audioUrl) return;
+      setFollowPlayback(true);
+      lastScrolledSegmentIdRef.current = segId;
+      scrollSegmentIntoView(segId, 'smooth');
+      setSeekRequest({ ms: startMs, nonce: Date.now() });
+    },
+    [isLive, audioUrl, scrollSegmentIntoView],
+  );
 
   const jumpToLatest = () => {
     setAutoFollow(true);
     if (scrollRef.current) {
       scrollRef.current.scrollTo({ top: scrollRef.current.scrollHeight, behavior: 'smooth' });
+    }
+  };
+
+  const jumpToPlayingSegment = () => {
+    setFollowPlayback(true);
+    if (activeSegmentId) {
+      lastScrolledSegmentIdRef.current = activeSegmentId;
+      scrollSegmentIntoView(activeSegmentId, 'smooth');
     }
   };
 
@@ -245,7 +342,13 @@ export function MeetingRecorderPane({
       </div>
 
       {/* Transcript Stream */}
-      <div ref={scrollRef} onScroll={handleScroll} className="relative min-h-0 flex-1 overflow-y-auto px-7 pb-6">
+      <div
+        ref={scrollRef}
+        onScroll={handleScroll}
+        onWheel={handleManualScrollIntent}
+        onTouchMove={handleManualScrollIntent}
+        className={`relative min-h-0 flex-1 overflow-y-auto px-7 ${!isLive && audioUrl ? 'pb-24' : 'pb-6'}`}
+      >
         <div className={singlePane ? 'mx-auto w-full max-w-3xl' : ''}>
         {segments.length === 0 && !partialText && (
           <div className="flex flex-col items-center justify-center py-20 text-center text-foreground/40">
@@ -261,18 +364,22 @@ export function MeetingRecorderPane({
             const colorClass = SPEAKER_COLORS[(seg.speaker_index - 1) % SPEAKER_COLORS.length]!;
             const suggestion = suggestionsBySpeaker.get(seg.speaker_index);
             const showSuggestionAbove = suggestion && showHeader;
-            const isSegmentActive =
-              !isLive &&
-              Boolean(audioUrl) &&
-              playbackMs !== null &&
-              playbackMs >= seg.start_ms &&
-              playbackMs <= Math.max(seg.end_ms, seg.start_ms + 1000);
+            const canSeek = !isLive && Boolean(audioUrl);
+            const isSegmentActive = canSeek && activeSegmentId === seg.id;
 
             return (
               <div
                 key={seg.id}
-                className={`grid gap-2 rounded-xl transition-colors ${
-                  isSegmentActive ? 'bg-blue-500/[0.06] px-2.5 py-1.5 -mx-2.5 dark:bg-blue-400/[0.09]' : ''
+                ref={(el) => {
+                  if (el) segmentRefs.current.set(seg.id, el);
+                  else segmentRefs.current.delete(seg.id);
+                }}
+                className={`-mx-2.5 grid gap-2 rounded-xl px-2.5 py-1.5 transition-colors ${
+                  isSegmentActive
+                    ? 'bg-black/[0.04] dark:bg-white/[0.06]'
+                    : canSeek
+                      ? 'hover:bg-black/[0.025] dark:hover:bg-white/[0.035]'
+                      : ''
                 }`}
               >
                 {showSuggestionAbove && (
@@ -314,16 +421,18 @@ export function MeetingRecorderPane({
                       <span>{seg.speaker_name}</span>
                       <ChevronDown size={12} className="opacity-70" />
                     </button>
-                    {!isLive && audioUrl ? (
+                    {canSeek ? (
                       <button
                         type="button"
-                        onClick={() => setSeekRequest({ ms: seg.start_ms, nonce: Date.now() })}
-                        className="text-[11.5px] text-foreground/45 transition-colors hover:text-blue-600 dark:hover:text-blue-400"
+                        onClick={() => handleSeekSegment(seg.id, seg.start_ms)}
+                        className="cursor-pointer font-mono text-[11.5px] tabular-nums text-foreground/45 transition-colors hover:text-foreground"
                       >
                         · {formatClock(seg.start_ms)}
                       </button>
                     ) : (
-                      <span className="text-[11.5px] text-foreground/40">· {formatClock(seg.start_ms)}</span>
+                      <span className="font-mono text-[11.5px] tabular-nums text-foreground/40">
+                        · {formatClock(seg.start_ms)}
+                      </span>
                     )}
 
                     {editingSpeakerIndex === seg.speaker_index && (
@@ -384,7 +493,15 @@ export function MeetingRecorderPane({
                   </div>
                 )}
 
-                <div className="pl-1 text-[14.5px] leading-[1.7] text-foreground/90">
+                <div
+                  onClick={() => {
+                    if (!canSeek) return;
+                    const selected = window.getSelection()?.toString().trim();
+                    if (selected) return;
+                    handleSeekSegment(seg.id, seg.start_ms);
+                  }}
+                  className={`pl-1 text-[14.5px] leading-[1.7] text-foreground/90 ${canSeek ? 'cursor-pointer' : ''}`}
+                >
                   <p>{seg.text}</p>
                   {seg.translated_text && (
                     <p className="mt-1 text-[13px] italic text-foreground/55">{seg.translated_text}</p>
@@ -407,15 +524,27 @@ export function MeetingRecorderPane({
         </div>
       </div>
 
-      {/* Floating Jump-to-Latest Button (matching Screenshot 4) */}
-      {!autoFollow && (
+      {/* Floating Jump-to-Latest (live) or Follow-Playback (review) */}
+      {isLive && !autoFollow && (
         <button
           type="button"
           onClick={jumpToLatest}
           title={t('meeting.stream.jumpToLatest')}
-          className="absolute right-6 bottom-28 z-20 flex h-9 w-9 items-center justify-center rounded-full border border-black/[0.08] bg-white shadow-md transition-transform hover:scale-105 dark:border-white/[0.12] dark:bg-zinc-800"
+          style={floatingGlassPillStyle}
+          className="absolute right-6 bottom-32 z-20 flex h-9 w-9 cursor-pointer items-center justify-center rounded-full text-foreground/75 transition-transform hover:scale-105 hover:text-foreground"
         >
-          <ArrowDown size={15} className="text-foreground/75" />
+          <ArrowDown size={15} />
+        </button>
+      )}
+      {!isLive && audioUrl && !followPlayback && activeSegmentId && (
+        <button
+          type="button"
+          onClick={jumpToPlayingSegment}
+          style={floatingGlassPillStyle}
+          className="absolute right-7 bottom-20 z-20 inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full px-3 text-[12px] font-medium text-foreground/85 transition-opacity hover:opacity-90"
+        >
+          <LocateFixed size={13} className="text-foreground/65" />
+          <span>{t('meeting.stream.followPlayback')}</span>
         </button>
       )}
 
@@ -442,7 +571,7 @@ export function MeetingRecorderPane({
               type="button"
               onClick={isPaused ? onResume : onPause}
               title={isPaused ? t('meeting.stream.resume') : t('meeting.stream.pause')}
-              className="flex h-10 w-16 items-center justify-center rounded-full bg-blue-500/12 text-blue-600 transition-colors hover:bg-blue-500/20 dark:bg-blue-400/15 dark:text-blue-400"
+              className="flex h-10 w-16 cursor-pointer items-center justify-center rounded-full bg-foreground text-background transition-opacity hover:opacity-90"
             >
               {isPaused ? <Play size={17} fill="currentColor" /> : <Pause size={17} fill="currentColor" />}
             </button>
@@ -459,14 +588,20 @@ export function MeetingRecorderPane({
           </div>
         </div>
       ) : audioUrl ? (
-        <div className="shrink-0 border-t border-black/[0.06] bg-black/[0.015] px-7 py-3 dark:border-white/[0.08] dark:bg-white/[0.02]">
-          <div className={singlePane ? 'mx-auto w-full max-w-3xl' : ''}>
-            <MeetingWaveformPlayer
-              audioUrl={audioUrl}
-              durationMs={meeting.duration_ms}
-              seekRequest={seekRequest}
-              onTimeUpdate={setPlaybackMs}
-            />
+        <div className="pointer-events-none absolute inset-x-0 bottom-4 z-20 px-7">
+          <div className={singlePane ? 'mx-auto w-full max-w-3xl' : 'w-full'}>
+            <div
+              style={floatingGlassPillStyle}
+              className="pointer-events-auto rounded-full py-1.5 pr-2.5 pl-2 text-foreground"
+            >
+              <MeetingWaveformPlayer
+                audioUrl={audioUrl}
+                durationMs={meeting.duration_ms}
+                seekRequest={seekRequest}
+                onTimeUpdate={handleTimeUpdate}
+                onScrubStateChange={setIsScrubbing}
+              />
+            </div>
           </div>
         </div>
       ) : null}

@@ -1,5 +1,6 @@
-import { FileAudio, Mic, Search, X } from 'lucide-react';
+import { FileAudio, Mic } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import { SearchInput } from '@motus-ai/seed-sdk/react';
 
 type MeetingHomeBarProps = {
   busy: boolean;
@@ -24,29 +25,14 @@ export function MeetingHomeBar({
     <header className="sticky top-0 z-10 shrink-0 border-b border-black/[0.06] bg-[var(--seed-canvas-bg)]/95 px-7 py-3 backdrop-blur-md dark:border-white/[0.08]">
       <div className="mx-auto flex max-w-4xl flex-wrap items-center justify-between gap-3">
         <div className="flex min-w-0 flex-1 items-center gap-4">
-          <div className="relative w-full max-w-[260px]">
-            <Search
-              size={14}
-              className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-foreground/40"
-            />
-            <input
-              type="text"
-              value={query}
-              onChange={(e) => onQueryChange(e.target.value)}
-              placeholder={t('meeting.searchPlaceholder')}
-              className="h-8 w-full rounded-lg border border-black/[0.07] bg-black/[0.025] pr-7 pl-8 text-[12.5px] text-foreground placeholder:text-foreground/40 focus:border-blue-500/40 focus:bg-white focus:outline-none dark:border-white/[0.09] dark:bg-white/[0.04] dark:focus:bg-zinc-900"
-            />
-            {query && (
-              <button
-                type="button"
-                onClick={() => onQueryChange('')}
-                aria-label={t('meeting.cancel')}
-                className="absolute top-1/2 right-1.5 -translate-y-1/2 rounded p-0.5 text-foreground/40 hover:text-foreground"
-              >
-                <X size={12} />
-              </button>
-            )}
-          </div>
+          <SearchInput
+            size="sm"
+            value={query}
+            onValueChange={onQueryChange}
+            placeholder={t('meeting.searchPlaceholder')}
+            clearLabel={t('meeting.cancel')}
+            className="max-w-[260px] rounded-lg shadow-none"
+          />
         </div>
 
         <div className="flex shrink-0 items-center gap-2">

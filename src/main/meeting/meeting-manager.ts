@@ -424,6 +424,43 @@ export class MeetingManager {
     return this.meetingStore.get(id);
   }
 
+  listHomeSignals(limit = 10): import('../../shared/home-contracts').HomeSignalCard[] {
+    const cutoffMs = Date.now() - 7 * 86_400_000;
+    const meetings = this.meetingStore.list();
+    const cards: import('../../shared/home-contracts').HomeSignalCard[] = [];
+    for (const meeting of meetings) {
+      if (cards.length >= limit) break;
+      if (meeting.status !== 'completed' || !meeting.summary) continue;
+      const updatedMs = Date.parse(meeting.ended_at || meeting.updated_at || meeting.created_at);
+      if (!Number.isFinite(updatedMs) || updatedMs < cutoffMs) continue;
+      const pendingItems = (meeting.summary.action_items ?? []).filter((item) => !item.done && item.text?.trim());
+      if (pendingItems.length === 0) continue;
+      for (let idx = 0; idx < pendingItems.length; idx += 1) {
+        if (cards.length >= limit) break;
+        const item = pendingItems[idx]!;
+        cards.push({
+          id: `meeting:${meeting.id}:action:${idx}`,
+          source_kind: 'meeting',
+          signal_key: `meeting_action_${idx}`,
+          mode: 'action_queue',
+          severity: 'normal',
+          title: item.text.trim().slice(0, 120),
+          summary: `来自面聊「${meeting.title}」的待办事项`,
+          source_label: '面聊纪要',
+          ...(item.owner?.trim() ? { owner_name: item.owner.trim() } : {}),
+          certainty: 'verified',
+          actions: [
+            { id: 'open_meeting', label: '前往面聊', kind: 'open_meeting', primary: true },
+            { id: 'dismiss', label: '忽略', kind: 'dismiss' },
+          ],
+          deep_link: { target: 'meeting', meetingId: meeting.id },
+          updated_at: meeting.ended_at || meeting.updated_at || meeting.created_at,
+        });
+      }
+    }
+    return cards;
+  }
+
   private defaultMeetingTitle(): string {
     const now = new Date();
     const hh = String(now.getHours()).padStart(2, '0');
@@ -1037,15 +1074,17 @@ export class MeetingManager {
     if (!detail) return null;
     this.summarizingIds.add(id);
     const previousStatus = detail.meeting.status;
-    if (previousStatus === 'completed') {
-      this.meetingStore.update(id, { status: 'summarizing' });
-    }
+    this.meetingStore.update(id, {
+      ...(previousStatus === 'completed' ? { status: 'summarizing' } : {}),
+      error_message: null,
+    });
     this.broadcastLive();
     try {
       const summary = await generateMeetingSummary(detail, this.deps.runAI, this.deps.getLocale());
       this.meetingStore.update(id, {
         summary,
         status: previousStatus === 'recording' || previousStatus === 'paused' ? previousStatus : 'completed',
+        error_message: null,
       });
       this.broadcastListChanged();
       this.broadcastLive();
@@ -1057,6 +1096,7 @@ export class MeetingManager {
         status: previousStatus === 'recording' || previousStatus === 'paused' ? previousStatus : 'completed',
         error_message: err instanceof Error ? err.message : String(err),
       });
+      this.broadcastListChanged();
       this.broadcastLive();
       throw err;
     } finally {
@@ -1105,6 +1145,7 @@ export class MeetingManager {
         local_path: localPath,
         error_message: null,
       });
+      await this.deps.store.setMeetingSettings({ preferredExportTarget: target.target_key });
       this.broadcastListChanged();
       this.broadcastLive();
       return this.meetingStore.get(meetingId);
@@ -1144,6 +1185,22 @@ export class MeetingManager {
     const tmpPath = `${targetPath}.${randomUUID()}.tmp`;
     await writeFile(tmpPath, markdown, 'utf8');
     await rename(tmpPath, targetPath);
+    this.meetingStore.upsertExport({
+      meeting_id: meetingId,
+      target_key: 'markdown',
+      provider_plugin_id: 'builtin',
+      capability: 'markdown',
+      method: 'file',
+      target_label: 'Markdown',
+      status: 'succeeded',
+      external_id: null,
+      external_url: null,
+      local_path: targetPath,
+      error_message: null,
+    });
+    await this.deps.store.setMeetingSettings({ preferredExportTarget: 'markdown' });
+    this.broadcastListChanged();
+    this.broadcastLive();
     return { filePath: targetPath };
   }
 
@@ -1326,7 +1383,9 @@ export class MeetingManager {
           state: 'completed',
           transcript: detail ? detail.segments.map((s) => `${s.speaker_name}: ${s.text}`).join('\n') : '',
           obsidian_note_path:
-            detail?.meeting.exports.find((item) => item.status === 'succeeded' && item.local_path)?.local_path ?? null,
+            detail?.meeting.exports.find(
+              (item) => item.status === 'succeeded' && item.provider_plugin_id !== 'builtin' && item.local_path,
+            )?.local_path ?? null,
         },
       };
     }

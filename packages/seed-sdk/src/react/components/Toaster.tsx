@@ -27,11 +27,22 @@ const sonnerStyle: SonnerVariables = {
 
 const iconProps = { size: 14, strokeWidth: 2.1, 'aria-hidden': true as const };
 
-export function Toaster({ theme = 'system', contentInsetLeft = 0, ...props }: ToasterProps) {
+export function Toaster({
+  theme = 'system',
+  contentInsetLeft = 0,
+  style,
+  toastOptions,
+  ...props
+}: ToasterProps) {
   const root = useRef<HTMLElement>(null);
   useEffect(() => {
     if (root.current && typeof ResizeObserver !== 'undefined') return observeToastLayout(root.current);
   }, []);
+  const mergedStyle: SonnerVariables = {
+    ...sonnerStyle,
+    '--seed-toast-inset-left': `${contentInsetLeft}px`,
+    ...(style as SonnerVariables | undefined),
+  };
   return (
     <Sonner
       ref={root}
@@ -51,15 +62,17 @@ export function Toaster({ theme = 'system', contentInsetLeft = 0, ...props }: To
       }}
       toastOptions={{
         duration: 4_000,
+        ...toastOptions,
         style: {
-          left: `calc(50% + ${contentInsetLeft / 2}px)`,
+          left: 'calc(50% + var(--seed-toast-inset-left, 0px) / 2)',
           width: 'max-content',
-          maxWidth: `min(520px, calc(100vw - ${contentInsetLeft + 36}px))`,
+          maxWidth: 'min(520px, calc(100vw - var(--seed-toast-inset-left, 0px) - 36px))',
           minHeight: '40px',
           padding: '6px 13px 6px 16px',
           borderRadius: '12px',
           boxShadow: 'none',
           translate: '-50% 0',
+          ...toastOptions?.style,
         },
         classNames: {
           toast: 'seed-toast font-sans',
@@ -70,9 +83,10 @@ export function Toaster({ theme = 'system', contentInsetLeft = 0, ...props }: To
           actionButton: 'seed-toast-action',
           cancelButton: 'seed-toast-cancel',
           closeButton: 'seed-toast-close',
+          ...toastOptions?.classNames,
         },
       }}
-      style={sonnerStyle}
+      style={mergedStyle}
       {...props}
     />
   );

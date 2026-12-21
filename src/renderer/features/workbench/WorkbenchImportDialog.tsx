@@ -72,7 +72,7 @@ export function WorkbenchImportDialog({
     >
       <DialogContent
         hideClose
-        className="flex max-h-[min(560px,82vh)] max-w-[460px] flex-col gap-0 overflow-hidden rounded-[18px] bg-card p-0 shadow-2xl"
+        className="flex max-h-[min(560px,82vh)] max-w-[460px] flex-col gap-0 overflow-hidden rounded-[18px] bg-card p-0"
         onOpenAutoFocus={(event) => {
           event.preventDefault();
           (inspection?.ok && !isInspecting ? confirmRef : cancelRef).current?.focus();

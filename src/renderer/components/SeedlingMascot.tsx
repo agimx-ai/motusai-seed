@@ -10,6 +10,7 @@ type SeedlingMascotProps = {
   label: string
   look?: Look | null
   idleAnimation?: 'wink'
+  disableClickInteraction?: boolean
   onInteractionChange?: (active: boolean) => void
 }
 
@@ -33,7 +34,7 @@ function usePalette() {
   return palette
 }
 
-export function SeedlingMascot({ state, label, look, idleAnimation, onInteractionChange }: SeedlingMascotProps) {
+export function SeedlingMascot({ state, label, look, idleAnimation, disableClickInteraction, onInteractionChange }: SeedlingMascotProps) {
   const [interaction, setInteraction] = useState<ActiveInteraction | null>(null)
   const reducedMotion = useReducedMotion()
   const idleOverlay = state === 'idle' && !interaction && !reducedMotion
@@ -51,6 +52,7 @@ export function SeedlingMascot({ state, label, look, idleAnimation, onInteractio
   }, [])
 
   const interact = () => {
+    if (disableClickInteraction) return
     const name = companionInteraction(state, sequence.current)
     sequence.current += 1
     setInteraction({ name, id: sequence.current })

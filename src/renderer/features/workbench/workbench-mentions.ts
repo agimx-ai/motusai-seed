@@ -13,10 +13,16 @@ export const MAX_WORKBENCH_DATASET_MENTIONS = 8;
 export const MAX_WORKBENCH_APP_MENTIONS = 8;
 
 export type InlinePromptEntity = {
-  kind: 'dataset' | 'workbench';
+  kind: 'dataset' | 'workbench' | 'user';
   id: string;
   label: string;
 };
+
+export function parseInlineEntityKind(raw: string | null | undefined): InlinePromptEntity['kind'] {
+  if (raw === 'workbench') return 'workbench';
+  if (raw === 'user') return 'user';
+  return 'dataset';
+}
 
 export type WorkbenchMentionCandidate = {
   refId: string;
@@ -58,7 +64,7 @@ export type ActiveMentionMatch = {
 };
 
 export const MENTION_BOUNDARY_RE = /[\s,.;:!?(\[{'"，。！？、；：（【「『]/;
-const INLINE_ENTITY_TOKEN_SOURCE = '@\\[([^\\]]+)\\]\\((dataset|workbench):([^\\s)]+)\\)';
+const INLINE_ENTITY_TOKEN_SOURCE = '@\\[([^\\]]+)\\]\\((dataset|workbench|user):([^\\s)]+)\\)';
 
 export function formatInlineDatasetRef(datasetId: string, providerPluginId?: string): string {
   const parsed = providerPluginId ? { datasetId, providerPluginId } : parseInlineDatasetRef(datasetId);
@@ -140,14 +146,20 @@ export function formatInlineWorkbenchToken(refId: string, name: string): string 
   return `@[${sanitizeInlineLabel(name, safeRef)}](workbench:${safeRef})`;
 }
 
+export function formatInlineUserToken(userId: string, name: string): string {
+  const safeRef = userId.trim().replace(/[)\s@]/g, '');
+  if (!safeRef) return name;
+  return `@[${sanitizeInlineLabel(name, safeRef)}](user:${safeRef})`;
+}
+
 export function formatInlineEntityToken(
   kind: InlinePromptEntity['kind'],
   id: string,
   label: string,
 ): string {
-  return kind === 'workbench'
-    ? formatInlineWorkbenchToken(id, label)
-    : formatInlineDatasetToken(id, label);
+  if (kind === 'workbench') return formatInlineWorkbenchToken(id, label);
+  if (kind === 'user') return formatInlineUserToken(id, label);
+  return formatInlineDatasetToken(id, label);
 }
 
 export function parseInlinePromptTokens(text: string): InlineTextSegment[] {
@@ -161,7 +173,7 @@ export function parseInlinePromptTokens(text: string): InlineTextSegment[] {
       segments.push({ type: 'text', text: text.slice(cursor, match.index) });
     }
     const label = match[1]?.trim() ?? '';
-    const kind = match[2] === 'workbench' ? 'workbench' : 'dataset';
+    const kind = parseInlineEntityKind(match[2]);
     const id = match[3]?.trim() ?? '';
     if (id && label) {
       segments.push({ type: 'entity', entity: { kind, id, label } });
@@ -321,7 +333,7 @@ export function parseInlineDatasetHtml(html: string): string | null {
     if (node.nodeType !== 1) return '';
     const el = node as Element;
     if (el.hasAttribute('data-inline-entity')) {
-      const kind = el.getAttribute('data-inline-entity') === 'workbench' ? 'workbench' : 'dataset';
+      const kind = parseInlineEntityKind(el.getAttribute('data-inline-entity'));
       const id = (el.getAttribute('data-entity-id') ?? '').trim();
       const attrLabel = (el.getAttribute('data-entity-label') ?? '').trim();
       const fallbackLabel = (el.textContent ?? '').trim().replace(/^@/, '').trim();

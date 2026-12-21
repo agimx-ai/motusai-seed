@@ -84,7 +84,7 @@ export function AlertDialog({
       <RadixDialog.Portal>
         <RadixDialog.Overlay
           data-plugin-view-portal={scope}
-          className="fixed inset-0 z-50 bg-black/45 backdrop-blur-[1px]"
+          className="seed-dialog-overlay fixed inset-0 z-50"
         />
         <RadixDialog.Content
           role="alertdialog"
@@ -97,24 +97,24 @@ export function AlertDialog({
             if (busy) e.preventDefault();
           }}
           className={cn(
-            'fixed top-1/2 left-1/2 z-50 flex w-[calc(100%-2rem)] max-w-md -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-xl border border-border bg-background text-foreground shadow-2xl outline-none',
+            'seed-dialog-content fixed top-1/2 left-1/2 z-50 flex w-[calc(100%-2rem)] max-w-[420px] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-[18px] bg-card text-foreground outline-none',
             className,
           )}
         >
-          <div className="flex items-start gap-3.5 px-5 pt-5 pb-4">
+          <div className="flex items-start gap-3.5 px-5 pt-5 pb-2">
             <span
               className={cn(
-                'mt-0.5 inline-flex size-9 shrink-0 items-center justify-center rounded-lg border',
+                'mt-0.5 inline-flex size-9 shrink-0 items-center justify-center rounded-[10px]',
                 variant === 'destructive'
-                  ? 'border-destructive/25 bg-destructive/10 text-destructive'
-                  : 'border-primary/20 bg-primary/10 text-primary',
+                  ? 'bg-destructive/10 text-destructive'
+                  : 'bg-muted/80 text-foreground',
               )}
               aria-hidden="true"
             >
               {variant === 'destructive' ? <AlertTriangle className="size-4" /> : <Info className="size-4" />}
             </span>
             <div className="min-w-0 flex-1">
-              <RadixDialog.Title className="text-base leading-snug font-semibold tracking-tight text-foreground">
+              <RadixDialog.Title className="text-[15px] leading-snug font-semibold tracking-tight text-foreground">
                 {title}
               </RadixDialog.Title>
               {description && (
@@ -126,13 +126,20 @@ export function AlertDialog({
             </div>
           </div>
 
-          <div className="flex items-center justify-end gap-2 border-t border-border bg-muted/20 px-5 py-3">
-            <Button variant="outline" size="sm" disabled={busy} onClick={closeDialog}>
+          <div className="flex items-center justify-end gap-2 px-5 pt-4 pb-5">
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-[33px] rounded-[9px] px-[15px]"
+              disabled={busy}
+              onClick={closeDialog}
+            >
               {resolvedCancelText}
             </Button>
             <Button
               variant={variant === 'destructive' ? 'destructive' : 'default'}
               size="sm"
+              className="h-[33px] rounded-[9px] px-[15px]"
               disabled={busy}
               onClick={handleConfirm}
             >

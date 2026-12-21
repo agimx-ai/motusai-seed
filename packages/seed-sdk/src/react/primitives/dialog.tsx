@@ -55,13 +55,13 @@ export function DialogContent({
     <RadixDialog.Portal>
       <RadixDialog.Overlay
         data-plugin-view-portal={scope}
-        className="fixed inset-0 z-50 bg-black/45 backdrop-blur-[1px]"
+        className="seed-dialog-overlay fixed inset-0 z-50"
       />
       <RadixDialog.Content
         data-slot="dialog-content"
         data-plugin-view-portal={scope}
         className={cn(
-          'fixed top-1/2 left-1/2 z-50 flex max-h-[88vh] w-[calc(100%-2rem)] max-w-lg -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-xl border border-border bg-background text-foreground shadow-2xl outline-none',
+          'seed-dialog-content fixed top-1/2 left-1/2 z-50 flex max-h-[88vh] w-[calc(100%-2rem)] max-w-lg -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-[18px] bg-card text-foreground outline-none',
           className,
         )}
         {...rest}
@@ -70,7 +70,7 @@ export function DialogContent({
         {!hideClose && (
           <RadixDialog.Close
             aria-label={t('dialog.closeAria')}
-            className="absolute top-3.5 right-3.5 grid size-7 cursor-pointer place-items-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+            className="absolute top-4 right-4 grid size-7 cursor-pointer place-items-center rounded-lg text-muted-foreground transition-colors hover:bg-muted/80 hover:text-foreground"
           >
             <X size={15} />
           </RadixDialog.Close>
@@ -113,14 +113,14 @@ export function Dialog({
     <RadixDialog.Root open={open} onOpenChange={handleOpenChange}>
       <DialogContent className={widthClass} hideClose={hideClose}>
         {title !== undefined && (
-          <div className="border-b border-border px-5 py-4 pr-12">
+          <div className="px-5 pt-5 pr-12 pb-3">
             <DialogTitle>{title}</DialogTitle>
             {description && <DialogDescription className="mt-1">{description}</DialogDescription>}
           </div>
         )}
-        <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">{children}</div>
+        <div className="min-h-0 flex-1 overflow-y-auto px-5 py-1">{children}</div>
         {footer && (
-          <div className="flex items-center justify-end gap-2 border-t border-border bg-muted/20 px-5 py-3">{footer}</div>
+          <div className="flex items-center justify-end gap-2 px-5 pt-4 pb-5">{footer}</div>
         )}
       </DialogContent>
     </RadixDialog.Root>

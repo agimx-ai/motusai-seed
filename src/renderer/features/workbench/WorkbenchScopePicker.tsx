@@ -471,6 +471,7 @@ export function WorkbenchScopePicker({
             onChange={setQuery}
             size="sm"
             placeholder={t('workbench.scopePicker.searchPlaceholder', '搜索成员或部门')}
+            className="focus-within:border-input"
           />
         </div>
 

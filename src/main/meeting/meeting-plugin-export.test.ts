@@ -1,7 +1,7 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { shell } from 'electron';
+import { dialog, shell } from 'electron';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { SeedPluginRuntimeDefinition } from '../../shared/contracts';
 import type { MeetingExportPayload, MeetingExporterTarget, MeetingSettings } from '../../shared/meeting';
@@ -225,6 +225,7 @@ describe('meeting plugin export & lifecycle events', () => {
     expect(first?.meeting.exports[0]?.target_label).toBe('Team Docs');
     expect(first?.meeting.exports[0]?.external_id).toBe('doc-42');
     expect(seenPayloads[0]?.previous_export).toBeUndefined();
+    expect(manager.snapshot().settings.preferredExportTarget).toBe(exporter.target_key);
 
     // Second export passes previous_export
     await manager.exportToPlugin(record.id, exporter.target_key);
@@ -238,6 +239,42 @@ describe('meeting plugin export & lifecycle events', () => {
     expect(afterFail.meeting.exports[0]?.error_message).toBe('network_timeout');
     expect(afterFail.meeting.exports[0]?.external_id).toBe('doc-42');
     expect(afterFail.meeting.exports[0]?.external_url).toBe('https://docs.example.com/42');
+
+    await manager.destroy();
+  });
+
+  it('records markdown exports and updates preferredExportTarget only after a confirmed save', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'seed-meeting-md-export-'));
+    dirs.push(dir);
+    const manager = makeManager({
+      dir,
+      settings: { preferredExportTarget: 'plugin:docs::meeting.export:save' },
+    });
+
+    const record = manager.meetingStore.create({ title: 'MD Save Test', source: 'microphone', status: 'completed' });
+    const showSaveDialogMock = vi.mocked(dialog.showSaveDialog);
+
+    // Cancel save dialog -> returns null, no export record, global preference untouched
+    showSaveDialogMock.mockResolvedValueOnce({ canceled: true, filePath: '' });
+    const canceled = await manager.exportMarkdownFile(record.id);
+    expect(canceled).toBeNull();
+    expect(manager.get(record.id)?.meeting.exports).toHaveLength(0);
+    expect(manager.snapshot().settings.preferredExportTarget).toBe('plugin:docs::meeting.export:save');
+
+    // Confirm save dialog -> writes file, records builtin markdown export, updates preference
+    const targetPath = join(dir, 'exported-meeting.md');
+    showSaveDialogMock.mockResolvedValueOnce({ canceled: false, filePath: targetPath });
+    const saved = await manager.exportMarkdownFile(record.id);
+    expect(saved).toEqual({ filePath: targetPath });
+    expect(existsSync(targetPath)).toBe(true);
+    expect(readFileSync(targetPath, 'utf8')).toContain('MD Save Test');
+    const updated = manager.get(record.id)!;
+    expect(updated.meeting.exports).toHaveLength(1);
+    expect(updated.meeting.exports[0]?.target_key).toBe('markdown');
+    expect(updated.meeting.exports[0]?.provider_plugin_id).toBe('builtin');
+    expect(updated.meeting.exports[0]?.status).toBe('succeeded');
+    expect(updated.meeting.exports[0]?.local_path).toBe(targetPath);
+    expect(manager.snapshot().settings.preferredExportTarget).toBe('markdown');
 
     await manager.destroy();
   });

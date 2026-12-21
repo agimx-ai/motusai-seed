@@ -1,0 +1,519 @@
+/*!
+ * Home ComposerBeam (adapted from Workmate border-beam 1.4.1) & Expandable Stacked Card Carousel styles.
+ * Supports light/dark themes and respects reduced-motion preference.
+ */
+
+@property --beam-angle-home-composer-light {
+  syntax: '<angle>';
+  initial-value: 0deg;
+  inherits: true;
+}
+
+@property --beam-opacity-home-composer-light {
+  syntax: '<number>';
+  initial-value: 0;
+  inherits: true;
+}
+
+[data-beam='home-composer-light'] {
+  position: relative;
+  border-radius: var(--home-composer-radius, 24px);
+  overflow: hidden;
+}
+
+[data-beam='home-composer-light'][data-active] {
+  animation:
+    beam-spin-home-composer-light 1.96s linear infinite,
+    beam-fade-in-home-composer-light 0.6s ease forwards;
+}
+
+[data-beam='home-composer-light'][data-active]::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: max(0px, calc(var(--home-composer-radius, 24px) - 1px));
+  padding: 1.5px;
+  clip-path: inset(0 round var(--home-composer-radius, 24px));
+  background:
+    conic-gradient(
+      from var(--beam-angle-home-composer-light),
+      transparent 0%,
+      transparent 54%,
+      rgba(0, 0, 0, 0.08) 57%,
+      rgba(0, 0, 0, 0.2) 60%,
+      rgba(0, 0, 0, 0.4) 63%,
+      rgba(0, 0, 0, 0.55) 66%,
+      rgba(0, 0, 0, 0.4) 69%,
+      rgba(0, 0, 0, 0.2) 72%,
+      rgba(0, 0, 0, 0.08) 75%,
+      transparent 78%,
+      transparent 100%
+    ),
+    radial-gradient(ellipse 70px 40px at 33% -7.4%, rgb(255, 50, 100), transparent),
+    radial-gradient(ellipse 60px 35px at 12% -5%, rgb(40, 140, 255), transparent),
+    radial-gradient(ellipse 40px 70px at 2.1% 68.3%, rgb(50, 200, 80), transparent),
+    radial-gradient(ellipse 20px 35px at 2.1% 68.3%, rgb(30, 185, 170), transparent),
+    radial-gradient(ellipse 180px 32px at 74.4% 100%, rgb(100, 70, 255), transparent),
+    radial-gradient(ellipse 85px 26px at 55% 100%, rgb(40, 140, 255), transparent),
+    radial-gradient(ellipse 74px 32px at 93.9% 0%, rgb(255, 120, 40), transparent),
+    radial-gradient(ellipse 26px 42px at 100% 27.1%, rgb(240, 50, 180), transparent),
+    radial-gradient(ellipse 52px 48px at 100% 27.1%, rgb(180, 40, 240), transparent);
+  -webkit-mask:
+    conic-gradient(
+      from var(--beam-angle-home-composer-light),
+      transparent 0%,
+      transparent 30%,
+      rgba(255, 255, 255, 0.1) 36%,
+      rgba(255, 255, 255, 0.35) 44%,
+      white 52%,
+      white 80%,
+      rgba(255, 255, 255, 0.35) 86%,
+      rgba(255, 255, 255, 0.1) 92%,
+      transparent 95%,
+      transparent 100%
+    ),
+    linear-gradient(#fff 0 0) content-box,
+    linear-gradient(#fff 0 0);
+  -webkit-mask-composite: source-in, xor;
+  mask:
+    conic-gradient(
+      from var(--beam-angle-home-composer-light),
+      transparent 0%,
+      transparent 30%,
+      rgba(255, 255, 255, 0.1) 36%,
+      rgba(255, 255, 255, 0.35) 44%,
+      white 52%,
+      white 80%,
+      rgba(255, 255, 255, 0.35) 86%,
+      rgba(255, 255, 255, 0.1) 92%,
+      transparent 95%,
+      transparent 100%
+    ),
+    linear-gradient(#fff 0 0) content-box,
+    linear-gradient(#fff 0 0);
+  mask-composite: intersect, exclude;
+  pointer-events: none;
+  z-index: 2;
+  opacity: calc(var(--beam-opacity-home-composer-light) * 0.22 * var(--beam-strength, 1));
+  animation: beam-hue-shift-home-composer-light 12s ease-in-out infinite;
+}
+
+[data-beam='home-composer-light'][data-active]::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: var(--home-composer-radius, 24px);
+  background:
+    radial-gradient(ellipse 63px 36px at 33% -7.4%, rgba(255, 50, 100, 0.45), transparent),
+    radial-gradient(ellipse 54px 32px at 12% -5%, rgba(40, 140, 255, 0.45), transparent),
+    radial-gradient(ellipse 36px 63px at 2.1% 68.3%, rgba(50, 200, 80, 0.45), transparent),
+    radial-gradient(ellipse 18px 32px at 2.1% 68.3%, rgba(30, 185, 170, 0.45), transparent),
+    radial-gradient(ellipse 162px 29px at 74.4% 100%, rgba(100, 70, 255, 0.45), transparent),
+    radial-gradient(ellipse 77px 23px at 55% 100%, rgba(40, 140, 255, 0.45), transparent),
+    radial-gradient(ellipse 67px 29px at 93.9% 0%, rgba(255, 120, 40, 0.45), transparent),
+    radial-gradient(ellipse 23px 38px at 100% 27.1%, rgba(240, 50, 180, 0.45), transparent),
+    radial-gradient(ellipse 47px 43px at 100% 27.1%, rgba(180, 40, 240, 0.45), transparent);
+  box-shadow: inset 0 0 9px 1px rgba(0, 0, 0, 0.12);
+  -webkit-mask-image:
+    conic-gradient(
+      from var(--beam-angle-home-composer-light),
+      transparent 0%,
+      transparent 30%,
+      rgba(255, 255, 255, 0.1) 36%,
+      rgba(255, 255, 255, 0.35) 44%,
+      white 52%,
+      white 80%,
+      rgba(255, 255, 255, 0.35) 86%,
+      rgba(255, 255, 255, 0.1) 92%,
+      transparent 95%,
+      transparent 100%
+    ),
+    linear-gradient(white, transparent 28px, transparent calc(100% - 28px), white),
+    linear-gradient(to right, white, transparent 28px, transparent calc(100% - 28px), white);
+  -webkit-mask-composite: source-in, source-over;
+  mask-image:
+    conic-gradient(
+      from var(--beam-angle-home-composer-light),
+      transparent 0%,
+      transparent 30%,
+      rgba(255, 255, 255, 0.1) 36%,
+      rgba(255, 255, 255, 0.35) 44%,
+      white 52%,
+      white 80%,
+      rgba(255, 255, 255, 0.35) 86%,
+      rgba(255, 255, 255, 0.1) 92%,
+      transparent 95%,
+      transparent 100%
+    ),
+    linear-gradient(white, transparent 28px, transparent calc(100% - 28px), white),
+    linear-gradient(to right, white, transparent 28px, transparent calc(100% - 28px), white);
+  mask-composite: intersect, add;
+  pointer-events: none;
+  z-index: 1;
+  opacity: calc(var(--beam-opacity-home-composer-light) * 0.26 * var(--beam-strength, 1));
+  clip-path: inset(0 round var(--home-composer-radius, 24px));
+  animation: beam-hue-shift-home-composer-light 12s ease-in-out infinite;
+}
+
+[data-beam='home-composer-light'] [data-beam-bloom] {
+  display: none;
+  position: absolute;
+  inset: 0;
+  border-radius: max(0px, calc(var(--home-composer-radius, 24px) - 1px));
+  clip-path: inset(0 round var(--home-composer-radius, 24px));
+  background: conic-gradient(
+    from var(--beam-angle-home-composer-light),
+    transparent 0%,
+    transparent 58%,
+    rgba(0, 0, 0, 0.02) 62%,
+    rgba(0, 0, 0, 0.08) 65%,
+    rgba(0, 0, 0, 0.2) 67%,
+    rgba(0, 0, 0, 0.4) 69%,
+    rgba(0, 0, 0, 0.6) 70%,
+    rgba(0, 0, 0, 0.6) 70.5%,
+    rgba(0, 0, 0, 0.4) 71.5%,
+    rgba(0, 0, 0, 0.2) 73%,
+    rgba(0, 0, 0, 0.08) 75%,
+    rgba(0, 0, 0, 0.02) 78%,
+    transparent 82%
+  );
+  -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  mask-composite: exclude;
+  padding: 1px;
+  filter: blur(8px) brightness(1.3) saturate(1.5);
+  pointer-events: none;
+  z-index: 3;
+  opacity: 0;
+}
+
+[data-beam='home-composer-light'][data-active] [data-beam-bloom] {
+  display: block;
+  opacity: calc(var(--beam-opacity-home-composer-light) * 0.34 * var(--beam-strength, 1));
+}
+
+@keyframes beam-spin-home-composer-light {
+  to {
+    --beam-angle-home-composer-light: 360deg;
+  }
+}
+
+@keyframes beam-fade-in-home-composer-light {
+  to {
+    --beam-opacity-home-composer-light: 1;
+  }
+}
+
+@keyframes beam-hue-shift-home-composer-light {
+  0% {
+    filter: hue-rotate(-30deg) brightness(1.3) saturate(1.5);
+  }
+  50% {
+    filter: hue-rotate(30deg) brightness(1.3) saturate(1.5);
+  }
+  100% {
+    filter: hue-rotate(-30deg) brightness(1.3) saturate(1.5);
+  }
+}
+
+@property --beam-angle-home-composer-dark {
+  syntax: '<angle>';
+  initial-value: 0deg;
+  inherits: true;
+}
+
+@property --beam-opacity-home-composer-dark {
+  syntax: '<number>';
+  initial-value: 0;
+  inherits: true;
+}
+
+[data-beam='home-composer-dark'] {
+  position: relative;
+  border-radius: var(--home-composer-radius, 24px);
+  overflow: hidden;
+}
+
+[data-beam='home-composer-dark'][data-active] {
+  animation:
+    beam-spin-home-composer-dark 1.96s linear infinite,
+    beam-fade-in-home-composer-dark 0.6s ease forwards;
+}
+
+[data-beam='home-composer-dark'][data-active]::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: max(0px, calc(var(--home-composer-radius, 24px) - 1px));
+  padding: 1.5px;
+  clip-path: inset(0 round var(--home-composer-radius, 24px));
+  background:
+    conic-gradient(
+      from var(--beam-angle-home-composer-dark),
+      transparent 0%,
+      transparent 54%,
+      rgba(255, 255, 255, 0.1) 57%,
+      rgba(255, 255, 255, 0.3) 60%,
+      rgba(255, 255, 255, 0.6) 63%,
+      rgba(255, 255, 255, 0.75) 66%,
+      rgba(255, 255, 255, 0.6) 69%,
+      rgba(255, 255, 255, 0.3) 72%,
+      rgba(255, 255, 255, 0.1) 75%,
+      transparent 78%,
+      transparent 100%
+    ),
+    radial-gradient(ellipse 70px 40px at 33% -7.4%, rgb(255, 50, 100), transparent),
+    radial-gradient(ellipse 60px 35px at 12% -5%, rgb(40, 140, 255), transparent),
+    radial-gradient(ellipse 40px 70px at 2.1% 68.3%, rgb(50, 200, 80), transparent),
+    radial-gradient(ellipse 20px 35px at 2.1% 68.3%, rgb(30, 185, 170), transparent),
+    radial-gradient(ellipse 180px 32px at 74.4% 100%, rgb(100, 70, 255), transparent),
+    radial-gradient(ellipse 85px 26px at 55% 100%, rgb(40, 140, 255), transparent),
+    radial-gradient(ellipse 74px 32px at 93.9% 0%, rgb(255, 120, 40), transparent),
+    radial-gradient(ellipse 26px 42px at 100% 27.1%, rgb(240, 50, 180), transparent),
+    radial-gradient(ellipse 52px 48px at 100% 27.1%, rgb(180, 40, 240), transparent);
+  -webkit-mask:
+    conic-gradient(
+      from var(--beam-angle-home-composer-dark),
+      transparent 0%,
+      transparent 30%,
+      rgba(255, 255, 255, 0.1) 36%,
+      rgba(255, 255, 255, 0.35) 44%,
+      white 52%,
+      white 80%,
+      rgba(255, 255, 255, 0.35) 86%,
+      rgba(255, 255, 255, 0.1) 92%,
+      transparent 95%,
+      transparent 100%
+    ),
+    linear-gradient(#fff 0 0) content-box,
+    linear-gradient(#fff 0 0);
+  -webkit-mask-composite: source-in, xor;
+  mask:
+    conic-gradient(
+      from var(--beam-angle-home-composer-dark),
+      transparent 0%,
+      transparent 30%,
+      rgba(255, 255, 255, 0.1) 36%,
+      rgba(255, 255, 255, 0.35) 44%,
+      white 52%,
+      white 80%,
+      rgba(255, 255, 255, 0.35) 86%,
+      rgba(255, 255, 255, 0.1) 92%,
+      transparent 95%,
+      transparent 100%
+    ),
+    linear-gradient(#fff 0 0) content-box,
+    linear-gradient(#fff 0 0);
+  mask-composite: intersect, exclude;
+  pointer-events: none;
+  z-index: 2;
+  opacity: calc(var(--beam-opacity-home-composer-dark) * 0.8 * var(--beam-strength, 1));
+  animation: beam-hue-shift-home-composer-dark 12s ease-in-out infinite;
+}
+
+[data-beam='home-composer-dark'][data-active]::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: var(--home-composer-radius, 24px);
+  background:
+    radial-gradient(ellipse 63px 36px at 33% -7.4%, rgba(255, 50, 100, 0.6), transparent),
+    radial-gradient(ellipse 54px 32px at 12% -5%, rgba(40, 140, 255, 0.6), transparent),
+    radial-gradient(ellipse 36px 63px at 2.1% 68.3%, rgba(50, 200, 80, 0.6), transparent),
+    radial-gradient(ellipse 18px 32px at 2.1% 68.3%, rgba(30, 185, 170, 0.6), transparent),
+    radial-gradient(ellipse 162px 29px at 74.4% 100%, rgba(100, 70, 255, 0.6), transparent),
+    radial-gradient(ellipse 77px 23px at 55% 100%, rgba(40, 140, 255, 0.6), transparent),
+    radial-gradient(ellipse 67px 29px at 93.9% 0%, rgba(255, 120, 40, 0.6), transparent),
+    radial-gradient(ellipse 23px 38px at 100% 27.1%, rgba(240, 50, 180, 0.6), transparent),
+    radial-gradient(ellipse 47px 43px at 100% 27.1%, rgba(180, 40, 240, 0.6), transparent);
+  box-shadow: inset 0 0 12px 1px rgba(255, 255, 255, 0.14);
+  -webkit-mask-image:
+    conic-gradient(
+      from var(--beam-angle-home-composer-dark),
+      transparent 0%,
+      transparent 30%,
+      rgba(255, 255, 255, 0.1) 36%,
+      rgba(255, 255, 255, 0.35) 44%,
+      white 52%,
+      white 80%,
+      rgba(255, 255, 255, 0.35) 86%,
+      rgba(255, 255, 255, 0.1) 92%,
+      transparent 95%,
+      transparent 100%
+    ),
+    linear-gradient(white, transparent 28px, transparent calc(100% - 28px), white),
+    linear-gradient(to right, white, transparent 28px, transparent calc(100% - 28px), white);
+  -webkit-mask-composite: source-in, source-over;
+  mask-image:
+    conic-gradient(
+      from var(--beam-angle-home-composer-dark),
+      transparent 0%,
+      transparent 30%,
+      rgba(255, 255, 255, 0.1) 36%,
+      rgba(255, 255, 255, 0.35) 44%,
+      white 52%,
+      white 80%,
+      rgba(255, 255, 255, 0.35) 86%,
+      rgba(255, 255, 255, 0.1) 92%,
+      transparent 95%,
+      transparent 100%
+    ),
+    linear-gradient(white, transparent 28px, transparent calc(100% - 28px), white),
+    linear-gradient(to right, white, transparent 28px, transparent calc(100% - 28px), white);
+  mask-composite: intersect, add;
+  pointer-events: none;
+  z-index: 1;
+  opacity: calc(var(--beam-opacity-home-composer-dark) * 0.24 * var(--beam-strength, 1));
+  clip-path: inset(0 round var(--home-composer-radius, 24px));
+  animation: beam-hue-shift-home-composer-dark 12s ease-in-out infinite;
+}
+
+[data-beam='home-composer-dark'] [data-beam-bloom] {
+  display: none;
+  position: absolute;
+  inset: 0;
+  border-radius: max(0px, calc(var(--home-composer-radius, 24px) - 1px));
+  clip-path: inset(0 round var(--home-composer-radius, 24px));
+  background: conic-gradient(
+    from var(--beam-angle-home-composer-dark),
+    transparent 0%,
+    transparent 58%,
+    rgba(255, 255, 255, 0.03) 62%,
+    rgba(255, 255, 255, 0.12) 65%,
+    rgba(255, 255, 255, 0.3) 67%,
+    rgba(255, 255, 255, 0.6) 69%,
+    rgba(255, 255, 255, 0.9) 70%,
+    rgba(255, 255, 255, 0.9) 70.5%,
+    rgba(255, 255, 255, 0.6) 71.5%,
+    rgba(255, 255, 255, 0.3) 73%,
+    rgba(255, 255, 255, 0.12) 75%,
+    rgba(255, 255, 255, 0.03) 78%,
+    transparent 82%
+  );
+  -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  mask-composite: exclude;
+  padding: 1px;
+  filter: blur(8px) brightness(1.3) saturate(1.5);
+  pointer-events: none;
+  z-index: 3;
+  opacity: 0;
+}
+
+[data-beam='home-composer-dark'][data-active] [data-beam-bloom] {
+  display: block;
+  opacity: calc(var(--beam-opacity-home-composer-dark) * 0.42 * var(--beam-strength, 1));
+}
+
+@keyframes beam-spin-home-composer-dark {
+  to {
+    --beam-angle-home-composer-dark: 360deg;
+  }
+}
+
+@keyframes beam-fade-in-home-composer-dark {
+  to {
+    --beam-opacity-home-composer-dark: 1;
+  }
+}
+
+@keyframes beam-hue-shift-home-composer-dark {
+  0% {
+    filter: hue-rotate(-30deg) brightness(1.3) saturate(1.5);
+  }
+  50% {
+    filter: hue-rotate(30deg) brightness(1.3) saturate(1.5);
+  }
+  100% {
+    filter: hue-rotate(-30deg) brightness(1.3) saturate(1.5);
+  }
+}
+
+:root[data-reduced-motion='true'] [data-beam='home-composer-light'][data-active],
+:root[data-reduced-motion='true'] [data-beam='home-composer-light'][data-active]::before,
+:root[data-reduced-motion='true'] [data-beam='home-composer-light'][data-active]::after,
+:root[data-reduced-motion='true'] [data-beam='home-composer-dark'][data-active],
+:root[data-reduced-motion='true'] [data-beam='home-composer-dark'][data-active]::before,
+:root[data-reduced-motion='true'] [data-beam='home-composer-dark'][data-active]::after {
+  animation: none !important;
+}
+
+/* Fluid acoustic waveform bars inside Home Voice Pill */
+@keyframes homeVoiceWaveBar {
+  0% {
+    transform: scaleY(0.38);
+    opacity: 0.65;
+  }
+  100% {
+    transform: scaleY(1.12);
+    opacity: 1;
+  }
+}
+
+.home-voice-wave-bar {
+  width: 3px;
+  border-radius: 999px;
+  background: linear-gradient(180deg, #38bdf8, #6366f1);
+  transition: height 90ms ease-out;
+}
+
+.home-voice-wave-bar.is-idle-anim {
+  animation: homeVoiceWaveBar 0.6s ease-in-out infinite alternate;
+}
+
+:root[data-reduced-motion='true'] .home-voice-wave-bar.is-idle-anim {
+  animation: none;
+}
+
+/* Home Stage: Breathing Optical Center when Quiet -> Smooth Spring Rise when Cards / Interaction Active */
+.home-stage-inner {
+  padding-top: 32px;
+  transition: padding-top 0.54s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.home-stage-inner.is-quiet-center {
+  padding-top: clamp(76px, 15vh, 124px);
+}
+
+.home-stage-inner.is-reply-stage {
+  padding-top: 16px;
+}
+
+.home-stage-slot {
+  transition:
+    opacity 0.34s ease,
+    transform 0.5s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.home-stage-inner.is-quiet-center .home-stage-slot {
+  opacity: 0;
+  transform: translateY(16px);
+  pointer-events: none;
+}
+
+@keyframes homeSlotReveal {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.home-slot-panel-enter {
+  animation: homeSlotReveal 0.38s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+:root[data-reduced-motion='true'] .home-stage-inner,
+:root[data-reduced-motion='true'] .home-stage-slot {
+  transition-duration: 0.01ms !important;
+}
+
+:root[data-reduced-motion='true'] .home-slot-panel-enter {
+  animation: none !important;
+}
+
