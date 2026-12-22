@@ -454,6 +454,7 @@ export type SeedSnapshot = {
   catalogOrganizations?: SeedDebugCatalogOrganization[];
   activeOrganizationId?: string | null;
   activeOrganization?: { id: string; name: string } | null;
+  enterpriseCloudActive?: boolean;
   pluginCatalogStatus: 'loading' | 'ready' | 'error';
   pluginCatalogError?: string;
   pluginUpdates?: { running: boolean; result?: PluginUpdateResult };

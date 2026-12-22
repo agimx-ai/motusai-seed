@@ -288,6 +288,12 @@ export default function App() {
     dispatchHistory({ type: 'remove', matches: (page) => page.view === 'plugin-view' && page.pluginRoute.key === key });
   }), []);
   useEffect(() => {
+    if (view === 'usage' && snapshot?.enterpriseCloudActive) {
+      dispatchHistory({ type: 'open', page: { view: 'workbench' } });
+    }
+  }, [snapshot?.enterpriseCloudActive, view]);
+
+  useEffect(() => {
     setPluginNavigation(undefined);
   }, [view, pluginRoute, selectedPluginId, pluginSettingsTarget]);
   const currentNavigationEntry = navigationEntries.find((entry) => entry.key === pluginRoute?.key);
@@ -1095,7 +1101,7 @@ export default function App() {
               />
             )}
             {view === 'shortcuts' && <ShortcutsPage platform={snapshot.platform} />}
-            {view === 'usage' && <UsagePage plugins={plugins} user={snapshot.user} />}
+            {view === 'usage' && !snapshot.enterpriseCloudActive && <UsagePage plugins={plugins} user={snapshot.user} />}
               </main>
             )}
           </div>

@@ -143,10 +143,12 @@ export function Sidebar({
   }, [collapsed]);
 
   const userId = snapshot.user?.id;
+  const hidePersonalCredits = Boolean(snapshot.enterpriseCloudActive);
   const currentWallet = personalWallet?.userId === userId ? personalWallet : null;
   const personalBalance = currentWallet?.available ?? null;
   const walletUnavailable = currentWallet?.unavailable ?? false;
   const showLowCredits =
+    !hidePersonalCredits &&
     !accountMenuOpen &&
     userId &&
     personalBalance !== null &&
@@ -158,7 +160,7 @@ export function Sidebar({
   }, [personalBalance]);
 
   useEffect(() => {
-    if (!userId) return;
+    if (!userId || hidePersonalCredits) return;
     let active = true;
     let requestNumber = 0;
     const refreshWallet = () => {
@@ -187,7 +189,7 @@ export function Sidebar({
       window.removeEventListener('focus', refreshWhenVisible);
       document.removeEventListener('visibilitychange', refreshWhenVisible);
     };
-  }, [accountMenuOpen, userId]);
+  }, [accountMenuOpen, hidePersonalCredits, userId]);
 
   useEffect(() => {
     if (!accountMenuOpen) return;
@@ -379,21 +381,33 @@ export function Sidebar({
                     className="border-b border-[var(--sidebar-menu-divider)] pb-1"
                     onMouseEnter={closeOrgSubmenuImmediately}
                   >
-                    <button
-                      className="flex h-8 w-full items-center gap-2 rounded-lg px-2 text-left text-[11px] text-foreground transition-colors hover:bg-[var(--sidebar-item-active)] focus-visible:bg-[var(--sidebar-item-active)] focus-visible:outline-none"
-                      type="button"
-                      role="menuitem"
-                      aria-label={`${displayName} · ${t('nav.profile')}`}
-                      onClick={() => navigate('usage')}
-                    >
-                      <UserAvatar
-                        className="grid h-5 w-5 place-items-center overflow-hidden rounded-full bg-[#8d9899] text-[8px] text-white dark:bg-[#718086]"
-                        imageUrl={avatar}
-                        name={displayName}
-                      />
-                      <span className="truncate">{displayName}</span>
-                    </button>
+                    {hidePersonalCredits ? (
+                      <div className="flex h-8 w-full items-center gap-2 rounded-lg px-2 text-left text-[11px] text-foreground">
+                        <UserAvatar
+                          className="grid h-5 w-5 place-items-center overflow-hidden rounded-full bg-[#8d9899] text-[8px] text-white dark:bg-[#718086]"
+                          imageUrl={avatar}
+                          name={displayName}
+                        />
+                        <span className="truncate">{displayName}</span>
+                      </div>
+                    ) : (
+                      <button
+                        className="flex h-8 w-full items-center gap-2 rounded-lg px-2 text-left text-[11px] text-foreground transition-colors hover:bg-[var(--sidebar-item-active)] focus-visible:bg-[var(--sidebar-item-active)] focus-visible:outline-none"
+                        type="button"
+                        role="menuitem"
+                        aria-label={`${displayName} · ${t('nav.profile')}`}
+                        onClick={() => navigate('usage')}
+                      >
+                        <UserAvatar
+                          className="grid h-5 w-5 place-items-center overflow-hidden rounded-full bg-[#8d9899] text-[8px] text-white dark:bg-[#718086]"
+                          imageUrl={avatar}
+                          name={displayName}
+                        />
+                        <span className="truncate">{displayName}</span>
+                      </button>
+                    )}
                   </div>
+                  {!hidePersonalCredits && (
                   <div
                     className="my-1.5 rounded-[10px] bg-muted/60 px-2.5 py-2"
                     onMouseEnter={closeOrgSubmenuImmediately}
@@ -431,6 +445,7 @@ export function Sidebar({
                       </button>
                     </div>
                   </div>
+                  )}
                   {showOrgSwitcher && (
                     <div className="mt-1 border-t border-[var(--sidebar-menu-divider)] pt-1">
                       <button
@@ -638,6 +653,7 @@ export function Sidebar({
                   onInstall={onInstallUpdate}
                   available={personalBalance}
                   total={currentWallet?.total ?? null}
+                  hideCredits={hidePersonalCredits}
                   onUsage={() => navigate('usage')}
                 />
               </div>
@@ -668,6 +684,7 @@ function UpdateControl({
   onInstall,
   available,
   total,
+  hideCredits = false,
   onUsage,
 }: {
   snapshot: SeedSnapshot;
@@ -675,6 +692,7 @@ function UpdateControl({
   onInstall: () => void;
   available: number | null;
   total: number | null;
+  hideCredits?: boolean;
   onUsage: () => void;
 }) {
   const { t } = useTranslation();
@@ -726,5 +744,5 @@ function UpdateControl({
       </Tooltip>
     );
   }
-  return <CreditUsageButton available={available} total={total} onClick={onUsage} />;
+  return hideCredits ? null : <CreditUsageButton available={available} total={total} onClick={onUsage} />;
 }

@@ -85,7 +85,7 @@ export type MeetingManagerDeps = {
   userDataPath: string;
   store: SeedStore;
   audioService: AudioService;
-  creditBilling: CreditBillingClient;
+  creditBilling: Pick<CreditBillingClient, 'prepare' | 'cancel' | 'relay' | 'relayControl'>;
   seedCloudUrl: string;
   getAccessToken: (rejectedToken?: string) => Promise<string>;
   getCurrentUser: () => { id: string; displayName: string } | null;

@@ -290,7 +290,7 @@ type TingwuEvent = {
 
 export type MeetingTranscriptionDeps = {
   audioService: AudioService;
-  creditBilling: CreditBillingClient;
+  creditBilling: Pick<CreditBillingClient, 'prepare' | 'cancel' | 'relay' | 'relayControl'>;
   resolvePluginVersion: () => Promise<string>;
   recordingsRoot: string;
   onCharge?: (pluginId: string, amount: number) => void;

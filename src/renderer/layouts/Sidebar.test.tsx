@@ -283,4 +283,48 @@ describe('Sidebar organization switcher in account menu', () => {
 
     expect(screen.queryByRole('button', { name: '收起侧边栏' })).toBeNull();
   });
+
+  it('hides personal credit card, usage ring, low-credit alert, and wallet polling in enterprise Edge mode', async () => {
+    const i18n = i18next.createInstance();
+    void i18n.init({ lng: 'zh-CN', defaultNS: 'app', resources: seedI18nResources, initAsync: false });
+    Object.defineProperty(window, 'motusWindow', { configurable: true, value: { platform: 'darwin' } });
+    const personalCreditWallet = vi.fn().mockResolvedValue({ available: 5, total: 100 });
+    Object.defineProperty(window, 'motusSeed', { configurable: true, value: { personalCreditWallet } });
+    const onNavigate = vi.fn();
+    render(
+      <I18nextProvider i18n={i18n}>
+        <Sidebar
+          collapsed={false}
+          width={260}
+          view="workbench"
+          loggingOut={false}
+          pluginUpdateCount={0}
+          activeOrganization={{ id: 'org-1', name: 'Agimx' }}
+          snapshot={{
+            user: { id: 'u-edge', displayName: 'Edge User', role: 'user' },
+            platform: 'darwin',
+            update: { status: 'idle' },
+            enterpriseCloudActive: true,
+          } as SeedSnapshot}
+          onNavigate={onNavigate}
+          onOpenPlugin={vi.fn()}
+          onShowPluginUpdates={vi.fn()}
+          onLogout={vi.fn()}
+          onDownloadUpdate={vi.fn()}
+          onInstallUpdate={vi.fn()}
+          onOpenPersonalWallet={vi.fn()}
+          onToggle={vi.fn()}
+        />
+      </I18nextProvider>,
+    );
+
+    expect(personalCreditWallet).not.toHaveBeenCalled();
+    expect(screen.queryByRole('meter')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /Edge User/ }));
+    expect(screen.queryByText('积分余额')).toBeNull();
+    expect(screen.queryByRole('menuitem', { name: '充值' })).toBeNull();
+    expect(screen.queryByRole('menuitem', { name: /明细/ })).toBeNull();
+    expect(screen.queryByRole('menuitem', { name: /Edge User/ })).toBeNull();
+    expect(onNavigate).not.toHaveBeenCalled();
+  });
 });

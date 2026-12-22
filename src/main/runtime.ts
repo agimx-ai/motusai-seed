@@ -565,6 +565,12 @@ export class SeedRuntime {
         if (input.source_plugin_ids?.some((id) => !this.runtimePlugins.some((plugin) => plugin.package_id === id))) {
           throw new Error('计费请求的调用来源插件未在当前客户端运行。');
         }
+        if (this.isEnterpriseCloudMode()) {
+          throw Object.assign(
+            new Error('当前处于企业 Edge 模式，不使用云端个人积分；如需使用请切换至个人账号。'),
+            { code: 'enterprise_cloud_credits_disabled' },
+          );
+        }
         return this.creditBilling.prepare(input);
       },
     ],
@@ -1525,7 +1531,7 @@ export class SeedRuntime {
       userDataPath: app.getPath('userData'),
       store: this.store,
       audioService: this.audioService,
-      creditBilling: this.creditBilling,
+      creditBilling: this.createTranscriptionBillingAdapter(),
       seedCloudUrl: this.seedCloudUrl,
       getAccessToken: (rejectedToken) => this.cloudAccessToken(rejectedToken),
       getCurrentUser: () =>
@@ -2239,6 +2245,7 @@ export class SeedRuntime {
         : {}),
       activeOrganizationId: this.activeOrganizationId ?? null,
       activeOrganization: this.resolveActiveOrganization(),
+      enterpriseCloudActive: this.isEnterpriseCloudMode(),
       pluginCatalogStatus: this.pluginCatalogStatus,
       pluginUpdates: this.pluginUpdates?.snapshot(),
       ...(this.pluginCatalogError ? { pluginCatalogError: this.pluginCatalogError } : {}),
@@ -5243,6 +5250,12 @@ export class SeedRuntime {
       return null;
     }
     if (service === 'seed.local.relay.prepare' || service === 'seed.local.relay') {
+      if (this.isEnterpriseCloudMode()) {
+        throw Object.assign(
+          new Error('当前处于企业 Edge 模式，不使用云端个人积分；如需使用请切换至个人账号。'),
+          { code: 'enterprise_cloud_credits_disabled' },
+        );
+      }
       const plugin = this.runtimePlugins.find((candidate) => candidate.package_id === packageId);
       return invokeLocalCreditRelay(
         this.creditBilling,
@@ -5302,6 +5315,27 @@ export class SeedRuntime {
         typeof declared.annotations?.['billing.relay_template'] !== 'string'
       ) {
         throw Object.assign(new Error('云转发能力未在插件中声明。'), { code: 'broker_permission_denied' });
+      }
+      if (this.isEnterpriseCloudMode()) {
+        const billingProduct = declared.annotations?.['billing.product'];
+        if (service === 'seed.cloud.relay' && billingProduct === 'web.search') {
+          return await this.invokeEnterpriseCloudMethod(
+            'ai_web_search',
+            { payload: (input as { payload: Record<string, unknown> }).payload },
+            '组织 Edge 尚未配置联网搜索服务，请联系组织管理员在 Edge 后台配置。',
+          );
+        }
+        if (service === 'seed.cloud.relay' && billingProduct === 'web.read') {
+          return await this.invokeEnterpriseCloudMethod(
+            'ai_web_read',
+            { payload: (input as { payload: Record<string, unknown> }).payload },
+            '组织 Edge 尚未配置网页读取服务，请联系组织管理员在 Edge 后台配置。',
+          );
+        }
+        throw Object.assign(
+          new Error('当前处于企业 Edge 模式，不使用云端个人积分；如需使用请切换至个人账号。'),
+          { code: 'enterprise_cloud_credits_disabled' },
+        );
       }
       if (service === 'seed.cloud.models')
         return this.creditBilling.models({
@@ -6220,15 +6254,17 @@ export class SeedRuntime {
       return { proxy };
     }
     if (service === 'seed.cloud.models') {
-      const cloudModels = this.user
-        ? await this.creditBilling
-            .models({
-              plugin_id: LEGACY_AGENT_HARNESS_PLUGIN_ID,
-              capability_id: 'hosted_models',
-              method: 'complete',
-            })
-            .catch(() => [])
-        : [];
+      const enterpriseMode = this.isEnterpriseCloudMode();
+      const cloudModels =
+        !enterpriseMode && this.user
+          ? await this.creditBilling
+              .models({
+                plugin_id: LEGACY_AGENT_HARNESS_PLUGIN_ID,
+                capability_id: 'hosted_models',
+                method: 'complete',
+              })
+              .catch(() => [])
+          : [];
       const edgeModels: Array<Record<string, unknown>> = [];
       const activeOrg = typeof this.resolveActiveOrganization === 'function' ? this.resolveActiveOrganization() : null;
       const providers =
@@ -6267,10 +6303,10 @@ export class SeedRuntime {
             });
           }
         } catch {
-          // Edge node may not be connected yet; fall back cleanly to Cloud models
+          // In enterprise mode we still refuse to fall back to Cloud models below.
         }
       }
-      return [...edgeModels, ...(Array.isArray(cloudModels) ? cloudModels : [])];
+      return enterpriseMode ? edgeModels : [...edgeModels, ...(Array.isArray(cloudModels) ? cloudModels : [])];
     }
     if (service === 'seed.cloud.relay.stream.next') {
       const streamId = z.string().uuid().parse(argumentsValue.stream_id);
@@ -6362,6 +6398,12 @@ export class SeedRuntime {
         this.edgeRelayStreams?.set(streamId, edgeProviderId);
         return { stream_id: streamId };
       }
+      if (this.isEnterpriseCloudMode()) {
+        throw Object.assign(
+          new Error('当前处于企业 Edge 模式，仅可使用组织配置的模型，请联系组织管理员在 Edge 后台配置。'),
+          { code: 'enterprise_cloud_model_required' },
+        );
+      }
       const body = JSON.stringify(input.payload);
       const lookupAgentBillingVersion = () =>
         this.retiredPluginPublishedVersions?.get(LEGACY_AGENT_HARNESS_PLUGIN_ID) ||
@@ -6407,6 +6449,105 @@ export class SeedRuntime {
     throw Object.assign(new Error(`Unsupported built-in agent host service: ${service}`), {
       code: 'unsupported_host_service',
     });
+  }
+
+  private isEnterpriseCloudMode(): boolean {
+    if (!this.user) return false;
+    if (typeof this.findEnterpriseConnectorPlugins !== 'function') return false;
+    try {
+      return this.findEnterpriseConnectorPlugins('workbench_cloud').length > 0;
+    } catch {
+      return false;
+    }
+  }
+
+  private async invokeEnterpriseCloudMethod(
+    method: 'ai_transcription_control' | 'ai_transcription_relay' | 'ai_web_search' | 'ai_web_read',
+    args: Record<string, unknown>,
+    missingMessage: string,
+  ): Promise<unknown> {
+    const provider = this.findEnterpriseConnectorPlugins('workbench_cloud').find((plugin) =>
+      this.pluginCapabilityCatalog
+        ?.capabilities(plugin)
+        .find((item) => item.id === 'workbench_cloud')
+        ?.methods.some((candidate) => candidate.name === method),
+    );
+    if (!provider) {
+      throw Object.assign(new Error(missingMessage), { code: 'enterprise_capability_unavailable' });
+    }
+    return await this.connector.invokePluginCapability(
+      'builtin.workbench',
+      {
+        provider_plugin_id: provider.package_id,
+        capability: 'workbench_cloud',
+        method,
+        arguments: args,
+        request_id: randomUUID(),
+      },
+      ['builtin.workbench'],
+    );
+  }
+
+  private createTranscriptionBillingAdapter(): Pick<
+    CreditBillingClient,
+    'prepare' | 'cancel' | 'relay' | 'relayControl'
+  > {
+    const notConfiguredMessage = '组织 Edge 尚未配置语音转写服务（阿里云通义听悟），请联系组织管理员配置或更新 Edge 插件。';
+    return {
+      prepare: async (input) => {
+        if (this.isEnterpriseCloudMode()) {
+          return {
+            billable: true,
+            call_id: `edge-${randomUUID()}`,
+            billing_mode: 'per_call',
+            amount: 0,
+            charged_amount: 0,
+            minimum_credits: 0,
+            price_revision: 1,
+            state: 'prepared',
+          };
+        }
+        return await this.creditBilling.prepare(input);
+      },
+      cancel: async (callId) => {
+        if (callId.startsWith('edge-')) {
+          return {
+            billable: true,
+            call_id: callId,
+            billing_mode: 'per_call',
+            amount: 0,
+            charged_amount: 0,
+            minimum_credits: 0,
+            price_revision: 1,
+            state: 'released',
+          };
+        }
+        return await this.creditBilling.cancel(callId);
+      },
+      relay: async (input) => {
+        if (this.isEnterpriseCloudMode() || input.call_id.startsWith('edge-')) {
+          return (await this.invokeEnterpriseCloudMethod(
+            'ai_transcription_relay',
+            { payload: input.payload },
+            notConfiguredMessage,
+          )) as Awaited<ReturnType<CreditBillingClient['relay']>>;
+        }
+        return await this.creditBilling.relay(input);
+      },
+      relayControl: async (input) => {
+        if (this.isEnterpriseCloudMode()) {
+          if (input.payload.action === 'ReportUsage') {
+            return { payload: { ok: true } };
+          }
+          return (await this.invokeEnterpriseCloudMethod(
+            'ai_transcription_control',
+            { payload: input.payload },
+            notConfiguredMessage,
+          )) as Awaited<ReturnType<CreditBillingClient['relayControl']>>;
+        }
+        return await this.creditBilling.relayControl(input);
+      },
+    };
   }
 
   private findEnterpriseConnectorPlugins(capabilityId = 'enterprise_data'): SeedPluginRuntimeDefinition[] {
@@ -8570,6 +8711,9 @@ export class SeedRuntime {
   }
 
   private async resolveWorkbenchVoicePluginVersion(serviceUnavailableMessage: string): Promise<string> {
+    if (this.isEnterpriseCloudMode()) {
+      return (typeof app.getVersion === 'function' ? app.getVersion() : '') || 'edge';
+    }
     const lookupVersion = () =>
       this.retiredPluginPublishedVersions?.get(HOSTED_TRANSCRIPTION_PLUGIN_ID) ||
       this.remotePluginCatalog.find((plugin) => plugin.id === HOSTED_TRANSCRIPTION_PLUGIN_ID)?.latestVersion ||
@@ -8614,7 +8758,7 @@ export class SeedRuntime {
       },
       locale,
       pluginVersion,
-      creditBilling: this.creditBilling,
+      creditBilling: this.createTranscriptionBillingAdapter(),
       signal: controller.signal,
       onCharge: (pluginId, amount) => this.recordRelayCharge(pluginId, amount),
     });

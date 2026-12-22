@@ -346,4 +346,284 @@ describe('Runtime Cloud relay', () => {
     );
     expect(refreshPluginCatalog).not.toHaveBeenCalled();
   });
+
+  it('hard-isolates models and stream start to Edge when enterpriseCloudActive mode is enabled', async () => {
+    const cloudModels = vi.fn(async () => [{ model_id: 'cloud-model', display_name: 'Cloud' }]);
+    const prepare = vi.fn();
+    const edgePlugin = {
+      package_id: 'com.motusai.seed.edge',
+      version: '1.0.0',
+      api_version: 2 as const,
+      has_service: true,
+      permissions: [],
+      capabilities: [],
+      consumes: [],
+      resources: [],
+      sidecars: [],
+      runtime_kind: 'native-host' as const,
+      publisher_type: 'official' as const,
+      root_path: '/edge',
+      entry_path: '/edge/main.js',
+      sdk_manifest: {
+        id: 'com.motusai.seed.edge',
+        name: 'Edge',
+        description: 'Edge',
+        author: 'MotusAI',
+        version: '1.0.0',
+        minAppVersion: '0.2.15',
+      },
+    };
+    const catalog = new PluginCapabilityCatalog();
+    catalog.publish(edgePlugin, [
+      {
+        id: 'workbench_cloud',
+        version: 1,
+        methods: [
+          { name: 'list_org_models', risk: 'read' },
+          { name: 'ai_stream_start', risk: 'read' },
+        ],
+      },
+    ]);
+    const invokePluginCapability = vi.fn(async () => ({
+      models: [{ model_id: 'edge:deepseek-v3', display_name: 'Edge DeepSeek' }],
+    }));
+    const runtime = Object.assign(Object.create(SeedRuntime.prototype), {
+      user: { id: 'u1' },
+      pluginCapabilityCatalog: catalog,
+      edgeModelProviders: new Map(),
+      findEnterpriseConnectorPlugins: () => [edgePlugin],
+      connector: { invokePluginCapability },
+      creditBilling: { models: cloudModels, prepare },
+      resolveActiveOrganization: () => ({ id: 'org-1', name: 'Agimx' }),
+    });
+
+    const models = (await Reflect.get(runtime, 'invokeBuiltinAgentHostService').call(
+      runtime,
+      'seed.cloud.models',
+      {},
+    )) as Array<{ model_id: string }>;
+    expect(cloudModels).not.toHaveBeenCalled();
+    expect(models).toEqual([
+      expect.objectContaining({
+        model_id: 'edge:deepseek-v3',
+        source: 'organization',
+        billing_type: 'org_byok',
+      }),
+    ]);
+
+    await expect(
+      Reflect.get(runtime, 'invokeBuiltinAgentHostService').call(runtime, 'seed.cloud.relay.stream.start', {
+        model_id: 'cloud-model',
+        payload: { messages: [] },
+      }),
+    ).rejects.toMatchObject({ code: 'enterprise_cloud_model_required' });
+    expect(prepare).not.toHaveBeenCalled();
+  });
+
+  it('routes web.search/web.read and transcription through Edge and blocks other Cloud credits in Edge mode', async () => {
+    const edgePlugin = {
+      package_id: 'com.motusai.seed.edge',
+      version: '1.0.0',
+      api_version: 2 as const,
+      has_service: true,
+      permissions: [],
+      capabilities: [],
+      consumes: [],
+      resources: [],
+      sidecars: [],
+      runtime_kind: 'native-host' as const,
+      publisher_type: 'official' as const,
+      root_path: '/edge',
+      entry_path: '/edge/main.js',
+      sdk_manifest: {
+        id: 'com.motusai.seed.edge',
+        name: 'Edge',
+        description: 'Edge',
+        author: 'MotusAI',
+        version: '1.0.0',
+        minAppVersion: '0.2.15',
+      },
+    };
+    const webPlugin = {
+      package_id: 'com.motusai.seed.web-search',
+      version: '1.0.0',
+      api_version: 2 as const,
+      has_service: true,
+      permissions: ['cloud.relay'],
+      capabilities: [],
+      consumes: [],
+      resources: [],
+      sidecars: [],
+      runtime_kind: 'native-host' as const,
+      publisher_type: 'official' as const,
+      root_path: '/web',
+      entry_path: '/web/main.js',
+      sdk_manifest: {
+        id: 'com.motusai.seed.web-search',
+        name: 'Web Search',
+        description: 'Web Search',
+        author: 'MotusAI',
+        version: '1.0.0',
+        minAppVersion: '0.2.15',
+      },
+    };
+    const travelPlugin = {
+      ...webPlugin,
+      package_id: 'com.motusai.seed.travel-search',
+    };
+    const catalog = new PluginCapabilityCatalog();
+    catalog.publish(edgePlugin, [
+      {
+        id: 'workbench_cloud',
+        version: 1,
+        methods: [
+          { name: 'ai_web_search', risk: 'read' },
+          { name: 'ai_web_read', risk: 'read' },
+          { name: 'ai_transcription_control', risk: 'read' },
+          { name: 'ai_transcription_relay', risk: 'read' },
+        ],
+      },
+    ]);
+    catalog.publish(webPlugin, [
+      {
+        id: 'web_search',
+        version: 1,
+        methods: [
+          {
+            name: 'seed_search',
+            risk: 'read',
+            annotations: {
+              'billing.settlement': 'cloud_relay',
+              'billing.relay_template': 'firecrawl_search',
+              'billing.product': 'web.search',
+            },
+          },
+          {
+            name: 'seed_read',
+            risk: 'read',
+            annotations: {
+              'billing.settlement': 'cloud_relay',
+              'billing.relay_template': 'firecrawl_scrape',
+              'billing.product': 'web.read',
+            },
+          },
+        ],
+      },
+    ]);
+    catalog.publish(travelPlugin, [
+      {
+        id: 'travel_search',
+        version: 1,
+        methods: [
+          {
+            name: 'search',
+            risk: 'read',
+            annotations: {
+              'billing.settlement': 'cloud_relay',
+              'billing.relay_template': 'flyai_mcp',
+              'billing.product': 'travel.search',
+            },
+          },
+        ],
+      },
+    ]);
+    const invokePluginCapability = vi.fn(async (_owner, req: { method: string }) => ({
+      payload: { via: req.method },
+    }));
+    const cloudCredit = {
+      prepare: vi.fn(),
+      cancel: vi.fn(),
+      relay: vi.fn(),
+      relayControl: vi.fn(),
+    };
+    const runtime = Object.assign(Object.create(SeedRuntime.prototype), {
+      user: { id: 'u1' },
+      pluginCapabilityCatalog: catalog,
+      runtimePlugins: [edgePlugin, webPlugin, travelPlugin],
+      findEnterpriseConnectorPlugins: () => [edgePlugin],
+      connector: { invokePluginCapability },
+      creditBilling: cloudCredit,
+    });
+
+    const broker = (pkg: string, svc: string, args: Record<string, unknown>) =>
+      Reflect.get(runtime, 'invokePluginBroker').call(runtime, pkg, svc, args);
+
+    await expect(
+      broker(webPlugin.package_id, 'seed.cloud.relay', {
+        capability_id: 'web_search',
+        method: 'seed_search',
+        payload: { query: 'Seed' },
+      }),
+    ).resolves.toEqual({ payload: { via: 'ai_web_search' } });
+    await expect(
+      broker(webPlugin.package_id, 'seed.cloud.relay', {
+        capability_id: 'web_search',
+        method: 'seed_read',
+        payload: { url: 'https://example.com' },
+      }),
+    ).resolves.toEqual({ payload: { via: 'ai_web_read' } });
+    await expect(
+      broker(travelPlugin.package_id, 'seed.cloud.relay', {
+        capability_id: 'travel_search',
+        method: 'search',
+        payload: {},
+      }),
+    ).rejects.toMatchObject({ code: 'enterprise_cloud_credits_disabled' });
+    await expect(
+      broker(travelPlugin.package_id, 'seed.local.relay.prepare', {}),
+    ).rejects.toMatchObject({ code: 'enterprise_cloud_credits_disabled' });
+
+    const adapter = Reflect.get(runtime, 'createTranscriptionBillingAdapter').call(runtime) as typeof cloudCredit;
+    await expect(
+      adapter.relayControl({
+        plugin_id: LEGACY_RECORDING_PLUGIN_ID,
+        plugin_version: '1.0.0',
+        capability_id: 'hosted_transcription',
+        method: 'complete',
+        payload: { action: 'ReportUsage', task_id: 't1', pcm_bytes: 3200 },
+      }),
+    ).resolves.toEqual({ payload: { ok: true } });
+    await expect(
+      adapter.relayControl({
+        plugin_id: LEGACY_RECORDING_PLUGIN_ID,
+        plugin_version: '1.0.0',
+        capability_id: 'hosted_transcription',
+        method: 'complete',
+        payload: { transcription_protocol: true },
+      }),
+    ).resolves.toEqual({ payload: { via: 'ai_transcription_control' } });
+    const prepared = await adapter.prepare({
+      invocation_id: crypto.randomUUID(),
+      plugin_id: LEGACY_RECORDING_PLUGIN_ID,
+      plugin_version: '1.0.0',
+      capability_id: 'hosted_transcription',
+      method: 'complete',
+      arguments_sha256: 'a'.repeat(64),
+    });
+    expect(prepared.billable).toBe(true);
+    if (!prepared.billable) throw new Error('expected billable');
+    expect(prepared.call_id.startsWith('edge-')).toBe(true);
+    await expect(
+      adapter.relay({
+        call_id: prepared.call_id,
+        plugin_id: LEGACY_RECORDING_PLUGIN_ID,
+        capability_id: 'hosted_transcription',
+        method: 'complete',
+        payload: { action: 'CreateTask' },
+      }),
+    ).resolves.toEqual({ payload: { via: 'ai_transcription_relay' } });
+    expect(cloudCredit.prepare).not.toHaveBeenCalled();
+    expect(cloudCredit.relay).not.toHaveBeenCalled();
+    expect(cloudCredit.relayControl).not.toHaveBeenCalled();
+
+    const refreshPluginCatalog = vi.fn();
+    Object.assign(runtime, { refreshPluginCatalog });
+    const voiceVersion = await Reflect.get(runtime, 'resolveWorkbenchVoicePluginVersion').call(
+      runtime,
+      'unavailable',
+    );
+    expect(typeof voiceVersion).toBe('string');
+    expect(voiceVersion.length).toBeGreaterThan(0);
+    expect(refreshPluginCatalog).not.toHaveBeenCalled();
+  });
 });
