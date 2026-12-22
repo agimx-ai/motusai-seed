@@ -444,6 +444,7 @@ export type SeedSnapshot = {
   audit: AuditEntry[];
   launchAtLogin: boolean;
   preventSystemSleep: boolean;
+  telemetryEnabled: boolean;
   builtinTerminalEnabled: boolean;
   agentApprovalMode?: import('./agent-runtime').BuiltinAgentApprovalMode;
   workbenchMcpEnabled?: boolean;
@@ -717,6 +718,7 @@ export type SeedApi = {
   updateProfile(input: UpdateProfileInput): Promise<TerminalUserProfile>;
   setLaunchAtLogin(enabled: boolean): Promise<boolean>;
   setPreventSystemSleep(enabled: boolean): Promise<boolean>;
+  setTelemetryEnabled(enabled: boolean): Promise<boolean>;
   setBuiltinTerminalEnabled(enabled: boolean): Promise<boolean>;
   setAgentApprovalMode(
     mode: import('./agent-runtime').BuiltinAgentApprovalMode,
@@ -1125,6 +1127,8 @@ export type SeedWindowApi = {
   copyText(text: string, html?: string): Promise<void>;
   openSystemPrivacySettings(scope: 'files_and_folders' | 'full_disk_access'): Promise<boolean>;
   reportDiagnostic(input: { event: string; message: string; error_stack?: string; error_name?: string }): void;
+  reportActiveView(view: string): void;
+  reportBreadcrumb(category: string, action: string): void;
   editAction(action: SeedWindowEditAction): Promise<void>;
   minimize(): Promise<void>;
   toggleMaximize(): Promise<boolean>;
@@ -1167,6 +1171,7 @@ export const ipcChannels = {
   updateProfile: 'seed:account:update-profile',
   launchAtLogin: 'seed:settings:launch-at-login',
   preventSystemSleep: 'seed:settings:prevent-system-sleep',
+  telemetryEnabled: 'seed:settings:telemetry-enabled',
   builtinTerminalEnabled: 'seed:settings:builtin-terminal',
   agentApprovalMode: 'seed:settings:agent-approval-mode',
   workbenchMcpEnabled: 'seed:settings:workbench-mcp-enabled',

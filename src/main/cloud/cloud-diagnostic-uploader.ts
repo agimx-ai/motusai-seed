@@ -35,6 +35,7 @@ type UploadInput = {
   platform: NodeJS.Platform
   entries: Iterable<AuditEntry> | AsyncIterable<AuditEntry>
   entryCount: number
+  featureFlags?: Record<string, boolean>
   plugins?: PluginInventoryEntry[]
   crashDumpDirectory?: string
   latestRecordingDirectory?: string
@@ -211,6 +212,7 @@ export async function createCloudDiagnosticArchive(
     | 'platform'
     | 'entries'
     | 'entryCount'
+    | 'featureFlags'
     | 'plugins'
     | 'crashDumpDirectory'
     | 'latestRecordingDirectory'
@@ -282,6 +284,7 @@ export async function createCloudDiagnosticArchive(
         chrome: process.versions.chrome,
       },
       activity_range: { start_at: input.startAt, end_at: input.endAt },
+      feature_flags: input.featureFlags ?? {},
       record_count: input.entryCount,
       crash_dump_count: crashDumps.length,
       recording_file_count: recordings.length,

@@ -119,6 +119,7 @@ export default function App() {
   useEffect(() => {
     if (view !== 'meeting') setMeetingHeader(undefined);
     if (view !== 'workmate') setWorkmateHeader(undefined);
+    window.motusWindow?.reportActiveView?.(view);
   }, [view]);
   useEffect(() => {
     if (!snapshot?.user) return;
@@ -975,6 +976,13 @@ export default function App() {
                   void run(
                     'prevent-system-sleep',
                     (api) => api.setPreventSystemSleep(!snapshot.preventSystemSleep),
+                    t('notifications.settingUpdated'),
+                  )
+                }
+                onTelemetryChange={() =>
+                  void run(
+                    'telemetry-enabled',
+                    (api) => api.setTelemetryEnabled(!snapshot.telemetryEnabled),
                     t('notifications.settingUpdated'),
                   )
                 }

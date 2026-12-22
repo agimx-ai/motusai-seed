@@ -199,6 +199,7 @@ import { registeredObsidianVaultPaths } from './system/obsidian-desktop';
 import { AnnouncementInbox } from './cloud/announcements';
 import { ChangelogInbox, validateChangelogExternalUrl } from './cloud/changelog';
 import { FeatureFlagsFeed } from './cloud/feature-flags';
+import { ClientErrorTelemetry } from './cloud/error-telemetry';
 import { defaultFeatureFlags, type FeatureFlagKey } from '../shared/feature-flags';
 import { authorizationEndpointPermission, PluginBrowserAuthorization } from './plugins/plugin-browser-authorization';
 import { entitlementRefreshChangesRuntime, managedConfigSignature, pluginInstallNeedsReload } from './plugins/entitlement-refresh';
@@ -452,6 +453,8 @@ export class SeedRuntime {
   private readonly announcements: AnnouncementInbox;
   private readonly changelog: ChangelogInbox;
   private readonly featureFlags: FeatureFlagsFeed;
+  private readonly errorTelemetry: ClientErrorTelemetry;
+  private readonly unsubscribeErrorTelemetry: () => void;
   private readonly logUploader = new CloudDiagnosticUploader();
   private readonly creditBilling = new CreditBillingClient(this.seedCloudUrl, (rejectedToken) =>
     this.cloudAccessToken(rejectedToken),
@@ -1260,6 +1263,7 @@ export class SeedRuntime {
       writeCache: (value) => this.store.writeFeatureFlagsCache(buildConfig.distributionId, value),
       clearCache: () => this.store.clearFeatureFlagsCache(buildConfig.distributionId),
       changed: () => {
+        this.errorTelemetry?.addBreadcrumb('flag', 'changed');
         if (this.personalScheduler) {
           this.appNotifications.setHomeUnread(
             this.isFeatureEnabled('xiaohei') ? this.personalScheduler.countActiveBriefingCards() : 0,
@@ -1272,6 +1276,21 @@ export class SeedRuntime {
         }
         void this.publishSnapshot();
       },
+    });
+    this.errorTelemetry = new ClientErrorTelemetry({
+      enabled: () => (typeof this.store.telemetryEnabled === 'function' ? this.store.telemetryEnabled() : true),
+      userId: () => this.user?.id,
+      accessToken: () => this.cloudAccessToken().catch(() => undefined),
+      eventsUrl: async () => (await this.currentDistribution()).events_url,
+      appVersion: () => app.getVersion(),
+      featureFlags: () => (this.user ? this.featureFlags.snapshot() : {}),
+      plugins: () =>
+        this.installedPlugins
+          .filter((plugin) => plugin.enabled)
+          .map((plugin) => ({ id: plugin.id, version: plugin.version })),
+    });
+    this.unsubscribeErrorTelemetry = this.diagnostics.onError((record) => {
+      this.errorTelemetry.capture(record);
     });
     this.announcements = new AnnouncementInbox({
       userId: () => this.user?.id,
@@ -2131,6 +2150,7 @@ export class SeedRuntime {
       audit: this.store.audit(),
       launchAtLogin: loginSettings.openAtLogin,
       preventSystemSleep: this.store.preventSystemSleep(),
+      telemetryEnabled: typeof this.store.telemetryEnabled === 'function' ? this.store.telemetryEnabled() : true,
       builtinTerminalEnabled: this.store.builtinTerminalEnabled(),
       agentApprovalMode:
         typeof this.store.agentApprovalMode === 'function' ? this.store.agentApprovalMode() : 'request_approval',
@@ -2316,6 +2336,7 @@ export class SeedRuntime {
     this.appNotifications.resetWorkmateState();
     this.announcements.clear();
     await this.featureFlags.clear();
+    this.errorTelemetry.clear();
     this.authorizedInstalledPluginIds.clear();
     this.pluginManagedEntitlements.clear();
     this.appliedManagedSignatures.clear();
@@ -2460,6 +2481,25 @@ export class SeedRuntime {
     );
     await this.publishSnapshot();
     return this.store.preventSystemSleep();
+  }
+
+  async setTelemetryEnabled(enabled: boolean) {
+    await this.store.setTelemetryEnabled(enabled);
+    await this.store.auditSystem(
+      'settings.telemetry',
+      'allowed',
+      enabled ? '已开启自动发送异常报告。' : '已关闭自动发送异常报告。',
+    );
+    await this.publishSnapshot();
+    return this.store.telemetryEnabled();
+  }
+
+  reportActiveView(view: string) {
+    this.errorTelemetry.setActiveView(view);
+  }
+
+  reportBreadcrumb(category: string, action: string) {
+    this.errorTelemetry.addBreadcrumb(category, action);
   }
 
   async setBuiltinTerminalEnabled(enabled: boolean) {
@@ -2935,6 +2975,7 @@ export class SeedRuntime {
       platform: process.platform,
       entries: activity.entries,
       entryCount: activity.count,
+      featureFlags: this.user ? this.featureFlags.snapshot() : {},
       plugins: this.installedPlugins.map((plugin) => ({
         package_id: plugin.id,
         version: plugin.version,
@@ -3108,6 +3149,7 @@ export class SeedRuntime {
         this.cloudResources.reset();
         this.announcements.clear();
         await this.featureFlags.clear();
+        this.errorTelemetry.clear();
         this.authStatus = { status: 'signed_out' };
         this.entitlementExpiresAt = 0;
         await this.applyExpiredEntitlements();
@@ -9646,6 +9688,8 @@ export class SeedRuntime {
     this.systemNotifications.clear();
     this.workbenchNotifications.clear();
     this.appNotifications.clear();
+    this.unsubscribeErrorTelemetry();
+    this.errorTelemetry.stop();
     this.appAttention.reset();
     await this.pluginUpdates.stop();
     this.pluginEvents.clear();

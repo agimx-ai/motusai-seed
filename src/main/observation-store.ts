@@ -162,6 +162,7 @@ export class ObservationStore {
   private workerExitWaiter: Promise<void> = Promise.resolve()
   private resolveWorkerExit: (() => void) | null = null
   private errorThrottleTimer: NodeJS.Timeout | null = null
+  private readonly errorListeners = new Set<(record: DiagnosticRecord) => void>()
   private nextRequestId = 1
   private restartCount = 0
   private closed = false
@@ -455,6 +456,13 @@ export class ObservationStore {
     }
   }
 
+  onError(listener: (record: DiagnosticRecord) => void): () => void {
+    this.errorListeners.add(listener)
+    return () => {
+      this.errorListeners.delete(listener)
+    }
+  }
+
   private enqueueEventRecord(input: DiagnosticInput, timestamp = new Date().toISOString()): DiagnosticRecord {
     const event: DiagnosticRecord = {
       schema_version: 1,
@@ -544,7 +552,17 @@ export class ObservationStore {
       timestamp: event.timestamp,
     }
     this.postOneWay({ type: 'record', payload })
-    return originalId ? { ...event, event_id: originalId } : event
+    const result = originalId ? { ...event, event_id: originalId } : event
+    if (result.level === 'error' || result.level === 'fatal') {
+      for (const listener of this.errorListeners) {
+        try {
+          listener(result)
+        } catch {
+          // Listeners must never disrupt diagnostic persistence.
+        }
+      }
+    }
+    return result
   }
 
   record(input: DiagnosticInput): DiagnosticRecord {

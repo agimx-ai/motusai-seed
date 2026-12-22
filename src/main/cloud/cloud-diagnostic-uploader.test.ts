@@ -47,12 +47,18 @@ describe('cloud diagnostic uploader', () => {
     async function* activity() {
       for (const entry of entries) { yielded += 1; yield entry }
     }
-    const archive = await createCloudDiagnosticArchive({ ...input('/unused'), entries: activity() })
+    const archive = await createCloudDiagnosticArchive({
+      ...input('/unused'),
+      entries: activity(),
+      featureFlags: { xiaohei: true, meeting: false, workmate: true },
+    })
     try {
       expect(yielded).toBe(entries.length)
       const zip = await unzipper.Open.buffer(await readFile(archive.path))
       const audit = zip.files.find((file) => file.path === 'activity/records.json')
       expect(JSON.parse((await audit!.buffer()).toString()).entries).toEqual(entries)
+      const manifest = JSON.parse((await zip.files.find((file) => file.path === 'system/manifest.json')!.buffer()).toString())
+      expect(manifest.feature_flags).toEqual({ xiaohei: true, meeting: false, workmate: true })
     } finally { await rm(archive.directory, { recursive: true, force: true }) }
   })
 

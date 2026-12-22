@@ -39,6 +39,7 @@ type StoredConfig = {
   encryptedPluginSecrets?: string;
   encryptedPluginData?: string;
   preventSystemSleep: boolean;
+  telemetryEnabled: boolean;
   builtinTerminalEnabled: boolean;
   agentApprovalMode: BuiltinAgentApprovalMode;
   workbenchMcpEnabled: boolean;
@@ -158,6 +159,7 @@ type LocalClientScopeRow = { auth_id: string; plugin_id: string; created_at: str
 type LegacyLocalClientScopeRow = { authorization_id: string; plugin_id: string; created_at: string };
 const defaults = (): StoredConfig => ({
   preventSystemSleep: false,
+  telemetryEnabled: true,
   builtinTerminalEnabled: true,
   agentApprovalMode: 'request_approval',
   workbenchMcpEnabled: false,
@@ -367,6 +369,7 @@ export class SeedStore {
       encryptedPluginSecrets: settings.get('encrypted_plugin_secrets'),
       encryptedPluginData: settings.get('encrypted_plugin_data'),
       preventSystemSleep: settings.get('prevent_system_sleep') === 'true',
+      telemetryEnabled: settings.get('telemetry_enabled') !== 'false',
       builtinTerminalEnabled: settings.get('builtin_terminal_enabled') !== 'false',
       agentApprovalMode: parseBuiltinAgentApprovalMode(settings.get('agent_approval_mode')),
       workbenchMcpEnabled: settings.get('workbench_mcp_enabled') === 'true',
@@ -521,6 +524,13 @@ export class SeedStore {
   }
   preventSystemSleep() {
     return this.value.preventSystemSleep;
+  }
+  telemetryEnabled() {
+    return this.value.telemetryEnabled;
+  }
+  async setTelemetryEnabled(enabled: boolean) {
+    await this.setSetting('telemetry_enabled', JSON.stringify(enabled));
+    this.value.telemetryEnabled = enabled;
   }
   builtinTerminalEnabled() {
     return this.value.builtinTerminalEnabled;

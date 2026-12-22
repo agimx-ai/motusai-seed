@@ -103,6 +103,9 @@ export function registerIpc(runtime: SeedRuntime) {
   handle(ipcChannels.preventSystemSleep, (_event, enabled) =>
     runtime.setPreventSystemSleep(z.boolean().parse(enabled)),
   );
+  handle(ipcChannels.telemetryEnabled, (_event, enabled) =>
+    runtime.setTelemetryEnabled(z.boolean().parse(enabled)),
+  );
   handle(ipcChannels.builtinTerminalEnabled, (_event, enabled) =>
     runtime.setBuiltinTerminalEnabled(z.boolean().parse(enabled)),
   );

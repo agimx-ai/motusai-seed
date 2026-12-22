@@ -31,6 +31,7 @@ type SettingsPageProps = {
   resolvedTheme: ResolvedTheme;
   onThemeChange: (preference: ThemePreference) => void;
   onPreventSystemSleepChange: () => void;
+  onTelemetryChange?: () => void;
   onLaunchAtLoginChange: () => void;
   onCheckForUpdates: () => void;
   onDownloadUpdate: () => void;
@@ -56,6 +57,7 @@ export function SettingsPage({
   resolvedTheme,
   onThemeChange,
   onPreventSystemSleepChange,
+  onTelemetryChange,
   onLaunchAtLoginChange,
   onCheckForUpdates,
   onDownloadUpdate,
@@ -293,6 +295,19 @@ export function SettingsPage({
               />
             }
           />
+          {onTelemetryChange && (
+            <SettingsRow
+              title={t('settings.telemetryEnabled')}
+              description={t('settings.telemetryEnabledDescription')}
+              action={
+                <Switch
+                  checked={snapshot.telemetryEnabled}
+                  onCheckedChange={onTelemetryChange}
+                  aria-label={t('settings.telemetryEnabled')}
+                />
+              }
+            />
+          )}
         </div>
       </section>
       <section>

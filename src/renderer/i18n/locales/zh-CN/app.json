@@ -656,6 +656,8 @@
     },
     "preventSleep": "运行时防止系统休眠",
     "preventSleepDescription": "在 $t(common.appName) 运行任务时，让电脑保持唤醒状态",
+    "telemetryEnabled": "自动发送异常报告",
+    "telemetryEnabledDescription": "程序发生崩溃或异常时自动上报脱敏后的堆栈与环境信息，不含对话与文件内容",
     "builtinTerminal": "启用内置终端",
     "builtinTerminalDescription": "允许 Agent 与本地工具在工作目录中执行终端命令（控制类命令仍需手动确认审批）",
     "theme": "界面主题",

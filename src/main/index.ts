@@ -321,11 +321,37 @@ function bootPrimaryInstance() {
   ipcMain.on('seed:diagnostic:renderer', (event, input: unknown) => {
     if (event.sender !== mainWindow?.webContents || !input || typeof input !== 'object') return
     const record = input as Record<string, unknown>
-    if (!['renderer.error', 'renderer.unhandled_rejection'].includes(String(record.event))) return
-    store.record({ level: 'error', source: 'renderer', event: String(record.event),
+    if (!['renderer.error', 'renderer.unhandled_rejection', 'renderer.react_error'].includes(String(record.event))) return
+    store.record({ level: record.event === 'renderer.react_error' ? 'fatal' : 'error', source: 'renderer', event: String(record.event),
       message: String(record.message || ''),
       ...(typeof record.error_name === 'string' ? { error_name: record.error_name } : {}),
       ...(typeof record.error_stack === 'string' ? { error_stack: record.error_stack } : {}),
+    })
+  })
+  ipcMain.on('seed:telemetry:view', (event, view: unknown) => {
+    if (event.sender !== mainWindow?.webContents || typeof view !== 'string') return
+    runtime?.reportActiveView(view)
+  })
+  ipcMain.on('seed:telemetry:breadcrumb', (event, input: unknown) => {
+    if (event.sender !== mainWindow?.webContents || !input || typeof input !== 'object') return
+    const payload = input as Record<string, unknown>
+    if (typeof payload.category === 'string' && typeof payload.action === 'string') {
+      runtime?.reportBreadcrumb(payload.category, payload.action)
+    }
+  })
+  app.on('child-process-gone', (_event, details) => {
+    if (details.reason === 'clean-exit') return
+    store.record({
+      level: 'fatal',
+      source: 'main',
+      event: 'process.child_gone',
+      message: `${details.type}: ${details.reason}`,
+      details: {
+        process_type: details.type,
+        reason: details.reason,
+        exit_code: details.exitCode,
+        ...(details.serviceName ? { service_name: details.serviceName } : {}),
+      },
     })
   })
   process.on('uncaughtExceptionMonitor', (error) => store.record({ level: 'fatal', source: 'main', event: 'process.uncaught_exception', ...errorDetails(error) }))
