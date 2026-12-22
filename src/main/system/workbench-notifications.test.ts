@@ -34,6 +34,10 @@ function makeHarness(overrides?: {
   let prefs: SeedNotificationPreferences = {
     assistantCompletion: 'unfocused',
     assistantQuestion: true,
+    homeReminders: 'always',
+    workmateMessages: 'all',
+    workmateReceipts: true,
+    badgeEnabled: true,
     sound: 'default',
     ...overrides?.preferences,
   };

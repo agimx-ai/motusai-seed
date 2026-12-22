@@ -9,6 +9,7 @@ import type {
   AuditOutcome,
   AuditPage,
   AuditQueryInput,
+  HomeReminderNotificationMode,
   LocalClientAuthorization,
   NotificationSoundMode,
   SeedLanguagePreference,
@@ -18,6 +19,7 @@ import type {
   SeedThemeSelection,
   StoredPluginConfiguration,
   UsageSummary,
+  WorkmateMessageNotificationMode,
 } from '../shared/contracts';
 import type { CloudSessionCredential } from './cloud/cloud-auth';
 import type { PluginUpdateCheckpoint } from './plugins/plugin-updates';
@@ -45,6 +47,10 @@ type StoredConfig = {
   systemNotificationsEnabled: boolean;
   assistantCompletionNotification: AssistantCompletionNotificationMode;
   assistantQuestionNotification: boolean;
+  homeRemindersNotification: HomeReminderNotificationMode;
+  workmateMessagesNotification: WorkmateMessageNotificationMode;
+  workmateReceiptsNotification: boolean;
+  badgeCountEnabled: boolean;
   notificationSound: NotificationSoundMode;
   languagePreference: SeedLanguagePreference;
   themePreference: SeedThemePreference;
@@ -160,6 +166,10 @@ const defaults = (): StoredConfig => ({
   systemNotificationsEnabled: true,
   assistantCompletionNotification: 'unfocused',
   assistantQuestionNotification: true,
+  homeRemindersNotification: 'always',
+  workmateMessagesNotification: 'all',
+  workmateReceiptsNotification: true,
+  badgeCountEnabled: true,
   notificationSound: 'default',
   languagePreference: 'system',
   themePreference: 'system',
@@ -349,6 +359,8 @@ export class SeedStore {
     );
     const language = settings.get('language_preference');
     const completionNotification = settings.get('assistant_completion_notification');
+    const homeRemindersNotification = settings.get('home_reminders_notification');
+    const workmateMessagesNotification = settings.get('workmate_messages_notification');
     this.value = {
       encryptedCloudSession: settings.get('encrypted_cloud_session'),
       encryptedPluginConfigurations: settings.get('encrypted_plugin_configurations'),
@@ -366,6 +378,20 @@ export class SeedStore {
           ? completionNotification
           : 'unfocused',
       assistantQuestionNotification: settings.get('assistant_question_notification') !== 'false',
+      homeRemindersNotification:
+        homeRemindersNotification === 'never' ||
+        homeRemindersNotification === 'unfocused' ||
+        homeRemindersNotification === 'always'
+          ? homeRemindersNotification
+          : 'always',
+      workmateMessagesNotification:
+        workmateMessagesNotification === 'never' ||
+        workmateMessagesNotification === 'mentions_only' ||
+        workmateMessagesNotification === 'all'
+          ? workmateMessagesNotification
+          : 'all',
+      workmateReceiptsNotification: settings.get('workmate_receipts_notification') !== 'false',
+      badgeCountEnabled: settings.get('badge_count_enabled') !== 'false',
       notificationSound: settings.get('notification_sound') === 'silent' ? 'silent' : 'default',
       languagePreference: language === 'zh-CN' || language === 'en-US' ? language : 'system',
       themePreference:
@@ -549,6 +575,10 @@ export class SeedStore {
     return {
       assistantCompletion: this.value.assistantCompletionNotification,
       assistantQuestion: this.value.assistantQuestionNotification,
+      homeReminders: this.value.homeRemindersNotification,
+      workmateMessages: this.value.workmateMessagesNotification,
+      workmateReceipts: this.value.workmateReceiptsNotification,
+      badgeEnabled: this.value.badgeCountEnabled,
       sound: this.value.notificationSound,
     };
   }
@@ -562,6 +592,22 @@ export class SeedStore {
     if (patch.assistantQuestion !== undefined) {
       await this.setSetting('assistant_question_notification', JSON.stringify(patch.assistantQuestion));
       this.value.assistantQuestionNotification = patch.assistantQuestion;
+    }
+    if (patch.homeReminders !== undefined) {
+      await this.setSetting('home_reminders_notification', patch.homeReminders);
+      this.value.homeRemindersNotification = patch.homeReminders;
+    }
+    if (patch.workmateMessages !== undefined) {
+      await this.setSetting('workmate_messages_notification', patch.workmateMessages);
+      this.value.workmateMessagesNotification = patch.workmateMessages;
+    }
+    if (patch.workmateReceipts !== undefined) {
+      await this.setSetting('workmate_receipts_notification', JSON.stringify(patch.workmateReceipts));
+      this.value.workmateReceiptsNotification = patch.workmateReceipts;
+    }
+    if (patch.badgeEnabled !== undefined) {
+      await this.setSetting('badge_count_enabled', JSON.stringify(patch.badgeEnabled));
+      this.value.badgeCountEnabled = patch.badgeEnabled;
     }
     if (patch.sound !== undefined) {
       await this.setSetting('notification_sound', patch.sound);

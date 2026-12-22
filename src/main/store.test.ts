@@ -39,6 +39,10 @@ describe('SeedStore SQLite persistence', () => {
       expect(store.notificationPreferences()).toEqual({
         assistantCompletion: 'unfocused',
         assistantQuestion: true,
+        homeReminders: 'always',
+        workmateMessages: 'all',
+        workmateReceipts: true,
+        badgeEnabled: true,
         sound: 'default',
       });
       for (const enabled of [false, true]) {
@@ -53,10 +57,20 @@ describe('SeedStore SQLite persistence', () => {
         expect(store.systemNotificationsEnabled()).toBe(enabled);
       }
 
-      await store.setNotificationPreferences({ assistantCompletion: 'always' });
+      await store.setNotificationPreferences({
+        assistantCompletion: 'always',
+        homeReminders: 'unfocused',
+        workmateMessages: 'mentions_only',
+        workmateReceipts: false,
+        badgeEnabled: false,
+      });
       expect(store.notificationPreferences()).toEqual({
         assistantCompletion: 'always',
         assistantQuestion: true,
+        homeReminders: 'unfocused',
+        workmateMessages: 'mentions_only',
+        workmateReceipts: false,
+        badgeEnabled: false,
         sound: 'default',
       });
       await store.setNotificationPreferences({ assistantQuestion: false, sound: 'silent' });
@@ -66,6 +80,10 @@ describe('SeedStore SQLite persistence', () => {
       expect(store.notificationPreferences()).toEqual({
         assistantCompletion: 'always',
         assistantQuestion: false,
+        homeReminders: 'unfocused',
+        workmateMessages: 'mentions_only',
+        workmateReceipts: false,
+        badgeEnabled: false,
         sound: 'silent',
       });
       await store.setNotificationPreferences({ assistantCompletion: 'never' });
@@ -75,6 +93,10 @@ describe('SeedStore SQLite persistence', () => {
       expect(store.notificationPreferences()).toEqual({
         assistantCompletion: 'never',
         assistantQuestion: false,
+        homeReminders: 'unfocused',
+        workmateMessages: 'mentions_only',
+        workmateReceipts: false,
+        badgeEnabled: false,
         sound: 'silent',
       });
     } finally {

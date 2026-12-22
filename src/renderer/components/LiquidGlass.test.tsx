@@ -510,6 +510,70 @@ describe('LiquidGlass client component suite', () => {
     }
   });
 
+  it('stays open when dismissing an open nested Select or clicking inside popover bounds while body pointer-events are blocked', () => {
+    const onClose = vi.fn();
+    const { rerender } = render(
+      <div>
+        <div data-radix-popper-content-wrapper="">
+          <div data-slot="select-content" data-state="open" role="listbox">
+            <div role="option">仅查询</div>
+          </div>
+        </div>
+        <LiquidGlassPopover
+          open
+          title="发布"
+          anchor={{ top: 10, left: 600, right: 680, bottom: 42, width: 80, height: 32 }}
+          onClose={onClose}
+        >
+          <div>面板内容</div>
+        </LiquidGlassPopover>
+      </div>,
+    );
+
+    // When Radix Select is open, body has pointer-events: none so clicking inside the popover
+    // dispatches pointerdown with target = document.documentElement.
+    fireEvent.pointerDown(document.documentElement, { clientX: 520, clientY: 160 });
+    expect(onClose).toHaveBeenCalledTimes(0);
+
+    // Pressing Escape while Select is open also does not collapse the parent popover
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(onClose).toHaveBeenCalledTimes(0);
+
+    // Once the nested Select closes, clicking inside popover bounding rect still keeps it open,
+    // while clicking outside closes it normally.
+    rerender(
+      <div>
+        <LiquidGlassPopover
+          open
+          title="发布"
+          anchor={{ top: 10, left: 600, right: 680, bottom: 42, width: 80, height: 32 }}
+          onClose={onClose}
+        >
+          <div>面板内容</div>
+        </LiquidGlassPopover>
+      </div>,
+    );
+
+    const dialog = screen.getByRole('dialog', { name: '发布' });
+    vi.spyOn(dialog, 'getBoundingClientRect').mockReturnValue({
+      x: 400,
+      y: 50,
+      top: 50,
+      left: 400,
+      right: 744,
+      bottom: 450,
+      width: 344,
+      height: 400,
+      toJSON: () => ({}),
+    });
+
+    fireEvent.pointerDown(document.documentElement, { clientX: 520, clientY: 160 });
+    expect(onClose).toHaveBeenCalledTimes(0);
+
+    fireEvent.pointerDown(document.documentElement, { clientX: 100, clientY: 160 });
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
   it('tracks live anchor elements across window resize without flipping the caret to the left edge', () => {
     const origWidth = window.innerWidth;
     let currentVw = 1000;

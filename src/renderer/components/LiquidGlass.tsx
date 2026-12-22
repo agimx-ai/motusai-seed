@@ -503,13 +503,24 @@ export function LiquidGlassPopover({
     };
   }, [closeOnResize, effectiveAnchor?.element, onClose, open]);
 
+const OPEN_NESTED_MENU_SELECTOR =
+  '[data-slot="select-content"][data-state="open"], [data-slot="dropdown-menu-content"][data-state="open"]';
+const NESTED_FLOATING_TARGET_SELECTOR =
+  '[data-radix-popper-content-wrapper], [role="listbox"], [role="menu"], [data-slot="select-content"], [data-slot="dropdown-menu-content"], [data-sonner-toaster]';
+
   useEffect(() => {
     if (!open || !closeOnEscape || typeof window === 'undefined') return;
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        event.stopPropagation();
-        onClose();
+      if (event.key !== 'Escape' || event.defaultPrevented) return;
+      if (
+        (event.target instanceof Element &&
+          event.target.closest(NESTED_FLOATING_TARGET_SELECTOR)) ||
+        document.querySelector(OPEN_NESTED_MENU_SELECTOR)
+      ) {
+        return;
       }
+      event.stopPropagation();
+      onClose();
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
@@ -521,11 +532,24 @@ export function LiquidGlassPopover({
       const target = event.target;
       if (target instanceof Node && dialogRef.current?.contains(target)) return;
       if (target instanceof Node && effectiveAnchor?.element?.contains(target)) return;
+      if (target instanceof Element && target.closest(NESTED_FLOATING_TARGET_SELECTOR)) {
+        return;
+      }
+      // When a nested Radix Select or DropdownMenu is open inside this popover, Radix sets
+      // `pointer-events: none` on `document.body`, causing clicks inside the popover to land on
+      // `<html>` instead of the popover node. Let the nested menu dismiss without closing us.
+      if (document.querySelector(OPEN_NESTED_MENU_SELECTOR)) {
+        return;
+      }
+      const rect = dialogRef.current?.getBoundingClientRect();
       if (
-        target instanceof Element &&
-        target.closest(
-          '[data-radix-popper-content-wrapper], [role="listbox"], [role="menu"], [data-slot="select-content"], [data-slot="dropdown-menu-content"], [data-sonner-toaster]',
-        )
+        rect &&
+        rect.width > 0 &&
+        rect.height > 0 &&
+        event.clientX >= rect.left &&
+        event.clientX <= rect.right &&
+        event.clientY >= rect.top &&
+        event.clientY <= rect.bottom
       ) {
         return;
       }

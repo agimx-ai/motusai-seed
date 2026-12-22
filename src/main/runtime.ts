@@ -185,6 +185,7 @@ import { SeedPluginInstaller } from './plugins/seed-plugin-installer';
 import { PluginUpdates } from './plugins/plugin-updates';
 import { SystemNotifications } from './system/system-notifications';
 import { AppAttentionController } from './system/app-attention';
+import { AppNotifications } from './system/app-notifications';
 import { WorkbenchNotifications } from './system/workbench-notifications';
 import { mascotTiming, remainingMascotRunningMs } from './app/mascot-timing';
 import { SeedUpdater } from './app/updater';
@@ -393,7 +394,10 @@ export class SeedRuntime {
   private readonly pluginUpdates: PluginUpdates;
   private readonly systemNotifications: SystemNotifications;
   private readonly appAttention: AppAttentionController;
+  private readonly appNotifications: AppNotifications;
   private readonly workbenchNotifications: WorkbenchNotifications;
+  private workmateRefreshInFlight = false;
+  private workmateRefreshQueued = false;
   private readonly workbenchAppNames = new Map<string, string>();
   private workbenchTrayApps: Array<{
     id: string;
@@ -1075,25 +1079,56 @@ export class SeedRuntime {
           message,
         }),
     });
+    const isMainWindowFocused = () => {
+      const win = this.window();
+      return Boolean(win && !win.isDestroyed() && win.isFocused());
+    };
+    const activateTargetFromNotification = (target: SeedAppNavigationTarget) => {
+      this.activateMainWindow();
+      void this.requestNavigation(target).catch((error: unknown) => {
+        this.diagnostics.record({
+          level: 'warn',
+          source: 'main',
+          event: 'notification.activation.failed',
+          message: error instanceof Error ? error.message : String(error),
+        });
+      });
+    };
+    this.appNotifications = new AppNotifications({
+      getPreferences: () => this.store.notificationPreferences(),
+      getLocale: () => resolveSeedLocale(this.store.languagePreference()),
+      isWindowFocused: isMainWindowFocused,
+      getCurrentUserName: () => this.user?.displayName || this.user?.username,
+      checkRoomMentionsCurrentUser: async (room, sinceSeq) => {
+        const currentUserId = this.user?.id;
+        const currentUserName = (this.user?.displayName || this.user?.username || '').trim();
+        if (!currentUserId && !currentUserName) return false;
+        const detail = await this.workmateManager.getRoomDetail(room.id);
+        return detail.messages.some(
+          (msg) =>
+            msg.seq > sinceSeq &&
+            msg.sender_id !== currentUserId &&
+            (msg.mentions.some((m) => m.kind === 'user' && m.id === currentUserId) ||
+              (currentUserName.length > 0 && msg.body.includes(`@${currentUserName}`))),
+        );
+      },
+      activate: activateTargetFromNotification,
+      setBadgeCount: (count) => this.appAttention.setBadgeCount(count),
+      requestAttention: () => this.appAttention.requestAttention(),
+      onError: (message) =>
+        this.diagnostics.record({
+          level: 'warn',
+          source: 'main',
+          event: 'notification.failed',
+          message,
+        }),
+    });
     this.workbenchNotifications = new WorkbenchNotifications({
       getPreferences: () => this.store.notificationPreferences(),
       getLocale: () => resolveSeedLocale(this.store.languagePreference()),
-      isWindowFocused: () => {
-        const win = this.window();
-        return Boolean(win && !win.isDestroyed() && win.isFocused());
-      },
+      isWindowFocused: isMainWindowFocused,
       resolveAppName: (appId) => this.resolveWorkbenchAppName(appId),
-      activate: (target) => {
-        this.activateMainWindow();
-        void this.requestNavigation(target).catch((error: unknown) => {
-          this.diagnostics.record({
-            level: 'warn',
-            source: 'main',
-            event: 'notification.activation.failed',
-            message: error instanceof Error ? error.message : String(error),
-          });
-        });
-      },
+      activate: activateTargetFromNotification,
       reply: async (target, text, sessionId) => {
         if (this.stopping || !target.appId || !target.profile) return;
         const submitted = await this.workbenchBuildSubmit({
@@ -1117,7 +1152,7 @@ export class SeedRuntime {
           event: 'notification.failed',
           message,
         }),
-      setBadgeCount: (count) => this.appAttention.setBadgeCount(count),
+      setBadgeCount: (count) => this.appNotifications.setAssistantUnread(count),
       requestAttention: () => this.appAttention.requestAttention(),
     });
     this.pluginInstaller = new SeedPluginInstaller(
@@ -1397,13 +1432,23 @@ export class SeedRuntime {
       getAccessToken: (rejectedToken) => this.cloudAccessToken(rejectedToken),
       getActiveOrgId: () => this.activeOrganizationId ?? null,
       emitEvent: (event) => this.emit(event),
+      onRoomsUpdated: (rooms) => {
+        void this.appNotifications.syncWorkmateRooms(rooms).catch(() => undefined);
+      },
     });
     this.personalScheduler = new PersonalScheduler({
       dbPath: join(app.getPath('userData'), 'home', 'personal-automations.db'),
       executeTask: (task) => this.executePersonalScheduledTask(task),
-      onChanged: () => this.emit({ type: 'home.changed' }),
+      onChanged: () => {
+        this.appNotifications.setHomeUnread(this.personalScheduler.countActiveBriefingCards());
+        this.emit({ type: 'home.changed' });
+      },
+      onCardSurfaced: (card) => {
+        this.appNotifications.notifyHomeReminder(card, this.personalScheduler.countActiveBriefingCards());
+      },
     });
     this.personalScheduler.start();
+    this.appNotifications.setHomeUnread(this.personalScheduler.countActiveBriefingCards());
     this.pluginSnapshotCache = new PluginRuntimeSnapshotCache(app.getPath('userData'));
     this.nativeHost = new NativePluginManager(
       buildConfig.appName,
@@ -1596,6 +1641,7 @@ export class SeedRuntime {
 
   async initialize() {
     await this.store.load();
+    this.appNotifications.syncPreferences();
     try {
       const migration = await migrateLegacyAgentHarness({
         userDataPath: app.getPath('userData'),
@@ -1641,6 +1687,7 @@ export class SeedRuntime {
       this.authStatus = { status: 'signed_in' };
       await this.restoreActiveOrganizationScope(storedCloudSession.user.id);
       this.watchCloudAccountEvents();
+      void this.refreshWorkmateNotifications();
       void this.meetingManager.refreshVoiceprintDirectory().catch(() => undefined);
     } else if (storedCloudSession) {
       await this.store.clearCloudSession();
@@ -1757,8 +1804,29 @@ export class SeedRuntime {
       }
       if (this.user && (type === null || type === 'workmate.changed')) {
         this.emit({ type: 'workmate.changed' });
+        void this.refreshWorkmateNotifications();
       }
     });
+  }
+
+  private async refreshWorkmateNotifications() {
+    if (this.stopping || !this.user) return;
+    if (this.workmateRefreshInFlight) {
+      this.workmateRefreshQueued = true;
+      return;
+    }
+    this.workmateRefreshInFlight = true;
+    try {
+      await this.workmateManager.listRooms();
+    } catch {
+      // Offline / transient network errors fall back to cached rooms silently
+    } finally {
+      this.workmateRefreshInFlight = false;
+      if (this.workmateRefreshQueued && !this.stopping && this.user) {
+        this.workmateRefreshQueued = false;
+        void this.refreshWorkmateNotifications();
+      }
+    }
   }
 
   private async handleWorkerEvent(event: WorkerEvent) {
@@ -2145,7 +2213,9 @@ export class SeedRuntime {
       const credential = await exchangeCloudAuthorizationCode(distribution, code, authorization.verifier);
       await this.store.setCloudSession(credential);
       this.user = credential.user;
+      this.appNotifications.resetWorkmateState();
       this.watchCloudAccountEvents();
+      void this.refreshWorkmateNotifications();
       void this.announcements.refresh();
       this.authStatus = { status: 'signed_in' };
       void this.currentDistribution(true)
@@ -2231,6 +2301,7 @@ export class SeedRuntime {
     this.connector.send({ type: 'unconfigure' });
     await this.store.clearCloudSession();
     this.user = undefined;
+    this.appNotifications.resetWorkmateState();
     this.announcements.clear();
     this.authorizedInstalledPluginIds.clear();
     this.pluginManagedEntitlements.clear();
@@ -2525,6 +2596,7 @@ export class SeedRuntime {
 
   async setNotificationPreferences(patch: Partial<SeedNotificationPreferences>) {
     const updated = await this.store.setNotificationPreferences(patch);
+    this.appNotifications.syncPreferences();
     await this.publishSnapshot();
     return updated;
   }
@@ -9257,14 +9329,42 @@ export class SeedRuntime {
     return { ok: true };
   }
 
-  async workmateUpsertShareCard(input: {
+  async workmateUpsertShareCard(
+    input: import('../shared/workmate-contracts').WorkmateUpsertShareCardInput,
+  ) {
+    return await this.workmateManager.upsertShareCard(input);
+  }
+
+  async workmateGetGovernance(input: { orgId?: string; workbenchId: string }) {
+    return await this.workmateManager.getGovernance(input);
+  }
+
+  async workmateRotateShareCode(input: { orgId?: string; workbenchId: string }) {
+    return await this.workmateManager.rotateShareCode(input);
+  }
+
+  async workmateCreateInviteCode(input: {
     orgId?: string;
     workbenchId: string;
-    workbenchTitle: string;
-    workbenchIcon?: string | null;
-    scope: import('../shared/workmate-contracts').WorkmatePublishMode;
+    label: string;
+    interactionMode?: import('../shared/workmate-contracts').WorkmateInviteCodeInteractionMode;
+    requireApproval?: boolean | null;
+    expiresInDays?: number | null;
+    maxUses?: number | null;
   }) {
-    return await this.workmateManager.upsertShareCard(input);
+    return await this.workmateManager.createInviteCode(input);
+  }
+
+  async workmateRevokeInviteCode(input: { codeId: string; disconnectRooms?: boolean }) {
+    return await this.workmateManager.revokeInviteCode(input);
+  }
+
+  async workmateReviewJoinRequest(input: { requestId: string; decision: 'approved' | 'rejected' }) {
+    return await this.workmateManager.reviewJoinRequest(input);
+  }
+
+  async workmateDisconnectRoom(input: { orgId?: string; workbenchId: string; roomId: string }) {
+    return await this.workmateManager.disconnectRoom(input);
   }
 
   async workmateResolveShareCard(code: string) {
@@ -9537,6 +9637,7 @@ export class SeedRuntime {
     for (const request of this.pluginViewMounts.values()) request.controller.abort();
     this.systemNotifications.clear();
     this.workbenchNotifications.clear();
+    this.appNotifications.clear();
     this.appAttention.reset();
     await this.pluginUpdates.stop();
     this.pluginEvents.clear();

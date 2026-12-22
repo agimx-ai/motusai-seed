@@ -192,6 +192,16 @@ export function buildWorkbenchCopilotSystemPrompt(
   if (ctx.mode === 'workmate_org' || ctx.mode === 'workmate_cross_org') {
     sections.push(WORKBENCH_COPILOT_WORKMATE_RULES);
   }
+  if (ctx.readOnly) {
+    sections.push(
+      [
+        'READ-ONLY ACCESS POLICY:',
+        '- This Workmate agent is currently restricted to READ-ONLY query and analysis mode.',
+        '- You MUST NOT propose mutations, promise data edits, or claim to have initiated an approval receipt.',
+        '- If the user asks to modify, add, delete, or commit records, politely and concisely explain that this agent currently only has query/analysis permissions, and suggest contacting the workbench owner if changes are needed.',
+      ].join('\n'),
+    );
+  }
   if (ctx.mode === 'workmate_cross_org') {
     sections.push(WORKBENCH_COPILOT_CROSS_ORG_PRIVACY_RULES);
   }

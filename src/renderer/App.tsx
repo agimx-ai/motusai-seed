@@ -262,7 +262,8 @@ export default function App() {
       return;
     }
     if (
-      (request.destination === 'experience-tips' ||
+      (request.destination === 'home' ||
+        request.destination === 'experience-tips' ||
         request.destination === 'shortcuts' ||
         request.destination === 'activity' ||
         request.destination === 'workbench' ||
@@ -273,7 +274,9 @@ export default function App() {
       return;
     }
     handledNavigationId.current = request.id;
-    if (request.destination === 'plugins') {
+    if (request.destination === 'home') {
+      dispatchHistory({ type: 'open', page: { view: 'home' } });
+    } else if (request.destination === 'plugins') {
       dispatchHistory({ type: 'open', page: { view: 'plugins', pluginId: request.pluginId || undefined, query: request.query || '' } });
       if (!request.pluginId) window.setTimeout(() => pluginSearchRef.current?.focus(), 0);
     } else if (request.destination === 'meeting') {

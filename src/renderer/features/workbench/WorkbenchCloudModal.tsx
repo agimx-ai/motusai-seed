@@ -16,7 +16,9 @@ import {
   Lock,
   MessagesSquare,
   RefreshCw,
+  RotateCw,
   ShieldCheck,
+  SlidersHorizontal,
   Trash2,
   Users,
 } from 'lucide-react';
@@ -35,16 +37,24 @@ import {
   SelectItem,
   SelectTrigger,
   SelectValue,
+  Switch,
   Tooltip,
 } from '@motus-ai/seed-sdk/react';
 import type { WorkbenchManifestAppEntry } from '@motus-ai/seed-sdk/workbench/contracts';
 import type { WorkbenchCloudProviderInfo } from '../../../shared/contracts';
-import type { WorkmatePublishMode, WorkmateShareCard } from '../../../shared/workmate-contracts';
+import type {
+  WorkbenchWorkmateGovernance,
+  WorkmateInteractionMode,
+  WorkmateInternalScope,
+  WorkmatePublishMode,
+  WorkmateShareCard,
+} from '../../../shared/workmate-contracts';
 import { LiquidGlassPopover, LiquidGlassSection } from '../../components/LiquidGlass';
 import { copyTextToClipboard } from '../../lib/clipboard';
 import { userFacingErrorMessage } from '../../lib/errors';
 import { pluginSidebar } from '../plugins/plugin-sidebar';
 import { WorkbenchScopePicker, type OrgDirectory } from './WorkbenchScopePicker';
+import { WorkbenchWorkmateGovernanceSubView } from './WorkbenchWorkmateGovernanceSubView';
 import {
   isPublishedCloudWorkbench,
   workbenchSidebar,
@@ -132,7 +142,66 @@ type ChannelPublication = {
   updated_at?: string | null;
 };
 
-type ScopePickerTarget = { kind: 'share' } | { kind: 'channel'; channel: PublishChannelInfo };
+type ScopePickerTarget =
+  | { kind: 'share' }
+  | { kind: 'workmate' }
+  | { kind: 'channel'; channel: PublishChannelInfo };
+
+function resolveUsernamesForScopeSelection(
+  directory: OrgDirectory | null,
+  selectedDepartments: readonly string[],
+  selectedUserIds: readonly string[],
+): string[] {
+  if (!directory) return [];
+  const deptSet = new Set(selectedDepartments);
+  const userIdSet = new Set(selectedUserIds);
+  const usernames = new Set<string>();
+
+  // Expand selected departments to include all descendant departments
+  const expandedDeptKeys = new Set<string>(deptSet);
+  const byId = new Map<string, string>();
+  const byParent = new Map<string, string[]>();
+  for (const dept of directory.departments) {
+    const key = dept.id?.trim() || dept.name;
+    if (dept.id?.trim()) byId.set(dept.id.trim(), key);
+    const parent = dept.parent_id?.trim();
+    if (parent) {
+      const list = byParent.get(parent) ?? [];
+      list.push(key);
+      byParent.set(parent, list);
+    }
+  }
+  const queue = Array.from(deptSet);
+  while (queue.length > 0) {
+    const cur = queue.shift()!;
+    const children = byParent.get(cur) ?? [];
+    for (const child of children) {
+      if (!expandedDeptKeys.has(child)) {
+        expandedDeptKeys.add(child);
+        queue.push(child);
+      }
+    }
+  }
+
+  for (const dept of directory.departments) {
+    const key = dept.id?.trim() || dept.name;
+    const deptMatched =
+      expandedDeptKeys.has(key) ||
+      expandedDeptKeys.has(dept.name) ||
+      (dept.full_path ? expandedDeptKeys.has(dept.full_path) : false);
+    for (const m of dept.members) {
+      if (deptMatched || userIdSet.has(m.id)) {
+        if (m.username?.trim()) usernames.add(m.username.trim().toLowerCase());
+      }
+    }
+  }
+  for (const m of directory.unassigned_members) {
+    if (userIdSet.has(m.id) && m.username?.trim()) {
+      usernames.add(m.username.trim().toLowerCase());
+    }
+  }
+  return Array.from(usernames);
+}
 
 type WorkbenchCloudModalProps = {
   open: boolean;
@@ -299,6 +368,9 @@ export function WorkbenchCloudModal({
   const [localStatusChecked, setLocalStatusChecked] = useState(false);
   const [remoteHeadSeq, setRemoteHeadSeq] = useState<number | null>(null);
   const loadSeqRef = useRef(0);
+  const workmatePolicySeqRef = useRef(0);
+  const workmatePolicyQueueRef = useRef<Promise<unknown>>(Promise.resolve());
+  const workmateCardRef = useRef<WorkmateShareCard | null>(null);
   const activeAppRef = useRef(activeApp);
   activeAppRef.current = activeApp;
   const detectedBoundRef = useRef(detectedBoundProviderId);
@@ -325,7 +397,11 @@ export function WorkbenchCloudModal({
 
   const [workmateMode, setWorkmateMode] = useState<WorkmatePublishMode>('off');
   const [workmateShareCard, setWorkmateShareCard] = useState<WorkmateShareCard | null>(null);
+  const [workmateGovernance, setWorkmateGovernance] = useState<WorkbenchWorkmateGovernance | null>(null);
+  const [loadingWorkmateGovernance, setLoadingWorkmateGovernance] = useState(false);
+  const [workmateExternalSubViewOpen, setWorkmateExternalSubViewOpen] = useState(false);
   const [savingWorkmateMode, setSavingWorkmateMode] = useState(false);
+  const [rotatingWorkmateCode, setRotatingWorkmateCode] = useState(false);
 
   const [webOrigin, setWebOrigin] = useState<string>('');
   const [sharedWithMe, setSharedWithMe] = useState<CloudWorkbenchSummary[]>([]);
@@ -556,23 +632,56 @@ export function WorkbenchCloudModal({
             ? currentOwned.workmate_mode
             : 'off';
         setWorkmateMode(derivedWorkmateMode);
-        if (derivedWorkmateMode !== 'off') {
-          const copilotIcon = workbenchSidebar.snapshot().copilotConfigsByAppId[currentApp.id]?.icon?.trim();
-          const resolvedWorkbenchIcon =
-            copilotIcon || (currentApp.icon && currentApp.icon !== 'layout-grid' ? currentApp.icon : null);
+        if (typeof window.motusSeed.workmateGetGovernance === 'function') {
+          setLoadingWorkmateGovernance(true);
           void window.motusSeed
-            .workmateUpsertShareCard({
-              workbenchId: targetWorkbenchId,
-              workbenchTitle: currentOwned.title || currentApp.name,
-              workbenchIcon: resolvedWorkbenchIcon,
-              scope: derivedWorkmateMode,
+            .workmateGetGovernance({ workbenchId: targetWorkbenchId })
+            .then((gov) => {
+              if (reqSeq !== loadSeqRef.current) return;
+              setWorkmateGovernance(gov);
+              if (gov.share_card) {
+                setWorkmateShareCard(gov.share_card);
+                const syncedMode: WorkmatePublishMode = !gov.share_card.active
+                  ? 'off'
+                  : gov.share_card.external_enabled
+                    ? 'cross_org'
+                    : 'org';
+                setWorkmateMode(syncedMode);
+              } else if (derivedWorkmateMode !== 'off' && typeof window.motusSeed.workmateUpsertShareCard === 'function') {
+                const copilotIcon =
+                  workbenchSidebar.snapshot().copilotConfigsByAppId[currentApp.id]?.icon?.trim();
+                const resolvedWorkbenchIcon =
+                  copilotIcon ||
+                  (currentApp.icon && currentApp.icon !== 'layout-grid' ? currentApp.icon : null);
+                void window.motusSeed
+                  .workmateUpsertShareCard({
+                    workbenchId: targetWorkbenchId,
+                    workbenchTitle: currentOwned.title || currentApp.name,
+                    workbenchIcon: resolvedWorkbenchIcon,
+                    scope: derivedWorkmateMode,
+                  })
+                  .then((card) => {
+                    if (reqSeq === loadSeqRef.current) {
+                      setWorkmateShareCard(card);
+                      setWorkmateGovernance((prev) => (prev ? { ...prev, share_card: card } : prev));
+                    }
+                  })
+                  .catch(() => undefined);
+              } else {
+                setWorkmateShareCard(null);
+              }
             })
-            .then((card) => {
-              if (reqSeq === loadSeqRef.current) setWorkmateShareCard(card);
+            .catch(() => {
+              if (reqSeq !== loadSeqRef.current) return;
+              setWorkmateGovernance(null);
+              if (derivedWorkmateMode === 'off') setWorkmateShareCard(null);
             })
-            .catch(() => undefined);
+            .finally(() => {
+              if (reqSeq === loadSeqRef.current) setLoadingWorkmateGovernance(false);
+            });
         } else {
-          setWorkmateShareCard(null);
+          setWorkmateGovernance(null);
+          if (derivedWorkmateMode === 'off') setWorkmateShareCard(null);
         }
 
         const [shareRes, localStatusRes, channelPubsRes] = await Promise.all([
@@ -727,27 +836,33 @@ export function WorkbenchCloudModal({
 
   const lastNotificationsSigRef = useRef('');
 
+  const activeAppKey = `${activeApp?.id ?? ''}:${activeApp?.cloud?.workbenchId ?? ''}:${activeApp?.cloud?.role ?? ''}:${activeApp?.organizationId ?? ''}`;
+
   useEffect(() => {
     if (!open) {
       prevAppKeyRef.current = '';
       detectedBoundRef.current = null;
       setDetectedBoundProviderId(null);
+      setShowCommitInput(false);
+      setPickerTarget(null);
+      setWorkmateExternalSubViewOpen(false);
       return;
     }
-    const nextAppKey = `${activeApp?.id ?? ''}:${activeApp?.cloud?.workbenchId ?? ''}`;
-    if (prevAppKeyRef.current !== nextAppKey) {
-      prevAppKeyRef.current = nextAppKey;
-      detectedBoundRef.current = null;
-      setDetectedBoundProviderId(null);
+    if (prevAppKeyRef.current === activeAppKey) {
+      return;
     }
+    prevAppKeyRef.current = activeAppKey;
+    detectedBoundRef.current = null;
+    setDetectedBoundProviderId(null);
     setShowCommitInput(false);
     setPickerTarget(null);
+    setWorkmateExternalSubViewOpen(false);
     setChannelPubs({});
     setHasLocalChanges(
       Boolean(
-        isPublishedCloudWorkbench(activeApp?.cloud) &&
-          activeApp?.cloud?.role === 'owner' &&
-          workbenchSidebar.snapshot().cloudDirtyAppIds.includes(activeApp.id),
+        isPublishedCloudWorkbench(activeAppRef.current?.cloud) &&
+          activeAppRef.current?.cloud?.role === 'owner' &&
+          workbenchSidebar.snapshot().cloudDirtyAppIds.includes(activeAppRef.current.id),
       ),
     );
     setCloudMissing(false);
@@ -755,7 +870,7 @@ export function WorkbenchCloudModal({
     setRemoteHeadSeq(null);
     lastNotificationsSigRef.current = getNotificationsSlotSignature();
     void loadCloudState();
-  }, [open, activeApp, loadCloudState]);
+  }, [open, activeAppKey, loadCloudState]);
 
   useEffect(() => {
     if (!open) return;
@@ -771,17 +886,31 @@ export function WorkbenchCloudModal({
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return;
+      if (event.key !== 'Escape' || event.defaultPrevented) return;
+      if (
+        (event.target instanceof Element &&
+          event.target.closest(
+            '[data-radix-popper-content-wrapper], [role="listbox"], [role="menu"], [data-slot="select-content"], [data-slot="dropdown-menu-content"]',
+          )) ||
+        document.querySelector(
+          '[data-slot="select-content"][data-state="open"], [data-slot="dropdown-menu-content"][data-state="open"]',
+        )
+      ) {
+        return;
+      }
       if (pickerTarget !== null) {
         event.preventDefault();
         setPickerTarget(null);
+      } else if (workmateExternalSubViewOpen) {
+        event.preventDefault();
+        setWorkmateExternalSubViewOpen(false);
       } else {
         onClose();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, pickerTarget, onClose]);
+  }, [open, pickerTarget, workmateExternalSubViewOpen, onClose]);
 
   const buildClientShareLink = (workbenchId: string): string => `motusai-seed://workbench/${workbenchId}`;
 
@@ -1011,51 +1140,198 @@ export function WorkbenchCloudModal({
     }
   };
 
-  const applyWorkmateModeChange = async (nextMode: WorkmatePublishMode) => {
-    if (!activeApp?.cloud) return;
-    setSavingWorkmateMode(true);
+  const refreshWorkmateGovernance = useCallback(async () => {
+    const workbenchId = activeApp?.cloud?.workbenchId;
+    if (!workbenchId || typeof window.motusSeed.workmateGetGovernance !== 'function') return;
+    setLoadingWorkmateGovernance(true);
     try {
-      await window.motusSeed
-        .workbenchCall({
-          type: 'cloud.workmate_mode',
-          appId: activeApp.id,
-          workmateMode: nextMode,
-        })
-        .catch(() => undefined);
-      const copilotIcon = workbenchSidebar.snapshot().copilotConfigsByAppId[activeApp.id]?.icon?.trim();
-      const resolvedWorkbenchIcon =
-        copilotIcon || (activeApp.icon && activeApp.icon !== 'layout-grid' ? activeApp.icon : null);
-      const card = await window.motusSeed.workmateUpsertShareCard({
+      const gov = await window.motusSeed.workmateGetGovernance({ workbenchId });
+      setWorkmateGovernance(gov);
+      setWorkmateShareCard(gov.share_card);
+      const syncedMode: WorkmatePublishMode = !gov.share_card?.active
+        ? 'off'
+        : gov.share_card.external_enabled
+          ? 'cross_org'
+          : 'org';
+      setWorkmateMode(syncedMode);
+    } catch {
+      // Ignore refresh errors
+    } finally {
+      setLoadingWorkmateGovernance(false);
+    }
+  }, [activeApp?.cloud?.workbenchId]);
+
+  workmateCardRef.current = workmateGovernance?.share_card ?? workmateShareCard;
+
+  const applyWorkmatePolicyChange = async (patch: {
+    internalScope?: WorkmateInternalScope;
+    interactionMode?: WorkmateInteractionMode;
+    externalEnabled?: boolean;
+    externalInteractionMode?: WorkmateInteractionMode;
+    externalJoinApproval?: boolean;
+    externalRedactionFields?: string[];
+    allowedDepartmentIds?: string[];
+    allowedUserIds?: string[];
+    allowedUsernames?: string[];
+    toastMessage?: string;
+  }): Promise<boolean> => {
+    const currentApp = activeAppRef.current;
+    if (!currentApp?.cloud) return false;
+    const seq = ++workmatePolicySeqRef.current;
+    const prevCard = workmateCardRef.current;
+    const prevEdgeMode = workmateMode;
+
+    const nextInternalScope: WorkmateInternalScope =
+      patch.internalScope ??
+      (prevCard?.active ? (prevCard.internal_scope ?? 'org') : 'off');
+    const nextExternalEnabled: boolean =
+      patch.externalEnabled ??
+      (prevCard?.active ? Boolean(prevCard.external_enabled) : false);
+    const nextEdgeMode: WorkmatePublishMode =
+      nextInternalScope === 'off' && !nextExternalEnabled
+        ? 'off'
+        : nextExternalEnabled
+          ? 'cross_org'
+          : 'org';
+
+    // Apply optimistic state immediately for crisp toggles (redaction pills, switches, selects)
+    if (prevCard) {
+      const optimisticCard: WorkmateShareCard = {
+        ...prevCard,
+        active: nextEdgeMode !== 'off',
+        scope: nextEdgeMode === 'cross_org' ? 'cross_org' : 'org',
+        internal_scope: nextInternalScope,
+        interaction_mode: patch.interactionMode ?? prevCard.interaction_mode,
+        external_enabled: nextExternalEnabled,
+        external_interaction_mode:
+          patch.externalInteractionMode ?? prevCard.external_interaction_mode,
+        external_join_approval:
+          patch.externalJoinApproval ?? prevCard.external_join_approval,
+        external_redaction_fields:
+          patch.externalRedactionFields ?? prevCard.external_redaction_fields,
+        allowed_department_ids:
+          patch.allowedDepartmentIds ?? prevCard.allowed_department_ids,
+        allowed_user_ids: patch.allowedUserIds ?? prevCard.allowed_user_ids,
+        allowed_usernames: patch.allowedUsernames ?? prevCard.allowed_usernames,
+      };
+      workmateCardRef.current = optimisticCard;
+      setWorkmateShareCard(optimisticCard);
+      setWorkmateMode(nextEdgeMode);
+      setWorkmateGovernance((prev) => (prev ? { ...prev, share_card: optimisticCard } : prev));
+    }
+
+    setSavingWorkmateMode(true);
+    const runTask = async (): Promise<boolean> => {
+      try {
+        const copilotIcon =
+          workbenchSidebar.snapshot().copilotConfigsByAppId[currentApp.id]?.icon?.trim();
+        const resolvedWorkbenchIcon =
+          copilotIcon ||
+          (currentApp.icon && currentApp.icon !== 'layout-grid' ? currentApp.icon : null);
+
+        const card = await window.motusSeed.workmateUpsertShareCard({
+          workbenchId: currentApp.cloud!.workbenchId,
+          workbenchTitle: currentApp.name,
+          workbenchIcon: resolvedWorkbenchIcon,
+          scope: nextEdgeMode,
+          internalScope: nextInternalScope,
+          ...(patch.interactionMode !== undefined ? { interactionMode: patch.interactionMode } : {}),
+          externalEnabled: nextExternalEnabled,
+          ...(patch.externalInteractionMode !== undefined
+            ? { externalInteractionMode: patch.externalInteractionMode }
+            : {}),
+          ...(patch.externalJoinApproval !== undefined
+            ? { externalJoinApproval: patch.externalJoinApproval }
+            : {}),
+          ...(patch.externalRedactionFields !== undefined
+            ? { externalRedactionFields: patch.externalRedactionFields }
+            : {}),
+          ...(patch.allowedDepartmentIds !== undefined
+            ? { allowedDepartmentIds: patch.allowedDepartmentIds }
+            : {}),
+          ...(patch.allowedUserIds !== undefined ? { allowedUserIds: patch.allowedUserIds } : {}),
+          ...(patch.allowedUsernames !== undefined
+            ? { allowedUsernames: patch.allowedUsernames }
+            : {}),
+        });
+
+        const modeChanged = nextEdgeMode !== prevEdgeMode;
+        if (modeChanged) {
+          await window.motusSeed
+            .workbenchCall({
+              type: 'cloud.workmate_mode',
+              appId: currentApp.id,
+              workmateMode: nextEdgeMode,
+            })
+            .catch(() => undefined);
+        }
+
+        if (seq === workmatePolicySeqRef.current) {
+          workmateCardRef.current = card;
+          setWorkmateShareCard(card);
+          setWorkmateMode(nextEdgeMode);
+          setWorkmateGovernance((prev) => (prev ? { ...prev, share_card: card } : prev));
+        }
+        if (patch.toastMessage) {
+          toast.success(patch.toastMessage, { id: 'workmate-policy' });
+        }
+        if (modeChanged) {
+          await onCloudChanged();
+        }
+        return true;
+      } catch (error) {
+        if (seq === workmatePolicySeqRef.current) {
+          workmateCardRef.current = prevCard;
+          setWorkmateShareCard(prevCard);
+          setWorkmateMode(prevEdgeMode);
+          setWorkmateGovernance((prev) => (prev ? { ...prev, share_card: prevCard } : prev));
+        }
+        toast.error(userFacingErrorMessage(error));
+        return false;
+      } finally {
+        if (seq === workmatePolicySeqRef.current) {
+          setSavingWorkmateMode(false);
+        }
+      }
+    };
+
+    const queued = workmatePolicyQueueRef.current.then(runTask, runTask);
+    workmatePolicyQueueRef.current = queued.then(
+      () => undefined,
+      () => undefined,
+    );
+    return queued;
+  };
+
+  const handleRotatePrimaryWorkmateCode = async () => {
+    if (!activeApp?.cloud || rotatingWorkmateCode) return;
+    setRotatingWorkmateCode(true);
+    try {
+      const updated = await window.motusSeed.workmateRotateShareCode({
         workbenchId: activeApp.cloud.workbenchId,
-        workbenchTitle: activeApp.name,
-        workbenchIcon: resolvedWorkbenchIcon,
-        scope: nextMode,
       });
-      setWorkmateShareCard(card);
-      toast.success(
-        nextMode === 'off'
-          ? '已关闭搭子协作'
-          : nextMode === 'org'
-            ? '已对内部搭子开放'
-            : '已对外部搭子开放',
-      );
-      await onCloudChanged();
-      await loadCloudState();
+      setWorkmateShareCard(updated);
+      setWorkmateGovernance((prev) => (prev ? { ...prev, share_card: updated } : prev));
+      toast.success('已重置邀请码，旧码立即失效');
     } catch (error) {
       toast.error(userFacingErrorMessage(error));
     } finally {
-      setSavingWorkmateMode(false);
+      setRotatingWorkmateCode(false);
     }
   };
 
   const handleCopyWorkmateCode = async () => {
     if (!workmateShareCard?.share_code) return;
-    await window.motusWindow.copyText(workmateShareCard.share_code);
-    setCopiedTarget('workmate');
-    toast.success('已复制搭子邀请码');
-    window.setTimeout(() => {
-      setCopiedTarget((cur) => (cur === 'workmate' ? null : cur));
-    }, 1800);
+    try {
+      await copyTextToClipboard(workmateShareCard.share_code);
+      setCopiedTarget('workmate');
+      toast.success('已复制搭子邀请码');
+      window.setTimeout(() => {
+        setCopiedTarget((cur) => (cur === 'workmate' ? null : cur));
+      }, 1800);
+    } catch {
+      toast.error(t('workbench.cloud.toastCopyFailed', '写入剪贴板失败'));
+    }
   };
 
   const applyChannelPublication = async (
@@ -1248,7 +1524,29 @@ export function WorkbenchCloudModal({
   };
 
   const pickerOpen = pickerTarget !== null;
+  const subViewOpen = pickerOpen || workmateExternalSubViewOpen;
   const activeWidth = pickerOpen ? PICKER_POPOVER_WIDTH : Math.max(POPOVER_WIDTH, 348);
+
+  const effectiveWorkmateCard = workmateGovernance?.share_card ?? workmateShareCard;
+  const effectiveWorkmateInternalScope: WorkmateInternalScope = effectiveWorkmateCard?.active
+    ? (effectiveWorkmateCard.internal_scope ?? 'org')
+    : workmateMode === 'off'
+      ? 'off'
+      : 'org';
+  const effectiveWorkmateInteractionMode: WorkmateInteractionMode =
+    effectiveWorkmateCard?.interaction_mode ?? 'propose_mutations';
+  const effectiveWorkmateExternalEnabled = Boolean(
+    effectiveWorkmateCard?.active
+      ? effectiveWorkmateCard.external_enabled
+      : workmateMode === 'cross_org',
+  );
+  const workmateCustomDepartments = effectiveWorkmateCard?.allowed_department_ids ?? [];
+  const workmateCustomUserIds = effectiveWorkmateCard?.allowed_user_ids ?? [];
+  const orgAllowsExternalWorkmate = workmateGovernance?.org_allow_external_workmate !== false;
+  const pendingWorkmateJoinCount = workmateGovernance?.pending_join_requests.length ?? 0;
+  const activePartnerCodeCount = (workmateGovernance?.invite_codes ?? []).filter(
+    (c) => !c.revoked_at,
+  ).length;
 
   const isOwner = !activeApp?.cloud || activeApp.cloud.role === 'owner';
   const customDepartments = shares
@@ -1270,6 +1568,7 @@ export function WorkbenchCloudModal({
       open={open}
       anchor={anchor}
       width={activeWidth}
+      closeOnEscape={false}
       onClose={onClose}
       ariaLabel={
         pickerTarget?.kind === 'channel'
@@ -1279,9 +1578,11 @@ export function WorkbenchCloudModal({
             })
           : pickerOpen
             ? t('workbench.cloud.ariaSelectScope', '选择可查看范围')
-            : activeApp
-              ? t('workbench.cloud.ariaPublishAndShare', '发布与分享')
-              : t('workbench.cloud.ariaTeamShare', '团队分享')
+            : workmateExternalSubViewOpen
+              ? '外部协作'
+              : activeApp
+                ? t('workbench.cloud.ariaPublishAndShare', '发布与分享')
+                : t('workbench.cloud.ariaTeamShare', '团队分享')
       }
       headerLeft={
         pickerOpen ? (
@@ -1297,8 +1598,19 @@ export function WorkbenchCloudModal({
                     name: pickerTarget.channel.name,
                     defaultValue: `选择${pickerTarget.channel.name}可见范围`,
                   })
-                : t('workbench.cloud.selectScopeTitle', '选择可查看范围')}
+                : pickerTarget?.kind === 'workmate'
+                  ? '选择搭子内部可用范围'
+                  : t('workbench.cloud.selectScopeTitle', '选择可查看范围')}
             </span>
+          </button>
+        ) : workmateExternalSubViewOpen ? (
+          <button
+            type="button"
+            onClick={() => setWorkmateExternalSubViewOpen(false)}
+            className="inline-flex cursor-pointer items-center gap-1 rounded-md px-1 py-0.5 text-[13px] font-semibold text-foreground transition-colors hover:bg-black/[0.05] dark:hover:bg-white/[0.08]"
+          >
+            <ChevronLeft size={15} />
+            <span>外部协作</span>
           </button>
         ) : (
           <div className="flex items-center gap-3 text-[13px]">
@@ -1320,7 +1632,7 @@ export function WorkbenchCloudModal({
         )
       }
       headerRight={
-        pickerOpen ? undefined : (
+        subViewOpen ? undefined : (
           <button
             type="button"
             disabled={loading}
@@ -1340,18 +1652,28 @@ export function WorkbenchCloudModal({
           directory={directory}
           organizationName={organizationName}
           loading={loadingDirectory}
-          allowSelectSelf={pickerTarget?.kind === 'channel'}
+          allowSelectSelf={pickerTarget?.kind === 'channel' || pickerTarget?.kind === 'workmate'}
           initialDepartments={
             pickerTarget?.kind === 'channel'
               ? (channelPubs[pickerTarget.channel.id]?.department_ids ?? [])
-              : customDepartments
+              : pickerTarget?.kind === 'workmate'
+                ? workmateCustomDepartments
+                : customDepartments
           }
           initialUserIds={
             pickerTarget?.kind === 'channel'
               ? (channelPubs[pickerTarget.channel.id]?.user_ids ?? [])
-              : customUserIds
+              : pickerTarget?.kind === 'workmate'
+                ? workmateCustomUserIds
+                : customUserIds
           }
-          saving={pickerTarget?.kind === 'channel' ? savingChannelId === pickerTarget.channel.id : savingShare}
+          saving={
+            pickerTarget?.kind === 'channel'
+              ? savingChannelId === pickerTarget.channel.id
+              : pickerTarget?.kind === 'workmate'
+                ? savingWorkmateMode
+                : savingShare
+          }
           onCancel={() => {
             if (pickerTarget?.kind === 'share' && customDepartments.length === 0 && customUserIds.length === 0) {
               setScopeMode(shares.some((s) => s.target_type === 'org') ? 'org' : 'private');
@@ -1370,8 +1692,39 @@ export function WorkbenchCloudModal({
               });
               return;
             }
+            if (pickerTarget?.kind === 'workmate') {
+              const usernames = resolveUsernamesForScopeSelection(
+                directory,
+                sel.departments,
+                sel.userIds,
+              );
+              void applyWorkmatePolicyChange({
+                internalScope:
+                  sel.departments.length === 0 && sel.userIds.length === 0 ? 'owner' : 'custom',
+                allowedDepartmentIds: sel.departments,
+                allowedUserIds: sel.userIds,
+                allowedUsernames: usernames,
+                toastMessage:
+                  sel.departments.length === 0 && sel.userIds.length === 0
+                    ? '未勾选部门或成员，已设为仅自己可用'
+                    : `已更新搭子内部可用范围（${sel.departments.length + sel.userIds.length} 项）`,
+              }).then((ok) => {
+                if (ok) setPickerTarget(null);
+              });
+              return;
+            }
             void applyCustomSelection(sel);
           }}
+        />
+      ) : workmateExternalSubViewOpen && activeApp?.cloud ? (
+        <WorkbenchWorkmateGovernanceSubView
+          workbenchId={activeApp.cloud.workbenchId}
+          governance={workmateGovernance}
+          loading={loadingWorkmateGovernance}
+          onUpdatePolicy={async (patch) => {
+            await applyWorkmatePolicyChange(patch);
+          }}
+          onRefresh={refreshWorkmateGovernance}
         />
       ) : (
         /* Scrollable Compact Grouped Cards */
@@ -1958,76 +2311,269 @@ export function WorkbenchCloudModal({
                   )}
                 </LiquidGlassSection>
 
-                {/* Section 2.5: 搭子（极简 3 态开关 + 邀请码/名片） */}
+                {/* Section 2.5: 搭子（企业级分层治理：内部范围 + 交互权限 + 外部策略与多伙伴邀请码） */}
                 <div className="flex items-center gap-1.5 px-1 pt-0.5 text-[11px] text-muted-foreground">
                   <span>{t('workbench.cloud.workmateSection', '搭子')}</span>
-                  {workmateMode === 'cross_org' && (
+                  {effectiveWorkmateExternalEnabled && (
                     <span className="rounded-full bg-blue-500/15 px-1.5 py-0.2 text-[10px] font-medium text-blue-600 dark:text-blue-400">
-                      {t('workbench.cloud.workmateCrossOrgBadge', '外部脱敏')}
+                      {(effectiveWorkmateCard?.external_redaction_fields?.length ?? 0) > 0
+                        ? t('workbench.cloud.workmateCrossOrgBadge', '外部脱敏')
+                        : '外部协作'}
+                    </span>
+                  )}
+                  {pendingWorkmateJoinCount > 0 && (
+                    <span className="rounded-full bg-amber-500/15 px-1.5 py-0.2 text-[10px] font-medium text-amber-700 dark:text-amber-300">
+                      {pendingWorkmateJoinCount} 待审批
                     </span>
                   )}
                 </div>
 
                 <LiquidGlassSection divided padded={false}>
-                  <div className="flex items-center justify-between gap-2 px-3 py-2.5">
-                    <div className="flex items-center gap-2 text-[12px] text-foreground">
-                      <MessagesSquare size={14} className="text-muted-foreground" />
-                      <span>{t('workbench.cloud.workmateModeLabel', '开放为搭子')}</span>
-                    </div>
-                    <Select
-                      disabled={savingWorkmateMode}
-                      value={workmateMode}
-                      onValueChange={(val) => {
-                        const nextMode = val as WorkmatePublishMode;
-                        setWorkmateMode(nextMode);
-                        void applyWorkmateModeChange(nextMode);
-                      }}
-                    >
-                      <SelectTrigger
-                        size="sm"
-                        className="h-7 w-auto gap-1 border-transparent bg-transparent px-1.5 text-xs text-muted-foreground shadow-none hover:bg-accent hover:text-foreground dark:bg-transparent"
+                  {/* Row 1: Internal Scope */}
+                  <div className="px-3 py-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 text-[12px] text-foreground">
+                        <MessagesSquare size={14} className="text-muted-foreground" />
+                        <span>谁可使用</span>
+                      </div>
+                      <Select
+                        disabled={savingWorkmateMode}
+                        value={effectiveWorkmateInternalScope}
+                        onValueChange={(val) => {
+                          const nextScope = val as WorkmateInternalScope;
+                          if (nextScope === 'custom') {
+                            void openScopePicker({ kind: 'workmate' });
+                            return;
+                          }
+                          void applyWorkmatePolicyChange({
+                            internalScope: nextScope,
+                            ...(nextScope === 'off' ? { externalEnabled: false } : {}),
+                            toastMessage:
+                              nextScope === 'off'
+                                ? '已关闭搭子协作'
+                                : nextScope === 'owner'
+                                  ? '已设为仅自己可用搭子'
+                                  : '已对企业内开放搭子',
+                          });
+                        }}
                       >
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent align="end" className={SHARE_SELECT_CONTENT_CLASS}>
-                        <SelectItem value="off">{t('workbench.cloud.workmateOff', '关闭')}</SelectItem>
-                        <SelectItem value="org">
-                          {t('workbench.cloud.workmateOrg', '仅内部可用')}
-                        </SelectItem>
-                        <SelectItem value="cross_org">
-                          {t('workbench.cloud.workmateCrossOrg', '允许外部协作')}
-                        </SelectItem>
-                      </SelectContent>
-                    </Select>
+                        <SelectTrigger
+                          size="sm"
+                          className="h-7 w-auto gap-1 border-transparent bg-transparent px-1.5 text-xs text-muted-foreground shadow-none hover:bg-accent hover:text-foreground dark:bg-transparent"
+                        >
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent align="end" className={SHARE_SELECT_CONTENT_CLASS}>
+                          <SelectItem value="off">关闭</SelectItem>
+                          <SelectItem value="owner">仅自己</SelectItem>
+                          <SelectItem value="org">企业内</SelectItem>
+                          <SelectItem value="custom">指定范围</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </div>
+
+                    {effectiveWorkmateInternalScope === 'custom' && (
+                      <button
+                        type="button"
+                        disabled={savingWorkmateMode}
+                        onClick={() => void openScopePicker({ kind: 'workmate' })}
+                        className="mt-2 flex w-full items-center justify-between rounded-lg bg-muted/60 px-2.5 py-1.5 text-[11px] text-foreground transition-colors hover:bg-muted disabled:opacity-60"
+                      >
+                        <span className="inline-flex min-w-0 items-center gap-1.5 truncate">
+                          <Users size={12} className="shrink-0 text-muted-foreground" />
+                          <span className="truncate">
+                            {workmateCustomDepartments.length === 0 && workmateCustomUserIds.length === 0
+                              ? '点击勾选部门或成员'
+                              : [
+                                  workmateCustomDepartments.length > 0
+                                    ? `${workmateCustomDepartments.length} 个部门`
+                                    : '',
+                                  workmateCustomUserIds.length > 0
+                                    ? `${workmateCustomUserIds.length} 位成员`
+                                    : '',
+                                ]
+                                  .filter(Boolean)
+                                  .join('、')}
+                          </span>
+                        </span>
+                        <span className="inline-flex shrink-0 items-center gap-0.5 font-medium text-primary">
+                          <span>调整</span>
+                          <ChevronRight size={12} />
+                        </span>
+                      </button>
+                    )}
                   </div>
 
-                  {workmateMode !== 'off' && (
-                    <div className="px-3 py-2.5">
-                      <div className="flex items-center justify-between gap-2 rounded-[10px] bg-black/[0.04] px-2.5 py-1.5 dark:bg-white/[0.07]">
-                        <div className="min-w-0 flex-1">
-                          <div className="text-[10.5px] text-muted-foreground">
-                            {t('workbench.cloud.workmateShareCodeHint', '邀请码（发给同事或外部伙伴即可添加）')}
+                  {/* Row 2: Unified Collaboration Permission (governs both internal & external) */}
+                  {(effectiveWorkmateInternalScope !== 'off' || effectiveWorkmateExternalEnabled) && (
+                    <div className="flex items-center justify-between gap-2 px-3 py-2.5">
+                      <div className="flex items-center gap-2 text-[12px] text-foreground">
+                        <ShieldCheck size={14} className="text-muted-foreground" />
+                        <span>协作权限</span>
+                      </div>
+                      <Select
+                        disabled={savingWorkmateMode}
+                        value={effectiveWorkmateInteractionMode}
+                        onValueChange={(val) => {
+                          const mode = val as WorkmateInteractionMode;
+                          void applyWorkmatePolicyChange({
+                            interactionMode: mode,
+                            externalInteractionMode: mode,
+                            toastMessage:
+                              mode === 'read_only'
+                                ? '已设为仅查询（禁止发起数据变更）'
+                                : '已设为可提变更（需负责人确认回执）',
+                          });
+                        }}
+                      >
+                        <SelectTrigger
+                          size="sm"
+                          className="h-7 w-auto gap-1 border-transparent bg-transparent px-1.5 text-xs text-muted-foreground shadow-none hover:bg-accent hover:text-foreground dark:bg-transparent"
+                        >
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent align="end" className={SHARE_SELECT_CONTENT_CLASS}>
+                          <SelectItem value="read_only">仅查询</SelectItem>
+                          <SelectItem value="propose_mutations">可提变更（需确认）</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </div>
+                  )}
+
+                  {/* Row 3: External Collaboration Toggle + Strategy Sub-View + Primary Invite Code */}
+                  {(effectiveWorkmateInternalScope !== 'off' || effectiveWorkmateExternalEnabled) && (
+                    <div className="space-y-2 px-3 py-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2 text-[12px] text-foreground">
+                            <Globe size={14} className="shrink-0 text-muted-foreground" />
+                            <span>外部协作</span>
                           </div>
-                          <div className="truncate font-mono text-[12px] font-medium text-foreground">
-                            {workmateShareCard?.share_code || t('workbench.cloud.workmateGeneratingCode', '正在生成邀请码…')}
-                          </div>
+                          {!orgAllowsExternalWorkmate && (
+                            <div className="mt-0.5 pl-[22px] text-[10.5px] text-amber-600 dark:text-amber-400">
+                              组织管理员已关闭外部协作
+                            </div>
+                          )}
                         </div>
-                        <Tooltip content={t('workbench.cloud.copyWorkmateCode', '复制邀请码')}>
+                        <Switch
+                          checked={effectiveWorkmateExternalEnabled}
+                          disabled={
+                            savingWorkmateMode ||
+                            (!effectiveWorkmateExternalEnabled && !orgAllowsExternalWorkmate)
+                          }
+                          aria-label="外部协作"
+                          onCheckedChange={(checked) => {
+                            const shouldPreselectRedaction =
+                              checked &&
+                              !effectiveWorkmateExternalEnabled &&
+                              (effectiveWorkmateCard?.external_redaction_fields?.length ?? 0) === 0;
+                            void applyWorkmatePolicyChange({
+                              externalEnabled: checked,
+                              ...(checked
+                                ? {
+                                    externalInteractionMode: effectiveWorkmateInteractionMode,
+                                  }
+                                : {}),
+                              ...(shouldPreselectRedaction
+                                ? {
+                                    externalRedactionFields: [
+                                      'unit_cost',
+                                      'gross_margin',
+                                      'internal_price',
+                                    ],
+                                  }
+                                : {}),
+                              toastMessage: checked
+                                ? shouldPreselectRedaction
+                                  ? '已开启外部协作（已预选屏蔽成本、毛利、内部价）'
+                                  : '已开启外部协作'
+                                : '已关闭外部协作',
+                            });
+                          }}
+                        />
+                      </div>
+
+                      {effectiveWorkmateExternalEnabled && (
+                        <>
                           <button
                             type="button"
-                            disabled={!workmateShareCard?.share_code}
-                            onClick={() => void handleCopyWorkmateCode()}
-                            className="shrink-0 rounded p-1 text-muted-foreground hover:bg-black/[0.05] hover:text-foreground disabled:opacity-40 dark:hover:bg-white/[0.08]"
-                            aria-label={t('workbench.cloud.copyWorkmateCode', '复制邀请码')}
+                            onClick={() => {
+                              setWorkmateExternalSubViewOpen(true);
+                              void refreshWorkmateGovernance();
+                            }}
+                            className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-[10px] bg-black/[0.04] px-2.5 py-2 text-left transition-colors hover:bg-black/[0.07] dark:bg-white/[0.07] dark:hover:bg-white/[0.11]"
                           >
-                            {copiedTarget === 'workmate' ? (
-                              <Check size={13} className="text-emerald-600" />
-                            ) : (
-                              <Copy size={13} />
-                            )}
+                            <div className="flex min-w-0 items-center gap-1.5 text-[11.5px] text-foreground">
+                              <SlidersHorizontal size={12.5} className="shrink-0 text-muted-foreground" />
+                              <span className="truncate">
+                                {(() => {
+                                  const parts: string[] = [];
+                                  const redactionCount =
+                                    effectiveWorkmateCard?.external_redaction_fields?.length ?? 0;
+                                  if (redactionCount > 0) parts.push(`屏蔽 ${redactionCount} 项`);
+                                  if (effectiveWorkmateCard?.external_join_approval) {
+                                    parts.push('加入需确认');
+                                  }
+                                  if (activePartnerCodeCount > 0) {
+                                    parts.push(`${activePartnerCodeCount} 个专属码`);
+                                  }
+                                  return parts.length > 0 ? parts.join(' · ') : '安全与专属码';
+                                })()}
+                              </span>
+                            </div>
+                            <span className="inline-flex shrink-0 items-center gap-1 text-[11px] font-medium text-primary">
+                              {pendingWorkmateJoinCount > 0 ? (
+                                <span className="rounded-full bg-amber-500/18 px-1.5 py-0.2 text-[10px] text-amber-700 dark:text-amber-300">
+                                  {pendingWorkmateJoinCount} 待批
+                                </span>
+                              ) : (
+                                <span>管理</span>
+                              )}
+                              <ChevronRight size={12} />
+                            </span>
                           </button>
-                        </Tooltip>
-                      </div>
+
+                          <div className="flex items-center justify-between gap-2 rounded-[10px] bg-black/[0.04] px-2.5 py-1.5 dark:bg-white/[0.07]">
+                            <div className="flex min-w-0 flex-1 items-center gap-2">
+                              <span className="shrink-0 text-[11px] text-muted-foreground">邀请码</span>
+                              <span className="truncate font-mono text-[12px] font-medium text-foreground">
+                                {effectiveWorkmateCard?.share_code || '正在生成…'}
+                              </span>
+                            </div>
+                            <div className="flex shrink-0 items-center gap-0.5">
+                              <Tooltip content={t('workbench.cloud.copyWorkmateCode', '复制邀请码')}>
+                                <button
+                                  type="button"
+                                  disabled={!effectiveWorkmateCard?.share_code}
+                                  onClick={() => void handleCopyWorkmateCode()}
+                                  className="shrink-0 rounded p-1 text-muted-foreground hover:bg-black/[0.05] hover:text-foreground disabled:opacity-40 dark:hover:bg-white/[0.08]"
+                                  aria-label={t('workbench.cloud.copyWorkmateCode', '复制邀请码')}
+                                >
+                                  {copiedTarget === 'workmate' ? (
+                                    <Check size={13} className="text-emerald-600" />
+                                  ) : (
+                                    <Copy size={13} />
+                                  )}
+                                </button>
+                              </Tooltip>
+                              <Tooltip content="重置邀请码（旧码立刻失效）">
+                                <button
+                                  type="button"
+                                  disabled={!effectiveWorkmateCard?.share_code || rotatingWorkmateCode}
+                                  onClick={() => void handleRotatePrimaryWorkmateCode()}
+                                  className="shrink-0 rounded p-1 text-muted-foreground hover:bg-black/[0.05] hover:text-foreground disabled:opacity-40 dark:hover:bg-white/[0.08]"
+                                  aria-label="重置邀请码"
+                                >
+                                  <RotateCw
+                                    size={13}
+                                    className={rotatingWorkmateCode ? 'animate-spin' : ''}
+                                  />
+                                </button>
+                              </Tooltip>
+                            </div>
+                          </div>
+                        </>
+                      )}
                     </div>
                   )}
                 </LiquidGlassSection>

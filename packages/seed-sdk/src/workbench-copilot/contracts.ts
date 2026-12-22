@@ -83,6 +83,8 @@ export interface WorkbenchCopilotContext {
   workbenchName: string;
   description?: string;
   mode: WorkbenchCopilotExecutionMode;
+  /** When true, mutation/receipt proposal tools are hard-disabled (query & analysis only). */
+  readOnly?: boolean;
   caller?: WorkbenchCopilotCallerInfo;
   owner?: WorkbenchCopilotOwnerInfo;
   boundDatasets?: string[];

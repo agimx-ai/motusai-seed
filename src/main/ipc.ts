@@ -128,6 +128,10 @@ export function registerIpc(runtime: SeedRuntime) {
         .object({
           assistantCompletion: z.enum(['never', 'unfocused', 'always']).optional(),
           assistantQuestion: z.boolean().optional(),
+          homeReminders: z.enum(['never', 'unfocused', 'always']).optional(),
+          workmateMessages: z.enum(['all', 'mentions_only', 'never']).optional(),
+          workmateReceipts: z.boolean().optional(),
+          badgeEnabled: z.boolean().optional(),
           sound: z.enum(['default', 'silent']).optional(),
         })
         .strict()
@@ -791,11 +795,86 @@ export function registerIpc(runtime: SeedRuntime) {
         workbenchId: z.string().min(1).max(160),
         workbenchTitle: z.string().min(1).max(240),
         workbenchIcon: z.string().trim().max(64).nullable().optional(),
-        scope: z.enum(['off', 'org', 'cross_org']),
+        scope: z.enum(['off', 'org', 'cross_org']).optional(),
+        internalScope: z.enum(['off', 'owner', 'org', 'custom']).optional(),
+        interactionMode: z.enum(['read_only', 'propose_mutations']).optional(),
+        externalEnabled: z.boolean().optional(),
+        externalInteractionMode: z.enum(['read_only', 'propose_mutations']).optional(),
+        externalJoinApproval: z.boolean().optional(),
+        externalRedactionFields: z.array(z.string().trim().min(1).max(80)).max(80).optional(),
+        allowedDepartmentIds: z.array(z.string().trim().min(1).max(160)).max(200).optional(),
+        allowedUserIds: z.array(z.string().trim().min(1).max(160)).max(500).optional(),
+        allowedUsernames: z.array(z.string().trim().min(1).max(160)).max(500).optional(),
       })
       .strict()
       .parse(input);
     return runtime.workmateUpsertShareCard(parsed);
+  });
+  handle(ipcChannels.workmateGetGovernance, (_event, input) => {
+    const parsed = z
+      .object({
+        orgId: z.string().max(160).optional(),
+        workbenchId: z.string().min(1).max(160),
+      })
+      .strict()
+      .parse(input);
+    return runtime.workmateGetGovernance(parsed);
+  });
+  handle(ipcChannels.workmateRotateShareCode, (_event, input) => {
+    const parsed = z
+      .object({
+        orgId: z.string().max(160).optional(),
+        workbenchId: z.string().min(1).max(160),
+      })
+      .strict()
+      .parse(input);
+    return runtime.workmateRotateShareCode(parsed);
+  });
+  handle(ipcChannels.workmateCreateInviteCode, (_event, input) => {
+    const parsed = z
+      .object({
+        orgId: z.string().max(160).optional(),
+        workbenchId: z.string().min(1).max(160),
+        label: z.string().trim().min(1).max(120),
+        interactionMode: z.enum(['inherit', 'read_only', 'propose_mutations']).optional(),
+        requireApproval: z.boolean().nullable().optional(),
+        expiresInDays: z.number().int().min(1).max(365).nullable().optional(),
+        maxUses: z.number().int().min(1).max(1000).nullable().optional(),
+      })
+      .strict()
+      .parse(input);
+    return runtime.workmateCreateInviteCode(parsed);
+  });
+  handle(ipcChannels.workmateRevokeInviteCode, (_event, input) => {
+    const parsed = z
+      .object({
+        codeId: z.string().min(1).max(120),
+        disconnectRooms: z.boolean().optional(),
+      })
+      .strict()
+      .parse(input);
+    return runtime.workmateRevokeInviteCode(parsed);
+  });
+  handle(ipcChannels.workmateReviewJoinRequest, (_event, input) => {
+    const parsed = z
+      .object({
+        requestId: z.string().min(1).max(120),
+        decision: z.enum(['approved', 'rejected']),
+      })
+      .strict()
+      .parse(input);
+    return runtime.workmateReviewJoinRequest(parsed);
+  });
+  handle(ipcChannels.workmateDisconnectRoom, (_event, input) => {
+    const parsed = z
+      .object({
+        orgId: z.string().max(160).optional(),
+        workbenchId: z.string().min(1).max(160),
+        roomId: z.string().min(1).max(120),
+      })
+      .strict()
+      .parse(input);
+    return runtime.workmateDisconnectRoom(parsed);
   });
   handle(ipcChannels.workmateResolveShareCard, (_event, code) => {
     const parsed = z.string().trim().min(4).max(32).safeParse(code);

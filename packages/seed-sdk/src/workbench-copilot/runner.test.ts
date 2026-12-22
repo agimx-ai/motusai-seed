@@ -376,4 +376,36 @@ describe('runWorkbenchCopilotTurn', () => {
       fetchSpy.mockRestore();
     }
   });
+
+  it('hard-omits propose_mutation_receipt and injects read-only rules when ctx.readOnly is true', async () => {
+    let seenTools: string[] = [];
+    let seenPrompt = '';
+    const baseAdapter = createMockAdapter();
+    const readOnlyAdapter: WorkbenchCopilotHostAdapter = {
+      ...baseAdapter,
+      getContext: async () => ({
+        ...(await baseAdapter.getContext()),
+        readOnly: true,
+      }),
+    };
+
+    const res = await runWorkbenchCopilotTurn({
+      adapter: readOnlyAdapter,
+      userMessage: '帮我把 MO-26041 改期到下周',
+      llmCaller: async (req) => {
+        seenTools = req.tools.map((t) => t.name);
+        const sysMsg = req.messages.find((m) => m.role === 'system');
+        seenPrompt = typeof sysMsg?.content === 'string' ? sysMsg.content : '';
+        return {
+          content: '当前搭子仅开放了查询权限，暂不支持发起数据变更，请联系工作台负责人处理。',
+          toolCalls: [],
+        };
+      },
+    });
+
+    expect(seenTools).not.toContain('propose_mutation_receipt');
+    expect(seenTools).toContain('query_collection_records');
+    expect(seenPrompt).toContain('READ-ONLY ACCESS POLICY');
+    expect(res.kind).toBe('reply');
+  });
 });

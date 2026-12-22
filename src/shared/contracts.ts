@@ -109,6 +109,7 @@ export type WorkbenchDatasetCatalogResult = {
 export type AuthStatus = 'signed_out' | 'authorizing' | 'signed_in' | 'error';
 export type SeedAppNavigationTarget =
   | SeedNavigationTarget
+  | { destination: 'home'; signalId?: string }
   | { destination: 'meeting'; meetingId?: string }
   | { destination: 'workmate'; roomId?: string }
   | { destination: 'experience-tips'; tipId: string }
@@ -170,10 +171,16 @@ export type SeedThemeBindings = { light: SeedThemeSelection; dark: SeedThemeSele
 export type SeedThemeBindingTarget = 'light' | 'dark' | 'both';
 export type SeedClientThemeVariant = SeedResolvedThemeVariant & { styleUrl?: string };
 export type AssistantCompletionNotificationMode = 'never' | 'unfocused' | 'always';
+export type HomeReminderNotificationMode = 'never' | 'unfocused' | 'always';
+export type WorkmateMessageNotificationMode = 'all' | 'mentions_only' | 'never';
 export type NotificationSoundMode = 'default' | 'silent';
 export type SeedNotificationPreferences = {
   assistantCompletion: AssistantCompletionNotificationMode;
   assistantQuestion: boolean;
+  homeReminders: HomeReminderNotificationMode;
+  workmateMessages: WorkmateMessageNotificationMode;
+  workmateReceipts: boolean;
+  badgeEnabled: boolean;
   sound: NotificationSoundMode;
 };
 /** Encrypted plugin-owned JSON; Core does not interpret configuration fields. */
@@ -1002,13 +1009,42 @@ export type SeedApi = {
   ): Promise<import('./home-contracts').PersonalAutomationTask>;
   homeAutomationsDelete(taskId: string): Promise<{ ok: true }>;
   homeAutomationsRunNow(taskId: string): Promise<import('./home-contracts').PersonalAutomationRun>;
-  workmateUpsertShareCard(input: {
+  workmateUpsertShareCard(
+    input: import('./workmate-contracts').WorkmateUpsertShareCardInput,
+  ): Promise<import('./workmate-contracts').WorkmateShareCard | null>;
+  workmateGetGovernance(input: {
     orgId?: string;
     workbenchId: string;
-    workbenchTitle: string;
-    workbenchIcon?: string | null;
-    scope: import('./workmate-contracts').WorkmatePublishMode;
-  }): Promise<import('./workmate-contracts').WorkmateShareCard | null>;
+  }): Promise<import('./workmate-contracts').WorkbenchWorkmateGovernance>;
+  workmateRotateShareCode(input: {
+    orgId?: string;
+    workbenchId: string;
+  }): Promise<import('./workmate-contracts').WorkmateShareCard>;
+  workmateCreateInviteCode(input: {
+    orgId?: string;
+    workbenchId: string;
+    label: string;
+    interactionMode?: import('./workmate-contracts').WorkmateInviteCodeInteractionMode;
+    requireApproval?: boolean | null;
+    expiresInDays?: number | null;
+    maxUses?: number | null;
+  }): Promise<import('./workmate-contracts').WorkmateInviteCode>;
+  workmateRevokeInviteCode(input: {
+    codeId: string;
+    disconnectRooms?: boolean;
+  }): Promise<{
+    invite_code: import('./workmate-contracts').WorkmateInviteCode;
+    disconnected_room_ids: string[];
+  }>;
+  workmateReviewJoinRequest(input: {
+    requestId: string;
+    decision: 'approved' | 'rejected';
+  }): Promise<import('./workmate-contracts').WorkmateJoinRequest>;
+  workmateDisconnectRoom(input: {
+    orgId?: string;
+    workbenchId: string;
+    roomId: string;
+  }): Promise<{ ok: true }>;
   workmateResolveShareCard(code: string): Promise<import('./workmate-contracts').WorkmateShareCard>;
   workmateDirectory(): Promise<import('./workmate-contracts').WorkmateDirectory>;
   workmateListRooms(input?: {
@@ -1241,6 +1277,12 @@ export const ipcChannels = {
   homeAutomationsDelete: 'seed:home:automations-delete',
   homeAutomationsRunNow: 'seed:home:automations-run-now',
   workmateUpsertShareCard: 'seed:workmate:upsert-share-card',
+  workmateGetGovernance: 'seed:workmate:get-governance',
+  workmateRotateShareCode: 'seed:workmate:rotate-share-code',
+  workmateCreateInviteCode: 'seed:workmate:create-invite-code',
+  workmateRevokeInviteCode: 'seed:workmate:revoke-invite-code',
+  workmateReviewJoinRequest: 'seed:workmate:review-join-request',
+  workmateDisconnectRoom: 'seed:workmate:disconnect-room',
   workmateResolveShareCard: 'seed:workmate:resolve-share-card',
   workmateDirectory: 'seed:workmate:directory',
   workmateListRooms: 'seed:workmate:list-rooms',

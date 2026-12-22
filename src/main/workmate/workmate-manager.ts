@@ -6,16 +6,20 @@ import Database from 'better-sqlite3';
 import { dialog } from 'electron';
 import type { SeedEvent } from '../../shared/contracts';
 import type {
+  WorkbenchWorkmateGovernance,
   WorkmateAttachment,
   WorkmateDirectory,
+  WorkmateInviteCode,
+  WorkmateInviteCodeInteractionMode,
+  WorkmateJoinRequest,
   WorkmateMention,
   WorkmateMessage,
-  WorkmatePublishMode,
   WorkmateReceipt,
   WorkmateRoom,
   WorkmateRoomDetail,
   WorkmateRoomScope,
   WorkmateShareCard,
+  WorkmateUpsertShareCardInput,
 } from '../../shared/workmate-contracts';
 
 type WorkmateManagerOptions = {
@@ -24,6 +28,7 @@ type WorkmateManagerOptions = {
   getAccessToken: (rejectedToken?: string) => Promise<string | undefined>;
   getActiveOrgId: () => string | null;
   emitEvent: (event: SeedEvent) => void;
+  onRoomsUpdated?: (rooms: WorkmateRoom[]) => void;
 };
 
 /**
@@ -113,18 +118,27 @@ export class WorkmateManager {
     return (await response.json()) as T;
   }
 
-  private saveRoomsCache(rooms: WorkmateRoom[]): void {
+  private saveRoomsCache(rooms: WorkmateRoom[], replaceAll = false): void {
     const upsert = this.db.prepare(
       `INSERT INTO workmate_rooms_cache (id, json, last_seq, updated_at)
        VALUES (?, ?, ?, ?)
        ON CONFLICT(id) DO UPDATE SET json = excluded.json, last_seq = excluded.last_seq, updated_at = excluded.updated_at`,
     );
     const tx = this.db.transaction((items: WorkmateRoom[]) => {
+      if (replaceAll) {
+        const keepIds = new Set(items.map((r) => r.id));
+        const existing = this.db.prepare('SELECT id FROM workmate_rooms_cache').all() as Array<{ id: string }>;
+        const del = this.db.prepare('DELETE FROM workmate_rooms_cache WHERE id = ?');
+        for (const row of existing) {
+          if (!keepIds.has(row.id)) del.run(row.id);
+        }
+      }
       for (const room of items) {
         upsert.run(room.id, JSON.stringify(room), room.last_seq, room.updated_at);
       }
     });
     tx(rooms);
+    this.options.onRoomsUpdated?.(this.readRoomsCache());
   }
 
   private readRoomsCache(): WorkmateRoom[] {
@@ -174,13 +188,7 @@ export class WorkmateManager {
     return { messages, maxSeq };
   }
 
-  async upsertShareCard(input: {
-    orgId?: string;
-    workbenchId: string;
-    workbenchTitle: string;
-    workbenchIcon?: string | null;
-    scope: WorkmatePublishMode;
-  }): Promise<WorkmateShareCard | null> {
+  async upsertShareCard(input: WorkmateUpsertShareCardInput): Promise<WorkmateShareCard | null> {
     const orgId = input.orgId || this.options.getActiveOrgId();
     if (!orgId) {
       throw new Error('请先选择所属组织后再开放工作台搭子。');
@@ -193,11 +201,120 @@ export class WorkmateManager {
           org_id: orgId,
           workbench_title: input.workbenchTitle,
           ...(input.workbenchIcon !== undefined ? { workbench_icon: input.workbenchIcon } : {}),
-          scope: input.scope,
+          ...(input.scope !== undefined ? { scope: input.scope } : {}),
+          ...(input.internalScope !== undefined ? { internal_scope: input.internalScope } : {}),
+          ...(input.interactionMode !== undefined ? { interaction_mode: input.interactionMode } : {}),
+          ...(input.externalEnabled !== undefined ? { external_enabled: input.externalEnabled } : {}),
+          ...(input.externalInteractionMode !== undefined
+            ? { external_interaction_mode: input.externalInteractionMode }
+            : {}),
+          ...(input.externalJoinApproval !== undefined
+            ? { external_join_approval: input.externalJoinApproval }
+            : {}),
+          ...(input.externalRedactionFields !== undefined
+            ? { external_redaction_fields: input.externalRedactionFields }
+            : {}),
+          ...(input.allowedDepartmentIds !== undefined
+            ? { allowed_department_ids: input.allowedDepartmentIds }
+            : {}),
+          ...(input.allowedUserIds !== undefined ? { allowed_user_ids: input.allowedUserIds } : {}),
+          ...(input.allowedUsernames !== undefined ? { allowed_usernames: input.allowedUsernames } : {}),
         },
       },
     );
     return res.share_card;
+  }
+
+  async getGovernance(input: {
+    orgId?: string;
+    workbenchId: string;
+  }): Promise<WorkbenchWorkmateGovernance> {
+    const orgId = input.orgId || this.options.getActiveOrgId();
+    if (!orgId) {
+      throw new Error('请先选择所属组织。');
+    }
+    return await this.cloudFetch<WorkbenchWorkmateGovernance>(
+      `/workmate/workbenches/${encodeURIComponent(input.workbenchId)}/governance?org_id=${encodeURIComponent(orgId)}`,
+    );
+  }
+
+  async rotateShareCode(input: {
+    orgId?: string;
+    workbenchId: string;
+  }): Promise<WorkmateShareCard> {
+    const orgId = input.orgId || this.options.getActiveOrgId();
+    if (!orgId) throw new Error('请先选择所属组织。');
+    const res = await this.cloudFetch<{ share_card: WorkmateShareCard }>(
+      `/workmate/workbenches/${encodeURIComponent(input.workbenchId)}/rotate-code`,
+      { method: 'POST', body: { org_id: orgId } },
+    );
+    return res.share_card;
+  }
+
+  async createInviteCode(input: {
+    orgId?: string;
+    workbenchId: string;
+    label: string;
+    interactionMode?: WorkmateInviteCodeInteractionMode;
+    requireApproval?: boolean | null;
+    expiresInDays?: number | null;
+    maxUses?: number | null;
+  }): Promise<WorkmateInviteCode> {
+    const orgId = input.orgId || this.options.getActiveOrgId();
+    if (!orgId) throw new Error('请先选择所属组织。');
+    const res = await this.cloudFetch<{ invite_code: WorkmateInviteCode }>(
+      `/workmate/workbenches/${encodeURIComponent(input.workbenchId)}/invite-codes`,
+      {
+        method: 'POST',
+        body: {
+          org_id: orgId,
+          label: input.label,
+          ...(input.interactionMode !== undefined ? { interaction_mode: input.interactionMode } : {}),
+          ...(input.requireApproval !== undefined ? { require_approval: input.requireApproval } : {}),
+          ...(input.expiresInDays !== undefined ? { expires_in_days: input.expiresInDays } : {}),
+          ...(input.maxUses !== undefined ? { max_uses: input.maxUses } : {}),
+        },
+      },
+    );
+    return res.invite_code;
+  }
+
+  async revokeInviteCode(input: {
+    codeId: string;
+    disconnectRooms?: boolean;
+  }): Promise<{ invite_code: WorkmateInviteCode; disconnected_room_ids: string[] }> {
+    const qs = input.disconnectRooms ? '?disconnect_rooms=true' : '';
+    return await this.cloudFetch<{ invite_code: WorkmateInviteCode; disconnected_room_ids: string[] }>(
+      `/workmate/invite-codes/${encodeURIComponent(input.codeId)}${qs}`,
+      { method: 'DELETE' },
+    );
+  }
+
+  async reviewJoinRequest(input: {
+    requestId: string;
+    decision: 'approved' | 'rejected';
+  }): Promise<WorkmateJoinRequest> {
+    const res = await this.cloudFetch<{ join_request: WorkmateJoinRequest }>(
+      `/workmate/join-requests/${encodeURIComponent(input.requestId)}/review`,
+      { method: 'POST', body: { decision: input.decision } },
+    );
+    this.options.emitEvent({ type: 'workmate.changed' });
+    return res.join_request;
+  }
+
+  async disconnectRoom(input: {
+    orgId?: string;
+    workbenchId: string;
+    roomId: string;
+  }): Promise<{ ok: true }> {
+    const orgId = input.orgId || this.options.getActiveOrgId();
+    if (!orgId) throw new Error('请先选择所属组织。');
+    const res = await this.cloudFetch<{ ok: true }>(
+      `/workmate/workbenches/${encodeURIComponent(input.workbenchId)}/rooms/${encodeURIComponent(input.roomId)}?org_id=${encodeURIComponent(orgId)}`,
+      { method: 'DELETE' },
+    );
+    this.options.emitEvent({ type: 'workmate.changed', roomId: input.roomId });
+    return res;
   }
 
   async resolveShareCard(code: string): Promise<WorkmateShareCard> {
@@ -222,7 +339,7 @@ export class WorkmateManager {
       );
       if (!opts?.scope || opts.scope === 'all') {
         if (!opts?.q?.trim()) {
-          this.saveRoomsCache(res.rooms);
+          this.saveRoomsCache(res.rooms, true);
         }
       }
       return res.rooms;
@@ -304,6 +421,7 @@ export class WorkmateManager {
     );
     this.db.prepare('DELETE FROM workmate_rooms_cache WHERE id = ?').run(roomId);
     this.db.prepare('DELETE FROM workmate_messages_cache WHERE room_id = ?').run(roomId);
+    this.options.onRoomsUpdated?.(this.readRoomsCache());
     this.options.emitEvent({ type: 'workmate.changed', roomId });
     return res;
   }
@@ -518,6 +636,15 @@ export class WorkmateManager {
       },
     );
     this.saveMessagesCache(res.receipt.room_id, [res.message]);
+    const cachedRoom = this.readRoomsCache().find((r) => r.id === res.receipt.room_id);
+    if (cachedRoom && cachedRoom.pending_receipt_count > 0) {
+      this.saveRoomsCache([
+        {
+          ...cachedRoom,
+          pending_receipt_count: Math.max(0, cachedRoom.pending_receipt_count - 1),
+        },
+      ]);
+    }
     this.options.emitEvent({
       type: 'workmate.changed',
       roomId: res.receipt.room_id,
@@ -538,6 +665,15 @@ export class WorkmateManager {
       },
     );
     this.saveMessagesCache(res.receipt.room_id, [res.message]);
+    const cachedRoom = this.readRoomsCache().find((r) => r.id === res.receipt.room_id);
+    if (cachedRoom && cachedRoom.pending_receipt_count > 0) {
+      this.saveRoomsCache([
+        {
+          ...cachedRoom,
+          pending_receipt_count: Math.max(0, cachedRoom.pending_receipt_count - 1),
+        },
+      ]);
+    }
     this.options.emitEvent({
       type: 'workmate.changed',
       roomId: res.receipt.room_id,

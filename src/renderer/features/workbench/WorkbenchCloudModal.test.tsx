@@ -1530,4 +1530,149 @@ describe('WorkbenchCloudModal multi-org auto-binding and legacy backfill', () =>
       expect(c.row1OpenBtn.disabled).toBe(false);
     });
   });
+
+  it('stays in external workmate sub-view when toggling redaction pills or switches and steps back on Escape', async () => {
+    const { workbenchCall } = setupWorkbenchBridge({
+      owned: [
+        {
+          id: 'wb-123',
+          slug: 'wb-123',
+          title: '渠道填报工作台',
+          description: '',
+          owner_username: 'owner',
+          owner_display_name: 'Owner',
+          data_space_id: 'ds-123',
+          head_seq: 1,
+          is_fork: false,
+          upstream_title: null,
+          ahead_count: 0,
+          behind_count: 0,
+          fork_count: 0,
+          share_count: 1,
+          data_record_count: 0,
+          web_share_mode: 'off',
+          web_data_access: 'read',
+          workmate_mode: 'cross_org',
+          updated_at: '2026-11-30T00:00:00.000Z',
+        },
+      ],
+    });
+
+    let currentCard = {
+      id: 'card-1',
+      workbench_id: 'wb-123',
+      org_id: 'org-1',
+      org_name: '测试企业',
+      owner_user_id: 'u-self',
+      owner_display_name: '我',
+      workbench_title: '渠道填报工作台',
+      workbench_icon: null,
+      scope: 'cross_org' as const,
+      internal_scope: 'org' as const,
+      interaction_mode: 'propose_mutations' as const,
+      external_enabled: true,
+      external_interaction_mode: 'read_only' as const,
+      external_join_approval: false,
+      external_redaction_fields: [] as string[],
+      allowed_department_ids: [] as string[],
+      allowed_user_ids: [] as string[],
+      allowed_usernames: [] as string[],
+      share_code: 'WM-CCBG-2K7T',
+      active: true,
+      created_at: '2026-12-20T00:00:00.000Z',
+      updated_at: '2026-12-20T00:00:00.000Z',
+    };
+
+    const workmateGetGovernance = vi.fn(async () => ({
+      org_allow_external_workmate: true,
+      share_card: currentCard,
+      invite_codes: [],
+      pending_join_requests: [],
+      connected_rooms: [],
+    }));
+    const workmateUpsertShareCard = vi.fn(async (input: Record<string, unknown>) => {
+      currentCard = {
+        ...currentCard,
+        ...(input.externalRedactionFields !== undefined
+          ? { external_redaction_fields: input.externalRedactionFields as string[] }
+          : {}),
+        ...(input.externalJoinApproval !== undefined
+          ? { external_join_approval: Boolean(input.externalJoinApproval) }
+          : {}),
+      };
+      return currentCard;
+    });
+
+    Object.defineProperty(window, 'motusSeed', {
+      configurable: true,
+      value: {
+        workbenchCall,
+        workmateGetGovernance,
+        workmateUpsertShareCard,
+      },
+    });
+
+    const onClose = vi.fn();
+    const { rerender } = render(
+      <WorkbenchCloudModal
+        open={true}
+        onClose={onClose}
+        activeApp={SAMPLE_APP}
+        onCloudChanged={vi.fn(async () => {})}
+      />,
+    );
+
+    const manageBtn = await screen.findByRole('button', { name: /安全与专属码/ });
+    fireEvent.click(manageBtn);
+
+    const redactionToggle = await screen.findByRole('button', { name: /敏感信息屏蔽/ });
+    expect(screen.getByText('未设置')).toBeTruthy();
+    fireEvent.click(redactionToggle);
+
+    const unitPriceBtn = await screen.findByRole('button', { name: '单价' });
+    fireEvent.click(unitPriceBtn);
+
+    // Simulate parent re-rendering with a fresh activeApp reference for the same workbench
+    rerender(
+      <WorkbenchCloudModal
+        open={true}
+        onClose={onClose}
+        activeApp={{ ...SAMPLE_APP, updatedAt: '2026-12-22T09:42:00.000Z' }}
+        onCloudChanged={vi.fn(async () => {})}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(workmateUpsertShareCard).toHaveBeenCalledWith(
+        expect.objectContaining({
+          externalRedactionFields: ['unit_price'],
+        }),
+      );
+    });
+
+    // Must remain in External Collaboration sub-view with redaction section still expanded
+    expect(screen.getByRole('button', { name: '外部协作' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: '成本' })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: '成本' }));
+    await waitFor(() => {
+      expect(workmateUpsertShareCard).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          externalRedactionFields: ['unit_price', 'unit_cost'],
+        }),
+      );
+    });
+    expect(screen.getByText('已选 2 项')).toBeTruthy();
+
+    // Pressing Escape inside sub-view navigates back one level without closing popover
+    fireEvent.keyDown(window, { key: 'Escape' });
+    await waitFor(() => {
+      expect(screen.queryByRole('button', { name: '外部协作' })).toBeNull();
+    });
+    expect(onClose).not.toHaveBeenCalled();
+
+    // Pressing Escape on top level closes the popover
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
 });

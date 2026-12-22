@@ -567,7 +567,11 @@ export function WorkmatePage({
 
   const handleResolveExternalCard = useCallback(async (code: string) => {
     const card = await window.motusSeed.workmateResolveShareCard(code);
-    toast.success(`已找到「${card.workbench_title}」（${card.org_name}）`);
+    toast.success(
+      card.requires_approval
+        ? `已找到「${card.workbench_title}」（${card.org_name}），加入后需等待负责人确认`
+        : `已找到「${card.workbench_title}」（${card.org_name}）`,
+    );
     return card;
   }, []);
 
@@ -584,7 +588,11 @@ export function WorkmatePage({
         await loadRooms(true);
         setSelectedRoomId(created.room.id);
         setRoomDetail(created);
-        toast.success('搭子会话已创建');
+        toast.success(
+          created.pending_join_requests?.length
+            ? '会话已创建，已提交外部接入申请等待负责人批准'
+            : '搭子会话已创建',
+        );
       } catch (err) {
         toast.error(userFacingErrorMessage(err));
       } finally {
@@ -613,7 +621,11 @@ export function WorkmatePage({
       setMembersSubView('list');
       resetInvitePickerState();
       await loadRooms(true);
-      toast.success('已加入当前会话');
+      toast.success(
+        updated.pending_join_requests?.length
+          ? '已提交外部接入申请，待负责人批准后自动加入会话'
+          : '已加入当前会话',
+      );
     } catch (err) {
       toast.error(userFacingErrorMessage(err));
     } finally {

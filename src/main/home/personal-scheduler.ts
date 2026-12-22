@@ -25,6 +25,7 @@ export type PersonalSchedulerOptions = {
   dbPath: string;
   executeTask: PersonalTaskExecutor;
   onChanged?: () => void;
+  onCardSurfaced?: (card: HomeSignalCard) => void;
 };
 
 const HEARTBEAT_OK_RE = /^HEARTBEAT_OK\b[\s.。!！]*$/i;
@@ -400,6 +401,7 @@ export class PersonalScheduler {
       const silent = isSilentHeartbeatReply(outcome.text);
 
       let surfacedCardId: string | null = null;
+      let surfacedCard: HomeSignalCard | null = null;
       let summary = '静默通过（无需打扰）';
       const status: PersonalAutomationRun['status'] = silent ? 'heartbeat_ok' : 'ok';
 
@@ -427,6 +429,24 @@ export class PersonalScheduler {
             finishedAt,
             finishedAt,
           );
+        surfacedCard = {
+          id: surfacedCardId,
+          source_kind: 'automation',
+          task_id: task.id,
+          signal_key: `automation:${task.id}`,
+          mode: 'execution',
+          severity,
+          title: task.title,
+          summary,
+          detail_markdown: outcome.text.trim(),
+          source_label: '小黑定时巡检',
+          certainty: 'computed',
+          actions: [
+            { id: 'ask_assistant', label: '深入追问小黑', kind: 'open_assistant', primary: true },
+            { id: 'dismiss', label: '标为已阅', kind: 'dismiss' },
+          ],
+          updated_at: finishedAt,
+        };
       }
 
       // One-shot tasks auto-disable after completing
@@ -453,6 +473,9 @@ export class PersonalScheduler {
         .run(nextEnabled, finishedAt, status, summary, nextRunAt, finishedAt, task.id);
 
       this.options.onChanged?.();
+      if (surfacedCard) {
+        this.options.onCardSurfaced?.(surfacedCard);
+      }
       return {
         id: runId,
         task_id: task.id,
@@ -522,6 +545,13 @@ export class PersonalScheduler {
       ],
       updated_at: String(row.updated_at),
     }));
+  }
+
+  countActiveBriefingCards(): number {
+    const row = this.db
+      .prepare("SELECT COUNT(*) AS count FROM personal_briefing_items WHERE status = 'active'")
+      .get() as { count?: number } | undefined;
+    return Number(row?.count ?? 0);
   }
 
   dismissBriefingCard(cardId: string): boolean {

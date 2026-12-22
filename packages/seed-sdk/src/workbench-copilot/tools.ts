@@ -170,7 +170,7 @@ export function buildWorkbenchCopilotToolSpecs(ctx: WorkbenchCopilotContext): Wo
     });
   }
 
-  if (ctx.mode === 'workmate_org' || ctx.mode === 'workmate_cross_org') {
+  if ((ctx.mode === 'workmate_org' || ctx.mode === 'workmate_cross_org') && !ctx.readOnly) {
     tools.push({
       name: 'propose_mutation_receipt',
       description:
@@ -336,6 +336,9 @@ export async function executeWorkbenchCopilotTool(
   }
 
   if (toolName === 'propose_mutation_receipt') {
+    if (ctx.readOnly) {
+      throw new Error('This workmate agent is configured in read-only mode and cannot propose data mutations.');
+    }
     if (!adapter.prepareMutationProposal) {
       throw new Error('Mutation receipt preparation is not available in this host.');
     }
