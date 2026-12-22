@@ -340,7 +340,6 @@ describe('generic plugin SDK brokers', () => {
         themePreference: () => 'light',
         themeBindings: () => ({}),
       },
-      companionDiscoveries: { snapshot: () => [] },
       audioService: { snapshot: () => ({ state: 'stopping', duration_ms: 0, task_id: 'capture-task' }) },
       activeTaskIds: new Map([
         ['first', 'capture-task'],

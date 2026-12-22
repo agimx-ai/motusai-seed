@@ -1,11 +1,9 @@
-import { fetchMcpClients } from './system/mcp-clients';
-import type { McpClientEntry } from '../shared/mcp-clients';
 import { homedir } from 'node:os';
 import { isIP } from 'node:net';
 import { dirname, join } from 'node:path';
 import { copyFile, mkdir, readFile, rm, stat } from 'node:fs/promises';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
-import { app, BrowserWindow, clipboard, dialog, nativeTheme, net, powerSaveBlocker, shell, session } from 'electron';
+import { app, BrowserWindow, dialog, nativeTheme, net, powerSaveBlocker, shell, session } from 'electron';
 import { z } from 'zod';
 import { WorkbenchExportRunner } from './workbench/export/export-runner';
 import { renderHtmlWithElectron } from './workbench/export/html-visual';
@@ -67,7 +65,6 @@ import { resolveSeedLocale } from './i18n/locale';
 import { nativeMenuMessages } from './i18n/native-menu';
 import { workbenchVoiceMessages } from './i18n/workbench-voice';
 import { openPluginPath } from './plugins/plugin-path-opening';
-import { fetchMcpSetupPrompt } from './system/mcp-setup-prompt';
 import { invokePluginSettings } from './plugins/plugin-settings';
 import { pluginUserProfile } from './plugins/plugin-user-profile';
 import { pluginCatalogV2Url, pluginDebugOrganizationsV2Url } from './plugins/plugin-catalog-url';
@@ -201,7 +198,6 @@ import { ObsidianPluginInstaller } from './system/obsidian-plugin-installer';
 import { registeredObsidianVaultPaths } from './system/obsidian-desktop';
 import { AnnouncementInbox } from './cloud/announcements';
 import { ChangelogInbox, validateChangelogExternalUrl } from './cloud/changelog';
-import { CompanionDiscoveryFeed } from './cloud/companion-discoveries';
 import { authorizationEndpointPermission, PluginBrowserAuthorization } from './plugins/plugin-browser-authorization';
 import { entitlementRefreshChangesRuntime, managedConfigSignature, pluginInstallNeedsReload } from './plugins/entitlement-refresh';
 import { selectDevelopmentOverrides } from './plugins/plugin-source-selection';
@@ -453,9 +449,6 @@ export class SeedRuntime {
   private readonly distributionEvents: SeedDistributionEvents;
   private readonly announcements: AnnouncementInbox;
   private readonly changelog: ChangelogInbox;
-  private readonly companionDiscoveries: CompanionDiscoveryFeed;
-  private mcpClients: (McpClientEntry | string)[] | undefined;
-  private mcpClientsRequest = 0;
   private readonly logUploader = new CloudDiagnosticUploader();
   private readonly creditBilling = new CreditBillingClient(this.seedCloudUrl, (rejectedToken) =>
     this.cloudAccessToken(rejectedToken),
@@ -1256,12 +1249,6 @@ export class SeedRuntime {
       (event) => void this.handleDistributionEvent(event).catch(() => undefined),
       () => void this.reconcileDistributionState().catch(() => undefined),
     );
-    this.companionDiscoveries = new CompanionDiscoveryFeed({
-      eventsUrl: async () => (await this.currentDistribution()).events_url,
-      readCache: () => this.store.readCompanionDiscoveries(buildConfig.distributionId),
-      writeCache: (value) => this.store.writeCompanionDiscoveries(buildConfig.distributionId, value),
-      changed: () => { void this.publishSnapshot(); },
-    });
     this.announcements = new AnnouncementInbox({
       userId: () => this.user?.id,
       eventsUrl: async () => (await this.currentDistribution()).events_url,
@@ -1662,7 +1649,6 @@ export class SeedRuntime {
         ...errorDetails(error),
       });
     }
-    await this.companionDiscoveries.loadCache();
     this.meetingManager.initialize();
     const initialWin = this.window();
     if (initialWin && !initialWin.isDestroyed()) {
@@ -1716,8 +1702,6 @@ export class SeedRuntime {
     if (this.user || this.developmentPlugins) this.configureWorker();
     this.updater.start();
     void this.currentDistribution().catch(() => undefined);
-    void this.companionDiscoveries.refresh();
-    void this.refreshMcpClients();
     void this.changelog.checkOnStartup(app.getVersion());
     this.startupStatus = 'ready';
     await this.publishSnapshot();
@@ -2082,8 +2066,6 @@ export class SeedRuntime {
       ...(this.user ? { user: this.user } : {}),
       announcements: this.user ? this.announcements.snapshot() : [],
       whatsNew: this.user ? this.changelog.snapshot() : null,
-      companionDiscoveries: this.companionDiscoveries.snapshot(),
-      mcpClients: this.mcpClients,
       plugins: filterRetiredCatalogPlugins(this.installedPlugins)
         .filter((plugin) => this.pluginIsAuthorized(plugin.id))
         .map((plugin) => {
@@ -2148,18 +2130,6 @@ export class SeedRuntime {
 
   dismissAnnouncement(id: string) {
     return this.announcements.dismiss(id);
-  }
-  async copyMcpSetupPrompt(): Promise<void> {
-    const user = this.user;
-    if (!user || this.authStatus.status !== 'signed_in' || this.stopping)
-      throw new Error('Sign in to Seed before copying setup instructions.');
-    const text = await fetchMcpSetupPrompt({
-      eventsUrl: (await this.currentDistribution()).events_url,
-      locale: resolveSeedLocale(this.store.languagePreference()),
-    });
-    if (this.user !== user || this.authStatus.status !== 'signed_in' || this.stopping)
-      throw new Error('Seed account changed while loading setup instructions.');
-    clipboard.writeText(text);
   }
   announcementBackground(id: string) {
     return this.announcements.background(id);
@@ -3559,16 +3529,6 @@ export class SeedRuntime {
     }
   }
 
-  private async refreshMcpClients() {
-    const request = ++this.mcpClientsRequest;
-    try {
-      const clients = await fetchMcpClients((await this.currentDistribution()).events_url);
-      if (request !== this.mcpClientsRequest) return;
-      this.mcpClients = clients;
-      await this.publishSnapshot();
-    } catch { /* Keep the last successful list or bundled default. */ }
-  }
-
   obsidianPluginStatus(force: boolean) {
     return this.obsidianPlugin.status(force);
   }
@@ -3586,14 +3546,6 @@ export class SeedRuntime {
     if (event.dist_id !== buildConfig.distributionId) return;
     if (event.type === 'obsidian.release.changed') {
       this.refreshObsidianPluginVersion();
-      return;
-    }
-    if (event.type === 'client.mcp-clients.changed') {
-      await this.refreshMcpClients();
-      return;
-    }
-    if (event.type === 'client.discoveries.changed') {
-      await this.companionDiscoveries.refresh();
       return;
     }
     if (event.type === 'announcement.changed') {
@@ -3644,8 +3596,6 @@ export class SeedRuntime {
     this.refreshObsidianPluginVersion();
     if (this.user) this.emit({ type: 'experience.articles.changed' });
     await this.currentDistribution(true);
-    await this.companionDiscoveries.refresh();
-    await this.refreshMcpClients();
     if (this.user)
       await Promise.all([this.refreshPluginCatalog().catch(() => undefined), this.announcements.refresh()]);
     await this.updater.check().catch(() => false);

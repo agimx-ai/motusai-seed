@@ -145,8 +145,6 @@ export type SeedDistribution = {
 
 export type SeedDistributionEvent =
   | { ver: 1; type: 'announcement.changed'; dist_id: string; revision: string; occurred_at: string }
-  | { ver: 1; type: 'client.mcp-clients.changed'; dist_id: string; revision: string; occurred_at: string }
-  | { ver: 1; type: 'client.discoveries.changed'; dist_id: string; revision: string; occurred_at: string }
   | { ver: 1; type: 'plugin.catalog.changed'; dist_id: string; revision: string; occurred_at: string }
   | { ver: 1; type: 'org.models.changed'; dist_id: string; revision: string; occurred_at: string }
   | { ver: 1; type: 'obsidian.release.changed'; dist_id: string; revision: string; occurred_at: string }
@@ -415,8 +413,6 @@ export type SeedDebugCatalogOrganization = {
 export type SeedSnapshot = {
   announcements?: import('./announcements').SeedAnnouncement[];
   whatsNew?: SeedWhatsNewState | null;
-  companionDiscoveries?: import('./companion-discoveries').CompanionDiscovery[];
-  mcpClients?: (import('./mcp-clients').McpClientEntry | string)[];
   appName: string;
   appVersion: string;
   platform: NodeJS.Platform;
@@ -684,7 +680,6 @@ export type PluginDataResetResult = {
 };
 
 export type SeedApi = {
-  copyMcpSetupPrompt(): Promise<void>;
   dismissAnnouncement(id: string): Promise<void>;
   activateAnnouncement(id: string): Promise<void>;
   announcementBackground(id: string): Promise<string>;
@@ -1139,7 +1134,6 @@ export type SeedWindowApi = {
 };
 
 export const ipcChannels = {
-  copyMcpSetupPrompt: 'seed:mcp:copy-setup-prompt',
   dismissAnnouncement: 'seed:announcements:dismiss',
   activateAnnouncement: 'seed:announcements:activate',
   announcementBackground: 'seed:announcements:background',

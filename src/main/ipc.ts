@@ -59,7 +59,6 @@ export function registerIpc(runtime: SeedRuntime) {
     if (window) return runtime.unmountPluginView(window, z.string().uuid().parse(token), z.boolean().optional().parse(release));
   });
   handle(ipcChannels.snapshot, () => runtime.snapshot());
-  handle(ipcChannels.copyMcpSetupPrompt, () => runtime.copyMcpSetupPrompt());
   handle(ipcChannels.readExperienceTips, (_event, input) => runtime.readExperienceTips(experienceTipReadSchema.parse(input)));
   handle(ipcChannels.recordExperienceTipShare, (_event, tipId) => runtime.recordExperienceTipShare(z.uuid().parse(tipId)));
   handle(ipcChannels.setExperienceTipLike, (_event, input) => runtime.setExperienceTipLike(experienceTipLikeSchema.parse(input)));
