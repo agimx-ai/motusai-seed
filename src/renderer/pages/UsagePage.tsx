@@ -56,7 +56,6 @@ export function UsagePage({ plugins, user }: { plugins: SeedInstalledPlugin[]; u
   const [summary, setSummary] = useState<UsageSummary>();
   const [error, setError] = useState(false);
   const [selectedProduct, setSelectedProduct] = useState<string | undefined>();
-  const [selectedModel, setSelectedModel] = useState<string | undefined>();
   const [records, setRecords] = useState<UsageRecord[]>([]);
   const [recordsNextCursor, setRecordsNextCursor] = useState<string | null>(null);
   const [recordsLoading, setRecordsLoading] = useState(false);
@@ -81,7 +80,7 @@ export function UsagePage({ plugins, user }: { plugins: SeedInstalledPlugin[]; u
   }, []);
 
   const loadRecords = useCallback(
-    async (options: { product?: string; modelId?: string; cursor?: string; append?: boolean } = {}) => {
+    async (options: { product?: string; cursor?: string; append?: boolean } = {}) => {
       if (typeof window.motusSeed.queryUsageRecords !== 'function') {
         setRecordsUnavailable(true);
         return;
@@ -93,7 +92,6 @@ export function UsagePage({ plugins, user }: { plugins: SeedInstalledPlugin[]; u
       try {
         const page = await window.motusSeed.queryUsageRecords({
           ...(options.product ? { product: options.product } : {}),
-          ...(options.modelId ? { modelId: options.modelId } : {}),
           ...(options.cursor ? { cursor: options.cursor } : {}),
           pageSize: 20,
         });
@@ -124,7 +122,7 @@ export function UsagePage({ plugins, user }: { plugins: SeedInstalledPlugin[]; u
     const refresh = () => {
       if (document.visibilityState === 'visible') {
         void loadUsage();
-        void loadRecords({ product: selectedProduct, modelId: selectedModel });
+        void loadRecords({ product: selectedProduct });
       }
     };
     void loadUsage();
@@ -135,14 +133,14 @@ export function UsagePage({ plugins, user }: { plugins: SeedInstalledPlugin[]; u
       window.removeEventListener('focus', refresh);
       document.removeEventListener('visibilitychange', refresh);
     };
-  }, [loadUsage, loadRecords, selectedProduct, selectedModel]);
+  }, [loadUsage, loadRecords, selectedProduct]);
 
   useEffect(() => {
-    void loadRecords({ product: selectedProduct, modelId: selectedModel });
+    void loadRecords({ product: selectedProduct });
     return () => {
       recordsRequest.current += 1;
     };
-  }, [loadRecords, selectedProduct, selectedModel, user.id]);
+  }, [loadRecords, selectedProduct, user.id]);
 
   const usage = useMemo(() => {
     if (!summary) return undefined;
@@ -173,7 +171,6 @@ export function UsagePage({ plugins, user }: { plugins: SeedInstalledPlugin[]; u
       days,
       plugins: summary.plugins,
       byProduct: summary.byProduct ?? [],
-      byModel: summary.byModel ?? [],
       source: summary.source ?? 'local',
       billingUnit: summary.billingUnit ?? (summary.source === 'edge' ? 'cny' : 'credits'),
       organizationName: summary.organizationName,
@@ -190,7 +187,6 @@ export function UsagePage({ plugins, user }: { plugins: SeedInstalledPlugin[]; u
 
   const number = new Intl.NumberFormat(locale, { notation: 'compact', maximumFractionDigits: 1 });
   const exactCredits = new Intl.NumberFormat(locale, { maximumFractionDigits: 2 });
-  const integerFormat = new Intl.NumberFormat(locale, { maximumFractionDigits: 0 });
   const fullDate = new Intl.DateTimeFormat(locale, { month: 'short', day: 'numeric', year: 'numeric' });
   const dateTimeFormat = new Intl.DateTimeFormat(locale, {
     month: 'short',
@@ -234,12 +230,6 @@ export function UsagePage({ plugins, user }: { plugins: SeedInstalledPlugin[]; u
     ];
   }, [usage]);
 
-  const maxProductCredits = useMemo(
-    () => Math.max(0.01, ...(usage?.byProduct.map((p) => p.creditsCharged) ?? [0])),
-    [usage?.byProduct],
-  );
-
-  const hasFilter = Boolean(selectedProduct || selectedModel);
   const isCny = Boolean(usage && (usage.billingUnit === 'cny' || usage.source === 'edge'));
   const formatAmount = (value: number, compact = false) =>
     isCny ? formatCny(value) : compact ? number.format(value) : `${exactCredits.format(value)} ${t('usage.creditsUnit')}`;
@@ -339,122 +329,6 @@ export function UsagePage({ plugins, user }: { plugins: SeedInstalledPlugin[]; u
             />
           </section>
 
-          {(usage.byProduct.length > 0 || usage.byModel.length > 0) && (
-            <section className="mt-10">
-              <div className="mb-3 flex items-center justify-between gap-3">
-                <h2 className="m-0 text-[16px] font-medium">
-                  {isCny ? t('usage.costBreakdownTitle') : t('usage.breakdownTitle')}
-                </h2>
-                {hasFilter && (
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => {
-                      setSelectedProduct(undefined);
-                      setSelectedModel(undefined);
-                    }}
-                  >
-                    {t('usage.clearFilter')}
-                  </Button>
-                )}
-              </div>
-              <div className="grid gap-4 md:grid-cols-2">
-                {usage.byProduct.length > 0 && (
-                  <div className="rounded-[14px] border border-border bg-card p-4">
-                    <div className="mb-3 text-[13px] font-medium text-foreground">{t('usage.byProductTitle')}</div>
-                    <div className="space-y-2.5">
-                      {usage.byProduct.map((item) => {
-                        const active = selectedProduct === item.billingProductId && !selectedModel;
-                        const pct = Math.max(4, Math.round((item.creditsCharged / maxProductCredits) * 100));
-                        return (
-                          <button
-                            key={item.billingProductId}
-                            type="button"
-                            onClick={() => {
-                              setSelectedModel(undefined);
-                              setSelectedProduct((curr) =>
-                                curr === item.billingProductId ? undefined : item.billingProductId,
-                              );
-                            }}
-                            className={cx(
-                              'w-full rounded-[10px] border px-3 py-2 text-left transition-colors',
-                              active
-                                ? 'border-foreground/30 bg-muted/65'
-                                : 'border-transparent hover:bg-muted/40',
-                            )}
-                          >
-                            <div className="flex items-center justify-between gap-2 text-[12px]">
-                              <span className="truncate font-medium text-foreground">
-                                {productLabel(item.billingProductId)}
-                              </span>
-                              <span className="shrink-0 tabular-nums text-muted-foreground">
-                                {integerFormat.format(item.callCount)} ·{' '}
-                                {isCny
-                                  ? formatCny(item.creditsCharged)
-                                  : `${exactCredits.format(item.creditsCharged)} ${t('usage.creditsUnit')}`}
-                              </span>
-                            </div>
-                            <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-muted">
-                              <div
-                                className="h-full rounded-full bg-[var(--seed-accent)]"
-                                style={{ width: `${pct}%` }}
-                              />
-                            </div>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                )}
-
-                {usage.byModel.length > 0 && (
-                  <div className="rounded-[14px] border border-border bg-card p-4">
-                    <div className="mb-3 text-[13px] font-medium text-foreground">{t('usage.byModelTitle')}</div>
-                    <div className="space-y-1.5">
-                      {usage.byModel.map((item) => {
-                        const active = selectedModel === item.modelId;
-                        return (
-                          <button
-                            key={`${item.modelId}:${item.billingProductId}`}
-                            type="button"
-                            onClick={() => {
-                              setSelectedProduct(undefined);
-                              setSelectedModel((curr) => (curr === item.modelId ? undefined : item.modelId));
-                            }}
-                            className={cx(
-                              'flex w-full items-center justify-between gap-3 rounded-[10px] border px-3 py-2 text-left transition-colors',
-                              active
-                                ? 'border-foreground/30 bg-muted/65'
-                                : 'border-transparent hover:bg-muted/40',
-                            )}
-                          >
-                            <div className="min-w-0 flex-1">
-                              <div className="truncate text-[12px] font-medium text-foreground">{item.modelId}</div>
-                              {(item.promptTokens > 0 || item.completionTokens > 0) && (
-                                <div className="mt-0.5 truncate text-[11px] text-muted-foreground">
-                                  {t('usage.tokenStats', {
-                                    prompt: number.format(item.promptTokens),
-                                    completion: number.format(item.completionTokens),
-                                    cached: number.format(item.cachedTokens),
-                                  })}
-                                </div>
-                              )}
-                            </div>
-                            <span className="shrink-0 text-[12px] tabular-nums text-foreground">
-                              {isCny
-                                ? formatCny(item.creditsCharged)
-                                : `${exactCredits.format(item.creditsCharged)} ${t('usage.creditsUnit')}`}
-                            </span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                )}
-              </div>
-            </section>
-          )}
-
           {!isCny && (
           <section className="mt-10">
             <div className="flex items-baseline justify-between gap-3">
@@ -495,13 +369,10 @@ export function UsagePage({ plugins, user }: { plugins: SeedInstalledPlugin[]; u
                 <div className="flex flex-wrap items-center gap-1.5">
                   <button
                     type="button"
-                    onClick={() => {
-                      setSelectedProduct(undefined);
-                      setSelectedModel(undefined);
-                    }}
+                    onClick={() => setSelectedProduct(undefined)}
                     className={cx(
                       'rounded-full border px-2.5 py-1 text-[11px] transition-colors',
-                      !hasFilter
+                      !selectedProduct
                         ? 'border-foreground/25 bg-muted text-foreground'
                         : 'border-border bg-transparent text-muted-foreground hover:text-foreground',
                     )}
@@ -509,15 +380,12 @@ export function UsagePage({ plugins, user }: { plugins: SeedInstalledPlugin[]; u
                     {t('usage.allProducts')}
                   </button>
                   {usage.byProduct.map((p) => {
-                    const active = selectedProduct === p.billingProductId && !selectedModel;
+                    const active = selectedProduct === p.billingProductId;
                     return (
                       <button
                         key={p.billingProductId}
                         type="button"
-                        onClick={() => {
-                          setSelectedModel(undefined);
-                          setSelectedProduct(p.billingProductId);
-                        }}
+                        onClick={() => setSelectedProduct(p.billingProductId)}
                         className={cx(
                           'rounded-full border px-2.5 py-1 text-[11px] transition-colors',
                           active
@@ -529,11 +397,6 @@ export function UsagePage({ plugins, user }: { plugins: SeedInstalledPlugin[]; u
                       </button>
                     );
                   })}
-                  {selectedModel && (
-                    <span className="rounded-full border border-foreground/25 bg-muted px-2.5 py-1 text-[11px] text-foreground">
-                      {selectedModel}
-                    </span>
-                  )}
                 </div>
               )}
             </div>
@@ -603,7 +466,6 @@ export function UsagePage({ plugins, user }: { plugins: SeedInstalledPlugin[]; u
                   onClick={() =>
                     void loadRecords({
                       product: selectedProduct,
-                      modelId: selectedModel,
                       cursor: recordsNextCursor,
                       append: true,
                     })

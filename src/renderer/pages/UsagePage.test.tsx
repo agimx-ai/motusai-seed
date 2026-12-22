@@ -172,8 +172,9 @@ describe('UsagePage', () => {
       </SeedI18nProvider>,
     );
 
-    expect(await screen.findByText('扣费构成')).toBeTruthy();
-    expect(screen.getAllByText('openai/gpt-5').length).toBeGreaterThanOrEqual(2);
+    expect(await screen.findByText('扣费明细')).toBeTruthy();
+    expect(screen.queryByText('扣费构成')).toBeNull();
+    expect(screen.getByText('openai/gpt-5')).toBeTruthy();
     expect(screen.getByText('-10 积分')).toBeTruthy();
     expect(screen.getByText(/云端账单实时同步/)).toBeTruthy();
 
@@ -295,10 +296,10 @@ describe('UsagePage', () => {
       </SeedI18nProvider>,
     );
 
-    expect(await screen.findByText('费用构成')).toBeTruthy();
-    expect(screen.getByText('消费明细')).toBeTruthy();
+    expect(await screen.findByText('消费明细')).toBeTruthy();
+    expect(screen.queryByText('费用构成')).toBeNull();
     expect(screen.getByText('¥0.0085')).toBeTruthy();
-    expect(screen.getAllByText('¥1.23').length).toBeGreaterThanOrEqual(2);
+    expect(screen.getAllByText('¥1.23').length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText(/组织 Agimx Edge 实时同步/)).toBeTruthy();
     expect(screen.getByText(/1.5万 Token/)).toBeTruthy();
     expect(screen.queryByText(/积分/)).toBeNull();
