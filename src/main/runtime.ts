@@ -8376,6 +8376,35 @@ export class SeedRuntime {
       }
       return null as T;
     }
+    if (operation.type === 'org.directory') {
+      const provider =
+        typeof this.findEnterpriseConnectorPlugins === 'function'
+          ? this.findEnterpriseConnectorPlugins('workbench_cloud').find((plugin) =>
+              this.pluginCapabilityCatalog
+                ?.capabilities(plugin)
+                .find((item) => item.id === 'workbench_cloud')
+                ?.methods.some((method) => method.name === 'get_org_directory'),
+            )
+          : undefined;
+      if (!provider || !this.connector) {
+        return null as T;
+      }
+      try {
+        return (await this.connector.invokePluginCapability(
+          'builtin.workbench',
+          {
+            provider_plugin_id: provider.package_id,
+            capability: 'workbench_cloud',
+            method: 'get_org_directory',
+            arguments: {},
+            request_id: randomUUID(),
+          },
+          ['builtin.workbench'],
+        )) as T;
+      } catch {
+        return null as T;
+      }
+    }
     if (operation.type === 'cloud.badges.list') {
       return (await this.syncWorkbenchBadgesBestEffort(operation.providerPluginId)) as T;
     }

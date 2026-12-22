@@ -2002,4 +2002,70 @@ describe('WorkbenchSandboxFrame protocol sandbox', () => {
       );
     });
   });
+
+  it('forwards org.directory RPC to workbenchCall and returns the directory payload', async () => {
+    const directoryPayload = {
+      organization_name: '一厂 Edge',
+      current_user_id: 'emp-1',
+      departments: [],
+      unassigned_members: [
+        { id: 'emp-1', username: 'zhangsan', display_name: '张三', department: '', role: 'admin' },
+      ],
+    };
+    const workbenchCall = vi.fn().mockResolvedValue(directoryPayload);
+    Object.defineProperty(window, 'motusSeed', {
+      configurable: true,
+      value: {
+        workbenchCall,
+        workbenchCopilotSync: vi.fn().mockResolvedValue(undefined),
+      },
+    });
+    Object.defineProperty(window, 'motusWindow', {
+      configurable: true,
+      value: { platform: 'darwin' },
+    });
+
+    const { container } = render(
+      <WorkbenchSandboxFrame
+        appId="dir-demo"
+        bundle={null}
+        resolvedTheme="light"
+        onRuntimeError={vi.fn()}
+        onRequestAutoFix={vi.fn()}
+        onRequestRollback={vi.fn()}
+      />,
+    );
+
+    const iframe = container.querySelector('iframe') as HTMLIFrameElement;
+    const postMessage = vi.fn();
+    const fakeContentWindow = { postMessage } as unknown as Window;
+    Object.defineProperty(iframe, 'contentWindow', { configurable: true, value: fakeContentWindow });
+
+    act(() => {
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          origin: SANDBOX_OPAQUE_ORIGIN,
+          source: fakeContentWindow,
+          data: {
+            channel: 'seed-workbench:rpc-request',
+            requestId: 'req-dir-1',
+            request: { type: 'org.directory' },
+          },
+        }),
+      );
+    });
+
+    await waitFor(() => {
+      expect(workbenchCall).toHaveBeenCalledWith({ type: 'org.directory' });
+      expect(postMessage).toHaveBeenCalledWith(
+        {
+          channel: 'seed-workbench:rpc-response',
+          requestId: 'req-dir-1',
+          ok: true,
+          result: directoryPayload,
+        },
+        SANDBOX_TARGET_ORIGIN,
+      );
+    });
+  });
 });

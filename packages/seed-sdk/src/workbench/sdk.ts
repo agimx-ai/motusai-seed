@@ -23,6 +23,7 @@ import {
   normalizeWorkbenchBadgePayload,
   normalizeWorkbenchCopilotConfig,
   normalizeWorkbenchCurrentUser,
+  normalizeWorkbenchOrgDirectory,
   PREVIEW_ASSET_MAX_BLOB_BYTES,
   PREVIEW_ASSET_MAX_ITEMS,
   type CloudDataRecord,
@@ -43,6 +44,9 @@ import {
   type WorkbenchCopilotConfig,
   type WorkbenchCurrentUser,
   type WorkbenchDataInvalidationEvent,
+  type WorkbenchOrgDepartment,
+  type WorkbenchOrgDirectory,
+  type WorkbenchOrgMember,
   type WorkbenchPreviewHostEvent,
 } from './contracts.js';
 
@@ -95,12 +99,16 @@ function isDeterministicAuthError(cause: unknown): boolean {
 
 let cachedCurrentUser: { resolved: true; value: WorkbenchCurrentUser | null } | null = null;
 let inFlightCurrentUser: Promise<WorkbenchCurrentUser | null> | null = null;
+let cachedOrgDirectory: { resolved: true; value: WorkbenchOrgDirectory | null } | null = null;
+let inFlightOrgDirectory: Promise<WorkbenchOrgDirectory | null> | null = null;
 
 export function resetWorkbenchSdkRuntimeStateForTest(): void {
   edgeAuthBreaker = null;
   inFlightReadItems.clear();
   cachedCurrentUser = null;
   inFlightCurrentUser = null;
+  cachedOrgDirectory = null;
+  inFlightOrgDirectory = null;
   for (const entry of pendingLocalInvalidations.values()) clearTimeout(entry.timer);
   pendingLocalInvalidations.clear();
   for (const session of activePreviewSessions.values()) {
@@ -117,6 +125,8 @@ export function setWorkbenchBridgeTransport(transport: WorkbenchBridgeTransport 
   inFlightReadItems.clear();
   cachedCurrentUser = null;
   inFlightCurrentUser = null;
+  cachedOrgDirectory = null;
+  inFlightOrgDirectory = null;
 }
 
 type RegisteredCopilotAction = {
@@ -1629,4 +1639,107 @@ export function useCurrentUser(): {
   }, []);
 
   return { user, loading, error, refresh };
+}
+
+const EMPTY_ORG_MEMBERS: WorkbenchOrgMember[] = [];
+const EMPTY_ORG_DEPARTMENTS: WorkbenchOrgDepartment[] = [];
+
+/** Read the organization member & department directory (returns null in personal mode or anonymous public links). */
+export async function getOrgDirectory(options?: { forceRefresh?: boolean }): Promise<WorkbenchOrgDirectory | null> {
+  if (!options?.forceRefresh && cachedOrgDirectory) {
+    return cachedOrgDirectory.value;
+  }
+  if (!options?.forceRefresh && inFlightOrgDirectory) {
+    return inFlightOrgDirectory;
+  }
+  const promise = invokeWorkbenchBridge<unknown>({ type: 'org.directory' })
+    .then((raw) => {
+      const normalized = normalizeWorkbenchOrgDirectory(raw);
+      cachedOrgDirectory = { resolved: true, value: normalized };
+      return normalized;
+    })
+    .finally(() => {
+      if (inFlightOrgDirectory === promise) {
+        inFlightOrgDirectory = null;
+      }
+    });
+  inFlightOrgDirectory = promise;
+  return promise;
+}
+
+/** React hook returning the active organization directory, deduplicated members, and departments. */
+export function useOrgDirectory(options?: { enabled?: boolean }): {
+  directory: WorkbenchOrgDirectory | null;
+  members: WorkbenchOrgMember[];
+  departments: WorkbenchOrgDepartment[];
+  loading: boolean;
+  error: string | null;
+  refresh: () => Promise<WorkbenchOrgDirectory | null>;
+} {
+  const enabled = options?.enabled !== false;
+  const [directory, setDirectory] = useState<WorkbenchOrgDirectory | null>(() =>
+    enabled ? (cachedOrgDirectory?.value ?? null) : null,
+  );
+  const [loading, setLoading] = useState<boolean>(() => (enabled ? !cachedOrgDirectory : false));
+  const [error, setError] = useState<string | null>(null);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    if (!enabled) {
+      setLoading(false);
+      return () => {
+        mountedRef.current = false;
+      };
+    }
+    let active = true;
+    if (!cachedOrgDirectory) setLoading(true);
+    void getOrgDirectory()
+      .then((next) => {
+        if (!active) return;
+        setDirectory(next);
+        setError(null);
+        setLoading(false);
+      })
+      .catch((cause) => {
+        if (!active) return;
+        setError(cause instanceof Error ? cause.message : String(cause));
+        setLoading(false);
+      });
+    return () => {
+      active = false;
+      mountedRef.current = false;
+    };
+  }, [enabled]);
+
+  const refresh = useCallback(async () => {
+    if (!enabled) return null;
+    if (mountedRef.current) {
+      setLoading(true);
+      setError(null);
+    }
+    try {
+      const next = await getOrgDirectory({ forceRefresh: true });
+      if (mountedRef.current) {
+        setDirectory(next);
+        setLoading(false);
+      }
+      return next;
+    } catch (cause) {
+      if (mountedRef.current) {
+        setError(cause instanceof Error ? cause.message : String(cause));
+        setLoading(false);
+      }
+      throw cause;
+    }
+  }, [enabled]);
+
+  return {
+    directory,
+    members: directory?.members ?? EMPTY_ORG_MEMBERS,
+    departments: directory?.departments ?? EMPTY_ORG_DEPARTMENTS,
+    loading,
+    error,
+    refresh,
+  };
 }

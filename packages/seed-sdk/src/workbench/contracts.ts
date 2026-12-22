@@ -739,7 +739,129 @@ export type WorkbenchBridgeRequest =
     }
   | {
       type: 'user.current';
+    }
+  | {
+      type: 'org.directory';
     };
+
+export type WorkbenchOrgMember = {
+  id: string;
+  username: string;
+  displayName: string;
+  department: string;
+  role: string;
+};
+
+export type WorkbenchOrgDepartment = {
+  id: string;
+  parentId: string | null;
+  name: string;
+  fullPath: string;
+  memberCount: number;
+  members: WorkbenchOrgMember[];
+};
+
+/** Public organization directory projected for sandboxed workbenches; never includes emails, phones, or credentials. */
+export type WorkbenchOrgDirectory = {
+  organizationName: string;
+  currentUserId?: string;
+  departments: WorkbenchOrgDepartment[];
+  unassignedMembers: WorkbenchOrgMember[];
+  members: WorkbenchOrgMember[];
+};
+
+function normalizeOrgMember(raw: unknown): WorkbenchOrgMember | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const obj = raw as Record<string, unknown>;
+  const id = typeof obj.id === 'string' ? obj.id.trim().slice(0, 128) : '';
+  if (!id) return null;
+  const username = typeof obj.username === 'string' ? obj.username.trim().slice(0, 128) : '';
+  const rawDisplay = obj.displayName ?? obj.display_name;
+  const displayName =
+    typeof rawDisplay === 'string' && rawDisplay.trim()
+      ? rawDisplay.trim().slice(0, 200)
+      : username || id;
+  const department = typeof obj.department === 'string' ? obj.department.trim().slice(0, 200) : '';
+  const role = typeof obj.role === 'string' ? obj.role.trim().slice(0, 64) : '';
+  return { id, username, displayName, department, role };
+}
+
+/** Normalize Edge snake_case or camelCase org directory payload with deduplicated flat member list. */
+export function normalizeWorkbenchOrgDirectory(raw: unknown): WorkbenchOrgDirectory | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const obj = raw as Record<string, unknown>;
+  const rawOrgName = obj.organizationName ?? obj.organization_name;
+  const organizationName = typeof rawOrgName === 'string' ? rawOrgName.trim().slice(0, 200) : '';
+  const rawCurrentUserId = obj.currentUserId ?? obj.current_user_id;
+  const currentUserId =
+    typeof rawCurrentUserId === 'string' && rawCurrentUserId.trim()
+      ? rawCurrentUserId.trim().slice(0, 128)
+      : undefined;
+
+  const memberById = new Map<string, WorkbenchOrgMember>();
+  const recordMember = (item: unknown): WorkbenchOrgMember | null => {
+    const normalized = normalizeOrgMember(item);
+    if (!normalized) return null;
+    if (!memberById.has(normalized.id)) {
+      memberById.set(normalized.id, normalized);
+    }
+    return normalized;
+  };
+
+  const rawDepts = Array.isArray(obj.departments) ? obj.departments : [];
+  const departments: WorkbenchOrgDepartment[] = [];
+  for (const item of rawDepts) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+    const dept = item as Record<string, unknown>;
+    const name = typeof dept.name === 'string' ? dept.name.trim().slice(0, 200) : '';
+    if (!name) continue;
+    const rawFullPath = dept.fullPath ?? dept.full_path;
+    const fullPath =
+      typeof rawFullPath === 'string' && rawFullPath.trim() ? rawFullPath.trim().slice(0, 500) : name;
+    const rawId = dept.id;
+    const id = typeof rawId === 'string' && rawId.trim() ? rawId.trim().slice(0, 160) : fullPath;
+    const rawParentId = dept.parentId ?? dept.parent_id;
+    const parentId =
+      typeof rawParentId === 'string' && rawParentId.trim() ? rawParentId.trim().slice(0, 160) : null;
+    const rawMembers = Array.isArray(dept.members) ? dept.members : [];
+    const deptMembers: WorkbenchOrgMember[] = [];
+    for (const m of rawMembers) {
+      const normalized = recordMember(m);
+      if (normalized) deptMembers.push(normalized);
+    }
+    const rawCount = dept.memberCount ?? dept.member_count;
+    const memberCount =
+      typeof rawCount === 'number' && Number.isFinite(rawCount) && rawCount >= 0
+        ? Math.floor(rawCount)
+        : deptMembers.length;
+    departments.push({ id, parentId, name, fullPath, memberCount, members: deptMembers });
+  }
+
+  const rawUnassigned = Array.isArray(obj.unassignedMembers)
+    ? obj.unassignedMembers
+    : Array.isArray(obj.unassigned_members)
+      ? obj.unassigned_members
+      : [];
+  const unassignedMembers: WorkbenchOrgMember[] = [];
+  for (const m of rawUnassigned) {
+    const normalized = recordMember(m);
+    if (normalized) unassignedMembers.push(normalized);
+  }
+
+  if (Array.isArray(obj.members)) {
+    for (const m of obj.members) {
+      recordMember(m);
+    }
+  }
+
+  return {
+    organizationName,
+    ...(currentUserId ? { currentUserId } : {}),
+    departments,
+    unassignedMembers,
+    members: [...memberById.values()],
+  };
+}
 
 export type WorkbenchCurrentUserOrganization = {
   id: string;

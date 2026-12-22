@@ -1882,8 +1882,8 @@ npx seed-workbench pack my-app ./dist/my-app.seedapp
 2. 初始化后会自动生成工作区根文档 `AGENTS.md` 与 `_runtime/` 目录（包含 `workbench-react.d.ts`、`workbench-sdk.d.ts`、`workbench-ui.d.ts`、`ui-catalog.md`、`data-catalog.md`）。**请先完整阅读 `AGENTS.md` 和 `_runtime/` 契约再修改代码**。
 3. **沙箱导入约束**：
    - 前端微应用代码（`apps/<appId>/*.tsx`、`components/*.tsx`）运行在受控浏览器沙箱中，应从预置模块导入：
-     - 统一数据与运行能力：`@workbench/sdk`（`useItems`、`useItemMutation`、`useFunction`、`useFileUpload`、`useAsset`、`previewAsset`、`useCurrentUser`、`getCurrentUser`、`useLocalPref`、`edge`、`useWorkbenchCopilot`、`useWorkbenchContext`、`useWorkbenchAction`、`useWorkbenchBadge`、`setWorkbenchBadge`、`clearWorkbenchBadge`、`toast`、`getLocale`、`onLocaleChange`、`useLocale`）
-     - 界面组件与图表：`@workbench/ui`（`WorkbenchPage`、`PageHeader`、`Button`、`Input`、`Select`、`Checkbox`、`Combobox`、`DatePicker`、`DataTable`、`Pagination`、`Dialog`、`AlertDialog`、`BarChart`、`LineChart`、`PieChart`、`StatusBadge`、`AssetPreview` 等）
+     - 统一数据与运行能力：`@workbench/sdk`（`useItems`、`useItemMutation`、`useFunction`、`useFileUpload`、`useAsset`、`previewAsset`、`useCurrentUser`、`getCurrentUser`、`useOrgDirectory`、`getOrgDirectory`、`useLocalPref`、`edge`、`useWorkbenchCopilot`、`useWorkbenchContext`、`useWorkbenchAction`、`useWorkbenchBadge`、`setWorkbenchBadge`、`clearWorkbenchBadge`、`toast`、`getLocale`、`onLocaleChange`、`useLocale`）
+     - 界面组件与图表：`@workbench/ui`（`WorkbenchPage`、`PageHeader`、`Button`、`Input`、`Select`、`Checkbox`、`Combobox`、`MemberPicker`、`DatePicker`、`DataTable`、`Pagination`、`Dialog`、`AlertDialog`、`BarChart`、`LineChart`、`PieChart`、`StatusBadge`、`AssetPreview` 等）
      - 其他预置库：`react`、`react-dom`、`lucide-react`、`zod`、`i18next`、`react-i18next`
      - **禁止**在前端使用已废弃的旧钩子（`useTableQuery`、`useTableMutation`、`useDatasetQuery`、`useCloudCollection`、`useKvState`），也禁止直接 `import` `functions/` 下文件、导入 `@motus-ai/seed-sdk`、`node:*` 或 Node 原生包。
    - **服务端云函数（按需存在）**：`apps/<appId>/functions/<slug>/`（含 `index.ts`、子模块与可选 `function.json`）使用 `defineEdgeExtension`（导入自 `@motus-ai/edge-function-sdk`，在 Edge Worker+VM 隔离沙箱内执行 `endpoints` / `hooks` / `schedules`）；会被 `verifyWorkbenchApp` 统一做 TypeScript 严格检查，但**排除出**浏览器前端 Bundle 与 Tailwind CSS 扫描，前端统一通过 `useFunction(functionKey, action?)` 或 `edge.functions.invoke(...)` 调用。平台默认授予弹性算力（`300s` 超时 / `512 MB` 堆内存 / `10,000` 次数据调用）与默认开放的企业通知（`ctx.notify`）、侧边栏角标推送（`ctx.badge`）；外部 HTTP 请求（`ctx.http.fetch`）统一受 Edge 管理台「云函数 → 出网白名单」企业全局域名白名单管控（支持精确域名、`host:port` 与 `*.domain.com`，自动拦截云元数据地址）。
@@ -2268,6 +2268,52 @@ export function MyTasksView() {
 ```
 
 > 安全边界：前端返回的 `user` 仅用于界面展示、默认筛选与表单预填；写入数据库或执行敏感操作时，真实操作者与权限校验必须由 Edge 权限策略或云函数从服务端令牌权威解析，禁止信任前端提交的 `user.id`。
+
+### 组织通讯录与成员选择（`useOrgDirectory` / `<MemberPicker />` / `ctx.directory`）
+
+面向企业任务指派、审批流、抄送与部门定时通知场景，SDK 提供前端数据钩子、统一选人组件与云函数服务端查询三层完整闭环（均只返回 `{ id, username, displayName, department, role }` 等公开字段，不含邮箱、手机号或凭据；个人模式与匿名公开链接返回 `null`）：
+
+#### 前端：`<MemberPicker />` 与 `useOrgDirectory()`
+
+```tsx
+import { useState } from 'react';
+import { useOrgDirectory } from '@workbench/sdk';
+import { MemberPicker } from '@workbench/ui';
+
+export function AssignForm() {
+  const { members } = useOrgDirectory();
+  const [assigneeId, setAssigneeId] = useState('');
+  const [ccIds, setCcIds] = useState<string[]>([]);
+
+  const assigneeName = members.find((m) => m.id === assigneeId)?.displayName ?? assigneeId;
+
+  return (
+    <div className="space-y-3">
+      <MemberPicker value={assigneeId} onValueChange={(id) => setAssigneeId(id)} />
+      <MemberPicker multiple department="制造中心" value={ccIds} onValueChange={(ids) => setCcIds(ids)} />
+      <div>当前负责人：{assigneeName || '未指派'}</div>
+    </div>
+  );
+}
+```
+
+#### 服务端云函数：`ctx.directory`
+
+```ts
+import { defineEdgeExtension } from '@motus-ai/edge-function-sdk';
+
+export default defineEdgeExtension({
+  endpoints: {
+    async assign_to_dept(ctx, input: { department: string; title: string }) {
+      const members = await ctx.directory.listByDepartment(input.department);
+      if (members.length === 0) return { ok: false, notified: 0 };
+      const userIds = members.map((m) => m.id);
+      await ctx.badge.set({ count: 1, tone: 'info', autoClearOnFocus: true, userIds });
+      return { ok: true, notified: userIds.length };
+    },
+  },
+});
+```
 
 ### Node.js 编程接口（`@motus-ai/seed-sdk/workbench/tools`）
 

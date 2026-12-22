@@ -98,6 +98,17 @@ const { rows: myTasks } = useItems<Task>(
   user ? { filters: [{ field: 'assignee_id', op: 'eq', value: user.id }] } : undefined,
 );
 \`\`\`
+- **组织通讯录与成员选择（\`useOrgDirectory\` / \`<MemberPicker />\` / 云函数 \`ctx.directory\`）**：
+  - 前端表单指派、审批人/抄送人多选优先直接使用 \`@workbench/ui\` 的 **\`<MemberPicker />\`**（内部自动复用 \`useOrgDirectory()\`，支持姓名/账号/部门检索、按 \`department\` 含子部门过滤、单选/多选与历史离职 ID 回显），无需手写下拉框与 ID→姓名映射。
+  - 需要部门树或自定义统计展示时调用 \`@workbench/sdk\` 的 \`useOrgDirectory()\` / \`getOrgDirectory()\`（个人模式及匿名公开链接返回 \`null\`，绝不泄露通讯录）。
+  - 服务端钩子/定时任务/端点校验在职状态或按部门推送角标与通知时调用 \`ctx.directory\`（\`list\` / \`getById\` / \`listByDepartment\` / \`search\`）。最小写法骨架：
+
+\`\`\`tsx
+import { MemberPicker } from '@workbench/ui';
+
+<MemberPicker value={assigneeId} onValueChange={(id) => setAssigneeId(id)} />
+<MemberPicker multiple department="制造中心" value={ccIds} onValueChange={(ids) => setCcIds(ids)} />
+\`\`\`
 - **云函数与服务端扩展（Cloud Functions）**：发送钉钉/企微通知、调用企业内部写接口、Excel 导入导出、执行 PG 跨表事务或独立沙箱计算（TypeScript 多文件包），部署后自动镜像到 \`.staging/<appId>/functions/<slug>/\`，前端统一使用 \`useFunction<TInput, TOut>(functionKey, action?)\` 或 \`edge.functions.invoke(...)\` 调用（**禁止**前端直接 \`import\` \`functions/\` 下文件）。标准写法骨架：
 
 \`\`\`ts
@@ -815,6 +826,39 @@ export const WORKBENCH_SDK_DTS = `declare module '@workbench/sdk' {
     error: string | null;
     refresh: () => Promise<WorkbenchCurrentUser | null>;
   };
+  export type WorkbenchOrgMember = {
+    id: string;
+    username: string;
+    displayName: string;
+    department: string;
+    role: string;
+  };
+  export type WorkbenchOrgDepartment = {
+    id: string;
+    parentId: string | null;
+    name: string;
+    fullPath: string;
+    memberCount: number;
+    members: WorkbenchOrgMember[];
+  };
+  export type WorkbenchOrgDirectory = {
+    organizationName: string;
+    currentUserId?: string;
+    departments: WorkbenchOrgDepartment[];
+    unassignedMembers: WorkbenchOrgMember[];
+    members: WorkbenchOrgMember[];
+  };
+  /** Read active organization members & departments (null in personal mode or anonymous public links). */
+  export function getOrgDirectory(options?: { forceRefresh?: boolean }): Promise<WorkbenchOrgDirectory | null>;
+  /** React hook returning the active organization directory, deduplicated members, and departments. */
+  export function useOrgDirectory(options?: { enabled?: boolean }): {
+    directory: WorkbenchOrgDirectory | null;
+    members: WorkbenchOrgMember[];
+    departments: WorkbenchOrgDepartment[];
+    loading: boolean;
+    error: string | null;
+    refresh: () => Promise<WorkbenchOrgDirectory | null>;
+  };
   export const toast: {
     info: (message: string) => void;
     success: (message: string) => void;
@@ -997,6 +1041,35 @@ declare module '@motus-ai/edge-function-sdk' {
       get: <T = unknown>(key: string) => Promise<T | null>;
       set: (key: string, value: unknown, ttlSeconds?: number) => Promise<void>;
       del: (key: string) => Promise<void>;
+    };
+    directory: {
+      /** Read-only active employee & department directory (never includes emails or credentials). */
+      list: (opts?: { department?: string; role?: string }) => Promise<{
+        members: Array<{ id: string; username: string; displayName: string; department: string; role: string }>;
+        departments: Array<{ id: string; parentId: string | null; name: string; fullPath: string; memberCount: number }>;
+      }>;
+      getById: (id: string) => Promise<{
+        id: string;
+        username: string;
+        displayName: string;
+        department: string;
+        role: string;
+      } | null>;
+      /** Matches department id, name, fullPath (including sub-departments), or member.department. */
+      listByDepartment: (department: string) => Promise<Array<{
+        id: string;
+        username: string;
+        displayName: string;
+        department: string;
+        role: string;
+      }>>;
+      search: (query: string, limit?: number) => Promise<Array<{
+        id: string;
+        username: string;
+        displayName: string;
+        department: string;
+        role: string;
+      }>>;
     };
     secrets: {
       get: (key: string) => Promise<string | undefined>;
@@ -1380,6 +1453,40 @@ export const WORKBENCH_UI_DTS = `declare module '@workbench/ui' {
     className?: string;
   };
   export function PieChart(props: PieChartProps): ReactNode;
+  export type MemberPickerSingleProps = {
+    members?: Array<{ id: string; username: string; displayName: string; department: string; role: string }>;
+    department?: string;
+    filterMember?: (member: { id: string; username: string; displayName: string; department: string; role: string }) => boolean;
+    highlightCurrentUser?: boolean;
+    multiple?: false;
+    value?: string;
+    defaultValue?: string;
+    onValueChange?: (
+      value: string,
+      member: { id: string; username: string; displayName: string; department: string; role: string } | null,
+    ) => void;
+    placeholder?: string;
+    searchPlaceholder?: string;
+    emptyText?: string;
+    clearable?: boolean;
+    disabled?: boolean;
+    size?: 'default' | 'sm' | 'xs';
+    className?: string;
+    contentClassName?: string;
+  };
+  export type MemberPickerMultipleProps = Omit<MemberPickerSingleProps, 'multiple' | 'value' | 'defaultValue' | 'onValueChange'> & {
+    multiple: true;
+    value?: string[];
+    defaultValue?: string[];
+    maxDisplayTags?: number;
+    onValueChange?: (
+      value: string[],
+      members: Array<{ id: string; username: string; displayName: string; department: string; role: string }>,
+    ) => void;
+  };
+  export type MemberPickerProps = MemberPickerSingleProps | MemberPickerMultipleProps;
+  /** Unified organization member picker bound to Edge \`user_ref\` IDs; auto-loads via \`useOrgDirectory()\`. */
+  export function MemberPicker(props: MemberPickerProps): ReactNode;
 }
 `;
 
@@ -1389,7 +1496,7 @@ export const WORKBENCH_UI_CATALOG_MD = `# @workbench/ui 组件目录（Studio Ad
 
 - **shadcn/ui 原语**：\`Button\`（\`default\`/\`outline\`/\`secondary\`/\`ghost\`/\`destructive\`/\`link\`）、\`Badge\`、\`Input\`、\`Textarea\`、\`Label\`、\`Checkbox\`（支持 \`indeterminate\` 与 \`label\`）、\`Combobox\`（可搜索单选 / \`multiple\` 多选）、\`DatePicker\`（\`YYYY-MM-DD\`）、\`MonthPicker\`（支持 \`valueFormat="YYYYMM"\` 与 \`YYYY-MM\`）、\`Select\` / \`SelectTrigger\` / \`SelectValue\` / \`SelectContent\` / \`SelectItem\`、\`DropdownMenu\`（支持声明式 \`items\` 与 \`destructive\`）、\`Switch\`、\`Tabs\` / \`TabsList\` / \`TabsTrigger\` / \`TabsContent\`、\`Card\` / \`CardHeader\` / \`CardTitle\` / \`CardDescription\` / \`CardContent\` / \`CardFooter\`、\`Dialog\`、\`AlertDialog\`（二次确认 / \`variant="destructive"\`）、\`Popover\`、\`Tooltip\`、\`Separator\`、\`Skeleton\`
 - **Studio Admin 复合组件**：\`PageHeader\`、\`MetricCard\`、\`DataTable\`（自带圆角外框与横向滚动容器 \`bordered=true\`，支持 \`sortable\` / \`stickyHeader\` / \`pagination\` / \`ColumnDef\`；请直接渲染 \`<DataTable />\`，禁止再套 \`<Card><CardContent className="p-0">\` 造成双层边框，需搭配 \`<CardHeader>\` 时使用 \`<Card padded={false}>\` + \`<DataTable bordered={false} />\`）、\`Pagination\`（统一紧凑分页条，支持每页条数切换、省略号页码、跳页及 \`summary\` 汇总槽位）、\`StatusBadge\`（白底描边克制胶囊）、\`SearchInput\`、\`FilterChipGroup\`、\`HealthBar\`、\`EmptyState\`、\`SplitExplorer\`（双栏 Master-Detail）、\`EditorWorkspace\` + \`FormSection\`
-- **工作台图表与布局**：\`BarChart\`（多系列分组 / \`stacked\` 堆叠柱状图）、\`LineChart\`（多系列折线 / \`area\` 渐变面积图）、\`PieChart\`（环形 \`donut\` / 饼图与图例）、\`SimpleBarChart\`、\`AssetPreview\`（统一内嵌附件预览容器，Props：\`source\` / \`title\` / \`subtitle\` / \`badges\` / \`metadata\` / \`allowDownload\` / \`watermark\` / \`initialPage\` / \`initialSheet\` / \`actions\` / \`onAction\` / \`showExpandButton\` / \`height\`；原生支持 PDF / Word \`.docx\` / Excel & CSV / 图片 / 音视频 / Markdown / JSON / 文本，自带缩放、翻页、Sheet 切换、分表面自适应水印、窄栏 \`< 840px\` 自动双行工具栏、友好格式提示及一键全屏放大进 \`previewAsset\`；严禁再用 \`<iframe src={blobUrl} />\` 预览 PDF）、\`WorkbenchPage\`、\`Section\`、\`StatGrid\`、\`FilterBar\`、\`FormField\`、\`Alert\`、\`KeyValueList\`
+- **工作台图表与布局**：\`BarChart\`（多系列分组 / \`stacked\` 堆叠柱状图）、\`LineChart\`（多系列折线 / \`area\` 渐变面积图）、\`PieChart\`（环形 \`donut\` / 饼图与图例）、\`SimpleBarChart\`、\`MemberPicker\`（统一组织成员选择器，自动调用 \`useOrgDirectory()\`，支持单选 / \`multiple\` 多选、按 \`department\` 含子部门过滤、\`filterMember\` 自定义筛选、当前用户 \`(我)\` 标记与历史 ID 回显）、\`AssetPreview\`（统一内嵌附件预览容器，Props：\`source\` / \`title\` / \`subtitle\` / \`badges\` / \`metadata\` / \`allowDownload\` / \`watermark\` / \`initialPage\` / \`initialSheet\` / \`actions\` / \`onAction\` / \`showExpandButton\` / \`height\`；原生支持 PDF / Word \`.docx\` / Excel & CSV / 图片 / 音视频 / Markdown / JSON / 文本，自带缩放、翻页、Sheet 切换、分表面自适应水印、窄栏 \`< 840px\` 自动双行工具栏、友好格式提示及一键全屏放大进 \`previewAsset\`；严禁再用 \`<iframe src={blobUrl} />\` 预览 PDF）、\`WorkbenchPage\`、\`Section\`、\`StatGrid\`、\`FilterBar\`、\`FormField\`、\`Alert\`、\`KeyValueList\`
 - **工具栏与控件一致性**：同一工具栏内的 \`SearchInput\`、\`SelectTrigger\`、\`FilterChipGroup\`、\`TabsList\`、\`Button\` 必须使用相同 \`size\`（表格工具栏统一推荐 \`size="sm"\`，与 32px 控件齐平），禁止额外覆写 \`rounded-*\` 或 \`h-*\`；搜索栏统一用 \`SearchInput\`（不要用裸 \`Input\`）；单选/多选筛选统一用 \`FilterChipGroup\` 或 \`Tabs\`（不要手写零散 \`<button>\`），且选项 \`label\` 必须渲染人类可读文案（禁止暴露原始枚举 key）。`;
 
 export function formatDataCatalogMarkdown(catalog: DataCatalog | null): string {

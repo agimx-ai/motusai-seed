@@ -18,6 +18,8 @@ import {
   type PreviewAssetBadge,
   type PreviewAssetInput,
   type PreviewAssetMetaItem,
+  type WorkbenchOrgDepartment,
+  type WorkbenchOrgMember,
 } from './contracts.js';
 import {
   AssetPreviewCanvas,
@@ -33,7 +35,7 @@ import {
   type PdfJsEngine,
   type XlsxEngine,
 } from './preview/engine-loaders.js';
-import { previewAsset, useAsset, useLocale, type AssetRef } from './sdk.js';
+import { previewAsset, useAsset, useLocale, useOrgDirectory, type AssetRef } from './sdk.js';
 import {
   AlertDialog,
   Badge as PrimitiveBadge,
@@ -1186,6 +1188,205 @@ export function AssetPreview({
         controller={controller}
       />
     </div>
+  );
+}
+
+type MemberPickerCommonProps = {
+  /** Optional explicit member list; when omitted, automatically loads from `useOrgDirectory()`. */
+  members?: WorkbenchOrgMember[];
+  /** Optional department filter matching department id, name, fullPath (including sub-departments), or member.department. */
+  department?: string;
+  /** Optional predicate to further restrict selectable members (e.g., by role). */
+  filterMember?: (member: WorkbenchOrgMember) => boolean;
+  /** Append "(我)" / "(Me)" next to the current user's name when known. Defaults to true. */
+  highlightCurrentUser?: boolean;
+  placeholder?: string;
+  searchPlaceholder?: string;
+  emptyText?: string;
+  clearable?: boolean;
+  disabled?: boolean;
+  maxDisplayTags?: number;
+  size?: 'default' | 'sm' | 'xs';
+  className?: string;
+  contentClassName?: string;
+};
+
+export type MemberPickerSingleProps = MemberPickerCommonProps & {
+  multiple?: false;
+  value?: string;
+  defaultValue?: string;
+  onValueChange?: (value: string, member: WorkbenchOrgMember | null) => void;
+};
+
+export type MemberPickerMultipleProps = MemberPickerCommonProps & {
+  multiple: true;
+  value?: string[];
+  defaultValue?: string[];
+  onValueChange?: (value: string[], members: WorkbenchOrgMember[]) => void;
+};
+
+export type MemberPickerProps = MemberPickerSingleProps | MemberPickerMultipleProps;
+
+function memberMatchesDepartment(
+  member: WorkbenchOrgMember,
+  departmentQuery: string,
+  departments: WorkbenchOrgDepartment[],
+): boolean {
+  const needle = departmentQuery.trim().toLowerCase();
+  if (!needle) return true;
+  if (member.department.trim().toLowerCase() === needle) return true;
+  const matchedFullPaths = new Set<string>();
+  const matchedDeptIds = new Set<string>();
+  for (const dept of departments) {
+    const idMatch = dept.id.toLowerCase() === needle;
+    const nameMatch = dept.name.toLowerCase() === needle;
+    const pathMatch = dept.fullPath.toLowerCase() === needle;
+    if (idMatch || nameMatch || pathMatch) {
+      matchedDeptIds.add(dept.id);
+      matchedFullPaths.add(dept.fullPath.toLowerCase());
+    }
+  }
+  for (const dept of departments) {
+    const deptPath = dept.fullPath.toLowerCase();
+    const inSubtree =
+      matchedDeptIds.has(dept.id) ||
+      Array.from(matchedFullPaths).some((root) => deptPath === root || deptPath.startsWith(`${root}/`));
+    if (inSubtree && dept.members.some((item) => item.id === member.id)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** Unified organization member picker bound to Edge `user_ref` IDs; wraps `Combobox` and `useOrgDirectory`. */
+export function MemberPicker(props: MemberPickerProps) {
+  const locale = useLocale();
+  const isZh = locale.toLowerCase().startsWith('zh');
+  const {
+    members: explicitMembers,
+    department,
+    filterMember,
+    highlightCurrentUser = true,
+    placeholder = isZh ? '选择成员' : 'Select member',
+    searchPlaceholder = isZh ? '搜索姓名、账号或部门…' : 'Search name, username, or department…',
+    emptyText = isZh ? '暂无可选组织成员' : 'No organization members available',
+    clearable = true,
+    disabled = false,
+    maxDisplayTags = 2,
+    size = 'default',
+    className,
+    contentClassName,
+  } = props;
+
+  const org = useOrgDirectory({ enabled: explicitMembers === undefined });
+  const sourceMembers = explicitMembers ?? org.members;
+  const currentUserId = explicitMembers === undefined ? org.directory?.currentUserId : undefined;
+
+  const filteredMembers = useMemo(() => {
+    const deptNeedle = department?.trim() ?? '';
+    return sourceMembers.filter((member) => {
+      if (deptNeedle && !memberMatchesDepartment(member, deptNeedle, org.departments)) {
+        return false;
+      }
+      if (filterMember && !filterMember(member)) {
+        return false;
+      }
+      return true;
+    });
+  }, [sourceMembers, department, org.departments, filterMember]);
+
+  const memberMap = useMemo(() => {
+    const map = new Map<string, WorkbenchOrgMember>();
+    for (const member of sourceMembers) {
+      map.set(member.id, member);
+    }
+    return map;
+  }, [sourceMembers]);
+
+  const selectedIds = useMemo<string[]>(() => {
+    if (props.multiple) {
+      return Array.isArray(props.value) ? props.value : [];
+    }
+    return props.value ? [props.value] : [];
+  }, [props.multiple, props.value]);
+
+  const options = useMemo<ComboboxOption[]>(() => {
+    const base: ComboboxOption[] = filteredMembers.map((member) => {
+      const isMe = Boolean(highlightCurrentUser && currentUserId && member.id === currentUserId);
+      const label = isMe ? `${member.displayName} (${isZh ? '我' : 'Me'})` : member.displayName;
+      const descParts = [member.department, member.username ? `@${member.username}` : ''].filter(Boolean);
+      return {
+        value: member.id,
+        label,
+        ...(descParts.length > 0 ? { description: descParts.join(' · ') } : {}),
+        ...(member.department ? { group: member.department } : {}),
+        keywords: [member.id, member.displayName, member.username, member.department, member.role].filter(Boolean),
+      };
+    });
+    const present = new Set(base.map((opt) => opt.value));
+    for (const id of selectedIds) {
+      if (!id || present.has(id)) continue;
+      const known = memberMap.get(id);
+      base.push(
+        known
+          ? {
+              value: known.id,
+              label: known.displayName,
+              ...(known.department ? { description: known.department } : {}),
+              keywords: [known.id, known.displayName, known.username, known.department].filter(Boolean),
+            }
+          : { value: id, label: id },
+      );
+      present.add(id);
+    }
+    return base;
+  }, [filteredMembers, highlightCurrentUser, currentUserId, isZh, selectedIds, memberMap]);
+
+  const effectiveEmptyText =
+    explicitMembers === undefined && org.loading ? (isZh ? '正在加载成员…' : 'Loading members…') : emptyText;
+
+  if (props.multiple) {
+    return (
+      <Combobox
+        multiple
+        options={options}
+        value={props.value}
+        defaultValue={props.defaultValue}
+        onValueChange={(values) => {
+          const matched = values.map((id) => memberMap.get(id)).filter((m): m is WorkbenchOrgMember => Boolean(m));
+          props.onValueChange?.(values, matched);
+        }}
+        placeholder={placeholder}
+        searchPlaceholder={searchPlaceholder}
+        emptyText={effectiveEmptyText}
+        clearable={clearable}
+        disabled={disabled}
+        maxDisplayTags={maxDisplayTags}
+        size={size}
+        className={className}
+        contentClassName={contentClassName}
+      />
+    );
+  }
+
+  return (
+    <Combobox
+      options={options}
+      value={props.value}
+      defaultValue={props.defaultValue}
+      onValueChange={(value) => {
+        props.onValueChange?.(value, value ? (memberMap.get(value) ?? null) : null);
+      }}
+      placeholder={placeholder}
+      searchPlaceholder={searchPlaceholder}
+      emptyText={effectiveEmptyText}
+      clearable={clearable}
+      disabled={disabled}
+      maxDisplayTags={maxDisplayTags}
+      size={size}
+      className={className}
+      contentClassName={contentClassName}
+    />
   );
 }
 
