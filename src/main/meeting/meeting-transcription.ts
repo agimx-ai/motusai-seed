@@ -917,16 +917,59 @@ export class MeetingTranscriptionSession {
   }
 }
 
-/** Decodes an external audio file lazily using `@audio/decode-*` and transcribes it in 20-second Tingwu chunks. */
-export async function importAudioFileToMeeting(input: {
-  filePath: string;
+const MIME_TO_AUDIO_EXT: Record<string, string> = {
+  'audio/mpeg': '.mp3',
+  'audio/mp3': '.mp3',
+  'audio/wav': '.wav',
+  'audio/x-wav': '.wav',
+  'audio/wave': '.wav',
+  'audio/mp4': '.m4a',
+  'audio/x-m4a': '.m4a',
+  'audio/m4a': '.m4a',
+  'audio/aac': '.aac',
+  'audio/x-aac': '.aac',
+  'audio/flac': '.flac',
+  'audio/x-flac': '.flac',
+  'audio/ogg': '.ogg',
+  'audio/opus': '.opus',
+  'audio/webm': '.webm',
+};
+
+const SUPPORTED_AUDIO_EXTS = new Set(['.mp3', '.wav', '.m4a', '.aac', '.flac', '.ogg', '.oga', '.opus', '.webm']);
+
+/** Resolves a normalized audio file extension from a filename or MIME type. */
+export function resolveAudioExtFromMimeOrFilename(filename?: string, mimeType?: string): string {
+  if (filename?.trim()) {
+    const ext = extname(filename.trim()).toLowerCase();
+    if (SUPPORTED_AUDIO_EXTS.has(ext)) return ext;
+  }
+  if (mimeType?.trim()) {
+    const cleanMime = mimeType.split(';')[0]!.trim().toLowerCase();
+    const mapped = MIME_TO_AUDIO_EXT[cleanMime];
+    if (mapped) return mapped;
+  }
+  return '';
+}
+
+/** Decodes an audio file path or in-memory Buffer lazily using `@audio/decode-*` and transcribes it in 20-second Tingwu chunks. */
+export async function transcribeAudioInput(input: {
+  filePath?: string;
+  audioBuffer?: Buffer;
+  ext?: string;
   language: MeetingLanguage;
   deps: MeetingTranscriptionDeps;
   signal: AbortSignal;
   onSegment: (seg: { speakerIndex: number; startMs: number; endMs: number; text: string }) => void;
-  onDurationResolved: (durationMs: number) => void;
+  onDurationResolved?: (durationMs: number) => void;
 }): Promise<void> {
-  const decoder = await createDecoderForExt(extname(input.filePath));
+  const resolvedExt = input.ext
+    ? input.ext.startsWith('.')
+      ? input.ext.toLowerCase()
+      : `.${input.ext.toLowerCase()}`
+    : input.filePath
+      ? extname(input.filePath).toLowerCase()
+      : '';
+  const decoder = await createDecoderForExt(resolvedExt);
   if (!decoder) {
     throw new Error('不支持该音频格式，请选择 MP3、WAV、M4A、AAC、FLAC、OGG、Opus 或 WebM 文件。');
   }
@@ -950,9 +993,18 @@ export async function importAudioFileToMeeting(input: {
     monoChunks.push(mono);
   };
 
+  const CHUNK_SIZE = 256 * 1024;
   try {
-    for await (const bytes of createReadStream(input.filePath, { highWaterMark: 256 * 1024 })) {
-      await accept(await decoder.decode(bytes));
+    if (input.audioBuffer) {
+      for (let offset = 0; offset < input.audioBuffer.length; offset += CHUNK_SIZE) {
+        await accept(await decoder.decode(input.audioBuffer.subarray(offset, offset + CHUNK_SIZE)));
+      }
+    } else if (input.filePath) {
+      for await (const bytes of createReadStream(input.filePath, { highWaterMark: CHUNK_SIZE })) {
+        await accept(await decoder.decode(bytes));
+      }
+    } else {
+      throw new Error('请提供音频文件路径或音频数据。');
     }
     if (decoder.flush) await accept(await decoder.flush());
   } finally {
@@ -964,7 +1016,7 @@ export async function importAudioFileToMeeting(input: {
   }
 
   const totalDurationMs = Math.round((totalFrames / sampleRate) * 1000);
-  input.onDurationResolved(totalDurationMs);
+  input.onDurationResolved?.(totalDurationMs);
 
   const merged = new Float32Array(totalFrames);
   let pos = 0;
@@ -1004,6 +1056,18 @@ export async function importAudioFileToMeeting(input: {
       },
     });
   }
+}
+
+/** Decodes an external audio file lazily using `@audio/decode-*` and transcribes it in 20-second Tingwu chunks. */
+export async function importAudioFileToMeeting(input: {
+  filePath: string;
+  language: MeetingLanguage;
+  deps: MeetingTranscriptionDeps;
+  signal: AbortSignal;
+  onSegment: (seg: { speakerIndex: number; startMs: number; endMs: number; text: string }) => void;
+  onDurationResolved: (durationMs: number) => void;
+}): Promise<void> {
+  await transcribeAudioInput(input);
 }
 
 async function transcribePcmChunk(input: {

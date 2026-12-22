@@ -38,6 +38,8 @@ import {
   MeetingTranscriptionSession,
   importAudioFileToMeeting,
   readMeetingAudioDataUrl,
+  resolveAudioExtFromMimeOrFilename,
+  transcribeAudioInput,
   translateMeetingSentence,
 } from './meeting-transcription';
 import { VoiceprintExtractor } from './voiceprint-extractor';
@@ -177,8 +179,25 @@ export class MeetingManager {
       const language = args.language === 'zh' || args.language === 'en' ? args.language : 'auto';
       return await this.start({ source, title, language, origin: 'agent' });
     }
+    if (method === 'pause') {
+      return await this.pause();
+    }
+    if (method === 'resume') {
+      return await this.resume();
+    }
     if (method === 'stop') {
       return await this.stop();
+    }
+    if (method === 'cancel') {
+      return await this.cancel();
+    }
+    if (method === 'switch_source') {
+      if (args.source !== 'microphone' && args.source !== 'system' && args.source !== 'mixed') {
+        throw Object.assign(new Error('无效的音频来源，仅支持 microphone、system 或 mixed。'), {
+          code: 'invalid_request',
+        });
+      }
+      return await this.switchSource(args.source);
     }
     if (method === 'list') {
       const query = typeof args.query === 'string' ? args.query : undefined;
@@ -192,7 +211,161 @@ export class MeetingManager {
       }
       return buildMeetingExportPayload(detail);
     }
+    if (method === 'transcribe_audio') {
+      const language: MeetingLanguage =
+        args.language === 'zh' || args.language === 'en' ? args.language : 'auto';
+      return await this.transcribeAudio({
+        ...(typeof args.file_path === 'string' ? { filePath: args.file_path } : {}),
+        ...(typeof args.audio_base64 === 'string' ? { audioBase64: args.audio_base64 } : {}),
+        ...(typeof args.filename === 'string' ? { filename: args.filename } : {}),
+        ...(typeof args.mime_type === 'string' ? { mimeType: args.mime_type } : {}),
+        language,
+        saveToMeeting: args.save_to_meeting === true,
+        ...(typeof args.title === 'string' ? { title: args.title } : {}),
+      });
+    }
     throw Object.assign(new Error(`未知面聊能力方法: ${method}`), { code: 'meeting_method_unsupported' });
+  }
+
+  async transcribeAudio(input: {
+    filePath?: string;
+    audioBase64?: string;
+    filename?: string;
+    mimeType?: string;
+    language?: MeetingLanguage;
+    saveToMeeting?: boolean;
+    title?: string;
+  }): Promise<{
+    text: string;
+    duration_ms: number;
+    language: MeetingLanguage;
+    segments: Array<{
+      speaker: string;
+      speaker_index: number;
+      start_ms: number;
+      end_ms: number;
+      text: string;
+    }>;
+    meeting_id?: string;
+  }> {
+    const filePath = input.filePath?.trim();
+    const rawBase64 = input.audioBase64?.trim();
+    if (!filePath && !rawBase64) {
+      throw Object.assign(new Error('请提供 file_path 或 audio_base64 参数。'), {
+        code: 'invalid_request',
+      });
+    }
+
+    let audioBuffer: Buffer | undefined;
+    let ext: string | undefined;
+    if (rawBase64) {
+      const dataUrlMatch = rawBase64.match(/^data:([^;]+);base64,(.+)$/i);
+      const mimeFromDataUrl = dataUrlMatch?.[1];
+      const base64Body = (dataUrlMatch?.[2] ?? rawBase64).replace(/\s+/g, '');
+      audioBuffer = Buffer.from(base64Body, 'base64');
+      if (audioBuffer.length === 0) {
+        throw Object.assign(new Error('音频数据为空或 Base64 格式无效。'), {
+          code: 'invalid_request',
+        });
+      }
+      if (audioBuffer.length > 25 * 1024 * 1024) {
+        throw Object.assign(new Error('音频数据超过 25 MB 上限。'), {
+          code: 'audio_too_large',
+        });
+      }
+      ext = resolveAudioExtFromMimeOrFilename(input.filename, input.mimeType ?? mimeFromDataUrl);
+      if (!ext) {
+        throw Object.assign(
+          new Error('无法识别音频格式，请传入 filename（如 demo.wav）或受支持的 mime_type。'),
+          { code: 'unsupported_audio_format' },
+        );
+      }
+    }
+
+    const language: MeetingLanguage = input.language ?? 'auto';
+    const isEn = this.deps.getLocale() === 'en-US';
+    const collected: Array<{
+      speaker: string;
+      speaker_index: number;
+      start_ms: number;
+      end_ms: number;
+      text: string;
+    }> = [];
+    let durationMs = 0;
+
+    const ac = new AbortController();
+    await transcribeAudioInput({
+      ...(audioBuffer ? { audioBuffer, ext } : { filePath }),
+      language,
+      deps: {
+        audioService: this.deps.audioService,
+        creditBilling: this.deps.creditBilling,
+        resolvePluginVersion: this.deps.resolveTranscriptionPluginVersion,
+        recordingsRoot: join(this.deps.userDataPath, 'meetings', 'audio'),
+        onCharge: this.deps.onCharge,
+      },
+      signal: ac.signal,
+      onDurationResolved: (ms) => {
+        durationMs = ms;
+      },
+      onSegment: (seg) => {
+        const speakerLabel = isEn ? `Speaker ${seg.speakerIndex}` : `说话人 ${seg.speakerIndex}`;
+        collected.push({
+          speaker: speakerLabel,
+          speaker_index: seg.speakerIndex,
+          start_ms: seg.startMs,
+          end_ms: seg.endMs,
+          text: seg.text,
+        });
+      },
+    });
+
+    const text = collected
+      .map((s) => s.text.trim())
+      .filter(Boolean)
+      .join('\n');
+
+    let meetingId: string | undefined;
+    if (input.saveToMeeting) {
+      const fallbackTitle =
+        input.title?.trim() ||
+        input.filename?.trim().replace(/\.[^.]+$/, '') ||
+        (filePath ? filePath.split(/[/\\]/).pop()?.replace(/\.[^.]+$/, '') : '') ||
+        (isEn ? 'Transcribed Audio' : '音频转写记录');
+      const record = this.meetingStore.create({
+        title: fallbackTitle,
+        source: 'microphone',
+        status: 'completed',
+        language,
+        keep_audio: false,
+        origin: 'import',
+      });
+      this.meetingStore.update(record.id, {
+        duration_ms: durationMs,
+        ended_at: new Date().toISOString(),
+      });
+      for (const seg of collected) {
+        this.meetingStore.appendSegment({
+          meeting_id: record.id,
+          speaker_index: seg.speaker_index,
+          speaker_name: seg.speaker,
+          start_ms: seg.start_ms,
+          end_ms: seg.end_ms,
+          text: seg.text,
+          is_final: true,
+        });
+      }
+      meetingId = record.id;
+      this.broadcastListChanged();
+    }
+
+    return {
+      text,
+      duration_ms: durationMs,
+      language,
+      segments: collected,
+      ...(meetingId ? { meeting_id: meetingId } : {}),
+    };
   }
 
   async destroy(): Promise<void> {

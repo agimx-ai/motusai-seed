@@ -2068,4 +2068,116 @@ describe('WorkbenchSandboxFrame protocol sandbox', () => {
       );
     });
   });
+
+  it('bridges voice.start, voice.stop, and voice.cancel and cancels active session on unmount', async () => {
+    const workbenchVoiceStart = vi.fn().mockResolvedValue({ sessionId: 'voice-1' });
+    const workbenchVoiceStop = vi.fn().mockResolvedValue({ text: 'hello voice', durationMs: 1200 });
+    const workbenchVoiceCancel = vi.fn().mockResolvedValue({ ok: true });
+    Object.defineProperty(window, 'motusSeed', {
+      configurable: true,
+      value: {
+        workbenchCall: vi.fn().mockResolvedValue(undefined),
+        workbenchCopilotSync: vi.fn().mockResolvedValue(undefined),
+        workbenchVoiceStart,
+        workbenchVoiceStop,
+        workbenchVoiceCancel,
+      },
+    });
+    Object.defineProperty(window, 'motusWindow', {
+      configurable: true,
+      value: { platform: 'darwin' },
+    });
+
+    const { container, unmount } = render(
+      <WorkbenchSandboxFrame
+        appId="voice-demo"
+        bundle={null}
+        resolvedTheme="light"
+        onRuntimeError={vi.fn()}
+        onRequestAutoFix={vi.fn()}
+        onRequestRollback={vi.fn()}
+      />,
+    );
+
+    const iframe = container.querySelector('iframe') as HTMLIFrameElement;
+    const postMessage = vi.fn();
+    const fakeContentWindow = { postMessage } as unknown as Window;
+    Object.defineProperty(iframe, 'contentWindow', { configurable: true, value: fakeContentWindow });
+
+    act(() => {
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          origin: SANDBOX_OPAQUE_ORIGIN,
+          source: fakeContentWindow,
+          data: {
+            channel: 'seed-workbench:rpc-request',
+            requestId: 'req-voice-start',
+            request: { type: 'voice.start' },
+          },
+        }),
+      );
+    });
+
+    await waitFor(() => {
+      expect(workbenchVoiceStart).toHaveBeenCalledTimes(1);
+      expect(postMessage).toHaveBeenCalledWith(
+        {
+          channel: 'seed-workbench:rpc-response',
+          requestId: 'req-voice-start',
+          ok: true,
+          result: { sessionId: 'voice-1' },
+        },
+        SANDBOX_TARGET_ORIGIN,
+      );
+    });
+
+    act(() => {
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          origin: SANDBOX_OPAQUE_ORIGIN,
+          source: fakeContentWindow,
+          data: {
+            channel: 'seed-workbench:rpc-request',
+            requestId: 'req-voice-stop',
+            request: { type: 'voice.stop', sessionId: 'voice-1' },
+          },
+        }),
+      );
+    });
+
+    await waitFor(() => {
+      expect(workbenchVoiceStop).toHaveBeenCalledWith('voice-1');
+      expect(postMessage).toHaveBeenCalledWith(
+        {
+          channel: 'seed-workbench:rpc-response',
+          requestId: 'req-voice-stop',
+          ok: true,
+          result: { text: 'hello voice', durationMs: 1200 },
+        },
+        SANDBOX_TARGET_ORIGIN,
+      );
+    });
+
+    // Start another session, then verify unmount cancels it
+    act(() => {
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          origin: SANDBOX_OPAQUE_ORIGIN,
+          source: fakeContentWindow,
+          data: {
+            channel: 'seed-workbench:rpc-request',
+            requestId: 'req-voice-start-2',
+            request: { type: 'voice.start' },
+          },
+        }),
+      );
+    });
+
+    await waitFor(() => {
+      expect(workbenchVoiceStart).toHaveBeenCalledTimes(2);
+    });
+
+    unmount();
+    expect(workbenchVoiceCancel).toHaveBeenCalledWith('voice-1');
+  });
 });

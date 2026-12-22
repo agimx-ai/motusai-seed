@@ -270,6 +270,7 @@ export function WorkbenchSandboxFrame({
   const [previewSession, setPreviewSession] = useState<(WorkbenchPreviewSession & { currentIndex: number }) | null>(null);
   const previewSessionRef = useRef<(WorkbenchPreviewSession & { currentIndex: number }) | null>(null);
   previewSessionRef.current = previewSession;
+  const activeVoiceSessionIdRef = useRef<string | null>(null);
   const pendingPreviewActionCallsRef = useRef(
     new Map<string, { resolve: () => void; reject: (err: Error) => void; timer: number }>(),
   );
@@ -356,6 +357,11 @@ export function WorkbenchSandboxFrame({
         window.clearTimeout(pending.timer);
       }
       pendingPageInspectRef.current.clear();
+      const sid = activeVoiceSessionIdRef.current;
+      if (sid) {
+        activeVoiceSessionIdRef.current = null;
+        void window.motusSeed.workbenchVoiceCancel(sid).catch(() => undefined);
+      }
     };
   }, []);
   const callbacksRef = useRef({
@@ -765,6 +771,26 @@ export function WorkbenchSandboxFrame({
                   ...(req.args ? { args: req.args } : {}),
                 });
                 break;
+              case 'voice.start': {
+                const started = await window.motusSeed.workbenchVoiceStart();
+                activeVoiceSessionIdRef.current = started.sessionId;
+                result = started;
+                break;
+              }
+              case 'voice.stop': {
+                if (activeVoiceSessionIdRef.current === req.sessionId) {
+                  activeVoiceSessionIdRef.current = null;
+                }
+                result = await window.motusSeed.workbenchVoiceStop(req.sessionId);
+                break;
+              }
+              case 'voice.cancel': {
+                if (!req.sessionId || activeVoiceSessionIdRef.current === req.sessionId) {
+                  activeVoiceSessionIdRef.current = null;
+                }
+                result = await window.motusSeed.workbenchVoiceCancel(req.sessionId);
+                break;
+              }
               case 'ai.generateObject':
                 result = await window.motusSeed.workbenchRunAI({
                   prompt: req.prompt,

@@ -109,6 +109,22 @@ import { MemberPicker } from '@workbench/ui';
 <MemberPicker value={assigneeId} onValueChange={(id) => setAssigneeId(id)} />
 <MemberPicker multiple department="制造中心" value={ccIds} onValueChange={(ids) => setCcIds(ids)} />
 \`\`\`
+- **录音与语音转写（\`useVoiceInput\` / \`useAudioTranscription\` / \`recording\` 能力）**：
+  - 实时麦克风听写用 \`useVoiceInput()\`（返回 \`start\`、\`stop\`、\`cancel\`、\`state\`、\`isRecording\`、\`isTranscribing\`、\`lastResult\`、\`error\`，组件卸载时自动取消未结束会话）。
+  - 音频文件或 Base64 转写用 \`useAudioTranscription()\`（底层调用内置 \`recording.transcribe_audio\`，支持 \`File\` / \`Blob\` / \`audioBase64\`，单次上限 25 MiB，可选 \`saveToMeeting: true\` 写入面聊记录）。
+  - 控制或查询面聊录音用 \`useSeedCapability().invoke('recording', method, args)\`，支持 \`status\`、\`start\`、\`pause\`、\`resume\`、\`stop\`、\`cancel\`、\`switch_source\`、\`list\`、\`get\`、\`transcribe_audio\`（个人账号自动走 Cloud 积分，企业账号自动走 Edge 并按人民币计费）。最小写法骨架：
+
+\`\`\`tsx
+import { useVoiceInput, useAudioTranscription, useSeedCapability } from '@workbench/sdk';
+
+const voice = useVoiceInput();
+const { transcribeFile, busy } = useAudioTranscription();
+const seedCap = useSeedCapability();
+
+// 1. 实时听写：voice.start() -> const res = await voice.stop(); // { text, durationMs }
+// 2. 文件转写：const out = await transcribeFile(file, { language: 'auto', saveToMeeting: true });
+// 3. 面聊控制：await seedCap.invoke('recording', 'status', {});
+\`\`\`
 - **云函数与服务端扩展（Cloud Functions）**：发送钉钉/企微通知、调用企业内部写接口、Excel 导入导出、执行 PG 跨表事务或独立沙箱计算（TypeScript 多文件包），部署后自动镜像到 \`.staging/<appId>/functions/<slug>/\`，前端统一使用 \`useFunction<TInput, TOut>(functionKey, action?)\` 或 \`edge.functions.invoke(...)\` 调用（**禁止**前端直接 \`import\` \`functions/\` 下文件）。标准写法骨架：
 
 \`\`\`ts
@@ -858,6 +874,59 @@ export const WORKBENCH_SDK_DTS = `declare module '@workbench/sdk' {
     loading: boolean;
     error: string | null;
     refresh: () => Promise<WorkbenchOrgDirectory | null>;
+  };
+  export type WorkbenchVoiceState = 'idle' | 'starting' | 'recording' | 'transcribing';
+  export type WorkbenchVoiceResult = {
+    text: string;
+    durationMs: number;
+  };
+  export type WorkbenchAudioTranscriptSegment = {
+    speaker: string;
+    speaker_index: number;
+    start_ms: number;
+    end_ms: number;
+    text: string;
+  };
+  export type WorkbenchAudioTranscriptionResult = {
+    text: string;
+    duration_ms: number;
+    language: 'auto' | 'zh' | 'en';
+    segments: WorkbenchAudioTranscriptSegment[];
+    meeting_id?: string;
+  };
+  /** Lightweight live microphone dictation hook (auto-routes Cloud credits or Edge). */
+  export function useVoiceInput(): {
+    state: WorkbenchVoiceState;
+    isRecording: boolean;
+    isTranscribing: boolean;
+    error: string | null;
+    lastResult: WorkbenchVoiceResult | null;
+    start: () => Promise<string>;
+    stop: () => Promise<WorkbenchVoiceResult | null>;
+    cancel: () => Promise<void>;
+  };
+  /** Transcribe an audio File/Blob or base64 payload via built-in \`recording.transcribe_audio\`. */
+  export function useAudioTranscription(): {
+    busy: boolean;
+    error: string | null;
+    transcribeFile: (
+      file: File | Blob,
+      options?: {
+        filename?: string;
+        mimeType?: string;
+        language?: 'auto' | 'zh' | 'en';
+        saveToMeeting?: boolean;
+        title?: string;
+      },
+    ) => Promise<WorkbenchAudioTranscriptionResult>;
+    transcribeBase64: (input: {
+      audioBase64: string;
+      filename?: string;
+      mimeType?: string;
+      language?: 'auto' | 'zh' | 'en';
+      saveToMeeting?: boolean;
+      title?: string;
+    }) => Promise<WorkbenchAudioTranscriptionResult>;
   };
   export const toast: {
     info: (message: string) => void;

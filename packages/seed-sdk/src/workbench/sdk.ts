@@ -37,6 +37,8 @@ import {
   type PreviewAssetMetaItem,
   type PreviewAssetOptions,
   type PreviewAssetWireItem,
+  type WorkbenchAudioTranscriptSegment,
+  type WorkbenchAudioTranscriptionResult,
   type WorkbenchBadgeInput,
   type WorkbenchBadgeOptions,
   type WorkbenchBridgeRequest,
@@ -48,6 +50,8 @@ import {
   type WorkbenchOrgDirectory,
   type WorkbenchOrgMember,
   type WorkbenchPreviewHostEvent,
+  type WorkbenchVoiceResult,
+  type WorkbenchVoiceState,
 } from './contracts.js';
 
 const EMPTY_ROWS: readonly never[] = Object.freeze([]);
@@ -1741,5 +1745,215 @@ export function useOrgDirectory(options?: { enabled?: boolean }): {
     loading,
     error,
     refresh,
+  };
+}
+
+export type {
+  WorkbenchAudioTranscriptSegment,
+  WorkbenchAudioTranscriptionResult,
+  WorkbenchVoiceResult,
+  WorkbenchVoiceState,
+};
+
+async function blobToBase64Payload(blob: Blob): Promise<string> {
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  const chunkSize = 0x8000;
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+  }
+  return btoa(binary);
+}
+
+/**
+ * Lightweight live microphone dictation hook for Workbench micro-apps.
+ * Routes automatically through Cloud credits (personal) or organization Edge (enterprise).
+ */
+export function useVoiceInput() {
+  const [state, setState] = useState<WorkbenchVoiceState>('idle');
+  const [error, setError] = useState<string | null>(null);
+  const [lastResult, setLastResult] = useState<WorkbenchVoiceResult | null>(null);
+  const sessionIdRef = useRef<string | null>(null);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      const sid = sessionIdRef.current;
+      if (sid) {
+        sessionIdRef.current = null;
+        void invokeWorkbenchBridge({ type: 'voice.cancel', sessionId: sid }).catch(() => undefined);
+      }
+    };
+  }, []);
+
+  const start = useCallback(async (): Promise<string> => {
+    if (mountedRef.current) {
+      setState('starting');
+      setError(null);
+    }
+    try {
+      const started = await invokeWorkbenchBridge<{ sessionId: string }>({ type: 'voice.start' });
+      if (!mountedRef.current) {
+        void invokeWorkbenchBridge({ type: 'voice.cancel', sessionId: started.sessionId }).catch(
+          () => undefined,
+        );
+        return started.sessionId;
+      }
+      sessionIdRef.current = started.sessionId;
+      setState('recording');
+      return started.sessionId;
+    } catch (cause) {
+      if (mountedRef.current) {
+        setState('idle');
+        setError(cause instanceof Error ? cause.message : String(cause));
+      }
+      throw cause;
+    }
+  }, []);
+
+  const stop = useCallback(async (): Promise<WorkbenchVoiceResult | null> => {
+    const sid = sessionIdRef.current;
+    if (!sid) return null;
+    sessionIdRef.current = null;
+    if (mountedRef.current) {
+      setState('transcribing');
+      setError(null);
+    }
+    try {
+      const result = await invokeWorkbenchBridge<WorkbenchVoiceResult>({
+        type: 'voice.stop',
+        sessionId: sid,
+      });
+      if (mountedRef.current) {
+        setLastResult(result);
+        setState('idle');
+      }
+      return result;
+    } catch (cause) {
+      if (mountedRef.current) {
+        setState('idle');
+        setError(cause instanceof Error ? cause.message : String(cause));
+      }
+      throw cause;
+    }
+  }, []);
+
+  const cancel = useCallback(async (): Promise<void> => {
+    const sid = sessionIdRef.current;
+    sessionIdRef.current = null;
+    if (mountedRef.current) {
+      setState('idle');
+      setError(null);
+    }
+    if (sid) {
+      await invokeWorkbenchBridge({ type: 'voice.cancel', sessionId: sid }).catch(() => undefined);
+    }
+  }, []);
+
+  return {
+    state,
+    isRecording: state === 'recording',
+    isTranscribing: state === 'transcribing',
+    error,
+    lastResult,
+    start,
+    stop,
+    cancel,
+  };
+}
+
+export type TranscribeAudioOptions = {
+  filename?: string;
+  mimeType?: string;
+  language?: 'auto' | 'zh' | 'en';
+  saveToMeeting?: boolean;
+  title?: string;
+};
+
+/**
+ * Transcribes an uploaded audio File/Blob or base64 payload through Seed's built-in `recording.transcribe_audio` capability.
+ */
+export function useAudioTranscription() {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  const transcribeBase64 = useCallback(
+    async (
+      input: {
+        audioBase64: string;
+        filename?: string;
+        mimeType?: string;
+        language?: 'auto' | 'zh' | 'en';
+        saveToMeeting?: boolean;
+        title?: string;
+      },
+    ): Promise<WorkbenchAudioTranscriptionResult> => {
+      if (mountedRef.current) {
+        setBusy(true);
+        setError(null);
+      }
+      try {
+        const result = await invokeWorkbenchBridge<WorkbenchAudioTranscriptionResult>({
+          type: 'seed.invoke',
+          capability: 'recording',
+          method: 'transcribe_audio',
+          args: {
+            audio_base64: input.audioBase64,
+            ...(input.filename ? { filename: input.filename } : {}),
+            ...(input.mimeType ? { mime_type: input.mimeType } : {}),
+            ...(input.language ? { language: input.language } : {}),
+            ...(input.saveToMeeting !== undefined ? { save_to_meeting: input.saveToMeeting } : {}),
+            ...(input.title ? { title: input.title } : {}),
+          },
+        });
+        if (mountedRef.current) setBusy(false);
+        return result;
+      } catch (cause) {
+        if (mountedRef.current) {
+          setBusy(false);
+          setError(cause instanceof Error ? cause.message : String(cause));
+        }
+        throw cause;
+      }
+    },
+    [],
+  );
+
+  const transcribeFile = useCallback(
+    async (
+      file: File | Blob,
+      options?: TranscribeAudioOptions,
+    ): Promise<WorkbenchAudioTranscriptionResult> => {
+      const audioBase64 = await blobToBase64Payload(file);
+      const inferredName =
+        options?.filename ?? (typeof File !== 'undefined' && file instanceof File ? file.name : undefined);
+      const inferredMime = options?.mimeType ?? (file.type || undefined);
+      return await transcribeBase64({
+        audioBase64,
+        ...(inferredName ? { filename: inferredName } : {}),
+        ...(inferredMime ? { mimeType: inferredMime } : {}),
+        ...(options?.language ? { language: options.language } : {}),
+        ...(options?.saveToMeeting !== undefined ? { saveToMeeting: options.saveToMeeting } : {}),
+        ...(options?.title ? { title: options.title } : {}),
+      });
+    },
+    [transcribeBase64],
+  );
+
+  return {
+    busy,
+    error,
+    transcribeFile,
+    transcribeBase64,
   };
 }

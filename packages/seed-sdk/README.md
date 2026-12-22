@@ -1882,7 +1882,7 @@ npx seed-workbench pack my-app ./dist/my-app.seedapp
 2. 初始化后会自动生成工作区根文档 `AGENTS.md` 与 `_runtime/` 目录（包含 `workbench-react.d.ts`、`workbench-sdk.d.ts`、`workbench-ui.d.ts`、`ui-catalog.md`、`data-catalog.md`）。**请先完整阅读 `AGENTS.md` 和 `_runtime/` 契约再修改代码**。
 3. **沙箱导入约束**：
    - 前端微应用代码（`apps/<appId>/*.tsx`、`components/*.tsx`）运行在受控浏览器沙箱中，应从预置模块导入：
-     - 统一数据与运行能力：`@workbench/sdk`（`useItems`、`useItemMutation`、`useFunction`、`useFileUpload`、`useAsset`、`previewAsset`、`useCurrentUser`、`getCurrentUser`、`useOrgDirectory`、`getOrgDirectory`、`useLocalPref`、`edge`、`useWorkbenchCopilot`、`useWorkbenchContext`、`useWorkbenchAction`、`useWorkbenchBadge`、`setWorkbenchBadge`、`clearWorkbenchBadge`、`toast`、`getLocale`、`onLocaleChange`、`useLocale`）
+     - 统一数据与运行能力：`@workbench/sdk`（`useItems`、`useItemMutation`、`useFunction`、`useFileUpload`、`useAsset`、`previewAsset`、`useCurrentUser`、`getCurrentUser`、`useOrgDirectory`、`getOrgDirectory`、`useVoiceInput`、`useAudioTranscription`、`useLocalPref`、`edge`、`useWorkbenchCopilot`、`useWorkbenchContext`、`useWorkbenchAction`、`useWorkbenchBadge`、`setWorkbenchBadge`、`clearWorkbenchBadge`、`toast`、`getLocale`、`onLocaleChange`、`useLocale`）
      - 界面组件与图表：`@workbench/ui`（`WorkbenchPage`、`PageHeader`、`Button`、`Input`、`Select`、`Checkbox`、`Combobox`、`MemberPicker`、`DatePicker`、`DataTable`、`Pagination`、`Dialog`、`AlertDialog`、`BarChart`、`LineChart`、`PieChart`、`StatusBadge`、`AssetPreview` 等）
      - 其他预置库：`react`、`react-dom`、`lucide-react`、`zod`、`i18next`、`react-i18next`
      - **禁止**在前端使用已废弃的旧钩子（`useTableQuery`、`useTableMutation`、`useDatasetQuery`、`useCloudCollection`、`useKvState`），也禁止直接 `import` `functions/` 下文件、导入 `@motus-ai/seed-sdk`、`node:*` 或 Node 原生包。
@@ -2314,6 +2314,47 @@ export default defineEdgeExtension({
   },
 });
 ```
+
+### 录音与语音转写（`useVoiceInput` / `useAudioTranscription` / `recording` 能力）
+
+Seed 已将录音转写内置为 `builtin.recording`（能力 ID：`recording`），不再依赖独立的录音转写插件。个人账号自动走 Cloud 积分，企业账号自动走 Edge 并按人民币计费。
+
+#### 实时麦克风听写：`useVoiceInput`
+
+```tsx
+import { useVoiceInput } from '@workbench/sdk';
+
+export function VoiceField({ onAppend }: { onAppend: (text: string) => void }) {
+  const voice = useVoiceInput();
+  const toggle = async () => {
+    if (voice.isRecording) {
+      const res = await voice.stop();
+      if (res?.text) onAppend(res.text);
+    } else {
+      await voice.start();
+    }
+  };
+  return (
+    <button onClick={() => void toggle()} disabled={voice.isTranscribing}>
+      {voice.isRecording ? '停止并转写' : voice.isTranscribing ? '转写中…' : '语音输入'}
+    </button>
+  );
+}
+```
+
+#### 音频文件 / Base64 转写：`useAudioTranscription`
+
+```tsx
+import { useAudioTranscription } from '@workbench/sdk';
+
+const { transcribeFile, busy, error } = useAudioTranscription();
+const result = await transcribeFile(file, { language: 'auto', saveToMeeting: true });
+// result: { text, duration_ms, language, segments, meeting_id? }
+```
+
+#### 面聊录音控制：`recording` 能力
+
+通过 `useSeedCapability().invoke('recording', method, args)` 或插件 `consumes` 声明可调用以下 10 个方法（均标记 `agent.tool: true`）：`status`、`start`、`pause`、`resume`、`stop`、`cancel`、`switch_source`、`list`、`get`、`transcribe_audio`。
 
 ### Node.js 编程接口（`@motus-ai/seed-sdk/workbench/tools`）
 

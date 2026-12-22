@@ -672,6 +672,29 @@ export function normalizePreviewActions(raw: unknown): PreviewAssetAction[] {
   return out;
 }
 
+export type WorkbenchVoiceState = 'idle' | 'starting' | 'recording' | 'transcribing';
+
+export type WorkbenchVoiceResult = {
+  text: string;
+  durationMs: number;
+};
+
+export type WorkbenchAudioTranscriptSegment = {
+  speaker: string;
+  speaker_index: number;
+  start_ms: number;
+  end_ms: number;
+  text: string;
+};
+
+export type WorkbenchAudioTranscriptionResult = {
+  text: string;
+  duration_ms: number;
+  language: 'auto' | 'zh' | 'en';
+  segments: WorkbenchAudioTranscriptSegment[];
+  meeting_id?: string;
+};
+
 export type WorkbenchBridgeRequest =
   | { type: 'edge.command'; command: EdgeCommand }
   | { type: 'db.query'; table: string; where?: Record<string, unknown>; orderBy?: string; desc?: boolean; limit?: number }
@@ -692,6 +715,9 @@ export type WorkbenchBridgeRequest =
     }
   | { type: 'cloud.data.delete'; collection: string; recordKey: string }
   | { type: 'seed.invoke'; capability: string; method: string; args?: Record<string, unknown> }
+  | { type: 'voice.start' }
+  | { type: 'voice.stop'; sessionId: string }
+  | { type: 'voice.cancel'; sessionId?: string }
   | { type: 'ai.generateObject'; prompt: string; systemPrompt?: string; jsonSchema: Record<string, unknown>; model?: string }
   | { type: 'ui.toast'; tone: 'info' | 'success' | 'warning' | 'error'; message: string }
   | { type: 'ui.badge'; count: number; dot?: boolean; tone?: WorkbenchBadgeTone; autoClearOnFocus?: boolean }
