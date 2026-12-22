@@ -287,11 +287,6 @@ export default function App() {
   useEffect(() => pluginSidebar.onRemove((key) => {
     dispatchHistory({ type: 'remove', matches: (page) => page.view === 'plugin-view' && page.pluginRoute.key === key });
   }), []);
-  useEffect(() => {
-    if (view === 'usage' && snapshot?.enterpriseCloudActive) {
-      dispatchHistory({ type: 'open', page: { view: 'workbench' } });
-    }
-  }, [snapshot?.enterpriseCloudActive, view]);
 
   useEffect(() => {
     setPluginNavigation(undefined);
@@ -642,6 +637,7 @@ export default function App() {
       onRefreshPlugins={() => void refreshPlugins(true)}
       onEditProfile={() => setProfileEditing(true)}
       onAddCredits={() => void run('open-personal-wallet', (api) => api.openPersonalWallet())}
+      hidePersonalCredits={Boolean(snapshot.enterpriseCloudActive)}
       homeActionsRef={setHomeActions}
       workmateActionsRef={setWorkmateActions}
       experienceTipsActionsRef={setExperienceTipsActions}
@@ -1101,7 +1097,14 @@ export default function App() {
               />
             )}
             {view === 'shortcuts' && <ShortcutsPage platform={snapshot.platform} />}
-            {view === 'usage' && !snapshot.enterpriseCloudActive && <UsagePage plugins={plugins} user={snapshot.user} />}
+            {view === 'usage' && (
+              <UsagePage
+                plugins={plugins}
+                user={snapshot.user}
+                enterpriseCloudActive={Boolean(snapshot.enterpriseCloudActive)}
+                activeOrganizationName={snapshot.activeOrganization?.name}
+              />
+            )}
               </main>
             )}
           </div>
