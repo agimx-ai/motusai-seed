@@ -131,9 +131,9 @@ function TipMetadata({ item, ranked }: { item: ExperienceTipSummary; ranked: boo
       )}
       {item.published_at && <PublicationDate date={item.published_at} locale={locale} />}
       {item.tags && item.tags.length > 0 && (
-        <span className="inline-flex min-w-0 items-center gap-1 overflow-hidden">
+        <span className="inline-flex min-w-0 items-center gap-2 overflow-hidden">
           {item.tags.slice(0, 3).map((tag) => (
-            <ExperienceTagPill key={tag.id} tag={tag} compact className="h-[18px] shrink-0 px-1.5 text-[11px] leading-none" />
+            <span key={tag.id} className="shrink-0">#{tag.name}</span>
           ))}
           {item.tags.length > 3 && (
             <span className="shrink-0 text-[11px] text-muted-foreground">+{item.tags.length - 3}</span>
