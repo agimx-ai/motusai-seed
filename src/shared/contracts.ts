@@ -147,6 +147,7 @@ export type SeedDistributionEvent =
   | { ver: 1; type: 'announcement.changed'; dist_id: string; revision: string; occurred_at: string }
   | { ver: 1; type: 'plugin.catalog.changed'; dist_id: string; revision: string; occurred_at: string }
   | { ver: 1; type: 'org.models.changed'; dist_id: string; revision: string; occurred_at: string }
+  | { ver: 1; type: 'feature.flags.changed'; dist_id: string; revision: string; occurred_at: string }
   | { ver: 1; type: 'obsidian.release.changed'; dist_id: string; revision: string; occurred_at: string }
   | { ver: 1; type: 'experience.articles.changed'; dist_id: string; revision: string; occurred_at: string }
   | {
@@ -413,6 +414,7 @@ export type SeedDebugCatalogOrganization = {
 export type SeedSnapshot = {
   announcements?: import('./announcements').SeedAnnouncement[];
   whatsNew?: SeedWhatsNewState | null;
+  featureFlags?: import('./feature-flags').FeatureFlagValues;
   appName: string;
   appVersion: string;
   platform: NodeJS.Platform;

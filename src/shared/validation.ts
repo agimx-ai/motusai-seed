@@ -57,6 +57,7 @@ export const seedDistributionEventSchema = z.discriminatedUnion('type', [
   seedDistributionEventBaseSchema.extend({ type: z.literal('announcement.changed') }),
   seedDistributionEventBaseSchema.extend({ type: z.literal('plugin.catalog.changed') }),
   seedDistributionEventBaseSchema.extend({ type: z.literal('org.models.changed') }),
+  seedDistributionEventBaseSchema.extend({ type: z.literal('feature.flags.changed') }),
   seedDistributionEventBaseSchema.extend({ type: z.literal('experience.articles.changed') }),
   seedDistributionEventBaseSchema.extend({ type: z.literal('obsidian.release.changed') }),
   seedDistributionEventBaseSchema.extend({

@@ -15,6 +15,7 @@ import { clampSidebarWidth, defaultSidebarWidth, SidebarResizeHandle } from './c
 import { Toaster, useReducedMotion } from '@motus-ai/seed-sdk/react';
 import { WindowChrome } from './components/WindowChrome';
 import { useSeed } from './hooks/use-seed';
+import { useFeatureFlag } from './hooks/useFeatureFlag';
 import { useExperienceTipCounts } from './hooks/use-experience-tip-counts';
 import { useReducedMotionPreference } from './hooks/use-reduced-motion';
 import { useTheme } from './hooks/use-theme';
@@ -111,10 +112,16 @@ export default function App() {
     { title: string; scope?: 'internal' | 'cross_org' } | undefined
   >(undefined);
   const [workmateInitialRoomId, setWorkmateInitialRoomId] = useState<string | undefined>(undefined);
+  const meetingEnabled = useFeatureFlag(snapshot?.featureFlags, 'meeting');
   useEffect(() => {
     if (view !== 'meeting') setMeetingHeader(undefined);
     if (view !== 'workmate') setWorkmateHeader(undefined);
   }, [view]);
+  useEffect(() => {
+    if (snapshot?.user && !meetingEnabled && view === 'meeting') {
+      dispatchHistory({ type: 'open', page: { view: 'home' } });
+    }
+  }, [meetingEnabled, snapshot?.user, view]);
   const navigateToTip = useCallback((tipId?: string) => {
     dispatchHistory(tipId ? { type: 'open', page: { view: 'experience-tips', tipId } } : { type: 'back-to-tips' });
   }, []);
@@ -280,7 +287,7 @@ export default function App() {
       dispatchHistory({ type: 'open', page: { view: 'plugins', pluginId: request.pluginId || undefined, query: request.query || '' } });
       if (!request.pluginId) window.setTimeout(() => pluginSearchRef.current?.focus(), 0);
     } else if (request.destination === 'meeting') {
-      dispatchHistory({ type: 'open', page: { view: 'meeting' } });
+      if (meetingEnabled) dispatchHistory({ type: 'open', page: { view: 'meeting' } });
     } else if (request.destination === 'workmate') {
       if (request.roomId) setWorkmateInitialRoomId(request.roomId);
       dispatchHistory({ type: 'open', page: { view: 'workmate' } });
@@ -304,7 +311,7 @@ export default function App() {
     } else {
       navigateToTip(request.tipId);
     }
-  }, [navigateToTip, openDiagnosticDialog, snapshot?.navigationRequest, snapshot?.user]);
+  }, [meetingEnabled, navigateToTip, openDiagnosticDialog, snapshot?.navigationRequest, snapshot?.user]);
 
   useEffect(() => {
     const query = pluginQuery.trim();
@@ -604,6 +611,7 @@ export default function App() {
           organizations={isPlatformStaff ? snapshot.catalogOrganizations : undefined}
           switchingOrganization={switchingOrganization}
           workbenchLoading={workbenchTransitioning}
+          meetingEnabled={meetingEnabled}
           meetingLive={meetingLive}
           onSelectOrganization={(organizationId) => {
             if (switchingOrganization) return;
@@ -684,7 +692,7 @@ export default function App() {
                       if (input.target === 'home') {
                         dispatchHistory({ type: 'open', page: { view: 'home' } });
                       } else if (input.target === 'meeting') {
-                        dispatchHistory({ type: 'open', page: { view: 'meeting' } });
+                        if (meetingEnabled) dispatchHistory({ type: 'open', page: { view: 'meeting' } });
                       } else if (input.target === 'plugin' && input.pluginId) {
                         dispatchHistory({
                           type: 'open',
@@ -719,7 +727,7 @@ export default function App() {
                     dispatchHistory({ type: 'open', page: { view: 'workmate' } });
                   }}
                   onOpenMeeting={() => {
-                    dispatchHistory({ type: 'open', page: { view: 'meeting' } });
+                    if (meetingEnabled) dispatchHistory({ type: 'open', page: { view: 'meeting' } });
                   }}
                 />
               </main>
@@ -736,7 +744,7 @@ export default function App() {
                 />
               </main>
             )}
-            {view === 'meeting' && (
+            {view === 'meeting' && meetingEnabled && (
               <main className="relative z-10 flex flex-1 min-h-0 min-w-0 overflow-hidden bg-[var(--seed-canvas-bg)]">
                 <MeetingPage
                   onHeaderChange={setMeetingHeader}

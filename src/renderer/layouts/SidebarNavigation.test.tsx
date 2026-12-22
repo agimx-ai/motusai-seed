@@ -705,4 +705,17 @@ describe('host-rendered plugin and workbench navigation', () => {
     expect(navigate).toHaveBeenCalledWith('workbench');
     expect(actions).toEqual([{ type: 'import', archivePath: '/tmp/demo.seedapp' }]);
   });
+
+  it('hides the meeting entry when meetingEnabled is false and renders it when true', () => {
+    const first = render(
+      <SidebarNavigation view="home" meetingEnabled={false} onNavigate={vi.fn()} onOpenPlugin={vi.fn()} />,
+    );
+    expect(first.queryByText('nav.meeting')).toBeNull();
+    first.unmount();
+
+    const second = render(
+      <SidebarNavigation view="home" meetingEnabled={true} onNavigate={vi.fn()} onOpenPlugin={vi.fn()} />,
+    );
+    expect(second.getByText('nav.meeting')).toBeTruthy();
+  });
 });

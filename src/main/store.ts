@@ -464,6 +464,21 @@ export class SeedStore {
     }
   }
 
+  async readFeatureFlagsCache(distributionId: string): Promise<string | undefined> {
+    const row = await this.getDatabase()<SettingRow>('app_settings')
+      .where({ key: `feature_flags:${distributionId}` })
+      .first('value');
+    return row?.value;
+  }
+
+  async writeFeatureFlagsCache(distributionId: string, value: string) {
+    await this.setSetting(`feature_flags:${distributionId}`, value);
+  }
+
+  async clearFeatureFlagsCache(distributionId: string) {
+    await this.getDatabase()('app_settings').where({ key: `feature_flags:${distributionId}` }).delete();
+  }
+
   async readAnnouncementIds(userId: string): Promise<string[]> {
     const prefix = `announcement_read:${userId}:`;
     const rows = await this.getDatabase()<SettingRow>('app_settings').where('key', 'like', `${prefix}%`).select('key');

@@ -36,6 +36,7 @@ type SidebarProps = {
   organizations?: SeedDebugCatalogOrganization[];
   switchingOrganization?: boolean;
   workbenchLoading?: boolean;
+  meetingEnabled?: boolean;
   meetingLive?: { status: 'recording' | 'paused'; durationMs: number } | null;
   onSelectOrganization?: (organizationId: string) => void;
   onLogout: () => void;
@@ -63,6 +64,7 @@ export function Sidebar({
   organizations,
   switchingOrganization = false,
   workbenchLoading = false,
+  meetingEnabled = true,
   meetingLive = null,
   onSelectOrganization,
   onLogout,
@@ -310,6 +312,7 @@ export function Sidebar({
               view={view}
               selectedKey={selectedNavigationKey}
               workbenchLoading={workbenchLoading || switchingOrganization}
+              meetingEnabled={meetingEnabled}
               meetingLive={meetingLive}
               onNavigate={navigate}
               onOpenPlugin={onOpenPlugin}

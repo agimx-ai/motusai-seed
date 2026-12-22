@@ -334,6 +334,10 @@ describe('generic plugin SDK brokers', () => {
         notificationPreferences: () => ({
           assistantCompletion: 'unfocused',
           assistantQuestion: true,
+          homeReminders: 'always',
+          workmateMessages: 'all',
+          workmateReceipts: true,
+          badgeEnabled: true,
           sound: 'default',
         }),
         languagePreference: () => 'en-US',

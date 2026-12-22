@@ -198,6 +198,8 @@ import { ObsidianPluginInstaller } from './system/obsidian-plugin-installer';
 import { registeredObsidianVaultPaths } from './system/obsidian-desktop';
 import { AnnouncementInbox } from './cloud/announcements';
 import { ChangelogInbox, validateChangelogExternalUrl } from './cloud/changelog';
+import { FeatureFlagsFeed } from './cloud/feature-flags';
+import { defaultFeatureFlags, type FeatureFlagKey } from '../shared/feature-flags';
 import { authorizationEndpointPermission, PluginBrowserAuthorization } from './plugins/plugin-browser-authorization';
 import { entitlementRefreshChangesRuntime, managedConfigSignature, pluginInstallNeedsReload } from './plugins/entitlement-refresh';
 import { selectDevelopmentOverrides } from './plugins/plugin-source-selection';
@@ -449,6 +451,7 @@ export class SeedRuntime {
   private readonly distributionEvents: SeedDistributionEvents;
   private readonly announcements: AnnouncementInbox;
   private readonly changelog: ChangelogInbox;
+  private readonly featureFlags: FeatureFlagsFeed;
   private readonly logUploader = new CloudDiagnosticUploader();
   private readonly creditBilling = new CreditBillingClient(this.seedCloudUrl, (rejectedToken) =>
     this.cloudAccessToken(rejectedToken),
@@ -1249,6 +1252,17 @@ export class SeedRuntime {
       (event) => void this.handleDistributionEvent(event).catch(() => undefined),
       () => void this.reconcileDistributionState().catch(() => undefined),
     );
+    this.featureFlags = new FeatureFlagsFeed({
+      userId: () => this.user?.id,
+      accessToken: () => this.cloudAccessToken().catch(() => undefined),
+      eventsUrl: async () => (await this.currentDistribution()).events_url,
+      readCache: () => this.store.readFeatureFlagsCache(buildConfig.distributionId),
+      writeCache: (value) => this.store.writeFeatureFlagsCache(buildConfig.distributionId, value),
+      clearCache: () => this.store.clearFeatureFlagsCache(buildConfig.distributionId),
+      changed: () => {
+        void this.publishSnapshot();
+      },
+    });
     this.announcements = new AnnouncementInbox({
       userId: () => this.user?.id,
       eventsUrl: async () => (await this.currentDistribution()).events_url,
@@ -1671,6 +1685,7 @@ export class SeedRuntime {
     if (storedCloudSession && Date.parse(storedCloudSession.refreshExpiresAt) > Date.now()) {
       this.user = storedCloudSession.user;
       this.authStatus = { status: 'signed_in' };
+      await this.featureFlags.loadCache();
       await this.restoreActiveOrganizationScope(storedCloudSession.user.id);
       this.watchCloudAccountEvents();
       void this.refreshWorkmateNotifications();
@@ -1754,6 +1769,7 @@ export class SeedRuntime {
         .then(() => this.updater.check().catch(() => false))
         .catch(() => undefined);
       void this.announcements.refresh();
+      void this.featureFlags.refresh();
       await this.refreshPluginCatalog({ refreshEntitlements: false }).catch(() => undefined);
       if (this.user) {
         void this.agentRuntime.call({ type: 'models.list' }).catch(() => undefined);
@@ -2066,6 +2082,7 @@ export class SeedRuntime {
       ...(this.user ? { user: this.user } : {}),
       announcements: this.user ? this.announcements.snapshot() : [],
       whatsNew: this.user ? this.changelog.snapshot() : null,
+      featureFlags: this.user ? this.featureFlags.snapshot() : defaultFeatureFlags(),
       plugins: filterRetiredCatalogPlugins(this.installedPlugins)
         .filter((plugin) => this.pluginIsAuthorized(plugin.id))
         .map((plugin) => {
@@ -2187,6 +2204,7 @@ export class SeedRuntime {
       this.watchCloudAccountEvents();
       void this.refreshWorkmateNotifications();
       void this.announcements.refresh();
+      void this.featureFlags.refresh();
       this.authStatus = { status: 'signed_in' };
       void this.currentDistribution(true)
         .then(() => this.updater.check().catch(() => false))
@@ -2273,6 +2291,7 @@ export class SeedRuntime {
     this.user = undefined;
     this.appNotifications.resetWorkmateState();
     this.announcements.clear();
+    await this.featureFlags.clear();
     this.authorizedInstalledPluginIds.clear();
     this.pluginManagedEntitlements.clear();
     this.appliedManagedSignatures.clear();
@@ -3064,6 +3083,7 @@ export class SeedRuntime {
         this.user = undefined;
         this.cloudResources.reset();
         this.announcements.clear();
+        await this.featureFlags.clear();
         this.authStatus = { status: 'signed_out' };
         this.entitlementExpiresAt = 0;
         await this.applyExpiredEntitlements();
@@ -3548,6 +3568,10 @@ export class SeedRuntime {
       this.refreshObsidianPluginVersion();
       return;
     }
+    if (event.type === 'feature.flags.changed') {
+      await this.featureFlags.refresh();
+      return;
+    }
     if (event.type === 'announcement.changed') {
       await this.announcements.refresh();
       return;
@@ -3597,7 +3621,11 @@ export class SeedRuntime {
     if (this.user) this.emit({ type: 'experience.articles.changed' });
     await this.currentDistribution(true);
     if (this.user)
-      await Promise.all([this.refreshPluginCatalog().catch(() => undefined), this.announcements.refresh()]);
+      await Promise.all([
+        this.refreshPluginCatalog().catch(() => undefined),
+        this.announcements.refresh(),
+        this.featureFlags.refresh(),
+      ]);
     await this.updater.check().catch(() => false);
   }
 
@@ -3634,6 +3662,10 @@ export class SeedRuntime {
       this.distributionEvents.configure(discovered.events_url);
     }
     return this.distribution;
+  }
+
+  isFeatureEnabled(key: FeatureFlagKey): boolean {
+    return Boolean(this.user && this.featureFlags.isEnabled(key));
   }
 
   async openWebsite() {

@@ -108,6 +108,17 @@ jobs:
               --verify-tag
           fi
 
+      - name: Generate and upload feature flags manifest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_VERSION: ${{ steps.release.outputs.version }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          node scripts/generate-feature-flags-manifest.mjs release/feature-flags.json
+          gh release upload "$RELEASE_VERSION" release/feature-flags.json --clobber
+
   sdk:
     name: Build SDK package
     needs: metadata
@@ -400,6 +411,7 @@ jobs:
           fi
           expected=(
             "motus-ai-seed-sdk-${RELEASE_VERSION}.tgz"
+            "feature-flags.json"
             "$mac_metadata"
             "MotusAI-Seed-${RELEASE_VERSION}-mac-arm64.dmg"
             "MotusAI-Seed-${RELEASE_VERSION}-mac-arm64.dmg.blockmap"
