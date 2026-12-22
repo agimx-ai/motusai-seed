@@ -832,6 +832,7 @@
     "ledgerLoading": "正在加载账单明细…",
     "ledgerEmpty": "当前筛选条件下暂无扣费明细",
     "ledgerUnavailable": "云端账单明细暂不可用，请确认已登录并升级服务端",
+    "edgeLedgerUnavailable": "组织 Edge 消费明细暂不可用，请确认已连接 Edge 且插件与服务端已更新",
     "loadMore": "加载更多",
     "tokenSummary": "输入 {{prompt}} · 输出 {{completion}}",
     "tokenCached": " · 缓存 {{cached}}",

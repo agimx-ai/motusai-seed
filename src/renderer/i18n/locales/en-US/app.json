@@ -832,6 +832,7 @@
     "ledgerLoading": "Loading charge history…",
     "ledgerEmpty": "No charges match the current filter",
     "ledgerUnavailable": "Cloud charge history is unavailable right now",
+    "edgeLedgerUnavailable": "Organization Edge usage history is unavailable right now",
     "loadMore": "Load more",
     "tokenSummary": "In {{prompt}} · Out {{completion}}",
     "tokenCached": " · Cached {{cached}}",

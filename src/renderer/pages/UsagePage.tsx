@@ -545,7 +545,7 @@ export function UsagePage({ plugins, user }: { plugins: SeedInstalledPlugin[]; u
                 </p>
               ) : recordsUnavailable ? (
                 <p className="m-0 px-4 py-6 text-center text-[12px] text-muted-foreground">
-                  {t('usage.ledgerUnavailable')}
+                  {isCny ? t('usage.edgeLedgerUnavailable') : t('usage.ledgerUnavailable')}
                 </p>
               ) : records.length === 0 ? (
                 <p className="m-0 px-4 py-6 text-center text-[12px] text-muted-foreground">{t('usage.ledgerEmpty')}</p>

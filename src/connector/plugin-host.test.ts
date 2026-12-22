@@ -529,6 +529,42 @@ describe('class-only service lifecycle', () => {
       ),
     ).resolves.toEqual({ datasetId: 'cst_resumes', recordId: 42, field: 'attachment_ref' });
   });
+
+  it('allows builtin.workbench to invoke Edge identity, usage, transcription, and web methods on workbench_cloud', async () => {
+    const methods = [
+      'get_current_user',
+      'get_ai_usage_summary',
+      'get_ai_usage_records',
+      'ai_transcription_control',
+      'ai_transcription_relay',
+      'ai_web_search',
+      'ai_web_read',
+    ];
+    const plugin = await fixture('edge-usage', undefined, [
+      {
+        id: 'workbench_cloud',
+        version: 1,
+        methods: methods.map((name) => ({ name, risk: 'read' as const })),
+      },
+    ]);
+    const { host } = runtime();
+    await host.start([plugin]);
+
+    for (const method of methods) {
+      await expect(
+        host.invokeConsumedByPackage(
+          'builtin.workbench',
+          {
+            provider_plugin_id: plugin.package_id,
+            capability: 'workbench_cloud',
+            method,
+            arguments: { method },
+          },
+          ['builtin.workbench'],
+        ),
+      ).resolves.toEqual({ method });
+    }
+  });
 });
 
 describe('code-registered public contracts', () => {
