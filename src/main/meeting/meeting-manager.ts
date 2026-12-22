@@ -1307,6 +1307,22 @@ export class MeetingManager {
         };
       }
       if (method === 'POST' && path === '/start') {
+        const active = this.activeMeetingId ? this.meetingStore.get(this.activeMeetingId) : null;
+        if (active && ['recording', 'paused'].includes(active.meeting.status)) {
+          this.overlayWindow.updateState({
+            visible: !this.isMainWindowForeground(),
+            readyPrompt: false,
+            ...this.resolveAppearance(),
+            meetingId: active.meeting.id,
+            title: active.meeting.title,
+            status: active.meeting.status,
+            source: active.meeting.source,
+            durationMs: this.activeSession?.elapsedMs() ?? active.meeting.duration_ms,
+            audioLevel: this.audioLevel,
+          });
+          this.broadcastOverlay();
+          return { status: 200, body: { ok: true, already_active: true, meeting: active.meeting } };
+        }
         const source =
           payload.source === 'microphone' || payload.source === 'system' || payload.source === 'mixed'
             ? payload.source
