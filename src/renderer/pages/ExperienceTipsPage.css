@@ -182,6 +182,10 @@ button.experience-row:focus-visible {
   white-space: pre-wrap;
 }
 
+.experience-article-layout {
+  width: 100%;
+}
+
 .experience-article {
   width: 100%;
   max-width: 46rem;
@@ -190,8 +194,28 @@ button.experience-row:focus-visible {
   overflow-wrap: anywhere;
 }
 
+@media (min-width: 1080px) {
+  .experience-article-layout.has-toc {
+    display: grid;
+    grid-template-columns: minmax(0, 46rem) 13.5rem;
+    justify-content: center;
+    align-items: start;
+    gap: 2.5rem;
+  }
+
+  .experience-article-layout.has-toc .experience-article {
+    margin-inline: 0;
+  }
+
+  .experience-article-layout.has-toc .experience-article-byline-action {
+    display: none;
+  }
+}
+
 .experience-article-header {
-  margin-block-end: 1.5rem;
+  margin-block-end: 2.25rem;
+  padding-block-end: 1.25rem;
+  border-block-end: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
 }
 
 .experience-article-title {
@@ -199,10 +223,6 @@ button.experience-row:focus-visible {
   font-size: clamp(var(--text-2xl), 3vw, var(--text-3xl));
   font-weight: var(--font-weight-bold);
   line-height: 1.25;
-}
-
-.experience-article-body {
-  padding-block-start: 1rem;
 }
 
 .experience-article-byline {
@@ -275,68 +295,51 @@ button.experience-row:focus-visible {
   font-size: .8rem;
 }
 
-.experience-reader-stack {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-}
-
-.experience-reader {
-  position: relative;
-  display: inline-flex;
-  border-radius: 50%;
-}
-
-.experience-reader + :is(.experience-reader, .experience-reader-more) {
-  margin-inline-start: -.5rem;
-}
-
-.experience-reader-avatar {
+.experience-author-avatar {
   display: grid;
   flex: none;
   place-items: center;
-  inline-size: 1.75rem;
-  block-size: 1.75rem;
+  inline-size: 1.5rem;
+  block-size: 1.5rem;
   overflow: hidden;
-  border: 2px solid var(--background);
   border-radius: 50%;
   background: var(--muted);
   color: var(--foreground);
   font-size: var(--text-xs);
 }
 
-.experience-reader-more {
-  position: relative;
-  grid-template-columns: minmax(0, 1fr);
+.experience-comment-editor .ProseMirror p.is-editor-empty:first-child::before {
+  content: attr(data-placeholder);
+  float: left;
+  height: 0;
   color: var(--muted-foreground);
-  font-size: calc(var(--text-xs) * 5 / 6);
-}
-
-.experience-reader-count {
-  inline-size: max-content;
-  font-variant-numeric: tabular-nums;
-  line-height: 1;
-  white-space: nowrap;
-}
-
-.experience-reader-tooltip {
-  position: absolute;
-  z-index: 1;
-  inset-block-end: calc(100% + .375rem);
-  inset-inline-start: 50%;
-  translate: -50%;
   pointer-events: none;
 }
 
-.experience-reader-tooltip-label {
-  display: block;
-  inline-size: max-content;
-  max-inline-size: min(10rem, 35vw);
-  padding: .25rem .5rem;
-  overflow-wrap: anywhere;
-  border-radius: calc(var(--radius) - 2px);
-  background: var(--foreground);
-  color: var(--background);
-  box-shadow: var(--overlay-shadow);
-  text-align: center;
+.experience-comment-editor .ProseMirror p {
+  margin: 0;
+}
+
+.experience-comment-editor .ProseMirror ul {
+  margin: 0.25rem 0;
+  padding-inline-start: 1.25rem;
+  list-style-type: disc;
+}
+
+.experience-comment-editor .ProseMirror code {
+  border-radius: 0.25rem;
+  background: var(--muted);
+  padding: 0.1rem 0.25rem;
+  font-size: 0.85em;
+}
+
+.experience-comment-mention {
+  display: inline;
+  padding: 0.0625rem 0.25rem;
+  border-radius: calc(var(--radius) - 4px);
+  background: color-mix(in srgb, var(--primary) 12%, transparent);
+  color: var(--primary);
+  font-weight: 500;
+  white-space: nowrap;
+  box-decoration-break: clone;
 }

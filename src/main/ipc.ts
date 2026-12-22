@@ -8,7 +8,17 @@ import {
   terminalLogUploadRangeSchema,
   workbenchAttachmentSchema,
 } from '../shared/validation';
-import { experienceTipLikeSchema, experienceTipReadSchema, experienceTipRemovalSchema, experienceTipSourceSchema } from '../shared/experience-tips';
+import {
+  experienceCommentCreateSchema,
+  experienceCommentDeleteSchema,
+  experienceCommentImageMaxBytes,
+  experienceCommentImageTypes,
+  experienceCommentReactionToggleSchema,
+  experienceTipLikeSchema,
+  experienceTipReadSchema,
+  experienceTipRemovalSchema,
+  experienceTipSourceSchema,
+} from '../shared/experience-tips';
 import { WORKBENCH_COPILOT_MAX_INSTRUCTIONS_CHARS } from '@motus-ai/seed-sdk/workbench/contracts';
 import { ipcChannels } from '../shared/contracts';
 import { macOsPrivacySettingsUrl } from '../shared/os-file-permission';
@@ -62,6 +72,17 @@ export function registerIpc(runtime: SeedRuntime) {
   handle(ipcChannels.readExperienceTips, (_event, input) => runtime.readExperienceTips(experienceTipReadSchema.parse(input)));
   handle(ipcChannels.recordExperienceTipShare, (_event, tipId) => runtime.recordExperienceTipShare(z.uuid().parse(tipId)));
   handle(ipcChannels.setExperienceTipLike, (_event, input) => runtime.setExperienceTipLike(experienceTipLikeSchema.parse(input)));
+  handle(ipcChannels.createExperienceTipComment, (_event, input) => runtime.createExperienceTipComment(experienceCommentCreateSchema.parse(input)));
+  handle(ipcChannels.uploadExperienceTipCommentImage, (_event, input) => {
+    const parsed = z.strictObject({
+      tipId: z.uuid(),
+      mimeType: z.enum(experienceCommentImageTypes),
+      bytes: z.instanceof(Uint8Array).refine((value) => value.byteLength > 0 && value.byteLength <= experienceCommentImageMaxBytes),
+    }).parse(input);
+    return runtime.uploadExperienceTipCommentImage(parsed);
+  });
+  handle(ipcChannels.toggleExperienceTipCommentReaction, (_event, input) => runtime.toggleExperienceTipCommentReaction(experienceCommentReactionToggleSchema.parse(input)));
+  handle(ipcChannels.deleteExperienceTipComment, (_event, input) => runtime.deleteExperienceTipComment(experienceCommentDeleteSchema.parse(input)));
   handle(ipcChannels.removeExperienceTip, (_event, input) => runtime.removeExperienceTip(experienceTipRemovalSchema.parse(input)));
   handle(ipcChannels.openExperienceTipSource, (_event, input) => runtime.openExperienceTipSource(experienceTipSourceSchema.parse(input)));
   handle(ipcChannels.personalCreditWallet, () => runtime.personalCreditWallet());

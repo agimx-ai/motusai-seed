@@ -11,15 +11,17 @@ import {
   restrictedMarkdownMedia,
 } from '@motus-ai/seed-sdk/reader';
 import type { ExperienceTipArticle } from '../../shared/experience-tips';
+import type { ExperienceTocItem } from '../components/ExperienceArticleToc';
 
 const wordSegmenter = new Intl.Segmenter(undefined, { granularity: 'word' });
 const wordsPerMinute = 200;
 
-export function ExperienceMarkdown({ article, dark, onReadingMinutes, onImageError }: {
+export function ExperienceMarkdown({ article, dark, onReadingMinutes, onImageError, onHeadingsChange }: {
   article: ExperienceTipArticle;
   dark: boolean;
   onReadingMinutes: (minutes: number) => void;
   onImageError: () => void;
+  onHeadingsChange?: (headings: ExperienceTocItem[]) => void;
 }) {
   const { t } = useTranslation();
   const [root, setRoot] = useState<ShadowRoot>();
@@ -48,6 +50,20 @@ export function ExperienceMarkdown({ article, dark, onReadingMinutes, onImageErr
           }
         }
         onReadingMinutes(Math.ceil(words / wordsPerMinute));
+
+        const headings: ExperienceTocItem[] = [];
+        Array.from(markdownBody.querySelectorAll<HTMLElement>('h1, h2, h3, h4')).forEach((heading, index) => {
+          const label = (heading.innerText ?? heading.textContent ?? '').trim();
+          if (!label) return;
+          const depth = Number(heading.tagName[1]);
+          headings.push({
+            id: `experience-heading-${index}`,
+            label,
+            depth: Number.isFinite(depth) ? depth : 2,
+            element: heading,
+          });
+        });
+        onHeadingsChange?.(headings);
 
         const approvedUrls = new Set(images.values());
         const previewable = Array.from(markdownBody.querySelectorAll('img')).filter((image) =>
@@ -78,6 +94,7 @@ export function ExperienceMarkdown({ article, dark, onReadingMinutes, onImageErr
         markdownBody.addEventListener('click', open);
         markdownBody.addEventListener('keydown', open);
         return () => {
+          onHeadingsChange?.([]);
           for (const scroller of tableScrollers) scroller.replaceWith(...scroller.childNodes);
           markdownBody.removeEventListener('click', open);
           markdownBody.removeEventListener('keydown', open);
@@ -90,7 +107,7 @@ export function ExperienceMarkdown({ article, dark, onReadingMinutes, onImageErr
         };
       },
     }, dark);
-  }, [article.id, article.images, dark, onReadingMinutes, t]);
+  }, [article.id, article.images, dark, onHeadingsChange, onReadingMinutes, t]);
   const body = useMemo(() => <MarkdownRenderer markdown={article.body} plugins={plugins} />, [article.body, plugins]);
 
   return (
@@ -99,7 +116,7 @@ export function ExperienceMarkdown({ article, dark, onReadingMinutes, onImageErr
         <>
           <style>{`
             :where(.markdown-body, .markdown-body *) { box-sizing: border-box; margin: 0; padding: 0; border: 0 solid; }
-            :where(.markdown-body h1, .markdown-body h2, .markdown-body h3, .markdown-body h4, .markdown-body h5, .markdown-body h6) { font: inherit; }
+            :where(.markdown-body h1, .markdown-body h2, .markdown-body h3, .markdown-body h4, .markdown-body h5, .markdown-body h6) { font: inherit; scroll-margin-top: 1.5rem; }
             :where(.markdown-body img) { display: block; max-width: 100%; height: auto; }
             .markdown-body img[role="button"] { cursor: zoom-in; }
             .markdown-body img[role="button"]:focus-visible { outline: 2px solid var(--color-info, Highlight); outline-offset: 3px; }
@@ -110,6 +127,7 @@ export function ExperienceMarkdown({ article, dark, onReadingMinutes, onImageErr
             :where(.markdown-body table) { border-collapse: collapse; }
             ${embeddedArticleStyles(theme, dark)}
             .markdown-body { max-inline-size: 100%; margin-inline: 0; padding-inline: 0; padding-block-end: 0; overflow-wrap: anywhere; }
+            .markdown-body > :first-child { margin-top: 0; padding-top: 0; }
             .markdown-body pre, .experience-table-scroll { overflow-x: auto; }
           `}</style>
           <div onErrorCapture={onImageError}>

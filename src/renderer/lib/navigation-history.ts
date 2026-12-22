@@ -1,10 +1,11 @@
+import type { ExperienceTagTarget } from '../../shared/experience-tips';
 import type { PluginSettingsTarget, PluginSidebarRoute } from '../features/plugins/plugin-sidebar';
 import { isSettingsView, type View } from './display';
 
 export type AppPage = (
   | { view: 'plugin-view'; pluginRoute: PluginSidebarRoute }
   | { view: 'plugins'; pluginId?: string; settingsTarget?: PluginSettingsTarget }
-  | { view: 'experience-tips'; tipId?: string }
+  | { view: 'experience-tips'; tipId?: string; tagId?: string; featureTarget?: ExperienceTagTarget }
   | { view: Exclude<View, 'plugin-view' | 'plugins' | 'experience-tips'> }
 ) & { query?: string };
 
@@ -36,7 +37,12 @@ function samePage(current: AppPage, next: AppPage) {
     return current.pluginId === next.pluginId && current.settingsTarget === next.settingsTarget;
   }
   if (current.view === 'experience-tips' && next.view === 'experience-tips') {
-    return current.tipId === next.tipId;
+    return (
+      current.tipId === next.tipId &&
+      current.tagId === next.tagId &&
+      current.featureTarget?.type === next.featureTarget?.type &&
+      current.featureTarget?.id === next.featureTarget?.id
+    );
   }
   if (current.view === 'plugin-view' && next.view === 'plugin-view') {
     return current.pluginRoute.key === next.pluginRoute.key && current.pluginRoute.view === next.pluginRoute.view

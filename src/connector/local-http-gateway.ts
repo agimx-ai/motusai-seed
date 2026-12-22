@@ -603,7 +603,7 @@ export class SeedLocalHttpGateway {
       : request.method;
     const path = url.pathname.slice(experienceTipsLocalPath.length);
     const submission = /^\/submissions\/([\da-f-]{36})\/([\da-f-]{36})\/submit$/i.exec(path);
-    const valid = (method === 'GET' && (path === '/status' || path === '/account' || path === '/themes'))
+    const valid = (method === 'GET' && (path === '/status' || path === '/account' || path === '/themes' || path === '/tags'))
       || (method === 'POST' && (path === '/clients/authorize' || path === '/prepare' || path === '/edit-context' || submission));
     if (!valid) return this.writeResponse(request, response, failure(404, 'not_found', 'Route was not found.'), origin);
 
@@ -643,7 +643,7 @@ export class SeedLocalHttpGateway {
     const operation = submission ? { kind: 'submit', tipId: submission[1], versionId: submission[2], body }
       : path === '/prepare' ? { kind: 'prepare', body }
       : path === '/edit-context' ? { kind: 'edit-context', body }
-      : { kind: path === '/themes' ? 'themes' : 'account' };
+      : { kind: path === '/themes' ? 'themes' : path === '/tags' ? 'tags' : 'account' };
     const result = await this.runtime.invoke_host('seed.experience-tips.request', { token, request: operation }) as ExperienceTipResult;
     return this.writeResponse(request, response, result.ok ? json(200, result.value)
       : failure(result.status, result.code, result.message), origin);

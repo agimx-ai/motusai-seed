@@ -2,6 +2,10 @@ import { prefersReducedMotion, toast } from '@motus-ai/seed-sdk';
 import {
   Badge,
   Button,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuRoot,
+  DropdownMenuTrigger,
   EmptyState,
   SearchInput,
   Skeleton,
@@ -10,20 +14,40 @@ import {
   TabsList,
   TabsTrigger,
 } from '@motus-ai/seed-sdk/react';
-import { ChevronRight, Clock, Eye, Forward, Loader2, MoreHorizontal, Pencil, Pin, ThumbsUp, Trash2, Undo2 } from 'lucide-react';
-import { useCallback, useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState } from 'react';
+import { ArrowUpDown, ArrowUpRight, ChevronDown, ChevronRight, Clock, Eye, Forward, Loader2, MoreHorizontal, Pencil, Pin, ThumbsUp, Trash2, Undo2, X } from 'lucide-react';
+import { useCallback, useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
-import { experienceTipSearchLimit, type ExperienceTipActivityTab, type ExperienceTipArticle, type ExperienceTipCounts, type ExperienceTipRead, type ExperienceTipRemoval, type ExperienceTipSort, type ExperienceTipSummary } from '../../shared/experience-tips';
+import {
+  experienceTipSearchLimit,
+  type ExperienceTag,
+  type ExperienceTagTarget,
+  type ExperienceTipActivityTab,
+  type ExperienceTipArticle,
+  type ExperienceTipCounts,
+  type ExperienceTipRead,
+  type ExperienceTipRemoval,
+  type ExperienceTipScope,
+  type ExperienceTipSort,
+  type ExperienceTipSummary,
+} from '../../shared/experience-tips';
+import { ExperienceFeatureIcon, ExperienceTagPill } from '../components/ExperienceTagPill';
 import { NavigationCount } from '../components/NavigationCount';
 import { ExperienceMarkdown } from './ExperienceMarkdown';
-import { ExperienceRecentReaders } from './ExperienceRecentReaders';
 import { ConfirmDialog } from '../components/ConfirmDialog';
+import {
+  ExperienceArticleTocInline,
+  ExperienceArticleTocRail,
+  useArticleScrollSpy,
+  type ExperienceTocItem,
+} from '../components/ExperienceArticleToc';
+import { ExperienceCommentBox } from '../components/experience-comments/ExperienceCommentBox';
 import { HeaderActionButton, HeaderRefreshButton } from '../components/HeaderActionButton';
 import { UserAvatar } from '../components/UserAvatar';
 import { useSeedI18n } from '../i18n';
 import { formatPublicationDate } from '../lib/display';
 import { userFacingErrorMessage } from '../lib/errors';
+import { scheduleRevealIntoView } from '../lib/reveal-into-view';
 import './ExperienceTipsPage.css';
 
 const minimumSkeletonDurationMs = 250;
@@ -106,6 +130,16 @@ function TipMetadata({ item, ranked }: { item: ExperienceTipSummary; ranked: boo
         </span>
       )}
       {item.published_at && <PublicationDate date={item.published_at} locale={locale} />}
+      {item.tags && item.tags.length > 0 && (
+        <span className="inline-flex min-w-0 items-center gap-1 overflow-hidden">
+          {item.tags.slice(0, 3).map((tag) => (
+            <ExperienceTagPill key={tag.id} tag={tag} compact className="h-[18px] shrink-0 px-1.5 text-[11px] leading-none" />
+          ))}
+          {item.tags.length > 3 && (
+            <span className="shrink-0 text-[11px] text-muted-foreground">+{item.tags.length - 3}</span>
+          )}
+        </span>
+      )}
     </small>
   );
 }
@@ -205,7 +239,14 @@ function SubmissionReviewNotes({ notes, latest }: { notes?: readonly string[]; l
   );
 
   return latest ? feedback : (
-    <details className="group">
+    <details
+      className="group"
+      onToggle={(event) => {
+        if (event.currentTarget.open) {
+          scheduleRevealIntoView(event.currentTarget, { margin: 24 });
+        }
+      }}
+    >
       <summary className="inline-flex w-fit cursor-pointer list-none items-center gap-1 rounded-sm text-xs text-muted-foreground hover:text-foreground focus-visible:outline-none [&::-webkit-details-marker]:hidden">
         <ChevronRight size={13} className="shrink-0 group-open:rotate-90" aria-hidden="true" />
         {t('experienceTips.reviewNotes')}
@@ -294,11 +335,19 @@ function SubmissionActions({ item, action, onSelect }: {
 
 type TipEngagement = Pick<ExperienceTipSummary, 'view_count' | 'like_count' | 'liked'>;
 
-function ArticlePage({ id, title, dark, onEngagementChange }: {
+function featureOpenLabel(t: (key: string) => string, target: ExperienceTagTarget) {
+  if (target.type === 'plugin') return t('experienceTips.tags.openPlugin');
+  if (target.type === 'workbench') return t('experienceTips.tags.openWorkbench');
+  return t('experienceTips.tags.openFeature');
+}
+
+function ArticlePage({ id, title, dark, onEngagementChange, onSelectTag, onOpenFeature }: {
   id: string;
   title?: string;
   dark: boolean;
   onEngagementChange: (id: string, engagement: TipEngagement) => void;
+  onSelectTag?: (tag: ExperienceTag) => void;
+  onOpenFeature?: (target: ExperienceTagTarget) => void;
 }) {
   const { t } = useTranslation();
   const { locale } = useSeedI18n();
@@ -310,7 +359,31 @@ function ArticlePage({ id, title, dark, onEngagementChange }: {
   const [liking, setLiking] = useState(false);
   const [likeFailed, setLikeFailed] = useState(false);
   const [showLikeSpark, setShowLikeSpark] = useState(false);
+  const [markdownHeadings, setMarkdownHeadings] = useState<ExperienceTocItem[]>([]);
+  const [commentsElement, setCommentsElement] = useState<HTMLDivElement | null>(null);
+  const [commentCount, setCommentCount] = useState<number>();
+  const [articleElement, setArticleElement] = useState<HTMLElement | null>(null);
   const heading = useRef<HTMLHeadingElement>(null);
+  const handleHeadingsChange = useCallback((next: ExperienceTocItem[]) => {
+    setMarkdownHeadings(next);
+  }, []);
+  const tocItems = useMemo<ExperienceTocItem[]>(() => {
+    if (markdownHeadings.length < 2) return [];
+    const minDepth = Math.min(...markdownHeadings.map((item) => item.depth));
+    return article?.comments_enabled && commentsElement
+      ? [
+          ...markdownHeadings,
+          {
+            id: 'experience-comments',
+            label: t('experienceTips.comments.title'),
+            depth: minDepth,
+            element: commentsElement,
+          },
+        ]
+      : markdownHeadings;
+  }, [markdownHeadings, article?.comments_enabled, commentsElement, t]);
+  const { activeId, showBackToTop, scrollToItem, scrollToTop } = useArticleScrollSpy(tocItems, articleElement);
+  const hasToc = tocItems.length >= 2;
   useEffect(() => {
     const controller = new AbortController();
     setError(false);
@@ -394,67 +467,149 @@ function ArticlePage({ id, title, dark, onEngagementChange }: {
   return (
     <>
       {article ? (
-        <article className="experience-article seed-selectable-text">
-          <header className="experience-article-header">
-            <h1 ref={heading} tabIndex={-1} className="experience-article-title">{article.title}</h1>
-            <div className="experience-meta experience-article-byline">
-              <span className="experience-metric">
-                {article.author_avatar_url && (
-                  <UserAvatar name={article.author} imageUrl={article.author_avatar_url}
-                    className="experience-reader-avatar" />
-                )}
-                <span>{article.author}</span>
-              </span>
-              {article.published_at && <PublicationDate date={article.published_at} locale={locale} />}
-              {readingMinutes > 0 && (
+        <div className={hasToc ? 'experience-article-layout has-toc' : 'experience-article-layout'}>
+          <article ref={setArticleElement} className="experience-article seed-selectable-text">
+            <header className="experience-article-header">
+              <h1 ref={heading} tabIndex={-1} className="experience-article-title">{article.title}</h1>
+              <div className="experience-meta experience-article-byline">
                 <span className="experience-metric">
-                  <Clock size={14} aria-hidden="true" />
-                  {t('experienceTips.readingTime', { count: readingMinutes })}
-                </span>
-              )}
-              {article.view_count !== undefined && (
-                <ExperienceRecentReaders readers={article.recent_readers ?? []} viewCount={article.view_count} />
-              )}
-              {article.liked !== undefined && (
-                <button
-                  type="button"
-                  className="experience-metric experience-article-action experience-like"
-                  aria-pressed={article.liked}
-                  aria-disabled={liking || undefined}
-                  onClick={() => void toggleLike()}
-                >
-                  <span className="experience-like-icon" aria-hidden="true">
-                    <ThumbsUp size={14} />
-                    {showLikeSpark && (
-                      <span className="experience-like-spark" onAnimationEnd={() => setShowLikeSpark(false)}>
-                        {likeSparkAngles.map((angle) => <span key={angle} style={{ rotate: `${angle}deg` }} />)}
-                      </span>
-                    )}
-                  </span>
-                  <span className="sr-only">{t('experienceTips.like')}</span>
-                  {article.like_count !== undefined && (
-                    <>
-                      <span aria-hidden="true">{new Intl.NumberFormat(locale).format(article.like_count)}</span>
-                      <span className="sr-only">{t('experienceTips.likeCount', { count: article.like_count })}</span>
-                    </>
+                  {article.author_avatar_url && (
+                    <UserAvatar name={article.author} imageUrl={article.author_avatar_url}
+                      className="experience-author-avatar" />
                   )}
-                </button>
+                  <span>{article.author}</span>
+                </span>
+                {article.published_at && <PublicationDate date={article.published_at} locale={locale} />}
+                {readingMinutes > 0 && (
+                  <span className="experience-metric">
+                    <Clock size={14} aria-hidden="true" />
+                    {t('experienceTips.readingTime', { count: readingMinutes })}
+                  </span>
+                )}
+                {article.view_count !== undefined && <TipViewCount count={article.view_count} />}
+                {article.liked !== undefined && (
+                  <button
+                    type="button"
+                    className="experience-metric experience-article-action experience-article-byline-action experience-like"
+                    aria-pressed={article.liked}
+                    aria-disabled={liking || undefined}
+                    onClick={() => void toggleLike()}
+                  >
+                    <span className="experience-like-icon" aria-hidden="true">
+                      <ThumbsUp size={14} />
+                      {showLikeSpark && (
+                        <span className="experience-like-spark" onAnimationEnd={() => setShowLikeSpark(false)}>
+                          {likeSparkAngles.map((angle) => <span key={angle} style={{ rotate: `${angle}deg` }} />)}
+                        </span>
+                      )}
+                    </span>
+                    <span className="sr-only">{t('experienceTips.like')}</span>
+                    {article.like_count !== undefined && (
+                      <>
+                        <span aria-hidden="true">{new Intl.NumberFormat(locale).format(article.like_count)}</span>
+                        <span className="sr-only">{t('experienceTips.likeCount', { count: article.like_count })}</span>
+                      </>
+                    )}
+                  </button>
+                )}
+                {!error && article.visibility !== 'organization' && (
+                  <button type="button" className="experience-metric experience-article-action experience-article-byline-action"
+                    aria-label={shareCount === undefined
+                      ? t('experienceTips.share')
+                      : t('experienceTips.shareWithCount', { count: shareCount })}
+                    onClick={() => void shareTip()}>
+                    <Forward size={14} aria-hidden="true" />
+                    {shareCount}
+                  </button>
+                )}
+                {article.visibility === 'organization' && (
+                  <Badge variant="outline" className="h-5 rounded-full border-border bg-background px-1.5 text-[10px] font-normal text-muted-foreground shadow-none">
+                    {t('experienceTips.visibility.organization')}
+                  </Badge>
+                )}
+              </div>
+              {article.tags && article.tags.length > 0 && (
+                <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+                  {article.tags.map((tag) => (
+                    <span key={tag.id} className="inline-flex items-center gap-1">
+                      <ExperienceTagPill
+                        tag={tag}
+                        onClick={onSelectTag ? () => onSelectTag(tag) : undefined}
+                      />
+                      {tag.target && onOpenFeature && (
+                        <button
+                          type="button"
+                          title={featureOpenLabel(t, tag.target)}
+                          aria-label={`${featureOpenLabel(t, tag.target)}: ${tag.name}`}
+                          className="inline-flex size-6 cursor-pointer items-center justify-center rounded-full border border-border bg-background text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+                          onClick={() => onOpenFeature(tag.target!)}
+                        >
+                          <ArrowUpRight className="size-3" aria-hidden="true" />
+                        </button>
+                      )}
+                    </span>
+                  ))}
+                </div>
               )}
-              {!error && (
-                <button type="button" className="experience-metric experience-article-action"
-                  aria-label={shareCount === undefined
-                    ? t('experienceTips.share')
-                    : t('experienceTips.shareWithCount', { count: shareCount })}
-                  onClick={() => void shareTip()}>
-                  <Forward size={14} aria-hidden="true" />
-                  {shareCount}
-                </button>
-              )}
-            </div>
-            {likeFailed && <p className="experience-message" role="alert">{t('experienceTips.likeFailed')}</p>}
-          </header>
-          <ExperienceMarkdown article={article} dark={dark} onReadingMinutes={setReadingMinutes} onImageError={() => setImageFailed(true)} />
-        </article>
+              {likeFailed && <p className="experience-message" role="alert">{t('experienceTips.likeFailed')}</p>}
+            </header>
+            {hasToc && (
+              <ExperienceArticleTocInline
+                items={tocItems}
+                activeId={activeId}
+                onSelect={scrollToItem}
+              />
+            )}
+            <ExperienceMarkdown
+              article={article}
+              dark={dark}
+              onReadingMinutes={setReadingMinutes}
+              onImageError={() => setImageFailed(true)}
+              onHeadingsChange={handleHeadingsChange}
+            />
+            {article.comments_enabled && (
+              <div ref={setCommentsElement} className="scroll-mt-6">
+                <ExperienceCommentBox tipId={article.tip_id} onCountChange={setCommentCount} />
+              </div>
+            )}
+          </article>
+          {hasToc && (
+            <ExperienceArticleTocRail
+              items={tocItems}
+              activeId={activeId}
+              showBackToTop={showBackToTop}
+              onSelect={scrollToItem}
+              onScrollToTop={scrollToTop}
+              actions={{
+                ...(article.liked !== undefined
+                  ? {
+                      liked: article.liked,
+                      likeCount: article.like_count,
+                      liking,
+                      onToggleLike: () => void toggleLike(),
+                    }
+                  : {}),
+                ...(article.comments_enabled && commentsElement
+                  ? {
+                      commentCount,
+                      onJumpToComments: () =>
+                        commentsElement.scrollIntoView({
+                          behavior: prefersReducedMotion() ? 'auto' : 'smooth',
+                          block: 'start',
+                        }),
+                    }
+                  : {}),
+                ...(!error && article.visibility !== 'organization'
+                  ? {
+                      shareCount: article.share_count,
+                      onShare: () => void shareTip(),
+                    }
+                  : {}),
+              }}
+              className="mt-6"
+            />
+          )}
+        </div>
       ) : (
         <div role="status" aria-label={t('experienceTips.loading')}>
           <div className="experience-article" aria-hidden="true">
@@ -493,7 +648,20 @@ function ArticlePage({ id, title, dark, onEngagementChange }: {
   );
 }
 
-export function ExperienceTipsPage({ actionsContainer, onArticleChange, articleId, onArticleNavigate, dark, counts, onRefreshCounts, onViewActivity }: {
+export function ExperienceTipsPage({
+  actionsContainer,
+  onArticleChange,
+  articleId,
+  tagId,
+  featureTarget,
+  onFilterChange,
+  onOpenFeature,
+  onArticleNavigate,
+  dark,
+  counts,
+  onRefreshCounts,
+  onViewActivity,
+}: {
   actionsContainer: HTMLDivElement | null;
   dark: boolean;
   counts?: ExperienceTipCounts;
@@ -501,16 +669,73 @@ export function ExperienceTipsPage({ actionsContainer, onArticleChange, articleI
   onViewActivity: (tab: ExperienceTipActivityTab) => void;
   onArticleChange: (article: { onBack: () => void } | undefined) => void;
   articleId?: string | undefined;
+  tagId?: string | undefined;
+  featureTarget?: ExperienceTagTarget | undefined;
+  onFilterChange?: (filter: { tagId?: string; featureTarget?: ExperienceTagTarget } | null) => void;
+  onOpenFeature?: (target: ExperienceTagTarget) => void;
   onArticleNavigate: (tipId?: string) => void;
 }) {
   const { t } = useTranslation();
   const { locale } = useSeedI18n();
   const [kind, setKind] = useState<ExperienceTipActivityTab>('articles');
   const [sort, setSort] = useState<ExperienceTipSort>('latest');
+  const [scope, setScope] = useState<ExperienceTipScope>('all');
+  const [localTagId, setLocalTagId] = useState<string | undefined>(tagId);
+  const [localFeatureTarget, setLocalFeatureTarget] = useState<ExperienceTagTarget | undefined>(featureTarget);
+  const [availableTags, setAvailableTags] = useState<ExperienceTag[]>([]);
+  const [organization, setOrganization] = useState<{ id: string; name: string } | null>(null);
   const [searchInput, setSearchInput] = useState('');
   const [query, setQuery] = useState('');
   const [composingSearch, setComposingSearch] = useState(false);
   const [items, setItems] = useState<ExperienceTipSummary[]>([]);
+
+  const activeTagId = onFilterChange ? tagId : localTagId;
+  const activeFeatureTarget = onFilterChange ? featureTarget : localFeatureTarget;
+
+  const applyTagFilter = useCallback(
+    (next: { tagId?: string; featureTarget?: ExperienceTagTarget } | null) => {
+      if (onFilterChange) {
+        onFilterChange(next);
+      } else {
+        setLocalTagId(next?.tagId);
+        setLocalFeatureTarget(next?.featureTarget);
+      }
+      setKind('articles');
+    },
+    [onFilterChange],
+  );
+
+  const loadTags = useCallback(async () => {
+    try {
+      const response = await window.motusSeed.readExperienceTips({ kind: 'tags', scope });
+      if ('feature_candidates' in response) {
+        setAvailableTags(response.items);
+      }
+    } catch {
+      // Tags are optional enhancements; ignore failures silently so articles remain usable.
+    }
+  }, [scope]);
+
+  useEffect(() => {
+    void loadTags();
+  }, [loadTags]);
+
+  const activeTag = useMemo(() => {
+    if (activeTagId) return availableTags.find((item) => item.id === activeTagId);
+    if (activeFeatureTarget) {
+      return availableTags.find(
+        (item) =>
+          item.target?.type === activeFeatureTarget.type && item.target?.id === activeFeatureTarget.id,
+      );
+    }
+    return undefined;
+  }, [activeFeatureTarget, activeTagId, availableTags]);
+
+  const filterBarTags = useMemo(() => {
+    return availableTags.filter(
+      (tag) => tag.pinned || (tag.tip_count ?? 0) > 0 || tag.id === activeTag?.id,
+    );
+  }, [availableTags, activeTag?.id]);
   const updateEngagement = useCallback((tipId: string, engagement: TipEngagement) => {
     if (Object.values(engagement).every((value) => value === undefined)) return;
     setItems((current) => current.map((item) => item.tip_id === tipId ? { ...item, ...engagement } : item));
@@ -580,14 +805,26 @@ export function ExperienceTipsPage({ actionsContainer, onArticleChange, articleI
       let nextCursor = before;
       let fetchedPages = 0;
       do {
-        const filters = { ...(nextCursor ? { before: nextCursor } : {}), ...(query ? { query } : {}) };
+        const filters = {
+          ...(nextCursor ? { before: nextCursor } : {}),
+          ...(query ? { query } : {}),
+          ...(kind === 'articles' && scope !== 'all' ? { scope } : {}),
+          ...(kind === 'articles' && activeTagId ? { tagId: activeTagId } : {}),
+          ...(kind === 'articles' && !activeTagId && activeFeatureTarget
+            ? { targetType: activeFeatureTarget.type, targetId: activeFeatureTarget.id }
+            : {}),
+        };
         const page = await readExperienceTips(
           kind === 'articles' ? { kind, sort, ...filters } : { kind, ...filters },
           controller.signal,
           !items.length,
         );
         if (controller.signal.aborted) return;
-        if (!('items' in page)) throw new Error('The list is unavailable.');
+        if (!('next_cursor' in page)) throw new Error('The list is unavailable.');
+        if (kind === 'articles' && page.organization !== undefined) {
+          setOrganization(page.organization);
+          if (!page.organization && scope !== 'all') setScope('all');
+        }
         refreshed.push(...page.items);
         nextCursor = page.next_cursor;
         fetchedPages++;
@@ -605,6 +842,7 @@ export function ExperienceTipsPage({ actionsContainer, onArticleChange, articleI
   }
 
   const refreshList = useEffectEvent((eventType: 'experience.articles.changed' | 'experience.review.changed') => {
+    if (eventType === 'experience.articles.changed') void loadTags();
     if (mine === (eventType === 'experience.review.changed')) void load(null, mine ? loadedPages.current : 1);
   });
 
@@ -616,7 +854,7 @@ export function ExperienceTipsPage({ actionsContainer, onArticleChange, articleI
   useEffect(() => {
     void load(null);
     return () => active.current?.abort();
-  }, [kind, sort, query]);
+  }, [kind, sort, scope, query, activeTagId, activeFeatureTarget?.type, activeFeatureTarget?.id]);
 
   useEffect(() => {
     const nextQuery = searchInput.trim();
@@ -649,6 +887,12 @@ export function ExperienceTipsPage({ actionsContainer, onArticleChange, articleI
     setSort(nextSort);
   }
 
+  function selectScope(nextScope: ExperienceTipScope) {
+    if (scope === nextScope) return;
+    resetList();
+    setScope(nextScope);
+  }
+
   async function confirmRemoval() {
     if (!removal || removing) return;
     setRemoving(true);
@@ -674,7 +918,7 @@ export function ExperienceTipsPage({ actionsContainer, onArticleChange, articleI
   }
 
   return (
-    <section ref={section} tabIndex={-1} className={`mx-auto flex min-h-full max-w-[54rem] flex-col text-foreground ${articleId ? 'pt-4 pb-6' : showListState ? '' : 'pb-8'}`} aria-label={t('nav.experience-tips')}>
+    <section ref={section} tabIndex={-1} className={`mx-auto flex min-h-full flex-col text-foreground ${articleId ? 'max-w-[66rem] pt-4 pb-16' : `max-w-[54rem] ${showListState ? '' : 'pb-8'}`}`} aria-label={t('nav.experience-tips')}>
       {actionsContainer && !articleId && createPortal(
         <HeaderRefreshButton label={refreshLabel} refreshing={loading} onClick={() => {
           onRefreshCounts();
@@ -689,13 +933,16 @@ export function ExperienceTipsPage({ actionsContainer, onArticleChange, articleI
           title={items.find((item) => item.tip_id === articleId)?.title}
           dark={dark}
           onEngagementChange={updateEngagement}
+          onSelectTag={(tag) => applyTagFilter({ tagId: tag.id })}
+          onOpenFeature={onOpenFeature}
         />
       )}
       <div hidden={Boolean(articleId)} className={showListState ? 'flex flex-1 flex-col' : undefined}>
         <div className="sticky top-0 z-20 shrink-0 bg-background pt-5">
-          <div className="flex flex-wrap items-center gap-2 pb-3">
+          <div className="flex flex-wrap items-center gap-2 pb-2.5">
             <SearchInput
-              className="min-w-[min(100%,280px)] flex-1 rounded-[10px] border-border/80 bg-card shadow-none dark:bg-input/25"
+              size="sm"
+              className="min-w-[min(100%,280px)] flex-1 rounded-[9px] border-border/80 bg-card shadow-none dark:bg-input/25"
               clearLabel={t('common.clearSearch')}
               label={searchLabel}
               maxLength={experienceTipSearchLimit}
@@ -709,16 +956,13 @@ export function ExperienceTipsPage({ actionsContainer, onArticleChange, articleI
               value={searchInput}
             />
             <Tabs value={kind} onValueChange={(value) => selectList(value as ExperienceTipActivityTab)}>
-              <TabsList
-                aria-label={t('nav.experience-tips')}
-                className="rounded-[10px] border-border/80 bg-card shadow-none dark:bg-input/25"
-              >
-                <TabsTrigger value="articles" className="gap-1.5 rounded-[7px]">
+              <TabsList size="sm" aria-label={t('nav.experience-tips')}>
+                <TabsTrigger value="articles" className="gap-1.5">
                   <span>{t('experienceTips.articles')}</span>
                   {' '}
                   {tabCount(counts?.articles)}
                 </TabsTrigger>
-                <TabsTrigger value="my-submissions" className="gap-1.5 rounded-[7px]">
+                <TabsTrigger value="my-submissions" className="gap-1.5">
                   <span>{t('experienceTips.submissions')}</span>
                   {' '}
                   {tabCount(counts?.my_submissions)}
@@ -727,20 +971,166 @@ export function ExperienceTipsPage({ actionsContainer, onArticleChange, articleI
             </Tabs>
           </div>
           {!mine && (
-            <div className="flex pb-3">
-              <Tabs value={sort} onValueChange={(value) => selectSort(value as ExperienceTipSort)}>
-                <TabsList
-                  aria-label={t('experienceTips.sort.label')}
-                  className="rounded-[10px] border-border/80 bg-card shadow-none dark:bg-input/25"
+            <div
+              className={`flex items-center gap-2 pb-2.5 ${
+                filterBarTags.length === 0 ? 'justify-between' : ''
+              }`}
+            >
+              {filterBarTags.length > 0 && (
+                <div
+                  role="group"
+                  aria-label={t('experienceTips.tags.label')}
+                  className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
                 >
-                  <TabsTrigger value="latest" className="rounded-[7px]">
-                    {t('experienceTips.sort.latest')}
-                  </TabsTrigger>
-                  <TabsTrigger value="popular" className="rounded-[7px]">
-                    {t('experienceTips.sort.popular')}
-                  </TabsTrigger>
-                </TabsList>
-              </Tabs>
+                  <button
+                    type="button"
+                    aria-pressed={!activeTag && !activeFeatureTarget}
+                    onClick={() => {
+                      resetList();
+                      applyTagFilter(null);
+                    }}
+                    className={`inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-full px-2.5 text-xs whitespace-nowrap transition-colors outline-none focus-visible:ring-2 focus-visible:ring-foreground/20 ${
+                      !activeTag && !activeFeatureTarget
+                        ? 'bg-foreground/[0.08] font-medium text-foreground dark:bg-white/[0.12]'
+                        : 'text-muted-foreground hover:bg-muted/70 hover:text-foreground'
+                    }`}
+                  >
+                    {t('experienceTips.tags.all')}
+                  </button>
+                  {filterBarTags.map((tag) => {
+                    const selected = activeTag?.id === tag.id;
+                    return (
+                      <button
+                        key={tag.id}
+                        type="button"
+                        aria-pressed={selected}
+                        onClick={() => {
+                          resetList();
+                          if (selected) applyTagFilter(null);
+                          else applyTagFilter({ tagId: tag.id });
+                        }}
+                        className={`inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-full px-2.5 text-xs whitespace-nowrap transition-colors outline-none focus-visible:ring-2 focus-visible:ring-foreground/20 ${
+                          selected
+                            ? 'bg-foreground/[0.08] font-medium text-foreground dark:bg-white/[0.12]'
+                            : 'text-muted-foreground hover:bg-muted/70 hover:text-foreground'
+                        }`}
+                      >
+                        {tag.target && (
+                          <ExperienceFeatureIcon
+                            target={tag.target}
+                            className="size-3.5 shrink-0 opacity-75"
+                          />
+                        )}
+                        <span>{tag.name}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              <div className="flex shrink-0 items-center gap-1">
+                {activeTag?.target && onOpenFeature && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenFeature(activeTag.target!)}
+                    className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-[7px] px-2 text-xs font-medium text-primary transition-colors hover:bg-primary/8"
+                  >
+                    <span>{featureOpenLabel(t, activeTag.target)}</span>
+                    <ArrowUpRight className="size-3" aria-hidden="true" />
+                  </button>
+                )}
+
+                <DropdownMenuRoot>
+                  <DropdownMenuTrigger asChild>
+                    <button
+                      type="button"
+                      aria-label={t('experienceTips.sort.label')}
+                      className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-[7px] px-2 text-xs font-medium text-muted-foreground transition-colors outline-none hover:bg-muted/70 hover:text-foreground focus-visible:ring-2 focus-visible:ring-foreground/20"
+                    >
+                      <ArrowUpDown className="size-3 opacity-70" aria-hidden="true" />
+                      <span>{t(`experienceTips.sort.${sort}`)}</span>
+                      <ChevronDown className="size-3 opacity-60" aria-hidden="true" />
+                    </button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end" className="min-w-[112px]">
+                    {(['latest', 'popular'] as const).map((option) => (
+                      <DropdownMenuItem
+                        key={option}
+                        shortcut={sort === option ? '✓' : undefined}
+                        onSelect={() => selectSort(option)}
+                      >
+                        {t(`experienceTips.sort.${option}`)}
+                      </DropdownMenuItem>
+                    ))}
+                  </DropdownMenuContent>
+                </DropdownMenuRoot>
+
+                {organization && (
+                  <DropdownMenuRoot>
+                    <DropdownMenuTrigger asChild>
+                      <button
+                        type="button"
+                        aria-label={t('experienceTips.scope.label')}
+                        className={`inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-[7px] px-2 text-xs font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-foreground/20 ${
+                          scope !== 'all'
+                            ? 'bg-foreground/[0.07] text-foreground dark:bg-white/[0.12]'
+                            : 'text-muted-foreground hover:bg-muted/70 hover:text-foreground'
+                        }`}
+                      >
+                        <span>{t(`experienceTips.scope.${scope}`)}</span>
+                        <ChevronDown className="size-3 opacity-60" aria-hidden="true" />
+                      </button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end" className="min-w-[112px]">
+                      {(['all', 'organization', 'public'] as const).map((option) => (
+                        <DropdownMenuItem
+                          key={option}
+                          shortcut={scope === option ? '✓' : undefined}
+                          onSelect={() => selectScope(option)}
+                        >
+                          {t(`experienceTips.scope.${option}`)}
+                        </DropdownMenuItem>
+                      ))}
+                    </DropdownMenuContent>
+                  </DropdownMenuRoot>
+                )}
+              </div>
+            </div>
+          )}
+          {!mine && activeFeatureTarget && !activeTag && (
+            <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2 rounded-[10px] border border-border/70 bg-muted/35 px-3 py-1.5 text-xs">
+              <div className="flex min-w-0 items-center gap-1.5 text-foreground">
+                <ExperienceFeatureIcon
+                  target={activeFeatureTarget}
+                  className="size-3.5 text-primary"
+                />
+                <span className="truncate font-medium">
+                  {activeFeatureTarget.id}
+                </span>
+                <button
+                  type="button"
+                  aria-label={t('experienceTips.tags.clear')}
+                  className="ml-1 inline-flex size-5 cursor-pointer items-center justify-center rounded-full text-muted-foreground hover:bg-background hover:text-foreground"
+                  onClick={() => {
+                    resetList();
+                    applyTagFilter(null);
+                  }}
+                >
+                  <X className="size-3" aria-hidden="true" />
+                </button>
+              </div>
+              {onOpenFeature && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className="h-6 gap-1 rounded-full px-2 text-xs text-primary"
+                  onClick={() => onOpenFeature(activeFeatureTarget)}
+                >
+                  <span>{featureOpenLabel(t, activeFeatureTarget)}</span>
+                  <ArrowUpRight className="size-3" aria-hidden="true" />
+                </Button>
+              )}
             </div>
           )}
         </div>
@@ -750,7 +1140,14 @@ export function ExperienceTipsPage({ actionsContainer, onArticleChange, articleI
               {mine ? (
                 <div className="experience-row">
                   <div className="experience-row-main">
-                    <strong>{item.title}</strong>
+                    <div className="flex min-w-0 items-center gap-2">
+                      {item.visibility && (
+                        <Badge variant="outline" className="h-5 shrink-0 rounded-full border-border bg-background px-1.5 text-[10px] font-normal text-muted-foreground shadow-none">
+                          {t(`experienceTips.visibility.${item.visibility}`)}
+                        </Badge>
+                      )}
+                      <strong className="truncate">{item.title}</strong>
+                    </div>
                     <SubmissionDate item={item} locale={locale} />
                     <SubmissionReviewNotes
                       notes={item.review_notes}
@@ -788,6 +1185,11 @@ export function ExperienceTipsPage({ actionsContainer, onArticleChange, articleI
                         <Badge variant="outline" className="h-5 gap-1 rounded-full border-border bg-background px-1.5 text-[10px] font-normal text-muted-foreground shadow-none">
                           <Pin size={10} aria-hidden="true" />
                           {t('experienceTips.pinned')}
+                        </Badge>
+                      )}
+                      {item.visibility === 'organization' && (
+                        <Badge variant="outline" className="h-5 shrink-0 rounded-full border-border bg-background px-1.5 text-[10px] font-normal text-muted-foreground shadow-none">
+                          {t('experienceTips.visibility.organization')}
                         </Badge>
                       )}
                       <strong className="truncate">{item.title}</strong>

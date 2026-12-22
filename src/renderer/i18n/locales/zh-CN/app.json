@@ -24,11 +24,70 @@
       "latest": "最新",
       "popular": "热门"
     },
+    "scope": {
+      "label": "技巧范围",
+      "all": "全部",
+      "organization": "本组织",
+      "public": "公共"
+    },
+    "tags": {
+      "label": "频道筛选",
+      "all": "全部频道",
+      "clear": "清除筛选",
+      "openFeature": "打开功能",
+      "openPlugin": "查看插件",
+      "openWorkbench": "打开微应用",
+      "relatedTips": "相关技巧 ({{count}})"
+    },
+    "visibility": {
+      "organization": "本组织",
+      "public": "公开"
+    },
+    "comments": {
+      "title": "组织内讨论",
+      "empty": "还没有讨论，来发起第一条组织内交流吧",
+      "placeholder": "写下你的想法，输入 @ 可提及同事…",
+      "replyPlaceholder": "回复 {{name}}…",
+      "submit": "发送",
+      "reply": "回复",
+      "showReplies_one": "{{count}} 条回复",
+      "showReplies_other": "{{count}} 条回复",
+      "hideReplies": "收起回复",
+      "justNow": "刚刚",
+      "authorBadge": "作者",
+      "addReaction": "添加表情回应",
+      "reactWith": "使用 {{emoji}} 回应",
+      "options": "评论选项",
+      "copyText": "复制文本",
+      "copied": "已复制评论文本",
+      "copyFailed": "复制失败，请重试",
+      "delete": "删除",
+      "formatting": "格式",
+      "loadFailed": "暂时无法加载讨论",
+      "addImage": "添加图片",
+      "removeImage": "移除图片",
+      "uploadingImage": "正在上传图片…",
+      "imageLimit": "每条评论最多添加 {{count}} 张图片",
+      "imageUnsupported": "仅支持 PNG、JPEG、GIF、WebP、AVIF 或 BMP 图片",
+      "imageTooLarge": "单张图片大小不能超过 8 MB",
+      "imageUploadFailed": "图片上传失败，请重试",
+      "formats": {
+        "bold": "加粗",
+        "italic": "斜体",
+        "strike": "删除线",
+        "code": "行内代码",
+        "bulletList": "无序列表"
+      }
+    },
+    "toc": {
+      "title": "本页目录",
+      "sections_one": "{{count}} 个小节",
+      "sections_other": "{{count}} 个小节",
+      "scrollToTop": "回到顶部"
+    },
     "backToList": "返回使用技巧",
     "share": "分享",
     "shareWithCount": "分享 {{count}}",
-    "recentReaders": "最近阅读",
-    "otherViews": "其余 {{count}} 次浏览",
     "shareCopied": "链接已复制",
     "shareUnavailable": "这篇技巧暂时无法分享",
     "shareCopyFailed": "没能复制链接，请重试",

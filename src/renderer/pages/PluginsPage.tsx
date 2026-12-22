@@ -96,6 +96,7 @@ type PluginsPageProps = {
     switchAppearance?: 'light' | 'dark',
   ) => void;
   onResetThemes?: () => void;
+  onOpenPluginTips?: (pluginId: string) => void;
 };
 
 export function PluginsPage({
@@ -133,6 +134,7 @@ export function PluginsPage({
   resolvedTheme = 'light',
   onApplyThemeBinding,
   onResetThemes,
+  onOpenPluginTips,
 }: PluginsPageProps) {
   const { t } = useTranslation();
   const { locale } = useSeedI18n();
@@ -243,6 +245,24 @@ export function PluginsPage({
     compareSeedVersions(selectedInstalledPlugin.version, selectedCatalogPlugin.latestVersion) < 0 &&
     selectedCatalogInstallable,
   );
+  const [pluginTipCount, setPluginTipCount] = useState(0);
+  useEffect(() => {
+    const pluginId = selectedPlugin?.id;
+    setPluginTipCount(0);
+    if (!pluginId || !onOpenPluginTips || !window.motusSeed?.readExperienceTips) return;
+    let active = true;
+    const key = `plugin:${pluginId}`;
+    void window.motusSeed
+      .readExperienceTips({ kind: 'feature-counts', targets: [key] })
+      .then((res) => {
+        if (active && 'counts' in res) setPluginTipCount(res.counts[key] ?? 0);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [selectedPlugin?.id, onOpenPluginTips]);
+
   const confirmationDialog = confirmation && (
     <ConfirmDialog
       open
@@ -329,6 +349,15 @@ export function PluginsPage({
                     {t(`plugins.labels.${label}`)}
                   </span>
                 ))}
+                {pluginTipCount > 0 && onOpenPluginTips && (
+                  <button
+                    type="button"
+                    className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-primary/25 bg-primary/[0.06] px-2 py-0.5 text-[11px] font-medium text-primary transition-colors hover:bg-primary/12"
+                    onClick={() => onOpenPluginTips(selectedPlugin.id)}
+                  >
+                    {t('experienceTips.tags.relatedTips', { count: pluginTipCount })}
+                  </button>
+                )}
               </div>
               <p className="mb-0 mt-1.5 max-w-[600px] text-[13px] text-muted-foreground">
                 {resolveSeedLocalizedText(selectedPlugin.description, locale)}

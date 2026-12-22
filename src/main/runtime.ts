@@ -71,9 +71,20 @@ import { pluginCatalogV2Url, pluginDebugOrganizationsV2Url } from './plugins/plu
 import { PluginCapabilityCatalog } from './plugins/plugin-capability-catalog';
 import { PluginEventBroker } from './plugins/plugin-event-broker';
 import { PluginCloudResourceBroker } from './plugins/plugin-cloud-resources';
-import { requestExperienceTips, type ExperienceTipCloudRequest } from './cloud/experience-tips';
 import {
+  requestExperienceTips,
+  uploadExperienceTipCommentImageToCloud,
+  type ExperienceTipCloudRequest,
+} from './cloud/experience-tips';
+import {
+  experienceCommentImageUploadResultSchema,
+  experienceCommentReactionSummarySchema,
+  experienceCommentReplySchema,
+  experienceFeatureCountsResponseSchema,
+  experienceTagsResponseSchema,
   experienceTipArticleSchema,
+  experienceTipCommentsResponseSchema,
+  experienceTipContextSchema,
   experienceTipCountsSchema,
   experienceTipEngagementSchema,
   experienceTipShareCountSchema,
@@ -81,6 +92,9 @@ import {
   experienceTipWriteSchema,
   experienceTipsLocalScope,
   experienceTipsObsidianClient,
+  type ExperienceCommentCreate,
+  type ExperienceCommentDelete,
+  type ExperienceCommentReactionToggle,
   type ExperienceTipRead,
   type ExperienceTipLike,
   type ExperienceTipRemoval,
@@ -741,10 +755,65 @@ export class SeedRuntime {
         if (!authorizationId)
           return { ok: false, status: 401, code: 'unauthorized', message: 'A valid Obsidian connection is required.' };
         const request = experienceTipWriteSchema.parse(args.request);
+        if (request.kind === 'tags') {
+          if (!this.user || this.stopping) {
+            return { ok: false, status: 401, code: 'experience_tip_unauthorized', message: 'Sign in to Seed.' };
+          }
+          const tagsResult = await this.requestExperienceTip({ kind: 'tags' });
+          if (!tagsResult.ok) return tagsResult;
+          const parsed = experienceTagsResponseSchema.safeParse(tagsResult.value);
+          if (!parsed.success) return tagsResult;
+          const candidates = [...parsed.data.feature_candidates];
+          const existingTargets = new Set(candidates.map((item) => `${item.target.type}:${item.target.id}`));
+          const tagByTarget = new Map<string, string>();
+          for (const tag of parsed.data.items) {
+            if (tag.target) tagByTarget.set(`${tag.target.type}:${tag.target.id}`, tag.id);
+          }
+          const activeOrgId = this.activeOrganizationId;
+          if (activeOrgId) {
+            try {
+              const snap = (await this.workbenchCall({ type: 'snapshot' })) as {
+                manifest?: { apps?: Array<{ id: string; name: string; cloud?: { workbenchId?: string } | null }> };
+                apps?: Array<{ id: string; name: string; cloud?: { workbenchId?: string } | null }>;
+              };
+              const apps = snap.manifest?.apps ?? snap.apps ?? [];
+              for (const app of apps) {
+                const targetId = app.cloud?.workbenchId ?? app.id;
+                const key = `workbench:${targetId}`;
+                if (!targetId || !app.name || existingTargets.has(key)) continue;
+                existingTargets.add(key);
+                candidates.push({
+                  scope: 'organization',
+                  name: app.name,
+                  target: { type: 'workbench', id: targetId },
+                  tag_id: tagByTarget.get(key) ?? null,
+                });
+              }
+            } catch {
+              // Workbench may not be initialized yet; keep Cloud tags/candidates usable.
+            }
+          }
+          return {
+            ok: true,
+            value: {
+              items: parsed.data.items,
+              feature_candidates: candidates,
+            },
+          };
+        }
         if (request.kind === 'account') {
-          return this.user && !this.stopping
-            ? { ok: true, value: { user_id: this.user.id } }
-            : { ok: false, status: 401, code: 'experience_tip_unauthorized', message: 'Sign in to Seed.' };
+          if (!this.user || this.stopping) {
+            return { ok: false, status: 401, code: 'experience_tip_unauthorized', message: 'Sign in to Seed.' };
+          }
+          const contextResult = await this.requestExperienceTip({ kind: 'context' });
+          const context = contextResult.ok ? experienceTipContextSchema.safeParse(contextResult.value).data : undefined;
+          return {
+            ok: true,
+            value: {
+              user_id: this.user.id,
+              ...(context ?? {}),
+            },
+          };
         }
         if (request.kind === 'edit-context') {
           const { ticket, tip_id } = request.body;
@@ -1832,6 +1901,10 @@ export class SeedRuntime {
     this.cloudResources.watchAccountEvents((type) => {
       if (this.user && (type === null || type === 'experience.review.changed'))
         this.emit({ type: 'experience.review.changed' });
+      if (this.user && (type === null || type === 'experience.articles.changed'))
+        this.emit({ type: 'experience.articles.changed' });
+      if (this.user && (type === null || type === 'experience.comments.changed'))
+        this.emit({ type: 'experience.comments.changed' });
       if (this.user && type === 'plugin.catalog.changed') {
         void this.currentDistribution(true)
           .then(() => this.updater.check().catch(() => false))
@@ -3769,7 +3842,42 @@ export class SeedRuntime {
     const result = await this.requestExperienceTip(request);
     if (!result.ok) throw new Error(result.message);
     if (request.kind === 'activity-counts') return experienceTipCountsSchema.parse(result.value);
+    if (request.kind === 'context') return experienceTipContextSchema.parse(result.value);
+    if (request.kind === 'comments') return experienceTipCommentsResponseSchema.parse(result.value);
+    if (request.kind === 'tags') return experienceTagsResponseSchema.parse(result.value);
+    if (request.kind === 'feature-counts') return experienceFeatureCountsResponseSchema.parse(result.value);
     return (request.kind === 'article' ? experienceTipArticleSchema : experienceTipPageSchema).parse(result.value);
+  }
+
+  async createExperienceTipComment(input: ExperienceCommentCreate) {
+    const result = await this.requestExperienceTip({ kind: 'comment-create', ...input });
+    if (!result.ok) throw new Error(result.message);
+    return experienceCommentReplySchema.parse(result.value);
+  }
+
+  async uploadExperienceTipCommentImage(input: { tipId: string; mimeType: string; bytes: Uint8Array }) {
+    const owner = this.user?.id;
+    if (!owner || this.stopping) throw new Error('Sign in to Seed to use Experience tips.');
+    const result = await uploadExperienceTipCommentImageToCloud(
+      this.seedCloudUrl,
+      (rejectedToken) => this.cloudAccessToken(rejectedToken),
+      () => !this.stopping && this.user?.id === owner,
+      input,
+    );
+    if (!result.ok) throw new Error(result.message);
+    return experienceCommentImageUploadResultSchema.parse(result.value);
+  }
+
+  async toggleExperienceTipCommentReaction(input: ExperienceCommentReactionToggle) {
+    const result = await this.requestExperienceTip({ kind: 'comment-react', ...input });
+    if (!result.ok) throw new Error(result.message);
+    return z.object({ reactions: z.array(experienceCommentReactionSummarySchema) }).parse(result.value);
+  }
+
+  async deleteExperienceTipComment(input: ExperienceCommentDelete) {
+    const result = await this.requestExperienceTip({ kind: 'comment-delete', ...input });
+    if (!result.ok) throw new Error(result.message);
+    z.object({ ok: z.literal(true) }).parse(result.value);
   }
 
   async recordExperienceTipShare(tipId: string) {

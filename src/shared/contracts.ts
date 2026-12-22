@@ -16,7 +16,26 @@ import type {
   MeetingVoiceprintState,
 } from './meeting';
 import type { ObsidianPluginBatchResult, ObsidianPluginStatus } from './obsidian-plugin';
-import type { ExperienceTipArticle, ExperienceTipCounts, ExperienceTipEngagement, ExperienceTipLike, ExperienceTipPage, ExperienceTipRead, ExperienceTipRemoval, ExperienceTipSource } from './experience-tips';
+import type {
+  ExperienceCommentCreate,
+  ExperienceCommentDelete,
+  ExperienceCommentImageUploadResult,
+  ExperienceCommentReactionSummary,
+  ExperienceCommentReactionToggle,
+  ExperienceCommentReply,
+  ExperienceFeatureCountsResponse,
+  ExperienceTagsResponse,
+  ExperienceTipArticle,
+  ExperienceTipCommentsResponse,
+  ExperienceTipContext,
+  ExperienceTipCounts,
+  ExperienceTipEngagement,
+  ExperienceTipLike,
+  ExperienceTipPage,
+  ExperienceTipRead,
+  ExperienceTipRemoval,
+  ExperienceTipSource,
+} from './experience-tips';
 import type {
   SeedBillingReceipt,
   SeedNavigationTarget,
@@ -613,6 +632,7 @@ export type WorkbenchCloudBadgeItem = {
 export type SeedEvent =
   | { type: 'snapshot.changed'; snapshot: SeedSnapshot }
   | { type: 'experience.articles.changed' }
+  | { type: 'experience.comments.changed' }
   | { type: 'obsidian.release.changed' }
   | { type: 'experience.review.changed' }
   | { type: 'org.models.changed' }
@@ -697,9 +717,13 @@ export type SeedApi = {
   listOrphanedPluginData(): Promise<string[]>;
   resetOrphanedPluginData(pluginIds: string[]): Promise<PluginDataResetResult>;
   snapshot(): Promise<SeedSnapshot>;
-  readExperienceTips(input: ExperienceTipRead): Promise<ExperienceTipPage | ExperienceTipArticle | ExperienceTipCounts>;
+  readExperienceTips(input: ExperienceTipRead): Promise<ExperienceTipPage | ExperienceTipArticle | ExperienceTipCounts | ExperienceTipContext | ExperienceTipCommentsResponse | ExperienceTagsResponse | ExperienceFeatureCountsResponse>;
   recordExperienceTipShare(tipId: string): Promise<{ share_count: number }>;
   setExperienceTipLike(input: ExperienceTipLike): Promise<ExperienceTipEngagement>;
+  createExperienceTipComment(input: ExperienceCommentCreate): Promise<ExperienceCommentReply>;
+  uploadExperienceTipCommentImage(input: { tipId: string; mimeType: string; bytes: Uint8Array }): Promise<ExperienceCommentImageUploadResult>;
+  toggleExperienceTipCommentReaction(input: ExperienceCommentReactionToggle): Promise<{ reactions: ExperienceCommentReactionSummary[] }>;
+  deleteExperienceTipComment(input: ExperienceCommentDelete): Promise<void>;
   removeExperienceTip(input: ExperienceTipRemoval): Promise<void>;
   openExperienceTipSource(input: ExperienceTipSource): Promise<void>;
   obsidianPluginStatus(force?: boolean): Promise<ObsidianPluginStatus>;
@@ -1153,6 +1177,10 @@ export const ipcChannels = {
   readExperienceTips: 'seed:experience-tips:read',
   recordExperienceTipShare: 'seed:experience-tips:share',
   setExperienceTipLike: 'seed:experience-tips:like',
+  createExperienceTipComment: 'seed:experience-tips:comment-create',
+  uploadExperienceTipCommentImage: 'seed:experience-tips:comment-image-upload',
+  toggleExperienceTipCommentReaction: 'seed:experience-tips:comment-react',
+  deleteExperienceTipComment: 'seed:experience-tips:comment-delete',
   removeExperienceTip: 'seed:experience-tips:remove',
   openExperienceTipSource: 'seed:experience-tips:open-source',
   obsidianPluginStatus: 'seed:obsidian-plugin:status',

@@ -24,11 +24,70 @@
       "latest": "Latest",
       "popular": "Popular"
     },
+    "scope": {
+      "label": "Tip scope",
+      "all": "All",
+      "organization": "Organization",
+      "public": "Public"
+    },
+    "tags": {
+      "label": "Channels",
+      "all": "All channels",
+      "clear": "Clear filter",
+      "openFeature": "Open feature",
+      "openPlugin": "View plugin",
+      "openWorkbench": "Open app",
+      "relatedTips": "Tips ({{count}})"
+    },
+    "visibility": {
+      "organization": "Org only",
+      "public": "Public"
+    },
+    "comments": {
+      "title": "Team discussion",
+      "empty": "No comments yet. Start the conversation.",
+      "placeholder": "Add a comment… Type @ to mention a teammate",
+      "replyPlaceholder": "Reply to {{name}}…",
+      "submit": "Comment",
+      "reply": "Reply",
+      "showReplies_one": "{{count}} reply",
+      "showReplies_other": "{{count}} replies",
+      "hideReplies": "Hide replies",
+      "justNow": "just now",
+      "authorBadge": "Author",
+      "addReaction": "Add reaction",
+      "reactWith": "React with {{emoji}}",
+      "options": "Comment options",
+      "copyText": "Copy text",
+      "copied": "Comment copied",
+      "copyFailed": "Could not copy text. Please try again.",
+      "delete": "Delete",
+      "formatting": "Formatting",
+      "loadFailed": "Could not load comments",
+      "addImage": "Add image",
+      "removeImage": "Remove image",
+      "uploadingImage": "Uploading image…",
+      "imageLimit": "You can attach up to {{count}} images per comment",
+      "imageUnsupported": "Only PNG, JPEG, GIF, WebP, AVIF, or BMP images are supported",
+      "imageTooLarge": "Each image must be 8 MB or smaller",
+      "imageUploadFailed": "Could not upload image. Please try again",
+      "formats": {
+        "bold": "Bold",
+        "italic": "Italic",
+        "strike": "Strikethrough",
+        "code": "Code",
+        "bulletList": "Bullet list"
+      }
+    },
+    "toc": {
+      "title": "On this page",
+      "sections_one": "{{count}} section",
+      "sections_other": "{{count}} sections",
+      "scrollToTop": "Back to top"
+    },
     "backToList": "Back to Experience tips",
     "share": "Share",
     "shareWithCount": "Share {{count}}",
-    "recentReaders": "Recent readers",
-    "otherViews": "{{count}} other views",
     "shareCopied": "Link copied",
     "shareUnavailable": "This tip can’t be shared right now.",
     "shareCopyFailed": "Could not copy the link. Please try again.",

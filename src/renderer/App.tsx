@@ -141,6 +141,75 @@ export default function App() {
   const navigateToTip = useCallback((tipId?: string) => {
     dispatchHistory(tipId ? { type: 'open', page: { view: 'experience-tips', tipId } } : { type: 'back-to-tips' });
   }, []);
+  const navigateToTipsFilter = useCallback(
+    (filter: { tagId?: string; featureTarget?: import('../shared/experience-tips').ExperienceTagTarget } | null) => {
+      dispatchHistory({
+        type: 'open',
+        page: {
+          view: 'experience-tips',
+          ...(filter?.tagId ? { tagId: filter.tagId } : {}),
+          ...(filter?.featureTarget ? { featureTarget: filter.featureTarget } : {}),
+        },
+      });
+    },
+    [],
+  );
+  const openExperienceFeature = useCallback(
+    async (target: import('../shared/experience-tips').ExperienceTagTarget) => {
+      if (target.type === 'plugin') {
+        dispatchHistory({ type: 'open', page: { view: 'plugins', pluginId: target.id, query: '' } });
+        return;
+      }
+      if (target.type === 'workbench') {
+        if (window.motusSeed) {
+          try {
+            const snap = (await window.motusSeed.workbenchCall({ type: 'snapshot' })) as {
+              manifest?: { apps?: Array<{ id: string; cloud?: { workbenchId?: string } | null }> };
+              apps?: Array<{ id: string; cloud?: { workbenchId?: string } | null }>;
+            };
+            const apps = snap.manifest?.apps ?? snap.apps ?? [];
+            const matched = apps.find((app) => app.id === target.id || app.cloud?.workbenchId === target.id);
+            if (matched) {
+              setWorkbenchMounted(true);
+              dispatchHistory({ type: 'open', page: { view: 'workbench' } });
+              window.dispatchEvent(new CustomEvent('seed:workbench:select-app', { detail: { appId: matched.id } }));
+              return;
+            }
+            const opened = await window.motusSeed.workbenchCall<{ appId: string }>({
+              type: 'cloud.open_shared',
+              workbenchId: target.id,
+            });
+            if (opened?.appId) {
+              setWorkbenchMounted(true);
+              dispatchHistory({ type: 'open', page: { view: 'workbench' } });
+              window.dispatchEvent(new CustomEvent('seed:workbench:select-app', { detail: { appId: opened.appId } }));
+              return;
+            }
+          } catch {
+            // Fall back to opening the workbench view.
+          }
+        }
+        setWorkbenchMounted(true);
+        dispatchHistory({ type: 'open', page: { view: 'workbench' } });
+        return;
+      }
+      if (target.id === 'meeting' && meetingEnabled) {
+        dispatchHistory({ type: 'open', page: { view: 'meeting' } });
+      } else if (target.id === 'workbench') {
+        setWorkbenchMounted(true);
+        dispatchHistory({ type: 'open', page: { view: 'workbench' } });
+      } else if (target.id === 'plugins') {
+        dispatchHistory({ type: 'open', page: { view: 'plugins', query: '' } });
+      } else if (target.id === 'xiaohei' && xiaoheiEnabled) {
+        dispatchHistory({ type: 'open', page: { view: 'home' } });
+      } else if (target.id === 'workmate' && workmateEnabled) {
+        dispatchHistory({ type: 'open', page: { view: 'workmate' } });
+      } else if (target.id === 'obsidian') {
+        dispatchHistory({ type: 'open', page: { view: 'plugins', query: 'obsidian' } });
+      }
+    },
+    [meetingEnabled, workmateEnabled, xiaoheiEnabled],
+  );
   const [pluginSearchResults, setPluginSearchResults] = useState<{
     query: string;
     page: SeedCatalogPage;
@@ -791,7 +860,7 @@ export default function App() {
             )}
             {view !== 'workbench' && view !== 'meeting' && view !== 'home' && view !== 'workmate' && (
               <main
-                className={`relative z-10 flex-1 min-h-0 min-w-0 overflow-auto bg-[var(--seed-canvas-bg)] px-8 max-[980px]:px-6 ${
+                className={`relative z-10 flex-1 min-h-0 min-w-0 overflow-auto scroll-pb-6 bg-[var(--seed-canvas-bg)] px-8 max-[980px]:px-6 ${
                   view === 'plugin-view' ? 'py-5' : 'pt-0 pb-5'
                 }`}
               >
@@ -861,6 +930,9 @@ export default function App() {
                 onResetThemes={() =>
                   void run('theme-reset', (api) => api.resetThemes(), t('notifications.themeReset'))
                 }
+                onOpenPluginTips={(pluginId) =>
+                  navigateToTipsFilter({ featureTarget: { type: 'plugin', id: pluginId } })
+                }
               />
             )}
             {view === 'activity' && (
@@ -884,6 +956,10 @@ export default function App() {
                 onViewActivity={markExperienceTipActivitySeen}
                 onArticleChange={setExperienceArticle}
                 articleId={page.view === 'experience-tips' ? page.tipId : undefined}
+                tagId={page.view === 'experience-tips' ? page.tagId : undefined}
+                featureTarget={page.view === 'experience-tips' ? page.featureTarget : undefined}
+                onFilterChange={navigateToTipsFilter}
+                onOpenFeature={(target) => void openExperienceFeature(target)}
                 onArticleNavigate={navigateToTip}
               />
             )}
