@@ -3032,6 +3032,107 @@ export class SeedRuntime {
     if (!this.user) {
       return { ...local, source: 'local' as const };
     }
+    if (this.isEnterpriseCloudMode()) {
+      const tzOffsetMinutes = new Date().getTimezoneOffset();
+      const orgName = this.resolveActiveOrganization()?.name;
+      try {
+        const res = (await this.invokeEnterpriseCloudMethod(
+          'get_ai_usage_summary',
+          { days: local.retentionDays, tz_offset_minutes: tzOffsetMinutes },
+          '当前组织 Edge 暂未启用 AI 用量统计接口。',
+        )) as {
+          summary?: {
+            retention_days?: number;
+            organization_name?: string;
+            totals?: {
+              cost_cny?: number;
+              call_count?: number;
+              prompt_tokens?: number;
+              completion_tokens?: number;
+              cached_tokens?: number;
+              reasoning_tokens?: number;
+            };
+            days?: Array<{ date: string; cost_cny?: number; call_count?: number }>;
+            by_product?: Array<{
+              billing_product_id: string;
+              call_count?: number;
+              cost_cny?: number;
+              prompt_tokens?: number;
+              completion_tokens?: number;
+            }>;
+            by_model?: Array<{
+              model_id: string;
+              billing_product_id: string;
+              call_count?: number;
+              cost_cny?: number;
+              prompt_tokens?: number;
+              completion_tokens?: number;
+              cached_tokens?: number;
+            }>;
+          };
+        };
+        const edge = res?.summary;
+        return {
+          retentionDays: Number(edge?.retention_days) || local.retentionDays,
+          days: (edge?.days ?? []).map((d) => ({
+            date: String(d.date),
+            creditsCharged: Number(d.cost_cny ?? 0) || 0,
+            paidCallCount: Number(d.call_count ?? 0) || 0,
+          })),
+          plugins: [],
+          source: 'edge' as const,
+          billingUnit: 'cny' as const,
+          currency: 'CNY' as const,
+          ...(orgName || edge?.organization_name
+            ? { organizationName: orgName || edge?.organization_name }
+            : {}),
+          byProduct: (edge?.by_product ?? []).map((p) => ({
+            billingProductId: String(p.billing_product_id),
+            callCount: Number(p.call_count ?? 0) || 0,
+            creditsCharged: Number(p.cost_cny ?? 0) || 0,
+            promptTokens: Number(p.prompt_tokens ?? 0) || 0,
+            completionTokens: Number(p.completion_tokens ?? 0) || 0,
+          })),
+          byModel: (edge?.by_model ?? []).map((m) => ({
+            modelId: String(m.model_id),
+            billingProductId: String(m.billing_product_id),
+            callCount: Number(m.call_count ?? 0) || 0,
+            creditsCharged: Number(m.cost_cny ?? 0) || 0,
+            promptTokens: Number(m.prompt_tokens ?? 0) || 0,
+            completionTokens: Number(m.completion_tokens ?? 0) || 0,
+            cachedTokens: Number(m.cached_tokens ?? 0) || 0,
+          })),
+          totals: {
+            creditsCharged: Number(edge?.totals?.cost_cny ?? 0) || 0,
+            paidCallCount: Number(edge?.totals?.call_count ?? 0) || 0,
+            promptTokens: Number(edge?.totals?.prompt_tokens ?? 0) || 0,
+            completionTokens: Number(edge?.totals?.completion_tokens ?? 0) || 0,
+            cachedTokens: Number(edge?.totals?.cached_tokens ?? 0) || 0,
+            reasoningTokens: Number(edge?.totals?.reasoning_tokens ?? 0) || 0,
+          },
+        };
+      } catch {
+        return {
+          retentionDays: local.retentionDays,
+          days: [],
+          plugins: [],
+          source: 'edge' as const,
+          billingUnit: 'cny' as const,
+          currency: 'CNY' as const,
+          ...(orgName ? { organizationName: orgName } : {}),
+          byProduct: [],
+          byModel: [],
+          totals: {
+            creditsCharged: 0,
+            paidCallCount: 0,
+            promptTokens: 0,
+            completionTokens: 0,
+            cachedTokens: 0,
+            reasoningTokens: 0,
+          },
+        };
+      }
+    }
     try {
       const cloud = await this.creditBilling.usageSummary({
         days: local.retentionDays,
@@ -3042,6 +3143,7 @@ export class SeedRuntime {
         days: cloud.days,
         plugins: local.plugins,
         source: 'cloud' as const,
+        billingUnit: 'credits' as const,
         byProduct: cloud.byProduct,
         byModel: cloud.byModel,
         totals: cloud.totals,
@@ -3054,6 +3156,59 @@ export class SeedRuntime {
   async queryUsageRecords(input: { product?: string; modelId?: string; cursor?: string; pageSize?: number } = {}) {
     if (!this.user) {
       return { items: [], nextCursor: null, unavailable: true };
+    }
+    if (this.isEnterpriseCloudMode()) {
+      try {
+        const res = (await this.invokeEnterpriseCloudMethod(
+          'get_ai_usage_records',
+          {
+            ...(input.product ? { product: input.product } : {}),
+            ...(input.modelId ? { model_id: input.modelId } : {}),
+            ...(input.cursor ? { cursor: input.cursor } : {}),
+            ...(input.pageSize ? { page_size: input.pageSize } : {}),
+          },
+          '当前组织 Edge 暂未启用 AI 用量明细接口。',
+        )) as {
+          items?: Array<{
+            id: string;
+            created_at: string;
+            billing_product_id: string;
+            provider_name?: string | null;
+            model_id?: string | null;
+            method?: string;
+            cost_cny?: number;
+            prompt_tokens?: number | null;
+            completion_tokens?: number | null;
+            reasoning_tokens?: number | null;
+            cached_tokens?: number | null;
+            duration_ms?: number | null;
+          }>;
+          next_cursor?: string | null;
+        };
+        const items = (res?.items ?? []).map((item) => ({
+          id: String(item.id),
+          createdAt: String(item.created_at),
+          billingProductId: item.billing_product_id ? String(item.billing_product_id) : null,
+          pluginId: item.provider_name || 'com.motusai.seed.edge',
+          capabilityId: String(item.billing_product_id || ''),
+          method: String(item.method || ''),
+          modelId: item.model_id ? String(item.model_id) : null,
+          providerName: item.provider_name ? String(item.provider_name) : null,
+          billingUnit: 'cny' as const,
+          chargedAmount: Number(item.cost_cny ?? 0) || 0,
+          promptTokens: item.prompt_tokens ?? null,
+          completionTokens: item.completion_tokens ?? null,
+          reasoningTokens: item.reasoning_tokens ?? null,
+          cachedTokens: item.cached_tokens ?? null,
+          durationMs: item.duration_ms ?? null,
+        }));
+        return {
+          items,
+          nextCursor: typeof res?.next_cursor === 'string' ? res.next_cursor : null,
+        };
+      } catch {
+        return { items: [], nextCursor: null, unavailable: true };
+      }
     }
     try {
       return await this.creditBilling.usageRecords(input);
@@ -6494,7 +6649,13 @@ export class SeedRuntime {
   }
 
   private async invokeEnterpriseCloudMethod(
-    method: 'ai_transcription_control' | 'ai_transcription_relay' | 'ai_web_search' | 'ai_web_read',
+    method:
+      | 'ai_transcription_control'
+      | 'ai_transcription_relay'
+      | 'ai_web_search'
+      | 'ai_web_read'
+      | 'get_ai_usage_summary'
+      | 'get_ai_usage_records',
     args: Record<string, unknown>,
     missingMessage: string,
   ): Promise<unknown> {
@@ -6569,7 +6730,13 @@ export class SeedRuntime {
       relayControl: async (input) => {
         if (this.isEnterpriseCloudMode()) {
           if (input.payload.action === 'ReportUsage') {
-            return { payload: { ok: true } };
+            return (await this.invokeEnterpriseCloudMethod(
+              'ai_transcription_control',
+              { payload: input.payload },
+              notConfiguredMessage,
+            ).catch(() => ({ payload: { ok: true } }))) as Awaited<
+              ReturnType<CreditBillingClient['relayControl']>
+            >;
           }
           return (await this.invokeEnterpriseCloudMethod(
             'ai_transcription_control',

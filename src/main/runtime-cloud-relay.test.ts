@@ -582,7 +582,17 @@ describe('Runtime Cloud relay', () => {
         method: 'complete',
         payload: { action: 'ReportUsage', task_id: 't1', pcm_bytes: 3200 },
       }),
-    ).resolves.toEqual({ payload: { ok: true } });
+    ).resolves.toEqual({ payload: { via: 'ai_transcription_control' } });
+    expect(invokePluginCapability).toHaveBeenCalledWith(
+      'builtin.workbench',
+      expect.objectContaining({
+        capability: 'workbench_cloud',
+        method: 'ai_transcription_control',
+        provider_plugin_id: edgePlugin.package_id,
+        arguments: { payload: { action: 'ReportUsage', task_id: 't1', pcm_bytes: 3200 } },
+      }),
+      ['builtin.workbench'],
+    );
     await expect(
       adapter.relayControl({
         plugin_id: LEGACY_RECORDING_PLUGIN_ID,

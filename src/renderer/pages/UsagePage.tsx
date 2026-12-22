@@ -43,6 +43,13 @@ function usageLevel(value: number, maximum: number) {
   return Math.min(4, Math.max(1, Math.ceil((value / maximum) * 4)));
 }
 
+function formatCny(value: number): string {
+  const amount = Number.isFinite(value) ? value : 0;
+  if (amount === 0) return '¥0.00';
+  if (Math.abs(amount) < 0.01) return `¥${amount.toFixed(4)}`;
+  return `¥${amount.toFixed(2)}`;
+}
+
 export function UsagePage({ plugins, user }: { plugins: SeedInstalledPlugin[]; user: TerminalUserProfile }) {
   const { t } = useTranslation();
   const { locale } = useSeedI18n();
@@ -168,9 +175,13 @@ export function UsagePage({ plugins, user }: { plugins: SeedInstalledPlugin[]; u
       byProduct: summary.byProduct ?? [],
       byModel: summary.byModel ?? [],
       source: summary.source ?? 'local',
+      billingUnit: summary.billingUnit ?? (summary.source === 'edge' ? 'cny' : 'credits'),
+      organizationName: summary.organizationName,
       totalCredits,
       paidCallCount,
       peakCredits,
+      totalTokens:
+        (summary.totals?.promptTokens ?? 0) + (summary.totals?.completionTokens ?? 0),
       ...streaks(elapsedDays),
       start,
       end,
@@ -229,6 +240,9 @@ export function UsagePage({ plugins, user }: { plugins: SeedInstalledPlugin[]; u
   );
 
   const hasFilter = Boolean(selectedProduct || selectedModel);
+  const isCny = Boolean(usage && (usage.billingUnit === 'cny' || usage.source === 'edge'));
+  const formatAmount = (value: number, compact = false) =>
+    isCny ? formatCny(value) : compact ? number.format(value) : `${exactCredits.format(value)} ${t('usage.creditsUnit')}`;
 
   return (
     <section className="mx-auto w-full max-w-[920px] pb-12 pt-7 seed-full-motion:animate-[rise_.25s_ease_both]">
@@ -249,9 +263,18 @@ export function UsagePage({ plugins, user }: { plugins: SeedInstalledPlugin[]; u
         <>
           <div className="grid grid-cols-5 rounded-[14px] border border-border bg-card px-3 py-5">
             {[
-              [number.format(usage.totalCredits), t('usage.totalCredits')],
-              [number.format(usage.peakCredits), t('usage.peakCredits')],
-              [number.format(usage.paidCallCount), t('usage.paidCalls')],
+              [
+                formatAmount(usage.totalCredits, true),
+                isCny ? t('usage.totalCost') : t('usage.totalCredits'),
+              ],
+              [
+                formatAmount(usage.peakCredits, true),
+                isCny ? t('usage.peakCost') : t('usage.peakCredits'),
+              ],
+              [
+                number.format(usage.paidCallCount),
+                isCny ? t('usage.orgCalls') : t('usage.paidCalls'),
+              ],
               [t('usage.dayCount', { count: usage.current }), t('usage.currentStreak')],
               [t('usage.dayCount', { count: usage.longest }), t('usage.longestStreak')],
             ].map(([value, label], index) => (
@@ -265,14 +288,30 @@ export function UsagePage({ plugins, user }: { plugins: SeedInstalledPlugin[]; u
           <section className="mt-10">
             <div className="mb-4 flex items-end justify-between gap-4">
               <div>
-                <h2 className="m-0 text-[16px] font-medium">{t('usage.activity')}</h2>
+                <h2 className="m-0 text-[16px] font-medium">
+                  {isCny ? t('usage.costActivity') : t('usage.activity')}
+                </h2>
                 <p className="mb-0 mt-1 text-[11px] text-muted-foreground">
-                  {t('usage.creditBreakdown', {
-                    credits: exactCredits.format(usage.totalCredits),
-                    count: number.format(usage.paidCallCount),
-                  })}
+                  {isCny
+                    ? t('usage.costBreakdown', {
+                        amount: formatCny(usage.totalCredits),
+                        count: number.format(usage.paidCallCount),
+                      })
+                    : t('usage.creditBreakdown', {
+                        credits: exactCredits.format(usage.totalCredits),
+                        count: number.format(usage.paidCallCount),
+                      })}
+                  {isCny && usage.totalTokens > 0
+                    ? ` · ${number.format(usage.totalTokens)} Token`
+                    : ''}
                   {' · '}
-                  {usage.source === 'cloud' ? t('usage.sourceCloud') : t('usage.sourceLocal')}
+                  {usage.source === 'edge'
+                    ? usage.organizationName
+                      ? t('usage.sourceEdgeNamed', { name: usage.organizationName })
+                      : t('usage.sourceEdge')
+                    : usage.source === 'cloud'
+                      ? t('usage.sourceCloud')
+                      : t('usage.sourceLocal')}
                 </p>
               </div>
               <span className="text-[11px] text-muted-foreground">{fullDate.formatRange(usage.start, usage.end)}</span>
@@ -282,9 +321,17 @@ export function UsagePage({ plugins, user }: { plugins: SeedInstalledPlugin[]; u
               cellSize={11}
               contributions={contributions}
               describeDay={(day) =>
-                t('usage.dayDescription', { date: fullDate.format(new Date(`${day.date}T00:00:00`)), count: day.count })
+                isCny
+                  ? t('usage.dayCostDescription', {
+                      date: fullDate.format(new Date(`${day.date}T00:00:00`)),
+                      amount: formatCny(day.count),
+                    })
+                  : t('usage.dayDescription', {
+                      date: fullDate.format(new Date(`${day.date}T00:00:00`)),
+                      count: day.count,
+                    })
               }
-              label={t('usage.activityChart')}
+              label={isCny ? t('usage.costActivityChart') : t('usage.activityChart')}
               monthNames={monthNames}
               months={12}
               rangeEnd={localDateKey(usage.end)}
@@ -295,7 +342,9 @@ export function UsagePage({ plugins, user }: { plugins: SeedInstalledPlugin[]; u
           {(usage.byProduct.length > 0 || usage.byModel.length > 0) && (
             <section className="mt-10">
               <div className="mb-3 flex items-center justify-between gap-3">
-                <h2 className="m-0 text-[16px] font-medium">{t('usage.breakdownTitle')}</h2>
+                <h2 className="m-0 text-[16px] font-medium">
+                  {isCny ? t('usage.costBreakdownTitle') : t('usage.breakdownTitle')}
+                </h2>
                 {hasFilter && (
                   <Button
                     variant="ghost"
@@ -339,8 +388,10 @@ export function UsagePage({ plugins, user }: { plugins: SeedInstalledPlugin[]; u
                                 {productLabel(item.billingProductId)}
                               </span>
                               <span className="shrink-0 tabular-nums text-muted-foreground">
-                                {integerFormat.format(item.callCount)} · {exactCredits.format(item.creditsCharged)}{' '}
-                                {t('usage.creditsUnit')}
+                                {integerFormat.format(item.callCount)} ·{' '}
+                                {isCny
+                                  ? formatCny(item.creditsCharged)
+                                  : `${exactCredits.format(item.creditsCharged)} ${t('usage.creditsUnit')}`}
                               </span>
                             </div>
                             <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-muted">
@@ -390,7 +441,9 @@ export function UsagePage({ plugins, user }: { plugins: SeedInstalledPlugin[]; u
                               )}
                             </div>
                             <span className="shrink-0 text-[12px] tabular-nums text-foreground">
-                              {exactCredits.format(item.creditsCharged)} {t('usage.creditsUnit')}
+                              {isCny
+                                ? formatCny(item.creditsCharged)
+                                : `${exactCredits.format(item.creditsCharged)} ${t('usage.creditsUnit')}`}
                             </span>
                           </button>
                         );
@@ -402,6 +455,7 @@ export function UsagePage({ plugins, user }: { plugins: SeedInstalledPlugin[]; u
             </section>
           )}
 
+          {!isCny && (
           <section className="mt-10">
             <div className="flex items-baseline justify-between gap-3">
               <h2 className="m-0 text-[16px] font-medium">{t('usage.frequentPlugins')}</h2>
@@ -430,10 +484,13 @@ export function UsagePage({ plugins, user }: { plugins: SeedInstalledPlugin[]; u
               <p className="mb-0 mt-3 text-[12px] text-muted-foreground">{t('usage.noPluginUsage')}</p>
             )}
           </section>
+          )}
 
           <section className="mt-10">
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-              <h2 className="m-0 text-[16px] font-medium">{t('usage.ledgerTitle')}</h2>
+              <h2 className="m-0 text-[16px] font-medium">
+                {isCny ? t('usage.costLedgerTitle') : t('usage.ledgerTitle')}
+              </h2>
               {usage.byProduct.length > 0 && (
                 <div className="flex flex-wrap items-center gap-1.5">
                   <button
@@ -528,7 +585,9 @@ export function UsagePage({ plugins, user }: { plugins: SeedInstalledPlugin[]; u
                         </div>
                       </div>
                       <span className="shrink-0 text-[13px] font-medium tabular-nums text-foreground">
-                        -{exactCredits.format(rec.chargedAmount)} {t('usage.creditsUnit')}
+                        {isCny || rec.billingUnit === 'cny'
+                          ? formatCny(rec.chargedAmount)
+                          : `-${exactCredits.format(rec.chargedAmount)} ${t('usage.creditsUnit')}`}
                       </span>
                     </div>
                   );

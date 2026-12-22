@@ -46,6 +46,7 @@ type AppHeaderProps = {
   pageTitle?: string;
   refreshing: boolean;
   workbenchLoading?: boolean;
+  enterpriseCloudActive?: boolean;
   onBackToPlugins: () => void;
   onRefreshPlugins: () => void;
   onEditProfile: () => void;
@@ -67,6 +68,7 @@ export function AppHeader({
   pageTitle,
   refreshing,
   workbenchLoading = false,
+  enterpriseCloudActive = false,
   onBackToPlugins,
   onRefreshPlugins,
   onEditProfile,
@@ -145,10 +147,12 @@ export function AppHeader({
   );
   const profileActions = (
     <div className="flex items-center gap-2 [-webkit-app-region:no-drag]">
-      <Button variant="ghost" size="sm" onClick={onAddCredits} type="button">
-        <Plus size={14} />
-        <span>{t('nav.addCredits')}</span>
-      </Button>
+      {!enterpriseCloudActive && (
+        <Button variant="ghost" size="sm" onClick={onAddCredits} type="button">
+          <Plus size={14} />
+          <span>{t('nav.addCredits')}</span>
+        </Button>
+      )}
       {profileButton}
     </div>
   );

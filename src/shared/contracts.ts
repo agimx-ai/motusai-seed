@@ -370,6 +370,8 @@ export type UsageRecord = {
   capabilityId: string;
   method: string;
   modelId: string | null;
+  providerName?: string | null;
+  billingUnit?: 'credits' | 'cny';
   chargedAmount: number;
   promptTokens: number | null;
   completionTokens: number | null;
@@ -395,7 +397,10 @@ export type UsageSummary = {
   retentionDays: number;
   days: UsageDay[];
   plugins: UsagePlugin[];
-  source?: 'cloud' | 'local';
+  source?: 'cloud' | 'local' | 'edge';
+  billingUnit?: 'credits' | 'cny';
+  currency?: 'CNY';
+  organizationName?: string;
   byProduct?: UsageProductBreakdown[];
   byModel?: UsageModelBreakdown[];
   totals?: UsageTotals;

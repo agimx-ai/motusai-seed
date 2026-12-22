@@ -633,6 +633,7 @@ export default function App() {
       pageTitle={resolvedPluginPageTitle}
       refreshing={busy === 'plugin-catalog-refresh'}
       workbenchLoading={workbenchTransitioning}
+      enterpriseCloudActive={Boolean(snapshot?.enterpriseCloudActive)}
       onBackToPlugins={backToPlugins}
       onRefreshPlugins={() => void refreshPlugins(true)}
       onEditProfile={() => setProfileEditing(true)}

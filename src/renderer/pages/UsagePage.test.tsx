@@ -217,4 +217,90 @@ describe('UsagePage', () => {
     expect(await screen.findByText(/当前仅显示本机记录/)).toBeTruthy();
     expect(screen.getByText(/云端账单明细暂不可用/)).toBeTruthy();
   });
+
+  it('renders Edge organization usage in CNY money and tokens without credits unit', async () => {
+    const summary: UsageSummary = {
+      retentionDays: 365,
+      source: 'edge',
+      billingUnit: 'cny',
+      currency: 'CNY',
+      organizationName: 'Agimx',
+      days: [{ date: new Date().toISOString().slice(0, 10), creditsCharged: 1.23, paidCallCount: 4 }],
+      byProduct: [
+        {
+          billingProductId: 'model.generate',
+          callCount: 4,
+          creditsCharged: 1.23,
+          promptTokens: 12000,
+          completionTokens: 3000,
+        },
+      ],
+      byModel: [
+        {
+          modelId: 'DeepSeek-V3',
+          billingProductId: 'model.generate',
+          callCount: 4,
+          creditsCharged: 1.23,
+          promptTokens: 12000,
+          completionTokens: 3000,
+          cachedTokens: 2000,
+        },
+      ],
+      totals: {
+        creditsCharged: 1.23,
+        paidCallCount: 4,
+        promptTokens: 12000,
+        completionTokens: 3000,
+        cachedTokens: 2000,
+        reasoningTokens: 0,
+      },
+      plugins: [],
+    };
+
+    Object.assign(window, {
+      motusSeed: {
+        snapshot: vi.fn(async () => ({ languagePreference: 'zh-CN', locale: 'zh-CN' })),
+        subscribe: vi.fn(() => () => {}),
+        setLanguagePreference: vi.fn(async () => undefined),
+        readProfile: vi.fn(async () => USER),
+        queryUsage: vi.fn(async () => summary),
+        queryUsageRecords: vi.fn(async () => ({
+          items: [
+            {
+              id: 'edge-rec-1',
+              createdAt: '2026-12-03T12:00:00.000Z',
+              billingProductId: 'model.generate',
+              pluginId: 'DeepSeek',
+              capabilityId: 'model.generate',
+              method: 'chat.completions',
+              modelId: 'DeepSeek-V3',
+              providerName: 'DeepSeek',
+              billingUnit: 'cny',
+              chargedAmount: 0.0085,
+              promptTokens: 2000,
+              completionTokens: 500,
+              reasoningTokens: 0,
+              cachedTokens: 1000,
+              durationMs: 1100,
+            },
+          ],
+          nextCursor: null,
+        } satisfies UsageRecordPage)),
+      },
+    });
+
+    render(
+      <SeedI18nProvider>
+        <UsagePage plugins={PLUGINS} user={USER} />
+      </SeedI18nProvider>,
+    );
+
+    expect(await screen.findByText('费用构成')).toBeTruthy();
+    expect(screen.getByText('消费明细')).toBeTruthy();
+    expect(screen.getByText('¥0.0085')).toBeTruthy();
+    expect(screen.getAllByText('¥1.23').length).toBeGreaterThanOrEqual(2);
+    expect(screen.getByText(/组织 Agimx Edge 实时同步/)).toBeTruthy();
+    expect(screen.getByText(/1.5万 Token/)).toBeTruthy();
+    expect(screen.queryByText(/积分/)).toBeNull();
+  });
 });
