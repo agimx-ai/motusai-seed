@@ -987,6 +987,7 @@ export class SeedRuntime {
         const isBuiltinHostConsumer =
           packageId === BUILTIN_AGENT_STORAGE_ID ||
           packageId === 'builtin.workbench' ||
+          packageId === 'builtin.experience-tips' ||
           packageId.startsWith('workbench:');
         const plugin = this.runtimePlugins.find(
           (candidate) => candidate.package_id === packageId && candidate.version === pluginVersion,
