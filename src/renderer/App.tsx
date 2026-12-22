@@ -963,6 +963,7 @@ export default function App() {
                 onFilterChange={navigateToTipsFilter}
                 onOpenFeature={(target) => void openExperienceFeature(target)}
                 onArticleNavigate={navigateToTip}
+                currentUserAvatarUrl={snapshot.user.avatarDataUrl}
               />
             )}
             {view === 'agent-settings' && (

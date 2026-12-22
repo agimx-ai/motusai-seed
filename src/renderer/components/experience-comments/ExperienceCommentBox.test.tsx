@@ -233,3 +233,81 @@ it('uploads an attached image and submits an image-only comment', async () => {
     }),
   );
 });
+
+it('falls back to currentUserAvatarUrl for the composer and current user comments when backend omits avatar_url', async () => {
+  const fallbackAvatar = 'data:image/webp;base64,QUJD';
+  const commentsWithSelfReply: ExperienceTipCommentsResponse = {
+    organization_name: 'Org Alpha',
+    current_user: {
+      id: '11111111-1111-4111-8111-111111111111',
+      name: 'Alice',
+    },
+    mentionable_members: [],
+    comments: [
+      {
+        id: '33333333-3333-4333-8333-333333333333',
+        parent_id: null,
+        author: {
+          id: '22222222-2222-4222-8222-222222222222',
+          name: 'Bob',
+        },
+        content: {
+          type: 'doc',
+          content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Hi' }] }],
+        },
+        images: [],
+        created_at: new Date().toISOString(),
+        reactions: [],
+        can_delete: false,
+        replies: [
+          {
+            id: '44444444-4444-4444-8444-444444444444',
+            parent_id: '33333333-3333-4333-8333-333333333333',
+            author: {
+              id: '11111111-1111-4111-8111-111111111111',
+              name: 'Alice',
+            },
+            content: {
+              type: 'doc',
+              content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Reply from Alice' }] }],
+            },
+            images: [],
+            created_at: new Date().toISOString(),
+            reactions: [],
+            can_delete: true,
+          },
+        ],
+      },
+    ],
+    total_count: 2,
+  };
+  vi.stubGlobal('motusSeed', {
+    readExperienceTips: async (request: ExperienceTipRead) =>
+      request.kind === 'comments' ? commentsWithSelfReply : { items: [], next_cursor: null },
+    toggleExperienceTipCommentReaction: vi.fn(),
+    createExperienceTipComment: vi.fn(),
+    uploadExperienceTipCommentImage: vi.fn(),
+    deleteExperienceTipComment: vi.fn(),
+    snapshot: async () => ({ languagePreference: 'en-US', locale: 'en-US' }),
+    subscribe: () => () => {},
+  });
+
+  const { container } = render(
+    <SeedI18nProvider>
+      <ExperienceCommentBox
+        tipId="55555555-5555-4555-8555-555555555555"
+        currentUserAvatarUrl={fallbackAvatar}
+      />
+    </SeedI18nProvider>,
+  );
+
+  expect(await screen.findByText('Bob')).toBeTruthy();
+  // Expand self reply so we verify both composer and reply avatar use fallbackAvatar
+  fireEvent.click(screen.getByRole('button', { name: '1 reply' }));
+  expect(await screen.findByText('Reply from Alice')).toBeTruthy();
+
+  const imgs = Array.from(container.querySelectorAll('img')).filter(
+    (img) => img.getAttribute('src') === fallbackAvatar,
+  );
+  expect(imgs.length).toBe(2);
+});

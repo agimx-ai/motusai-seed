@@ -341,10 +341,11 @@ function featureOpenLabel(t: (key: string) => string, target: ExperienceTagTarge
   return t('experienceTips.tags.openFeature');
 }
 
-function ArticlePage({ id, title, dark, onEngagementChange, onSelectTag, onOpenFeature }: {
+function ArticlePage({ id, title, dark, currentUserAvatarUrl, onEngagementChange, onSelectTag, onOpenFeature }: {
   id: string;
   title?: string;
   dark: boolean;
+  currentUserAvatarUrl?: string;
   onEngagementChange: (id: string, engagement: TipEngagement) => void;
   onSelectTag?: (tag: ExperienceTag) => void;
   onOpenFeature?: (target: ExperienceTagTarget) => void;
@@ -569,7 +570,11 @@ function ArticlePage({ id, title, dark, onEngagementChange, onSelectTag, onOpenF
             />
             {article.comments_enabled && (
               <div ref={setCommentsElement} className="scroll-mt-6">
-                <ExperienceCommentBox tipId={article.tip_id} onCountChange={setCommentCount} />
+                <ExperienceCommentBox
+                  tipId={article.tip_id}
+                  currentUserAvatarUrl={currentUserAvatarUrl}
+                  onCountChange={setCommentCount}
+                />
               </div>
             )}
           </article>
@@ -658,12 +663,14 @@ export function ExperienceTipsPage({
   onOpenFeature,
   onArticleNavigate,
   dark,
+  currentUserAvatarUrl,
   counts,
   onRefreshCounts,
   onViewActivity,
 }: {
   actionsContainer: HTMLDivElement | null;
   dark: boolean;
+  currentUserAvatarUrl?: string;
   counts?: ExperienceTipCounts;
   onRefreshCounts: () => void;
   onViewActivity: (tab: ExperienceTipActivityTab) => void;
@@ -932,6 +939,7 @@ export function ExperienceTipsPage({
           id={articleId}
           title={items.find((item) => item.tip_id === articleId)?.title}
           dark={dark}
+          currentUserAvatarUrl={currentUserAvatarUrl}
           onEngagementChange={updateEngagement}
           onSelectTag={(tag) => applyTagFilter({ tagId: tag.id })}
           onOpenFeature={onOpenFeature}

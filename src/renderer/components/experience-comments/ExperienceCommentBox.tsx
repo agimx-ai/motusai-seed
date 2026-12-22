@@ -1,6 +1,6 @@
 import { toast } from '@motus-ai/seed-sdk';
 import { Button, cn, ImagePreview, Skeleton, type ImagePreviewImage } from '@motus-ai/seed-sdk/react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type {
   ExperienceCommentAuthor,
@@ -16,10 +16,12 @@ import { createTempCommentId, mapCommentThread, toggleCommentReaction } from './
 export function ExperienceCommentBox({
   tipId,
   className,
+  currentUserAvatarUrl,
   onCountChange,
 }: {
   tipId: string;
   className?: string;
+  currentUserAvatarUrl?: string;
   onCountChange?: (count: number) => void;
 }) {
   const { t } = useTranslation();
@@ -86,9 +88,34 @@ export function ExperienceCommentBox({
     if (!loading && !error) onCountChange?.(total);
   }, [loading, error, total, onCountChange]);
 
-  const actions: CommentThreadActions | null = currentUser
+  const resolvedCurrentUser = useMemo<ExperienceCommentAuthor | null>(() => {
+    if (!currentUser) return null;
+    if (!currentUser.avatar_url && currentUserAvatarUrl) {
+      return { ...currentUser, avatar_url: currentUserAvatarUrl };
+    }
+    return currentUser;
+  }, [currentUser, currentUserAvatarUrl]);
+
+  const resolvedComments = useMemo<ExperienceCommentItem[]>(() => {
+    const fallbackAvatar = resolvedCurrentUser?.avatar_url;
+    if (!resolvedCurrentUser || !fallbackAvatar) return comments;
+    const withAvatar = (author: ExperienceCommentAuthor) =>
+      author.id === resolvedCurrentUser.id && !author.avatar_url
+        ? { ...author, avatar_url: fallbackAvatar }
+        : author;
+    return comments.map((comment) => ({
+      ...comment,
+      author: withAvatar(comment.author),
+      replies: comment.replies.map((reply) => ({
+        ...reply,
+        author: withAvatar(reply.author),
+      })),
+    }));
+  }, [comments, resolvedCurrentUser]);
+
+  const actions: CommentThreadActions | null = resolvedCurrentUser
     ? {
-        currentUser,
+        currentUser: resolvedCurrentUser,
         mentionable,
         uploadImage: async (file: File) => {
           const rawType = file.type.toLowerCase();
@@ -112,7 +139,7 @@ export function ExperienceCommentBox({
           const optimistic = {
             id: tempId,
             parent_id: parentId ?? null,
-            author: currentUser,
+            author: resolvedCurrentUser,
             content,
             images,
             created_at: new Date().toISOString(),
@@ -230,9 +257,9 @@ export function ExperienceCommentBox({
         </div>
       ) : (
         <>
-          {actions && currentUser && (
+          {actions && resolvedCurrentUser && (
             <CommentComposer
-              author={currentUser}
+              author={resolvedCurrentUser}
               className="shrink-0"
               mentionable={mentionable}
               onPost={(content, images) => actions.post(content, images)}
@@ -241,14 +268,14 @@ export function ExperienceCommentBox({
               submitLabel={t('experienceTips.comments.submit')}
             />
           )}
-          {comments.length > 0 && actions ? (
+          {resolvedComments.length > 0 && actions ? (
             <ul className="m-0 mt-5 flex list-none flex-col divide-y divide-border/50 p-0">
-              {comments.map((comment) => (
+              {resolvedComments.map((comment) => (
                 <CommentThread key={comment.id} actions={actions} comment={comment} />
               ))}
             </ul>
           ) : (
-            !(actions && currentUser) && (
+            !(actions && resolvedCurrentUser) && (
               <p className="m-0 py-4 text-xs text-muted-foreground">
                 {t('experienceTips.comments.empty')}
               </p>
