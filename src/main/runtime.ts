@@ -73,9 +73,13 @@ import { PluginEventBroker } from './plugins/plugin-event-broker';
 import { PluginCloudResourceBroker } from './plugins/plugin-cloud-resources';
 import {
   requestExperienceTips,
-  uploadExperienceTipCommentImageToCloud,
   type ExperienceTipCloudRequest,
 } from './cloud/experience-tips';
+import {
+  ExperienceTipsRouter,
+  type ExperienceTipsEdgeAnnotation,
+  type ExperienceTipsEdgeProvider,
+} from './experience-tips-router';
 import {
   experienceCommentImageUploadResultSchema,
   experienceCommentReactionSummarySchema,
@@ -454,6 +458,22 @@ export class SeedRuntime {
   >();
   private stopping = false;
   private readonly experienceEditContexts = new Map<string, ExperienceTipSource & { userId: string; expiresAt: number }>();
+  private readonly experienceTipsRouter = new ExperienceTipsRouter({
+    requestCloud: (request) => this.requestExperienceTipFromCloud(request),
+    findEdgeProvider: (annotation) => this.findExperienceTipsEdgeProvider(annotation),
+    invokeEdgeProvider: (provider, args) =>
+      this.connector.invokePluginCapability(
+        'builtin.experience-tips',
+        {
+          provider_plugin_id: provider.provider_plugin_id,
+          capability: provider.capability,
+          method: provider.method,
+          arguments: args,
+          request_id: randomUUID(),
+        },
+        ['builtin.experience-tips'],
+      ),
+  });
   private pluginReloadWork: Promise<void> = Promise.resolve();
   private pluginServicesReady: Promise<void> = Promise.resolve();
   private startupPluginsReady: Promise<void> = Promise.resolve();
@@ -759,7 +779,7 @@ export class SeedRuntime {
           if (!this.user || this.stopping) {
             return { ok: false, status: 401, code: 'experience_tip_unauthorized', message: 'Sign in to Seed.' };
           }
-          const tagsResult = await this.requestExperienceTip({ kind: 'tags' });
+          const tagsResult = await this.experienceTipsRouter.read({ kind: 'tags' });
           if (!tagsResult.ok) return tagsResult;
           const parsed = experienceTagsResponseSchema.safeParse(tagsResult.value);
           if (!parsed.success) return tagsResult;
@@ -790,7 +810,7 @@ export class SeedRuntime {
                 });
               }
             } catch {
-              // Workbench may not be initialized yet; keep Cloud tags/candidates usable.
+              // Workbench may not be initialized yet; keep merged tags/candidates usable.
             }
           }
           return {
@@ -805,7 +825,7 @@ export class SeedRuntime {
           if (!this.user || this.stopping) {
             return { ok: false, status: 401, code: 'experience_tip_unauthorized', message: 'Sign in to Seed.' };
           }
-          const contextResult = await this.requestExperienceTip({ kind: 'context' });
+          const contextResult = await this.experienceTipsRouter.read({ kind: 'context' });
           const context = contextResult.ok ? experienceTipContextSchema.safeParse(contextResult.value).data : undefined;
           return {
             ok: true,
@@ -825,7 +845,12 @@ export class SeedRuntime {
           this.experienceEditContexts.delete(ticket);
           return { ok: true, value: { user_id: context.userId, review_notes: context.reviewNotes } };
         }
-        return this.requestExperienceTip(request);
+        if (!this.user || this.stopping) {
+          return {
+            ok: false, status: 401, code: 'experience_tip_unauthorized', message: 'Sign in to Seed to use Experience tips.',
+          };
+        }
+        return this.experienceTipsRouter.writeFromBridge(request);
       },
     ],
     [
@@ -2395,6 +2420,7 @@ export class SeedRuntime {
 
   async logout() {
     this.experienceEditContexts.clear();
+    this.experienceTipsRouter.reset();
     this.cloudResources.reset();
     const pluginUpdatesStopped = this.pluginUpdates.stop();
     this.pluginBrowserAuthorization.cancelAll();
@@ -3823,7 +3849,35 @@ export class SeedRuntime {
     await shell.openExternal(validateChangelogExternalUrl(url, this.changelog.getOrigin()));
   }
 
-  private requestExperienceTip(request: ExperienceTipCloudRequest): Promise<ExperienceTipResult> {
+  private findExperienceTipsEdgeProvider(
+    annotation: ExperienceTipsEdgeAnnotation,
+  ): ExperienceTipsEdgeProvider | null {
+    const scopeOrgId = typeof this.activeWorkbenchScopeId === 'function' ? this.activeWorkbenchScopeId() : null;
+    for (const plugin of this.runtimePlugins ?? []) {
+      if (!this.pluginIsAuthorized(plugin.package_id)) continue;
+      if (isBuiltinCapabilityPlugin(plugin.package_id)) continue;
+      const pluginOrgId =
+        this.pluginManagedEntitlements?.get(plugin.package_id)?.organizationId ??
+        this.installedPlugins?.find((item) => item.id === plugin.package_id)?.organization?.id ??
+        parseOrgPluginInstanceId(plugin.package_id)?.organizationId;
+      if (scopeOrgId && pluginOrgId !== scopeOrgId) continue;
+      for (const capability of this.pluginCapabilityCatalog.capabilities(plugin)) {
+        if (capability.exposure === 'local') continue;
+        for (const method of capability.methods) {
+          if (method.annotations?.[annotation] === true) {
+            return {
+              provider_plugin_id: plugin.package_id,
+              capability: capability.id,
+              method: method.name,
+            };
+          }
+        }
+      }
+    }
+    return null;
+  }
+
+  private requestExperienceTipFromCloud(request: ExperienceTipCloudRequest): Promise<ExperienceTipResult> {
     const owner = this.user?.id;
     if (!owner || this.stopping) {
       return Promise.resolve({
@@ -3839,7 +3893,8 @@ export class SeedRuntime {
   }
 
   async readExperienceTips(request: ExperienceTipRead) {
-    const result = await this.requestExperienceTip(request);
+    if (!this.user || this.stopping) throw new Error('Sign in to Seed to use Experience tips.');
+    const result = await this.experienceTipsRouter.read(request);
     if (!result.ok) throw new Error(result.message);
     if (request.kind === 'activity-counts') return experienceTipCountsSchema.parse(result.value);
     if (request.kind === 'context') return experienceTipContextSchema.parse(result.value);
@@ -3850,50 +3905,50 @@ export class SeedRuntime {
   }
 
   async createExperienceTipComment(input: ExperienceCommentCreate) {
-    const result = await this.requestExperienceTip({ kind: 'comment-create', ...input });
+    if (!this.user || this.stopping) throw new Error('Sign in to Seed to use Experience tips.');
+    const result = await this.experienceTipsRouter.createComment(input);
     if (!result.ok) throw new Error(result.message);
     return experienceCommentReplySchema.parse(result.value);
   }
 
   async uploadExperienceTipCommentImage(input: { tipId: string; mimeType: string; bytes: Uint8Array }) {
-    const owner = this.user?.id;
-    if (!owner || this.stopping) throw new Error('Sign in to Seed to use Experience tips.');
-    const result = await uploadExperienceTipCommentImageToCloud(
-      this.seedCloudUrl,
-      (rejectedToken) => this.cloudAccessToken(rejectedToken),
-      () => !this.stopping && this.user?.id === owner,
-      input,
-    );
+    if (!this.user || this.stopping) throw new Error('Sign in to Seed to use Experience tips.');
+    const result = await this.experienceTipsRouter.uploadCommentImage(input);
     if (!result.ok) throw new Error(result.message);
     return experienceCommentImageUploadResultSchema.parse(result.value);
   }
 
   async toggleExperienceTipCommentReaction(input: ExperienceCommentReactionToggle) {
-    const result = await this.requestExperienceTip({ kind: 'comment-react', ...input });
+    if (!this.user || this.stopping) throw new Error('Sign in to Seed to use Experience tips.');
+    const result = await this.experienceTipsRouter.toggleCommentReaction(input);
     if (!result.ok) throw new Error(result.message);
     return z.object({ reactions: z.array(experienceCommentReactionSummarySchema) }).parse(result.value);
   }
 
   async deleteExperienceTipComment(input: ExperienceCommentDelete) {
-    const result = await this.requestExperienceTip({ kind: 'comment-delete', ...input });
+    if (!this.user || this.stopping) throw new Error('Sign in to Seed to use Experience tips.');
+    const result = await this.experienceTipsRouter.deleteComment(input);
     if (!result.ok) throw new Error(result.message);
     z.object({ ok: z.literal(true) }).parse(result.value);
   }
 
   async recordExperienceTipShare(tipId: string) {
-    const result = await this.requestExperienceTip({ kind: 'share', tipId });
+    if (!this.user || this.stopping) throw new Error('Sign in to Seed to use Experience tips.');
+    const result = await this.experienceTipsRouter.recordShare(tipId);
     if (!result.ok) throw new Error(result.message);
     return experienceTipShareCountSchema.parse(result.value);
   }
 
   async setExperienceTipLike(input: ExperienceTipLike) {
-    const result = await this.requestExperienceTip({ kind: 'like', ...input });
+    if (!this.user || this.stopping) throw new Error('Sign in to Seed to use Experience tips.');
+    const result = await this.experienceTipsRouter.setLike(input);
     if (!result.ok) throw new Error(result.message);
     return experienceTipEngagementSchema.parse(result.value);
   }
 
   async removeExperienceTip(input: ExperienceTipRemoval) {
-    const result = await this.requestExperienceTip({ kind: 'remove', ...input });
+    if (!this.user || this.stopping) throw new Error('Sign in to Seed to use Experience tips.');
+    const result = await this.experienceTipsRouter.removeTip(input);
     if (!result.ok) throw new Error(result.message);
     z.object({ ok: z.literal(true) }).parse(result.value);
   }
@@ -4230,6 +4285,9 @@ export class SeedRuntime {
         resolvedOrg && resolvedOrg.name !== resolvedOrg.id ? resolvedOrg.name : null;
       await this.store.setActiveOrganizationId(this.user.id, nextId, resolvedOrgName);
     }
+    this.experienceTipsRouter.reset();
+    this.emit({ type: 'experience.articles.changed' });
+    this.emit({ type: 'experience.comments.changed' });
     void this.meetingManager.refreshVoiceprintDirectory().catch(() => undefined);
     if (typeof this.waitForPluginServices === 'function') {
       await this.waitForPluginServices();
@@ -5127,6 +5185,10 @@ export class SeedRuntime {
       this.pluginViewHosts.get(packageId)?.sendEvent(event.name, event.data);
       if (event.name === 'connection.changed') {
         void this.workbenchRuntime?.call?.({ type: 'edge.auth_reset' }).catch(() => undefined);
+        this.experienceTipsRouter.reset();
+        this.emit({ type: 'experience.articles.changed' });
+        this.emit({ type: 'experience.review.changed' });
+        this.emit({ type: 'experience.comments.changed' });
         if (this.findEnterpriseConnectorPlugins('workbench_cloud').some((plugin) => plugin.package_id === packageId)) {
           void this.syncWorkbenchBadgesBestEffort(packageId);
           void this.agentRuntime?.call?.({ type: 'models.list' }).catch(() => undefined);

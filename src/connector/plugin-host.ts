@@ -1292,6 +1292,7 @@ export class SeedPluginHost {
 
   invokeConsumedByPackage(packageId: string, invocation: SeedPluginCapabilityInvocation, _chain: string[], scopeId?: string) {
     const isBuiltinWorkbench = packageId === 'builtin.workbench' || packageId.startsWith('workbench:');
+    const isBuiltinExperienceTips = packageId === 'builtin.experience-tips';
     const plugin: SeedPluginRuntimeDefinition | undefined =
       packageId === BUILTIN_AGENT_STORAGE_ID
         ? {
@@ -1320,7 +1321,34 @@ export class SeedPluginHost {
             ],
             capabilities: [],
           }
-        : isBuiltinWorkbench
+        : isBuiltinExperienceTips
+          ? {
+              api_version: 2,
+              has_service: true,
+              resources: [],
+              sdk_manifest: {
+                id: 'builtin.experience-tips',
+                name: 'MotusAI Experience Tips',
+                version: '1.0.0',
+                minAppVersion: '0.0.0',
+                description: 'Built-in Experience Tips org-provider bridge',
+                author: 'MotusAI',
+              },
+              package_id: 'builtin.experience-tips',
+              version: '1.0.0',
+              publisher_type: 'official',
+              runtime_kind: 'native-host',
+              root_path: '',
+              entry_path: '',
+              sidecars: [],
+              permissions: [],
+              consumes: [
+                { match: { method_annotation: 'experience_tips.org_provider', equals: true } },
+                { match: { method_annotation: 'experience_tips.org_comment_image_upload', equals: true } },
+              ],
+              capabilities: [],
+            }
+          : isBuiltinWorkbench
           ? {
               api_version: 2,
               has_service: true,
