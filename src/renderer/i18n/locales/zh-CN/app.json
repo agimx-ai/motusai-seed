@@ -800,9 +800,8 @@
     }
   },
   "usage": {
-    "enterpriseModeTitle": "当前处于企业 Edge 模式",
-    "enterpriseModeTitleWithOrg": "已连接组织 Edge（{{org}}）",
-    "enterpriseModeDescription": "当前模型、语音转写与联网能力均由组织 Edge 提供，不消耗个人 Cloud 积分。如需查看个人积分与用量明细，请切换回个人账号。",
+    "enterpriseModeTitle": "已连接组织",
+    "enterpriseModeTitleWithOrg": "已连接组织 {{org}}",
     "totalCredits": "累计消耗积分",
     "peakCredits": "单日峰值积分",
     "paidCalls": "累计付费调用",

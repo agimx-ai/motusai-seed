@@ -254,15 +254,12 @@ export function UsagePage({
         {user.username && <div className="mt-1 text-[13px] text-muted-foreground">@{user.username}</div>}
       </div>
       {enterpriseCloudActive ? (
-        <div className="rounded-[14px] border border-border bg-card px-5 py-6 text-center">
+        <div className="mx-auto w-full max-w-md rounded-[14px] border border-border bg-card px-5 py-6 text-center">
           <div className="text-[14px] font-medium text-foreground">
             {activeOrganizationName
               ? t('usage.enterpriseModeTitleWithOrg', { org: activeOrganizationName })
               : t('usage.enterpriseModeTitle')}
           </div>
-          <p className="mb-0 mt-2 text-[13px] leading-relaxed text-muted-foreground">
-            {t('usage.enterpriseModeDescription')}
-          </p>
         </div>
       ) : error ? (
         <div className="rounded-[14px] border border-border bg-card px-5 py-8 text-center text-[13px] text-muted-foreground">

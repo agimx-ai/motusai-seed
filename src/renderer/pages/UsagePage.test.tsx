@@ -238,7 +238,7 @@ describe('UsagePage', () => {
       </SeedI18nProvider>,
     );
 
-    expect(await screen.findByText('已连接组织 Edge（Agimx）')).toBeTruthy();
+    expect(await screen.findByText('已连接组织 Agimx')).toBeTruthy();
     expect(screen.getByText(USER.displayName)).toBeTruthy();
     expect(screen.queryByText('累计消耗积分')).toBeNull();
     expect(screen.queryByText('扣费明细')).toBeNull();

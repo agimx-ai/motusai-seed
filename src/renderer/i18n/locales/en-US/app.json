@@ -800,9 +800,8 @@
     }
   },
   "usage": {
-    "enterpriseModeTitle": "Enterprise Edge mode active",
-    "enterpriseModeTitleWithOrg": "Connected to {{org}} Edge",
-    "enterpriseModeDescription": "Models, transcription, and web tools are provided by your organization's Edge without using personal Cloud credits. Switch back to your personal account to view personal credit usage.",
+    "enterpriseModeTitle": "Organization connected",
+    "enterpriseModeTitleWithOrg": "Connected to {{org}}",
     "totalCredits": "Credits used",
     "peakCredits": "Peak daily credits",
     "paidCalls": "Paid calls",
