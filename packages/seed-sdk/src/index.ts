@@ -2,7 +2,7 @@ export { pluginDevelopmentStatusFile, type PluginDevelopmentStatus } from './dev
 export { Component, type Disposer } from './component.js';
 export { prefersReducedMotion } from './reduced-motion.js';
 export { Events, type EventRef } from './events.js';
-export type { SeedUserProfile, SeedUserService } from './user-profile.js';
+export type { SeedUserOrganization, SeedUserProfile, SeedUserService } from './user-profile.js';
 export type {
   PluginOrganizationConfigField,
   PluginOrganizationConfigFieldType,

@@ -97,7 +97,13 @@ describe('generic plugin SDK brokers', () => {
         avatarDataUrl: 'https://example.test/avatar.webp',
         accessToken: 'private-token',
       };
-      const expected = { display_name: '测试用户', avatar_url: 'https://example.test/avatar.webp' };
+      const expected = {
+        id: 'private-id',
+        display_name: '测试用户',
+        username: null,
+        avatar_url: 'https://example.test/avatar.webp',
+        organization: null,
+      };
       await expect(
         call('one', 'seed.user-profile', { operation: 'read', package_id: 'com.example.two' }),
       ).resolves.toEqual(expected);

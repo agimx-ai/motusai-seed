@@ -1934,4 +1934,72 @@ describe('WorkbenchSandboxFrame protocol sandbox', () => {
       ),
     ).toBe(true);
   });
+
+  it('forwards user.current RPC to workbenchCall and returns the normalized user payload', async () => {
+    const userPayload = {
+      id: 'emp-1',
+      displayName: '张三',
+      username: 'zhangsan',
+      avatarUrl: null,
+      role: 'member',
+      department: '生产部',
+      organization: { id: 'plant-a', name: '一厂' },
+      source: 'edge',
+    };
+    const workbenchCall = vi.fn().mockResolvedValue(userPayload);
+    Object.defineProperty(window, 'motusSeed', {
+      configurable: true,
+      value: {
+        workbenchCall,
+        workbenchCopilotSync: vi.fn().mockResolvedValue(undefined),
+      },
+    });
+    Object.defineProperty(window, 'motusWindow', {
+      configurable: true,
+      value: { platform: 'darwin' },
+    });
+
+    const { container } = render(
+      <WorkbenchSandboxFrame
+        appId="user-demo"
+        bundle={null}
+        resolvedTheme="light"
+        onRuntimeError={vi.fn()}
+        onRequestAutoFix={vi.fn()}
+        onRequestRollback={vi.fn()}
+      />,
+    );
+
+    const iframe = container.querySelector('iframe') as HTMLIFrameElement;
+    const postMessage = vi.fn();
+    const fakeContentWindow = { postMessage } as unknown as Window;
+    Object.defineProperty(iframe, 'contentWindow', { configurable: true, value: fakeContentWindow });
+
+    act(() => {
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          origin: SANDBOX_OPAQUE_ORIGIN,
+          source: fakeContentWindow,
+          data: {
+            channel: 'seed-workbench:rpc-request',
+            requestId: 'req-user-1',
+            request: { type: 'user.current' },
+          },
+        }),
+      );
+    });
+
+    await waitFor(() => {
+      expect(workbenchCall).toHaveBeenCalledWith({ type: 'user.current' });
+      expect(postMessage).toHaveBeenCalledWith(
+        {
+          channel: 'seed-workbench:rpc-response',
+          requestId: 'req-user-1',
+          ok: true,
+          result: userPayload,
+        },
+        SANDBOX_TARGET_ORIGIN,
+      );
+    });
+  });
 });

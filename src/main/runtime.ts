@@ -969,13 +969,43 @@ export class SeedRuntime {
         const packageId = String(argumentsValue.package_id || '');
         const token = String(argumentsValue.token || '');
         const authorizationId =
-          (await this.store.localClientAuthorizationId(packageId, token)) ||
-          (packageId === LEGACY_AGENT_HARNESS_PLUGIN_ID
-            ? await this.store.localClientAuthorizationId(BUILTIN_AGENT_STORAGE_ID, token)
-            : null);
+          packageId === '*'
+            ? await this.store.localClientAuthorizationIdForAnyScope(token)
+            : (await this.store.localClientAuthorizationId(packageId, token)) ||
+              (packageId === LEGACY_AGENT_HARNESS_PLUGIN_ID
+                ? await this.store.localClientAuthorizationId(BUILTIN_AGENT_STORAGE_ID, token)
+                : null);
         return {
           authorized: Boolean(authorizationId),
           ...(authorizationId ? { auth_id: authorizationId } : {}),
+        };
+      },
+    ],
+    [
+      'seed.local-client.current-user',
+      async () => {
+        const ctx = await this.resolveCurrentUserContext();
+        return {
+          authenticated: Boolean(ctx.seedUser || ctx.edgeUser),
+          user: ctx.seedUser
+            ? {
+                id: ctx.seedUser.id ?? null,
+                display_name: ctx.seedUser.display_name,
+                username: ctx.seedUser.username ?? null,
+                avatar_url: ctx.seedUser.avatar_url,
+              }
+            : null,
+          organization: ctx.organization,
+          enterprise_cloud_active: ctx.enterpriseCloudActive,
+          edge_user: ctx.edgeUser
+            ? {
+                id: ctx.edgeUser.id,
+                username: ctx.edgeUser.username,
+                display_name: ctx.edgeUser.display_name,
+                role: ctx.edgeUser.role,
+                department: ctx.edgeUser.department,
+              }
+            : null,
         };
       },
     ],
@@ -5132,7 +5162,8 @@ export class SeedRuntime {
       z.object({ operation: z.literal('read') })
         .strict()
         .parse(Object.fromEntries(Object.entries(argumentsValue).filter(([key]) => key !== 'package_id')));
-      return pluginUserProfile(this.user);
+      const activeOrg = typeof this.resolveActiveOrganization === 'function' ? this.resolveActiveOrganization() : null;
+      return pluginUserProfile(this.user, activeOrg);
     }
     if (service === 'seed.managed-config') {
       const plugin = this.runtimePlugins.find(
@@ -8065,7 +8096,119 @@ export class SeedRuntime {
     return { entries };
   }
 
+  private async resolveCurrentUserContext(): Promise<{
+    seedUser: ReturnType<typeof pluginUserProfile>;
+    organization: { id: string; name: string } | null;
+    enterpriseCloudActive: boolean;
+    edgeUser: {
+      id: string;
+      username: string;
+      display_name: string;
+      role: string;
+      department: string;
+      factory_id: string;
+      factory_name: string;
+    } | null;
+  }> {
+    const organization = typeof this.resolveActiveOrganization === 'function' ? this.resolveActiveOrganization() : null;
+    const seedUser = pluginUserProfile(this.user, organization);
+    const enterpriseCloudActive =
+      typeof this.isEnterpriseCloudMode === 'function' ? this.isEnterpriseCloudMode() : false;
+    let edgeUser: {
+      id: string;
+      username: string;
+      display_name: string;
+      role: string;
+      department: string;
+      factory_id: string;
+      factory_name: string;
+    } | null = null;
+    const provider =
+      typeof this.findEnterpriseConnectorPlugins === 'function'
+        ? this.findEnterpriseConnectorPlugins('workbench_cloud').find((plugin) =>
+            this.pluginCapabilityCatalog
+              ?.capabilities(plugin)
+              .find((item) => item.id === 'workbench_cloud')
+              ?.methods.some((method) => method.name === 'get_current_user'),
+          )
+        : undefined;
+    if (provider && this.connector) {
+      try {
+        const res = (await this.connector.invokePluginCapability(
+          'builtin.workbench',
+          {
+            provider_plugin_id: provider.package_id,
+            capability: 'workbench_cloud',
+            method: 'get_current_user',
+            arguments: {},
+            request_id: randomUUID(),
+          },
+          ['builtin.workbench'],
+        )) as {
+          user?: {
+            id?: unknown;
+            username?: unknown;
+            display_name?: unknown;
+            role?: unknown;
+            department?: unknown;
+          } | null;
+          factory_id?: unknown;
+          factory_name?: unknown;
+        } | null;
+        const u = res?.user;
+        if (u && typeof u.id === 'string' && u.id.trim()) {
+          edgeUser = {
+            id: u.id.trim(),
+            username: typeof u.username === 'string' ? u.username.trim() : '',
+            display_name: typeof u.display_name === 'string' ? u.display_name.trim() : '',
+            role: typeof u.role === 'string' ? u.role.trim() : '',
+            department: typeof u.department === 'string' ? u.department.trim() : '',
+            factory_id: typeof res?.factory_id === 'string' ? res.factory_id.trim() : '',
+            factory_name: typeof res?.factory_name === 'string' ? res.factory_name.trim() : '',
+          };
+        }
+      } catch {
+        // Fall back to Seed profile when Edge identity lookup is unavailable.
+      }
+    }
+    return { seedUser, organization, enterpriseCloudActive, edgeUser };
+  }
+
   async workbenchCall<T = unknown>(operation: WorkbenchRuntimeOperation): Promise<T> {
+    if (operation.type === 'user.current') {
+      const ctx = await this.resolveCurrentUserContext();
+      if (ctx.edgeUser) {
+        const displayName = ctx.edgeUser.display_name || ctx.edgeUser.username || ctx.seedUser?.display_name || '';
+        const org =
+          ctx.organization ??
+          (ctx.edgeUser.factory_name
+            ? { id: ctx.edgeUser.factory_id || 'edge', name: ctx.edgeUser.factory_name }
+            : null);
+        return {
+          id: ctx.edgeUser.id,
+          displayName,
+          ...(ctx.edgeUser.username || ctx.seedUser?.username
+            ? { username: ctx.edgeUser.username || ctx.seedUser?.username || undefined }
+            : {}),
+          avatarUrl: ctx.seedUser?.avatar_url ?? null,
+          ...(ctx.edgeUser.role ? { role: ctx.edgeUser.role } : {}),
+          ...(ctx.edgeUser.department ? { department: ctx.edgeUser.department } : {}),
+          organization: org,
+          source: 'edge',
+        } as T;
+      }
+      if (this.user && ctx.seedUser) {
+        return {
+          id: this.user.id,
+          displayName: ctx.seedUser.display_name,
+          ...(ctx.seedUser.username ? { username: ctx.seedUser.username } : {}),
+          avatarUrl: ctx.seedUser.avatar_url,
+          organization: ctx.organization,
+          source: 'seed',
+        } as T;
+      }
+      return null as T;
+    }
     if (operation.type === 'cloud.badges.list') {
       return (await this.syncWorkbenchBadgesBestEffort(operation.providerPluginId)) as T;
     }

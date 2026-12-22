@@ -235,6 +235,8 @@ export class SeedLocalHttpGateway {
         return await this.handleExperienceTips(request, response, url, origin);
       if (url.pathname.startsWith('/v1/meeting/'))
         return await this.handleMeetingRoute(request, response, url, origin);
+      if (url.pathname === '/v1/me')
+        return await this.handleCurrentUserRoute(request, response, origin);
       if (url.pathname === '/mcp' || url.pathname === '/mcp/workbench') {
         const host = String(request.headers.host || '');
         if (host !== `127.0.0.1:${this.listeningPort}` && host !== `localhost:${this.listeningPort}`) {
@@ -589,6 +591,53 @@ export class SeedLocalHttpGateway {
     })) as { status: number; body?: Record<string, unknown> };
 
     return this.writeResponse(request, response, json(result.status, result.body ?? {}), origin);
+  }
+
+  private async handleCurrentUserRoute(request: IncomingMessage, response: ServerResponse, origin: string) {
+    const allowedOrigin = !origin || origin === 'app://obsidian.md';
+    if (!allowedOrigin) {
+      return this.writeResponse(
+        request,
+        response,
+        failure(403, 'origin_forbidden', 'This origin is not allowed to read current user identity.'),
+        '',
+      );
+    }
+
+    const method =
+      request.method === 'OPTIONS'
+        ? String(request.headers['access-control-request-method'] || '').toUpperCase()
+        : String(request.method || 'GET').toUpperCase();
+    if (method !== 'GET') {
+      return this.writeResponse(request, response, failure(404, 'not_found', 'Route was not found.'), origin);
+    }
+
+    if (request.method === 'OPTIONS') {
+      response.statusCode = 204;
+      applyCors(response, origin);
+      response.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type');
+      response.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS');
+      response.setHeader('Access-Control-Max-Age', '600');
+      response.end();
+      return;
+    }
+
+    const authorization = String(request.headers.authorization || '');
+    const token = authorization.startsWith('Bearer ') ? authorization.slice(7) : '';
+    const verified = await this.verify('*', token);
+    if (!verified.authorized) {
+      return this.writeResponse(
+        request,
+        response,
+        failure(401, 'unauthorized', 'A valid authorized local client token is required.'),
+        origin,
+      );
+    }
+
+    const payload = await this.runtime.invoke_host('seed.local-client.current-user', {
+      auth_id: verified.authorizationId,
+    });
+    return this.writeResponse(request, response, json(200, payload), origin);
   }
 
   private async handleExperienceTips(request: IncomingMessage, response: ServerResponse, url: URL, origin: string) {

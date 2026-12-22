@@ -1,8 +1,11 @@
-import type { SeedUserProfile } from '@motus-ai/seed-sdk';
+import type { SeedUserOrganization, SeedUserProfile } from '@motus-ai/seed-sdk';
 import type { TerminalUserProfile } from '../../shared/contracts';
 
-/** Explicitly project public fields so account/session data cannot cross this broker. */
-export function pluginUserProfile(user: TerminalUserProfile | undefined): SeedUserProfile | null {
+/** Explicitly project public fields so account/session data and email cannot cross this broker. */
+export function pluginUserProfile(
+  user: TerminalUserProfile | undefined,
+  organization?: SeedUserOrganization | null,
+): SeedUserProfile | null {
   if (!user) return null;
   let avatar: string | null = null;
   if (user.avatarDataUrl && user.avatarDataUrl.length <= 16_384) {
@@ -13,5 +16,15 @@ export function pluginUserProfile(user: TerminalUserProfile | undefined): SeedUs
       // An unavailable avatar does not hide the account's display name.
     }
   }
-  return { display_name: user.displayName, avatar_url: avatar };
+  const normalizedOrg =
+    organization && typeof organization.id === 'string' && organization.id.trim() && typeof organization.name === 'string'
+      ? { id: organization.id.trim(), name: organization.name.trim() || organization.id.trim() }
+      : null;
+  return {
+    ...(typeof user.id === 'string' && user.id.trim() ? { id: user.id.trim() } : {}),
+    display_name: user.displayName,
+    username: typeof user.username === 'string' && user.username.trim() ? user.username.trim() : null,
+    avatar_url: avatar,
+    organization: normalizedOrg,
+  };
 }

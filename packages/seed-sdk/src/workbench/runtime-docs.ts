@@ -87,6 +87,17 @@ await previewAsset(
   height={480}
 />;
 \`\`\`
+- **当前登录用户身份（\`useCurrentUser\` / \`getCurrentUser\`）**：用于个性化展示、默认筛选「我负责的 / 我提交的」以及新建表单自动预填申请人。在企业 Edge 模式及 Edge Web Player 中返回的 \`user.id\` 为权威 Edge 员工 ID（与业务表 \`user_ref\` 字段一致），\`source\` 为 \`'edge'\`；在个人模式中为 Seed 账号（\`source: 'seed'\`）；在匿名公开分享链接中为 \`null\`。**前端身份仅用于展示与默认筛选，真实权限与 \`created_by\` / 审批人校验必须由 Edge 权限策略或云函数服务端从令牌权威解析。** 最小写法骨架：
+
+\`\`\`tsx
+import { useCurrentUser, useItems } from '@workbench/sdk';
+
+const { user, loading: userLoading } = useCurrentUser();
+const { rows: myTasks } = useItems<Task>(
+  'tasks',
+  user ? { filters: [{ field: 'assignee_id', op: 'eq', value: user.id }] } : undefined,
+);
+\`\`\`
 - **云函数与服务端扩展（Cloud Functions）**：发送钉钉/企微通知、调用企业内部写接口、Excel 导入导出、执行 PG 跨表事务或独立沙箱计算（TypeScript 多文件包），部署后自动镜像到 \`.staging/<appId>/functions/<slug>/\`，前端统一使用 \`useFunction<TInput, TOut>(functionKey, action?)\` 或 \`edge.functions.invoke(...)\` 调用（**禁止**前端直接 \`import\` \`functions/\` 下文件）。标准写法骨架：
 
 \`\`\`ts
@@ -780,6 +791,30 @@ export const WORKBENCH_SDK_DTS = `declare module '@workbench/sdk' {
   export function getLocale(): WorkbenchLocale;
   export function onLocaleChange(listener: (locale: WorkbenchLocale) => void): () => void;
   export function useLocale(): WorkbenchLocale;
+  export type WorkbenchCurrentUserOrganization = {
+    id: string;
+    name: string;
+  };
+  /** Public current-user identity exposed to sandboxed workbenches; never includes tokens or email. */
+  export type WorkbenchCurrentUser = {
+    id: string;
+    displayName: string;
+    username?: string;
+    avatarUrl?: string | null;
+    role?: string;
+    department?: string;
+    organization?: WorkbenchCurrentUserOrganization | null;
+    source: 'edge' | 'seed';
+  };
+  /** Read the current authenticated user (Edge employee in Edge mode, Seed account otherwise, null if anonymous). */
+  export function getCurrentUser(options?: { forceRefresh?: boolean }): Promise<WorkbenchCurrentUser | null>;
+  /** React hook for reading the current authenticated user for display, default filters, and form pre-filling. */
+  export function useCurrentUser(): {
+    user: WorkbenchCurrentUser | null;
+    loading: boolean;
+    error: string | null;
+    refresh: () => Promise<WorkbenchCurrentUser | null>;
+  };
   export const toast: {
     info: (message: string) => void;
     success: (message: string) => void;

@@ -180,15 +180,16 @@ await buildPlugin({
 
 ### `ServiceApp`
 
-通过 `app.user.getProfile(signal?)` 读取当前 Seed 账号的公开展示资料：
+通过 `app.user.getProfile(signal?)` 读取当前 Seed 账号的公开展示资料（不含邮箱或凭据）：
 
 ```ts
 const profile = await this.app.user.getProfile(this.signal);
+// { id?: string, display_name: string, username?: string | null, avatar_url: string | null, organization?: { id: string, name: string } | null }
 ```
 
 | 属性 | 常用接口 / 返回值 | 用途 |
 | --- | --- | --- |
-| `user` | `getProfile(signal?): Promise<SeedUserProfile \| null>` | 读取当前用户的昵称与公开头像地址 |
+| `user` | `getProfile(signal?): Promise<SeedUserProfile \| null>` | 读取当前用户的 `id`、昵称、`username`、公开头像地址及当前组织（只读投影，不含邮箱和令牌） |
 | `package` | `package_id`、`version`、`data_path` | 当前插件身份与数据目录 |
 | `settings` | `PluginSettingsStore` | 后端配置记录 |
 | `secrets` | `get(key): Promise<string \| undefined>`、`set(key, value)`、`delete(key)` | 凭据存储；写入 / 删除返回 `Promise<void>` |
@@ -1881,7 +1882,7 @@ npx seed-workbench pack my-app ./dist/my-app.seedapp
 2. 初始化后会自动生成工作区根文档 `AGENTS.md` 与 `_runtime/` 目录（包含 `workbench-react.d.ts`、`workbench-sdk.d.ts`、`workbench-ui.d.ts`、`ui-catalog.md`、`data-catalog.md`）。**请先完整阅读 `AGENTS.md` 和 `_runtime/` 契约再修改代码**。
 3. **沙箱导入约束**：
    - 前端微应用代码（`apps/<appId>/*.tsx`、`components/*.tsx`）运行在受控浏览器沙箱中，应从预置模块导入：
-     - 统一数据与运行能力：`@workbench/sdk`（`useItems`、`useItemMutation`、`useFunction`、`useFileUpload`、`useAsset`、`previewAsset`、`useLocalPref`、`edge`、`useWorkbenchCopilot`、`useWorkbenchContext`、`useWorkbenchAction`、`useWorkbenchBadge`、`setWorkbenchBadge`、`clearWorkbenchBadge`、`toast`、`getLocale`、`onLocaleChange`、`useLocale`）
+     - 统一数据与运行能力：`@workbench/sdk`（`useItems`、`useItemMutation`、`useFunction`、`useFileUpload`、`useAsset`、`previewAsset`、`useCurrentUser`、`getCurrentUser`、`useLocalPref`、`edge`、`useWorkbenchCopilot`、`useWorkbenchContext`、`useWorkbenchAction`、`useWorkbenchBadge`、`setWorkbenchBadge`、`clearWorkbenchBadge`、`toast`、`getLocale`、`onLocaleChange`、`useLocale`）
      - 界面组件与图表：`@workbench/ui`（`WorkbenchPage`、`PageHeader`、`Button`、`Input`、`Select`、`Checkbox`、`Combobox`、`DatePicker`、`DataTable`、`Pagination`、`Dialog`、`AlertDialog`、`BarChart`、`LineChart`、`PieChart`、`StatusBadge`、`AssetPreview` 等）
      - 其他预置库：`react`、`react-dom`、`lucide-react`、`zod`、`i18next`、`react-i18next`
      - **禁止**在前端使用已废弃的旧钩子（`useTableQuery`、`useTableMutation`、`useDatasetQuery`、`useCloudCollection`、`useKvState`），也禁止直接 `import` `functions/` 下文件、导入 `@motus-ai/seed-sdk`、`node:*` 或 Node 原生包。
@@ -2224,6 +2225,49 @@ export function AttachmentSplitReviewer({ initialRows }: { initialRows: DocRow[]
 - **`useFileUpload` 上传后直接预览**：上传返回的 `{ fileId, filename, mimeType }` 可直接构造成 `{ kind: 'file', fileId, filename, mimeType }` 传给 `previewAsset` 或 `<AssetPreview />`；若上传前需要先预览本地选中的 `File`，可直接传 `{ kind: 'blob', blob: file, filename: file.name, mimeType: file.type }`。
 - **`useAsset` 的定位**：仅用于小图缩略图（`<img src={url} />`）、下载按钮或需要自行解析二进制内容的特殊场景；文档/表格/音视频阅读一律优先使用 `previewAsset` 与 `<AssetPreview />`。
 - **限制与规范**：单次画廊最多 `100` 个条目（`PREVIEW_ASSET_MAX_ITEMS`），单个内存 `blob` 最大 `50 MB`（`PREVIEW_ASSET_MAX_BLOB_BYTES`）；每个条目最多 `12` 个徽章、`40` 条详情字段与 `8` 个动作按钮；重复调用 `previewAsset` 会平滑替换为最新会话。
+
+### 工作台获取当前登录用户（`useCurrentUser` 与 `getCurrentUser`）
+
+工作台微应用在 **Seed 桌面客户端**与 **Edge Web Player** 中可使用同一套 API 读取当前登录用户的公开身份信息（绝不包含邮箱、令牌或会话凭据）：
+
+- **企业 Edge 模式 / Edge Web Player**：返回 `source: 'edge'`，`id` 为权威 Edge 员工 ID（可直接与业务表 `user_ref` 字段匹配过滤），并携带 `username`、`role`、`department` 与 `organization`。
+- **个人模式**：返回 `source: 'seed'`，携带 Seed 账号 `id`、`displayName`、`username`、`avatarUrl` 及当前 `organization`（若已切换组织）。
+- **匿名公开分享链接 / 未登录态**：返回 `null`。
+
+```tsx
+import { useCurrentUser, useItemMutation, useItems } from '@workbench/sdk';
+
+type TaskRow = { id: string; title: string; assignee_id: string; requester_name: string };
+
+export function MyTasksView() {
+  const { user, loading, refresh } = useCurrentUser();
+  const { rows } = useItems<TaskRow>(
+    'tasks',
+    user ? { filters: [{ field: 'assignee_id', op: 'eq', value: user.id }] } : undefined,
+  );
+  const { create } = useItemMutation<TaskRow>('tasks');
+
+  if (loading) return <div>加载中…</div>;
+
+  async function submitTask(title: string) {
+    await create({
+      title,
+      assignee_id: user?.id ?? '',
+      requester_name: user?.displayName ?? '匿名访客',
+    });
+  }
+
+  return (
+    <div>
+      <div>{user ? `${user.displayName}${user.department ? ` · ${user.department}` : ''}` : '访客只读视图'}</div>
+      <button onClick={() => void refresh()}>刷新身份</button>
+      <button onClick={() => void submitTask('巡检工单')}>新建我的任务（{rows.length}）</button>
+    </div>
+  );
+}
+```
+
+> 安全边界：前端返回的 `user` 仅用于界面展示、默认筛选与表单预填；写入数据库或执行敏感操作时，真实操作者与权限校验必须由 Edge 权限策略或云函数从服务端令牌权威解析，禁止信任前端提交的 `user.id`。
 
 ### Node.js 编程接口（`@motus-ai/seed-sdk/workbench/tools`）
 

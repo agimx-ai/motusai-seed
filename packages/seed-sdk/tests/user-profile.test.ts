@@ -18,11 +18,32 @@ function fixture(value: unknown) {
 
 describe('SDK read-only current user profile', () => {
   it('reads only presentation fields and never starts authorization', async () => {
-    const { service, invokeHost } = fixture({ ...profile, access_token: 'private', email: 'private@example.test' });
+    const { service, invokeHost } = fixture({
+      ...profile,
+      id: 'user-1',
+      username: 'tester',
+      organization: { id: 'org-1', name: 'Plant A' },
+      access_token: 'private',
+      email: 'private@example.test',
+    });
+    await service.load();
+    try {
+      await expect(service.app.user.getProfile()).resolves.toEqual({
+        id: 'user-1',
+        ...profile,
+        username: 'tester',
+        organization: { id: 'org-1', name: 'Plant A' },
+      });
+      expect(invokeHost).toHaveBeenCalledExactlyOnceWith('seed.user-profile', { operation: 'read' });
+    } finally {
+      await service.unload();
+    }
+  });
+  it('accepts legacy minimal profile payloads without id, username, or organization', async () => {
+    const { service } = fixture(profile);
     await service.load();
     try {
       await expect(service.app.user.getProfile()).resolves.toEqual(profile);
-      expect(invokeHost).toHaveBeenCalledExactlyOnceWith('seed.user-profile', { operation: 'read' });
     } finally {
       await service.unload();
     }
@@ -41,6 +62,9 @@ describe('SDK read-only current user profile', () => {
   it.each([
     undefined,
     {},
+    { ...profile, id: '' },
+    { ...profile, username: 123 },
+    { ...profile, organization: { id: '', name: 'Bad' } },
     { ...profile, avatar_url: 'javascript:alert(1)' },
     { ...profile, avatar_url: 'https://user:secret@example.test/a' },
     { ...profile, avatar_url: 'file:///private/avatar.png' },

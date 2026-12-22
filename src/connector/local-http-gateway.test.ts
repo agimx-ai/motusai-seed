@@ -738,4 +738,76 @@ describe('SeedLocalHttpGateway', () => {
     expect(legacyStatus.status).toBe(200)
     await expect(legacyStatus.json()).resolves.toMatchObject({ ok: true, scope: 'legacy-recording', path: '/status' })
   })
+
+  it('exposes GET /v1/me only to authorized local clients while keeping GET /v1/status anonymous', async () => {
+    const invokeHost = vi.fn(async (service: string, args: Record<string, unknown>) => {
+      if (service === 'seed.local-client.verify') {
+        const authorized = args.package_id === '*' && args.token === 'valid-local-token'
+        return authorized ? { authorized: true, auth_id: 'auth-1' } : { authorized: false }
+      }
+      if (service === 'seed.local-client.current-user') {
+        return {
+          authenticated: true,
+          user: { id: 'seed-1', display_name: '测试用户', username: 'tester', avatar_url: null },
+          organization: { id: 'org-1', name: '一厂' },
+          enterprise_cloud_active: true,
+          edge_user: {
+            id: 'emp-1',
+            username: 'zhangsan',
+            display_name: '张三',
+            role: 'member',
+            department: '生产部',
+          },
+        }
+      }
+      return {}
+    })
+    const runtime = { configuration: () => null, invoke_host: invokeHost } as unknown as CapsRuntimeService
+    const host = {
+      localApi: () => undefined,
+      mcpTools: () => [],
+      invoke: vi.fn(),
+      withDiagnosticTrace: (_trace: unknown, fn: () => Promise<Response>) => fn(),
+    } as unknown as SeedPluginHost
+
+    gateway = new SeedLocalHttpGateway(runtime, () => host, 0)
+    await gateway.start()
+
+    const statusRes = await fetch(`http://127.0.0.1:${gateway.port()}/v1/status`)
+    expect(statusRes.status).toBe(200)
+    await expect(statusRes.json()).resolves.toMatchObject({ running: true, protocol_version: 1 })
+
+    const forbiddenOrigin = await fetch(`http://127.0.0.1:${gateway.port()}/v1/me`, {
+      headers: { Origin: 'https://evil.example', Authorization: 'Bearer valid-local-token' },
+    })
+    expect(forbiddenOrigin.status).toBe(403)
+
+    const missingToken = await fetch(`http://127.0.0.1:${gateway.port()}/v1/me`, {
+      headers: { Origin: origin },
+    })
+    expect(missingToken.status).toBe(401)
+
+    const badToken = await fetch(`http://127.0.0.1:${gateway.port()}/v1/me`, {
+      headers: { Origin: origin, Authorization: 'Bearer revoked-token' },
+    })
+    expect(badToken.status).toBe(401)
+
+    const preflight = await fetch(`http://127.0.0.1:${gateway.port()}/v1/me`, {
+      method: 'OPTIONS',
+      headers: { Origin: origin, 'Access-Control-Request-Method': 'GET' },
+    })
+    expect(preflight.status).toBe(204)
+
+    const okRes = await fetch(`http://127.0.0.1:${gateway.port()}/v1/me`, {
+      headers: { Origin: origin, Authorization: 'Bearer valid-local-token' },
+    })
+    expect(okRes.status).toBe(200)
+    await expect(okRes.json()).resolves.toMatchObject({
+      authenticated: true,
+      user: { id: 'seed-1', display_name: '测试用户', username: 'tester', avatar_url: null },
+      organization: { id: 'org-1', name: '一厂' },
+      enterprise_cloud_active: true,
+      edge_user: { id: 'emp-1', username: 'zhangsan', display_name: '张三', role: 'member', department: '生产部' },
+    })
+  })
 })

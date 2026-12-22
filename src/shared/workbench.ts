@@ -102,6 +102,7 @@ export type WorkbenchRuntimeStartConfig = {
 export type WorkbenchRuntimeOperation =
   | { type: 'health' }
   | { type: 'snapshot' }
+  | { type: 'user.current' }
   | { type: 'scope.set'; organizationId: string | null }
   | { type: 'bootstrap'; seedCapabilitiesDts?: string; catalog?: DataCatalog | null }
   | {

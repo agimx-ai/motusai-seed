@@ -736,7 +736,80 @@ export type WorkbenchBridgeRequest =
       type: 'ui.open_assistant';
       prompt?: string;
       context?: Record<string, unknown>;
+    }
+  | {
+      type: 'user.current';
     };
+
+export type WorkbenchCurrentUserOrganization = {
+  id: string;
+  name: string;
+};
+
+/** Public current-user identity exposed to sandboxed workbenches; never includes tokens or email. */
+export type WorkbenchCurrentUser = {
+  id: string;
+  displayName: string;
+  username?: string;
+  avatarUrl?: string | null;
+  role?: string;
+  department?: string;
+  organization?: WorkbenchCurrentUserOrganization | null;
+  source: 'edge' | 'seed';
+};
+
+/** Validate and project a host `user.current` response into a safe WorkbenchCurrentUser object. */
+export function normalizeWorkbenchCurrentUser(raw: unknown): WorkbenchCurrentUser | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const obj = raw as Record<string, unknown>;
+  const id = typeof obj.id === 'string' ? obj.id.trim().slice(0, 128) : '';
+  const displayName = typeof obj.displayName === 'string' ? obj.displayName.trim().slice(0, 200) : '';
+  if (!id || !displayName) return null;
+  const source = obj.source === 'edge' ? 'edge' : obj.source === 'seed' ? 'seed' : null;
+  if (!source) return null;
+
+  let avatarUrl: string | null | undefined;
+  if (obj.avatarUrl === null) {
+    avatarUrl = null;
+  } else if (typeof obj.avatarUrl === 'string' && obj.avatarUrl.trim() && obj.avatarUrl.length <= 16_384) {
+    try {
+      const parsed = new URL(obj.avatarUrl);
+      if (['http:', 'https:'].includes(parsed.protocol) && !parsed.username && !parsed.password) {
+        avatarUrl = parsed.href;
+      } else {
+        avatarUrl = null;
+      }
+    } catch {
+      avatarUrl = null;
+    }
+  }
+
+  let organization: WorkbenchCurrentUserOrganization | null | undefined;
+  if (obj.organization === null) {
+    organization = null;
+  } else if (obj.organization && typeof obj.organization === 'object' && !Array.isArray(obj.organization)) {
+    const orgObj = obj.organization as Record<string, unknown>;
+    const orgId = typeof orgObj.id === 'string' ? orgObj.id.trim().slice(0, 200) : '';
+    const orgName = typeof orgObj.name === 'string' ? orgObj.name.trim().slice(0, 200) : '';
+    if (orgId && orgName) organization = { id: orgId, name: orgName };
+  }
+
+  const username = typeof obj.username === 'string' && obj.username.trim() ? obj.username.trim().slice(0, 128) : undefined;
+  const role = typeof obj.role === 'string' && obj.role.trim() ? obj.role.trim().slice(0, 64) : undefined;
+  const department =
+    typeof obj.department === 'string' && obj.department.trim() ? obj.department.trim().slice(0, 200) : undefined;
+
+  return {
+    id,
+    displayName,
+    ...(username ? { username } : {}),
+    ...(avatarUrl !== undefined ? { avatarUrl } : {}),
+    ...(role ? { role } : {}),
+    ...(department ? { department } : {}),
+    ...(organization !== undefined ? { organization } : {}),
+    source,
+  };
+}
 
 export type WorkbenchCopilotStarterPrompt = {
   label: string;

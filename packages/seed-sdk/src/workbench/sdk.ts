@@ -22,6 +22,7 @@ import {
   normalizePreviewMetadata,
   normalizeWorkbenchBadgePayload,
   normalizeWorkbenchCopilotConfig,
+  normalizeWorkbenchCurrentUser,
   PREVIEW_ASSET_MAX_BLOB_BYTES,
   PREVIEW_ASSET_MAX_ITEMS,
   type CloudDataRecord,
@@ -40,6 +41,7 @@ import {
   type WorkbenchBridgeRequest,
   type WorkbenchCopilotActionDescriptor,
   type WorkbenchCopilotConfig,
+  type WorkbenchCurrentUser,
   type WorkbenchDataInvalidationEvent,
   type WorkbenchPreviewHostEvent,
 } from './contracts.js';
@@ -91,9 +93,14 @@ function isDeterministicAuthError(cause: unknown): boolean {
   return /\b(?:unauthorized|not_connected)\b|session expired|not connected|未连接|会话已过期|请重新连接/i.test(msg);
 }
 
+let cachedCurrentUser: { resolved: true; value: WorkbenchCurrentUser | null } | null = null;
+let inFlightCurrentUser: Promise<WorkbenchCurrentUser | null> | null = null;
+
 export function resetWorkbenchSdkRuntimeStateForTest(): void {
   edgeAuthBreaker = null;
   inFlightReadItems.clear();
+  cachedCurrentUser = null;
+  inFlightCurrentUser = null;
   for (const entry of pendingLocalInvalidations.values()) clearTimeout(entry.timer);
   pendingLocalInvalidations.clear();
   for (const session of activePreviewSessions.values()) {
@@ -108,6 +115,8 @@ export function setWorkbenchBridgeTransport(transport: WorkbenchBridgeTransport 
   activeTransport = transport;
   edgeAuthBreaker = null;
   inFlightReadItems.clear();
+  cachedCurrentUser = null;
+  inFlightCurrentUser = null;
 }
 
 type RegisteredCopilotAction = {
@@ -1539,4 +1548,85 @@ export async function openAssistant(input: WorkbenchOpenAssistantInput = {}): Pr
     ...(input.context ? { context: input.context } : {}),
   });
   return res && typeof res === 'object' ? (res as { ok: boolean }) : { ok: true };
+}
+
+/** Read the current authenticated user identity (Edge employee in Edge mode, otherwise Seed account). */
+export async function getCurrentUser(options?: { forceRefresh?: boolean }): Promise<WorkbenchCurrentUser | null> {
+  if (!options?.forceRefresh && cachedCurrentUser) {
+    return cachedCurrentUser.value;
+  }
+  if (!options?.forceRefresh && inFlightCurrentUser) {
+    return inFlightCurrentUser;
+  }
+  const promise = invokeWorkbenchBridge<unknown>({ type: 'user.current' })
+    .then((raw) => {
+      const normalized = normalizeWorkbenchCurrentUser(raw);
+      cachedCurrentUser = { resolved: true, value: normalized };
+      return normalized;
+    })
+    .finally(() => {
+      if (inFlightCurrentUser === promise) {
+        inFlightCurrentUser = null;
+      }
+    });
+  inFlightCurrentUser = promise;
+  return promise;
+}
+
+/** React hook returning the current authenticated user for display, default filters, and form pre-filling. */
+export function useCurrentUser(): {
+  user: WorkbenchCurrentUser | null;
+  loading: boolean;
+  error: string | null;
+  refresh: () => Promise<WorkbenchCurrentUser | null>;
+} {
+  const [user, setUser] = useState<WorkbenchCurrentUser | null>(() => cachedCurrentUser?.value ?? null);
+  const [loading, setLoading] = useState<boolean>(() => !cachedCurrentUser);
+  const [error, setError] = useState<string | null>(null);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    let active = true;
+    if (!cachedCurrentUser) setLoading(true);
+    void getCurrentUser()
+      .then((next) => {
+        if (!active) return;
+        setUser(next);
+        setError(null);
+        setLoading(false);
+      })
+      .catch((cause) => {
+        if (!active) return;
+        setError(cause instanceof Error ? cause.message : String(cause));
+        setLoading(false);
+      });
+    return () => {
+      active = false;
+      mountedRef.current = false;
+    };
+  }, []);
+
+  const refresh = useCallback(async () => {
+    if (mountedRef.current) {
+      setLoading(true);
+      setError(null);
+    }
+    try {
+      const next = await getCurrentUser({ forceRefresh: true });
+      if (mountedRef.current) {
+        setUser(next);
+        setLoading(false);
+      }
+      return next;
+    } catch (cause) {
+      if (mountedRef.current) {
+        setError(cause instanceof Error ? cause.message : String(cause));
+        setLoading(false);
+      }
+      throw cause;
+    }
+  }, []);
+
+  return { user, loading, error, refresh };
 }

@@ -1023,6 +1023,16 @@ export class SeedStore {
       .first();
     return row?.id ?? null;
   }
+  async localClientAuthorizationIdForAnyScope(token: string) {
+    if (!token) return null;
+    const tokenHash = createHash('sha256').update(token).digest('hex');
+    const row = await this.getDatabase()('local_client_authorizations as authorization')
+      .join('local_client_authorization_scopes as scope', 'scope.auth_id', 'authorization.id')
+      .where({ 'authorization.token_hash': tokenHash })
+      .select<{ id: string }[]>('authorization.id')
+      .first();
+    return row?.id ?? null;
+  }
   async localClientByIdentity(clientId: string, installationId: string) {
     const row = await this.getDatabase()<LocalClientRow>('local_client_authorizations')
       .where({ client_id: clientId, installation_id: installationId })

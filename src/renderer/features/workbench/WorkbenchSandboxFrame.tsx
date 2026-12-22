@@ -806,6 +806,9 @@ export function WorkbenchSandboxFrame({
                 });
                 result = { ok: true };
                 break;
+              case 'user.current':
+                result = await window.motusSeed.workbenchCall({ type: 'user.current' });
+                break;
               case 'ui.preview_asset': {
                 const prev = previewSessionRef.current;
                 if (prev) {

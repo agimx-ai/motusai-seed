@@ -485,6 +485,8 @@ describe('SeedStore SQLite persistence', () => {
     ]);
     expect(recordingId).toBe(id);
     await expect(store.localClientAuthorizationId('com.motusai.seed.agent-harness', token)).resolves.toBe(id);
+    await expect(store.localClientAuthorizationIdForAnyScope(token)).resolves.toBe(id);
+    await expect(store.localClientAuthorizationIdForAnyScope('wrong-token')).resolves.toBeNull();
     await expect(store.hasLocalClientAuthorization('com.motusai.seed.agent-harness', id)).resolves.toBe(true);
     await expect(store.hasLocalClientAuthorization('com.example.other', id)).resolves.toBe(false);
     await expect(store.localClientAuthorizationId('com.motusai.seed.agent-harness', 'wrong-token')).resolves.toBeNull();
@@ -510,6 +512,7 @@ describe('SeedStore SQLite persistence', () => {
     await expect(store.localClients()).resolves.toEqual([]);
     expect((await readFile(store.databasePath)).toString('utf8')).not.toContain(token);
     await expect(store.localClientAuthorizationId('com.motusai.seed.agent-harness', token)).resolves.toBeNull();
+    await expect(store.localClientAuthorizationIdForAnyScope(token)).resolves.toBeNull();
     await store.close();
     const database = createKnex({
       client: 'better-sqlite3',
