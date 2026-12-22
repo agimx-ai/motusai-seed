@@ -447,7 +447,12 @@ export function Sidebar({
                   </div>
                   )}
                   {showOrgSwitcher && (
-                    <div className="mt-1 border-t border-[var(--sidebar-menu-divider)] pt-1">
+                    <div
+                      className={cx(
+                        'pt-1',
+                        !hidePersonalCredits && 'mt-1 border-t border-[var(--sidebar-menu-divider)]',
+                      )}
+                    >
                       <button
                         ref={orgTriggerRef}
                         type="button"

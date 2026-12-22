@@ -327,4 +327,68 @@ describe('Sidebar organization switcher in account menu', () => {
     expect(screen.queryByRole('menuitem', { name: /Edge User/ })).toBeNull();
     expect(onNavigate).not.toHaveBeenCalled();
   });
+
+  it('omits the duplicate top divider above Switch Organization when personal credits are hidden', () => {
+    const i18n = i18next.createInstance();
+    void i18n.init({ lng: 'zh-CN', defaultNS: 'app', resources: seedI18nResources, initAsync: false });
+    Object.defineProperty(window, 'motusWindow', { configurable: true, value: { platform: 'darwin' } });
+    Object.defineProperty(window, 'motusSeed', {
+      configurable: true,
+      value: { personalCreditWallet: vi.fn().mockResolvedValue({ available: 100, total: 100 }) },
+    });
+    const orgs = [
+      { id: 'org-1', name: 'Agimx' },
+      { id: 'org-2', name: 'Sinno' },
+    ];
+    const baseProps = {
+      collapsed: false,
+      width: 260,
+      view: 'workbench' as const,
+      loggingOut: false,
+      pluginUpdateCount: 0,
+      activeOrganization: orgs[0],
+      organizations: orgs,
+      onSelectOrganization: vi.fn(),
+      onNavigate: vi.fn(),
+      onOpenPlugin: vi.fn(),
+      onShowPluginUpdates: vi.fn(),
+      onLogout: vi.fn(),
+      onDownloadUpdate: vi.fn(),
+      onInstallUpdate: vi.fn(),
+      onOpenPersonalWallet: vi.fn(),
+      onToggle: vi.fn(),
+    };
+
+    const hidden = render(
+      <I18nextProvider i18n={i18n}>
+        <Sidebar
+          {...baseProps}
+          snapshot={{
+            user: { id: 'u-edge', displayName: 'Yeuolir', role: 'admin' },
+            platform: 'darwin',
+            update: { status: 'idle' },
+            enterpriseCloudActive: true,
+          } as SeedSnapshot}
+        />
+      </I18nextProvider>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: /Yeuolir/ }));
+    expect(screen.getByRole('menuitem', { name: /切换组织/ }).parentElement?.className).not.toContain('border-t');
+    hidden.unmount();
+
+    render(
+      <I18nextProvider i18n={i18n}>
+        <Sidebar
+          {...baseProps}
+          snapshot={{
+            user: { id: 'u-edge', displayName: 'Yeuolir', role: 'admin' },
+            platform: 'darwin',
+            update: { status: 'idle' },
+          } as SeedSnapshot}
+        />
+      </I18nextProvider>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: /Yeuolir/ }));
+    expect(screen.getByRole('menuitem', { name: /切换组织/ }).parentElement?.className).toContain('border-t');
+  });
 });
