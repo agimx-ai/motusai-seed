@@ -800,8 +800,6 @@
     }
   },
   "usage": {
-    "enterpriseModeTitle": "Organization connected",
-    "enterpriseModeTitleWithOrg": "Connected to {{org}}",
     "totalCredits": "Credits used",
     "peakCredits": "Peak daily credits",
     "paidCalls": "Paid calls",

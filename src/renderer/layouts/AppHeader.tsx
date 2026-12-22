@@ -50,7 +50,6 @@ type AppHeaderProps = {
   onRefreshPlugins: () => void;
   onEditProfile: () => void;
   onAddCredits: () => void;
-  hidePersonalCredits?: boolean;
   activityActions?: ReactNode;
   homeActionsRef?: Ref<HTMLDivElement>;
   workmateActionsRef?: Ref<HTMLDivElement>;
@@ -72,7 +71,6 @@ export function AppHeader({
   onRefreshPlugins,
   onEditProfile,
   onAddCredits,
-  hidePersonalCredits = false,
   activityActions,
   homeActionsRef,
   workmateActionsRef,
@@ -147,12 +145,10 @@ export function AppHeader({
   );
   const profileActions = (
     <div className="flex items-center gap-2 [-webkit-app-region:no-drag]">
-      {!hidePersonalCredits && (
-        <Button variant="ghost" size="sm" onClick={onAddCredits} type="button">
-          <Plus size={14} />
-          <span>{t('nav.addCredits')}</span>
-        </Button>
-      )}
+      <Button variant="ghost" size="sm" onClick={onAddCredits} type="button">
+        <Plus size={14} />
+        <span>{t('nav.addCredits')}</span>
+      </Button>
       {profileButton}
     </div>
   );

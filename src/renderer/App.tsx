@@ -637,7 +637,6 @@ export default function App() {
       onRefreshPlugins={() => void refreshPlugins(true)}
       onEditProfile={() => setProfileEditing(true)}
       onAddCredits={() => void run('open-personal-wallet', (api) => api.openPersonalWallet())}
-      hidePersonalCredits={Boolean(snapshot.enterpriseCloudActive)}
       homeActionsRef={setHomeActions}
       workmateActionsRef={setWorkmateActions}
       experienceTipsActionsRef={setExperienceTipsActions}
@@ -1098,14 +1097,7 @@ export default function App() {
               />
             )}
             {view === 'shortcuts' && <ShortcutsPage platform={snapshot.platform} />}
-            {view === 'usage' && (
-              <UsagePage
-                plugins={plugins}
-                user={snapshot.user}
-                enterpriseCloudActive={Boolean(snapshot.enterpriseCloudActive)}
-                activeOrganizationName={snapshot.activeOrganization?.name}
-              />
-            )}
+            {view === 'usage' && <UsagePage plugins={plugins} user={snapshot.user} />}
               </main>
             )}
           </div>

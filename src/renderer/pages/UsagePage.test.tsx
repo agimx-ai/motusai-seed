@@ -217,32 +217,4 @@ describe('UsagePage', () => {
     expect(await screen.findByText(/当前仅显示本机记录/)).toBeTruthy();
     expect(screen.getByText(/云端账单明细暂不可用/)).toBeTruthy();
   });
-
-  it('shows profile and enterprise notice without loading or rendering personal credits in Edge mode', async () => {
-    const queryUsage = vi.fn();
-    const queryUsageRecords = vi.fn();
-    Object.assign(window, {
-      motusSeed: {
-        snapshot: vi.fn(async () => ({ languagePreference: 'zh-CN', locale: 'zh-CN' })),
-        subscribe: vi.fn(() => () => {}),
-        setLanguagePreference: vi.fn(async () => undefined),
-        readProfile: vi.fn(async () => USER),
-        queryUsage,
-        queryUsageRecords,
-      },
-    });
-
-    render(
-      <SeedI18nProvider>
-        <UsagePage plugins={PLUGINS} user={USER} enterpriseCloudActive activeOrganizationName="Agimx" />
-      </SeedI18nProvider>,
-    );
-
-    expect(await screen.findByText('已连接组织 Agimx')).toBeTruthy();
-    expect(screen.getByText(USER.displayName)).toBeTruthy();
-    expect(screen.queryByText('累计消耗积分')).toBeNull();
-    expect(screen.queryByText('扣费明细')).toBeNull();
-    expect(queryUsage).not.toHaveBeenCalled();
-    expect(queryUsageRecords).not.toHaveBeenCalled();
-  });
 });

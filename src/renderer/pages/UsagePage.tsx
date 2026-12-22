@@ -43,17 +43,7 @@ function usageLevel(value: number, maximum: number) {
   return Math.min(4, Math.max(1, Math.ceil((value / maximum) * 4)));
 }
 
-export function UsagePage({
-  plugins,
-  user,
-  enterpriseCloudActive = false,
-  activeOrganizationName,
-}: {
-  plugins: SeedInstalledPlugin[];
-  user: TerminalUserProfile;
-  enterpriseCloudActive?: boolean;
-  activeOrganizationName?: string;
-}) {
+export function UsagePage({ plugins, user }: { plugins: SeedInstalledPlugin[]; user: TerminalUserProfile }) {
   const { t } = useTranslation();
   const { locale } = useSeedI18n();
   const [summary, setSummary] = useState<UsageSummary>();
@@ -124,7 +114,6 @@ export function UsagePage({
   );
 
   useEffect(() => {
-    if (enterpriseCloudActive) return;
     const refresh = () => {
       if (document.visibilityState === 'visible') {
         void loadUsage();
@@ -139,15 +128,14 @@ export function UsagePage({
       window.removeEventListener('focus', refresh);
       document.removeEventListener('visibilitychange', refresh);
     };
-  }, [enterpriseCloudActive, loadUsage, loadRecords, selectedProduct, selectedModel]);
+  }, [loadUsage, loadRecords, selectedProduct, selectedModel]);
 
   useEffect(() => {
-    if (enterpriseCloudActive) return;
     void loadRecords({ product: selectedProduct, modelId: selectedModel });
     return () => {
       recordsRequest.current += 1;
     };
-  }, [enterpriseCloudActive, loadRecords, selectedProduct, selectedModel, user.id]);
+  }, [loadRecords, selectedProduct, selectedModel, user.id]);
 
   const usage = useMemo(() => {
     if (!summary) return undefined;
@@ -253,15 +241,7 @@ export function UsagePage({
         <div className="mt-3 text-[22px] font-medium tracking-[-.02em]">{user.displayName}</div>
         {user.username && <div className="mt-1 text-[13px] text-muted-foreground">@{user.username}</div>}
       </div>
-      {enterpriseCloudActive ? (
-        <div className="mx-auto w-full max-w-md rounded-[14px] border border-border bg-card px-5 py-6 text-center">
-          <div className="text-[14px] font-medium text-foreground">
-            {activeOrganizationName
-              ? t('usage.enterpriseModeTitleWithOrg', { org: activeOrganizationName })
-              : t('usage.enterpriseModeTitle')}
-          </div>
-        </div>
-      ) : error ? (
+      {error ? (
         <div className="rounded-[14px] border border-border bg-card px-5 py-8 text-center text-[13px] text-muted-foreground">
           {t('usage.loadFailed')}
         </div>

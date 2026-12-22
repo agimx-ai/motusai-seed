@@ -800,8 +800,6 @@
     }
   },
   "usage": {
-    "enterpriseModeTitle": "已连接组织",
-    "enterpriseModeTitleWithOrg": "已连接组织 {{org}}",
     "totalCredits": "累计消耗积分",
     "peakCredits": "单日峰值积分",
     "paidCalls": "累计付费调用",
