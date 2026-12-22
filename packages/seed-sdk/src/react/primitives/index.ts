@@ -62,7 +62,14 @@ export { Separator } from './separator';
 export { Skeleton } from './skeleton';
 export { Switch, type SwitchProps } from './switch';
 export { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from './table';
-export { Tabs, TabsContent, TabsList, TabsTrigger } from './tabs';
+export {
+  Tabs,
+  TabsContent,
+  TabsList,
+  TabsTrigger,
+  type TabsListSize,
+  type TabsListVariant,
+} from './tabs';
 export { Textarea } from './textarea';
 export { Tooltip, TooltipContent, TooltipProvider, TooltipRoot, TooltipTrigger } from './tooltip';
 export { cn } from './utils';

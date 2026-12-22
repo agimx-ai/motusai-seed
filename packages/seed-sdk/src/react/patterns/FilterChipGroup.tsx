@@ -50,23 +50,23 @@ export function FilterChipGroup<T extends string = string>({
   if (mode === 'single' && tone === 'primary') {
     const containerSize =
       size === 'xs'
-        ? 'min-h-7 p-0.5'
+        ? 'min-h-7 rounded-[8px] p-0.5'
         : size === 'sm'
-          ? 'min-h-8 p-0.5'
-          : 'min-h-9 p-[3px]';
+          ? 'min-h-8 rounded-[9px] p-0.5'
+          : 'min-h-9 rounded-[10px] p-[3px]';
     const itemSize =
       size === 'xs'
-        ? 'h-[22px] px-2 text-xs leading-4 gap-1'
+        ? 'h-[22px] rounded-[6px] px-2 text-xs leading-4 gap-1'
         : size === 'sm'
-          ? 'h-[26px] px-2.5 text-xs leading-4 gap-1.5'
-          : 'h-[28px] px-3 text-[13px] leading-5 gap-1.5';
+          ? 'h-[26px] rounded-[6px] px-2.5 text-xs leading-4 gap-1.5'
+          : 'h-[28px] rounded-[7px] px-3 text-[13px] leading-5 gap-1.5';
 
     return (
       <div
         role="group"
         data-slot="filter-chip-group"
         className={cn(
-          'inline-flex flex-wrap items-center gap-0.5 rounded-md border border-input bg-background text-muted-foreground shadow-xs dark:bg-input/25',
+          'inline-flex flex-wrap items-center gap-0.5 bg-muted/80 text-muted-foreground ring-1 ring-inset ring-black/[0.04] dark:bg-white/[0.07] dark:ring-white/[0.06]',
           containerSize,
           className,
         )}
@@ -81,12 +81,12 @@ export function FilterChipGroup<T extends string = string>({
               aria-pressed={active}
               onClick={() => handleToggle(opt.value)}
               className={cn(
-                'inline-flex cursor-pointer items-center justify-center rounded-sm font-medium whitespace-nowrap transition-all outline-none',
+                'inline-flex cursor-pointer items-center justify-center font-medium whitespace-nowrap transition-all outline-none',
                 'focus-visible:ring-2 focus-visible:ring-foreground/20',
                 itemSize,
                 opt.mono && 'font-mono',
                 active
-                  ? 'bg-foreground/[0.07] text-foreground dark:bg-foreground/[0.12]'
+                  ? 'bg-background text-foreground shadow-xs dark:bg-card'
                   : 'text-muted-foreground hover:text-foreground',
               )}
             >

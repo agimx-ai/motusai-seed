@@ -28,7 +28,7 @@ import {
   Zap,
   type LucideIcon,
 } from 'lucide-react';
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import type {
   AuditCategory,
@@ -38,9 +38,11 @@ import type {
   SeedInstalledPlugin,
 } from '../../../shared/contracts';
 import type { SeedLocalizedText } from '../../../shared/plugin-manifest';
+import { prefersReducedMotion } from '@motus-ai/seed-sdk';
 import { ThemedIcon, Tooltip } from '@motus-ai/seed-sdk/react';
 import { useSeedI18n } from '../../i18n';
 import { cx } from '../../lib/display';
+import { scheduleRevealIntoView, useRevealIntoView } from '../../lib/reveal-into-view';
 import {
   activityCategory,
   activityHeadline,
@@ -204,6 +206,18 @@ function DetailField({ label, value, code = false }: { label: string; value?: st
 function AnimatedDisclosure({ expanded, children }: { expanded: boolean; children: ReactNode }) {
   const [mounted, setMounted] = useState(expanded);
   const [visible, setVisible] = useState(expanded);
+  const containerRef = useRef<HTMLDivElement>(null);
+  const wasVisibleRef = useRef(expanded);
+
+  useEffect(() => {
+    const wasVisible = wasVisibleRef.current;
+    wasVisibleRef.current = visible;
+    if (!visible || wasVisible) return;
+    return scheduleRevealIntoView(containerRef.current, {
+      margin: 24,
+      delayMs: prefersReducedMotion() ? 0 : 170,
+    });
+  }, [visible]);
 
   useEffect(() => {
     if (expanded) {
@@ -226,6 +240,7 @@ function AnimatedDisclosure({ expanded, children }: { expanded: boolean; childre
   if (!mounted) return null;
   return (
     <div
+      ref={containerRef}
       aria-hidden={!visible}
       className={cx(
         'grid transition-[grid-template-rows,opacity] duration-150 ease-out seed-reduced-motion:transition-none',
@@ -279,6 +294,7 @@ function ActivityRow({
   const { t } = useTranslation();
   const { locale } = useSeedI18n();
   const [techExpanded, setTechExpanded] = useState(false);
+  const techDetailsRef = useRevealIntoView<HTMLDivElement>(techExpanded, { margin: 24 });
 
   const rowEntries = occurrences && occurrences.length > 0 ? occurrences : [entry];
   const repeatCount = rowEntries.length;
@@ -478,7 +494,7 @@ function ActivityRow({
                   <span>{t('activity.detail.technicalDetails', '诊断信息')}</span>
                 </button>
                 {techExpanded && (
-                  <div className="mt-1.5">
+                  <div ref={techDetailsRef} className="mt-1.5">
                     <dl className="m-0 grid grid-cols-1 gap-x-10 gap-y-0.5 sm:grid-cols-2">
                       <DetailField code label={t('activity.detail.operation')} value={entry.operation} />
                       <DetailField code label={t('activity.detail.capabilityMethod')} value={capabilityMethod} />

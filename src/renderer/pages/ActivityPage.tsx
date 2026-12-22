@@ -325,12 +325,9 @@ export function ActivityPage({
               value={query}
             />
             <Tabs value={status} onValueChange={(value) => setStatus(value as AuditStatusFilter)}>
-              <TabsList
-                aria-label={t('activity.status.label')}
-                className="rounded-[10px] border-border/80 bg-card shadow-none dark:bg-input/25"
-              >
+              <TabsList aria-label={t('activity.status.label')}>
                 {statusOptions.map((option) => (
-                  <TabsTrigger key={option.value} value={option.value} className="rounded-[7px]">
+                  <TabsTrigger key={option.value} value={option.value}>
                     {option.label}
                   </TabsTrigger>
                 ))}

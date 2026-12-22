@@ -1176,7 +1176,7 @@ export const WORKBENCH_UI_DTS = `declare module '@workbench/ui' {
 
   // Radix Tabs
   export function Tabs(props: { value?: string; defaultValue?: string; onValueChange?: (value: string) => void; className?: string; children: ReactNode }): ReactNode;
-  export function TabsList(props: { size?: 'default' | 'sm' | 'xs'; className?: string; children: ReactNode }): ReactNode;
+  export function TabsList(props: { size?: 'default' | 'sm' | 'xs'; variant?: 'segmented' | 'ghost'; className?: string; children: ReactNode }): ReactNode;
   export function TabsTrigger(props: { value: string; size?: 'default' | 'sm' | 'xs'; disabled?: boolean; className?: string; children: ReactNode }): ReactNode;
   export function TabsContent(props: { value: string; className?: string; children: ReactNode }): ReactNode;
 

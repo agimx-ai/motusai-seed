@@ -89,6 +89,8 @@ export {
   type MonthPickerProps,
   type PaginationProps,
   type SwitchProps,
+  type TabsListSize,
+  type TabsListVariant,
 } from './primitives/index';
 export {
   BarChart,

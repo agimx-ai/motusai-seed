@@ -13,7 +13,7 @@ describe('SDK control visual alignment', () => {
     cleanup();
   });
 
-  it('gives TabsList an outer input border, unified control radius, and inherits size to h-full TabsTrigger', () => {
+  it('gives TabsList a recessed segmented track with elevated active pill and supports ghost variant', () => {
     const { rerender } = render(
       <Tabs value="a">
         <TabsList size="sm" aria-label="视图切换">
@@ -25,15 +25,14 @@ describe('SDK control visual alignment', () => {
 
     const list = screen.getByRole('tablist', { name: '视图切换' });
     const triggers = screen.getAllByRole('tab');
-    expect(list.className).toContain('border');
-    expect(list.className).toContain('border-input');
-    expect(list.className).toContain('bg-background');
-    expect(list.className).toContain('rounded-md');
+    expect(list.className).toContain('bg-muted/80');
+    expect(list.className).toContain('rounded-[9px]');
     expect(list.className).toContain('h-8');
-    expect(list.className).toContain('shadow-xs');
+    expect(list.getAttribute('data-variant')).toBe('segmented');
     expect(triggers[0]!.className).toContain('h-full');
-    expect(triggers[0]!.className).toContain('rounded-sm');
-    expect(triggers[0]!.className).toContain('data-[state=active]:bg-foreground/[0.07]');
+    expect(triggers[0]!.className).toContain('rounded-[6px]');
+    expect(triggers[0]!.className).toContain('data-[state=active]:bg-background');
+    expect(triggers[0]!.className).toContain('data-[state=active]:shadow-xs');
     expect(triggers[0]!.className).not.toContain('border-border');
     expect(triggers[0]!.className).toContain('px-2.5');
     expect(triggers[0]!.className).toContain('text-xs');
@@ -46,11 +45,26 @@ describe('SDK control visual alignment', () => {
       </Tabs>,
     );
     expect(screen.getByRole('tablist').className).toContain('h-9');
+    expect(screen.getByRole('tablist').className).toContain('rounded-[10px]');
     expect(screen.getByRole('tab').className).toContain('px-3');
     expect(screen.getByRole('tab').className).toContain('text-[13px]');
+
+    rerender(
+      <Tabs value="a">
+        <TabsList variant="ghost" size="xs" aria-label="排序切换">
+          <TabsTrigger value="a">最新</TabsTrigger>
+          <TabsTrigger value="b">热门</TabsTrigger>
+        </TabsList>
+      </Tabs>,
+    );
+    const ghostList = screen.getByRole('tablist', { name: '排序切换' });
+    expect(ghostList.getAttribute('data-variant')).toBe('ghost');
+    expect(ghostList.className).toContain('bg-transparent');
+    expect(ghostList.className).toContain('h-7');
+    expect(screen.getAllByRole('tab')[0]!.className).toContain('data-[state=active]:bg-foreground/[0.06]');
   });
 
-  it('renders single-select FilterChipGroup as a bordered segmented control aligned with TabsList and Button', async () => {
+  it('renders single-select FilterChipGroup as a recessed segmented control aligned with TabsList and Button', async () => {
     const onChange = vi.fn();
     const user = userEvent.setup();
     render(
@@ -73,17 +87,15 @@ describe('SDK control visual alignment', () => {
     );
 
     const group = screen.getByRole('group');
-    expect(group.className).toContain('border');
-    expect(group.className).toContain('border-input');
-    expect(group.className).toContain('bg-background');
-    expect(group.className).toContain('rounded-md');
+    expect(group.className).toContain('bg-muted/80');
+    expect(group.className).toContain('rounded-[9px]');
     expect(group.className).toContain('min-h-8');
-    expect(group.className).toContain('shadow-xs');
 
     const active = screen.getByRole('button', { name: '全部用途' });
     const inactive = screen.getByRole('button', { name: '主品' });
-    expect(active.className).toContain('rounded-sm');
-    expect(active.className).toContain('bg-foreground/[0.07]');
+    expect(active.className).toContain('rounded-[6px]');
+    expect(active.className).toContain('bg-background');
+    expect(active.className).toContain('shadow-xs');
     expect(active.className).not.toContain('border-border');
     expect(active.className).not.toContain('bg-primary');
     expect(inactive.className).toContain('text-muted-foreground');

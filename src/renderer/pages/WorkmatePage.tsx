@@ -45,6 +45,9 @@ import {
   ImagePreview,
   Input,
   SearchInput,
+  Tabs,
+  TabsList,
+  TabsTrigger,
   Tooltip,
 } from '@motus-ai/seed-sdk/react';
 import type { SeedSnapshot } from '../../shared/contracts';
@@ -1702,28 +1705,16 @@ export function WorkmatePage({
           }`}
         />
         <div className="flex items-center justify-between gap-2 px-4 pt-4 pb-2.5">
-          <div className="flex items-center gap-1 rounded-lg bg-muted/60 p-0.5 text-[12px]">
-            {(
-              [
-                ['all', '全部'],
-                ['cross_org', '外部'],
-                ['internal', '内部'],
-              ] as const
-            ).map(([key, label]) => (
-              <button
-                key={key}
-                type="button"
-                onClick={() => setScopeFilter(key)}
-                className={`rounded-md px-2.5 py-1 transition-colors ${
-                  scopeFilter === key
-                    ? 'bg-background font-medium text-foreground shadow-2xs'
-                    : 'text-muted-foreground hover:text-foreground'
-                }`}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
+          <Tabs
+            value={scopeFilter}
+            onValueChange={(next) => setScopeFilter(next as 'all' | WorkmateRoomScope)}
+          >
+            <TabsList size="xs" aria-label="会话范围">
+              <TabsTrigger value="all">全部</TabsTrigger>
+              <TabsTrigger value="cross_org">外部</TabsTrigger>
+              <TabsTrigger value="internal">内部</TabsTrigger>
+            </TabsList>
+          </Tabs>
           <button
             type="button"
             onClick={() => void openCreateDialog()}
