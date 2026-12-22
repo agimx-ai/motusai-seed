@@ -112,16 +112,31 @@ export default function App() {
     { title: string; scope?: 'internal' | 'cross_org' } | undefined
   >(undefined);
   const [workmateInitialRoomId, setWorkmateInitialRoomId] = useState<string | undefined>(undefined);
+  const xiaoheiEnabled = useFeatureFlag(snapshot?.featureFlags, 'xiaohei');
   const meetingEnabled = useFeatureFlag(snapshot?.featureFlags, 'meeting');
+  const workmateEnabled = useFeatureFlag(snapshot?.featureFlags, 'workmate');
+  const fallbackView: 'home' | 'workbench' = xiaoheiEnabled ? 'home' : 'workbench';
   useEffect(() => {
     if (view !== 'meeting') setMeetingHeader(undefined);
     if (view !== 'workmate') setWorkmateHeader(undefined);
   }, [view]);
   useEffect(() => {
-    if (snapshot?.user && !meetingEnabled && view === 'meeting') {
-      dispatchHistory({ type: 'open', page: { view: 'home' } });
+    if (!snapshot?.user) return;
+    if (
+      (view === 'home' && !xiaoheiEnabled) ||
+      (view === 'meeting' && !meetingEnabled) ||
+      (view === 'workmate' && !workmateEnabled)
+    ) {
+      dispatchHistory({
+        type: 'remove',
+        matches: (entry) =>
+          (entry.view === 'home' && !xiaoheiEnabled) ||
+          (entry.view === 'meeting' && !meetingEnabled) ||
+          (entry.view === 'workmate' && !workmateEnabled),
+        fallback: { view: fallbackView },
+      });
     }
-  }, [meetingEnabled, snapshot?.user, view]);
+  }, [fallbackView, meetingEnabled, snapshot?.user, view, workmateEnabled, xiaoheiEnabled]);
   const navigateToTip = useCallback((tipId?: string) => {
     dispatchHistory(tipId ? { type: 'open', page: { view: 'experience-tips', tipId } } : { type: 'back-to-tips' });
   }, []);
@@ -139,9 +154,11 @@ export default function App() {
   useEffect(() => {
     if (!snapshot) return;
     const user = snapshot.user?.id ?? null;
-    if (navigationUser.current !== null && navigationUser.current !== user) dispatchHistory({ type: 'reset' });
+    if (navigationUser.current !== null && navigationUser.current !== user) {
+      dispatchHistory({ type: 'reset', initial: { view: fallbackView } });
+    }
     navigationUser.current = user;
-  }, [snapshot]);
+  }, [fallbackView, snapshot]);
 
   const activeOrganizationIdSnapshot = snapshot?.activeOrganizationId ?? null;
   const workbenchOrgResolving = Boolean(
@@ -230,6 +247,10 @@ export default function App() {
   const isWindows = window.motusWindow.platform === 'win32';
 
   useEffect(() => {
+    if (!meetingEnabled) {
+      setMeetingLive(null);
+      return;
+    }
     const api = window.motusSeed;
     if (!api) return;
     const applySnap = (snap: { activeMeeting: { meeting: { status: string; duration_ms: number } } | null } | null) => {
@@ -244,7 +265,7 @@ export default function App() {
     return api.subscribe((event) => {
       if (event.type === 'meeting.live') applySnap(event.snapshot);
     });
-  }, []);
+  }, [meetingEnabled]);
 
   useEffect(() => {
     if (resizingSidebar) return;
@@ -282,15 +303,17 @@ export default function App() {
     }
     handledNavigationId.current = request.id;
     if (request.destination === 'home') {
-      dispatchHistory({ type: 'open', page: { view: 'home' } });
+      if (xiaoheiEnabled) dispatchHistory({ type: 'open', page: { view: 'home' } });
     } else if (request.destination === 'plugins') {
       dispatchHistory({ type: 'open', page: { view: 'plugins', pluginId: request.pluginId || undefined, query: request.query || '' } });
       if (!request.pluginId) window.setTimeout(() => pluginSearchRef.current?.focus(), 0);
     } else if (request.destination === 'meeting') {
       if (meetingEnabled) dispatchHistory({ type: 'open', page: { view: 'meeting' } });
     } else if (request.destination === 'workmate') {
-      if (request.roomId) setWorkmateInitialRoomId(request.roomId);
-      dispatchHistory({ type: 'open', page: { view: 'workmate' } });
+      if (workmateEnabled) {
+        if (request.roomId) setWorkmateInitialRoomId(request.roomId);
+        dispatchHistory({ type: 'open', page: { view: 'workmate' } });
+      }
     } else if (request.destination === 'workbench') {
       dispatchHistory({ type: 'open', page: { view: 'workbench' } });
       if (request.importArchivePath) {
@@ -311,7 +334,7 @@ export default function App() {
     } else {
       navigateToTip(request.tipId);
     }
-  }, [meetingEnabled, navigateToTip, openDiagnosticDialog, snapshot?.navigationRequest, snapshot?.user]);
+  }, [meetingEnabled, navigateToTip, openDiagnosticDialog, snapshot?.navigationRequest, snapshot?.user, workmateEnabled, xiaoheiEnabled]);
 
   useEffect(() => {
     const query = pluginQuery.trim();
@@ -503,7 +526,11 @@ export default function App() {
   const backFromSettings = () =>
     dispatchHistory({
       type: 'exit-settings',
+      fallback: { view: fallbackView },
       available: (candidate) => {
+        if (candidate.view === 'home') return xiaoheiEnabled;
+        if (candidate.view === 'meeting') return meetingEnabled;
+        if (candidate.view === 'workmate') return workmateEnabled;
         if (candidate.view !== 'plugin-view') return true;
         const route = candidate.pluginRoute;
         const pluginReady = snapshot.plugins.some(
@@ -611,7 +638,9 @@ export default function App() {
           organizations={isPlatformStaff ? snapshot.catalogOrganizations : undefined}
           switchingOrganization={switchingOrganization}
           workbenchLoading={workbenchTransitioning}
+          xiaoheiEnabled={xiaoheiEnabled}
           meetingEnabled={meetingEnabled}
+          workmateEnabled={workmateEnabled}
           meetingLive={meetingLive}
           onSelectOrganization={(organizationId) => {
             if (switchingOrganization) return;
@@ -684,13 +713,14 @@ export default function App() {
                     plugins={plugins}
                     activeOrganizationName={activeOrganization?.name ?? null}
                     defaultApprovalMode={snapshot.agentApprovalMode ?? 'request_approval'}
+                    workmateEnabled={workmateEnabled}
                     onOpenWorkbenchThemes={() => {
                       setFocusThemesSectionSeq((seq) => seq + 1);
                       dispatchHistory({ type: 'open', page: { view: 'plugins', query: '' } });
                     }}
                     onNavigateApp={(input) => {
                       if (input.target === 'home') {
-                        dispatchHistory({ type: 'open', page: { view: 'home' } });
+                        if (xiaoheiEnabled) dispatchHistory({ type: 'open', page: { view: 'home' } });
                       } else if (input.target === 'meeting') {
                         if (meetingEnabled) dispatchHistory({ type: 'open', page: { view: 'meeting' } });
                       } else if (input.target === 'plugin' && input.pluginId) {
@@ -710,7 +740,7 @@ export default function App() {
                 </PluginToolDisplayNamesProvider>
               </div>
             )}
-            {view === 'home' && (
+            {view === 'home' && xiaoheiEnabled && (
               <main className="relative z-10 flex flex-1 min-h-0 min-w-0 overflow-hidden bg-[var(--seed-canvas-bg)]">
                 <HomePage
                   snapshot={snapshot}
@@ -723,6 +753,7 @@ export default function App() {
                     }
                   }}
                   onOpenWorkmate={(roomId) => {
+                    if (!workmateEnabled) return;
                     if (roomId) setWorkmateInitialRoomId(roomId);
                     dispatchHistory({ type: 'open', page: { view: 'workmate' } });
                   }}
@@ -732,7 +763,7 @@ export default function App() {
                 />
               </main>
             )}
-            {view === 'workmate' && (
+            {view === 'workmate' && workmateEnabled && (
               <main className="relative z-10 flex flex-1 min-h-0 min-w-0 overflow-hidden bg-[var(--seed-canvas-bg)]">
                 <WorkmatePage
                   snapshot={snapshot}
@@ -966,6 +997,8 @@ export default function App() {
               <NotificationSettingsPage
                 preferences={snapshot.notifications}
                 systemNotificationsEnabled={snapshot.systemNotificationsEnabled}
+                xiaoheiEnabled={xiaoheiEnabled}
+                workmateEnabled={workmateEnabled}
                 busy={busy === 'system-notifications' || busy === 'notification-preferences'}
                 onUpdatePreferences={(patch) =>
                   void run('notification-preferences', (api) => api.setNotificationPreferences(patch))

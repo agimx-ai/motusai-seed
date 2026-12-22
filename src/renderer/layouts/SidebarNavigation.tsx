@@ -81,7 +81,9 @@ export function SidebarNavigation({
   view,
   selectedKey,
   workbenchLoading = false,
+  xiaoheiEnabled = true,
   meetingEnabled = true,
+  workmateEnabled = true,
   meetingLive = null,
   onNavigate,
   onOpenPlugin,
@@ -89,7 +91,9 @@ export function SidebarNavigation({
   view: View;
   selectedKey?: string;
   workbenchLoading?: boolean;
+  xiaoheiEnabled?: boolean;
   meetingEnabled?: boolean;
+  workmateEnabled?: boolean;
   meetingLive?: { status: 'recording' | 'paused'; durationMs: number } | null;
   onNavigate(view: Exclude<View, 'plugin-view'>): void;
   onOpenPlugin(entry: PluginSidebarEntry): void;
@@ -112,6 +116,10 @@ export function SidebarNavigation({
   const searchInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
+    if (!workmateEnabled) {
+      setWorkmateBadgeCount(0);
+      return;
+    }
     if (!window.motusSeed?.workmateListRooms || !window.motusSeed?.subscribe) return;
     let active = true;
     const loadWorkmateBadge = async () => {
@@ -134,7 +142,7 @@ export function SidebarNavigation({
       active = false;
       unsub();
     };
-  }, []);
+  }, [workmateEnabled]);
 
   useEffect(() => {
     if (workbenchLoading) {
@@ -436,29 +444,31 @@ export function SidebarNavigation({
     >
       {/* Primary Built-in Nav: Today, Workmate, Meeting, Plugins & Tips */}
       <ul className="m-0 grid shrink-0 gap-0.5 p-0">
-        <li className="min-w-0 list-none">
-          <button
-            type="button"
-            onClick={() => onNavigate('home')}
-            aria-current={view === 'home' ? 'page' : undefined}
-            className={cx(
-              'group/home flex h-8 w-full min-w-0 items-center gap-2.5 rounded-[10px] px-3 text-left text-[13.5px] transition-colors focus-visible:outline-none',
-              view === 'home'
-                ? 'bg-[var(--sidebar-item-active)] font-medium text-foreground'
-                : 'text-foreground/82 hover:bg-[var(--sidebar-item-active)] hover:text-foreground dark:text-foreground/85',
-            )}
-          >
-            <span
+        {xiaoheiEnabled && (
+          <li className="min-w-0 list-none">
+            <button
+              type="button"
+              onClick={() => onNavigate('home')}
+              aria-current={view === 'home' ? 'page' : undefined}
               className={cx(
-                'inline-flex shrink-0 items-center transition-colors',
-                view === 'home' ? 'text-foreground' : 'text-foreground/55 group-hover/home:text-foreground/80',
+                'group/home flex h-8 w-full min-w-0 items-center gap-2.5 rounded-[10px] px-3 text-left text-[13.5px] transition-colors focus-visible:outline-none',
+                view === 'home'
+                  ? 'bg-[var(--sidebar-item-active)] font-medium text-foreground'
+                  : 'text-foreground/82 hover:bg-[var(--sidebar-item-active)] hover:text-foreground dark:text-foreground/85',
               )}
             >
-              <Sparkles size={16} strokeWidth={1.8} aria-hidden="true" className="shrink-0" />
-            </span>
-            <span className="truncate">{t('nav.home')}</span>
-          </button>
-        </li>
+              <span
+                className={cx(
+                  'inline-flex shrink-0 items-center transition-colors',
+                  view === 'home' ? 'text-foreground' : 'text-foreground/55 group-hover/home:text-foreground/80',
+                )}
+              >
+                <Sparkles size={16} strokeWidth={1.8} aria-hidden="true" className="shrink-0" />
+              </span>
+              <span className="truncate">{t('nav.home')}</span>
+            </button>
+          </li>
+        )}
         {meetingEnabled && (
           <li className="min-w-0 list-none">
             <button
@@ -499,36 +509,38 @@ export function SidebarNavigation({
             </button>
           </li>
         )}
-        <li className="min-w-0 list-none">
-          <button
-            type="button"
-            onClick={() => onNavigate('workmate')}
-            aria-current={view === 'workmate' ? 'page' : undefined}
-            className={cx(
-              'group/workmate flex h-8 w-full min-w-0 items-center gap-2.5 rounded-[10px] px-3 text-left text-[13.5px] transition-colors focus-visible:outline-none',
-              view === 'workmate'
-                ? 'bg-[var(--sidebar-item-active)] font-medium text-foreground'
-                : 'text-foreground/82 hover:bg-[var(--sidebar-item-active)] hover:text-foreground dark:text-foreground/85',
-            )}
-          >
-            <span
+        {workmateEnabled && (
+          <li className="min-w-0 list-none">
+            <button
+              type="button"
+              onClick={() => onNavigate('workmate')}
+              aria-current={view === 'workmate' ? 'page' : undefined}
               className={cx(
-                'inline-flex shrink-0 items-center transition-colors',
+                'group/workmate flex h-8 w-full min-w-0 items-center gap-2.5 rounded-[10px] px-3 text-left text-[13.5px] transition-colors focus-visible:outline-none',
                 view === 'workmate'
-                  ? 'text-foreground'
-                  : 'text-foreground/55 group-hover/workmate:text-foreground/80',
+                  ? 'bg-[var(--sidebar-item-active)] font-medium text-foreground'
+                  : 'text-foreground/82 hover:bg-[var(--sidebar-item-active)] hover:text-foreground dark:text-foreground/85',
               )}
             >
-              <MessagesSquare size={16} strokeWidth={1.8} aria-hidden="true" className="shrink-0" />
-            </span>
-            <span className="flex-1 truncate">{t('nav.workmate')}</span>
-            {workmateBadgeCount > 0 && (
-              <span className="inline-flex min-w-[18px] shrink-0 items-center justify-center rounded-full bg-amber-500/18 px-1.5 py-0.5 text-[10.5px] font-semibold text-amber-700 dark:bg-amber-400/20 dark:text-amber-300">
-                {workmateBadgeCount > 99 ? '99+' : workmateBadgeCount}
+              <span
+                className={cx(
+                  'inline-flex shrink-0 items-center transition-colors',
+                  view === 'workmate'
+                    ? 'text-foreground'
+                    : 'text-foreground/55 group-hover/workmate:text-foreground/80',
+                )}
+              >
+                <MessagesSquare size={16} strokeWidth={1.8} aria-hidden="true" className="shrink-0" />
               </span>
-            )}
-          </button>
-        </li>
+              <span className="flex-1 truncate">{t('nav.workmate')}</span>
+              {workmateBadgeCount > 0 && (
+                <span className="inline-flex min-w-[18px] shrink-0 items-center justify-center rounded-full bg-amber-500/18 px-1.5 py-0.5 text-[10.5px] font-semibold text-amber-700 dark:bg-amber-400/20 dark:text-amber-300">
+                  {workmateBadgeCount > 99 ? '99+' : workmateBadgeCount}
+                </span>
+              )}
+            </button>
+          </li>
+        )}
         {builtin('plugins', <Blocks size={16} strokeWidth={1.8} aria-hidden="true" />)}
         {builtin('experience-tips', <BookOpen size={16} strokeWidth={1.8} aria-hidden="true" />)}
         {topLevelPluginEntries.map((entry) => pluginNode(entry, 0))}

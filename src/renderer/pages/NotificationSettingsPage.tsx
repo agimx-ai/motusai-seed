@@ -19,6 +19,8 @@ import { SettingsRow } from '../components/SettingsControls';
 type NotificationSettingsPageProps = {
   preferences: SeedNotificationPreferences;
   systemNotificationsEnabled: boolean;
+  xiaoheiEnabled?: boolean;
+  workmateEnabled?: boolean;
   busy?: boolean;
   onUpdatePreferences: (patch: Partial<SeedNotificationPreferences>) => void;
   onSystemNotificationsChange: () => void;
@@ -27,6 +29,8 @@ type NotificationSettingsPageProps = {
 export function NotificationSettingsPage({
   preferences,
   systemNotificationsEnabled,
+  xiaoheiEnabled = true,
+  workmateEnabled = true,
   busy = false,
   onUpdatePreferences,
   onSystemNotificationsChange,
@@ -98,85 +102,89 @@ export function NotificationSettingsPage({
         </div>
       </section>
 
-      <section className="mb-10">
-        <h2 className="mb-4 text-[14px] font-medium">{t('settings.notificationSettings.homeSection')}</h2>
-        <div className="rounded-[14px] border border-border bg-card px-5">
-          <SettingsRow
-            title={t('settings.notificationSettings.homeRemindersTitle')}
-            description={t('settings.notificationSettings.homeRemindersDescription')}
-            action={
-              <Select
-                value={preferences.homeReminders}
-                disabled={busy}
-                onValueChange={(value) =>
-                  onUpdatePreferences({ homeReminders: value as HomeReminderNotificationMode })
-                }
-              >
-                <SelectTrigger
-                  size="sm"
-                  className="text-[13px]"
-                  aria-label={t('settings.notificationSettings.homeRemindersTitle')}
+      {xiaoheiEnabled && (
+        <section className="mb-10">
+          <h2 className="mb-4 text-[14px] font-medium">{t('settings.notificationSettings.homeSection')}</h2>
+          <div className="rounded-[14px] border border-border bg-card px-5">
+            <SettingsRow
+              title={t('settings.notificationSettings.homeRemindersTitle')}
+              description={t('settings.notificationSettings.homeRemindersDescription')}
+              action={
+                <Select
+                  value={preferences.homeReminders}
+                  disabled={busy}
+                  onValueChange={(value) =>
+                    onUpdatePreferences({ homeReminders: value as HomeReminderNotificationMode })
+                  }
                 >
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent align="end">
-                  {homeReminderOptions.map((option) => (
-                    <SelectItem key={option.value} value={option.value}>
-                      {option.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            }
-          />
-        </div>
-      </section>
+                  <SelectTrigger
+                    size="sm"
+                    className="text-[13px]"
+                    aria-label={t('settings.notificationSettings.homeRemindersTitle')}
+                  >
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent align="end">
+                    {homeReminderOptions.map((option) => (
+                      <SelectItem key={option.value} value={option.value}>
+                        {option.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              }
+            />
+          </div>
+        </section>
+      )}
 
-      <section className="mb-10">
-        <h2 className="mb-4 text-[14px] font-medium">{t('settings.notificationSettings.workmateSection')}</h2>
-        <div className="rounded-[14px] border border-border bg-card px-5">
-          <SettingsRow
-            title={t('settings.notificationSettings.workmateMessagesTitle')}
-            description={t('settings.notificationSettings.workmateMessagesDescription')}
-            action={
-              <Select
-                value={preferences.workmateMessages}
-                disabled={busy}
-                onValueChange={(value) =>
-                  onUpdatePreferences({ workmateMessages: value as WorkmateMessageNotificationMode })
-                }
-              >
-                <SelectTrigger
-                  size="sm"
-                  className="text-[13px]"
-                  aria-label={t('settings.notificationSettings.workmateMessagesTitle')}
+      {workmateEnabled && (
+        <section className="mb-10">
+          <h2 className="mb-4 text-[14px] font-medium">{t('settings.notificationSettings.workmateSection')}</h2>
+          <div className="rounded-[14px] border border-border bg-card px-5">
+            <SettingsRow
+              title={t('settings.notificationSettings.workmateMessagesTitle')}
+              description={t('settings.notificationSettings.workmateMessagesDescription')}
+              action={
+                <Select
+                  value={preferences.workmateMessages}
+                  disabled={busy}
+                  onValueChange={(value) =>
+                    onUpdatePreferences({ workmateMessages: value as WorkmateMessageNotificationMode })
+                  }
                 >
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent align="end">
-                  {workmateMessageOptions.map((option) => (
-                    <SelectItem key={option.value} value={option.value}>
-                      {option.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            }
-          />
-          <SettingsRow
-            title={t('settings.notificationSettings.workmateReceiptsTitle')}
-            description={t('settings.notificationSettings.workmateReceiptsDescription')}
-            action={
-              <Switch
-                checked={preferences.workmateReceipts}
-                aria-label={t('settings.notificationSettings.workmateReceiptsTitle')}
-                disabled={busy}
-                onCheckedChange={(checked) => onUpdatePreferences({ workmateReceipts: checked })}
-              />
-            }
-          />
-        </div>
-      </section>
+                  <SelectTrigger
+                    size="sm"
+                    className="text-[13px]"
+                    aria-label={t('settings.notificationSettings.workmateMessagesTitle')}
+                  >
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent align="end">
+                    {workmateMessageOptions.map((option) => (
+                      <SelectItem key={option.value} value={option.value}>
+                        {option.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              }
+            />
+            <SettingsRow
+              title={t('settings.notificationSettings.workmateReceiptsTitle')}
+              description={t('settings.notificationSettings.workmateReceiptsDescription')}
+              action={
+                <Switch
+                  checked={preferences.workmateReceipts}
+                  aria-label={t('settings.notificationSettings.workmateReceiptsTitle')}
+                  disabled={busy}
+                  onCheckedChange={(checked) => onUpdatePreferences({ workmateReceipts: checked })}
+                />
+              }
+            />
+          </div>
+        </section>
+      )}
 
       <section className="mb-10">
         <h2 className="mb-4 text-[14px] font-medium">{t('settings.notificationSettings.assistantSection')}</h2>

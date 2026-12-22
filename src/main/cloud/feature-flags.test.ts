@@ -35,12 +35,16 @@ describe('FeatureFlagsFeed', () => {
 
     await feed.refresh();
     expect(fetcher).not.toHaveBeenCalled();
+    expect(feed.isEnabled('xiaohei')).toBe(false);
     expect(feed.isEnabled('meeting')).toBe(false);
+    expect(feed.isEnabled('workmate')).toBe(false);
 
     currentUserId = 'user-a';
     await feed.refresh();
     expect(fetcher).toHaveBeenCalledTimes(1);
     expect(feed.isEnabled('meeting')).toBe(true);
+    expect(feed.isEnabled('xiaohei')).toBe(false);
+    expect(feed.isEnabled('workmate')).toBe(false);
     expect(changed).toHaveBeenCalledTimes(1);
     expect(cache).toContain('"ownerUserId":"user-a"');
   });

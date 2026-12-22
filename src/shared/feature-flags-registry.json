@@ -2,8 +2,18 @@
   "schema_version": 1,
   "flags": [
     {
+      "key": "xiaohei",
+      "name": "小黑",
+      "default_value": false
+    },
+    {
       "key": "meeting",
       "name": "面聊",
+      "default_value": false
+    },
+    {
+      "key": "workmate",
+      "name": "搭子",
       "default_value": false
     }
   ]

@@ -90,6 +90,7 @@ type WorkbenchPageProps = {
   plugins?: readonly SeedInstalledPlugin[];
   activeOrganizationName?: string | null;
   defaultApprovalMode?: BuiltinAgentApprovalMode;
+  workmateEnabled?: boolean;
   onOpenWorkbenchThemes?: () => void;
   onNavigateApp?: (input: {
     target: 'home' | 'workbench' | 'meeting' | 'plugin';
@@ -334,6 +335,7 @@ export function WorkbenchPage({
   plugins,
   activeOrganizationName = null,
   defaultApprovalMode = 'request_approval',
+  workmateEnabled = true,
   onOpenWorkbenchThemes,
   onNavigateApp,
   onOpenAssistant,
@@ -3700,6 +3702,7 @@ export function WorkbenchPage({
         onClose={() => setCloudOpen(false)}
         activeApp={showHero ? undefined : activeApp}
         organizationName={activeOrganizationName}
+        workmateEnabled={workmateEnabled}
         pendingAdoptedUpstreamCommitId={showHero ? null : effectivePendingAdoptedUpstreamCommitId}
         onAdoptedCommitPushed={() => setPendingAdoptedUpstreamCommitId(null)}
         onCloudChanged={async (openedAppId) => {

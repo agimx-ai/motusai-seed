@@ -15,11 +15,11 @@ export const initialHistory: History = { pages: [{ view: 'home' }], index: 0 };
 type HistoryAction =
   | { type: 'open'; page: AppPage }
   | { type: 'back-to-tips' }
-  | { type: 'exit-settings'; available?: (page: AppPage) => boolean }
+  | { type: 'exit-settings'; available?: (page: AppPage) => boolean; fallback?: AppPage }
   | { type: 'step'; direction: -1 | 1; available: (page: AppPage) => boolean }
   | { type: 'search'; query: string }
-  | { type: 'remove'; matches: (page: AppPage) => boolean }
-  | { type: 'reset' };
+  | { type: 'remove'; matches: (page: AppPage) => boolean; fallback?: AppPage }
+  | { type: 'reset'; initial?: AppPage };
 
 export function historyNeighbor({ pages, index }: History, direction: -1 | 1, available: (page: AppPage) => boolean) {
   const current = pages[index]!;
@@ -72,7 +72,7 @@ export function navigationHistory(history: History, action: HistoryAction): Hist
           return { pages, index: i };
         }
       }
-      return navigationHistory(history, { type: 'open', page: { view: 'home' } });
+      return navigationHistory(history, { type: 'open', page: action.fallback ?? { view: 'home' } });
     }
     case 'search':
       if (current.view !== 'plugins' || current.query === action.query) return history;
@@ -80,10 +80,13 @@ export function navigationHistory(history: History, action: HistoryAction): Hist
     case 'remove': {
       if (!pages.some(action.matches)) return history;
       const before = pages.slice(0, index).filter((page) => !action.matches(page));
-      const active = action.matches(current) ? { view: 'home' as const, query: current.query } : current;
+      const fallbackPage: AppPage = action.fallback
+        ? { ...action.fallback, query: action.fallback.query ?? current.query }
+        : { view: 'home', query: current.query };
+      const active = action.matches(current) ? fallbackPage : current;
       return { pages: [...before, active, ...pages.slice(index + 1).filter((page) => !action.matches(page))], index: before.length };
     }
     case 'reset':
-      return initialHistory;
+      return action.initial ? { pages: [action.initial], index: 0 } : initialHistory;
   }
 }

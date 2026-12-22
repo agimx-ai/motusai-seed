@@ -209,6 +209,7 @@ type WorkbenchCloudModalProps = {
   onClose: () => void;
   activeApp: WorkbenchManifestAppEntry | undefined;
   organizationName?: string | null;
+  workmateEnabled?: boolean;
   pendingAdoptedUpstreamCommitId?: string | null;
   onCloudChanged: (openedAppId?: string) => Promise<void>;
   onAdoptedCommitPushed?: () => void;
@@ -350,6 +351,7 @@ export function WorkbenchCloudModal({
   onClose,
   activeApp,
   organizationName,
+  workmateEnabled = true,
   pendingAdoptedUpstreamCommitId,
   onCloudChanged,
   onAdoptedCommitPushed,
@@ -2312,6 +2314,8 @@ export function WorkbenchCloudModal({
                 </LiquidGlassSection>
 
                 {/* Section 2.5: 搭子（企业级分层治理：内部范围 + 交互权限 + 外部策略与多伙伴邀请码） */}
+                {workmateEnabled && (
+                  <>
                 <div className="flex items-center gap-1.5 px-1 pt-0.5 text-[11px] text-muted-foreground">
                   <span>{t('workbench.cloud.workmateSection', '搭子')}</span>
                   {effectiveWorkmateExternalEnabled && (
@@ -2577,6 +2581,8 @@ export function WorkbenchCloudModal({
                     </div>
                   )}
                 </LiquidGlassSection>
+                  </>
+                )}
 
                 {publishChannels.length > 0 && (
                   <>

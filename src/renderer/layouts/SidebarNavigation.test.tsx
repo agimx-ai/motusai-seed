@@ -706,16 +706,49 @@ describe('host-rendered plugin and workbench navigation', () => {
     expect(actions).toEqual([{ type: 'import', archivePath: '/tmp/demo.seedapp' }]);
   });
 
-  it('hides the meeting entry when meetingEnabled is false and renders it when true', () => {
+  it('hides xiaohei, meeting, and workmate entries independently when their flags are false', () => {
     const first = render(
-      <SidebarNavigation view="home" meetingEnabled={false} onNavigate={vi.fn()} onOpenPlugin={vi.fn()} />,
+      <SidebarNavigation
+        view="workbench"
+        xiaoheiEnabled={false}
+        meetingEnabled={false}
+        workmateEnabled={false}
+        onNavigate={vi.fn()}
+        onOpenPlugin={vi.fn()}
+      />,
     );
+    expect(first.queryByText('nav.home')).toBeNull();
     expect(first.queryByText('nav.meeting')).toBeNull();
+    expect(first.queryByText('nav.workmate')).toBeNull();
     first.unmount();
 
     const second = render(
-      <SidebarNavigation view="home" meetingEnabled={true} onNavigate={vi.fn()} onOpenPlugin={vi.fn()} />,
+      <SidebarNavigation
+        view="home"
+        xiaoheiEnabled={true}
+        meetingEnabled={true}
+        workmateEnabled={false}
+        onNavigate={vi.fn()}
+        onOpenPlugin={vi.fn()}
+      />,
     );
+    expect(second.getByText('nav.home')).toBeTruthy();
     expect(second.getByText('nav.meeting')).toBeTruthy();
+    expect(second.queryByText('nav.workmate')).toBeNull();
+    second.unmount();
+
+    const third = render(
+      <SidebarNavigation
+        view="workmate"
+        xiaoheiEnabled={false}
+        meetingEnabled={false}
+        workmateEnabled={true}
+        onNavigate={vi.fn()}
+        onOpenPlugin={vi.fn()}
+      />,
+    );
+    expect(third.queryByText('nav.home')).toBeNull();
+    expect(third.queryByText('nav.meeting')).toBeNull();
+    expect(third.getByText('nav.workmate')).toBeTruthy();
   });
 });

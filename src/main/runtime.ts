@@ -1260,6 +1260,16 @@ export class SeedRuntime {
       writeCache: (value) => this.store.writeFeatureFlagsCache(buildConfig.distributionId, value),
       clearCache: () => this.store.clearFeatureFlagsCache(buildConfig.distributionId),
       changed: () => {
+        if (this.personalScheduler) {
+          this.appNotifications.setHomeUnread(
+            this.isFeatureEnabled('xiaohei') ? this.personalScheduler.countActiveBriefingCards() : 0,
+          );
+        }
+        if (this.isFeatureEnabled('workmate')) {
+          void this.refreshWorkmateNotifications();
+        } else {
+          this.appNotifications.resetWorkmateState();
+        }
         void this.publishSnapshot();
       },
     });
@@ -1434,22 +1444,32 @@ export class SeedRuntime {
       getActiveOrgId: () => this.activeOrganizationId ?? null,
       emitEvent: (event) => this.emit(event),
       onRoomsUpdated: (rooms) => {
-        void this.appNotifications.syncWorkmateRooms(rooms).catch(() => undefined);
+        if (this.isFeatureEnabled('workmate')) {
+          void this.appNotifications.syncWorkmateRooms(rooms).catch(() => undefined);
+        } else {
+          this.appNotifications.resetWorkmateState();
+        }
       },
     });
     this.personalScheduler = new PersonalScheduler({
       dbPath: join(app.getPath('userData'), 'home', 'personal-automations.db'),
       executeTask: (task) => this.executePersonalScheduledTask(task),
       onChanged: () => {
-        this.appNotifications.setHomeUnread(this.personalScheduler.countActiveBriefingCards());
+        this.appNotifications.setHomeUnread(
+          this.isFeatureEnabled('xiaohei') ? this.personalScheduler.countActiveBriefingCards() : 0,
+        );
         this.emit({ type: 'home.changed' });
       },
       onCardSurfaced: (card) => {
-        this.appNotifications.notifyHomeReminder(card, this.personalScheduler.countActiveBriefingCards());
+        if (this.isFeatureEnabled('xiaohei')) {
+          this.appNotifications.notifyHomeReminder(card, this.personalScheduler.countActiveBriefingCards());
+        }
       },
     });
     this.personalScheduler.start();
-    this.appNotifications.setHomeUnread(this.personalScheduler.countActiveBriefingCards());
+    this.appNotifications.setHomeUnread(
+      this.isFeatureEnabled('xiaohei') ? this.personalScheduler.countActiveBriefingCards() : 0,
+    );
     this.pluginSnapshotCache = new PluginRuntimeSnapshotCache(app.getPath('userData'));
     this.nativeHost = new NativePluginManager(
       buildConfig.appName,
@@ -1811,6 +1831,10 @@ export class SeedRuntime {
 
   private async refreshWorkmateNotifications() {
     if (this.stopping || !this.user) return;
+    if (!this.isFeatureEnabled('workmate')) {
+      this.appNotifications.resetWorkmateState();
+      return;
+    }
     if (this.workmateRefreshInFlight) {
       this.workmateRefreshQueued = true;
       return;
@@ -8727,10 +8751,12 @@ export class SeedRuntime {
           }
         }),
       ),
-      this.user ? this.workmateManager.listPendingReceipts().catch(() => []) : Promise.resolve([]),
+      this.user && this.isFeatureEnabled('workmate')
+        ? this.workmateManager.listPendingReceipts().catch(() => [])
+        : Promise.resolve([]),
     ]);
 
-    const meetingSignals = this.meetingManager.listHomeSignals(10);
+    const meetingSignals = this.isFeatureEnabled('meeting') ? this.meetingManager.listHomeSignals(10) : [];
     const automationSignals = this.personalScheduler.listActiveBriefingCards(10);
     return mergeHomeBriefingSources({
       fallbackIdentity,
