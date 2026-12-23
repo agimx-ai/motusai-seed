@@ -109,6 +109,15 @@ describe('AutomationsDrawer UI', () => {
   let updatePolicyMock: ReturnType<typeof vi.fn>;
 
   beforeEach(() => {
+    if (!HTMLElement.prototype.hasPointerCapture) {
+      HTMLElement.prototype.hasPointerCapture = () => false;
+    }
+    if (!HTMLElement.prototype.releasePointerCapture) {
+      HTMLElement.prototype.releasePointerCapture = () => {};
+    }
+    if (!HTMLElement.prototype.scrollIntoView) {
+      HTMLElement.prototype.scrollIntoView = () => {};
+    }
     createMock = vi.fn(async () => ({}));
     updateMock = vi.fn(async () => ({}));
     updatePolicyMock = vi.fn(async (patch) => ({
@@ -171,7 +180,9 @@ describe('AutomationsDrawer UI', () => {
     expect(screen.queryByPlaceholderText(/HEARTBEAT_OK/)).toBeNull();
 
     fireEvent.change(screen.getByPlaceholderText(/任务名称/), { target: { value: '每周五查延期' } });
-    fireEvent.click(screen.getByText('每周'));
+    fireEvent.click(screen.getByLabelText('执行频率'));
+    fireEvent.click(await screen.findByRole('option', { name: '每周' }));
+    expect(screen.getByRole('button', { name: '周五' })).toBeTruthy();
     fireEvent.change(screen.getByPlaceholderText(/到点让小黑做什么/), { target: { value: '查一下逾期订单' } });
     fireEvent.click(screen.getByText('保存任务'));
 
@@ -315,7 +326,8 @@ describe('AutomationsDrawer UI', () => {
 
     // Switching to "仅一次" renders both DatePicker and TimePicker triggers
     fireEvent.click(screen.getByText('新建'));
-    fireEvent.click(screen.getByText('仅一次'));
+    fireEvent.click(screen.getByLabelText('执行频率'));
+    fireEvent.click(await screen.findByRole('option', { name: '仅一次' }));
     expect(container.querySelector('input[type="datetime-local"]')).toBeNull();
     expect(screen.getByLabelText('提醒日期')).toBeTruthy();
     expect(screen.getByLabelText('提醒时间')).toBeTruthy();

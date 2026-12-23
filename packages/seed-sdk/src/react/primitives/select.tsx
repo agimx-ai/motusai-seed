@@ -55,7 +55,7 @@ export function SelectContent({
         position={position}
         sideOffset={4}
         className={cn(
-          'z-50 max-h-72 min-w-[8rem] overflow-hidden rounded-lg border border-border bg-popover text-popover-foreground shadow-lg',
+          'z-[60] max-h-72 min-w-[8rem] overflow-hidden rounded-[12px] border border-border/80 bg-popover/95 text-popover-foreground shadow-[0_16px_40px_-8px_rgba(15,23,42,0.16),0_4px_12px_-4px_rgba(15,23,42,0.08)] backdrop-blur-md dark:shadow-[0_20px_48px_-8px_rgba(0,0,0,0.6)]',
           position === 'popper' && 'min-w-[var(--radix-select-trigger-width)]',
           className,
         )}

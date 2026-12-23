@@ -1,7 +1,15 @@
 import { Clock3, Moon, Pencil, Play, Plus, RefreshCw, Send, Sparkles, Sun, Trash2, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState, type FormEvent, type KeyboardEvent } from 'react';
 import { toast } from '@motus-ai/seed-sdk';
-import { DatePicker, TimePicker } from '@motus-ai/seed-sdk/react';
+import {
+  DatePicker,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+  TimePicker,
+} from '@motus-ai/seed-sdk/react';
 import type {
   PersonalAutomationKind,
   PersonalAutomationRun,
@@ -34,6 +42,17 @@ const WEEKDAY_OPTIONS: Array<{ value: number; short: string; label: string }> = 
   { value: 5, short: '五', label: '周五' },
   { value: 6, short: '六', label: '周六' },
   { value: 0, short: '日', label: '周日' },
+];
+
+const SCHEDULE_FIELD_CLASS =
+  'rounded-lg border-black/[0.08] bg-white/85 dark:border-white/[0.12] dark:bg-white/[0.06]';
+
+const FREQUENCY_OPTIONS: Array<{ id: ScheduleFrequency; label: string }> = [
+  { id: 'weekdays', label: '工作日' },
+  { id: 'daily', label: '每天' },
+  { id: 'weekly', label: '每周' },
+  { id: 'interval', label: '每隔几小时' },
+  { id: 'once', label: '仅一次' },
 ];
 
 const INTERVAL_OPTIONS = [1, 2, 4, 6];
@@ -778,115 +797,131 @@ export function AutomationsDrawer({
                   required
                 />
 
-                {/* Human-friendly Frequency Pills (zero Cron jargon) */}
-                <div className="space-y-2">
-                  <div className="flex flex-wrap gap-1">
-                    {(
-                      [
-                        { id: 'weekdays', label: '工作日' },
-                        { id: 'daily', label: '每天' },
-                        { id: 'weekly', label: '每周' },
-                        { id: 'interval', label: '每隔几小时' },
-                        { id: 'once', label: '仅一次' },
-                      ] as const
-                    ).map((opt) => (
-                      <button
-                        key={opt.id}
-                        type="button"
-                        onClick={() =>
+                {/* Compact single-row schedule selector (zero Cron jargon) */}
+                {schedule.customCron ? (
+                  <div className="flex items-center justify-between gap-2 rounded-lg bg-black/[0.03] px-2.5 py-1.5 text-[11px] text-muted-foreground dark:bg-white/[0.05]">
+                    <span>保留原计划：{formatTaskScheduleHuman({ kind: 'cron', cron_expr: schedule.customCron, run_at: null })}</span>
+                    <button
+                      type="button"
+                      onClick={() => setSchedule((prev) => ({ ...prev, customCron: null }))}
+                      className="text-foreground underline-offset-2 hover:underline"
+                    >
+                      改时间
+                    </button>
+                  </div>
+                ) : (
+                  <div className="space-y-2">
+                    <div className="flex items-center gap-2">
+                      <Select
+                        value={schedule.frequency}
+                        onValueChange={(next) =>
                           setSchedule((prev) => ({
                             ...prev,
-                            frequency: opt.id,
+                            frequency: next as ScheduleFrequency,
                             customCron: null,
                           }))
                         }
-                        className={`rounded-md px-2 py-1 text-[11px] font-medium transition-colors ${
-                          schedule.frequency === opt.id && !schedule.customCron
-                            ? 'bg-foreground text-background'
-                            : 'bg-black/[0.045] text-muted-foreground hover:text-foreground dark:bg-white/[0.08]'
-                        }`}
                       >
-                        {opt.label}
-                      </button>
-                    ))}
-                  </div>
+                        <SelectTrigger
+                          size="xs"
+                          aria-label="执行频率"
+                          className={`${SCHEDULE_FIELD_CLASS} ${
+                            schedule.frequency === 'once' ? 'w-[86px] shrink-0' : 'min-w-0 flex-1'
+                          }`}
+                        >
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {FREQUENCY_OPTIONS.map((opt) => (
+                            <SelectItem key={opt.id} value={opt.id} className="min-h-7 py-1 text-xs">
+                              {opt.label}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
 
-                  {schedule.customCron ? (
-                    <div className="flex items-center justify-between gap-2 rounded-lg bg-black/[0.03] px-2.5 py-1.5 text-[11px] text-muted-foreground dark:bg-white/[0.05]">
-                      <span>保留原计划：{formatTaskScheduleHuman({ kind: 'cron', cron_expr: schedule.customCron, run_at: null })}</span>
-                      <button
-                        type="button"
-                        onClick={() => setSchedule((prev) => ({ ...prev, customCron: null }))}
-                        className="text-foreground underline-offset-2 hover:underline"
-                      >
-                        改时间
-                      </button>
-                    </div>
-                  ) : schedule.frequency === 'once' ? (
-                    (() => {
-                      const { date, time } = splitDatetimeLocal(schedule.runAtLocal);
-                      return (
-                        <div className="flex items-center gap-2">
-                          <DatePicker
+                      {schedule.frequency === 'once' ? (
+                        (() => {
+                          const { date, time } = splitDatetimeLocal(schedule.runAtLocal);
+                          return (
+                            <>
+                              <DatePicker
+                                size="xs"
+                                clearable={false}
+                                ariaLabel="提醒日期"
+                                value={date}
+                                onValueChange={(nextDate) => {
+                                  if (!nextDate) return;
+                                  setSchedule((prev) => ({
+                                    ...prev,
+                                    runAtLocal: `${nextDate}T${splitDatetimeLocal(prev.runAtLocal).time}`,
+                                  }));
+                                }}
+                                className={`min-w-0 flex-1 ${SCHEDULE_FIELD_CLASS}`}
+                              />
+                              <TimePicker
+                                size="xs"
+                                ariaLabel="提醒时间"
+                                value={time}
+                                onValueChange={(nextTime) => {
+                                  if (!nextTime) return;
+                                  setSchedule((prev) => ({
+                                    ...prev,
+                                    runAtLocal: `${splitDatetimeLocal(prev.runAtLocal).date}T${nextTime}`,
+                                  }));
+                                }}
+                                className={`w-[84px] shrink-0 ${SCHEDULE_FIELD_CLASS}`}
+                              />
+                            </>
+                          );
+                        })()
+                      ) : schedule.frequency === 'interval' ? (
+                        <Select
+                          value={String(schedule.intervalHours)}
+                          onValueChange={(next) =>
+                            setSchedule((prev) => ({
+                              ...prev,
+                              intervalHours: Number.parseInt(next, 10) || 2,
+                            }))
+                          }
+                        >
+                          <SelectTrigger
                             size="xs"
-                            clearable={false}
-                            ariaLabel="提醒日期"
-                            value={date}
-                            onValueChange={(nextDate) => {
-                              if (!nextDate) return;
-                              setSchedule((prev) => ({
-                                ...prev,
-                                runAtLocal: `${nextDate}T${splitDatetimeLocal(prev.runAtLocal).time}`,
-                              }));
-                            }}
-                            className="min-w-0 flex-1 rounded-lg border-black/[0.08] bg-white/85 dark:border-white/[0.12] dark:bg-white/[0.06]"
-                          />
-                          <TimePicker
-                            size="xs"
-                            ariaLabel="提醒时间"
-                            value={time}
-                            onValueChange={(nextTime) => {
-                              if (!nextTime) return;
-                              setSchedule((prev) => ({
-                                ...prev,
-                                runAtLocal: `${splitDatetimeLocal(prev.runAtLocal).date}T${nextTime}`,
-                              }));
-                            }}
-                            className="w-[88px] shrink-0 rounded-lg border-black/[0.08] bg-white/85 dark:border-white/[0.12] dark:bg-white/[0.06]"
-                          />
-                        </div>
-                      );
-                    })()
-                  ) : schedule.frequency === 'interval' ? (
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="shrink-0 text-[11.5px] text-muted-foreground">执行间隔</span>
-                      <div className="flex flex-wrap items-center justify-end gap-1">
-                        {INTERVAL_OPTIONS.map((hours) => (
-                          <button
-                            key={hours}
-                            type="button"
-                            onClick={() => setSchedule((prev) => ({ ...prev, intervalHours: hours }))}
-                            className={`rounded-md px-2 py-1 text-[11px] transition-colors ${
-                              schedule.intervalHours === hours
-                                ? 'bg-foreground text-background'
-                                : 'bg-black/[0.045] text-muted-foreground hover:text-foreground dark:bg-white/[0.08]'
-                            }`}
+                            aria-label="执行间隔"
+                            className={`min-w-0 flex-1 ${SCHEDULE_FIELD_CLASS}`}
                           >
-                            每 {hours} 小时
-                          </button>
-                        ))}
-                      </div>
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {INTERVAL_OPTIONS.map((hours) => (
+                              <SelectItem key={hours} value={String(hours)} className="min-h-7 py-1 text-xs">
+                                每 {hours} 小时
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      ) : (
+                        <TimePicker
+                          size="xs"
+                          ariaLabel="执行时间"
+                          value={schedule.time}
+                          onValueChange={(next) => {
+                            if (next) setSchedule((prev) => ({ ...prev, time: next }));
+                          }}
+                          className={`min-w-0 flex-1 ${SCHEDULE_FIELD_CLASS}`}
+                        />
+                      )}
                     </div>
-                  ) : schedule.frequency === 'weekly' ? (
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-1">
+
+                    {schedule.frequency === 'weekly' && (
+                      <div className="grid grid-cols-7 gap-1">
                         {WEEKDAY_OPTIONS.map((day) => (
                           <button
                             key={day.value}
                             type="button"
                             aria-label={day.label}
                             onClick={() => setSchedule((prev) => ({ ...prev, weekday: day.value }))}
-                            className={`h-6 w-6 rounded-md text-[11px] font-medium transition-colors ${
+                            className={`h-7 w-full rounded-lg text-[11.5px] font-medium transition-colors ${
                               schedule.weekday === day.value
                                 ? 'bg-foreground text-background'
                                 : 'bg-black/[0.045] text-muted-foreground hover:text-foreground dark:bg-white/[0.08]'
@@ -896,31 +931,9 @@ export function AutomationsDrawer({
                           </button>
                         ))}
                       </div>
-                      <TimePicker
-                        size="xs"
-                        ariaLabel="执行时间"
-                        value={schedule.time}
-                        onValueChange={(next) => {
-                          if (next) setSchedule((prev) => ({ ...prev, time: next }));
-                        }}
-                        className="w-[88px] shrink-0 rounded-lg border-black/[0.08] bg-white/85 dark:border-white/[0.12] dark:bg-white/[0.06]"
-                      />
-                    </div>
-                  ) : (
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="shrink-0 text-[11.5px] text-muted-foreground">执行时间</span>
-                      <TimePicker
-                        size="xs"
-                        ariaLabel="执行时间"
-                        value={schedule.time}
-                        onValueChange={(next) => {
-                          if (next) setSchedule((prev) => ({ ...prev, time: next }));
-                        }}
-                        className="w-[88px] shrink-0 rounded-lg border-black/[0.08] bg-white/85 dark:border-white/[0.12] dark:bg-white/[0.06]"
-                      />
-                    </div>
-                  )}
-                </div>
+                    )}
+                  </div>
+                )}
 
                 <textarea
                   rows={3}
