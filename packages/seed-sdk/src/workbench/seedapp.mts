@@ -48,7 +48,6 @@ const rawUnzipper = require('unzipper') as typeof unzipperType | { default?: typ
 const unzipper = ('Open' in rawUnzipper ? rawUnzipper : rawUnzipper.default!) as typeof unzipperType;
 
 const ALLOWED_ARCHIVE_EXTENSIONS = new Set(['.json', '.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.css', '.md']);
-const MAX_ARCHIVE_FILES = 100;
 const MAX_SOURCE_BYTES = 5 * 1024 * 1024;
 const MAX_PREBUILT_BUNDLE_JS_BYTES = 8 * 1024 * 1024;
 const MAX_PREBUILT_BUNDLE_CSS_BYTES = 2 * 1024 * 1024;
@@ -296,10 +295,6 @@ export async function inspectSeedAppArchive(input: {
     if (!isSafeArchivePath(rel)) {
       rejectedFiles.push(rel);
       continue;
-    }
-    if (acceptedFiles.length >= MAX_ARCHIVE_FILES) {
-      issues.push({ stage: 'security', severity: 'error', message: 'Archive exceeds maximum file count.' });
-      break;
     }
     const content = await entry.buffer();
     totalSourceBytes += content.byteLength;

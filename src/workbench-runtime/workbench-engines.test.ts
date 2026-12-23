@@ -807,4 +807,34 @@ describe('workbench runtime engines (sqlite, git, cache_policy)', () => {
     expect(inspected.meta?.theme).toEqual(expectedTheme);
     expect(inspected.prebuiltBundle?.bundleHash).toBe('11223344aabbccdd');
   });
+
+  it('allows inspecting .seedapp archives containing more than 100 source files while keeping size guards', async () => {
+    const root = await makeTempDir('wb-many-files-');
+    await bootstrapWorkbench({ rootDir: root });
+    const appDir = join(root, 'apps', 'many-files');
+    const componentsDir = join(appDir, 'components');
+    await mkdir(componentsDir, { recursive: true });
+    await writeFile(
+      join(appDir, 'meta.json'),
+      `${JSON.stringify({ id: 'many-files', name: 'Many Files App', workbenchApiVersion: 1 }, null, 2)}\n`,
+      'utf8',
+    );
+    await writeFile(join(appDir, 'App.tsx'), 'export default function App() { return null; }\n', 'utf8');
+    for (let i = 0; i < 120; i += 1) {
+      await writeFile(join(componentsDir, `Item${i}.tsx`), `export const Item${i} = () => null;\n`, 'utf8');
+    }
+
+    const archivePath = join(root, 'many-files.seedapp');
+    const packed = await packWorkbenchApp({ sourceDir: appDir, outputFile: archivePath });
+    expect(packed.files.length).toBe(122);
+
+    const inspected = await inspectSeedAppArchive({
+      archivePath,
+      extractDir: join(root, 'extract-many'),
+      workbenchRoot: root,
+    });
+    expect(inspected.ok).toBe(true);
+    expect(inspected.files.length).toBe(122);
+    expect(inspected.issues.filter((i) => i.severity === 'error')).toEqual([]);
+  });
 });
