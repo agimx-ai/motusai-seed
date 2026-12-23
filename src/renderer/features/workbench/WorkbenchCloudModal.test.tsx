@@ -265,7 +265,7 @@ describe('WorkbenchCloudModal link copy', () => {
       />,
     );
 
-    const copyClientBtn = await screen.findByRole('button', { name: '复制 Seed 客户端链接' });
+    const copyClientBtn = await screen.findByRole('button', { name: '复制客户端链接' });
     const copyWebBtn = await screen.findByRole('button', { name: '复制网页链接' });
     const webLink = screen.getByRole('link', { name: '在浏览器中打开' });
 
@@ -279,7 +279,7 @@ describe('WorkbenchCloudModal link copy', () => {
     await waitFor(() => {
       expect(copyText).toHaveBeenCalledWith('motusai-seed://workbench/wb-123');
     });
-    expect(successSpy).toHaveBeenCalledWith('已复制 Seed 客户端链接');
+    expect(successSpy).toHaveBeenCalledWith('已复制客户端链接');
 
     fireEvent.click(copyWebBtn);
     await waitFor(() => {
@@ -385,12 +385,12 @@ describe('WorkbenchCloudModal link copy', () => {
     );
 
     // Wait for cloud state load — defaults to collapsed "关闭" row
-    await screen.findByText('网页访问');
+    await screen.findByText('访问方式');
     expect(screen.queryByRole('button', { name: '生成页面快照' })).toBeNull();
     expect(screen.queryByText(/冻结此时此刻的只读画面/)).toBeNull();
 
-    // Open the 网页访问 select (second combobox after 谁可查看) and switch to 公开访问
-    const webAccessSelect = screen.getByText('网页访问').parentElement!.parentElement!.querySelector('[role="combobox"]')!;
+    // Open the 访问方式 select (second combobox after 访问范围) and switch to 公开访问
+    const webAccessSelect = screen.getByText('访问方式').parentElement!.parentElement!.querySelector('[role="combobox"]')!;
     fireEvent.click(webAccessSelect);
     fireEvent.click(await screen.findByRole('option', { name: '公开访问' }));
 
@@ -424,7 +424,7 @@ describe('WorkbenchCloudModal link copy', () => {
       });
     });
     expect(workbenchCall.mock.calls.some(([arg]) => (arg as { type?: string }).type === 'cloud.revoke_web_snapshot')).toBe(false);
-    expect(successSpy).toHaveBeenCalledWith('已关闭网页分享，历史快照已保留');
+    expect(successSpy).toHaveBeenCalledWith('已关闭网页快照，历史快照已保留');
     expect(screen.getByText('已暂停')).toBeTruthy();
     expect(screen.getByRole('button', { name: '撤销此快照' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: '生成页面快照' })).toBeNull();
@@ -439,7 +439,7 @@ describe('WorkbenchCloudModal link copy', () => {
         enabled: true,
       });
     });
-    expect(successSpy).toHaveBeenCalledWith('已重新开启网页分享');
+    expect(successSpy).toHaveBeenCalledWith('已重新开启网页快照');
     expect(screen.getByRole('link', { name: '在浏览器中打开' })).toBeTruthy();
     } finally {
       Element.prototype.scrollIntoView = origScrollIntoView;
@@ -870,7 +870,7 @@ describe('WorkbenchCloudModal link copy', () => {
     expect(await screen.findByText('云端工作台已不存在')).toBeTruthy();
     expect(errorSpy).not.toHaveBeenCalled();
     expect(workbenchCall).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'cloud.shares' }));
-    expect(screen.queryByText('Seed 团队分享')).toBeNull();
+    expect(screen.queryByText('团队协作')).toBeNull();
     expect(workbenchSidebar.snapshot().cloudDirtyAppIds).not.toContain(SAMPLE_APP.id);
 
     fireEvent.click(screen.getByRole('button', { name: '重新发布到企业云端' }));

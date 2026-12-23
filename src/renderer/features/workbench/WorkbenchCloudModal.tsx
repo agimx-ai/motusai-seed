@@ -1003,7 +1003,7 @@ export function WorkbenchCloudModal({
     try {
       await copyTextToClipboard(link);
       setCopiedTarget('client');
-      toast.success(t('workbench.cloud.toastCopiedClientLink', '已复制 Seed 客户端链接'));
+      toast.success(t('workbench.cloud.toastCopiedClientLink', '已复制客户端链接'));
       setTimeout(() => setCopiedTarget(null), 1800);
     } catch {
       toast.error(t('workbench.cloud.toastCopyFailed', '写入剪贴板失败'));
@@ -1127,7 +1127,7 @@ export function WorkbenchCloudModal({
       });
       setWebSnapshotsEnabled(false);
       setSnapshotAccessMode('off');
-      toast.success(t('workbench.cloud.toastWebSnapshotsClosed', '已关闭网页分享，历史快照已保留'));
+      toast.success(t('workbench.cloud.toastWebSnapshotsClosed', '已关闭网页快照，历史快照已保留'));
     } catch (error) {
       toast.error(userFacingErrorMessage(error));
     } finally {
@@ -1150,7 +1150,7 @@ export function WorkbenchCloudModal({
           enabled: true,
         });
         setWebSnapshotsEnabled(true);
-        toast.success(t('workbench.cloud.toastWebSnapshotsResumed', '已重新开启网页分享'));
+        toast.success(t('workbench.cloud.toastWebSnapshotsResumed', '已重新开启网页快照'));
       } catch (error) {
         setSnapshotAccessMode('off');
         toast.error(userFacingErrorMessage(error));
@@ -1273,8 +1273,8 @@ export function WorkbenchCloudModal({
       });
       toast.success(
         next.scope === 'private'
-          ? t('workbench.cloud.toastSetPrivate', '已设为仅自己可在 Seed 查看')
-          : t('workbench.cloud.toastShareUpdated', 'Seed 团队分享权限已更新'),
+          ? t('workbench.cloud.toastSetPrivate', '已设为仅自己可访问')
+          : t('workbench.cloud.toastShareUpdated', '团队协作权限已更新'),
       );
       await loadCloudState();
     } catch (error) {
@@ -2135,16 +2135,16 @@ export function WorkbenchCloudModal({
 
                 {/* Section 1: 企业云端分享（Seed 客户端内使用） */}
                 <div className="px-1 pt-0.5 text-[11px] text-muted-foreground">
-                  {t('workbench.cloud.teamShareSection', 'Seed 团队分享')}
+                  {t('workbench.cloud.teamShareSection', '团队协作')}
                 </div>
 
                 <LiquidGlassSection divided padded={false}>
-                  {/* Row 1: 谁可查看 (仅自己 / 企业内 / 指定范围 -> 二级选人面板) */}
+                  {/* Row 1: 访问范围 (仅自己 / 企业全员 / 指定范围 -> 二级选人面板) */}
                   <div className="px-3 py-2.5">
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex items-center gap-2 text-[12px] text-foreground">
                         <Lock size={14} className="text-muted-foreground" />
-                        <span>{t('workbench.cloud.whoCanView', '谁可查看')}</span>
+                        <span>{t('workbench.cloud.whoCanView', '访问范围')}</span>
                       </div>
                       <Select
                         disabled={savingShare}
@@ -2168,7 +2168,7 @@ export function WorkbenchCloudModal({
                         </SelectTrigger>
                         <SelectContent align="end">
                           <SelectItem value="private">{t('workbench.cloud.scopePrivate', '仅自己')}</SelectItem>
-                          <SelectItem value="org">{t('workbench.cloud.scopeOrg', '企业内')}</SelectItem>
+                          <SelectItem value="org">{t('workbench.cloud.scopeOrg', '企业全员')}</SelectItem>
                           <SelectItem value="custom">{t('workbench.cloud.scopeCustom', '指定范围')}</SelectItem>
                         </SelectContent>
                       </Select>
@@ -2242,7 +2242,7 @@ export function WorkbenchCloudModal({
                           >
                             <span
                               tabIndex={0}
-                              aria-label={t('workbench.cloud.collabPermissionHelp', 'Seed 协作权限说明')}
+                              aria-label={t('workbench.cloud.collabPermissionHelp', '协作权限说明')}
                               className="grid h-4 w-4 shrink-0 cursor-help place-items-center rounded-full text-muted-foreground transition-colors hover:text-foreground focus-visible:text-foreground focus-visible:outline-none"
                             >
                               <CircleHelp size={12} strokeWidth={1.8} aria-hidden="true" />
@@ -2281,12 +2281,12 @@ export function WorkbenchCloudModal({
                         <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-muted-foreground">
                           {buildClientShareLink(activeApp.cloud.workbenchId)}
                         </span>
-                        <Tooltip content={t('workbench.cloud.copyClientLink', '复制 Seed 客户端链接')}>
+                        <Tooltip content={t('workbench.cloud.copyClientLink', '复制客户端链接')}>
                           <button
                             type="button"
                             onClick={() => void handleCopyClientLink()}
                             className="shrink-0 rounded p-0.5 text-muted-foreground hover:bg-black/[0.05] hover:text-foreground dark:hover:bg-white/[0.08]"
-                            aria-label={t('workbench.cloud.copyClientLink', '复制 Seed 客户端链接')}
+                            aria-label={t('workbench.cloud.copyClientLink', '复制客户端链接')}
                           >
                             {copiedTarget === 'client' ? (
                               <Check size={13} className="text-emerald-600" />
@@ -2338,9 +2338,9 @@ export function WorkbenchCloudModal({
                   </div>
                 )}
 
-                {/* Section 2: 网页分享（静态只读快照：公开 / 访问码，无需登录，可独立撤销） */}
+                {/* Section 2: 网页快照（静态只读快照：公开 / 访问码，无需登录，可独立撤销） */}
                 <div className="flex items-center justify-between gap-1.5 px-1 pt-0.5 text-[11px] text-muted-foreground">
-                  <span>{t('workbench.cloud.webShareSection', '网页分享')}</span>
+                  <span>{t('workbench.cloud.webShareSection', '网页快照')}</span>
                   {webSnapshots.length > 0 && (
                     <span className="font-mono text-[10px] text-muted-foreground">
                       {webSnapshotsEnabled
@@ -2357,7 +2357,7 @@ export function WorkbenchCloudModal({
                 </div>
 
                 <LiquidGlassSection divided padded={false}>
-                  {/* Row 1: 网页访问（关闭 / 公开访问 / 凭访问码） */}
+                  {/* Row 1: 访问方式（关闭 / 公开访问 / 凭访问码） */}
                   <div className="flex items-center justify-between gap-2 px-3 py-2.5">
                     <div className="flex items-center gap-2 text-[12px] text-foreground">
                       {snapshotAccessMode === 'passcode' ? (
@@ -2365,7 +2365,7 @@ export function WorkbenchCloudModal({
                       ) : (
                         <Globe size={14} className="text-muted-foreground" />
                       )}
-                      <span>{t('workbench.cloud.webAccess', '网页访问')}</span>
+                      <span>{t('workbench.cloud.webAccess', '访问方式')}</span>
                     </div>
                     <Select
                       disabled={creatingSnapshot || closingSnapshots}
@@ -2592,7 +2592,7 @@ export function WorkbenchCloudModal({
                 {workmateEnabled && (
                   <>
                 <div className="flex items-center gap-1.5 px-1 pt-0.5 text-[11px] text-muted-foreground">
-                  <span>{t('workbench.cloud.workmateSection', '搭子')}</span>
+                  <span>{t('workbench.cloud.workmateSection', '搭子协作')}</span>
                   {effectiveWorkmateExternalEnabled && (
                     <span className="rounded-full bg-blue-500/15 px-1.5 py-0.2 text-[10px] font-medium text-blue-600 dark:text-blue-400">
                       {(effectiveWorkmateCard?.external_redaction_fields?.length ?? 0) > 0
@@ -2613,7 +2613,7 @@ export function WorkbenchCloudModal({
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex items-center gap-2 text-[12px] text-foreground">
                         <MessagesSquare size={14} className="text-muted-foreground" />
-                        <span>谁可使用</span>
+                        <span>{t('workbench.cloud.workmateScopeLabel', '可用范围')}</span>
                       </div>
                       <Select
                         disabled={savingWorkmateMode}
@@ -2632,7 +2632,7 @@ export function WorkbenchCloudModal({
                                 ? '已关闭搭子协作'
                                 : nextScope === 'owner'
                                   ? '已设为仅自己可用搭子'
-                                  : '已对企业内开放搭子',
+                                  : '已对企业全员开放搭子',
                           });
                         }}
                       >
@@ -2645,7 +2645,7 @@ export function WorkbenchCloudModal({
                         <SelectContent align="end" className={SHARE_SELECT_CONTENT_CLASS}>
                           <SelectItem value="off">关闭</SelectItem>
                           <SelectItem value="owner">仅自己</SelectItem>
-                          <SelectItem value="org">企业内</SelectItem>
+                          <SelectItem value="org">{t('workbench.cloud.scopeOrg', '企业全员')}</SelectItem>
                           <SelectItem value="custom">指定范围</SelectItem>
                         </SelectContent>
                       </Select>
