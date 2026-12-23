@@ -1,3 +1,248 @@
+import type {
+  BuiltinAgentMemoryAttachment,
+  BuiltinAgentSessionMessage,
+  WorkbenchBuildAttachment,
+} from '../../shared/agent-runtime';
+
+const IMAGE_FILE_EXT_RE = /\.(?:png|jpe?g|webp|gif|bmp|heic|heif|svg)$/i;
+const TEXT_PREVIEWABLE_EXT_RE =
+  /\.(?:txt|md|markdown|csv|tsv|json|jsonl|xml|yaml|yml|log|ini|conf|toml|html|htm|css|scss|js|jsx|mjs|cjs|ts|tsx|py|sql|sh|bash|zsh|go|rs|java|kt|swift|c|cpp|h|hpp|rb|php)$/i;
+const MAX_MEMORY_ATTACHMENTS = 4;
+const MAX_TEXT_PREVIEW_CHARS = 2000;
+
+export function isTextPreviewableFile(name: string, mimeType?: string): boolean {
+  const mime = typeof mimeType === 'string' ? mimeType.trim().toLowerCase() : '';
+  if (
+    mime.startsWith('text/') ||
+    mime === 'application/json' ||
+    mime === 'application/xml' ||
+    mime === 'application/yaml' ||
+    mime === 'application/x-yaml' ||
+    mime === 'application/javascript'
+  ) {
+    return true;
+  }
+  return TEXT_PREVIEWABLE_EXT_RE.test(name.trim());
+}
+const ATTACHMENT_CONTENT_PREFIX_RE = /\[附件[：:]\s*([^\]]+)\]/;
+const ATTACHED_TEXT_FILE_BLOCK_RE =
+  /<attached_file\s+name="([^"]+)"(?:\s+path="([^"]*)")?>\n([\s\S]*?)\n<\/attached_file>/g;
+const ATTACHED_LOCAL_FILE_LINE_RE =
+  /^-\s+path="([^"]+)"\s+name="([^"]+)"(?:\s+mime="([^"]*)")?/gm;
+const OVERFLOW_SUFFIX_RE = /\s+等\s*\d+\s*个$/;
+
+function isImageAttachmentName(name: string, mimeType?: string): boolean {
+  if (typeof mimeType === 'string' && mimeType.toLowerCase().startsWith('image/')) return true;
+  return IMAGE_FILE_EXT_RE.test(name.trim());
+}
+
+function sanitizeTextPreview(raw: string): string | undefined {
+  const scrubbed = raw.replace(SENSITIVE_ASSIGNMENT_RE, '[已脱敏]').trim();
+  if (!scrubbed) return undefined;
+  return scrubbed.length > MAX_TEXT_PREVIEW_CHARS
+    ? `${scrubbed.slice(0, MAX_TEXT_PREVIEW_CHARS - 1).trimEnd()}…`
+    : scrubbed;
+}
+
+export function buildMemoryAttachments(
+  attachments: readonly WorkbenchBuildAttachment[] | undefined,
+  resizeImage?: (mimeType: string, base64Data: string) => string | undefined,
+  readLocalTextPreview?: (filePath: string, name: string, mimeType?: string) => string | undefined,
+): BuiltinAgentMemoryAttachment[] {
+  if (!Array.isArray(attachments) || attachments.length === 0) return [];
+  const result: BuiltinAgentMemoryAttachment[] = [];
+  const seen = new Set<string>();
+  for (const item of attachments) {
+    if (item.kind !== 'image' && item.kind !== 'text' && item.kind !== 'local_file') continue;
+    const name = typeof item.name === 'string' ? item.name.trim() : '';
+    if (!name) continue;
+    const isImage = item.kind === 'image' || isImageAttachmentName(name, item.mimeType);
+    const kind: 'image' | 'file' = isImage ? 'image' : 'file';
+    const key = `${kind}:${name}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+
+    const thumbnail =
+      item.kind === 'image' && typeof item.data === 'string' && item.data
+        ? resizeImage?.(item.mimeType, item.data)
+        : undefined;
+    const mimeType = typeof item.mimeType === 'string' && item.mimeType.trim() ? item.mimeType.trim().slice(0, 80) : undefined;
+    const localPath =
+      typeof item.path === 'string' && item.path.trim() ? item.path.trim().slice(0, 512) : undefined;
+    const rawPreview =
+      kind === 'file'
+        ? item.kind === 'text' && typeof item.content === 'string'
+          ? item.content
+          : item.kind === 'local_file' && localPath && isTextPreviewableFile(name, mimeType)
+            ? readLocalTextPreview?.(localPath, name, mimeType)
+            : undefined
+        : undefined;
+    const textPreview = typeof rawPreview === 'string' ? sanitizeTextPreview(rawPreview) : undefined;
+
+    result.push({
+      name: name.slice(0, 160),
+      kind,
+      ...(mimeType ? { mime_type: mimeType } : {}),
+      ...(thumbnail ? { thumbnail_data_url: thumbnail } : {}),
+      ...(textPreview ? { text_preview: textPreview } : {}),
+      ...(localPath ? { local_path: localPath } : {}),
+    });
+    if (result.length >= MAX_MEMORY_ATTACHMENTS) break;
+  }
+  return result;
+}
+
+/**
+ * Hydrates structured attachment metadata (compressed image thumbnails + text file previews/paths)
+ * for legacy or incomplete `recent` memory entries directly from their persisted session messages.
+ */
+export function extractMemoryAttachmentsFromSessionMessages(
+  messages: readonly Pick<BuiltinAgentSessionMessage, 'role' | 'text' | 'images'>[],
+  entryContent: string,
+  existingAttachments?: readonly BuiltinAgentMemoryAttachment[],
+  resizeImage?: (mimeType: string, base64Data: string) => string | undefined,
+  readLocalTextPreview?: (filePath: string, name: string, mimeType?: string) => string | undefined,
+): BuiltinAgentMemoryAttachment[] {
+  const userMessages = messages.filter((msg) => msg.role === 'user');
+  if (userMessages.length === 0) return existingAttachments ? [...existingAttachments] : [];
+
+  const sessionImages: Array<{ mime_type: string; data: string }> = [];
+  const textFilesByName = new Map<string, { name: string; text_preview?: string; local_path?: string }>();
+  const localFilesByName = new Map<string, { name: string; mime_type?: string; local_path: string }>();
+
+  for (const msg of userMessages) {
+    if (Array.isArray(msg.images)) {
+      for (const img of msg.images) {
+        if (img && typeof img.data === 'string' && img.data && typeof img.mime_type === 'string' && img.mime_type) {
+          sessionImages.push({ mime_type: img.mime_type, data: img.data });
+        }
+      }
+    }
+    const text = typeof msg.text === 'string' ? msg.text : '';
+    if (!text) continue;
+    ATTACHED_TEXT_FILE_BLOCK_RE.lastIndex = 0;
+    for (const match of text.matchAll(ATTACHED_TEXT_FILE_BLOCK_RE)) {
+      const name = (match[1] ?? '').trim();
+      const localPath = (match[2] ?? '').trim();
+      const content = match[3] ?? '';
+      if (!name) continue;
+      textFilesByName.set(name, {
+        name,
+        ...(sanitizeTextPreview(content) ? { text_preview: sanitizeTextPreview(content) } : {}),
+        ...(localPath ? { local_path: localPath.slice(0, 512) } : {}),
+      });
+    }
+    ATTACHED_LOCAL_FILE_LINE_RE.lastIndex = 0;
+    for (const match of text.matchAll(ATTACHED_LOCAL_FILE_LINE_RE)) {
+      const localPath = (match[1] ?? '').trim();
+      const name = (match[2] ?? '').trim();
+      const mimeType = (match[3] ?? '').trim();
+      if (!name || !localPath) continue;
+      localFilesByName.set(name, {
+        name,
+        ...(mimeType ? { mime_type: mimeType.slice(0, 80) } : {}),
+        local_path: localPath.slice(0, 512),
+      });
+    }
+  }
+
+  // Determine ordered attachment slots from existing metadata or legacy `[附件：…]` content prefix
+  const baseList: BuiltinAgentMemoryAttachment[] = [];
+  if (existingAttachments && existingAttachments.length > 0) {
+    baseList.push(...existingAttachments.map((item) => ({ ...item })));
+  } else {
+    const prefixMatch = ATTACHMENT_CONTENT_PREFIX_RE.exec(entryContent);
+    if (prefixMatch?.[1]) {
+      const cleanedList = prefixMatch[1].replace(OVERFLOW_SUFFIX_RE, '').trim();
+      const names = cleanedList
+        .split(/[、,]/)
+        .map((part) => part.trim())
+        .filter(Boolean);
+      for (const name of names) {
+        baseList.push({
+          name: name.slice(0, 160),
+          kind: isImageAttachmentName(name) ? 'image' : 'file',
+        });
+      }
+    }
+  }
+
+  // If neither existing nor content prefix listed files, synthesize directly from session images & files
+  if (baseList.length === 0) {
+    sessionImages.slice(0, MAX_MEMORY_ATTACHMENTS).forEach((img, index) => {
+      const ext = img.mime_type.split('/')[1]?.replace(/[^a-z0-9]/gi, '') || 'png';
+      baseList.push({
+        name: `图片 ${index + 1}.${ext}`,
+        kind: 'image',
+        mime_type: img.mime_type,
+      });
+    });
+    for (const file of textFilesByName.values()) {
+      baseList.push({ name: file.name, kind: 'file' });
+    }
+    for (const file of localFilesByName.values()) {
+      baseList.push({
+        name: file.name,
+        kind: isImageAttachmentName(file.name, file.mime_type) ? 'image' : 'file',
+        ...(file.mime_type ? { mime_type: file.mime_type } : {}),
+        local_path: file.local_path,
+      });
+    }
+  }
+
+  let imageCursor = 0;
+  const hydrated: BuiltinAgentMemoryAttachment[] = [];
+  const seen = new Set<string>();
+  for (const item of baseList) {
+    const key = `${item.kind}:${item.name}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+
+    if (item.kind === 'image') {
+      let thumb = item.thumbnail_data_url;
+      let mimeType = item.mime_type;
+      if (!thumb && imageCursor < sessionImages.length) {
+        const img = sessionImages[imageCursor++]!;
+        mimeType = mimeType || img.mime_type;
+        thumb = resizeImage?.(img.mime_type, img.data);
+      }
+      const localMatch = localFilesByName.get(item.name);
+      hydrated.push({
+        name: item.name,
+        kind: 'image',
+        ...(mimeType ? { mime_type: mimeType } : {}),
+        ...(thumb ? { thumbnail_data_url: thumb } : {}),
+        ...(item.local_path || localMatch?.local_path
+          ? { local_path: item.local_path || localMatch?.local_path }
+          : {}),
+      });
+    } else {
+      const textMatch = textFilesByName.get(item.name);
+      const localMatch = localFilesByName.get(item.name);
+      const localPath = item.local_path || textMatch?.local_path || localMatch?.local_path;
+      const mimeType = item.mime_type || localMatch?.mime_type;
+      const diskPreview =
+        !item.text_preview && !textMatch?.text_preview && localPath && isTextPreviewableFile(item.name, mimeType)
+          ? readLocalTextPreview?.(localPath, item.name, mimeType)
+          : undefined;
+      const textPreview =
+        item.text_preview ||
+        textMatch?.text_preview ||
+        (typeof diskPreview === 'string' ? sanitizeTextPreview(diskPreview) : undefined);
+      hydrated.push({
+        name: item.name,
+        kind: 'file',
+        ...(mimeType ? { mime_type: mimeType } : {}),
+        ...(textPreview ? { text_preview: textPreview } : {}),
+        ...(localPath ? { local_path: localPath } : {}),
+      });
+    }
+    if (hydrated.length >= MAX_MEMORY_ATTACHMENTS) break;
+  }
+
+  return hydrated;
+}
+
 /**
  * Zero-token episodic digest builder for the Personal Agent's underwater `recent` memory layer.
  *
@@ -115,34 +360,51 @@ export function buildPersonalEpisodeDigest(input: {
   prompt: string;
   reply: string;
   toolNames?: readonly string[];
+  attachmentNames?: readonly string[];
   now?: Date;
 }): string | null {
   const rawPrompt = input.prompt.trim();
   const rawReply = input.reply.trim();
-  if (!rawPrompt || !rawReply || SILENT_REPLY_RE.test(rawReply)) {
+  const attachedNames = (input.attachmentNames ?? []).map((name) => name.trim()).filter(Boolean);
+  if ((!rawPrompt && attachedNames.length === 0) || !rawReply || SILENT_REPLY_RE.test(rawReply)) {
     return null;
   }
 
   const tools = input.toolNames ?? [];
-  if (isPureMetaRecallPrompt(rawPrompt, tools)) {
-    return null;
-  }
-  if (tools.length === 0) {
-    if (isTrivialPrompt(rawPrompt) || rawPrompt.length < 4) {
+  if (attachedNames.length === 0) {
+    if (isPureMetaRecallPrompt(rawPrompt, tools)) {
       return null;
     }
-    if (rawPrompt.length <= 12 && GENERIC_GREETING_REPLY_RE.test(rawReply)) {
-      return null;
+    if (tools.length === 0) {
+      if (isTrivialPrompt(rawPrompt) || rawPrompt.length < 4) {
+        return null;
+      }
+      if (rawPrompt.length <= 12 && GENERIC_GREETING_REPLY_RE.test(rawReply)) {
+        return null;
+      }
     }
   }
 
   const cleanPrompt = clip(sanitizeText(rawPrompt), 68);
   const cleanReply = clip(sanitizeText(rawReply), 180);
-  if (!cleanPrompt || !cleanReply) return null;
+  if ((!cleanPrompt && attachedNames.length === 0) || !cleanReply) return null;
+
+  const attachmentPrefix =
+    attachedNames.length > 0
+      ? `[附件：${attachedNames
+          .slice(0, 3)
+          .map((name) => clip(sanitizeText(name), 32))
+          .join('、')}${attachedNames.length > 3 ? ` 等${attachedNames.length}个` : ''}]`
+      : '';
+  const promptSegment = attachmentPrefix
+    ? cleanPrompt
+      ? `${attachmentPrefix} ${cleanPrompt}`
+      : attachmentPrefix
+    : cleanPrompt;
 
   const actionTag = summarizeActions(tools);
   const body = actionTag
-    ? `${actionTag} · ${cleanPrompt} → ${cleanReply}`
-    : `${cleanPrompt} → ${cleanReply}`;
-  return clip(body, 280);
+    ? `${actionTag} · ${promptSegment} → ${cleanReply}`
+    : `${promptSegment} → ${cleanReply}`;
+  return clip(body, attachmentPrefix ? 340 : 280);
 }

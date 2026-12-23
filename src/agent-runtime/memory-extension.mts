@@ -148,9 +148,14 @@ export class GlobalMemoryExtension {
     let length = 0;
     const result: T[] = [];
     for (const entry of entries) {
-      const size = JSON.stringify(entry).length;
+      // Strip UI-only attachment metadata (such as image thumbnails) so base64 never enters LLM tool results.
+      const sanitized =
+        entry && typeof entry === 'object' && 'attachments' in entry
+          ? (({ attachments: _attachments, ...rest }) => rest as T)(entry as T & { attachments?: unknown })
+          : entry;
+      const size = JSON.stringify(sanitized).length;
       if (length + size > 8000) break;
-      result.push(entry);
+      result.push(sanitized);
       length += size;
     }
     return result;

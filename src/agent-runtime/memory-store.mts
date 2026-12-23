@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, open, readFile, readdir, rename, rm, stat } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import type {
+  BuiltinAgentMemoryAttachment,
   BuiltinAgentMemoryEntry,
   BuiltinAgentMemoryLayer,
   BuiltinAgentMemoryMode,
@@ -39,10 +40,88 @@ const MAXIMUM_FILE_BYTES = 4 * 1024 * 1024;
 const MAXIMUM_ENTRIES = 1000;
 const MAXIMUM_CONTENT_LENGTH = 2000;
 const MAX_RECENT_ENTRIES = 30;
+const MAXIMUM_ATTACHMENTS_PER_ENTRY = 4;
+const MAXIMUM_ATTACHMENT_NAME_LENGTH = 160;
+const MAXIMUM_ATTACHMENT_MIME_LENGTH = 80;
+const MAXIMUM_ATTACHMENT_THUMBNAIL_CHARS = 96_000;
+const MAXIMUM_ATTACHMENT_TEXT_PREVIEW_CHARS = 2000;
+const MAXIMUM_ATTACHMENT_PATH_LENGTH = 512;
 const CATEGORIES = new Set<string>(['preference', 'fact', 'convention']);
 const LAYERS = new Set<string>(['identity', 'principle', 'recent']);
 const STATUSES = new Set<string>(['proposed', 'confirmed']);
 const DEFAULT_RECENT_TTL_MS = 7 * 86_400_000;
+const SAFE_THUMBNAIL_DATA_URL_RE = /^data:image\/(?:jpeg|jpg|png|webp|gif);base64,[A-Za-z0-9+/=]+$/i;
+const CONTROL_CHARS_RE = /[\u0000-\u0008\u000b\u000c\u000e-\u001f]/u;
+const CONTROL_CHARS_GLOBAL_RE = /[\u0000-\u0008\u000b\u000c\u000e-\u001f]/gu;
+
+function sanitizeAttachments(raw: unknown): BuiltinAgentMemoryAttachment[] | undefined {
+  if (!Array.isArray(raw) || raw.length === 0) return undefined;
+  const result: BuiltinAgentMemoryAttachment[] = [];
+  const seen = new Set<string>();
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const rec = item as Partial<BuiltinAgentMemoryAttachment>;
+    if (typeof rec.name !== 'string') continue;
+    const name = rec.name.trim();
+    if (!name || name.length > MAXIMUM_ATTACHMENT_NAME_LENGTH || CONTROL_CHARS_RE.test(name)) continue;
+    const kind = rec.kind === 'image' ? 'image' : rec.kind === 'file' ? 'file' : null;
+    if (!kind) continue;
+    const key = `${kind}:${name}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+
+    const mimeType =
+      typeof rec.mime_type === 'string' &&
+      rec.mime_type.trim() &&
+      rec.mime_type.trim().length <= MAXIMUM_ATTACHMENT_MIME_LENGTH &&
+      !CONTROL_CHARS_RE.test(rec.mime_type)
+        ? rec.mime_type.trim()
+        : undefined;
+    const thumbnail =
+      kind === 'image' &&
+      typeof rec.thumbnail_data_url === 'string' &&
+      rec.thumbnail_data_url.length <= MAXIMUM_ATTACHMENT_THUMBNAIL_CHARS &&
+      SAFE_THUMBNAIL_DATA_URL_RE.test(rec.thumbnail_data_url)
+        ? rec.thumbnail_data_url
+        : undefined;
+    const textPreview =
+      kind === 'file' && typeof rec.text_preview === 'string' && rec.text_preview.trim()
+        ? rec.text_preview
+            .replace(CONTROL_CHARS_GLOBAL_RE, '')
+            .replace(SECRET_PATTERN, '[已脱敏]')
+            .trim()
+            .slice(0, MAXIMUM_ATTACHMENT_TEXT_PREVIEW_CHARS)
+        : undefined;
+    const localPath =
+      typeof rec.local_path === 'string' &&
+      rec.local_path.trim() &&
+      rec.local_path.trim().length <= MAXIMUM_ATTACHMENT_PATH_LENGTH &&
+      !CONTROL_CHARS_RE.test(rec.local_path)
+        ? rec.local_path.trim()
+        : undefined;
+
+    result.push({
+      name,
+      kind,
+      ...(mimeType ? { mime_type: mimeType } : {}),
+      ...(thumbnail ? { thumbnail_data_url: thumbnail } : {}),
+      ...(textPreview ? { text_preview: textPreview } : {}),
+      ...(localPath ? { local_path: localPath } : {}),
+    });
+    if (result.length >= MAXIMUM_ATTACHMENTS_PER_ENTRY) break;
+  }
+  return result.length > 0 ? result : undefined;
+}
+
+function mergeAttachments(
+  existing: readonly BuiltinAgentMemoryAttachment[] | undefined,
+  incoming: readonly BuiltinAgentMemoryAttachment[] | undefined,
+): BuiltinAgentMemoryAttachment[] | undefined {
+  if (!incoming || incoming.length === 0) return existing && existing.length > 0 ? [...existing] : undefined;
+  if (!existing || existing.length === 0) return [...incoming].slice(0, MAXIMUM_ATTACHMENTS_PER_ENTRY);
+  // Prefer incoming attachments first (latest turn), keeping prior distinct items up to cap
+  return sanitizeAttachments([...incoming, ...existing]);
+}
 
 function inferLayerFromCategory(category: MemoryCategory): BuiltinAgentMemoryLayer {
   return category === 'fact' ? 'identity' : 'principle';
@@ -53,6 +132,7 @@ function normalizeEntry(entry: BuiltinAgentMemoryEntry): BuiltinAgentMemoryEntry
     entry.layer && LAYERS.has(entry.layer) ? entry.layer : inferLayerFromCategory(entry.category);
   const status: BuiltinAgentMemoryStatus =
     entry.status && STATUSES.has(entry.status) ? entry.status : 'confirmed';
+  const attachments = sanitizeAttachments(entry.attachments);
   return {
     id: entry.id,
     revision: entry.revision,
@@ -61,6 +141,7 @@ function normalizeEntry(entry: BuiltinAgentMemoryEntry): BuiltinAgentMemoryEntry
     layer,
     status,
     ...(entry.expires_at !== undefined ? { expires_at: entry.expires_at } : {}),
+    ...(attachments ? { attachments } : {}),
     locked: entry.locked,
     created_at: entry.created_at,
     updated_at: entry.updated_at,
@@ -563,6 +644,7 @@ export class BuiltinMemoryStore {
     status?: BuiltinAgentMemoryStatus;
     locked?: boolean;
     expires_at?: string | null;
+    attachments?: BuiltinAgentMemoryAttachment[];
     source?: BuiltinAgentMemoryEntry['source'];
   }): Promise<BuiltinAgentMemoryView> {
     const content = validateContent(input.content);
@@ -576,6 +658,7 @@ export class BuiltinMemoryStore {
         : source.kind === 'observer' && layer === 'principle'
           ? 'proposed'
           : 'confirmed';
+    const attachments = sanitizeAttachments(input.attachments);
 
     return await this.enqueue(async () => {
       this.assertAvailable();
@@ -616,6 +699,16 @@ export class BuiltinMemoryStore {
             : nextLayer === 'recent'
               ? existing.expires_at ?? new Date(nowMs + DEFAULT_RECENT_TTL_MS).toISOString()
               : null;
+        const nextAttachments =
+          input.attachments !== undefined ? attachments : existing.attachments;
+        const metadataOnlyBackfill =
+          content === existing.content &&
+          input.attachments !== undefined &&
+          input.category === undefined &&
+          input.layer === undefined &&
+          input.status === undefined &&
+          input.locked === undefined &&
+          input.expires_at === undefined;
         const updated: BuiltinAgentMemoryEntry = {
           ...existing,
           content,
@@ -624,8 +717,9 @@ export class BuiltinMemoryStore {
           status: nextStatus,
           locked: input.locked ?? existing.locked,
           expires_at: nextExpiresAt,
+          ...(nextAttachments ? { attachments: nextAttachments } : {}),
           revision: existing.revision + 1,
-          updated_at: nowIso,
+          updated_at: metadataOnlyBackfill ? existing.updated_at : nowIso,
         };
         await this.commitState({
           ...this.state,
@@ -649,6 +743,7 @@ export class BuiltinMemoryStore {
           ? liveEntries.find((entry) => entry.layer === 'recent' && entry.source?.pattern_key === source.pattern_key)
           : undefined;
       if (existingByPattern) {
+        const mergedAttachments = mergeAttachments(existingByPattern.attachments, attachments);
         const updatedEntry: BuiltinAgentMemoryEntry = {
           ...existingByPattern,
           content,
@@ -656,6 +751,7 @@ export class BuiltinMemoryStore {
           layer: 'recent',
           status,
           expires_at: expiresAt,
+          ...(mergedAttachments ? { attachments: mergedAttachments } : {}),
           revision: existingByPattern.revision + 1,
           updated_at: nowIso,
           source,
@@ -683,6 +779,7 @@ export class BuiltinMemoryStore {
         layer,
         status,
         expires_at: expiresAt,
+        ...(attachments ? { attachments } : {}),
         locked: Boolean(input.locked),
         created_at: nowIso,
         updated_at: nowIso,

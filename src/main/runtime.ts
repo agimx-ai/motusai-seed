@@ -1,9 +1,10 @@
 import { homedir } from 'node:os';
 import { isIP } from 'node:net';
 import { dirname, join } from 'node:path';
+import { closeSync, openSync, readSync } from 'node:fs';
 import { copyFile, mkdir, readFile, rm, stat } from 'node:fs/promises';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
-import { app, BrowserWindow, dialog, nativeTheme, net, powerSaveBlocker, shell, session } from 'electron';
+import { app, BrowserWindow, dialog, nativeImage, nativeTheme, net, powerSaveBlocker, shell, session } from 'electron';
 import { z } from 'zod';
 import { WorkbenchExportRunner } from './workbench/export/export-runner';
 import { renderHtmlWithElectron } from './workbench/export/html-visual';
@@ -27,6 +28,7 @@ import {
   BUILTIN_AGENT_STORAGE_ID,
   LEGACY_AGENT_HARNESS_PLUGIN_ID,
   resolveAgentToolName,
+  type BuiltinAgentMemoryAttachment,
   type BuiltinAgentOperation,
   type BuiltinAgentPendingQuestion,
   type BuiltinAgentQuestionResponseItem,
@@ -132,7 +134,12 @@ import {
   mergeHomeBriefingSources,
   type HomeProviderResult,
 } from './home/home-aggregator';
-import { buildPersonalEpisodeDigest } from './home/personal-episode-digest';
+import {
+  buildMemoryAttachments,
+  buildPersonalEpisodeDigest,
+  extractMemoryAttachmentsFromSessionMessages,
+  isTextPreviewableFile,
+} from './home/personal-episode-digest';
 import { reflectRecurringFocuses } from './home/personal-memory-reflector';
 import {
   computeQuietHoursEndTime,
@@ -548,6 +555,7 @@ export class SeedRuntime {
   );
   private lastAutoConsolidateAt = 0;
   private autoConsolidateTimer: ReturnType<typeof setTimeout> | null = null;
+  private readonly hydratedMemoryAttachmentIds = new Set<string>();
   private readonly pendingPersonalEpisodes = new Map<
     string,
     {
@@ -555,6 +563,7 @@ export class SeedRuntime {
       prompt: string;
       toolNames: Set<string>;
       reply: string;
+      attachments?: BuiltinAgentMemoryAttachment[];
     }
   >();
   private readonly pluginInstallOperations = new Map<
@@ -10563,6 +10572,143 @@ export class SeedRuntime {
     }
   }
 
+  async agentSettingsSnapshot(): Promise<import('../shared/agent-runtime').BuiltinAgentSettingsSnapshot> {
+    const snapshot = (await this.callBuiltinAgent({
+      type: 'settings.snapshot',
+    })) as import('../shared/agent-runtime').BuiltinAgentSettingsSnapshot;
+    const entries = snapshot?.memory?.entries;
+    if (!Array.isArray(entries) || entries.length === 0) return snapshot;
+
+    const contextId = `${this.workbenchAssistantScopePrefix()}personal:home`;
+    const candidates = entries.filter((entry) => {
+      if (entry.layer !== 'recent' || !entry.source?.session_id) return false;
+      if (this.hydratedMemoryAttachmentIds.has(`${contextId}:${entry.id}`)) return false;
+      const hasLegacyTag = /\[附件[：:]/.test(entry.content);
+      const hasIncompleteAttachment = Boolean(
+        entry.attachments?.some(
+          (att) =>
+            (att.kind === 'image' && !att.thumbnail_data_url) ||
+            (att.kind === 'file' &&
+              !att.text_preview &&
+              (!att.local_path || isTextPreviewableFile(att.name, att.mime_type))),
+        ),
+      );
+      return (!entry.attachments && hasLegacyTag) || hasIncompleteAttachment;
+    });
+    if (candidates.length === 0) return snapshot;
+
+    let currentMemory = snapshot.memory;
+
+    for (const entry of candidates.slice(0, 6)) {
+      this.hydratedMemoryAttachmentIds.add(`${contextId}:${entry.id}`);
+      const sessionId = entry.source?.session_id;
+      if (!sessionId) continue;
+      try {
+        const detail = (await this.agentRuntime
+          .call({
+            type: 'sessions.get',
+            owner_id: 'builtin.personal',
+            context_id: contextId,
+            session_id: sessionId,
+          })
+          .catch(() => null)) as {
+          messages?: Array<Pick<import('../shared/agent-runtime').BuiltinAgentSessionMessage, 'role' | 'text' | 'images'>>;
+        } | null;
+        if (!detail?.messages?.length) continue;
+        const hydrated = extractMemoryAttachmentsFromSessionMessages(
+          detail.messages,
+          entry.content,
+          entry.attachments,
+          (mimeType, data) => this.createMemoryImageThumbnail(mimeType, data),
+          (filePath, name, mimeType) => this.readMemoryLocalTextPreview(filePath, name, mimeType),
+        );
+        if (hydrated.length === 0) continue;
+        const changed = JSON.stringify(hydrated) !== JSON.stringify(entry.attachments ?? []);
+        if (!changed) continue;
+        currentMemory = (await this.callBuiltinAgent({
+          type: 'memory.upsert',
+          id: entry.id,
+          expected_revision: currentMemory.revision,
+          content: entry.content,
+          attachments: hydrated,
+        })) as import('../shared/agent-runtime').BuiltinAgentMemoryView;
+      } catch {
+        // Non-fatal: keep existing entry view if session backfill fails
+      }
+    }
+
+    return {
+      ...snapshot,
+      memory: currentMemory,
+    };
+  }
+
+  private readMemoryLocalTextPreview(filePath: string, name: string, mimeType?: string): string | undefined {
+    if (!filePath || !isTextPreviewableFile(name, mimeType)) return undefined;
+    const MAX_READ_BYTES = 8192;
+    let fd: number | null = null;
+    try {
+      fd = openSync(filePath, 'r');
+      const buffer = Buffer.allocUnsafe(MAX_READ_BYTES);
+      const bytesRead = readSync(fd, buffer, 0, MAX_READ_BYTES, 0);
+      if (bytesRead <= 0) return undefined;
+      const slice = buffer.subarray(0, bytesRead);
+      // Skip binary files containing NUL bytes
+      if (slice.includes(0)) return undefined;
+      const text = slice.toString('utf8').trim();
+      return text || undefined;
+    } catch {
+      return undefined;
+    } finally {
+      if (fd !== null) {
+        try {
+          closeSync(fd);
+        } catch {
+          // Ignore close failure
+        }
+      }
+    }
+  }
+
+  private createMemoryImageThumbnail(mimeType: string, base64Data: string): string | undefined {
+    const MAX_LONG_EDGE = 640;
+    const MAX_DATA_URL_CHARS = 90_000;
+    try {
+      const raw = Buffer.from(base64Data, 'base64');
+      if (raw.length === 0) return undefined;
+      if (typeof nativeImage?.createFromBuffer === 'function') {
+        const img = nativeImage.createFromBuffer(raw);
+        if (!img.isEmpty()) {
+          const size = img.getSize();
+          const maxSide = Math.max(size.width, size.height);
+          const resized =
+            maxSide > MAX_LONG_EDGE
+              ? size.width >= size.height
+                ? img.resize({ width: MAX_LONG_EDGE, quality: 'good' })
+                : img.resize({ height: MAX_LONG_EDGE, quality: 'good' })
+              : img;
+          for (const quality of [76, 62, 48]) {
+            const url = `data:image/jpeg;base64,${resized.toJPEG(quality).toString('base64')}`;
+            if (url.length <= MAX_DATA_URL_CHARS) return url;
+          }
+          const small =
+            size.width >= size.height
+              ? img.resize({ width: 320, quality: 'good' })
+              : img.resize({ height: 320, quality: 'good' });
+          const smallUrl = `data:image/jpeg;base64,${small.toJPEG(64).toString('base64')}`;
+          if (smallUrl.length <= MAX_DATA_URL_CHARS) return smallUrl;
+        }
+      }
+      if (/^image\/(?:png|jpeg|webp|gif)$/i.test(mimeType)) {
+        const url = `data:${mimeType.toLowerCase()};base64,${base64Data}`;
+        if (url.length <= MAX_DATA_URL_CHARS) return url;
+      }
+    } catch {
+      // Never block episode capture if thumbnail generation fails
+    }
+    return undefined;
+  }
+
   private handlePersonalRunSettled(run: import('../shared/agent-runtime').BuiltinAgentRunState): void {
     const entry = this.pendingPersonalEpisodes.get(run.run_id);
     if (!entry) return;
@@ -10576,6 +10722,7 @@ export class SeedRuntime {
       prompt: entry.prompt,
       reply: entry.reply,
       toolNames: [...entry.toolNames],
+      ...(entry.attachments && entry.attachments.length > 0 ? { attachments: entry.attachments } : {}),
       patternKey: `personal.episode:${entry.sessionId}`,
     });
   }
@@ -10586,6 +10733,7 @@ export class SeedRuntime {
     prompt: string;
     reply: string;
     toolNames?: readonly string[];
+    attachments?: BuiltinAgentMemoryAttachment[];
     patternKey: string;
   }): Promise<void> {
     try {
@@ -10607,6 +10755,9 @@ export class SeedRuntime {
         prompt: input.prompt,
         reply: replyText,
         toolNames: input.toolNames,
+        ...(input.attachments && input.attachments.length > 0
+          ? { attachmentNames: input.attachments.map((item) => item.name) }
+          : {}),
       });
       if (!digest) return;
       await this.callBuiltinAgent({
@@ -10615,6 +10766,7 @@ export class SeedRuntime {
         category: 'fact',
         layer: 'recent',
         status: 'confirmed',
+        ...(input.attachments && input.attachments.length > 0 ? { attachments: input.attachments } : {}),
         source: {
           kind: 'conversation',
           ...(input.sessionId ? { session_id: input.sessionId } : {}),
@@ -10917,18 +11069,17 @@ export class SeedRuntime {
       this.activeAgentRuns.add(result.run_id);
       this.syncPreventSystemSleep();
     }
-    const attachedNames = (attachments ?? [])
-      .map((item) => ('name' in item && typeof item.name === 'string' ? item.name.trim() : ''))
-      .filter(Boolean);
-    const episodePrompt =
-      attachedNames.length > 0
-        ? `[附件：${attachedNames.slice(0, 3).join('、')}${attachedNames.length > 3 ? ` 等${attachedNames.length}个` : ''}] ${effectivePrompt}`
-        : effectivePrompt;
+    const memoryAttachments = buildMemoryAttachments(
+      attachments,
+      (mimeType, data) => this.createMemoryImageThumbnail(mimeType, data),
+      (filePath, name, mimeType) => this.readMemoryLocalTextPreview(filePath, name, mimeType),
+    );
     this.pendingPersonalEpisodes.set(result.run_id, {
       sessionId: opened.session_id,
-      prompt: episodePrompt,
+      prompt: effectivePrompt,
       toolNames: new Set(),
       reply: '',
+      ...(memoryAttachments.length > 0 ? { attachments: memoryAttachments } : {}),
     });
     return result;
   }
@@ -10994,6 +11145,7 @@ export class SeedRuntime {
         prompt: previousEpisode.prompt,
         toolNames: new Set(previousEpisode.toolNames),
         reply: '',
+        ...(previousEpisode.attachments ? { attachments: previousEpisode.attachments } : {}),
       });
     }
     return res;

@@ -213,7 +213,7 @@ export function registerIpc(runtime: SeedRuntime) {
     runtime.cancelPluginInstall(pluginIdSchema.parse(pluginId)),
   );
   handle(ipcChannels.uninstallPlugin, (_event, pluginId) => runtime.uninstallPlugin(pluginIdSchema.parse(pluginId)));
-  handle(ipcChannels.agentSettingsSnapshot, () => runtime.callBuiltinAgent({ type: 'settings.snapshot' }));
+  handle(ipcChannels.agentSettingsSnapshot, () => runtime.agentSettingsSnapshot());
   handle(ipcChannels.agentSelectDefaultModel, (_event, profileId) =>
     runtime.callBuiltinAgent({ type: 'models.select_default', profile_id: z.string().min(1).max(128).parse(profileId) }),
   );

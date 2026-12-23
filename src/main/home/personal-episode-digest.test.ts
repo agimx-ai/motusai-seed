@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { buildPersonalEpisodeDigest } from './personal-episode-digest';
+import {
+  buildMemoryAttachments,
+  buildPersonalEpisodeDigest,
+  extractMemoryAttachmentsFromSessionMessages,
+} from './personal-episode-digest';
 
 describe('buildPersonalEpisodeDigest', () => {
   it('ignores trivial greetings, voice ASR stutters, pure meta-recall queries, and silent heartbeats', () => {
@@ -62,5 +66,119 @@ describe('buildPersonalEpisodeDigest', () => {
 
     expect(digest).toBeTruthy();
     expect(digest).toContain('华南新能源');
+  });
+
+  it('builds structured memory attachments with thumbnails for images and clean intact attachment prefixes in digests', () => {
+    const built = buildMemoryAttachments(
+      [
+        {
+          kind: 'image',
+          name: '截屏2026-12-23 10.22.12.png',
+          mimeType: 'image/png',
+          data: 'ZmFrZQ==',
+          size: 1200,
+        },
+        {
+          kind: 'text',
+          name: 'test.txt',
+          mimeType: 'text/plain',
+          content: 'hello',
+          size: 5,
+        },
+      ],
+      () => 'data:image/jpeg;base64,dGh1bWI=',
+    );
+
+    expect(built).toEqual([
+      {
+        name: '截屏2026-12-23 10.22.12.png',
+        kind: 'image',
+        mime_type: 'image/png',
+        thumbnail_data_url: 'data:image/jpeg;base64,dGh1bWI=',
+      },
+      {
+        name: 'test.txt',
+        kind: 'file',
+        mime_type: 'text/plain',
+        text_preview: 'hello',
+      },
+    ]);
+
+    const digest = buildPersonalEpisodeDigest({
+      prompt: '看下',
+      reply: '截图是定时任务面板，test.txt 是一份测试文本。',
+      attachmentNames: built.map((item) => item.name),
+    });
+    expect(digest).toBe('[附件：截屏2026-12-23 10.22.12.png、test.txt] 看下 → 截图是定时任务面板，test.txt 是一份测试文本。');
+  });
+
+  it('hydrates thumbnails and text previews for legacy recent memories from persisted session messages', () => {
+    const hydrated = extractMemoryAttachmentsFromSessionMessages(
+      [
+        {
+          role: 'user',
+          text: [
+            '这两个是什么?',
+            '',
+            '[Attached reference files]',
+            '<attached_file name="test.txt" path="/tmp/test.txt">',
+            '第一行内容',
+            '第二行内容',
+            '</attached_file>',
+          ].join('\n'),
+          images: [{ mime_type: 'image/png', data: 'ZmFrZQ==' }],
+        },
+        {
+          role: 'assistant',
+          text: '我逐个说明一下。',
+        },
+      ],
+      '查看定时任务 · [附件：截屏2026-12-23 10.22.12.png、test.txt] 这两个是什么? → 我逐个说明一下。',
+      undefined,
+      () => 'data:image/jpeg;base64,aHlkcmF0ZWQ=',
+    );
+
+    expect(hydrated).toEqual([
+      {
+        name: '截屏2026-12-23 10.22.12.png',
+        kind: 'image',
+        mime_type: 'image/png',
+        thumbnail_data_url: 'data:image/jpeg;base64,aHlkcmF0ZWQ=',
+      },
+      {
+        name: 'test.txt',
+        kind: 'file',
+        text_preview: '第一行内容\n第二行内容',
+        local_path: '/tmp/test.txt',
+      },
+    ]);
+
+    // Also hydrates text preview for local_file text attachments (e.g. text/plain from Downloads)
+    const localHydrated = extractMemoryAttachmentsFromSessionMessages(
+      [
+        {
+          role: 'user',
+          text: [
+            '这两个是什么?',
+            '',
+            '[Attached local files]',
+            '- path="/Users/demo/Downloads/test.txt" name="test.txt" mime="text/plain" size=42',
+          ].join('\n'),
+        },
+      ],
+      '[附件：test.txt] 这两个是什么? → 已说明。',
+      undefined,
+      undefined,
+      (filePath) => (filePath === '/Users/demo/Downloads/test.txt' ? '这是本地文本文件内容' : undefined),
+    );
+    expect(localHydrated).toEqual([
+      {
+        name: 'test.txt',
+        kind: 'file',
+        mime_type: 'text/plain',
+        text_preview: '这是本地文本文件内容',
+        local_path: '/Users/demo/Downloads/test.txt',
+      },
+    ]);
   });
 });

@@ -100,4 +100,52 @@ describe('global memory extension', () => {
     expect(store.status().available).toBe(false);
     expect(store.formatForSystemPrompt()).toBe('');
   });
+
+  it('strips UI-only attachment thumbnails from search_memories tool output and context recall', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'seed-memory-ext-att-'));
+    tempDirs.push(root);
+    const store = new BuiltinMemoryStore(join(root, 'memory', 'state.json'));
+    await store.initialize('manual');
+
+    const thumbUrl = 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD=';
+    await store.upsertEntry({
+      content: '[附件：截屏.png] 这是什么？ → 这是定时任务面板。',
+      category: 'fact',
+      layer: 'recent',
+      attachments: [{ name: '截屏.png', kind: 'image', thumbnail_data_url: thumbUrl }],
+      source: { kind: 'conversation', session_id: 's-att', pattern_key: 'personal.episode:s-att' },
+    });
+
+    const ext = new GlobalMemoryExtension({
+      store,
+      mode: () => store.getMode(),
+    });
+    const searchTool = ext.tools.find((t) => t.name === 'search_memories')!;
+    const contextHandlers: Array<(event: any) => Promise<any>> = [];
+    ext.factory({
+      on(event: string, fn: any) {
+        if (event === 'context') contextHandlers.push(fn);
+      },
+    } as any);
+
+    ext.begin(await ext.token(), '刚刚那张截图是什么？', {
+      kind: 'conversation',
+      session_id: 's-att-2',
+      run_id: 'r-att-2',
+    });
+
+    const searchResult = await searchTool.execute('tc-att', { query: '截屏' }, undefined, undefined, undefined as never);
+    const serializedToolResult = JSON.stringify(searchResult);
+    expect(serializedToolResult).toContain('截屏.png');
+    expect(serializedToolResult).not.toContain('thumbnail_data_url');
+    expect(serializedToolResult).not.toContain('data:image/jpeg');
+
+    const ctxRes = await contextHandlers[0]!({
+      messages: [{ role: 'user', content: '刚刚那张截图是什么？', timestamp: 1 }],
+    });
+    const serializedCtx = JSON.stringify(ctxRes.messages);
+    expect(serializedCtx).toContain('截屏.png');
+    expect(serializedCtx).not.toContain('thumbnail_data_url');
+    expect(serializedCtx).not.toContain('data:image/jpeg');
+  });
 });

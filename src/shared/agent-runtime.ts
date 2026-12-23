@@ -164,6 +164,15 @@ export type BuiltinAgentSkillSummary = {
 export type BuiltinAgentMemoryLayer = 'identity' | 'principle' | 'recent';
 export type BuiltinAgentMemoryStatus = 'proposed' | 'confirmed';
 
+export type BuiltinAgentMemoryAttachment = {
+  name: string;
+  kind: 'image' | 'file';
+  mime_type?: string;
+  thumbnail_data_url?: string;
+  text_preview?: string;
+  local_path?: string;
+};
+
 export type BuiltinAgentMemoryEntry = {
   id: string;
   revision: number;
@@ -172,6 +181,7 @@ export type BuiltinAgentMemoryEntry = {
   layer?: BuiltinAgentMemoryLayer;
   status?: BuiltinAgentMemoryStatus;
   expires_at?: string | null;
+  attachments?: BuiltinAgentMemoryAttachment[];
   locked: boolean;
   created_at: string;
   updated_at: string;
@@ -466,6 +476,7 @@ export type BuiltinAgentOperation =
       status?: BuiltinAgentMemoryStatus;
       locked?: boolean;
       expires_at?: string | null;
+      attachments?: BuiltinAgentMemoryAttachment[];
       source?: BuiltinAgentMemoryEntry['source'];
     }
   | { type: 'memory.confirm'; id: string; expected_revision: number }

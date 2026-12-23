@@ -348,6 +348,7 @@ async function executeOperation(operation: BuiltinAgentOperation, signal: AbortS
         status: operation.status,
         locked: operation.locked,
         expires_at: operation.expires_at,
+        attachments: operation.attachments,
         source: operation.source,
       });
     case 'memory.confirm':

@@ -208,4 +208,67 @@ describe('builtin memory store', () => {
     expect(edited.entries[0]!.layer).toBe('principle');
     expect(edited.entries[0]!.revision).toBe(2);
   });
+
+  it('persists sanitized attachment thumbnails on recent entries and preserves them across follow-up updates', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'seed-builtin-memory-att-'));
+    tempDirs.push(root);
+    const file = join(root, 'memory', 'state.json');
+
+    const store = new BuiltinMemoryStore(file);
+    await store.initialize('manual');
+
+    const thumbUrl = 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD=';
+    await store.upsertEntry({
+      content: '[附件：截屏.png、test.txt] 这两个是什么? → 已逐一说明。',
+      category: 'fact',
+      layer: 'recent',
+      attachments: [
+        { name: '截屏.png', kind: 'image', mime_type: 'image/png', thumbnail_data_url: thumbUrl },
+        { name: 'test.txt', kind: 'file', mime_type: 'text/plain', thumbnail_data_url: thumbUrl },
+        { name: 'bad.png', kind: 'image', thumbnail_data_url: 'javascript:alert(1)' },
+      ],
+      source: { kind: 'conversation', session_id: 'sess-att', pattern_key: 'personal.episode:sess-att' },
+    });
+
+    const loaded = new BuiltinMemoryStore(file);
+    await loaded.initialize('manual');
+    const saved = loaded.view().entries[0]!;
+    expect(saved.attachments).toEqual([
+      { name: '截屏.png', kind: 'image', mime_type: 'image/png', thumbnail_data_url: thumbUrl },
+      { name: 'test.txt', kind: 'file', mime_type: 'text/plain' },
+      { name: 'bad.png', kind: 'image' },
+    ]);
+
+    // Follow-up in same session without new attachments preserves existing thumbnails
+    await loaded.upsertEntry({
+      content: '帮我改一下刚才那张图的配置 → 已帮你调整好。',
+      category: 'fact',
+      layer: 'recent',
+      source: { kind: 'conversation', session_id: 'sess-att', pattern_key: 'personal.episode:sess-att' },
+    });
+    const afterFollowUp = loaded.view().entries[0]!;
+    expect(afterFollowUp.attachments?.[0]?.thumbnail_data_url).toBe(thumbUrl);
+
+    // Backfilling attachments onto an existing entry preserves its original updated_at timestamp and scrubs secrets
+    const originalUpdatedAt = afterFollowUp.updated_at;
+    await new Promise((resolve) => setTimeout(resolve, 15));
+    const backfilled = await loaded.upsertEntry({
+      id: afterFollowUp.id,
+      expected_revision: loaded.view().revision,
+      content: afterFollowUp.content,
+      attachments: [
+        { name: '截屏.png', kind: 'image', mime_type: 'image/png', thumbnail_data_url: thumbUrl },
+        {
+          name: 'test.txt',
+          kind: 'file',
+          mime_type: 'text/plain',
+          text_preview: '第一行\napi_key: sk-1234567890abcdef1234567890',
+          local_path: '/tmp/test.txt',
+        },
+      ],
+    });
+    expect(backfilled.entries[0]!.updated_at).toBe(originalUpdatedAt);
+    expect(backfilled.entries[0]!.attachments?.[1]?.text_preview).toBe('第一行\n[已脱敏]');
+    expect(backfilled.entries[0]!.attachments?.[1]?.local_path).toBe('/tmp/test.txt');
+  });
 });

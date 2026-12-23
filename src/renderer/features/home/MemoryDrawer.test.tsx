@@ -38,15 +38,19 @@ const TRANSLATIONS: Record<string, string> = {
   'home.memoryAdded': '小黑已记住',
   'home.memoryAddFailed': '保存失败',
   'home.loading': '加载中…',
+  'workbench.attachment.previewAria': '附件预览: {{name}}',
+  'workbench.attachment.closePreviewAria': '关闭预览',
+  'workbench.attachment.imageLoadFailed': '无法加载图片预览',
 };
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
     i18n: { language: 'zh-CN' },
     t: (key: string, params?: Record<string, unknown>) => {
-      let text = TRANSLATIONS[key] ?? key;
-      if (params) {
+      let text = TRANSLATIONS[key] ?? (typeof params?.defaultValue === 'string' ? params.defaultValue : key);
+      if (params && typeof params === 'object') {
         for (const [k, v] of Object.entries(params)) {
+          if (k === 'defaultValue') continue;
           text = text.replace(`{{${k}}}`, String(v));
         }
       }
@@ -298,5 +302,116 @@ describe('MemoryDrawer', () => {
         content: '近期重点跟进「精工机电」交付排期。',
       });
     });
+  });
+
+  it('strips raw [附件：…] prefix, renders image thumbnails with lightbox preview and file chips, and supports legacy attachment entries', async () => {
+    const thumbUrl = 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD=';
+
+    // Legacy entry without stored attachments still strips bracket prefix and classifies by extension
+    expect(
+      parseRecentEpisodeContent(
+        '[附件：截屏2026-12-23 10.22.12.png、test.txt] 这两个是什么? → 截图是定时任务面板，test.txt 是说明文件。',
+      ),
+    ).toEqual({
+      prompt: '这两个是什么?',
+      reply: '截图是定时任务面板，test.txt 是说明文件。',
+      attachments: [
+        { name: '截屏2026-12-23 10.22.12.png', kind: 'image' },
+        { name: 'test.txt', kind: 'file' },
+      ],
+    });
+
+    const attachmentMemory: BuiltinAgentMemoryView = {
+      mode: 'manual',
+      revision: 6,
+      entries: [
+        {
+          id: '66666666-6666-4666-8666-666666666666',
+          revision: 1,
+          content: '[附件：截屏2026-12-23 10.22.12.png、test.txt] 这两个是什么? → 截图是定时任务面板，test.txt 是说明文件。',
+          category: 'fact',
+          layer: 'recent',
+          status: 'confirmed',
+          expires_at: futureIso,
+          attachments: [
+            {
+              name: '截屏2026-12-23 10.22.12.png',
+              kind: 'image',
+              mime_type: 'image/png',
+              thumbnail_data_url: thumbUrl,
+            },
+            {
+              name: 'test.txt',
+              kind: 'file',
+              mime_type: 'text/plain',
+              text_preview: '这是 test.txt 里的正文内容',
+              local_path: '/Users/demo/test.txt',
+            },
+            {
+              name: 'brief.pdf',
+              kind: 'file',
+              mime_type: 'application/pdf',
+              local_path: '/Users/demo/brief.pdf',
+            },
+          ],
+          locked: false,
+          created_at: nowIso,
+          updated_at: nowIso,
+          source: { kind: 'conversation', pattern_key: 'personal.episode:s-att' },
+        },
+      ],
+    };
+
+    (window as unknown as { motusSeed: Record<string, unknown> }).motusSeed = {
+      agentSettingsSnapshot: vi.fn(async () => ({ memory: attachmentMemory })),
+      agentUpsertMemory: upsertMock,
+      agentRemoveMemory: removeMock,
+      agentConfirmMemory: confirmMock,
+      agentRejectMemory: removeMock,
+    };
+
+    const onClose = vi.fn();
+    render(<MemoryDrawer open onClose={onClose} />);
+
+    fireEvent.click(await screen.findByText('近期印象'));
+
+    // Prompt is clean without raw [附件：…] text
+    await waitFor(() => {
+      expect(screen.getByText('这两个是什么?')).toBeTruthy();
+    });
+    expect(screen.queryByText(/\[附件：/)).toBeNull();
+
+    // Image renders clickable thumbnail and file renders clickable icon chip
+    const thumbBtn = screen.getByRole('button', { name: '附件预览: 截屏2026-12-23 10.22.12.png' });
+    const thumbImg = thumbBtn.querySelector('img');
+    expect(thumbImg?.getAttribute('src')).toBe(thumbUrl);
+    const fileBtn = screen.getByRole('button', { name: '附件预览: test.txt' });
+    expect(fileBtn.textContent).toContain('test.txt');
+
+    // Clicking thumbnail opens SDK ImagePreview lightbox; closing lightbox keeps MemoryDrawer open
+    fireEvent.click(thumbBtn);
+    const closeBtn = await screen.findByRole('button', { name: '关闭预览' });
+    fireEvent.click(closeBtn);
+    await waitFor(() => {
+      expect(screen.queryByRole('button', { name: '关闭预览' })).toBeNull();
+    });
+    expect(onClose).not.toHaveBeenCalled();
+
+    // Clicking file chip opens SDK PreviewDialog with file text excerpt; closing keeps MemoryDrawer open
+    fireEvent.click(fileBtn);
+    expect(await screen.findByText('这是 test.txt 里的正文内容')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '关闭预览' }));
+    await waitFor(() => {
+      expect(screen.queryByText('这是 test.txt 里的正文内容')).toBeNull();
+    });
+    expect(onClose).not.toHaveBeenCalled();
+
+    // Clicking binary file without text_preview shows path once in body without duplicating header
+    const pdfBtn = screen.getByRole('button', { name: '附件预览: brief.pdf' });
+    fireEvent.click(pdfBtn);
+    expect(await screen.findByText('文件路径')).toBeTruthy();
+    expect(screen.getAllByText('/Users/demo/brief.pdf')).toHaveLength(1);
+    fireEvent.click(screen.getByRole('button', { name: '关闭预览' }));
+    expect(onClose).not.toHaveBeenCalled();
   });
 });
