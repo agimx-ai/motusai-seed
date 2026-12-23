@@ -15,7 +15,8 @@ const installerName = `MotusAI-Seed-${version}-linux-x64.deb`;
 const installer = resolve(root, 'release', installerName);
 const run = (command, args) => execFileSync(command, args, { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 });
 assert.equal(run('dpkg-deb', ['-f', installer, 'Architecture']).trim(), 'amd64');
-assert.equal(run('dpkg-deb', ['-f', installer, 'Version']).trim(), version);
+// electron-builder uses Debian's prerelease separator inside the DEB metadata.
+assert.equal(run('dpkg-deb', ['-f', installer, 'Version']).trim(), version.replace(/-/g, '~'));
 const contents = run('dpkg-deb', ['--contents', installer]).split('\n');
 for (const size of [16, 24, 32, 48, 64, 128, 256, 512]) {
   const path = `./usr/share/icons/hicolor/${size}x${size}/apps/motusai-seed.png`;
