@@ -2,7 +2,11 @@ import type { CapabilityDefinition, SeedInvocation, TranslationMessages } from '
 import { BUILTIN_RECORDING_PLUGIN_ID } from '../../shared/builtin-capabilities';
 
 export type BuiltinRecordingBridge = {
-  handleCapabilityInvoke(method: string, args: Record<string, unknown>): Promise<unknown>;
+  handleCapabilityInvoke(
+    method: string,
+    args: Record<string, unknown>,
+    callerPluginId?: string,
+  ): Promise<unknown>;
 };
 
 const meetingLifecycleEventSchema: Record<string, unknown> = {
@@ -165,6 +169,37 @@ export const builtinRecordingCapability: CapabilityDefinition = {
       outputSchema: { type: 'object', additionalProperties: true },
     },
     {
+      name: 'record_export',
+      displayNameKey: 'capabilities.recording.methods.record_export.display_name',
+      descriptionKey: 'capabilities.recording.methods.record_export.description',
+      platforms: ['darwin', 'win32', 'linux'],
+      risk: 'write',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          meeting_id: { type: 'string', minLength: 1 },
+          capability: { type: 'string', minLength: 1 },
+          method: { type: 'string', minLength: 1 },
+          label: { type: 'string' },
+          status: { type: 'string', enum: ['succeeded', 'failed'] },
+          external_id: { type: ['string', 'null'] },
+          external_url: { type: ['string', 'null'] },
+          local_path: { type: ['string', 'null'] },
+          error_message: { type: ['string', 'null'] },
+        },
+        required: ['meeting_id', 'capability', 'method'],
+        additionalProperties: false,
+      },
+      outputSchema: {
+        type: 'object',
+        properties: {
+          ok: { type: 'boolean' },
+          target_key: { type: 'string' },
+        },
+        additionalProperties: false,
+      },
+    },
+    {
       name: 'transcribe_audio',
       annotations: { 'agent.tool': true },
       displayNameKey: 'capabilities.recording.methods.transcribe_audio.display_name',
@@ -205,6 +240,7 @@ export const builtinRecordingTranslations: Record<string, TranslationMessages> =
           switch_source: { display_name: 'Switch Audio Source', description: 'Switch the audio capture source (microphone, system, or mixed).' },
           list: { display_name: 'List Meetings', description: 'List recent meeting history records.' },
           get: { display_name: 'Get Meeting Payload', description: 'Read the full transcript, summary, and Markdown payload of a meeting.' },
+          record_export: { display_name: 'Record Meeting Export', description: 'Record the sync status and target link after an exporter plugin archives a meeting.' },
           transcribe_audio: { display_name: 'Transcribe Audio', description: 'Transcribe an audio file path or base64 audio payload into structured speaker segments and text.' },
         },
       },
@@ -225,6 +261,7 @@ export const builtinRecordingTranslations: Record<string, TranslationMessages> =
           switch_source: { display_name: '切换音频来源', description: '切换录音音频来源（麦克风、系统音频或混合）。' },
           list: { display_name: '面聊记录列表', description: '查看历史面聊记录。' },
           get: { display_name: '读取面聊详情', description: '获取指定面聊的完整转写、总结与 Markdown 内容。' },
+          record_export: { display_name: '登记面聊转存结果', description: '由转存插件在自动同步完成后回写同步状态与目标位置。' },
           transcribe_audio: { display_name: '音频转写', description: '将音频文件路径或 Base64 音频数据转写为带说话人与时间戳的结构化文本。' },
         },
       },
@@ -245,6 +282,12 @@ export class BuiltinRecordingService {
         code: 'meeting_service_unavailable',
       });
     }
-    return await this.bridge.handleCapabilityInvoke(method, (invocation.arguments ?? {}) as Record<string, unknown>);
+    const callerPluginId =
+      invocation.principal?.kind === 'plugin' ? invocation.principal.plugin_id : undefined;
+    return await this.bridge.handleCapabilityInvoke(
+      method,
+      (invocation.arguments ?? {}) as Record<string, unknown>,
+      callerPluginId,
+    );
   }
 }

@@ -234,5 +234,24 @@ describe('PluginRuntimeSnapshotCache & NativePluginManager lazy lifecycle', () =
       localApi: { id: 'local', basePath: '/local' } as never,
     };
     expect(isLazyEligibleSnapshot(localApiSnapshot)).toBe(false);
+
+    const eventSubscriberPlugin: SeedPluginRuntimeDefinition = {
+      ...makePlugin('com.motusai.seed.event-subscriber'),
+      consumes: [{ capability: 'recording', events: ['meeting.completed'] }],
+    };
+    const plainSnapshot: NativePluginRuntimeSnapshot = {
+      capabilities: ['notes.export'],
+      connections: [],
+    };
+    expect(isLazyEligibleSnapshot(plainSnapshot, eventSubscriberPlugin)).toBe(false);
+
+    const subStart = manager.start(eventSubscriberPlugin, makeConfiguration(), plainSnapshot);
+    expect(forkedChildren).toHaveLength(2);
+    const subChild = forkedChildren[1]!;
+    subChild.emitEvent({ type: 'ready', snapshot: plainSnapshot });
+    expect(await subStart).toEqual(plainSnapshot);
+
+    await vi.advanceTimersByTimeAsync(500);
+    expect(subChild.sentCommands.some((cmd) => cmd.type === 'stop')).toBe(false);
   });
 });

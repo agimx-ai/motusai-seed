@@ -28,9 +28,15 @@ type Slot = {
 
 const defaultIdleTimeoutMs = 10 * 60_000;
 
-/** 仅当插件既没有声明长连接也没有本地 HTTP 接口时，允许冷启动跳过或闲置回收。 */
-export function isLazyEligibleSnapshot(snapshot: NativePluginRuntimeSnapshot | null | undefined): boolean {
-  return Boolean(snapshot && snapshot.connections.length === 0 && !snapshot.localApi);
+/** 仅当插件既没有声明长连接、本地 HTTP 接口，也没有订阅公开插件事件时，允许冷启动跳过或闲置回收。 */
+export function isLazyEligibleSnapshot(
+  snapshot: NativePluginRuntimeSnapshot | null | undefined,
+  plugin?: SeedPluginRuntimeDefinition | null,
+): boolean {
+  const consumesEvents = Boolean(
+    plugin?.consumes?.some((entry) => 'events' in entry && Array.isArray(entry.events) && entry.events.length > 0),
+  );
+  return Boolean(snapshot && snapshot.connections.length === 0 && !snapshot.localApi && !consumesEvents);
 }
 
 function remoteError(
@@ -97,7 +103,7 @@ export class NativePluginManager {
     if (previous) await this.stop(packageId);
     const restricted: Configuration = { ...configuration, plugins: [plugin] };
     this.desired.set(packageId, { plugin, configuration: restricted, retryCount: 0 });
-    if (cachedSnapshot && isLazyEligibleSnapshot(cachedSnapshot)) {
+    if (cachedSnapshot && isLazyEligibleSnapshot(cachedSnapshot, plugin)) {
       this.lazySnapshots.set(packageId, cachedSnapshot);
       this.onSnapshot(packageId, cachedSnapshot);
       return cachedSnapshot;
@@ -132,7 +138,7 @@ export class NativePluginManager {
     const slot = this.slots.get(packageId);
     if (!slot || slot.stopping || slot.idleReclaiming) return;
     if (slot.pending.size > 0 || slot.tasks.size > 0) return;
-    if (!isLazyEligibleSnapshot(slot.latestSnapshot)) return;
+    if (!isLazyEligibleSnapshot(slot.latestSnapshot, this.desired.get(packageId)?.plugin)) return;
     const timer = setTimeout(() => {
       this.idleTimers.delete(packageId);
       void this.reclaimIdle(packageId).catch(() => undefined);
@@ -145,7 +151,7 @@ export class NativePluginManager {
     const slot = this.slots.get(packageId);
     if (!slot || slot.stopping || slot.idleReclaiming) return;
     if (slot.pending.size > 0 || slot.tasks.size > 0) return;
-    if (!isLazyEligibleSnapshot(slot.latestSnapshot)) return;
+    if (!isLazyEligibleSnapshot(slot.latestSnapshot, this.desired.get(packageId)?.plugin)) return;
     this.lazySnapshots.set(packageId, slot.latestSnapshot!);
     slot.idleReclaiming = true;
     await new Promise<void>((resolve) => {
@@ -255,7 +261,8 @@ export class NativePluginManager {
     if (this.slots.get(packageId) !== slot) return;
     if (event.type === 'ready') {
       slot.latestSnapshot = event.snapshot;
-      if (isLazyEligibleSnapshot(event.snapshot)) this.lazySnapshots.set(packageId, event.snapshot);
+      if (isLazyEligibleSnapshot(event.snapshot, this.desired.get(packageId)?.plugin))
+        this.lazySnapshots.set(packageId, event.snapshot);
       else this.lazySnapshots.delete(packageId);
       slot.resolveReady(event.snapshot);
       this.onSnapshot(packageId, event.snapshot);
@@ -264,7 +271,8 @@ export class NativePluginManager {
     }
     if (event.type === 'snapshot') {
       slot.latestSnapshot = event.snapshot;
-      if (isLazyEligibleSnapshot(event.snapshot)) this.lazySnapshots.set(packageId, event.snapshot);
+      if (isLazyEligibleSnapshot(event.snapshot, this.desired.get(packageId)?.plugin))
+        this.lazySnapshots.set(packageId, event.snapshot);
       else this.lazySnapshots.delete(packageId);
       if (!slot.stopping && !slot.idleReclaiming) this.onSnapshot(packageId, event.snapshot);
       this.scheduleIdleReclaim(packageId);

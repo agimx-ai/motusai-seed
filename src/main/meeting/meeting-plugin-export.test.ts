@@ -318,6 +318,80 @@ describe('meeting plugin export & lifecycle events', () => {
     await manager.destroy();
   });
 
+  it('records exporter receipts via recording.record_export and exposes previous_export on recording.get', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'seed-meeting-record-export-'));
+    dirs.push(dir);
+    const exporter: MeetingExporterTarget = {
+      target_key: 'com.example.notes/notes/export_meeting',
+      provider_plugin_id: 'com.example.notes',
+      provider_name: 'Notes',
+      capability: 'notes',
+      method: 'export_meeting',
+      label: 'Notes',
+      supports_auto: true,
+    };
+    const manager = makeManager({ dir, exporters: [exporter] });
+    const record = manager.meetingStore.create({ title: 'Auto Sync', source: 'microphone', status: 'completed' });
+
+    // Non-plugin or unregistered exporter callers are rejected
+    await expect(
+      manager.handleCapabilityInvoke('record_export', {
+        meeting_id: record.id,
+        capability: 'notes',
+        method: 'export_meeting',
+      }),
+    ).rejects.toMatchObject({ code: 'meeting_exporter_unauthorized' });
+    await expect(
+      manager.handleCapabilityInvoke(
+        'record_export',
+        { meeting_id: record.id, capability: 'notes', method: 'export_meeting' },
+        'com.example.other',
+      ),
+    ).rejects.toMatchObject({ code: 'meeting_exporter_unavailable' });
+
+    const recorded = await manager.handleCapabilityInvoke(
+      'record_export',
+      {
+        meeting_id: record.id,
+        capability: 'notes',
+        method: 'export_meeting',
+        label: 'Notes',
+        status: 'succeeded',
+        external_id: 'Meetings/auto.md',
+        external_url: 'obsidian://open?path=%2Ftmp%2Fauto.md',
+        local_path: '/tmp/auto.md',
+      },
+      'com.example.notes',
+    );
+    expect(recorded).toEqual({ ok: true, target_key: exporter.target_key });
+
+    const detail = manager.get(record.id)!;
+    expect(detail.meeting.exports).toHaveLength(1);
+    expect(detail.meeting.exports[0]).toMatchObject({
+      target_key: exporter.target_key,
+      status: 'succeeded',
+      local_path: '/tmp/auto.md',
+    });
+
+    // Subsequent recording.get from that plugin receives its own previous_export
+    const forPlugin = (await manager.handleCapabilityInvoke(
+      'get',
+      { meeting_id: record.id },
+      'com.example.notes',
+    )) as MeetingExportPayload;
+    expect(forPlugin.previous_export?.local_path).toBe('/tmp/auto.md');
+
+    // Other callers do not receive another plugin's previous_export
+    const forOther = (await manager.handleCapabilityInvoke(
+      'get',
+      { meeting_id: record.id },
+      'com.example.other',
+    )) as MeetingExportPayload;
+    expect(forOther.previous_export).toBeUndefined();
+
+    await manager.destroy();
+  });
+
   it('validates external URL schemes and rejects unsafe URLs', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'seed-meeting-url-'));
     dirs.push(dir);

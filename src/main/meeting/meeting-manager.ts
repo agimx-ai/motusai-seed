@@ -163,7 +163,11 @@ export class MeetingManager {
     this.activeSession?.handleAudioLevel(sessionId, level);
   }
 
-  async handleCapabilityInvoke(method: string, args: Record<string, unknown>): Promise<unknown> {
+  async handleCapabilityInvoke(
+    method: string,
+    args: Record<string, unknown>,
+    callerPluginId?: string,
+  ): Promise<unknown> {
     if (method === 'status') {
       const snap = this.snapshot();
       return {
@@ -209,7 +213,76 @@ export class MeetingManager {
       if (!detail) {
         throw Object.assign(new Error('未找到对应的面聊记录。'), { code: 'meeting_not_found' });
       }
-      return buildMeetingExportPayload(detail);
+      const previousExport = callerPluginId
+        ? (detail.meeting.exports.find((item) => item.provider_plugin_id === callerPluginId) ?? null)
+        : null;
+      return buildMeetingExportPayload(detail, previousExport);
+    }
+    if (method === 'record_export') {
+      if (!callerPluginId) {
+        throw Object.assign(new Error('仅已授权的转存插件可登记面聊同步结果。'), {
+          code: 'meeting_exporter_unauthorized',
+        });
+      }
+      const meetingId = typeof args.meeting_id === 'string' ? args.meeting_id.trim() : '';
+      const capability = typeof args.capability === 'string' ? args.capability.trim() : '';
+      const exportMethod = typeof args.method === 'string' ? args.method.trim() : '';
+      const detail = meetingId ? this.get(meetingId) : null;
+      if (!detail) {
+        throw Object.assign(new Error('未找到对应的面聊记录。'), { code: 'meeting_not_found' });
+      }
+      const targetKey = `${callerPluginId}/${capability}/${exportMethod}`;
+      const target = this.listExporters().find(
+        (candidate) =>
+          candidate.target_key === targetKey && candidate.provider_plugin_id === callerPluginId,
+      );
+      if (!target) {
+        throw Object.assign(new Error('当前插件未注册对应的面聊转存目标。'), {
+          code: 'meeting_exporter_unavailable',
+        });
+      }
+      const previousExport = detail.meeting.exports.find((item) => item.target_key === targetKey) ?? null;
+      const status = args.status === 'failed' ? 'failed' : 'succeeded';
+      const label =
+        typeof args.label === 'string' && args.label.trim() ? args.label.trim() : target.label;
+      const externalId =
+        typeof args.external_id === 'string' && args.external_id.trim()
+          ? args.external_id.trim()
+          : status === 'failed'
+            ? (previousExport?.external_id ?? null)
+            : null;
+      const externalUrl =
+        typeof args.external_url === 'string' && args.external_url.trim()
+          ? args.external_url.trim()
+          : status === 'failed'
+            ? (previousExport?.external_url ?? null)
+            : null;
+      const localPath =
+        typeof args.local_path === 'string' && args.local_path.trim()
+          ? args.local_path.trim()
+          : status === 'failed'
+            ? (previousExport?.local_path ?? null)
+            : null;
+      const errorMessage =
+        status === 'failed' && typeof args.error_message === 'string' && args.error_message.trim()
+          ? args.error_message.trim()
+          : null;
+      this.meetingStore.upsertExport({
+        meeting_id: meetingId,
+        target_key: target.target_key,
+        provider_plugin_id: target.provider_plugin_id,
+        capability: target.capability,
+        method: target.method,
+        target_label: label,
+        status,
+        external_id: externalId,
+        external_url: externalUrl,
+        local_path: localPath,
+        error_message: errorMessage,
+      });
+      this.broadcastListChanged();
+      this.broadcastLive();
+      return { ok: true, target_key: target.target_key };
     }
     if (method === 'transcribe_audio') {
       const language: MeetingLanguage =
