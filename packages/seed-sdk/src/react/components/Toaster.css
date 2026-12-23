@@ -13,13 +13,84 @@ body:has(
 
 .seed-toast[data-sonner-toast][data-styled='true'] {
   gap: 0;
+  align-items: center;
+  border: 0;
+  color: var(--popover-foreground, var(--foreground));
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.90) 0%,
+    rgba(250, 252, 255, 0.82) 52%,
+    rgba(255, 255, 255, 0.88) 100%
+  );
+  -webkit-backdrop-filter: blur(24px) saturate(1.85);
+  backdrop-filter: blur(24px) saturate(1.85);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.94),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.52),
+    0 0 0 0.5px rgba(15, 23, 42, 0.11),
+    0 8px 20px -6px rgba(15, 23, 42, 0.11),
+    0 2px 6px -1px rgba(15, 23, 42, 0.04);
+}
+
+:is(.dark, [data-sonner-toaster][data-sonner-theme='dark'])
+  .seed-toast[data-sonner-toast][data-styled='true'] {
+  background: linear-gradient(
+    180deg,
+    rgba(36, 38, 44, 0.88) 0%,
+    rgba(26, 28, 34, 0.80) 55%,
+    rgba(32, 34, 40, 0.86) 100%
+  );
+  -webkit-backdrop-filter: blur(24px) saturate(1.75);
+  backdrop-filter: blur(24px) saturate(1.75);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.16),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.07),
+    0 0 0 0.5px rgba(255, 255, 255, 0.18),
+    0 10px 26px -6px rgba(0, 0, 0, 0.44),
+    0 2px 8px -1px rgba(0, 0, 0, 0.24);
 }
 
 .seed-toast[data-styled='true'] .seed-toast-icon[data-icon] {
-  align-self: flex-start;
-  width: 14px;
-  height: 14px;
-  margin: 7px 9px 0 0;
+  align-self: center;
+  width: 15px;
+  height: 15px;
+  margin: 0 8px 0 0;
+  color: var(--muted-foreground);
+}
+
+.seed-toast[data-sonner-toast][data-styled='true'][data-type='success'] .seed-toast-icon[data-icon] {
+  color: #16a34a;
+}
+
+.seed-toast[data-sonner-toast][data-styled='true'][data-type='warning'] .seed-toast-icon[data-icon] {
+  color: #d97706;
+}
+
+.seed-toast[data-sonner-toast][data-styled='true'][data-type='error'] .seed-toast-icon[data-icon] {
+  color: #dc2626;
+}
+
+.seed-toast[data-sonner-toast][data-styled='true']:is([data-type='info'], [data-type='loading'])
+  .seed-toast-icon[data-icon] {
+  color: var(--muted-foreground);
+}
+
+:is(.dark, [data-sonner-toaster][data-sonner-theme='dark'])
+  .seed-toast[data-sonner-toast][data-styled='true'][data-type='success']
+  .seed-toast-icon[data-icon] {
+  color: #4ade80;
+}
+
+:is(.dark, [data-sonner-toaster][data-sonner-theme='dark'])
+  .seed-toast[data-sonner-toast][data-styled='true'][data-type='warning']
+  .seed-toast-icon[data-icon] {
+  color: #fbbf24;
+}
+
+:is(.dark, [data-sonner-toaster][data-sonner-theme='dark'])
+  .seed-toast[data-sonner-toast][data-styled='true'][data-type='error']
+  .seed-toast-icon[data-icon] {
+  color: #f87171;
 }
 
 .seed-toast .seed-toast-content {
@@ -34,49 +105,66 @@ body:has(
   align-self: flex-end;
   justify-self: end;
   margin: 0 0 2px;
-  color: color-mix(in srgb, currentColor 70%, var(--foreground));
+  color: var(--foreground);
   border-radius: 7px;
   line-height: 1;
 }
 
 .seed-toast[data-styled='true'] button.seed-toast-action[data-button] {
   order: 3;
-  background: color-mix(in srgb, currentColor 12%, transparent);
+  background: color-mix(in srgb, var(--foreground) 9%, transparent);
 }
 
 /* Outrank Sonner's dark-theme cancel style as well as its default button style. */
 [data-sonner-toaster] .seed-toast[data-styled='true'] button.seed-toast-cancel[data-cancel] {
   order: 2;
   margin-right: 4px;
-  background: color-mix(in srgb, currentColor 8%, transparent);
+  background: color-mix(in srgb, var(--foreground) 6%, transparent);
 }
 
 .seed-toast[data-styled='true'] .seed-toast-action[data-button]:hover {
-  background: color-mix(in srgb, currentColor 18%, transparent);
+  background: color-mix(in srgb, var(--foreground) 15%, transparent);
 }
 
 [data-sonner-toaster] .seed-toast[data-styled='true'] button.seed-toast-cancel[data-cancel]:hover {
-  background: color-mix(in srgb, currentColor 14%, transparent);
+  background: color-mix(in srgb, var(--foreground) 11%, transparent);
 }
 
 .seed-toast[data-styled='true'] .seed-toast-close[data-close-button] {
-  align-self: flex-start;
+  align-self: center;
   position: static;
   order: 4;
-  width: 20px;
-  height: 28px;
+  width: 22px;
+  height: 22px;
   margin: 0;
-  color: currentColor;
+  color: var(--muted-foreground);
   background: transparent !important;
   border: 0 !important;
-  border-radius: 7px;
-  opacity: 0.78;
+  border-radius: 9999px;
+  opacity: 0.55;
   transform: none;
+  transition: opacity 150ms ease, color 150ms ease, background-color 150ms ease;
 }
 
 .seed-toast[data-styled='true'] .seed-toast-close[data-close-button] svg {
-  width: 14px;
-  height: 14px;
+  width: 13px;
+  height: 13px;
+}
+
+.seed-toast[data-sonner-toast][data-styled='true']:is([data-multiline='true'], :has([data-description])) {
+  border-radius: 14px !important;
+  padding: 10px 12px 10px 14px !important;
+}
+
+.seed-toast[data-sonner-toast][data-styled='true']:is([data-multiline='true'], :has([data-description]))
+  .seed-toast-icon[data-icon] {
+  align-self: flex-start;
+  margin-top: 2px;
+}
+
+.seed-toast[data-sonner-toast][data-styled='true']:is([data-multiline='true'], :has([data-description]))
+  .seed-toast-close[data-close-button] {
+  align-self: flex-start;
 }
 
 .seed-toast[data-sonner-toast][data-styled='true'][data-multiline='true'] {
@@ -128,6 +216,14 @@ body:has(
 
 .seed-toast[data-styled='true'] .seed-toast-close[data-close-button]:hover {
   opacity: 1;
+  color: var(--foreground);
+  background: rgba(0, 0, 0, 0.06) !important;
+}
+
+:is(.dark, [data-sonner-toaster][data-sonner-theme='dark'])
+  .seed-toast[data-styled='true']
+  .seed-toast-close[data-close-button]:hover {
+  background: rgba(255, 255, 255, 0.10) !important;
 }
 
 .seed-toast[data-styled='true'] button:is(.seed-toast-action, .seed-toast-cancel, .seed-toast-close):focus-visible {

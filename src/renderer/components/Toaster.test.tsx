@@ -25,7 +25,7 @@ describe('shared SDK notifications', () => {
     expect(saved.getAttribute('data-type')).toBe('success');
     expect(saved.classList.contains('seed-toast')).toBe(true);
     expect(saved.style.left).toBe('calc(50% + var(--seed-toast-inset-left, 0px) / 2)');
-    expect(saved.style.minHeight).toBe('40px');
+    expect(saved.style.minHeight).toBe('32px');
 
     act(() => {
       toast.error('Plugin failed', { id: 'shared-update', description: 'Try again', duration: Infinity });
