@@ -37,12 +37,6 @@ const WEEKDAY_OPTIONS: Array<{ value: number; short: string; label: string }> = 
 
 const INTERVAL_OPTIONS = [1, 2, 4, 6];
 
-const QUICK_PRESETS: Array<{ label: string; draft: Partial<ScheduleDraft> }> = [
-  { label: '工作日 9:00', draft: { frequency: 'weekdays', time: '09:00', customCron: null } },
-  { label: '周五 16:00', draft: { frequency: 'weekly', weekday: 5, time: '16:00', customCron: null } },
-  { label: '每 2 小时', draft: { frequency: 'interval', intervalHours: 2, customCron: null } },
-];
-
 function pad2(n: number): string {
   return String(n).padStart(2, '0');
 }
@@ -761,25 +755,6 @@ export function AutomationsDrawer({
                   <span className="text-[12px] font-semibold text-foreground">
                     {editingTaskId ? '修改任务' : '新建提醒或巡检'}
                   </span>
-                  {!editingTaskId && (
-                    <div className="flex flex-wrap gap-1">
-                      {QUICK_PRESETS.map((preset) => (
-                        <button
-                          key={preset.label}
-                          type="button"
-                          onClick={() =>
-                            setSchedule((prev) => ({
-                              ...prev,
-                              ...preset.draft,
-                            }))
-                          }
-                          className="rounded-md bg-black/[0.045] px-1.5 py-0.5 text-[10.5px] text-muted-foreground transition-colors hover:bg-black/[0.08] hover:text-foreground dark:bg-white/[0.08] dark:hover:bg-white/[0.14]"
-                        >
-                          {preset.label}
-                        </button>
-                      ))}
-                    </div>
-                  )}
                 </div>
 
                 <input
