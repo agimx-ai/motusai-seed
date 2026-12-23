@@ -848,6 +848,7 @@
       "web.search": "Web Search",
       "web.read": "Web Reading",
       "audio.transcribe": "Transcription",
+      "audio.speech": "Speech Synthesis",
       "text.translate": "Translation",
       "travel.search": "Travel Search",
       "iq.generate": "IQ Generation",

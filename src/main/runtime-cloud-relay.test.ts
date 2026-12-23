@@ -636,4 +636,127 @@ describe('Runtime Cloud relay', () => {
     expect(voiceVersion.length).toBeGreaterThan(0);
     expect(refreshPluginCatalog).not.toHaveBeenCalled();
   });
+
+  it('routes Personal Agent speech synthesis through Edge in enterprise mode and through Cloud in personal mode', async () => {
+    const streamUuid = '11111111-2222-4333-8444-555555555555';
+    const edgePlugin = {
+      package_id: 'com.motusai.seed.edge.org-1',
+      api_version: 2,
+      version: '0.1.12',
+      permissions: [],
+      capabilities: [],
+      organization: { id: 'org-1', name: 'Org 1' },
+    };
+    const catalog = new PluginCapabilityCatalog();
+    catalog.publish(edgePlugin as never, [
+      {
+        id: 'workbench_cloud',
+        version: 1,
+        methods: [
+          { name: 'ai_speech_stream_start', risk: 'read' },
+          { name: 'ai_stream_next', risk: 'read' },
+          { name: 'ai_stream_close', risk: 'read' },
+        ],
+      },
+    ]);
+    const invokePluginCapability = vi.fn(async (_pkg: string, req: { method: string }) => {
+      if (req.method === 'ai_speech_stream_start') return { stream_id: streamUuid };
+      if (req.method === 'ai_stream_next') return { done: false, chunk: 'data: hi\n\n', encoding: 'utf8' };
+      if (req.method === 'ai_stream_close') return { closed: true };
+      return {};
+    });
+    const cloudCredit = {
+      prepare: vi.fn(async () => ({ billable: true, call_id: 'cloud-call-1', state: 'prepared' })),
+      cancel: vi.fn(async () => ({ state: 'released' })),
+      startRelayStream: vi.fn(async () => ({ stream_id: 'cloud-stream-1' })),
+      nextRelayStream: vi.fn(async () => ({ done: true as const })),
+      closeRelayStream: vi.fn(async () => ({ closed: true })),
+    };
+
+    const edgeRuntime = Object.assign(Object.create(SeedRuntime.prototype), {
+      user: { id: 'u1' },
+      pluginCapabilityCatalog: catalog,
+      runtimePlugins: [edgePlugin],
+      edgeRelayStreams: new Map<string, string>(),
+      pluginIsAuthorized: () => true,
+      activeWorkbenchScopeId: () => 'org-1',
+      findEnterpriseConnectorPlugins: () => [edgePlugin],
+      connector: { invokePluginCapability },
+      creditBilling: cloudCredit,
+    });
+    const edgeAdapter = Reflect.get(edgeRuntime, 'createSpeechBillingAdapter').call(edgeRuntime);
+    const prepared = await edgeAdapter.prepare({
+      invocation_id: crypto.randomUUID(),
+      plugin_id: 'builtin.speech',
+      plugin_version: '0.3.48',
+      capability_id: 'speech',
+      method: 'synthesize',
+      arguments_sha256: 'a'.repeat(64),
+    });
+    expect(prepared.billable).toBe(true);
+    expect(prepared.call_id.startsWith('edge-')).toBe(true);
+    const opened = await edgeAdapter.startRelayStream({
+      call_id: prepared.call_id,
+      plugin_id: 'builtin.speech',
+      capability_id: 'speech',
+      method: 'synthesize',
+      payload: { messages: [] },
+    });
+    expect(opened).toEqual({ stream_id: streamUuid });
+    const chunk = await edgeAdapter.nextRelayStream('builtin.speech', streamUuid);
+    expect(chunk).toEqual({
+      done: false,
+      chunk: Buffer.from('data: hi\n\n', 'utf8').toString('base64'),
+    });
+    await expect(edgeAdapter.closeRelayStream('builtin.speech', streamUuid)).resolves.toEqual({
+      closed: true,
+    });
+    expect(cloudCredit.prepare).not.toHaveBeenCalled();
+    expect(cloudCredit.startRelayStream).not.toHaveBeenCalled();
+    expect(cloudCredit.nextRelayStream).not.toHaveBeenCalled();
+    expect(cloudCredit.closeRelayStream).not.toHaveBeenCalled();
+
+    // Missing Edge speech capability should throw enterprise_capability_unavailable, never fall back to Cloud
+    const oldEdgeCatalog = new PluginCapabilityCatalog();
+    oldEdgeCatalog.publish(edgePlugin as never, [
+      { id: 'workbench_cloud', version: 1, methods: [{ name: 'list_workbenches', risk: 'read' }] },
+    ]);
+    const oldEdgeRuntime = Object.assign(Object.create(SeedRuntime.prototype), {
+      user: { id: 'u1' },
+      pluginCapabilityCatalog: oldEdgeCatalog,
+      runtimePlugins: [edgePlugin],
+      edgeRelayStreams: new Map<string, string>(),
+      findEnterpriseConnectorPlugins: () => [edgePlugin],
+      connector: { invokePluginCapability },
+      creditBilling: cloudCredit,
+    });
+    const oldEdgeAdapter = Reflect.get(oldEdgeRuntime, 'createSpeechBillingAdapter').call(oldEdgeRuntime);
+    await expect(
+      oldEdgeAdapter.startRelayStream({
+        call_id: 'edge-123',
+        plugin_id: 'builtin.speech',
+        capability_id: 'speech',
+        method: 'synthesize',
+        payload: { messages: [] },
+      }),
+    ).rejects.toMatchObject({ code: 'enterprise_capability_unavailable' });
+
+    // Personal mode routes through Cloud creditBilling
+    const personalRuntime = Object.assign(Object.create(SeedRuntime.prototype), {
+      user: { id: 'u1' },
+      edgeRelayStreams: new Map<string, string>(),
+      findEnterpriseConnectorPlugins: () => [],
+      creditBilling: cloudCredit,
+    });
+    const personalAdapter = Reflect.get(personalRuntime, 'createSpeechBillingAdapter').call(personalRuntime);
+    await personalAdapter.prepare({
+      invocation_id: crypto.randomUUID(),
+      plugin_id: 'builtin.speech',
+      plugin_version: '0.3.48',
+      capability_id: 'speech',
+      method: 'synthesize',
+      arguments_sha256: 'b'.repeat(64),
+    });
+    expect(cloudCredit.prepare).toHaveBeenCalledOnce();
+  });
 });

@@ -535,6 +535,7 @@ describe('class-only service lifecycle', () => {
       'get_current_user',
       'get_ai_usage_summary',
       'get_ai_usage_records',
+      'ai_speech_stream_start',
       'ai_transcription_control',
       'ai_transcription_relay',
       'ai_web_search',

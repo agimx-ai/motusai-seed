@@ -184,4 +184,53 @@ describe('personal-speech (Xiaomi MiMo TTS streaming)', () => {
       { type: 'end', streamId: 'sess-pipe' },
     ]);
   });
+
+  it('marks edge_speech_not_configured errors as unavailable', async () => {
+    const events: PersonalSpeechEvent[] = [];
+    const billing: PersonalSpeechBillingClient = {
+      prepare: vi.fn(async () => ({
+        billable: true,
+        call_id: 'edge-call-1',
+        billing_mode: 'per_call',
+        amount: 0,
+        charged_amount: 0,
+        minimum_credits: 0,
+        price_revision: 1,
+        state: 'prepared',
+      })),
+      cancel: vi.fn(async () => ({
+        billable: true,
+        call_id: 'edge-call-1',
+        billing_mode: 'per_call',
+        amount: 0,
+        charged_amount: 0,
+        minimum_credits: 0,
+        price_revision: 1,
+        state: 'released',
+      })),
+      startRelayStream: vi.fn(async () => {
+        throw Object.assign(new Error('组织 Edge 尚未启用语音合成服务。'), {
+          code: 'edge_speech_not_configured',
+        });
+      }),
+      nextRelayStream: vi.fn(async () => ({ done: true as const })),
+      closeRelayStream: vi.fn(async () => ({ closed: true })),
+    };
+
+    const synth = new PersonalSpeechSynthesizer({
+      appVersion: '0.3.48',
+      billing,
+      emit: (ev) => events.push(ev),
+    });
+    await synth.speak({ streamId: 'sess-edge-err', text: '测试语音不可用提示。' });
+    await vi.waitFor(() => {
+      expect(events.some((e) => e.type === 'error')).toBe(true);
+    });
+    expect(events[0]).toEqual({
+      type: 'error',
+      streamId: 'sess-edge-err',
+      message: '组织 Edge 尚未启用语音合成服务。',
+      unavailable: true,
+    });
+  });
 });

@@ -82,7 +82,10 @@ function isUnavailableError(err: unknown): boolean {
   const status = (err as { status?: number })?.status;
   return (
     code === 'credit_relay_not_configured' ||
+    code === 'edge_speech_not_configured' ||
     code === 'enterprise_cloud_credits_disabled' ||
+    code === 'enterprise_capability_unavailable' ||
+    code === 'service_unavailable' ||
     code === 'plugin_not_published' ||
     code === 'plugin_not_authorized' ||
     status === 503

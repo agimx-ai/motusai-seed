@@ -848,6 +848,7 @@
       "web.search": "网络搜索",
       "web.read": "网页阅读",
       "audio.transcribe": "语音转写",
+      "audio.speech": "语音合成",
       "text.translate": "文本翻译",
       "travel.search": "差旅检索",
       "iq.generate": "方案生成",

@@ -1398,6 +1398,7 @@ export class SeedPluginHost {
                     'ai_stream_start',
                     'ai_stream_next',
                     'ai_stream_close',
+                    'ai_speech_stream_start',
                     'ai_transcription_control',
                     'ai_transcription_relay',
                     'ai_web_search',

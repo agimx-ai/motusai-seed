@@ -140,7 +140,7 @@ import {
   PersonalScheduler,
   type PersonalTaskRunContext,
 } from './home/personal-scheduler';
-import { PersonalSpeechSynthesizer } from './home/personal-speech';
+import { PersonalSpeechSynthesizer, type PersonalSpeechBillingClient } from './home/personal-speech';
 import { WorkmateManager } from './workmate/workmate-manager';
 import type {
   MeetingDetail,
@@ -1656,7 +1656,7 @@ export class SeedRuntime {
     this.personalScheduler.start();
     this.personalSpeech = new PersonalSpeechSynthesizer({
       appVersion: app.getVersion() || '0.3.48',
-      billing: this.creditBilling,
+      billing: this.createSpeechBillingAdapter(),
       canUseCloudCredits: () => Boolean(this.user),
       emit: (event) => {
         this.emit({ type: 'home.speech', event });
@@ -6816,6 +6816,120 @@ export class SeedRuntime {
           )) as Awaited<ReturnType<CreditBillingClient['relayControl']>>;
         }
         return await this.creditBilling.relayControl(input);
+      },
+    };
+  }
+
+  private createSpeechBillingAdapter(): PersonalSpeechBillingClient {
+    const notConfiguredMessage = '组织 Edge 尚未启用语音合成服务（小米 MiMo TTS），请联系组织管理员配置或更新 Edge 插件。';
+    return {
+      prepare: async (input) => {
+        if (this.isEnterpriseCloudMode()) {
+          return {
+            billable: true,
+            call_id: `edge-${randomUUID()}`,
+            billing_mode: 'per_call',
+            amount: 0,
+            charged_amount: 0,
+            minimum_credits: 0,
+            price_revision: 1,
+            state: 'prepared',
+          };
+        }
+        return await this.creditBilling.prepare(input);
+      },
+      cancel: async (callId) => {
+        if (callId.startsWith('edge-')) {
+          return {
+            billable: true,
+            call_id: callId,
+            billing_mode: 'per_call',
+            amount: 0,
+            charged_amount: 0,
+            minimum_credits: 0,
+            price_revision: 1,
+            state: 'released',
+          };
+        }
+        return await this.creditBilling.cancel(callId);
+      },
+      startRelayStream: async (input) => {
+        if (this.isEnterpriseCloudMode() || input.call_id.startsWith('edge-')) {
+          const provider = this.findEnterpriseConnectorPlugins('workbench_cloud').find((plugin) =>
+            this.pluginCapabilityCatalog
+              ?.capabilities(plugin)
+              .find((item) => item.id === 'workbench_cloud')
+              ?.methods.some((candidate) => candidate.name === 'ai_speech_stream_start'),
+          );
+          if (!provider) {
+            throw Object.assign(new Error(notConfiguredMessage), {
+              code: 'enterprise_capability_unavailable',
+            });
+          }
+          const started = (await this.connector.invokePluginCapability(
+            'builtin.workbench',
+            {
+              provider_plugin_id: provider.package_id,
+              capability: 'workbench_cloud',
+              method: 'ai_speech_stream_start',
+              arguments: { payload: input.payload },
+              request_id: randomUUID(),
+            },
+            ['builtin.workbench'],
+          )) as { stream_id: string };
+          const streamId = z.string().uuid().parse(started?.stream_id) as `${string}-${string}-${string}-${string}-${string}`;
+          this.edgeRelayStreams?.set(streamId, provider.package_id);
+          return { stream_id: streamId };
+        }
+        return await this.creditBilling.startRelayStream(input);
+      },
+      nextRelayStream: async (pluginId, streamId) => {
+        const providerPluginId = this.edgeRelayStreams?.get(streamId);
+        if (providerPluginId) {
+          const res = (await this.connector.invokePluginCapability(
+            'builtin.workbench',
+            {
+              provider_plugin_id: providerPluginId,
+              capability: 'workbench_cloud',
+              method: 'ai_stream_next',
+              arguments: { stream_id: streamId },
+              request_id: randomUUID(),
+            },
+            ['builtin.workbench'],
+          )) as { done: boolean; chunk?: string; encoding?: 'base64' | 'utf8' };
+          if (res?.done) {
+            this.edgeRelayStreams?.delete(streamId);
+            return { done: true as const };
+          }
+          const rawChunk = typeof res?.chunk === 'string' ? res.chunk : '';
+          const chunk =
+            res?.encoding === 'base64'
+              ? rawChunk
+              : Buffer.from(rawChunk, 'utf8').toString('base64');
+          return { done: false as const, chunk };
+        }
+        return await this.creditBilling.nextRelayStream(pluginId, streamId);
+      },
+      closeRelayStream: async (pluginId, streamId) => {
+        const providerPluginId = this.edgeRelayStreams?.get(streamId);
+        if (providerPluginId) {
+          this.edgeRelayStreams?.delete(streamId);
+          await this.connector
+            .invokePluginCapability(
+              'builtin.workbench',
+              {
+                provider_plugin_id: providerPluginId,
+                capability: 'workbench_cloud',
+                method: 'ai_stream_close',
+                arguments: { stream_id: streamId },
+                request_id: randomUUID(),
+              },
+              ['builtin.workbench'],
+            )
+            .catch(() => undefined);
+          return { closed: true };
+        }
+        return await this.creditBilling.closeRelayStream(pluginId, streamId);
       },
     };
   }
