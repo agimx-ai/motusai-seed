@@ -352,8 +352,37 @@ export type EdgeFunctionContext<TIn = Record<string, unknown>> = {
     ) => Promise<{ ok: boolean; status: number; headers: Record<string, string>; data: unknown }>;
   };
   notify: {
-    wecom: (payload: { message: string; touser?: string }) => Promise<{ ok: boolean; msgid?: string | null }>;
-    dingtalk: (payload: { message: string; userid_list?: string }) => Promise<{ ok: boolean; task_id?: number | null }>;
+    wecom: (
+      payload: (
+        | { touser: string; userIds?: string[] }
+        | { userIds: string[]; touser?: string }
+      ) & (
+        | {
+            message: string;
+            file?:
+              | { fileId: string; filename?: string; mime_type?: string }
+              | { filename: string; data_base64: string; mime_type?: string };
+          }
+        | {
+            file:
+              | { fileId: string; filename?: string; mime_type?: string }
+              | { filename: string; data_base64: string; mime_type?: string };
+            message?: string;
+          }
+      ),
+    ) => Promise<{
+      ok: boolean;
+      msgid?: string | null;
+      media_id?: string;
+      file_msgid?: string | null;
+      unresolved_users?: string[];
+    }>;
+    dingtalk: (
+      payload: { message: string } & (
+        | { userid_list: string; userIds?: string[] }
+        | { userIds: string[]; userid_list?: string }
+      ),
+    ) => Promise<{ ok: boolean; task_id?: number | null; unresolved_users?: string[] }>;
   };
   badge: {
     set: (payload: {

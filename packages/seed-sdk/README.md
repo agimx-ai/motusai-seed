@@ -2476,8 +2476,11 @@ export default defineEdgeExtension({
           ? ((erpRes.data as { items: Array<Record<string, unknown>> }).items)
           : [];
         await ctx.items.transaction((tx) => tx.upsertMany('orders', rows, ['order_no']));
-        // ctx.notify 默认开放，只要 Edge 已启用企微/钉钉通道即可直接发送
-        await ctx.notify.wecom({ message: `批次 ${input.batchNo} 已同步 ${rows.length} 条订单` });
+        // ctx.notify 默认开放，只要 Edge 已启用企微/钉钉通道即可直接按 Edge userIds 或 touser 发送（必填接收人，支持附带文件）
+        await ctx.notify.wecom({
+          userIds: [ctx.user.id],
+          message: `批次 ${input.batchNo} 已同步 ${rows.length} 条订单`,
+        });
         ctx.progress(100, '同步完成');
         return { synced: rows.length };
       },

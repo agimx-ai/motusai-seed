@@ -1090,7 +1090,7 @@ export function buildWorkbenchBuildTools(
         '  }}],\n' +
         '});\n' +
         '```\n' +
-        'Also `ctx.datasets.query/queryAll`, `ctx.excel.parse/build`, `ctx.files`, `ctx.cache`, `ctx.http`, `ctx.notify`. Call `workbench_get_function` only before editing an existing function of THIS workbench. Pass `source_files` OR `source_dir`. Returns compact metadata & manifest summary.',
+        'Also `ctx.datasets.query/queryAll`, `ctx.excel.parse/build`, `ctx.files`, `ctx.cache`, `ctx.http`, `ctx.notify` (`wecom`/`dingtalk` REQUIRE `userIds` e.g. `[ctx.user.id]` or explicit `touser`/`userid_list`; `wecom` natively supports `file: { filename, data_base64, mime_type }` or `{ fileId }` up to 20 MB). Call `workbench_get_function` only before editing an existing function of THIS workbench. Pass `source_files` OR `source_dir`. Returns compact metadata & manifest summary.',
       parameters: Type.Object({
         appId: scopedAppIdParam,
         key: Type.String({

@@ -195,6 +195,10 @@ export default defineEdgeExtension({
 });
 \`\`\`
 - **运行保障与出网边界**：云函数默认享有平台弹性算力上限（\`300s\` / \`512 MB\` / \`10,000\` 次数据调用）且默认开放 \`ctx.notify\` 企微/钉钉通知与 \`ctx.badge\` 侧边栏角标推送（定时任务或数据钩子无需打开工作台即可更新未读角标），\`executionMode\`（\`sync\` / \`async\`）与 \`concurrency_mode\`（\`unlimited\` / \`single_flight\`）由源码及部署声明自主决定；外部 HTTP 请求（\`ctx.http.fetch\`）统一受 Edge 管理台「云函数 → 出网白名单」企业全局域名白名单管控（支持精确域名、\`host:port\` 与 \`*.domain.com\`）。
+- **企微 / 钉钉通知与文件附件（\`ctx.notify\`）**：
+  - **强制指定接收人**：\`ctx.notify.wecom\` 与 \`ctx.notify.dingtalk\` **严禁留空接收人**（必须显式传 \`userIds\` 或 \`touser\` / \`userid_list\`；仅在用户明确要求全员群发时才传 \`'@all'\`）；若支持 \`dry_run\` 参数，必须在调用 \`ctx.notify\` **之前**短路返回，且禁止把失败的群机器人 Webhook 静默回退到无接收人的应用通知。
+  - **优先传 Edge \`userIds\`（免手填企微/钉钉 ID）**：服务端会自动把 Edge 员工 ID 解析为对应的企微/钉钉账号。用户说「发给我 / 每月定时发给我」时，直接在云函数里传 \`userIds: [ctx.user.id]\`（定时任务 \`schedules\` 会自动以工作台创建人身份运行，\`ctx.user.id\` 即“我”）；需要发给指定同事或多人时，前端使用 \`<MemberPicker multiple />\`（可默认预填 \`useCurrentUser().user?.id\`）保存 Edge 员工 ID 数组并传给 \`userIds\`，**无需让员工手工查找企微英文 userid**。
+  - **企微直接发导出文件（Excel / CSV / PDF）**：\`ctx.notify.wecom\` 原生支持 \`file: { filename, data_base64, mime_type }\` 或 \`file: { fileId }\`（上限 20 MB），可配合 \`ctx.excel.build(...)\` 一步生成并直发给 \`userIds: [ctx.user.id]\`，无需搭建企微群机器人 Webhook 或申请出网白名单。
 - **端侧能力**：\`useSeedCapability\` 仅用于本机自动化/本地文件采集，采集产出的结构化数据应通过 \`useItemMutation().upsertMany()\` 写入 Edge 托管表。
 
 ## 布局与 UI 规范
@@ -1073,9 +1077,43 @@ declare module '@motus-ai/edge-function-sdk' {
       ) => Promise<{ ok: boolean; status: number; headers: Record<string, string>; data: unknown }>;
     };
     notify: {
-      /** Sends WeCom / DingTalk notifications directly when enterprise channels are configured. */
-      wecom: (payload: { message: string; touser?: string }) => Promise<{ ok: boolean; msgid?: string | null }>;
-      dingtalk: (payload: { message: string; userid_list?: string }) => Promise<{ ok: boolean; task_id?: number | null }>;
+      /**
+       * Sends WeCom / DingTalk notifications directly when enterprise channels are configured.
+       * Recipients are REQUIRED (pass Edge \`userIds\`, e.g. \`[ctx.user.id]\`, or explicit \`touser\` / \`userid_list\`;
+       * pass \`'@all'\` only when the user explicitly requests a full-company broadcast).
+       * WeCom also natively supports binary file attachments (up to 20 MB, e.g. from \`ctx.excel.build()\` or \`fileId\`).
+       */
+      wecom: (
+        payload: (
+          | { touser: string; userIds?: string[] }
+          | { userIds: string[]; touser?: string }
+        ) & (
+          | {
+              message: string;
+              file?:
+                | { fileId: string; filename?: string; mime_type?: string }
+                | { filename: string; data_base64: string; mime_type?: string };
+            }
+          | {
+              file:
+                | { fileId: string; filename?: string; mime_type?: string }
+                | { filename: string; data_base64: string; mime_type?: string };
+              message?: string;
+            }
+        ),
+      ) => Promise<{
+        ok: boolean;
+        msgid?: string | null;
+        media_id?: string;
+        file_msgid?: string | null;
+        unresolved_users?: string[];
+      }>;
+      dingtalk: (
+        payload: { message: string } & (
+          | { userid_list: string; userIds?: string[] }
+          | { userIds: string[]; userid_list?: string }
+        ),
+      ) => Promise<{ ok: boolean; task_id?: number | null; unresolved_users?: string[] }>;
     };
     badge: {
       /** Updates the Seed client sidebar badge for the workbench (pushed in real time even when closed). */
